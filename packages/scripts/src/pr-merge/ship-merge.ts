@@ -1,13 +1,14 @@
-// ship:merge <n>: merges the ship PR into main with a merge commit at its head, only on the install factory.shipper names (any, when it is empty) with no other machine's ship marker standing, when its body holds the pin's gate line (or its waiver by the owner's Inbox go) and rehearsal line, both gate checks are green there, and the ship's freeze names the next version.
+// ship:merge <n>: merges the ship PR into main with a merge commit at its head, only on the install factory.shipper names (any, when it is empty) with no other machine's ship marker standing, when its body holds the pin's gate line (or its waiver by the owner's Inbox go) and rehearsal line, a PASS naming a box ship:rehearsal new made, both gate checks are green there, and the ship's freeze names the next version.
 
 import { rowOfAnswer } from "@packages/config/inbox"
 import { dataDir } from "@packages/env/data-dir"
 import { readSessionNames } from "@packages/settings"
 
+import { rehearsalBoxRefusal } from "../ship/rehearsal"
 import { ciGate, REQUIRED_CHECKS, type Check } from "./gates"
 import { freezeLine, freezeStatus, heldPath } from "./held"
 import { gh, repoOf, runGh, type Run } from "./merge"
-import { gateLine, REHEARSAL_RESULTS, rehearsalLine, WAIVER_LABEL, waiverLine } from "./ship-lines"
+import { gateLine, REHEARSAL_SKIPPED, rehearsalLine, WAIVER_LABEL, waiverLine } from "./ship-lines"
 import {
   type Marker,
   markerRefusal,
@@ -50,6 +51,7 @@ export type ShipFacts = {
   machine: string
   // The ship marker on GitHub while it stands, null when none is set or it has lapsed.
   marker: Marker | null
+  // Why the box the PASS line names is not one ship:rehearsal new made, null when it is or no PASS line names one.
   rehearsalBox: string | null
   shipper: string
   state: string
@@ -108,6 +110,14 @@ function waiverRefusals(
   return refusals
 }
 
+// Pure: the box the body's rehearsal PASS line for this head names, else null.
+export function rehearsalBoxOf(body: string, head: string): string | null {
+  const prefix = `${rehearsalLine(head, "PASS")} in `
+  for (const line of bodyLines(body))
+    if (line.startsWith(prefix)) return line.slice(prefix.length).trim() || null
+  return null
+}
+
 // Pure: why the ship PR may not merge, one line each; none means it may.
 export function shipRefusals(facts: ShipFacts): string[] {
   const refusals: string[] = []
@@ -130,9 +140,18 @@ export function shipRefusals(facts: ShipFacts): string[] {
         `gate: the body holds no "${pass}" line nor a "${waiverLine(facts.head, "<id>")}" line: run bun run gate:new-user ${facts.head} and write its last line into the body on a line of its own, or name the owner's approved Inbox decision that skips it`,
       )
   }
-  if (!REHEARSAL_RESULTS.some((result) => lines.has(rehearsalLine(facts.head, result))))
+  const box = rehearsalBoxOf(facts.body, facts.head)
+  const bare = rehearsalLine(facts.head, "PASS")
+  const skipped = lines.has(rehearsalLine(facts.head, REHEARSAL_SKIPPED))
+  if (!skipped && box && facts.rehearsalBox)
     refusals.push(
-      `rehearsal: the body holds no ${REHEARSAL_RESULTS.map((r) => `"${rehearsalLine(facts.head, r)}"`).join(" or ")} line, on a line of its own`,
+      `rehearsal: the PASS line's box ${box} is not one bun run ship:rehearsal new made: ${facts.rehearsalBox}; rehearse in a box it makes (the ship skill's Rehearse an invitee's update)`,
+    )
+  else if (!skipped && !box)
+    refusals.push(
+      lines.has(bare)
+        ? `rehearsal: "${bare}" names no box: write "${rehearsalLine(facts.head, "PASS", "<box>")}", <box> the folder bun run ship:rehearsal new printed (the ship skill's Rehearse an invitee's update)`
+        : `rehearsal: the body holds no "${rehearsalLine(facts.head, "PASS", "<box>")}" or "${rehearsalLine(facts.head, REHEARSAL_SKIPPED)}" line, on a line of its own`,
     )
   const gateChecks = facts.checks.filter((check) => REQUIRED_CHECKS.includes(check.name ?? ""))
   const ci = ciGate(gateChecks, { required: REQUIRED_CHECKS })
@@ -195,7 +214,8 @@ export async function shipFactsOf(
   n: number,
   now = Date.now(),
   ask: Run = runPlayground,
-  _temps: string[] = [],
+  // The temp folders a box may sit in, nightly-clean's tempFolders() unless a test hands in its own.
+  temps?: string[],
 ): Promise<ShipFacts> {
   const view = JSON.parse(
     await gh(run, [
@@ -218,6 +238,7 @@ export async function shipFactsOf(
   const status = await freezeStatus(heldPath(), now)
   const marker = await readMarker(run, repo)
   const id = waiverId(view.body ?? "", view.headRefOid)
+  const box = rehearsalBoxOf(view.body ?? "", view.headRefOid)
   return {
     base: view.baseRefName,
     body: view.body ?? "",
@@ -228,7 +249,7 @@ export async function shipFactsOf(
     head: view.headRefOid,
     machine: thisMachine(),
     marker: stands(marker, now) ? marker : null,
-    rehearsalBox: null,
+    rehearsalBox: box ? rehearsalBoxRefusal(box, temps) : null,
     shipper: shipperOf(),
     state: view.state,
     version: nextVersion(tag),
@@ -241,7 +262,7 @@ export async function shipMerge(
   repo: string,
   n: number,
   ask: Run = runPlayground,
-  temps: string[] = [],
+  temps?: string[],
 ): Promise<{ refusals: string[] } | { sha: string }> {
   const facts = await shipFactsOf(run, repo, n, Date.now(), ask, temps)
   const refusals = shipRefusals(facts)
@@ -275,9 +296,9 @@ const USAGE = `Usage: bun run ship:merge <n>
 Merges ship PR <n> into main with a merge commit at its head, the ship skill's step 3, and refuses,
 naming each reason, unless its body holds the new-user gate's PASS line (or its waiver line naming
 an Inbox decision the owner approved to skip it for this version) and the invitee rehearsal's line
-for that head, Audit, Lint, and Build and test are green there, and ship:freeze holds the
-next version. It refuses on an install factory.shipper does not name, and while another machine's
-ship marker stands on GitHub.`
+for that head, not needed or a PASS naming a box bun run ship:rehearsal new made, Audit, Lint,
+and Build and test are green there, and ship:freeze holds the next version. It refuses on an
+install factory.shipper does not name, and while another machine's ship marker stands on GitHub.`
 
 if (import.meta.main) {
   const [arg = "", ...rest] = process.argv.slice(2)

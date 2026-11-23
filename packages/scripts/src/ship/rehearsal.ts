@@ -1,8 +1,11 @@
 // ship:rehearsal new|clear <dir>: the invitee rehearsal's scratch folder, made by makeScratch in the caller's temp folder and removed whole by removeScratch, past the trash's cap of 5,000 files or 2 GB, since a rehearsal's folder holds about 140,000 entries.
+import { lstatSync, realpathSync } from "node:fs"
 import { tmpdir } from "node:os"
-import { basename } from "node:path"
+import { basename, dirname, join } from "node:path"
 
-import { makeScratch, removeScratch } from "@packages/safe-delete"
+import { makeScratch, MARKER, removeScratch } from "@packages/safe-delete"
+
+import { tempFolders } from "../ops-tick/nightly-clean"
 
 // The name every rehearsal folder starts with, which nightly-clean's backstop also reads.
 export const REHEARSAL_PREFIX = "ops-r"
@@ -17,9 +20,20 @@ export function clearRehearsal(dir: string, tmp = tmpdir()): string | null {
   return removeScratch(dir, tmp)
 }
 
-// Red-first skeleton, built in the next commit.
-export function rehearsalBoxRefusal(_dir: string, _temps: string[] = []): string | null {
-  throw new Error("not built yet")
+// Why a folder is not a box newRehearsal made, each failing part named, or null when it is one: its name starts with REHEARSAL_PREFIX, it holds makeScratch's marker, and it sits directly in one of the temp folders nightly-clean's backstop reads, so ship:merge takes a PASS only from a box Clear and the backstop can remove.
+export function rehearsalBoxRefusal(dir: string, temps: string[] = tempFolders()): string | null {
+  if (!lstatSync(dir, { throwIfNoEntry: false })?.isDirectory()) return "it is not a folder"
+  const parts: string[] = []
+  if (!basename(dir).startsWith(REHEARSAL_PREFIX))
+    parts.push(`its name does not start with ${REHEARSAL_PREFIX}`)
+  if (!lstatSync(join(dir, MARKER), { throwIfNoEntry: false })?.isFile())
+    parts.push(`it holds no ${MARKER} marker`)
+  const parent = realpathSync(dirname(dir))
+  if (!temps.some((tmp) => realpathSync(tmp) === parent))
+    parts.push(
+      `it does not sit directly in a temp folder ship:rehearsal new uses (${temps.join(", ") || "none found"})`,
+    )
+  return parts.length ? parts.join("; ") : null
 }
 
 if (import.meta.main) {

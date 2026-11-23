@@ -11,8 +11,9 @@ export const waiverLine = (sha: string, id: string): string =>
 // The one row label a waiver's decision offers and the owner approves, word for word: words read by a pattern let a negation ("Do not skip ...") through.
 export const WAIVER_LABEL = "Ship everything now, skip the new-user check this once"
 
-// The results a rehearsal line may hold for ship:merge to go on: it passed, or the candidate changes no update path, so none was needed.
-export const REHEARSAL_RESULTS = ["PASS", "not needed"]
+// A rehearsal line's result once nothing needed rehearsing: the candidate changes no update path.
+export const REHEARSAL_SKIPPED = "not needed"
 
-export const rehearsalLine = (sha: string, result: string, _box?: string): string =>
-  `Invitee rehearsal at ${sha}: ${result}`
+// The rehearsal line: a PASS names the box it ran in, `PASS in <box>`, which ship:merge checks is one ship:rehearsal new made.
+export const rehearsalLine = (sha: string, result: string, box?: string): string =>
+  `Invitee rehearsal at ${sha}: ${result}${box ? ` in ${box}` : ""}`
