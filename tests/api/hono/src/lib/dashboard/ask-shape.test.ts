@@ -118,6 +118,17 @@ describe("shapeHints", () => {
     ])
   })
 
+  test("skips a ui block's lines, which the card draws from its catalog at its own width (PG-2722)", () => {
+    const wide = JSON.stringify({
+      type: "steps",
+      steps: [{ label: "x".repeat(ASK_CODE_COLUMNS), status: "done" }],
+    })
+    expect(shapeHints(ask(`\`\`\`ui\n${wide}\n\`\`\`\n\n- One line.`))).toEqual([])
+    expect(shapeHints(ask(`\`\`\`ui\n${wide}\n\`\`\`\n\n\`\`\`\n${wide}\n\`\`\``))).toEqual([
+      { kind: "wide", longest: [...wide].length },
+    ])
+  })
+
   test("hints at a wide code line on a read-only update too, and never at its prose (PG-2489)", () => {
     const update = (text: string) => ({ kind: "update", preview: { outcome: "finding", text } })
     expect(shapeHints(update(`\`\`\`\n${"─".repeat(ASK_CODE_COLUMNS + 1)}\n\`\`\``))).toEqual([
