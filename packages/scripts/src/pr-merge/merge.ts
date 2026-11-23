@@ -64,6 +64,8 @@ export type Local = {
   git?: Run
   lockRoot?: string
   shipNow?: ShipNow
+  // factory.shipper, the install that ships; a test hands in its own, else the store's
+  shipper?: string
   store?: LockStore | null
   types?: TypeSteps
   typesBudgetMs?: number

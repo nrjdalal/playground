@@ -8,6 +8,7 @@ import { ciGate, REQUIRED_CHECKS, type Check } from "./gates"
 import { freezeLine, freezeStatus, heldPath } from "./held"
 import { gh, repoOf, runGh, type Run } from "./merge"
 import { gateLine, REHEARSAL_RESULTS, rehearsalLine, WAIVER_LABEL, waiverLine } from "./ship-lines"
+import type { Marker } from "./ship-marker"
 
 // An Inbox item as playground ask get prints it: the fields a waiver reads.
 export type InboxItem = {
@@ -37,6 +38,9 @@ export type ShipFacts = {
   // The `"*"` line while it holds, null when none is set or it has lapsed.
   freeze: string | null
   head: string
+  machine: string
+  marker: Marker | null
+  shipper: string
   state: string
   // The version this ship tags: the last tag's patch plus one.
   version: string
@@ -205,6 +209,9 @@ export async function shipFactsOf(
     dispatcher: readSessionNames(dataDir()).names.dispatcher,
     freeze: status && !status.lapsed ? status.line : null,
     head: view.headRefOid,
+    machine: "",
+    marker: null,
+    shipper: "",
     state: view.state,
     version: nextVersion(tag),
   }

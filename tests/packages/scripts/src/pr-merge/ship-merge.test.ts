@@ -46,6 +46,9 @@ const ready = (): ShipFacts => ({
   dispatcher: "dispatcher",
   freeze: freezeLine("v0.0.84"),
   head: HEAD,
+  machine: "this-box",
+  marker: null,
+  shipper: "",
   state: "OPEN",
   version: "v0.0.84",
 })
@@ -58,6 +61,22 @@ const red = (name: string, conclusion: string): Check => ({
 describe("shipRefusals (#1659)", () => {
   test("a ship PR with the pin's gate and rehearsal lines, both checks green and its freeze set may merge", () => {
     expect(shipRefusals(ready())).toEqual([])
+  })
+
+  // one install ships, by factory.shipper, and the other only merges; the marker on GitHub names the machine shipping now (#2765)
+  test("an install factory.shipper does not name refuses, naming the shipping install; the named one passes", () => {
+    expect(refusals({ shipper: "that-box" })).toEqual([
+      expect.stringMatching(/^shipper: that-box ships/),
+    ])
+    expect(refusals({ shipper: "this-box" })).toEqual([])
+  })
+
+  test("another machine's standing marker refuses, naming it; this machine's own passes", () => {
+    const since = "2026-11-23T12:00:00.000Z"
+    expect(refusals({ marker: { machine: "that-box", since, version: "v0.0.84" } })).toEqual([
+      expect.stringMatching(/^marker: that-box is shipping v0\.0\.84/),
+    ])
+    expect(refusals({ marker: { machine: "this-box", since, version: "v0.0.84" } })).toEqual([])
   })
 
   test("(a) a body with no gate line for the pin refuses, naming the gate to run", () => {
@@ -262,7 +281,10 @@ test("nextVersion takes the last tag's patch plus one, and refuses a tag that is
 })
 
 // A gh that answers the ship PR's view, the latest tag, and the merge.
-const stub = (body: string) => {
+const stub = (
+  body: string,
+  marker: RunResult = { code: 1, stderr: "gh: Not Found (HTTP 404)", stdout: "" },
+) => {
   const calls: string[][] = []
   const ok = (stdout: string): RunResult => ({ code: 0, stderr: "", stdout })
   const run: Run = async (args) => {
@@ -279,6 +301,7 @@ const stub = (body: string) => {
         }),
       )
     if (joined.includes("releases/latest")) return ok("v0.0.83\n")
+    if (joined.includes("/actions/variables/SHIP_MARKER")) return marker
     if (joined.startsWith("pr merge")) return ok("")
     if (joined.includes("mergeCommit")) return ok("c400e3cb57db6a8addfabacaea06c703ae1fa964\n")
     return { code: 1, stderr: `unexpected gh ${joined}`, stdout: "" }
@@ -287,6 +310,22 @@ const stub = (body: string) => {
 }
 
 describe("shipMerge (#1659)", () => {
+  test("reads the ship marker on GitHub: another machine's standing one refuses the merge, one past its lapse is none (#2765)", async () => {
+    await startFreeze(HELD, "v0.0.84")
+    const at = (ago: number) => ({
+      code: 0,
+      stderr: "",
+      stdout: `${JSON.stringify({ machine: "that-box", since: new Date(Date.now() - ago).toISOString(), version: "v0.0.84" })}\n`,
+    })
+    const standing = stub(ready().body, at(60_000))
+    expect(await shipMerge(standing.run, REPO, 1633)).toEqual({
+      refusals: [expect.stringContaining("that-box is shipping v0.0.84")],
+    })
+    expect(standing.calls.filter((args) => args[1] === "merge")).toEqual([])
+    const lapsed = stub(ready().body, at(FREEZE_LAPSE_MS + 60_000))
+    expect((await shipFactsOf(lapsed.run, REPO, 1633)).marker).toBeNull()
+  })
+
   test("merges with a merge commit at exactly the head it read, and returns the merge commit", async () => {
     await startFreeze(HELD, "v0.0.84")
     const { calls, run } = stub(ready().body)

@@ -1,4 +1,4 @@
-import { afterAll, afterEach, describe, expect, test } from "bun:test"
+import { afterAll, afterEach, describe, expect, spyOn, test } from "bun:test"
 import {
   existsSync,
   mkdirSync,
@@ -28,6 +28,11 @@ import {
   type Run,
   type RunResult,
 } from "../../../../../packages/scripts/src/pr-merge/merge"
+import {
+  readShipNowSeen,
+  shipNowSeenPath,
+  thisMachine,
+} from "../../../../../packages/scripts/src/pr-merge/ship-marker"
 import "./scratch-config"
 import { withGhDown } from "../../../../gh-down"
 import { storeWith } from "../../../../scripts/hooks/render-set"
@@ -126,6 +131,13 @@ const GUARDIAN = { name: "GitGuardian Security Checks" }
 const GUARDIAN_PASSED = { ...GUARDIAN, conclusion: "SUCCESS", status: "COMPLETED" }
 const GUARDIAN_RUNNING = { ...GUARDIAN, conclusion: "", status: "IN_PROGRESS" }
 
+// No ship marker on GitHub: the variable's read answers 404.
+const NO_MARKER: RunResult = { code: 1, stderr: "gh: Not Found (HTTP 404)", stdout: "" }
+const markerOf = (machine: string, ago: number): RunResult =>
+  ok(
+    `${JSON.stringify({ machine, since: new Date(Date.now() - ago).toISOString(), version: "v0.0.170" })}\n`,
+  )
+
 // A stubbed gh: each call's arguments are recorded, and the merge's answers come from `merges` in order.
 function stub({
   aheadBy = "0",
@@ -137,6 +149,7 @@ function stub({
   comments = PASSING,
   files = ["AGENTS.md", "packages/scripts/src/ship/cli.ts"],
   labels = [] as string[],
+  marker = NO_MARKER,
   merges = [ok("")],
   parents = {},
   stateAfter = ["MERGED"],
@@ -152,6 +165,7 @@ function stub({
   ready?: RunResult
   files?: string[]
   labels?: string[]
+  marker?: RunResult
   merges?: RunResult[]
   parents?: Record<number, RunResult>
   stateAfter?: string[]
@@ -183,6 +197,7 @@ function stub({
         }),
       )
     }
+    if (joined.includes("/actions/variables/SHIP_MARKER")) return marker
     if (joined.includes("/files")) return ok(files.map((file) => `${file}\n`).join(""))
     if (joined.includes("/comments")) return ok(comments)
     if (joined.includes("/compare/") && joined.includes("...canary")) return ok(aheadBy)
@@ -341,6 +356,73 @@ describe("prMerge", () => {
       },
     })
     expect(outcome).toMatchObject({ kind: "merged" })
+  })
+
+  // a second install merges into canary while the shipping install ships, so the ship marker on GitHub holds its merges too (#2765)
+  test("another machine's standing ship marker holds a PR at 5/5 with green checks, naming that machine; one past its lapse merges", async () => {
+    const standing = stub({ marker: markerOf("that-box", 60_000) })
+    const outcome = await prMerge(112, { repo: REPO }, standing.run, local())
+    expect(outcome.kind).toBe("refused")
+    expect(outcome.gates.find((gate) => gate.name === "held")).toMatchObject({
+      detail: expect.stringContaining("that-box is shipping v0.0.170"),
+      ok: false,
+    })
+    expect(merges(standing.calls)).toEqual([])
+    const lapsed = stub({ marker: markerOf("that-box", FREEZE_LAPSE_MS + 60_000) })
+    expect(await prMerge(112, { repo: REPO }, lapsed.run, local())).toMatchObject({
+      kind: "merged",
+    })
+  })
+
+  test("a ship marker read that fails for any reason but a 404 holds the merge, naming why", async () => {
+    const failing = stub({
+      marker: {
+        code: 1,
+        stderr: "gh: Resource not accessible by integration (HTTP 403)",
+        stdout: "",
+      },
+    })
+    const outcome = await prMerge(112, { repo: REPO }, failing.run, local())
+    expect(outcome.gates.find((gate) => gate.name === "held")).toMatchObject({
+      detail: expect.stringContaining("HTTP 403"),
+      ok: false,
+    })
+    expect(merges(failing.calls)).toEqual([])
+  })
+
+  test("a ship-now merge on an install factory.shipper does not name sends Ops nothing and prints that the shipping install ships it", async () => {
+    const sent: string[] = []
+    const printed = spyOn(console, "error").mockImplementation(() => {})
+    try {
+      const labelled = stub({ labels: ["ship-now"], title: "fix(PG-112): x" })
+      expect(
+        await prMerge(112, { repo: REPO }, labelled.run, {
+          ...local(),
+          shipNow: async (line) => void sent.push(line),
+          shipper: "that-box",
+        }),
+      ).toMatchObject({ kind: "merged" })
+      expect(sent).toEqual([])
+      expect(printed.mock.calls.map((call) => String(call[0]))).toContainEqual(
+        expect.stringContaining("that-box ships it"),
+      )
+    } finally {
+      printed.mockRestore()
+    }
+  })
+
+  test("a ship-now merge on the named install sends its line and records the PR in the seen file the sweep reads", async () => {
+    const sent: string[] = []
+    const labelled = stub({ labels: ["ship-now"], title: "fix(PG-112): x" })
+    expect(
+      await prMerge(112, { repo: REPO }, labelled.run, {
+        ...local(),
+        shipNow: async (line) => void sent.push(line),
+        shipper: thisMachine(),
+      }),
+    ).toMatchObject({ kind: "merged" })
+    expect(sent).toHaveLength(1)
+    expect(await readShipNowSeen(shipNowSeenPath())).toContain(112)
   })
 
   test("a compare answer that is not a count refuses, never reading as up to date", async () => {
