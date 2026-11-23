@@ -339,6 +339,29 @@ describe("the hosted session's start", () => {
     }
   })
 
+  test("a parked login that stays for want of a picked account's seat token logs its cause and shows no expired login (PG-2931)", () => {
+    const dir = scratch()
+    const cause =
+      "owner@example.test is parked until 2026-11-30T00:00:00Z (usage.accounts parkedUntil)"
+    const logged: unknown[][] = []
+    const error = console.error
+    console.error = (...args: unknown[]) => void logged.push(args)
+    try {
+      const { calls, query } = fakeQuery()
+      const host = new SdkHost({
+        ...deps(query),
+        login: () => ({ cause, email: "owner@example.test", parked: true }),
+      })
+      host.start(dir, CLAUDE, "default")
+      expect(calls[0]?.options.env).toEqual(hostedEnv())
+      expect(host.worker()?.loginExpired).toBeUndefined()
+      expect(JSON.stringify(logged)).toContain(cause)
+    } finally {
+      console.error = error
+      rmSync(dir, { force: true, recursive: true })
+    }
+  })
+
   test("a restart before its first message starts the same id afresh, since a session with no transcript cannot be resumed", () => {
     const dir = scratch()
     try {
