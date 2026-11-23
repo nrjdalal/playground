@@ -96,6 +96,26 @@ export const health = async ({ api }: Target, expected: Expectation): Promise<Re
   return pass("health", `${at} matches ${expected.label}`)
 }
 
+export const FIXTURE_CHECKS = [
+  "cls",
+  "reply-focus",
+  "screenshots",
+  "send-focus",
+  "send-top",
+  "slash-menu",
+  "stream-renders",
+  "typing-lag",
+  "upload-keep",
+] as const
+
+export const stackIdentity = async (
+  _at: Target,
+  _check: string,
+  _want: { fixture: boolean; head: Expectation },
+): Promise<Result> => {
+  throw new Error("not built yet")
+}
+
 // Pure: what /api/health flags as not well. The database is the one thing the route flags today: an older build's body names none and passes, saying so, and a stack in first run's setup has none yet and passes too.
 export const problemsResult = (data: Health): Result => {
   const at = `(${data.version}, ${data.environment})`

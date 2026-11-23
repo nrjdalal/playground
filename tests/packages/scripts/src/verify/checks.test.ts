@@ -11,7 +11,6 @@ import {
   ended,
   endedResult,
   fixtureDirOf,
-  fixtureOnly,
   health,
   launchArgs,
   problems,
@@ -24,6 +23,7 @@ import {
   signInWaitArgs,
   SIGNIN_WAIT_MS,
   spkiOf,
+  stackIdentity,
   systemResults,
   THEMES,
   versionMatches,
@@ -96,27 +96,40 @@ test("screenshots cover a phone and both themes", () => {
   expect([...THEMES]).toEqual(["light", "dark"])
 })
 
-describe("fixtureOnly", () => {
-  // A stand-in API whose /api/health reports the dashboard source each test names.
-  const serve = (dashboard: string | undefined) =>
-    Bun.serve({
-      fetch: () => Response.json({ data: { dashboard, environment: "local", message: "ok" } }),
-      hostname: "127.0.0.1",
-      port: 0,
-    })
+// One stand-in /api/health per stack, reporting the dashboard source and version each test names.
+const serveHealth = (dashboard: string | undefined, version = "0.0.0-8064f3d") =>
+  Bun.serve({
+    fetch: () =>
+      Response.json({ data: { dashboard, environment: "local", message: "ok", version } }),
+    hostname: "127.0.0.1",
+    port: 0,
+  })
+const HEAD = { label: "HEAD", sha: SHA }
 
+describe("stackIdentity (PG-2810)", () => {
   test("passes a stack whose dashboard reads the fixture", async () => {
-    const server = serve("fixture")
+    const server = serveHealth("fixture")
     const api = `http://127.0.0.1:${server.port}`
-    expect((await fixtureOnly({ api, web: api })).ok).toBe(true)
+    const result = await stackIdentity({ api, web: api }, "screenshots", {
+      fixture: true,
+      head: HEAD,
+    })
+    expect(result).toEqual({
+      check: "stack",
+      detail: `${api} runs 0.0.0-8064f3d (dashboard: fixture), as HEAD expects`,
+      ok: true,
+    })
     await server.stop(true)
   })
 
   test("refuses one that reads the live machine, or does not say, since its pages show live data", async () => {
     for (const dashboard of ["live", "refused", undefined]) {
-      const server = serve(dashboard)
+      const server = serveHealth(dashboard)
       const api = `http://127.0.0.1:${server.port}`
-      const result = await fixtureOnly({ api, web: api })
+      const result = await stackIdentity({ api, web: api }, "screenshots", {
+        fixture: true,
+        head: HEAD,
+      })
       expect(result.ok).toBe(false)
       expect(result.detail).toContain(`reports dashboard: ${dashboard ?? "unknown"}, not fixture`)
       await server.stop(true)
@@ -124,15 +137,65 @@ describe("fixtureOnly", () => {
   })
 
   test("asks the web too, since its pages show the API it proxies to, whatever --api names", async () => {
-    const live = serve("live")
-    const fixture = serve("fixture")
+    const live = serveHealth("live")
+    const fixture = serveHealth("fixture")
     const web = `http://127.0.0.1:${live.port}`
     const api = `http://127.0.0.1:${fixture.port}`
-    const result = await fixtureOnly({ api, web })
+    const result = await stackIdentity({ api, web }, "screenshots", { fixture: true, head: HEAD })
     expect(result.ok).toBe(false)
     expect(result.detail).toContain(`${web} reports dashboard: live, not fixture`)
     await live.stop(true)
     await fixture.stop(true)
+  })
+
+  test("refuses a stack at another head, naming the version it runs and the one expected", async () => {
+    const server = serveHealth("fixture", "0.0.0-3e13863")
+    const api = `http://127.0.0.1:${server.port}`
+    for (const fixture of [true, false]) {
+      const result = await stackIdentity({ api, web: api }, "pages", { fixture, head: HEAD })
+      expect(result.ok).toBe(false)
+      expect(result.detail).toContain(`${api} runs 0.0.0-3e13863 (dashboard: fixture), not HEAD`)
+    }
+    await server.stop(true)
+  })
+
+  test("refuses a web and an API that are two stacks, naming each", async () => {
+    const older = serveHealth("fixture", "0.0.0-3e13863")
+    const newer = serveHealth("fixture")
+    const web = `http://127.0.0.1:${older.port}`
+    const api = `http://127.0.0.1:${newer.port}`
+    const result = await stackIdentity({ api, web }, "pages", { fixture: false, head: HEAD })
+    expect(result.ok).toBe(false)
+    expect(result.detail).toContain(
+      `${web} runs 0.0.0-3e13863 (dashboard: fixture) but ${api} runs 0.0.0-8064f3d (dashboard: fixture)`,
+    )
+    await older.stop(true)
+    await newer.stop(true)
+  })
+
+  test("a read-only check passes a stack that reads the live machine at the expected head", async () => {
+    const server = serveHealth("live")
+    const api = `http://127.0.0.1:${server.port}`
+    const result = await stackIdentity({ api, web: api }, "pages", { fixture: false, head: HEAD })
+    expect(result.ok).toBe(true)
+    expect(result.detail).toContain("(dashboard: live)")
+    await server.stop(true)
+  })
+
+  test("refuses a stack it cannot read, naming the answer", async () => {
+    const server = Bun.serve({
+      fetch: () => new Response("down", { status: 502 }),
+      hostname: "127.0.0.1",
+      port: 0,
+    })
+    const api = `http://127.0.0.1:${server.port}`
+    const result = await stackIdentity({ api, web: api }, "pages", { fixture: false, head: HEAD })
+    expect(result).toEqual({
+      check: "stack",
+      detail: `${api}/api/health answered 502`,
+      ok: false,
+    })
+    await server.stop(true)
   })
 })
 
