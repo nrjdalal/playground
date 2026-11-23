@@ -22,6 +22,7 @@ In chat the picture is a fenced block, since a table or a list of three or more 
 | A UI not yet built, or a demo                                              | an HTML page                                                            |
 | A PDF                                                                      | the PDF itself, attached                                                |
 | A job of several steps                                                     | a `progress` block of bars at the card's width, edited as steps land    |
+| A few steps and where each stands                                          | a `ui` block's steps list, drawn from a fixed catalog                   |
 | Something to look at, with no answer                                       | an update with text and files, read-only                                |
 | A plain update, or a ship or schema decision                               | its fields alone, under a plain title                                   |
 | An accept, apps, budget, clone, delete, grant, guard, own or root decision | its why as plain lines, one fact each, a delete's linking what it names |

@@ -39,13 +39,14 @@ On an update, Done types you `done`: edit the same card for more, which brings i
 
    Beside asks.md's diff, ASCII flow and before and after pair, two more fit:
 
-   | The item is about                                    | Its picture                                                                                                            |
-   | ---------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
-   | A number or a short comparison                       | a markdown table of three columns or fewer                                                                             |
-   | A UI not yet built, or a demo                        | an ASCII sketch of the page; one `html` attachment built by [HTML.md](references/HTML.md)                              |
-   | A PDF                                                | the PDF itself as one `pdf` attachment, by [HTML.md's A PDF](references/HTML.md#a-pdf)                                 |
-   | A code change past a few lines                       | its patch as a file, `git diff > x.diff`, which the viewer draws as a patch view                                       |
-   | A job of several steps (a plan, a lane, a PR series) | the **work status** `progress` block, on the dispatcher's one in-flight card, by [PROGRESS.md](references/PROGRESS.md) |
+   | The item is about                                      | Its picture                                                                                                            |
+   | ------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------- |
+   | A number or a short comparison                         | a markdown table of three columns or fewer                                                                             |
+   | A UI not yet built, or a demo                          | an ASCII sketch of the page; one `html` attachment built by [HTML.md](references/HTML.md)                              |
+   | A PDF                                                  | the PDF itself as one `pdf` attachment, by [HTML.md's A PDF](references/HTML.md#a-pdf)                                 |
+   | A code change past a few lines                         | its patch as a file, `git diff > x.diff`, which the viewer draws as a patch view                                       |
+   | A job of several steps (a plan, a lane, a PR series)   | the **work status** `progress` block, on the dispatcher's one in-flight card, by [PROGRESS.md](references/PROGRESS.md) |
+   | A few steps and where each stands, or bars on any card | a `ui` block's `steps` list or `progress` bars, by [UI.md](references/UI.md)                                           |
 
    Mermaid is to render once the Inbox takes it; until then, draw the flow in ASCII.
 
@@ -102,7 +103,7 @@ Draw each code or ASCII line up to `ASK_CODE_COLUMNS` (`packages/config/src/inbo
 The card shows a drawing at its 12px code size, and on a card narrower than its widest line shrinks the font to fit, down to 10px, before it scrolls sideways.
 Keep a drawing compact: several items or events go in a table, one row per item, over a tall chain of one event per line.
 A picture that still runs past the width becomes a table of three columns or fewer, or bullets.
-A `progress` block's lines are free of the width, since the card draws its bars at the card's own width ([PROGRESS.md](references/PROGRESS.md)).
+A `progress` block's lines, and a `ui` block's, are free of the width, since the card draws its bars and steps at the card's own width ([PROGRESS.md](references/PROGRESS.md), [UI.md](references/UI.md)).
 
 ## Example
 
