@@ -60,9 +60,9 @@ describe("step 1 and the rehearsal write the lines ship:merge reads, in its own 
     expect(await step1()).toContain(`\`${WAIVER_LABEL}\``)
   })
 
-  test("the rehearsal names its line as rehearsalLine reads it, PASS or not needed", async () => {
+  test("the rehearsal names its line as rehearsalLine reads it, PASS in its box or not needed", async () => {
     const text = await skill()
-    expect(text).toContain(`\`${rehearsalLine("<sha>", "PASS")}\``)
+    expect(text).toContain(`\`${rehearsalLine("<sha>", "PASS", "<box>")}\``)
     expect(text).toContain(`\`${rehearsalLine("<sha>", "not needed")}\``)
   })
 })
