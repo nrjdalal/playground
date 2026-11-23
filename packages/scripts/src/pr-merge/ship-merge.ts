@@ -50,6 +50,7 @@ export type ShipFacts = {
   machine: string
   // The ship marker on GitHub while it stands, null when none is set or it has lapsed.
   marker: Marker | null
+  rehearsalBox: string | null
   shipper: string
   state: string
   // The version this ship tags: the last tag's patch plus one.
@@ -194,6 +195,7 @@ export async function shipFactsOf(
   n: number,
   now = Date.now(),
   ask: Run = runPlayground,
+  _temps: string[] = [],
 ): Promise<ShipFacts> {
   const view = JSON.parse(
     await gh(run, [
@@ -226,6 +228,7 @@ export async function shipFactsOf(
     head: view.headRefOid,
     machine: thisMachine(),
     marker: stands(marker, now) ? marker : null,
+    rehearsalBox: null,
     shipper: shipperOf(),
     state: view.state,
     version: nextVersion(tag),
@@ -238,8 +241,9 @@ export async function shipMerge(
   repo: string,
   n: number,
   ask: Run = runPlayground,
+  temps: string[] = [],
 ): Promise<{ refusals: string[] } | { sha: string }> {
-  const facts = await shipFactsOf(run, repo, n, Date.now(), ask)
+  const facts = await shipFactsOf(run, repo, n, Date.now(), ask, temps)
   const refusals = shipRefusals(facts)
   if (refusals.length > 0) return { refusals }
   await gh(run, [

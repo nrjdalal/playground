@@ -14,5 +14,5 @@ export const WAIVER_LABEL = "Ship everything now, skip the new-user check this o
 // The results a rehearsal line may hold for ship:merge to go on: it passed, or the candidate changes no update path, so none was needed.
 export const REHEARSAL_RESULTS = ["PASS", "not needed"]
 
-export const rehearsalLine = (sha: string, result: string): string =>
+export const rehearsalLine = (sha: string, result: string, _box?: string): string =>
   `Invitee rehearsal at ${sha}: ${result}`

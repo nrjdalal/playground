@@ -17,6 +17,11 @@ export function clearRehearsal(dir: string, tmp = tmpdir()): string | null {
   return removeScratch(dir, tmp)
 }
 
+// Red-first skeleton, built in the next commit.
+export function rehearsalBoxRefusal(_dir: string, _temps: string[] = []): string | null {
+  throw new Error("not built yet")
+}
+
 if (import.meta.main) {
   const [verb, dir] = process.argv.slice(2)
   if (verb === "new" && !dir) console.log(newRehearsal())
