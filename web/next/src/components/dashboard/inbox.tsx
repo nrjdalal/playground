@@ -2375,7 +2375,8 @@ function TabRow({
 }) {
   const more = (MORE as readonly Tab[]).includes(tab) || tab === "preview"
   return (
-    <div className={cn(STICKY_HEADER, OPEN_HEADER, "flex items-center gap-2 py-1.5")}>
+    // the row is the Tabs' first child, never a last row, so its line always shows, over STICKY_HEADER's rule for a shut last row
+    <div className={cn(STICKY_HEADER, OPEN_HEADER, "flex items-center gap-2 py-1.5 after:block!")}>
       <TabsList className="min-w-0 overflow-x-auto">
         {TABS.map((place) => (
           <TabsTrigger key={place} value={place} className="flex-none text-xs">
@@ -2447,7 +2448,7 @@ function ShelfEmpty({ place }: { place: Shelf }) {
 function InboxLoading() {
   return (
     <section aria-busy aria-label="Inbox" className="@container flex flex-col gap-3">
-      <Tabs value="inbox">
+      <Tabs className="gap-0" value="inbox">
         <TabRow counts={{}} onPick={() => {}} tab="inbox" />
       </Tabs>
       <div className="text-muted-foreground grid place-items-center pt-8">
@@ -2644,7 +2645,9 @@ export function Inbox({ viewing }: { viewing: boolean }) {
     <InboxRefsContext value={cardOf}>
       <section aria-label="Inbox" className="@container flex flex-col gap-3">
         {!writes.send && <ReadOnlyLine />}
+        {/* no gap under the tab row, so the cards start as far under it as they did under the open row */}
         <Tabs
+          className="gap-0"
           value={tab}
           // the three tabs pick themselves; More's shelves come from its menu alone
           onValueChange={(value: string) => {
@@ -2652,10 +2655,10 @@ export function Inbox({ viewing }: { viewing: boolean }) {
           }}
         >
           <TabRow actions={actions || null} counts={counts} onPick={setTab} tab={tab} />
-          <span className="sr-only">{summary ?? "All caught up"}</span>
           {bulkError && <p className="text-destructive pt-4 text-xs">{bulkError}</p>}
           {/* every panel stays mounted while another shows, so a card keeps what it holds: a draft typed, a picked option, a half-set Later, a reopened card */}
           <TabsContent value="inbox" keepMounted className={SHELF_PANEL}>
+            <span className="sr-only">{summary ?? "All caught up"}</span>
             {rows.length === 0 ? (
               <ShelfEmpty place="inbox" />
             ) : (
