@@ -1,9 +1,10 @@
 import { homedir, constants } from "node:os"
 import { dirname, join } from "node:path"
 
+import { peerEnvPath } from "../local-model/live"
 import { engineData, REPO, sendAs } from "../ops-job/job"
 import { beat } from "../ops-tick/tick"
-import { JOB, keep } from "./relay"
+import { envFile, JOB, keep } from "./relay"
 
 const data = engineData(JOB)
 
@@ -27,22 +28,24 @@ for (const name of ["SIGHUP", "SIGINT", "SIGTERM"] as const)
   })
 const startedAt = new Date()
 const tell = sendAs(JOB)
-await keep({
+// a stop on a .env that does not read is the job's last stderr line, which ops-up reports
+const failed = await keep({
   checkout,
   data,
-  envText: () =>
-    Bun.file(join(REPO, ".env"))
-      .text()
-      .catch(() => ""),
+  envText: envFile(peerEnvPath(REPO)),
   home: process.env.HOME || homedir(),
   notify: (text) => tell("ops", text),
   signal: stop.signal,
-})
+}).then(
+  () => undefined,
+  (error: Error) => error.message,
+)
+if (failed) console.error(`${JOB}: ${failed}`)
 await beat(
   join(data, "ops", `${JOB}.json`),
   startedAt,
   new Date(),
-  `loop exited: ${signal?.slice(3) ?? "stopped"}`,
+  failed ? `stopped: ${failed}` : `loop exited: ${signal?.slice(3) ?? "stopped"}`,
   JOB,
 )
-process.exit(signal ? 128 + constants.signals[signal] : 0)
+process.exit(signal ? 128 + constants.signals[signal] : failed ? 1 : 0)

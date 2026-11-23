@@ -139,17 +139,12 @@ export const JOBS: Record<string, Job> = {
       "Holds an ssh tunnel from this machine's loopback ports 18000 and 18001 to the model servers on the peer's 8000 and 8001, loopback at both ends.",
     schedule: { always: true },
   }),
-  // It runs from the Dashboard's checkout, whose .env names the peers (PLAYGROUND_PEERS) the System page reads.
-  "ops-peer-relay": terminal(
-    "ops-peer-relay",
-    `${bunJob("ops-peer-relay", "{dashboard}")} --data {data}`,
-    {
-      cwd: "{dashboard}",
-      description:
-        "Copies playground send's lines between this machine and each peer PLAYGROUND_PEERS names, over ssh, so a session on one machine reads a message from the other.",
-      schedule: { always: true },
-    },
-  ),
+  // It runs from the main checkout and reads the peers (PLAYGROUND_PEERS) from the Dashboard's checkout's .env by path, since a start there during a roll's reset is lost.
+  "ops-peer-relay": terminal("ops-peer-relay", `${bunJob("ops-peer-relay")} --data {data}`, {
+    description:
+      "Copies playground send's lines between this machine and each peer PLAYGROUND_PEERS names, over ssh, so a session on one machine reads a message from the other.",
+    schedule: { always: true },
+  }),
   // launchd holds it and it runs from the Dashboard's checkout, so a main checkout wiped with its herdr config and scripts still has its restore.
   "ops-restore": {
     ...launchd("ops-restore", {

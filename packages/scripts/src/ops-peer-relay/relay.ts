@@ -256,12 +256,18 @@ const sleep = (ms: number, signal: AbortSignal) =>
     signal.addEventListener("abort", () => (clearTimeout(timer), done()), { once: true })
   })
 
-export const envFile = (_path: string) => async (): Promise<string> => ""
+// The .env's text at path, read again at each call; a missing or unreadable file rejects with a line naming the path, which stops keep.
+export const envFile = (path: string) => (): Promise<string> =>
+  Bun.file(path)
+    .text()
+    .catch((error: NodeJS.ErrnoException) => {
+      throw new Error(`${path} does not read: ${error.code ?? error.message}`)
+    })
 
 export type KeepOptions = {
   checkout: string
   data: string
-  // the .env's text, read again at each start, so a peer set later takes effect with no restart
+  // the .env's text, read again at each start, so a peer set later takes effect with no restart; a rejection stops the loop, which then throws it
   envText: () => Promise<string>
   home: string
   maxWaitMs?: number
@@ -310,11 +316,23 @@ export async function keep({
   path = join(data, "ops", `${JOB}.json`),
   pollMs,
   replyMs,
-  signal,
+  signal: outer,
   steadyMs = 60_000,
   timerMs = 60_000,
   wait = sleep,
 }: KeepOptions): Promise<void> {
+  const halt = new AbortController()
+  const signal = AbortSignal.any([outer, halt.signal])
+  let failed: Error | undefined
+  const clusterNow = () =>
+    envText().then(
+      (text) => clusterOf(envKeysOf(text), home),
+      (error: Error) => {
+        failed ??= error
+        halt.abort()
+        return { why: error.message }
+      },
+    )
   const startedAt = new Date()
   const states = new Map<string, string>()
   let writes = Promise.resolve()
@@ -338,7 +356,7 @@ export async function keep({
     let next = minWaitMs
     let down = false
     while (!signal.aborted) {
-      const cluster = clusterOf(envKeysOf(await envText()), home)
+      const cluster = await clusterNow()
       if ("why" in cluster) return void states.delete(name)
       const peer = cluster.peers.find((p) => p.name === name)
       if (!peer) return void states.delete(name)
@@ -387,7 +405,8 @@ export async function keep({
     }
   }
   while (!signal.aborted) {
-    const cluster = clusterOf(envKeysOf(await envText()), home)
+    const cluster = await clusterNow()
+    if (failed) break
     if ("why" in cluster) await say(JOB, `down: ${cluster.why}`)
     else if (!cluster.peers.length) {
       states.delete(JOB)
@@ -408,4 +427,5 @@ export async function keep({
   await Promise.all(running.values())
   clearInterval(timer)
   await writes
+  if (failed) throw failed
 }
