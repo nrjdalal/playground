@@ -256,6 +256,8 @@ const sleep = (ms: number, signal: AbortSignal) =>
     signal.addEventListener("abort", () => (clearTimeout(timer), done()), { once: true })
   })
 
+export const envFile = (_path: string) => async (): Promise<string> => ""
+
 export type KeepOptions = {
   checkout: string
   data: string

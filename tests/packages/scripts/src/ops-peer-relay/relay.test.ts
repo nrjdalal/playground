@@ -11,6 +11,7 @@ import {
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
+import { peerEnvPath } from "../../../../../packages/scripts/src/local-model/live"
 import {
   appendOnce,
   HELLO,
@@ -18,6 +19,7 @@ import {
 } from "../../../../../packages/scripts/src/ops-peer-relay/queue"
 import {
   clusterOf,
+  envFile,
   envKeysOf,
   type Far,
   keep,
@@ -600,5 +602,66 @@ describe("the relay job's loop (PG-2444)", () => {
     stop.abort()
     await running
     expect(samples.every((s) => s === "idle: PLAYGROUND_PEERS names no peer")).toBe(true)
+  })
+})
+
+describe("the relay's .env, read from the Dashboard's checkout (PG-2897)", () => {
+  test("reads the peers from the Dashboard's checkout's .env while it runs from another folder", async () => {
+    const { here, there } = machines("desk-env")
+    const main = join(scratch, "desk-env", "main")
+    const desk = join(scratch, "desk-env", "desk")
+    const key = join(desk, "key")
+    for (const dir of [main, desk]) mkdirSync(dir, { recursive: true })
+    writeFileSync(key, "fake\n")
+    writeFileSync(join(main, ".env"), "PLAYGROUND_PEERS=\n")
+    writeFileSync(
+      join(desk, ".env"),
+      `PLAYGROUND_PEERS=${PEER.name}=${PEER.target}\nPLAYGROUND_PEER_KEY=${key}\n`,
+    )
+    const opened: string[] = []
+    const stop = new AbortController()
+    const running = keep({
+      checkout: main,
+      data: here,
+      envText: envFile(peerEnvPath(main, () => desk)),
+      home: "/h",
+      maxWaitMs: 200,
+      minWaitMs: 20,
+      notify: async () => {},
+      open: (openedKey, peer, from) => {
+        opened.push(`${openedKey} ${peer.target}`)
+        return agentFar(there, from)
+      },
+      pollMs: 20,
+      replyMs: 5_000,
+      signal: stop.signal,
+      wait: (ms) => Bun.sleep(ms),
+    })
+    await until(() => (opened.length ? true : "no link"), 10_000, "a link to the desk's peer")
+    stop.abort()
+    await running
+    expect(process.cwd()).not.toBe(desk)
+    expect(opened[0]).toBe(`${key} ${PEER.target}`)
+  })
+
+  test("a missing or unreadable .env stops the relay with a line naming its path", async () => {
+    const { here } = machines("no-env")
+    const missing = join(scratch, "no-env", "desk", ".env")
+    const unreadable = join(scratch, "no-env", "folder.env")
+    mkdirSync(unreadable, { recursive: true })
+    for (const path of [missing, unreadable]) {
+      await expect(envFile(path)()).rejects.toThrow(path)
+      const running = keep({
+        checkout: "/c",
+        data: here,
+        envText: envFile(path),
+        home: "/h",
+        maxWaitMs: 200,
+        notify: async () => {},
+        signal: new AbortController().signal,
+        wait: (ms) => Bun.sleep(ms),
+      })
+      await expect(running).rejects.toThrow(`${path} does not read`)
+    }
   })
 })
