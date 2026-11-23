@@ -248,7 +248,7 @@ export function hostedSettings(path = FACTORY_SETTINGS): Record<string, unknown>
 
 export type HostDeps = {
   exists: (path: string) => boolean
-  // The login a cloud start runs on (seat-login.ts): the stored one, or the own account's seat token once the stored login reads stale, empty or ended; none reads as the stored one.
+  // The login a cloud start runs on (seat-login.ts): the stored one, or a seat token once the stored login reads stale, empty, ended or parked; none reads as the stored one.
   login?: () => HostedLogin
   // The local models the composer's menu offers and their server (org.ts).
   local: { models: LocalModel[]; url: string }
@@ -318,12 +318,13 @@ export class SdkHost {
     this.model = model
     this.effort = null
     const login = local ? {} : (this.deps.login?.() ?? {})
-    this.loginCause = login.token ? null : (login.cause ?? null)
+    // a parked login that stays still works, so its cause is told, never shown as an expired login
+    this.loginCause = login.token || login.parked ? null : (login.cause ?? null)
     if (login.token)
       console.error(
         `${SDK_PROBE} starts on ${login.email}'s seat token: the stored login has no live reading`,
       )
-    if (this.loginCause) console.error(`${SDK_PROBE}: ${this.loginCause}`)
+    if (login.cause && !login.token) console.error(`${SDK_PROBE}: ${login.cause}`)
     const stream = this.deps.query({
       options: {
         allowDangerouslySkipPermissions: true,

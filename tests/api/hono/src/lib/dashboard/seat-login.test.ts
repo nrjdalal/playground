@@ -6,6 +6,7 @@ import { join } from "node:path"
 import {
   hostedLogin,
   machineHostedLogin,
+  seatAccounts,
   type SeatIo,
   seatIo,
   seatService,
@@ -242,5 +243,26 @@ exit 44
       JSON.stringify({ "usage.keychainService": "acme-claude" }),
     )
     expect(seatService(data)).toBe("acme-claude")
+  })
+
+  test("the accounts are the login's usage.accounts Claude rows, and none before a login is named (PG-2931)", () => {
+    const data = join(dir, "accounts-data")
+    expect(seatAccounts(data)).toEqual([])
+    mkdirSync(join(data, "extensions", "me", ".git"), { recursive: true })
+    writeFileSync(join(data, "extensions", "login"), "me\n")
+    writeFileSync(
+      join(data, "extensions", "me", "settings.json"),
+      JSON.stringify({
+        "usage.accounts": [
+          { email: EMAIL, parkedUntil: "2026-11-30T00:00:00Z" },
+          { email: "picked@example.test" },
+          { label: "zai", provider: "glm" },
+        ],
+      }),
+    )
+    expect(seatAccounts(data)).toEqual([
+      { email: EMAIL, parkedUntil: "2026-11-30T00:00:00Z" },
+      { email: "picked@example.test" },
+    ])
   })
 })

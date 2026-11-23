@@ -10,6 +10,7 @@ import STATUSES from "../../../../scripts/roster-statuses.json"
 import { leadName } from "../ops-session-resume/resume"
 import { factoryRepoOf } from "../playground/setting"
 import { writeAtomic } from "../write-atomic"
+import { splitAccounts } from "./split"
 
 export type Run = (
   argv: string[],
@@ -196,7 +197,7 @@ export async function forecast(ctx: Context): Promise<Record<string, number>> {
   return out
 }
 
-// The accounts login-flip.py's split gives a share of new sessions while it is under 30 minutes old, as spawn.sh reads it, else usage.json's account; each by its usage.accounts label, else `account <n>` by its row, else `unlisted <n>` in the order met, never its address.
+// The accounts splitAccounts names, each by its usage.accounts label, else `account <n>` by its row, else `unlisted <n>` in the order met, never its address.
 const pickable = async (ctx: Context): Promise<Map<string, string>> => {
   const policy = await readPolicy(ctx.data)
   const rows =
@@ -208,15 +209,11 @@ const pickable = async (ctx: Context): Promise<Map<string, string>> => {
     const at = rows.findIndex((row) => accountKey(row).toLowerCase() === account)
     return at === -1 ? `unlisted ${++unlisted}` : (rows[at]!.label ?? `account ${at + 1}`)
   }
-  const split = (await readJson<Json>(join(ctx.ops, "usage", "login-flip.json"), {})).split as Json
-  const shares =
-    typeof split?.at === "number" && seconds(ctx) - split.at < 1800 ? split.shares : null
-  const picked =
-    shares && typeof shares === "object"
-      ? Object.entries(shares).flatMap(([a, share]) => (Number(share) > 0 ? [a] : []))
-      : [(await readJson<Json>(join(ctx.data, "usage.json"), {})).account].filter(
-          (a): a is string => typeof a === "string",
-        )
+  const picked = splitAccounts(
+    await readJson<Json>(join(ctx.ops, "usage", "login-flip.json"), {}),
+    await readJson<Json>(join(ctx.data, "usage.json"), {}),
+    seconds(ctx),
+  )
   return new Map(picked.map((a) => [a.toLowerCase(), labelOf(a.toLowerCase())]))
 }
 
