@@ -1701,7 +1701,9 @@ export function InboxCard({
           setPicking={setPicking}
         />
       )}
+      {/* the relay carries no Plan, so the hosted build offers neither it nor Planned's Move back */}
       {buttons.includes("plan") &&
+        !config.hosted &&
         verb(
           "Plan",
           "onto the Planned shelf, held for a later start; its poster is told nothing, and it waits as before",
@@ -1716,6 +1718,7 @@ export function InboxCard({
           () => void onAnswer("archive"),
         )}
       {buttons.includes("moveBack") &&
+        !(config.hosted && shelf === "planned") &&
         verb("Move back", "back to your list, to answer it again", <RiInboxUnarchiveLine />, () => {
           onBack?.()
           void (shelf === "planned"
