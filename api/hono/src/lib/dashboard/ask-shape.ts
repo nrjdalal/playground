@@ -25,7 +25,10 @@ export type ShapeHint =
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value)
 
-// Pure: the characters in the longest line inside a text's code blocks, counted by code point, so a box-drawing character counts as one; a diff block is skipped, since the card wraps it, and a progress block, which the card draws at its own width.
+// The fenced block's language a card draws from the ui catalog (@packages/config/ui-spec).
+const UI_LANGUAGE = "ui"
+
+// Pure: the characters in the longest line inside a text's code blocks, counted by code point, so a box-drawing character counts as one; a diff block is skipped, since the card wraps it, and a progress or a ui block, which the card draws at its own width.
 const longestCodeLine = (text: string): number => {
   let inside = false
   let skipped = false
@@ -33,7 +36,11 @@ const longestCodeLine = (text: string): number => {
   for (const line of text.split("\n")) {
     const fence = line.match(/^\s*```\s*(\S*)/)
     if (fence) {
-      skipped = !inside && (fence[1]!.toLowerCase() === "diff" || fence[1] === PROGRESS_LANGUAGE)
+      skipped =
+        !inside &&
+        (fence[1]!.toLowerCase() === "diff" ||
+          fence[1] === PROGRESS_LANGUAGE ||
+          fence[1] === UI_LANGUAGE)
       inside = !inside
     } else if (inside && !skipped) longest = Math.max(longest, [...line].length)
   }
@@ -135,8 +142,6 @@ export function progressRefusal(input: unknown): string | null {
 }
 
 // A ui block, its content between its fences, in order.
-const UI_LANGUAGE = "ui"
-
 const uiBlocks = (text: string): string[] => {
   const blocks: string[] = []
   let block: string[] | null = null
