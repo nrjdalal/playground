@@ -386,14 +386,71 @@ describe("a progress block", () => {
     }
   })
 
-  test("a block that does not read stays the plain code block, as written", () => {
+  test("a block that does not read stays the plain code block, as written, with its reason under it (PG-2722)", () => {
     for (const card of [true, false]) {
       const html = shown("```progress\nYard channel | 140 | Posts | 1:00 am\n```", card)
       expect(html).not.toContain('role="progressbar"')
       expect(html).toContain('data-slot="code-block"')
       expect(html).toContain('data-language="progress"')
       expect(html).toContain("Yard channel | 140 | Posts | 1:00 am")
+      expect(html).toContain("Shown as code: line 1 has a percent outside 0 to 100")
     }
+  })
+})
+
+describe("a ui block (PG-2722)", () => {
+  const fence = (spec: unknown) => ["```ui", JSON.stringify(spec), "```"].join("\n")
+  const shown = (text: string) =>
+    decode(
+      renderToStaticMarkup(createElement(TranscriptMarkdown, { card: true }, text)),
+    ).replaceAll("&quot;", '"')
+
+  test("a steps spec draws each step on a card, not the code", () => {
+    const html = shown(
+      fence({
+        type: "steps",
+        steps: [
+          { label: "Schema", status: "done" },
+          { label: "Render", status: "working" },
+        ],
+      }),
+    )
+    expect(html).not.toContain('data-slot="code-block"')
+    expect(html).not.toContain("Shown as code")
+    expect(html).toContain(">Schema<")
+    expect(html).toContain(">Render<")
+  })
+
+  test("a progress spec draws its bars, as the progress shorthand does", () => {
+    const html = shown(
+      fence({ type: "progress", items: [{ name: "Build", on: "Parser", percent: 60 }] }),
+    )
+    expect(html).not.toContain('data-slot="code-block"')
+    expect(html).toContain('aria-valuenow="60"')
+    expect(html).toContain(">Parser<")
+  })
+
+  test("an unknown type shows the block as code with its reason under it", () => {
+    const html = shown(fence({ type: "chart", points: [1, 2] }))
+    expect(html).toContain('data-slot="code-block"')
+    expect(html).toContain('data-language="ui"')
+    expect(html).toContain(
+      'Shown as code: the ui block holds an unknown type "chart", one of progress or steps',
+    )
+  })
+
+  test("an unknown prop shows the block as code with its reason under it", () => {
+    const html = shown(
+      fence({ type: "steps", steps: [{ color: "red", label: "A", status: "done" }] }),
+    )
+    expect(html).toContain('data-slot="code-block"')
+    expect(html).toContain('Shown as code: step 1 has an unknown prop "color"')
+  })
+
+  test("any other fenced block draws as code with no line under it", () => {
+    const html = shown('```json\n{"type": "steps"}\n```')
+    expect(html).toContain('data-slot="code-block"')
+    expect(html).not.toContain("Shown as code")
   })
 })
 
