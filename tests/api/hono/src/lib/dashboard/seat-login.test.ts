@@ -70,6 +70,7 @@ describe("hostedLogin", () => {
     seat: string | null,
     asked: [string, string][] = [],
   ): SeatIo => ({
+    accounts: () => [],
     config: () => CONFIG,
     now: () => NOW,
     read: (path) => files[path] ?? null,
@@ -138,6 +139,60 @@ describe("hostedLogin", () => {
 
   test("a config that names no account keeps today's start", () => {
     expect(hostedLogin({ ...io({}, TOKEN), config: () => null }, "/data")).toEqual({})
+  })
+
+  // #2931: a stored login parked until a later time reads as not live, so the hosted session moves to the seat token of an account the split can pick
+  const PICKED = "picked@example.test"
+  const later = new Date(NOW + 86_400_000).toISOString()
+  const parkedIo = (
+    parkedUntil: string | undefined,
+    seats: Record<string, string>,
+    asked: [string, string][] = [],
+  ): SeatIo => ({
+    ...io(
+      {
+        [at("/data", "login-flip.json")]: JSON.stringify({
+          split: { at: NOW / 1000 - 60, shares: { [EMAIL]: 0, [PICKED]: 1 } },
+        }),
+        [at("/data", "stored-login.json")]: stored(5),
+      },
+      null,
+    ),
+    accounts: () => [{ email: EMAIL, ...(parkedUntil && { parkedUntil }) }, { email: PICKED }],
+    seat: (service, email) => {
+      asked.push([service, email])
+      return seats[email] ?? null
+    },
+  })
+
+  test("a parked stored login moves to the seat token of the account the split picks", () => {
+    const asked: [string, string][] = []
+    expect(hostedLogin(parkedIo(later, { [PICKED]: TOKEN }, asked), "/data")).toEqual({
+      email: PICKED,
+      token: TOKEN,
+    })
+    expect(asked).toEqual([["acme-claude", PICKED]])
+  })
+
+  test("a parked stored login with no seat token for a picked account stays on the stored login and names why", () => {
+    expect(hostedLogin(parkedIo(later, { [EMAIL]: TOKEN }), "/data")).toEqual({
+      cause: `${EMAIL} is parked until ${later} (usage.accounts parkedUntil), and the Keychain holds no acme-claude item for ${PICKED}, the account the split picks, so it stays on the stored login. \`playground accounts add\` keeps a seat token for it`,
+      email: EMAIL,
+      parked: true,
+    })
+  })
+
+  test("a live stored login that is not parked keeps today's start, and the Keychain is never read", () => {
+    const asked: [string, string][] = []
+    expect(hostedLogin(parkedIo(undefined, { [PICKED]: TOKEN }, asked), "/data")).toEqual({})
+    expect(asked).toEqual([])
+  })
+
+  test("a parkedUntil in the past reads as live", () => {
+    const asked: [string, string][] = []
+    const past = new Date(NOW - 60_000).toISOString()
+    expect(hostedLogin(parkedIo(past, { [PICKED]: TOKEN }, asked), "/data")).toEqual({})
+    expect(asked).toEqual([])
   })
 })
 

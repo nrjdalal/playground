@@ -1079,4 +1079,69 @@ describe("the capacity gate refuses and spawns nothing", () => {
       `the usage gate holds it: --account spare@example.com is parked until ${until} (usage.accounts parkedUntil).`,
     )
   })
+
+  // #2931: a bare start whose own login, the stored one, is parked moves to the seat token of the account the split picks, as the hosted session does, and refuses while the Keychain holds none for it
+  const parkedOwnFiles = (home: string) => {
+    storedLogin("own@example.com", 20)(home)
+    writeFileSync(
+      join(home, ".playground", "ops", "usage", "login-flip.json"),
+      JSON.stringify({
+        seen: {
+          "factory@example.com": {
+            at: Date.now() / 1000 - 300,
+            week: 40,
+            weekReset: Date.now() / 1000 + 5 * 86_400,
+          },
+        },
+        split: { at: Date.now() / 1000 - 60, shares: { "factory@example.com": 1 } },
+      }),
+    )
+  }
+  const parkedOwnEnv = (env: object = {}) => ({
+    CLAUDE_JSON: ownLogin,
+    PACE_OFF_UNTIL: offUntilUtc,
+    SETTINGS_JSON: JSON.stringify({
+      "usage.accounts": [
+        { email: "own@example.com", parkedUntil: until },
+        { email: "factory@example.com" },
+      ],
+    }),
+    USAGE_JSON: login("own@example.com", 20),
+    ...env,
+  })
+
+  test("a bare start whose stored login is parked starts on the seat token of the account the split picks", async () => {
+    const r = await spawn(
+      ["runner", "runner-calm-heron", "b.md"],
+      [],
+      parkedOwnEnv(),
+      script,
+      undefined,
+      parkedOwnFiles,
+    )
+    expect(r.code).toBe(0)
+    expect(r.out).toContain(
+      "no --account, so it starts on factory@example.com, next in the account split (100% of new sessions): its week is at 40% (login-flip.json seen)",
+    )
+    expect(r.security).toContain(
+      "find-generic-password -s playground-claude-oauth -a factory@example.com",
+    )
+    expect(launchOf(r)).toContain("-a factory@example.com -w")
+  })
+
+  test("a bare start whose stored login is parked refuses while the Keychain holds no seat token for the account the split picks", async () => {
+    const r = await spawn(
+      ["runner", "runner-calm-heron", "b.md"],
+      [],
+      parkedOwnEnv({ FAKE_NO_ITEM: "1" }),
+      script,
+      undefined,
+      parkedOwnFiles,
+    )
+    expect(r.code).not.toBe(0)
+    expect(placing(r)).toEqual([])
+    expect(r.err).toContain(
+      "the Keychain holds no playground-claude-oauth item for factory@example.com",
+    )
+  })
 })

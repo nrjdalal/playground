@@ -63,9 +63,11 @@ export function storedLoginOf(
 }
 
 // The login the hosted session starts on: the stored one (no token) while it reads live, else the own account's kept seat token; cause is set when the stored login has ended and no seat token is kept, the words spawn.sh refuses with.
-export type HostedLogin = { cause?: string; email?: string; token?: string }
+export type HostedLogin = { cause?: string; email?: string; parked?: true; token?: string }
 
 export type SeatIo = {
+  // usage.accounts' Claude rows as the login's settings set them
+  accounts: () => { email: string; parkedUntil?: string }[]
   config: () => string | null
   now: () => number
   read: (path: string) => string | null
@@ -117,6 +119,7 @@ export const seatService = (data: string): string | null => {
 export const SEAT_READ_MS = 5_000
 
 export const seatIo: SeatIo = {
+  accounts: () => [],
   config: () => readText(claudeConfigFile()),
   now: Date.now,
   read: readText,
