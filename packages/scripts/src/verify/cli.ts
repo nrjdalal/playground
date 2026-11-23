@@ -18,7 +18,7 @@ import {
   dashboardSocket,
   ended,
   fixtureDirOf,
-  fixtureOnly,
+  FIXTURE_CHECKS,
   health,
   type Label,
   LABELS,
@@ -32,6 +32,7 @@ import {
   SHOT_VIEWPORTS,
   signIn,
   signOut,
+  stackIdentity,
   strayRoutes,
   system,
   type Target,
@@ -214,7 +215,7 @@ a call, or all.
 Options
   --web <url>      the web base URL, given with --api (default: this worktree's stack, from portless)
   --api <url>      the API base URL
-  --expect <rev>   the commit or version /api/health must report (default: HEAD)
+  --expect <rev>   the commit or version the stack must run (default: HEAD)
   --label <side>   screenshots: before (the change's base) or after (the change), required
   --out <dir>      where screenshots go (default: <tmp>/playground-verify)
   --json           print the results as JSON
@@ -222,7 +223,12 @@ Options
 Beyond the agent sign-in, which it signs out of again, and send-top, send-focus, slash-menu,
 reply-focus, stream-renders, typing-lag and upload-keep, which a stack that reads live data
 refuses, and aside-bar's row jump, which skips one, it only reads, so it is safe against the
-live dashboard.`
+live dashboard.
+
+Every check but map and memory, which read no stack, first asks /api/health on the web and the
+API and refuses, naming what it found, a web and an API that are two stacks, a stack at another
+head than --expect, and for screenshots, cls, send-top, send-focus, slash-menu, reply-focus,
+stream-renders, typing-lag and upload-keep, a stack that does not read the fixture.`
 
 const parse = () => {
   try {
@@ -264,6 +270,17 @@ if (check === "screenshots" && !label) {
   console.error(`screenshots needs --label before or --label after\n\n${USAGE}`)
   process.exit(1)
 }
+
+// The head every check's stack must run, read once: the commit or version --expect names, HEAD by default.
+const head = resolveExpectation(values.expect)
+
+// A fixture check's stack, asked again within all, where a stack that reads live data skips the check rather than failing the run.
+const fixtureStack = (at: Target, name: string) => stackIdentity(at, name, { fixture: true, head })
+const skipped = (check: string, { detail }: Result): Result => ({
+  check,
+  detail: `skipped: ${detail}`,
+  ok: true,
+})
 
 // portless get in the folder portlessDir() picks, so the URL names the 1355 fallback's https while only it serves, never an idle ~/.portless's http.
 const portless = (name: string): string => {
@@ -365,10 +382,8 @@ const pages = (at: Target) =>
   )
 
 const screenshots = (at: Target, label: Label) =>
-  guard("screenshots", async () => {
-    const source = await fixtureOnly(at)
-    if (!source.ok) return source
-    return browse(at, "screenshots", async (browser) => {
+  guard("screenshots", async () =>
+    browse(at, "screenshots", async (browser) => {
       await mkdir(values.out, { recursive: true })
       // sign-in opens /robots.txt first, so it is warmed first
       const warm: Warm = { done: new Set(), fetch: warmFetch }
@@ -387,8 +402,8 @@ const screenshots = (at: Target, label: Label) =>
         }
       }
       return results
-    })
-  })
+    }),
+  )
 
 // Each route loads cold then warm in a browser of its own, whose init scripts (the observer, and for a no-roster load the agents read without its roster) set what it sees; a result names its case after the load.
 const shiftsIn = async (
@@ -440,9 +455,8 @@ const shiftsIn = async (
 // The init scripts are files because agent-browser takes one by path; they go when the run does. The routes a roster changes load again as a stack with no roster file would show them, and every route again as one whose second dispatcher is on the roster but down (its stored sidebar holds no row for it). Within all, a stack that reads live data (the live dashboard) skips it rather than failing.
 const layoutShifts = (at: Target, inAll = false) =>
   guard("cls", async () => {
-    const source = await fixtureOnly(at, "cls")
-    if (!source.ok)
-      return inAll ? { ...source, detail: `skipped: ${source.detail}`, ok: true } : source
+    const source = inAll ? await fixtureStack(at, "cls") : null
+    if (source && !source.ok) return skipped("cls", source)
     const observer = join(tmpdir(), `playground-verify-cls-${process.pid}.js`)
     const noRoster = join(tmpdir(), `playground-verify-cls-no-roster-${process.pid}.js`)
     const secondDown = join(tmpdir(), `playground-verify-cls-second-down-${process.pid}.js`)
@@ -484,10 +498,8 @@ const ROOT = join(import.meta.dir, "../../../..")
 const fixture = values.web || values.api ? null : fixtureDirOf(process.env, ROOT)
 
 const sendTops = (at: Target) =>
-  guard("send-top", async () => {
-    const source = await fixtureOnly(at, "send-top")
-    if (!source.ok) return source
-    return browse(at, "send-top", async (browser) => {
+  guard("send-top", async () =>
+    browse(at, "send-top", async (browser) => {
       await browser.signIn(at)
       const results: Result[] = []
       for (const viewport of CHAT_VIEWPORTS) {
@@ -498,14 +510,13 @@ const sendTops = (at: Target) =>
         )
       }
       return results
-    })
-  })
+    }),
+  )
 
 const slashMenus = (at: Target, inAll = false) =>
   guard("slash-menu", async () => {
-    const source = await fixtureOnly(at, "slash-menu")
-    if (!source.ok)
-      return inAll ? { ...source, detail: `skipped: ${source.detail}`, ok: true } : source
+    const source = inAll ? await fixtureStack(at, "slash-menu") : null
+    if (source && !source.ok) return skipped("slash-menu", source)
     return browse(at, "slash-menu", async (browser) => {
       await browser.signIn(at)
       const results: Result[] = []
@@ -517,15 +528,16 @@ const slashMenus = (at: Target, inAll = false) =>
 
 const replyFocuses = (at: Target, inAll = false) =>
   guard("reply-focus", async () => {
-    const source = fixture
-      ? await fixtureOnly(at, "reply-focus")
-      : {
+    const source = !fixture
+      ? {
           check: "reply-focus",
           detail: "needs this checkout's own stack, not --web and --api",
           ok: false,
         }
-    if (!source.ok)
-      return inAll ? { ...source, detail: `skipped: ${source.detail}`, ok: true } : source
+      : inAll
+        ? await fixtureStack(at, "reply-focus")
+        : null
+    if (source && !source.ok) return inAll ? skipped("reply-focus", source) : source
     return browse(at, "reply-focus", async (browser) => {
       await browser.signIn(at)
       return [await replyFocus(browser, at)]
@@ -533,14 +545,12 @@ const replyFocuses = (at: Target, inAll = false) =>
   })
 
 const sendFocuses = (at: Target) =>
-  guard("send-focus", async () => {
-    const source = await fixtureOnly(at, "send-focus")
-    if (!source.ok) return source
-    return browse(at, "send-focus", async (browser) => {
+  guard("send-focus", async () =>
+    browse(at, "send-focus", async (browser) => {
       await browser.signIn(at)
       return sendFocus(browser, at)
-    })
-  })
+    }),
+  )
 
 // The script is a file because agent-browser takes one by path; it goes when the run does. It writes into the fixture's transcripts, so only this checkout's own stack.
 const typingLags = (at: Target) =>
@@ -551,8 +561,6 @@ const typingLags = (at: Target) =>
         detail: "needs this checkout's own stack, not --web and --api",
         ok: false,
       }
-    const source = await fixtureOnly(at, "typing-lag")
-    if (!source.ok) return source
     const script = join(tmpdir(), `playground-verify-typing-lag-${process.pid}.js`)
     await Bun.write(script, TYPING_LAG_SCRIPT)
     return holding(
@@ -579,8 +587,6 @@ const streamRendersChecks = (at: Target) =>
         detail: "needs this checkout's own stack, not --web and --api",
         ok: false,
       }
-    const source = await fixtureOnly(at, "stream-renders")
-    if (!source.ok) return source
     const script = join(tmpdir(), `playground-verify-stream-renders-${process.pid}.js`)
     await Bun.write(script, STREAM_RENDERS_SCRIPT)
     return holding(
@@ -599,14 +605,12 @@ const streamRendersChecks = (at: Target) =>
   })
 
 const uploadKeeps = (at: Target) =>
-  guard("upload-keep", async () => {
-    const source = await fixtureOnly(at, "upload-keep")
-    if (!source.ok) return source
-    return browse(at, "upload-keep", async (browser) => {
+  guard("upload-keep", async () =>
+    browse(at, "upload-keep", async (browser) => {
       await browser.signIn(at)
       return uploadKeep(browser, at)
-    })
-  })
+    }),
+  )
 
 // A wide screen, where the bar floats over the panes, and a phone, where it keeps a row of its own.
 const ASIDE_WIDE = { height: 900, width: 1440 }
@@ -617,7 +621,7 @@ const ASIDE_CARDS = 3
 
 const asideBars = (at: Target) =>
   guard("aside-bar", async () => {
-    const own = fixture !== null && (await fixtureOnly(at, "aside-bar")).ok
+    const own = fixture !== null && (await fixtureStack(at, "aside-bar")).ok
     const posted = own
       ? Array.from({ length: ASIDE_CARDS }, (_, n) => postCard(`verify aside-bar ${n + 1}`))
       : []
@@ -744,19 +748,10 @@ const tooltipChecks = (at: Target) =>
     }),
   )
 
-const results: Result[] = []
-if (check === "map") results.push(...(await guard("map", map)))
-else if (check === "memory")
-  results.push(
-    ...(await guard("memory", async () => {
-      const { detail, ok } = await memoryReport()
-      return [{ check: "memory", detail, ok }]
-    })),
-  )
-else {
-  const at = target()
+// Every check this run asks for, on a stack whose identity passed.
+const run = async (at: Target) => {
   if (check === "health" || check === "all") {
-    results.push(...(await guard("health", () => health(at, resolveExpectation(values.expect)))))
+    results.push(...(await guard("health", () => health(at, head))))
   }
   // The WebSocket and the system route need the session the sign-in mints, so they sign in first and report it too.
   if (
@@ -826,6 +821,27 @@ else {
   if (check === "tooltips" || check === "all") results.push(...(await tooltipChecks(at)))
   if (check === "upload-keep") results.push(...(await uploadKeeps(at)))
   if (check === "all") results.push(...(await guard("map", map)))
+}
+
+const results: Result[] = []
+if (check === "map") results.push(...(await guard("map", map)))
+else if (check === "memory")
+  results.push(
+    ...(await guard("memory", async () => {
+      const { detail, ok } = await memoryReport()
+      return [{ check: "memory", detail, ok }]
+    })),
+  )
+else {
+  const at = target()
+  const stack = await guard("stack", () =>
+    stackIdentity(at, check, {
+      fixture: FIXTURE_CHECKS.some((name) => name === check),
+      head,
+    }),
+  )
+  results.push(...stack)
+  if (stack.every((result) => result.ok)) await run(at)
 }
 
 if (values.json) console.log(JSON.stringify(results, null, 2))

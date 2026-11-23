@@ -96,26 +96,6 @@ export const health = async ({ api }: Target, expected: Expectation): Promise<Re
   return pass("health", `${at} matches ${expected.label}`)
 }
 
-export const FIXTURE_CHECKS = [
-  "cls",
-  "reply-focus",
-  "screenshots",
-  "send-focus",
-  "send-top",
-  "slash-menu",
-  "stream-renders",
-  "typing-lag",
-  "upload-keep",
-] as const
-
-export const stackIdentity = async (
-  _at: Target,
-  _check: string,
-  _want: { fixture: boolean; head: Expectation },
-): Promise<Result> => {
-  throw new Error("not built yet")
-}
-
 // Pure: what /api/health flags as not well. The database is the one thing the route flags today: an older build's body names none and passes, saying so, and a stack in first run's setup has none yet and passes too.
 export const problemsResult = (data: Health): Result => {
   const at = `(${data.version}, ${data.environment})`
@@ -682,33 +662,57 @@ export const clsChat = async (browser: Browser, { web }: Target): Promise<Result
   return { ...clsResult("/dashboard", "warm", shifts), check }
 }
 
-// Screenshots leave the machine on PRs, so they are taken only on a stack whose dashboard reads the fixture, a made-up machine: a stack that reads the live one (the live dashboard, PLAYGROUND_LIVE_READS, or a person's own clone) shows every real session's name, task and words. The web is asked as well as the API, through its own /api rewrite, since its pages show the API it proxies to, whatever --api names. cls holds to it too, since the live machine's sessions come and go as it loads, and so does send-top, since it types into the dispatcher and writes its reply into the fixture, and send-focus, which sends the dispatcher one message, and slash-menu, which needs the fixture's many skills and types into the dispatcher's box, and reply-focus and aside-bar, which post a card into this checkout's own database, and upload-keep, which uploads a file into the fixture's folder, and stream-renders and typing-lag, which write steps into the fixture's transcripts.
-export const fixtureOnly = async (
+// Screenshots leave the machine on PRs, so they are taken only on a stack whose dashboard reads the fixture, a made-up machine: a stack that reads the live one (the live dashboard, PLAYGROUND_LIVE_READS, or a person's own clone) shows every real session's name, task and words. cls holds to it too, since the live machine's sessions come and go as it loads, and so does send-top, since it types into the dispatcher and writes its reply into the fixture, and send-focus, which sends the dispatcher one message, and slash-menu, which needs the fixture's many skills and types into the dispatcher's box, and reply-focus, which posts a card into this checkout's own database, and upload-keep, which uploads a file into the fixture's folder, and stream-renders and typing-lag, which write steps into the fixture's transcripts.
+export const FIXTURE_CHECKS = [
+  "cls",
+  "reply-focus",
+  "screenshots",
+  "send-focus",
+  "send-top",
+  "slash-menu",
+  "stream-renders",
+  "typing-lag",
+  "upload-keep",
+] as const
+
+const identityOf = (data: Health) => `${data.version} (dashboard: ${data.dashboard ?? "unknown"})`
+
+// Which stack serves and which head it runs, asked before a check reads any page or API answer, so a check never judges a stack it did not mean: the web is asked as well as the API, through its own /api rewrite, since its pages show the API it proxies to, whatever --api names; both must be one stack, at the head --expect names, and a fixture check's must read the fixture.
+export const stackIdentity = async (
   { api, web }: Target,
-  check:
-    | "aside-bar"
-    | "cls"
-    | "reply-focus"
-    | "screenshots"
-    | "send-focus"
-    | "send-top"
-    | "slash-menu"
-    | "stream-renders"
-    | "typing-lag"
-    | "upload-keep" = "screenshots",
+  check: string,
+  { fixture, head }: { fixture: boolean; head: Expectation },
 ): Promise<Result> => {
-  const bases = [...new Set([web, api])]
-  for (const base of bases) {
+  const read: { base: string; data: Health }[] = []
+  for (const base of new Set([web, api])) {
     const data = await readHealth(base)
-    if (typeof data === "string") return fail(check, data)
-    if (data.dashboard !== "fixture") {
+    if (typeof data === "string") return fail("stack", data)
+    read.push({ base, data })
+  }
+  for (const { base, data } of read) {
+    if (fixture && data.dashboard !== "fixture")
       return fail(
-        check,
+        "stack",
         `${base} reports dashboard: ${data.dashboard ?? "unknown"}, not fixture, so its pages show live data; run ${check} only on a fixture stack (a checkout under .claude/worktrees/ or a session with PLAYGROUND_ROLE, or PLAYGROUND_FIXTURE set, with PLAYGROUND_LIVE_READS unset)`,
       )
-    }
   }
-  return pass(check, `${bases.join(" and ")} read the fixture`)
+  const [first, second] = read as [{ base: string; data: Health }, { base: string; data: Health }?]
+  const at = identityOf(first.data)
+  if (second && identityOf(second.data) !== at)
+    return fail(
+      "stack",
+      `${first.base} runs ${at} but ${second.base} runs ${identityOf(second.data)}: --web and --api name two stacks, so pass one stack's web and API`,
+    )
+  if (!versionMatches(first.data.version, head))
+    return fail(
+      "stack",
+      `${first.base} runs ${at}, not ${head.label}. \`bun run dev\` hands the API the sha HEAD had when the stack started, so restart a stack started before ${head.label} was checked out, or name the head another checkout's stack runs with --expect`,
+    )
+  const bases = read.map(({ base }) => base)
+  return pass(
+    "stack",
+    `${bases.join(" and ")} ${bases.length > 1 ? "run" : "runs"} ${at}, as ${head.label} expects`,
+  )
 }
 
 export const LABELS = ["after", "before"] as const
