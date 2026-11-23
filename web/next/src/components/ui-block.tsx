@@ -34,7 +34,7 @@ export function ShownAsCode({ children, reason }: { children: ReactNode; reason:
   return (
     <>
       {children}
-      <p className="text-muted-foreground -mt-2 mb-3 text-xs">{`Shown as code: ${reason}`}</p>
+      <div className="text-muted-foreground -mt-2 mb-3 text-xs">{`Shown as code: ${reason}`}</div>
     </>
   )
 }
