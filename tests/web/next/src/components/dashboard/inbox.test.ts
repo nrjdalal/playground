@@ -26,6 +26,7 @@ import {
   picksKey,
   ShelfDismiss,
   ShelfLabel,
+  TabCount,
 } from "../../../../../../web/next/src/components/dashboard/inbox"
 import {
   Accordion,
@@ -1898,7 +1899,13 @@ describe("the shelves under the list, by place", () => {
       ?.split("</h3>")[0] ?? ""
   // the count badge a shelf's header shows
   const count = (row: string) => /data-slot="badge"[^>]*>(\d+)<\/span>/.exec(row)?.[1]
-  const renamed = { archived: "Bench", done: "Tally", progress: "Forge", snoozed: "Drift" }
+  const renamed = {
+    archived: "Bench",
+    done: "Tally",
+    planned: "Slate",
+    progress: "Forge",
+    snoozed: "Drift",
+  }
   const withLabels = (labels: typeof SHELF_LABELS, render: () => string) => {
     const kept = { ...SHELF_LABELS }
     Object.assign(SHELF_LABELS, labels)
@@ -2542,5 +2549,86 @@ describe("a multiSelect ask's card (PG-3177)", () => {
       sig: choicesKey(choicesOf({ options: OPTIONS, type: "ask" })),
     })
     expect(checked(opened(ticking))).toEqual([])
+  })
+})
+
+// PG-2736: the pane's shelves are tabs, Inbox, In progress and Planned, then More holding Later, Archive, Done and Preview, each count one circle of one size
+describe("the Inbox's tabs (PG-2736)", () => {
+  const at = "2026-10-12T10:05:00.000Z"
+  const card = (ref: number, over: object = {}) =>
+    ({ ...decision, id: `id-${ref}`, ref, title: `Fake card ${ref}`, ...over }) as InboxItem
+  const pane = (items: InboxItem[]) => {
+    const client = new QueryClient() as { setQueryData: (key: unknown, data: unknown) => void }
+    client.setQueryData(INBOX_QUERY_KEY, { archived: [], items, snoozed: [] })
+    return renderToStaticMarkup(
+      createElement(
+        QueryClientProvider,
+        { client },
+        createElement(
+          DashboardContext,
+          { value: { allowed: true, workers: [] } as unknown as DashboardContext },
+          createElement(Inbox, { viewing: true }),
+        ),
+      ),
+    )
+  }
+  // each tab's opening tag and words, in the row's order
+  const tabs = (html: string) =>
+    html
+      .split('role="tab"')
+      .slice(1)
+      .map((tab) => tab.split("</button>")[0]!)
+  const circle = (html: string) =>
+    /<span [^>]*data-slot="tab-count"[^>]*>([^<]*)<\/span>/.exec(html)
+
+  test("a count is one circle of one size for 0, 1, 9, 10 and 99+, and a hidden count keeps its slot", () => {
+    const shapes = new Set<string>()
+    for (const [count, label] of [
+      [0, "0"],
+      [1, "1"],
+      [9, "9"],
+      [10, "10"],
+      [100, "99+"],
+    ] as const) {
+      const html = renderToStaticMarkup(createElement(TabCount, { count }))
+      const found = circle(html)
+      expect(found?.[1]).toBe(label)
+      shapes.add(found![0].replace(/>[^<]*<\/span>$/, ""))
+    }
+    expect(shapes.size).toBe(1)
+    const [shape] = [...shapes]
+    expect(shape).toContain("size-5")
+    expect(shape).toContain("rounded-full")
+    const hidden = renderToStaticMarkup(createElement(TabCount, {}))
+    expect(hidden).toContain("size-5")
+    expect(hidden).toContain('aria-hidden="true"')
+    expect(circle(hidden)?.[1]).toBe("")
+  })
+
+  test("the row reads Inbox, In progress, Planned, then More, each of the three with its count", () => {
+    const working = card(60, {
+      answer: { at, choice: "approve" },
+      delivery: { at, status: "delivered", via: "session" },
+      status: "approved",
+    })
+    const planned = card(61, { preview: { planned: true, text: "Port it.", type: "ask" } })
+    const row = tabs(pane([card(59), working, planned]))
+    expect(row.map((tab) => tab.replace(/<[^>]+>/g, "").replace("<!-- -->", ""))).toEqual([
+      "Inbox1",
+      "In progress1",
+      "Planned1",
+      "More",
+    ])
+    expect(row[0]).toContain('aria-selected="true"')
+    for (const tab of row.slice(0, 3)) expect(circle(tab)).not.toBeNull()
+  })
+
+  test("Planned with nothing on it reads Nothing planned, and a planned card is on Planned, never the Inbox tab", () => {
+    const html = pane([])
+    expect(html).toContain("Nothing planned")
+    const planned = card(61, { preview: { planned: true, text: "Port it.", type: "ask" } })
+    const [inbox, , shelf] = tabs(pane([planned]))
+    expect(circle(inbox!)?.[1]).toBe("0")
+    expect(circle(shelf!)?.[1]).toBe("1")
   })
 })

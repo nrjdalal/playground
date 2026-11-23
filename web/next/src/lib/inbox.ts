@@ -390,18 +390,19 @@ export const foldsByDefault = (item: InboxItem, now: number): boolean =>
     Date.parse(item.answer.snoozedUntil) > now)
 
 // The shelf a card sits on: the list, or one of the rows under it.
-export type Shelf = "archived" | "done" | "inbox" | "progress" | "snoozed"
+export type Shelf = "archived" | "done" | "inbox" | "planned" | "progress" | "snoozed"
 
 // The words each shelf's row shows; what a row does reads its place, never these, so they can change.
 export const SHELF_LABELS: Record<Exclude<Shelf, "inbox">, string> = {
   archived: "Archive",
   done: "Done",
+  planned: "Planned",
   progress: "In progress",
   snoozed: "Later",
 }
 
 // A card's verbs, beside its own answers and Reply: Seen marks it read, Done sends it to Done, Later puts it off until a time, Archive takes it off his list or Done onto the Archive shelf and Move back returns it, and Dismiss sends it to Done marked dismissed.
-export type Verb = "archive" | "dismiss" | "done" | "later" | "moveBack" | "seen"
+export type Verb = "archive" | "dismiss" | "done" | "later" | "moveBack" | "plan" | "seen"
 
 // Pure: whether an item still waits on his answer: an open decision, draft or secret ask he has not replied to.
 export const waiting = (item: InboxItem): boolean =>
@@ -466,6 +467,7 @@ const doneAt = (item: InboxItem): number => {
 export function inboxView(items: InboxItem[]): {
   archived: InboxItem[]
   done: InboxItem[]
+  planned: InboxItem[]
   progress: InboxItem[]
   shown: InboxItem[]
 } {
@@ -482,6 +484,7 @@ export function inboxView(items: InboxItem[]): {
         .filter((item) => !listed(item) && !working(item))
         .sort((a, b) => doneAt(b) - doneAt(a) || newest(a, b)),
     ),
+    planned: [],
     progress: orderInboxItems(rest.filter((item) => !listed(item) && working(item)).sort(newest)),
     shown: rest.filter(listed),
   }
@@ -939,17 +942,14 @@ export const inboxTarget = (anchor: string, items: readonly InboxItem[]): boolea
   return anchor.startsWith(prefix) && items.some((item) => item.id === anchor.slice(prefix.length))
 }
 
-// Pure: the shut shelf an asked-for card waits on, opened for a click alone; null for none.
+// Pure: the tab an asked-for card waits on, when it is not the one showing (PG-2736).
 export const shelfToOpen = (
-  anchor: string,
-  source: TargetSource,
-  shelves: readonly (readonly [Shelf, unknown, readonly InboxItem[]])[],
-  open: readonly string[],
+  _anchor: string,
+  _source: TargetSource,
+  _shelves: readonly (readonly [Shelf, unknown, readonly InboxItem[]])[],
+  _active: Shelf,
 ): Shelf | null => {
-  const shelf = shelves.find(([, , list]) =>
-    list.some((item) => needsYouAnchor(item.id) === anchor),
-  )?.[0]
-  return source === "click" && shelf && !open.includes(shelf) ? shelf : null
+  throw new Error("not built yet")
 }
 
 // The next step toward an asked-for card; every step but scroll needs one more render before the card shows as it should.
@@ -960,18 +960,18 @@ export const targetStep = (
   anchor: string,
   source: TargetSource,
   view: {
+    active: Shelf
     held: readonly InboxItem[]
     listOpen: boolean
     rows: readonly InboxItem[]
     shelves: readonly (readonly [Shelf, unknown, readonly InboxItem[]])[]
-    shelvesOpen: readonly string[]
     unfolded: string | null
   },
 ): TargetStep => {
   const names = (item: InboxItem) => needsYouAnchor(item.id) === anchor
   if (view.held.some(names)) return "take"
   if (!view.listOpen && view.rows.some(names)) return "list"
-  const shelf = shelfToOpen(anchor, source, view.shelves, view.shelvesOpen)
+  const shelf = shelfToOpen(anchor, source, view.shelves, view.active)
   if (shelf) return { shelf }
   return view.unfolded === anchor ? "scroll" : "unfold"
 }

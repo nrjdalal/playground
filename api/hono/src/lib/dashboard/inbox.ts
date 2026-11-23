@@ -3700,6 +3700,16 @@ async function recordLink(
   return row ? toItem(row) : null
 }
 
+// The owner's Plan holds an open card on the Planned shelf, and Move back clears it (PG-2736 half 2).
+export async function planItem(
+  _db: Database,
+  _id: string,
+  _planned: boolean,
+  _opts: { now?: Date } = {},
+): Promise<{ item: InboxItem; ok: true } | Refused> {
+  throw new Error("not built yet")
+}
+
 // The poster begins a card it marked planned (`bun run ask start <id>`), PG-2736 half 1: it clears planned from the card's preview, so the card leaves the Planned shelf and stays open and answerable, and its version moves. A decision, a draft or an update each take it; an unknown id is refused.
 export async function startItem(
   db: Database,

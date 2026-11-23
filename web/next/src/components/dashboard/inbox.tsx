@@ -2289,6 +2289,11 @@ export function ShelfLabel({
   )
 }
 
+// A tab's count, one circle of one size (PG-2736).
+export function TabCount(_props: { count?: number }): ReactNode {
+  throw new Error("not built yet")
+}
+
 // A shelf header's ✓, an icon alone as the open row's Mark all as read is, gone once nothing on the shelf is left to dismiss
 export function ShelfDismiss({
   disabled,
@@ -2480,11 +2485,11 @@ export function Inbox({ viewing }: { viewing: boolean }) {
   // a link to an item (its #iN, a Waiting on your inbox badge, Playground's row, the Inbox square, the pill) scrolls the list to it once it is read, past any pinned card, each step but the scroll tried again on the next render
   useNeedsYouTarget(data !== undefined, (anchor, source) => {
     const step = targetStep(anchor, source, {
+      active: "inbox",
       held,
       listOpen,
       rows,
       shelves,
-      shelvesOpen,
       unfolded,
     })
     if (step === "take") take()

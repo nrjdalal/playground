@@ -3216,6 +3216,59 @@ describe.skipIf(!dockerUp())("the inbox store", () => {
     })
   })
 
+  // PG-2736 half 2: the owner's Plan holds an open decision, draft or update on the Planned shelf, and Move back clears it; each moves the version, and a closed card or an unknown id is refused
+  test("plan sets planned on an open card and clears it on Move back, moving its version each time", async () => {
+    const posted = await post(decision(PREVIEWS.ask))
+    const planned = await store.planItem(db, posted.id, true)
+    expect(planned.ok).toBe(true)
+    if (!planned.ok) return
+    expect((planned.item.preview as { planned?: boolean }).planned).toBe(true)
+    expect(planned.item.status).toBe("open")
+    expect(planned.item.answer).toBeNull()
+    expect(planned.item.version).toBe(posted.version + 1)
+    const back = await store.planItem(db, posted.id, false)
+    expect(back.ok).toBe(true)
+    if (!back.ok) return
+    expect((back.item.preview as { planned?: boolean }).planned).toBeUndefined()
+    expect(back.item.version).toBe(posted.version + 2)
+    const update = await post({
+      from: "ops",
+      kind: "update",
+      preview: { outcome: "finding" },
+      title: "Port later",
+    })
+    expect(await store.planItem(db, update.id, true)).toMatchObject({
+      item: { preview: { planned: true } },
+      ok: true,
+    })
+  })
+
+  test("plan refuses an answered card, a dismissed update and an unknown id", async () => {
+    const answered = await post(decision(PREVIEWS.ship))
+    expect(await store.answerItem(db, answered.id, { action: "approve" }, { actor })).toMatchObject(
+      { ok: true },
+    )
+    expect(await store.planItem(db, answered.id, true)).toMatchObject({
+      code: "CONFLICT",
+      ok: false,
+    })
+    const update = await post({
+      from: "ops",
+      kind: "update",
+      preview: { outcome: "finding" },
+      title: "Gone",
+    })
+    await store.dismissItems(db, [update.id])
+    expect(await store.planItem(db, update.id, true)).toMatchObject({
+      code: "CONFLICT",
+      ok: false,
+    })
+    expect(await store.planItem(db, crypto.randomUUID(), true)).toMatchObject({
+      code: "NOT_FOUND",
+      ok: false,
+    })
+  })
+
   test("the poster edits its own item in place, bumping updatedAt and version; another session's, a closed item and a bad shape are refused (PG-2547)", async () => {
     const posted = await post(decision(SLACK))
     const at = new Date(Date.parse(posted.updatedAt) + 60_000)
