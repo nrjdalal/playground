@@ -10,6 +10,7 @@ import STATUSES from "../../../../scripts/roster-statuses.json"
 import { leadName } from "../ops-session-resume/resume"
 import { factoryRepoOf } from "../playground/setting"
 import { writeAtomic } from "../write-atomic"
+import { shipNowSweep } from "./ship-now"
 
 export type Run = (
   argv: string[],
@@ -748,7 +749,7 @@ export async function leakedTests(
   return removed
 }
 
-// One read of runners, probes, the managers' asks, unclosed answers, the ops jobs, idle databases, the runner-box route, late reviewers and conflicting PRs, branches with no PR, stalled PRs and the usage forecast.
+// One read of runners, probes, the managers' asks, unclosed answers, the ops jobs, idle databases, the runner-box route, late reviewers and conflicting PRs, branches with no PR, stalled PRs, the ship-now PRs the shipping install has not sent yet and the usage forecast.
 export async function check(ctx: Context): Promise<string[]> {
   let roster: Json
   try {
@@ -813,6 +814,7 @@ export async function check(ctx: Context): Promise<string[]> {
   found.push(...(await lateReviewers(ctx, agents, live)))
   found.push(...(await prlessBranches(ctx, agents)))
   found.push(...(await stalledPrs(ctx, agents)))
+  found.push(...(await shipNowSweep(ctx)))
   const projected = Object.values(await forecast(ctx))
   if (projected.length) found.push(projected.some((v) => v > HEADROOM) ? "no-headroom" : "headroom")
   try {

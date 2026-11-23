@@ -27,4 +27,12 @@ export const factorySettings = defineSettings({
       "The repository the factory's pull requests land in, the checkout's origin when unset: pr:merge needs GitGuardian's check there, Checks reads its PRs, and the roster links a bare PR number into it.",
     schema: repo,
   },
+  "factory.shipper": {
+    default: "",
+    description:
+      "The one install that ships, by its machine's short hostname, the name the ship marker carries: ship:freeze and ship:merge refuse on any other install, whose ship-now merges this install's sweep ships; empty, any install ships, one at a time by the marker.",
+    schema: z
+      .string()
+      .regex(/^[A-Za-z0-9-]*$/, "a machine's short hostname, or empty for any install"),
+  },
 })

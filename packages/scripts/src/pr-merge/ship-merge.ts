@@ -1,4 +1,4 @@
-// ship:merge <n>: merges the ship PR into main with a merge commit at its head, only when its body holds the pin's gate line (or its waiver by the owner's Inbox go) and rehearsal line, both gate checks are green there, and the ship's freeze names the next version.
+// ship:merge <n>: merges the ship PR into main with a merge commit at its head, only on the install factory.shipper names (any, when it is empty) with no other machine's ship marker standing, when its body holds the pin's gate line (or its waiver by the owner's Inbox go) and rehearsal line, both gate checks are green there, and the ship's freeze names the next version.
 
 import { rowOfAnswer } from "@packages/config/inbox"
 import { dataDir } from "@packages/env/data-dir"
@@ -8,7 +8,15 @@ import { ciGate, REQUIRED_CHECKS, type Check } from "./gates"
 import { freezeLine, freezeStatus, heldPath } from "./held"
 import { gh, repoOf, runGh, type Run } from "./merge"
 import { gateLine, REHEARSAL_RESULTS, rehearsalLine, WAIVER_LABEL, waiverLine } from "./ship-lines"
-import type { Marker } from "./ship-marker"
+import {
+  type Marker,
+  markerRefusal,
+  notShipper,
+  readMarker,
+  shipperOf,
+  stands,
+  thisMachine,
+} from "./ship-marker"
 
 // An Inbox item as playground ask get prints it: the fields a waiver reads.
 export type InboxItem = {
@@ -38,7 +46,9 @@ export type ShipFacts = {
   // The `"*"` line while it holds, null when none is set or it has lapsed.
   freeze: string | null
   head: string
+  // This machine's name, and factory.shipper, the install that ships, empty for any.
   machine: string
+  // The ship marker on GitHub while it stands, null when none is set or it has lapsed.
   marker: Marker | null
   shipper: string
   state: string
@@ -126,6 +136,10 @@ export function shipRefusals(facts: ShipFacts): string[] {
   const gateChecks = facts.checks.filter((check) => REQUIRED_CHECKS.includes(check.name ?? ""))
   const ci = ciGate(gateChecks, { required: REQUIRED_CHECKS })
   if (!ci.ok) refusals.push(`ci: ${ci.detail}`)
+  const shipper = notShipper(facts.shipper, facts.machine)
+  if (shipper) refusals.push(`shipper: ${shipper}`)
+  const marker = markerRefusal(facts.marker, facts.machine)
+  if (marker) refusals.push(`marker: ${marker}`)
   if (facts.freeze !== freezeLine(facts.version))
     refusals.push(
       `freeze: ${facts.freeze ? `the "*" line reads "${facts.freeze}"` : 'no "*" line holds'}, so run bun run ship:freeze ${facts.version} (the ship skill's step 1)`,
@@ -200,6 +214,7 @@ export async function shipFactsOf(
   }
   const tag = await gh(run, ["api", `repos/${repo}/releases/latest`, "--jq", ".tag_name"])
   const status = await freezeStatus(heldPath(), now)
+  const marker = await readMarker(run, repo)
   const id = waiverId(view.body ?? "", view.headRefOid)
   return {
     base: view.baseRefName,
@@ -209,9 +224,9 @@ export async function shipFactsOf(
     dispatcher: readSessionNames(dataDir()).names.dispatcher,
     freeze: status && !status.lapsed ? status.line : null,
     head: view.headRefOid,
-    machine: "",
-    marker: null,
-    shipper: "",
+    machine: thisMachine(),
+    marker: stands(marker, now) ? marker : null,
+    shipper: shipperOf(),
     state: view.state,
     version: nextVersion(tag),
   }
@@ -257,7 +272,8 @@ Merges ship PR <n> into main with a merge commit at its head, the ship skill's s
 naming each reason, unless its body holds the new-user gate's PASS line (or its waiver line naming
 an Inbox decision the owner approved to skip it for this version) and the invitee rehearsal's line
 for that head, Audit, Lint, and Build and test are green there, and ship:freeze holds the
-next version.`
+next version. It refuses on an install factory.shipper does not name, and while another machine's
+ship marker stands on GitHub.`
 
 if (import.meta.main) {
   const [arg = "", ...rest] = process.argv.slice(2)
