@@ -74,6 +74,7 @@ import {
   uploadsOn,
   verbs,
 } from "../../../../../web/next/src/lib/inbox"
+import type { Shelf } from "../../../../../web/next/src/lib/inbox"
 import { QUEUED_POLL_MS } from "../../../../../web/next/src/lib/outbox"
 import { statusIcon } from "../../../../../web/next/src/lib/status-icons"
 import { fullTime } from "../../../../../web/next/src/lib/time"
@@ -484,8 +485,8 @@ describe("a link to an item", () => {
 
   test("opens the Done shelf only for a click: a page loaded with a Done card's hash starts on the tab it was on", () => {
     const shelves = [
-      ["progress", null, []],
-      ["done", null, [items[4]!]],
+      ["progress", []],
+      ["done", [items[4]!]],
     ] as const
     const anchor = `needs-you-${items[4]!.id}`
     expect(shelfToOpen(anchor, "link", shelves, "inbox")).toBeNull()
@@ -498,11 +499,11 @@ describe("a link to an item", () => {
   test("opens a planned card's tab on any link, and Later's, Archive's or Done's on a click", () => {
     const card = (ref: number) => item({ kind: "decision", ref })
     const shelves = [
-      ["inbox", null, [card(1)]],
-      ["planned", null, [card(2)]],
-      ["snoozed", null, [card(3)]],
-      ["archived", null, [card(4)]],
-      ["done", null, [card(5)]],
+      ["inbox", [card(1)]],
+      ["planned", [card(2)]],
+      ["snoozed", [card(3)]],
+      ["archived", [card(4)]],
+      ["done", [card(5)]],
     ] as const
     for (const source of ["click", "link"] as const) {
       expect(shelfToOpen("needs-you-id-2", source, shelves, "inbox")).toBe("planned")
@@ -524,36 +525,30 @@ describe("opening a card scrolls the list to it, past the pinned ones", () => {
   const older = item({ kind: "decision", ref: 41 })
   const onShelf = (ref: number) => item({ kind: "update", readAt: "2026-10-07T11:00:00.000Z", ref })
   const shelves = [
-    ["progress", null, [onShelf(71)]],
-    ["snoozed", null, [onShelf(72)]],
-    ["archived", null, [onShelf(73)]],
-    ["done", null, [onShelf(74)]],
+    ["inbox", [pinned, fresh, older]],
+    ["progress", [onShelf(71)]],
+    ["snoozed", [onShelf(72)]],
+    ["archived", [onShelf(73)]],
+    ["done", [onShelf(74)]],
   ] as const
-  const view = {
-    active: "inbox" as const,
-    held: [],
-    listOpen: true,
-    rows: [pinned, fresh, older],
-    shelves,
-    unfolded: null,
-  }
+  const view = { active: "inbox" as Shelf | null, held: [], shelves, unfolded: null }
   const at = (ref: number) => `needs-you-id-${ref}`
 
   test("a card behind the pill is taken first", () => {
-    expect(targetStep(at(60), "click", { ...view, held: [fresh], rows: [pinned, older] })).toBe(
-      "take",
-    )
-    expect(targetStep(at(60), "link", { ...view, held: [fresh], rows: [pinned, older] })).toBe(
-      "take",
-    )
+    const behind = [["inbox", [pinned, older]], ...shelves.slice(1)] as const
+    expect(targetStep(at(60), "click", { ...view, held: [fresh], shelves: behind })).toBe("take")
+    expect(targetStep(at(60), "link", { ...view, held: [fresh], shelves: behind })).toBe("take")
   })
 
-  test("a card in the folded list opens the list first", () => {
-    expect(targetStep(at(60), "click", { ...view, listOpen: false })).toBe("list")
-    expect(targetStep(at(60), "link", { ...view, listOpen: false })).toBe("list")
+  // PG-2736: the list is the Inbox tab, so a card in it shows that tab first, from another tab or from Preview (active null)
+  test("a card in the list shows the Inbox tab first, on a click or a link", () => {
+    for (const source of ["click", "link"] as const) {
+      expect(targetStep(at(60), source, { ...view, active: "done" })).toEqual({ shelf: "inbox" })
+      expect(targetStep(at(60), source, { ...view, active: null })).toEqual({ shelf: "inbox" })
+    }
   })
 
-  test("a card on each shut shelf opens that shelf first, for a click", () => {
+  test("a card on each other tab shows that tab first, for a click", () => {
     expect(targetStep(at(71), "click", view)).toEqual({ shelf: "progress" })
     expect(targetStep(at(72), "click", view)).toEqual({ shelf: "snoozed" })
     expect(targetStep(at(73), "click", view)).toEqual({ shelf: "archived" })

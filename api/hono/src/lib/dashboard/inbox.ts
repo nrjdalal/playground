@@ -3700,14 +3700,39 @@ async function recordLink(
   return row ? toItem(row) : null
 }
 
-// The owner's Plan holds an open card on the Planned shelf, and Move back clears it (PG-2736 half 2).
+// The owner's Plan holds an open decision or draft, or an update not dismissed, on the Planned shelf, kept in its preview's planned as ask new sets it (PG-2736); Move back clears it, as ask start does, from any card. Both move the version, in one write that holds only while the card is as read; an answered card or a dismissed one is refused a Plan.
 export async function planItem(
-  _db: Database,
-  _id: string,
-  _planned: boolean,
-  _opts: { now?: Date } = {},
+  db: Database,
+  id: string,
+  planned: boolean,
+  { now = new Date() }: { now?: Date } = {},
 ): Promise<{ item: InboxItem; ok: true } | Refused> {
-  throw new Error("not built yet")
+  const current = await getItem(db, id)
+  if (!current || current.id !== id) return NOT_FOUND
+  const answer = current.answer
+  const closed =
+    (current.kind !== "update" && current.status !== "open") ||
+    (answer !== null && "dismissedAt" in answer) ||
+    (current.kind !== "update" &&
+      answer !== null &&
+      "choice" in answer &&
+      answer.choice !== "replied")
+  if (planned && closed) {
+    return {
+      code: "CONFLICT",
+      message: "Only an open decision or draft, or an update in your list, can be planned",
+      ok: false,
+    }
+  }
+  const preview = { ...(current.preview as unknown as Record<string, unknown>) }
+  if (planned) preview.planned = true
+  else delete preview.planned
+  const [row] = await db
+    .update(inboxItem)
+    .set({ preview, updatedAt: now, version: sql`${inboxItem.version} + 1` })
+    .where(unchanged(current))
+    .returning()
+  return row ? { item: toItem(row), ok: true } : CHANGED
 }
 
 // The poster begins a card it marked planned (`bun run ask start <id>`), PG-2736 half 1: it clears planned from the card's preview, so the card leaves the Planned shelf and stays open and answerable, and its version moves. A decision, a draft or an update each take it; an unknown id is refused.

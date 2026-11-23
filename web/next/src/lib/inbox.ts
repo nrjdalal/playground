@@ -133,6 +133,15 @@ export async function pinItem(id: string, pinned: boolean) {
   return data
 }
 
+// Plan: holds an open decision or draft, or an update, on the Planned shelf, out of the list and its count until it is answered, moved back or started; with planned false, Move back returns it to the list.
+export async function planItem(id: string, planned: boolean) {
+  const { data, error } = await unwrap(
+    apiClient.v1.inbox[":id"].plan.$post({ json: { planned }, param: { id } }),
+  )
+  if (error) throw new Error(error.message)
+  return data
+}
+
 // The inbox every dashboard surface reads, one query so the Inbox tab's count and the list never disagree. DashboardProvider's observer polls (every dashboard page mounts it), and the tab's dot's polls in a hidden tab too (TAB_DOT_POLLING); the rest read its cache.
 export function useInbox(
   enabled: boolean,
@@ -389,10 +398,10 @@ export const foldsByDefault = (item: InboxItem, now: number): boolean =>
     "snoozedUntil" in item.answer &&
     Date.parse(item.answer.snoozedUntil) > now)
 
-// The shelf a card sits on: the list, or one of the rows under it.
+// The shelf a card sits on, each one tab of the pane: the list, or one of the shelves beside it.
 export type Shelf = "archived" | "done" | "inbox" | "planned" | "progress" | "snoozed"
 
-// The words each shelf's row shows; what a row does reads its place, never these, so they can change.
+// The words each shelf's tab shows; what a tab does reads its place, never these, so they can change.
 export const SHELF_LABELS: Record<Exclude<Shelf, "inbox">, string> = {
   archived: "Archive",
   done: "Done",
@@ -401,7 +410,7 @@ export const SHELF_LABELS: Record<Exclude<Shelf, "inbox">, string> = {
   snoozed: "Later",
 }
 
-// A card's verbs, beside its own answers and Reply: Seen marks it read, Done sends it to Done, Later puts it off until a time, Archive takes it off his list or Done onto the Archive shelf and Move back returns it, and Dismiss sends it to Done marked dismissed.
+// A card's verbs, beside its own answers and Reply: Seen marks it read, Done sends it to Done, Later puts it off until a time, Plan holds it on the Planned shelf, Archive takes it off his list or Done onto the Archive shelf, Move back returns it from either, and Dismiss sends it to Done marked dismissed.
 export type Verb = "archive" | "dismiss" | "done" | "later" | "moveBack" | "plan" | "seen"
 
 // Pure: whether an item still waits on his answer: an open decision, draft or secret ask he has not replied to.
@@ -430,9 +439,12 @@ export function verbs(item: InboxItem, shelf: Shelf): Verb[] {
       : ["moveBack", "dismiss"]
   }
   const seen = item.readAt === null ? (["seen"] as const) : []
-  if (waiting(item)) return [...seen, "later", "archive", "dismiss"]
-  if (item.kind === "update") return [...seen, "done", "later", "archive", "dismiss"]
-  return [...seen, "done", "dismiss"]
+  // Plan is offered in the list alone, and Move back in its place on Planned (PG-2736)
+  const hold =
+    shelf === "inbox" ? (["plan"] as const) : shelf === "planned" ? (["moveBack"] as const) : []
+  if (waiting(item)) return [...seen, "later", ...hold, "archive", "dismiss"]
+  if (item.kind === "update") return [...seen, "done", "later", ...hold, "archive", "dismiss"]
+  return [...seen, "done", ...(shelf === "planned" ? (["moveBack"] as const) : []), "dismiss"]
 }
 
 // Pure: the ids of what waits on the owner in the Inbox, in the list's order, so Playground's row's link reaches the first.
@@ -463,7 +475,11 @@ const doneAt = (item: InboxItem): number => {
   return Date.parse(chosen(item)?.at ?? item.updatedAt)
 }
 
-// Pure: the list as shown, moved by a verb alone, never a clock: the items that ask something of him, the cards he only commented on and the updates he has not dismissed, in the API's order; In progress, the answers their posters are carrying out, newest first; Archive, what he set aside to talk about later (Archive's `cleared`) and has not dismissed, newest first; and Done, the rest, the newest first. Nothing is deleted.
+// Pure: whether a card its poster or he marked planned is held for later (PG-2736): the flag in its preview, which an answer reads past, since an answered card leaves the list.
+const plannedFlag = (item: InboxItem): boolean =>
+  (item.preview as { planned?: boolean } | undefined)?.planned === true
+
+// Pure: the list as shown, moved by a verb alone, never a clock: the items that ask something of him, the cards he only commented on and the updates he has not dismissed, in the API's order, but those marked planned, which wait on Planned in the same order; In progress, the answers their posters are carrying out, newest first; Archive, what he set aside to talk about later (Archive's `cleared`) and has not dismissed, newest first; and Done, the rest, the newest first. Nothing is deleted.
 export function inboxView(items: InboxItem[]): {
   archived: InboxItem[]
   done: InboxItem[]
@@ -484,9 +500,9 @@ export function inboxView(items: InboxItem[]): {
         .filter((item) => !listed(item) && !working(item))
         .sort((a, b) => doneAt(b) - doneAt(a) || newest(a, b)),
     ),
-    planned: [],
+    planned: orderInboxItems(rest.filter((item) => listed(item) && plannedFlag(item))),
     progress: orderInboxItems(rest.filter((item) => !listed(item) && working(item)).sort(newest)),
-    shown: rest.filter(listed),
+    shown: rest.filter((item) => listed(item) && !plannedFlag(item)),
   }
 }
 
@@ -942,35 +958,35 @@ export const inboxTarget = (anchor: string, items: readonly InboxItem[]): boolea
   return anchor.startsWith(prefix) && items.some((item) => item.id === anchor.slice(prefix.length))
 }
 
-// Pure: the tab an asked-for card waits on, when it is not the one showing (PG-2736).
+// Pure: the tab an asked-for card waits on when another shows (active null while Preview shows): the Inbox's or Planned's on any link, since they wait on him, and a shelf's on a click alone, so a page loaded with a Done card's hash starts on the tab it was on; null for none.
 export const shelfToOpen = (
-  _anchor: string,
-  _source: TargetSource,
-  _shelves: readonly (readonly [Shelf, unknown, readonly InboxItem[]])[],
-  _active: Shelf,
+  anchor: string,
+  source: TargetSource,
+  shelves: readonly (readonly [Shelf, readonly InboxItem[]])[],
+  active: Shelf | null,
 ): Shelf | null => {
-  throw new Error("not built yet")
+  const shelf = shelves.find(([, list]) =>
+    list.some((item) => needsYouAnchor(item.id) === anchor),
+  )?.[0]
+  if (!shelf || shelf === active) return null
+  return source === "click" || shelf === "inbox" || shelf === "planned" ? shelf : null
 }
 
 // The next step toward an asked-for card; every step but scroll needs one more render before the card shows as it should.
-export type TargetStep = "list" | "scroll" | "take" | "unfold" | { shelf: Shelf }
+export type TargetStep = "scroll" | "take" | "unfold" | { shelf: Shelf }
 
-// Pure: the next step toward the card an anchor names: take it from behind the pill, open the folded list, open its shut shelf, unfold it, then scroll to it.
+// Pure: the next step toward the card an anchor names: take it from behind the pill, show its tab, unfold it, then scroll to it; shelves holds the Inbox tab's own rows as its first.
 export const targetStep = (
   anchor: string,
   source: TargetSource,
   view: {
-    active: Shelf
+    active: Shelf | null
     held: readonly InboxItem[]
-    listOpen: boolean
-    rows: readonly InboxItem[]
-    shelves: readonly (readonly [Shelf, unknown, readonly InboxItem[]])[]
+    shelves: readonly (readonly [Shelf, readonly InboxItem[]])[]
     unfolded: string | null
   },
 ): TargetStep => {
-  const names = (item: InboxItem) => needsYouAnchor(item.id) === anchor
-  if (view.held.some(names)) return "take"
-  if (!view.listOpen && view.rows.some(names)) return "list"
+  if (view.held.some((item) => needsYouAnchor(item.id) === anchor)) return "take"
   const shelf = shelfToOpen(anchor, source, view.shelves, view.active)
   if (shelf) return { shelf }
   return view.unfolded === anchor ? "scroll" : "unfold"
