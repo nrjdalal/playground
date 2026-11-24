@@ -32,7 +32,7 @@ Then, in this order:
 - **Standards** (built well): the same shape, citing the rule (`AGENTS.md`, a skill, your brief) or naming the smell as a judgement call.
 - **Threads**: how many you closed and at which commit, and how many stay open.
 - **Checked** and **Not verified**: what was read in full, skimmed and run (VERIFY.md).
-- On a 5/5 that was a candidate: one line saying the fresh full read found nothing blocking or should-fix, its nits listed above for the worker to sort by playbook's SESSIONS.md, Fix pushes and nits.
+- On a 5/5 that was a candidate: one line naming the round's read, the fresh full read or the delta read (SKILL.md's The last 5/5), and saying it found nothing blocking or should-fix, its nits listed above for the worker to sort by playbook's SESSIONS.md, Fix pushes and nits.
 - Last line: `ReviewBot · round <r>. Push back on any finding you think is wrong.` The account is shared, so this line, not the author field, says who wrote it.
 
 A round on a base merge alone says so in one line under the header (`Base merge only: the PR's own work is unchanged since <sha7>.`), keeping the PR's standing score.

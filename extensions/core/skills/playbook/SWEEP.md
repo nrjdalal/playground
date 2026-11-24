@@ -72,9 +72,12 @@ ops-sweep writes them to `ops/alerts-prs.json` every 5 minutes (`stalledPrs` in 
 - an idle PR: no opening, new commit, verdict or comment for 30 minutes (after one sat two hours unnoticed), unless it waits on its checks or merge-on-ready;
 - a repeated score: its last 4 ReviewBot verdicts hold one score below 5, its line reading like `last 4 verdicts 3/5, round 12`, since each fresh round resets the idle clock (one PR parked after 12 rounds, all 3/5).
 
+A PR still at round 4 below 5/5 reaches the Builder before either, as one `[ops-review]` line its reviewer's `state.ts pr` queues in the outbox for the PR's lead (code-review-loop's step 8), naming the PR, its round, its scores and the newest verdict's open findings by kind, which the Builder's `alerts-wait` prints.
+Its reviewer goes on scoring each push with a delta read, and the fresh full read only on a push that follows a 5/5 and for the last 5/5 past round 3.
+
 A PR held on purpose is left out: one with a park or hold label, or whose body or newest comment has a line opening with `Held:` or `Parked:`.
 
-For a repeated score, the Builder picks one of three with the PR's worker, since another round of the same fix scores the same:
+For a round-4 line or a repeated score, the Builder picks one of three with the PR's worker, since another round of the same fix scores the same:
 
 - narrow the change to a literal list of the cases it handles;
 - move the guard to a layer that parses no shell;
@@ -86,7 +89,7 @@ Done when a sweep after the write prints neither `merge queue missing` nor `merg
 Every clean-or-conflict call (a head that conflicts with canary, or one behind it) comes from a tool that reads git's exit code, never a tree line read by eye: `bun run pr:train forecast` for the queue, `bun run pr:merge <n> --explain` for one PR, whose first line says whether its head merges clean with canary now and as which tree,
 or the files it conflicts in.
 
-Done when every row the recovery scan leaves and every stalled PR is acted on, each repeated score's pick named in the Builder's message to the worker.
+Done when every row the recovery scan leaves, every stalled PR and every `[ops-review]` line is acted on, each round-4 line's and repeated score's pick named in the Builder's message to the worker.
 
 ## 5. Act on your Inbox decisions
 
