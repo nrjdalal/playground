@@ -94,6 +94,10 @@ export const io = {
       stderr: "inherit",
     }).exitCode === 0,
   time: (): number => Date.now() / 1000,
+  // Queues <text> for session <to> in the outbox's REVIEW_QUEUE, once a <key>: the at of the line already queued under it, else null once queued.
+  flag: (_to: string, _key: string, _text: string): string | null => {
+    throw new Error("not built yet")
+  },
 }
 
 export const verdictOf = (body: string | null | undefined): [number, number, string] | null => {
@@ -114,6 +118,43 @@ export const latestVerdict = (
 
 export const atHead = (sha: string, head: string): boolean =>
   Boolean(sha) && head.toLowerCase().startsWith(sha.toLowerCase())
+
+// The outbox queue a lead's alerts-wait reads the round-4 line from, its lines led [ops-review].
+export const REVIEW_QUEUE = "ops-review.jsonl"
+
+export type Verdict = {
+  counts: { blocking: number; nits: number; shouldFix: number } | null
+  round: number
+  score: number
+  sha: string
+  url: string
+}
+
+export type ReadKind = "delta" | "fresh" | "full"
+
+// Every verdict this account posted, oldest first.
+export const verdictsOf = (_comments: Json[], _login: string): Verdict[] => {
+  throw new Error("not built yet")
+}
+
+// The read a round takes: round 1 the full read, a push after a 5/5 and a 5/5 candidate past round 3 the fresh full read, every other round the delta.
+export const readKind = (
+  _round: number,
+  _previous: number | null,
+  _candidate: boolean,
+): ReadKind => {
+  throw new Error("not built yet")
+}
+
+// The one line a PR's lead gets once its newest verdict sits below 5/5 at round 4 or later, else null.
+export const roundFourLine = (_repo: string, _n: number, _verdicts: Verdict[]): string | null => {
+  throw new Error("not built yet")
+}
+
+// The leads of the live workers the roster names as holding the PR.
+export const leadsOf = (_roster: Json | null, _repo: string, _n: number): string[] => {
+  throw new Error("not built yet")
+}
 
 export const scanRow = (pr: Json, login: string): Json => {
   const [verdict] = latestVerdict(pr.comments.nodes, login)

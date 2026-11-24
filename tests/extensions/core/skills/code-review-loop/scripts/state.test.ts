@@ -2446,3 +2446,201 @@ test("io.run skips gh while the gh sign-in probe's fresh result reads failed, an
   expect(state.ghDown(data)).toBeNull()
   expect(state.GH_STALE_SECONDS * 1000).toBe(GH_STALE_MS)
 })
+
+// PG-2575: a PR still below 5/5 at round 4 sends its lead one line, and each round takes the read its place calls for
+const verdictAt = (round: number, score: number, counts = "1 blocking, 2 should-fix, 0 nits") =>
+  comment(
+    `## ReviewBot · round ${round}: ${score}/5 at 69a6a4c · ${counts}\n\nbody`,
+    "acme-owner",
+    `2026-10-0${round}T10:00:00Z`,
+  )
+
+const rounds = (...scores: number[]) => scores.map((s, i) => verdictAt(i + 1, s))
+
+const holding = (reportsTo = "builder") => [
+  {
+    kind: "worker",
+    name: "a1-worker",
+    pr: "https://github.com/acme/archive/pull/160",
+    reportsTo,
+    status: "working",
+  },
+]
+
+const flagged = async (
+  scores: number[],
+  agents: object[] = holding(),
+  earlier: string | null = null,
+): Promise<{ out: string; sent: string[][] }> => {
+  const data = scratch()
+  writeFileSync(join(data, "roster.json"), JSON.stringify({ agents }))
+  const saved = process.env.PLAYGROUND_DATA_DIR
+  process.env.PLAYGROUND_DATA_DIR = data
+  const sent: string[][] = []
+  const realFlag = state.io.flag
+  state.io.flag = (to: string, key: string, text: string) => {
+    sent.push([to, key, text])
+    return earlier
+  }
+  const pr = {
+    body: "",
+    comments: { nodes: rounds(...scores), pageInfo: {} },
+    headRefOid: HEAD,
+    isDraft: false,
+    number: 160,
+    reviewThreads: { nodes: [], pageInfo: {} },
+    reviews: { nodes: [], pageInfo: {} },
+    state: "OPEN",
+  }
+  try {
+    const out = await capture((...args: string[]) => {
+      if (args.includes("graphql"))
+        return JSON.stringify({ data: { repository: { pullRequest: pr } } })
+      if (args[2] === "user") return "acme-owner\n"
+      throw new Error(args.join(" "))
+    })
+    return { out, sent }
+  } finally {
+    state.io.flag = realFlag
+    if (saved === undefined) delete process.env.PLAYGROUND_DATA_DIR
+    else process.env.PLAYGROUND_DATA_DIR = saved
+  }
+}
+
+test("PG-2575 verdictsOf reads every verdict this account posted, oldest first, with its open findings by kind", () => {
+  const got = state.verdictsOf(
+    [
+      ...rounds(3, 4),
+      comment("## ReviewBot · round 3: 5/5 at 69a6a4c", "stranger"),
+      comment("thanks, fixed"),
+    ],
+    "acme-owner",
+  )
+  expect(got.map((v) => [v.round, v.score, v.sha])).toEqual([
+    [1, 3, "69a6a4c"],
+    [2, 4, "69a6a4c"],
+  ])
+  expect(got[0]!.counts).toEqual({ blocking: 1, nits: 0, shouldFix: 2 })
+  expect(got[0]!.url).toBe("https://x/2026-10-01T10:00:00Z")
+  expect(
+    state.verdictsOf([comment("## ReviewBot · round 1: 3/5 at 69a6a4c")], "acme-owner")[0]!.counts,
+  ).toBeNull()
+})
+
+test("PG-2575 the round-4 line comes at round 4 below 5/5, never at round 3 or at a 5/5", () => {
+  const v = (...scores: number[]) => state.verdictsOf(rounds(...scores), "acme-owner")
+  expect(state.roundFourLine("acme/archive", 160, [])).toBeNull()
+  expect(state.roundFourLine("acme/archive", 160, v(3, 3, 3))).toBeNull()
+  expect(state.roundFourLine("acme/archive", 160, v(3, 3, 4, 5))).toBeNull()
+  const line = state.roundFourLine("acme/archive", 160, v(3, 3, 4, 3))!
+  expect(line).toContain("acme/archive#160")
+  expect(line).toContain("round 4 below 5/5")
+  expect(line).toContain("scores 3/5, 3/5, 4/5, 3/5")
+  expect(line).toContain("open: 1 blocking, 2 should-fix, 0 nits")
+  expect(line).toContain("narrow the change, move the layer, or park it")
+  expect(line).toContain("https://x/2026-10-04T10:00:00Z")
+  expect(state.roundFourLine("acme/archive", 160, v(3, 3, 4, 5, 3))).toContain("round 5 below 5/5")
+  const bare = state.verdictsOf(
+    [
+      ...rounds(3, 3, 3),
+      comment("## ReviewBot · round 4: 3/5 at 69a6a4c", "acme-owner", "2026-10-04T10:00:00Z"),
+    ],
+    "acme-owner",
+  )
+  expect(state.roundFourLine("acme/archive", 160, bare)).toContain(
+    "open: not counted in its first line",
+  )
+})
+
+test("PG-2575 each round's read: the full read at round 1, the fresh full read after a 5/5 and for a 5/5 candidate past round 3, else the delta", () => {
+  expect(state.readKind(1, null, false)).toBe("full")
+  expect(state.readKind(1, null, true)).toBe("full")
+  expect(state.readKind(2, 3, false)).toBe("delta")
+  expect(state.readKind(2, 3, true)).toBe("delta")
+  expect(state.readKind(3, 4, true)).toBe("delta")
+  expect(state.readKind(4, 3, false)).toBe("delta")
+  expect(state.readKind(4, 3, true)).toBe("fresh")
+  expect(state.readKind(7, 4, true)).toBe("fresh")
+  expect(state.readKind(2, 5, false)).toBe("fresh")
+  expect(state.readKind(3, 5, true)).toBe("fresh")
+})
+
+test("PG-2575 the PR's lead is who each live worker holding it reports to", () => {
+  const roster = {
+    agents: [
+      ...holding(),
+      { ...holding()[0], kind: "reviewer", name: "a1-reviewer", reportsTo: "a1-worker" },
+      { ...holding("ops")[0], name: "a2-worker", pr: "https://github.com/acme/archive/pull/161" },
+      { ...holding("ops")[0], name: "a3-worker", status: "ended" },
+      {
+        kind: "worker",
+        name: "a4-worker",
+        prs: ["https://github.com/acme/archive/pull/160"],
+        reportsTo: "builder",
+        status: "working",
+      },
+    ],
+  }
+  expect(state.leadsOf(roster, "acme/archive", 160)).toEqual(["builder"])
+  expect(state.leadsOf(roster, "acme/archive", 161)).toEqual(["ops"])
+  expect(state.leadsOf(null, "acme/archive", 160)).toEqual([])
+})
+
+test("PG-2575 io.flag queues a line once a key and lead in the data folder's outbox, for the lead's alerts-wait", () => {
+  const data = scratch()
+  const saved = process.env.PLAYGROUND_DATA_DIR
+  process.env.PLAYGROUND_DATA_DIR = data
+  try {
+    expect(state.io.flag("builder", "acme/archive#160", "first")).toBeNull()
+    const again = state.io.flag("builder", "acme/archive#160", "second")
+    expect(state.io.flag("builder", "acme/archive#161", "other")).toBeNull()
+    expect(state.io.flag("ops", "acme/archive#160", "to ops")).toBeNull()
+    const lines = readFileSync(join(data, "ops", "outbox", state.REVIEW_QUEUE), "utf8")
+      .trim()
+      .split("\n")
+      .map((l) => JSON.parse(l))
+    expect(lines.map((l) => [l.to, l.key, l.text, l.job])).toEqual([
+      ["builder", "acme/archive#160", "first", "review"],
+      ["builder", "acme/archive#161", "other", "review"],
+      ["ops", "acme/archive#160", "to ops", "review"],
+    ])
+    expect(again).toBe(lines[0].at)
+  } finally {
+    if (saved === undefined) delete process.env.PLAYGROUND_DATA_DIR
+    else process.env.PLAYGROUND_DATA_DIR = saved
+  }
+})
+
+test("PG-2575 pr sends the round-4 line to the PR's lead at round 4 below 5/5 alone", async () => {
+  const four = await flagged([3, 3, 4, 3])
+  const line = state.roundFourLine(
+    "acme/archive",
+    160,
+    state.verdictsOf(rounds(3, 3, 4, 3), "acme-owner"),
+  )
+  expect(four.sent).toEqual([["builder", "acme/archive#160", line!]])
+  expect(four.out).toContain(`ROUND-4 queued for builder: ${line}`)
+  for (const scores of [[3, 3, 3], [3, 3, 4, 5], []]) {
+    const { out, sent } = await flagged(scores)
+    expect(sent, scores.join(",")).toEqual([])
+    expect(out).not.toContain("ROUND-4")
+  }
+  expect((await flagged([3, 3, 4, 3], holding(), "2026-10-04T10:05:00Z")).out).toContain(
+    "ROUND-4 already queued for builder at 2026-10-04T10:05:00Z",
+  )
+  const lost = await flagged([3, 3, 4, 3], [])
+  expect(lost.sent).toEqual([])
+  expect(lost.out).toContain(
+    `ROUND-4 no lead in the roster holds this PR: send your worker's lead this line by SendMessage: ${line}`,
+  )
+})
+
+test("PG-2575 pr names the read the next round takes", async () => {
+  expect((await flagged([])).out).toContain("round 1 read: full")
+  expect((await flagged([3])).out).toContain("round 2 read: delta")
+  expect((await flagged([3, 3, 3])).out).toContain(
+    "round 4 read: delta; a 5/5 candidate takes the fresh full read",
+  )
+  expect((await flagged([3, 5])).out).toContain("round 3 read: fresh, since the push follows a 5/5")
+  expect((await flagged([3, 3])).out.split("\n").at(-1)).toStartWith("read: ")
+})

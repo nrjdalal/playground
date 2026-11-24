@@ -677,3 +677,19 @@ describe("code-review-loop runs the touched tests as the sandbox and the repo al
     expect(text).not.toContain("playground ext export")
   })
 })
+
+// PG-2575: the round-4 line and each round's read kind, one rule in the skill, VERIFY.md, its docs page and SWEEP.md step 4
+test("SKILL.md, VERIFY.md, the docs page and SWEEP.md step 4 say the round-4 and read-kind rule", async () => {
+  const read = (path: string) => Bun.file(join(root, path)).text()
+  const sweep = (await read("extensions/core/skills/playbook/SWEEP.md"))
+    .split("## 4.")[1]!
+    .split("## 5.")[0]!
+  for (const [name, text] of [
+    ["SKILL.md", await read("extensions/core/skills/code-review-loop/SKILL.md")],
+    ["VERIFY.md", await read("extensions/core/skills/code-review-loop/references/VERIFY.md")],
+    ["docs page", await read("docs/playground/code-review-loop.md")],
+    ["SWEEP.md step 4", sweep],
+  ] as const)
+    for (const phrase of ["round 4 below 5/5", "delta read", "fresh full read", "`[ops-review]`"])
+      expect(text, `${name}: ${phrase}`).toContain(phrase)
+})
