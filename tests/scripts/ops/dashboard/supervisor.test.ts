@@ -2205,6 +2205,21 @@ describe("the supervisor's database move", () => {
     )
   })
 
+  test("logs no database line on a fallback to a head from before the move, whose dashboard-db.ts prints the container's name", async () => {
+    const old = join(scratch, "old-head-bin")
+    await Bun.write(join(old, "bun"), `#!/bin/sh\necho playground-dashboard-db\n`)
+    chmodSync(join(old, "bun"), 0o755)
+    const proc = Bun.spawn(
+      [
+        "bash",
+        "-c",
+        `say() { echo "said $*"; }\n${fn("move_database")}\nmoved_note=; move_failure=; move_database; echo "note=$moved_note failure=$move_failure"`,
+      ],
+      { env: { ...process.env, PATH: `${old}:${process.env.PATH}`, WT: root }, stdout: "pipe" },
+    )
+    expect((await new Response(proc.stdout).text()).trim()).toBe("note= failure=")
+  })
+
   test("still lists a head in bad-builds when its follower failed for any other reason", async () => {
     clean()
     for (const path of [calls, join(state, "bad-builds"), join(state, "dev.log")]) {
