@@ -24,8 +24,8 @@ import {
 
 type Environment = Record<string, string | undefined>
 
-const refuse = (what: string) =>
-  `no-roster-write hook refuses ${what}: the live roster changes only through scripts/roster.ts (the roster rule), so every reader sees it whole. Write it with bun scripts/roster.ts set <name> <key>=<value>, and read it with cat, jq or grep.`
+const refuse = (what: string, fix = "") =>
+  `no-roster-write hook refuses ${what}: the live roster changes only through scripts/roster.ts (the roster rule), so every reader sees it whole.${fix} Write it with bun scripts/roster.ts set <name> <key>=<value>, and read it with cat, jq or grep.`
 
 // Programs that only read the files they name, so the roster as their operand stays as it is.
 const READERS = new Set([
@@ -169,6 +169,16 @@ const tailOf = (source: string): string => {
   return rest.replace(/^(?:\w+|[-@*#?$!])/, "")
 }
 
+// The expansion a word's tail follows, as typed: `$F` for `"$F/roster.json"` and `${F}/roster.json`, else the substitution or special parameter itself.
+const lastExpansionOf = (source: string): string => {
+  const text = source.replace(/["']/g, "")
+  const rest = text.slice(text.lastIndexOf("$") + 1)
+  if (rest[0] === "{")
+    return `$${/^\{#?(\w+)/.exec(rest)?.[1] ?? rest.slice(0, rest.indexOf("}") + 1)}`
+  if (rest[0] === "(") return `$${rest.slice(0, rest.lastIndexOf(")") + 1)}`
+  return `$${/^(?:\w+|[-@*#?$!])/.exec(rest)?.[0] ?? ""}`
+}
+
 const SEDS = new Set(["sed"])
 const FINDS = new Set(["find"])
 // find's actions that run a program on each path it reaches, up to a ; or a +, its {} standing for the path
@@ -237,9 +247,16 @@ async function judgeBash(command: string, cwd: string | undefined, environment: 
       }
     return out
   }
-  // Whether an unread word may be built toward the roster: the call names it, the word's text before its first expansion is in a folder holding it (`<data folder>/$f`), or the word starts with an expansion, the line holds a read, and the roster is near or the shell's folder holds it (unseenHolds), as for input the hook cannot see.
-  const builtToward = (typed: Word, at: Env) => {
+  // The fix a refusal of an unread folder before roster.json carries, set by builtToward for the writes call that refuses
+  let fix = ""
+  // Whether an unread word may be built toward the roster: the call names it, the text after its last expansion is the roster's file name (`"$F/roster.json"`, since $F may hold the data folder at run time), the word's text before its first expansion is in a folder holding it (`<data folder>/$f`), or the word starts with an expansion, the line holds a read, and the roster is near or the shell's folder holds it (unseenHolds), as for input the hook cannot see.
+  const builtToward = (typed: Word, at: Env, tail: string) => {
     if (named) return true
+    if (/(?:^|\/)roster\.json$/.test(tail)) {
+      const name = lastExpansionOf(typed.source ?? typed.raw ?? "")
+      fix = ` The hook cannot read ${name}, which may hold the data folder: write the path literally, or set it in the same call.`
+      return true
+    }
     const prefix = typed.value.slice(0, typed.value.search(/[\u0000\u0001]/))
     if (prefix) {
       const folder = prefix.slice(0, prefix.lastIndexOf("/") + 1)
@@ -249,10 +266,11 @@ async function judgeBash(command: string, cwd: string | undefined, environment: 
   }
   // A word unread in a write position (a redirect's target, a placer's destination, a writer's operand, sort's -o) may write the roster when it may be built toward it (builtToward) and the text after its last expansion may end its path; an unread operand of any other program runs.
   const writes = (typed: Word, at: Env, position = false) => {
+    fix = ""
     const paths = pathsOf(typed, at)
     if (!paths) {
       const tail = tailOf(typed.source ?? typed.raw ?? "").toLowerCase()
-      return position && targets.some((t) => t.endsWith(tail)) && builtToward(typed, at)
+      return position && targets.some((t) => t.endsWith(tail)) && builtToward(typed, at, tail)
     }
     return paths.some(({ glob, path }) => isRoster(path, targets, glob))
   }
@@ -383,7 +401,7 @@ async function judgeBash(command: string, cwd: string | undefined, environment: 
     const { args, name, xargs } = parsed
     for (const r of cmd.redirects)
       if (r.target && r.op.includes(">") && writes(r.target, at, true))
-        return refuse(`a redirect onto ${shown(r.target)}`)
+        return refuse(`a redirect onto ${shown(r.target)}`, fix)
     if (!program(name)) return
     const tool = toolOf(name)
     // a program a pipe feeds as code (`| xargs sh -c 'rm "$0"'`) runs on this one's output, read past the script's own words; unseen output counts only when xargs hands it on
@@ -406,7 +424,7 @@ async function judgeBash(command: string, cwd: string | undefined, environment: 
     if (FINDS.has(tool)) {
       for (const [i, a] of args.entries())
         if (FIND_FILES.has(a.value) && args[i + 1] && writes(args[i + 1]!, at, true))
-          return refuse(`${tool} ${a.value} onto ${shown(args[i + 1]!)}`)
+          return refuse(`${tool} ${a.value} onto ${shown(args[i + 1]!)}`, fix)
       const reached = reaches(args, at)
       if (reached && args.some((a) => a.value === "-delete"))
         return refuse(`${tool} -delete reaching the roster`)
@@ -447,7 +465,7 @@ async function judgeBash(command: string, cwd: string | undefined, environment: 
       return refuse(`${tool} code that names the roster and holds a write word`)
     if (PLACERS.has(tool)) {
       const dest = destinationOf(tool, args)
-      if (dest && writes(dest, at, true)) return refuse(`${tool} onto ${shown(dest)}`)
+      if (dest && writes(dest, at, true)) return refuse(`${tool} onto ${shown(dest)}`, fix)
       // a file named roster.json placed into the data folder lands on it
       const into = dest ? (pathsOf(dest, at) ?? []) : []
       const sources = args.filter((a) => a !== dest && !a.value.startsWith("-"))
@@ -469,13 +487,13 @@ async function judgeBash(command: string, cwd: string | undefined, environment: 
     // sort writes the file its -o names, attached or next, in a cluster (-uo) too, or its --output
     if (tool === "sort")
       for (const out of sortOutputs(args))
-        if (writes(out, at, true)) return refuse(`sort -o onto ${shown(out)}`)
+        if (writes(out, at, true)) return refuse(`sort -o onto ${shown(out)}`, fix)
     if (READERS.has(tool)) return
     const writer = WRITERS.has(tool) || SEDS.has(tool)
     // the unseen roster reaches a writer, and a program the hook cannot name, which may be one
     for (const word of args)
       if ((writer || marked(name) || !unseen.has(word)) && writes(word, at, writer))
-        return refuse(`${tool} on ${shown(word)}`)
+        return refuse(`${tool} on ${shown(word)}`, fix)
   }
   return run(lexed, env, visit, true)
 }
