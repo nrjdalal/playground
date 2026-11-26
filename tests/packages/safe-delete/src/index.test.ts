@@ -232,6 +232,85 @@ describe("isProtected", () => {
     ])
       expect(isProtected(path, roots, opts.session)).toBeString()
   })
+
+  // #3031: the auto-memory trial has a role delete its own memory note, in the folder spawn.sh's settings file names for the session.
+  test("lets a file directly in the caller's own memory folder go, and refuses the rest of memory/", () => {
+    const roots = machine()
+    const data = join(roots.home, ".playground")
+    const memory = join(data, "memory", "worker-b")
+    file(
+      join(data, `factory-settings-400k-memory-${opts.session}.json`),
+      JSON.stringify({ autoMemoryDirectory: memory, autoMemoryEnabled: true }),
+    )
+    const note = file(join(memory, "a-note.md"), "note")
+    expect(isProtected(note, roots, opts.session)).toBeNull()
+    expect(isProtected(note, roots, "a4b5c6-worker")).toBeString()
+    expect(quarantine(note, opts, roots, { now: NOW })).toMatchObject({ files: 1 })
+    expect(existsSync(note)).toBe(false)
+    const [entry] = listTrash(roots.trash)
+    expect(restore(entry!.id, roots)).toEqual({ path: note })
+    symlinkSync(file(join(roots.root, "elsewhere.md")), join(memory, "linked.md"))
+    for (const path of [
+      memory,
+      file(join(memory, "MEMORY.md")),
+      join(memory, "memory.md"),
+      join(memory, "linked.md"),
+      file(join(memory, "sub", "deep.md")),
+      file(join(data, "memory", "builder", "b-note.md")),
+      file(join(data, "memory", "worker-arm")),
+    ])
+      expect(isProtected(path, roots, opts.session)).toBeString()
+  })
+
+  test("lets a lead's own memory note go, by its own settings file", () => {
+    const roots = machine()
+    const data = join(roots.home, ".playground")
+    const memory = join(data, "memory", "ops")
+    file(
+      join(data, "factory-settings-400k-memory-ops.json"),
+      JSON.stringify({ autoMemoryDirectory: memory, autoMemoryEnabled: true }),
+    )
+    const note = file(join(memory, "a-note.md"))
+    expect(isProtected(note, roots, "ops")).toBeNull()
+    expect(isProtected(note, roots, "builder")).toBeString()
+    expect(isProtected(note, roots, opts.session)).toBeString()
+  })
+
+  test("takes no memory folder a settings file names for another role than its session's kind", () => {
+    const roots = machine()
+    const data = join(roots.home, ".playground")
+    const note = file(join(data, "memory", "ops", "a-note.md"))
+    for (const session of [opts.session, "builder", "a4b5c6-reviewer"]) {
+      file(
+        join(data, `factory-settings-400k-memory-${session}.json`),
+        JSON.stringify({ autoMemoryDirectory: join(data, "memory", "ops") }),
+      )
+      expect(isProtected(note, roots, session)).toBeString()
+    }
+  })
+
+  test("takes no memory folder from a settings file that names one outside memory/ or none", () => {
+    const roots = machine()
+    const data = join(roots.home, ".playground")
+    const settings = join(data, `factory-settings-400k-memory-${opts.session}.json`)
+    const outside = file(join(data, "notes", "a-note.md"))
+    const nested = file(join(data, "memory", "worker-b", "sub", "a-note.md"))
+    for (const [dir, path] of [
+      [join(data, "notes"), outside],
+      [join(data, "memory", "worker-b", "sub"), nested],
+      [join(data, "memory"), file(join(data, "memory", "loose.md"))],
+    ] as const) {
+      file(settings, JSON.stringify({ autoMemoryDirectory: dir }))
+      expect(isProtected(path, roots, opts.session)).toBeString()
+    }
+    file(settings, "not json")
+    expect(isProtected(nested, roots, opts.session)).toBeString()
+    file(join(data, "away", "memory", "worker-b", "a-note.md"))
+    symlinkSync(join(data, "away", "memory"), join(data, "memory-link"))
+    file(settings, JSON.stringify({ autoMemoryDirectory: join(data, "memory-link", "worker-b") }))
+    const linked = join(data, "memory-link", "worker-b", "a-note.md")
+    expect(isProtected(linked, roots, opts.session)).toBeString()
+  })
 })
 
 describe("quarantine, listTrash and restore", () => {
@@ -1652,6 +1731,33 @@ describe("purgeTrash", () => {
     }
   })
 
+  // a file flagged immutable (macOS chflags uchg), or on Linux a folder with no write bit, which rmSync cannot clear
+  const lock = (item: string, on: boolean) =>
+    process.platform === "darwin"
+      ? Bun.spawnSync(["chflags", on ? "uchg" : "nouchg", item])
+      : chmodSync(dirname(item), on ? 0o555 : 0o755)
+
+  test("skips a batch it cannot remove, removes the rest, and names it once until it goes (#2918)", () => {
+    const { trash } = machine()
+    const stuck = batchAt(trash, new Date(NOW.getTime() - 9 * DAY), "x")
+    const old = batchAt(trash, new Date(NOW.getTime() - 8 * DAY))
+    const item = join(trash, stuck, "1", "item")
+    lock(item, true)
+    try {
+      const first = purgeTrash(trash, { free: () => 100 * GB, now: NOW })
+      expect(first.removed).toEqual([old])
+      expect(first.stuck).toEqual([expect.stringMatching(new RegExp(`^${stuck} \\(E[A-Z]+\\)$`))])
+      const second = purgeTrash(trash, { free: () => 100 * GB, now: NOW })
+      expect(second).toEqual({ removed: [], skipped: [], stuck: [] })
+      expect(existsSync(item)).toBe(true)
+    } finally {
+      lock(item, false)
+    }
+    expect(purgeTrash(trash, { free: () => 100 * GB, now: NOW }).removed).toEqual([stuck])
+    expect(existsSync(join(trash, stuck))).toBe(false)
+    expect(existsSync(join(trash, ".purge-stuck", stuck))).toBe(false)
+  })
+
   test("removes the oldest batches early while free space is under 50 GB", () => {
     const { trash } = machine()
     const first = batchAt(trash, new Date(NOW.getTime() - 3 * DAY))
@@ -1685,7 +1791,7 @@ describe("purgeTrash", () => {
     const { trash } = machine()
     const old = batchAt(trash, new Date(NOW.getTime() - 8 * DAY))
     const done = purgeTrash(trash, { free: () => 20 * GB, now: NOW })
-    expect(done).toEqual({ removed: [old], skipped: [] })
+    expect(done).toEqual({ removed: [old], skipped: [], stuck: [] })
     expect(existsSync(join(trash, old))).toBe(false)
   })
 })

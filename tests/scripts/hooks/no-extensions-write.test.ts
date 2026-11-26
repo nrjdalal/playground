@@ -1189,26 +1189,6 @@ describe("a quoted argument is read as a command line only where a program runs 
       "gsed '1e rm -rf ~/.playground/extensions/.no-such-folder' /dev/null",
     ],
     [
-      "awk's output sorted into a git hook by sort -o",
-      "awk '$3 ~ \"runner\"' /dev/null | sort -o .git/hooks/pre-commit",
-    ],
-    [
-      "awk's output written into a git hook by uniq's second file",
-      "awk '$3 ~ \"runner\"' /dev/null | uniq - .git/hooks/pre-commit",
-    ],
-    [
-      "awk's output sorted through a compress program",
-      "awk '$3 ~ \"runner\"' /dev/null | sort --compress-program=sh",
-    ],
-    [
-      "awk's output sorted into a git hook by an abbreviated --out",
-      "awk '$3 ~ \"runner\"' /dev/null | sort --out=.git/hooks/pre-commit",
-    ],
-    [
-      "awk's output sorted through an abbreviated --comp",
-      "awk '$3 ~ \"runner\"' /dev/null | sort --comp=sh",
-    ],
-    [
       "a script named awk in the folder given a removal",
       "./awk 'rm -rf ~/.playground/extensions/.no-such-folder'",
     ],
@@ -1243,10 +1223,6 @@ describe("a quoted argument is read as a command line only where a program runs 
     [
       "uniq under exec, given watch and a removal",
       "exec uniq watch 'rm -rf ~/.playground/extensions/.no-such-folder'",
-    ],
-    [
-      "awk after a printf, which keeps canary's reading",
-      "printf '%s\\n' '/sh -c/p'; awk '$3 ~ \"runner\"' /dev/null",
     ],
     [
       "sed -i '' inserting a removal into a git hook",
@@ -1658,14 +1634,24 @@ describe("a quoted argument is read as a command line only where a program runs 
       expect(await at(command, cwd)).toContain("no-extensions-write hook refuses")
   })
 
-  // PG-2173: an awk program with no string, no | and nothing awkRuns finds prints its input alone, as grep does, so its ~ is no path on a line read whole
+  // PG-2173 and #3070: an awk program awkRuns finds nothing in prints its input and its own strings alone, as grep and echo do, so its ~ is no path on a line read whole, a " string included
   test.each([
     ["sorted into a git hook by sort -o", "| sort -o .git/hooks/pre-commit"],
     ["written into a git hook by uniq's second file", "| uniq - .git/hooks/pre-commit"],
     ["sorted through a compress program", "| sort --compress-program=sh"],
+    ["sorted into a git hook by an abbreviated --out", "| sort --out=.git/hooks/pre-commit"],
+    ["sorted through an abbreviated --comp", "| sort --comp=sh"],
   ])("awk's input-only output %s runs", async (_, tail) => {
-    for (const cwd of [...homes, join(homedir(), "x", ".claude", "worktrees", "y")])
+    for (const cwd of [...homes, join(homedir(), "x", ".claude", "worktrees", "y")]) {
       expect(await at(`awk '$3 ~ /runner/' /dev/null ${tail}`, cwd)).toBeUndefined()
+      expect(await at(`awk '$3 ~ "runner"' /dev/null ${tail}`, cwd)).toBeUndefined()
+    }
+  })
+  test("awk after a printf runs, its string a pattern", async () => {
+    for (const cwd of [...homes, join(homedir(), "x", ".claude", "worktrees", "y")])
+      expect(
+        await at(`printf '%s\\n' '/sh -c/p'; awk '$3 ~ "runner"' /dev/null`, cwd),
+      ).toBeUndefined()
   })
   test("an awk program printing a string into a git hook stays refused", async () => {
     for (const cwd of homes)
@@ -1940,6 +1926,10 @@ describe("a listed program's single-quoted text stays text on a line read whole"
       "a jq filter beside a writing redirect",
       `jq -r '.a | select(.b > 1)' ${WORK}/x.json; echo x >> ${WORK}/log.md`,
     ],
+    [
+      "an awk regex holding a | beside a program the hook cannot read",
+      `bun x.ts; awk '/^## .*(a|b)/' ${WORK}/f`,
+    ],
   ])("%s runs", async (_, command) => {
     expect(await bash(command)).toBeUndefined()
   })
@@ -1949,7 +1939,6 @@ describe("a listed program's single-quoted text stays text on a line read whole"
     ["an awk print | to a command", `bun x.ts; awk '/^# .*a/{print | "cat > ${LIST}"}' ${WORK}/f`],
     ["an awk getline from a command", `bun x.ts; awk 'BEGIN{"rm ${LIST}" | getline}'`],
     ["an awk system()", `bun x.ts; awk '/^# .*a/{system("rm ${LIST}")}' ${WORK}/f`],
-    ["an awk regex holding a |, read as today", `bun x.ts; awk '/^## .*(a|b)/' ${WORK}/f`],
     [
       "an awk print > to a relative file, read as today",
       `bun x.ts; awk '/^# .*a/{print > "x"}' ${WORK}/f`,
@@ -2749,6 +2738,32 @@ describe("a playground CLI call that changes what a guard reads is refused, nami
       "settings set with the owner's message id the hook cannot read",
       'playground settings set wa.alert +15550100444 --from-owner-msg "$ID"',
     ],
+    [
+      "settings set proposed with a reason, which writes",
+      "playground settings set wa.replyPolicy x --propose --reason x",
+    ],
+    [
+      "settings set proposed with a scope",
+      "playground settings set wa.replyPolicy x --propose --scope acme",
+    ],
+    [
+      "settings set proposed with the owner's message flag",
+      "playground settings set wa.replyPolicy x --propose --from-owner-msg own1",
+    ],
+    [
+      "settings set proposed with a third word",
+      "playground settings set wa.replyPolicy x extra --propose",
+    ],
+    ["settings set proposed with no value", "playground settings set wa.replyPolicy --propose"],
+    ["settings reset proposed", "playground settings reset wa.replyPolicy --propose"],
+    [
+      "settings set with the propose flag in a quoted word",
+      `playground settings set wa.replyPolicy x "--propose --reason x"`,
+    ],
+    [
+      "settings set chained after a proposal",
+      "playground settings set wa.replyPolicy x --propose && playground settings set wa.owner +15550100001 --reason x",
+    ],
     ["migrate", "playground migrate --archive /tmp/a --pre-squash abc --org acme"],
     ["uninstall --purge", "playground uninstall --purge"],
     ["a command word the hook cannot read", 'playground "$CMD" put login list x /tmp/l.json'],
@@ -2890,6 +2905,14 @@ describe("a playground CLI call that no guard reads runs", () => {
     [
       "settings set of a guard key from the owner's message, which only asks ops-wa",
       "playground settings set wa.replyPolicy 'factory status' --from-owner-msg own1",
+    ],
+    [
+      "settings set of a guard key proposed to the owner, which only asks ops-wa",
+      "playground settings set wa.replyPolicy 'factory status' --propose",
+    ],
+    [
+      "settings set of a guard key proposed to the owner, the flag before the value",
+      "playground settings set wa.guestPolicy --propose 'status only'",
     ],
     ["settings import-jobs --dry-run", "playground settings import-jobs /tmp/jobs.json --dry-run"],
     ["rules", "playground rules voice"],
