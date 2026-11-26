@@ -169,7 +169,7 @@ const tailOf = (source: string): string => {
   return rest.replace(/^(?:\w+|[-@*#?$!])/, "")
 }
 
-// The expansion a word's tail follows, as typed: `$F` for `"$F/roster.json"` and `${F}/roster.json`, else the substitution or special parameter itself.
+// The expansion a word's tail follows, as typed: a variable by its name, else the substitution or special parameter itself, so a refusal can name it.
 const lastExpansionOf = (source: string): string => {
   const text = source.replace(/["']/g, "")
   const rest = text.slice(text.lastIndexOf("$") + 1)
@@ -249,7 +249,7 @@ async function judgeBash(command: string, cwd: string | undefined, environment: 
   }
   // The fix a refusal of an unread folder before roster.json carries, set by builtToward for the writes call that refuses
   let fix = ""
-  // Whether an unread word may be built toward the roster: the call names it, the text after its last expansion is the roster's file name (`"$F/roster.json"`, since $F may hold the data folder at run time), the word's text before its first expansion is in a folder holding it (`<data folder>/$f`), or the word starts with an expansion, the line holds a read, and the roster is near or the shell's folder holds it (unseenHolds), as for input the hook cannot see.
+  // Whether an unread word may be built toward the roster: the call names it, the text after its last expansion is the roster's file name (a variable folder before the roster's file name, which may hold the data folder at run time), the word's text before its first expansion is in a folder holding it (`<data folder>/$f`), or the word starts with an expansion, the line holds a read, and the roster is near or the shell's folder holds it (unseenHolds), as for input the hook cannot see.
   const builtToward = (typed: Word, at: Env, tail: string) => {
     if (named) return true
     if (/(?:^|\/)roster\.json$/.test(tail)) {
