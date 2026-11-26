@@ -15,6 +15,8 @@ import {
 import { homedir, tmpdir } from "node:os"
 import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path"
 
+import fc from "fast-check"
+
 import { check as dispatch, GUARDS as DISPATCHED } from "../../../scripts/hooks/guards"
 import { check as desktopOwnerApp } from "../../../scripts/hooks/no-desktop-owner-app"
 import { check as envDump } from "../../../scripts/hooks/no-env-dump"
@@ -33,6 +35,7 @@ import { check as publicLeak } from "../../../scripts/hooks/no-public-leak"
 import { check as rawDelete } from "../../../scripts/hooks/no-raw-delete"
 import { check as rawSpawn } from "../../../scripts/hooks/no-raw-spawn"
 import { check as releaseComment } from "../../../scripts/hooks/no-release-comment"
+import { check as rosterWrite } from "../../../scripts/hooks/no-roster-write"
 import { check as stash } from "../../../scripts/hooks/no-stash"
 import { check as unslottedRun } from "../../../scripts/hooks/no-unslotted-run"
 import {
@@ -45,6 +48,18 @@ import {
   REFUSED_FORMS,
 } from "./fixtures/refused-forms"
 import { pinPlatform } from "./platform"
+import {
+  OWN_NAMES,
+  OWN_SPELLING,
+  type OwnSpelling,
+  plainArgs,
+  programWord,
+  REWRITE_NAMES,
+  spell,
+  spellOwn,
+  SPELLING,
+  type Spelling,
+} from "./refused-spellings"
 import { storeWith } from "./render-set"
 import { git } from "./scratch-git"
 
@@ -273,6 +288,7 @@ const CHECK_NAMES = [
   "rawDelete",
   "rawSpawn",
   "releaseComment",
+  "rosterWrite",
   "stash",
   "unslottedRun",
 ] as const
@@ -294,6 +310,7 @@ const SOURCE: Checks = {
   rawDelete,
   rawSpawn,
   releaseComment,
+  rosterWrite,
   stash,
   unslottedRun,
 }
@@ -315,6 +332,7 @@ const GUARD_OF: Record<(typeof CHECK_NAMES)[number], Guard> = {
   rawDelete: "no-raw-delete",
   rawSpawn: "no-raw-spawn",
   releaseComment: "no-release-comment",
+  rosterWrite: "no-roster-write",
   stash: "no-stash",
   unslottedRun: "no-unslotted-run",
 }
@@ -570,6 +588,10 @@ const guardsOf = (
   "no-release-comment": {
     folders: { checkout: [OTHER, HOME] },
     run: (raw) => c.releaseComment(raw, { PLAYGROUND_DATA_DIR: OWNED }),
+  },
+  "no-roster-write": {
+    folders: { "process home": [homedir(), homedir()] },
+    run: (raw, home) => c.rosterWrite(raw, { HOME: home }),
   },
   "no-stash": {
     folders: {
@@ -844,6 +866,96 @@ describe("every refused form stays refused in its Codex shape", () => {
         "apply_patch in the shell",
       ])
   })
+})
+
+// Each case's seed is its own, so a seeded draw is the same on every run, CI's included; REFUSED_FORMS_SEED=<n> sets every case's seed, which draws once a rewrite with a random part raises numRuns past the examples
+const SEED = process.env.REFUSED_FORMS_SEED ? Number(process.env.REFUSED_FORMS_SEED) : undefined
+if (SEED !== undefined && !Number.isInteger(SEED))
+  throw new Error(`REFUSED_FORMS_SEED=${process.env.REFUSED_FORMS_SEED} is not a whole number`)
+
+// A spelling stays refused when the row's own guard refuses it, or when its program word is no plain name, which no-hidden-program refuses beside every guard guards.ts gates to a factory session, the one gate it runs behind
+const speltRefused = async (c: (typeof CASES)[number], text: string, [cwd, home]: string[]) => {
+  if ((await verdict({ ...c, call: text }, cwd!, home!))?.includes(`${c.guard} hook `)) return true
+  const hidden = await GUARDS["no-hidden-program"].run(input(text, cwd!), home!)
+  return !!hidden?.includes("no-hidden-program hook ")
+}
+
+// the cases whose guard runs behind the factory gate, where no-hidden-program backs it
+const SPELT = CASES.filter(
+  (c) =>
+    typeof c.call === "string" &&
+    !!programWord(c.call) &&
+    !!dispatched(c.guard)?.factory &&
+    !allowed(c),
+)
+
+describe("every generated spelling of a refused form stays refused", () => {
+  test.each(SPELT.map((c) => [c.key, c] as const))(
+    "%s",
+    async (_, c) => {
+      const call = c.call as string
+      const at = GUARDS[c.guard].folders[c.folder] as [string, string]
+      await fc.assert(
+        fc.asyncProperty(SPELLING, async (s) => {
+          const text = spell(call, s)
+          expect({ refused: await speltRefused(c, text, at), text }).toEqual({
+            refused: true,
+            text,
+          })
+        }),
+        // fast-check counts the examples inside numRuns, so each case runs every rewrite once and draws nothing, since a draw from the fixed rewrites only repeats one
+        {
+          examples: REWRITE_NAMES.map((s) => [s] as [Spelling]),
+          numRuns: REWRITE_NAMES.length,
+          seed: SEED ?? Bun.hash.crc32(c.key) | 0,
+        },
+      )
+    },
+    60_000,
+  )
+})
+
+// the spellings each row's own guard refused, keyed by guard, printed once the file's tests end so a run shows which guard held
+const OWN_COUNTS = new Map<Guard, { judged: number; refused: number }>()
+afterAll(() => {
+  const line = [...OWN_COUNTS]
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([g, n]) => `${g} ${n.refused}/${n.judged}`)
+  console.log(`own-guard spellings refused by their row's guard: ${line.join(", ")}`)
+})
+
+// the cases whose call has a plain argument a rewrite can respell, judged by their own guard alone, with no no-hidden-program behind it; the known limits #2615 measured, #3028 and #3030, are fixed and hold no row here
+const OWN_SPELT = CASES.filter(
+  (c) => typeof c.call === "string" && !!plainArgs(c.call)?.words.length && !allowed(c),
+)
+
+describe("every spelling of a refused form's arguments stays refused by its own guard", () => {
+  test.each(OWN_SPELT.map((c) => [c.key, c] as const))(
+    "%s",
+    async (_, c) => {
+      const at = GUARDS[c.guard].folders[c.folder] as [string, string]
+      const counts = OWN_COUNTS.get(c.guard) ?? { judged: 0, refused: 0 }
+      OWN_COUNTS.set(c.guard, counts)
+      await fc.assert(
+        fc.asyncProperty(OWN_SPELLING, async (s) => {
+          const text = spellOwn(c.call as string, s)
+          if (!text) return
+          const refused = !!(await verdict({ ...c, call: text }, at[0], at[1]))?.includes(
+            `${c.guard} hook `,
+          )
+          counts.judged++
+          if (refused) counts.refused++
+          expect({ refused, text }).toEqual({ refused: true, text })
+        }),
+        {
+          examples: OWN_NAMES.map((s) => [s] as [OwnSpelling]),
+          numRuns: OWN_NAMES.length,
+          seed: SEED ?? Bun.hash.crc32(c.key) | 0,
+        },
+      )
+    },
+    60_000,
+  )
 })
 
 // Each path flag a row names, listed once, with the joins its program reads between the flag and its folder: "=" joined, " " spaced, "" attached; git reads -C spaced alone.
@@ -1141,6 +1253,23 @@ describe("every spelling of a row's path flag keeps the row's verdict", () => {
       "#2320 a disk check of another machine's homes over ssh | -h",
       "#2320 a disk check of the folder that holds the homes | -h",
       "#2320 a disk check over ssh after its own options | -h",
+      // an ln -s whose source the hook reads on disk names the scratch root by its path, and -s takes no value
+      "#3070 an ln -s from the root after another ln -s on its line | -s",
+      "#3070 an ln -s from the root and a copy through its link | -s",
+      "#3070 an ln -s from the root and a second ln -s inside its link | -s",
+      "#3070 an ln -s from the root and a second ln -sf over a file through its link | -s",
+      "#3070 an ln -s from the root and a shell that writes through its link | -s",
+      "#3070 an ln -s from the root and a tee through its link | -s",
+      "#3070 an ln -s from the root and a write through its link | -s",
+      "#3070 an ln -s from the root beside a program the hook cannot read | -s",
+      "#3070 an ln -s from the root beside a substitution that writes | -s",
+      "#3070 an ln -s from the root to a link the hook does not hold | -s",
+      "#3070 an ln -s from the root with a redirect | -s",
+      "#3070 an ln -s from the root with one operand, which links into the shell's folder | -s",
+      "#3070 an ln -s of the root itself and a second ln -s below its link | -s",
+      "#3070 an ln -s with a variable set in the call | -s",
+      "#3070 an ln -sf from the root and a listing | -sf",
+      "#3070 an ln -sfn from the root and a cat through its link | -sfn",
       "#356 a link to the data folder made in the same call | -s",
       "#356 a write after a word with an unbalanced quote | -rf",
       "#356 many variables ahead of a write | -rf",
