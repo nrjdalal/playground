@@ -17,7 +17,7 @@ import {
 import { tmpdir } from "node:os"
 import { basename, dirname, isAbsolute, join, resolve, sep } from "node:path"
 
-import { hasManagerRole, placedKindOf } from "@packages/config/kinds"
+import { hasManagerRole, placedKindOf, type RosterKind } from "@packages/config/kinds"
 
 import { liveHeads, present, type Tip } from "./live-refs"
 
@@ -85,6 +85,7 @@ export type TrashEntry = {
   reason: string
   session: string
   size: number
+  stray?: true
   stripped?: number
 }
 
@@ -228,7 +229,34 @@ const whyHolds = (path: string, roots: Roots): string | null => {
 const SCRATCH_DIRS = ["scratch", "scratchpad"] as const
 type ScratchDir = (typeof SCRATCH_DIRS)[number]
 
-// The caller's own scratch in the data folder: scratch/<session> and scratchpad/<session>, symlinks resolved, path when it is the memory trial's settings file spawn.sh wrote for the session, and path, its parent resolved, when it is a loose file directly in scratch/ named <session>- or <session>. and a regular file or nothing (a restore checks a gone path), while scratch/ is a real folder reached through no symlink from the real HOME; none for a name no session may hold.
+// The memory folder spawn.sh picks for each kind of session that runs with memory on (ADR 0022).
+const MEMORY_FOLDERS: Partial<Record<RosterKind, string>> = {
+  builder: "builder",
+  dispatcher: "dispatcher",
+  ops: "ops",
+  planner: "planner",
+  worker: "worker-b",
+}
+
+// The memory folder a session's own settings file names as its autoMemoryDirectory, its parent resolved: when the file is a regular file and the folder an absolute path to a real folder (not a symlink) directly in the data folder's memory/, itself a real folder, under the name spawn.sh picks for the session's kind (MEMORY_FOLDERS); else undefined.
+const memoryFolderOf = (home: string, session: string, settings: string): string | undefined => {
+  const kind = placedKindOf(session, undefined)
+  const role = kind ? MEMORY_FOLDERS[kind] : undefined
+  if (!role || !lstat(settings)?.isFile()) return undefined
+  let folder: unknown
+  try {
+    folder = JSON.parse(readFileSync(settings, "utf8"))?.autoMemoryDirectory
+  } catch {
+    return undefined
+  }
+  if (typeof folder !== "string" || !isAbsolute(folder)) return undefined
+  const own = join(real(dirname(folder)), basename(folder))
+  return own === join(real(join(home, ".playground")), "memory", role) && lstat(own)?.isDirectory()
+    ? own
+    : undefined
+}
+
+// The caller's own scratch in the data folder: scratch/<session> and scratchpad/<session>, symlinks resolved, path when it is the memory trial's settings file spawn.sh wrote for the session, and path, its parent resolved, when it is a regular file or nothing (a restore checks a gone path) and either a loose file directly in scratch/ named <session>- or <session>., while scratch/ is a real folder reached through no symlink from the real HOME, or a note other than MEMORY.md, in any case, directly in the session's own memory folder (memoryFolderOf); none for a name no session may hold.
 const ownScratchOf = (home: string, session: string, path: string): string[] => {
   if (!SESSION.test(session)) return []
   const name = basename(path)
@@ -243,9 +271,13 @@ const ownScratchOf = (home: string, session: string, path: string): string[] => 
     real(join(home, ".playground")),
     `factory-settings-400k-memory-${session}.json`,
   )
+  const note =
+    dirname(path) === memoryFolderOf(home, session, settings) &&
+    name.toLowerCase() !== "memory.md" &&
+    (!stat || stat.isFile())
   return [
     ...SCRATCH_DIRS.map((dir) => real(join(home, ".playground", dir, session))),
-    ...(loose ? [path] : []),
+    ...(loose || note ? [path] : []),
     ...(path === settings && (!stat || stat.isFile()) ? [path] : []),
   ]
 }
@@ -348,7 +380,12 @@ const approvedRefusal = (path: string, approved: Approved): string | null => {
     : `${path} holds ${now} bytes, and card ${approved.card} approved it at ${approved.bytes}: its size changed, so it stays; the next card names it at its new size`
 }
 
-const whyProtected = (path: string, roots: Roots, ownScratch: string[]): string | null => {
+const whyProtected = (
+  path: string,
+  roots: Roots,
+  ownScratch: string[],
+  strayPath?: string,
+): string | null => {
   const held = whyHolds(path, roots)
   if (held) return held
   const main = real(roots.main)
@@ -358,17 +395,22 @@ const whyProtected = (path: string, roots: Roots, ownScratch: string[]): string 
       if (ownScratch.some((own) => inside(path, own))) return null
       return `${path} is inside the protected ${root}`
     }
-  if (inside(path, main) && !path.startsWith(worktreesOf(roots) + sep))
+  if (
+    inside(path, main) &&
+    !path.startsWith(worktreesOf(roots) + sep) &&
+    !(strayPath && path !== main && inside(path, strayPath))
+  )
     return `${path} is inside the main checkout ${main}`
   return null
 }
 
-// Why a path may not be deleted, or null: checked at the path's own place and at its symlink's target. A session's name exempts its own two scratch folders, its own loose scratch file and its own memory settings file (ownScratchOf), and the paths in `ended`, ended sessions' scratch and scratchpad folders (endedPadOf), gone sessions' entries directly in scratch/ (goneScratchOf) and the retired data folders (retiredOf), and nothing else.
+// Why a path may not be deleted, or null: checked at the path's own place and at its symlink's target. A session's name exempts its own two scratch folders, its own loose scratch file, its own memory settings file and a note directly in its own memory folder, MEMORY.md aside (ownScratchOf), and the paths in `ended`, ended sessions' scratch and scratchpad folders (endedPadOf), gone sessions' entries directly in scratch/ (goneScratchOf) and the retired data folders (retiredOf), and nothing else; with stray, the path itself is exempt from the main checkout's refusal alone, as playground rm --stray checked it untracked (issue 3083).
 export function isProtected(
   path: string,
   roots: Roots,
   session?: string,
   ended: string[] = [],
+  stray?: true,
 ): string | null {
   const abs = resolve(path)
   const own = join(real(dirname(abs)), basename(abs))
@@ -376,7 +418,10 @@ export function isProtected(
     ...(session === undefined ? [] : ownScratchOf(real(roots.home), session, own)),
     ...ended,
   ]
-  return whyProtected(own, roots, scratch) ?? whyProtected(real(abs), roots, scratch)
+  const exempt = stray ? own : undefined
+  return (
+    whyProtected(own, roots, scratch, exempt) ?? whyProtected(real(abs), roots, scratch, exempt)
+  )
 }
 
 // The first symlink on the way from base down a carve-out's folder, a path relative to base.
@@ -422,8 +467,9 @@ const carveOutOf = (
   table: Record<string, CarveOut>,
   session?: string,
   ended: string[] = [],
+  stray?: true,
 ): CarveOut | Refusal | null => {
-  const why = isProtected(path, roots, session, ended)
+  const why = isProtected(path, roots, session, ended, stray)
   if (!why) return null
   const found = carveOut === undefined ? why : carveOutAt(path, carveOut, roots, table)
   return typeof found === "string"
@@ -561,6 +607,8 @@ export function quarantine(
     git?: WorktreeGit
     reason: string
     session: string
+    // playground rm --stray's path, checked untracked and unignored there: exempt from the main checkout's refusal alone (issue 3083)
+    stray?: true
     worktree?: Holders
   },
   roots: Roots,
@@ -583,10 +631,15 @@ export function quarantine(
     (live && SCRATCH_DIRS.map((dir) => endedPadOf(abs, roots.home, live, dir)).find(Boolean)) ||
     (opts.gone && goneScratchOf(abs, roots.home)) ||
     retiredOf(abs, roots.home)
-  const carve = carveOutOf(abs, opts.carveOut, roots, io.carveOuts ?? CARVE_OUTS, opts.session, [
-    ...(ended ? [ended] : []),
-    ...(rehearsal ? [rehearsal] : []),
-  ])
+  const carve = carveOutOf(
+    abs,
+    opts.carveOut,
+    roots,
+    io.carveOuts ?? CARVE_OUTS,
+    opts.session,
+    [...(ended ? [ended] : []), ...(rehearsal ? [rehearsal] : [])],
+    opts.stray,
+  )
   if (carve && "refused" in carve) return carve
   const isWorktree = inWorktrees(abs, roots)
   if (isWorktree && !opts.worktree)
@@ -689,6 +742,7 @@ export function quarantine(
     reason: opts.reason,
     session: opts.session,
     size,
+    ...(opts.stray ? { stray: true as const } : {}),
     ...(stripped.length ? { stripped: stripped.length } : {}),
   }
   appendFileSync(join(trash, batch, "manifest.jsonl"), `${JSON.stringify(entry)}\n`)
@@ -710,7 +764,7 @@ export function listTrash(trash: string): TrashEntry[] {
     .filter((entry) => existsSync(join(trash, entry.id)))
 }
 
-// Moves a trash item back to the path it came from, refusing a protected path (but for an item its carve-out let through, back into that carve-out's folder), one anything stands at, and one whose folder is gone.
+// Moves a trash item back to the path it came from, refusing a protected path (but for an item its carve-out let through, back into that carve-out's folder, and a --stray item back to its own place in the main checkout), one anything stands at, and one whose folder is gone.
 export function restore(
   id: string,
   roots: Roots,
@@ -752,7 +806,15 @@ export function restore(
       )
     back = [entry.path]
   }
-  const carve = carveOutOf(entry.path, entry.carveOut, roots, carveOuts, entry.session, back)
+  const carve = carveOutOf(
+    entry.path,
+    entry.carveOut,
+    roots,
+    carveOuts,
+    entry.session,
+    back,
+    entry.stray,
+  )
   if (carve && "refused" in carve) return carve
   if (lstat(entry.path)) return refused(`${entry.path} already exists; move it aside first`)
   if (!existsSync(dirname(entry.path)))
