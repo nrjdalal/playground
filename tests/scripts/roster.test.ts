@@ -1,5 +1,14 @@
 import { afterAll, describe, expect, test } from "bun:test"
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs"
+import { utimes } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
@@ -1586,5 +1595,172 @@ describe("name", () => {
     const r = await run(configWith([]), ["set", "k3m9px-worker", "task=t"])
     expect(r.code).toBe(0)
     expect(agentOf(r.roster, "k3m9px-worker")).toMatchObject({ name: "k3m9px-worker" })
+  })
+})
+
+describe("restore points", () => {
+  // roster.ts keeps the five versions beside the file, newest first, each 0600, so a lost row comes back from the newest one that holds it.
+  const dataOf = (config: string) => join(config, "playground")
+  const versionPath = (data: string, n: number) => join(data, `roster.json.${n}`)
+  const versionList = (data: string) =>
+    [1, 2, 3, 4, 5, 6].filter((n) => existsSync(versionPath(data, n))).sort((a, b) => a - b)
+  const etaAt = (data: string, n: number) =>
+    JSON.parse(readFileSync(versionPath(data, n), "utf8")).agents.find(
+      (a: Agent) => a.name === "worker-restore",
+    )?.eta
+
+  test("six writes keep the five versions before the latest, newest first, each 0600", async () => {
+    // A seeded roster written 0644, so the six sets make six versions and the oldest, the seed's, drops at the cap.
+    const config = configWith([])
+    const data = dataOf(config)
+    const etas = [
+      inMinutes(60),
+      inMinutes(50),
+      inMinutes(40),
+      inMinutes(30),
+      inMinutes(20),
+      inMinutes(10),
+    ]
+    // The first set makes the row and needs task=; each set then sets a different eta, so each version holds a distinct time.
+    await run(config, ["set", "worker-restore", "task=Keep versions", `eta=${etas[0]}`])
+    // The seed's version is 0600 though the seed is 0644.
+    expect(statSync(versionPath(data, 1)).mode & 0o777).toBe(0o600)
+    for (let i = 1; i < etas.length; i++)
+      await run(config, ["set", "worker-restore", `eta=${etas[i]}`])
+    // The five versions before the latest exist, the sixth does not.
+    expect(versionList(data)).toEqual([1, 2, 3, 4, 5])
+    expect(existsSync(versionPath(data, 6))).toBe(false)
+    // Newest first: .1 holds the fifth call, .5 the first.
+    expect(etaAt(data, 1)).toBe(etas[4])
+    expect(etaAt(data, 5)).toBe(etas[0])
+    // Each version is mode 0600.
+    for (let n = 1; n <= 5; n++) expect(statSync(versionPath(data, n)).mode & 0o777).toBe(0o600)
+  })
+
+  test("a refused call leaves the versions as they were", async () => {
+    // A config folder of its own with no roster yet, so the two good sets are the only writes.
+    const config = configWith(null)
+    const data = dataOf(config)
+    await run(config, ["set", "worker-restore", "task=Keep versions", `eta=${inMinutes(30)}`])
+    await run(config, ["set", "worker-restore", `eta=${inMinutes(20)}`])
+    // The second set kept the first set's roster as .1, the one version so far.
+    expect(versionList(data)).toEqual([1])
+    const before1 = readFileSync(versionPath(data, 1), "utf8")
+    // A key the roster does not know is refused before the write, so nothing is written and no version is added.
+    const refused = await run(config, ["set", "worker-restore", "nosuchkey=1"])
+    expect(refused.code).not.toBe(0)
+    // The versions are unchanged: none added, and .1 still the same text.
+    expect(versionList(data)).toEqual([1])
+    expect(readFileSync(versionPath(data, 1), "utf8")).toBe(before1)
+  })
+
+  test("a version that cannot be rotated still lets the roster write land", async () => {
+    // .5 is a non-empty folder, so the rotation's rename of .4 onto it fails; the write must still land regardless.
+    const config = configWith(null)
+    const data = dataOf(config)
+    writeFileSync(versionPath(data, 4), "{}")
+    mkdirSync(versionPath(data, 5), { recursive: true })
+    writeFileSync(join(versionPath(data, 5), "locked"), "x")
+    // .4 exists, so the rotation tries to move it onto the non-empty .5 and fails; roster.json does not yet exist, the set makes it.
+    const eta = inMinutes(15)
+    const res = await run(config, ["set", "worker-restore", "task=Keep versions", `eta=${eta}`])
+    // The write lands: exit 0, the row holds the new eta, the non-empty .5 stays a folder.
+    expect(res.code).toBe(0)
+    expect(
+      JSON.parse(readFileSync(join(config, "playground", "roster.json"), "utf8")).agents.find(
+        (a: Agent) => a.name === "worker-restore",
+      )?.eta,
+    ).toBe(eta)
+    expect(statSync(versionPath(data, 5)).isDirectory()).toBe(true)
+  })
+})
+
+// The write lock, which serialises two roster writes so neither drops the other (#2966).
+const lockPathFor = (config: string) => join(config, "playground", "roster.json.lock")
+const isoNow = (): string => new Date().toISOString().replace(/\.\d{3}Z$/, "Z")
+const lockSet = async (
+  config: string,
+  name: string,
+  eta: string,
+): Promise<{ code: number; err: string }> => {
+  const proc = Bun.spawn(["bun", script, "set", name, `eta=${eta}`], {
+    env: {
+      ...process.env,
+      CLAUDE_CONFIG_DIR: config,
+      PLAYGROUND_DATA_DIR: join(config, "playground"),
+    },
+    stderr: "pipe",
+    stdout: "pipe",
+  })
+  const code = await proc.exited
+  return { code, err: await new Response(proc.stderr).text() }
+}
+
+describe("the write lock (#2966)", () => {
+  // Two sets on two rows, launched before either is awaited, so both load the same file and race; each round's times are distinct, so a lost change shows on read-back.
+  test("fifty rounds of two overlapping sets each keep both updates", async () => {
+    const config = configWith([
+      { kind: "worker", name: "lock-r0", role: "worker", status: "working", task: "t" },
+      { kind: "worker", name: "lock-r1", role: "worker", status: "working", task: "t" },
+    ])
+    let losing = 0
+    for (let round = 0; round < 50; round++) {
+      const a = inMinutes(60 + round)
+      const b = inMinutes(61 + round)
+      const [r0, r1] = await Promise.all([
+        lockSet(config, "lock-r0", a),
+        lockSet(config, "lock-r1", b),
+      ])
+      expect(r0.code).toBe(0)
+      expect(r1.code).toBe(0)
+      const roster = JSON.parse(
+        readFileSync(join(config, "playground", "roster.json"), "utf8"),
+      ) as RosterFile
+      if (agentOf(roster, "lock-r0")?.eta !== a || agentOf(roster, "lock-r1")?.eta !== b) losing++
+    }
+    expect(losing).toBe(0)
+  })
+
+  // A lock whose pid is gone is stale, so the next write takes it over, says so on stderr and leaves none behind; the pid is above every system's pid limit, so no process can hold it (.agents/testing.md's Traps).
+  test("a lock left by a process that is gone is taken over, saying so on stderr", async () => {
+    const config = configWith([WITH_PR])
+    const deadPid = 4_194_305
+    writeFileSync(lockPathFor(config), `${deadPid} ${isoNow()}`)
+    expect(existsSync(lockPathFor(config))).toBe(true)
+    const eta = inMinutes(60)
+    const r = await run(config, ["set", "worker-greed", `eta=${eta}`])
+    expect(r.code).toBe(0)
+    expect(r.err).toContain(`took over ${lockPathFor(config)}, held by gone pid ${deadPid}`)
+    expect(agentOf(r.roster, "worker-greed")?.eta).toBe(eta)
+    expect(existsSync(lockPathFor(config))).toBe(false)
+  })
+
+  // A lock held by a live pid is not stale, so the write waits then refuses, naming the lock, leaving the roster and the lock untouched; the test's timeout, four times the 5 s wait, bounds the wait, since a bound in milliseconds fails on a busy machine.
+  test("a live lock makes a write refuse after its wait, naming the lock", async () => {
+    const config = configWith([WITH_PR])
+    writeFileSync(lockPathFor(config), `${process.pid} ${isoNow()}`)
+    const before = readFileSync(join(config, "playground", "roster.json"), "utf8")
+    const start = Date.now()
+    const r = await run(config, ["set", "worker-greed", `eta=${inMinutes(60)}`])
+    const elapsedMs = Date.now() - start
+    expect(r.code).toBe(1)
+    expect(r.err).toContain("roster.json.lock")
+    expect(r.err).toContain(`held by pid ${process.pid}`)
+    expect(elapsedMs).toBeGreaterThanOrEqual(5000)
+    expect(existsSync(lockPathFor(config))).toBe(true)
+    expect(readFileSync(join(config, "playground", "roster.json"), "utf8")).toBe(before)
+  }, 20_000)
+
+  // An empty lock from a write killed between open and writeFile, its mtime over 30 s old, is still taken over, says so on stderr, and the next write lands.
+  test("an empty lock over 30 s old is taken over, saying so on stderr, so the next write lands", async () => {
+    const config = configWith([WITH_PR])
+    writeFileSync(lockPathFor(config), "")
+    await utimes(lockPathFor(config), new Date(Date.now()), new Date(Date.now() - 60_000))
+    const eta = inMinutes(60)
+    const r = await run(config, ["set", "worker-greed", `eta=${eta}`])
+    expect(r.code).toBe(0)
+    expect(r.err).toContain(`took over ${lockPathFor(config)}, empty and over 30 s old`)
+    expect(agentOf(r.roster, "worker-greed")?.eta).toBe(eta)
+    expect(existsSync(lockPathFor(config))).toBe(false)
   })
 })
