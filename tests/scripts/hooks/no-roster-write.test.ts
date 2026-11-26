@@ -123,6 +123,31 @@ describe("a write to the live roster is refused, naming roster.ts", () => {
   })
 })
 
+// a write through a variable path the hook cannot read, which may be the data folder at run time, fails closed
+describe("a write position whose unread folder ends in roster.json", () => {
+  test.each([
+    ['echo x > "$UNSET_FOLDER/roster.json"', "UNSET_FOLDER"],
+    ['cp a "$UNSET/roster.json"', "UNSET"],
+    ['tee "$UNSET/roster.json"', "UNSET"],
+    ['sort -o "${UNSET}/roster.json" /tmp/x', "UNSET"],
+  ])("refuses %s, naming its variable", async (command, name) => {
+    const reason = await bash(command)
+    expect(reason).toContain("no-roster-write hook refuses")
+    expect(reason).toContain(`$${name}`)
+    expect(reason).toContain("write the path literally, or set it in the same call")
+  })
+
+  test.each([
+    'X=/tmp/s; echo x > "$X/roster.json"',
+    'echo x > "$UNSET/other.json"',
+    "echo x > /tmp/x/roster.json",
+    "PLAYGROUND_DATA_DIR=/tmp/s bun scripts/roster.ts set x eta=1",
+    'cat "$UNSET/roster.json"',
+  ])("runs %s", async (command) => {
+    expect(await bash(command)).toBeUndefined()
+  })
+})
+
 describe("roster.ts and every read run", () => {
   test.each([
     "bun scripts/roster.ts set 6jf45s-worker eta=2026-11-24T20:30:00Z",
