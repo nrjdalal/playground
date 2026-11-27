@@ -3580,7 +3580,7 @@ function braceWords(word) {
 }
 
 // scripts/hooks/no-roster-write.ts
-var refuse = (what) => `no-roster-write hook refuses ${what}: the live roster changes only through scripts/roster.ts (the roster rule), so every reader sees it whole. Write it with bun scripts/roster.ts set <name> <key>=<value>, and read it with cat, jq or grep.`;
+var refuse = (what, fix = "") => `no-roster-write hook refuses ${what}: the live roster changes only through scripts/roster.ts (the roster rule), so every reader sees it whole.${fix} Write it with bun scripts/roster.ts set <name> <key>=<value>, and read it with cat, jq or grep.`;
 var READERS = new Set([
   "[",
   "basename",
@@ -3712,6 +3712,15 @@ var tailOf = (source) => {
     return rest.slice(rest.lastIndexOf(")") + 1);
   return rest.replace(/^(?:\w+|[-@*#?$!])/, "");
 };
+var lastExpansionOf = (source) => {
+  const text = source.replace(/["']/g, "");
+  const rest = text.slice(text.lastIndexOf("$") + 1);
+  if (rest[0] === "{")
+    return `$${/^\{#?(\w+)/.exec(rest)?.[1] ?? rest.slice(0, rest.indexOf("}") + 1)}`;
+  if (rest[0] === "(")
+    return `$${rest.slice(0, rest.lastIndexOf(")") + 1)}`;
+  return `$${/^(?:\w+|[-@*#?$!])/.exec(rest)?.[0] ?? ""}`;
+};
 var SEDS = new Set(["sed"]);
 var FINDS = new Set(["find"]);
 var FIND_EXECS = new Set(["-exec", "-execdir", "-ok", "-okdir"]);
@@ -3765,9 +3774,15 @@ async function judgeBash(command, cwd, environment) {
       }
     return out;
   };
-  const builtToward = (typed, at) => {
+  let fix = "";
+  const builtToward = (typed, at, tail) => {
     if (named)
       return true;
+    if (/(?:^|\/)roster\.json$/.test(tail)) {
+      const name = lastExpansionOf(typed.source ?? typed.raw ?? "");
+      fix = ` The hook cannot read ${name}, which may hold the data folder: write the path literally, or set it in the same call.`;
+      return true;
+    }
     const prefix = typed.value.slice(0, typed.value.search(/[\u0000\u0001]/));
     if (prefix) {
       const folder = prefix.slice(0, prefix.lastIndexOf("/") + 1);
@@ -3776,10 +3791,11 @@ async function judgeBash(command, cwd, environment) {
     return lexed.commands.some((c) => c.words.some((w) => w.value === "read")) && unseenHolds(at);
   };
   const writes = (typed, at, position = false) => {
+    fix = "";
     const paths = pathsOf(typed, at);
     if (!paths) {
       const tail = tailOf(typed.source ?? typed.raw ?? "").toLowerCase();
-      return position && targets.some((t) => t.endsWith(tail)) && builtToward(typed, at);
+      return position && targets.some((t) => t.endsWith(tail)) && builtToward(typed, at, tail);
     }
     return paths.some(({ glob, path }) => isRoster(path, targets, glob));
   };
@@ -3900,7 +3916,7 @@ async function judgeBash(command, cwd, environment) {
     const { args, name, xargs } = parsed;
     for (const r of cmd.redirects)
       if (r.target && r.op.includes(">") && writes(r.target, at, true))
-        return refuse(`a redirect onto ${shown(r.target)}`);
+        return refuse(`a redirect onto ${shown(r.target)}`, fix);
     if (!program(name))
       return;
     const tool = toolOf(name);
@@ -3922,7 +3938,7 @@ async function judgeBash(command, cwd, environment) {
     if (FINDS.has(tool)) {
       for (const [i, a] of args.entries())
         if (FIND_FILES.has(a.value) && args[i + 1] && writes(args[i + 1], at, true))
-          return refuse(`${tool} ${a.value} onto ${shown(args[i + 1])}`);
+          return refuse(`${tool} ${a.value} onto ${shown(args[i + 1])}`, fix);
       const reached = reaches(args, at);
       if (reached && args.some((a) => a.value === "-delete"))
         return refuse(`${tool} -delete reaching the roster`);
@@ -3955,7 +3971,7 @@ async function judgeBash(command, cwd, environment) {
     if (PLACERS.has(tool)) {
       const dest = destinationOf(tool, args);
       if (dest && writes(dest, at, true))
-        return refuse(`${tool} onto ${shown(dest)}`);
+        return refuse(`${tool} onto ${shown(dest)}`, fix);
       const into = dest ? pathsOf(dest, at) ?? [] : [];
       const sources = args.filter((a) => a !== dest && !a.value.startsWith("-"));
       if (sources.some((s) => basename2(s.value).toLowerCase() === "roster.json") && into.some(({ path }) => isRoster(resolve4(path, "roster.json"), targets)))
@@ -3973,14 +3989,14 @@ async function judgeBash(command, cwd, environment) {
     if (tool === "sort") {
       for (const out of sortOutputs(args))
         if (writes(out, at, true))
-          return refuse(`sort -o onto ${shown(out)}`);
+          return refuse(`sort -o onto ${shown(out)}`, fix);
     }
     if (READERS.has(tool))
       return;
     const writer = WRITERS.has(tool) || SEDS.has(tool);
     for (const word of args)
       if ((writer || marked(name) || !unseen.has(word)) && writes(word, at, writer))
-        return refuse(`${tool} on ${shown(word)}`);
+        return refuse(`${tool} on ${shown(word)}`, fix);
   };
   return run(lexed, env, visit, true);
 }
