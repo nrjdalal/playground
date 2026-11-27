@@ -64,6 +64,7 @@ How run-slot runs the factory's **slots** rule (`extensions/core/rules/slots.md`
 - Each held slot's run counts the units on its holder line.
   A held `run-slot-commit` or `run-slot-clone`, whose holder line carries none, counts 2 against a medium or big run alone, so that run waits beside a commit's build and a clone (3 Nov, 06:41Z: a next build ran on the commit lane beside a clone with no units held, and load1 reached 56) while a small run, one that gates a merge, an org's run and the priority pick (`run-slot.priority` or a window, `prio_holder`) start beside them.
 - A quarter of the units, at least 1, stays for small runs, the work org's runs, the runs that gate a merge, a ship's runs as `ops-ship` and ops-tick's upkeep as `ops-tick`.
+- While an org job's window stands (the `jobs.json` row `slots.windowJob` names, while it is not disabled and is inside its `config.hours`, or all day with none, on a UTC date its `daysOff` leaves out, the start job's own window test; none stands while the setting is empty), a run that is not an org's takes a CPU lane only while another open lane stays free after it, so an org's run can always start, and a Playground run waits while one lane alone is open (`org_lane`); `run-slot.sh org-window` exits 0 while one stands, which spawn.sh reads.
 - A medium or big run waits while `run-slot.runs.log` shows more runs started on `run-slot` to `run-slot-4` or the clone slot in the last minute than ended there (`burst_held`), since load1 shows a run's load only about a minute after it starts; so newly opened slots fill one a minute (the comment above `burst_held` holds the 2 Nov burst it answers).
   A run that takes a slot a run freed adds nothing and goes on, and the dashboard's and the merge train's runs go on too, as they skip slot 2's `lanes_open`.
   A small run goes on until its waiter passes the backlog line (`BACKLOG_WAIT`, 300 s, `RUN_SLOT_BACKLOG_WAIT`), then waits under the same hold, since a draining backlog starts its small runs at once and load5 shows them only about a minute later (7 Nov, 13:10 to 13:15Z: 12 queued runs started, and load5 crossed 15 at 13:16Z).
@@ -193,9 +194,11 @@ How to read an account's week for the factory's **usage** rule (`extensions/core
 An ops switch is a file under the state folder that bends run-slot while it stands: `run-slot.3-off`, `run-slot.4-off`, `run-slot.clone-off`, `run-slot.focus`, `run-slot.idle-min`, `run-slot.load1-max`, `run-slot.load5-cap`, `run-slot.single`, `runner-host/off` and `runner-host/slot-off`.
 `run-slot.focus`, which `playground focus on` sets (playbook's LIFECYCLE.md), names its session as `<who>` and stands 180 minutes at most: while it stands that session is the priority pick whatever `run-slot.priority` or a window says, and every other session's heavy run in this Mac's queue waits, its commit build, merge or clone lane included.
 The quick slot's short runs, a runner-host box run, a `--model-bound` run, the focused session's own reviewer's and tester's runs (`<id>-reviewer` and `<id>-tester` of an `<id>-worker`, or any checker whose roster row names it as `worker`), and `ops-tick`'s and `ops-dashboard`'s runs go on.
+Focus holds only while `<who>` names a live session: a roster row by that name at a status `scripts/roster-statuses.json` lists as `live` (`starting`, `waiting`, `working`), or `firefighting` while its reason starts `Ops firefighting hold: `, the urgent guard's stand-in for the owner's own fix of an Urgent ticket; any other name reads as no focus, so the lanes go to the queue, and a roster that does not read keeps the hold (`focus_live`).
+The Ops urgent guard raises focus only while an Urgent firefighting line is open, or a heads-up a session holds (named in `ff-session`); a Medium or Low heads-up raises none.
 `run-slot.sh preempt`, which Ops runs when it raises focus for an urgent ticket, stops the runs other sessions already hold a slot with: it sends TERM to the process group of each holder's child that focus does not spare.
 Each run records that child, the group leader run-slot started for it, in `<slot>.child`, and preempt signals it only while it is still that holder's own child leading its own group, so a process run-slot did not start is left alone.
-The stopped run exits with its child's code (143 for TERM), saying focus preempted it and to run it again once focus ends, since run-slot does not run it again itself; with no `run-slot.focus` standing, preempt exits 2 and stops nothing.
+The stopped run exits with its child's code (143 for TERM), saying focus preempted it and to run it again once focus ends, since run-slot does not run it again itself; with no `run-slot.focus` standing for a live session, preempt exits 2 and stops nothing.
 `playground focus off` ends it, lifting the switch with the merge hold and ending `focus.json`, so lift it that way rather than by a move or a fresh `set`.
 Turn one on with `run-slot.sh set <who> <switch> [<value>] --reason "<why>" [--for <n>m|<n>h]`, its switch named without the `run-slot.` or `runner-host/` prefix (`run-slot.sh set ops slot-off --reason "box queue 17 deep" --for 2h`); a set with no reason is refused.
 It writes `<who> <iso set> <iso expiry> <reason>`, with the value on the line below, and the default expiry is 4 hours.
@@ -222,6 +225,18 @@ A job that runs an extension's code restarts by itself when an accepted revision
 Core's `scheduled()` (`packages/scripts/src/ops-job/job.ts`) reads the revision its entry file runs (`revisionOf`): for a skill's or script's folder run in place under `extensions/<scope>/`, the clone's last commit on that item or on any other item of the scope its relative imports reach (`sourceOf`, as `ops-restart` follows them), which no proposal makes, since a proposal sits under `proposed/`; for an org's script folder under `ops/<key>/`, its `.revision`, which `up.py`'s render writes after the folder's files.
 On a new revision it waits for its next 20-second tick with no beat running and none due, the due ones starting first, so a pass is never cut or skipped, beats `loop exited: revision <rev> accepted, restarting`, and runs `up.py --restarted <job>` in a process group of its own, which starts it again in its pane within seconds; the new copy logs `<job> runs revision <rev>`.
 A job of the checkout's own has no such revision and moves only through `ops-restart`, above.
+
+## A missed daily beat
+
+ops-tick and every `scheduled()` job start a beat when a 20-second tick lands in its cron minute, read in machine wall time, so a minute that passes while the job is down or the Mac sleeps is never seen.
+A daily beat, one whose cron names one minute and one hour and leaves the other three fields `*` (ext-sync, optimizer-daily, nightly-clean, machine-record), catches up instead: `cycle()` in `packages/scripts/src/ops-tick/tick.ts` keeps each one's last start as an ISO minute in `ops/last-run/<job>.json`, written at each start, and when that start is older than the beat's last due minute, the next tick runs it once and logs `<beat> catches up the run it missed at <minute>Z`.
+
+- A catch-up runs the beat's own `run`, so it meets every gate the due run meets, such as run-slot for nightly-clean's heavy steps and the outbox for a line, and its start is kept as the beat's last run, so it runs once.
+- A beat due more often than daily never catches up, since its next minute comes soon and a wake would start them all at once.
+- A job with no kept start, its first start after this landed included, runs nothing until a beat's own minute, so a first start never fires a nightly beat outside its minute.
+- The start is kept before the beat runs, so a beat that takes the job down with it is not run again at every start.
+
+Tests: `tests/packages/scripts/src/ops-tick/tick.test.ts`'s "a daily beat missed while the job was down or the Mac slept".
 
 ## runner-host
 

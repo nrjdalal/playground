@@ -1,6 +1,6 @@
 #!/usr/bin/env -S bun --no-env-file
 import { spawnSync } from "node:child_process"
-import { existsSync, readFileSync, readdirSync, rmSync } from "node:fs"
+import { existsSync, readFileSync, readdirSync, realpathSync, rmSync, statSync } from "node:fs"
 import { homedir, tmpdir } from "node:os"
 import { join, relative, dirname, basename, isAbsolute } from "node:path"
 
@@ -85,6 +85,23 @@ export const runnerOf = (clone: string): Runner | undefined => {
     existsSync(join(clone, ".venv", "bin", "python"))
     ? "pytest"
     : undefined
+}
+
+// A moved clone's stale .venv: the first absolute path a site-packages .pth names outside the clone, since uv sync's editable install writes the clone's own folder there and a git worktree move leaves the old one; an import line, a relative line and a clone with no .venv name none.
+export const staleVenv = (clone: string): string | undefined => {
+  const lib = join(clone, ".venv", "lib")
+  const sites = existsSync(lib) ? readdirSync(lib).map((py) => join(lib, py, "site-packages")) : []
+  const roots = [clone, realpathSync(clone)]
+  const inside = (path: string) =>
+    [path, existsSync(path) ? realpathSync(path) : path].some((p) =>
+      roots.some((root) => p === root || p.startsWith(`${root}/`)),
+    )
+  for (const site of sites.filter((s) => existsSync(s)))
+    for (const pth of readdirSync(site).filter(
+      (f) => f.endsWith(".pth") && statSync(join(site, f), { throwIfNoEntry: false })?.isFile(),
+    ))
+      for (const line of readFileSync(join(site, pth), "utf8").split("\n"))
+        if (isAbsolute(line.trim()) && !inside(line.trim())) return line.trim()
 }
 
 // The skill's whole-suite chunk: one call on more files misses the test sandbox's 1200 s deadline.
@@ -891,6 +908,45 @@ export const scannedPaths = (text: string, paths: Set<string>): Set<string> => {
   return out
 }
 
+// A Python file's dotted module name: a src/ layout's leading src dropped and a package's __init__.py read as the package, so src/pkg/a.py is pkg.a and src/pkg/__init__.py is pkg
+export const dottedName = (path: string): string | undefined => {
+  if (!path.endsWith(".py")) return undefined
+  const parts = path
+    .replace(/^src\//, "")
+    .slice(0, -3)
+    .split("/")
+  if (parts.at(-1) === "__init__") parts.pop()
+  return parts.length && parts.every((p) => /^[A-Za-z_]\w*$/.test(p)) ? parts.join(".") : undefined
+}
+
+// A Python text imports mod by `from mod import f`, `import mod` or `from parent import leaf`, at any indent, its comments and backslash continuations read out first; a submodule's import counts for its package, since it runs the package's __init__.py
+export const importsModule = (source: string, mod: string): boolean => {
+  const text = source.replace(/#[^\n]*/g, "").replace(/\\\n/g, " ")
+  const name = mod.replaceAll(".", "\\.")
+  const direct = new RegExp(
+    `^[ \\t]*(?:from[ \\t]+|import[ \\t]+(?:[\\w.]+(?:[ \\t]+as[ \\t]+\\w+)?[ \\t]*,[ \\t]*)*)${name}(?!\\w)`,
+    "m",
+  )
+  if (direct.test(text)) return true
+  const dot = mod.lastIndexOf(".")
+  if (dot < 0) return false
+  const parent = mod.slice(0, dot).replaceAll(".", "\\.")
+  const leaf = mod.slice(dot + 1)
+  const from = new RegExp(
+    `^[ \\t]*from[ \\t]+${parent}[ \\t]+import[ \\t]+(\\([^)]*\\)|[^\\n]*)`,
+    "gm",
+  )
+  for (const m of text.matchAll(from))
+    if (
+      m[1]!
+        .replace(/[()]/g, "")
+        .split(",")
+        .some((n) => n.trim().split(/\s+/)[0] === leaf)
+    )
+      return true
+  return false
+}
+
 export const covers = (scanned: Set<string>, changed: string[]): boolean =>
   [...scanned].some((p) => changed.some((f) => f === p || f.startsWith(`${p}/`)))
 
@@ -1000,6 +1056,13 @@ export const touchedTests = (clone: string, base: string, head: string): string[
       if (covers(scannedPaths(text, paths), changed)) picked.add(f)
     if (changed.some((f) => TEMPLATE.test(f)))
       for (const f of grep(clone, head, "-E", [DIGEST_PIN])) picked.add(f)
+    const modules = changed.flatMap((f) => dottedName(f) ?? [])
+    const leaves = [...new Set(modules.map((m) => m.split(".").at(-1)!))]
+    const importers = [...grep(clone, head, "-F", leaves)].filter(
+      (f) => tests.has(f) && f.endsWith(".py"),
+    )
+    for (const [f, text] of Object.entries(readBlobs(clone, head, importers)))
+      if (modules.some((m) => importsModule(text, m))) picked.add(f)
   }
   const listed = new Set([...picked].filter((f) => tests.has(f)))
   const addsText = io
@@ -1117,6 +1180,14 @@ export const cmdMerge = (...args: string[]): void => {
   if (tests.length && !runner) {
     console.log(
       `NO-RUNNER on ${baseSha.slice(0, 7)}: the clone has no test:file script and no pyproject.toml with a .venv, so no touched test ran; run them by hand by code-review-loop's touched-tests form`,
+    )
+    process.exitCode = 1
+    return
+  }
+  const stale = tests.length && runner === "pytest" ? staleVenv(clone) : undefined
+  if (stale) {
+    console.log(
+      `STALE-VENV on ${baseSha.slice(0, 7)}: ${join(clone, ".venv")} points at ${stale}, outside the clone, as a moved clone's old .venv does, so no touched test ran; run uv sync in ${clone}, then the merge again`,
     )
     process.exitCode = 1
     return
@@ -1372,7 +1443,7 @@ const USAGE = `A PR's review state, read from GitHub and git each time, with no 
   state.ts fresh <owner/repo> <n> <read-at> <digest>    exit 1 naming each body edit, comment, thread reply or review since pr's read line, else FRESH; chain it before the verdict's post
   state.ts wait <owner/repo> <n> <sha>                  block until the PR's head moves off <sha> or the PR closes (REST, every 5 minutes)
   state.ts checks <owner/repo> <n> <sha> [<check>...]  as wait, and also return once each gate check concludes at <sha>, one CHECK <conclusion> <name> line each; a red from before it started waits for its re-run. The gate checks are the names given after <sha>, else Audit, Lint, and Build and test
-  state.ts merge <clone> <head> <base> <session>        the head's merge with <base>: CONFLICT <files> (exit 1); LOCK-CHANGED <files>, no tests run; else the touched tests on a local merge through run-slot as <session>, kept on this machine, the reds their junit report names run again on the merge, at the head and at <base>: CANARY-RED <tests> (exit 1), BATCH-RED <tests> for a red only beside the others, naming the issue to open or link for each in place of a second rerun, or CLEAN, then HEAD-RED (the PR's own), BASE-RED (canary's own, a red the head shares counted there when the head's failed cases are read and all fail at <base>) and NO-REPORT (a red run that named no file, all its files counted red); each run goes in chunks of at most 200 files, and a chunk the sandbox's deadline cut (exit 124) prints TIMEOUT <where>, chunk <i> of <n> (exit 1), its files reading red only for a failed case its report names; a clone with no test:file script runs pytest through <clone>/.venv/bin/python when it holds a pyproject.toml, else prints NO-RUNNER (exit 1) and runs none; the clone ends at <head>
+  state.ts merge <clone> <head> <base> <session>        the head's merge with <base>: CONFLICT <files> (exit 1); LOCK-CHANGED <files>, no tests run; else the touched tests on a local merge through run-slot as <session>, kept on this machine, the reds their junit report names run again on the merge, at the head and at <base>: CANARY-RED <tests> (exit 1), BATCH-RED <tests> for a red only beside the others, naming the issue to open or link for each in place of a second rerun, or CLEAN, then HEAD-RED (the PR's own), BASE-RED (canary's own, a red the head shares counted there when the head's failed cases are read and all fail at <base>) and NO-REPORT (a red run that named no file, all its files counted red); each run goes in chunks of at most 200 files, and a chunk the sandbox's deadline cut (exit 124) prints TIMEOUT <where>, chunk <i> of <n> (exit 1), its files reading red only for a failed case its report names; a clone with no test:file script runs pytest through <clone>/.venv/bin/python when it holds a pyproject.toml, else prints NO-RUNNER (exit 1) and runs none, and prints STALE-VENV (exit 1) and runs none when a .pth in that .venv names a folder outside the clone, as a moved clone's old .venv does, uv sync in the clone its fix; the clone ends at <head>
   state.ts merge --conflict-only <clone> <head> <base>  the head's merge with <base> by merge-tree alone, running none of the PR's code (an outside author's PR): CONFLICT <files> (exit 1), else CLEAN
   state.ts touched-tests <clone> <base> <head>          the tests a change touches, one path per line, by SKILL.md's four rules
 
