@@ -64,11 +64,11 @@ describe("markGreen", () => {
     }
   }
 
-  test("a fully green run marks the head", () => {
+  test("a fully green run marks the head", async () => {
     const dir = scratch()
     try {
       const stub = io(dir)
-      expect(markGreen(stub)).toBe(0)
+      expect(await markGreen(stub)).toBe(0)
       expect(stub.ran).toEqual([["tests/a.test.ts", "tests/b.test.ts"]])
       expect(mark(dir)).toBe(`${HEAD}\n`)
       expect(pushRefusal(line("PG-1-x", HEAD), mark(dir))).toBeNull()
@@ -77,11 +77,11 @@ describe("markGreen", () => {
     }
   })
 
-  test("a red run marks nothing and keeps an older head's mark from counting", () => {
+  test("a red run marks nothing and keeps an older head's mark from counting", async () => {
     const dir = scratch()
     try {
-      expect(markGreen(io(dir, { head: () => OLD }))).toBe(0)
-      expect(markGreen(io(dir, { tests: () => 1 }))).toBe(1)
+      expect(await markGreen(io(dir, { head: () => OLD }))).toBe(0)
+      expect(await markGreen(io(dir, { tests: () => 1 }))).toBe(1)
       expect(mark(dir)).toBe(`${OLD}\n`)
       expect(pushRefusal(line("PG-1-x", HEAD), mark(dir))).toContain(HEAD.slice(0, 7))
     } finally {
@@ -89,11 +89,40 @@ describe("markGreen", () => {
     }
   })
 
-  test("an empty touched list marks the head with no run", () => {
+  test("a long list runs in chunks of 200, and a red later chunk marks nothing", async () => {
+    const dir = scratch()
+    try {
+      const files = Array.from({ length: 401 }, (_, i) => `tests/f${i}.test.ts`)
+      const green = io(dir, { touched: () => files })
+      expect(await markGreen(green)).toBe(0)
+      expect(green.ran.map((c) => c.length)).toEqual([200, 200, 1])
+      expect(green.ran.flat()).toEqual(files)
+      const other = scratch()
+      try {
+        const ran: number[] = []
+        const red = io(other, {
+          tests: (chunk) => {
+            ran.push(chunk.length)
+            return ran.length === 2 ? 1 : 0
+          },
+          touched: () => files,
+        })
+        expect(await markGreen(red)).toBe(1)
+        expect(ran).toEqual([200, 200])
+        expect(mark(other)).toBeNull()
+      } finally {
+        rmSync(other, { force: true, recursive: true })
+      }
+    } finally {
+      rmSync(dir, { force: true, recursive: true })
+    }
+  })
+
+  test("an empty touched list marks the head with no run", async () => {
     const dir = scratch()
     try {
       const stub = io(dir, { touched: () => [] })
-      expect(markGreen(stub)).toBe(0)
+      expect(await markGreen(stub)).toBe(0)
       expect(stub.ran).toEqual([])
       expect(mark(dir)).toBe(`${HEAD}\n`)
     } finally {
@@ -101,11 +130,11 @@ describe("markGreen", () => {
     }
   })
 
-  test("a tree with uncommitted edits runs nothing and marks nothing", () => {
+  test("a tree with uncommitted edits runs nothing and marks nothing", async () => {
     const dir = scratch()
     try {
       const stub = io(dir, { dirty: () => true })
-      expect(markGreen(stub)).toBe(1)
+      expect(await markGreen(stub)).toBe(1)
       expect(stub.ran).toEqual([])
       expect(mark(dir)).toBeNull()
     } finally {
