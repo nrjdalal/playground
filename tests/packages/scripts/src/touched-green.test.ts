@@ -173,7 +173,7 @@ describe("the real pre-push hook", () => {
     const repo = join(dir, "repo")
     const remote = join(dir, "remote.git")
     const run = (argv: string[]) => {
-      const out = Bun.spawnSync(argv, { cwd: repo, env, stdin: "ignore" })
+      const out = Bun.spawnSync(argv, { cwd: repo, env, stdin: "ignore", timeout: 30_000 })
       return { code: out.exitCode, out: out.stdout.toString() + out.stderr.toString() }
     }
     const git = (...args: string[]) =>
@@ -246,7 +246,41 @@ describe("a docs-only head", () => {
     expect(reads("tests/test_links.py", 'ROOT.rglob("*.md")')).toBe(true)
   })
 
+  test("keeps a test that names a folder holding a changed doc", () => {
+    const rule = "extensions/core/rules/ask.md"
+    expect(
+      readsDocs("tests/a.test.ts", 'join(import.meta.dir, "..", "..", "extensions", "core")', [
+        rule,
+      ]),
+    ).toBe(true)
+    expect(
+      readsDocs("tests/a.test.ts", 'readdirSync(join(ROOT, "extensions/core/rules"))', [rule]),
+    ).toBe(true)
+    expect(
+      readsDocs("tests/a.test.ts", 'readdirSync(join(ROOT, "scripts", "hooks"))', [rule]),
+    ).toBe(false)
+    expect(readsDocs("tests/a.test.ts", 'join(ROOT, "extensions/core/rules-old")', [rule])).toBe(
+      false,
+    )
+  })
+
+  // the two a vendored skill's doc or a rule turns red: drift.test.ts walks each vendored skill's folder against MANIFEST, and core.test.ts reads every rule through scripts/hooks/rules.ts
+  test("keeps drift.test.ts and core.test.ts for a vendored skill's doc and a rule", async () => {
+    const changed = [
+      "extensions/core/skills/codebase-design/DEEPENING.md",
+      "extensions/core/rules/ask.md",
+    ]
+    for (const test of [
+      "tests/extensions/core/upstream/drift.test.ts",
+      "tests/extensions/core/skills/playbook/core.test.ts",
+    ]) {
+      const text = await Bun.file(join(import.meta.dir, "../../../..", test)).text()
+      expect(readsDocs(test, text, changed)).toBe(true)
+    }
+  })
+
   test("keeps a test that walks the tree, and one whose source scans the repo", () => {
+    expect(reads("tests/a.test.ts", '["git",\n  "-C",\n  ROOT,\n  "grep",\n  "-l"]')).toBe(true)
     expect(reads("tests/a.test.ts", 'Bun.spawnSync(["git", "ls-files", "-z"])')).toBe(true)
     expect(reads("tests/a.test.ts", 'Bun.spawnSync(["git", "-C", ROOT, "grep", "-l", x])')).toBe(
       true,

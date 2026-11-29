@@ -4,7 +4,11 @@ import { readFileSync } from "node:fs"
 import { homedir } from "node:os"
 import { join, resolve } from "node:path"
 
-import { SCANS_THROUGH_SOURCE } from "../../../extensions/core/skills/code-review-loop/scripts/state"
+import {
+  GIT_GREP,
+  SCANS_THROUGH_SOURCE,
+  WALKS_REPO,
+} from "../../../extensions/core/skills/code-review-loop/scripts/state"
 
 export const MARK = "touched-green"
 const BASE = "origin/canary"
@@ -16,8 +20,17 @@ const COMMAND = "bun packages/scripts/src/touched-green.ts <your session name>"
 const DOC = /\.mdx?$/
 // A glob over docs (`**/*.md`, `*.{md,mdx}`) or a doc extension filter (`.endsWith(".md")`)
 const DOC_FILTER = /\*[^"'`\s]*\.(?:mdx?\b|\{[^}]*\bmdx?\b)|["'`]\.mdx?["'`]/
-// A walk of the tree that reads every file it lists, as state.ts's GIT_GREP and WALKS_REPO find one
-const WALK = /ls-files|\bgit\b[^\n]{0,40}\bgrep\b|os\.walk\(|rglob\(/
+// A run of quoted path parts, as `join(ROOT, "..", "extensions", "core")` or `"docs/playground"` spells a folder
+const PARTS = /["'`][\w./-]+["'`](?:\s*,\s*["'`][\w./-]+["'`])*/g
+
+// Each folder a test's text spells, its `.` and `..` parts dropped
+const foldersNamed = (text: string): string[] =>
+  [...text.matchAll(PARTS)].map((m) =>
+    m[0]
+      .split(/["'`,\s/]+/)
+      .filter((part) => part && part !== "." && part !== "..")
+      .join("/"),
+  )
 
 // A diff of Markdown and .mdx files alone, skill files included
 export const docsOnly = (changed: string[]): boolean =>
@@ -26,13 +39,15 @@ export const docsOnly = (changed: string[]): boolean =>
 // A doc's own test, as state.ts's mirrors names it
 const mirror = (doc: string): string => `tests/${doc.replace(DOC, "")}.test.ts`
 
-// A test a docs-only diff can turn red: a changed doc's own test, one naming a changed doc by its path or quoted file name (a doc pin), one listing docs by a glob or an extension, one walking the tree, or one whose source scans the repo
+// A test a docs-only diff can turn red: a changed doc's own test, one naming a changed doc by its path or quoted file name (a doc pin), one naming a folder that holds a changed doc, one listing docs by a glob or an extension, one walking the tree (state.ts's GIT_GREP and WALKS_REPO), or one whose source scans the repo
 export const readsDocs = (test: string, text: string, changed: string[]): boolean =>
   changed.some(
     (f) => mirror(f) === test || text.includes(f) || text.includes(`"${f.split("/").at(-1)}"`),
   ) ||
+  foldersNamed(text).some((folder) => changed.some((f) => f.startsWith(`${folder}/`))) ||
   DOC_FILTER.test(text) ||
-  WALK.test(text) ||
+  GIT_GREP.test(text) ||
+  WALKS_REPO.test(text) ||
   SCANS_THROUGH_SOURCE.includes(test)
 
 // The refusal for git's pre-push lines (`<local ref> <local sha> <remote ref> <remote sha>`), null when every pushed PG- branch's sha is the mark's; a delete and any other branch read nothing.

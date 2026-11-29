@@ -847,16 +847,17 @@ const stripValues = (text: string): string => {
   return out
 }
 // A git grep run as a shell line or an argv, wrapped across lines or with options before the subcommand (PG-2323's old-proxy)
-const GIT_GREP =
+export const GIT_GREP =
   /\bgit["'`]?(?:[\s,\[]+(?:["']?-[\w-]+["']?|\$?\{?[\w.$]+\}?|["'][^"'\n]*["'])){0,3}?[\s,\[]+["'`]?grep\b/
 const SCAN_PY = "rglob\\(|\\.glob\\(|os\\.walk|read_text\\("
 // A Python test that walks the whole repo, a guard reading every file's text, which names no changed path: one PR's touched tests ran green while CI went red on such a guard; a walk joins whatever paths its text names, since a root walk can still name one to skip
 const PY_TEST = /^tests\/(.+\/)?test_[^/]+\.py$/
-const WALKS_REPO = /ls-files|os\.walk\(|rglob\(/
+export const WALKS_REPO = /ls-files|os\.walk\(|rglob\(/
 // Tests whose imported source scans the repo, so no grep of their own text finds them
 export const SCANS_THROUGH_SOURCE = [
   "tests/api/hono/src/hosted.test.ts",
   "tests/api/hono/src/main.test.ts",
+  "tests/extensions/core/skills/playbook/core.test.ts",
   "tests/packages/scripts/src/parity/record.test.ts",
   "tests/packages/scripts/src/trace-count/count.test.ts",
   "tests/packages/scripts/src/verify/dashboard-map.test.ts",
