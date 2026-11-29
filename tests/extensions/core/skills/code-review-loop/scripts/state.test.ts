@@ -1400,7 +1400,9 @@ test("10k a renamed file's old path still selects the test importing it", () => 
 })
 
 const WALKERS = [
+  "tests/extensions/core/skills/playbook/core.test.ts",
   "tests/packages/scripts/src/parity/record.test.ts",
+  "tests/packages/scripts/src/skills-manager.test.ts",
   "tests/packages/scripts/src/trace-count/count.test.ts",
   "tests/packages/scripts/src/verify/prebuild.test.ts",
   "tests/skills/built-in-names.test.ts",
@@ -1415,6 +1417,18 @@ test("10p each test whose imported source walks the repo is listed for any chang
   git(repo, "commit", "-qam", "a docs line")
   const listed = touched(repo).listed
   expect(WALKERS.every((w) => listed.includes(w))).toBe(true)
+})
+
+// skills-manager.ts --check reads every SKILL.md to rebuild skills/zerostarter/README.md's tables, so a skill's description edit can turn its test red (#3298)
+test("10t a SKILL.md change lists skills-manager.test.ts", () => {
+  const repo = scratch()
+  scratchRepo(repo, {
+    "skills/zerostarter/dev/SKILL.md": "x\n",
+    "tests/packages/scripts/src/skills-manager.test.ts": 'import { run } from "./run"\n',
+  })
+  writeFiles(repo, { "skills/zerostarter/dev/SKILL.md": "y\n" })
+  git(repo, "commit", "-qam", "a skill's description")
+  expect(touched(repo).listed).toContain("tests/packages/scripts/src/skills-manager.test.ts")
 })
 
 test("10s a test that reaches scanImports through its helper, as main.test.ts and hosted.test.ts do through import-graph.ts, is listed for a change the import graph carries (#3015)", () => {

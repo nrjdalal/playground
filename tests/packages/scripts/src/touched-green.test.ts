@@ -287,6 +287,12 @@ describe("a docs-only head", () => {
     )
     expect(reads("tests/test_x.py", "for path in os.walk(ROOT):")).toBe(true)
     expect(reads("tests/packages/scripts/src/trace-count/count.test.ts", "")).toBe(true)
+    // skills-manager.ts --check reads every SKILL.md (#3298)
+    expect(
+      readsDocs("tests/packages/scripts/src/skills-manager.test.ts", "", [
+        "skills/zerostarter/dev/SKILL.md",
+      ]),
+    ).toBe(true)
   })
 
   test("drops a test that reads only code, or writes a doc as a fixture of its own", () => {
