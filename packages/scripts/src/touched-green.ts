@@ -6,6 +6,7 @@ import { join, resolve } from "node:path"
 
 import {
   GIT_GREP,
+  mirrors,
   SCANS_THROUGH_SOURCE,
   WALKS_REPO,
 } from "../../../extensions/core/skills/code-review-loop/scripts/state"
@@ -36,13 +37,10 @@ const foldersNamed = (text: string): string[] =>
 export const docsOnly = (changed: string[]): boolean =>
   changed.length > 0 && changed.every((f) => DOC.test(f))
 
-// A doc's own test, as state.ts's mirrors names it
-const mirror = (doc: string): string => `tests/${doc.replace(DOC, "")}.test.ts`
-
 // A test a docs-only diff can turn red: a changed doc's own test, one naming a changed doc by its path or quoted file name (a doc pin), one naming a folder that holds a changed doc, one listing docs by a glob or an extension, one walking the tree (state.ts's GIT_GREP and WALKS_REPO), or one whose source scans the repo
 export const readsDocs = (test: string, text: string, changed: string[]): boolean =>
   changed.some(
-    (f) => mirror(f) === test || text.includes(f) || text.includes(`"${f.split("/").at(-1)}"`),
+    (f) => mirrors(f).has(test) || text.includes(f) || text.includes(`"${f.split("/").at(-1)}"`),
   ) ||
   foldersNamed(text).some((folder) => changed.some((f) => f.startsWith(`${folder}/`))) ||
   DOC_FILTER.test(text) ||
