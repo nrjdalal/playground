@@ -474,7 +474,8 @@ export async function runRm(words: string[], deps: RmDeps): Promise<number> {
     "restore" in args
       ? listTrash(roots.trash).find((entry) => entry.id === args.restore)
       : undefined
-  const keptGit = kept?.git
+  // a clone's git record is its own .git, which comes back with the folder, so only a linked worktree's is relinked
+  const keptGit = kept?.git && kept.git.gitdir !== join(kept.path, ".git") ? kept.git : undefined
   const relinkRefused = keptGit && relinkRefusal(repoOf(keptGit), keptGit, kept?.bundle)
   if (relinkRefused) {
     console.error(`playground: ${relinkRefused}`)
