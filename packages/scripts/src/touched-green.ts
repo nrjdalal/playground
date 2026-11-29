@@ -1,7 +1,10 @@
-// A worker's touched tests, run green, mark its head: `<session>` runs code-review-loop's touched-tests list for HEAD against origin/canary through run-slot and, only when every file passes, writes HEAD's sha to `touched-green` in this worktree's git dir; `--push`, lefthook's pre-push job, reads that mark alone and refuses a push of a PG- branch whose pushed sha it does not name.
+// A worker's touched tests, run green, mark its head: `<session>` runs code-review-loop's touched-tests list for HEAD against origin/canary through run-slot, a docs-only head only the tests on it that read docs, and, only when every file passes, writes HEAD's sha to `touched-green` in this worktree's git dir; `--push`, lefthook's pre-push job, reads that mark alone and refuses a push of a PG- branch whose pushed sha it does not name.
 
+import { readFileSync } from "node:fs"
 import { homedir } from "node:os"
 import { join, resolve } from "node:path"
+
+import { SCANS_THROUGH_SOURCE } from "../../../extensions/core/skills/code-review-loop/scripts/state"
 
 export const MARK = "touched-green"
 const BASE = "origin/canary"
@@ -10,6 +13,27 @@ const PG = /^refs\/heads\/pg-\d/i
 // One test:file call per chunk, since one call on more files misses the test sandbox's 1200 s deadline, as state.ts's chunksOf says
 const CHUNK = 200
 const COMMAND = "bun packages/scripts/src/touched-green.ts <your session name>"
+const DOC = /\.mdx?$/
+// A glob over docs (`**/*.md`, `*.{md,mdx}`) or a doc extension filter (`.endsWith(".md")`)
+const DOC_FILTER = /\*[^"'`\s]*\.(?:mdx?\b|\{[^}]*\bmdx?\b)|["'`]\.mdx?["'`]/
+// A walk of the tree that reads every file it lists, as state.ts's GIT_GREP and WALKS_REPO find one
+const WALK = /ls-files|\bgit\b[^\n]{0,40}\bgrep\b|os\.walk\(|rglob\(/
+
+// A diff of Markdown and .mdx files alone, skill files included
+export const docsOnly = (changed: string[]): boolean =>
+  changed.length > 0 && changed.every((f) => DOC.test(f))
+
+// A doc's own test, as state.ts's mirrors names it
+const mirror = (doc: string): string => `tests/${doc.replace(DOC, "")}.test.ts`
+
+// A test a docs-only diff can turn red: a changed doc's own test, one naming a changed doc by its path or quoted file name (a doc pin), one listing docs by a glob or an extension, one walking the tree, or one whose source scans the repo
+export const readsDocs = (test: string, text: string, changed: string[]): boolean =>
+  changed.some(
+    (f) => mirror(f) === test || text.includes(f) || text.includes(`"${f.split("/").at(-1)}"`),
+  ) ||
+  DOC_FILTER.test(text) ||
+  WALK.test(text) ||
+  SCANS_THROUGH_SOURCE.includes(test)
 
 // The refusal for git's pre-push lines (`<local ref> <local sha> <remote ref> <remote sha>`), null when every pushed PG- branch's sha is the mark's; a delete and any other branch read nothing.
 export const pushRefusal = (stdin: string, mark: string | null): string | null => {
@@ -24,21 +48,31 @@ export const pushRefusal = (stdin: string, mark: string | null): string | null =
 }
 
 export type MarkIo = {
+  changed: (head: string) => string[]
   dirty: () => boolean
   gitDir: () => string
   head: () => string
   tests: (files: string[]) => number
+  text: (test: string) => string
   touched: (head: string) => string[]
 }
 
-// Runs the head's touched tests in chunks, stopping at the first red one, and marks the head once every chunk is green, its exit code; a tree with uncommitted edits or an untracked file runs nothing, since its run would not be the head's.
+// Runs the head's touched tests in chunks, stopping at the first red one, and marks the head once every chunk is green, its exit code; a docs-only head runs only those that can read a doc (readsDocs), since no other test reads its text; a tree with uncommitted edits or an untracked file runs nothing, since its run would not be the head's.
 export const markGreen = async (io: MarkIo): Promise<number> => {
   if (io.dirty()) {
     console.error("touched-green: commit your edits first, so the run is the head's")
     return 1
   }
   const head = io.head()
-  const files = io.touched(head)
+  const touched = io.touched(head)
+  const changed = io.changed(head)
+  const files = docsOnly(changed)
+    ? touched.filter((t) => readsDocs(t, io.text(t), changed))
+    : touched
+  if (files.length < touched.length)
+    console.log(
+      `touched-green: a docs-only head runs ${files.length} of ${touched.length} touched tests`,
+    )
   for (let at = 0; at < files.length; at += CHUNK) {
     const code = io.tests(files.slice(at, at + CHUNK))
     if (code !== 0) {
@@ -73,6 +107,10 @@ if (import.meta.main) {
     const top = git("rev-parse", "--show-toplevel")
     const state = join(top, "extensions/core/skills/code-review-loop/scripts/state.ts")
     process.exitCode = await markGreen({
+      changed: (head) =>
+        git("-C", top, "diff", "--name-only", "--no-renames", `${BASE}...${head}`)
+          .split("\n")
+          .filter(Boolean),
       dirty: () => git("-C", top, "status", "--porcelain") !== "",
       gitDir,
       head: () => git("-C", top, "rev-parse", "HEAD"),
@@ -91,6 +129,7 @@ if (import.meta.main) {
           ],
           { stdout: "inherit", stderr: "inherit" },
         ).exitCode ?? 1,
+      text: (test) => readFileSync(join(top, test), "utf8"),
       touched: (head) => {
         const out = Bun.spawnSync(["bun", state, "touched-tests", top, BASE, head], {
           stderr: "inherit",

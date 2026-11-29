@@ -854,7 +854,7 @@ const SCAN_PY = "rglob\\(|\\.glob\\(|os\\.walk|read_text\\("
 const PY_TEST = /^tests\/(.+\/)?test_[^/]+\.py$/
 const WALKS_REPO = /ls-files|os\.walk\(|rglob\(/
 // Tests whose imported source scans the repo, so no grep of their own text finds them
-const SCANS_THROUGH_SOURCE = [
+export const SCANS_THROUGH_SOURCE = [
   "tests/api/hono/src/hosted.test.ts",
   "tests/api/hono/src/main.test.ts",
   "tests/packages/scripts/src/parity/record.test.ts",
