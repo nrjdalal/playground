@@ -337,6 +337,7 @@ The factory's hooks are in [hooks/README.md](./hooks/README.md).
   A command that starts a database or stops a process outside the glob is still yours to check: run `bun run test:skills` by hand before that push.
 - Run the touched tests before every push, beside `test:skills`, with `bun packages/scripts/src/touched-green.ts <your name>`: its steps leave out a test that pins a skill's wording, which only CI then catches (code-review-loop's **The touched tests** lists them with `state.ts touched-tests`).
   The run marks the head green in the worktree's git dir (`touched-green`, the head's sha) once every file passes, and lefthook's pre-push script `touched-green` refuses a push of a `PG-` branch whose pushed sha that mark does not name, naming the command to run.
+  A docs-only head, Markdown and `.mdx` alone, runs only the tests on that list that can read a doc, `readsDocs` in `packages/scripts/src/touched-green.ts`.
 
 ## bun run hooks:differential
 
