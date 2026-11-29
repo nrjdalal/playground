@@ -2632,17 +2632,38 @@ test("--worktree refuses a clone whose git worktree list names a linked worktree
   expect(existsSync(join(deps.data, "trash"))).toBe(false)
 })
 
-test("--worktree takes a clone once its linked worktree has gone first, and --restore brings the clone back as git reads it", async () => {
-  const { clone, deps, linked } = cloneWithLinked()
-  const head = git(clone, "rev-parse", "HEAD")
-  expect(await rmSaid(["--worktree", linked], deps)).toEqual({ code: 0, said: [] })
-  expect(await rmSaid(["--worktree", clone], deps)).toEqual({ code: 0, said: [] })
-  expect(existsSync(clone)).toBe(false)
-  const id = listTrash(join(deps.data, "trash")).find((entry) => entry.path === clone)!.id
-  expect(await rmSaid(["--restore", id], deps)).toEqual({ code: 0, said: [] })
-  expect(git(clone, "rev-parse", "HEAD")).toBe(head)
-  expect(git(clone, "status", "--porcelain")).toBe("")
-})
+test.each([
+  ["by its own path", (_root: string, worktrees: string) => worktrees],
+  [
+    "through a symlinked path",
+    (root: string, worktrees: string) => (
+      symlinkSync(worktrees, join(root, "link")),
+      join(root, "link")
+    ),
+  ],
+])(
+  "--worktree takes a clone once its linked worktree has gone first, and --restore brings the clone back as git reads it, %s",
+  async (_how, spell) => {
+    const { clone, deps, linked, root, worktrees } = cloneWithLinked()
+    const head = git(clone, "rev-parse", "HEAD")
+    const at = spell(root, worktrees)
+    expect(await rmSaid(["--worktree", join(at, basename(linked))], deps)).toEqual({
+      code: 0,
+      said: [],
+    })
+    expect(await rmSaid(["--worktree", join(at, basename(clone))], deps)).toEqual({
+      code: 0,
+      said: [],
+    })
+    expect(existsSync(clone)).toBe(false)
+    const id = listTrash(join(deps.data, "trash")).find(
+      (entry) => basename(entry.path) === basename(clone),
+    )!.id
+    expect(await rmSaid(["--restore", id], deps)).toEqual({ code: 0, said: [] })
+    expect(git(clone, "rev-parse", "HEAD")).toBe(head)
+    expect(git(clone, "status", "--porcelain")).toBe("")
+  },
+)
 
 // A folder whose .git file names a gitdir that no longer exists, as a clone trashed before its linked worktree leaves it.
 const orphan = (at: string, gitdir: string) => {
@@ -2669,6 +2690,7 @@ test.each([
     const refused = await rmSaid(["--worktree", at], deps)
     expect(refused.code).toBe(1)
     expect(refused.said.join("\n")).toContain(`playground rm ${at}`)
+    expect(refused.said.join("\n")).toContain("which is gone")
     expect(await rmSaid([at], deps)).toEqual({ code: 0, said: [] })
     expect(existsSync(at)).toBe(false)
     expect(listTrash(join(deps.data, "trash")).map((entry) => entry.path)).toContain(at)
