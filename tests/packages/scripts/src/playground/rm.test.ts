@@ -2602,3 +2602,107 @@ test("runRm --worktree removes a replay worktree under ~/models/kit/runs through
   expect(existsSync(wt)).toBe(false)
   expect(readFileSync(`${wt}.diff`, "utf8")).toContain("+export const a = 1")
 })
+
+// PG-3294: a clone in the main checkout's .claude/worktrees, detached at its origin/canary, with a linked worktree beside it, as a review clone keeps its base checkout.
+const cloneWithLinked = () => {
+  const { deps, home, main, root } = machine()
+  const remote = join(root, "zs.git")
+  git(root, "init", "--bare", "-q", "-b", "canary", remote)
+  const seed = join(root, "seed")
+  git(root, "init", "-q", "-b", "canary", seed)
+  file(join(seed, "README.md"))
+  git(seed, "add", ".")
+  git(seed, "commit", "-qm", "init")
+  git(seed, "push", "-q", remote, "canary")
+  const worktrees = join(main, ".claude", "worktrees")
+  const clone = join(worktrees, "review-zs-1")
+  git(root, "clone", "-q", remote, clone)
+  git(clone, "checkout", "-q", "--detach", "origin/canary")
+  const linked = join(worktrees, "review-zs-1-base")
+  git(clone, "worktree", "add", "-q", "--detach", linked, "origin/canary")
+  return { clone, deps: { ...deps, merged: () => true }, home, linked, main, root, worktrees }
+}
+
+test("--worktree refuses a clone whose git worktree list names a linked worktree, naming it, and moves nothing", async () => {
+  const { clone, deps, linked } = cloneWithLinked()
+  const { code, said } = await rmSaid(["--worktree", clone], deps)
+  expect(code).toBe(1)
+  expect(said.join("\n")).toContain(linked)
+  expect(existsSync(clone)).toBe(true)
+  expect(existsSync(join(deps.data, "trash"))).toBe(false)
+})
+
+test("--worktree takes a clone once its linked worktree has gone first, and --restore brings the clone back as git reads it", async () => {
+  const { clone, deps, linked } = cloneWithLinked()
+  const head = git(clone, "rev-parse", "HEAD")
+  expect(await rmSaid(["--worktree", linked], deps)).toEqual({ code: 0, said: [] })
+  expect(await rmSaid(["--worktree", clone], deps)).toEqual({ code: 0, said: [] })
+  expect(existsSync(clone)).toBe(false)
+  const id = listTrash(join(deps.data, "trash")).find((entry) => entry.path === clone)!.id
+  expect(await rmSaid(["--restore", id], deps)).toEqual({ code: 0, said: [] })
+  expect(git(clone, "rev-parse", "HEAD")).toBe(head)
+  expect(git(clone, "status", "--porcelain")).toBe("")
+})
+
+// A folder whose .git file names a gitdir that no longer exists, as a clone trashed before its linked worktree leaves it.
+const orphan = (at: string, gitdir: string) => {
+  mkdirSync(at, { recursive: true })
+  file(join(at, "README.md"))
+  writeFileSync(join(at, ".git"), `gitdir: ${gitdir}\n`)
+}
+
+test.each([
+  [
+    "the main checkout's .claude/worktrees",
+    (root: string, _home: string, worktrees: string) => join(worktrees, "orphan"),
+  ],
+  [
+    "another repo's .claude/worktrees",
+    (root: string, home: string) => join(otherRepo(root, home).worktrees, "orphan"),
+  ],
+])(
+  "an orphan in %s, its .git naming a gone gitdir, goes to the trash by plain rm, and --worktree names plain rm",
+  async (_where, place) => {
+    const { deps, home, root, worktrees } = cloneWithLinked()
+    const at = place(root, home, worktrees)
+    orphan(at, join(root, "gone", ".git", "worktrees", "orphan"))
+    const refused = await rmSaid(["--worktree", at], deps)
+    expect(refused.code).toBe(1)
+    expect(refused.said.join("\n")).toContain(`playground rm ${at}`)
+    expect(await rmSaid([at], deps)).toEqual({ code: 0, said: [] })
+    expect(existsSync(at)).toBe(false)
+    expect(listTrash(join(deps.data, "trash")).map((entry) => entry.path)).toContain(at)
+  },
+)
+
+test.each([
+  ["a live linked worktree", (o: ReturnType<typeof cloneWithLinked>) => o.linked],
+  ["a clone", (o: ReturnType<typeof cloneWithLinked>) => o.clone],
+  [
+    "a .git file naming a gitdir that still exists",
+    (o: ReturnType<typeof cloneWithLinked>) => {
+      const at = join(o.worktrees, "pointer")
+      orphan(at, join(o.clone, ".git", "worktrees", "review-zs-1-base"))
+      return at
+    },
+  ],
+  [
+    "a folder with no .git",
+    (o: ReturnType<typeof cloneWithLinked>) => {
+      const at = join(o.worktrees, "plain")
+      file(join(at, "README.md"))
+      return at
+    },
+  ],
+])(
+  "plain rm still refuses %s in the main checkout's .claude/worktrees as a worktree",
+  async (_what, place) => {
+    const o = cloneWithLinked()
+    const at = place(o)
+    expect(await rmSaid([at], o.deps)).toEqual({
+      code: 1,
+      said: [`playground: ${at} is a worktree: playground rm --worktree removes it`],
+    })
+    expect(existsSync(at)).toBe(true)
+  },
+)
