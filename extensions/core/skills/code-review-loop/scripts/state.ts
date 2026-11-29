@@ -859,6 +859,7 @@ export const SCANS_THROUGH_SOURCE = [
   "tests/api/hono/src/main.test.ts",
   "tests/extensions/core/skills/playbook/core.test.ts",
   "tests/packages/scripts/src/parity/record.test.ts",
+  "tests/packages/scripts/src/playground/rules.test.ts",
   "tests/packages/scripts/src/skills-manager.test.ts",
   "tests/packages/scripts/src/trace-count/count.test.ts",
   "tests/packages/scripts/src/verify/dashboard-map.test.ts",
