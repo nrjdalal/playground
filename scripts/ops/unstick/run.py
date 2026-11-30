@@ -15,7 +15,7 @@ dispatcher running it and an `until`), the per-session limit alerts wait and tha
 A compacting pane is alerted to its manager when it has held the "Compacting conversation…"
 screen past 10 minutes, or at first sight when the stop already sits above the line (a ⎿ notice line reading "Prompt is too long" or an invalid_request API error), naming the session and how long it has compacted; only then is it listed in state.json as a block. For a session the local model does not serve the 10-minute line is wall-clock; a healthy local compaction can run past it (48m on 2026-11-19), so for the local model the 10-minute line reads the spinner's ↓ count unchanged for those 10 minutes, and a count that moves raises nothing. Each re-alerts every REALERT; nothing is pressed in the pane.
 A stall alarm tells the builder (it was dispatcher) when the
-merge queue holds open PRs and no session has taken a turn in 10 minutes. state.json in its state folder (ops/unstick) lists what is blocked now. No model call; one instance (flock).
+merge queue holds open PRs that are neither drafts nor held (held-prs.json, as pr:merge reads it) and no session has taken a turn in 10 minutes. state.json in its state folder (ops/unstick) lists what is blocked now. No model call; one instance (flock).
 `--once` runs one pass in the foreground and prints it.
 """
 import calendar, datetime, fcntl, glob, json, os, re, shutil, subprocess, sys, time
@@ -400,6 +400,28 @@ def ago(t):
     return f"{m}m" if m < 60 else f"{m // 60}h{m % 60:02d}m"
 
 
+def held_at(f, key):
+    """The time held-prs.json's `since` or `until` map gives its "*" line, else None."""
+    try:
+        return calendar.timegm(time.strptime(f[key]["*"][:19], "%Y-%m-%dT%H:%M:%S"))
+    except (KeyError, TypeError, ValueError):
+        return None
+
+
+def held_prs(repo):
+    """The repo's PR numbers held-prs.json holds, with "*" while a floor-wide hold stands, read as heldOf in packages/scripts/src/pr-merge/held.ts reads it (focus's "*" lapses at its `until`, a ship's freeze 4 hours after its `since`); none when it does not read, so the stall line still goes."""
+    try:
+        f = json.load(open(os.environ.get("PLAYGROUND_HELD_PRS") or os.path.join(OPS, "report", "held-prs.json")))
+        star = f["held"].get("*")
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return set()
+    held = {k[len(repo) + 1:] for k in f["held"] if k.startswith(f"{repo}#")}
+    until, since = held_at(f, "until"), held_at(f, "since")
+    focus_over = str(star).endswith(" has focus: every merge waits until focus ends") and until is not None and time.time() >= until
+    freeze_over = str(star).endswith(" ships: canary is frozen until its tag lands") and since is not None and time.time() - since >= 4 * 3600
+    return held | ({"*"} if "*" in f["held"] and not (focus_over or freeze_over) else set())
+
+
 def stall(live, state):
     newest = 0.0
     for s in live:
@@ -418,14 +440,16 @@ def stall(live, state):
     prs = [str(i.get("pr")) for i in q if i.get("pr")]
     if not prs or gh_down():
         return None
-    r = subprocess.run(["gh", "pr", "list", "--repo", setting("factory.repo"), "--state", "open", "--json", "number", "--jq", ".[].number"], capture_output=True, text=True, timeout=60)
-    open_prs = [p for p in prs if p in r.stdout.split()]
+    repo = setting("factory.repo")
+    r = subprocess.run(["gh", "pr", "list", "--repo", repo, "--state", "open", "--json", "number,isDraft", "--jq", ".[] | select(.isDraft | not) | .number"], capture_output=True, text=True, timeout=60)
+    held = held_prs(repo)
+    open_prs = [p for p in prs if p in r.stdout.split() and "*" not in held and p not in held]
     if not open_prs:
         return None
     last = state.get("stall", 0)
     if time.time() - last >= REALERT:
         state["stall"] = time.time()
-        msg = f"stall: no factory session has taken a turn in {ago(newest)} while the merge queue holds open PRs ({', '.join('#' + p for p in open_prs[:8])})"
+        msg = f"stall: no factory session has taken a turn in {ago(newest)} while the merge queue holds open PRs that are neither drafts nor held ({', '.join('#' + p for p in open_prs[:8])})"
         notify(msg, to="builder")  # the merge-queue idle alarm is the builder's to clear, not dispatcher's
         log(msg)
     return f"stall {ago(newest)}"
