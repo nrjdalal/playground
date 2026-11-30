@@ -88,7 +88,7 @@ const dashboard = (
   return { bash, calls }
 }
 
-describe("a web image build on the Mac is refused while the live dashboard's Postgres runs", () => {
+describe("a web image build on the Mac is refused while the live dashboard's Postgres runs in a VM without the room", () => {
   test.each([
     ["compose build with no service", "docker compose build"],
     ["compose build --no-cache", "docker compose build --no-cache"],
