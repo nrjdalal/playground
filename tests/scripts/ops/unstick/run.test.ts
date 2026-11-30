@@ -2492,3 +2492,70 @@ print(json.dumps({"blocked": blocked, "sent": sent}))
     expect(sent, "nothing").toEqual([])
   })
 })
+
+// issue 3306: the stall line counts only the queued PRs a session could move, so a queue of drafts and held PRs sends nothing
+describe("the stall line", () => {
+  const REPO = "acme/factory"
+  // PRs 1 and 2 open drafts, 3 and 4 open and ready; a fake gh answers the list as gh does, through jq when --jq is given
+  const machine = (queue: number[], held: Record<string, string> = {}, since = {}) => {
+    const config = scratch()
+    storeWith(
+      join(config, "playground"),
+      {},
+      { "factory.repo": REPO, "sessions.aliases": OLD_NAMES },
+    )
+    const bin = join(config, "bin")
+    mkdirSync(bin)
+    mkdirSync(join(config, "playground", "ops", "unstick"), { recursive: true })
+    const prs = JSON.stringify([1, 2, 3, 4].map((number) => ({ isDraft: number < 3, number })))
+    writeFileSync(
+      join(bin, "gh"),
+      `#!/bin/sh\nwhile [ $# -gt 0 ]; do if [ "$1" = --jq ]; then printf '%s' '${prs}' | jq -r "$2"; exit; fi; shift; done\necho '${prs}'\n`,
+    )
+    chmodSync(join(bin, "gh"), 0o755)
+    writeFileSync(
+      join(config, "playground", "merge-queue.json"),
+      JSON.stringify({ queue: queue.map((pr) => ({ pr })) }),
+    )
+    const heldFile = join(config, "held-prs.json")
+    writeFileSync(heldFile, JSON.stringify({ held, since }))
+    const transcript = join(config, "t.jsonl")
+    writeFileSync(transcript, "")
+    const hourAgo = Date.now() / 1000 - 3600
+    utimesSync(transcript, hourAgo, hourAgo)
+    const env = { PATH: `${bin}:${process.env.PATH}`, PLAYGROUND_HELD_PRS: heldFile }
+    return drive(env, config, {
+      args: [[{ transcript_path: transcript }], {}],
+      fn: "stall",
+      notified: true,
+    }) as Promise<{ notified: [string, string][]; result: string | null }>
+  }
+
+  test("a queue of only drafts sends nothing", async () => {
+    expect(await machine([1, 2])).toEqual({ notified: [], result: null })
+  })
+
+  test("a queue of only held PRs sends nothing", async () => {
+    const held = { [`${REPO}#3`]: "the owner's call", [`${REPO}#4`]: "the owner's call" }
+    expect(await machine([3, 4], held)).toEqual({ notified: [], result: null })
+  })
+
+  test("a floor-wide hold sends nothing", async () => {
+    expect(await machine([3, 4], { "*": "hand hold" })).toEqual({ notified: [], result: null })
+  })
+
+  test("one movable PR beside drafts and a held one sends the line naming only it", async () => {
+    const { notified, result } = await machine([1, 2, 3, 4], { [`${REPO}#3`]: "the owner's call" })
+    expect(result).toBe("stall 1h00m")
+    expect(notified).toHaveLength(1)
+    expect(notified[0][0]).toBe("builder")
+    expect(notified[0][1]).toEndWith("(#4)")
+  })
+
+  test("a ship's freeze past its lapse holds nothing, as pr:merge reads it", async () => {
+    const held = { "*": "v1.2.3 ships: canary is frozen until its tag lands" }
+    const since = { "*": new Date(Date.now() - 5 * 3_600_000).toISOString() }
+    const { notified } = await machine([3, 4], held, since)
+    expect(notified.map(([, line]) => line.slice(line.indexOf("(")))).toEqual(["(#3, #4)"])
+  })
+})
