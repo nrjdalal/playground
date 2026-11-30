@@ -101,15 +101,27 @@ describe("the capacity gate refuses and spawns nothing", () => {
   })
 
   // Every usage stop sits at the account's real limit: a start and a resume both run until the week or the 5-hour window reads 100%.
+  // A reading still under its file's age limit can name a window that has already reset, which holds the account's whole window again.
+  const pastReset = (window: "five_hour" | "seven_day") => {
+    const ahead = { resets_at: new Date(Date.now() + 3_600_000).toISOString(), used_percentage: 20 }
+    const past = { resets_at: new Date(Date.now() - 60_000).toISOString(), used_percentage: 100 }
+    return JSON.stringify(
+      usage({
+        rate_limits: {
+          five_hour: window === "five_hour" ? past : ahead,
+          seven_day: window === "seven_day" ? past : ahead,
+        },
+      }),
+    )
+  }
   test.each([
-    ["a 5-hour window at 95%", () => weekAt(20, 95), {}],
-    ["a week at 99%", () => weekAt(99), {}],
-    ["a week past its old daily pace", () => weekAt(29), {}],
-  ])("Claude usage: a start with %s goes ahead", async (_, raw, env) => {
-    const r = await spawn(["worker", "worker-brave-otter", "b.md"], [], {
-      ...env,
-      USAGE_JSON: raw(),
-    })
+    ["a 5-hour window at 95%", () => weekAt(20, 95)],
+    ["a week at 99%", () => weekAt(99)],
+    ["a week past its old daily pace", () => weekAt(29)],
+    ["a 5-hour window read at 100% that reset a minute ago", () => pastReset("five_hour")],
+    ["a week read at 100% that reset a minute ago", () => pastReset("seven_day")],
+  ])("Claude usage: a start with %s goes ahead", async (_, raw) => {
+    const r = await spawn(["worker", "worker-brave-otter", "b.md"], [], { USAGE_JSON: raw() })
     expect(r.err).not.toContain("the usage gate holds it")
     expect(r.code).toBe(0)
     expect(placing(r)).not.toEqual([])
@@ -183,7 +195,7 @@ describe("the capacity gate refuses and spawns nothing", () => {
     ])
   })
 
-  // --account spare@example.com is judged on its own usage-spare.json, which the ops tick's other-logins beat writes every 30 minutes, at a bare start's pace while under 60 minutes old.
+  // --account spare@example.com is judged on its own usage-spare.json, which the ops tick's other-logins beat writes every 30 minutes, by a bare start's limits while under 60 minutes old.
   const spareWeek = (week: number, written = minutesAgo(10)) =>
     JSON.stringify({
       ...JSON.parse(weekAt(week)),

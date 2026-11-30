@@ -114,6 +114,35 @@ describe("the capacity gate refuses and spawns nothing", () => {
     expect(launchOf(r)).toContain(`-a ${on} -w`)
   })
 
+  // An own account (the Own account switch, `own` on its row) is spent last: the order pick passes over it while a listed login without `own` has room.
+  const ownFirst = JSON.stringify({
+    "usage.accounts": [
+      { email: "blue@example.com", own: true },
+      { email: "co@example.com" },
+      { label: "zai", provider: "glm" },
+    ],
+  })
+  test.each([
+    ["the next listed login, past an own account listed first", 10, "co@example.com", "10%"],
+    ["the own account once every other listed login is at 100%", 100, "blue@example.com", "50%"],
+  ])("a bare spawn starts on %s", async (_, coWeek, on, week) => {
+    const r = await spawn(
+      ["runner", "runner-calm-heron", "b.md"],
+      [],
+      { SETTINGS_JSON: ownFirst, USAGE_JSON: weekAt(100) },
+      script,
+      undefined,
+      loginFiles({
+        "usage-blue.json": login("blue@example.com", 50),
+        "usage-co.json": login("co@example.com", coWeek),
+      }),
+    )
+    expect(r.code).toBe(0)
+    expect(r.out).toContain(
+      `no --account, so it starts on ${on}, the first login in usage.accounts with room: its week is at ${week}`,
+    )
+  })
+
   // a bare spawn follows login-flip.json's account split, by smooth weighted round robin over split-picks.json's credits
   const splitFiles =
     (shares: Record<string, number>, credit?: Record<string, number>, age = 0) =>
@@ -217,7 +246,7 @@ describe("the capacity gate refuses and spawns nothing", () => {
     weekReset: Date.now() / 1000 + 5 * 86_400,
   })
 
-  test("a bare spawn whose own login is over its pace starts on an account login-flip probes, by its share in the split (#85)", async () => {
+  test("a bare spawn starts on an account login-flip probes, by its share in the split (#85)", async () => {
     const r = await spawn(
       ["worker", "worker-brave-otter", "b.md"],
       [],
@@ -371,7 +400,7 @@ describe("the capacity gate refuses and spawns nothing", () => {
     },
   )
 
-  test("an --account whose week reads under 100% still starts, the pace left to its own login", async () => {
+  test("an --account whose week reads under 100% still starts", async () => {
     const r = await spawn(
       ["worker", "worker-brave-otter", "b.md", "--account", "quilla@example.net"],
       [],

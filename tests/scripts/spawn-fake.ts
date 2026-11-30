@@ -459,8 +459,8 @@ export async function spawn(
   }
 }
 export type Spawned = Awaited<ReturnType<typeof spawn>>
-// A usage.json whose week is at week%, its 5-hour window at fiveHour%, daysIn days into the week.
-export const weekAt = (week: number, fiveHour = 10, daysIn = 2) =>
+// A usage.json whose week is at week%, resetting in 5 days, and its 5-hour window at fiveHour%, resetting in an hour.
+export const weekAt = (week: number, fiveHour = 10) =>
   JSON.stringify(
     usage({
       rate_limits: {
@@ -470,7 +470,7 @@ export const weekAt = (week: number, fiveHour = 10, daysIn = 2) =>
         },
         seven_day: {
           used_percentage: week,
-          resets_at: new Date(Date.now() + (7 - daysIn) * 86_400_000).toISOString(),
+          resets_at: new Date(Date.now() + 5 * 86_400_000).toISOString(),
         },
       },
     }),
