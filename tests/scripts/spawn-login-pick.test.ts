@@ -77,6 +77,44 @@ describe("the capacity gate refuses and spawns nothing", () => {
     expect(launchOf(r)).not.toContain("CLAUDE_CODE_OAUTH_TOKEN")
   })
 
+  // A bare start spends usage.accounts in its order: the first listed login with room, over a fresher one and over the split, so one account is spent before the next.
+  const ordered = JSON.stringify({
+    "usage.accounts": [
+      { email: "blue@example.com" },
+      { email: "co@example.com" },
+      { label: "zai", provider: "glm" },
+    ],
+  })
+  test.each([
+    ["the first listed login with room", 99, "blue@example.com", "99% (usage-blue.json)"],
+    [
+      "the next listed login once the first is at 100%",
+      100,
+      "co@example.com",
+      "10% (usage-co.json)",
+    ],
+  ])("a bare spawn starts on %s, past the split", async (_, blueWeek, on, week) => {
+    const r = await spawn(
+      ["runner", "runner-calm-heron", "b.md"],
+      [],
+      { SETTINGS_JSON: ordered, USAGE_JSON: weekAt(100) },
+      script,
+      undefined,
+      (h) => {
+        loginFiles({
+          "usage-blue.json": login("blue@example.com", blueWeek),
+          "usage-co.json": login("co@example.com", 10),
+        })(h)
+        splitFiles({ "co@example.com": 1 })(h)
+      },
+    )
+    expect(r.code).toBe(0)
+    expect(r.out).toContain(
+      `no --account, so it starts on ${on}, the first login in usage.accounts with room: its week is at ${week}`,
+    )
+    expect(launchOf(r)).toContain(`-a ${on} -w`)
+  })
+
   // a bare spawn follows login-flip.json's account split, by smooth weighted round robin over split-picks.json's credits
   const splitFiles =
     (shares: Record<string, number>, credit?: Record<string, number>, age = 0) =>
