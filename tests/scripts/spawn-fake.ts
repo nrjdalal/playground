@@ -358,9 +358,6 @@ export async function spawn(
   file(join("ops", "ops-zai-usage.json"), env.ZAI_HEARTBEAT_JSON, beat())
   if (env.CAPACITY_JSONL !== undefined)
     writeFileSync(join(acme, "ops", "capacity.jsonl"), env.CAPACITY_JSONL)
-  // The week-pace override the dispatcher writes; unset leaves the file off, as it is on most days.
-  if (env.PACE_OFF_UNTIL !== undefined)
-    writeFileSync(join(acme, "usage-pace-off-until"), env.PACE_OFF_UNTIL)
   // Claude Code's own config, which names this machine's login: ~/.claude.json, or the config folder's with CONFIG_DIR_CLAUDE_JSON; each holds the yes to Claude Code's folder trust question for each checkout the case's spawn.sh checks, its own main checkout and PLAYGROUND_REPO, which NO_CLAUDE_TRUST leaves off, as on a fresh machine.
   const checkouts = [
     ...new Set([mainOf(path), env.PLAYGROUND_REPO ?? join(home, "code", "factory")]),
@@ -478,9 +475,6 @@ export const weekAt = (week: number, fiveHour = 10, daysIn = 2) =>
       },
     }),
   )
-// A whole-second time a day out, for usage-pace-off-until, and the UTC form a pass line names.
-export const offUntil = new Date(Math.floor(Date.now() / 1000 + 86_400) * 1000)
-export const offUntilUtc = `${offUntil.toISOString().slice(0, 19)}Z`
 // The capacity gate's log of a spawn's home, one verdict a line.
 export const capacityLog = (r: { home: string }) =>
   (readFileSync(join(r.home, ".playground", "ops", "capacity.jsonl"), "utf8") || "")

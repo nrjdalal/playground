@@ -30,7 +30,7 @@ describe("a worker or checker start names its login with --account", () => {
       const r = await spawn(args, [], rows)
       expect(r.code).toBe(1)
       expect(r.err).toContain(
-        `names its login with --account <email>, since the account split cannot follow which login takes which work: usage.accounts lists blue@example.com, pride@example.com (parked until ${parkedUntil}), co@example.com`,
+        `names its login with --account <email>, since a bare start's pick cannot follow which login takes which work: usage.accounts lists blue@example.com, pride@example.com (parked until ${parkedUntil}), co@example.com`,
       )
       expect(r.roster).toBeUndefined()
     },

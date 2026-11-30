@@ -1,15 +1,6 @@
 import { describe, expect, setDefaultTimeout, test } from "bun:test"
 
-import {
-  capacityLog,
-  minutesAgo,
-  offUntilUtc,
-  placing,
-  root,
-  spawn,
-  usage,
-  weekAt,
-} from "./spawn-fake"
+import { capacityLog, minutesAgo, placing, root, spawn, usage, weekAt } from "./spawn-fake"
 
 // Every case runs spawn.sh, which starts fake processes and waits on them; one took 19.9s on the loaded runner box, so each gets twice that.
 setDefaultTimeout(40_000)
@@ -109,14 +100,10 @@ describe("the capacity gate refuses and spawns nothing", () => {
     ])
   })
 
-  // Every usage stop sits at the account's real limit: a start and a resume both run until the week or the 5-hour window reads 100%, and usage-pace-off-until is no longer read.
+  // Every usage stop sits at the account's real limit: a start and a resume both run until the week or the 5-hour window reads 100%.
   test.each([
     ["a 5-hour window at 95%", () => weekAt(20, 95), {}],
-    [
-      "a week at 99% with usage-pace-off-until set",
-      () => weekAt(99),
-      { PACE_OFF_UNTIL: offUntilUtc },
-    ],
+    ["a week at 99%", () => weekAt(99), {}],
     ["a week past its old daily pace", () => weekAt(29), {}],
   ])("Claude usage: a start with %s goes ahead", async (_, raw, env) => {
     const r = await spawn(["worker", "worker-brave-otter", "b.md"], [], {
@@ -211,7 +198,7 @@ describe("the capacity gate refuses and spawns nothing", () => {
     expect(r.code).not.toBe(0)
     expect(placing(r)).toEqual([])
     expect(r.err).toContain(
-      "the usage gate holds it: --account spare@example.com: the week is at 100% (usage-spare.json seven_day.used_percentage), 100 is its limit",
+      "the usage gate holds it: --account spare@example.com: its week reads 100% (usage-spare.json seven_day.used_percentage) until",
     )
   })
 
