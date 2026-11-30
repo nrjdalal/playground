@@ -304,6 +304,54 @@ describe("the dashboard's container decides", () => {
   )
 
   test.each([
+    ["through run-slot", "~/.playground/ops/run-slot.sh w -- docker compose build web"],
+    ["through env", "env NODE_ENV=production docker compose build web"],
+    ["through bash -c", "bash -c 'docker compose build web'"],
+    ["backgrounded alone", "docker compose build web &"],
+    ["beside an api build", "docker compose build api && docker compose build web"],
+  ])("while it runs, one web build %s runs when the VM has the room", async (_, command) => {
+    const { bash, calls } = dashboard("running", "playground-dashboard-db", undefined, ROOMY)
+    expect(await bash(command)).toBeUndefined()
+    expect(calls()).toBe(
+      "inspect -f {{.State.Running}} playground-dashboard-db\nexec playground-dashboard-db cat /proc/meminfo\n",
+    )
+  })
+
+  test.each([
+    [
+      "two builds backgrounded side by side",
+      "docker compose build web & docker build -f web/next/Dockerfile .",
+    ],
+    ["the same build twice at once", "docker compose build web & docker compose build web"],
+    ["two builds one after the other", "docker compose build web; docker compose build web"],
+    ["a loop that backgrounds one", "for i in 1 2; do docker compose build web & done"],
+    ["a while loop", "while true; do docker compose build web; done"],
+    ["a function called twice", "f() { docker compose build web; }; f; f"],
+  ])(
+    "while it runs, a call that may start more than one web build is refused though the VM has the room: %s",
+    async (_, command) => {
+      const { bash, calls } = dashboard("running", "playground-dashboard-db", undefined, ROOMY)
+      const reason = await bash(command)
+      expect(reason).toContain("this call may start more than one web image build")
+      expect(reason).toContain("covers one")
+      expect(reason).toContain("ci.sh web HEAD")
+      expect(calls()).not.toContain("exec")
+    },
+  )
+
+  test.each([
+    ["stopped", "stopped" as const],
+    ["gone", "gone" as const],
+  ])(
+    "a call with two web builds still runs when the dashboard's container is %s",
+    async (_, answer) => {
+      expect(
+        await dashboard(answer).bash("docker compose build web & docker compose build web"),
+      ).toBeUndefined()
+    },
+  )
+
+  test.each([
     ["exits non-zero", "error" as const, "container is not running"],
     ["reads no number", "garbled" as const, "no MemTotal and MemAvailable"],
     ["has no MemAvailable line", "no-available" as const, "no MemTotal and MemAvailable"],
@@ -355,7 +403,9 @@ describe("the dashboard's container decides", () => {
       const reason = await dashboard("running", "playground-dashboard-db", undefined, "hung").bash(
         "docker compose build web",
       )
-      expect(reason).toContain(`gave no answer in ${INSPECT_TIMEOUT_MS / 1000}s`)
+      expect(reason).toContain(
+        `gave no answer within the ${INSPECT_TIMEOUT_MS / 1000}s it shares with docker inspect`,
+      )
       expect(reason).toContain("so it cannot tell whether the VM has room")
     },
     Math.min(...registered.map(([, ms]) => ms)),

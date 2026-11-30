@@ -13,10 +13,12 @@ import {
 import { input } from "./input"
 import { fromFactory } from "./role"
 import {
+  type Command,
   type Env,
   knownVariables,
   lex,
   marked,
+  type Parsed,
   PRINTERS,
   program,
   run,
@@ -119,7 +121,7 @@ async function lacksRoom(
     ms > 0 ? await ask(docker, ["exec", name, "cat", "/proc/meminfo"], environment, ms) : undefined
   if (!answer)
     return cannot(
-      `docker exec ${name} cat /proc/meminfo gave no answer in ${INSPECT_TIMEOUT_MS / 1000}s`,
+      `docker exec ${name} cat /proc/meminfo gave no answer within the ${INSPECT_TIMEOUT_MS / 1000}s it shares with docker inspect`,
     )
   const [out, err, code] = answer
   if (code !== 0)
@@ -140,6 +142,7 @@ async function lacksRoom(
 async function dashboardRuns(
   what: string,
   environment: Record<string, string | undefined>,
+  many: boolean,
 ): Promise<string | undefined> {
   const route = async () => ((await hasRunnerHost(environment)) ? BOX_ROUTE : NO_HOST_ROUTE)
   const cannot = async (why: string) =>
@@ -172,6 +175,8 @@ async function dashboardRuns(
   const [out, err, code] = answer
   if (code === 0 && out.trim() === "false") return
   if (code !== 0 && /no such (?:object|container)/i.test(err)) return
+  if (code === 0 && out.trim() === "true" && many)
+    return `no-mac-web-build hook refuses ${what}: the live dashboard's Postgres (${name}) runs in this Mac's Docker VM, and this call may start more than one web image build, while the room it reads (${ROOM}) covers one. ${await route()}`
   if (code === 0 && out.trim() === "true")
     return lacksRoom(
       what,
@@ -186,16 +191,21 @@ async function dashboardRuns(
   )
 }
 
-const visit: Visit = async (_cmd, { args, first, name }, env) => {
-  const judge = async (words: Word[], compose: boolean) => {
-    const what = webBuild(words, compose)
-    return what ? dashboardRuns(what, env.process) : undefined
+// Judges each web build a command runs through `judge`, which gets the build's description and the command.
+const visitWith =
+  (judge: (what: string, cmd: Command, env: Env) => Promise<string | undefined>): Visit =>
+  async (cmd, parsed, env) => {
+    const what = webBuildOf(parsed)
+    return what ? judge(what, cmd, env) : undefined
   }
-  if (DOCKERS.has(name)) return judge(args, name === "docker-compose")
+
+// The web build a command runs, if any: docker or docker-compose by name, a portless compose, a program word the hook cannot read, or docker named inside another program's words; a printer or ssh runs none.
+function webBuildOf({ args, first, name }: Parsed): string | undefined {
+  if (DOCKERS.has(name)) return webBuild(args, name === "docker-compose")
   const compose = portlessCompose(name, args)
-  if (compose) return judge(compose, true)
+  if (compose) return webBuild(compose, true)
   if (first && (first.unknown || marked(first.value)) && webBuild(args, false))
-    return judge(args, false)
+    return webBuild(args, false)
   if (PRINTERS.has(name) || name === "ssh") return
   const nested = args.findIndex(
     (a, j) =>
@@ -203,7 +213,7 @@ const visit: Visit = async (_cmd, { args, first, name }, env) => {
       webBuild(args.slice(j + 1), program(a.value) === "docker-compose"),
   )
   if (nested !== -1)
-    return judge(args.slice(nested + 1), program(args[nested].value) === "docker-compose")
+    return webBuild(args.slice(nested + 1), program(args[nested].value) === "docker-compose")
 }
 
 const BARE = (command: string) => command.replace(/[\\'"]/g, "")
@@ -233,14 +243,33 @@ async function inspect(raw: string, environment: Record<string, string | undefin
   const command = (toolInput as { command?: unknown } | null)?.command
   if (typeof command !== "string" || !candidate(command)) return
   const directory = typeof cwd === "string" ? cwd : undefined
-  const env: Env = {
+  const fresh = (): Env => ({
     cwd: directory,
     files: new Map(),
     known: knownVariables(command, environment, directory),
     process: environment,
     vars: new Map(),
-  }
-  return run(lex(command, env.known), env, visit)
+  })
+  // A first walk counts the web builds the call may start, one a loop or a repeated call may run counting as two, since the room read covers one build.
+  const builds = new Set<Command>()
+  let repeated = false
+  const first = fresh()
+  await run(
+    lex(command, first.known),
+    first,
+    visitWith(async (_what, cmd) => {
+      builds.add(cmd.bareOf ?? cmd)
+      repeated ||= Boolean(cmd.repeated)
+      return undefined
+    }),
+  )
+  const many = builds.size > 1 || repeated
+  const env = fresh()
+  return run(
+    lex(command, env.known),
+    env,
+    visitWith((what, _cmd, e) => dashboardRuns(what, e.process, many)),
+  )
 }
 
 // Fails closed only on a call that reads as a docker build: an error on any other call lets it run, so a parser bug cannot block every Bash command.

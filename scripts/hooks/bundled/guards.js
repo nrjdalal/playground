@@ -17670,7 +17670,7 @@ async function lacksRoom(what, name, docker, environment, ms, route) {
   const cannot = async (why) => `no-mac-web-build hook refuses ${what}: the live dashboard's Postgres (${name}) runs in this Mac's Docker VM, and ${why}, so it cannot tell whether the VM has room for a web image build beside it, ${ROOM}. ${await route()}`;
   const answer = ms > 0 ? await ask(docker, ["exec", name, "cat", "/proc/meminfo"], environment, ms) : undefined;
   if (!answer)
-    return cannot(`docker exec ${name} cat /proc/meminfo gave no answer in ${INSPECT_TIMEOUT_MS / 1000}s`);
+    return cannot(`docker exec ${name} cat /proc/meminfo gave no answer within the ${INSPECT_TIMEOUT_MS / 1000}s it shares with docker inspect`);
   const [out, err, code] = answer;
   if (code !== 0)
     return cannot(`docker exec ${name} cat /proc/meminfo answered ${(err || out).trim().slice(0, 200) || `exit ${code}`}`);
@@ -17683,7 +17683,7 @@ async function lacksRoom(what, name, docker, environment, ms, route) {
     return;
   return `no-mac-web-build hook refuses ${what}: the live dashboard's Postgres (${name}) runs in this Mac's Docker VM, which has ${floor2(total / 1e9)} GB in all and ${floor2(free / 2 ** 30)} GiB free, and a web image build runs beside it only with ${ROOM}, since it peaks at about 4 GB over baseline and past the VM's memory its out-of-memory killer takes the dashboard's database. ${await route()}`;
 }
-async function dashboardRuns(what, environment) {
+async function dashboardRuns(what, environment, many) {
   const route = async () => await hasRunnerHost(environment) ? BOX_ROUTE : NO_HOST_ROUTE;
   const cannot = async (why) => `no-mac-web-build hook refuses ${what}: ${why}, so it cannot tell whether the live dashboard's Postgres runs in this Mac's Docker VM, where a web image build's memory takes the VM's out-of-memory killer to the dashboard's database. ${await route()}`;
   let name;
@@ -17708,28 +17708,30 @@ async function dashboardRuns(what, environment) {
     return;
   if (code !== 0 && /no such (?:object|container)/i.test(err))
     return;
+  if (code === 0 && out.trim() === "true" && many)
+    return `no-mac-web-build hook refuses ${what}: the live dashboard's Postgres (${name}) runs in this Mac's Docker VM, and this call may start more than one web image build, while the room it reads (${ROOM}) covers one. ${await route()}`;
   if (code === 0 && out.trim() === "true")
     return lacksRoom(what, name, docker, environment, INSPECT_TIMEOUT_MS - (Date.now() - start), route);
   return cannot(`docker inspect ${name} answered ${(err || out).trim().slice(0, 200) || `exit ${code}`}`);
 }
-var visit4 = async (_cmd, { args, first, name }, env) => {
-  const judge = async (words, compose) => {
-    const what = webBuild(words, compose);
-    return what ? dashboardRuns(what, env.process) : undefined;
-  };
+var visitWith = (judge) => async (cmd, parsed, env) => {
+  const what = webBuildOf(parsed);
+  return what ? judge(what, cmd, env) : undefined;
+};
+function webBuildOf({ args, first, name }) {
   if (DOCKERS.has(name))
-    return judge(args, name === "docker-compose");
+    return webBuild(args, name === "docker-compose");
   const compose = portlessCompose(name, args);
   if (compose)
-    return judge(compose, true);
+    return webBuild(compose, true);
   if (first && (first.unknown || marked(first.value)) && webBuild(args, false))
-    return judge(args, false);
+    return webBuild(args, false);
   if (PRINTERS.has(name) || name === "ssh")
     return;
   const nested = args.findIndex((a, j) => DOCKERS.has(program(a.value)) && webBuild(args.slice(j + 1), program(a.value) === "docker-compose"));
   if (nested !== -1)
-    return judge(args.slice(nested + 1), program(args[nested].value) === "docker-compose");
-};
+    return webBuild(args.slice(nested + 1), program(args[nested].value) === "docker-compose");
+}
 var BARE3 = (command) => command.replace(/[\\'"]/g, "");
 var BUILDS = /build|compose/;
 var candidate4 = (command) => command.includes("$'") || BUILDS.test(BARE3(command));
@@ -17750,14 +17752,24 @@ async function inspect11(raw, environment) {
   if (typeof command !== "string" || !candidate4(command))
     return;
   const directory = typeof cwd === "string" ? cwd : undefined;
-  const env = {
+  const fresh = () => ({
     cwd: directory,
     files: new Map,
     known: knownVariables(command, environment, directory),
     process: environment,
     vars: new Map
-  };
-  return run2(lex(command, env.known), env, visit4);
+  });
+  const builds = new Set;
+  let repeated = false;
+  const first = fresh();
+  await run2(lex(command, first.known), first, visitWith(async (_what, cmd) => {
+    builds.add(cmd.bareOf ?? cmd);
+    repeated ||= Boolean(cmd.repeated);
+    return;
+  }));
+  const many = builds.size > 1 || repeated;
+  const env = fresh();
+  return run2(lex(command, env.known), env, visitWith((what, _cmd, e) => dashboardRuns(what, e.process, many)));
 }
 async function check16(raw, environment = process.env) {
   try {
@@ -17818,7 +17830,7 @@ function judge6(what, color, create) {
   if (!HEXES.has(color.value.replace(/^#/, "").toLowerCase()))
     return refuse11(what, `its color ${color.value} is not a Tailwind 500`);
 }
-var visit5 = async (cmd, { args, first, name }, env) => {
+var visit4 = async (cmd, { args, first, name }, env) => {
   if (name === "gh" || first?.unknown && ["api", "label"].includes(args[0]?.value ?? ""))
     return gh3(args, cmd, env);
   const nested = args.findIndex((a) => program(a.value) === "gh");
@@ -17893,7 +17905,7 @@ async function inspect12(raw) {
     process: process.env,
     vars: new Map
   };
-  return run2(lex(command, env.known), env, visit5);
+  return run2(lex(command, env.known), env, visit4);
 }
 async function check17(raw) {
   try {
@@ -18774,7 +18786,7 @@ var AT_ROOT_FIX = {
   rmdir: "Write and remove in $TMPDIR or the session's scratchpad, and run it again."
 };
 var refuseAtRoot = (name, path) => `no-prompt-stop hook refuses ${name} ${path}: Claude Code stops on a removal of a name directly in / and waits for a person, who is not there. ${AT_ROOT_FIX[name]}`;
-var visit6 = async (_cmd, { args, name }) => {
+var visit5 = async (_cmd, { args, name }) => {
   if (name !== "rm" && name !== "rmdir")
     return;
   const operands = args.filter((a) => !a.value.startsWith("-"));
@@ -18804,7 +18816,7 @@ async function inspect15(raw) {
     process: {},
     vars: new Map
   };
-  return run2(lex(command, env.known), env, visit6);
+  return run2(lex(command, env.known), env, visit5);
 }
 async function check20(raw) {
   try {
@@ -19490,7 +19502,7 @@ function judgeHerdr(args, local, env, program) {
     return refuseHerdr(`\`${verb}\` whose program is ${program.unknown ?? "a word it cannot read"}, which it cannot tell from herdr; type the program by its literal name, such as \`agent-browser\` or \`herdr\`, so the hook can read it`);
   return refuseHerdr(`a herdr ${verb}, which is not one of its reads`);
 }
-var visit7 = async (cmd, { args, first, local, name }, env) => {
+var visit6 = async (cmd, { args, first, local, name }, env) => {
   const texts = [...args, ...cmd.redirects.flatMap((r) => [r.target ?? [], r.body ?? []].flat())];
   const socket = (t) => {
     if (HERDR_SOCKET.test(t.value) || t.variable === "HERDR_SOCKET_PATH")
@@ -19567,7 +19579,7 @@ async function inspect17(raw, environment) {
     vars: new Map,
     visitShells: true
   };
-  return run2(lex(command, env.known), env, visit7, true);
+  return run2(lex(command, env.known), env, visit6, true);
 }
 async function check23(raw, environment = process.env) {
   try {
