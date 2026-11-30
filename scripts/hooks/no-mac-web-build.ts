@@ -1,4 +1,4 @@
-// PreToolUse hook: refuses a web image build on the Mac while the live dashboard's Postgres runs in the same Docker VM, since a tester's web build on 21 Oct took the VM past its memory and its out-of-memory killer took every Postgres in it, the dashboard's included.
+// PreToolUse hook: refuses a web image build on the Mac while the live dashboard's Postgres runs in the same Docker VM without 8 GB in all and 6 GiB free, since a tester's web build on 21 Oct took the VM past its memory and its out-of-memory killer took every Postgres in it, the dashboard's included.
 import { join } from "node:path"
 
 import { dataDirOf } from "../../packages/env/src/data-dir"
@@ -24,7 +24,7 @@ import {
   type Word,
 } from "./shell"
 
-// docker inspect is killed past this, inside the guards hook's 13 s deadline, so its own reason comes first, and a Docker VM wedged by memory is the case this hook is for; a second later the read gives up even on pipes the killed process left open.
+// docker inspect and the meminfo read after it share this deadline, inside the guards hook's 13 s deadline, so its own reason comes first, and a Docker VM wedged by memory is the case this hook is for; a second later the read gives up even on pipes the killed process left open.
 export const INSPECT_TIMEOUT_MS = 8_000
 const WEB_DOCKERFILE = "web/next/Dockerfile"
 const API_HERE = "The api image still builds here (docker compose build api)."
@@ -77,7 +77,66 @@ function webBuild(args: Word[], compose: boolean): string | undefined {
   if (build?.kind === "image") return imageBuild(build.rest)
 }
 
-// The live dashboard's Postgres, as the dashboard supervisor last wrote its name to dashboard-db: a reason to refuse when it runs or when the hook cannot tell, undefined when the named container is stopped or gone.
+// The Docker VM's room a web build needs beside the dashboard's Postgres: an 8 GiB VM's kernel keeps part of it (8,391,860,224 bytes measured on OrbStack), so the total is 8 GB and not 8 GiB.
+const MIN_TOTAL = 8e9
+const MIN_FREE = 6 * 2 ** 30
+const ROOM = "8 GB in all (an 8 GiB VM's kernel keeps part, so 8 GB and not 8 GiB) and 6 GiB free"
+
+// Runs one docker call, killed at `ms`; undefined when it gives no answer by then, a second later even on pipes the killed process left open.
+async function ask(
+  docker: string,
+  args: string[],
+  environment: Record<string, string | undefined>,
+  ms: number,
+): Promise<[string, string, number] | undefined> {
+  const p = Bun.spawn([docker, ...args], {
+    env: { HOME: environment.HOME, PATH: environment.PATH },
+    stderr: "pipe",
+    stdout: "pipe",
+    timeout: ms,
+  })
+  const answer = await Promise.race([
+    Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text(), p.exited]),
+    new Promise<undefined>((done) => setTimeout(() => done(undefined), ms + 1000).unref()),
+  ])
+  return answer && !p.signalCode ? answer : undefined
+}
+
+const floor2 = (n: number) => (Math.floor(n * 100) / 100).toFixed(2)
+
+// The Docker VM's MemTotal and MemAvailable, read from /proc/meminfo inside the running dashboard container, which shows the VM's own and starts no container: a reason to refuse when the VM lacks the room or the hook cannot tell, undefined when it has it.
+async function lacksRoom(
+  what: string,
+  name: string,
+  docker: string,
+  environment: Record<string, string | undefined>,
+  ms: number,
+  route: () => Promise<string>,
+): Promise<string | undefined> {
+  const cannot = async (why: string) =>
+    `no-mac-web-build hook refuses ${what}: the live dashboard's Postgres (${name}) runs in this Mac's Docker VM, and ${why}, so it cannot tell whether the VM has room for a web image build beside it, ${ROOM}. ${await route()}`
+  const answer =
+    ms > 0 ? await ask(docker, ["exec", name, "cat", "/proc/meminfo"], environment, ms) : undefined
+  if (!answer)
+    return cannot(
+      `docker exec ${name} cat /proc/meminfo gave no answer in ${INSPECT_TIMEOUT_MS / 1000}s`,
+    )
+  const [out, err, code] = answer
+  if (code !== 0)
+    return cannot(
+      `docker exec ${name} cat /proc/meminfo answered ${(err || out).trim().slice(0, 200) || `exit ${code}`}`,
+    )
+  const kb = (key: string) =>
+    Number(new RegExp(`^${key}:\\s+(\\d+) kB$`, "m").exec(out)?.[1] ?? NaN) * 1024
+  const total = kb("MemTotal")
+  const free = kb("MemAvailable")
+  if (!Number.isFinite(total) || !Number.isFinite(free))
+    return cannot(`/proc/meminfo held no MemTotal and MemAvailable in kB`)
+  if (total >= MIN_TOTAL && free >= MIN_FREE) return
+  return `no-mac-web-build hook refuses ${what}: the live dashboard's Postgres (${name}) runs in this Mac's Docker VM, which has ${floor2(total / 1e9)} GB in all and ${floor2(free / 2 ** 30)} GiB free, and a web image build runs beside it only with ${ROOM}, since it peaks at about 4 GB over baseline and past the VM's memory its out-of-memory killer takes the dashboard's database. ${await route()}`
+}
+
+// The live dashboard's Postgres, as the dashboard supervisor last wrote its name to dashboard-db: a reason to refuse when it runs in a VM without the room or when the hook cannot tell, undefined when the named container is stopped or gone or the VM has the room.
 async function dashboardRuns(
   what: string,
   environment: Record<string, string | undefined>,
@@ -101,25 +160,27 @@ async function dashboardRuns(
     )
   const docker = Bun.which("docker", { PATH: environment.PATH ?? "" })
   if (!docker) return cannot("there is no docker on PATH to ask")
-  const p = Bun.spawn([docker, "inspect", "-f", "{{.State.Running}}", name], {
-    env: { HOME: environment.HOME, PATH: environment.PATH },
-    stderr: "pipe",
-    stdout: "pipe",
-    timeout: INSPECT_TIMEOUT_MS,
-  })
-  const answer = await Promise.race([
-    Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text(), p.exited]),
-    new Promise<undefined>((done) =>
-      setTimeout(() => done(undefined), INSPECT_TIMEOUT_MS + 1000).unref(),
-    ),
-  ])
-  if (!answer || p.signalCode)
+  const start = Date.now()
+  const answer = await ask(
+    docker,
+    ["inspect", "-f", "{{.State.Running}}", name],
+    environment,
+    INSPECT_TIMEOUT_MS,
+  )
+  if (!answer)
     return cannot(`docker inspect ${name} gave no answer in ${INSPECT_TIMEOUT_MS / 1000}s`)
   const [out, err, code] = answer
   if (code === 0 && out.trim() === "false") return
   if (code !== 0 && /no such (?:object|container)/i.test(err)) return
   if (code === 0 && out.trim() === "true")
-    return `no-mac-web-build hook refuses ${what}: the live dashboard's Postgres (${name}) runs in this Mac's Docker VM, and a web image build peaks past the VM's memory, so its out-of-memory killer takes the dashboard's database. ${await route()}`
+    return lacksRoom(
+      what,
+      name,
+      docker,
+      environment,
+      INSPECT_TIMEOUT_MS - (Date.now() - start),
+      route,
+    )
   return cannot(
     `docker inspect ${name} answered ${(err || out).trim().slice(0, 200) || `exit ${code}`}`,
   )

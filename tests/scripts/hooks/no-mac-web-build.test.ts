@@ -19,11 +19,18 @@ afterAll(() => {
   for (const dir of dirs) rmSync(dir, { force: true, recursive: true })
 })
 
-// A scratch config folder with the dashboard supervisor's dashboard-db (`missing`, `unreadable` or the text to write), a runner host (`ip`, the data folder's ip file's text, and `runnerHost`, RUNNER_HOST, each left out when unset) and a stub docker whose inspect answers as `answer` says, logging each call.
+// A Docker VM's memory in kB, as /proc/meminfo reads it: an 8 GiB OrbStack VM (MemTotal measured) and the 3.1 GB VM of 21 Oct.
+const ROOMY = { available: 6_291_456, total: 8_195_176 }
+const SMALL = { available: 2_000_000, total: 3_027_000 }
+
+type Memory = typeof ROOMY | "error" | "garbled" | "hung" | "no-available"
+
+// A scratch config folder with the dashboard supervisor's dashboard-db (`missing`, `unreadable` or the text to write), a runner host (`ip`, the data folder's ip file's text, and `runnerHost`, RUNNER_HOST, each left out when unset) and a stub docker whose inspect answers as `answer` says and whose exec prints the VM's meminfo as `memory` says, logging each call.
 const dashboard = (
   answer: "error" | "gone" | "hung" | "running" | "stopped",
   db: string = "playground-dashboard-db",
   host: { ip?: string; runnerHost?: string } = { ip: "203.0.113.7\n" },
+  memory: Memory = SMALL,
 ) => {
   const dir = mkdtempSync(join(tmpdir(), "no-mac-web-build-"))
   dirs.push(dir)
@@ -40,7 +47,19 @@ const dashboard = (
     running: "echo true",
     stopped: "echo false",
   }[answer]
-  writeFileSync(join(bin, "docker"), `#!/bin/bash\necho "$*" >> "${dir}/calls"\n${reply}\n`)
+  const meminfo =
+    typeof memory === "object"
+      ? `printf 'MemTotal:       %s kB\\nMemFree:        1000 kB\\nMemAvailable:   %s kB\\n' ${memory.total} ${memory.available}`
+      : {
+          error: 'echo "Error response from daemon: container is not running" >&2; exit 1',
+          garbled: "echo 'MemTotal: lots'; echo 'MemAvailable: some'",
+          hung: "sleep 20",
+          "no-available": "printf 'MemTotal:       8195176 kB\\nMemFree:        7000000 kB\\n'",
+        }[memory]
+  writeFileSync(
+    join(bin, "docker"),
+    `#!/bin/bash\necho "$*" >> "${dir}/calls"\nif [ "$1" = exec ]; then ${meminfo}; exit; fi\n${reply}\n`,
+  )
   chmodSync(join(bin, "docker"), 0o755)
   const data = join(dir, "config", "playground")
   if (host.ip !== undefined) {
@@ -109,7 +128,9 @@ describe("a web image build on the Mac is refused while the live dashboard's Pos
     expect(reason).toContain("no-mac-web-build hook refuses")
     expect(reason).toContain("playground-dashboard-db")
     expect(reason).toContain("ci.sh web HEAD")
-    expect(calls()).toBe("inspect -f {{.State.Running}} playground-dashboard-db\n")
+    expect(calls()).toBe(
+      "inspect -f {{.State.Running}} playground-dashboard-db\nexec playground-dashboard-db cat /proc/meminfo\n",
+    )
   })
 })
 
@@ -188,9 +209,11 @@ describe("with no runner host set, the dashboard's container decides, and a refu
   ])("when %s, the refusal stays as it was", async (_, host) => {
     const { bash, calls } = dashboard("running", "playground-dashboard-db", host)
     expect(await bash("docker compose build web")).toBe(
-      "no-mac-web-build hook refuses docker compose build of the web image: the live dashboard's Postgres (playground-dashboard-db) runs in this Mac's Docker VM, and a web image build peaks past the VM's memory, so its out-of-memory killer takes the dashboard's database. Build the web image on the box instead: commit, then from the checkout run bash ~/.playground/ops/runner-host/ci.sh web HEAD, which builds HEAD's tree there and never on the Mac. The api image still builds here (docker compose build api).",
+      "no-mac-web-build hook refuses docker compose build of the web image: the live dashboard's Postgres (playground-dashboard-db) runs in this Mac's Docker VM, which has 3.09 GB in all and 1.90 GiB free, and a web image build runs beside it only with 8 GB in all (an 8 GiB VM's kernel keeps part, so 8 GB and not 8 GiB) and 6 GiB free, since it peaks at about 4 GB over baseline and past the VM's memory its out-of-memory killer takes the dashboard's database. Build the web image on the box instead: commit, then from the checkout run bash ~/.playground/ops/runner-host/ci.sh web HEAD, which builds HEAD's tree there and never on the Mac. The api image still builds here (docker compose build api).",
     )
-    expect(calls()).toBe("inspect -f {{.State.Running}} playground-dashboard-db\n")
+    expect(calls()).toBe(
+      "inspect -f {{.State.Running}} playground-dashboard-db\nexec playground-dashboard-db cat /proc/meminfo\n",
+    )
   })
 })
 
@@ -245,6 +268,57 @@ describe("the dashboard's container decides", () => {
     expect(reason).toContain("no docker on PATH")
   })
 
+  test.each([
+    ["8 GiB with 6 GiB free", ROOMY],
+    ["exactly 8 GB with 6 GiB free", { available: 6_291_456, total: 7_812_500 }],
+  ])("while it runs, a web build runs when the VM has %s", async (_, memory) => {
+    const { bash, calls } = dashboard("running", "playground-dashboard-db", undefined, memory)
+    expect(await bash("docker compose build web")).toBeUndefined()
+    expect(calls()).toBe(
+      "inspect -f {{.State.Running}} playground-dashboard-db\nexec playground-dashboard-db cat /proc/meminfo\n",
+    )
+  })
+
+  test.each([
+    [
+      "8 GiB with 5.9 GiB free",
+      { available: 6_186_598, total: 8_195_176 },
+      "8.39 GB in all and 5.89 GiB free",
+    ],
+    [
+      "7.9 GB in all",
+      { available: 6_291_456, total: 7_714_843 },
+      "7.89 GB in all and 6.00 GiB free",
+    ],
+  ])(
+    "while it runs, a web build is refused when the VM has %s, naming both figures and both thresholds",
+    async (_, memory, figures) => {
+      const reason = await dashboard("running", "playground-dashboard-db", undefined, memory).bash(
+        "docker compose build web",
+      )
+      expect(reason).toContain(`which has ${figures}`)
+      expect(reason).toContain("only with 8 GB in all")
+      expect(reason).toContain("and 6 GiB free")
+      expect(reason).toContain("ci.sh web HEAD")
+    },
+  )
+
+  test.each([
+    ["exits non-zero", "error" as const, "container is not running"],
+    ["reads no number", "garbled" as const, "no MemTotal and MemAvailable"],
+    ["has no MemAvailable line", "no-available" as const, "no MemTotal and MemAvailable"],
+  ])(
+    "while it runs, a meminfo read that %s refuses, since the hook cannot tell the VM's room",
+    async (_, memory, why) => {
+      const reason = await dashboard("running", "playground-dashboard-db", undefined, memory).bash(
+        "docker compose build web",
+      )
+      expect(reason).toContain("so it cannot tell whether the VM has room")
+      expect(reason).toContain(why)
+      expect(reason).toContain("ci.sh web HEAD")
+    },
+  )
+
   // The timeout of guards, which runs the hook on Bash, in each settings file Claude Code reads, in ms.
   const registered = ["scripts/factory-settings.json", ".claude/settings.json"].map((settings) => {
     const { hooks } = JSON.parse(readFileSync(join(root, settings), "utf8")) as {
@@ -271,6 +345,18 @@ describe("the dashboard's container decides", () => {
       const reason = await dashboard("hung").bash("docker compose build web")
       expect(reason).toContain(`gave no answer in ${INSPECT_TIMEOUT_MS / 1000}s`)
       expect(reason).toContain("ci.sh web HEAD")
+    },
+    Math.min(...registered.map(([, ms]) => ms)),
+  )
+
+  test(
+    "a meminfo read that never answers refuses inside the hook's registered timeout",
+    async () => {
+      const reason = await dashboard("running", "playground-dashboard-db", undefined, "hung").bash(
+        "docker compose build web",
+      )
+      expect(reason).toContain(`gave no answer in ${INSPECT_TIMEOUT_MS / 1000}s`)
+      expect(reason).toContain("so it cannot tell whether the VM has room")
     },
     Math.min(...registered.map(([, ms]) => ms)),
   )
