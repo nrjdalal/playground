@@ -485,7 +485,7 @@ const switchWatch = async (ctx: Context) => {
   }
 }
 
-// The sessions ops-unstick reads on the usage-limit screen, each named to the builder once with the account ops-unstick read from its resume record, past the ones already told, and the account with the lowest week, by its newest usage file read in the last hour, whose 5-hour window is under spawn.sh's 90% cap, never a stuck session's own.
+// The sessions ops-unstick reads on the usage-limit screen, each named to the builder once with the account ops-unstick read from its resume record, past the ones already told, and the account with the lowest week, by its newest usage file read in the last hour, whose 5-hour window is under 100%, the limit spawn.sh's usage gate stops a start at, never a stuck session's own.
 const limitWatch = async (ctx: Context) => {
   const state = (await readJson(join(ctx.ops, "unstick", "state.json")).catch(() => null)) as {
     blocked?: Record<string, { account?: string; kind?: string; name?: string }>
@@ -524,7 +524,7 @@ const limitWatch = async (ctx: Context) => {
   for (const u of newest.values()) {
     const week = u.rate_limits?.seven_day?.used_percentage
     if (typeof week !== "number" || week >= 100) continue
-    if ((u.rate_limits?.five_hour?.used_percentage ?? 0) >= 90) continue
+    if ((u.rate_limits?.five_hour?.used_percentage ?? 0) >= 100) continue
     if (stuck.has(u.account)) continue
     if (!best || week < best.week) best = { account: u.account, week }
   }

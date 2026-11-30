@@ -741,15 +741,17 @@ try:
         if isinstance(five_hour, bool) or not isinstance(five_hour, (int, float)):
             five_hour = None  # no 5-hour window: an account Anthropic gives no 5-hour limit, so none, never 0%
         seen["fiveHour"] = "none" if five_hour is None else five_hour
-        # each window stops only at the account's real limit, 100%, so a start or a resume spends all of it
+        # each window stops only at the account's real limit, 100%, so a start or a resume spends all of it, and a window whose reset has passed holds no stop; an unreadable 5-hour reset still stops
         if five_hour is not None and five_hour >= 100:
             try:
-                reset = f"{from_iso(five['resets_at']):%H:%M} UTC"
+                reset_at = from_iso(five["resets_at"])
+                reset = f"{reset_at:%H:%M} UTC"
             except (KeyError, TypeError, ValueError):
-                reset = "later"
-            return seen, f"the 5-hour window is at {fmt(five_hour)}% ({name} five_hour.used_percentage), 100 is its limit. It resets {reset}."
+                reset_at, reset = None, "later"
+            if reset_at is None or reset_at > now:
+                return seen, f"the 5-hour window is at {fmt(five_hour)}% ({name} five_hour.used_percentage), 100 is its limit. It resets {reset}."
         seen["week"] = week_pct
-        if week_pct >= 100:
+        if week_pct >= 100 and resets > now:
             return seen, f"the week is at {fmt(week_pct)}% ({name} seven_day.used_percentage), 100 is its limit. It resets {resets:%a %H:%M} UTC."
         return seen, None
 
@@ -943,7 +945,7 @@ try:
             if own_pick and stored_detail and not stored_seen:
                 stored_name, stored_seen, stored_detail, on_seat = seat_start(runs_on, stored_detail)
             logins = [(runs_on, stored_name, None, stored_seen, stored_detail), (own, "usage.json", own, seen, detail)]
-        # a start with no --account, a resume's included, judges the own login it would land on by its seat token while loginEnded stands, since the config login stops at /login; with no seat it is refused and the split takes another login
+        # a start with no --account, a resume's included, judges the own login it would land on by its seat token while loginEnded stands, since the config login stops at /login; with no seat it is refused and the pick takes another login
         if not own_pick and login_ended and isinstance(runs_on, str) and runs_on:
             seat_name, seat_seen, seat_detail, seated = seat_start(runs_on, f"its Claude Code login has ended (loginEnded: {login_ended})")
             logins[0] = (runs_on, seat_name, runs_on if seated else None, seat_seen, seat_detail)
@@ -1003,8 +1005,9 @@ try:
                 refuse("usage", logins[0][4] + (f". usage.accounts also lists {', '.join(others)}, not parked and not signed in on this machine: sign one in with Add account in the Dashboard's Settings, then start it again" if others else ""))
             readings["logins"] = {f"{email} ({name})": detail for email, name, _, _, detail in logins}
             refuse("usage", "every login is over it: " + "; ".join(f"{email} ({name}): {detail}" for email, name, _, _, detail in logins))
-        # the first passing login usage.accounts lists, in its order, so one account is spent before the next; with none listed, login-flip.py's split, under 30 minutes old (two of the ops tick's 15-minute beats), picks among the passing logins it shares by smooth weighted round robin over split-picks.json (playbook's SPAWN.md, --account), else the lowest week
-        order = [row["email"].lower() for row in gates["accounts"] if isinstance(row, dict) and isinstance(row.get("email"), str)]
+        # the first passing login usage.accounts lists, in its order, an own account (the Own account switch, `own` on its row) after every other, so one account is spent before the next and an own one last; with none listed, login-flip.py's split, under 30 minutes old (two of the ops tick's 15-minute beats), picks among the passing logins it shares by smooth weighted round robin over split-picks.json (playbook's SPAWN.md, --account), else the lowest week
+        claude_rows = [row for row in gates["accounts"] if isinstance(row, dict) and isinstance(row.get("email"), str)]
+        order = [row["email"].lower() for row in sorted(claude_rows, key=lambda row: bool(row.get("own")))]
         listed = next((login for email in order for login in passing if login[0].lower() == email), None)
         flip_dir = os.path.join(data_dir, "ops", "usage")
         try:

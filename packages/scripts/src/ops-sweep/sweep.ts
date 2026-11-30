@@ -244,7 +244,7 @@ export async function forecast(ctx: Context): Promise<Record<string, ForecastEnt
   return out
 }
 
-// The accounts login-flip.py's split gives a share of new sessions while it is under 30 minutes old, as spawn.sh reads it, else usage.json's account; each by its usage.accounts label, else `account <n>` by its row, else `unlisted <n>` in the order met, never its address.
+// The accounts login-flip.py's split gives a share of new sessions while it is under 30 minutes old, else usage.json's account; each by its usage.accounts label, else `account <n>` by its row, else `unlisted <n>` in the order met, never its address.
 const pickable = async (ctx: Context): Promise<Map<string, string>> => {
   const rows = await usageAccounts(ctx)
   let unlisted = 0
