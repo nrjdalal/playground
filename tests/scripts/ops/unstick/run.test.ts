@@ -2549,7 +2549,7 @@ describe("the stall line", () => {
     expect(result).toBe("stall 1h00m")
     expect(notified).toHaveLength(1)
     expect(notified[0][0]).toBe("builder")
-    expect(notified[0][1]).toEndWith("(#4)")
+    expect(notified[0][1]).toEndWith("neither drafts nor held (#4)")
   })
 
   test("a ship's freeze past its lapse holds nothing, as pr:merge reads it", async () => {
