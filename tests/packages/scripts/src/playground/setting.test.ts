@@ -65,10 +65,10 @@ test("exit 0 prints the value as JSON, its default with no store, and exit 2 nam
 test("several keys print a line each, --text a string as it is and a list joined by spaces", async () => {
   const none = join(scratch, "none")
   expect((await exit(["ext.repos", "models.claude"], none)).out).toBe(
-    '{}\n["claude-opus-5-5","claude-fable-5-1","claude-sonnet-5-5","claude-haiku-5-5"]',
+    '{}\n["claude-opus-5-5","claude-fable-5-2","claude-fable-5-1","claude-sonnet-5-5","claude-haiku-5-5"]',
   )
   expect((await exit(["--text", "models.default", "models.claude"], none)).out).toBe(
-    "claude-opus-5-5\nclaude-opus-5-5 claude-fable-5-1 claude-sonnet-5-5 claude-haiku-5-5",
+    "claude-opus-5-5\nclaude-opus-5-5 claude-fable-5-2 claude-fable-5-1 claude-sonnet-5-5 claude-haiku-5-5",
   )
   expect(await exit(["models.default", "no.such"], none)).toEqual({
     code: 2,
