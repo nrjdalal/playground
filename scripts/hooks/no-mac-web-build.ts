@@ -75,6 +75,8 @@ const IMAGE_TAKES = new Set([
 ])
 // docker build's short options that take a value: in a cluster (-qf x) the rest of the cluster after one, else the next word.
 const SHORT_TAKES = new Set(["c", "f", "m", "o", "t"])
+// A remote build context as the Docker CLI tells one: a <scheme>:// URL, git@ or a github.com/ path, whose Dockerfile lives where the hook cannot read.
+const REMOTE = /^(?:[a-z][a-z0-9+.-]*:\/\/|git@|github\.com\/)/i
 // A web app's compose service: web, or web-<app>.
 const WEB_SERVICE = /^web(?:-.+)?$/
 const API_HERE = "The api image still builds here (docker compose build api)."
@@ -130,13 +132,16 @@ function buildWords(args: Word[]): { contexts: Word[]; file?: Word } {
   return { contexts, file }
 }
 
-// docker build, buildx build, builder build or image build with a web app's Dockerfile, its -f path or else its context's default Dockerfile, read from each folder the shell may be in, or one the hook cannot read: a Dockerfile on stdin, an unread path, or a relative one in an unread folder.
+// docker build, buildx build, builder build or image build with a web app's Dockerfile, its -f path or else its context's default Dockerfile, read from each folder the shell may be in, or one the hook cannot read: a Dockerfile or context on stdin, a remote context, an unread path, or a relative one in an unread folder.
 function imageBuild(args: Word[], folders: (string | undefined)[]): string | undefined {
-  const words = buildWords(args)
-  const file = words.file
-  const contexts = file ? [] : words.contexts
-  if (file?.value === "-" || contexts.some((c) => c.value === "-"))
+  const { contexts: all, file } = buildWords(args)
+  if (file?.value === "-" || (!file && all.some((c) => c.value === "-")))
     return "docker build with its Dockerfile on stdin, which it cannot read"
+  if (all.some((c) => c.value === "-"))
+    return "docker build with its context on stdin, which it cannot read"
+  const remote = all.find((c) => REMOTE.test(c.value))
+  if (remote) return `docker build of a remote context, ${remote.value}, which it cannot read`
+  const contexts = file ? [] : all
   if (file && marked(file.value)) return "docker build -f a Dockerfile it cannot read"
   if (contexts.some((c) => marked(c.value))) return "docker build of a context it cannot read"
   const named = file ? `docker build -f ${file.value}` : ""
@@ -152,7 +157,7 @@ function imageBuild(args: Word[], folders: (string | undefined)[]): string | und
   }
 }
 
-// What web image build a docker or docker-compose call runs, if any, from the folders the shell may be in; a bake is one, since it reads its targets from a file the hook does not.
+// What web image build a docker or docker-compose call runs, if any, from the folders the shell may be in; a bake is one, since it reads its targets from a file the hook does not, but for its --print and --list, which build nothing.
 function webBuild(
   args: Word[],
   compose: boolean,
@@ -161,7 +166,8 @@ function webBuild(
   const build = dockerBuild(args, compose)
   if (build?.kind === "compose") return composeBuild(build)
   if (build?.kind === "image") return imageBuild(build.rest, folders)
-  if (build?.kind === "bake") return "docker buildx bake, whose targets it cannot read"
+  if (build?.kind === "bake" && !build.rest.some((a) => /^--(?:print$|list(?:=|$))/.test(a.value)))
+    return "docker buildx bake, whose targets it cannot read"
 }
 
 // The Docker VM's room a web build needs beside the dashboard's Postgres: an 8 GiB VM's kernel keeps part of it (8,391,860,224 bytes measured on OrbStack), so the total is 8 GB and not 8 GiB.

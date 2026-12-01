@@ -17659,6 +17659,7 @@ var IMAGE_TAKES = new Set([
   "--ulimit"
 ]);
 var SHORT_TAKES = new Set(["c", "f", "m", "o", "t"]);
+var REMOTE = /^(?:[a-z][a-z0-9+.-]*:\/\/|git@|github\.com\/)/i;
 var WEB_SERVICE = /^web(?:-.+)?$/;
 var API_HERE = "The api image still builds here (docker compose build api).";
 var BOX_ROUTE = `Build the web image on the box instead: commit, then from the checkout run bash ~/.playground/ops/runner-host/ci.sh web HEAD, which builds HEAD's tree there and never on the Mac. ${API_HERE}`;
@@ -17708,11 +17709,15 @@ function buildWords(args) {
   return { contexts, file };
 }
 function imageBuild(args, folders) {
-  const words = buildWords(args);
-  const file = words.file;
-  const contexts = file ? [] : words.contexts;
-  if (file?.value === "-" || contexts.some((c) => c.value === "-"))
+  const { contexts: all, file } = buildWords(args);
+  if (file?.value === "-" || !file && all.some((c) => c.value === "-"))
     return "docker build with its Dockerfile on stdin, which it cannot read";
+  if (all.some((c) => c.value === "-"))
+    return "docker build with its context on stdin, which it cannot read";
+  const remote = all.find((c) => REMOTE.test(c.value));
+  if (remote)
+    return `docker build of a remote context, ${remote.value}, which it cannot read`;
+  const contexts = file ? [] : all;
   if (file && marked(file.value))
     return "docker build -f a Dockerfile it cannot read";
   if (contexts.some((c) => marked(c.value)))
@@ -17733,7 +17738,7 @@ function webBuild(args, compose, folders) {
     return composeBuild2(build);
   if (build?.kind === "image")
     return imageBuild(build.rest, folders);
-  if (build?.kind === "bake")
+  if (build?.kind === "bake" && !build.rest.some((a) => /^--(?:print$|list(?:=|$))/.test(a.value)))
     return "docker buildx bake, whose targets it cannot read";
 }
 var MIN_TOTAL = 8000000000;
@@ -18388,7 +18393,7 @@ var gitRuns = (w, sub) => {
   const long = /^--([^=]+)/.exec(w)?.[1];
   return long !== undefined && long !== "text" && GIT_RUN_NAMES.some((n) => n.startsWith(long));
 };
-var REMOTE = /^[A-Za-z0-9_][\w.-]*$/;
+var REMOTE2 = /^[A-Za-z0-9_][\w.-]*$/;
 var FETCH_OPTIONS = new Set([
   "--all",
   "--force",
@@ -18494,7 +18499,7 @@ function gitAllows(words, folder, lookup, environment) {
   if (sub === "fetch") {
     const options = rest.filter((w) => w.startsWith("-"));
     const [source, ...refs] = rest.filter((w) => !w.startsWith("-"));
-    return options.every((w) => FETCH_OPTIONS.has(w) || /^--depth=\d+$/.test(w)) && (source === undefined || REMOTE.test(source) || GITHUB_URL2.test(source)) && refs.every(plain);
+    return options.every((w) => FETCH_OPTIONS.has(w) || /^--depth=\d+$/.test(w)) && (source === undefined || REMOTE2.test(source) || GITHUB_URL2.test(source)) && refs.every(plain);
   }
   if (sub === "clone")
     return rest.length === 2 && GITHUB_URL2.test(rest[0]) && plain(rest[1]);
