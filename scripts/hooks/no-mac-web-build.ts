@@ -28,7 +28,10 @@ import {
 
 // docker inspect and the meminfo read after it share this deadline, inside the guards hook's 13 s deadline, so its own reason comes first, and a Docker VM wedged by memory is the case this hook is for; a second later the read gives up even on pipes the killed process left open.
 export const INSPECT_TIMEOUT_MS = 8_000
-const WEB_DOCKERFILE = "web/next/Dockerfile"
+// A web app's Dockerfile, web/<app>/Dockerfile, relative or under any folder.
+const WEB_DOCKERFILE = /(?:^|\/)web\/[^/]+\/Dockerfile$/
+// A web app's compose service: web, or web-<app>.
+const WEB_SERVICE = /^web(?:-.+)?$/
 const API_HERE = "The api image still builds here (docker compose build api)."
 const BOX_ROUTE = `Build the web image on the box instead: commit, then from the checkout run bash ~/.playground/ops/runner-host/ci.sh web HEAD, which builds HEAD's tree there and never on the Mac. ${API_HERE}`
 const NO_HOST_ROUTE = `No runner host is set (RUNNER_HOST, or the data folder's ops/runner-host/ip), so there is no box to build it on, and the live dashboard's Postgres stays up: set one up (a peer machine of your own user, by scripts/ops/README.md's runner-host section, then write its address to that ip file), or build the web image on a machine with no live dashboard running. ${API_HERE}`
@@ -45,12 +48,15 @@ async function hasRunnerHost(environment: Record<string, string | undefined>): P
   return /^[0-9]{1,3}(\.[0-9]{1,3}){3}$/.test(ip)
 }
 
-// compose build, or a compose up, create or run that builds web's missing image (every one without --no-build, since docker-compose.yml names no image), when it names no service, web among them, or a service the hook cannot read; run's first word is its one service.
+// compose build, or a compose up, create or run that builds a web app's missing image (every one without --no-build, since docker-compose.yml names no image), when it names no service, a web app's among them, or a service the hook cannot read; run's first word is its one service.
 function composeBuild({ rest, sub }: DockerBuild): string | undefined {
   const words = positionals(rest, COMPOSE_SERVICE_TAKES)
   const services = sub === "run" ? words.slice(0, 1) : words
-  if (services.length === 0 || services.some((s) => s.value === "web" || marked(s.value)))
-    return `docker compose ${sub} of the web image`
+  if (services.length === 0) return `docker compose ${sub} of every service, web's among them`
+  if (services.some((s) => marked(s.value)))
+    return `docker compose ${sub} of a service it cannot read`
+  const web = services.find((s) => WEB_SERVICE.test(s.value))
+  if (web) return `docker compose ${sub} of the ${web.value} service`
 }
 
 // The Dockerfile -f or --file names, attached or as the next word.
@@ -63,13 +69,12 @@ function dockerfile(args: Word[]): Word | undefined {
   }
 }
 
-// docker build, buildx build, builder build or image build with web's Dockerfile, or one the hook cannot read.
+// docker build, buildx build, builder build or image build with a web app's Dockerfile, or one the hook cannot read.
 function imageBuild(args: Word[]): string | undefined {
   const file = dockerfile(args)
   if (!file) return
-  const path = file.value.replace(/^\.\//, "")
-  if (marked(path) || path === WEB_DOCKERFILE || path.endsWith(`/${WEB_DOCKERFILE}`))
-    return `docker build -f ${WEB_DOCKERFILE}`
+  if (marked(file.value)) return "docker build -f a Dockerfile it cannot read"
+  if (WEB_DOCKERFILE.test(file.value)) return `docker build -f ${file.value}`
 }
 
 // What web image build a docker or docker-compose call runs, if any.

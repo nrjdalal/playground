@@ -122,6 +122,17 @@ describe("a web image build on the Mac is refused while the live dashboard's Pos
     ["through env", "env NODE_ENV=production docker compose build"],
     ["a service it cannot read", "docker compose build $SERVICE"],
     ["a Dockerfile it cannot read", "docker build -f $(cat which) ."],
+    [
+      "web/start's image through run-slot, as a session ran it",
+      'S=/Users/me/.playground/scratch/kqzh8x-worker; ~/.playground/ops/run-slot.sh kqzh8x-worker -- docker build -f web/start/Dockerfile --secret id=dotenv,src=.env -t zs-987-start-smoke . > $S/b-docker-start.log 2>&1; echo "docker build exit $?"',
+    ],
+    ["web/vite's Dockerfile", "docker build -f web/vite/Dockerfile ."],
+    ["web/start's Dockerfile after ./", "docker build -f ./web/start/Dockerfile ."],
+    ["web/start's Dockerfile as --file=", "docker build --file=web/start/Dockerfile ."],
+    ["web/start's Dockerfile attached to -f", "docker buildx build -fweb/start/Dockerfile ."],
+    ["compose build web-start", "docker compose build web-start"],
+    ["compose up of web-vite", "docker compose up -d web-vite"],
+    ["compose run web-start", "docker compose run --rm web-start sh"],
   ])("%s", async (_, command) => {
     const { bash, calls } = dashboard("running")
     const reason = await bash(command)
@@ -134,11 +145,37 @@ describe("a web image build on the Mac is refused while the live dashboard's Pos
   })
 })
 
+describe("a refusal names the Dockerfile or service it read", () => {
+  test.each([
+    ["docker build -f web/start/Dockerfile .", "docker build -f web/start/Dockerfile"],
+    ["docker build --file=./web/vite/Dockerfile .", "docker build -f ./web/vite/Dockerfile"],
+    ["docker build -f web/next/Dockerfile .", "docker build -f web/next/Dockerfile"],
+    ["docker build -f $(cat which) .", "docker build -f a Dockerfile it cannot read"],
+    ["docker compose build web-start", "docker compose build of the web-start service"],
+    ["docker compose up -d api web", "docker compose up of the web service"],
+    ["docker compose build", "docker compose build of every service, web's among them"],
+    ["docker compose build $SERVICE", "docker compose build of a service it cannot read"],
+  ])("%s", async (command, what) => {
+    expect(await dashboard("running").bash(command)).toStartWith(
+      `no-mac-web-build hook refuses ${what}: `,
+    )
+  })
+})
+
 describe("every other build runs, and asks Docker nothing", () => {
   test.each([
     ["the api image alone", "docker compose build --no-cache api"],
     ["the api image alone past a project option", "docker compose build --progress plain api"],
     ["the api Dockerfile", "docker build -f api/hono/Dockerfile ."],
+    ["a Dockerfile under a web app's subfolder", "docker build -f web/start/docker/Dockerfile ."],
+    [
+      "a Dockerfile of another folder named like a web app",
+      "docker build -f webapp/start/Dockerfile .",
+    ],
+    ["a compose service named like web", "docker compose build website"],
+    ["web/start's help", "docker build -f web/start/Dockerfile --help"],
+    ["a printed web/start build", "echo docker build -f web/start/Dockerfile ."],
+    ["a web/start build over ssh", "ssh root@203.0.113.7 docker build -f web/start/Dockerfile ."],
     ["a build sent to the box", "bash ~/.playground/ops/runner-host/ci.sh web HEAD"],
     ["a build over ssh", "ssh root@203.0.113.7 docker compose build web"],
     ["up with --no-build", "docker compose up -d --no-build web"],
@@ -187,7 +224,9 @@ describe("with no runner host set, the dashboard's container decides, and a refu
     ],
   ])("a dashboard Postgres that %s refuses, naming no ci.sh route", async (_, answer, db, why) => {
     const reason = await dashboard(answer, db, {}).bash("docker compose build web")
-    expect(reason).toContain("no-mac-web-build hook refuses docker compose build of the web image")
+    expect(reason).toContain(
+      "no-mac-web-build hook refuses docker compose build of the web service",
+    )
     expect(reason).toContain(why)
     expect(reason).toContain(
       "No runner host is set (RUNNER_HOST, or the data folder's ops/runner-host/ip), so there is no box to build it on, and the live dashboard's Postgres stays up: set one up (a peer machine of your own user, by scripts/ops/README.md's runner-host section, then write its address to that ip file), or build the web image on a machine with no live dashboard running.",
@@ -209,7 +248,7 @@ describe("with no runner host set, the dashboard's container decides, and a refu
   ])("when %s, the refusal stays as it was", async (_, host) => {
     const { bash, calls } = dashboard("running", "playground-dashboard-db", host)
     expect(await bash("docker compose build web")).toBe(
-      "no-mac-web-build hook refuses docker compose build of the web image: the live dashboard's Postgres (playground-dashboard-db) runs in this Mac's Docker VM, which has 3.09 GB in all and 1.90 GiB free, and a web image build runs beside it only with 8 GB in all (an 8 GiB VM's kernel keeps part, so 8 GB and not 8 GiB) and 6 GiB free, since it peaks at about 4 GB over baseline and past the VM's memory its out-of-memory killer takes the dashboard's database. Build the web image on the box instead: commit, then from the checkout run bash ~/.playground/ops/runner-host/ci.sh web HEAD, which builds HEAD's tree there and never on the Mac. The api image still builds here (docker compose build api).",
+      "no-mac-web-build hook refuses docker compose build of the web service: the live dashboard's Postgres (playground-dashboard-db) runs in this Mac's Docker VM, which has 3.09 GB in all and 1.90 GiB free, and a web image build runs beside it only with 8 GB in all (an 8 GiB VM's kernel keeps part, so 8 GB and not 8 GiB) and 6 GiB free, since it peaks at about 4 GB over baseline and past the VM's memory its out-of-memory killer takes the dashboard's database. Build the web image on the box instead: commit, then from the checkout run bash ~/.playground/ops/runner-host/ci.sh web HEAD, which builds HEAD's tree there and never on the Mac. The api image still builds here (docker compose build api).",
     )
     expect(calls()).toBe(
       "inspect -f {{.State.Running}} playground-dashboard-db\nexec playground-dashboard-db cat /proc/meminfo\n",
