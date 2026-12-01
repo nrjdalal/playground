@@ -17616,7 +17616,7 @@ function portlessCompose(name, args) {
 
 // scripts/hooks/no-mac-web-build.ts
 var INSPECT_TIMEOUT_MS = 8000;
-var WEB_DOCKERFILE = /(?:^|\/)web\/[^/]+\/Dockerfile$/i;
+var WEB_DOCKERFILE = /\/web\/[^/]+\/Dockerfile$/i;
 var IMAGE_TAKES = new Set([
   "--add-host",
   "--allow",

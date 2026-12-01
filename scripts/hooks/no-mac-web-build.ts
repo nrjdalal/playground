@@ -29,8 +29,8 @@ import {
 
 // docker inspect and the meminfo read after it share this deadline, inside the guards hook's 13 s deadline, so its own reason comes first, and a Docker VM wedged by memory is the case this hook is for; a second later the read gives up even on pipes the killed process left open.
 export const INSPECT_TIMEOUT_MS = 8_000
-// A web app's Dockerfile, web/<app>/Dockerfile under any folder, read case-blind as macOS's disk reads it.
-const WEB_DOCKERFILE = /(?:^|\/)web\/[^/]+\/Dockerfile$/i
+// A web app's Dockerfile, /web/<app>/Dockerfile at the end of the absolute path the hook resolves, read case-blind as macOS's disk reads it.
+const WEB_DOCKERFILE = /\/web\/[^/]+\/Dockerfile$/i
 // docker build's long options that take the next word as their value (docker buildx build --help, and the legacy builder's), so its one positional, the context, is read past them.
 const IMAGE_TAKES = new Set([
   "--add-host",
