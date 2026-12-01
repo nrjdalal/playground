@@ -6,8 +6,8 @@ source: https://github.com/nrjdalal/zerostarter
 
 # Docker Testing
 
-The web image builds on the runner host, never on this Mac while the live dashboard's Postgres runs in its Docker VM ([why](../../../scripts/hooks/README.md#no-mac-web-build)).
-Commit, then build it there with the smoke `.env` and the single-libc check below, the image removed after:
+The web image builds on the runner host, or on this Mac when the live dashboard's Postgres is down or its Docker VM has 8 GB in all and 6 GiB free ([why](../../../scripts/hooks/README.md#no-mac-web-build)).
+Commit, then build it on the runner host with the smoke `.env` and the single-libc check below, the image removed after:
 
 ```bash
 bash ~/.playground/ops/runner-host/ci.sh web HEAD
