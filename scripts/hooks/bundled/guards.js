@@ -17720,7 +17720,7 @@ function imageBuild(args, folders) {
   const contexts = file ? [] : all;
   if (file && marked(file.value))
     return "docker build -f a Dockerfile it cannot read";
-  if (contexts.some((c) => marked(c.value)))
+  if (all.some((c) => marked(c.value)))
     return "docker build of a context it cannot read";
   const named = file ? `docker build -f ${file.value}` : "";
   for (const path of file ? [file.value] : contexts.map((c) => posix.join(c.value, "Dockerfile"))) {

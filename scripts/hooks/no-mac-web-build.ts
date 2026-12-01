@@ -143,7 +143,7 @@ function imageBuild(args: Word[], folders: (string | undefined)[]): string | und
   if (remote) return `docker build of a remote context, ${remote.value}, which it cannot read`
   const contexts = file ? [] : all
   if (file && marked(file.value)) return "docker build -f a Dockerfile it cannot read"
-  if (contexts.some((c) => marked(c.value))) return "docker build of a context it cannot read"
+  if (all.some((c) => marked(c.value))) return "docker build of a context it cannot read"
   const named = file ? `docker build -f ${file.value}` : ""
   for (const path of file ? [file.value] : contexts.map((c) => posix.join(c.value, "Dockerfile"))) {
     for (const folder of posix.isAbsolute(path) ? [undefined] : folders) {
