@@ -17656,13 +17656,9 @@ var IMAGE_TAKES = new Set([
   "--ssh",
   "--tag",
   "--target",
-  "--ulimit",
-  "-c",
-  "-f",
-  "-m",
-  "-o",
-  "-t"
+  "--ulimit"
 ]);
+var SHORT_TAKES = new Set(["c", "f", "m", "o", "t"]);
 var WEB_SERVICE = /^web(?:-.+)?$/;
 var API_HERE = "The api image still builds here (docker compose build api).";
 var BOX_ROUTE = `Build the web image on the box instead: commit, then from the checkout run bash ~/.playground/ops/runner-host/ci.sh web HEAD, which builds HEAD's tree there and never on the Mac. ${API_HERE}`;
@@ -17682,19 +17678,39 @@ function composeBuild2({ rest, sub }) {
   if (web)
     return `docker compose ${sub} of the ${web.value} service`;
 }
-function dockerfile(args) {
+function buildWords(args) {
+  let file;
+  const contexts = [];
   for (let k = 0;k < args.length; k++) {
-    const v = args[k].value;
-    if (v === "-f" || v === "--file")
-      return args[k + 1];
-    const attached = /^(?:-f=?|--file=)(.+)$/.exec(v)?.[1];
-    if (attached)
-      return { ...args[k], value: attached };
+    const word = args[k];
+    const v = word.value;
+    if (v.startsWith("--")) {
+      if (v.startsWith("--file="))
+        file = { ...word, value: v.slice("--file=".length) };
+      else if (IMAGE_TAKES.has(v)) {
+        k++;
+        if (v === "--file")
+          file = args[k];
+      }
+    } else if (v.startsWith("-") && v !== "-") {
+      for (let i = 1;i < v.length; i++) {
+        if (!SHORT_TAKES.has(v[i]))
+          continue;
+        const attached = v.slice(i + 1).replace(/^=/, "");
+        const value = attached ? { ...word, value: attached } : args[++k];
+        if (v[i] === "f")
+          file = value;
+        break;
+      }
+    } else
+      contexts.push(word);
   }
+  return { contexts, file };
 }
 function imageBuild(args, folders) {
-  const file = dockerfile(args);
-  const contexts = file ? [] : positionals2(args, IMAGE_TAKES);
+  const words = buildWords(args);
+  const file = words.file;
+  const contexts = file ? [] : words.contexts;
   if (file?.value === "-" || contexts.some((c) => c.value === "-"))
     return "docker build with its Dockerfile on stdin, which it cannot read";
   if (file && marked(file.value))
@@ -17995,7 +18011,7 @@ if (false) {}
 // scripts/hooks/no-ours-merge.ts
 var SUBS = new Set(["merge", "pull"]);
 var VERIFIED = new Set(["commit", "merge", "pull"]);
-var SHORT_TAKES = new Set(["F", "X", "m", "o", "s"]);
+var SHORT_TAKES2 = new Set(["F", "X", "m", "o", "s"]);
 var ATTACHED = new Set(["S", "j", "u"]);
 var ALIAS_DEPTH = 8;
 var SEQUENCE2 = /\{[^{}]*\.\.[^{}]*\}/;
@@ -18059,7 +18075,7 @@ function walk2(sub, args) {
         off = "-n";
       else if (ATTACHED.has(letter))
         break;
-      else if ((commit ? COMMIT_SHORT : SHORT_TAKES).has(letter)) {
+      else if ((commit ? COMMIT_SHORT : SHORT_TAKES2).has(letter)) {
         if (c === v.length - 1)
           k = value(k + 1);
         break;
@@ -18092,7 +18108,7 @@ function strategies(args) {
       const letter = v[c];
       if (ATTACHED.has(letter))
         break;
-      if (!SHORT_TAKES.has(letter))
+      if (!SHORT_TAKES2.has(letter))
         continue;
       const attached = v.slice(c + 1);
       const value = attached ? { ...args[k], value: attached } : args[++k];

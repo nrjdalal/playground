@@ -31,7 +31,7 @@ import {
 export const INSPECT_TIMEOUT_MS = 8_000
 // A web app's Dockerfile, web/<app>/Dockerfile, relative or under any folder, read case-blind as macOS's disk reads it.
 const WEB_DOCKERFILE = /(?:^|\/)web\/[^/]+\/Dockerfile$/i
-// docker build's options that take the next word as their value (docker buildx build --help, and the legacy builder's), so its one positional, the context, is read past them.
+// docker build's long options that take the next word as their value (docker buildx build --help, and the legacy builder's), so its one positional, the context, is read past them.
 const IMAGE_TAKES = new Set([
   "--add-host",
   "--allow",
@@ -72,12 +72,9 @@ const IMAGE_TAKES = new Set([
   "--tag",
   "--target",
   "--ulimit",
-  "-c",
-  "-f",
-  "-m",
-  "-o",
-  "-t",
 ])
+// docker build's short options that take a value: in a cluster (-qf x) the rest of the cluster after one, else the next word.
+const SHORT_TAKES = new Set(["c", "f", "m", "o", "t"])
 // A web app's compose service: web, or web-<app>.
 const WEB_SERVICE = /^web(?:-.+)?$/
 const API_HERE = "The api image still builds here (docker compose build api)."
@@ -107,20 +104,37 @@ function composeBuild({ rest, sub }: DockerBuild): string | undefined {
   if (web) return `docker compose ${sub} of the ${web.value} service`
 }
 
-// The Dockerfile -f or --file names, attached (-fx, -f=x, --file=x) or as the next word.
-function dockerfile(args: Word[]): Word | undefined {
+// docker build's words as the Docker CLI reads them: the Dockerfile the last -f or --file names (-f x, -fx, -f=x, a cluster such as -qf x, --file=x), and the positionals, the context among them, past each option's value.
+function buildWords(args: Word[]): { contexts: Word[]; file?: Word } {
+  let file: Word | undefined
+  const contexts: Word[] = []
   for (let k = 0; k < args.length; k++) {
-    const v = args[k].value
-    if (v === "-f" || v === "--file") return args[k + 1]
-    const attached = /^(?:-f=?|--file=)(.+)$/.exec(v)?.[1]
-    if (attached) return { ...args[k], value: attached }
+    const word = args[k]
+    const v = word.value
+    if (v.startsWith("--")) {
+      if (v.startsWith("--file=")) file = { ...word, value: v.slice("--file=".length) }
+      else if (IMAGE_TAKES.has(v)) {
+        k++
+        if (v === "--file") file = args[k]
+      }
+    } else if (v.startsWith("-") && v !== "-") {
+      for (let i = 1; i < v.length; i++) {
+        if (!SHORT_TAKES.has(v[i])) continue
+        const attached = v.slice(i + 1).replace(/^=/, "")
+        const value = attached ? { ...word, value: attached } : args[++k]
+        if (v[i] === "f") file = value
+        break
+      }
+    } else contexts.push(word)
   }
+  return { contexts, file }
 }
 
 // docker build, buildx build, builder build or image build with a web app's Dockerfile, its -f path or else its context's default Dockerfile, read from each folder the shell may be in, or one the hook cannot read: a Dockerfile on stdin, an unread path, or a relative one in an unread folder.
 function imageBuild(args: Word[], folders: (string | undefined)[]): string | undefined {
-  const file = dockerfile(args)
-  const contexts = file ? [] : positionals(args, IMAGE_TAKES)
+  const words = buildWords(args)
+  const file = words.file
+  const contexts = file ? [] : words.contexts
   if (file?.value === "-" || contexts.some((c) => c.value === "-"))
     return "docker build with its Dockerfile on stdin, which it cannot read"
   if (file && marked(file.value)) return "docker build -f a Dockerfile it cannot read"
