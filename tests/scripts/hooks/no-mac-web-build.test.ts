@@ -158,6 +158,14 @@ describe("a web image build on the Mac is refused while the live dashboard's Pos
     ],
     ["a short-flag cluster ending in f", "docker build -qf web/next/Dockerfile ."],
     ["a short-flag cluster with the Dockerfile attached", "docker build -qfweb/next/Dockerfile ."],
+    ["a context on stdin beside -f", "docker build -f Dockerfile - < ctx.tar"],
+    ["a git URL context", "docker build https://github.com/o/r.git#main:web/next"],
+    ["a git URL context with no ref", "docker build https://github.com/o/r.git#:web/next"],
+    ["a github.com context", "docker build github.com/o/r#main:web/next"],
+    [
+      "a remote context beside -f",
+      "docker build -f Dockerfile https://github.com/o/r.git#main:web/next",
+    ],
     ["-f - with the Dockerfile on stdin", "docker build -f - . < web/next/Dockerfile"],
     ["a context of - with the Dockerfile on stdin", "docker build - < web/next/Dockerfile"],
     [
@@ -191,6 +199,14 @@ describe("a refusal names the Dockerfile or service it read", () => {
     ["docker buildx bake web", "docker buildx bake, whose targets it cannot read"],
     ["docker build -f - .", "docker build with its Dockerfile on stdin, which it cannot read"],
     ["docker build -", "docker build with its Dockerfile on stdin, which it cannot read"],
+    [
+      "docker build -f Dockerfile - < ctx.tar",
+      "docker build with its context on stdin, which it cannot read",
+    ],
+    [
+      "docker build github.com/o/r#main:web/next",
+      "docker build of a remote context, github.com/o/r#main:web/next, which it cannot read",
+    ],
     [
       'cd "$(cat dir)" && docker build -f Dockerfile .',
       "docker build -f Dockerfile in a folder it cannot read",
@@ -227,6 +243,14 @@ describe("every other build runs, and asks Docker nothing", () => {
       "cd api/hono && docker build -f Dockerfile ../..",
     ],
     ["bake's help", "docker buildx bake --help"],
+    ["bake's --print, which builds nothing", "docker buildx bake --print"],
+    ["bake's --list, which builds nothing", "docker buildx bake --list targets"],
+    ["bake's --list=, which builds nothing", "docker buildx bake --list=variables"],
+    [
+      "the api Dockerfile through a path that is not normalized",
+      "docker build -f ./api/../api/hono/Dockerfile .",
+    ],
+    ["the api Dockerfile in another case", "docker build -f API/hono/dockerfile ."],
     [
       "a doubled -f whose last one is the api's",
       "docker build -f web/next/Dockerfile -f api/hono/Dockerfile .",
