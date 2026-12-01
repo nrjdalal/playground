@@ -1184,15 +1184,19 @@ Done when your plan names the hook script, whether it is on `origin/main`, and t
 
 ## no-mac-web-build
 
-- A factory session builds the web image on the box: `scripts/hooks/no-mac-web-build.ts`, run on Bash by [guards](#guards), refuses a factory session's web image build on the Mac while the live dashboard's Postgres runs in the same Docker VM.
-  On 21 Oct a tester's web build took the 3.1 GB VM's out-of-memory killer to every Postgres in it, the dashboard's included, and the build peaks at about 4 GB over baseline (measured on the box), so no memory cap makes it safe here.
+- A factory session builds the web image on the box: `scripts/hooks/no-mac-web-build.ts`, run on Bash by [guards](#guards), refuses a factory session's web image build on the Mac while the live dashboard's Postgres runs in the same Docker VM, unless that VM has 8 GB in all and 6 GiB free at the start.
+  On 21 Oct a tester's web build took the 3.1 GB VM's out-of-memory killer to every Postgres in it, the dashboard's included, and the build peaks at about 4 GB over baseline (measured on the box), so a VM with 6 GiB free holds it beside the dashboard's database.
   It reads each docker call through `scripts/hooks/docker-build.ts`, which no-unslotted-run and run-slot read too.
   A web image build is `docker compose build` (or `docker-compose build`) with no service named, `web` among them or a service it cannot read, `docker compose up`, `create` or `run` on the same terms unless given `--no-build` (compose builds a missing image, and docker-compose.yml names none), and `docker build`, `buildx build`,
   `image build` or `builder build` whose `-f` or `--file` names `web/next/Dockerfile` or a path it cannot read, through a wrapper, `bash -c` or run-slot.sh;
   an `ssh` call, a printed command and `--help` pass.
   For a web build alone it reads the container's name from the dashboard supervisor's `dashboard-db` (`ops/dashboard/dashboard-db` in the data folder, the `$S` of `scripts/ops/dashboard/supervisor.sh`) and asks `docker inspect` whether it runs.
-  The build runs only when dashboard-db names a container Docker reports as stopped or gone, whether or not a runner host is set.
-  A dashboard-db that is missing, empty (the supervisor writes it empty both when the dashboard has no container and when its lookup failed) or unreadable refuses, as do a running container, any other answer from Docker and no answer in 8s (inside the guards hook's 13 s deadline, so its own reason comes first), since a wrong guess costs the dashboard's database.
+  When it runs, the hook reads the VM's memory with `docker exec <container> cat /proc/meminfo`: that file shows the whole VM's memory inside any container, and the read starts no container and pulls no image.
+  The build runs when dashboard-db names a container Docker reports as stopped or gone, or a running one whose VM reads `MemTotal` 8 GB (8,000,000,000 bytes) or more and `MemAvailable` 6 GiB or more, whether or not a runner host is set.
+  The total is 8 GB and not 8 GiB, since an 8 GiB VM's kernel keeps part of it (`MemTotal` 8,391,860,224 bytes, measured on OrbStack).
+  The room covers one build, so while the container runs a call that may start more than one web build (two builds, or one in a loop or a function the call runs twice) refuses with no meminfo read.
+  A dashboard-db that is missing, empty (the supervisor writes it empty both when the dashboard has no container and when its lookup failed) or unreadable refuses, as do a VM short of either figure (the reason names both figures it read and both thresholds),
+  a meminfo read that exits non-zero or holds no `MemTotal` and `MemAvailable` in kB, any other answer from Docker and no answer in 8s across both reads (inside the guards hook's 13 s deadline, so its own reason comes first), since a wrong guess costs the dashboard's database.
   It reads the runner host as `ci.sh` does: `RUNNER_HOST`, else the data folder's `ops/runner-host/ip`, holding an IPv4 address.
   With a host set, its reason names the box route, `bash ~/.playground/ops/runner-host/ci.sh web HEAD` from a commit ([scripts/ops/README.md](../ops/README.md)), and the api image, which still builds on the Mac.
   With none set, `ci.sh` exits 255 with no box to reach, so the reason says the live dashboard's Postgres stays up and names the routes that exist: set one up (a peer machine of your own user, by [scripts/ops/README.md](../ops/README.md#runner-host)'s runner-host section, then write its address to that ip file), or build the web image on a machine with no live dashboard running, and the api image.
