@@ -152,6 +152,12 @@ describe("a web image build on the Mac is refused while the live dashboard's Pos
     ["a default Dockerfile from a web app's folder", "cd web/next && docker build ."],
     ["buildx bake, whose targets it cannot read", "docker buildx bake web"],
     ["docker bake", "docker bake"],
+    [
+      "a doubled -f, whose last one wins",
+      "docker build -f api/hono/Dockerfile -f web/next/Dockerfile .",
+    ],
+    ["a short-flag cluster ending in f", "docker build -qf web/next/Dockerfile ."],
+    ["a short-flag cluster with the Dockerfile attached", "docker build -qfweb/next/Dockerfile ."],
     ["-f - with the Dockerfile on stdin", "docker build -f - . < web/next/Dockerfile"],
     ["a context of - with the Dockerfile on stdin", "docker build - < web/next/Dockerfile"],
     [
@@ -221,6 +227,18 @@ describe("every other build runs, and asks Docker nothing", () => {
       "cd api/hono && docker build -f Dockerfile ../..",
     ],
     ["bake's help", "docker buildx bake --help"],
+    [
+      "a doubled -f whose last one is the api's",
+      "docker build -f web/next/Dockerfile -f api/hono/Dockerfile .",
+    ],
+    [
+      "a short-flag cluster ending in f, naming the api's",
+      "docker build -qf api/hono/Dockerfile .",
+    ],
+    [
+      "a short-flag cluster ending in t, tagged like a web app",
+      "docker build -qt web/next -f api/hono/Dockerfile .",
+    ],
     [
       "a Dockerfile named like a web one in a deeper folder",
       "docker build -f web/next/sub/Dockerfile .",
