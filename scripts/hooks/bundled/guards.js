@@ -17446,7 +17446,7 @@ async function check15(raw, environment = process.env) {
 if (false) {}
 
 // scripts/hooks/no-mac-web-build.ts
-import { join as join19 } from "path";
+import { join as join19, posix } from "path";
 
 // scripts/hooks/docker-build.ts
 var DOCKERS = new Set(["docker", "docker-compose"]);
@@ -17616,7 +17616,53 @@ function portlessCompose(name, args) {
 
 // scripts/hooks/no-mac-web-build.ts
 var INSPECT_TIMEOUT_MS = 8000;
-var WEB_DOCKERFILE = /(?:^|\/)web\/[^/]+\/Dockerfile$/;
+var WEB_DOCKERFILE = /(?:^|\/)web\/[^/]+\/Dockerfile$/i;
+var IMAGE_TAKES = new Set([
+  "--add-host",
+  "--allow",
+  "--annotation",
+  "--attest",
+  "--build-arg",
+  "--build-context",
+  "--builder",
+  "--cache-from",
+  "--cache-to",
+  "--call",
+  "--cgroup-parent",
+  "--cpu-period",
+  "--cpu-quota",
+  "--cpu-shares",
+  "--cpuset-cpus",
+  "--cpuset-mems",
+  "--file",
+  "--iidfile",
+  "--isolation",
+  "--label",
+  "--memory",
+  "--memory-swap",
+  "--metadata-file",
+  "--network",
+  "--no-cache-filter",
+  "--output",
+  "--platform",
+  "--policy",
+  "--progress",
+  "--provenance",
+  "--resource",
+  "--sbom",
+  "--secret",
+  "--security-opt",
+  "--shm-size",
+  "--ssh",
+  "--tag",
+  "--target",
+  "--ulimit",
+  "-c",
+  "-f",
+  "-m",
+  "-o",
+  "-t"
+]);
 var WEB_SERVICE = /^web(?:-.+)?$/;
 var API_HERE = "The api image still builds here (docker compose build api).";
 var BOX_ROUTE = `Build the web image on the box instead: commit, then from the checkout run bash ~/.playground/ops/runner-host/ci.sh web HEAD, which builds HEAD's tree there and never on the Mac. ${API_HERE}`;
@@ -17641,26 +17687,38 @@ function dockerfile(args) {
     const v = args[k].value;
     if (v === "-f" || v === "--file")
       return args[k + 1];
-    const attached = /^(?:-f|--file=)(.+)$/.exec(v)?.[1];
+    const attached = /^(?:-f=?|--file=)(.+)$/.exec(v)?.[1];
     if (attached)
       return { ...args[k], value: attached };
   }
 }
-function imageBuild(args) {
+function imageBuild(args, folders) {
   const file = dockerfile(args);
-  if (!file)
-    return;
-  if (marked(file.value))
+  const contexts = file ? [] : positionals2(args, IMAGE_TAKES);
+  if (file?.value === "-" || contexts.some((c) => c.value === "-"))
+    return "docker build with its Dockerfile on stdin, which it cannot read";
+  if (file && marked(file.value))
     return "docker build -f a Dockerfile it cannot read";
-  if (WEB_DOCKERFILE.test(file.value))
-    return `docker build -f ${file.value}`;
+  if (contexts.some((c) => marked(c.value)))
+    return "docker build of a context it cannot read";
+  const named = file ? `docker build -f ${file.value}` : "";
+  for (const path of file ? [file.value] : contexts.map((c) => posix.join(c.value, "Dockerfile"))) {
+    for (const folder of posix.isAbsolute(path) ? [undefined] : folders) {
+      if (!posix.isAbsolute(path) && folder === undefined)
+        return `${named || `docker build ${contexts[0].value}`} in a folder it cannot read`;
+      if (WEB_DOCKERFILE.test(posix.resolve(folder ?? "/", path)))
+        return named || `docker build ${posix.dirname(path)}, whose default Dockerfile is a web app's`;
+    }
+  }
 }
-function webBuild(args, compose) {
+function webBuild(args, compose, folders) {
   const build = dockerBuild(args, compose);
   if (build?.kind === "compose")
     return composeBuild2(build);
   if (build?.kind === "image")
-    return imageBuild(build.rest);
+    return imageBuild(build.rest, folders);
+  if (build?.kind === "bake")
+    return "docker buildx bake, whose targets it cannot read";
 }
 var MIN_TOTAL = 8000000000;
 var MIN_FREE = 6 * 2 ** 30;
@@ -17728,25 +17786,29 @@ async function dashboardRuns(what, environment, many) {
   return cannot(`docker inspect ${name} answered ${(err || out).trim().slice(0, 200) || `exit ${code}`}`);
 }
 var visitWith = (judge) => async (cmd, parsed, env) => {
-  const what = webBuildOf(parsed);
+  const folders = [
+    ...places(env).map((e) => e.cwd),
+    ...env.cwdUnread || env.cwdAnywhere ? [undefined] : []
+  ];
+  const what = webBuildOf(parsed, folders);
   return what ? judge(what, cmd, env) : undefined;
 };
-function webBuildOf({ args, first, name }) {
+function webBuildOf({ args, first, name }, folders) {
   if (DOCKERS.has(name))
-    return webBuild(args, name === "docker-compose");
+    return webBuild(args, name === "docker-compose", folders);
   const compose = portlessCompose(name, args);
   if (compose)
-    return webBuild(compose, true);
-  if (first && (first.unknown || marked(first.value)) && webBuild(args, false))
-    return webBuild(args, false);
+    return webBuild(compose, true, folders);
+  if (first && (first.unknown || marked(first.value)) && webBuild(args, false, folders))
+    return webBuild(args, false, folders);
   if (PRINTERS.has(name) || name === "ssh")
     return;
-  const nested = args.findIndex((a, j) => DOCKERS.has(program(a.value)) && webBuild(args.slice(j + 1), program(a.value) === "docker-compose"));
+  const nested = args.findIndex((a, j) => DOCKERS.has(program(a.value)) && webBuild(args.slice(j + 1), program(a.value) === "docker-compose", folders));
   if (nested !== -1)
-    return webBuild(args.slice(nested + 1), program(args[nested].value) === "docker-compose");
+    return webBuild(args.slice(nested + 1), program(args[nested].value) === "docker-compose", folders);
 }
 var BARE3 = (command) => command.replace(/[\\'"]/g, "");
-var BUILDS = /build|compose/;
+var BUILDS = /bake|build|compose/;
 var candidate4 = (command) => command.includes("$'") || BUILDS.test(BARE3(command));
 var buildCall = (command) => /\bdocker/i.test(BARE3(command)) && BUILDS.test(BARE3(command));
 async function inspect11(raw, environment) {
@@ -17767,6 +17829,7 @@ async function inspect11(raw, environment) {
   const directory = typeof cwd === "string" ? cwd : undefined;
   const fresh = () => ({
     cwd: directory,
+    cwdSure: directory,
     files: new Map,
     known: knownVariables(command, environment, directory),
     process: environment,

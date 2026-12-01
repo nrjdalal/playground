@@ -154,7 +154,10 @@ describe("a web image build on the Mac is refused while the live dashboard's Pos
     ["docker bake", "docker bake"],
     ["-f - with the Dockerfile on stdin", "docker build -f - . < web/next/Dockerfile"],
     ["a context of - with the Dockerfile on stdin", "docker build - < web/next/Dockerfile"],
-    ["a relative Dockerfile in a folder it cannot read", 'cd "$X" && docker build -f Dockerfile .'],
+    [
+      "a relative Dockerfile in a folder it cannot read",
+      'cd "$(cat dir)" && docker build -f Dockerfile .',
+    ],
   ])("%s", async (_, command) => {
     const { bash, calls } = dashboard("running")
     const reason = await bash(command)
@@ -183,7 +186,7 @@ describe("a refusal names the Dockerfile or service it read", () => {
     ["docker build -f - .", "docker build with its Dockerfile on stdin, which it cannot read"],
     ["docker build -", "docker build with its Dockerfile on stdin, which it cannot read"],
     [
-      'cd "$X" && docker build -f Dockerfile .',
+      'cd "$(cat dir)" && docker build -f Dockerfile .',
       "docker build -f Dockerfile in a folder it cannot read",
     ],
   ])("%s", async (command, what) => {
