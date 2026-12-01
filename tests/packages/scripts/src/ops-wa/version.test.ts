@@ -53,7 +53,7 @@ describe("waVersion", () => {
     expect(h.logs).toHaveLength(1)
     expect(h.logs[0]).toContain("ENOTFOUND")
     expect(h.logs[0]).toContain(BUNDLED.join("."))
-    expect(h.logs[0]).toContain("may be refused")
+    expect(h.logs[0]).toContain("may have refused")
   })
 
   test("an answer with no live revision falls back to the bundled version", async () => {

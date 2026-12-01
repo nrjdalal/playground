@@ -39,6 +39,7 @@ import { outboxDir } from "./outbound"
 import { seedAlert } from "./seed"
 import { socketPath, serve } from "./server"
 import { applyOwnerSetting, ownerSettings } from "./setting-set"
+import { waVersion } from "./version"
 import { votedOptions } from "./votes"
 
 // ops-wa: the WhatsApp link on the spare number, held by ops-wa's life; it beats ok while the linked device is connected, waiting while it connects or waits for its numbers or its pairing code, and, once stopped, why, idle, so its row reads the reason and up.py starts it again only after a no-connect stop, once per network outage, when WhatsApp answers again.
@@ -348,6 +349,7 @@ const main = async () => {
     trace() {},
     warn() {},
   }
+  const version = waVersion()
   const why = await life({
     alert: (text) => post("ops-wa needs a look", text, "alert"),
     alertNumber: await alert(),
@@ -361,6 +363,7 @@ const main = async () => {
         auth: state,
         browser: Browsers.macOS("Chrome"),
         logger: silent,
+        version: await version(),
         ...SOCKET,
       })
       sock.ev.on("creds.update", saveCreds)
