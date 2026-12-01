@@ -1569,6 +1569,111 @@ describe("cleanWorktree: each worktree a closed session used, removed with its c
     expect(await worktreesOf(target, projects)).toEqual([])
   })
 
+  // PG-3328: a checker's clone of another repo's PR, a plain git clone in <main>/.claude/worktrees or a worktree of <other checkout>, is found from the git clone, worktree add or worktree move its own transcript ran
+  const made = () => {
+    const { main, root } = machine()
+    run(main, "git", "remote", "set-url", "origin", "https://github.com/o/r.git")
+    const other = join(root, "other")
+    run(root, "git", "clone", "-q", join(root, "remote.git"), other)
+    const at = (leaf: string) => join(main, ".claude", "worktrees", leaf)
+    const shapes = {
+      "review-<n> in <other checkout>": join(other, ".claude", "worktrees", "review-991"),
+      "review-<repo>-<n> in <main>": at("review-z-995"),
+      "test-<n> in <main>": at("test-991"),
+      "test-<repo>-<n> in <main>": at("test-z-991"),
+    }
+    const commands = {
+      "review-<n> in <other checkout>": [
+        `git -C ${other} worktree add --detach ${other}/.claude/worktrees/review-994 HEAD`,
+        `git -C ${other} worktree move .claude/worktrees/review-994 .claude/worktrees/review-991`,
+      ],
+      "review-<repo>-<n> in <main>": [
+        `git clone --quiet https://github.com/o/z.git ${shapes["review-<repo>-<n> in <main>"]}`,
+      ],
+      "test-<n> in <main>": [
+        `C=${main}/.claude/worktrees/test-991; git clone -q https://github.com/o/z "$C" && git -C "$C" log -1`,
+      ],
+      "test-<repo>-<n> in <main>": [
+        `cd .claude/worktrees && git clone https://github.com/o/z test-z-991`,
+      ],
+    }
+    run(other, "git", "worktree", "add", "-q", "--detach", shapes["review-<n> in <other checkout>"])
+    for (const leaf of ["review-z-995", "test-991", "test-z-991"])
+      run(root, "git", "clone", "-q", join(root, "remote.git"), at(leaf))
+    const projects = join(root, "projects")
+    mkdirSync(join(projects, "-scratch"), { recursive: true })
+    const transcript = (shape: keyof typeof shapes) =>
+      writeFileSync(
+        join(projects, "-scratch", "sess-1.jsonl"),
+        commands[shape]
+          .map((command) =>
+            JSON.stringify({
+              cwd: main,
+              message: { content: [{ input: { command }, name: "Bash", type: "tool_use" }] },
+              type: "assistant",
+            }),
+          )
+          .join("\n"),
+      )
+    return { main, other, projects, shapes, transcript }
+  }
+  // the trash move and git's worktree remove and branch delete are recorded, never run, so no folder moves
+  const recording = (main: string) => {
+    const calls: string[] = []
+    const { deps } = fakes(main, [], undefined, {
+      git: async (dir, args) => {
+        if (["branch", "worktree"].includes(args[0]!) && args[1] !== "list") {
+          calls.push(`git -C ${dir} ${args.join(" ")}`)
+          return ""
+        }
+        const r = Bun.spawnSync(["git", "-C", dir, ...args], { env: ENV })
+        return r.exitCode === 0 ? r.stdout.toString().trim() : null
+      },
+      rm: async (path, reason, _pr, discard) => (
+        calls.push(`rm ${path} (${reason})${discard ? " --discard" : ""}`),
+        { ok: true, out: "" }
+      ),
+    })
+    return { calls, deps }
+  }
+  const SHAPES = [
+    "review-<n> in <other checkout>",
+    "review-<repo>-<n> in <main>",
+    "test-<n> in <main>",
+    "test-<repo>-<n> in <main>",
+  ] as const
+  const REASONS = ["checker-pr-done (#991 merged)", "checker-worker-gone (q7wz2b-worker)"]
+  for (const shape of SHAPES)
+    for (const why of REASONS)
+      test(`a checker ended as ${why.split(" ")[0]} has its ${shape} clone of another repo's PR removed, found from its own transcript`, async () => {
+        const { main, other, projects, shapes, transcript } = made()
+        transcript(shape)
+        const clone = shapes[shape]
+        const kind = shape.startsWith("review") ? "reviewer" : "tester"
+        const target: Target = {
+          kind,
+          name: `k3m9px-${kind}`,
+          pr: "https://github.com/o/z/pull/991",
+          refs: [],
+          sessionId: "sess-1",
+        }
+        const { calls, deps } = recording(main)
+        const lines = await endOne(target, why, {
+          cleanup: cleanupLive(projects, async () => deps),
+          close: async () => ({ ok: true, out: "" }),
+          report: async () => {},
+          unsaved: async () => null,
+        })
+        expect(lines).toEqual([
+          { text: `Ended ${target.name}: ${why}; cleanup: removed ${clone}`, to: "builder" },
+        ])
+        expect(calls).toEqual(
+          shape.endsWith("<other checkout>")
+            ? [`git -C ${other} worktree remove ${clone}`, `git -C ${other} worktree prune`]
+            : [`rm ${clone} (${target.name} ended)`],
+        )
+      })
+
   // PG-2144: an end keeps the other checker's clone of its PR while that checker is live, so the other checker's own end takes it
   const reading = (deps: CleanupDeps, live: string[] | null) =>
     Object.assign(deps, { checkers: async (_pr: string) => live })
