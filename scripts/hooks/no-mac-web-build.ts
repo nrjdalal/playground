@@ -134,21 +134,24 @@ function buildWords(args: Word[]): { contexts: Word[]; file?: Word } {
 
 // docker build, buildx build, builder build or image build with a web app's Dockerfile, its -f path or else its context's default Dockerfile, read from each folder the shell may be in, or one the hook cannot read: a Dockerfile or context on stdin, a remote context, an unread path, or a relative one in an unread folder.
 function imageBuild(args: Word[], folders: (string | undefined)[]): string | undefined {
-  const { contexts: all, file } = buildWords(args)
-  if (file?.value === "-" || (!file && all.some((c) => c.value === "-")))
+  const { contexts, file } = buildWords(args)
+  if (file?.value === "-" || (!file && contexts.some((c) => c.value === "-")))
     return "docker build with its Dockerfile on stdin, which it cannot read"
-  if (all.some((c) => c.value === "-"))
+  if (contexts.some((c) => c.value === "-"))
     return "docker build with its context on stdin, which it cannot read"
-  const remote = all.find((c) => REMOTE.test(c.value))
+  const remote = contexts.find((c) => REMOTE.test(c.value))
   if (remote) return `docker build of a remote context, ${remote.value}, which it cannot read`
-  const contexts = file ? [] : all
-  if (file && marked(file.value)) return "docker build -f a Dockerfile it cannot read"
-  if (all.some((c) => marked(c.value))) return "docker build of a context it cannot read"
+  // a glob or brace word may name any path, as a part the reader cannot read may
+  const unread = (w: Word) => marked(w.value) || Boolean(w.glob)
+  if (file && unread(file)) return "docker build -f a Dockerfile it cannot read"
+  if (contexts.some(unread)) return "docker build of a context it cannot read"
+  // the contexts whose default Dockerfile the build reads, none when -f names one
+  const defaults = file ? [] : contexts
   const named = file ? `docker build -f ${file.value}` : ""
-  for (const path of file ? [file.value] : contexts.map((c) => posix.join(c.value, "Dockerfile"))) {
+  for (const path of file ? [file.value] : defaults.map((c) => posix.join(c.value, "Dockerfile"))) {
     for (const folder of posix.isAbsolute(path) ? [undefined] : folders) {
       if (!posix.isAbsolute(path) && folder === undefined)
-        return `${named || `docker build ${contexts[0].value}`} in a folder it cannot read`
+        return `${named || `docker build ${defaults[0].value}`} in a folder it cannot read`
       if (WEB_DOCKERFILE.test(posix.resolve(folder ?? "/", path)))
         return (
           named || `docker build ${posix.dirname(path)}, whose default Dockerfile is a web app's`
