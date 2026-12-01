@@ -134,11 +134,17 @@ export const redact = (text: string, terms: Terms): string =>
 
 const tag = (ref: number) => `#i${ref}`
 
-// Pure: a card as WhatsApp shows it, redacted, and the rows a reply picks from: its title, its words, a line for its files, then one numbered line per choice, or for an update that it asks nothing.
+// Pure: a card as WhatsApp shows it, redacted: its text of title, words and a line for its files; its replies, one numbered line per choice or for an update that it asks nothing, which the text holds unless a poll goes, since the poll shows the choices; and the rows a reply picks from.
 export function cardOf(
   card: Card,
   terms: Terms,
-): { poll: ReturnType<typeof pollOf>; rows: Sent["rows"]; text: string; ticking?: true } {
+): {
+  poll: ReturnType<typeof pollOf>
+  replies: string
+  rows: Sent["rows"]
+  text: string
+  ticking?: true
+} {
   const ticking = card.kind === "decision" && multiSelect(card.preview as ChoicePreview)
   const files = card.preview.attachments?.length ?? 0
   const lines = [`*${card.title}*`, card.preview.text ?? ""]
@@ -151,15 +157,17 @@ export function cardOf(
           label: redact(row.label, terms),
         }))
       : []
-  lines.push(
-    ...(rows.length
-      ? rows.map((row, i) => `Reply ${i + 1} ${tag(card.ref)} to ${row.label}`)
-      : [`${tag(card.ref)} is an update: it asks nothing.`]),
-  )
-  if (ticking) lines.push(`Reply several numbers, as 1 2 ${tag(card.ref)}, to pick more than one.`)
+  const answers = rows.length
+    ? rows.map((row, i) => `Reply ${i + 1} ${tag(card.ref)} to ${row.label}`)
+    : [`${tag(card.ref)} is an update: it asks nothing.`]
+  if (ticking)
+    answers.push(`Reply several numbers, as 1 2 ${tag(card.ref)}, to pick more than one.`)
+  const poll = pollOf(card.ref, redact(card.title, terms), rows)
+  if (!poll) lines.push(...answers)
   return {
     ...(ticking && { ticking: true as const }),
-    poll: pollOf(card.ref, redact(card.title, terms), rows),
+    poll,
+    replies: redact(answers.join("\n"), terms),
     rows,
     text: redact(lines.filter(Boolean).join("\n"), terms),
   }

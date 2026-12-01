@@ -728,22 +728,25 @@ async function cards(io: Io & Mode, inbox: Inbox) {
       if (!terms || !goesOut(card, terms)) {
         if (waits(card, now)) kept.push(card)
       } else if (!sent[card.ref]) {
-        const { poll, rows, text, ticking } = cardOf(card, terms)
+        const { poll, replies, rows, text, ticking } = cardOf(card, terms)
+        // a bridge that sends no poll sends the card's reply lines in its text
+        const body = poll && !io.poll ? `${text}\n${replies}` : text
         let textId: string | undefined
         try {
-          textId = io.card ? await io.card(text) : void (await io.reply(text))
+          textId = io.card ? await io.card(body) : void (await io.reply(body))
         } catch (error) {
           // a card in quiet hours stays unsent, so it goes out whole, poll and pin, at a later pass
           if ((error as Error).message === QUIET_WAITS) continue
           throw error
         }
         sent[card.ref] = { at: io.now(), id: card.id, rows, ...(ticking && { ticking }) }
-        // the poll goes beside the text, and a poll that fails leaves the text's numbered lines to answer by
+        // the poll goes after the text, and a poll that fails sends the reply lines after it, so a typed reply still answers the card
         if (poll && io.poll)
           try {
             sent[card.ref]!.poll = await io.poll(poll.name, poll.values, ticking ? 0 : 1)
           } catch (error) {
             io.log(`ops-wa: a card's poll: ${(error as Error).message}`)
+            await io.reply(replies)
           }
         // a decision stays pinned until it settles, the poll when one went and else its text; an update asks nothing and takes none
         const id = card.kind === "decision" ? (sent[card.ref]!.poll?.id ?? textId) : undefined

@@ -9,6 +9,7 @@ import {
   cardOf,
   goesOut,
   HIDDEN,
+  POLL_MAX,
   pollOf,
   redact,
   replyOf,
@@ -164,11 +165,10 @@ describe("the redactor", () => {
 })
 
 describe("a card as WhatsApp shows it", () => {
-  test("a yes or no ask: its title, words and two numbered rows naming its id", () => {
-    const { rows, text } = cardOf(ask({}, { approve: "Merge it", deny: "Hold it" }), TERMS)
-    expect(text).toBe(
-      "*Merge tonight*\nMerge the fix tonight?\nReply 1 #i12 to Merge it\nReply 2 #i12 to Hold it",
-    )
+  test("a yes or no ask: its title and words, and apart from them two numbered lines naming its id, since its poll holds the choices (PG-3319)", () => {
+    const { replies, rows, text } = cardOf(ask({}, { approve: "Merge it", deny: "Hold it" }), TERMS)
+    expect(text).toBe("*Merge tonight*\nMerge the fix tonight?")
+    expect(replies).toBe("Reply 1 #i12 to Merge it\nReply 2 #i12 to Hold it")
     expect(rows).toEqual([
       { go: true, label: "Merge it" },
       { go: false, label: "Hold it" },
@@ -176,13 +176,23 @@ describe("a card as WhatsApp shows it", () => {
   })
 
   test("a lettered ask numbers each option, then None of these", () => {
-    const { text } = cardOf(
+    const { replies, text } = cardOf(
       ask({}, { options: [{ label: "Tonight" }, { label: "Tomorrow" }] }),
       TERMS,
     )
-    expect(text).toContain(
+    expect(replies).toBe(
       "Reply 1 #i12 to Tonight\nReply 2 #i12 to Tomorrow\nReply 3 #i12 to None of these",
     )
+    expect(text).not.toContain("Reply")
+  })
+
+  test("a card of more than POLL_MAX rows has no poll, so its text keeps every numbered line (PG-3319)", () => {
+    const options = Array.from({ length: POLL_MAX }, (_, i) => ({ label: `Plan ${i + 1}` }))
+    const { poll, replies, rows, text } = cardOf(ask({}, { options }), TERMS)
+    expect(rows).toHaveLength(POLL_MAX + 1)
+    expect(poll).toBeUndefined()
+    expect(text).toBe(`*Merge tonight*\nMerge the fix tonight?\n${replies}`)
+    expect(text).toEndWith(`Reply 12 #i12 to Plan 12\nReply 13 #i12 to None of these`)
   })
 
   test("files stay in the Inbox, and the text says so", () => {
@@ -197,6 +207,7 @@ describe("a card as WhatsApp shows it", () => {
       TERMS,
     )
     expect(card).toEqual({
+      replies: "#i12 is an update: it asks nothing.",
       poll: undefined,
       rows: [],
       text: "*#1828 merged*\nCI is green\n#i12 is an update: it asks nothing.",
@@ -204,9 +215,13 @@ describe("a card as WhatsApp shows it", () => {
   })
 
   test("the redactor runs over the rows too", () => {
-    const { rows, text } = cardOf(ask({}, { approve: "Tell Quillon Barr", deny: "Hold" }), TERMS)
+    const { replies, rows, text } = cardOf(
+      ask({}, { approve: "Tell Quillon Barr", deny: "Hold" }),
+      TERMS,
+    )
     expect(rows[0]!.label).toBe(`Tell ${HIDDEN}`)
     expect(text).not.toContain("Quillon")
+    expect(replies).toBe(`Reply 1 #i12 to Tell ${HIDDEN}\nReply 2 #i12 to Hold`)
   })
 
   test("its poll names the card's id and redacted title, one numbered option per row, and fits WhatsApp's 2 to 12 options (#2752)", () => {
@@ -311,10 +326,11 @@ describe("a multiSelect ask on WhatsApp (PG-3177)", () => {
     { multiSelect: true, options: [{ label: "Nudge Ana" }, { label: "Nudge Bo" }] },
   )
 
-  test("its card says several numbers pick more than one, and its poll takes several answers", () => {
-    const { poll, text, ticking } = cardOf(several, TERMS)
+  test("its card's reply lines say several numbers pick more than one, apart from its text, and its poll takes several answers", () => {
+    const { poll, replies, text, ticking } = cardOf(several, TERMS)
     expect(ticking).toBe(true)
-    expect(text).toEndWith(
+    expect(text).toBe("*Merge tonight*\nMerge the fix tonight?")
+    expect(replies).toBe(
       "Reply 1 #i12 to Nudge Ana\nReply 2 #i12 to Nudge Bo\nReply 3 #i12 to None of these\nReply several numbers, as 1 2 #i12, to pick more than one.",
     )
     expect(poll?.values).toEqual(["1. Nudge Ana", "2. Nudge Bo", "3. None of these"])
