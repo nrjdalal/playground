@@ -1674,6 +1674,86 @@ describe("cleanWorktree: each worktree a closed session used, removed with its c
         )
       })
 
+  const ended = (kind: "reviewer" | "tester"): Target => ({
+    kind,
+    name: `k3m9px-${kind}`,
+    pr: "https://github.com/o/z/pull/991",
+    refs: [],
+    sessionId: "sess-1",
+  })
+
+  test("a made clone a live session holds, or one with uncommitted or unpushed work, is kept and named in its lead's line, and nothing of it moves", async () => {
+    for (const shape of SHAPES) {
+      const { main, projects, shapes, transcript } = made()
+      transcript(shape)
+      const clone = shapes[shape]
+      const target = ended(shape.startsWith("review") ? "reviewer" : "tester")
+      const end = async (over: Partial<CleanupDeps>) => {
+        const { calls, deps } = recording(main)
+        const lines = await endOne(target, "checker-worker-gone (q7wz2b-worker)", {
+          cleanup: cleanupLive(projects, async () => Object.assign(deps, over)),
+          close: async () => ({ ok: true, out: "" }),
+          report: async () => {},
+          unsaved: async () => null,
+        })
+        return { calls, text: lines.map((l) => l.text) }
+      }
+      const holder = `${clone} is held by m2xv8k-reviewer, which the roster lists as working`
+      const why = (kept: string) => [
+        `Ended ${target.name}: checker-worker-gone (q7wz2b-worker); cleanup: kept ${clone}: ${kept}`,
+      ]
+      expect(await end({ held: async () => holder })).toEqual({ calls: [], text: why(holder) })
+      writeFileSync(join(clone, "wip.txt"), "x\n")
+      expect(await end({})).toEqual({ calls: [], text: why("uncommitted work") })
+      run(clone, "git", "add", "wip.txt")
+      run(clone, "git", "commit", "-qm", "wip")
+      expect(await end({ finished: async () => true })).toEqual({
+        calls: [],
+        text: why("unpushed commits"),
+      })
+    }
+  })
+
+  test("a review-<n> worktree of <other checkout> goes through that checkout's own git, whose worktree list then no longer names it", async () => {
+    const { main, other, projects, shapes, transcript } = made()
+    transcript("review-<n> in <other checkout>")
+    const clone = shapes["review-<n> in <other checkout>"]
+    const { calls, deps } = fakes(main, [])
+    expect(await cleanupLive(projects, async () => deps)(ended("reviewer"))).toEqual([
+      `removed ${clone}`,
+    ])
+    expect(calls).toEqual([])
+    const list = Bun.spawnSync(["git", "-C", other, "worktree", "list", "--porcelain"])
+    expect(list.stdout.toString()).not.toContain(clone)
+  })
+
+  test("a clone the checker only entered or read, or one its own command made outside a .claude/worktrees folder, stays", async () => {
+    const { main, projects, shapes } = made()
+    const clone = shapes["test-<repo>-<n> in <main>"]
+    const outside = join(main, "..", "z-991")
+    run(main, "git", "clone", "-q", join(main, "..", "remote.git"), outside)
+    const command = [
+      `cd ${clone} && git log -1`,
+      `git -C ${clone} status`,
+      `git clone -q https://github.com/o/z ${outside}`,
+      `git worktree add --detach "$UNSET/.claude/worktrees/test-z-991"`,
+    ]
+    writeFileSync(
+      join(projects, "-scratch", "sess-1.jsonl"),
+      command
+        .map((c) =>
+          JSON.stringify({
+            cwd: main,
+            message: { content: [{ input: { command: c }, name: "Bash", type: "tool_use" }] },
+            type: "assistant",
+          }),
+        )
+        .join("\n"),
+    )
+    expect(await worktreesOf(ended("tester"), projects, main)).toEqual([])
+    expect(existsSync(clone)).toBe(true)
+  })
+
   // PG-2144: an end keeps the other checker's clone of its PR while that checker is live, so the other checker's own end takes it
   const reading = (deps: CleanupDeps, live: string[] | null) =>
     Object.assign(deps, { checkers: async (_pr: string) => live })
