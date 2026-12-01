@@ -29,7 +29,7 @@ import {
 
 // docker inspect and the meminfo read after it share this deadline, inside the guards hook's 13 s deadline, so its own reason comes first, and a Docker VM wedged by memory is the case this hook is for; a second later the read gives up even on pipes the killed process left open.
 export const INSPECT_TIMEOUT_MS = 8_000
-// A web app's Dockerfile, web/<app>/Dockerfile, relative or under any folder, read case-blind as macOS's disk reads it.
+// A web app's Dockerfile, web/<app>/Dockerfile under any folder, read case-blind as macOS's disk reads it.
 const WEB_DOCKERFILE = /(?:^|\/)web\/[^/]+\/Dockerfile$/i
 // docker build's long options that take the next word as their value (docker buildx build --help, and the legacy builder's), so its one positional, the context, is read past them.
 const IMAGE_TAKES = new Set([
@@ -106,25 +106,26 @@ function composeBuild({ rest, sub }: DockerBuild): string | undefined {
   if (web) return `docker compose ${sub} of the ${web.value} service`
 }
 
-// docker build's words as the Docker CLI reads them: the Dockerfile the last -f or --file names (-f x, -fx, -f=x, a cluster such as -qf x, --file=x), and the positionals, the context among them, past each option's value.
+// docker build's words as the Docker CLI reads them: the Dockerfile the last -f or --file names (-f x, -fx, -f=x, a cluster such as -qf x, --file=x), an empty one naming none, and the positionals, the context among them, past each option's value.
 function buildWords(args: Word[]): { contexts: Word[]; file?: Word } {
+  const named = (value?: Word) => (value?.value ? value : undefined)
   let file: Word | undefined
   const contexts: Word[] = []
   for (let k = 0; k < args.length; k++) {
     const word = args[k]
     const v = word.value
     if (v.startsWith("--")) {
-      if (v.startsWith("--file=")) file = { ...word, value: v.slice("--file=".length) }
+      if (v.startsWith("--file=")) file = named({ ...word, value: v.slice("--file=".length) })
       else if (IMAGE_TAKES.has(v)) {
         k++
-        if (v === "--file") file = args[k]
+        if (v === "--file") file = named(args[k])
       }
     } else if (v.startsWith("-") && v !== "-") {
       for (let i = 1; i < v.length; i++) {
         if (!SHORT_TAKES.has(v[i])) continue
-        const attached = v.slice(i + 1).replace(/^=/, "")
-        const value = attached ? { ...word, value: attached } : args[++k]
-        if (v[i] === "f") file = value
+        const rest = v.slice(i + 1)
+        const value = rest ? { ...word, value: rest.replace(/^=/, "") } : args[++k]
+        if (v[i] === "f") file = named(value)
         break
       }
     } else contexts.push(word)

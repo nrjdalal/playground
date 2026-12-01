@@ -17680,6 +17680,7 @@ function composeBuild2({ rest, sub }) {
     return `docker compose ${sub} of the ${web.value} service`;
 }
 function buildWords(args) {
+  const named = (value) => value?.value ? value : undefined;
   let file;
   const contexts = [];
   for (let k = 0;k < args.length; k++) {
@@ -17687,20 +17688,20 @@ function buildWords(args) {
     const v = word.value;
     if (v.startsWith("--")) {
       if (v.startsWith("--file="))
-        file = { ...word, value: v.slice("--file=".length) };
+        file = named({ ...word, value: v.slice("--file=".length) });
       else if (IMAGE_TAKES.has(v)) {
         k++;
         if (v === "--file")
-          file = args[k];
+          file = named(args[k]);
       }
     } else if (v.startsWith("-") && v !== "-") {
       for (let i = 1;i < v.length; i++) {
         if (!SHORT_TAKES.has(v[i]))
           continue;
-        const attached = v.slice(i + 1).replace(/^=/, "");
-        const value = attached ? { ...word, value: attached } : args[++k];
+        const rest = v.slice(i + 1);
+        const value = rest ? { ...word, value: rest.replace(/^=/, "") } : args[++k];
         if (v[i] === "f")
-          file = value;
+          file = named(value);
         break;
       }
     } else
