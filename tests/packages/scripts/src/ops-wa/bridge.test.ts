@@ -1496,6 +1496,31 @@ describe("an open decision stays pinned (#2847)", () => {
     expect((pin.content.pin as { id: string }).id).toBe(`m${h.fake.sent.indexOf(text) + 1}`)
   })
 
+  test("a poll that fails and then a reply lines text that fails too are logged, the decision's text still pinned and the next card sent in the same pass (PG-3319)", async () => {
+    const ib = inboxOf([card(12), card(13)])
+    const h = harness(ib.inbox)
+    h.mode.pins = true
+    h.fake.upsert([h.fake.message(jid(OWNER), "hello")])
+    await h.settle()
+    const real = h.fake.sock.sendMessage
+    h.fake.sock.sendMessage = async (to, content) => {
+      if (content.poll && content.poll.name.startsWith("#i12 "))
+        throw new Error("made-up poll failure")
+      if (content.text?.startsWith("Reply 1 #i12")) throw new Error("made-up text failure")
+      return real(to, content)
+    }
+    await h.pass()
+    expect(h.logs).toContain("ops-wa: a card's poll: made-up poll failure")
+    expect(h.logs).toContain("ops-wa: a card's reply lines: made-up text failure")
+    const text = h.fake.sent.find((s) => s.content.text === "*Card 12*\nMerge tonight?")!
+    const pins = h.fake.sent.flatMap((s) =>
+      s.content.pin ? [(s.content.pin as { id: string }).id] : [],
+    )
+    expect(pins).toContain(`m${h.fake.sent.indexOf(text) + 1}`)
+    expect(h.fake.sent.some((s) => s.content.text === "*Card 13*\nMerge tonight?")).toBe(true)
+    expect(h.fake.sent.some((s) => s.content.poll?.name === "#i13 Card 13")).toBe(true)
+  })
+
   test("the alert number's chat takes no pin", async () => {
     const h = await withPins([card(12), card(13)], ALERT)
     h.fake.upsert([h.fake.message(jid(ALERT), "hi")])

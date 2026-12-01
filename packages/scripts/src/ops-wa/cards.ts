@@ -59,7 +59,7 @@ export type Sent = {
 // WhatsApp's poll holds 2 to 12 options.
 export const POLL_MAX = 12
 
-// Pure: a card's choices as a poll, its name the card's id and redacted title and each option a row's number and label, so every option is unique and each reads as the text's line; undefined when the rows do not fit a poll.
+// Pure: a card's choices as a poll, its name the card's id and redacted title and each option a row's number and label, so every option is unique and each reads as its reply line; undefined when the rows do not fit a poll.
 export const pollOf = (
   ref: number,
   title: string,

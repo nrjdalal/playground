@@ -746,7 +746,9 @@ async function cards(io: Io & Mode, inbox: Inbox) {
             sent[card.ref]!.poll = await io.poll(poll.name, poll.values, ticking ? 0 : 1)
           } catch (error) {
             io.log(`ops-wa: a card's poll: ${(error as Error).message}`)
-            await io.reply(replies)
+            await io
+              .reply(replies)
+              .catch((error: Error) => io.log(`ops-wa: a card's reply lines: ${error.message}`))
           }
         // a decision stays pinned until it settles, the poll when one went and else its text; an update asks nothing and takes none
         const id = card.kind === "decision" ? (sent[card.ref]!.poll?.id ?? textId) : undefined

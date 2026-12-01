@@ -207,8 +207,8 @@ describe("a card as WhatsApp shows it", () => {
       TERMS,
     )
     expect(card).toEqual({
-      replies: "#i12 is an update: it asks nothing.",
       poll: undefined,
+      replies: "#i12 is an update: it asks nothing.",
       rows: [],
       text: "*#1828 merged*\nCI is green\n#i12 is an update: it asks nothing.",
     })
