@@ -577,8 +577,8 @@ export async function cleanWorktree(
   if (!status && ahead === null) return `kept ${path}: could not count its unpushed commits`
   const unsaved = status ? "uncommitted work" : Number(ahead) > 0 ? "unpushed commits" : null
   const repo = plain ? deps.main : dirname(commonDir)
-  const discards = !plain && repo === deps.main
-  const discard = unsaved !== null && discards && (await deps.finished(path, pr))
+  const discardable = !plain && repo === deps.main
+  const discard = unsaved !== null && discardable && (await deps.finished(path, pr))
   if (unsaved && !discard) return `kept ${path}: ${unsaved}`
   const gone: string[] = []
   let listed: string[] | null = []
@@ -597,7 +597,7 @@ export async function cleanWorktree(
     if (who && !(await roomFor(item, deps))) return carriedLine(item)
     let moved = await deps.rm(path, reason, pr, discard, who)
     // rm's refusal of work landed on neither canary nor a branch origin holds names --discard, which a finished PR's worktree takes
-    if (!moved.ok && !discard && discards && moved.out.includes("--discard removes it anyway"))
+    if (!moved.ok && !discard && discardable && moved.out.includes("--discard removes it anyway"))
       if (await deps.finished(path, pr)) moved = await deps.rm(path, reason, pr, true, who)
     if (!moved.ok) return `kept ${path}: ${moved.out}`
     listed = await deps.containers()
