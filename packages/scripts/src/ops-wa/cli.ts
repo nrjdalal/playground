@@ -32,7 +32,7 @@ import { alertSet } from "./alert-set"
 import { bridge, type Inbox, type Sock, sender } from "./bridge"
 import { type Card, termsOf } from "./cards"
 import { runCheck } from "./escalate"
-import { keepAlive, ownFolder, releaseLock, SOCKET, takeLock, writeOwn } from "./habits"
+import { holdsAuth, keepAlive, ownFolder, releaseLock, SOCKET, takeLock, writeOwn } from "./habits"
 import { life, type LinkSock, pairingCard, unguarded } from "./life"
 import { mediaDir, modelPath, stdoutRun, transcriber } from "./media"
 import { outboxDir } from "./outbound"
@@ -176,17 +176,7 @@ const main = async () => {
   await unlink(join(dir, "numbers.json")).catch(() => {})
   await ownFolder(outboxDir(data))
   const lock = join(dir, "lock")
-  // a holder is a live ops-wa, so a pid the OS gave to another program frees the lock
-  const holder = await takeLock(lock, process.pid, (pid) => {
-    try {
-      process.kill(pid, 0)
-    } catch {
-      return false
-    }
-    return Bun.spawnSync(["ps", "-o", "command=", "-p", String(pid)])
-      .stdout.toString()
-      .includes("ops-wa")
-  })
+  const holder = await takeLock(lock, process.pid, holdsAuth)
   if (holder) return stop(holder)
   process.on("exit", () => releaseLock(lock, process.pid))
   for (const signal of ["SIGHUP", "SIGINT", "SIGTERM"] as const)
