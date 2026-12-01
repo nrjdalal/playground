@@ -1,5 +1,5 @@
 // PreToolUse hook: refuses a web image build on the Mac while the live dashboard's Postgres runs in the same Docker VM without 8 GB in all and 6 GiB free, since a tester's web build on 21 Oct took the VM past its memory and its out-of-memory killer took every Postgres in it, the dashboard's included.
-import { join } from "node:path"
+import { join, posix } from "node:path"
 
 import { dataDirOf } from "../../packages/env/src/data-dir"
 import {
@@ -19,6 +19,7 @@ import {
   lex,
   marked,
   type Parsed,
+  places,
   PRINTERS,
   program,
   run,
@@ -28,8 +29,54 @@ import {
 
 // docker inspect and the meminfo read after it share this deadline, inside the guards hook's 13 s deadline, so its own reason comes first, and a Docker VM wedged by memory is the case this hook is for; a second later the read gives up even on pipes the killed process left open.
 export const INSPECT_TIMEOUT_MS = 8_000
-// A web app's Dockerfile, web/<app>/Dockerfile, relative or under any folder.
-const WEB_DOCKERFILE = /(?:^|\/)web\/[^/]+\/Dockerfile$/
+// A web app's Dockerfile, /web/<app>/Dockerfile at the end of the absolute path the hook resolves, read case-blind as macOS's disk reads it.
+const WEB_DOCKERFILE = /\/web\/[^/]+\/Dockerfile$/i
+// docker build's long options that take the next word as their value (docker buildx build --help, and the legacy builder's), so its one positional, the context, is read past them.
+const IMAGE_TAKES = new Set([
+  "--add-host",
+  "--allow",
+  "--annotation",
+  "--attest",
+  "--build-arg",
+  "--build-context",
+  "--builder",
+  "--cache-from",
+  "--cache-to",
+  "--call",
+  "--cgroup-parent",
+  "--cpu-period",
+  "--cpu-quota",
+  "--cpu-shares",
+  "--cpuset-cpus",
+  "--cpuset-mems",
+  "--file",
+  "--iidfile",
+  "--isolation",
+  "--label",
+  "--memory",
+  "--memory-swap",
+  "--metadata-file",
+  "--network",
+  "--no-cache-filter",
+  "--output",
+  "--platform",
+  "--policy",
+  "--progress",
+  "--provenance",
+  "--resource",
+  "--sbom",
+  "--secret",
+  "--security-opt",
+  "--shm-size",
+  "--ssh",
+  "--tag",
+  "--target",
+  "--ulimit",
+])
+// docker build's short options that take a value: in a cluster (-qf x) the rest of the cluster after one, else the next word.
+const SHORT_TAKES = new Set(["c", "f", "m", "o", "t"])
+// A remote build context as the Docker CLI tells one: a <scheme>:// URL, git@ or a github.com/ path, whose Dockerfile lives where the hook cannot read.
+const REMOTE = /^(?:[a-z][a-z0-9+.-]*:\/\/|git@|github\.com\/)/i
 // A web app's compose service: web, or web-<app>.
 const WEB_SERVICE = /^web(?:-.+)?$/
 const API_HERE = "The api image still builds here (docker compose build api)."
@@ -59,29 +106,72 @@ function composeBuild({ rest, sub }: DockerBuild): string | undefined {
   if (web) return `docker compose ${sub} of the ${web.value} service`
 }
 
-// The Dockerfile -f or --file names, attached or as the next word.
-function dockerfile(args: Word[]): Word | undefined {
+// docker build's words as the Docker CLI reads them: the Dockerfile the last -f or --file names (-f x, -fx, -f=x, a cluster such as -qf x, --file=x), an empty one naming none, and the positionals, the context among them, past each option's value.
+function buildWords(args: Word[]): { contexts: Word[]; file?: Word } {
+  const named = (value?: Word) => (value?.value ? value : undefined)
+  let file: Word | undefined
+  const contexts: Word[] = []
   for (let k = 0; k < args.length; k++) {
-    const v = args[k].value
-    if (v === "-f" || v === "--file") return args[k + 1]
-    const attached = /^(?:-f|--file=)(.+)$/.exec(v)?.[1]
-    if (attached) return { ...args[k], value: attached }
+    const word = args[k]
+    const v = word.value
+    if (v.startsWith("--")) {
+      if (v.startsWith("--file=")) file = named({ ...word, value: v.slice("--file=".length) })
+      else if (IMAGE_TAKES.has(v)) {
+        k++
+        if (v === "--file") file = named(args[k])
+      }
+    } else if (v.startsWith("-") && v !== "-") {
+      for (let i = 1; i < v.length; i++) {
+        if (!SHORT_TAKES.has(v[i])) continue
+        const rest = v.slice(i + 1)
+        const value = rest ? { ...word, value: rest.replace(/^=/, "") } : args[++k]
+        if (v[i] === "f") file = named(value)
+        break
+      }
+    } else contexts.push(word)
+  }
+  return { contexts, file }
+}
+
+// docker build, buildx build, builder build or image build with a web app's Dockerfile, its -f path or else its context's default Dockerfile, read from each folder the shell may be in, or one the hook cannot read: a Dockerfile or context on stdin, a remote context, an unread path, or a relative one in an unread folder.
+function imageBuild(args: Word[], folders: (string | undefined)[]): string | undefined {
+  const { contexts, file } = buildWords(args)
+  if (file?.value === "-" || (!file && contexts.some((c) => c.value === "-")))
+    return "docker build with its Dockerfile on stdin, which it cannot read"
+  if (contexts.some((c) => c.value === "-"))
+    return "docker build with its context on stdin, which it cannot read"
+  const remote = contexts.find((c) => REMOTE.test(c.value))
+  if (remote) return `docker build of a remote context, ${remote.value}, which it cannot read`
+  // a glob or brace word may name any path, as a part the reader cannot read may
+  const unread = (w: Word) => marked(w.value) || Boolean(w.glob)
+  if (file && unread(file)) return "docker build -f a Dockerfile it cannot read"
+  if (contexts.some(unread)) return "docker build of a context it cannot read"
+  // the contexts whose default Dockerfile the build reads, none when -f names one
+  const defaults = file ? [] : contexts
+  const named = file ? `docker build -f ${file.value}` : ""
+  for (const path of file ? [file.value] : defaults.map((c) => posix.join(c.value, "Dockerfile"))) {
+    for (const folder of posix.isAbsolute(path) ? [undefined] : folders) {
+      if (!posix.isAbsolute(path) && folder === undefined)
+        return `${named || `docker build ${defaults[0].value}`} in a folder it cannot read`
+      if (WEB_DOCKERFILE.test(posix.resolve(folder ?? "/", path)))
+        return (
+          named || `docker build ${posix.dirname(path)}, whose default Dockerfile is a web app's`
+        )
+    }
   }
 }
 
-// docker build, buildx build, builder build or image build with a web app's Dockerfile, or one the hook cannot read.
-function imageBuild(args: Word[]): string | undefined {
-  const file = dockerfile(args)
-  if (!file) return
-  if (marked(file.value)) return "docker build -f a Dockerfile it cannot read"
-  if (WEB_DOCKERFILE.test(file.value)) return `docker build -f ${file.value}`
-}
-
-// What web image build a docker or docker-compose call runs, if any.
-function webBuild(args: Word[], compose: boolean): string | undefined {
+// What web image build a docker or docker-compose call runs, if any, from the folders the shell may be in; a bake is one, since it reads its targets from a file the hook does not, but for its --print and --list, which build nothing.
+function webBuild(
+  args: Word[],
+  compose: boolean,
+  folders: (string | undefined)[],
+): string | undefined {
   const build = dockerBuild(args, compose)
   if (build?.kind === "compose") return composeBuild(build)
-  if (build?.kind === "image") return imageBuild(build.rest)
+  if (build?.kind === "image") return imageBuild(build.rest, folders)
+  if (build?.kind === "bake" && !build.rest.some((a) => /^--(?:print$|list(?:=|$))/.test(a.value)))
+    return "docker buildx bake, whose targets it cannot read"
 }
 
 // The Docker VM's room a web build needs beside the dashboard's Postgres: an 8 GiB VM's kernel keeps part of it (8,391,860,224 bytes measured on OrbStack), so the total is 8 GB and not 8 GiB.
@@ -200,31 +290,43 @@ async function dashboardRuns(
 const visitWith =
   (judge: (what: string, cmd: Command, env: Env) => Promise<string | undefined>): Visit =>
   async (cmd, parsed, env) => {
-    const what = webBuildOf(parsed)
+    // each folder the shell may be in, and none named after a cd the reader could not read, whose folder may be any
+    const folders = [
+      ...places(env).map((e) => e.cwd),
+      ...(env.cwdUnread || env.cwdAnywhere ? [undefined] : []),
+    ]
+    const what = webBuildOf(parsed, folders)
     return what ? judge(what, cmd, env) : undefined
   }
 
 // The web build a command runs, if any: docker or docker-compose by name, a portless compose, a program word the hook cannot read, or docker named inside another program's words; a printer or ssh runs none.
-function webBuildOf({ args, first, name }: Parsed): string | undefined {
-  if (DOCKERS.has(name)) return webBuild(args, name === "docker-compose")
+function webBuildOf(
+  { args, first, name }: Parsed,
+  folders: (string | undefined)[],
+): string | undefined {
+  if (DOCKERS.has(name)) return webBuild(args, name === "docker-compose", folders)
   const compose = portlessCompose(name, args)
-  if (compose) return webBuild(compose, true)
-  if (first && (first.unknown || marked(first.value)) && webBuild(args, false))
-    return webBuild(args, false)
+  if (compose) return webBuild(compose, true, folders)
+  if (first && (first.unknown || marked(first.value)) && webBuild(args, false, folders))
+    return webBuild(args, false, folders)
   if (PRINTERS.has(name) || name === "ssh") return
   const nested = args.findIndex(
     (a, j) =>
       DOCKERS.has(program(a.value)) &&
-      webBuild(args.slice(j + 1), program(a.value) === "docker-compose"),
+      webBuild(args.slice(j + 1), program(a.value) === "docker-compose", folders),
   )
   if (nested !== -1)
-    return webBuild(args.slice(nested + 1), program(args[nested].value) === "docker-compose")
+    return webBuild(
+      args.slice(nested + 1),
+      program(args[nested].value) === "docker-compose",
+      folders,
+    )
 }
 
 const BARE = (command: string) => command.replace(/[\\'"]/g, "")
 
-// A build or compose named anywhere, since compose up, create and run build a missing image too.
-const BUILDS = /build|compose/
+// A bake, build or compose named anywhere, since compose up, create and run build a missing image too.
+const BUILDS = /bake|build|compose/
 
 // The cheap first look: quotes gone so bu'ild still counts; $'...' can spell any word, so it always counts.
 const candidate = (command: string): boolean => command.includes("$'") || BUILDS.test(BARE(command))
@@ -250,6 +352,7 @@ async function inspect(raw: string, environment: Record<string, string | undefin
   const directory = typeof cwd === "string" ? cwd : undefined
   const fresh = (): Env => ({
     cwd: directory,
+    cwdSure: directory,
     files: new Map(),
     known: knownVariables(command, environment, directory),
     process: environment,

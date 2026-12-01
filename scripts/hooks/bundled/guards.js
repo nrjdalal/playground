@@ -17446,7 +17446,7 @@ async function check15(raw, environment = process.env) {
 if (false) {}
 
 // scripts/hooks/no-mac-web-build.ts
-import { join as join19 } from "path";
+import { join as join19, posix } from "path";
 
 // scripts/hooks/docker-build.ts
 var DOCKERS = new Set(["docker", "docker-compose"]);
@@ -17616,7 +17616,50 @@ function portlessCompose(name, args) {
 
 // scripts/hooks/no-mac-web-build.ts
 var INSPECT_TIMEOUT_MS = 8000;
-var WEB_DOCKERFILE = /(?:^|\/)web\/[^/]+\/Dockerfile$/;
+var WEB_DOCKERFILE = /\/web\/[^/]+\/Dockerfile$/i;
+var IMAGE_TAKES = new Set([
+  "--add-host",
+  "--allow",
+  "--annotation",
+  "--attest",
+  "--build-arg",
+  "--build-context",
+  "--builder",
+  "--cache-from",
+  "--cache-to",
+  "--call",
+  "--cgroup-parent",
+  "--cpu-period",
+  "--cpu-quota",
+  "--cpu-shares",
+  "--cpuset-cpus",
+  "--cpuset-mems",
+  "--file",
+  "--iidfile",
+  "--isolation",
+  "--label",
+  "--memory",
+  "--memory-swap",
+  "--metadata-file",
+  "--network",
+  "--no-cache-filter",
+  "--output",
+  "--platform",
+  "--policy",
+  "--progress",
+  "--provenance",
+  "--resource",
+  "--sbom",
+  "--secret",
+  "--security-opt",
+  "--shm-size",
+  "--ssh",
+  "--tag",
+  "--target",
+  "--ulimit"
+]);
+var SHORT_TAKES = new Set(["c", "f", "m", "o", "t"]);
+var REMOTE = /^(?:[a-z][a-z0-9+.-]*:\/\/|git@|github\.com\/)/i;
 var WEB_SERVICE = /^web(?:-.+)?$/;
 var API_HERE = "The api image still builds here (docker compose build api).";
 var BOX_ROUTE = `Build the web image on the box instead: commit, then from the checkout run bash ~/.playground/ops/runner-host/ci.sh web HEAD, which builds HEAD's tree there and never on the Mac. ${API_HERE}`;
@@ -17636,31 +17679,69 @@ function composeBuild2({ rest, sub }) {
   if (web)
     return `docker compose ${sub} of the ${web.value} service`;
 }
-function dockerfile(args) {
+function buildWords(args) {
+  const named = (value) => value?.value ? value : undefined;
+  let file;
+  const contexts = [];
   for (let k = 0;k < args.length; k++) {
-    const v = args[k].value;
-    if (v === "-f" || v === "--file")
-      return args[k + 1];
-    const attached = /^(?:-f|--file=)(.+)$/.exec(v)?.[1];
-    if (attached)
-      return { ...args[k], value: attached };
+    const word = args[k];
+    const v = word.value;
+    if (v.startsWith("--")) {
+      if (v.startsWith("--file="))
+        file = named({ ...word, value: v.slice("--file=".length) });
+      else if (IMAGE_TAKES.has(v)) {
+        k++;
+        if (v === "--file")
+          file = named(args[k]);
+      }
+    } else if (v.startsWith("-") && v !== "-") {
+      for (let i = 1;i < v.length; i++) {
+        if (!SHORT_TAKES.has(v[i]))
+          continue;
+        const rest = v.slice(i + 1);
+        const value = rest ? { ...word, value: rest.replace(/^=/, "") } : args[++k];
+        if (v[i] === "f")
+          file = named(value);
+        break;
+      }
+    } else
+      contexts.push(word);
+  }
+  return { contexts, file };
+}
+function imageBuild(args, folders) {
+  const { contexts, file } = buildWords(args);
+  if (file?.value === "-" || !file && contexts.some((c) => c.value === "-"))
+    return "docker build with its Dockerfile on stdin, which it cannot read";
+  if (contexts.some((c) => c.value === "-"))
+    return "docker build with its context on stdin, which it cannot read";
+  const remote = contexts.find((c) => REMOTE.test(c.value));
+  if (remote)
+    return `docker build of a remote context, ${remote.value}, which it cannot read`;
+  const unread = (w) => marked(w.value) || Boolean(w.glob);
+  if (file && unread(file))
+    return "docker build -f a Dockerfile it cannot read";
+  if (contexts.some(unread))
+    return "docker build of a context it cannot read";
+  const defaults = file ? [] : contexts;
+  const named = file ? `docker build -f ${file.value}` : "";
+  for (const path of file ? [file.value] : defaults.map((c) => posix.join(c.value, "Dockerfile"))) {
+    for (const folder of posix.isAbsolute(path) ? [undefined] : folders) {
+      if (!posix.isAbsolute(path) && folder === undefined)
+        return `${named || `docker build ${defaults[0].value}`} in a folder it cannot read`;
+      if (WEB_DOCKERFILE.test(posix.resolve(folder ?? "/", path)))
+        return named || `docker build ${posix.dirname(path)}, whose default Dockerfile is a web app's`;
+    }
   }
 }
-function imageBuild(args) {
-  const file = dockerfile(args);
-  if (!file)
-    return;
-  if (marked(file.value))
-    return "docker build -f a Dockerfile it cannot read";
-  if (WEB_DOCKERFILE.test(file.value))
-    return `docker build -f ${file.value}`;
-}
-function webBuild(args, compose) {
+function webBuild(args, compose, folders) {
   const build = dockerBuild(args, compose);
   if (build?.kind === "compose")
     return composeBuild2(build);
   if (build?.kind === "image")
-    return imageBuild(build.rest);
+    return imageBuild(build.rest, folders);
+  if (build?.kind === "bake" && !build.rest.some((a) => /^--(?:print$|list(?:=|$))/.test(a.value)))
+    return "docker buildx bake, whose targets it cannot read";
 }
 var MIN_TOTAL = 8000000000;
 var MIN_FREE = 6 * 2 ** 30;
@@ -17728,25 +17809,29 @@ async function dashboardRuns(what, environment, many) {
   return cannot(`docker inspect ${name} answered ${(err || out).trim().slice(0, 200) || `exit ${code}`}`);
 }
 var visitWith = (judge) => async (cmd, parsed, env) => {
-  const what = webBuildOf(parsed);
+  const folders = [
+    ...places(env).map((e) => e.cwd),
+    ...env.cwdUnread || env.cwdAnywhere ? [undefined] : []
+  ];
+  const what = webBuildOf(parsed, folders);
   return what ? judge(what, cmd, env) : undefined;
 };
-function webBuildOf({ args, first, name }) {
+function webBuildOf({ args, first, name }, folders) {
   if (DOCKERS.has(name))
-    return webBuild(args, name === "docker-compose");
+    return webBuild(args, name === "docker-compose", folders);
   const compose = portlessCompose(name, args);
   if (compose)
-    return webBuild(compose, true);
-  if (first && (first.unknown || marked(first.value)) && webBuild(args, false))
-    return webBuild(args, false);
+    return webBuild(compose, true, folders);
+  if (first && (first.unknown || marked(first.value)) && webBuild(args, false, folders))
+    return webBuild(args, false, folders);
   if (PRINTERS.has(name) || name === "ssh")
     return;
-  const nested = args.findIndex((a, j) => DOCKERS.has(program(a.value)) && webBuild(args.slice(j + 1), program(a.value) === "docker-compose"));
+  const nested = args.findIndex((a, j) => DOCKERS.has(program(a.value)) && webBuild(args.slice(j + 1), program(a.value) === "docker-compose", folders));
   if (nested !== -1)
-    return webBuild(args.slice(nested + 1), program(args[nested].value) === "docker-compose");
+    return webBuild(args.slice(nested + 1), program(args[nested].value) === "docker-compose", folders);
 }
 var BARE3 = (command) => command.replace(/[\\'"]/g, "");
-var BUILDS = /build|compose/;
+var BUILDS = /bake|build|compose/;
 var candidate4 = (command) => command.includes("$'") || BUILDS.test(BARE3(command));
 var buildCall = (command) => /\bdocker/i.test(BARE3(command)) && BUILDS.test(BARE3(command));
 async function inspect11(raw, environment) {
@@ -17767,6 +17852,7 @@ async function inspect11(raw, environment) {
   const directory = typeof cwd === "string" ? cwd : undefined;
   const fresh = () => ({
     cwd: directory,
+    cwdSure: directory,
     files: new Map,
     known: knownVariables(command, environment, directory),
     process: environment,
@@ -17932,7 +18018,7 @@ if (false) {}
 // scripts/hooks/no-ours-merge.ts
 var SUBS = new Set(["merge", "pull"]);
 var VERIFIED = new Set(["commit", "merge", "pull"]);
-var SHORT_TAKES = new Set(["F", "X", "m", "o", "s"]);
+var SHORT_TAKES2 = new Set(["F", "X", "m", "o", "s"]);
 var ATTACHED = new Set(["S", "j", "u"]);
 var ALIAS_DEPTH = 8;
 var SEQUENCE2 = /\{[^{}]*\.\.[^{}]*\}/;
@@ -17996,7 +18082,7 @@ function walk2(sub, args) {
         off = "-n";
       else if (ATTACHED.has(letter))
         break;
-      else if ((commit ? COMMIT_SHORT : SHORT_TAKES).has(letter)) {
+      else if ((commit ? COMMIT_SHORT : SHORT_TAKES2).has(letter)) {
         if (c === v.length - 1)
           k = value(k + 1);
         break;
@@ -18029,7 +18115,7 @@ function strategies(args) {
       const letter = v[c];
       if (ATTACHED.has(letter))
         break;
-      if (!SHORT_TAKES.has(letter))
+      if (!SHORT_TAKES2.has(letter))
         continue;
       const attached = v.slice(c + 1);
       const value = attached ? { ...args[k], value: attached } : args[++k];
@@ -18309,7 +18395,7 @@ var gitRuns = (w, sub) => {
   const long = /^--([^=]+)/.exec(w)?.[1];
   return long !== undefined && long !== "text" && GIT_RUN_NAMES.some((n) => n.startsWith(long));
 };
-var REMOTE = /^[A-Za-z0-9_][\w.-]*$/;
+var REMOTE2 = /^[A-Za-z0-9_][\w.-]*$/;
 var FETCH_OPTIONS = new Set([
   "--all",
   "--force",
@@ -18415,7 +18501,7 @@ function gitAllows(words, folder, lookup, environment) {
   if (sub === "fetch") {
     const options = rest.filter((w) => w.startsWith("-"));
     const [source, ...refs] = rest.filter((w) => !w.startsWith("-"));
-    return options.every((w) => FETCH_OPTIONS.has(w) || /^--depth=\d+$/.test(w)) && (source === undefined || REMOTE.test(source) || GITHUB_URL2.test(source)) && refs.every(plain);
+    return options.every((w) => FETCH_OPTIONS.has(w) || /^--depth=\d+$/.test(w)) && (source === undefined || REMOTE2.test(source) || GITHUB_URL2.test(source)) && refs.every(plain);
   }
   if (sub === "clone")
     return rest.length === 2 && GITHUB_URL2.test(rest[0]) && plain(rest[1]);
