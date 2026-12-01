@@ -513,3 +513,19 @@ describe("quiet hours (#2887)", () => {
     }
   })
 })
+
+describe("playground wa relink --restore (#3313)", () => {
+  test("puts the set-aside link back, and refuses when there is none", async () => {
+    const { data } = machine("")
+    const wa_ = join(data, "whatsapp")
+    mkdirSync(join(wa_, "auth.1000.old"))
+    writeFileSync(join(wa_, "auth.1000.old", "creds.json"), JSON.stringify({ registered: true }))
+    const restored = await wa(data, ["relink", "--restore"])
+    expect(restored.code).toBe(0)
+    expect(restored.out).toContain("auth.1000.old")
+    expect(statSync(join(wa_, "auth", "creds.json")).isFile()).toBe(true)
+    const again = await wa(data, ["relink", "--restore"])
+    expect(again.code).toBe(1)
+    expect(again.out).toContain("no set-aside link")
+  })
+})

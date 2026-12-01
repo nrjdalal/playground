@@ -39,6 +39,7 @@
         "$TURBO_ROOT$/api/hono/src/lib/usage/prices.ts",
         "$TURBO_ROOT$/api/hono/src/lib/yard/client.ts",
         "$TURBO_ROOT$/api/hono/src/lib/yard/keychain.ts",
+        "$TURBO_ROOT$/extensions/core/skills/code-review-loop/scripts/state.ts",
         "$TURBO_ROOT$/scripts/hooks/**/*.ts",
         "$TURBO_ROOT$/scripts/ops/optimizer/*.ts",
         "$TURBO_ROOT$/scripts/roster-statuses.json",
