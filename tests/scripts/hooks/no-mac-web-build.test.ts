@@ -158,6 +158,12 @@ describe("a web image build on the Mac is refused while the live dashboard's Pos
     ],
     ["a short-flag cluster ending in f", "docker build -qf web/next/Dockerfile ."],
     ["a short-flag cluster with the Dockerfile attached", "docker build -qfweb/next/Dockerfile ."],
+    ["a context it cannot read beside a relative -f", 'docker build -f Dockerfile "$U"'],
+    [
+      "a remote context in a variable beside a relative -f",
+      'U=https://github.com/o/r.git#main:web/next; docker build -f Dockerfile "$U"',
+    ],
+    ["a context it cannot read beside the api's -f", 'docker build -f api/hono/Dockerfile "$X"'],
     ["a context on stdin beside -f", "docker build -f Dockerfile - < ctx.tar"],
     ["a git URL context", "docker build https://github.com/o/r.git#main:web/next"],
     ["a git URL context with no ref", "docker build https://github.com/o/r.git#:web/next"],
@@ -251,6 +257,10 @@ describe("every other build runs, and asks Docker nothing", () => {
       "docker build -f ./api/../api/hono/Dockerfile .",
     ],
     ["the api Dockerfile in another case", "docker build -f API/hono/dockerfile ."],
+    [
+      "the api Dockerfile with the api's folder as context",
+      "docker build -f api/hono/Dockerfile api/hono",
+    ],
     [
       "a doubled -f whose last one is the api's",
       "docker build -f web/next/Dockerfile -f api/hono/Dockerfile .",
