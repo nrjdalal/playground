@@ -133,6 +133,28 @@ describe("a web image build on the Mac is refused while the live dashboard's Pos
     ["compose build web-start", "docker compose build web-start"],
     ["compose up of web-vite", "docker compose up -d web-vite"],
     ["compose run web-start", "docker compose run --rm web-start sh"],
+    ["-f= with the Dockerfile attached", "docker build -f=web/next/Dockerfile ."],
+    ["a doubled slash", "docker build -f web//next/Dockerfile ."],
+    ["a ./ inside the path", "docker build -f web/next/./Dockerfile ."],
+    ["./ before and inside the path", "docker build -f ./web/./next/Dockerfile ."],
+    ["a .. inside the path", "docker build -f web/next/../next/Dockerfile ."],
+    ["a lowercase dockerfile, on a case-blind disk", "docker build -f web/next/dockerfile ."],
+    ["an uppercase folder, on a case-blind disk", "docker build -f WEB/next/Dockerfile ."],
+    ["the default Dockerfile of a web app's context", "docker build web/next"],
+    [
+      "the default Dockerfile past the build's options",
+      "docker build -t x --target runner web/start/",
+    ],
+    [
+      "a Dockerfile relative to a web app's folder",
+      "cd web/next && docker build -f Dockerfile ../..",
+    ],
+    ["a default Dockerfile from a web app's folder", "cd web/next && docker build ."],
+    ["buildx bake, whose targets it cannot read", "docker buildx bake web"],
+    ["docker bake", "docker bake"],
+    ["-f - with the Dockerfile on stdin", "docker build -f - . < web/next/Dockerfile"],
+    ["a context of - with the Dockerfile on stdin", "docker build - < web/next/Dockerfile"],
+    ["a relative Dockerfile in a folder it cannot read", 'cd "$X" && docker build -f Dockerfile .'],
   ])("%s", async (_, command) => {
     const { bash, calls } = dashboard("running")
     const reason = await bash(command)
@@ -155,6 +177,15 @@ describe("a refusal names the Dockerfile or service it read", () => {
     ["docker compose up -d api web", "docker compose up of the web service"],
     ["docker compose build", "docker compose build of every service, web's among them"],
     ["docker compose build $SERVICE", "docker compose build of a service it cannot read"],
+    ["docker build -f=web/next/Dockerfile .", "docker build -f web/next/Dockerfile"],
+    ["docker build web/next", "docker build web/next, whose default Dockerfile is a web app's"],
+    ["docker buildx bake web", "docker buildx bake, whose targets it cannot read"],
+    ["docker build -f - .", "docker build with its Dockerfile on stdin, which it cannot read"],
+    ["docker build -", "docker build with its Dockerfile on stdin, which it cannot read"],
+    [
+      'cd "$X" && docker build -f Dockerfile .',
+      "docker build -f Dockerfile in a folder it cannot read",
+    ],
   ])("%s", async (command, what) => {
     expect(await dashboard("running").bash(command)).toStartWith(
       `no-mac-web-build hook refuses ${what}: `,
@@ -176,6 +207,21 @@ describe("every other build runs, and asks Docker nothing", () => {
     ["web/start's help", "docker build -f web/start/Dockerfile --help"],
     ["a printed web/start build", "echo docker build -f web/start/Dockerfile ."],
     ["a web/start build over ssh", "ssh root@203.0.113.7 docker build -f web/start/Dockerfile ."],
+    ["the api Dockerfile as -f=", "docker build -f=api/hono/Dockerfile ."],
+    ["the default Dockerfile of the api's context", "docker build api/hono"],
+    ["the repo root's default Dockerfile", "docker build ."],
+    ["an image tagged like a web app", "docker build -t web/next:dev -f api/hono/Dockerfile ."],
+    ["a tag like a web app with the default Dockerfile", "docker build --tag web/next ."],
+    ["an option's value under a web app", "docker build --iidfile web/next/id api/hono"],
+    [
+      "a Dockerfile relative to the api's folder",
+      "cd api/hono && docker build -f Dockerfile ../..",
+    ],
+    ["bake's help", "docker buildx bake --help"],
+    [
+      "a Dockerfile named like a web one in a deeper folder",
+      "docker build -f web/next/sub/Dockerfile .",
+    ],
     ["a build sent to the box", "bash ~/.playground/ops/runner-host/ci.sh web HEAD"],
     ["a build over ssh", "ssh root@203.0.113.7 docker compose build web"],
     ["up with --no-build", "docker compose up -d --no-build web"],
