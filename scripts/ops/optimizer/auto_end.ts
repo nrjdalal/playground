@@ -290,47 +290,84 @@ export async function worktreesOf(
 // A Bash call that may make a folder with git: a clone, a worktree add or a worktree move.
 const MAKES = /\b(?:clone|worktree)\b/
 
-// The folders a session's own Bash calls made with git clone, worktree add or worktree move that sit directly in a .claude/worktrees folder, the leads worktree aside, and still exist, the last made first, so a worktree goes before the clone it hangs off; a folder it only entered or read is none of them.
+type Part = {
+  id?: unknown
+  input?: { command?: unknown }
+  is_error?: unknown
+  name?: unknown
+  tool_use_id?: unknown
+  type?: unknown
+} | null
+
+// The folders a session's own Bash calls made with git clone, worktree add or worktree move, a call whose result reads as an error aside, that sit directly in a .claude/worktrees folder, the leads worktree aside, and still exist, the last made first, so a worktree goes before the clone it hangs off; a folder it only entered or read, or a clone's or a move's source, is none of them.
 async function madeBy(sessionId: string, projectsDir: string): Promise<string[]> {
   const made: string[] = []
   for (const rel of new Bun.Glob(`*/${sessionId}.jsonl`).scanSync({ cwd: projectsDir })) {
     const text = await Bun.file(join(projectsDir, rel))
       .text()
       .catch(() => "")
+    const calls: { command: string; cwd?: string; id: unknown }[] = []
+    const failed = new Set<unknown>()
     for (const line of text.split("\n")) {
-      if (!line.includes('"tool_use"') || !MAKES.test(line)) continue
-      type Part = { input?: { command?: unknown }; name?: unknown; type?: unknown } | null
+      const use = line.includes('"tool_use"') && MAKES.test(line)
+      if (!use && !(line.includes('"tool_result"') && line.includes('"is_error":true'))) continue
       let entry: { cwd?: unknown; message?: { content?: Part[] } }
       try {
         entry = JSON.parse(line)
       } catch {
         continue
       }
-      const parts = Array.isArray(entry.message?.content) ? entry.message.content : []
-      for (const part of parts)
+      const cwd = typeof entry.cwd === "string" ? entry.cwd : undefined
+      for (const part of Array.isArray(entry.message?.content) ? entry.message.content : []) {
+        if (part?.type === "tool_result" && part.is_error === true) failed.add(part.tool_use_id)
         if (
           part?.type === "tool_use" &&
           part.name === "Bash" &&
           typeof part.input?.command === "string"
         )
-          made.push(
-            ...(await gitMade(
-              part.input.command,
-              typeof entry.cwd === "string" ? entry.cwd : undefined,
-            )),
-          )
+          calls.push({ command: part.input.command, cwd, id: part.id })
+      }
     }
+    for (const call of calls)
+      if (!failed.has(call.id)) made.push(...(await gitMade(call.command, call.cwd)))
   }
   return [...new Set(made.toReversed())].filter(
-    (dir) =>
-      basename(dirname(dir)) === "worktrees" &&
-      basename(dirname(dirname(dir))) === ".claude" &&
-      basename(dir) !== basename(LEADS_WORKTREE) &&
-      existsSync(dir),
+    (dir) => inWorktrees(dir) && basename(dir) !== basename(LEADS_WORKTREE) && existsSync(dir),
   )
 }
 
-// The operands of each git clone, worktree add and worktree move one command runs, resolved against the folder it ran in and its -C, as the hooks' shell reader reads them, a variable set once on the line read through its value; one it cannot read is none.
+// Whether a folder sits directly in a .claude/worktrees folder, any checkout's.
+const inWorktrees = (dir: string) =>
+  basename(dirname(dir)) === "worktrees" && basename(dirname(dirname(dir))) === ".claude"
+
+// git's global options and those of clone and worktree add that take the next word as their value (git clone --help, git worktree --help), so no value reads as an operand.
+const MAKE_TAKES = new Set([
+  ...GIT_TAKES,
+  "--branch",
+  "--bundle-uri",
+  "--config",
+  "--depth",
+  "--filter",
+  "--jobs",
+  "--origin",
+  "--reason",
+  "--reference",
+  "--reference-if-able",
+  "--revision",
+  "--separate-git-dir",
+  "--server-option",
+  "--shallow-exclude",
+  "--shallow-since",
+  "--template",
+  "--upload-pack",
+  "-B",
+  "-b",
+  "-j",
+  "-o",
+  "-u",
+])
+
+// The folder each git clone, worktree add and worktree move one command runs makes: clone's directory, else its repository's last part, worktree add's path and worktree move's new path, resolved against the folder it ran in and its -C, as the hooks' shell reader reads them, a variable set once on the line read through its value; one it cannot read is none.
 async function gitMade(command: string, cwd: string | undefined): Promise<string[]> {
   const out: string[] = []
   const lexed = lex(command)
@@ -347,20 +384,22 @@ async function gitMade(command: string, cwd: string | undefined): Promise<string
   await run(lexed, env, async (cmd, { args, name }, here) => {
     if (name !== "git") return
     const valueOf = (w: Word) => heldWord(w, here, steadyAt(cmd))?.value ?? w.value
-    const { flags, positionals } = parseFlags(args, GIT_TAKES)
-    const [sub, verb] = positionals.map((w) => w.value)
-    const operands =
+    const { flags, positionals } = parseFlags(args, MAKE_TAKES)
+    const [sub, verb, ...rest] = positionals.map(valueOf)
+    const repo = sub === "clone" ? verb : undefined
+    const target =
       sub === "clone"
-        ? positionals.slice(1)
-        : sub === "worktree" && (verb === "add" || verb === "move")
-          ? positionals.slice(2)
-          : []
+        ? (rest[0] ?? (repo && !marked(repo) ? basename(repo).replace(/\.git$/, "") : undefined))
+        : sub === "worktree" && verb === "add"
+          ? rest[0]
+          : sub === "worktree" && verb === "move"
+            ? rest[1]
+            : undefined
     const dirs = flags.filter((f) => f.name === "-C").map((f) => (f.value ? valueOf(f.value) : ""))
     // a relative path reads only against the folder the reader proved the shell is in
     const base = dirs.some(marked) ? undefined : here.cwdSure
-    for (const value of operands.map(valueOf))
-      if (!marked(value) && (isAbsolute(value) || base))
-        out.push(resolve(base ?? "/", ...dirs, value))
+    if (target && !marked(target) && (isAbsolute(target) || base))
+      out.push(resolve(base ?? "/", ...dirs, target))
     return undefined
   }).catch(() => undefined)
   return out
@@ -546,7 +585,8 @@ export async function cleanWorktree(
   const own = repo === deps.main ? containersFor(path, deps.main, deps.live) : []
   if (repo === deps.main && !own.length)
     return `kept ${path}: not a worktree in ${join(deps.main, ".claude", "worktrees")}`
-  const holder = await deps.held(path, pr)
+  // safe-delete reads holds on a worktree in a .claude/worktrees folder alone, where a checker makes its clones
+  const holder = repo === deps.main || inWorktrees(path) ? await deps.held(path, pr) : null
   if (holder) return `kept ${path}: ${holder}`
   if (repo === deps.main) {
     // a clone with no stack record has no stack to stop, and a reviewer's clone with no node_modules cannot load dev:stop at all

@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test"
 import { existsSync, mkdirSync, mkdtempSync, realpathSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
-import { join } from "node:path"
+import { basename, dirname, join } from "node:path"
 
 import type { RmDeps } from "../../../../packages/scripts/src/playground/rm"
 import {
@@ -1752,6 +1752,84 @@ describe("cleanWorktree: each worktree a closed session used, removed with its c
     )
     expect(await worktreesOf(ended("tester"), projects, main)).toEqual([])
     expect(existsSync(clone)).toBe(true)
+  })
+
+  test.each([
+    ["a clone's source", (c: string) => `git clone --depth 1 ${c} /tmp/elsewhere`, false],
+    [
+      "a failed move's source",
+      (c: string) => `git worktree move ${c} ${dirname(c)}/review-3329`,
+      false,
+    ],
+    [
+      "a worktree add's -b branch",
+      (c: string) => `git -C ${dirname(c)} worktree add -b ${basename(c)} /tmp/elsewhere HEAD`,
+      false,
+    ],
+    [
+      "a clone git refused, its result an error",
+      (c: string) => `git clone -q https://github.com/o/z ${c}`,
+      true,
+    ],
+  ])(
+    "%s is never taken as made, though it sits in .claude/worktrees",
+    async (_what, command, error) => {
+      const { main, projects, shapes } = made()
+      const clone = shapes["test-<repo>-<n> in <main>"]
+      const lines = [
+        {
+          cwd: main,
+          message: {
+            content: [
+              { id: "toolu_1", input: { command: command(clone) }, name: "Bash", type: "tool_use" },
+            ],
+          },
+          type: "assistant",
+        },
+        ...(error
+          ? [
+              {
+                cwd: main,
+                message: {
+                  content: [
+                    {
+                      content: "fatal: destination path already exists",
+                      is_error: true,
+                      tool_use_id: "toolu_1",
+                      type: "tool_result",
+                    },
+                  ],
+                },
+                type: "user",
+              },
+            ]
+          : []),
+      ]
+      writeFileSync(
+        join(projects, "-scratch", "sess-1.jsonl"),
+        lines.map((l) => JSON.stringify(l)).join("\n"),
+      )
+      expect(await worktreesOf(ended("tester"), projects, main)).toEqual([])
+    },
+  )
+
+  test("a clone named by no directory is its repository's last part in the folder the clone ran in", async () => {
+    const { main, projects } = made()
+    const worktrees = join(main, ".claude", "worktrees")
+    const clone = join(worktrees, "z")
+    run(main, "git", "clone", "-q", join(main, "..", "remote.git"), clone)
+    const command = `cd ${worktrees} && git clone -q https://github.com/o/z.git`
+    writeFileSync(
+      join(projects, "-scratch", "sess-1.jsonl"),
+      JSON.stringify({
+        cwd: main,
+        message: {
+          content: [{ id: "toolu_1", input: { command }, name: "Bash", type: "tool_use" }],
+        },
+        type: "assistant",
+      }),
+    )
+    expect(await worktreesOf(ended("tester"), projects, main)).toEqual([clone])
   })
 
   // PG-2144: an end keeps the other checker's clone of its PR while that checker is live, so the other checker's own end takes it
