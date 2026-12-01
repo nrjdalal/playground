@@ -165,6 +165,14 @@ describe("a web image build on the Mac is refused while the live dashboard's Pos
     ],
     ["a context it cannot read beside the api's -f", 'docker build -f api/hono/Dockerfile "$X"'],
     ["a glob in the Dockerfile's name", "docker build -f web/next/Doc*file ."],
+    [
+      "a trailing empty -f, which Docker reads as none",
+      "docker build -f web/next/Dockerfile -f '' web/next",
+    ],
+    ["a trailing empty --file=", "docker build -f web/next/Dockerfile --file= web/next"],
+    ["a trailing empty -f=", "docker build -f web/next/Dockerfile -f= web/next"],
+    ["an empty -f alone", "docker build -f '' web/next"],
+    ["an empty --file= alone", "docker build --file= web/next"],
     ["a glob in the Dockerfile's folder", "docker build -f w*/next/Dockerfile ."],
     ["a glob context", "docker build w*/next"],
     ["a brace context", "docker build {web/next,x}"],
@@ -266,6 +274,7 @@ describe("every other build runs, and asks Docker nothing", () => {
       "docker build -f api/hono/Dockerfile api/hono",
     ],
     ["a glob in an option's value", "docker build --build-arg A=w* -f api/hono/Dockerfile ."],
+    ["an empty -f with the api's folder as context", "docker build -f '' api/hono"],
     ["a quoted star in the tag", "docker build -t 'w*' -f api/hono/Dockerfile ."],
     [
       "a doubled -f whose last one is the api's",
