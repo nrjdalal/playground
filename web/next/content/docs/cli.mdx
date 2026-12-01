@@ -347,7 +347,7 @@ Each runs the package script of the same name in the Dashboard's checkout, the o
 - `playground wa react <emoji> [--to alert] [--id <id>]` reacts on your latest WhatsApp message, the number in `wa.alert`'s with `--to alert`, or one of the last 24 hours by its id; the dispatcher reacts 👀 when a reply will take a while, and ✅ when none is needed.
 - `playground wa status` prints whether each number has written or been approved, whether a reply can go to it now, when you last read ops-wa's messages, whether the last alert to the number in `wa.alert` was delivered and read, each pending alert, and the newest alert's outcome with its times: handled by the owner's reaction, handled at its source, sent to the second number, or a failed send with its reason, and for a `--now-both` alert or one that reached one number alone, where it went, or where it failed.
 - `playground wa alert-set --from-owner-msg <id>` sets the second number (`wa.alert`) to the one phone number in your own WhatsApp message of that id, which ops-wa keeps for 24 hours.
-- `playground wa relink` sets the old link aside after WhatsApp logged the device out, so ops-wa's next start posts a new pairing card.
+- `playground wa relink` sets the old link aside after WhatsApp logged the device out, so ops-wa's next start posts a new pairing card; with `--restore`, run while ops-wa is stopped, it puts back the newest set-aside link WhatsApp had registered and sets the current one aside, for a link set aside when the fault was not a logout.
 
 ## Troubleshooting
 
