@@ -1,4 +1,4 @@
-import { readdir, rename } from "node:fs/promises"
+import { readdir, rename, rm } from "node:fs/promises"
 import { join } from "node:path"
 
 const SET_ASIDE = /^auth\.(\d+)\.old$/
@@ -42,5 +42,7 @@ export const restoreLink = async (
     await rename(join(dir, "auth"), join(dir, aside))
   }
   await rename(join(dir, restored), join(dir, "auth"))
+  // the logged-out marker was the set-aside link's, so it goes as relink's does, or ops-wa's start would refuse the restored link
+  await rm(join(dir, "logged-out"), { force: true })
   return aside ? { aside, restored } : { restored }
 }

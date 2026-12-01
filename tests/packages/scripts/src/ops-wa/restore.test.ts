@@ -1,5 +1,13 @@
 import { afterAll, describe, expect, test } from "bun:test"
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
@@ -44,6 +52,20 @@ describe("restoreLink", () => {
     expect(readdirSync(dir).sort()).toEqual(
       ["auth", "auth.1000.old", "auth.3000.old", `auth.${NOW}.old`].sort(),
     )
+  })
+
+  test("clears the logged-out marker of the link it sets aside, and keeps it on a refusal", async () => {
+    const dir = folder({ auth: false, "auth.1000.old": true })
+    writeFileSync(join(dir, "logged-out"), "")
+    expect(await restoreLink(dir, NOW, none)).toEqual({
+      aside: `auth.${NOW}.old`,
+      restored: "auth.1000.old",
+    })
+    expect(existsSync(join(dir, "logged-out"))).toBe(false)
+    const held = folder({ auth: false, "auth.1000.old": true }, 4242)
+    writeFileSync(join(held, "logged-out"), "")
+    await restoreLink(held, NOW, (pid) => pid === 4242)
+    expect(existsSync(join(held, "logged-out"))).toBe(true)
   })
 
   test("restores with no current link to set aside", async () => {
