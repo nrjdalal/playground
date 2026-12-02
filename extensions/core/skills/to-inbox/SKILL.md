@@ -46,6 +46,9 @@ On an update, Done types you `done`: edit the same card for more, which brings i
    | A PDF                                                | the PDF itself as one `pdf` attachment, by [HTML.md's A PDF](references/HTML.md#a-pdf)                                 |
    | A code change past a few lines                       | its patch as a file, `git diff > x.diff`, which the viewer draws as a patch view                                       |
    | A job of several steps (a plan, a lane, a PR series) | the **work status** `progress` block, on the dispatcher's one in-flight card, by [PROGRESS.md](references/PROGRESS.md) |
+   | A UI change in motion (a flash or a transition)      | its before and after video as a `gif` pair in one group, exported by the line below                                    |
+
+   A card takes a video as a gif, which it plays as an image: export each mp4 of ui-verify's Video at 10 fps and 800 px wide with `ffmpeg -i <video>.mp4 -vf "fps=10,scale=800:-1:flags=lanczos,split[a][b];[a]palettegen[p];[b][p]paletteuse" <video>.gif`, which kept a 12.7 s dashboard flow at 596 KB, far under the 10 MB a card's file takes (measured).
 
    Mermaid is to render once the Inbox takes it; until then, draw the flow in ASCII.
 
