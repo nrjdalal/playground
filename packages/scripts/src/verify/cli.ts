@@ -120,7 +120,7 @@ Checks (default: all)
                 stock width, and no row covers another, so a row never grows or draws over
                 its neighbours, and the sidebar body is never wider than it shows, so it
                 scrolls only up and down
-  screenshots   each route, full page, at 1280x800, 1782x972 and 390x844, light then dark
+  screenshots   each route, full page, at 1280x800, 1366x768 and 390x844, light then dark
                 (named -dark), named before-* or after-* by --label, each from a fresh load
                 and shot once its data is in (again when the shot leaves it loading); only
                 on a stack whose /api/health reports dashboard: fixture, since any other

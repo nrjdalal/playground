@@ -84,7 +84,7 @@ test("screenshotName names a route at a viewport, led by the side of the change 
   expect(screenshotName("/dashboard?worker=s-1", at, "after")).toBe(
     "after-dashboard-worker-s-1-1280x800.png",
   )
-  expect(screenshotName("/", { height: 972, width: 1782 }, "after")).toBe("after-home-1782x972.png")
+  expect(screenshotName("/", { height: 768, width: 1366 }, "after")).toBe("after-home-1366x768.png")
   expect(screenshotName("/dashboard", { height: 844, width: 390 }, "after", "dark")).toBe(
     "after-dashboard-390x844-dark.png",
   )
@@ -613,13 +613,13 @@ describe("screenshot", () => {
 
   test("the sidebar counts as drawn only once a menu of the nav reads ready and none reads loading", () => {
     expect(SIDEBAR_READY[0]).toBe("--fn")
-    expect(sidebarDrawn(1782, [])).toBe(false)
-    expect(sidebarDrawn(1782, ["nav ready", "nav loading"])).toBe(false)
-    expect(sidebarDrawn(1782, ["nav ready"])).toBe(true)
+    expect(sidebarDrawn(1366, [])).toBe(false)
+    expect(sidebarDrawn(1366, ["nav ready", "nav loading"])).toBe(false)
+    expect(sidebarDrawn(1366, ["nav ready"])).toBe(true)
     // the header's dispatcher rows read ready while the nav has not drawn yet
-    expect(sidebarDrawn(1782, ["header ready"])).toBe(false)
-    expect(sidebarDrawn(1782, ["header ready", "nav ready"])).toBe(true)
-    expect(sidebarDrawn(1782, ["header loading", "nav ready"])).toBe(false)
+    expect(sidebarDrawn(1366, ["header ready"])).toBe(false)
+    expect(sidebarDrawn(1366, ["header ready", "nav ready"])).toBe(true)
+    expect(sidebarDrawn(1366, ["header loading", "nav ready"])).toBe(false)
     expect(sidebarDrawn(390, [])).toBe(true)
   })
 })
