@@ -1714,6 +1714,45 @@ describe("cleanWorktree: each worktree a closed session used, removed with its c
     }
   })
 
+  test("a made plain clone that is still the parent of a linked worktree is kept through the held check and named in its lead's line, and nothing of it moves", async () => {
+    const { main, projects, shapes, transcript } = made()
+    transcript("review-<repo>-<n> in <main>")
+    const clone = shapes["review-<repo>-<n> in <main>"]
+    const linked = join(main, ".claude", "worktrees", "review-zs-983")
+    run(clone, "git", "worktree", "add", "-q", "--detach", linked)
+    const root = dirname(main)
+    writeFileSync(join(root, "roster.json"), JSON.stringify({ agents: [] }))
+    const rm: RmDeps = {
+      clones: () => [],
+      data: root,
+      defaultBranch: () => null,
+      home: root,
+      liveBranch: () => "live/dashboard",
+      main,
+      merged: () => null,
+      mergedHead: () => null,
+      notify: () => {},
+      places: () => [],
+      prState: async () => null,
+      procs: () => [],
+      session: async () => "t",
+    }
+    const { calls, deps } = recording(main)
+    deps.held = (path, pr) => cleanupHeld(path, pr, rm)
+    const target = ended("reviewer")
+    const lines = await endOne(target, "checker-pr-done (#998 merged)", {
+      cleanup: cleanupLive(projects, async () => deps),
+      close: async () => ({ ok: true, out: "" }),
+      report: async () => {},
+      unsaved: async () => null,
+    })
+    expect(lines.map((l) => l.text)).toEqual([
+      `Ended ${target.name}: checker-pr-done (#998 merged); cleanup: kept ${clone}: ${clone} is a clone whose linked worktrees ${linked} still use it: playground rm --worktree removes each of them first`,
+    ])
+    expect(calls).toEqual([])
+    expect(existsSync(linked)).toBe(true)
+  })
+
   test("a review-<n> worktree of <other checkout> goes through that checkout's own git, whose worktree list then no longer names it", async () => {
     const { main, other, projects, shapes, transcript } = made()
     transcript("review-<n> in <other checkout>")
