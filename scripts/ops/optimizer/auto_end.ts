@@ -14,7 +14,8 @@ import {
   renameSync,
 } from "node:fs"
 import { appendFile, mkdir } from "node:fs/promises"
-import { basename, dirname, join } from "node:path"
+import { homedir } from "node:os"
+import { basename, dirname, isAbsolute, join, resolve } from "node:path"
 
 import { recordPath } from "../../../api/hono/src/lib/dev/stop"
 import { kindOf, managerKindOfName } from "../../../packages/config/src/kinds"
@@ -25,6 +26,8 @@ import {
   type PrRead,
   type RmDeps,
 } from "../../../packages/scripts/src/playground/rm"
+import { type Env, GIT_TAKES, lex, marked, parseFlags, run, type Word } from "../../hooks/shell"
+import { heldWord, namings, steadyNames } from "../../hooks/steady"
 import STATUSES from "../../roster-statuses.json"
 import {
   type CollectInput,
@@ -279,7 +282,127 @@ export async function worktreesOf(
   const leaves = CLONES[target.kind ?? ""]
   const n = main && leaves ? await ownPr(target.pr, main) : undefined
   if (main && leaves && n) for (const clone of clonesAt(leaves, n, main)) dirs.add(clone)
+  if (main && leaves && target.sessionId)
+    for (const made of await madeBy(target.sessionId, projectsDir)) dirs.add(made)
   return [...dirs]
+}
+
+// A Bash call that may make a folder with git: a clone, a worktree add or a worktree move.
+const MAKES = /\b(?:clone|worktree)\b/
+
+type Part = {
+  id?: unknown
+  input?: { command?: unknown }
+  is_error?: unknown
+  name?: unknown
+  tool_use_id?: unknown
+  type?: unknown
+} | null
+
+// The folders a session's own Bash calls made with git clone, worktree add or worktree move, a call whose result reads as an error aside, that sit directly in a .claude/worktrees folder, the leads worktree aside, and still exist, the last made first, so a worktree goes before the clone it hangs off; a folder it only entered or read, or a clone's or a move's source, is none of them.
+async function madeBy(sessionId: string, projectsDir: string): Promise<string[]> {
+  const made: string[] = []
+  for (const rel of new Bun.Glob(`*/${sessionId}.jsonl`).scanSync({ cwd: projectsDir })) {
+    const text = await Bun.file(join(projectsDir, rel))
+      .text()
+      .catch(() => "")
+    const calls: { command: string; cwd?: string; id: unknown }[] = []
+    const failed = new Set<unknown>()
+    for (const line of text.split("\n")) {
+      const use = line.includes('"tool_use"') && MAKES.test(line)
+      if (!use && !(line.includes('"tool_result"') && line.includes('"is_error":true'))) continue
+      let entry: { cwd?: unknown; message?: { content?: Part[] } }
+      try {
+        entry = JSON.parse(line)
+      } catch {
+        continue
+      }
+      const cwd = typeof entry.cwd === "string" ? entry.cwd : undefined
+      for (const part of Array.isArray(entry.message?.content) ? entry.message.content : []) {
+        if (part?.type === "tool_result" && part.is_error === true) failed.add(part.tool_use_id)
+        if (
+          part?.type === "tool_use" &&
+          part.name === "Bash" &&
+          typeof part.input?.command === "string"
+        )
+          calls.push({ command: part.input.command, cwd, id: part.id })
+      }
+    }
+    for (const call of calls)
+      if (!failed.has(call.id)) made.push(...(await gitMade(call.command, call.cwd)))
+  }
+  return [...new Set(made.toReversed())].filter(
+    (dir) => inWorktrees(dir) && basename(dir) !== basename(LEADS_WORKTREE) && existsSync(dir),
+  )
+}
+
+// Whether a folder sits directly in a .claude/worktrees folder, any checkout's.
+const inWorktrees = (dir: string) =>
+  basename(dirname(dir)) === "worktrees" && basename(dirname(dirname(dir))) === ".claude"
+
+// git's global options and those of clone and worktree add that take the next word as their value (git clone --help, git worktree --help), so no value reads as an operand.
+const MAKE_TAKES = new Set([
+  ...GIT_TAKES,
+  "--branch",
+  "--bundle-uri",
+  "--config",
+  "--depth",
+  "--filter",
+  "--jobs",
+  "--origin",
+  "--reason",
+  "--reference",
+  "--reference-if-able",
+  "--revision",
+  "--separate-git-dir",
+  "--server-option",
+  "--shallow-exclude",
+  "--shallow-since",
+  "--template",
+  "--upload-pack",
+  "-B",
+  "-b",
+  "-j",
+  "-o",
+  "-u",
+])
+
+// The folder each git clone, worktree add and worktree move one command runs makes: clone's directory, else its repository's last part, worktree add's path and worktree move's new path, resolved against the folder it ran in and its -C, as the hooks' shell reader reads them, a variable set once on the line read through its value; one it cannot read is none.
+async function gitMade(command: string, cwd: string | undefined): Promise<string[]> {
+  const out: string[] = []
+  const lexed = lex(command)
+  const steadyAt = steadyNames(namings(command), lexed.commands)
+  const env: Env = {
+    cwd,
+    cwdSure: cwd,
+    files: new Map(),
+    hold: (word, cmd, here) => heldWord(word, here, steadyAt(cmd)),
+    known: {},
+    process: { HOME: homedir() },
+    vars: new Map(),
+  }
+  await run(lexed, env, async (cmd, { args, name }, here) => {
+    if (name !== "git") return
+    const valueOf = (w: Word) => heldWord(w, here, steadyAt(cmd))?.value ?? w.value
+    const { flags, positionals } = parseFlags(args, MAKE_TAKES)
+    const [sub, verb, ...rest] = positionals.map(valueOf)
+    const repo = sub === "clone" ? verb : undefined
+    const target =
+      sub === "clone"
+        ? (rest[0] ?? (repo && !marked(repo) ? basename(repo).replace(/\.git$/, "") : undefined))
+        : sub === "worktree" && verb === "add"
+          ? rest[0]
+          : sub === "worktree" && verb === "move"
+            ? rest[1]
+            : undefined
+    const dirs = flags.filter((f) => f.name === "-C").map((f) => (f.value ? valueOf(f.value) : ""))
+    // a relative path reads only against the folder the reader proved the shell is in
+    const base = dirs.some(marked) ? undefined : here.cwdSure
+    if (target && !marked(target) && (isAbsolute(target) || base))
+      out.push(resolve(base ?? "/", ...dirs, target))
+    return undefined
+  }).catch(() => undefined)
+  return out
 }
 
 // A checker's clones of its PR n in .claude/worktrees: code-review-loop's for a reviewer, new-tester.md's for a tester.
@@ -413,7 +536,7 @@ export const containersFor = (
   return [`playground-${name}-db`, `playground-${name}-redis`].filter((c) => !live(c))
 }
 
-// One worktree a closed session used, cleaned once its work is saved or, for a Playground worktree, its PR has merged or closed (then through --discard to the trash, whatever it holds), a hold by its PR's number alone from another session of that PR (the merging worker, a sibling checker) not counting, and a commit pushed counts as saved (a PR's head GitHub keeps after its branch is deleted on merge): a Playground worktree's dev stack stopped, the worktree moved to the trash by playground rm (which refuses one a live session or a process holds), then its containers removed by exact name; another repo's worktree removed by git with no force flag, then pruned; then its branch deleted. The line saying what went, or why it stayed.
+// One worktree a closed session used, cleaned once its work is saved or, for a Playground worktree, its PR has merged or closed (then through --discard to the trash, whatever it holds), a hold by its PR's number alone from another session of that PR (the merging worker, a sibling checker) not counting, and a commit pushed counts as saved (a PR's head GitHub keeps after its branch is deleted on merge): a Playground worktree's dev stack stopped, the worktree moved to the trash by playground rm (which refuses one a live session or a process holds), then its containers removed by exact name, a checker's plain clone in <main>/.claude/worktrees the same way but never discarded; another repo's worktree, held the same way when it sits in a .claude/worktrees folder, removed by git with no force flag, then pruned; then a linked worktree's branch deleted. The line saying what went, or why it stayed.
 export async function cleanWorktree(
   path: string,
   reason: string,
@@ -428,7 +551,15 @@ export async function cleanWorktree(
       "--git-common-dir",
     ])) ?? ""
   ).split("\n")
-  if (!gitDir || !commonDir || gitDir === commonDir) return `kept ${path}: not a linked worktree`
+  // a checker's own git clone directly in <main>/.claude/worktrees goes whole through playground rm, never discarded
+  const plain = gitDir === commonDir
+  if (
+    !gitDir ||
+    !commonDir ||
+    (plain &&
+      (gitDir !== join(path, ".git") || dirname(path) !== join(deps.main, ".claude", "worktrees")))
+  )
+    return `kept ${path}: not a linked worktree`
   const branch = await deps.git(path, ["symbolic-ref", "--short", "-q", "HEAD"])
   if (branch === deps.liveBranch) return `kept ${path}: the live dashboard's checkout`
   const status = await deps.git(path, ["status", "--porcelain"])
@@ -445,17 +576,19 @@ export async function cleanWorktree(
       ])
   if (!status && ahead === null) return `kept ${path}: could not count its unpushed commits`
   const unsaved = status ? "uncommitted work" : Number(ahead) > 0 ? "unpushed commits" : null
-  const repo = dirname(commonDir)
-  const discard = unsaved !== null && repo === deps.main && (await deps.finished(path, pr))
+  const repo = plain ? deps.main : dirname(commonDir)
+  const discardable = !plain && repo === deps.main
+  const discard = unsaved !== null && discardable && (await deps.finished(path, pr))
   if (unsaved && !discard) return `kept ${path}: ${unsaved}`
   const gone: string[] = []
   let listed: string[] | null = []
+  const own = repo === deps.main ? containersFor(path, deps.main, deps.live) : []
+  if (repo === deps.main && !own.length)
+    return `kept ${path}: not a worktree in ${join(deps.main, ".claude", "worktrees")}`
+  // safe-delete reads holds on a worktree in a .claude/worktrees folder alone, where a checker makes its clones
+  const holder = repo === deps.main || inWorktrees(path) ? await deps.held(path, pr) : null
+  if (holder) return `kept ${path}: ${holder}`
   if (repo === deps.main) {
-    const own = containersFor(path, deps.main, deps.live)
-    if (!own.length)
-      return `kept ${path}: not a worktree in ${join(deps.main, ".claude", "worktrees")}`
-    const holder = await deps.held(path, pr)
-    if (holder) return `kept ${path}: ${holder}`
     // a clone with no stack record has no stack to stop, and a reviewer's clone with no node_modules cannot load dev:stop at all
     const stopped = existsSync(recordPath(path)) ? await deps.devStop(path) : { ok: true, out: "" }
     if (!stopped.ok && !stopped.out.includes("no stack is recorded"))
@@ -464,7 +597,7 @@ export async function cleanWorktree(
     if (who && !(await roomFor(item, deps))) return carriedLine(item)
     let moved = await deps.rm(path, reason, pr, discard, who)
     // rm's refusal of work landed on neither canary nor a branch origin holds names --discard, which a finished PR's worktree takes
-    if (!moved.ok && !discard && moved.out.includes("--discard removes it anyway"))
+    if (!moved.ok && !discard && discardable && moved.out.includes("--discard removes it anyway"))
       if (await deps.finished(path, pr)) moved = await deps.rm(path, reason, pr, true, who)
     if (!moved.ok) return `kept ${path}: ${moved.out}`
     listed = await deps.containers()
@@ -476,7 +609,8 @@ export async function cleanWorktree(
       return `kept ${path}: git worktree remove refused it`
     await deps.git(repo, ["worktree", "prune"])
   }
-  const deleted = branch ? (await deps.git(repo, ["branch", "-D", branch])) !== null : false
+  const deleted =
+    branch && !plain ? (await deps.git(repo, ["branch", "-D", branch])) !== null : false
   const containers = listed
     ? gone.length
       ? `, containers ${gone.join(", ")}`
