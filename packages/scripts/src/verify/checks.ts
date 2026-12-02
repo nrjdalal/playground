@@ -39,7 +39,7 @@ export const VIEWPORTS: Viewport[] = [
 ]
 
 // A PR's shots cover a phone too, and each viewport in both themes, so a reviewer sees every surface the change draws.
-export const SHOT_VIEWPORTS: Viewport[] = [...VIEWPORTS, { height: 844, width: 390 }]
+export const SHOT_VIEWPORTS: Viewport[] = [...VIEWPORTS, { height: 896, width: 414 }]
 export const THEMES = ["light", "dark"] as const
 export type Theme = (typeof THEMES)[number]
 

@@ -65,7 +65,7 @@ const USAGE = `Usage: bun run verify [check] [route...] [options]
 Checks (default: all)
   aside-bar     on /dashboard at 1440x900, the Inbox, Pages and each app pane, each scrolled
                 to its end, keep their last line above the tab bar floating over the aside's
-                bottom, and no layer of a pane paints over it; at 390x844 that bar, in its own row, holds Menu as its last square and clears
+                bottom, and no layer of a pane paints over it; at 414x896 that bar, in its own row, holds Menu as its last square and clears
                 the composer; at both, every square has a name and Tab reaches the bar before
                 the panes; at 1440x900, with the bar hidden, a row jump to a card low in the Inbox
                 and a focus on a hidden square leave the aside unscrolled and the bar's handle on
@@ -120,7 +120,7 @@ Checks (default: all)
                 stock width, and no row covers another, so a row never grows or draws over
                 its neighbours, and the sidebar body is never wider than it shows, so it
                 scrolls only up and down
-  screenshots   each route, full page, at 1280x800, 1366x768 and 390x844, light then dark
+  screenshots   each route, full page, at 1280x800, 1366x768 and 414x896, light then dark
                 (named -dark), named before-* or after-* by --label, each from a fresh load
                 and shot once its data is in (again when the shot leaves it loading); only
                 on a stack whose /api/health reports dashboard: fixture, since any other
@@ -132,7 +132,7 @@ Checks (default: all)
                 to end, jumps up and turns Watching; /dashboard/system loads again as a stack
                 with no roster file shows it, and each route again with the second dispatcher
                 on the roster but down; only on a fixture stack (all skips it on any other)
-  facets        on the Changelog page at 1280x800 and 390x844, every faceted filter's
+  facets        on the Changelog page at 1280x800 and 414x896, every faceted filter's
                 counts end at one x, a right-aligned column; it opens each and picks nothing
   focus-marks   on each dashboard page at 1280, every focusable control focused as a key would
                 shows it with no ring: a lit border or a fill; it names each that
@@ -151,7 +151,7 @@ Checks (default: all)
   send-top      where a second dispatcher is live, its chat's composer reads Message and the
                 chat's heading, its model and no session name, and a send there is Delivered;
                 the stream starts at the page's top edge; in each of the chat's two modes
-                at 1280x800 and 390x844. Reading: a message sent from Playground's chat
+                at 1280x800 and 414x896. Reading: a message sent from Playground's chat
                 rests 12px below its top with nothing of the step before showing, to an idle
                 session once Delivered, showing Scroll to end in no frame of it, and a second
                 one while it waits Queued and once Delivered; the up arrow rests his previous
@@ -182,11 +182,11 @@ Checks (default: all)
                 needs a fixture stack whose database is this checkout's own (with --web and
                 --api, the reply checks skip)
   changelog-entry
-                at 390x844, a Changelog link naming a merge older than its newest change
+                at 414x896, a Changelog link naming a merge older than its newest change
                 (?entry=pr-209) opens the phone's drawer on that change at first load, and Escape
                 closes it and drops ?entry= from the URL; it needs such a merge (on a fixture
                 stack, run bun run changelog fixture first)
-  slash-menu    on /dashboard at 1280x800 and 390x844, / in Playground's box opens a menu at most
+  slash-menu    on /dashboard at 1280x800 and 414x896, / in Playground's box opens a menu at most
                 7 rows tall, its rows one height, that scrolls inside itself, never runs past
                 the composer's edges, and keeps the skill the arrows reach whole in it, after
                 ArrowDown to the last skill, once more back to the first, and with a / typed
@@ -477,7 +477,7 @@ const layoutShifts = (at: Target, inAll = false) =>
   })
 
 // The phone's width as well as the dashboard's, since the composer and the stream share a short screen there.
-const CHAT_VIEWPORTS = [VIEWPORTS[0]!, { height: 844, width: 390 }]
+const CHAT_VIEWPORTS = [VIEWPORTS[0]!, { height: 896, width: 414 }]
 
 // The fixture's scratch folder the reply checks write to (fixtureDirOf): only this checkout's own stack's, so a stack named by --web and --api skips them.
 const ROOT = join(import.meta.dir, "../../../..")
@@ -610,7 +610,7 @@ const uploadKeeps = (at: Target) =>
 
 // A wide screen, where the bar floats over the panes, and a phone, where it keeps a row of its own.
 const ASIDE_WIDE = { height: 900, width: 1440 }
-const ASIDE_VIEWPORTS = [ASIDE_WIDE, { height: 844, width: 390 }]
+const ASIDE_VIEWPORTS = [ASIDE_WIDE, { height: 896, width: 414 }]
 
 // Cards the drift probe's row jump needs, enough to fill the Inbox past its pane at 1440x900 so the oldest sits low in the list, posted only into this checkout's own fixture stack and settled after.
 const ASIDE_CARDS = 3

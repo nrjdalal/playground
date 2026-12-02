@@ -85,13 +85,13 @@ test("screenshotName names a route at a viewport, led by the side of the change 
     "after-dashboard-worker-s-1-1280x800.png",
   )
   expect(screenshotName("/", { height: 768, width: 1366 }, "after")).toBe("after-home-1366x768.png")
-  expect(screenshotName("/dashboard", { height: 844, width: 390 }, "after", "dark")).toBe(
-    "after-dashboard-390x844-dark.png",
+  expect(screenshotName("/dashboard", { height: 896, width: 414 }, "after", "dark")).toBe(
+    "after-dashboard-414x896-dark.png",
   )
 })
 
 test("screenshots cover a phone and both themes", () => {
-  expect(SHOT_VIEWPORTS).toContainEqual({ height: 844, width: 390 })
+  expect(SHOT_VIEWPORTS).toContainEqual({ height: 896, width: 414 })
   expect(SHOT_VIEWPORTS).toContainEqual({ height: 800, width: 1280 })
   expect([...THEMES]).toEqual(["light", "dark"])
 })
@@ -620,7 +620,7 @@ describe("screenshot", () => {
     expect(sidebarDrawn(1366, ["header ready"])).toBe(false)
     expect(sidebarDrawn(1366, ["header ready", "nav ready"])).toBe(true)
     expect(sidebarDrawn(1366, ["header loading", "nav ready"])).toBe(false)
-    expect(sidebarDrawn(390, [])).toBe(true)
+    expect(sidebarDrawn(414, [])).toBe(true)
   })
 })
 
