@@ -201,6 +201,22 @@ describe("a multi-question ask (#1250)", () => {
     expect(named(html, "Send")).not.toBe("")
   })
 
+  // the owner steps freely and presses Send at any time: the Questionnaire's own submit then sends nothing and steps to the first question unanswered, whose error names it
+  test("steps with no pick and keeps Send on, each question holding its own hidden Answer question N first", () => {
+    const html = opened(multi)
+    expect(named(html, "Next")).not.toMatch(/\sdisabled=""/)
+    const send = named(html, "Send")
+    expect(send).not.toContain('aria-disabled="true"')
+    expect(send).not.toContain("aria-description")
+    expect(html).not.toContain("Answer every question first")
+    const errors = [...html.matchAll(/<p [^>]*data-slot="questionnaire-error"[^>]*>([^<]*)<\/p>/g)]
+    expect(errors.map(([, words]) => words)).toEqual([
+      "Answer question 1 first",
+      "Answer question 2 first",
+    ])
+    for (const [tag] of errors) expect(tag).toContain('hidden=""')
+  })
+
   // once answered the stepper is gone and its result reads one pick per question and the note; the header sits outside every QuestionnaireItem, so the result renders as a plain description, not a QuestionnaireDescription, which throws there
   test("renders its answer as one pick per question and the note once answered", () => {
     const answered = {
