@@ -1,6 +1,6 @@
 ## What it does
 
-`pr` writes a pull request's body to one template: a `## TL;DR` of a few bullets in [plain words](./plain-words.md) on top, then Summary, Evidence and Merge Danger, with `## Links` last.
+`pr` writes a pull request's body to one template: a `## TL;DR` of a few bullets in [plain words](./plain-words.md) on top, then Summary, What Matters on a PR that changes code, Evidence and Merge Danger, with `## Links` last.
 The template is the whole skill: it holds the shape and what each section is for, and leaves what goes in it to the session writing the body, so a body reads the same whichever session wrote it.
 
 ## When to reach for it
@@ -22,6 +22,10 @@ Abridged from [its file](../../extensions/core/skills/pr/SKILL.md):
 ## Summary
 
 <diagram, diff-sketch, or tree>
+
+## What Matters
+
+<PRs that change code: the code-only link, then one dropdown per code file, see What Matters below>
 
 ## Evidence
 
@@ -46,7 +50,7 @@ The first TL;DR bullet is load-bearing: the Changelog reads a merge's line from 
 ## Common questions
 
 **Why is this skill someone else's?**
-It is upstream's `pr` skill with a TL;DR, an Evidence note and a Links block added; core's NOTICE and the skill's CREDITS.md name its source and its credits, and a drift test holds the file to upstream plus those three blocks, so an edit beyond them fails `bun run test`.
+It is upstream's `pr` skill with a TL;DR, a What Matters block and section, an Evidence note and a Links block added; core's NOTICE and the skill's CREDITS.md name its source and its credits, and a drift test holds the file to upstream plus those blocks, so an edit beyond them fails `bun run test`.
 
 **What may a review change about a body or the template?**
 Nothing in the template: it is settled by the owner, and [code-review-loop](./code-review-loop.md) scores only that a body fills it and speaks in what the owner sees.

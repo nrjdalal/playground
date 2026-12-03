@@ -10,22 +10,35 @@ const TLDR =
 const LINKS =
   "\n\n## Links\n\n<tickets, issues it closes, docs, related PRs; a ship-now PR not titled fix( adds a line opening Owner ask: with the owner's Inbox #i id, PG issue or quoted words>"
 
-// The skill is upstream's whole, with only a few blocks Playground added: a TL;DR on top of the template, an Evidence note the gates read, and a Links block at its end. Every edit beyond them is drift, and the pinned copy is upstream's at the commit upstream/SOURCE names, so the test needs no network.
+// The skill is upstream's whole, with only a few blocks Playground added: a TL;DR on top of the template, a What Matters block and section, an Evidence note the gates read, and a Links block at its end. Every edit beyond them is drift, and the pinned copy is upstream's at the commit upstream/SOURCE names, so the test needs no network.
+const WHAT_MATTERS =
+  "## What Matters\n\n<PRs that change code: the code-only link, then one dropdown per code file, see What Matters below>\n\n"
+const WHAT_MATTERS_SECTION =
+  "### What Matters\n\nOn a PR that changes code, show the real code change first. Open with the code-only link: the commit that holds the code alone in the PR's Files tab (`https://github.com/<owner>/<repo>/pull/<n>/files/<sha>`), or the range of code commits (`/pull/<n>/files/<sha1>..<sha2>`), with its file count and +/- total. If no commit holds the code alone, leave the link out and let the dropdowns stand alone. Then give one dropdown per code file, in this form:\n\n````markdown\n<details><summary><code>PATH</code>&nbsp; $\\color{green}{\\textsf{+N}}$&nbsp; $\\color{red}{\\textsf{-N}}$</summary><p/>\n\n```diff\n<the file's real change, without its @@ lines>\n```\n\n</details>\n````\n\nLeave out tests, docs and comment-only files. Refresh the section after each push that touches code.\n\n"
 const EVIDENCE =
   "\n\nA PR whose code reads live machine state (a model server, herdr, docker, a systemd unit, the usage files) also gives one read of that code on the live layout, as a read-only run, with its output, not only the injected stub."
 
-// The three anchors the file splits on: the Summary fence, the Evidence intro, and the Merge Danger fence, each appearing once so the file splits into exactly its known pieces.
+// The anchors the file splits on: the Summary fence, the Evidence heading and section, the Evidence intro, and the Merge Danger fence, each appearing once so the file splits into exactly its known pieces.
 const top = "```markdown\n## Summary"
+const evidenceHeading = "<diagram, diff-sketch, or tree>\n\n## Evidence"
+const evidenceSection = "\n### Evidence\n"
 const evidence = "Concrete evidence that the change works. Show a before and after."
 const end = "<optional: potential ramifications of merge>\n```"
 describe("the pr skill", () => {
-  test("is upstream's SKILL.md with a TL;DR, an Evidence note and a Links block added, nothing else", async () => {
+  test("is upstream's SKILL.md with a TL;DR, a What Matters block and section, an Evidence note and a Links block added, nothing else", async () => {
     const upstream = await Bun.file(join(UPSTREAM, "SKILL.md")).text()
     expect(upstream.split(top)).toHaveLength(2)
+    expect(upstream.split(evidenceHeading)).toHaveLength(2)
+    expect(upstream.split(evidenceSection)).toHaveLength(2)
     expect(upstream.split(evidence)).toHaveLength(2)
     expect(upstream.split(end)).toHaveLength(2)
     const expected = upstream
       .replace(top, `\`\`\`markdown\n${TLDR}## Summary`)
+      .replace(
+        evidenceHeading,
+        () => `<diagram, diff-sketch, or tree>\n\n${WHAT_MATTERS}## Evidence`,
+      )
+      .replace(evidenceSection, () => `\n${WHAT_MATTERS_SECTION}### Evidence\n`)
       .replace(evidence, `${evidence}${EVIDENCE}`)
       .replace(end, `<optional: potential ramifications of merge>${LINKS}\n\`\`\``)
     expect(await Bun.file(join(SKILL, "SKILL.md")).text()).toBe(expected)
