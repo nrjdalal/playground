@@ -46,6 +46,7 @@ Abridged from [its file](../../extensions/core/skills/pr/SKILL.md):
 ```
 
 The first TL;DR bullet is load-bearing: the Changelog reads a merge's line from it, and the body gate in `bun run pr:merge` and merge-on-ready reads the body against the template it sits in.
+What Matters, on a PR that changes code, opens with the link to the commit that holds the code alone, then one dropdown per code file with its +/- counts and its diff; [the skill's own What Matters section](../../extensions/core/skills/pr/SKILL.md) holds the form.
 
 ## Common questions
 
@@ -57,7 +58,7 @@ Nothing in the template: it is settled by the owner, and [code-review-loop](./co
 
 ## It's working if
 
-- The PRs you open read in the same five sections, and a reviewer finds the proof under Evidence and the risk under Merge Danger without asking.
+- The PRs you open read in the same sections, What Matters only when they change code, and a reviewer finds the proof under Evidence and the risk under Merge Danger without asking.
 - A merge's Changelog line comes straight off the TL;DR with no second write.
 - A body whose code reads live machine state shows one read-only run of that code on the live layout, its output beside the injected stub, under Evidence.
 
