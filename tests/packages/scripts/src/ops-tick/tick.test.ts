@@ -550,7 +550,7 @@ describe("usage-limit watch", () => {
     usage(ops, "usage.json", "own@example.org", 97, writtenAt)
     usage(ops, "usage-pride.json", "pride@example.com", 100, writtenAt)
     usage(ops, "usage-spare.json", "spare@example.com", 40, writtenAt)
-    usage(ops, "usage-burst.json", "burst@example.com", 5, writtenAt, 90)
+    usage(ops, "usage-burst.json", "burst@example.com", 5, writtenAt, 100)
     usage(
       ops,
       "usage-spare-old.json",
@@ -635,6 +635,18 @@ describe("usage-limit watch", () => {
     }
     expect(tries).toEqual([1, 1, 1, 0])
     expect(lines).toEqual([[], [], [LINE], []])
+  })
+
+  test("names an account whose 5-hour window is at 95% to move to, since the gate stops a start only at 100%", async () => {
+    const ops = scratch()
+    const now = at(13, 5)
+    state(ops, now)
+    usage(ops, "usage-burst.json", "burst@example.com", 5, now, 95)
+    const { ctx, sent } = fake(ops, now)
+    await beat("usage-limit-watch").run(ctx)
+    expect(sent.map((line) => line.text)).toEqual([
+      "worker-a (own@example.org) worker-b (own@example.org) worker-other (pride@example.com) show the usage-limit screen. Move each to burst@example.com, the account with the most room (week 5%), from its handoff.",
+    ])
   })
 
   test("names no account to move to when every fresh reading is spent or a stuck session's own", async () => {

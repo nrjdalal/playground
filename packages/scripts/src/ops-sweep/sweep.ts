@@ -1,4 +1,4 @@
-import { appendFile, readdir, rm } from "node:fs/promises"
+import { appendFile, readdir } from "node:fs/promises"
 import { join } from "node:path"
 
 import { kindOf, placedKindOf, SDK_PROBE } from "@packages/config/kinds"
@@ -40,7 +40,6 @@ export const HEADROOM = 85
 export const IDLE_DB_AFTER = 7200
 export const IDLE_DB_GAP = 900
 export const NO_PR_AFTER = 900
-export const PACE_OFF_FOR = 3600
 export const PRUNE_EVERY = 21600
 export const REPEATS = 4
 export const REVIEWER_LATE = 1200
@@ -245,7 +244,7 @@ export async function forecast(ctx: Context): Promise<Record<string, ForecastEnt
   return out
 }
 
-// The accounts login-flip.py's split gives a share of new sessions while it is under 30 minutes old, as spawn.sh reads it, else usage.json's account; each by its usage.accounts label, else `account <n>` by its row, else `unlisted <n>` in the order met, never its address.
+// The accounts login-flip.py's split gives a share of new sessions while it is under 30 minutes old, else usage.json's account; each by its usage.accounts label, else `account <n>` by its row, else `unlisted <n>` in the order met, never its address.
 const pickable = async (ctx: Context): Promise<Map<string, string>> => {
   const rows = await usageAccounts(ctx)
   let unlisted = 0
@@ -302,40 +301,6 @@ const weekOf = (factory: Sample[], others: Sample[], account: string, t: number)
     reset: last.reset,
     week: Math.round((last.week + rate * (last.reset - last.t)) * 10) / 10,
   }
-}
-
-// The week pace's off switch spawn.sh reads: while an account the split can pick projects under 100% at its own reset, the sweep writes a time PACE_OFF_FOR on, never past that reset, and records the forecast it used in pace-off.json; once none does, it removes the time it wrote. A future time it did not write, one written by hand, stays as it is.
-export async function paceOff(ctx: Context): Promise<void> {
-  const file = join(ctx.data, "usage-pace-off-until")
-  const recordPath = join(here(ctx), "pace-off.json")
-  const record = await readJson<Json>(recordPath, {})
-  const held = (
-    await Bun.file(file)
-      .text()
-      .catch(() => "")
-  ).trim()
-  const handSet = held !== "" && held !== record.until
-  if (handSet && /(Z|[+-]\d\d:?\d\d)$/.test(held) && Date.parse(held) > ctx.now()) return
-  const t = seconds(ctx)
-  const factory = await samplesOf(ctx, "week-samples.jsonl")
-  const others = await samplesOf(ctx, "account-samples.jsonl")
-  const projected: Record<string, number> = {}
-  let until: number | undefined
-  for (const [account, label] of await pickable(ctx)) {
-    const week = weekOf(factory, others, account, t)
-    if (!week) continue
-    projected[label] = week.week
-    if (week.week < 100) until = Math.min(until ?? t + PACE_OFF_FOR, week.reset)
-  }
-  const at = stamp(ctx)
-  if (until === undefined) {
-    if (held && !handSet) await rm(file, { force: true })
-    await writeAtomic(recordPath, JSON.stringify({ at, forecast: projected, until: null }))
-    return
-  }
-  const iso = `${new Date(Math.floor(until) * 1000).toISOString().slice(0, 19)}Z`
-  await writeAtomic(file, `${iso}\n`)
-  await writeAtomic(recordPath, JSON.stringify({ at, forecast: projected, until: iso }))
 }
 
 // A steady beat that is not `ok` but is not a failure: up: for the tunnel, idle: for the relay, while waiting: (nothing to read yet) stays healthy for every job. The Dashboard reads this same list, its copy kept in step by a test.
@@ -881,11 +846,6 @@ export async function check(ctx: Context): Promise<string[]> {
     if (typeof entry.fiveHour === "number") figures.push(entry.fiveHour)
   }
   if (figures.length) found.push(figures.some((v) => v > HEADROOM) ? "no-headroom" : "headroom")
-  try {
-    await paceOff(ctx)
-  } catch (err) {
-    found.push(`pace-off-unwritten:${(err as { code?: string }).code ?? "Error"}`)
-  }
   return found
 }
 
