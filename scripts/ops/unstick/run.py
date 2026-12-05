@@ -438,8 +438,16 @@ def stall(live, state):
     except (OSError, ValueError):
         q = []
     prs = [str(i.get("pr")) for i in q if i.get("pr")]
-    if not prs or gh_down():
+    if not prs:
         return None
+    # gh waits while ops-tick's gh-auth beat reads it failed, since every gh start reaches a locked keyring; one log line per outage
+    down = gh_down()
+    if down:
+        if not state.get("ghDown"):
+            log(f"stall check waits: gh unreachable: {down}")
+        state["ghDown"] = True
+        return None
+    state.pop("ghDown", None)
     repo = setting("factory.repo")
     r = subprocess.run(["gh", "pr", "list", "--repo", repo, "--state", "open", "--json", "number,isDraft", "--jq", ".[] | select(.isDraft | not) | .number"], capture_output=True, text=True, timeout=60)
     held = held_prs(repo)

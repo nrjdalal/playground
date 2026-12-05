@@ -7,6 +7,7 @@ import { verdictOf } from "@packages/config/verdicts"
 import { accountKey, accountSettings, accountsOf, readPolicy, RETIRED } from "@packages/settings"
 
 import STATUSES from "../../../../scripts/roster-statuses.json"
+import { ghAuthPath, ghDown } from "../gh-read"
 import { askItemText } from "../ops-job/ask-item"
 import { leadName } from "../ops-session-resume/resume"
 import { factoryRepoOf } from "../playground/setting"
@@ -57,6 +58,9 @@ const PRUNES = [
 const WEEK_SPAN = 10800
 
 const here = (ctx: Context) => join(ctx.ops, "sweep")
+// The finding a gh caller here returns in place of its gh call while ghDown names why gh fails, as ghRead skips, since every gh start reaches a locked keyring; pass logs and tells it once per outage.
+const ghSkipped = (ctx: Context): string[] | null =>
+  ghDown(ghAuthPath(ctx.data), ctx.now()) ? ["gh-skipped"] : null
 const seconds = (ctx: Context) => ctx.now() / 1000
 const stamp = (ctx: Context) => `${new Date(ctx.now()).toISOString().slice(0, 19)}Z`
 const notifyArgv = (ctx: Context, text: string) => [
@@ -443,6 +447,8 @@ export async function lateReviewers(
   const fields =
     "state headRefName headRefOid isDraft mergeable mergeStateStatus comments(last: 100) { nodes { body } } commits(last: 1) { nodes { commit { checkSuites(first: 1, filterBy: { appId: 15368 }) { totalCount } statusCheckRollup { state contexts(first: 100) { nodes { ... on CheckRun { completedAt } ... on StatusContext { createdAt } } } } } } }"
   const [owner, name] = repo.split("/")
+  const skipped = ghSkipped(ctx)
+  if (skipped) return skipped
   const query = `{ repository(owner: "${owner}", name: "${name}") { ${[...workers.keys()].map((n) => `p${n}: pullRequest(number: ${n}) { ${fields} }`).join(" ")} } }`
   const r = await ctx.run(["gh", "api", "graphql", "-f", `query=${query}`], { timeoutMs: 60_000 })
   let pulls: Record<string, Json | null>
@@ -561,6 +567,8 @@ export async function prlessBranches(ctx: Context, agents: Json[]): Promise<stri
   }
   const branches = [...workerOf.keys()]
   const [owner, name] = repo.split("/")
+  const skipped = ghSkipped(ctx)
+  if (skipped) return skipped
   const query = `{ repository(owner: "${owner}", name: "${name}") { ${branches.map((b, i) => `b${i}: ref(qualifiedName: ${JSON.stringify(`refs/heads/${b}`)}) { associatedPullRequests { totalCount } target { ... on Commit { committedDate oid } } }`).join(" ")} } }`
   const r = await ctx.run(["gh", "api", "graphql", "-f", `query=${query}`], { timeoutMs: 60_000 })
   let refs: Record<string, Json | null>
@@ -620,6 +628,8 @@ export async function stalledPrs(ctx: Context, agents: Json[]): Promise<string[]
     .join(" ")}`
   const fields =
     "number body createdAt repository { nameWithOwner } labels(first: 20) { nodes { name } } comments(last: 100) { nodes { body createdAt } } reviews(last: 1) { nodes { submittedAt } } commits(last: 1) { nodes { commit { checkSuites(first: 10) { nodes { createdAt } } committedDate statusCheckRollup { state } } } }"
+  const skipped = ghSkipped(ctx)
+  if (skipped) return skipped
   const query = `{ search(query: ${JSON.stringify(search)}, type: ISSUE, first: 50) { nodes { ... on PullRequest { ${fields} } } } }`
   const r = await ctx.run(["gh", "api", "graphql", "-f", `query=${query}`], { timeoutMs: 60_000 })
   let prs: {

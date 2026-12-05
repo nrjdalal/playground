@@ -2883,6 +2883,14 @@ describe("gh-auth", () => {
     `echo "github.com" >&2; echo "  X Failed to log in to github.com account ${ME} (${store})" >&2; echo "  - The token in ${store} is invalid." >&2; exit 1`
   const PASSING = `echo "  ✓ Logged in to github.com account ${ME} (keyring)"; exit 0`
   const HANGING = "exec sleep 30"
+  // loginctl's sessions: the owner signed in at the desktop, or only the greeter on the seat
+  const SEATED = { loginctl: JSON.stringify([{ seat: "seat0", user: ME }]) }
+  const GREETER = {
+    loginctl: JSON.stringify([
+      { seat: "seat0", user: "gdm" },
+      { seat: null, user: ME },
+    ]),
+  }
 
   const kernAt = (date: Date) =>
     `{ sec = ${Math.floor(date.getTime() / 1000)}, usec = 0 } Sat Nov 14 05:25:54 2026\n`
@@ -2948,7 +2956,7 @@ describe("gh-auth", () => {
     expect(hung.inputs).toEqual([])
     expect(result(ops)).toMatchObject({ id: ID, ok: false, reason: GH_HANGS })
 
-    const passed = await probe(ops, at(10, 2), PASSING)
+    const passed = await probe(ops, at(10, 2), PASSING, SEATED)
     expect(waiter(ops)).toEqual([
       `gh cannot read GitHub: ${TOKEN_INVALID}`,
       "gh reads GitHub again",
@@ -3001,13 +3009,6 @@ describe("gh-auth", () => {
   })
 
   // gh-auth keyring leak: each gh start against a locked keyring with no desktop leaks fds in the keyring daemon, so the beat waits for a desktop, a boot or 6 hours
-  const GREETER = {
-    loginctl: JSON.stringify([
-      { seat: "seat0", user: "gdm" },
-      { seat: null, user: ME },
-    ]),
-  }
-  const SEATED = { loginctl: JSON.stringify([{ seat: "seat0", user: ME }]) }
 
   test("a locked keyring with no desktop starts no gh, and keeps gh-auth.json fresh with its alert", async () => {
     const ops = scratch()
