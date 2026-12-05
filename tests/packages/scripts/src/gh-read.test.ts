@@ -144,6 +144,7 @@ test("every recurring gh caller checks the probe's result before gh", () => {
   const callers: [string, string, string][] = [
     ["api/hono/src/lib/dashboard/agents.ts", "ghSkipped()", 'run(["gh", "api", "graphql"'],
     ["extensions/core/skills/code-review-loop/scripts/state.ts", "ghDown()", "Bun.spawnSync(args"],
+    ["packages/scripts/src/ops-changelog/cli.ts", "ghDown(", "return sync(ctx)"],
     ["packages/scripts/src/ops-sweep/cli.ts", "ghSkipped()", "Bun.spawn("],
     ["packages/scripts/src/playground/ci-wait.ts", "ghSkipped()", 'Bun.spawnSync(["gh"'],
     ["packages/scripts/src/pr-merge/merge.ts", "ghSkipped()", 'Bun.spawn(["gh"'],
