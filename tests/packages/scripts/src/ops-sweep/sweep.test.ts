@@ -1749,3 +1749,52 @@ describe("maybePrune", () => {
     expect(onMain.calls).toHaveLength(0)
   })
 })
+
+// gh-auth keyring leak: each gh call ops-sweep makes waits while ops-tick's gh-auth beat reads failed and fresh, as ghRead waits, since every gh start reaches the locked keyring.
+describe("gh's outage", () => {
+  const ghAuth = (ctx: Context, ok: boolean) => {
+    mkdirSync(join(ctx.ops, "tick"), { recursive: true })
+    write(join(ctx.ops, "tick", "gh-auth.json"), {
+      at: new Date(NOW - 30_000).toISOString(),
+      ok,
+      ...(ok ? {} : { reason: "sign in at the desktop to unlock the keyring" }),
+    })
+  }
+  const worker = { kind: "worker", name: "abcdef-worker", status: "working" }
+  const callers: [string, (ctx: Context) => Promise<string[]>][] = [
+    [
+      "lateReviewers",
+      (ctx) =>
+        lateReviewers(ctx, [{ ...worker, pr: "https://github.com/acme/app/pull/7" }], new Map()),
+    ],
+    ["prlessBranches", (ctx) => prlessBranches(ctx, [{ ...worker, branch: "PG-7-branch" }])],
+    ["stalledPrs", (ctx) => stalledPrs(ctx, [])],
+  ]
+  const gh = (calls: Call[]) => calls.filter((c) => c.argv[0] === "gh")
+
+  for (const [name, caller] of callers)
+    test(`${name} starts no gh while gh-auth.json reads failed and fresh, and runs it once gh reads`, async () => {
+      const down = setup()
+      ghAuth(down.ctx, false)
+      expect([name, await caller(down.ctx), gh(down.calls).length]).toEqual([
+        name,
+        ["gh-skipped"],
+        0,
+      ])
+      const up = setup()
+      ghAuth(up.ctx, true)
+      await caller(up.ctx)
+      expect([name, gh(up.calls).length]).toEqual([name, 1])
+    })
+
+  test("a pass logs gh-skipped once per outage, not once per pass", async () => {
+    const { ctx, sweep } = setup()
+    roster(ctx, [])
+    ghAuth(ctx, false)
+    let { active } = await pass(ctx, new Set(), new Set())
+    ;({ active } = await pass(ctx, active, new Set()))
+    await pass(ctx, active, new Set())
+    const lines = readFileSync(join(sweep, "sweep.log"), "utf8").split("\n")
+    expect(lines.filter((line) => line.includes("gh-skipped"))).toHaveLength(1)
+  })
+})

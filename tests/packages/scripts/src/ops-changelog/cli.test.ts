@@ -1,5 +1,7 @@
-import { describe, expect, test } from "bun:test"
-import { readFileSync } from "node:fs"
+import { afterAll, describe, expect, test } from "bun:test"
+import { randomUUID } from "node:crypto"
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { tmpdir } from "node:os"
 import { join } from "node:path"
 
 import { dataDirOf } from "../../../../../packages/env/src/data-dir"
@@ -44,5 +46,44 @@ describe("the changelog beat", () => {
     const { ctx, ran } = fake("COMMAND\nbun api/hono/src/plugins/changelog/cli.ts seed\n")
     await BEATS[0]!.run(ctx)
     expect(ran.some((argv) => argv[0] === process.execPath)).toBe(false)
+  })
+})
+
+// gh-auth keyring leak: the sync waits while ops-tick's gh-auth beat reads failed and fresh (ghDown), since every gh start reaches the locked keyring, and its log takes one line per outage.
+describe("the changelog beat while gh fails", () => {
+  const dirs: string[] = []
+  afterAll(() => {
+    for (const dir of dirs) rmSync(dir, { force: true, recursive: true })
+  })
+  const withGhAuth = (ok: boolean, reason: string) => {
+    const made = fake("COMMAND\n")
+    made.ctx.ops = mkdtempSync(join(tmpdir(), "ops-changelog-"))
+    dirs.push(made.ctx.ops)
+    mkdirSync(join(made.ctx.ops, "tick"))
+    writeFileSync(
+      join(made.ctx.ops, "tick", "gh-auth.json"),
+      JSON.stringify({ at: new Date(made.ctx.now.getTime() - 30_000).toISOString(), ok, reason }),
+    )
+    return made
+  }
+  const synced = (ran: string[][]) => ran.filter((argv) => argv[0] === process.execPath)
+  const skips = (reason: string) =>
+    readFileSync(join(dataDirOf(process.env), "dashboard-changelog.log"), "utf8")
+      .split("\n")
+      .filter((line) => line.includes(reason))
+
+  test("starts no sync while gh-auth.json reads failed and fresh, logging once per outage", async () => {
+    const reason = `sign in at the desktop to unlock the keyring ${randomUUID()}`
+    const { ctx, ran } = withGhAuth(false, reason)
+    await BEATS[0]!.run(ctx)
+    await BEATS[0]!.run(ctx)
+    expect(synced(ran)).toEqual([])
+    expect(skips(reason)).toHaveLength(1)
+  })
+
+  test("runs the sync once gh-auth.json reads ok", async () => {
+    const { ctx, ran } = withGhAuth(true, "")
+    await BEATS[0]!.run(ctx)
+    expect(synced(ran)).toHaveLength(1)
   })
 })

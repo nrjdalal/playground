@@ -2999,4 +2999,71 @@ describe("gh-auth", () => {
       expect([store, result(ops).reason]).toEqual([store, reason])
     }
   })
+
+  // gh-auth keyring leak: each gh start against a locked keyring with no desktop leaks fds in the keyring daemon, so the beat waits for a desktop, a boot or 6 hours
+  const GREETER = {
+    loginctl: JSON.stringify([
+      { seat: "seat0", user: "gdm" },
+      { seat: null, user: ME },
+    ]),
+  }
+  const SEATED = { loginctl: JSON.stringify([{ seat: "seat0", user: ME }]) }
+
+  test("a locked keyring with no desktop starts no gh, and keeps gh-auth.json fresh with its alert", async () => {
+    const ops = scratch()
+    await probe(ops, at(10, 0), failing("default"), GREETER)
+    expect(result(ops)).toMatchObject({ id: ID, ok: false, reason: KEYRING_LOCKED })
+    const skipped = await probe(ops, at(10, 1), failing("default"), GREETER)
+    expect(skipped.calls).toBe(0)
+    expect(result(ops)).toMatchObject({
+      at: at(10, 1).toISOString(),
+      by: OLD.ops,
+      id: ID,
+      ok: false,
+    })
+    expect(result(ops).reason).toContain(KEYRING_LOCKED)
+    expect(result(ops).reason).toContain("no desktop")
+    expect(skipped.inputs).toEqual([])
+    expect(waiter(ops)).toHaveLength(1)
+    const hung = scratch()
+    mkdirSync(join(hung, "tick"), { recursive: true })
+    writeFileSync(
+      join(hung, "tick", "gh-auth.json"),
+      JSON.stringify({ at: at(10, 0).toISOString(), ok: false, reason: GH_HANGS }),
+    )
+    expect((await probe(hung, at(10, 1), HANGING, GREETER)).calls).toBe(0)
+  })
+
+  test("a locked keyring is probed at once when the desktop comes up", async () => {
+    const ops = scratch()
+    await probe(ops, at(10, 0), failing("default"), GREETER)
+    expect((await probe(ops, at(10, 1), PASSING, SEATED)).calls).toBe(1)
+    expect(result(ops)).toEqual({ at: at(10, 1).toISOString(), ok: true })
+  })
+
+  test("with no desktop, a locked keyring is probed again 6 hours after its last probe", async () => {
+    const ops = scratch()
+    await probe(ops, at(10, 0), failing("default"), GREETER)
+    await probe(ops, at(10, 1), failing("default"), GREETER)
+    await probe(ops, at(15, 59), failing("default"), GREETER)
+    expect((await probe(ops, at(16, 0), failing("default"), GREETER)).calls).toBe(1)
+  })
+
+  test("a locked keyring is probed on the first beat after a boot", async () => {
+    const ops = scratch()
+    await probe(ops, at(10, 0), failing("default"), GREETER)
+    const boot = new Date(2026, 9, 19, 10, 30)
+    expect((await probe(ops, at(10, 31), failing("default"), GREETER, boot)).calls).toBe(1)
+  })
+
+  test("a gh that keeps its token outside the keyring is probed every beat while it fails", async () => {
+    const ops = scratch()
+    const calls: number[] = []
+    for (const minute of [0, 1, 2])
+      calls.push(
+        (await probe(ops, at(10, minute), failing("/home/me/.config/gh/hosts.yml"), GREETER)).calls,
+      )
+    expect(calls).toEqual([1, 1, 1])
+    expect(result(ops).reason).toBe(TOKEN_INVALID)
+  })
 })

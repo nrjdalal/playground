@@ -36,7 +36,7 @@ notified = []
 run.notify = lambda text, to="dispatcher": notified.append([to, text])
 paths = [run.CODE, run.LW, run.OPS, run.HERE]
 out = paths if call["fn"] == "paths" else getattr(run, call["fn"])(*call["args"])
-print(json.dumps({"notified": notified, "result": out} if call.get("notified") else {"result": out, "state": call["args"][0]} if call.get("state") else out))
+print(json.dumps({"notified": notified, "result": out} if call.get("notified") else {"result": out, "state": call["args"][call.get("stateArg", 0)]} if call.get("state") else out))
 `
 
 const dirs: string[] = []
@@ -51,11 +51,18 @@ const scratch = (): string => {
   return dir
 }
 
-// Every run swaps notify for a recorder, so no test sends a line; `notified` returns what it would have sent beside the result, and `state` the first argument as the call left it.
+// Every run swaps notify for a recorder, so no test sends a line; `notified` returns what it would have sent beside the result, and `state` the argument at `stateArg` (the first by default) as the call left it.
 const drive = async (
   env: Record<string, string>,
   config: string,
-  body: { args: unknown[]; at?: number; fn: string; notified?: true; state?: true },
+  body: {
+    args: unknown[]
+    at?: number
+    fn: string
+    notified?: true
+    state?: true
+    stateArg?: number
+  },
 ): Promise<unknown> => {
   const proc = Bun.spawn([...PYTHON, "-I", "-c", DRIVER, RUN_PY], {
     env: {
@@ -2557,5 +2564,77 @@ describe("the stall line", () => {
     const since = { "*": new Date(Date.now() - 5 * 3_600_000).toISOString() }
     const { notified } = await machine([3, 4], held, since)
     expect(notified.map(([, line]) => line.slice(line.indexOf("(")))).toEqual(["(#3, #4)"])
+  })
+})
+
+// gh-auth keyring leak: the stall line's gh call waits while ops-tick's gh-auth beat reads failed and fresh, as ghDown reads it, logging one line per outage
+describe("the stall line while gh fails", () => {
+  const machine = (ok: boolean) => {
+    const config = scratch()
+    storeWith(
+      join(config, "playground"),
+      {},
+      { "factory.repo": "acme/factory", "sessions.aliases": OLD_NAMES },
+    )
+    const bin = join(config, "bin")
+    mkdirSync(bin)
+    mkdirSync(join(config, "playground", "ops", "unstick"), { recursive: true })
+    mkdirSync(join(config, "playground", "ops", "tick"), { recursive: true })
+    writeFileSync(
+      join(config, "playground", "ops", "tick", "gh-auth.json"),
+      JSON.stringify({
+        at: new Date(Date.now() - 30_000).toISOString(),
+        ok,
+        ...(ok ? {} : { reason: "sign in at the desktop to unlock the keyring" }),
+      }),
+    )
+    const started = join(config, "gh-started")
+    writeFileSync(join(bin, "gh"), `#!/bin/sh\necho gh >> '${started}'\necho 3\n`)
+    chmodSync(join(bin, "gh"), 0o755)
+    writeFileSync(
+      join(config, "playground", "merge-queue.json"),
+      JSON.stringify({ queue: [{ pr: 3 }] }),
+    )
+    const heldFile = join(config, "held-prs.json")
+    writeFileSync(heldFile, JSON.stringify({ held: {} }))
+    const transcript = join(config, "t.jsonl")
+    writeFileSync(transcript, "")
+    const hourAgo = Date.now() / 1000 - 3600
+    utimesSync(transcript, hourAgo, hourAgo)
+    const env = { PATH: `${bin}:${process.env.PATH}`, PLAYGROUND_HELD_PRS: heldFile }
+    const stall = async (state: Record<string, unknown>) =>
+      (await drive(env, config, {
+        args: [[{ transcript_path: transcript }], state],
+        fn: "stall",
+        state: true,
+        stateArg: 1,
+      })) as { result: string | null; state: Record<string, unknown> }
+    const starts = () =>
+      existsSync(started) ? readFileSync(started, "utf8").trim().split("\n") : []
+    const logged = () => {
+      const log = join(config, "playground", "ops", "unstick", "unstick.log")
+      return existsSync(log)
+        ? readFileSync(log, "utf8")
+            .split("\n")
+            .filter((line) => line.includes("gh unreachable"))
+        : []
+    }
+    return { logged, stall, starts }
+  }
+
+  test("starts no gh while gh-auth.json reads failed and fresh, logging it once per outage", async () => {
+    const { logged, stall, starts } = machine(false)
+    const first = await stall({})
+    expect(first.result).toBeNull()
+    await stall(first.state)
+    expect(starts()).toEqual([])
+    expect(logged()).toHaveLength(1)
+    expect(logged()[0]).toContain("sign in at the desktop to unlock the keyring")
+  })
+
+  test("runs its gh once gh-auth.json reads ok", async () => {
+    const { stall, starts } = machine(true)
+    expect((await stall({})).result).toBe("stall 1h00m")
+    expect(starts()).toEqual(["gh"])
   })
 })
