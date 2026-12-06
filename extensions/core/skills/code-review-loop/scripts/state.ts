@@ -77,7 +77,7 @@ export const testsArgv = (
 ]
 
 // A test's path as a run names it: bun test skips a dot folder when it scans, so a .tests/ file takes a leading ./, which makes it a path rather than a filter
-export const runPath = (file: string): string => (file.startsWith(".") ? `./${file}` : file)
+export const runPath = (file: string): string => (file.startsWith(".tests/") ? `./${file}` : file)
 
 // The clone's test runner: its test:file script, else a pyproject.toml's pytest in its .venv, else none, which the merge names rather than read every file red.
 export const runnerOf = (clone: string): Runner | undefined => {
@@ -1247,10 +1247,13 @@ export const cmdMerge = (...args: string[]): void => {
           ),
         ).tests,
       ].sort()
+  // What a line names the run as: the touched tests, or the whole suite when none is touched
+  const whole = !touched.length && tests.length > 0
+  const none = whole ? `none of the whole suite's ${tests.length} tests ran` : "no touched test ran"
   const runner = runnerOf(clone)
   if (tests.length && !runner) {
     console.log(
-      `NO-RUNNER on ${baseSha.slice(0, 7)}: the clone has no test:file script and no pyproject.toml with a .venv, so no touched test ran; run them by hand by code-review-loop's touched-tests form`,
+      `NO-RUNNER on ${baseSha.slice(0, 7)}: the clone has no test:file script and no pyproject.toml with a .venv, so ${none}; run them by hand by code-review-loop's ${whole ? "The whole suite" : "touched-tests"} form`,
     )
     process.exitCode = 1
     return
@@ -1258,7 +1261,7 @@ export const cmdMerge = (...args: string[]): void => {
   const stale = tests.length && runner === "pytest" ? staleVenv(clone) : undefined
   if (stale) {
     console.log(
-      `STALE-VENV on ${baseSha.slice(0, 7)}: ${join(clone, ".venv")} points at ${stale}, outside the clone, as a moved clone's old .venv does, so no touched test ran; run ~/.playground/ops/run-slot.sh ${session} -- /usr/bin/env -C ${clone} uv sync${existsSync(join(clone, "uv.lock")) ? " --frozen" : ""}, then the merge again`,
+      `STALE-VENV on ${baseSha.slice(0, 7)}: ${join(clone, ".venv")} points at ${stale}, outside the clone, as a moved clone's old .venv does, so ${none}; run ~/.playground/ops/run-slot.sh ${session} -- /usr/bin/env -C ${clone} uv sync${existsSync(join(clone, "uv.lock")) ? " --frozen" : ""}, then the merge again`,
     )
     process.exitCode = 1
     return
@@ -1318,7 +1321,7 @@ export const cmdMerge = (...args: string[]): void => {
     if (named.length || leftOut.some((f) => cut.has(f))) return named
     unnamed.push(
       stage === "on the merge"
-        ? `on the merge, so all ${tests.length} touched tests ran again`
+        ? `on the merge, so all ${tests.length} ${whole ? "" : "touched "}tests ran again`
         : stage,
     )
     return files
@@ -1383,7 +1386,7 @@ export const cmdMerge = (...args: string[]): void => {
     process.exitCode = 1
   } else if (!together.length && !timedOut.length)
     console.log(
-      `CLEAN on ${c7}: ${touched.length || !tests.length ? `${tests.length} touched tests` : `0 touched tests, so the whole suite ran: ${tests.length} tests`}`,
+      `CLEAN on ${c7}: ${whole ? `0 touched tests, so the whole suite ran: ${tests.length} tests` : `${tests.length} touched tests`}`,
     )
   if (together.length)
     console.log(

@@ -3041,3 +3041,18 @@ test("13x merge with no touched test on a repo that has tests runs the whole sui
     `CLEAN on ${canary}: 0 touched tests, so the whole suite ran: 2 tests`,
   ])
 })
+
+test("13y merge with no touched test on a repo with tests and no runner names the whole suite it could not run, never the empty touched list (#3341)", () => {
+  const [repo, head] = mergeRepo(
+    { "b.txt": "b, from the PR\n" },
+    { "src/a.ts": "export const a = 3\n" },
+    { ...BUN_BASE, "package.json": "{}\n" },
+  )
+  const canary = git(repo, "rev-parse", "--short=7", "canary")
+  const out = runMerge(repo, head)
+  expect(out.calls).toEqual([])
+  expect(out.code).toBe(1)
+  expect(out.lines).toEqual([
+    `NO-RUNNER on ${canary}: the clone has no test:file script and no pyproject.toml with a .venv, so none of the whole suite's 1 tests ran; run them by hand by code-review-loop's The whole suite form`,
+  ])
+})
