@@ -73,8 +73,11 @@ export const testsArgv = (
         "--reporter=junit",
         `--reporter-outfile=${report}`,
       ]),
-  ...files,
+  ...(runner === "pytest" ? files : files.map(runPath)),
 ]
+
+// A test's path as a run names it: bun test skips a dot folder when it scans, so a .tests/ file takes a leading ./, which makes it a path rather than a filter
+export const runPath = (file: string): string => (file.startsWith(".") ? `./${file}` : file)
 
 // The clone's test runner: its test:file script, else a pyproject.toml's pytest in its .venv, else none, which the merge names rather than read every file red.
 export const runnerOf = (clone: string): Runner | undefined => {
@@ -851,7 +854,8 @@ export const GIT_GREP =
   /\bgit["'`]?(?:[\s,\[]+(?:["']?-[\w-]+["']?|\$?\{?[\w.$]+\}?|["'][^"'\n]*["'])){0,3}?[\s,\[]+["'`]?grep\b/
 const SCAN_PY = "rglob\\(|\\.glob\\(|os\\.walk|read_text\\("
 // A Python test that walks the whole repo, a guard reading every file's text, which names no changed path: one PR's touched tests ran green while CI went red on such a guard; a walk joins whatever paths its text names, since a root walk can still name one to skip
-const PY_TEST = /^tests\/(.+\/)?test_[^/]+\.py$/
+const pyTest = (root: string): RegExp =>
+  new RegExp(`^${root.replace(".", "\\.")}/(.+/)?test_[^/]+\\.py$`)
 export const WALKS_REPO = /ls-files|os\.walk\(|rglob\(/
 // Tests whose imported source scans the repo, so no grep of their own text finds them
 export const SCANS_THROUGH_SOURCE = [
@@ -873,10 +877,18 @@ const TEMPLATE = /^src\/(.+\/)?templates\/[^/]+\.md$/
 const DIGEST_PIN = "sha256\\(.*prompt|DIGEST"
 const PATH_CHAIN = /["'][\w./-]+["'](?:\s*\/\s*["'][\w./-]+["'])*/g
 
-export const isTest = (path: string, python: boolean): boolean => {
+// The repo's test root, read from its tree: tests/ when the tree holds it, else .tests/ when the tree holds that, else tests/
+export const testRoot = (tree: Iterable<string>): string => {
+  const paths = [...tree]
+  return paths.some((f) => f.startsWith("tests/")) || !paths.some((f) => f.startsWith(".tests/"))
+    ? "tests"
+    : ".tests"
+}
+
+export const isTest = (path: string, python: boolean, root = "tests"): boolean => {
   const name = path.split("/").at(-1)!
   return (
-    path.startsWith("tests/") &&
+    path.startsWith(`${root}/`) &&
     (name.endsWith(".test.ts") ||
       name.endsWith(".test.tsx") ||
       (python && name.startsWith("test_") && name.endsWith(".py")))
@@ -890,9 +902,9 @@ export const stemOf = (path: string): string => {
   return dot > start && /[^.]/.test(path.slice(start, dot)) ? path.slice(0, dot) : path
 }
 
-export const mirrors = (path: string): Set<string> => {
+export const mirrors = (path: string, root = "tests"): Set<string> => {
   const stem = stemOf(path)
-  return new Set([`tests/${stem}.test.ts`, `tests/${stem}.test.tsx`])
+  return new Set([`${root}/${stem}.test.ts`, `${root}/${stem}.test.tsx`])
 }
 
 const QUOTES = ['"', "'", "`"]
@@ -915,12 +927,12 @@ export const spellings = (path: string): string[] => {
   return out
 }
 
-export const spelledNear = (text: string, path: string, test: string): boolean => {
+export const spelledNear = (text: string, path: string, test: string, root = "tests"): boolean => {
   const stem = stemOf(path)
   const folder = dirname(test)
   const rel = relative(folder, stem)
   const names = [rel.startsWith("../") ? rel : `./${rel}`]
-  if (folder === join("tests", dirname(path))) names.push(basename(stem))
+  if (folder === join(root, dirname(path))) names.push(basename(stem))
   return names.some((n) =>
     new RegExp(`["']${n.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(\\.\\w+)?["']`).test(text),
   )
@@ -988,11 +1000,17 @@ export const folders = (tree: Set<string>): Set<string> => {
   return out
 }
 
-const grep = (clone: string, head: string, mode: string, patterns: string[]): Set<string> => {
+const grep = (
+  clone: string,
+  head: string,
+  root: string,
+  mode: string,
+  patterns: string[],
+): Set<string> => {
   if (!patterns.length) return new Set()
   const args = ["git", "-C", clone, "grep", "-l", mode]
   for (const p of patterns) args.push("-e", p)
-  const out = Bun.spawnSync([...args, head, "--", "tests"], { stdout: "pipe", stderr: "pipe" })
+  const out = Bun.spawnSync([...args, head, "--", root], { stdout: "pipe", stderr: "pipe" })
   const code = out.exitCode ?? 1
   if (code > 1) throw new Called(args, out.stdout.toString(), out.stderr.toString())
   return new Set(
@@ -1029,6 +1047,15 @@ const readBlobs = (
   return texts
 }
 
+// A tree's suite: its test root, whether it is a Python repo, and every test file under that root
+export const suiteOf = (
+  tree: Set<string>,
+): { python: boolean; root: string; tests: Set<string> } => {
+  const python = tree.has("pyproject.toml")
+  const root = testRoot(tree)
+  return { python, root, tests: new Set([...tree].filter((f) => isTest(f, python, root))) }
+}
+
 export const touchedTests = (clone: string, base: string, head: string): string[] => {
   const changed = io
     .run("git", "-C", clone, "diff", "--name-only", "--no-renames", "-z", `${base}...${head}`)
@@ -1040,16 +1067,16 @@ export const touchedTests = (clone: string, base: string, head: string): string[
       .split("\0")
       .filter(Boolean),
   )
-  const python = tree.has("pyproject.toml")
-  const tests = new Set([...tree].filter((f) => isTest(f, python)))
+  const { python, root, tests } = suiteOf(tree)
   const picked = new Set<string>([
-    ...[...changed].flatMap((f) => [...mirrors(f)]),
+    ...[...changed].flatMap((f) => [...mirrors(f, root)]),
     ...changed,
     ...SCANS_THROUGH_SOURCE,
   ])
   for (const f of grep(
     clone,
     head,
+    root,
     "-F",
     changed.flatMap((f) => spellings(f)),
   ))
@@ -1059,6 +1086,7 @@ export const touchedTests = (clone: string, base: string, head: string): string[
       ...grep(
         clone,
         head,
+        root,
         "-F",
         changed.map((f) => basename(stemOf(f))),
       ),
@@ -1066,19 +1094,21 @@ export const touchedTests = (clone: string, base: string, head: string): string[
   )
   const nearTexts = readBlobs(clone, head, near)
   for (const [t, text] of Object.entries(nearTexts))
-    if (changed.some((f) => spelledNear(text, f, t))) picked.add(t)
-  const tsScanCandidates = [...grep(clone, head, "-E", [SCAN_TS])].filter((f) => !f.endsWith(".py"))
+    if (changed.some((f) => spelledNear(text, f, t, root))) picked.add(t)
+  const tsScanCandidates = [...grep(clone, head, root, "-E", [SCAN_TS])].filter(
+    (f) => !f.endsWith(".py"),
+  )
   const tsScanTexts = readBlobs(clone, head, tsScanCandidates)
   for (const [f, text] of Object.entries(tsScanTexts))
     if (SCAN_RE.test(stripValues(text))) picked.add(f)
   const grepping = new Set(
-    [...grep(clone, head, "-F", ["grep"])].filter((f) => tests.has(f) && !f.endsWith(".py")),
+    [...grep(clone, head, root, "-F", ["grep"])].filter((f) => tests.has(f) && !f.endsWith(".py")),
   )
   const grepTexts = readBlobs(clone, head, grepping)
   for (const [f, text] of Object.entries(grepTexts))
     if (GIT_GREP.test(stripValues(text))) picked.add(f)
   if (python) {
-    const scanners = [...grep(clone, head, "-E", [SCAN_PY])].filter(
+    const scanners = [...grep(clone, head, root, "-E", [SCAN_PY])].filter(
       (f) => tests.has(f) && f.endsWith(".py"),
     )
     const paths = new Set([...tree, ...folders(tree)])
@@ -1086,10 +1116,10 @@ export const touchedTests = (clone: string, base: string, head: string): string[
     for (const [f, text] of Object.entries(scannerTexts))
       if (covers(scannedPaths(text, paths), changed)) picked.add(f)
     if (changed.some((f) => TEMPLATE.test(f)))
-      for (const f of grep(clone, head, "-E", [DIGEST_PIN])) picked.add(f)
+      for (const f of grep(clone, head, root, "-E", [DIGEST_PIN])) picked.add(f)
     const modules = changed.flatMap((f) => dottedName(f) ?? [])
     const leaves = [...new Set(modules.map((m) => m.split(".").at(-1)!))]
-    const importers = [...grep(clone, head, "-F", leaves)].filter(
+    const importers = [...grep(clone, head, root, "-F", leaves)].filter(
       (f) => tests.has(f) && f.endsWith(".py"),
     )
     for (const [f, text] of Object.entries(readBlobs(clone, head, importers)))
@@ -1105,7 +1135,7 @@ export const touchedTests = (clone: string, base: string, head: string): string[
       readBlobs(
         clone,
         head,
-        [...tree].filter((f) => PY_TEST.test(f)),
+        [...tree].filter((f) => pyTest(root).test(f)),
       ),
     ))
       if (WALKS_REPO.test(text)) listed.add(f)
@@ -1113,7 +1143,7 @@ export const touchedTests = (clone: string, base: string, head: string): string[
 }
 
 export const cmdTouchedTests = (clone: string, base: string, head: string): void => {
-  for (const f of touchedTests(clone, base, head)) console.log(f)
+  for (const f of touchedTests(clone, base, head)) console.log(runPath(f))
 }
 
 const LOCKS = /(^|\/)(bun\.lock|package\.json|pnpm-lock\.yaml)$/
@@ -1206,7 +1236,17 @@ export const cmdMerge = (...args: string[]): void => {
     console.log(`LOCK-CHANGED on ${baseSha.slice(0, 7)}: ${locks.join(" ")}; no tests ran`)
     return
   }
-  const tests = touchedTests(clone, baseSha, merge)
+  // An empty selection on a repo that has tests runs the whole suite, since zero tests run would read as a clean merge
+  const touched = touchedTests(clone, baseSha, merge)
+  const tests = touched.length
+    ? touched
+    : [
+        ...suiteOf(
+          new Set(
+            io.run("git", "-C", clone, "ls-tree", "-r", "--name-only", "-z", merge).split("\0"),
+          ),
+        ).tests,
+      ].sort()
   const runner = runnerOf(clone)
   if (tests.length && !runner) {
     console.log(
@@ -1342,7 +1382,9 @@ export const cmdMerge = (...args: string[]): void => {
     console.log(`CANARY-RED on ${c7}: ${canaryOnly.join(" ")}`)
     process.exitCode = 1
   } else if (!together.length && !timedOut.length)
-    console.log(`CLEAN on ${c7}: ${tests.length} touched tests`)
+    console.log(
+      `CLEAN on ${c7}: ${touched.length || !tests.length ? `${tests.length} touched tests` : `0 touched tests, so the whole suite ran: ${tests.length} tests`}`,
+    )
   if (together.length)
     console.log(
       `BATCH-RED on ${c7}: ${together.join(" ")} (merged with head ${headSha.slice(0, 7)}); open or link one issue for each by code-review-loop's step 2, never a second rerun`,
