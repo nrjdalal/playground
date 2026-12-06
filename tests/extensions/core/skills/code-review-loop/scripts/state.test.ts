@@ -2981,3 +2981,63 @@ test("io.run skips gh while the gh sign-in probe's fresh result reads failed, an
   expect(state.ghDown(data)).toBeNull()
   expect(state.GH_STALE_SECONDS * 1000).toBe(GH_STALE_MS)
 })
+
+// A repo whose suite lives in .tests/ (#3341): its root is read from the tree, and a run names each file as ./.tests/<file>, since bun test skips a dot folder when it scans
+test("10v touched-tests: a repo whose tests live in .tests/ lists them by mirror, spelling and scan, each as ./.tests/<file> (#3341)", () => {
+  const repo = scratch()
+  scratchRepo(repo, {
+    ".tests/scan.test.ts": 'readdirSync("src")\n',
+    ".tests/src/a.test.ts": "x\n",
+    ".tests/src/b.test.ts": 'import { a } from "../../src/a"\n',
+    ".tests/unrelated.test.ts": "x\n",
+    "src/a.ts": "x\n",
+  })
+  writeFiles(repo, { "src/a.ts": "y\n" })
+  git(repo, "commit", "-qam", "change")
+  const { code, listed, stderr } = touched(repo)
+  expect(code, stderr).toBe(0)
+  expect(listed).toEqual([
+    "./.tests/scan.test.ts",
+    "./.tests/src/a.test.ts",
+    "./.tests/src/b.test.ts",
+  ])
+})
+
+test("13v testsArgv names a .tests/ file as ./.tests/<file> for bun and keeps a tests/ file as it is (#3341)", () => {
+  const argv = state.testsArgv("s", "/c", [".tests/src/a.test.ts", "tests/src/b.test.ts"], "/r.xml")
+  expect(argv.slice(-2)).toEqual(["./.tests/src/a.test.ts", "tests/src/b.test.ts"])
+})
+
+test("13w merge on a .tests/ repo runs the touched .tests/ test and reads it clean (#3341)", () => {
+  const [repo, head] = mergeRepo(
+    { "src/a.ts": "export const a = 2\n" },
+    { "b.txt": "b, from canary\n" },
+    {
+      ".tests/src/a.test.ts": "green\n",
+      "b.txt": "b\n",
+      "package.json": '{"scripts":{"test:file":"bun test"}}\n',
+      "src/a.ts": "export const a = 1\n",
+    },
+  )
+  const canary = git(repo, "rev-parse", "--short=7", "canary")
+  const out = runMerge(repo, head)
+  expect(out.calls).toEqual([["probe-worker", ".tests/src/a.test.ts"]])
+  expect(out.lines).toEqual([`CLEAN on ${canary}: 1 touched tests`])
+})
+
+test("13x merge with no touched test on a repo that has tests runs the whole suite and says so, never a clean on zero tests (#3341)", () => {
+  const [repo, head] = mergeRepo(
+    { "b.txt": "b, from the PR\n" },
+    { "src/a.ts": "export const a = 3\n" },
+    {
+      ...BUN_BASE,
+      "tests/src/c.test.ts": "green\n",
+    },
+  )
+  const canary = git(repo, "rev-parse", "--short=7", "canary")
+  const out = runMerge(repo, head)
+  expect(out.calls).toEqual([["probe-worker", "tests/src/a.test.ts", "tests/src/c.test.ts"]])
+  expect(out.lines).toEqual([
+    `CLEAN on ${canary}: 0 touched tests, so the whole suite ran: 2 tests`,
+  ])
+})
