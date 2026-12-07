@@ -3005,7 +3005,7 @@ describe("gh-auth", () => {
   })
 
   test("a gh that cannot reach GitHub names the network, desktop or none, and a refused token still names the token (#3344)", async () => {
-    const greeter = JSON.stringify([{ seat: null, user: ME }])
+    const seated = JSON.stringify([{ seat: "seat0", user: ME }])
     const cases: [string, string, Answers, string][] = [
       [
         "keyring",
@@ -3016,7 +3016,7 @@ describe("gh-auth", () => {
       [
         "keyring",
         `Get "https://api.github.com/": dial tcp: lookup api.github.com: no such host`,
-        { loginctl: greeter },
+        { loginctl: seated },
         GH_OFFLINE,
       ],
       [
