@@ -186,7 +186,7 @@ Sessions that work together share a workspace as full-height columns ([SPAWN.md]
   and the guard probe (every 10 minutes: each PreToolUse guard the factory settings register run on `{}` from its bundle, else its source, without its wrapper's tail, and each that exits other than 0 or 2 named to the dispatcher with the fix, once a change of what is broken, [Restoring the main checkout](#restoring-the-main-checkout));
   `--dry` prints each beat's next due time and target, and `--once <beat>` runs one beat now.
   The gh sign-in probe runs `gh auth status -h github.com` under a 10 s cap and keeps its last result in `tick/gh-auth.json`.
-  Its first failure sends one line to Ops' waiter queue and posts one Inbox alert naming the fix: `sign in at the desktop to unlock the keyring`, `gh token invalid` or `gh hangs: keyring locked`.
+  Its first failure sends one line to Ops' waiter queue and posts one Inbox alert naming the fix: `sign in at the desktop to unlock the keyring`, `gh token invalid`, `gh hangs: keyring locked` or, when gh's error names a failed dial, `GitHub unreachable (network)`.
   It stays quiet while gh keeps failing, and the pass after it tells Ops and resolves the alert.
   While that result reads failed and is under 2 minutes old, every gh read that repeats skips gh and reads `gh unreachable`, so none floods a broken gh.
   Those reads are `ghRead` and `ghSkipped` in `packages/scripts/src/gh-read.ts` (`playground sweep`, `playground rm`, `playground ci-wait`, the train's `runGh`, ops-sweep, auto-end and the Dashboard's PR reads), `ghDown` in code-review-loop's `state.ts` and ops-tick's `shipDue`, and `gh_down` in `scripts/ops/beat.py` (ops-merge-train and ops-unstick).
