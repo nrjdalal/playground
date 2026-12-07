@@ -3032,4 +3032,31 @@ describe("gh-auth", () => {
       expect([error, result(ops).reason]).toEqual([error, reason])
     }
   })
+
+  test("a gh that hangs names the network when GitHub gives no answer, and the keyring when it answers or no curl runs (#3349)", async () => {
+    // curl's exits as measured: a proxy that never replies, a refused one, one that reads, and no curl at all
+    const cases: [string, Answers, string][] = [
+      [
+        "no answer",
+        { curl: { code: 28, err: "curl: (28) Connection timed out after 5058 milliseconds\n" } },
+        GH_OFFLINE,
+      ],
+      [
+        "refused",
+        { curl: { code: 7, err: "curl: (7) Failed to connect to 127.0.0.1 port 9\n" } },
+        GH_OFFLINE,
+      ],
+      ["answers", { curl: { code: 0 } }, GH_HANGS],
+      ["no curl", { curl: { code: 127, err: "sh: curl: command not found\n" } }, GH_HANGS],
+    ]
+    for (const [label, answers, reason] of cases) {
+      const ops = scratch()
+      const hung = await probe(ops, at(10, 0), HANGING, answers)
+      expect([label, result(ops).reason]).toEqual([label, reason])
+      expect(hung.runs.filter((argv) => argv[0] === "curl")).toHaveLength(1)
+    }
+    const ops = scratch()
+    const failed = await probe(ops, at(10, 0), failing("keyring"), { loginctl: "[]" })
+    expect(failed.runs.filter((argv) => argv[0] === "curl")).toEqual([])
+  })
 })
