@@ -352,12 +352,14 @@ export function pickedAt(day: Date | undefined, time: string, now: Date): Date |
 export const isArchived = (item: InboxItem): boolean =>
   item.answer !== null && "archivedAt" in item.answer && !("dismissedAt" in item.answer)
 
-// Pure: whether an item asks something of the owner now: an open decision or draft, an answer that failed to send, or an update not read yet. A reply took an item off his hands, so it waits on its poster alone, and one he archived waits on him moving it back.
+// Pure: whether an item asks something of the owner now: an open decision or draft, an answer that failed to send, an update not read yet, or a pinned one not resolved or sent to Done. A reply took an item off his hands, so it waits on its poster alone, and one he archived waits on him moving it back.
 export const needsYou = (item: InboxItem): boolean =>
   isArchived(item)
     ? false
     : item.kind === "update"
-      ? item.readAt === null
+      ? item.readAt === null ||
+        (item.preview?.pinned === true &&
+          !(item.answer && ("dismissedAt" in item.answer || "choice" in item.answer)))
       : (item.status === "open" && chosen(item)?.choice !== "replied") || sendFailed(item)
 
 // Pure: whether a card shows folded until he opens it: every card but one that needs an answer now, so an ask put away with Later folds until its time and a card that rises to needing him shows open.

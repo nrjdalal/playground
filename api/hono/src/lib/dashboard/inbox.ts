@@ -1598,9 +1598,13 @@ const NEEDS_YOU = (item: InboxItem, now: Date): boolean =>
   ((item.status === "open" && item.kind !== "update" && choiceOf(item) !== "replied") ||
     deliveryFailed(item))
 const UNREAD = (item: InboxItem, now: Date): boolean =>
-  item.kind === "update" && item.readAt === null && awake(item, now)
+  item.kind === "update" &&
+  (item.readAt === null ||
+    (item.preview.pinned === true &&
+      !(item.answer && ("dismissedAt" in item.answer || "choice" in item.answer)))) &&
+  awake(item, now)
 
-// Pure: the count on the Inbox tab, the open decisions and drafts and the answers that did not reach their poster, plus the unread updates; a scheduled item counts once its time arrives.
+// Pure: the count on the Inbox tab, the open decisions and drafts and the answers that did not reach their poster, plus the unread updates and the pinned ones not resolved or dismissed; a scheduled item counts once its time arrives.
 export const inboxCount = (items: InboxItem[], now = new Date()): number =>
   items.filter((item) => NEEDS_YOU(item, now) || UNREAD(item, now)).length
 
