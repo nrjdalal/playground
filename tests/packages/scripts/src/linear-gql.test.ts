@@ -31,6 +31,25 @@ describe("linearGql", () => {
     expect(error).not.toContain(KEY)
   })
 
+  test("a 200 whose body is not JSON says so", async () => {
+    const html = (async () =>
+      new Response("<html>gateway</html>", {
+        status: 200,
+        statusText: "OK",
+      })) as unknown as typeof fetch
+    expect(await linearGql(KEY, html)("{}").catch((e: Error) => e.message)).toBe(
+      "Linear 200: the body is not JSON",
+    )
+  })
+
+  test("a 200 with neither data nor errors says so", async () => {
+    const empty = (async () =>
+      Response.json({}, { status: 200, statusText: "OK" })) as unknown as typeof fetch
+    expect(await linearGql(KEY, empty)("{}").catch((e: Error) => e.message)).toBe(
+      "Linear 200: no data",
+    )
+  })
+
   test("masks the key in an error from outside Linear's answer too, and refuses with no key", async () => {
     const throwing = (async () => {
       throw new TypeError(`fetch failed for key ${KEY}`)
