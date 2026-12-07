@@ -1265,6 +1265,7 @@ const relayWatch = async (ctx: Context) => {
 }
 
 export const TOKEN_INVALID = "gh token invalid"
+export const GH_OFFLINE = "GitHub unreachable (network)"
 const BOOT_MS = 10 * 60_000
 const HOUR_MS = 60 * 60_000
 
