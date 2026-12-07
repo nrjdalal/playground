@@ -1295,6 +1295,37 @@ describe("the list", () => {
     expect(inboxOrder(items).map((i) => i.ref)).toEqual([2, 3, 7])
   })
 
+  test("a pinned update counts, read or not, until resolved or dismissed; an unpinned one until read (PG-3345)", () => {
+    const READ = "2026-10-07T11:00:00.000Z"
+    const preview = { outcome: "finding", pinned: true } as const
+    const items = [
+      item({ kind: "update", preview, readAt: READ, ref: 1 }),
+      item({
+        answer: { at: READ, by: "ops", choice: "resolved" },
+        kind: "update",
+        preview,
+        readAt: READ,
+        ref: 2,
+      }),
+      item({
+        answer: { dismissed: true, dismissedAt: READ },
+        kind: "update",
+        preview,
+        readAt: READ,
+        ref: 3,
+      }),
+      item({ answer: { dismissedAt: READ }, kind: "update", preview, readAt: READ, ref: 4 }),
+      item({ kind: "update", readAt: READ, ref: 5 }),
+    ]
+    expect(inboxCount(items)).toBe(1)
+    expect(inboxOrder(items).map((i) => i.ref)).toEqual([1, 5, 4, 3, 2])
+    const post = { from: "ops", kind: "update", preview, title: "Firefighting today" }
+    expect(inboxInputSchema.safeParse(post).success).toBe(true)
+    expect(
+      inboxInputSchema.safeParse({ ...post, preview: { ...preview, pinned: "yes" } }).success,
+    ).toBe(false)
+  })
+
   test("a scheduled item is out of the count and what needs him until its time passes, then back (Schedule)", () => {
     const snoozed = {
       answer: { snoozedUntil: "2026-10-07T12:00:00.000Z" },
