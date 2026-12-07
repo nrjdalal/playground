@@ -1288,7 +1288,7 @@ const desktopUp = async (ctx: Context): Promise<boolean> => {
   })
 }
 
-// One probe of gh's sign-in, null when it reads, else why not: past timeoutMs gh hangs, and a failure whose account line names the keyring as its store ("default" when the keyring gave no token, as a locked one gives none) with no desktop session up is the locked keyring's. ctx.run is async, so a hang holds no other beat.
+// One probe of gh's sign-in, null when it reads, else why not: past timeoutMs gh hangs, a failure whose Error line names a dial is the network's (gh calls the token invalid for any failed read), and a failure whose account line names the keyring as its store ("default" when the keyring gave no token, as a locked one gives none) with no desktop session up is the locked keyring's. ctx.run is async, so a hang holds no other beat.
 const ghProbe = async (ctx: Context, timeoutMs: number): Promise<string | null> => {
   const start = performance.now()
   const probe = await ctx
@@ -1296,6 +1296,7 @@ const ghProbe = async (ctx: Context, timeoutMs: number): Promise<string | null> 
     .catch(() => ({ code: 1, out: "" }))
   if (performance.now() - start >= timeoutMs) return GH_HANGS
   if (probe.code === 0) return null
+  if (/- Error: .*\bdial tcp\b/.test(probe.out)) return GH_OFFLINE
   return /account \S+ \((?:default|keyring)\)/.test(probe.out) && !(await desktopUp(ctx))
     ? KEYRING_LOCKED
     : TOKEN_INVALID
