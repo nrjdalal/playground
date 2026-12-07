@@ -1617,7 +1617,7 @@ export const quietIds = (items: InboxItem[], focus: { since: string } | null): s
         .filter((item) => item.kind !== "update" || item.preview.outcome !== "alert")
         .map((item) => item.id)
 
-// Pure: the list in priority order: what needs him, then unread updates, then everything else, each newest first by when it was posted (#i545); a scheduled item sleeps in with the rest until its time.
+// Pure: the list in priority order: what needs him, then unread updates and pinned ones not resolved or dismissed, then everything else, each newest first by when it was posted (#i545); a scheduled item sleeps in with the rest until its time.
 export function inboxOrder(items: InboxItem[], now = new Date()): InboxItem[] {
   const rank = (item: InboxItem) => (NEEDS_YOU(item, now) ? 0 : UNREAD(item, now) ? 1 : 2)
   return [...items].sort((a, b) => rank(a) - rank(b) || b.ref - a.ref || a.id.localeCompare(b.id))
