@@ -32,14 +32,14 @@ export const fixtureDirOf = (
   )
 }
 
-// 1280 is the narrowest desktop the dashboard promises; 1782×972 is the ui-verify skill's default, so these screenshots pair with the ones a PR already carries.
+// 1280 is the narrowest desktop the dashboard promises; 1366×768 is the ui-verify skill's default, so these screenshots pair with the ones a PR already carries.
 export const VIEWPORTS: Viewport[] = [
   { height: 800, width: 1280 },
-  { height: 972, width: 1782 },
+  { height: 768, width: 1366 },
 ]
 
 // A PR's shots cover a phone too, and each viewport in both themes, so a reviewer sees every surface the change draws.
-export const SHOT_VIEWPORTS: Viewport[] = [...VIEWPORTS, { height: 844, width: 390 }]
+export const SHOT_VIEWPORTS: Viewport[] = [...VIEWPORTS, { height: 896, width: 414 }]
 export const THEMES = ["light", "dark"] as const
 export type Theme = (typeof THEMES)[number]
 

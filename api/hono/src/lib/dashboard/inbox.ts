@@ -739,6 +739,8 @@ export const updateSchema = z.strictObject({
   attachments,
   link,
   outcome: z.enum(OUTCOMES),
+  // stays under Needs you, read or not, until its poster resolves it or the owner sends it to Done or dismisses it
+  pinned: z.boolean().optional(),
   scope,
   text: words.optional(),
 })
@@ -1596,9 +1598,13 @@ const NEEDS_YOU = (item: InboxItem, now: Date): boolean =>
   ((item.status === "open" && item.kind !== "update" && choiceOf(item) !== "replied") ||
     deliveryFailed(item))
 const UNREAD = (item: InboxItem, now: Date): boolean =>
-  item.kind === "update" && item.readAt === null && awake(item, now)
+  item.kind === "update" &&
+  (item.readAt === null ||
+    (item.preview.pinned === true &&
+      !(item.answer && ("dismissedAt" in item.answer || "choice" in item.answer)))) &&
+  awake(item, now)
 
-// Pure: the count on the Inbox tab, the open decisions and drafts and the answers that did not reach their poster, plus the unread updates; a scheduled item counts once its time arrives.
+// Pure: the count on the Inbox tab, the open decisions and drafts and the answers that did not reach their poster, plus the unread updates and the pinned ones not resolved or dismissed; a scheduled item counts once its time arrives.
 export const inboxCount = (items: InboxItem[], now = new Date()): number =>
   items.filter((item) => NEEDS_YOU(item, now) || UNREAD(item, now)).length
 
@@ -1611,7 +1617,7 @@ export const quietIds = (items: InboxItem[], focus: { since: string } | null): s
         .filter((item) => item.kind !== "update" || item.preview.outcome !== "alert")
         .map((item) => item.id)
 
-// Pure: the list in priority order: what needs him, then unread updates, then everything else, each newest first by when it was posted (#i545); a scheduled item sleeps in with the rest until its time.
+// Pure: the list in priority order: what needs him, then unread updates and pinned ones not resolved or dismissed, then everything else, each newest first by when it was posted (#i545); a scheduled item sleeps in with the rest until its time.
 export function inboxOrder(items: InboxItem[], now = new Date()): InboxItem[] {
   const rank = (item: InboxItem) => (NEEDS_YOU(item, now) ? 0 : UNREAD(item, now) ? 1 : 2)
   return [...items].sort((a, b) => rank(a) - rank(b) || b.ref - a.ref || a.id.localeCompare(b.id))

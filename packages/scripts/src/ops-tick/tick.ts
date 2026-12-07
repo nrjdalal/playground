@@ -1265,6 +1265,7 @@ const relayWatch = async (ctx: Context) => {
 }
 
 export const TOKEN_INVALID = "gh token invalid"
+export const GH_OFFLINE = "GitHub unreachable (network)"
 const BOOT_MS = 10 * 60_000
 const HOUR_MS = 60 * 60_000
 
@@ -1287,14 +1288,20 @@ const desktopUp = async (ctx: Context): Promise<boolean> => {
   })
 }
 
-// One probe of gh's sign-in, null when it reads, else why not: past timeoutMs gh hangs, and a failure whose account line names the keyring as its store ("default" when the keyring gave no token, as a locked one gives none) with no desktop session up is the locked keyring's. ctx.run is async, so a hang holds no other beat.
+// One probe of gh's sign-in, null when it reads, else why not: past timeoutMs gh hangs, the network's when a token-free curl of GitHub then fails too within 5 s (a proxy or route that never answers holds gh past the cap), else the keyring's, a curl that cannot run (126, 127 or a throw) included; a failure whose Error line names a dial is the network's (gh calls the token invalid for any failed read), and a failure whose account line names the keyring as its store ("default" when the keyring gave no token, as a locked one gives none) with no desktop session up is the locked keyring's. ctx.run is async, so a hang holds no other beat.
 const ghProbe = async (ctx: Context, timeoutMs: number): Promise<string | null> => {
   const start = performance.now()
   const probe = await ctx
     .run(["gh", "auth", "status", "-h", "github.com"], timeoutMs)
     .catch(() => ({ code: 1, out: "" }))
-  if (performance.now() - start >= timeoutMs) return GH_HANGS
+  if (performance.now() - start >= timeoutMs) {
+    const reach = await ctx
+      .run(["curl", "-sS", "-o", "/dev/null", "--max-time", "5", "https://api.github.com"], 6000)
+      .catch(() => null)
+    return reach && ![0, 126, 127].includes(reach.code) ? GH_OFFLINE : GH_HANGS
+  }
   if (probe.code === 0) return null
+  if (/- Error: .*\bdial tcp\b/.test(probe.out)) return GH_OFFLINE
   return /account \S+ \((?:default|keyring)\)/.test(probe.out) && !(await desktopUp(ctx))
     ? KEYRING_LOCKED
     : TOKEN_INVALID
