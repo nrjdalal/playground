@@ -739,6 +739,8 @@ export const updateSchema = z.strictObject({
   attachments,
   link,
   outcome: z.enum(OUTCOMES),
+  // stays under Needs you, read or not, until its poster resolves it or the owner sends it to Done or dismisses it
+  pinned: z.boolean().optional(),
   scope,
   text: words.optional(),
 })

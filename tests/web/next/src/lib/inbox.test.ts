@@ -644,6 +644,44 @@ describe("inboxView", () => {
   })
 })
 
+describe("a pinned update (PG-3345)", () => {
+  const READ = "2026-10-07T11:00:00.000Z"
+  const pinned = (ref: number, answer: Extract<InboxItem, { kind: "update" }>["answer"] = null) =>
+    item({
+      answer,
+      kind: "update",
+      preview: { outcome: "finding", pinned: true },
+      readAt: READ,
+      ref,
+    })
+
+  test("read, it still needs him and stays in the list", () => {
+    const read = pinned(1)
+    expect(needsYou(read)).toBe(true)
+    expect(inboxWaiting([read])).toEqual(["id-1"])
+    expect(inboxView([read]).shown).toEqual([read])
+  })
+
+  test("resolved by its poster, it leaves what needs him and the list", () => {
+    const resolved = pinned(2, { at: READ, by: "ops", choice: "resolved" })
+    expect(needsYou(resolved)).toBe(false)
+    expect(inboxView([resolved]).shown).toEqual([])
+  })
+
+  test("dismissed or sent to Done, it leaves what needs him and the list", () => {
+    const dismissed = pinned(3, { dismissed: true, dismissedAt: READ })
+    const done = pinned(4, { dismissedAt: READ })
+    expect([dismissed, done].filter(needsYou)).toEqual([])
+    expect(inboxView([dismissed, done]).shown).toEqual([])
+  })
+
+  test("an unpinned update leaves what needs him once read, as before", () => {
+    const read = item({ kind: "update", readAt: READ, ref: 5 })
+    expect(needsYou(read)).toBe(false)
+    expect(needsYou(item({ kind: "update", ref: 6 }))).toBe(true)
+  })
+})
+
 describe("Dismiss", () => {
   const NOW = Date.parse("2026-10-07T12:00:00.000Z")
   const ago = (ms: number) => new Date(NOW - ms).toISOString()
