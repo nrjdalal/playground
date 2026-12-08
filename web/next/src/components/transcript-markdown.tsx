@@ -439,10 +439,13 @@ export type TranscriptSurface = keyof typeof ON_BUBBLE
 export function TranscriptMarkdown({
   card = false,
   children,
+  links: own,
   on = "none",
 }: {
   card?: boolean
   children: string
+  // a card's own links for its code blocks' words, which win over the same word linked in its text
+  links?: Readonly<Record<string, string>>
   on?: TranscriptSurface
 }) {
   // an @Name that names a live agent links to its view, as the sender label does
@@ -469,7 +472,10 @@ export function TranscriptMarkdown({
     ],
     [mentions, hrefs],
   )
-  const links = useMemo(() => (card ? cardLinks(children) : null), [card, children])
+  const links = useMemo(
+    () => (card ? new Map([...cardLinks(children), ...Object.entries(own ?? {})]) : null),
+    [card, children, own],
+  )
   // Streamdown's own code and table buttons, and a raw tag a session printed, carry a native title; each loses it (untitle), so no browser box shows here
   const root = useRef<HTMLDivElement>(null)
   useEffect(() => {

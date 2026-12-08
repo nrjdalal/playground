@@ -94,6 +94,7 @@
   A drawing (a `text`, `txt` or `ascii` block, or one with no language) keeps its lines whole, its font shrinking from 12px to fit its widest line, measured with pretext, down to 10px before it scrolls sideways.
   `ASK_CODE_COLUMNS` (`@packages/config/inbox`), 72 columns, is the owner's chosen drawing width, wider than the narrowest card, which shrinks, then scrolls, any line wider than itself.
   A word in a drawing or a `diff` block links when the card's text links that same whole word once, `[#N](https://...)` under a table of PR numbers (`cardLinks` and `codeLinkParts` in `web/next/src/lib/markdown.ts`).
+  An ask or an update may also carry `preview.links`, a map of such words to https pages that links them in its code blocks alone, with no Links section in its text, a word in both taking the map's page; `bun run ask new` and `edit` refuse a map with a page that is not https, a key past 64 characters or more than 200 entries (`MAX_CARD_LINKS` in `api/hono/src/lib/dashboard/inbox.ts`).
   The word matches whole, so a longer number that starts the same stays plain;
   the word keeps the block's own colour and font and underlines on hover alone, so its column and its drawing stay as written, and a highlighted language's block (`ts`, `json`) keeps its colours and links nothing.
   A ⬛ (U+2B1B), a poster's blank the width of an emoji that lines up an emoji column, draws invisible in the same blocks, keeping its width (`visibility: hidden`, `aria-hidden`), so no outline shows on a dark card.

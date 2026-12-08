@@ -679,6 +679,17 @@ describe("links in a card's code block", () => {
     expect(ts).not.toContain("<a ")
   })
 
+  test("a card's own links map links a code block's word with no link in its text, and wins over the text's link on a clash", () => {
+    const map = (text: string, links: Record<string, string>) =>
+      decode(renderToStaticMarkup(createElement(TranscriptMarkdown, { card: true, links }, text)))
+    const own = "https://github.com/acme/app/pull/2"
+    const [onlyMap = ""] = blocks(map("```\n#2 open\n```", { "#2": own }))
+    expect(onlyMap).toContain(`href="${own}"`)
+    const [clash = ""] = blocks(map(TEXT, { "#1074": own }))
+    expect(clash).toContain(`href="${own}" rel="noopener noreferrer" target="_blank">#1074</a>`)
+    expect(clash).not.toContain(`href="${PR}"`)
+  })
+
   test("an Inbox ref in the card's words opens its card", () => {
     expect(card(TEXT)).toMatch(/<a [^>]*href="#needs-you-item-42"[^>]*>#i42<\/a> and/)
   })

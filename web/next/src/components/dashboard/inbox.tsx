@@ -575,12 +575,14 @@ function UploadMark({ item }: { item: InboxItem }) {
 }
 
 // An ask's words and files, and a read-only update's, which shows them with no Approve.
-function Shown({ preview }: { preview: Pick<InboxUpdate, "attachments" | "text"> }) {
+function Shown({ preview }: { preview: Pick<InboxUpdate, "attachments" | "links" | "text"> }) {
   return (
     <>
       {preview.text && (
         <div className={ASK_QUOTE}>
-          <TranscriptMarkdown card>{preview.text}</TranscriptMarkdown>
+          <TranscriptMarkdown card links={preview.links}>
+            {preview.text}
+          </TranscriptMarkdown>
         </div>
       )}
       {preview.attachments ? <Attachments items={preview.attachments} /> : null}
