@@ -2245,7 +2245,7 @@ export function Inbox({ viewing }: { viewing: boolean }) {
   const archived = [...(data?.archived ?? []), ...setAside].sort((a, b) => b.ref - a.ref)
   const snoozed = data?.snoozed ?? []
   // a card's #iN opens the card it names, wherever that card sits, and names its title on hover; one function per read, so a card's markdown is not parsed again on every render
-  const idOf = useMemo(() => {
+  const cardOf = useMemo(() => {
     const all = [...(data?.items ?? []), ...(data?.archived ?? []), ...(data?.snoozed ?? [])]
     const cards = new Map(all.map((item) => [item.ref, { id: item.id, title: item.title }]))
     return (ref: number) => cards.get(ref) ?? null
@@ -2381,7 +2381,7 @@ export function Inbox({ viewing }: { viewing: boolean }) {
     }
   }
   return (
-    <InboxRefsContext value={idOf}>
+    <InboxRefsContext value={cardOf}>
       <section aria-label="Inbox" className="@container flex flex-col gap-3">
         {!writes.send && <ReadOnlyLine />}
         {/* one accordion, each row an icon, its words and a count: the open items first, then the shelves, an empty row grayed and shut */}
