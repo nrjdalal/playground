@@ -6,6 +6,7 @@ import {
   type Choices,
   INSTALL_TEXT,
   multiSelect,
+  orderInboxItems,
   PEER_INSTALL_TEXT,
   PEER_POLICY,
   PEER_RULE,
@@ -40,6 +41,8 @@ import {
   RiLockPasswordLine,
   RiMoneyDollarCircleLine,
   RiProgress4Line,
+  RiPushpinFill,
+  RiPushpinLine,
   RiPuzzleLine,
   RiQuestionAnswerLine,
   RiQuestionLine,
@@ -53,6 +56,7 @@ import {
   RiSlackLine,
   RiTableLine,
   RiTicketLine,
+  RiUnpinLine,
   RiUserStarLine,
   RiWindowLine,
   RiZzzLine,
@@ -169,6 +173,7 @@ import {
   newLabel,
   outcomeLine,
   pickedAt,
+  pinItem,
   pinnedView,
   provideSecret,
   reopenable,
@@ -189,6 +194,7 @@ import {
   shelfRow,
   shelfToOpen,
   takenBy,
+  takenSpan,
   tickRow,
   updatedSince,
   upfrontLink,
@@ -1260,6 +1266,17 @@ export function InboxCard({
   // a folded row keeps its verbs, and the answers that need nothing its body holds; Seen is the band's tick, on a card in his list he has not marked read, and reading answers nothing
   const buttons = verbs(item, shelf)
   const unread = buttons.includes("seen")
+  // a pinned card leads its tab (orderInboxItems), marked by a pin at its title's end
+  const pinned = Boolean(item.pinnedAt)
+  const pinMark = pinned && (
+    <>
+      <RiPushpinFill
+        aria-hidden
+        className="text-muted-foreground mt-0.5 ml-auto size-3.5 shrink-0"
+      />
+      <span className="sr-only"> (pinned)</span>
+    </>
+  )
   // the hosted build's relay carries no read mark, so a click there leaves it to this Mac
   const read = () =>
     unread && !paused && !config.hosted ? void settle(() => markRead([item.id])) : undefined
@@ -1600,6 +1617,21 @@ export function InboxCard({
   )
   const right = (
     <div className="ml-auto flex shrink-0 gap-2">
+      {/* the relay carries no pin, so the hosted build's card leaves it to this Mac */}
+      {!config.hosted &&
+        (pinned
+          ? verb(
+              "Unpin",
+              "it goes back to its place in this tab",
+              <RiUnpinLine />,
+              () => void settle(() => pinItem(item.id, false)),
+            )
+          : verb(
+              "Pin",
+              "it stays at the top of this tab, the newest pin first",
+              <RiPushpinLine />,
+              () => void settle(() => pinItem(item.id, true)),
+            ))}
       {buttons.includes("done") &&
         verb(
           "Done",
@@ -1915,6 +1947,7 @@ export function InboxCard({
                 </span>
                 {title}
                 {unread && <span className="sr-only"> (unread)</span>}
+                {pinMark}
               </CardTitle>
               {preview && (
                 <CardDescription className="flex flex-col gap-1 text-xs [&>[data-slot=attachment-thumbs]]:mt-2">
@@ -1978,6 +2011,7 @@ export function InboxCard({
                 </span>
                 {title}
                 {unread && <span className="sr-only"> (unread)</span>}
+                {pinMark}
               </QuestionnaireTitle>
               {preview && (
                 <QuestionnaireDescription
@@ -2041,17 +2075,23 @@ function NoteBox(
 // Taking what waits behind the pill glides the rows already in view down from the top while the taken ones fade in above them, this long; nothing moves under reduced motion.
 const GLIDE_MS = 300
 
-function glide(list: HTMLElement | null, taken: number, below: HTMLElement | null) {
+// at is where the taken ones sit (takenSpan), under the pinned rows, which stay still
+function glide(
+  list: HTMLElement | null,
+  at: { count: number; first: number },
+  below: HTMLElement | null,
+) {
   if (!list || window.matchMedia("(prefers-reduced-motion: reduce)").matches) return
   const rows = [...list.children] as HTMLElement[]
-  const first = rows[0]
-  const kept = rows[taken]
+  const end = at.first + at.count
+  const first = rows[at.first]
+  const kept = rows[end]
   if (!first || !kept) return
   const by = kept.offsetTop - first.offsetTop
   const timing = { duration: GLIDE_MS, easing: "ease-out" }
-  for (const row of [...rows.slice(taken), ...(below ? [below] : [])])
+  for (const row of [...rows.slice(end), ...(below ? [below] : [])])
     row.animate([{ transform: `translateY(-${by}px)` }, { transform: "none" }], timing)
-  for (const row of rows.slice(0, taken)) row.animate([{ opacity: 0 }, { opacity: 1 }], timing)
+  for (const row of rows.slice(at.first, end)) row.animate([{ opacity: 0 }, { opacity: 1 }], timing)
 }
 
 // The pill comes in sliding down and fading in, and fades out, this long; under reduced motion it just appears and goes.
@@ -2242,8 +2282,10 @@ export function Inbox({ viewing }: { viewing: boolean }) {
   // a card moves by a verb alone: an answer its poster carries out goes to In progress, and one he dismissed or its poster closed to Done
   const { archived: setAside, done, progress, shown } = inboxView(items)
   // Archive holds what he archived, kept out of items, and what was set aside before Archive kept items open
-  const archived = [...(data?.archived ?? []), ...setAside].sort((a, b) => b.ref - a.ref)
-  const snoozed = data?.snoozed ?? []
+  const archived = orderInboxItems(
+    [...(data?.archived ?? []), ...setAside].sort((a, b) => b.ref - a.ref),
+  )
+  const snoozed = orderInboxItems(data?.snoozed ?? [])
   // a card's #iN opens the card it names, wherever that card sits, and names its title on hover; one function per read, so a card's markdown is not parsed again on every render
   const cardOf = useMemo(() => {
     const all = [...(data?.items ?? []), ...(data?.archived ?? []), ...(data?.snoozed ?? [])]
@@ -2257,7 +2299,7 @@ export function Inbox({ viewing }: { viewing: boolean }) {
     ["archived", RiArchive2Line, archived],
     ["done", RiCheckDoubleLine, done],
   ] as const
-  const { held, rows } = pinnedView(shown, order)
+  const { held, kept, rows } = pinnedView(shown, order)
   const pill = usePill(held.length)
   // the look before this one and the newest change as this one began: a card changed between the two reads Updated until he looks away and back, while one that changes as he looks shows in place
   const [look, setLook] = useState<{
@@ -2270,12 +2312,12 @@ export function Inbox({ viewing }: { viewing: boolean }) {
   const updated = (item: InboxItem) => look !== null && updatedSince(item, look.since, look.upto)
   const quiet = new Set(data?.quiet ?? [])
   const rowIds = rows.map((item) => item.id)
-  if (data && order?.join(" ") !== rowIds.join(" ")) setOrder(rowIds)
+  if (data && order?.join(" ") !== kept.join(" ")) setOrder(kept)
   // a card he moved back from Archive takes the list's top once it arrives, his own click, never behind the pill
   const [back, setBack] = useState<string | null>(null)
   if (back !== null && held.some((item) => item.id === back)) {
     setBack(null)
-    setOrder([back, ...rowIds])
+    setOrder([back, ...kept])
   }
   const paused = useMovedPause(data ? [...rowIds, ...done.map((item) => item.id)].join(" ") : null)
   const list = useRef<HTMLDivElement>(null)
@@ -2292,22 +2334,23 @@ export function Inbox({ viewing }: { viewing: boolean }) {
     window.addEventListener(OPEN_PREVIEW, open)
     return () => window.removeEventListener(OPEN_PREVIEW, open)
   }, [])
-  const taken = useRef(0)
+  const taken = useRef<string[]>([])
   const pillButton = useRef<HTMLButtonElement>(null)
   const take = () => {
     setListOpen(true)
-    taken.current = held.length
-    setOrder([...held.map((item) => item.id), ...rowIds])
+    taken.current = held.map((item) => item.id)
+    setOrder([...taken.current, ...kept])
   }
   useLayoutEffect(() => {
-    if (taken.current === 0) return
-    glide(list.current, taken.current, below.current)
+    const at = takenSpan(rowIds, taken.current)
+    if (at === null) return
+    glide(list.current, at, below.current)
     focusAfterTake(
       pillButton.current,
       document.activeElement,
-      list.current?.firstElementChild as HTMLElement | null,
+      (list.current?.children[at.first] ?? null) as HTMLElement | null,
     )?.focus({ preventScroll: true })
-    taken.current = 0
+    taken.current = []
   })
   // a link to an item (a Waiting on your inbox badge, Playground's row) scrolls the list to it once it is read
   useNeedsYouTarget(data !== undefined, (anchor, source) => {

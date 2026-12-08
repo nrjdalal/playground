@@ -71,6 +71,7 @@ import {
   ANSWER_LEAD,
   CLOCKS_STOPPED_AT,
   INSTALL_TEXT,
+  orderInboxItems,
   payloadOf,
   ROOT_STEPS,
 } from "../../../../../../packages/config/src/inbox"
@@ -3235,6 +3236,101 @@ describe.skipIf(!dockerUp())("the inbox store", () => {
         code: "CONFLICT",
         ok: false,
       })
+    })
+  })
+
+  describe("a pin (PG-3362)", () => {
+    const progress = (text: string) => ({
+      from: "builder",
+      kind: "update",
+      preview: { outcome: "finding", text },
+      title: `Pinned ${crypto.randomUUID()}`,
+    })
+
+    test("pins and unpins by id or tag, and neither reads as an edit", async () => {
+      const posted = await post(decision(PREVIEWS.ask))
+      const at = new Date("2026-12-08T10:00:00.000Z")
+      const pinned = await store.pinItem(db, `#i${posted.ref}`, true, { by: "owner", now: at })
+      expect(pinned).toMatchObject({
+        item: { pinnedAt: at.toISOString(), updatedAt: posted.updatedAt, version: posted.version },
+        ok: true,
+      })
+      expect(await store.pinItem(db, posted.id, false, { by: "owner" })).toMatchObject({
+        item: { pinnedAt: null },
+        ok: true,
+      })
+      expect(await store.pinItem(db, "#i999999", true, { by: "owner" })).toMatchObject({
+        code: "NOT_FOUND",
+        ok: false,
+      })
+    })
+
+    test("the owner's Unpin wins over a session's later pin, reads as not pinned and sorts with the unpinned, and his own Pin still lands", async () => {
+      const posted = await post(decision(PREVIEWS.ask))
+      expect(await store.pinItem(db, posted.id, true, { by: "session" })).toMatchObject({
+        ok: true,
+      })
+      expect(await store.pinItem(db, posted.id, false, { by: "owner" })).toMatchObject({
+        item: { pinnedAt: null },
+        ok: true,
+      })
+      expect(await store.pinItem(db, posted.id, true, { by: "session" })).toMatchObject({
+        code: "CONFLICT",
+        ok: false,
+      })
+      // a session's unpin leaves his Unpin as it is, so a later session pin is still refused
+      expect(await store.pinItem(db, posted.id, false, { by: "session" })).toMatchObject({
+        item: { pinnedAt: null },
+        ok: true,
+      })
+      expect((await store.pinItem(db, posted.id, true, { by: "session" })).ok).toBe(false)
+      const kept = await store.getItem(db, posted.id)
+      expect(kept?.pinnedAt).toBeNull()
+      const other = await store.pinItem(db, (await post(decision(PREVIEWS.ask))).id, true, {
+        by: "owner",
+      })
+      if (!other.ok || !kept) throw new Error("no items")
+      expect(orderInboxItems([kept, other.item]).map((item) => item.id)).toEqual([
+        other.item.id,
+        kept.id,
+      ])
+      expect(await store.pinItem(db, posted.id, true, { by: "owner" })).toMatchObject({
+        item: { pinnedAt: expect.any(String) },
+        ok: true,
+      })
+    })
+
+    test("a session's pin keeps the pin time it found", async () => {
+      const posted = await post(decision(PREVIEWS.ask))
+      const at = new Date("2026-12-08T09:00:00.000Z")
+      await store.pinItem(db, posted.id, true, { by: "owner", now: at })
+      expect(await store.pinItem(db, posted.id, true, { by: "session" })).toMatchObject({
+        item: { pinnedAt: at.toISOString() },
+        ok: true,
+      })
+    })
+
+    test("stays through an edit and through an edit that reopens a Done update as unread", async () => {
+      const ask = await post(decision(PREVIEWS.ask))
+      await store.pinItem(db, ask.id, true, { by: "owner" })
+      const edited = await store.editItem(db, ask.id, decision(PREVIEWS.delete))
+      expect(edited).toMatchObject({ item: { pinnedAt: expect.any(String) }, ok: true })
+      const update = await post(progress("40%"))
+      await store.pinItem(db, update.id, true, { by: "owner" })
+      expect(await store.dismissItems(db, [update.id])).toBe(1)
+      const reopened = await store.editItem(db, update.id, {
+        ...progress("80%"),
+        title: update.title,
+      })
+      expect(reopened).toMatchObject({
+        item: { pinnedAt: expect.any(String), readAt: null },
+        ok: true,
+        reopened: true,
+      })
+      const listed = await store.listItems(db)
+      expect(listed.items.find((item) => item.id === update.id)?.pinnedAt).toEqual(
+        expect.any(String),
+      )
     })
   })
 

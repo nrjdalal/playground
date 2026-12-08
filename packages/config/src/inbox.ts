@@ -368,12 +368,13 @@ export type InboxPlace = {
   rank: string | null
 }
 
-// Pure: the cards, pinned first, each group's unranked first in the order given (today's order, since the sort is stable), then its ranked by rank; a rank compares by code point here, never in ORDER BY, whose collation can read the same keys differently.
+// Pure: the cards, pinned first with the newest pin on top, then each group's unranked first in the order given (today's order, since the sort is stable), then its ranked by rank; a rank compares by code point here, never in ORDER BY, whose collation can read the same keys differently.
 export function orderInboxItems<T extends InboxPlace>(items: T[]): T[] {
   const byRank = (a: T, b: T): number =>
     a.rank === b.rank ? 0 : a.rank === null ? -1 : b.rank === null ? 1 : a.rank < b.rank ? -1 : 1
+  const pinned = (item: T): number => (item.pinnedAt ? Date.parse(item.pinnedAt) : 0)
   return [...items].sort(
-    (a, b) => Number(a.pinnedAt === null) - Number(b.pinnedAt === null) || byRank(a, b),
+    (a, b) => Number(!a.pinnedAt) - Number(!b.pinnedAt) || pinned(b) - pinned(a) || byRank(a, b),
   )
 }
 
