@@ -580,12 +580,14 @@ function UploadMark({ item }: { item: InboxItem }) {
 }
 
 // An ask's words and files, and a read-only update's, which shows them with no Approve.
-function Shown({ preview }: { preview: Pick<InboxUpdate, "attachments" | "text"> }) {
+function Shown({ preview }: { preview: Pick<InboxUpdate, "attachments" | "links" | "text"> }) {
   return (
     <>
       {preview.text && (
         <div className={ASK_QUOTE}>
-          <TranscriptMarkdown card>{preview.text}</TranscriptMarkdown>
+          <TranscriptMarkdown card links={preview.links}>
+            {preview.text}
+          </TranscriptMarkdown>
         </div>
       )}
       {preview.attachments ? <Attachments items={preview.attachments} /> : null}
@@ -2277,11 +2279,11 @@ export function Inbox({ viewing }: { viewing: boolean }) {
     [...(data?.archived ?? []), ...setAside].sort((a, b) => b.ref - a.ref),
   )
   const snoozed = orderInboxItems(data?.snoozed ?? [])
-  // a card's #iN opens the card it names, wherever that card sits; one function per read, so a card's markdown is not parsed again on every render
-  const idOf = useMemo(() => {
+  // a card's #iN opens the card it names, wherever that card sits, and names its title on hover; one function per read, so a card's markdown is not parsed again on every render
+  const cardOf = useMemo(() => {
     const all = [...(data?.items ?? []), ...(data?.archived ?? []), ...(data?.snoozed ?? [])]
-    const ids = new Map(all.map((item) => [item.ref, item.id]))
-    return (ref: number) => ids.get(ref) ?? null
+    const cards = new Map(all.map((item) => [item.ref, { id: item.id, title: item.title }]))
+    return (ref: number) => cards.get(ref) ?? null
   }, [data])
   // the shelves under the open items, each row's place, icon and cards, the place its key in the accordion and for a link to a shelved card
   const shelves = [
@@ -2414,7 +2416,7 @@ export function Inbox({ viewing }: { viewing: boolean }) {
     }
   }
   return (
-    <InboxRefsContext value={idOf}>
+    <InboxRefsContext value={cardOf}>
       <section aria-label="Inbox" className="@container flex flex-col gap-3">
         {!writes.send && <ReadOnlyLine />}
         {/* one accordion, each row an icon, its words and a count: the open items first, then the shelves, an empty row grayed and shut */}
