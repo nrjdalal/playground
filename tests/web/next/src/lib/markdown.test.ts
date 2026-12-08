@@ -253,6 +253,14 @@ describe("codeLinkParts", () => {
     expect(codeLinkParts("#1073 open", links)).toEqual(["#1073 open"])
   })
 
+  test("a black square is a blank, kept as written, with its emoji presentation mark", () => {
+    expect(codeLinkParts("\u2B1B Name  \u2B1B\uFE0F", new Map())).toEqual([
+      { blank: "\u2B1B" },
+      " Name  ",
+      { blank: "\u2B1B\uFE0F" },
+    ])
+  })
+
   test("a word that only partly matches stays plain", () => {
     expect(codeLinkParts("#10740 x#1074 #i42a", links)).toEqual(["#10740 x#1074 #i42a"])
   })

@@ -642,6 +642,7 @@ describe("links in a card's code block", () => {
   const PR = "https://github.com/acme/app/pull/1074"
   const TEXT = [
     "```",
+    "\u2B1B PR      state    item",
     "#1074   merged   #i42",
     "#10740  open     #i7",
     "```",
@@ -671,6 +672,9 @@ describe("links in a card's code block", () => {
       `<a class="hover:underline" href="${PR}" rel="noopener noreferrer" target="_blank">#1074</a>   merged   <a class="hover:underline" href="#needs-you-item-42">#i42</a>`,
     )
     expect(drawing).toContain("#10740  open     #i7")
+    expect(drawing).toContain(
+      '<span aria-hidden="true" class="invisible">\u2B1B</span> PR      state',
+    )
     expect(diff).toContain(`<a class="hover:underline" href="${PR}"`)
     expect(ts).not.toContain("<a ")
   })
@@ -684,5 +688,6 @@ describe("links in a card's code block", () => {
     expect(blocks(transcript(TEXT))).toEqual(blocks(transcript(TEXT.split("\nSee")[0] ?? "")))
     expect(blocks(transcript(TEXT)).join("")).not.toContain("<a ")
     expect(transcript(TEXT)).not.toContain("needs-you")
+    expect(transcript(TEXT)).not.toContain("invisible")
   })
 })

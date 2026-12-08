@@ -284,7 +284,7 @@ function FencedCode({
   const drawing = card && DRAWING.has(language)
   const pre = useRef<HTMLPreElement>(null)
   const em = useWidestEm(code, drawing, pre)
-  // a card's drawing or diff links the words its text links; a highlighted language keeps its colours, so stays plain
+  // a card's drawing or diff links the words its text links and hides its blanks; a highlighted language keeps its colours, so stays plain
   const links = use(CodeLinksContext)
   const linked = links && (DRAWING.has(language) || language === "diff") ? links : null
   const raw = linked ? code.split("\n") : []
@@ -339,6 +339,13 @@ function CodeLinks({ parts }: { parts: ReturnType<typeof codeLinkParts> }) {
   const idOf = use(InboxRefsContext)
   return parts.map((part, index) => {
     if (typeof part === "string") return part
+    // a blank keeps its width with nothing drawn, so its column lines up with no outline showing
+    if ("blank" in part)
+      return (
+        <span aria-hidden className="invisible" key={index}>
+          {part.blank}
+        </span>
+      )
     if ("ref" in part) {
       const id = idOf?.(part.ref)
       if (!id) return part.text

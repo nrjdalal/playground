@@ -104,6 +104,7 @@ On an update, Done types you `done`: edit the same card for more, which brings i
 Draw each code or ASCII line up to `ASK_CODE_COLUMNS` (`packages/config/src/inbox.ts`), 72 columns, the owner's chosen drawing width, an emoji counted as two.
 The card shows a drawing at its 12px code size, and on a card narrower than its widest line shrinks the font to fit, down to 10px, before it scrolls sideways.
 Keep a drawing compact: several items or events go in a table, one row per item, over a tall chain of one event per line.
+Line up a column of emoji with ⬛ (U+2B1B) as the blank in a row with no emoji, such as the header: it takes an emoji's width, and the card draws it invisible inside a code block.
 A picture that still runs past the width becomes a table of three columns or fewer, or bullets.
 A `progress` block's lines are free of the width, since the card draws its bars at the card's own width ([PROGRESS.md](references/PROGRESS.md)).
 
