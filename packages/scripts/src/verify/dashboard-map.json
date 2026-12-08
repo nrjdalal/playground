@@ -21,6 +21,7 @@
         "POST /api/v1/inbox/:id/answer",
         "POST /api/v1/inbox/dismiss",
         "POST /api/v1/inbox/read",
+        "POST /api/v1/inbox/:id/pin",
         "POST /api/v1/inbox/:id/reply",
         "POST /api/v1/inbox/:id/retry",
         "POST /api/v1/inbox/:id/reveal",

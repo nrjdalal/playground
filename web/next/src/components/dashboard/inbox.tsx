@@ -6,6 +6,7 @@ import {
   type Choices,
   INSTALL_TEXT,
   multiSelect,
+  orderInboxItems,
   PEER_INSTALL_TEXT,
   PEER_POLICY,
   PEER_RULE,
@@ -40,6 +41,8 @@ import {
   RiLockPasswordLine,
   RiMoneyDollarCircleLine,
   RiProgress4Line,
+  RiPushpinFill,
+  RiPushpinLine,
   RiPuzzleLine,
   RiQuestionAnswerLine,
   RiQuestionLine,
@@ -53,6 +56,7 @@ import {
   RiSlackLine,
   RiTableLine,
   RiTicketLine,
+  RiUnpinLine,
   RiUserStarLine,
   RiWindowLine,
   RiZzzLine,
@@ -169,6 +173,7 @@ import {
   newLabel,
   outcomeLine,
   pickedAt,
+  pinItem,
   pinnedView,
   provideSecret,
   reopenable,
@@ -1258,6 +1263,17 @@ export function InboxCard({
   // a folded row keeps its verbs, and the answers that need nothing its body holds; Seen is the band's tick, on a card in his list he has not marked read, and reading answers nothing
   const buttons = verbs(item, shelf)
   const unread = buttons.includes("seen")
+  // a pinned card leads its tab (orderInboxItems), marked by a pin at its title's end
+  const pinned = Boolean(item.pinnedAt)
+  const pinMark = pinned && (
+    <>
+      <RiPushpinFill
+        aria-hidden
+        className="text-muted-foreground mt-0.5 ml-auto size-3.5 shrink-0"
+      />
+      <span className="sr-only"> (pinned)</span>
+    </>
+  )
   // the hosted build's relay carries no read mark, so a click there leaves it to this Mac
   const read = () =>
     unread && !paused && !config.hosted ? void settle(() => markRead([item.id])) : undefined
@@ -1598,6 +1614,21 @@ export function InboxCard({
   )
   const right = (
     <div className="ml-auto flex shrink-0 gap-2">
+      {/* the relay carries no pin, so the hosted build's card leaves it to this Mac */}
+      {!config.hosted &&
+        (pinned
+          ? verb(
+              "Unpin",
+              "it goes back to its place in this tab",
+              <RiUnpinLine />,
+              () => void settle(() => pinItem(item.id, false)),
+            )
+          : verb(
+              "Pin",
+              "it stays at the top of this tab, the newest pin first",
+              <RiPushpinLine />,
+              () => void settle(() => pinItem(item.id, true)),
+            ))}
       {buttons.includes("done") &&
         verb(
           "Done",
@@ -1913,6 +1944,7 @@ export function InboxCard({
                 </span>
                 {title}
                 {unread && <span className="sr-only"> (unread)</span>}
+                {pinMark}
               </CardTitle>
               {preview && (
                 <CardDescription className="flex flex-col gap-1 text-xs [&>[data-slot=attachment-thumbs]]:mt-2">
@@ -1976,6 +2008,7 @@ export function InboxCard({
                 </span>
                 {title}
                 {unread && <span className="sr-only"> (unread)</span>}
+                {pinMark}
               </QuestionnaireTitle>
               {preview && (
                 <QuestionnaireDescription
@@ -2240,8 +2273,10 @@ export function Inbox({ viewing }: { viewing: boolean }) {
   // a card moves by a verb alone: an answer its poster carries out goes to In progress, and one he dismissed or its poster closed to Done
   const { archived: setAside, done, progress, shown } = inboxView(items)
   // Archive holds what he archived, kept out of items, and what was set aside before Archive kept items open
-  const archived = [...(data?.archived ?? []), ...setAside].sort((a, b) => b.ref - a.ref)
-  const snoozed = data?.snoozed ?? []
+  const archived = orderInboxItems(
+    [...(data?.archived ?? []), ...setAside].sort((a, b) => b.ref - a.ref),
+  )
+  const snoozed = orderInboxItems(data?.snoozed ?? [])
   // a card's #iN opens the card it names, wherever that card sits; one function per read, so a card's markdown is not parsed again on every render
   const idOf = useMemo(() => {
     const all = [...(data?.items ?? []), ...(data?.archived ?? []), ...(data?.snoozed ?? [])]

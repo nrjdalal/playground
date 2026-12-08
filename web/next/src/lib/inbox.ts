@@ -4,6 +4,7 @@ import {
   type Choices,
   choicesOf,
   CLOCKS_STOPPED_AT,
+  orderInboxItems,
   picksOf,
   rowOfAnswer,
   ticksOf,
@@ -109,6 +110,15 @@ export async function dismissItems(ids: string[], tell?: true) {
 export async function scheduleItem(id: string, at: string) {
   const { data, error } = await unwrap(
     apiClient.v1.inbox[":id"].schedule.$post({ json: { at }, param: { id } }),
+  )
+  if (error) throw new Error(error.message)
+  return data
+}
+
+// Pin or Unpin: pins the card to the top of its tab, the newest pin first, or takes it off; his Unpin stays, so a session's later pin does not undo it.
+export async function pinItem(id: string, pinned: boolean) {
+  const { data, error } = await unwrap(
+    apiClient.v1.inbox[":id"].pin.$post({ json: { pinned }, param: { id } }),
   )
   if (error) throw new Error(error.message)
   return data
@@ -455,24 +465,28 @@ export function inboxView(items: InboxItem[]): {
     item.status === "cleared" && !answeredDismissedAt(item) && !sendFailed(item)
   const newest = (a: InboxItem, b: InboxItem) => b.ref - a.ref
   const rest = items.filter((item) => !shelved(item))
+  // each shelf's pinned cards lead it, the newest pin first (orderInboxItems)
   return {
-    archived: items.filter(shelved).sort(newest),
-    done: rest
-      .filter((item) => !listed(item) && !working(item))
-      .sort((a, b) => doneAt(b) - doneAt(a) || newest(a, b)),
-    progress: rest.filter((item) => !listed(item) && working(item)).sort(newest),
-    shown: rest.filter(listed),
+    archived: orderInboxItems(items.filter(shelved).sort(newest)),
+    done: orderInboxItems(
+      rest
+        .filter((item) => !listed(item) && !working(item))
+        .sort((a, b) => doneAt(b) - doneAt(a) || newest(a, b)),
+    ),
+    progress: orderInboxItems(rest.filter((item) => !listed(item) && working(item)).sort(newest)),
+    shown: orderInboxItems(rest.filter(listed)),
   }
 }
 
-// Pure: the list as he sees it: the items in his order keep their places and one that left drops out, while one that arrived since waits in held, newest first, until he takes it. With no order yet, every item shows in the API's order, and with nothing left in view what arrived shows at once, since nothing can move under him.
+// Pure: the list as he sees it: the items in his order keep their places, his pinned ones first, and one that left drops out, while one that arrived since waits in held, newest first, until he takes it. With no order yet, every item shows in the API's order, and with nothing left in view what arrived shows at once, since nothing can move under him.
 export function pinnedView(
   shown: InboxItem[],
   order: readonly string[] | null,
 ): { held: InboxItem[]; rows: InboxItem[] } {
   if (order === null) return { held: [], rows: shown }
   const byId = new Map(shown.map((item) => [item.id, item]))
-  const rows = order.flatMap((id) => byId.get(id) ?? [])
+  // a pin is his own act, so a card he pins rises at once, while the rest keep their places
+  const rows = orderInboxItems(order.flatMap((id) => byId.get(id) ?? []))
   const held = shown.filter((item) => !order.includes(item.id)).sort((a, b) => b.ref - a.ref)
   return rows.length === 0 ? { held: [], rows: held } : { held, rows }
 }
