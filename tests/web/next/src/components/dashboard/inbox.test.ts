@@ -1159,7 +1159,7 @@ describe("the Inbox as one accordion: the open items, then Later, Archive and Do
     // Move back is his own click, so the card takes the list's top as it arrives, never behind the new-updates pill
     expect(source).toContain("onBack={() => setBack(item.id)}")
     expect(source).toContain("if (back !== null && held.some((item) => item.id === back)) {")
-    expect(source).toContain("setOrder([back, ...rowIds])")
+    expect(source).toContain("setOrder([back, ...kept])")
     // the Archive shelf's one click is each card's own Dismiss, a waiting ask included; Done's marks read and tells no poster
     const bulkDismiss = source.slice(source.indexOf("onDismiss={(ids) =>"))
     expect(bulkDismiss).toMatch(

@@ -465,7 +465,7 @@ export function inboxView(items: InboxItem[]): {
     item.status === "cleared" && !answeredDismissedAt(item) && !sendFailed(item)
   const newest = (a: InboxItem, b: InboxItem) => b.ref - a.ref
   const rest = items.filter((item) => !shelved(item))
-  // each shelf's pinned cards lead it, the newest pin first (orderInboxItems)
+  // each shelf's pinned cards lead it, the newest pin first (orderInboxItems); the list's are sorted as shown, by pinnedView, so its kept order holds no pin
   return {
     archived: orderInboxItems(items.filter(shelved).sort(newest)),
     done: orderInboxItems(
@@ -474,21 +474,24 @@ export function inboxView(items: InboxItem[]): {
         .sort((a, b) => doneAt(b) - doneAt(a) || newest(a, b)),
     ),
     progress: orderInboxItems(rest.filter((item) => !listed(item) && working(item)).sort(newest)),
-    shown: orderInboxItems(rest.filter(listed)),
+    shown: rest.filter(listed),
   }
 }
 
-// Pure: the list as he sees it: the items in his order keep their places, his pinned ones first, and one that left drops out, while one that arrived since waits in held, newest first, until he takes it. With no order yet, every item shows in the API's order, and with nothing left in view what arrived shows at once, since nothing can move under him.
+// Pure: the list as he sees it: the items in his order keep their places, his pinned ones shown first, and one that left drops out, while one that arrived since waits in held, newest first, until he takes it. With no order yet, every item shows in the API's order, and with nothing left in view what arrived shows at once, since nothing can move under him.
 export function pinnedView(
   shown: InboxItem[],
   order: readonly string[] | null,
-): { held: InboxItem[]; rows: InboxItem[] } {
-  if (order === null) return { held: [], rows: shown }
+): { held: InboxItem[]; kept: string[]; rows: InboxItem[] } {
   const byId = new Map(shown.map((item) => [item.id, item]))
-  // a pin is his own act, so a card he pins rises at once, while the rest keep their places
-  const rows = orderInboxItems(order.flatMap((id) => byId.get(id) ?? []))
-  const held = shown.filter((item) => !order.includes(item.id)).sort((a, b) => b.ref - a.ref)
-  return rows.length === 0 ? { held: [], rows: held } : { held, rows }
+  const placed = order === null ? shown : order.flatMap((id) => byId.get(id) ?? [])
+  const held =
+    order === null
+      ? []
+      : shown.filter((item) => !order.includes(item.id)).sort((a, b) => b.ref - a.ref)
+  const [base, waiting] = placed.length === 0 ? [held, []] : [placed, held]
+  // a pin is his own act, so a card he pins rises at once and an unpinned one goes back to its place, since kept, the order he keeps, holds no pin
+  return { held: waiting, kept: base.map((item) => item.id), rows: orderInboxItems(base) }
 }
 
 export const newLabel = (count: number): string => `${count} new update${count === 1 ? "" : "s"}`

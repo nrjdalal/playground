@@ -2292,7 +2292,7 @@ export function Inbox({ viewing }: { viewing: boolean }) {
     ["archived", RiArchive2Line, archived],
     ["done", RiCheckDoubleLine, done],
   ] as const
-  const { held, rows } = pinnedView(shown, order)
+  const { held, kept, rows } = pinnedView(shown, order)
   const pill = usePill(held.length)
   // the look before this one and the newest change as this one began: a card changed between the two reads Updated until he looks away and back, while one that changes as he looks shows in place
   const [look, setLook] = useState<{
@@ -2305,12 +2305,12 @@ export function Inbox({ viewing }: { viewing: boolean }) {
   const updated = (item: InboxItem) => look !== null && updatedSince(item, look.since, look.upto)
   const quiet = new Set(data?.quiet ?? [])
   const rowIds = rows.map((item) => item.id)
-  if (data && order?.join(" ") !== rowIds.join(" ")) setOrder(rowIds)
+  if (data && order?.join(" ") !== kept.join(" ")) setOrder(kept)
   // a card he moved back from Archive takes the list's top once it arrives, his own click, never behind the pill
   const [back, setBack] = useState<string | null>(null)
   if (back !== null && held.some((item) => item.id === back)) {
     setBack(null)
-    setOrder([back, ...rowIds])
+    setOrder([back, ...kept])
   }
   const paused = useMovedPause(data ? [...rowIds, ...done.map((item) => item.id)].join(" ") : null)
   const list = useRef<HTMLDivElement>(null)
@@ -2332,7 +2332,7 @@ export function Inbox({ viewing }: { viewing: boolean }) {
   const take = () => {
     setListOpen(true)
     taken.current = held.length
-    setOrder([...held.map((item) => item.id), ...rowIds])
+    setOrder([...held.map((item) => item.id), ...kept])
   }
   useLayoutEffect(() => {
     if (taken.current === 0) return

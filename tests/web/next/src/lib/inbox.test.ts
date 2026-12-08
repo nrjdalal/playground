@@ -1277,6 +1277,23 @@ describe("the order the owner sees: an update keeps its place and shows a new-up
     const view = pinnedView([a, pinned, c, newer], ["id-3", "id-1", "id-2", "id-4"])
     expect(refs(view.rows)).toEqual([4, 2, 3, 1])
     expect(view.held).toEqual([])
+    // the order he keeps holds no pin, so it stays as it was
+    expect(view.kept).toEqual(["id-3", "id-1", "id-2", "id-4"])
+  })
+
+  test("a card he unpins goes back to its place, kept since before the pin (PG-3362)", () => {
+    const first = pinnedView([a, b, c, d], null)
+    expect(first.kept).toEqual(["id-1", "id-2", "id-3", "id-4"])
+    const pinned = pinnedView([a, b, { ...c, pinnedAt: "2026-12-08T09:00:00.000Z" }, d], first.kept)
+    expect(refs(pinned.rows)).toEqual([3, 1, 2, 4])
+    const unpinned = pinnedView([a, b, c, d], pinned.kept)
+    expect(refs(unpinned.rows)).toEqual([1, 2, 3, 4])
+  })
+
+  test("a card pinned at the first read leads it, and its unpin puts it at its place in the API's order (PG-3362)", () => {
+    const first = pinnedView([a, b, { ...c, pinnedAt: "2026-12-08T09:00:00.000Z" }, d], null)
+    expect(refs(first.rows)).toEqual([3, 1, 2, 4])
+    expect(refs(pinnedView([a, b, c, d], first.kept).rows)).toEqual([1, 2, 3, 4])
   })
 
   test("a pinned card leads its shelf too (PG-3362)", () => {
