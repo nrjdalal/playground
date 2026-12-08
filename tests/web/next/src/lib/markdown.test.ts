@@ -10,6 +10,8 @@ import {
   cardLinks,
   codeLinkParts,
   ownImageSrc,
+  refHrefs,
+  remarkInboxRefs,
   transcriptLink,
   transcriptUrls,
 } from "../../../../../web/next/src/lib/markdown"
@@ -253,5 +255,35 @@ describe("codeLinkParts", () => {
 
   test("a word that only partly matches stays plain", () => {
     expect(codeLinkParts("#10740 x#1074 #i42a", links)).toEqual(["#10740 x#1074 #i42a"])
+  })
+})
+
+describe("remarkInboxRefs", () => {
+  test("an Inbox ref in a card's text links to its card, while a link's, a code span's, an unknown ref's and a partial match's text stay", () => {
+    const tree = {
+      children: [
+        {
+          children: [
+            { type: "text", value: "see #i42, #i7 and #i420x." },
+            { children: [{ type: "text", value: "#i42" }], type: "link", url: "https://a.test" },
+            { type: "inlineCode", value: "#i42" },
+          ],
+          type: "paragraph",
+        },
+      ],
+      type: "root",
+    }
+    const hrefs = refHrefs(tree.children[0]?.children[0]?.value ?? "", (ref) =>
+      ref === 42 ? "#needs-you-a" : null,
+    )
+    expect(hrefs).toEqual({ "42": "#needs-you-a" })
+    remarkInboxRefs({ hrefs })(tree)
+    expect(tree.children[0]?.children).toEqual([
+      { type: "text", value: "see " },
+      { children: [{ type: "text", value: "#i42" }], type: "link", url: "#needs-you-a" },
+      { type: "text", value: ", #i7 and #i420x." },
+      { children: [{ type: "text", value: "#i42" }], type: "link", url: "https://a.test" },
+      { type: "inlineCode", value: "#i42" },
+    ])
   })
 })

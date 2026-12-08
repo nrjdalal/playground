@@ -7,6 +7,7 @@ import {
   sessionsOf,
 } from "../../../../../web/next/src/components/dashboard/dashboard"
 import {
+  InboxRefsContext,
   TranscriptMarkdown,
   fitWidth,
   overlaysIn,
@@ -634,5 +635,54 @@ describe("overlaysIn", () => {
     watched.strip?.()
     expect(Object.fromEntries(titled.attrs)).toEqual({ "aria-label": "Copy table" })
     expect(overlaysIn(doc, Observer as unknown as typeof MutationObserver)).toBe(made)
+  })
+})
+
+describe("links in a card's code block", () => {
+  const PR = "https://github.com/acme/app/pull/1074"
+  const TEXT = [
+    "```",
+    "#1074   merged   #i42",
+    "#10740  open     #i7",
+    "```",
+    "```diff",
+    "+ #1074",
+    "```",
+    "```ts",
+    "const pr = '#1074'",
+    "```",
+    `See #i42 and [#1074](${PR}).`,
+  ].join("\n")
+  const card = (text: string) =>
+    decode(
+      renderToStaticMarkup(
+        createElement(
+          InboxRefsContext.Provider,
+          { value: (ref: number) => (ref === 42 ? "item-42" : null) },
+          createElement(TranscriptMarkdown, { card: true }, text),
+        ),
+      ),
+    )
+  const blocks = (html: string) => html.match(/<pre[\s\S]*?<\/pre>/g) ?? []
+
+  test("a word the card links, and an Inbox ref it holds, link in a drawing and a diff, with their text as written", () => {
+    const [drawing = "", diff = "", ts = ""] = blocks(card(TEXT))
+    expect(drawing).toContain(
+      `<a class="hover:underline" href="${PR}" rel="noopener noreferrer" target="_blank">#1074</a>   merged   <a class="hover:underline" href="#needs-you-item-42">#i42</a>`,
+    )
+    expect(drawing).toContain("#10740  open     #i7")
+    expect(diff).toContain(`<a class="hover:underline" href="${PR}"`)
+    expect(ts).not.toContain("<a ")
+  })
+
+  test("an Inbox ref in the card's words opens its card", () => {
+    expect(card(TEXT)).toMatch(/<a [^>]*href="#needs-you-item-42"[^>]*>#i42<\/a> and/)
+  })
+
+  test("off a card, in a transcript, a code block draws as it did, linking nothing", () => {
+    const transcript = (text: string) => decode(render(text))
+    expect(blocks(transcript(TEXT))).toEqual(blocks(transcript(TEXT.split("\nSee")[0] ?? "")))
+    expect(blocks(transcript(TEXT)).join("")).not.toContain("<a ")
+    expect(transcript(TEXT)).not.toContain("needs-you")
   })
 })

@@ -91,10 +91,80 @@ function walkCallouts(node: HastNode): void {
 // A rehype step run after Streamdown's sanitising: a quote whose first line is a callout marker loses the marker and the line break after it, and is marked data-callout with its kind in lowercase. Every other quote is left as it is, and no quote keeps a data-callout it did not earn here.
 export const rehypeCallouts = () => (tree: HastNode) => walkCallouts(tree)
 
+// A run of a code line as drawn: its own text, or a word that links to a page or to an Inbox item by its ref.
 export type CodePart = string | { href: string; text: string } | { ref: number; text: string }
 
-export const cardLinks = (_markdown: string): Map<string, string> => new Map()
+const LINKED_WORD = /(?<!!)\[`?([^\]\s`]+)`?\]\(([^)\s]+)\)/g
 
-export const codeLinkParts = (line: string, _links: ReadonlyMap<string, string>): CodePart[] => [
-  line,
-]
+// Pure: each one-word label a card's markdown links, `[label](https://...)`, to the first page it links, so the card's code blocks can link the same word.
+export function cardLinks(markdown: string): Map<string, string> {
+  const links = new Map<string, string>()
+  for (const [, label = "", href = ""] of markdown.matchAll(LINKED_WORD))
+    if (!links.has(label)) links.set(label, href)
+  return links
+}
+
+const escaped = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
+
+// Pure: a code line cut into its own text and the words that link, each a word the card links (cardLinks) or an Inbox ref (#iN), and only whole, so a longer number that starts the same never takes a shorter one's link; the text is kept as written, so a column stays where it was.
+export function codeLinkParts(line: string, links: ReadonlyMap<string, string>): CodePart[] {
+  const words = [...links.keys()].sort((a, b) => b.length - a.length).map(escaped)
+  const word = new RegExp(`(?<![\\w#])(?:${[...words, "#i(\\d{1,9})"].join("|")})(?!\\w)`, "g")
+  const parts: CodePart[] = []
+  let last = 0
+  for (const match of line.matchAll(word)) {
+    const text = match[0]
+    const href = links.get(text)
+    const at = match.index ?? 0
+    if (at > last) parts.push(line.slice(last, at))
+    parts.push(href ? { href, text } : { ref: Number(match[1]), text })
+    last = at + text.length
+  }
+  if (last < line.length) parts.push(line.slice(last))
+  return parts
+}
+
+type MdNode = { children?: MdNode[]; type: string; url?: string; value?: string }
+
+const INBOX_REF = /(?<![\w#])#i(\d{1,9})(?!\w)/g
+
+// Pure: where each Inbox ref (#iN) a card's text names opens, as href gives it, keyed by its number; a ref href gives none for is left out.
+export function refHrefs(
+  markdown: string,
+  href: (ref: number) => string | null,
+): Record<string, string> {
+  const hrefs: Record<string, string> = {}
+  for (const [, ref = ""] of markdown.matchAll(INBOX_REF)) {
+    const url = href(Number(ref))
+    if (url) hrefs[ref] = url
+  }
+  return hrefs
+}
+
+// A remark step for a card's words, given as [remarkInboxRefs, { hrefs }] since Streamdown keys its parser by a step's name and options: each Inbox ref (#iN) in its text, outside a link and code, links to its place in hrefs (refHrefs); one hrefs does not hold stays text.
+export function remarkInboxRefs({ hrefs }: { hrefs: Record<string, string> }) {
+  const walk = (node: MdNode) => {
+    if (!node.children || node.type === "link" || node.type === "linkReference") return
+    node.children = node.children.flatMap((child): MdNode[] => {
+      if (child.type !== "text") {
+        walk(child)
+        return [child]
+      }
+      const value = child.value ?? ""
+      const parts: MdNode[] = []
+      let last = 0
+      for (const match of value.matchAll(INBOX_REF)) {
+        const url = hrefs[match[1] ?? ""]
+        if (!url) continue
+        const at = match.index ?? 0
+        if (at > last) parts.push({ type: "text", value: value.slice(last, at) })
+        parts.push({ children: [{ type: "text", value: match[0] }], type: "link", url })
+        last = at + match[0].length
+      }
+      if (!parts.length) return [child]
+      if (last < value.length) parts.push({ type: "text", value: value.slice(last) })
+      return parts
+    })
+  }
+  return walk
+}
