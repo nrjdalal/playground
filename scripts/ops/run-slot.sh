@@ -2039,7 +2039,7 @@ lead_of() {
   python3 -I - "$1" <<'PY'
 import json, os, sys
 
-MANAGERS = {"builder", "dispatcher", "ops", "optimizer", "planner"}
+MANAGERS = {"assistant", "builder", "dispatcher", "ops", "optimizer", "orchestrator", "planner"}
 data = os.path.abspath(os.environ.get("PLAYGROUND_DATA_DIR") or os.path.expanduser("~/.playground"))
 try:
     with open(os.path.join(data, "roster.json")) as f:
@@ -2066,17 +2066,19 @@ gb() { awk -v m="$1" 'BEGIN { printf "%.1f", m / 1024 }'; }
 # While child $1 runs, it reads free memory and swap used every RUN_SLOT_BRAKE_POLL s, and at the first look past a line (free under BRAKE_FREE %, or swap BRAKE_SWAP MB past its start) it queues one line to the holder's lead through notify.sh, logs a brake line and ends; it signals nothing, since the lead decides.
 BRAKE_FREE=20 BRAKE_SWAP=10240
 mem_brake() {
-  local child=$1 command=$2 start now free lead
+  local child=$1 command=$2 start now free lead slot=${SLOT##*/}
   # the platform swap_used reads, from the free share alone, so the start adds no pressure read (clone-off's gate counts those)
   MEM_OS=macos; [ -n "$(memstat level)" ] || MEM_OS=linux
   start=$(swap_used)
   while sleep "${RUN_SLOT_BRAKE_POLL:-15}" && kill -0 "$child" 2>/dev/null; do
     mem_read
     free=$FREE now=$(swap_used)
+    # a start that read nothing (one empty free-share read takes macOS for Linux) takes its first reading here
+    [ -n "$start" ] || start=$now
     if { [ -n "$free" ] && [ "$free" -lt "$BRAKE_FREE" ]; } || { [ -n "$start" ] && [ -n "$now" ] && [ $((now - start)) -ge "$BRAKE_SWAP" ]; }; then
       lead=$(lead_of "$WHO")
       rlog brake "free=${free:--}% swap=${now:--}MB start=${start:--}MB lead=$lead"
-      NOTIFY_TO=$lead "$(checkout_root)/scripts/ops/notify.sh" mem-brake "run-slot memory brake: $WHO's run (pid $child) on ${SLOT:-no slot} has outgrown the Mac: free memory ${free:-unread}% (line ${BRAKE_FREE}%), swap used $([ -n "$now" ] && gb "$now" || echo unread) GB, up $([ -n "$now" ] && [ -n "$start" ] && gb $((now - start)) || echo unread) GB since the run started at $([ -n "$start" ] && gb "$start" || echo unread) GB (line $(gb "$BRAKE_SWAP") GB). It runs on: the brake signals nothing. Command: ${command:0:120}"
+      NOTIFY_TO=$lead "$(checkout_root)/scripts/ops/notify.sh" mem-brake "run-slot memory brake: $WHO's run (pid $child) on ${slot:-no slot} has outgrown the Mac: free memory ${free:-unread}% (line ${BRAKE_FREE}%), swap used $([ -n "$now" ] && gb "$now" || echo unread) GB, up $([ -n "$now" ] && [ -n "$start" ] && gb $((now - start)) || echo unread) GB since the run started at $([ -n "$start" ] && gb "$start" || echo unread) GB (line $(gb "$BRAKE_SWAP") GB). The run goes on; the brake stops nothing. Command: ${command:0:120}"
       return 0
     fi
   done
@@ -2109,7 +2111,8 @@ os.execvp(sys.argv[1], sys.argv[1:])' "$@" <&3 3<&- &
   BRAKE=$!
   wait "$CHILD"
   code=$?
-  kill "$BRAKE" 2>/dev/null
+  # a brake that sent its line has returned and been reaped, so its pid may be another process's by now: only a brake bash still lists as running is ended
+  jobs -rp | grep -qx "$BRAKE" && kill "$BRAKE" 2>/dev/null
   [ -n "$SLOT" ] && [ "$(cat "$SLOT.preempted" 2>/dev/null)" = "$CHILD" ] && echo "run-slot.sh: focus preempted this run for $(focus_holder || echo a session that has since ended); ask again once its focus ends" >&2
   reap "$CHILD"
   CHILD=""

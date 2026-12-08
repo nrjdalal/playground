@@ -14,19 +14,24 @@ const ROSTER = {
     { name: "aaaaaa-worker", reportsTo: "builder", status: "working" },
     { name: "bbbbbb-worker", reportsTo: "ops", status: "working" },
     { name: "cccccc-reviewer", status: "working", worker: "bbbbbb-worker" },
+    { kind: "orchestrator", name: "dddddd-orchestrator", status: "working" },
+    { name: "eeeeee-worker", reportsTo: "dddddd-orchestrator", status: "working" },
   ],
 }
 
-// a machine whose sysctl reads the free share and the swap used (MB) from two files the held command rewrites mid-run
+// a machine whose sysctl reads the free share and the swap used (MB) from two files the held command rewrites mid-run, and logs each name it reads, so the held command waits on the brake's own reads rather than the clock
 const brake = () => {
   const m = machine({ roster: ROSTER })
   const free = join(m.root, "free")
   const swap = join(m.root, "swap")
+  const reads = join(m.root, "reads.log")
+  const outbox = join(m.root, "claude", "playground", "ops", "outbox", "ops-mem-brake.jsonl")
   writeFileSync(free, "80\n")
   writeFileSync(swap, "5000.00\n")
   writeFileSync(
     join(m.bin, "sysctl"),
     `#!/bin/bash
+echo "$2" >> ${reads}
 case "$2" in
   hw.ncpu) echo 15 ;;
   vm.loadavg) echo "{ 2.00 2.00 2.00 }" ;;
@@ -43,8 +48,13 @@ esac
       cwd: m.root,
       env: m.env({ RUN_SLOT_BRAKE_POLL: "0.1" }),
     })
+  // shell steps for the held command, each capped at 20 s so a brake that never reads fails its test rather than hanging it: wait for the brake's start read of the swap, for its line, or for `n` reads of the free share
+  const started = `for i in $(seq 400); do grep -q vm.swapusage ${reads} 2>/dev/null && break; sleep 0.05; done`
+  const sent = `for i in $(seq 400); do [ -s ${outbox} ] && break; sleep 0.05; done`
+  const looked = (n: number) =>
+    `n0=$(grep -c kern.memorystatus_level ${reads}); for i in $(seq 400); do [ "$(grep -c kern.memorystatus_level ${reads})" -ge $((n0 + ${n})) ] && break; sleep 0.05; done`
   const lines = () => {
-    const path = join(m.root, "claude", "playground", "ops", "outbox", "ops-mem-brake.jsonl")
+    const path = outbox
     return existsSync(path)
       ? readFileSync(path, "utf8")
           .trim()
@@ -52,13 +62,13 @@ esac
           .map((line) => JSON.parse(line) as { job: string; text: string; to: string })
       : []
   }
-  return { free, lines, m, run, swap }
+  return { free, lines, looked, m, run, sent, started, swap }
 }
 
 describe("run-slot's memory brake", () => {
   test("free memory under 20% mid-run sends the holder's lead one line, and the run goes on", () => {
     const b = brake()
-    const run = b.run("aaaaaa-worker", `echo 15 > ${b.free}; sleep 1.5; echo done`)
+    const run = b.run("aaaaaa-worker", `echo 15 > ${b.free}; ${b.sent}; echo done`)
     expect(run.exitCode).toBe(0)
     expect(run.stdout.toString()).toContain("done")
     const sent = b.lines()
@@ -73,7 +83,7 @@ describe("run-slot's memory brake", () => {
 
   test("swap used 10 GB past its start sends one line, naming both swap figures", () => {
     const b = brake()
-    const run = b.run("aaaaaa-worker", `sleep 0.5; echo 15300.00 > ${b.swap}; sleep 1.5`)
+    const run = b.run("aaaaaa-worker", `${b.started}; echo 15300.00 > ${b.swap}; ${b.sent}`)
     expect(run.exitCode).toBe(0)
     const sent = b.lines()
     expect(sent).toHaveLength(1)
@@ -82,15 +92,21 @@ describe("run-slot's memory brake", () => {
 
   test("a checker's line goes to its worker's lead", () => {
     const b = brake()
-    b.run("cccccc-reviewer", `echo 12 > ${b.free}; sleep 1.5`)
+    b.run("cccccc-reviewer", `echo 12 > ${b.free}; ${b.sent}`)
     expect(b.lines().map((line) => line.to)).toEqual(["ops"])
+  })
+
+  test("a worker an orchestrator started sends its line to that orchestrator", () => {
+    const b = brake()
+    b.run("eeeeee-worker", `echo 12 > ${b.free}; ${b.sent}`)
+    expect(b.lines().map((line) => line.to)).toEqual(["dddddd-orchestrator"])
   })
 
   test("a quiet run, and swap that grows under 10 GB, send nothing", () => {
     const b = brake()
     const run = b.run(
       "aaaaaa-worker",
-      `sleep 0.3; echo 14000.00 > ${b.swap}; echo 21 > ${b.free}; sleep 1`,
+      `${b.started}; echo 14000.00 > ${b.swap}; echo 21 > ${b.free}; ${b.looked(3)}`,
     )
     expect(run.exitCode).toBe(0)
     expect(b.lines()).toEqual([])
