@@ -184,6 +184,19 @@ export type InboxAttachment = z.infer<typeof attachmentSchema>
 // The files an ask, a draft, a Slack decision or a read-only update shows on its card.
 const attachments = z.array(attachmentSchema).min(1).max(MAX_INBOX_ATTACHMENTS).optional()
 
+export const MAX_CARD_LINKS = 200
+
+// A card's own links for the words in its code blocks, each word to an https page, so a table links its PR numbers with no Links section under it; a word here wins over the same word linked in the text (asks.md).
+const cardLinks = z
+  .record(z.string(), z.url({ error: "A link is an https URL", protocol: /^https$/ }).max(2000))
+  .refine((links) => Object.keys(links).every((word) => word.length >= 1 && word.length <= 64), {
+    error: "A links key holds 1 to 64 characters",
+  })
+  .refine((links) => Object.keys(links).length <= MAX_CARD_LINKS, {
+    error: `links holds at most ${MAX_CARD_LINKS} entries`,
+  })
+  .optional()
+
 // What the other side has said so far, one line per message in their words' gist, oldest first, so a Slack message or draft reads in its context.
 const soFar = z
   .array(z.strictObject({ said: oneLine(LIMITS.line), who: oneLine(LIMITS.name) }))
@@ -646,6 +659,7 @@ export const previewSchema = z.discriminatedUnion("type", [
     attachments,
     checked: oneLine(LIMITS.line).optional(),
     deny: oneLine(LIMITS.line).optional(),
+    links: cardLinks,
     multiSelect: z.literal(true).optional(),
     options: z
       .array(askOption)
@@ -738,6 +752,7 @@ export const updateSchema = z.strictObject({
   approve: link,
   attachments,
   link,
+  links: cardLinks,
   outcome: z.enum(OUTCOMES),
   // stays under Needs you, read or not, until its poster resolves it or the owner sends it to Done or dismisses it
   pinned: z.boolean().optional(),
