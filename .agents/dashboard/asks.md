@@ -93,6 +93,11 @@
   A block with a line that does not read stays the plain code block, and `bun run ask` refuses it before it posts (below).
   A drawing (a `text`, `txt` or `ascii` block, or one with no language) keeps its lines whole, its font shrinking from 12px to fit its widest line, measured with pretext, down to 10px before it scrolls sideways.
   `ASK_CODE_COLUMNS` (`@packages/config/inbox`), 72 columns, is the owner's chosen drawing width, wider than the narrowest card, which shrinks, then scrolls, any line wider than itself.
+  A word in a drawing or a `diff` block links when the card's text links that same whole word once, `[#N](https://...)` under a table of PR numbers (`cardLinks` and `codeLinkParts` in `web/next/src/lib/markdown.ts`).
+  The word matches whole, so a longer number that starts the same stays plain;
+  the word keeps the block's own colour and font and underlines on hover alone, so its column and its drawing stay as written, and a highlighted language's block (`ts`, `json`) keeps its colours and links nothing.
+  A ⬛ (U+2B1B), a poster's blank the width of an emoji that lines up an emoji column, draws invisible in the same blocks, keeping its width (`visibility: hidden`, `aria-hidden`), so no outline shows on a dark card.
+  An Inbox ref (`#iN`) the Inbox holds opens that card from a card's words and its code blocks alike, its shelf first when it waits on a shut one, as a sidebar row's click does (`InboxRefsContext` in `web/next/src/components/transcript-markdown.tsx`, `remarkInboxRefs`); off the Inbox, in a transcript, neither links.
   A `delete` decision's `why` renders the same, so a link it holds opens, while its `what` stays plain text, the paths Approve removes.
   Every other preview's words, a Slack message's included, stay plain text, since they go out exactly as written, marked as quoted by a `border-l-2` rule rather than a background, and no card's body, a Done one's included, sits on gray, the band alone muted.
   The card's header is one `minmax(0,1fr)` column and a card's table cells wrap, so a wide table or drawing stays inside the card.

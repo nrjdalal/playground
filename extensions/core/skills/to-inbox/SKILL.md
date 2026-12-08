@@ -67,7 +67,7 @@ On an update, Done types you `done`: edit the same card for more, which brings i
 
    A decision that needs more than one answer asks them as a `questions` list the card collects one pick at a time (step 7), where each answer is a choice; or, where the answers are freeform, as numbered questions in the text, the most important first, one idea each, with a one-line why only where a question could be misread.
 
-4. **Links.** Link each PR, ticket, commit, chat thread, doc and page the item names, in markdown, so the owner opens it from the card; an Inbox ref (`#iN`) stays as written, since the owner finds that item in the same Inbox. Done when each one the item names is a link.
+4. **Links.** Link each PR, ticket, commit, chat thread, doc and page the item names, in markdown, so the owner opens it from the card; an Inbox ref (`#iN`) stays as written, since the card links it to that item itself. A table kept in a code block for its columns links its words too: link each one once below the block (`[#N](https://...)`), and the same word in the block opens that link. Done when each one the item names is a link.
 
    | It names                  | Its link                                                                                                                                                                                    |
    | ------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -104,6 +104,7 @@ On an update, Done types you `done`: edit the same card for more, which brings i
 Draw each code or ASCII line up to `ASK_CODE_COLUMNS` (`packages/config/src/inbox.ts`), 72 columns, the owner's chosen drawing width, an emoji counted as two.
 The card shows a drawing at its 12px code size, and on a card narrower than its widest line shrinks the font to fit, down to 10px, before it scrolls sideways.
 Keep a drawing compact: several items or events go in a table, one row per item, over a tall chain of one event per line.
+Line up a column of emoji with ⬛ (U+2B1B) as the blank in a row with no emoji, such as the header: it takes an emoji's width, and the card draws it invisible inside a code block.
 A picture that still runs past the width becomes a table of three columns or fewer, or bullets.
 A `progress` block's lines are free of the width, since the card draws its bars at the card's own width ([PROGRESS.md](references/PROGRESS.md)).
 
