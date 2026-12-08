@@ -600,10 +600,22 @@ describe("a card's verbs", () => {
     expect(named(opened(dismissed, "done"), "Dismiss")).toBe("")
   })
 
-  test("the Archive shelf holds what the API lists as archived, beside the old set-aside rows", () => {
+  test("the Archive shelf holds what the API lists as archived, beside the old set-aside rows, its pinned cards first", () => {
     expect(source).toContain(
-      "const archived = [...(data?.archived ?? []), ...setAside].sort((a, b) => b.ref - a.ref)",
+      "const archived = orderInboxItems(\n    [...(data?.archived ?? []), ...setAside].sort((a, b) => b.ref - a.ref),\n  )",
     )
+  })
+
+  test("every card offers Pin, and a pinned one Unpin and a pin mark at its title's end (PG-3362)", () => {
+    const html = opened(decision, "inbox")
+    expect(named(html, "Pin")).toContain('aria-label="Pin"')
+    expect(html).not.toContain("(pinned)")
+    const pinned = opened(
+      { ...decision, pinnedAt: "2026-12-08T10:00:00.000Z" } as InboxItem,
+      "inbox",
+    )
+    expect(named(pinned, "Unpin")).toContain('aria-label="Unpin"')
+    expect(pinned).toContain("(pinned)")
   })
 })
 
@@ -1110,7 +1122,7 @@ describe("the Inbox as one accordion: the open items, then Later, Archive and Do
     )
     expect(order.every((at) => at > 0)).toBe(true)
     expect([...order].sort((a, b) => a - b)).toEqual(order)
-    expect(source).toContain("const snoozed = data?.snoozed ?? []")
+    expect(source).toContain("const snoozed = orderInboxItems(data?.snoozed ?? [])")
     expect(source).toContain("const summary = inboxSummary(shown)")
   })
 
@@ -1147,7 +1159,7 @@ describe("the Inbox as one accordion: the open items, then Later, Archive and Do
     // Move back is his own click, so the card takes the list's top as it arrives, never behind the new-updates pill
     expect(source).toContain("onBack={() => setBack(item.id)}")
     expect(source).toContain("if (back !== null && held.some((item) => item.id === back)) {")
-    expect(source).toContain("setOrder([back, ...rowIds])")
+    expect(source).toContain("setOrder([back, ...kept])")
     // the Archive shelf's one click is each card's own Dismiss, a waiting ask included; Done's marks read and tells no poster
     const bulkDismiss = source.slice(source.indexOf("onDismiss={(ids) =>"))
     expect(bulkDismiss).toMatch(
@@ -1481,8 +1493,9 @@ describe("every kind of card on the Questionnaire", () => {
     const actions = html.split('data-slot="questionnaire-actions"')[1] ?? ""
     const buttons = [...actions.matchAll(/<button[^>]*>[\s\S]*?<\/button>/g)].map(([b]) => b)
     expect(buttons[0]).toContain('data-slot="questionnaire-submit"')
-    expect(buttons[1]).toContain('aria-label="Later"')
-    expect(buttons[2]).toContain('aria-label="Archive"')
+    expect(buttons[1]).toContain('aria-label="Pin"')
+    expect(buttons[2]).toContain('aria-label="Later"')
+    expect(buttons[3]).toContain('aria-label="Archive"')
     expect(/data-slot="questionnaire-actions" class="([^"]*)"/.exec(html)?.[1]).toMatch(
       /\bflex flex-wrap\b/,
     )

@@ -61,6 +61,7 @@ import {
   shelfRow,
   shelfToOpen,
   STUCK_QUEUED_MS,
+  takenSpan,
   tickRow,
   updatedSince,
   upfrontLink,
@@ -96,6 +97,8 @@ const item = (over: Partial<InboxItem> & Pick<InboxItem, "kind">): InboxItem =>
         : over.kind === "draft"
           ? { text: "hi", to: "@Merritt" }
           : { sha: "3f9a2c1", prs: [{ number: 270, title: "x" }], type: "ship" },
+    pinnedAt: null,
+    rank: null,
     readAt: null,
     ref: 1,
     status: over.kind === "update" ? "done" : "open",
@@ -1269,6 +1272,44 @@ describe("the order the owner sees: an update keeps its place and shows a new-up
     expect(view.held).toEqual([])
   })
 
+  test("a card he pins rises to the top at once, the newest pin first, and the rest keep their places (PG-3362)", () => {
+    const pinned = { ...b, pinnedAt: "2026-12-08T09:00:00.000Z" }
+    const newer = { ...d, pinnedAt: "2026-12-08T10:00:00.000Z" }
+    const view = pinnedView([a, pinned, c, newer], ["id-3", "id-1", "id-2", "id-4"])
+    expect(refs(view.rows)).toEqual([4, 2, 3, 1])
+    expect(view.held).toEqual([])
+    // the order he keeps holds no pin, so it stays as it was
+    expect(view.kept).toEqual(["id-3", "id-1", "id-2", "id-4"])
+  })
+
+  test("a card he unpins goes back to its place, kept since before the pin (PG-3362)", () => {
+    const first = pinnedView([a, b, c, d], null)
+    expect(first.kept).toEqual(["id-1", "id-2", "id-3", "id-4"])
+    const pinned = pinnedView([a, b, { ...c, pinnedAt: "2026-12-08T09:00:00.000Z" }, d], first.kept)
+    expect(refs(pinned.rows)).toEqual([3, 1, 2, 4])
+    const unpinned = pinnedView([a, b, c, d], pinned.kept)
+    expect(refs(unpinned.rows)).toEqual([1, 2, 3, 4])
+  })
+
+  test("a card pinned at the first read leads it, and its unpin puts it at its place in the API's order (PG-3362)", () => {
+    const first = pinnedView([a, b, { ...c, pinnedAt: "2026-12-08T09:00:00.000Z" }, d], null)
+    expect(refs(first.rows)).toEqual([3, 1, 2, 4])
+    expect(refs(pinnedView([a, b, c, d], first.kept).rows)).toEqual([1, 2, 3, 4])
+  })
+
+  test("a pinned card leads its shelf too (PG-3362)", () => {
+    const done = (ref: number, pinnedAt: string | null = null) =>
+      item({
+        answer: { dismissedAt: "2026-10-07T11:00:00.000Z" },
+        kind: "update",
+        pinnedAt,
+        readAt: "2026-10-07T11:00:00.000Z",
+        ref,
+      })
+    const view = inboxView([done(1), done(2, "2026-12-08T09:00:00.000Z"), done(3)])
+    expect(refs(view.done)).toEqual([2, 3, 1])
+  })
+
   test("the pill counts what waits", () => {
     expect(newLabel(1)).toBe("1 new update")
     expect(newLabel(3)).toBe("3 new updates")
@@ -1514,6 +1555,14 @@ describe("a take by the keyboard", () => {
     expect(focusAfterTake(pill, "a card's Approve", "first card")).toBeNull()
     expect(focusAfterTake(null, "pill", "first card")).toBeNull()
     expect(focusAfterTake(pill, "pill", null)).toBeNull()
+  })
+
+  test("the cards taken from behind the pill sit under the pinned rows, where the glide and the focus find them (PG-3362)", () => {
+    expect(takenSpan(["p1", "t1", "t2", "k1"], ["t1", "t2"])).toEqual({ count: 2, first: 1 })
+    expect(takenSpan(["t1", "k1"], ["t1"])).toEqual({ count: 1, first: 0 })
+    // a taken card that is pinned draws among the pins, so the span reaches it
+    expect(takenSpan(["t2", "p1", "t1", "k1"], ["t1", "t2"])).toEqual({ count: 3, first: 0 })
+    expect(takenSpan(["k1"], [])).toBeNull()
   })
 })
 

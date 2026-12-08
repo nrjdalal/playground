@@ -1016,6 +1016,10 @@ type Common = {
   delivery: InboxDelivery | null
   from: string
   id: string
+  // when it was pinned to the top of its tab, else null, the owner's Unpin included
+  pinnedAt: string | null
+  // the owner's manual place in its tab, else null for today's order
+  rank: string | null
   readAt: string | null
   ref: number
   status: InboxStatus
@@ -1659,6 +1663,9 @@ export function inboxOrder(items: InboxItem[], now = new Date()): InboxItem[] {
 
 type Row = typeof inboxItem.$inferSelect
 
+// The owner's Unpin, stored as pinned_at at the epoch with no new column, so a session's later pin, which sets only a null one, never undoes it; toItem reads it as not pinned.
+export const OWNER_UNPINNED = new Date(0)
+
 const toItem = (row: Row): InboxItem =>
   ({
     answer:
@@ -1677,7 +1684,12 @@ const toItem = (row: Row): InboxItem =>
     from: row.from,
     id: row.id,
     kind: row.kind,
+    pinnedAt:
+      row.pinnedAt && row.pinnedAt.getTime() !== OWNER_UNPINNED.getTime()
+        ? row.pinnedAt.toISOString()
+        : null,
     preview: row.preview,
+    rank: row.rank,
     readAt: row.readAt?.toISOString() ?? null,
     ref: row.ref,
     status: row.status,
@@ -3233,6 +3245,38 @@ export async function scheduleItem(
     .returning()
   if (!row) return { code: "CONFLICT", message: "This item is already answered", ok: false }
   return { item: toItem(row), ok: true }
+}
+
+// Pin or Unpin: pins the item to the top of its tab, its newest pin first, or takes it off. The owner's own verb always lands, and his Unpin is kept (OWNER_UNPINNED); a session's pin sets only an item never pinned or unpinned, and its unpin clears only a pin. Neither touches updatedAt or version, so a pin never reads as an edit or stales an answer.
+export async function pinItem(
+  db: Database,
+  key: string,
+  pinned: boolean,
+  { by, now = new Date() }: { by: "owner" | "session"; now?: Date },
+): Promise<{ item: InboxItem; ok: true } | Refused> {
+  const current = await getItem(db, key)
+  if (!current) return NOT_FOUND
+  const where =
+    by === "owner"
+      ? eq(inboxItem.id, current.id)
+      : pinned
+        ? and(eq(inboxItem.id, current.id), isNull(inboxItem.pinnedAt))
+        : and(eq(inboxItem.id, current.id), gt(inboxItem.pinnedAt, OWNER_UNPINNED))
+  const [row] = await db
+    .update(inboxItem)
+    .set({ pinnedAt: pinned ? now : by === "owner" ? OWNER_UNPINNED : null })
+    .where(where)
+    .returning()
+  if (row) return { item: toItem(row), ok: true }
+  const [kept] = await db.select().from(inboxItem).where(eq(inboxItem.id, current.id))
+  if (!kept) return NOT_FOUND
+  if (pinned && kept.pinnedAt?.getTime() === OWNER_UNPINNED.getTime())
+    return {
+      code: "CONFLICT",
+      message: "The owner unpinned this item; a session's pin does not undo that",
+      ok: false,
+    }
+  return { item: toItem(kept), ok: true }
 }
 
 // A reply he sent naming the item (`re #iN`, recorded once it is out, by routers/dashboard.ts for a chat message and by replyItem for a card's Reply): the time and his words (saidOf). Nothing else changes: the item waits on its poster closing it, which the sweep keeps chasing.
