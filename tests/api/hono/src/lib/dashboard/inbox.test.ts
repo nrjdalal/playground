@@ -173,6 +173,7 @@ describe("what bun run ask takes", () => {
     )
     expect(reason(ask({ "#101": { ["x".repeat(65)]: pr } }))).toContain("64 characters")
     expect(ask({ "#101": { title: { deeper: pr } } }).success).toBe(false)
+    expect(reason(ask({ "#101": {} }))).toContain("at least 1 link")
     const inner = Object.fromEntries(Array.from({ length: 151 }, (_, at) => [`w${at}`, pr]))
     const flat = Object.fromEntries(Array.from({ length: 50 }, (_, at) => [`#${at}`, pr]))
     expect(reason(ask({ ...flat, "#101": inner }))).toContain("200")

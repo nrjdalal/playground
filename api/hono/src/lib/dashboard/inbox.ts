@@ -201,6 +201,13 @@ const cardLinks = z
   )
   .refine(
     (links) =>
+      Object.values(links).every(
+        (value) => typeof value === "string" || Object.keys(value).length > 0,
+      ),
+    { error: "An anchor's links map holds at least 1 link" },
+  )
+  .refine(
+    (links) =>
       Object.values(links).reduce(
         (sum, value) => sum + (typeof value === "string" ? 1 : Object.keys(value).length),
         0,
