@@ -478,7 +478,7 @@ export function inboxView(items: InboxItem[]): {
   }
 }
 
-// Pure: the list as he sees it: the items in his order keep their places, his pinned ones shown first, and one that left drops out, while one that arrived since waits in held, newest first, until he takes it. With no order yet, every item shows in the API's order, and with nothing left in view what arrived shows at once, since nothing can move under him.
+// Pure: the list as he sees it: the items in his order keep their places, the pinned ones shown first, and one that left drops out, while one that arrived since waits in held, newest first, until he takes it. With no order yet, every item shows in the API's order, and with nothing left in view what arrived shows at once, since nothing can move under him.
 export function pinnedView(
   shown: InboxItem[],
   order: readonly string[] | null,
@@ -490,7 +490,7 @@ export function pinnedView(
       ? []
       : shown.filter((item) => !order.includes(item.id)).sort((a, b) => b.ref - a.ref)
   const [base, waiting] = placed.length === 0 ? [held, []] : [placed, held]
-  // a pin is his own act, so a card he pins rises at once and an unpinned one goes back to its place, since kept, the order he keeps, holds no pin
+  // a card pinned, by him or a session, rises at once and an unpinned one goes back to its place, since kept, the order he keeps, holds no pin
   return { held: waiting, kept: base.map((item) => item.id), rows: orderInboxItems(base) }
 }
 
