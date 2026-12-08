@@ -2023,6 +2023,65 @@ capped_builder() {
     --driver-opt "memory-swap=$memory" --driver-opt default-load=true >/dev/null
 }
 
+# swap used in MB on the platform mem_read last read (MEM_OS): macOS's sysctl vm.swapusage, Linux's SwapTotal less SwapFree; nothing when it does not read
+swap_used() {
+  local k v total= free=
+  if [ "${MEM_OS:-}" != linux ]; then
+    sysctl -n vm.swapusage 2>/dev/null | sed -nE 's/.*used = ([0-9]+)(\.[0-9]+)?M.*/\1/p'
+    return
+  fi
+  while read -r k v _; do case $k in SwapTotal:) total=$v ;; SwapFree:) free=$v ;; esac; done 2>/dev/null < "$PROC/meminfo"
+  case "$total:$free" in *[!0-9:]* | :* | *:) return 1 ;; esac
+  echo $(((total - free) / 1024))
+}
+# the session a brake line goes to: up the holder's roster row by reportsTo (a checker's by its worker) to the first manager, else ops
+lead_of() {
+  python3 -I - "$1" <<'PY'
+import json, os, sys
+
+MANAGERS = {"builder", "dispatcher", "ops", "optimizer", "planner"}
+data = os.path.abspath(os.environ.get("PLAYGROUND_DATA_DIR") or os.path.expanduser("~/.playground"))
+try:
+    with open(os.path.join(data, "roster.json")) as f:
+        agents = json.load(f).get("agents") or []
+except (OSError, ValueError, AttributeError):
+    agents = []
+by = {a["name"]: a for a in agents if isinstance(a, dict) and isinstance(a.get("name"), str)}
+name = sys.argv[1]
+for _ in range(4):
+    entry = by.get(name) or {}
+    up = entry.get("reportsTo") or entry.get("worker")
+    if not isinstance(up, str) or not up:
+        break
+    if up in MANAGERS or (by.get(up) or {}).get("kind") in MANAGERS:
+        print(up)
+        sys.exit(0)
+    name = up
+print("ops")
+PY
+}
+# MB as GB to one decimal
+gb() { awk -v m="$1" 'BEGIN { printf "%.1f", m / 1024 }'; }
+# The memory brake (issue 3353): the lanes gate reads memory only as a run starts, so a run that grows past the Mac's room goes unheard (8 Dec, 06:28 to 06:48Z: three builds took swap from 5 to 49 GB and free memory to 15%).
+# While child $1 runs, it reads free memory and swap used every RUN_SLOT_BRAKE_POLL s, and at the first look past a line (free under BRAKE_FREE %, or swap BRAKE_SWAP MB past its start) it queues one line to the holder's lead through notify.sh, logs a brake line and ends; it signals nothing, since the lead decides.
+BRAKE_FREE=20 BRAKE_SWAP=10240
+mem_brake() {
+  local child=$1 command=$2 start now free lead
+  # the platform swap_used reads, from the free share alone, so the start adds no pressure read (clone-off's gate counts those)
+  MEM_OS=macos; [ -n "$(memstat level)" ] || MEM_OS=linux
+  start=$(swap_used)
+  while sleep "${RUN_SLOT_BRAKE_POLL:-15}" && kill -0 "$child" 2>/dev/null; do
+    mem_read
+    free=$FREE now=$(swap_used)
+    if { [ -n "$free" ] && [ "$free" -lt "$BRAKE_FREE" ]; } || { [ -n "$start" ] && [ -n "$now" ] && [ $((now - start)) -ge "$BRAKE_SWAP" ]; }; then
+      lead=$(lead_of "$WHO")
+      rlog brake "free=${free:--}% swap=${now:--}MB start=${start:--}MB lead=$lead"
+      NOTIFY_TO=$lead "$(checkout_root)/scripts/ops/notify.sh" mem-brake "run-slot memory brake: $WHO's run (pid $child) on ${SLOT:-no slot} has outgrown the Mac: free memory ${free:-unread}% (line ${BRAKE_FREE}%), swap used $([ -n "$now" ] && gb "$now" || echo unread) GB, up $([ -n "$now" ] && [ -n "$start" ] && gb $((now - start)) || echo unread) GB since the run started at $([ -n "$start" ] && gb "$start" || echo unread) GB (line $(gb "$BRAKE_SWAP") GB). It runs on: the brake signals nothing. Command: ${command:0:120}"
+      return 0
+    fi
+  done
+}
+
 # runs the command as the leader of a process group of its own (macOS has no setsid(1)), which reap stops once it ends, and exits with its code; where Claude Code's sandbox refuses the new group or the nice, it says so on stderr and runs the command without it
 run_command() {
   local code
@@ -2045,8 +2104,12 @@ os.execvp(sys.argv[1], sys.argv[1:])' "$@" <&3 3<&- &
   CHILD=$!
   # the child's record, the one handle preempt signals
   [ -n "$SLOT" ] && echo "$CHILD" > "$SLOT.child"
+  # the brake's own stdio is closed, so a pipe reading this run ends with the command, not the brake's next look
+  mem_brake "$CHILD" "$*" < /dev/null > /dev/null 2>&1 3<&- &
+  BRAKE=$!
   wait "$CHILD"
   code=$?
+  kill "$BRAKE" 2>/dev/null
   [ -n "$SLOT" ] && [ "$(cat "$SLOT.preempted" 2>/dev/null)" = "$CHILD" ] && echo "run-slot.sh: focus preempted this run for $(focus_holder || echo a session that has since ended); ask again once its focus ends" >&2
   reap "$CHILD"
   CHILD=""
