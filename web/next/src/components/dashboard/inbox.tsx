@@ -119,6 +119,7 @@ import {
   QuestionnaireChoiceDescription,
   QuestionnaireChoices,
   QuestionnaireDescription,
+  QuestionnaireError,
   QuestionnaireItem,
   QuestionnaireNext,
   QuestionnairePrevious,
@@ -1322,9 +1323,9 @@ export function InboxCard({
   const ticked = ticking ? ticksAnswer(choices.rows, ticks) : null
   // every question of a multi-question ask answered, so its Submit may send them all at once
   const allPicked = multi && picks.every((p) => p !== null)
-  // whether Send has an answer to send (every question picked, a tick answer, or a single pick), why not while it has none, and whether it sends a deny
+  // whether Send has an answer to send (every question picked, a tick answer, or a single pick), why not while it has none, and whether it sends a deny; a multi-question ask's Send stays on, since the Questionnaire's submit steps to its first question unanswered
   const ready = multi ? allPicked : ticking ? ticked !== null : pick !== null
-  const sendOff = ready ? null : multi ? "Answer every question first" : sendWhy(picked)
+  const sendOff = ready || multi ? null : sendWhy(picked)
   const sendsDeny = ticking ? ticked?.action === "deny" : !multi && picked !== null && !picked.go
   const footerInForm = (choices !== null || multi) && outcome === null && !folded
   const draftReady = item.kind === "draft" && outcome === null && !busy && draft.trim() !== ""
@@ -1668,7 +1669,7 @@ export function InboxCard({
   ) : (
     <CardFooter className="flex-wrap gap-2">
       {footerInForm ? (
-        // shadcn's questionnaire actions in a row that wraps on a narrow card: a multi-question ask's Previous first on every question (off on the first), then Next, which the primitive shows on all but the last question, and Send, which it shows on the last alone, so the two share the second place (PG-3178); Send is off until an option is picked (every question of a multi-question ask) and says why on hover and focus; then the card's own buttons
+        // shadcn's questionnaire actions in a row that wraps on a narrow card: a multi-question ask's Previous first on every question (off on the first), then Next, which the primitive shows on all but the last question, and Send, which it shows on the last alone, so the two share the second place (PG-3178); Previous and Next step with or without a pick, and a multi-question ask's Send stays on (PG-3333), every other Send off until an option is picked, saying why on hover and focus; then the card's own buttons
         <QuestionnaireActions className="flex flex-wrap">
           {multi && (
             <>
@@ -1682,7 +1683,7 @@ export function InboxCard({
                 variant="outline"
               />
               <QuestionnaireNext
-                disabled={busy || step >= questions.length - 1 || picks[step] == null}
+                disabled={busy || step >= questions.length - 1}
                 size="sm"
                 variant="outline"
                 onClick={(event) => {
@@ -1696,7 +1697,7 @@ export function InboxCard({
             <QuestionnaireSubmit
               // green as a go row, or red once the no-go row is the pick it sends
               className={SIDE_TONES[sendsDeny ? "deny" : "approve"]}
-              disabled={busy || !ready}
+              disabled={busy || !(ready || multi)}
               render={<Button size="sm" variant="outline" {...OFF_FOCUSABLE} />}
               size="sm"
               variant="outline"
@@ -1878,17 +1879,18 @@ export function InboxCard({
           } else if (picked)
             void (picked.go ? onAnswer("approve", undefined, picked.index) : onAnswer("deny"))
         }}
-        // Cmd or Ctrl+Enter submits the question: a decision's picked row through the Questionnaire's submit, nothing before a pick (a multi-question ask before its last question is answered), and in any other card's box what the box holds, through the button it feeds; read as the key comes down, before the Questionnaire's own handler, so a key on a link or a button reaches the browser alone
+        // Cmd or Ctrl+Enter submits the question: a decision's picked row through the Questionnaire's submit, nothing before a pick, a multi-question ask's form submit from any question as its Send does (PG-3333), and in any other card's box what the box holds, through the button it feeds; read as the key comes down, before the Questionnaire's own handler, so a key on a link or a button reaches the browser alone
         onKeyDownCapture={(event) => {
           const action = cardKey(keyOf(event), {
             choosing: footerInForm,
             draftReady,
-            picked: ready,
+            picked: ready && !multi,
           })
           if (action === null) return
           if (action === "leave") return event.stopPropagation()
           event.preventDefault()
           if (action === "send") void onAnswer("send", draft)
+          else if (multi && footerInForm && !event.repeat) event.currentTarget.requestSubmit()
         }}
       >
         {multi ? (
@@ -1935,6 +1937,10 @@ export function InboxCard({
                         setPicks((prev) => prev.map((p, i) => (i === q ? index : p)))
                       }
                     />
+                    {/* shown, and read out, once a Send with this question unanswered steps back to it */}
+                    <QuestionnaireError className="mt-0 text-xs">
+                      {`Answer question ${q + 1} first`}
+                    </QuestionnaireError>
                   </QuestionnaireItem>
                 ))}
               </CardContent>
