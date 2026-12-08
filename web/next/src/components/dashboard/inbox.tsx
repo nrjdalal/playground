@@ -194,6 +194,7 @@ import {
   shelfRow,
   shelfToOpen,
   takenBy,
+  takenSpan,
   tickRow,
   updatedSince,
   upfrontLink,
@@ -2074,17 +2075,23 @@ function NoteBox(
 // Taking what waits behind the pill glides the rows already in view down from the top while the taken ones fade in above them, this long; nothing moves under reduced motion.
 const GLIDE_MS = 300
 
-function glide(list: HTMLElement | null, taken: number, below: HTMLElement | null) {
+// at is where the taken ones sit (takenSpan), under the pinned rows, which stay still
+function glide(
+  list: HTMLElement | null,
+  at: { count: number; first: number },
+  below: HTMLElement | null,
+) {
   if (!list || window.matchMedia("(prefers-reduced-motion: reduce)").matches) return
   const rows = [...list.children] as HTMLElement[]
-  const first = rows[0]
-  const kept = rows[taken]
+  const end = at.first + at.count
+  const first = rows[at.first]
+  const kept = rows[end]
   if (!first || !kept) return
   const by = kept.offsetTop - first.offsetTop
   const timing = { duration: GLIDE_MS, easing: "ease-out" }
-  for (const row of [...rows.slice(taken), ...(below ? [below] : [])])
+  for (const row of [...rows.slice(end), ...(below ? [below] : [])])
     row.animate([{ transform: `translateY(-${by}px)` }, { transform: "none" }], timing)
-  for (const row of rows.slice(0, taken)) row.animate([{ opacity: 0 }, { opacity: 1 }], timing)
+  for (const row of rows.slice(at.first, end)) row.animate([{ opacity: 0 }, { opacity: 1 }], timing)
 }
 
 // The pill comes in sliding down and fading in, and fades out, this long; under reduced motion it just appears and goes.
@@ -2327,22 +2334,23 @@ export function Inbox({ viewing }: { viewing: boolean }) {
     window.addEventListener(OPEN_PREVIEW, open)
     return () => window.removeEventListener(OPEN_PREVIEW, open)
   }, [])
-  const taken = useRef(0)
+  const taken = useRef<string[]>([])
   const pillButton = useRef<HTMLButtonElement>(null)
   const take = () => {
     setListOpen(true)
-    taken.current = held.length
-    setOrder([...held.map((item) => item.id), ...kept])
+    taken.current = held.map((item) => item.id)
+    setOrder([...taken.current, ...kept])
   }
   useLayoutEffect(() => {
-    if (taken.current === 0) return
-    glide(list.current, taken.current, below.current)
+    const at = takenSpan(rowIds, taken.current)
+    if (at === null) return
+    glide(list.current, at, below.current)
     focusAfterTake(
       pillButton.current,
       document.activeElement,
-      list.current?.firstElementChild as HTMLElement | null,
+      (list.current?.children[at.first] ?? null) as HTMLElement | null,
     )?.focus({ preventScroll: true })
-    taken.current = 0
+    taken.current = []
   })
   // a link to an item (a Waiting on your inbox badge, Playground's row) scrolls the list to it once it is read
   useNeedsYouTarget(data !== undefined, (anchor, source) => {

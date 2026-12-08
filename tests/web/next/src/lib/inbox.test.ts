@@ -61,6 +61,7 @@ import {
   shelfRow,
   shelfToOpen,
   STUCK_QUEUED_MS,
+  takenSpan,
   tickRow,
   updatedSince,
   upfrontLink,
@@ -1554,6 +1555,14 @@ describe("a take by the keyboard", () => {
     expect(focusAfterTake(pill, "a card's Approve", "first card")).toBeNull()
     expect(focusAfterTake(null, "pill", "first card")).toBeNull()
     expect(focusAfterTake(pill, "pill", null)).toBeNull()
+  })
+
+  test("the cards taken from behind the pill sit under the pinned rows, where the glide and the focus find them (PG-3362)", () => {
+    expect(takenSpan(["p1", "t1", "t2", "k1"], ["t1", "t2"])).toEqual({ count: 2, first: 1 })
+    expect(takenSpan(["t1", "k1"], ["t1"])).toEqual({ count: 1, first: 0 })
+    // a taken card that is pinned draws among the pins, so the span reaches it
+    expect(takenSpan(["t2", "p1", "t1", "k1"], ["t1", "t2"])).toEqual({ count: 3, first: 0 })
+    expect(takenSpan(["k1"], [])).toBeNull()
   })
 })
 

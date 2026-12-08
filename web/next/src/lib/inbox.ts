@@ -503,6 +503,15 @@ export const focusAfterTake = <T>(
   first: T | null,
 ): T | null => (pill?.contains(active as never) ? first : null)
 
+// Pure: where the cards taken from behind the pill sit in the rows drawn, the first one's index and the span to the last, since pinned rows draw above them; null when none is drawn.
+export function takenSpan(
+  rowIds: readonly string[],
+  taken: readonly string[],
+): { count: number; first: number } | null {
+  const at = rowIds.flatMap((id, index) => (taken.includes(id) ? [index] : []))
+  return at.length === 0 ? null : { count: at.at(-1)! - at[0]! + 1, first: at[0]! }
+}
+
 // How long a row's buttons stay paused after it moves under him, so a click meant for another item never lands on it.
 export const MOVED_PAUSE_MS = 1_000
 
