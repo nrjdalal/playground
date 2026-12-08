@@ -186,15 +186,27 @@ const attachments = z.array(attachmentSchema).min(1).max(MAX_INBOX_ATTACHMENTS).
 
 export const MAX_CARD_LINKS = 200
 
-// A card's own links for the words in its code blocks, each word to an https page, so a table links its PR numbers with no Links section under it; a word here wins over the same word linked in the text (asks.md).
+// A card's own links for the words in its code blocks, each word to an https page, so a table links its PR numbers with no Links section under it; a word here wins over the same word linked in the text, and a word mapped to its own map scopes that map's texts to the lines holding the word, so each row of a table links its own (asks.md).
+const cardLink = z.url({ error: "A link is an https URL", protocol: /^https$/ }).max(2000)
+const linkKey = (key: string) => key.length >= 1 && key.length <= 64
 const cardLinks = z
-  .record(z.string(), z.url({ error: "A link is an https URL", protocol: /^https$/ }).max(2000))
-  .refine((links) => Object.keys(links).every((word) => word.length >= 1 && word.length <= 64), {
-    error: "A links key holds 1 to 64 characters",
-  })
-  .refine((links) => Object.keys(links).length <= MAX_CARD_LINKS, {
-    error: `links holds at most ${MAX_CARD_LINKS} entries`,
-  })
+  .record(z.string(), z.union([cardLink, z.record(z.string(), cardLink)]))
+  .refine(
+    (links) =>
+      Object.entries(links).every(
+        ([key, value]) =>
+          linkKey(key) && (typeof value === "string" || Object.keys(value).every(linkKey)),
+      ),
+    { error: "A links key holds 1 to 64 characters" },
+  )
+  .refine(
+    (links) =>
+      Object.values(links).reduce(
+        (sum, value) => sum + (typeof value === "string" ? 1 : Object.keys(value).length),
+        0,
+      ) <= MAX_CARD_LINKS,
+    { error: `links holds at most ${MAX_CARD_LINKS} entries` },
+  )
   .optional()
 
 // What the other side has said so far, one line per message in their words' gist, oldest first, so a Slack message or draft reads in its context.

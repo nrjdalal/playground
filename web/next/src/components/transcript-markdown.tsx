@@ -109,7 +109,10 @@ export const InboxRefsContext = createContext<
 >(null)
 
 // The words a card's text links (cardLinks), which its code blocks link too; null off a card, where a code block draws as it always has.
-const CodeLinksContext = createContext<ReadonlyMap<string, string> | null>(null)
+const CodeLinksContext = createContext<{
+  flat: ReadonlyMap<string, string>
+  scoped: ReadonlyMap<string, ReadonlyMap<string, string>>
+} | null>(null)
 
 // A link to an Inbox card opens it the way a sidebar row's does, its shelf first when it waits on a shut one.
 const openCard = (anchor: string) => (event: MouseEvent) => {
@@ -314,7 +317,9 @@ function FencedCode({
       >
         {lines.map((line, index) => {
           const diff = diffs[index]
-          const parts = linked ? codeLinkParts(diff?.text ?? raw[index] ?? "", linked) : []
+          const parts = linked
+            ? codeLinkParts(diff?.text ?? raw[index] ?? "", linked.flat, linked.scoped)
+            : []
           const shown = parts.some((part) => typeof part !== "string") ? (
             <CodeLinks parts={parts} />
           ) : diff ? (
@@ -450,7 +455,7 @@ export function TranscriptMarkdown({
   card?: boolean
   children: string
   // a card's own links for its code blocks' words, which win over the same word linked in its text
-  links?: Readonly<Record<string, string>>
+  links?: Readonly<Record<string, string | Readonly<Record<string, string>>>>
   on?: TranscriptSurface
 }) {
   // an @Name that names a live agent links to its view, as the sender label does
@@ -477,10 +482,16 @@ export function TranscriptMarkdown({
     ],
     [mentions, hrefs],
   )
-  const links = useMemo(
-    () => (card ? new Map([...cardLinks(children), ...Object.entries(own ?? {})]) : null),
-    [card, children, own],
-  )
+  const links = useMemo(() => {
+    if (!card) return null
+    const entries = Object.entries(own ?? {})
+    const flat = new Map(cardLinks(children))
+    const scoped = new Map<string, ReadonlyMap<string, string>>()
+    for (const [key, value] of entries)
+      if (typeof value === "string") flat.set(key, value)
+      else scoped.set(key, new Map(Object.entries(value)))
+    return { flat, scoped }
+  }, [card, children, own])
   // Streamdown's own code and table buttons, and a raw tag a session printed, carry a native title; each loses it (untitle), so no browser box shows here
   const root = useRef<HTMLDivElement>(null)
   useEffect(() => {

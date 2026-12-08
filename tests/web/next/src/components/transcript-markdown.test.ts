@@ -695,6 +695,23 @@ describe("links in a card's code block", () => {
     expect(clash).not.toContain(`href="${PR}"`)
   })
 
+  test("a links value scoped to a row's anchor links that row's title and emoji, each row to its own page", () => {
+    const pr = (n: number) => `https://github.com/acme/app/pull/${n}`
+    const diffs = (n: number) => `https://diffshub.com/acme/app/pull/${n}`
+    const table = "```\n#101  fix the export  \u{1F7E8}\n#102  add a flag      \u{1F7E8}\n```"
+    const links = {
+      "#101": { "fix the export": pr(101), "\u{1F7E8}": diffs(101) },
+      "#102": { "add a flag": pr(102), "\u{1F7E8}": diffs(102) },
+    }
+    const [block = ""] = blocks(
+      decode(renderToStaticMarkup(createElement(TranscriptMarkdown, { card: true, links }, table))),
+    )
+    for (const n of [101, 102]) {
+      expect(block).toMatch(new RegExp(`href="${diffs(n)}"[^>]*>\u{1F7E8}</a>`, "u"))
+      expect(block).toContain(`aria-description="${pr(n)}"`)
+    }
+  })
+
   test("an Inbox ref in the card's words opens its card", () => {
     expect(card(TEXT)).toMatch(/<a [^>]*href="#needs-you-item-42"[^>]*>#i42<\/a> and/)
   })

@@ -95,6 +95,8 @@
   `ASK_CODE_COLUMNS` (`@packages/config/inbox`), 72 columns, is the owner's chosen drawing width, wider than the narrowest card, which shrinks, then scrolls, any line wider than itself.
   A word in a drawing or a `diff` block links when the card's text links that same whole word once, `[#N](https://...)` under a table of PR numbers (`cardLinks` and `codeLinkParts` in `web/next/src/lib/markdown.ts`).
   An ask or an update may also carry `preview.links`, a map of such words to https pages that links them in its code blocks alone, with no Links section in its text, a word in both taking the map's page; `bun run ask new` and `edit` refuse a map with a page that is not https, a key past 64 characters or more than 200 entries (`MAX_CARD_LINKS` in `api/hono/src/lib/dashboard/inbox.ts`).
+  A word mapped to a map of its own, `{"#N": {"<the row's title>": "<its PR>", "🟨": "<its DiffsHub page>"}}`, is an anchor: on each line holding it whole, that map's texts, several words or an emoji alike, link to their own pages over a card-wide link, so each row of a table links its own title and emoji.
+  An anchor's inner entries count toward the 200, and the anchor itself links only when its own map or the text links it.
   The word matches whole, so a longer number that starts the same stays plain;
   the word keeps the block's own colour and font and underlines on hover alone, so its column and its drawing stay as written, and its tooltip (`Hint`) names where it goes on hover and on focus, a card's title for an `#iN` and the page's URL for any other word, with nothing fetched;
   a highlighted language's block (`ts`, `json`) keeps its colours and links nothing.
