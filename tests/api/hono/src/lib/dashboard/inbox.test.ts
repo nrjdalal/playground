@@ -55,6 +55,7 @@ import {
   sinkArgv,
   slackPlace,
   voiceRefusal,
+  zodMessage,
 } from "../../../../../../api/hono/src/lib/dashboard/inbox"
 import { uploadSpec } from "../../../../../../api/hono/src/lib/dashboard/slack-upload"
 import { KEYCHAIN_ITEM_NAMES } from "../../../../../../api/hono/src/lib/keychain-items"
@@ -134,6 +135,50 @@ const OPTIONS = [
 ]
 
 describe("what bun run ask takes", () => {
+  test("an ask or an update may carry a links map for its code blocks' words: https pages, keys of at most 64 characters, at most 200 entries", () => {
+    const pr = "https://github.com/acme/app/pull/101"
+    const ask = (links: unknown) => inboxInputSchema.safeParse(decision({ ...PREVIEWS.ask, links }))
+    const update = (links: unknown) =>
+      inboxInputSchema.safeParse({
+        from: "ops",
+        kind: "update",
+        preview: { links, outcome: "finding", text: "```\n#101 merged\n```" },
+        title: "Merged",
+      })
+    expect(ask({ "#101": pr }).data?.preview).toMatchObject({ links: { "#101": pr } })
+    expect(update({ "#101": pr }).success).toBe(true)
+    const reason = (parsed: ReturnType<typeof ask>) =>
+      parsed.success ? "" : zodMessage(parsed.error)
+    expect(reason(ask({ "#101": "http://github.com/acme/app/pull/101" }))).toContain("https")
+    expect(reason(update({ "#101": "javascript:alert(1)" }))).toContain("https")
+    expect(reason(ask({ ["x".repeat(65)]: pr }))).toContain("64 characters")
+    expect(reason(ask({ "": pr }))).toContain("64 characters")
+    const many = Object.fromEntries(Array.from({ length: 201 }, (_, at) => [`#${at}`, pr]))
+    expect(reason(ask(many))).toContain("200")
+    expect(ask(Object.fromEntries(Object.entries(many).slice(0, 200))).success).toBe(true)
+  })
+
+  test("a links value may be a map scoped to the lines that hold its key, held to the same rules, every entry counted", () => {
+    const pr = "https://github.com/acme/app/pull/101"
+    const ask = (links: unknown) => inboxInputSchema.safeParse(decision({ ...PREVIEWS.ask, links }))
+    const reason = (parsed: ReturnType<typeof ask>) =>
+      parsed.success ? "" : zodMessage(parsed.error)
+    expect(
+      ask({
+        "#101": { "fix the export": pr, "\u{1F7E8}": "https://diffshub.com/acme/app/pull/101" },
+      }).success,
+    ).toBe(true)
+    expect(reason(ask({ "#101": { title: "http://github.com/acme/app/pull/101" } }))).toContain(
+      "https",
+    )
+    expect(reason(ask({ "#101": { ["x".repeat(65)]: pr } }))).toContain("64 characters")
+    expect(ask({ "#101": { title: { deeper: pr } } }).success).toBe(false)
+    expect(reason(ask({ "#101": {} }))).toContain("at least 1 link")
+    const inner = Object.fromEntries(Array.from({ length: 151 }, (_, at) => [`w${at}`, pr]))
+    const flat = Object.fromEntries(Array.from({ length: 50 }, (_, at) => [`#${at}`, pr]))
+    expect(reason(ask({ ...flat, "#101": inner }))).toContain("200")
+  })
+
   test("a decision for each kind of approval, a decision being the kind when none is named", () => {
     for (const [type, preview] of Object.entries(PREVIEWS)) {
       const parsed = inboxInputSchema.safeParse(decision(preview))

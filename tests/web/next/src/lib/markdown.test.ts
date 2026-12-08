@@ -253,6 +253,48 @@ describe("codeLinkParts", () => {
     expect(codeLinkParts("#1073 open", links)).toEqual(["#1073 open"])
   })
 
+  test("a line holding an anchor word links that anchor's own texts, multi-word and emoji alike, each row to its own page, over a card-wide link", () => {
+    const pr = (n: number) => `https://github.com/acme/app/pull/${n}`
+    const diffs = (n: number) => `https://diffshub.com/acme/app/pull/${n}`
+    const scoped = new Map([
+      [
+        "#101",
+        new Map([
+          ["fix the export", pr(101)],
+          ["\u{1F7E8}", diffs(101)],
+        ]),
+      ],
+      [
+        "#102",
+        new Map([
+          ["add a flag", pr(102)],
+          ["\u{1F7E8}", diffs(102)],
+          ["#102", pr(102)],
+        ]),
+      ],
+    ])
+    const flat = new Map([["add a flag", "https://example.com/flat"]])
+    expect(codeLinkParts("#101  fix the export  \u{1F7E8}  136", flat, scoped)).toEqual([
+      "#101  ",
+      { href: pr(101), text: "fix the export" },
+      "  ",
+      { href: diffs(101), text: "\u{1F7E8}" },
+      "  136",
+    ])
+    expect(codeLinkParts("#102  add a flag      \u{1F7E8}  12", flat, scoped)).toEqual([
+      { href: pr(102), text: "#102" },
+      "  ",
+      { href: pr(102), text: "add a flag" },
+      "      ",
+      { href: diffs(102), text: "\u{1F7E8}" },
+      "  12",
+    ])
+    // a line with no anchor, or one that only starts like an anchor, links none of the anchors' texts
+    expect(codeLinkParts("#1010 fix the export \u{1F7E8}", new Map(), scoped)).toEqual([
+      "#1010 fix the export \u{1F7E8}",
+    ])
+  })
+
   test("a black square is a blank, kept as written, with its emoji presentation mark", () => {
     expect(codeLinkParts("\u2B1B Name  \u2B1B\uFE0F", new Map())).toEqual([
       { blank: "\u2B1B" },

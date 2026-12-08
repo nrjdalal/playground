@@ -103,11 +103,16 @@ const FOOTNOTE_PROPS = [
   "id",
 ] as const
 
-// The Inbox gives a card the id of the item a ref (#iN) names, or null for one it does not hold; off the Inbox there is none, so no ref links.
-export const InboxRefsContext = createContext<((ref: number) => string | null) | null>(null)
+// The Inbox gives a card the id and title of the item a ref (#iN) names, or null for one it does not hold; off the Inbox there is none, so no ref links.
+export const InboxRefsContext = createContext<
+  ((ref: number) => { id: string; title: string } | null) | null
+>(null)
 
 // The words a card's text links (cardLinks), which its code blocks link too; null off a card, where a code block draws as it always has.
-const CodeLinksContext = createContext<ReadonlyMap<string, string> | null>(null)
+const CodeLinksContext = createContext<{
+  flat: ReadonlyMap<string, string>
+  scoped: ReadonlyMap<string, ReadonlyMap<string, string>>
+} | null>(null)
 
 // A link to an Inbox card opens it the way a sidebar row's does, its shelf first when it waits on a shut one.
 const openCard = (anchor: string) => (event: MouseEvent) => {
@@ -312,7 +317,9 @@ function FencedCode({
       >
         {lines.map((line, index) => {
           const diff = diffs[index]
-          const parts = linked ? codeLinkParts(diff?.text ?? raw[index] ?? "", linked) : []
+          const parts = linked
+            ? codeLinkParts(diff?.text ?? raw[index] ?? "", linked.flat, linked.scoped)
+            : []
           const shown = parts.some((part) => typeof part !== "string") ? (
             <CodeLinks parts={parts} />
           ) : diff ? (
@@ -335,11 +342,11 @@ function FencedCode({
   )
 }
 
-// A linked word in code keeps the block's own colour and font, so a drawing still reads as one, and shows an underline on hover alone.
+// A linked word in code keeps the block's own colour and font, so a drawing still reads as one, and shows an underline on hover alone; its Hint names where it goes, a card by its title and a page by its URL, on hover and on focus alike.
 const CODE_LINK = "hover:underline"
 
 function CodeLinks({ parts }: { parts: ReturnType<typeof codeLinkParts> }) {
-  const idOf = use(InboxRefsContext)
+  const cardOf = use(InboxRefsContext)
   return parts.map((part, index) => {
     if (typeof part === "string") return part
     // a blank keeps its width with nothing drawn, so its column lines up with no outline showing
@@ -350,26 +357,29 @@ function CodeLinks({ parts }: { parts: ReturnType<typeof codeLinkParts> }) {
         </span>
       )
     if ("ref" in part) {
-      const id = idOf?.(part.ref)
-      if (!id) return part.text
-      const anchor = needsYouAnchor(id)
+      const card = cardOf?.(part.ref)
+      if (!card) return part.text
+      const anchor = needsYouAnchor(card.id)
       return (
-        <a className={CODE_LINK} href={`#${anchor}`} key={index} onClick={openCard(anchor)}>
-          {part.text}
-        </a>
+        <Hint content={card.title} key={index}>
+          <a className={CODE_LINK} href={`#${anchor}`} onClick={openCard(anchor)}>
+            {part.text}
+          </a>
+        </Hint>
       )
     }
     const link = transcriptLink(part.href, config.app.url)
     if (!link) return part.text
     return (
-      <a
-        className={CODE_LINK}
-        href={link.href}
-        key={index}
-        {...(link.external ? { rel: "noopener noreferrer", target: "_blank" } : {})}
-      >
-        {part.text}
-      </a>
+      <Hint content={link.href} key={index}>
+        <a
+          className={CODE_LINK}
+          href={link.href}
+          {...(link.external ? { rel: "noopener noreferrer", target: "_blank" } : {})}
+        >
+          {part.text}
+        </a>
+      </Hint>
     )
   })
 }
@@ -439,10 +449,13 @@ export type TranscriptSurface = keyof typeof ON_BUBBLE
 export function TranscriptMarkdown({
   card = false,
   children,
+  links: own,
   on = "none",
 }: {
   card?: boolean
   children: string
+  // a card's own links for its code blocks' words, which win over the same word linked in its text
+  links?: Readonly<Record<string, string | Readonly<Record<string, string>>>>
   on?: TranscriptSurface
 }) {
   // an @Name that names a live agent links to its view, as the sender label does
@@ -453,7 +466,7 @@ export function TranscriptMarkdown({
     () =>
       card && idOf
         ? refHrefs(children, (ref) => {
-            const id = idOf(ref)
+            const id = idOf(ref)?.id
             return id ? `#${needsYouAnchor(id)}` : null
           })
         : {},
@@ -469,7 +482,16 @@ export function TranscriptMarkdown({
     ],
     [mentions, hrefs],
   )
-  const links = useMemo(() => (card ? cardLinks(children) : null), [card, children])
+  const links = useMemo(() => {
+    if (!card) return null
+    const entries = Object.entries(own ?? {})
+    const flat = new Map(cardLinks(children))
+    const scoped = new Map<string, ReadonlyMap<string, string>>()
+    for (const [key, value] of entries)
+      if (typeof value === "string") flat.set(key, value)
+      else scoped.set(key, new Map(Object.entries(value)))
+    return { flat, scoped }
+  }, [card, children, own])
   // Streamdown's own code and table buttons, and a raw tag a session printed, carry a native title; each loses it (untitle), so no browser box shows here
   const root = useRef<HTMLDivElement>(null)
   useEffect(() => {
