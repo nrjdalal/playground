@@ -90,3 +90,11 @@ function walkCallouts(node: HastNode): void {
 
 // A rehype step run after Streamdown's sanitising: a quote whose first line is a callout marker loses the marker and the line break after it, and is marked data-callout with its kind in lowercase. Every other quote is left as it is, and no quote keeps a data-callout it did not earn here.
 export const rehypeCallouts = () => (tree: HastNode) => walkCallouts(tree)
+
+export type CodePart = string | { href: string; text: string } | { ref: number; text: string }
+
+export const cardLinks = (_markdown: string): Map<string, string> => new Map()
+
+export const codeLinkParts = (line: string, _links: ReadonlyMap<string, string>): CodePart[] => [
+  line,
+]

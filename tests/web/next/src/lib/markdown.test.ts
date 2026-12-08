@@ -7,6 +7,8 @@ import {
 } from "../../../../../api/hono/src/lib/apps/previews"
 import { IMAGE_EXTENSIONS } from "../../../../../api/hono/src/lib/dashboard/attachments"
 import {
+  cardLinks,
+  codeLinkParts,
   ownImageSrc,
   transcriptLink,
   transcriptUrls,
@@ -207,5 +209,49 @@ describe("transcriptUrls", () => {
     for (const href of ["javascript:alert(1)", "data:text/html,x", "file:///etc/passwd"]) {
       expect(transform(href, "href", node("a"))).toBeNull()
     }
+  })
+})
+
+describe("cardLinks", () => {
+  test("each one-word label the card links maps to its first href; an image, a label with a space and a code span's ticks do not count", () => {
+    const links = cardLinks(
+      [
+        "```",
+        "#1074  done",
+        "#10740 open",
+        "```",
+        "[#1074](https://github.com/acme/app/pull/1074) [#1074](https://example.com/second)",
+        "[`ABC-12`](https://linear.app/acme/issue/ABC-12) [two words](https://example.com/two)",
+        "![pic](https://example.com/pic.png)",
+      ].join("\n"),
+    )
+    expect([...links]).toEqual([
+      ["#1074", "https://github.com/acme/app/pull/1074"],
+      ["ABC-12", "https://linear.app/acme/issue/ABC-12"],
+    ])
+  })
+})
+
+describe("codeLinkParts", () => {
+  const links = new Map([["#1074", "https://github.com/acme/app/pull/1074"]])
+
+  test("a word the card links becomes a link, and the text around it stays as written", () => {
+    expect(codeLinkParts("| #1074 | merged |", links)).toEqual([
+      "| ",
+      { href: "https://github.com/acme/app/pull/1074", text: "#1074" },
+      " | merged |",
+    ])
+  })
+
+  test("an Inbox ref #iN links to that item", () => {
+    expect(codeLinkParts("see #i42.", links)).toEqual(["see ", { ref: 42, text: "#i42" }, "."])
+  })
+
+  test("a word the card does not link stays plain", () => {
+    expect(codeLinkParts("#1073 open", links)).toEqual(["#1073 open"])
+  })
+
+  test("a word that only partly matches stays plain", () => {
+    expect(codeLinkParts("#10740 x#1074 #i42a", links)).toEqual(["#10740 x#1074 #i42a"])
   })
 })
