@@ -96,6 +96,8 @@ const item = (over: Partial<InboxItem> & Pick<InboxItem, "kind">): InboxItem =>
         : over.kind === "draft"
           ? { text: "hi", to: "@Merritt" }
           : { sha: "3f9a2c1", prs: [{ number: 270, title: "x" }], type: "ship" },
+    pinnedAt: null,
+    rank: null,
     readAt: null,
     ref: 1,
     status: over.kind === "update" ? "done" : "open",
@@ -1267,6 +1269,27 @@ describe("the order the owner sees: an update keeps its place and shows a new-up
     const view = pinnedView([c, d], ["id-1"])
     expect(refs(view.rows)).toEqual([4, 3])
     expect(view.held).toEqual([])
+  })
+
+  test("a card he pins rises to the top at once, the newest pin first, and the rest keep their places (PG-3362)", () => {
+    const pinned = { ...b, pinnedAt: "2026-12-08T09:00:00.000Z" }
+    const newer = { ...d, pinnedAt: "2026-12-08T10:00:00.000Z" }
+    const view = pinnedView([a, pinned, c, newer], ["id-3", "id-1", "id-2", "id-4"])
+    expect(refs(view.rows)).toEqual([4, 2, 3, 1])
+    expect(view.held).toEqual([])
+  })
+
+  test("a pinned card leads its shelf too (PG-3362)", () => {
+    const done = (ref: number, pinnedAt: string | null = null) =>
+      item({
+        answer: { dismissedAt: "2026-10-07T11:00:00.000Z" },
+        kind: "update",
+        pinnedAt,
+        readAt: "2026-10-07T11:00:00.000Z",
+        ref,
+      })
+    const view = inboxView([done(1), done(2, "2026-12-08T09:00:00.000Z"), done(3)])
+    expect(refs(view.done)).toEqual([2, 3, 1])
   })
 
   test("the pill counts what waits", () => {
