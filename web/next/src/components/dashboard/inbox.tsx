@@ -68,6 +68,7 @@ import {
   useEffect,
   useId,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
 } from "react"
@@ -81,7 +82,7 @@ import { Attachments } from "@/components/dashboard/viewer/thumbnails"
 import { Hint, OFF_FOCUSABLE } from "@/components/hint"
 import { OPEN_HEADER, SHELF_ITEM, SHELF_ROW, STICKY_HEADER } from "@/components/shelf"
 import { ShelfMark } from "@/components/shelf-mark"
-import { TranscriptMarkdown } from "@/components/transcript-markdown"
+import { InboxRefsContext, TranscriptMarkdown } from "@/components/transcript-markdown"
 import {
   Accordion,
   AccordionContent,
@@ -119,6 +120,7 @@ import {
   QuestionnaireChoiceDescription,
   QuestionnaireChoices,
   QuestionnaireDescription,
+  QuestionnaireError,
   QuestionnaireItem,
   QuestionnaireNext,
   QuestionnairePrevious,
@@ -1322,9 +1324,9 @@ export function InboxCard({
   const ticked = ticking ? ticksAnswer(choices.rows, ticks) : null
   // every question of a multi-question ask answered, so its Submit may send them all at once
   const allPicked = multi && picks.every((p) => p !== null)
-  // whether Send has an answer to send (every question picked, a tick answer, or a single pick), why not while it has none, and whether it sends a deny
+  // whether Send has an answer to send (every question picked, a tick answer, or a single pick), why not while it has none, and whether it sends a deny; a multi-question ask's Send stays on, since the Questionnaire's submit steps to its first question unanswered
   const ready = multi ? allPicked : ticking ? ticked !== null : pick !== null
-  const sendOff = ready ? null : multi ? "Answer every question first" : sendWhy(picked)
+  const sendOff = ready || multi ? null : sendWhy(picked)
   const sendsDeny = ticking ? ticked?.action === "deny" : !multi && picked !== null && !picked.go
   const footerInForm = (choices !== null || multi) && outcome === null && !folded
   const draftReady = item.kind === "draft" && outcome === null && !busy && draft.trim() !== ""
@@ -1668,7 +1670,7 @@ export function InboxCard({
   ) : (
     <CardFooter className="flex-wrap gap-2">
       {footerInForm ? (
-        // shadcn's questionnaire actions in a row that wraps on a narrow card: a multi-question ask's Previous first on every question (off on the first), then Next, which the primitive shows on all but the last question, and Send, which it shows on the last alone, so the two share the second place (PG-3178); Send is off until an option is picked (every question of a multi-question ask) and says why on hover and focus; then the card's own buttons
+        // shadcn's questionnaire actions in a row that wraps on a narrow card: a multi-question ask's Previous first on every question (off on the first), then Next, which the primitive shows on all but the last question, and Send, which it shows on the last alone, so the two share the second place (PG-3178); Previous and Next step with or without a pick, and a multi-question ask's Send stays on (PG-3333), every other Send off until an option is picked, saying why on hover and focus; then the card's own buttons
         <QuestionnaireActions className="flex flex-wrap">
           {multi && (
             <>
@@ -1682,7 +1684,7 @@ export function InboxCard({
                 variant="outline"
               />
               <QuestionnaireNext
-                disabled={busy || step >= questions.length - 1 || picks[step] == null}
+                disabled={busy || step >= questions.length - 1}
                 size="sm"
                 variant="outline"
                 onClick={(event) => {
@@ -1696,7 +1698,7 @@ export function InboxCard({
             <QuestionnaireSubmit
               // green as a go row, or red once the no-go row is the pick it sends
               className={SIDE_TONES[sendsDeny ? "deny" : "approve"]}
-              disabled={busy || !ready}
+              disabled={busy || !(ready || multi)}
               render={<Button size="sm" variant="outline" {...OFF_FOCUSABLE} />}
               size="sm"
               variant="outline"
@@ -1878,17 +1880,18 @@ export function InboxCard({
           } else if (picked)
             void (picked.go ? onAnswer("approve", undefined, picked.index) : onAnswer("deny"))
         }}
-        // Cmd or Ctrl+Enter submits the question: a decision's picked row through the Questionnaire's submit, nothing before a pick (a multi-question ask before its last question is answered), and in any other card's box what the box holds, through the button it feeds; read as the key comes down, before the Questionnaire's own handler, so a key on a link or a button reaches the browser alone
+        // Cmd or Ctrl+Enter submits the question: a decision's picked row through the Questionnaire's submit, nothing before a pick, a multi-question ask's form submit from any question as its Send does (PG-3333), and in any other card's box what the box holds, through the button it feeds; read as the key comes down, before the Questionnaire's own handler, so a key on a link or a button reaches the browser alone
         onKeyDownCapture={(event) => {
           const action = cardKey(keyOf(event), {
             choosing: footerInForm,
             draftReady,
-            picked: ready,
+            picked: ready && !multi,
           })
           if (action === null) return
           if (action === "leave") return event.stopPropagation()
           event.preventDefault()
           if (action === "send") void onAnswer("send", draft)
+          else if (multi && footerInForm && !event.repeat) event.currentTarget.requestSubmit()
         }}
       >
         {multi ? (
@@ -1935,6 +1938,10 @@ export function InboxCard({
                         setPicks((prev) => prev.map((p, i) => (i === q ? index : p)))
                       }
                     />
+                    {/* shown, and read out, once a Send with this question unanswered steps back to it */}
+                    <QuestionnaireError className="mt-0 text-xs">
+                      {`Answer question ${q + 1} first`}
+                    </QuestionnaireError>
                   </QuestionnaireItem>
                 ))}
               </CardContent>
@@ -2235,6 +2242,12 @@ export function Inbox({ viewing }: { viewing: boolean }) {
   // Archive holds what he archived, kept out of items, and what was set aside before Archive kept items open
   const archived = [...(data?.archived ?? []), ...setAside].sort((a, b) => b.ref - a.ref)
   const snoozed = data?.snoozed ?? []
+  // a card's #iN opens the card it names, wherever that card sits; one function per read, so a card's markdown is not parsed again on every render
+  const idOf = useMemo(() => {
+    const all = [...(data?.items ?? []), ...(data?.archived ?? []), ...(data?.snoozed ?? [])]
+    const ids = new Map(all.map((item) => [item.ref, item.id]))
+    return (ref: number) => ids.get(ref) ?? null
+  }, [data])
   // the shelves under the open items, each row's place, icon and cards, the place its key in the accordion and for a link to a shelved card
   const shelves = [
     ["progress", RiProgress4Line, progress],
@@ -2366,156 +2379,160 @@ export function Inbox({ viewing }: { viewing: boolean }) {
     }
   }
   return (
-    <section aria-label="Inbox" className="@container flex flex-col gap-3">
-      {!writes.send && <ReadOnlyLine />}
-      {/* one accordion, each row an icon, its words and a count: the open items first, then the shelves, an empty row grayed and shut */}
-      <Accordion
-        multiple
-        className={SHELVES}
-        // an empty row is always shut, so an Inbox with nothing in a row never shows it open on a blank panel; the open list keeps his choice while it is empty, so it shows again when items come
-        value={[
-          ...(listOpen && rows.length > 0 ? ["open"] : []),
-          ...shelvesOpen.filter((key) => key === "Preview" || (shelfSizes[key] ?? 0) > 0),
-        ]}
-        onValueChange={(value: string[]) => {
-          if (rows.length > 0) setListOpen(value.includes("open"))
-          setShelvesOpen(value.filter((key) => key !== "open"))
-        }}
-      >
-        {/* the new pill and Mark all as read sit on the open row's right, before its chevron, laid over the row since a button cannot sit inside its trigger */}
-        <AccordionItem value="open" disabled={rows.length === 0} className={SHELF_ITEM}>
-          <AccordionTrigger
-            className={SHELF_ROW}
-            header={(props) => (
-              <h3 {...props} className={cn(props.className, STICKY_HEADER, OPEN_HEADER)}>
-                {props.children}
-                {actions}
-              </h3>
-            )}
-          >
-            {/* room on the right for the pill and Mark all as read, so the chevron stays rightmost */}
-            <span
-              className={cn(
-                "flex min-w-0 flex-1 items-center gap-2",
-                pill ? "pr-40" : rows.length > 0 && "pr-10",
-              )}
-            >
-              <RiInboxLine className="size-3.5 shrink-0" aria-hidden />
-              <span
-                className={cn(
-                  "truncate",
-                  summary === null ? "text-muted-foreground" : "text-foreground",
-                )}
-              >
-                Inbox
-              </span>
-              <span className="sr-only">{summary ?? "All caught up"}</span>
-              {/* the row reads Inbox and its count, zero included, as each shelf does, the summary for a screen reader */}
-              <Badge variant="outline" className="text-2xs h-4 px-1.5 font-mono tabular-nums">
-                {shown.length}
-              </Badge>
-            </span>
-            <ShelfMark empty={shown.length === 0} />
-          </AccordionTrigger>
-          {/* kept mounted while folded, so a fold keeps what a card holds: a draft typed, a picked option, a half-set Later, a reopened card */}
-          <AccordionContent keepMounted className={SHELF_PANEL}>
-            {bulkError && <p className="text-destructive pt-4 text-xs">{bulkError}</p>}
-            <div ref={list} role="list" className="flex flex-col gap-6 pt-8 pb-3">
-              {rows.map((item) => (
-                <InboxCard
-                  key={item.id}
-                  focusHeld={quiet.has(item.id)}
-                  item={item}
-                  marked={item.ref === reply?.ref}
-                  now={now}
-                  paused={paused.has(item.id)}
-                  updated={updated(item)}
-                />
-              ))}
-            </div>
-          </AccordionContent>
-        </AccordionItem>
-        <div ref={below}>
-          {shelves.map(([place, Icon, shelf]) => {
-            const label = SHELF_LABELS[place]
-            const { bulk: sweep, muted, unread } = shelfRow(place, shelf)
-            return (
-              <AccordionItem
-                key={place}
-                value={place}
-                disabled={shelf.length === 0}
-                className={SHELF_ITEM}
-              >
-                <AccordionTrigger
-                  // Done at 0 unread reads as muted as an empty shelf, yet still opens to its history
-                  className={cn(
-                    SHELF_ROW,
-                    muted && "opacity-50 hover:opacity-100 aria-expanded:opacity-100",
-                  )}
-                  header={(props) => (
-                    <h3 {...props} className={cn(props.className, STICKY_HEADER)}>
-                      {props.children}
-                      {/* the Archive shelf empties in one click, each card's own Dismiss in turn; Done marks what settled on its own read, typing nothing into any session, greyed once all are */}
-                      {sweep && !config.hosted && (
-                        <ShelfDismiss
-                          disabled={bulkPending}
-                          ids={sweep.ids}
-                          label={
-                            sweep.each ? `Dismiss all in ${label}` : `Mark all in ${label} as read`
-                          }
-                          onDismiss={(ids) =>
-                            void bulk(() =>
-                              sweep.each
-                                ? dismissEach(shelf.filter((item) => ids.includes(item.id)))
-                                : dismissItems(ids),
-                            )
-                          }
-                        />
-                      )}
-                    </h3>
-                  )}
-                >
-                  {/* every shelf counts what it holds, Done its history too, its ✓ and its muting saying whether any is unread */}
-                  <ShelfLabel count={shelf.length} icon={Icon} label={label} unread={unread} />
-                  <ShelfMark empty={shelf.length === 0} />
-                </AccordionTrigger>
-                {/* kept mounted while shut, as the open row is, so a card opened on its shelf stays opened */}
-                <AccordionContent keepMounted className={SHELF_PANEL}>
-                  <div role="list" className="flex flex-col gap-3 pt-8 pb-3">
-                    {shelf.map((item) => (
-                      <InboxCard
-                        key={item.id}
-                        item={item}
-                        marked={item.ref === reply?.ref}
-                        now={now}
-                        paused={paused.has(item.id)}
-                        onBack={() => setBack(item.id)}
-                        shelf={place}
-                        updated={updated(item)}
-                      />
-                    ))}
-                  </div>
-                </AccordionContent>
-              </AccordionItem>
-            )
-          })}
-          {/* the Preview row under Done, there whether or not the Inbox holds anything: a live page from a dev stack or Previews, the pane's room below it as a browser */}
-          <AccordionItem value="Preview" className={SHELF_ITEM}>
+    <InboxRefsContext value={idOf}>
+      <section aria-label="Inbox" className="@container flex flex-col gap-3">
+        {!writes.send && <ReadOnlyLine />}
+        {/* one accordion, each row an icon, its words and a count: the open items first, then the shelves, an empty row grayed and shut */}
+        <Accordion
+          multiple
+          className={SHELVES}
+          // an empty row is always shut, so an Inbox with nothing in a row never shows it open on a blank panel; the open list keeps his choice while it is empty, so it shows again when items come
+          value={[
+            ...(listOpen && rows.length > 0 ? ["open"] : []),
+            ...shelvesOpen.filter((key) => key === "Preview" || (shelfSizes[key] ?? 0) > 0),
+          ]}
+          onValueChange={(value: string[]) => {
+            if (rows.length > 0) setListOpen(value.includes("open"))
+            setShelvesOpen(value.filter((key) => key !== "open"))
+          }}
+        >
+          {/* the new pill and Mark all as read sit on the open row's right, before its chevron, laid over the row since a button cannot sit inside its trigger */}
+          <AccordionItem value="open" disabled={rows.length === 0} className={SHELF_ITEM}>
             <AccordionTrigger
               className={SHELF_ROW}
-              header={(props) => <h3 {...props} className={cn(props.className, STICKY_HEADER)} />}
+              header={(props) => (
+                <h3 {...props} className={cn(props.className, STICKY_HEADER, OPEN_HEADER)}>
+                  {props.children}
+                  {actions}
+                </h3>
+              )}
             >
-              <ShelfLabel icon={RiWindowLine} label="Preview" />
-              <ShelfMark />
+              {/* room on the right for the pill and Mark all as read, so the chevron stays rightmost */}
+              <span
+                className={cn(
+                  "flex min-w-0 flex-1 items-center gap-2",
+                  pill ? "pr-40" : rows.length > 0 && "pr-10",
+                )}
+              >
+                <RiInboxLine className="size-3.5 shrink-0" aria-hidden />
+                <span
+                  className={cn(
+                    "truncate",
+                    summary === null ? "text-muted-foreground" : "text-foreground",
+                  )}
+                >
+                  Inbox
+                </span>
+                <span className="sr-only">{summary ?? "All caught up"}</span>
+                {/* the row reads Inbox and its count, zero included, as each shelf does, the summary for a screen reader */}
+                <Badge variant="outline" className="text-2xs h-4 px-1.5 font-mono tabular-nums">
+                  {shown.length}
+                </Badge>
+              </span>
+              <ShelfMark empty={shown.length === 0} />
             </AccordionTrigger>
-            <AccordionContent className={SHELF_PANEL}>
-              <div className="pt-3">
-                <PreviewPane />
+            {/* kept mounted while folded, so a fold keeps what a card holds: a draft typed, a picked option, a half-set Later, a reopened card */}
+            <AccordionContent keepMounted className={SHELF_PANEL}>
+              {bulkError && <p className="text-destructive pt-4 text-xs">{bulkError}</p>}
+              <div ref={list} role="list" className="flex flex-col gap-6 pt-8 pb-3">
+                {rows.map((item) => (
+                  <InboxCard
+                    key={item.id}
+                    focusHeld={quiet.has(item.id)}
+                    item={item}
+                    marked={item.ref === reply?.ref}
+                    now={now}
+                    paused={paused.has(item.id)}
+                    updated={updated(item)}
+                  />
+                ))}
               </div>
             </AccordionContent>
           </AccordionItem>
-        </div>
-      </Accordion>
-    </section>
+          <div ref={below}>
+            {shelves.map(([place, Icon, shelf]) => {
+              const label = SHELF_LABELS[place]
+              const { bulk: sweep, muted, unread } = shelfRow(place, shelf)
+              return (
+                <AccordionItem
+                  key={place}
+                  value={place}
+                  disabled={shelf.length === 0}
+                  className={SHELF_ITEM}
+                >
+                  <AccordionTrigger
+                    // Done at 0 unread reads as muted as an empty shelf, yet still opens to its history
+                    className={cn(
+                      SHELF_ROW,
+                      muted && "opacity-50 hover:opacity-100 aria-expanded:opacity-100",
+                    )}
+                    header={(props) => (
+                      <h3 {...props} className={cn(props.className, STICKY_HEADER)}>
+                        {props.children}
+                        {/* the Archive shelf empties in one click, each card's own Dismiss in turn; Done marks what settled on its own read, typing nothing into any session, greyed once all are */}
+                        {sweep && !config.hosted && (
+                          <ShelfDismiss
+                            disabled={bulkPending}
+                            ids={sweep.ids}
+                            label={
+                              sweep.each
+                                ? `Dismiss all in ${label}`
+                                : `Mark all in ${label} as read`
+                            }
+                            onDismiss={(ids) =>
+                              void bulk(() =>
+                                sweep.each
+                                  ? dismissEach(shelf.filter((item) => ids.includes(item.id)))
+                                  : dismissItems(ids),
+                              )
+                            }
+                          />
+                        )}
+                      </h3>
+                    )}
+                  >
+                    {/* every shelf counts what it holds, Done its history too, its ✓ and its muting saying whether any is unread */}
+                    <ShelfLabel count={shelf.length} icon={Icon} label={label} unread={unread} />
+                    <ShelfMark empty={shelf.length === 0} />
+                  </AccordionTrigger>
+                  {/* kept mounted while shut, as the open row is, so a card opened on its shelf stays opened */}
+                  <AccordionContent keepMounted className={SHELF_PANEL}>
+                    <div role="list" className="flex flex-col gap-3 pt-8 pb-3">
+                      {shelf.map((item) => (
+                        <InboxCard
+                          key={item.id}
+                          item={item}
+                          marked={item.ref === reply?.ref}
+                          now={now}
+                          paused={paused.has(item.id)}
+                          onBack={() => setBack(item.id)}
+                          shelf={place}
+                          updated={updated(item)}
+                        />
+                      ))}
+                    </div>
+                  </AccordionContent>
+                </AccordionItem>
+              )
+            })}
+            {/* the Preview row under Done, there whether or not the Inbox holds anything: a live page from a dev stack or Previews, the pane's room below it as a browser */}
+            <AccordionItem value="Preview" className={SHELF_ITEM}>
+              <AccordionTrigger
+                className={SHELF_ROW}
+                header={(props) => <h3 {...props} className={cn(props.className, STICKY_HEADER)} />}
+              >
+                <ShelfLabel icon={RiWindowLine} label="Preview" />
+                <ShelfMark />
+              </AccordionTrigger>
+              <AccordionContent className={SHELF_PANEL}>
+                <div className="pt-3">
+                  <PreviewPane />
+                </div>
+              </AccordionContent>
+            </AccordionItem>
+          </div>
+        </Accordion>
+      </section>
+    </InboxRefsContext>
   )
 }
