@@ -1,5 +1,7 @@
 import { defaultUrlTransform, type UrlTransform } from "streamdown"
 
+import { linkMatches, type MdNode } from "./md-links"
+
 // The images a transcript may load: a file the dashboard keeps, served at this path by our own API (its /api/v1 path, or the old one a transcript written before the move holds) under the only names it gives an image (a random UUID and an image extension, as api/hono's attachments.ts names them), and a preview image an agent made, by a name the Previews app serves (as api/hono's previews.ts checks them, with no ..); a test holds each to the API's. Any other URL would be a request the page makes on a session's say, which can carry data out in its URL or tell whoever serves it that the page was opened.
 const ATTACHMENT_PATH =
   /^\/api\/(?:v1|desk)\/attachments\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.(?:gif|jpg|png|webp)$/
@@ -131,8 +133,6 @@ export function codeLinkParts(line: string, links: ReadonlyMap<string, string>):
   return parts
 }
 
-type MdNode = { children?: MdNode[]; type: string; url?: string; value?: string }
-
 const INBOX_REF = /(?<![\w#])#i(\d{1,9})(?!\w)/g
 
 // Pure: where each Inbox ref (#iN) a card's text names opens, as href gives it, keyed by its number; a ref href gives none for is left out.
@@ -150,28 +150,9 @@ export function refHrefs(
 
 // A remark step for a card's words, given as [remarkInboxRefs, { hrefs }] since Streamdown keys its parser by a step's name and options: each Inbox ref (#iN) in its text, outside a link and code, links to its place in hrefs (refHrefs); one hrefs does not hold stays text.
 export function remarkInboxRefs({ hrefs }: { hrefs: Record<string, string> }) {
-  const walk = (node: MdNode) => {
-    if (!node.children || node.type === "link" || node.type === "linkReference") return
-    node.children = node.children.flatMap((child): MdNode[] => {
-      if (child.type !== "text") {
-        walk(child)
-        return [child]
-      }
-      const value = child.value ?? ""
-      const parts: MdNode[] = []
-      let last = 0
-      for (const match of value.matchAll(INBOX_REF)) {
-        const url = hrefs[match[1] ?? ""]
-        if (!url) continue
-        const at = match.index ?? 0
-        if (at > last) parts.push({ type: "text", value: value.slice(last, at) })
-        parts.push({ children: [{ type: "text", value: match[0] }], type: "link", url })
-        last = at + match[0].length
-      }
-      if (!parts.length) return [child]
-      if (last < value.length) parts.push({ type: "text", value: value.slice(last) })
-      return parts
+  return (tree: MdNode) =>
+    linkMatches(tree, INBOX_REF, (match) => {
+      const url = hrefs[match[1] ?? ""]
+      return url ? { at: match.index, text: match[0], url } : null
     })
-  }
-  return walk
 }
