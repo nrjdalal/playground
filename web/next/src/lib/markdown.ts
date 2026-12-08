@@ -112,8 +112,16 @@ export function cardLinks(markdown: string): Map<string, string> {
 
 const escaped = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
 
-// Pure: a code line cut into its own text, the words that link, each a word the card links (cardLinks) or an Inbox ref (#iN), and only whole, so a longer number that starts the same never takes a shorter one's link, and each black square (U+2B1B), a poster's blank the width of an emoji that lines up an emoji column; the text is kept as written, so a column stays where it was.
-export function codeLinkParts(line: string, links: ReadonlyMap<string, string>): CodePart[] {
+// Pure: a code line cut into its own text, the words that link (and, on a line holding an anchor of scoped whole, that anchor's own texts, multi-word or emoji, over a card-wide link), each a word the card links (cardLinks) or an Inbox ref (#iN), and only whole, so a longer number that starts the same never takes a shorter one's link, and each black square (U+2B1B), a poster's blank the width of an emoji that lines up an emoji column; the text is kept as written, so a column stays where it was.
+export function codeLinkParts(
+  line: string,
+  flat: ReadonlyMap<string, string>,
+  scoped: ReadonlyMap<string, ReadonlyMap<string, string>> = new Map(),
+): CodePart[] {
+  const links = new Map(flat)
+  for (const [anchor, own] of scoped)
+    if (new RegExp(`(?<![\\w#])${escaped(anchor)}(?!\\w)`).test(line))
+      for (const [text, href] of own) links.set(text, href)
   const words = [...links.keys()].sort((a, b) => b.length - a.length).map(escaped)
   const word = new RegExp(
     `(?<![\\w#])(?:${[...words, "#i(\\d{1,9})"].join("|")})(?!\\w)|\u2B1B\uFE0F?`,
