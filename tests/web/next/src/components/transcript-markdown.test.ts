@@ -659,7 +659,7 @@ describe("links in a card's code block", () => {
       renderToStaticMarkup(
         createElement(
           InboxRefsContext.Provider,
-          { value: (ref: number) => (ref === 42 ? "item-42" : null) },
+          { value: (ref: number) => (ref === 42 ? { id: "item-42", title: "Ship it?" } : null) },
           createElement(TranscriptMarkdown, { card: true }, text),
         ),
       ),
@@ -668,8 +668,13 @@ describe("links in a card's code block", () => {
 
   test("a word the card links, and an Inbox ref it holds, link in a drawing and a diff, with their text as written", () => {
     const [drawing = "", diff = "", ts = ""] = blocks(card(TEXT))
-    expect(drawing).toContain(
-      `<a class="hover:underline" href="${PR}" rel="noopener noreferrer" target="_blank">#1074</a>   merged   <a class="hover:underline" href="#needs-you-item-42">#i42</a>`,
+    // each link keeps the line's text as written, and its tooltip names where it goes: a page by its URL, a card by its title
+    const link = (href: string, hint: string, text: string) =>
+      `<a class="hover:underline" href="${href}"[^>]*data-slot="tooltip-trigger" aria-description="${hint}">${text}</a>`
+    expect(drawing).toMatch(
+      new RegExp(
+        `${link(PR, PR, "#1074")}   merged   ${link("#needs-you-item-42", "Ship it\\?", "#i42")}`,
+      ),
     )
     expect(drawing).toContain("#10740  open     #i7")
     expect(drawing).toContain(
@@ -686,7 +691,7 @@ describe("links in a card's code block", () => {
     const [onlyMap = ""] = blocks(map("```\n#2 open\n```", { "#2": own }))
     expect(onlyMap).toContain(`href="${own}"`)
     const [clash = ""] = blocks(map(TEXT, { "#1074": own }))
-    expect(clash).toContain(`href="${own}" rel="noopener noreferrer" target="_blank">#1074</a>`)
+    expect(clash).toMatch(new RegExp(`href="${own}"[^>]*>#1074</a>`))
     expect(clash).not.toContain(`href="${PR}"`)
   })
 
