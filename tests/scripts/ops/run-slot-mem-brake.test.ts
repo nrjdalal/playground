@@ -19,7 +19,7 @@ const ROSTER = {
   ],
 }
 
-// a machine whose sysctl reads the free share and the swap used (MB) from two files the held command rewrites mid-run, and logs each name it reads, so the held command waits on the brake's own reads rather than the clock
+// a machine whose sysctl reads the free share and the swap used (MB) from two files the held command rewrites mid-run, and logs each name once its value is read, so the held command waits on the brake's own reads rather than the clock
 const brake = () => {
   const m = machine({ roster: ROSTER })
   const free = join(m.root, "free")
@@ -31,7 +31,6 @@ const brake = () => {
   writeFileSync(
     join(m.bin, "sysctl"),
     `#!/bin/bash
-echo "$2" >> ${reads}
 case "$2" in
   hw.ncpu) echo 15 ;;
   vm.loadavg) echo "{ 2.00 2.00 2.00 }" ;;
@@ -39,6 +38,7 @@ case "$2" in
   kern.memorystatus_vm_pressure_level) echo 1 ;;
   vm.swapusage) echo "total = 6144.00M  used = $(cat ${swap})M  free = 1144.00M  (encrypted)" ;;
 esac
+echo "$2" >> ${reads}
 `,
   )
   chmodSync(join(m.bin, "sysctl"), 0o755)
@@ -53,15 +53,13 @@ esac
   const sent = `for i in $(seq 400); do [ -s ${outbox} ] && break; sleep 0.05; done`
   const looked = (n: number) =>
     `n0=$(grep -c kern.memorystatus_level ${reads}); for i in $(seq 400); do [ "$(grep -c kern.memorystatus_level ${reads})" -ge $((n0 + ${n})) ] && break; sleep 0.05; done`
-  const lines = () => {
-    const path = outbox
-    return existsSync(path)
-      ? readFileSync(path, "utf8")
+  const lines = () =>
+    existsSync(outbox)
+      ? readFileSync(outbox, "utf8")
           .trim()
           .split("\n")
           .map((line) => JSON.parse(line) as { job: string; text: string; to: string })
       : []
-  }
   return { free, lines, looked, m, run, sent, started, swap }
 }
 
