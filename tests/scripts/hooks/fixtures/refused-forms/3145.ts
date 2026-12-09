@@ -226,6 +226,22 @@ export const groups: Group[] = [
         "cat list | xargs -I{} gh api -X PUT repos/acme-blue/app/pulls/{}/merge",
       ],
       [
+        "an unread input in place of -I's string in the host before an org's path",
+        "cat list | xargs -I{} gh api -X PUT https://api.github.com{}/repos/acme-blue/app/x",
+      ],
+      [
+        "an unread input in place of -I's string as the host",
+        "cat list | xargs -I{} gh api -X PUT https://{}/repos/acme-blue/app/x",
+      ],
+      [
+        "an unread input in place of -I's string in a plain http host",
+        "cat list | xargs -I{} gh api -X PUT http://api.github.com{}/repos/acme-blue/app/x",
+      ],
+      [
+        "an unread input in place of -I's string past an org's full URL",
+        "cat list | xargs -I{} gh api -X PUT https://api.github.com/repos/acme-blue/app/{}",
+      ],
+      [
         "an unread input in place of -I's string as the repository on a PUT",
         "cat list | xargs -I{} gh api -X PUT repos/acme-blue/{}/pulls/5/merge",
       ],
@@ -252,4 +268,5 @@ export const allowed = [
   "an unread input in place of -I's string in an org's endpoint on a PUT",
   "an unread input in place of -I's string in an org's comment endpoint",
   "an unread input in place of -I's string in an org's merge endpoint",
+  "an unread input in place of -I's string past an org's full URL",
 ]
