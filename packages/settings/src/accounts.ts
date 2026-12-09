@@ -12,7 +12,7 @@ const label = z
     "a label of lowercase letters, digits, dots, dashes and underscores",
   )
 
-// One Claude account the factory spends, keyed by its email (provider unset reads as claude): an ending one names its plan's end (null until known) and may lead the ending ones; a renewing one its billing day (null until known); the near-limit marks count it when nearLimit is set; an own one (the owner's personal account) takes a fifth of its share of new sessions unless its deadline is within a day; a parked one takes none until its parkedUntil; its week's reset day and hour (UTC) stand in for a reading that gives none.
+// One Claude account the factory spends, keyed by its email (provider unset reads as claude): an ending one names its plan's end (null until known) and may lead the ending ones; a renewing one its billing day (null until known); the near-limit marks count it when nearLimit is set; an own one (the owner's personal account) is a bare start's last pick and takes a fifth of its share of the login flip's split unless its deadline is within a day; a parked one takes none until its parkedUntil; its week's reset day and hour (UTC) stand in for a reading that gives none.
 const claudeAccount = z.strictObject({
   email,
   ends: z.string().datetime({ offset: true }).nullable().optional(),
