@@ -70,8 +70,8 @@ playground wa react <emoji> [--to alert] [--id <id>]
 playground wa alert-set --from-owner-msg <id>
                       set the second number, wa.alert, to the one phone number in the owner's own WhatsApp message of that id, which ops-wa kept for 24 hours (bun run wa)
 playground wa status  print whether the owner and the alert number have written or been approved, each masked, whether a reply can go to each now, when the owner last read ops-wa's messages, whether the last alert to the alert number was delivered and read, each pending alert, and the last alert's outcome with its times (bun run wa)
-playground wa relink
-                      after WhatsApp logged out the linked device, set the old link aside so ops-wa's next start posts a new pairing card (bun run wa)
+playground wa relink [--restore]
+                      after WhatsApp logged out the linked device, set the old link aside so ops-wa's next start posts a new pairing card; with --restore, while ops-wa is stopped, put back the newest set-aside link WhatsApp had registered and set the current one aside (bun run wa)
 playground accounts list | add --provider claude --email <email> [--label <label>] | add --provider glm --label <label> | remove <email|label>
                       the accounts the factory spends, each a usage.accounts row with its secret in the Keychain: list each with whether its secret is kept and its last 5-hour and week reading; add a Claude account by running claude setup-token here, then pasting the token it prints, or a GLM key pasted under its label, neither echoed; remove one's row and its Keychain item
 playground yard login | logout | channels | read <channel> | post <channel> <text> [--kind <kind>] | bot add <name> | bot revoke <name>
