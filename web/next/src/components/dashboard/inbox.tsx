@@ -1890,7 +1890,7 @@ export function InboxCard({
       size="sm"
       className={cn(
         // no outer card: the item sits flat on the Inbox, edge to edge, under its KindBand; a card a link opens scrolls to where the list's first card sits, clear of the stuck header
-        "wrap-anywhere overflow-visible rounded-none bg-transparent px-0 pt-0 ring-0 outline-none scroll-mt-16 [&_[data-slot=card-content]]:px-0 [&_[data-slot=card-footer]]:rounded-none [&_[data-slot=card-footer]]:border-t-0 [&_[data-slot=card-footer]]:bg-transparent [&_[data-slot=card-footer]]:px-0 [&_[data-slot=card-header]]:px-0",
+        "relative wrap-anywhere overflow-visible rounded-none bg-transparent px-0 pt-0 ring-0 outline-none scroll-mt-16 [&_[data-slot=card-content]]:px-0 [&_[data-slot=card-footer]]:rounded-none [&_[data-slot=card-footer]]:border-t-0 [&_[data-slot=card-footer]]:bg-transparent [&_[data-slot=card-footer]]:px-0 [&_[data-slot=card-header]]:px-0",
         folded && "cursor-pointer",
       )}
       // a click on a folded card opens it, and E opens or folds it, with focus anywhere in the card but its box
@@ -1907,6 +1907,12 @@ export function InboxCard({
         setToggled(!open)
       }}
     >
+      {/* the layer markCard tints: the whole card over its band's bleed to the pane's edges, square as the card is */}
+      <span
+        {...{ [CARD_MARK]: "" }}
+        aria-hidden
+        className="pointer-events-none absolute -inset-x-(--pane-x) inset-y-0"
+      />
       <KindBand
         busy={busy}
         focusHeld={focusHeld}
@@ -2133,11 +2139,13 @@ async function scrollToCard(row: HTMLElement) {
   markCard(row)
 }
 
-// A card a link opened is marked a moment, a blue tint fading off it, dropped at once under reduced motion.
+// A card a link opened is marked a moment, a blue tint fading off its whole block, band to buttons and edge to edge, dropped at once under reduced motion.
 const MARK_MS = 1500
+const CARD_MARK = "data-card-mark"
 function markCard(row: HTMLElement) {
   const still = window.matchMedia("(prefers-reduced-motion: reduce)").matches
-  row.animate(
+  const mark = row.querySelector(`[${CARD_MARK}]`)
+  mark?.animate(
     [
       { backgroundColor: "color-mix(in oklab, var(--info) 20%, transparent)" },
       { backgroundColor: "transparent" },
