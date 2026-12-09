@@ -6,7 +6,6 @@ import {
   capacityLog,
   launchAfterRm,
   minutesAgo,
-  offUntilUtc,
   placing,
   root,
   script,
@@ -198,7 +197,7 @@ describe("a manager start takes the capacity gate, and the first dispatcher star
     const r = await spawn(
       ["manager", "dispatcher", "b.md"],
       [],
-      { FAKE_LOAD5: "15.00", PACE_OFF_UNTIL: offUntilUtc, USAGE_JSON: weekAt(98) },
+      { FAKE_LOAD5: "15.00", USAGE_JSON: weekAt(98) },
       script,
       undefined,
       other,

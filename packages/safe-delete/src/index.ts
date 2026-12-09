@@ -178,21 +178,33 @@ const inside = (path: string, root: string): boolean =>
 
 const worktreesOf = (roots: Roots): string => join(real(roots.main), ".claude", "worktrees")
 
-// The repo whose .claude/worktrees directly holds a path playground rm --worktree takes: the main checkout for any folder in its own, or another repo when git proves the folder its worktree (its .git file points into that repo's .git/worktrees, and that repo's worktree list names it); else null.
-export const worktreeRepo = (path: string, roots: Roots): string | null => {
-  const abs = resolve(path)
-  const at = join(real(dirname(abs)), basename(abs))
-  const folder = dirname(at)
-  if (folder === worktreesOf(roots)) return real(roots.main)
-  const repo = dirname(dirname(folder))
-  if (basename(folder) !== "worktrees" || basename(dirname(folder)) !== ".claude") return null
-  if (!lstat(at)?.isDirectory() || !lstat(join(repo, ".git"))?.isDirectory()) return null
+// The gitdir a folder's .git file names, resolved from the folder, or null when .git is no such file.
+const gitdirOf = (at: string): string | null => {
   let pointer = ""
   try {
     if (lstat(join(at, ".git"))?.isFile()) pointer = readFileSync(join(at, ".git"), "utf8")
   } catch {}
   const gitdir = /^gitdir: (.+)$/m.exec(pointer)?.[1]
-  if (!gitdir || dirname(real(resolve(at, gitdir))) !== join(repo, ".git", "worktrees")) return null
+  return gitdir ? resolve(at, gitdir) : null
+}
+
+// The gitdir a folder's .git file names when that gitdir is gone, as a clone trashed before its linked worktree leaves it; else null.
+const goneGitdir = (at: string): string | null => {
+  const gitdir = gitdirOf(at)
+  return gitdir && !lstat(gitdir) ? gitdir : null
+}
+
+// The repo whose .claude/worktrees directly holds a path playground rm --worktree takes: the main checkout for any folder in its own but one whose .git names a gone gitdir (goneGitdir), or another repo when git proves the folder its worktree (its .git file points into that repo's .git/worktrees, and that repo's worktree list names it); else null.
+export const worktreeRepo = (path: string, roots: Roots): string | null => {
+  const abs = resolve(path)
+  const at = join(real(dirname(abs)), basename(abs))
+  const folder = dirname(at)
+  if (folder === worktreesOf(roots)) return goneGitdir(at) ? null : real(roots.main)
+  const repo = dirname(dirname(folder))
+  if (basename(folder) !== "worktrees" || basename(dirname(folder)) !== ".claude") return null
+  if (!lstat(at)?.isDirectory() || !lstat(join(repo, ".git"))?.isDirectory()) return null
+  const gitdir = gitdirOf(at)
+  if (!gitdir || dirname(real(gitdir)) !== join(repo, ".git", "worktrees")) return null
   const list = Bun.spawnSync(["git", "-C", repo, "worktree", "list", "--porcelain"], {
     stderr: "ignore",
     stdout: "pipe",
@@ -644,6 +656,11 @@ export function quarantine(
   const isWorktree = inWorktrees(abs, roots)
   if (isWorktree && !opts.worktree)
     return refused(`${abs} is a worktree: playground rm --worktree removes it`)
+  const gone = !isWorktree && opts.worktree && goneGitdir(abs)
+  if (gone)
+    return refused(
+      `${abs} is no git worktree, since its .git names ${gone}, which is gone: playground rm ${abs} moves it to the trash`,
+    )
   if (!isWorktree && opts.worktree)
     return refused(
       `--worktree takes a folder in ${worktreesOf(roots)} or a git worktree in another repo's .claude/worktrees, not ${abs}: playground rm ${abs} moves a folder outside it to the trash, with no --worktree or --discard, up to ${LIMITS.files.toLocaleString("en-US")} files or ${LIMITS.bytes / 1024 ** 3} GB; leave a bigger tree in place for your lead's cleanup`,
@@ -1064,6 +1081,17 @@ export function worktreeRefusal(path: string, roots: Roots, holders: Holders): s
   }
   const top = git("rev-parse", "--show-toplevel")
   if (!top.ok || real(top.out) !== at) return `${at} is not a git worktree`
+  // a clone's linked worktrees each keep their own holds, so each goes first by its own --worktree; a prunable one is gone already
+  const worktrees = lstat(join(at, ".git"))?.isDirectory()
+    ? git("worktree", "list", "--porcelain")
+        .out.split("\n\n")
+        .flatMap((block) => {
+          const path = /^worktree (.+)$/m.exec(block)?.[1]
+          return path && real(path) !== at && !/^prunable/m.test(block) ? [path] : []
+        })
+    : []
+  if (worktrees.length)
+    return `${at} is a clone whose linked worktrees ${worktrees.join(", ")} still use it: playground rm --worktree removes each of them first`
   const branch = git("symbolic-ref", "--quiet", "--short", "HEAD").out
   const head = git("rev-parse", "HEAD").out
   const own = repo === real(roots.main)

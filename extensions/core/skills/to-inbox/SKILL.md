@@ -37,7 +37,7 @@ On an update, Done types you `done`: edit the same card for more, which brings i
 1. **Already open?** Run `playground ask open` before you write anything (asks.md). Done when no open item asks the same thing, or you have named that item's `#iN` in chat and stopped here.
 2. **Picture and note.** Load [plain-words](../plain-words/SKILL.md) with the Skill tool, then pick the one picture asks.md's shape leads with, by its owner style, each line within the drawing width ([Fit the card](#fit-the-card)), which a `diff` block is free of, since the card wraps it, and a `progress` block, which the card draws at its own width. Under it, write the picture's note: one sentence on the point. Attachments always show under the text, so an item whose picture is an attachment opens its text on the note, then the bullets. A work status card's `progress` block is its picture, and its note names the steps done of the total ([PROGRESS.md](references/PROGRESS.md)). Done when the text opens on that picture with its note under it, or, when the picture is an attachment, on the note.
 
-   Beside asks.md's diff, ASCII flow and before and after pair, two more fit:
+   Beside asks.md's diff, ASCII flow and before and after pair, these fit:
 
    | The item is about                                    | Its picture                                                                                                            |
    | ---------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
@@ -46,6 +46,9 @@ On an update, Done types you `done`: edit the same card for more, which brings i
    | A PDF                                                | the PDF itself as one `pdf` attachment, by [HTML.md's A PDF](references/HTML.md#a-pdf)                                 |
    | A code change past a few lines                       | its patch as a file, `git diff > x.diff`, which the viewer draws as a patch view                                       |
    | A job of several steps (a plan, a lane, a PR series) | the **work status** `progress` block, on the dispatcher's one in-flight card, by [PROGRESS.md](references/PROGRESS.md) |
+   | A UI change in motion (a flash or a transition)      | its before and after video as a gif pair in one group, exported by the line below                                      |
+
+   A card takes a video as a gif, an `image` attachment, which it plays in place: export each mp4 of ui-verify's Video at 30 fps and the size it was recorded at with `ffmpeg -i <video>.mp4 -vf "fps=30,split[a][b];[a]palettegen=stats_mode=diff[p];[b][p]paletteuse=dither=sierra2_4a" <video>.gif`, which kept an 11.9 s dashboard flow at 1366×768 at 1.8 MB, far under the 10 MB a card's file takes (measured).
 
    Mermaid is to render once the Inbox takes it; until then, draw the flow in ASCII.
 
@@ -64,7 +67,7 @@ On an update, Done types you `done`: edit the same card for more, which brings i
 
    A decision that needs more than one answer asks them as a `questions` list the card collects one pick at a time (step 7), where each answer is a choice; or, where the answers are freeform, as numbered questions in the text, the most important first, one idea each, with a one-line why only where a question could be misread.
 
-4. **Links.** Link each PR, ticket, commit, chat thread, doc and page the item names, in markdown, so the owner opens it from the card; an Inbox ref (`#iN`) stays as written, since the owner finds that item in the same Inbox. Done when each one the item names is a link.
+4. **Links.** Link each PR, ticket, commit, chat thread, doc and page the item names, in markdown, so the owner opens it from the card; an Inbox ref (`#iN`) stays as written, since the card links it to that item itself. A table kept in a code block for its columns links its words too: put each word's page in `preview.links` (`{"#N": "https://..."}`), and the same word in the block opens that page with no Links section under it; for a link per row, map the row's anchor to its own map (`{"#N": {"<title>": "<PR>", "🟨": "<DiffsHub page>"}}`), whose texts link on that row alone. Done when each one the item names is a link.
 
    | It names                  | Its link                                                                                                                                                                                    |
    | ------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -101,6 +104,7 @@ On an update, Done types you `done`: edit the same card for more, which brings i
 Draw each code or ASCII line up to `ASK_CODE_COLUMNS` (`packages/config/src/inbox.ts`), 72 columns, the owner's chosen drawing width, an emoji counted as two.
 The card shows a drawing at its 12px code size, and on a card narrower than its widest line shrinks the font to fit, down to 10px, before it scrolls sideways.
 Keep a drawing compact: several items or events go in a table, one row per item, over a tall chain of one event per line.
+Line up a column of emoji with ⬛ (U+2B1B) as the blank in a row with no emoji, such as the header: it takes an emoji's width, and the card draws it invisible inside a code block.
 A picture that still runs past the width becomes a table of three columns or fewer, or bullets.
 A `progress` block's lines are free of the width, since the card draws its bars at the card's own width ([PROGRESS.md](references/PROGRESS.md)).
 

@@ -27,6 +27,7 @@ import {
   type Context,
   cronMatches,
   cycle,
+  GH_OFFLINE,
   ghAuth,
   idleCompact,
   leadOf,
@@ -550,7 +551,7 @@ describe("usage-limit watch", () => {
     usage(ops, "usage.json", "own@example.org", 97, writtenAt)
     usage(ops, "usage-pride.json", "pride@example.com", 100, writtenAt)
     usage(ops, "usage-spare.json", "spare@example.com", 40, writtenAt)
-    usage(ops, "usage-burst.json", "burst@example.com", 5, writtenAt, 90)
+    usage(ops, "usage-burst.json", "burst@example.com", 5, writtenAt, 100)
     usage(
       ops,
       "usage-spare-old.json",
@@ -635,6 +636,18 @@ describe("usage-limit watch", () => {
     }
     expect(tries).toEqual([1, 1, 1, 0])
     expect(lines).toEqual([[], [], [LINE], []])
+  })
+
+  test("names an account whose 5-hour window is at 95% to move to, since the gate stops a start only at 100%", async () => {
+    const ops = scratch()
+    const now = at(13, 5)
+    state(ops, now)
+    usage(ops, "usage-burst.json", "burst@example.com", 5, now, 95)
+    const { ctx, sent } = fake(ops, now)
+    await beat("usage-limit-watch").run(ctx)
+    expect(sent.map((line) => line.text)).toEqual([
+      "worker-a (own@example.org) worker-b (own@example.org) worker-other (pride@example.com) show the usage-limit screen. Move each to burst@example.com, the account with the most room (week 5%), from its handoff.",
+    ])
   })
 
   test("names no account to move to when every fresh reading is spent or a stuck session's own", async () => {
@@ -1317,6 +1330,158 @@ describe("a lead's stale sweep, in the tick", () => {
     const { ctx, sent } = fake(ops, now, quiet)
     await beat("tick").run(ctx)
     expect(sent).toEqual([])
+  })
+})
+
+// the ship PR from canary into main sat about 22 hours green as a draft, and nothing told Ops it was due (#3203)
+describe("a due ship PR, in the tick", () => {
+  const lockRoot = mkdtempSync(join(tmpdir(), "ops-tick-lock-"))
+  const was = process.env.PLAYGROUND_MERGE_LOCK_DIR
+  beforeAll(() => {
+    process.env.PLAYGROUND_MERGE_LOCK_DIR = lockRoot
+  })
+  afterAll(() => {
+    if (was === undefined) delete process.env.PLAYGROUND_MERGE_LOCK_DIR
+    else process.env.PLAYGROUND_MERGE_LOCK_DIR = was
+    rmSync(lockRoot, { force: true, recursive: true })
+  })
+  const quiet = { ...QUIET_LOAD, "week-marks.py": "acme@example.com: week 40%" }
+  const hoursBefore = (now: Date, hours: number) =>
+    isoAt(new Date(now.getTime() - hours * 3_600_000))
+  // the GitHub reads the tick makes: the ship PR, its head's checks, the last ship into main and canary's commits since it
+  const github = (
+    now: Date,
+    {
+      pr = 3131,
+      subjects = ["feat(PG-1): a", "fix(PG-2): b", "fix(PG-3): c"] as readonly string[],
+      firstHoursAgo = 1,
+      test = "success" as string | null,
+    } = {},
+  ) => ({
+    ...quiet,
+    "remote get-url": "git@github.com:acme/playground.git\n",
+    "state=open": JSON.stringify([
+      { head: { ref: "feature", sha: "f00" }, number: 7 },
+      { head: { ref: "canary", sha: "c0ffee" }, number: pr },
+    ]),
+    "commits/c0ffee/check-runs": JSON.stringify({
+      check_runs: [
+        { conclusion: "failure", id: 1, name: "test" },
+        { conclusion: "success", id: 2, name: "Audit, Lint, and Build" },
+        { conclusion: test, id: 3, name: "test" },
+      ],
+    }),
+    "state=closed": JSON.stringify([
+      { merged_at: null, number: 3120 },
+      { merged_at: hoursBefore(now, 30), number: 3090 },
+      { merged_at: hoursBefore(now, 20), number: 3100 },
+    ]),
+    "commits?sha=canary": JSON.stringify(
+      subjects.map((subject, i) => ({
+        commit: {
+          committer: { date: hoursBefore(now, firstHoursAgo - i * 0.1) },
+          message: `${subject} (#${4000 + i})\n\nbody`,
+        },
+      })),
+    ),
+  })
+  const ops3 = (pr = 3131) =>
+    `#${pr} is due to ship: 3 user-facing merges have landed since the last ship (#3100); ship it by the release skill`
+
+  test("a green ship PR with release.merges user-facing merges since the last ship tells Ops once", async () => {
+    const ops = scratch()
+    const now = at(13, 18)
+    const first = fake(ops, now, github(now))
+    await beat("tick").run(first.ctx)
+    expect(first.sent).toEqual([{ text: ops3(), to: "ops" }])
+    const second = fake(ops, new Date(now.getTime() + 15 * 60_000), github(now))
+    await beat("tick").run(second.ctx)
+    expect(second.sent).toEqual([])
+  })
+
+  test("a green ship PR with release.hours of merging since the first merge after the last ship tells Ops", async () => {
+    const ops = scratch()
+    const now = at(13, 18)
+    const subjects = ["fix(PG-1): a", "chore(PG-2): b", 'revert: "feat(PG-3): c"', "docs(PG-4): d"]
+    const run = fake(ops, now, github(now, { firstHoursAgo: 4.5, subjects }))
+    await beat("tick").run(run.ctx)
+    expect(run.sent).toEqual([
+      {
+        text: "#3131 is due to ship: 4 hours of merging have passed since the last ship (#3100); ship it by the release skill",
+        to: "ops",
+      },
+    ])
+  })
+
+  test.each([
+    ["a red required check", { test: "failure" }],
+    ["a required check still running", { test: null }],
+    [
+      "two user-facing merges and a revert of a third in under release.hours",
+      { subjects: ["feat(PG-1): a", "fix(PG-2): b", 'revert: "feat(PG-3): c"'] },
+    ],
+    ["no merge since the last ship", { subjects: [] }],
+  ] as const)("%s tells no one", async (_case, options) => {
+    const ops = scratch()
+    const now = at(13, 18)
+    const run = fake(ops, now, github(now, options))
+    await beat("tick").run(run.ctx)
+    expect(run.sent).toEqual([])
+  })
+
+  test("while the gh sign-in probe reads failed, the tick reads no gh for the ship PR and tells no one", async () => {
+    const ops = scratch()
+    const now = at(13, 18)
+    mkdirSync(join(ops, "tick"), { recursive: true })
+    writeFileSync(
+      join(ops, "tick", "gh-auth.json"),
+      JSON.stringify({
+        at: isoAt(new Date(now.getTime() - 60_000)),
+        ok: false,
+        reason: "gh token invalid",
+      }),
+    )
+    const run = fake(ops, now, github(now))
+    await beat("tick").run(run.ctx)
+    expect(run.sent).toEqual([])
+    expect(run.runs.filter((argv) => argv[0] === "gh")).toEqual([])
+  })
+
+  test("a held merge lock tells no one until it goes", async () => {
+    const ops = scratch()
+    const now = at(13, 18)
+    mkdirSync(join(lockRoot, "merge.lock"))
+    try {
+      const held = fake(ops, now, github(now))
+      await beat("tick").run(held.ctx)
+      expect(held.sent).toEqual([])
+    } finally {
+      rmSync(join(lockRoot, "merge.lock"), { force: true, recursive: true })
+    }
+    const freed = fake(ops, new Date(now.getTime() + 15 * 60_000), github(now))
+    await beat("tick").run(freed.ctx)
+    expect(freed.sent).toEqual([{ text: ops3(), to: "ops" }])
+  })
+
+  test("still open an hour after the Ops line tells the dispatcher once, and a new ship PR starts fresh", async () => {
+    const ops = scratch()
+    const now = at(13, 18)
+    const tick = async (minutes: number, pr = 3131) => {
+      const run = fake(ops, new Date(now.getTime() + minutes * 60_000), github(now, { pr }))
+      await beat("tick").run(run.ctx)
+      return run.sent
+    }
+    expect(await tick(0)).toEqual([{ text: ops3(), to: "ops" }])
+    expect(await tick(30)).toEqual([])
+    expect(await tick(60)).toEqual([
+      {
+        text: `#3131 is still open an hour after Ops was told it is due to ship (${isoAt(now)})`,
+        to: "dispatcher",
+      },
+    ])
+    expect(await tick(75)).toEqual([])
+    expect(await tick(180)).toEqual([])
+    expect(await tick(195, 3140)).toEqual([{ text: ops3(3140), to: "ops" }])
   })
 })
 
@@ -2730,18 +2895,22 @@ describe("gh-auth", () => {
   const failing = (store: string) =>
     `echo "github.com" >&2; echo "  X Failed to log in to github.com account ${ME} (${store})" >&2; echo "  - The token in ${store} is invalid." >&2; exit 1`
   const PASSING = `echo "  ✓ Logged in to github.com account ${ME} (keyring)"; exit 0`
+  // gh auth status's lines when its read of GitHub fails, as measured: gh says the token is invalid for any failure, and its Error line names why
+  const failingWith = (store: string, error: string) =>
+    `echo "  X Failed to log in to github.com account ${ME} (${store})" >&2; echo "  - The token in ${store} is invalid." >&2; echo '  - Error: ${error}' >&2; exit 1`
   const HANGING = "exec sleep 30"
 
   const kernAt = (date: Date) =>
     `{ sec = ${Math.floor(date.getTime() / 1000)}, usec = 0 } Sat Nov 14 05:25:54 2026\n`
 
-  // One beat run against a gh whose script is body, the machine up since boot; gh's calls are counted, and every other run answers by answers.
+  // One beat run against a gh whose script is body, the machine up since boot; gh's calls are counted, a command in missing throws as Bun.spawn does for a binary not on PATH, and every other run answers by answers.
   const probe = async (
     ops: string,
     now: Date,
     body: string,
     answers: Answers = {},
     boot = DAY_AGO,
+    missing: string[] = [],
   ) => {
     writeFileSync(join(bin, "gh"), `#!/bin/sh\n${body}\n`)
     chmodSync(join(bin, "gh"), 0o755)
@@ -2749,6 +2918,7 @@ describe("gh-auth", () => {
     const others = made.ctx.run
     let calls = 0
     made.ctx.run = async (argv, timeoutMs, stdin) => {
+      if (missing.includes(argv[0]!)) throw new Error(`Executable not found in $PATH: "${argv[0]}"`)
       if (argv[0] !== "gh") return others(argv, timeoutMs, stdin)
       calls++
       const proc = Bun.spawn(argv, {
@@ -2846,5 +3016,65 @@ describe("gh-auth", () => {
       await probe(ops, at(10, 0), failing(store), answers)
       expect([store, result(ops).reason]).toEqual([store, reason])
     }
+  })
+
+  test("a gh that cannot reach GitHub names the network, desktop or none, and a refused token still names the token (#3344)", async () => {
+    const seated = JSON.stringify([{ seat: "seat0", user: ME }])
+    const cases: [string, string, Answers, string][] = [
+      [
+        "keyring",
+        `Get "https://api.github.com/": proxyconnect tcp: dial tcp 127.0.0.1:9: connect: connection refused`,
+        {},
+        GH_OFFLINE,
+      ],
+      [
+        "keyring",
+        `Get "https://api.github.com/": dial tcp: lookup api.github.com: no such host`,
+        { loginctl: seated },
+        GH_OFFLINE,
+      ],
+      [
+        "GH_TOKEN",
+        `non-200 OK status code: 401 Unauthorized body: "Bad credentials"`,
+        {},
+        TOKEN_INVALID,
+      ],
+    ]
+    for (const [store, error, answers, reason] of cases) {
+      const ops = scratch()
+      await probe(ops, at(10, 0), failingWith(store, error), answers)
+      expect([error, result(ops).reason]).toEqual([error, reason])
+    }
+  })
+
+  test("a gh that hangs names the network when GitHub gives no answer, and the keyring when it answers or no curl runs (#3349)", async () => {
+    // curl's exits as measured: a proxy that never replies, a refused one, and one that reads; then 127, a shell's exit for a command it cannot find
+    const cases: [string, Answers, string][] = [
+      [
+        "no answer",
+        { curl: { code: 28, err: "curl: (28) Connection timed out after 5058 milliseconds\n" } },
+        GH_OFFLINE,
+      ],
+      [
+        "refused",
+        { curl: { code: 7, err: "curl: (7) Failed to connect to 127.0.0.1 port 9\n" } },
+        GH_OFFLINE,
+      ],
+      ["answers", { curl: { code: 0 } }, GH_HANGS],
+      ["exit 127", { curl: { code: 127, err: "sh: curl: command not found\n" } }, GH_HANGS],
+    ]
+    for (const [label, answers, reason] of cases) {
+      const ops = scratch()
+      const hung = await probe(ops, at(10, 0), HANGING, answers)
+      expect([label, result(ops).reason]).toEqual([label, reason])
+      expect(hung.runs.filter((argv) => argv[0] === "curl")).toHaveLength(1)
+    }
+    // no curl on PATH: ctx.run spawns with no shell, so the spawn throws (measured) rather than exit 127
+    const bare = scratch()
+    await probe(bare, at(10, 0), HANGING, {}, DAY_AGO, ["curl"])
+    expect(result(bare).reason).toBe(GH_HANGS)
+    const ops = scratch()
+    const failed = await probe(ops, at(10, 0), failing("keyring"), { loginctl: "[]" })
+    expect(failed.runs.filter((argv) => argv[0] === "curl")).toEqual([])
   })
 })

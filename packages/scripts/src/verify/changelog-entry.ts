@@ -1,6 +1,6 @@
 import type { Browser, Result, Target, Viewport } from "./checks"
 
-const PHONE: Viewport = { height: 844, width: 390 }
+const PHONE: Viewport = { height: 896, width: 414 }
 
 // The drawer as read after a first load with ?entry=, then after Escape: the open dialog's text (null when none is open) and the page's query string each time.
 export type DrawerMeasure = {

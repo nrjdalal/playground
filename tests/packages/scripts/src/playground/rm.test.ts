@@ -287,6 +287,96 @@ test.each<[string, string, string[], string]>([
   expect(existsSync(join(data, "ops", "tick", APPROVALS))).toBe(false)
 })
 
+// rm's own reader of the approvals (rmDeps's), run against a list machine's data folder.
+const readerOf = async <T>(main: string, data: string, run: (deps: RmDeps) => Promise<T>) => {
+  const repo0 = process.env.PLAYGROUND_REPO
+  const data0 = process.env.PLAYGROUND_DATA_DIR
+  process.env.PLAYGROUND_REPO = main
+  process.env.PLAYGROUND_DATA_DIR = data
+  try {
+    return await run(rmDeps(main))
+  } finally {
+    if (repo0 === undefined) delete process.env.PLAYGROUND_REPO
+    else process.env.PLAYGROUND_REPO = repo0
+    if (data0 === undefined) delete process.env.PLAYGROUND_DATA_DIR
+    else process.env.PLAYGROUND_DATA_DIR = data0
+  }
+}
+
+// A list machine after the night that sent Ops a peer's approved weights on list A and saved list B (or, with no B, no new list): the approval line at `bytes`, and the --card A --peer run with a stub ssh.
+const afterSave = async (opts: { bytes?: number; next?: boolean } = {}) => {
+  const { cardId, data, deps, main } = listMachine()
+  const weights = {
+    bytes: 7,
+    kind: "weights",
+    machine: "spark-b",
+    path: "/home/me/models/hf/hub/models--nvidia--Qwen-27B",
+  } satisfies CardItem
+  const sent = { at: "2026-11-17T03:00:00.000Z", id: cardId, items: [weights] }
+  const next = {
+    at: "2026-11-18T03:00:00.000Z",
+    id: "66666666-7777-8888-9999-000000000000",
+    items: [],
+  }
+  writeFileSync(
+    join(data, "ops", "tick", "nightly-clean.json"),
+    JSON.stringify({ ...(opts.next === false ? {} : { card: next }), sent }),
+  )
+  writeFileSync(
+    join(data, "ops", "tick", APPROVALS),
+    JSON.stringify({
+      at: "2026-11-17T09:00:00.000Z",
+      by: "ops",
+      bytes: opts.bytes ?? weights.bytes,
+      choice: "remove",
+      list: cardId,
+      machine: weights.machine,
+      path: weights.path,
+    }),
+  )
+  const { seen, peer } = peerRun({ code: 0, out: "Deleted the weights on the peer" })
+  const ran = await readerOf(main, data, (real) =>
+    rmTold([weights.path, "--card", cardId, "--peer", "spark-b"], {
+      ...deps,
+      approvals: real.approvals,
+      peer,
+    }),
+  )
+  return { cardId, deps, ran, seen, weights }
+}
+
+test.each([
+  ["the next list's save", {}],
+  ["a night that saved no new list", { next: false }],
+])(
+  "rm --card <id> --peer removes a peer's approved Remove after %s, at the size it was approved at (#3161)",
+  async (_, opts) => {
+    const { cardId, ran, seen, weights } = await afterSave(opts)
+    expect(ran.code).toBe(0)
+    expect(seen).toEqual([
+      { machine: "spark-b", command: rmPeerCommand(weights.path, weights.bytes, cardId) },
+    ])
+  },
+)
+
+test("rm --card <id> --peer still refuses after the next save an approval at another size, and sends no ssh (#3161)", async () => {
+  const { ran, seen } = await afterSave({ bytes: 8 })
+  expect(ran.code).toBe(1)
+  expect(ran.err.join("\n")).toContain("holds no approved Remove")
+  expect(seen).toEqual([])
+})
+
+test("rm --approve refuses the list a peer's Remove was sent from once the next list is saved, and --card refuses an id neither list holds (#3161)", async () => {
+  const { cardId, deps, weights } = await afterSave()
+  const { code, err } = await rmTold(["--approve", cardId, weights.path, "--peer", "spark-b"], deps)
+  expect(code).toBe(1)
+  expect(err.join("\n")).toContain(`list ${cardId} is not the list nightly-clean saved`)
+  const other = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
+  expect(await readerOf(deps.main, deps.data, (real) => real.approvals!(other))).toBe(
+    `list ${other} is not the list nightly-clean saved`,
+  )
+})
+
 test("runRm moves a path, lists it and restores it, telling no one", async () => {
   const { deps, home, told } = machine()
   const path = join(home, "old.txt")
@@ -2602,3 +2692,129 @@ test("runRm --worktree removes a replay worktree under ~/models/kit/runs through
   expect(existsSync(wt)).toBe(false)
   expect(readFileSync(`${wt}.diff`, "utf8")).toContain("+export const a = 1")
 })
+
+// PG-3294: a clone in the main checkout's .claude/worktrees, detached at its origin/canary, with a linked worktree beside it, as a review clone keeps its base checkout.
+const cloneWithLinked = () => {
+  const { deps, home, main, root } = machine()
+  const remote = join(root, "zs.git")
+  git(root, "init", "--bare", "-q", "-b", "canary", remote)
+  const seed = join(root, "seed")
+  git(root, "init", "-q", "-b", "canary", seed)
+  file(join(seed, "README.md"))
+  git(seed, "add", ".")
+  git(seed, "commit", "-qm", "init")
+  git(seed, "push", "-q", remote, "canary")
+  const worktrees = join(main, ".claude", "worktrees")
+  const clone = join(worktrees, "review-zs-1")
+  git(root, "clone", "-q", remote, clone)
+  git(clone, "checkout", "-q", "--detach", "origin/canary")
+  const linked = join(worktrees, "review-zs-1-base")
+  git(clone, "worktree", "add", "-q", "--detach", linked, "origin/canary")
+  return { clone, deps: { ...deps, merged: () => true }, home, linked, main, root, worktrees }
+}
+
+test("--worktree refuses a clone whose git worktree list names a linked worktree, naming it, and moves nothing", async () => {
+  const { clone, deps, linked } = cloneWithLinked()
+  const { code, said } = await rmSaid(["--worktree", clone], deps)
+  expect(code).toBe(1)
+  expect(said.join("\n")).toContain(linked)
+  expect(existsSync(clone)).toBe(true)
+  expect(existsSync(join(deps.data, "trash"))).toBe(false)
+})
+
+test.each([
+  ["by its own path", (_root: string, worktrees: string) => worktrees],
+  [
+    "through a symlinked path",
+    (root: string, worktrees: string) => (
+      symlinkSync(worktrees, join(root, "link")),
+      join(root, "link")
+    ),
+  ],
+])(
+  "--worktree takes a clone once its linked worktree has gone first, and --restore brings the clone back as git reads it, %s",
+  async (_how, spell) => {
+    const { clone, deps, linked, root, worktrees } = cloneWithLinked()
+    const head = git(clone, "rev-parse", "HEAD")
+    const at = spell(root, worktrees)
+    expect(await rmSaid(["--worktree", join(at, basename(linked))], deps)).toEqual({
+      code: 0,
+      said: [],
+    })
+    expect(await rmSaid(["--worktree", join(at, basename(clone))], deps)).toEqual({
+      code: 0,
+      said: [],
+    })
+    expect(existsSync(clone)).toBe(false)
+    const id = listTrash(join(deps.data, "trash")).find(
+      (entry) => basename(entry.path) === basename(clone),
+    )!.id
+    expect(await rmSaid(["--restore", id], deps)).toEqual({ code: 0, said: [] })
+    expect(git(clone, "rev-parse", "HEAD")).toBe(head)
+    expect(git(clone, "status", "--porcelain")).toBe("")
+  },
+)
+
+// A folder whose .git file names a gitdir that no longer exists, as a clone trashed before its linked worktree leaves it.
+const orphan = (at: string, gitdir: string) => {
+  mkdirSync(at, { recursive: true })
+  file(join(at, "README.md"))
+  writeFileSync(join(at, ".git"), `gitdir: ${gitdir}\n`)
+}
+
+test.each([
+  [
+    "the main checkout's .claude/worktrees",
+    (root: string, _home: string, worktrees: string) => join(worktrees, "orphan"),
+  ],
+  [
+    "another repo's .claude/worktrees",
+    (root: string, home: string) => join(otherRepo(root, home).worktrees, "orphan"),
+  ],
+])(
+  "an orphan in %s, its .git naming a gone gitdir, goes to the trash by plain rm, and --worktree names plain rm",
+  async (_where, place) => {
+    const { deps, home, root, worktrees } = cloneWithLinked()
+    const at = place(root, home, worktrees)
+    orphan(at, join(root, "gone", ".git", "worktrees", "orphan"))
+    const refused = await rmSaid(["--worktree", at], deps)
+    expect(refused.code).toBe(1)
+    expect(refused.said.join("\n")).toContain(`playground rm ${at}`)
+    expect(refused.said.join("\n")).toContain("which is gone")
+    expect(await rmSaid([at], deps)).toEqual({ code: 0, said: [] })
+    expect(existsSync(at)).toBe(false)
+    expect(listTrash(join(deps.data, "trash")).map((entry) => entry.path)).toContain(at)
+  },
+)
+
+test.each([
+  ["a live linked worktree", (o: ReturnType<typeof cloneWithLinked>) => o.linked],
+  ["a clone", (o: ReturnType<typeof cloneWithLinked>) => o.clone],
+  [
+    "a .git file naming a gitdir that still exists",
+    (o: ReturnType<typeof cloneWithLinked>) => {
+      const at = join(o.worktrees, "pointer")
+      orphan(at, join(o.clone, ".git", "worktrees", "review-zs-1-base"))
+      return at
+    },
+  ],
+  [
+    "a folder with no .git",
+    (o: ReturnType<typeof cloneWithLinked>) => {
+      const at = join(o.worktrees, "plain")
+      file(join(at, "README.md"))
+      return at
+    },
+  ],
+])(
+  "plain rm still refuses %s in the main checkout's .claude/worktrees as a worktree",
+  async (_what, place) => {
+    const o = cloneWithLinked()
+    const at = place(o)
+    expect(await rmSaid([at], o.deps)).toEqual({
+      code: 1,
+      said: [`playground: ${at} is a worktree: playground rm --worktree removes it`],
+    })
+    expect(existsSync(at)).toBe(true)
+  },
+)

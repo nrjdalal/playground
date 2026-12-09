@@ -1,6 +1,8 @@
 # The owner's poll vote answers an Inbox card
 
 > Superseded in part by [ADR 0043](./0043-a-multiselect-asks-poll-takes-several-answers.md): a multiSelect ask's poll takes several answers, and a reply of several numbers counts as the same picks.
+>
+> Superseded in part by [ADR 0044](./0044-a-card-whose-poll-sends-drops-its-reply-lines.md): a card whose poll goes sends its text without the reply lines, and a poll that fails to send sends them in a text after it.
 
 [ADR 0024](0024-the-owners-whatsapp-answers-an-inbox-card.md) let the owner answer a card from WhatsApp by typing its number and id (`1 #i12`).
 The owner then asked to answer with WhatsApp's poll instead of typing.
