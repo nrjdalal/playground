@@ -73,9 +73,9 @@ fi
 DATA=$(cd / && env $UNSET "$BUN" --no-env-file -e "import { dataDir } from '$REPO/packages/env/src/data-dir.ts'; console.log(dataDir())") || { echo "spawn.sh: bun could not resolve the data folder" >&2; exit 1; }
 # The roster's manager kinds (kinds.ts' ROSTER_ROLE_OF_KIND), so a kind role_of_kind does not list runs as a lead: an orchestrator. A read that fails leaves the named kinds alone, so an orchestrator is refused rather than guessed.
 MANAGER_KINDS=$(cd / && env $UNSET "$BUN" --no-env-file -e "import { ROSTER_ROLE_OF_KIND as r } from '$REPO/packages/config/src/kinds.ts'; console.log(Object.keys(r).filter((k) => r[k] === 'manager').join(' '))" 2>/dev/null) || MANAGER_KINDS=
-# PRIORITY_FILE, the first priority*.json in the data folder that passes this start's --priority, exit 1 when none does, PRIORITY_KEPT then naming each that stands and why it passes none: a JSON object with no session key (priority.json, an org's own priority-<name>.json, a job's own start file, priority-start.json) passes any start, a session's own window, from playground priority on, passes only the start it names as run-slot.sh window reads it and that session's reviewer's and tester's (CHECKS_FOR), and a file that is no JSON object passes none, since a window cut short mid-write reads as one.
+# PRIORITY_FILE, the first priority*.json in the data folder that passes this start's --priority, exit 1 when none does, PRIORITY_KEPT then naming each that stands and why it passes none: a JSON object with no session key (priority.json, an org's own priority-<name>.json, a job's own start file, priority-start.json) passes any start, a session's own window, from playground priority on, passes only the start it names as run-slot.sh window reads it and that session's reviewer's and tester's (CHECKS_FOR), taken last, so a file that passes focus wins over it, and a file that is no JSON object passes none, since a window cut short mid-write reads as one.
 priority_file() {
-  local f kind s
+  local f kind s checker=
   PRIORITY_FILE= PRIORITY_KEPT=
   for f in "$DATA"/priority*.json; do
     [ -f "$f" ] || continue
@@ -90,13 +90,14 @@ print("window" if isinstance(d, dict) and "session" in d else "shared" if isinst
       window)
         s=$(bash "$REPO/scripts/ops/run-slot.sh" window "$f" 2>/dev/null) || s=
         [ -n "$s" ] && [ "$s" = "$NAME" ] && { PRIORITY_FILE=$f; return 0; }
-        [ -n "$s" ] && [ "$s" = "$CHECKS_FOR" ] && { PRIORITY_FILE=$f FOCUS_HOLDS=1; return 0; }
+        [ -n "$s" ] && [ "$s" = "$CHECKS_FOR" ] && { checker=$f; continue; }
         if [ -n "$s" ]; then PRIORITY_KEPT+="${PRIORITY_KEPT:+, }${f##*/} is $s's own window"
         else PRIORITY_KEPT+="${PRIORITY_KEPT:+, }${f##*/} names a session but is no window in playground priority on's shape"; fi
         ;;
       *) PRIORITY_KEPT+="${PRIORITY_KEPT:+, }${f##*/} is no JSON object" ;;
     esac
   done
+  [ -n "$checker" ] && { PRIORITY_FILE=$checker FOCUS_HOLDS=1; return 0; }
   return 1
 }
 [[ $DATA == "$HOME"/* ]] && SHOWN="~${DATA#"$HOME"}" || SHOWN=$DATA
