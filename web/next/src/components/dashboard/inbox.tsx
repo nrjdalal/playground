@@ -179,6 +179,7 @@ import {
   MOVED_PAUSE_MS,
   movedStep,
   newLabel,
+  noteKey,
   outcomeLine,
   pickedAt,
   pillTarget,
@@ -1307,6 +1308,8 @@ export function InboxCard({
     )
     if (sent && noted && action !== "archive" && action !== "unarchive") setNote("")
   }
+  // the box is shown and holds words that Enter sends as a reply, so Reply shows the key
+  const enterSends = !folded && note.trim() !== ""
   const commentId = useId()
   // Playground's live session, whose composer, the page's or the aside's, takes a Reply's hand, as the dashboard mounts it
   const chat = allowed ? dispatcherOf(workers, dispatcher) : null
@@ -1694,15 +1697,23 @@ export function InboxCard({
           }
         >
           <Button
-            size="icon-sm"
+            size={enterSends ? "sm" : "icon-sm"}
             variant="outline"
             aria-label={`Reply to ${itemTag(item)}`}
-            className="shrink-0"
+            aria-keyshortcuts={enterSends ? "Enter" : undefined}
+            className={cn("shrink-0", enterSends && "pr-1.5")}
             disabled={busy}
             {...hold}
             onClick={onReply}
           >
             <RiReplyLine />
+            {/* shadcn's Kbd in a Button: while the box holds words Enter sends, it shows the key */}
+            {enterSends && (
+              <>
+                Reply
+                <Kbd>Enter</Kbd>
+              </>
+            )}
           </Button>
         </Hint>
       )}
@@ -1856,6 +1867,13 @@ export function InboxCard({
           onChange={(event) => {
             setNote(event.target.value)
             if (event.target.value.trim() !== "") setHinted(false)
+          }}
+          // Enter sends the words as Reply does, on every card that draws Reply
+          onKeyDown={(event) => {
+            const action = noteKey(keyOf(event), { replies: !config.hosted, text: note })
+            if (action === null) return
+            event.preventDefault()
+            if (action === "send" && !busy) onReply()
           }}
         />
         {hinted && (
@@ -2063,7 +2081,7 @@ export function InboxCard({
 function NoteBox(
   props: Pick<
     ComponentProps<typeof Textarea>,
-    "id" | "onChange" | "placeholder" | "readOnly" | "value"
+    "id" | "onChange" | "onKeyDown" | "placeholder" | "readOnly" | "value"
   >,
 ) {
   const box = useRef<HTMLTextAreaElement>(null)

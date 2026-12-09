@@ -143,7 +143,8 @@
   Every open card ends in a comment box above its buttons, named Comment, the same gap above it as between the card's other parts, at least as tall as its first choice (`NoteBox`):
   on an open decision or draft it reads Add an optional comment, and what the owner types there goes with whatever he answers, as `answer.note`, its poster reading it as the answer line's `comment`, the answered card reading `You: ...` under its result and the box emptying;
   on a secret ask or a reveal card it reads Type a note to Playground, then press Reply (the hosted build's reveal card keeps Add an optional comment, since it draws no Reply);
-  on any other card (an update, an answered card) it reads Add a comment, and Reply alone sends it.
+  on any other card (an update, an answered card) it reads Add a comment, and Reply sends it.
+  On every card, Enter in the box sends its words as Reply does and Shift+Enter adds a line (`noteKey` in `web/next/src/lib/inbox.ts`): on an open decision or draft Enter sends them as a reply, while Send or a pick still carries them as the answer's note; while the box holds words Reply reads Reply with `Kbd` Enter beside its icon, shadcn's Kbd in a Button.
   Reply (the reply icon, named `Reply to #iN`) with the box empty hands the card's ref to Playground's composer (`outbox.reply` in `web/next/src/lib/chat.ts`, `replyRoute` and `withRef` in `web/next/src/lib/reply.ts`),
   which starts with `re #iN: `, before the words it held and in place of another item's ref they opened with, the aside showing that chat, with focus in its box in the click's own frame and the caret at the end, so a dictation app's Cmd+V sent at once lands there (`bun run verify reply-focus`);
   a secret ask's or a reveal card's Reply opens its own box instead (`keepsReply`), so a secret never reaches the chat, with one muted line under the box, `Type your note in the box above, then press Reply. The token goes in its own field`, until the box holds text;
