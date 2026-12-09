@@ -11924,18 +11924,23 @@ async function judgeApi(rest, cmd, parsed, env, factory, fed) {
   const read = method === "GET" || method === "HEAD";
   if (read && !adds)
     return;
-  const call = read ? `call, whose method ${adds} may set past its -X,` : `${method} call`;
+  const filled = (value) => !!fed?.unread && strings.some((s) => !!s && value.includes(s.toUpperCase()));
+  const call = read ? `call, whose method ${adds} may set past its -X,` : filled(method) ? `call, whose method ${fed.unread} gives,` : `${method} call`;
   if (unreadable(endpoint))
     return `no-protected-push hook refuses this gh api ${call}: its endpoint is built at run time, so it may write main or canary of ${place}. ${UNREAD_FIX}`;
-  const own = held(endpoint) ? (await ghApi(rest, cmd, env, undefined))?.method : "GET";
-  if (own !== "GET" && own !== "HEAD")
-    return `no-protected-push hook refuses this gh api ${call}: ${fed.unread} builds its endpoint, so it may write main or canary of ${place}. ${XARGS_API_FIX}`;
   const m = /^repos\/([^/]+)\/([^/]+)\/(.+)$/.exec(path);
+  const own = held(endpoint) ? (await ghApi(rest, cmd, env, undefined))?.method : "GET";
+  const builds = own !== "GET" && own !== "HEAD";
+  const built = `no-protected-push hook refuses this gh api ${call}: ${fed?.unread} builds its endpoint, so it may write main or canary of ${place}. ${XARGS_API_FIX}`;
+  if (builds && (!m || strings.some((s) => !!s && `${m[1]}/${m[2]}`.includes(s))))
+    return built;
   if (!m)
     return;
   const repos = m[1] === "{owner}" || m[2] === "{repo}" ? GH_DEFAULT(env, parsed.local) : [{ owner: m[1], repo: m[2] }];
   if (!mayBe(repos, factory))
     return;
+  if (builds)
+    return built;
   const what = restWrite(m[3], request, added);
   if (!what)
     return;
