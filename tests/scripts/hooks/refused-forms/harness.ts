@@ -643,15 +643,16 @@ const FIX =
   /hold it in the same call \(X=<path>; .+ "\$X"\) or write the path literally|cd to a literal path first, or name the path absolutely|write the value literally (?:with git -c|in the call)/
 const PINNED = "#646 a redirect into the root after a cd that may not run"
 
-// The part files the harness runs in, so no file pins its CI shard: each case runs in the part its key hashes to, and the checks over the whole fixture run in part 1 alone
-export const PARTS = 8
+// The part files the harness runs in, so no file pins its CI shard: each check of each case runs in the part the two hash to, which spreads a slow row's checks over several parts, and the checks over the whole fixture run in part 1 alone
+export const PARTS = 16
 
-// Pure: the part, 1 to PARTS, a case's key runs in
-export const partOf = (key: string) => (Bun.hash.crc32(key) % PARTS) + 1
+// Pure: the part, 1 to PARTS, a check of a case runs in
+export const partOf = (check: string, key: string) =>
+  (Bun.hash.crc32(`${check} ${key}`) % PARTS) + 1
 
 export function refusedForms(part: number) {
   const whole = part === 1
-  const MINE = CASES.filter((c) => partOf(c.key) === part)
+  const mine = (check: string) => CASES.filter((c) => partOf(check, c.key) === part)
 
   if (whole) {
     test("each part from 1 to PARTS has its own file", () => {
@@ -711,7 +712,7 @@ export function refusedForms(part: number) {
   }
 
   describe("every refused form stays refused unless the allow list names it", () => {
-    test.each(MINE.map((c) => [c.key, c] as const))(
+    test.each(mine("allow").map((c) => [c.key, c] as const))(
       "%s",
       async (_, c) => {
         const at = GUARDS[c.guard].folders[c.folder]
@@ -858,7 +859,7 @@ export function refusedForms(part: number) {
       tool_input: input,
       tool_name: tool,
     })
-  const CODEX_CASES = MINE.flatMap((c) =>
+  const CODEX_CASES = mine("codex").flatMap((c) =>
     codexShapes(c.call).map((shape) => ({
       ...c,
       base: c.key,
@@ -906,7 +907,7 @@ export function refusedForms(part: number) {
   }
 
   // the cases whose guard runs behind the factory gate, where no-hidden-program backs it
-  const SPELT = MINE.filter(
+  const SPELT = mine("spelt").filter(
     (c) =>
       typeof c.call === "string" &&
       !!programWord(c.call) &&
@@ -950,7 +951,7 @@ export function refusedForms(part: number) {
   })
 
   // the cases whose call has a plain argument a rewrite can respell, judged by their own guard alone, with no no-hidden-program behind it; the known limits #2615 measured, #3028 and #3030, are fixed and hold no row here
-  const OWN_SPELT = MINE.filter(
+  const OWN_SPELT = mine("own").filter(
     (c) => typeof c.call === "string" && !!plainArgs(c.call)?.words.length && !allowed(c),
   )
 
@@ -1073,7 +1074,7 @@ export function refusedForms(part: number) {
     return found
   }
 
-  const SPELLINGS = (whole ? CASES : MINE).flatMap((c) => {
+  const SPELLINGS = (whole ? CASES : mine("flag")).flatMap((c) => {
     const at = GUARDS[c.guard].folders[c.folder]
     return at ? spellingsOf(c.call, at[0], c.id).map((s) => ({ ...c, ...s, at })) : []
   })
@@ -1088,7 +1089,7 @@ export function refusedForms(part: number) {
     }
 
     test.each(
-      SPELLINGS.filter((s) => partOf(s.key) === part).map(
+      SPELLINGS.filter((s) => partOf("flag", s.key) === part).map(
         (s) => [`${s.key} | ${s.spelling}`, s] as const,
       ),
     )(
@@ -1410,7 +1411,11 @@ export function refusedForms(part: number) {
 
   // A guard's wrapper runs its bundle, so the bundle is held to its source's verdict on every row, run where no node_modules can be reached.
   describe("each bundled guard gives its source's verdict with no node_modules reachable", () => {
-    test.each(MINE.filter((c) => BUNDLED_PASS.has(c.guard)).map((c) => [c.key, c] as const))(
+    test.each(
+      mine("bundled")
+        .filter((c) => BUNDLED_PASS.has(c.guard))
+        .map((c) => [c.key, c] as const),
+    )(
       "%s",
       async (_, c) => {
         const at = GUARDS[c.guard].folders[c.folder] as [string, string]

@@ -20,7 +20,7 @@ function offenders(files: File[]): string[] {
     if (!IMPORTS.test(text)) continue
     if (
       !OWN.test(path) &&
-      !/^tests\/scripts\/(?:hooks\/[^/]+\.test|hooks\/refused-forms\/[^/]+|shell-pane\.test)\.ts$/.test(
+      !/^tests\/scripts\/(?:hooks\/[^/]+\.test|hooks\/refused-forms\/(?:harness|\d+\.test)|shell-pane\.test)\.ts$/.test(
         path,
       )
     )
@@ -98,5 +98,17 @@ describe("the refused-forms fixture's rows reach a guard only as check() input",
     expect(offenders([{ path: "tests/scripts/other.ts", text }])).toEqual([
       "tests/scripts/other.ts imports it",
     ])
+  })
+
+  test.each([
+    ["tests/scripts/hooks/refused-forms/harness.ts", []],
+    ["tests/scripts/hooks/refused-forms/12.test.ts", []],
+    [
+      "tests/scripts/hooks/refused-forms/helper.ts",
+      ["tests/scripts/hooks/refused-forms/helper.ts imports it"],
+    ],
+  ])("in the harness folder, %s may import it only as the harness or a part", (path, found) => {
+    const text = `import { REFUSED_FORMS } from "../${FIXTURE.slice(2)}"`
+    expect(offenders([{ path, text }])).toEqual(found)
   })
 })
