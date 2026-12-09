@@ -19,7 +19,8 @@
   and whatever else moved in the last week, each newest first by when it was posted (`inboxOrder` in `api/hono/src/lib/dashboard/inbox.ts`, #i545), that order read once when the list opens,
   after which each item keeps its place instead of jumping the list: one that arrives waits behind a pill on the open row (below), white, left of Mark all as read, on that one line at every width (its words truncating first, the pill reading `1 new` in a pane under 24rem, its whole words still read to a screen reader),
   so it never covers a card and its coming and going moves nothing,
-  sliding in and fading out (none under reduced motion), `1 new update` (`pinnedView` and `newLabel` in `web/next/src/lib/inbox.ts`), whose click puts what waits on top (the order lasts as long as the page, so what arrives while they are on another tab waits behind the pill too), newest first, the rows below gliding down (none under reduced motion);
+  sliding in and fading out (none under reduced motion), `1 new update` (`pinnedView` and `newLabel` in `web/next/src/lib/inbox.ts`), whose click puts what waits on top, under any pinned card, and opens the first of it as a link does (below; the order lasts as long as the page, so what arrives while they are on another tab waits behind the pill too), newest first,
+  the rows below gliding down (none under reduced motion);
   a take by the keyboard hands focus to the first card it puts on top (`focusAfterTake`), since the pill leaves; and the action buttons of every card that moved pause for 1 second (`movedRows`, `MOVED_PAUSE_MS`, the guard a short pause so a stray click during the move cannot misfire), still focusable and saying why on hover,
   while each such card's comment box and a secret ask's value field stay enabled,
   so focus and a dictated paste stay in them (a disabled field drops focus to the page), and turn read-only only while an answer is on its way;
@@ -66,6 +67,9 @@
   Its address field loads only a `.localhost` stack or a Previews page (`loadable()` in `web/next/src/lib/previews.ts`), and the last address is kept in localStorage.
   An empty row is always shut and gray with the default cursor, and the open list keeps the owner's open or shut while it is empty.
   The open cards stay mounted while folded, so a fold keeps an edited draft or a picked option, and taking what waits behind the pill, or a link to a card in the folded list, opens the list first.
+  Every way to open a card (its `#iN`, a sidebar row, the Inbox square while it counts new items, the pill) asks for it by its anchor, and the list takes one step a render (`targetStep` in `web/next/src/lib/inbox.ts`): it takes what waits behind the pill, opens the folded list or a shut shelf (for a click alone, so a page loaded on a shelf card's link keeps the shelf shut), unfolds the card,
+  then, once that list or shelf has grown to its full height, scrolls the card to where the list's first card sits, past any pinned card, the pins staying where they are, and tints it in the info tone for 1.5s (`scrollToCard` and `MARK_MS` in `web/next/src/components/dashboard/inbox.tsx`, the tint dropping at once under reduced motion);
+  the pill opens the first card it takes as the list draws it (`pillTarget`), and the Inbox square the first new card it counts (`firstNew` in `web/next/src/lib/tab-dot.ts`, PG-3370).
   Each item sits flat, led by one muted band the pane's full width (`KindBand`, `bg-muted` with square corners bleeding over the pane's `--pane-x` padding, which `dashboard-aside.tsx` sets on each scroll pane, its words lined up with the card's),
   which gives its kind as an icon and a word,
   its id `#i<ref>` (`ref` is an identity column, so an id is stable and never reused) and who posted it (Alpha's name `text-info`, Bravo's `text-bravo`, the theme's purple), then at its right end one time and a tick: `posted <time>`,

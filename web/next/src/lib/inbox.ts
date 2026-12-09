@@ -938,9 +938,9 @@ export type TargetStep = "list" | "scroll" | "take" | "unfold" | { shelf: Shelf 
 
 // Pure: the next step toward the card an anchor names: take it from behind the pill, open the folded list, open its shut shelf, unfold it, then scroll to it.
 export const targetStep = (
-  _anchor: string,
-  _source: TargetSource,
-  _view: {
+  anchor: string,
+  source: TargetSource,
+  view: {
     held: readonly InboxItem[]
     listOpen: boolean
     rows: readonly InboxItem[]
@@ -949,13 +949,17 @@ export const targetStep = (
     unfolded: string | null
   },
 ): TargetStep => {
-  throw new Error("not built yet")
+  const names = (item: InboxItem) => needsYouAnchor(item.id) === anchor
+  if (view.held.some(names)) return "take"
+  if (!view.listOpen && view.rows.some(names)) return "list"
+  const shelf = shelfToOpen(anchor, source, view.shelves, view.shelvesOpen)
+  if (shelf) return { shelf }
+  return view.unfolded === anchor ? "scroll" : "unfold"
 }
 
 // Pure: the card the pill's take aims at, the first of what waits as the list will draw it; null when nothing waits.
-export const pillTarget = (_held: readonly InboxItem[]): string | null => {
-  throw new Error("not built yet")
-}
+export const pillTarget = (held: readonly InboxItem[]): string | null =>
+  orderInboxItems([...held])[0]?.id ?? null
 
 // Pure: a decision's rows as its card shows them (choicesOf), or null for a secret and any other item.
 export const decisionChoices = (item: InboxItem): Choices | null =>
