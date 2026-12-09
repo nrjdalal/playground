@@ -1889,11 +1889,11 @@ export function InboxCard({
         setToggled(!open)
       }}
     >
-      {/* the layer markCard tints: the whole card over its band's bleed to the pane's edges, with a card's own round corners */}
+      {/* the layer markCard tints: the whole card over its band's bleed to the pane's edges, square as the card is */}
       <span
         {...{ [CARD_MARK]: "" }}
         aria-hidden
-        className="pointer-events-none absolute -inset-x-(--pane-x) inset-y-0 rounded-xl"
+        className="pointer-events-none absolute -inset-x-(--pane-x) inset-y-0"
       />
       <KindBand
         busy={busy}
