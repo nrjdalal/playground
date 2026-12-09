@@ -393,7 +393,7 @@ export const CHECK_CODE = [
   ".github/workflows/",
   ...GATE_CODE,
   "tests/scripts/hooks/fixtures/refused-forms.ts",
-  "tests/scripts/hooks/refused-forms.test.ts",
+  "tests/scripts/hooks/refused-forms/",
 ]
 const under = (path: string, entry: string) =>
   entry.endsWith("/") ? path.startsWith(entry) : path === entry || path.startsWith(`${entry}/`)
