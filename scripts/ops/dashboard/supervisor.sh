@@ -499,13 +499,13 @@ while true; do
       why="$UPSTREAM ${head:0:7}"
       if [ -e "$S/roll-now" ]; then
         rm -f "$S/roll-now"; say "roll-now: rolling to ${target:0:7} at once"
-        roll_to "$target" "$why (roll-now)"; held_said=
+        roll_to "$target" "$why (roll-now)"; target=$roll_head; held_said=
       else
         idle=$(owner_idle); gap=$((now - last_roll)); db=up
         [ -n "$idle" ] || db=$(dashboard_db)
         if roll_due "$gap" "$idle" "$db"; then
           [ -n "$idle" ] || say "owner idle unread: rolling to ${target:0:7} on the gap alone"
-          roll_to "$target" "$why"; held_said=
+          roll_to "$target" "$why"; target=$roll_head; held_said=
         elif [ "${held_said:-}" != "$target" ]; then
           say "roll to ${target:0:7} held: last roll ${gap}s ago (needs $ROLL_GAP), owner idle ${idle:-?}s (needs $OWNER_IDLE), dashboard db $db"; held_said=$target
         fi
