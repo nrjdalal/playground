@@ -241,6 +241,27 @@ const readableHold = (row: Row): string | null =>
     ? row.hold
     : null
 
+// An Inbox item as a hold: open while it waits on the owner, and an update while its poster can still edit it, unanswered or sent to Done by the owner, as stillEditable in api/hono/src/lib/dashboard/inbox.ts reads it, since an update's status stays posted whatever its answer.
+export const inboxHold = (item: {
+  answer?: unknown
+  kind?: unknown
+  status?: unknown
+}): HoldState => {
+  if (typeof item.status !== "string") return null
+  if (item.status === "open") return "open"
+  if (item.kind !== "update") return "closed"
+  const answer = (item.answer ?? null) as Record<string, unknown> | null
+  if (answer === null) return "open"
+  const closed =
+    !!answer.dismissedAt ||
+    !!answer.ackedAt ||
+    answer.choice === "resolved" ||
+    answer.choice === "settled"
+  const ownerDone =
+    !!answer.dismissedAt && !answer.dismissed && !answer.ackedAt && !("choice" in answer)
+  return closed && !ownerDone ? "closed" : "open"
+}
+
 // Reads each hold on this machine: an issue or PR through ghRead in factory.repo, unreachable when ghRead skips or stops gh, an Inbox item through bun run ask get in the Dashboard's checkout, which holds the Inbox's database; null when neither reads.
 export const readHold =
   (repo: string, factory: string) =>
@@ -256,8 +277,7 @@ export const readHold =
         })
         const out = run.stdout.toString()
         if (run.exitCode !== 0) return null
-        const { status } = JSON.parse(out.slice(out.indexOf("{"))) as { status?: unknown }
-        return typeof status === "string" ? (status === "open" ? "open" : "closed") : null
+        return inboxHold(JSON.parse(out.slice(out.indexOf("{"))))
       }
       const run = ghRead(["api", `repos/${factory}/issues/${hold.slice(1)}`, "--jq", ".state"])
       if (isUnreachable(run)) return run
