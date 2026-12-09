@@ -171,6 +171,26 @@ test("04d a PR's holders are its agents not ended, never #1570's or another repo
   expect(state.holders(null, "acme/archive", 157)).toEqual([])
 })
 
+test("04d2 a checker holds every PR its prs lists, not its pr alone", () => {
+  const serving = {
+    agents: [
+      {
+        name: "k3m9px-reviewer",
+        pr: "https://github.com/acme/archive/pull/200",
+        prs: [
+          "https://github.com/acme/archive/pull/200",
+          "https://github.com/acme/archive/pull/201",
+        ],
+        status: "working",
+      },
+      { name: "old-reviewer", prs: ["https://github.com/acme/archive/pull/201"], status: "ended" },
+      { name: "odd-reviewer", prs: [201, null], status: "working" },
+    ],
+  }
+  expect(state.holders(serving, "acme/archive", 201)).toEqual(["k3m9px-reviewer"])
+  expect(state.holders(serving, "acme/archive", 200)).toEqual(["k3m9px-reviewer"])
+})
+
 test("04f a plan naming #71 parks it; #860, ##86 and #86x do not name #86", () => {
   expect(state.plansNaming(plans, 71)).toEqual(["pg-82-sidebar.md"])
   expect(state.plansNaming(plans, 86)).toEqual([])
