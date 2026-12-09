@@ -1132,7 +1132,10 @@ describe("the Inbox as one accordion: the open items, then Later, Archive and Do
     expect(source).toContain("const [shelvesOpen, setShelvesOpen] = useState<string[]>([])")
     expect(source).toContain('...(listOpen && rows.length > 0 ? ["open"] : []),')
     expect(source).toMatch(/const take = \(\) => \{\n\s+setListOpen\(true\)/)
-    expect(source).toMatch(/if \(!listOpen && rows\.some\([^\n]*\) \{\n\s+setListOpen\(true\)/)
+    expect(source).toContain('else if (step === "list") setListOpen(true)')
+    // PG-3370: the pill asks for the first card it takes, so the list scrolls past any pinned card to it
+    expect(source).toContain("onTake={takeToCard}")
+    expect(source).toContain("const id = pillTarget(held)")
   })
 
   test("an empty row is never open: with no items, no row shows on a blank panel, and the open list keeps his choice for when items come", () => {
