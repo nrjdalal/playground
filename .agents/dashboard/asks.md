@@ -68,7 +68,8 @@
   An empty row is always shut and gray with the default cursor, and the open list keeps the owner's open or shut while it is empty.
   The open cards stay mounted while folded, so a fold keeps an edited draft or a picked option, and taking what waits behind the pill, or a link to a card in the folded list, opens the list first.
   Every way to open a card (its `#iN`, a sidebar row, the Inbox square while it counts new items, the pill) asks for it by its anchor, and the list takes one step a render (`targetStep` in `web/next/src/lib/inbox.ts`): it takes what waits behind the pill, opens the folded list or a shut shelf (for a click alone, so a page loaded on a shelf card's link keeps the shelf shut), unfolds the card,
-  then, once that list or shelf has grown to its full height, scrolls the card to where the list's first card sits, past any pinned card, the pins staying where they are, and tints it in the info tone for 1.5s (`scrollToCard` and `MARK_MS` in `web/next/src/components/dashboard/inbox.tsx`, the tint dropping at once under reduced motion);
+  then, once that list or shelf has grown to its full height, scrolls the card to where the list's first card sits, past any pinned card, the pins staying where they are,
+  and tints the whole card, band to footer and edge to edge, in the info tone for 1.5s (`scrollToCard`, `MARK_MS` and its `rounded-xl` `data-card-mark` layer in `web/next/src/components/dashboard/inbox.tsx`, the tint dropping at once under reduced motion);
   the pill opens the first card it takes as the list draws it (`pillTarget`), and the Inbox square the first new card it counts (`firstNew` in `web/next/src/lib/tab-dot.ts`, PG-3370).
   Each item sits flat, led by one muted band the pane's full width (`KindBand`, `bg-muted` with square corners bleeding over the pane's `--pane-x` padding, which `dashboard-aside.tsx` sets on each scroll pane, its words lined up with the card's),
   which gives its kind as an icon and a word,
