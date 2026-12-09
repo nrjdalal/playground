@@ -55,6 +55,7 @@ describe("markGreen", () => {
         return 0
       },
       text: () => "",
+      timings: () => ({}),
       touched: () => ["tests/a.test.ts", "tests/b.test.ts"],
       ...over,
     }
@@ -117,6 +118,20 @@ describe("markGreen", () => {
       } finally {
         rmSync(other, { force: true, recursive: true })
       }
+    } finally {
+      rmSync(dir, { force: true, recursive: true })
+    }
+  })
+
+  test("a list whose expected time passes one deadline runs in more than one chunk", async () => {
+    const dir = scratch()
+    try {
+      const files = Array.from({ length: 10 }, (_, i) => `tests/slow${i}.test.ts`)
+      const timings = Object.fromEntries(files.map((f) => [f, 300_000]))
+      const stub = io(dir, { timings: () => timings, touched: () => files })
+      expect(await markGreen(stub)).toBe(0)
+      expect(stub.ran.map((c) => c.length)).toEqual([4, 4, 2])
+      expect(stub.ran.flat()).toEqual(files)
     } finally {
       rmSync(dir, { force: true, recursive: true })
     }
@@ -319,6 +334,7 @@ describe("a docs-only head", () => {
         return 0
       },
       text: (test) => texts[test]!,
+      timings: () => ({}),
       touched: () => Object.keys(texts),
     }
     return { io, ran }

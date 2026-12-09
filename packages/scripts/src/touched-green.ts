@@ -8,6 +8,7 @@ import {
   GIT_GREP,
   mirrors,
   SCANS_THROUGH_SOURCE,
+  timingsOf,
   WALKS_REPO,
 } from "../../../extensions/core/skills/code-review-loop/scripts/state"
 
@@ -67,6 +68,7 @@ export type MarkIo = {
   head: () => string
   tests: (files: string[]) => number
   text: (test: string) => string
+  timings: () => Record<string, number>
   touched: (head: string) => string[]
 }
 
@@ -143,6 +145,7 @@ if (import.meta.main) {
           { stdout: "inherit", stderr: "inherit" },
         ).exitCode ?? 1,
       text: (test) => readFileSync(join(top, test), "utf8"),
+      timings: () => timingsOf(top),
       touched: (head) => {
         const out = Bun.spawnSync(["bun", state, "touched-tests", top, BASE, head], {
           stderr: "inherit",
