@@ -6,6 +6,7 @@ import { join } from "node:path"
 import { assetOf, pinnedSum } from "../../../../../packages/scripts/src/ops-herdr/pin"
 import {
   checkHerdr,
+  download,
   pinHerdr,
   releaseUrl,
   runHerdrPin,
@@ -141,6 +142,32 @@ describe("pinHerdr", () => {
     expect(waits).toEqual([1000, 2000, 4000])
     expect(existsSync(path)).toBe(false)
   })
+
+  test("a try that hangs is cut at its time limit and tried again", async () => {
+    let requests = 0
+    // idleTimeout 0 keeps Bun.serve from dropping the hung request itself, so only the try's own limit ends it
+    const server = Bun.serve({
+      fetch: () => (++requests === 1 ? new Promise<Response>(() => {}) : new Response(FAKE)),
+      hostname: "127.0.0.1",
+      idleTimeout: 0,
+      port: 0,
+    })
+    try {
+      const path = binPath()
+      const result = await pinHerdr({
+        asset: "darwin-arm64",
+        download: () => download(`http://127.0.0.1:${server.port}/herdr`, 200),
+        path,
+        sha256: REAL_SUM,
+        version: "0.9.5",
+        wait: async () => {},
+      })
+      expect(result).toEqual({ code: 0, line: `herdr 0.9.5 pinned at ${path}` })
+      expect(requests).toBe(2)
+    } finally {
+      server.stop(true)
+    }
+  }, 5_000)
 
   test("installs nothing on a machine with no pinned asset", async () => {
     const path = binPath()

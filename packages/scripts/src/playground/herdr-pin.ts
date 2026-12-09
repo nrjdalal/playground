@@ -82,7 +82,10 @@ export async function pinHerdr(opts: {
   return { code: 0, line: `herdr ${version} pinned at ${path}` }
 }
 
-const download = async (url: string): Promise<Uint8Array> => {
+const TRY_MS = 60_000
+
+export const download = async (url: string, ms = TRY_MS): Promise<Uint8Array> => {
+  void ms
   const response = await fetch(url).catch((error: Error) => {
     throw new Error(`${url} could not be fetched: ${error.message}`, { cause: error })
   })
