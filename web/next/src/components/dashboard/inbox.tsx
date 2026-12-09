@@ -10,6 +10,8 @@ import {
   PEER_INSTALL_TEXT,
   PEER_POLICY,
   PEER_RULE,
+  picksOf,
+  questionNotes,
   questionsOf,
   ROOT_DIR,
   ROOT_STEPS,
@@ -1286,6 +1288,14 @@ export function InboxCard({
   const at = outcome === null ? -1 : outcome.indexOf(who)
   const linked = resultLink(item)
   const untold = deliveryNote(item)
+  // an answered multi-question ask's comment on each question, beside its pick
+  const questionNoted =
+    item.kind === "decision" && item.answer && "comments" in item.answer
+      ? questionNotes(
+          item.answer.options ? picksOf(item.preview, item.answer.options) : null,
+          item.answer.comments,
+        )
+      : []
   const failed = sendFailed(item) && !untold
   const light = inboxLight(item)
   // a folded row keeps its verbs, and the answers that need nothing its body holds; Seen is the band's tick, on a card in his list he has not marked read, and reading answers nothing
@@ -1505,6 +1515,12 @@ export function InboxCard({
               You: {item.answer.note}
             </span>
           )}
+        {/* a multi-question answer's comment on each question, beside the pick it was typed on */}
+        {questionNoted.map((line) => (
+          <span key={line} className="text-muted-foreground mt-1 block whitespace-pre-wrap">
+            {line}
+          </span>
+        ))}
         {untold && <span className="text-muted-foreground mt-1 block">{untold}</span>}
         {linked && (
           <>

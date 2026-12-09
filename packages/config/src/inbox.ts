@@ -332,6 +332,21 @@ export function picksOf(
   return picks
 }
 
+// Pure: an answered multi-question ask's comment on each question, as a line naming the question and the pick beside it (`Q2 · B. Tomorrow morning: <words>`), in question order, for the answered card and the transcript's answer chip; empty with none.
+export function questionNotes(
+  picks: readonly { label: string; letter: string }[] | null | undefined,
+  comments: Record<string, string> | undefined,
+): string[] {
+  return Object.entries(comments ?? {})
+    .map(([key, words]) => [Number(key.slice(1)), words.trim()] as const)
+    .filter(([at, words]) => Number.isInteger(at) && at > 0 && words !== "")
+    .sort(([a], [b]) => a - b)
+    .map(([at, words]) => {
+      const pick = picks?.[at - 1]
+      return `Q${at}${pick ? ` · ${pick.letter}. ${pick.label}` : ""}: ${words}`
+    })
+}
+
 // Pure: whether an ask takes several ticked options at once (multiSelect) rather than one pick.
 export const multiSelect = (preview: ChoicePreview): boolean =>
   preview.type === "ask" && preview.multiSelect === true

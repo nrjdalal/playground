@@ -929,6 +929,34 @@ describe("a settled card's footer", () => {
     } as InboxItem
     expect(render(false, approved)).toContain("You: Ship it after lunch.")
   })
+
+  test("an answered multi-question card shows each question's comment beside its pick (#3426)", () => {
+    const multi = {
+      ...decision,
+      answer: {
+        at: "2026-10-12T10:05:00.000Z",
+        choice: "approve",
+        comments: { q2: "Only after the freeze" },
+        note: "Both fine",
+        options: [0, 1],
+      },
+      preview: {
+        questions: [
+          {
+            options: [{ label: "Staging first" }, { label: "Straight to main" }],
+            question: "Where?",
+          },
+          { options: [{ label: "Tonight" }, { label: "Tomorrow morning" }], question: "When?" },
+        ],
+        text: "Two calls.",
+        type: "ask",
+      },
+      status: "approved",
+    } as InboxItem
+    const html = render(false, multi)
+    expect(html).toContain("You: Both fine")
+    expect(html).toContain("Q2 · B. Tomorrow morning: Only after the freeze")
+  })
 })
 
 // Dismiss belongs in Reply's row (#i510): it moves into the right-hand group, directly left of Reply, out of the footer's left end.
