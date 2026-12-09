@@ -177,6 +177,7 @@ import {
   pinItem,
   pinnedView,
   provideSecret,
+  questionComments,
   reopenable,
   reopenKey,
   replyItem,
@@ -1189,21 +1190,31 @@ export function InboxCard({
   const [picks, setPicks] = useState<(number | null)[]>(
     sigKept ? restored.picks : questions.map(() => null),
   )
+  // a multi-question ask's comment on each question, held by position as its picks are
+  const [comments, setComments] = useState<string[]>(
+    sigKept && restored.comments.length === questions.length
+      ? restored.comments
+      : questions.map(() => ""),
+  )
   const [ticks, setTicks] = useState<number[]>(sigKept ? restored.ticks : [])
   const [step, setStep] = useState(sigKept ? restored.step : 0)
-  // an in-place bun run ask edit can change the questions or a single ask's options under an open card; when the signature moves, drop the pick, picks and step back to the first, as the draft text resyncs above, so a stale pick never lands on another option
+  // an in-place bun run ask edit can change the questions or a single ask's options under an open card; when the signature moves, drop the pick, picks, comments and step back to the first, as the draft text resyncs above, so a stale pick or comment never lands on another question
   const [syncedPicks, setSyncedPicks] = useState(() => sig)
   if (sig !== syncedPicks) {
     setSyncedPicks(sig)
     setPick(null)
     setPicks(questions.map(() => null))
+    setComments(questions.map(() => ""))
     setTicks([])
     setStep(0)
   }
   const [note, setNote] = useState(restored?.note ?? "")
   useEffect(() => {
-    savePicks(item.id, keepsAnswer ? { note, pick, picks, sig, step, ticks } : EMPTY_PICKS)
-  }, [item.id, keepsAnswer, note, pick, picks, sig, step, ticks])
+    savePicks(
+      item.id,
+      keepsAnswer ? { comments, note, pick, picks, sig, step, ticks } : EMPTY_PICKS,
+    )
+  }, [comments, item.id, keepsAnswer, note, pick, picks, sig, step, ticks])
   // a secret ask's value, held only until Submit hands it on, then cleared
   const [secret, setSecret] = useState("")
   const secretKey =
@@ -1296,12 +1307,24 @@ export function InboxCard({
   const quiet = (outcome !== null && !failed) || (item.kind === "update" && item.readAt !== null)
   // the comment rides an answer as its note where the card still takes one, a secret's Submit aside, so its value travels alone
   const noted = outcome === null && item.kind !== "update" && !secretAsk
-  // an answer takes his comment as its note, so the box empties once it is in; Archive and Move back, and any verb on a card that takes no answer, carry none, so his words stay
+  // an answer takes his comment as its note, and a multi-question ask's comment on each question with it, so the boxes empty once it is in; Archive and Move back, and any verb on a card that takes no answer, carry none, so his words stay
   const onAnswer: Answer = async (action, text, option, options) => {
+    const carries = noted && action !== "archive" && action !== "unarchive"
     const sent = await settle(() =>
-      answerItem(item, action, text, note.trim() || undefined, option, options),
+      answerItem(
+        item,
+        action,
+        text,
+        note.trim() || undefined,
+        option,
+        options,
+        carries ? questionComments(comments) : undefined,
+      ),
     )
-    if (sent && noted && action !== "archive" && action !== "unarchive") setNote("")
+    if (sent && carries) {
+      setNote("")
+      setComments(questions.map(() => ""))
+    }
   }
   const commentId = useId()
   // Playground's live session, whose composer, the page's or the aside's, takes a Reply's hand, as the dashboard mounts it
@@ -1988,6 +2011,17 @@ export function InboxCard({
                         setPicks((prev) => prev.map((p, i) => (i === q ? index : p)))
                       }
                     />
+                    {/* his optional comment on this question alone, which goes to the poster keyed by its number; the card's own box below stays for the whole card */}
+                    <NoteBox
+                      aria-label={`Comment on question ${q + 1}`}
+                      placeholder="Add an optional comment on this question"
+                      readOnly={pending}
+                      value={comments[q] ?? ""}
+                      onChange={(event) => {
+                        const words = event.target.value
+                        setComments((prev) => prev.map((c, i) => (i === q ? words : c)))
+                      }}
+                    />
                     {/* shown, and read out, once a Send with this question unanswered steps back to it */}
                     <QuestionnaireError className="mt-0 text-xs">
                       {`Answer question ${q + 1} first`}
@@ -2059,7 +2093,7 @@ export function InboxCard({
 function NoteBox(
   props: Pick<
     ComponentProps<typeof Textarea>,
-    "id" | "onChange" | "placeholder" | "readOnly" | "value"
+    "aria-label" | "id" | "onChange" | "placeholder" | "readOnly" | "value"
   >,
 ) {
   const box = useRef<HTMLTextAreaElement>(null)

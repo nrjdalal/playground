@@ -37,15 +37,24 @@ export async function answerItem(
   note?: string,
   option?: number,
   options?: number[],
+  comments?: Record<string, string>,
 ) {
   const { data, error } = await unwrap(
     apiClient.v1.inbox[":id"].answer.$post({
-      json: { action, note, option, options, seen: updatedAt, text },
+      json: { action, comments, note, option, options, seen: updatedAt, text },
       param: { id },
     }),
   )
   if (error) throw new Error(error.message)
   return data
+}
+
+// Pure: a multi-question ask's comment on each question, keyed q1 on as its answer takes them, trimmed, with the empty ones left out; undefined with none.
+export function questionComments(comments: string[]): Record<string, string> | undefined {
+  const said = comments.flatMap((words, at) =>
+    words.trim() === "" ? [] : [[`q${at + 1}`, words.trim()] as const],
+  )
+  return said.length ? Object.fromEntries(said) : undefined
 }
 
 // A card's Reply: his comment alone, typed into its poster as re #iN.

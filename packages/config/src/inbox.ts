@@ -73,13 +73,14 @@ export const ANSWER_VERBS = [
 // What a step the dashboard ran on Approve gave: its exit code and its first line.
 const ranSchema = z.strictObject({ exitCode: z.number().int(), line: z.string() })
 
-// The line's JSON: what the owner chose, what to do next and the exact command that closes the item, which an update's done or dismiss and a card its poster already closed leave out, since nothing is left to close; a relay to the dispatcher sets relay, and a step the dashboard ran on Approve (an accept, a clone, an apps change, a grant's pane, an own flag, a root step, a guard setting) rides as accepted, cloned, listed, opened, owned, rooted or set, and a secret's results carry each sink's status, never its value.
+// The line's JSON: what the owner chose, what to do next and the exact command that closes the item, which an update's done or dismiss and a card its poster already closed leave out, since nothing is left to close; a relay to the dispatcher sets relay, and a step the dashboard ran on Approve (an accept, a clone, an apps change, a grant's pane, an own flag, a root step, a guard setting) rides as accepted, cloned, listed, opened, owned, rooted or set, a secret's results carry each sink's status, never its value, and comments a multi-question ask's comment on each question, keyed q1 on, beside comment, the card's own.
 export const answerPayloadSchema = z.strictObject({
   accepted: ranSchema.optional(),
   at: z.iso.datetime(),
   close: z.string().min(1).optional(),
   cloned: ranSchema.optional(),
   comment: z.string().optional(),
+  comments: z.record(z.string().regex(/^q\d+$/), z.string()).optional(),
   go: z.boolean(),
   id: z.string().min(1),
   kind: z.enum(["decision", "draft", "update"]),
