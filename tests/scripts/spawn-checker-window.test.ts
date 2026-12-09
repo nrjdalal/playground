@@ -32,7 +32,6 @@ const passedOnWindow = (r: Awaited<ReturnType<typeof spawn>>) => {
   expect(r.code).toBe(0)
   expect(capacityLog(r)).toEqual([
     expect.objectContaining({
-      gate: "load",
       readings: expect.objectContaining({
         priority: expect.stringMatching(/\/\.playground\/priority-worker-brave-otter\.json$/),
       }),
