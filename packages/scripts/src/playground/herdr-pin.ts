@@ -82,15 +82,36 @@ export async function pinHerdr(opts: {
   return { code: 0, line: `herdr ${version} pinned at ${path}` }
 }
 
-// Each try's limit, the body included, since Bun's own fetch default is about 360 s (measured on Bun 1.4.5), which 4 tries would make 24 minutes on a first install.
-const TRY_MS = 60_000
+// A try stops once no data has arrived for this long, its timer reset by each piece of the body, so a slow line finishes and a stalled one is tried again well before Bun's own fetch default of about 360 s (measured on Bun 1.4.5).
+const STALL_MS = 60_000
 
-export const download = async (url: string, ms = TRY_MS): Promise<Uint8Array> => {
-  const response = await fetch(url, { signal: AbortSignal.timeout(ms) }).catch((error: Error) => {
-    throw new Error(`${url} could not be fetched: ${error.message}`, { cause: error })
-  })
-  if (!response.ok) throw new Error(`${url} answered ${response.status}`)
-  return new Uint8Array(await response.arrayBuffer())
+export const download = async (url: string, ms = STALL_MS): Promise<Uint8Array> => {
+  const stop = new AbortController()
+  let timer: Timer | undefined
+  const arm = () => {
+    clearTimeout(timer)
+    timer = setTimeout(
+      () => stop.abort(new DOMException(`${url} sent no data for ${ms / 1000} s`, "TimeoutError")),
+      ms,
+    )
+  }
+  arm()
+  try {
+    const response = await fetch(url, { signal: stop.signal }).catch((error: Error) => {
+      throw new Error(`${url} could not be fetched: ${error.message}`, { cause: error })
+    })
+    if (!response.ok) throw new Error(`${url} answered ${response.status}`)
+    const pieces: Uint8Array[] = []
+    for await (const piece of response.body!) {
+      pieces.push(piece)
+      arm()
+    }
+    return new Uint8Array(Bun.concatArrayBuffers(pieces))
+  } catch (error) {
+    throw stop.signal.aborted ? stop.signal.reason : error
+  } finally {
+    clearTimeout(timer)
+  }
 }
 
 const USAGE = "usage: herdr-pin.ts [--check] [--asset <file>]"
