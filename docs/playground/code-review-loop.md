@@ -53,6 +53,7 @@ The reviewer leaves every other check on the head, `GitGuardian` on `factory.rep
 - Every verdict's first line reads `## ReviewBot · round <r>: <s>/5 at <sha7>`, at the head it names, and `bun run pr:merge` accepts the last one.
 - Every verdict sets its PR's `Review • <s>/5` label, colored by its score (green for 5/5, orange for 4/5, red below) from the table in `references/COMMENTS.md`, so a label never lands in GitHub's gray.
   It removes the PR's older score labels in the same step, through `gh pr edit --remove-label` on an extension repository's PR, so the labels carry the newest score alone.
+  A push to the PR takes every score label off, unless a verdict already names the new head, so a label always speaks for the head the PR sits at.
 - Each finding of a round below 5/5 sits on its line in Files changed as well as in the verdict, while a 5/5's nits sit in the verdict alone, and the threads still open are exactly the findings still open.
 - A 5/5 also waits for 0 unresolved review threads on the PR, a bot's included, and a thread the head settles closes with a short `fixed in <sha7>: <what>` reply and no signature.
 - A push gets its round within a few minutes, announced or not.
