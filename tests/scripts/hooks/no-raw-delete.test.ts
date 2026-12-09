@@ -243,6 +243,25 @@ describe("a recursive rm in the caller's own data-folder scratchpad names playgr
     )
     expect(reason).not.toContain(OWN)
   })
+
+  // a data folder dataDirOf cannot read leaves the pad unset, so the call keeps its own verdict and text rather than failing open through check's catch
+  test.each([
+    ["a quoted program variable", `"$CMD" -r y`],
+    ["a folder in the pad", `rm -rf ${own}/clone`],
+    ["an unquoted program variable", "$RM -rf x"],
+    ["a program set on the line", "X=rm; $X -r y"],
+  ])(
+    "a relative PLAYGROUND_DATA_DIR beside a named session: %s keeps its own refusal",
+    async (_case, command) => {
+      const reason = await check(
+        input(command),
+        boxEnv(home, { CLAUDE_CONFIG_DIR: config, PLAYGROUND_DATA_DIR: "relative/data" }),
+      )
+      expect(reason).toContain("no-raw-delete hook refuses")
+      expect(reason).not.toContain("a call it could not read")
+      expect(reason).not.toContain(OWN)
+    },
+  )
 })
 
 describe("agent-browser eval's script is JavaScript, never a shell command line (PG-1695)", () => {
