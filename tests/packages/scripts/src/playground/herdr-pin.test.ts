@@ -169,6 +169,45 @@ describe("pinHerdr", () => {
     }
   }, 5_000)
 
+  test("a slow download that keeps sending is never cut, however long it takes in all", async () => {
+    let requests = 0
+    // 5 pieces 100 ms apart: 500 ms in all, past the 200 ms limit, with no gap as long as it
+    const server = Bun.serve({
+      fetch: () => {
+        requests++
+        let at = 0
+        return new Response(
+          new ReadableStream({
+            async pull(sink) {
+              await Bun.sleep(100)
+              sink.enqueue(FAKE.slice(at, at + 6))
+              at += 6
+              if (at >= FAKE.length) sink.close()
+            },
+          }),
+        )
+      },
+      hostname: "127.0.0.1",
+      idleTimeout: 0,
+      port: 0,
+    })
+    try {
+      const path = binPath()
+      const result = await pinHerdr({
+        asset: "darwin-arm64",
+        download: () => download(`http://127.0.0.1:${server.port}/herdr`, 200),
+        path,
+        sha256: REAL_SUM,
+        version: "0.9.5",
+        wait: async () => {},
+      })
+      expect(result).toEqual({ code: 0, line: `herdr 0.9.5 pinned at ${path}` })
+      expect(requests).toBe(1)
+    } finally {
+      server.stop(true)
+    }
+  }, 5_000)
+
   test("installs nothing on a machine with no pinned asset", async () => {
     const path = binPath()
     const result = await pinHerdr({
