@@ -78,6 +78,13 @@ describe("a worker's window passes the reviewer and tester it starts (#3417)", (
     },
   )
 
+  test("a --priority reviewer of a windowed worker is still held by focus for another session", async () => {
+    const r = await column("reviewer", "worker-brave-otter", ["--priority"], true)
+    expect(r.code).not.toBe(0)
+    expect(placing(r)).toEqual([])
+    expect(r.err).toContain("focus stands for worker-z")
+  })
+
   test("a --priority reviewer of a windowed worker passes on its worker's window", async () =>
     passedOnWindow(await column("reviewer", "worker-brave-otter", ["--priority"])))
 
