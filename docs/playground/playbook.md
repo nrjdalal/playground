@@ -124,6 +124,7 @@ In herdr, sessions that work together share a workspace, each in a pane of its o
 A session ends when the one it reports to closes its pane, never the others.
 A finished worker, reviewer or tester also ends by itself: right after its PR merges, and from a check every 5 minutes, while one with work left unsaved stays open and its lead gets a `Not ended` line saying why, unless that work sits in one of Playground's own worktrees whose PR has merged or closed, which the cleanup moves to the trash.
 Each end also moves the session's own leftovers to the trash: its scratch and scratchpad folders, its memory settings file and its temp folders, so no session spends time cleaning up after itself.
+A report a worker leaves in its own scratchpad goes with it, so its manager moves each finished report into its own scratchpad before the close.
 A worker whose last PR closed unmerged stays open too, and its lead gets a `Kept` line to reassign or end it.
 Sessions already running move at their next restart, so nothing is closed just to re-arrange it.
 
@@ -144,7 +145,7 @@ For a focused stretch, such as a timed test, a demo or an hour of deep work, `pl
 While it stands, every merge waits, every other session's heavy run waits in the queue, and no new session starts, while the factory's own upkeep and that session's own reviewer and tester keep running.
 For an urgent ticket, `run-slot.sh preempt` also stops the runs other sessions already hold, and each says to run it again once focus ends.
 A priority start (spawn.sh's `--priority`) passes the gates `SPAWN.md` names for it while a priority file that passes it stands, its roster row marked so it counts against no later start.
-It passes focus too on any of them: `priority.json`, an org's own `priority-<name>.json`, a session's own window for that session's own start or a job's own `priority-start.json`.
+It passes focus too on any of them: `priority.json`, an org's own `priority-<name>.json`, a session's own window for the start of the session it names, whoever runs it, or a job's own `priority-start.json`.
 A start in an org's checkout while an org job's window stands passes the same gates with no flag, though not focus.
 A session's window opens only with `playground priority on <session> --reason "<why>"`, and a lead opens one only on the owner's or the dispatcher's word; `playground priority off <session> --reason "<why>"` lifts it, ops-tick lifts one left standing after a set age, and each opening and lift is a line in `ops/priority.log`.
 While a window stands, run-slot's queue runs that session's heavy work first, after focus and a lead's hand-written pick.

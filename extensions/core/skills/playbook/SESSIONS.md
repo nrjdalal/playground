@@ -32,6 +32,7 @@ Sessions run in bypass-permissions mode, yet some commands still prompt (`rm`, a
    Read [SPAWN.md](SPAWN.md) for the command of the mode you start (a worker, a runner, a checker's or probe's column, a manager) and for each flag you pass,
    and before you act on a refusal: it holds the capacity gate, the launch line with its model and effort, the resume, `--account`, `--backend glm`, `--backend local`, `--runtime herdr` with `spawn.sh restore`, `--check`, `--sandbox`, and the role and settings every launch carries.
    A lead that makes a worktree for a building worker's `--in` sets up its `.env` there by the `dev` skill's Start before the start, or briefs a no-stack chore to commit under `env NODE_ENV=production SKIP_ENV_VALIDATION=true`, as `scripts/briefs/new-worker.md:18` says.
+   A background loop around spawn.sh retries only a gate's refusal (load, memory, slots, capacity), which time clears, and stops on any other, such as a `--title` over 40 characters.
    Done when spawn.sh has printed herdr's `herdr pane <id> workspace <id>` line for the session, or a refusal you have acted on by its gate's section in SPAWN.md.
 
 3. Brief it with `SendMessage` once `ListAgents` lists the name, writing the brief with writing-for-agents loaded (SKILL.md's **writing** rule).
@@ -338,6 +339,7 @@ A finished worker, reviewer or tester ends automatically (`scripts/ops/optimizer
   and a note directly in its own memory folder but `MEMORY.md` (a regular file) are the places `playground rm` clears there for that session alone, and every other path there stays refused,
   another live session's scratch included,
   but the ended session's `scratchpad/<folder>/` or `scratch/<folder>/` below.
+  `playground rm` takes 3 removals a session a minute and refuses a 4th ("refused a 4th removal"), so a cleanup by hand removes one path a call and, past the third, waits about 65 s before the next.
   A `scratchpad/<folder>/` or `scratch/<folder>/` whose session has ended, a real folder no live roster row names as itself or as `<folder>-<role>`, clears whole through `playground rm <path>`, so Ops clears it on its lead's word as it does a worktree.
   A session saves every download inside one of its own folders, `~/.playground/scratch/<name>/` or `scratchpad/<name>/` beside it; a loose regular file directly in `scratch/` named `<name>-*` or `<name>.*` is also its own, which `playground rm` clears, and every other loose entry there it refuses.
   A `scratch/` folder or loose `<id>-*` file left once its session is gone, with no live session and no roster row naming it that has not ended, the nightly clean moves to the trash whole, past the 5,000-file tripwire and under its 2 GB cap ([LIFECYCLE.md](LIFECYCLE.md)).

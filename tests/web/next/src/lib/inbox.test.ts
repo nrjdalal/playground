@@ -44,6 +44,7 @@ import {
   movedStep,
   needsYou,
   newLabel,
+  noteKey,
   outcomeLine,
   pickedAt,
   pillTarget,
@@ -1972,6 +1973,51 @@ describe("a card's Cmd/Ctrl+Enter", () => {
       { ...enter, keyCode: 229 },
     ]) {
       expect(cardKey(key, { ...card, draftReady: true })).toBeNull()
+    }
+  })
+})
+
+describe("Enter in a card's comment box", () => {
+  const enter = {
+    altKey: false,
+    ctrlKey: false,
+    isComposing: false,
+    key: "Enter",
+    keyCode: 13,
+    metaKey: false,
+    repeat: false,
+    shiftKey: false,
+    target: "box" as const,
+  }
+  const update = { replies: true, text: "please rebase first" }
+
+  test("sends the words as Reply does, on an update, an answered card and an open decision or draft alike", () => {
+    expect(noteKey(enter, update)).toBe("send")
+  })
+
+  test("leaves Shift+Enter to the box, so it adds a line", () => {
+    expect(noteKey({ ...enter, shiftKey: true }, update)).toBeNull()
+  })
+
+  test("leaves Enter to the box on a card that draws no Reply (the hosted build), so it adds a line and sends nothing", () => {
+    expect(noteKey(enter, { ...update, replies: false })).toBeNull()
+  })
+
+  test("holds the key with nothing to send, and on a repeat, so a held key sends once", () => {
+    expect(noteKey(enter, { ...update, text: "  " })).toBe("hold")
+    expect(noteKey({ ...enter, repeat: true }, update)).toBe("hold")
+  })
+
+  test("leaves Cmd, Ctrl or Alt+Enter, any other key and a key that composes text to the box", () => {
+    for (const key of [
+      { ...enter, metaKey: true },
+      { ...enter, ctrlKey: true },
+      { ...enter, altKey: true },
+      { ...enter, key: "a" },
+      { ...enter, isComposing: true },
+      { ...enter, keyCode: 229 },
+    ]) {
+      expect(noteKey(key, update)).toBeNull()
     }
   })
 })

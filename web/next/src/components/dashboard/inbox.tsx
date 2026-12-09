@@ -144,7 +144,15 @@ import { HOLDS_RELOAD } from "@/lib/build-reload"
 import { copyToClipboard } from "@/lib/clipboard"
 import { config } from "@/lib/config"
 import { dispatcherOf, useNow } from "@/lib/dashboard"
-import { cardDraftKey, cardKept, draftSaver, posterEdit, readDrafts, saveDraft } from "@/lib/drafts"
+import {
+  cardDraftKey,
+  cardKept,
+  cardStart,
+  draftSaver,
+  posterEdit,
+  readDrafts,
+  saveDraft,
+} from "@/lib/drafts"
 import {
   answerItem,
   canDraft,
@@ -171,6 +179,7 @@ import {
   MOVED_PAUSE_MS,
   movedStep,
   newLabel,
+  noteKey,
   outcomeLine,
   pickedAt,
   pillTarget,
@@ -1144,11 +1153,7 @@ export function InboxCard({
   const keptKey = cardDraftKey(item.id)
   const [kept] = useState(() => (keeps ? readDrafts()[keptKey] : undefined))
   // kept words typed over an earlier text of the poster's give way to his newer one, as a live edit does below (PG-3176)
-  const [start] = useState(() =>
-    kept?.base !== undefined && kept.base !== posted
-      ? posterEdit(kept.text, kept.base, posted)
-      : { draft: kept?.text ?? posted, waiting: null },
-  )
+  const [start] = useState(() => cardStart(kept, posted))
   const [draft, setDraft] = useState(start.draft)
   // his words a poster's edit replaced, one click from coming back until the next edit or the card closes
   const [restorable, setRestorable] = useState(start.waiting)
@@ -1326,6 +1331,8 @@ export function InboxCard({
       setComments(questions.map(() => ""))
     }
   }
+  // the box is shown and holds words that Enter sends as a reply, so Reply shows the key
+  const enterSends = !folded && note.trim() !== ""
   const commentId = useId()
   // Playground's live session, whose composer, the page's or the aside's, takes a Reply's hand, as the dashboard mounts it
   const chat = allowed ? dispatcherOf(workers, dispatcher) : null
@@ -1713,15 +1720,23 @@ export function InboxCard({
           }
         >
           <Button
-            size="icon-sm"
+            size={enterSends ? "sm" : "icon-sm"}
             variant="outline"
             aria-label={`Reply to ${itemTag(item)}`}
-            className="shrink-0"
+            aria-keyshortcuts={enterSends ? "Enter" : undefined}
+            className={cn("shrink-0", enterSends && "pr-1.5")}
             disabled={busy}
             {...hold}
             onClick={onReply}
           >
             <RiReplyLine />
+            {/* shadcn's Kbd in a Button: while the box holds words Enter sends, it shows the key */}
+            {enterSends && (
+              <>
+                Reply
+                <Kbd>Enter</Kbd>
+              </>
+            )}
           </Button>
         </Hint>
       )}
@@ -1875,6 +1890,13 @@ export function InboxCard({
           onChange={(event) => {
             setNote(event.target.value)
             if (event.target.value.trim() !== "") setHinted(false)
+          }}
+          // Enter sends the words as Reply does, on every card that draws Reply
+          onKeyDown={(event) => {
+            const action = noteKey(keyOf(event), { replies: !config.hosted, text: note })
+            if (action === null) return
+            event.preventDefault()
+            if (action === "send" && !busy) onReply()
           }}
         />
         {hinted && (
@@ -2093,7 +2115,7 @@ export function InboxCard({
 function NoteBox(
   props: Pick<
     ComponentProps<typeof Textarea>,
-    "aria-label" | "id" | "onChange" | "placeholder" | "readOnly" | "value"
+    "aria-label" | "id" | "onChange" | "onKeyDown" | "placeholder" | "readOnly" | "value"
   >,
 ) {
   const box = useRef<HTMLTextAreaElement>(null)

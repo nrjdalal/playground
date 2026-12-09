@@ -98,24 +98,24 @@ const holds = (bytes: Uint8Array, at: number, expected: string | number[]): bool
 // Tab, line feed, form feed, carriage return and escape (a coloured log) are the control bytes text holds; any other one, NUL included, marks a binary file.
 export const TEXT_CONTROLS = new Set([0x09, 0x0a, 0x0c, 0x0d, 0x1b])
 
-const isText = (bytes: Uint8Array): boolean => {
+const isText = (bytes: Uint8Array, head: boolean): boolean => {
   if (bytes.some((byte) => byte < 0x20 && !TEXT_CONTROLS.has(byte))) return false
   try {
-    new TextDecoder("utf-8", { fatal: true }).decode(bytes)
+    new TextDecoder("utf-8", { fatal: true }).decode(bytes, { stream: head })
     return true
   } catch {
     return false
   }
 }
 
-// The extension a file is kept under, told by its bytes rather than the name or type the browser sent: a raster image (never SVG, which can carry script), a PDF, or UTF-8 text with no control byte but the ones text holds, which keeps its own extension when that is on the text list and is .txt otherwise. Null for anything else.
-export function sniff(bytes: Uint8Array, name: string): string | null {
+// The extension a file is kept under, told by its bytes rather than the name or type the browser sent: a raster image (never SVG, which can carry script), a PDF, or UTF-8 text with no control byte but the ones text holds, which keeps its own extension when that is on the text list and is .txt otherwise. Null for anything else. With head, bytes are a file's first bytes alone, so a character cut at their end still reads as text.
+export function sniff(bytes: Uint8Array, name: string, { head = false } = {}): string | null {
   if (holds(bytes, 0, PNG)) return "png"
   if (holds(bytes, 0, [0xff, 0xd8, 0xff])) return "jpg"
   if (holds(bytes, 0, "GIF87a") || holds(bytes, 0, "GIF89a")) return "gif"
   if (holds(bytes, 0, "RIFF") && holds(bytes, 8, "WEBP")) return "webp"
   if (holds(bytes, 0, "%PDF-")) return "pdf"
-  if (!isText(bytes)) return null
+  if (!isText(bytes, head)) return null
   const extension = extname(name).slice(1).toLowerCase()
   return TEXT_EXTENSIONS.has(extension) ? extension : "txt"
 }
