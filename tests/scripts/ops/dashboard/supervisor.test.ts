@@ -1099,6 +1099,7 @@ describe("the supervisor's production build", () => {
 const has = (name: string) => (script.includes(`\n${name}() {\n`) ? block(name) : "")
 const prebuilt = `${keptStubs}
 stop_all() { echo stop >> ${keptCalls}; }
+UPSTREAM=canary; upstream_head() { cat ${kept}/upstream 2>/dev/null; }
 ${block("pull_to")}
 ${has("slot_step")}
 ${has("skip_roll")}
@@ -1214,6 +1215,55 @@ describe("the supervisor's build before the stop (#122)", () => {
       `serve ${c1}`,
     ])
     clean()
+  })
+
+  // the upstream is read again once the clone has its slot, which can come hours after the roll queued (#3418)
+  test("a roll whose upstream moved on while it queued stages, builds and rolls to the newest head", async () => {
+    fresh()
+    await Bun.write(join(kept, "upstream"), `${c2}\n`)
+    expect((await prebuiltRun(`running=${c0}; roll_to ${c1} canary`, c0)).code).toBe(75)
+    expect(git(wt, "rev-parse", "HEAD")).toBe(c2)
+    expect(await keptLines(/^(build|stop)/)).toEqual([`build ${short(c2)}`, "stop"])
+    expect(await keptLines(/^say canary moved/)).toEqual([
+      `say canary moved to ${short(c2)} while the roll to ${short(c1)} queued, so the roll takes ${short(c2)}`,
+    ])
+    expect(existsSync(join(kept, "staging"))).toBe(false)
+    expect(worktrees()).toBe(1)
+  })
+
+  test("a roll whose upstream stayed, or moved to a head bad-builds lists, builds the head it queued for", async () => {
+    for (const [upstream, bad] of [
+      [c2, ""],
+      [c3, `${c3}\n`],
+    ]) {
+      fresh()
+      await Bun.write(join(kept, "upstream"), `${upstream}\n`)
+      if (bad) await Bun.write(join(kept, "bad-builds"), bad)
+      const rolled = await prebuiltRun(`running=${c1}; roll_to ${c2} canary; echo "$running"`, c1)
+      expect(rolled).toEqual({ code: 0, out: c2 })
+      expect(await keptLines(/^(build|stop|serve)/)).toEqual([
+        `build ${short(c2)}`,
+        "stop",
+        `serve ${c2}`,
+      ])
+    }
+  })
+
+  test("a roll whose upstream moved on to a head that migrates builds that head after the stop, as before", async () => {
+    fresh()
+    await Bun.write(join(kept, "upstream"), `${c3}\n`)
+    const rolled = await prebuiltRun(`running=${c1}; roll_to ${c2} canary; echo "$running"`, c1)
+    expect(rolled).toEqual({ code: 0, out: c3 })
+    expect(await keptLines(/^(build|stop|serve)/)).toEqual([
+      "stop",
+      `build ${short(c3)}`,
+      `serve ${c3}`,
+    ])
+    expect(await keptLines(/^say .*migrates/)).toEqual([
+      `say ${short(c3)} migrates; building after the stop`,
+    ])
+    expect(existsSync(join(kept, "staging"))).toBe(false)
+    expect(worktrees()).toBe(1)
   })
 })
 
