@@ -23,7 +23,7 @@ set -euo pipefail
 #   spawn.sh read      <name> [session-id]              prints the last 200 lines of the herdr pane spawn.sh opened for <name>, found as close finds it, on the server its resume record names, playground-probes included, and writes nothing
 #   --size <small|medium|big>  with any mode but restore, close or read, anywhere among its words: the item's size the load gate counts, in place of small for a reviewer or tester and the one ops/run-slot.sh size reads from the roster and plan.json for the rest
 #   --check            with any mode but restore, close or read, anywhere among its words: run every check and gate but the live-name one, print "ok: <name> can start" and start or close nothing
-#   --priority         with any mode but restore, close or read, anywhere among its words: the start passes the gates playbook's SPAWN.md, Capacity gate, names for a priority start, its roster row marked priority=1 so it counts against no later start, while a priority file stands in the data folder (priority.json, an urgent window, an org's own priority-<name>.json, its own urgent window, a session's own window that playground priority on opens, for that session's own start alone until off or the lapse moves it aside as .lifted-<ts>, or priority-start.json, a job's own starts), and focus's refusal while any does; it is refused while none does, and a priority*.json that is no JSON object passes none.
+#   --priority         with any mode but restore, close or read, anywhere among its words: the start passes the gates playbook's SPAWN.md, Capacity gate, names for a priority start, its roster row marked priority=1 so it counts against no later start, while a priority file stands in the data folder (priority.json, an urgent window, an org's own priority-<name>.json, its own urgent window, a session's own window that playground priority on opens, for that session's own start and its reviewer's and tester's alone, which take it with no flag too (CHECKS_FOR), though focus still holds theirs, until off or the lapse moves it aside as .lifted-<ts>, or priority-start.json, a job's own starts), and focus's refusal while any does; it is refused while none does, and a priority*.json that is no JSON object passes none.
 #   --sandbox          with worker, probe or a reviewer's or probe's column alone, anywhere among its words: the session runs its shell commands in the closed sandbox, a probe's sandbox that also closes loopback, Keychain reads and the data folder's secret files, holds outbound hosts to the ones a worker's loop needs, and a worker or reviewer with no --in starts in a detached worktree made for it (review-<n> for this checkout's PR n, else <name>), whose folder, git entry and the main checkout's FETCH_HEAD, objects, refs and logs it writes, canary's, main's and live.branch's refs left shut; its roster row records sandbox=on, which a resume keeps and a start without it clears
 #   --reads-only       with worker alone, anywhere among its words: the worker only reads (research, a fetch, an investigation) and runs nothing through run-slot, which its brief bars, so its start passes the slots gate while the other gates still hold it (playbook's SPAWN.md, Capacity gate)
 #   --remote-control <name>  with probe alone, anywhere among its words: the probe's claude starts with Claude Code's --remote-control <name>, a name of lowercase words joined by hyphens; it warns on a start that runs on a token (an --account one, or an --ssh one whose machine holds no ~/.claude/.credentials.json), where Remote Control forms no link; restore leaves a probe started with it down
@@ -73,9 +73,9 @@ fi
 DATA=$(cd / && env $UNSET "$BUN" --no-env-file -e "import { dataDir } from '$REPO/packages/env/src/data-dir.ts'; console.log(dataDir())") || { echo "spawn.sh: bun could not resolve the data folder" >&2; exit 1; }
 # The roster's manager kinds (kinds.ts' ROSTER_ROLE_OF_KIND), so a kind role_of_kind does not list runs as a lead: an orchestrator. A read that fails leaves the named kinds alone, so an orchestrator is refused rather than guessed.
 MANAGER_KINDS=$(cd / && env $UNSET "$BUN" --no-env-file -e "import { ROSTER_ROLE_OF_KIND as r } from '$REPO/packages/config/src/kinds.ts'; console.log(Object.keys(r).filter((k) => r[k] === 'manager').join(' '))" 2>/dev/null) || MANAGER_KINDS=
-# PRIORITY_FILE, the first priority*.json in the data folder that passes this start's --priority, exit 1 when none does, PRIORITY_KEPT then naming each that stands and why it passes none: a JSON object with no session key (priority.json, an org's own priority-<name>.json, a job's own start file, priority-start.json) passes any start, a session's own window, from playground priority on, passes only the start it names as run-slot.sh window reads it, and a file that is no JSON object passes none, since a window cut short mid-write reads as one.
+# PRIORITY_FILE, the first priority*.json in the data folder that passes this start's --priority, exit 1 when none does, PRIORITY_KEPT then naming each that stands and why it passes none: a JSON object with no session key (priority.json, an org's own priority-<name>.json, a job's own start file, priority-start.json) passes any start, a session's own window, from playground priority on, passes only the start it names as run-slot.sh window reads it and that session's reviewer's and tester's (CHECKS_FOR), taken last, so a file that passes focus wins over it, and a file that is no JSON object passes none, since a window cut short mid-write reads as one.
 priority_file() {
-  local f kind s
+  local f kind s checker=
   PRIORITY_FILE= PRIORITY_KEPT=
   for f in "$DATA"/priority*.json; do
     [ -f "$f" ] || continue
@@ -90,12 +90,14 @@ print("window" if isinstance(d, dict) and "session" in d else "shared" if isinst
       window)
         s=$(bash "$REPO/scripts/ops/run-slot.sh" window "$f" 2>/dev/null) || s=
         [ -n "$s" ] && [ "$s" = "$NAME" ] && { PRIORITY_FILE=$f; return 0; }
+        [ -n "$s" ] && [ "$s" = "$CHECKS_FOR" ] && { checker=$f; continue; }
         if [ -n "$s" ]; then PRIORITY_KEPT+="${PRIORITY_KEPT:+, }${f##*/} is $s's own window"
         else PRIORITY_KEPT+="${PRIORITY_KEPT:+, }${f##*/} names a session but is no window in playground priority on's shape"; fi
         ;;
       *) PRIORITY_KEPT+="${PRIORITY_KEPT:+, }${f##*/} is no JSON object" ;;
     esac
   done
+  [ -n "$checker" ] && { PRIORITY_FILE=$checker FOCUS_HOLDS=1; return 0; }
   return 1
 }
 [[ $DATA == "$HOME"/* ]] && SHOWN="~${DATA#"$HOME"}" || SHOWN=$DATA
@@ -2018,16 +2020,21 @@ case "$SIZE" in
   *) ITEM=$(bash "$REPO/scripts/ops/run-slot.sh" size "$NAME" 2>/dev/null) || ITEM= ;;
 esac
 case "$ITEM" in "small 1" | "medium 2" | "big 3") ;; *) ITEM="medium 2" ;; esac
-PRIORITY_FILE= ORG_START=
+PRIORITY_FILE= FOCUS_HOLDS= CHECKS_FOR=
+# A reviewer's or tester's worker, the one a column reports to or a resume's roster row serves, as focus reads it below, whose own window passes the checker's start too, flag or none, but never focus, since a window ranks work and focus clears the machine for one urgent thing (FOCUS_HOLDS)
+case "$ROLE" in reviewer | tester) CHECKS_FOR=${TO:-${serves:-}} ;; esac
 if [ -n "$PRIORITY" ]; then
   priority_file || if [ -n "$PRIORITY_KEPT" ]; then
-    refuse "--priority starts only on a priority file that passes it, and none in $DATA does: $PRIORITY_KEPT; a session's own window passes only its own start, and playground priority on $NAME --reason \"<why>\" opens one, on the owner's or the dispatcher's word"
+    refuse "--priority starts only on a priority file that passes it, and none in $DATA does: $PRIORITY_KEPT; a session's own window passes only its own start and its reviewer's and tester's, and playground priority on $NAME --reason \"<why>\" opens one, on the owner's or the dispatcher's word"
   else
     refuse "--priority starts only while a priority file stands in $DATA (priority.json, priority-start.json or another priority-<name>.json), and none does: playground priority on <session> --reason \"<why>\" opens one, on the owner's or the dispatcher's word"
   fi
+# A checker of a worker whose own window stands takes that window with no flag and no window of its own (issue 3417)
+elif [ -n "$CHECKS_FOR" ] && [ "$(bash "$REPO/scripts/ops/run-slot.sh" window "$DATA/priority-$CHECKS_FOR.json" 2>/dev/null)" = "$CHECKS_FOR" ]; then
+  PRIORITY_FILE="$DATA/priority-$CHECKS_FOR.json" FOCUS_HOLDS=1
 # A start in a guarded org's checkout while an org job's window stands (run-slot.sh org-window, which the lanes read too) takes the path a job's own --priority start takes, with no flag: it passes the load and slots gates and marks its row, but never focus (the dispatcher, 27 Nov: firefighting goes first in its hours)
 elif org=$(checkout_org) && [ -n "$org" ] && PLAYGROUND_DATA_DIR="$DATA" bash "$REPO/scripts/ops/run-slot.sh" org-window 2>/dev/null; then
-  PRIORITY_FILE="$DATA/ops/jobs.json" ORG_START=$org
+  PRIORITY_FILE="$DATA/ops/jobs.json" FOCUS_HOLDS=1
 fi
 # JUST_CLOSED names a just-closed resume, whose pass playbook's SPAWN.md, Capacity gate, holds: a resume within 15 minutes of spawn.sh closing its row while it read live, as a Claude Code update's close and resume are.
 JUST_CLOSED=
@@ -2052,7 +2059,7 @@ print(f"{f.get('session')} until {f['until']}" + (f', its reason "{why}"' if why
 PY
 ); then
   # the focused session's own reviewer and tester start, the one a column reports to or a resume's roster row serves, so an urgent fix is still checked, and a --priority start goes on while a priority file passes it, a job's own start file included, since no gate but the machine's own delays a job's ticket start
-  { [ -n "$PRIORITY_FILE" ] && [ -z "$ORG_START" ]; } || case "$ROLE" in reviewer | tester) [ "${TO:-${serves:-}}" = "${FOCUS%% until *}" ] ;; *) false ;; esac ||
+  { [ -n "$PRIORITY_FILE" ] && [ -z "$FOCUS_HOLDS" ]; } || case "$ROLE" in reviewer | tester) [ "${TO:-${serves:-}}" = "${FOCUS%% until *}" ] ;; *) false ;; esac ||
     refuse "focus stands for $FOCUS, so no new session starts until it ends but its own reviewer and tester (playground focus off ends it)"
 fi
 # With no id, Claude's resume picker looks the name up only in the transcripts of the folder it starts in (its project folder, named from the folder's real path), so in a folder the session never ran in it finds nothing and the launch waits out its timeout; that check reads every transcript there, so the gate reads first as --check does, logging no start, and the gate proper runs after it.
