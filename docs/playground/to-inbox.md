@@ -19,6 +19,7 @@ In chat the picture is a fenced block, since a table or a list of three or more 
 | A decision about a code change                                             | a `diff` block of the lines that change                                 |
 | A decision about a flow or a plan                                          | an ASCII drawing                                                        |
 | A UI change                                                                | before and after shots in one group                                     |
+| A UI change in motion                                                      | its before and after video as a gif pair in one group                   |
 | A UI not yet built, or a demo                                              | an HTML page                                                            |
 | A PDF                                                                      | the PDF itself, attached                                                |
 | A job of several steps                                                     | a `progress` block of bars at the card's width, edited as steps land    |
