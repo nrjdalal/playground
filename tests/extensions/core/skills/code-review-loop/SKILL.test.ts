@@ -365,7 +365,7 @@ describe("a diff that loosens a guard is reviewed by a refusal table (PG-439)", 
       "Each row canary refuses stays refused at the head, or its source file's `allowed` list names it",
     )
     expect(line).toContain(
-      "the fixture's other rows stand through `tests/scripts/hooks/refused-forms.test.ts`'s pass count at canary and at the head",
+      "the fixture's other rows stand through `tests/scripts/hooks/refused-forms/`'s pass count at canary and at the head",
     )
     expect(line).toContain("each bypass the review finds that canary refuses")
     expect(line).toContain("blocking finding")
