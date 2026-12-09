@@ -24,6 +24,12 @@ const REAL_SUM = sumOf(FAKE)
 let n = 0
 const binPath = () => join(scratch, `case-${++n}`, "bin", "herdr")
 
+// Bun's own error for a socket closed mid-download (measured on Bun 1.4.5)
+const reset = () =>
+  Object.assign(new TypeError("ECONNRESET: The socket connection was closed unexpectedly"), {
+    code: "ECONNRESET",
+  })
+
 const pin = (path: string, sha256: string, download: () => Promise<Uint8Array>) =>
   pinHerdr({ asset: "darwin-arm64", download, path, sha256, version: "0.9.5" })
 
@@ -50,9 +56,15 @@ describe("pinHerdr", () => {
     expect(downloads).toBe(0)
   })
 
-  test("refuses a download whose sum is not the pin's, naming both, and moves nothing", async () => {
+  test("refuses a download whose sum is not the pin's at once, naming both, and moves nothing", async () => {
     const path = binPath()
-    expect(await pin(path, FAKE_SUM, async () => FAKE)).toEqual({
+    let downloads = 0
+    const refused = await pin(path, FAKE_SUM, async () => {
+      downloads++
+      return FAKE
+    })
+    expect(downloads).toBe(1)
+    expect(refused).toEqual({
       code: 2,
       line: `herdr-pin: darwin-arm64 0.9.5 has sha256 ${REAL_SUM}, not the pinned ${FAKE_SUM}; nothing was installed`,
     })
@@ -69,15 +81,64 @@ describe("pinHerdr", () => {
     expect(readdirSync(join(path, ".."))).toEqual(["herdr"])
   })
 
-  test("names a download that fails, and installs nothing", async () => {
+  test("names a download that fails, tries it once, and installs nothing", async () => {
     const path = binPath()
+    let downloads = 0
     const failed = await pin(path, REAL_SUM, async () => {
+      downloads++
       throw new Error("https://example.invalid/herdr-macos-aarch64 answered 404")
     })
     expect(failed).toEqual({
       code: 4,
       line: "herdr-pin: https://example.invalid/herdr-macos-aarch64 answered 404",
     })
+    expect(downloads).toBe(1)
+    expect(existsSync(path)).toBe(false)
+  })
+
+  test("a download reset mid-way is tried again after a wait, and the pin goes in", async () => {
+    const path = binPath()
+    const waits: number[] = []
+    let downloads = 0
+    const result = await pinHerdr({
+      asset: "darwin-arm64",
+      download: async () => {
+        if (++downloads === 1) throw reset()
+        return FAKE
+      },
+      path,
+      sha256: REAL_SUM,
+      version: "0.9.5",
+      wait: async (ms) => void waits.push(ms),
+    })
+    expect(result).toEqual({ code: 0, line: `herdr 0.9.5 pinned at ${path}` })
+    expect(downloads).toBe(2)
+    expect(waits).toEqual([1000])
+  })
+
+  test("a reset or a timeout is tried 3 more times, each wait longer, then named", async () => {
+    const path = binPath()
+    const waits: number[] = []
+    const errors = [
+      new Error("https://example.invalid could not be fetched: ECONNRESET", { cause: reset() }),
+      new DOMException("The operation timed out.", "TimeoutError"),
+      reset(),
+      new DOMException("The operation timed out.", "TimeoutError"),
+    ]
+    let downloads = 0
+    const result = await pinHerdr({
+      asset: "darwin-arm64",
+      download: async () => {
+        throw errors[downloads++]
+      },
+      path,
+      sha256: REAL_SUM,
+      version: "0.9.5",
+      wait: async (ms) => void waits.push(ms),
+    })
+    expect(result).toEqual({ code: 4, line: "herdr-pin: The operation timed out." })
+    expect(downloads).toBe(4)
+    expect(waits).toEqual([1000, 2000, 4000])
     expect(existsSync(path)).toBe(false)
   })
 

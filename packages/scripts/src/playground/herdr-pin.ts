@@ -34,6 +34,7 @@ export async function pinHerdr(opts: {
   path: string
   sha256: string
   version: string
+  wait?: (ms: number) => Promise<void>
 }): Promise<Result> {
   const { asset, path, version } = opts
   if (!asset)
