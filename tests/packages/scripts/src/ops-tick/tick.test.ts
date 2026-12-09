@@ -27,6 +27,7 @@ import {
   type Context,
   cronMatches,
   cycle,
+  GH_OFFLINE,
   ghAuth,
   idleCompact,
   leadOf,
@@ -2882,18 +2883,22 @@ describe("gh-auth", () => {
   const failing = (store: string) =>
     `echo "github.com" >&2; echo "  X Failed to log in to github.com account ${ME} (${store})" >&2; echo "  - The token in ${store} is invalid." >&2; exit 1`
   const PASSING = `echo "  ✓ Logged in to github.com account ${ME} (keyring)"; exit 0`
+  // gh auth status's lines when its read of GitHub fails, as measured: gh says the token is invalid for any failure, and its Error line names why
+  const failingWith = (store: string, error: string) =>
+    `echo "  X Failed to log in to github.com account ${ME} (${store})" >&2; echo "  - The token in ${store} is invalid." >&2; echo '  - Error: ${error}' >&2; exit 1`
   const HANGING = "exec sleep 30"
 
   const kernAt = (date: Date) =>
     `{ sec = ${Math.floor(date.getTime() / 1000)}, usec = 0 } Sat Nov 14 05:25:54 2026\n`
 
-  // One beat run against a gh whose script is body, the machine up since boot; gh's calls are counted, and every other run answers by answers.
+  // One beat run against a gh whose script is body, the machine up since boot; gh's calls are counted, a command in missing throws as Bun.spawn does for a binary not on PATH, and every other run answers by answers.
   const probe = async (
     ops: string,
     now: Date,
     body: string,
     answers: Answers = {},
     boot = DAY_AGO,
+    missing: string[] = [],
   ) => {
     writeFileSync(join(bin, "gh"), `#!/bin/sh\n${body}\n`)
     chmodSync(join(bin, "gh"), 0o755)
@@ -2901,6 +2906,7 @@ describe("gh-auth", () => {
     const others = made.ctx.run
     let calls = 0
     made.ctx.run = async (argv, timeoutMs, stdin) => {
+      if (missing.includes(argv[0]!)) throw new Error(`Executable not found in $PATH: "${argv[0]}"`)
       if (argv[0] !== "gh") return others(argv, timeoutMs, stdin)
       calls++
       const proc = Bun.spawn(argv, {
@@ -2998,5 +3004,65 @@ describe("gh-auth", () => {
       await probe(ops, at(10, 0), failing(store), answers)
       expect([store, result(ops).reason]).toEqual([store, reason])
     }
+  })
+
+  test("a gh that cannot reach GitHub names the network, desktop or none, and a refused token still names the token (#3344)", async () => {
+    const seated = JSON.stringify([{ seat: "seat0", user: ME }])
+    const cases: [string, string, Answers, string][] = [
+      [
+        "keyring",
+        `Get "https://api.github.com/": proxyconnect tcp: dial tcp 127.0.0.1:9: connect: connection refused`,
+        {},
+        GH_OFFLINE,
+      ],
+      [
+        "keyring",
+        `Get "https://api.github.com/": dial tcp: lookup api.github.com: no such host`,
+        { loginctl: seated },
+        GH_OFFLINE,
+      ],
+      [
+        "GH_TOKEN",
+        `non-200 OK status code: 401 Unauthorized body: "Bad credentials"`,
+        {},
+        TOKEN_INVALID,
+      ],
+    ]
+    for (const [store, error, answers, reason] of cases) {
+      const ops = scratch()
+      await probe(ops, at(10, 0), failingWith(store, error), answers)
+      expect([error, result(ops).reason]).toEqual([error, reason])
+    }
+  })
+
+  test("a gh that hangs names the network when GitHub gives no answer, and the keyring when it answers or no curl runs (#3349)", async () => {
+    // curl's exits as measured: a proxy that never replies, a refused one, and one that reads; then 127, a shell's exit for a command it cannot find
+    const cases: [string, Answers, string][] = [
+      [
+        "no answer",
+        { curl: { code: 28, err: "curl: (28) Connection timed out after 5058 milliseconds\n" } },
+        GH_OFFLINE,
+      ],
+      [
+        "refused",
+        { curl: { code: 7, err: "curl: (7) Failed to connect to 127.0.0.1 port 9\n" } },
+        GH_OFFLINE,
+      ],
+      ["answers", { curl: { code: 0 } }, GH_HANGS],
+      ["exit 127", { curl: { code: 127, err: "sh: curl: command not found\n" } }, GH_HANGS],
+    ]
+    for (const [label, answers, reason] of cases) {
+      const ops = scratch()
+      const hung = await probe(ops, at(10, 0), HANGING, answers)
+      expect([label, result(ops).reason]).toEqual([label, reason])
+      expect(hung.runs.filter((argv) => argv[0] === "curl")).toHaveLength(1)
+    }
+    // no curl on PATH: ctx.run spawns with no shell, so the spawn throws (measured) rather than exit 127
+    const bare = scratch()
+    await probe(bare, at(10, 0), HANGING, {}, DAY_AGO, ["curl"])
+    expect(result(bare).reason).toBe(GH_HANGS)
+    const ops = scratch()
+    const failed = await probe(ops, at(10, 0), failing("keyring"), { loginctl: "[]" })
+    expect(failed.runs.filter((argv) => argv[0] === "curl")).toEqual([])
   })
 })

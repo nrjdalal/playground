@@ -1,17 +1,30 @@
 // A PR body's shape, which ops-checks, merge-on-ready and pr:merge's Checks gate each read.
 
+// Pure: whether each line is a code fence's own line or inside one, as CommonMark reads it: a fence opens on 3 or more backticks or tildes and closes only on a line of the same character, at least as long, with nothing after it but spaces.
+function fencedLines(lines: string[]): boolean[] {
+  let open = ""
+  return lines.map((line) => {
+    if (!open) {
+      open = /^\s*(`{3,}|~{3,})/.exec(line)?.[1] ?? ""
+      return open !== ""
+    }
+    const close = /^\s*(`{3,}|~{3,})\s*$/.exec(line)?.[1] ?? ""
+    if (close[0] === open[0] && close.length >= open.length) open = ""
+    return true
+  })
+}
+
 // Pure: each line's ## heading, lowercased with TLDR read as TL;DR, or "" for a line that is none; a heading inside a code fence is a sample, not a section.
 function headingsOf(lines: string[]): string[] {
-  let fenced = false
-  return lines.map((line) => {
-    if (/^\s*(?:```|~~~)/.test(line)) fenced = !fenced
-    return fenced
+  const fenced = fencedLines(lines)
+  return lines.map((line, i) =>
+    fenced[i]
       ? ""
       : (/^##\s+(.+?)\s*$/
           .exec(line)?.[1]
           ?.toLowerCase()
-          .replace(/^tldr$/, "tl;dr") ?? "")
-  })
+          .replace(/^tldr$/, "tl;dr") ?? ""),
+  )
 }
 
 // Pure: whether a PR body is the PR template: a TL;DR of 2 sentences or more first, its bullets or its prose, then the pr skill's Summary, Evidence and Merge Danger, then Links, each a heading of its own, in that order; a TL;DR may open with an `Outcome:` label.
@@ -85,13 +98,12 @@ export function unnamedDocs(body: string, files: string[]): string[] {
 
 // Pure: whether a body's Evidence holds a line that opens with A/B:, as a bullet, in bold or as plain text, outside a code fence: the PR's measured comparison, A and B against the bar, or No runtime metric and the check that stands in.
 export function abLine(body: string): boolean {
-  let fenced = false
-  return evidenceOf(body)
-    .split(/\r?\n/)
-    .some((line) => {
-      if (/^\s*(?:```|~~~)/.test(line)) fenced = !fenced
-      return !fenced && /^\s*(?:[-*+]\s+)?(?:\*\*|__)?A\/B(?::(?:\*\*|__)?|(?:\*\*|__):)/.test(line)
-    })
+  const lines = evidenceOf(body).split(/\r?\n/)
+  const fenced = fencedLines(lines)
+  return lines.some(
+    (line, i) =>
+      !fenced[i] && /^\s*(?:[-*+]\s+)?(?:\*\*|__)?A\/B(?::(?:\*\*|__)?|(?:\*\*|__):)/.test(line),
+  )
 }
 
 // An inline code span, which the gate reads past as code, never as prose.
@@ -99,12 +111,12 @@ const CODE_SPAN = /(`+)[^`\n]*?\1/g
 
 // Pure: the first Evidence line whose prose, outside a code fence and inline code, holds the word TBD in any case, trimmed, else null.
 export function tbdLine(body: string): string | null {
-  let fenced = false
-  for (const line of evidenceOf(body).split(/\r?\n/)) {
-    if (/^\s*(?:```|~~~)/.test(line)) fenced = !fenced
-    else if (!fenced && /\btbd\b/i.test(line.replace(CODE_SPAN, " "))) return line.trim()
-  }
-  return null
+  const lines = evidenceOf(body).split(/\r?\n/)
+  const fenced = fencedLines(lines)
+  const at = lines.findIndex(
+    (line, i) => !fenced[i] && /\btbd\b/i.test(line.replace(CODE_SPAN, " ")),
+  )
+  return at === -1 ? null : (lines[at] ?? "").trim()
 }
 
 // Pure: the pr template's own placeholders, each <...> inside the first markdown fence of its SKILL.md (extensions/core/skills/pr/SKILL.md), read from the file so the gate holds no copy.
@@ -115,16 +127,10 @@ export function templatePlaceholders(skill: string): string[] {
 
 // Pure: a body's text outside code fences and inline code, where a placeholder would be read as prose.
 function proseOf(body: string): string {
-  let fenced = false
-  return body
-    .split(/\r?\n/)
-    .filter((line) => {
-      if (/^\s*(?:```|~~~)/.test(line)) {
-        fenced = !fenced
-        return false
-      }
-      return !fenced
-    })
+  const lines = body.split(/\r?\n/)
+  const fenced = fencedLines(lines)
+  return lines
+    .filter((_, i) => !fenced[i])
     .join("\n")
     .replace(CODE_SPAN, " ")
 }
