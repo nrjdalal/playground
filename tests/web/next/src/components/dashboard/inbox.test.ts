@@ -377,10 +377,12 @@ describe("one action where two overlapped, and Draft where the app has a draft A
   test("a card's answer names the updatedAt it showed, so the API refuses one to words its poster edited since", () => {
     const card = readFileSync(join(web, "src/components/dashboard/inbox.tsx"), "utf8")
     const client = readFileSync(join(web, "src/lib/inbox.ts"), "utf8")
-    expect(card).toContain(
-      "answerItem(item, action, text, note.trim() || undefined, option, options)",
+    expect(card).toMatch(
+      /answerItem\(\s+item,\s+action,\s+text,\s+note\.trim\(\) \|\| undefined,\s+option,\s+options,\s+carries \? questionComments\(comments\) : undefined,\s+\)/,
     )
-    expect(client).toContain("json: { action, note, option, options, seen: updatedAt, text }")
+    expect(client).toContain(
+      "json: { action, comments, note, option, options, seen: updatedAt, text }",
+    )
   })
 
   test("an unread update's line ends in a single tick, Mark as read; once read, a muted double tick named Read, folded, its row keeping Dismiss (#882)", () => {
@@ -926,6 +928,34 @@ describe("a settled card's footer", () => {
       status: "done",
     } as InboxItem
     expect(render(false, approved)).toContain("You: Ship it after lunch.")
+  })
+
+  test("an answered multi-question card shows each question's comment beside its pick (#3426)", () => {
+    const multi = {
+      ...decision,
+      answer: {
+        at: "2026-10-12T10:05:00.000Z",
+        choice: "approve",
+        comments: { q2: "Only after the freeze" },
+        note: "Both fine",
+        options: [0, 1],
+      },
+      preview: {
+        questions: [
+          {
+            options: [{ label: "Staging first" }, { label: "Straight to main" }],
+            question: "Where?",
+          },
+          { options: [{ label: "Tonight" }, { label: "Tomorrow morning" }], question: "When?" },
+        ],
+        text: "Two calls.",
+        type: "ask",
+      },
+      status: "approved",
+    } as InboxItem
+    const html = render(false, multi)
+    expect(html).toContain("You: Both fine")
+    expect(html).toContain("Q2 · B. Tomorrow morning: Only after the freeze")
   })
 })
 

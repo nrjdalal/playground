@@ -80,8 +80,8 @@ describe("the hosted dashboard writes only what a paired key signs", () => {
       'const noted = outcome === null && item.kind !== "update" && !secretAsk',
     )
     expect(source).toContain("!folded && answers && (noted || !config.hosted) ? (")
-    expect(source).toContain(
-      "answerItem(item, action, text, note.trim() || undefined, option, options)",
+    expect(source).toMatch(
+      /answerItem\(\s+item,\s+action,\s+text,\s+note\.trim\(\) \|\| undefined,\s+option,\s+options,\s+carries \? questionComments\(comments\) : undefined,\s+\)/,
     )
   })
 
