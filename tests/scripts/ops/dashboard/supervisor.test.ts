@@ -347,7 +347,7 @@ const c3 = git(wt, "rev-parse", "HEAD")
 // roll_up passes START and FALLBACK and fails every roll, so finish_roll falls back; result records each line results.log would get
 const stubs = `S=${state} WT=${wt} OPS=${scratch}/ops BAD=${state}/bad-builds LOG=${state}/supervisor.log DEVLOG=${state}/dev.log
 say() { :; }; result() { echo "result $*" >> ${calls}; }; stop_all() { :; }; tell_dispatcher() { echo "tell $1" >> ${calls}; }
-prebuild() { :; }
+prebuild() { roll_head=$1; }
 roll_up() { echo "roll_up $1" >> ${calls}; [ "$1" = START ] || [ "$1" = FALLBACK ]; }
 UPSTREAM=canary
 ${fn("upstream_head")}
