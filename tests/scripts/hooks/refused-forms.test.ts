@@ -567,7 +567,7 @@ const guardsOf = (
       ),
   },
   "no-protected-push": {
-    folders: { checkout: [OTHER, HOME] },
+    folders: { checkout: [OTHER, HOME], "outside clone": [CLONE, HOME] },
     run: (raw) => c.protectedPush(raw, { PLAYGROUND_DATA_DIR: FACTORY, PLAYGROUND_ROLE: "worker" }),
   },
   "no-public-leak": {
