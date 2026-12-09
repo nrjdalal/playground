@@ -85,6 +85,47 @@ describe("a worker's window passes the reviewer and tester it starts (#3417)", (
     expect(r.err).toContain("focus stands for worker-z")
   })
 
+  // a worker's window sorts before priority.json, and an id-named one before priority-start.json, so a shared file still wins and passes focus as on canary
+  test.each(["priority.json", "priority-start.json"])(
+    "a --priority reviewer of a windowed worker passes focus on %s standing beside the window",
+    async (file) => {
+      const r = await spawn(
+        [
+          "column",
+          "reviewer",
+          "9nhxdm-reviewer",
+          "9nhxdm-worker",
+          "w1:p2",
+          "b.md",
+          "--pr",
+          "1",
+          "--priority",
+        ],
+        [],
+        LOADED,
+        script,
+        undefined,
+        (home) => {
+          window("9nhxdm-worker")(home)
+          writeFileSync(join(home, ".playground", file), "{}")
+          focus(home)
+        },
+      )
+      expect(r.err).not.toContain("focus stands for")
+      expect(r.code).toBe(0)
+      expect(capacityLog(r)).toEqual([
+        expect.objectContaining({
+          readings: expect.objectContaining({
+            priority: expect.stringMatching(
+              new RegExp(`/\\.playground/${file.replaceAll(".", "\\.")}$`),
+            ),
+          }),
+          verdict: "pass",
+        }),
+      ])
+    },
+  )
+
   test("a --priority reviewer of a windowed worker passes on its worker's window", async () =>
     passedOnWindow(await column("reviewer", "worker-brave-otter", ["--priority"])))
 
