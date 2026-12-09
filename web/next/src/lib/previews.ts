@@ -12,7 +12,7 @@ export async function fetchPreviews() {
 }
 
 export const PAGES_TIMEOUT_MS = 15_000
-export const PAGES_TIMED_OUT = "The pages took longer than 15 seconds to load"
+export const PAGES_TIMED_OUT = `The pages took longer than ${PAGES_TIMEOUT_MS / 1000} seconds to load`
 
 // The pages a session's Pages tab lists: those it made or that were made for it, every page on the primary dispatcher's; a read that takes longer than PAGES_TIMEOUT_MS fails, so the tab never waits on it forever.
 export async function fetchPages(session: string) {

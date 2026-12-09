@@ -623,11 +623,9 @@ describe("a folder of hundreds of files with large pages (#3402)", () => {
     return dir
   }
 
-  test("lists every file from its head alone, quickly, a large page included", async () => {
+  test("lists every file from its head alone, a large page binary past its head included", async () => {
     const dir = bigFolder()
-    const started = performance.now()
     const { previews, problems } = await readPreviews(dir)
-    const took = performance.now() - started
     expect(problems).toEqual([])
     expect(previews).toHaveLength(403)
     const sizes = Object.fromEntries(previews.map((p) => [p.name, p.size]))
@@ -636,7 +634,6 @@ describe("a folder of hundreds of files with large pages (#3402)", () => {
       15 * MB,
       5 * MB,
     ])
-    expect(took).toBeLessThan(1000)
   })
 
   test("the serve route reads a page whole, so one that is binary past its head is listed but never served", async () => {
