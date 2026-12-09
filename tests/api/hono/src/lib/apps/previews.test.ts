@@ -599,3 +599,50 @@ describe("deletePage", () => {
     expect(existsSync(join(dir, "lookup.txt"))).toBe(true)
   })
 })
+
+// The Pages tab stayed on its spinner while the list read every page whole: a folder of hundreds of files and a few large pages lists from each page's head alone, and the serve route still reads a page whole.
+describe("a folder of hundreds of files with large pages (#3402)", () => {
+  const MB = 1024 * 1024
+  // A text page of size bytes whose 4096th byte splits a 4-byte character, with a NUL past its head when binaryTail is set.
+  const bigPage = (size: number, binaryTail = false) => {
+    const head = `<div>${"a".repeat(4096 - 7)}😀</div>`
+    const tail = Buffer.alloc(size - Buffer.byteLength(head), "b")
+    if (binaryTail) tail[tail.length - 1] = 0
+    return Buffer.concat([Buffer.from(head), tail])
+  }
+  const bigFolder = () => {
+    const dir = folder()
+    for (let i = 0; i < 300; i++) {
+      put(dir, `shot-${i}.png`, PNG, i)
+      put(dir, `shot-${i}.txt`, `Shot ${i}`)
+    }
+    for (let i = 0; i < 100; i++) put(dir, `page-${i}.html`, HTML, i)
+    put(dir, "large-1.html", bigPage(15 * MB))
+    put(dir, "large-2.html", bigPage(15 * MB))
+    put(dir, "large-3.html", bigPage(5 * MB, true))
+    return dir
+  }
+
+  test("lists every file from its head alone, quickly, a large page included", async () => {
+    const dir = bigFolder()
+    const started = performance.now()
+    const { previews, problems } = await readPreviews(dir)
+    const took = performance.now() - started
+    expect(problems).toEqual([])
+    expect(previews).toHaveLength(403)
+    const sizes = Object.fromEntries(previews.map((p) => [p.name, p.size]))
+    expect([sizes["large-1.html"], sizes["large-2.html"], sizes["large-3.html"]]).toEqual([
+      15 * MB,
+      15 * MB,
+      5 * MB,
+    ])
+    expect(took).toBeLessThan(1000)
+  })
+
+  test("the serve route reads a page whole, so one that is binary past its head is listed but never served", async () => {
+    const dir = bigFolder()
+    expect(await findPreview("large-3.html", dir)).not.toBeNull()
+    expect(await readPreview("large-3.html", dir)).toBeNull()
+    expect((await readPreview("large-1.html", dir))?.bytes.length).toBe(15 * MB)
+  })
+})
