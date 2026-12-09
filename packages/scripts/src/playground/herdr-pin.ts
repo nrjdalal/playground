@@ -82,11 +82,11 @@ export async function pinHerdr(opts: {
   return { code: 0, line: `herdr ${version} pinned at ${path}` }
 }
 
+// Each try's limit, the body included, since Bun's own fetch default is about 360 s (measured on Bun 1.4.5), which 4 tries would make 24 minutes on a first install.
 const TRY_MS = 60_000
 
 export const download = async (url: string, ms = TRY_MS): Promise<Uint8Array> => {
-  void ms
-  const response = await fetch(url).catch((error: Error) => {
+  const response = await fetch(url, { signal: AbortSignal.timeout(ms) }).catch((error: Error) => {
     throw new Error(`${url} could not be fetched: ${error.message}`, { cause: error })
   })
   if (!response.ok) throw new Error(`${url} answered ${response.status}`)
