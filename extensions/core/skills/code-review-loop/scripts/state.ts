@@ -111,7 +111,7 @@ export const staleVenv = (clone: string): string | undefined => {
 // The test sandbox's deadline in seconds, sandbox.ts's TEST_DEADLINE_MS, which a test holds equal, since a skill's script imports nothing outside its folder.
 export const DEADLINE_SECONDS = 1200
 
-// Whether the clone's .venv holds pytest-timeout: a pytest run then takes --session-timeout at the sandbox's deadline, after the repo's own addopts and over its session_timeout, so a 200-file chunk is cut only where a bun one is; pytest refuses the flag (exit 4) without the plugin, and -o session_timeout does not override the repo's setting (both measured on pytest-timeout 2.4.0).
+// Whether the clone's .venv holds pytest-timeout: a pytest run then takes --session-timeout at the sandbox's idle deadline, after the repo's own addopts and over its session_timeout, so a 200-file chunk is cut where a bun one is on an idle machine (a loaded one grows the bun deadline alone, loadScaled in sandbox.ts); pytest refuses the flag (exit 4) without the plugin, and -o session_timeout does not override the repo's setting (both measured on pytest-timeout 2.4.0).
 export const timeoutPlugin = (clone: string): boolean => {
   const lib = join(clone, ".venv", "lib")
   return (
