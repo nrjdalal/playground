@@ -884,6 +884,9 @@ describe("an answer", () => {
       answer: { choice: "deny", comments: { q1: "fine", q2: "not this week" } },
       status: "denied",
     })
+    // toEqual reads no key order, so the order is read on its own
+    const denied = checkAnswer(multi, { action: "deny", comments: { q2: "b", q1: "a" } })
+    expect("answer" in denied && Object.keys(denied.answer.comments ?? {})).toEqual(["q1", "q2"])
     // only empty comments carry none
     expect(
       checkAnswer(multi, { action: "approve", comments: { q1: "" }, options: [0, 0] }),
