@@ -241,6 +241,13 @@ const readableHold = (row: Row): string | null =>
     ? row.hold
     : null
 
+export const inboxHold = (item: {
+  answer?: unknown
+  kind?: unknown
+  status?: unknown
+}): HoldState =>
+  typeof item.status === "string" ? (item.status === "open" ? "open" : "closed") : null
+
 // Reads each hold on this machine: an issue or PR through ghRead in factory.repo, unreachable when ghRead skips or stops gh, an Inbox item through bun run ask get in the Dashboard's checkout, which holds the Inbox's database; null when neither reads.
 export const readHold =
   (repo: string, factory: string) =>

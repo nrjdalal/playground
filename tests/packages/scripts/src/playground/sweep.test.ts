@@ -13,6 +13,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 
 import {
+  inboxHold,
   LIFT_GAP,
   LIFT_HOLD,
   LOAD_CAP,
@@ -486,5 +487,34 @@ describe("a gh that cannot read", () => {
       if (saved.data === undefined) delete process.env.PLAYGROUND_DATA_DIR
       else process.env.PLAYGROUND_DATA_DIR = saved.data
     }
+  })
+})
+
+describe("inboxHold", () => {
+  test("an open decision is open, an answered one closed", () => {
+    expect(inboxHold({ answer: null, kind: "decision", status: "open" })).toBe("open")
+    expect(inboxHold({ answer: { choice: "approve" }, kind: "decision", status: "approved" })).toBe(
+      "closed",
+    )
+  })
+
+  test("an update reads open while its poster can still edit it", () => {
+    expect(inboxHold({ answer: null, kind: "update", status: "posted" })).toBe("open")
+    const done = { dismissedAt: "2026-12-08T10:00:00Z" }
+    expect(inboxHold({ answer: done, kind: "update", status: "posted" })).toBe("open")
+  })
+
+  test("an update the owner dismissed, its poster acked or resolved reads closed", () => {
+    const at = "2026-12-08T10:00:00Z"
+    for (const answer of [
+      { dismissed: true, dismissedAt: at },
+      { ackedAt: at, dismissedAt: at },
+      { choice: "resolved" },
+    ])
+      expect(inboxHold({ answer, kind: "update", status: "posted" })).toBe("closed")
+  })
+
+  test("a reply with no status reads null", () => {
+    expect(inboxHold({ kind: "update" })).toBeNull()
   })
 })
