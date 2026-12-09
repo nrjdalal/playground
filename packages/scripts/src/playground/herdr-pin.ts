@@ -27,7 +27,16 @@ export const checkHerdr = (path: string, want: string): Result => {
   }
 }
 
-// Exits: 0 pinned or already pinned, 2 a sum that is not the pin's, 3 no pinned asset for this machine, 4 a download that failed; nothing reaches the path but a file with the pinned sum.
+// A socket closed mid-download or a timeout, as Bun's fetch reports each (measured on Bun 1.4.5), on the error or its cause; a refused connection or an HTTP status is not tried again.
+const transient = (error: unknown): boolean =>
+  [error, (error as Error | undefined)?.cause].some((e) => {
+    const { code, name } = (e ?? {}) as { code?: unknown; name?: unknown }
+    return code === "ECONNRESET" || code === "ETIMEDOUT" || name === "TimeoutError"
+  })
+
+const BACKOFF_MS = [1000, 2000, 4000]
+
+// Exits: 0 pinned or already pinned, after up to 3 more tries of a download that reset or timed out, 2 a sum that is not the pin's, 3 no pinned asset for this machine, 4 a download that failed; nothing reaches the path but a file with the pinned sum.
 export async function pinHerdr(opts: {
   asset: string | null
   download: () => Promise<Uint8Array>
@@ -44,11 +53,16 @@ export async function pinHerdr(opts: {
     }
   if (sumAt(path) === opts.sha256)
     return { code: 0, line: `herdr ${version} already pinned at ${path}` }
-  let bytes: Uint8Array
-  try {
-    bytes = await opts.download()
-  } catch (error) {
-    return { code: 4, line: `herdr-pin: ${(error as Error).message}` }
+  const wait = opts.wait ?? Bun.sleep
+  let bytes: Uint8Array | undefined
+  for (let tries = 0; !bytes; tries++) {
+    try {
+      bytes = await opts.download()
+    } catch (error) {
+      if (tries === BACKOFF_MS.length || !transient(error))
+        return { code: 4, line: `herdr-pin: ${(error as Error).message}` }
+      await wait(BACKOFF_MS[tries]!)
+    }
   }
   const got = sha256(bytes)
   if (got !== opts.sha256)
@@ -70,7 +84,7 @@ export async function pinHerdr(opts: {
 
 const download = async (url: string): Promise<Uint8Array> => {
   const response = await fetch(url).catch((error: Error) => {
-    throw new Error(`${url} could not be fetched: ${error.message}`)
+    throw new Error(`${url} could not be fetched: ${error.message}`, { cause: error })
   })
   if (!response.ok) throw new Error(`${url} answered ${response.status}`)
   return new Uint8Array(await response.arrayBuffer())
