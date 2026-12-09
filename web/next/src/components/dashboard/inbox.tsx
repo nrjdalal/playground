@@ -173,6 +173,7 @@ import {
   newLabel,
   outcomeLine,
   pickedAt,
+  pillTarget,
   pinItem,
   pinnedView,
   provideSecret,
@@ -192,9 +193,9 @@ import {
   type Shelf,
   SHELF_LABELS,
   shelfRow,
-  shelfToOpen,
   takenBy,
   takenSpan,
+  targetStep,
   tickRow,
   updatedSince,
   upfrontLink,
@@ -204,7 +205,7 @@ import {
   waiting,
 } from "@/lib/inbox"
 import { JOBS_QUERY_KEY } from "@/lib/jobs"
-import { needsYouAnchor, useNeedsYouTarget } from "@/lib/needs-you"
+import { needsYouAnchor, targetNeedsYou, useNeedsYouTarget } from "@/lib/needs-you"
 import { insertPaste } from "@/lib/paste"
 import { OPEN_PREVIEW, takePreview } from "@/lib/previews"
 import { ON_THE_MAC_LINE } from "@/lib/relay"
@@ -1109,6 +1110,7 @@ export function InboxCard({
   onBack,
   paused,
   shelf = "inbox",
+  unfold = false,
   updated,
 }: {
   // a card that folds by default starts opened, as a click on it opens it
@@ -1122,6 +1124,8 @@ export function InboxCard({
   onBack?: () => void
   paused: boolean
   shelf?: Shelf
+  // the card a link, a sidebar row, the Inbox square or the pill asked for, which opens unfolded
+  unfold?: boolean
   updated: boolean
 }) {
   const queryClient = useQueryClient()
@@ -1251,6 +1255,11 @@ export function InboxCard({
   }
   // every card opens and folds by its chevron, a click on a folded one or E; one that folds by default (all but one that needs an answer now) starts folded, and a reply's card opens to its answers and Later
   const [toggled, setToggled] = useState<boolean | null>(defaultOpen ? true : null)
+  const [unfolded, setUnfolded] = useState(false)
+  if (unfold !== unfolded) {
+    setUnfolded(unfold)
+    if (unfold) setToggled(true)
+  }
   const folds = foldsByDefault(item, now)
   const open = toggled ?? !folds
   const folded = !open
@@ -1862,8 +1871,8 @@ export function InboxCard({
       tabIndex={-1}
       size="sm"
       className={cn(
-        // no outer card: the item sits flat on the Inbox, edge to edge, under its KindBand
-        "wrap-anywhere overflow-visible rounded-none bg-transparent px-0 pt-0 ring-0 outline-none [&_[data-slot=card-content]]:px-0 [&_[data-slot=card-footer]]:rounded-none [&_[data-slot=card-footer]]:border-t-0 [&_[data-slot=card-footer]]:bg-transparent [&_[data-slot=card-footer]]:px-0 [&_[data-slot=card-header]]:px-0",
+        // no outer card: the item sits flat on the Inbox, edge to edge, under its KindBand; a card a link opens scrolls to where the list's first card sits, clear of the stuck header
+        "wrap-anywhere overflow-visible rounded-none bg-transparent px-0 pt-0 ring-0 outline-none scroll-mt-16 [&_[data-slot=card-content]]:px-0 [&_[data-slot=card-footer]]:rounded-none [&_[data-slot=card-footer]]:border-t-0 [&_[data-slot=card-footer]]:bg-transparent [&_[data-slot=card-footer]]:px-0 [&_[data-slot=card-header]]:px-0",
         folded && "cursor-pointer",
       )}
       // a click on a folded card opens it, and E opens or folds it, with focus anywhere in the card but its box
@@ -2092,6 +2101,34 @@ function glide(
   for (const row of [...rows.slice(end), ...(below ? [below] : [])])
     row.animate([{ transform: `translateY(-${by}px)` }, { transform: "none" }], timing)
   for (const row of rows.slice(at.first, end)) row.animate([{ opacity: 0 }, { opacity: 1 }], timing)
+}
+
+const nextFrame = () => new Promise((done) => requestAnimationFrame(done))
+
+// Scrolls the list to a card and marks it, once a list or shelf that just opened has grown to its full height: its panel starts growing on the next frame and holds its measured height one frame past its animation.
+async function scrollToCard(row: HTMLElement) {
+  await nextFrame()
+  const growing = row.closest("[data-slot=accordion-content]")?.getAnimations() ?? []
+  await Promise.allSettled(growing.map((animation) => animation.finished))
+  await nextFrame()
+  row.scrollIntoView({ block: "start" })
+  markCard(row)
+}
+
+// A card a link opened is marked a moment, a blue tint fading off it, dropped at once under reduced motion.
+const MARK_MS = 1500
+function markCard(row: HTMLElement) {
+  const still = window.matchMedia("(prefers-reduced-motion: reduce)").matches
+  row.animate(
+    [
+      { backgroundColor: "color-mix(in oklab, var(--info) 20%, transparent)" },
+      { backgroundColor: "transparent" },
+    ],
+    {
+      duration: MARK_MS,
+      easing: still ? "steps(1, end)" : "ease-out",
+    },
+  )
 }
 
 // The pill comes in sliding down and fading in, and fades out, this long; under reduced motion it just appears and goes.
@@ -2341,6 +2378,12 @@ export function Inbox({ viewing }: { viewing: boolean }) {
     taken.current = held.map((item) => item.id)
     setOrder([...taken.current, ...kept])
   }
+  // the pill's click asks for the first card it takes, as a link would, so the list scrolls past any pinned card to it
+  const takeToCard = () => {
+    const id = pillTarget(held)
+    if (id) targetNeedsYou(id)
+    else take()
+  }
   useLayoutEffect(() => {
     const at = takenSpan(rowIds, taken.current)
     if (at === null) return
@@ -2352,28 +2395,29 @@ export function Inbox({ viewing }: { viewing: boolean }) {
     )?.focus({ preventScroll: true })
     taken.current = []
   })
-  // a link to an item (a Waiting on your inbox badge, Playground's row) scrolls the list to it once it is read
+  // the card asked for last, unfolded before the list scrolls to it, so the scroll lands on its full height
+  const [unfolded, setUnfolded] = useState<string | null>(null)
+  // a link to an item (its #iN, a Waiting on your inbox badge, Playground's row, the Inbox square, the pill) scrolls the list to it once it is read, past any pinned card, each step but the scroll tried again on the next render
   useNeedsYouTarget(data !== undefined, (anchor, source) => {
-    // one still behind the pill takes what waits, so the next try finds its row
-    if (held.some((item) => needsYouAnchor(item.id) === anchor)) {
-      take()
-      return false
-    }
-    // a folded list opens first, so the next try finds its row
-    if (!listOpen && rows.some((item) => needsYouAnchor(item.id) === anchor)) {
-      setListOpen(true)
-      return false
-    }
-    // a click on a card on a shut shelf (an answer's chip names one) opens its shelf first, so the next try finds its row
-    const shelf = shelfToOpen(anchor, source, shelves, shelvesOpen)
-    if (shelf) {
-      setShelvesOpen((keys) => [...keys, shelf])
-      return false
-    }
+    const step = targetStep(anchor, source, {
+      held,
+      listOpen,
+      rows,
+      shelves,
+      shelvesOpen,
+      unfolded,
+    })
+    if (step === "take") take()
+    else if (step === "list") setListOpen(true)
+    else if (step === "unfold") setUnfolded(anchor)
+    else if (step !== "scroll") setShelvesOpen((keys) => [...keys, step.shelf])
+    if (step !== "scroll") return false
     const row = document.getElementById(anchor)
-    row?.scrollIntoView({ block: "center" })
     // a row in a hidden tab cannot scroll yet, so it is tried again once its tab shows
-    return row !== null && row.offsetParent !== null
+    if (row === null || row.offsetParent === null) return false
+    void scrollToCard(row)
+    setUnfolded(null)
+    return true
   })
   const reply = useTypedReply()
   if (isPending) return <InboxLoading />
@@ -2389,7 +2433,9 @@ export function Inbox({ viewing }: { viewing: boolean }) {
   )
   const actions = (pill || rows.length > 0) && (
     <div className="absolute top-1.5 right-[calc(var(--pane-x,0px)+1.75rem)] flex items-center gap-2">
-      {pill && <NewPill ref={pillButton} count={pill.count} leaving={pill.leaving} onTake={take} />}
+      {pill && (
+        <NewPill ref={pillButton} count={pill.count} leaving={pill.leaving} onTake={takeToCard} />
+      )}
       {/* an icon alone, bare like the chevron beside it: the card's ✓ while anything is unread, its muted ✓✓ once all is read */}
       {config.hosted ? null : clearing === 0 ? (
         <span className="text-muted-foreground grid size-6 place-items-center">
@@ -2488,6 +2534,7 @@ export function Inbox({ viewing }: { viewing: boolean }) {
                     marked={item.ref === reply?.ref}
                     now={now}
                     paused={paused.has(item.id)}
+                    unfold={unfolded === needsYouAnchor(item.id)}
                     updated={updated(item)}
                   />
                 ))}
@@ -2552,6 +2599,7 @@ export function Inbox({ viewing }: { viewing: boolean }) {
                           paused={paused.has(item.id)}
                           onBack={() => setBack(item.id)}
                           shelf={place}
+                          unfold={unfolded === needsYouAnchor(item.id)}
                           updated={updated(item)}
                         />
                       ))}
