@@ -207,14 +207,16 @@ async function rootsOf(
   const scratch = id
     ? new RegExp(`^(?:/private)?/tmp/claude-\\d+/[^/]+/${id}/scratchpad/`)
     : undefined
-  // the registry is read only for a call that may hold a recursive option
-  const name =
-    id && /-[A-Za-z]*[rR]|--rec/.test(command)
-      ? await registryName(id, environment).catch(() => undefined)
-      : undefined
+  // the registry is read only for a call that may hold a recursive option, and a failed read or a data folder dataDirOf refuses leaves the pad unset
   const pad =
-    name && /^[\w.-]+$/.test(name)
-      ? real(join(dataDirOf(environment), "scratchpad", name))
+    id && /-[A-Za-z]*[rR]|--rec/.test(command)
+      ? await registryName(id, environment)
+          .then((name) =>
+            name && /^[\w.-]+$/.test(name)
+              ? real(join(dataDirOf(environment), "scratchpad", name))
+              : undefined,
+          )
+          .catch(() => undefined)
       : undefined
   return { pad, scratch, worktree }
 }

@@ -19196,10 +19196,9 @@ async function rootsOf(cwd, session, command, environment) {
   const worktree = /^(.*\/\.claude\/worktrees\/[^/]+)(?:\/|$)/.exec(at)?.[1];
   const id = typeof session === "string" && /^[\w-]+$/.test(session) ? session : undefined;
   const scratch = id ? new RegExp(`^(?:/private)?/tmp/claude-\\d+/[^/]+/${id}/scratchpad/`) : undefined;
-  const name = id && /-[A-Za-z]*[rR]|--rec/.test(command) ? await registryName(id, environment).catch(() => {
+  const pad = id && /-[A-Za-z]*[rR]|--rec/.test(command) ? await registryName(id, environment).then((name) => name && /^[\w.-]+$/.test(name) ? real4(join21(dataDirOf(environment), "scratchpad", name)) : undefined).catch(() => {
     return;
   }) : undefined;
-  const pad = name && /^[\w.-]+$/.test(name) ? real4(join21(dataDirOf(environment), "scratchpad", name)) : undefined;
   return { pad, scratch, worktree };
 }
 function inPad(args, env, { pad }) {
