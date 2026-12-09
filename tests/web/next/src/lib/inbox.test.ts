@@ -45,6 +45,7 @@ import {
   newLabel,
   outcomeLine,
   pickedAt,
+  pillTarget,
   pinnedView,
   PLACED_TYPES,
   resultLink,
@@ -62,6 +63,7 @@ import {
   shelfToOpen,
   STUCK_QUEUED_MS,
   takenSpan,
+  targetStep,
   tickRow,
   updatedSince,
   upfrontLink,
@@ -487,6 +489,76 @@ describe("a link to an item", () => {
     expect(shelfToOpen(anchor, "click", shelves, [])).toBe("done")
     expect(shelfToOpen(anchor, "click", shelves, ["done"])).toBeNull()
     expect(shelfToOpen("needs-you-id-41", "click", shelves, [])).toBeNull()
+  })
+})
+
+// PG-3370: every way to open a card (its #iN link, the sidebar, the Inbox square, the pill) asks for it by its anchor, and the list takes the steps to it one render at a time.
+describe("opening a card scrolls the list to it, past the pinned ones", () => {
+  const pinned = item({ kind: "update", pinnedAt: "2026-10-07T12:00:00.000Z", ref: 50 })
+  const fresh = item({ kind: "decision", ref: 60 })
+  const older = item({ kind: "decision", ref: 41 })
+  const onShelf = (ref: number) => item({ kind: "update", readAt: "2026-10-07T11:00:00.000Z", ref })
+  const shelves = [
+    ["progress", null, [onShelf(71)]],
+    ["snoozed", null, [onShelf(72)]],
+    ["archived", null, [onShelf(73)]],
+    ["done", null, [onShelf(74)]],
+  ] as const
+  const view = {
+    held: [],
+    listOpen: true,
+    rows: [pinned, fresh, older],
+    shelves,
+    shelvesOpen: [],
+    unfolded: null,
+  }
+  const at = (ref: number) => `needs-you-id-${ref}`
+
+  test("a card behind the pill is taken first", () => {
+    expect(targetStep(at(60), "click", { ...view, held: [fresh], rows: [pinned, older] })).toBe(
+      "take",
+    )
+    expect(targetStep(at(60), "link", { ...view, held: [fresh], rows: [pinned, older] })).toBe(
+      "take",
+    )
+  })
+
+  test("a card in the folded list opens the list first", () => {
+    expect(targetStep(at(60), "click", { ...view, listOpen: false })).toBe("list")
+    expect(targetStep(at(60), "link", { ...view, listOpen: false })).toBe("list")
+  })
+
+  test("a card on each shut shelf opens that shelf first, for a click", () => {
+    expect(targetStep(at(71), "click", view)).toEqual({ shelf: "progress" })
+    expect(targetStep(at(72), "click", view)).toEqual({ shelf: "snoozed" })
+    expect(targetStep(at(73), "click", view)).toEqual({ shelf: "archived" })
+    expect(targetStep(at(74), "click", view)).toEqual({ shelf: "done" })
+  })
+
+  test("a page loaded on a shelf card's link keeps the shelf shut (PG-1488)", () => {
+    expect(targetStep(at(74), "link", view)).not.toEqual({ shelf: "done" })
+  })
+
+  test("a card the list draws under a pinned one unfolds, then scrolls", () => {
+    expect(targetStep(at(60), "click", view)).toBe("unfold")
+    expect(targetStep(at(60), "link", view)).toBe("unfold")
+    expect(targetStep(at(60), "click", { ...view, unfolded: at(60) })).toBe("scroll")
+    expect(targetStep(at(71), "click", { ...view, shelvesOpen: ["progress"] })).toBe("unfold")
+    expect(
+      targetStep(at(71), "click", { ...view, shelvesOpen: ["progress"], unfolded: at(71) }),
+    ).toBe("scroll")
+  })
+
+  test("another card unfolded earlier does not skip this one's unfold", () => {
+    expect(targetStep(at(60), "click", { ...view, unfolded: at(41) })).toBe("unfold")
+  })
+
+  test("the pill's take aims at the first card it puts in the list, as the list draws it", () => {
+    const newer = item({ kind: "decision", ref: 61 })
+    const pinnedNew = item({ kind: "decision", pinnedAt: "2026-10-07T12:00:00.000Z", ref: 62 })
+    expect(pillTarget([newer, fresh])).toBe("id-61")
+    expect(pillTarget([newer, pinnedNew])).toBe("id-62")
+    expect(pillTarget([])).toBeNull()
   })
 })
 

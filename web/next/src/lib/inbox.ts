@@ -933,6 +933,30 @@ export const shelfToOpen = (
   return source === "click" && shelf && !open.includes(shelf) ? shelf : null
 }
 
+// The next step toward an asked-for card; every step but scroll needs one more render before the card shows as it should.
+export type TargetStep = "list" | "scroll" | "take" | "unfold" | { shelf: Shelf }
+
+// Pure: the next step toward the card an anchor names: take it from behind the pill, open the folded list, open its shut shelf, unfold it, then scroll to it.
+export const targetStep = (
+  _anchor: string,
+  _source: TargetSource,
+  _view: {
+    held: readonly InboxItem[]
+    listOpen: boolean
+    rows: readonly InboxItem[]
+    shelves: readonly (readonly [Shelf, unknown, readonly InboxItem[]])[]
+    shelvesOpen: readonly string[]
+    unfolded: string | null
+  },
+): TargetStep => {
+  throw new Error("not built yet")
+}
+
+// Pure: the card the pill's take aims at, the first of what waits as the list will draw it; null when nothing waits.
+export const pillTarget = (_held: readonly InboxItem[]): string | null => {
+  throw new Error("not built yet")
+}
+
 // Pure: a decision's rows as its card shows them (choicesOf), or null for a secret and any other item.
 export const decisionChoices = (item: InboxItem): Choices | null =>
   item.kind === "decision" ? choicesOf(item.preview) : null

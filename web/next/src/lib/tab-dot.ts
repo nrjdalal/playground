@@ -88,6 +88,11 @@ export const newInInboxCount = (items: InboxItem[], seenAt: string | null): numb
       needsYou(item) && (at(item.createdAt) > at(seenAt) || at(snoozedUntil(item)) > at(seenAt)),
   ).length
 
+// Pure: the first new item newInInboxCount counts, as the list draws it, which the Inbox square's click opens; null when none is new.
+export const firstNew = (_items: InboxItem[], _seenAt: string | null): string | null => {
+  throw new Error("not built yet")
+}
+
 // Pure: the mark viewing the inbox leaves: the newest time an item was posted, changed or set to come back, by the server's clock that stamped it, so this browser's clock never hides a later one; null when the inbox is empty.
 export const inboxMark = (items: InboxItem[]): string | null =>
   items
