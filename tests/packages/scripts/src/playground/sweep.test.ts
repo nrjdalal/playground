@@ -509,6 +509,7 @@ describe("inboxHold", () => {
     for (const answer of [
       { dismissed: true, dismissedAt: at },
       { ackedAt: at, dismissedAt: at },
+      { choice: "clear", dismissedAt: at },
       { choice: "resolved" },
     ])
       expect(inboxHold({ answer, kind: "update", status: "posted" })).toBe("closed")
