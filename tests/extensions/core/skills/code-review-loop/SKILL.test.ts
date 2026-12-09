@@ -263,9 +263,12 @@ describe("code-review-loop's touched tests come from the diff (#1104, #1525)", (
     expect(rule).toContain(
       "state.ts touched-tests <clone> <merge base> <head> > <scratch>/touched.txt",
     )
-    expect(rule).toContain("in a TypeScript repo, the file holds at least one path")
-    expect(rule).toContain("A Python repo's list can be empty with nothing wrong")
-    expect(rule).toContain("it holds each test that imports a changed module by its dotted name")
+    expect(rule).toContain("it exits 0 and the file holds at least one path")
+    expect(rule).toContain("Another repo's list can be empty with nothing wrong")
+    expect(rule).toContain(
+      "a Python repo's holds each test that imports a changed module by its dotted name",
+    )
+    expect(rule).toContain("An empty list in a repo that has tests means the whole suite")
     expect(rule).toContain("xargs ~/.playground/ops/run-slot.sh")
     expect(rule).toContain("test:file < <scratch>/touched.txt")
     expect(rule).not.toContain("| xargs")

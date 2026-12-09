@@ -45,6 +45,7 @@ import {
   newLabel,
   outcomeLine,
   pickedAt,
+  pillTarget,
   pinnedView,
   PLACED_TYPES,
   resultLink,
@@ -61,6 +62,8 @@ import {
   shelfRow,
   shelfToOpen,
   STUCK_QUEUED_MS,
+  takenSpan,
+  targetStep,
   tickRow,
   updatedSince,
   upfrontLink,
@@ -96,6 +99,8 @@ const item = (over: Partial<InboxItem> & Pick<InboxItem, "kind">): InboxItem =>
         : over.kind === "draft"
           ? { text: "hi", to: "@Merritt" }
           : { sha: "3f9a2c1", prs: [{ number: 270, title: "x" }], type: "ship" },
+    pinnedAt: null,
+    rank: null,
     readAt: null,
     ref: 1,
     status: over.kind === "update" ? "done" : "open",
@@ -487,6 +492,76 @@ describe("a link to an item", () => {
   })
 })
 
+// PG-3370: every way to open a card (its #iN link, the sidebar, the Inbox square, the pill) asks for it by its anchor, and the list takes the steps to it one render at a time.
+describe("opening a card scrolls the list to it, past the pinned ones", () => {
+  const pinned = item({ kind: "update", pinnedAt: "2026-10-07T12:00:00.000Z", ref: 50 })
+  const fresh = item({ kind: "decision", ref: 60 })
+  const older = item({ kind: "decision", ref: 41 })
+  const onShelf = (ref: number) => item({ kind: "update", readAt: "2026-10-07T11:00:00.000Z", ref })
+  const shelves = [
+    ["progress", null, [onShelf(71)]],
+    ["snoozed", null, [onShelf(72)]],
+    ["archived", null, [onShelf(73)]],
+    ["done", null, [onShelf(74)]],
+  ] as const
+  const view = {
+    held: [],
+    listOpen: true,
+    rows: [pinned, fresh, older],
+    shelves,
+    shelvesOpen: [],
+    unfolded: null,
+  }
+  const at = (ref: number) => `needs-you-id-${ref}`
+
+  test("a card behind the pill is taken first", () => {
+    expect(targetStep(at(60), "click", { ...view, held: [fresh], rows: [pinned, older] })).toBe(
+      "take",
+    )
+    expect(targetStep(at(60), "link", { ...view, held: [fresh], rows: [pinned, older] })).toBe(
+      "take",
+    )
+  })
+
+  test("a card in the folded list opens the list first", () => {
+    expect(targetStep(at(60), "click", { ...view, listOpen: false })).toBe("list")
+    expect(targetStep(at(60), "link", { ...view, listOpen: false })).toBe("list")
+  })
+
+  test("a card on each shut shelf opens that shelf first, for a click", () => {
+    expect(targetStep(at(71), "click", view)).toEqual({ shelf: "progress" })
+    expect(targetStep(at(72), "click", view)).toEqual({ shelf: "snoozed" })
+    expect(targetStep(at(73), "click", view)).toEqual({ shelf: "archived" })
+    expect(targetStep(at(74), "click", view)).toEqual({ shelf: "done" })
+  })
+
+  test("a page loaded on a shelf card's link keeps the shelf shut (PG-1488)", () => {
+    expect(targetStep(at(74), "link", view)).not.toEqual({ shelf: "done" })
+  })
+
+  test("a card the list draws under a pinned one unfolds, then scrolls", () => {
+    expect(targetStep(at(60), "click", view)).toBe("unfold")
+    expect(targetStep(at(60), "link", view)).toBe("unfold")
+    expect(targetStep(at(60), "click", { ...view, unfolded: at(60) })).toBe("scroll")
+    expect(targetStep(at(71), "click", { ...view, shelvesOpen: ["progress"] })).toBe("unfold")
+    expect(
+      targetStep(at(71), "click", { ...view, shelvesOpen: ["progress"], unfolded: at(71) }),
+    ).toBe("scroll")
+  })
+
+  test("another card unfolded earlier does not skip this one's unfold", () => {
+    expect(targetStep(at(60), "click", { ...view, unfolded: at(41) })).toBe("unfold")
+  })
+
+  test("the pill's take aims at the first card it puts in the list, as the list draws it", () => {
+    const newer = item({ kind: "decision", ref: 61 })
+    const pinnedNew = item({ kind: "decision", pinnedAt: "2026-10-07T12:00:00.000Z", ref: 62 })
+    expect(pillTarget([newer, fresh])).toBe("id-61")
+    expect(pillTarget([newer, pinnedNew])).toBe("id-62")
+    expect(pillTarget([])).toBeNull()
+  })
+})
+
 describe("a probe's items", () => {
   test("wait on its spawner, never Merritt: no Waiting on you and no rank among the waiting", () => {
     const probeItems = [item({ from: "probe-history", kind: "decision", ref: 50 })]
@@ -641,6 +716,44 @@ describe("inboxView", () => {
     ])
     expect(shown.map((i) => i.ref)).toEqual([50])
     expect(done.map((i) => i.ref)).toEqual([11])
+  })
+})
+
+describe("a pinned update (PG-3345)", () => {
+  const READ = "2026-10-07T11:00:00.000Z"
+  const pinned = (ref: number, answer: Extract<InboxItem, { kind: "update" }>["answer"] = null) =>
+    item({
+      answer,
+      kind: "update",
+      preview: { outcome: "finding", pinned: true },
+      readAt: READ,
+      ref,
+    })
+
+  test("read, it still needs him and stays in the list", () => {
+    const read = pinned(1)
+    expect(needsYou(read)).toBe(true)
+    expect(inboxWaiting([read])).toEqual(["id-1"])
+    expect(inboxView([read]).shown).toEqual([read])
+  })
+
+  test("resolved by its poster, it leaves what needs him and the list", () => {
+    const resolved = pinned(2, { at: READ, by: "ops", choice: "resolved" })
+    expect(needsYou(resolved)).toBe(false)
+    expect(inboxView([resolved]).shown).toEqual([])
+  })
+
+  test("dismissed or sent to Done, it leaves what needs him and the list", () => {
+    const dismissed = pinned(3, { dismissed: true, dismissedAt: READ })
+    const done = pinned(4, { dismissedAt: READ })
+    expect([dismissed, done].filter(needsYou)).toEqual([])
+    expect(inboxView([dismissed, done]).shown).toEqual([])
+  })
+
+  test("an unpinned update leaves what needs him once read, as before", () => {
+    const read = item({ kind: "update", readAt: READ, ref: 5 })
+    expect(needsYou(read)).toBe(false)
+    expect(needsYou(item({ kind: "update", ref: 6 }))).toBe(true)
   })
 })
 
@@ -1231,6 +1344,44 @@ describe("the order the owner sees: an update keeps its place and shows a new-up
     expect(view.held).toEqual([])
   })
 
+  test("a card he pins rises to the top at once, the newest pin first, and the rest keep their places (PG-3362)", () => {
+    const pinned = { ...b, pinnedAt: "2026-12-08T09:00:00.000Z" }
+    const newer = { ...d, pinnedAt: "2026-12-08T10:00:00.000Z" }
+    const view = pinnedView([a, pinned, c, newer], ["id-3", "id-1", "id-2", "id-4"])
+    expect(refs(view.rows)).toEqual([4, 2, 3, 1])
+    expect(view.held).toEqual([])
+    // the order he keeps holds no pin, so it stays as it was
+    expect(view.kept).toEqual(["id-3", "id-1", "id-2", "id-4"])
+  })
+
+  test("a card he unpins goes back to its place, kept since before the pin (PG-3362)", () => {
+    const first = pinnedView([a, b, c, d], null)
+    expect(first.kept).toEqual(["id-1", "id-2", "id-3", "id-4"])
+    const pinned = pinnedView([a, b, { ...c, pinnedAt: "2026-12-08T09:00:00.000Z" }, d], first.kept)
+    expect(refs(pinned.rows)).toEqual([3, 1, 2, 4])
+    const unpinned = pinnedView([a, b, c, d], pinned.kept)
+    expect(refs(unpinned.rows)).toEqual([1, 2, 3, 4])
+  })
+
+  test("a card pinned at the first read leads it, and its unpin puts it at its place in the API's order (PG-3362)", () => {
+    const first = pinnedView([a, b, { ...c, pinnedAt: "2026-12-08T09:00:00.000Z" }, d], null)
+    expect(refs(first.rows)).toEqual([3, 1, 2, 4])
+    expect(refs(pinnedView([a, b, c, d], first.kept).rows)).toEqual([1, 2, 3, 4])
+  })
+
+  test("a pinned card leads its shelf too (PG-3362)", () => {
+    const done = (ref: number, pinnedAt: string | null = null) =>
+      item({
+        answer: { dismissedAt: "2026-10-07T11:00:00.000Z" },
+        kind: "update",
+        pinnedAt,
+        readAt: "2026-10-07T11:00:00.000Z",
+        ref,
+      })
+    const view = inboxView([done(1), done(2, "2026-12-08T09:00:00.000Z"), done(3)])
+    expect(refs(view.done)).toEqual([2, 3, 1])
+  })
+
   test("the pill counts what waits", () => {
     expect(newLabel(1)).toBe("1 new update")
     expect(newLabel(3)).toBe("3 new updates")
@@ -1476,6 +1627,14 @@ describe("a take by the keyboard", () => {
     expect(focusAfterTake(pill, "a card's Approve", "first card")).toBeNull()
     expect(focusAfterTake(null, "pill", "first card")).toBeNull()
     expect(focusAfterTake(pill, "pill", null)).toBeNull()
+  })
+
+  test("the cards taken from behind the pill sit under the pinned rows, where the glide and the focus find them (PG-3362)", () => {
+    expect(takenSpan(["p1", "t1", "t2", "k1"], ["t1", "t2"])).toEqual({ count: 2, first: 1 })
+    expect(takenSpan(["t1", "k1"], ["t1"])).toEqual({ count: 1, first: 0 })
+    // a taken card that is pinned draws among the pins, so the span reaches it
+    expect(takenSpan(["t2", "p1", "t1", "k1"], ["t1", "t2"])).toEqual({ count: 3, first: 0 })
+    expect(takenSpan(["k1"], [])).toBeNull()
   })
 })
 

@@ -4,6 +4,7 @@ import {
   type Choices,
   choicesOf,
   CLOCKS_STOPPED_AT,
+  orderInboxItems,
   picksOf,
   rowOfAnswer,
   ticksOf,
@@ -109,6 +110,15 @@ export async function dismissItems(ids: string[], tell?: true) {
 export async function scheduleItem(id: string, at: string) {
   const { data, error } = await unwrap(
     apiClient.v1.inbox[":id"].schedule.$post({ json: { at }, param: { id } }),
+  )
+  if (error) throw new Error(error.message)
+  return data
+}
+
+// Pin or Unpin: pins the card to the top of its tab, the newest pin first, or takes it off; his Unpin stays, so a session's later pin does not undo it.
+export async function pinItem(id: string, pinned: boolean) {
+  const { data, error } = await unwrap(
+    apiClient.v1.inbox[":id"].pin.$post({ json: { pinned }, param: { id } }),
   )
   if (error) throw new Error(error.message)
   return data
@@ -352,12 +362,14 @@ export function pickedAt(day: Date | undefined, time: string, now: Date): Date |
 export const isArchived = (item: InboxItem): boolean =>
   item.answer !== null && "archivedAt" in item.answer && !("dismissedAt" in item.answer)
 
-// Pure: whether an item asks something of the owner now: an open decision or draft, an answer that failed to send, or an update not read yet. A reply took an item off his hands, so it waits on its poster alone, and one he archived waits on him moving it back.
+// Pure: whether an item asks something of the owner now: an open decision or draft, an answer that failed to send, an update not read yet, or a pinned one not resolved or sent to Done. A reply took an item off his hands, so it waits on its poster alone, and one he archived waits on him moving it back.
 export const needsYou = (item: InboxItem): boolean =>
   isArchived(item)
     ? false
     : item.kind === "update"
-      ? item.readAt === null
+      ? item.readAt === null ||
+        (item.preview?.pinned === true &&
+          !(item.answer && ("dismissedAt" in item.answer || "choice" in item.answer)))
       : (item.status === "open" && chosen(item)?.choice !== "replied") || sendFailed(item)
 
 // Pure: whether a card shows folded until he opens it: every card but one that needs an answer now, so an ask put away with Later folds until its time and a card that rises to needing him shows open.
@@ -453,26 +465,33 @@ export function inboxView(items: InboxItem[]): {
     item.status === "cleared" && !answeredDismissedAt(item) && !sendFailed(item)
   const newest = (a: InboxItem, b: InboxItem) => b.ref - a.ref
   const rest = items.filter((item) => !shelved(item))
+  // each shelf's pinned cards lead it, the newest pin first (orderInboxItems); the list's are sorted as shown, by pinnedView, so its kept order holds no pin
   return {
-    archived: items.filter(shelved).sort(newest),
-    done: rest
-      .filter((item) => !listed(item) && !working(item))
-      .sort((a, b) => doneAt(b) - doneAt(a) || newest(a, b)),
-    progress: rest.filter((item) => !listed(item) && working(item)).sort(newest),
+    archived: orderInboxItems(items.filter(shelved).sort(newest)),
+    done: orderInboxItems(
+      rest
+        .filter((item) => !listed(item) && !working(item))
+        .sort((a, b) => doneAt(b) - doneAt(a) || newest(a, b)),
+    ),
+    progress: orderInboxItems(rest.filter((item) => !listed(item) && working(item)).sort(newest)),
     shown: rest.filter(listed),
   }
 }
 
-// Pure: the list as he sees it: the items in his order keep their places and one that left drops out, while one that arrived since waits in held, newest first, until he takes it. With no order yet, every item shows in the API's order, and with nothing left in view what arrived shows at once, since nothing can move under him.
+// Pure: the list as he sees it: the items in his order keep their places, the pinned ones shown first, and one that left drops out, while one that arrived since waits in held, newest first, until he takes it. With no order yet, every item shows in the API's order, and with nothing left in view what arrived shows at once, since nothing can move under him.
 export function pinnedView(
   shown: InboxItem[],
   order: readonly string[] | null,
-): { held: InboxItem[]; rows: InboxItem[] } {
-  if (order === null) return { held: [], rows: shown }
+): { held: InboxItem[]; kept: string[]; rows: InboxItem[] } {
   const byId = new Map(shown.map((item) => [item.id, item]))
-  const rows = order.flatMap((id) => byId.get(id) ?? [])
-  const held = shown.filter((item) => !order.includes(item.id)).sort((a, b) => b.ref - a.ref)
-  return rows.length === 0 ? { held: [], rows: held } : { held, rows }
+  const placed = order === null ? shown : order.flatMap((id) => byId.get(id) ?? [])
+  const held =
+    order === null
+      ? []
+      : shown.filter((item) => !order.includes(item.id)).sort((a, b) => b.ref - a.ref)
+  const [base, waiting] = placed.length === 0 ? [held, []] : [placed, held]
+  // a card pinned, by him or a session, rises at once and an unpinned one goes back to its place, since kept, the order he keeps, holds no pin
+  return { held: waiting, kept: base.map((item) => item.id), rows: orderInboxItems(base) }
 }
 
 export const newLabel = (count: number): string => `${count} new update${count === 1 ? "" : "s"}`
@@ -483,6 +502,15 @@ export const focusAfterTake = <T>(
   active: unknown,
   first: T | null,
 ): T | null => (pill?.contains(active as never) ? first : null)
+
+// Pure: where the cards taken from behind the pill sit in the rows drawn, the first one's index and the span to the last, since pinned rows draw above them; null when none is drawn.
+export function takenSpan(
+  rowIds: readonly string[],
+  taken: readonly string[],
+): { count: number; first: number } | null {
+  const at = rowIds.flatMap((id, index) => (taken.includes(id) ? [index] : []))
+  return at.length === 0 ? null : { count: at.at(-1)! - at[0]! + 1, first: at[0]! }
+}
 
 // How long a row's buttons stay paused after it moves under him, so a click meant for another item never lands on it.
 export const MOVED_PAUSE_MS = 1_000
@@ -904,6 +932,34 @@ export const shelfToOpen = (
   )?.[0]
   return source === "click" && shelf && !open.includes(shelf) ? shelf : null
 }
+
+// The next step toward an asked-for card; every step but scroll needs one more render before the card shows as it should.
+export type TargetStep = "list" | "scroll" | "take" | "unfold" | { shelf: Shelf }
+
+// Pure: the next step toward the card an anchor names: take it from behind the pill, open the folded list, open its shut shelf, unfold it, then scroll to it.
+export const targetStep = (
+  anchor: string,
+  source: TargetSource,
+  view: {
+    held: readonly InboxItem[]
+    listOpen: boolean
+    rows: readonly InboxItem[]
+    shelves: readonly (readonly [Shelf, unknown, readonly InboxItem[]])[]
+    shelvesOpen: readonly string[]
+    unfolded: string | null
+  },
+): TargetStep => {
+  const names = (item: InboxItem) => needsYouAnchor(item.id) === anchor
+  if (view.held.some(names)) return "take"
+  if (!view.listOpen && view.rows.some(names)) return "list"
+  const shelf = shelfToOpen(anchor, source, view.shelves, view.shelvesOpen)
+  if (shelf) return { shelf }
+  return view.unfolded === anchor ? "scroll" : "unfold"
+}
+
+// Pure: the card the pill's take aims at, the first of what waits as the list will draw it; null when nothing waits.
+export const pillTarget = (held: readonly InboxItem[]): string | null =>
+  orderInboxItems([...held])[0]?.id ?? null
 
 // Pure: a decision's rows as its card shows them (choicesOf), or null for a secret and any other item.
 export const decisionChoices = (item: InboxItem): Choices | null =>
