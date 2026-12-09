@@ -2023,7 +2023,7 @@ PRIORITY_FILE= FLAGLESS= CHECKS_FOR=
 case "$ROLE" in reviewer | tester) CHECKS_FOR=${TO:-${serves:-}} ;; esac
 if [ -n "$PRIORITY" ]; then
   priority_file || if [ -n "$PRIORITY_KEPT" ]; then
-    refuse "--priority starts only on a priority file that passes it, and none in $DATA does: $PRIORITY_KEPT; a session's own window passes only its own start, and playground priority on $NAME --reason \"<why>\" opens one, on the owner's or the dispatcher's word"
+    refuse "--priority starts only on a priority file that passes it, and none in $DATA does: $PRIORITY_KEPT; a session's own window passes only its own start and its reviewer's and tester's, and playground priority on $NAME --reason \"<why>\" opens one, on the owner's or the dispatcher's word"
   else
     refuse "--priority starts only while a priority file stands in $DATA (priority.json, priority-start.json or another priority-<name>.json), and none does: playground priority on <session> --reason \"<why>\" opens one, on the owner's or the dispatcher's word"
   fi
