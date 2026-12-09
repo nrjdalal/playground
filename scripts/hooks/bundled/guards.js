@@ -11905,7 +11905,9 @@ async function judgeApi(rest, cmd, parsed, env, factory, fed) {
     return `no-protected-push hook refuses this gh api call: ${fed.unread} may give it its endpoint and its method, so it may write main or canary of ${place}. ${XARGS_API_FIX}`;
   }
   const { endpoint, method } = request;
-  const path = decoded(endpoint.value.replace(/^https?:\/\/[^/]+/i, "").replace(/^\/+/, "").replace(/^api\/v3\//, "").split("?")[0]).replace(/\/+$/, "");
+  const held = (w) => !!fed?.unread && strings.some((s) => !!s && w.value.includes(s));
+  const added = adds ?? (rest.some((w) => w !== endpoint && held(w)) ? fed?.unread : undefined);
+  const path = decoded(endpoint.value.replace(/^https?:\/\/[^/]+/i, "").replace(/^\/+/, "").replace(/^api\/v3\//, "").split(/[?#]/)[0]).replace(/\/+$/, "");
   if (path === "graphql" || path === "api/graphql") {
     const texts = [
       ...request.fields.filter((f) => f.key === "query" || f.key === "body").map((f) => f.text),
@@ -11925,13 +11927,16 @@ async function judgeApi(rest, cmd, parsed, env, factory, fed) {
   const call = read ? `call, whose method ${adds} may set past its -X,` : `${method} call`;
   if (unreadable(endpoint))
     return `no-protected-push hook refuses this gh api ${call}: its endpoint is built at run time, so it may write main or canary of ${place}. ${UNREAD_FIX}`;
+  const own = held(endpoint) ? (await ghApi(rest, cmd, env, undefined))?.method : "GET";
+  if (own !== "GET" && own !== "HEAD")
+    return `no-protected-push hook refuses this gh api ${call}: ${fed.unread} builds its endpoint, so it may write main or canary of ${place}. ${XARGS_API_FIX}`;
   const m = /^repos\/([^/]+)\/([^/]+)\/(.+)$/.exec(path);
   if (!m)
     return;
   const repos = m[1] === "{owner}" || m[2] === "{repo}" ? GH_DEFAULT(env, parsed.local) : [{ owner: m[1], repo: m[2] }];
   if (!mayBe(repos, factory))
     return;
-  const what = restWrite(m[3], request, adds);
+  const what = restWrite(m[3], request, added);
   if (!what)
     return;
   const fix = /^pulls\/[^/]+\/merge$/.test(m[3]) ? MERGE_FIX : FIX;

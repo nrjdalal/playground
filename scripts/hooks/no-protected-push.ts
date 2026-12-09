@@ -575,7 +575,7 @@ const decoded = (path: string): string => {
   }
 }
 
-// A gh api write that moves main or canary of the factory's repository, or a GraphQL mutation that merges or moves a ref anywhere, since a node id names no repository; under xargs `fed` is a reading of its input (xargsFed): a text it reads is judged as the words it fills, and one it cannot read may give the endpoint, or, appended or in place of a replace string that is a word of its own (`adds`), the method or a field past the typed ones, since gh takes the last.
+// A gh api write that moves main or canary of the factory's repository, or a GraphQL mutation that merges or moves a ref anywhere, since a node id names no repository; under xargs `fed` is a reading of its input (xargsFed): a text it reads is judged as the words it fills, and one it cannot read may give the endpoint, or, appended or in place of a replace string that is a word of its own (`adds`), the method or a field past the typed ones, since gh takes the last; in place of a replace string inside a field word it may give that field, and inside the endpoint of a write it builds the endpoint.
 async function judgeApi(
   rest: Word[],
   cmd: Command,
@@ -606,12 +606,16 @@ async function judgeApi(
     return `no-protected-push hook refuses this gh api call: ${fed.unread} may give it its endpoint and its method, so it may write main or canary of ${place}. ${XARGS_API_FIX}`
   }
   const { endpoint, method } = request
+  // a word holding a replace string the input fills unread: in the endpoint it builds the endpoint at run time, in any other word it may add a field
+  const held = (w: Word) => !!fed?.unread && strings.some((s) => !!s && w.value.includes(s))
+  const added = adds ?? (rest.some((w) => w !== endpoint && held(w)) ? fed?.unread : undefined)
+  // gh sends no fragment, so the path ends at `?` or `#`
   const path = decoded(
     endpoint.value
       .replace(/^https?:\/\/[^/]+/i, "")
       .replace(/^\/+/, "")
       .replace(/^api\/v3\//, "")
-      .split("?")[0]!,
+      .split(/[?#]/)[0]!,
   ).replace(/\/+$/, "")
   if (path === "graphql" || path === "api/graphql") {
     // the query field, xargs' appended words, and an --input's JSON, each of which may carry the mutation
@@ -631,6 +635,10 @@ async function judgeApi(
   const call = read ? `call, whose method ${adds} may set past its -X,` : `${method} call`
   if (unreadable(endpoint))
     return `no-protected-push hook refuses this gh api ${call}: its endpoint is built at run time, so it may write main or canary of ${place}. ${UNREAD_FIX}`
+  // the method of the typed words alone, since a filled endpoint is one word and adds no field
+  const own = held(endpoint) ? (await ghApi(rest, cmd, env, undefined))?.method : "GET"
+  if (own !== "GET" && own !== "HEAD")
+    return `no-protected-push hook refuses this gh api ${call}: ${fed!.unread} builds its endpoint, so it may write main or canary of ${place}. ${XARGS_API_FIX}`
   const m = /^repos\/([^/]+)\/([^/]+)\/(.+)$/.exec(path)
   if (!m) return
   const repos =
@@ -638,7 +646,7 @@ async function judgeApi(
       ? GH_DEFAULT(env, parsed.local)
       : [{ owner: m[1]!, repo: m[2]! }]
   if (!mayBe(repos, factory)) return
-  const what = restWrite(m[3]!, request, adds)
+  const what = restWrite(m[3]!, request, added)
   if (!what) return
   const fix = /^pulls\/[^/]+\/merge$/.test(m[3]!) ? MERGE_FIX : FIX
   return `no-protected-push hook refuses this gh api ${call}: ${what} of ${place}. ${ROUTE} ${fix}`
