@@ -94,7 +94,7 @@ describe("markGreen", () => {
     }
   })
 
-  test("a long list runs in chunks of 200, and a red later chunk marks nothing", async () => {
+  test("a long untimed list runs in chunks of 200, and a red later chunk marks nothing", async () => {
     const dir = scratch()
     try {
       const files = Array.from({ length: 401 }, (_, i) => `tests/f${i}.test.ts`)

@@ -5,6 +5,7 @@ import { homedir } from "node:os"
 import { join, resolve } from "node:path"
 
 import {
+  chunksOf,
   GIT_GREP,
   mirrors,
   SCANS_THROUGH_SOURCE,
@@ -16,8 +17,6 @@ export const MARK = "touched-green"
 const BASE = "origin/canary"
 const ZERO = /^0+$/
 const PG = /^refs\/heads\/pg-\d/i
-// One test:file call per chunk, since one call on more files misses the test sandbox's 1200 s deadline, as state.ts's chunksOf says
-const CHUNK = 200
 const COMMAND = "bun packages/scripts/src/touched-green.ts <your session name>"
 const DOC = /\.mdx?$/
 // A glob over docs (`**/*.md`, `*.{md,mdx}`) or a doc extension filter (`.endsWith(".md")`)
@@ -72,7 +71,7 @@ export type MarkIo = {
   touched: (head: string) => string[]
 }
 
-// Runs the head's touched tests in chunks, stopping at the first red one, and marks the head once every chunk is green, its exit code; a docs-only head runs only those that can read a doc (readsDocs), since no other test reads its text; a tree with uncommitted edits or an untracked file runs nothing, since its run would not be the head's.
+// Runs the head's touched tests in chunks cut by expected time (state.ts's chunksOf over its timings), so each fits the test sandbox's 1200 s deadline, stopping at the first red one, and marks the head once every chunk is green, its exit code; a docs-only head runs only those that can read a doc (readsDocs), since no other test reads its text; a tree with uncommitted edits or an untracked file runs nothing, since its run would not be the head's.
 export const markGreen = async (io: MarkIo): Promise<number> => {
   if (io.dirty()) {
     console.error("touched-green: commit your edits first, so the run is the head's")
@@ -88,8 +87,8 @@ export const markGreen = async (io: MarkIo): Promise<number> => {
     console.log(
       `touched-green: a docs-only head runs ${files.length} of ${touched.length} touched tests`,
     )
-  for (let at = 0; at < files.length; at += CHUNK) {
-    const code = io.tests(files.slice(at, at + CHUNK))
+  for (const chunk of chunksOf(files, io.timings())) {
+    const code = io.tests(chunk)
     if (code !== 0) {
       console.error(`touched-green: a touched test is red at ${head.slice(0, 7)}; no mark written`)
       return code
