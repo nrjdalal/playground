@@ -53,7 +53,7 @@ Then set the PR's `Review • <s>/5` label and remove any other `Review • ` la
 ## Inline findings
 
 Each finding with a line in the diff also goes on that line, as one review per round; a round scoring below 5 posts its nits there too.
-A 5/5 verdict's nits stay in the verdict alone, with no inline thread, since [The last 5/5](../SKILL.md#the-last-55) is done only once every thread you opened is resolved.
+A 5/5 verdict's nits stay in the verdict alone, with no inline thread, since [The last 5/5](../SKILL.md#the-last-55) is done only once the PR shows 0 unresolved review threads, a bot's included.
 Post the review with:
 
 ```bash
