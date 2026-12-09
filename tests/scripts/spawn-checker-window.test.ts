@@ -17,14 +17,24 @@ const window = (session: string) => (home: string) =>
     `${JSON.stringify({ by: "dispatcher", reason: "the owner's ask", session, since: "2026-12-09T21:00:00.000Z" }, null, 2)}\n`,
   )
 
-const column = (role: string, worker: string, flags: string[] = []) =>
+// focus standing for another session, as playground focus on writes it
+const focus = (home: string) =>
+  writeFileSync(
+    join(home, ".playground", "focus.json"),
+    JSON.stringify({ session: "worker-z", until: new Date(Date.now() + 3_600_000).toISOString() }),
+  )
+
+const column = (role: string, worker: string, flags: string[] = [], focused = false) =>
   spawn(
     ["column", role, `${role}-${worker}`, worker, "w1:p2", "b.md", "--pr", "1", ...flags],
     [],
     LOADED,
     script,
     undefined,
-    window("worker-brave-otter"),
+    (home) => {
+      window("worker-brave-otter")(home)
+      if (focused) focus(home)
+    },
   )
 
 const passedOnWindow = (r: Awaited<ReturnType<typeof spawn>>) => {
@@ -55,6 +65,17 @@ describe("a worker's window passes the reviewer and tester it starts (#3417)", (
 
   test.each(["reviewer", "tester"])("a %s of a worker with no window is still held", async (role) =>
     held(await column(role, "worker-calm-heron")),
+  )
+
+  // a window ranks work but does not clear focus, which keeps the machine for one urgent thing
+  test.each(["reviewer", "tester"])(
+    "a %s of a windowed worker is still held by focus for another session",
+    async (role) => {
+      const r = await column(role, "worker-brave-otter", [], true)
+      expect(r.code).not.toBe(0)
+      expect(placing(r)).toEqual([])
+      expect(r.err).toContain("focus stands for worker-z")
+    },
   )
 
   test("a --priority reviewer of a windowed worker passes on its worker's window", async () =>
