@@ -20,6 +20,10 @@ Use this template for writing the PR body:
 
 <diagram, diff-sketch, or tree>
 
+## What Matters
+
+<PRs that change code: the code-only link, then one dropdown per code file, see What Matters below>
+
 ## Evidence
 
 - **Before:** <screenshot/output/failing test run>
@@ -162,6 +166,22 @@ function expandSkill(command: string): string {
 Place each visual next to the short text it supports. Keep only the calls, files, props, states, and boundaries needed to answer the user's current question or the options to resolve the current discussion point.
 
 You may use one of these, you may use several, it is unlikely you will use all of them. Use your judgement and don't overwhelm the user.
+
+### What Matters
+
+On a PR that changes code, show the real code change first. Open with the code-only link: the commit that holds the code alone in the PR's Files tab (`https://github.com/<owner>/<repo>/pull/<n>/files/<sha>`), or the range of code commits (`/pull/<n>/files/<sha1>..<sha2>`), with its file count and +/- total. If no commit holds the code alone, leave the link out and let the dropdowns stand alone. Then give one dropdown per code file, in this form:
+
+`````markdown
+<details><summary><code>PATH</code>&nbsp; $\color{green}{\textsf{+N}}$&nbsp; $\color{red}{\textsf{-N}}$</summary><p/>
+
+````diff
+<the file's real change, without its @@ lines>
+````
+
+</details>
+`````
+
+Leave out tests, docs and comment-only files. Refresh the section after each push that touches code.
 
 ### Evidence
 

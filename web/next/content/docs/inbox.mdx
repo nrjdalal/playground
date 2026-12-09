@@ -31,8 +31,14 @@ Each item is a card of one of three kinds:
   One says a bot of yours wrote in its DM with you, in the same quoted block, and names the bot as a bot ([Connect a bot](/docs/yard-bot)).
   The last says Yard holds one of your posts for your approval, and its **Approve** opens Yard's approve page in a new tab, since only your signed-in browser can approve there.
 
-The list shows what needs you first, then unread updates, then the rest: whatever still waits on you or on its session, however old, and anything else from the last week, each part newest first.
+An update its session marks to stay in view, such as one meant for the whole day, keeps needing you, read or not, until its session resolves it or you press Done or Dismiss.
+
+Cards you pin come first in their row, the newest pin on top (Pin, below).
+After them, the list shows what needs you first, then unread updates and the ones marked to stay in view, then the rest: whatever still waits on you or on its session, however old, and anything else from the last week, each part newest first.
 The Inbox square counts what needs you and came since you last looked at the Inbox, so opening the Inbox clears it.
+While it counts something new, its click opens the first new card.
+
+Opening a card any way (its `#iN` link, a sidebar row, the Inbox square or the pill) scrolls the list to it, past any pinned card, opens its row first if that row is closed, unfolds it, and tints the whole card blue for a moment, from its top band to its buttons and from edge to edge.
 
 The Inbox is six rows, each opened or closed by a click:
 
@@ -56,7 +62,7 @@ A row's heading stays at the top while you scroll through it.
 The line at the top of a card gives its kind, the session that posted it and its id, such as `#i41`, and ends at the right with a check and one time: when it was posted, or once a decision or draft changes (your answer, its delivery, the session closing or editing it), or the session edits an update, when it was updated.
 It reads **Updated** in blue when that change came since you last looked at the Inbox.
 
-A card that needs nothing from you now (an update you have read, a decision or draft you have answered or archived, or one put away with Later) folds to its top line, its title, its result and its buttons.
+A card that needs nothing from you now (an update you have read that is not pinned, a decision or draft you have answered or archived, or one put away with Later) folds to its top line, its title, its result and its buttons.
 Every card has an arrow, **Expand** or **Collapse**: it, a click on a folded card or E opens it to its words, and the same again folds it.
 A folded card keeps the buttons you can press without reading further, such as Later and Dismiss; a decision's options, a secret's box and a draft's words wait until you open it.
 
@@ -83,9 +89,10 @@ Each decision shows its options as choices: press a number key, or click one, th
 
 - A yes or no shows **Approve**, which tells the session to carry it out, and **Deny**, which tells it not to, each over one line saying what it does.
 - A choice between real alternatives shows lettered options, A to E, each over what it does, then **None of these**.
+- A choice where several options can hold at once shows them as checkboxes: tick each one you want, or **None of these** alone, then **Send**.
 - A set of calls at once asks its questions one at a time, each its own lettered options under a progress bar with **Previous** and **Next**; you pick one for each, and **Send** turns on once none is left.
 
-Once you answer, the card names the option you picked, such as `B · Hotfix main` or `Approve · Ship 3f9a2c1 to main`; a set of questions names one for each, such as `A. Staging first · B. Now`.
+Once you answer, the card names the option you picked, such as `B · Hotfix main` or `Approve · Ship 3f9a2c1 to main`; a set of questions names one for each, such as `A. Staging first · B. Now`, and ticked options name each one the same way.
 
 Every open card ends in a comment box above its buttons.
 On a decision or draft waiting for you it reads **Add an optional comment**: what you type goes to the session with whatever you answer, and the answered card shows it under its result as `You: <your words>`.
@@ -188,6 +195,10 @@ Every card has the buttons its state takes, beside its own answers:
 | Archive   | a decision, draft or update in the list, or a card on Done you have not dismissed | to Archive                                                             | hears nothing; what waits keeps waiting                                        |
 | Move back | an archived card, or one dismissed while it waited                                | back to the top of the list, or an answered one to In progress or Done | hears nothing                                                                  |
 | Dismiss   | every card, until it is dismissed                                                 | to Done, marked dismissed                                              | while it waits on you, hears that you set it aside; otherwise hears to drop it |
+| Pin       | every card                                                                        | to the top of its row; Unpin puts it back                              | hears nothing                                                                  |
+
+**Pin**, the pin button, keeps a card at the top of its row and marks it with a pin by its title.
+A session can pin a card too (`playground ask pin`), but once you unpin a card no session can pin it again; your own Pin always works.
 
 **Later**, the zzz button, offers times, each shown with its day and time in your time zone (`clock.ownerZone`), or Pick a time… for a day and time of your own.
 The item moves to Later and leaves the count until then, then comes back as new.
@@ -240,7 +251,7 @@ It leaves the Inbox square's count at once and stays in the list, its card readi
 
 The list holds still while you read it.
 An item that arrives meanwhile waits behind a pill on the line above the list, such as **1 new update**.
-Click it to put what waits at the top.
+Click it to put what waits at the top, under any pinned card, and scroll to the first one.
 
 When cards move anyway, the buttons on each card that moved pause for 1 second, so a click meant for another card lands on none.
 The comment box keeps taking what you type, paste or dictate while its card moves, so those words still land.

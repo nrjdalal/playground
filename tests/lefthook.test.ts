@@ -385,6 +385,7 @@ const PUSH_SCRIPTS = {
   "commit-trailer.sh": 'bun --no-env-file packages/scripts/src/commit-trailer.ts --push "$1"',
   "conflict-markers.sh": "bun --no-env-file packages/scripts/src/conflict-markers.ts --push",
   "keeps-canary.sh": "bun --no-env-file packages/scripts/src/pr-merge/prepush.ts",
+  "touched-green.sh": "bun --no-env-file packages/scripts/src/touched-green.ts --push",
 }
 
 type PrePush = {
@@ -1196,14 +1197,10 @@ test("the pre-commit rule test runs when the rules change, and a broken pin refu
 }, 60_000)
 
 // The trace ratchet's test counts the whole tree against counts.json, so it runs in a clone of this repo at its head, with this checkout's installs, and lefthook gets the step as lefthook.yml has it.
-test("the pre-commit trace count refuses a commit that raises a count or holds a key on this machine's list, and a commit of images alone skips it", async () => {
-  const config = Bun.YAML.parse(await Bun.file(join(ROOT, "lefthook.yml")).text()) as {
-    "pre-commit": { commands: Record<string, Record<string, unknown>>; piped?: boolean }
-  }
-  const step = config["pre-commit"].commands["trace-count"]
-  expect(step).toBeDefined()
+// Each full run of the step runs count.test.ts, 15.5 s alone at load5 25 (measured), so each test holds one under its own limit, where four in one test ran past 120 s at load5 55 (#3396).
+describe("the pre-commit trace count", () => {
   const dir = mkdtempSync(join(tmpdir(), "lefthook-trace-"))
-  // a made-up list in a data folder of its own, which the sandbox's scratch home lacks, so only the rows that name it read one
+  // a made-up list in a data folder of its own, which the sandbox's scratch home lacks, so only the test that names it reads one
   const data = mkdtempSync(join(tmpdir(), "lefthook-trace-data-"))
   const run = (argv: string[], env = SCRATCH_ENV) => {
     const result = Bun.spawnSync(argv, { cwd: dir, env, stdin: "ignore" })
@@ -1219,7 +1216,13 @@ test("the pre-commit trace count refuses a commit that raises a count or holds a
     expect(git("clean", "-q", "-fd")).toMatchObject({ code: 0 })
     return { ...hook, skipped: hook.out.includes("trace-count (skip)") }
   }
-  try {
+
+  beforeAll(async () => {
+    const config = Bun.YAML.parse(await Bun.file(join(ROOT, "lefthook.yml")).text()) as {
+      "pre-commit": { commands: Record<string, Record<string, unknown>>; piped?: boolean }
+    }
+    const step = config["pre-commit"].commands["trace-count"]
+    expect(step).toBeDefined()
     const head = Bun.spawnSync(["git", "-C", ROOT, "rev-parse", "HEAD"]).stdout.toString().trim()
     expect(run(["git", "clone", "-q", "--shared", "--no-checkout", ROOT, "."])).toMatchObject({
       code: 0,
@@ -1242,21 +1245,31 @@ test("the pre-commit trace count refuses a commit that raises a count or holds a
       }),
     )
     expect(git("commit", "-q", "--no-verify", "-am", "the step alone")).toMatchObject({ code: 0 })
+  }, 60_000)
+  afterAll(() => {
+    rmSync(dir, { force: true, recursive: true })
+    rmSync(data, { force: true, recursive: true })
+  })
 
-    const fine = await hookWith({ "docs/trace-scratch.md": "A line in plain words.\n" })
-    expect(fine).toMatchObject({ code: 0, skipped: false })
-
-    const raised = await hookWith({ "docs/trace-scratch.md": "Fixed in #4242.\n" })
-    expect(raised.code).not.toBe(0)
-    expect(raised.out).toContain("issueRefs")
-
+  test("passes a commit that raises no count, and a commit of images alone skips it", async () => {
+    expect(await hookWith({ "docs/trace-scratch.md": "A line in plain words.\n" })).toMatchObject({
+      code: 0,
+      skipped: false,
+    })
     expect(await hookWith({ "docs/trace-scratch.png": "not text" })).toMatchObject({
       code: 0,
       skipped: true,
     })
+  }, 120_000)
 
-    // the list step reads the data folder's list: a staged file holding a listed key fails, and another made-up key passes
-    const listed = { ...SCRATCH_ENV, PLAYGROUND_DATA_DIR: data }
+  test("refuses a commit that raises a count", async () => {
+    const raised = await hookWith({ "docs/trace-scratch.md": "Fixed in #4242.\n" })
+    expect(raised.code).not.toBe(0)
+    expect(raised.out).toContain("issueRefs")
+  }, 120_000)
+
+  // the list step reads the data folder's list; that another made-up key passes is count.test.ts's list gate row
+  test("refuses a commit that holds a key on this machine's list", async () => {
     mkdirSync(join(data, "extensions", "hooks"), { recursive: true })
     await Bun.write(
       join(data, "extensions", "hooks", "no-public-leak.json"),
@@ -1264,21 +1277,12 @@ test("the pre-commit trace count refuses a commit that raises a count or holds a
     )
     const held = await hookWith(
       { "docs/trace-scratch.md": `Filed as ${["QZX", "12"].join("-")}.\n` },
-      listed,
+      { ...SCRATCH_ENV, PLAYGROUND_DATA_DIR: data },
     )
     expect(held.code).not.toBe(0)
     expect(held.out).toContain("linearKeys: 1 in the tree")
-    expect(
-      await hookWith(
-        { "docs/trace-scratch.md": `Filed as ${["MADE", "12"].join("-")}.\n` },
-        listed,
-      ),
-    ).toMatchObject({ code: 0, skipped: false })
-  } finally {
-    rmSync(dir, { force: true, recursive: true })
-    rmSync(data, { force: true, recursive: true })
-  }
-}, 120_000)
+  }, 120_000)
+})
 
 // lefthook on this repo's own commit-msg steps, commitlint and its config included, in a scratch repo: a ticket scope in either case passes, a Co-authored-by trailer in any case is dropped from the message with one line saying so, and a body that only mentions it passes as written
 test("commit-msg takes a ticket scope in either case and drops a Co-authored-by trailer in any case", async () => {
