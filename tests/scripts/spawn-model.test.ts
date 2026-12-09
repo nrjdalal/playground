@@ -9,7 +9,8 @@ setDefaultTimeout(40_000)
 
 describe("--model picks the Claude model a session runs on", () => {
   const command = launchAfterRm
-  const MODELS = "claude-opus-5-5, claude-fable-5-1, claude-sonnet-5-5 or claude-haiku-5-5"
+  const MODELS =
+    "claude-opus-5-5, claude-fable-5-2, claude-fable-5-1, claude-sonnet-5-5 or claude-haiku-5-5"
   const claudePin = { name: "worker-brave-otter", backend: "claude" }
 
   test.each([
@@ -27,6 +28,11 @@ describe("--model picks the Claude model a session runs on", () => {
       label: "--model claude-opus-5-5 on a column",
       args: ["column", "probe", "probe-x", "ops", "w1:p2", "r.md", "--model", "claude-opus-5-5"],
       model: "claude-opus-5-5",
+    },
+    {
+      label: "--model claude-fable-5-2",
+      args: ["worker", "worker-brave-otter", "b.md", "--model", "claude-fable-5-2"],
+      model: "claude-fable-5-2",
     },
     {
       label: "--model claude-fable-5-1",
@@ -137,29 +143,34 @@ describe("--model picks the Claude model a session runs on", () => {
     expect(readFileSync(join(pins, "worker-brave-otter"), "utf8")).toBe("claude-code claude\n")
   })
 
-  test.each([
-    {
-      label: "a worker",
-      args: ["worker", "worker-brave-otter", "b.md"],
-      name: "worker-brave-otter",
-    },
-    {
-      label: "a planner",
-      args: ["column", "lead", "planner", "dispatcher", "w1:p2", "handoff.md"],
-      name: "planner",
-    },
-  ])("$label passes --check on claude-fable-5-1", async ({ args, name }) => {
-    const r = await spawn([...args, "--model", "claude-fable-5-1", "--check"], [])
+  test.each(
+    ["claude-fable-5-2", "claude-fable-5-1"].flatMap((model) => [
+      {
+        label: "a worker",
+        args: ["worker", "worker-brave-otter", "b.md"],
+        model,
+        name: "worker-brave-otter",
+      },
+      {
+        label: "a planner",
+        args: ["column", "lead", "planner", "dispatcher", "w1:p2", "handoff.md"],
+        model,
+        name: "planner",
+      },
+    ]),
+  )("$label passes --check on $model", async ({ args, model, name }) => {
+    const r = await spawn([...args, "--model", model, "--check"], [])
     expect(r.code).toBe(0)
     expect(r.out).toContain(`ok: ${name} can start`)
     expect(placing(r)).toEqual([])
   })
 
-  test("the usage header names --model and its four ids", async () => {
+  test("the usage header names --model and its five ids", async () => {
     const r = await spawn([], [])
     expect(r.code).toBe(2)
     expect(r.err).toContain("--model <id>")
     expect(r.err).toContain("claude-opus-5-5")
+    expect(r.err).toContain("claude-fable-5-2")
     expect(r.err).toContain("claude-fable-5-1")
     expect(r.err).toContain("claude-sonnet-5-5")
     expect(r.err).toContain("claude-haiku-5-5")
@@ -186,6 +197,18 @@ describe("--model picks the Claude model a session runs on", () => {
     {
       label: "a tester column on claude-haiku-5-5",
       args: [...checkerColumn("tester", "tester-x"), "--model", "claude-haiku-5-5"],
+      role: "tester",
+      pin: undefined,
+    },
+    {
+      label: "a reviewer column on claude-fable-5-2",
+      args: [...checkerColumn("reviewer", "reviewer-x"), "--model", "claude-fable-5-2"],
+      role: "reviewer",
+      pin: undefined,
+    },
+    {
+      label: "a tester column on claude-fable-5-2",
+      args: [...checkerColumn("tester", "tester-x"), "--model", "claude-fable-5-2"],
       role: "tester",
       pin: undefined,
     },

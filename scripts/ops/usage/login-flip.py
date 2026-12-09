@@ -6,7 +6,7 @@ headers, at most every 14 minutes. The current account reads through the pool ru
 account whose token is still in the Keychain, else the pool account the split gives the best share, else the stored login. Ending accounts (ENDS) come first: the first usable one in ending_order() is the target whenever
 the factory is on another account; with none usable, once the current login reaches its line, the renewing account with MIN_ROOM
 whose week resets soonest. It names the target once ("switch due to ..."), or says once that no account has room. Prints nothing otherwise.
-It also writes the split, each account's share of new sessions (week left per hour to its deadline, a fifth of that for an own account while that deadline is over a day away, none for one parked until a later time), which spawn.sh's no-account default follows. --dry-run reads no token and changes nothing. State in login-flip.json in the state folder, the data folder's ops/usage."""
+It also writes the split, each account's share of new sessions (week left per hour to its deadline, a fifth of that for an own account while that deadline is over a day away, none for one parked until a later time), which spawn.sh's no-account default follows while no usage.accounts login has room. --dry-run reads no token and changes nothing. State in login-flip.json in the state folder, the data folder's ops/usage."""
 import datetime, json, os, shutil, subprocess, sys, time
 
 HERE = os.path.join((os.path.abspath(os.environ.get("PLAYGROUND_DATA_DIR") or os.path.expanduser("~/.playground")) if os.path.isabs(os.environ.get("PLAYGROUND_DATA_DIR") or "/") else sys.exit(f"PLAYGROUND_DATA_DIR is relative ({os.environ['PLAYGROUND_DATA_DIR']}), so each process would read it from its own folder: set it to an absolute path")), "ops", "usage")  # the state folder by name, so a run by its repo path still reads the live state
@@ -232,7 +232,7 @@ if due:
 else:
     state.pop("due", None)  # nothing due now, so the next due switch is said again, even to the same target
 
-# each account's share of new sessions is its weight over the pool's, so every subscription is spent before its deadline and none is wasted; spawn.sh's no-account default follows it
+# each account's share of new sessions is its weight over the pool's, so every subscription is spent before its deadline and none is wasted; spawn.sh's no-account default follows it while no usage.accounts login has room
 weights = {a: weight(a) for a in TARGETS}
 total = sum(weights.values())
 state["split"] = {"at": now, "shares": {a: w / total if total else 0 for a, w in weights.items()}}

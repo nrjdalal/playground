@@ -82,7 +82,8 @@ The factory's hooks are in [hooks/README.md](./hooks/README.md).
   `--title "<title>"` gives a start the plain title the sidebar reads it by, up to 40 characters: a `worker` is refused without one, and a reviewer's or tester's column with none takes `Review: ` or `Test: ` before its worker's roster title, keeps the title its row already holds, or is refused.
   A probe keeps its words-only default and a new runner takes its name, and every other mode refuses it, a resume, a close and a restore included.
   Keep a worker's title to 32 characters, so its checkers' titles show whole.
-  `--reports-to <session>` names the session a `worker` reports to, in both places its first prompt names it and as the row's `reportsTo`, in place of the builder, whose seat a worker's row records without it, as a runner's records ops'; it is refused for a value that is not a session name and with every other mode.
+  `--reports-to <session>` names the session a `worker` reports to, in both places its first prompt names it and as the row's `reportsTo`; without it, a worker reports to the manager that ran the start (a session of the builder, ops, planner or orchestrator kind, read from Claude's registry entry for `CLAUDE_PID`), else to the builder's seat, as a runner's row records ops';
+  it is refused for a value that is not a session name and with every other mode.
   `--in <dir>` starts a `worker` in that folder in place of this checkout: an existing folder under the code root (`paths.codeRoot`) or under `~/<org>` for an org `ext.links` guards, the folders whose trust prompt spawn.sh answers; any other folder, and every other mode, is refused.
   `--memory <dir>` turns Claude Code's auto-memory on for that one start or resume, writing to `<dir>`, whatever the session's role.
   Its launch reads a built settings file of its own, `factory-settings-<...>k-memory-<name>.json`, which adds `autoMemoryEnabled: true` and `autoMemoryDirectory: <dir>` (beside the Agent and Workflow deny, for a dispatcher or a lead), so the shared file every other launch reads stays as it is.
@@ -264,7 +265,8 @@ The factory's hooks are in [hooks/README.md](./hooks/README.md).
   Tests: `bun run test:file tests/scripts/ops/run-slot-nested-clone.test.ts tests/packages/scripts/src/playground/rm.test.ts tests/packages/safe-delete/src/index.test.ts`.
   A review worktree that only reads (no test run, no commit) takes no install at all.
   AGENTS.md has worktrees removed one at a time, since removing several at once drove fseventsd past 300% CPU and the load to 77.
-- A worker, reviewer or tester that ends automatically takes its worktrees with it, one at a time, a reviewer's `review-<n>` clone or a tester's `test-<n>` and `test-<n>-before` of its roster PR n among them,
+- A worker, reviewer or tester that ends automatically takes its worktrees with it, one at a time, a reviewer's `review-<n>` clone or a tester's `test-<n>` and `test-<n>-before` of its roster PR n among them, and each folder a checker's own `git clone`, `git worktree add` or `git worktree move` made directly in a `.claude/worktrees` folder,
+  whatever its name, a linked worktree in any checkout's and a plain clone in the Playground checkout's alone,
   and the other kind's of PR n an earlier end kept, once no other live checker row names it as its `pr`, or, until it reads merged or closed, in its `prs`: dev stack, worktree, `playground-<worktree>-db` and `-redis` containers and branch (`cleanWorktree` in `scripts/ops/optimizer/auto_end.ts`; the factory's SESSIONS.md End holds the rules).
 - After `git worktree move`, remove the moved worktree's `web/next/.source` and `web/next/.next`, which keep the old absolute path, so the next pre-commit build fails with `webpack loader path ... is outside configured roots`.
 - Spotlight skips any path under a dot folder, so a new factory path under `.claude/` or `.playground/` stays out of its index with no setting, while a `.metadata_never_index` file does nothing at folder level on this macOS (measured: a plain folder holding one was indexed anyway).
@@ -334,7 +336,9 @@ The factory's hooks are in [hooks/README.md](./hooks/README.md).
   It runs through `packages/scripts/src/commit-slot.ts`, so parallel pushes from several worktrees take the commit slot, where it ran 102 s on 16 Nov (measured); a push of docs or briefs alone, no `SKILL.md` among them, skips it, since no file on the glob changed.
   `tests/lefthook.test.ts` reads the `steps` list, so a step's new file fails there until the glob holds it.
   A command that starts a database or stops a process outside the glob is still yours to check: run `bun run test:skills` by hand before that push.
-- Run the touched tests before every push, beside `test:skills`: its steps leave out a test that pins a skill's wording, which only CI then catches (code-review-loop's **The touched tests** lists them with `state.ts touched-tests`).
+- Run the touched tests before every push, beside `test:skills`, with `bun packages/scripts/src/touched-green.ts <your name>`: its steps leave out a test that pins a skill's wording, which only CI then catches (code-review-loop's **The touched tests** lists them with `state.ts touched-tests`).
+  The run marks the head green in the worktree's git dir (`touched-green`, the head's sha) once every file passes, and lefthook's pre-push script `touched-green` refuses a push of a `PG-` branch whose pushed sha that mark does not name, naming the command to run.
+  A docs-only head, Markdown and `.mdx` alone, runs only the tests on that list that can read a doc, `readsDocs` in `packages/scripts/src/touched-green.ts`.
 
 ## bun run hooks:differential
 

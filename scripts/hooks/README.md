@@ -1184,15 +1184,23 @@ Done when your plan names the hook script, whether it is on `origin/main`, and t
 
 ## no-mac-web-build
 
-- A factory session builds the web image on the box: `scripts/hooks/no-mac-web-build.ts`, run on Bash by [guards](#guards), refuses a factory session's web image build on the Mac while the live dashboard's Postgres runs in the same Docker VM.
-  On 21 Oct a tester's web build took the 3.1 GB VM's out-of-memory killer to every Postgres in it, the dashboard's included, and the build peaks at about 4 GB over baseline (measured on the box), so no memory cap makes it safe here.
+- A factory session builds the web image on the box: `scripts/hooks/no-mac-web-build.ts`, run on Bash by [guards](#guards), refuses a factory session's web image build on the Mac while the live dashboard's Postgres runs in the same Docker VM, unless that VM has 8 GB in all and 6 GiB free at the start.
+  On 21 Oct a tester's web build took the 3.1 GB VM's out-of-memory killer to every Postgres in it, the dashboard's included, and the build peaks at about 4 GB over baseline (measured on the box), so a VM with 6 GiB free holds it beside the dashboard's database.
   It reads each docker call through `scripts/hooks/docker-build.ts`, which no-unslotted-run and run-slot read too.
-  A web image build is `docker compose build` (or `docker-compose build`) with no service named, `web` among them or a service it cannot read, `docker compose up`, `create` or `run` on the same terms unless given `--no-build` (compose builds a missing image, and docker-compose.yml names none), and `docker build`, `buildx build`,
-  `image build` or `builder build` whose `-f` or `--file` names `web/next/Dockerfile` or a path it cannot read, through a wrapper, `bash -c` or run-slot.sh;
+  A web image build is `docker compose build` (or `docker-compose build`) with no service named, a web app's service among them (`web` or `web-<app>`, such as `web-start`) or a service it cannot read, `docker compose up`, `create` or `run` on the same terms unless given `--no-build` (compose builds a missing image, and docker-compose.yml names none), and `docker build`, `buildx build`,
+  `image build` or `builder build` whose Dockerfile is a web app's (`web/<app>/Dockerfile`, such as `web/next/Dockerfile` or `web/start/Dockerfile`), through a wrapper, `bash -c` or run-slot.sh.
+  That Dockerfile is the one the last `-f` or `--file` names, as the Docker CLI takes the last (`-fx`, `-f=x`, a short-flag cluster such as `-qf x`, `--file=x` or the next word), else the build context's default `Dockerfile`, its path normalized from each folder the shell may be in after a `cd` and read case-blind, as macOS's disk reads it.
+  It also refuses what it cannot read: a bake (`docker buildx bake`, `docker bake`) but its `--print` and `--list`, which build nothing, a Dockerfile or context on stdin (`-f -`, or a context of `-`, beside `-f` or not), a remote context (a `<scheme>://` URL, `git@` or a `github.com/` path, as the Docker CLI tells one),
+  a path or context it cannot read, and a relative one after a `cd` it cannot follow;
   an `ssh` call, a printed command and `--help` pass.
+  Its reason names the Dockerfile or service it read.
   For a web build alone it reads the container's name from the dashboard supervisor's `dashboard-db` (`ops/dashboard/dashboard-db` in the data folder, the `$S` of `scripts/ops/dashboard/supervisor.sh`) and asks `docker inspect` whether it runs.
-  The build runs only when dashboard-db names a container Docker reports as stopped or gone, whether or not a runner host is set.
-  A dashboard-db that is missing, empty (the supervisor writes it empty both when the dashboard has no container and when its lookup failed) or unreadable refuses, as do a running container, any other answer from Docker and no answer in 8s (inside the guards hook's 13 s deadline, so its own reason comes first), since a wrong guess costs the dashboard's database.
+  When it runs, the hook reads the VM's memory with `docker exec <container> cat /proc/meminfo`: that file shows the whole VM's memory inside any container, and the read starts no container and pulls no image.
+  The build runs when dashboard-db names a container Docker reports as stopped or gone, or a running one whose VM reads `MemTotal` 8 GB (8,000,000,000 bytes) or more and `MemAvailable` 6 GiB or more, whether or not a runner host is set.
+  The total is 8 GB and not 8 GiB, since an 8 GiB VM's kernel keeps part of it (`MemTotal` 8,391,860,224 bytes, measured on OrbStack).
+  The room covers one build, so while the container runs a call that may start more than one web build (two builds, or one in a loop or a function the call runs twice) refuses with no meminfo read.
+  A dashboard-db that is missing, empty (the supervisor writes it empty both when the dashboard has no container and when its lookup failed) or unreadable refuses, as do a VM short of either figure (the reason names both figures it read and both thresholds),
+  a meminfo read that exits non-zero or holds no `MemTotal` and `MemAvailable` in kB, any other answer from Docker and no answer in 8s across both reads (inside the guards hook's 13 s deadline, so its own reason comes first), since a wrong guess costs the dashboard's database.
   It reads the runner host as `ci.sh` does: `RUNNER_HOST`, else the data folder's `ops/runner-host/ip`, holding an IPv4 address.
   With a host set, its reason names the box route, `bash ~/.playground/ops/runner-host/ci.sh web HEAD` from a commit ([scripts/ops/README.md](../ops/README.md)), and the api image, which still builds on the Mac.
   With none set, `ci.sh` exits 255 with no box to reach, so the reason says the live dashboard's Postgres stays up and names the routes that exist: set one up (a peer machine of your own user, by [scripts/ops/README.md](../ops/README.md#runner-host)'s runner-host section, then write its address to that ip file), or build the web image on a machine with no live dashboard running, and the api image.
@@ -1301,8 +1309,9 @@ Done when your plan names the hook script, whether it is on `origin/main`, and t
   Its refusal names each such commit and the amend that drops the line through commit-msg: `git commit --amend --no-edit` for the checked-out commit alone, else a `git rebase --rebase-merges --exec` of that amend.
   The same script refuses a pushed commit whose message, or a pushed branch or tag whose name, holds a term from no-public-leak's list in the data folder, naming the sha or the ref and the kind alone (`listKindsIn()` in `packages/scripts/src/trace-count/count.ts`); a machine with no list reads nothing, and a list file that is not the list refuses the push, naming its path.
   Its tests are `bun run test:file tests/lefthook.test.ts`.
-- The pre-push jobs that read the pushed refs on stdin, `commit-trailer`, `conflict-markers` and `keeps-canary`, run as lefthook scripts, each a one-line `.lefthook/pre-push/<name>.sh` execing its check, since lefthook 2.2.2 skips every pre-push command and job while the checked-out branch has nothing new against its upstream, a push of another branch included, and runs a script on every push.
-  `audit`, `ensure-branches`, `hooks-bundle` and `test-skills`, which read no pushed ref, stay commands; `tests/lefthook.test.ts` pins the three `.lefthook/pre-push/` scripts and runs them under the real lefthook with the checked-out branch level.
+- The pre-push jobs that read the pushed refs on stdin, `commit-trailer`, `conflict-markers`, `keeps-canary` and `touched-green`, run as lefthook scripts, each a one-line `.lefthook/pre-push/<name>.sh` execing its check, since lefthook 2.2.2 skips every pre-push command and job while the checked-out branch has nothing new against its upstream, a push of another branch included,
+  and runs a script on every push.
+  `audit`, `ensure-branches`, `hooks-bundle` and `test-skills`, which read no pushed ref, stay commands; `tests/lefthook.test.ts` pins the four `.lefthook/pre-push/` scripts and runs them under the real lefthook with the checked-out branch level.
 
 ## no-outside-pr-code
 
@@ -1606,7 +1615,7 @@ Done when your plan names the hook script, whether it is on `origin/main`, and t
   since the hook reads the file before the line runs.
   The main checkout is no-main-checkout's. It fails open on a call it cannot read, and its tests are in `bun run test:file tests/scripts/hooks`.
   A commit's pre-commit steps take `run-slot-commit` through `packages/scripts/src/commit-slot.ts`, which hands each to run-slot as `commit-<worktree>` marked `RUN_SLOT_COMMIT_STEP=1`, as `run-slot.sh <who> -- git commit` takes it, and playbook's **slots** rule says which slot each way of committing takes.
-  The build runs bare when turbo's dry run finds every build task cached, while a type check takes the slot whenever it would, since the build's cache says nothing of its cost.
+  The build, and env-keys' build of `@packages/env` before it, each run bare when turbo's dry run of that build finds every task cached, while a type check takes the slot whenever it would, since the build's cache says nothing of its cost.
   Before the dry run or any slot, `commit-slot.ts` runs `unlinked()` (`packages/scripts/src/playground/unlinked.ts`, link-skills.sh's check) on the checkout and, when a workspace package's dependency is unlinked, as a canary merge that adds a package leaves it, exits 1 at once, naming each `<package>: <dependency>` and the run-slot `bun install --ignore-scripts --cwd <checkout>` that links it.
   The pre-commit steps `check-types-scripts` and `check-types-tests` run CI's two type checks the build leaves out, `packages/scripts`' `check-types` when a staged file is under `packages/scripts/` and `check-types:tests` when one is under `tests/`, after the build (priority 7 to its 6) and through the same `commit-slot.ts`, so a type error there stops the commit in place of a CI round.
   `check-types-tests` first writes `web/next`'s data-table metrics, outside the slot, as CI does.

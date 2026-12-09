@@ -119,6 +119,18 @@ export async function takeLock(
   }
 }
 
+// Whether pid is a live ops-wa, the auth state's lock holder, so a pid the OS gave to another program frees the lock.
+export const holdsAuth = (pid: number): boolean => {
+  try {
+    process.kill(pid, 0)
+  } catch {
+    return false
+  }
+  return Bun.spawnSync(["ps", "-o", "command=", "-p", String(pid)])
+    .stdout.toString()
+    .includes("ops-wa")
+}
+
 // The holder's own release, sync so it runs in an exit handler; another process's lock stays.
 export function releaseLock(path: string, pid: number) {
   try {
