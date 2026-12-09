@@ -781,6 +781,18 @@ describe("a gh api write that moves main or canary of the factory's repository i
   ])("runs: %s", async (_, command, dir) => {
     expect(await as("worker", command, dirs[dir])).toBeUndefined()
   })
+
+  test.each([
+    ["-X{}", "cat list | xargs -I{} gh api -X{} repos/made-up/app/merges -f base=dev -f head=x"],
+    [
+      "--method {}",
+      "cat list | xargs -I{} gh api --method {} repos/made-up/app/merges -f base=dev",
+    ],
+  ])("a method in place of -I's string (%s) is named as the input's", async (_, command) => {
+    const reason = await as("worker", command)
+    expect(reason).toContain("whose method what xargs puts in place of {} gives")
+    expect(reason).not.toContain("gh api {} call")
+  })
 })
 
 describe("a gh api graphql call that merges or moves a ref is refused on any repository", () => {

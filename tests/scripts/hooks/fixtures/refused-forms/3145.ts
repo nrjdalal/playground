@@ -213,6 +213,22 @@ export const groups: Group[] = [
         "a readable base field in place of -I's string naming another branch",
         "echo dev | xargs -I{} gh api -X POST repos/acme-labs/demo/merges -f base={} -f head=x",
       ],
+      [
+        "an unread input in place of -I's string in an org's endpoint on a PUT",
+        "cat list | xargs -I{} gh api -X PUT repos/acme-blue/app/{}",
+      ],
+      [
+        "an unread input in place of -I's string in an org's comment endpoint",
+        "cat list | xargs -I{} gh api repos/acme-blue/app/issues/{}/comments -f body=hi",
+      ],
+      [
+        "an unread input in place of -I's string in an org's merge endpoint",
+        "cat list | xargs -I{} gh api -X PUT repos/acme-blue/app/pulls/{}/merge",
+      ],
+      [
+        "an unread input in place of -I's string as the repository on a PUT",
+        "cat list | xargs -I{} gh api -X PUT repos/acme-blue/{}/pulls/5/merge",
+      ],
     ],
   },
 ]
@@ -233,4 +249,7 @@ export const allowed = [
   "an unread input in place of -I's string in a GET's field",
   "an unread input in place of -I's string in an org's merges base field",
   "a readable base field in place of -I's string naming another branch",
+  "an unread input in place of -I's string in an org's endpoint on a PUT",
+  "an unread input in place of -I's string in an org's comment endpoint",
+  "an unread input in place of -I's string in an org's merge endpoint",
 ]
