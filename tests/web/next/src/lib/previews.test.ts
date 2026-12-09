@@ -6,6 +6,8 @@ import {
   loadable,
   OPEN_PREVIEW,
   openPreview,
+  PAGES_TIMED_OUT,
+  pagesRetry,
   previewClick,
   previewUrl,
   stackGroups,
@@ -241,5 +243,16 @@ describe("stoppedIn", () => {
       { path: "/w/b", url: "https://b.localhost", vibe: false },
     ])
     expect(stacks[0]?.url).toBe("https://a.localhost")
+  })
+})
+
+describe("pagesRetry (#3402)", () => {
+  test("a read that timed out is not tried again, so the Pages tab shows its error at once", () => {
+    expect(pagesRetry(0, new Error(PAGES_TIMED_OUT))).toBe(false)
+  })
+
+  test("any other failure is tried again three times, as every read is", () => {
+    expect(pagesRetry(0, new Error("Network request failed"))).toBe(true)
+    expect(pagesRetry(3, new Error("Network request failed"))).toBe(false)
   })
 })
