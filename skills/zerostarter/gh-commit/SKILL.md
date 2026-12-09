@@ -88,6 +88,8 @@ Resolve each conflicted file hunk by hunk, keeping the lines both sides need, th
 
 Stop after the commit. Push only when the user says "commit and push", "push the changes", or confirms when asked.
 
+A branch that has merged canary pushes with a plain `git push` after `git fetch` and `git merge-base --is-ancestor origin/<branch> HEAD`, which exits 0 when the push adds commits alone; `git pull --rebase` replays the branch and flattens an unpushed merge commit.
+
 ## Notes
 
 - Never commit directly to canary (the default branch); branch first, then PR.

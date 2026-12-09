@@ -279,7 +279,11 @@ export const liveAgents = (roster: Json | null): Json[] =>
 export const holders = (roster: Json | null, repo: string, n: number): string[] => {
   const url = prUrl(repo, n)
   return liveAgents(roster)
-    .filter((a) => typeof a.pr === "string" && url.test(a.pr))
+    .filter((a) =>
+      [a.pr, ...(Array.isArray(a.prs) ? a.prs : [])].some(
+        (pr) => typeof pr === "string" && url.test(pr),
+      ),
+    )
     .map((a) => a.name as string)
     .sort()
 }

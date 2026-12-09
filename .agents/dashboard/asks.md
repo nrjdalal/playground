@@ -7,6 +7,7 @@
   in stock Tabs whose squares float centred over the bottom of that half in the table's selection-bar look (`FLOATING_BAR`), one icon square a tab, `APP_SQUARE`'s shape (`iconTab` in `web/next/src/components/dashboard/dashboard-aside.tsx`), in one row that scrolls sideways once the squares outgrow it (`TAB_BAR`),
   above every layer a pane holds, since the panes stack in an isolated layer of their own (`PANES`, since a table's sticky header once painted over the bar),
   hidden as a dock is until the pointer comes within 96px of the half's bottom (`BAR_NEAR_PX`; a pointer over a portal opened from the aside, the viewer, counts for nothing, #i949) or a key's focus lands in it,
+  so a browser test runs `mouse move` to within 96px of the aside's bottom before `find role tab click`, which refuses a square still out of view,
   unless the owner unticks Auto-hide tab bar at the top of the user menu, which keeps it shown (a wide screen's alone, since a phone's bar never hides), the choice kept in this browser,
   and shown see-through over the pane (`bg-popover/60` with a blur; a bar that hides itself, see-through in place of black), a drawer handle named Show tabs marking where it comes back, wearing the squares' red dot (`CountBadge`) while something is new,
   so each scrolling pane ends 12px under its last line (`PANE_BOTTOM`) and the chat alone keeps the bar's room (`BAR_ROOM`, `CHAT_BOTTOM`), every pane taking `BAR_ROOM` while Auto-hide is off,

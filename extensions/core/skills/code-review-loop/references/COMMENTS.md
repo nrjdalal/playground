@@ -53,7 +53,7 @@ Then set the PR's `Review • <s>/5` label and remove any other `Review • ` la
 ## Inline findings
 
 Each finding with a line in the diff also goes on that line, as one review per round; a round scoring below 5 posts its nits there too.
-A 5/5 verdict's nits stay in the verdict alone, with no inline thread, since [The last 5/5](../SKILL.md#the-last-55) is done only once every thread you opened is resolved.
+A 5/5 verdict's nits stay in the verdict alone, with no inline thread, since [The last 5/5](../SKILL.md#the-last-55) is done only once the PR shows 0 unresolved review threads, a bot's included.
 Post the review with:
 
 ```bash
@@ -86,7 +86,7 @@ gh api repos/<repo>/pulls/<n>/reviews --input <file.json>
 
 After posting, close every thread of yours the head settles; the open list holds only live work. For each thread `state.ts pr` lists:
 
-- **Fixed at the head** (checked in the code, never taken from a reply): reply with the commit that fixed it and resolve, in one mutation.
+- **Fixed at the head** (checked in the code, never taken from a reply): reply `fixed in <sha7>: <what>`, short and lowercase with no signature, and resolve, in one mutation; a thread you open and a reply that leaves one open keep the `ReviewBot` line, since `state.ts` knows a thread as yours by its opener and reads an unsigned last note as the author's answer.
 - **The author replied and is right**: say so in one line, and resolve; "is right" means you reproduced the author's reason with one command and named that command in your reply.
 - **The author replied and the finding stands**: reply with the measurement again, rather than the claim, and leave it open.
 - **The fix revealed a different problem**: resolve the old thread and open a new one for the new finding.
@@ -97,10 +97,7 @@ With GraphQL spent, reply over REST to the thread's first comment, which `state.
 ```graphql
 mutation {
   a: addPullRequestReviewThreadReply(
-    input: {
-      pullRequestReviewThreadId: "PRRT_..."
-      body: "Fixed in <sha7>: <how>.\n\nReviewBot · round <r>"
-    }
+    input: { pullRequestReviewThreadId: "PRRT_...", body: "fixed in <sha7>: <what>" }
   ) {
     clientMutationId
   }
