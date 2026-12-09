@@ -534,7 +534,8 @@ describe("the checks gate holds a PR that changes a check judging it for its 5/5
     "packages/scripts/src/new-user-gate/paths.ts",
     ".github/actions/install-zsh/action.yml",
     "tests/scripts/hooks/fixtures/refused-forms.ts",
-    "tests/scripts/hooks/refused-forms.test.ts",
+    "tests/scripts/hooks/refused-forms/harness.ts",
+    "tests/scripts/hooks/refused-forms/1.test.ts",
   ])("%s, a check judging the PR, needs the checks gate", (path) => {
     expect(failing({ files: [path], removed: [] })).toContain("checks")
     expect(gate({ comments: [named(path)], files: [path] })?.ok).toBe(true)
