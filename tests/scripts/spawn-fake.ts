@@ -358,9 +358,6 @@ export async function spawn(
   file(join("ops", "ops-zai-usage.json"), env.ZAI_HEARTBEAT_JSON, beat())
   if (env.CAPACITY_JSONL !== undefined)
     writeFileSync(join(acme, "ops", "capacity.jsonl"), env.CAPACITY_JSONL)
-  // The week-pace override the dispatcher writes; unset leaves the file off, as it is on most days.
-  if (env.PACE_OFF_UNTIL !== undefined)
-    writeFileSync(join(acme, "usage-pace-off-until"), env.PACE_OFF_UNTIL)
   // Claude Code's own config, which names this machine's login: ~/.claude.json, or the config folder's with CONFIG_DIR_CLAUDE_JSON; each holds the yes to Claude Code's folder trust question for each checkout the case's spawn.sh checks, its own main checkout and PLAYGROUND_REPO, which NO_CLAUDE_TRUST leaves off, as on a fresh machine.
   const checkouts = [
     ...new Set([mainOf(path), env.PLAYGROUND_REPO ?? join(home, "code", "factory")]),
@@ -462,8 +459,8 @@ export async function spawn(
   }
 }
 export type Spawned = Awaited<ReturnType<typeof spawn>>
-// A usage.json whose week is at week%, its 5-hour window at fiveHour%, daysIn days into the week.
-export const weekAt = (week: number, fiveHour = 10, daysIn = 2) =>
+// A usage.json whose week is at week%, resetting in 5 days, and its 5-hour window at fiveHour%, resetting in an hour.
+export const weekAt = (week: number, fiveHour = 10) =>
   JSON.stringify(
     usage({
       rate_limits: {
@@ -473,14 +470,11 @@ export const weekAt = (week: number, fiveHour = 10, daysIn = 2) =>
         },
         seven_day: {
           used_percentage: week,
-          resets_at: new Date(Date.now() + (7 - daysIn) * 86_400_000).toISOString(),
+          resets_at: new Date(Date.now() + 5 * 86_400_000).toISOString(),
         },
       },
     }),
   )
-// A whole-second time a day out, for usage-pace-off-until, and the UTC form a pass line names.
-export const offUntil = new Date(Math.floor(Date.now() / 1000 + 86_400) * 1000)
-export const offUntilUtc = `${offUntil.toISOString().slice(0, 19)}Z`
 // The capacity gate's log of a spawn's home, one verdict a line.
 export const capacityLog = (r: { home: string }) =>
   (readFileSync(join(r.home, ".playground", "ops", "capacity.jsonl"), "utf8") || "")

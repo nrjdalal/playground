@@ -715,20 +715,6 @@ try:
                 parked[row["email"].lower()] = row["parkedUntil"]
         except (KeyError, TypeError, ValueError, AttributeError):
             pass
-    # The pace override (#i509): while ~/.playground/usage-pace-off-until holds a future ISO 8601 time with its zone,
-    # the week-pace check is off and a 98% sanity backup holds instead; anything else leaves the pace on (fail closed).
-    pace_off = None
-    try:
-        with open(os.path.join(data_dir, "usage-pace-off-until")) as f:
-            until = dt.datetime.fromisoformat(f.read().strip().replace("Z", "+00:00"))
-        if until.tzinfo is not None and until > now:
-            pace_off = until.astimezone(dt.timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
-    except (OSError, ValueError):
-        pass
-    # A live resume (resumes_live) adds no work, so the 98% backstop holds it in place of the pace line; a roster that does not read leaves the pace on.
-    resumed = resumes_live(roster_rows() or [])
-    pace_skip = f"skipped until {pace_off} (usage-pace-off-until)" if pace_off else "skipped (a resume of a live session: the 98% backstop alone)" if resumed else None
-
     # One login's reading: what it read, and why it is over the gate (None when it passes).
     def judge(name, usage, limit, writer):
         seen = {}
@@ -755,27 +741,23 @@ try:
         if isinstance(five_hour, bool) or not isinstance(five_hour, (int, float)):
             five_hour = None  # no 5-hour window: an account Anthropic gives no 5-hour limit, so none, never 0%
         seen["fiveHour"] = "none" if five_hour is None else five_hour
-        if five_hour is not None and five_hour >= 90:
+        # each window stops only at the account's real limit, 100%, so a start or a resume spends all of it, and a window whose reset has passed holds no stop; an unreadable 5-hour reset still stops
+        if five_hour is not None and five_hour >= 100:
             try:
-                reset = f"{from_iso(five['resets_at']):%H:%M} UTC"
+                reset_at = from_iso(five["resets_at"])
+                reset = f"{reset_at:%H:%M} UTC"
             except (KeyError, TypeError, ValueError):
-                reset = "later"
-            return seen, f"the 5-hour window is at {fmt(five_hour)}% ({name} five_hour.used_percentage), 90 is its cap. It resets {reset}."
+                reset_at, reset = None, "later"
+            if reset_at is None or reset_at > now:
+                return seen, f"the 5-hour window is at {fmt(five_hour)}% ({name} five_hour.used_percentage), 100 is its limit. It resets {reset}."
         seen["week"] = week_pct
-        if pace_skip:
-            if week_pct >= 98:
-                why = f"while the pace check is off until {pace_off} (usage-pace-off-until)" if pace_off else "for a resume of a live session"
-                return seen, f"the week is at {fmt(week_pct)}% ({name} seven_day.used_percentage), and 98% is the sanity backup {why}"
-        else:
-            days_in = 7 - (resets - now).total_seconds() / 86400
-            pace = max(days_in, 1) * 100 / 7  # never below one day's share, so a week that has just reset is not refused for its first points
-            if week_pct > pace:
-                return seen, f"the week is at {fmt(week_pct)}% ({name} seven_day.used_percentage), past 14.3 points a day ({days_in:.1f} days in, {pace:.1f} is its pace)"
+        if week_pct >= 100 and resets > now:
+            return seen, f"the week is at {fmt(week_pct)}% ({name} seven_day.used_percentage), 100 is its limit. It resets {resets:%a %H:%M} UTC."
         return seen, None
 
     if account:
         if account.lower() in parked:
-            refuse("usage", f"--account {account} is parked until {parked[account.lower()]} (usage.accounts parkedUntil). Name another account, or none, so it starts on the login with the most room")
+            refuse("usage", f"--account {account} is parked until {parked[account.lower()]} (usage.accounts parkedUntil). Name another account, or none, so it starts on the login the pick takes")
         # a week at 100% leaves no room on any login, so a reading that names the account (usage.json, stored-login.json or a usage-<name>.json) refuses it before its week resets.
         names = ["usage.json", "ops/usage/stored-login.json"] + [os.path.basename(p) for p in sorted(glob.glob(os.path.join(data_dir, "usage-*.json")))]
         for name in names:
@@ -789,7 +771,7 @@ try:
                 continue
             if isinstance(week_pct, (int, float)) and not isinstance(week_pct, bool) and week_pct >= 100 and resets > now:
                 readings["week"] = week_pct
-                refuse("usage", f"--account {account}: its week reads {fmt(week_pct)}% ({name} seven_day.used_percentage) until {resets:%a %H:%M} UTC. Name another account, or, for a session that may run on this machine's login, none, so it starts on the login with the most room")
+                refuse("usage", f"--account {account}: its week reads {fmt(week_pct)}% ({name} seven_day.used_percentage) until {resets:%a %H:%M} UTC. Name another account, or, for a session that may run on this machine's login, none, so it starts on the login the pick takes")
         # usage.json's accounts map holds every account's week as login-flip reads it, a week past its weekReset read as 0, so a full one refuses too, naming the account with the most room as most_room() in ops/unstick/run.py picks it: the lowest week under 100.
         own_usage, own_detail = load("usage.json")
         accounts = own_usage.get("accounts") if not own_detail and isinstance(own_usage, dict) else None
@@ -810,7 +792,7 @@ try:
                 roomiest = min(((acct, week) for key, (acct, week, _) in weeks.items() if key != account.lower() and week < 100), key=lambda pair: pair[1], default=None)
                 hint = f"Name {roomiest[0]}, the account with the most room (its week reads {fmt(roomiest[1])}%), or, for a session that may run on this machine's login, none" if roomiest else "No account in usage.json's accounts has room; wait for a week to reset"
                 refuse("usage", f"--account {account}: its week reads {fmt(week_pct)}% (usage.json accounts) until {resets:%a %H:%M} UTC. {hint}")
-        # its own usage-<local part>.json, which the ops tick's other-logins beat writes every 30 minutes (account-watch.py), judged at a bare start's pace while under its hour; with none fresh, the check skips
+        # its own usage-<local part>.json, which the ops tick's other-logins beat writes every 30 minutes (account-watch.py), judged by a bare start's limits while under its hour; with none fresh, the check skips
         name = f"usage-{account.split('@')[0]}.json"
         other, other_detail = load(name)
         try:
@@ -822,10 +804,8 @@ try:
         else:
             seen, detail = judge(name, other, 60, "")
             readings.update(seen)
-            if pace_skip:
-                readings["pace"] = pace_skip
             if detail:
-                refuse("usage", f"--account {account}: {detail}. Name another account, or none, so it starts on the login with the most room")
+                refuse("usage", f"--account {account}: {detail}. Name another account, or none, so it starts on the login the pick takes")
     elif backend == "glm":
         beat = read("ops/ops-zai-usage.json")
         if not isinstance(beat, dict) or beat.get("lastResult") != "ok":
@@ -892,8 +872,6 @@ try:
             if ttft is not None and ttft >= gate["maxFirstTokenSeconds"]:
                 refuse("usage", f"the local model here takes {ttft:.1f} s on average to a first token, at or over the first-token floor of {gate['maxFirstTokenSeconds']} s (localModels.maxFirstTokenSeconds). {later}")
     else:
-        if pace_skip:
-            readings["pace"] = pace_skip
         # this machine's own login (usage.json, which ops-usage writes every 5 minutes) and each other login with a usage-<name>.json,
         # which ops-usage writes for the stored login and the ops tick's other-logins beat (account-watch.py <email>) every 30 minutes for another; another login's week moves slowly, so its reading holds for an hour.
         # why the own login's stored reading reads nothing, from run.py's stored-login-status.json while it is under 15 minutes old: its Claude Code login ended (loginEnded), or its access token expired (tokenExpired), which Claude Code refreshes only while it runs
@@ -967,7 +945,7 @@ try:
             if own_pick and stored_detail and not stored_seen:
                 stored_name, stored_seen, stored_detail, on_seat = seat_start(runs_on, stored_detail)
             logins = [(runs_on, stored_name, None, stored_seen, stored_detail), (own, "usage.json", own, seen, detail)]
-        # a start with no --account, a resume's included, judges the own login it would land on by its seat token while loginEnded stands, since the config login stops at /login; with no seat it is refused and the split takes another login
+        # a start with no --account, a resume's included, judges the own login it would land on by its seat token while loginEnded stands, since the config login stops at /login; with no seat it is refused and the pick takes another login
         if not own_pick and login_ended and isinstance(runs_on, str) and runs_on:
             seat_name, seat_seen, seat_detail, seated = seat_start(runs_on, f"its Claude Code login has ended (loginEnded: {login_ended})")
             logins[0] = (runs_on, seat_name, runs_on if seated else None, seat_seen, seat_detail)
@@ -1027,12 +1005,15 @@ try:
                 refuse("usage", logins[0][4] + (f". usage.accounts also lists {', '.join(others)}, not parked and not signed in on this machine: sign one in with Add account in the Dashboard's Settings, then start it again" if others else ""))
             readings["logins"] = {f"{email} ({name})": detail for email, name, _, _, detail in logins}
             refuse("usage", "every login is over it: " + "; ".join(f"{email} ({name}): {detail}" for email, name, _, _, detail in logins))
-        # login-flip.py's split, under 30 minutes old (two of the ops tick's 15-minute beats), picks among the passing logins it shares by smooth weighted round robin over split-picks.json (playbook's SPAWN.md, --account), else the lowest week
+        # the first passing login usage.accounts lists, in its order, an own account (the Own account switch, `own` on its row) after every other, so one account is spent before the next and an own one last; with none listed, login-flip.py's split, under 30 minutes old (two of the ops tick's 15-minute beats), picks among the passing logins it shares by smooth weighted round robin over split-picks.json (playbook's SPAWN.md, --account), else the lowest week
+        claude_rows = [row for row in gates["accounts"] if isinstance(row, dict) and isinstance(row.get("email"), str)]
+        order = [row["email"].lower() for row in sorted(claude_rows, key=lambda row: bool(row.get("own")))]
+        listed = next((login for email in order for login in passing if login[0].lower() == email), None)
         flip_dir = os.path.join(data_dir, "ops", "usage")
         try:
             with open(os.path.join(flip_dir, "login-flip.json")) as f:
                 split = json.load(f)["split"]
-            shares = {a.lower(): v for a, v in split["shares"].items()} if now.timestamp() - split["at"] < 1800 and not own_pick else {}
+            shares = {a.lower(): v for a, v in split["shares"].items()} if now.timestamp() - split["at"] < 1800 and not own_pick and not listed else {}
         except Exception:
             shares = {}
         shared = {login[0]: shares[login[0].lower()] for login in passing if isinstance(shares.get(login[0].lower()), (int, float)) and shares[login[0].lower()] > 0}
@@ -1057,7 +1038,9 @@ try:
             chosen = next(login for login in passing if login[0] == pick)
             readings["share"] = shared[pick]
         else:
-            chosen = min(passing, key=lambda login: login[3].get("week", 0))
+            chosen = listed or min(passing, key=lambda login: login[3].get("week", 0))
+            if listed:
+                readings["pick"] = "usage.accounts"
         readings.update(chosen[3])
         bare_seat = not own_pick and bool(login_ended) and isinstance(chosen[2], str) and chosen[2].lower() == str(runs_on).lower()
         if len(logins) > 1:
@@ -1080,7 +1063,7 @@ advice = re.compile(r"\. Wait for|\. Close a session|; wait for its next run")
 for gate, detail in skips:
     words = advice.split(detail)[0]
     print(f"past the first dispatcher starts past the {gate} gate, which would hold another start: {words}")
-why = f"next in the account split ({fmt(readings['share'] * 100)}% of new sessions)" if "share" in readings else "the login with the most room this week"
+why = f"next in the account split ({fmt(readings['share'] * 100)}% of new sessions)" if "share" in readings else "the first login in usage.accounts with room" if readings.get("pick") else "the login with the most room this week"
 if any(gate == "usage" for gate, _ in skips):
     print("ok")
 elif own_pick and on_seat:
@@ -1764,7 +1747,7 @@ case "$MODE" in
   *) NAME=${MODE:-session}; usage ;;
 esac
 [ -z "$SANDBOX_ARG" ] || [[ $ROLE =~ ^(worker|reviewer|probe)$ ]] || usage "$SANDBOX_ONLY, not a $ROLE's"
-# A worker or checker names its login while usage.accounts lists a Claude row, since the account split ranks logins by week left per hour and cannot follow which login takes which work; a fresh install lists none, so its bare start stays on this machine's own login.
+# A worker or checker names its login while usage.accounts lists a Claude row, since a bare start takes the first listed login with room and cannot follow which login takes which work; a fresh install lists none, so its bare start stays on this machine's own login.
 if [ -z "$ACCOUNT" ] && [ "$MODE" != resume ] && [[ ! $BACKEND =~ ^(glm|local)$ ]] && [[ $ROLE =~ ^(worker|reviewer|tester)$ ]]; then
   ORDER=$(python3 -I -c 'import datetime as dt, json, sys
 now = dt.datetime.now(dt.timezone.utc)
@@ -1777,7 +1760,7 @@ def named(row):
     return row["email"] + (" (parked until " + until + ")" if parked else "")
 rows = [r for r in json.loads(sys.argv[1]) if isinstance(r, dict) and r.get("provider", "claude") == "claude" and isinstance(r.get("email"), str)]
 print(", ".join(named(r) for r in rows))' "${USAGE_ACCOUNTS:-[]}") || refuse "it cannot read usage.accounts to check that a $ROLE names its login"
-  [ -z "$ORDER" ] || refuse "a $ROLE names its login with --account <email>, since the account split cannot follow which login takes which work: usage.accounts lists $ORDER"
+  [ -z "$ORDER" ] || refuse "a $ROLE names its login with --account <email>, since a bare start's pick cannot follow which login takes which work: usage.accounts lists $ORDER"
 fi
 word "$NAME" || refuse "a name is lowercase words joined by hyphens"
 # A new name gives its kind, since a reader of the name alone would show and place it as another; a lead or manager may take its kind from the roster instead, and a resume keeps the name it has.
