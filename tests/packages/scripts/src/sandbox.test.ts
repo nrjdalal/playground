@@ -17,8 +17,10 @@ import { MARKER, removeScratch } from "../../../../packages/safe-delete/src"
 import {
   bwrapRefusal,
   insideBox,
+  loadScaled,
   rootFiles,
   sandbox,
+  TEST_DEADLINE_MS,
   wrap,
 } from "../../../../packages/scripts/src/sandbox"
 
@@ -365,4 +367,13 @@ test("bwrapRefusal takes wrap's argv alone, whose program is bwrap", () => {
     "bwrapRefusal takes wrap's argv, whose program is bwrap",
   )
   expect(refusal(["/usr/bin/bwrap", "true"], 0)).toBeNull()
+})
+
+// A loaded machine runs every file slower, so the parallel pass's deadline grows by load5 over the cores and never shrinks under its base (PG-3390: at load5 43 to 54 on 15 cores a 1200 s pass ran 35 to 76 of 179 files)
+test("loadScaled keeps the deadline at load5 at or under the cores, and doubles it at twice the cores (#3390)", () => {
+  expect(loadScaled(TEST_DEADLINE_MS, 0, 15)).toBe(TEST_DEADLINE_MS)
+  expect(loadScaled(TEST_DEADLINE_MS, 10, 15)).toBe(TEST_DEADLINE_MS)
+  expect(loadScaled(TEST_DEADLINE_MS, 15, 15)).toBe(TEST_DEADLINE_MS)
+  expect(loadScaled(TEST_DEADLINE_MS, 30, 15)).toBe(2 * TEST_DEADLINE_MS)
+  expect(loadScaled(TEST_DEADLINE_MS, 45, 15)).toBe(3 * TEST_DEADLINE_MS)
 })
