@@ -339,6 +339,7 @@ The factory's hooks are in [hooks/README.md](./hooks/README.md).
 - Run the touched tests before every push, beside `test:skills`, with `bun packages/scripts/src/touched-green.ts <your name>`: its steps leave out a test that pins a skill's wording, which only CI then catches (code-review-loop's **The touched tests** lists them with `state.ts touched-tests`).
   The run marks the head green in the worktree's git dir (`touched-green`, the head's sha) once every file passes, and lefthook's pre-push script `touched-green` refuses a push of a `PG-` branch whose pushed sha that mark does not name, naming the command to run.
   A docs-only head, Markdown and `.mdx` alone, runs only the tests on that list that can read a doc, `readsDocs` in `packages/scripts/src/touched-green.ts`.
+  Each chunk's parallel pass has the test sandbox's deadline, 20 minutes grown by load5 over the cores (`loadScaled` in `packages/scripts/src/sandbox.ts`), so a loaded machine gets the time it needs; a chunk past it writes no mark, so rerun its timed-out files alone, then the whole run.
 
 ## bun run hooks:differential
 
