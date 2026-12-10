@@ -96,7 +96,8 @@ Sessions that work together share a workspace as full-height columns ([SPAWN.md]
   and every live factory session on it (never a probe, a GLM or local one, nor one of the owner's own) closes through `spawn.sh close` and resumes through its resume record's exec line with `--account` set to the next account in `usage.accounts`' order with room, plus `--priority`,
   which the job's own `priority-move.json` passes only while the pass resumes; each move is told to the Builder (`moved <name> to <account>`), the Assistant and a session with no resume record get one Inbox decision from Ops instead,
   and with no account with room Ops is told once a hold.
-  The workers' side is the account most of the other sessions sit on, and a kind `usage.pinnedKinds` names (the dispatcher by default) moves the same way to the first account with room but that one, else to the workers' side, when its own account is held or is the workers' side,
+  The workers' side is the account the last pass wrote, while that account is not held, else the account most of the other sessions sit on, and a session on a held account moves to it while it has room.
+  A kind `usage.pinnedKinds` names (the dispatcher by default) moves the same way to the first account with room but that one, else to the workers' side, when its own account is held or is the workers' side,
   only once that account answers a 1-token call on its own seat token (Ops is told once of a call that fails); each pass writes both sides to `ops/session-resume/sides.json`, and ops-tick's resume line for an ended checker names the workers' side while that file is under 10 minutes old.
   `--dry-run` prints the check, close, resume, ask and wait lines and the sides, and changes nothing.
   ops-sweep runs from the install's checkout, `{checkout}` in `bunJob`'s default (`packages/settings/src/jobs.ts`), and reads the Dashboard's checkout from its context (`ctx.dashboard`), never from where it runs.
