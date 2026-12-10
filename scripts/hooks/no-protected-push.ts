@@ -407,8 +407,8 @@ const ADD_ROUTE =
 const XARGS_WORD_FIX =
   "xargs may add words past the call, such as -X DELETE with fields, so its method is one the hook cannot read. Put the replace string inside the endpoint, as xargs -I{} gh api repos/<owner>/<repo>/pulls/{}, where it adds no word, or call gh api once per line in a shell loop, as while read n; do gh api repos/<owner>/<repo>/pulls/$n; done < list."
 const METHOD_FIX = "Type the method as a word of its own, as -X POST, and the list judges it."
-// The programs past which gh runs under xargs with its input readings judged: op's and uv's run subcommand, and watch
-const RUNNERS = new Set(["op", "uv", "watch"])
+// The programs past which gh runs under xargs with its input readings judged: op's and uv's run subcommand, which exec gh as its words stand
+const RUNNERS = new Set(["op", "uv"])
 // The programs that read gh as a pattern or a file and run none, each with the flag that runs a program, under which it goes through the literal-read gate
 const SEARCHERS = new Map([
   ["ack", "--pager"],
@@ -1020,7 +1020,7 @@ async function inspect(
       const same = (other: Word[]) =>
         other.length === after.length && other.every((w, k) => w.value === after[k]!.value)
       // op run and uv run, which the sessions' own calls put gh behind under xargs, run it, so their input readings are judged; one run-slot.sh's reading already holds is judged there
-      const runner = RUNNERS.has(name) && (name === "watch" || args.some((a) => a.value === "run"))
+      const runner = RUNNERS.has(name) && args.some((a) => a.value === "run")
       if (nested !== -1 && !ghCalls.some((c) => same(c.args))) {
         if (
           parsed.xargs &&

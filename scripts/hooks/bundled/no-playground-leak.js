@@ -11227,7 +11227,7 @@ var MUTATIONS = new Set([
 var ADD_ROUTE = "To allow it, a PR adds its line to that list, and the line goes to your lead as a gated line for the dispatcher's ruling.";
 var XARGS_WORD_FIX = "xargs may add words past the call, such as -X DELETE with fields, so its method is one the hook cannot read. Put the replace string inside the endpoint, as xargs -I{} gh api repos/<owner>/<repo>/pulls/{}, where it adds no word, or call gh api once per line in a shell loop, as while read n; do gh api repos/<owner>/<repo>/pulls/$n; done < list.";
 var METHOD_FIX = "Type the method as a word of its own, as -X POST, and the list judges it.";
-var RUNNERS2 = new Set(["op", "uv", "watch"]);
+var RUNNERS2 = new Set(["op", "uv"]);
 var SEARCHERS = new Map([
   ["ack", "--pager"],
   ["ag", "--pager"],
@@ -11729,7 +11729,7 @@ async function inspect(raw, environment, checkout) {
       const nested = PRINTERS.has(name) ? -1 : args.findIndex((a) => program(a.value) === "gh");
       const after = nested === -1 ? [] : args.slice(nested + 1);
       const same = (other) => other.length === after.length && other.every((w, k) => w.value === after[k].value);
-      const runner = RUNNERS2.has(name) && (name === "watch" || args.some((a) => a.value === "run"));
+      const runner = RUNNERS2.has(name) && args.some((a) => a.value === "run");
       if (nested !== -1 && !ghCalls.some((c) => same(c.args))) {
         if (parsed.xargs && !runner && !slotted?.length && !(SEARCHERS.has(name) && searcherRuns(name, args) === undefined) && !literalRead(after, parsed.xargs))
           return `no-protected-push hook refuses this gh call: under xargs gh runs past ${name}, a program the hook does not follow, so it gets no reading of the input and runs there only as a literal read, as xargs -I{} ${name} gh api repos/<owner>/<repo>/pulls/5, with no method but GET, no placeholder or replace string and no field or input. Run gh under xargs itself, past a program the hook follows, or type each call.`;

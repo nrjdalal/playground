@@ -10820,7 +10820,7 @@ var MUTATIONS = new Set([
   "minimizeComment",
   "resolveReviewThread"
 ]);
-var RUNNERS2 = new Set(["op", "uv", "watch"]);
+var RUNNERS2 = new Set(["op", "uv"]);
 var SEARCHERS = new Map([
   ["ack", "--pager"],
   ["ag", "--pager"],
