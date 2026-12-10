@@ -2179,7 +2179,7 @@ describe("the capped and ending account lines (#1457)", () => {
     expect(line).toContain("worker-two-c")
     expect(line).not.toContain("worker-plain")
     expect(line).toContain("own@example.net")
-    expect(line).toContain("ops-session-resume moves them there on its own")
+    expect(line).toContain("ops-session-resume moves them to the account with room on its own")
     const again = (
       await notified(config, "capped_alert", [
         "worker-on-two",

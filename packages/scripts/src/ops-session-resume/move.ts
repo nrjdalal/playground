@@ -139,7 +139,7 @@ export function holdsOf(
   return holds
 }
 
-// Each move closes the session, then resumes it on its new account, the job's priority file standing from the first resume until the last has run; one line a move, or with dryRun the close and resume lines it would run, with no file written or removed.
+// Each move closes the session, then resumes it on its new account, the job's priority file standing from the first resume until the last has run and lifted at the end of every live pass, so one a killed pass left stands no longer than the next; one line a move, or with dryRun the close and resume lines it would run, with no file written or removed.
 export async function runMoves(
   moves: Move[],
   deps: {
@@ -153,7 +153,6 @@ export async function runMoves(
   const out: string[] = []
   const spawn = join(deps.repo, "scripts", "spawn.sh")
   const priority = join(deps.data, PRIORITY_MOVE)
-  let wrote = false
   try {
     for (const move of moves) {
       const resume = resumeCommand(await deps.record(move.name).catch(() => ""), move.to)
@@ -171,7 +170,6 @@ export async function runMoves(
         continue
       }
       await writeAtomic(priority, `${JSON.stringify({ job: "ops-session-resume" })}\n`)
-      wrote = true
       const resumed = await deps.run(["bash", "-c", resume])
       out.push(
         resumed.code === 0
@@ -180,16 +178,25 @@ export async function runMoves(
       )
     }
   } finally {
-    if (wrote) await unlink(priority).catch(() => {})
+    if (!deps.dryRun) await unlink(priority).catch(() => {})
   }
   return out
 }
 
+// Pure: the move lines a pass tells the Builder, each moved line, and a failed or skipped one once a hold, keyed `<name> move <to>` in the ledger as a wait is.
 export function movesToTell(
-  _lines: string[],
-  _told: Set<string>,
+  lines: string[],
+  told: Set<string>,
 ): { keys: string[]; tell: string[] } {
-  throw new Error("not built yet")
+  const keys: string[] = []
+  const tell: string[] = []
+  for (const line of lines) {
+    const missed = /^move of (\S+) to (\S+) /.exec(line)
+    const key = missed && `${missed[1]} move ${missed[2]}`
+    if (key) keys.push(key)
+    if (!key || !told.has(key)) tell.push(line)
+  }
+  return { keys, tell }
 }
 
 const lastLine = (text: string): string => text.trim().split("\n").at(-1) ?? "no output"
@@ -327,7 +334,7 @@ export async function moveCycle(options: {
   const limited = (await records(sessionStateDir(data))).filter(
     (r) => r.state === "usage-limit" && r.resetsAt,
   )
-  // the limit screens ops-unstick reads, from its state.json while under 3 minutes old, each with the account unstick read it on
+  // the screens ops-unstick reads, from its state.json while under 3 minutes old, each with the account unstick read it on; holdsOf keeps the usage-limit ones
   const screens: { account?: string; kind?: string }[] = []
   try {
     const state = JSON.parse(await read(join(ops, "unstick", "state.json"))) as {
@@ -335,9 +342,7 @@ export async function moveCycle(options: {
       writtenAt?: string
     }
     if (now.getTime() - Date.parse(state.writtenAt ?? "") < 3 * 60_000)
-      screens.push(
-        ...Object.values(state.blocked ?? {}).filter((b) => b.kind?.startsWith("usage-limit")),
-      )
+      screens.push(...Object.values(state.blocked ?? {}))
   } catch {}
   const sessions: Mover[] = []
   const accountOf = new Map<string, { account: string; resumedAt: number }>()
@@ -416,7 +421,9 @@ export async function moveCycle(options: {
       `${JSON.stringify({ at, job: "session-resume", text, to })}\n`,
     )
   }
-  for (const line of lines) await queue(managerOf(agents, "builder"), line)
+  const missed = movesToTell(lines, told)
+  for (const key of missed.keys) keep.add(key)
+  for (const line of missed.tell) await queue(managerOf(agents, "builder"), line)
   // a failed check is told to Ops once a target, as a wait is once a hold
   for (const check of plan.checks) {
     const line = got.lines.find((l) => l.startsWith(`${check.name} stays on `))
