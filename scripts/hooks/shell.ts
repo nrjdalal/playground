@@ -4293,7 +4293,10 @@ const READS_PARAMETER = /\$(?:\{?[\d@*])/
 
 // A `-c` script with its closed list of spellings rewritten (SPELLINGS)
 const spelled = (name: string, script: string) =>
-  (SPELLINGS[name] ?? []).reduce((text, [from, to]) => text.replace(from, to), script)
+  (SPELLINGS[name] ?? []).reduce(
+    (text, [from, to]) => text.replace(from, (...m: string[]) => to(...m)),
+    script,
+  )
 
 // Whether a `-c` script's words after it bind its parameters: a shell on NUMBERS_FROM_ZERO or fish, no IFS the line or the call's prefix sets (`IFS=x sh -c …`), no script part the reader cannot read, no word a read may split or glob, and no way the script may move them (movesPositionals)
 function bindable(name: string, cmd: Command, env: Env, script: string, values: string[]) {

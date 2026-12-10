@@ -9697,7 +9697,7 @@ var SPELLINGS = {
   ],
   zsh: [[/\$(?:[~=^](\d)|\{[~=^](\d)\})/g, (_, a, b) => `\${${a ?? b}}`]]
 };
-var spelled = (name, script) => (SPELLINGS[name] ?? []).reduce((text, [from, to]) => text.replace(from, to), script);
+var spelled = (name, script) => (SPELLINGS[name] ?? []).reduce((text, [from, to]) => text.replace(from, (...m) => to(...m)), script);
 function bindable(name, cmd, env, script, values) {
   const known = { ...env.known };
   for (const key of [...DIGIT_PARAMETERS, "@", "*"])
