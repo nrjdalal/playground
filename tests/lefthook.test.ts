@@ -1382,6 +1382,33 @@ test("the pre-commit build and env-keys' build go through commit-slot, which slo
   )
 })
 
+// every pre-commit test run goes through commit-slot.ts as the build does, so a commit in a worktree runs its tests under the commit slot (PG-3433: on 9 Dec the sweep flagged a suite git commit itself had started outside every slot)
+test("every pre-commit job that runs test:file runs it through commit-slot", async () => {
+  const config = Bun.YAML.parse(await Bun.file(join(ROOT, "lefthook.yml")).text()) as {
+    "pre-commit": { commands: Record<string, { run: string }> }
+  }
+  const SLOT = "bun --no-env-file packages/scripts/src/commit-slot.ts bun run test:file "
+  const runs = Object.entries(config["pre-commit"].commands).flatMap(([name, job]) =>
+    job.run
+      .split("&&")
+      .map((part) => part.trim())
+      .filter((part) => part.includes("test:file"))
+      .map((part) => [name, part.startsWith(SLOT) ? "slotted" : part]),
+  )
+  expect(runs.map(([name]) => name)).toEqual(
+    expect.arrayContaining([
+      "agents-rules",
+      "dashboard-map",
+      "native-title",
+      "no-raw-delete",
+      "text-tests",
+      "trace-count",
+      "workflow-runners",
+    ]),
+  )
+  expect(runs.filter(([, state]) => state !== "slotted")).toEqual([])
+})
+
 // lefthook on this repo's own main-checkout step, in scratch repos under a scratch HOME: a commit in the factory's main checkout (where link-skills.sh's run-slot.sh link points) is refused whatever command made it, while one in its worktree, a plain clone of a person's own or a clone beside it goes through
 test("the pre-commit main-checkout step refuses a commit in the factory's main checkout alone", async () => {
   const config = Bun.YAML.parse(await Bun.file(join(ROOT, "lefthook.yml")).text()) as {
