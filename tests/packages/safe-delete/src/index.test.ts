@@ -1,4 +1,4 @@
-import { afterAll, describe, expect, test } from "bun:test"
+import { afterEach, describe, expect, test } from "bun:test"
 import {
   chmodSync,
   existsSync,
@@ -49,8 +49,8 @@ import {
 } from "../../../../packages/safe-delete/src"
 
 const dirs: string[] = []
-afterAll(() => {
-  for (const dir of dirs) rmSync(dir, { force: true, recursive: true })
+afterEach(() => {
+  for (const dir of dirs.splice(0)) rmSync(dir, { force: true, recursive: true })
 })
 
 // A made-up process for the holder check: no process starts, the list is data.
@@ -82,6 +82,20 @@ const file = (path: string, text = "x"): string => {
 
 const NOW = new Date("2026-11-02T12:00:00Z")
 const opts = { reason: "test", session: "j6rjgy-worker" }
+
+// #3424: one hook that deletes every test's tree at the end of the file passed its timeout under load.
+describe("the file's cleanup", () => {
+  let earlier = ""
+  test("a test makes a temp root", () => {
+    earlier = machine().root
+    expect(existsSync(earlier)).toBe(true)
+  })
+
+  test("deletes it when that test ends, so no one hook deletes every tree", () => {
+    expect(existsSync(earlier)).toBe(false)
+    expect(dirs).toEqual([])
+  })
+})
 
 describe("isProtected", () => {
   test.each([
@@ -490,7 +504,7 @@ describe("the tripwire", () => {
     })
   })
 
-  // #2088: the nightly clean's gone option moves an entry directly in scratch/ whole, a loose file included, under the 2 GB cap alone; without it a session's own scratch folder keeps the file count
+  // #2088: the nightly clean's gone option moves an entry directly in scratch/ whole, a loose file included, past the file count; without it a session's own scratch folder keeps the file count
   test("a gone session's entry directly in scratch/ moves whole past 5,000 files and comes back; without gone it is refused, and gone reaches nothing else", () => {
     const roots = machine()
     const dir = join(roots.home, ".playground", "scratch")
@@ -511,13 +525,6 @@ describe("the tripwire", () => {
     expect(existsSync(loose)).toBe(false)
     expect(restore((moved as Quarantined).id, roots)).toEqual({ path: loose })
     expect(existsSync(loose)).toBe(true)
-    const huge = file(join(dir, "q1w2e3-huge.bin"), "")
-    truncateSync(huge, 2 * 1024 ** 3 + 1)
-    expect(
-      quarantine(huge, { ...gone, session: "q1w2e3-huge" }, roots, { now: NOW }),
-    ).toMatchObject({
-      kind: "tripwire",
-    })
     symlinkSync(join(roots.home, ".ssh"), join(dir, "q1w2e3-keys"))
     for (const path of [
       join(own, "deep", "1"),
@@ -530,6 +537,49 @@ describe("the tripwire", () => {
       ).toMatchObject({
         kind: "protected",
       })
+  })
+
+  // #3142: a gone session's entry directly in scratch/ over 2 GB moves whole with its manifest line, so a bench folder leaves; the 2 GB tripwire holds for the same folder without gone, and for gone anywhere else
+  test("a gone session's entry directly in scratch/ over 2 GB moves whole with its manifest line; without gone, or outside scratch/, it is refused", () => {
+    const roots = machine()
+    const dir = join(roots.home, ".playground", "scratch")
+    const huge = (folder: string) => {
+      mkdirSync(join(folder, "bench"), { recursive: true })
+      truncateSync(file(join(folder, "bench", "cache.bin"), ""), 2 * 1024 ** 3 + 1)
+      return folder
+    }
+    const gone = { gone: true as const, reason: "test", session: "q1w2e3-tester" }
+    const bench = huge(join(dir, "q1w2e3-tester"))
+    expect(
+      quarantine(bench, { ...opts, session: "q1w2e3-tester" }, roots, { now: NOW }),
+    ).toHaveProperty(
+      "refused",
+      `${bench} holds over 5000 files or 2 GB, past the tripwire: leave it in place whole, never split, for the nightly clean (scratch/) or your lead's cleanup (scratchpad/)`,
+    )
+    expect(existsSync(bench)).toBe(true)
+    const moved = quarantine(bench, gone, roots, { now: NOW }) as Quarantined
+    expect(moved).toHaveProperty("id")
+    expect(moved.size).toBeGreaterThan(LIMITS.bytes)
+    expect(existsSync(bench)).toBe(false)
+    expect(listTrash(roots.trash)).toMatchObject([
+      { ended: join(realpathSync(dir), "q1w2e3-tester"), id: moved.id, path: bench },
+    ])
+    const loose = file(join(dir, "q1w2e3-huge.bin"), "")
+    truncateSync(loose, 2 * 1024 ** 3 + 1)
+    expect(
+      quarantine(loose, { ...gone, session: "q1w2e3-huge" }, roots, { now: NOW }),
+    ).toHaveProperty("id")
+    const pad = huge(join(roots.home, ".playground", "scratchpad", "q1w2e3-tester"))
+    expect(quarantine(pad, gone, roots, { now: NOW })).toHaveProperty(
+      "refused",
+      `${pad} holds over 5000 files or 2 GB, past the tripwire: leave it in place whole, never split, for the nightly clean (scratch/) or your lead's cleanup (scratchpad/)`,
+    )
+    const outside = huge(join(roots.home, "bench"))
+    expect(quarantine(outside, { ...gone, session: "q1w2e3-other" }, roots, { now: NOW })).toEqual({
+      kind: "tripwire",
+      refused: `${outside} holds over 5000 files or 2 GB, past the tripwire`,
+    })
+    for (const path of [pad, outside]) expect(existsSync(path)).toBe(true)
   })
 
   test("refuses a path of more than 2 GB", () => {

@@ -68,6 +68,8 @@ export type PrFacts = {
   parents?: { n: number; state: string }[]
   // Each path the diff deletes a line from, and each renamed file's old path, from the same files read; left out in a test, which skips the checks gate.
   removed?: string[]
+  // Each renamed file's old path to its new one, from the same files read; the checks gate counts a 5/5 naming the new path as naming the old.
+  renamed?: Record<string, string>
   // The pr template's own placeholders, read at the head, which the body gate refuses in the body's prose; left out in a test, which skips that check.
   placeholders?: string[]
   state: string
@@ -410,7 +412,7 @@ export const checkChangesOf = (files: string[], removed: string[]): string[] =>
     ]),
   ].sort()
 
-// Pure: the checks gate, since a change can never edit the check that judges it unseen: a PR changing one merges only once its 5/5 at the head names each such path in a `Reviewed check change: <path>` line; null where the facts read no removed list.
+// Pure: the checks gate, since a change can never edit the check that judges it unseen: a PR changing one merges only once its 5/5 at the head names each such path in a `Reviewed check change: <path>` line, a line naming a renamed check's new path naming its old one too; null where the facts read no removed list.
 function checksGate(facts: PrFacts): Gate | null {
   if (!facts.removed) return null
   const changes = checkChangesOf(facts.files, facts.removed)
@@ -420,11 +422,15 @@ function checksGate(facts: PrFacts): Gate | null {
   const named = new Set(
     review?.pass ? [...review.body.matchAll(REVIEWED_CHANGE)].map((line) => line[1]) : [],
   )
-  const missing = changes.filter((path) => !named.has(path))
+  const renamed = facts.renamed ?? {}
+  const missing = changes.filter((path) => !named.has(path) && !named.has(renamed[path] ?? ""))
+  const unnamed = missing.map((path) =>
+    renamed[path] ? `${path} (renamed to ${renamed[path]}, which names it)` : path,
+  )
   return missing.length === 0
     ? { detail: `its 5/5 names each check change: ${changes.join(", ")}`, name: "checks", ok: true }
     : {
-        detail: `the PR changes a check that judges it (${changes.join(", ")}): its 5/5 at ${facts.head.slice(0, 7)} does not name ${missing.join(", ")} in a \`Reviewed check change: <path>\` line`,
+        detail: `the PR changes a check that judges it (${changes.join(", ")}): its 5/5 at ${facts.head.slice(0, 7)} does not name ${unnamed.join(", ")} in a \`Reviewed check change: <path>\` line`,
         name: "checks",
         ok: false,
       }

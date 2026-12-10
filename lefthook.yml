@@ -25,7 +25,7 @@ pre-commit:
       run: bunx lint-staged --verbose --no-stash
       stage_fixed: true
     agents-rules:
-      # the rule test pins each ALWAYS rule by its opening words; its own glob, so a Markdown-only commit still runs it; priority 5, so a broken pin stops the commit before the build and its queue
+      # the rule test pins each ALWAYS rule by its opening words; its own glob, so a Markdown-only commit still runs it; priority 5, so a broken pin stops the commit before the build; it runs through commit-slot.ts, so in a worktree it takes the commit slot as the build does
       priority: 5
       glob:
         - ".agents/dashboard/*.md"
@@ -33,23 +33,23 @@ pre-commit:
         - "AGENTS.md"
         - "CLAUDE.md"
         - "tests/AGENTS.test.ts"
-      run: bun run test:file tests/AGENTS.test.ts
+      run: bun --no-env-file packages/scripts/src/commit-slot.ts bun run test:file tests/AGENTS.test.ts
     dashboard-map:
-      # the map's drift test, under 60 ms, which turned branches red in CI on 5 Nov while no commit ran it; its glob is what the test reads: the web's pages and the sidebar's imports, the API's routes, the map and its checks
+      # the map's drift test, under 60 ms, which turned branches red in CI on 5 Nov while no commit ran it; its glob is what the test reads: the web's pages and the sidebar's imports, the API's routes, the map and its checks; it runs through commit-slot.ts, so in a worktree it takes the commit slot as the build does
       priority: 5
       glob:
         - "api/hono/src/*"
         - "packages/scripts/src/verify/*"
         - "tests/packages/scripts/src/verify/dashboard-map.test.ts"
         - "web/next/src/*"
-      run: bun run test:file tests/packages/scripts/src/verify/dashboard-map.test.ts
+      run: bun --no-env-file packages/scripts/src/commit-slot.ts bun run test:file tests/packages/scripts/src/verify/dashboard-map.test.ts
     native-title:
-      # the no-native-title test, under 60 ms, which turned branches red in CI on 5 Nov while no commit ran it; it scans every file under web/next/src
+      # the no-native-title test, under 60 ms, which turned branches red in CI on 5 Nov while no commit ran it; it scans every file under web/next/src; it runs through commit-slot.ts, so in a worktree it takes the commit slot as the build does
       priority: 5
       glob:
         - "tests/web/next/src/native-title.test.ts"
         - "web/next/src/*"
-      run: bun run test:file tests/web/next/src/native-title.test.ts
+      run: bun --no-env-file packages/scripts/src/commit-slot.ts bun run test:file tests/web/next/src/native-title.test.ts
     docs-wrap:
       # after lint-staged's formatter, so it reads the docs as they are committed: one sentence per line, none over the limit
       priority: 4
@@ -84,7 +84,7 @@ pre-commit:
         - "scripts/hooks/bundled/*"
       run: bun --no-env-file packages/scripts/src/hooks-bundle.ts --check
     trace-count:
-      # the trace ratchet's test, as CI runs it: it counts every file git's index holds, as it stands on disk, and a commit of images and fonts alone skips it; then the list kinds from this machine's list, which the test's sandbox hides
+      # the trace ratchet's test, as CI runs it: it counts every file git's index holds, as it stands on disk, and a commit of images and fonts alone skips it; then the list kinds from this machine's list, which the test's sandbox hides; the test runs through commit-slot.ts, so in a worktree it takes the commit slot as the build does
       priority: 4
       exclude:
         - "*.gif"
@@ -94,9 +94,9 @@ pre-commit:
         - "*.png"
         - "*.webp"
         - "*.woff2"
-      run: bun run test:file tests/packages/scripts/src/trace-count/count.test.ts && bun --no-env-file packages/scripts/src/trace-count/cli.ts --lists
+      run: bun --no-env-file packages/scripts/src/commit-slot.ts bun run test:file tests/packages/scripts/src/trace-count/count.test.ts && bun --no-env-file packages/scripts/src/trace-count/cli.ts --lists
     text-tests:
-      # the two tests that scan the tracked tree's text, as CI runs them, so a commit that breaks one stops here rather than going red in CI; a commit of images and fonts alone skips it
+      # the two tests that scan the tracked tree's text, as CI runs them, so a commit that breaks one stops here rather than going red in CI; a commit of images and fonts alone skips it; they run through commit-slot.ts, so in a worktree they take the commit slot as the build does
       priority: 4
       exclude:
         - "*.gif"
@@ -106,9 +106,9 @@ pre-commit:
         - "*.png"
         - "*.webp"
         - "*.woff2"
-      run: bun run test:file tests/cmux.test.ts tests/shell-read-redirect.test.ts
+      run: bun --no-env-file packages/scripts/src/commit-slot.ts bun run test:file tests/cmux.test.ts tests/shell-read-redirect.test.ts
     no-raw-delete:
-      # the raw-delete test, about 0.25 s, which went red only in CI after a push on 14 Nov while no commit ran it; it reads every tracked file, so it skips only what text-tests skips
+      # the raw-delete test, about 0.25 s, which went red only in CI after a push on 14 Nov while no commit ran it; it reads every tracked file, so it skips only what text-tests skips; it runs through commit-slot.ts, so in a worktree it takes the commit slot as the build does
       priority: 4
       exclude:
         - "*.gif"
@@ -118,15 +118,15 @@ pre-commit:
         - "*.png"
         - "*.webp"
         - "*.woff2"
-      run: bun run test:file tests/no-raw-delete.test.ts
+      run: bun --no-env-file packages/scripts/src/commit-slot.ts bun run test:file tests/no-raw-delete.test.ts
     workflow-runners:
-      # the workflows' runner test, under 0.1 s, which went red only in CI after a push on 14 Nov while no commit ran it; its glob is what the test reads: the workflows, the checker it imports and itself
+      # the workflows' runner test, under 0.1 s, which went red only in CI after a push on 14 Nov while no commit ran it; its glob is what the test reads: the workflows, the checker it imports and itself; it runs through commit-slot.ts, so in a worktree it takes the commit slot as the build does
       priority: 4
       glob:
         - ".github/workflows/*"
         - "packages/scripts/src/workflow-runners.ts"
         - "tests/packages/scripts/src/workflow-runners.test.ts"
-      run: bun run test:file tests/packages/scripts/src/workflow-runners.test.ts
+      run: bun --no-env-file packages/scripts/src/commit-slot.ts bun run test:file tests/packages/scripts/src/workflow-runners.test.ts
     dev-stack:
       # the build below rebuilds packages/* under this checkout's running `bun run dev` and hangs it, so the commit waits for the stack to stop
       priority: 4

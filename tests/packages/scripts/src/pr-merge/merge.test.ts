@@ -440,6 +440,17 @@ describe("prMerge", () => {
     )
   })
 
+  test("a renamed check, read from the files call's previous path, merges once its 5/5 names the new path alone", async () => {
+    const old = "tests/scripts/hooks/refused-forms/harness.ts"
+    const moved = "tests/scripts/hooks/refused-forms/run.ts"
+    const named = comment(
+      `## ReviewBot · round 1: 5/5 at 69a6a4c · 0 blocking\n\nReviewed check change: \`${moved}\``,
+      "2026-10-06T19:00:00Z",
+    )
+    const passed = stub({ comments: named, files: [`${moved}\t${old}\t3`] })
+    expect((await prMerge(112, { repo: REPO }, passed.run, local())).kind).toBe("merged")
+  })
+
   test("refuses a PR the held list names, saying why, and never calls gh pr merge", async () => {
     writeFileSync(HELD, JSON.stringify({ held: { [`${REPO}#112`]: "held for Merritt's notes" } }))
     try {
