@@ -579,7 +579,7 @@ export const nightlyClean =
       }
       return out.join("; ")
     })
-    // Each folder, and each loose <id>-* file, in the data folder's scratch/ whose session is gone: no live session and no roster row whose status is not ended shares its leading id, so a session's scratch/<id>-<task> stays while it lives or its row is not ended, and a file with no <id>- lead stays. It goes to the trash whole through quarantine's gone option, past the 5,000-file tripwire and under its 2 GB cap, so the rest of the data folder stays protected and playground rm --restore brings it back.
+    // Each folder, and each loose <id>-* file, in the data folder's scratch/ whose session is gone: no live session and no roster row whose status is not ended shares its leading id, so a session's scratch/<id>-<task> stays while it lives or its row is not ended, and a file with no <id>- lead stays. It goes to the trash whole through quarantine's gone option, past the 5,000-file tripwire and the 2 GB cap, which still guard every other path, so the rest of the data folder stays protected and playground rm --restore brings it back.
     await step("gone sessions", async () => {
       const dir = join(data, "scratch")
       const entries = await readdir(dir, { withFileTypes: true }).catch(() => null)

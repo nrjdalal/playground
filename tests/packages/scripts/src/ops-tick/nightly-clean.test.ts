@@ -7,6 +7,7 @@ import {
   readFileSync,
   realpathSync,
   rmSync,
+  truncateSync,
   utimesSync,
   writeFileSync,
 } from "node:fs"
@@ -2225,7 +2226,7 @@ test("a gone session's loose scratch file goes to the trash and comes back; a li
   expect(readFileSync(gone, "utf8")).toBe("<html></html>\n")
 })
 
-// #2088's add: a gone session's scratch folder past the 5,000-file tripwire goes whole under the 2 GB cap; a live session's stays
+// #2088's add: a gone session's scratch folder past the 5,000-file tripwire goes whole; a live session's stays
 test("a gone session's scratch folder past 5,000 files goes to the trash whole; a live session's stays", async () => {
   const night = goneNight([], ["aa2bbb-worker"])
   const big = (name: string) => {
@@ -2240,5 +2241,24 @@ test("a gone session's scratch folder past 5,000 files goes to the trash whole; 
   expect(existsSync(gone)).toBe(false)
   expect(existsSync(alive)).toBe(true)
   expect(line).toMatch(new RegExp(`scratch ${gone} as trash \\d{8}T\\d{6}Z-qq1zzz-worker/1 `))
+  expect(line).not.toContain(alive)
+})
+
+// #3142: a gone session's scratch folder over 2 GB, such as a bench run's copies, goes to the trash whole past the byte cap; a live session's stays
+test("a gone session's scratch folder over 2 GB goes to the trash whole; a live session's stays", async () => {
+  const night = goneNight([{ name: "w2jx7t-tester", status: "ended" }], ["aa2bbb-worker"])
+  const huge = (name: string) => {
+    const path = night.scratch(name)
+    mkdirSync(join(path, "bench"), { recursive: true })
+    writeFileSync(join(path, "bench", "cache.bin"), "")
+    truncateSync(join(path, "bench", "cache.bin"), 2 * 1024 ** 3 + 1)
+    return path
+  }
+  const gone = huge("w2jx7t-tester")
+  const alive = huge("aa2bbb-worker")
+  const line = await night.run()
+  expect(existsSync(gone)).toBe(false)
+  expect(existsSync(alive)).toBe(true)
+  expect(line).toMatch(new RegExp(`scratch ${gone} as trash \\d{8}T\\d{6}Z-w2jx7t-tester/1 `))
   expect(line).not.toContain(alive)
 })
