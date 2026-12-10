@@ -340,6 +340,17 @@ describe("roster.ts and every read run", () => {
     "ksh -c 'rm -f $1' _ '{/tmp/a,/tmp/w/roster.json}'",
     // a word holding a brace binds nothing, quoted or not, so a read through it still runs
     `ksh -c 'cat "$1"' _ '{/tmp/a,${ROSTER}}'`,
+    // zsh's and fish's closed list of parameter spellings, on a scratch folder, and a read through each naming the roster
+    "zsh -c 'echo x > $~1' _ /tmp/w/roster.json",
+    "zsh -c 'rm -f ${~1} $=1 $^1' _ /tmp/w/roster.json",
+    "fish -c 'echo x > $argv[1]' /tmp/w/roster.json",
+    "fish -c 'rm -f $argv[2] $argv' /tmp/a /tmp/w/roster.json",
+    `zsh -c 'cat $~1 \${~1} $=1 $^1' _ ${ROSTER}`,
+    `fish -c 'cat $argv[1] $argv' ${ROSTER}`,
+    // a spelling off the closed list, or a shell that binds none, with no guarded file among its words
+    "csh -c 'rm -f $argv[1]' /tmp/w/roster.json",
+    "zsh -c 'rm -f ${(e)1} $#1 $+1' _ /tmp/w/roster.json",
+    "fish -c 'rm -f $argv[-1] $argv[1..2]' /tmp/a /tmp/w/roster.json",
     `bash -c 'x=$(pwd); echo $((1+2)) > "$1"' _ /tmp/w/roster.json`,
     `cd ${DATA} && python3 -c "print(open('./roster.json').read())"`,
     `cd ${DATA}/scratch/w && python3 -c "import os; os.remove('./roster.json')"`,
