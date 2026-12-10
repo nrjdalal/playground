@@ -391,6 +391,13 @@ const copyPrebuild = (dir: string): string => {
   )
   mkdirSync(join(dir, "api/hono/src/lib/dev"), { recursive: true })
   cpSync(join(ROOT, "api/hono/src/lib/dev/stop.ts"), join(dir, "api/hono/src/lib/dev/stop.ts"))
+  // role.ts reads the session's name, and imports its packages' sources by relative path; a folder with no package.json is no workspace
+  mkdirSync(join(dir, "scripts/hooks"), { recursive: true })
+  cpSync(join(ROOT, "scripts/hooks/role.ts"), join(dir, "scripts/hooks/role.ts"))
+  for (const name of ["config", "env"]) {
+    mkdirSync(join(dir, "packages", name), { recursive: true })
+    symlinkSync(join(ROOT, "packages", name, "src"), join(dir, "packages", name, "src"))
+  }
   mkdirSync(join(dir, "node_modules/@packages"), { recursive: true })
   symlinkSync(join(ROOT, "packages/env"), join(dir, "node_modules/@packages/env"))
   symlinkSync(join(ROOT, "packages/safe-delete"), join(dir, "node_modules/@packages/safe-delete"))
