@@ -131,7 +131,7 @@ A reviewer's round sorts its findings into blocking, should-fix and nits; the wo
 - Before each push, commit your edits and run `bun packages/scripts/src/touched-green.ts <your name>` in your worktree: it runs the whole list `extensions/core/skills/code-review-loop/scripts/state.ts touched-tests <worktree> origin/canary HEAD` prints, through run-slot, as the reviewer does, since it holds the tests that scan the repo,
   and for a docs-only head (Markdown and `.mdx` alone) only the tests on it that can read a doc, `readsDocs` in `packages/scripts/src/touched-green.ts`,
   which code-review-loop's **The touched tests** names in its fourth rule, beside the PR's own test files.
-  It marks the head green in the worktree's git dir once every file passes, and lefthook's pre-push `touched-green` refuses a push of a `PG-` branch whose head carries no mark, naming the command.
+  It marks the head green in the worktree's git dir once every file passes, counting a file red by timeouts alone as passing when one rerun by itself passes, and lefthook's pre-push `touched-green` refuses a push of a `PG-` branch whose head carries no mark, naming the command.
   A scanner red first seen in review cost one PR its round 4.
 - A fix push that changes a figure, row count or table the body's Evidence measured refreshes the body in the same update, its Evidence naming the new head, so every round opens on a body that describes the head it scores.
 - When a scope ruling drops or changes an item, change the PR's title in the same update as its body (`gh pr edit <n> --title <title> --body-file <file>`), since the merge commit and the Changelog take the title: one PR merged under a title naming an item its ruling had dropped.
