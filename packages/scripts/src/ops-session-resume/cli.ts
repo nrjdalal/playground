@@ -22,7 +22,11 @@ const localBusy = async (name: string): Promise<boolean> =>
 const repo = join(import.meta.dir, "..", "..", "..", "..")
 // Each pass moves the sessions a usage limit holds first (move.ts), then queues its lines; a move that throws is logged and the lines still go.
 const once = async () => {
-  await moveCycle({ live: () => liveSessions(configDir), repo }).then(
+  await moveCycle({
+    live: () => liveSessions(configDir),
+    pane: process.env.HERDR_PANE_ID,
+    repo,
+  }).then(
     (lines) => lines.forEach((line) => console.log(`${new Date().toISOString()} ${line}`)),
     (err) => console.error(err),
   )

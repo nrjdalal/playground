@@ -325,7 +325,13 @@ export const rosterAgents = async (ops: string) => {
   const roster = (await Bun.file(join(ops, "..", "roster.json"))
     .json()
     .catch(() => null)) as {
-    agents?: { kind?: unknown; name?: unknown; task?: unknown; worker?: unknown }[]
+    agents?: {
+      kind?: unknown
+      name?: unknown
+      priority?: unknown
+      task?: unknown
+      worker?: unknown
+    }[]
   } | null
   return Array.isArray(roster?.agents) ? roster.agents : undefined
 }

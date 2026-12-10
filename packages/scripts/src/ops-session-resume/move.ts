@@ -16,7 +16,7 @@ import { readSides, sidesPath } from "./sides"
 // A hold that lifts sooner than this moves nothing: the carry-on line at its reset costs less than a close and a resume.
 export const MOVE_MIN_MS = 10 * 60_000
 
-// The job's own start file, which spawn.sh's --priority reads (a JSON object with no session key passes any start), standing only while a pass resumes, so no other start passes the load gate on it.
+// The job's own start file, which spawn.sh's --priority reads (a JSON object with no session key passes any start, so any --priority start passes on it while it stands), standing only while a pass resumes, so no start after the pass passes a gate on it.
 export const PRIORITY_MOVE = "priority-move.json"
 
 // One live session: the account it runs on, whether it is a composer session, moved by the owner's Inbox button alone, and whether its kind is one usage.pinnedKinds names.
@@ -172,11 +172,21 @@ export async function runMoves(
       }
       await writeAtomic(priority, `${JSON.stringify({ job: "ops-session-resume" })}\n`)
       const resumed = await deps.run(["bash", "-c", resume])
-      out.push(
-        resumed.code === 0
-          ? `moved ${move.name} to ${move.to}`
-          : `move of ${move.name} to ${move.to} failed: ${lastLine(resumed.out)}; it is closed, so resume it with: ${resume}`,
-      )
+      if (resumed.code !== 0) {
+        out.push(
+          `move of ${move.name} to ${move.to} failed: ${lastLine(resumed.out)}; it is closed, so resume it with: ${resume}`,
+        )
+        continue
+      }
+      out.push(`moved ${move.name} to ${move.to}`)
+      // the resume's --priority marks its row, which the sessions gate leaves out of its count, so a row the mark was not on before the move has it cleared
+      if (deps.marked?.(move.name)) continue
+      const roster = join(deps.repo, "scripts", "roster.ts")
+      const cleared = await deps.run(["bun", roster, "set", move.name, "priority="])
+      if (cleared.code !== 0)
+        out.push(
+          `move of ${move.name} to ${move.to} left its row marked priority=1, so the sessions cap leaves it out: ${lastLine(cleared.out)}; clear it with: bun ${roster} set ${move.name} priority=`,
+        )
     }
   } finally {
     if (!deps.dryRun) await unlink(priority).catch(() => {})
@@ -202,12 +212,8 @@ export function movesToTell(
 
 const lastLine = (text: string): string => text.trim().split("\n").at(-1) ?? "no output"
 
-// spawn.sh close refuses the caller's own pane by HERDR_PANE_ID, which the launchd job has none of; it is dropped all the same, so a run from a pane, which could close itself, behaves as the job does.
 const spawnRun: Run = async (argv, stdin) => {
-  const env = { ...process.env }
-  delete env.HERDR_PANE_ID
   const proc = Bun.spawn(argv, {
-    env,
     stderr: "pipe",
     stdin: stdin === undefined ? "ignore" : new Blob([stdin]),
     stdout: "pipe",
@@ -303,6 +309,11 @@ export async function moveCycle(options: {
   run?: Run
 }): Promise<string[]> {
   const { now = new Date(), repo } = options
+  // the launchd job runs with no HERDR_PANE_ID; a live pass from a pane could close that pane mid-pass, leaving the sessions after it closed
+  if (options.pane && !options.dryRun)
+    return [
+      "account move: a live pass runs only from the launchd job, which has no HERDR_PANE_ID; from a pane, run it with --dry-run",
+    ]
   const data = dataDirOf(process.env)
   const ops = opsDirOf()
   const read = (path: string) =>
@@ -392,6 +403,7 @@ export async function moveCycle(options: {
   const lines = await runMoves([...plan.moves, ...got.moves], {
     data,
     dryRun: options.dryRun ?? false,
+    marked: (name) => agents.find((a) => a?.name === name)?.priority === "1",
     record: (name) => Bun.file(join(data, "resume", `${name}.sh`)).text(),
     repo,
     run: options.run ?? spawnRun,
