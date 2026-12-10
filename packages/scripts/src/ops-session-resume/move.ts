@@ -9,7 +9,7 @@ import { accountSettings, accountsOf, readPin, readPolicy } from "@packages/sett
 import { loadNames } from "../../../../scripts/hooks/role"
 import { writeAtomic } from "../write-atomic"
 import { type LiveSession, opsDirOf, records, rosterAgents } from "./resume"
-import { sidesPath } from "./sides"
+import { readSides, sidesPath } from "./sides"
 
 // The account move (issue 3468): when a usage limit holds an account, every factory session on it moves to the next account in usage.accounts' order with room, by spawn.sh close and its resume record's resume on that account, so no session waits for a reset another account could spare. A pinned kind (usage.pinnedKinds, the dispatcher by default) sits on the account the other sessions do not use while that one has room and answers a call, and the Assistant, run on the owner's own pick, gets one Inbox decision instead.
 
@@ -35,8 +35,14 @@ export type MovePlan = {
 }
 export type Run = (argv: string[], stdin?: string) => Promise<{ code: number; out: string }>
 
-// Pure: what a pass does. An account is held while a hold on it, or its reading's full window, lifts MOVE_MIN_MS or more from now, or names no time; free while it has room and is not held. Each session on a held account moves to the first free account in order, a composer session by an ask. The workers' side is then the account most other sessions sit on, and the pinned side the first free account but that, else the workers' side: a pinned session moves to it, after a live check, when its own account is held or is the workers' side. With no free account, one wait names every session a held account keeps. Accounts compare in any case.
-export function movePlan(sessions: Mover[], accounts: Room[], holds: Hold[], now: Date): MovePlan {
+// Pure: what a pass does. An account is held while a hold on it, or its reading's full window, lifts MOVE_MIN_MS or more from now, or names no time; free while it has room and is not held. The workers' side is the one the last pass wrote (prior) while it is listed and not held, so one start more on another account flips nothing; else the account most other sessions sit on once each session on a held account moves, a composer session by an ask, to the free workers' side, else the first free account in order; and the pinned side the first free account but that, else the workers' side: a pinned session moves to it, after a live check, when its own account is held or is the workers' side. With no free account, one wait names every session a held account keeps. Accounts compare in any case.
+export function movePlan(
+  sessions: Mover[],
+  accounts: Room[],
+  holds: Hold[],
+  now: Date,
+  prior?: string,
+): MovePlan {
   const lc = (account?: string) => account?.toLowerCase()
   const line = now.getTime() + MOVE_MIN_MS
   const held = new Map<string, number>()
@@ -46,6 +52,7 @@ export function movePlan(sessions: Mover[], accounts: Room[], holds: Hold[], now
   for (const account of accounts) hold(account.email, Date.parse(account.fullUntil ?? ""))
   for (const h of holds) hold(h.account, h.until === null ? Infinity : Date.parse(h.until))
   const free = accounts.filter((a) => a.room && !held.has(lc(a.email)!)).map((a) => a.email)
+  const kept = accounts.find((a) => lc(a.email) === lc(prior) && !held.has(lc(a.email)!))?.email
   const plan: MovePlan = { asks: [], checks: [], moves: [], sides: {}, waits: [] }
   const waiting = new Map<string, string[]>()
   const wait = (session: Mover) =>
@@ -54,7 +61,7 @@ export function movePlan(sessions: Mover[], accounts: Room[], holds: Hold[], now
   for (const session of sessions.filter((s) => !s.pinned)) {
     let where = session.account
     if (held.has(lc(session.account)!)) {
-      const to = free[0]
+      const to = free.find((a) => lc(a) === lc(kept)) ?? free[0]
       if (!to) wait(session)
       else {
         const move = { from: lc(session.account)!, name: session.name, to }
@@ -65,7 +72,8 @@ export function movePlan(sessions: Mover[], accounts: Room[], holds: Hold[], now
     count.set(lc(where)!, (count.get(lc(where)!) ?? 0) + 1)
   }
   const most = Math.max(0, ...accounts.map((a) => count.get(lc(a.email)!) ?? 0))
-  const workers = most ? accounts.find((a) => count.get(lc(a.email)!) === most)?.email : undefined
+  const workers =
+    kept ?? (most ? accounts.find((a) => count.get(lc(a.email)!) === most)?.email : undefined)
   const dispatcher =
     free.find((a) => lc(a) !== lc(workers)) ?? free.find((a) => lc(a) === lc(workers))
   plan.sides = { ...(dispatcher ? { dispatcher } : {}), ...(workers ? { workers } : {}) }
@@ -113,10 +121,10 @@ export function resumeCommand(record: string, to: string): string | null {
   return `${words} --account '${to}' --priority`
 }
 
-// Pure: the holds a pass reads, each on the account its evidence was read on, so a move's new account is never held by what the session saw before it: a session's usage-limit record on its account now, dropped when it predates the session's latest start or resume (its resume record's write), and ops-unstick's limit screen on the account unstick read with it.
+// Pure: the holds a pass reads, each on the account its evidence was read on, so a move's new account is never held by what the session saw before it: a session's usage-limit record on its account now, dropped when it predates the session's latest start or resume (its resume record's write), and ops-unstick's limit screen (kind usage-limit; a usage-limit-stuck line shows past its reset, so it holds nothing) on the account unstick read with it.
 export function holdsOf(
   limits: { at: string; name: string; resetsAt: string }[],
-  screens: { account?: string }[],
+  screens: { account?: string; kind?: string }[],
   accountOf: Map<string, { account: string; resumedAt: number }>,
 ): Hold[] {
   const holds: Hold[] = []
@@ -126,7 +134,8 @@ export function holdsOf(
       holds.push({ account: session.account, until: limit.resetsAt })
   }
   for (const screen of screens)
-    if (screen.account) holds.push({ account: screen.account, until: null })
+    if (screen.account && screen.kind === "usage-limit")
+      holds.push({ account: screen.account, until: null })
   return holds
 }
 
@@ -205,6 +214,7 @@ const answersOf =
       {
         stderr: "ignore",
         stdout: "pipe",
+        timeout: 15_000,
       },
     )
     const token = (await new Response(proc.stdout).text()).trim()
@@ -311,7 +321,7 @@ export async function moveCycle(options: {
     (r) => r.state === "usage-limit" && r.resetsAt,
   )
   // the limit screens ops-unstick reads, from its state.json while under 3 minutes old, each with the account unstick read it on
-  const screens: { account?: string }[] = []
+  const screens: { account?: string; kind?: string }[] = []
   try {
     const state = JSON.parse(await read(join(ops, "unstick", "state.json"))) as {
       blocked?: Record<string, { account?: string; kind?: string }>
@@ -352,6 +362,7 @@ export async function moveCycle(options: {
     roomOf(rows, readings, now, accountSettings.get(policy.settings, "usage.moveAtPercent")),
     holdsOf(limits, screens, accountOf),
     now,
+    (await readSides(ops, now))?.workers,
   )
   // a dry run makes no call, so it prints each pinned move with the check it waits on
   const got = options.dryRun
