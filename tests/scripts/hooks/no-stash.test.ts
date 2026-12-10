@@ -90,7 +90,7 @@ describe("a command built from a value the reader cannot read, in a call that na
 })
 
 describe("a long run of closing braces", () => {
-  // at 16 times the braces the stack of opens took x11 to x17 the CPU time on a Mac and x19 to x24 on CI's Linux, and a stub adding a scan back for each brace's open x157 to x197 and x134 to x135; CPU time and a ratio, so load decides neither
+  // at 16 times the braces the stack of opens took x11 to x17 the CPU time on a Mac and x19 to x24 on CI's Linux, and a stub adding a scan back for each brace's open x132 to x197 and x134 to x135; CPU time and a ratio, so load decides neither
   test("ahead of a stash is read in a time linear in its length", async () => {
     const braces = (count: number) => `${"ls; }\n".repeat(count)}git stash`
     expect(await bash(braces(60_000))).toBeDefined()
