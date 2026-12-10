@@ -151,7 +151,15 @@ mutation { deleteBranchProtectionRule(input: {branchProtectionRuleId: "x"}) { cl
         "echo 5 | xargs -I{} uv run gh api -X PATCH repos/acme-labs/demo/issues/{} -f state=closed",
       ],
       [
-        "a listed write past watch with an input it reads",
+        "a ref write past watch, whose sh -c line splits the input again",
+        "cat list | xargs -I{} watch gh api repos/acme-labs/demo/git/refs/heads/{}",
+      ],
+      [
+        "a read past watch whose endpoint -I's string fills",
+        "cat list | xargs -I{} watch gh api repos/acme-labs/demo/pulls/{}",
+      ],
+      [
+        "a listed write past watch, whose sh -c line splits the input again",
         "echo 5 | xargs -I{} watch gh api -X PATCH repos/acme-labs/demo/issues/{} -f state=closed",
       ],
       [
@@ -180,7 +188,6 @@ export const allowed: string[] = [
   "a listed write past op run with an input it reads",
   "a listed write past run-slot.sh with an input it reads",
   "a listed write past uv run with an input it reads",
-  "a listed write past watch with an input it reads",
   "a read with -I's string inside the endpoint",
   "a read in a shell loop",
 ]

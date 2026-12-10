@@ -1267,6 +1267,14 @@ describe("a gh api write whose endpoint -I's string builds", () => {
       "cat list | xargs -I{} chronic gh api repos/made-up/app/pulls/5 -H 'X: y'",
     ],
     ["another gh command", "cat list | xargs -I{} chronic gh pr view 5"],
+    [
+      "a write past watch, whose sh -c line splits the input again",
+      "cat list | xargs -I{} watch gh api repos/made-up/app/git/refs/heads/{}",
+    ],
+    [
+      "a read past watch whose endpoint -I's string fills",
+      "cat list | xargs -I{} watch gh api repos/made-up/app/pulls/{}",
+    ],
   ])("is refused past a program the hook does not follow: %s", async (_, command) => {
     expect(await as("worker", command, dirs.other)).toContain(
       "a program the hook does not follow, so it gets no reading of the input and runs there only as a literal read",
@@ -1318,10 +1326,6 @@ describe("a gh api write whose endpoint -I's string builds", () => {
     [
       "uv run",
       "echo 5 | xargs -I{} uv run gh api -X PATCH repos/made-up/app/issues/{} -f state=closed",
-    ],
-    [
-      "watch",
-      "echo 5 | xargs -I{} watch gh api -X PATCH repos/made-up/app/issues/{} -f state=closed",
     ],
     [
       "run-slot.sh",
