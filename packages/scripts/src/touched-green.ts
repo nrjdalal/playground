@@ -83,10 +83,18 @@ const FAIL_COUNT = /^\s*(\d+) fail$/
 const ERROR_COUNT = /^\s*\d+ errors?$/
 // bun's closing list of the rows already shown, which ends at the pass's counts
 const RECAP = /^\d+ tests? failed:$/
+// each bun pass opens with its banner and, once it ends whole, closes with its summary
+const BANNER = /^bun test v/
+const SUMMARY = /^Ran \d+ tests? across/
+// test-sandbox.ts's line for a parallel pass it killed at its deadline
+const DEADLINE = "passed its deadline"
 
-// The failed rows of a run's output, or null when a failure has no row of its own: a file that failed to load, an unhandled error, a pass killed at its deadline, a row under no header naming one of the run's files
+// The failed rows of a run's output, or null when a failure has no row of its own: a file that failed to load, an unhandled error, a pass killed at its deadline or ended with no summary (a test's process.exit), a row under no header naming one of the run's files
 export const failedRows = (output: string, files: string[]): Row[] | null => {
   const lines = output.replace(/\x1b\[[\d;]*m/g, "").split("\n")
+  const opened = lines.filter((line) => BANNER.test(line)).length
+  const closed = lines.filter((line) => SUMMARY.test(line)).length
+  if (output.includes(DEADLINE) || opened !== closed) return null
   const rows: Row[] = []
   let counted = 0
   let file: string | undefined

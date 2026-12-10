@@ -43,25 +43,28 @@ describe("pushRefusal", () => {
   })
 })
 
-describe("markGreen", () => {
-  const io = (dir: string, over: Partial<MarkIo> = {}): MarkIo & { ran: string[][] } => {
-    const ran: string[][] = []
-    return {
-      changed: () => ["packages/scripts/src/a.ts"],
-      dirty: () => false,
-      gitDir: () => dir,
-      head: () => HEAD,
-      ran,
-      tests: (files) => {
-        ran.push(files)
-        return GREEN
-      },
-      text: () => "",
-      timings: () => ({}),
-      touched: () => ["tests/a.test.ts", "tests/b.test.ts"],
-      ...over,
-    }
+// a stub io whose every test run is recorded in `ran`, green unless `over.tests` says otherwise
+const io = (dir: string, over: Partial<MarkIo> = {}): MarkIo & { ran: string[][] } => {
+  const ran: string[][] = []
+  const tests = over.tests ?? (() => GREEN)
+  return {
+    changed: () => ["packages/scripts/src/a.ts"],
+    dirty: () => false,
+    gitDir: () => dir,
+    head: () => HEAD,
+    text: () => "",
+    timings: () => ({}),
+    touched: () => ["tests/a.test.ts", "tests/b.test.ts"],
+    ...over,
+    ran,
+    tests: (files) => {
+      ran.push(files)
+      return tests(files)
+    },
   }
+}
+
+describe("markGreen", () => {
   const scratch = () => mkdtempSync(join(tmpdir(), "touched-green-"))
   const mark = (dir: string) => {
     try {
@@ -194,6 +197,11 @@ test("runs", () => {})
 throw new Error("load failure")
 test("never", () => {})
 `,
+    "exit.test.ts": `import { test } from "bun:test"
+test("leaves", () => {
+  process.exit(0)
+})
+`,
     "once.test.ts": `import { test } from "bun:test"
 ${firstRunOnly}
 test("waits on a slow call", async () => {
@@ -202,30 +210,35 @@ test("waits on a slow call", async () => {
 `,
   }
 
-  const run = async (touched: string[]) => {
+  // `apart` runs as a second bun pass after the rest, as the sandbox runs its SERIAL files
+  const run = async (touched: string[], apart: string[] = []) => {
     const dir = mkdtempSync(join(tmpdir(), "touched-green-retry-"))
     for (const [name, text] of Object.entries(FIXTURES)) writeFileSync(join(dir, name), text)
-    const ran: string[][] = []
+    const pass = (files: string[]) => {
+      const out = Bun.spawnSync(["bun", "test", ...files.map((f) => `./${f}`)], { cwd: dir })
+      return { code: out.exitCode ?? 1, output: out.stdout.toString() + out.stderr.toString() }
+    }
+    const stub = io(dir, {
+      tests: (files) => {
+        const passes = [
+          files.filter((f) => !apart.includes(f)),
+          files.filter((f) => apart.includes(f)),
+        ]
+        const runs = passes.filter((p) => p.length > 0).map(pass)
+        return {
+          code: runs.find((r) => r.code !== 0)?.code ?? 0,
+          output: runs.map((r) => r.output).join("\n"),
+        }
+      },
+      touched: () => touched,
+    })
     const said: string[] = []
     const log = spyOn(console, "log").mockImplementation((text) => said.push(String(text)))
     const error = spyOn(console, "error").mockImplementation((text) => said.push(String(text)))
     try {
-      const code = await markGreen({
-        changed: () => ["packages/scripts/src/a.ts"],
-        dirty: () => false,
-        gitDir: () => dir,
-        head: () => HEAD,
-        tests: (files) => {
-          ran.push(files)
-          const out = Bun.spawnSync(["bun", "test", ...files.map((f) => `./${f}`)], { cwd: dir })
-          return { code: out.exitCode ?? 1, output: out.stdout.toString() + out.stderr.toString() }
-        },
-        text: () => "",
-        timings: () => ({}),
-        touched: () => touched,
-      })
+      const code = await markGreen(stub)
       const mark = Bun.file(join(dir, MARK))
-      return { code, marked: await mark.exists(), ran, said: said.join("\n") }
+      return { code, marked: await mark.exists(), ran: stub.ran, said: said.join("\n") }
     } finally {
       log.mockRestore()
       error.mockRestore()
@@ -299,32 +312,66 @@ test("waits on a slow call", async () => {
     ])
   })
 
-  test("a retried chunk runs its Python tests after, since the sandbox skips them once bun fails", async () => {
+  test("a timed-out row beside a pass that ended with no summary, a test's process.exit, stays red with no retry", async () => {
+    const result = await run(["once.test.ts", "exit.test.ts"], ["exit.test.ts"])
+    expect(result.ran).toEqual([["once.test.ts", "exit.test.ts"]])
+    expect(result.code).toBe(1)
+    expect(result.marked).toBe(false)
+    expect(result.said).not.toContain("retry")
+  }, 60_000)
+
+  test("a timed-out row beside a pass the sandbox killed at its deadline stays red with no retry", async () => {
     const dir = mkdtempSync(join(tmpdir(), "touched-green-"))
-    const ran: string[][] = []
+    const output = [
+      "bun test v1.4.5 (a7733435c) 4x PARALLEL",
+      "",
+      "tests/b.test.ts:",
+      "test-sandbox: parallel pass passed its deadline (1200s): 1 of 1 files ran (0 finished, 1 still running: tests/b.test.ts); 0 never started",
+      "bun test v1.4.5 (a7733435c)",
+      "",
+      "tests/a.test.ts:",
+      "(fail) slow [5001.00ms]",
+      "  ^ this test timed out after 5000ms.",
+      "",
+      " 0 pass",
+      " 1 fail",
+      "Ran 1 test across 1 file. [5.10s]",
+    ].join("\n")
+    const stub = io(dir, { tests: (files) => (files.length > 1 ? { code: 124, output } : GREEN) })
     const log = spyOn(console, "log").mockImplementation(() => {})
     const error = spyOn(console, "error").mockImplementation(() => {})
     try {
-      const code = await markGreen({
-        changed: () => ["packages/scripts/src/a.ts"],
-        dirty: () => false,
-        gitDir: () => dir,
-        head: () => HEAD,
-        tests: (files) => {
-          ran.push(files)
-          if (ran.length > 1) return GREEN
-          return {
-            code: 1,
-            output:
-              "tests/a.test.ts:\n(fail) slow [30001.00ms]\n  ^ this test timed out after 30000ms.\n\n 0 pass\n 1 fail\n",
-          }
-        },
-        text: () => "",
-        timings: () => ({}),
-        touched: () => ["tests/a.test.ts", "tests/test_b.py"],
-      })
-      expect(code).toBe(0)
-      expect(ran).toEqual([
+      expect(await markGreen(stub)).toBe(124)
+      expect(stub.ran).toEqual([["tests/a.test.ts", "tests/b.test.ts"]])
+      expect(
+        failedRows(output.replace(/^bun test v.* PARALLEL$/m, ""), [
+          "tests/a.test.ts",
+          "tests/b.test.ts",
+        ]),
+      ).toBeNull()
+    } finally {
+      log.mockRestore()
+      error.mockRestore()
+      rmSync(dir, { force: true, recursive: true })
+    }
+  })
+
+  test("a retried chunk runs its Python tests after, since the sandbox skips them once bun fails", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "touched-green-"))
+    const first = {
+      code: 1,
+      output:
+        "tests/a.test.ts:\n(fail) slow [30001.00ms]\n  ^ this test timed out after 30000ms.\n\n 0 pass\n 1 fail\n",
+    }
+    const stub = io(dir, {
+      tests: (files) => (files.length > 1 ? first : GREEN),
+      touched: () => ["tests/a.test.ts", "tests/test_b.py"],
+    })
+    const log = spyOn(console, "log").mockImplementation(() => {})
+    const error = spyOn(console, "error").mockImplementation(() => {})
+    try {
+      expect(await markGreen(stub)).toBe(0)
+      expect(stub.ran).toEqual([
         ["tests/a.test.ts", "tests/test_b.py"],
         ["tests/a.test.ts"],
         ["tests/test_b.py"],
