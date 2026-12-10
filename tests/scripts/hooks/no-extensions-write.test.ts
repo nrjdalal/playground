@@ -395,7 +395,7 @@ describe("a direct write into the extensions root is refused, naming the owner's
     60_000,
   )
 
-  // each variable read once: canary's reread every variable before each command, past 40 million steps at the cap; at 4 times the length this takes x3.9 the steps, a quadratic stub x16, so no load or wall-clock limit decides it
+  // each variable read once: canary's reread every variable before each command, past 40 million steps at the cap; at 4 times the length this takes x3.9 the steps, a quadratic stub x13, so no load or wall-clock limit decides it
   test.each([
     ["nothing", ""],
     ["a program", "true; "],
@@ -4320,3 +4320,29 @@ describe("a -c script's moved positional parameters", () => {
     expect(await bash("zsh -c 'argv[1]=/tmp/w/x; cat $1' _ /tmp/a", "/usr")).toBeUndefined()
   })
 })
+
+const pg3407Scan = (command: string, times: number) => {
+  for (let k = 0; k < times; k++)
+    for (let i = 0; i < command.length; i++)
+      if (command[i] === "}") for (let j = i; j >= 0 && command[j] !== "{"; j--);
+}
+test("PG-3407 measure, removed before review", async () => {
+  const read = (command: string) => bash(command, "/tmp", 120_000)
+  const braces = (count: number) => `${"ls; }\n".repeat(count)}playground ext sync`
+  for (const [short, long] of [
+    [1_250, 20_000],
+    [2_500, 40_000],
+  ]) {
+    await overLength(read, braces(short), braces(long))
+    for (const times of [1, 4])
+      await overLength(
+        async (c) => {
+          const v = await read(c)
+          pg3407Scan(c, times)
+          return v
+        },
+        braces(short),
+        braces(long),
+      )
+  }
+}, 0)

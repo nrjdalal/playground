@@ -46,6 +46,7 @@ export async function overLength(
     await check(long)
     large = Math.min(large, cpu() - started)
   }
+  console.log("PG-3407 overLength", short.length, long.length, small, large, large / small)
   return large / small
 }
 
