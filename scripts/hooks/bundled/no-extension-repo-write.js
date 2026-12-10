@@ -10655,6 +10655,13 @@ var origins = new Map;
 if (false)
   ;
 
+// packages/scripts/src/stuck-alert.ts
+var HEAD_BYTES = 64 * 1024;
+var TAIL_BYTES = 256 * 1024;
+var META = new Set(["description", "run_in_background", "timeout"]);
+var WAITER_GRACE_MS = 5 * 60000;
+if (false) {}
+
 // scripts/hooks/no-protected-push.ts
 var PROTECTED = new Set(["canary", "main"]);
 var PUSH_TAKES = new Set([
@@ -10739,6 +10746,13 @@ var PINNED_FLAGS = new Set([
   "-F",
   "-R",
   "-s"
+]);
+var MUTATIONS = new Set([
+  "addPullRequestReviewThreadReply",
+  "dequeuePullRequest",
+  "markPullRequestReadyForReview",
+  "minimizeComment",
+  "resolveReviewThread"
 ]);
 
 // scripts/hooks/read-only.ts

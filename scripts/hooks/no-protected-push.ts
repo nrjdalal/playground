@@ -1,7 +1,9 @@
 // A check for the factory's sessions, run on Bash by guards.ts and on the GitHub tools by no-playground-leak's process, so it has no main block of its own: refuses a git push, a hand-run gh pr merge (the Builder's one form aside), a gh api or GitHub tool write, and a GraphQL merge or ref move (on any repository) that writes main or canary of the factory's repository (factory.repo, else the main checkout's origin), since canary takes a pull request only through pr:merge or merge-on-ready and main moves only through the ship step's ship:merge, both of which merge through GitHub and run no git push of their own. A push it cannot read (a ref, a remote or a folder built at run time, an option it does not know, a branch an earlier command in the call may switch) is refused when it may land there; any other push passes.
 import "../../packages/env/src/aliases"
+import { dispatcherOf } from "../../packages/config/src/kinds"
 import { dataDir } from "../../packages/env/src/data-dir"
 import { factoryRepo } from "../../packages/scripts/src/playground/setting"
+import { liveNames, queueLine, rosterAgents } from "../../packages/scripts/src/stuck-alert"
 import { readPolicyOrDefaults } from "../../packages/settings/src/rendered"
 import { implicitRepos, remoteRepo, type Repo, repoOf } from "./github"
 import { REF_MOVE } from "./no-prepare-write"
@@ -373,6 +375,39 @@ const PINNED_FLAGS = new Set([
   "-R",
   "-s",
 ])
+// The gh api writes a session may send to the factory's repository, each a method and a path under repos/<owner>/<repo>/, measured from the sessions' own calls; every other write there is refused, and restWrite still judges each one listed.
+const API_WRITES: readonly (readonly [string, RegExp])[] = [
+  ["DELETE", /^git\/refs\/heads\/.+$/],
+  ["DELETE", /^issues\/\d+\/labels\/.+$/],
+  ["DELETE", /^issues\/comments\/\d+$/],
+  ["PATCH", /^issues\/\d+$/],
+  ["PATCH", /^issues\/comments\/\d+$/],
+  ["PATCH", /^pulls\/\d+$/],
+  ["PATCH", /^pulls\/comments\/\d+$/],
+  ["POST", /^actions\/runs\/\d+\/(?:approve|cancel|force-cancel)$/],
+  ["POST", /^git\/refs$/],
+  ["POST", /^issues$/],
+  ["POST", /^issues\/\d+\/comments$/],
+  ["POST", /^issues\/\d+\/labels$/],
+  ["POST", /^pulls$/],
+  ["POST", /^pulls\/\d+\/comments$/],
+  ["POST", /^pulls\/\d+\/comments\/\d+\/replies$/],
+  ["POST", /^pulls\/\d+\/reviews$/],
+]
+// The GraphQL mutations a session may run, measured from the sessions' own calls; the list holds on every repository, since a node id names none.
+const MUTATIONS = new Set([
+  "addPullRequestReviewThreadReply",
+  "dequeuePullRequest",
+  "markPullRequestReadyForReview",
+  "minimizeComment",
+  "resolveReviewThread",
+])
+const ADD_ROUTE =
+  "To allow it, a PR adds its line to that list, and the line goes to your lead as a gated line for the dispatcher's ruling."
+// A refusal of a mutation off the list, which check() reads to tell the dispatcher.
+const OFF_LIST = /runs the mutation (\w+), which is not on/
+// How long check() waits on the dispatcher's line before it answers without it.
+export const TELL_MS = 1000
 
 const named = (repo: Repo | undefined, factory: string): boolean =>
   !!repo && `${repo.owner}/${repo.repo}`.toLowerCase() === factory
@@ -634,6 +669,108 @@ const apiPath = (endpoint: string): string =>
       .split(/[?#]/)[0]!,
   ).replace(/\/+$/, "")
 
+// A path as GitHub routes it: every percent escape decoded, byte by byte until none is left, split at / and \, empty segments dropped and . and .. resolved, since GitHub resolves them before it routes; dotted when it held one.
+function routed(path: string): { dotted: boolean; path: string } {
+  let text = path
+  for (let k = 0; k < 8 && /%[0-9a-f]{2}/i.test(text); k++)
+    text = text.replace(/%([0-9a-f]{2})/gi, (_, hex: string) =>
+      String.fromCharCode(parseInt(hex, 16)),
+    )
+  const out: string[] = []
+  let dotted = false
+  for (const segment of text.split(/[/\\]/)) {
+    if (segment === "." || segment === "..") {
+      dotted = true
+      if (segment === "..") out.pop()
+    } else if (segment !== "") out.push(segment)
+  }
+  return { dotted, path: out.join("/") }
+}
+
+const REPO_PATH = /^repos\/([^/]+)\/([^/]+)(?:\/(.*))?$/i
+
+// The top-level fields of each mutation a GraphQL document runs, its strings and comments skipped, or undefined when it does not read: an open string or brace, or a fragment in a mutation's selection, which may hold any field.
+function mutationsOf(document: string): string[] | undefined {
+  const tokens: string[] = []
+  const name = /[A-Za-z_]\w*/y
+  for (let i = 0; i < document.length;) {
+    const c = document[i]!
+    if (c === "#") {
+      while (i < document.length && document[i] !== "\n" && document[i] !== "\r") i++
+    } else if (document.startsWith('"""', i)) {
+      let j = i + 3
+      while (j < document.length && !document.startsWith('"""', j))
+        j += document.startsWith('\\"""', j) ? 4 : 1
+      if (j >= document.length) return
+      i = j + 3
+    } else if (c === '"') {
+      let j = i + 1
+      while (j < document.length && document[j] !== '"' && document[j] !== "\n")
+        j += document[j] === "\\" ? 2 : 1
+      if (document[j] !== '"') return
+      i = j + 1
+    } else if (document.startsWith("...", i)) {
+      tokens.push("...")
+      i += 3
+    } else {
+      name.lastIndex = i
+      const word = name.exec(document)?.[0]
+      if (word) tokens.push(word)
+      else if ("{}():@".includes(c)) tokens.push(c)
+      i += word?.length ?? 1
+    }
+  }
+  const found: string[] = []
+  let depth = 0
+  let paren = 0
+  let kind: string | undefined
+  let op: string | undefined
+  for (const [k, t] of tokens.entries()) {
+    if (paren > 0 || t === "(") {
+      paren += t === "(" ? 1 : t === ")" ? -1 : 0
+      continue
+    }
+    if (t === ")") return
+    if (t === "{") {
+      if (depth++ === 0) op = kind ?? "query"
+      continue
+    }
+    if (t === "}") {
+      if (--depth < 0) return
+      if (depth === 0) kind = op = undefined
+      continue
+    }
+    if (depth === 0) {
+      if (["fragment", "mutation", "query", "subscription"].includes(t)) kind ??= t
+      continue
+    }
+    if (op !== "mutation" || depth !== 1) continue
+    if (t === "...") return
+    if (tokens[k - 1] === "@" || tokens[k + 1] === ":" || !/^[A-Za-z_]/.test(t)) continue
+    found.push(t)
+  }
+  return depth === 0 && paren === 0 ? found : undefined
+}
+
+// The GraphQL documents a call sends: each query text, and an --input's JSON query; undefined when an --input is no JSON object, or its query no text.
+function documentsOf(queries: Text[], inputs: Text[]): string[] | undefined {
+  const documents = queries.map((t) => t.value)
+  for (const input of inputs) {
+    let body: unknown
+    try {
+      body = JSON.parse(input.value)
+    } catch {
+      return
+    }
+    if (typeof body !== "object" || body === null || Array.isArray(body)) return
+    const { query } = body as { query?: unknown }
+    if (query === undefined) continue
+    if (typeof query !== "string") return
+    documents.push(query)
+  }
+  return documents
+}
+
 // A gh api write that moves main or canary of the factory's repository, or a GraphQL mutation that merges or moves a ref anywhere, since a node id names no repository; under xargs `fed` is a reading of its input (xargsFed): a text it reads is judged as the words it fills, and one it cannot read may give the endpoint, or, appended or in place of a replace string that is a word of its own (`adds`), the method or a field past the typed ones, since gh takes the last; in place of a replace string inside a field word it may give that field, and inside the endpoint of a write it builds the endpoint.
 async function judgeApi(
   rest: Word[],
@@ -670,42 +807,47 @@ async function judgeApi(
   const held = (w: Word) => !!fed?.unread && strings.some((s) => !!s && w.value.includes(s))
   const added = adds ?? (rest.some((w) => w !== endpoint && held(w)) ? fed?.unread : undefined)
   const path = apiPath(endpoint.value)
-  if (path === "graphql" || path === "api/graphql") {
+  if (/^(?:api\/)?graphql$/i.test(routed(path).path)) {
     // the query field, xargs' appended words, and an --input's JSON, each of which may carry the mutation
-    const texts = [
-      ...request.fields.filter((f) => f.key === "query" || f.key === "body").map((f) => f.text),
-      ...request.inputs,
-    ]
-    const blind = texts.some(unreadable)
-    const mutation = texts.map((t) => REF_MOVE.exec(t.value)?.[0]).find(Boolean)
-    if (mutation)
-      return `no-protected-push hook refuses this gh api graphql call: it runs ${mutation}, which merges a pull request or moves a branch, and a node id names no repository, so the hook cannot tell it from a write to main or canary. Merge through gh pr merge's own route, bun run pr:merge <n>, and move a branch with git push.`
-    if (!blind) return
-    return `no-protected-push hook refuses this gh api graphql call: it sends a query the hook cannot read, which may merge a pull request or move a branch. ${UNREAD_FIX}`
+    const queries = request.fields
+      .filter((f) => f.key === "query" || f.key === "body")
+      .map((f) => f.text)
+    const readable = (t: Text) => !unreadable(t)
+    const documents = documentsOf(queries.filter(readable), request.inputs.filter(readable))
+    const runs = documents?.map(mutationsOf)
+    const off = runs?.flatMap((names) => names ?? []).find((n) => !MUTATIONS.has(n))
+    if (off && REF_MOVE.test(off))
+      return `no-protected-push hook refuses this gh api graphql call: it runs ${off}, which merges a pull request or moves a branch, and a node id names no repository, so the hook cannot tell it from a write to main or canary. Merge through gh pr merge's own route, bun run pr:merge <n>, and move a branch with git push.`
+    if (off)
+      return `no-protected-push hook refuses this gh api graphql call: it runs the mutation ${off}, which is not on the hook's list of GraphQL mutations (MUTATIONS in scripts/hooks/no-protected-push.ts), and a node id names no repository, so the list holds on every one. ${ADD_ROUTE}`
+    if (runs?.every(Boolean) && [...queries, ...request.inputs].every(readable)) return
+    return `no-protected-push hook refuses this gh api graphql call: it sends a query the hook cannot read, which may run any mutation. ${UNREAD_FIX}`
   }
   const read = method === "GET" || method === "HEAD"
   if (read && !adds) return
+  // a method holding a replace string is xargs' input's, unread in the typed words alone too
+  const input = fed?.unread ?? `what xargs puts in place of ${strings.filter(Boolean).join(" or ")}`
   const given = (value: string) =>
-    !!fed?.unread && strings.some((s) => !!s && value.includes(s.toUpperCase()))
+    (!!fed?.unread || (!fed && !!xargs)) &&
+    strings.some((s) => !!s && value.includes(s.toUpperCase()))
   const call = read
     ? `call, whose method ${adds} may set past its -X,`
     : given(method)
-      ? `call, whose method ${fed!.unread} gives,`
+      ? `call, whose method ${input} gives,`
       : `${method} call`
   if (unreadable(endpoint))
     return `no-protected-push hook refuses this gh api ${call}: its endpoint is built at run time, so it may write main or canary of ${place}. ${UNREAD_FIX}`
-  const typedRepo = /^repos\/([^/]+)\/([^/]+)\//.exec(path)
-  // the method of the typed words alone, since a filled endpoint is one word and adds no field
+  // the method of the typed words alone, since a filled endpoint is one word and adds no field; an input anywhere in a write's endpoint may move it to any repository, past a literal repos/<owner>/<repo>/ too, since GitHub resolves a `..` it gives
   const own = held(endpoint) ? (await ghApi(rest, cmd, env, undefined))?.method : "GET"
-  const builds = own !== "GET" && own !== "HEAD"
-  const built = `no-protected-push hook refuses this gh api ${call}: ${fed?.unread} builds its endpoint, so it may write main or canary of ${place}. ${XARGS_API_FIX}`
-  // an input past a literal repos/<owner>/<repo>/ stays in that repository, since GitHub resolves no `..` in a path; one in the host or the prefix the path drops may move it
-  const lead = /^(?:https?:\/\/[^/]*)?\/*(?:api\/v3\/)?/i.exec(endpoint.value)![0]
-  if (
-    builds &&
-    (!typedRepo || strings.some((s) => !!s && `${lead}${typedRepo[1]}/${typedRepo[2]}`.includes(s)))
+  if (own !== "GET" && own !== "HEAD")
+    return `no-protected-push hook refuses this gh api ${call}: ${fed?.unread} builds its endpoint, so it may write main or canary of ${place}. ${XARGS_API_FIX}`
+  // a method from an -X or --method word the hook cannot read, which ghApi reads as POST
+  const methodUnread = rest.some(
+    (w, k) =>
+      (/^(?:-X|--method)$/.test(w.value) && !!rest[k + 1] && unreadable(rest[k + 1]!)) ||
+      (/^(?:-X.|--method=)/.test(w.value) && unreadable(w)),
   )
-    return built
+  const sure = !read && !given(method) && !methodUnread
   // {branch} is the folder's checked-out branch, read before the call runs, as a push's is; unknown in a folder the hook cannot place, after a command that may switch it, under a git variable, or on no branch
   let head: { branch?: string } | undefined
   const branch = () =>
@@ -716,20 +858,30 @@ async function judgeApi(
   // a folder with no remote gives no repository to fill from, so the call is judged once with it unplaced
   const repos = owned ? GH_DEFAULT(env, parsed.local) : []
   for (const repo of repos.length > 0 ? repos : [undefined]) {
-    const m = /^repos\/([^/]+)\/([^/]+)\/(.+)$/.exec(apiPath(filled(endpoint, repo, branch).value))
-    if (!m) continue
-    if (!mayBe([marked(m[1]! + m[2]!) ? undefined : { owner: m[1]!, repo: m[2]! }], factory))
-      continue
-    if (builds) return built
+    const typed = apiPath(filled(endpoint, repo, branch).value)
+    const { dotted, path: at } = routed(typed)
+    const mayHit = (m: RegExpExecArray | null) =>
+      !!m && mayBe([marked(m[1]! + m[2]!) ? undefined : { owner: m[1]!, repo: m[2]! }], factory)
+    // a dot segment is judged both as typed and as GitHub resolves it, since gh may send it either way
+    if (dotted && (mayHit(REPO_PATH.exec(at)) || mayHit(REPO_PATH.exec(typed))))
+      return `no-protected-push hook refuses this gh api ${call}: its path holds a . or .. segment, which GitHub resolves before it routes, so it may write main or canary of ${place}. Spell the path with no dot segment.`
+    if (/^repositories\//i.test(at))
+      return `no-protected-push hook refuses this gh api ${call}: repositories/<id>/ names a repository by its id, which the hook cannot place, so it may write main or canary of ${place}. Spell it as repos/<owner>/<repo>/.`
+    const m = REPO_PATH.exec(at)
+    if (!mayHit(m)) continue
+    const tail = m![3] ?? ""
     const fields = request.fields.map((f) => ({ ...f, text: filled(f.text, repo, branch) }))
-    const what = restWrite(m[3]!, { ...request, fields }, added)
-    if (!what) continue
-    const fix = /^pulls\/[^/]+\/merge$/.test(m[3]!)
-      ? MERGE_FIX
-      : /^(?:branches|rulesets)(?:\/|$)/.test(m[3]!)
-        ? GUARD_FIX
-        : FIX
-    return `no-protected-push hook refuses this gh api ${call}: ${what} of ${place}. ${ROUTE} ${fix}`
+    const what = restWrite(tail, { ...request, fields }, added)
+    if (what) {
+      const fix = /^pulls\/[^/]+\/merge$/.test(tail)
+        ? MERGE_FIX
+        : /^(?:branches|rulesets)(?:\/|$)/.test(tail)
+          ? GUARD_FIX
+          : FIX
+      return `no-protected-push hook refuses this gh api ${call}: ${what} of ${place}. ${ROUTE} ${fix}`
+    }
+    if (!sure || !API_WRITES.some(([verb, shape]) => verb === method && shape.test(tail)))
+      return `no-protected-push hook refuses this gh api ${call}: ${sure ? method : "a write, whose method it cannot read,"} to ${tail ? `${tail} of ${place}` : place} is not on the hook's list of gh api writes (API_WRITES in scripts/hooks/no-protected-push.ts). ${ADD_ROUTE}`
   }
 }
 
@@ -850,18 +1002,53 @@ async function inspect(
   return run(lex(command, env.known), env, visit)
 }
 
-export const TELL_MS = 1000
-
 // Fails closed only on a call that names a push or another route it reads (a merge, a ref, a file write, GraphQL): an error on any other call lets it run, so a parser bug cannot block every Bash command.
 export async function check(
   raw: string,
   environment: Environment = process.env,
   checkout?: string,
 ): Promise<string | undefined> {
+  let verdict: string | undefined
   try {
-    return await inspect(raw, environment, checkout)
+    verdict = await inspect(raw, environment, checkout)
   } catch (error) {
     if (!/push|merge|refs|contents|graphql|_file/i.test(raw)) return
     return `no-protected-push hook could not read this call (${error}), which names a route onto main or canary, so it refuses it. ${FIX}`
+  }
+  const mutation = verdict && OFF_LIST.exec(verdict)?.[1]
+  if (mutation && (await tell(raw, environment, mutation)))
+    return `${verdict} The dispatcher has a line about this refusal.`
+  return verdict
+}
+
+// Queues one line to the dispatcher for a mutation off the list, so a step that needs a new one gets a ruling at once: true once queued, false when the write fails or takes past `ms`, which leaves the verdict as it was.
+export async function tell(
+  raw: string,
+  environment: Environment,
+  mutation: string,
+  ms = TELL_MS,
+): Promise<boolean> {
+  const write = (async () => {
+    const { cwd, session_id: id } = JSON.parse(raw) as Record<string, unknown>
+    const live = await liveNames(environment)
+    const who = [...live].find(([, entry]) => entry.sessionId === id)?.[0] ?? "a session"
+    const to = dispatcherOf(await rosterAgents(environment), 1)
+    const where = typeof cwd === "string" ? ` in ${cwd}` : ""
+    await queueLine(
+      environment,
+      "hook-refusal",
+      to,
+      `no-protected-push refused ${who}${where} the GraphQL mutation ${mutation}, which is not on its list; a PR that adds it to MUTATIONS in scripts/hooks/no-protected-push.ts allows it, ruled as a gated line.`,
+    )
+    return true
+  })().catch(() => false)
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const late = new Promise<false>((done) => {
+    timer = setTimeout(() => done(false), ms)
+  })
+  try {
+    return await Promise.race([write, late])
+  } finally {
+    clearTimeout(timer)
   }
 }

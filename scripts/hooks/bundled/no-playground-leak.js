@@ -46,11 +46,12 @@ applyEnvAliases();
 // scripts/hooks/no-playground-leak.ts
 import { AsyncLocalStorage as AsyncLocalStorage3 } from "async_hooks";
 import { existsSync as existsSync3, readdirSync as readdirSync2, readFileSync as readFileSync3, statSync as statSync2 } from "fs";
-import { basename as basename2, join as join7 } from "path";
+import { basename as basename2, join as join8 } from "path";
 
 // packages/env/src/data-dir.ts
 import { homedir } from "os";
 import { isAbsolute, join, resolve } from "path";
+var configDirOf = (env = process.env) => env.CLAUDE_CONFIG_DIR || join(homedir(), ".claude");
 var dataDirOf = (env, home = env.HOME || homedir()) => {
   const named = env.PLAYGROUND_DATA_DIR;
   if (!named)
@@ -6243,11 +6244,33 @@ var namedKinds = () => {
   ]);
 };
 var placedKindOfName = (name) => kindOfName(name) ?? namedKinds().get(name) ?? null;
+var slotOfName = (name) => {
+  const kinds = namedKinds();
+  if (name.endsWith("-2") && kinds.get(name.slice(0, -2)) === "dispatcher")
+    return 2;
+  return kinds.get(name) === "dispatcher" ? 1 : null;
+};
 function roleOfName(name) {
   const kind = placedKindOfName(name);
   return kind ? FACTORY_ROLE_OF_KIND[kind] : "";
 }
 var SEATLESS = new Set(["ended", "parked"]);
+var seatedOf = (agents, kind) => (Array.isArray(agents) ? agents : []).flatMap((agent) => {
+  if (typeof agent !== "object" || agent === null)
+    return [];
+  const {
+    kind: given,
+    name,
+    slot,
+    status
+  } = agent;
+  if (typeof name !== "string" || (isRosterKind(given) ? given : placedKindOfName(name)) !== kind)
+    return [];
+  return SEATLESS.has(String(status)) ? [] : [{ name, slot, starting: status === "starting" }];
+});
+var newestOf = (held) => held.findLast((entry) => !entry.starting)?.name ?? held.at(-1)?.name;
+var dispatcherSeatOf = (agents, slot) => newestOf(seatedOf(agents, "dispatcher").filter((entry) => Number(entry.slot ?? slotOfName(entry.name) ?? 1) === slot));
+var dispatcherOf = (agents, slot) => dispatcherSeatOf(agents, slot) ?? `${getSessionNames().names.dispatcher}${slot === 1 ? "" : "-2"}`;
 
 // scripts/hooks/role.ts
 var MANAGER_ROLES = new Set(["dispatcher", "lead", "manager"]);
@@ -10805,6 +10828,44 @@ var factoryRepo = (settings, checkout = CHECKOUT) => factorySettings.get(setting
 if (false)
   ;
 
+// packages/scripts/src/stuck-alert.ts
+import { appendFile, mkdir, readdir } from "fs/promises";
+import { join as join7 } from "path";
+var HEAD_BYTES = 64 * 1024;
+var TAIL_BYTES = 256 * 1024;
+var META = new Set(["description", "run_in_background", "timeout"]);
+var rosterAgents = async (environment) => {
+  const roster = await Bun.file(join7(dataDir(environment), "roster.json")).json().catch(() => null);
+  return Array.isArray(roster?.agents) ? roster.agents : [];
+};
+async function liveNames(environment) {
+  const dir = join7(configDirOf(environment), "sessions");
+  const live = new Map;
+  for (const file of await readdir(dir).catch(() => [])) {
+    if (!file.endsWith(".json"))
+      continue;
+    try {
+      const entry = await Bun.file(join7(dir, file)).json();
+      if (typeof entry.name !== "string" || typeof entry.sessionId !== "string")
+        continue;
+      if (typeof entry.pid !== "number")
+        continue;
+      process.kill(entry.pid, 0);
+      live.set(entry.name, { pid: entry.pid, sessionId: entry.sessionId });
+    } catch {}
+  }
+  return live;
+}
+async function queueLine(environment, job, to, text, now = new Date) {
+  const outbox = join7(dataDir(environment), "ops", "outbox");
+  await mkdir(outbox, { recursive: true });
+  const at = now.toISOString().replace(/\.\d{3}Z$/, "Z");
+  await appendFile(join7(outbox, `ops-${job}.jsonl`), `${JSON.stringify({ at, job, text, to })}
+`);
+}
+var WAITER_GRACE_MS = 5 * 60000;
+if (false) {}
+
 // scripts/hooks/no-protected-push.ts
 var PROTECTED = new Set(["canary", "main"]);
 var PUSH_TAKES = new Set([
@@ -11072,6 +11133,34 @@ var PINNED_FLAGS = new Set([
   "-R",
   "-s"
 ]);
+var API_WRITES = [
+  ["DELETE", /^git\/refs\/heads\/.+$/],
+  ["DELETE", /^issues\/\d+\/labels\/.+$/],
+  ["DELETE", /^issues\/comments\/\d+$/],
+  ["PATCH", /^issues\/\d+$/],
+  ["PATCH", /^issues\/comments\/\d+$/],
+  ["PATCH", /^pulls\/\d+$/],
+  ["PATCH", /^pulls\/comments\/\d+$/],
+  ["POST", /^actions\/runs\/\d+\/(?:approve|cancel|force-cancel)$/],
+  ["POST", /^git\/refs$/],
+  ["POST", /^issues$/],
+  ["POST", /^issues\/\d+\/comments$/],
+  ["POST", /^issues\/\d+\/labels$/],
+  ["POST", /^pulls$/],
+  ["POST", /^pulls\/\d+\/comments$/],
+  ["POST", /^pulls\/\d+\/comments\/\d+\/replies$/],
+  ["POST", /^pulls\/\d+\/reviews$/]
+];
+var MUTATIONS = new Set([
+  "addPullRequestReviewThreadReply",
+  "dequeuePullRequest",
+  "markPullRequestReadyForReview",
+  "minimizeComment",
+  "resolveReviewThread"
+]);
+var ADD_ROUTE = "To allow it, a PR adds its line to that list, and the line goes to your lead as a gated line for the dispatcher's ruling.";
+var OFF_LIST = /runs the mutation (\w+), which is not on/;
+var TELL_MS = 1000;
 var named = (repo, factory) => !!repo && `${repo.owner}/${repo.repo}`.toLowerCase() === factory;
 var mayBe = (repos, factory) => !factory || repos.some((repo) => repo === undefined || named(repo, factory));
 var GH_DEFAULT = (env, local) => env.cwd || local.has("GH_REPO") || env.vars.has("GH_REPO") || env.process.GH_REPO ? implicitRepos(env, local) : [undefined];
@@ -11259,6 +11348,119 @@ var decoded = (path) => {
   }
 };
 var apiPath = (endpoint) => decoded(endpoint.replace(/^https?:\/\/[^/]+/i, "").replace(/^\/+/, "").replace(/^api\/v3\//, "").split(/[?#]/)[0]).replace(/\/+$/, "");
+function routed(path) {
+  let text = path;
+  for (let k = 0;k < 8 && /%[0-9a-f]{2}/i.test(text); k++)
+    text = text.replace(/%([0-9a-f]{2})/gi, (_, hex) => String.fromCharCode(parseInt(hex, 16)));
+  const out = [];
+  let dotted = false;
+  for (const segment of text.split(/[/\\]/)) {
+    if (segment === "." || segment === "..") {
+      dotted = true;
+      if (segment === "..")
+        out.pop();
+    } else if (segment !== "")
+      out.push(segment);
+  }
+  return { dotted, path: out.join("/") };
+}
+var REPO_PATH = /^repos\/([^/]+)\/([^/]+)(?:\/(.*))?$/i;
+function mutationsOf(document) {
+  const tokens = [];
+  const name = /[A-Za-z_]\w*/y;
+  for (let i = 0;i < document.length; ) {
+    const c = document[i];
+    if (c === "#") {
+      while (i < document.length && document[i] !== `
+` && document[i] !== "\r")
+        i++;
+    } else if (document.startsWith('"""', i)) {
+      let j = i + 3;
+      while (j < document.length && !document.startsWith('"""', j))
+        j += document.startsWith('\\"""', j) ? 4 : 1;
+      if (j >= document.length)
+        return;
+      i = j + 3;
+    } else if (c === '"') {
+      let j = i + 1;
+      while (j < document.length && document[j] !== '"' && document[j] !== `
+`)
+        j += document[j] === "\\" ? 2 : 1;
+      if (document[j] !== '"')
+        return;
+      i = j + 1;
+    } else if (document.startsWith("...", i)) {
+      tokens.push("...");
+      i += 3;
+    } else {
+      name.lastIndex = i;
+      const word = name.exec(document)?.[0];
+      if (word)
+        tokens.push(word);
+      else if ("{}():@".includes(c))
+        tokens.push(c);
+      i += word?.length ?? 1;
+    }
+  }
+  const found = [];
+  let depth = 0;
+  let paren = 0;
+  let kind;
+  let op;
+  for (const [k, t] of tokens.entries()) {
+    if (paren > 0 || t === "(") {
+      paren += t === "(" ? 1 : t === ")" ? -1 : 0;
+      continue;
+    }
+    if (t === ")")
+      return;
+    if (t === "{") {
+      if (depth++ === 0)
+        op = kind ?? "query";
+      continue;
+    }
+    if (t === "}") {
+      if (--depth < 0)
+        return;
+      if (depth === 0)
+        kind = op = undefined;
+      continue;
+    }
+    if (depth === 0) {
+      if (["fragment", "mutation", "query", "subscription"].includes(t))
+        kind ??= t;
+      continue;
+    }
+    if (op !== "mutation" || depth !== 1)
+      continue;
+    if (t === "...")
+      return;
+    if (tokens[k - 1] === "@" || tokens[k + 1] === ":" || !/^[A-Za-z_]/.test(t))
+      continue;
+    found.push(t);
+  }
+  return depth === 0 && paren === 0 ? found : undefined;
+}
+function documentsOf(queries, inputs) {
+  const documents = queries.map((t) => t.value);
+  for (const input of inputs) {
+    let body;
+    try {
+      body = JSON.parse(input.value);
+    } catch {
+      return;
+    }
+    if (typeof body !== "object" || body === null || Array.isArray(body))
+      return;
+    const { query } = body;
+    if (query === undefined)
+      continue;
+    if (typeof query !== "string")
+      return;
+    documents.push(query);
+  }
+  return documents;
+}
 async function judgeApi(rest, cmd, parsed, env, factory, settled, fed) {
   const { xargs } = parsed;
   const typed = await ghApi(rest, cmd, env, fed && !fed.unread ? undefined : xargs);
@@ -11276,33 +11478,33 @@ async function judgeApi(rest, cmd, parsed, env, factory, settled, fed) {
   const held = (w) => !!fed?.unread && strings.some((s) => !!s && w.value.includes(s));
   const added = adds ?? (rest.some((w) => w !== endpoint && held(w)) ? fed?.unread : undefined);
   const path = apiPath(endpoint.value);
-  if (path === "graphql" || path === "api/graphql") {
-    const texts = [
-      ...request.fields.filter((f) => f.key === "query" || f.key === "body").map((f) => f.text),
-      ...request.inputs
-    ];
-    const blind = texts.some(unreadable);
-    const mutation = texts.map((t) => REF_MOVE.exec(t.value)?.[0]).find(Boolean);
-    if (mutation)
-      return `no-protected-push hook refuses this gh api graphql call: it runs ${mutation}, which merges a pull request or moves a branch, and a node id names no repository, so the hook cannot tell it from a write to main or canary. Merge through gh pr merge's own route, bun run pr:merge <n>, and move a branch with git push.`;
-    if (!blind)
+  if (/^(?:api\/)?graphql$/i.test(routed(path).path)) {
+    const queries = request.fields.filter((f) => f.key === "query" || f.key === "body").map((f) => f.text);
+    const readable = (t) => !unreadable(t);
+    const documents = documentsOf(queries.filter(readable), request.inputs.filter(readable));
+    const runs = documents?.map(mutationsOf);
+    const off = runs?.flatMap((names) => names ?? []).find((n) => !MUTATIONS.has(n));
+    if (off && REF_MOVE.test(off))
+      return `no-protected-push hook refuses this gh api graphql call: it runs ${off}, which merges a pull request or moves a branch, and a node id names no repository, so the hook cannot tell it from a write to main or canary. Merge through gh pr merge's own route, bun run pr:merge <n>, and move a branch with git push.`;
+    if (off)
+      return `no-protected-push hook refuses this gh api graphql call: it runs the mutation ${off}, which is not on the hook's list of GraphQL mutations (MUTATIONS in scripts/hooks/no-protected-push.ts), and a node id names no repository, so the list holds on every one. ${ADD_ROUTE}`;
+    if (runs?.every(Boolean) && [...queries, ...request.inputs].every(readable))
       return;
-    return `no-protected-push hook refuses this gh api graphql call: it sends a query the hook cannot read, which may merge a pull request or move a branch. ${UNREAD_FIX}`;
+    return `no-protected-push hook refuses this gh api graphql call: it sends a query the hook cannot read, which may run any mutation. ${UNREAD_FIX}`;
   }
   const read = method === "GET" || method === "HEAD";
   if (read && !adds)
     return;
-  const given = (value) => !!fed?.unread && strings.some((s) => !!s && value.includes(s.toUpperCase()));
-  const call = read ? `call, whose method ${adds} may set past its -X,` : given(method) ? `call, whose method ${fed.unread} gives,` : `${method} call`;
+  const input = fed?.unread ?? `what xargs puts in place of ${strings.filter(Boolean).join(" or ")}`;
+  const given = (value) => (!!fed?.unread || !fed && !!xargs) && strings.some((s) => !!s && value.includes(s.toUpperCase()));
+  const call = read ? `call, whose method ${adds} may set past its -X,` : given(method) ? `call, whose method ${input} gives,` : `${method} call`;
   if (unreadable(endpoint))
     return `no-protected-push hook refuses this gh api ${call}: its endpoint is built at run time, so it may write main or canary of ${place}. ${UNREAD_FIX}`;
-  const typedRepo = /^repos\/([^/]+)\/([^/]+)\//.exec(path);
   const own = held(endpoint) ? (await ghApi(rest, cmd, env, undefined))?.method : "GET";
-  const builds = own !== "GET" && own !== "HEAD";
-  const built = `no-protected-push hook refuses this gh api ${call}: ${fed?.unread} builds its endpoint, so it may write main or canary of ${place}. ${XARGS_API_FIX}`;
-  const lead = /^(?:https?:\/\/[^/]*)?\/*(?:api\/v3\/)?/i.exec(endpoint.value)[0];
-  if (builds && (!typedRepo || strings.some((s) => !!s && `${lead}${typedRepo[1]}/${typedRepo[2]}`.includes(s))))
-    return built;
+  if (own !== "GET" && own !== "HEAD")
+    return `no-protected-push hook refuses this gh api ${call}: ${fed?.unread} builds its endpoint, so it may write main or canary of ${place}. ${XARGS_API_FIX}`;
+  const methodUnread = rest.some((w, k) => /^(?:-X|--method)$/.test(w.value) && !!rest[k + 1] && unreadable(rest[k + 1]) || /^(?:-X.|--method=)/.test(w.value) && unreadable(w));
+  const sure = !read && !given(method) && !methodUnread;
   let head;
   const branch = () => (head ??= {
     branch: env.cwd && settled && !carries(parsed, env) ? checkedOut(env.cwd) : undefined
@@ -11310,19 +11512,25 @@ async function judgeApi(rest, cmd, parsed, env, factory, settled, fed) {
   const owned = [endpoint, ...request.fields.map((f) => f.text)].some((t) => OWNED.test(t.value));
   const repos = owned ? GH_DEFAULT(env, parsed.local) : [];
   for (const repo of repos.length > 0 ? repos : [undefined]) {
-    const m = /^repos\/([^/]+)\/([^/]+)\/(.+)$/.exec(apiPath(filled2(endpoint, repo, branch).value));
-    if (!m)
+    const typed = apiPath(filled2(endpoint, repo, branch).value);
+    const { dotted, path: at } = routed(typed);
+    const mayHit = (m) => !!m && mayBe([marked(m[1] + m[2]) ? undefined : { owner: m[1], repo: m[2] }], factory);
+    if (dotted && (mayHit(REPO_PATH.exec(at)) || mayHit(REPO_PATH.exec(typed))))
+      return `no-protected-push hook refuses this gh api ${call}: its path holds a . or .. segment, which GitHub resolves before it routes, so it may write main or canary of ${place}. Spell the path with no dot segment.`;
+    if (/^repositories\//i.test(at))
+      return `no-protected-push hook refuses this gh api ${call}: repositories/<id>/ names a repository by its id, which the hook cannot place, so it may write main or canary of ${place}. Spell it as repos/<owner>/<repo>/.`;
+    const m = REPO_PATH.exec(at);
+    if (!mayHit(m))
       continue;
-    if (!mayBe([marked(m[1] + m[2]) ? undefined : { owner: m[1], repo: m[2] }], factory))
-      continue;
-    if (builds)
-      return built;
+    const tail = m[3] ?? "";
     const fields = request.fields.map((f) => ({ ...f, text: filled2(f.text, repo, branch) }));
-    const what = restWrite(m[3], { ...request, fields }, added);
-    if (!what)
-      continue;
-    const fix = /^pulls\/[^/]+\/merge$/.test(m[3]) ? MERGE_FIX : /^(?:branches|rulesets)(?:\/|$)/.test(m[3]) ? GUARD_FIX : FIX;
-    return `no-protected-push hook refuses this gh api ${call}: ${what} of ${place}. ${ROUTE} ${fix}`;
+    const what = restWrite(tail, { ...request, fields }, added);
+    if (what) {
+      const fix = /^pulls\/[^/]+\/merge$/.test(tail) ? MERGE_FIX : /^(?:branches|rulesets)(?:\/|$)/.test(tail) ? GUARD_FIX : FIX;
+      return `no-protected-push hook refuses this gh api ${call}: ${what} of ${place}. ${ROUTE} ${fix}`;
+    }
+    if (!sure || !API_WRITES.some(([verb, shape]) => verb === method && shape.test(tail)))
+      return `no-protected-push hook refuses this gh api ${call}: ${sure ? method : "a write, whose method it cannot read,"} to ${tail ? `${tail} of ${place}` : place} is not on the hook's list of gh api writes (API_WRITES in scripts/hooks/no-protected-push.ts). ${ADD_ROUTE}`;
   }
 }
 var isPush = (args) => gitCommand(args).sub?.value === "push";
@@ -11417,12 +11625,37 @@ async function inspect(raw, environment, checkout) {
   return run2(lex(command, env.known), env, visit);
 }
 async function check2(raw, environment = process.env, checkout) {
+  let verdict;
   try {
-    return await inspect(raw, environment, checkout);
+    verdict = await inspect(raw, environment, checkout);
   } catch (error) {
     if (!/push|merge|refs|contents|graphql|_file/i.test(raw))
       return;
     return `no-protected-push hook could not read this call (${error}), which names a route onto main or canary, so it refuses it. ${FIX}`;
+  }
+  const mutation = verdict && OFF_LIST.exec(verdict)?.[1];
+  if (mutation && await tell(raw, environment, mutation))
+    return `${verdict} The dispatcher has a line about this refusal.`;
+  return verdict;
+}
+async function tell(raw, environment, mutation, ms = TELL_MS) {
+  const write = (async () => {
+    const { cwd, session_id: id } = JSON.parse(raw);
+    const live = await liveNames(environment);
+    const who = [...live].find(([, entry]) => entry.sessionId === id)?.[0] ?? "a session";
+    const to = dispatcherOf(await rosterAgents(environment), 1);
+    const where = typeof cwd === "string" ? ` in ${cwd}` : "";
+    await queueLine(environment, "hook-refusal", to, `no-protected-push refused ${who}${where} the GraphQL mutation ${mutation}, which is not on its list; a PR that adds it to MUTATIONS in scripts/hooks/no-protected-push.ts allows it, ruled as a gated line.`);
+    return true;
+  })().catch(() => false);
+  let timer;
+  const late = new Promise((done) => {
+    timer = setTimeout(() => done(false), ms);
+  });
+  try {
+    return await Promise.race([write, late]);
+  } finally {
+    clearTimeout(timer);
   }
 }
 
@@ -12110,9 +12343,9 @@ function chipsSigned(blocks, signature) {
 var escape = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 var HANDLE = /^[a-z\d][\w.-]{1,63}$/i;
 var MAX_ROSTER_BYTES = 1048576;
-var CHECKOUT2 = join7(__CHECKOUT + "/scripts/hooks", "..", "..");
+var CHECKOUT2 = join8(__CHECKOUT + "/scripts/hooks", "..", "..");
 function rosterNames(environment) {
-  const path = join7(dataDirOf(environment), "roster.json");
+  const path = join8(dataDirOf(environment), "roster.json");
   try {
     if (statSync2(path).size > MAX_ROSTER_BYTES)
       return [];
@@ -12129,9 +12362,9 @@ function rosterNames(environment) {
 }
 var notEveryday = (name) => HANDLE.test(name) && !terms.everyday.some((w) => w.toLowerCase() === name.toLowerCase());
 function skillNames(checkout = CHECKOUT2) {
-  const ours = join7(checkout, "skills", "playground");
+  const ours = join8(checkout, "skills", "playground");
   try {
-    return readdirSync2(ours, { withFileTypes: true }).filter((d) => d.isDirectory() && existsSync3(join7(ours, d.name, "SKILL.md"))).map((d) => d.name).filter(notEveryday);
+    return readdirSync2(ours, { withFileTypes: true }).filter((d) => d.isDirectory() && existsSync3(join8(ours, d.name, "SKILL.md"))).map((d) => d.name).filter(notEveryday);
   } catch {
     return [];
   }
@@ -13278,18 +13511,18 @@ function candidate(command) {
   const maybe = state().policy.anyWrite ? MAYBE_ANY : MAYBE;
   return command.includes("$'") || maybe.test(command.replace(/[\\'"]/g, ""));
 }
-async function factoryTerms(environment = process.env, checkout = CHECKOUT2, lists = join7(coreDir(), "lists")) {
-  const loaded = await guardList("no-playground-leak", "playground-terms", isTerms, EMPTY_TERMS, environment, join7(lists, "playground-terms.json"));
+async function factoryTerms(environment = process.env, checkout = CHECKOUT2, lists = join8(coreDir(), "lists")) {
+  const loaded = await guardList("no-playground-leak", "playground-terms", isTerms, EMPTY_TERMS, environment, join8(lists, "playground-terms.json"));
   if (loaded.refusal !== undefined)
     return { refusal: loaded.refusal };
   terms = loaded.list;
   return { pattern: pattern(environment, checkout) };
 }
-async function check3(raw, environment = process.env, checkout = CHECKOUT2, lists = join7(coreDir(), "lists")) {
+async function check3(raw, environment = process.env, checkout = CHECKOUT2, lists = join8(coreDir(), "lists")) {
   const loadedTerms = await factoryTerms(environment, checkout, lists);
   if (loadedTerms.refusal !== undefined)
     return refusedList(raw, loadedTerms.refusal);
-  const loadedCleared = await guardList("no-playground-leak", "slack-cleared", isCleared, {}, environment, join7(lists, "slack-cleared.json"));
+  const loadedCleared = await guardList("no-playground-leak", "slack-cleared", isCleared, {}, environment, join8(lists, "slack-cleared.json"));
   if (loadedCleared.refusal !== undefined)
     return refusedList(raw, loadedCleared.refusal);
   const read = await readPolicy(dataDir(environment));

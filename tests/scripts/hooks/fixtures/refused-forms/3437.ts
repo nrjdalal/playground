@@ -84,7 +84,7 @@ mutation { deleteBranchProtectionRule(input: {branchProtectionRuleId: "x"}) { cl
       ],
       [
         "a protection rule delete through --input's JSON",
-        `echo '{"query": "mutation { deleteBranchProtectionRule(input: {branchProtectionRuleId: \\"x\\"}) { clientMutationId } }"}' | gh api graphql --input -`,
+        `echo '{"query": "mutation { deleteBranchProtectionRule(input: {branchProtectionRuleId: $id}) { clientMutationId } }"}' | gh api graphql --input -`,
       ],
     ],
   },

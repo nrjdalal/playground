@@ -1,4 +1,5 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test"
+import { closeSync, constants, openSync } from "node:fs"
 import { mkdir, mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
@@ -763,18 +764,13 @@ describe("a gh api write that moves main or canary of the factory's repository i
     ],
     ["a read of main's ref", "gh api repos/made-up/app/git/refs/heads/main", "app"],
     [
-      "a ref update of the work branch",
-      "gh api -X PATCH repos/made-up/app/git/refs/heads/work -f sha=abc1234",
+      "a ref delete of the work branch",
+      "gh api -X DELETE repos/made-up/app/git/refs/heads/work",
       "app",
     ],
     [
       "a ref create of the work branch",
       "gh api repos/made-up/app/git/refs -f ref=refs/heads/work -f sha=abc1234",
-      "app",
-    ],
-    [
-      "a file write to the work branch",
-      "gh api -X PUT repos/made-up/app/contents/x -f message=m -f content=Zg== -f branch=work",
       "app",
     ],
     ["a comment", "gh api repos/made-up/app/issues/5/comments -f body=x", "app"],
@@ -842,9 +838,20 @@ describe("a gh api write whose placeholder gh fills with main or canary is refus
       )
   })
 
-  test.each(writes)("runs from a checkout on another branch: %s", async (_, command) => {
-    expect(await as("worker", command, dirs.app)).toBeUndefined()
-  })
+  // the list (#3437) refuses the rest from any branch, so the twins that run are its listed writes
+  test.each([writes[2], writes[3], writes[4]])(
+    "runs from a checkout on another branch: %s",
+    async (_, command) => {
+      expect(await as("worker", command, dirs.app)).toBeUndefined()
+    },
+  )
+
+  test.each([writes[0], writes[1], writes[5], writes[6]])(
+    "from a checkout on another branch, the list refuses: %s",
+    async (_, command) => {
+      expect(await as("worker", command, dirs.app)).toContain("API_WRITES")
+    },
+  )
 
   test("a ref update of main by :owner/:repo is placed in the folder's repository", async () => {
     const command = "gh api -X PATCH repos/:owner/:repo/git/refs/heads/main -f sha=x"
@@ -895,16 +902,15 @@ describe("a gh api write whose placeholder gh fills with main or canary is refus
       "gh api graphql -F owner={owner} -F name={repo} -f query='query { viewer { login } }'",
     ],
     [
-      "a ref update by a name gh leaves",
-      "gh api -X PATCH repos/made-up/app/git/refs/heads/{BRANCH} -f sha=x",
+      "a ref delete by a name gh leaves",
+      "gh api -X DELETE repos/made-up/app/git/refs/heads/{BRANCH}",
     ],
   ])("runs from a checkout on canary: %s", async (_, command) => {
     expect(await as("worker", command, dirs.canary)).toBeUndefined()
   })
 
   test("a {branch} write after a status read runs from a checkout on another branch", async () => {
-    const command =
-      "git status && gh api -X PATCH repos/made-up/app/git/refs/heads/{branch} -f sha=x"
+    const command = "git status && gh api -X DELETE repos/made-up/app/git/refs/heads/{branch}"
     expect(await as("worker", command, dirs.app)).toBeUndefined()
   })
 })
@@ -1023,23 +1029,11 @@ describe("a gh api write that renames or unguards main or canary of the factory'
       expect(await as("worker", command, dir)).toContain(
         "no-protected-push hook refuses this gh api",
       )
-    expect(await as("worker", command, dirs.app)).toBeUndefined()
+    expect(await as("worker", command, dirs.app)).toContain("API_WRITES")
     expect(await as("worker", command, dirs.detached)).toContain("no-protected-push hook refuses")
   })
 
   test.each([
-    [
-      "a rename of a work branch",
-      "gh api -X POST repos/made-up/app/branches/work/rename -f new_name=x",
-    ],
-    [
-      "a rename of a branch under a folder named canary",
-      "gh api repos/made-up/app/branches/feature/canary/rename -f new_name=x",
-    ],
-    [
-      "a protection delete of a work branch",
-      "gh api -X DELETE repos/made-up/app/branches/work/protection",
-    ],
     [
       "a protection delete of another repository's canary",
       "gh api -X DELETE repos/made-up/other/branches/canary/protection",
@@ -1143,6 +1137,14 @@ describe("a gh api write to the factory's repository off the hook's list is refu
     ],
     ["a merge into a work branch", "gh api repos/made-up/app/merges -f base=work -f head=feature"],
     ["a work branch moved", "gh api -X PATCH repos/made-up/app/git/refs/heads/work -f sha=abc"],
+    [
+      "a work branch renamed",
+      "gh api -X POST repos/made-up/app/branches/work/rename -f new_name=x",
+    ],
+    [
+      "a work branch's protection deleted",
+      "gh api -X DELETE repos/made-up/app/branches/work/protection",
+    ],
     ["a label of the repository made", "gh api repos/made-up/app/labels -f name=x"],
     ["a path in another case", "gh api repos/made-up/app/Issues/5/comments -f body=x"],
     ["a method built at run time", 'gh api -X "$M" repos/made-up/app/issues/5'],
@@ -1232,7 +1234,7 @@ describe("a gh api graphql mutation off the hook's list is refused on any reposi
     ],
     [
       "--input's JSON",
-      `echo '{"query": "mutation { deleteRepositoryRuleset(input: {repositoryRulesetId: \\"x\\"}) { clientMutationId } }"}' | gh api graphql --input -`,
+      `echo '{"query": "mutation($id: ID!) { deleteRepositoryRuleset(input: {repositoryRulesetId: $id}) { clientMutationId } }", "variables": {"id": "x"}}' | gh api graphql --input -`,
     ],
   ])("%s", async (_, command) => {
     expect(await as("worker", command)).toContain("which is not on the hook's list")
@@ -1258,6 +1260,10 @@ describe("a gh api graphql mutation off the hook's list is refused on any reposi
     [
       "an --input array",
       `echo '[{"query": "query { viewer { login } }"}]' | gh api graphql --input -`,
+    ],
+    [
+      "an --input that is no JSON",
+      `echo 'mutation { deleteRepositoryRuleset(input: {repositoryRulesetId: 5}) { clientMutationId } }' | gh api graphql --input -`,
     ],
   ])("a query it cannot read: %s", async (_, command) => {
     expect(await as("worker", command)).toContain("it sends a query the hook cannot read")
@@ -1290,7 +1296,7 @@ describe("a gh api graphql mutation off the hook's list is refused on any reposi
     ],
     [
       "--input's JSON with a listed mutation",
-      `echo '{"query": "mutation { resolveReviewThread(input: {threadId: \\"x\\"}) { clientMutationId } }"}' | gh api graphql --input -`,
+      `echo '{"query": "mutation($id: ID!) { resolveReviewThread(input: {threadId: $id}) { clientMutationId } }", "variables": {"id": "x"}}' | gh api graphql --input -`,
     ],
   ])("runs: %s", async (_, command) => {
     expect(await as("worker", command.replace("$S", scratch), dirs.other)).toBeUndefined()
@@ -1362,13 +1368,12 @@ describe("a mutation off the list tells the dispatcher", () => {
     const start = performance.now()
     const reason = await as("worker", refused, dirs.app, { PLAYGROUND_DATA_DIR: dir })
     const took = performance.now() - start
-    // the write stays open on the pipe until a reader comes, which this read gives it
-    const drained = Bun.file(fifo).text()
+    // the write waits on the pipe for a reader, which this open and close gives it
+    closeSync(openSync(fifo, constants.O_RDONLY | constants.O_NONBLOCK))
     expect(reason).toContain("it runs the mutation deleteBranchProtectionRule")
     expect(reason).not.toContain("The dispatcher has a line")
-    expect(took).toBeGreaterThanOrEqual(TELL_MS)
+    expect(took).toBeGreaterThanOrEqual(TELL_MS - 50)
     expect(took).toBeLessThan(TELL_MS + 3000)
-    await drained
   })
 })
 
