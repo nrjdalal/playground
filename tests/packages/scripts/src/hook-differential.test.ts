@@ -404,10 +404,23 @@ describe("a run under a role", () => {
     expect(existsSync(join(scratchData(join(DIR, "no-such-data"), DIR), "writing-first"))).toBe(
       true,
     )
-    for (const linked of ["extensions", "ops", "session-state", "ticket-approvals"]) {
+    for (const linked of ["extensions", "ops/dashboard", "session-state", "ticket-approvals"]) {
       expect(lstatSync(join(data, linked)).isSymbolicLink()).toBe(true)
       expect(realpathSync(join(data, linked))).toBe(realpathSync(join(real, linked)))
     }
+  })
+
+  test("the scratch data folder's outbox is its own and starts empty, so a line a check() queues reaches no live session", () => {
+    const real = realData("outbox-data")
+    mkdirSync(join(real, "ops", "outbox"), { recursive: true })
+    writeFileSync(join(real, "ops", "outbox", "ops-stuck-alert.jsonl"), "{}\n")
+    const data = scratchData(real, DIR)
+    for (const own of ["ops", "ops/outbox"])
+      expect(lstatSync(join(data, own)).isSymbolicLink()).toBe(false)
+    expect(readdirSync(join(data, "ops", "outbox"))).toEqual([])
+    expect(existsSync(join(scratchData(join(DIR, "no-such-data"), DIR), "ops", "outbox"))).toBe(
+      true,
+    )
   })
 
   test("a guard that protects a data-folder path decides a call in the scratch folder as it does in the real one", async () => {
