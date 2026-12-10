@@ -73,13 +73,14 @@ export const ANSWER_VERBS = [
 // What a step the dashboard ran on Approve gave: its exit code and its first line.
 const ranSchema = z.strictObject({ exitCode: z.number().int(), line: z.string() })
 
-// The line's JSON: what the owner chose, what to do next and the exact command that closes the item, which an update's done or dismiss and a card its poster already closed leave out, since nothing is left to close; a relay to the dispatcher sets relay, and a step the dashboard ran on Approve (an accept, a clone, an apps change, a grant's pane, an own flag, a root step, a guard setting) rides as accepted, cloned, listed, opened, owned, rooted or set, and a secret's results carry each sink's status, never its value.
+// The line's JSON: what the owner chose, what to do next and the exact command that closes the item, which an update's done or dismiss and a card its poster already closed leave out, since nothing is left to close; a relay to the dispatcher sets relay, and a step the dashboard ran on Approve (an accept, a clone, an apps change, a grant's pane, an own flag, a root step, a guard setting) rides as accepted, cloned, listed, opened, owned, rooted or set, a secret's results carry each sink's status, never its value, and comments a multi-question ask's comment on each question, keyed q1 on, beside comment, the card's own.
 export const answerPayloadSchema = z.strictObject({
   accepted: ranSchema.optional(),
   at: z.iso.datetime(),
   close: z.string().min(1).optional(),
   cloned: ranSchema.optional(),
   comment: z.string().optional(),
+  comments: z.record(z.string().regex(/^q\d+$/), z.string()).optional(),
   go: z.boolean(),
   id: z.string().min(1),
   kind: z.enum(["decision", "draft", "update"]),
@@ -329,6 +330,21 @@ export function picksOf(
     })
   }
   return picks
+}
+
+// Pure: an answered multi-question ask's comment on each question, as a line naming the question and the pick beside it (`Q2 · B. Tomorrow morning: <words>`), in question order, for the answered card and the transcript's answer chip; empty with none.
+export function questionNotes(
+  picks: readonly { label: string; letter: string }[] | null | undefined,
+  comments: Record<string, string> | undefined,
+): string[] {
+  return Object.entries(comments ?? {})
+    .map(([key, words]) => [Number(key.slice(1)), words.trim()] as const)
+    .filter(([at, words]) => Number.isInteger(at) && at > 0 && words !== "")
+    .sort(([a], [b]) => a - b)
+    .map(([at, words]) => {
+      const pick = picks?.[at - 1]
+      return `Q${at}${pick ? ` · ${pick.letter}. ${pick.label}` : ""}: ${words}`
+    })
 }
 
 // Pure: whether an ask takes several ticked options at once (multiSelect) rather than one pick.

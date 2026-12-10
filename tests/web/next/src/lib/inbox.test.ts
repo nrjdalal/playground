@@ -4,6 +4,7 @@ import { join } from "node:path"
 import type { InboxItem } from "../../../../../api/hono/src/lib/dashboard/inbox"
 import {
   ACKS_STAMPED_FROM as API_ACKS_STAMPED_FROM,
+  answerInputSchema as API_answerInputSchema,
   filesToUpload as API_filesToUpload,
   GO_CHOICES as API_GO_CHOICES,
   PLACED_TYPES as API_PLACED_TYPES,
@@ -49,6 +50,7 @@ import {
   pillTarget,
   pinnedView,
   PLACED_TYPES,
+  questionComments,
   resultLink,
   RETRY_CODES,
   retryable,
@@ -2410,5 +2412,22 @@ describe("the Stop gate's listed rule", () => {
       ...item,
     } as unknown as InboxItem
     expect(listedItem(item)).toBe(inboxView([full]).shown.length === 1)
+  })
+})
+
+describe("a comment on each question of a multi-question ask (#3388)", () => {
+  test("keys each said comment by its question from q1, trimmed, leaving the blank ones out", () => {
+    expect(questionComments(["", "  after the freeze ", "\n"])).toEqual({ q2: "after the freeze" })
+    expect(questionComments(["a", "b"])).toEqual({ q1: "a", q2: "b" })
+  })
+
+  test("carries none when every box is blank, so the answer posts no comments", () => {
+    expect(questionComments([])).toBeUndefined()
+    expect(questionComments([" ", ""])).toBeUndefined()
+  })
+
+  test("its keys are the ones the API's answer takes", () => {
+    const comments = questionComments(Array.from({ length: 20 }, (_, at) => `c${at}`))
+    expect(API_answerInputSchema.safeParse({ action: "deny", comments }).success).toBe(true)
   })
 })

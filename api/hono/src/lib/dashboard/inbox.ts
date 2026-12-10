@@ -888,6 +888,8 @@ export type InboxAnswer = {
   at: string
   choice: InboxChoice
   cloned?: RunResult
+  // a multi-question ask's comment on one question, keyed q1 on as answerInputSchema takes them
+  comments?: Record<string, string>
   dismissed?: true
   dismissedAt?: string
   editedText?: string
@@ -1067,30 +1069,49 @@ const sent = (max: number) =>
       `Must be at most ${max} characters as sent, a line break or a quote counting twice`,
     )
 
-// What the dashboard posts for an item: the action, the words that go with Edit or with a draft changed before Send or Draft, and seen, the updatedAt of the card he answered, so an answer never lands on words its poster edited after he read them.
-export const answerInputSchema = z.strictObject({
-  action: z.enum(ACTIONS),
-  note: sent(LIMITS.note).optional(),
-  option: z
-    .number()
-    .int()
-    .min(0)
-    .max(MAX_OPTIONS - 1)
-    .optional(),
-  options: z
-    .array(
-      z
-        .number()
-        .int()
-        .min(0)
-        .max(MAX_OPTIONS - 1),
-    )
-    .min(1)
-    .max(MAX_QUESTIONS)
-    .optional(),
-  seen: z.iso.datetime().optional(),
-  text: sent(LIMITS.changed).optional(),
-})
+// a multi-question ask's question, numbered from 1 as its comments are keyed
+const QUESTION_KEY = /^q([1-9]\d?)$/
+
+// What the dashboard posts for an item: the action, the words that go with Edit or with a draft changed before Send or Draft, comments on a multi-question ask's questions, and seen, the updatedAt of the card he answered, so an answer never lands on words its poster edited after he read them.
+export const answerInputSchema = z
+  .strictObject({
+    action: z.enum(ACTIONS),
+    comments: z
+      .record(z.string().regex(QUESTION_KEY, "Must name a question, q1 on"), sent(LIMITS.note))
+      .optional(),
+    note: sent(LIMITS.note).optional(),
+    option: z
+      .number()
+      .int()
+      .min(0)
+      .max(MAX_OPTIONS - 1)
+      .optional(),
+    options: z
+      .array(
+        z
+          .number()
+          .int()
+          .min(0)
+          .max(MAX_OPTIONS - 1),
+      )
+      .min(1)
+      .max(MAX_QUESTIONS)
+      .optional(),
+    seen: z.iso.datetime().optional(),
+    text: sent(LIMITS.changed).optional(),
+  })
+  // the note and every question's comment ride the one line together, so they share the note's cap
+  .refine(
+    ({ comments, note }) =>
+      [note, ...Object.values(comments ?? {})].reduce(
+        (sum, words) => sum + (words ? JSON.stringify(words).length - 2 : 0),
+        0,
+      ) <= LIMITS.note,
+    {
+      message: `The comment and the questions' comments must hold at most ${LIMITS.note} characters together as sent`,
+      path: ["comments"],
+    },
+  )
 
 export type AnswerInput = z.input<typeof answerInputSchema>
 
@@ -1142,9 +1163,33 @@ export function checkAnswer(
   const parsed = answerInputSchema.safeParse(input)
   if (!parsed.success) return { message: zodMessage(parsed.error) }
   const checked = answerOf(item, parsed.data)
-  // his note, typed in the card's last box, goes with whatever he answers
+  if (!("answer" in checked)) return checked
+  // his note, typed in the card's last box, goes with whatever he answers, and so does each comment typed on a question of a multi-question ask
   const { note } = parsed.data
-  return note && "answer" in checked ? { ...checked, answer: { ...checked.answer, note } } : checked
+  const comments = commentsOf(item, parsed.data.comments)
+  if (typeof comments === "string") return { message: comments }
+  return {
+    ...checked,
+    answer: { ...checked.answer, ...(comments && { comments }), ...(note && { note }) },
+  }
+}
+
+// Pure: a multi-question ask's comments, the empty ones dropped and the rest in question order; undefined with none, or why they do not fit the item.
+function commentsOf(
+  item: Shape<"kind" | "preview" | "status">,
+  comments: Record<string, string> | undefined,
+): Record<string, string> | string | undefined {
+  const said = Object.entries(comments ?? {})
+    .filter(([, words]) => words !== "")
+    .map(([key, words]) => [Number(QUESTION_KEY.exec(key)![1]), words] as const)
+  if (said.length === 0) return undefined
+  const count =
+    item.kind === "decision" && item.preview.type === "ask"
+      ? (item.preview.questions?.length ?? 0)
+      : 0
+  if (count === 0) return "Only a multi-question ask takes a comment on a question"
+  if (said.some(([at]) => at > count)) return `Its questions are q1 to q${count}`
+  return Object.fromEntries(said.sort(([a], [b]) => a - b).map(([at, words]) => [`q${at}`, words]))
 }
 
 function answerOf(
@@ -1348,7 +1393,10 @@ export function answerPayload(
       verb: "submit",
     }
   }
-  const comment = answer.note ? { comment: answer.note } : {}
+  const comment = {
+    ...(answer.note && { comment: answer.note }),
+    ...(answer.comments && { comments: answer.comments }),
+  }
   const text = answer.editedText ? { text: answer.editedText } : {}
   switch (answer.choice) {
     case "approve":
@@ -2144,7 +2192,8 @@ export async function answerItem(
       ok: false,
     }
   }
-  if (await holdsRevealed(current, [input.note, input.text], reveal)) return REVEALED
+  const words = [input.note, input.text, ...Object.values(input.comments ?? {})]
+  if (await holdsRevealed(current, words, reveal)) return REVEALED
   if (input.action === "archive") return archive(db, current, now)
   if (input.action === "unarchive") return unarchive(db, current, now)
   if (input.action === "dismiss" && !waits(current)) {

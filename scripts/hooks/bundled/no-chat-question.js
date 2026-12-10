@@ -5896,6 +5896,7 @@ var answerPayloadSchema = strictObject({
   close: string2().min(1).optional(),
   cloned: ranSchema.optional(),
   comment: string2().optional(),
+  comments: record(string2().regex(/^q\d+$/), string2()).optional(),
   go: boolean2(),
   id: string2().min(1),
   kind: _enum(["decision", "draft", "update"]),
