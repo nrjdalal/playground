@@ -4618,7 +4618,11 @@ async function judgeBash(command, cwd, environment, { file, noun, refuse }) {
     const { name, xargs } = parsed;
     if (SHELLS.has(program(name))) {
       const unread = unreadParameters(program(name), cmd, at, parsed.args);
-      if (unread?.some((w) => holdsWord(w, at) || writes(w, at)))
+      const read = (w) => [
+        w,
+        ...w.value.split(/\s+/).filter(Boolean).map((value) => ({ glob: /[*?[]/.test(value), quoted: false, value }))
+      ];
+      if (unread?.flatMap(read).some((w) => holdsWord(w, at) || writes(w, at)))
         return refuse(`a -c script handed ${noun} through a parameter it cannot read`);
       return;
     }

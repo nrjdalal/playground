@@ -553,7 +553,15 @@ async function judgeBash(
     // fail closed: a -c script handed the file in a parameter the reader leaves unread (a shell or a spelling off its closed list); every other shell call is read through its script
     if (SHELLS.has(program(name))) {
       const unread = unreadParameters(program(name), cmd, at, parsed.args)
-      if (unread?.some((w) => holdsWord(w, at) || writes(w, at)))
+      // each word as written and as an unquoted read may split and glob it (`'/tmp/a <roster>'`, `roster.js?n`)
+      const read = (w: Word): Word[] => [
+        w,
+        ...w.value
+          .split(/\s+/)
+          .filter(Boolean)
+          .map((value) => ({ glob: /[*?[]/.test(value), quoted: false, value })),
+      ]
+      if (unread?.flatMap(read).some((w) => holdsWord(w, at) || writes(w, at)))
         return refuse(`a -c script handed ${noun} through a parameter it cannot read`)
       return
     }

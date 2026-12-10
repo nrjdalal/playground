@@ -351,6 +351,7 @@ describe("roster.ts and every read run", () => {
     "csh -c 'rm -f $argv[1]' /tmp/w/roster.json",
     "zsh -c 'rm -f ${(e)1} $#1 $+1' _ /tmp/w/roster.json",
     "fish -c 'rm -f $argv[-1] $argv[1..2]' /tmp/a /tmp/w/roster.json",
+    "zsh -c 'rm -f $=1 $~1' _ '/tmp/a /tmp/w/roster.js?n'",
     `bash -c 'x=$(pwd); echo $((1+2)) > "$1"' _ /tmp/w/roster.json`,
     `cd ${DATA} && python3 -c "print(open('./roster.json').read())"`,
     `cd ${DATA}/scratch/w && python3 -c "import os; os.remove('./roster.json')"`,
