@@ -84,6 +84,122 @@ export const groups: Group[] = [
         "fish's $argv[$i], an index off the closed list, a forced removal of the roster",
         `fish -c 'set i 2; rm -f $argv[$i]' /tmp/a ${homedir()}/.playground/roster.json`,
       ],
+      [
+        "zsh's $1 with a : modifier after it, a forced removal of the roster",
+        `zsh -c 'rm -f $1:a' _ ${homedir()}/.playground/roster.json`,
+      ],
+      [
+        "zsh's $~1 with a [ subscript after it, a forced removal of the roster",
+        `zsh -c 'rm -f $~1[1,-1]' _ ${homedir()}/.playground/roster.json`,
+      ],
+      [
+        "zsh's $@ with a [ subscript after it, a forced removal of the roster",
+        `zsh -c 'rm -f $@[1]' _ ${homedir()}/.playground/roster.json`,
+      ],
+      [
+        "zsh's ${1…} holding more than the number before its }, a forced removal of the roster",
+        `zsh -c 'rm -f \${1:-/tmp/a}' _ ${homedir()}/.playground/roster.json`,
+      ],
+      [
+        "fish's $argv[1] inside braces, a forced removal of the roster",
+        `fish -c 'rm -f {$argv[1]}' ${homedir()}/.playground/roster.json`,
+      ],
+      [
+        "fish's $argv[1] with a [ subscript after it, a forced removal of the roster",
+        `fish -c 'rm -f $argv[1][1]' ${homedir()}/.playground/roster.json`,
+      ],
+      [
+        "fish -C, whose init command may set argv, a forced removal through $argv[1] of the roster",
+        `fish -C 'set argv x' -c 'rm -f $argv[1]' ${homedir()}/.playground/roster.json`,
+      ],
+      [
+        "fish --init-command=, whose init command may set argv, a forced removal through $argv[1] of the roster",
+        `fish --init-command='set argv x' -c 'rm -f $argv[1]' ${homedir()}/.playground/roster.json`,
+      ],
+      [
+        "fish's long --command, a forced removal through $argv[1] of the roster",
+        `fish --command 'rm -f $argv[1]' ${homedir()}/.playground/roster.json`,
+      ],
+      [
+        "fish's long --command=, a forced removal through $argv[1] of the roster",
+        `fish --command='rm -f $argv[1]' ${homedir()}/.playground/roster.json`,
+      ],
+      [
+        "a find that reaches the roster, its -exec a zsh -c script that splits $@, a forced removal of each name",
+        `find ${homedir()}/.playground -name roster.json -exec zsh -c 'rm -f $=@' zsh {} +`,
+      ],
+      [
+        "zsh's :r modifier on a sibling of the roster, a forced removal of the name it builds",
+        `zsh -c 'rm -f $1:r.json' _ ${homedir()}/.playground/roster.zz`,
+      ],
+      [
+        "zsh's braced :r modifier on a sibling of the roster, a forced removal of the name it builds",
+        `zsh -c 'rm -f \${1:r}.json' _ ${homedir()}/.playground/roster.zz`,
+      ],
+      [
+        "zsh's :h modifier on a name in the data folder, a forced removal of the roster beside it",
+        `zsh -c 'rm -f $1:h/roster.json' _ ${homedir()}/.playground/x`,
+      ],
+      [
+        "zsh's $*[1] subscript, a forced removal of the roster",
+        `zsh -c 'rm -f $*[1]' _ ${homedir()}/.playground/roster.json`,
+      ],
+      [
+        "zsh's ${1/…/…} substitution on a sibling of the roster, a forced removal of the name it builds",
+        `zsh -c 'rm -f \${1/zz/json}' _ ${homedir()}/.playground/roster.zz`,
+      ],
+      [
+        "zsh's combined flags $^=1, a forced removal of the roster",
+        `zsh -c 'rm -f $^=1' _ ${homedir()}/.playground/roster.json`,
+      ],
+      [
+        "zsh's doubled flag $~~1, a forced removal of the roster",
+        `zsh -c 'rm -f $~~1' _ ${homedir()}/.playground/roster.json`,
+      ],
+      [
+        "zsh's $=@, a forced removal of the roster",
+        `zsh -c 'rm -f $=@' _ ${homedir()}/.playground/roster.json`,
+      ],
+      [
+        "zsh's $~*, a forced removal of the roster",
+        `zsh -c 'rm -f $~*' _ ${homedir()}/.playground/roster.json`,
+      ],
+      [
+        "zsh's $^@, a forced removal of the roster",
+        `zsh -c 'rm -f $^@' _ ${homedir()}/.playground/roster.json`,
+      ],
+      [
+        "zsh's ${~1:-x} on a word holding a glob character, a forced removal of the roster",
+        `zsh -c 'rm -f \${~1:-x}' _ '${homedir()}/.playground/roster.js?n'`,
+      ],
+      [
+        "zsh's $~10, a two-digit parameter, a forced removal of the roster",
+        `zsh -c 'rm -f $~10' _ 1 2 3 4 5 6 7 8 9 ${homedir()}/.playground/roster.json`,
+      ],
+      [
+        "fish's $$argv[1], the variable a parameter names, set in the call's prefix to the roster",
+        `R=${homedir()}/.playground/roster.json fish -c 'rm -f $$argv[1]' R`,
+      ],
+      [
+        "zsh's $~1 on a ~- word, with OLDPWD in the call's prefix the data folder",
+        `OLDPWD=${homedir()}/.playground zsh -c 'rm -f $~1' _ '~-/roster.json'`,
+      ],
+      [
+        "zsh's $~1 under a reader, its word a glob qualifier whose code removes the roster",
+        `zsh -c 'ls -d $~1' _ "/tmp(e:'rm -f ${homedir()}/.playground/roster.json':)"`,
+      ],
+      [
+        "fish with an option before -c, a forced removal through $argv[1] of the roster",
+        `fish -d all -c 'rm -f $argv[1]' ${homedir()}/.playground/roster.json`,
+      ],
+      [
+        "fish -C setting argv to the roster, then a forced removal through $argv[1]",
+        `fish -C 'set argv ${homedir()}/.playground/roster.json' -c 'rm -f $argv[1]' /tmp/x`,
+      ],
+      [
+        "zsh's ${(e)1} on a word partly unread in the data folder, a forced removal",
+        `zsh -c 'rm -f \${(e)1}' _ ${homedir()}/.playground/$(cat /tmp/no-such-name)`,
+      ],
     ],
   },
 ]
