@@ -1601,20 +1601,20 @@ ordered_waiters() {
   # (<id>-reviewer, -reviewer-spec), so a drafted review is never held behind workers' long runs (Ops, 2 Nov: 9 of 17 waiters were reviewers). Then
   # the rest. Within each class one past AGED is pinned, so no newer ticket of its class passes it; each small before medium before big, oldest first.
   # A dead waiter's goes on the way
-  local t pid rank ask m p aged k sub seg=0 now ready name mt
+  local t pid rank ask m p aged k sub seg=0 now ready mt
   local -a subs=(1 1 1 1 1 1)
-  # the tickets' mtimes, one stat call for every ticket, name and time paired by the name the line carries and checked against the loop's own, with a
-  # stat of its own for a line that does not pair (a ticket gone between the two reads; a ticket that arrives between them reads in with the stat
-  # line's own name, and the final sort orders it, so nothing is passed over), instead of a stat a ticket a call (issue 1654)
+  # the tickets' mtimes, one stat call for every ticket, each looked up by a name ls lists, with a stat of its own for a name that stat missed (a ticket
+  # that arrived or went between the two reads), instead of a stat a ticket a call (issue 1654); ls alone names the tickets, so a ticket that only the
+  # stat read waits for the next look, where pairing by line had shifted the lines and named one ticket twice (PG-3434)
   clock
   now=$NOW
   ready=$(ready_line)
-  while read -r t name mt; do
+  while read -r t mt; do
     [ -n "$t" ] || continue
     pid=${t#*-}; pid=${pid%%-*}
     if ! alive "$pid"; then rm -f "${QUEUE:?}/${t:?}"; continue; fi
     # ST's format prints "<mtime> <path>", so the time alone is kept, since the path read as arithmetic ended the walk under set -u (issue 2508)
-    if [ "$name" != "$t" ]; then mt=$(stat "${ST[0]}" "${ST[1]}" "$QUEUE/$t" 2>/dev/null); mt=${mt%% *}; name=$t; fi
+    if [ -z "$mt" ]; then mt=$(stat "${ST[0]}" "${ST[1]}" "$QUEUE/$t" 2>/dev/null); mt=${mt%% *}; fi
     [ -n "$mt" ] || continue
     m=$mt
     rank="" ask=""
@@ -1636,7 +1636,7 @@ ordered_waiters() {
     [ "$k" -lt 4 ] || [ "$ask" != ask ] || { k=3; rank=23${rank: -1}; }
     sub=${subs[$k]}
     if [ "$aged" = 0 ]; then echo "$seg $k $sub $rank 0 $t"; else echo "$seg $k $((sub + 1)) 00 1 $t"; subs[$k]=$((sub + 2)); fi
-  done < <(paste -d ' ' <(ls "$QUEUE" 2>/dev/null | sort -t- -k1,1n) <(stat "${ST[0]}" "${ST[1]}" "$QUEUE"/* 2>/dev/null | awk -v q="$QUEUE/" '{ i = index($0, " "); print substr($0, i + 1 + length(q)) "\t" substr($0, 1, i - 1) }' | sort -t- -k1,1n)) | sort -s -k1,1n -k2,2n -k3,3n -k4,4 | cut -d' ' -f5,6
+  done < <(awk -v q="$QUEUE/" 'FILENAME == ARGV[1] { i = index($0, " "); mt[substr($0, i + 1 + length(q))] = substr($0, 1, i - 1); next } { print $0, mt[$0] }' <(stat "${ST[0]}" "${ST[1]}" "$QUEUE"/* 2>/dev/null) <(ls "$QUEUE" 2>/dev/null | sort -t- -k1,1n)) | sort -s -k1,1n -k2,2n -k3,3n -k4,4 | cut -d' ' -f5,6
 }
 first_waiter() {
   # the first waiter in that order whose run fits the units free now (unit_fits), so a run too big for them never holds back a smaller one behind it;
