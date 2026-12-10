@@ -1086,6 +1086,8 @@ export const suiteOf = (
   return { python, root, tests: new Set([...tree].filter((f) => isTest(f, python, root))) }
 }
 
+export const strays = (_tree: Set<string>): string[] => []
+
 export const touchedTests = (clone: string, base: string, head: string): string[] => {
   const changed = io
     .run("git", "-C", clone, "diff", "--name-only", "--no-renames", "-z", `${base}...${head}`)
