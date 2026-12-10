@@ -1228,6 +1228,33 @@ describe("a gh api write whose endpoint -I's string builds", () => {
   })
 
   test.each([
+    ["chronic", "cat list | xargs -I{} chronic gh api -X PUT repos/made-up/app/collaborators/{}"],
+    ["unbuffer", "cat list | xargs -I{} unbuffer gh api -X PUT repos/made-up/app/collaborators/{}"],
+    [
+      "chronic with a read input",
+      "echo canary | xargs -I{} chronic gh api -X DELETE repos/made-up/app/branches/{}/protection",
+    ],
+    [
+      "chronic on another repository",
+      "cat list | xargs -I{} chronic gh api -X PUT repos/made-up/other/{}",
+    ],
+  ])("is refused past a program the hook cannot follow: %s", async (_, command) => {
+    expect(await as("worker", command, dirs.other)).toContain(
+      "gh runs past a program the hook cannot follow",
+    )
+  })
+
+  test.each([
+    [
+      "on the factory's repository",
+      "cat list | xargs -I{} chronic gh api repos/made-up/app/pulls/{}",
+    ],
+    ["on another repository", "cat list | xargs -I{} chronic gh api repos/made-up/other/pulls/{}"],
+  ])("runs: a plain read past a program the hook cannot follow %s", async (_, command) => {
+    expect(await as("worker", command, dirs.other)).toBeUndefined()
+  })
+
+  test.each([
     [
       "a listed write",
       "echo 5 | xargs -I{} gh api -X PATCH repos/made-up/app/issues/{} -f state=closed",

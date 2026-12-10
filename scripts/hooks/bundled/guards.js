@@ -12130,7 +12130,7 @@ function documentsOf(queries, inputs) {
   }
   return documents;
 }
-async function judgeApi(rest, cmd, parsed, env, factory, settled, fed) {
+async function judgeApi(rest, cmd, parsed, env, factory, settled, fed, inputsJudged = false) {
   const { xargs } = parsed;
   const typed = await ghApi(rest, cmd, env, fed && !fed.unread ? undefined : xargs);
   const adds = fed?.adds ? fed.unread : undefined;
@@ -12187,6 +12187,8 @@ async function judgeApi(rest, cmd, parsed, env, factory, settled, fed) {
   const own = held(endpoint) ? (await ghApi(rest, cmd, env, undefined))?.method : "GET";
   if (own !== "GET" && own !== "HEAD")
     return `no-protected-push hook refuses this gh api ${call}: ${fed?.unread} builds its endpoint, so it may write main or canary of ${place}. ${XARGS_API_FIX}`;
+  if (!fed && !inputsJudged && strings.some((s) => !!s && endpoint.value.includes(s)))
+    return `no-protected-push hook refuses this gh api ${call}: ${input} builds its endpoint, and gh runs past a program the hook cannot follow, so it may write main or canary of ${place}. ${XARGS_API_FIX}`;
   const methodUnread = rest.some((w, k) => /^(?:-X|--method)$/.test(w.value) && !!rest[k + 1] && unreadable(rest[k + 1]) || /^(?:-X.|--method=)/.test(w.value) && unreadable(w));
   const sure = !read && !adds && !given(method) && !methodUnread;
   let head;
@@ -12213,7 +12215,7 @@ async function judgeApi(rest, cmd, parsed, env, factory, settled, fed) {
       const fix = /^pulls\/[^/]+\/merge$/.test(tail) ? MERGE_FIX : /^(?:branches|rulesets)(?:\/|$)/.test(tail) ? GUARD_FIX : FIX;
       return `no-protected-push hook refuses this gh api ${call}: ${what} of ${place}. ${ROUTE} ${fix}`;
     }
-    if (!fed && strings.some((s) => !!s && endpoint.value.includes(s)))
+    if (!fed && inputsJudged && strings.some((s) => !!s && endpoint.value.includes(s)))
       continue;
     if (!sure || !API_WRITES.some(([verb, shape]) => verb === method && shape.test(tail)))
       return `no-protected-push hook refuses this gh api ${call}: ${sure ? method : "a write, whose method it cannot read,"} to ${tail ? `${tail} of ${place}` : place} is not on the hook's list of gh api writes (API_WRITES in scripts/hooks/no-protected-push.ts). ${sure ? ADD_ROUTE : adds ? XARGS_WORD_FIX : METHOD_FIX}`;
@@ -12279,7 +12281,7 @@ async function inspect3(raw, environment, checkout) {
         if (k > 0 && !merge && !api && !reading.open)
           continue;
         for (const place of folders) {
-          const verdict = merge || reading.open ? await judgeMerge(rest, repos, parsed, place, factory, builder, command, reading.unread) : api ? await judgeApi(rest, cmd, parsed, place, factory, settled, k > 0 ? reading : undefined) : undefined;
+          const verdict = merge || reading.open ? await judgeMerge(rest, repos, parsed, place, factory, builder, command, reading.unread) : api ? await judgeApi(rest, cmd, parsed, place, factory, settled, k > 0 ? reading : undefined, runs) : undefined;
           if (verdict)
             return verdict;
         }

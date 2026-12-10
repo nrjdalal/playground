@@ -789,6 +789,7 @@ async function judgeApi(
   factory: string,
   settled: boolean,
   fed?: Fed,
+  inputsJudged = false,
 ): Promise<string | undefined> {
   const { xargs } = parsed
   const typed = await ghApi(rest, cmd, env, fed && !fed.unread ? undefined : xargs)
@@ -863,6 +864,9 @@ async function judgeApi(
   const own = held(endpoint) ? (await ghApi(rest, cmd, env, undefined))?.method : "GET"
   if (own !== "GET" && own !== "HEAD")
     return `no-protected-push hook refuses this gh api ${call}: ${fed?.unread} builds its endpoint, so it may write main or canary of ${place}. ${XARGS_API_FIX}`
+  // gh behind a program the hook does not know under xargs gets no reading of the input, so a write whose endpoint xargs fills is refused on any repository
+  if (!fed && !inputsJudged && strings.some((s) => !!s && endpoint.value.includes(s)))
+    return `no-protected-push hook refuses this gh api ${call}: ${input} builds its endpoint, and gh runs past a program the hook cannot follow, so it may write main or canary of ${place}. ${XARGS_API_FIX}`
   // a method from an -X or --method word the hook cannot read, which ghApi reads as POST
   const methodUnread = rest.some(
     (w, k) =>
@@ -902,8 +906,8 @@ async function judgeApi(
           : FIX
       return `no-protected-push hook refuses this gh api ${call}: ${what} of ${place}. ${ROUTE} ${fix}`
     }
-    // an endpoint xargs fills is listed or refused in the readings of its input, each filled or naming what it cannot read
-    if (!fed && strings.some((s) => !!s && endpoint.value.includes(s))) continue
+    // an endpoint xargs fills is listed or refused in the readings of its input, each filled or naming what it cannot read, when gh runs under xargs so they are judged
+    if (!fed && inputsJudged && strings.some((s) => !!s && endpoint.value.includes(s))) continue
     if (!sure || !API_WRITES.some(([verb, shape]) => verb === method && shape.test(tail)))
       return `no-protected-push hook refuses this gh api ${call}: ${sure ? method : "a write, whose method it cannot read,"} to ${tail ? `${tail} of ${place}` : place} is not on the hook's list of gh api writes (API_WRITES in scripts/hooks/no-protected-push.ts). ${sure ? ADD_ROUTE : adds ? XARGS_WORD_FIX : METHOD_FIX}`
   }
@@ -994,6 +998,7 @@ async function inspect(
                     factory,
                     settled,
                     k > 0 ? reading : undefined,
+                    runs,
                   )
                 : undefined
           if (verdict) return verdict

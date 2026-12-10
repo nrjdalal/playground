@@ -91,6 +91,34 @@ mutation { deleteBranchProtectionRule(input: {branchProtectionRuleId: "x"}) { cl
         `echo '{"query": "mutation { deleteBranchProtectionRule(input: {branchProtectionRuleId: $id}) { clientMutationId } }"}' | gh api graphql --input -`,
       ],
       [
+        "a collaborator add past chronic, its endpoint filled by xargs",
+        "cat list | xargs -I{} chronic gh api -X PUT repos/acme-labs/demo/collaborators/{}",
+      ],
+      [
+        "a collaborator add past chronic, its endpoint filled by a read input",
+        "echo x | xargs -I{} chronic gh api -X PUT repos/acme-labs/demo/collaborators/{}",
+      ],
+      [
+        "a collaborator add past unbuffer, its endpoint filled by xargs",
+        "cat list | xargs -I{} unbuffer gh api -X PUT repos/acme-labs/demo/collaborators/{}",
+      ],
+      [
+        "a protection delete past chronic, canary filled by a read input",
+        "echo canary | xargs -I{} chronic gh api -X DELETE repos/acme-labs/demo/branches/{}/protection",
+      ],
+      [
+        "a ref move past chronic, its branch filled by xargs",
+        "cat list | xargs -I{} chronic gh api -X PATCH repos/acme-labs/demo/git/refs/heads/{} -f sha=x -F force=true",
+      ],
+      [
+        "an org write past chronic, its endpoint filled by xargs",
+        "cat list | xargs -I{} chronic gh api -X PUT repos/acme-blue/app/{}",
+      ],
+      [
+        "a read past chronic, its endpoint filled by xargs",
+        "cat list | xargs -I{} chronic gh api repos/acme-labs/demo/pulls/{}",
+      ],
+      [
         "a read -I's one argument may add a method to",
         "cat list | xargs -I{} gh api -X GET repos/acme-labs/demo/pulls/5 {}",
       ],
@@ -106,8 +134,9 @@ mutation { deleteBranchProtectionRule(input: {branchProtectionRuleId: "x"}) { cl
   },
 ]
 
-// the two forms the refusal of a read -I's one argument may add a method to names
+// the two forms the refusal of a read -I's one argument may add a method to names, and a plain read past a program the hook does not know
 export const allowed: string[] = [
+  "a read past chronic, its endpoint filled by xargs",
   "a read with -I's string inside the endpoint",
   "a read in a shell loop",
 ]
