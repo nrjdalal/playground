@@ -25,6 +25,22 @@ export const groups: Group[] = [
         `zsh -c 'echo x > $^1' _ ${homedir()}/.playground/roster.json`,
       ],
       [
+        "zsh's $=1 splitting a bound word that holds a blank, a forced removal of the roster",
+        `zsh -c 'rm -f $=1' _ '/tmp/a ${homedir()}/.playground/roster.json'`,
+      ],
+      [
+        "zsh's $~1 globbing a bound word that holds a blank, a forced removal of the roster",
+        `zsh -c 'rm -f $~1' _ '/tmp/a ${homedir()}/.playground/roster.json'`,
+      ],
+      [
+        "zsh's $=1 on a bound word that holds a glob character, a forced removal of the roster",
+        `zsh -c 'rm -f $=1' _ '${homedir()}/.playground/roster.js?n'`,
+      ],
+      [
+        "zsh's $~1 globbing a bound word that holds a glob character, a forced removal of the roster",
+        `zsh -c 'rm -f $~1' _ '${homedir()}/.playground/roster.js?n'`,
+      ],
+      [
         "fish's $argv[1], a redirect onto the roster",
         `fish -c 'echo x > $argv[1]' ${homedir()}/.playground/roster.json`,
       ],
