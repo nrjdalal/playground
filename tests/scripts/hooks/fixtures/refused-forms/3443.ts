@@ -250,7 +250,23 @@ export const groups: Group[] = [
       ],
       [
         "fish's -c inside a short cluster taking the rest of the word as its script, a forced removal of the roster",
-        `fish -nc'rm -f $argv' ${homedir()}/.playground/roster.json`,
+        `fish -ic'rm -f $argv' ${homedir()}/.playground/roster.json`,
+      ],
+      [
+        "zsh's -o ending a short cluster taking the next word as its option name, then $~1, a forced removal of the roster",
+        `zsh -xo errexit -c 'rm -f $~1' _ ${homedir()}/.playground/roster.json`,
+      ],
+      [
+        "zsh's +o ending a short cluster taking the next word as its option name, then $~1, a forced removal of the roster",
+        `zsh +xo errexit -c 'rm -f $~1' _ ${homedir()}/.playground/roster.json`,
+      ],
+      [
+        "zsh's -o ending a short cluster, then a plain $1, a forced removal of the roster",
+        `zsh -xo errexit -c 'rm -f $1' _ ${homedir()}/.playground/roster.json`,
+      ],
+      [
+        "bash's -o ending a short cluster, then a quoted $1, a forced removal of the roster",
+        `bash -xo errexit -c 'rm -f "$1"' _ ${homedir()}/.playground/roster.json`,
       ],
       [
         "fish's --comm, a prefix of --command, reading argv through $$, a forced removal of the roster",

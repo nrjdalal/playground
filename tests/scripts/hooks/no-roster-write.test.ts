@@ -361,7 +361,7 @@ describe("roster.ts and every read run", () => {
     "fish --init-command='set argv x' --command='rm -f $argv[1]' /tmp/w/roster.json",
     // a plain form followed by text that does not continue it still reads as its parameter
     `zsh -c 'cat $1/x "$~1"' _ ${ROSTER}`,
-    // round 1's forms with no guarded file among their words, and a reader through each naming the roster
+    // zsh's flag, modifier and subscript forms, fish's off-shape forms and a find -exec with no guarded file among their words, and a reader through each naming the roster
     "find /tmp/w -name roster.json -exec zsh -c 'rm -f $=@' zsh {} +",
     "zsh -c 'rm -f $1:r.json ${1:r}.json $1:h/roster.json $*[1] ${1/zz/json} $^=1 $~~1 $=@ $~* $^@' _ /tmp/w/roster.zz",
     "zsh -c 'rm -f $~10' _ 1 2 3 4 5 6 7 8 9 /tmp/w/roster.json",
@@ -373,7 +373,7 @@ describe("roster.ts and every read run", () => {
     "zsh -c 'rm -f ${(e)1}' _ /tmp/w/$(cat /tmp/no-such-name)",
     `zsh -c 'jq . $1:a $~1 $@[1]' _ ${ROSTER}`,
     `fish -d all -c 'cat $argv[1]' ${ROSTER}`,
-    // round 3's forms with no guarded file among their words
+    // a multi-word "$@", an indirect read, a builtin's or a bare redirect, a leading part of a path, eval and a for loop, with no guarded file among their words
     `zsh -c 'rm -f "$@"' _ /tmp/a /tmp/w/./roster.json`,
     "fish -c 'rm -f $argv' /tmp/a /tmp/w/./roster.json",
     "zsh -c 'x=1; rm -f ${(P)x}' _ /tmp/w/./roster.json",
@@ -382,18 +382,25 @@ describe("roster.ts and every read run", () => {
     "zsh -c 'rm -f $~1/roster.json' _ /tmp/w",
     `zsh -c 'eval "rm -f \\$""1"' _ /tmp/w/./roster.json`,
     "zsh -c 'for f; do rm -f $f; done' _ /tmp/w/./roster.json",
-    // round 4's forms with no guarded file among their words
+    // zsh's --emulate and fish's argv read without its name, with no guarded file among their words
     "zsh --emulate sh -c 'rm -f $~1' _ /tmp/w/roster.json",
     "zsh --emulate sh -c 'rm -f $1' _ /tmp/w/roster.json",
     `fish --no-config -c 'set m ar"gv"; rm -f $$m' /tmp/w/roster.json`,
-    // round 5's fish script spellings with no guarded file among their words
+    // fish's attached, clustered and prefixed script options, with no guarded file among their words
     "fish -c'rm -f $argv' /tmp/w/roster.json",
-    "fish -nc'rm -f $argv' /tmp/w/roster.json",
+    "fish -ic'rm -f $argv' /tmp/w/roster.json",
     // fish's -d takes the rest of its cluster (`c`) as its value, so the scan ends there and the -c after it holds a read naming the roster
     `fish -dc -c 'cat $argv[1]' ${ROSTER}`,
     `fish --no-config -c'set m ar"gv"; rm -f $$m' /tmp/w/roster.json`,
     `fish --no-config --comm 'set m ar"gv"; rm -f $$m' /tmp/w/roster.json`,
     `fish --no-config --comm='set m ar"gv"; rm -f $$m' /tmp/w/roster.json`,
+    "fish --command 'rm -f $argv[1]' /tmp/w/roster.json",
+    "zsh -c 'rm -f ${~1:-x}' _ '/tmp/w/roster.js?n'",
+    // an -o that ends a short cluster takes the next word as its option name, with no guarded file among their words
+    "zsh -xo errexit -c 'rm -f $~1' _ /tmp/w/roster.json",
+    "zsh +xo errexit -c 'rm -f $~1' _ /tmp/w/roster.json",
+    "zsh -xo errexit -c 'rm -f $1' _ /tmp/w/roster.json",
+    `bash -xo errexit -c 'rm -f "$1"' _ /tmp/w/roster.json`,
     // sh and bash keep canary's reading of a read through their parameters
     `bash -c 'jq . "$1"' _ ${ROSTER}`,
     `sh -c 'ls "$1" | sort' _ ${DATA}`,
