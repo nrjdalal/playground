@@ -154,8 +154,8 @@ A resume within 15 minutes of `spawn.sh close` ending a row that read live passe
 What comes into the Inbox meanwhile stays quiet, out of its counts and the tab's dot, but an alert such as a failed ship.
 Everything ends by itself at the focus end, so a forgotten focus holds nothing past its time.
 `playground focus off` ends it early and says how many runs queued while it stood and how long they waited.
-Once focus ends, either way, one Inbox card says the same, and the quiet items count again.
-The card moves to Done by itself once everything that came in while focus stood is answered or put away with Archive or Later.
+Once focus ends, either way, the quiet items count again, and one card says the same: a line to the dispatcher for a focus a session turned on, or an Inbox card for one the owner turned on at a terminal of his own.
+That Inbox card moves to Done by itself once everything that came in while focus stood is answered or put away with Archive or Later.
 
 ## Tickets
 

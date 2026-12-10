@@ -73,6 +73,7 @@ describe("playground focus", () => {
     expect(await on(m.deps)).toBe(0)
     const until = new Date(NOW.getTime() + 30 * MIN).toISOString()
     expect(await standing(m.data, NOW)).toEqual({
+      by: "ops",
       reason: "a timed demo",
       session: "worker-f",
       since: NOW.toISOString(),
@@ -207,6 +208,7 @@ describe("playground focus", () => {
     await on(m.deps)
     expect(await on({ ...m.deps, now: () => new Date(NOW.getTime() + 20 * MIN) }, "60")).toBe(0)
     expect(await standing(m.data, new Date(NOW.getTime() + 70 * MIN))).toEqual({
+      by: "ops",
       reason: "a timed demo",
       session: "worker-f",
       since: NOW.toISOString(),

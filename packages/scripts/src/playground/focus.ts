@@ -4,7 +4,7 @@ import { parseArgs } from "node:util"
 
 import { endFocus, startFocus } from "../pr-merge/held"
 
-// playground focus: one session gets the Mac for a stretch, while every merge, every other session's heavy run and every new session but its own reviewer and tester and a priority start waits, and the Inbox holds what comes in quiet; focus.json in the data folder is the one record each part reads, every part ends at its `until` by itself, and ops-tick's focus-card beat posts the Inbox card once it has.
+// playground focus: one session gets the Mac for a stretch, while every merge, every other session's heavy run and every new session but its own reviewer and tester and a priority start waits, and the Inbox holds what comes in quiet; focus.json in the data folder is the one record each part reads, every part ends at its `until` by itself, and ops-tick's focus-card beat sends its card once it has.
 
 export const MAX_MINUTES = 180
 const DEFAULT_MINUTES = 120
@@ -14,7 +14,7 @@ export const UPKEEP = ["ops-dashboard", "ops-tick"]
 export type Focus = { by?: string; reason: string; session: string; since: string; until: string }
 
 export type FocusDeps = {
-  by?: () => Promise<string>
+  by: () => Promise<string>
   data: string
   heldPath: string
   now: () => Date
@@ -22,9 +22,11 @@ export type FocusDeps = {
   started?: (pid: number) => number | undefined
 }
 
-export const ownersFocus = (_focus: Focus): boolean => {
-  throw new Error("not built")
-}
+// sessionName's name for a caller that runs in no Claude session: the owner at a terminal of his own
+const OWNER = "shell"
+
+// Whether the owner turned this focus on himself, so its card goes to his Inbox; a lead's, or an older record with no by, goes to the dispatcher
+export const ownersFocus = (focus: Focus) => focus.by === OWNER
 
 export const focusPath = (data: string) => join(data, "focus.json")
 
@@ -46,22 +48,27 @@ export async function standing(data: string, now: Date): Promise<Focus | undefin
 
 const stamp = (at: Date) => at.toISOString().replace(/[-:]/g, "").slice(0, 13) + "Z"
 
-// Whether pid runs, for an ask the log closes with no start or end line
-const alive = (pid: number) => {
+// When pid's process began, in ms, or undefined when none runs; ps runs only for a live pid
+const processStart = (pid: number): number | undefined => {
   try {
     process.kill(pid, 0)
-    return true
   } catch {
-    return false
+    return undefined
   }
+  const ps = Bun.spawnSync(["ps", "-o", "lstart=", "-p", String(pid)], {
+    env: { ...process.env, LC_ALL: "C" },
+    stderr: "ignore",
+  })
+  const at = Date.parse(ps.stdout.toString().trim())
+  return ps.exitCode === 0 && !Number.isNaN(at) ? at : undefined
 }
 
-// Every run but the focus session's and ops' upkeep that queued in run-slot while focus stood, read from run-slot.runs.log's ask, start and end lines: how many, and their waits' seconds inside the focus window in all. An ask with neither line counts only when it came inside the window and its waiter still runs, since a waiter killed in the queue writes neither.
+// Every run but the focus session's and ops' upkeep that queued in run-slot while focus stood, read from run-slot.runs.log's ask, start and end lines: how many, and their waits' seconds inside the focus window in all; off and the focus card both count through it. An ask with neither line yet counts while its waiter still runs, one that asked before focus began included, since a killed waiter writes neither and its pid can pass to a process begun after the ask.
 export function waits(
   log: string,
   focus: Focus,
   end: Date,
-  started: (pid: number) => number | undefined = (pid) => (alive(pid) ? 0 : undefined),
+  started: (pid: number) => number | undefined = processStart,
 ): { runs: number; seconds: number } {
   const from = Date.parse(focus.since)
   const to = Math.min(end.getTime(), Date.parse(focus.until))
@@ -79,10 +86,10 @@ export function waits(
   let runs = 0
   let ms = 0
   for (const [run, at] of asked) {
-    if (!waited.has(run) && (at < from || started(Number(run.split(" ")[1])) === undefined))
-      continue
     const overlap = Math.min(waited.get(run) ?? to, to) - Math.max(at, from)
     if (overlap <= 0) continue
+    const began = waited.has(run) ? at : started(Number(run.split(" ")[1]))
+    if (began === undefined || began > at) continue
     runs++
     ms += overlap
   }
@@ -131,7 +138,7 @@ const on = async (args: string[], deps: FocusDeps): Promise<number> => {
   }
   // the same session's on extends its focus, so what came in since it began stays quiet and its card counts from the start
   const since = held?.since ?? now.toISOString()
-  const focus: Focus = { reason, session, since, until: until.toISOString() }
+  const focus: Focus = { by: await deps.by(), reason, session, since, until: until.toISOString() }
   await Bun.write(focusPath(deps.data), `${JSON.stringify(focus, null, 2)}\n`)
   console.log(
     `focus: ${session} until ${focus.until}: merges wait (${merges.line}), other sessions' heavy runs wait, new sessions are refused`,
@@ -191,7 +198,7 @@ export type FocusCard = {
   title: string
 }
 
-// The focus-card beat: once a focus has lapsed, by off or at its end, the Inbox gets one update naming what queued while it stood, and its record is set aside as .ended so the card posts once; that is focus.json and each .uncarded record a later on set aside. post throws when a card did not post, which leaves its record for the next beat.
+// The focus-card beat: once a focus has lapsed, by off or at its end, post gets one card naming what queued while it stood, and its record is set aside as .ended so the card posts once; that is focus.json and each .uncarded record a later on set aside. post throws when a card did not post, which leaves its record for the next beat.
 export async function focusCard(
   data: string,
   now: Date,
