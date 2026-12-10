@@ -618,14 +618,16 @@ async function judgeApi(
   const place = factory || "the factory's repository"
   if (unreadable(endpoint))
     return `no-protected-push hook refuses this gh api ${method} call: its endpoint is built at run time, so it may write main or canary of ${place}. ${UNREAD_FIX}`
-  // {branch} is the folder's checked-out branch, read before the call runs, as a push's is; unknown in a folder the hook cannot place, after a command that may switch it, or under a git variable
+  // {branch} is the folder's checked-out branch, read before the call runs, as a push's is; unknown in a folder the hook cannot place, after a command that may switch it, under a git variable, or on no branch
   let head: { branch?: string } | undefined
   const branch = () =>
     (head ??= {
       branch: env.cwd && settled && !carries(parsed, env) ? checkedOut(env.cwd) : undefined,
     }).branch
   const owned = [endpoint, ...request.fields.map((f) => f.text)].some((t) => OWNED.test(t.value))
-  for (const repo of owned ? GH_DEFAULT(env, parsed.local) : [undefined]) {
+  // a folder with no remote gives no repository to fill from, so the call is judged once with it unplaced
+  const repos = owned ? GH_DEFAULT(env, parsed.local) : []
+  for (const repo of repos.length > 0 ? repos : [undefined]) {
     const m = /^repos\/([^/]+)\/([^/]+)\/(.+)$/.exec(apiPath(filled(endpoint, repo, branch).value))
     if (!m) continue
     if (!mayBe([marked(m[1]! + m[2]!) ? undefined : { owner: m[1]!, repo: m[2]! }], factory))

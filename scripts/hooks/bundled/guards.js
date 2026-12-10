@@ -11910,7 +11910,8 @@ async function judgeApi(rest, cmd, parsed, env, factory, settled) {
     branch: env.cwd && settled && !carries(parsed, env) ? checkedOut(env.cwd) : undefined
   }).branch;
   const owned = [endpoint, ...request.fields.map((f) => f.text)].some((t) => OWNED.test(t.value));
-  for (const repo of owned ? GH_DEFAULT(env, parsed.local) : [undefined]) {
+  const repos = owned ? GH_DEFAULT(env, parsed.local) : [];
+  for (const repo of repos.length > 0 ? repos : [undefined]) {
     const m = /^repos\/([^/]+)\/([^/]+)\/(.+)$/.exec(apiPath(filled2(endpoint, repo, branch).value));
     if (!m)
       continue;
