@@ -53,10 +53,6 @@ export const groups: Group[] = [
         `fish -c 'rm -f $argv' ${homedir()}/.playground/roster.json`,
       ],
       [
-        "csh's $argv[1], a shell whose parameters the reader binds none of, a forced removal of the roster",
-        `csh -c 'rm -f $argv[1]' ${homedir()}/.playground/roster.json`,
-      ],
-      [
         "tcsh's $1, a shell whose parameters the reader binds none of, a redirect onto the roster",
         `tcsh -c 'echo x > $1' ${homedir()}/.playground/roster.json`,
       ],

@@ -17,6 +17,7 @@ import {
   SHELLS,
   stdinOf,
   type Env,
+  type Parsed,
   UNKNOWN,
   unreadParameters,
   varsSince,
@@ -548,22 +549,50 @@ async function judgeBash(
     if (items.length > ITEMS) return unseenReach() ? put([unseenRoster]) : []
     return items.length ? put(items) : []
   }
+  // Whether a word handed to an unread parameter may reach the file: it names it, a zsh named folder (`~-`) ends in its name, its known part is built toward it, or, as written or as an unquoted read splits and globs it, it is the file, a folder holding it or a name beside it
+  const reachesFile = (w: Word, at: Env) => {
+    const reads: Word[] = [
+      w,
+      ...w.value
+        .split(/\s+/)
+        .filter(Boolean)
+        .map((value) => ({ glob: /[*?[]/.test(value), quoted: false, value })),
+    ]
+    return (
+      namesRoster(w.value, targets, file) ||
+      (/^~[^/]/.test(w.value) && basename(w.value) === base) ||
+      (marked(w.value) && builtToward(w, at)) ||
+      reads.some(
+        (r) =>
+          holdsWord(r, at) ||
+          writes(r, at) ||
+          (r.value.includes("/") && ownFolder({ ...r, glob: false, value: dirname(r.value) }, at)),
+      )
+    )
+  }
+  // Whether a script handed an unread parameter may write: zsh's `~` globs a word holding a qualifier, which runs code, or a command of it runs a program off READERS, one the hook cannot name, or a redirect that writes
+  const mayWrite = async ({ scripts, words }: { scripts: string[]; words: Word[] }, at: Env) => {
+    if (scripts.some((s) => /\$\{?[~=^+#]*~/.test(s)) && words.some((w) => w.value.includes("(")))
+      return true
+    let found = false
+    const note: Visit = async (c, p) => {
+      if (c.redirects.some((r) => r.op.includes(">")) || !READERS.has(toolOf(p.name))) found = true
+      return undefined
+    }
+    for (const script of scripts)
+      await run(lex(script, at.known), { ...at, vars: new Map(at.vars) }, note)
+    return found
+  }
+  // The readings find's -exec hands visit as a program of its own
+  const execs = new WeakSet<Parsed>()
   const visit: Visit = async (cmd, parsed, at) => {
     const { name, xargs } = parsed
-    // fail closed: a -c script handed the file in a parameter the reader leaves unread (a shell or a spelling off its closed list); every other shell call is read through its script
+    // fail closed: a zsh or fish -c script that may write, handed the file in a parameter the reader leaves unread (unreadParameters); find's -exec judges the shell it runs as a program of its own below, and every other shell call is read through its script
     if (SHELLS.has(program(name))) {
       const unread = unreadParameters(program(name), cmd, at, parsed.args)
-      // each word as written and as an unquoted read may split and glob it (`'/tmp/a <roster>'`, `roster.js?n`)
-      const read = (w: Word): Word[] => [
-        w,
-        ...w.value
-          .split(/\s+/)
-          .filter(Boolean)
-          .map((value) => ({ glob: /[*?[]/.test(value), quoted: false, value })),
-      ]
-      if (unread?.flatMap(read).some((w) => holdsWord(w, at) || writes(w, at)))
+      if (unread && (await mayWrite(unread, at)) && unread.words.some((w) => reachesFile(w, at)))
         return refuse(`a -c script handed ${noun} through a parameter it cannot read`)
-      return
+      if (!execs.has(parsed)) return
     }
     const args = parsed.args.map((a) => sharpened(a, at))
     for (const r of cmd.redirects)
@@ -610,17 +639,15 @@ async function judgeBash(
         if (found) return found
         // the command itself, its {} a word of its own as find hands it (`sh -c 'rm "$0"' {}`), so a program the roster reaches as an argument is judged with it
         const [first, ...rest] = args.slice(i + 1, end < 0 ? undefined : end)
-        const own = await visit(
-          cmd,
-          {
-            ...parsed,
-            args: rest.map((w) => (reached && w.value.includes("{}") ? roster : w)),
-            first,
-            name: first!.value,
-            xargs: undefined,
-          },
-          at,
-        )
+        const exec: Parsed = {
+          ...parsed,
+          args: rest.map((w) => (reached && w.value.includes("{}") ? roster : w)),
+          first,
+          name: first!.value,
+          xargs: undefined,
+        }
+        execs.add(exec)
+        const own = await visit(cmd, exec, at)
         if (own) return own
       }
       return

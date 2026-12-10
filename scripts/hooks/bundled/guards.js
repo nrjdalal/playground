@@ -3568,19 +3568,20 @@ async function shell(name, args, cmd, env, visit, builtins, xargs) {
     return;
   const { inline, operand } = shellOperand(args, name);
   if (operand && inline) {
-    const script = spelled(name, operand.value);
+    const binds = binder(name, args);
+    const script = spelled(binds, operand.value);
     const after = args.slice(args.indexOf(operand) + 1);
     const { appends, replace } = xargs ?? {};
     if (!replace || ![operand, ...after].some((w) => w.value.includes(replace))) {
       const added = !!xargs && (!replace || !!appends);
-      const inner = withPositionals(name, cmd, env, script, after, (value) => value, added);
+      const inner = withPositionals(binds, cmd, env, script, after, (value) => value, added);
       return run2(lexScript(script, inner), inner, visit, builtins);
     }
     const bound = !appends ? after.length : operand.value.includes(replace) ? 0 : after.findIndex((w) => w.value.includes(replace));
     const texts = new Set([...await xargsTexts(cmd, [xargs], env)].map((text) => text ?? UNKNOWN));
     for (const text of texts.size > 0 ? texts : [""]) {
       const body = filled(script, replace, text);
-      const inner = withPositionals(name, cmd, env, body, after, (value) => filled(value, replace, text), !!appends, bound);
+      const inner = withPositionals(binds, cmd, env, body, after, (value) => filled(value, replace, text), !!appends, bound);
       const lexed = lexScript(body, inner);
       const verdict = await run2(lexed, inner, visit, builtins);
       if (verdict)
@@ -3620,16 +3621,24 @@ var KEEPS_POSITIONALS = new Set([
   "wc"
 ]);
 var NUMBERS_FROM_ZERO = new Set(["bash", "dash", "ksh", "sh", "zsh"]);
-var SPELLINGS = {
-  fish: [
-    [/\$argv\[([1-9])\]/g, (_, n) => `\${${n}}`],
-    [/\$argv(?![\w[])/g, () => "$@"]
-  ],
-  zsh: [[/\$(?:[~=^](\d)|\{[~=^](\d)\})/g, (_, a, b) => `\${${a ?? b}}`]]
-};
-var OFF_LIST = /\$\{?[#+]\d|\$\{\(|\bargv\b/;
+var FISH_SPELLINGS = [
+  [/\$argv\[([1-9])\]/g, (_, n) => `\${${n}}`],
+  [/\$argv(?![\w[])/g, () => "$@"]
+];
 var READS_PARAMETER = /\$(?:\{?[\d@*])/;
-var spelled = (name, script) => (SPELLINGS[name] ?? []).reduce((text, [from, to]) => text.replace(from, (...m) => to(...m)), script);
+var binder = (name, args) => name !== "fish" || args[0]?.value === "-c" && !args.slice(2).some((w) => w.value.startsWith("-")) ? name : "";
+var spelled = (name, script) => name === "fish" ? FISH_SPELLINGS.reduce((text, [from, to]) => text.replace(from, (...m) => to(...m)), script) : script;
+function plainPositionals(name, script) {
+  const alone = (start, end) => !/[{$]/.test(script[start - 1] ?? "") && !/[[:\d]/.test(script[end] ?? "");
+  if (name === "fish")
+    return [...script.matchAll(/argv\b/g)].every(({ index: i }) => {
+      const form = /^argv(?:\[[1-9]\])?/.exec(script.slice(i))[0];
+      return script[i - 1] === "$" && alone(i - 1, i + form.length);
+    });
+  if (/\bargv\b/.test(script))
+    return false;
+  return [...script.matchAll(/\$(?:\{([^}]*)\}|[~=^+#]*(?:\d+|[@*]))/g)].every(({ 0: whole, 1: body, index: i }) => body === undefined ? /^\$(?:\d|[@*])$/.test(whole) && alone(i, i + whole.length) : !/[\d@*]/.test(body) || /^(?:\d|[@*])$/.test(body) && alone(i, i + whole.length));
+}
 function bindable(name, cmd, env, script, values) {
   const known = { ...env.known };
   for (const key of [...DIGIT_PARAMETERS, "@", "*"])
@@ -3638,6 +3647,14 @@ function bindable(name, cmd, env, script, values) {
   return (NUMBERS_FROM_ZERO.has(name) || name === "fish") && !setsIFS && !script.includes(UNKNOWN) && !values.some((v) => SPLITS.test(v)) && !movesPositionals(script, { ...env, known });
 }
 function unreadParameters(name, cmd, env, args) {
+  if (name !== "zsh" && name !== "fish")
+    return;
+  const prefix = cmd.words.filter((w) => /^\w+=/.test(w.value));
+  if (!binder(name, args))
+    return args.some((w) => w.value.includes("argv")) ? {
+      scripts: args.filter((w) => w.value.includes("argv")).map((w) => w.value),
+      words: [...prefix, ...args]
+    } : undefined;
   const { inline, operand } = shellOperand(args, name);
   if (!inline || !operand)
     return;
@@ -3646,10 +3663,9 @@ function unreadParameters(name, cmd, env, args) {
     return;
   const script = spelled(name, operand.value);
   const values = after.slice(0, DIGIT_PARAMETERS.length).map((w) => w.value);
-  if (OFF_LIST.test(script))
-    return after;
-  if (READS_PARAMETER.test(script) && !bindable(name, cmd, env, script, values))
-    return after;
+  const unread = !plainPositionals(name, operand.value) || values.some(marked) || READS_PARAMETER.test(script) && !bindable(name, cmd, env, script, values);
+  if (unread)
+    return { scripts: [operand.value], words: [...prefix, ...after] };
 }
 var MOVING_ASSIGNMENT = /^(?:argv|BASH_ARGV0|\d+)(?:\[[^\]]*\])?\+?=/;
 var MAY_SET_POSITIONALS = /\$\{[\s|~=^]|\$\{[^}]*=|\bargv\b|BASH_ARGV|\bIFS\b|(?<!\$)(?<!\$\()\(/;
@@ -20681,17 +20697,35 @@ async function judgeBash(command, cwd, environment, { file, noun, refuse }) {
       return unseenReach() ? put([unseenRoster]) : [];
     return items.length ? put(items) : [];
   };
+  const reachesFile = (w, at) => {
+    const reads = [
+      w,
+      ...w.value.split(/\s+/).filter(Boolean).map((value) => ({ glob: /[*?[]/.test(value), quoted: false, value }))
+    ];
+    return namesRoster(w.value, targets, file) || /^~[^/]/.test(w.value) && basename12(w.value) === base || marked(w.value) && builtToward(w, at) || reads.some((r) => holdsWord(r, at) || writes(r, at) || r.value.includes("/") && ownFolder({ ...r, glob: false, value: dirname11(r.value) }, at));
+  };
+  const mayWrite = async ({ scripts, words }, at) => {
+    if (scripts.some((s) => /\$\{?[~=^+#]*~/.test(s)) && words.some((w) => w.value.includes("(")))
+      return true;
+    let found = false;
+    const note = async (c, p) => {
+      if (c.redirects.some((r) => r.op.includes(">")) || !READERS4.has(toolOf(p.name)))
+        found = true;
+      return;
+    };
+    for (const script of scripts)
+      await run2(lex(script, at.known), { ...at, vars: new Map(at.vars) }, note);
+    return found;
+  };
+  const execs = new WeakSet;
   const visit = async (cmd, parsed, at) => {
     const { name, xargs } = parsed;
     if (SHELLS.has(program(name))) {
       const unread = unreadParameters(program(name), cmd, at, parsed.args);
-      const read = (w) => [
-        w,
-        ...w.value.split(/\s+/).filter(Boolean).map((value) => ({ glob: /[*?[]/.test(value), quoted: false, value }))
-      ];
-      if (unread?.flatMap(read).some((w) => holdsWord(w, at) || writes(w, at)))
+      if (unread && await mayWrite(unread, at) && unread.words.some((w) => reachesFile(w, at)))
         return refuse(`a -c script handed ${noun} through a parameter it cannot read`);
-      return;
+      if (!execs.has(parsed))
+        return;
     }
     const args = parsed.args.map((a) => sharpened(a, at));
     for (const r of cmd.redirects)
@@ -20734,13 +20768,15 @@ async function judgeBash(command, cwd, environment, { file, noun, refuse }) {
         if (found)
           return found;
         const [first, ...rest] = args.slice(i + 1, end < 0 ? undefined : end);
-        const own = await visit(cmd, {
+        const exec = {
           ...parsed,
           args: rest.map((w) => reached && w.value.includes("{}") ? roster : w),
           first,
           name: first.value,
           xargs: undefined
-        }, at);
+        };
+        execs.add(exec);
+        const own = await visit(cmd, exec, at);
         if (own)
           return own;
       }

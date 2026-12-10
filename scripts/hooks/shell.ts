@@ -4205,13 +4205,14 @@ async function shell(
   if (noExec(args, name)) return
   const { inline, operand } = shellOperand(args, name)
   if (operand && inline) {
-    const script = spelled(name, operand.value)
+    const binds = binder(name, args)
+    const script = spelled(binds, operand.value)
     const after = args.slice(args.indexOf(operand) + 1)
     const { appends, replace } = xargs ?? {}
     if (!replace || ![operand, ...after].some((w) => w.value.includes(replace))) {
       // xargs with no -I, or a -J string no word holds, adds its items after the words (`xargs sh -c 'rm "$@"' sh`)
       const added = !!xargs && (!replace || !!appends)
-      const inner = withPositionals(name, cmd, env, script, after, (value) => value, added)
+      const inner = withPositionals(binds, cmd, env, script, after, (value) => value, added)
       return run(lexScript(script, inner), inner, visit, builtins)
     }
     // BSD xargs -J puts every item at its string's word, so the words from that one on move by the number of items
@@ -4227,7 +4228,7 @@ async function shell(
     for (const text of texts.size > 0 ? texts : [""]) {
       const body = filled(script, replace, text)
       const inner = withPositionals(
-        name,
+        binds,
         cmd,
         env,
         body,
@@ -4278,25 +4279,47 @@ const KEEPS_POSITIONALS = new Set([
 ])
 // The shells whose -c words bind `$0` first; csh, tcsh and fish put them all in argv
 const NUMBERS_FROM_ZERO = new Set(["bash", "dash", "ksh", "sh", "zsh"])
-// The closed list of other spellings of a parameter, each rewritten to the `${N}` or `$@` the reader binds: zsh's `$~N`, `$=N`, `$^N` and their braced forms, and fish's `$argv[N]` and bare `$argv`, which bind from the first word after the script
-const SPELLINGS: Record<string, [RegExp, (...m: string[]) => string][]> = {
-  fish: [
-    [/\$argv\[([1-9])\]/g, (_, n) => `\${${n}}`],
-    [/\$argv(?![\w[])/g, () => "$@"],
-  ],
-  zsh: [[/\$(?:[~=^](\d)|\{[~=^](\d)\})/g, (_, a, b) => `\${${a ?? b}}`]],
-}
-// A parameter spelling off that list: zsh's `$#N`, `$+N` and `${(…)N}` flag forms, and every other `argv` (fish's `$argv[-1]`, `$argv[1..2]`, `$argv[$i]`, csh's `$argv[1]`)
-const OFF_LIST = /\$\{?[#+]\d|\$\{\(|\bargv\b/
-// A read of a parameter in the spellings the reader binds
+// fish's `$argv[N]` and bare `$argv`, rewritten to the `${N}` and `$@` the reader binds, since fish binds from the first word after the script
+const FISH_SPELLINGS: [RegExp, (...m: string[]) => string][] = [
+  [/\$argv\[([1-9])\]/g, (_, n) => `\${${n}}`],
+  [/\$argv(?![\w[])/g, () => "$@"],
+]
+// A read of a parameter in the forms the reader binds
 const READS_PARAMETER = /\$(?:\{?[\d@*])/
 
-// A `-c` script with its closed list of spellings rewritten (SPELLINGS)
+// The name a `-c` script's parameters bind under: fish only in its exact call shape (`fish -c '<script>' <words>`, no other option among them), every other shell its own name, and "" for none
+export const binder = (name: string, args: Word[]) =>
+  name !== "fish" ||
+  (args[0]?.value === "-c" && !args.slice(2).some((w) => w.value.startsWith("-")))
+    ? name
+    : ""
+
+// A `-c` script with fish's spellings rewritten (FISH_SPELLINGS)
 const spelled = (name: string, script: string) =>
-  (SPELLINGS[name] ?? []).reduce(
-    (text, [from, to]) => text.replace(from, (...m: string[]) => to(...m)),
-    script,
+  name === "fish"
+    ? FISH_SPELLINGS.reduce(
+        (text, [from, to]) => text.replace(from, (...m: string[]) => to(...m)),
+        script,
+      )
+    : script
+
+// Whether every positional parameter a zsh or fish script reads is in a plain form the reader binds whole: zsh's `$N`, `$@` and `$*`, braced too, and fish's `$argv[N]` and bare `$argv`; a flag, a modifier or subscript after it (`:`, `[`), a second digit, a `{` or `$` before it, or any other `argv` is a form the reader does not read
+function plainPositionals(name: string, script: string): boolean {
+  const alone = (start: number, end: number) =>
+    !/[{$]/.test(script[start - 1] ?? "") && !/[[:\d]/.test(script[end] ?? "")
+  if (name === "fish")
+    return [...script.matchAll(/argv\b/g)].every(({ index: i }) => {
+      const form = /^argv(?:\[[1-9]\])?/.exec(script.slice(i))![0]
+      return script[i - 1] === "$" && alone(i - 1, i + form.length)
+    })
+  if (/\bargv\b/.test(script)) return false
+  return [...script.matchAll(/\$(?:\{([^}]*)\}|[~=^+#]*(?:\d+|[@*]))/g)].every(
+    ({ 0: whole, 1: body, index: i }) =>
+      body === undefined
+        ? /^\$(?:\d|[@*])$/.test(whole) && alone(i, i + whole.length)
+        : !/[\d@*]/.test(body) || (/^(?:\d|[@*])$/.test(body) && alone(i, i + whole.length)),
   )
+}
 
 // Whether a `-c` script's words after it bind its parameters: a shell on NUMBERS_FROM_ZERO or fish, no IFS the line or the call's prefix sets (`IFS=x sh -c …`), no script part the reader cannot read, no word a read may split or glob, and no way the script may move them (movesPositionals)
 function bindable(name: string, cmd: Command, env: Env, script: string, values: string[]) {
@@ -4313,16 +4336,29 @@ function bindable(name: string, cmd: Command, env: Env, script: string, values: 
   )
 }
 
-// The words after a `-c` script the script reads in a parameter the reader leaves unread, so a guard fails closed on them: a spelling off the closed list (OFF_LIST), or a read of one the script does not bind (bindable); undefined when it reads none so
+// A zsh or fish `-c` call that reads a parameter the reader leaves unread, so a guard fails closed on it: its scripts and the words that may reach that parameter (those after the script, and the call's prefix assignments, which `$$argv[1]` reads by name); a fish call off its exact shape gives every word, and any other shell undefined, keeping its own reading
 export function unreadParameters(name: string, cmd: Command, env: Env, args: Word[]) {
+  if (name !== "zsh" && name !== "fish") return
+  const prefix = cmd.words.filter((w) => /^\w+=/.test(w.value))
+  if (!binder(name, args))
+    return args.some((w) => w.value.includes("argv"))
+      ? {
+          scripts: args.filter((w) => w.value.includes("argv")).map((w) => w.value),
+          words: [...prefix, ...args],
+        }
+      : undefined
   const { inline, operand } = shellOperand(args, name)
   if (!inline || !operand) return
   const after = args.slice(args.indexOf(operand) + 1)
   if (!after.length) return
   const script = spelled(name, operand.value)
   const values = after.slice(0, DIGIT_PARAMETERS.length).map((w) => w.value)
-  if (OFF_LIST.test(script)) return after
-  if (READS_PARAMETER.test(script) && !bindable(name, cmd, env, script, values)) return after
+  // a word partly unread leaves its parameter unread
+  const unread =
+    !plainPositionals(name, operand.value) ||
+    values.some(marked) ||
+    (READS_PARAMETER.test(script) && !bindable(name, cmd, env, script, values))
+  if (unread) return { scripts: [operand.value], words: [...prefix, ...after] }
 }
 // An assignment that sets a positional parameter: zsh's `N=` and `argv`, and bash's `BASH_ARGV0` for `$0`
 const MOVING_ASSIGNMENT = /^(?:argv|BASH_ARGV0|\d+)(?:\[[^\]]*\])?\+?=/

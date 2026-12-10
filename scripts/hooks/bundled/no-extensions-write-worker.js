@@ -9638,19 +9638,20 @@ async function shell(name, args, cmd, env, visit, builtins, xargs) {
     return;
   const { inline, operand } = shellOperand(args, name);
   if (operand && inline) {
-    const script = spelled(name, operand.value);
+    const binds = binder(name, args);
+    const script = spelled(binds, operand.value);
     const after = args.slice(args.indexOf(operand) + 1);
     const { appends, replace } = xargs ?? {};
     if (!replace || ![operand, ...after].some((w) => w.value.includes(replace))) {
       const added = !!xargs && (!replace || !!appends);
-      const inner = withPositionals(name, cmd, env, script, after, (value) => value, added);
+      const inner = withPositionals(binds, cmd, env, script, after, (value) => value, added);
       return run(lexScript(script, inner), inner, visit, builtins);
     }
     const bound = !appends ? after.length : operand.value.includes(replace) ? 0 : after.findIndex((w) => w.value.includes(replace));
     const texts = new Set([...await xargsTexts(cmd, [xargs], env)].map((text) => text ?? UNKNOWN));
     for (const text of texts.size > 0 ? texts : [""]) {
       const body = filled(script, replace, text);
-      const inner = withPositionals(name, cmd, env, body, after, (value) => filled(value, replace, text), !!appends, bound);
+      const inner = withPositionals(binds, cmd, env, body, after, (value) => filled(value, replace, text), !!appends, bound);
       const lexed = lexScript(body, inner);
       const verdict = await run(lexed, inner, visit, builtins);
       if (verdict)
@@ -9690,14 +9691,12 @@ var KEEPS_POSITIONALS = new Set([
   "wc"
 ]);
 var NUMBERS_FROM_ZERO = new Set(["bash", "dash", "ksh", "sh", "zsh"]);
-var SPELLINGS = {
-  fish: [
-    [/\$argv\[([1-9])\]/g, (_, n) => `\${${n}}`],
-    [/\$argv(?![\w[])/g, () => "$@"]
-  ],
-  zsh: [[/\$(?:[~=^](\d)|\{[~=^](\d)\})/g, (_, a, b) => `\${${a ?? b}}`]]
-};
-var spelled = (name, script) => (SPELLINGS[name] ?? []).reduce((text, [from, to]) => text.replace(from, (...m) => to(...m)), script);
+var FISH_SPELLINGS = [
+  [/\$argv\[([1-9])\]/g, (_, n) => `\${${n}}`],
+  [/\$argv(?![\w[])/g, () => "$@"]
+];
+var binder = (name, args) => name !== "fish" || args[0]?.value === "-c" && !args.slice(2).some((w) => w.value.startsWith("-")) ? name : "";
+var spelled = (name, script) => name === "fish" ? FISH_SPELLINGS.reduce((text, [from, to]) => text.replace(from, (...m) => to(...m)), script) : script;
 function bindable(name, cmd, env, script, values) {
   const known = { ...env.known };
   for (const key of [...DIGIT_PARAMETERS, "@", "*"])
