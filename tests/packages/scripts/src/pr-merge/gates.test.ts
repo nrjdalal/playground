@@ -596,6 +596,24 @@ describe("the checks gate holds a PR that changes a check judging it for its 5/5
     expect(gate({ comments: [review(), comment()], files: [WORKFLOW] })?.ok).toBe(false)
   })
 
+  // a PR that renamed a gated path met a ✗ until its 5/5 named the old path too, and the ✗ did not say so (PG-3423).
+  test("a renamed check passes when its 5/5 names the new path alone, and its ✗ names both paths", () => {
+    const old = "tests/scripts/hooks/refused-forms/harness.ts"
+    const moved = "tests/scripts/hooks/refused-forms/run.ts"
+    const renamed = { files: [moved, old], removed: [old], renamed: { [old]: moved } }
+    expect(gate({ ...renamed, comments: [named(moved)] })).toEqual({
+      detail: `its 5/5 names each check change: ${old}, ${moved}`,
+      name: "checks",
+      ok: true,
+    })
+    expect(gate(renamed)?.detail).toBe(
+      `the PR changes a check that judges it (${old}, ${moved}): its 5/5 at 69a6a4c does not name ${old} (renamed to ${moved}, which names it), ${moved} in a \`Reviewed check change: <path>\` line`,
+    )
+    expect(gate({ ...renamed, comments: [named(old)] })?.detail).toBe(
+      `the PR changes a check that judges it (${old}, ${moved}): its 5/5 at 69a6a4c does not name ${moved} in a \`Reviewed check change: <path>\` line`,
+    )
+  })
+
   test("facts read with no removed list, as a test's, meet no checks gate", () => {
     expect(gatesOf(facts({ files: [WORKFLOW] })).find((g) => g.name === "checks")).toBe(undefined)
   })
