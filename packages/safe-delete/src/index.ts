@@ -684,7 +684,7 @@ export function quarantine(
   // an approved path moves whole, its size already checked against the card's
   const cap =
     carve ??
-    (opts.approved || (goneEntry && own === goneEntry)
+    (opts.approved || goneEntry
       ? { ...LIMITS, bytes: Infinity, files: Infinity }
       : whole
         ? { ...LIMITS, files: Infinity }
