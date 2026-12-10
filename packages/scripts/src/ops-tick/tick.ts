@@ -474,7 +474,7 @@ const switchWatch = async (ctx: Context) => {
     }
     const line = second
       ? `${handle} week at 100%: wrote ${move}: ${(await Bun.file(move).text()).trim()}`
-      : `${handle} week at 100%: ops-session-resume moves each session on it to the account with room`
+      : `${handle} week at 100%: ops-session-resume moves each session on it once an account has room`
     let all = true
     for (const to of [...(second ? [second] : []), first, "builder", "ops"]) {
       if (told(`told100 ${to}`)) continue

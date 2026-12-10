@@ -1,9 +1,12 @@
 import { afterAll, describe, expect, test } from "bun:test"
-import { existsSync, mkdtempSync, rmSync } from "node:fs"
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
+import { inboxInputSchema } from "../../../../../api/hono/src/lib/dashboard/inbox"
 import {
+  askCard,
+  holdsOf,
   movePlan,
   PRIORITY_MOVE,
   resumeCommand,
@@ -26,11 +29,16 @@ const room = (email: string, has: boolean, fullUntil?: string) => ({
   ...(fullUntil ? { fullUntil } : {}),
 })
 
+// A session, and the hold its limit record or limit screen puts on its account.
+const on = (account: string, name: string, composer = false) => ({ account, composer, name })
+const held = (account: string, until: string | null) => ({ account, until })
+
 describe("movePlan", () => {
   test("a session its limit holds 3 hours, with the next account at 40%, moves to that account", () => {
     const plan = movePlan(
-      [{ account: FIRST, composer: false, limitResetsAt: at(180), name: "b7k2mq-worker" }],
+      [on(FIRST, "b7k2mq-worker")],
       [room(FIRST, false), room(SECOND, true)],
+      [held(FIRST, at(180))],
       NOW,
     )
     expect(plan.moves).toEqual([{ from: FIRST, name: "b7k2mq-worker", to: SECOND }])
@@ -40,11 +48,9 @@ describe("movePlan", () => {
 
   test("with the next account full, nothing moves and one wait names the held sessions", () => {
     const plan = movePlan(
-      [
-        { account: FIRST, composer: false, limitResetsAt: at(180), name: "b7k2mq-worker" },
-        { account: FIRST, composer: false, name: "builder" },
-      ],
+      [on(FIRST, "b7k2mq-worker"), on(FIRST, "builder")],
       [room(FIRST, false), room(SECOND, false, at(600))],
+      [held(FIRST, at(180))],
       NOW,
     )
     expect(plan.moves).toEqual([])
@@ -55,8 +61,9 @@ describe("movePlan", () => {
 
   test("a limit that lifts in under 10 minutes moves nothing", () => {
     const plan = movePlan(
-      [{ account: FIRST, composer: false, limitResetsAt: at(9), name: "b7k2mq-worker" }],
+      [on(FIRST, "b7k2mq-worker")],
       [room(FIRST, true), room(SECOND, true)],
+      [held(FIRST, at(9))],
       NOW,
     )
     expect(plan).toEqual({ asks: [], moves: [], waits: [] })
@@ -65,12 +72,13 @@ describe("movePlan", () => {
   test("an account its reading holds at 100% moves every session on it, a manager and a worker alike, and asks for a composer session", () => {
     const plan = movePlan(
       [
-        { account: FIRST, composer: false, limitResetsAt: at(180), name: "b7k2mq-worker" },
-        { account: FIRST, composer: false, name: "builder" },
-        { account: FIRST, composer: true, name: "dispatcher" },
-        { account: SECOND, composer: false, name: "c8m3nr-reviewer" },
+        on(FIRST, "b7k2mq-worker"),
+        on(FIRST, "builder"),
+        on(FIRST, "dispatcher", true),
+        on(SECOND, "c8m3nr-reviewer"),
       ],
       [room(FIRST, false, at(240)), room(SECOND, true)],
+      [],
       NOW,
     )
     expect(plan.moves).toEqual([
@@ -82,28 +90,31 @@ describe("movePlan", () => {
 
   test("a held composer session gets an ask and no move", () => {
     const plan = movePlan(
-      [{ account: FIRST, composer: true, limitResetsAt: at(180), name: "dispatcher" }],
+      [on(FIRST, "dispatcher", true)],
       [room(FIRST, false), room(SECOND, true)],
+      [held(FIRST, at(180))],
       NOW,
     )
     expect(plan.moves).toEqual([])
     expect(plan.asks).toEqual([{ from: FIRST, name: "dispatcher", to: SECOND }])
   })
 
-  test("a session on the limit screen, whose reset is unknown, moves, and with no room its wait names no reset", () => {
-    const sessions = [{ account: FIRST, composer: false, name: "b7k2mq-worker", onScreen: true }]
-    expect(movePlan(sessions, [room(FIRST, false), room(SECOND, true)], NOW).moves).toEqual([
+  test("a limit screen, whose reset is unknown, moves, and with no room its wait names no reset", () => {
+    const sessions = [on(FIRST, "b7k2mq-worker")]
+    const holds = [held(FIRST, null)]
+    expect(movePlan(sessions, [room(FIRST, false), room(SECOND, true)], holds, NOW).moves).toEqual([
       { from: FIRST, name: "b7k2mq-worker", to: SECOND },
     ])
-    expect(movePlan(sessions, [room(FIRST, false), room(SECOND, false)], NOW).waits).toEqual([
-      { account: FIRST, names: ["b7k2mq-worker"], until: null },
-    ])
+    expect(movePlan(sessions, [room(FIRST, false), room(SECOND, false)], holds, NOW).waits).toEqual(
+      [{ account: FIRST, names: ["b7k2mq-worker"], until: null }],
+    )
   })
 
   test("a session on an account with room, none held, moves nowhere", () => {
     const plan = movePlan(
-      [{ account: FIRST, composer: false, name: "b7k2mq-worker" }],
+      [on(FIRST, "b7k2mq-worker")],
       [room(FIRST, true), room(SECOND, true)],
+      [],
       NOW,
     )
     expect(plan).toEqual({ asks: [], moves: [], waits: [] })
@@ -112,11 +123,71 @@ describe("movePlan", () => {
   test("the target is the first account in order with room, past a full one", () => {
     const THIRD = "third@example.com"
     const plan = movePlan(
-      [{ account: SECOND, composer: false, limitResetsAt: at(60), name: "b7k2mq-worker" }],
+      [on(SECOND, "b7k2mq-worker")],
       [room(FIRST, true), room(SECOND, false), room(THIRD, true)],
+      [held(SECOND, at(60))],
       NOW,
     )
     expect(plan.moves).toEqual([{ from: SECOND, name: "b7k2mq-worker", to: FIRST }])
+  })
+
+  test("the pass after a move: a hold on the old account holds nothing on the new one", () => {
+    const THIRD = "third@example.com"
+    const plan = movePlan(
+      [on(SECOND, "b7k2mq-worker"), on(SECOND, "builder"), on(FIRST, "dispatcher", true)],
+      [room(FIRST, false, at(180)), room(SECOND, true), room(THIRD, true)],
+      [held(FIRST, null), held(FIRST, at(180))],
+      NOW,
+    )
+    expect(plan.moves).toEqual([])
+    expect(plan.waits).toEqual([])
+    expect(plan.asks).toEqual([{ from: FIRST, name: "dispatcher", to: SECOND }])
+  })
+
+  test("an account spelled in another case is the same account", () => {
+    const plan = movePlan(
+      [on(FIRST.toUpperCase(), "b7k2mq-worker")],
+      [room(FIRST, false), room(SECOND, true)],
+      [held(FIRST, at(180))],
+      NOW,
+    )
+    expect(plan.moves).toEqual([{ from: FIRST, name: "b7k2mq-worker", to: SECOND }])
+  })
+})
+
+describe("holdsOf", () => {
+  const resumedAt = Date.parse(at(-5))
+  const sessions = new Map([["b7k2mq-worker", { account: SECOND, resumedAt }]])
+
+  test("a limit record from after the session's latest resume holds the account it runs on now", () => {
+    expect(
+      holdsOf([{ at: at(-1), name: "b7k2mq-worker", resetsAt: at(180) }], [], sessions),
+    ).toEqual([{ account: SECOND, until: at(180) }])
+  })
+
+  test("a limit record from before the move holds nothing, so the new account is never held by it", () => {
+    expect(
+      holdsOf([{ at: at(-30), name: "b7k2mq-worker", resetsAt: at(180) }], [], sessions),
+    ).toEqual([])
+  })
+
+  test("a limit screen holds the account ops-unstick read it on, and one with no account holds none", () => {
+    expect(holdsOf([], [{ account: FIRST }, {}], sessions)).toEqual([
+      { account: FIRST, until: null },
+    ])
+  })
+})
+
+describe("askCard", () => {
+  test("the composer card passes the Inbox's own schema, its checked line naming what depends on the session", () => {
+    const card = askCard(
+      "ops",
+      { from: FIRST, name: "dispatcher", to: SECOND },
+      "dispatcher is held",
+    )
+    const parsed = inboxInputSchema.safeParse(card)
+    expect(parsed.error?.issues ?? []).toEqual([])
+    expect(card.preview.checked).toContain("dispatcher")
   })
 })
 
@@ -265,5 +336,18 @@ describe("runMoves", () => {
       ),
     ])
     expect(existsSync(join(dir, PRIORITY_MOVE))).toBe(false)
+  })
+
+  test("a dry run leaves a live pass's priority file standing", async () => {
+    const dir = data()
+    writeFileSync(join(dir, PRIORITY_MOVE), "{}\n")
+    await runMoves([{ from: FIRST, name: "builder", to: SECOND }], {
+      data: dir,
+      dryRun: true,
+      record: async () => RECORD,
+      repo: "/repo",
+      run: async () => ({ code: 0, out: "" }),
+    })
+    expect(existsSync(join(dir, PRIORITY_MOVE))).toBe(true)
   })
 })

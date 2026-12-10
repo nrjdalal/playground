@@ -1,12 +1,12 @@
-import { appendFile, mkdir, readdir, unlink } from "node:fs/promises"
+import { appendFile, mkdir, readdir, stat, unlink } from "node:fs/promises"
 import { join } from "node:path"
 
-import { kindOf, managerOf } from "@packages/config/kinds"
+import { factoryRoleOf, managerOf, placedKindOf } from "@packages/config/kinds"
 import { sessionStateDir } from "@packages/config/session-state"
 import { dataDirOf } from "@packages/env/data-dir"
 import { accountSettings, accountsOf, readPin, readPolicy } from "@packages/settings"
 
-import { roleOfName } from "../../../../scripts/hooks/role"
+import { loadNames } from "../../../../scripts/hooks/role"
 import { writeAtomic } from "../write-atomic"
 import { type LiveSession, opsDirOf, records, rosterAgents } from "./resume"
 
@@ -18,14 +18,10 @@ export const MOVE_MIN_MS = 10 * 60_000
 // The job's own start file, which spawn.sh's --priority reads (a JSON object with no session key passes any start), standing only while a pass resumes, so no other start passes the load gate on it.
 export const PRIORITY_MOVE = "priority-move.json"
 
-// One live session: the account it runs on, whether it is a composer session (moved by the owner's Inbox button alone), its usage limit's reset while its newest record reads one, and whether ops-unstick reads its limit screen, which unstick keeps only while its own account has no room and which names no reset.
-export type Mover = {
-  account: string
-  composer: boolean
-  limitResetsAt?: string
-  name: string
-  onScreen?: boolean
-}
+// One live session: the account it runs on and whether it is a composer session, moved by the owner's Inbox button alone.
+export type Mover = { account: string; composer: boolean; name: string }
+// One piece of evidence that a usage limit holds an account, on the account it was read on: when the limit lifts, or null while that is unknown (ops-unstick's limit screen names no reset).
+export type Hold = { account: string; until: string | null }
 // One account in usage.accounts' order: whether a start fits on it now, and while its reading holds it at a limit, when that lifts.
 export type Room = { email: string; fullUntil?: string; room: boolean }
 export type Move = { from: string; name: string; to: string }
@@ -36,21 +32,21 @@ export type MovePlan = {
 }
 export type Run = (argv: string[], stdin?: string) => Promise<{ code: number; out: string }>
 
-// Pure: what a pass does. An account is held while a session on it reads a usage limit, or its reading a full window, that lifts MOVE_MIN_MS or more from now, or a session on it shows the limit screen, whose reset is unknown (until null); every session on a held account moves to the first account in order that has room and is not held, a composer session by an ask, and with none, one wait names them all.
-export function movePlan(sessions: Mover[], accounts: Room[], now: Date): MovePlan {
+// Pure: what a pass does. An account is held while a hold on it, or its reading's full window, lifts MOVE_MIN_MS or more from now, or names no time; every session on a held account moves to the first account in order that has room and is not held, a composer session by an ask, and with none, one wait names them all. Accounts compare in any case.
+export function movePlan(sessions: Mover[], accounts: Room[], holds: Hold[], now: Date): MovePlan {
   const line = now.getTime() + MOVE_MIN_MS
-  const holds = new Map<string, number>()
+  const held = new Map<string, number>()
   const hold = (account: string, at: number) => {
-    if (at >= line) holds.set(account, Math.max(holds.get(account) ?? 0, at))
+    if (at >= line)
+      held.set(account.toLowerCase(), Math.max(held.get(account.toLowerCase()) ?? 0, at))
   }
   for (const account of accounts) hold(account.email, Date.parse(account.fullUntil ?? ""))
-  for (const session of sessions)
-    hold(session.account, session.onScreen ? Infinity : Date.parse(session.limitResetsAt ?? ""))
+  for (const h of holds) hold(h.account, h.until === null ? Infinity : Date.parse(h.until))
   const plan: MovePlan = { asks: [], moves: [], waits: [] }
-  for (const [from, until] of holds) {
-    const on = sessions.filter((session) => session.account === from)
+  for (const [from, until] of held) {
+    const on = sessions.filter((session) => session.account.toLowerCase() === from)
     if (on.length === 0) continue
-    const to = accounts.find((a) => a.email !== from && a.room && !holds.has(a.email))?.email
+    const to = accounts.find((a) => a.room && !held.has(a.email.toLowerCase()))?.email
     if (!to) {
       plan.waits.push({
         account: from,
@@ -73,7 +69,24 @@ export function resumeCommand(record: string, to: string): string | null {
   return `${words} --account '${to}' --priority`
 }
 
-// Each move closes the session, then resumes it on its new account, the job's priority file standing from the first resume until the last has run; one line a move, or with dryRun the close and resume lines it would run.
+// Pure: the holds a pass reads, each on the account its evidence was read on, so a move's new account is never held by what the session saw before it: a session's usage-limit record on its account now, dropped when it predates the session's latest start or resume (its resume record's write), and ops-unstick's limit screen on the account unstick read with it.
+export function holdsOf(
+  limits: { at: string; name: string; resetsAt: string }[],
+  screens: { account?: string }[],
+  accountOf: Map<string, { account: string; resumedAt: number }>,
+): Hold[] {
+  const holds: Hold[] = []
+  for (const limit of limits) {
+    const session = accountOf.get(limit.name)
+    if (session && Date.parse(limit.at) >= session.resumedAt)
+      holds.push({ account: session.account, until: limit.resetsAt })
+  }
+  for (const screen of screens)
+    if (screen.account) holds.push({ account: screen.account, until: null })
+  return holds
+}
+
+// Each move closes the session, then resumes it on its new account, the job's priority file standing from the first resume until the last has run; one line a move, or with dryRun the close and resume lines it would run, with no file written or removed.
 export async function runMoves(
   moves: Move[],
   deps: {
@@ -87,6 +100,7 @@ export async function runMoves(
   const out: string[] = []
   const spawn = join(deps.repo, "scripts", "spawn.sh")
   const priority = join(deps.data, PRIORITY_MOVE)
+  let wrote = false
   try {
     for (const move of moves) {
       const resume = resumeCommand(await deps.record(move.name).catch(() => ""), move.to)
@@ -104,6 +118,7 @@ export async function runMoves(
         continue
       }
       await writeAtomic(priority, `${JSON.stringify({ job: "ops-session-resume" })}\n`)
+      wrote = true
       const resumed = await deps.run(["bash", "-c", resume])
       out.push(
         resumed.code === 0
@@ -112,14 +127,14 @@ export async function runMoves(
       )
     }
   } finally {
-    await unlink(priority).catch(() => {})
+    if (wrote) await unlink(priority).catch(() => {})
   }
   return out
 }
 
 const lastLine = (text: string): string => text.trim().split("\n").at(-1) ?? "no output"
 
-// spawn.sh close refuses the caller's own pane by HERDR_PANE_ID, which a launchd job has none of; it is dropped all the same, so a run from a pane can close any session but the one it runs in.
+// spawn.sh close refuses the caller's own pane by HERDR_PANE_ID, which the launchd job has none of; it is dropped all the same, so a run from a pane, which could close itself, behaves as the job does.
 const spawnRun: Run = async (argv, stdin) => {
   const env = { ...process.env }
   delete env.HERDR_PANE_ID
@@ -206,41 +221,51 @@ export async function moveCycle(options: {
   } catch {}
   const fallback = usage.storedLogin?.account ?? usage.account
   const agents = (await rosterAgents(ops)) ?? []
-  const limits = new Map(
-    (await records(sessionStateDir(data)))
-      .filter((r) => r.state === "usage-limit" && r.resetsAt)
-      .map((r) => [r.sessionId, r.resetsAt!]),
+  // a name places by the roster's kind first, else by sessions.names, which the hooks load the same way
+  await loadNames()
+  const limited = (await records(sessionStateDir(data))).filter(
+    (r) => r.state === "usage-limit" && r.resetsAt,
   )
-  // the sessions ops-unstick reads on the limit screen, from its state.json while under 3 minutes old, as ops-tick's watches read it
-  const screen = new Set<string>()
+  // the limit screens ops-unstick reads, from its state.json while under 3 minutes old, each with the account unstick read it on
+  const screens: { account?: string }[] = []
   try {
     const state = JSON.parse(await read(join(ops, "unstick", "state.json"))) as {
-      blocked?: Record<string, { kind?: string; name?: string }>
+      blocked?: Record<string, { account?: string; kind?: string }>
       writtenAt?: string
     }
     if (now.getTime() - Date.parse(state.writtenAt ?? "") < 3 * 60_000)
-      for (const b of Object.values(state.blocked ?? {}))
-        if (b.kind?.startsWith("usage-limit") && b.name) screen.add(b.name)
+      screens.push(
+        ...Object.values(state.blocked ?? {}).filter((b) => b.kind?.startsWith("usage-limit")),
+      )
   } catch {}
   const sessions: Mover[] = []
+  const accountOf = new Map<string, { account: string; resumedAt: number }>()
+  const limits: { at: string; name: string; resetsAt: string }[] = []
   for (const [sessionId, session] of await options.live()) {
     const { name } = session
-    if (["", "probe"].includes(roleOfName(name))) continue
+    const kind = agents.find((a) => a?.name === name)?.kind
+    if (["", "probe"].includes(factoryRoleOf(name, kind))) continue
     const pin = readPin(await read(join(data, "backends", name)))
     if (pin && (pin.harness !== "claude-code" || pin.backend !== "claude")) continue
-    const record = await read(join(data, "resume", `${name}.sh`))
+    const path = join(data, "resume", `${name}.sh`)
+    const record = await read(path)
     const account = RECORD_ACCOUNT.map((r) => r.exec(record)?.[1]).find(Boolean) ?? fallback ?? ""
     if (!account) continue
-    const kind = kindOf(name, agents.find((a) => a?.name === name)?.kind)
+    accountOf.set(name, { account, resumedAt: (await stat(path).catch(() => null))?.mtimeMs ?? 0 })
+    for (const r of limited)
+      if (r.sessionId === sessionId) limits.push({ at: r.at, name, resetsAt: r.resetsAt! })
     sessions.push({
       account,
-      composer: COMPOSER_KINDS.has(kind ?? "") || !/^exec /m.test(record),
-      ...(limits.has(sessionId) ? { limitResetsAt: limits.get(sessionId) } : {}),
+      composer: COMPOSER_KINDS.has(placedKindOf(name, kind) ?? "") || !/^exec /m.test(record),
       name,
-      ...(screen.has(name) ? { onScreen: true } : {}),
     })
   }
-  const plan = movePlan(sessions, roomOf(rows, readings, now), now)
+  const plan = movePlan(
+    sessions,
+    roomOf(rows, readings, now),
+    holdsOf(limits, screens, accountOf),
+    now,
+  )
   const lines = await runMoves(plan.moves, {
     data,
     dryRun: options.dryRun ?? false,
@@ -282,23 +307,23 @@ export async function moveCycle(options: {
       ["bun", "run", "--silent", "--cwd", repo, "ask", "new"],
       JSON.stringify(askCard(managerOf(agents, "ops"), ask, asks[i]!)),
     )
-    if (posted.code !== 0) {
-      keep.delete(key)
+    // a post that fails is told to Ops once a hold, as a posted one is asked once
+    if (posted.code !== 0)
       await queue(
         managerOf(agents, "ops"),
         `Inbox ask for ${ask.name}'s move not posted: ${lastLine(posted.out)}`,
       )
-    }
   }
   await writeAtomic(ledgerPath, `${JSON.stringify([...keep])}\n`)
   return lines
 }
 
-// The one Inbox decision for a composer session: Approve goes to Ops, which runs the same close and resume on the account with room.
-const askCard = (ops: string, ask: Move, line: string) => ({
+// The one Inbox decision for a composer session: Approve goes to Ops, which runs the same close and resume on the account with room; checked names what depends on the session.
+export const askCard = (ops: string, ask: Move, line: string) => ({
   from: ops,
   kind: "decision",
   preview: {
+    checked: `${ask.name}'s conversation and its background tasks; the resume keeps the conversation`,
     deny: "Leave it on its reset",
     options: [{ label: `Move ${ask.name} to ${ask.to}` }],
     text: `${line}.\n\n- 🔁 Approve: Ops closes ${ask.name} and resumes it on ${ask.to}, its conversation kept.\n- ⏳ Deny: it waits for its reset.`,

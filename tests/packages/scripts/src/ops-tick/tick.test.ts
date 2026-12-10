@@ -764,7 +764,7 @@ describe("switch watch, in the tick", () => {
     expect(existsSync(join(ops, "unstick", "move.json"))).toBe(false)
     expect(sent.slice(1).map((m) => m.to)).toEqual([OLD.dispatcher, "builder", "ops"])
     expect(sent[1]!.text).toBe(
-      "switch@ week at 100%: ops-session-resume moves each session on it to the account with room",
+      "switch@ week at 100%: ops-session-resume moves each session on it once an account has room",
     )
     const again = fake(ops, at(13, 33), QUIET_LOAD)
     await beat("tick").run(again.ctx)
