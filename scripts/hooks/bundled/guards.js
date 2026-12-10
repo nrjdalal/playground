@@ -3533,8 +3533,10 @@ function isFolder(path) {
 }
 var SHELL_TAKES = new Set(["-o", "+o", "--init-file", "--rcfile"]);
 var BASH_TAKES = new Set([...SHELL_TAKES, "-O", "+O"]);
+var ZSH_TAKES = new Set([...SHELL_TAKES, "--emulate"]);
+var takesOf = (shell) => shell === "bash" || shell === "sh" ? BASH_TAKES : shell === "zsh" ? ZSH_TAKES : SHELL_TAKES;
 function noExec(args, shell) {
-  const takes = shell === "bash" || shell === "sh" ? BASH_TAKES : SHELL_TAKES;
+  const takes = takesOf(shell);
   let set = false;
   for (const { value } of args) {
     if (/^[-+][A-Za-z]*[oO]/.test(value) || value.startsWith("--") && value !== "--")
@@ -3547,7 +3549,7 @@ function noExec(args, shell) {
   return set;
 }
 function shellOperand(args, shell) {
-  const takes = shell === "bash" || shell === "sh" ? BASH_TAKES : SHELL_TAKES;
+  const takes = takesOf(shell);
   let inline = false;
   for (let k = 0;k < args.length; k++) {
     const v = args[k].value;
@@ -3638,11 +3640,16 @@ function handedWords(name, cmd, args) {
   if (name !== "zsh" && name !== "fish")
     return;
   const prefix = cmd.words.filter((w) => /^\w+=/.test(w.value));
-  if (!binder(name, args))
-    return args.some((w) => w.value.includes("argv")) ? {
-      scripts: args.filter((w) => w.value.includes("argv")).map((w) => w.value),
-      words: [...prefix, ...args]
-    } : undefined;
+  if (!binder(name, args)) {
+    const scripts = args.flatMap((w, k) => {
+      const long = /^--(?:init-)?command=([\s\S]*)$/.exec(w.value);
+      if (long)
+        return [long[1]];
+      const next = args[k + 1];
+      return /^(?:-[A-Za-z]*[cC]|--(?:init-)?command)$/.test(w.value) && next ? [next.value] : [];
+    });
+    return scripts.length ? { scripts, words: [...prefix, ...args] } : undefined;
+  }
   const { inline, operand } = shellOperand(args, name);
   if (!inline || !operand)
     return;

@@ -4162,13 +4162,16 @@ export function isFolder(path: string): boolean {
   }
 }
 
-// A shell's options that take the next word as their value; -O and +O take one in bash and sh alone, since zsh's take none.
+// A shell's options that take the next word as their value; -O and +O take one in bash and sh alone, since zsh's take none, and --emulate in zsh alone.
 const SHELL_TAKES = new Set(["-o", "+o", "--init-file", "--rcfile"])
 const BASH_TAKES = new Set([...SHELL_TAKES, "-O", "+O"])
+const ZSH_TAKES = new Set([...SHELL_TAKES, "--emulate"])
+const takesOf = (shell: string) =>
+  shell === "bash" || shell === "sh" ? BASH_TAKES : shell === "zsh" ? ZSH_TAKES : SHELL_TAKES
 
 // Whether a shell's options before its first operand leave -n (noexec) set, the last -n or +n winning, so it reads its script and runs none of it; a cluster holding o or O (-o, +xo, -eO) or a long option (zsh's --no-noexec), each of which can set an option by name, keeps it unset.
 export function noExec(args: Word[], shell: string): boolean {
-  const takes = shell === "bash" || shell === "sh" ? BASH_TAKES : SHELL_TAKES
+  const takes = takesOf(shell)
   let set = false
   for (const { value } of args) {
     if (/^[-+][A-Za-z]*[oO]/.test(value) || (value.startsWith("--") && value !== "--")) return false
@@ -4180,7 +4183,7 @@ export function noExec(args: Word[], shell: string): boolean {
 
 // A shell's first operand, and whether -c makes it the script's text rather than a script file's name; no operand means the shell reads its script from stdin.
 export function shellOperand(args: Word[], shell: string): { inline: boolean; operand?: Word } {
-  const takes = shell === "bash" || shell === "sh" ? BASH_TAKES : SHELL_TAKES
+  const takes = takesOf(shell)
   let inline = false
   for (let k = 0; k < args.length; k++) {
     const v = args[k].value
@@ -4316,17 +4319,20 @@ function bindable(name: string, cmd: Command, env: Env, script: string, values: 
   )
 }
 
-// A zsh or fish `-c` call's scripts and the words handed to them, which a guard may fail closed on, since zsh's and fish's many spellings of a parameter can read any of them: those after the script, and the call's prefix assignments, which `$$argv[1]` reads by name; a fish call off its exact shape gives every word when one holds `argv`, and any other shell undefined, keeping its own reading
+// A zsh or fish `-c` call's scripts and the words handed to them, which a guard may fail closed on, since zsh's and fish's many spellings of a parameter can read any of them: those after the script, and the call's prefix assignments, which `$$argv[1]` reads by name; a fish call off its exact shape gives every word, and any other shell undefined, keeping its own reading
 export function handedWords(name: string, cmd: Command, args: Word[]) {
   if (name !== "zsh" && name !== "fish") return
   const prefix = cmd.words.filter((w) => /^\w+=/.test(w.value))
-  if (!binder(name, args))
-    return args.some((w) => w.value.includes("argv"))
-      ? {
-          scripts: args.filter((w) => w.value.includes("argv")).map((w) => w.value),
-          words: [...prefix, ...args],
-        }
-      : undefined
+  if (!binder(name, args)) {
+    // a script may read argv without spelling it (`set m ar"gv"; rm $$m`), so each script word fish takes stands for every word
+    const scripts = args.flatMap((w, k) => {
+      const long = /^--(?:init-)?command=([\s\S]*)$/.exec(w.value)
+      if (long) return [long[1]!]
+      const next = args[k + 1]
+      return /^(?:-[A-Za-z]*[cC]|--(?:init-)?command)$/.test(w.value) && next ? [next.value] : []
+    })
+    return scripts.length ? { scripts, words: [...prefix, ...args] } : undefined
+  }
   const { inline, operand } = shellOperand(args, name)
   if (!inline || !operand) return
   const after = args.slice(args.indexOf(operand) + 1)
