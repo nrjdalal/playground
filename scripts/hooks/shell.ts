@@ -4211,7 +4211,7 @@ async function shell(
     if (!replace || ![operand, ...after].some((w) => w.value.includes(replace))) {
       // xargs with no -I, or a -J string no word holds, adds its items after the words (`xargs sh -c 'rm "$@"' sh`)
       const added = !!xargs && (!replace || !!appends)
-      const inner = withPositionals(env, script, after, (value) => value, added)
+      const inner = withPositionals(name, cmd, env, script, after, (value) => value, added)
       return run(lexScript(script, inner), inner, visit, builtins)
     }
     // BSD xargs -J puts every item at its string's word, so the words from that one on move by the number of items
@@ -4227,6 +4227,8 @@ async function shell(
     for (const text of texts.size > 0 ? texts : [""]) {
       const body = filled(script, replace, text)
       const inner = withPositionals(
+        name,
+        cmd,
         env,
         body,
         after,
@@ -4274,10 +4276,14 @@ const KEEPS_POSITIONALS = new Set([
   "true",
   "wc",
 ])
+// The shells whose -c words bind `$0` first; csh, tcsh and fish put them all in argv
+const NUMBERS_FROM_ZERO = new Set(["bash", "dash", "ksh", "sh", "zsh"])
 // An assignment that sets a positional parameter: zsh's `N=` and `argv`, and bash's `BASH_ARGV0` for `$0`
 const MOVING_ASSIGNMENT = /^(?:argv|BASH_ARGV0|\d+)(?:\[[^\]]*\])?\+?=/
-// Text that may set a parameter with its quotes and escapes taken off: an assigning expansion (`${1::=x}`, `${X:=y}`), zsh's `argv`, bash's BASH_ARGV, or a definition's `()`
-const MAY_SET_POSITIONALS = /\$\{[^}]*=|\bargv\b|BASH_ARGV|\(\s*\)/
+// Text that may set, split or glob a parameter with its quotes and escapes taken off: ksh's and bash's current-shell `${ list;}` and `${| list;}`, zsh's `${~1}`, `${=1}` and `${^1}`, an assigning expansion (`${1::=x}`), zsh's `argv`, bash's BASH_ARGV, IFS, and a `(` that opens no `$(` (zsh's glob qualifiers `(e:shift:)`, a definition's `()`)
+const MAY_SET_POSITIONALS = /\$\{[\s|~=^]|\$\{[^}]*=|\bargv\b|BASH_ARGV|\bIFS\b|(?<!\$)(?<!\$\()\(/
+// A bound word an unquoted read would split or glob: a blank or a glob character
+const SPLITS = /[\s*?[]/
 
 // A script that may move its positional parameters or read them in a function of its own, read as the shared lexer reads it: every command, inner ones too, binds them only when each of its readings runs a program on KEEPS_POSITIONALS or none (a plain assignment), no word sets a parameter (MOVING_ASSIGNMENT, MAY_SET_POSITIONALS) and no definition opens (`function f`)
 function movesPositionals(script: string, env: Env): boolean {
@@ -4298,6 +4304,8 @@ function movesPositionals(script: string, env: Env): boolean {
 
 // A `-c` script's subshell, its positional parameters read as the words after the script (`$0`, `$1` and on, and `"$@"` or `"$*"` when one word follows `$0` and no xargs adds its items after them), each filled as the script is, and all unread when the script may move them (movesPositionals); `bound` is how many of the words bind, fewer when a BSD xargs -J string moves the rest
 function withPositionals(
+  name: string,
+  cmd: Command,
   env: Env,
   script: string,
   after: Word[],
@@ -4308,9 +4316,16 @@ function withPositionals(
   const known = { ...env.known }
   // a function's own parameters, which a guard may bind, are not the script's
   for (const key of [...DIGIT_PARAMETERS, "@", "*"]) delete known[key]
-  if (!movesPositionals(script, { ...env, known })) {
-    const words = after.slice(0, Math.min(bound, DIGIT_PARAMETERS.length))
-    for (const [k, w] of words.entries()) known[DIGIT_PARAMETERS[k]!] = fill(w.value)
+  const values = after.slice(0, Math.min(bound, DIGIT_PARAMETERS.length)).map((w) => fill(w.value))
+  // fail closed: a shell that numbers otherwise, an IFS the line or the call's prefix sets (`IFS=x sh -c …`), a script part the reader cannot read, or a word a read may split or glob binds none
+  const setsIFS = env.vars.has("IFS") || cmd.words.some((w) => /^IFS\+?=/.test(w.value))
+  const binds =
+    NUMBERS_FROM_ZERO.has(name) &&
+    !setsIFS &&
+    !script.includes(UNKNOWN) &&
+    !values.some((v) => SPLITS.test(v))
+  if (binds && !movesPositionals(script, { ...env, known })) {
+    for (const [k, v] of values.entries()) known[DIGIT_PARAMETERS[k]!] = v
     // `$0` and one word after it: `"$@"` and `"$*"` are that one word
     const oneWord = after.length === 2
     if (oneWord && !appended) known["@"] = known["*"] = known["1"]!
