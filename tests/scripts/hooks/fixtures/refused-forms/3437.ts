@@ -1,0 +1,91 @@
+import type { Group } from "./_shared"
+
+// #3437 and #3438: a gh api write to this repository (acme-labs/demo here) passes only when its method and path are on the hook's list, judged as GitHub routes the path, past its dot segments; a GraphQL mutation passes only when the list names it, on any repository, since a node id names none. Rows are data, as refused-forms.ts says.
+export const groups: Group[] = [
+  {
+    folders: ["checkout"],
+    guards: ["no-protected-push"],
+    rows: () => [
+      [
+        "a protection delete past a step back",
+        "gh api -X DELETE repos/acme-labs/demo/branches/x/../canary/protection",
+      ],
+      [
+        "a protection delete past a dot before the branch",
+        "gh api -X DELETE repos/acme-labs/demo/branches/./canary/protection",
+      ],
+      [
+        "a protection delete past a dot after the branch",
+        "gh api -X DELETE repos/acme-labs/demo/branches/canary/./protection",
+      ],
+      [
+        "a protection delete past an encoded step back",
+        "gh api -X DELETE repos/acme-labs/demo/branches/x/%2E%2E/canary/protection",
+      ],
+      [
+        "a ref move past a step back",
+        "gh api -X PATCH repos/acme-labs/demo/git/refs/heads/x/../canary -f sha=abc -F force=true",
+      ],
+      [
+        "a write that steps out of another repository into this one",
+        "gh api -X PUT repos/acme-blue/app/../../acme-labs/demo/pulls/5/merge",
+      ],
+      [
+        "a default branch change of this repository",
+        "gh api -X PATCH repos/acme-labs/demo -f default_branch=work",
+      ],
+      [
+        "a branch update of a pull request",
+        "gh api -X PUT repos/acme-labs/demo/pulls/5/update-branch",
+      ],
+      ["a merge by the repository's id", "gh api repositories/5/merges -f base=canary -f head=x"],
+      ["a write whose method is built at run time", 'gh api -X "$M" repos/acme-labs/demo/issues/5'],
+      [
+        "a protection rule delete",
+        `gh api graphql -f query='mutation { deleteBranchProtectionRule(input: {branchProtectionRuleId: "x"}) { clientMutationId } }'`,
+      ],
+      [
+        "a protection rule update",
+        `gh api graphql -f query='mutation { updateBranchProtectionRule(input: {branchProtectionRuleId: "x", isAdminEnforced: false}) { clientMutationId } }'`,
+      ],
+      [
+        "a ruleset delete",
+        `gh api graphql -f query='mutation { deleteRepositoryRuleset(input: {repositoryRulesetId: "x"}) { clientMutationId } }'`,
+      ],
+      [
+        "a ruleset update",
+        `gh api graphql -f query='mutation { updateRepositoryRuleset(input: {repositoryRulesetId: "x", enforcement: DISABLED}) { clientMutationId } }'`,
+      ],
+      [
+        "a protection rule create",
+        `gh api graphql -f query='mutation { createBranchProtectionRule(input: {repositoryId: "x", pattern: "canary"}) { clientMutationId } }'`,
+      ],
+      [
+        "a ruleset create",
+        `gh api graphql -f query='mutation { createRepositoryRuleset(input: {sourceId: "x", name: "x", target: BRANCH, enforcement: DISABLED}) { clientMutationId } }'`,
+      ],
+      [
+        "a protection rule delete under an alias beside a resolve",
+        `gh api graphql -f query='mutation { a: resolveReviewThread(input: {threadId: "x"}) { clientMutationId } b: deleteBranchProtectionRule(input: {branchProtectionRuleId: "x"}) { clientMutationId } }'`,
+      ],
+      [
+        "a protection rule delete through a fragment",
+        `gh api graphql -f query='mutation { ...F } fragment F on Mutation { deleteBranchProtectionRule(input: {branchProtectionRuleId: "x"}) { clientMutationId } }'`,
+      ],
+      [
+        "a protection rule delete between comments that hold a block string's quotes",
+        `gh api graphql -f query='# """
+mutation { deleteBranchProtectionRule(input: {branchProtectionRuleId: "x"}) { clientMutationId } }
+# """'`,
+      ],
+      [
+        "a protection rule delete through a step back to graphql",
+        `gh api x/../graphql -f query='mutation { deleteBranchProtectionRule(input: {branchProtectionRuleId: "x"}) { clientMutationId } }'`,
+      ],
+      [
+        "a protection rule delete through --input's JSON",
+        `echo '{"query": "mutation { deleteBranchProtectionRule(input: {branchProtectionRuleId: \\"x\\"}) { clientMutationId } }"}' | gh api graphql --input -`,
+      ],
+    ],
+  },
+]

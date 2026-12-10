@@ -3,7 +3,7 @@ import { mkdir, mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
-import { check } from "../../../scripts/hooks/no-protected-push"
+import { check, TELL_MS } from "../../../scripts/hooks/no-protected-push"
 import { originCheckout } from "../../machine"
 import { storeWith } from "./render-set"
 import { git } from "./scratch-git"
@@ -345,6 +345,10 @@ beforeAll(async () => {
   await Bun.write(
     join(scratch, "resolve.graphql"),
     'mutation { resolveReviewThread(input: {threadId: "x"}) { clientMutationId } }',
+  )
+  await Bun.write(
+    join(scratch, "reply.graphql"),
+    'mutation {\n  a: addPullRequestReviewThreadReply(input: {pullRequestReviewThreadId: "x", body: "Fixed"}) { clientMutationId }\n  b: resolveReviewThread(input: {threadId: "x"}) { clientMutationId }\n}\n',
   )
   await Bun.write(join(scratch, "body.md"), "Red against the source; names PLAYGROUND_ROLE.\n")
   await Bun.write(
@@ -1086,15 +1090,285 @@ describe("a gh api graphql call that merges or moves a ref is refused on any rep
   test.each([
     ["a read query", "gh api graphql -f query='query { viewer { login } }'"],
     [
-      "createPullRequest",
-      `gh api graphql -f query='mutation { createPullRequest(input: {repositoryId: "x", baseRefName: "canary", headRefName: "w", title: "t"}) { clientMutationId } }'`,
-    ],
-    [
       "a thread resolve",
       `gh api graphql -f query='mutation { resolveReviewThread(input: {threadId: "x"}) { clientMutationId } }'`,
     ],
   ])("runs: %s", async (_, command) => {
     expect(await as("worker", command)).toBeUndefined()
+  })
+})
+
+// The writes the sessions' own calls send (#3437): each other write to the factory's repository is refused, its path read as GitHub routes it, past its dot segments.
+describe("a gh api write to the factory's repository off the hook's list is refused", () => {
+  test.each([
+    ["a step back", "gh api -X DELETE repos/made-up/app/branches/x/../canary/protection"],
+    ["a dot before the branch", "gh api -X DELETE repos/made-up/app/branches/./canary/protection"],
+    ["a dot after the branch", "gh api -X DELETE repos/made-up/app/branches/canary/./protection"],
+    [
+      "an encoded step back",
+      "gh api -X DELETE repos/made-up/app/branches/x/%2E%2E/canary/protection",
+    ],
+    [
+      "a twice-encoded step back",
+      "gh api -X DELETE repos/made-up/app/branches/x/%252E%252E/canary/protection",
+    ],
+    [
+      "a step back over a backslash",
+      "gh api -X DELETE 'repos/made-up/app/branches/x\\..\\canary/protection'",
+    ],
+    [
+      "a ref move past a step back",
+      "gh api -X PATCH repos/made-up/app/git/refs/heads/x/../canary -f sha=abc",
+    ],
+    [
+      "a step back from another repository",
+      "gh api -X PUT repos/made-up/other/../app/pulls/5/merge",
+    ],
+    [
+      "a step back to another repository",
+      "gh api -X POST repos/made-up/app/issues/../../other/issues/5/comments -f body=x",
+    ],
+  ])("a dot segment: %s", async (_, command) => {
+    const reason = await as("worker", command, dirs.other)
+    expect(reason).toContain("no-protected-push hook refuses this gh api")
+    expect(reason).toContain("dot segment")
+  })
+
+  test.each([
+    ["a default branch change", "gh api -X PATCH repos/made-up/app -f default_branch=work"],
+    ["a branch update of a pull request", "gh api -X PUT repos/made-up/app/pulls/5/update-branch"],
+    [
+      "a file written to a work branch",
+      "gh api -X PUT repos/made-up/app/contents/x -f branch=work -f message=m -f content=eA==",
+    ],
+    ["a merge into a work branch", "gh api repos/made-up/app/merges -f base=work -f head=feature"],
+    ["a work branch moved", "gh api -X PATCH repos/made-up/app/git/refs/heads/work -f sha=abc"],
+    ["a label of the repository made", "gh api repos/made-up/app/labels -f name=x"],
+    ["a path in another case", "gh api repos/made-up/app/Issues/5/comments -f body=x"],
+    ["a method built at run time", 'gh api -X "$M" repos/made-up/app/issues/5'],
+  ])("%s", async (_, command) => {
+    const reason = await as("worker", command, dirs.other)
+    expect(reason).toContain("is not on the hook's list of gh api writes (API_WRITES")
+    expect(reason).toContain("gated line")
+  })
+
+  test("a write naming the repository by its id", async () => {
+    expect(await as("worker", "gh api repositories/5/merges -f base=canary -f head=x")).toContain(
+      "names a repository by its id",
+    )
+  })
+
+  test.each([
+    ["an issue comment", "gh api repos/made-up/app/issues/5/comments -F body=@x.md"],
+    ["a label added", "gh api repos/made-up/app/issues/5/labels -f 'labels[]=Review • 4/5'"],
+    [
+      "a label removed by its encoded name",
+      "gh api -X DELETE repos/made-up/app/issues/5/labels/Review%20%E2%80%A2%204%2F5",
+    ],
+    ["a review", "gh api repos/made-up/app/pulls/5/reviews --input $S/canary.json"],
+    ["a body edit", "gh api -X PATCH repos/made-up/app/pulls/5 -F body=@x.md"],
+    ["a thread reply", "gh api -X POST repos/made-up/app/pulls/5/comments/7/replies -F body=@x.md"],
+    [
+      "the ship step's tag",
+      "gh api -X POST repos/made-up/app/git/refs -f ref=refs/tags/v1.2.3 -f sha=abc",
+    ],
+    ["a work branch deleted", "gh api -X DELETE repos/made-up/app/git/refs/heads/work"],
+    ["a run approved", "gh api -X POST repos/made-up/app/actions/runs/9/approve"],
+    ["a read past a step back", "gh api repos/made-up/app/branches/x/../canary/protection"],
+    [
+      "another repository's write past a step back",
+      "gh api -X DELETE repos/made-up/other/branches/x/../canary/protection",
+    ],
+    ["another repository's write off the list", "gh api -X PATCH repos/made-up/other -f x=y"],
+    ["a write outside any repository", "gh api markdown -f text=x"],
+  ])("runs: %s", async (_, command) => {
+    expect(await as("worker", command.replace("$S", scratch), dirs.other)).toBeUndefined()
+  })
+
+  test("a listed write that moves canary stays refused", async () => {
+    expect(
+      await as("worker", "gh api -X DELETE repos/made-up/app/git/refs/heads/canary", dirs.other),
+    ).toContain("it writes canary of made-up/app")
+  })
+})
+
+// The mutations the sessions' own calls run (#3438), on any repository, since a node id names none.
+describe("a gh api graphql mutation off the hook's list is refused on any repository", () => {
+  const run = (field: string) =>
+    `gh api graphql -f query='mutation { ${field}(input: {id: "x"}) { clientMutationId } }'`
+  test.each([
+    "createBranchProtectionRule",
+    "createPullRequest",
+    "createRepositoryRuleset",
+    "deleteBranchProtectionRule",
+    "deleteRepositoryRuleset",
+    "updateBranchProtectionRule",
+    "updateRepositoryRuleset",
+  ])("%s", async (field) => {
+    for (const dir of [dirs.app, dirs.other]) {
+      const reason = await as("worker", run(field), dir)
+      expect(reason).toContain(`it runs the mutation ${field}, which is not on the hook's list`)
+      expect(reason).toContain("MUTATIONS in scripts/hooks/no-protected-push.ts")
+      expect(reason).toContain("gated line")
+    }
+  })
+
+  test.each([
+    [
+      "an alias beside a listed one",
+      `gh api graphql -f query='mutation M($t: ID!) { a: resolveReviewThread(input: {threadId: $t}) { clientMutationId } b: deleteBranchProtectionRule(input: {branchProtectionRuleId: "x"}) @include(if: true) { clientMutationId } }'`,
+    ],
+    [
+      "a step back to graphql",
+      `gh api x/../graphql -f query='mutation { deleteBranchProtectionRule(input: {branchProtectionRuleId: "x"}) { clientMutationId } }'`,
+    ],
+    [
+      "graphql in capitals",
+      `gh api GRAPHQL -f query='mutation { deleteBranchProtectionRule(input: {branchProtectionRuleId: "x"}) { clientMutationId } }'`,
+    ],
+    [
+      "comments holding a block string's quotes",
+      `gh api graphql -f query='# """\nmutation { deleteBranchProtectionRule(input: {branchProtectionRuleId: "x"}) { clientMutationId } }\n# """'`,
+    ],
+    [
+      "--input's JSON",
+      `echo '{"query": "mutation { deleteRepositoryRuleset(input: {repositoryRulesetId: \\"x\\"}) { clientMutationId } }"}' | gh api graphql --input -`,
+    ],
+  ])("%s", async (_, command) => {
+    expect(await as("worker", command)).toContain("which is not on the hook's list")
+  })
+
+  test.each([
+    [
+      "a fragment in a mutation",
+      `gh api graphql -f query='mutation { ...F } fragment F on Mutation { deleteBranchProtectionRule(input: {branchProtectionRuleId: "x"}) { clientMutationId } }'`,
+    ],
+    [
+      "an inline fragment in a mutation",
+      `gh api graphql -f query='mutation { ... on Mutation { deleteBranchProtectionRule(input: {branchProtectionRuleId: "x"}) { clientMutationId } } }'`,
+    ],
+    [
+      "an open brace",
+      `gh api graphql -f query='mutation { resolveReviewThread(input: {threadId: "x"}) { clientMutationId }'`,
+    ],
+    [
+      "an open string",
+      `gh api graphql -f query='mutation { resolveReviewThread(input: {threadId: "x}) }'`,
+    ],
+    [
+      "an --input array",
+      `echo '[{"query": "query { viewer { login } }"}]' | gh api graphql --input -`,
+    ],
+  ])("a query it cannot read: %s", async (_, command) => {
+    expect(await as("worker", command)).toContain("it sends a query the hook cannot read")
+  })
+
+  test.each([
+    [
+      "a read of the schema's mutations",
+      `gh api graphql -f query='{ __schema { mutationType { fields { name } } } }'`,
+    ],
+    [
+      "a reply and a resolve under aliases from a file",
+      `gh api graphql -F query=@$S/reply.graphql`,
+    ],
+    [
+      "a reply whose body names a refused mutation",
+      `gh api graphql -f query='mutation { addPullRequestReviewThreadReply(input: {pullRequestReviewThreadId: "x", body: "deleteBranchProtectionRule(x) { } stays refused"}) { clientMutationId } }'`,
+    ],
+    [
+      "a comment minimized",
+      `gh api graphql -f query='mutation($id: ID!) { minimizeComment(input: {subjectId: $id, classifier: OUTDATED}) { clientMutationId } }' -f id=x`,
+    ],
+    [
+      "a pull request out of the merge queue",
+      `gh api graphql -f query='mutation { dequeuePullRequest(input: {id: "x"}) { clientMutationId } }'`,
+    ],
+    [
+      "a draft marked ready",
+      `gh api graphql -f query='mutation { markPullRequestReadyForReview(input: {pullRequestId: "x"}) { clientMutationId } }'`,
+    ],
+    [
+      "--input's JSON with a listed mutation",
+      `echo '{"query": "mutation { resolveReviewThread(input: {threadId: \\"x\\"}) { clientMutationId } }"}' | gh api graphql --input -`,
+    ],
+  ])("runs: %s", async (_, command) => {
+    expect(await as("worker", command.replace("$S", scratch), dirs.other)).toBeUndefined()
+  })
+})
+
+// A mutation the list refuses queues one line to the dispatcher, so a step that needs a new one gets a ruling at once; a queue write that fails or hangs leaves the verdict as it was.
+describe("a mutation off the list tells the dispatcher", () => {
+  const refused = `gh api graphql -f query='mutation { deleteBranchProtectionRule(input: {branchProtectionRuleId: "x"}) { clientMutationId } }'`
+  const lines = async (dir: string) =>
+    (
+      await Bun.file(join(dir, "ops", "outbox", "ops-hook-refusal.jsonl"))
+        .text()
+        .catch(() => "")
+    )
+      .split("\n")
+      .filter(Boolean)
+      .map((line) => JSON.parse(line) as { job: string; text: string; to: string })
+  const fresh = async (name: string) =>
+    storeWith(join(scratch, name), {}, { "factory.repo": "made-up/app" })
+
+  test("one line to the dispatcher, naming the session and the mutation", async () => {
+    const dir = await fresh("tell")
+    await Bun.write(
+      join(dir, "roster.json"),
+      JSON.stringify({ agents: [{ kind: "dispatcher", name: "alpha", status: "working" }] }),
+    )
+    const reason = await as("worker", refused, dirs.app, { PLAYGROUND_DATA_DIR: dir })
+    expect(reason).toContain("The dispatcher has a line about this refusal.")
+    const [line, ...more] = await lines(dir)
+    expect(more).toEqual([])
+    expect(line?.to).toBe("alpha")
+    expect(line?.job).toBe("hook-refusal")
+    expect(line?.text).toContain("deleteBranchProtectionRule")
+    expect(line?.text).toContain(dirs.app)
+  })
+
+  test.each([
+    [
+      "a listed mutation",
+      `gh api graphql -f query='mutation { resolveReviewThread(input: {threadId: "x"}) { clientMutationId } }'`,
+    ],
+    [
+      "a merge, which has its own route",
+      `gh api graphql -f query='mutation { mergePullRequest(input: {pullRequestId: "x"}) { clientMutationId } }'`,
+    ],
+    ["a REST write off the list", "gh api -X PATCH repos/made-up/app -f default_branch=work"],
+  ])("no line for %s", async (_, command) => {
+    const dir = await fresh(`quiet-${command.length}`)
+    await as("worker", command, dirs.app, { PLAYGROUND_DATA_DIR: dir })
+    expect(await lines(dir)).toEqual([])
+  })
+
+  test("a queue write that fails leaves the refusal as it was", async () => {
+    const dir = await fresh("failed")
+    await mkdir(join(dir, "ops"), { recursive: true })
+    await Bun.write(join(dir, "ops", "outbox"), "a file where the folder goes\n")
+    const reason = await as("worker", refused, dirs.app, { PLAYGROUND_DATA_DIR: dir })
+    expect(reason).toContain("it runs the mutation deleteBranchProtectionRule")
+    expect(reason).not.toContain("The dispatcher has a line")
+  })
+
+  test("a queue write that hangs leaves the refusal as it was, past TELL_MS alone", async () => {
+    const dir = await fresh("hung")
+    const outbox = join(dir, "ops", "outbox")
+    await mkdir(outbox, { recursive: true })
+    const fifo = join(outbox, "ops-hook-refusal.jsonl")
+    expect(Bun.spawnSync(["mkfifo", fifo]).exitCode).toBe(0)
+    const start = performance.now()
+    const reason = await as("worker", refused, dirs.app, { PLAYGROUND_DATA_DIR: dir })
+    const took = performance.now() - start
+    // the write stays open on the pipe until a reader comes, which this read gives it
+    const drained = Bun.file(fifo).text()
+    expect(reason).toContain("it runs the mutation deleteBranchProtectionRule")
+    expect(reason).not.toContain("The dispatcher has a line")
+    expect(took).toBeGreaterThanOrEqual(TELL_MS)
+    expect(took).toBeLessThan(TELL_MS + 3000)
+    await drained
   })
 })
 

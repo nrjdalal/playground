@@ -850,6 +850,8 @@ async function inspect(
   return run(lex(command, env.known), env, visit)
 }
 
+export const TELL_MS = 1000
+
 // Fails closed only on a call that names a push or another route it reads (a merge, a ref, a file write, GraphQL): an error on any other call lets it run, so a parser bug cannot block every Bash command.
 export async function check(
   raw: string,
