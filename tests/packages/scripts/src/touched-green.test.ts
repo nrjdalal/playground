@@ -396,6 +396,36 @@ test("starts a stray timer", () => {
     }
   })
 
+  test("matches an unhandled error to its file by its stack, never the header it prints under, and reads a count with no block of its own as red", () => {
+    const block = (file: string) => [
+      "",
+      "# Unhandled error between tests",
+      "-------------------------------",
+      "error: expect(received).toBe(expected)",
+      `      at <anonymous> (/repo/${file}:4:15)`,
+      "-------------------------------",
+    ]
+    const output = (under: string, named: string, errors = " 1 error") =>
+      [
+        "bun test v1.4.5 (a7733435c) 4x PARALLEL",
+        "tests/a.test.ts:",
+        "(fail) slow [30001.00ms]",
+        "  ^ this test timed out after 30000ms.",
+        `${under}:`,
+        ...block(named),
+        "",
+        " 1 pass",
+        " 1 fail",
+        errors,
+        "Ran 2 tests across 2 files. [30.10s]",
+      ].join("\n")
+    const files = ["tests/a.test.ts", "tests/b.test.ts"]
+    const rows = [{ file: "tests/a.test.ts", ms: 30001, name: "slow", timedOut: true }]
+    expect(failedRows(output("tests/b.test.ts", "tests/a.test.ts"), files)).toEqual(rows)
+    expect(failedRows(output("tests/a.test.ts", "tests/b.test.ts"), files)).toBeNull()
+    expect(failedRows(output("tests/b.test.ts", "tests/a.test.ts", " 2 errors"), files)).toBeNull()
+  })
+
   test("times a retried row by its own pass row, a hook by its file's summary, never the wait for the run", async () => {
     const dir = mkdtempSync(join(tmpdir(), "touched-green-"))
     const first = {

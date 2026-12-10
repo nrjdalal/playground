@@ -124,8 +124,8 @@ export const failedRows = (output: string, files: string[]): Row[] | null => {
     const timedOut = TIMED_OUT.test(lines[i + 1] ?? "")
     rows.push({ file, ms: Number(row[2]), name: row[1]!, timedOut })
   }
-  const timedOut = new Set(rows.filter((row) => row.timedOut).map((row) => row.file))
-  if (errors !== strays.length || !strays.every((named) => named.some((f) => timedOut.has(f))))
+  const timedOutFiles = new Set(rows.filter((row) => row.timedOut).map((row) => row.file))
+  if (errors !== strays.length || !strays.every((named) => named.some((f) => timedOutFiles.has(f))))
     return null
   return rows.length > 0 && rows.length === counted ? rows : null
 }
