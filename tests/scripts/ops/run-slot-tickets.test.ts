@@ -319,6 +319,24 @@ describe("a ticket's wait", () => {
     m.ticket(1, "a1b2c3-worker", "s2 23 3 big", 10 * 60)
     expect(await m.waits("d4e5f6-worker", { RUN_SLOT_SIZE: "small" })).toBe(true)
   })
+
+  // round 1 of the review: with 5 of 8 units held by runs that passed it, a newer small run took the free lane from a 3-unit ticket aged 15 minutes
+  test("holds the lane for a 3-unit ticket aged to small once only runs that passed it keep it out", async () => {
+    const m = machine()
+    const now = new Date().toISOString().replace(/\.\d+Z$/, "Z")
+    m.ticket(1, "a1b2c3-worker", "s2 23 3 big", 15 * 60)
+    m.hold("run-slot", 3, "big", now)
+    m.hold("run-slot-2", 2, "medium", now)
+    expect(await m.waits("d4e5f6-worker", { RUN_SLOT_SIZE: "small" })).toBe(true)
+  })
+
+  test("but lets a newer small run take units it cannot use while runs older than it hold them", async () => {
+    const m = machine()
+    m.ticket(1, "a1b2c3-worker", "s2 23 3 big", 15 * 60)
+    m.hold("run-slot", 3, "big")
+    m.hold("run-slot-2", 2, "medium")
+    expect(await m.runs("d4e5f6-worker", { RUN_SLOT_SIZE: "small" })).toBe(true)
+  })
 })
 
 // PG-3398: a prebuild-<worktree> run from a fresh worktree wrote its own name as the worktree's owner, which names no session
