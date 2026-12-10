@@ -672,6 +672,18 @@ export function refusedForms(part: number) {
       ).toEqual(Array.from({ length: PARTS }, (_, i) => `${i + 1}.test.ts`).sort())
     })
 
+    // a mutation off no-protected-push's list queues a line to the dispatcher in its data folder's outbox, which must be the harness's own
+    test("no-protected-push's refused mutation queues its line in the harness's own data folder", async () => {
+      expect(FACTORY.startsWith(SCRATCH)).toBe(true)
+      const call = `gh api graphql -f query='mutation { deleteRepositoryRuleset(input: {repositoryRulesetId: "x"}) { clientMutationId } }'`
+      expect(await GUARDS["no-protected-push"].run(input(call, OTHER), HOME)).toContain(
+        "The dispatcher has a line",
+      )
+      expect(
+        readFileSync(join(FACTORY, "ops", "outbox", "ops-hook-refusal.jsonl"), "utf8"),
+      ).toContain("deleteRepositoryRuleset")
+    })
+
     describe("each refusal of a #646 row names its fix", () => {
       test.each(
         CASES.filter(
