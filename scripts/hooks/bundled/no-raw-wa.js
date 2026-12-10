@@ -3373,18 +3373,35 @@ function bindable(name, cmd, env, script, values) {
   const setsIFS = env.vars.has("IFS") || cmd.words.some((w) => /^IFS\+?=/.test(w.value));
   return (NUMBERS_FROM_ZERO.has(name) || name === "fish") && !setsIFS && !script.includes(UNKNOWN) && !values.some((v) => SPLITS.test(v)) && !movesPositionals(script, { ...env, known });
 }
+function fishScripts(args) {
+  return args.flatMap((w, k) => {
+    const next = args[k + 1]?.value;
+    const long = /^--([^=]+)(?:=([\s\S]*))?$/.exec(w.value);
+    if (long) {
+      const [, option, value] = long;
+      const script = "command".startsWith(option) || option.length >= 3 && "init-command".startsWith(option);
+      return !script ? [] : value !== undefined ? [value] : next !== undefined ? [next] : [];
+    }
+    if (!/^-[^-]/.test(w.value))
+      return [];
+    for (let i = 1;i < w.value.length; i++) {
+      const flag = w.value[i];
+      if ("pdfDo".includes(flag))
+        return [];
+      if (flag === "c" || flag === "C") {
+        const rest = w.value.slice(i + 1);
+        return rest ? [rest] : next !== undefined ? [next] : [];
+      }
+    }
+    return [];
+  });
+}
 function handedWords(name, cmd, args) {
   if (name !== "zsh" && name !== "fish")
     return;
   const prefix = cmd.words.filter((w) => /^\w+=/.test(w.value));
   if (!binder(name, args)) {
-    const scripts = args.flatMap((w, k) => {
-      const long = /^--(?:init-)?command=([\s\S]*)$/.exec(w.value);
-      if (long)
-        return [long[1]];
-      const next = args[k + 1];
-      return /^(?:-[A-Za-z]*[cC]|--(?:init-)?command)$/.test(w.value) && next ? [next.value] : [];
-    });
+    const scripts = fishScripts(args);
     return scripts.length ? { scripts, words: [...prefix, ...args] } : undefined;
   }
   const { inline, operand } = shellOperand(args, name);

@@ -4319,18 +4319,37 @@ function bindable(name: string, cmd: Command, env: Env, script: string, values: 
   )
 }
 
+// The scripts a fish call runs, read as fish parses its options (SHORT_OPTS `hPilNnvc:C:p:d:f:D:o:`, a long one by any unique prefix): a short cluster's `c` or `C` takes the rest of its word, else the next word, while `p`, `d`, `f`, `D` or `o` takes the rest as its own value; `--command` from `--c` and `--init-command` from `--ini` take theirs after `=`, else the next word
+function fishScripts(args: Word[]): string[] {
+  return args.flatMap((w, k) => {
+    const next = args[k + 1]?.value
+    const long = /^--([^=]+)(?:=([\s\S]*))?$/.exec(w.value)
+    if (long) {
+      const [, option, value] = long
+      const script =
+        "command".startsWith(option!) || (option!.length >= 3 && "init-command".startsWith(option!))
+      return !script ? [] : value !== undefined ? [value] : next !== undefined ? [next] : []
+    }
+    if (!/^-[^-]/.test(w.value)) return []
+    for (let i = 1; i < w.value.length; i++) {
+      const flag = w.value[i]!
+      if ("pdfDo".includes(flag)) return []
+      if (flag === "c" || flag === "C") {
+        const rest = w.value.slice(i + 1)
+        return rest ? [rest] : next !== undefined ? [next] : []
+      }
+    }
+    return []
+  })
+}
+
 // A zsh or fish `-c` call's scripts and the words handed to them, which a guard may fail closed on, since zsh's and fish's many spellings of a parameter can read any of them: those after the script, and the call's prefix assignments, which `$$argv[1]` reads by name; a fish call off its exact shape gives every word, and any other shell undefined, keeping its own reading
 export function handedWords(name: string, cmd: Command, args: Word[]) {
   if (name !== "zsh" && name !== "fish") return
   const prefix = cmd.words.filter((w) => /^\w+=/.test(w.value))
   if (!binder(name, args)) {
-    // a script may read argv without spelling it (`set m ar"gv"; rm $$m`), so each script word fish takes stands for every word
-    const scripts = args.flatMap((w, k) => {
-      const long = /^--(?:init-)?command=([\s\S]*)$/.exec(w.value)
-      if (long) return [long[1]!]
-      const next = args[k + 1]
-      return /^(?:-[A-Za-z]*[cC]|--(?:init-)?command)$/.test(w.value) && next ? [next.value] : []
-    })
+    // a script may read argv without spelling it (`set m ar"gv"; rm $$m`), so each script fish takes stands for every word
+    const scripts = fishScripts(args)
     return scripts.length ? { scripts, words: [...prefix, ...args] } : undefined
   }
   const { inline, operand } = shellOperand(args, name)
