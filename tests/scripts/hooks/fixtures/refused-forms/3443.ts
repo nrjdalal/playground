@@ -196,6 +196,55 @@ export const groups: Group[] = [
         "zsh's ${(e)1} on a word partly unread in the data folder, a forced removal",
         `zsh -c 'rm -f \${(e)1}' _ ${homedir()}/.playground/$(cat /tmp/no-such-name)`,
       ],
+      [
+        "zsh's multi-word $@, a forced removal of the roster as its second word",
+        `zsh -c 'rm -f "$@"' _ /tmp/a ${homedir()}/.playground/./roster.json`,
+      ],
+      [
+        "fish's bare $argv over two words, a forced removal of the roster",
+        `fish -c 'rm -f $argv' /tmp/a ${homedir()}/.playground/./roster.json`,
+      ],
+      [
+        "zsh's ${(P)x} naming $1, a forced removal of the roster",
+        `zsh -c 'x=1; rm -f \${(P)x}' _ ${homedir()}/.playground/./roster.json`,
+      ],
+      [
+        "a builtin's redirect onto zsh's $=1, the roster",
+        `zsh -c 'cd . > $=1' _ ${homedir()}/.playground/./roster.json`,
+      ],
+      [
+        "a bare redirect onto zsh's $~1, a glob matching the roster",
+        `zsh -c '> $~1' _ '${homedir()}/.playground/roster.js?n'`,
+      ],
+      [
+        "zsh's $~1 handed a leading part of the data folder's path, a forced removal of the roster",
+        `zsh -c 'rm -f $~1ground/roster.json' _ ${homedir()}/.play`,
+      ],
+      [
+        "an eval that builds $1 from its parts, a forced removal of the roster",
+        `zsh -c 'eval "rm -f \\$""1"' _ ${homedir()}/.playground/./roster.json`,
+      ],
+      [
+        "a for loop over the parameters, a forced removal of the roster",
+        `zsh -c 'for f; do rm -f $f; done' _ ${homedir()}/.playground/./roster.json`,
+      ],
+      // constructed reads, refused on purpose: a zsh or fish script that may write (a redirect, a program off READERS such as fish's `and`) and is handed the roster fails closed
+      [
+        "a constructed read: jq on zsh's $1 with a stderr redirect, refused on purpose",
+        `zsh -c 'jq . "$1" 2>/dev/null' zsh ${homedir()}/.playground/roster.json`,
+      ],
+      [
+        "a constructed read: jq on zsh's $1 piped to sort, refused on purpose",
+        `zsh -c 'jq . "$1" | sort' zsh ${homedir()}/.playground/roster.json`,
+      ],
+      [
+        "a constructed read: cat on fish's $argv[1] then fish's and, refused on purpose",
+        `fish -c 'cat $argv[1]; and echo ok' ${homedir()}/.playground/roster.json`,
+      ],
+      [
+        "a constructed read: cat on zsh's $~1 into a scratch file, refused on purpose",
+        `zsh -c 'cat $~1 > /tmp/out' _ ${homedir()}/.playground/roster.json`,
+      ],
     ],
   },
 ]

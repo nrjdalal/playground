@@ -373,6 +373,15 @@ describe("roster.ts and every read run", () => {
     "zsh -c 'rm -f ${(e)1}' _ /tmp/w/$(cat /tmp/no-such-name)",
     `zsh -c 'jq . $1:a $~1 $@[1]' _ ${ROSTER}`,
     `fish -d all -c 'cat $argv[1]' ${ROSTER}`,
+    // round 3's forms with no guarded file among their words
+    `zsh -c 'rm -f "$@"' _ /tmp/a /tmp/w/./roster.json`,
+    "fish -c 'rm -f $argv' /tmp/a /tmp/w/./roster.json",
+    "zsh -c 'x=1; rm -f ${(P)x}' _ /tmp/w/./roster.json",
+    "zsh -c 'cd . > $=1' _ /tmp/w/./roster.json",
+    "zsh -c '> $~1' _ '/tmp/w/roster.js?n'",
+    "zsh -c 'rm -f $~1/roster.json' _ /tmp/w",
+    `zsh -c 'eval "rm -f \\$""1"' _ /tmp/w/./roster.json`,
+    "zsh -c 'for f; do rm -f $f; done' _ /tmp/w/./roster.json",
     // sh and bash keep canary's reading of a read through their parameters
     `bash -c 'jq . "$1"' _ ${ROSTER}`,
     `sh -c 'ls "$1" | sort' _ ${DATA}`,
