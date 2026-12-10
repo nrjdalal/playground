@@ -530,148 +530,6 @@ describe("tick", () => {
   })
 })
 
-describe("usage-limit watch", () => {
-  const state = (ops: string, writtenAt: Date) => {
-    mkdirSync(join(ops, "unstick"), { recursive: true })
-    mkdirSync(join(ops, "usage"), { recursive: true })
-    writeFileSync(
-      join(ops, "unstick", "state.json"),
-      JSON.stringify({
-        blocked: {
-          a: { account: "own@example.org", kind: "usage-limit", name: "worker-b" },
-          b: { account: "own@example.org", kind: "usage-limit-stuck", name: "worker-a" },
-          c: { kind: "permission", name: "worker-c" },
-          d: { account: "own@example.org", kind: "usage-limit", name: "worker-told" },
-          e: { account: "pride@example.com", kind: "usage-limit", name: "worker-other" },
-        },
-        writtenAt: writtenAt.toISOString(),
-      }),
-    )
-    writeFileSync(join(ops, "usage", "limit-told.txt"), "worker-told\n")
-    usage(ops, "usage.json", "own@example.org", 97, writtenAt)
-    usage(ops, "usage-pride.json", "pride@example.com", 100, writtenAt)
-    usage(ops, "usage-spare.json", "spare@example.com", 40, writtenAt)
-    usage(ops, "usage-burst.json", "burst@example.com", 5, writtenAt, 100)
-    usage(
-      ops,
-      "usage-spare-old.json",
-      "spare@example.com",
-      10,
-      new Date(writtenAt.getTime() - 30 * 60_000),
-    )
-    usage(
-      ops,
-      "usage-stale.json",
-      "stale@example.com",
-      10,
-      new Date(writtenAt.getTime() - 2 * 3_600_000),
-    )
-  }
-  const usage = (
-    ops: string,
-    file: string,
-    account: string,
-    week: number,
-    writtenAt: Date,
-    fiveHour = 0,
-  ) =>
-    writeFileSync(
-      join(ops, "..", file),
-      JSON.stringify({
-        account,
-        rate_limits: {
-          five_hour: { used_percentage: fiveHour },
-          seven_day: { used_percentage: week },
-        },
-        writtenAt: writtenAt.toISOString(),
-      }),
-    )
-  const LINE =
-    "worker-a (own@example.org) worker-b (own@example.org) worker-other (pride@example.com) show the usage-limit screen. Move each to spare@example.com, the account with the most room (week 40%), from its handoff."
-
-  test("names each new session on the usage-limit screen to the builder once", async () => {
-    const ops = scratch()
-    const now = at(13, 5)
-    state(ops, now)
-    const first = fake(ops, now)
-    await beat("usage-limit-watch").run(first.ctx)
-    expect(first.sent).toEqual([{ text: LINE, to: "builder" }])
-    const again = fake(ops, now)
-    await beat("usage-limit-watch").run(again.ctx)
-    expect(again.sent).toEqual([])
-  })
-
-  test("a line the relay fails twice is tried once a run, never kept to resend since the watch finds it again, and marked told only once it goes", async () => {
-    const ops = scratch()
-    state(ops, at(13, 5))
-    const jobs = runner()
-    const tries: number[] = []
-    const lines: string[][] = []
-    for (const [minute, failing] of [
-      [5, true],
-      [15, true],
-      [25, false],
-      [35, false],
-    ] as const) {
-      const path = join(ops, "unstick", "state.json")
-      const written = JSON.parse(readFileSync(path, "utf8"))
-      writeFileSync(path, JSON.stringify({ ...written, writtenAt: at(13, minute).toISOString() }))
-      const { ctx, sent } = fake(ops, at(13, minute), {}, failing ? ["usage-limit"] : [])
-      const send = ctx.send
-      let n = 0
-      ctx.send = async (to, text) => {
-        n++
-        return send(to, text)
-      }
-      await Promise.all(cycle(ctx, jobs, [beat("usage-limit-watch")]))
-      tries.push(n)
-      lines.push(sent.map((line) => line.text))
-      expect(jobs.unsent.get("usage-limit-watch")).toEqual([])
-      expect(resultOf(jobs)).toBe(
-        failing ? "usage-limit-watch: send to builder failed: notify.sh exited 1" : "ok",
-      )
-      expect(readFileSync(join(ops, "usage", "limit-told.txt"), "utf8")).toBe(
-        failing ? "worker-told\n" : "worker-told\nworker-a\nworker-b\nworker-other\n",
-      )
-    }
-    expect(tries).toEqual([1, 1, 1, 0])
-    expect(lines).toEqual([[], [], [LINE], []])
-  })
-
-  test("names an account whose 5-hour window is at 95% to move to, since the gate stops a start only at 100%", async () => {
-    const ops = scratch()
-    const now = at(13, 5)
-    state(ops, now)
-    usage(ops, "usage-burst.json", "burst@example.com", 5, now, 95)
-    const { ctx, sent } = fake(ops, now)
-    await beat("usage-limit-watch").run(ctx)
-    expect(sent.map((line) => line.text)).toEqual([
-      "worker-a (own@example.org) worker-b (own@example.org) worker-other (pride@example.com) show the usage-limit screen. Move each to burst@example.com, the account with the most room (week 5%), from its handoff.",
-    ])
-  })
-
-  test("names no account to move to when every fresh reading is spent or a stuck session's own", async () => {
-    const ops = scratch()
-    const now = at(13, 5)
-    state(ops, now)
-    usage(ops, "usage.json", "own@example.org", 30, now)
-    usage(ops, "usage-spare.json", "spare@example.com", 100, now)
-    const { ctx, sent } = fake(ops, now)
-    await beat("usage-limit-watch").run(ctx)
-    expect(sent.map((line) => line.text)).toEqual([
-      "worker-a (own@example.org) worker-b (own@example.org) worker-other (pride@example.com) show the usage-limit screen. No account has room: each waits for its reset.",
-    ])
-  })
-
-  test("a state file over 3 minutes old sends nothing", async () => {
-    const ops = scratch()
-    state(ops, new Date(at(13, 5).getTime() - 4 * 60_000))
-    const { ctx, sent } = fake(ops, at(13, 5))
-    await beat("usage-limit-watch").run(ctx)
-    expect(sent).toEqual([])
-  })
-})
-
 describe("sweep", () => {
   const UP = [
     "/m/scripts/spawn.sh resume worker-x /m 1111 --backend claude",
@@ -898,14 +756,16 @@ describe("switch watch, in the tick", () => {
   })
 
   // the move hands the factory to the second dispatcher, which resumes every stopped session; with none running, ops-unstick's own alerts carry on
-  test("at 100% with no second dispatcher seated, writes no move file and tells the first and both leads", async () => {
+  test("at 100% with no second dispatcher seated, writes no move file and tells the first and both leads that the account move moves each session", async () => {
     const ops = scratch()
     usage(ops, "switch@example.test", 100, false)
     const { ctx, sent } = fake(ops, at(13, 18), QUIET_LOAD)
     await beat("tick").run(ctx)
     expect(existsSync(join(ops, "unstick", "move.json"))).toBe(false)
     expect(sent.slice(1).map((m) => m.to)).toEqual([OLD.dispatcher, "builder", "ops"])
-    expect(sent[1]!.text).toBe("switch@ week at 100%: no second dispatcher is seated, so no move")
+    expect(sent[1]!.text).toBe(
+      "switch@ week at 100%: ops-session-resume moves each session on it to the account with room",
+    )
     const again = fake(ops, at(13, 33), QUIET_LOAD)
     await beat("tick").run(again.ctx)
     expect(again.sent).toEqual([])

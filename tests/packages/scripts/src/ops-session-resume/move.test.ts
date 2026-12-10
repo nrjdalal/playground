@@ -7,6 +7,7 @@ import {
   movePlan,
   PRIORITY_MOVE,
   resumeCommand,
+  roomOf,
   runMoves,
 } from "../../../../../packages/scripts/src/ops-session-resume/move"
 
@@ -89,6 +90,16 @@ describe("movePlan", () => {
     expect(plan.asks).toEqual([{ from: FIRST, name: "dispatcher", to: SECOND }])
   })
 
+  test("a session on the limit screen, whose reset is unknown, moves, and with no room its wait names no reset", () => {
+    const sessions = [{ account: FIRST, composer: false, name: "b7k2mq-worker", onScreen: true }]
+    expect(movePlan(sessions, [room(FIRST, false), room(SECOND, true)], NOW).moves).toEqual([
+      { from: FIRST, name: "b7k2mq-worker", to: SECOND },
+    ])
+    expect(movePlan(sessions, [room(FIRST, false), room(SECOND, false)], NOW).waits).toEqual([
+      { account: FIRST, names: ["b7k2mq-worker"], until: null },
+    ])
+  })
+
   test("a session on an account with room, none held, moves nowhere", () => {
     const plan = movePlan(
       [{ account: FIRST, composer: false, name: "b7k2mq-worker" }],
@@ -106,6 +117,41 @@ describe("movePlan", () => {
       NOW,
     )
     expect(plan.moves).toEqual([{ from: SECOND, name: "b7k2mq-worker", to: FIRST }])
+  })
+})
+
+describe("roomOf", () => {
+  const reading = (account: string, minutesAgo: number, week: number, five?: number) => ({
+    account,
+    rate_limits: {
+      ...(five === undefined
+        ? {}
+        : { five_hour: { resets_at: NOW.getTime() / 1000 + 7200, used_percentage: five } }),
+      seven_day: { resets_at: NOW.getTime() / 1000 + 86_400, used_percentage: week },
+    },
+    writtenAt: at(-minutesAgo),
+  })
+
+  test("an account read in the last hour under 100% has room, by its newest reading", () => {
+    expect(
+      roomOf([{ email: FIRST }], [reading(FIRST, 90, 100), reading(FIRST, 5, 40)], NOW),
+    ).toEqual([{ email: FIRST, room: true }])
+  })
+
+  test("a window at 100% holds it until that window's reset", () => {
+    expect(roomOf([{ email: FIRST }], [reading(FIRST, 5, 40, 100)], NOW)).toEqual([
+      { email: FIRST, fullUntil: at(120), room: false },
+    ])
+  })
+
+  test("a reading an hour old or more, none, or a park gives no room", () => {
+    expect(
+      roomOf(
+        [{ email: FIRST }, { email: SECOND }, { email: "third@example.com", parkedUntil: at(60) }],
+        [reading(FIRST, 60, 10), reading("third@example.com", 5, 10)],
+        NOW,
+      ).map((r) => r.room),
+    ).toEqual([false, false, false])
   })
 })
 

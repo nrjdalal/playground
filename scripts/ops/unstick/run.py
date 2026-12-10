@@ -1184,7 +1184,7 @@ def cycle(state):
                 line = f"{line} (no room: {why})"
         blocks[key] = {"kind": kind, "line": line, "name": name, "since": since, "alerted": prev.get("alerted", 0), "surface": s["surface_id"], "workspace": s["workspace_id"]}
         if kind in LIMIT_KINDS:
-            blocks[key]["account"] = session_account(name)  # ops-tick's limitWatch names it to the builder
+            blocks[key]["account"] = session_account(name)  # capped_alert reads it as an account the limit holds live
         due = not blocks[key]["alerted"] if kind in LIMIT_KINDS else now_t - blocks[key]["alerted"] >= REALERT
         if due and not held_for_move(kind, mover) and not (kind != "usage-limit" and hook_owned(s["session_id"])):
             blocks[key]["alerted"] = now_t

@@ -426,7 +426,7 @@ export const switchAccount = async (ops: string): Promise<string> => {
   return read.refusal === undefined ? accountSettings.get(read.settings, "usage.switchAccount") : ""
 }
 
-// While usage.json reads that account: its week at 98% told to ops, and at 100% ops-unstick's move file written for 4 hours with its text sent to both dispatchers and both leads, each once a week, marked in usage/switch-watch.json once sent (told100 once all are); with no second dispatcher seated, which the move hands the factory to, no move file is written and the first and both leads are told so, so a failed send goes again on the next tick. The move itself is the account rotation's.
+// While usage.json reads that account: its week at 98% told to ops, and at 100% ops-unstick's move file written for 4 hours with its text sent to both dispatchers and both leads, each once a week, marked in usage/switch-watch.json once sent (told100 once all are); with no second dispatcher seated, which the move file hands the factory to, no move file is written and the first and both leads are told that ops-session-resume moves each session (its account move), so a failed send goes again on the next tick.
 const switchWatch = async (ctx: Context) => {
   const usage = (await readJson(join(ctx.ops, "..", "usage.json")).catch(() => null)) as {
     account?: string
@@ -474,7 +474,7 @@ const switchWatch = async (ctx: Context) => {
     }
     const line = second
       ? `${handle} week at 100%: wrote ${move}: ${(await Bun.file(move).text()).trim()}`
-      : `${handle} week at 100%: no second dispatcher is seated, so no move`
+      : `${handle} week at 100%: ops-session-resume moves each session on it to the account with room`
     let all = true
     for (const to of [...(second ? [second] : []), first, "builder", "ops"]) {
       if (told(`told100 ${to}`)) continue
@@ -483,67 +483,6 @@ const switchWatch = async (ctx: Context) => {
     }
     if (all) await mark("told100")
   }
-}
-
-// The sessions ops-unstick reads on the usage-limit screen, each named to the builder once with the account ops-unstick read from its resume record, past the ones already told, and the account with the lowest week, by its newest usage file read in the last hour, whose 5-hour window is under 100%, the limit spawn.sh's usage gate stops a start at, never a stuck session's own.
-const limitWatch = async (ctx: Context) => {
-  const state = (await readJson(join(ctx.ops, "unstick", "state.json")).catch(() => null)) as {
-    blocked?: Record<string, { account?: string; kind?: string; name?: string }>
-    writtenAt?: string
-  } | null
-  if (!state || !fresh(state.writtenAt, ctx.now, 3 * 60_000)) return
-  const told = new Set(
-    lines(
-      await Bun.file(join(ctx.ops, "usage", "limit-told.txt"))
-        .text()
-        .catch(() => ""),
-    ).map((l) => l.trim()),
-  )
-  const accounts = new Map<string, string | undefined>()
-  for (const b of Object.values(state.blocked ?? {}))
-    if (b.kind?.startsWith("usage-limit") && b.name && !told.has(b.name))
-      accounts.set(b.name, b.account)
-  if (!accounts.size) return
-  const stuck = new Set(accounts.values())
-  type Reading = {
-    account: string
-    rate_limits?: {
-      five_hour?: { used_percentage?: number }
-      seven_day?: { used_percentage?: number }
-    }
-    writtenAt: string
-  }
-  const newest = new Map<string, Reading>()
-  for await (const path of new Bun.Glob("usage*.json").scan(join(ctx.ops, ".."))) {
-    const u = (await readJson(join(ctx.ops, "..", path)).catch(() => null)) as Reading | null
-    if (!u?.account || typeof u.writtenAt !== "string") continue
-    if (!fresh(u.writtenAt, ctx.now, 60 * 60_000)) continue
-    if ((newest.get(u.account)?.writtenAt ?? "") < u.writtenAt) newest.set(u.account, u)
-  }
-  let best: { account: string; week: number } | undefined
-  for (const u of newest.values()) {
-    const week = u.rate_limits?.seven_day?.used_percentage
-    if (typeof week !== "number" || week >= 100) continue
-    if ((u.rate_limits?.five_hour?.used_percentage ?? 0) >= 100) continue
-    if (stuck.has(u.account)) continue
-    if (!best || week < best.week) best = { account: u.account, week }
-  }
-  const names = [...accounts.keys()].sort()
-  const sessions = names
-    .map((name) => (accounts.get(name) ? `${name} (${accounts.get(name)})` : name))
-    .join(" ")
-  const sent = await ctx.send(
-    "builder",
-    `${sessions} show the usage-limit screen. ${
-      best
-        ? `Move each to ${best.account}, the account with the most room (week ${Math.round(best.week)}%), from its handoff.`
-        : "No account has room: each waits for its reset."
-    }`,
-    true,
-  )
-  if (!sent) return
-  await mkdir(join(ctx.ops, "usage"), { recursive: true })
-  await appendFile(join(ctx.ops, "usage", "limit-told.txt"), `${names.join("\n")}\n`)
 }
 
 // The lead a felled session goes back to, by its kind as ops' sweep reads it: a reviewer or tester of ops' own to ops, a worker, reviewer or tester to the builder, a runner to ops, anyone else to the dispatcher.
@@ -1364,7 +1303,6 @@ export const BEATS: Beat[] = [
   { cron: "*/5 * * * *", name: "roll-gate", run: rollGate, to: "ops" },
   { cron: "*/5 * * * *", name: "up", run: up, to: "ops" },
   { cron: "3,18,33,48 * * * *", name: "tick", run: tick, to: "builder, dispatcher, ops" },
-  { cron: "5,15,25,35,45,55 * * * *", name: "usage-limit-watch", run: limitWatch, to: "builder" },
   { cron: "7,37 * * * *", name: "sweep", run: sweep, to: "the session's lead, ops, dispatcher" },
   { cron: "*/5 * * * *", name: "auto-end", run: autoEnd(), to: "the session's lead" },
   { cron: "43 * * * *", name: "glm-credits", run: glmCredits, to: "ops/log/glm-credits.log" },

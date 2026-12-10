@@ -256,7 +256,7 @@ export function due(records: SessionState[], sent: Set<string>, now: Date): Sess
 }
 
 // Each session's record, in session id order, since readdir's order is the filesystem's own (APFS, ext4 and tmpfs each list a folder differently) and the lines a pass queues follow it.
-async function records(dir: string): Promise<SessionState[]> {
+export async function records(dir: string): Promise<SessionState[]> {
   const files = await readdir(dir).catch(() => [] as string[])
   const read = await Promise.all(
     files
@@ -321,7 +321,7 @@ export async function leadName(ops: string, name: string): Promise<string> {
 export const primaryDispatcher = async (ops: string): Promise<string> =>
   dispatcherOf(await rosterAgents(ops), 1)
 
-const rosterAgents = async (ops: string) => {
+export const rosterAgents = async (ops: string) => {
   const roster = (await Bun.file(join(ops, "..", "roster.json"))
     .json()
     .catch(() => null)) as {
