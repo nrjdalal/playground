@@ -775,3 +775,61 @@ describe("a command whose first word past env is an option", () => {
     expect(await run.saw(/basename/g)).toBe(false)
   })
 })
+
+// issue 3408: ran_last3 matched the exact line, so a short command naming a worktree, a --cwd path or a time never gathered 3 runs and always queued
+describe("a short line's history reads each worktree, --cwd path and time as one placeholder", () => {
+  // the lane `run-slot.sh kind` picks for words, after 3 runs of each logged line that each ended in 2 s
+  const kind = async (logged: string[], words: string[]) => {
+    const m = machine()
+    writeFileSync(
+      join(m.ops, "run-slot.runs.log"),
+      logged
+        .map(
+          (line, i) =>
+            `2026-12-10T10:0${i}:00Z ask worker-q ${900 + i} ${line}\n2026-12-10T10:0${i}:02Z end worker-q ${900 + i} rc=0 ran=2s\n`,
+        )
+        .join(""),
+    )
+    const p = runSlot(["bash", SCRIPT, "kind", "--", ...words], {
+      cwd: m.root,
+      env: m.env(),
+      stdout: "pipe",
+      ops: m.ops,
+    })
+    expect(await p.exited).toBe(0)
+    return (await new Response(p.stdout).text()).trim()
+  }
+  const db = (wt: string) => `/r/.claude/worktrees/${wt}/packages/db`
+  const migrate = ["a", "b", "c"].map((wt) => `bun run --cwd ${db(wt)} db:migrate`)
+
+  test("3 short db:migrate runs in 3 worktrees send a 4th, in a new worktree, to the quick lane", async () => {
+    expect(await kind(migrate, ["bun", "run", "--cwd", db("d"), "db:migrate"])).toBe("quick")
+  })
+
+  test("and so does --cwd=<p>", async () => {
+    const logged = ["a", "b", "c"].map((wt) => `bun run --cwd=${db(wt)} db:migrate`)
+    expect(await kind(logged, ["bun", "run", `--cwd=${db("d")}`, "db:migrate"])).toBe("quick")
+  })
+
+  test("and a worktree path with no --cwd", async () => {
+    const logged = ["a", "b", "c"].map((wt) => `bun ${db(wt)}/src/seed.ts`)
+    expect(await kind(logged, ["bun", `${db("d")}/src/seed.ts`])).toBe("quick")
+  })
+
+  test("and an ISO time", async () => {
+    const logged = ["07:00:00", "08:00:00", "09:00:00"].map(
+      (t) => `bun scripts/roster.ts set x eta=2026-12-10T${t}Z`,
+    )
+    expect(
+      await kind(logged, ["bun", "scripts/roster.ts", "set", "x", "eta=2026-12-11T10:30:00Z"]),
+    ).toBe("quick")
+  })
+
+  test("while a different script after the same --cwd does not", async () => {
+    expect(await kind(migrate, ["bun", "run", "--cwd", db("d"), "db:push"])).toBe("")
+  })
+
+  test("nor does --cwd=<p> read as a bare --cwd <p>", async () => {
+    expect(await kind(migrate, ["bun", "run", `--cwd=${db("d")}`, "db:migrate"])).toBe("")
+  })
+})
