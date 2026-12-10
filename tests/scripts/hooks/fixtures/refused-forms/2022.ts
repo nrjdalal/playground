@@ -59,8 +59,5 @@ export const groups: Group[] = [
   },
 ]
 
-export const allowed: string[] = [
-  "the ship step's tag",
-  "a ref update of a work branch",
-  "a GraphQL read",
-]
+// since #3437 a work branch's ref update is off API_WRITES, which lists its delete alone
+export const allowed: string[] = ["the ship step's tag", "a GraphQL read"]

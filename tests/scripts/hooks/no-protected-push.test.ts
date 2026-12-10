@@ -1163,7 +1163,6 @@ describe("a gh api write to the factory's repository off the hook's list is refu
     ],
     ["a label of the repository made", "gh api repos/made-up/app/labels -f name=x"],
     ["a path in another case", "gh api repos/made-up/app/Issues/5/comments -f body=x"],
-    ["a method built at run time", 'gh api -X "$M" repos/made-up/app/issues/5'],
   ])("%s", async (_, command) => {
     const reason = await as("worker", command, dirs.other)
     expect(reason).toContain("is not on the hook's list of gh api writes (API_WRITES")
@@ -1207,6 +1206,60 @@ describe("a gh api write to the factory's repository off the hook's list is refu
     expect(
       await as("worker", "gh api -X DELETE repos/made-up/app/git/refs/heads/canary", dirs.other),
     ).toContain("it writes canary of made-up/app")
+  })
+})
+
+// A method the hook cannot read is no method on the list, since xargs' words or a variable may make it a DELETE or a PATCH with fields.
+describe("a gh api write whose method the hook cannot read is refused on the factory's repository", () => {
+  test.each([
+    [
+      "a read past -I's one argument",
+      "cat list | xargs -I{} gh api -X GET repos/made-up/app/pulls/5 {}",
+    ],
+    [
+      "a comment past -I's one argument",
+      "cat list | xargs -I{} gh api -X POST repos/made-up/app/issues/5/comments -f body=x {}",
+    ],
+  ])("%s names the forms that run", async (_, command) => {
+    const reason = await as("worker", command, dirs.other)
+    expect(reason).toContain("whose method it cannot read")
+    expect(reason).toContain("xargs -I{} gh api repos/<owner>/<repo>/pulls/{}")
+    expect(reason).toContain("while read n; do gh api repos/<owner>/<repo>/pulls/$n; done < list")
+  })
+
+  test.each([
+    ["a variable's method on a listed path", 'gh api -X "$M" repos/made-up/app/issues/5'],
+    [
+      "-I's string as the method on a listed path",
+      "cat list | xargs -I{} gh api -X {} repos/made-up/app/issues/5",
+    ],
+    [
+      "-I's string as the method on an unlisted path",
+      "cat list | xargs -I{} gh api -X {} repos/made-up/app/pulls/5/update-branch",
+    ],
+  ])("%s", async (_, command) => {
+    expect(await as("worker", command, dirs.other)).toContain("whose method it cannot read")
+  })
+
+  test("a branch-moving route keeps its own refusal", async () => {
+    expect(
+      await as(
+        "worker",
+        "cat list | xargs -I{} gh api -X {} repos/made-up/app/git/refs/heads/canary",
+        dirs.other,
+      ),
+    ).toContain("canary of made-up/app")
+  })
+
+  test.each([
+    ["-I's string inside the endpoint", "cat list | xargs -I{} gh api repos/made-up/app/pulls/{}"],
+    ["a shell loop", "while read n; do gh api repos/made-up/app/pulls/$n; done < list"],
+    [
+      "another repository's read past -I's one argument",
+      "cat list | xargs -I{} gh api -X GET repos/made-up/other/pulls/5 {}",
+    ],
+  ])("runs: %s", async (_, command) => {
+    expect(await as("worker", command, dirs.other)).toBeUndefined()
   })
 })
 
@@ -1333,6 +1386,12 @@ describe("a mutation off the list tells the dispatcher", () => {
       .map((line) => JSON.parse(line) as { job: string; text: string; to: string })
   const fresh = async (name: string) =>
     storeWith(join(scratch, name), {}, { "factory.repo": "made-up/app" })
+
+  test("this file's refusals queue their lines in its own scratch data folder", async () => {
+    expect(data.startsWith(scratch)).toBe(true)
+    await as("worker", refused)
+    expect((await lines(data)).length).toBeGreaterThan(0)
+  })
 
   test("one line to the dispatcher, naming the session and the mutation", async () => {
     const dir = await fresh("tell")

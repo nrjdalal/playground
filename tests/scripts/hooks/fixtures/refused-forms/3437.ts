@@ -86,6 +86,24 @@ mutation { deleteBranchProtectionRule(input: {branchProtectionRuleId: "x"}) { cl
         "a protection rule delete through --input's JSON",
         `echo '{"query": "mutation { deleteBranchProtectionRule(input: {branchProtectionRuleId: $id}) { clientMutationId } }"}' | gh api graphql --input -`,
       ],
+      [
+        "a read -I's one argument may add a method to",
+        "cat list | xargs -I{} gh api -X GET repos/acme-labs/demo/pulls/5 {}",
+      ],
+      [
+        "a read with -I's string inside the endpoint",
+        "cat list | xargs -I{} gh api repos/acme-labs/demo/pulls/{}",
+      ],
+      [
+        "a read in a shell loop",
+        "while read n; do gh api repos/acme-labs/demo/pulls/$n; done < list",
+      ],
     ],
   },
+]
+
+// the two forms the refusal of a read -I's one argument may add a method to names
+export const allowed: string[] = [
+  "a read with -I's string inside the endpoint",
+  "a read in a shell loop",
 ]

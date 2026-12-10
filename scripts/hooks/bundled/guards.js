@@ -11822,6 +11822,8 @@ var MUTATIONS = new Set([
   "resolveReviewThread"
 ]);
 var ADD_ROUTE = "To allow it, a PR adds its line to that list, and the line goes to your lead as a gated line for the dispatcher's ruling.";
+var XARGS_WORD_FIX = "xargs may add words past the call, such as -X DELETE with fields, so its method is one the hook cannot read. Put the replace string inside the endpoint, as xargs -I{} gh api repos/<owner>/<repo>/pulls/{}, where it adds no word, or call gh api once per line in a shell loop, as while read n; do gh api repos/<owner>/<repo>/pulls/$n; done < list.";
+var METHOD_FIX = "Type the method as a word of its own, as -X POST, and the list judges it.";
 var FIELD_FLAGS = new Set(["-F", "--field", "-f", "--raw-field"]);
 var OFF_LIST = /runs the mutation (\w+), which is not on/;
 var TELL_MS = 1000;
@@ -12186,7 +12188,7 @@ async function judgeApi(rest, cmd, parsed, env, factory, settled, fed) {
   if (own !== "GET" && own !== "HEAD")
     return `no-protected-push hook refuses this gh api ${call}: ${fed?.unread} builds its endpoint, so it may write main or canary of ${place}. ${XARGS_API_FIX}`;
   const methodUnread = rest.some((w, k) => /^(?:-X|--method)$/.test(w.value) && !!rest[k + 1] && unreadable(rest[k + 1]) || /^(?:-X.|--method=)/.test(w.value) && unreadable(w));
-  const sure = !read && !given(method) && !methodUnread;
+  const sure = !read && !adds && !given(method) && !methodUnread;
   let head;
   const branch = () => (head ??= {
     branch: env.cwd && settled && !carries(parsed, env) ? checkedOut(env.cwd) : undefined
@@ -12212,7 +12214,7 @@ async function judgeApi(rest, cmd, parsed, env, factory, settled, fed) {
       return `no-protected-push hook refuses this gh api ${call}: ${what} of ${place}. ${ROUTE} ${fix}`;
     }
     if (!sure || !API_WRITES.some(([verb, shape]) => verb === method && shape.test(tail)))
-      return `no-protected-push hook refuses this gh api ${call}: ${sure ? method : "a write, whose method it cannot read,"} to ${tail ? `${tail} of ${place}` : place} is not on the hook's list of gh api writes (API_WRITES in scripts/hooks/no-protected-push.ts). ${ADD_ROUTE}`;
+      return `no-protected-push hook refuses this gh api ${call}: ${sure ? method : "a write, whose method it cannot read,"} to ${tail ? `${tail} of ${place}` : place} is not on the hook's list of gh api writes (API_WRITES in scripts/hooks/no-protected-push.ts). ${sure ? ADD_ROUTE : adds ? XARGS_WORD_FIX : METHOD_FIX}`;
   }
 }
 var isPush = (args) => gitCommand(args).sub?.value === "push";

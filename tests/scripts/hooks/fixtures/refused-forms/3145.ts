@@ -249,10 +249,8 @@ export const groups: Group[] = [
   },
 ]
 
-// A read, an org's endpoint and -I's one argument, which gh api sends as a GET, run.
+// A read, an org's endpoint and -I's one argument, which gh api sends as a GET, run; since #3437 a write whose endpoint -I's string builds, a read xargs' words may add a method to, and a merges write off API_WRITES are refused, as a `..` the input gives may reach any repository and an added -X may make a read a write.
 export const allowed = [
-  "an unread input past a GET to this repository's pull request",
-  "an unread input past a GET to this repository's pull requests",
   "an unread input to an org's merge endpoint",
   "a PUT to an org's merge endpoint from the input",
   "an api merge of an org given to gh alone",
@@ -261,12 +259,6 @@ export const allowed = [
   "an unread input in place of -I's string in this repository's endpoint",
   "an unread input to an org's merges endpoint",
   "an unread input in place of -J's string past an org's merges endpoint",
-  "an unread input in place of -I's string past a GET to this repository's pull request",
   "an unread input in place of -I's string in a GET's field",
   "an unread input in place of -I's string in an org's merges base field",
-  "a readable base field in place of -I's string naming another branch",
-  "an unread input in place of -I's string in an org's endpoint on a PUT",
-  "an unread input in place of -I's string in an org's comment endpoint",
-  "an unread input in place of -I's string in an org's merge endpoint",
-  "an unread input in place of -I's string past an org's full URL",
 ]

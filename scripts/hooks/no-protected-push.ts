@@ -404,6 +404,9 @@ const MUTATIONS = new Set([
 ])
 const ADD_ROUTE =
   "To allow it, a PR adds its line to that list, and the line goes to your lead as a gated line for the dispatcher's ruling."
+const XARGS_WORD_FIX =
+  "xargs may add words past the call, such as -X DELETE with fields, so its method is one the hook cannot read. Put the replace string inside the endpoint, as xargs -I{} gh api repos/<owner>/<repo>/pulls/{}, where it adds no word, or call gh api once per line in a shell loop, as while read n; do gh api repos/<owner>/<repo>/pulls/$n; done < list."
+const METHOD_FIX = "Type the method as a word of its own, as -X POST, and the list judges it."
 const FIELD_FLAGS = new Set(["-F", "--field", "-f", "--raw-field"])
 // A refusal of a mutation off the list, which check() reads to tell the dispatcher.
 const OFF_LIST = /runs the mutation (\w+), which is not on/
@@ -866,7 +869,7 @@ async function judgeApi(
       (/^(?:-X|--method)$/.test(w.value) && !!rest[k + 1] && unreadable(rest[k + 1]!)) ||
       (/^(?:-X.|--method=)/.test(w.value) && unreadable(w)),
   )
-  const sure = !read && !given(method) && !methodUnread
+  const sure = !read && !adds && !given(method) && !methodUnread
   // {branch} is the folder's checked-out branch, read before the call runs, as a push's is; unknown in a folder the hook cannot place, after a command that may switch it, under a git variable, or on no branch
   let head: { branch?: string } | undefined
   const branch = () =>
@@ -900,7 +903,7 @@ async function judgeApi(
       return `no-protected-push hook refuses this gh api ${call}: ${what} of ${place}. ${ROUTE} ${fix}`
     }
     if (!sure || !API_WRITES.some(([verb, shape]) => verb === method && shape.test(tail)))
-      return `no-protected-push hook refuses this gh api ${call}: ${sure ? method : "a write, whose method it cannot read,"} to ${tail ? `${tail} of ${place}` : place} is not on the hook's list of gh api writes (API_WRITES in scripts/hooks/no-protected-push.ts). ${ADD_ROUTE}`
+      return `no-protected-push hook refuses this gh api ${call}: ${sure ? method : "a write, whose method it cannot read,"} to ${tail ? `${tail} of ${place}` : place} is not on the hook's list of gh api writes (API_WRITES in scripts/hooks/no-protected-push.ts). ${sure ? ADD_ROUTE : adds ? XARGS_WORD_FIX : METHOD_FIX}`
   }
 }
 
