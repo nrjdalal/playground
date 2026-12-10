@@ -1,4 +1,4 @@
-import { afterAll, describe, expect, test } from "bun:test"
+import { afterEach, describe, expect, test } from "bun:test"
 import {
   chmodSync,
   existsSync,
@@ -49,8 +49,8 @@ import {
 } from "../../../../packages/safe-delete/src"
 
 const dirs: string[] = []
-afterAll(() => {
-  for (const dir of dirs) rmSync(dir, { force: true, recursive: true })
+afterEach(() => {
+  for (const dir of dirs.splice(0)) rmSync(dir, { force: true, recursive: true })
 })
 
 // A made-up process for the holder check: no process starts, the list is data.
