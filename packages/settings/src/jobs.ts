@@ -175,8 +175,7 @@ export const JOBS: Record<string, Job> = {
     schedule: { every: 300 },
   }),
   "ops-tick": launchd("ops-tick", {
-    description:
-      "The factory's timed beats: the roll gate, the tick, the usage-limit watch and the sweeps.",
+    description: "The factory's timed beats: the roll gate, the tick and the sweeps.",
     schedule: { every: 60 },
   }),
   // On the Mac that reaches a Dashboard on another machine: config.host names it, set through an Inbox guard decision's Approve.
