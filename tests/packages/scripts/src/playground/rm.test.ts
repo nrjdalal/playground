@@ -666,7 +666,7 @@ describe("past the tripwire's file count", () => {
     }
   })
 
-  // a ship rehearsal in the caller's own scratchpad folder holds two clones, past 5,000 files under 2 GB
+  // a ship rehearsal in the caller's own scratchpad folder holds two clones, past the tripwire's file count under 2 GB
   test("runRm clears a folder inside the caller's own scratchpad folder past the tripwire's file count, refuses it past 2 GB, and refuses one inside another session's", async () => {
     const { deps, pad } = pads([
       { name: "j6rjgy-worker", status: "working" },

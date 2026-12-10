@@ -1311,9 +1311,9 @@ const slotRun = async (body: string, at: string) => {
   rmSync(join(wt, "node_modules"), { force: true, recursive: true })
   return { code, out: (await new Response(proc.stdout).text()).trim() }
 }
-// A background kill once the clone has queued, its TERM trap set, where a kill one second in found no clone yet at load1 about 88 (#3301)
+// A background kill once the clone has queued, its TERM trap set, where a kill one second in found no clone yet at load1 about 88 (#3301); the wait ends with the row's shell, so a clone that never queues leaves no loop to kill a reused pid later
 const killOnceQueued = (target: string) =>
-  `(until grep -q '^slot cp ' ${keptCalls} 2>/dev/null; do sleep 0.05; done; kill ${target}) &`
+  `(until grep -q '^slot cp ' ${keptCalls} 2>/dev/null; do builtin kill -0 $$ 2>/dev/null || exit; sleep 0.05; done; kill ${target}) &`
 const stage = join(kept, "staging")
 const cloneFlags = (system: string) => (system === "Darwin" ? "-cR" : "-R --reflink=auto")
 const steps = [
