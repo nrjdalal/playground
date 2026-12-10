@@ -186,6 +186,11 @@ test("adds", () => {
   expect(1 + 1).toBe(3)
 })
 `,
+    "exit.test.ts": `import { test } from "bun:test"
+test("leaves", () => {
+  process.exit(0)
+})
+`,
     "hook-once.test.ts": `import { afterAll, test } from "bun:test"
 ${firstRunOnly}
 afterAll(async () => {
@@ -196,11 +201,6 @@ test("runs", () => {})
     "load.test.ts": `import { test } from "bun:test"
 throw new Error("load failure")
 test("never", () => {})
-`,
-    "exit.test.ts": `import { test } from "bun:test"
-test("leaves", () => {
-  process.exit(0)
-})
 `,
     "once.test.ts": `import { test } from "bun:test"
 ${firstRunOnly}
