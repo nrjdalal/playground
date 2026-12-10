@@ -646,8 +646,10 @@ async function judgeApi(
   const own = held(endpoint) ? (await ghApi(rest, cmd, env, undefined))?.method : "GET"
   const builds = own !== "GET" && own !== "HEAD"
   const built = `no-protected-push hook refuses this gh api ${call}: ${fed?.unread} builds its endpoint, so it may write main or canary of ${place}. ${XARGS_API_FIX}`
-  // an input past a literal repos/<owner>/<repo>/ stays in that repository, since GitHub resolves no `..` in a path
-  if (builds && (!m || strings.some((s) => !!s && `${m[1]}/${m[2]}`.includes(s)))) return built
+  // an input past a literal repos/<owner>/<repo>/ stays in that repository, since GitHub resolves no `..` in a path; one in the host or the prefix the path drops may move it
+  const lead = /^(?:https?:\/\/[^/]*)?\/*(?:api\/v3\/)?/i.exec(endpoint.value)![0]
+  if (builds && (!m || strings.some((s) => !!s && `${lead}${m[1]}/${m[2]}`.includes(s))))
+    return built
   if (!m) return
   const repos =
     m[1] === "{owner}" || m[2] === "{repo}"

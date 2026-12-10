@@ -11932,7 +11932,8 @@ async function judgeApi(rest, cmd, parsed, env, factory, fed) {
   const own = held(endpoint) ? (await ghApi(rest, cmd, env, undefined))?.method : "GET";
   const builds = own !== "GET" && own !== "HEAD";
   const built = `no-protected-push hook refuses this gh api ${call}: ${fed?.unread} builds its endpoint, so it may write main or canary of ${place}. ${XARGS_API_FIX}`;
-  if (builds && (!m || strings.some((s) => !!s && `${m[1]}/${m[2]}`.includes(s))))
+  const lead = /^(?:https?:\/\/[^/]*)?\/*(?:api\/v3\/)?/i.exec(endpoint.value)[0];
+  if (builds && (!m || strings.some((s) => !!s && `${lead}${m[1]}/${m[2]}`.includes(s))))
     return built;
   if (!m)
     return;
