@@ -1684,7 +1684,8 @@ Done when your plan names the hook script, whether it is on `origin/main`, and t
   An orchestrator's manager, the Assistant's for one, is the session its roster row reports to.
   The dispatcher's own and a session outside the factory queue nothing.
   It acts for every session, fails open, and its tests are in `bun run test:file tests/scripts/hooks`.
-  `bun run ops:session-resume` (`packages/scripts/src/ops-session-resume/`) reads those files every 60s and queues one resume line through the ops relay to each live factory session (a name `scripts/hooks/role.ts` gives a role, never a probe, whose spawner answers it, nor a session of the owner's own) a minute past its usage limit's reset,
+  `bun run ops:session-resume` (`packages/scripts/src/ops-session-resume/`) reads those files every 60s, moves each session off an account a usage limit holds whose reset is 10 minutes or more away (playbook's LIFECYCLE.md),
+  and queues one resume line through the ops relay to each live factory session (a name `scripts/hooks/role.ts` gives a role, never a probe, whose spawner answers it, nor a session of the owner's own) a minute past its usage limit's reset,
   but for a limit Claude Code announced it continues itself (its `continuing automatically at` notice after that limit's line, with nothing after it but repeats of that line, which a message queued during the limit writes), so each limit gets one carry-on line, and a limit with no such notice, GLM's or Claude's, gets the job's (playbook's **unstick**).
   It also queues one carry-on line to each such session whose newest record reads `working` from before its process started (the registry's `startedAt`), 2 minutes after that start: a turn a restart lost, since a terminal's own restore resumes with no first prompt, while `spawn.sh resume` gives every resume one, which writes a newer record and gets none,
   and so does a turn a person ended with Escape,

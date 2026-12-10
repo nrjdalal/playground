@@ -20,6 +20,7 @@ import { basename, dirname, isAbsolute, join, resolve } from "node:path"
 import { recordPath } from "../../../api/hono/src/lib/dev/stop"
 import { kindOf, managerKindOfName } from "../../../packages/config/src/kinds"
 import { dataDir } from "../../../packages/env/src/data-dir"
+import { readSides } from "../../../packages/scripts/src/ops-session-resume/sides"
 import {
   freedOf,
   ownPrOf,
@@ -63,6 +64,8 @@ export type EndDeps = {
   close: (name: string) => Promise<{ ok: boolean; out: string }>
   report: (name: string, text: string) => Promise<void>
   resumeDir?: string
+  // the workers' side ops-session-resume last read, which an ended checker resumes on in place of its record's account
+  side?: () => Promise<string | undefined>
   unsaved: (target: Target) => Promise<string | null>
 }
 
@@ -79,7 +82,7 @@ export function endsOn(row: Row): string | null {
 const leadOf = (lead?: string, worker?: string) =>
   lead ?? (managerKindOfName(worker ?? "") === "ops" ? "ops" : "builder")
 
-// One session ended, its unsaved work checked first; the line for its lead either way, and a reviewer ended idle tells its worker too, who resumes it in the folder, by the session id and on the account its resume record names, read before the close.
+// One session ended, its unsaved work checked first; the line for its lead either way, and a reviewer ended idle tells its worker too, who resumes it in the folder and by the session id its resume record names, read before the close, on the workers' side while ops-session-resume reads one, else on its record's account.
 export async function endOne(target: Target, why: string, deps: EndDeps): Promise<Line[]> {
   const to = leadOf(target.lead, target.worker)
   if (!ENDABLE.has(target.kind ?? ""))
@@ -104,7 +107,8 @@ export async function endOne(target: Target, why: string, deps: EndDeps): Promis
     : record.dir
       ? ""
       : ` (its resume record${where} names no folder, so fill in its folder and session id)`
-  const { account, dir = "<dir>", sessionId = "<session id>" } = record ?? {}
+  const { dir = "<dir>", sessionId = "<session id>" } = record ?? {}
+  const account = (await deps.side?.()) ?? record?.account
   const text = `Ended ${target.name}: ${why}${after}; resume it on the next push${missing}: scripts/spawn.sh resume ${target.name} ${dir} ${sessionId} --force --pr ${target.pr ?? "<PR url>"}${account ? ` --account ${account}` : ""}`
   return target.worker && target.worker !== to
     ? [
@@ -915,6 +919,7 @@ export const liveDeps = (projectsDir: string): EndDeps => ({
   },
   report: async (name, text) => void (await runIn(reportArgv(name, text))),
   resumeDir: join(dataDir(), "resume"),
+  side: async () => (await readSides(join(dataDir(), "ops")))?.workers,
   unsaved: async (target) => unsavedLive(target, projectsDir, (await cleanupDeps()) ?? undefined),
 })
 
