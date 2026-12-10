@@ -1056,7 +1056,7 @@ chain_lane() {
 # Quick slots, outside the queue, one holder each: a plain git commit (its pre-commit build, about 17s) takes run-slot-commit (builder, 13 Oct: five commits waited in a fifteen-deep queue; a commit with a longer hook goes through the queue as <who> -- bash -c '...'), and a node_modules clone (cp -cR <sibling>/node_modules <worktree>/, or cp -R --reflink=auto on Linux: cp and a node_modules path, whatever the flags) takes run-slot-clone (dispatcher, 13 Oct: three load spikes, 77 and 43 among them, each with fseventsd near 100% while clones ran at once); a git merge or pull takes run-slot-commit too, and a bun install or a short bun test, docs:wrap or format:check takes run-slot-quick
 quick_rule() {
   local a first=""
-  # a pre-commit step commit-slot.ts hands over (the build or a type check), marked RUN_SLOT_COMMIT_STEP=1 under its commit-<worktree> name, is a plain git commit's own step, so it takes run-slot-commit too (3 Nov: a plain commit's build waited about an hour in the queue)
+  # a pre-commit step commit-slot.ts hands over (the build, env-keys' build of @packages/env or a type check), marked RUN_SLOT_COMMIT_STEP=1 under its commit-<worktree> name, is a plain git commit's own step, so it takes run-slot-commit too (3 Nov: a plain commit's build waited about an hour in the queue)
   case "$WHO" in commit-*) [ "${RUN_SLOT_COMMIT_STEP:-}" = 1 ] && { echo commit; return; } ;; esac
   # the command's first word past env and VAR=x, as box_fits finds it (optimizer, 19 Oct: a commit run as env NODE_ENV=... git commit waited 14 min in the queue)
   first=$(first_word "$@")
@@ -1234,7 +1234,7 @@ heavy_build() {
         return 1
       fi ;;
   esac
-  # commit-slot.ts's build step (`bun run build`) alone, never its type checks, which build nothing
+  # commit-slot.ts's build steps (`bun run build`, and env-keys' `bunx turbo run build --filter=@packages/env`) alone, never its type checks, which build nothing
   case "$WHO" in commit-*) for a in "$@"; do [ "$a" = build ] && commit=1; done ;; esac
   for a in "$@"; do
     case "$state" in
@@ -2023,6 +2023,67 @@ capped_builder() {
     --driver-opt "memory-swap=$memory" --driver-opt default-load=true >/dev/null
 }
 
+# swap used in MB on the platform mem_read last read (MEM_OS): macOS's sysctl vm.swapusage, Linux's SwapTotal less SwapFree; nothing when it does not read
+swap_used() {
+  local k v total= free=
+  if [ "${MEM_OS:-}" != linux ]; then
+    sysctl -n vm.swapusage 2>/dev/null | sed -nE 's/.*used = ([0-9]+)(\.[0-9]+)?M.*/\1/p'
+    return
+  fi
+  while read -r k v _; do case $k in SwapTotal:) total=$v ;; SwapFree:) free=$v ;; esac; done 2>/dev/null < "$PROC/meminfo"
+  case "$total:$free" in *[!0-9:]* | :* | *:) return 1 ;; esac
+  echo $(((total - free) / 1024))
+}
+# the session a brake line goes to: up the holder's roster row by reportsTo (a checker's by its worker) to the first manager, else ops
+lead_of() {
+  python3 -I - "$1" <<'PY'
+import json, os, sys
+
+MANAGERS = {"assistant", "builder", "dispatcher", "ops", "optimizer", "orchestrator", "planner"}
+data = os.path.abspath(os.environ.get("PLAYGROUND_DATA_DIR") or os.path.expanduser("~/.playground"))
+try:
+    with open(os.path.join(data, "roster.json")) as f:
+        agents = json.load(f).get("agents") or []
+except (OSError, ValueError, AttributeError):
+    agents = []
+by = {a["name"]: a for a in agents if isinstance(a, dict) and isinstance(a.get("name"), str)}
+name = sys.argv[1]
+for _ in range(4):
+    entry = by.get(name) or {}
+    up = entry.get("reportsTo") or entry.get("worker")
+    if not isinstance(up, str) or not up:
+        break
+    if up in MANAGERS or (by.get(up) or {}).get("kind") in MANAGERS:
+        print(up)
+        sys.exit(0)
+    name = up
+print("ops")
+PY
+}
+# MB as GB to one decimal
+gb() { awk -v m="$1" 'BEGIN { printf "%.1f", m / 1024 }'; }
+# The memory brake (issue 3353): the lanes gate reads memory only as a run starts, so a run that grows past the Mac's room goes unheard (8 Dec, 06:28 to 06:48Z: three builds took swap from 5 to 49 GB and free memory to 15%).
+# While child $1 runs, it reads free memory and swap used every RUN_SLOT_BRAKE_POLL s, and at the first look past a line (free under BRAKE_FREE %, or swap BRAKE_SWAP MB past its start) it queues one line to the holder's lead through notify.sh, logs a brake line and ends; it signals nothing, since the lead decides.
+BRAKE_FREE=20 BRAKE_SWAP=10240
+mem_brake() {
+  local child=$1 command=$2 start now free lead slot=${SLOT##*/}
+  # the platform swap_used reads, from the free share alone, so the start adds no pressure read (clone-off's gate counts those)
+  MEM_OS=macos; [ -n "$(memstat level)" ] || MEM_OS=linux
+  start=$(swap_used)
+  while sleep "${RUN_SLOT_BRAKE_POLL:-15}" && kill -0 "$child" 2>/dev/null; do
+    mem_read
+    free=$FREE now=$(swap_used)
+    # a start that read nothing (one empty free-share read takes macOS for Linux) takes its first reading here
+    [ -n "$start" ] || start=$now
+    if { [ -n "$free" ] && [ "$free" -lt "$BRAKE_FREE" ]; } || { [ -n "$start" ] && [ -n "$now" ] && [ $((now - start)) -ge "$BRAKE_SWAP" ]; }; then
+      lead=$(lead_of "$WHO")
+      rlog brake "free=${free:--}% swap=${now:--}MB start=${start:--}MB lead=$lead"
+      NOTIFY_TO=$lead "$(checkout_root)/scripts/ops/notify.sh" mem-brake "run-slot memory brake: $WHO's run (pid $child) on ${slot:-no slot} has outgrown the Mac: free memory ${free:-unread}% (line ${BRAKE_FREE}%), swap used $([ -n "$now" ] && gb "$now" || echo unread) GB, up $([ -n "$now" ] && [ -n "$start" ] && gb $((now - start)) || echo unread) GB since the run started at $([ -n "$start" ] && gb "$start" || echo unread) GB (line $(gb "$BRAKE_SWAP") GB). The run goes on; the brake stops nothing. Command: ${command:0:120}"
+      return 0
+    fi
+  done
+}
+
 # runs the command as the leader of a process group of its own (macOS has no setsid(1)), which reap stops once it ends, and exits with its code; where Claude Code's sandbox refuses the new group or the nice, it says so on stderr and runs the command without it
 run_command() {
   local code
@@ -2045,8 +2106,13 @@ os.execvp(sys.argv[1], sys.argv[1:])' "$@" <&3 3<&- &
   CHILD=$!
   # the child's record, the one handle preempt signals
   [ -n "$SLOT" ] && echo "$CHILD" > "$SLOT.child"
+  # the brake's own stdio is closed, so a pipe reading this run ends with the command, not the brake's next look
+  mem_brake "$CHILD" "$*" < /dev/null > /dev/null 2>&1 3<&- &
+  BRAKE=$!
   wait "$CHILD"
   code=$?
+  # a brake that sent its line has returned and been reaped, so its pid may be another process's by now: only a brake bash still lists as running is ended
+  jobs -rp | grep -qx "$BRAKE" && kill "$BRAKE" 2>/dev/null
   [ -n "$SLOT" ] && [ "$(cat "$SLOT.preempted" 2>/dev/null)" = "$CHILD" ] && echo "run-slot.sh: focus preempted this run for $(focus_holder || echo a session that has since ended); ask again once its focus ends" >&2
   reap "$CHILD"
   CHILD=""

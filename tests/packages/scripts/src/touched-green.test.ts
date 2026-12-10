@@ -1,0 +1,370 @@
+import { describe, expect, test } from "bun:test"
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+
+import {
+  docsOnly,
+  MARK,
+  markGreen,
+  pushRefusal,
+  readsDocs,
+  type MarkIo,
+} from "../../../../packages/scripts/src/touched-green"
+
+const ZERO = "0".repeat(40)
+const OLD = "a".repeat(40)
+const HEAD = "b".repeat(40)
+const line = (branch: string, sha: string) =>
+  `refs/heads/${branch} ${sha} refs/heads/${branch} ${ZERO}\n`
+
+describe("pushRefusal", () => {
+  test("refuses a PG- branch whose head has no green mark, naming the command to run", () => {
+    const refusal = pushRefusal(line("PG-3287-push-waits", HEAD), null)
+    expect(refusal).toContain(HEAD.slice(0, 7))
+    expect(refusal).toContain("bun packages/scripts/src/touched-green.ts <your session name>")
+  })
+
+  test("refuses a PG- branch whose mark is from an older head", () => {
+    expect(pushRefusal(line("PG-3287-push-waits", HEAD), OLD)).toContain(HEAD.slice(0, 7))
+  })
+
+  test("allows a PG- branch whose mark is its head", () => {
+    expect(pushRefusal(line("PG-3287-push-waits", HEAD), HEAD)).toBeNull()
+    expect(pushRefusal(line("pg-3287-push-waits", HEAD), `${HEAD}\n`)).toBeNull()
+  })
+
+  test("leaves a branch that is not PG-, and a delete, alone", () => {
+    expect(pushRefusal(line("canary", HEAD), null)).toBeNull()
+    expect(pushRefusal(line("before-PG-3287", HEAD), null)).toBeNull()
+    expect(pushRefusal(line("PG-3287-push-waits", ZERO), null)).toBeNull()
+  })
+})
+
+describe("markGreen", () => {
+  const io = (dir: string, over: Partial<MarkIo> = {}): MarkIo & { ran: string[][] } => {
+    const ran: string[][] = []
+    return {
+      changed: () => ["packages/scripts/src/a.ts"],
+      dirty: () => false,
+      gitDir: () => dir,
+      head: () => HEAD,
+      ran,
+      tests: (files) => {
+        ran.push(files)
+        return 0
+      },
+      text: () => "",
+      timings: () => ({}),
+      touched: () => ["tests/a.test.ts", "tests/b.test.ts"],
+      ...over,
+    }
+  }
+  const scratch = () => mkdtempSync(join(tmpdir(), "touched-green-"))
+  const mark = (dir: string) => {
+    try {
+      return readFileSync(join(dir, MARK), "utf8")
+    } catch {
+      return null
+    }
+  }
+
+  test("a fully green run marks the head", async () => {
+    const dir = scratch()
+    try {
+      const stub = io(dir)
+      expect(await markGreen(stub)).toBe(0)
+      expect(stub.ran).toEqual([["tests/a.test.ts", "tests/b.test.ts"]])
+      expect(mark(dir)).toBe(`${HEAD}\n`)
+      expect(pushRefusal(line("PG-1-x", HEAD), mark(dir))).toBeNull()
+    } finally {
+      rmSync(dir, { force: true, recursive: true })
+    }
+  })
+
+  test("a red run marks nothing and keeps an older head's mark from counting", async () => {
+    const dir = scratch()
+    try {
+      expect(await markGreen(io(dir, { head: () => OLD }))).toBe(0)
+      expect(await markGreen(io(dir, { tests: () => 1 }))).toBe(1)
+      expect(mark(dir)).toBe(`${OLD}\n`)
+      expect(pushRefusal(line("PG-1-x", HEAD), mark(dir))).toContain(HEAD.slice(0, 7))
+    } finally {
+      rmSync(dir, { force: true, recursive: true })
+    }
+  })
+
+  test("a long untimed list runs in chunks of 200, and a red later chunk marks nothing", async () => {
+    const dir = scratch()
+    try {
+      const files = Array.from({ length: 401 }, (_, i) => `tests/f${i}.test.ts`)
+      const green = io(dir, { touched: () => files })
+      expect(await markGreen(green)).toBe(0)
+      expect(green.ran.map((c) => c.length)).toEqual([200, 200, 1])
+      expect(green.ran.flat()).toEqual(files)
+      const other = scratch()
+      try {
+        const ran: number[] = []
+        const red = io(other, {
+          tests: (chunk) => {
+            ran.push(chunk.length)
+            return ran.length === 2 ? 1 : 0
+          },
+          touched: () => files,
+        })
+        expect(await markGreen(red)).toBe(1)
+        expect(ran).toEqual([200, 200])
+        expect(mark(other)).toBeNull()
+      } finally {
+        rmSync(other, { force: true, recursive: true })
+      }
+    } finally {
+      rmSync(dir, { force: true, recursive: true })
+    }
+  })
+
+  test("a list whose expected time passes one deadline runs in more than one chunk", async () => {
+    const dir = scratch()
+    try {
+      const files = Array.from({ length: 10 }, (_, i) => `tests/slow${i}.test.ts`)
+      const timings = Object.fromEntries(files.map((f) => [f, 300_000]))
+      const stub = io(dir, { timings: () => timings, touched: () => files })
+      expect(await markGreen(stub)).toBe(0)
+      expect(stub.ran.map((c) => c.length)).toEqual([4, 4, 2])
+      expect(stub.ran.flat()).toEqual(files)
+    } finally {
+      rmSync(dir, { force: true, recursive: true })
+    }
+  })
+
+  test("an empty touched list marks the head with no run", async () => {
+    const dir = scratch()
+    try {
+      const stub = io(dir, { touched: () => [] })
+      expect(await markGreen(stub)).toBe(0)
+      expect(stub.ran).toEqual([])
+      expect(mark(dir)).toBe(`${HEAD}\n`)
+    } finally {
+      rmSync(dir, { force: true, recursive: true })
+    }
+  })
+
+  test("a tree with uncommitted edits runs nothing and marks nothing", async () => {
+    const dir = scratch()
+    try {
+      const stub = io(dir, { dirty: () => true })
+      expect(await markGreen(stub)).toBe(1)
+      expect(stub.ran).toEqual([])
+      expect(mark(dir)).toBeNull()
+    } finally {
+      rmSync(dir, { force: true, recursive: true })
+    }
+  })
+})
+
+// lefthook itself on this repo's own pre-push scripts block, in a scratch repo pushing to a bare one beside it: touched-green.sh runs for real, and each other script, which reads the pushed refs too, is a stub that drains its stdin, so the hold is shown with every reader lefthook.yml has
+describe("the real pre-push hook", () => {
+  const ROOT = join(import.meta.dir, "../../../..")
+  const LEFTHOOK_BIN = "node_modules/.bin/lefthook"
+  // nothing from this machine's git or lefthook settings, as tests/lefthook.test.ts's SCRATCH_ENV says why
+  const env: Record<string, string> = {
+    ...Object.fromEntries(
+      Object.entries(process.env).filter(
+        (entry): entry is [string, string] =>
+          entry[1] !== undefined && !/^(GIT_|LEFTHOOK)/.test(entry[0]),
+      ),
+    ),
+    GIT_CONFIG_GLOBAL: "/dev/null",
+    GIT_CONFIG_NOSYSTEM: "1",
+  }
+
+  test("holds a PG- push whose head has no green mark, and lets it through once marked", async () => {
+    const config = Bun.YAML.parse(await Bun.file(join(ROOT, "lefthook.yml")).text()) as {
+      "pre-push": { scripts: Record<string, unknown> }
+    }
+    const scripts = config["pre-push"].scripts
+    expect(Object.keys(scripts)).toContain("touched-green.sh")
+    const dir = mkdtempSync(join(tmpdir(), "touched-green-hook-"))
+    const repo = join(dir, "repo")
+    const remote = join(dir, "remote.git")
+    const run = (argv: string[]) => {
+      const out = Bun.spawnSync(argv, { cwd: repo, env, stdin: "ignore", timeout: 30_000 })
+      return { code: out.exitCode, out: out.stdout.toString() + out.stderr.toString() }
+    }
+    const git = (...args: string[]) =>
+      run(["git", "-c", "user.name=t", "-c", "user.email=t@t", ...args])
+    try {
+      mkdirSync(join(repo, ".lefthook/pre-push"), { recursive: true })
+      mkdirSync(join(repo, "node_modules/.bin"), { recursive: true })
+      symlinkSync(join(ROOT, LEFTHOOK_BIN), join(repo, LEFTHOOK_BIN))
+      // touched-green.ts imports code-review-loop's state.ts, so both trees are linked in
+      for (const tree of ["extensions", "packages"]) symlinkSync(join(ROOT, tree), join(repo, tree))
+      for (const name of Object.keys(scripts))
+        await Bun.write(
+          join(repo, ".lefthook/pre-push", name),
+          name === "touched-green.sh"
+            ? Bun.file(join(ROOT, ".lefthook/pre-push", name))
+            : "#!/usr/bin/env bash\ncat >/dev/null\n",
+        )
+      // JSON is YAML, so the scripts block goes in as lefthook read it
+      await Bun.write(
+        join(repo, "lefthook.yml"),
+        JSON.stringify({ lefthook: `bun ${LEFTHOOK_BIN}`, "pre-push": { scripts } }),
+      )
+      await Bun.write(join(repo, ".gitignore"), "extensions\nnode_modules\npackages\n")
+      expect(git("init", "-q", "-b", "PG-1-x")).toMatchObject({ code: 0 })
+      expect(run(["git", "init", "-q", "--bare", remote])).toMatchObject({ code: 0 })
+      expect(git("remote", "add", "origin", remote)).toMatchObject({ code: 0 })
+      expect(run(["bun", LEFTHOOK_BIN, "install"])).toMatchObject({ code: 0 })
+      expect(git("add", "-A")).toMatchObject({ code: 0 })
+      expect(git("commit", "-q", "--no-verify", "-m", "x")).toMatchObject({ code: 0 })
+      const head = git("rev-parse", "HEAD").out.trim()
+
+      const held = git("push", "-q", "origin", "PG-1-x")
+      expect(held.code).not.toBe(0)
+      expect(held.out).toContain(`PG-1-x at ${head.slice(0, 7)} has no green run`)
+      expect(git("ls-remote", "origin", "refs/heads/PG-1-x").out).toBe("")
+
+      await Bun.write(join(repo, ".git", MARK), `${head}\n`)
+      expect(git("push", "-q", "origin", "PG-1-x")).toMatchObject({ code: 0 })
+      expect(git("ls-remote", "origin", "refs/heads/PG-1-x").out).toContain(head)
+    } finally {
+      rmSync(dir, { force: true, recursive: true })
+    }
+  }, 60_000)
+})
+
+describe("a docs-only head", () => {
+  test("is one whose every changed file is Markdown or .mdx, skill files included", () => {
+    expect(docsOnly(["README.md", "extensions/core/skills/playbook/SKILL.md"])).toBe(true)
+    expect(docsOnly(["web/next/content/docs/index.mdx"])).toBe(true)
+    expect(
+      docsOnly(["README.md", "extensions/core/skills/code-review-loop/scripts/state.ts"]),
+    ).toBe(false)
+    expect(docsOnly(["lefthook.yml"])).toBe(false)
+    expect(docsOnly([])).toBe(false)
+  })
+
+  const DOC = "extensions/core/skills/playbook/SESSIONS.md"
+  const reads = (test: string, text: string) => readsDocs(test, text, [DOC])
+
+  test("keeps a changed doc's own test and a test naming it by path or file name", () => {
+    expect(reads("tests/extensions/core/skills/playbook/SESSIONS.test.ts", "")).toBe(true)
+    expect(reads("tests/a.test.ts", `Bun.file(join(ROOT, "${DOC}"))`)).toBe(true)
+    expect(reads("tests/a.test.ts", 'join(PLAYBOOK, "SESSIONS.md")')).toBe(true)
+  })
+
+  test("keeps a test that lists docs by a glob or an extension", () => {
+    expect(reads("tests/a.test.ts", 'new Bun.Glob("**/SKILL.md")')).toBe(true)
+    expect(reads("tests/a.test.ts", 'new Bun.Glob("content/**/*.{md,mdx}")')).toBe(true)
+    expect(reads("tests/a.test.ts", 'readdirSync(dir).filter((f) => f.endsWith(".md"))')).toBe(true)
+    expect(reads("tests/test_links.py", 'ROOT.rglob("*.md")')).toBe(true)
+  })
+
+  test("keeps a test that names a folder holding a changed doc", () => {
+    const rule = "extensions/core/rules/ask.md"
+    expect(
+      readsDocs("tests/a.test.ts", 'join(import.meta.dir, "..", "..", "extensions", "core")', [
+        rule,
+      ]),
+    ).toBe(true)
+    expect(
+      readsDocs("tests/a.test.ts", 'readdirSync(join(ROOT, "extensions/core/rules"))', [rule]),
+    ).toBe(true)
+    expect(
+      readsDocs("tests/a.test.ts", 'readdirSync(join(ROOT, "scripts", "hooks"))', [rule]),
+    ).toBe(false)
+    expect(readsDocs("tests/a.test.ts", 'join(ROOT, "extensions/core/rules-old")', [rule])).toBe(
+      false,
+    )
+  })
+
+  // the two a vendored skill's doc or a rule turns red: drift.test.ts walks each vendored skill's folder against MANIFEST, and core.test.ts reads every rule through scripts/hooks/rules.ts
+  test("keeps drift.test.ts and core.test.ts for a vendored skill's doc and a rule", async () => {
+    const changed = [
+      "extensions/core/skills/codebase-design/DEEPENING.md",
+      "extensions/core/rules/ask.md",
+    ]
+    for (const test of [
+      "tests/extensions/core/upstream/drift.test.ts",
+      "tests/extensions/core/skills/playbook/core.test.ts",
+    ]) {
+      const text = await Bun.file(join(import.meta.dir, "../../../..", test)).text()
+      expect(readsDocs(test, text, changed)).toBe(true)
+    }
+  })
+
+  test("keeps a test that walks the tree, and one whose source scans the repo", () => {
+    expect(reads("tests/a.test.ts", '["git",\n  "-C",\n  ROOT,\n  "grep",\n  "-l"]')).toBe(true)
+    expect(reads("tests/a.test.ts", 'Bun.spawnSync(["git", "ls-files", "-z"])')).toBe(true)
+    expect(reads("tests/a.test.ts", 'Bun.spawnSync(["git", "-C", ROOT, "grep", "-l", x])')).toBe(
+      true,
+    )
+    expect(reads("tests/test_x.py", "for path in os.walk(ROOT):")).toBe(true)
+    expect(reads("tests/packages/scripts/src/trace-count/count.test.ts", "")).toBe(true)
+    // skills-manager.ts --check reads every SKILL.md (#3298)
+    expect(
+      readsDocs("tests/packages/scripts/src/skills-manager.test.ts", "", [
+        "skills/zerostarter/dev/SKILL.md",
+      ]),
+    ).toBe(true)
+  })
+
+  test("drops a test that reads only code, or writes a doc as a fixture of its own", () => {
+    expect(reads("tests/a.test.ts", 'new Bun.Glob("**/*.tsx").scan(WEB)')).toBe(false)
+    expect(reads("tests/a.test.ts", 'readdirSync(join(ROOT, "scripts/ops"))')).toBe(false)
+    expect(reads("tests/a.test.ts", 'writeFileSync(join(tmp, "README.md"), "demo")')).toBe(false)
+    expect(reads("tests/a.test.ts", 'spawn(["worker", "worker-x", "b.md"])')).toBe(false)
+  })
+
+  const texts: Record<string, string> = {
+    "tests/extensions/core/skills/playbook/SESSIONS.test.ts": 'import { read } from "./read"',
+    "tests/scripts/readme-tables.test.ts": 'git ls-files "*.md"',
+    "tests/web/next/src/headings.test.ts": 'new Bun.Glob("**/*.tsx")',
+  }
+  const stub = (dir: string, changed: string[]) => {
+    const ran: string[][] = []
+    const io: MarkIo = {
+      changed: () => changed,
+      dirty: () => false,
+      gitDir: () => dir,
+      head: () => HEAD,
+      tests: (files) => {
+        ran.push(files)
+        return 0
+      },
+      text: (test) => texts[test]!,
+      timings: () => ({}),
+      touched: () => Object.keys(texts),
+    }
+    return { io, ran }
+  }
+
+  test("runs only the touched tests that can read a doc, and marks the head", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "touched-green-"))
+    try {
+      const { io, ran } = stub(dir, [DOC])
+      expect(await markGreen(io)).toBe(0)
+      expect(ran).toEqual([
+        [
+          "tests/extensions/core/skills/playbook/SESSIONS.test.ts",
+          "tests/scripts/readme-tables.test.ts",
+        ],
+      ])
+      expect(readFileSync(join(dir, MARK), "utf8")).toBe(`${HEAD}\n`)
+    } finally {
+      rmSync(dir, { force: true, recursive: true })
+    }
+  })
+
+  test("a head that changes any file but a doc runs the whole list", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "touched-green-"))
+    try {
+      const { io, ran } = stub(dir, [DOC, "lefthook.yml"])
+      expect(await markGreen(io)).toBe(0)
+      expect(ran).toEqual([Object.keys(texts)])
+    } finally {
+      rmSync(dir, { force: true, recursive: true })
+    }
+  })
+})

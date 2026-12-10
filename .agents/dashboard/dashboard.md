@@ -96,7 +96,8 @@
   With no org set the board's `workQueue` is null, no search runs and the tab reads as before.
   `bun run queues` (`api/hono/src/bin/dashboard-queues.ts`, `queuesMarkdown` in `queues.ts`) prints both queues as Markdown.
   Its Pages tab (`Pages` in `web/next/src/components/dashboard/pages.tsx`, so a generated page keeps its link instead of ending with the tab) lists the pages `playground page` kept that the session made (`by`) or that were made for it (`for`), every page on the primary dispatcher's view, newest first,
-  from `GET /api/v1/apps/previews?session=<name>` (apps.md, Previews) every 30s: one row a page, its versions (one name less a trailing one- or two-digit `-<n>`, `versionKey()`) grouped under it, each row its newest version's title, who made it, for whom and when, one button opening that version in an aside tab of its own through Previews' file route,
+  from `GET /api/v1/apps/previews?session=<name>` (apps.md, Previews) every 30s, a read past 15s failing at once with no retry (`PAGES_TIMEOUT_MS` in `web/next/src/lib/previews.ts`), and a failed read showing a destructive `Alert` with its reason and Try again:
+  one row a page, its versions (one name less a trailing one- or two-digit `-<n>`, `versionKey()`) grouped under it, each row its newest version's title, who made it, for whom and when, one button opening that version in an aside tab of its own through Previews' file route,
   through the viewer's HTML view, fetched with the owner's cookie (`.agents/dashboard/asks.md`), and, when it has older versions, an `<n> versions` menu opening each the same way,
   then a Download that saves the newest version under its title through that route's `?download`, a menu offering the page and its PDF when a PDF stands beside it (`PageDownload`), then a delete button that, behind a confirm, deletes the newest version (`DELETE /api/v1/apps/previews/:name`, apps.md, Previews) and refetches the tab.
   What it is doing, its status, last activity, branch and pull request wait for a stats place still to be picked (`AgentSummary` keeps that line, unused).
@@ -176,7 +177,7 @@
     and nothing while it has seen none since the API started.
     Its `rotation`, set only when usage.json carries one, is login-flip.py's pool: each account with whether its plan ends (`ending`), its end (`endsAt`) and, for a renewing one, its billing day of the month (`renewsOn`), which login-flip.json holds and run.py copies.
     login-flip.json also holds the split (`split.shares`), each account's share of new sessions, its week left per hour to its week reset or, for an ending account, 2 hours before its end, so every account is spent by its own deadline, with an account whose row sets `own` at a fifth of that while its deadline is over a day away, and one whose row sets `parkedUntil` to a later time at none;
-    spawn.sh's no-account default follows it, and usage.json does not carry it.
+    spawn.sh's no-account default follows it while no `usage.accounts` login passes its usage gate, and usage.json does not carry it.
     A remembered window is a number the job has since stopped reading, so it is marked stale and judges nothing: it reads green with no reasons, so `systemHealth()` passes it by, and its icon is gray (`text-inactive`) and dimmed.
     Its words say stale, give its reset, `reset` once that has passed, and `last seen <when>`: the sidebar's hover with one account, the System page's usage line, and `bun run verify system`'s `(reset <time>; stale, last seen <time>)`.
     A window the file holds ends its words in the sidebar's hover with one account and the System page's usage line with `read <when>`, how long ago the file was written (`writtenAt`), so each reading says how old it is.

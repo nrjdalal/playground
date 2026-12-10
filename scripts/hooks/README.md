@@ -5,7 +5,7 @@ AGENTS.md names each hook and points here, and this file holds each one's text.
 Read a hook's section before you change the hook, its tests or its registration, or when it refuses a call you did not expect.
 Widen what a hook allows only by one literal form it reads whole, tracking no shell state (variables, functions, loops, traps), and have it refuse every other form with a reason that names the literal one.
 A guard that models a shell feature refuses every spelling of it that it does not read, by a pattern wide enough to hold the feature's family, so the next spelling a review finds is refused already; no-extensions-write's glob-option switch on a remote line is the shape (`globSwitch` in `scripts/hooks/shell.ts`).
-Every bypass form a review has found stays refused through a widening: each is a row of `tests/scripts/hooks/fixtures/refused-forms/`, one file a source (`<n>.ts` holds #<n>'s rows), which `tests/scripts/hooks/refused-forms.test.ts` runs through each guard it names, and a bypass a new review finds that canary refuses joins it as a row in the same PR.
+Every bypass form a review has found stays refused through a widening: each is a row of `tests/scripts/hooks/fixtures/refused-forms/`, one file a source (`<n>.ts` holds #<n>'s rows), which the harness in `tests/scripts/hooks/refused-forms/` runs through each guard it names, and a bypass a new review finds that canary refuses joins it as a row in the same PR.
 The test spells every path flag a row names again (its `PATH_FLAGS` lists each, with the joins its program reads), by its other joins, a relative folder, a `./` hop, an `<x>/../<x>` hop and a link, and holds each spelling to the row's verdict.
 It also generates spellings of the Bash rows with fast-check, and holds each to a refusal; [.agents/testing.md](../../.agents/testing.md#the-property-test) names which cases it covers.
 `no-raw-spawn` guards `scripts/spawn.sh` and refuses hc, so its text sits in [the spawn.sh section of scripts/README.md](../README.md#spawnsh).
@@ -190,7 +190,7 @@ Done when your plan names the hook script, whether it is on `origin/main`, and t
   Each guard is its own build, since a build that also takes a guard it imports keeps that guard's `import.meta.main` block live, and the bundle would then judge by both guards' rules.
   Each bundled module reads `import.meta.dir` as its own source's folder, which the build writes against the checkout the bundle sits in (two folders up from `bundled/`), and `packages/settings/src/rendered.ts`'s `../../../extensions/core` URL lands on the repo root while `bundled/` sits three folders deep, as `packages/settings/src/` does.
   `role.ts`'s read of the session names still runs `setting.ts` in a process of its own, and keeps a fresh install's names when that read fails.
-  `tests/scripts/hooks/refused-forms.test.ts` runs each bundle from a scratch checkout no `node_modules` reaches and holds it to its source's verdict on every row.
+  The refused-forms harness (`tests/scripts/hooks/refused-forms/`) runs each bundle from a scratch checkout no `node_modules` reaches and holds it to its source's verdict on every row.
   A headless scan run from outside the checkout exports `PLAYGROUND_REPO` as the factory's checkout and passes `--settings` naming that checkout's `scripts/factory-settings.json`, so its guards run rather than exit 0: the board scan's loop takes the checkout from `beat.py`'s `checkout()`, the end-of-day scan's `scan.sh` from its own path.
   Four factory hooks act for every session: session-state writes every session's state, since the Dashboard is to show them all, no-off-palette-label guards every session's labels, since the label rule covers any label, no-desktop-owner-app guards every session's agent-desktop calls, since the owner's pointer and apps are the same whichever session drives them,
   and no-raw-delete guards every session's deletes, since a delete is final whoever runs it.
@@ -213,7 +213,7 @@ Done when your plan names the hook script, whether it is on `origin/main`, and t
   [no-outside-pr-code](#no-outside-pr-code) reads an apply_patch call's files itself, with `patchPaths()`, and only in read mode: a relative file is placed from the call's folder, and a patch that names no file, or a relative file in a call with no absolute folder, is refused; it refuses the shell form, as every program its allowlist lacks.
 - A Codex session resumed with no `PLAYGROUND_ROLE` takes its role from its thread's name: `codexName()` in `scripts/hooks/role.ts` reads the last `thread_name` that `$CODEX_HOME/session_index.jsonl` holds for its id.
 - Codex has no Skill tool, so for writing-first a Codex Bash call that reads the skill's `SKILL.md` (`cat`, `head`, `sed` and the other readers in its `READS`) is the load, and its PreToolUse matcher is `CODEX_MATCHERS`' `^(Bash|Edit|MultiEdit|Write)$`, since Codex has no Skill tool and reads a skill in the shell.
-- Its tests are `bun run test:file tests/packages/scripts/src/codex-hooks.test.ts tests/scripts/hooks/codex.test.ts tests/scripts/hooks/refused-forms.test.ts tests/scripts/hooks/role.test.ts tests/scripts/hooks/writing-first.test.ts tests/scripts/spawn-codex.test.ts`.
+- Its tests are `bun run test:file tests/packages/scripts/src/codex-hooks.test.ts tests/scripts/hooks/codex.test.ts tests/scripts/hooks/refused-forms/ tests/scripts/hooks/role.test.ts tests/scripts/hooks/writing-first.test.ts tests/scripts/spawn-codex.test.ts`.
 
 ## Guard lists
 
@@ -355,7 +355,7 @@ Done when your plan names the hook script, whether it is on `origin/main`, and t
 - So the hook decides at its own deadline, `DEADLINE` in `scripts/hooks/input.ts`, 13 s from its process's start (imports and the input's read included), inside the runner's 15 s timeout: each guard that has not answered by then refuses the call, named in one paragraph after the others' refusals, so a late allow reads as a refusal under either runner.
   An input whose read is still open at the deadline refuses the call too, in one paragraph of its own, as the shared reader refuses for every guard ([Registered in both settings files](#registered-in-both-settings-files)).
   The deadline is a timer, which fires only while the event loop is free, so a guard that does synchronous work long enough to reach it runs that work in a Worker, as no-extensions-write's `guarded()` does, and keeps its own wait under the deadline (12 s there).
-  Its tests are `bun run test:file tests/scripts/hooks/guards.test.ts tests/scripts/hooks/refused-forms.test.ts tests/scripts/hooks-abs-path.test.ts`, the first also feeding the hook a stdin left open, the second feeding each Bash row of a guard it runs through its `check()`, the third running a stub guard that never answers under each runner's command at the real deadline.
+  Its tests are `bun run test:file tests/scripts/hooks/guards.test.ts tests/scripts/hooks/refused-forms/ tests/scripts/hooks-abs-path.test.ts`, the first also feeding the hook a stdin left open, the second feeding each Bash row of a guard it runs through its `check()`, the third running a stub guard that never answers under each runner's command at the real deadline.
 
 ## no-bare-slack-link
 
@@ -1024,7 +1024,7 @@ Done when your plan names the hook script, whether it is on `origin/main`, and t
 - A program held in a variable the line sets is refused too, and the refusal names the literal to write in its place (`H=~/x; $H list`: write `~/x` in place of `$H`).
   A `command -v $t` refusal names `type $t` as the way out, and a numeric-range refusal names passing the text in a file (`git commit -F <file>`), each measured as passing.
   A call it cannot parse is refused.
-  Its rows are `tests/scripts/hooks/fixtures/refused-forms/2375.ts` and `2397.ts`, and its tests are `bun run test:file tests/scripts/hooks/no-hidden-program.test.ts tests/scripts/hooks/refused-forms.test.ts`.
+  Its rows are `tests/scripts/hooks/fixtures/refused-forms/2375.ts` and `2397.ts`, and its tests are `bun run test:file tests/scripts/hooks/no-hidden-program.test.ts tests/scripts/hooks/refused-forms/`.
 
 ## no-kill-by-name
 
@@ -1178,21 +1178,29 @@ Done when your plan names the hook script, whether it is on `origin/main`, and t
 - A factory session signs in on its own worktree's stack alone: `scripts/hooks/no-live-sign-in.ts`, run on Bash by [guards](#guards) for a factory session alone (`fromFactory`), refuses a command naming `/api/v1/onboard/sign-in`, `/api/v1/onboard/finish` or `/api/agents/sign-in-as` together with the live dashboard's host,
   since each of those mints a session holding the owner rung there.
   The live host is a bare name (`playground.localhost`, `api.playground.localhost`), every name portless's route file (`routes.json` in `portlessDir()`'s folder) gives a bare name's port, and a loopback address (`127.0.0.1`, `localhost`, `[::1]`, `0.0.0.0`) on one of those ports; with no route file it reads the bare names alone.
-  It reads the command's text with its quotes and backslashes dropped, so a worktree's own name or port, and the dev skill's Agent login by `bunx portless get`, pass.
+  It reads the command's text with its quotes and backslashes dropped, so a worktree's own name or port, and the dev skill's Agent login by `playground hosts`, pass.
   It is a speed bump while sessions run as the owner's own macOS user: a host it cannot read in the text (one built by a command substitution) passes.
   It fails open on a call it cannot read, and its tests are `bun run test:file tests/scripts/hooks/no-live-sign-in.test.ts`.
 
 ## no-mac-web-build
 
-- A factory session builds the web image on the box: `scripts/hooks/no-mac-web-build.ts`, run on Bash by [guards](#guards), refuses a factory session's web image build on the Mac while the live dashboard's Postgres runs in the same Docker VM.
-  On 21 Oct a tester's web build took the 3.1 GB VM's out-of-memory killer to every Postgres in it, the dashboard's included, and the build peaks at about 4 GB over baseline (measured on the box), so no memory cap makes it safe here.
+- A factory session builds the web image on the box: `scripts/hooks/no-mac-web-build.ts`, run on Bash by [guards](#guards), refuses a factory session's web image build on the Mac while the live dashboard's Postgres runs in the same Docker VM, unless that VM has 8 GB in all and 6 GiB free at the start.
+  On 21 Oct a tester's web build took the 3.1 GB VM's out-of-memory killer to every Postgres in it, the dashboard's included, and the build peaks at about 4 GB over baseline (measured on the box), so a VM with 6 GiB free holds it beside the dashboard's database.
   It reads each docker call through `scripts/hooks/docker-build.ts`, which no-unslotted-run and run-slot read too.
-  A web image build is `docker compose build` (or `docker-compose build`) with no service named, `web` among them or a service it cannot read, `docker compose up`, `create` or `run` on the same terms unless given `--no-build` (compose builds a missing image, and docker-compose.yml names none), and `docker build`, `buildx build`,
-  `image build` or `builder build` whose `-f` or `--file` names `web/next/Dockerfile` or a path it cannot read, through a wrapper, `bash -c` or run-slot.sh;
+  A web image build is `docker compose build` (or `docker-compose build`) with no service named, a web app's service among them (`web` or `web-<app>`, such as `web-start`) or a service it cannot read, `docker compose up`, `create` or `run` on the same terms unless given `--no-build` (compose builds a missing image, and docker-compose.yml names none), and `docker build`, `buildx build`,
+  `image build` or `builder build` whose Dockerfile is a web app's (`web/<app>/Dockerfile`, such as `web/next/Dockerfile` or `web/start/Dockerfile`), through a wrapper, `bash -c` or run-slot.sh.
+  That Dockerfile is the one the last `-f` or `--file` names, as the Docker CLI takes the last (`-fx`, `-f=x`, a short-flag cluster such as `-qf x`, `--file=x` or the next word), else the build context's default `Dockerfile`, its path normalized from each folder the shell may be in after a `cd` and read case-blind, as macOS's disk reads it.
+  It also refuses what it cannot read: a bake (`docker buildx bake`, `docker bake`) but its `--print` and `--list`, which build nothing, a Dockerfile or context on stdin (`-f -`, or a context of `-`, beside `-f` or not), a remote context (a `<scheme>://` URL, `git@` or a `github.com/` path, as the Docker CLI tells one),
+  a path or context it cannot read, and a relative one after a `cd` it cannot follow;
   an `ssh` call, a printed command and `--help` pass.
+  Its reason names the Dockerfile or service it read.
   For a web build alone it reads the container's name from the dashboard supervisor's `dashboard-db` (`ops/dashboard/dashboard-db` in the data folder, the `$S` of `scripts/ops/dashboard/supervisor.sh`) and asks `docker inspect` whether it runs.
-  The build runs only when dashboard-db names a container Docker reports as stopped or gone, whether or not a runner host is set.
-  A dashboard-db that is missing, empty (the supervisor writes it empty both when the dashboard has no container and when its lookup failed) or unreadable refuses, as do a running container, any other answer from Docker and no answer in 8s (inside the guards hook's 13 s deadline, so its own reason comes first), since a wrong guess costs the dashboard's database.
+  When it runs, the hook reads the VM's memory with `docker exec <container> cat /proc/meminfo`: that file shows the whole VM's memory inside any container, and the read starts no container and pulls no image.
+  The build runs when dashboard-db names a container Docker reports as stopped or gone, or a running one whose VM reads `MemTotal` 8 GB (8,000,000,000 bytes) or more and `MemAvailable` 6 GiB or more, whether or not a runner host is set.
+  The total is 8 GB and not 8 GiB, since an 8 GiB VM's kernel keeps part of it (`MemTotal` 8,391,860,224 bytes, measured on OrbStack).
+  The room covers one build, so while the container runs a call that may start more than one web build (two builds, or one in a loop or a function the call runs twice) refuses with no meminfo read.
+  A dashboard-db that is missing, empty (the supervisor writes it empty both when the dashboard has no container and when its lookup failed) or unreadable refuses, as do a VM short of either figure (the reason names both figures it read and both thresholds),
+  a meminfo read that exits non-zero or holds no `MemTotal` and `MemAvailable` in kB, any other answer from Docker and no answer in 8s across both reads (inside the guards hook's 13 s deadline, so its own reason comes first), since a wrong guess costs the dashboard's database.
   It reads the runner host as `ci.sh` does: `RUNNER_HOST`, else the data folder's `ops/runner-host/ip`, holding an IPv4 address.
   With a host set, its reason names the box route, `bash ~/.playground/ops/runner-host/ci.sh web HEAD` from a commit ([scripts/ops/README.md](../ops/README.md)), and the api image, which still builds on the Mac.
   With none set, `ci.sh` exits 255 with no box to reach, so the reason says the live dashboard's Postgres stays up and names the routes that exist: set one up (a peer machine of your own user, by [scripts/ops/README.md](../ops/README.md#runner-host)'s runner-host section, then write its address to that ip file), or build the web image on a machine with no live dashboard running, and the api image.
@@ -1301,8 +1309,9 @@ Done when your plan names the hook script, whether it is on `origin/main`, and t
   Its refusal names each such commit and the amend that drops the line through commit-msg: `git commit --amend --no-edit` for the checked-out commit alone, else a `git rebase --rebase-merges --exec` of that amend.
   The same script refuses a pushed commit whose message, or a pushed branch or tag whose name, holds a term from no-public-leak's list in the data folder, naming the sha or the ref and the kind alone (`listKindsIn()` in `packages/scripts/src/trace-count/count.ts`); a machine with no list reads nothing, and a list file that is not the list refuses the push, naming its path.
   Its tests are `bun run test:file tests/lefthook.test.ts`.
-- The pre-push jobs that read the pushed refs on stdin, `commit-trailer`, `conflict-markers` and `keeps-canary`, run as lefthook scripts, each a one-line `.lefthook/pre-push/<name>.sh` execing its check, since lefthook 2.2.2 skips every pre-push command and job while the checked-out branch has nothing new against its upstream, a push of another branch included, and runs a script on every push.
-  `audit`, `ensure-branches`, `hooks-bundle` and `test-skills`, which read no pushed ref, stay commands; `tests/lefthook.test.ts` pins the three `.lefthook/pre-push/` scripts and runs them under the real lefthook with the checked-out branch level.
+- The pre-push jobs that read the pushed refs on stdin, `commit-trailer`, `conflict-markers`, `keeps-canary` and `touched-green`, run as lefthook scripts, each a one-line `.lefthook/pre-push/<name>.sh` execing its check, since lefthook 2.2.2 skips every pre-push command and job while the checked-out branch has nothing new against its upstream, a push of another branch included,
+  and runs a script on every push.
+  `audit`, `ensure-branches`, `hooks-bundle` and `test-skills`, which read no pushed ref, stay commands; `tests/lefthook.test.ts` pins the four `.lefthook/pre-push/` scripts and runs them under the real lefthook with the checked-out branch level.
 
 ## no-outside-pr-code
 
@@ -1403,15 +1412,21 @@ Done when your plan names the hook script, whether it is on `origin/main`, and t
   - `gh pr merge`, the repository read from a pull request URL, else the last `-R`, else `GH_REPO` and the checkout's remotes; its `--help` runs.
     Under `xargs` it is judged again with each text xargs may give it from its input, appended or in place of its `-I` or `-J` string, so a pull request URL or a `-R` there places the merge, and an input the hook cannot read (a file, a substitution's output, a quote or a backslash) is refused.
     The Builder alone passes, in the one form `packages/scripts/src/pr-merge/README.md` gives a hand merge, `gh pr merge <n> --squash --body-file <file> --match-head-commit <head>` (`-s` for `--squash` too), from a session whose role is `lead` (its launch's `PLAYGROUND_ROLE`, else its roster row) and whose registry name has the roster's kind `builder` (`builderLead` in `role.ts`).
+    That pass holds for the form's own flags alone (`-s`, `-F`, and `-R` or `--repo` naming the repository), one pull request and no `xargs`, so any other flag (`--admin`, `--auto`, an inline `--body`) or a word `xargs` may add is judged as any merge.
     A call whose text names `PLAYGROUND_ROLE` in any form, or runs `source` or `.`, loses that pass, an inline `--body` included, so the body goes by file.
-  - `gh api` with a write method to `repos/<owner>/<repo>/` (`{owner}/{repo}` read as gh fills it) then `git/refs` with a `ref` of either branch, `git/refs/<ref>` of either branch, `contents/<path>` with a `branch` of either or none (the default, `canary`), `merges` with a `base` of either, or `pulls/<n>/merge`, each field from `-f`, `-F` or `--input`'s JSON, the endpoint in any spelling;
+  - `gh api` with a write method to `repos/<owner>/<repo>/` then `git/refs` with a `ref` of either branch, `git/refs/<ref>` of either branch, `contents/<path>` with a `branch` of either or none (the default, `canary`), `merges` with a `base` of either, `pulls/<n>/merge`, `branches/<branch>/rename` of either or with a `new_name` of either,
+    `branches/<branch>/protection` of either with each path below it, or `rulesets` and `rulesets/<id>`, which may guard either, each field from `-f`, `-F` or `--input`'s JSON, the endpoint in any spelling;
     a write to an endpoint built at run time is refused, and the ship step's tag (`git/refs` with `ref=refs/tags/<tag>`) runs.
+    Under `xargs` it is judged with each text xargs gives it from its input, and an input it cannot read is refused where it may give the endpoint, or the method or a `ref` or `base` field past the typed ones to one of those endpoints, since gh takes the last; a read of any other endpoint runs.
+    It fills gh's placeholders as gh does (`placeholderRE` in gh's `pkg/cmd/api/api.go`), in the endpoint and in every field, a `-f` field too though gh fills a `-F` one alone: `{owner}`, `{repo}` and `{branch}`, and `:owner`, `:repo` and `:branch` up to a word boundary, the repository from `GH_REPO` and the folder's remotes, the branch from the folder's checked-out branch,
+    read before the call runs as a push's is.
+    A `{branch}` it cannot read counts as either branch: a folder it cannot place, an earlier command that may switch the branch, a `GIT_` variable, or no branch checked out.
   - `gh api graphql` whose query names one of no-prepare-write's merge and ref mutations (`REF_MOVE`, the [no-prepare-write](#no-prepare-write) list but `createPullRequest`), or whose query it cannot read, on any repository, since a node id names none; a mutation's reason names `bun run pr:merge <n>` and `git push` as the routes.
   - A query or an endpoint it cannot read is refused with the form that runs: the query file's path or the endpoint spelled out literally, or the query inline in single quotes, which a read, a thread reply or a resolve takes.
   - The GitHub tools' `create_or_update_file`, `delete_file` and `push_files` on either branch or none, and `merge_pull_request` for every session, the Builder included.
     Every other `gh` call, a write to another branch or repository and a read run.
 - It is a check with no process of its own, which [guards](#guards) runs on Bash and [no-playground-leak](#no-playground-leak)'s process on the GitHub tools, so it goes live in one ship ([Plan a hook's ships](#plan-a-hooks-ships), step 1).
-  It fails closed only on a call that names a push or another route it reads (a merge, a ref, a file write, GraphQL); a subcommand built at run time (`git "$S" origin main`) is read as a push and refused where it may land.
+  It fails closed only on a call that names a push or another route it reads (a merge, a ref, a file write, a branch's name or protection, a ruleset, GraphQL); a subcommand built at run time (`git "$S" origin main`) is read as a push and refused where it may land.
   Its tests are `bun run test:file tests/scripts/hooks/no-protected-push.test.ts`.
 
 ## no-raw-delete
@@ -1419,6 +1434,7 @@ Done when your plan names the hook script, whether it is on `origin/main`, and t
 - A delete goes to the 7-day trash through `playground rm <path>`, a worktree through `playground rm --worktree <path>` (with `--discard` whatever it holds, its commits no remote holds kept in a git bundle beside it), so a delete aimed wrong comes back (2 Nov: two code-review sub-agents each deleted recursively in their own scratch folders, though their prompts said to run none).
   The trash takes up to 5,000 files or 2 GB, so the refusal also names the lead's cleanup for a bigger tree and `bun install` for a `node_modules`; an ended session's whole `scratchpad/<folder>/` or `scratch/<folder>/`,
   a retired data folder, a folder inside the caller's own `scratchpad/<name>/` (a ship rehearsal's two clones) and the caller's own temp folder (`/tmp/playground-<name>.*`, a real folder directly in `/tmp`) skip the file count and keep the 2 GB cap.
+  A recursive `rm` whose every path sits inside the caller's own `scratchpad/<name>/`, by the name Claude Code's registry gives its `session_id`, is told in place of that cap that `playground rm` moves it whole up to 2 GB with no file limit, and to run it itself, since its lead cannot move a live session's scratchpad.
   An invitee rehearsal's scratch folder, about 140,000 entries, takes its own route past that cap: `bun run ship:rehearsal new` makes it and `bun run ship:rehearsal clear <dir>` removes it whole (`packages/scripts/src/ship/rehearsal.ts`, the release skill's Rehearse step).
   It removes only a folder holding safe-delete's marker, directly in the caller's temp folder and named `ops-r`, and nightly-clean removes such a folder left over a day.
   Inside `~/.playground`, `playground rm` clears six kinds of path and refuses every other: the caller's own `scratch/<name>/` and `scratchpad/<name>/`, by the session name Claude Code's registry gives it, the caller's own loose regular file directly in `scratch/` named `<name>-*` or `<name>.*` (a symlink or folder of that name stays refused),
@@ -1458,7 +1474,7 @@ Done when your plan names the hook script, whether it is on `origin/main`, and t
   on a call whose every command opens with that bare word (`scriptStaysText`).
   Any other command on the call keeps the spaced-word rule for each eval on it, such as a function, alias, hashed name or `PATH` the call defines, a prefix assignment, a group or a pipe into another program; so do agent-browser by a path or behind a wrapper, any other option before `eval` or a selector command, an eval line read out of another command's word, and agent-browser's other commands.
   It is a speed bump, not a wall: a script file a session writes and runs passes it, as does an interpreter's own delete call (`fs.rmSync` in `bun -e`), and only an OS sandbox contains those.
-  It fails closed only on a call it cannot read that reads as a delete, and its tests are `bun run test:file tests/scripts/hooks/no-raw-delete.test.ts tests/scripts/hooks/refused-forms.test.ts`.
+  It fails closed only on a call it cannot read that reads as a delete, and its tests are `bun run test:file tests/scripts/hooks/no-raw-delete.test.ts tests/scripts/hooks/refused-forms/`.
   The repo's own scripts are held by `tests/no-raw-delete.test.ts` instead, which reads the repo's text and fails on a raw recursive delete outside its allowed folders and named carve-outs.
 
 ## no-raw-vercel
@@ -1523,7 +1539,7 @@ Done when your plan names the hook script, whether it is on `origin/main`, and t
   To post a body it can read, write it with the Write tool first, then post it in a call of its own with `--body-file` naming that file by its literal absolute path; it cannot read a path built from a variable or a file a heredoc with an expansion writes in the same call, and its refusal then names this recipe, as no-playground-leak's does.
   A GraphQL query and each of its fields reach it only as text written in the command or a file named by its literal absolute path, so it refuses one held in a shell variable (`Q='…'; gh api graphql -f query="$Q"`), and its refusal then names both ways.
   An `--attach` reads only what gh posts, its alt text after `#`, else its file's name, so a path built from a variable (`"$S/after.png#After"`) passes when the variable sits before the alt's first `#`, or, with no `#`, before the name's last `/`.
-  Its refusal gives the way out for a file, rule or patch that holds the word: name the file or rule by what it is ("the ship rule") with its line number, and keep the patch out of the comment.
+  Its refusal gives the way out for a file, rule or patch that holds the word: name the file or rule by what it is ("the ship rule") with its line number, a docs page whose URL's path ends in the word by its title in words, and keep the patch out of the comment.
   Write the patch to a file in your scratchpad, send the PR's worker one SendMessage holding its absolute path and, under it, its whole text, since an auto-end moves your scratch folder to the trash, and say in the comment that a patch went to the author, since gh's `--attach` uploads only images and video (gh 2.103.3: "supported: png, jpg, jpeg, gif, webp, svg, mp4, mov, webm").
   It fails closed only on a call that reads as a comment; when it cannot start it refuses, and a timeout acts as [Registered in both settings files](#registered-in-both-settings-files) says.
   A PR body or a commit message is not a comment.
@@ -1606,7 +1622,7 @@ Done when your plan names the hook script, whether it is on `origin/main`, and t
   since the hook reads the file before the line runs.
   The main checkout is no-main-checkout's. It fails open on a call it cannot read, and its tests are in `bun run test:file tests/scripts/hooks`.
   A commit's pre-commit steps take `run-slot-commit` through `packages/scripts/src/commit-slot.ts`, which hands each to run-slot as `commit-<worktree>` marked `RUN_SLOT_COMMIT_STEP=1`, as `run-slot.sh <who> -- git commit` takes it, and playbook's **slots** rule says which slot each way of committing takes.
-  The build runs bare when turbo's dry run finds every build task cached, while a type check takes the slot whenever it would, since the build's cache says nothing of its cost.
+  The build, and env-keys' build of `@packages/env` before it, each run bare when turbo's dry run of that build finds every task cached, while a type check takes the slot whenever it would, since the build's cache says nothing of its cost.
   Before the dry run or any slot, `commit-slot.ts` runs `unlinked()` (`packages/scripts/src/playground/unlinked.ts`, link-skills.sh's check) on the checkout and, when a workspace package's dependency is unlinked, as a canary merge that adds a package leaves it, exits 1 at once, naming each `<package>: <dependency>` and the run-slot `bun install --ignore-scripts --cwd <checkout>` that links it.
   The pre-commit steps `check-types-scripts` and `check-types-tests` run CI's two type checks the build leaves out, `packages/scripts`' `check-types` when a staged file is under `packages/scripts/` and `check-types:tests` when one is under `tests/`, after the build (priority 7 to its 6) and through the same `commit-slot.ts`, so a type error there stops the commit in place of a CI round.
   `check-types-tests` first writes `web/next`'s data-table metrics, outside the slot, as CI does.

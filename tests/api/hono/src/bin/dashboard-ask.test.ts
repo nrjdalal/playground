@@ -107,6 +107,7 @@ describe.skipIf(!dockerUp())("the bun run ask CLI", () => {
   let reply: (tag: string) => Promise<void>
   let snooze: (id: string) => Promise<void>
   let archive: (id: string) => Promise<void>
+  let ownerPin: (id: string, pinned: boolean) => Promise<void>
 
   beforeAll(async () => {
     container = Bun.spawnSync([
@@ -149,7 +150,7 @@ describe.skipIf(!dockerUp())("the bun run ask CLI", () => {
       }
     }
     await admin!.close()
-    const { answerItem, dismissItems, recordReply, scheduleItem } =
+    const { answerItem, dismissItems, pinItem, recordReply, scheduleItem } =
       await import("../../../../../api/hono/src/lib/dashboard/inbox")
     const db = (await import("../../../../../packages/db/dist/index.mjs")).createDatabase(url)
     answer = async (id, input = { action: "approve" }) => {
@@ -187,6 +188,10 @@ describe.skipIf(!dockerUp())("the bun run ask CLI", () => {
     }
     dismiss = async (id) => {
       if ((await dismissItems(db, [id])) !== 1) throw new Error(`${id} was not dismissed`)
+    }
+    ownerPin = async (id, pinned) => {
+      const done = await pinItem(db, id, pinned, { by: "owner" })
+      if (!done.ok) throw new Error(done.message)
     }
   }, 60_000)
 
@@ -850,6 +855,31 @@ describe.skipIf(!dockerUp())("the bun run ask CLI", () => {
       "no inbox item",
     )
     expect((await cli(["resolve", id, "--note", "Plugged in"])).code).toBe(2)
+  })
+
+  test("pin and unpin set and clear an item's pin, and a pin after the owner's Unpin is refused (PG-3362)", async () => {
+    const { id, tag } = await post()
+    const pinned = await cli(["pin", tag])
+    expect(pinned.code).toBe(0)
+    expect(pinned.stdout).toContain(`${tag} pinned `)
+    expect(JSON.parse((await cli(["get", id])).stdout).pinnedAt).not.toBeNull()
+    const unpinned = await cli(["unpin", id])
+    expect(unpinned.code).toBe(0)
+    expect(unpinned.stdout).toContain(`${tag} not pinned`)
+    expect(JSON.parse((await cli(["get", id])).stdout).pinnedAt).toBeNull()
+    // the owner's own Unpin wins: a session's later pin is refused and the item stays unpinned
+    await ownerPin(id, true)
+    await ownerPin(id, false)
+    const refused = await cli(["pin", tag])
+    expect(refused.code).toBe(1)
+    expect(refused.stderr).toContain("The owner unpinned this item")
+    expect(JSON.parse((await cli(["get", id])).stdout).pinnedAt).toBeNull()
+    // and the owner's own Pin still lands
+    await ownerPin(id, true)
+    expect(JSON.parse((await cli(["get", id])).stdout).pinnedAt).not.toBeNull()
+    expect((await cli(["pin", "#i999999"])).stderr).toContain("no inbox item")
+    expect((await cli(["pin"])).code).toBe(2)
+    expect((await cli(["unpin", id, "extra"])).code).toBe(2)
   })
 
   test("new copies a slack decision's attachment into the attachments folder, and the card's item names it (PG-648)", async () => {

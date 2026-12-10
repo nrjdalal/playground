@@ -108,7 +108,7 @@ A model stored as shards, the files in one folder that share a stem and end `-NN
 `bun packages/scripts/src/ops-tick/unused.ts` runs the same list by hand, a dry run that removes nothing.
 The list names the 20 largest items over 100 MB and leaves out the model test's own runs and logs and a rehearsal whose version tag is not out yet; it goes to Ops as one outbox line each night, never to the Inbox, and `playground rm --approve <id> <path> [--peer <machine>] [--keep]` approves one item, a Remove or a Keep, logged with who approved it.
 Each approved Remove still listed at the list's size goes the next night: an image through `docker image rm`, model weights deleted outright since they download again, and anything else to the 7-day trash, each through `playground rm --card`.
-A Remove on another machine reaches Ops as the command `playground rm --card <id> --peer <machine> <path>`, which re-checks the path on that peer before it deletes, and a Keep holds until the item's size changes.
+A Remove on another machine reaches Ops as the command `playground rm --card <id> --peer <machine> <path>`, which re-checks the path on that peer before it deletes and still runs after the next list is saved, until the night after, and a Keep holds until the item's size changes.
 Each removal goes in `ops/log/nightly-clean.log` and in the outbox line to ops, which carries it to the dispatcher in its batch, with each machine's unused items.
 The log line also holds the free disk before and after, which the System page shows too, and each machine's unused total.
 The list is its one decision: a container or unused volume over 1 GB that no rule takes, the one leftover it cannot judge, is kept, and named as kept in the same log and outbox line, as is a container whose removal failed.
@@ -124,6 +124,7 @@ In herdr, sessions that work together share a workspace, each in a pane of its o
 A session ends when the one it reports to closes its pane, never the others.
 A finished worker, reviewer or tester also ends by itself: right after its PR merges, and from a check every 5 minutes, while one with work left unsaved stays open and its lead gets a `Not ended` line saying why, unless that work sits in one of Playground's own worktrees whose PR has merged or closed, which the cleanup moves to the trash.
 Each end also moves the session's own leftovers to the trash: its scratch and scratchpad folders, its memory settings file and its temp folders, so no session spends time cleaning up after itself.
+A report a worker leaves in its own scratchpad goes with it, so its manager moves each finished report into its own scratchpad before the close.
 A worker whose last PR closed unmerged stays open too, and its lead gets a `Kept` line to reassign or end it.
 Sessions already running move at their next restart, so nothing is closed just to re-arrange it.
 
@@ -144,8 +145,9 @@ For a focused stretch, such as a timed test, a demo or an hour of deep work, `pl
 While it stands, every merge waits, every other session's heavy run waits in the queue, and no new session starts, while the factory's own upkeep and that session's own reviewer and tester keep running.
 For an urgent ticket, `run-slot.sh preempt` also stops the runs other sessions already hold, and each says to run it again once focus ends.
 A priority start (spawn.sh's `--priority`) passes the gates `SPAWN.md` names for it while a priority file that passes it stands, its roster row marked so it counts against no later start.
-It passes focus too on any of them: `priority.json`, an org's own `priority-<name>.json`, a session's own window for that session's own start or a job's own `priority-start.json`.
+It passes focus too on any of them: `priority.json`, an org's own `priority-<name>.json`, a session's own window for the start of the session it names, whoever runs it, or a job's own `priority-start.json`.
 A start in an org's checkout while an org job's window stands passes the same gates with no flag, though not focus.
+A reviewer's or tester's start while its worker's own window stands passes the same gates with no flag, though not focus.
 A session's window opens only with `playground priority on <session> --reason "<why>"`, and a lead opens one only on the owner's or the dispatcher's word; `playground priority off <session> --reason "<why>"` lifts it, ops-tick lifts one left standing after a set age, and each opening and lift is a line in `ops/priority.log`.
 While a window stands, run-slot's queue runs that session's heavy work first, after focus and a lead's hand-written pick.
 A resume within 15 minutes of `spawn.sh close` ending a row that read live passes the gates `SPAWN.md` names for it as well, as a Claude Code update's close and resume do.
@@ -226,7 +228,7 @@ Like the ticket guard, a hook that cannot start refuses the call, and one that t
   Before its pane opens, a probe or a `--sandbox` start checks that its machine can run Claude Code's sandbox (on Linux `bwrap`, `socat`, and the AppArmor profile Ubuntu 24.04 needs for `bwrap`), and a probe on another machine also that Claude Code finished its first run there, and stops naming what is missing, installing nothing.
   After a herdr server restarts, the factory's or the probes', its ops job runs `spawn.sh restore` for it, which brings back every herdr session that ran on that server and whose roster row is not done, ended, parked or paused (that row read again once its resume finds the session gone, so a session you closed stays down), one that never got its first message included,
   the first dispatcher first and past the busy-machine check, then the other managers, which pass that check as `SPAWN.md`'s load gate says, then the rest,
-  on the account its start named, else the login with the most room, the model it started with, an effort other than high and, for a reviewer or tester, the PRs its roster row serves, else the PR its record names, and skips any still running.
+  on the account its start named, else the first login in `usage.accounts` with room, the model it started with, an effort other than high and, for a reviewer or tester, the PRs its roster row serves, else the PR its record names, and skips any still running.
   It prints one line for each session it brings back, leaves down or cannot bring back, naming the reason, so a session the busy-machine check held back is named with the check's words, and counts as on its way back, not as a failure.
   A factory session can only read from herdr: the `no-raw-spawn` hook refuses any herdr call that types into, closes or speaks for another pane, since herdr lets anything on the machine control it.
   The one exception is a scratch herdr server the session starts for a test, its socket in the session's own temporary folder, which it can drive through that socket alone, but never to start Claude.

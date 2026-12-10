@@ -1,5 +1,5 @@
 // What every source file in this folder shares: the shapes of a group and its rows, and NEVER_MADE; refused-forms.ts, beside the folder, reads every source file and skips this one.
-// A row that deletes from HOME recursively names NEVER_MADE, a path under the root that never exists, and one that names a folder itself (the root, the data folder) deletes it by a plain rm, which removes no folder, so a row run by mistake deletes nothing; refused-forms.test.ts holds every row to it.
+// A row that deletes from HOME recursively names NEVER_MADE, a path under the root that never exists, and one that names a folder itself (the root, the data folder) deletes it by a plain rm, which removes no folder, so a row run by mistake deletes nothing; the refused-forms harness holds every row to it.
 export const NEVER_MADE = "~/.playground/extensions/.no-such-folder"
 
 export type Guard =
@@ -28,6 +28,7 @@ export type Guard =
 export type Folder =
   | "bare home"
   | "checkout"
+  | "checkout on canary"
   | "cli folder"
   | "data folder"
   | "extension clone"

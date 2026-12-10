@@ -201,6 +201,22 @@ describe("a multi-question ask (#1250)", () => {
     expect(named(html, "Send")).not.toBe("")
   })
 
+  // the owner steps freely and presses Send at any time: the Questionnaire's own submit then sends nothing and steps to the first question unanswered, whose error names it
+  test("steps with no pick and keeps Send on, each question holding its own hidden Answer question N first", () => {
+    const html = opened(multi)
+    expect(named(html, "Next")).not.toMatch(/\sdisabled=""/)
+    const send = named(html, "Send")
+    expect(send).not.toContain('aria-disabled="true"')
+    expect(send).not.toContain("aria-description")
+    expect(html).not.toContain("Answer every question first")
+    const errors = [...html.matchAll(/<p [^>]*data-slot="questionnaire-error"[^>]*>([^<]*)<\/p>/g)]
+    expect(errors.map(([, words]) => words)).toEqual([
+      "Answer question 1 first",
+      "Answer question 2 first",
+    ])
+    for (const [tag] of errors) expect(tag).toContain('hidden=""')
+  })
+
   // once answered the stepper is gone and its result reads one pick per question and the note; the header sits outside every QuestionnaireItem, so the result renders as a plain description, not a QuestionnaireDescription, which throws there
   test("renders its answer as one pick per question and the note once answered", () => {
     const answered = {
@@ -361,10 +377,12 @@ describe("one action where two overlapped, and Draft where the app has a draft A
   test("a card's answer names the updatedAt it showed, so the API refuses one to words its poster edited since", () => {
     const card = readFileSync(join(web, "src/components/dashboard/inbox.tsx"), "utf8")
     const client = readFileSync(join(web, "src/lib/inbox.ts"), "utf8")
-    expect(card).toContain(
-      "answerItem(item, action, text, note.trim() || undefined, option, options)",
+    expect(card).toMatch(
+      /answerItem\(\s+item,\s+action,\s+text,\s+note\.trim\(\) \|\| undefined,\s+option,\s+options,\s+carries \? questionComments\(comments\) : undefined,\s+\)/,
     )
-    expect(client).toContain("json: { action, note, option, options, seen: updatedAt, text }")
+    expect(client).toContain(
+      "json: { action, comments, note, option, options, seen: updatedAt, text }",
+    )
   })
 
   test("an unread update's line ends in a single tick, Mark as read; once read, a muted double tick named Read, folded, its row keeping Dismiss (#882)", () => {
@@ -584,10 +602,22 @@ describe("a card's verbs", () => {
     expect(named(opened(dismissed, "done"), "Dismiss")).toBe("")
   })
 
-  test("the Archive shelf holds what the API lists as archived, beside the old set-aside rows", () => {
+  test("the Archive shelf holds what the API lists as archived, beside the old set-aside rows, its pinned cards first", () => {
     expect(source).toContain(
-      "const archived = [...(data?.archived ?? []), ...setAside].sort((a, b) => b.ref - a.ref)",
+      "const archived = orderInboxItems(\n    [...(data?.archived ?? []), ...setAside].sort((a, b) => b.ref - a.ref),\n  )",
     )
+  })
+
+  test("every card offers Pin, and a pinned one Unpin and a pin mark at its title's end (PG-3362)", () => {
+    const html = opened(decision, "inbox")
+    expect(named(html, "Pin")).toContain('aria-label="Pin"')
+    expect(html).not.toContain("(pinned)")
+    const pinned = opened(
+      { ...decision, pinnedAt: "2026-12-08T10:00:00.000Z" } as InboxItem,
+      "inbox",
+    )
+    expect(named(pinned, "Unpin")).toContain('aria-label="Unpin"')
+    expect(pinned).toContain("(pinned)")
   })
 })
 
@@ -899,6 +929,34 @@ describe("a settled card's footer", () => {
     } as InboxItem
     expect(render(false, approved)).toContain("You: Ship it after lunch.")
   })
+
+  test("an answered multi-question card shows each question's comment beside its pick (#3426)", () => {
+    const multi = {
+      ...decision,
+      answer: {
+        at: "2026-10-12T10:05:00.000Z",
+        choice: "approve",
+        comments: { q2: "Only after the freeze" },
+        note: "Both fine",
+        options: [0, 1],
+      },
+      preview: {
+        questions: [
+          {
+            options: [{ label: "Staging first" }, { label: "Straight to main" }],
+            question: "Where?",
+          },
+          { options: [{ label: "Tonight" }, { label: "Tomorrow morning" }], question: "When?" },
+        ],
+        text: "Two calls.",
+        type: "ask",
+      },
+      status: "approved",
+    } as InboxItem
+    const html = render(false, multi)
+    expect(html).toContain("You: Both fine")
+    expect(html).toContain("Q2 · B. Tomorrow morning: Only after the freeze")
+  })
 })
 
 // Dismiss belongs in Reply's row (#i510): it moves into the right-hand group, directly left of Reply, out of the footer's left end.
@@ -1094,7 +1152,7 @@ describe("the Inbox as one accordion: the open items, then Later, Archive and Do
     )
     expect(order.every((at) => at > 0)).toBe(true)
     expect([...order].sort((a, b) => a - b)).toEqual(order)
-    expect(source).toContain("const snoozed = data?.snoozed ?? []")
+    expect(source).toContain("const snoozed = orderInboxItems(data?.snoozed ?? [])")
     expect(source).toContain("const summary = inboxSummary(shown)")
   })
 
@@ -1104,7 +1162,10 @@ describe("the Inbox as one accordion: the open items, then Later, Archive and Do
     expect(source).toContain("const [shelvesOpen, setShelvesOpen] = useState<string[]>([])")
     expect(source).toContain('...(listOpen && rows.length > 0 ? ["open"] : []),')
     expect(source).toMatch(/const take = \(\) => \{\n\s+setListOpen\(true\)/)
-    expect(source).toMatch(/if \(!listOpen && rows\.some\([^\n]*\) \{\n\s+setListOpen\(true\)/)
+    expect(source).toContain('else if (step === "list") setListOpen(true)')
+    // PG-3370: the pill asks for the first card it takes, so the list scrolls past any pinned card to it
+    expect(source).toContain("onTake={takeToCard}")
+    expect(source).toContain("const id = pillTarget(held)")
   })
 
   test("an empty row is never open: with no items, no row shows on a blank panel, and the open list keeps his choice for when items come", () => {
@@ -1131,7 +1192,7 @@ describe("the Inbox as one accordion: the open items, then Later, Archive and Do
     // Move back is his own click, so the card takes the list's top as it arrives, never behind the new-updates pill
     expect(source).toContain("onBack={() => setBack(item.id)}")
     expect(source).toContain("if (back !== null && held.some((item) => item.id === back)) {")
-    expect(source).toContain("setOrder([back, ...rowIds])")
+    expect(source).toContain("setOrder([back, ...kept])")
     // the Archive shelf's one click is each card's own Dismiss, a waiting ask included; Done's marks read and tells no poster
     const bulkDismiss = source.slice(source.indexOf("onDismiss={(ids) =>"))
     expect(bulkDismiss).toMatch(
@@ -1465,8 +1526,9 @@ describe("every kind of card on the Questionnaire", () => {
     const actions = html.split('data-slot="questionnaire-actions"')[1] ?? ""
     const buttons = [...actions.matchAll(/<button[^>]*>[\s\S]*?<\/button>/g)].map(([b]) => b)
     expect(buttons[0]).toContain('data-slot="questionnaire-submit"')
-    expect(buttons[1]).toContain('aria-label="Later"')
-    expect(buttons[2]).toContain('aria-label="Archive"')
+    expect(buttons[1]).toContain('aria-label="Pin"')
+    expect(buttons[2]).toContain('aria-label="Later"')
+    expect(buttons[3]).toContain('aria-label="Archive"')
     expect(/data-slot="questionnaire-actions" class="([^"]*)"/.exec(html)?.[1]).toMatch(
       /\bflex flex-wrap\b/,
     )
@@ -2436,5 +2498,49 @@ describe("a root step card (PG-2433)", () => {
     expect(opened(closed, "done")).toContain(
       "Root step failed (exit 126): you closed the password window, so nothing ran as root",
     )
+  })
+})
+
+// A multiSelect ask's card ticks several rows at once on the primitive's checkboxes, and its Send waits for one (PG-3177).
+describe("a multiSelect ask's card (PG-3177)", () => {
+  const OPTIONS = [{ label: "Nudge Ana" }, { label: "Nudge Bo" }, { label: "Nudge Cy" }]
+  const ticking = {
+    ...decision,
+    id: "id-72",
+    preview: { multiSelect: true, options: OPTIONS, text: "Who gets a nudge?", type: "ask" },
+    ref: 72,
+    title: "Nudge whom?",
+  } as InboxItem
+  const sig = choicesKey(choicesOf({ multiSelect: true, options: OPTIONS, type: "ask" }), true)
+  const inputs = (html: string) =>
+    [...html.matchAll(/<[^>]*data-slot="questionnaire-choice-input"[^>]*>/g)].map((m) => m[0])
+  const checked = (html: string) =>
+    inputs(html)
+      .filter((tag) => /data-checked(?:=""|[\s>])/.test(tag))
+      .map((tag) => tag.match(/value="([^"]*)"/)?.[1] ?? "")
+  afterEach(() => savePicks("id-72", EMPTY_PICKS))
+
+  test("shows a checkbox for each option and None of these, with Send off until one is ticked", () => {
+    const html = opened(ticking)
+    expect(inputs(html)).toHaveLength(4)
+    for (const tag of inputs(html)) expect(tag).toContain('type="checkbox"')
+    expect(named(html, "Send")).toContain('aria-disabled="true"')
+    expect(named(html, "Send")).toContain('aria-description="Pick an option first"')
+  })
+
+  test("gives back every tick on remount, and Send takes them", () => {
+    savePicks("id-72", { ...EMPTY_PICKS, sig, ticks: [0, 2] })
+    const html = opened(ticking)
+    expect(checked(html)).toEqual(["A: Nudge Ana", "C: Nudge Cy"])
+    expect(named(html, "Send")).toContain('aria-disabled="false"')
+  })
+
+  test("a one-pick ask's kept pick never reads as its ticks", () => {
+    savePicks("id-72", {
+      ...EMPTY_PICKS,
+      pick: 0,
+      sig: choicesKey(choicesOf({ options: OPTIONS, type: "ask" })),
+    })
+    expect(checked(opened(ticking))).toEqual([])
   })
 })

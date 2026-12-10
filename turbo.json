@@ -39,6 +39,7 @@
         "$TURBO_ROOT$/api/hono/src/lib/usage/prices.ts",
         "$TURBO_ROOT$/api/hono/src/lib/yard/client.ts",
         "$TURBO_ROOT$/api/hono/src/lib/yard/keychain.ts",
+        "$TURBO_ROOT$/extensions/core/skills/code-review-loop/scripts/state.ts",
         "$TURBO_ROOT$/scripts/hooks/**/*.ts",
         "$TURBO_ROOT$/scripts/ops/optimizer/*.ts",
         "$TURBO_ROOT$/scripts/roster-statuses.json",
@@ -46,6 +47,7 @@
         "$TURBO_ROOT$/web/next/src/lib/agent-label.ts",
         "$TURBO_ROOT$/web/next/src/lib/blog-policy.ts",
         "$TURBO_ROOT$/web/next/src/lib/docs.ts",
+        "$TURBO_ROOT$/web/next/src/lib/md-links.ts",
         "$TURBO_ROOT$/web/next/src/lib/model-label.ts",
         "$TURBO_ROOT$/web/next/src/lib/tooltip.ts",
         "$TURBO_ROOT$/web/next/src/lib/verify-visit.ts"

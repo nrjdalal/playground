@@ -45,7 +45,7 @@ applyEnvAliases();
 
 // scripts/hooks/no-extension-repo-write.ts
 import { existsSync as existsSync3, statSync as statSync3 } from "fs";
-import { join as join7 } from "path";
+import { join as join8 } from "path";
 
 // packages/env/src/data-dir.ts
 import { homedir } from "os";
@@ -387,7 +387,7 @@ async function input(name, kind, deadline = DEADLINE) {
 
 // scripts/hooks/no-playground-leak.ts
 import { AsyncLocalStorage as AsyncLocalStorage3 } from "async_hooks";
-import { basename as basename3, join as join6 } from "path";
+import { basename as basename3, join as join7 } from "path";
 
 // node_modules/.bun/zod@4.6.7/node_modules/zod/v4/core/util.js
 function getEnumValues(entries) {
@@ -10016,7 +10016,7 @@ var REF_MOVE = /\b(?:createCommitOnBranch|createRef|deleteRef|mergeBranch|mergeP
 var REF_MUTATION = new RegExp(`${REF_MOVE.source}|\\bcreatePullRequest\\b`);
 
 // packages/scripts/src/playground/setting.ts
-import { resolve as resolve3 } from "path";
+import { join as join6, resolve as resolve3 } from "path";
 
 // packages/settings/src/accounts.ts
 var email2 = string2().email();
@@ -10337,7 +10337,13 @@ var modelSettings = defineSettings({
     schema: id
   },
   "models.claude": {
-    default: ["claude-opus-5-5", "claude-fable-5-1", "claude-sonnet-5-5", "claude-haiku-5-5"],
+    default: [
+      "claude-opus-5-5",
+      "claude-fable-5-2",
+      "claude-fable-5-1",
+      "claude-sonnet-5-5",
+      "claude-haiku-5-5"
+    ],
     description: "The Claude models spawn.sh and playground add take with --model.",
     schema: array(id).min(1)
   },
@@ -10786,6 +10792,15 @@ var MERGE_TAKES = new Set([
   "--repo",
   "-t",
   "--subject"
+]);
+var PINNED_FLAGS = new Set([
+  "--body-file",
+  "--match-head-commit",
+  "--repo",
+  "--squash",
+  "-F",
+  "-R",
+  "-s"
 ]);
 
 // scripts/hooks/read-only.ts
@@ -11458,7 +11473,7 @@ function chipsSigned(blocks, signature) {
   return opensLine && text.split(`
 `).at(-1)?.trim() === signature.replace(/^_(.*)_$/, "$1");
 }
-var CHECKOUT2 = join6(__CHECKOUT + "/scripts/hooks", "..", "..");
+var CHECKOUT2 = join7(__CHECKOUT + "/scripts/hooks", "..", "..");
 var REPHRASE = "Say it without the term: name the work, not who did it or how it is run.";
 var READABLE = `Put the text in the command itself, or write the text to a file with the Write tool first, then run the command again in a call of its own that names that file by its literal absolute path (--body-file /abs/body.md, or -F /abs/msg.md for a commit). ${NOT_RUN}`;
 var MCP_READABLE = "Pass the input as an object whose fields are strings.";
@@ -12676,7 +12691,7 @@ function guardedRepos(data, values, environment) {
   const repos = new Set(named.values());
   const scopes = scopesIn(data);
   for (const scope of scopes) {
-    const repo = remoteRepo(originUrl(join7(extensionsDir(data), scope, ".git", "config")));
+    const repo = remoteRepo(originUrl(join8(extensionsDir(data), scope, ".git", "config")));
     if (repo)
       repos.add(`${repo.owner}/${repo.repo}`.toLowerCase());
   }

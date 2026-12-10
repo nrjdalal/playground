@@ -19,6 +19,21 @@ const payload = (fields: Partial<AnswerPayload>): AnswerPayload => ({
 })
 
 describe("answerChipOf", () => {
+  test("a multi-question answer's comment on a question reads after the note, beside that question's pick (#3426)", () => {
+    const picks = [
+      { index: 0, label: "Staging first", letter: "A", question: "Where first?" },
+      { index: 1, label: "After the next ship", letter: "B", question: "When?" },
+    ]
+    const noted = answerLine(
+      payload({ comment: "Both fine", comments: { q2: "Only after the freeze" }, picks }),
+    )
+    expect(answerChipOf(noted)?.note).toBe(
+      "Both fine\n\nQ2 · B. After the next ship: Only after the freeze",
+    )
+    const alone = answerLine(payload({ comments: { q1: "Staging is free" }, picks }))
+    expect(answerChipOf(alone)?.note).toBe("Q1 · A. Staging first: Staging is free")
+  })
+
   test("a pick shows its option's label", () => {
     const line = answerLine(
       payload({ option: { index: 0, label: "Add all 4 lines", letter: "A" } }),
@@ -43,6 +58,18 @@ describe("answerChipOf", () => {
     expect(answerChipOf(line)).toMatchObject({
       label: "A. Staging first · B. After the next ship",
     })
+  })
+
+  test("a multiSelect answer shows every ticked option (PG-3177)", () => {
+    const line = answerLine(
+      payload({
+        options: [
+          { index: 0, label: "Nudge Ana", letter: "A" },
+          { index: 2, label: "Nudge Cy", letter: "C" },
+        ],
+      }),
+    )
+    expect(answerChipOf(line)).toMatchObject({ label: "A. Nudge Ana · C. Nudge Cy" })
   })
 
   test("a verb with no option shows the verb", () => {

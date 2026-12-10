@@ -11,12 +11,14 @@ import {
 } from "@remixicon/react"
 import { cn } from "cn"
 import {
+  createContext,
   use,
   useEffect,
   useMemo,
   useRef,
   useState,
   type ComponentProps,
+  type MouseEvent,
   type ReactNode,
   type RefObject,
 } from "react"
@@ -50,7 +52,17 @@ import { useHighlightedCode } from "@/hooks/use-highlighted-code"
 import { remarkMentions } from "@/lib/agent-label"
 import { config } from "@/lib/config"
 import { remarkLineBreaks, viewWorker } from "@/lib/dashboard"
-import { ownImageSrc, rehypeCallouts, transcriptLink, transcriptUrls } from "@/lib/markdown"
+import {
+  cardLinks,
+  codeLinkParts,
+  ownImageSrc,
+  refHrefs,
+  rehypeCallouts,
+  remarkInboxRefs,
+  transcriptLink,
+  transcriptUrls,
+} from "@/lib/markdown"
+import { isNeedsYouAnchor, needsYouAnchor, targetNeedsYou } from "@/lib/needs-you"
 
 // Every message keeps its line breaks as written, his, a peer's and a session's own reply alike, as the terminal shows them; markdown alone would fold a single newline into its paragraph.
 const REMARK_PLUGINS = [...Object.values(defaultRemarkPlugins), remarkLineBreaks]
@@ -91,9 +103,27 @@ const FOOTNOTE_PROPS = [
   "id",
 ] as const
 
+// The Inbox gives a card the id and title of the item a ref (#iN) names, or null for one it does not hold; off the Inbox there is none, so no ref links.
+export const InboxRefsContext = createContext<
+  ((ref: number) => { id: string; title: string } | null) | null
+>(null)
+
+// The words a card's text links (cardLinks), which its code blocks link too; null off a card, where a code block draws as it always has.
+const CodeLinksContext = createContext<{
+  flat: ReadonlyMap<string, string>
+  scoped: ReadonlyMap<string, ReadonlyMap<string, string>>
+} | null>(null)
+
+// A link to an Inbox card opens it the way a sidebar row's does, its shelf first when it waits on a shut one.
+const openCard = (anchor: string) => (event: MouseEvent) => {
+  event.preventDefault()
+  targetNeedsYou(anchor.slice(needsYouAnchor("").length))
+}
+
 // Markdown links, autolinks and raw <a> tags alike arrive here, after transcriptUrlTransform: an http or https link opens at once, another site's in a new tab with no opener or referrer, our own in this one, and any other href shows as its text. target and rel are set here last, so a raw tag's own cannot change them. A link to a live agent's view (an @Name) keeps the agent's raw session name on hover, as the sender label does.
 function TranscriptLink({ children, href, ...props }: ComponentProps<"a">) {
   const { sessions } = use(SessionsContext)
+  const onInbox = use(InboxRefsContext) !== null
   const link = typeof href === "string" ? transcriptLink(href, config.app.url) : null
   const worker = sessions && link && !link.external ? viewWorker(link.href, sessions) : null
   if (!link) return <span>{children}</span>
@@ -110,6 +140,9 @@ function TranscriptLink({ children, href, ...props }: ComponentProps<"a">) {
       data-streamdown="link"
       href={link.href}
       {...(link.external ? { rel: "noopener noreferrer", target: "_blank" } : {})}
+      {...(onInbox && isNeedsYouAnchor(link.href.slice(1))
+        ? { onClick: openCard(link.href.slice(1)) }
+        : {})}
     >
       {children}
     </a>
@@ -259,6 +292,10 @@ function FencedCode({
   const drawing = card && DRAWING.has(language)
   const pre = useRef<HTMLPreElement>(null)
   const em = useWidestEm(code, drawing, pre)
+  // a card's drawing or diff links the words its text links and hides its blanks; a highlighted language keeps its colours, so stays plain
+  const links = use(CodeLinksContext)
+  const linked = links && (DRAWING.has(language) || language === "diff") ? links : null
+  const raw = linked ? code.split("\n") : []
   return (
     <CodeBlock
       // the table's and a file tile's border, not the input's brighter one
@@ -280,19 +317,71 @@ function FencedCode({
       >
         {lines.map((line, index) => {
           const diff = diffs[index]
+          const parts = linked
+            ? codeLinkParts(diff?.text ?? raw[index] ?? "", linked.flat, linked.scoped)
+            : []
+          const shown = parts.some((part) => typeof part !== "string") ? (
+            <CodeLinks parts={parts} />
+          ) : diff ? (
+            diff.text
+          ) : (
+            line
+          )
           return (
             <CodeBlockLine
               className={diff?.variant === "added" ? ADDED : undefined}
               key={index}
               variant={diff?.variant}
             >
-              {diff ? diff.text : line}
+              {shown}
             </CodeBlockLine>
           )
         })}
       </CodeBlockContent>
     </CodeBlock>
   )
+}
+
+// A linked word in code keeps the block's own colour and font, so a drawing still reads as one, and shows an underline on hover alone; its Hint names where it goes, a card by its title and a page by its URL, on hover and on focus alike.
+const CODE_LINK = "hover:underline"
+
+function CodeLinks({ parts }: { parts: ReturnType<typeof codeLinkParts> }) {
+  const cardOf = use(InboxRefsContext)
+  return parts.map((part, index) => {
+    if (typeof part === "string") return part
+    // a blank keeps its width with nothing drawn, so its column lines up with no outline showing
+    if ("blank" in part)
+      return (
+        <span aria-hidden className="invisible" key={index}>
+          {part.blank}
+        </span>
+      )
+    if ("ref" in part) {
+      const card = cardOf?.(part.ref)
+      if (!card) return part.text
+      const anchor = needsYouAnchor(card.id)
+      return (
+        <Hint content={card.title} key={index}>
+          <a className={CODE_LINK} href={`#${anchor}`} onClick={openCard(anchor)}>
+            {part.text}
+          </a>
+        </Hint>
+      )
+    }
+    const link = transcriptLink(part.href, config.app.url)
+    if (!link) return part.text
+    return (
+      <Hint content={link.href} key={index}>
+        <a
+          className={CODE_LINK}
+          href={link.href}
+          {...(link.external ? { rel: "noopener noreferrer", target: "_blank" } : {})}
+        >
+          {part.text}
+        </a>
+      </Hint>
+    )
+  })
 }
 
 // react-markdown hands each component its node, which no DOM element takes
@@ -360,18 +449,49 @@ export type TranscriptSurface = keyof typeof ON_BUBBLE
 export function TranscriptMarkdown({
   card = false,
   children,
+  links: own,
   on = "none",
 }: {
   card?: boolean
   children: string
+  // a card's own links for its code blocks' words, which win over the same word linked in its text
+  links?: Readonly<Record<string, string | Readonly<Record<string, string>>>>
   on?: TranscriptSurface
 }) {
   // an @Name that names a live agent links to its view, as the sender label does
   const { mentions } = use(SessionsContext)
-  const plugins = useMemo(
-    () => (mentions ? [...REMARK_PLUGINS, remarkMentions(mentions)] : REMARK_PLUGINS),
-    [mentions],
+  // on a card an Inbox ref (#iN) opens that card, as a sidebar row does
+  const idOf = use(InboxRefsContext)
+  const hrefs = useMemo(
+    () =>
+      card && idOf
+        ? refHrefs(children, (ref) => {
+            const id = idOf(ref)?.id
+            return id ? `#${needsYouAnchor(id)}` : null
+          })
+        : {},
+    [card, children, idOf],
   )
+  const plugins = useMemo(
+    () => [
+      ...REMARK_PLUGINS,
+      ...(mentions ? [remarkMentions(mentions)] : []),
+      ...(Object.keys(hrefs).length
+        ? [[remarkInboxRefs, { hrefs }] satisfies [unknown, unknown]]
+        : []),
+    ],
+    [mentions, hrefs],
+  )
+  const links = useMemo(() => {
+    if (!card) return null
+    const entries = Object.entries(own ?? {})
+    const flat = new Map(cardLinks(children))
+    const scoped = new Map<string, ReadonlyMap<string, string>>()
+    for (const [key, value] of entries)
+      if (typeof value === "string") flat.set(key, value)
+      else scoped.set(key, new Map(Object.entries(value)))
+    return { flat, scoped }
+  }, [card, children, own])
   // Streamdown's own code and table buttons, and a raw tag a session printed, carry a native title; each loses it (untitle), so no browser box shows here
   const root = useRef<HTMLDivElement>(null)
   useEffect(() => {
@@ -385,17 +505,19 @@ export function TranscriptMarkdown({
   }, [])
   return (
     <div ref={root} className="contents">
-      <Streamdown
-        className={ON_BUBBLE[on]}
-        components={card ? CARD_COMPONENTS : TRANSCRIPT_COMPONENTS}
-        linkSafety={LINK_SAFETY}
-        portal={transcriptOverlays}
-        rehypePlugins={REHYPE_PLUGINS}
-        remarkPlugins={plugins}
-        urlTransform={transcriptUrlTransform}
-      >
-        {children}
-      </Streamdown>
+      <CodeLinksContext value={links}>
+        <Streamdown
+          className={ON_BUBBLE[on]}
+          components={card ? CARD_COMPONENTS : TRANSCRIPT_COMPONENTS}
+          linkSafety={LINK_SAFETY}
+          portal={transcriptOverlays}
+          rehypePlugins={REHYPE_PLUGINS}
+          remarkPlugins={plugins}
+          urlTransform={transcriptUrlTransform}
+        >
+          {children}
+        </Streamdown>
+      </CodeLinksContext>
     </div>
   )
 }

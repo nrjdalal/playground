@@ -23,12 +23,14 @@ import {
   UPDATE,
   UPDATE_MS,
   statusOf,
+  VOTE_SETTLE_MS,
 } from "../../../../../packages/scripts/src/ops-wa/bridge"
 import {
   type Card,
   NO_ID,
   noRow,
   notSent,
+  POLL_MAX,
   termsOf,
 } from "../../../../../packages/scripts/src/ops-wa/cards"
 import { SEND, typingMs } from "../../../../../packages/scripts/src/ops-wa/habits"
@@ -854,7 +856,7 @@ describe("toWhatsApp", () => {
       ),
     ])
     expect(h.texts()[0]).toBe(
-      "*Card 12*\nImportant: Pick one.\n\n```\nPlan  Cost\nA     1 h\nB     2 h\n```\nReply 1 #i12 to Merge it\nReply 2 #i12 to Hold it",
+      "*Card 12*\nImportant: Pick one.\n\n```\nPlan  Cost\nA     1 h\nB     2 h\n```",
     )
   })
 })
@@ -973,11 +975,9 @@ const vote = async (
 }
 
 describe("Inbox cards on WhatsApp", () => {
-  test("an open ask goes out once, numbered, naming its id, and a second pass sends it again never", async () => {
+  test("an open ask goes out once, and a second pass sends it again never", async () => {
     const h = await withCards([card(12)])
-    expect(h.texts()).toEqual([
-      "*Card 12*\nMerge tonight?\nReply 1 #i12 to Merge it\nReply 2 #i12 to Hold it",
-    ])
+    expect(h.texts()).toEqual(["*Card 12*\nMerge tonight?"])
     await h.pass()
     expect(h.texts()).toHaveLength(1)
   })
@@ -1118,7 +1118,7 @@ describe("Inbox cards on WhatsApp", () => {
       card(41, {}, { text: "for Acmeworks" }),
     ]
     const h = await withCards(open)
-    expect(h.texts()).toEqual([expect.stringContaining("#i12"), "📥 Card 40\n📥 Card 41"])
+    expect(h.texts()).toEqual(["*Card 12*\nMerge tonight?", "📥 Card 40\n📥 Card 41"])
     await h.pass()
     expect(h.texts()).toHaveLength(2)
     open.push(card(42, {}, { scope: undefined }))
@@ -1154,7 +1154,7 @@ describe("Inbox cards on WhatsApp", () => {
     const h = await withCards([
       card(12, { title: "Ask Quillon Barr" }, { text: `token ghp_${"a".repeat(36)}` }),
     ])
-    expect(h.texts()[0]).toStartWith("*Ask [hidden]*\ntoken [hidden]\n")
+    expect(h.texts()[0]).toBe("*Ask [hidden]*\ntoken [hidden]")
   })
 
   test("while no-public-leak's list cannot be read, no card goes, and the waiting line counts them all", async () => {
@@ -1176,12 +1176,88 @@ describe("Inbox cards on WhatsApp", () => {
   })
 })
 
-describe("an Inbox card as a poll (#2752)", () => {
-  test("a card with choices goes as its text, then as a poll of its numbered choices, paced and counted as any send", async () => {
-    const h = await withCards([card(12)])
-    expect(h.texts()).toEqual([
-      "*Card 12*\nMerge tonight?\nReply 1 #i12 to Merge it\nReply 2 #i12 to Hold it",
+describe("a multiSelect ask on WhatsApp (PG-3177)", () => {
+  const ticks = () =>
+    card(
+      7,
+      {},
+      {
+        approve: undefined,
+        deny: undefined,
+        multiSelect: true,
+        options: [{ label: "Nudge Ana" }, { label: "Nudge Bo" }, { label: "Nudge Cy" }],
+      },
+    )
+
+  test("its poll takes several answers", async () => {
+    const h = await withCards([ticks()])
+    expect(h.polls()[0]!.content.poll).toMatchObject({
+      selectableCount: 0,
+      values: ["1. Nudge Ana", "2. Nudge Bo", "3. Nudge Cy", "4. None of these"],
+    })
+  })
+
+  test("each tap's vote waits, and the newest answers the card once, after VOTE_SETTLE_MS with no newer vote", async () => {
+    const h = await withCards([ticks()])
+    // a poll has no Send: each tap sends the selection as it stands then
+    expect(await vote(h, ["1. Nudge Ana"])).toEqual([])
+    expect(await vote(h, ["1. Nudge Ana", "3. Nudge Cy"])).toEqual([])
+    await h.pass()
+    expect(h.answers).toEqual([])
+    h.advance(VOTE_SETTLE_MS)
+    const before = h.fake.sent.length
+    await h.pass()
+    expect(h.answers).toEqual([{ answer: { action: "approve", options: [0, 2] }, id: "id-7" }])
+    expect(h.fake.sent.slice(before).flatMap((s) => s.content.text ?? [])).toContain(
+      "Answered #i7: Nudge Ana · Nudge Cy.",
+    )
+    h.advance(VOTE_SETTLE_MS)
+    await h.pass()
+    expect(h.answers).toHaveLength(1)
+  })
+
+  test("a vote still settling when a typed reply answers the card answers nothing more and says nothing", async () => {
+    const h = await withCards([ticks()])
+    await vote(h, ["1. Nudge Ana", "3. Nudge Cy"])
+    expect(await say(h, "1 2 #i7")).toEqual(["Answered #i7: Nudge Ana · Nudge Bo."])
+    h.advance(VOTE_SETTLE_MS)
+    const before = h.fake.sent.length
+    await h.pass()
+    expect(h.answers).toHaveLength(1)
+    expect(h.fake.sent.slice(before).flatMap((s) => s.content.text ?? [])).toEqual([])
+  })
+
+  test("a vote taken back before it settles answers nothing", async () => {
+    const h = await withCards([ticks()])
+    await vote(h, ["2. Nudge Bo"])
+    await vote(h, [])
+    h.advance(VOTE_SETTLE_MS)
+    await h.pass()
+    expect(h.answers).toEqual([])
+  })
+
+  test("a reply of several numbers counts as the same picks, and None of these beside a pick answers nothing", async () => {
+    const h = await withCards([ticks()])
+    expect(await say(h, "4 1 #i7")).toEqual([
+      "#i7 takes None of these on its own, so this answers nothing: reply with it alone, or with the rows you pick.",
     ])
+    expect(await say(h, "1 3 #i7")).toEqual(["Answered #i7: Nudge Ana · Nudge Cy."])
+    expect(h.answers).toEqual([{ answer: { action: "approve", options: [0, 2] }, id: "id-7" }])
+  })
+
+  test("a one-pick card takes one number, so several answer nothing", async () => {
+    const h = await withCards([card(12)])
+    expect(await say(h, "1 2 #i12")).toEqual([
+      "#i12 takes one choice, so this answers nothing: reply with one number and its id.",
+    ])
+    expect(h.answers).toEqual([])
+  })
+})
+
+describe("an Inbox card as a poll (#2752)", () => {
+  test("a card with choices goes as its text with no reply lines, then as a poll of its numbered choices, paced and counted as any send (PG-3319)", async () => {
+    const h = await withCards([card(12)])
+    expect(h.texts()).toEqual(["*Card 12*\nMerge tonight?"])
     const [poll] = h.polls()
     expect(poll!.jid).toBe(jid(OWNER))
     expect(poll!.content.poll).toMatchObject({
@@ -1198,9 +1274,31 @@ describe("an Inbox card as a poll (#2752)", () => {
     expect(h.polls()).toHaveLength(1)
   })
 
-  test("an update goes with no poll, since it asks nothing", async () => {
+  test("an update goes with no poll, since it asks nothing, as one text keeping its line", async () => {
     const h = await withCards([card(12, { kind: "update" }, { type: undefined })])
     expect(h.polls()).toEqual([])
+    expect(h.texts()).toEqual(["*Card 12*\nMerge tonight?\n#i12 is an update: it asks nothing."])
+  })
+
+  test("a card of more rows than a poll holds goes as one text with every reply line, and no poll (PG-3319)", async () => {
+    const options = Array.from({ length: POLL_MAX }, (_, i) => ({ label: `Plan ${i + 1}` }))
+    const h = await withCards([card(12, {}, { approve: undefined, deny: undefined, options })])
+    expect(h.polls()).toEqual([])
+    expect(h.texts()).toEqual([
+      [
+        "*Card 12*",
+        "Merge tonight?",
+        ...options.map((o, i) => `Reply ${i + 1} #i12 to ${o.label}`),
+        "Reply 13 #i12 to None of these",
+      ].join("\n"),
+    ])
+    expect(await say(h, "13 #i12")).toEqual(["Answered #i12: None of these."])
+  })
+
+  test("a typed reply still answers a card whose text went with no reply lines (PG-3319)", async () => {
+    const h = await withCards([card(12)])
+    expect(await say(h, "2 #i12")).toEqual(["Answered #i12: Hold it."])
+    expect(h.answers).toEqual([{ answer: { action: "deny" }, id: "id-12" }])
   })
 
   test("the owner's vote answers the card once, through the Inbox's route, and reaches no session", async () => {
@@ -1238,7 +1336,7 @@ describe("an Inbox card as a poll (#2752)", () => {
     expect(h.data.at(-1)).toContain("holds a poll vote")
   })
 
-  test("a poll that fails leaves the text's numbered lines to answer by", async () => {
+  test("a poll that fails sends the reply lines in a text after it, so a typed reply still answers the card (PG-3319)", async () => {
     const ib = inboxOf([card(12)])
     const h = harness(ib.inbox)
     h.fake.upsert([h.fake.message(jid(OWNER), "hello")])
@@ -1250,6 +1348,11 @@ describe("an Inbox card as a poll (#2752)", () => {
     }
     await h.pass()
     expect(h.logs).toContain("ops-wa: a card's poll: made-up poll failure")
+    expect(h.fake.sent.flatMap((s) => s.content.text ?? [])).toEqual([
+      "*Card 12*\nMerge tonight?",
+      "Reply 1 #i12 to Merge it\nReply 2 #i12 to Hold it",
+    ])
+    expect(h.fake.sent.some((s) => s.content.poll)).toBe(false)
     h.fake.sock.sendMessage = real
     h.fake.upsert([h.fake.message(jid(OWNER), "1 #i12")])
     await h.settle()
@@ -1391,6 +1494,31 @@ describe("an open decision stays pinned (#2847)", () => {
     const text = h.fake.sent.find((s) => s.content.text?.startsWith("*Card 12*"))!
     const pin = h.fake.sent.find((s) => s.content.pin)!
     expect((pin.content.pin as { id: string }).id).toBe(`m${h.fake.sent.indexOf(text) + 1}`)
+  })
+
+  test("a poll that fails and then a reply lines text that fails too are logged, the decision's text still pinned and the next card sent in the same pass (PG-3319)", async () => {
+    const ib = inboxOf([card(12), card(13)])
+    const h = harness(ib.inbox)
+    h.mode.pins = true
+    h.fake.upsert([h.fake.message(jid(OWNER), "hello")])
+    await h.settle()
+    const real = h.fake.sock.sendMessage
+    h.fake.sock.sendMessage = async (to, content) => {
+      if (content.poll && content.poll.name.startsWith("#i12 "))
+        throw new Error("made-up poll failure")
+      if (content.text?.startsWith("Reply 1 #i12")) throw new Error("made-up text failure")
+      return real(to, content)
+    }
+    await h.pass()
+    expect(h.logs).toContain("ops-wa: a card's poll: made-up poll failure")
+    expect(h.logs).toContain("ops-wa: a card's reply lines: made-up text failure")
+    const text = h.fake.sent.find((s) => s.content.text === "*Card 12*\nMerge tonight?")!
+    const pins = h.fake.sent.flatMap((s) =>
+      s.content.pin ? [(s.content.pin as { id: string }).id] : [],
+    )
+    expect(pins).toContain(`m${h.fake.sent.indexOf(text) + 1}`)
+    expect(h.fake.sent.some((s) => s.content.text === "*Card 13*\nMerge tonight?")).toBe(true)
+    expect(h.fake.sent.some((s) => s.content.poll?.name === "#i13 Card 13")).toBe(true)
   })
 
   test("the alert number's chat takes no pin", async () => {

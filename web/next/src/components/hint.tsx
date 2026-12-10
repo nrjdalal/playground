@@ -38,7 +38,10 @@ export function Hint({
     <Tooltip disabled={!content}>
       <TooltipTrigger render={children} aria-description={(content && description) || undefined} />
       {content && (
-        <TooltipContent side={side} className={body ? "max-w-none" : "whitespace-pre-line"}>
+        <TooltipContent
+          side={side}
+          className={body ? "max-w-none" : "wrap-break-word whitespace-pre-line"}
+        >
           {body ??
             (lines ? (
               <span data-slot="hint-lines" className="flex min-w-0 flex-col items-stretch gap-1">

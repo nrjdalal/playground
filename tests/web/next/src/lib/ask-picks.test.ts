@@ -26,6 +26,35 @@ describe("parsePicks", () => {
     expect(parsePicks(JSON.stringify(stored))).toEqual(stored)
   })
 
+  test("reads a multiSelect card's ticks back, an older entry with none reading as no ticks, and drops a bad tick (PG-3177)", () => {
+    const stored = { [ID]: entry({ sig: SIG, ticks: [0, 2] }) }
+    expect(parsePicks(JSON.stringify(stored))).toEqual(stored)
+    const { ticks: _, ...older } = entry({ pick: 1 })
+    expect(parsePicks(JSON.stringify({ [ID]: older }))).toEqual({ [ID]: entry({ pick: 1 }) })
+    expect(parsePicks(JSON.stringify({ [ID]: entry({ ticks: [null] as never }) }))).toEqual({})
+    expect(parsePicks(JSON.stringify({ [ID]: entry({ ticks: [] }) }))).toEqual({})
+  })
+
+  test("reads a multi card's comment on each question back, an older entry with none reading as no comments, and drops a bad one (#3388)", () => {
+    const stored = {
+      [ID]: entry({ comments: ["", "after the freeze"], picks: [0, null], sig: SIG }),
+    }
+    expect(parsePicks(JSON.stringify(stored))).toEqual(stored)
+    const { comments: _, ...older } = entry({ picks: [0, null], sig: SIG })
+    expect(parsePicks(JSON.stringify({ [ID]: older }))).toEqual({
+      [ID]: entry({ picks: [0, null], sig: SIG }),
+    })
+    expect(
+      parsePicks(JSON.stringify({ [ID]: entry({ comments: [7] as never, pick: 1 }) })),
+    ).toEqual({})
+    // a comment alone keeps the entry, and blank ones alone do not
+    const commented = { [ID]: entry({ comments: ["", "x"], picks: [null, null], sig: SIG }) }
+    expect(parsePicks(JSON.stringify(commented))).toEqual(commented)
+    expect(parsePicks(JSON.stringify({ [ID]: entry({ comments: [" ", ""], sig: SIG }) }))).toEqual(
+      {},
+    )
+  })
+
   test("a missing, broken or foreign value reads as no picks", () => {
     expect(parsePicks(null)).toEqual({})
     expect(parsePicks("{")).toEqual({})

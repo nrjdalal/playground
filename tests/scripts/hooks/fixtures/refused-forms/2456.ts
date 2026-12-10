@@ -1,6 +1,6 @@
 import { type Group, type Row } from "./_shared"
 
-// #2456: a variable of the session's starting environment (refused-forms.test.ts's STARTING) is read from it before a cd or -C target is judged, while one the line may set, one the shell keeps and one never set stay unread; rows are data, as refused-forms.ts says.
+// #2456: a variable of the session's starting environment (the refused-forms harness's STARTING) is read from it before a cd or -C target is judged, while one the line may set, one the shell keeps and one never set stay unread; rows are data, as refused-forms.ts says.
 const G = " && gh api repos/acme-labs/demo/issues/1"
 
 const extensionsControls = (): Row[] => [
