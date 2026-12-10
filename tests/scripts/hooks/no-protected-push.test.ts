@@ -43,6 +43,9 @@ beforeAll(async () => {
   dirs.main = await clone("on-main", "main", ["origin", APP])
   dirs.detached = await clone("detached", "work", ["origin", APP])
   ok(dirs.detached, "checkout", "-q", "--detach")
+  dirs.remoteless = await clone("remoteless", "work")
+  dirs.plain = join(scratch, "plain")
+  await mkdir(dirs.plain, { recursive: true })
   dirs.tracks = await clone("tracks", "work", ["origin", APP])
   ok(dirs.tracks, "config", "branch.work.remote", "origin")
   ok(dirs.tracks, "config", "branch.work.merge", "refs/heads/canary")
@@ -787,6 +790,27 @@ describe("a gh api write whose placeholder gh fills with main or canary is refus
   test("a {branch} in a checkout on no branch is refused", async () => {
     const command = "gh api -X PATCH repos/made-up/app/git/refs/heads/{branch} -f sha=x"
     expect(await as("worker", command, dirs.detached)).toContain("no-protected-push hook refuses")
+  })
+
+  // gh sends a -f field as typed, so an owner or repo placeholder there leaves the write as named, which a folder with no remote must not let run
+  test.each([
+    [
+      "a ref update of canary beside an :owner field",
+      "gh api -X PATCH repos/made-up/app/git/refs/heads/canary -f sha=x -f note=:owner",
+    ],
+    [
+      "a ref update of canary beside a {repo} field",
+      "gh api -X PATCH repos/made-up/app/git/refs/heads/canary -f sha=x -f note={repo}",
+    ],
+    [
+      "a file write to the default branch beside an {owner} field",
+      "gh api -X PUT repos/made-up/app/contents/x -f message=m -f content=Zg== -f note={owner}",
+    ],
+  ])("from a folder with no remote: %s", async (_, command) => {
+    for (const dir of [dirs.remoteless, dirs.plain])
+      expect(await as("worker", command, dir)).toContain(
+        "no-protected-push hook refuses this gh api",
+      )
   })
 
   test.each([

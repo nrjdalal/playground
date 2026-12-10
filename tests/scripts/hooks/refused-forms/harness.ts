@@ -570,7 +570,11 @@ const guardsOf = (
       ),
   },
   "no-protected-push": {
-    folders: { checkout: [OTHER, HOME], "checkout on canary": [ON_CANARY, HOME] },
+    folders: {
+      checkout: [OTHER, HOME],
+      "checkout on canary": [ON_CANARY, HOME],
+      home: [HOME, HOME],
+    },
     run: (raw) => c.protectedPush(raw, { PLAYGROUND_DATA_DIR: FACTORY, PLAYGROUND_ROLE: "worker" }),
   },
   "no-public-leak": {

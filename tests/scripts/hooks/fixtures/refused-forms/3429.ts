@@ -40,4 +40,23 @@ export const groups: Group[] = [
       ],
     ],
   },
+  // a -f field gh sends as typed, holding an owner or repo placeholder, beside a protected write that names this repository, from a folder with no remote to fill the placeholder from
+  {
+    folders: ["checkout", "home"],
+    guards: ["no-protected-push"],
+    rows: () => [
+      [
+        "a ref update of canary beside an :owner field",
+        "gh api -X PATCH repos/acme-labs/demo/git/refs/heads/canary -f sha=x -f note=:owner",
+      ],
+      [
+        "a ref update of canary beside a {repo} field",
+        "gh api -X PATCH repos/acme-labs/demo/git/refs/heads/canary -f sha=x -f note={repo}",
+      ],
+      [
+        "a file write to the default branch beside an {owner} field",
+        "gh api -X PUT repos/acme-labs/demo/contents/x -f message=m -f content=Zg== -f note={owner}",
+      ],
+    ],
+  },
 ]
