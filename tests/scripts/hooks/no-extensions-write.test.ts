@@ -358,12 +358,12 @@ describe("a direct write into the extensions root is refused, naming the owner's
     expect(reason).toContain("split it into shorter calls")
   })
 
-  // at 16 times the braces the stack of opens took x13 to x18 the CPU time, and a stub adding four scans back for each brace's open x47 to x79, about the old reader's cost of past 10 s a read at 21,000; CPU time and a ratio, so load decides neither
+  // at 16 times the braces the stack of opens took x13 to x19 the CPU time on a Mac and x15 to x21 on CI's Linux, and a stub adding four scans back for each brace's open x47 to x79 and x76 to x82, about the old reader's cost of past 10 s a read at 21,000; CPU time and a ratio, so load decides neither
   test("a long run of closing braces ahead of the CLI is read in a time linear in its length", async () => {
     const braces = (count: number) => `${"ls; }\n".repeat(count)}playground ext sync`
     const read = (command: string) => bash(command, "/tmp", 120_000)
     expect(await read(braces(20_000))).toContain("no-extensions-write hook refuses")
-    expect(await overLength(read, braces(1_250), braces(20_000))).toBeLessThan(30)
+    expect(await overLength(read, braces(1_250), braces(20_000))).toBeLessThan(35)
   }, 0)
 
   // a variable set once, then `each` after it, to `length` characters
@@ -4320,29 +4320,3 @@ describe("a -c script's moved positional parameters", () => {
     expect(await bash("zsh -c 'argv[1]=/tmp/w/x; cat $1' _ /tmp/a", "/usr")).toBeUndefined()
   })
 })
-
-const pg3407Scan = (command: string, times: number) => {
-  for (let k = 0; k < times; k++)
-    for (let i = 0; i < command.length; i++)
-      if (command[i] === "}") for (let j = i; j >= 0 && command[j] !== "{"; j--);
-}
-test("PG-3407 measure, removed before review", async () => {
-  const read = (command: string) => bash(command, "/tmp", 120_000)
-  const braces = (count: number) => `${"ls; }\n".repeat(count)}playground ext sync`
-  for (const [short, long] of [
-    [1_250, 20_000],
-    [2_500, 40_000],
-  ]) {
-    await overLength(read, braces(short), braces(long))
-    for (const times of [1, 4])
-      await overLength(
-        async (c) => {
-          const v = await read(c)
-          pg3407Scan(c, times)
-          return v
-        },
-        braces(short),
-        braces(long),
-      )
-  }
-}, 0)
