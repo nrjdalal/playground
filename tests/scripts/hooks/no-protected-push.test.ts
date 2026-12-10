@@ -1211,16 +1211,49 @@ describe("a gh api write to the factory's repository off the hook's list is refu
 
 // A method the hook cannot read is no method on the list, since xargs' words or a variable may make it a DELETE or a PATCH with fields.
 // A `..` -I's string gives may move another repository's write to the factory's, so its refusal names the call per item that runs.
-describe("a gh api write whose endpoint -I's string builds on another repository", () => {
+describe("a gh api write whose endpoint -I's string builds", () => {
   test.each([
     ["a comment", "cat list | xargs -I{} gh api repos/made-up/other/issues/{}/comments -f body=x"],
     ["a merge", "cat list | xargs -I{} gh api -X PUT repos/made-up/other/pulls/{}/merge"],
+    [
+      "the factory's issue closed",
+      "cat list | xargs -I{} gh api -X PATCH repos/made-up/app/issues/{} -f state=closed",
+    ],
   ])("%s is refused, naming one call per item", async (_, command) => {
     const reason = await as("worker", command, dirs.other)
     expect(reason).toContain("builds its endpoint")
     expect(reason).toContain(
       "one gh api call per item, as gh api repos/<owner>/<repo>/issues/5/comments -f body=x; gh api repos/<owner>/<repo>/issues/6/comments -f body=x",
     )
+  })
+
+  test.each([
+    [
+      "a listed write",
+      "echo 5 | xargs -I{} gh api -X PATCH repos/made-up/app/issues/{} -f state=closed",
+    ],
+  ])("runs on the factory's repository with an input it reads: %s", async (_, command) => {
+    expect(await as("worker", command, dirs.other)).toBeUndefined()
+  })
+
+  test.each([
+    [
+      "an unlisted write",
+      "echo 5 | xargs -I{} gh api -X PUT repos/made-up/app/pulls/{}/update-branch",
+      "API_WRITES",
+    ],
+    [
+      "a step back it reads",
+      "echo ../../x/y | xargs -I{} gh api -X PATCH repos/made-up/app/issues/{}",
+      "dot segment",
+    ],
+    [
+      "canary it reads",
+      "echo canary | xargs -I{} gh api -X DELETE repos/made-up/app/git/refs/heads/{}",
+      "it writes canary",
+    ],
+  ])("is judged as filled on the factory's repository: %s", async (_, command, says) => {
+    expect(await as("worker", command, dirs.other)).toContain(says)
   })
 
   test("runs: one call per item, each endpoint spelled out", async () => {

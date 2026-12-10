@@ -23,6 +23,10 @@ export const groups: Group[] = [
         "gh api -X DELETE repos/acme-labs/demo/branches/x/%2E%2E/canary/protection",
       ],
       [
+        "a protection delete past a step back over a backslash",
+        "gh api -X DELETE 'repos/acme-labs/demo/branches/x\\..\\canary/protection'",
+      ],
+      [
         "a ref move past a step back",
         "gh api -X PATCH repos/acme-labs/demo/git/refs/heads/x/../canary -f sha=abc -F force=true",
       ],

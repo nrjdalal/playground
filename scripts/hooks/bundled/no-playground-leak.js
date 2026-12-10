@@ -11161,7 +11161,7 @@ var MUTATIONS = new Set([
 var ADD_ROUTE = "To allow it, a PR adds its line to that list, and the line goes to your lead as a gated line for the dispatcher's ruling.";
 var XARGS_WORD_FIX = "xargs may add words past the call, such as -X DELETE with fields, so its method is one the hook cannot read. Put the replace string inside the endpoint, as xargs -I{} gh api repos/<owner>/<repo>/pulls/{}, where it adds no word, or call gh api once per line in a shell loop, as while read n; do gh api repos/<owner>/<repo>/pulls/$n; done < list.";
 var METHOD_FIX = "Type the method as a word of its own, as -X POST, and the list judges it.";
-var FIELD_FLAGS = new Set(["-F", "--field", "-f", "--raw-field"]);
+var FIELD_FLAGS = new Set(["--field", "--raw-field", "-F", "-f"]);
 var OFF_LIST = /runs the mutation (\w+), which is not on/;
 var TELL_MS = 1000;
 var named = (repo, factory) => !!repo && `${repo.owner}/${repo.repo}`.toLowerCase() === factory;
@@ -11550,6 +11550,8 @@ async function judgeApi(rest, cmd, parsed, env, factory, settled, fed) {
       const fix = /^pulls\/[^/]+\/merge$/.test(tail) ? MERGE_FIX : /^(?:branches|rulesets)(?:\/|$)/.test(tail) ? GUARD_FIX : FIX;
       return `no-protected-push hook refuses this gh api ${call}: ${what} of ${place}. ${ROUTE} ${fix}`;
     }
+    if (!fed && strings.some((s) => !!s && endpoint.value.includes(s)))
+      continue;
     if (!sure || !API_WRITES.some(([verb, shape]) => verb === method && shape.test(tail)))
       return `no-protected-push hook refuses this gh api ${call}: ${sure ? method : "a write, whose method it cannot read,"} to ${tail ? `${tail} of ${place}` : place} is not on the hook's list of gh api writes (API_WRITES in scripts/hooks/no-protected-push.ts). ${sure ? ADD_ROUTE : adds ? XARGS_WORD_FIX : METHOD_FIX}`;
   }
@@ -11650,7 +11652,7 @@ async function check2(raw, environment = process.env, checkout) {
   try {
     verdict = await inspect(raw, environment, checkout);
   } catch (error) {
-    if (!/push|merge|refs|contents|graphql|_file|\bapi\b/i.test(raw))
+    if (!/push|merge|refs|contents|graphql|_file|\bgh\b[\s\S]*?\bapi\b/i.test(raw))
       return;
     return `no-protected-push hook could not read this call (${error}), which names a route onto main or canary, so it refuses it. ${FIX}`;
   }

@@ -407,7 +407,7 @@ const ADD_ROUTE =
 const XARGS_WORD_FIX =
   "xargs may add words past the call, such as -X DELETE with fields, so its method is one the hook cannot read. Put the replace string inside the endpoint, as xargs -I{} gh api repos/<owner>/<repo>/pulls/{}, where it adds no word, or call gh api once per line in a shell loop, as while read n; do gh api repos/<owner>/<repo>/pulls/$n; done < list."
 const METHOD_FIX = "Type the method as a word of its own, as -X POST, and the list judges it."
-const FIELD_FLAGS = new Set(["-F", "--field", "-f", "--raw-field"])
+const FIELD_FLAGS = new Set(["--field", "--raw-field", "-F", "-f"])
 // A refusal of a mutation off the list, which check() reads to tell the dispatcher.
 const OFF_LIST = /runs the mutation (\w+), which is not on/
 // How long check() waits on the dispatcher's line before it answers without it.
@@ -902,6 +902,8 @@ async function judgeApi(
           : FIX
       return `no-protected-push hook refuses this gh api ${call}: ${what} of ${place}. ${ROUTE} ${fix}`
     }
+    // an endpoint xargs fills is listed or refused in the readings of its input, each filled or naming what it cannot read
+    if (!fed && strings.some((s) => !!s && endpoint.value.includes(s))) continue
     if (!sure || !API_WRITES.some(([verb, shape]) => verb === method && shape.test(tail)))
       return `no-protected-push hook refuses this gh api ${call}: ${sure ? method : "a write, whose method it cannot read,"} to ${tail ? `${tail} of ${place}` : place} is not on the hook's list of gh api writes (API_WRITES in scripts/hooks/no-protected-push.ts). ${sure ? ADD_ROUTE : adds ? XARGS_WORD_FIX : METHOD_FIX}`
   }
@@ -1034,7 +1036,7 @@ export async function check(
   try {
     verdict = await inspect(raw, environment, checkout)
   } catch (error) {
-    if (!/push|merge|refs|contents|graphql|_file|\bapi\b/i.test(raw)) return
+    if (!/push|merge|refs|contents|graphql|_file|\bgh\b[\s\S]*?\bapi\b/i.test(raw)) return
     return `no-protected-push hook could not read this call (${error}), which names a route onto main or canary, so it refuses it. ${FIX}`
   }
   const mutation = verdict && OFF_LIST.exec(verdict)?.[1]
