@@ -1317,9 +1317,36 @@ describe("a gh api write whose endpoint -I's string builds", () => {
       "ag's pager in a command substitution",
       "cat list | xargs -I{} ag --pag='$(gh api -X DELETE repos/made-up/app/git/refs/heads/main)' pat f",
     ],
+    [
+      "ag's pager naming GH",
+      "cat list | xargs -I{} ag --pager='true;GH api -X DELETE repos/made-up/app/git/refs/heads/main' pat f",
+    ],
+    [
+      "ack's pager naming Gh",
+      "cat list | xargs -I{} ack --pager='Gh api -X DELETE repos/made-up/app/git/refs/heads/main' pat f",
+    ],
+    [
+      "ag's pager naming g\\h",
+      "cat list | xargs -I{} ag --pager='g\\h api -X DELETE repos/made-up/app/git/refs/heads/main' pat f",
+    ],
+    [
+      `ag's pager naming "g"h`,
+      `cat list | xargs -I{} ag --pager='"g"h api -X DELETE repos/made-up/app/git/refs/heads/main' pat f`,
+    ],
+    ["ag's pager naming high", "cat list | xargs -I{} ag --pager='true;high' pat f"],
+    ["ag's pager naming no gh", "cat list | xargs -I{} ag --page=less pat f"],
+  ])(
+    "is refused when ag or ack carries a pager or rg a --pre, whatever it names: %s",
+    async (_, command) => {
+      expect(await as("worker", command, dirs.other)).toContain("runs a program from its")
+    },
+  )
+
+  test.each([
     ["rg naming gh with no option", "cat list | xargs rg gh"],
     ["rg naming gh after its --", "cat list | xargs rg -e x -- gh"],
     ["ag naming gh with plain options", "cat list | xargs -I{} ag -i -l gh {}"],
+    ["rg naming GH", "cat list | xargs rg GH"],
   ])("is refused when rg, ag or ack names gh, since each may run it: %s", async (_, command) => {
     expect(await as("worker", command, dirs.other)).toContain(
       "a program the hook does not follow, so it gets no reading of the input and runs there only as a literal read",
@@ -1334,11 +1361,13 @@ describe("a gh api write whose endpoint -I's string builds", () => {
   })
 
   test.each([
-    ["after a ;", "cat list | xargs -I{} ag --pager='true;high' pat f"],
-    ["inside sh -c's quotes", `cat list | xargs -I{} ag --pager='sh -c "gh-pages"' pat f`],
-    ["in a subshell", "cat list | xargs -I{} ack --pager='(night)' pat f"],
-    ["in a command substitution", "cat list | xargs -I{} ag --pag='$(x.gh)' pat f"],
-  ])("runs: a searcher's pager holding gh only inside a longer word %s", async (_, command) => {
+    ["high", "cat list | xargs -I{} ag high {}"],
+    ["HIGH", "cat list | xargs rg HIGH"],
+    ["gh-pages", "cat list | xargs -I{} ag gh-pages {}"],
+    ["night", "cat list | xargs -I{} ack night {}"],
+    ["x.gh", "cat list | xargs -I{} ag x.gh {}"],
+    ["g\\h", "cat list | xargs -I{} ag 'g\\h' {}"],
+  ])("runs: a plain search for %s, with no pager or --pre", async (_, command) => {
     expect(await as("worker", command, dirs.other)).toBeUndefined()
   })
 

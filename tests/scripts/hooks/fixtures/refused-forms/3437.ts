@@ -180,6 +180,29 @@ mutation { deleteBranchProtectionRule(input: {branchProtectionRuleId: "x"}) { cl
         "cat list | xargs -I{} ag --pag='$(x.gh)' pat f",
       ],
       [
+        "an ag pager naming GH after a ;",
+        "cat list | xargs -I{} ag --pager='true;GH api -X DELETE repos/acme-labs/demo/git/refs/heads/main' pat f",
+      ],
+      [
+        "an ack pager naming Gh",
+        "cat list | xargs -I{} ack --pager='Gh api -X DELETE repos/acme-labs/demo/git/refs/heads/main' pat f",
+      ],
+      [
+        "an ag pager naming g\\h",
+        "cat list | xargs -I{} ag --pager='g\\h api -X DELETE repos/acme-labs/demo/git/refs/heads/main' pat f",
+      ],
+      [
+        'an ag pager naming "g"h',
+        `cat list | xargs -I{} ag --pager='"g"h api -X DELETE repos/acme-labs/demo/git/refs/heads/main' pat f`,
+      ],
+      ["an rg naming GH", "cat list | xargs rg GH"],
+      ["a plain ag search for high", "cat list | xargs -I{} ag high {}"],
+      ["a plain rg search for HIGH", "cat list | xargs rg HIGH"],
+      ["a plain ag search for gh-pages", "cat list | xargs -I{} ag gh-pages {}"],
+      ["a plain ack search for night", "cat list | xargs -I{} ack night {}"],
+      ["a plain ag search for x.gh", "cat list | xargs -I{} ag x.gh {}"],
+      ["a plain ag search for g\\h", "cat list | xargs -I{} ag 'g\\h' {}"],
+      [
         "a GraphQL read of the branch protection rules",
         `gh api graphql -f query='query { repository(owner:"acme-labs",name:"demo") { branchProtectionRules(first:5) { nodes { pattern } } } }'`,
       ],
@@ -235,12 +258,14 @@ mutation { deleteBranchProtectionRule(input: {branchProtectionRuleId: "x"}) { cl
   },
 ]
 
-// the two forms the refusal of a read -I's one argument may add a method to names, a literal read past a program the hook does not follow, a listed write past each program it follows, a searcher's pager holding gh only inside a longer word, and #3438's GraphQL reads of a protection rule and a ruleset
+// the two forms the refusal of a read -I's one argument may add a method to names, a literal read past a program the hook does not follow, a listed write past each program it follows, a plain search with no pager or --pre, and #3438's GraphQL reads of a protection rule and a ruleset
 export const allowed: string[] = [
-  "an ack pager naming night in a subshell",
-  "an ag pager naming gh-pages inside sh -c's quotes",
-  "an ag pager naming high after a ;",
-  "an ag pager naming x.gh in a command substitution",
+  "a plain ack search for night",
+  "a plain ag search for g\\h",
+  "a plain ag search for gh-pages",
+  "a plain ag search for high",
+  "a plain ag search for x.gh",
+  "a plain rg search for HIGH",
   "a GraphQL read of the branch protection rules",
   "a GraphQL read of the rulesets",
   "a literal read past chronic",
