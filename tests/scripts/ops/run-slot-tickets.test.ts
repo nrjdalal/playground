@@ -1,5 +1,5 @@
 import { describe, expect, setDefaultTimeout, test } from "bun:test"
-import { chmodSync, mkdirSync, writeFileSync } from "node:fs"
+import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 
 import { SCRIPT, WAITING, machine } from "./run-slot-fake"
@@ -278,5 +278,60 @@ describe("a run for the owner's own ask", () => {
     writeFileSync(join(m.ops, "run-slot.owner", "aaa"), "g7h8i9-worker\n")
     m.ticket(1, "a1b2c3-worker", "s2 21 1 small")
     expect(await m.runs("commit-aaa")).toBe(true)
+  })
+})
+
+// PG-3398: a 3-unit prebuild waited 70 minutes while newer small runs kept taking the free lane, since a ticket under AGED ranks by its size alone
+describe("a ticket's wait", () => {
+  const head = (m: ReturnType<typeof machine>) =>
+    Bun.spawnSync(["bash", SCRIPT, "head"], { cwd: m.root, env: m.env() }).stdout.toString()
+
+  test("ranks a 3-unit ticket ahead of a newer small one by 10 minutes", () => {
+    const m = machine()
+    m.ticket(1, "a1b2c3-worker", "s2 23 3 big", 10 * 60)
+    m.ticket(2, "d4e5f6-worker", "s2 21 1 small")
+    expect(head(m)).toBe(`1-${process.pid}-a1b2c3-worker\n`)
+  })
+
+  test("but not by 4 minutes", () => {
+    const m = machine()
+    m.ticket(1, "a1b2c3-worker", "s2 23 3 big", 4 * 60)
+    m.ticket(2, "d4e5f6-worker", "s2 21 1 small")
+    expect(head(m)).toBe(`2-${process.pid}-d4e5f6-worker\n`)
+  })
+
+  test("never ranks it past an older small one", () => {
+    const m = machine()
+    m.ticket(1, "d4e5f6-worker", "s2 21 1 small", 16 * 60)
+    m.ticket(2, "a1b2c3-worker", "s2 23 3 big", 15 * 60)
+    expect(head(m)).toBe(`1-${process.pid}-d4e5f6-worker\n`)
+  })
+
+  test("keeps two equal tickets in their order", () => {
+    const m = machine()
+    m.ticket(1, "a1b2c3-worker", "s2 23 3 big", 11 * 60)
+    m.ticket(2, "d4e5f6-worker", "s2 23 3 big", 11 * 60)
+    expect(head(m)).toBe(`1-${process.pid}-a1b2c3-worker\n`)
+  })
+
+  test("holds back a newer small run behind a 3-unit ticket that has waited 10 minutes", async () => {
+    const m = machine()
+    m.ticket(1, "a1b2c3-worker", "s2 23 3 big", 10 * 60)
+    expect(await m.waits("d4e5f6-worker", { RUN_SLOT_SIZE: "small" })).toBe(true)
+  })
+})
+
+// PG-3398: a prebuild-<worktree> run from a fresh worktree wrote its own name as the worktree's owner, which names no session
+describe("the worktree's owner record", () => {
+  test("keeps its session through a prebuild-<worktree> run, and a prebuild-<worktree> run records none", async () => {
+    const m = machine()
+    const tree = join(m.root, ".claude", "worktrees", "wt-p")
+    mkdirSync(tree, { recursive: true })
+    const record = join(m.ops, "run-slot.owner", "wt-p")
+    expect(await m.start("prebuild-wt-p", {}, undefined, ["touch"], tree).ran()).toBe(true)
+    expect(existsSync(record)).toBe(false)
+    expect(await m.start("g7h8i9-tester", {}, undefined, ["touch"], tree).ran()).toBe(true)
+    expect(await m.start("prebuild-wt-p", {}, undefined, ["touch"], tree).ran()).toBe(true)
+    expect(readFileSync(record, "utf8")).toBe("g7h8i9-tester\n")
   })
 })

@@ -364,6 +364,7 @@ export const slotWho = (
   root: string,
   ops: string,
   env: Record<string, string | undefined>,
+  _session?: string,
 ): string => {
   const tree = basename(root).replace(/[^A-Za-z0-9._#-]/g, "-")
   if (/\/\.claude\/worktrees\/[^/]+$/.test(root) && inCommitHook(root, env)) return `commit-${tree}`
