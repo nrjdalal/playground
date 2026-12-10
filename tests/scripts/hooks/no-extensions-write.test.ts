@@ -358,12 +358,12 @@ describe("a direct write into the extensions root is refused, naming the owner's
     expect(reason).toContain("split it into shorter calls")
   })
 
-  // at 16 times the braces the stack of opens took x13 to x19 the CPU time on a Mac and x15 to x21 on CI's Linux, and a stub adding four scans back for each brace's open x47 to x79 and x76 to x82, about the old reader's cost of past 10 s a read at 21,000; CPU time and a ratio, so load decides neither
+  // at 16 times the braces the stack of opens took x13 to x19 the CPU time on a Mac and x15 to x21 on CI's Linux, and a stub adding four scans back for each brace's open x35 (at load5 past 30) to x79 and x76 to x82, about the old reader's cost of past 10 s a read at 21,000; CPU time and a ratio, so load decides neither
   test("a long run of closing braces ahead of the CLI is read in a time linear in its length", async () => {
     const braces = (count: number) => `${"ls; }\n".repeat(count)}playground ext sync`
     const read = (command: string) => bash(command, "/tmp", 120_000)
     expect(await read(braces(20_000))).toContain("no-extensions-write hook refuses")
-    expect(await overLength(read, braces(1_250), braces(20_000))).toBeLessThan(35)
+    expect(await overLength(read, braces(1_250), braces(20_000))).toBeLessThan(30)
   }, 0)
 
   // a variable set once, then `each` after it, to `length` characters
@@ -2520,14 +2520,15 @@ describe("a tool an array holds, run with an argument the reader cannot read, ch
 })
 
 describe("a call the reader parses whole keeps its verdict beside the unread-folder rule (PG-2106)", () => {
+  // the chain takes 153,693 steps, the same count on every run, and a stub lifting the readings' cap from 16 to 64 takes 365,590; its 3000 ms bound went red at 3456.9 ms and 4838 ms under load (#2908)
   test("a runner chain nested 10 deep, three options each, is judged within a bound", async () => {
     const chain = Array.from({ length: 10 }, (_, i) => `npx --a${i} a --b${i} b --c${i} c`).join(
       " ",
     )
-    const started = performance.now()
-    expect(await bash(`${chain} cowsay hi`, WORK)).toBeUndefined()
-    expect(performance.now() - started).toBeLessThan(3000)
-  })
+    const [reason, steps] = await stepsOf(() => bash(`${chain} cowsay hi`, WORK, 120_000))
+    expect(reason).toBeUndefined()
+    expect(steps).toBeLessThan(200_000)
+  }, 0)
 
   test.each([
     ["a relative cd after a held absolute one", `W=/opt/w; cd "$W" && cd sub && ex -sc wq f`],
