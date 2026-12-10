@@ -83,6 +83,20 @@ const file = (path: string, text = "x"): string => {
 const NOW = new Date("2026-11-02T12:00:00Z")
 const opts = { reason: "test", session: "j6rjgy-worker" }
 
+// #3424: one hook that deletes every test's tree at the end of the file passed its timeout under load.
+describe("the file's cleanup", () => {
+  let earlier = ""
+  test("a test makes a temp root", () => {
+    earlier = machine().root
+    expect(existsSync(earlier)).toBe(true)
+  })
+
+  test("deletes it when that test ends, so no one hook deletes every tree", () => {
+    expect(existsSync(earlier)).toBe(false)
+    expect(dirs).toEqual([])
+  })
+})
+
 describe("isProtected", () => {
   test.each([
     ["HOME", (r: Roots) => r.home],
