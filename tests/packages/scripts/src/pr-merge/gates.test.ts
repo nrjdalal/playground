@@ -609,6 +609,9 @@ describe("the checks gate holds a PR that changes a check judging it for its 5/5
     expect(gate(renamed)?.detail).toBe(
       `the PR changes a check that judges it (${old}, ${moved}): its 5/5 at 69a6a4c does not name ${old} (renamed to ${moved}, which names it), ${moved} in a \`Reviewed check change: <path>\` line`,
     )
+    expect(gate({ ...renamed, comments: [named(old)] })?.detail).toBe(
+      `the PR changes a check that judges it (${old}, ${moved}): its 5/5 at 69a6a4c does not name ${moved} in a \`Reviewed check change: <path>\` line`,
+    )
   })
 
   test("facts read with no removed list, as a test's, meet no checks gate", () => {

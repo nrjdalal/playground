@@ -279,10 +279,12 @@ async function filesOf(
   for (const row of rows.split("\n").filter(Boolean)) {
     const [name = "", previous = "", deletions = "0"] = row.split("\t")
     files.push(name)
-    if (previous) files.push(previous)
     if (Number(deletions) > 0) removed.push(name)
-    if (previous) removed.push(previous)
-    if (previous) renamed[previous] = name
+    if (previous) {
+      files.push(previous)
+      removed.push(previous)
+      renamed[previous] = name
+    }
   }
   return { files, removed, renamed }
 }

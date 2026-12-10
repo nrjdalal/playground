@@ -412,7 +412,7 @@ export const checkChangesOf = (files: string[], removed: string[]): string[] =>
     ]),
   ].sort()
 
-// Pure: the checks gate, since a change can never edit the check that judges it unseen: a PR changing one merges only once its 5/5 at the head names each such path in a `Reviewed check change: <path>` line; null where the facts read no removed list.
+// Pure: the checks gate, since a change can never edit the check that judges it unseen: a PR changing one merges only once its 5/5 at the head names each such path in a `Reviewed check change: <path>` line, a line naming a renamed check's new path naming its old one too; null where the facts read no removed list.
 function checksGate(facts: PrFacts): Gate | null {
   if (!facts.removed) return null
   const changes = checkChangesOf(facts.files, facts.removed)
