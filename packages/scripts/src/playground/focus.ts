@@ -11,13 +11,19 @@ const DEFAULT_MINUTES = 120
 // ops' upkeep, which focus never holds (run-slot.sh's focus_spares names the same two)
 export const UPKEEP = ["ops-dashboard", "ops-tick"]
 
-export type Focus = { reason: string; session: string; since: string; until: string }
+export type Focus = { by?: string; reason: string; session: string; since: string; until: string }
 
 export type FocusDeps = {
+  by?: () => Promise<string>
   data: string
   heldPath: string
   now: () => Date
   runSlot: (args: string[]) => { code: number; err: string }
+  started?: (pid: number) => number | undefined
+}
+
+export const ownersFocus = (_focus: Focus): boolean => {
+  throw new Error("not built")
 }
 
 export const focusPath = (data: string) => join(data, "focus.json")
@@ -55,7 +61,7 @@ export function waits(
   log: string,
   focus: Focus,
   end: Date,
-  running: (pid: number) => boolean = alive,
+  started: (pid: number) => number | undefined = (pid) => (alive(pid) ? 0 : undefined),
 ): { runs: number; seconds: number } {
   const from = Date.parse(focus.since)
   const to = Math.min(end.getTime(), Date.parse(focus.until))
@@ -73,7 +79,8 @@ export function waits(
   let runs = 0
   let ms = 0
   for (const [run, at] of asked) {
-    if (!waited.has(run) && (at < from || !running(Number(run.split(" ")[1])))) continue
+    if (!waited.has(run) && (at < from || started(Number(run.split(" ")[1])) === undefined))
+      continue
     const overlap = Math.min(waited.get(run) ?? to, to) - Math.max(at, from)
     if (overlap <= 0) continue
     runs++
@@ -139,9 +146,14 @@ const lift = async (data: string, now: Date) => {
 }
 
 // The measured line for a focus that ended at end, from run-slot.runs.log
-const summary = async (data: string, focus: Focus, end: Date) => {
+const summary = async (
+  data: string,
+  focus: Focus,
+  end: Date,
+  started?: (pid: number) => number | undefined,
+) => {
   const log = Bun.file(join(data, "ops", "run-slot.runs.log"))
-  const { runs, seconds } = waits((await log.exists()) ? await log.text() : "", focus, end)
+  const { runs, seconds } = waits((await log.exists()) ? await log.text() : "", focus, end, started)
   return `${runs} runs queued while it stood, ${Math.floor(seconds / 60)}m${seconds % 60}s in all`
 }
 
@@ -168,7 +180,7 @@ const off = async (deps: FocusDeps): Promise<number> => {
     return 0
   }
   console.log(
-    `focus ended for ${focus.session}: ${await summary(deps.data, focus, now)} (measured from run-slot.runs.log)`,
+    `focus ended for ${focus.session}: ${await summary(deps.data, focus, now, deps.started)} (measured from run-slot.runs.log)`,
   )
   return 0
 }
@@ -184,6 +196,7 @@ export async function focusCard(
   data: string,
   now: Date,
   post: (card: FocusCard, focus: Focus) => Promise<void>,
+  started?: (pid: number) => number | undefined,
 ): Promise<"none" | "posted" | "standing"> {
   const names = (await readdir(data).catch(() => [] as string[])).filter(
     (name) => name === "focus.json" || name.startsWith("focus.json.uncarded-"),
@@ -202,7 +215,7 @@ export async function focusCard(
       if (result === "none") result = "standing"
       continue
     }
-    await postCard(focus, data, post)
+    await postCard(focus, data, post, started)
     await rename(
       path,
       `${focusPath(data)}.ended-${stamp(now)}-${focus.since.replace(/[-:.]/g, "")}`,
@@ -216,6 +229,7 @@ const postCard = async (
   focus: Focus,
   data: string,
   post: (card: FocusCard, focus: Focus) => Promise<void>,
+  started?: (pid: number) => number | undefined,
 ) =>
   post(
     {
@@ -224,7 +238,7 @@ const postCard = async (
         outcome: "finding",
         text: `Focus was for: ${focus.reason}\nMeasured from run-slot.runs.log.\nWhat came into the Inbox while it stood counts again.`,
       },
-      title: `Focus for ${focus.session} ended: ${await summary(data, focus, new Date(focus.until))}`,
+      title: `Focus for ${focus.session} ended: ${await summary(data, focus, new Date(focus.until), started)}`,
     },
     focus,
   )

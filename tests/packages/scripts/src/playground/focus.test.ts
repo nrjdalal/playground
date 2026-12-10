@@ -16,6 +16,7 @@ import {
   focusCard,
   type FocusCard,
   focusPath,
+  ownersFocus,
   runFocus,
   standing,
   UPKEEP,
@@ -41,6 +42,7 @@ const machine = (now = NOW) => {
   const data = join(DIR, `data-${++count}`)
   mkdirSync(join(data, "ops"), { recursive: true })
   const deps = {
+    by: async () => "ops",
     data,
     heldPath: join(data, "held-prs.json"),
     now: () => now,
@@ -234,14 +236,14 @@ describe("playground focus", () => {
   })
 
   test("off names the measured waits of every run but the focus session's and ops' upkeep", async () => {
-    const dead = Bun.spawn(["true"])
-    await dead.exited
-    const gone = dead.pid
     const end = new Date(NOW.getTime() + 10 * MIN)
-    const m = machine()
-    await on(m.deps)
     const at = (min: number) =>
       new Date(NOW.getTime() + min * MIN).toISOString().replace(".000", "")
+    // the process table, stubbed: worker-c and worker-e still wait in the queue, worker-g's waiter is gone, and pid 18 now runs a process that began after worker-h's ask
+    const began: Record<number, string> = { 13: at(3), 17: at(-30), 18: at(-1) }
+    const started = (pid: number) => (began[pid] ? Date.parse(began[pid]) : undefined)
+    const m = machine()
+    await on(m.deps)
     writeFileSync(
       join(m.data, "ops", "run-slot.runs.log"),
       [
@@ -249,25 +251,105 @@ describe("playground focus", () => {
         `${at(2)} start worker-a 11 run-slot waited=420s`,
         `${at(1)} ask worker-b 12 bun run test`,
         `${at(4)} start worker-b 12 run-slot waited=180s`,
-        `${at(3)} ask worker-c ${process.pid} bun install`,
-        `${at(-30)} ask worker-e ${process.pid} bun run build`,
-        `${at(5)} ask worker-g ${gone} bun run build`,
+        `${at(3)} ask worker-c 13 bun install`,
+        `${at(-30)} ask worker-e 17 bun run build`,
+        `${at(5)} ask worker-g 19 bun run build`,
+        `${at(-30)} ask worker-h 18 bun run build`,
         `${at(1)} ask worker-f 14 bun run build`,
         `${at(1)} ask ops-tick 15 bun install`,
         `${at(-9)} ask worker-d 16 true`,
         `${at(-8)} start worker-d 16 run-slot waited=60s`,
       ].join("\n"),
     )
-    expect(await runFocus(["off"], { ...m.deps, now: () => end })).toBe(0)
-    // worker-a 2 minutes inside focus, worker-b 3 and worker-c, still waiting, 7 to off: 3 runs, 12 minutes; worker-e asked before focus and worker-g's waiter is gone, each with no start or end line, so neither counts
+    expect(await runFocus(["off"], { ...m.deps, now: () => end, started })).toBe(0)
+    // worker-a 2 minutes inside focus, worker-b 3, worker-c 7 to off and worker-e, asked before focus and still waiting, all 10: 4 runs, 22 minutes; worker-g's waiter is gone and worker-h's pid is another process now, so neither counts
     expect(printed.at(-1)).toBe(
-      "focus ended for worker-f: 3 runs queued while it stood, 12m0s in all (measured from run-slot.runs.log)",
+      "focus ended for worker-f: 4 runs queued while it stood, 22m0s in all (measured from run-slot.runs.log)",
     )
     const cards: FocusCard[] = []
-    expect(await focusCard(m.data, end, async (card) => void cards.push(card))).toBe("posted")
+    expect(await focusCard(m.data, end, async (card) => void cards.push(card), started)).toBe(
+      "posted",
+    )
     expect(cards.map((card) => card.title)).toEqual([
-      "Focus for worker-f ended: 3 runs queued while it stood, 12m0s in all",
+      "Focus for worker-f ended: 4 runs queued while it stood, 22m0s in all",
     ])
+  })
+
+  test("on records who turned focus on, for the focus-card beat to route its card", async () => {
+    const m = machine()
+    await on({ ...m.deps, by: async () => "shell" })
+    expect(JSON.parse(readFileSync(focusPath(m.data), "utf8")).by).toBe("shell")
+    expect(ownersFocus(JSON.parse(readFileSync(focusPath(m.data), "utf8")))).toBe(true)
+    const lead = machine()
+    await on(lead.deps)
+    expect(ownersFocus(JSON.parse(readFileSync(focusPath(lead.data), "utf8")))).toBe(false)
+    // a record from before by was kept counts as a lead's, so its card goes to the dispatcher
+    expect(ownersFocus({ reason: "r", session: "worker-f", since: "", until: "" })).toBe(false)
+  })
+})
+
+// PG-3483: on 10 Dec off and the card disagreed twice, since a run that asked before focus began counted only once its start line was written, after off
+describe("off and the focus card count one set of held runs", () => {
+  const fixture = readFileSync(join(import.meta.dir, "fixtures", "focus-runs.log"), "utf8")
+  // every run of the fixture that later wrote its start or end line was waiting until then, its waiter begun at its ask; a run that never wrote one had ended
+  const waiting = new Set(
+    fixture
+      .split("\n")
+      .filter((line) => / (start|end) /.test(line))
+      .map((line) => Number(line.split(" ")[3])),
+  )
+  const asks = new Map(
+    fixture
+      .split("\n")
+      .filter((line) => / ask /.test(line))
+      .map((line) => [Number(line.split(" ")[3]), Date.parse(line.split(" ")[0]!)]),
+  )
+  const started = (pid: number) => (waiting.has(pid) ? asks.get(pid) : undefined)
+  const upTo = (iso: string) =>
+    fixture
+      .split("\n")
+      .filter((line) => line && line.slice(0, 20) <= iso)
+      .join("\n")
+
+  test.each([
+    {
+      card: "2026-12-10T15:29:00Z",
+      line: "8 runs queued while it stood, 55m36s in all",
+      off: "2026-12-10T15:28:31Z",
+      session: "whxn6b-tester",
+      since: "2026-12-10T15:21:34Z",
+    },
+    {
+      card: "2026-12-10T17:28:00Z",
+      line: "13 runs queued while it stood, 171m45s in all",
+      off: "2026-12-10T17:27:39Z",
+      session: "3c5rkt-worker",
+      since: "2026-12-10T17:12:57Z",
+    },
+  ])("$session's focus reads $line from off, the card's beat and any later read", async (c) => {
+    const m = machine(new Date(c.off))
+    const focus: Focus = {
+      by: "ops",
+      reason: "a fix",
+      session: c.session,
+      since: c.since,
+      until: new Date(Date.parse(c.off) + 60 * MIN).toISOString(),
+    }
+    writeFileSync(focusPath(m.data), JSON.stringify(focus))
+    const runs = join(m.data, "ops", "run-slot.runs.log")
+    writeFileSync(runs, upTo(c.off))
+    expect(await runFocus(["off"], { ...m.deps, started })).toBe(0)
+    expect(printed.at(-1)).toBe(
+      `focus ended for ${c.session}: ${c.line} (measured from run-slot.runs.log)`,
+    )
+    const titles: string[] = []
+    const post = async (card: FocusCard) => void titles.push(card.title)
+    writeFileSync(runs, upTo(c.card))
+    expect(await focusCard(m.data, new Date(c.card), post, started)).toBe("posted")
+    writeFileSync(focusPath(m.data), JSON.stringify({ ...focus, until: c.off }))
+    writeFileSync(runs, fixture)
+    expect(await focusCard(m.data, new Date(c.card), post, started)).toBe("posted")
+    expect(titles).toEqual([0, 1].map(() => `Focus for ${c.session} ended: ${c.line}`))
   })
 })
 
