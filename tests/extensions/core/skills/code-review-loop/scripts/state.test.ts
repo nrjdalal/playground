@@ -3130,3 +3130,94 @@ test("13y merge with no touched test on a repo with tests and no runner names th
     `NO-RUNNER on ${canary}: the clone has no test:file script and no pyproject.toml with a .venv, so none of the whole suite's 1 tests ran; run them by hand by code-review-loop's The whole suite form`,
   ])
 })
+
+// A repo whose tests sit beside each skill, with no root tests/ folder, and a changed test file (#3464)
+const STRAY_BASE = {
+  "package.json": '{"scripts":{"test":"bun test"}}\n',
+  "skills/a/SKILL.md": "a\n",
+  "skills/a/tests/a.test.ts": "green\n",
+  "skills/b/tests/b.test.ts": "green\n",
+}
+
+test("13z merge on a repo whose tests sit outside its test root names them and exits 1, never a clean on zero tests (#3464)", () => {
+  const [repo, head] = mergeRepo(
+    { "skills/a/tests/a.test.ts": "changed\n" },
+    { "skills/b/SKILL.md": "b, from canary\n" },
+    STRAY_BASE,
+  )
+  const canary = git(repo, "rev-parse", "--short=7", "canary")
+  const out = runMerge(repo, head)
+  expect(out.calls).toEqual([])
+  expect(out.code).toBe(1)
+  expect(out.lines).toEqual([
+    `NO-RUNNER on ${canary}: ${repo} holds 2 test files outside tests/, where touched-tests does not look (skills/a/tests/a.test.ts skills/b/tests/b.test.ts), so no test ran; run the repo's own test script by hand through run-slot`,
+  ])
+})
+
+test("13za touched-tests on a repo whose tests sit outside its test root names them on stderr and exits 1, so no empty list reads as nothing to run (#3464)", () => {
+  const repo = scratch()
+  scratchRepo(repo, STRAY_BASE)
+  writeFiles(repo, { "skills/a/tests/a.test.ts": "changed\n" })
+  git(repo, "commit", "-qam", "pr")
+  const out = touched(repo)
+  expect(out.listed).toEqual([])
+  expect(out.code).toBe(1)
+  expect(out.stderr).toContain(
+    `NO-RUNNER: ${repo} holds 2 test files outside tests/, where touched-tests does not look`,
+  )
+})
+
+test("13zb strays reads a test-named file outside the root, a Python test only on a Python tree (#3464)", () => {
+  expect(
+    state.strays(new Set(["tests/a.test.ts", "src/a.ts", "skills/b/tests/b.test.tsx"])),
+  ).toEqual(["skills/b/tests/b.test.tsx"])
+  expect(
+    state.strays(new Set(["pyproject.toml", ".tests/test_a.py", "lib/test_b.py", "lib/b.py"])),
+  ).toEqual(["lib/test_b.py"])
+  expect(state.strays(new Set(["lib/test_b.py"]))).toEqual([])
+})
+
+test("13zc the factory repo's own tree holds no test outside tests/, so its merge reads as before (#3464)", () => {
+  const tree = new Set(git(ROOT, "ls-tree", "-r", "--name-only", "HEAD").split("\n"))
+  expect(tree.has("tests/extensions/core/skills/code-review-loop/scripts/state.test.ts")).toBe(true)
+  expect(state.strays(tree)).toEqual([])
+})
+
+test("13zd merge on a repo with a root tests/ and a test beside its source runs the touched tests for a change outside that test's folder, and reads NO-RUNNER for one inside it (#3464)", () => {
+  const mixed = {
+    ...BUN_BASE,
+    "web/src/b.ts": "export const b = 1\n",
+    "web/src/b.test.ts": "green\n",
+  }
+  const [repo, head] = mergeRepo(
+    { "src/a.ts": "export const a = 2\n" },
+    { "b.txt": "b, from canary\n" },
+    mixed,
+  )
+  const canary = git(repo, "rev-parse", "--short=7", "canary")
+  const out = runMerge(repo, head)
+  expect(out.calls).toEqual([["probe-worker", "tests/src/a.test.ts"]])
+  expect(out.lines).toEqual([`CLEAN on ${canary}: 1 touched tests`])
+  const [web, webHead] = mergeRepo(
+    { "web/src/b.ts": "export const b = 2\n" },
+    { "b.txt": "b, from canary\n" },
+    mixed,
+  )
+  const webCanary = git(web, "rev-parse", "--short=7", "canary")
+  const webOut = runMerge(web, webHead)
+  expect(webOut.calls).toEqual([])
+  expect(webOut.code).toBe(1)
+  expect(webOut.lines).toEqual([
+    `NO-RUNNER on ${webCanary}: ${web} holds 1 test files outside tests/, where touched-tests does not look (web/src/b.test.ts), so no test ran; run the repo's own test script by hand through run-slot`,
+  ])
+})
+
+test("13ze missed names every stray when nothing would run, else only those whose top folder holds a changed file (#3464)", () => {
+  const tree = new Set(["tests/a.test.ts", "web/b.test.ts", "c.test.ts", "src/a.ts"])
+  expect(state.missed(tree, ["src/a.ts"], 0)).toEqual(["c.test.ts", "web/b.test.ts"])
+  expect(state.missed(new Set(["tests/a.test.ts", "web/b.test.ts"]), ["src/a.ts"], 1)).toEqual([])
+  expect(state.missed(tree, ["web/b.ts"], 1)).toEqual(["c.test.ts", "web/b.test.ts"])
+  expect(state.missed(new Set(["tests/a.test.ts", "web/b.test.ts"]), ["web/b.ts"], 1)).toEqual([
+    "web/b.test.ts",
+  ])
+})
