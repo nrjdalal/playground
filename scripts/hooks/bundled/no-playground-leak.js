@@ -11159,6 +11159,7 @@ var MUTATIONS = new Set([
   "resolveReviewThread"
 ]);
 var ADD_ROUTE = "To allow it, a PR adds its line to that list, and the line goes to your lead as a gated line for the dispatcher's ruling.";
+var FIELD_FLAGS = new Set(["-F", "--field", "-f", "--raw-field"]);
 var OFF_LIST = /runs the mutation (\w+), which is not on/;
 var TELL_MS = 1000;
 var named = (repo, factory) => !!repo && `${repo.owner}/${repo.repo}`.toLowerCase() === factory;
@@ -11287,12 +11288,15 @@ function fieldOf(request, key) {
     }
   }
 }
-function restWrite(tail, request, added) {
+function restWrite(tail, request, added = () => {
+  return;
+}) {
   if (/^pulls\/[^/]+\/merge$/.test(tail))
     return "it merges a pull request, whose base is main or canary";
   const protectedBy = (key, absent) => {
-    if (added)
-      return `${added} may give its ${key} as main or canary`;
+    const input = added(key);
+    if (input)
+      return `${input} may give its ${key} as main or canary`;
     const text = fieldOf(request, key);
     if (!text)
       return absent;
@@ -11476,7 +11480,22 @@ async function judgeApi(rest, cmd, parsed, env, factory, settled, fed) {
   }
   const { endpoint, method } = request;
   const held = (w) => !!fed?.unread && strings.some((s) => !!s && w.value.includes(s));
-  const added = adds ?? (rest.some((w) => w !== endpoint && held(w)) ? fed?.unread : undefined);
+  const keys = new Set;
+  let anyField = false;
+  for (const [k, w] of rest.entries()) {
+    if (w === endpoint || !held(w))
+      continue;
+    const before = rest[k - 1]?.value ?? "";
+    if (/^(?:-X|--method)$/.test(before) || /^(?:-X|--method=)/.test(w.value))
+      continue;
+    const field = FIELD_FLAGS.has(before) ? w.value : /^(?:-[fF]|--(?:raw-)?field=)(.*)$/.exec(w.value)?.[1];
+    const key = field?.includes("=") ? field.slice(0, field.indexOf("=")) : undefined;
+    if (key === undefined || held({ quoted: false, value: key }))
+      anyField = true;
+    else
+      keys.add(key);
+  }
+  const added = (key) => adds ?? (anyField || keys.has(key) ? fed?.unread : undefined);
   const path = apiPath(endpoint.value);
   if (/^(?:api\/)?graphql$/i.test(routed(path).path)) {
     const queries = request.fields.filter((f) => f.key === "query" || f.key === "body").map((f) => f.text);
@@ -11629,7 +11648,7 @@ async function check2(raw, environment = process.env, checkout) {
   try {
     verdict = await inspect(raw, environment, checkout);
   } catch (error) {
-    if (!/push|merge|refs|contents|graphql|_file/i.test(raw))
+    if (!/push|merge|refs|contents|graphql|_file|\bapi\b/i.test(raw))
       return;
     return `no-protected-push hook could not read this call (${error}), which names a route onto main or canary, so it refuses it. ${FIX}`;
   }

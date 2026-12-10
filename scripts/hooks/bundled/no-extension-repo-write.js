@@ -10754,6 +10754,7 @@ var MUTATIONS = new Set([
   "minimizeComment",
   "resolveReviewThread"
 ]);
+var FIELD_FLAGS = new Set(["-F", "--field", "-f", "--raw-field"]);
 
 // scripts/hooks/read-only.ts
 var READ_FILE = { count: true, operands: true, values: ["-c", "-n"] };

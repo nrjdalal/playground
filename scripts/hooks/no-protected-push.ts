@@ -1,4 +1,4 @@
-// A check for the factory's sessions, run on Bash by guards.ts and on the GitHub tools by no-playground-leak's process, so it has no main block of its own: refuses a git push, a hand-run gh pr merge (the Builder's one form aside), a gh api or GitHub tool write, and a GraphQL merge or ref move (on any repository) that writes main or canary of the factory's repository (factory.repo, else the main checkout's origin), since canary takes a pull request only through pr:merge or merge-on-ready and main moves only through the ship step's ship:merge, both of which merge through GitHub and run no git push of their own. A push it cannot read (a ref, a remote or a folder built at run time, an option it does not know, a branch an earlier command in the call may switch) is refused when it may land there; any other push passes.
+// A check for the factory's sessions, run on Bash by guards.ts and on the GitHub tools by no-playground-leak's process, so it has no main block of its own: refuses a gh api write to the factory's repository that API_WRITES does not list, a GraphQL mutation that MUTATIONS does not list (on any repository), and a git push, a hand-run gh pr merge (the Builder's one form aside) or a GitHub tool write that writes main or canary of the factory's repository (factory.repo, else the main checkout's origin), since canary takes a pull request only through pr:merge or merge-on-ready and main moves only through the ship step's ship:merge, both of which merge through GitHub and run no git push of their own. A push it cannot read (a ref, a remote or a folder built at run time, an option it does not know, a branch an earlier command in the call may switch) is refused when it may land there; any other push passes.
 import "../../packages/env/src/aliases"
 import { dispatcherOf } from "../../packages/config/src/kinds"
 import { dataDir } from "../../packages/env/src/data-dir"
@@ -404,6 +404,7 @@ const MUTATIONS = new Set([
 ])
 const ADD_ROUTE =
   "To allow it, a PR adds its line to that list, and the line goes to your lead as a gated line for the dispatcher's ruling."
+const FIELD_FLAGS = new Set(["-F", "--field", "-f", "--raw-field"])
 // A refusal of a mutation off the list, which check() reads to tell the dispatcher.
 const OFF_LIST = /runs the mutation (\w+), which is not on/
 // How long check() waits on the dispatcher's line before it answers without it.
@@ -588,12 +589,17 @@ function fieldOf(request: ApiRequest, key: string): Text | undefined {
   }
 }
 
-// What a REST write does to main or canary of a repository, or undefined when it moves neither; `added` names an unread input that may add a field past the typed ones, which gh then takes as the last.
-function restWrite(tail: string, request: ApiRequest, added?: string): string | undefined {
+// What a REST write does to main or canary of a repository, or undefined when it moves neither; `added` names, for a field's key, an unread input that may give that field past the typed ones, which gh then takes as the last.
+function restWrite(
+  tail: string,
+  request: ApiRequest,
+  added: (key: string) => string | undefined = () => undefined,
+): string | undefined {
   if (/^pulls\/[^/]+\/merge$/.test(tail))
     return "it merges a pull request, whose base is main or canary"
   const protectedBy = (key: string, absent?: string) => {
-    if (added) return `${added} may give its ${key} as main or canary`
+    const input = added(key)
+    if (input) return `${input} may give its ${key} as main or canary`
     const text = fieldOf(request, key)
     if (!text) return absent
     if (unreadable(text)) return `its ${key} is built at run time`
@@ -803,9 +809,22 @@ async function judgeApi(
     return `no-protected-push hook refuses this gh api call: ${fed.unread} may give it its endpoint and its method, so it may write main or canary of ${place}. ${XARGS_API_FIX}`
   }
   const { endpoint, method } = request
-  // a word holding a replace string the input fills unread: in the endpoint it builds the endpoint at run time, in any other word it may add a field
+  // a word holding a replace string the input fills unread: in the endpoint it builds the endpoint at run time, in -X's value it gives the method, in a field's value it gives that field, and in a field's key or any other word it may give any field
   const held = (w: Word) => !!fed?.unread && strings.some((s) => !!s && w.value.includes(s))
-  const added = adds ?? (rest.some((w) => w !== endpoint && held(w)) ? fed?.unread : undefined)
+  const keys = new Set<string>()
+  let anyField = false
+  for (const [k, w] of rest.entries()) {
+    if (w === endpoint || !held(w)) continue
+    const before = rest[k - 1]?.value ?? ""
+    if (/^(?:-X|--method)$/.test(before) || /^(?:-X|--method=)/.test(w.value)) continue
+    const field = FIELD_FLAGS.has(before)
+      ? w.value
+      : /^(?:-[fF]|--(?:raw-)?field=)(.*)$/.exec(w.value)?.[1]
+    const key = field?.includes("=") ? field.slice(0, field.indexOf("=")) : undefined
+    if (key === undefined || held({ quoted: false, value: key })) anyField = true
+    else keys.add(key)
+  }
+  const added = (key: string) => adds ?? (anyField || keys.has(key) ? fed?.unread : undefined)
   const path = apiPath(endpoint.value)
   if (/^(?:api\/)?graphql$/i.test(routed(path).path)) {
     // the query field, xargs' appended words, and an --input's JSON, each of which may carry the mutation
@@ -1002,7 +1021,7 @@ async function inspect(
   return run(lex(command, env.known), env, visit)
 }
 
-// Fails closed only on a call that names a push or another route it reads (a merge, a ref, a file write, GraphQL): an error on any other call lets it run, so a parser bug cannot block every Bash command.
+// Fails closed only on a call that names a push or another route it reads (a merge, a ref, a file write, GraphQL, any gh api call): an error on any other call lets it run, so a parser bug cannot block every Bash command.
 export async function check(
   raw: string,
   environment: Environment = process.env,
@@ -1012,7 +1031,7 @@ export async function check(
   try {
     verdict = await inspect(raw, environment, checkout)
   } catch (error) {
-    if (!/push|merge|refs|contents|graphql|_file/i.test(raw)) return
+    if (!/push|merge|refs|contents|graphql|_file|\bapi\b/i.test(raw)) return
     return `no-protected-push hook could not read this call (${error}), which names a route onto main or canary, so it refuses it. ${FIX}`
   }
   const mutation = verdict && OFF_LIST.exec(verdict)?.[1]

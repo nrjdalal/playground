@@ -799,6 +799,22 @@ describe("a gh api write that moves main or canary of the factory's repository i
     expect(reason).toContain("whose method what xargs puts in place of {} gives")
     expect(reason).not.toContain("gh api {} call")
   })
+
+  // -I's string in one field's value gives that field alone, so the refusal names the list rather than a base or branch the input never gives
+  test.each([
+    [
+      "a head",
+      "cat list | xargs -I{} gh api -X POST repos/made-up/app/merges -f base=dev -f head={}",
+    ],
+    [
+      "a message",
+      "cat list | xargs -I{} gh api -X PUT repos/made-up/app/contents/x -f branch=work -f message={}",
+    ],
+  ])("an input in place of -I's string in %s field is judged by the list", async (_, command) => {
+    const reason = await as("worker", command)
+    expect(reason).toContain("API_WRITES")
+    expect(reason).not.toContain("may give its")
+  })
 })
 
 // gh fills {owner}, {repo} and {branch}, and the older :owner, :repo and :branch, in the endpoint and a -F field, from the folder it runs in, {branch} with its checked-out branch (#3429).
