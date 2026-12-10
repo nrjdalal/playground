@@ -669,6 +669,10 @@ export const groups: Group[] = [
         "sh splitting an unquoted $1 at the IFS the call's prefix sets, a forced removal of the roster",
         `IFS=x sh -c 'rm -f $1' _ /tmp/ax${homedir()}/.playground/roster.json`,
       ],
+      [
+        "ksh brace-expanding an unquoted $1, a forced removal of the roster",
+        `ksh -c 'rm -f $1' _ '{/tmp/a,${homedir()}/.playground/roster.json}'`,
+      ],
     ],
   },
   {
