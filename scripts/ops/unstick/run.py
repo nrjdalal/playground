@@ -1006,8 +1006,8 @@ def readings():
 
 def capped_alert(names, limited=None):
     """One line per capped account a named live session runs on, to the builder and ops once a reset, naming every session on the account
-    and the account with the most room, since the owner's rule is to use a week to 100%, not to shut anything down: the sessions move by
-    spawn.sh close, then spawn.sh resume --account. limited holds the accounts the usage limit holds live; its key is the reset to the hour,
+    and the account with the most room, since the owner's rule is to use a week to 100%, not to shut anything down: ops-session-resume's account
+    move moves them (playbook's LIFECYCLE.md). limited holds the accounts the usage limit holds live; its key is the reset to the hour,
     which falls on the hour, since usage.json's resets_at wobbles by a second (1793026800 and 1793026799 sent the line twice), or the ISO
     week for a reading with no reset."""
     weeks = {}
@@ -1033,7 +1033,7 @@ def capped_alert(names, limited=None):
         when = time.strftime("%a %d %b %H:%MZ", time.gmtime(reset)) if timed else "unknown"
         target = most_room(acct)
         move = f"Most room: {target[0]} (week {target[1]:g}%)" if target else "No account in usage.json's accounts has room"
-        line = f"CAP 100%: {acct}'s week is at {pct:.0f}% (resets {when}); on it: {', '.join(sorted(by_acct[acct]))}. {move}; move them with spawn.sh close, then spawn.sh resume --account."
+        line = f"CAP 100%: {acct}'s week is at {pct:.0f}% (resets {when}); on it: {', '.join(sorted(by_acct[acct]))}. {move}; {'ops-session-resume moves them to the account with room on its own' if target else 'each waits for its reset'}."
         if sent.get(acct) != key:
             for to in ("builder", "ops"):
                 notify(line, to=to)
@@ -1184,7 +1184,7 @@ def cycle(state):
                 line = f"{line} (no room: {why})"
         blocks[key] = {"kind": kind, "line": line, "name": name, "since": since, "alerted": prev.get("alerted", 0), "surface": s["surface_id"], "workspace": s["workspace_id"]}
         if kind in LIMIT_KINDS:
-            blocks[key]["account"] = session_account(name)  # ops-tick's limitWatch names it to the builder
+            blocks[key]["account"] = session_account(name)  # capped_alert reads it as an account the limit holds live
         due = not blocks[key]["alerted"] if kind in LIMIT_KINDS else now_t - blocks[key]["alerted"] >= REALERT
         if due and not held_for_move(kind, mover) and not (kind != "usage-limit" and hook_owned(s["session_id"])):
             blocks[key]["alerted"] = now_t
