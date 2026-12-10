@@ -214,6 +214,44 @@ describe("the swap: a pinned session sits on the account the workers do not use,
     expect(plan.sides).toEqual({ dispatcher: SECOND, workers: SECOND })
   })
 
+  test("a worker majority that tips by one keeps the workers' side the last pass wrote, so the dispatcher stays", () => {
+    const sessions = [
+      on(SECOND, "dispatcher", "pinned"),
+      ...["a1", "a2", "a3"].map((n) => on(FIRST, `${n}-worker`)),
+      ...["b1", "b2", "b3", "b4"].map((n) => on(SECOND, `${n}-worker`)),
+    ]
+    const plan = movePlan(sessions, [room(FIRST, true), room(SECOND, true)], [], NOW, FIRST)
+    expect(plan).toMatchObject({
+      checks: [],
+      moves: [],
+      sides: { dispatcher: SECOND, workers: FIRST },
+    })
+  })
+
+  test("a held last side gives way: the workers move to the account with room, and it becomes their side", () => {
+    const plan = movePlan(
+      [on(FIRST, "dispatcher", "pinned"), on(SECOND, "b7k2mq-worker")],
+      [room(FIRST, true), room(SECOND, false, at(300))],
+      [],
+      NOW,
+      SECOND,
+    )
+    expect(plan.moves).toEqual([{ from: SECOND, name: "b7k2mq-worker", to: FIRST }])
+    expect(plan.sides.workers).toBe(FIRST)
+  })
+
+  test("a held session moves to the workers' side the last pass wrote, past an earlier account with room", () => {
+    const THIRD = "third@example.com"
+    const plan = movePlan(
+      [on(THIRD, "b7k2mq-worker"), on(SECOND, "c8m3nr-worker")],
+      [room(FIRST, true), room(SECOND, true), room(THIRD, false, at(300))],
+      [],
+      NOW,
+      SECOND,
+    )
+    expect(plan.moves).toEqual([{ from: THIRD, name: "b7k2mq-worker", to: SECOND }])
+  })
+
   test("with no worker live, the dispatcher stays where it is", () => {
     const plan = movePlan(
       [on(FIRST, "dispatcher", "pinned")],
@@ -279,9 +317,13 @@ describe("holdsOf", () => {
   })
 
   test("a limit screen holds the account ops-unstick read it on, and one with no account holds none", () => {
-    expect(holdsOf([], [{ account: FIRST }, {}], sessions)).toEqual([
-      { account: FIRST, until: null },
-    ])
+    expect(
+      holdsOf([], [{ account: FIRST, kind: "usage-limit" }, { kind: "usage-limit" }], sessions),
+    ).toEqual([{ account: FIRST, until: null }])
+  })
+
+  test("a limit line still showing past its reset (usage-limit-stuck) holds nothing, so no session leaves a healthy account", () => {
+    expect(holdsOf([], [{ account: FIRST, kind: "usage-limit-stuck" }], sessions)).toEqual([])
   })
 })
 
