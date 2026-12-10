@@ -171,7 +171,7 @@ describe("pinHerdr", () => {
 
   test("a slow download that keeps sending is never cut, however long it takes in all", async () => {
     let requests = 0
-    // 5 pieces 100 ms apart: 500 ms in all, past the 200 ms limit, with no gap as long as it
+    // 14 pieces 50 ms apart: 700 ms in all, past the 400 ms limit, each gap far inside it so a loaded run keeps its margin
     const server = Bun.serve({
       fetch: () => {
         requests++
@@ -179,9 +179,9 @@ describe("pinHerdr", () => {
         return new Response(
           new ReadableStream({
             async pull(sink) {
-              await Bun.sleep(100)
-              sink.enqueue(FAKE.slice(at, at + 6))
-              at += 6
+              await Bun.sleep(50)
+              sink.enqueue(FAKE.slice(at, at + 2))
+              at += 2
               if (at >= FAKE.length) sink.close()
             },
           }),
@@ -195,7 +195,7 @@ describe("pinHerdr", () => {
       const path = binPath()
       const result = await pinHerdr({
         asset: "darwin-arm64",
-        download: () => download(`http://127.0.0.1:${server.port}/herdr`, 200),
+        download: () => download(`http://127.0.0.1:${server.port}/herdr`, 400),
         path,
         sha256: REAL_SUM,
         version: "0.9.5",
