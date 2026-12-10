@@ -10884,6 +10884,7 @@ function branchOf(name) {
   const bare = name.replace(/^(?:refs\/)?heads\//, "");
   return bare.startsWith("refs/") ? undefined : bare.toLowerCase();
 }
+var checkedOut = (dir) => lines(git(dir, ["symbolic-ref", "--short", "-q", "HEAD"]))[0];
 function writes(rest, dir, settled) {
   const { flags, positionals } = parseFlags(rest, PUSH_TAKES);
   const odd = flags.find((f) => !PLAIN2.has(f.name) && !["--tags", "--delete", "-d"].includes(f.name));
@@ -10899,7 +10900,7 @@ function writes(rest, dir, settled) {
         names: [],
         unread: "it pushes the checked-out branch, which this call may switch before the push runs"
       };
-    const branch = lines(git(dir, ["symbolic-ref", "--short", "-q", "HEAD"]))[0];
+    const branch = checkedOut(dir);
     return { branch, names: branch ? [branch.toLowerCase()] : [] };
   };
   if (specs.length === 0) {
@@ -11002,6 +11003,7 @@ function signingOff(environment) {
   }
   return Object.keys(environment).filter(gitVariable).every((name) => expected.has(name));
 }
+var carries = (parsed, env) => [...parsed.local.keys(), ...env.vars.keys()].some(gitVariable) || !signingOff(env.process) && Object.keys(env.process).some(gitVariable);
 function aliasOf(sub, args, dir) {
   if (builtin(sub))
     return false;
@@ -11016,7 +11018,7 @@ function judge(args, parsed, env, factory, settled) {
   if (!sub)
     return;
   const { carried: optioned, dir } = globals(args, env);
-  const carried = optioned || [...parsed.local.keys(), ...env.vars.keys()].some(gitVariable) || !signingOff(env.process) && Object.keys(env.process).some(gitVariable);
+  const carried = optioned || carries(parsed, env);
   if (sub.value !== "push") {
     const other = sub.value === "send-pack" || sub.value === "subtree" && rest[0]?.value === "push";
     const alias = other || marked(sub.value) ? undefined : aliasOf(sub.value, args, dir);
@@ -11199,6 +11201,8 @@ function restWrite(tail, request) {
     return protectedBy("ref");
   const ref = /^git\/refs\/(.+)$/.exec(tail)?.[1];
   if (ref !== undefined) {
+    if (marked(ref))
+      return "gh fills its ref from a folder the hook cannot read";
     const target = branchOf(ref);
     return target !== undefined && PROTECTED.has(target) ? `it writes ${target}` : undefined;
   }
@@ -11207,12 +11211,19 @@ function restWrite(tail, request) {
   if (tail === "merges")
     return protectedBy("base");
 }
-async function judgeApi(rest, cmd, parsed, env, factory) {
+var PLACEHOLDER = /:(owner|repo|branch)\b|\{(owner|repo|branch)\}/g;
+var OWNED = /:(?:owner|repo)\b|\{(?:owner|repo)\}/;
+var filled2 = (text, repo, branch) => unreadable(text) ? text : {
+  ...text,
+  value: text.value.replace(PLACEHOLDER, (_, colon, brace) => (colon ?? brace) === "branch" ? branch() ?? UNKNOWN : repo?.[colon ?? brace] ?? UNKNOWN)
+};
+var apiPath = (endpoint) => decodeURIComponent(endpoint.replace(/^https?:\/\/[^/]+/i, "").replace(/^\/+/, "").replace(/^api\/v3\//, "").split("?")[0]).replace(/\/+$/, "");
+async function judgeApi(rest, cmd, parsed, env, factory, settled) {
   const request = await ghApi(rest, cmd, env, parsed.xargs);
   if (!request)
     return;
   const { endpoint, method } = request;
-  const path = decodeURIComponent(endpoint.value.replace(/^https?:\/\/[^/]+/i, "").replace(/^\/+/, "").replace(/^api\/v3\//, "").split("?")[0]).replace(/\/+$/, "");
+  const path = apiPath(endpoint.value);
   if (path === "graphql" || path === "api/graphql") {
     const texts = [
       ...request.fields.filter((f) => f.key === "query" || f.key === "body").map((f) => f.text),
@@ -11231,17 +11242,25 @@ async function judgeApi(rest, cmd, parsed, env, factory) {
   const place = factory || "the factory's repository";
   if (unreadable(endpoint))
     return `no-protected-push hook refuses this gh api ${method} call: its endpoint is built at run time, so it may write main or canary of ${place}. ${UNREAD_FIX}`;
-  const m = /^repos\/([^/]+)\/([^/]+)\/(.+)$/.exec(path);
-  if (!m)
-    return;
-  const repos = m[1] === "{owner}" || m[2] === "{repo}" ? GH_DEFAULT(env, parsed.local) : [{ owner: m[1], repo: m[2] }];
-  if (!mayBe(repos, factory))
-    return;
-  const what = restWrite(m[3], request);
-  if (!what)
-    return;
-  const fix = /^pulls\/[^/]+\/merge$/.test(m[3]) ? MERGE_FIX : FIX;
-  return `no-protected-push hook refuses this gh api ${method} call: ${what} of ${place}. ${ROUTE} ${fix}`;
+  let head;
+  const branch = () => (head ??= {
+    branch: env.cwd && settled && !carries(parsed, env) ? checkedOut(env.cwd) : undefined
+  }).branch;
+  const owned = [endpoint, ...request.fields.map((f) => f.text)].some((t) => OWNED.test(t.value));
+  const repos = owned ? GH_DEFAULT(env, parsed.local) : [];
+  for (const repo of repos.length > 0 ? repos : [undefined]) {
+    const m = /^repos\/([^/]+)\/([^/]+)\/(.+)$/.exec(apiPath(filled2(endpoint, repo, branch).value));
+    if (!m)
+      continue;
+    if (!mayBe([marked(m[1] + m[2]) ? undefined : { owner: m[1], repo: m[2] }], factory))
+      continue;
+    const fields = request.fields.map((f) => ({ ...f, text: filled2(f.text, repo, branch) }));
+    const what = restWrite(m[3], { ...request, fields });
+    if (!what)
+      continue;
+    const fix = /^pulls\/[^/]+\/merge$/.test(m[3]) ? MERGE_FIX : FIX;
+    return `no-protected-push hook refuses this gh api ${method} call: ${what} of ${place}. ${ROUTE} ${fix}`;
+  }
 }
 var isPush = (args) => gitCommand(args).sub?.value === "push";
 async function inspect(raw, environment, checkout) {
@@ -11302,7 +11321,7 @@ async function inspect(raw, environment, checkout) {
         if (k > 0 && !merge && !reading.open)
           continue;
         for (const place of folders) {
-          const verdict = merge || reading.open ? await judgeMerge(rest, repos, parsed, place, factory, builder, command, reading.unread) : head[0] === "api" ? await judgeApi(rest, cmd, parsed, place, factory) : undefined;
+          const verdict = merge || reading.open ? await judgeMerge(rest, repos, parsed, place, factory, builder, command, reading.unread) : head[0] === "api" ? await judgeApi(rest, cmd, parsed, place, factory, settled) : undefined;
           if (verdict)
             return verdict;
         }
@@ -12223,7 +12242,7 @@ var ANY_GH_WRITES = new Map([
   ["release delete", spec([], [])],
   ["release upload", spec([], [])]
 ]);
-var PLACEHOLDER = /^(?::owner|:repo|\{owner\}|\{repo\})$/;
+var PLACEHOLDER2 = /^(?::owner|:repo|\{owner\}|\{repo\})$/;
 var GH_STATE = new Set(["config set", "repo clone", "repo fork", "repo set-default"]);
 var GIT_CONFIG_PATH = /(?:^|\/)\.git(?:\/|$)|\.gitconfig|(?:^|\/)git\/config$/;
 var CONFIG_WRITE = /^--(?:add|edit|remove-section|rename-section|replace-all|unset|unset-all)$|^-e$/;
@@ -12553,10 +12572,10 @@ async function api2(args, cmd, env, local, xargs) {
   let candidates;
   if (fromXargs(endpoint, xargs))
     candidates = [undefined];
-  else if (state().policy.anyWrite && repo && (PLACEHOLDER.test(repo[1]) || PLACEHOLDER.test(repo[2])))
+  else if (state().policy.anyWrite && repo && (PLACEHOLDER2.test(repo[1]) || PLACEHOLDER2.test(repo[2])))
     candidates = implicit(env, local).map((r) => r && {
-      owner: PLACEHOLDER.test(repo[1]) ? r.owner : repo[1],
-      repo: PLACEHOLDER.test(repo[2]) ? r.repo : repo[2]
+      owner: PLACEHOLDER2.test(repo[1]) ? r.owner : repo[1],
+      repo: PLACEHOLDER2.test(repo[2]) ? r.repo : repo[2]
     });
   else if (repo?.[1] === "{owner}")
     candidates = implicit(env, local);
@@ -12578,7 +12597,7 @@ async function apiDestination(what, request, path, env) {
   const has = (key) => fields.some((f) => f.key === key);
   const repo = /^repos\/([^/]+)\/([^/]+)(?:\/(forks|generate|transfer))?$/.exec(route);
   const org = /^orgs\/([^/]+)\/repos$/.exec(route);
-  const fixed = (owner) => PLACEHOLDER.test(owner) || marked(owner) ? "*" : owner;
+  const fixed = (owner) => PLACEHOLDER2.test(owner) || marked(owner) ? "*" : owner;
   const key = (k) => ({ key: k });
   const lit = (v) => ({ value: v });
   let dest;
@@ -12589,7 +12608,7 @@ async function apiDestination(what, request, path, env) {
   else if (repo?.[3] === "generate")
     dest = [has("owner") ? key("owner") : lit("*"), key("name")];
   else if (repo?.[3] === "transfer") {
-    if (!has("new_name") && PLACEHOLDER.test(repo[2]))
+    if (!has("new_name") && PLACEHOLDER2.test(repo[2]))
       return destination(what);
     dest = [key("new_owner"), has("new_name") ? key("new_name") : lit(repo[2])];
   } else if (repo?.[3] === "forks" && has("name"))
