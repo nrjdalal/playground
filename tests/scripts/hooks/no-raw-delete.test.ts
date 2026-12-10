@@ -262,6 +262,22 @@ describe("a recursive rm in the caller's own data-folder scratchpad names playgr
       expect(reason).not.toContain(OWN)
     },
   )
+
+  // #3412: a registry name of dots passed the name check, so the pad read as the data folder itself, and a recursive rm anywhere in it read as the caller's own pad
+  test("a registry name no session may hold gives no pad", async () => {
+    const dots = join(home, "dots")
+    mkdirSync(join(dots, "sessions"), { recursive: true })
+    writeFileSync(
+      join(dots, "sessions", "5101.json"),
+      JSON.stringify({ name: "..", sessionId: SESSION }),
+    )
+    const reason = await check(
+      input(`rm -rf ${join(home, ".playground", "memory")}`),
+      boxEnv(home, { CLAUDE_CONFIG_DIR: dots }),
+    )
+    expect(reason).toContain(CAP)
+    expect(reason).not.toContain(OWN)
+  })
 })
 
 describe("agent-browser eval's script is JavaScript, never a shell command line (PG-1695)", () => {

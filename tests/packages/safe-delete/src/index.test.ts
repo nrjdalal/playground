@@ -43,6 +43,7 @@ import {
   restore,
   type Roots,
   rowPullRequests,
+  SESSION_SETTINGS,
   stripTrash,
   unpushed,
   worktreeRefusal,
@@ -2246,5 +2247,149 @@ describe("a model test's replay worktree", () => {
     ).toEqual({
       diff: join(recorded, "pr0004.diff"),
     })
+  })
+})
+
+// #3412: safe-delete read a session's own scratch folders from HOME/.playground, while the trash, and so every scratch folder, sits in the data folder an absolute PLAYGROUND_DATA_DIR names
+describe("a data folder away from HOME/.playground", () => {
+  // the trash sits in the data folder, as every caller's roots put it
+  const away = () => {
+    const roots = machine()
+    const data = join(roots.root, "data")
+    mkdirSync(data)
+    return { ...roots, data, trash: join(data, "trash") }
+  }
+  const many = (folder: string) => {
+    mkdirSync(folder, { recursive: true })
+    for (let i = 0; i <= LIMITS.files; i++) writeFileSync(join(folder, String(i)), "")
+    return folder
+  }
+
+  test("a folder in the session's own scratchpad moves whole past 5,000 files", () => {
+    const roots = away()
+    const clone = many(join(roots.data, "scratchpad", opts.session, "clone"))
+    expect(quarantine(clone, opts, roots, { now: NOW })).toMatchObject({ files: LIMITS.files + 1 })
+    expect(existsSync(clone)).toBe(false)
+  })
+
+  test("the session's own scratchpad past the tripwire is a plain refusal to leave it whole", () => {
+    const roots = away()
+    const pad = join(roots.data, "scratchpad", opts.session)
+    truncateSync(file(join(pad, "cache.bin"), ""), 2 * 1024 ** 3 + 1)
+    expect(quarantine(pad, opts, roots, { now: NOW })).toEqual({
+      kind: "refused",
+      refused: `${pad} holds over 5000 files or 2 GB, past the tripwire: leave it in place whole, never split, for the nightly clean (scratch/) or your lead's cleanup (scratchpad/)`,
+    })
+  })
+
+  test("an ended session's scratchpad moves whole past 5,000 files and comes back", () => {
+    const roots = away()
+    const roster = file(join(roots.root, "roster.json"), JSON.stringify({ agents: [] }))
+    const pad = many(join(roots.data, "scratchpad", "q1w2e3-tester"))
+    const moved = quarantine(pad, { ...opts, ended: { live: ["working"], roster } }, roots, {
+      now: NOW,
+    }) as Quarantined
+    expect(moved).toMatchObject({ files: LIMITS.files + 1 })
+    expect(restore(moved.id, roots)).toEqual({ path: pad })
+    expect(existsSync(join(pad, "0"))).toBe(true)
+  })
+})
+
+// #3035: a --sandbox session's memory settings file carries spawn.sh's sandbox tag, and the exemption named the untagged file alone
+describe("a session's own settings files", () => {
+  const SPAWN = readFileSync(join(import.meta.dir, "../../../../scripts/spawn.sh"), "utf8")
+
+  test("each name spawn.sh builds for one session is that session's own, and another's is refused", () => {
+    const roots = machine()
+    const data = join(roots.home, ".playground")
+    const names = [
+      `factory-settings-400k-memory-${opts.session}.json`,
+      `factory-settings-sandbox-closed-400k-memory-${opts.session}.json`,
+      `factory-settings-sandbox-closed-400k-${opts.session}.json`,
+      `factory-settings-glm-sandbox-closed-400k-memory-${opts.session}.json`,
+    ]
+    for (const name of names) {
+      const own = file(join(data, name), "{}")
+      expect(isProtected(own, roots, opts.session)).toBeNull()
+      expect(isProtected(own, roots, "a4b5c6-worker")).toBeString()
+    }
+    for (const name of [
+      "factory-settings-sandbox-closed-400k-memory-a4b5c6-worker.json",
+      "factory-settings-sandbox-closed-400k.json",
+      "factory-settings-manager-400k.json",
+    ])
+      expect(isProtected(file(join(data, name), "{}"), roots, opts.session)).toBeString()
+  })
+
+  test("a --sandbox session's memory note goes, as the untagged one's does", () => {
+    const roots = machine()
+    const data = join(roots.home, ".playground")
+    const memory = join(data, "memory", "worker-b")
+    file(
+      join(data, `factory-settings-sandbox-closed-400k-memory-${opts.session}.json`),
+      JSON.stringify({ autoMemoryDirectory: memory, autoMemoryEnabled: true }),
+    )
+    expect(isProtected(file(join(memory, "a-note.md"), "note"), roots, opts.session)).toBeNull()
+  })
+
+  test("the names are the per-session settings files spawn.sh builds, read from one list", () => {
+    const built = [...SPAWN.matchAll(/BUILT="\$DATA\/(factory-settings-[^"]*-\$NAME\.json)"/g)].map(
+      ([, name]) => name,
+    )
+    expect(built).toEqual(SESSION_SETTINGS.map((form) => form.spawn))
+  })
+})
+
+// #2946: an unfinished model download leaves one .incomplete file under .cache/huggingface/download/, which no card could remove
+describe("an unfinished download's .incomplete file", () => {
+  const card = "11111111-2222-3333-4444-555555555555"
+
+  test("counts as weights under ~/models or a recorded folder, at any depth below download/", () => {
+    const roots = machine()
+    const recorded = join(roots.home, "probe-local-model", "gguf")
+    const folders = [recorded]
+    for (const path of [
+      join(recorded, ".cache", "huggingface", "download", "a.incomplete"),
+      join(recorded, ".cache", "huggingface", "download", "x", "y", "b.incomplete"),
+      join(roots.home, "models", ".cache", "huggingface", "download", "c.incomplete"),
+    ])
+      expect(isWeights(file(path, "part"), roots.home, folders)).toBe(true)
+  })
+
+  test("a .incomplete elsewhere, under another root, the .cache folder, a lock or metadata file and a symlink stay out", () => {
+    const roots = machine()
+    const recorded = join(roots.home, "probe-local-model", "gguf")
+    const folders = [recorded]
+    const download = join(recorded, ".cache", "huggingface", "download")
+    const real = file(join(download, "a.incomplete"), "part")
+    const link = join(download, "link.incomplete")
+    symlinkSync(real, link)
+    for (const path of [
+      file(join(recorded, "stray.incomplete"), "part"),
+      file(join(roots.home, "other", ".cache", "huggingface", "download", "d.incomplete"), "part"),
+      join(recorded, ".cache"),
+      file(join(download, "a.lock"), ""),
+      file(join(download, "a.metadata"), ""),
+      link,
+    ])
+      expect(isWeights(path, roots.home, folders)).toBe(false)
+  })
+
+  test("an approved .incomplete is deleted at its exact size", () => {
+    const roots = machine()
+    const recorded = join(roots.home, "probe-local-model", "gguf")
+    const part = file(
+      join(recorded, ".cache", "huggingface", "download", "a.incomplete"),
+      "partial",
+    )
+    expect(
+      deleteWeights(
+        part,
+        { approved: { bytes: 7, card }, folders: [recorded], reason: "t", session: "shell" },
+        roots,
+        NOW,
+      ),
+    ).toEqual({ size: 7 })
+    expect(existsSync(part)).toBe(false)
   })
 })
