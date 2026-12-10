@@ -2,7 +2,7 @@
 # run-slot.sh <who> [--model-bound] [--after <pid>] -- <command> [args...]: run one heavy run (a suite, a type check, Checks, a build) holding one of the machine's run slots.
 # A --model-bound run (one that mostly waits on a model, such as a parity replay) takes run-slot-model-<n> instead, at most slots.modelBound at once (model_cap, below), counted apart from the CPU slots and their queue.
 # It takes ops/run-slot, run-slot-2, run-slot-3 or run-slot-4 by mkdir, as the load rules (lanes_open) open them and its size's load units fit, waiting and
-# retrying while none does; writes "<who> <its own pid> <iso> <units> <size>" to the slot's .holder file beside it
+# retrying while none does; writes "<who> <its own pid> <iso> <units> <size>" to the slot's .holder file beside it, then a touched set's file count when the run names one (RUN_SLOT_FILES)
 # (a quick lane writes "<who> <pid> <iso>", the clone lane adding its two checkouts, clone_ends); runs the command as its
 # child, in a new session and process group, which RUN_SLOT_HELD tells "<slot> <pid>" so it can give the slot back early (giveBackSlot);
 # and gives the slot back (rmdir) however it ends: success, failure or a signal. A holder whose
@@ -1473,6 +1473,9 @@ read -r SIZE UNITS <<EOF
 $(size_of "$WHO")
 EOF
 case "$UNITS" in 1|2|3) ;; *) SIZE=medium UNITS=2 ;; esac
+# the touched set's file count touched-green names (RUN_SLOT_FILES), on this run's ticket and holder line, which big_set_held reads; empty for any other run
+FILES=${RUN_SLOT_FILES:-}
+case "$FILES" in *[!0-9]*) FILES= ;; esac
 # a ticket's units come from the run, so a light run from a big session ranks as small; a suite or a full build keeps its session's size
 HEAVY=
 heavy_build "$@" && HEAVY=1
@@ -1568,8 +1571,8 @@ ticket() {
   TICKET="$QUEUE/$(python3 -I -c 'import time; print(time.time_ns())')-$$-$WHO"
   # "s2" marks a waiter that can take run-slot-2 in single-slot mode (#i162); an empty ticket is an older copy that takes run-slot only.
   # Then its rank (class and units, 01 to 23), units and size, which order the queue, and ask for the owner's own ask, which an older copy ignores
-  # then ask or -, and the second it first asked at, which a reread's new ticket keeps (load5_held)
-  echo "s2 $CLASS$UNITS $UNITS $SIZE ${ASK:--} $ASKED" > "$TICKET"
+  # then ask or -, the second it first asked at, which a reread's new ticket keeps (load5_held), and a touched set's file count when it names one (big_set_held)
+  echo "s2 $CLASS$UNITS $UNITS $SIZE ${ASK:--} $ASKED${FILES:+ $FILES}" > "$TICKET"
 }
 ticket
 # A pinned ticket keeps its place by age: one with no rank, from an older copy or local CI (plain "s2", or empty), which no newer ticket
@@ -1662,10 +1665,10 @@ first_waiter() {
     f=; read -r f 2>/dev/null < "$QUEUE/$t" || :
     [ "$mode" = s2 ] && [ -z "$f" ] && continue
     set -- $f
-    if unit_fits "${2:-22}" "${3:-2}" "${4:-medium}" "${t#*-*-}" "$c" "$held" "" "$lu" "$holder"; then echo "$t"; return; fi
+    if ! big_set_held "${7:-}" && unit_fits "${2:-22}" "${3:-2}" "${4:-medium}" "${t#*-*-}" "$c" "$held" "" "$lu" "$holder"; then echo "$t"; return; fi
     [ "$p" = 1 ] || continue
     [ -n "${2:-}" ] && read -r pc pl <<< "$(passer_units "$t")"
-    if [ -z "${2:-}" ] || unit_fits "$2" "${3:-2}" "${4:-medium}" "${t#*-*-}" "$c" $((held - pc)) "$pl" "$lu" "$holder"; then echo "$t"; return; fi
+    if ! big_set_held "${7:-}" && { [ -z "${2:-}" ] || unit_fits "$2" "${3:-2}" "${4:-medium}" "${t#*-*-}" "$c" $((held - pc)) "$pl" "$lu" "$holder"; }; then echo "$t"; return; fi
     [ -n "$blocked" ] || blocked=$t
   done <<< "$list"
   [ -z "$blocked" ] || echo "$blocked"
@@ -2379,6 +2382,22 @@ org_lane() {
   for s in run-slot run-slot-2 run-slot-3 run-slot-4; do [ -d "$OPS/$s" ] && n=$((n + 1)); done
   [ $(($2 / 2 - n)) -ge 2 ]
 }
+# whether a touched set of $1 files waits (PG-3482, 10 Dec 14:09Z: four sets of 155 to 192 files started together over the cores and each went red on time bounds after about 1,650 s): a set of BIG_SET files or more, while another such set holds a CPU slot and load5 reads over the core count (clone_brake's); a smaller set, a run that names none, and any set at load5 at or under the cores go as before
+BIG_SET=100
+big_set_held() {
+  local s pid f
+  case "${1:-}" in '' | *[!0-9]*) return 1 ;; esac
+  [ "$1" -ge "$BIG_SET" ] || return 1
+  for s in run-slot run-slot-2 run-slot-3 run-slot-4; do
+    [ -d "$OPS/$s" ] || continue
+    pid= f=; read -r _ pid _ _ _ f _ 2>/dev/null < "$OPS/$s.holder"
+    case "$pid:$f" in *[!0-9:]* | :* | *:) continue ;; esac
+    [ "$f" -ge "$BIG_SET" ] && alive "$pid" || continue
+    loadavg | awk -v c="$(clone_brake)" '{ exit !($3 > c) }'
+    return
+  done
+  return 1
+}
 # whether a run of $2 units fits beside $1 held within a limit of $3; any run fits while no slot is held, so a big run still starts on a quiet machine
 fits() { [ "$1" -eq 0 ] || [ $(($1 + $2)) -le "$3" ]; }
 reserve() { local r=$(($1 / 4)); [ "$r" -ge 1 ] && echo "$r" || echo 1; }
@@ -2816,7 +2835,7 @@ if [ -n "$CAN_TAKE" ]; then
   exit
 fi
 
-WAIT_FROM=$SECONDS FAT=0 QAT=0 UAT=0 BAT=0 SAT=0
+WAIT_FROM=$SECONDS FAT=0 HAT=0 QAT=0 UAT=0 BAT=0 SAT=0
 # a waiter that is not at the head and has waited past the backlog line polls at twice POLL (issue 1338)
 case "$POLL" in *[!0-9]*) SLOW_POLL=$POLL ;; *) SLOW_POLL=$((2 * POLL)) ;; esac
 nap() { if [ "$LOOKER" = 0 ] && [ "$waited" -ge "$BACKLOG_WAIT" ]; then sleep "$SLOW_POLL"; else sleep "$POLL"; fi; }
@@ -2874,6 +2893,11 @@ while :; do
     sleep "$POLL"
     continue
   fi
+  if big_set_held "$FILES"; then
+    if [ "$waited" -ge "$HAT" ]; then echo "run-slot.sh: waiting for the set of $BIG_SET or more test files that holds a slot, since load5 is over the $(clone_brake) cores" >&2; HAT=$(((waited / 300 + 1) * 300)); fi
+    sleep "$POLL"
+    continue
+  fi
   if added=$(burst_held); then
     BURST=1
     if [ "$waited" -ge "$BAT" ]; then echo "run-slot.sh: waiting for the load to show the $added run(s) the last minute added" >&2; BAT=$(((waited / 300 + 1) * 300)); fi
@@ -2893,7 +2917,7 @@ while :; do
     fi
     if mkdir "$OPS/$s" 2>/dev/null; then
       SLOT="$OPS/$s"
-      echo "$WHO $$ $(date -u +%FT%TZ) $UNITS $SIZE" > "$SLOT.holder"
+      echo "$WHO $$ $(date -u +%FT%TZ) $UNITS $SIZE${FILES:+ $FILES}" > "$SLOT.holder"
       [ -n "$TICKET" ] && rm -f "$TICKET" && TICKET=""
       break 2
     fi

@@ -174,7 +174,7 @@ export const markGreen = async (io: MarkIo): Promise<number> => {
       `touched-green: a docs-only head runs ${files.length} of ${touched.length} touched tests`,
     )
   for (const chunk of chunksOf(files, io.timings())) {
-    const run = await io.tests(chunk)
+    const run = await io.tests(chunk, files.length)
     const code = run.code === 0 ? 0 : await retried(io, chunk, run)
     if (code !== 0) {
       console.error(`touched-green: a touched test is red at ${head.slice(0, 7)}; no mark written`)
@@ -215,7 +215,7 @@ if (import.meta.main) {
       dirty: () => git("-C", top, "status", "--porcelain") !== "",
       gitDir,
       head: () => git("-C", top, "rev-parse", "HEAD"),
-      tests: async (files) => {
+      tests: async (files, set) => {
         const child = Bun.spawn(
           [
             join(homedir(), ".playground/ops/run-slot.sh"),
@@ -228,7 +228,11 @@ if (import.meta.main) {
             "test:file",
             ...files,
           ],
-          { stderr: "pipe", stdout: "pipe" },
+          {
+            env: set === undefined ? process.env : { ...process.env, RUN_SLOT_FILES: String(set) },
+            stderr: "pipe",
+            stdout: "pipe",
+          },
         )
         // shown as it runs, and kept for the retry to read
         const tee = async (stream: ReadableStream<Uint8Array>, to: NodeJS.WriteStream) => {
