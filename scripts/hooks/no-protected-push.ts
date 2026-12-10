@@ -1006,7 +1006,7 @@ async function inspect(
         parsed.xargs &&
         SEARCHERS.has(name) &&
         nested === -1 &&
-        args.some((a) => /(^|[\s=/])gh(\s|$)/.test(a.value))
+        args.some((a) => /(^|[^\w.-])gh($|[^\w.-])/.test(a.value))
       )
         return gateRefusal(name)
       // op run and uv run, which the sessions' own calls put gh behind under xargs, run it, so their input readings are judged; one run-slot.sh's reading already holds is judged there

@@ -12372,7 +12372,7 @@ async function inspect3(raw, environment, checkout) {
       const nested = PRINTERS.has(name) ? -1 : args.findIndex((a) => program(a.value) === "gh");
       const after = nested === -1 ? [] : args.slice(nested + 1);
       const same = (other) => other.length === after.length && other.every((w, k) => w.value === after[k].value);
-      if (parsed.xargs && SEARCHERS.has(name) && nested === -1 && args.some((a) => /(^|[\s=/])gh(\s|$)/.test(a.value)))
+      if (parsed.xargs && SEARCHERS.has(name) && nested === -1 && args.some((a) => /(^|[^\w.-])gh($|[^\w.-])/.test(a.value)))
         return gateRefusal(name);
       const runner = RUNNERS3.has(name) && args.some((a) => a.value === "run");
       if (nested !== -1 && !ghCalls.some((c) => same(c.args))) {
