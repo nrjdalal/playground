@@ -115,11 +115,12 @@ const beatOf = (data: string) =>
 const cursorOf = (data: string) =>
   JSON.parse(readFileSync(join(data, "ops", "peer-relay", `${PEER.name}.json`), "utf8"))
 
-// One link between the two folders, held until stop is called; told holds what it told Ops.
+// One link between the two folders, held until stop is called; told holds what it told Ops, and upped settles on the link's own up, or fails naming its why if it ends first, so no wait for it reads the clock a loaded shard stretches (#3355).
 const hold = (here: string, far: Far, replyMs = 5_000) => {
   const told: string[] = []
   const stop = new AbortController()
   let up = false
+  const on = Promise.withResolvers<void>()
   const done = link({
     data: here,
     far,
@@ -128,9 +129,19 @@ const hold = (here: string, far: Far, replyMs = 5_000) => {
     pollMs: 20,
     replyMs,
     signal: stop.signal,
-    up: () => (up = true),
+    up: () => {
+      up = true
+      on.resolve()
+    },
   })
-  return { done, isUp: () => up, stop: () => stop.abort(), told }
+  const upped = () =>
+    Promise.race([
+      on.promise,
+      done.then((why) => {
+        if (!up) throw new Error(`the link ended before it was up: ${why}`)
+      }),
+    ])
+  return { done, isUp: () => up, stop: () => stop.abort(), told, upped }
 }
 
 describe("the ops-peer queue (PG-2444)", () => {
@@ -192,7 +203,7 @@ describe("ops-peer-relay copies lines both ways (PG-2444)", () => {
   test("each machine's new lines reach the other once, a copied line never goes back, and a line there keeps its at", async () => {
     const { here, there } = machines("both")
     const link1 = hold(here, agentFar(there))
-    await until(link1.isUp, 10_000, "link up")
+    await link1.upped()
     const out = line("to there", "2026-11-16T20:00:01Z", "probe-b")
     const back = line("to here", "2026-11-16T20:00:02Z", "probe-a")
     write(here, out)
@@ -218,7 +229,7 @@ describe("ops-peer-relay copies lines both ways (PG-2444)", () => {
     const { here, there } = machines("read-past")
     // an 80 ms hold between the far's hello and its start read makes the link go up first, then the line lands after the far reads its start.
     const link1 = hold(here, agentFar(there, "end", 80))
-    await until(link1.isUp, 10_000, "link up")
+    await link1.upped()
     const out = line("to there", "2026-11-16T20:00:01Z", "probe-b")
     const back = line("to here", "2026-11-16T20:00:02Z", "probe-a")
     write(here, out)
@@ -243,7 +254,7 @@ describe("ops-peer-relay copies lines both ways (PG-2444)", () => {
   test("a line written while the link is down arrives once after it, through the cursor on each side", async () => {
     const { here, there } = machines("drop")
     const first = hold(here, agentFar(there))
-    await until(first.isUp, 10_000, "link up")
+    await first.upped()
     const before = line("before the drop")
     write(here, before)
     const sent = Buffer.byteLength(`${JSON.stringify(before)}\n`)
@@ -296,7 +307,7 @@ describe("ops-peer-relay copies lines both ways (PG-2444)", () => {
     const { here, there } = machines("kill")
     let far: Far | undefined
     const held = hold(here, (far = agentFar(there)))
-    await until(held.isUp, 10_000, "link up")
+    await held.upped()
     far!.kill()
     expect(await held.done).toMatch(/^ssh to me@spark-b ended with code|^ssh said:/)
   })
@@ -305,7 +316,7 @@ describe("ops-peer-relay copies lines both ways (PG-2444)", () => {
     const { here, there } = machines("bad")
     await Bun.write(queueOf(there), "")
     const held = hold(here, agentFar(there))
-    await until(held.isUp, 10_000, "link up")
+    await held.upped()
     appendFileSync(
       queueOf(there),
       `${JSON.stringify({ ...line("big"), text: "x".repeat(17 * 1024) })}\n`,
@@ -382,16 +393,37 @@ describe("ops-peer-relay copies lines both ways (PG-2444)", () => {
 
   // The far end reads the line and drops it unwritten, so it never acks: the local cursor stays before the line, and the next link sends it again.
   const HI = `echo '{"hello":"ops-peer-relay","version":1}'; echo '{"end":0}'`
+  // The link starts once the far end's hello and start are in, so its reply window, which bounds both, holds no bash start a loaded shard stretches past 0.3 s (#3355); the far that ends gets the default window, so its exit, not the window, ends the link.
+  const said = async (script: string): Promise<Far> => {
+    const far = shFar(script)
+    const reads = far.stdout[Symbol.asyncIterator]()
+    const head: Uint8Array[] = []
+    while (head.reduce((n, chunk) => n + chunk.filter((byte) => byte === 10).length, 0) < 2) {
+      const next = await reads.next()
+      if (next.done) break
+      head.push(next.value)
+    }
+    const stdout = async function* () {
+      yield* head
+      for (let next = await reads.next(); !next.done; next = await reads.next()) yield next.value
+    }
+    return { ...far, stdout: stdout() }
+  }
   test.each([
-    ["never answers", `${HI}; read line; sleep 5`, "wrote no answer for a line within 0.3s"],
-    ["ends before it answers", `${HI}; read line; exit 0`, "ssh to me@spark-b ended with code 0"],
+    ["never answers", `${HI}; read line; sleep 5`, 300, "wrote no answer for a line within 0.3s"],
+    [
+      "ends before it answers",
+      `${HI}; read line; exit 0`,
+      undefined,
+      "ssh to me@spark-b ended with code 0",
+    ],
   ])(
     "a far end that %s keeps the local cursor before the line, and the next link sends it",
-    async (_, script, why) => {
+    async (_, script, replyMs, why) => {
       const { here, there } = machines(`unacked-${_.replaceAll(" ", "-")}`)
       writeFileSync(queueOf(here), "")
-      const first = hold(here, shFar(script), 300)
-      await until(first.isUp, 10_000, "link up")
+      const first = hold(here, await said(script), replyMs)
+      await first.upped()
       const kept = line("not yet written there")
       write(here, kept)
       expect(await first.done).toContain(why)
