@@ -160,7 +160,7 @@ test("a pull that changes an org's script folder installs it under ops at the ne
     ["push", "-q", "origin", "HEAD:main"],
   ])
     Bun.spawnSync(["git", "-C", other, ...args])
-  await syncExtensions({ data, only: "acme", run })
+  const lines = await syncExtensions({ data, only: "acme", run })
   const ops = join(data, "ops", "watch")
   const revision = extGit(scopeDir(data, "acme"), [
     "log",
@@ -173,6 +173,7 @@ test("a pull that changes an org's script folder installs it under ops at the ne
     `${revision.out.trim()}\n`,
   )
   expect(readFileSync(join(ops, "run.sh"), "utf8")).toBe("echo two\n")
+  expect(lines.at(-1)).toBe("installed under ops: watch/run.sh, watch/.revision")
 })
 
 test("a public repository is refused and nothing is pushed there, while the other scopes still sync", async () => {
