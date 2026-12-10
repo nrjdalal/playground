@@ -6181,7 +6181,7 @@ var JOBS = {
     ]
   },
   "ops-session-resume": launchd("ops-session-resume", {
-    description: "Queues a carry-on line for each factory session once its usage limit resets.",
+    description: "Moves each factory session off an account a usage limit holds to the next account with room, and queues a carry-on line for each one whose limit resets.",
     schedule: { every: 60 }
   }),
   "ops-sweep": terminal("ops-sweep", bunJob("ops-sweep"), {
@@ -6189,7 +6189,7 @@ var JOBS = {
     schedule: { every: 300 }
   }),
   "ops-tick": launchd("ops-tick", {
-    description: "The factory's timed beats: the roll gate, the tick, the usage-limit watch and the sweeps.",
+    description: "The factory's timed beats: the roll gate, the tick and the sweeps.",
     schedule: { every: 60 }
   }),
   "ops-tunnel": terminal("ops-tunnel", `${bunJob("ops-tunnel")} --data {data}`, {
