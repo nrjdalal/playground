@@ -718,7 +718,7 @@ test("slotted puts the build behind run-slot.sh under the name given, and leaves
   expect(prebuild.slotted(argv, "abc1de-worker", {}, null)).toEqual(argv)
 })
 
-// run-slot ranks a run, picks it for a priority and spares it under focus by its session's name, and records the name of each named run from a worktree as that worktree's owner, which a prebuild-<worktree> name would overwrite with a name it knows no session by
+// run-slot ranks a run, picks it for a priority and spares it under focus by its session's name, and records the name of each named run from a worktree as that worktree's owner, so a build asked as prebuild-<worktree>, a name it knows no session by, loses that session's class and window
 test("slotWho names the session run-slot records as the worktree's owner, and prebuild-<worktree> with no record, an empty one, or one that names no session (PG-3212)", () => {
   const ops = mkdtempSync(join(tmpdir(), "prebuild-ops-"))
   try {
