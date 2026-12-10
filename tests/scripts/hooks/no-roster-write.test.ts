@@ -340,26 +340,26 @@ describe("roster.ts and every read run", () => {
     "ksh -c 'rm -f $1' _ '{/tmp/a,/tmp/w/roster.json}'",
     // a word holding a brace binds nothing, quoted or not, so a read through it still runs
     `ksh -c 'cat "$1"' _ '{/tmp/a,${ROSTER}}'`,
-    // zsh's and fish's closed list of parameter spellings, on a scratch folder, and a read through each naming the roster
+    // zsh's and fish's parameter spellings, on a scratch folder, and a read through each naming the roster
     "zsh -c 'echo x > $~1' _ /tmp/w/roster.json",
     "zsh -c 'rm -f ${~1} $=1 $^1' _ /tmp/w/roster.json",
     "fish -c 'echo x > $argv[1]' /tmp/w/roster.json",
     "fish -c 'rm -f $argv[2] $argv' /tmp/a /tmp/w/roster.json",
     `zsh -c 'cat $~1 \${~1} $=1 $^1' _ ${ROSTER}`,
     `fish -c 'cat $argv[1] $argv' ${ROSTER}`,
-    // a spelling off the closed list, or a shell that binds none, with no guarded file among its words
+    // a spelling the reader leaves unread, or a shell that binds none, with no guarded file among its words
     "csh -c 'rm -f $argv[1]' /tmp/w/roster.json",
     "zsh -c 'rm -f ${(e)1} $#1 $+1' _ /tmp/w/roster.json",
     "fish -c 'rm -f $argv[-1] $argv[1..2]' /tmp/a /tmp/w/roster.json",
     "fish -c 'set i 2; rm -f $argv[$i]' /tmp/a /tmp/w/roster.json",
     "tcsh -c 'echo x > $1' /tmp/w/roster.json",
     "zsh -c 'rm -f $=1 $~1' _ '/tmp/a /tmp/w/roster.js?n'",
-    // an expansion that continues past its closed-list form, or fish's init or long command form, with no guarded file among its words
+    // an expansion that continues past a plain form, or fish's init or long command form, with no guarded file among its words
     "zsh -c 'rm -f $1:a $~1[1,-1] $@[1] ${1:-/tmp/a}' _ /tmp/w/roster.json",
     "fish -c 'rm -f {$argv[1]} $argv[1][1]' /tmp/w/roster.json",
     "fish -C 'set argv x' -c 'rm -f $argv[1]' /tmp/w/roster.json",
     "fish --init-command='set argv x' --command='rm -f $argv[1]' /tmp/w/roster.json",
-    // a closed-list form followed by text that does not continue it still reads as its parameter
+    // a plain form followed by text that does not continue it still reads as its parameter
     `zsh -c 'cat $1/x "$~1"' _ ${ROSTER}`,
     // round 1's forms with no guarded file among their words, and a reader through each naming the roster
     "find /tmp/w -name roster.json -exec zsh -c 'rm -f $=@' zsh {} +",

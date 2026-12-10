@@ -3625,20 +3625,8 @@ var FISH_SPELLINGS = [
   [/\$argv\[([1-9])\]/g, (_, n) => `\${${n}}`],
   [/\$argv(?![\w[])/g, () => "$@"]
 ];
-var READS_PARAMETER = /\$(?:\{?[\d@*])/;
 var binder = (name, args) => name !== "fish" || args[0]?.value === "-c" && !args.slice(2).some((w) => w.value.startsWith("-")) ? name : "";
 var spelled = (name, script) => name === "fish" ? FISH_SPELLINGS.reduce((text, [from, to]) => text.replace(from, (...m) => to(...m)), script) : script;
-function plainPositionals(name, script) {
-  const alone = (start, end) => !/[{$]/.test(script[start - 1] ?? "") && !/[[:\d]/.test(script[end] ?? "");
-  if (name === "fish")
-    return [...script.matchAll(/argv\b/g)].every(({ index: i }) => {
-      const form = /^argv(?:\[[1-9]\])?/.exec(script.slice(i))[0];
-      return script[i - 1] === "$" && alone(i - 1, i + form.length);
-    });
-  if (/\bargv\b/.test(script))
-    return false;
-  return [...script.matchAll(/\$(?:\{([^}]*)\}|[~=^+#]*(?:\d+|[@*]))/g)].every(({ 0: whole, 1: body, index: i }) => body === undefined ? /^\$(?:\d|[@*])$/.test(whole) && alone(i, i + whole.length) : !/[\d@*]/.test(body) || /^(?:\d|[@*])$/.test(body) && alone(i, i + whole.length));
-}
 function bindable(name, cmd, env, script, values) {
   const known = { ...env.known };
   for (const key of [...DIGIT_PARAMETERS, "@", "*"])
@@ -3646,7 +3634,7 @@ function bindable(name, cmd, env, script, values) {
   const setsIFS = env.vars.has("IFS") || cmd.words.some((w) => /^IFS\+?=/.test(w.value));
   return (NUMBERS_FROM_ZERO.has(name) || name === "fish") && !setsIFS && !script.includes(UNKNOWN) && !values.some((v) => SPLITS.test(v)) && !movesPositionals(script, { ...env, known });
 }
-function unreadParameters(name, cmd, env, args) {
+function handedWords(name, cmd, args) {
   if (name !== "zsh" && name !== "fish")
     return;
   const prefix = cmd.words.filter((w) => /^\w+=/.test(w.value));
@@ -3659,12 +3647,7 @@ function unreadParameters(name, cmd, env, args) {
   if (!inline || !operand)
     return;
   const after = args.slice(args.indexOf(operand) + 1);
-  if (!after.length)
-    return;
-  const script = spelled(name, operand.value);
-  const values = after.slice(0, DIGIT_PARAMETERS.length).map((w) => w.value);
-  const unread = !plainPositionals(name, operand.value) || values.some(marked) || READS_PARAMETER.test(script) && !bindable(name, cmd, env, script, values);
-  if (unread)
+  if (after.length)
     return { scripts: [operand.value], words: [...prefix, ...after] };
 }
 var MOVING_ASSIGNMENT = /^(?:argv|BASH_ARGV0|\d+)(?:\[[^\]]*\])?\+?=/;
@@ -20702,14 +20685,17 @@ async function judgeBash(command, cwd, environment, { file, noun, refuse }) {
       w,
       ...w.value.split(/\s+/).filter(Boolean).map((value) => ({ glob: /[*?[]/.test(value), quoted: false, value }))
     ];
-    return namesRoster(w.value, targets, file) || /^~[^/]/.test(w.value) && basename12(w.value) === base || marked(w.value) && builtToward(w, at) || reads.some((r) => holdsWord(r, at) || writes(r, at) || r.value.includes("/") && ownFolder({ ...r, glob: false, value: dirname11(r.value) }, at));
+    return namesRoster(w.value, targets, file) || /^~[^/]/.test(w.value) && basename12(w.value) === base || marked(w.value) && builtToward(w, at) || reads.some((r) => holdsWord(r, at) || writes(r, at) || r.value.includes("/") && ownFolder({ ...r, glob: false, value: dirname11(r.value) }, at) || !!pathsOf(r, at)?.some(({ path }) => targets.some((t) => t.startsWith(resolve14(path).toLowerCase()))));
   };
   const mayWrite = async ({ scripts, words }, at) => {
     if (scripts.some((s) => /\$\{?[~=^+#]*~/.test(s)) && words.some((w) => w.value.includes("(")))
       return true;
+    const all = (list) => list.flatMap((c) => [c, ...all(c.inner?.() ?? [])]);
+    if (scripts.some((s) => all(lex(s, at.known).commands).some((c) => c.redirects.some((r) => r.op.includes(">")))))
+      return true;
     let found = false;
-    const note = async (c, p) => {
-      if (c.redirects.some((r) => r.op.includes(">")) || !READERS4.has(toolOf(p.name)))
+    const note = async (_, p) => {
+      if (!READERS4.has(toolOf(p.name)))
         found = true;
       return;
     };
@@ -20721,9 +20707,9 @@ async function judgeBash(command, cwd, environment, { file, noun, refuse }) {
   const visit = async (cmd, parsed, at) => {
     const { name, xargs } = parsed;
     if (SHELLS.has(program(name))) {
-      const unread = unreadParameters(program(name), cmd, at, parsed.args);
-      if (unread && await mayWrite(unread, at) && unread.words.some((w) => reachesFile(w, at)))
-        return refuse(`a -c script handed ${noun} through a parameter it cannot read`);
+      const handed = handedWords(program(name), cmd, parsed.args);
+      if (handed && await mayWrite(handed, at) && handed.words.some((w) => reachesFile(w, at)))
+        return refuse(`a zsh or fish -c script that may write, handed ${noun}`);
       if (!execs.has(parsed))
         return;
     }

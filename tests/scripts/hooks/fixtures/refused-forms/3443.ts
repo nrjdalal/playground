@@ -2,7 +2,7 @@ import { homedir } from "node:os"
 
 import type { Group } from "./_shared"
 
-// The forms #3443 names: a -c script handed the roster in a parameter it spells as zsh or fish does, read through the closed list of spellings, and one it spells off that list or under a shell that binds none, refused as unread; rows are data, as refused-forms.ts says.
+// The forms #3443 names and those its review found: a zsh or fish -c script that may write, handed the roster in a word any spelling of a parameter may read, refused, failing closed; rows are data, as refused-forms.ts says.
 export const groups: Group[] = [
   {
     folders: ["process tmp"],
@@ -57,27 +57,27 @@ export const groups: Group[] = [
         `tcsh -c 'echo x > $1' ${homedir()}/.playground/roster.json`,
       ],
       [
-        "zsh's ${(e)1}, a spelling off the closed list, a forced removal of the roster",
+        "zsh's ${(e)1}, a spelling the reader leaves unread, a forced removal of the roster",
         `zsh -c 'rm -f \${(e)1}' _ ${homedir()}/.playground/roster.json`,
       ],
       [
-        "zsh's $#1, a spelling off the closed list, a forced removal beside the roster's word",
+        "zsh's $#1, a spelling the reader leaves unread, a forced removal beside the roster's word",
         `zsh -c 'rm -f $#1' _ ${homedir()}/.playground/roster.json`,
       ],
       [
-        "zsh's $+1, a spelling off the closed list, a forced removal beside the roster's word",
+        "zsh's $+1, a spelling the reader leaves unread, a forced removal beside the roster's word",
         `zsh -c 'rm -f $+1' _ ${homedir()}/.playground/roster.json`,
       ],
       [
-        "fish's $argv[-1], an index off the closed list, a forced removal of the roster",
+        "fish's $argv[-1], an index the reader leaves unread, a forced removal of the roster",
         `fish -c 'rm -f $argv[-1]' /tmp/a ${homedir()}/.playground/roster.json`,
       ],
       [
-        "fish's $argv[1..2], a range off the closed list, a forced removal of the roster",
+        "fish's $argv[1..2], a range the reader leaves unread, a forced removal of the roster",
         `fish -c 'rm -f $argv[1..2]' /tmp/a ${homedir()}/.playground/roster.json`,
       ],
       [
-        "fish's $argv[$i], an index off the closed list, a forced removal of the roster",
+        "fish's $argv[$i], an index the reader leaves unread, a forced removal of the roster",
         `fish -c 'set i 2; rm -f $argv[$i]' /tmp/a ${homedir()}/.playground/roster.json`,
       ],
       [

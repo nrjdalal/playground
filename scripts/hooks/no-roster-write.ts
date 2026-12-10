@@ -7,6 +7,7 @@ import { dataDirOf } from "../../packages/env/src/data-dir"
 import { eachInput } from "./codex"
 import {
   type Command,
+  handedWords,
   knownVariables,
   lex,
   marked,
@@ -19,7 +20,6 @@ import {
   type Env,
   type Parsed,
   UNKNOWN,
-  unreadParameters,
   varsSince,
   type Visit,
   visible,
@@ -549,7 +549,7 @@ async function judgeBash(
     if (items.length > ITEMS) return unseenReach() ? put([unseenRoster]) : []
     return items.length ? put(items) : []
   }
-  // Whether a word handed to an unread parameter may reach the file: it names it, a zsh named folder (`~-`) ends in its name, its known part is built toward it, or, as written or as an unquoted read splits and globs it, it is the file, a folder holding it or a name beside it
+  // Whether a word handed to a zsh or fish script may reach the file: it names it, a zsh named folder (`~-`) ends in its name, its known part is built toward it, or, as written or as an unquoted read splits and globs it, it is the file, a folder holding it, a name beside it or a leading part of its path (`~/.play`, which `$~1ground/roster.json` completes)
   const reachesFile = (w: Word, at: Env) => {
     const reads: Word[] = [
       w,
@@ -566,17 +566,28 @@ async function judgeBash(
         (r) =>
           holdsWord(r, at) ||
           writes(r, at) ||
-          (r.value.includes("/") && ownFolder({ ...r, glob: false, value: dirname(r.value) }, at)),
+          (r.value.includes("/") &&
+            ownFolder({ ...r, glob: false, value: dirname(r.value) }, at)) ||
+          !!pathsOf(r, at)?.some(({ path }) =>
+            targets.some((t) => t.startsWith(resolve(path).toLowerCase())),
+          ),
       )
     )
   }
-  // Whether a script handed an unread parameter may write: zsh's `~` globs a word holding a qualifier, which runs code, or a command of it runs a program off READERS, one the hook cannot name, or a redirect that writes
+  // Whether a zsh or fish script may write: zsh's `~` globs a word holding a qualifier, which runs code, a command of it, a builtin's or a bare one too, has a redirect that writes, or one runs a program off READERS, one the hook cannot name
   const mayWrite = async ({ scripts, words }: { scripts: string[]; words: Word[] }, at: Env) => {
     if (scripts.some((s) => /\$\{?[~=^+#]*~/.test(s)) && words.some((w) => w.value.includes("(")))
       return true
+    const all = (list: Command[]): Command[] => list.flatMap((c) => [c, ...all(c.inner?.() ?? [])])
+    if (
+      scripts.some((s) =>
+        all(lex(s, at.known).commands).some((c) => c.redirects.some((r) => r.op.includes(">"))),
+      )
+    )
+      return true
     let found = false
-    const note: Visit = async (c, p) => {
-      if (c.redirects.some((r) => r.op.includes(">")) || !READERS.has(toolOf(p.name))) found = true
+    const note: Visit = async (_, p) => {
+      if (!READERS.has(toolOf(p.name))) found = true
       return undefined
     }
     for (const script of scripts)
@@ -587,11 +598,11 @@ async function judgeBash(
   const execs = new WeakSet<Parsed>()
   const visit: Visit = async (cmd, parsed, at) => {
     const { name, xargs } = parsed
-    // fail closed: a zsh or fish -c script that may write, handed the file in a parameter the reader leaves unread (unreadParameters); find's -exec judges the shell it runs as a program of its own below, and every other shell call is read through its script
+    // fail closed: a zsh or fish -c script that may write, handed a word that may reach the file (handedWords), whatever spelling of a parameter reads it; find's -exec judges the shell it runs as a program of its own below, and every other shell call is read through its script
     if (SHELLS.has(program(name))) {
-      const unread = unreadParameters(program(name), cmd, at, parsed.args)
-      if (unread && (await mayWrite(unread, at)) && unread.words.some((w) => reachesFile(w, at)))
-        return refuse(`a -c script handed ${noun} through a parameter it cannot read`)
+      const handed = handedWords(program(name), cmd, parsed.args)
+      if (handed && (await mayWrite(handed, at)) && handed.words.some((w) => reachesFile(w, at)))
+        return refuse(`a zsh or fish -c script that may write, handed ${noun}`)
       if (!execs.has(parsed)) return
     }
     const args = parsed.args.map((a) => sharpened(a, at))
