@@ -9,7 +9,7 @@ const WORKTREE = /\/\.claude\/worktrees\/([^/]+)/
 
 const DRY_RUN = ["bun", "run", "turbo", "run", "build", "--dry=json"]
 
-// The turbo dry run of a build step, the steps whose cost turbo's cache speaks for: the build, or env-keys' `bunx turbo run build --filter=...` read under its own filters; null for a type check.
+// The turbo dry run of a build step, the steps whose cost turbo's cache speaks for: the build, or env-keys' `bunx turbo run build --filter=...` read under its own filters; null for a type check or a test.
 export const dryRun = (step: string[]): string[] | null => {
   if (step.join(" ") === "bun run build") return DRY_RUN
   if (step.slice(0, 4).join(" ") !== "bunx turbo run build") return null
