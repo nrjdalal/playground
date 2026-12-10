@@ -358,7 +358,7 @@ describe("a direct write into the extensions root is refused, naming the owner's
     expect(reason).toContain("split it into shorter calls")
   })
 
-  // at 16 times the braces the stack of opens took x13 to x18 the CPU time, and a stub adding four scans back for each brace's open x79, about the old reader's cost of past 10 s a read at 21,000; CPU time and a ratio, so load decides neither
+  // at 16 times the braces the stack of opens took x13 to x18 the CPU time, and a stub adding four scans back for each brace's open x47 to x79, about the old reader's cost of past 10 s a read at 21,000; CPU time and a ratio, so load decides neither
   test("a long run of closing braces ahead of the CLI is read in a time linear in its length", async () => {
     const braces = (count: number) => `${"ls; }\n".repeat(count)}playground ext sync`
     const read = (command: string) => bash(command, "/tmp", 120_000)

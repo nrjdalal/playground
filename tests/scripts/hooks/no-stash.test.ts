@@ -5,7 +5,7 @@ import { join } from "node:path"
 
 import { check } from "../../../scripts/hooks/no-stash"
 import { scratchEnv } from "../../scratch-env"
-import { overBaseline, stepsOf } from "./pace"
+import { overLength, stepsOf } from "./pace"
 
 // The worktree path every refusal gives: absolute, beside the main checkout's .git, so none nests in another worktree (AGENTS.md's Workflow rule).
 const ABS_WORKTREE =
@@ -90,12 +90,12 @@ describe("a command built from a value the reader cannot read, in a call that na
 })
 
 describe("a long run of closing braces", () => {
-  // a scan back for each brace's open grows with the square of their count, where the stack of opens grows with the count
+  // at 16 times the braces the stack of opens took x16 to x20 the CPU time, and a stub adding a scan back for each brace's open x79 to x115; CPU time and a ratio, so load decides neither
   test("ahead of a stash is read in a time linear in its length", async () => {
-    const command = `${"ls; }\n".repeat(60_000)}git stash`
-    expect(await bash(command)).toBeDefined()
-    expect(await overBaseline(bash, command, "; git stash")).toBeLessThan(100)
-  }, 60_000)
+    const braces = (count: number) => `${"ls; }\n".repeat(count)}git stash`
+    expect(await bash(braces(20_000))).toBeDefined()
+    expect(await overLength(bash, braces(1_250), braces(20_000))).toBeLessThan(30)
+  }, 0)
 })
 
 describe("a stash found by name or SHA, and every other call, runs", () => {
