@@ -25,7 +25,7 @@ export type FocusDeps = {
 // sessionName's name for a caller that runs in no Claude session: the owner at a terminal of his own
 const OWNER = "shell"
 
-// Whether the owner turned this focus on himself, so its card goes to his Inbox; a lead's, or an older record with no by, goes to the dispatcher
+// Whether the owner turned this focus on himself, so its card goes to his Inbox; any session's, or an older record with no by, goes to the dispatcher
 export const ownersFocus = (focus: Focus) => focus.by === OWNER
 
 export const focusPath = (data: string) => join(data, "focus.json")
@@ -119,6 +119,16 @@ const on = async (args: string[], deps: FocusDeps): Promise<number> => {
     return fail(
       `focus stands for ${held.session} until ${held.until}; playground focus off ends it`,
     )
+  // read before any part is set, so a caller's name that does not read leaves nothing standing
+  let by: string
+  try {
+    by = await deps.by()
+  } catch (error) {
+    return fail(
+      `focus is off, since who turned it on could not be read: ${(error as Error).message}`,
+      1,
+    )
+  }
   const until = new Date(now.getTime() + minutes * 60_000)
   // a lapsed focus whose card has not posted yet is set aside for the beat, so a new focus never overwrites it
   const lapsed = held ? undefined : await readFocus(deps.data)
@@ -138,8 +148,17 @@ const on = async (args: string[], deps: FocusDeps): Promise<number> => {
   }
   // the same session's on extends its focus, so what came in since it began stays quiet and its card counts from the start
   const since = held?.since ?? now.toISOString()
-  const focus: Focus = { by: await deps.by(), reason, session, since, until: until.toISOString() }
-  await Bun.write(focusPath(deps.data), `${JSON.stringify(focus, null, 2)}\n`)
+  const focus: Focus = { by, reason, session, since, until: until.toISOString() }
+  try {
+    await Bun.write(focusPath(deps.data), `${JSON.stringify(focus, null, 2)}\n`)
+  } catch (error) {
+    await lift(deps.data, now)
+    if (!merges.kept) await endFocus(deps.heldPath)
+    return fail(
+      `focus is off, since focus.json could not be written: ${(error as Error).message}`,
+      1,
+    )
+  }
   console.log(
     `focus: ${session} until ${focus.until}: merges wait (${merges.line}), other sessions' heavy runs wait, new sessions are refused`,
   )
