@@ -6,6 +6,7 @@ import { join } from "node:path"
 import { inboxInputSchema } from "../../../../../api/hono/src/lib/dashboard/inbox"
 import {
   askCard,
+  checked,
   holdsOf,
   movePlan,
   PRIORITY_MOVE,
@@ -29,8 +30,13 @@ const room = (email: string, has: boolean, fullUntil?: string) => ({
   ...(fullUntil ? { fullUntil } : {}),
 })
 
-// A session, and the hold its limit record or limit screen puts on its account.
-const on = (account: string, name: string, composer = false) => ({ account, composer, name })
+// A session, a composer one moved by an ask or a pinned one by its side, and the hold its limit record or limit screen puts on its account.
+const on = (account: string, name: string, kind?: "composer" | "pinned") => ({
+  account,
+  composer: kind === "composer",
+  name,
+  pinned: kind === "pinned",
+})
 const held = (account: string, until: string | null) => ({ account, until })
 
 describe("movePlan", () => {
@@ -66,15 +72,15 @@ describe("movePlan", () => {
       [held(FIRST, at(9))],
       NOW,
     )
-    expect(plan).toEqual({ asks: [], moves: [], waits: [] })
+    expect(plan).toMatchObject({ asks: [], checks: [], moves: [], waits: [] })
   })
 
-  test("an account its reading holds at 100% moves every session on it, a manager and a worker alike, and asks for a composer session", () => {
+  test("an account its reading holds at 100% moves every session on it, a manager and a worker alike, and asks for a composer one", () => {
     const plan = movePlan(
       [
         on(FIRST, "b7k2mq-worker"),
         on(FIRST, "builder"),
-        on(FIRST, "dispatcher", true),
+        on(FIRST, "assistant", "composer"),
         on(SECOND, "c8m3nr-reviewer"),
       ],
       [room(FIRST, false, at(240)), room(SECOND, true)],
@@ -85,18 +91,18 @@ describe("movePlan", () => {
       { from: FIRST, name: "b7k2mq-worker", to: SECOND },
       { from: FIRST, name: "builder", to: SECOND },
     ])
-    expect(plan.asks).toEqual([{ from: FIRST, name: "dispatcher", to: SECOND }])
+    expect(plan.asks).toEqual([{ from: FIRST, name: "assistant", to: SECOND }])
   })
 
   test("a held composer session gets an ask and no move", () => {
     const plan = movePlan(
-      [on(FIRST, "dispatcher", true)],
+      [on(FIRST, "assistant", "composer")],
       [room(FIRST, false), room(SECOND, true)],
       [held(FIRST, at(180))],
       NOW,
     )
     expect(plan.moves).toEqual([])
-    expect(plan.asks).toEqual([{ from: FIRST, name: "dispatcher", to: SECOND }])
+    expect(plan.asks).toEqual([{ from: FIRST, name: "assistant", to: SECOND }])
   })
 
   test("a limit screen, whose reset is unknown, moves, and with no room its wait names no reset", () => {
@@ -117,7 +123,7 @@ describe("movePlan", () => {
       [],
       NOW,
     )
-    expect(plan).toEqual({ asks: [], moves: [], waits: [] })
+    expect(plan).toMatchObject({ asks: [], checks: [], moves: [], waits: [] })
   })
 
   test("the target is the first account in order with room, past a full one", () => {
@@ -134,14 +140,14 @@ describe("movePlan", () => {
   test("the pass after a move: a hold on the old account holds nothing on the new one", () => {
     const THIRD = "third@example.com"
     const plan = movePlan(
-      [on(SECOND, "b7k2mq-worker"), on(SECOND, "builder"), on(FIRST, "dispatcher", true)],
+      [on(SECOND, "b7k2mq-worker"), on(SECOND, "builder"), on(FIRST, "assistant", "composer")],
       [room(FIRST, false, at(180)), room(SECOND, true), room(THIRD, true)],
       [held(FIRST, null), held(FIRST, at(180))],
       NOW,
     )
     expect(plan.moves).toEqual([])
     expect(plan.waits).toEqual([])
-    expect(plan.asks).toEqual([{ from: FIRST, name: "dispatcher", to: SECOND }])
+    expect(plan.asks).toEqual([{ from: FIRST, name: "assistant", to: SECOND }])
   })
 
   test("an account spelled in another case is the same account", () => {
@@ -152,6 +158,107 @@ describe("movePlan", () => {
       NOW,
     )
     expect(plan.moves).toEqual([{ from: FIRST, name: "b7k2mq-worker", to: SECOND }])
+  })
+})
+
+describe("the swap: a pinned session sits on the account the workers do not use, while it has room", () => {
+  const names = (moves: { name: string; to: string }[]) => moves.map((m) => `${m.name}>${m.to}`)
+
+  test("at 99% on the second, the move list holds every session, the dispatcher included", () => {
+    const plan = movePlan(
+      [on(SECOND, "b7k2mq-worker"), on(SECOND, "builder"), on(SECOND, "dispatcher", "pinned")],
+      [room(FIRST, true), room(SECOND, false, at(300))],
+      [],
+      NOW,
+    )
+    expect([...names(plan.moves), ...names(plan.checks)]).toEqual([
+      `b7k2mq-worker>${FIRST}`,
+      `builder>${FIRST}`,
+      `dispatcher>${FIRST}`,
+    ])
+    expect(plan.sides).toEqual({ dispatcher: FIRST, workers: FIRST })
+  })
+
+  test("with the dispatcher on the first and the workers on the second, the second at 99% moves the workers beside it", () => {
+    const plan = movePlan(
+      [on(FIRST, "dispatcher", "pinned"), on(SECOND, "b7k2mq-worker"), on(SECOND, "builder")],
+      [room(FIRST, true), room(SECOND, false, at(300))],
+      [],
+      NOW,
+    )
+    expect(names(plan.moves)).toEqual([`b7k2mq-worker>${FIRST}`, `builder>${FIRST}`])
+    expect(plan.checks).toEqual([])
+  })
+
+  test("after the second resets, only the dispatcher moves to it", () => {
+    const plan = movePlan(
+      [on(FIRST, "dispatcher", "pinned"), on(FIRST, "b7k2mq-worker"), on(FIRST, "builder")],
+      [room(FIRST, true), room(SECOND, true)],
+      [],
+      NOW,
+    )
+    expect(plan.moves).toEqual([])
+    expect(plan.checks).toEqual([{ from: FIRST, name: "dispatcher", to: SECOND }])
+    expect(plan.sides).toEqual({ dispatcher: SECOND, workers: FIRST })
+  })
+
+  test("once the first is used up, the swap runs the other way and the dispatcher stays", () => {
+    const plan = movePlan(
+      [on(SECOND, "dispatcher", "pinned"), on(FIRST, "b7k2mq-worker"), on(FIRST, "builder")],
+      [room(FIRST, false, at(300)), room(SECOND, true)],
+      [],
+      NOW,
+    )
+    expect(names(plan.moves)).toEqual([`b7k2mq-worker>${SECOND}`, `builder>${SECOND}`])
+    expect(plan.checks).toEqual([])
+    expect(plan.sides).toEqual({ dispatcher: SECOND, workers: SECOND })
+  })
+
+  test("with no worker live, the dispatcher stays where it is", () => {
+    const plan = movePlan(
+      [on(FIRST, "dispatcher", "pinned")],
+      [room(FIRST, true), room(SECOND, true)],
+      [],
+      NOW,
+    )
+    expect(plan).toMatchObject({ asks: [], checks: [], moves: [], waits: [] })
+  })
+
+  test("a held dispatcher with no account free waits beside the others", () => {
+    const plan = movePlan(
+      [on(FIRST, "dispatcher", "pinned"), on(FIRST, "builder")],
+      [room(FIRST, false, at(300)), room(SECOND, false, at(600))],
+      [],
+      NOW,
+    )
+    expect(plan.waits).toEqual([
+      { account: FIRST, names: ["builder", "dispatcher"], until: at(300) },
+    ])
+  })
+})
+
+describe("checked", () => {
+  const back = { from: FIRST, name: "dispatcher", to: SECOND }
+
+  test("a reset account that still fails the check keeps the dispatcher where it is", async () => {
+    const asked: string[] = []
+    const got = await checked([back], async (email) => (asked.push(email), false))
+    expect(asked).toEqual([SECOND])
+    expect(got.moves).toEqual([])
+    expect(got.lines).toEqual([
+      `dispatcher stays on ${FIRST}: ${SECOND} did not answer a 1-token call`,
+    ])
+  })
+
+  test("the first pass that finds the dispatcher and the workers on one account moves it only once the other answers", async () => {
+    const plan = movePlan(
+      [on(FIRST, "dispatcher", "pinned"), on(FIRST, "b7k2mq-worker")],
+      [room(FIRST, true), room(SECOND, true)],
+      [],
+      NOW,
+    )
+    expect((await checked(plan.checks, async () => false)).moves).toEqual([])
+    expect((await checked(plan.checks, async () => true)).moves).toEqual([back])
   })
 })
 
@@ -180,14 +287,10 @@ describe("holdsOf", () => {
 
 describe("askCard", () => {
   test("the composer card passes the Inbox's own schema, its checked line naming what depends on the session", () => {
-    const card = askCard(
-      "ops",
-      { from: FIRST, name: "dispatcher", to: SECOND },
-      "dispatcher is held",
-    )
+    const card = askCard("ops", { from: FIRST, name: "assistant", to: SECOND }, "assistant is held")
     const parsed = inboxInputSchema.safeParse(card)
     expect(parsed.error?.issues ?? []).toEqual([])
-    expect(card.preview.checked).toContain("dispatcher")
+    expect(card.preview.checked).toContain("assistant")
   })
 })
 
@@ -213,6 +316,13 @@ describe("roomOf", () => {
     expect(roomOf([{ email: FIRST }], [reading(FIRST, 5, 40, 100)], NOW)).toEqual([
       { email: FIRST, fullUntil: at(120), room: false },
     ])
+  })
+
+  test("a window at the move line, 99% by default, holds it the same way", () => {
+    expect(roomOf([{ email: FIRST }], [reading(FIRST, 5, 99)], NOW, 99)).toEqual([
+      { email: FIRST, fullUntil: at(1440), room: false },
+    ])
+    expect(roomOf([{ email: FIRST }], [reading(FIRST, 5, 98)], NOW, 99)[0]!.room).toBe(true)
   })
 
   test("a reading an hour old or more, none, or a park gives no room", () => {

@@ -287,6 +287,20 @@ describe("sweep: ops-tick ends what the detector flags", () => {
       ])
     })
 
+    test("a resume line for a reviewer whose record names the first account prints the workers' side ops-session-resume read", async () => {
+      const resumeDir = realpathSync(mkdtempSync(join(tmpdir(), "auto-end-resume-")))
+      writeFileSync(
+        join(resumeDir, `${NAME}.sh`),
+        `${head}# account: seat-a@example.test\n${exec}\n`,
+      )
+      const { deps } = fakes({ resumeDir, side: async () => "seat-b@example.test" })
+      const lines = (await endOne(target, "checker-nothing (head scored)", deps)).map((l) => l.text)
+      expect(lines).toEqual([
+        hint(" --account seat-b@example.test"),
+        hint(" --account seat-b@example.test"),
+      ])
+    })
+
     test("with no account line, the exec line's --account, as an own login's record holds it", async () => {
       const { lines } = await end(`${head}${exec} --account seat-c@example.test\n`)
       expect(lines).toEqual([
