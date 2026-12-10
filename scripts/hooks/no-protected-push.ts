@@ -105,6 +105,9 @@ const ROUTE =
 const FIX =
   "Push your work branch as a call of its own, a bare git push from it or git push origin HEAD:<branch>, then land it through its pull request."
 
+const GUARD_FIX =
+  "main's and canary's names, their protection and the repository's rulesets are the owner's to change: send the change up the chain for an Inbox decision."
+
 const git = (dir: string, args: string[]): string | undefined => {
   const out = Bun.spawnSync(["git", "-C", dir, ...args], {
     env: { ...process.env, GIT_OPTIONAL_LOCKS: "0" },
@@ -358,6 +361,18 @@ const BUILDER_FORM =
 // The words a refusal of a call the hook cannot read gives: the form that runs, which a thread reply, a resolve or a read takes.
 const UNREAD_FIX =
   "Spell the query file's path or the endpoint out literally, with no shell variable or substitution, or put the query inline in single quotes, and a read, a thread reply or a resolve runs."
+const XARGS_API_FIX =
+  "Type the endpoint, and -X GET for a read, with no xargs input past them, as gh api -X GET repos/<owner>/<repo>/pulls/5, and a read runs; merge through bun run pr:merge <n>, and move a branch with git push."
+// The flags of the Builder's one hand merge form, pr:merge's README's `gh pr merge <n> --squash --body-file <file> --match-head-commit <head>`, with -R or --repo naming its repository.
+const PINNED_FLAGS = new Set([
+  "--body-file",
+  "--match-head-commit",
+  "--repo",
+  "--squash",
+  "-F",
+  "-R",
+  "-s",
+])
 
 const named = (repo: Repo | undefined, factory: string): boolean =>
   !!repo && `${repo.owner}/${repo.repo}`.toLowerCase() === factory
@@ -424,7 +439,10 @@ async function judgeMerge(
   const head = flags.findLast((f) => f.name === "--match-head-commit")?.value
   const squash = flags.some((f) => f.name === "--squash" || f.name === "-s")
   const pinned = !!head && !unreadable(head) && /^[0-9a-f]{7,40}$/i.test(head.value)
-  if (squash && pinned && !namesRole(command) && (await builder())) return
+  // the one form alone: one pull request, its own flags, and no xargs, whose input may add a word to it (`--admin`) or give the number
+  const own =
+    positionals.length === 1 && flags.every((f) => PINNED_FLAGS.has(f.name)) && !parsed.xargs
+  if (squash && pinned && own && !namesRole(command) && (await builder())) return
   const place = factory || "the factory's repository"
   // a variable, a loop's word or a substitution in the number or -R/--repo leaves the repository open, so the refusal names it and the literal form
   const repoWord = url ? undefined : given.at(-1)
@@ -438,9 +456,9 @@ async function judgeMerge(
   return `no-protected-push hook refuses this gh pr merge: it merges a pull request of ${place}, whose base is main or canary. ${ROUTE} ${MERGE_FIX} ${BUILDER_FORM}`
 }
 
-type Fed = { args: Word[]; open?: boolean; unread?: string }
+type Fed = { adds?: boolean; args: Word[]; open?: boolean; unread?: string }
 
-// gh's words once xargs gives them its input, beside the typed ones: each text xargs may read appended (no replace string, or a -J one no word is) or put in place of its -I or -J string and an outer xargs' one in the words holding them, split at blanks, so a pull request URL or a -R there places the merge; a text the hook cannot read keeps the typed words and names what xargs adds, which leaves the repository open, and the subcommand too (`open`) when gh is the program itself or the command run-slot.sh runs, given no --help or --version, and the typed words stop before it or a word of it holds the string.
+// gh's words once xargs gives them its input, beside the typed ones: each text xargs may read appended (no replace string, or a -J one no word is) or put in place of its -I or -J string and an outer xargs' one in the words holding them, split at blanks, so a pull request URL or a -R there places the merge; a text the hook cannot read keeps the typed words, names what xargs adds, marks whether it may stand as words of their own (`adds`: appended, or in place of a string that is a word of its own), and leaves the repository open, and the subcommand too (`open`) when gh is the program itself or the command run-slot.sh runs, given no --help or --version, and the typed words stop before it or a word of it holds the string.
 async function xargsFed(
   cmd: Command,
   parsed: Parsed,
@@ -473,6 +491,7 @@ async function xargsFed(
     if (text === undefined)
       return [
         {
+          adds: appends || args.some((w) => strings.includes(w.value)),
           args,
           open:
             direct &&
@@ -534,11 +553,12 @@ function fieldOf(request: ApiRequest, key: string): Text | undefined {
   }
 }
 
-// What a REST write does to main or canary of a repository, or undefined when it moves neither.
-function restWrite(tail: string, request: ApiRequest): string | undefined {
+// What a REST write does to main or canary of a repository, or undefined when it moves neither; `added` names an unread input that may add a field past the typed ones, which gh then takes as the last.
+function restWrite(tail: string, request: ApiRequest, added?: string): string | undefined {
   if (/^pulls\/[^/]+\/merge$/.test(tail))
     return "it merges a pull request, whose base is main or canary"
   const protectedBy = (key: string, absent?: string) => {
+    if (added) return `${added} may give its ${key} as main or canary`
     const text = fieldOf(request, key)
     if (!text) return absent
     if (unreadable(text)) return `its ${key} is built at run time`
@@ -555,6 +575,23 @@ function restWrite(tail: string, request: ApiRequest): string | undefined {
   if (/^contents\/./.test(tail))
     return protectedBy("branch", "it names no branch, so it writes the default branch, canary")
   if (tail === "merges") return protectedBy("base")
+  if (/^rulesets(?:\/[^/]+)?$/.test(tail))
+    return "it writes a ruleset, which may guard main and canary"
+  // GitHub's write paths under a branch, read at each split, since a branch name may hold a slash
+  const segments = /^branches\/(.+)$/.exec(tail)?.[1]!.split("/") ?? []
+  for (let k = 1; k < segments.length; k++) {
+    const path = segments.slice(k).join("/")
+    if (!/^(?:rename|protection(?:\/.+)?)$/.test(path)) continue
+    const name = segments.slice(0, k).join("/")
+    if (marked(name)) return "gh fills its branch from a folder the hook cannot read"
+    const target = branchOf(name)
+    if (target !== undefined && PROTECTED.has(target))
+      return path === "rename" ? `it renames ${target}` : `it changes the protection of ${target}`
+    if (path === "rename") {
+      const to = protectedBy("new_name")
+      if (to) return to
+    }
+  }
 }
 
 // gh api's placeholders, which gh fills in the endpoint and a -F field from the folder it runs in (placeholderRE in cli/cli's pkg/cmd/api/api.go): {owner}, {repo} and {branch}, and the older :owner, :repo and :branch up to a word boundary; it sends any other name as written.
@@ -578,17 +615,26 @@ const filled = <T extends Text>(
         ),
       }
 
-// The path a gh api endpoint names, past a host and api/v3, its query left out.
+// A path with its percent escapes decoded, or as typed when one is malformed (-J's `%`), which no protected endpoint matches.
+const decoded = (path: string): string => {
+  try {
+    return decodeURIComponent(path)
+  } catch {
+    return path
+  }
+}
+
+// The path a gh api endpoint names, past a host and api/v3, ending at `?` or `#`, since gh sends no fragment.
 const apiPath = (endpoint: string): string =>
-  decodeURIComponent(
+  decoded(
     endpoint
       .replace(/^https?:\/\/[^/]+/i, "")
       .replace(/^\/+/, "")
       .replace(/^api\/v3\//, "")
-      .split("?")[0]!,
+      .split(/[?#]/)[0]!,
   ).replace(/\/+$/, "")
 
-// A gh api write that moves main or canary of the factory's repository, or a GraphQL mutation that merges or moves a ref anywhere, since a node id names no repository.
+// A gh api write that moves main or canary of the factory's repository, or a GraphQL mutation that merges or moves a ref anywhere, since a node id names no repository; under xargs `fed` is a reading of its input (xargsFed): a text it reads is judged as the words it fills, and one it cannot read may give the endpoint, or, appended or in place of a replace string that is a word of its own (`adds`), the method or a field past the typed ones, since gh takes the last; in place of a replace string inside a field word it may give that field, and inside the endpoint of a write it builds the endpoint.
 async function judgeApi(
   rest: Word[],
   cmd: Command,
@@ -596,10 +642,33 @@ async function judgeApi(
   env: Env,
   factory: string,
   settled: boolean,
+  fed?: Fed,
 ): Promise<string | undefined> {
-  const request = await ghApi(rest, cmd, env, parsed.xargs)
-  if (!request) return
+  const { xargs } = parsed
+  const typed = await ghApi(rest, cmd, env, fed && !fed.unread ? undefined : xargs)
+  const adds = fed?.adds ? fed.unread : undefined
+  // an unread input in place of a replace string that stands as the endpoint's word splits into the endpoint and its method under -J, and under -I may be a flag, which leaves the next word the endpoint
+  const strings = [xargs?.replace, ...(xargs?.outer ?? [])]
+  const stands = !!adds && !!typed && strings.includes(typed.endpoint.value)
+  const request = !stands
+    ? typed
+    : xargs?.appends
+      ? undefined
+      : ((await ghApi(
+          rest.filter((w) => w !== typed!.endpoint),
+          cmd,
+          env,
+          xargs,
+        )) ?? typed)
+  const place = factory || "the factory's repository"
+  if (!request) {
+    if (!fed?.unread) return
+    return `no-protected-push hook refuses this gh api call: ${fed.unread} may give it its endpoint and its method, so it may write main or canary of ${place}. ${XARGS_API_FIX}`
+  }
   const { endpoint, method } = request
+  // a word holding a replace string the input fills unread: in the endpoint it builds the endpoint at run time, in any other word it may add a field
+  const held = (w: Word) => !!fed?.unread && strings.some((s) => !!s && w.value.includes(s))
+  const added = adds ?? (rest.some((w) => w !== endpoint && held(w)) ? fed?.unread : undefined)
   const path = apiPath(endpoint.value)
   if (path === "graphql" || path === "api/graphql") {
     // the query field, xargs' appended words, and an --input's JSON, each of which may carry the mutation
@@ -614,10 +683,29 @@ async function judgeApi(
     if (!blind) return
     return `no-protected-push hook refuses this gh api graphql call: it sends a query the hook cannot read, which may merge a pull request or move a branch. ${UNREAD_FIX}`
   }
-  if (method === "GET" || method === "HEAD") return
-  const place = factory || "the factory's repository"
+  const read = method === "GET" || method === "HEAD"
+  if (read && !adds) return
+  const given = (value: string) =>
+    !!fed?.unread && strings.some((s) => !!s && value.includes(s.toUpperCase()))
+  const call = read
+    ? `call, whose method ${adds} may set past its -X,`
+    : given(method)
+      ? `call, whose method ${fed!.unread} gives,`
+      : `${method} call`
   if (unreadable(endpoint))
-    return `no-protected-push hook refuses this gh api ${method} call: its endpoint is built at run time, so it may write main or canary of ${place}. ${UNREAD_FIX}`
+    return `no-protected-push hook refuses this gh api ${call}: its endpoint is built at run time, so it may write main or canary of ${place}. ${UNREAD_FIX}`
+  const typedRepo = /^repos\/([^/]+)\/([^/]+)\//.exec(path)
+  // the method of the typed words alone, since a filled endpoint is one word and adds no field
+  const own = held(endpoint) ? (await ghApi(rest, cmd, env, undefined))?.method : "GET"
+  const builds = own !== "GET" && own !== "HEAD"
+  const built = `no-protected-push hook refuses this gh api ${call}: ${fed?.unread} builds its endpoint, so it may write main or canary of ${place}. ${XARGS_API_FIX}`
+  // an input past a literal repos/<owner>/<repo>/ stays in that repository, since GitHub resolves no `..` in a path; one in the host or the prefix the path drops may move it
+  const lead = /^(?:https?:\/\/[^/]*)?\/*(?:api\/v3\/)?/i.exec(endpoint.value)![0]
+  if (
+    builds &&
+    (!typedRepo || strings.some((s) => !!s && `${lead}${typedRepo[1]}/${typedRepo[2]}`.includes(s)))
+  )
+    return built
   // {branch} is the folder's checked-out branch, read before the call runs, as a push's is; unknown in a folder the hook cannot place, after a command that may switch it, under a git variable, or on no branch
   let head: { branch?: string } | undefined
   const branch = () =>
@@ -632,11 +720,16 @@ async function judgeApi(
     if (!m) continue
     if (!mayBe([marked(m[1]! + m[2]!) ? undefined : { owner: m[1]!, repo: m[2]! }], factory))
       continue
+    if (builds) return built
     const fields = request.fields.map((f) => ({ ...f, text: filled(f.text, repo, branch) }))
-    const what = restWrite(m[3]!, { ...request, fields })
+    const what = restWrite(m[3]!, { ...request, fields }, added)
     if (!what) continue
-    const fix = /^pulls\/[^/]+\/merge$/.test(m[3]!) ? MERGE_FIX : FIX
-    return `no-protected-push hook refuses this gh api ${method} call: ${what} of ${place}. ${ROUTE} ${fix}`
+    const fix = /^pulls\/[^/]+\/merge$/.test(m[3]!)
+      ? MERGE_FIX
+      : /^(?:branches|rulesets)(?:\/|$)/.test(m[3]!)
+        ? GUARD_FIX
+        : FIX
+    return `no-protected-push hook refuses this gh api ${call}: ${what} of ${place}. ${ROUTE} ${fix}`
   }
 }
 
@@ -700,7 +793,9 @@ async function inspect(
       for (const [k, reading] of readings.entries()) {
         const { head, repos, rest } = ghCommand(reading.args)
         const merge = head[0] === "pr" && head[1] === "merge"
-        if (k > 0 && !merge && !reading.open) continue
+        // a gh api reading of xargs' input is judged where gh runs, never where another program only names it (`xargs grep -l gh api`)
+        const api = head[0] === "api" && (k === 0 || runs)
+        if (k > 0 && !merge && !api && !reading.open) continue
         for (const place of folders) {
           const verdict =
             merge || reading.open
@@ -714,8 +809,16 @@ async function inspect(
                   command,
                   reading.unread,
                 )
-              : head[0] === "api"
-                ? await judgeApi(rest, cmd, parsed, place, factory, settled)
+              : api
+                ? await judgeApi(
+                    rest,
+                    cmd,
+                    parsed,
+                    place,
+                    factory,
+                    settled,
+                    k > 0 ? reading : undefined,
+                  )
                 : undefined
           if (verdict) return verdict
         }

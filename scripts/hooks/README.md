@@ -1178,7 +1178,7 @@ Done when your plan names the hook script, whether it is on `origin/main`, and t
 - A factory session signs in on its own worktree's stack alone: `scripts/hooks/no-live-sign-in.ts`, run on Bash by [guards](#guards) for a factory session alone (`fromFactory`), refuses a command naming `/api/v1/onboard/sign-in`, `/api/v1/onboard/finish` or `/api/agents/sign-in-as` together with the live dashboard's host,
   since each of those mints a session holding the owner rung there.
   The live host is a bare name (`playground.localhost`, `api.playground.localhost`), every name portless's route file (`routes.json` in `portlessDir()`'s folder) gives a bare name's port, and a loopback address (`127.0.0.1`, `localhost`, `[::1]`, `0.0.0.0`) on one of those ports; with no route file it reads the bare names alone.
-  It reads the command's text with its quotes and backslashes dropped, so a worktree's own name or port, and the dev skill's Agent login by `bunx portless get`, pass.
+  It reads the command's text with its quotes and backslashes dropped, so a worktree's own name or port, and the dev skill's Agent login by `playground hosts`, pass.
   It is a speed bump while sessions run as the owner's own macOS user: a host it cannot read in the text (one built by a command substitution) passes.
   It fails open on a call it cannot read, and its tests are `bun run test:file tests/scripts/hooks/no-live-sign-in.test.ts`.
 
@@ -1412,9 +1412,12 @@ Done when your plan names the hook script, whether it is on `origin/main`, and t
   - `gh pr merge`, the repository read from a pull request URL, else the last `-R`, else `GH_REPO` and the checkout's remotes; its `--help` runs.
     Under `xargs` it is judged again with each text xargs may give it from its input, appended or in place of its `-I` or `-J` string, so a pull request URL or a `-R` there places the merge, and an input the hook cannot read (a file, a substitution's output, a quote or a backslash) is refused.
     The Builder alone passes, in the one form `packages/scripts/src/pr-merge/README.md` gives a hand merge, `gh pr merge <n> --squash --body-file <file> --match-head-commit <head>` (`-s` for `--squash` too), from a session whose role is `lead` (its launch's `PLAYGROUND_ROLE`, else its roster row) and whose registry name has the roster's kind `builder` (`builderLead` in `role.ts`).
+    That pass holds for the form's own flags alone (`-s`, `-F`, and `-R` or `--repo` naming the repository), one pull request and no `xargs`, so any other flag (`--admin`, `--auto`, an inline `--body`) or a word `xargs` may add is judged as any merge.
     A call whose text names `PLAYGROUND_ROLE` in any form, or runs `source` or `.`, loses that pass, an inline `--body` included, so the body goes by file.
-  - `gh api` with a write method to `repos/<owner>/<repo>/` then `git/refs` with a `ref` of either branch, `git/refs/<ref>` of either branch, `contents/<path>` with a `branch` of either or none (the default, `canary`), `merges` with a `base` of either, or `pulls/<n>/merge`, each field from `-f`, `-F` or `--input`'s JSON, the endpoint in any spelling;
+  - `gh api` with a write method to `repos/<owner>/<repo>/` then `git/refs` with a `ref` of either branch, `git/refs/<ref>` of either branch, `contents/<path>` with a `branch` of either or none (the default, `canary`), `merges` with a `base` of either, `pulls/<n>/merge`, `branches/<branch>/rename` of either or with a `new_name` of either,
+    `branches/<branch>/protection` of either with each path below it, or `rulesets` and `rulesets/<id>`, which may guard either, each field from `-f`, `-F` or `--input`'s JSON, the endpoint in any spelling;
     a write to an endpoint built at run time is refused, and the ship step's tag (`git/refs` with `ref=refs/tags/<tag>`) runs.
+    Under `xargs` it is judged with each text xargs gives it from its input, and an input it cannot read is refused where it may give the endpoint, or the method or a `ref` or `base` field past the typed ones to one of those endpoints, since gh takes the last; a read of any other endpoint runs.
     It fills gh's placeholders as gh does (`placeholderRE` in gh's `pkg/cmd/api/api.go`), in the endpoint and in every field, a `-f` field too though gh fills a `-F` one alone: `{owner}`, `{repo}` and `{branch}`, and `:owner`, `:repo` and `:branch` up to a word boundary, the repository from `GH_REPO` and the folder's remotes, the branch from the folder's checked-out branch,
     read before the call runs as a push's is.
     A `{branch}` it cannot read counts as either branch: a folder it cannot place, an earlier command that may switch the branch, a `GIT_` variable, or no branch checked out.
@@ -1423,7 +1426,7 @@ Done when your plan names the hook script, whether it is on `origin/main`, and t
   - The GitHub tools' `create_or_update_file`, `delete_file` and `push_files` on either branch or none, and `merge_pull_request` for every session, the Builder included.
     Every other `gh` call, a write to another branch or repository and a read run.
 - It is a check with no process of its own, which [guards](#guards) runs on Bash and [no-playground-leak](#no-playground-leak)'s process on the GitHub tools, so it goes live in one ship ([Plan a hook's ships](#plan-a-hooks-ships), step 1).
-  It fails closed only on a call that names a push or another route it reads (a merge, a ref, a file write, GraphQL); a subcommand built at run time (`git "$S" origin main`) is read as a push and refused where it may land.
+  It fails closed only on a call that names a push or another route it reads (a merge, a ref, a file write, a branch's name or protection, a ruleset, GraphQL); a subcommand built at run time (`git "$S" origin main`) is read as a push and refused where it may land.
   Its tests are `bun run test:file tests/scripts/hooks/no-protected-push.test.ts`.
 
 ## no-raw-delete
