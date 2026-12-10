@@ -566,7 +566,6 @@ describe("a hand-run gh pr merge on the factory's repository", () => {
       `echo "-R made-up/other 5 -R made-up/other 6" | xargs -n3 gh pr merge`,
     ],
     ["a grep naming gh", "cat list | xargs grep -l gh"],
-    ["an rg naming gh", "cat list | xargs rg gh"],
     ["a grep naming gh after its --", "cat list | xargs grep -- gh"],
     [
       "a grep naming gh through run-slot's env",
@@ -1294,14 +1293,27 @@ describe("a gh api write whose endpoint -I's string builds", () => {
       "ack's --pager",
       "cat list | xargs ack --pager gh api -X DELETE repos/made-up/app/git/refs/heads/canary",
     ],
-  ])("is refused when a searcher runs gh from its flag: %s", async (_, command) => {
-    expect(await as("worker", command, dirs.other)).toContain("runs gh from its")
+    [
+      "ag's --pager abbreviated",
+      "cat list | xargs -I{} ag --pag 'gh api -X DELETE repos/made-up/app/git/refs/heads/main' pat f",
+    ],
+    [
+      "ack's --pager abbreviated",
+      "cat list | xargs ack --pag='gh api -X DELETE repos/made-up/app/git/refs/heads/main' pat",
+    ],
+    ["rg naming gh with no option", "cat list | xargs rg gh"],
+    ["rg naming gh after its --", "cat list | xargs rg -e x -- gh"],
+    ["ag naming gh with plain options", "cat list | xargs -I{} ag -i -l gh {}"],
+  ])("is refused when rg, ag or ack names gh, since each may run it: %s", async (_, command) => {
+    expect(await as("worker", command, dirs.other)).toContain(
+      "a program the hook does not follow, so it gets no reading of the input and runs there only as a literal read",
+    )
   })
 
   test.each([
     ["grep", "cat list | xargs grep -l gh"],
-    ["rg", "cat list | xargs rg gh"],
-  ])("runs: %s naming gh with no flag that runs a program", async (_, command) => {
+    ["wc", "cat list | xargs wc -l gh"],
+  ])("runs: %s naming gh, which runs no program", async (_, command) => {
     expect(await as("worker", command, dirs.other)).toBeUndefined()
   })
 

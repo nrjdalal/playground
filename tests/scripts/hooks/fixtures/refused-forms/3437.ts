@@ -135,6 +135,30 @@ mutation { deleteBranchProtectionRule(input: {branchProtectionRuleId: "x"}) { cl
         "cat list | xargs -J % chronic gh api -X GET repos/acme-labs/demo/git/refs/heads/canary %",
       ],
       [
+        "an rg running gh from its --pre",
+        "cat list | xargs rg --pre gh api -X DELETE repos/acme-labs/demo/git/refs/heads/canary",
+      ],
+      [
+        "an ack running gh from its --pager",
+        "cat list | xargs ack --pager gh api -X DELETE repos/acme-labs/demo/git/refs/heads/canary",
+      ],
+      [
+        "an ag running gh from its --pager abbreviated",
+        "cat list | xargs -I{} ag --pag 'gh api -X DELETE repos/acme-labs/demo/git/refs/heads/main' pat f",
+      ],
+      [
+        "an ag search naming gh, which ag may run from its pager",
+        "cat list | xargs -I{} ag -i -l gh {}",
+      ],
+      [
+        "a GraphQL read of the branch protection rules",
+        `gh api graphql -f query='query { repository(owner:"acme-labs",name:"demo") { branchProtectionRules(first:5) { nodes { pattern } } } }'`,
+      ],
+      [
+        "a GraphQL read of the rulesets",
+        `gh api graphql -f query='query { repository(owner:"acme-labs",name:"demo") { rulesets(first:5) { nodes { name } } } }'`,
+      ],
+      [
         "a read past chronic with -I's one argument after it",
         "cat list | xargs -I{} chronic gh api -X GET repos/acme-labs/demo/pulls/5 {}",
       ],
@@ -182,8 +206,10 @@ mutation { deleteBranchProtectionRule(input: {branchProtectionRuleId: "x"}) { cl
   },
 ]
 
-// the two forms the refusal of a read -I's one argument may add a method to names, a literal read past a program the hook does not follow, and a listed write past each program it follows
+// the two forms the refusal of a read -I's one argument may add a method to names, a literal read past a program the hook does not follow, a listed write past each program it follows, and #3438's GraphQL reads of a protection rule and a ruleset
 export const allowed: string[] = [
+  "a GraphQL read of the branch protection rules",
+  "a GraphQL read of the rulesets",
   "a literal read past chronic",
   "a listed write past op run with an input it reads",
   "a listed write past run-slot.sh with an input it reads",
