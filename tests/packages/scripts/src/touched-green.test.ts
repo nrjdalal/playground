@@ -57,9 +57,9 @@ const io = (dir: string, over: Partial<MarkIo> = {}): MarkIo & { ran: string[][]
     touched: () => ["tests/a.test.ts", "tests/b.test.ts"],
     ...over,
     ran,
-    tests: (files) => {
+    tests: (files, set) => {
       ran.push(files)
-      return tests(files)
+      return tests(files, set)
     },
   }
 }
@@ -123,6 +123,29 @@ describe("markGreen", () => {
       } finally {
         rmSync(other, { force: true, recursive: true })
       }
+    } finally {
+      rmSync(dir, { force: true, recursive: true })
+    }
+  })
+
+  test("each chunk tells run-slot its set's file count, and a lone retry names none", async () => {
+    const dir = scratch()
+    try {
+      const files = Array.from({ length: 401 }, (_, i) => `tests/f${i}.test.ts`)
+      const sets: (number | undefined)[] = []
+      const timedOut =
+        "tests/f0.test.ts:\n(fail) slow [5001.00ms]\n  ^ this test timed out after 5000ms.\n 1 fail\nRan 1 test across 1 file. [5.10s]\n"
+      const stub = io(dir, {
+        tests: (chunk, set) => {
+          sets.push(set)
+          return chunk.length === 200 && sets.length === 1
+            ? { code: 1, output: `bun test v1\n${timedOut}` }
+            : GREEN
+        },
+        touched: () => files,
+      })
+      expect(await markGreen(stub)).toBe(0)
+      expect(sets).toEqual([401, undefined, 401, 401])
     } finally {
       rmSync(dir, { force: true, recursive: true })
     }
