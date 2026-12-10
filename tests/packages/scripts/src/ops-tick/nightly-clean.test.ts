@@ -2226,7 +2226,7 @@ test("a gone session's loose scratch file goes to the trash and comes back; a li
   expect(readFileSync(gone, "utf8")).toBe("<html></html>\n")
 })
 
-// #2088's add: a gone session's scratch folder past the 5,000-file tripwire goes whole under the 2 GB cap; a live session's stays
+// #2088's add: a gone session's scratch folder past the 5,000-file tripwire goes whole; a live session's stays
 test("a gone session's scratch folder past 5,000 files goes to the trash whole; a live session's stays", async () => {
   const night = goneNight([], ["aa2bbb-worker"])
   const big = (name: string) => {

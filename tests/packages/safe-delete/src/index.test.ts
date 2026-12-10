@@ -490,7 +490,7 @@ describe("the tripwire", () => {
     })
   })
 
-  // #2088: the nightly clean's gone option moves an entry directly in scratch/ whole, a loose file included, under the 2 GB cap alone; without it a session's own scratch folder keeps the file count
+  // #2088: the nightly clean's gone option moves an entry directly in scratch/ whole, a loose file included, past the file count; without it a session's own scratch folder keeps the file count
   test("a gone session's entry directly in scratch/ moves whole past 5,000 files and comes back; without gone it is refused, and gone reaches nothing else", () => {
     const roots = machine()
     const dir = join(roots.home, ".playground", "scratch")
