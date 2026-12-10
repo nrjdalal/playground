@@ -11532,6 +11532,7 @@ var GIT_KEEPS_HEAD = new Set([
 ]);
 var ROUTE = "canary takes a pull request only through bun run pr:merge <n> or merge-on-ready, and main moves only through the release skill's ship:merge.";
 var FIX = "Push your work branch as a call of its own, a bare git push from it or git push origin HEAD:<branch>, then land it through its pull request.";
+var GUARD_FIX = "main's and canary's names, their protection and the repository's rulesets are the owner's to change: send the change up the chain for an Inbox decision.";
 var git = (dir, args) => {
   const out = Bun.spawnSync(["git", "-C", dir, ...args], {
     env: { ...process.env, GIT_OPTIONAL_LOCKS: "0" },
@@ -11724,16 +11725,6 @@ var MERGE_TAKES = new Set([
 var MERGE_FIX = "Land it with bun run pr:merge <n>, or let merge-on-ready land it.";
 var BUILDER_FORM = "The Builder alone merges by hand, as gh pr merge <n> --squash --body-file <file> --match-head-commit <head> in a call that names no role variable and sources no file, the body passed by file since its text counts as the call's.";
 var UNREAD_FIX = "Spell the query file's path or the endpoint out literally, with no shell variable or substitution, or put the query inline in single quotes, and a read, a thread reply or a resolve runs.";
-var XARGS_API_FIX = "Type the endpoint, and -X GET for a read, with no xargs input past them, as gh api -X GET repos/<owner>/<repo>/pulls/5, and a read runs; merge through bun run pr:merge <n>, and move a branch with git push.";
-var PINNED_FLAGS = new Set([
-  "--body-file",
-  "--match-head-commit",
-  "--repo",
-  "--squash",
-  "-F",
-  "-R",
-  "-s"
-]);
 var named = (repo, factory) => !!repo && `${repo.owner}/${repo.repo}`.toLowerCase() === factory;
 var mayBe = (repos, factory) => !factory || repos.some((repo) => repo === undefined || named(repo, factory));
 var GH_DEFAULT = (env, local) => env.cwd || local.has("GH_REPO") || env.vars.has("GH_REPO") || env.process.GH_REPO ? implicitRepos(env, local) : [undefined];
@@ -11778,8 +11769,7 @@ async function judgeMerge(rest, repos, parsed, env, factory, builder, command, x
   const head = flags.findLast((f) => f.name === "--match-head-commit")?.value;
   const squash = flags.some((f) => f.name === "--squash" || f.name === "-s");
   const pinned = !!head && !unreadable(head) && /^[0-9a-f]{7,40}$/i.test(head.value);
-  const own = positionals.length === 1 && flags.every((f) => PINNED_FLAGS.has(f.name)) && !parsed.xargs;
-  if (squash && pinned && own && !namesRole(command) && await builder())
+  if (squash && pinned && !namesRole(command) && await builder())
     return;
   const place = factory || "the factory's repository";
   const repoWord = url ? undefined : given.at(-1);
@@ -11811,7 +11801,6 @@ async function xargsFed(cmd, parsed, args, env, direct) {
     if (text === undefined)
       return [
         {
-          adds: appends || args.some((w) => strings.includes(w.value)),
           args,
           open: direct && !help && (head.length === 0 || head.length === 1 && head[0] === "pr" || head.some((h) => strings.some((s) => h.includes(s)))),
           unread: appends ? "what xargs appends from its input" : `what xargs puts in place of ${strings.join(" or ")}`
@@ -11860,12 +11849,10 @@ function fieldOf(request, key) {
     }
   }
 }
-function restWrite(tail, request, added) {
+function restWrite(tail, request) {
   if (/^pulls\/[^/]+\/merge$/.test(tail))
     return "it merges a pull request, whose base is main or canary";
   const protectedBy = (key, absent) => {
-    if (added)
-      return `${added} may give its ${key} as main or canary`;
     const text = fieldOf(request, key);
     if (!text)
       return absent;
@@ -11887,6 +11874,25 @@ function restWrite(tail, request, added) {
     return protectedBy("branch", "it names no branch, so it writes the default branch, canary");
   if (tail === "merges")
     return protectedBy("base");
+  if (/^rulesets(?:\/[^/]+)?$/.test(tail))
+    return "it writes a ruleset, which may guard main and canary";
+  const segments = /^branches\/(.+)$/.exec(tail)?.[1].split("/") ?? [];
+  for (let k = 1;k < segments.length; k++) {
+    const path = segments.slice(k).join("/");
+    if (!/^(?:rename|protection(?:\/.+)?)$/.test(path))
+      continue;
+    const name = segments.slice(0, k).join("/");
+    if (marked(name))
+      return "gh fills its branch from a folder the hook cannot read";
+    const target = branchOf(name);
+    if (target !== undefined && PROTECTED.has(target))
+      return path === "rename" ? `it renames ${target}` : `it changes the protection of ${target}`;
+    if (path === "rename") {
+      const to = protectedBy("new_name");
+      if (to)
+        return to;
+    }
+  }
 }
 var PLACEHOLDER = /:(owner|repo|branch)\b|\{(owner|repo|branch)\}/g;
 var OWNED = /:(?:owner|repo)\b|\{(?:owner|repo)\}/;
@@ -11894,30 +11900,12 @@ var filled2 = (text, repo, branch) => unreadable(text) ? text : {
   ...text,
   value: text.value.replace(PLACEHOLDER, (_, colon, brace) => (colon ?? brace) === "branch" ? branch() ?? UNKNOWN : repo?.[colon ?? brace] ?? UNKNOWN)
 };
-var decoded = (path) => {
-  try {
-    return decodeURIComponent(path);
-  } catch {
-    return path;
-  }
-};
-var apiPath = (endpoint) => decoded(endpoint.replace(/^https?:\/\/[^/]+/i, "").replace(/^\/+/, "").replace(/^api\/v3\//, "").split(/[?#]/)[0]).replace(/\/+$/, "");
-async function judgeApi(rest, cmd, parsed, env, factory, settled, fed) {
-  const { xargs } = parsed;
-  const typed = await ghApi(rest, cmd, env, fed && !fed.unread ? undefined : xargs);
-  const adds = fed?.adds ? fed.unread : undefined;
-  const strings = [xargs?.replace, ...xargs?.outer ?? []];
-  const stands = !!adds && !!typed && strings.includes(typed.endpoint.value);
-  const request = !stands ? typed : xargs?.appends ? undefined : await ghApi(rest.filter((w) => w !== typed.endpoint), cmd, env, xargs) ?? typed;
-  const place = factory || "the factory's repository";
-  if (!request) {
-    if (!fed?.unread)
-      return;
-    return `no-protected-push hook refuses this gh api call: ${fed.unread} may give it its endpoint and its method, so it may write main or canary of ${place}. ${XARGS_API_FIX}`;
-  }
+var apiPath = (endpoint) => decodeURIComponent(endpoint.replace(/^https?:\/\/[^/]+/i, "").replace(/^\/+/, "").replace(/^api\/v3\//, "").split("?")[0]).replace(/\/+$/, "");
+async function judgeApi(rest, cmd, parsed, env, factory, settled) {
+  const request = await ghApi(rest, cmd, env, parsed.xargs);
+  if (!request)
+    return;
   const { endpoint, method } = request;
-  const held = (w) => !!fed?.unread && strings.some((s) => !!s && w.value.includes(s));
-  const added = adds ?? (rest.some((w) => w !== endpoint && held(w)) ? fed?.unread : undefined);
   const path = apiPath(endpoint.value);
   if (path === "graphql" || path === "api/graphql") {
     const texts = [
@@ -11932,20 +11920,11 @@ async function judgeApi(rest, cmd, parsed, env, factory, settled, fed) {
       return;
     return `no-protected-push hook refuses this gh api graphql call: it sends a query the hook cannot read, which may merge a pull request or move a branch. ${UNREAD_FIX}`;
   }
-  const read = method === "GET" || method === "HEAD";
-  if (read && !adds)
+  if (method === "GET" || method === "HEAD")
     return;
-  const given = (value) => !!fed?.unread && strings.some((s) => !!s && value.includes(s.toUpperCase()));
-  const call = read ? `call, whose method ${adds} may set past its -X,` : given(method) ? `call, whose method ${fed.unread} gives,` : `${method} call`;
+  const place = factory || "the factory's repository";
   if (unreadable(endpoint))
-    return `no-protected-push hook refuses this gh api ${call}: its endpoint is built at run time, so it may write main or canary of ${place}. ${UNREAD_FIX}`;
-  const typedRepo = /^repos\/([^/]+)\/([^/]+)\//.exec(path);
-  const own = held(endpoint) ? (await ghApi(rest, cmd, env, undefined))?.method : "GET";
-  const builds = own !== "GET" && own !== "HEAD";
-  const built = `no-protected-push hook refuses this gh api ${call}: ${fed?.unread} builds its endpoint, so it may write main or canary of ${place}. ${XARGS_API_FIX}`;
-  const lead = /^(?:https?:\/\/[^/]*)?\/*(?:api\/v3\/)?/i.exec(endpoint.value)[0];
-  if (builds && (!typedRepo || strings.some((s) => !!s && `${lead}${typedRepo[1]}/${typedRepo[2]}`.includes(s))))
-    return built;
+    return `no-protected-push hook refuses this gh api ${method} call: its endpoint is built at run time, so it may write main or canary of ${place}. ${UNREAD_FIX}`;
   let head;
   const branch = () => (head ??= {
     branch: env.cwd && settled && !carries(parsed, env) ? checkedOut(env.cwd) : undefined
@@ -11958,14 +11937,12 @@ async function judgeApi(rest, cmd, parsed, env, factory, settled, fed) {
       continue;
     if (!mayBe([marked(m[1] + m[2]) ? undefined : { owner: m[1], repo: m[2] }], factory))
       continue;
-    if (builds)
-      return built;
     const fields = request.fields.map((f) => ({ ...f, text: filled2(f.text, repo, branch) }));
-    const what = restWrite(m[3], { ...request, fields }, added);
+    const what = restWrite(m[3], { ...request, fields });
     if (!what)
       continue;
-    const fix = /^pulls\/[^/]+\/merge$/.test(m[3]) ? MERGE_FIX : FIX;
-    return `no-protected-push hook refuses this gh api ${call}: ${what} of ${place}. ${ROUTE} ${fix}`;
+    const fix = /^pulls\/[^/]+\/merge$/.test(m[3]) ? MERGE_FIX : /^(?:branches|rulesets)(?:\/|$)/.test(m[3]) ? GUARD_FIX : FIX;
+    return `no-protected-push hook refuses this gh api ${method} call: ${what} of ${place}. ${ROUTE} ${fix}`;
   }
 }
 var isPush = (args) => gitCommand(args).sub?.value === "push";
@@ -12024,11 +12001,10 @@ async function inspect3(raw, environment, checkout) {
       for (const [k, reading] of readings.entries()) {
         const { head, repos, rest } = ghCommand(reading.args);
         const merge = head[0] === "pr" && head[1] === "merge";
-        const api = head[0] === "api" && (k === 0 || runs);
-        if (k > 0 && !merge && !api && !reading.open)
+        if (k > 0 && !merge && !reading.open)
           continue;
         for (const place of folders) {
-          const verdict = merge || reading.open ? await judgeMerge(rest, repos, parsed, place, factory, builder, command, reading.unread) : api ? await judgeApi(rest, cmd, parsed, place, factory, settled, k > 0 ? reading : undefined) : undefined;
+          const verdict = merge || reading.open ? await judgeMerge(rest, repos, parsed, place, factory, builder, command, reading.unread) : head[0] === "api" ? await judgeApi(rest, cmd, parsed, place, factory, settled) : undefined;
           if (verdict)
             return verdict;
         }
@@ -14160,7 +14136,7 @@ if (false) {}
 var GUARD2 = "no-extension-repo-write";
 var OWNER_ROUTE = "Only the owner changes one, typing the command as a ! command in the dispatcher's terminal window: tell your lead what it should do, and the dispatcher hands the owner the command.";
 var REPO = /^[A-Za-z0-9-]+\/[A-Za-z0-9._-]+$/;
-var decoded2 = (text) => text.replace(/%([0-9a-f]{2})/gi, (_, hex) => String.fromCharCode(Number.parseInt(hex, 16)));
+var decoded = (text) => text.replace(/%([0-9a-f]{2})/gi, (_, hex) => String.fromCharCode(Number.parseInt(hex, 16)));
 var origins2 = new Map;
 function originUrl(config) {
   const mtime = existsSync6(config) ? statSync4(config).mtimeMs : -1;
@@ -14204,7 +14180,7 @@ function finder(repos) {
   const names = [...repos].map((r) => r.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
   const pattern = new RegExp(`(?<![\\w.-])(?:${names.join("|")})(?:\\.git)?(?![\\w.-])`, "i");
   return (text) => {
-    const found = pattern.exec(decoded2(text))?.[0];
+    const found = pattern.exec(decoded(text))?.[0];
     return found ? { detail: `it names ${found}`, fix: OWNER_ROUTE } : undefined;
   };
 }
@@ -14215,8 +14191,8 @@ var policy2 = (repos) => ({
   git: true,
   guard: GUARD2,
   guarded: (repo) => {
-    const owner = decoded2(repo.owner).toLowerCase();
-    const name = decoded2(repo.repo).replace(/\.git$/i, "").toLowerCase();
+    const owner = decoded(repo.owner).toLowerCase();
+    const name = decoded(repo.repo).replace(/\.git$/i, "").toLowerCase();
     if (/[%/]/.test(owner + name))
       return true;
     if (owner !== "*")
