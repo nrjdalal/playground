@@ -13,6 +13,7 @@ import {
 } from "@packages/settings"
 
 import type { Run } from "../ops-tick/tick"
+import { installOrgScripts } from "../playground/jobs"
 
 // ext sync: each scope's clone in the extensions folder pulled with rebase from, then pushed to, its private repository, <login>/playground-<scope> unless ext.repos names another, once its files and its history pass the secrets scan (secretIn on every file, and gitleaks when installed). The root's derived files are rebuilt after, so what the pulls brought reaches sessions. It never creates a repository; playground ext init does.
 
@@ -114,6 +115,8 @@ export async function syncExtensions({
       problems.push((error as Error).message)
     }
   withLock(data, () => deriveRoot(data, login))
+  const installed = await installOrgScripts(data, (line) => problems.push(line))
+  if (installed.length) lines.push(`installed under ops: ${installed.join(", ")}`)
   if (problems.length) throw new Error(`ext sync: ${[...lines, ...problems].join("; ")}`)
   return lines
 }
