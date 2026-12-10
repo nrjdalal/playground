@@ -1301,6 +1301,22 @@ describe("a gh api write whose endpoint -I's string builds", () => {
       "ack's --pager abbreviated",
       "cat list | xargs ack --pag='gh api -X DELETE repos/made-up/app/git/refs/heads/main' pat",
     ],
+    [
+      "ag's pager after a ;",
+      "cat list | xargs -I{} ag --pager='true;gh api -X DELETE repos/made-up/app/git/refs/heads/main' pat f",
+    ],
+    [
+      "ag's pager inside sh -c's quotes",
+      `cat list | xargs -I{} ag --pager='sh -c "gh api -X DELETE repos/made-up/app/git/refs/heads/main"' pat f`,
+    ],
+    [
+      "ack's pager in a subshell",
+      "cat list | xargs -I{} ack --pager='(gh api -X DELETE repos/made-up/app/git/refs/heads/main)' pat f",
+    ],
+    [
+      "ag's pager in a command substitution",
+      "cat list | xargs -I{} ag --pag='$(gh api -X DELETE repos/made-up/app/git/refs/heads/main)' pat f",
+    ],
     ["rg naming gh with no option", "cat list | xargs rg gh"],
     ["rg naming gh after its --", "cat list | xargs rg -e x -- gh"],
     ["ag naming gh with plain options", "cat list | xargs -I{} ag -i -l gh {}"],
@@ -1314,6 +1330,15 @@ describe("a gh api write whose endpoint -I's string builds", () => {
     ["grep", "cat list | xargs grep -l gh"],
     ["wc", "cat list | xargs wc -l gh"],
   ])("runs: %s naming gh, which runs no program", async (_, command) => {
+    expect(await as("worker", command, dirs.other)).toBeUndefined()
+  })
+
+  test.each([
+    ["after a ;", "cat list | xargs -I{} ag --pager='true;high' pat f"],
+    ["inside sh -c's quotes", `cat list | xargs -I{} ag --pager='sh -c "gh-pages"' pat f`],
+    ["in a subshell", "cat list | xargs -I{} ack --pager='(night)' pat f"],
+    ["in a command substitution", "cat list | xargs -I{} ag --pag='$(x.gh)' pat f"],
+  ])("runs: a searcher's pager holding gh only inside a longer word %s", async (_, command) => {
     expect(await as("worker", command, dirs.other)).toBeUndefined()
   })
 
