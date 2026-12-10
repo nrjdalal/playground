@@ -185,6 +185,13 @@ export async function runMoves(
   return out
 }
 
+export function movesToTell(
+  _lines: string[],
+  _told: Set<string>,
+): { keys: string[]; tell: string[] } {
+  throw new Error("not built yet")
+}
+
 const lastLine = (text: string): string => text.trim().split("\n").at(-1) ?? "no output"
 
 // spawn.sh close refuses the caller's own pane by HERDR_PANE_ID, which the launchd job has none of; it is dropped all the same, so a run from a pane, which could close itself, behaves as the job does.

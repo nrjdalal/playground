@@ -9,6 +9,7 @@ import {
   checked,
   holdsOf,
   movePlan,
+  movesToTell,
   PRIORITY_MOVE,
   resumeCommand,
   roomOf,
@@ -501,5 +502,37 @@ describe("runMoves", () => {
       run: async () => ({ code: 0, out: "" }),
     })
     expect(existsSync(join(dir, PRIORITY_MOVE))).toBe(true)
+  })
+
+  test("a live pass lifts a priority file a killed pass left, though it moves no session", async () => {
+    const dir = data()
+    writeFileSync(join(dir, PRIORITY_MOVE), "{}\n")
+    await runMoves([], {
+      data: dir,
+      dryRun: false,
+      record: async () => RECORD,
+      repo: "/repo",
+      run: async () => ({ code: 0, out: "" }),
+    })
+    expect(existsSync(join(dir, PRIORITY_MOVE))).toBe(false)
+  })
+})
+
+describe("movesToTell", () => {
+  const failed = `move of b7k2mq-worker to ${SECOND} failed at its close: spawn.sh: refused: no pane`
+  const skipped = `move of builder to ${SECOND} skipped: its resume record holds no exec line`
+  const moved = `moved dispatcher to ${SECOND}`
+
+  test("a failed or skipped move is told once a hold, keyed <name> move <to>; a moved line every time", () => {
+    const first = movesToTell([failed, skipped, moved], new Set())
+    expect(first.tell).toEqual([failed, skipped, moved])
+    expect(first.keys).toEqual([`b7k2mq-worker move ${SECOND}`, `builder move ${SECOND}`])
+    const next = movesToTell([failed, skipped, moved], new Set(first.keys))
+    expect(next.tell).toEqual([moved])
+    expect(next.keys).toEqual(first.keys)
+  })
+
+  test("a key the ledger dropped, as a hold that lifted, is told again", () => {
+    expect(movesToTell([failed], new Set([`builder move ${SECOND}`])).tell).toEqual([failed])
   })
 })
