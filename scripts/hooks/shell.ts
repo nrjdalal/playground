@@ -4184,12 +4184,18 @@ export function noExec(args: Word[], shell: string): boolean {
 // A shell's first operand, and whether -c makes it the script's text rather than a script file's name; no operand means the shell reads its script from stdin.
 export function shellOperand(args: Word[], shell: string): { inline: boolean; operand?: Word } {
   const takes = takesOf(shell)
+  // a cluster's letter that takes a value (`o`, and `O` in bash and sh) takes the rest of its word, or the next word when it ends the cluster (`-xo errexit`)
+  const valued = [...takes].filter((t) => t.length === 2).map((t) => t[1]!)
   let inline = false
   for (let k = 0; k < args.length; k++) {
     const v = args[k].value
     if (takes.has(v)) k++
-    else if (/^[-+][A-Za-z0-9]+$/.test(v)) inline ||= v.startsWith("-") && v.includes("c")
-    else if (!v.startsWith("--")) return { inline, operand: args[k] }
+    else if (/^[-+][A-Za-z0-9]+$/.test(v)) {
+      const at = [...v.slice(1)].findIndex((ch) => valued.includes(ch))
+      const flags = at < 0 ? v : v.slice(0, at + 1)
+      inline ||= v.startsWith("-") && flags.includes("c")
+      if (at === v.length - 2) k++
+    } else if (!v.startsWith("--")) return { inline, operand: args[k] }
   }
   return { inline }
 }
