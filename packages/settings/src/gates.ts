@@ -31,6 +31,12 @@ export const gateSettings = defineSettings({
       "The live workers, reviewers and testers in the roster a new one starts under, so the floor keeps to the cap the factory runs to; 0 caps nothing.",
     schema: z.number().int().min(0),
   },
+  "gates.smallLoadMult": {
+    default: 2.2,
+    description:
+      "The multiple of the cores a small start's load line sits at, since a small start adds tokens rather than CPU while every heavy run queues in run-slot; medium and big starts keep the cores' own line.",
+    schema: z.number().positive(),
+  },
   "gates.smallReserve": {
     default: 0.25,
     description:

@@ -10,17 +10,17 @@ import { capacityLog, minutesAgo, placing, script, spawn } from "./spawn-fake"
 setDefaultTimeout(40_000)
 
 describe("the capacity gate refuses and spawns nothing", () => {
-  // the owner's rule keeps the load under the cores, so an idle CPU no longer lets a start past a load at or over them.
+  // the owner's rule keeps the load under the line, the cores times its multiplier, so an idle CPU no longer lets a start past a load at or over it.
   describe("the core count", () => {
-    test("a load over the cores refuses while the CPU is mostly idle, and never reads the CPU", async () => {
+    test("a load over the line refuses while the CPU is mostly idle, and never reads the CPU", async () => {
       const r = await spawn(["runner", "runner-x", "b.md", "--size", "small"], [], {
         FAKE_CPU_IDLE: "55.00",
-        FAKE_LOAD5: "24.00",
+        FAKE_LOAD5: "34.00",
       })
       expect(r.code).not.toBe(0)
       expect(placing(r)).toEqual([])
       expect(r.err).toContain(
-        "max(load1, load5) is 24.00 and 0 started in the last 5 minutes, at or over the 15 cores. Wait for it to fall",
+        "max(load1, load5) is 34.00 and 0 started in the last 5 minutes, at or over 33, the 15 cores at gates.smallLoadMult 2.2. Wait for it to fall",
       )
       expect(existsSync(join(r.home, "top.calls"))).toBe(false)
     })
@@ -53,7 +53,7 @@ describe("the capacity gate refuses and spawns nothing", () => {
 
     // --reads-only lifts the slots gate alone, so the load and memory gates refuse it as they refuse a plain worker start (#833)
     test.each([
-      ["load", { FAKE_LOAD5: "24.00" }],
+      ["load", { FAKE_LOAD5: "30.00" }],
       ["memory", { FAKE_PRESSURE: "4" }],
       ["memory", { FAKE_SWAPINS: "150" }],
     ] as const)("the %s gate still holds a --reads-only worker start at %o", async (gate, env) => {
@@ -139,11 +139,11 @@ describe("the capacity gate refuses and spawns nothing", () => {
       },
       { args: ["worker", "worker-brave-otter", "b.md", "--size", "small"], passes: false },
     ])("a checker takes the cap a small worker keeps back: $args.1", async ({ args, passes }) => {
-      const r = await spawn(args, [], { FAKE_LOAD5: "14.00" })
+      const r = await spawn(args, [], { FAKE_LOAD5: "30.00" })
       if (passes) return expect(r.code, r.err).toBe(0)
       expect(r.code).not.toBe(0)
       expect(r.err).toContain(
-        "at or over 13.125: the 15 cores, less the 1.875 kept for checkers (gates.reviewReserve; this start is a small worker)",
+        "at or over 28.875: 33, the 15 cores at gates.smallLoadMult 2.2, less the 4.125 kept for checkers (gates.reviewReserve; this start is a small worker)",
       )
     })
 
@@ -195,12 +195,12 @@ describe("the capacity gate refuses and spawns nothing", () => {
         CAPACITY_JSONL: `${starts(1)}\n`,
       })
       expect(light.code).toBe(0)
-      const heavy = await spawn(["worker", "worker-brave-otter", "b.md", "--size", "small"], [], {
+      const heavy = await spawn(["worker", "worker-brave-otter", "b.md"], [], {
         CAPACITY_JSONL: `${starts(3)}\n`,
       })
       expect(heavy.code).not.toBe(0)
       expect(heavy.err).toContain(
-        "and 15 started in the last 5 minutes, at or over 13.125: the 15 cores",
+        "and 15 started in the last 5 minutes, at or over 11.25: the 15 cores",
       )
     })
 
@@ -371,13 +371,13 @@ describe("the capacity gate refuses and spawns nothing", () => {
         .map(() => JSON.stringify({ at: minutesAgo(1), gate: null, readings: {}, verdict: "pass" }))
         .join("\n")
       writeFileSync(join(peer, "capacity.jsonl"), `${fresh}\n`)
-      const args = ["worker", "worker-brave-otter", "b.md", "--size", "small"]
+      const args = ["worker", "worker-brave-otter", "b.md"]
       try {
         const alone = await spawn(args, [])
         expect(alone.code, alone.err).toBe(0)
         const r = await spawn(args, [], withGates({ "slots.peers": [peer] }))
         expect(r.err).toContain(
-          "and 14 started in the last 5 minutes, at or over 13.125: the 15 cores",
+          "and 14 started in the last 5 minutes, at or over 11.25: the 15 cores",
         )
         expect(readFileSync(join(peer, "capacity.jsonl"), "utf8")).toBe(`${fresh}\n`)
       } finally {
@@ -390,12 +390,12 @@ describe("the capacity gate refuses and spawns nothing", () => {
       const older = [...Array(14)]
         .map(() => JSON.stringify({ at: minutesAgo(6), gate: null, readings: {}, verdict: "pass" }))
         .join("\n")
-      const r = await spawn(["worker", "worker-brave-otter", "b.md", "--size", "small"], [], {
+      const r = await spawn(["worker", "worker-brave-otter", "b.md"], [], {
         ...env,
         CAPACITY_JSONL: `${older}\n`,
       })
       expect(r.err).toContain(
-        "and 14 started in the last 10 minutes, at or over 13.125: the 15 cores",
+        "and 14 started in the last 10 minutes, at or over 11.25: the 15 cores",
       )
     })
   })
