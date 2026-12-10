@@ -411,8 +411,13 @@ const METHOD_FIX = "Type the method as a word of its own, as -X POST, and the li
 const RUNNERS = new Set(["op", "uv"])
 // The programs that read gh as a pattern or a file and run none
 const NAMERS = new Set(["egrep", "fgrep", "grep", "wc"])
-// The searchers that may run a program from an option, in any abbreviation, or from their config (rg's --pre, ag's and ack's --pager), so a word of theirs naming gh, alone or inside a longer word, goes through the literal-read gate
-const SEARCHERS = new Set(["ack", "ag", "rg"])
+// The searchers that run a program from an option, each with the test for that option's word: rg's --pre, and ag's and ack's --pager in any abbreviation; under xargs one is refused whatever its value names, since a shell may spell gh in any case or quoting, and a plain word of theirs naming gh goes through the literal-read gate
+const pager = (word: string) => word.startsWith("--pag")
+const SEARCHERS = new Map([
+  ["ack", pager],
+  ["ag", pager],
+  ["rg", (word: string) => word === "--pre" || word.startsWith("--pre=")],
+])
 const gateRefusal = (name: string) =>
   `no-protected-push hook refuses this gh call: under xargs gh runs past ${name}, a program the hook does not follow, so it gets no reading of the input and runs there only as a literal read, as xargs -I{} ${name} gh api repos/<owner>/<repo>/pulls/5, with no method but GET, no placeholder or replace string and no field or input. Run gh under xargs itself, past a program the hook follows, or type each call.`
 // The read flags a literal gh api read past a program the hook does not follow takes, each with whether it takes a value
@@ -972,7 +977,10 @@ async function inspect(
     return judgeTool(tool, (input ?? {}) as Record<string, unknown>, factoryOf())
   if (tool !== "Bash") return
   const command = (input as { command?: unknown } | null)?.command
-  if (typeof command !== "string" || !/git|push|\bgh\b|\$|`/i.test(command.replace(/[\\'"]/g, "")))
+  if (
+    typeof command !== "string" ||
+    !/git|push|\bgh\b|--pag|--pre\b|\$|`/i.test(command.replace(/[\\'"]/g, ""))
+  )
     return
   const factory = factoryOf()
   const builder = () => builderLead(raw, environment)
@@ -1002,13 +1010,14 @@ async function inspect(
       const after = nested === -1 ? [] : args.slice(nested + 1)
       const same = (other: Word[]) =>
         other.length === after.length && other.every((w, k) => w.value === after[k]!.value)
-      if (
-        parsed.xargs &&
-        SEARCHERS.has(name) &&
-        nested === -1 &&
-        args.some((a) => /(^|[^\w.-])gh($|[^\w.-])/.test(a.value))
-      )
-        return gateRefusal(name)
+      const runsOption = SEARCHERS.get(name)
+      if (parsed.xargs && runsOption) {
+        const option = args.find((a) => runsOption(a.value))
+        if (option)
+          return `no-protected-push hook refuses this gh call: under xargs ${name} runs a program from its ${option.value.split("=")[0]} option, whatever its value names, a call the hook cannot read. Search without it, run gh under xargs itself, as xargs -I{} gh api repos/<owner>/<repo>/pulls/{}, or type each call.`
+        if (nested === -1 && args.some((a) => /(^|[^\w.-])gh($|[^\w.-])/i.test(a.value)))
+          return gateRefusal(name)
+      }
       // op run and uv run, which the sessions' own calls put gh behind under xargs, run it, so their input readings are judged; one run-slot.sh's reading already holds is judged there
       const runner = RUNNERS.has(name) && args.some((a) => a.value === "run")
       if (nested !== -1 && !ghCalls.some((c) => same(c.args))) {

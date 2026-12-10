@@ -10822,7 +10822,12 @@ var MUTATIONS = new Set([
 ]);
 var RUNNERS2 = new Set(["op", "uv"]);
 var NAMERS = new Set(["egrep", "fgrep", "grep", "wc"]);
-var SEARCHERS = new Set(["ack", "ag", "rg"]);
+var pager = (word) => word.startsWith("--pag");
+var SEARCHERS = new Map([
+  ["ack", pager],
+  ["ag", pager],
+  ["rg", (word) => word === "--pre" || word.startsWith("--pre=")]
+]);
 var READ_FLAGS = new Map([
   ["--cache", true],
   ["--include", false],
