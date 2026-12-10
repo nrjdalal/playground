@@ -1,4 +1,4 @@
-import { afterAll, describe, expect, test } from "bun:test"
+import { afterEach, describe, expect, test } from "bun:test"
 import {
   chmodSync,
   existsSync,
@@ -49,8 +49,8 @@ import {
 } from "../../../../packages/safe-delete/src"
 
 const dirs: string[] = []
-afterAll(() => {
-  for (const dir of dirs) rmSync(dir, { force: true, recursive: true })
+afterEach(() => {
+  for (const dir of dirs.splice(0)) rmSync(dir, { force: true, recursive: true })
 })
 
 // A made-up process for the holder check: no process starts, the list is data.
@@ -82,6 +82,20 @@ const file = (path: string, text = "x"): string => {
 
 const NOW = new Date("2026-11-02T12:00:00Z")
 const opts = { reason: "test", session: "j6rjgy-worker" }
+
+// #3424: one hook that deletes every test's tree at the end of the file passed its timeout under load.
+describe("the file's cleanup", () => {
+  let earlier = ""
+  test("a test makes a temp root", () => {
+    earlier = machine().root
+    expect(existsSync(earlier)).toBe(true)
+  })
+
+  test("deletes it when that test ends, so no one hook deletes every tree", () => {
+    expect(existsSync(earlier)).toBe(false)
+    expect(dirs).toEqual([])
+  })
+})
 
 describe("isProtected", () => {
   test.each([
