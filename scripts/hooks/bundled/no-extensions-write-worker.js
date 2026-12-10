@@ -9692,7 +9692,7 @@ var KEEPS_POSITIONALS = new Set([
 var NUMBERS_FROM_ZERO = new Set(["bash", "dash", "ksh", "sh", "zsh"]);
 var MOVING_ASSIGNMENT = /^(?:argv|BASH_ARGV0|\d+)(?:\[[^\]]*\])?\+?=/;
 var MAY_SET_POSITIONALS = /\$\{[\s|~=^]|\$\{[^}]*=|\bargv\b|BASH_ARGV|\bIFS\b|(?<!\$)(?<!\$\()\(/;
-var SPLITS = /[\s*?[]/;
+var SPLITS = /[\s*?[{]/;
 function movesPositionals(script, env) {
   if (MAY_SET_POSITIONALS.test(script.replace(/["'\\]/g, "")))
     return true;

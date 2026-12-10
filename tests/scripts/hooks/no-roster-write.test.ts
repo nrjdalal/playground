@@ -338,8 +338,8 @@ describe("roster.ts and every read run", () => {
     "sh -c 'IFS=x; rm -f $1' _ /tmp/ax/tmp/w/roster.json",
     "IFS=x sh -c 'rm -f $1' _ /tmp/ax/tmp/w/roster.json",
     "ksh -c 'rm -f $1' _ '{/tmp/a,/tmp/w/roster.json}'",
-    // a quoted "$1" keeps a brace as is, so it names no roster
-    `ksh -c 'rm -f "$1"' _ '{/tmp/a,${ROSTER}}'`,
+    // a word holding a brace binds nothing, quoted or not, so a read through it still runs
+    `ksh -c 'cat "$1"' _ '{/tmp/a,${ROSTER}}'`,
     `bash -c 'x=$(pwd); echo $((1+2)) > "$1"' _ /tmp/w/roster.json`,
     `cd ${DATA} && python3 -c "print(open('./roster.json').read())"`,
     `cd ${DATA}/scratch/w && python3 -c "import os; os.remove('./roster.json')"`,
