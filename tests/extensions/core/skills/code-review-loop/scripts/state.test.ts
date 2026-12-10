@@ -3182,3 +3182,42 @@ test("13zc the factory repo's own tree holds no test outside tests/, so its merg
   expect(tree.has("tests/extensions/core/skills/code-review-loop/scripts/state.test.ts")).toBe(true)
   expect(state.strays(tree)).toEqual([])
 })
+
+test("13zd merge on a repo with a root tests/ and a test beside its source runs the touched tests for a change outside that test's folder, and reads NO-RUNNER for one inside it (#3464)", () => {
+  const mixed = {
+    ...BUN_BASE,
+    "web/src/b.ts": "export const b = 1\n",
+    "web/src/b.test.ts": "green\n",
+  }
+  const [repo, head] = mergeRepo(
+    { "src/a.ts": "export const a = 2\n" },
+    { "b.txt": "b, from canary\n" },
+    mixed,
+  )
+  const canary = git(repo, "rev-parse", "--short=7", "canary")
+  const out = runMerge(repo, head)
+  expect(out.calls).toEqual([["probe-worker", "tests/src/a.test.ts"]])
+  expect(out.lines).toEqual([`CLEAN on ${canary}: 1 touched tests`])
+  const [web, webHead] = mergeRepo(
+    { "web/src/b.ts": "export const b = 2\n" },
+    { "b.txt": "b, from canary\n" },
+    mixed,
+  )
+  const webCanary = git(web, "rev-parse", "--short=7", "canary")
+  const webOut = runMerge(web, webHead)
+  expect(webOut.calls).toEqual([])
+  expect(webOut.code).toBe(1)
+  expect(webOut.lines).toEqual([
+    `NO-RUNNER on ${webCanary}: ${web} holds 1 test files outside tests/, where touched-tests does not look (web/src/b.test.ts), so no test ran; run the repo's own test script by hand through run-slot`,
+  ])
+})
+
+test("13ze missed names every stray when nothing would run, else only those whose top folder holds a changed file (#3464)", () => {
+  const tree = new Set(["tests/a.test.ts", "web/b.test.ts", "c.test.ts", "src/a.ts"])
+  expect(state.missed(tree, ["src/a.ts"], 0)).toEqual(["c.test.ts", "web/b.test.ts"])
+  expect(state.missed(new Set(["tests/a.test.ts", "web/b.test.ts"]), ["src/a.ts"], 1)).toEqual([])
+  expect(state.missed(tree, ["web/b.ts"], 1)).toEqual(["c.test.ts", "web/b.test.ts"])
+  expect(state.missed(new Set(["tests/a.test.ts", "web/b.test.ts"]), ["web/b.ts"], 1)).toEqual([
+    "web/b.test.ts",
+  ])
+})
