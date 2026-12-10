@@ -1086,7 +1086,20 @@ export const suiteOf = (
   return { python, root, tests: new Set([...tree].filter((f) => isTest(f, python, root))) }
 }
 
-export const strays = (_tree: Set<string>): string[] => []
+// The tree's test files outside its test root, which touched-tests never looks at, so an empty list there would read as a pass
+export const strays = (tree: Set<string>): string[] => {
+  const { python, root } = suiteOf(tree)
+  return [...tree]
+    .filter((f) => !f.startsWith(`${root}/`) && isTest(`${root}/${f}`, python, root))
+    .sort()
+}
+
+// The NO-RUNNER reason for a tree holding strays, naming the clone, the count and the first few
+const strayReason = (clone: string, found: string[], root: string): string =>
+  `${clone} holds ${found.length} test files outside ${root}/, where touched-tests does not look (${found.slice(0, 3).join(" ")}${found.length > 3 ? " ..." : ""}), so no test ran; run the repo's own test script by hand through run-slot`
+
+const treeAt = (clone: string, sha: string): Set<string> =>
+  new Set(io.run("git", "-C", clone, "ls-tree", "-r", "--name-only", "-z", sha).split("\0"))
 
 export const touchedTests = (clone: string, base: string, head: string): string[] => {
   const changed = io
@@ -1190,6 +1203,13 @@ export const cmdChunks = async (clone: string, list: string, out: string): Promi
 }
 
 export const cmdTouchedTests = (clone: string, base: string, head: string): void => {
+  const tree = treeAt(clone, head)
+  const found = strays(tree)
+  if (found.length) {
+    console.error(`NO-RUNNER: ${strayReason(clone, found, suiteOf(tree).root)}`)
+    process.exitCode = 1
+    return
+  }
   for (const f of touchedTests(clone, base, head)) console.log(runPath(f))
 }
 
@@ -1283,17 +1303,18 @@ export const cmdMerge = (...args: string[]): void => {
     console.log(`LOCK-CHANGED on ${baseSha.slice(0, 7)}: ${locks.join(" ")}; no tests ran`)
     return
   }
+  const mergeTree = treeAt(clone, merge)
+  const found = strays(mergeTree)
+  if (found.length) {
+    console.log(
+      `NO-RUNNER on ${baseSha.slice(0, 7)}: ${strayReason(clone, found, suiteOf(mergeTree).root)}`,
+    )
+    process.exitCode = 1
+    return
+  }
   // An empty selection on a repo that has tests runs the whole suite, since zero tests run would read as a clean merge
   const touched = touchedTests(clone, baseSha, merge)
-  const tests = touched.length
-    ? touched
-    : [
-        ...suiteOf(
-          new Set(
-            io.run("git", "-C", clone, "ls-tree", "-r", "--name-only", "-z", merge).split("\0"),
-          ),
-        ).tests,
-      ].sort()
+  const tests = touched.length ? touched : [...suiteOf(mergeTree).tests].sort()
   // What a line names the run as: the touched tests, or the whole suite when none is touched
   const whole = !touched.length && tests.length > 0
   const none = whole ? `none of the whole suite's ${tests.length} tests ran` : "no touched test ran"
@@ -1377,10 +1398,8 @@ export const cmdMerge = (...args: string[]): void => {
     const chunks = chunksOf(files, timingsOf(clone))
     return chunks.flatMap((c, i) => chunkRed(c, stage, `chunk ${i + 1} of ${chunks.length}`))
   }
-  const treeOf = (sha: string): Set<string> =>
-    new Set(io.run("git", "-C", clone, "ls-tree", "-r", "--name-only", "-z", sha).split("\0"))
   const at = (sha: string, files: string[], stage: string): string[] => {
-    const tree = treeOf(sha)
+    const tree = treeAt(clone, sha)
     const there = files.filter((f) => tree.has(f))
     if (!there.length) return []
     io.run("git", "-C", clone, "checkout", "-q", "--detach", sha)
@@ -1574,9 +1593,9 @@ const USAGE = `A PR's review state, read from GitHub and git each time, with no 
   state.ts fresh <owner/repo> <n> <read-at> <digest>    exit 1 naming each body edit, comment, thread reply or review since pr's read line, else FRESH; chain it before the verdict's post
   state.ts wait <owner/repo> <n> <sha>                  block until the PR's head moves off <sha> or the PR closes (REST, every 5 minutes)
   state.ts checks <owner/repo> <n> <sha> [<check>...]  as wait, and also return once each gate check concludes at <sha>, one CHECK <conclusion> <name> line each; a red from before it started waits for its re-run. The gate checks are the names given after <sha>, else Audit, Lint, and Build and test
-  state.ts merge <clone> <head> <base> <session>        the head's merge with <base>: CONFLICT <files> (exit 1); LOCK-CHANGED <files>, no tests run; else the touched tests, the whole suite when it touches none, on a local merge through run-slot as <session>, kept on this machine, the reds their junit report names run again on the merge, at the head and at <base>: CANARY-RED <tests> (exit 1), BATCH-RED <tests> for a red only beside the others, naming the issue to open or link for each in place of a second rerun, or CLEAN, then HEAD-RED (the PR's own), BASE-RED (canary's own, a red the head shares counted there when the head's failed cases are read and all fail at <base>) and NO-REPORT (a red run that named no file, all its files counted red); each run goes in chunks of at most 200 files, and a chunk the sandbox's deadline (exit 124) or pytest's session timeout (its session-timeout line) cut prints TIMEOUT <where>, chunk <i> of <n> (exit 1), its files reading red only for a failed case its report names; a clone with no test:file script runs pytest through <clone>/.venv/bin/python when it holds a pyproject.toml, its session timeout set to the sandbox's 1200 s deadline when that .venv holds pytest-timeout, else prints NO-RUNNER (exit 1) and runs none, and prints STALE-VENV (exit 1) and runs none when a .pth in that .venv names a folder outside the clone, as a moved clone's old .venv does, naming the fix, uv sync in the clone through run-slot (--frozen when it holds a uv.lock); the clone ends at <head>
+  state.ts merge <clone> <head> <base> <session>        the head's merge with <base>: CONFLICT <files> (exit 1); LOCK-CHANGED <files>, no tests run; NO-RUNNER (exit 1), no tests run, when the merge's tree holds test files outside its test root, naming them; else the touched tests, the whole suite when it touches none, on a local merge through run-slot as <session>, kept on this machine, the reds their junit report names run again on the merge, at the head and at <base>: CANARY-RED <tests> (exit 1), BATCH-RED <tests> for a red only beside the others, naming the issue to open or link for each in place of a second rerun, or CLEAN, then HEAD-RED (the PR's own), BASE-RED (canary's own, a red the head shares counted there when the head's failed cases are read and all fail at <base>) and NO-REPORT (a red run that named no file, all its files counted red); each run goes in chunks of at most 200 files, and a chunk the sandbox's deadline (exit 124) or pytest's session timeout (its session-timeout line) cut prints TIMEOUT <where>, chunk <i> of <n> (exit 1), its files reading red only for a failed case its report names; a clone with no test:file script runs pytest through <clone>/.venv/bin/python when it holds a pyproject.toml, its session timeout set to the sandbox's 1200 s deadline when that .venv holds pytest-timeout, else prints NO-RUNNER (exit 1) and runs none, and prints STALE-VENV (exit 1) and runs none when a .pth in that .venv names a folder outside the clone, as a moved clone's old .venv does, naming the fix, uv sync in the clone through run-slot (--frozen when it holds a uv.lock); the clone ends at <head>
   state.ts merge --conflict-only <clone> <head> <base>  the head's merge with <base> by merge-tree alone, running none of the PR's code (an outside author's PR): CONFLICT <files> (exit 1), else CLEAN
-  state.ts touched-tests <clone> <base> <head>          the tests a change touches, one path per line, a .tests/ file as ./.tests/<file>, by SKILL.md's four rules
+  state.ts touched-tests <clone> <base> <head>          the tests a change touches, one path per line, a .tests/ file as ./.tests/<file>, by SKILL.md's four rules; NO-RUNNER on stderr (exit 1) and no list when <head>'s tree holds test files outside its test root
 
 A verdict is a comment by this gh account whose first line is
 \`## ReviewBot · round <r>: <s>/5 at <sha7>\`, the line \`bun run pr:merge\` reads.`
