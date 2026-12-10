@@ -176,6 +176,17 @@ export const first = !existsSync(seen)
 writeFileSync(seen, "")
 `
   const FIXTURES: Record<string, string> = {
+    "after-once.test.ts": `import { expect, test } from "bun:test"
+${firstRunOnly}
+test("waits on a slow call", async () => {
+  if (!first) return
+  await Bun.sleep(300)
+  expect(143).toBe(0)
+}, 100)
+test("next", async () => {
+  if (first) await Bun.sleep(400)
+})
+`,
     "always.test.ts": `import { test } from "bun:test"
 test("waits on a slow call", async () => {
   await Bun.sleep(1000)
@@ -207,6 +218,16 @@ ${firstRunOnly}
 test("waits on a slow call", async () => {
   if (first) await Bun.sleep(1000)
 }, 100)
+`,
+    "stray.test.ts": `import { afterAll, test } from "bun:test"
+afterAll(async () => {
+  await Bun.sleep(200)
+})
+test("starts a stray timer", () => {
+  setTimeout(() => {
+    throw new Error("stray")
+  }, 50)
+})
 `,
   }
 
@@ -282,6 +303,24 @@ test("waits on a slow call", async () => {
       expect(result.marked).toBe(false)
       expect(result.said).not.toContain("retry")
     }
+  }, 60_000)
+
+  test("a test that times out, then throws from its body after, an unhandled error in its own file, is retried like a timeout", async () => {
+    const result = await run(["after-once.test.ts"])
+    expect(result.ran).toEqual([["after-once.test.ts"], ["after-once.test.ts"]])
+    expect(result.code).toBe(0)
+    expect(result.marked).toBe(true)
+    expect(result.said).toMatch(
+      /retry after-once\.test\.ts > waits on a slow call: timed out at \d+ms, passed alone in \d+ms/,
+    )
+  }, 60_000)
+
+  test("a timeout beside an unhandled error in a file with no timed-out row stays red, with no retry", async () => {
+    const result = await run(["once.test.ts", "stray.test.ts"])
+    expect(result.ran).toEqual([["once.test.ts", "stray.test.ts"]])
+    expect(result.code).toBe(1)
+    expect(result.marked).toBe(false)
+    expect(result.said).not.toContain("retry")
   }, 60_000)
 
   test("a test that times out twice stays red, with both times printed", async () => {
