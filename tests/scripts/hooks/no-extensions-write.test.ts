@@ -5,7 +5,7 @@ import { join, relative } from "node:path"
 
 import { GUARD_SETTING_KEYS } from "../../../packages/settings/src/guard-keys"
 import { check, GUARD_KEYS, guarded } from "../../../scripts/hooks/no-extensions-write"
-import { overBaseline, stepsOf } from "./pace"
+import { overBaseline, overLength, stepsOf } from "./pace"
 import { as, pinPlatform } from "./platform"
 
 // A home whose data folder holds an extensions root, with a list, policy.json and a scope's sources, as a machine with extensions has.
@@ -358,17 +358,18 @@ describe("a direct write into the extensions root is refused, naming the owner's
     expect(reason).toContain("split it into shorter calls")
   })
 
-  // with a scan back for each brace's open this ran past the test's 60 s, where the stack of opens stays under x60 the baseline's CPU time
+  // at 16 times the braces the stack of opens took x13 to x16 the CPU time, a stub adding a scan back for each brace's open x39, so no load or wall-clock limit decides it
   test("a long run of closing braces ahead of the CLI is read in a time linear in its length", async () => {
-    const command = `${"ls; }\n".repeat(21_000)}playground ext sync`
-    expect(await bash(command, "/tmp")).toContain("no-extensions-write hook refuses")
-    expect(await overBaseline((c) => bash(c, "/tmp"), command)).toBeLessThan(300)
-  }, 60_000)
+    const braces = (count: number) => `${"ls; }\n".repeat(count)}playground ext sync`
+    const read = (command: string) => bash(command, "/tmp", 120_000)
+    expect(await read(braces(20_000))).toContain("no-extensions-write hook refuses")
+    expect(await overLength(read, braces(1_250), braces(20_000))).toBeLessThan(25)
+  }, 0)
 
-  // a variable set once, then a program after each, at the cap
-  const variables = (each: string) => {
+  // a variable set once, then `each` after it, to `length` characters
+  const variables = (each: string, length: number) => {
     let script = ""
-    for (let i = 0; script.length < 130_000; i++) script += `V${i}=x${i}; ${each}`
+    for (let i = 0; script.length < length; i++) script += `V${i}=x${i}; ${each}`
     return `${script}true`
   }
   const fill = (head: string, unit: string, tail: string) =>
@@ -394,24 +395,28 @@ describe("a direct write into the extensions root is refused, naming the owner's
     60_000,
   )
 
-  // each variable read once and each printf escape decoded once: canary's reread every variable before each command and decoded the format each round, past 40 million steps
+  // each variable read once: canary's reread every variable before each command, past 40 million steps at the cap; at 4 times the length this takes x3.9 the steps, a quadratic stub x16, so no load or wall-clock limit decides it
   test.each([
-    ["distinct variables", variables(""), 400_000],
-    ["distinct variables, each with a program", variables("true; "), 400_000],
-    [
-      "a printf escape format over many arguments",
-      `printf '%s${"\\\\x41".repeat(16_000)}' ${"x ".repeat(3_000)}> /tmp/nxw-p`,
-      100_000,
-    ],
+    ["nothing", ""],
+    ["a program", "true; "],
   ])(
-    "%s at the command cap is read in a bounded count of steps",
-    async (_, command, cap) => {
-      const [reason, steps] = await stepsOf(() => bash(command, "/tmp", 120_000))
+    "distinct variables, each followed by %s, are read in a count of steps linear in their length",
+    async (_, each) => {
+      const [, short] = await stepsOf(() => bash(variables(each, 16_000), "/tmp", 120_000))
+      const [reason, long] = await stepsOf(() => bash(variables(each, 64_000), "/tmp", 120_000))
       expect(reason).toBeUndefined()
-      expect(steps).toBeLessThan(cap)
+      expect(long / short).toBeLessThan(8)
     },
-    60_000,
+    0,
   )
+
+  // each printf escape decoded once: canary's decoded the format each round
+  test("a printf escape format over many arguments at the command cap is read in a bounded count of steps", async () => {
+    const command = `printf '%s${"\\\\x41".repeat(16_000)}' ${"x ".repeat(3_000)}> /tmp/nxw-p`
+    const [reason, steps] = await stepsOf(() => bash(command, "/tmp", 120_000))
+    expect(reason).toBeUndefined()
+    expect(steps).toBeLessThan(100_000)
+  }, 60_000)
 
   // under the cap on shells a call runs, 300 levels took 753,387 steps and each level about 3000; without it, 300 took 1,148,304 and 8000 took 303M
   test.each([
