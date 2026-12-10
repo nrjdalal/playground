@@ -169,6 +169,7 @@ A test whose result matches text in a path, such as a folder or session name, ho
 The sandbox stays in that folder, since the nightly clean reads the session a sandbox orphan belongs to from it (`SESSION` in `packages/scripts/src/ops-tick/orphans.ts`) and keeps a live session's orphans.
 A fixture that stands for a large file is a small real file, never a sparse one made with `truncate -s`, since a sparse file takes almost nothing on disk but reads at its full apparent size: safe-delete measures apparent size, so a fixture taking 156K on disk read as 4.9G on the owner's removal card (measured, 17 Nov).
 Edit a bash script only once every live run of it has ended, since bash reads a script a block at a time as it runs, so an edit made mid-run can change what that run does next.
+A dry-run mode fakes only the writes and reads real state, since a faked read hides real gaps (measured on 10 Dec: one extension's `--dry`, faking a PR as merged, hid a missing second reminder round and wrong `--tidy-only` deletes).
 
 ## End-to-end tests
 
