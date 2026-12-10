@@ -60,12 +60,15 @@ export const pushRefusal = (stdin: string, mark: string | null): string | null =
   return null
 }
 
+// A test run's exit code and what it printed
+export type Run = { code: number; output: string }
+
 export type MarkIo = {
   changed: (head: string) => string[]
   dirty: () => boolean
   gitDir: () => string
   head: () => string
-  tests: (files: string[]) => number
+  tests: (files: string[]) => Run | Promise<Run>
   text: (test: string) => string
   timings: () => Record<string, number>
   touched: (head: string) => string[]
@@ -88,7 +91,7 @@ export const markGreen = async (io: MarkIo): Promise<number> => {
       `touched-green: a docs-only head runs ${files.length} of ${touched.length} touched tests`,
     )
   for (const chunk of chunksOf(files, io.timings())) {
-    const code = io.tests(chunk)
+    const { code } = await io.tests(chunk)
     if (code !== 0) {
       console.error(`touched-green: a touched test is red at ${head.slice(0, 7)}; no mark written`)
       return code
@@ -128,21 +131,24 @@ if (import.meta.main) {
       dirty: () => git("-C", top, "status", "--porcelain") !== "",
       gitDir,
       head: () => git("-C", top, "rev-parse", "HEAD"),
-      tests: (files) =>
-        Bun.spawnSync(
-          [
-            join(homedir(), ".playground/ops/run-slot.sh"),
-            arg,
-            "--",
-            "bun",
-            "run",
-            "--cwd",
-            top,
-            "test:file",
-            ...files,
-          ],
-          { stdout: "inherit", stderr: "inherit" },
-        ).exitCode ?? 1,
+      tests: (files) => ({
+        code:
+          Bun.spawnSync(
+            [
+              join(homedir(), ".playground/ops/run-slot.sh"),
+              arg,
+              "--",
+              "bun",
+              "run",
+              "--cwd",
+              top,
+              "test:file",
+              ...files,
+            ],
+            { stdout: "inherit", stderr: "inherit" },
+          ).exitCode ?? 1,
+        output: "",
+      }),
       text: (test) => readFileSync(join(top, test), "utf8"),
       timings: () => timingsOf(top),
       touched: (head) => {

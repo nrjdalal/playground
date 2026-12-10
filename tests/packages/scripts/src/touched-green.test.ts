@@ -1,5 +1,5 @@
-import { describe, expect, test } from "bun:test"
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync } from "node:fs"
+import { describe, expect, spyOn, test } from "bun:test"
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
@@ -15,6 +15,7 @@ import {
 const ZERO = "0".repeat(40)
 const OLD = "a".repeat(40)
 const HEAD = "b".repeat(40)
+const GREEN = { code: 0, output: "" }
 const line = (branch: string, sha: string) =>
   `refs/heads/${branch} ${sha} refs/heads/${branch} ${ZERO}\n`
 
@@ -52,7 +53,7 @@ describe("markGreen", () => {
       ran,
       tests: (files) => {
         ran.push(files)
-        return 0
+        return GREEN
       },
       text: () => "",
       timings: () => ({}),
@@ -86,7 +87,7 @@ describe("markGreen", () => {
     const dir = scratch()
     try {
       expect(await markGreen(io(dir, { head: () => OLD }))).toBe(0)
-      expect(await markGreen(io(dir, { tests: () => 1 }))).toBe(1)
+      expect(await markGreen(io(dir, { tests: () => ({ code: 1, output: "" }) }))).toBe(1)
       expect(mark(dir)).toBe(`${OLD}\n`)
       expect(pushRefusal(line("PG-1-x", HEAD), mark(dir))).toContain(HEAD.slice(0, 7))
     } finally {
@@ -108,7 +109,7 @@ describe("markGreen", () => {
         const red = io(other, {
           tests: (chunk) => {
             ran.push(chunk.length)
-            return ran.length === 2 ? 1 : 0
+            return ran.length === 2 ? { code: 1, output: "" } : GREEN
           },
           touched: () => files,
         })
@@ -157,6 +158,161 @@ describe("markGreen", () => {
       expect(stub.ran).toEqual([])
       expect(mark(dir)).toBeNull()
     } finally {
+      rmSync(dir, { force: true, recursive: true })
+    }
+  })
+})
+
+// real bun test runs of fixture files in a scratch folder, so the retry reads bun's own report; a file "once" runs slow only on its first run
+describe("a timed-out row", () => {
+  const firstRunOnly = `import { existsSync, writeFileSync } from "node:fs"
+import { join } from "node:path"
+const seen = join(import.meta.dir, import.meta.file + ".seen")
+export const first = !existsSync(seen)
+writeFileSync(seen, "")
+`
+  const FIXTURES: Record<string, string> = {
+    "always.test.ts": `import { test } from "bun:test"
+test("waits on a slow call", async () => {
+  await Bun.sleep(1000)
+}, 100)
+`,
+    "assert.test.ts": `import { expect, test } from "bun:test"
+test("adds", () => {
+  expect(1 + 1).toBe(3)
+})
+`,
+    "hook-once.test.ts": `import { afterAll, test } from "bun:test"
+${firstRunOnly}
+afterAll(async () => {
+  if (first) await Bun.sleep(1000)
+}, 100)
+test("runs", () => {})
+`,
+    "load.test.ts": `import { test } from "bun:test"
+throw new Error("load failure")
+test("never", () => {})
+`,
+    "once.test.ts": `import { test } from "bun:test"
+${firstRunOnly}
+test("waits on a slow call", async () => {
+  if (first) await Bun.sleep(1000)
+}, 100)
+`,
+  }
+
+  const run = async (touched: string[]) => {
+    const dir = mkdtempSync(join(tmpdir(), "touched-green-retry-"))
+    for (const [name, text] of Object.entries(FIXTURES)) writeFileSync(join(dir, name), text)
+    const ran: string[][] = []
+    const said: string[] = []
+    const log = spyOn(console, "log").mockImplementation((text) => said.push(String(text)))
+    const error = spyOn(console, "error").mockImplementation((text) => said.push(String(text)))
+    try {
+      const code = await markGreen({
+        changed: () => ["packages/scripts/src/a.ts"],
+        dirty: () => false,
+        gitDir: () => dir,
+        head: () => HEAD,
+        tests: (files) => {
+          ran.push(files)
+          const out = Bun.spawnSync(["bun", "test", ...files.map((f) => `./${f}`)], { cwd: dir })
+          return { code: out.exitCode ?? 1, output: out.stdout.toString() + out.stderr.toString() }
+        },
+        text: () => "",
+        timings: () => ({}),
+        touched: () => touched,
+      })
+      const mark = Bun.file(join(dir, MARK))
+      return { code, marked: await mark.exists(), ran, said: said.join("\n") }
+    } finally {
+      log.mockRestore()
+      error.mockRestore()
+      rmSync(dir, { force: true, recursive: true })
+    }
+  }
+
+  test("a test that times out once, then passes alone, goes green with a retry line naming it and both times", async () => {
+    const result = await run(["once.test.ts"])
+    expect(result.ran).toEqual([["once.test.ts"], ["once.test.ts"]])
+    expect(result.code).toBe(0)
+    expect(result.marked).toBe(true)
+    expect(result.said).toMatch(
+      /retry once\.test\.ts > waits on a slow call: timed out at \d+ms, its file passed alone in \d+ms/,
+    )
+  }, 60_000)
+
+  test("an afterAll hook that times out once is retried like a test", async () => {
+    const result = await run(["hook-once.test.ts"])
+    expect(result.ran).toEqual([["hook-once.test.ts"], ["hook-once.test.ts"]])
+    expect(result.code).toBe(0)
+    expect(result.marked).toBe(true)
+    expect(result.said).toMatch(
+      /retry hook-once\.test\.ts > \(unnamed\): timed out at \d+ms, its file passed alone in \d+ms/,
+    )
+  }, 60_000)
+
+  test("a test that fails an assertion stays red, with no retry", async () => {
+    const result = await run(["assert.test.ts"])
+    expect(result.ran).toEqual([["assert.test.ts"]])
+    expect(result.code).toBe(1)
+    expect(result.marked).toBe(false)
+    expect(result.said).not.toContain("retry")
+  }, 60_000)
+
+  test("a timeout beside an assertion failure, or beside a file that fails to load, stays red with no retry", async () => {
+    for (const other of ["assert.test.ts", "load.test.ts"]) {
+      const result = await run(["once.test.ts", other])
+      expect(result.ran).toEqual([["once.test.ts", other]])
+      expect(result.code).toBe(1)
+      expect(result.marked).toBe(false)
+      expect(result.said).not.toContain("retry")
+    }
+  }, 60_000)
+
+  test("a test that times out twice stays red, with both times printed", async () => {
+    const result = await run(["always.test.ts"])
+    expect(result.ran).toEqual([["always.test.ts"], ["always.test.ts"]])
+    expect(result.code).toBe(1)
+    expect(result.marked).toBe(false)
+    expect(result.said).toMatch(
+      /retry always\.test\.ts > waits on a slow call: timed out at \d+ms, timed out again at \d+ms/,
+    )
+  }, 60_000)
+
+  test("a retried chunk runs its Python tests after, since the sandbox skips them once bun fails", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "touched-green-"))
+    const ran: string[][] = []
+    const log = spyOn(console, "log").mockImplementation(() => {})
+    const error = spyOn(console, "error").mockImplementation(() => {})
+    try {
+      const code = await markGreen({
+        changed: () => ["packages/scripts/src/a.ts"],
+        dirty: () => false,
+        gitDir: () => dir,
+        head: () => HEAD,
+        tests: (files) => {
+          ran.push(files)
+          if (ran.length > 1) return GREEN
+          return {
+            code: 1,
+            output:
+              "tests/a.test.ts:\n(fail) slow [30001.00ms]\n  ^ this test timed out after 30000ms.\n\n 0 pass\n 1 fail\n",
+          }
+        },
+        text: () => "",
+        timings: () => ({}),
+        touched: () => ["tests/a.test.ts", "tests/test_b.py"],
+      })
+      expect(code).toBe(0)
+      expect(ran).toEqual([
+        ["tests/a.test.ts", "tests/test_b.py"],
+        ["tests/a.test.ts"],
+        ["tests/test_b.py"],
+      ])
+    } finally {
+      log.mockRestore()
+      error.mockRestore()
       rmSync(dir, { force: true, recursive: true })
     }
   })
@@ -331,7 +487,7 @@ describe("a docs-only head", () => {
       head: () => HEAD,
       tests: (files) => {
         ran.push(files)
-        return 0
+        return GREEN
       },
       text: (test) => texts[test]!,
       timings: () => ({}),
