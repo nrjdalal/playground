@@ -849,6 +849,77 @@ describe("an answer", () => {
     })
   })
 
+  test("a multi-question ask takes a comment on each question, keyed q1 on, beside its note (#3388)", () => {
+    const multi = item({
+      kind: "decision",
+      preview: {
+        questions: [
+          { options: [{ label: "staging" }, { label: "main" }], question: "Base?" },
+          { options: [{ label: "now" }, { label: "later" }], question: "When?" },
+        ],
+        text: "Pick for each.",
+        type: "ask",
+      } as never,
+    })
+    // trimmed, the empty ones left out, in question order, beside the card's own note
+    expect(
+      checkAnswer(multi, {
+        action: "approve",
+        comments: { q1: "  ", q2: " after the freeze " },
+        note: "thanks",
+        options: [0, 1],
+      }),
+    ).toEqual({
+      answer: {
+        choice: "approve",
+        comments: { q2: "after the freeze" },
+        note: "thanks",
+        options: [0, 1],
+      },
+      status: "approved",
+    })
+    expect(
+      checkAnswer(multi, { action: "deny", comments: { q2: "not this week", q1: "fine" } }),
+    ).toEqual({
+      answer: { choice: "deny", comments: { q1: "fine", q2: "not this week" } },
+      status: "denied",
+    })
+    // toEqual reads no key order, so the order is read on its own
+    const denied = checkAnswer(multi, { action: "deny", comments: { q2: "b", q1: "a" } })
+    expect("answer" in denied && Object.keys(denied.answer.comments ?? {})).toEqual(["q1", "q2"])
+    // only empty comments carry none
+    expect(
+      checkAnswer(multi, { action: "approve", comments: { q1: "" }, options: [0, 0] }),
+    ).toEqual({
+      answer: { choice: "approve", options: [0, 0] },
+      status: "approved",
+    })
+    expect(
+      checkAnswer(multi, { action: "approve", comments: { q3: "x" }, options: [0, 0] }),
+    ).toEqual({
+      message: "Its questions are q1 to q2",
+    })
+    expect(
+      checkAnswer(item({ kind: "decision" }), { action: "approve", comments: { q1: "x" } }),
+    ).toEqual({
+      message: "Only a multi-question ask takes a comment on a question",
+    })
+    for (const key of ["q0", "Q1", "1", "q01", "question1"]) {
+      expect(
+        answerInputSchema.safeParse({ action: "deny", comments: { [key]: "x" } }).success,
+      ).toBe(false)
+    }
+    // the note and the comments share the note's cap, as sent on the one line
+    const half = "a".repeat(1500)
+    expect(
+      answerInputSchema.safeParse({ action: "deny", comments: { q1: half }, note: half }).success,
+    ).toBe(true)
+    expect(
+      answerInputSchema.safeParse({ action: "deny", comments: { q1: half, q2: "b" }, note: half })
+        .success,
+    ).toBe(false)
+  })
+
   test("sends a draft as written or as changed, or discards it", () => {
     const draft = item({ kind: "draft" })
     expect(checkAnswer(draft, { action: "send", text: "hi" })).toEqual({
@@ -1119,6 +1190,29 @@ describe("an answer", () => {
         { at: AT, choice: "approve", note: "both fine", options: [0, 2] },
         {
           comment: "both fine",
+          go: true,
+          next: "carry-out",
+          picks: [
+            { index: 0, label: "staging", letter: "A", question: "Base?" },
+            { index: 2, label: "soon", letter: "C", question: "When?" },
+          ],
+          type: "ask",
+          verb: "pick",
+        },
+      ],
+      // and each question's comment, keyed by the question it was typed on
+      [
+        several,
+        {
+          at: AT,
+          choice: "approve",
+          comments: { q2: "after the freeze" },
+          note: "both fine",
+          options: [0, 2],
+        },
+        {
+          comment: "both fine",
+          comments: { q2: "after the freeze" },
           go: true,
           next: "carry-out",
           picks: [
@@ -2487,7 +2581,7 @@ describe.skipIf(!dockerUp())("the inbox store", () => {
     })
   })
 
-  test("a multi-question ask stores one pick per question and tells its poster each, with the Note (#1250)", async () => {
+  test("a multi-question ask stores one pick per question and tells its poster each, with the Note and each question's comment (#1250, #3388)", async () => {
     const posted = await post(
       decision({
         questions: [
@@ -2505,7 +2599,12 @@ describe.skipIf(!dockerUp())("the inbox store", () => {
     const answered = await store.answerItem(
       db,
       posted.id,
-      { action: "approve", note: "both fine", options: [0, 2] },
+      {
+        action: "approve",
+        comments: { q2: "after the freeze" },
+        note: "both fine",
+        options: [0, 2],
+      },
       {
         actor,
         deliver: async (delivery) => {
@@ -2519,12 +2618,18 @@ describe.skipIf(!dockerUp())("the inbox store", () => {
     expect(answered.item.status).toBe("approved")
     expect(answered.item.answer).toMatchObject({
       choice: "approve",
+      comments: { q2: "after the freeze" },
       note: "both fine",
       options: [0, 2],
     })
-    // read the stored answer back: one index per question, and the Note
+    // read the stored answer back: one index per question, the Note and the question's comment
     const got = await store.getItem(db, posted.id)
-    expect(got?.answer).toMatchObject({ choice: "approve", note: "both fine", options: [0, 2] })
+    expect(got?.answer).toMatchObject({
+      choice: "approve",
+      comments: { q2: "after the freeze" },
+      note: "both fine",
+      options: [0, 2],
+    })
     // the poster is told each pick by its letter and label, and the Note as a comment
     const payload = payloadOf(sent[0]?.text ?? "")
     expect(payload?.picks).toEqual([
@@ -2532,6 +2637,8 @@ describe.skipIf(!dockerUp())("the inbox store", () => {
       { index: 2, label: "soon", letter: "C", question: "When?" },
     ])
     expect(payload?.comment).toBe("both fine")
+    // and the second question's comment keyed by it, so it reads against picks[1]
+    expect(payload?.comments).toEqual({ q2: "after the freeze" })
   })
 
   describe("a Slack send's files (PG-649)", () => {
