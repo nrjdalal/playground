@@ -1,3 +1,5 @@
+import { homedir } from "node:os"
+
 import { type Group, NEVER_MADE } from "./_shared"
 
 // The forms #3130 names: the data folder held in a shell variable, an sh -c script or inline code run from the data folder, write calls outside the guard's write words, recursive writers on the folder, an xargs sh -c script handed the data folder through its positional parameters, and a cd into the data folder through a variable, and a -c script that moves its positional parameters or gets xargs' items after them; the names file is never made, and rows are data, as refused-forms.ts says.
@@ -595,6 +597,95 @@ export const groups: Group[] = [
       [
         "a DEBUG trap that shifts, then a recursive removal through $1 of a folder under the root",
         `bash -c 'trap shift DEBUG; rm -rf "$1"' _ /tmp/a ${NEVER_MADE}`,
+      ],
+    ],
+  },
+  {
+    // a script binds its parameters only under a shell that numbers them from $0 (sh, bash, dash, ksh, zsh), with no IFS set, no word a read may split or glob, and no ( or ${ that may run code in the current shell (ksh's ${ list;}, zsh's glob qualifiers)
+    folders: ["process tmp"],
+    guards: ["no-roster-write", "no-extensions-write"],
+    rows: () => [
+      [
+        "ksh's current-shell ${ list;} that shifts, assigned, then a forced removal through $1 of the roster",
+        `ksh -c 'x=\${ shift;}; rm -f "$1"' _ /tmp/a ~/.playground/roster.json`,
+      ],
+      [
+        "ksh's current-shell ${ list;} that shifts, echoed, then a forced removal through $1 of the roster",
+        `ksh -c 'echo \${ shift;} >/dev/null; rm -f "$1"' _ /tmp/a ~/.playground/roster.json`,
+      ],
+      [
+        "bash's current-shell ${ list; } that shifts, then a forced removal through $1 of the roster",
+        `bash -c 'echo \${ shift; } >/dev/null; rm -f "$1"' _ /tmp/a ~/.playground/roster.json`,
+      ],
+      [
+        "bash's current-shell ${| list; } that shifts, then a forced removal through $1 of the roster",
+        `bash -c 'echo \${| shift; } >/dev/null; rm -f "$1"' _ /tmp/a ~/.playground/roster.json`,
+      ],
+      [
+        "zsh's e glob qualifier that shifts, then a forced removal through $1 of the roster",
+        "zsh -c 'echo /tmp(e:shift:) >/dev/null; rm -f $1' _ /tmp/a ~/.playground/roster.json",
+      ],
+      [
+        "zsh's e glob qualifier in brackets that shifts, then a forced removal through $1 of the roster",
+        "zsh -c 'echo /tmp(e[shift]) >/dev/null; rm -f $1' _ /tmp/a ~/.playground/roster.json",
+      ],
+      [
+        "zsh's e glob qualifier on an ls that shifts, then a forced removal through $1 of the roster",
+        "zsh -c 'ls -d /tmp(e:shift:) >/dev/null; rm -f $1' _ /tmp/a ~/.playground/roster.json",
+      ],
+      [
+        "zsh's + glob qualifier that shifts, then a forced removal through $1 of the roster",
+        "zsh -c 'echo /tmp(+shift) >/dev/null; rm -f $1' _ /tmp/a ~/.playground/roster.json",
+      ],
+      [
+        "zsh's + glob qualifier on the removal's own word that shifts before $1 reads the roster",
+        "zsh -c 'rm -f /tmp/no-such(N+shift) $1' _ /tmp/a ~/.playground/roster.json",
+      ],
+      [
+        "csh, whose first word after the script is $1, a forced removal through $1 of the roster",
+        "csh -c 'rm -f $1' ~/.playground/roster.json /tmp/a",
+      ],
+      [
+        "tcsh, whose first word after the script is $1, a forced removal through $1 of the roster",
+        "tcsh -c 'rm -f $1' ~/.playground/roster.json /tmp/a",
+      ],
+      [
+        "sh splitting an unquoted $1 whose word holds a blank, a forced removal of the roster",
+        `sh -c 'rm -f $1' _ '/tmp/a ${homedir()}/.playground/roster.json'`,
+      ],
+      [
+        "dash splitting an unquoted $1 whose word holds a blank, a forced removal of the roster",
+        `dash -c 'rm -f $1' _ '/tmp/a ${homedir()}/.playground/roster.json'`,
+      ],
+      [
+        "bash splitting an unquoted ${1} whose word holds a blank, a forced removal of the roster",
+        `bash -c 'rm -f \${1}' _ '/tmp/a ${homedir()}/.playground/roster.json'`,
+      ],
+      [
+        "sh splitting an unquoted $1 at the IFS the script sets, a forced removal of the roster",
+        `sh -c 'IFS=x; rm -f $1' _ /tmp/ax${homedir()}/.playground/roster.json`,
+      ],
+      [
+        "sh splitting an unquoted $1 at the IFS the call's prefix sets, a forced removal of the roster",
+        `IFS=x sh -c 'rm -f $1' _ /tmp/ax${homedir()}/.playground/roster.json`,
+      ],
+    ],
+  },
+  {
+    folders: ["process tmp"],
+    guards: ["no-extensions-write"],
+    rows: () => [
+      [
+        "ksh's current-shell ${ list;} that shifts, then a recursive removal through $1 of a folder under the root",
+        `ksh -c 'echo \${ shift;} >/dev/null; rm -rf "$1"' _ /tmp/a ${NEVER_MADE}`,
+      ],
+      [
+        "zsh's e glob qualifier that shifts, then a recursive removal through $1 of a folder under the root",
+        `zsh -c 'echo /tmp(e:shift:) >/dev/null; rm -rf $1' _ /tmp/a ${NEVER_MADE}`,
+      ],
+      [
+        "csh, whose first word after the script is $1, a recursive removal through $1 of a folder under the root",
+        `csh -c 'rm -rf $1' ${NEVER_MADE} /tmp/a`,
       ],
     ],
   },

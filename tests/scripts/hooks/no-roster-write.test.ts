@@ -328,6 +328,16 @@ describe("roster.ts and every read run", () => {
     "zsh -c 'printf -v 1 %s /tmp/w/roster.json; rm -f $1' _ /tmp/a",
     // printf with no -v keeps the parameters bound
     `bash -c 'printf "%s\\n" x > "$1"' _ /tmp/w/roster.json`,
+    // a current-shell \${ list;}, a ( that opens no $(, csh's numbering, a word a read may split and an IFS bind none, on a scratch folder; $( and $(( keep them bound
+    `ksh -c 'x=\${ shift;}; rm -f "$1"' _ /tmp/a /tmp/w/roster.json`,
+    `bash -c 'echo \${| shift; } >/dev/null; rm -f "$1"' _ /tmp/a /tmp/w/roster.json`,
+    "zsh -c 'echo /tmp(e:shift:) >/dev/null; rm -f $1' _ /tmp/a /tmp/w/roster.json",
+    "zsh -c 'rm -f /tmp/no-such(N+shift) $1' _ /tmp/a /tmp/w/roster.json",
+    "csh -c 'rm -f $1' /tmp/w/roster.json /tmp/a",
+    "sh -c 'rm -f $1' _ '/tmp/a /tmp/w/roster.json'",
+    "sh -c 'IFS=x; rm -f $1' _ /tmp/ax/tmp/w/roster.json",
+    "IFS=x sh -c 'rm -f $1' _ /tmp/ax/tmp/w/roster.json",
+    `bash -c 'x=$(pwd); echo $((1+2)) > "$1"' _ /tmp/w/roster.json`,
     `cd ${DATA} && python3 -c "print(open('./roster.json').read())"`,
     `cd ${DATA}/scratch/w && python3 -c "import os; os.remove('./roster.json')"`,
     `python3 -c "import shutil; p='/tmp/y'; shutil.copy('/tmp/x', p)"`,

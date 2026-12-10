@@ -4300,11 +4300,18 @@ describe("a -c script's moved positional parameters", () => {
     "zsh -c ': ${1::=/tmp/w/x}; cat $1' _ /tmp/a",
     "zsh -c 'printf -v 1 %s /tmp/w/x; cat $1' _ /tmp/a",
     `bash -c 'mkdir -p "$1" && touch "$1/x"' _ /tmp/w`,
+    // a current-shell \${ list;}, a ( that opens no $(, csh's numbering, a word a read may split and an IFS bind none, so a read through one runs
+    `ksh -c 'echo \${ shift;} >/dev/null; cat "$1"' _ /tmp/a /tmp/w/x`,
+    `bash -c 'echo \${ shift; } >/dev/null; cat "$1"' _ /tmp/a /tmp/w/x`,
+    "zsh -c 'echo /tmp(e:shift:) >/dev/null; cat $1' _ /tmp/a /tmp/w/x",
+    "csh -c 'cat $1' /tmp/w/x /tmp/a",
+    "sh -c 'cat $1' _ '/tmp/a /tmp/w/x'",
+    "sh -c 'IFS=x; cat $1' _ /tmp/ax/tmp/w/x",
   ])("%s runs", async (command) => {
     expect(await bash(command)).toBeUndefined()
   })
-  // a glob word run from HOME may name the guarded folder, so zsh's argv[1]= runs from a scratch folder
+  // a glob word run from a folder that holds the guarded one may name it, so zsh's argv[1]= runs from /usr, which holds none
   test("zsh -c 'argv[1]=/tmp/w/x; cat $1' _ /tmp/a runs", async () => {
-    expect(await bash("zsh -c 'argv[1]=/tmp/w/x; cat $1' _ /tmp/a", "/tmp")).toBeUndefined()
+    expect(await bash("zsh -c 'argv[1]=/tmp/w/x; cat $1' _ /tmp/a", "/usr")).toBeUndefined()
   })
 })
