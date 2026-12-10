@@ -27,6 +27,28 @@ export async function overBaseline(
   return took / base
 }
 
+// How many times more CPU time a hook takes over the `long` command than over the `short` one, each the fastest of `runs` taken in turn after a full collection, so neither pays the other's garbage: a reader linear in its input reads near their lengths' ratio and a quadratic one near its square, however busy the machine is, so the case needs no wall-clock limit.
+export async function overLength(
+  check: (command: string) => Promise<unknown>,
+  short: string,
+  long: string,
+  runs = 3,
+): Promise<number> {
+  let small = Infinity
+  let large = Infinity
+  for (let i = 0; i < runs; i++) {
+    Bun.gc(true)
+    let started = cpu()
+    await check(short)
+    small = Math.min(small, cpu() - started)
+    Bun.gc(true)
+    started = cpu()
+    await check(long)
+    large = Math.min(large, cpu() - started)
+  }
+  return large / small
+}
+
 // What `run` returns and the steps shell.ts's tick() counted while it ran, a count no load stretches.
 export async function stepsOf<T>(run: () => Promise<T>): Promise<[T, number]> {
   const before = stepsTaken()
