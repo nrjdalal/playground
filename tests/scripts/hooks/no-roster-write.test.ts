@@ -351,6 +351,8 @@ describe("roster.ts and every read run", () => {
     "csh -c 'rm -f $argv[1]' /tmp/w/roster.json",
     "zsh -c 'rm -f ${(e)1} $#1 $+1' _ /tmp/w/roster.json",
     "fish -c 'rm -f $argv[-1] $argv[1..2]' /tmp/a /tmp/w/roster.json",
+    "fish -c 'set i 2; rm -f $argv[$i]' /tmp/a /tmp/w/roster.json",
+    "tcsh -c 'echo x > $1' /tmp/w/roster.json",
     "zsh -c 'rm -f $=1 $~1' _ '/tmp/a /tmp/w/roster.js?n'",
     // an expansion that continues past its closed-list form, or fish's init or long command form, with no guarded file among its words
     "zsh -c 'rm -f $1:a $~1[1,-1] $@[1] ${1:-/tmp/a}' _ /tmp/w/roster.json",

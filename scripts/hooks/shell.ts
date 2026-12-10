@@ -4405,7 +4405,7 @@ function withPositionals(
     .map((w) => fill(w.value))
   if (bindable(name, cmd, env, script, values)) {
     for (const [k, v] of values.entries()) known[DIGIT_PARAMETERS[k + first]!] = v
-    // one word after `$0`: `"$@"` and `"$*"` are that one word
+    // one word bound to `$1` (after `$0`, or alone under fish): `"$@"` and `"$*"` are that one word
     const oneWord = after.length === 2 - first
     if (oneWord && !appended) known["@"] = known["*"] = known["1"]!
   }
