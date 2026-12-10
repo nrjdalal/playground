@@ -1210,6 +1210,30 @@ describe("a gh api write to the factory's repository off the hook's list is refu
 })
 
 // A method the hook cannot read is no method on the list, since xargs' words or a variable may make it a DELETE or a PATCH with fields.
+// A `..` -I's string gives may move another repository's write to the factory's, so its refusal names the call per item that runs.
+describe("a gh api write whose endpoint -I's string builds on another repository", () => {
+  test.each([
+    ["a comment", "cat list | xargs -I{} gh api repos/made-up/other/issues/{}/comments -f body=x"],
+    ["a merge", "cat list | xargs -I{} gh api -X PUT repos/made-up/other/pulls/{}/merge"],
+  ])("%s is refused, naming one call per item", async (_, command) => {
+    const reason = await as("worker", command, dirs.other)
+    expect(reason).toContain("builds its endpoint")
+    expect(reason).toContain(
+      "one gh api call per item, as gh api repos/<owner>/<repo>/issues/5/comments -f body=x; gh api repos/<owner>/<repo>/issues/6/comments -f body=x",
+    )
+  })
+
+  test("runs: one call per item, each endpoint spelled out", async () => {
+    expect(
+      await as(
+        "worker",
+        "gh api repos/made-up/other/issues/5/comments -f body=x; gh api repos/made-up/other/issues/6/comments -f body=x",
+        dirs.other,
+      ),
+    ).toBeUndefined()
+  })
+})
+
 describe("a gh api write whose method the hook cannot read is refused on the factory's repository", () => {
   test.each([
     [

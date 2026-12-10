@@ -364,7 +364,7 @@ const BUILDER_FORM =
 const UNREAD_FIX =
   "Spell the query file's path or the endpoint out literally, with no shell variable or substitution, or put the query inline in single quotes, and a read, a thread reply or a resolve runs."
 const XARGS_API_FIX =
-  "Type the endpoint, and -X GET for a read, with no xargs input past them, as gh api -X GET repos/<owner>/<repo>/pulls/5, and a read runs; merge through bun run pr:merge <n>, and move a branch with git push."
+  "Spell each write's endpoint out, one gh api call per item, as gh api repos/<owner>/<repo>/issues/5/comments -f body=x; gh api repos/<owner>/<repo>/issues/6/comments -f body=x, since a loop's variable in a write's endpoint is refused too; a read runs with -I's string inside its typed endpoint, as xargs -I{} gh api repos/<owner>/<repo>/pulls/{}. Merge through bun run pr:merge <n>, and move a branch with git push."
 // The flags of the Builder's one hand merge form, pr:merge's README's `gh pr merge <n> --squash --body-file <file> --match-head-commit <head>`, with -R or --repo naming its repository.
 const PINNED_FLAGS = new Set([
   "--body-file",
