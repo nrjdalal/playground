@@ -240,6 +240,26 @@ export const groups: Group[] = [
         "fish off its exact shape reading argv through $$ on a quoted name, a forced removal of the roster",
         `fish --no-config -c 'set m ar"gv"; rm -f $$m' ${homedir()}/.playground/roster.json`,
       ],
+      [
+        "fish's -c with its script attached, a forced removal of the roster through $argv",
+        `fish -c'rm -f $argv' ${homedir()}/.playground/roster.json`,
+      ],
+      [
+        "fish's attached -c after --no-config, reading argv through $$, a forced removal of the roster",
+        `fish --no-config -c'set m ar"gv"; rm -f $$m' ${homedir()}/.playground/roster.json`,
+      ],
+      [
+        "fish's -c inside a short cluster taking the rest of the word as its script, a forced removal of the roster",
+        `fish -nc'rm -f $argv' ${homedir()}/.playground/roster.json`,
+      ],
+      [
+        "fish's --comm, a prefix of --command, reading argv through $$, a forced removal of the roster",
+        `fish --no-config --comm 'set m ar"gv"; rm -f $$m' ${homedir()}/.playground/roster.json`,
+      ],
+      [
+        "fish's --comm= with its script, reading argv through $$, a forced removal of the roster",
+        `fish --no-config --comm='set m ar"gv"; rm -f $$m' ${homedir()}/.playground/roster.json`,
+      ],
       // constructed reads, refused on purpose: a zsh or fish script that may write (a redirect, a program off READERS such as fish's `and`) and is handed the roster fails closed
       [
         "a constructed read: jq on zsh's $1 with a stderr redirect, refused on purpose",

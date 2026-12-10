@@ -386,6 +386,14 @@ describe("roster.ts and every read run", () => {
     "zsh --emulate sh -c 'rm -f $~1' _ /tmp/w/roster.json",
     "zsh --emulate sh -c 'rm -f $1' _ /tmp/w/roster.json",
     `fish --no-config -c 'set m ar"gv"; rm -f $$m' /tmp/w/roster.json`,
+    // round 5's fish script spellings with no guarded file among their words
+    "fish -c'rm -f $argv' /tmp/w/roster.json",
+    "fish -nc'rm -f $argv' /tmp/w/roster.json",
+    // fish's -d takes the rest of its cluster (`c`) as its value, so the scan ends there and the -c after it holds a read naming the roster
+    `fish -dc -c 'cat $argv[1]' ${ROSTER}`,
+    `fish --no-config -c'set m ar"gv"; rm -f $$m' /tmp/w/roster.json`,
+    `fish --no-config --comm 'set m ar"gv"; rm -f $$m' /tmp/w/roster.json`,
+    `fish --no-config --comm='set m ar"gv"; rm -f $$m' /tmp/w/roster.json`,
     // sh and bash keep canary's reading of a read through their parameters
     `bash -c 'jq . "$1"' _ ${ROSTER}`,
     `sh -c 'ls "$1" | sort' _ ${DATA}`,
