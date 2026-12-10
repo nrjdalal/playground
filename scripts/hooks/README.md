@@ -5,7 +5,7 @@ AGENTS.md names each hook and points here, and this file holds each one's text.
 Read a hook's section before you change the hook, its tests or its registration, or when it refuses a call you did not expect.
 Widen what a hook allows only by one literal form it reads whole, tracking no shell state (variables, functions, loops, traps), and have it refuse every other form with a reason that names the literal one.
 A guard that models a shell feature refuses every spelling of it that it does not read, by a pattern wide enough to hold the feature's family, so the next spelling a review finds is refused already; no-extensions-write's glob-option switch on a remote line is the shape (`globSwitch` in `scripts/hooks/shell.ts`).
-Every bypass form a review has found stays refused through a widening: each is a row of `tests/scripts/hooks/fixtures/refused-forms/`, one file a source (`<n>.ts` holds #<n>'s rows), which `tests/scripts/hooks/refused-forms.test.ts` runs through each guard it names, and a bypass a new review finds that canary refuses joins it as a row in the same PR.
+Every bypass form a review has found stays refused through a widening: each is a row of `tests/scripts/hooks/fixtures/refused-forms/`, one file a source (`<n>.ts` holds #<n>'s rows), which the harness in `tests/scripts/hooks/refused-forms/` runs through each guard it names, and a bypass a new review finds that canary refuses joins it as a row in the same PR.
 The test spells every path flag a row names again (its `PATH_FLAGS` lists each, with the joins its program reads), by its other joins, a relative folder, a `./` hop, an `<x>/../<x>` hop and a link, and holds each spelling to the row's verdict.
 It also generates spellings of the Bash rows with fast-check, and holds each to a refusal; [.agents/testing.md](../../.agents/testing.md#the-property-test) names which cases it covers.
 `no-raw-spawn` guards `scripts/spawn.sh` and refuses hc, so its text sits in [the spawn.sh section of scripts/README.md](../README.md#spawnsh).
@@ -190,7 +190,7 @@ Done when your plan names the hook script, whether it is on `origin/main`, and t
   Each guard is its own build, since a build that also takes a guard it imports keeps that guard's `import.meta.main` block live, and the bundle would then judge by both guards' rules.
   Each bundled module reads `import.meta.dir` as its own source's folder, which the build writes against the checkout the bundle sits in (two folders up from `bundled/`), and `packages/settings/src/rendered.ts`'s `../../../extensions/core` URL lands on the repo root while `bundled/` sits three folders deep, as `packages/settings/src/` does.
   `role.ts`'s read of the session names still runs `setting.ts` in a process of its own, and keeps a fresh install's names when that read fails.
-  `tests/scripts/hooks/refused-forms.test.ts` runs each bundle from a scratch checkout no `node_modules` reaches and holds it to its source's verdict on every row.
+  The refused-forms harness (`tests/scripts/hooks/refused-forms/`) runs each bundle from a scratch checkout no `node_modules` reaches and holds it to its source's verdict on every row.
   A headless scan run from outside the checkout exports `PLAYGROUND_REPO` as the factory's checkout and passes `--settings` naming that checkout's `scripts/factory-settings.json`, so its guards run rather than exit 0: the board scan's loop takes the checkout from `beat.py`'s `checkout()`, the end-of-day scan's `scan.sh` from its own path.
   Four factory hooks act for every session: session-state writes every session's state, since the Dashboard is to show them all, no-off-palette-label guards every session's labels, since the label rule covers any label, no-desktop-owner-app guards every session's agent-desktop calls, since the owner's pointer and apps are the same whichever session drives them,
   and no-raw-delete guards every session's deletes, since a delete is final whoever runs it.
@@ -213,7 +213,7 @@ Done when your plan names the hook script, whether it is on `origin/main`, and t
   [no-outside-pr-code](#no-outside-pr-code) reads an apply_patch call's files itself, with `patchPaths()`, and only in read mode: a relative file is placed from the call's folder, and a patch that names no file, or a relative file in a call with no absolute folder, is refused; it refuses the shell form, as every program its allowlist lacks.
 - A Codex session resumed with no `PLAYGROUND_ROLE` takes its role from its thread's name: `codexName()` in `scripts/hooks/role.ts` reads the last `thread_name` that `$CODEX_HOME/session_index.jsonl` holds for its id.
 - Codex has no Skill tool, so for writing-first a Codex Bash call that reads the skill's `SKILL.md` (`cat`, `head`, `sed` and the other readers in its `READS`) is the load, and its PreToolUse matcher is `CODEX_MATCHERS`' `^(Bash|Edit|MultiEdit|Write)$`, since Codex has no Skill tool and reads a skill in the shell.
-- Its tests are `bun run test:file tests/packages/scripts/src/codex-hooks.test.ts tests/scripts/hooks/codex.test.ts tests/scripts/hooks/refused-forms.test.ts tests/scripts/hooks/role.test.ts tests/scripts/hooks/writing-first.test.ts tests/scripts/spawn-codex.test.ts`.
+- Its tests are `bun run test:file tests/packages/scripts/src/codex-hooks.test.ts tests/scripts/hooks/codex.test.ts tests/scripts/hooks/refused-forms/ tests/scripts/hooks/role.test.ts tests/scripts/hooks/writing-first.test.ts tests/scripts/spawn-codex.test.ts`.
 
 ## Guard lists
 
@@ -355,7 +355,7 @@ Done when your plan names the hook script, whether it is on `origin/main`, and t
 - So the hook decides at its own deadline, `DEADLINE` in `scripts/hooks/input.ts`, 13 s from its process's start (imports and the input's read included), inside the runner's 15 s timeout: each guard that has not answered by then refuses the call, named in one paragraph after the others' refusals, so a late allow reads as a refusal under either runner.
   An input whose read is still open at the deadline refuses the call too, in one paragraph of its own, as the shared reader refuses for every guard ([Registered in both settings files](#registered-in-both-settings-files)).
   The deadline is a timer, which fires only while the event loop is free, so a guard that does synchronous work long enough to reach it runs that work in a Worker, as no-extensions-write's `guarded()` does, and keeps its own wait under the deadline (12 s there).
-  Its tests are `bun run test:file tests/scripts/hooks/guards.test.ts tests/scripts/hooks/refused-forms.test.ts tests/scripts/hooks-abs-path.test.ts`, the first also feeding the hook a stdin left open, the second feeding each Bash row of a guard it runs through its `check()`, the third running a stub guard that never answers under each runner's command at the real deadline.
+  Its tests are `bun run test:file tests/scripts/hooks/guards.test.ts tests/scripts/hooks/refused-forms/ tests/scripts/hooks-abs-path.test.ts`, the first also feeding the hook a stdin left open, the second feeding each Bash row of a guard it runs through its `check()`, the third running a stub guard that never answers under each runner's command at the real deadline.
 
 ## no-bare-slack-link
 
@@ -1024,7 +1024,7 @@ Done when your plan names the hook script, whether it is on `origin/main`, and t
 - A program held in a variable the line sets is refused too, and the refusal names the literal to write in its place (`H=~/x; $H list`: write `~/x` in place of `$H`).
   A `command -v $t` refusal names `type $t` as the way out, and a numeric-range refusal names passing the text in a file (`git commit -F <file>`), each measured as passing.
   A call it cannot parse is refused.
-  Its rows are `tests/scripts/hooks/fixtures/refused-forms/2375.ts` and `2397.ts`, and its tests are `bun run test:file tests/scripts/hooks/no-hidden-program.test.ts tests/scripts/hooks/refused-forms.test.ts`.
+  Its rows are `tests/scripts/hooks/fixtures/refused-forms/2375.ts` and `2397.ts`, and its tests are `bun run test:file tests/scripts/hooks/no-hidden-program.test.ts tests/scripts/hooks/refused-forms/`.
 
 ## no-kill-by-name
 
@@ -1468,7 +1468,7 @@ Done when your plan names the hook script, whether it is on `origin/main`, and t
   on a call whose every command opens with that bare word (`scriptStaysText`).
   Any other command on the call keeps the spaced-word rule for each eval on it, such as a function, alias, hashed name or `PATH` the call defines, a prefix assignment, a group or a pipe into another program; so do agent-browser by a path or behind a wrapper, any other option before `eval` or a selector command, an eval line read out of another command's word, and agent-browser's other commands.
   It is a speed bump, not a wall: a script file a session writes and runs passes it, as does an interpreter's own delete call (`fs.rmSync` in `bun -e`), and only an OS sandbox contains those.
-  It fails closed only on a call it cannot read that reads as a delete, and its tests are `bun run test:file tests/scripts/hooks/no-raw-delete.test.ts tests/scripts/hooks/refused-forms.test.ts`.
+  It fails closed only on a call it cannot read that reads as a delete, and its tests are `bun run test:file tests/scripts/hooks/no-raw-delete.test.ts tests/scripts/hooks/refused-forms/`.
   The repo's own scripts are held by `tests/no-raw-delete.test.ts` instead, which reads the repo's text and fails on a raw recursive delete outside its allowed folders and named carve-outs.
 
 ## no-raw-vercel
