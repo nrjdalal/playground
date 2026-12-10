@@ -8,6 +8,7 @@ import {
   askCard,
   checked,
   holdsOf,
+  moveCycle,
   movePlan,
   movesToTell,
   PRIORITY_MOVE,
@@ -429,6 +430,61 @@ describe("runMoves", () => {
     expect(lines).toEqual([`moved b7k2mq-worker to ${SECOND}`])
   })
 
+  test("a moved session counts against the sessions cap again: its row's priority mark is cleared once its resume is up", async () => {
+    const calls: string[] = []
+    const lines = await runMoves([{ from: FIRST, name: "b7k2mq-worker", to: SECOND }], {
+      data: data(),
+      dryRun: false,
+      marked: () => false,
+      record: async () => RECORD,
+      repo: "/repo",
+      run: async (argv) => {
+        calls.push(argv.join(" "))
+        return { code: 0, out: "" }
+      },
+    })
+    expect(calls).toHaveLength(3)
+    expect(calls[1]).toContain("--priority")
+    expect(calls[2]).toBe("bun /repo/scripts/roster.ts set b7k2mq-worker priority=")
+    expect(lines).toEqual([`moved b7k2mq-worker to ${SECOND}`])
+  })
+
+  test("a row that held priority=1 before its move keeps it", async () => {
+    const calls: string[] = []
+    await runMoves([{ from: FIRST, name: "b7k2mq-worker", to: SECOND }], {
+      data: data(),
+      dryRun: false,
+      marked: (name) => name === "b7k2mq-worker",
+      record: async () => RECORD,
+      repo: "/repo",
+      run: async (argv) => {
+        calls.push(argv.join(" "))
+        return { code: 0, out: "" }
+      },
+    })
+    expect(calls).toHaveLength(2)
+    expect(calls.some((c) => c.includes("roster.ts"))).toBe(false)
+  })
+
+  test("a mark it cannot clear is a move line, told once a hold", async () => {
+    const lines = await runMoves([{ from: FIRST, name: "b7k2mq-worker", to: SECOND }], {
+      data: data(),
+      dryRun: false,
+      marked: () => false,
+      record: async () => RECORD,
+      repo: "/repo",
+      run: async (argv) =>
+        argv[1]?.endsWith("roster.ts")
+          ? { code: 1, out: "roster.ts: locked" }
+          : { code: 0, out: "" },
+    })
+    expect(lines).toEqual([
+      `moved b7k2mq-worker to ${SECOND}`,
+      `move of b7k2mq-worker to ${SECOND} left its row marked priority=1, so the sessions cap leaves it out: roster.ts: locked; clear it with: bun /repo/scripts/roster.ts set b7k2mq-worker priority=`,
+    ])
+    expect(movesToTell(lines, new Set()).keys).toEqual([`b7k2mq-worker move ${SECOND}`])
+  })
+
   test("a failed resume names the session and its command, and still lifts the priority file", async () => {
     const dir = data()
     const lines = await runMoves([{ from: FIRST, name: "b7k2mq-worker", to: SECOND }], {
@@ -534,5 +590,32 @@ describe("movesToTell", () => {
 
   test("a key the ledger dropped, as a hold that lifted, is told again", () => {
     expect(movesToTell([failed], new Set([`builder move ${SECOND}`])).tell).toEqual([failed])
+  })
+})
+
+describe("moveCycle", () => {
+  test("a live pass from a herdr pane is refused, since its closes could close the pane that runs it", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "ops-move-cycle-"))
+    dirs.push(dir)
+    const before = process.env.PLAYGROUND_DATA_DIR
+    process.env.PLAYGROUND_DATA_DIR = dir
+    try {
+      const lines = await moveCycle({
+        live: async () => {
+          throw new Error("a refused pass reads no session")
+        },
+        pane: "w1:p1",
+        repo: "/repo",
+        run: async () => {
+          throw new Error("a refused pass runs nothing")
+        },
+      })
+      expect(lines).toEqual([
+        "account move: a live pass runs only from the launchd job, which has no HERDR_PANE_ID; from a pane, run it with --dry-run",
+      ])
+    } finally {
+      if (before === undefined) delete process.env.PLAYGROUND_DATA_DIR
+      else process.env.PLAYGROUND_DATA_DIR = before
+    }
   })
 })

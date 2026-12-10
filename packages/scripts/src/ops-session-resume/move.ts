@@ -145,6 +145,7 @@ export async function runMoves(
   deps: {
     data: string
     dryRun: boolean
+    marked?: (name: string) => boolean
     record: (name: string) => Promise<string>
     repo: string
     run: Run
@@ -297,6 +298,7 @@ export async function moveCycle(options: {
   dryRun?: boolean
   live: () => Promise<Map<string, LiveSession>>
   now?: Date
+  pane?: string
   repo: string
   run?: Run
 }): Promise<string[]> {
