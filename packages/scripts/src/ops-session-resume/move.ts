@@ -9,8 +9,9 @@ import { accountSettings, accountsOf, readPin, readPolicy } from "@packages/sett
 import { loadNames } from "../../../../scripts/hooks/role"
 import { writeAtomic } from "../write-atomic"
 import { type LiveSession, opsDirOf, records, rosterAgents } from "./resume"
+import { sidesPath } from "./sides"
 
-// The account move (issue 3468): when a usage limit holds an account, every factory session on it moves to the next account in usage.accounts' order with room, by spawn.sh close and its resume record's resume on that account, so no session waits for a reset another account could spare. The composer sessions run on the owner's own pick, so each gets one Inbox decision instead.
+// The account move (issue 3468): when a usage limit holds an account, every factory session on it moves to the next account in usage.accounts' order with room, by spawn.sh close and its resume record's resume on that account, so no session waits for a reset another account could spare. A pinned kind (usage.pinnedKinds, the dispatcher by default) sits on the account the other sessions do not use while that one has room and answers a call, and the Assistant, run on the owner's own pick, gets one Inbox decision instead.
 
 // A hold that lifts sooner than this moves nothing: the carry-on line at its reset costs less than a close and a resume.
 export const MOVE_MIN_MS = 10 * 60_000
@@ -18,8 +19,8 @@ export const MOVE_MIN_MS = 10 * 60_000
 // The job's own start file, which spawn.sh's --priority reads (a JSON object with no session key passes any start), standing only while a pass resumes, so no other start passes the load gate on it.
 export const PRIORITY_MOVE = "priority-move.json"
 
-// One live session: the account it runs on and whether it is a composer session, moved by the owner's Inbox button alone.
-export type Mover = { account: string; composer: boolean; name: string }
+// One live session: the account it runs on, whether it is a composer session, moved by the owner's Inbox button alone, and whether its kind is one usage.pinnedKinds names.
+export type Mover = { account: string; composer: boolean; name: string; pinned?: boolean }
 // One piece of evidence that a usage limit holds an account, on the account it was read on: when the limit lifts, or null while that is unknown (ops-unstick's limit screen names no reset).
 export type Hold = { account: string; until: string | null }
 // One account in usage.accounts' order: whether a start fits on it now, and while its reading holds it at a limit, when that lifts.
@@ -27,38 +28,81 @@ export type Room = { email: string; fullUntil?: string; room: boolean }
 export type Move = { from: string; name: string; to: string }
 export type MovePlan = {
   asks: Move[]
+  checks: Move[]
   moves: Move[]
+  sides: { dispatcher?: string; workers?: string }
   waits: { account: string; names: string[]; until: string | null }[]
 }
 export type Run = (argv: string[], stdin?: string) => Promise<{ code: number; out: string }>
 
-// Pure: what a pass does. An account is held while a hold on it, or its reading's full window, lifts MOVE_MIN_MS or more from now, or names no time; every session on a held account moves to the first account in order that has room and is not held, a composer session by an ask, and with none, one wait names them all. Accounts compare in any case.
+// Pure: what a pass does. An account is held while a hold on it, or its reading's full window, lifts MOVE_MIN_MS or more from now, or names no time; free while it has room and is not held. Each session on a held account moves to the first free account in order, a composer session by an ask. The workers' side is then the account most other sessions sit on, and the pinned side the first free account but that, else the workers' side: a pinned session moves to it, after a live check, when its own account is held or is the workers' side. With no free account, one wait names every session a held account keeps. Accounts compare in any case.
 export function movePlan(sessions: Mover[], accounts: Room[], holds: Hold[], now: Date): MovePlan {
+  const lc = (account?: string) => account?.toLowerCase()
   const line = now.getTime() + MOVE_MIN_MS
   const held = new Map<string, number>()
   const hold = (account: string, at: number) => {
-    if (at >= line)
-      held.set(account.toLowerCase(), Math.max(held.get(account.toLowerCase()) ?? 0, at))
+    if (at >= line) held.set(lc(account)!, Math.max(held.get(lc(account)!) ?? 0, at))
   }
   for (const account of accounts) hold(account.email, Date.parse(account.fullUntil ?? ""))
   for (const h of holds) hold(h.account, h.until === null ? Infinity : Date.parse(h.until))
-  const plan: MovePlan = { asks: [], moves: [], waits: [] }
-  for (const [from, until] of held) {
-    const on = sessions.filter((session) => session.account.toLowerCase() === from)
-    if (on.length === 0) continue
-    const to = accounts.find((a) => a.room && !held.has(a.email.toLowerCase()))?.email
-    if (!to) {
-      plan.waits.push({
-        account: from,
-        names: on.map((s) => s.name),
-        until: Number.isFinite(until) ? new Date(until).toISOString() : null,
-      })
+  const free = accounts.filter((a) => a.room && !held.has(lc(a.email)!)).map((a) => a.email)
+  const plan: MovePlan = { asks: [], checks: [], moves: [], sides: {}, waits: [] }
+  const waiting = new Map<string, string[]>()
+  const wait = (session: Mover) =>
+    waiting.set(lc(session.account)!, [...(waiting.get(lc(session.account)!) ?? []), session.name])
+  const count = new Map<string, number>()
+  for (const session of sessions.filter((s) => !s.pinned)) {
+    let where = session.account
+    if (held.has(lc(session.account)!)) {
+      const to = free[0]
+      if (!to) wait(session)
+      else {
+        const move = { from: lc(session.account)!, name: session.name, to }
+        if (session.composer) plan.asks.push(move)
+        else (plan.moves.push(move), (where = to))
+      }
+    }
+    count.set(lc(where)!, (count.get(lc(where)!) ?? 0) + 1)
+  }
+  const most = Math.max(0, ...accounts.map((a) => count.get(lc(a.email)!) ?? 0))
+  const workers = most ? accounts.find((a) => count.get(lc(a.email)!) === most)?.email : undefined
+  const dispatcher =
+    free.find((a) => lc(a) !== lc(workers)) ?? free.find((a) => lc(a) === lc(workers))
+  plan.sides = { ...(dispatcher ? { dispatcher } : {}), ...(workers ? { workers } : {}) }
+  for (const session of sessions.filter((s) => s.pinned)) {
+    const isHeld = held.has(lc(session.account)!)
+    if (!isHeld && lc(session.account) !== lc(workers)) continue
+    if (!dispatcher) {
+      if (isHeld) wait(session)
       continue
     }
-    for (const session of on)
-      (session.composer ? plan.asks : plan.moves).push({ from, name: session.name, to })
+    if (lc(dispatcher) !== lc(session.account))
+      plan.checks.push({ from: lc(session.account)!, name: session.name, to: dispatcher })
+  }
+  for (const [account, names] of waiting) {
+    const until = held.get(account)!
+    plan.waits.push({
+      account,
+      names,
+      until: Number.isFinite(until) ? new Date(until).toISOString() : null,
+    })
   }
   return plan
+}
+
+// Each pinned move runs only once its new account answers a real 1-token call, so a reading that shows room on an account that still refuses calls keeps the session where it is.
+export async function checked(
+  checks: Move[],
+  answers: (email: string) => Promise<boolean>,
+): Promise<{ lines: string[]; moves: Move[] }> {
+  const got: { lines: string[]; moves: Move[] } = { lines: [], moves: [] }
+  for (const check of checks)
+    if (await answers(check.to)) got.moves.push(check)
+    else
+      got.lines.push(
+        `${check.name} stays on ${check.from}: ${check.to} did not answer a 1-token call`,
+      )
+  return got
 }
 
 // Pure: the resume a move runs, from a session's spawn.sh resume record: its exec line, which keeps its model, effort and PRs, with its account swapped for `to` and --priority added; null for a record with no exec line or an account that is no plain email.
@@ -152,6 +196,41 @@ const spawnRun: Run = async (argv, stdin) => {
   return { code, out: `${stdout}${stderr}` }
 }
 
+// The live check before a pinned move: one 1-token call as the account's own seat token, the call scripts/ops/usage/run.py's probe makes (PLAYGROUND_PROBE_URL stands in for its endpoint); true only on a 2xx reply. The token goes from the Keychain into the request header and nowhere else.
+const answersOf =
+  (service: string, model: string) =>
+  async (email: string): Promise<boolean> => {
+    const proc = Bun.spawn(
+      ["security", "find-generic-password", "-s", service, "-a", email, "-w"],
+      {
+        stderr: "ignore",
+        stdout: "pipe",
+      },
+    )
+    const token = (await new Response(proc.stdout).text()).trim()
+    if ((await proc.exited) !== 0 || !token) return false
+    const reply = await fetch(
+      process.env.PLAYGROUND_PROBE_URL || "https://api.anthropic.com/v1/messages",
+      {
+        body: JSON.stringify({
+          max_tokens: 1,
+          messages: [{ content: "hi", role: "user" }],
+          model,
+          system: "You are Claude Code, Anthropic's official CLI for Claude.",
+        }),
+        headers: {
+          "anthropic-beta": "oauth-2025-04-20,claude-code-20250219",
+          "anthropic-version": "2023-06-01",
+          authorization: `Bearer ${token}`,
+          "content-type": "application/json",
+        },
+        method: "POST",
+        signal: AbortSignal.timeout(30_000),
+      },
+    ).catch(() => null)
+    return reply?.ok ?? false
+  }
+
 type Reading = {
   account?: string
   rate_limits?: Record<string, { resets_at?: number; used_percentage?: number } | undefined>
@@ -159,18 +238,21 @@ type Reading = {
   writtenAt?: string
 }
 
-// Each account's room from its newest usage file (usage.json, usage-<name>.json): room while it was written in the last hour, spawn.sh's line for another login's file, and no window reads 100% before its reset, and none while usage.accounts parks it; fullUntil, the latest reset of a window at 100%.
+// Each account's room from its newest usage file (usage.json, usage-<name>.json): room while it was written in the last hour, spawn.sh's line for another login's file, and no window reads atPercent or over before its reset, and none while usage.accounts parks it; fullUntil, the latest reset of a window at atPercent or over.
 export function roomOf(
   rows: { email: string; parkedUntil?: string }[],
   readings: Reading[],
   now: Date,
+  atPercent = 100,
 ): Room[] {
   return rows.map((row) => {
     const newest = readings
       .filter((r) => r.account?.toLowerCase() === row.email.toLowerCase())
       .toSorted((a, b) => String(b.writtenAt).localeCompare(String(a.writtenAt)))[0]
     const full = Object.values(newest?.rate_limits ?? {})
-      .filter((w) => (w?.used_percentage ?? 0) >= 100 && (w?.resets_at ?? 0) * 1000 > now.getTime())
+      .filter(
+        (w) => (w?.used_percentage ?? 0) >= atPercent && (w?.resets_at ?? 0) * 1000 > now.getTime(),
+      )
       .map((w) => w!.resets_at! * 1000)
     const fresh = now.getTime() - Date.parse(newest?.writtenAt ?? "") < 60 * 60_000
     const parked = Date.parse(row.parkedUntil ?? "") > now.getTime()
@@ -187,6 +269,7 @@ const RECORD_ACCOUNT = [/^# account: (\S+)/m, / --account (\S+)/]
 
 // One pass: reads the live sessions, their records, resume records and backend pins, usage.accounts and the usage files, then moves, asks and waits by movePlan. A wait goes to Ops and an ask to the Inbox once a hold, a move's line to the Builder; with dryRun it returns the lines it would run and changes nothing.
 export async function moveCycle(options: {
+  answers?: (email: string) => Promise<boolean>
   dryRun?: boolean
   live: () => Promise<Map<string, LiveSession>>
   now?: Date
@@ -207,6 +290,7 @@ export async function moveCycle(options: {
     parkedUntil?: string
   }[]
   if (rows.length < 2) return []
+  const pinnedKinds = accountSettings.get(policy.settings, "usage.pinnedKinds")
   const readings: Reading[] = []
   for (const file of await readdir(data).catch(() => [] as string[]))
     if (/^usage(-[\w.+-]+)?\.json$/.test(file)) {
@@ -254,19 +338,33 @@ export async function moveCycle(options: {
     accountOf.set(name, { account, resumedAt: (await stat(path).catch(() => null))?.mtimeMs ?? 0 })
     for (const r of limited)
       if (r.sessionId === sessionId) limits.push({ at: r.at, name, resetsAt: r.resetsAt! })
+    const placed = placedKindOf(name, kind) ?? ""
+    const pinned = pinnedKinds.includes(placed)
     sessions.push({
       account,
-      composer: COMPOSER_KINDS.has(placedKindOf(name, kind) ?? "") || !/^exec /m.test(record),
+      composer: !pinned && (COMPOSER_KINDS.has(placed) || !/^exec /m.test(record)),
       name,
+      pinned,
     })
   }
   const plan = movePlan(
     sessions,
-    roomOf(rows, readings, now),
+    roomOf(rows, readings, now, accountSettings.get(policy.settings, "usage.moveAtPercent")),
     holdsOf(limits, screens, accountOf),
     now,
   )
-  const lines = await runMoves(plan.moves, {
+  // a dry run makes no call, so it prints each pinned move with the check it waits on
+  const got = options.dryRun
+    ? { lines: [], moves: plan.checks }
+    : await checked(
+        plan.checks,
+        options.answers ??
+          answersOf(
+            accountSettings.get(policy.settings, "usage.keychainService"),
+            accountSettings.get(policy.settings, "models.probe"),
+          ),
+      )
+  const lines = await runMoves([...plan.moves, ...got.moves], {
     data,
     dryRun: options.dryRun ?? false,
     record: (name) => Bun.file(join(data, "resume", `${name}.sh`)).text(),
@@ -281,7 +379,14 @@ export async function moveCycle(options: {
       `${w.account} is held ${w.until ? `until ${w.until.replace(/\.\d{3}Z$/, "Z")}` : "by a limit screen"} with ${w.names.join(", ")} on it, and no account in usage.accounts has room: each waits for its reset.`,
   )
   if (options.dryRun)
-    return [...lines, ...asks.map((a) => `ask: ${a}`), ...waits.map((w) => `wait: ${w}`)]
+    return [
+      ...plan.checks.map((c) => `check: ${c.name} moves to ${c.to} once it answers a 1-token call`),
+      ...lines,
+      ...asks.map((a) => `ask: ${a}`),
+      ...waits.map((w) => `wait: ${w}`),
+      `sides: workers ${plan.sides.workers ?? "none"}, pinned ${plan.sides.dispatcher ?? "none"}`,
+    ]
+  await writeAtomic(sidesPath(ops), `${JSON.stringify({ at: now.toISOString(), ...plan.sides })}\n`)
   const ledgerPath = join(ops, "session-resume", "moves.json")
   const told = new Set<string>(JSON.parse((await read(ledgerPath)) || "[]") as string[])
   const keep = new Set<string>()
@@ -294,6 +399,14 @@ export async function moveCycle(options: {
     )
   }
   for (const line of lines) await queue(managerOf(agents, "builder"), line)
+  // a failed check is told to Ops once a target, as a wait is once a hold
+  for (const check of plan.checks) {
+    const line = got.lines.find((l) => l.startsWith(`${check.name} stays on `))
+    if (!line) continue
+    const key = `${check.name} check ${check.to}`
+    keep.add(key)
+    if (!told.has(key)) await queue(managerOf(agents, "ops"), line)
+  }
   for (const [i, wait] of plan.waits.entries()) {
     const key = `${wait.account} wait ${wait.until}`
     keep.add(key)
