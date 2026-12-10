@@ -10821,15 +10821,8 @@ var MUTATIONS = new Set([
   "resolveReviewThread"
 ]);
 var RUNNERS2 = new Set(["op", "uv"]);
-var SEARCHERS = new Map([
-  ["ack", "--pager"],
-  ["ag", "--pager"],
-  ["egrep", ""],
-  ["fgrep", ""],
-  ["grep", ""],
-  ["rg", "--pre"],
-  ["wc", ""]
-]);
+var NAMERS = new Set(["egrep", "fgrep", "grep", "wc"]);
+var SEARCHERS = new Set(["ack", "ag", "rg"]);
 var READ_FLAGS = new Map([
   ["--cache", true],
   ["--include", false],
