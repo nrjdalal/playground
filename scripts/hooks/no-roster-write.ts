@@ -14,9 +14,11 @@ import {
   places,
   program,
   run,
+  SHELLS,
   stdinOf,
   type Env,
   UNKNOWN,
+  unreadParameters,
   varsSince,
   type Visit,
   visible,
@@ -340,6 +342,7 @@ async function judgeBash(
     known: knownVariables(command, environment, cwd),
     process: environment,
     vars: new Map(),
+    visitShells: true,
   }
   // Each word as a path it may name in each folder the shell may be in: undefined when the word is unread.
   const pathsOf = (typed: Word, at: Env): { glob: boolean; path: string }[] | undefined => {
@@ -547,6 +550,13 @@ async function judgeBash(
   }
   const visit: Visit = async (cmd, parsed, at) => {
     const { name, xargs } = parsed
+    // fail closed: a -c script handed the file in a parameter the reader leaves unread (a shell or a spelling off its closed list); every other shell call is read through its script
+    if (SHELLS.has(program(name))) {
+      const unread = unreadParameters(program(name), cmd, at, parsed.args)
+      if (unread?.some((w) => holdsWord(w, at) || writes(w, at)))
+        return refuse(`a -c script handed ${noun} through a parameter it cannot read`)
+      return
+    }
     const args = parsed.args.map((a) => sharpened(a, at))
     for (const r of cmd.redirects)
       if (r.target && r.op.includes(">") && writes(sharpened(r.target, at), at, true))

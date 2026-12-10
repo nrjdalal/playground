@@ -4205,7 +4205,7 @@ async function shell(
   if (noExec(args, name)) return
   const { inline, operand } = shellOperand(args, name)
   if (operand && inline) {
-    const script = operand.value
+    const script = spelled(name, operand.value)
     const after = args.slice(args.indexOf(operand) + 1)
     const { appends, replace } = xargs ?? {}
     if (!replace || ![operand, ...after].some((w) => w.value.includes(replace))) {
@@ -4278,6 +4278,49 @@ const KEEPS_POSITIONALS = new Set([
 ])
 // The shells whose -c words bind `$0` first; csh, tcsh and fish put them all in argv
 const NUMBERS_FROM_ZERO = new Set(["bash", "dash", "ksh", "sh", "zsh"])
+// The closed list of other spellings of a parameter, each rewritten to the `${N}` or `$@` the reader binds: zsh's `$~N`, `$=N`, `$^N` and their braced forms, and fish's `$argv[N]` and bare `$argv`, which bind from the first word after the script
+const SPELLINGS: Record<string, [RegExp, (...m: string[]) => string][]> = {
+  fish: [
+    [/\$argv\[([1-9])\]/g, (_, n) => `\${${n}}`],
+    [/\$argv(?![\w[])/g, () => "$@"],
+  ],
+  zsh: [[/\$(?:[~=^](\d)|\{[~=^](\d)\})/g, (_, a, b) => `\${${a ?? b}}`]],
+}
+// A parameter spelling off that list: zsh's `$#N`, `$+N` and `${(…)N}` flag forms, and every other `argv` (fish's `$argv[-1]`, `$argv[1..2]`, `$argv[$i]`, csh's `$argv[1]`)
+const OFF_LIST = /\$\{?[#+]\d|\$\{\(|\bargv\b/
+// A read of a parameter in the spellings the reader binds
+const READS_PARAMETER = /\$(?:\{?[\d@*])/
+
+// A `-c` script with its closed list of spellings rewritten (SPELLINGS)
+const spelled = (name: string, script: string) =>
+  (SPELLINGS[name] ?? []).reduce((text, [from, to]) => text.replace(from, to), script)
+
+// Whether a `-c` script's words after it bind its parameters: a shell on NUMBERS_FROM_ZERO or fish, no IFS the line or the call's prefix sets (`IFS=x sh -c …`), no script part the reader cannot read, no word a read may split or glob, and no way the script may move them (movesPositionals)
+function bindable(name: string, cmd: Command, env: Env, script: string, values: string[]) {
+  const known = { ...env.known }
+  // a function's own parameters, which a guard may bind, are not the script's
+  for (const key of [...DIGIT_PARAMETERS, "@", "*"]) delete known[key]
+  const setsIFS = env.vars.has("IFS") || cmd.words.some((w) => /^IFS\+?=/.test(w.value))
+  return (
+    (NUMBERS_FROM_ZERO.has(name) || name === "fish") &&
+    !setsIFS &&
+    !script.includes(UNKNOWN) &&
+    !values.some((v) => SPLITS.test(v)) &&
+    !movesPositionals(script, { ...env, known })
+  )
+}
+
+// The words after a `-c` script the script reads in a parameter the reader leaves unread, so a guard fails closed on them: a spelling off the closed list (OFF_LIST), or a read of one the script does not bind (bindable); undefined when it reads none so
+export function unreadParameters(name: string, cmd: Command, env: Env, args: Word[]) {
+  const { inline, operand } = shellOperand(args, name)
+  if (!inline || !operand) return
+  const after = args.slice(args.indexOf(operand) + 1)
+  if (!after.length) return
+  const script = spelled(name, operand.value)
+  const values = after.slice(0, DIGIT_PARAMETERS.length).map((w) => w.value)
+  if (OFF_LIST.test(script)) return after
+  if (READS_PARAMETER.test(script) && !bindable(name, cmd, env, script, values)) return after
+}
 // An assignment that sets a positional parameter: zsh's `N=` and `argv`, and bash's `BASH_ARGV0` for `$0`
 const MOVING_ASSIGNMENT = /^(?:argv|BASH_ARGV0|\d+)(?:\[[^\]]*\])?\+?=/
 // Text that may set, split or glob a parameter with its quotes and escapes taken off: ksh's and bash's current-shell `${ list;}` and `${| list;}`, zsh's `${~1}`, `${=1}` and `${^1}`, an assigning expansion (`${1::=x}`), zsh's `argv`, bash's BASH_ARGV, IFS, and a `(` that opens no `$(` (zsh's glob qualifiers `(e:shift:)`, a definition's `()`)
@@ -4316,18 +4359,15 @@ function withPositionals(
   const known = { ...env.known }
   // a function's own parameters, which a guard may bind, are not the script's
   for (const key of [...DIGIT_PARAMETERS, "@", "*"]) delete known[key]
-  const values = after.slice(0, Math.min(bound, DIGIT_PARAMETERS.length)).map((w) => fill(w.value))
-  // fail closed: a shell that numbers otherwise, an IFS the line or the call's prefix sets (`IFS=x sh -c …`), a script part the reader cannot read, or a word a read may split or glob binds none
-  const setsIFS = env.vars.has("IFS") || cmd.words.some((w) => /^IFS\+?=/.test(w.value))
-  const binds =
-    NUMBERS_FROM_ZERO.has(name) &&
-    !setsIFS &&
-    !script.includes(UNKNOWN) &&
-    !values.some((v) => SPLITS.test(v))
-  if (binds && !movesPositionals(script, { ...env, known })) {
-    for (const [k, v] of values.entries()) known[DIGIT_PARAMETERS[k]!] = v
-    // `$0` and one word after it: `"$@"` and `"$*"` are that one word
-    const oneWord = after.length === 2
+  // fish binds from `$1`, every other shell from `$0`
+  const first = name === "fish" ? 1 : 0
+  const values = after
+    .slice(0, Math.min(bound, DIGIT_PARAMETERS.length - first))
+    .map((w) => fill(w.value))
+  if (bindable(name, cmd, env, script, values)) {
+    for (const [k, v] of values.entries()) known[DIGIT_PARAMETERS[k + first]!] = v
+    // one word after `$0`: `"$@"` and `"$*"` are that one word
+    const oneWord = after.length === 2 - first
     if (oneWord && !appended) known["@"] = known["*"] = known["1"]!
   }
   return { ...subshell(env), known }

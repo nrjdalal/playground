@@ -3568,7 +3568,7 @@ async function shell(name, args, cmd, env, visit, builtins, xargs) {
     return;
   const { inline, operand } = shellOperand(args, name);
   if (operand && inline) {
-    const script = operand.value;
+    const script = spelled(name, operand.value);
     const after = args.slice(args.indexOf(operand) + 1);
     const { appends, replace } = xargs ?? {};
     if (!replace || ![operand, ...after].some((w) => w.value.includes(replace))) {
@@ -3620,6 +3620,37 @@ var KEEPS_POSITIONALS = new Set([
   "wc"
 ]);
 var NUMBERS_FROM_ZERO = new Set(["bash", "dash", "ksh", "sh", "zsh"]);
+var SPELLINGS = {
+  fish: [
+    [/\$argv\[([1-9])\]/g, (_, n) => `\${${n}}`],
+    [/\$argv(?![\w[])/g, () => "$@"]
+  ],
+  zsh: [[/\$(?:[~=^](\d)|\{[~=^](\d)\})/g, (_, a, b) => `\${${a ?? b}}`]]
+};
+var OFF_LIST = /\$\{?[#+]\d|\$\{\(|\bargv\b/;
+var READS_PARAMETER = /\$(?:\{?[\d@*])/;
+var spelled = (name, script) => (SPELLINGS[name] ?? []).reduce((text, [from, to]) => text.replace(from, to), script);
+function bindable(name, cmd, env, script, values) {
+  const known = { ...env.known };
+  for (const key of [...DIGIT_PARAMETERS, "@", "*"])
+    delete known[key];
+  const setsIFS = env.vars.has("IFS") || cmd.words.some((w) => /^IFS\+?=/.test(w.value));
+  return (NUMBERS_FROM_ZERO.has(name) || name === "fish") && !setsIFS && !script.includes(UNKNOWN) && !values.some((v) => SPLITS.test(v)) && !movesPositionals(script, { ...env, known });
+}
+function unreadParameters(name, cmd, env, args) {
+  const { inline, operand } = shellOperand(args, name);
+  if (!inline || !operand)
+    return;
+  const after = args.slice(args.indexOf(operand) + 1);
+  if (!after.length)
+    return;
+  const script = spelled(name, operand.value);
+  const values = after.slice(0, DIGIT_PARAMETERS.length).map((w) => w.value);
+  if (OFF_LIST.test(script))
+    return after;
+  if (READS_PARAMETER.test(script) && !bindable(name, cmd, env, script, values))
+    return after;
+}
 var MOVING_ASSIGNMENT = /^(?:argv|BASH_ARGV0|\d+)(?:\[[^\]]*\])?\+?=/;
 var MAY_SET_POSITIONALS = /\$\{[\s|~=^]|\$\{[^}]*=|\bargv\b|BASH_ARGV|\bIFS\b|(?<!\$)(?<!\$\()\(/;
 var SPLITS = /[\s*?[{]/;
@@ -3641,13 +3672,12 @@ function withPositionals(name, cmd, env, script, after, fill, appended, bound = 
   const known = { ...env.known };
   for (const key of [...DIGIT_PARAMETERS, "@", "*"])
     delete known[key];
-  const values = after.slice(0, Math.min(bound, DIGIT_PARAMETERS.length)).map((w) => fill(w.value));
-  const setsIFS = env.vars.has("IFS") || cmd.words.some((w) => /^IFS\+?=/.test(w.value));
-  const binds = NUMBERS_FROM_ZERO.has(name) && !setsIFS && !script.includes(UNKNOWN) && !values.some((v) => SPLITS.test(v));
-  if (binds && !movesPositionals(script, { ...env, known })) {
+  const first = name === "fish" ? 1 : 0;
+  const values = after.slice(0, Math.min(bound, DIGIT_PARAMETERS.length - first)).map((w) => fill(w.value));
+  if (bindable(name, cmd, env, script, values)) {
     for (const [k, v] of values.entries())
-      known[DIGIT_PARAMETERS[k]] = v;
-    const oneWord = after.length === 2;
+      known[DIGIT_PARAMETERS[k + first]] = v;
+    const oneWord = after.length === 2 - first;
     if (oneWord && !appended)
       known["@"] = known["*"] = known["1"];
   }
@@ -20494,7 +20524,8 @@ async function judgeBash(command, cwd, environment, { file, noun, refuse }) {
     files: new Map,
     known: knownVariables(command, environment, cwd),
     process: environment,
-    vars: new Map
+    vars: new Map,
+    visitShells: true
   };
   const pathsOf = (typed, at) => {
     const word = readOf(typed, at);
@@ -20652,6 +20683,12 @@ async function judgeBash(command, cwd, environment, { file, noun, refuse }) {
   };
   const visit = async (cmd, parsed, at) => {
     const { name, xargs } = parsed;
+    if (SHELLS.has(program(name))) {
+      const unread = unreadParameters(program(name), cmd, at, parsed.args);
+      if (unread?.some((w) => holdsWord(w, at) || writes(w, at)))
+        return refuse(`a -c script handed ${noun} through a parameter it cannot read`);
+      return;
+    }
     const args = parsed.args.map((a) => sharpened(a, at));
     for (const r of cmd.redirects)
       if (r.target && r.op.includes(">") && writes(sharpened(r.target, at), at, true))
