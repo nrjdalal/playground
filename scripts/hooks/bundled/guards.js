@@ -11532,6 +11532,7 @@ var GIT_KEEPS_HEAD = new Set([
 ]);
 var ROUTE = "canary takes a pull request only through bun run pr:merge <n> or merge-on-ready, and main moves only through the release skill's ship:merge.";
 var FIX = "Push your work branch as a call of its own, a bare git push from it or git push origin HEAD:<branch>, then land it through its pull request.";
+var GUARD_FIX = "main's and canary's names, their protection and the repository's rulesets are the owner's to change: send the change up the chain for an Inbox decision.";
 var git = (dir, args) => {
   const out = Bun.spawnSync(["git", "-C", dir, ...args], {
     env: { ...process.env, GIT_OPTIONAL_LOCKS: "0" },
@@ -11873,6 +11874,25 @@ function restWrite(tail, request) {
     return protectedBy("branch", "it names no branch, so it writes the default branch, canary");
   if (tail === "merges")
     return protectedBy("base");
+  if (/^rulesets(?:\/[^/]+)?$/.test(tail))
+    return "it writes a ruleset, which may guard main and canary";
+  const segments = /^branches\/(.+)$/.exec(tail)?.[1].split("/") ?? [];
+  for (let k = 1;k < segments.length; k++) {
+    const path = segments.slice(k).join("/");
+    if (!/^(?:rename|protection(?:\/.+)?)$/.test(path))
+      continue;
+    const name = segments.slice(0, k).join("/");
+    if (marked(name))
+      return "gh fills its branch from a folder the hook cannot read";
+    const target = branchOf(name);
+    if (target !== undefined && PROTECTED.has(target))
+      return path === "rename" ? `it renames ${target}` : `it changes the protection of ${target}`;
+    if (path === "rename") {
+      const to = protectedBy("new_name");
+      if (to)
+        return to;
+    }
+  }
 }
 var PLACEHOLDER = /:(owner|repo|branch)\b|\{(owner|repo|branch)\}/g;
 var OWNED = /:(?:owner|repo)\b|\{(?:owner|repo)\}/;
@@ -11921,7 +11941,7 @@ async function judgeApi(rest, cmd, parsed, env, factory, settled) {
     const what = restWrite(m[3], { ...request, fields });
     if (!what)
       continue;
-    const fix = /^pulls\/[^/]+\/merge$/.test(m[3]) ? MERGE_FIX : FIX;
+    const fix = /^pulls\/[^/]+\/merge$/.test(m[3]) ? MERGE_FIX : /^(?:branches|rulesets)(?:\/|$)/.test(m[3]) ? GUARD_FIX : FIX;
     return `no-protected-push hook refuses this gh api ${method} call: ${what} of ${place}. ${ROUTE} ${fix}`;
   }
 }
