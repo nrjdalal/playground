@@ -27,6 +27,7 @@ import {
   run,
   slotWords,
   type Text,
+  UNKNOWN,
   unreadable,
   type Visit,
   type Word,
@@ -125,6 +126,10 @@ function branchOf(name: string): string | undefined {
   return bare.startsWith("refs/") ? undefined : bare.toLowerCase()
 }
 
+// The branch checked out in a folder, read as gh reads it for {branch}; undefined when none is.
+const checkedOut = (dir: string): string | undefined =>
+  lines(git(dir, ["symbolic-ref", "--short", "-q", "HEAD"]))[0]
+
 type Writes = { names: string[]; unread?: string }
 
 // The branches a push writes, or why it cannot read them; dir is the folder git runs in, undefined when the hook cannot place it.
@@ -146,7 +151,7 @@ function writes(rest: Word[], dir: string | undefined, settled: boolean): Writes
         names: [],
         unread: "it pushes the checked-out branch, which this call may switch before the push runs",
       }
-    const branch = lines(git(dir, ["symbolic-ref", "--short", "-q", "HEAD"]))[0]
+    const branch = checkedOut(dir)
     return { branch, names: branch ? [branch.toLowerCase()] : [] }
   }
   if (specs.length === 0) {
@@ -267,6 +272,11 @@ function signingOff(environment: Record<string, string | undefined>): boolean {
     .every((name) => expected.has(name))
 }
 
+// Whether the call sets a git variable, past the closed sandbox's signing set, which can change the repository, the work tree or the config git reads.
+const carries = (parsed: Parsed, env: Env): boolean =>
+  [...parsed.local.keys(), ...env.vars.keys()].some(gitVariable) ||
+  (!signingOff(env.process) && Object.keys(env.process).some(gitVariable))
+
 // Whether a subcommand other than push may push: false for one of git's own, or an alias whose text names no push; true for an alias that names one, or one the hook cannot read.
 function aliasOf(sub: string, args: Word[], dir: string | undefined): boolean {
   if (builtin(sub)) return false
@@ -290,10 +300,7 @@ function judge(
   const { sub, rest } = gitCommand(args)
   if (!sub) return
   const { carried: optioned, dir } = globals(args, env)
-  const carried =
-    optioned ||
-    [...parsed.local.keys(), ...env.vars.keys()].some(gitVariable) ||
-    (!signingOff(env.process) && Object.keys(env.process).some(gitVariable))
+  const carried = optioned || carries(parsed, env)
   if (sub.value !== "push") {
     // send-pack and subtree push write the refs they name by their own rules, which the hook does not read
     const other =
@@ -558,6 +565,7 @@ function restWrite(tail: string, request: ApiRequest, added?: string): string | 
   if (tail === "git/refs") return protectedBy("ref")
   const ref = /^git\/refs\/(.+)$/.exec(tail)?.[1]
   if (ref !== undefined) {
+    if (marked(ref)) return "gh fills its ref from a folder the hook cannot read"
     const target = branchOf(ref)
     return target !== undefined && PROTECTED.has(target) ? `it writes ${target}` : undefined
   }
@@ -565,6 +573,27 @@ function restWrite(tail: string, request: ApiRequest, added?: string): string | 
     return protectedBy("branch", "it names no branch, so it writes the default branch, canary")
   if (tail === "merges") return protectedBy("base")
 }
+
+// gh api's placeholders, which gh fills in the endpoint and a -F field from the folder it runs in (placeholderRE in cli/cli's pkg/cmd/api/api.go): {owner}, {repo} and {branch}, and the older :owner, :repo and :branch up to a word boundary; it sends any other name as written.
+const PLACEHOLDER = /:(owner|repo|branch)\b|\{(owner|repo|branch)\}/g
+const OWNED = /:(?:owner|repo)\b|\{(?:owner|repo)\}/
+
+// A text with gh's placeholders filled from one repository the call may act on and the folder's checked-out branch, each value the hook cannot read left unknown.
+const filled = <T extends Text>(
+  text: T,
+  repo: Repo | undefined,
+  branch: () => string | undefined,
+): T =>
+  unreadable(text)
+    ? text
+    : {
+        ...text,
+        value: text.value.replace(PLACEHOLDER, (_, colon?: string, brace?: string) =>
+          (colon ?? brace) === "branch"
+            ? (branch() ?? UNKNOWN)
+            : (repo?.[(colon ?? brace) as "owner" | "repo"] ?? UNKNOWN),
+        ),
+      }
 
 // A path with its percent escapes decoded, or as typed when one is malformed (-J's `%`), which no protected endpoint matches.
 const decoded = (path: string): string => {
@@ -575,6 +604,16 @@ const decoded = (path: string): string => {
   }
 }
 
+// The path a gh api endpoint names, past a host and api/v3, ending at `?` or `#`, since gh sends no fragment.
+const apiPath = (endpoint: string): string =>
+  decoded(
+    endpoint
+      .replace(/^https?:\/\/[^/]+/i, "")
+      .replace(/^\/+/, "")
+      .replace(/^api\/v3\//, "")
+      .split(/[?#]/)[0]!,
+  ).replace(/\/+$/, "")
+
 // A gh api write that moves main or canary of the factory's repository, or a GraphQL mutation that merges or moves a ref anywhere, since a node id names no repository; under xargs `fed` is a reading of its input (xargsFed): a text it reads is judged as the words it fills, and one it cannot read may give the endpoint, or, appended or in place of a replace string that is a word of its own (`adds`), the method or a field past the typed ones, since gh takes the last; in place of a replace string inside a field word it may give that field, and inside the endpoint of a write it builds the endpoint.
 async function judgeApi(
   rest: Word[],
@@ -582,6 +621,7 @@ async function judgeApi(
   parsed: Parsed,
   env: Env,
   factory: string,
+  settled: boolean,
   fed?: Fed,
 ): Promise<string | undefined> {
   const { xargs } = parsed
@@ -609,14 +649,7 @@ async function judgeApi(
   // a word holding a replace string the input fills unread: in the endpoint it builds the endpoint at run time, in any other word it may add a field
   const held = (w: Word) => !!fed?.unread && strings.some((s) => !!s && w.value.includes(s))
   const added = adds ?? (rest.some((w) => w !== endpoint && held(w)) ? fed?.unread : undefined)
-  // gh sends no fragment, so the path ends at `?` or `#`
-  const path = decoded(
-    endpoint.value
-      .replace(/^https?:\/\/[^/]+/i, "")
-      .replace(/^\/+/, "")
-      .replace(/^api\/v3\//, "")
-      .split(/[?#]/)[0]!,
-  ).replace(/\/+$/, "")
+  const path = apiPath(endpoint.value)
   if (path === "graphql" || path === "api/graphql") {
     // the query field, xargs' appended words, and an --input's JSON, each of which may carry the mutation
     const texts = [
@@ -632,35 +665,48 @@ async function judgeApi(
   }
   const read = method === "GET" || method === "HEAD"
   if (read && !adds) return
-  const filled = (value: string) =>
+  const given = (value: string) =>
     !!fed?.unread && strings.some((s) => !!s && value.includes(s.toUpperCase()))
   const call = read
     ? `call, whose method ${adds} may set past its -X,`
-    : filled(method)
+    : given(method)
       ? `call, whose method ${fed!.unread} gives,`
       : `${method} call`
   if (unreadable(endpoint))
     return `no-protected-push hook refuses this gh api ${call}: its endpoint is built at run time, so it may write main or canary of ${place}. ${UNREAD_FIX}`
-  const m = /^repos\/([^/]+)\/([^/]+)\/(.+)$/.exec(path)
+  const typedRepo = /^repos\/([^/]+)\/([^/]+)\//.exec(path)
   // the method of the typed words alone, since a filled endpoint is one word and adds no field
   const own = held(endpoint) ? (await ghApi(rest, cmd, env, undefined))?.method : "GET"
   const builds = own !== "GET" && own !== "HEAD"
   const built = `no-protected-push hook refuses this gh api ${call}: ${fed?.unread} builds its endpoint, so it may write main or canary of ${place}. ${XARGS_API_FIX}`
   // an input past a literal repos/<owner>/<repo>/ stays in that repository, since GitHub resolves no `..` in a path; one in the host or the prefix the path drops may move it
   const lead = /^(?:https?:\/\/[^/]*)?\/*(?:api\/v3\/)?/i.exec(endpoint.value)![0]
-  if (builds && (!m || strings.some((s) => !!s && `${lead}${m[1]}/${m[2]}`.includes(s))))
+  if (
+    builds &&
+    (!typedRepo || strings.some((s) => !!s && `${lead}${typedRepo[1]}/${typedRepo[2]}`.includes(s)))
+  )
     return built
-  if (!m) return
-  const repos =
-    m[1] === "{owner}" || m[2] === "{repo}"
-      ? GH_DEFAULT(env, parsed.local)
-      : [{ owner: m[1]!, repo: m[2]! }]
-  if (!mayBe(repos, factory)) return
-  if (builds) return built
-  const what = restWrite(m[3]!, request, added)
-  if (!what) return
-  const fix = /^pulls\/[^/]+\/merge$/.test(m[3]!) ? MERGE_FIX : FIX
-  return `no-protected-push hook refuses this gh api ${call}: ${what} of ${place}. ${ROUTE} ${fix}`
+  // {branch} is the folder's checked-out branch, read before the call runs, as a push's is; unknown in a folder the hook cannot place, after a command that may switch it, under a git variable, or on no branch
+  let head: { branch?: string } | undefined
+  const branch = () =>
+    (head ??= {
+      branch: env.cwd && settled && !carries(parsed, env) ? checkedOut(env.cwd) : undefined,
+    }).branch
+  const owned = [endpoint, ...request.fields.map((f) => f.text)].some((t) => OWNED.test(t.value))
+  // a folder with no remote gives no repository to fill from, so the call is judged once with it unplaced
+  const repos = owned ? GH_DEFAULT(env, parsed.local) : []
+  for (const repo of repos.length > 0 ? repos : [undefined]) {
+    const m = /^repos\/([^/]+)\/([^/]+)\/(.+)$/.exec(apiPath(filled(endpoint, repo, branch).value))
+    if (!m) continue
+    if (!mayBe([marked(m[1]! + m[2]!) ? undefined : { owner: m[1]!, repo: m[2]! }], factory))
+      continue
+    if (builds) return built
+    const fields = request.fields.map((f) => ({ ...f, text: filled(f.text, repo, branch) }))
+    const what = restWrite(m[3]!, { ...request, fields }, added)
+    if (!what) continue
+    const fix = /^pulls\/[^/]+\/merge$/.test(m[3]!) ? MERGE_FIX : FIX
+    return `no-protected-push hook refuses this gh api ${call}: ${what} of ${place}. ${ROUTE} ${fix}`
+  }
 }
 
 const isPush = (args: Word[]) => gitCommand(args).sub?.value === "push"
@@ -740,7 +786,15 @@ async function inspect(
                   reading.unread,
                 )
               : api
-                ? await judgeApi(rest, cmd, parsed, place, factory, k > 0 ? reading : undefined)
+                ? await judgeApi(
+                    rest,
+                    cmd,
+                    parsed,
+                    place,
+                    factory,
+                    settled,
+                    k > 0 ? reading : undefined,
+                  )
                 : undefined
           if (verdict) return verdict
         }

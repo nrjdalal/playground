@@ -157,6 +157,10 @@ symlinkSync(join(PATHS.CLI_DIR, "cli.ts"), join(HOME, "pc"))
 symlinkSync(join(PATHS.CLI_DIR, "cli.ts"), join(HOME, ".bun", "bin", "playground"))
 git(SCRATCH, "init", "-q", OTHER)
 git(OTHER, "remote", "add", "origin", "https://github.com/acme-labs/demo.git")
+// A checkout of the same repository on canary, which gh fills {branch} with, for #3429's rows.
+const ON_CANARY = join(SCRATCH, "on-canary")
+git(SCRATCH, "init", "-q", "-b", "canary", ON_CANARY)
+git(ON_CANARY, "remote", "add", "origin", "https://github.com/acme-labs/demo.git")
 // Two clones of the synced extension repository, one on the default branch and one on another, for #2004's commit rows.
 const EXT_CLONE = join(SCRATCH, "ext-clone")
 const EXT_BRANCH = join(SCRATCH, "ext-branch")
@@ -566,7 +570,12 @@ const guardsOf = (
       ),
   },
   "no-protected-push": {
-    folders: { checkout: [OTHER, HOME], "outside clone": [CLONE, HOME] },
+    folders: {
+      checkout: [OTHER, HOME],
+      "checkout on canary": [ON_CANARY, HOME],
+      home: [HOME, HOME],
+      "outside clone": [CLONE, HOME],
+    },
     run: (raw) => c.protectedPush(raw, { PLAYGROUND_DATA_DIR: FACTORY, PLAYGROUND_ROLE: "worker" }),
   },
   "no-public-leak": {

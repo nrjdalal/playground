@@ -28,6 +28,7 @@ export type Guard =
 export type Folder =
   | "bare home"
   | "checkout"
+  | "checkout on canary"
   | "cli folder"
   | "data folder"
   | "extension clone"
