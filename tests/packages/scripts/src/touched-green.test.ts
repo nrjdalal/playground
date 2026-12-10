@@ -252,7 +252,7 @@ test("waits on a slow call", async () => {
     expect(result.code).toBe(0)
     expect(result.marked).toBe(true)
     expect(result.said).toMatch(
-      /retry once\.test\.ts > waits on a slow call: timed out at \d+ms, its file passed alone in \d+ms/,
+      /retry once\.test\.ts > waits on a slow call: timed out at \d+ms, passed alone in \d+ms/,
     )
   }, 60_000)
 
@@ -343,12 +343,67 @@ test("waits on a slow call", async () => {
     try {
       expect(await markGreen(stub)).toBe(124)
       expect(stub.ran).toEqual([["tests/a.test.ts", "tests/b.test.ts"]])
+      // with the killed pass's banner gone, banners and summaries match, so the deadline line alone reads null
       expect(
         failedRows(output.replace(/^bun test v.* PARALLEL$/m, ""), [
           "tests/a.test.ts",
           "tests/b.test.ts",
         ]),
       ).toBeNull()
+    } finally {
+      log.mockRestore()
+      error.mockRestore()
+      rmSync(dir, { force: true, recursive: true })
+    }
+  })
+
+  test("times a retried row by its own pass row, a hook by its file's summary, never the wait for the run", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "touched-green-"))
+    const first = {
+      code: 1,
+      output: [
+        "bun test v1.4.5 (a7733435c) 4x PARALLEL",
+        "tests/a.test.ts:",
+        "(fail) slow [30001.00ms]",
+        "  ^ this test timed out after 30000ms.",
+        "(fail) (unnamed) [30002.00ms]",
+        "  ^ a beforeEach/afterEach hook timed out for this test.",
+        "",
+        " 0 pass",
+        " 2 fail",
+        "Ran 2 tests across 2 files. [60.10s]",
+      ].join("\n"),
+    }
+    const again = {
+      code: 0,
+      output: [
+        "bun test v1.4.5 (a7733435c) 4x PARALLEL",
+        "tests/a.test.ts:",
+        "(pass) slow [12.00ms]",
+        "",
+        " 1 pass",
+        " 0 fail",
+        "Ran 1 test across 1 file. [1.50s]",
+      ].join("\n"),
+    }
+    const stub = io(dir, {
+      tests: async (files) => {
+        if (files.length > 1) return first
+        await Bun.sleep(50)
+        return again
+      },
+    })
+    const said: string[] = []
+    const log = spyOn(console, "log").mockImplementation((text) => said.push(String(text)))
+    const error = spyOn(console, "error").mockImplementation(() => {})
+    try {
+      expect(await markGreen(stub)).toBe(0)
+      expect(said).toContain(
+        "touched-green: retry tests/a.test.ts > slow: timed out at 30001ms, passed alone in 12ms",
+      )
+      expect(said).toContain(
+        "touched-green: retry tests/a.test.ts > (unnamed): timed out at 30002ms, its file passed alone in 1500ms",
+      )
     } finally {
       log.mockRestore()
       error.mockRestore()

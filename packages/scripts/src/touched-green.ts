@@ -116,20 +116,36 @@ export const failedRows = (output: string, files: string[]): Row[] | null => {
 
 const took = (ms: number) => `${Math.round(ms)}ms`
 
+// A row's own time from its `(pass) <name> [ms]` line in a run's output, else null (a hook has no pass row)
+const passedIn = (output: string, name: string): number | null => {
+  const line = output.split("\n").find((l) => l.startsWith(`(pass) ${name} [`))
+  const ms = line && /\[([\d.]+)ms\]$/.exec(line)
+  return ms ? Number(ms[1]) : null
+}
+
+// The file's own time from bun's `Ran N tests across 1 file. [<time>]` summary, so a wait for the run's slot never counts
+const ranIn = (output: string): number | null => {
+  const time = /^Ran \d+ tests? across .*\[([\d.]+)(ms|s)\]$/m.exec(output)
+  return time ? Number(time[1]) * (time[2] === "s" ? 1000 : 1) : null
+}
+
 // A red chunk whose every failure is a bun timeout reruns each timed-out file alone, one at a time, printing a retry line per row with both times, then the chunk's Python tests, which the sandbox skips once bun fails; any other red, and a row that times out again, keeps the run's exit code
 const retried = async (io: MarkIo, chunk: string[], first: Run): Promise<number> => {
   const rows = failedRows(first.output, chunk)
   if (!rows?.every((row) => row.timedOut)) return first.code
   for (const file of new Set(rows.map((row) => row.file))) {
-    const start = performance.now()
     const again = await io.tests([file])
-    const alone = performance.now() - start
     const later = failedRows(again.output, [file]) ?? []
+    const fileTime = ranIn(again.output)
     for (const row of rows.filter((r) => r.file === file)) {
       const twice = later.find((r) => r.name === row.name && r.timedOut)
+      const own = passedIn(again.output, row.name)
+      const verdict = again.code === 0 ? "passed" : `failed (exit ${again.code})`
       const second = twice
         ? `timed out again at ${took(twice.ms)}`
-        : `its file ${again.code === 0 ? "passed" : `failed (exit ${again.code})`} alone in ${took(alone)}`
+        : own !== null
+          ? `passed alone in ${took(own)}`
+          : `its file ${verdict} alone${fileTime === null ? "" : ` in ${took(fileTime)}`}`
       console.log(
         `touched-green: retry ${file} > ${row.name}: timed out at ${took(row.ms)}, ${second}`,
       )
