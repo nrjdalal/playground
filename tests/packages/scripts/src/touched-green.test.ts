@@ -5,6 +5,7 @@ import { join } from "node:path"
 
 import {
   docsOnly,
+  failedRows,
   MARK,
   markGreen,
   pushRefusal,
@@ -279,6 +280,24 @@ test("waits on a slow call", async () => {
       /retry always\.test\.ts > waits on a slow call: timed out at \d+ms, timed out again at \d+ms/,
     )
   }, 60_000)
+
+  test("reads each failed row once, past bun's closing list of them", () => {
+    const output = [
+      "tests/a.test.ts:",
+      "(fail) slow [30001.00ms]",
+      "  ^ this test timed out after 30000ms.",
+      "(pass) quick [1.00ms]",
+      "",
+      "1 tests failed:",
+      "(fail) slow [30001.00ms]",
+      "",
+      " 1 pass",
+      " 1 fail",
+    ].join("\n")
+    expect(failedRows(output, ["tests/a.test.ts"])).toEqual([
+      { file: "tests/a.test.ts", ms: 30001, name: "slow", timedOut: true },
+    ])
+  })
 
   test("a retried chunk runs its Python tests after, since the sandbox skips them once bun fails", async () => {
     const dir = mkdtempSync(join(tmpdir(), "touched-green-"))

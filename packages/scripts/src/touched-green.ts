@@ -1,4 +1,4 @@
-// A worker's touched tests, run green, mark its head: `<session>` runs code-review-loop's touched-tests list for HEAD against origin/canary through run-slot, a docs-only head only the tests on it that read docs, and, only when every file passes, writes HEAD's sha to `touched-green` in this worktree's git dir; `--push`, lefthook's pre-push job, reads that mark alone and refuses a push of a PG- branch whose pushed sha it does not name.
+// A worker's touched tests, run green, mark its head: `<session>` runs code-review-loop's touched-tests list for HEAD against origin/canary through run-slot, a docs-only head only the tests on it that read docs, and, only when every file passes (a file red by bun timeouts alone rerun once by itself first), writes HEAD's sha to `touched-green` in this worktree's git dir; `--push`, lefthook's pre-push job, reads that mark alone and refuses a push of a PG- branch whose pushed sha it does not name.
 
 import { readFileSync } from "node:fs"
 import { homedir } from "node:os"
@@ -74,7 +74,65 @@ export type MarkIo = {
   touched: (head: string) => string[]
 }
 
-// Runs the head's touched tests in chunks cut by expected time (state.ts's chunksOf over its timings), so each fits the test sandbox's 1200 s deadline, stopping at the first red one, and marks the head once every chunk is green, its exit code; a docs-only head runs only those that can read a doc (readsDocs), since no other test reads its text; a tree with uncommitted edits or an untracked file runs nothing, since its run would not be the head's.
+// A failed row in bun test's report: the file whose header it sits under, its name, its time and whether bun timed it out (a test's own timeout, or a hook's)
+type Row = { file: string; ms: number; name: string; timedOut: boolean }
+
+const FAIL_ROW = /^\(fail\) (.*) \[([\d.]+)ms\]$/
+const TIMED_OUT = /^\s*\^ (?:this test|a .*hook) timed out\b/
+const FAIL_COUNT = /^\s*(\d+) fail$/
+const ERROR_COUNT = /^\s*\d+ errors?$/
+// bun's closing list of the rows already shown, which ends at the pass's counts
+const RECAP = /^\d+ tests? failed:$/
+
+// The failed rows of a run's output, or null when a failure has no row of its own: a file that failed to load, an unhandled error, a pass killed at its deadline, a row under no header naming one of the run's files
+export const failedRows = (output: string, files: string[]): Row[] | null => {
+  const lines = output.replace(/\x1b\[[\d;]*m/g, "").split("\n")
+  const rows: Row[] = []
+  let counted = 0
+  let file: string | undefined
+  let recap = false
+  for (const [i, line] of lines.entries()) {
+    if (line.endsWith(":") && files.includes(line.slice(0, -1))) file = line.slice(0, -1)
+    if (ERROR_COUNT.test(line)) return null
+    if (RECAP.test(line)) recap = true
+    if (line.trim() === "") recap = false
+    counted += Number(FAIL_COUNT.exec(line)?.[1] ?? 0)
+    const row = FAIL_ROW.exec(line)
+    if (!row || recap) continue
+    if (!file) return null
+    const timedOut = TIMED_OUT.test(lines[i + 1] ?? "")
+    rows.push({ file, ms: Number(row[2]), name: row[1]!, timedOut })
+  }
+  return rows.length > 0 && rows.length === counted ? rows : null
+}
+
+const took = (ms: number) => `${Math.round(ms)}ms`
+
+// A red chunk whose every failure is a bun timeout reruns each timed-out file alone, one at a time, printing a retry line per row with both times, then the chunk's Python tests, which the sandbox skips once bun fails; any other red, and a row that times out again, keeps the run's exit code
+const retried = async (io: MarkIo, chunk: string[], first: Run): Promise<number> => {
+  const rows = failedRows(first.output, chunk)
+  if (!rows?.every((row) => row.timedOut)) return first.code
+  for (const file of new Set(rows.map((row) => row.file))) {
+    const start = performance.now()
+    const again = await io.tests([file])
+    const alone = performance.now() - start
+    const later = failedRows(again.output, [file]) ?? []
+    for (const row of rows.filter((r) => r.file === file)) {
+      const twice = later.find((r) => r.name === row.name && r.timedOut)
+      const second = twice
+        ? `timed out again at ${took(twice.ms)}`
+        : `its file ${again.code === 0 ? "passed" : `failed (exit ${again.code})`} alone in ${took(alone)}`
+      console.log(
+        `touched-green: retry ${file} > ${row.name}: timed out at ${took(row.ms)}, ${second}`,
+      )
+    }
+    if (again.code !== 0) return again.code
+  }
+  const python = chunk.filter((file) => file.endsWith(".py"))
+  return python.length > 0 ? (await io.tests(python)).code : 0
+}
+
+// Runs the head's touched tests in chunks cut by expected time (state.ts's chunksOf over its timings), so each fits the test sandbox's 1200 s deadline, stopping at the first red one after a red chunk of timeouts alone has had its one retry (retried), and marks the head once every chunk is green, its exit code; a docs-only head runs only those that can read a doc (readsDocs), since no other test reads its text; a tree with uncommitted edits or an untracked file runs nothing, since its run would not be the head's.
 export const markGreen = async (io: MarkIo): Promise<number> => {
   if (io.dirty()) {
     console.error("touched-green: commit your edits first, so the run is the head's")
@@ -91,7 +149,8 @@ export const markGreen = async (io: MarkIo): Promise<number> => {
       `touched-green: a docs-only head runs ${files.length} of ${touched.length} touched tests`,
     )
   for (const chunk of chunksOf(files, io.timings())) {
-    const { code } = await io.tests(chunk)
+    const run = await io.tests(chunk)
+    const code = run.code === 0 ? 0 : await retried(io, chunk, run)
     if (code !== 0) {
       console.error(`touched-green: a touched test is red at ${head.slice(0, 7)}; no mark written`)
       return code
@@ -131,24 +190,37 @@ if (import.meta.main) {
       dirty: () => git("-C", top, "status", "--porcelain") !== "",
       gitDir,
       head: () => git("-C", top, "rev-parse", "HEAD"),
-      tests: (files) => ({
-        code:
-          Bun.spawnSync(
-            [
-              join(homedir(), ".playground/ops/run-slot.sh"),
-              arg,
-              "--",
-              "bun",
-              "run",
-              "--cwd",
-              top,
-              "test:file",
-              ...files,
-            ],
-            { stdout: "inherit", stderr: "inherit" },
-          ).exitCode ?? 1,
-        output: "",
-      }),
+      tests: async (files) => {
+        const child = Bun.spawn(
+          [
+            join(homedir(), ".playground/ops/run-slot.sh"),
+            arg,
+            "--",
+            "bun",
+            "run",
+            "--cwd",
+            top,
+            "test:file",
+            ...files,
+          ],
+          { stderr: "pipe", stdout: "pipe" },
+        )
+        // shown as it runs, and kept for the retry to read
+        const tee = async (stream: ReadableStream<Uint8Array>, to: NodeJS.WriteStream) => {
+          const decoder = new TextDecoder()
+          let text = ""
+          for await (const bytes of stream) {
+            to.write(bytes)
+            text += decoder.decode(bytes, { stream: true })
+          }
+          return text
+        }
+        const [out, err] = await Promise.all([
+          tee(child.stdout, process.stdout),
+          tee(child.stderr, process.stderr),
+        ])
+        return { code: await child.exited, output: out + err }
+      },
       text: (test) => readFileSync(join(top, test), "utf8"),
       timings: () => timingsOf(top),
       touched: (head) => {
