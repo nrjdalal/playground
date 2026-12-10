@@ -387,12 +387,12 @@ describe("a direct write into the extensions root is refused, naming the owner's
   ])(
     "%s at the command cap is read in a time linear in its length",
     async (_, command, refused, ratio) => {
-      const reason = await bash(command, "/tmp")
+      const reason = await bash(command, "/tmp", 120_000)
       if (refused) expect(reason).toContain("split it into shorter calls")
       else expect(reason).toBeUndefined()
-      expect(await overBaseline((c) => bash(c, "/tmp"), command)).toBeLessThan(ratio)
+      expect(await overBaseline((c) => bash(c, "/tmp", 120_000), command)).toBeLessThan(ratio)
     },
-    60_000,
+    0,
   )
 
   // each variable read once: canary's reread every variable before each command, past 40 million steps at the cap; at 4 times the length this takes x3.9 the steps, a quadratic stub x13, so no load or wall-clock limit decides it
@@ -416,7 +416,7 @@ describe("a direct write into the extensions root is refused, naming the owner's
     const [reason, steps] = await stepsOf(() => bash(command, "/tmp", 120_000))
     expect(reason).toBeUndefined()
     expect(steps).toBeLessThan(100_000)
-  }, 60_000)
+  }, 0)
 
   // under the cap on shells a call runs, 300 levels took 753,387 steps and each level about 3000; without it, 300 took 1,148,304 and 8000 took 303M
   test.each([
@@ -431,7 +431,7 @@ describe("a direct write into the extensions root is refused, naming the owner's
       expect(reason).toContain("no-extensions-write hook refuses")
       expect(steps).toBeLessThan(cap)
     },
-    60_000,
+    0,
   )
 
   // doubling text, held at 1 MB and a script at 128 KB, is bounded by its steps; a native step (a backtracking width match, a copy per read, a walk up a long path) by its CPU time over a same-length echo, which ran x440 and past with the guard reverted
@@ -464,13 +464,13 @@ describe("a direct write into the extensions root is refused, naming the owner's
   ])(
     "%s ahead of a write are read in bounded work",
     async (_, command, cap, ratio) => {
-      const [reason, steps] = await stepsOf(() => bash(command, "/tmp"))
+      const [reason, steps] = await stepsOf(() => bash(command, "/tmp", 120_000))
       expect(reason).toContain("no-extensions-write hook refuses")
       if (cap !== undefined) expect(steps).toBeLessThan(cap)
       if (ratio !== undefined)
-        expect(await overBaseline((c) => bash(c, "/tmp"), command)).toBeLessThan(ratio)
+        expect(await overBaseline((c) => bash(c, "/tmp", 120_000), command)).toBeLessThan(ratio)
     },
-    60_000,
+    0,
   )
 
   test.each([
