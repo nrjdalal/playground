@@ -639,9 +639,10 @@ export function quarantine(
   if (wrong) return refused(wrong)
   const rehearsal = opts.approved && rehearsalOf(abs, roots.home)
   const live = opts.ended
+  const goneEntry = opts.gone && goneScratchOf(abs, roots.home)
   const ended =
     (live && SCRATCH_DIRS.map((dir) => endedPadOf(abs, roots.home, live, dir)).find(Boolean)) ||
-    (opts.gone && goneScratchOf(abs, roots.home)) ||
+    goneEntry ||
     retiredOf(abs, roots.home)
   const carve = carveOutOf(
     abs,
@@ -675,7 +676,7 @@ export function quarantine(
       `refused a ${recent.length + 1}th removal: ${opts.session} moved ${recent.length} paths in the last minute, the most one session may`,
       firstOfBurst(trash, opts.session, recent) ? "tripwire" : "refused",
     )
-  // The measure skips the tree's rebuildable folders, so the tripwire judges what the trash will hold and a refused rm keeps its tree whole; the strip runs on the moved tree, once every refusal is past. A carve-out's move keeps its tree whole, and an ended session's whole scratch or scratchpad folder, the session's own temp folder, a path inside the session's own scratchpad folder (a ship rehearsal's two clones), a retired data folder, or with gone a gone session's entry directly in scratch/, skips the file count, keeping the byte cap.
+  // The measure skips the tree's rebuildable folders, so the tripwire judges what the trash will hold and a refused rm keeps its tree whole; the strip runs on the moved tree, once every refusal is past. A carve-out's move keeps its tree whole, and an ended session's whole scratch or scratchpad folder, the session's own temp folder, a path inside the session's own scratchpad folder (a ship rehearsal's two clones), or a retired data folder skips the file count, keeping the byte cap; with gone, a gone session's entry directly in scratch/ skips both, since a bench run's copies pass 2 GB and nothing else clears them (issue 3142).
   const own = join(real(dirname(abs)), basename(abs))
   const temp = ownTempOf(own, opts.session, io.tmp ?? "/tmp")
   const ownPad = join(real(join(roots.home, ".playground", "scratchpad")), opts.session)
@@ -683,7 +684,7 @@ export function quarantine(
   // an approved path moves whole, its size already checked against the card's
   const cap =
     carve ??
-    (opts.approved
+    (opts.approved || (goneEntry && own === goneEntry)
       ? { ...LIMITS, bytes: Infinity, files: Infinity }
       : whole
         ? { ...LIMITS, files: Infinity }
