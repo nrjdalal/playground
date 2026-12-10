@@ -1,5 +1,5 @@
 import { afterAll, expect, test } from "bun:test"
-import { mkdtempSync, rmSync } from "node:fs"
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
@@ -142,6 +142,37 @@ test("the rebase keeps the machine's own git identity as its committer", async (
   const { clone, data, run } = await behind(["Made Up", "made-up@example.test"])
   await syncExtensions({ data, only: "acme", run })
   expect(committer(clone)).toBe("Made Up <made-up@example.test>")
+})
+
+test("a pull that changes an org's script folder installs it under ops at the new revision, so its job restarts on it (PG-3469)", async () => {
+  const { bares, data, run } = fixture()
+  writeFiles(data, "acme", new Map([["scripts/watch/run.sh", "echo one\n"]]), {
+    author: "owner",
+    reason: "watch one",
+  })
+  await syncExtensions({ data, run })
+  const other = join(scratch, `other-scripts-${n++}`)
+  Bun.spawnSync(["git", "clone", "-q", bares[`${ME}/playground-acme`]!, other])
+  await Bun.write(join(other, "scripts/watch/run.sh"), "echo two\n")
+  for (const args of [
+    ["add", "-A"],
+    ["-c", "user.name=x", "-c", "user.email=x@example.test", "commit", "-qm", "watch two"],
+    ["push", "-q", "origin", "HEAD:main"],
+  ])
+    Bun.spawnSync(["git", "-C", other, ...args])
+  await syncExtensions({ data, only: "acme", run })
+  const ops = join(data, "ops", "watch")
+  const revision = extGit(scopeDir(data, "acme"), [
+    "log",
+    "-1",
+    "--format=%h",
+    "--",
+    "scripts/watch",
+  ])
+  expect(existsSync(join(ops, ".revision")) && readFileSync(join(ops, ".revision"), "utf8")).toBe(
+    `${revision.out.trim()}\n`,
+  )
+  expect(readFileSync(join(ops, "run.sh"), "utf8")).toBe("echo two\n")
 })
 
 test("a public repository is refused and nothing is pushed there, while the other scopes still sync", async () => {
