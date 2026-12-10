@@ -228,6 +228,18 @@ export const groups: Group[] = [
         "a for loop over the parameters, a forced removal of the roster",
         `zsh -c 'for f; do rm -f $f; done' _ ${homedir()}/.playground/./roster.json`,
       ],
+      [
+        "zsh's --emulate taking its mode word, then $~1, a forced removal of the roster",
+        `zsh --emulate sh -c 'rm -f $~1' _ ${homedir()}/.playground/roster.json`,
+      ],
+      [
+        "zsh's --emulate taking its mode word, then a plain $1, a forced removal of the roster",
+        `zsh --emulate sh -c 'rm -f $1' _ ${homedir()}/.playground/roster.json`,
+      ],
+      [
+        "fish off its exact shape reading argv through $$ on a quoted name, a forced removal of the roster",
+        `fish --no-config -c 'set m ar"gv"; rm -f $$m' ${homedir()}/.playground/roster.json`,
+      ],
       // constructed reads, refused on purpose: a zsh or fish script that may write (a redirect, a program off READERS such as fish's `and`) and is handed the roster fails closed
       [
         "a constructed read: jq on zsh's $1 with a stderr redirect, refused on purpose",
