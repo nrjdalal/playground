@@ -2409,6 +2409,7 @@ describe("the focus card", () => {
       writeFileSync(
         join(ops, "..", "focus.json"),
         JSON.stringify({
+          by: "shell",
           reason: "a timed demo",
           session: "worker-f",
           since: "2026-10-19T08:00:00.000Z",
@@ -2442,6 +2443,7 @@ describe("the focus card", () => {
     writeFileSync(
       join(ops, "..", "focus.json"),
       JSON.stringify({
+        by: "shell",
         reason: "a timed demo",
         session: "worker-f",
         since: "2026-10-19T08:00:00.000Z",
@@ -2504,6 +2506,7 @@ describe("the focus card", () => {
     writeFileSync(
       join(ops, "..", "focus.json"),
       JSON.stringify({
+        by: "shell",
         reason: "a timed demo",
         session: "worker-f",
         since: "2026-10-19T08:00:00.000Z",
@@ -2545,6 +2548,7 @@ describe("the focus card", () => {
     writeFileSync(
       join(ops, "..", "focus.json"),
       JSON.stringify({
+        by: "shell",
         reason: "a timed demo",
         session: "worker-f",
         since: "2026-10-19T08:00:00.000Z",
@@ -2573,6 +2577,7 @@ describe("the focus card", () => {
     writeFileSync(
       join(ops, "..", "focus.json"),
       JSON.stringify({
+        by: "shell",
         reason: "r",
         session: "worker-f",
         since: "2026-10-19T08:00:00.000Z",
@@ -2585,6 +2590,55 @@ describe("the focus card", () => {
     await expect(beat("focus-card").run(failing.ctx)).rejects.toThrow(
       "bun run ask new: ask: refused",
     )
+    expect(existsSync(join(ops, "..", "focus.json"))).toBe(true)
+  })
+
+  // PG-3483: a focus a lead turned on is an infra notice, so its card goes to the dispatcher and the owner's Inbox gets none
+  test.each([
+    { by: "ops", record: "a lead's" },
+    { by: undefined, record: "an older record's, with no by," },
+  ])("$record card goes to the dispatcher, with no Inbox item and none kept", async ({ by }) => {
+    const ops = scratch()
+    writeFileSync(
+      join(ops, "..", "focus.json"),
+      JSON.stringify({
+        by,
+        reason: "a timed demo",
+        session: "worker-f",
+        since: "2026-10-19T08:00:00.000Z",
+        until: "2026-10-19T09:00:00.000Z",
+      }),
+    )
+    const ended = fake(ops, new Date("2026-10-19T09:00:30.000Z"), ASKED)
+    await beat("focus-card").run(ended.ctx)
+    expect(ended.runs).toEqual([])
+    expect(ended.sent).toEqual([
+      {
+        text: "Focus for worker-f ended: 0 runs queued while it stood, 0m0s in all\nFocus was for: a timed demo\nMeasured from run-slot.runs.log.\nWhat came into the Inbox while it stood counts again.",
+        to: "dispatcher",
+      },
+    ])
+    expect(existsSync(join(ops, "tick", "focus-cards.json"))).toBe(false)
+    await beat("focus-card").run(ended.ctx)
+    expect(ended.sent).toHaveLength(1)
+  })
+
+  test("a lead's card that does not reach the dispatcher throws and leaves focus.json for the next beat", async () => {
+    const ops = scratch()
+    writeFileSync(
+      join(ops, "..", "focus.json"),
+      JSON.stringify({
+        by: "ops",
+        reason: "r",
+        session: "worker-f",
+        since: "2026-10-19T08:00:00.000Z",
+        until: "2026-10-19T09:00:00.000Z",
+      }),
+    )
+    const failing = fake(ops, new Date("2026-10-19T09:01:00.000Z"))
+    await expect(
+      beat("focus-card").run({ ...failing.ctx, send: async () => false }),
+    ).rejects.toThrow("the focus card did not reach the dispatcher")
     expect(existsSync(join(ops, "..", "focus.json"))).toBe(true)
   })
 })

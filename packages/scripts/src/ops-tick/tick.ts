@@ -31,7 +31,7 @@ import STATUSES from "../../../../scripts/roster-statuses.json"
 import { GH_HANGS, GH_TIMEOUT_MS, type GhAuth, ghDown, KEYRING_LOCKED } from "../gh-read"
 import { procSource, readBootTime, readSysctl, readUpSince } from "../ops-machine/readings"
 import { pending } from "../ops-outbox/drain"
-import { focusCard } from "../playground/focus"
+import { focusCard, ownersFocus } from "../playground/focus"
 import { lapse } from "../playground/priority"
 import { dashboardCheckout, NO_CHECKOUT } from "../playground/probe"
 import { REQUIRED_CHECKS } from "../pr-merge/gates"
@@ -199,7 +199,7 @@ const resolveOwn = async (ctx: Context, id: string, by: string, note: string) =>
 
 type FocusCardKept = { by: string; id: string; since: string; until: string }
 
-// Once focus has ended, by off or at its end, one Inbox update under the ops manager's name names what queued while it stood (focusCard), kept in tick/focus-cards.json; a card kept at an earlier beat resolves once no ask posted while its focus stood is open and awake, since what it pointed at is answered or put away; a card that fails stays for the next beat, and the first failure throws once the rest are tried and the new card posted.
+// Once focus has ended, by off or at its end, one card names what queued while it stood (focusCard): a line to the dispatcher, or for a focus the owner turned on himself (ownersFocus) an Inbox update under the ops manager's name, kept in tick/focus-cards.json; a card kept at an earlier beat resolves once no ask posted while its focus stood is open and awake, since what it pointed at is answered or put away; a card that fails stays for the next beat, and the first failure throws once the rest are tried and the new card posted.
 const focusCardBeat = async (ctx: Context) => {
   const keptPath = join(ctx.ops, "tick", "focus-cards.json")
   const kept = ((await readJson(keptPath).catch(() => [])) ?? []) as FocusCardKept[]
@@ -215,6 +215,11 @@ const focusCardBeat = async (ctx: Context) => {
   }
   if (kept.length > 0) await writeAtomic(keptPath, JSON.stringify(left))
   await focusCard(join(ctx.ops, ".."), ctx.now, async (card, focus) => {
+    if (!ownersFocus(focus)) {
+      if (!(await ctx.send("dispatcher", `${card.title}\n${card.preview.text}`)))
+        throw new Error("the focus card did not reach the dispatcher")
+      return
+    }
     const roster = (await readJson(join(ctx.ops, "..", "roster.json")).catch(() => null)) as {
       agents?: unknown
     } | null
@@ -1333,7 +1338,12 @@ export const BEATS: Beat[] = [
   },
   { cron: "*/10 * * * *", name: "guard-probe", run: guardProbe, to: "dispatcher" },
   { cron: "*/5 * * * *", name: "ext-lock", run: extLock(), to: "ops/log/ext-lock.log" },
-  { cron: "* * * * *", name: "focus-card", run: focusCardBeat, to: "the Inbox, by bun run ask" },
+  {
+    cron: "* * * * *",
+    name: "focus-card",
+    run: focusCardBeat,
+    to: "the dispatcher, or the Inbox by bun run ask for the owner's own focus",
+  },
   { cron: "*/5 * * * *", name: "priority-lapse", run: priorityLapse, to: "ops" },
   { cron: "*/5 * * * *", name: "run-slot-hold", run: runSlotHold, to: "ops" },
   { cron: "* * * * *", name: "gh-auth", run: ghAuth(), to: "ops and the Inbox, once a failure" },
