@@ -10820,6 +10820,28 @@ var MUTATIONS = new Set([
   "minimizeComment",
   "resolveReviewThread"
 ]);
+var RUNNERS2 = new Set(["op", "uv", "watch"]);
+var SEARCHERS = new Map([
+  ["ack", "--pager"],
+  ["ag", "--pager"],
+  ["egrep", ""],
+  ["fgrep", ""],
+  ["grep", ""],
+  ["rg", "--pre"],
+  ["wc", ""]
+]);
+var READ_FLAGS = new Map([
+  ["--cache", true],
+  ["--include", false],
+  ["--jq", true],
+  ["--paginate", false],
+  ["--silent", false],
+  ["--slurp", false],
+  ["--template", true],
+  ["-i", false],
+  ["-q", true],
+  ["-t", true]
+]);
 var FIELD_FLAGS = new Set(["--field", "--raw-field", "-F", "-f"]);
 
 // scripts/hooks/read-only.ts

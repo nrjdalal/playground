@@ -11890,6 +11890,63 @@ var MUTATIONS = new Set([
 var ADD_ROUTE = "To allow it, a PR adds its line to that list, and the line goes to your lead as a gated line for the dispatcher's ruling.";
 var XARGS_WORD_FIX = "xargs may add words past the call, such as -X DELETE with fields, so its method is one the hook cannot read. Put the replace string inside the endpoint, as xargs -I{} gh api repos/<owner>/<repo>/pulls/{}, where it adds no word, or call gh api once per line in a shell loop, as while read n; do gh api repos/<owner>/<repo>/pulls/$n; done < list.";
 var METHOD_FIX = "Type the method as a word of its own, as -X POST, and the list judges it.";
+var RUNNERS3 = new Set(["op", "uv", "watch"]);
+var SEARCHERS = new Map([
+  ["ack", "--pager"],
+  ["ag", "--pager"],
+  ["egrep", ""],
+  ["fgrep", ""],
+  ["grep", ""],
+  ["rg", "--pre"],
+  ["wc", ""]
+]);
+var searcherRuns = (name, args) => {
+  const flag = SEARCHERS.get(name);
+  if (!flag)
+    return;
+  for (const [k, a] of args.entries()) {
+    if (a.value === flag)
+      return args[k + 1]?.value ?? "";
+    if (a.value.startsWith(`${flag}=`))
+      return a.value.slice(flag.length + 1);
+  }
+};
+var READ_FLAGS = new Map([
+  ["--cache", true],
+  ["--include", false],
+  ["--jq", true],
+  ["--paginate", false],
+  ["--silent", false],
+  ["--slurp", false],
+  ["--template", true],
+  ["-i", false],
+  ["-q", true],
+  ["-t", true]
+]);
+function literalRead(after, xargs) {
+  if (!xargs.replace || xargs.appends || after[0]?.value !== "api")
+    return false;
+  const strings = [xargs.replace, ...xargs.outer ?? []].filter((s) => !!s);
+  if (after.some((w) => strings.some((s) => w.value.includes(s))))
+    return false;
+  let endpoint;
+  for (let k = 1;k < after.length; k++) {
+    const w = after[k];
+    if (/^(?:-X|--method)$/.test(w.value) && after[k + 1]?.value === "GET")
+      k++;
+    else if (w.value === "-XGET" || w.value === "--method=GET")
+      continue;
+    else if (READ_FLAGS.has(w.value))
+      k += READ_FLAGS.get(w.value) ? 1 : 0;
+    else if (/^--(?:cache|jq|template)=/.test(w.value))
+      continue;
+    else if (w.value.startsWith("-") || endpoint)
+      return false;
+    else
+      endpoint = w;
+  }
+  return !!endpoint && !unreadable(endpoint) && !/[{}$`]|^:|\/:/.test(endpoint.value);
+}
 var FIELD_FLAGS = new Set(["--field", "--raw-field", "-F", "-f"]);
 var OFF_LIST = /runs the mutation (\w+), which is not on/;
 var TELL_MS = 1000;
@@ -12253,8 +12310,6 @@ async function judgeApi(rest, cmd, parsed, env, factory, settled, fed, inputsJud
   const own = held(endpoint) ? (await ghApi(rest, cmd, env, undefined))?.method : "GET";
   if (own !== "GET" && own !== "HEAD")
     return `no-protected-push hook refuses this gh api ${call}: ${fed?.unread} builds its endpoint, so it may write main or canary of ${place}. ${XARGS_API_FIX}`;
-  if (!fed && !inputsJudged && strings.some((s) => !!s && endpoint.value.includes(s)))
-    return `no-protected-push hook refuses this gh api ${call}: ${input} builds its endpoint, and gh runs past a program the hook cannot follow, so it may write main or canary of ${place}. ${XARGS_API_FIX}`;
   const methodUnread = rest.some((w, k) => /^(?:-X|--method)$/.test(w.value) && !!rest[k + 1] && unreadable(rest[k + 1]) || /^(?:-X.|--method=)/.test(w.value) && unreadable(w));
   const sure = !read && !adds && !given(method) && !methodUnread;
   let head;
@@ -12331,9 +12386,18 @@ async function inspect3(raw, environment, checkout) {
       if (slotted?.length)
         for (const reading of ghReadings(parse({ ...cmd, words: slotted })))
           ghCalls.push({ args: reading.args, runs: true });
+      const preRuns = searcherRuns(name, args);
+      if (parsed.xargs && preRuns !== undefined && program(preRuns.split(/\s+/)[0] ?? "") === "gh")
+        return `no-protected-push hook refuses this gh call: under xargs ${name} runs gh from its ${SEARCHERS.get(name)} flag, a call the hook cannot read. Run gh under xargs itself, as xargs -I{} gh api repos/<owner>/<repo>/pulls/{}, or type each call.`;
       const nested = PRINTERS.has(name) ? -1 : args.findIndex((a) => program(a.value) === "gh");
-      if (nested !== -1)
-        ghCalls.push({ args: args.slice(nested + 1), runs: false });
+      const after = nested === -1 ? [] : args.slice(nested + 1);
+      const same = (other) => other.length === after.length && other.every((w, k) => w.value === after[k].value);
+      const runner = RUNNERS3.has(name) && (name === "watch" || args.some((a) => a.value === "run"));
+      if (nested !== -1 && !ghCalls.some((c) => same(c.args))) {
+        if (parsed.xargs && !runner && !slotted?.length && !(SEARCHERS.has(name) && searcherRuns(name, args) === undefined) && !literalRead(after, parsed.xargs))
+          return `no-protected-push hook refuses this gh call: under xargs gh runs past ${name}, a program the hook does not follow, so it gets no reading of the input and runs there only as a literal read, as xargs -I{} ${name} gh api repos/<owner>/<repo>/pulls/5, with no method but GET, no placeholder or replace string and no field or input. Run gh under xargs itself, past a program the hook follows, or type each call.`;
+        ghCalls.push({ args: after, runs: runner });
+      }
     }
     for (const { args: ghArgs, runs } of ghCalls) {
       const folders = places(at);
@@ -14728,7 +14792,7 @@ var UNKNOWN_FIX = "the hook cannot tell which folder it runs in, since a cd befo
 var ANYWHERE_FIX = "the line names more folders than the hook carries, so it cannot rule out the main checkout. Name the folder on the command instead: git -C <your worktree>, bun --cwd <your worktree>, or run it as a line of its own after a cd to a literal path.";
 var fixFor2 = (sure, own = INSTEAD2) => sure ? own : UNKNOWN_FIX;
 var BUN_SCRIPTS = new Set(["build", "check-types", "test", "test:file"]);
-var RUNNERS3 = new Set(["npx"]);
+var RUNNERS4 = new Set(["npx"]);
 var X = { quoted: false, value: "x" };
 var TOOLS = new Set(["lefthook", "turbo"]);
 var DUPLICATE = /^(?:\d+|-)$/;
@@ -14918,7 +14982,7 @@ function toolWords(tools, name, args, env) {
   const named = (word) => tools.includes(toolName(word));
   if (tools.includes(name))
     return args;
-  if (RUNNERS3.has(name) || name === "bunx")
+  if (RUNNERS4.has(name) || name === "bunx")
     return runnerTool(named, args);
   if (name !== "bun")
     return;
@@ -15045,7 +15109,7 @@ function runs(name, args, local, env) {
   }
   if (TOOLS.has(name))
     return { cwd: cwdFlag(args, env), what: name };
-  if (RUNNERS3.has(name)) {
+  if (RUNNERS4.has(name)) {
     const tool = [toolName(args[runnerTarget(args)]?.value), ...packagedTools(args)].find((t) => TOOLS.has(t));
     if (tool)
       return { cwd: cwdFlag(args, env), what: `${name} ${tool}` };
@@ -15560,7 +15624,7 @@ var TAKES2 = new Set([
   "-w",
   "--workspace"
 ]);
-var RUNNERS4 = new Set(["bun", "npm", "pnpm", "yarn"]);
+var RUNNERS5 = new Set(["bun", "npm", "pnpm", "yarn"]);
 var EXECS = new Set(["bunx", "npx", "pnpx"]);
 var TEST_BINS = new Set(["jest", "vitest"]);
 var PY_TOOLS = new Set(["pytest", "ruff", "ty"]);
@@ -15617,7 +15681,7 @@ function runsTests(cmd) {
   const [sub = "", next = ""] = positionals(args);
   if (EXECS.has(name))
     return TEST_BINS.has(program(sub));
-  if (!RUNNERS4.has(name))
+  if (!RUNNERS5.has(name))
     return false;
   if (sub === "run" || sub === "run-script")
     return TEST_SCRIPT.test(next);
@@ -16185,7 +16249,7 @@ var ORG_SCRIPT_DIRS = [
     "the DM sender, which posts to the owner's chat"
   ]
 ];
-var RUNNERS5 = new Set([
+var RUNNERS6 = new Set([
   "bash",
   "bun",
   "bunx",
@@ -16231,7 +16295,7 @@ function orgScript(parsed, env) {
   }
   if (name === "playground" && args.find((a) => !a.value.startsWith("-"))?.value === "dm")
     return { why: `it runs ${ORG_SCRIPT_DIRS[1][1]}` };
-  if (!RUNNERS5.has(name))
+  if (!RUNNERS6.has(name))
     return;
   let at = env.cwd;
   for (let i = 0;i < args.length; i++) {
@@ -19543,7 +19607,7 @@ var STARTERS = new Set(["screen", "tmux"]);
 var RM = new Set(["grm", "rm"]);
 var DEL = new Set(["del", "del-cli"]);
 var DELETER_PROGRAMS = new Set([...DEL, "rimraf"]);
-var RUNNERS6 = new Map([
+var RUNNERS7 = new Map([
   ["bun", ["x"]],
   ["bunx", []],
   ["npm", ["exec", "x"]],
@@ -19568,7 +19632,7 @@ var JUDGED = new Set([
   "rsync"
 ]);
 function packageOf(name, args) {
-  const subs = RUNNERS6.get(name);
+  const subs = RUNNERS7.get(name);
   if (!subs)
     return;
   const words = args.filter((a) => !a.value.startsWith("-"));
@@ -20351,9 +20415,9 @@ function judgeApi2(rest, flags, built) {
 }
 var STEP_FILE = /(?:^|\/)packages\/scripts\/src\/ship\/yard\.ts$/;
 var STEP_HELP = new Set(["--help", "-h"]);
-var RUNNERS7 = new Set(["npm", "pnpm", "yarn"]);
+var RUNNERS8 = new Set(["npm", "pnpm", "yarn"]);
 function yardStep(name, args, shell) {
-  if (RUNNERS7.has(name))
+  if (RUNNERS8.has(name))
     return args.some((a) => a.value === "ship:yard");
   if (name !== "bun")
     return false;
@@ -21592,7 +21656,7 @@ Fix the message by the gh-commit skill's Commit step, then commit again.`;
 }
 var anywhere = (what, command) => `no-unslotted-run hook refuses ${what} on a line that names more folders than the hook carries, since it cannot rule out a worktree: every heavy run goes through run-slot (playbook's **slots**). Run it as ~/.playground/ops/run-slot.sh <your name> -- ${command}, or as a line of its own after a cd to a literal path.`;
 var BUN_SCRIPTS2 = new Set(["build", "check-types", "test"]);
-var RUNNERS8 = new Set(["bunx", "npx"]);
+var RUNNERS9 = new Set(["bunx", "npx"]);
 var TEST_TAKES = new Set([
   "--conditions",
   "--console-depth",
@@ -21686,7 +21750,7 @@ function heavy2(name, args, env) {
       what: `turbo run ${task}`
     } : undefined;
   }
-  if (RUNNERS8.has(name)) {
+  if (RUNNERS9.has(name)) {
     const words = args.filter((a, k) => !a.value.startsWith("-") && !RUNNER_TAKES.has(args[k - 1]?.value ?? ""));
     const values = words.map((w) => w.value);
     const base = name === "bunx" ? bunCall([X, ...args], env).chained : env.cwd;

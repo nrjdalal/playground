@@ -407,6 +407,58 @@ const ADD_ROUTE =
 const XARGS_WORD_FIX =
   "xargs may add words past the call, such as -X DELETE with fields, so its method is one the hook cannot read. Put the replace string inside the endpoint, as xargs -I{} gh api repos/<owner>/<repo>/pulls/{}, where it adds no word, or call gh api once per line in a shell loop, as while read n; do gh api repos/<owner>/<repo>/pulls/$n; done < list."
 const METHOD_FIX = "Type the method as a word of its own, as -X POST, and the list judges it."
+// The programs past which gh runs under xargs with its input readings judged: op's and uv's run subcommand, and watch
+const RUNNERS = new Set(["op", "uv", "watch"])
+// The programs that read gh as a pattern or a file and run none, each with the flag that runs a program, under which it goes through the literal-read gate
+const SEARCHERS = new Map([
+  ["ack", "--pager"],
+  ["ag", "--pager"],
+  ["egrep", ""],
+  ["fgrep", ""],
+  ["grep", ""],
+  ["rg", "--pre"],
+  ["wc", ""],
+])
+// The program a searcher's run flag names, as `--pre gh` or `--pre=gh`
+const searcherRuns = (name: string, args: Word[]): string | undefined => {
+  const flag = SEARCHERS.get(name)
+  if (!flag) return
+  for (const [k, a] of args.entries()) {
+    if (a.value === flag) return args[k + 1]?.value ?? ""
+    if (a.value.startsWith(`${flag}=`)) return a.value.slice(flag.length + 1)
+  }
+}
+// The read flags a literal gh api read past a program the hook does not follow takes, each with whether it takes a value
+const READ_FLAGS = new Map([
+  ["--cache", true],
+  ["--include", false],
+  ["--jq", true],
+  ["--paginate", false],
+  ["--silent", false],
+  ["--slurp", false],
+  ["--template", true],
+  ["-i", false],
+  ["-q", true],
+  ["-t", true],
+])
+// Under xargs, gh past a program the hook does not follow gets no reading of the input, so it runs only as a literal read: -I with its string in no word, gh api, no method but GET, an endpoint with no placeholder or expansion, and no field or input
+function literalRead(after: Word[], xargs: NonNullable<Parsed["xargs"]>): boolean {
+  if (!xargs.replace || xargs.appends || after[0]?.value !== "api") return false
+  const strings = [xargs.replace, ...(xargs.outer ?? [])].filter((s): s is string => !!s)
+  if (after.some((w) => strings.some((s) => w.value.includes(s)))) return false
+  let endpoint: Word | undefined
+  for (let k = 1; k < after.length; k++) {
+    const w = after[k]!
+    if (/^(?:-X|--method)$/.test(w.value) && after[k + 1]?.value === "GET") k++
+    else if (w.value === "-XGET" || w.value === "--method=GET") continue
+    else if (READ_FLAGS.has(w.value)) k += READ_FLAGS.get(w.value) ? 1 : 0
+    else if (/^--(?:cache|jq|template)=/.test(w.value)) continue
+    else if (w.value.startsWith("-") || endpoint) return false
+    else endpoint = w
+  }
+  return !!endpoint && !unreadable(endpoint) && !/[{}$`]|^:|\/:/.test(endpoint.value)
+}
+
 const FIELD_FLAGS = new Set(["--field", "--raw-field", "-F", "-f"])
 // A refusal of a mutation off the list, which check() reads to tell the dispatcher.
 const OFF_LIST = /runs the mutation (\w+), which is not on/
@@ -864,9 +916,6 @@ async function judgeApi(
   const own = held(endpoint) ? (await ghApi(rest, cmd, env, undefined))?.method : "GET"
   if (own !== "GET" && own !== "HEAD")
     return `no-protected-push hook refuses this gh api ${call}: ${fed?.unread} builds its endpoint, so it may write main or canary of ${place}. ${XARGS_API_FIX}`
-  // gh behind a program the hook does not know under xargs gets no reading of the input, so a write whose endpoint xargs fills is refused on any repository
-  if (!fed && !inputsJudged && strings.some((s) => !!s && endpoint.value.includes(s)))
-    return `no-protected-push hook refuses this gh api ${call}: ${input} builds its endpoint, and gh runs past a program the hook cannot follow, so it may write main or canary of ${place}. ${XARGS_API_FIX}`
   // a method from an -X or --method word the hook cannot read, which ghApi reads as POST
   const methodUnread = rest.some(
     (w, k) =>
@@ -962,8 +1011,27 @@ async function inspect(
       if (slotted?.length)
         for (const reading of ghReadings(parse({ ...cmd, words: slotted })))
           ghCalls.push({ args: reading.args, runs: true })
+      // a searcher whose run flag names gh runs it once per file under xargs, past the literal-read gate
+      const preRuns = searcherRuns(name, args)
+      if (parsed.xargs && preRuns !== undefined && program(preRuns.split(/\s+/)[0] ?? "") === "gh")
+        return `no-protected-push hook refuses this gh call: under xargs ${name} runs gh from its ${SEARCHERS.get(name)} flag, a call the hook cannot read. Run gh under xargs itself, as xargs -I{} gh api repos/<owner>/<repo>/pulls/{}, or type each call.`
       const nested = PRINTERS.has(name) ? -1 : args.findIndex((a) => program(a.value) === "gh")
-      if (nested !== -1) ghCalls.push({ args: args.slice(nested + 1), runs: false })
+      const after = nested === -1 ? [] : args.slice(nested + 1)
+      const same = (other: Word[]) =>
+        other.length === after.length && other.every((w, k) => w.value === after[k]!.value)
+      // op run and uv run, which the sessions' own calls put gh behind under xargs, run it, so their input readings are judged; one run-slot.sh's reading already holds is judged there
+      const runner = RUNNERS.has(name) && (name === "watch" || args.some((a) => a.value === "run"))
+      if (nested !== -1 && !ghCalls.some((c) => same(c.args))) {
+        if (
+          parsed.xargs &&
+          !runner &&
+          !slotted?.length &&
+          !(SEARCHERS.has(name) && searcherRuns(name, args) === undefined) &&
+          !literalRead(after, parsed.xargs)
+        )
+          return `no-protected-push hook refuses this gh call: under xargs gh runs past ${name}, a program the hook does not follow, so it gets no reading of the input and runs there only as a literal read, as xargs -I{} ${name} gh api repos/<owner>/<repo>/pulls/5, with no method but GET, no placeholder or replace string and no field or input. Run gh under xargs itself, past a program the hook follows, or type each call.`
+        ghCalls.push({ args: after, runs: runner })
+      }
     }
     for (const { args: ghArgs, runs } of ghCalls) {
       const folders = places(at)

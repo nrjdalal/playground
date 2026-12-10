@@ -119,6 +119,46 @@ mutation { deleteBranchProtectionRule(input: {branchProtectionRuleId: "x"}) { cl
         "cat list | xargs -I{} chronic gh api repos/acme-labs/demo/pulls/{}",
       ],
       [
+        "a canary ref read past chronic, its method open to xargs' appended words",
+        "cat list | xargs chronic gh api -X GET repos/acme-labs/demo/git/refs/heads/canary",
+      ],
+      [
+        "a pull request read past chronic, its method open to xargs' appended words",
+        "cat list | xargs chronic gh api -X GET repos/acme-labs/demo/pulls/5",
+      ],
+      [
+        "a canary ref read past chronic under -n2",
+        "cat list | xargs -n2 chronic gh api -X GET repos/acme-labs/demo/git/refs/heads/canary",
+      ],
+      [
+        "a canary ref read past chronic with -J's string after it",
+        "cat list | xargs -J % chronic gh api -X GET repos/acme-labs/demo/git/refs/heads/canary %",
+      ],
+      [
+        "a read past chronic with -I's one argument after it",
+        "cat list | xargs -I{} chronic gh api -X GET repos/acme-labs/demo/pulls/5 {}",
+      ],
+      [
+        "a literal read past chronic",
+        "cat list | xargs -I{} chronic gh api repos/acme-labs/demo/pulls/5 --jq .state",
+      ],
+      [
+        "a listed write past op run with an input it reads",
+        "echo 5 | xargs -I{} op run -- gh api -X PATCH repos/acme-labs/demo/issues/{} -f state=closed",
+      ],
+      [
+        "a listed write past uv run with an input it reads",
+        "echo 5 | xargs -I{} uv run gh api -X PATCH repos/acme-labs/demo/issues/{} -f state=closed",
+      ],
+      [
+        "a listed write past watch with an input it reads",
+        "echo 5 | xargs -I{} watch gh api -X PATCH repos/acme-labs/demo/issues/{} -f state=closed",
+      ],
+      [
+        "a listed write past run-slot.sh with an input it reads",
+        "echo 5 | xargs -I{} ~/.playground/ops/run-slot.sh me -- gh api -X PATCH repos/acme-labs/demo/issues/{} -f state=closed",
+      ],
+      [
         "a read -I's one argument may add a method to",
         "cat list | xargs -I{} gh api -X GET repos/acme-labs/demo/pulls/5 {}",
       ],
@@ -134,9 +174,13 @@ mutation { deleteBranchProtectionRule(input: {branchProtectionRuleId: "x"}) { cl
   },
 ]
 
-// the two forms the refusal of a read -I's one argument may add a method to names, and a plain read past a program the hook does not know
+// the two forms the refusal of a read -I's one argument may add a method to names, a literal read past a program the hook does not follow, and a listed write past each program it follows
 export const allowed: string[] = [
-  "a read past chronic, its endpoint filled by xargs",
+  "a literal read past chronic",
+  "a listed write past op run with an input it reads",
+  "a listed write past run-slot.sh with an input it reads",
+  "a listed write past uv run with an input it reads",
+  "a listed write past watch with an input it reads",
   "a read with -I's string inside the endpoint",
   "a read in a shell loop",
 ]

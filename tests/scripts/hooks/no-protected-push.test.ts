@@ -1238,20 +1238,107 @@ describe("a gh api write whose endpoint -I's string builds", () => {
       "chronic on another repository",
       "cat list | xargs -I{} chronic gh api -X PUT repos/made-up/other/{}",
     ],
-  ])("is refused past a program the hook cannot follow: %s", async (_, command) => {
+    [
+      "a read xargs' appended words may give a method",
+      "cat list | xargs chronic gh api -X GET repos/made-up/app/git/refs/heads/canary",
+    ],
+    [
+      "a read under -n2",
+      "cat list | xargs -n2 chronic gh api -X GET repos/made-up/app/git/refs/heads/canary",
+    ],
+    [
+      "a read past -J's string",
+      "cat list | xargs -J % chronic gh api -X GET repos/made-up/app/git/refs/heads/canary %",
+    ],
+    [
+      "a read past -I's one argument",
+      "cat list | xargs -I{} chronic gh api -X GET repos/made-up/app/pulls/5 {}",
+    ],
+    [
+      "a read whose endpoint -I's string fills",
+      "cat list | xargs -I{} chronic gh api repos/made-up/app/pulls/{}",
+    ],
+    [
+      "a read with gh's placeholder",
+      "cat list | xargs -I{} chronic gh api repos/{owner}/{repo}/pulls/5",
+    ],
+    [
+      "a read with a header",
+      "cat list | xargs -I{} chronic gh api repos/made-up/app/pulls/5 -H 'X: y'",
+    ],
+    ["another gh command", "cat list | xargs -I{} chronic gh pr view 5"],
+  ])("is refused past a program the hook does not follow: %s", async (_, command) => {
     expect(await as("worker", command, dirs.other)).toContain(
-      "gh runs past a program the hook cannot follow",
+      "a program the hook does not follow, so it gets no reading of the input and runs there only as a literal read",
     )
   })
 
   test.each([
     [
-      "on the factory's repository",
-      "cat list | xargs -I{} chronic gh api repos/made-up/app/pulls/{}",
+      "rg's --pre",
+      "cat list | xargs rg --pre gh api -X DELETE repos/made-up/app/git/refs/heads/canary",
     ],
-    ["on another repository", "cat list | xargs -I{} chronic gh api repos/made-up/other/pulls/{}"],
-  ])("runs: a plain read past a program the hook cannot follow %s", async (_, command) => {
+    [
+      "rg's --pre=",
+      "cat list | xargs rg --pre=gh api -X DELETE repos/made-up/app/git/refs/heads/canary",
+    ],
+    [
+      "ack's --pager",
+      "cat list | xargs ack --pager gh api -X DELETE repos/made-up/app/git/refs/heads/canary",
+    ],
+  ])("is refused when a searcher runs gh from its flag: %s", async (_, command) => {
+    expect(await as("worker", command, dirs.other)).toContain("runs gh from its")
+  })
+
+  test.each([
+    ["grep", "cat list | xargs grep -l gh"],
+    ["rg", "cat list | xargs rg gh"],
+  ])("runs: %s naming gh with no flag that runs a program", async (_, command) => {
     expect(await as("worker", command, dirs.other)).toBeUndefined()
+  })
+
+  test.each([
+    [
+      "on the factory's repository",
+      "cat list | xargs -I{} chronic gh api repos/made-up/app/pulls/5 --jq .state",
+    ],
+    [
+      "with -X GET on another repository",
+      "cat list | xargs -I{} chronic gh api -X GET repos/made-up/other/pulls/5",
+    ],
+  ])("runs: a literal read past a program the hook does not follow %s", async (_, command) => {
+    expect(await as("worker", command, dirs.other)).toBeUndefined()
+  })
+
+  test.each([
+    [
+      "op run",
+      "echo 5 | xargs -I{} op run -- gh api -X PATCH repos/made-up/app/issues/{} -f state=closed",
+    ],
+    [
+      "uv run",
+      "echo 5 | xargs -I{} uv run gh api -X PATCH repos/made-up/app/issues/{} -f state=closed",
+    ],
+    [
+      "watch",
+      "echo 5 | xargs -I{} watch gh api -X PATCH repos/made-up/app/issues/{} -f state=closed",
+    ],
+    [
+      "run-slot.sh",
+      "echo 5 | xargs -I{} ~/.playground/ops/run-slot.sh me -- gh api -X PATCH repos/made-up/app/issues/{} -f state=closed",
+    ],
+  ])("runs: a listed write it reads past %s, which it follows", async (_, command) => {
+    expect(await as("worker", command, dirs.other)).toBeUndefined()
+  })
+
+  test("an unread input past uv run still builds its endpoint", async () => {
+    expect(
+      await as(
+        "worker",
+        "cat list | xargs -I{} uv run gh api -X PATCH repos/made-up/app/issues/{}",
+        dirs.other,
+      ),
+    ).toContain("builds its endpoint")
   })
 
   test.each([
