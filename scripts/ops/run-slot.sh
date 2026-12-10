@@ -1086,12 +1086,20 @@ quick_rule() {
     case "$t" in " test" | " run test:file") [ "$n" -ge 1 ] && [ "$n" -le 3 ] && echo quick ;; esac
   fi
 }
-# whether each of the last 3 runs of this exact command line in run-slot.runs.log ran over $2 s ($1 over) or $2 s or less ($1 within); the words after them are the line
+# whether each of the last 3 runs of this command line in run-slot.runs.log ran over $2 s ($1 over) or $2 s or less ($1 within); the words after them are the line
+# both sides read each --cwd path, .claude/worktrees/<name> and ISO time as one placeholder, so the same short command from another worktree or at another time shares its history (issue 3408: 209 short runs waited 67,215 s in a day)
 ran_last3() {
   local side=$1 bound=$2; shift 2
   tail -n 20000 "$OPS/run-slot.runs.log" 2>/dev/null | RUN_LINE="$*" BOUND=$bound SIDE=$side awk '
-    $2 == "ask" { c = $0; for (k = 0; k < 4; k++) sub(/^[^ ]+ /, "", c); line[$4] = c; next }
-    $2 == "end" && line[$4] == ENVIRON["RUN_LINE"] { delete line[$4]; for (i = 5; i <= NF; i++) if ($i ~ /^ran=[0-9]+s$/) r[++n] = substr($i, 5) + 0 }
+    function norm(s) {
+      gsub(/--cwd=[^ ]+/, "--cwd=<p>", s); gsub(/--cwd [^ ]+/, "--cwd <p>", s)
+      gsub(/\.claude\/worktrees\/[^\/ ]+/, ".claude/worktrees/<w>", s)
+      gsub(/[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]:[0-9][0-9](\.[0-9]+)?Z?/, "<t>", s)
+      return s
+    }
+    BEGIN { want = norm(ENVIRON["RUN_LINE"]) }
+    $2 == "ask" { c = $0; for (k = 0; k < 4; k++) sub(/^[^ ]+ /, "", c); line[$4] = norm(c); next }
+    $2 == "end" && line[$4] == want { delete line[$4]; for (i = 5; i <= NF; i++) if ($i ~ /^ran=[0-9]+s$/) r[++n] = substr($i, 5) + 0 }
     END { if (n < 3) exit 1; for (i = n - 2; i <= n; i++) if ((r[i] > ENVIRON["BOUND"] + 0) != (ENVIRON["SIDE"] == "over")) exit 1 }'
 }
 # each of the last 3 ended in 10 s or less (retro 2, 31 Oct: 408 of 686 CPU-lane runs did, and queued 2,004 min against 17 min of running)
