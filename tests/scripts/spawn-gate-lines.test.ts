@@ -211,6 +211,64 @@ describe("the capacity gate refuses and spawns nothing", () => {
     })
   })
 
+  // a small start adds tokens rather than CPU, since every heavy run queues in run-slot, so it takes its own line, the cores times gates.smallLoadMult (PG-3480)
+  describe("a small start's own line", () => {
+    const medium = ["worker", "worker-brave-otter", "b.md"]
+    const smallWorker = [...medium, "--size", "small"]
+    const reviewer = ["column", "reviewer", "reviewer-x", "worker-x", "w1:p2", "r.md", "--pr", "1"]
+
+    test.each([
+      ["a reviewer", reviewer],
+      ["a small worker", smallWorker],
+    ])("%s passes at a load a medium start is refused at", async (_, args) => {
+      const r = await spawn(args, [], { FAKE_LOAD5: "20.00" })
+      expect(r.code, r.err).toBe(0)
+      expect(capacityLog(r)).toEqual([
+        expect.objectContaining({
+          readings: expect.objectContaining({ load_mult: 2.2, size: "small" }),
+          verdict: "pass",
+        }),
+      ])
+    })
+
+    test("a medium start keeps the cores' line at that load", async () => {
+      const r = await spawn(medium, [], { FAKE_LOAD5: "20.00" })
+      expect(r.code).not.toBe(0)
+      expect(placing(r)).toEqual([])
+      expect(r.err).toContain(
+        "at or over 11.25: the 15 cores, less the 3.75 kept for small items (this start is medium)",
+      )
+    })
+
+    test.each<{ args: string[]; line: string }>([
+      { args: reviewer, line: "at or over 33, the 15 cores at gates.smallLoadMult 2.2. Wait" },
+      {
+        args: smallWorker,
+        line: "at or over 28.875: 33, the 15 cores at gates.smallLoadMult 2.2, less the 4.125 kept for checkers",
+      },
+    ])("a small start's line holds it at $line", async ({ args, line }) => {
+      const r = await spawn(args, [], { FAKE_LOAD5: "34.00" })
+      expect(r.code).not.toBe(0)
+      expect(placing(r)).toEqual([])
+      expect(r.err).toContain(line)
+    })
+
+    test("gates.smallLoadMult moves the small line", async () => {
+      const r = await spawn(reviewer, [], {
+        FAKE_LOAD5: "20.00",
+        SETTINGS_JSON: JSON.stringify({ "gates.smallLoadMult": 1 }),
+      })
+      expect(r.code).not.toBe(0)
+      expect(r.err).toContain("at or over the 15 cores.")
+    })
+
+    test("PLAYGROUND_LOAD_MULT wins over gates.smallLoadMult for the call that sets it", async () => {
+      const r = await spawn(reviewer, [], { FAKE_LOAD5: "20.00", PLAYGROUND_LOAD_MULT: "1.2" })
+      expect(r.code).not.toBe(0)
+      expect(r.err).toContain("at or over 18, the 15 cores at PLAYGROUND_LOAD_MULT 1.2.")
+    })
+  })
+
   // a GLM session draws no Claude usage, so it starts while memory is normal, swap-ins are under 100/s and load5 is under 30.
   describe("a GLM session's own gate", () => {
     const glm = ["worker", "worker-brave-otter", "b.md", "--backend", "glm"]
