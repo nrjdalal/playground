@@ -168,13 +168,14 @@ describe("the backend pin carries a start onto its resume", () => {
   const pinOf = (r: Awaited<ReturnType<typeof spawn>>, name: string) =>
     readFileSync(join(r.home, ".playground", "backends", name), "utf8").trim()
 
-  test("a start records glm or claude beside the session's name", async () => {
-    const glm = await spawn(["worker", "worker-brave-otter", "b.md", "--backend", "glm"], [])
-    expect(glm.code).toBe(0)
-    expect(pinOf(glm, "worker-brave-otter")).toBe("claude-code glm")
-    const plain = await spawn(["worker", "worker-calm-heron", "b.md"], [])
-    expect(plain.code).toBe(0)
-    expect(pinOf(plain, "worker-calm-heron")).toBe("claude-code claude")
+  // one start a row, as every other row here runs, since two in one row passed 40 s at load (#3473)
+  test.each([
+    ["glm", ["--backend", "glm"]],
+    ["claude", []],
+  ])("a start records %s beside the session's name", async (backend, flags) => {
+    const r = await spawn(["worker", "worker-brave-otter", "b.md", ...flags], [])
+    expect(r.code).toBe(0)
+    expect(pinOf(r, "worker-brave-otter")).toBe(`claude-code ${backend}`)
   })
 
   test("a resume of a session started on glm relaunches the whole GLM launch from its pin", async () => {
