@@ -32,7 +32,7 @@ const REPOS = {
 const OWN_WORDS =
   "The board is live today: every session on one page, with its state and its last line. Try it and tell me what you think."
 const FIGURE_REFUSAL =
-  "a draft with no link is a public post's, which holds the owner's own words alone (playground rules public), and this one holds a work figure (a PR, commit or session count). Say what shipped or changed, with no count. A draft to a colleague carries its Slack or Linear link instead, and this check leaves that one alone."
+  "a draft with no link is a public post's, which holds the owner's own words alone (playground rules public), and this one holds a work figure (a PR, commit or session count). Say what shipped or changed, with no count. A draft to a colleague carries its Slack or Linear link instead, and is read for the owner's voice alone."
 let scratch = ""
 let data = ""
 let terms: Record<string, unknown> = {}
