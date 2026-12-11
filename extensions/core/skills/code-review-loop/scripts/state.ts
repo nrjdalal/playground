@@ -223,6 +223,8 @@ export const verdictOf = (body: string | null | undefined): [number, number, str
   return m ? [Number(m[1]), Number(m[2]), m[3]!.toLowerCase()] : null
 }
 
+export const malformedOf = (_body: string | null | undefined): string | null => null
+
 export const latestVerdict = (
   comments: Json[],
   login: string,

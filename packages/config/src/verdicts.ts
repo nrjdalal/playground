@@ -56,6 +56,9 @@ export function verdictOf(body: string): Verdict | null {
   return null
 }
 
+// Pure: the report for a review header with no score on its own line, null for any other comment.
+export const malformedOf = (_body: string): string | null => null
+
 // Pure: the verdicts a comment carries, none or one.
 export const verdictsOf = (body: string): Verdict[] => {
   const verdict = verdictOf(body)

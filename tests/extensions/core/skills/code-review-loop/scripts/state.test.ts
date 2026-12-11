@@ -1157,6 +1157,50 @@ test("09f pr reads over REST when GraphQL is spent, and says so", async () => {
   expect(calls.length).toBe(6)
 })
 
+test("09g pr reports a review header with no score on its line as malformed", async () => {
+  const lines: string[] = []
+  await withIo(
+    (...args: string[]) => {
+      if (args.includes("graphql"))
+        throw new state.Called(args, "", "GraphQL: API rate limit already exceeded for user ID 1.")
+      if (args[2] === "user") return "acme-owner\n"
+      const path = args.find((a) => a.startsWith("repos/"))!
+      if (path.endsWith("/pulls/160")) return JSON.stringify(restView)
+      if (path.includes("/issues/160/comments"))
+        return JSON.stringify([
+          [
+            restComment("## ReviewBot · round 2: 4/5 at 69a6a4c · 1 should-fix"),
+            restComment(
+              "## Review · round 3\n5/5 at 69a6a4c",
+              "acme-owner",
+              "2026-10-07T11:00:00Z",
+            ),
+          ],
+        ])
+      if (path.includes("/pulls/160/reviews")) return JSON.stringify([[]])
+      if (path.includes("/pulls/160/comments")) return JSON.stringify([[]])
+      throw new Error(path)
+    },
+    async () => {
+      const realLog = console.log
+      console.log = (line?: unknown) => {
+        lines.push(String(line))
+      }
+      try {
+        await state.cmdPr("acme/archive", "160")
+      } finally {
+        console.log = realLog
+      }
+    },
+  )
+  const text = lines.join("\n")
+  expect(text).toContain("verdict: round 2 4/5")
+  expect(text).toContain(
+    "MALFORMED https://x/2026-10-07T11:00:00Z: malformed verdict: `## Review · round 3` has no `: <s>/5 at <sha7>` on its header line, so no gate reads it; repost it as one line: `## Review · round 3: <s>/5 at <sha7> · ...`",
+  )
+  expect(state.malformedOf("## ReviewBot · round 3: 5/5 at 69a6a4c")).toBeNull()
+})
+
 test("09h any other GraphQL failure still fails, never falls back", async () => {
   const calls: string[][] = []
   let raised = false
