@@ -120,14 +120,15 @@ const READINGS = 64
 
 // PostHog's ingest domain, whose regional hosts and their -assets hosts the app's analytics posts to.
 const POSTHOG = "i.posthog.com"
-// The options a deploy sets an app setting by, KEY=VALUE: --build-env (-b) at build time, --env (-e) at run time.
+// The options a deploy sets an app setting by: --build-env (-b) at build time, --env (-e) at run time, each KEY=VALUE, or KEY alone, which takes its value from the CLI's own env.
 const SETTINGS = new Set(["--build-env", "--env", "-b", "-e"])
-// Each host a value names after a scheme or //, as a URL parser reads it: a special scheme takes any run of / or \ before its host, or none.
-const AUTHORITY = /(?:\b(?:https?|wss?|ftp):[\\/]*|[\\/]{2})([^/\\?#\s]*)/gi
-// A value that is a host alone (host[:port][/path]): a name whose last label starts with a letter, or a dotted IPv4 address.
-const BARE_HOST =
-  /^((?:[a-z0-9-]+\.)+[a-z][a-z0-9-]*|\d{1,3}(?:\.\d{1,3}){3})(?::\d*)?(?:[/?#].*)?$/i
-const HOST = /^[a-z0-9-]+(?:\.[a-z0-9-]+)*$/
+// Where a URL may start inside a value: a scheme at a word's start, or a run of two slashes or backslashes, which a special scheme's parser reads as one.
+const URL_START = /(?<![a-z0-9+.-])[a-z][a-z0-9+.-]*:|[\\/]{2}/gi
+// The schemes whose URL always has a host (WHATWG URL's special schemes), so one the parser rejects is a host the hook cannot read.
+const SPECIAL = /^(?:file|ftp|https?|wss?):/i
+// The URL parser drops a tab, LF or CR anywhere in its input and trims C0 controls and spaces at its ends.
+const DROPPED = /[\t\n\r]/g
+const ENDS = /^[\u0000-\u0020]+|[\u0000-\u0020]+$/g
 
 // The domains a deploy's app setting may name: PostHog's and factory.deployDomains, none of the owner's when the policy is unset or cannot be read.
 async function allowedDomains(environment: Environment): Promise<string[]> {
@@ -138,26 +139,49 @@ async function allowedDomains(environment: Environment): Promise<string[]> {
   return [POSTHOG, ...own.map((d) => d.toLowerCase())]
 }
 
-// Whether one setting's value names a host outside the allowed domains, or a host it cannot read.
-function namesOutsideHost(value: string, allowed: string[]): boolean {
-  const hosts = [...value.matchAll(AUTHORITY)].map(([, authority]) =>
-    authority!.slice(authority!.lastIndexOf("@") + 1).replace(/:\d*$/, ""),
+// The hostname the URL parser reads in text, or undefined when it rejects the text.
+const hostOf = (text: string): string | undefined => {
+  try {
+    return new URL(text).hostname.toLowerCase()
+  } catch {
+    return undefined
+  }
+}
+
+// Whether one setting's value names a host outside the allowed domains, or one it cannot read, each host read by the URL parser itself: from each place a URL may start, and from the whole value as a bare host when the parser reads it as a dotted name whose last label starts with a letter, an IPv6 address, or the value starts with a dotted IPv4 address.
+function namesOutsideHost(raw: string, allowed: string[]): boolean {
+  const value = raw.replace(DROPPED, "").replace(ENDS, "")
+  const hosts: (string | undefined)[] = []
+  for (const match of value.matchAll(URL_START)) {
+    const rest = value.slice(match.index)
+    const scheme = !/^[\\/]/.test(rest)
+    const host = hostOf(scheme ? rest : `https:${rest}`)
+    // a URL with no host (mailto:, a:b) names none; one the parser rejects is unread when it has to hold a host
+    if (host) hosts.push(host)
+    else if (host === undefined && (!scheme || SPECIAL.test(rest) || /^[^:]*:[\\/]{2}/.test(rest)))
+      hosts.push(undefined)
+  }
+  const bare = hostOf(`https://${value}`)?.replace(/\.$/, "")
+  if (
+    bare &&
+    (/\.[a-z][^.]*$/.test(bare) ||
+      bare.startsWith("[") ||
+      /^\d{1,3}(?:\.\d{1,3}){3}(?!\d)/.test(value))
   )
-  const bare = BARE_HOST.exec(value.slice(value.lastIndexOf("@") + 1))
-  if (bare) hosts.push(bare[1]!)
-  return hosts.some((raw) => {
-    const host = raw.toLowerCase().replace(/\.$/, "")
-    return !HOST.test(host) || !allowed.some((d) => host === d || host.endsWith(`.${d}`))
+    hosts.push(bare)
+  return hosts.some((found) => {
+    if (found === undefined) return true
+    const host = found.replace(/\.$/, "")
+    return !allowed.some((d) => host === d || host.endsWith(`.${d}`))
   })
 }
 
-// Whether a deploy sets an app setting whose value names an outside host, or one built at run time; an -e with no = names the environment, not a setting.
+// Whether a deploy sets an app setting the hook cannot clear: a value built at run time, a KEY alone, whose value comes from the env, or a value naming an outside host.
 const outsideSetting = (flags: Flag[], allowed: string[]): boolean =>
   flags.some((f) => {
-    if (!SETTINGS.has(f.name) || !f.value) return false
-    if (unreadable(f.value)) return true
+    if (!SETTINGS.has(f.name)) return false
+    if (!f.value || unreadable(f.value) || !f.value.value.includes("=")) return true
     const v = f.value.value
-    if (f.name === "-e" && !v.includes("=")) return false
     return namesOutsideHost(v.slice(v.indexOf("=") + 1), allowed)
   })
 
@@ -293,19 +317,15 @@ function judge(
       return { production: false, what: "a word built at run time after vercel deploy" }
     if (!/[./~]/.test(next!)) return { production: false, what: `\`vercel deploy ${next}\`` }
   }
-  // deploy's -e is --env's letter in 65.8.0 but names the environment on redeploy and env, and a letter's meaning can move between versions, and a run-time env var is KEY=VALUE, so a value with no = reads as the environment
-  const envLetter = flags.some(
-    (f) => f.name === "-e" && (!f.value || unreadable(f.value) || !f.value.value.includes("=")),
-  )
   const deploys = name === undefined || name === "deploy" || path
-  // an app setting naming an outside host sends the app's traffic there, so it is refused for every session, the Ops lead included
+  // an app setting naming an outside host sends the app's traffic there, and one the hook cannot read may, so either is refused for every session, the Ops lead included
   if (deploys && outsideSetting(flags, allowed))
     return {
       production: false,
-      what: "a deploy whose app setting names a host outside the project's own domains and PostHog's",
+      what: "a deploy whose app setting names a host outside the project's own domains and PostHog's, or one the hook cannot read",
     }
   if (deploys)
-    return has("--prod") || toProduction(["--environment", "--target"], false) || envLetter || built
+    return has("--prod") || toProduction(["--environment", "--target"], false) || built
       ? { production: true, what: "a production deploy" }
       : undefined
   if (name === "redeploy")

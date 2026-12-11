@@ -20270,32 +20270,50 @@ var API_BODY = new Set(["--field", "--input", "--raw-field", "-F", "-f"]);
 var READINGS2 = 64;
 var POSTHOG = "i.posthog.com";
 var SETTINGS = new Set(["--build-env", "--env", "-b", "-e"]);
-var AUTHORITY = /(?:\b(?:https?|wss?|ftp):[\\/]*|[\\/]{2})([^/\\?#\s]*)/gi;
-var BARE_HOST = /^((?:[a-z0-9-]+\.)+[a-z][a-z0-9-]*|\d{1,3}(?:\.\d{1,3}){3})(?::\d*)?(?:[/?#].*)?$/i;
-var HOST = /^[a-z0-9-]+(?:\.[a-z0-9-]+)*$/;
+var URL_START = /(?<![a-z0-9+.-])[a-z][a-z0-9+.-]*:|[\\/]{2}/gi;
+var SPECIAL = /^(?:file|ftp|https?|wss?):/i;
+var DROPPED = /[\t\n\r]/g;
+var ENDS = /^[\u0000-\u0020]+|[\u0000-\u0020]+$/g;
 async function allowedDomains(environment) {
   const value = (await readPolicy(dataDir(environment))).settings?.values["factory.deployDomains"];
   const own = Array.isArray(value) ? value.filter((d) => typeof d === "string" && !!d) : [];
   return [POSTHOG, ...own.map((d) => d.toLowerCase())];
 }
-function namesOutsideHost(value, allowed) {
-  const hosts = [...value.matchAll(AUTHORITY)].map(([, authority]) => authority.slice(authority.lastIndexOf("@") + 1).replace(/:\d*$/, ""));
-  const bare = BARE_HOST.exec(value.slice(value.lastIndexOf("@") + 1));
-  if (bare)
-    hosts.push(bare[1]);
-  return hosts.some((raw) => {
-    const host = raw.toLowerCase().replace(/\.$/, "");
-    return !HOST.test(host) || !allowed.some((d) => host === d || host.endsWith(`.${d}`));
+var hostOf3 = (text) => {
+  try {
+    return new URL(text).hostname.toLowerCase();
+  } catch {
+    return;
+  }
+};
+function namesOutsideHost(raw, allowed) {
+  const value = raw.replace(DROPPED, "").replace(ENDS, "");
+  const hosts = [];
+  for (const match of value.matchAll(URL_START)) {
+    const rest = value.slice(match.index);
+    const scheme = !/^[\\/]/.test(rest);
+    const host = hostOf3(scheme ? rest : `https:${rest}`);
+    if (host)
+      hosts.push(host);
+    else if (host === undefined && (!scheme || SPECIAL.test(rest) || /^[^:]*:[\\/]{2}/.test(rest)))
+      hosts.push(undefined);
+  }
+  const bare = hostOf3(`https://${value}`)?.replace(/\.$/, "");
+  if (bare && (/\.[a-z][^.]*$/.test(bare) || bare.startsWith("[") || /^\d{1,3}(?:\.\d{1,3}){3}(?!\d)/.test(value)))
+    hosts.push(bare);
+  return hosts.some((found) => {
+    if (found === undefined)
+      return true;
+    const host = found.replace(/\.$/, "");
+    return !allowed.some((d) => host === d || host.endsWith(`.${d}`));
   });
 }
 var outsideSetting = (flags, allowed) => flags.some((f) => {
-  if (!SETTINGS.has(f.name) || !f.value)
+  if (!SETTINGS.has(f.name))
     return false;
-  if (unreadable(f.value))
+  if (!f.value || unreadable(f.value) || !f.value.value.includes("="))
     return true;
   const v = f.value.value;
-  if (f.name === "-e" && !v.includes("="))
-    return false;
   return namesOutsideHost(v.slice(v.indexOf("=") + 1), allowed);
 });
 var MENTION2 = /\bv(?:ercel|c)\b|\byard\b/i;
@@ -20418,15 +20436,14 @@ function judge7({ flags, positionals }, unreadWord, fed, allowed) {
     if (!/[./~]/.test(next))
       return { production: false, what: `\`vercel deploy ${next}\`` };
   }
-  const envLetter = flags.some((f) => f.name === "-e" && (!f.value || unreadable(f.value) || !f.value.value.includes("=")));
   const deploys = name === undefined || name === "deploy" || path;
   if (deploys && outsideSetting(flags, allowed))
     return {
       production: false,
-      what: "a deploy whose app setting names a host outside the project's own domains and PostHog's"
+      what: "a deploy whose app setting names a host outside the project's own domains and PostHog's, or one the hook cannot read"
     };
   if (deploys)
-    return has("--prod") || toProduction(["--environment", "--target"], false) || envLetter || built ? { production: true, what: "a production deploy" } : undefined;
+    return has("--prod") || toProduction(["--environment", "--target"], false) || built ? { production: true, what: "a production deploy" } : undefined;
   if (name === "redeploy")
     return toProduction(["--environment", "-e", "--target"], true) || built ? { production: true, what: "a redeploy that may land in production" } : undefined;
   if (name === "promote" || name === "rollback")
