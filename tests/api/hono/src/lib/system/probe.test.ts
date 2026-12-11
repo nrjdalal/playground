@@ -17,7 +17,6 @@ const SAMPLE: Partial<Record<Probe, unknown>> = {
   peer: "you@10.0.0.2",
   socketHolder: "/Users/you/.orbstack/run/docker.sock",
   sockets: 501,
-  starts: [9919, 11239],
 }
 const argvOf = (name: Probe): string[] =>
   (commandOf as (name: Probe, ...args: unknown[]) => string[])(
