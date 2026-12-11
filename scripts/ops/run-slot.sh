@@ -583,6 +583,17 @@ if [ -z "$KIND_ONLY" ] && merge_pass "$@"; then
   echo "run-slot.sh: bun run $MERGE_NAME runs at once, outside the queue: a merge carries its own gates, and its type steps take their own slots (packages/scripts/src/pr-merge/README.md)" >&2
   exec "$@" 3<&-
 fi
+# a call inside a lane's run (RUN_SLOT_HELD, "<lane folder> <run-slot pid>") runs in that lane at once, with no ticket, while that run-slot lives and its holder line still names it: the lane's units, preempt through its .child group and its free() all stay the parent's (issue 3403: touched-green wrapped in run-slot queued each chunk for a second lane while its own sat idle)
+nested_pass() {
+  local lane=${RUN_SLOT_HELD% *} pid=${RUN_SLOT_HELD##* } holder=
+  case "$pid" in '' | *[!0-9]*) return 1 ;; esac
+  read -r _ holder _ 2>/dev/null < "$lane.holder"
+  [ "$holder" = "$pid" ] && [ -d "$lane" ] && alive "$pid"
+}
+if [ -z "$KIND_ONLY$CAN_TAKE" ] && [ -n "${RUN_SLOT_HELD:-}" ] && nested_pass; then
+  echo "run-slot.sh: runs at once in ${RUN_SLOT_HELD% *}, which its run-slot ${RUN_SLOT_HELD##* } holds" >&2
+  exec "$@" 3<&-
+fi
 # A `sh -c`, `bash -c`, `zsh -c`, `dash -c` or `ksh -c` chain's steps, or a `bash <script file>`'s, behind any CHAIN_WRAPPERS words, which come out as a step of their own, one a line, each step's words joined by \x1f, as shlex splits the script at each run of &, |, ;, <, > and parentheses (5 Nov: a script that only commits waited in the general queue); see scripts/ops/README.md's commit lane for the comment, \ and newline reads, the cd and env-word steps, the -e, -u, -x, -v and -o pipefail options read past after -c, and the quoted ?, *, [, {, # and ~ each held as \x02 to \x07, and nothing for any other command, a docker or podman one included (exit 0), or for a chain it cannot read (exit 1: an option word it does not read, an option word before a file, a file it cannot read, a script holding a raw \x02 to \x07 byte, one shlex cannot split or one over 64 KB, or a first word it cannot place before a shell word), its steps with exit 3 for a chain with a program word, in any step, written as an unquoted glob or brace that can expand to docker or podman, and its steps with exit 1 for a chain with a step that eval or a $ word runs, past VAR=x words or behind a wrapper, a step holding a chain shell word anywhere (a nested chain, a script file or a shell fed its script on stdin), a program word, or the program word behind a wrapper (every later word past an option its list lacks), written as an unquoted brace or a glob that can expand to a shell or a wrapper, or with a command substitution beside docker, podman or a portless compose
 # the wrappers chain_steps reads past to the program they run, A to Z, each as <name>|<flags>|<options that take a value>, and the ones that take one word (a count, a duration, a lock file or a CPU mask) before it: scripts/hooks/shell.ts's WRAPPERS and COUNTED, with the env and xargs options its parse reads by hand, which a test holds equal
 CHAIN_WRAPPER_OPTIONS="-||
