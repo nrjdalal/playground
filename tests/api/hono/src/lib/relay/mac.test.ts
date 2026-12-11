@@ -301,7 +301,7 @@ describe("requireSignedWrite, a write from Yard signed by the paired key", () =>
 })
 
 describe("a pair request from the relay", () => {
-  test("waits for the owner's Approve with its key and login, and is answered with the key's fingerprint", async () => {
+  test("waits for the owner's Approve with its key and login, and is answered with the key's fingerprint, with no box key as from a browser or hub made before it", async () => {
     const offered: unknown[] = []
     const { dispatch, reached } = spy()
     const answer = await answerRelay(
