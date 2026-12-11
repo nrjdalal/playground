@@ -59,6 +59,8 @@ export type Target = {
 export type Line = { text: string; to: string }
 
 export type EndDeps = {
+  // spawn.sh's capacity.jsonl, whose refused worker starts keep a done worker for the next lane
+  capacityLog?: string
   carried?: () => Promise<Line[]>
   cleanup?: (target: Target) => Promise<string[]>
   close: (name: string) => Promise<{ ok: boolean; out: string }>
