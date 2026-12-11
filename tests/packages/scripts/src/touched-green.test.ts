@@ -176,6 +176,17 @@ export const first = !existsSync(seen)
 writeFileSync(seen, "")
 `
   const FIXTURES: Record<string, string> = {
+    "after-once.test.ts": `import { expect, test } from "bun:test"
+${firstRunOnly}
+test("waits on a slow call", async () => {
+  if (!first) return
+  await Bun.sleep(300)
+  expect(143).toBe(0)
+}, 100)
+test("next", async () => {
+  if (first) await Bun.sleep(400)
+})
+`,
     "always.test.ts": `import { test } from "bun:test"
 test("waits on a slow call", async () => {
   await Bun.sleep(1000)
@@ -207,6 +218,16 @@ ${firstRunOnly}
 test("waits on a slow call", async () => {
   if (first) await Bun.sleep(1000)
 }, 100)
+`,
+    "stray.test.ts": `import { afterAll, test } from "bun:test"
+afterAll(async () => {
+  await Bun.sleep(200)
+})
+test("starts a stray timer", () => {
+  setTimeout(() => {
+    throw new Error("stray")
+  }, 50)
+})
 `,
   }
 
@@ -284,6 +305,24 @@ test("waits on a slow call", async () => {
     }
   }, 60_000)
 
+  test("a test that times out, then throws from its body after, an unhandled error in its own file, is retried like a timeout", async () => {
+    const result = await run(["after-once.test.ts"])
+    expect(result.ran).toEqual([["after-once.test.ts"], ["after-once.test.ts"]])
+    expect(result.code).toBe(0)
+    expect(result.marked).toBe(true)
+    expect(result.said).toMatch(
+      /retry after-once\.test\.ts > waits on a slow call: timed out at \d+ms, passed alone in \d+ms/,
+    )
+  }, 60_000)
+
+  test("a timeout beside an unhandled error in a file with no timed-out row stays red, with no retry", async () => {
+    const result = await run(["once.test.ts", "stray.test.ts"])
+    expect(result.ran).toEqual([["once.test.ts", "stray.test.ts"]])
+    expect(result.code).toBe(1)
+    expect(result.marked).toBe(false)
+    expect(result.said).not.toContain("retry")
+  }, 60_000)
+
   test("a test that times out twice stays red, with both times printed", async () => {
     const result = await run(["always.test.ts"])
     expect(result.ran).toEqual([["always.test.ts"], ["always.test.ts"]])
@@ -355,6 +394,36 @@ test("waits on a slow call", async () => {
       error.mockRestore()
       rmSync(dir, { force: true, recursive: true })
     }
+  })
+
+  test("matches an unhandled error to its file by its stack, never the header it prints under, and reads a count with no block of its own as red", () => {
+    const block = (file: string) => [
+      "",
+      "# Unhandled error between tests",
+      "-------------------------------",
+      "error: expect(received).toBe(expected)",
+      `      at <anonymous> (/repo/${file}:4:15)`,
+      "-------------------------------",
+    ]
+    const output = (under: string, named: string, errors = " 1 error") =>
+      [
+        "bun test v1.4.5 (a7733435c) 4x PARALLEL",
+        "tests/a.test.ts:",
+        "(fail) slow [30001.00ms]",
+        "  ^ this test timed out after 30000ms.",
+        `${under}:`,
+        ...block(named),
+        "",
+        " 1 pass",
+        " 1 fail",
+        errors,
+        "Ran 2 tests across 2 files. [30.10s]",
+      ].join("\n")
+    const files = ["tests/a.test.ts", "tests/b.test.ts"]
+    const rows = [{ file: "tests/a.test.ts", ms: 30001, name: "slow", timedOut: true }]
+    expect(failedRows(output("tests/b.test.ts", "tests/a.test.ts"), files)).toEqual(rows)
+    expect(failedRows(output("tests/a.test.ts", "tests/b.test.ts"), files)).toBeNull()
+    expect(failedRows(output("tests/b.test.ts", "tests/a.test.ts", " 2 errors"), files)).toBeNull()
   })
 
   test("times a retried row by its own pass row, a hook by its file's summary, never the wait for the run", async () => {

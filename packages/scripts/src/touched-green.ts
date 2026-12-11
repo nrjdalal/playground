@@ -80,7 +80,10 @@ type Row = { file: string; ms: number; name: string; timedOut: boolean }
 const FAIL_ROW = /^\(fail\) (.*) \[([\d.]+)ms\]$/
 const TIMED_OUT = /^\s*\^ (?:this test|a .*hook) timed out\b/
 const FAIL_COUNT = /^\s*(\d+) fail$/
-const ERROR_COUNT = /^\s*\d+ errors?$/
+const ERROR_COUNT = /^\s*(\d+) errors?$/
+// bun's block for an error thrown between tests, which a timed-out test's body throws once it runs on past its timeout
+const UNHANDLED = "# Unhandled error between tests"
+const RULE = /^-+$/
 // bun's closing list of the rows already shown, which ends at the pass's counts
 const RECAP = /^\d+ tests? failed:$/
 // each bun pass opens with its banner and, once it ends whole, closes with its summary
@@ -89,19 +92,29 @@ const SUMMARY = /^Ran \d+ tests? across/
 // test-sandbox.ts's line for a parallel pass it killed at its deadline
 const DEADLINE = "passed its deadline"
 
-// The failed rows of a run's output, or null when a failure has no row of its own: a file that failed to load, an unhandled error, a pass killed at its deadline or ended with no summary (a test's process.exit), a row under no header naming one of the run's files
+// The failed rows of a run's output, or null when a failure has no row of its own: a file that failed to load, an unhandled error whose stack names no file with a timed-out row, a pass killed at its deadline or ended with no summary (a test's process.exit), a row under no header naming one of the run's files
 export const failedRows = (output: string, files: string[]): Row[] | null => {
   const lines = output.replace(/\x1b\[[\d;]*m/g, "").split("\n")
   const opened = lines.filter((line) => BANNER.test(line)).length
   const closed = lines.filter((line) => SUMMARY.test(line)).length
   if (output.includes(DEADLINE) || opened !== closed) return null
   const rows: Row[] = []
+  // the files each unhandled error's stack names, read by path since a parallel pass can print a block under another file's header
+  const strays: string[][] = []
   let counted = 0
+  let errors = 0
   let file: string | undefined
   let recap = false
+  let stray: string[] | null = null
   for (const [i, line] of lines.entries()) {
+    if (line === UNHANDLED) stray = []
+    else if (stray && RULE.test(line) && lines[i - 1] !== UNHANDLED) {
+      strays.push(stray)
+      stray = null
+    } else if (stray && /^\s*at /.test(line))
+      stray.push(...files.filter((f) => line.includes(`/${f}:`)))
     if (line.endsWith(":") && files.includes(line.slice(0, -1))) file = line.slice(0, -1)
-    if (ERROR_COUNT.test(line)) return null
+    errors += Number(ERROR_COUNT.exec(line)?.[1] ?? 0)
     if (RECAP.test(line)) recap = true
     if (line.trim() === "") recap = false
     counted += Number(FAIL_COUNT.exec(line)?.[1] ?? 0)
@@ -111,6 +124,9 @@ export const failedRows = (output: string, files: string[]): Row[] | null => {
     const timedOut = TIMED_OUT.test(lines[i + 1] ?? "")
     rows.push({ file, ms: Number(row[2]), name: row[1]!, timedOut })
   }
+  const timedOutFiles = new Set(rows.filter((row) => row.timedOut).map((row) => row.file))
+  if (errors !== strays.length || !strays.every((named) => named.some((f) => timedOutFiles.has(f))))
+    return null
   return rows.length > 0 && rows.length === counted ? rows : null
 }
 
