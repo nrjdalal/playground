@@ -166,8 +166,9 @@
   While `playground focus` stands (its `focus.json` in the data folder, read by `standingFocus()` in `api/hono/src/lib/dashboard/focus.ts`), an item that comes in is stored as any other but held quiet: the list's `quiet` names it (`quietIds`), the count, the tab's dot and the Inbox square's count leave it out (`loudItems` in `web/next/src/lib/tab-dot.ts`), and its card reads Quiet after its kind;
   a look at the Inbox marks it seen with the rest, since the list shows it, while Needs you and a session row's waiting light, which read the list's items, still show it;
   an `alert` update stays loud, a failed ship's among them.
-  Once focus ends, by `playground focus off` or at its end, ops-tick's focus card beat posts one update naming the runs that queued while it stood and their wait, and each held item counts again;
-  the beat resolves that card once `bun run ask open --awake --since <focus start> --until <focus end>` lists no ask, since everything it pointed at is answered or put away with Archive or Later.
+  Once focus ends, by `playground focus off` or at its end, each held item counts again, and ops-tick's focus card beat names the runs that queued while it stood and their wait:
+  to the dispatcher, as an infra notice, for a focus a session turned on, and as one Inbox update for a focus the owner turned on at a terminal of his own (`ownersFocus` in `packages/scripts/src/playground/focus.ts`, its record's `by`);
+  the beat resolves that Inbox card once `bun run ask open --awake --since <focus start> --until <focus end>` lists no ask, since everything it pointed at is answered or put away with Archive or Later.
   An update is an outcome, bold with a dot until a click on its title, its tick, its Done or its Dismiss marks it read; Done and Dismiss also move it to Done, and Mark all as read on the open row marks every update read.
   A `pinned` update stays under Needs you and in the count, read or not, until its poster resolves it or the owner presses its Done or Dismiss (`needsYou` in `web/next/src/lib/inbox.ts`, `inboxCount`), for a card meant to stay in view for a whole window, such as the day's firefighting card.
   Any card pins to the top of its tab, the list or a shelf, by the Pin icon button in its footer (`RiPushpinLine`, then Unpin, `RiUnpinLine`), a filled pin at its title's end marking it (PG-3362).
