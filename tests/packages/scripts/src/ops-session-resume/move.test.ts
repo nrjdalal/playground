@@ -356,6 +356,18 @@ describe("askCard", () => {
       "assistant is held. No answer by 9:45 am IST moves it anyway, conversation kept.",
     )
   })
+
+  test("a session with no resume record gets a card that promises no move, since it waits on its card", () => {
+    const card = askCard(
+      "ops",
+      { from: FIRST, name: "hosted", to: SECOND },
+      "hosted is held",
+      undefined,
+      "Asia/Kolkata",
+    )
+    expect(card.preview.text).toStartWith("hosted is held.\n\n")
+    expect(card.preview.text).not.toContain("No answer by")
+  })
 })
 
 describe("askedMoves", () => {

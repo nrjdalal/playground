@@ -520,7 +520,7 @@ export async function moveCycle(options: {
     if (!told.has(key)) await queue(managerOf(agents, "ops"), waits[i]!)
   }
   for (const [i, ask] of plan.asks.entries()) {
-    const key = `${ask.name} ask ${ask.from}`
+    const key = askKey(ask)
     keep.add(key)
     if (told.has(key)) continue
     const posted = await run(
@@ -530,7 +530,7 @@ export async function moveCycle(options: {
           managerOf(agents, "ops"),
           ask,
           asks[i]!,
-          new Date(now.getTime() + askMinutes * 60_000),
+          resumable.has(ask.name) ? new Date(now.getTime() + askMinutes * 60_000) : undefined,
           ruleSettings.get(policy.settings, "clock.ownerZone"),
         ),
       ),
@@ -553,15 +553,21 @@ export async function moveCycle(options: {
   return lines
 }
 
-// The one Inbox decision for a composer session: Approve goes to Ops, which runs the same close and resume on the account with room, and no answer by moveAt runs it anyway; checked names what depends on the session.
-export const askCard = (ops: string, ask: Move, line: string, moveAt: Date, zone: string) => ({
+// The one Inbox decision for a composer session: Approve goes to Ops, which runs the same close and resume on the account with room, and no answer by moveAt runs it anyway, a session with no resume record given no moveAt since it waits on its card; checked names what depends on the session.
+export const askCard = (
+  ops: string,
+  ask: Move,
+  line: string,
+  moveAt: Date | undefined,
+  zone: string,
+) => ({
   from: ops,
   kind: "decision",
   preview: {
     checked: `${ask.name}'s conversation and its background tasks; the resume keeps the conversation`,
     deny: "Leave it on its reset",
     options: [{ label: `Move ${ask.name} to ${ask.to}` }],
-    text: `${line}. No answer by ${ownerTime(moveAt, zone)} moves it anyway, conversation kept.\n\n- 🔁 Approve: Ops closes ${ask.name} and resumes it on ${ask.to}, its conversation kept.\n- ⏳ Deny: it waits for its reset.`,
+    text: `${line}.${moveAt ? ` No answer by ${ownerTime(moveAt, zone)} moves it anyway, conversation kept.` : ""}\n\n- 🔁 Approve: Ops closes ${ask.name} and resumes it on ${ask.to}, its conversation kept.\n- ⏳ Deny: it waits for its reset.`,
     type: "ask",
   },
   title: `Move ${ask.name} to ${ask.to}?`,
