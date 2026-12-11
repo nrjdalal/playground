@@ -180,7 +180,7 @@ const inside = (path: string, root: string): boolean =>
 const worktreesOf = (roots: Roots): string => join(real(roots.main), ".claude", "worktrees")
 
 // The data folder, real: the trash's parent, as every caller's roots build the trash from dataDirOf's folder, so an absolute PLAYGROUND_DATA_DIR away from HOME/.playground is read where it is (issue 3412).
-const dataOf = (roots: Roots): string => real(dirname(resolve(roots.trash)))
+export const dataOf = (roots: Roots): string => real(dirname(resolve(roots.trash)))
 
 // The gitdir a folder's .git file names, resolved from the folder, or null when .git is no such file.
 const gitdirOf = (at: string): string | null => {
