@@ -18891,7 +18891,16 @@ var STATE_READS = new Set(["checks", "delta", "fresh", "pr", "scan", "touched-te
 var SED_ADDRESS2 = String.raw`(?:\d+|\$|/(?:[^/\\]|\\.)*/)`;
 var SED_PRINT = new RegExp(`^${SED_ADDRESS2}(?:,${SED_ADDRESS2})?p$`);
 var SED_SUBSTITUTE = /^s\/(?:[^/\\]|\\.)*\/(?:[^/\\]|\\.)*\/[gIp\d]*$/;
-var PLAYGROUND_READS = new Set(["ext score", "ext search", "ext show", "ext which", "rules"]);
+var PLAYGROUND_READS = new Set([
+  "ask get",
+  "ext diff",
+  "ext score",
+  "ext search",
+  "ext show",
+  "ext which",
+  "ext why",
+  "rules"
+]);
 var FIND_ACTIONS = new Set([
   "-delete",
   "-exec",
@@ -19048,7 +19057,7 @@ async function inspect14(command, directory, environment, lookup, own = []) {
     return path !== undefined && DEVICES.has(path) || ownTarget(r.target, here);
   });
   const permitted = (cmd, parsed, here) => {
-    const { args, first, local, name } = parsed;
+    const { args, first, local, name, xargs } = parsed;
     if (name === "")
       return args.length === 0 && [...local.keys()].every((key) => !(key in environment));
     if (marked(name) || local.size > 0)
@@ -19102,26 +19111,15 @@ async function inspect14(command, directory, environment, lookup, own = []) {
     if (name === "playground") {
       if (words[1] === "rm")
         reshapes = true;
-      return (PLAYGROUND_READS.has(words[1]) || PLAYGROUND_READS.has(words.slice(1, 3).join(" ")) || words[1] === "rm" && args.length > 1 && args.slice(1).every((a) => !a.value.startsWith("-") && ownPath(a, here))) && here.cwd !== undefined && (!lookup.holds(here.cwd, "bunfig.toml") || inMain(here.cwd));
+      return (PLAYGROUND_READS.has(words[1]) || PLAYGROUND_READS.has(words.slice(1, 3).join(" ")) && (words[1] !== "ask" || !xargs && words.length === 4 && /^#?\w[\w-]*$/.test(words[3])) || words[1] === "rm" && args.length > 1 && args.slice(1).every((a) => !a.value.startsWith("-") && ownPath(a, here))) && here.cwd !== undefined && (!lookup.holds(here.cwd, "bunfig.toml") || inMain(here.cwd));
     }
     if (name === "gh") {
       const [group, ...rest] = words.slice(1);
       const checkout = group === "pr" && rest.some((w) => w === "checkout" || w === "co") || group === "issue" && rest.includes("develop");
       if (group === "repo" && rest.some((w) => w === "clone" || w === "fork"))
         reshapes = true;
-      if (group === "run" && rest.includes("download")) {
-        const folders = args.flatMap((a, i) => {
-          if (a.value === "-D" || a.value === "--dir")
-            return args[i + 1] ? [args[i + 1]] : [a];
-          if (a.value.startsWith("--dir="))
-            return [slice(a, 6)];
-          return a.value.startsWith("-D") ? [slice(a, a.value.startsWith("-D=") ? 3 : 2)] : [];
-        });
-        const into = folders.length > 0 ? folders : [{ value: "." }];
-        if (!into.every((folder) => ownTarget(folder, here)))
-          return false;
-      }
-      return GH2.has(group) && !checkout && !words.includes("--");
+      const unpacks = group === "run" && rest.includes("download");
+      return GH2.has(group) && !checkout && !unpacks && !words.includes("--");
     }
     if (INTERPRETERS2.has(name) && args[0] && !args[0].value.startsWith("-")) {
       const script = pathOf(args[0], here);
@@ -21453,7 +21451,7 @@ function refuse16(what, target, detail, fix) {
 }
 var READABLE2 = "Put the text in the command itself, or write the text to a file with the Write tool first, then run the command again in a call of its own that names that file by its literal absolute path (--body-file /abs/body.md).";
 var INLINE_QUERY = "Write the query and each of its fields in the command itself, not in a variable: gh api graphql -f query='query { viewer { login } }'. For a long one, write it to a file with the Write tool first and pass it by its literal absolute path (-F query=@/abs/query.graphql, -F body=@/abs/body.md).";
-var REWORD = 'Write "ship" or "publish step" instead, or leave the comment out. For a file or rule whose name holds the word, name it by what it is, such as "the ship rule" or "the comment hook", with its line number; for a patch that holds it, write the patch to a file in your scratchpad, send the PR\'s worker one SendMessage holding its absolute path and, under it, its whole text, since an auto-end moves your scratch folder to the trash, and say in the comment that a patch went to the author, since gh\'s `--attach` uploads only images and video.';
+var REWORD = `Write "ship" or "publish step" instead, and "latest version" for a package's newest version, or leave the comment out. For a file or rule whose name holds the word, name it by what it is, such as "the ship rule" or "the comment hook", with its line number; for a patch that holds it, write the patch to a file in your scratchpad, send the PR's worker one SendMessage holding its absolute path and, under it, its whole text, since an auto-end moves your scratch folder to the trash, and say in the comment that a patch went to the author, since gh's \`--attach\` uploads only images and video.`;
 async function judge8(what, target, bodies, env, fix = READABLE2) {
   if (!target.guarded)
     return;
