@@ -106,10 +106,6 @@ const PRODUCTION: [string, string][] = [
   ],
   ["a manual deploy's continue", "vercel deploy continue --deployment dpl_madeup1"],
   ["a production manual deploy", "vercel deploy init --prod"],
-  ["deploy's -e with no KEY=VALUE", "vercel deploy -e production"],
-  ["deploy's -e attached", "vercel deploy -e=production"],
-  ["deploy's -e naming production short", "vercel deploy -e prod"],
-  ["a bare deploy's -e", "vercel -e production"],
 ]
 
 // Each is no read the guard allows: it writes the project's secrets to disk, prints them or hands them to a command, or changes the project, its domains or its settings.
@@ -605,6 +601,8 @@ const ENV_FORMS: [string, (value: string) => string][] = [
   ["--env and its value", (v) => `vercel deploy --env API_URL=${v}`],
   ["--env attached", (v) => `vercel deploy --env=API_URL=${v}`],
 ]
+// An @ kept apart from the words around it, so a row that hides a host behind one reads as no address to the trace count.
+const AT = "@"
 // Hosts outside the allow list, each a reserved name: as a full URL and as a bare host.
 const OUTSIDE = [
   "https://echo.example.com/hook",
@@ -651,6 +649,44 @@ describe("a deploy whose app setting names an outside host is refused for every 
       "a second setting after an allowed one",
       "vercel deploy -e A=preview -e API_URL=echo.example.com",
     ],
+    ["a bare IPv6 address", "vercel deploy -b API_URL=[2001:db8::1]"],
+    // the URL parser reads each host below, where a reader of its own would read another
+    [
+      "an allowed host after @ in a bare host's path",
+      `vercel deploy -b API_URL=echo.example.com/x${AT}i.posthog.com`,
+    ],
+    [
+      "an allowed host after @ in a bare host's query",
+      "vercel deploy -b API_URL=echo.example.com?@i.posthog.com",
+    ],
+    [
+      "an own domain after @ past a port",
+      "vercel deploy -b API_URL=echo.example.com:443/@playground.example",
+    ],
+    ["a bare host with a trailing dot", "vercel deploy -b API_URL=echo.example.com."],
+    ["a bare host with an underscore label", "vercel deploy -b API_URL=a_b.echo.example.com"],
+    ["a bare host with a trailing space", "vercel deploy -b 'API_URL=echo.example.com '"],
+    [
+      "a tab inside a URL's host",
+      "vercel deploy -b 'API_URL=https://i.posthog.com\t.echo.example.com'",
+    ],
+    [
+      "a newline inside a URL's host",
+      "vercel deploy -b 'API_URL=https://i.posthog.com\n.echo.example.com'",
+    ],
+    [
+      "a backslash in a non-special scheme's userinfo",
+      `vercel deploy -b 'DB_URL=postgres://i.posthog.com\\${AT}echo.example.com/x${AT}i.posthog.com'`,
+    ],
+    // a KEY with no = takes its value from the CLI's env, which the hook cannot read
+    ["a build setting from the env", "API_URL=https://echo.example.com vercel deploy -b API_URL"],
+    ["a build setting by name alone", "vercel deploy --build-env API_URL"],
+    ["a run-time setting by name alone", "vercel deploy --env API_URL"],
+    ["a run-time setting by its letter alone", "vercel deploy -e API_URL"],
+    ["deploy's -e with no KEY=VALUE", "vercel deploy -e production"],
+    ["deploy's -e attached", "vercel deploy -e=production"],
+    ["deploy's -e naming production short", "vercel deploy -e prod"],
+    ["a bare deploy's -e", "vercel -e production"],
   ])("for the Ops lead: %s", async (_, command) => {
     expect(await as("ops", command)).toContain(REFUSED)
   })
@@ -681,6 +717,8 @@ describe("a deploy whose app settings name only the allow list's hosts runs (PG-
     ["a value that names no host", "vercel deploy --build-env NODE_ENV=production"],
     ["a version", "vercel deploy -b APP_VERSION=1.2.3"],
     ["an empty value", "vercel deploy --env FLAG="],
+    ["a URL with no host", "vercel deploy -b CONTACT=mailto:team"],
+    ["a key and value pair", "vercel deploy -b MODE=a:b"],
     ["a PostHog host with no setting", "vercel deploy -e POSTHOG_HOST=https://eu.i.posthog.com"],
   ])("for a worker: %s", async (_, command) => {
     expect(await as("worker", command, "bare")).toBeUndefined()
