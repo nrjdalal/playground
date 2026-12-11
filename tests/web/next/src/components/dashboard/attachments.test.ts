@@ -18,11 +18,21 @@ const { renderToStaticMarkup } = (await import(Bun.resolveSync("react-dom/server
   renderToStaticMarkup: (node: Node) => string
 }
 
+const { QueryClient, QueryClientProvider } = (await import(
+  Bun.resolveSync("@tanstack/react-query", web)
+)) as { QueryClient: new () => unknown; QueryClientProvider: unknown }
+
 const PNG = "3ec1fab9-9dd4-4327-8bac-642ce1981bf9.png"
 const PDF = "ca570612-108f-4e64-bcb9-e86800347741.pdf"
 
 const render = (props: Record<string, unknown>) =>
-  renderToStaticMarkup(createElement(AttachmentChips, props))
+  renderToStaticMarkup(
+    createElement(
+      QueryClientProvider,
+      { client: new QueryClient() },
+      createElement(AttachmentChips, props),
+    ),
+  )
 
 describe("chipsFromEntry", () => {
   test("a transcript's files are chips by id: an image shows itself from the API, anything else its kind", () => {

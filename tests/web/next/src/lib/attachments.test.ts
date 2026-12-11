@@ -181,7 +181,7 @@ describe("attachmentBlobQuery, a kept file as a blob URL through the client's fe
           headers: { "content-type": type },
         })) as unknown as typeof fetch
       const url = await attachmentBlobQuery(id, load).queryFn()
-      return { type: (made.mock.calls[0]![0] as Blob).type, url }
+      return { type: (made.mock.calls[0]![0] as Blob).type.split(";")[0], url }
     } finally {
       made.mockRestore()
     }
