@@ -16,7 +16,7 @@ A PR whose diff changes docs alone takes ui-verify's docs-only shortcut, in its 
 - No Co-Authored-By trailer on any commit: AGENTS.md forbids it and wins over the harness's attribution reminder.
 - You drive at any load: run-slot queues only your heavy runs.
 - On the factory's Mac, record every take at `--fps 10` from the start while load5 reads 30 or more, and retake at `--fps 10` at any load on "Recording encoder fell more than 500 ms behind capture" or a 0-byte or unreadable file, in place of ui-verify's `--fps 15` retake (seen on 10 Dec: at load5 30 and up two takes at 30 fps failed, at about 26 `--fps 15` left a 0-byte file, at 75 to 86 `--fps 15` failed too, and 10 fps held each time).
-- When a take still saves a near-empty file under load (48 bytes at 30, 15 and 8 fps, at load about 48), take a few viewport frames with agent-browser's `screenshot` and stitch them into an mp4 with ffmpeg at a low framerate (`-framerate 0.4` held), in place of the recording.
+- When a take still saves a near-empty file under load (48 bytes at 30, 15 and 8 fps, at load about 48), take a few viewport frames with agent-browser's `screenshot` and stitch them into an mp4 with ffmpeg at a low framerate (`-framerate 0.4` held) with `-pix_fmt yuv420p`, which Safari and QuickTime need, in place of the recording.
 - The factory Mac's ffmpeg (9.1) lists no `drawtext` in `ffmpeg -filters` (measured on 11 Dec), so put captions in the PR comment beside the video rather than burned into a joined one.
 
 Run one plain command per call, with absolute paths and `git -C`, and no `cd`, `rm` or `sh -c` wrapper, under the factory's **signal** rule and **slots** for every heavy run; a dev stack starts as a plain background task (steps 2 and 3).
