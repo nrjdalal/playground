@@ -1102,6 +1102,7 @@ stop_all() { echo stop >> ${keptCalls}; }
 UPSTREAM=canary; upstream_head() { cat ${kept}/upstream 2>/dev/null; }
 ${block("pull_to")}
 ${has("slot_step")}
+${has("roll_focus")}
 ${has("skip_roll")}
 ${block("prebuild")}
 ${block("roll_to")}
@@ -1286,7 +1287,7 @@ trap 'kill $! 2>/dev/null; echo "slot stopped $step" >> ${keptCalls}; exit 143' 
 slow=$(sed -n "s/^$step //p" ${kept}/slot-slow 2>/dev/null)
 [ -z "$slow" ] || { sleep "$slow" & wait $!; }
 echo "$(date -u +%FT%TZ) start ops-dashboard $$ run-slot waited=7s" >> ${kept}/runs.log
-[ "$step" != clone ] || { [ ! -s ${kept}/clone-moves ] || cp ${kept}/clone-moves ${kept}/upstream; mkdir -p "\${@: -1}node_modules"; exit 0; }
+[ "$step" != clone ] || { [ ! -s ${kept}/clone-moves ] || cp ${kept}/clone-moves ${kept}/upstream; mkdir -p "\${@: -1}node_modules"; [ ! -s ${kept}/clone-runs ] || { sleep "$(cat ${kept}/clone-runs)"; echo "ran clone" >> ${keptCalls}; }; exit 0; }
 . ${kept}/stubs.sh
 "$@"
 `,
@@ -1303,7 +1304,7 @@ const slotRun = async (body: string, at: string) => {
     [
       "bash",
       "-c",
-      `D=${dashboardDir}\n${prebuilt}\nOPS=${kept}/ops RS=${kept}/run-slot.sh RUNS=${kept}/runs.log PREBUILD_SLOW=1200 PREBUILD_POLL=0.2\nsleep 300 & stack=$!; echo $stack > ${kept}/dashboard-dev.pid; echo $stack > ${kept}/dashboard-web.pid\n${body}\nrc=$?; kill $stack 2>/dev/null; exit $rc`,
+      `D=${dashboardDir}\n${prebuilt}\nOPS=${kept}/ops RS=${kept}/run-slot.sh RUNS=${kept}/runs.log PREBUILD_SLOW=1200 PREBUILD_POLL=0.2 ROLL_FOCUS_AFTER=1800\nsleep 300 & stack=$!; echo $stack > ${kept}/dashboard-dev.pid; echo $stack > ${kept}/dashboard-web.pid\n${body}\nrc=$?; kill $stack 2>/dev/null; exit $rc`,
     ],
     { cwd: wt, stdout: "pipe" },
   )
@@ -1608,6 +1609,76 @@ roll_to ${c2} canary; echo "$running"`,
   })
 })
 
+// Issue 3510: a roll whose clone queues ROLL_FOCUS_AFTER s opens its own focus for Ops' session; focus_cli stands in for playground focus, writing focus.json's reason and until as on does (an until already past under FOCUS_LAPSED, a focus that ended while the clone still queued) and ending it as off does, and ops_name for the sessions.names read
+const focusData = join(kept, "data")
+const rollFocus = (body: string, after: number, clone: { queues: number; runs?: number }) => {
+  Bun.spawnSync(["mkdir", "-p", focusData])
+  writeFileSync(join(kept, "slot-slow"), `clone ${clone.queues}\n`)
+  if (clone.runs) writeFileSync(join(kept, "clone-runs"), `${clone.runs}\n`)
+  return slotRun(
+    `DATA=${focusData} ROLL_FOCUS_AFTER=${after}
+ops_name() { echo ops; }
+focus_cli() { echo "focus $*" >> ${keptCalls}
+  case $1 in
+    on) printf '{\\n  "reason": "%s",\\n  "session": "%s",\\n  "until": "%s"\\n}\\n' "\${@: -1}" "$3" "\$([ -n "\${FOCUS_LAPSED:-}" ] && echo 2000-01-01T00:00:00.000Z || echo 2999-01-01T00:00:00.000Z)" > ${focusData}/focus.json ;;
+    off) sed -i.bak 's/"until": ".*"/"until": "2000-01-01T00:00:00.000Z"/' ${focusData}/focus.json ;;
+  esac
+}
+${body}running=${c1}; roll_to ${c2} canary; echo "$running"`,
+    c1,
+  )
+}
+const focusLines = () => keptLines(/^(focus |ran clone|slot cp)/)
+
+describe("a roll whose clone waits 30 minutes opens its own focus (#3510)", () => {
+  test("a clone queued past ROLL_FOCUS_AFTER opens focus for Ops' session for 15 minutes, named for the roll, and turns it off once the clone takes its slot", async () => {
+    fresh()
+    await slotted()
+    expect(await rollFocus("", 1, { queues: 2, runs: 2 })).toEqual({ code: 0, out: c2 })
+    expect(await focusLines()).toEqual([
+      steps[0],
+      expect.stringMatching(
+        new RegExp(
+          `^focus on --session ops --for 15 --reason roll the live Dashboard to ${short(c2)}: .+`,
+        ),
+      ),
+      "focus off",
+      "ran clone",
+    ])
+  })
+
+  test("a clone queued under ROLL_FOCUS_AFTER, 30 minutes, opens none", async () => {
+    expect(script).toContain("ROLL_FOCUS_AFTER=1800")
+    fresh()
+    await slotted()
+    expect(await rollFocus("", 3, { queues: 1 })).toEqual({ code: 0, out: c2 })
+    expect(await focusLines()).toEqual([steps[0]])
+  })
+
+  test("a clone queued past ROLL_FOCUS_AFTER while another focus stands opens none, says so, and leaves that focus standing", async () => {
+    fresh()
+    await slotted()
+    const other = `{\n  "reason": "another session's work",\n  "session": "x-worker",\n  "until": "2999-01-01T00:00:00.000Z"\n}\n`
+    Bun.spawnSync(["mkdir", "-p", focusData])
+    writeFileSync(join(focusData, "focus.json"), other)
+    expect(await rollFocus("", 1, { queues: 2 })).toEqual({ code: 0, out: c2 })
+    expect(await focusLines()).toEqual([steps[0]])
+    expect(await keptLines(/^say .*focus/)).toEqual([
+      expect.stringMatching(
+        /^say the roll's clone has queued \d+s, but a focus stands for x-worker, so the roll opens none$/,
+      ),
+    ])
+    expect(readFileSync(join(focusData, "focus.json"), "utf8")).toBe(other)
+  })
+
+  test("a roll opens at most one focus: one that ends while the clone still queues is not opened again", async () => {
+    fresh()
+    await slotted()
+    expect(await rollFocus("FOCUS_LAPSED=1\n", 1, { queues: 3 })).toEqual({ code: 0, out: c2 })
+    expect(await focusLines()).toEqual([steps[0], expect.stringMatching(/^focus on /)])
+  })
+})
+
 // bash's setpgid note is a race, so set -x's trace stands in for it: the poll's sleep traces its start to the stderr it forked with, before its own redirections, where bash prints the note, and the shell traces the run-slot start's `p=$!` to its stderr of that moment, /dev/null while the start holds it off the log
 describe("the supervisor's background starts keep bash's setpgid note out of supervisor.log (#3059)", () => {
   test("a prebuild step started while the shell's stderr is supervisor.log forks with that stderr on /dev/null, and its own stderr still reaches the log", async () => {
@@ -1622,7 +1693,7 @@ describe("the supervisor's background starts keep bash's setpgid note out of sup
     const proc = Bun.spawn([
       "bash",
       "-c",
-      `set -m\nS=${dir} RUNS=${dir}/runs.log RS=${dir}/run-slot.sh LOG=${log} PREBUILD_SLOW=1200 PREBUILD_POLL=0.1\nsay() { echo "say $*" >> "$LOG"; }; alive() { :; }\n${block("slot_step")}\n{ set -x; slot_step clone . made-up; set +x; } >> "$LOG" 2>&1`,
+      `set -m\nS=${dir} RUNS=${dir}/runs.log RS=${dir}/run-slot.sh LOG=${log} PREBUILD_SLOW=1200 PREBUILD_POLL=0.1 ROLL_FOCUS_AFTER=1800\nsay() { echo "say $*" >> "$LOG"; }; alive() { :; }\n${block("slot_step")}\n{ set -x; slot_step clone . made-up; set +x; } >> "$LOG" 2>&1`,
     ])
     expect(await proc.exited).toBe(0)
     const text = readFileSync(log, "utf8")

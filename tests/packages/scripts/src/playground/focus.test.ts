@@ -30,6 +30,7 @@ import {
 } from "../../../../../packages/scripts/src/pr-merge/held"
 
 const SCRIPT = join(import.meta.dir, "../../../../../scripts/ops/run-slot.sh")
+const CLI = join(import.meta.dir, "../../../../../packages/scripts/src/playground/cli.ts")
 const DIR = mkdtempSync(join(tmpdir(), "focus-"))
 afterAll(() => rmSync(DIR, { force: true, recursive: true }))
 
@@ -310,6 +311,39 @@ describe("playground focus", () => {
     expect(ownersFocus(JSON.parse(readFileSync(focusPath(lead.data), "utf8")))).toBe(false)
     // a record from before by was kept counts as a lead's, so its card goes to the dispatcher
     expect(ownersFocus({ reason: "r", session: "worker-f", since: "", until: "" })).toBe(false)
+  })
+
+  test("on run by a job, which no Claude session names, records PLAYGROUND_FOCUS_BY as who turned it on, so its card goes to the dispatcher, not the owner's Inbox", () => {
+    const { data } = machine()
+    const {
+      CLAUDE_CODE_SESSION_ID: _,
+      PLAYGROUND_HELD_PRS: __,
+      RUN_SLOT_OPS: ___,
+      ...env
+    } = process.env
+    const run = Bun.spawnSync(
+      [
+        process.execPath,
+        "--no-env-file",
+        CLI,
+        "focus",
+        "on",
+        "--session",
+        "worker-f",
+        "--for",
+        "5",
+        "--reason",
+        "a roll",
+      ],
+      {
+        env: { ...env, PLAYGROUND_DATA_DIR: data, PLAYGROUND_FOCUS_BY: "ops-dashboard" },
+        stderr: "pipe",
+      },
+    )
+    expect(run.stderr.toString()).toBe("")
+    const focus = JSON.parse(readFileSync(focusPath(data), "utf8"))
+    expect(focus.by).toBe("ops-dashboard")
+    expect(ownersFocus(focus)).toBe(false)
   })
 })
 
