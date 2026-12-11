@@ -1217,8 +1217,8 @@ describe("the supervisor's build before the stop (#122)", () => {
     clean()
     expect((await prebuiltRun(`running=${c0}; roll_to ${c1} canary`, c0)).code).toBe(75)
     expect(await keptLines(/^(build|stop)/)).toEqual([`build ${short(c1)}`, "stop"])
-    expect(existsSync(join(kept, "staging"))).toBe(false)
-    expect(worktrees()).toBe(1)
+    expect(git(join(kept, "staging"), "rev-parse", "HEAD")).toBe(c1)
+    expect(worktrees()).toBe(2)
     expect((await keptRun(`finish_roll "ROLL canary" ${c1} ${c0} ""`, c1)).code).toBe(0)
     expect(await keptLines(/^(build|stop|serve)/)).toEqual([
       `build ${short(c1)}`,
@@ -1376,7 +1376,7 @@ describe("the supervisor's build before the stop queues in run-slot (#1099)", ()
       `build ${short(c2)}`,
       "stop",
     ])
-    expect(existsSync(stage)).toBe(false)
+    expect(git(stage, "rev-parse", "HEAD")).toBe(c2)
   })
 
   // GNU cp has no -c, so the macOS clone flag failed the clone on Linux (#2334); uname is a shell function here, which the prebuild's command substitution sees
