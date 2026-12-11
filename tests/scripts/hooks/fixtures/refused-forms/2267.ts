@@ -35,7 +35,7 @@ export const groups: Group[] = [
         "echo i123 --ack | xargs -J % playground ask get %",
       ],
       ["gh run download into the folder it runs in", "gh run download 123"],
-      ["gh run download into a folder -D names", "gh run download 123 -D art"],
+      ["gh run download into the folder -D names", "gh run download 123 -D ."],
       ["gh run download into a folder --dir names", "gh run download 123 --dir art"],
     ],
   },
