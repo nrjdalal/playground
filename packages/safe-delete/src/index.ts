@@ -272,30 +272,32 @@ const memoryFolderOf = (data: string, session: string, settings: string): string
 
 // Each settings file spawn.sh builds for one session alone, as its BUILT lines spell it (a test holds the two equal): the closed sandbox's, the memory trial's and a sandboxed start's on Linux, each named for the session, under any backend tag, sandbox tag and window.
 export const SESSION_SETTINGS = [
-  { spawn: "factory-settings-$TAG$SANDBOX$((WINDOW / 1000))k-$NAME.json" },
-  { spawn: "factory-settings-$TAG$SANDBOX$((WINDOW / 1000))k-memory-$NAME.json" },
-  { spawn: "factory-settings-$TAG$MANAGER$SANDBOX$((WINDOW / 1000))k-$NAME.json" },
+  { sandboxed: true, spawn: "factory-settings-$TAG$SANDBOX$((WINDOW / 1000))k-$NAME.json" },
+  { sandboxed: false, spawn: "factory-settings-$TAG$SANDBOX$((WINDOW / 1000))k-memory-$NAME.json" },
+  { sandboxed: true, spawn: "factory-settings-$TAG$MANAGER$SANDBOX$((WINDOW / 1000))k-$NAME.json" },
 ] as const
 
-// What each shell word in those names takes: TAG a backend's "<backend>-", MANAGER "manager-", SANDBOX "sandbox-" or "sandbox-closed-", the window its thousands.
+// What each shell word in those names takes: TAG a backend's "<backend>-", MANAGER "manager-", SANDBOX "sandbox-" or "sandbox-closed-", never empty in a sandboxed form (spawn.sh builds those only under --sandbox), so session memory-foo never reads foo's untagged memory file as its own; the window its thousands.
 const SETTINGS_WORDS: Record<string, string> = {
   "$((WINDOW / 1000))": "\\d+",
   $MANAGER: "(?:manager-)?",
-  $SANDBOX: "(?:sandbox-(?:closed-)?)?",
+  $SANDBOX: "sandbox-(?:closed-)?",
   $TAG: "(?:[a-z]+-)?",
 }
 
 // Whether name is one of session's own settings files (SESSION_SETTINGS), for a session holding a SESSION name alone.
 const ownSettings = (name: string, session: string): boolean =>
   SESSION.test(session) &&
-  SESSION_SETTINGS.some(({ spawn }) =>
+  SESSION_SETTINGS.some(({ sandboxed, spawn }) =>
     new RegExp(
       `^${spawn
         .split(/(\$[A-Z]+|\$\(\([^)]*\)\))/)
         .map((part) =>
           part === "$NAME"
             ? session
-            : (SETTINGS_WORDS[part] ?? part.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")),
+            : part === "$SANDBOX" && !sandboxed
+              ? `(?:${SETTINGS_WORDS[part]})?`
+              : (SETTINGS_WORDS[part] ?? part.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")),
         )
         .join("")}$`,
     ).test(name),
