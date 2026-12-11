@@ -3404,7 +3404,7 @@ function fishScripts(args) {
 function handedWords(name, cmd, args) {
   const prefix = cmd.words.filter((w) => /^\w+=/.test(w.value));
   const [first, operand, ...after] = args;
-  if (first?.value === "-c" && binder(name, args)) {
+  if (first?.value === "-c" && operand && !/^[-+]/.test(operand.value) && binder(name, args)) {
     if ((name === "zsh" || name === "fish") && operand && after.length)
       return { scripts: [operand.value], words: [...prefix, ...after] };
     return;
