@@ -40,6 +40,7 @@ import {
   toolLabel,
   withOlder,
   withSteps,
+  type Misses,
 } from "../../../../../web/next/src/lib/dashboard"
 import { modelName } from "../../../../../web/next/src/lib/model-label"
 import { inFixture, onLiveDashboard } from "../../../../dashboard-fixture"
@@ -1259,28 +1260,33 @@ describe("history", () => {
 })
 
 describe("afterFrame", () => {
-  const failure = { code: "SESSIONS_FAILED", message: "cmux sessions failed: no answer from cmux" }
-  const clear = { misses: 0, problem: null }
+  const failure = { code: "SESSIONS_FAILED", message: "the sessions read did not answer in time" }
+  const clear = afterFrame({ problem: null, since: null }, null, 0)
+  const run = (times: number[], state: Misses = clear) =>
+    times.reduce((s, at) => afterFrame(s, failure, at), state)
 
   test("one failed read raises nothing", () => {
-    expect(afterFrame(clear, failure)).toEqual({ misses: 1, problem: null })
+    expect(afterFrame(clear, failure, 1000).problem).toBeNull()
   })
 
-  test("the second failure in a row raises the problem, with its reason", () => {
-    expect(afterFrame(afterFrame(clear, failure), failure)).toEqual({ misses: 2, problem: failure })
+  test("a run of slow reads, each past the hub's timeout, raises nothing while it spans under the outage bar", () => {
+    expect(run([0, 9_000, 18_000, 27_000, 29_999]).problem).toBeNull()
+  })
+
+  test("reads that fail for the whole outage bar raise the problem, with its reason", () => {
+    expect(run([0, 9_000, 18_000, 27_000, 30_000]).problem).toEqual(failure)
   })
 
   test("a raised problem holds through a reconnect's replayed failure, until a board reads", () => {
-    const raised = afterFrame(afterFrame(clear, failure), failure)
-    const reconnected = { misses: 0, problem: raised.problem }
-    expect(afterFrame(reconnected, failure).problem).toEqual(failure)
-    expect(afterFrame(reconnected, null).problem).toBeNull()
+    const raised = run([0, 30_000])
+    expect(afterFrame(raised, failure, 31_000).problem).toEqual(failure)
+    expect(afterFrame(raised, null, 31_000).problem).toBeNull()
   })
 
-  test("a board that reads clears it, and the count starts again", () => {
-    const raised = afterFrame(afterFrame(clear, failure), failure)
-    const recovered = afterFrame(raised, null)
+  test("a board that reads clears it, and the outage starts again from the next failure", () => {
+    const recovered = afterFrame(run([0, 30_000]), null, 31_000)
     expect(recovered).toEqual(clear)
-    expect(afterFrame(recovered, failure).problem).toBeNull()
+    expect(run([40_000, 69_999], recovered).problem).toBeNull()
+    expect(run([40_000, 70_000], recovered).problem).toEqual(failure)
   })
 })
