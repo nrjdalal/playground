@@ -117,11 +117,12 @@ prebuild() {
   "$D/net-git.sh" fetch -q origin >> "$LOG" 2>&1
   git cat-file -e "$target^{commit}" 2>/dev/null || { say "no commit ${target:0:7} here yet; building after the stop"; return 0; }
   git diff --quiet HEAD "$target" -- packages/db/drizzle/ || { say "${target:0:7} migrates; building after the stop"; return 0; }
-  # the staging worktree a passed roll kept moves to the target with its node_modules, so its install takes what the move changed and no clone waits on the clone brake; any other is made fresh, and clones
+  # the staging worktree a passed roll kept moves to the target with its node_modules, so its install takes what the move changed and no clone waits on the clone brake, and its .turbo goes, so turbo's cache and run summaries never pile up from roll to roll; any other is made fresh, and clones
   if [ -e "$stage/.git" ] && [ -d "$stage/node_modules" ] && git -C "$stage" checkout -q --force --detach "$target" >> "$LOG" 2>&1; then
+    rm -rf "$stage/.turbo"
     say "the kept staging worktree moves to ${target:0:7}"
   else
-    rm -rf "$stage"; git worktree prune
+    drop_stage
     git worktree add -q --detach "$stage" "$target" >> "$LOG" 2>&1 || { say "the staging worktree for ${target:0:7} failed; building after the stop"; drop_stage; return 0; }
   fi
   # once the clone has its slot, which can come hours after the roll queued, a head the upstream moved on to since, past the target and not in bad-builds, takes the roll: the staging worktree moves to it before the install, or, when it migrates or the move fails, the roll builds it after the stop (late)
