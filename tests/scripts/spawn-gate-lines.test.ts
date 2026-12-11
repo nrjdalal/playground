@@ -10,26 +10,26 @@ import { capacityLog, minutesAgo, placing, script, spawn } from "./spawn-fake"
 setDefaultTimeout(40_000)
 
 describe("the capacity gate refuses and spawns nothing", () => {
-  // the owner's rule keeps the load under the cores, so an idle CPU no longer lets a start past a load at or over them.
+  // the owner's rule keeps the load under the line, the cores times its multiplier, so an idle CPU no longer lets a start past a load at or over it.
   describe("the core count", () => {
-    test("a load over the cores refuses while the CPU is mostly idle, and never reads the CPU", async () => {
+    test("a load over the line refuses while the CPU is mostly idle, and never reads the CPU", async () => {
       const r = await spawn(["runner", "runner-x", "b.md", "--size", "small"], [], {
         FAKE_CPU_IDLE: "55.00",
-        FAKE_LOAD5: "24.00",
+        FAKE_LOAD5: "34.00",
       })
       expect(r.code).not.toBe(0)
       expect(placing(r)).toEqual([])
       expect(r.err).toContain(
-        "max(load1, load5) is 24.00 and 0 started in the last 5 minutes, at or over the 15 cores. Wait for it to fall",
+        "max(load1, load5) is 34.00 and 0 started in the last 5 minutes, at or over 33, the 15 cores at gates.smallLoadMult 2.2. Wait for it to fall",
       )
       expect(existsSync(join(r.home, "top.calls"))).toBe(false)
     })
 
-    test("a --priority start passes a load over the cores while priority.json stands, and the memory gate still holds it", async () => {
+    test("a --priority start passes a load over its line while priority.json stands, and the memory gate still holds it", async () => {
       const args = ["runner", "runner-x", "b.md", "--size", "small", "--priority"]
       const trigger = (home: string) =>
         writeFileSync(join(home, ".playground", "priority.json"), "{}")
-      const r = await spawn(args, [], { FAKE_LOAD5: "24.00" }, script, undefined, trigger)
+      const r = await spawn(args, [], { FAKE_LOAD5: "34.00" }, script, undefined, trigger)
       expect(r.code).toBe(0)
       expect(capacityLog(r)).toEqual([
         expect.objectContaining({
@@ -42,7 +42,7 @@ describe("the capacity gate refuses and spawns nothing", () => {
       const memory = await spawn(
         args,
         [],
-        { FAKE_LOAD5: "24.00", FAKE_PRESSURE: "4" },
+        { FAKE_LOAD5: "34.00", FAKE_PRESSURE: "4" },
         script,
         undefined,
         trigger,
@@ -53,7 +53,7 @@ describe("the capacity gate refuses and spawns nothing", () => {
 
     // --reads-only lifts the slots gate alone, so the load and memory gates refuse it as they refuse a plain worker start (#833)
     test.each([
-      ["load", { FAKE_LOAD5: "24.00" }],
+      ["load", { FAKE_LOAD5: "30.00" }],
       ["memory", { FAKE_PRESSURE: "4" }],
       ["memory", { FAKE_SWAPINS: "150" }],
     ] as const)("the %s gate still holds a --reads-only worker start at %o", async (gate, env) => {
@@ -67,12 +67,12 @@ describe("the capacity gate refuses and spawns nothing", () => {
     })
 
     test.each(["priority.json", "priority-start.json"])(
-      "a --priority start passes a load over the cores while %s stands (#1334)",
+      "a --priority start passes a load over its line while %s stands (#1334)",
       async (file) => {
         const r = await spawn(
           ["runner", "runner-x", "b.md", "--size", "small", "--priority"],
           [],
-          { FAKE_LOAD5: "24.00" },
+          { FAKE_LOAD5: "34.00" },
           script,
           undefined,
           (home) => writeFileSync(join(home, ".playground", file), "{}"),
@@ -119,7 +119,7 @@ describe("the capacity gate refuses and spawns nothing", () => {
       ])
     })
 
-    // a PR's first review waited a median 47 minutes, so a checker takes the band a small worker keeps back, and every other small start keeps today's line
+    // a PR's first review waited a median 47 minutes, so a checker takes the band a small worker keeps back, and every other small start keeps the whole small line
     test.each<{ args: string[]; passes: boolean }>([
       {
         args: ["column", "reviewer", "reviewer-x", "worker-x", "w1:p2", "r.md", "--pr", "1"],
@@ -139,11 +139,11 @@ describe("the capacity gate refuses and spawns nothing", () => {
       },
       { args: ["worker", "worker-brave-otter", "b.md", "--size", "small"], passes: false },
     ])("a checker takes the cap a small worker keeps back: $args.1", async ({ args, passes }) => {
-      const r = await spawn(args, [], { FAKE_LOAD5: "14.00" })
+      const r = await spawn(args, [], { FAKE_LOAD5: "30.00" })
       if (passes) return expect(r.code, r.err).toBe(0)
       expect(r.code).not.toBe(0)
       expect(r.err).toContain(
-        "at or over 13.125: the 15 cores, less the 1.875 kept for checkers (gates.reviewReserve; this start is a small worker)",
+        "at or over 28.875: 33, the 15 cores at gates.smallLoadMult 2.2, less the 4.125 kept for checkers (gates.reviewReserve; this start is a small worker)",
       )
     })
 
@@ -195,12 +195,12 @@ describe("the capacity gate refuses and spawns nothing", () => {
         CAPACITY_JSONL: `${starts(1)}\n`,
       })
       expect(light.code).toBe(0)
-      const heavy = await spawn(["worker", "worker-brave-otter", "b.md", "--size", "small"], [], {
+      const heavy = await spawn(["worker", "worker-brave-otter", "b.md"], [], {
         CAPACITY_JSONL: `${starts(3)}\n`,
       })
       expect(heavy.code).not.toBe(0)
       expect(heavy.err).toContain(
-        "and 15 started in the last 5 minutes, at or over 13.125: the 15 cores",
+        "and 15 started in the last 5 minutes, at or over 11.25: the 15 cores",
       )
     })
 
@@ -208,6 +208,64 @@ describe("the capacity gate refuses and spawns nothing", () => {
       const r = await spawn(["worker", "worker-brave-otter", "b.md", "--size", "huge"], [])
       expect(r.code).toBe(2)
       expect(r.err).toContain('--size takes small, medium or big, not "huge"')
+    })
+  })
+
+  // a small start adds tokens rather than CPU, since every heavy run queues in run-slot, so it takes its own line, the cores times gates.smallLoadMult (PG-3480)
+  describe("a small start's own line", () => {
+    const medium = ["worker", "worker-brave-otter", "b.md"]
+    const smallWorker = [...medium, "--size", "small"]
+    const reviewer = ["column", "reviewer", "reviewer-x", "worker-x", "w1:p2", "r.md", "--pr", "1"]
+
+    test.each([
+      ["a reviewer", reviewer],
+      ["a small worker", smallWorker],
+    ])("%s passes at a load a medium start is refused at", async (_, args) => {
+      const r = await spawn(args, [], { FAKE_LOAD5: "20.00" })
+      expect(r.code, r.err).toBe(0)
+      expect(capacityLog(r)).toEqual([
+        expect.objectContaining({
+          readings: expect.objectContaining({ load_mult: 2.2, size: "small" }),
+          verdict: "pass",
+        }),
+      ])
+    })
+
+    test("a medium start keeps the cores' line at that load", async () => {
+      const r = await spawn(medium, [], { FAKE_LOAD5: "20.00" })
+      expect(r.code).not.toBe(0)
+      expect(placing(r)).toEqual([])
+      expect(r.err).toContain(
+        "at or over 11.25: the 15 cores, less the 3.75 kept for small items (this start is medium)",
+      )
+    })
+
+    test.each<{ args: string[]; line: string }>([
+      { args: reviewer, line: "at or over 33, the 15 cores at gates.smallLoadMult 2.2. Wait" },
+      {
+        args: smallWorker,
+        line: "at or over 28.875: 33, the 15 cores at gates.smallLoadMult 2.2, less the 4.125 kept for checkers",
+      },
+    ])("a small start's line holds it at $line", async ({ args, line }) => {
+      const r = await spawn(args, [], { FAKE_LOAD5: "34.00" })
+      expect(r.code).not.toBe(0)
+      expect(placing(r)).toEqual([])
+      expect(r.err).toContain(line)
+    })
+
+    test("gates.smallLoadMult moves the small line", async () => {
+      const r = await spawn(reviewer, [], {
+        FAKE_LOAD5: "20.00",
+        SETTINGS_JSON: JSON.stringify({ "gates.smallLoadMult": 1 }),
+      })
+      expect(r.code).not.toBe(0)
+      expect(r.err).toContain("at or over the 15 cores.")
+    })
+
+    test("PLAYGROUND_LOAD_MULT wins over gates.smallLoadMult for the call that sets it", async () => {
+      const r = await spawn(reviewer, [], { FAKE_LOAD5: "20.00", PLAYGROUND_LOAD_MULT: "1.2" })
+      expect(r.code).not.toBe(0)
+      expect(r.err).toContain("at or over 18, the 15 cores at PLAYGROUND_LOAD_MULT 1.2.")
     })
   })
 
@@ -313,13 +371,13 @@ describe("the capacity gate refuses and spawns nothing", () => {
         .map(() => JSON.stringify({ at: minutesAgo(1), gate: null, readings: {}, verdict: "pass" }))
         .join("\n")
       writeFileSync(join(peer, "capacity.jsonl"), `${fresh}\n`)
-      const args = ["worker", "worker-brave-otter", "b.md", "--size", "small"]
+      const args = ["worker", "worker-brave-otter", "b.md"]
       try {
         const alone = await spawn(args, [])
         expect(alone.code, alone.err).toBe(0)
         const r = await spawn(args, [], withGates({ "slots.peers": [peer] }))
         expect(r.err).toContain(
-          "and 14 started in the last 5 minutes, at or over 13.125: the 15 cores",
+          "and 14 started in the last 5 minutes, at or over 11.25: the 15 cores",
         )
         expect(readFileSync(join(peer, "capacity.jsonl"), "utf8")).toBe(`${fresh}\n`)
       } finally {
@@ -332,12 +390,12 @@ describe("the capacity gate refuses and spawns nothing", () => {
       const older = [...Array(14)]
         .map(() => JSON.stringify({ at: minutesAgo(6), gate: null, readings: {}, verdict: "pass" }))
         .join("\n")
-      const r = await spawn(["worker", "worker-brave-otter", "b.md", "--size", "small"], [], {
+      const r = await spawn(["worker", "worker-brave-otter", "b.md"], [], {
         ...env,
         CAPACITY_JSONL: `${older}\n`,
       })
       expect(r.err).toContain(
-        "and 14 started in the last 10 minutes, at or over 13.125: the 15 cores",
+        "and 14 started in the last 10 minutes, at or over 11.25: the 15 cores",
       )
     })
   })

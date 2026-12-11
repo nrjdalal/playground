@@ -28,6 +28,7 @@ import {
   THEMES,
   versionMatches,
   homeHeading,
+  warmSignIn,
 } from "../../../../../packages/scripts/src/verify/checks"
 import { DASHBOARD_MAP } from "../../../../../packages/scripts/src/verify/map"
 import { VERIFY_VISIT } from "../../../../../web/next/src/lib/verify-visit"
@@ -441,6 +442,30 @@ describe("screenshot", () => {
       "open about:blank",
       "open http://web/dashboard/system",
     ])
+  })
+
+  // the sign-in wait lands on /dashboard, so a cold compile there fell inside the wait and wedged a cold stack's first run (#3516)
+  test("a sign-in warms the page it posts from and the page its wait lands on, and the first shot of /dashboard fetches neither again", async () => {
+    const order: string[] = []
+    const warm = {
+      done: new Set<string>(),
+      fetch: async (url: string) => {
+        order.push(`fetch ${url}`)
+      },
+    }
+    await warmSignIn(warm, at.web)
+    expect(order).toEqual(["fetch http://web/robots.txt", "fetch http://web/dashboard"])
+    await screenshot(
+      new FakeBrowser("late"),
+      at,
+      "/dashboard",
+      SHOT_VIEWPORTS[0]!,
+      "/tmp/shots",
+      "after",
+      "light",
+      warm,
+    )
+    expect(order).toEqual(["fetch http://web/robots.txt", "fetch http://web/dashboard"])
   })
 
   test("a warm-up that fails or hangs still lets the shot go on", async () => {

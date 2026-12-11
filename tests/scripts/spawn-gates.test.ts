@@ -33,8 +33,8 @@ describe("the capacity gate refuses and spawns nothing", () => {
 
   test("a load multiplier raises the cap", async () => {
     const r = await spawn(["runner", "runner-x", "b.md", "--size", "small"], [], {
-      FAKE_LOAD5: "16.50",
-      PLAYGROUND_LOAD_MULT: "1.2",
+      FAKE_LOAD5: "36.00",
+      PLAYGROUND_LOAD_MULT: "2.5",
     })
     expect(r.code).toBe(0)
     expect(placing(r)).not.toEqual([])
@@ -74,12 +74,12 @@ describe("the capacity gate refuses and spawns nothing", () => {
     const fresh = [...Array(14)]
       .map(() => JSON.stringify({ at: minutesAgo(1), gate: null, readings: {}, verdict: "pass" }))
       .join("\n")
-    const lagged = await spawn(["worker", "worker-brave-otter", "b.md", "--size", "small"], [], {
+    const lagged = await spawn(["worker", "worker-brave-otter", "b.md"], [], {
       CAPACITY_JSONL: `${fresh}\n`,
     })
     expect(lagged.code).not.toBe(0)
     expect(lagged.err).toContain(
-      "and 14 started in the last 5 minutes, at or over 13.125: the 15 cores",
+      "and 14 started in the last 5 minutes, at or over 11.25: the 15 cores",
     )
     const old = [...Array(14)]
       .map((_, k) =>
@@ -96,11 +96,11 @@ describe("the capacity gate refuses and spawns nothing", () => {
     const fresh = [...Array(14)]
       .map(() => JSON.stringify({ at: minutesAgo(1), gate: null, readings: {}, verdict: "pass" }))
       .join("\n")
-    const r = await spawn(["worker", "worker-brave-otter", "b.md", "--size", "small"], [], {
+    const r = await spawn(["worker", "worker-brave-otter", "b.md"], [], {
       CAPACITY_JSONL: `${fresh}\nnot json\n`,
     })
     expect(r.code).not.toBe(0)
-    expect(r.err).toContain("and 14 started in the last 5 minutes, at or over 13.125: the 15 cores")
+    expect(r.err).toContain("and 14 started in the last 5 minutes, at or over 11.25: the 15 cores")
   })
 
   test("memory pressure away from normal", async () => {

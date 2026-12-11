@@ -4,7 +4,10 @@ import { existsSync, readFileSync, readdirSync, realpathSync, rmSync, statSync }
 import { homedir, tmpdir } from "node:os"
 import { join, relative, dirname, basename, isAbsolute } from "node:path"
 
-export const VERDICT = /^##\s*ReviewBot\s*·\s*round\s+(\d+):\s*(\d)\/5\s+at\s+`?([0-9a-f]{7,40})/i
+export const VERDICT =
+  /^##\s*Review(?:Bot)?\s*·\s*round\s+(\d+):\s*(\d)\/5\s+at\s+`?([0-9a-f]{7,40})/i
+// A reviewer's inline signature: ReviewBot, or ZeroStarter's plain Review · round <r>.
+export const SIGNED = /ReviewBot|\bReview\s*·\s*round\s+\d/
 export const WAIT_SECONDS = 300
 
 export const PR_QUERY = `query($owner:String!,$name:String!,$n:Int!){repository(owner:$owner,name:$name){pullRequest(number:$n){
@@ -383,7 +386,7 @@ export const openThreads = (threads: Json[]): Json[] => {
     const opener = t.opener && t.opener.nodes !== undefined ? t.opener : t.comments
     const notes = t.comments.nodes as Json[]
     if (t.isResolved || !opener.nodes.length) continue
-    const ours = ((opener.nodes[0] as Json)?.body || "").includes("ReviewBot")
+    const ours = SIGNED.test((opener.nodes[0] as Json)?.body || "")
     const line = t.line || t.originalLine
     out.push({
       by: (opener.nodes[0] as Json)?.author?.login ?? "?",
@@ -391,8 +394,7 @@ export const openThreads = (threads: Json[]): Json[] => {
       id: t.id,
       last: (notes.at(-1) as Json)?.author?.login ?? "?",
       ours,
-      replied:
-        ours && notes.length > 0 && !((notes.at(-1) as Json).body || "").includes("ReviewBot"),
+      replied: ours && notes.length > 0 && !SIGNED.test((notes.at(-1) as Json).body || ""),
       unknown: t.isResolved === null,
       where: line ? `${t.path}:${line}` : `${t.path} (outdated)`,
     })
@@ -1608,7 +1610,8 @@ const USAGE = `A PR's review state, read from GitHub and git each time, with no 
   state.ts touched-tests <clone> <base> <head>          the tests a change touches, one path per line, a .tests/ file as ./.tests/<file>, by SKILL.md's four rules; NO-RUNNER on stderr (exit 1) and no list when <head>'s tree holds test files outside its test root that the list would miss, by merge's rule
 
 A verdict is a comment by this gh account whose first line is
-\`## ReviewBot · round <r>: <s>/5 at <sha7>\`, the line \`bun run pr:merge\` reads.`
+\`## ReviewBot · round <r>: <s>/5 at <sha7>\`, the line \`bun run pr:merge\` reads; it reads
+ZeroStarter's plain \`## Review · round <r>\` the same way.`
 
 const main = async (argv: string[]): Promise<void> => {
   const cmd = argv[0] === undefined ? "" : argv[0]!

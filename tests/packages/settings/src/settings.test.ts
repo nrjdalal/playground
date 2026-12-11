@@ -62,6 +62,7 @@ describe("defineSettings", () => {
       "gates.memoryFreeMin",
       "gates.reviewReserve",
       "gates.sessionCap",
+      "gates.smallLoadMult",
       "gates.smallReserve",
       "gates.startsWindow",
       "github.pollMinutes",

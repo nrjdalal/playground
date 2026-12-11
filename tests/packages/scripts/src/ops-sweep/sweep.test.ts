@@ -601,6 +601,7 @@ describe("lateReviewers", () => {
   test("stays quiet before 20 minutes, after a review round, with a live reviewer, or while the checks are not green (#129)", async () => {
     expect((await late(answer(19))).told).toEqual([])
     expect((await late(answer(30, ["## ReviewBot · round 1: 3/5 at 1234567"]))).told).toEqual([])
+    expect((await late(answer(30, ["## Review · round 1: 3/5 at 1234567"]))).told).toEqual([])
     expect((await late(answer(30), [["ghjkmn-reviewer", "busy"]])).told).toEqual([])
     expect((await late(answer(30, [], "PENDING"))).told).toEqual([])
   })

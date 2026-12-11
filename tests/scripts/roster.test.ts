@@ -1,4 +1,4 @@
-import { afterAll, describe, expect, test } from "bun:test"
+import { afterAll, afterEach, describe, expect, test } from "bun:test"
 import {
   existsSync,
   mkdirSync,
@@ -1751,6 +1751,9 @@ describe("restore points", () => {
 // The write lock, which serialises two roster writes so neither drops the other (#2966).
 const lockPathFor = (config: string) => join(config, "playground", "roster.json.lock")
 const isoNow = (): string => new Date().toISOString().replace(/\.\d{3}Z$/, "Z")
+// The sets still running, which each row's end stops by their own handles, and a count of ended rows, which a row's loop holds against its own start, so a row that times out leaves no set running and no later round asserting, even once the next row has begun.
+const lockSets = new Set<Bun.Subprocess>()
+let lockRowsEnded = 0
 const lockSet = async (
   config: string,
   name: string,
@@ -1765,17 +1768,26 @@ const lockSet = async (
     stderr: "pipe",
     stdout: "pipe",
   })
+  lockSets.add(proc)
   const code = await proc.exited
+  lockSets.delete(proc)
   return { code, err: await new Response(proc.stderr).text() }
 }
 
 describe("the write lock (#2966)", () => {
+  afterEach(() => {
+    lockRowsEnded++
+    for (const proc of lockSets) proc.kill()
+  })
+
   // Two sets on two rows, launched before either is awaited, so both load the same file and race; each round's times are distinct, so a lost change shows on read-back.
+  // Its limit of 250 s is its work, 50 rounds of the lock's 5 s wait at most, where 30 s ran out at load5 about 30; not timeout 0, since then an earlier row's spent timer ends this row's sets (oven-sh/bun#50348, measured).
   test("fifty rounds of two overlapping sets each keep both updates", async () => {
     const config = configWith([
       { kind: "worker", name: "lock-r0", role: "worker", status: "working", task: "t" },
       { kind: "worker", name: "lock-r1", role: "worker", status: "working", task: "t" },
     ])
+    const ended = lockRowsEnded
     let losing = 0
     for (let round = 0; round < 50; round++) {
       const a = inMinutes(60 + round)
@@ -1784,6 +1796,7 @@ describe("the write lock (#2966)", () => {
         lockSet(config, "lock-r0", a),
         lockSet(config, "lock-r1", b),
       ])
+      if (lockRowsEnded !== ended) return
       expect(r0.code).toBe(0)
       expect(r1.code).toBe(0)
       const roster = JSON.parse(
@@ -1792,7 +1805,7 @@ describe("the write lock (#2966)", () => {
       if (agentOf(roster, "lock-r0")?.eta !== a || agentOf(roster, "lock-r1")?.eta !== b) losing++
     }
     expect(losing).toBe(0)
-  })
+  }, 250_000)
 
   // A lock whose pid is gone is stale, so the next write takes it over, says so on stderr and leaves none behind; the pid is above every system's pid limit, so no process can hold it (.agents/testing.md's Traps).
   test("a lock left by a process that is gone is taken over, saying so on stderr", async () => {

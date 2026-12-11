@@ -117,7 +117,8 @@ describe("--model picks the Claude model a session runs on", () => {
     expect(r.err).toContain("a session on GLM takes no --model")
   })
 
-  test("a resume takes --model afresh: on Sonnet with it, on Opus without, and records no model", async () => {
+  // one start a row, as every other row here runs, since three in one row passed 40 s at load (#3473)
+  test("a resume takes --model afresh: on Sonnet with it", async () => {
     const sonnet = await spawn(
       ["resume", "worker-brave-otter", root, "--model", "claude-sonnet-5-5"],
       [],
@@ -129,10 +130,16 @@ describe("--model picks the Claude model a session runs on", () => {
     expect(command(sonnet)).toStartWith(
       "(env PLAYGROUND_ROLE=worker claude --resume worker-brave-otter -n worker-brave-otter --model claude-sonnet-5-5 --effort high ",
     )
+  })
+
+  test("a resume takes --model afresh: on Opus without it", async () => {
     const plain = await spawn(["resume", "worker-brave-otter", root], [], {}, undefined, claudePin)
     expect(plain.code).toBe(0)
     expect(command(plain)).toContain(" --model claude-opus-5-5 --effort high ")
-    // A start on Sonnet leaves only the backend pin behind, so nothing carries the model to a resume.
+  })
+
+  // A start on Sonnet leaves only the backend pin behind, so nothing carries the model to a resume.
+  test("a start on Sonnet records no model", async () => {
     const start = await spawn(
       ["worker", "worker-brave-otter", "b.md", "--model", "claude-sonnet-5-5"],
       [],
