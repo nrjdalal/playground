@@ -1,6 +1,8 @@
-// A check for the factory's sessions, run on Bash by guards.ts, so it has no main block of its own: lets a Vercel CLI call (vercel or vc, by any path or case, run as the shell walker reads a command and through bun x, bunx or npx, a runner one of them or bun's run or bare path starts included) run only as a read (whoami, ls, inspect, logs, help, the ls of alias, dns, domains, integration, project and teams, env ls without its values, promote and rollback status, rolling-release inspect, a vercel api GET outside /env) or a preview deploy, and refuses every other call, a command or deploy subcommand a later CLI adds included; a production move (a production deploy, which also migrates the hosted database, a deploy continue, a redeploy, a promote, a rollback, an alias or a rolling release) passes for the Ops lead alone, in a call that names no role variable and sources no file.
+// A check for the factory's sessions, run on Bash by guards.ts, so it has no main block of its own: lets a Vercel CLI call (vercel or vc, by any path or case, run as the shell walker reads a command and through bun x, bunx or npx, a runner one of them or bun's run or bare path starts included) run only as a read (whoami, ls, inspect, logs, help, the ls of alias, dns, domains, integration, project and teams, env ls without its values, promote and rollback status, rolling-release inspect, a vercel api GET outside /env) or a preview deploy whose app settings name no host outside the project's own domains and PostHog's, and refuses every other call, a command or deploy subcommand a later CLI adds included; a production move (a production deploy, which also migrates the hosted database, a deploy continue, a redeploy, a promote, a rollback, an alias or a rolling release) passes for the Ops lead alone, in a call that names no role variable and sources no file.
 import { basename, isAbsolute, resolve } from "node:path"
 
+import { dataDir } from "../../packages/env/src/data-dir"
+import { readPolicy } from "../../packages/settings/src/rendered"
 import {
   bunCall,
   runnerReadings,
@@ -116,6 +118,49 @@ const API_BODY = new Set(["--field", "--input", "--raw-field", "-F", "-f"])
 // The readings one call's options make at most, so many unknown options cost a bounded time; past them the call is refused as one the hook cannot read.
 const READINGS = 64
 
+// PostHog's ingest domain, whose regional hosts and their -assets hosts the app's analytics posts to.
+const POSTHOG = "i.posthog.com"
+// The options a deploy sets an app setting by, KEY=VALUE: --build-env (-b) at build time, --env (-e) at run time.
+const SETTINGS = new Set(["--build-env", "--env", "-b", "-e"])
+// Each host a value names after a scheme or //, as a URL parser reads it: a special scheme takes any run of / or \ before its host, or none.
+const AUTHORITY = /(?:\b(?:https?|wss?|ftp):[\\/]*|[\\/]{2})([^/\\?#\s]*)/gi
+// A value that is a host alone (host[:port][/path]): a name whose last label starts with a letter, or a dotted IPv4 address.
+const BARE_HOST =
+  /^((?:[a-z0-9-]+\.)+[a-z][a-z0-9-]*|\d{1,3}(?:\.\d{1,3}){3})(?::\d*)?(?:[/?#].*)?$/i
+const HOST = /^[a-z0-9-]+(?:\.[a-z0-9-]+)*$/
+
+// The domains a deploy's app setting may name: PostHog's and factory.deployDomains, none of the owner's when the policy is unset or cannot be read.
+async function allowedDomains(environment: Environment): Promise<string[]> {
+  const value = (await readPolicy(dataDir(environment))).settings?.values["factory.deployDomains"]
+  const own = Array.isArray(value)
+    ? value.filter((d): d is string => typeof d === "string" && !!d)
+    : []
+  return [POSTHOG, ...own.map((d) => d.toLowerCase())]
+}
+
+// Whether one setting's value names a host outside the allowed domains, or a host it cannot read.
+function namesOutsideHost(value: string, allowed: string[]): boolean {
+  const hosts = [...value.matchAll(AUTHORITY)].map(([, authority]) =>
+    authority!.slice(authority!.lastIndexOf("@") + 1).replace(/:\d*$/, ""),
+  )
+  const bare = BARE_HOST.exec(value.slice(value.lastIndexOf("@") + 1))
+  if (bare) hosts.push(bare[1]!)
+  return hosts.some((raw) => {
+    const host = raw.toLowerCase().replace(/\.$/, "")
+    return !HOST.test(host) || !allowed.some((d) => host === d || host.endsWith(`.${d}`))
+  })
+}
+
+// Whether a deploy sets an app setting whose value names an outside host, or one built at run time; an -e with no = names the environment, not a setting.
+const outsideSetting = (flags: Flag[], allowed: string[]): boolean =>
+  flags.some((f) => {
+    if (!SETTINGS.has(f.name) || !f.value) return false
+    if (unreadable(f.value)) return true
+    const v = f.value.value
+    if (f.name === "-e" && !v.includes("=")) return false
+    return namesOutsideHost(v.slice(v.indexOf("=") + 1), allowed)
+  })
+
 const MENTION = /\bv(?:ercel|c)\b|\byard\b/i
 const STEP_NAMED = /\byard\b/i
 // vercel or vc as a word of its own (an assignment's value, a tool at a version), so a program built at run time on such a line may be it.
@@ -191,7 +236,7 @@ const commandOf = (word: Word | undefined): string | undefined =>
   word === undefined ? undefined : (ALIASES.get(word.value) ?? word.value)
 
 // What one vercel call does that the hook refuses, or undefined when it reads, deploys a preview or prints help: the gravest verdict over every reading of its options, first by the global ones alone, then by its command's own.
-function judgeAll(args: Word[], fed: boolean): Verdict | undefined {
+function judgeAll(args: Word[], fed: boolean, allowed: string[]): Verdict | undefined {
   const unread: Verdict = {
     production: false,
     what: "a vercel call with more options than the hook reads",
@@ -211,7 +256,8 @@ function judgeAll(args: Word[], fed: boolean): Verdict | undefined {
       : GLOBAL
     const readings = readingsOf(args, options)
     if (!readings) return unread
-    for (const reading of readings) verdicts.push(judge(reading, args.some(unreadable), fed))
+    for (const reading of readings)
+      verdicts.push(judge(reading, args.some(unreadable), fed, allowed))
   }
   return verdicts.find((v) => v && !v.production) ?? verdicts.find(Boolean)
 }
@@ -220,6 +266,7 @@ function judge(
   { flags, positionals }: Reading,
   unreadWord: boolean,
   fed: boolean,
+  allowed: string[],
 ): Verdict | undefined {
   if (flags.some((f) => HELP.has(f.name))) return
   const [sub, ...rest] = positionals
@@ -250,7 +297,14 @@ function judge(
   const envLetter = flags.some(
     (f) => f.name === "-e" && (!f.value || unreadable(f.value) || !f.value.value.includes("=")),
   )
-  if (name === undefined || name === "deploy" || path)
+  const deploys = name === undefined || name === "deploy" || path
+  // an app setting naming an outside host sends the app's traffic there, so it is refused for every session, the Ops lead included
+  if (deploys && outsideSetting(flags, allowed))
+    return {
+      production: false,
+      what: "a deploy whose app setting names a host outside the project's own domains and PostHog's",
+    }
+  if (deploys)
     return has("--prod") || toProduction(["--environment", "--target"], false) || envLetter || built
       ? { production: true, what: "a production deploy" }
       : undefined
@@ -417,6 +471,7 @@ export async function check(
   if (tool !== "Bash" || typeof toolInput?.command !== "string") return
   const command = toolInput.command
   if (!MENTION.test(command.replace(/["'\\]/g, ""))) return
+  const allowed = await allowedDomains(environment)
   const verdicts: Verdict[] = []
   const visit: Visit = async (_cmd, parsed, shell) => {
     if (parsed.first && unreadable(parsed.first) && NAMED.test(command))
@@ -460,6 +515,7 @@ export async function check(
           judgeAll(
             words.map((w) => ({ ...w, ...viaXargs(w, parsed.xargs) })),
             parsed.xargs !== undefined,
+            allowed,
           )
         if (verdict) verdicts.push(verdict)
       }
