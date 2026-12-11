@@ -63,6 +63,12 @@ describe("auto-review-label", () => {
     expect(await run(["Review • 5/5"], [verdict(HEAD.toUpperCase())])).toEqual([])
   })
 
+  test("a plain Review verdict naming the new head keeps the label too", async () => {
+    const plain = { ...verdict(HEAD.slice(0, 7)) }
+    plain.body = plain.body.replace("## ReviewBot", "## Review")
+    expect(await run(["Review • 5/5"], [plain])).toEqual([])
+  })
+
   test("a verdict naming the head counts only from the repo's owner and only on its first line", async () => {
     expect(await run(["Review • 5/5"], [verdict(HEAD.slice(0, 7), "someone")])).toEqual([
       "Review • 5/5",

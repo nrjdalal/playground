@@ -49,6 +49,11 @@ describe("ext:merge's gates", () => {
     expect(failing(facts())).toEqual([])
   })
 
+  test("a plain Review 5/5 at the head passes the review gate", () => {
+    const plain = said(`## Review · round 1: 5/5 at ${HEAD.slice(0, 7)} · 0 blocking`)
+    expect(failing(facts({ comments: [plain] }))).toEqual([])
+  })
+
   test.each<[string, Partial<ExtFacts>, string]>([
     ["a repository the hook does not guard", { guarded: false }, "extension"],
     ["a closed PR", { state: "CLOSED" }, "open"],
