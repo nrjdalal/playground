@@ -79,4 +79,5 @@ An `active` step's bar, and one under 100 with no state, draw in the palette's b
 A step's name past about 14 characters is cut to the card's 6rem name column, so a session keeps each name short.
 A step's name may be a markdown link, `[ABC-12](https://...)`, which the card draws as a link you can click, its label alone shown.
 It and `edit` refuse a public post's draft, one with no link, whose words hold a work figure or an internal name, naming the kind and never the words, so what reaches your card is in your own words alone ([playbook](./playbook.md)'s **public** rule).
+They refuse a draft to a colleague, one with a link, that holds a signature line (Sent by, Sent via or Sent from) or names the tool or a session, naming the words they found, so it goes out in your own voice.
 Once you answer, the session that posted gets your answer as one `[inbox-answer]` line: it does what the line's `next` says, the way its `verb` names, then runs its `close` ([asks.md](../../.agents/dashboard/asks.md)).

@@ -1104,7 +1104,7 @@ Done when your plan names the hook script, whether it is on `origin/main`, and t
   A Slack upload from a path that holds a factory term (the scratchpad folder's name does) is refused, so copy the file first to `/tmp/claude-<uid>/<topic>/`, a `<topic>` that names no session and holds no term.
   When it cannot start it refuses and a timeout acts as [Registered in both settings files](#registered-in-both-settings-files) says, and its two lists are read as [Guard lists](#guard-lists) says.
   It shares `scripts/hooks/shell.ts` and `scripts/hooks/github.ts` (the repository resolver) with the other hooks, and its tests are in `bun run test:file tests/scripts/hooks`.
-  Its term pattern also reads a public post's draft for `bun run ask new` and `edit`, through `factoryTerms` ([The public-draft check](#the-public-draft-check)).
+  Its term pattern also reads every draft for `bun run ask new` and `edit`, a public post's and a colleague's, through `factoryTerms` ([The public-draft check](#the-public-draft-check)).
 
 ## no-public-leak
 
@@ -1154,14 +1154,17 @@ Done when your plan names the hook script, whether it is on `origin/main`, and t
 
 - ALWAYS: Write a public post's draft, the draft with no `link`, by the **public** rule (`extensions/core/rules/public.md`).
   `scripts/hooks/public-draft.ts` is no hook: a draft reaches the Inbox as JSON on `bun run ask`'s stdin, which no PreToolUse guard reads as a write, so `bun run ask new` and `edit` run the check themselves, before the item posts.
-  `publicDraftText` in `api/hono/src/lib/dashboard/public-draft.ts` picks out a draft with no `link`, the public post's, since every draft names its place or says why it has none (`noLink`) and a message to a colleague carries its Slack or Linear `link`; any other item starts no check.
-  `publicDraftRefusal` hands that draft's `text` to the finder as its one argument through `run-argv.ts`'s runner (`bun --no-env-file scripts/hooks/public-draft.ts <text>`), so the leak guards' code stays out of the API's own graph and no new process spawner joins `api/hono/src/lib`.
+  `draftText` in `api/hono/src/lib/dashboard/public-draft.ts` picks out a draft and whom it goes to: with no `link` the public post's, since every draft names its place or says why it has none (`noLink`), and with its Slack or Linear `link` a colleague's (below); any other item starts no check.
+  `draftRefusal` hands a public post's `text` to the finder as its one argument through `run-argv.ts`'s runner (`bun --no-env-file scripts/hooks/public-draft.ts <text>`), so the leak guards' code stays out of the API's own graph and no new process spawner joins `api/hono/src/lib`.
   The finder refuses on the first hit, in this order: a work figure, a factory term, a kind no-public-leak refuses, a ticket or PR number, a repository.
   A work figure is a count beside PR, pull request, commit or session, one word between them at most, past a number that ends a fraction or a span such as 24/7 (`FIGURE`: digits, a dozen, a hundred, a thousand or a number word from two up, so "one commit reverts it" stays).
   A factory term comes through no-playground-leak's `factoryTerms` (its list, the roster, the skills), and a kind no-public-leak refuses through trace-count's `patterns` and that guard's `SAID`.
   A ticket or PR number is trace-count's issue ref or a `PG-<n>` key, which no-public-leak lets through, since the public repository speaks of its own issues; a repository is `factory.publicRepo` or `factory.archiveRepo` by name, the keys no-extensions-write already gates, or any `github.com/<owner>/<repo>` link.
   Exit 2 prints the refusal, the kind of text and its fix and never the text, which the CLI prints as its own and posts nothing; exit 0 posts; a list that cannot be read refuses as the guards do ([Guard lists](#guard-lists)), and any other exit, or an exit 2 that prints nothing, refuses too, naming it.
-  Its tests are `bun run test:file tests/scripts/hooks/public-draft.test.ts tests/api/hono/src/lib/dashboard/public-draft.test.ts`, and the CLI's own case is in `tests/api/hono/src/bin/dashboard-ask.test.ts`.
+  A colleague's draft, the draft with a `link`, goes out in the owner's own voice, so `draftRefusal` hands its `text` to the finder with `--org` first, and `orgDraftHit` refuses on the first hit, naming the words it found:
+  a signature line (`SIGNATURE`: a short line of its own that opens with Sent by, Sent via or Sent from, so the words mid-sentence pass), then a factory term through `factoryTerms`, the tool's and the sessions' names the guard refuses in an org write.
+  A work figure, a ticket or a repository stays in a colleague's draft, since the owner talks work with a colleague.
+  Its tests are `bun run test:file tests/scripts/hooks/public-draft.test.ts tests/api/hono/src/lib/dashboard/public-draft.test.ts`, and the CLI's own cases are in `tests/api/hono/src/bin/dashboard-ask.test.ts`.
 
 ## no-linear-ticket
 
