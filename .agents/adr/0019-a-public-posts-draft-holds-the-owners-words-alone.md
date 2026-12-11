@@ -2,6 +2,8 @@
 
 A draft the factory wrote for the owner to post on a public page once carried a real internal PR count. The public repository's own rule, AGENTS.md's Commits section, holds the repo's files to plain words that name no person, and the **classified** rule keeps the factory out of an org's writes, but nothing covered a draft for a public post: it reaches the owner through the Inbox, and the owner posts it by hand. The owner approved the rule and its check in Inbox #i460.
 
+> Superseded in detail, the second and third bullets below: since 11 Dec 2026 `draftText` and `draftRefusal` stand for `publicDraftText` and `publicDraftRefusal`, and a draft with a link, a colleague's, starts the check too, read with `--org` for a signature line or a factory term, since it goes out in the owner's own voice (`scripts/hooks/README.md`, The public-draft check).
+
 ## Decision
 
 - **The rule.** A public post's draft holds only what the owner asked to say: no work figure (a PR, commit or session count) and no repo, ticket, colleague, tool or session name. It is the standing rule **public** (`extensions/core/rules/public.md`), and to-inbox, the one skill that writes drafts, names it at its draft kind.
