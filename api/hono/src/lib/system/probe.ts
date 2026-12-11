@@ -64,11 +64,9 @@ export function commandOf<K extends Probe>(name: K, ...args: Parameters<(typeof 
   return (COMMANDS[name] as (...a: unknown[]) => string[])(...args)
 }
 
-// lsof exits 1 when part of what it was asked for matched nothing (no TCP socket at all), and ps -p when no pid it was given is running, which is still an answer.
-const answered = (command: string[], code: number, err: string): boolean =>
-  code === 0 ||
-  (code === 1 && command[0] === "lsof") ||
-  (code === 1 && command[0] === "ps" && command.includes("-p") && !err.trim())
+// lsof exits 1 when part of what it was asked for matched nothing (no TCP socket at all), which is still an answer.
+const answered = (command: string[], code: number): boolean =>
+  code === 0 || (code === 1 && command[0] === "lsof")
 
 // One probe's stdout. A command that cannot start, runs past its time or exits with a failure throws, naming the command. A fixture stack runs none: its fixture holds what each would print.
 export async function probe<K extends Probe>(
@@ -116,7 +114,7 @@ export async function probe<K extends Probe>(
   const label = name === "peer" ? `ssh ${String(args[0])}` : command.slice(0, 2).join(" ")
   if (!settled || timedOut) throw new Error(`${label} ran past ${timeoutMs / 1000}s`)
   const [out, err, code] = settled
-  if (!answered(command, code, err)) {
+  if (!answered(command, code)) {
     throw new Error(`${label} exited ${code}: ${(err || out).trim().slice(0, 200)}`)
   }
   return out
