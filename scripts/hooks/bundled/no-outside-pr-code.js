@@ -9452,7 +9452,7 @@ async function inspect(command, directory, environment, lookup, own = []) {
     if (name === "playground") {
       if (words[1] === "rm")
         reshapes = true;
-      return (PLAYGROUND_READS.has(words[1]) || PLAYGROUND_READS.has(words.slice(1, 3).join(" ")) && (words[1] !== "ask" || !xargs && words.length === 4 && /^[\w-]+$/.test(words[3])) || words[1] === "rm" && args.length > 1 && args.slice(1).every((a) => !a.value.startsWith("-") && ownPath(a, here))) && here.cwd !== undefined && (!lookup.holds(here.cwd, "bunfig.toml") || inMain(here.cwd));
+      return (PLAYGROUND_READS.has(words[1]) || PLAYGROUND_READS.has(words.slice(1, 3).join(" ")) && (words[1] !== "ask" || !xargs && words.length === 4 && /^#?\w[\w-]*$/.test(words[3])) || words[1] === "rm" && args.length > 1 && args.slice(1).every((a) => !a.value.startsWith("-") && ownPath(a, here))) && here.cwd !== undefined && (!lookup.holds(here.cwd, "bunfig.toml") || inMain(here.cwd));
     }
     if (name === "gh") {
       const [group, ...rest] = words.slice(1);
