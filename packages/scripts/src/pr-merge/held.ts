@@ -46,7 +46,7 @@ const lapsed = (
   return frozen(line) && now - timeOf(file.since) >= FREEZE_LAPSE_MS
 }
 
-// Pure: why this PR is held at `now`, or null when the file is missing or does not list it. A `"*"` key holds every PR, a floor-wide hold such as a ship's, until it lapses, while a PR's own line keeps its own reason. A file that does not read holds every PR, since a hold lost to a typo would let the PR merge. `now` has no default, so no caller mixes a fixed clock with the real one.
+// Pure: why this PR is held at `now`, or null when the file is missing or does not list it. A `"<owner>/<name>#*"` key holds every PR on that repo and never lapses, and a `"*"` key holds every PR, a floor-wide hold such as a ship's, until it lapses, while a PR's own line keeps its own reason. A file that does not read holds every PR, since a hold lost to a typo would let the PR merge. `now` has no default, so no caller mixes a fixed clock with the real one.
 export function heldOf(text: string | null, repo: string, n: number, now: number): string | null {
   if (text === null) return null
   let file: { held?: unknown; since?: unknown; until?: unknown } | null
@@ -59,7 +59,7 @@ export function heldOf(text: string | null, repo: string, n: number, now: number
   if (typeof held !== "object" || held === null || Array.isArray(held)) {
     return "held-prs.json does not read: held is not an object"
   }
-  const key = [`${repo}#${n}`, "*"].find(
+  const key = [`${repo}#${n}`, `${repo}#*`, "*"].find(
     (name) => Object.hasOwn(held, name) && !(name === "*" && file && lapsed(file, now)),
   )
   if (!key) return null

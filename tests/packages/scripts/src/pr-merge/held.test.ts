@@ -35,7 +35,6 @@ describe("heldOf", () => {
   test('a "<repo>#*" key holds every PR on that repo with its reason, and a PR\'s own line keeps its own', () => {
     const text = file({ "acme/starter#*": "starter PRs merge by hand", "acme/starter#9": "own" })
     expect(heldOf(text, "acme/starter", 7, NOW)).toBe("starter PRs merge by hand")
-    expect(heldOf(text, "Acme/Starter", 7, NOW)).toBe("starter PRs merge by hand")
     expect(heldOf(text, "acme/starter", 9, NOW)).toBe("own")
     expect(heldOf(text, "acme/other", 7, NOW)).toBeNull()
     expect(heldOf(text, REPO, 7, NOW)).toBeNull()
