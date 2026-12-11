@@ -33,8 +33,8 @@ describe("the capacity gate refuses and spawns nothing", () => {
 
   test("a load multiplier raises the cap", async () => {
     const r = await spawn(["runner", "runner-x", "b.md", "--size", "small"], [], {
-      FAKE_LOAD5: "16.50",
-      PLAYGROUND_LOAD_MULT: "1.2",
+      FAKE_LOAD5: "36.00",
+      PLAYGROUND_LOAD_MULT: "2.5",
     })
     expect(r.code).toBe(0)
     expect(placing(r)).not.toEqual([])

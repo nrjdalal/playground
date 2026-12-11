@@ -25,11 +25,11 @@ describe("the capacity gate refuses and spawns nothing", () => {
       expect(existsSync(join(r.home, "top.calls"))).toBe(false)
     })
 
-    test("a --priority start passes a load over the cores while priority.json stands, and the memory gate still holds it", async () => {
+    test("a --priority start passes a load over its line while priority.json stands, and the memory gate still holds it", async () => {
       const args = ["runner", "runner-x", "b.md", "--size", "small", "--priority"]
       const trigger = (home: string) =>
         writeFileSync(join(home, ".playground", "priority.json"), "{}")
-      const r = await spawn(args, [], { FAKE_LOAD5: "24.00" }, script, undefined, trigger)
+      const r = await spawn(args, [], { FAKE_LOAD5: "34.00" }, script, undefined, trigger)
       expect(r.code).toBe(0)
       expect(capacityLog(r)).toEqual([
         expect.objectContaining({
@@ -42,7 +42,7 @@ describe("the capacity gate refuses and spawns nothing", () => {
       const memory = await spawn(
         args,
         [],
-        { FAKE_LOAD5: "24.00", FAKE_PRESSURE: "4" },
+        { FAKE_LOAD5: "34.00", FAKE_PRESSURE: "4" },
         script,
         undefined,
         trigger,
@@ -67,12 +67,12 @@ describe("the capacity gate refuses and spawns nothing", () => {
     })
 
     test.each(["priority.json", "priority-start.json"])(
-      "a --priority start passes a load over the cores while %s stands (#1334)",
+      "a --priority start passes a load over its line while %s stands (#1334)",
       async (file) => {
         const r = await spawn(
           ["runner", "runner-x", "b.md", "--size", "small", "--priority"],
           [],
-          { FAKE_LOAD5: "24.00" },
+          { FAKE_LOAD5: "34.00" },
           script,
           undefined,
           (home) => writeFileSync(join(home, ".playground", file), "{}"),
@@ -119,7 +119,7 @@ describe("the capacity gate refuses and spawns nothing", () => {
       ])
     })
 
-    // a PR's first review waited a median 47 minutes, so a checker takes the band a small worker keeps back, and every other small start keeps today's line
+    // a PR's first review waited a median 47 minutes, so a checker takes the band a small worker keeps back, and every other small start keeps the whole small line
     test.each<{ args: string[]; passes: boolean }>([
       {
         args: ["column", "reviewer", "reviewer-x", "worker-x", "w1:p2", "r.md", "--pr", "1"],
