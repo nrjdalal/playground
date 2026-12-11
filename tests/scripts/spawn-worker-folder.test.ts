@@ -52,6 +52,13 @@ describe("a building worker never starts in the main checkout", () => {
     expect(r.out).toContain("ok: worker-x can start")
   })
 
+  test("a --sandbox start with no --in, which gets a worktree of its own, is not refused in the main checkout", async () => {
+    const r = await spawn(["worker", "worker-x", "b.md", "--sandbox", "--check"], [], {
+      PLAYGROUND_REPO: root,
+    })
+    expect(r.err).not.toContain("is the main checkout")
+  })
+
   test("a --reads-only start in the main checkout passes", async () => {
     const r = await spawn(["worker", "worker-x", "b.md", "--reads-only", "--check"], [], {
       PLAYGROUND_REPO: root,

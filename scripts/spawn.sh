@@ -1623,7 +1623,7 @@ case "$MODE" in
     if [ "$ROLE" = worker ] && [ -z "$READS_ONLY" ]; then
       main=$(cd -P "${PLAYGROUND_REPO:-$MAIN}" 2>/dev/null && pwd -P) || main=${PLAYGROUND_REPO:-$MAIN}
       tree="$main/.claude/worktrees/<branch>"
-      make_env() { echo "bun --no-env-file -e 'require(\"$1/api/hono/src/lib/dev/first-env.ts\").firstEnv(\"$1\")'"; }
+      make_env() { echo "bun --no-env-file -e 'require(\"$main/api/hono/src/lib/dev/first-env.ts\").firstEnv(\"$1\")'"; }
       [ "$DIR" != "$main" ] || { [ -n "$SANDBOX_ARG" ] && [ -z "$IN_DIR" ]; } ||
         refuse "$DIR is the main checkout, which every installed skill follows, so a building worker starts in a worktree of its own: git -C $main fetch origin canary && git -C $main worktree add --no-track $tree -b <branch> origin/canary, then $(make_env "$tree"), then start it with --in $tree; a worker that only reads starts with --reads-only"
       [[ $DIR != "$main/.claude/worktrees/"* ]] || [ -e "$DIR/.env" ] ||
@@ -1746,7 +1746,7 @@ case "$MODE" in
     if [ -n "$want" ]; then
       main=$(cd -P "${PLAYGROUND_REPO:-$MAIN}" 2>/dev/null && pwd -P) || main=${PLAYGROUND_REPO:-$MAIN}
       real=$(cd -P "$DIR" && pwd -P)
-      fresh="spawn.sh worker $NAME <brief> --title \"<title>\" --in $main/.claude/worktrees/<branch>"
+      fresh="spawn.sh worker $NAME <brief> --title \"<title>\" --account <email> --in $main/.claude/worktrees/<branch>"
       if [ "$real" = "$main" ]; then
         echo "spawn.sh: $NAME resumes in the main checkout $main, where a building worker starts no more; at its next stop start it afresh in its own worktree: $fresh" >&2
       elif [[ $real == "$main/.claude/worktrees/"* ]]; then
