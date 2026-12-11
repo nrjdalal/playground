@@ -2307,6 +2307,8 @@ describe("a session's own settings files", () => {
       `factory-settings-sandbox-closed-400k-memory-${opts.session}.json`,
       `factory-settings-sandbox-closed-400k-${opts.session}.json`,
       `factory-settings-glm-sandbox-closed-400k-memory-${opts.session}.json`,
+      `factory-settings-manager-sandbox-400k-${opts.session}.json`,
+      `factory-settings-sandbox-400k-${opts.session}.json`,
     ]
     for (const name of names) {
       const own = file(join(data, name), "{}")
