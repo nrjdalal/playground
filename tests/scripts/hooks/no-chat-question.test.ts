@@ -284,7 +284,7 @@ describe("a manager's reply that asks Quilla a decision is refused until it is i
     ["is waiting on you after no mid-sentence", "The merge with no conflicts is waiting on you."],
     [
       "is waiting on you after a no clause and and",
-      "No PR is blocked, and #1120 is waiting on you.",
+      "No PR is blocked, and the merge is waiting on you.",
     ],
     ["<verb> it yourself", "Run it yourself from the main checkout."],
     ["a bare imperative addressed to Quilla", "Quilla, plug in the Mac."],
