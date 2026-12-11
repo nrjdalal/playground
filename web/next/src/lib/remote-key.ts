@@ -8,8 +8,7 @@ import {
   pairKeySchema,
 } from "@packages/message"
 
-// This browser's key for writes from Yard: an ECDSA P-256 pair made with WebCrypto, its private half non-extractable, so it signs here and nowhere else, kept in IndexedDB with its public half, which pairing sends to the Mac.
-// Beside it, its box key: an ECDH P-256 pair, its private half non-extractable too, whose public half the signing key signs, so the Mac can seal answers to it; a record kept before the box key has none.
+// This browser's key for writes from Yard: an ECDSA P-256 pair made with WebCrypto, its private half non-extractable, so it signs here and nowhere else, kept in IndexedDB with its public half, which pairing sends to the Mac. Beside it, its box key: an ECDH P-256 pair, its private half non-extractable too, whose public half the signing key signs, so the Mac can seal answers to it; a record kept before the box key has none.
 
 type Box = { key: BoxKey; sig: string }
 
