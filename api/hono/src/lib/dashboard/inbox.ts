@@ -2930,7 +2930,7 @@ async function send(
   }
   const { relay, text } = linesOf(count)
   const one = (to: string, words: string) => ({ actor, id: crypto.randomUUID(), text: words, to })
-  // a stuck queued answer is read again under its own id and queued time, so this try types nothing: it reads queued, delivered, lost or unconfirmed, and only a Retry after lost types it
+  // a stuck queued answer is read again under its own id and queued time, so this try types nothing: it reads queued, delivered, lost or unconfirmed, and only a Retry after lost types it; one stuck behind was never pasted, so it is sent fresh under its id
   let sent: Delivery & { id: string } = held
     ? {
         actor,
@@ -2952,6 +2952,7 @@ async function send(
       db,
       item.id,
       delivery.behind ? sent : { ...sent, queuedAt: sent.queuedAt ?? delivery.at },
+      delivery.at,
       { deliver, wait },
     ).catch((error: unknown) => {
       console.warn(`Could not follow the queued answer on ${item.id}:`, error)
@@ -2960,17 +2961,18 @@ async function send(
   return recorded
 }
 
-// Reads a queued answer again until Claude Code lets it go, then records what became of it in place of queued, while the item still reads queued under this delivery's id, and stops once a Retry has taken it. One held behind an earlier message was never pasted, so it is sent again with no queuedAt until it is pasted, and reads failed once still behind past that message's QUEUED_MS and one last try.
+// Reads a queued answer again until Claude Code lets it go, then records what became of it in place of queued, while the item still reads queued under this delivery's id and the `at` this follow-up last recorded, so it stops once a Retry has taken it or recorded it again. One held behind an earlier message was never pasted, so it is sent again with no queuedAt until it is pasted, and reads failed once still behind past that message's QUEUED_MS and one last try.
 async function follow(
   db: Database,
   id: string,
   sent: Delivery & { id: string },
+  at: string,
   { deliver, wait }: { deliver: Deliver; wait: (ms: number) => Promise<void> },
 ): Promise<void> {
   for (let behind = 0; ;) {
     await wait(QUEUED_POLL_MS)
     const current = (await getItem(db, id))?.delivery
-    if (current?.status !== "queued" || current.id !== sent.id) return
+    if (current?.status !== "queued" || current.id !== sent.id || current.at !== at) return
     const now = new Date()
     let delivery = await attempt(deliver, sent, now)
     if (delivery.status === "queued" && delivery.behind) {
@@ -2993,9 +2995,11 @@ async function follow(
           eq(inboxItem.id, id),
           sql`${inboxItem.delivery} ->> 'status' = 'queued'`,
           sql`${inboxItem.delivery} ->> 'id' = ${sent.id}`,
+          sql`${inboxItem.delivery} ->> 'at' = ${at}`,
         ),
       )
     if (delivery.status !== "queued") return
+    at = delivery.at
   }
 }
 
