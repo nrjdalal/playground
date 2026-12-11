@@ -2378,15 +2378,28 @@ unit_fits() {
   may_reserve "$1" "$3" "$4" "$r" m ${9+"$9"}
   # the walk's lane units pass through empty, so held_for reads its own only when it needs one, and a call that names none keeps its old cost (issue 1818)
   held_for "$m" "${6:-}" "${7:-0}" h "${8:-}"
-  fits "$h" "$2" $((c - m)) && org_lane "$1" "$c"
+  fits "$h" "$2" $((c - m)) && org_lane "$1" "$c" "$3"
 }
-# whether a run of rank $1 leaves an org's run its lane within capacity $2: while an org job's window stands (org_window), a run that is not an org's (rank 1x) takes a CPU lane only while another open one stays free after it, so an org's run can always start (the dispatcher, 27 Nov: three firefighting runs waited while three medium Playground runs held load5 at 18 to 24)
+# whether a run of rank $1 and size $3 leaves an org's run its lane within capacity $2: while an org job's window stands (org_window), a run that is not an org's (rank 1x) takes a CPU lane only while another open one stays free after it, so an org's run can always start (the dispatcher, 27 Nov: three firefighting runs waited while three medium Playground runs held load5 at 18 to 24); a small run may take that last lane while no org run waits, since it holds it only minutes (the dispatcher, 11 Dec, PG-3520: a medium head waited 2723 s on an idle queue)
 org_lane() {
   local s n=0
   case "$1" in 1?) return 0 ;; esac
   org_window || return 0
   for s in run-slot run-slot-2 run-slot-3 run-slot-4; do [ -d "$OPS/$s" ] && n=$((n + 1)); done
-  [ $(($2 / 2 - n)) -ge 2 ]
+  [ $(($2 / 2 - n)) -ge 2 ] && return 0
+  [ "$3" = small ] && [ $(($2 / 2 - n)) -ge 1 ] && ! org_waits
+}
+# whether a live waiter's ticket in the queue is an org's run (rank 1x), read as ordered_waiters reads a ticket's rank and its pid's life
+org_waits() {
+  local t r pid
+  for t in "$QUEUE"/*; do
+    r=
+    read -r _ r _ 2>/dev/null < "$t" || continue
+    case "$r" in 1?) ;; *) continue ;; esac
+    pid=${t##*/}; pid=${pid#*-}; pid=${pid%%-*}
+    alive "$pid" && return 0
+  done
+  return 1
 }
 # whether a run of $2 units fits beside $1 held within a limit of $3; any run fits while no slot is held, so a big run still starts on a quiet machine
 fits() { [ "$1" -eq 0 ] || [ $(($1 + $2)) -le "$3" ]; }

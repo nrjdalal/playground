@@ -39,17 +39,12 @@ const threeHeld = (m: Machine) => {
 }
 
 describe("in an org job's window, a run that is not an org's leaves the org's runs a lane", () => {
+  // a medium run, since a small one may take the last lane while no org run waits (below)
   test("a Playground run waits rather than take the last open lane", async () => {
     const m = windowed()
     jobs(m, { hours: INSIDE() })
     threeHeld(m)
-    expect(await m.waits("worker-pg", { RUN_SLOT_SIZE: "small" })).toBe(true)
-  })
-
-  test("a Playground run waits while one lane alone is open", async () => {
-    const m = windowed({ load1: 50, load5: 2 })
-    jobs(m, { hours: INSIDE() })
-    expect(await m.waits("worker-pg", { RUN_SLOT_SIZE: "small" })).toBe(true)
+    expect(await m.waits("worker-pg", { RUN_SLOT_SIZE: "medium" })).toBe(true)
   })
 
   // the start job's inWindow reads a row with no hours as any time
@@ -57,7 +52,7 @@ describe("in an org job's window, a run that is not an org's leaves the org's ru
     const m = windowed()
     jobs(m, {})
     threeHeld(m)
-    expect(await m.waits("worker-pg", { RUN_SLOT_SIZE: "small" })).toBe(true)
+    expect(await m.waits("worker-pg", { RUN_SLOT_SIZE: "medium" })).toBe(true)
   })
 
   test("a Playground run takes a lane while another stays free", async () => {
