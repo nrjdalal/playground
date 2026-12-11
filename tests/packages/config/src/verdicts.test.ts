@@ -44,6 +44,11 @@ describe("a verdict comment", () => {
       gate: "tester",
       pass: true,
     })
+    expect(verdictOf("## Tester · FAIL at e965057 · the login page breaks")).toMatchObject({
+      at: "e965057",
+      gate: "tester",
+      pass: false,
+    })
     expect(verdictOf("## Reviewer · round 1: 5/5 at e965057")).toBeNull()
   })
 

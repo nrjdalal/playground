@@ -152,8 +152,9 @@ const pair = async (headers: Record<string, string>, sent: unknown = { key }) =>
   })
   return [answer.status, (await answer.json()).data ?? null]
 }
-out.pair = await pair({ ...owner, origin: web })
-out.pairs = pairs.map(({ key, login, type }) => ({ key, login, type }))
+out.pair = await pair({ ...owner, origin: web }, { box: key, boxSig: "made-up-sig", key })
+out.pairNoBox = await pair({ ...owner, origin: web })
+out.pairs = pairs.map(({ box, boxSig, key, login, type }) => ({ box, boxSig, key, login, type }))
 out.pairMember = (await pair({ ...member, origin: web }))[0]
 out.pairNoOrigin = (await pair(owner))[0]
 out.pairNotAKey = (await pair({ ...owner, origin: web }, { key: { ...key, crv: "P-384" } }))[0]

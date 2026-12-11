@@ -601,6 +601,10 @@ test.each(["scratchpad", "scratch"])(
   },
 )
 
+test("the tripwire's file count is 5,000 outside the rows that lower it", () => {
+  expect(FILES).toBe(5000)
+})
+
 // The tripwire's file count, lowered for these rows alone, so a folder past it holds 51 files rather than 5,001, whose writes and walks took one row past its 30 s at load5 21 to 35 (#3471); the rows outside keep 5,000 in the --worktree refusal's text
 describe("past the tripwire's file count", () => {
   beforeAll(() => void (LIMITS.files = 50))
