@@ -115,7 +115,8 @@ The list is its one decision: a container or unused volume over 1 GB that no rul
 Each machine keeps a record of every path the factory put on it, `machine-record.json` in the data folder, written by `playground record add` and the steps that make such a path: an Inbox root card that ran, `link-skills.sh`'s links outside the data folder, and the run folder and Postgres image the runner box's heavy runs use (`ci.sh`).
 A path the OS made, a snapd unit under `~/.config` for example, goes through `playground record known <path> --why "<who made it>"` so the nightly check skips it.
 Every night at 3:45 a check compares it with the watched places here and on each peer: the home folder's top level, `~/.bun/bin`, `~/.cache`, `~/.config`, systemd user units, `~/.local/bin`, Docker's images and containers, and the root-step folders.
-It sends ops one line a finding: a new path the record lacks (misplaced outside `paths.factoryHomes`, unrecorded inside, Finder's `.DS_Store` aside), a recorded path that is gone, a root-only place the user cannot list and the record holds a path in (known with its reason, never unreadable, and left out where the record holds none), or one it cannot read.
+It sends ops one line a finding: a new path the record lacks (misplaced outside `paths.factoryHomes`, unrecorded inside, Finder's `.DS_Store` and Claude Code's leftover `.claude.json.tmp.<pid>.<hex>` aside), a recorded path that is gone,
+a root-only place the user cannot list and the record holds a path in (known with its reason, never unreadable, and left out where the record holds none), or one it cannot read.
 A worker spawns its own reviewer and tester, each briefed from a template it fills in, and the Dashboard nests them under it; the reviewer scores the PR through [code-review-loop](./code-review-loop.md).
 A probe lives for one test and never waits on the owner.
 The dispatcher, the Planner and the two leads never close, except to be started again with their settings after a restore or from a handoff once their guidance changes; they compact their own context in one 400k window (`autoCompactWindow` 400000) and keep their pane and name.
@@ -154,8 +155,8 @@ A resume within 15 minutes of `spawn.sh close` ending a row that read live passe
 What comes into the Inbox meanwhile stays quiet, out of its counts and the tab's dot, but an alert such as a failed ship.
 Everything ends by itself at the focus end, so a forgotten focus holds nothing past its time.
 `playground focus off` ends it early and says how many runs queued while it stood and how long they waited.
-Once focus ends, either way, one Inbox card says the same, and the quiet items count again.
-The card moves to Done by itself once everything that came in while focus stood is answered or put away with Archive or Later.
+Once focus ends, either way, the quiet items count again, and one card says the same: a line to the dispatcher for a focus a session turned on, or an Inbox card for one the owner turned on at a terminal of his own.
+That Inbox card moves to Done by itself once everything that came in while focus stood is answered or put away with Archive or Later.
 
 ## Tickets
 

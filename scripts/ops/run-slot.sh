@@ -1450,9 +1450,9 @@ fi
 # one line when a Mac run asks, takes its slot and ends, so a run's wait sits beside its run time (optimizer, 19 Oct)
 rlog() { echo "$(date -u +%FT%TZ) $1 $WHO $$ $2" >> "$OPS/run-slot.runs.log" 2>/dev/null; }
 [ -n "$KIND_ONLY" ] || [ -n "$CAN_TAKE" ] || [ -n "$REREAD" ] || rlog ask "$*"
-# a named run from a worktree under .claude/worktrees/ records its session as that worktree's owner, named as commit-slot.ts names the folder
+# a named run from a worktree under .claude/worktrees/ records its session as that worktree's owner, named as commit-slot.ts names the folder; a commit-<worktree> or prebuild-<worktree> run names no session, so it keeps the record as it is (issue 3398)
 case "$WHO:$PWD" in
-  commit-*) ;;
+  commit-* | prebuild-*) ;;
   */.claude/worktrees/*)
     if [ -z "$KIND_ONLY" ] && [ -z "$CAN_TAKE" ] && [ -z "$REREAD" ]; then
       OWNED=${PWD#*/.claude/worktrees/}
@@ -1577,6 +1577,8 @@ ticket
 # one that has waited AGED seconds, 20 minutes, which no newer ticket of its class passes, so the slots drain and a run too big for the free
 # units still starts; a class above it (ordered_waiters) passes it, as a merge's gates and a reviewer's pass an aged worker's
 AGED=1200
+# under AGED a ticket's wait takes one unit off its rank each AGE_STEP seconds, down to a small one's, so a 3-unit ticket ranks small by 10 minutes, goes ahead of newer small ones of its class and is pinned then as one past AGED is (issue 3398, 10 Dec: a 3-unit prebuild waited 70 minutes while newer small runs took the free lane)
+AGE_STEP=300
 # the ready line, "<pr> <place>" a line: merge-queue.json's entries (PLAYGROUND_MERGE_QUEUE moves it, as for the train) with a readyAt, by goAt (one with none after) and then readyAt
 # (Checks on a ready PR goes first by itself, as run-slot.priority does by hand, after an org's runs); a file that does not read ranks nothing
 ready_line() {
@@ -1607,9 +1609,9 @@ ordered_waiters() {
   # no newer ticket passes. Between walls go first the runs that go ahead, past AGED or not, class by class: an org's, then Checks for a PR in the
   # ready line by its place there, then those that gate a merge, then one for the owner's own ask (a ticket marked ask), then a reviewer's
   # (<id>-reviewer, -reviewer-spec), so a drafted review is never held behind workers' long runs (Ops, 2 Nov: 9 of 17 waiters were reviewers). Then
-  # the rest. Within each class one past AGED is pinned, so no newer ticket of its class passes it; each small before medium before big, oldest first.
+  # the rest. Within each class one past AGED is pinned, so no newer ticket of its class passes it; each small before medium before big, oldest first, a ticket's wait taking a unit off its rank each AGE_STEP and pinning it once it ranks small.
   # A dead waiter's goes on the way
-  local t pid rank ask m p aged k sub seg=0 now ready mt
+  local t pid rank ask m p aged k sub seg=0 now ready mt u pin
   local -a subs=(1 1 1 1 1 1)
   # the tickets' mtimes, one stat call for every ticket, each looked up by a name ls lists, with a stat of its own for a name that stat missed (a ticket
   # that arrived or went between the two reads), instead of a stat a ticket a call (issue 1654); ls alone names the tickets, so a ticket that only the
@@ -1633,6 +1635,13 @@ ordered_waiters() {
     esac
     aged=0
     [ $((now - m)) -lt "$AGED" ] || aged=1
+    u=$((${rank#?} - (now - m) / AGE_STEP))
+    [ "$u" -ge 1 ] || u=1
+    [ "$u" -le "${rank#?}" ] || u=${rank#?}
+    # one aged to a small one's rank is pinned as one past AGED is (first_waiter), so newer small runs that passed it drain to it (issue 3398)
+    pin=0
+    [ "$u" -lt "${rank#?}" ] && [ "$u" = 1 ] && pin=1
+    rank=${rank%?}$u
     case "$rank" in
       1?) rank=0$rank ;;
       2?) case "${t#*-*-}" in *-reviewer|*-reviewer-spec) rank=21${rank#2} ;; *) rank=2$rank ;; esac ;;
@@ -1640,10 +1649,10 @@ ordered_waiters() {
     esac
     # the class: 0 an org's, 1 the ready line, 2 the merge gates, 3 the owner's ask, 4 a reviewer's, 5 the rest
     case "$rank" in 0*) k=0 ;; 1*) k=1 ;; 20?) k=2 ;; 21?) k=4 ;; *) k=5 ;; esac
-    # an ask ticket ranks as 23<units>, so a checker's and a worker's sort by units alone within the class
+    # an ask ticket ranks as 23<units>, its units aged as above, so a checker's and a worker's sort by those units within the class
     [ "$k" -lt 4 ] || [ "$ask" != ask ] || { k=3; rank=23${rank: -1}; }
     sub=${subs[$k]}
-    if [ "$aged" = 0 ]; then echo "$seg $k $sub $rank 0 $t"; else echo "$seg $k $((sub + 1)) 00 1 $t"; subs[$k]=$((sub + 2)); fi
+    if [ "$aged" = 0 ]; then echo "$seg $k $sub $rank $pin $t"; else echo "$seg $k $((sub + 1)) 00 1 $t"; subs[$k]=$((sub + 2)); fi
   done < <(awk -v q="$QUEUE/" 'FILENAME == ARGV[1] { i = index($0, " "); mt[substr($0, i + 1 + length(q))] = substr($0, 1, i - 1); next } { print $0, mt[$0] }' <(stat "${ST[0]}" "${ST[1]}" "$QUEUE"/* 2>/dev/null) <(ls "$QUEUE" 2>/dev/null | sort -t- -k1,1n)) | sort -s -k1,1n -k2,2n -k3,3n -k4,4 | cut -d' ' -f5,6
 }
 first_waiter() {

@@ -108,6 +108,8 @@ describe("defineSettings", () => {
       "unstick.escalateMinutes",
       "usage.accounts",
       "usage.keychainService",
+      "usage.moveAtPercent",
+      "usage.pinnedKinds",
       "usage.switchAccount",
       "wa.alert",
       "wa.alertCheck",
