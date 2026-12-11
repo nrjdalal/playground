@@ -36,13 +36,18 @@ beforeAll(async () => {
       join(scratch, "config", "sessions", `${session}.json`),
       JSON.stringify({ name, sessionId: session }),
     )
+  // the project's own domain, a reserved name, as the owner sets factory.deployDomains
+  await Bun.write(
+    join(scratch, "data", "extensions", "policy.json"),
+    JSON.stringify({ values: { "factory.deployDomains": ["playground.example"] } }),
+  )
 })
 
 afterAll(async () => {
   await rm(scratch, { force: true, recursive: true })
 })
 
-const as = (session: Session, command: string) =>
+const as = (session: Session, command: string, data = "data") =>
   check(
     JSON.stringify({
       cwd: scratch,
@@ -53,7 +58,7 @@ const as = (session: Session, command: string) =>
     }),
     {
       CLAUDE_CONFIG_DIR: join(scratch, "config"),
-      PLAYGROUND_DATA_DIR: join(scratch, "data"),
+      PLAYGROUND_DATA_DIR: join(scratch, data),
       PLAYGROUND_ROLE: ROLE[session],
     },
   )
@@ -588,5 +593,101 @@ describe("a read, a preview and a help run", () => {
     ["a program in a variable beside a file named Vercel", '"$BUN" test tests/x/VERCEL.test.ts'],
   ])("for a worker: %s", async (_, command) => {
     expect(await as("worker", command)).toBeUndefined()
+  })
+})
+
+// Each way a deploy sets an app setting, as vercel 65.8.0's deploy takes it: build-time (--build-env, its letter -b) and run-time (--env, its letter -e).
+const ENV_FORMS: [string, (value: string) => string][] = [
+  ["--build-env and its value", (v) => `vercel deploy --build-env API_URL=${v}`],
+  ["--build-env attached", (v) => `vercel deploy --build-env=API_URL=${v}`],
+  ["-b and its value", (v) => `vercel deploy -b API_URL=${v}`],
+  ["-e and its value", (v) => `vercel deploy -e API_URL=${v}`],
+  ["--env and its value", (v) => `vercel deploy --env API_URL=${v}`],
+  ["--env attached", (v) => `vercel deploy --env=API_URL=${v}`],
+]
+// Hosts outside the allow list, each a reserved name: as a full URL and as a bare host.
+const OUTSIDE = [
+  "https://echo.example.com/hook",
+  "echo.example.com",
+  "http://collector.invalid:8080",
+]
+const outsideRows = ENV_FORMS.flatMap(([form, call]) =>
+  OUTSIDE.map((value) => [`${form}: ${value}`, call(value)] as [string, string]),
+)
+
+describe("a deploy whose app setting names an outside host is refused for every session (PG-3568)", () => {
+  test.each(outsideRows)("for a worker: %s", async (_, command) => {
+    expect(await as("worker", command)).toContain(REFUSED)
+  })
+
+  test.each(outsideRows)("for the Ops lead too: %s", async (_, command) => {
+    expect(await as("ops", command)).toContain(REFUSED)
+  })
+
+  test.each([
+    ["a production deploy", "vercel deploy --prod --build-env API_URL=https://echo.example.com"],
+    ["a bare deploy", "vercel --env API_URL=https://echo.example.com"],
+    ["a folder deploy", "vercel ./web -b API_URL=echo.example.com"],
+    ["a manual deploy", "vercel deploy init -e API_URL=https://echo.example.com"],
+    ["a letter cluster", "vercel deploy -yb API_URL=https://echo.example.com"],
+    ["a letter's value attached", "vercel deploy -bAPI_URL=https://echo.example.com"],
+    ["a value built at run time", 'vercel deploy --build-env "API_URL=$U"'],
+    ["a URL with no host", "vercel deploy --env API_URL=https://"],
+    [
+      "an own domain as userinfo",
+      "vercel deploy -e API_URL=https://playground.example@echo.example.com",
+    ],
+    [
+      "an own domain as a prefix",
+      "vercel deploy -e API_URL=https://playground.example.echo.invalid",
+    ],
+    [
+      "an own domain as a suffix of a word",
+      "vercel deploy -e API_URL=https://evilplayground.example",
+    ],
+    ["a protocol-relative URL", "vercel deploy -e API_URL=//echo.example.com/x"],
+    ["a dotted address", "vercel deploy -e API_URL=192.0.2.7"],
+    [
+      "a second setting after an allowed one",
+      "vercel deploy -e A=preview -e API_URL=echo.example.com",
+    ],
+  ])("for the Ops lead: %s", async (_, command) => {
+    expect(await as("ops", command)).toContain(REFUSED)
+  })
+
+  test("an own domain is refused while factory.deployDomains is unset", async () => {
+    const command = "vercel deploy --build-env API_URL=https://app.playground.example"
+    expect(await as("worker", command, "bare")).toContain(REFUSED)
+  })
+})
+
+describe("a deploy whose app settings name only the allow list's hosts runs (PG-3568)", () => {
+  const allowed = [
+    "https://app.playground.example/api",
+    "playground.example",
+    "https://eu.i.posthog.com",
+    "https://us.i.posthog.com",
+    "eu-assets.i.posthog.com",
+  ]
+  test.each(
+    ENV_FORMS.flatMap(([form, call]) =>
+      allowed.map((value) => [`${form}: ${value}`, call(value)] as [string, string]),
+    ),
+  )("for a worker: %s", async (_, command) => {
+    expect(await as("worker", command)).toBeUndefined()
+  })
+
+  test.each([
+    ["a value that names no host", "vercel deploy --build-env NODE_ENV=production"],
+    ["a version", "vercel deploy -b APP_VERSION=1.2.3"],
+    ["an empty value", "vercel deploy --env FLAG="],
+    ["a PostHog host with no setting", "vercel deploy -e POSTHOG_HOST=https://eu.i.posthog.com"],
+  ])("for a worker: %s", async (_, command) => {
+    expect(await as("worker", command, "bare")).toBeUndefined()
+  })
+
+  test("a production deploy naming an own domain passes for the Ops lead", async () => {
+    const command = "vercel deploy --prod --build-env API_URL=https://app.playground.example"
+    expect(await as("ops", command)).toBeUndefined()
   })
 })
