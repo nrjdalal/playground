@@ -53,6 +53,7 @@ describe("step 1 and the rehearsal write the lines ship:merge reads, in its own 
     const text = await step1()
     expect(text).toContain(`\`${gateLine("<sha>", "PASS")}\``)
     expect(text).toContain(`\`${gateLine("<sha>", "FAIL")}\``)
+    expect(text).toContain(`\`${gateLine("<sha>", "INCONCLUSIVE")}\``)
   })
 
   test("step 1 names a waived gate's line as waiverLine reads it (#2355)", async () => {
