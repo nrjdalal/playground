@@ -103,13 +103,13 @@ Before your settings are set up the section shows the same **Set up settings** s
 
 ### Remote
 
-Remote pairs one browser with this Mac, so sending from the hosted Yard can count only what that browser signs.
+Remote pairs one browser with this Mac, so reading from the hosted Yard opens only in that browser and sending counts only what it signs.
 
 1. On the hosted Yard, open Settings and press **Pair** under Remote. The browser makes two keys that never leave it, one that signs what you send and one your Mac will lock its answers to, sends their public halves to this Mac and shows the signing key's fingerprint. A browser paired before it had the second key makes both afresh on its next Pair, so its fingerprint changes.
 2. On this Mac, open Settings: the pair request shows under Remote with the same fingerprint. Press **Approve** only if the two match.
 
 One key is paired at a time: pairing another browser replaces it, and **Revoke** removes it, so a lost device can sign nothing more.
-Once paired, that browser can send a message and answer the Inbox from Yard ([From the hosted Yard](/docs/dashboard#from-the-hosted-yard)).
+Once paired, that browser alone reads this Mac from Yard, each answer locked to its second key, and can send a message and answer the Inbox there ([From the hosted Yard](/docs/dashboard#from-the-hosted-yard)).
 Under the key, this Mac lists the last 20 writes from Yard that your paired key signed: when, how it answered, the key's fingerprint and which kind of write, a card your Mac kept for itself included.
 
 ## From the terminal
