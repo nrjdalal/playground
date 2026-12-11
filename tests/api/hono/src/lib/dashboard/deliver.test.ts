@@ -2261,8 +2261,8 @@ describe("a paste Claude Code draws late", () => {
   const FIRST = "What reads the Inbox preferably"
   const SECOND = "the tick and loader, should be one until sent"
   // the box as Claude Code holds it, the prompts it took, and how many more reads still show the box as it was before the last paste
-  function lateClaude(lag: number) {
-    const state = live([worker()], { "s-dispatcher": PANE })
+  function lateClaude(lag: number, sessionId = "s-dispatcher") {
+    const state = live([worker({ sessionId })], { [sessionId]: PANE })
     const { deps } = fakes(state)
     let box = ""
     let shown = ""
@@ -2345,7 +2345,7 @@ describe("a paste Claude Code draws late", () => {
 
   // an Inbox answer behind an earlier paste not yet shown is marked behind, so its card reads queued and its follow-up sends it once the earlier one shows; a draft in the box is not
   test("a message held behind an earlier unshown paste is marked behind, and a draft is not", async () => {
-    const { deps } = lateClaude(12)
+    const { deps } = lateClaude(12, "s-behind")
     const first = await deliver(
       { actor, id: "44444444-5555-4666-8777-000000000001", text: FIRST, to: "dispatcher" },
       deps,
@@ -2371,7 +2371,7 @@ describe("a paste Claude Code draws late", () => {
 
   // the answer's follow-up and a Retry may send it under its one id in the same tick once the earlier paste shows: it is typed once
   test("two sends of one held answer under its id, once the earlier paste shows, type it once", async () => {
-    const { deps, took } = lateClaude(12)
+    const { deps, took } = lateClaude(12, "s-behind-twice")
     const firstId = "44444444-5555-4666-8777-000000000003"
     const first = await deliver({ actor, id: firstId, text: FIRST, to: "dispatcher" }, deps)
     const queuedAt = first.ok ? undefined : first.queuedAt
