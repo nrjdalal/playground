@@ -168,3 +168,5 @@ export const channelSchema = z.object({
 })
 
 export type Channel = z.infer<typeof channelSchema>
+
+export * from "./seal"

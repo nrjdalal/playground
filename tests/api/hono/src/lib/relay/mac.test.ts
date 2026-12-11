@@ -7,8 +7,16 @@ import { join } from "node:path"
 process.env.BETTER_AUTH_SECRET ||= "relay-mac-test-secret-not-for-use-anywhere"
 const { answerRelay, CONNECT_MS, RECYCLE_MS, requireRelay, requireSignedWrite, startRelay } =
   await import("../../../../../../api/hono/src/lib/relay/mac")
-const { boxBytes, boxKeySchema, keyIdOf, pairKeySchema, RELAY_ANSWER_KINDS, signedBytes } =
-  await import("../../../../../../packages/message/src/index")
+const {
+  boxBytes,
+  boxKeySchema,
+  keyIdOf,
+  openAnswer,
+  pairKeySchema,
+  RELAY_ANSWER_KINDS,
+  SEALED_TYPE,
+  signedBytes,
+} = await import("../../../../../../packages/message/src/index")
 const { BOT_GETS, RELAY_GETS, RELAY_MAX_AGE_MS, RELAY_REPLACED_CLOSE, RELAY_WRITES } =
   await import("../../../../../../api/hono/src/lib/relay/protocol")
 const { dashboardRouter } = await import("../../../../../../api/hono/src/routers/dashboard")
@@ -1307,5 +1315,100 @@ describe("a bot's read of the dispatcher's log, on this Mac (#1888)", () => {
     const { dispatch, reached } = spy()
     const answer = await answerRelay(frame({ path: LOG }), botDeps(dispatch))
     expect([answer?.status, reached]).toEqual([403, []])
+  })
+})
+
+// a box key made for the test alone, ECDH P-256 as the hosted web makes one
+const boxPair = await crypto.subtle.generateKey({ name: "ECDH", namedCurve: "P-256" }, false, [
+  "deriveBits",
+])
+const box = boxKeySchema.parse(await crypto.subtle.exportKey("jwk", boxPair.publicKey))
+
+describe("a relayed answer, sealed to the paired box key (#3541)", () => {
+  const ROUTE_TEXT = "a made-up worker's name, sealed"
+  const PAIR_AGAIN = "Pair this browser again in Settings, under Remote"
+  const paired = {
+    fingerprint: browser.fingerprint,
+    id: browser.id,
+    key: browser.key,
+    login: "owner",
+    pairedAt: NOW.toISOString(),
+  }
+  const route = (ran: string[]) => async (request: Request) => {
+    const url = new URL(request.url)
+    ran.push(`${url.pathname}${url.search}`)
+    return new Response(JSON.stringify({ data: ROUTE_TEXT }), {
+      headers: {
+        "content-disposition": 'inline; filename="w.json"',
+        "content-type": "application/json",
+      },
+      status: 201,
+    })
+  }
+  const answered = async (raw: string, key: Record<string, unknown> | null) => {
+    const ran: string[] = []
+    const answer = await answerRelay(raw, {
+      ...deps(route(ran)),
+      audit: { append: async () => {} },
+      keys: { offer: async () => null as never, paired: async () => key as never },
+      kindOf: async () => "ask",
+      writeIds: { claim: async () => true },
+    })
+    return { answer, ran }
+  }
+
+  test("a read's answer holds none of the route's text, and openAnswer turns it back into its headers and body", async () => {
+    const path = "/api/v1/workers?view=all"
+    const { answer, ran } = await answered(frame({ path }), { ...paired, box })
+    const sealed = new Uint8Array(Buffer.from(answer!.body, "base64"))
+    expect([answer?.status, answer?.headers, ran]).toEqual([
+      201,
+      { "content-type": SEALED_TYPE },
+      [path],
+    ])
+    expect(Buffer.from(sealed).toString()).not.toContain(ROUTE_TEXT)
+    const opened = await openAnswer(boxPair.privateKey, path, sealed)
+    expect([opened.headers, JSON.parse(new TextDecoder().decode(opened.body))]).toEqual([
+      { "content-disposition": 'inline; filename="w.json"', "content-type": "application/json" },
+      { data: ROUTE_TEXT },
+    ])
+  })
+
+  test("an answer sealed for one path does not open as another's", async () => {
+    const { answer } = await answered(frame({ path: "/api/v1/workers" }), { ...paired, box })
+    const sealed = new Uint8Array(Buffer.from(answer!.body, "base64"))
+    expect(
+      await openAnswer(boxPair.privateKey, "/api/v1/board", sealed).catch(() => "refused"),
+    ).toBe("refused")
+  })
+
+  test("a read for a paired key with no box key, or with no paired key, is refused with the re-pair line and runs nothing", async () => {
+    for (const key of [paired, null]) {
+      const { answer, ran } = await answered(frame({ id: crypto.randomUUID() }), key)
+      expect([answer?.status, words(answer!.body).error.message, ran]).toEqual([
+        403,
+        PAIR_AGAIN,
+        [],
+      ])
+    }
+  })
+
+  test("a signed write's answer is sealed to the box key under its path", async () => {
+    const raw = await signed(browser.privateKey, browser.id)
+    const { answer, ran } = await answered(raw, { ...paired, box })
+    const sealed = new Uint8Array(Buffer.from(answer!.body, "base64"))
+    expect([answer?.status, answer?.headers["content-type"], ran]).toEqual([
+      201,
+      SEALED_TYPE,
+      ["/api/v1/messages"],
+    ])
+    const opened = await openAnswer(boxPair.privateKey, "/api/v1/messages", sealed)
+    expect(JSON.parse(new TextDecoder().decode(opened.body))).toEqual({ data: ROUTE_TEXT })
+  })
+
+  test("a signed write from a paired key with no box key is refused with the re-pair line before it runs", async () => {
+    const raw = await signed(browser.privateKey, browser.id)
+    const { answer, ran } = await answered(raw, paired)
+    expect([answer?.status, words(answer!.body).error.message, ran]).toEqual([403, PAIR_AGAIN, []])
   })
 })
