@@ -3402,19 +3402,15 @@ function fishScripts(args) {
   });
 }
 function handedWords(name, cmd, args) {
-  if (name !== "zsh" && name !== "fish")
-    return;
   const prefix = cmd.words.filter((w) => /^\w+=/.test(w.value));
-  if (!binder(name, args)) {
-    const scripts = fishScripts(args);
-    return scripts.length ? { scripts, words: [...prefix, ...args] } : undefined;
-  }
-  const { inline, operand } = shellOperand(args, name);
-  if (!inline || !operand)
+  const [first, operand, ...after] = args;
+  if (first?.value === "-c" && binder(name, args)) {
+    if ((name === "zsh" || name === "fish") && operand && after.length)
+      return { scripts: [operand.value], words: [...prefix, ...after] };
     return;
-  const after = args.slice(args.indexOf(operand) + 1);
-  if (after.length)
-    return { scripts: [operand.value], words: [...prefix, ...after] };
+  }
+  const scripts = name === "fish" ? fishScripts(args) : args.some((w) => /^-[A-Za-z0-9]*c[A-Za-z0-9]*$/.test(w.value)) ? args.filter((w) => !/^[-+]/.test(w.value)).map((w) => w.value) : [];
+  return scripts.length ? { scripts, words: [...prefix, ...args] } : undefined;
 }
 var MOVING_ASSIGNMENT = /^(?:argv|BASH_ARGV0|\d+)(?:\[[^\]]*\])?\+?=/;
 var MAY_SET_POSITIONALS = /\$\{[\s|~=^]|\$\{[^}]*=|\bargv\b|BASH_ARGV|\bIFS\b|(?<!\$)(?<!\$\()\(/;

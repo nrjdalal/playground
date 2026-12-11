@@ -4184,7 +4184,7 @@ export function noExec(args: Word[], shell: string): boolean {
 // A shell's first operand, and whether -c makes it the script's text rather than a script file's name; no operand means the shell reads its script from stdin.
 export function shellOperand(args: Word[], shell: string): { inline: boolean; operand?: Word } {
   const takes = takesOf(shell)
-  // a cluster's letter that takes a value (`o`, and `O` in bash and sh) takes the rest of its word, or the next word when it ends the cluster (`-xo errexit`)
+  // a cluster's letter that takes a value (`o`, and `O` in bash and sh) takes the rest of its word, or the next word when it ends the cluster (`-xo errexit`), as zsh reads it; bash and sh give each such letter a next word and read on, which no-roster-write fails closed on (handedWords)
   const valued = [...takes].filter((t) => t.length === 2).map((t) => t[1]!)
   let inline = false
   for (let k = 0; k < args.length; k++) {
@@ -4349,19 +4349,22 @@ function fishScripts(args: Word[]): string[] {
   })
 }
 
-// A zsh or fish `-c` call's scripts and the words handed to them, which a guard may fail closed on, since zsh's and fish's many spellings of a parameter can read any of them: those after the script, and the call's prefix assignments, which `$$argv[1]` reads by name; a fish call off its exact shape gives every word, and any other shell undefined, keeping its own reading
+// A shell call's scripts and the words handed to them, which a guard may fail closed on: in the exact shape `<shell> -c '<script>' <words>` (fish's with no other option, binder), a zsh or fish script, whose many spellings of a parameter can read any word, gets those after it and the call's prefix assignments, which `$$argv[1]` reads by name, and every other shell undefined, keeping its own reading; any shell's call off that shape that runs a script gives every word, its scripts fish's own (fishScripts) or else each word that is not an option, since a shell's options can take words in ways the reader does not follow (`bash -ox errexit -c`)
 export function handedWords(name: string, cmd: Command, args: Word[]) {
-  if (name !== "zsh" && name !== "fish") return
   const prefix = cmd.words.filter((w) => /^\w+=/.test(w.value))
-  if (!binder(name, args)) {
-    // a script may read argv without spelling it (`set m ar"gv"; rm $$m`), so each script fish takes stands for every word
-    const scripts = fishScripts(args)
-    return scripts.length ? { scripts, words: [...prefix, ...args] } : undefined
+  const [first, operand, ...after] = args
+  if (first?.value === "-c" && binder(name, args)) {
+    if ((name === "zsh" || name === "fish") && operand && after.length)
+      return { scripts: [operand.value], words: [...prefix, ...after] }
+    return
   }
-  const { inline, operand } = shellOperand(args, name)
-  if (!inline || !operand) return
-  const after = args.slice(args.indexOf(operand) + 1)
-  if (after.length) return { scripts: [operand.value], words: [...prefix, ...after] }
+  const scripts =
+    name === "fish"
+      ? fishScripts(args)
+      : args.some((w) => /^-[A-Za-z0-9]*c[A-Za-z0-9]*$/.test(w.value))
+        ? args.filter((w) => !/^[-+]/.test(w.value)).map((w) => w.value)
+        : []
+  return scripts.length ? { scripts, words: [...prefix, ...args] } : undefined
 }
 // An assignment that sets a positional parameter: zsh's `N=` and `argv`, and bash's `BASH_ARGV0` for `$0`
 const MOVING_ASSIGNMENT = /^(?:argv|BASH_ARGV0|\d+)(?:\[[^\]]*\])?\+?=/
