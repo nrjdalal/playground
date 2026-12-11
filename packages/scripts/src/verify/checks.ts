@@ -752,8 +752,10 @@ export const warmUp = async (warm: Warm, web: string, route: string): Promise<vo
   await warm.fetch(`${web}${route}`).catch(() => undefined)
 }
 
+// Warms the page a sign-in posts from and /dashboard, where its wait lands, so a cold compile of either never falls inside the sign-in
 export const warmSignIn = async (warm: Warm, web: string): Promise<void> => {
   await warmUp(warm, web, "/robots.txt")
+  await warmUp(warm, web, "/dashboard")
 }
 
 // Each shot loads its page fresh through a blank page, since an open that changes only the hash keeps the page an earlier shot loaded; a route READY does not name (a session's own page) waits on its data alone; a wait that runs out still takes the shot, and the result names each wait that ran out.
