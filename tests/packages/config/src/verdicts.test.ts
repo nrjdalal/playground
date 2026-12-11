@@ -30,6 +30,28 @@ describe("a verdict comment", () => {
     })
   })
 
+  test("a plain Review or Tester header reads as its Bot form", () => {
+    expect(verdictOf("## Review · round 1: 4/5 at e965057 · 0 blocking, 1 should-fix")).toEqual({
+      at: "e965057",
+      gate: "review",
+      pass: false,
+      round: 1,
+      score: 4,
+      text: "## Review · round 1: 4/5 at e965057 · 0 blocking, 1 should-fix",
+    })
+    expect(verdictOf("## Tester · PASS at e965057 · both shots attached")).toMatchObject({
+      at: "e965057",
+      gate: "tester",
+      pass: true,
+    })
+    expect(verdictOf("## Tester · FAIL at e965057 · the login page breaks")).toMatchObject({
+      at: "e965057",
+      gate: "tester",
+      pass: false,
+    })
+    expect(verdictOf("## Reviewer · round 1: 5/5 at e965057")).toBeNull()
+  })
+
   test("the new-user gate's word reads PASS, FAIL or INCONCLUSIVE at its sha, only PASS passing", () => {
     expect(verdictOf("## NewUserGate · PASS at 9d77e97 · 7 of 7 passed")).toEqual({
       at: "9d77e97",

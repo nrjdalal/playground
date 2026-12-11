@@ -11121,13 +11121,18 @@ var gateSettings = defineSettings({
   },
   "gates.reviewReserve": {
     default: 0.125,
-    description: "The share of the load gate's line a small worker keeps back for reviewers and testers, so a held review starts first; set it under gates.smallReserve, or a small worker's line falls below a medium one's.",
+    description: "The share of the load gate's line a small worker keeps back for reviewers and testers, so a held review starts first; keep gates.smallLoadMult times one less it over one less gates.smallReserve, or a small worker's line falls below a medium one's.",
     schema: number2().min(0).lt(1)
   },
   "gates.sessionCap": {
     default: 0,
     description: "The live workers, reviewers and testers in the roster a new one starts under, so the floor keeps to the cap the factory runs to; 0 caps nothing.",
     schema: number2().int().min(0)
+  },
+  "gates.smallLoadMult": {
+    default: 2.2,
+    description: "The multiple of the cores a small start's load line sits at, since a small start adds tokens rather than CPU while every heavy run queues in run-slot; medium and big starts keep the cores' own line.",
+    schema: number2().positive()
   },
   "gates.smallReserve": {
     default: 0.25,
@@ -18886,7 +18891,16 @@ var STATE_READS = new Set(["checks", "delta", "fresh", "pr", "scan", "touched-te
 var SED_ADDRESS2 = String.raw`(?:\d+|\$|/(?:[^/\\]|\\.)*/)`;
 var SED_PRINT = new RegExp(`^${SED_ADDRESS2}(?:,${SED_ADDRESS2})?p$`);
 var SED_SUBSTITUTE = /^s\/(?:[^/\\]|\\.)*\/(?:[^/\\]|\\.)*\/[gIp\d]*$/;
-var PLAYGROUND_READS = new Set(["ext score", "ext search", "ext show", "ext which", "rules"]);
+var PLAYGROUND_READS = new Set([
+  "ask get",
+  "ext diff",
+  "ext score",
+  "ext search",
+  "ext show",
+  "ext which",
+  "ext why",
+  "rules"
+]);
 var FIND_ACTIONS = new Set([
   "-delete",
   "-exec",
@@ -19043,7 +19057,7 @@ async function inspect14(command, directory, environment, lookup, own = []) {
     return path !== undefined && DEVICES.has(path) || ownTarget(r.target, here);
   });
   const permitted = (cmd, parsed, here) => {
-    const { args, first, local, name } = parsed;
+    const { args, first, local, name, xargs } = parsed;
     if (name === "")
       return args.length === 0 && [...local.keys()].every((key) => !(key in environment));
     if (marked(name) || local.size > 0)
@@ -19097,26 +19111,15 @@ async function inspect14(command, directory, environment, lookup, own = []) {
     if (name === "playground") {
       if (words[1] === "rm")
         reshapes = true;
-      return (PLAYGROUND_READS.has(words[1]) || PLAYGROUND_READS.has(words.slice(1, 3).join(" ")) || words[1] === "rm" && args.length > 1 && args.slice(1).every((a) => !a.value.startsWith("-") && ownPath(a, here))) && here.cwd !== undefined && (!lookup.holds(here.cwd, "bunfig.toml") || inMain(here.cwd));
+      return (PLAYGROUND_READS.has(words[1]) || PLAYGROUND_READS.has(words.slice(1, 3).join(" ")) && (words[1] !== "ask" || !xargs && words.length === 4 && /^#?\w[\w-]*$/.test(words[3])) || words[1] === "rm" && args.length > 1 && args.slice(1).every((a) => !a.value.startsWith("-") && ownPath(a, here))) && here.cwd !== undefined && (!lookup.holds(here.cwd, "bunfig.toml") || inMain(here.cwd));
     }
     if (name === "gh") {
       const [group, ...rest] = words.slice(1);
       const checkout = group === "pr" && rest.some((w) => w === "checkout" || w === "co") || group === "issue" && rest.includes("develop");
       if (group === "repo" && rest.some((w) => w === "clone" || w === "fork"))
         reshapes = true;
-      if (group === "run" && rest.includes("download")) {
-        const folders = args.flatMap((a, i) => {
-          if (a.value === "-D" || a.value === "--dir")
-            return args[i + 1] ? [args[i + 1]] : [a];
-          if (a.value.startsWith("--dir="))
-            return [slice(a, 6)];
-          return a.value.startsWith("-D") ? [slice(a, a.value.startsWith("-D=") ? 3 : 2)] : [];
-        });
-        const into = folders.length > 0 ? folders : [{ value: "." }];
-        if (!into.every((folder) => ownTarget(folder, here)))
-          return false;
-      }
-      return GH2.has(group) && !checkout && !words.includes("--");
+      const unpacks = group === "run" && rest.includes("download");
+      return GH2.has(group) && !checkout && !unpacks && !words.includes("--");
     }
     if (INTERPRETERS2.has(name) && args[0] && !args[0].value.startsWith("-")) {
       const script = pathOf(args[0], here);

@@ -7,7 +7,7 @@ import { join } from "node:path"
 process.env.BETTER_AUTH_SECRET ||= "relay-mac-test-secret-not-for-use-anywhere"
 const { answerRelay, CONNECT_MS, RECYCLE_MS, requireRelay, requireSignedWrite, startRelay } =
   await import("../../../../../../api/hono/src/lib/relay/mac")
-const { keyIdOf, pairKeySchema, RELAY_ANSWER_KINDS, signedBytes } =
+const { boxBytes, boxKeySchema, keyIdOf, pairKeySchema, RELAY_ANSWER_KINDS, signedBytes } =
   await import("../../../../../../packages/message/src/index")
 const { BOT_GETS, RELAY_GETS, RELAY_MAX_AGE_MS, RELAY_REPLACED_CLOSE, RELAY_WRITES } =
   await import("../../../../../../api/hono/src/lib/relay/protocol")
@@ -301,7 +301,7 @@ describe("requireSignedWrite, a write from Yard signed by the paired key", () =>
 })
 
 describe("a pair request from the relay", () => {
-  test("waits for the owner's Approve with its key and login, and is answered with the key's fingerprint", async () => {
+  test("waits for the owner's Approve with its key and login, and is answered with the key's fingerprint, with no box key as from a browser or hub made before it", async () => {
     const offered: unknown[] = []
     const { dispatch, reached } = spy()
     const answer = await answerRelay(
@@ -335,6 +335,54 @@ describe("a pair request from the relay", () => {
       [{ at: NOW.toISOString(), id: ID, key: browser.key, login: "owner", type: "pair" }],
       [],
     ])
+  })
+
+  // A box key made for the test alone, ECDH P-256 as the hosted web makes one, and its signature by signer over boxBytes.
+  const boxed = async (signer: CryptoKey) => {
+    const pair = await crypto.subtle.generateKey({ name: "ECDH", namedCurve: "P-256" }, false, [
+      "deriveBits",
+    ])
+    const box = boxKeySchema.parse(await crypto.subtle.exportKey("jwk", pair.publicKey))
+    const sig = await crypto.subtle.sign({ hash: "SHA-256", name: "ECDSA" }, signer, boxBytes(box))
+    return { box, boxSig: Buffer.from(sig).toString("base64url") }
+  }
+
+  // answerRelay's answer to a pair frame with over in place, and what it offered to keys
+  const offering = async (over: Record<string, unknown>) => {
+    const offered: Record<string, unknown>[] = []
+    const answer = await answerRelay(
+      JSON.stringify({
+        at: NOW.toISOString(),
+        id: crypto.randomUUID(),
+        key: browser.key,
+        login: "owner",
+        type: "pair",
+        ...over,
+      }),
+      {
+        ...deps(spy().dispatch),
+        keys: {
+          paired: async () => null,
+          offer: async (pair) => {
+            offered.push(pair)
+            return { ...pair, at: NOW.toISOString(), fingerprint: browser.fingerprint }
+          },
+        },
+      },
+    )
+    return { answer, offered }
+  }
+
+  test("offers the box key the paired key signed, with the request", async () => {
+    const box = await boxed(browser.privateKey)
+    const { answer, offered } = await offering(box)
+    expect([answer?.status, offered.map((pair) => pair.box)]).toEqual([202, [box.box]])
+  })
+
+  test("is refused, and offers nothing, when another key signed its box key", async () => {
+    const other = await browserKey()
+    const { answer, offered } = await offering(await boxed(other.privateKey))
+    expect([answer?.status, offered]).toEqual([403, []])
   })
 
   test("is refused, and held nowhere, for a login other than this Mac's token's or once it is stale", async () => {

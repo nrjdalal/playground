@@ -68,6 +68,15 @@ export const pairKeySchema = z
 
 export type PairKey = z.infer<typeof pairKeySchema>
 
+// The public half of the browser's box key, the ECDH P-256 key the Mac will seal answers to; its JWK names it by the same four members.
+export const boxKeySchema = pairKeySchema
+
+export type BoxKey = PairKey
+
+// The bytes the paired key signs to vouch for its box key, so a box key the hub swaps in never verifies.
+export const boxBytes = (box: BoxKey): Uint8Array<ArrayBuffer> =>
+  new TextEncoder().encode(JSON.stringify(["box-v1", box.x, box.y]))
+
 // base64url with no padding, written out since the browser has no Buffer
 export const base64url = (bytes: ArrayBuffer | Uint8Array): string =>
   btoa(String.fromCharCode(...new Uint8Array(bytes)))

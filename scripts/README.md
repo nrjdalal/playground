@@ -288,6 +288,7 @@ The factory's hooks are in [hooks/README.md](./hooks/README.md).
 - The sync also asks for the skills-table markers back in `AGENTS.md`: leave `AGENTS.md` as it is, since this repo's `skills-manager.ts` writes the tables to `skills/zerostarter/README.md`.
 - Its publish-step files (`auto-release.yml`, `changelog.config.json`, `release-version.ts`, `changelog-manager.ts`, the `changelogen` catalog entry) stay out, since they commit and tag on `canary`; a ship's GitHub release notes still take their shape, rendered at the ship by `bun run release:notes` with no commit (the `release` skill's step 4).
 - In `skills/zerostarter/.sync.json`, each skill that takes the update keeps the entry the sync wrote, so `skills-manager.ts --outdated` reads it as synced rather than edited here.
+- The overlay brings back `skills/zerostarter/runtime-apis/index.md`, ZeroStarter's per-file `node:` inventory, whose rows name its `packages/cli` and `.tests` files: remove it again, since this repo's `runtime-apis` skill lists the imports on demand with `rg`.
 
 ## Run slots
 
@@ -299,6 +300,8 @@ The factory's hooks are in [hooks/README.md](./hooks/README.md).
 - In single-slot mode (`run-slot.single`) the machine holds 4 units across slots 1 and 2, so beside a big run's 3 units only a 1-unit run fits, by design, and a 2-unit waiter waits for the big to end (measured: it started 22.2 s after it arrived, when the big's 20 s hold ended, and the free slot stood idle the whole hold);
   the rule and its 7 Nov window are written in [ops/README.md](ops/README.md#run-slot).
 - A backlog drains spaced: a small run that has waited past `BACKLOG_WAIT` waits for `burst_held` as medium and big runs do, since load5 shows a draining queue's starts only about a minute later, while a fresh small run starts at once; the rule and its 7 Nov burst are in [ops/README.md](ops/README.md#run-slot).
+- A waiting run keeps its queued ticket rather than asking again at a new size, since its place within its class goes with the ticket: its wait takes a unit off its rank every `AGE_STEP` (5 minutes), one aged to a small one's rank or past `AGED` (20 minutes) is pinned, and a new ask starts behind every pinned waiter of its class;
+  a lead's priority pick (`run-slot.priority`) moves it up ([ops/README.md](ops/README.md#run-slot)).
 
 ## A factory script's orphan
 

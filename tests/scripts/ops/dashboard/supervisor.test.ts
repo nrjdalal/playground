@@ -1292,10 +1292,10 @@ bun() {
 echo "$(date -u +%FT%TZ) ask $1 $$ $*" >> ${kept}/runs.log
 shift 2
 case "$1 $2" in "cp "*) step=clone ;; "bun install") step=install ;; *) step=build ;; esac
+trap 'kill $! 2>/dev/null; echo "slot stopped $step" >> ${keptCalls}; exit 143' TERM
 echo "slot $*" >> ${keptCalls}
 code=$(sed -n "s/^$step //p" ${kept}/slot-refuses 2>/dev/null)
 [ -z "$code" ] || { echo "run-slot.sh: refusing the $step" >&2; exit "$code"; }
-trap 'kill $! 2>/dev/null; echo "slot stopped $step" >> ${keptCalls}; exit 143' TERM
 slow=$(sed -n "s/^$step //p" ${kept}/slot-slow 2>/dev/null)
 [ -z "$slow" ] || { sleep "$slow" & wait $!; }
 echo "$(date -u +%FT%TZ) start ops-dashboard $$ run-slot waited=7s" >> ${kept}/runs.log
@@ -1324,6 +1324,9 @@ const slotRun = async (body: string, at: string) => {
   rmSync(join(wt, "node_modules"), { force: true, recursive: true })
   return { code, out: (await new Response(proc.stdout).text()).trim() }
 }
+// A background kill once the clone has queued, its TERM trap set, where a kill one second in found no clone yet at load1 about 88 (#3301); the wait ends with the row's shell, so a clone that never queues leaves no loop to kill a reused pid later
+const killOnceQueued = (target: string) =>
+  `(until grep -q '^slot cp ' ${keptCalls} 2>/dev/null; do builtin kill -0 $$ 2>/dev/null || exit; sleep 0.05; done; kill ${target}) &`
 const stage = join(kept, "staging")
 const cloneFlags = (system: string) => (system === "Darwin" ? "-cR" : "-R --reflink=auto")
 const steps = [
@@ -1433,17 +1436,19 @@ describe("the supervisor's build before the stop queues in run-slot (#1099)", ()
     expect(await keptLines(/^(slot|build|stop)/)).toEqual([...steps, `build ${short(c2)}`, "stop"])
   })
 
+  // the poll that first finds the stack down sends the TERM, read from the calls' order rather than the clock: alive logs each look that finds it down, kill each TERM
   test("a stack that goes down while the clone queues stops the clone by its pid within a poll, and the roll is skipped, nothing stopped", async () => {
     fresh()
     await slotted()
     await Bun.write(join(kept, "slot-slow"), "clone 60\n")
-    const t0 = Date.now()
     const rolled = await slotRun(
-      `(sleep 1; kill $stack) & running=${c1}; roll_to ${c2} canary; echo "$running"`,
+      `alive() { builtin kill -0 "$(cat "$S/$1.pid" 2>/dev/null)" 2>/dev/null || { echo down >> ${keptCalls}; return 1; }; }
+kill() { [ "$1" != -TERM ] || echo term >> ${keptCalls}; builtin kill "$@"; }
+${killOnceQueued("$stack")} running=${c1}; roll_to ${c2} canary; echo "$running"`,
       c1,
     )
-    expect(Date.now() - t0).toBeLessThan(15_000)
     expect(rolled).toEqual({ code: 0, out: c1 })
+    expect((await keptLines(/^(down|term)$/)).slice(0, 2)).toEqual(["down", "term"])
     expect(await keptLines(/^(slot|build|stop|serve)/)).toEqual([steps[0], "slot stopped clone"])
     expect(await keptLines(/^say roll to/)).toEqual([
       `say roll to ${short(c2)} skipped: the stack went down during prebuild's clone, so the supervisor stopped it; trying again at the next tick`,
@@ -1461,7 +1466,7 @@ describe("the supervisor's build before the stop queues in run-slot (#1099)", ()
     const trap = script.match(/^trap 'say "supervisor stopping".*$/m)?.[0]
     if (!trap) throw new Error("the supervisor's stop trap is gone from supervisor.sh")
     const rolled = await slotRun(
-      `${trap}\nstop_all() { sleep 0.5; echo stop >> ${keptCalls}; kill $stack 2>/dev/null; }\n(sleep 1; kill -TERM $$) & running=${c1}; roll_to ${c2} canary`,
+      `${trap}\nstop_all() { sleep 0.5; echo stop >> ${keptCalls}; kill $stack 2>/dev/null; }\n${killOnceQueued("-TERM $$")} running=${c1}; roll_to ${c2} canary`,
       c1,
     )
     expect(rolled.code).toBe(0)
@@ -1478,7 +1483,7 @@ describe("the supervisor's build before the stop queues in run-slot (#1099)", ()
     await slotted()
     await Bun.write(join(kept, "slot-slow"), "clone 60\n")
     const rolled = await slotRun(
-      `(sleep 1; kill $stack) & running=${c1}; roll_to ${c2} canary
+      `${killOnceQueued("$stack")} running=${c1}; roll_to ${c2} canary
 rm ${kept}/slot-slow; sleep 300 & stack=$!; echo $stack > ${kept}/dashboard-dev.pid; echo $stack > ${kept}/dashboard-web.pid
 roll_to ${c2} canary; echo "$running"`,
       c1,
