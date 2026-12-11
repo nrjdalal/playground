@@ -1297,6 +1297,8 @@ echo "$(date -u +%FT%TZ) start ops-dashboard $$ run-slot waited=7s" >> ${kept}/r
   chmodSync(join(kept, "ops", "notify.sh"), 0o755)
   Bun.spawnSync(["mkdir", "-p", join(wt, "node_modules")])
 }
+// the script's own roll focus times, as none on a script that holds none yet
+const rollFocusTimes = (script.match(/^ROLL_FOCUS_\w+=.*$/gm) ?? []).join("\n")
 const slotRun = async (body: string, at: string) => {
   git(wt, "reset", "-q", "--hard", at)
   git(wt, "worktree", "prune")
@@ -1304,7 +1306,7 @@ const slotRun = async (body: string, at: string) => {
     [
       "bash",
       "-c",
-      `D=${dashboardDir}\n${prebuilt}\nOPS=${kept}/ops RS=${kept}/run-slot.sh RUNS=${kept}/runs.log PREBUILD_SLOW=1200 PREBUILD_POLL=0.2 ROLL_FOCUS_AFTER=1800\nsleep 300 & stack=$!; echo $stack > ${kept}/dashboard-dev.pid; echo $stack > ${kept}/dashboard-web.pid\n${body}\nrc=$?; kill $stack 2>/dev/null; exit $rc`,
+      `D=${dashboardDir}\n${prebuilt}\nOPS=${kept}/ops RS=${kept}/run-slot.sh RUNS=${kept}/runs.log PREBUILD_SLOW=1200 PREBUILD_POLL=0.2\n${rollFocusTimes}\nsleep 300 & stack=$!; echo $stack > ${kept}/dashboard-dev.pid; echo $stack > ${kept}/dashboard-web.pid\n${body}\nrc=$?; kill $stack 2>/dev/null; exit $rc`,
     ],
     { cwd: wt, stdout: "pipe" },
   )
