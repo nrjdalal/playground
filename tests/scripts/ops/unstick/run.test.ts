@@ -695,6 +695,36 @@ print(json.dumps({"alerts": [a for a in alerts if a["kind"] == "slot-stuck"], "s
     expect(await queue(true)).toBeNull()
   })
 
+  // issue 3553: can-take took the lanes verdict another waiter wrote 14 s before (open), so it counted slots 3 and 4 open and said could-take, while the head's own look read the lanes shut and its 2 units fit no slot
+  test("names no-fit for a head whose 2 units fit no slot while another waiter's fresh verdict reads the lanes open", async () => {
+    const config = scratch()
+    const ops = join(config, "playground", "ops")
+    const { bin } = machine({ pressure: 4 })
+    mkdirSync(join(ops, "run-slot.waiters"), { recursive: true })
+    mkdirSync(join(ops, "run-slot-2"))
+    writeFileSync(
+      join(ops, "run-slot-2.holder"),
+      `worker-s ${process.pid} 2026-12-11T13:14:00Z 2 medium\n`,
+    )
+    writeFileSync(join(ops, "run-slot.lanes"), "open\n")
+    const head = join(ops, "run-slot.waiters", `1-${process.pid}-worker-m`)
+    writeFileSync(head, "s2 22 2 medium\n")
+    const pinned = Date.now() / 1000 - 1300
+    utimesSync(head, pinned, pinned)
+    const now = Date.now() / 1000
+    const state = { slot_free: { since: now - 200, ticket: `1${process.pid}` } }
+    const alert = (await callWith(
+      { PATH: `${bin}:${process.env.PATH}`, RUN_SLOT_SIZE: "medium" },
+      config,
+      "slot_stuck",
+      state,
+      now,
+    )) as { case: string; line: string }
+    expect(alert.case).toBe("no-fit")
+    expect(alert.line).toContain("its 2 units fit no open slot")
+    expect(alert.line).not.toContain("could take")
+  })
+
   // issue 1216: can-take read the session's size, so a pinned big head read as a medium paged while its own 3 units could not fit;
   // issue 1416: the free slot no waiter fits is named, with the head's own ticket units, and carries no "could take it" line
   test("names the free slot no waiter fits, with the head's own ticket units", async () => {
@@ -1347,13 +1377,43 @@ describe("ops-unstick's slot alerts", () => {
     const jobs = [
       { inside: false, kind: "dev stack", pid: "101", where: "pg-2088-usage-bars" },
       { inside: false, kind: "dev stack", pid: "102", where: "pg-2090-question-red-flash" },
-      { inside: true, kind: "suite", pid: "103", where: "review-2112" },
+      { inside: false, kind: "dev stack", pid: "103", where: "pg-2112-review-stack" },
+      { inside: true, kind: "suite", pid: "107", where: "review-2112" },
     ]
     expect(await call(scratch(), "slot_alerts", jobs, 2, at)).toEqual([
       {
         at,
         kind: "heavy-jobs",
-        line: "3 heavy jobs at once (cap 2): pg-2088-usage-bars dev stack, pg-2090-question-red-flash dev stack, review-2112 suite",
+        line: "3 heavy jobs outside run-slot at once (cap 2): pg-2088-usage-bars dev stack, pg-2090-question-red-flash dev stack, pg-2112-review-stack dev stack",
+        name: "machine",
+        since: at,
+      },
+    ])
+  })
+
+  // issue 3556: run-slot admits its own runs by load units, so a drain of suites it holds is its own load, never past the cap; the cap counts the heavy jobs outside it
+  test("six suites run-slot holds raise no heavy-jobs alert", async () => {
+    const jobs = Array.from({ length: 6 }, (_, i) => ({
+      inside: true,
+      kind: "suite",
+      pid: `${110 + i}`,
+      where: `pg-35${50 + i}-drain`,
+    }))
+    expect(await call(scratch(), "slot_alerts", jobs, 2, at)).toEqual([])
+  })
+
+  test("heavy jobs outside run-slot past the cap still raise heavy-jobs", async () => {
+    const jobs = [
+      { inside: false, kind: "dev stack", pid: "121", where: "pg-3551-signin-warm" },
+      { inside: false, kind: "dev stack", pid: "122", where: "pg-3524-cold-wedge" },
+      { inside: false, kind: "ci job", pid: "123", where: "mac-runner" },
+      { inside: true, kind: "suite", pid: "124", where: "review-3551" },
+    ]
+    expect(await call(scratch(), "slot_alerts", jobs, 2, at)).toEqual([
+      {
+        at,
+        kind: "heavy-jobs",
+        line: "3 heavy jobs outside run-slot at once (cap 2): pg-3551-signin-warm dev stack, pg-3524-cold-wedge dev stack, mac-runner ci job",
         name: "machine",
         since: at,
       },
@@ -1391,14 +1451,15 @@ describe("ops-unstick's slot alerts", () => {
     expect(await call(scratch(), "slot_alerts", jobs, 2, at)).toEqual([])
     const more = [
       ...jobs,
-      { inside: true, kind: "suite", pid: "105", where: "review-2112" },
-      { inside: true, kind: "suite", pid: "106", where: "review-2113" },
+      { inside: false, kind: "dev stack", pid: "105", where: "pg-2112-review-stack" },
+      { inside: false, kind: "dev stack", pid: "106", where: "pg-2113-review-stack" },
+      { inside: true, kind: "suite", pid: "108", where: "review-2113" },
     ]
     expect(await call(scratch(), "slot_alerts", more, 2, at)).toEqual([
       {
         at,
         kind: "heavy-jobs",
-        line: "3 heavy jobs at once (cap 2): mac-runner ci job, review-2112 suite, review-2113 suite",
+        line: "3 heavy jobs outside run-slot at once (cap 2): mac-runner ci job, pg-2112-review-stack dev stack, pg-2113-review-stack dev stack",
         name: "machine",
         since: at,
       },
