@@ -19,6 +19,8 @@ One new comment per round, never an edit of an earlier one: the record of what w
 ## ReviewBot · round <r>: <s>/5 at <sha7> · <b> blocking, <f> should-fix, <k> nits
 ```
 
+This header is a contract the readers parse (`packages/config/src/verdicts.ts`, `state.ts`, the ops sweep and the label workflow): every verdict, ZeroStarter's included, opens `## ReviewBot · round <r>` or, for a tester, `## TesterBot · PASS`. The readers also accept the plain `## Review` and `## Tester` forms a ZeroStarter reviewer once posted.
+
 On an outside author's PR, the verdict also carries three lines: need (do we need it), hit (do we hit the problem it fixes, with evidence) and factory (does it upgrade or degrade the factory, and why).
 
 A 5/5 on a PR that changes a check judging it carries one line of its own per such path, after you have read that change as a check change: a CI workflow or action, the gate code, the refused-forms harness, or a refused-forms file the diff deletes a line from or renames away, as `packages/scripts/src/pr-merge/README.md`'s `checks` gate lists them. `pr:merge`'s `checks` gate reads these lines and refuses while one path is unnamed:
@@ -42,7 +44,7 @@ Fill the verdict file's blanks with Edit or Write, each fill a call of its own, 
 
 With each verdict, first give its `Review • <s>/5` label its score's color, which creates the label when missing and recolors it otherwise: `gh label create 'Review • <s>/5' -R <repo> --color <hex> --force`, `<hex>` being the table's color without its `#`, written in the command itself.
 Then set the PR's `Review • <s>/5` label and remove any other `Review • ` label, over REST as the verdict posts (`gh api repos/<repo>/issues/<n>/labels -f 'labels[]=Review • <s>/5'`, then `gh api -X DELETE repos/<repo>/issues/<n>/labels/<label>` for each other, its name URL-encoded: `Review%20%E2%80%A2%203%2F5`), so the labels carry the newest score alone. On an extension repository's PR, where `no-extension-repo-write` refuses that escaped DELETE, remove each other one with `gh pr edit <n> -R <repo> --remove-label 'Review • 3/5'`, its name written plain, which it passes as conversation.
-A push to the PR takes every `Review • ` label off (`.github/workflows/auto-review-label.yml`) unless a verdict already names the new head, so each verdict sets its label again at the head it scores.
+In Playground, a push to the PR takes every `Review • ` label off (`.github/workflows/auto-review-label.yml`) unless a verdict already names the new head; in ZeroStarter, its auto-labeler takes only the `Review • 5/5` label off. Either way, each verdict sets its label again at the head it scores.
 
 | Label          | Color     |
 | -------------- | --------- |

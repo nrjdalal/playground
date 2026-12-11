@@ -360,6 +360,14 @@ describe("the tester gate holds a web/next diff for its tester's PASS at the hea
     })
   })
 
+  test("a plain Review 5/5 and Tester PASS at the head pass both gates", () => {
+    const comments = [
+      said("## Review · round 2: 5/5 at 69a6a4c · 0 blocking"),
+      said("## Tester · PASS at 69a6a4c · both shots attached"),
+    ]
+    expect(failing({ comments, files: ui })).toEqual([])
+  })
+
   test.each([
     ["no verdict", [review()]],
     ["a FAIL at the head", [review(), tester("FAIL")]],
