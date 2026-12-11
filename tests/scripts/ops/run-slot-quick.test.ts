@@ -29,9 +29,10 @@ describe("a waiter that has waited 20 minutes", () => {
     expect(await m.waits("worker-m", { RUN_SLOT_SIZE: "medium" })).toBe(true)
   })
 
+  // PG-3398: a 3-unit ticket is pinned once its wait ranks it small, at 10 minutes, so one at 9 is still unpinned
   test("while one that has waited less lets a run that fits go", async () => {
     const m = held()
-    m.ticket(1, "worker-big", "s2 23 3 big", 19 * 60)
+    m.ticket(1, "worker-big", "s2 23 3 big", 9 * 60)
     expect(await m.runs("worker-m", { RUN_SLOT_SIZE: "medium" })).toBe(true)
   })
 })
