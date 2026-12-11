@@ -4,7 +4,14 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 
 import { reposOf } from "../../../packages/scripts/src/trace-count/kinds"
-import { FIGURE, publicDraftHit, publicRefusal } from "../../../scripts/hooks/public-draft"
+import {
+  FIGURE,
+  orgDraftHit,
+  orgRefusal,
+  publicDraftHit,
+  publicRefusal,
+  SIGNATURE,
+} from "../../../scripts/hooks/public-draft"
 import { originCheckout } from "../../machine"
 import { storeWith } from "./render-set"
 
@@ -166,6 +173,67 @@ describe("publicDraftHit", () => {
   })
 })
 
+// A colleague's draft goes out in the owner's own voice, so it signs as no tool and names no session (PG-2353).
+const COLLEAGUE = "hi Merritt, the export fix is on staging, can you try it today?"
+const SIGNED_REFUSAL =
+  'a draft to a colleague goes out in the owner\'s own voice, signed by no tool and naming no session, and this one holds "Sent via", a signature line. Write it as the owner would, with no signature line, then post again.'
+
+describe("a signature is a short line of its own opening with Sent by, via or from", () => {
+  test.each(["Sent by my assistant", "_Sent via the desk_", "- sent from the board", "*Sent by*"])(
+    "catches %p",
+    (line) => {
+      expect(SIGNATURE.test(`${COLLEAGUE}\n\n${line}`)).toBe(true)
+    },
+  )
+
+  test.each([
+    "The file sent by the vendor had two rows.",
+    "Sent by the vendor, the file had two rows.",
+    "It was sent via email this morning.",
+  ])("passes %p", (line) => {
+    expect(SIGNATURE.test(`${COLLEAGUE}\n${line}`)).toBe(false)
+  })
+})
+
+describe("orgDraftHit", () => {
+  const hit = (text: string) => orgDraftHit(text, { PLAYGROUND_DATA_DIR: data }, scratch)
+
+  test.each([
+    ["Sent by", "a signature line", `${COLLEAGUE}\n\nSent by my assistant`],
+    ["quillforge", "a factory term (a tool's or a session's name)", `${COLLEAGUE}\n\n- quillforge`],
+    [
+      "zq7v2k-worker",
+      "a factory term (a tool's or a session's name)",
+      `${COLLEAGUE} zq7v2k-worker checked it.`,
+    ],
+    [
+      "worker-envy",
+      "a factory term (a tool's or a session's name)",
+      `${COLLEAGUE} worker-envy checked it.`,
+    ],
+  ])("catches %p as %s", async (found, what, text) => {
+    expect(await hit(text)).toEqual({ hit: { found, what } })
+  })
+
+  test("passes a colleague's draft in the owner's voice, a work figure and Sent by mid-line included", async () => {
+    expect(await hit(`${COLLEAGUE} I merged 12 PRs; the file sent by the vendor is fine.`)).toEqual(
+      {},
+    )
+  })
+
+  test("refuses, as the guards do, when the terms list cannot be read", async () => {
+    const broken = join(scratch, "broken-terms")
+    storeWith(broken, { "playground-terms.json": "{ not json" })
+    const checked = await orgDraftHit(COLLEAGUE, { PLAYGROUND_DATA_DIR: broken }, scratch)
+    expect(checked.refusal).toContain("no-playground-leak hook refused this call")
+    expect(checked.hit).toBeUndefined()
+  })
+
+  test("orgRefusal names the words it found and the owner's voice", () => {
+    expect(orgRefusal({ found: "Sent via", what: "a signature line" })).toBe(SIGNED_REFUSAL)
+  })
+})
+
 describe("run as a child with the text as its argument", () => {
   const child = async (...args: string[]) => {
     const proc = Bun.spawn([process.execPath, "--no-env-file", SCRIPT, ...args], {
@@ -182,9 +250,19 @@ describe("run as a child with the text as its argument", () => {
   test("exits 2 with the refusal for a figure, 0 for the owner's words, and 1 with its usage for no text", async () => {
     expect(await child("I merged 12 PRs.")).toEqual({ code: 2, stderr: FIGURE_REFUSAL })
     expect(await child(OWN_WORDS)).toEqual({ code: 0, stderr: "" })
-    expect(await child()).toEqual({
+    const usage = {
       code: 1,
-      stderr: "usage: bun --no-env-file scripts/hooks/public-draft.ts <text>",
+      stderr: "usage: bun --no-env-file scripts/hooks/public-draft.ts [--org] <text>",
+    }
+    expect(await child()).toEqual(usage)
+    expect(await child("--org")).toEqual(usage)
+  })
+
+  test("with --org first, exits 2 with the refusal for a signed colleague's draft and 0 for one in the owner's voice", async () => {
+    expect(await child("--org", `${COLLEAGUE}\n_Sent via the desk_`)).toEqual({
+      code: 2,
+      stderr: SIGNED_REFUSAL,
     })
+    expect(await child("--org", COLLEAGUE)).toEqual({ code: 0, stderr: "" })
   })
 })

@@ -1,4 +1,4 @@
-// The public-draft check, which `bun run ask new` and `edit` run on a draft with no link, a public post's (publicDraftRefusal in api/hono/src/lib/dashboard/public-draft.ts): `bun --no-env-file scripts/hooks/public-draft.ts <text>` exits 2 printing the refusal while the text holds a work figure (a count beside PR, pull request, commit or session) or an internal name, which the public rule keeps out of a public post, and 0 when it holds neither. The names come from the two leak guards' own finders (no-playground-leak's terms, roster and skills, and no-public-leak's kinds), so each name has one list; a ticket or PR number and the settings' repositories are this check's own. The refusal names the kind of text and its fix, never the text, and a list that cannot be read refuses as the guards do.
+// The public-draft check, which `bun run ask new` and `edit` run on a draft with no link, a public post's (publicDraftRefusal in api/hono/src/lib/dashboard/public-draft.ts): `bun --no-env-file scripts/hooks/public-draft.ts <text>` exits 2 printing the refusal while the text holds a work figure (a count beside PR, pull request, commit or session) or an internal name, which the public rule keeps out of a public post, and 0 when it holds neither. The names come from the two leak guards' own finders (no-playground-leak's terms, roster and skills, and no-public-leak's kinds), so each name has one list; a ticket or PR number and the settings' repositories are this check's own. The refusal names the kind of text and its fix, never the text, and a list that cannot be read refuses as the guards do. With `--org` first it reads a colleague's draft, one with a link, which goes out in the owner's own voice, and exits 2 naming the signature line or factory term it holds (orgDraftHit).
 import "../../packages/env/src/aliases"
 import { dataDir } from "../../packages/env/src/data-dir"
 import {
@@ -92,14 +92,46 @@ export async function publicDraftHit(
   return {}
 }
 
+// A signature: a short line of its own that opens with Sent by, Sent via or Sent from, past any markdown or dash around it, so the words mid-sentence pass.
+export const SIGNATURE =
+  /^[^\p{L}\p{N}\n]*(sent (?:by|via|from))(?: [^\n.,;:!?]{1,40})?[^\p{L}\p{N}\n]*$/imu
+export type Found = { found: string; what: string }
+
+// What `bun run ask` says of a colleague's draft that signs or names the factory: the matched words and the owner's voice.
+export const orgRefusal = ({ found, what }: Found): string =>
+  `a draft to a colleague goes out in the owner's own voice, signed by no tool and naming no session, and this one holds "${found}", ${what}. Write it as the owner would, with no signature line, then post again.`
+
+// The first signature line or factory term (no-playground-leak's terms, roster and skills, the guard's own pattern) in a colleague's draft, or the refusal of a list that cannot be read.
+export async function orgDraftHit(
+  text: string,
+  environment: Environment = process.env,
+  checkout?: string,
+  lists?: string,
+): Promise<{ hit: Found; refusal?: undefined } | { hit?: undefined; refusal?: string }> {
+  const signed = SIGNATURE.exec(text)?.[1]
+  if (signed) return { hit: { found: signed, what: "a signature line" } }
+  const terms = await factoryTerms(environment, checkout, lists)
+  if (terms.refusal !== undefined) return { refusal: terms.refusal }
+  const term = terms.pattern.exec(text)?.[0]
+  return term ? { hit: { found: term, what: "a factory term (a tool's or a session's name)" } } : {}
+}
+
 if (import.meta.main) {
-  const [text, ...extra] = process.argv.slice(2)
+  const args = process.argv.slice(2)
+  const org = args[0] === "--org"
+  const [text, ...extra] = org ? args.slice(1) : args
   if (text === undefined || extra.length > 0) {
-    console.error("usage: bun --no-env-file scripts/hooks/public-draft.ts <text>")
+    console.error("usage: bun --no-env-file scripts/hooks/public-draft.ts [--org] <text>")
     process.exit(1)
   }
-  const checked = await publicDraftHit(text)
-  const reason = checked.refusal ?? (checked.hit ? publicRefusal(checked.hit) : undefined)
+  const checked = org ? await orgDraftHit(text) : await publicDraftHit(text)
+  const reason =
+    checked.refusal ??
+    (checked.hit === undefined
+      ? undefined
+      : "found" in checked.hit
+        ? orgRefusal(checked.hit)
+        : publicRefusal(checked.hit))
   if (reason !== undefined) {
     console.error(reason)
     process.exit(2)

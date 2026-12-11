@@ -38,7 +38,7 @@ import {
   staleItems,
 } from "@/lib/dashboard/inbox"
 import { keepAttachments } from "@/lib/dashboard/inbox-attachments"
-import { publicDraftRefusal } from "@/lib/dashboard/public-draft"
+import { draftRefusal } from "@/lib/dashboard/public-draft"
 import { linkShipPrs, repoOfRemote } from "@/lib/dashboard/ship-links"
 import { whatsappAnswer } from "@/lib/dashboard/whatsapp-answer"
 import { livePair, mainCheckoutOf, othersLiveDashboard } from "@/lib/dev/launch"
@@ -46,7 +46,7 @@ import { org } from "@/lib/org"
 import { checkoutMismatch, locate, prove } from "@/lib/sessions/guard"
 import { dataDir } from "@/lib/sessions/paths"
 
-// The one way into Playground's Inbox: `bun run ask new < item.json` posts a decision, a draft or an update and prints its id (its #iN tag on stderr), an update titled as one of its poster's an edit still takes editing that card in place (postOrEdit); `edit <id|#iN> < item.json` replaces the poster's own item's title and preview in place until it closes, checked as new checks it; both fill `{now}` with the time they post at and refuse a measured or now time ahead of the clock, and a draft with no link, a public post's, whose text holds a work figure or an internal name (the public rule); `open [--from <session>] [--since <iso time>] [--until <iso time>] [--awake] [--json]` lists the open items, oldest first, those posted in that window alone when given, each marked when the owner archived it or put it off with Later, which --awake leaves out, each whole with its view as one JSON line with --json, so a poster names one on the same thing rather than posting it twice; `get <id|#iN>` prints the item, the owner's answer and Archive or Later view included, and the option the owner picked and that view on stderr, and `--ack` marks that answer read, so the Dashboard shows it reached the poster, closing a deny, a clear, a discard or a provided secret; `ack <id>` closes it once carried out, a go with `--link` (where it landed) or `--no-link "<why>"`; `settle <id>` closes the poster's own open item once it is decided another way; `resolve <id> --by <you>` closes the poster's own update once it has settled; `pin <id|#iN>` pins an item to the top of its tab unless the owner unpinned it, and `unpin <id|#iN>` takes a pin off; `stale` lists the answers no poster has closed, for ops-sweep; `whatsapp <file>` records the owner's answer from WhatsApp, a file ops-wa wrote in its own folder (whatsapp-answer.ts); `example <kind>` prints an ask to start from, and `new` hints at that shape when an ask is one block of prose, labels no options, names a PR, a tracker ID or a commit with no link on its line, or holds a code line too wide for the card, and both refuse a progress block whose line does not read (progressRefusal). See `.agents/dashboard/asks.md` for the fields.
+// The one way into Playground's Inbox: `bun run ask new < item.json` posts a decision, a draft or an update and prints its id (its #iN tag on stderr), an update titled as one of its poster's an edit still takes editing that card in place (postOrEdit); `edit <id|#iN> < item.json` replaces the poster's own item's title and preview in place until it closes, checked as new checks it; both fill `{now}` with the time they post at and refuse a measured or now time ahead of the clock, a draft with no link, a public post's, whose text holds a work figure or an internal name (the public rule), and a draft with a link, a colleague's in the owner's own voice, whose text holds a signature line or a factory term; `open [--from <session>] [--since <iso time>] [--until <iso time>] [--awake] [--json]` lists the open items, oldest first, those posted in that window alone when given, each marked when the owner archived it or put it off with Later, which --awake leaves out, each whole with its view as one JSON line with --json, so a poster names one on the same thing rather than posting it twice; `get <id|#iN>` prints the item, the owner's answer and Archive or Later view included, and the option the owner picked and that view on stderr, and `--ack` marks that answer read, so the Dashboard shows it reached the poster, closing a deny, a clear, a discard or a provided secret; `ack <id>` closes it once carried out, a go with `--link` (where it landed) or `--no-link "<why>"`; `settle <id>` closes the poster's own open item once it is decided another way; `resolve <id> --by <you>` closes the poster's own update once it has settled; `pin <id|#iN>` pins an item to the top of its tab unless the owner unpinned it, and `unpin <id|#iN>` takes a pin off; `stale` lists the answers no poster has closed, for ops-sweep; `whatsapp <file>` records the owner's answer from WhatsApp, a file ops-wa wrote in its own folder (whatsapp-answer.ts); `example <kind>` prints an ask to start from, and `new` hints at that shape when an ask is one block of prose, labels no options, names a PR, a tracker ID or a commit with no link on its line, or holds a code line too wide for the card, and both refuse a progress block whose line does not read (progressRefusal). See `.agents/dashboard/asks.md` for the fields.
 const USAGE = `usage: bun run ask new [--thread <id>] < item.json
                                                 posts an inbox item from JSON on stdin, prints its id
                                                 options and approve/deny labels go in plain words (the plain-words skill)
@@ -82,6 +82,9 @@ const USAGE = `usage: bun run ask new [--thread <id>] < item.json
                                                 they post at; a "measured" or "now" time ahead of the clock is refused
                                                 a draft with no link is a public post's: one whose text holds a work
                                                 figure or an internal name is refused (playground rules public)
+                                                a draft with a link goes out in the owner's own voice: one
+                                                holding a signature line (Sent by, Sent via) or a factory term
+                                                (the tool's or a session's name) is refused, naming it
                                                 a \`\`\`progress block draws bars at the card's width, one
                                                 name | percent | what's going on | ETA | state a line, the state
                                                 optional: active, done, held or waiting (active draws in colour,
@@ -306,9 +309,9 @@ if (command === "new" || command === "edit") {
     const refusal = progressCardRefusal(input, await inflightCard(db, ledger), ledger)
     if (refusal) fail(refusal)
   }
-  // a draft with no link is a public post's, which goes out in the owner's own words alone (the public rule): scripts/hooks/public-draft.ts reads it with the leak guards' own finders, as a child
-  const publicLeak = await publicDraftRefusal(input)
-  if (publicLeak) fail(publicLeak)
+  // a draft with no link is a public post's, which goes out in the owner's own words alone (the public rule), and one with a link a colleague's, in the owner's own voice, signed by no tool and naming no session: scripts/hooks/public-draft.ts reads either with the leak guards' own finders, as a child
+  const leak = await draftRefusal(input)
+  if (leak) fail(leak)
   for (const hint of shapeHints(input)) {
     console.error(
       hint.kind === "prose"
