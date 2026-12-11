@@ -181,6 +181,8 @@ On a PR that changes code, show the real code change first. Open with the code-o
 </details>
 `````
 
+A script that fills it passes each value through a function, `.replace(p, () => v)`, since a string value reads `$&` (here in `$&nbsp;`) as the matched text.
+
 Leave out tests, docs and comment-only files. Refresh the section after each push that touches code.
 
 ### Evidence

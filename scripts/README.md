@@ -300,6 +300,8 @@ The factory's hooks are in [hooks/README.md](./hooks/README.md).
 - In single-slot mode (`run-slot.single`) the machine holds 4 units across slots 1 and 2, so beside a big run's 3 units only a 1-unit run fits, by design, and a 2-unit waiter waits for the big to end (measured: it started 22.2 s after it arrived, when the big's 20 s hold ended, and the free slot stood idle the whole hold);
   the rule and its 7 Nov window are written in [ops/README.md](ops/README.md#run-slot).
 - A backlog drains spaced: a small run that has waited past `BACKLOG_WAIT` waits for `burst_held` as medium and big runs do, since load5 shows a draining queue's starts only about a minute later, while a fresh small run starts at once; the rule and its 7 Nov burst are in [ops/README.md](ops/README.md#run-slot).
+- A waiting run keeps its queued ticket rather than asking again at a new size, since its place within its class goes with the ticket: its wait takes a unit off its rank every `AGE_STEP` (5 minutes), one aged to a small one's rank or past `AGED` (20 minutes) is pinned, and a new ask starts behind every pinned waiter of its class;
+  a lead's priority pick (`run-slot.priority`) moves it up ([ops/README.md](ops/README.md#run-slot)).
 
 ## A factory script's orphan
 

@@ -22,7 +22,7 @@ export const gateSettings = defineSettings({
   "gates.reviewReserve": {
     default: 0.125,
     description:
-      "The share of the load gate's line a small worker keeps back for reviewers and testers, so a held review starts first; set it under gates.smallReserve, or a small worker's line falls below a medium one's.",
+      "The share of the load gate's line a small worker keeps back for reviewers and testers, so a held review starts first; keep gates.smallLoadMult times one less it over one less gates.smallReserve, or a small worker's line falls below a medium one's.",
     schema: z.number().min(0).lt(1),
   },
   "gates.sessionCap": {
@@ -30,6 +30,12 @@ export const gateSettings = defineSettings({
     description:
       "The live workers, reviewers and testers in the roster a new one starts under, so the floor keeps to the cap the factory runs to; 0 caps nothing.",
     schema: z.number().int().min(0),
+  },
+  "gates.smallLoadMult": {
+    default: 2.2,
+    description:
+      "The multiple of the cores a small start's load line sits at, since a small start adds tokens rather than CPU while every heavy run queues in run-slot; medium and big starts keep the cores' own line.",
+    schema: z.number().positive(),
   },
   "gates.smallReserve": {
     default: 0.25,
