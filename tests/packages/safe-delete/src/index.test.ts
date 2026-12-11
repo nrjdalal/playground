@@ -2319,8 +2319,18 @@ describe("a session's own settings files", () => {
       "factory-settings-sandbox-closed-400k-memory-a4b5c6-worker.json",
       "factory-settings-sandbox-closed-400k.json",
       "factory-settings-manager-400k.json",
+      `factory-settings-400k-${opts.session}.json`,
+      `factory-settings-manager-400k-${opts.session}.json`,
     ])
       expect(isProtected(file(join(data, name), "{}"), roots, opts.session)).toBeString()
+  })
+
+  test("only the memory form goes without a sandbox tag, so session memory-foo never reads foo's memory file as its own", () => {
+    const roots = machine()
+    const data = join(roots.home, ".playground")
+    const foos = file(join(data, "factory-settings-400k-memory-foo.json"), "{}")
+    expect(isProtected(foos, roots, "memory-foo")).toBeString()
+    expect(isProtected(foos, roots, "foo")).toBeNull()
   })
 
   test("a --sandbox session's memory note goes, as the untagged one's does", () => {
