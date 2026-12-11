@@ -2342,4 +2342,56 @@ describe("a paste Claude Code draws late", () => {
     }
     expect(took).toEqual([FIRST, SECOND])
   })
+
+  // an Inbox answer behind an earlier paste not yet shown is marked behind, so its card reads queued and its follow-up sends it once the earlier one shows; a draft in the box is not
+  test("a message held behind an earlier unshown paste is marked behind, and a draft is not", async () => {
+    const { deps } = lateClaude(12)
+    const first = await deliver(
+      { actor, id: "44444444-5555-4666-8777-000000000001", text: FIRST, to: "dispatcher" },
+      deps,
+    )
+    expect(first).toMatchObject({ code: "QUEUED", ok: false })
+    const answer = {
+      actor,
+      id: "44444444-5555-4666-8777-000000000002",
+      text: SECOND,
+      to: "dispatcher",
+    }
+    expect(await deliver(answer, deps)).toMatchObject({
+      behind: true,
+      code: "INPUT_NOT_EMPTY",
+      ok: false,
+    })
+    const draft = fakes(board())
+    draft.deps.readScreen = async () => screen("❯ a draft")
+    const held = await deliver({ actor, text: "hi", to: "dispatcher" }, draft.deps)
+    expect(held).toMatchObject({ code: "INPUT_NOT_EMPTY", ok: false })
+    expect(held).not.toHaveProperty("behind")
+  })
+
+  // the answer's follow-up and a Retry may send it under its one id in the same tick once the earlier paste shows: it is typed once
+  test("two sends of one held answer under its id, once the earlier paste shows, type it once", async () => {
+    const { deps, took } = lateClaude(12)
+    const firstId = "44444444-5555-4666-8777-000000000003"
+    const first = await deliver({ actor, id: firstId, text: FIRST, to: "dispatcher" }, deps)
+    const queuedAt = first.ok ? undefined : first.queuedAt
+    const answer = {
+      actor,
+      id: "44444444-5555-4666-8777-000000000004",
+      text: SECOND,
+      to: "dispatcher",
+    }
+    expect(await deliver(answer, deps)).toMatchObject({ behind: true })
+    for (let tries = 0; tries < 20; tries++) {
+      const shown = await deliver(
+        { actor, id: firstId, queuedAt, text: FIRST, to: "dispatcher" },
+        deps,
+      )
+      if (shown.ok) break
+    }
+    const [one, two] = await Promise.all([deliver(answer, deps), deliver(answer, deps)])
+    expect(one).toMatchObject({ ok: true })
+    expect(two).toMatchObject({ ok: true })
+    expect(took).toEqual([FIRST, SECOND])
+  })
 })
