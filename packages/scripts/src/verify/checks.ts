@@ -354,7 +354,7 @@ export class Browser {
   }
 
   // Signs the browser in through a form posted from the web origin, so its cookie lands as a person's would; it posts from robots.txt, since / goes on to /dashboard, whose first-run pane signs the owner in by itself.
-  async signIn({ api, web }: Target): Promise<void> {
+  async signIn({ api, web }: Target, _warm?: Warm): Promise<void> {
     await this.run("open", `${web}/robots.txt`)
     await this.eval(
       `(() => { const form = Object.assign(document.createElement("form"), { method: "POST", action: ${JSON.stringify(`${api}/api/agents/sign-in-as`)} }); document.body.append(form); form.submit(); return true })()`,
