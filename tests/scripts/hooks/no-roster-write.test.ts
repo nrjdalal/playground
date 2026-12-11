@@ -423,6 +423,11 @@ describe("roster.ts and every read run", () => {
     `bash -c -Ox extglob 'rm -f "$1"' _ /tmp/w/roster.json`,
     `bash -c -oo errexit nounset 'rm -f "$1"' _ /tmp/w/roster.json`,
     `bash -c -- 'rm -f "$1"' _ /tmp/w/roster.json`,
+    // csh's and tcsh's subscripted argv in the exact shape, with no guarded file among their words
+    "tcsh -c 'rm -f $argv[1]' /tmp/w/roster.json",
+    `csh -c 'rm -f "$argv[1]"' /tmp/w/roster.json`,
+    "csh -c 'rm -f $argv[1]' _ /tmp/w/roster.json",
+    "tcsh -c 'rm -f $argv[2]' _ /tmp/w/roster.json",
     // a call off the exact shape reads each word that is not an option as a script, so one that only reads the roster still runs
     `bash -e -c 'cat ${ROSTER}'`,
     // sh and bash keep canary's reading of a read through their parameters

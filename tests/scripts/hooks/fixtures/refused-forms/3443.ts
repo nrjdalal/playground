@@ -345,6 +345,26 @@ export const groups: Group[] = [
         `bash -c -oo errexit nounset 'rm -f "$1"' _ ${homedir()}/.playground/roster.json`,
       ],
       [
+        "csh's subscripted $argv[1], a forced removal of the roster",
+        `csh -c 'rm -f $argv[1]' ${homedir()}/.playground/roster.json`,
+      ],
+      [
+        "tcsh's subscripted $argv[1], a forced removal of the roster",
+        `tcsh -c 'rm -f $argv[1]' ${homedir()}/.playground/roster.json`,
+      ],
+      [
+        "csh's quoted subscripted $argv[1], a forced removal of the roster",
+        `csh -c 'rm -f "$argv[1]"' ${homedir()}/.playground/roster.json`,
+      ],
+      [
+        "csh's subscripted $argv[1] past a leading word, the roster second, a forced removal of the roster",
+        `csh -c 'rm -f $argv[1]' _ ${homedir()}/.playground/roster.json`,
+      ],
+      [
+        "tcsh's subscripted $argv[2], a forced removal of the roster",
+        `tcsh -c 'rm -f $argv[2]' _ ${homedir()}/.playground/roster.json`,
+      ],
+      [
         "fish's --comm, a prefix of --command, reading argv through $$, a forced removal of the roster",
         `fish --no-config --comm 'set m ar"gv"; rm -f $$m' ${homedir()}/.playground/roster.json`,
       ],
