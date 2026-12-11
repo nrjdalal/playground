@@ -491,6 +491,7 @@ export async function askedMoves(
   _asked: Asked,
   _now: Date,
   _minutes: number,
+  _resumable: (name: string) => boolean,
   _status: (id: string) => Promise<string | undefined>,
 ): Promise<{ asked: Asked; moves: Move[] }> {
   throw new Error("not built yet")

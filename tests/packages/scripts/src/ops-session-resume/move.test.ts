@@ -361,6 +361,7 @@ describe("askCard", () => {
 describe("askedMoves", () => {
   const ask = { from: FIRST, name: "assistant", to: SECOND }
   const KEY = `assistant ask ${FIRST}`
+  const resumable = () => true
 
   test("an ask left unanswered 15 minutes moves on the next pass", async () => {
     const read: string[] = []
@@ -369,6 +370,7 @@ describe("askedMoves", () => {
       { [KEY]: { at: at(-15), id: "i1" } },
       NOW,
       15,
+      resumable,
       async (id) => {
         read.push(id)
         return "open"
@@ -379,9 +381,16 @@ describe("askedMoves", () => {
   })
 
   test("an ask under 15 minutes old moves nothing and reads no card", async () => {
-    const got = await askedMoves([ask], { [KEY]: { at: at(-14), id: "i1" } }, NOW, 15, async () => {
-      throw new Error("a young ask reads no card")
-    })
+    const got = await askedMoves(
+      [ask],
+      { [KEY]: { at: at(-14), id: "i1" } },
+      NOW,
+      15,
+      resumable,
+      async () => {
+        throw new Error("a young ask reads no card")
+      },
+    )
     expect(got.moves).toEqual([])
   })
 
@@ -391,17 +400,30 @@ describe("askedMoves", () => {
       { [KEY]: { at: at(-15), id: "i1" } },
       NOW,
       15,
+      resumable,
       async () => "denied",
     )
     expect(first.moves).toEqual([])
-    const next = await askedMoves([ask], first.asked, NOW, 15, async () => {
+    const next = await askedMoves([ask], first.asked, NOW, 15, resumable, async () => {
       throw new Error("an answered card is read once")
     })
     expect(next.moves).toEqual([])
   })
 
   test("an ask the pass never posted moves nothing", async () => {
-    const got = await askedMoves([ask], {}, NOW, 15, async () => "open")
+    const got = await askedMoves([ask], {}, NOW, 15, resumable, async () => "open")
+    expect(got.moves).toEqual([])
+  })
+
+  test("a session with no resume record keeps waiting on its card, since a move would start it with no conversation", async () => {
+    const got = await askedMoves(
+      [ask],
+      { [KEY]: { at: at(-60), id: "i1" } },
+      NOW,
+      15,
+      (name) => name !== "assistant",
+      async () => "open",
+    )
     expect(got.moves).toEqual([])
   })
 })
