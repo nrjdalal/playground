@@ -304,6 +304,7 @@ A finished worker, reviewer or tester ends automatically (`scripts/ops/optimizer
 - `pr:merge` and the train's land end the merged PR's sessions by their roster `pr`, right after the merge; a worker `assign` gave a next task holds no `pr` of it, a checker whose worker's row names another PR stays to serve it, and a session with another of its PRs open, its roster `prs` list's among them, stays, as the sweep holds it.
 - ops-tick's auto-end beat, every 5 minutes, ends a checker whose PRs are all merged or closed or whose worker is gone with no live worker serving one of its open PRs (the rule in full: `scripts/ops/README.md`'s `optimizer/` entry),
   a worker whose PRs are all merged or closed and whose PR that closed last merged, an issue's URL among them never counting, while one whose last closed unmerged is kept as `worker-pr-closed` and its lead asked to reassign or end it,
+  as is one whose last merged while the data folder's `ops/capacity.jsonl` holds a worker start spawn.sh refused in the last 15 minutes, for 30 minutes after that merge at most, so the next lane finds it live,
   and a reviewer idle 30+ minutes whose every head carries its verdict.
   A session's PRs are its roster `pr` and `prs` list, its open branch PRs, its worker's, and every PR its own or its worker's transcript links, so one still open keeps it.
 - On both paths a worker whose status reads `shell` (a background task of its chore still running, such as a tidy after its merge) stays until that task ends, while a checker in `shell` ends by the rules above.
