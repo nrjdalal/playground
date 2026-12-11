@@ -50,7 +50,7 @@ The reviewer leaves every other check on the head, `GitGuardian` on `factory.rep
 
 ## It's working if
 
-- Every verdict's first line reads `## ReviewBot · round <r>: <s>/5 at <sha7>`, at the head it names, and `bun run pr:merge` accepts the last one.
+- Every verdict's first line reads `## ReviewBot · round <r>: <s>/5 at <sha7>` (`## Review · round <r>: <s>/5 at <sha7>` on a ZeroStarter PR), at the head it names, and `bun run pr:merge` accepts the last one.
 - Every verdict sets its PR's `Review • <s>/5` label, colored by its score (green for 5/5, orange for 4/5, red below) from the table in `references/COMMENTS.md`, so a label never lands in GitHub's gray.
   It removes the PR's older score labels in the same step, through `gh pr edit --remove-label` on an extension repository's PR, so the labels carry the newest score alone.
   A push to the PR takes a 5/5 label off, unless a verdict already names the new head, and keeps every lower score, so a 5/5 always speaks for the head the PR sits at.
