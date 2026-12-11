@@ -1274,6 +1274,7 @@ bun() {
   case "$1 $2" in
     "run build") echo "build $(git rev-parse --short HEAD)" >> ${keptCalls}
       echo "envs \${HONO_APP_URL:-} \${HONO_TRUSTED_ORIGINS:-} \${NEXT_PUBLIC_API_URL:-} \${NEXT_PUBLIC_APP_URL:-} \${NODE_ENV:-} \${SKIP_ENV_VALIDATION_SERVER:-}" >> ${keptCalls}
+      case $PWD in */staging) mkdir -p .turbo/cache && git rev-parse --short HEAD > ".turbo/cache/$(git rev-parse --short HEAD)" ;; esac
       listed build-fails && { echo "Error: next build failed"; return 1; }
       listed build-exits-2 && { echo "Error: next build failed"; return 2; }
       mkdir -p web/next/.next/standalone/web/next web/next/.next/static
@@ -1672,6 +1673,13 @@ describe("the supervisor's kept staging worktree", () => {
       `say the staging worktree's install for ${short(c4)} failed; building after the stop`,
     ])
     expect(git(stage, "rev-parse", "HEAD")).toBe(c5)
+  })
+
+  test("a roll that moves the kept staging worktree finds no turbo cache from the roll before, so the kept tree stays flat", async () => {
+    fresh()
+    await slotted()
+    expect(await slotRun(rolls(c2, c5), c1)).toEqual({ code: 0, out: c5 })
+    expect(readdirSync(join(stage, ".turbo", "cache"))).toEqual([short(c5)])
   })
 
   test("a staging worktree with no node_modules clones as today", async () => {
