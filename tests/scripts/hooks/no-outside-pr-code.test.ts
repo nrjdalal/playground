@@ -495,6 +495,19 @@ describe("no-outside-pr-code lets an item reviewer finish its review by reading"
     ["playground ask get with --ack from a substitution", "playground ask get $(echo i123 --ack)"],
     ["playground ask get with --ack after $IFS", "playground ask get i123$IFS--ack"],
     ["playground ask get with --ack from a brace", "playground ask get {i123,--ack}"],
+    ["playground ask get with a word xargs appends", "echo --ack | xargs playground ask get i123"],
+    [
+      "playground ask get with a word xargs appends one at a time",
+      "echo --ack | xargs -n1 playground ask get i123",
+    ],
+    [
+      "playground ask get with words xargs -J puts in for its id",
+      "echo i123 --ack | xargs -J i123 playground ask get i123",
+    ],
+    [
+      "playground ask get with words xargs -J puts in for a marker",
+      "echo i123 --ack | xargs -J % playground ask get %",
+    ],
     [
       "a worktree of the PR whose link an export then writes through",
       `git -C ${OUTSIDE} worktree add --detach ${PAD}/w HEAD && playground ext export ${PAD}/w/l/new`,
