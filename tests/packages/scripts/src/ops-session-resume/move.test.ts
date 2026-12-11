@@ -6,6 +6,7 @@ import { join } from "node:path"
 import { inboxInputSchema } from "../../../../../api/hono/src/lib/dashboard/inbox"
 import {
   askCard,
+  askedMoves,
   checked,
   holdsOf,
   moveCycle,
@@ -331,10 +332,77 @@ describe("holdsOf", () => {
 
 describe("askCard", () => {
   test("the composer card passes the Inbox's own schema, its checked line naming what depends on the session", () => {
-    const card = askCard("ops", { from: FIRST, name: "assistant", to: SECOND }, "assistant is held")
+    const card = askCard(
+      "ops",
+      { from: FIRST, name: "assistant", to: SECOND },
+      "assistant is held",
+      new Date(at(15)),
+      "UTC",
+    )
     const parsed = inboxInputSchema.safeParse(card)
     expect(parsed.error?.issues ?? []).toEqual([])
     expect(card.preview.checked).toContain("assistant")
+  })
+
+  test("the card says up front the time an unanswered ask moves at, in the owner's zone", () => {
+    const card = askCard(
+      "ops",
+      { from: FIRST, name: "assistant", to: SECOND },
+      "assistant is held",
+      new Date(at(15)),
+      "Asia/Kolkata",
+    )
+    expect(card.preview.text).toStartWith(
+      "assistant is held. No answer by 9:45 am IST moves it anyway, conversation kept.",
+    )
+  })
+})
+
+describe("askedMoves", () => {
+  const ask = { from: FIRST, name: "assistant", to: SECOND }
+  const KEY = `assistant ask ${FIRST}`
+
+  test("an ask left unanswered 15 minutes moves on the next pass", async () => {
+    const read: string[] = []
+    const got = await askedMoves(
+      [ask],
+      { [KEY]: { at: at(-15), id: "i1" } },
+      NOW,
+      15,
+      async (id) => {
+        read.push(id)
+        return "open"
+      },
+    )
+    expect(read).toEqual(["i1"])
+    expect(got.moves).toEqual([ask])
+  })
+
+  test("an ask under 15 minutes old moves nothing and reads no card", async () => {
+    const got = await askedMoves([ask], { [KEY]: { at: at(-14), id: "i1" } }, NOW, 15, async () => {
+      throw new Error("a young ask reads no card")
+    })
+    expect(got.moves).toEqual([])
+  })
+
+  test("a denied ask moves nothing, and a later pass reads its card no more", async () => {
+    const first = await askedMoves(
+      [ask],
+      { [KEY]: { at: at(-15), id: "i1" } },
+      NOW,
+      15,
+      async () => "denied",
+    )
+    expect(first.moves).toEqual([])
+    const next = await askedMoves([ask], first.asked, NOW, 15, async () => {
+      throw new Error("an answered card is read once")
+    })
+    expect(next.moves).toEqual([])
+  })
+
+  test("an ask the pass never posted moves nothing", async () => {
+    const got = await askedMoves([ask], {}, NOW, 15, async () => "open")
+    expect(got.moves).toEqual([])
   })
 })
 

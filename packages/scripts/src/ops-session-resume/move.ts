@@ -471,7 +471,7 @@ export async function moveCycle(options: {
 }
 
 // The one Inbox decision for a composer session: Approve goes to Ops, which runs the same close and resume on the account with room; checked names what depends on the session.
-export const askCard = (ops: string, ask: Move, line: string) => ({
+export const askCard = (ops: string, ask: Move, line: string, _moveAt?: Date, _zone?: string) => ({
   from: ops,
   kind: "decision",
   preview: {
@@ -483,3 +483,15 @@ export const askCard = (ops: string, ask: Move, line: string) => ({
   },
   title: `Move ${ask.name} to ${ask.to}?`,
 })
+
+export type Asked = Record<string, { answered?: string; at: string; id: string }>
+
+export async function askedMoves(
+  _asks: Move[],
+  _asked: Asked,
+  _now: Date,
+  _minutes: number,
+  _status: (id: string) => Promise<string | undefined>,
+): Promise<{ asked: Asked; moves: Move[] }> {
+  throw new Error("not built yet")
+}
