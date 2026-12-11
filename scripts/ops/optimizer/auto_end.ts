@@ -143,6 +143,16 @@ export const workerRefusedSince = (log: string, since: number): boolean => {
   return false
 }
 
+// Whether deps' capacity.jsonl holds a worker start refused in the REFUSED_S before now; an unreadable log holds none.
+const refusing = async (deps: EndDeps, now: number): Promise<boolean> =>
+  !!deps.capacityLog &&
+  workerRefusedSince(
+    await Bun.file(deps.capacityLog)
+      .text()
+      .catch(() => ""),
+    now - REFUSED_S,
+  )
+
 // ops-tick's sweep: first each cleanup move an earlier end carried past the cap, then every session idle_sessions.ts flags with a flag that ends it; a worker whose PR closed last unmerged is kept instead, one line asking its lead to reassign or end it, and so is a worker whose PRs are done while capacity.jsonl holds a worker start refused in the last 15 minutes, for 30 minutes after its last PR closed, so the next lane finds it live while the gate refuses a fresh start.
 export async function sweep(input: CollectInput, deps: EndDeps): Promise<Line[]> {
   const out: Line[] = deps.carried ? await deps.carried() : []
@@ -166,24 +176,23 @@ export async function sweep(input: CollectInput, deps: EndDeps): Promise<Line[]>
           : ""
       : ""
     const done = Date.parse(row.doneAt ?? "") / 1000
-    if (why.startsWith("worker-prs-done") && deps.capacityLog && input.now - done < KEEP_S) {
-      const log = await Bun.file(deps.capacityLog)
-        .text()
-        .catch(() => "")
-      if (workerRefusedSince(log, input.now - REFUSED_S)) {
-        out.push({
-          text: `Kept ${row.name}: ${why}${mark}; spawn.sh refuses worker starts, so it waits for the next lane until ${isoAt(done + KEEP_S)}; reassign it or end it`,
-          to: leadOf(row.lead, row.worker),
-        })
-        continue
-      }
+    if (
+      why.startsWith("worker-prs-done") &&
+      input.now - done < KEEP_S &&
+      (await refusing(deps, input.now))
+    ) {
+      out.push({
+        text: `Kept ${row.name}: ${why}${mark}; spawn.sh refuses worker starts, so it waits for the next lane until ${isoAt(done + KEEP_S)}; reassign it or end it`,
+        to: leadOf(row.lead, row.worker),
+      })
+      continue
     }
     out.push(...(await endOne(row, `${why}${mark}`, deps)))
   }
   return out
 }
 
-// Right after a merge: the PR's worker, reviewer and tester by their roster pr. A worker the roster gave a next task holds no pr of this PR (assign clears it), and a checker whose worker's row names another PR may serve it, so neither is ended, nor is one with another of its PRs open, as the sweep holds it, nor one whose roster prs list holds a PR or issue not merged or closed. One with no live session has its row ended; a busy one, one quiet under 10 minutes or a worker in `shell` is left to the sweep.
+// Right after a merge: the PR's worker, reviewer and tester by their roster pr. A worker the roster gave a next task holds no pr of this PR (assign clears it), and a checker whose worker's row names another PR may serve it, so neither is ended, nor is one with another of its PRs open, as the sweep holds it, nor one whose roster prs list holds a PR or issue not merged or closed. One with no live session has its row ended; a busy one, one quiet under 10 minutes, a worker in `shell` or a worker while capacity.jsonl holds a worker start refused in the last 15 minutes is left to the sweep, which keeps the last.
 export async function endMerged(
   url: string,
   sha: string,
@@ -217,7 +226,7 @@ export async function endMerged(
     }
     const quiet = (input.now - (d.statusUpdatedAt || d.updatedAt || input.now * 1000) / 1000) / 60
     if (d.status === "busy" || !(quiet >= QUIET_MINUTES)) continue
-    if (kind === "worker" && d.status === "shell") continue
+    if (kind === "worker" && (d.status === "shell" || (await refusing(deps, input.now)))) continue
     const others = (await sessionPrs(input, name, worker, d.sessionId)).filter((u) => u !== url)
     const states = await Promise.all(others.map((u) => input.prState(u)))
     // A failed read (null) holds too, as collect holds on it: a rate limit is no proof a PR closed.
