@@ -1,5 +1,12 @@
 import { describe, expect, setDefaultTimeout, test } from "bun:test"
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs"
+import {
+  copyFileSync,
+  mkdirSync,
+  readFileSync,
+  renameSync,
+  utimesSync,
+  writeFileSync,
+} from "node:fs"
 import { join } from "node:path"
 
 import { NOW, SCRIPT, WAITING, machine, within } from "./run-slot-fake"
@@ -103,6 +110,31 @@ describe("a touched set of 100 or more files", () => {
     writeFileSync(`${first.marker}.go`, "")
     expect(await first.ran()).toBe(true)
     expect(await next.ran()).toBe(true)
+  })
+
+  test("keeps its count and waits after it rereads a new copy of run-slot.sh", async () => {
+    const m = loaded(18, 150)
+    const copy = join(m.root, "run-slot.sh")
+    copyFileSync(SCRIPT, copy)
+    const run = m.start("worker-big", set(120), copy)
+    expect(await run.saw(WAITING)).toBe(true)
+    const first = m.tickets()
+    copyFileSync(SCRIPT, `${copy}.new`)
+    // copyFileSync keeps the source's mtime on macOS, so the copy takes the moment it lands, as a pull's write does
+    utimesSync(`${copy}.new`, new Date(), new Date())
+    renameSync(`${copy}.new`, copy)
+    expect(await run.saw(/running the new copy/g)).toBe(true)
+    let next = m.tickets().filter((t) => t.endsWith("-worker-big"))
+    while (next.length === 0 || next[0] === first[0]) {
+      await Bun.sleep(50)
+      next = m.tickets().filter((t) => t.endsWith("-worker-big"))
+    }
+    expect(
+      readFileSync(join(m.ops, "run-slot.waiters", next[0]), "utf8")
+        .trim()
+        .split(" ")[6],
+    ).toBe("120")
+    expect(await run.waits()).toBe(true)
   })
 })
 
