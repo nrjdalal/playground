@@ -549,7 +549,7 @@ async function judgeBash(
     if (items.length > ITEMS) return unseenReach() ? put([unseenRoster]) : []
     return items.length ? put(items) : []
   }
-  // Whether a word handed to a zsh or fish script may reach the file: it names it, a zsh named folder (`~-`) ends in its name, its known part is built toward it, or, as written or as an unquoted read splits and globs it, it is the file, a folder holding it, a name beside it or a leading part of its path (`~/.play`, which `$~1ground/roster.json` completes)
+  // Whether a word handed to a shell's script (handedWords) may reach the file: it names it, a zsh named folder (`~-`) ends in its name, its known part is built toward it, or, as written or as an unquoted read splits and globs it, it is the file, a folder holding it, a name beside it or a leading part of its path (`~/.play`, which `$~1ground/roster.json` completes)
   const reachesFile = (w: Word, at: Env) => {
     const reads: Word[] = [
       w,
@@ -574,7 +574,7 @@ async function judgeBash(
       )
     )
   }
-  // Whether a zsh or fish script may write: zsh's `~` globs a word holding a qualifier, which runs code, a command of it, a builtin's or a bare one too, has a redirect that writes, or one runs a program off READERS, one the hook cannot name
+  // Whether a shell's script handed words (handedWords) may write: zsh's `~` globs a word holding a qualifier, which runs code, a command of it, a builtin's or a bare one too, has a redirect that writes, or one runs a program off READERS, one the hook cannot name
   const mayWrite = async ({ scripts, words }: { scripts: string[]; words: Word[] }, at: Env) => {
     if (scripts.some((s) => /\$\{?[~=^+#]*~/.test(s)) && words.some((w) => w.value.includes("(")))
       return true
