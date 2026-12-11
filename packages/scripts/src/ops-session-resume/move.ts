@@ -4,8 +4,9 @@ import { join } from "node:path"
 import { factoryRoleOf, managerOf, placedKindOf } from "@packages/config/kinds"
 import { sessionStateDir } from "@packages/config/session-state"
 import { dataDirOf } from "@packages/env/data-dir"
-import { accountSettings, accountsOf, readPin, readPolicy } from "@packages/settings"
+import { accountSettings, accountsOf, readPin, readPolicy, ruleSettings } from "@packages/settings"
 
+import { ownerTime } from "../../../../api/hono/src/lib/dashboard/ask-clock"
 import { loadNames } from "../../../../scripts/hooks/role"
 import { writeAtomic } from "../write-atomic"
 import { type LiveSession, opsDirOf, records, rosterAgents } from "./resume"
@@ -26,6 +27,8 @@ export type Hold = { account: string; until: string | null }
 // One account in usage.accounts' order: whether a start fits on it now, and while its reading holds it at a limit, when that lifts.
 export type Room = { email: string; fullUntil?: string; room: boolean }
 export type Move = { from: string; name: string; to: string }
+// Each composer ask the pass posted, keyed `<name> ask <from>` as the ledger keys it: its Inbox id, when it posted, and once the owner answered it, the status the answer left.
+export type Asked = Record<string, { answered?: string; at: string; id: string }>
 export type MovePlan = {
   asks: Move[]
   checks: Move[]
@@ -112,6 +115,30 @@ export async function checked(
       )
   return got
 }
+
+// Each ask posted minutes or more ago whose card is still open moves anyway, by the same close and resume Approve runs, so a session never waits on an owner who is away; a card answered any way, Deny included, keeps its own path, its status kept so a later pass reads it no more, and a session with no resume record keeps waiting on its card, since a move would start it with no conversation.
+export async function askedMoves(
+  asks: Move[],
+  asked: Asked,
+  now: Date,
+  minutes: number,
+  resumable: (name: string) => boolean,
+  status: (id: string) => Promise<string | undefined>,
+): Promise<{ asked: Asked; moves: Move[] }> {
+  const got: { asked: Asked; moves: Move[] } = { asked: { ...asked }, moves: [] }
+  for (const ask of asks) {
+    const key = askKey(ask)
+    const posted = got.asked[key]
+    if (!posted || posted.answered || !resumable(ask.name)) continue
+    if (now.getTime() - Date.parse(posted.at) < minutes * 60_000) continue
+    const state = await status(posted.id)
+    if (state === "open") got.moves.push(ask)
+    else if (state) got.asked[key] = { ...posted, answered: state }
+  }
+  return got
+}
+
+const askKey = (ask: Move): string => `${ask.name} ask ${ask.from}`
 
 // Pure: the resume a move runs, from a session's spawn.sh resume record: its exec line, which keeps its model, effort and PRs, with its account swapped for `to` and --priority added; null for a record with no exec line or an account that is no plain email.
 export function resumeCommand(record: string, to: string): string | null {
@@ -358,6 +385,7 @@ export async function moveCycle(options: {
       screens.push(...Object.values(state.blocked ?? {}))
   } catch {}
   const sessions: Mover[] = []
+  const resumable = new Set<string>()
   const accountOf = new Map<string, { account: string; resumedAt: number }>()
   const limits: { at: string; name: string; resetsAt: string }[] = []
   for (const [sessionId, session] of await options.live()) {
@@ -375,6 +403,7 @@ export async function moveCycle(options: {
       if (r.sessionId === sessionId) limits.push({ at: r.at, name, resetsAt: r.resetsAt! })
     const placed = placedKindOf(name, kind) ?? ""
     const pinned = pinnedKinds.includes(placed)
+    if (/^exec /m.test(record)) resumable.add(name)
     sessions.push({
       account,
       composer: !pinned && (COMPOSER_KINDS.has(placed) || !/^exec /m.test(record)),
@@ -400,14 +429,53 @@ export async function moveCycle(options: {
             accountSettings.get(policy.settings, "models.probe"),
           ),
       )
-  const lines = await runMoves([...plan.moves, ...got.moves], {
+  const run = options.run ?? spawnRun
+  const askCli = (...words: string[]) =>
+    run(["bun", "run", "--silent", "--cwd", repo, "ask", ...words])
+  const asksPath = join(ops, "session-resume", "asks.json")
+  let asked: Asked = {}
+  try {
+    asked = JSON.parse((await read(asksPath)) || "{}") as Asked
+  } catch {}
+  const askMinutes = accountSettings.get(policy.settings, "usage.askMoveMinutes")
+  // a dry run reads no card, so it moves no ask; get prints the item's JSON on stdout, then any line on stderr
+  const due = options.dryRun
+    ? { asked, moves: [] }
+    : await askedMoves(
+        plan.asks,
+        asked,
+        now,
+        askMinutes,
+        (name) => resumable.has(name),
+        async (id) => {
+          const got = await askCli("get", id)
+          try {
+            return (
+              JSON.parse(got.out.slice(0, got.out.lastIndexOf("\n}") + 2)) as { status?: string }
+            ).status
+          } catch {
+            return undefined
+          }
+        },
+      )
+  asked = due.asked
+  const lines = await runMoves([...plan.moves, ...got.moves, ...due.moves], {
     data,
     dryRun: options.dryRun ?? false,
     marked: (name) => agents.find((a) => a?.name === name)?.priority === "1",
     record: (name) => Bun.file(join(data, "resume", `${name}.sh`)).text(),
     repo,
-    run: options.run ?? spawnRun,
+    run,
   })
+  // a card a move ran past is closed, so it no longer waits on the owner
+  for (const move of due.moves)
+    if (lines.includes(`moved ${move.name} to ${move.to}`))
+      await askCli(
+        "settle",
+        asked[askKey(move)]!.id,
+        "--note",
+        `No answer in ${askMinutes} minutes: moved to ${move.to}, conversation kept.`,
+      )
   const asks = plan.asks.map(
     (a) => `${a.name} is on ${a.from}, which a usage limit holds; ${a.to} has room`,
   )
@@ -455,10 +523,21 @@ export async function moveCycle(options: {
     const key = `${ask.name} ask ${ask.from}`
     keep.add(key)
     if (told.has(key)) continue
-    const posted = await (options.run ?? spawnRun)(
+    const posted = await run(
       ["bun", "run", "--silent", "--cwd", repo, "ask", "new"],
-      JSON.stringify(askCard(managerOf(agents, "ops"), ask, asks[i]!)),
+      JSON.stringify(
+        askCard(
+          managerOf(agents, "ops"),
+          ask,
+          asks[i]!,
+          new Date(now.getTime() + askMinutes * 60_000),
+          ruleSettings.get(policy.settings, "clock.ownerZone"),
+        ),
+      ),
     )
+    // new prints the item's id alone on its first line, which a later pass reads the answer by
+    if (posted.code === 0)
+      asked[key] = { at: now.toISOString(), id: posted.out.split("\n")[0]!.trim() }
     // a post that fails is told to Ops once a hold, as a posted one is asked once
     if (posted.code !== 0)
       await queue(
@@ -467,32 +546,23 @@ export async function moveCycle(options: {
       )
   }
   await writeAtomic(ledgerPath, `${JSON.stringify([...keep])}\n`)
+  await writeAtomic(
+    asksPath,
+    `${JSON.stringify(Object.fromEntries(Object.entries(asked).filter(([key]) => keep.has(key))))}\n`,
+  )
   return lines
 }
 
-// The one Inbox decision for a composer session: Approve goes to Ops, which runs the same close and resume on the account with room; checked names what depends on the session.
-export const askCard = (ops: string, ask: Move, line: string, _moveAt?: Date, _zone?: string) => ({
+// The one Inbox decision for a composer session: Approve goes to Ops, which runs the same close and resume on the account with room, and no answer by moveAt runs it anyway; checked names what depends on the session.
+export const askCard = (ops: string, ask: Move, line: string, moveAt: Date, zone: string) => ({
   from: ops,
   kind: "decision",
   preview: {
     checked: `${ask.name}'s conversation and its background tasks; the resume keeps the conversation`,
     deny: "Leave it on its reset",
     options: [{ label: `Move ${ask.name} to ${ask.to}` }],
-    text: `${line}.\n\n- 🔁 Approve: Ops closes ${ask.name} and resumes it on ${ask.to}, its conversation kept.\n- ⏳ Deny: it waits for its reset.`,
+    text: `${line}. No answer by ${ownerTime(moveAt, zone)} moves it anyway, conversation kept.\n\n- 🔁 Approve: Ops closes ${ask.name} and resumes it on ${ask.to}, its conversation kept.\n- ⏳ Deny: it waits for its reset.`,
     type: "ask",
   },
   title: `Move ${ask.name} to ${ask.to}?`,
 })
-
-export type Asked = Record<string, { answered?: string; at: string; id: string }>
-
-export async function askedMoves(
-  _asks: Move[],
-  _asked: Asked,
-  _now: Date,
-  _minutes: number,
-  _resumable: (name: string) => boolean,
-  _status: (id: string) => Promise<string | undefined>,
-): Promise<{ asked: Asked; moves: Move[] }> {
-  throw new Error("not built yet")
-}
