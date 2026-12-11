@@ -107,7 +107,7 @@ A package with no env of its own can pass another package's `env`/`getSafeEnv`, 
 
 ## Build-only script shape (adds to the skeleton)
 
-No `build`, no `exports`, no `files`, no `tsdown`; add only the script's own tool deps (e.g. `tldts`) as devDependencies. The one exception is a module a server's bundle inlines: the package exports it by its `src` file alone, as `packages/scripts` exports `./ops-machine/readings` for the API's System sampler, and the consumer still takes the package as a devDependency. A tool the script spawns inside another package rather than imports (the auth CLI, run from `packages/auth` so it reads that tsconfig's paths) is that package's devDependency, since `bunx` resolves it from the working directory. The entry is a Bun script using `Bun.*` / `import.meta.dir` / `node:*`, and the native tsc preview (tsc) will not auto-include `@types/*` for it, so pin `types: ["bun"]` exactly as `packages/scripts` (the repo's Bun package) does:
+No `build`, no `exports`, no `files`, no `tsdown`; add only the script's own tool deps (e.g. `tldts`) as devDependencies. The one exception is a module a server's bundle inlines: the package exports it by its `src` file alone, as `packages/scripts` exports `./ops-machine/readings` for the API's System sampler and five more the API imports (its `exports` map lists each), and the consumer still takes the package as a devDependency. A tool the script spawns inside another package rather than imports (the auth CLI, run from `packages/auth` so it reads that tsconfig's paths) is that package's devDependency, since `bunx` resolves it from the working directory. The entry is a Bun script using `Bun.*` / `import.meta.dir` / `node:*`, and the native tsc preview (tsc) will not auto-include `@types/*` for it, so pin `types: ["bun"]` exactly as `packages/scripts` (the repo's Bun package) does:
 
 ```json
 {
@@ -136,7 +136,7 @@ Write any generated-but-disposable artifact to the repo-root `.generated/` dir (
 
 ## Keep docs in sync
 
-Adding a package touches the map. In the same change, update: the `packages/*` list in `AGENTS.md`/`CLAUDE.md`; both structure trees, `README.md` (`## Monorepo Structure`) and `web/next/content/docs/getting-started/project-structure.mdx` (the tree and the "The packages" list); the `codebase-map` skill; and any skill whose globs name package paths (e.g. `runtime-apis`). A fork keeps build-only packages like `scripts` (unlike `cli`, which `init` strips), so they belong in the user-facing trees too. See the `doc-sync` skill.
+Adding a package touches the map. In the same change, update: the `packages/*` list in `AGENTS.md`/`CLAUDE.md`; the `codebase-map` skill's tree; and any skill whose globs name package paths (e.g. `runtime-apis`). See the `doc-sync` skill.
 
 ## Gotchas
 
