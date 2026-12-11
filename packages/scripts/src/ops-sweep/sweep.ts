@@ -383,7 +383,7 @@ const pullOf = (pr: unknown, repo: string): number | undefined => {
   return m ? Number(m[1]) : undefined
 }
 
-// A worker's PR whose head has been ready (its checks green) REVIEWER_LATE seconds with no review round (a ReviewBot verdict at any head) and no live session for the reviewer the roster names on it, by its pr or any entry of its prs: one line to the worker's lead, once per head, since a reviewer started late or by hand left heads ready for over an hour. A draft PR and a parked row wait by design, so neither raises a line; the runner check below reads the parked one.
+// A worker's PR whose head has been ready (its checks green) REVIEWER_LATE seconds with no review round (a review verdict at any head) and no live session for the reviewer the roster names on it, by its pr or any entry of its prs: one line to the worker's lead, once per head, since a reviewer started late or by hand left heads ready for over an hour. A draft PR and a parked row wait by design, so neither raises a line; the runner check below reads the parked one.
 // The same read finds a worker's PR, a draft's too, that conflicts with its base (mergeable CONFLICTING or mergeStateStatus DIRTY) with no GitHub Actions run at its head, which GitHub never starts on it: CONFLICT_AFTER seconds after a sweep first sees it, one line to the worker and one to its lead once per head, read against the branch's live tip: a head the remote moved past sends nothing and the PR stays untold for the next pass, an unreadable tip sends nothing and is named, and a matching head tells as before; conflict-told.json keeps only the PRs conflicting now, a read of UNKNOWN at the same head keeping its entry, so a fixed conflict that comes back alerts again. A conflicting PR raises no late-reviewer line, since its head is not ready.
 export async function lateReviewers(
   ctx: Context,
@@ -483,8 +483,7 @@ export async function lateReviewers(
       ),
     )
     if (!readyAt || now - readyAt < REVIEWER_LATE) continue
-    if ((pr.comments?.nodes ?? []).some((c) => /^## ReviewBot · round /.test(c.body ?? "")))
-      continue
+    if ((pr.comments?.nodes ?? []).some((c) => verdictOf(c.body ?? "")?.gate === "review")) continue
     const reviewers = open.filter(
       (a) =>
         kindOf(String(a.name), a.kind) === "reviewer" &&
@@ -560,7 +559,7 @@ export async function prlessBranches(ctx: Context, agents: Json[]): Promise<stri
   return []
 }
 
-// Each open PR of ours in the factory repo, and each PR a live roster row names (pr or prs) in any other repo, read in one GraphQL search into ops/alerts-prs.json, which ops-unstick folds into alerts-pending.json: one whose last REPEATS ReviewBot verdicts hold one score below 5 (a fresh round resets the idle clock, so a 3/5 every 20 minutes never idles), and one with no opening, new commit, verdict or comment for STALL_AFTER seconds that waits on neither its checks nor merge-on-ready. A PR held on purpose is left out: a park or hold label, or a line of its body or newest comment opening with Held: or Parked:.
+// Each open PR of ours in the factory repo, and each PR a live roster row names (pr or prs) in any other repo, read in one GraphQL search into ops/alerts-prs.json, which ops-unstick folds into alerts-pending.json: one whose last REPEATS review verdicts hold one score below 5 (a fresh round resets the idle clock, so a 3/5 every 20 minutes never idles), and one with no opening, new commit, verdict or comment for STALL_AFTER seconds that waits on neither its checks nor merge-on-ready. A PR held on purpose is left out: a park or hold label, or a line of its body or newest comment opening with Held: or Parked:.
 export async function stalledPrs(ctx: Context, agents: Json[]): Promise<string[]> {
   let factory: string
   try {
