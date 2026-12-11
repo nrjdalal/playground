@@ -603,6 +603,32 @@ describe("sweep: a done worker is kept while worker starts are refused", () => {
     ])
     expect(closed).toEqual(["r3fz5k-worker"])
   })
+
+  test("endMerged leaves the merged PR's worker to the sweep while a worker start was refused, and still ends its reviewer", async () => {
+    const roster = {
+      "r3fz5k-reviewer": {
+        kind: "reviewer",
+        name: "r3fz5k-reviewer",
+        pr: URL,
+        worker: "r3fz5k-worker",
+      },
+      "r3fz5k-worker": { kind: "worker", name: "r3fz5k-worker", pr: URL },
+    }
+    const sessions = {
+      "r3fz5k-reviewer": live("r3fz5k-reviewer"),
+      "r3fz5k-worker": live("r3fz5k-worker"),
+    }
+    const fresh = fakes({
+      capacityLog: capacity([refused("2025-10-17T11:15:00Z", "f5g6h7-worker")]),
+    })
+    await endMerged(URL, "daaac8e0000", input({ roster, sessions }), fresh.deps)
+    expect(fresh.closed).toEqual(["r3fz5k-reviewer"])
+    const stale = fakes({
+      capacityLog: capacity([refused("2025-10-17T11:04:59Z", "f5g6h7-worker")]),
+    })
+    await endMerged(URL, "daaac8e0000", input({ roster, sessions }), stale.deps)
+    expect(stale.closed).toEqual(["r3fz5k-reviewer", "r3fz5k-worker"])
+  })
 })
 
 describe("guards", () => {
