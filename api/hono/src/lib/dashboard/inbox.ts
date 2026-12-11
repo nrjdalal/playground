@@ -1006,10 +1006,10 @@ export type InboxScheduled = { snoozedUntil: string }
 // An open decision or draft, or an update, he archived: out of his list and its count, unanswered, its poster told nothing and still waiting, until he moves it back, puts it off until a time or dismisses it.
 export type InboxArchived = { archivedAt: string }
 
-// How the answer reached its poster, or the dispatcher when the poster had ended: typed into a session (to: the session that took it, absent on a row from before it was recorded), or read through bun run ask. queued: Claude Code holds it until the session is free (deliver.ts's QUEUED), under the delivery's id, which the dashboard reads again until it reads delivered, or failed as LOST.
+// How the answer reached its poster, or the dispatcher when the poster had ended: typed into a session (to: the session that took it, absent on a row from before it was recorded), or read through bun run ask. queued: Claude Code holds it until the session is free (deliver.ts's QUEUED), under the delivery's id, which the dashboard reads again until it reads delivered, or failed as LOST; or, `behind`, it waits untyped for an earlier message from here to show (deliver.ts's INPUT_NOT_EMPTY marked behind), which the dashboard sends again under that id.
 export type InboxDelivery =
   | { status: "pending" }
-  | { at: string; id: string; status: "queued"; to: string }
+  | { at: string; behind?: true; id: string; status: "queued"; to: string }
   | { at: string; status: "delivered"; to?: string; via: "cli" | "session" }
   | { code: string; reason: string; status: "failed" }
 
@@ -1125,7 +1125,7 @@ export type Delivery = {
 }
 export type DeliveryResult =
   | { at: string; ok: true; sessionId: string }
-  | { code: string; ok: false; queuedAt?: string; reason: string }
+  | { behind?: true; code: string; ok: false; queuedAt?: string; reason: string }
 export type Deliver = (delivery: Delivery) => Promise<DeliveryResult>
 
 export type InboxFailure = { code: "CONFLICT" | "NOT_FOUND" | "VALIDATION_ERROR"; message: string }
@@ -1591,8 +1591,11 @@ export const RETRY_CODES = [
   "UPLOAD_FAILED",
 ] as const
 
-// How long an answer reads queued before its card offers Retry: deliver.ts's QUEUED_MS, by which its follow-up reads it delivered or lost, and a minute more, so a card still queued then lost its follow-up to an API restart (a test holds the two apart by that minute).
-export const STUCK_QUEUED_MS = 11 * 60_000
+// deliver.ts's QUEUED_MS restated, since this file cannot resolve the API's @/ paths: how long it holds a message held or behind an earlier one.
+const QUEUED_MS = 10 * 60_000
+
+// How long an answer reads queued before its card offers Retry: QUEUED_MS, by which its follow-up reads it delivered, lost or still behind, and a minute more, so a card still queued then lost its follow-up to an API restart (a test holds the two apart by that minute).
+export const STUCK_QUEUED_MS = QUEUED_MS + 60_000
 
 // Pure: an answer still reading queued STUCK_QUEUED_MS after it was queued, whose follow-up has gone.
 export const stuckQueued = (item: InboxItem, now: Date): boolean =>
@@ -2927,12 +2930,12 @@ async function send(
   }
   const { relay, text } = linesOf(count)
   const one = (to: string, words: string) => ({ actor, id: crypto.randomUUID(), text: words, to })
-  // a stuck queued answer is read again under its own id and queued time, so this try types nothing: it reads queued, delivered, lost or unconfirmed, and only a Retry after lost types it
+  // a stuck queued answer is read again under its own id and queued time, so this try types nothing: it reads queued, delivered, lost or unconfirmed, and only a Retry after lost types it; one stuck behind was never pasted, so it is sent fresh under its id
   let sent: Delivery & { id: string } = held
     ? {
         actor,
         id: held.id,
-        queuedAt: held.at,
+        queuedAt: held.behind ? undefined : held.at,
         text: held.to === item.from ? text : relay,
         to: held.to,
       }
@@ -2948,7 +2951,8 @@ async function send(
     void follow(
       db,
       item.id,
-      { ...sent, queuedAt: sent.queuedAt ?? delivery.at },
+      delivery.behind ? sent : { ...sent, queuedAt: sent.queuedAt ?? delivery.at },
+      delivery.at,
       { deliver, wait },
     ).catch((error: unknown) => {
       console.warn(`Could not follow the queued answer on ${item.id}:`, error)
@@ -2957,18 +2961,32 @@ async function send(
   return recorded
 }
 
-// Reads a queued answer again until Claude Code lets it go, then records what became of it in place of queued, while the item still reads queued under this delivery's id.
+// Reads a queued answer again until Claude Code lets it go, then records what became of it in place of queued, while the item still reads queued under this delivery's id and the `at` this follow-up last recorded, so it stops once a Retry has taken it or recorded it again. One held behind an earlier message was never pasted, so it is sent again with no queuedAt until it is pasted, and reads failed once still behind past that message's QUEUED_MS and one last try.
 async function follow(
   db: Database,
   id: string,
   sent: Delivery & { id: string },
+  at: string,
   { deliver, wait }: { deliver: Deliver; wait: (ms: number) => Promise<void> },
 ): Promise<void> {
-  for (;;) {
+  for (let behind = 0; ;) {
     await wait(QUEUED_POLL_MS)
+    const current = (await getItem(db, id))?.delivery
+    if (current?.status !== "queued" || current.id !== sent.id || current.at !== at) return
     const now = new Date()
-    const delivery = await attempt(deliver, sent, now)
-    if (delivery.status === "queued") continue
+    let delivery = await attempt(deliver, sent, now)
+    if (delivery.status === "queued" && delivery.behind) {
+      if (++behind <= QUEUED_MS / QUEUED_POLL_MS) continue
+      delivery = {
+        code: "INPUT_NOT_EMPTY",
+        reason: `${sent.to} still had not taken an earlier message from here ${QUEUED_MS / 60_000} minutes on, so this one was not typed.`,
+        status: "failed",
+      }
+    } else if (delivery.status === "queued") {
+      if (sent.queuedAt) continue
+      // pasted at last, so it is read again from when it was pasted, as any held answer is
+      sent = { ...sent, queuedAt: delivery.at }
+    }
     await db
       .update(inboxItem)
       .set({ delivery, updatedAt: now, version: sql`${inboxItem.version} + 1` })
@@ -2977,9 +2995,11 @@ async function follow(
           eq(inboxItem.id, id),
           sql`${inboxItem.delivery} ->> 'status' = 'queued'`,
           sql`${inboxItem.delivery} ->> 'id' = ${sent.id}`,
+          sql`${inboxItem.delivery} ->> 'at' = ${at}`,
         ),
       )
-    return
+    if (delivery.status !== "queued") return
+    at = delivery.at
   }
 }
 
@@ -3002,6 +3022,14 @@ async function attempt(
   try {
     const result = await deliver(delivery)
     if (result.ok) return { at: result.at, status: "delivered", to: delivery.to, via: "session" }
+    if (result.behind)
+      return {
+        at: now.toISOString(),
+        behind: true,
+        id: delivery.id,
+        status: "queued",
+        to: delivery.to,
+      }
     return result.code === "QUEUED"
       ? {
           at: result.queuedAt ?? now.toISOString(),
