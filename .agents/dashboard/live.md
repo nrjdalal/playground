@@ -3,7 +3,10 @@
   Each git call that reaches `origin` goes through `net-git.sh`, with no prompt and no credential helper and stopped after 20 seconds, so a hidden keychain prompt costs one logged line and the head stays.
   Its checkout stays on the branch `live.branch` names (`live/dashboard` by default), since the source rule and portless need that name, and ops-dashboard's supervisor (`scripts/ops/dashboard/supervisor.sh`) rolls it.
   `playground rm --worktree` refuses that checkout outright, `--discard` included, even with the Dashboard stopped (`worktreeRefusal` in `packages/safe-delete/src/index.ts`), so it moves only by this roll.
-  On each move of that branch it first builds the new head while the old stack serves (`prebuild`): from a detached staging worktree, `ops/dashboard/staging`, its `node_modules` a copy-on-write clone of the checkout's and its `.env` the checkout's, into `ops/dashboard/builds/<sha>` by `build_head`, then removes the staging worktree, whether the build passed or failed.
+  On each move of that branch it first builds the new head while the old stack serves (`prebuild`): from a detached staging worktree, `ops/dashboard/staging`, its `node_modules` a copy-on-write clone of the checkout's and its `.env` the checkout's, into `ops/dashboard/builds/<sha>` by `build_head`.
+  A build that passed keeps the staging worktree, `node_modules` and all, and the next roll moves it to its target (`git checkout --detach`) and installs there in the quick lane, so only a roll that finds no `node_modules` in staging clones, behind the clone brake.
+  A failed build, a failed install or a skipped step removes the staging worktree, so the roll after it clones again; the first roll on a machine clones too.
+  The brake itself stays the owner's rule.
   That clone runs `cp -cR` on macOS and `cp -R --reflink=auto` on Linux, whose `cp` has no `-c`.
   It installs there with `NODE_ENV` and `SKIP_ENV_VALIDATION` unset, as `redeploy-pull.sh` does, so bun keeps the dev dependencies the build needs.
   Its clone, install and build each go through run-slot as `ops-dashboard` (`slot_step`) when the data folder's `ops/run-slot.sh` is executable, and run bare on a machine with none: the install takes the quick lane, and the build queues first in the queue with `run-slot-2` open to it.
@@ -11,9 +14,6 @@
   Once the clone has its slot, which can come hours after the roll queued, it reads the branch again (`restage`): a head the branch moved on to since, a descendant of the queued one and not in `bad-builds`, takes the roll, logged as `<branch> moved to <sha7> while the roll to <sha7> queued, so the roll takes <sha7>`;
   the staging worktree moves to it before the install, or the roll builds it after the stop when it migrates or the move fails.
   Each step run-slot starts logs `prebuild <step> queued <n>s`, and a step still waiting after 20 minutes logs that once and keeps waiting, since the old stack serves meanwhile.
-  A clone still waiting after 30 minutes opens one focus of its own (`roll_focus`: on 10 Dec a clone waited about 12 hours for load5 under the brake, which a 30-minute focus reached in 9 minutes): `playground focus on` for Ops' session (`sessions.names`), 15 minutes, its reason naming the roll's head.
-  It opens none while a focus stands, and at most one a roll; it turns it off once the clone has its slot, only while the focus standing is still its own, and sets `PLAYGROUND_FOCUS_BY=ops-dashboard`, so its card goes to the dispatcher.
-  The brake itself stays the owner's rule.
   Each step waits as the supervisor's background child, checked every 5 seconds, and one the stack goes down beside is stopped by its pid, so that tick's dead-stack check restarts the stack rather than waiting out the queue.
   That stop, or a step run-slot never ran (its refusal, exit 2, or a stopped wait, 143), skips the roll by Ops' ruling: nothing stops, no `bad-builds` entry is made, one `supervisor.log` line names why (the exit, or the stack going down), and the next tick tries again; the same target skipped 3 rolls in a row tells ops once (`notify.sh`).
   The build after the stop and `redeploy-pull.sh`'s install run bare, since the dashboard is down then.
