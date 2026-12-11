@@ -73,6 +73,12 @@ test("01 the verdict line", () => {
   expect(state.verdictOf("ReviewBot round 2 inline findings at 69a6a4c")).toBeNull()
 })
 
+test("01b the plain verdict line reads as the ReviewBot one", () => {
+  expect(
+    state.verdictOf("## Review · round 1: 4/5 at e965057 · 0 blocking, 1 should-fix, 1 nit"),
+  ).toEqual([1, 4, "e965057"])
+})
+
 test("01a the shebang keeps bun from loading the working folder's env file", () => {
   expect(readFileSync(STATE_TS, "utf8").split("\n")[0]).toContain("--no-env-file")
 })
@@ -90,7 +96,7 @@ test("02 COMMENTS.md gives the verdict line, and pr:merge reads the same header"
     .replaceAll("<sha7>", "abc1234")
   expect(state.verdictOf(filled)).toEqual([3, 4, "abc1234"])
   const gates = readFileSync(join(ROOT, "packages/config/src/verdicts.ts"), "utf8")
-  expect(gates).toContain("ReviewBot\\s*·\\s*round")
+  expect(gates).toContain("Review(?:Bot)?\\s*·\\s*round")
 })
 
 test("03 the newest verdict by this account wins; another account's never counts", () => {
@@ -409,6 +415,31 @@ test("05d the opener decides ours past 20 replies, and an outdated line falls ba
   expect(t5.ours).toBe(true)
   expect(t5.replied).toBe(true)
   expect(t5.where).toBe("e.ts:9")
+})
+
+test("05e a thread signed with the plain Review · round line is ours, and a reply under it is not", () => {
+  const plain = {
+    id: "T6",
+    isResolved: false,
+    path: "f.ts",
+    line: 2,
+    comments: {
+      nodes: [
+        comment("Name it.\n\nReview · round 1"),
+        comment("renamed", "acme-owner", "2026-10-07T11:00:00Z"),
+      ],
+    },
+  }
+  const [t6] = state.openThreads([plain])
+  expect(t6!.ours).toBe(true)
+  expect(t6!.replied).toBe(true)
+  expect(
+    state.openThreads([{ ...plain, comments: { nodes: [plain.comments.nodes[0]!] } }])[0]!.replied,
+  ).toBe(false)
+  expect(
+    state.openThreads([{ ...plain, comments: { nodes: [comment("Review this please")] } }])[0]!
+      .ours,
+  ).toBe(false)
 })
 
 const response = (body: string, status = "200 OK", headers = ""): string =>

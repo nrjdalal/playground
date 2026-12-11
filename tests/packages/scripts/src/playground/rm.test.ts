@@ -1,4 +1,4 @@
-import { afterAll, expect, test } from "bun:test"
+import { afterAll, beforeAll, describe, expect, test } from "bun:test"
 import {
   chmodSync,
   cpSync,
@@ -17,7 +17,7 @@ import {
 import { tmpdir } from "node:os"
 import { basename, dirname, join } from "node:path"
 
-import { CARVE_OUTS, listTrash } from "../../../../../packages/safe-delete/src"
+import { CARVE_OUTS, LIMITS, listTrash } from "../../../../../packages/safe-delete/src"
 import { GH_HANGS } from "../../../../../packages/scripts/src/gh-read"
 import { APPROVALS, type CardItem } from "../../../../../packages/scripts/src/ops-tick/unused-card"
 import {
@@ -138,10 +138,8 @@ test("rm refuses a --reason alongside a --peer, since a far-end removal is the p
   ).toEqual({ error: RM_USAGE })
 })
 
-const dirs: string[] = []
-afterAll(() => {
-  for (const dir of dirs) rmSync(dir, { force: true, recursive: true })
-})
+// Each machine's mkdtemp folder lies in the sandbox's TMPDIR, which goes whole when the run ends, so no hook of this file removes it under a test timeout a loaded Mac stretches (#3471).
+const FILES = LIMITS.files
 
 const git = (cwd: string, ...args: string[]) => {
   const run = Bun.spawnSync(["git", "-c", "user.email=t@t", "-c", "user.name=t", ...args], { cwd })
@@ -157,7 +155,6 @@ const file = (path: string, text = "x"): void => {
 // A mkdtemp machine: HOME with its main checkout and data folder, and deps that record each notify line.
 const machine = () => {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "rm-")))
-  dirs.push(root)
   const home = join(root, "home")
   const main = join(home, "playground")
   const data = join(home, ".playground")
@@ -186,7 +183,6 @@ const machine = () => {
 // A mkdtemp machine for a list: a data folder with the ops manager's roster, the saved list holding one image, and the approvals file; the list id with its one item.
 const listMachine = (session = "ops") => {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "rm-card-")))
-  dirs.push(root)
   const home = join(root, "home")
   const main = join(home, "playground")
   const data = join(home, ".playground")
@@ -605,178 +601,186 @@ test.each(["scratchpad", "scratch"])(
   },
 )
 
-// A folder of one file more than the tripwire's count, spread over subfolders.
-const overCount = (dir: string) => {
-  for (let i = 0; i <= 5000; i++) {
-    const sub = join(dir, "clone", String(i % 50))
-    if (i < 50) mkdirSync(sub, { recursive: true })
-    writeFileSync(join(sub, String(i)), "x")
-  }
-}
+// The tripwire's file count, lowered for these rows alone, so a folder past it holds 51 files rather than 5,001, whose writes and walks took one row past its 30 s at load5 21 to 35 (#3471); the rows outside keep 5,000 in the --worktree refusal's text
+describe("past the tripwire's file count", () => {
+  beforeAll(() => void (LIMITS.files = 50))
+  afterAll(() => void (LIMITS.files = FILES))
 
-test.each(["scratchpad", "scratch"])(
-  "runRm clears an ended session's whole %s folder over the tripwire's file count, and --restore brings back every file",
-  async (dir) => {
-    const { deps, pad } = pads([{ name: "a4b5c6-worker", status: "ended" }], dir)
-    const folder = join(pad, "a4b5c6-worker")
-    overCount(folder)
-    expect(await runRm([folder], deps)).toBe(0)
-    expect(existsSync(folder)).toBe(false)
-    const moved = listTrash(join(deps.data, "trash")).find((entry) => entry.path === folder)!
-    expect(moved.files).toBe(5001)
-    expect(await runRm(["--restore", moved.id], deps)).toBe(0)
-    expect(
-      readdirSync(folder, { recursive: true, withFileTypes: true }).filter((e) => e.isFile()),
-    ).toHaveLength(5001)
-  },
-)
-
-// the file count does not apply to an ended session's whole folder, so its refusal names the byte cap alone
-test.each(["scratchpad", "scratch"])(
-  "runRm refuses an ended session's whole %s folder over 2 GB, naming the 2 GB cap alone",
-  async (dir) => {
-    const { deps, pad, told } = pads([{ name: "a4b5c6-worker", status: "ended" }], dir)
-    const folder = join(pad, "a4b5c6-worker")
-    mkdirSync(folder, { recursive: true })
-    writeFileSync(join(folder, "big.bin"), "")
-    truncateSync(join(folder, "big.bin"), 2 * 1024 ** 3 + 1)
-    expect(await runRm([folder], deps)).toBe(1)
-    expect(existsSync(join(folder, "big.bin"))).toBe(true)
-    expect(told.filter((line) => line.includes("past the tripwire"))).toEqual([
-      expect.stringContaining(" holds over 2 GB, past the tripwire"),
-    ])
-  },
-)
-
-test("runRm keeps the tripwire's file count and its alert for a path inside an ended folder and any other path", async () => {
-  for (const at of [
-    (pad: string) => join(pad, "a4b5c6-worker", "1938"),
-    (pad: string) => join(pad, "..", "..", "big"),
-  ]) {
-    const { deps, pad, told } = pads([
-      { name: "j6rjgy-worker", status: "working" },
-      { name: "a4b5c6-worker", status: "ended" },
-    ])
-    const path = at(pad)
-    overCount(path)
-    expect(await runRm([path], deps)).toBe(1)
-    expect(existsSync(join(path, "clone", "0", "0"))).toBe(true)
-    expect(told.some((line) => line.includes("past the tripwire"))).toBe(true)
-  }
-})
-
-// a ship rehearsal in the caller's own scratchpad folder holds two clones, past 5,000 files under 2 GB
-test("runRm clears a folder inside the caller's own scratchpad folder past the tripwire's file count, refuses it past 2 GB, and refuses one inside another session's", async () => {
-  const { deps, pad } = pads([
-    { name: "j6rjgy-worker", status: "working" },
-    { name: "a4b5c6-worker", status: "working" },
-  ])
-  const rehearsal = join(pad, "j6rjgy-worker", "ship-rehearsal")
-  overCount(rehearsal)
-  expect(await runRm([rehearsal], deps)).toBe(0)
-  expect(existsSync(rehearsal)).toBe(false)
-  expect(existsSync(join(pad, "j6rjgy-worker"))).toBe(true)
-  expect(listTrash(join(deps.data, "trash")).find((entry) => entry.path === rehearsal)?.files).toBe(
-    5001,
-  )
-  const huge = join(pad, "j6rjgy-worker", "huge")
-  mkdirSync(huge, { recursive: true })
-  writeFileSync(join(huge, "big.bin"), "")
-  truncateSync(join(huge, "big.bin"), 2 * 1024 ** 3 + 1)
-  expect(await runRm([huge], deps)).toBe(1)
-  expect(existsSync(join(huge, "big.bin"))).toBe(true)
-  const theirs = join(pad, "a4b5c6-worker", "ship-rehearsal")
-  overCount(theirs)
-  expect(await runRm([theirs], deps)).toBe(1)
-  expect(existsSync(join(theirs, "clone", "0", "0"))).toBe(true)
-})
-
-// #3412: an absolute PLAYGROUND_DATA_DIR away from HOME/.playground holds the session's own scratchpad
-test("runRm moves a folder in the caller's own scratchpad whole past the tripwire's file count, under a data folder away from HOME", async () => {
-  const m = machine()
-  const data = join(m.root, "data")
-  mkdirSync(data, { recursive: true })
-  writeFileSync(
-    join(data, "roster.json"),
-    JSON.stringify({ agents: [{ name: "j6rjgy-worker", status: "working" }] }),
-  )
-  const deps = { ...m.deps, data }
-  const rehearsal = join(data, "scratchpad", "j6rjgy-worker", "ship-rehearsal")
-  overCount(rehearsal)
-  expect(await runRm([rehearsal], deps)).toBe(0)
-  expect(existsSync(rehearsal)).toBe(false)
-  expect(listTrash(join(data, "trash")).find((entry) => entry.path === rehearsal)?.files).toBe(5001)
-})
-
-test("an end leaves its own scratch or scratchpad folder over the tripwire in place, with no move and no alert, its refusal naming who clears it", async () => {
-  for (const dir of ["scratch", "scratchpad"]) {
-    const { deps, told } = pads([{ name: "j6rjgy-worker", status: "working" }])
-    const folder = join(deps.data, dir, "j6rjgy-worker")
-    overCount(folder)
-    const errors: string[] = []
-    const error = console.error
-    console.error = (line: string) => void errors.push(line)
-    try {
-      expect(await runRm([folder], deps)).toBe(1)
-    } finally {
-      console.error = error
+  // A folder of one file more than the tripwire's count, spread over subfolders.
+  const overCount = (dir: string) => {
+    for (let i = 0; i <= LIMITS.files; i++) {
+      const sub = join(dir, "clone", String(i % 50))
+      if (i < 50) mkdirSync(sub, { recursive: true })
+      writeFileSync(join(sub, String(i)), "x")
     }
-    expect(existsSync(join(folder, "clone", "0", "0"))).toBe(true)
-    expect(listTrash(join(deps.data, "trash"))).toEqual([])
-    expect(told).toEqual([])
-    expect(errors.join("\n")).toContain("leave it in place whole, never split")
   }
-})
 
-// The own folder's plain refusal reaches nothing else: each path here, over the tripwire, keeps its alert.
-test("over the tripwire, another session's folder, a folder above the own one, the own folder as a symlink and that symlink's target still alert", async () => {
-  const own = (data: string, dir: string) => join(data, dir, "j6rjgy-worker")
-  const filled = (path: string, at = path) => {
-    overCount(path)
-    return at
-  }
-  const linked = (data: string, home: string, at: string) => {
-    overCount(join(home, "big"))
-    mkdirSync(join(data, "scratchpad"), { recursive: true })
-    symlinkSync(join(home, "big"), own(data, "scratchpad"))
-    return at
-  }
-  const cases: [string, (data: string, home: string) => string][] = [
-    ["another session's scratch", (data) => filled(join(data, "scratch", "a4b5c6-worker"))],
-    ["another session's scratchpad", (data) => filled(join(data, "scratchpad", "a4b5c6-worker"))],
-    ["scratch/ itself", (data) => filled(own(data, "scratch"), join(data, "scratch"))],
-    ["scratchpad/ itself", (data) => filled(own(data, "scratchpad"), join(data, "scratchpad"))],
-    ["the own folder as a symlink", (data, home) => linked(data, home, own(data, "scratchpad"))],
-    ["the own folder's symlink target", (data, home) => linked(data, home, join(home, "big"))],
-  ]
-  for (const [name, at] of cases) {
-    const { deps, home, told } = pads([
+  test.each(["scratchpad", "scratch"])(
+    "runRm clears an ended session's whole %s folder over the tripwire's file count, and --restore brings back every file",
+    async (dir) => {
+      const { deps, pad } = pads([{ name: "a4b5c6-worker", status: "ended" }], dir)
+      const folder = join(pad, "a4b5c6-worker")
+      overCount(folder)
+      expect(await runRm([folder], deps)).toBe(0)
+      expect(existsSync(folder)).toBe(false)
+      const moved = listTrash(join(deps.data, "trash")).find((entry) => entry.path === folder)!
+      expect(moved.files).toBe(LIMITS.files + 1)
+      expect(await runRm(["--restore", moved.id], deps)).toBe(0)
+      expect(
+        readdirSync(folder, { recursive: true, withFileTypes: true }).filter((e) => e.isFile()),
+      ).toHaveLength(LIMITS.files + 1)
+    },
+  )
+
+  // the file count does not apply to an ended session's whole folder, so its refusal names the byte cap alone
+  test.each(["scratchpad", "scratch"])(
+    "runRm refuses an ended session's whole %s folder over 2 GB, naming the 2 GB cap alone",
+    async (dir) => {
+      const { deps, pad, told } = pads([{ name: "a4b5c6-worker", status: "ended" }], dir)
+      const folder = join(pad, "a4b5c6-worker")
+      mkdirSync(folder, { recursive: true })
+      writeFileSync(join(folder, "big.bin"), "")
+      truncateSync(join(folder, "big.bin"), 2 * 1024 ** 3 + 1)
+      expect(await runRm([folder], deps)).toBe(1)
+      expect(existsSync(join(folder, "big.bin"))).toBe(true)
+      expect(told.filter((line) => line.includes("past the tripwire"))).toEqual([
+        expect.stringContaining(" holds over 2 GB, past the tripwire"),
+      ])
+    },
+  )
+
+  test("runRm keeps the tripwire's file count and its alert for a path inside an ended folder and any other path", async () => {
+    for (const at of [
+      (pad: string) => join(pad, "a4b5c6-worker", "1938"),
+      (pad: string) => join(pad, "..", "..", "big"),
+    ]) {
+      const { deps, pad, told } = pads([
+        { name: "j6rjgy-worker", status: "working" },
+        { name: "a4b5c6-worker", status: "ended" },
+      ])
+      const path = at(pad)
+      overCount(path)
+      expect(await runRm([path], deps)).toBe(1)
+      expect(existsSync(join(path, "clone", "0", "0"))).toBe(true)
+      expect(told.some((line) => line.includes("past the tripwire"))).toBe(true)
+    }
+  })
+
+  // a ship rehearsal in the caller's own scratchpad folder holds two clones, past the tripwire's file count under 2 GB
+  test("runRm clears a folder inside the caller's own scratchpad folder past the tripwire's file count, refuses it past 2 GB, and refuses one inside another session's", async () => {
+    const { deps, pad } = pads([
       { name: "j6rjgy-worker", status: "working" },
       { name: "a4b5c6-worker", status: "working" },
     ])
-    const path = at(deps.data, home)
-    const error = console.error
-    console.error = () => {}
-    try {
-      expect([name, await runRm([path], deps)]).toEqual([name, 1])
-    } finally {
-      console.error = error
-    }
-    expect([name, listTrash(join(deps.data, "trash"))]).toEqual([name, []])
-    expect([name, told.length]).toEqual([name, 1])
-  }
-})
+    const rehearsal = join(pad, "j6rjgy-worker", "ship-rehearsal")
+    overCount(rehearsal)
+    expect(await runRm([rehearsal], deps)).toBe(0)
+    expect(existsSync(rehearsal)).toBe(false)
+    expect(existsSync(join(pad, "j6rjgy-worker"))).toBe(true)
+    expect(
+      listTrash(join(deps.data, "trash")).find((entry) => entry.path === rehearsal)?.files,
+    ).toBe(LIMITS.files + 1)
+    const huge = join(pad, "j6rjgy-worker", "huge")
+    mkdirSync(huge, { recursive: true })
+    writeFileSync(join(huge, "big.bin"), "")
+    truncateSync(join(huge, "big.bin"), 2 * 1024 ** 3 + 1)
+    expect(await runRm([huge], deps)).toBe(1)
+    expect(existsSync(join(huge, "big.bin"))).toBe(true)
+    const theirs = join(pad, "a4b5c6-worker", "ship-rehearsal")
+    overCount(theirs)
+    expect(await runRm([theirs], deps)).toBe(1)
+    expect(existsSync(join(theirs, "clone", "0", "0"))).toBe(true)
+  })
 
-test("a symlink inside the own scratch folder to a folder over the tripwire moves alone, its target whole, with no alert", async () => {
-  const { deps, home, told } = machine()
-  const link = join(deps.data, "scratch", "j6rjgy-worker", "out")
-  overCount(join(home, "big"))
-  mkdirSync(dirname(link), { recursive: true })
-  symlinkSync(join(home, "big"), link)
-  expect(await runRm([link], deps)).toBe(0)
-  expect(listTrash(join(deps.data, "trash")).map((entry) => entry.path)).toEqual([link])
-  expect(existsSync(join(home, "big", "clone", "0", "0"))).toBe(true)
-  expect(told).toEqual([])
+  // #3412: an absolute PLAYGROUND_DATA_DIR away from HOME/.playground holds the session's own scratchpad
+  test("runRm moves a folder in the caller's own scratchpad whole past the tripwire's file count, under a data folder away from HOME", async () => {
+    const m = machine()
+    const data = join(m.root, "data")
+    mkdirSync(data, { recursive: true })
+    writeFileSync(
+      join(data, "roster.json"),
+      JSON.stringify({ agents: [{ name: "j6rjgy-worker", status: "working" }] }),
+    )
+    const deps = { ...m.deps, data }
+    const rehearsal = join(data, "scratchpad", "j6rjgy-worker", "ship-rehearsal")
+    overCount(rehearsal)
+    expect(await runRm([rehearsal], deps)).toBe(0)
+    expect(existsSync(rehearsal)).toBe(false)
+    expect(listTrash(join(data, "trash")).find((entry) => entry.path === rehearsal)?.files).toBe(
+      LIMITS.files + 1,
+    )
+  })
+
+  test("an end leaves its own scratch or scratchpad folder over the tripwire in place, with no move and no alert, its refusal naming who clears it", async () => {
+    for (const dir of ["scratch", "scratchpad"]) {
+      const { deps, told } = pads([{ name: "j6rjgy-worker", status: "working" }])
+      const folder = join(deps.data, dir, "j6rjgy-worker")
+      overCount(folder)
+      const errors: string[] = []
+      const error = console.error
+      console.error = (line: string) => void errors.push(line)
+      try {
+        expect(await runRm([folder], deps)).toBe(1)
+      } finally {
+        console.error = error
+      }
+      expect(existsSync(join(folder, "clone", "0", "0"))).toBe(true)
+      expect(listTrash(join(deps.data, "trash"))).toEqual([])
+      expect(told).toEqual([])
+      expect(errors.join("\n")).toContain("leave it in place whole, never split")
+    }
+  })
+
+  // The own folder's plain refusal reaches nothing else: each path here, over the tripwire, keeps its alert.
+  test("over the tripwire, another session's folder, a folder above the own one, the own folder as a symlink and that symlink's target still alert", async () => {
+    const own = (data: string, dir: string) => join(data, dir, "j6rjgy-worker")
+    const filled = (path: string, at = path) => {
+      overCount(path)
+      return at
+    }
+    const linked = (data: string, home: string, at: string) => {
+      overCount(join(home, "big"))
+      mkdirSync(join(data, "scratchpad"), { recursive: true })
+      symlinkSync(join(home, "big"), own(data, "scratchpad"))
+      return at
+    }
+    const cases: [string, (data: string, home: string) => string][] = [
+      ["another session's scratch", (data) => filled(join(data, "scratch", "a4b5c6-worker"))],
+      ["another session's scratchpad", (data) => filled(join(data, "scratchpad", "a4b5c6-worker"))],
+      ["scratch/ itself", (data) => filled(own(data, "scratch"), join(data, "scratch"))],
+      ["scratchpad/ itself", (data) => filled(own(data, "scratchpad"), join(data, "scratchpad"))],
+      ["the own folder as a symlink", (data, home) => linked(data, home, own(data, "scratchpad"))],
+      ["the own folder's symlink target", (data, home) => linked(data, home, join(home, "big"))],
+    ]
+    for (const [name, at] of cases) {
+      const { deps, home, told } = pads([
+        { name: "j6rjgy-worker", status: "working" },
+        { name: "a4b5c6-worker", status: "working" },
+      ])
+      const path = at(deps.data, home)
+      const error = console.error
+      console.error = () => {}
+      try {
+        expect([name, await runRm([path], deps)]).toEqual([name, 1])
+      } finally {
+        console.error = error
+      }
+      expect([name, listTrash(join(deps.data, "trash"))]).toEqual([name, []])
+      expect([name, told.length]).toEqual([name, 1])
+    }
+  })
+
+  test("a symlink inside the own scratch folder to a folder over the tripwire moves alone, its target whole, with no alert", async () => {
+    const { deps, home, told } = machine()
+    const link = join(deps.data, "scratch", "j6rjgy-worker", "out")
+    overCount(join(home, "big"))
+    mkdirSync(dirname(link), { recursive: true })
+    symlinkSync(join(home, "big"), link)
+    expect(await runRm([link], deps)).toBe(0)
+    expect(listTrash(join(deps.data, "trash")).map((entry) => entry.path)).toEqual([link])
+    expect(existsSync(join(home, "big", "clone", "0", "0"))).toBe(true)
+    expect(told).toEqual([])
+  })
 })
 
 test.each(["scratchpad", "scratch"])(
