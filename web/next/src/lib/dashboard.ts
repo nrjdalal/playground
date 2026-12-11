@@ -537,16 +537,18 @@ export const viewWorker = <T extends Pick<Worker, "sessionId">>(
   return id ? (workers.find((w) => w.sessionId === id) ?? null) : null
 }
 
-// Pure: the socket's problem after one more board frame. A single failed read raises nothing, since the next refresh usually reads fine; the second failure in a row raises it, a raised one holds through every failure after it, and only a board that reads clears it.
-export const MISSES_TO_ALERT = 2
-export type Misses = { misses: number; problem: DashboardProblem | null }
-export const afterFrame = (state: Misses, failure: DashboardProblem | null): Misses =>
-  failure === null
-    ? { misses: 0, problem: null }
-    : {
-        misses: state.misses + 1,
-        problem: state.problem || state.misses + 1 >= MISSES_TO_ALERT ? failure : null,
-      }
+// Pure: the socket's problem after one more board frame at now. A failed read alone raises nothing, since on a loaded machine a read often runs past the hub's timeout and the next one reads fine, while the board keeps its last good frame; failures for OUTAGE_MS from the first in a row raise it, a raised one holds through every failure after it, and only a board that reads clears it.
+export const OUTAGE_MS = 30_000
+export type Misses = { problem: DashboardProblem | null; since: number | null }
+export const afterFrame = (
+  state: Misses,
+  failure: DashboardProblem | null,
+  now: number,
+): Misses => {
+  if (failure === null) return { problem: null, since: null }
+  const since = state.since ?? now
+  return { problem: state.problem || now - since >= OUTAGE_MS ? failure : null, since }
+}
 
 // How often the hosted build reads the board through the relay.
 export const BOARD_POLL_MS = 5000
@@ -573,7 +575,7 @@ export function useDashboardSocket(enabled: boolean) {
     let closed = false
     let failures = 0
     let fresh = false
-    let misses: Misses = { misses: 0, problem: null }
+    let misses: Misses = { problem: null, since: null }
 
     // A board frame, from the socket or, on the hosted build, from a read of the board.
     const onFrame = (frame: DashboardFrame) => {
@@ -586,7 +588,7 @@ export function useDashboardSocket(enabled: boolean) {
         setSessionNames(frame.names)
         setDispatcherOrder(frame.dispatchers)
         setDispatchers((shown) => replaceEqualDeep(shown, frame.dispatchers))
-        misses = afterFrame(misses, null)
+        misses = afterFrame(misses, null, Date.now())
         setProblem(null)
         if (fresh) {
           fresh = false
@@ -597,7 +599,7 @@ export function useDashboardSocket(enabled: boolean) {
         setSessionNames(frame.names)
         setDispatcherOrder(frame.dispatchers)
         setDispatchers((shown) => replaceEqualDeep(shown, frame.dispatchers))
-        misses = afterFrame(misses, { code: frame.code, message: frame.message })
+        misses = afterFrame(misses, { code: frame.code, message: frame.message }, Date.now())
         setProblem(misses.problem)
       } else {
         for (const listener of listeners.current) listener(frame.sessionId, frame.entries)
@@ -627,8 +629,6 @@ export function useDashboardSocket(enabled: boolean) {
       const sendWatch = (data: string) => opened.send(data)
       opened.addEventListener("open", () => {
         failures = 0
-        // a reconnect replays the hub's last frame, so the count starts again, while a problem already raised stays until a board reads
-        misses = { misses: 0, problem: misses.problem }
         fresh = true
         setConnected(true)
         watcher.current.connected(sendWatch)
