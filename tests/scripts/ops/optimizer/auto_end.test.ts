@@ -561,14 +561,14 @@ describe("sweep: a done worker is kept while worker starts are refused", () => {
 
   test("kept with the lead's line while a worker start was refused in the last 15 minutes", async () => {
     const log = capacity([
-      refused("2025-10-17T11:00:00Z", "a1b2c3-worker"),
-      refused("2025-10-17T11:15:00Z", "d4e5f6-worker"),
-      { at: "2025-10-17T11:16:00Z", gate: "load", session: "g7h8j9-worker", verdict: "pass" },
+      refused("2025-10-17T11:00:00Z", "b2c3d4-worker"),
+      refused("2025-10-17T11:15:00Z", "f5g6h7-worker"),
+      { at: "2025-10-17T11:16:00Z", gate: "load", session: "j8k9m2-worker", verdict: "pass" },
     ])
     const { closed, lines, reported } = sweepDone("2025-10-17T11:10:00Z", log)
     expect(await lines).toEqual([
       {
-        text: "Kept r3fz5k-worker: worker-prs-done (merged), #2110 merged as daaac8e; a worker start was refused at 2025-10-17T11:15:00Z, so it waits for the next lane until 2025-10-17T11:40:00Z; reassign it or end it",
+        text: "Kept r3fz5k-worker: worker-prs-done (merged), #2110 merged as daaac8e; spawn.sh refuses worker starts, so it waits for the next lane until 2025-10-17T11:40:00Z; reassign it or end it",
         to: "builder",
       },
     ])
@@ -577,9 +577,9 @@ describe("sweep: a done worker is kept while worker starts are refused", () => {
 
   test("ended when no worker start was refused in the last 15 minutes: an older one, a checker's and a pass keep nothing", async () => {
     const log = capacity([
-      refused("2025-10-17T11:04:59Z", "a1b2c3-worker"),
+      refused("2025-10-17T11:04:59Z", "b2c3d4-worker"),
       refused("2025-10-17T11:15:00Z", "k3m9px-reviewer"),
-      { at: "2025-10-17T11:16:00Z", gate: "load", session: "g7h8j9-worker", verdict: "pass" },
+      { at: "2025-10-17T11:16:00Z", gate: "load", session: "j8k9m2-worker", verdict: "pass" },
       "not json",
     ])
     const { closed, lines } = sweepDone("2025-10-17T11:10:00Z", log)
@@ -593,7 +593,7 @@ describe("sweep: a done worker is kept while worker starts are refused", () => {
   })
 
   test("ended once 30 minutes have passed since its last merge, a fresh refusal or not", async () => {
-    const log = capacity([refused("2025-10-17T11:15:00Z", "d4e5f6-worker")])
+    const log = capacity([refused("2025-10-17T11:15:00Z", "f5g6h7-worker")])
     const { closed, lines } = sweepDone("2025-10-17T10:50:00Z", log)
     expect(await lines).toEqual([
       {

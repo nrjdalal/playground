@@ -120,7 +120,30 @@ export async function endOne(target: Target, why: string, deps: EndDeps): Promis
     : [{ text, to }]
 }
 
-// ops-tick's sweep: first each cleanup move an earlier end carried past the cap, then every session idle_sessions.ts flags with a flag that ends it; a worker whose PR closed last unmerged is kept instead, one line asking its lead to reassign or end it.
+// A worker start refused this recently keeps a done worker, for this long after its last PR closed.
+const REFUSED_S = 15 * 60
+const KEEP_S = 30 * 60
+
+// A second-precision UTC time, as capacity.jsonl writes its rows' at.
+const isoAt = (s: number) => `${new Date(s * 1000).toISOString().slice(0, 19)}Z`
+
+// Pure: whether capacity.jsonl's lines hold a worker start refused at or after since, in epoch seconds.
+export const workerRefusedSince = (log: string, since: number): boolean => {
+  for (const line of log.split("\n")) {
+    let row: { at?: unknown; session?: unknown; verdict?: unknown }
+    try {
+      row = JSON.parse(line)
+    } catch {
+      continue
+    }
+    const { at, session, verdict } = row ?? {}
+    if (verdict !== "refused" || typeof at !== "string" || typeof session !== "string") continue
+    if (kindOf(session, undefined) === "worker" && Date.parse(at) / 1000 >= since) return true
+  }
+  return false
+}
+
+// ops-tick's sweep: first each cleanup move an earlier end carried past the cap, then every session idle_sessions.ts flags with a flag that ends it; a worker whose PR closed last unmerged is kept instead, one line asking its lead to reassign or end it, and so is a worker whose PRs are done while capacity.jsonl holds a worker start refused in the last 15 minutes, for 30 minutes after its last PR closed, so the next lane finds it live while the gate refuses a fresh start.
 export async function sweep(input: CollectInput, deps: EndDeps): Promise<Line[]> {
   const out: Line[] = deps.carried ? await deps.carried() : []
   for (const row of await collect(input)) {
@@ -142,6 +165,19 @@ export async function sweep(input: CollectInput, deps: EndDeps): Promise<Line[]>
           ? `, #${row.donePr} closed`
           : ""
       : ""
+    const done = Date.parse(row.doneAt ?? "") / 1000
+    if (why.startsWith("worker-prs-done") && deps.capacityLog && input.now - done < KEEP_S) {
+      const log = await Bun.file(deps.capacityLog)
+        .text()
+        .catch(() => "")
+      if (workerRefusedSince(log, input.now - REFUSED_S)) {
+        out.push({
+          text: `Kept ${row.name}: ${why}${mark}; spawn.sh refuses worker starts, so it waits for the next lane until ${isoAt(done + KEEP_S)}; reassign it or end it`,
+          to: leadOf(row.lead, row.worker),
+        })
+        continue
+      }
+    }
     out.push(...(await endOne(row, `${why}${mark}`, deps)))
   }
   return out
@@ -889,6 +925,7 @@ export const reportArgv = (name: string, text: string): string[] => [
 ]
 
 export const liveDeps = (projectsDir: string): EndDeps => ({
+  capacityLog: join(dataDir(), "ops", "capacity.jsonl"),
   carried: async () => {
     const taking = `${CARRIED}.${process.pid}`
     try {
