@@ -152,7 +152,8 @@ export const CARVE_OUTS: Record<string, CarveOut> = {
 const HOME_DIRS = [".claude", ".config", ".gnupg", ".playground", ".ssh", "Library", "Music"]
 const BATCH = /^(\d{8}T\d{6}Z)-([A-Za-z0-9][A-Za-z0-9-]*)$/
 const ID = /^(\d{8}T\d{6}Z-[A-Za-z0-9][A-Za-z0-9-]*)\/(\d+)$/
-const SESSION = /^[A-Za-z0-9][A-Za-z0-9-]*$/
+// A name a session may hold: letters, digits and hyphens, a letter or digit first, so no name reads as a path step such as ..
+export const SESSION = /^[A-Za-z0-9][A-Za-z0-9-]*$/
 
 const lstat = (path: string): Stats | null => {
   try {
@@ -177,6 +178,9 @@ const inside = (path: string, root: string): boolean =>
   path === root || path.startsWith(root.endsWith(sep) ? root : root + sep)
 
 const worktreesOf = (roots: Roots): string => join(real(roots.main), ".claude", "worktrees")
+
+// The data folder, real: the trash's parent, as every caller's roots build the trash from dataDirOf's folder, so an absolute PLAYGROUND_DATA_DIR away from HOME/.playground is read where it is (issue 3412).
+const dataOf = (roots: Roots): string => real(dirname(resolve(roots.trash)))
 
 // The gitdir a folder's .git file names, resolved from the folder, or null when .git is no such file.
 const gitdirOf = (at: string): string | null => {
@@ -251,7 +255,7 @@ const MEMORY_FOLDERS: Partial<Record<RosterKind, string>> = {
 }
 
 // The memory folder a session's own settings file names as its autoMemoryDirectory, its parent resolved: when the file is a regular file and the folder an absolute path to a real folder (not a symlink) directly in the data folder's memory/, itself a real folder, under the name spawn.sh picks for the session's kind (MEMORY_FOLDERS); else undefined.
-const memoryFolderOf = (home: string, session: string, settings: string): string | undefined => {
+const memoryFolderOf = (data: string, session: string, settings: string): string | undefined => {
   const kind = placedKindOf(session, undefined)
   const role = kind ? MEMORY_FOLDERS[kind] : undefined
   if (!role || !lstat(settings)?.isFile()) return undefined
@@ -263,34 +267,65 @@ const memoryFolderOf = (home: string, session: string, settings: string): string
   }
   if (typeof folder !== "string" || !isAbsolute(folder)) return undefined
   const own = join(real(dirname(folder)), basename(folder))
-  return own === join(real(join(home, ".playground")), "memory", role) && lstat(own)?.isDirectory()
-    ? own
-    : undefined
+  return own === join(real(data), "memory", role) && lstat(own)?.isDirectory() ? own : undefined
 }
 
+// Each settings file spawn.sh builds for one session alone, as its BUILT lines spell it (a test holds the two equal): the closed sandbox's, the memory trial's and a sandboxed start's on Linux, each named for the session, under any backend tag, sandbox tag and window.
+export const SESSION_SETTINGS = [
+  { spawn: "factory-settings-$TAG$SANDBOX$((WINDOW / 1000))k-$NAME.json" },
+  { spawn: "factory-settings-$TAG$SANDBOX$((WINDOW / 1000))k-memory-$NAME.json" },
+  { spawn: "factory-settings-$TAG$MANAGER$SANDBOX$((WINDOW / 1000))k-$NAME.json" },
+] as const
+
+// What each shell word in those names takes: TAG a backend's "<backend>-", MANAGER "manager-", SANDBOX "sandbox-" or "sandbox-closed-", the window its thousands.
+const SETTINGS_WORDS: Record<string, string> = {
+  "$((WINDOW / 1000))": "\\d+",
+  $MANAGER: "(?:manager-)?",
+  $SANDBOX: "(?:sandbox-(?:closed-)?)?",
+  $TAG: "(?:[a-z]+-)?",
+}
+
+// Whether name is one of session's own settings files (SESSION_SETTINGS), for a session holding a SESSION name alone.
+const ownSettings = (name: string, session: string): boolean =>
+  SESSION.test(session) &&
+  SESSION_SETTINGS.some(({ spawn }) =>
+    new RegExp(
+      `^${spawn
+        .split(/(\$[A-Z]+|\$\(\([^)]*\)\))/)
+        .map((part) =>
+          part === "$NAME"
+            ? session
+            : (SETTINGS_WORDS[part] ?? part.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")),
+        )
+        .join("")}$`,
+    ).test(name),
+  )
+
 // The caller's own scratch in the data folder: scratch/<session> and scratchpad/<session>, symlinks resolved, path when it is the memory trial's settings file spawn.sh wrote for the session, and path, its parent resolved, when it is a regular file or nothing (a restore checks a gone path) and either a loose file directly in scratch/ named <session>- or <session>., while scratch/ is a real folder reached through no symlink from the real HOME, or a note other than MEMORY.md, in any case, directly in the session's own memory folder (memoryFolderOf); none for a name no session may hold.
-const ownScratchOf = (home: string, session: string, path: string): string[] => {
+const ownScratchOf = (data: string, session: string, path: string): string[] => {
   if (!SESSION.test(session)) return []
   const name = basename(path)
   const stat = lstat(path)
-  const scratch = join(home, ".playground", "scratch")
+  const scratch = join(data, "scratch")
   const loose =
     real(scratch) === scratch &&
     dirname(path) === scratch &&
     (name.startsWith(`${session}-`) || name.startsWith(`${session}.`)) &&
     (!stat || stat.isFile())
-  const settings = join(
-    real(join(home, ".playground")),
-    `factory-settings-400k-memory-${session}.json`,
-  )
+  const top = real(data)
+  const settings = entriesOf(top)
+    .filter((entry) => ownSettings(entry.name, session))
+    .map((entry) => join(top, entry.name))
   const note =
-    dirname(path) === memoryFolderOf(home, session, settings) &&
+    settings.some((file) => dirname(path) === memoryFolderOf(data, session, file)) &&
     name.toLowerCase() !== "memory.md" &&
     (!stat || stat.isFile())
   return [
-    ...SCRATCH_DIRS.map((dir) => real(join(home, ".playground", dir, session))),
+    ...SCRATCH_DIRS.map((dir) => real(join(data, dir, session))),
     ...(loose || note ? [path] : []),
-    ...(path === settings && (!stat || stat.isFile()) ? [path] : []),
+    ...(dirname(path) === top && ownSettings(name, session) && (!stat || stat.isFile())
+      ? [path]
+      : []),
   ]
 }
 
@@ -300,11 +335,11 @@ export type Ended = { live: string[]; roster: string }
 // The folder directly in dir (scratchpad/ or scratch/) that path is or sits in, when it is a real folder (not a symlink) no live roster row names, as its own name or as `<folder>-<role>` (a bare id's folder while any of that id's sessions runs); none while the roster cannot be read.
 const endedPadOf = (
   path: string,
-  home: string,
+  data: string,
   ended: Ended,
   dir: ScratchDir,
 ): string | undefined => {
-  const pad = real(join(home, ".playground", dir))
+  const pad = real(join(data, dir))
   const abs = resolve(path)
   const own = join(real(dirname(abs)), basename(abs))
   if (own === pad || !inside(own, pad)) return undefined
@@ -328,12 +363,11 @@ const endedPadOf = (
 }
 
 // The entry directly in scratch/ that path is, a real file or folder (not a symlink), for the nightly clean, which has found its session gone.
-const goneScratchOf = (path: string, home: string): string | undefined => {
+const goneScratchOf = (path: string, data: string): string | undefined => {
   const abs = resolve(path)
   const own = join(real(dirname(abs)), basename(abs))
   const stat = lstat(own)
-  return dirname(own) === real(join(home, ".playground", "scratch")) &&
-    (stat?.isFile() || stat?.isDirectory())
+  return dirname(own) === real(join(data, "scratch")) && (stat?.isFile() || stat?.isDirectory())
     ? own
     : undefined
 }
@@ -344,14 +378,14 @@ const RETIRED: Record<string, string> = {
 }
 
 // A retired folder's own place: directly in the data folder, under a name RETIRED lists; removal and restore both read it.
-const retiredPlace = (own: string, home: string): boolean =>
-  dirname(own) === real(join(home, ".playground")) && Object.hasOwn(RETIRED, basename(own))
+const retiredPlace = (own: string, data: string): boolean =>
+  dirname(own) === real(data) && Object.hasOwn(RETIRED, basename(own))
 
 // The retired folder path is, when it is that real folder (not a symlink) at its own place.
-const retiredOf = (path: string, home: string): string | undefined => {
+const retiredOf = (path: string, data: string): string | undefined => {
   const abs = resolve(path)
   const own = join(real(dirname(abs)), basename(abs))
-  return retiredPlace(own, home) && lstat(own)?.isDirectory() ? own : undefined
+  return retiredPlace(own, data) && lstat(own)?.isDirectory() ? own : undefined
 }
 
 // An approved Remove on the nightly-clean list for one exact path: the list's id (its card) and the bytes it listed, which the path must still hold.
@@ -367,15 +401,15 @@ export const bytesOf = (path: string, seen = new Set<string>()): number => {
 }
 
 // A ship rehearsal's own place: a real rehearse<N> folder in a session's scratchpad folder, scratchpad/<session>/rehearse<N>, which only an approved card removes from outside that session, and a restore puts back.
-const rehearsalPlace = (own: string, home: string): boolean =>
-  dirname(dirname(own)) === real(join(home, ".playground", "scratchpad")) &&
+const rehearsalPlace = (own: string, data: string): boolean =>
+  dirname(dirname(own)) === real(join(data, "scratchpad")) &&
   SESSION.test(basename(dirname(own))) &&
   /^rehearse\d+$/.test(basename(own))
 
-const rehearsalOf = (path: string, home: string): string | undefined => {
+const rehearsalOf = (path: string, data: string): string | undefined => {
   const abs = resolve(path)
   const own = join(real(dirname(abs)), basename(abs))
-  return own === abs && rehearsalPlace(own, home) && lstat(own)?.isDirectory() ? own : undefined
+  return own === abs && rehearsalPlace(own, data) && lstat(own)?.isDirectory() ? own : undefined
 }
 
 // Why an approved path is not the one its card names as the list showed it, or null: a path written relative or with a `..`, a symlink at it or on its way, or a size other than the card's.
@@ -416,7 +450,7 @@ const whyProtected = (
   return null
 }
 
-// Why a path may not be deleted, or null: checked at the path's own place and at its symlink's target. A session's name exempts its own two scratch folders, its own loose scratch file, its own memory settings file and a note directly in its own memory folder, MEMORY.md aside (ownScratchOf), and the paths in `ended`, ended sessions' scratch and scratchpad folders (endedPadOf), gone sessions' entries directly in scratch/ (goneScratchOf) and the retired data folders (retiredOf), and nothing else; with stray, the path itself is exempt from the main checkout's refusal alone, as playground rm --stray checked it untracked (issue 3083).
+// Why a path may not be deleted, or null: checked at the path's own place and at its symlink's target. A session's name exempts its own two scratch folders, its own loose scratch file, its own settings files (SESSION_SETTINGS) and a note directly in its own memory folder, MEMORY.md aside (ownScratchOf), and the paths in `ended`, ended sessions' scratch and scratchpad folders (endedPadOf), gone sessions' entries directly in scratch/ (goneScratchOf) and the retired data folders (retiredOf), and nothing else; with stray, the path itself is exempt from the main checkout's refusal alone, as playground rm --stray checked it untracked (issue 3083).
 export function isProtected(
   path: string,
   roots: Roots,
@@ -427,7 +461,7 @@ export function isProtected(
   const abs = resolve(path)
   const own = join(real(dirname(abs)), basename(abs))
   const scratch = [
-    ...(session === undefined ? [] : ownScratchOf(real(roots.home), session, own)),
+    ...(session === undefined ? [] : ownScratchOf(dataOf(roots), session, own)),
     ...ended,
   ]
   const exempt = stray ? own : undefined
@@ -637,13 +671,14 @@ export function quarantine(
   if (!lstat(abs)) return refused(`no such path ${abs}`)
   const wrong = opts.approved && approvedRefusal(path, opts.approved)
   if (wrong) return refused(wrong)
-  const rehearsal = opts.approved && rehearsalOf(abs, roots.home)
+  const data = dataOf(roots)
+  const rehearsal = opts.approved && rehearsalOf(abs, data)
   const live = opts.ended
-  const goneEntry = opts.gone && goneScratchOf(abs, roots.home)
+  const goneEntry = opts.gone && goneScratchOf(abs, data)
   const ended =
-    (live && SCRATCH_DIRS.map((dir) => endedPadOf(abs, roots.home, live, dir)).find(Boolean)) ||
+    (live && SCRATCH_DIRS.map((dir) => endedPadOf(abs, data, live, dir)).find(Boolean)) ||
     goneEntry ||
-    retiredOf(abs, roots.home)
+    retiredOf(abs, data)
   const carve = carveOutOf(
     abs,
     opts.carveOut,
@@ -679,7 +714,7 @@ export function quarantine(
   // The measure skips the tree's rebuildable folders, so the tripwire judges what the trash will hold and a refused rm keeps its tree whole; the strip runs on the moved tree, once every refusal is past. A carve-out's move keeps its tree whole, and an ended session's whole scratch or scratchpad folder, the session's own temp folder, a path inside the session's own scratchpad folder (a ship rehearsal's two clones), or a retired data folder skips the file count, keeping the byte cap; with gone, a gone session's entry directly in scratch/ skips both, since a bench run's copies pass 2 GB and nothing else clears them (issue 3142).
   const own = join(real(dirname(abs)), basename(abs))
   const temp = ownTempOf(own, opts.session, io.tmp ?? "/tmp")
-  const ownPad = join(real(join(roots.home, ".playground", "scratchpad")), opts.session)
+  const ownPad = join(real(join(data, "scratchpad")), opts.session)
   const whole = (ended && own === ended) || temp || (own !== ownPad && inside(own, ownPad))
   // an approved path moves whole, its size already checked against the card's
   const cap =
@@ -699,9 +734,7 @@ export function quarantine(
       ? refused(
           `${abs} holds over ${LIMITS.bytes / 1024 ** 3} GB, past the tripwire: it stays in place`,
         )
-      : SCRATCH_DIRS.some(
-            (dir) => own === join(real(join(roots.home, ".playground", dir)), opts.session),
-          )
+      : SCRATCH_DIRS.some((dir) => own === join(real(join(data, dir)), opts.session))
         ? refused(
             `${abs} holds over ${LIMITS.files} files or ${LIMITS.bytes / 1024 ** 3} GB, past the tripwire: leave it in place whole, never split, for the nightly clean (scratch/) or your lead's cleanup (scratchpad/)`,
           )
@@ -798,14 +831,14 @@ export function restore(
   // an ended session's item comes back only into its folder directly in scratchpad/ or scratch/, a gone session's entry directly in scratch/ or a retired data folder back to its own place, reached through no symlink (at the folder or between), and is refused anywhere else
   let back: string[] = []
   if (entry.ended) {
-    const pads = SCRATCH_DIRS.map((dir) => real(join(roots.home, ".playground", dir)))
+    const pads = SCRATCH_DIRS.map((dir) => real(join(dataOf(roots), dir)))
     const parent = dirname(entry.path)
     const at = existsSync(parent) ? join(real(parent), basename(entry.path)) : entry.path
     const stands = lstat(entry.ended)
-    if (retiredPlace(entry.ended, roots.home)) {
+    if (retiredPlace(entry.ended, dataOf(roots))) {
       if (at !== entry.ended)
         return refused(
-          `${entry.path} came from ${entry.ended}, a retired data folder, which no longer reaches it as that real folder directly in ${real(join(roots.home, ".playground"))}`,
+          `${entry.path} came from ${entry.ended}, a retired data folder, which no longer reaches it as that real folder directly in ${dataOf(roots)}`,
         )
     } else if (
       !pads.includes(dirname(entry.ended)) ||
@@ -816,7 +849,7 @@ export function restore(
         `${entry.path} came from ${entry.ended}, an ended session's folder or a gone session's entry, which no longer reaches it as a real entry directly in ${pads.join(" or ")}`,
       )
     back = [entry.ended]
-  } else if (entry.approved && rehearsalPlace(entry.path, roots.home)) {
+  } else if (entry.approved && rehearsalPlace(entry.path, dataOf(roots))) {
     // an approved rehearsal comes back only to its own place, reached through no symlink
     if (!existsSync(dirname(entry.path)) || real(dirname(entry.path)) !== dirname(entry.path))
       return refused(
@@ -850,7 +883,7 @@ export function restore(
 
 const WEIGHT_FILE = /\.(gguf|safetensors)$/
 
-// Whether path is model weights an approved card deletes outright (rm.ts reads it to pick deleteWeights, which checks it again as its own guard), since they download again: a .gguf or .safetensors file under ~/models or a recorded weights folder, or a repo folder directly in ~/models/hf/hub; ~/models and each folder itself never.
+// Whether path is model weights an approved card deletes outright (rm.ts reads it to pick deleteWeights, which checks it again as its own guard), since they download again: a .gguf or .safetensors file under ~/models or a recorded weights folder, an unfinished download's .incomplete file at any depth in one's .cache/huggingface/download, or a repo folder directly in ~/models/hf/hub; ~/models and each folder itself never.
 export const isWeights = (path: string, home: string, folders: string[]): boolean => {
   const abs = resolve(path)
   const models = join(home, "models")
@@ -858,11 +891,11 @@ export const isWeights = (path: string, home: string, folders: string[]): boolea
   if (!st) return false
   if (st.isDirectory())
     return dirname(abs) === join(models, "hf", "hub") && basename(abs).startsWith("models--")
-  return (
-    st.isFile() &&
-    WEIGHT_FILE.test(abs) &&
-    [models, ...folders].some((root) => abs !== root && inside(abs, root))
-  )
+  if (!st.isFile()) return false
+  const roots = [models, ...folders]
+  if (abs.endsWith(".incomplete"))
+    return roots.some((root) => inside(abs, join(root, ".cache", "huggingface", "download")))
+  return WEIGHT_FILE.test(abs) && roots.some((root) => abs !== root && inside(abs, root))
 }
 
 // Deletes approved weights outright, never through the trash (a model's weights download again, and one repo can outgrow the trash's disk), after approvedRefusal, the protected list and isWeights, with one line in <trash>/deleted.jsonl naming the card.
@@ -879,7 +912,7 @@ export function deleteWeights(
   if (why) return refused(why, "protected")
   if (!isWeights(path, roots.home, opts.folders))
     return refused(
-      `${path} is not model weights: a .gguf or .safetensors file under ${join(roots.home, "models")} or a recorded folder, or a repo folder directly in its hf/hub; a card's other items move to the trash`,
+      `${path} is not model weights: a .gguf or .safetensors file under ${join(roots.home, "models")} or a recorded folder, a .incomplete file in one's .cache/huggingface/download, or a repo folder directly in its hf/hub; a card's other items move to the trash`,
     )
   try {
     rmSync(path, { recursive: true })

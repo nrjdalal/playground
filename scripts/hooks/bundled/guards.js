@@ -4605,6 +4605,7 @@ var CARVE_OUTS = {
     name: /^[A-Za-z0-9][A-Za-z0-9._-]{0,199}\.(?:html|pdf|txt)$/
   }
 };
+var SESSION = /^[A-Za-z0-9][A-Za-z0-9-]*$/;
 
 // packages/settings/src/folder.ts
 var STALE_MS = 5 * 60000;
@@ -19670,7 +19671,7 @@ async function rootsOf(cwd, session, command, environment) {
   const worktree = /^(.*\/\.claude\/worktrees\/[^/]+)(?:\/|$)/.exec(at)?.[1];
   const id = typeof session === "string" && /^[\w-]+$/.test(session) ? session : undefined;
   const scratch = id ? new RegExp(`^(?:/private)?/tmp/claude-\\d+/[^/]+/${id}/scratchpad/`) : undefined;
-  const pad = id && /-[A-Za-z]*[rR]|--rec/.test(command) ? await registryName(id, environment).then((name) => name && /^[\w.-]+$/.test(name) ? real4(join22(dataDirOf(environment), "scratchpad", name)) : undefined).catch(() => {
+  const pad = id && /-[A-Za-z]*[rR]|--rec/.test(command) ? await registryName(id, environment).then((name) => name && SESSION.test(name) ? real4(join22(dataDirOf(environment), "scratchpad", name)) : undefined).catch(() => {
     return;
   }) : undefined;
   return { pad, scratch, worktree };
