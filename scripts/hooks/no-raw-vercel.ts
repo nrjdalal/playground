@@ -129,6 +129,8 @@ const SPECIAL = /^(?:file|ftp|https?|wss?):/i
 // The URL parser drops a tab, LF or CR anywhere in its input and trims C0 controls and spaces at its ends.
 const DROPPED = /[\t\n\r]/g
 const ENDS = /^[\u0000-\u0020]+|[\u0000-\u0020]+$/g
+// A value the parser would read as an IPv4 address that the guard leaves outside its list: one number, decimal or hex, or two or three dotted numbers (a port, a timestamp, a version).
+const NUMBERS = /^(?:0x[0-9a-f]+|\d+(?:\.\d+){0,2})$/i
 
 // The domains a deploy's app setting may name: PostHog's and factory.deployDomains, none of the owner's when the policy is unset or cannot be read.
 async function allowedDomains(environment: Environment): Promise<string[]> {
@@ -148,7 +150,7 @@ const hostOf = (text: string): string | undefined => {
   }
 }
 
-// Whether one setting's value names a host outside the allowed domains, or one it cannot read, each host read by the URL parser itself: from each place a URL may start, and from the whole value as a bare host when the parser reads it as a dotted name whose last label starts with a letter, an IPv6 address, or the value starts with a dotted IPv4 address.
+// Whether one setting's value names a host outside the allowed domains, or one it cannot read, each host read by the URL parser itself: from each place a URL may start, and from the whole value as a bare host when the parser reads it as a dotted name whose last label starts with a letter, an IPv6 address, or an IPv4 address, but for a value of one number or up to three dotted numbers.
 function namesOutsideHost(raw: string, allowed: string[]): boolean {
   const value = raw.replace(DROPPED, "").replace(ENDS, "")
   const hosts: (string | undefined)[] = []
@@ -166,7 +168,7 @@ function namesOutsideHost(raw: string, allowed: string[]): boolean {
     bare &&
     (/\.[a-z][^.]*$/.test(bare) ||
       bare.startsWith("[") ||
-      /^\d{1,3}(?:\.\d{1,3}){3}(?!\d)/.test(value))
+      (/^\d+\.\d+\.\d+\.\d+$/.test(bare) && !NUMBERS.test(value)))
   )
     hosts.push(bare)
   return hosts.some((found) => {

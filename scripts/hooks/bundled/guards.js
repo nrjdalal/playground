@@ -20274,6 +20274,7 @@ var URL_START = /(?<![a-z0-9+.-])[a-z][a-z0-9+.-]*:|[\\/]{2}/gi;
 var SPECIAL = /^(?:file|ftp|https?|wss?):/i;
 var DROPPED = /[\t\n\r]/g;
 var ENDS = /^[\u0000-\u0020]+|[\u0000-\u0020]+$/g;
+var NUMBERS = /^(?:0x[0-9a-f]+|\d+(?:\.\d+){0,2})$/i;
 async function allowedDomains(environment) {
   const value = (await readPolicy(dataDir(environment))).settings?.values["factory.deployDomains"];
   const own = Array.isArray(value) ? value.filter((d) => typeof d === "string" && !!d) : [];
@@ -20299,7 +20300,7 @@ function namesOutsideHost(raw, allowed) {
       hosts.push(undefined);
   }
   const bare = hostOf3(`https://${value}`)?.replace(/\.$/, "");
-  if (bare && (/\.[a-z][^.]*$/.test(bare) || bare.startsWith("[") || /^\d{1,3}(?:\.\d{1,3}){3}(?!\d)/.test(value)))
+  if (bare && (/\.[a-z][^.]*$/.test(bare) || bare.startsWith("[") || /^\d+\.\d+\.\d+\.\d+$/.test(bare) && !NUMBERS.test(value)))
     hosts.push(bare);
   return hosts.some((found) => {
     if (found === undefined)
