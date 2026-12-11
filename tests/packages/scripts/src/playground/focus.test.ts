@@ -124,6 +124,29 @@ describe("playground focus", () => {
     expect(existsSync(focusPath(m.data))).toBe(false)
   })
 
+  // PG-3494: on read who turned focus on only after the switch and the merge hold had taken effect, so a throw there left both standing with no focus.json
+  test("on whose caller's name cannot be read fails and sets nothing", async () => {
+    const m = machine()
+    const by = async (): Promise<string> => {
+      throw new Error("ENOENT: no such file or directory, scandir")
+    }
+    expect(await on({ ...m.deps, by })).toBe(1)
+    expect(printed.join("\n")).toContain("focus is off, since who turned it on could not be read")
+    expect(readdirSync(join(m.data, "ops"))).not.toContain("run-slot.focus")
+    expect(existsSync(m.deps.heldPath)).toBe(false)
+    expect(existsSync(focusPath(m.data))).toBe(false)
+  })
+
+  test("on whose focus.json cannot be written lifts the switch and the merge hold it set", async () => {
+    const m = machine()
+    // a folder where focus.json goes, so its write throws after the switch and the hold are set
+    mkdirSync(focusPath(m.data))
+    expect(await on(m.deps)).toBe(1)
+    expect(printed.join("\n")).toContain("focus is off, since focus.json could not be written")
+    expect(readdirSync(join(m.data, "ops"))).not.toContain("run-slot.focus")
+    expect(heldOf(m.held(), "acme/app", 7, NOW.getTime())).toBeNull()
+  })
+
   test("off with an unreadable held-prs.json still lifts the switch and ends focus.json, and says the hold stays", async () => {
     const m = machine()
     await on(m.deps)
