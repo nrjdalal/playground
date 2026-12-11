@@ -650,6 +650,13 @@ describe("a deploy whose app setting names an outside host is refused for every 
       "vercel deploy -e A=preview -e API_URL=echo.example.com",
     ],
     ["a bare IPv6 address", "vercel deploy -b API_URL=[2001:db8::1]"],
+    // the parser reads each of these as one dotted IPv4 address
+    ["an address behind userinfo", `vercel deploy -b API_URL=x${AT}192.0.2.7`],
+    ["an address behind userinfo with a path", `vercel deploy -b API_URL=x${AT}192.0.2.7/path`],
+    ["an address with an octal part", "vercel deploy -b API_URL=0300.0.2.7"],
+    ["an octal address behind userinfo", `vercel deploy -b API_URL=x${AT}0300.0.2.7`],
+    ["an address with a hex part", "vercel deploy -b API_URL=0xc0.0.2.7"],
+    ["an address in octal parts alone", "vercel deploy -b API_URL=0300.0000.0002.0007"],
     // the URL parser reads each host below, where a reader of its own would read another
     [
       "an allowed host after @ in a bare host's path",
@@ -719,6 +726,15 @@ describe("a deploy whose app settings name only the allow list's hosts runs (PG-
     ["an empty value", "vercel deploy --env FLAG="],
     ["a URL with no host", "vercel deploy -b CONTACT=mailto:team"],
     ["a key and value pair", "vercel deploy -b MODE=a:b"],
+    // the parser reads a host from each, but a value of one number or up to three dotted numbers is left outside the list
+    ["three dotted numbers", "vercel deploy -b APP_VERSION=1.2.3"],
+    ["two dotted numbers", "vercel deploy -b APP_VERSION=1.2"],
+    ["a port number", "vercel deploy -b PORT=3000"],
+    ["a timestamp", "vercel deploy -b BUILT_AT=1700000000"],
+    ["a hex number", "vercel deploy -b BUILD_ID=0x5db8d822"],
+    ["three dotted numbers of an address", "vercel deploy -b PREFIX=192.0.2"],
+    ["a plain word", "vercel deploy -b STAGE=production"],
+    ["a version with a suffix", "vercel deploy -b APP_VERSION=1.2.3-beta"],
     ["a PostHog host with no setting", "vercel deploy -e POSTHOG_HOST=https://eu.i.posthog.com"],
   ])("for a worker: %s", async (_, command) => {
     expect(await as("worker", command, "bare")).toBeUndefined()
