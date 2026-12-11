@@ -11,6 +11,9 @@
   Once the clone has its slot, which can come hours after the roll queued, it reads the branch again (`restage`): a head the branch moved on to since, a descendant of the queued one and not in `bad-builds`, takes the roll, logged as `<branch> moved to <sha7> while the roll to <sha7> queued, so the roll takes <sha7>`;
   the staging worktree moves to it before the install, or the roll builds it after the stop when it migrates or the move fails.
   Each step run-slot starts logs `prebuild <step> queued <n>s`, and a step still waiting after 20 minutes logs that once and keeps waiting, since the old stack serves meanwhile.
+  A clone still waiting after 30 minutes opens one focus of its own (`roll_focus`: on 10 Dec a clone waited about 12 hours for load5 under the brake, which a 30-minute focus reached in 9 minutes): `playground focus on` for Ops' session (`sessions.names`), 15 minutes, its reason naming the roll's head.
+  It opens none while a focus stands, and at most one a roll; it turns it off once the clone has its slot, only while the focus standing is still its own, and sets `PLAYGROUND_FOCUS_BY=ops-dashboard`, so its card goes to the dispatcher.
+  The brake itself stays the owner's rule.
   Each step waits as the supervisor's background child, checked every 5 seconds, and one the stack goes down beside is stopped by its pid, so that tick's dead-stack check restarts the stack rather than waiting out the queue.
   That stop, or a step run-slot never ran (its refusal, exit 2, or a stopped wait, 143), skips the roll by Ops' ruling: nothing stops, no `bad-builds` entry is made, one `supervisor.log` line names why (the exit, or the stack going down), and the next tick tries again; the same target skipped 3 rolls in a row tells ops once (`notify.sh`).
   The build after the stop and `redeploy-pull.sh`'s install run bare, since the dashboard is down then.

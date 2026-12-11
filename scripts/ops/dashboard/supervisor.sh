@@ -24,6 +24,8 @@ OPS=$(dirname "$D")
 BAD="$S/bad-builds"
 # prebuild's clone, install and build queue in run-slot as ops-dashboard when the data folder holds it (a fork or a machine with no ops runs them bare), each checked every PREBUILD_POLL s; one queued PREBUILD_SLOW s logs once that it still waits, and keeps waiting
 RS=$DATA/ops/run-slot.sh RUNS=$DATA/ops/run-slot.runs.log PREBUILD_SLOW=1200 PREBUILD_POLL=5
+# a clone queued ROLL_FOCUS_AFTER s opens one focus for ROLL_FOCUS_FOR minutes (roll_focus, issue 3510: on 10 Dec a clone queued about 12 h for load5 under the brake, and a 30-minute focus took load5 under it in 9 minutes)
+ROLL_FOCUS_AFTER=1800 ROLL_FOCUS_FOR=15
 # 12 Oct (the owner saw "Network request failed" errors on the API grow frequent; five rolls 16:21-16:59Z each restarted the API):
 # every roll, an upstream move included, waits ROLL_GAP after the last and for OWNER_IDLE with no owner action (a dashboard message or an Inbox
 # answer), batching what lands meanwhile, or ROLL_GAP alone when the owner's idle cannot be read while the dashboard's Postgres runs (roll_due); a file named roll-now in its state folder (ops/dashboard) rolls at once, for a fix to live breakage
@@ -76,7 +78,7 @@ build_step() { if [ -n "$1" ]; then slot_step build "$2" bun run build; else (cd
 # It waits as the supervisor's background child, checked every PREBUILD_POLL s, so a stack that goes down meanwhile stops the step by its pid and the loop restarts the stack that same tick, never after the queue's wait.
 # A skip goes to $S/prebuild-skip as its reason: that stop, or an exit run-slot made itself (2, a refusal, or 143, a stopped wait) before its runs.log holds a start line for this pid; the step returns its exit either way
 slot_step() {
-  local name=$1 dir=$2 p rc mark t0 line said= down=; shift 2
+  local name=$1 dir=$2 p rc mark t0 line said= down= focus=; shift 2
   # each fork but a $(...), foreground or background, starts with this shell's stderr on /dev/null and its own on fd 3, the shell's stderr until it gets it back: under set -m bash's forked child can print "child setpgid (N to N): Operation not permitted", here into supervisor.log, which prebuild's log group hands this shell as its stderr; a $(...) child joins this shell's own group, so its setpgid prints no such note
   [ -x "$RS" ] || { exec 3>&2 2>/dev/null; (cd "$dir" && "$@") 2>&3 3>&-; rc=$?; exec 2>&3 3>&-; return "$rc"; }
   mark=$(wc -l 2>/dev/null < "$RUNS" | tr -d ' '); t0=$(date +%s)
@@ -89,7 +91,10 @@ slot_step() {
     exec 3>&2 2>/dev/null; sleep "$PREBUILD_POLL" 2>&3 3>&- & exec 2>&3 3>&-; wait $!
     if [ -z "$down" ] && ! { alive dashboard-dev && alive dashboard-web; }; then kill -TERM "$p" 2>/dev/null; down=1; fi
     [ -z "$said" ] && [ $(($(date +%s) - t0)) -ge "$PREBUILD_SLOW" ] && [ -z "$(step_started)" ] && { say "prebuild $name still queued after $(($(date +%s) - t0))s; it keeps waiting"; said=1; }
+    [ "$name" = clone ] && [ -z "$focus" ] && [ $(($(date +%s) - t0)) -ge "$ROLL_FOCUS_AFTER" ] && [ -z "$(step_started)" ] && { roll_focus on "$(($(date +%s) - t0))"; focus=1; }
+    [ "$focus" = 1 ] && [ -n "$(step_started)" ] && { roll_focus off; focus=done; }
   done
+  [ "$focus" != 1 ] || roll_focus off
   wait "$p"; rc=$?
   exec 3>&2 2>/dev/null; rm -f "$S/prebuild.pid" 2>&3 3>&-; exec 2>&3 3>&-
   line=$(step_started)
@@ -101,6 +106,25 @@ slot_step() {
   fi
   return "$rc"
 }
+# The roll's own focus: on ($2 the seconds its clone has queued) opens playground focus for Ops' session (sessions.names) for ROLL_FOCUS_FOR minutes, its reason naming the roll, unless a focus stands; off ends it only while the focus standing is still the roll's own; its card goes to the dispatcher, as ops-dashboard's
+# focus_cli runs in a subshell forked while this shell's stderr is /dev/null, as slot_step's forks do, so bash's setpgid note stays out of supervisor.log
+roll_focus() {
+  local f=$DATA/focus.json why= who= rc
+  [[ "$(sed -n 's/^ *"until": "\(.*\)",*$/\1/p' "$f" 2>/dev/null | cut -c1-19)" > "$(date -u +%FT%T)" ]] && why=$(sed -n 's/^ *"reason": "\(.*\)",*$/\1/p' "$f") who=$(sed -n 's/^ *"session": "\(.*\)",*$/\1/p' "$f")
+  if [ "$1" = off ]; then
+    [ -n "$why" ] && [ "$why" = "$roll_focus_why" ] || return 0
+    exec 3>&2 2>/dev/null; (focus_cli off) >> "$LOG" 2>&3 3>&-; exec 2>&3 3>&-
+    say "the roll's clone has its slot, so its focus is off"; return 0
+  fi
+  [ -z "$why" ] || { say "the roll's clone has queued $2s, but a focus stands for $who, so the roll opens none"; return 0; }
+  roll_focus_why="roll the live Dashboard to ${roll_head:0:7}: its clone has queued $2s for load5 under run-slot's clone brake"
+  who=$(ops_name)
+  exec 3>&2 2>/dev/null; (focus_cli on --session "$who" --for "$ROLL_FOCUS_FOR" --reason "$roll_focus_why") >> "$LOG" 2>&3 3>&-; rc=$?; exec 2>&3 3>&-
+  if [ "$rc" -eq 0 ]; then say "the roll's clone has queued $2s, so focus is on for $who for $ROLL_FOCUS_FOR minutes"
+  else say "the roll's clone has queued $2s, and playground focus on refused it (supervisor.log has why)"; fi
+}
+ops_name() { bun --no-env-file "$D/../../../packages/scripts/src/playground/setting.ts" --text sessions.names | sed -n 's/.*"ops":"\([^"]*\)".*/\1/p'; }
+focus_cli() { PLAYGROUND_FOCUS_BY=ops-dashboard bun --no-env-file "$D/../../../packages/scripts/src/playground/cli.ts" focus "$@"; }
 # A roll whose prebuild step was skipped (Ops' ruling of 6 Nov): nothing stops, one supervisor.log line names the reason, the next tick tries again, and the same target skipped 3 rolls in a row tells ops once
 skip_roll() {
   local why; why=$(cat "$S/prebuild-skip")

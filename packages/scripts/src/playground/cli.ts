@@ -495,12 +495,12 @@ const ciWaitFor = async (words: string[]): Promise<number> => {
   })
 }
 
-// playground focus's reads and writes: the caller's name, the data folder, held-prs.json, the clock and this checkout's run-slot.sh, loaded only for this command.
+// playground focus's reads and writes: the caller's name (PLAYGROUND_FOCUS_BY for a job no Claude session runs, ops-dashboard's roll), the data folder, held-prs.json, the clock and this checkout's run-slot.sh, loaded only for this command.
 const focusDeps = async () => {
   const { heldPath } = await import("../pr-merge/held")
   const { sessionName } = await import("../trash")
   return {
-    by: sessionName,
+    by: async () => process.env.PLAYGROUND_FOCUS_BY || (await sessionName()),
     data: dataDir(),
     heldPath: heldPath(),
     now: () => new Date(),
