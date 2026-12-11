@@ -11091,6 +11091,11 @@ var factorySettings = defineSettings({
     description: "The archive repository: a link to it is private history, so the trace ratchet counts it and no-public-leak refuses it in a public write.",
     schema: repo
   },
+  "factory.deployDomains": {
+    default: [],
+    description: "The domains the factory's Vercel projects serve from: no-raw-vercel passes a deploy's app setting that names a host in one of them or a subdomain, beside PostHog's, and refuses every other host.",
+    schema: array(string2().regex(/^[a-z0-9-]+(?:\.[a-z0-9-]+)+$/, "a domain, lowercase"))
+  },
   "factory.publicRepo": {
     default: "",
     description: "The public repository, or a list of them, the checkout's origin when unset: no-public-leak refuses a write to one that holds private text, and the trace ratchet reads past each one's own name.",
@@ -15539,6 +15544,7 @@ var GUARD_KEYS = new Set([
   "ext.order",
   "ext.repos",
   "factory.archiveRepo",
+  "factory.deployDomains",
   "factory.publicRepo",
   "github.pollMinutes",
   "glm.readOnlyLoad5",
@@ -20262,6 +20268,55 @@ var LISTS = words("dns domains integration project teams");
 var HELP2 = new Set(["--help", "--version", "-h", "-v"]);
 var API_BODY = new Set(["--field", "--input", "--raw-field", "-F", "-f"]);
 var READINGS2 = 64;
+var POSTHOG = "i.posthog.com";
+var SETTINGS = new Set(["--build-env", "--env", "-b", "-e"]);
+var URL_START = /(?<![a-z0-9+.-])[a-z][a-z0-9+.-]*:|[\\/]{2}/gi;
+var SPECIAL = /^(?:file|ftp|https?|wss?):/i;
+var DROPPED = /[\t\n\r]/g;
+var ENDS = /^[\u0000-\u0020]+|[\u0000-\u0020]+$/g;
+var NUMBERS = /^(?:0x[0-9a-f]+|\d+(?:\.\d+){0,2})$/i;
+async function allowedDomains(environment) {
+  const value = (await readPolicy(dataDir(environment))).settings?.values["factory.deployDomains"];
+  const own = Array.isArray(value) ? value.filter((d) => typeof d === "string" && !!d) : [];
+  return [POSTHOG, ...own.map((d) => d.toLowerCase())];
+}
+var hostOf3 = (text) => {
+  try {
+    return new URL(text).hostname.toLowerCase();
+  } catch {
+    return;
+  }
+};
+function namesOutsideHost(raw, allowed) {
+  const value = raw.replace(DROPPED, "").replace(ENDS, "");
+  const hosts = [];
+  for (const match of value.matchAll(URL_START)) {
+    const rest = value.slice(match.index);
+    const scheme = !/^[\\/]/.test(rest);
+    const host = hostOf3(scheme ? rest : `https:${rest}`);
+    if (host)
+      hosts.push(host);
+    else if (host === undefined && (!scheme || SPECIAL.test(rest) || /^[^:]*:[\\/]{2}/.test(rest)))
+      hosts.push(undefined);
+  }
+  const bare = hostOf3(`https://${value}`)?.replace(/\.$/, "");
+  if (bare && (/\.[a-z][^.]*$/.test(bare) || bare.startsWith("[") || /^\d+\.\d+\.\d+\.\d+$/.test(bare) && !NUMBERS.test(value)))
+    hosts.push(bare);
+  return hosts.some((found) => {
+    if (found === undefined)
+      return true;
+    const host = found.replace(/\.$/, "");
+    return !allowed.some((d) => host === d || host.endsWith(`.${d}`));
+  });
+}
+var outsideSetting = (flags, allowed) => flags.some((f) => {
+  if (!SETTINGS.has(f.name))
+    return false;
+  if (!f.value || unreadable(f.value) || !f.value.value.includes("="))
+    return true;
+  const v = f.value.value;
+  return namesOutsideHost(v.slice(v.indexOf("=") + 1), allowed);
+});
 var MENTION2 = /\bv(?:ercel|c)\b|\byard\b/i;
 var STEP_NAMED = /\byard\b/i;
 var NAMED = /(?:^|[\s=;&|(`'"])v(?:ercel|c)(?=$|[\s;&|)`'"@])/i;
@@ -20329,7 +20384,7 @@ function readingsOf(args, { flags, takes }, toSub = false) {
   return walk(0, { flags: [], positionals: [] }) ? out : undefined;
 }
 var commandOf4 = (word) => word === undefined ? undefined : ALIASES.get(word.value) ?? word.value;
-function judgeAll(args, fed) {
+function judgeAll(args, fed, allowed) {
   const unread = {
     production: false,
     what: "a vercel call with more options than the hook reads"
@@ -20350,11 +20405,11 @@ function judgeAll(args, fed) {
     if (!readings)
       return unread;
     for (const reading of readings)
-      verdicts.push(judge7(reading, args.some(unreadable), fed));
+      verdicts.push(judge7(reading, args.some(unreadable), fed, allowed));
   }
   return verdicts.find((v) => v && !v.production) ?? verdicts.find(Boolean);
 }
-function judge7({ flags, positionals }, unreadWord, fed) {
+function judge7({ flags, positionals }, unreadWord, fed, allowed) {
   if (flags.some((f) => HELP2.has(f.name)))
     return;
   const [sub, ...rest] = positionals;
@@ -20382,9 +20437,14 @@ function judge7({ flags, positionals }, unreadWord, fed) {
     if (!/[./~]/.test(next))
       return { production: false, what: `\`vercel deploy ${next}\`` };
   }
-  const envLetter = flags.some((f) => f.name === "-e" && (!f.value || unreadable(f.value) || !f.value.value.includes("=")));
-  if (name === undefined || name === "deploy" || path)
-    return has("--prod") || toProduction(["--environment", "--target"], false) || envLetter || built ? { production: true, what: "a production deploy" } : undefined;
+  const deploys = name === undefined || name === "deploy" || path;
+  if (deploys && outsideSetting(flags, allowed))
+    return {
+      production: false,
+      what: "a deploy whose app setting names a host outside the project's own domains and PostHog's, or one the hook cannot read"
+    };
+  if (deploys)
+    return has("--prod") || toProduction(["--environment", "--target"], false) || built ? { production: true, what: "a production deploy" } : undefined;
   if (name === "redeploy")
     return toProduction(["--environment", "-e", "--target"], true) || built ? { production: true, what: "a redeploy that may land in production" } : undefined;
   if (name === "promote" || name === "rollback")
@@ -20526,6 +20586,7 @@ async function check24(raw, environment = process.env) {
   const command = toolInput.command;
   if (!MENTION2.test(command.replace(/["'\\]/g, "")))
     return;
+  const allowed = await allowedDomains(environment);
   const verdicts = [];
   const visit = async (_cmd, parsed, shell) => {
     if (parsed.first && unreadable(parsed.first) && NAMED.test(command))
@@ -20557,7 +20618,7 @@ async function check24(raw, environment = process.env) {
         }
         scanned ||= link.name === "npx";
         const words = toolWords(NAMES2, link.name, link.args, shell);
-        const verdict = words && judgeAll(words.map((w) => ({ ...w, ...viaXargs(w, parsed.xargs) })), parsed.xargs !== undefined);
+        const verdict = words && judgeAll(words.map((w) => ({ ...w, ...viaXargs(w, parsed.xargs) })), parsed.xargs !== undefined, allowed);
         if (verdict)
           verdicts.push(verdict);
       }
