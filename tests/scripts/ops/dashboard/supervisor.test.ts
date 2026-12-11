@@ -343,6 +343,17 @@ await Bun.write(join(wt, "packages", "db", "drizzle", "0001_x.sql"), "create tab
 git(wt, "add", "packages")
 git(wt, "commit", "-qm", "c3")
 const c3 = git(wt, "rev-parse", "HEAD")
+// c4 changes bun.lock from c2, and c5 follows it, so a staging worktree a roll kept meets a target whose lockfile changed
+const branch = git(wt, "symbolic-ref", "--short", "HEAD")
+git(wt, "checkout", "-q", "--detach", c2)
+await Bun.write(join(wt, "bun.lock"), "lock 4\n")
+git(wt, "add", "bun.lock")
+git(wt, "commit", "-qm", "c4")
+const c4 = git(wt, "rev-parse", "HEAD")
+await Bun.write(join(wt, "README"), "r5\n")
+git(wt, "commit", "-qam", "c5")
+const c5 = git(wt, "rev-parse", "HEAD")
+git(wt, "checkout", "-q", branch)
 
 // roll_up passes START and FALLBACK and fails every roll, so finish_roll falls back; result records each line results.log would get
 const stubs = `S=${state} WT=${wt} OPS=${scratch}/ops BAD=${state}/bad-builds LOG=${state}/supervisor.log DEVLOG=${state}/dev.log
@@ -1132,8 +1143,8 @@ describe("the supervisor's build before the stop (#122)", () => {
     expect(await keptLines(/^result /)).toEqual([
       `result ROLL canary ${short(c2)} PASS verify=PASS follower=running`,
     ])
-    expect(existsSync(join(kept, "staging"))).toBe(false)
-    expect(worktrees()).toBe(1)
+    expect(git(join(kept, "staging"), "rev-parse", "HEAD")).toBe(c2)
+    expect(worktrees()).toBe(2)
   })
 
   test("the target's build keeps the target's own web launcher, bundled in the staging worktree while the checkout is still on the head before", async () => {
@@ -1268,6 +1279,7 @@ bun() {
       mkdir -p web/next/.next/standalone/web/next web/next/.next/static
       git rev-parse HEAD > web/next/.next/standalone/web/next/server.js ;;
     "install --frozen-lockfile") echo "NODE_ENV=\${NODE_ENV:-} SKIP_ENV_VALIDATION=\${SKIP_ENV_VALIDATION:-}" >> ${kept}/installs
+      echo "$(git rev-parse --short HEAD) $(cat bun.lock 2>/dev/null)" >> ${kept}/installed-at
       ! listed install-fails ;;
   esac
 }
@@ -1343,7 +1355,7 @@ describe("the supervisor's build before the stop queues in run-slot (#1099)", ()
       "say prebuild install queued 7s",
       "say prebuild build queued 7s",
     ])
-    expect(existsSync(stage)).toBe(false)
+    expect(existsSync(join(stage, "node_modules"))).toBe(true)
   })
 
   // the upstream moves while the clone waits for its slot, so only a read after the clone sees it (#3418); the roll reloads (75), since c2 changes scripts/ops/dashboard/ from c0
@@ -1605,6 +1617,73 @@ roll_to ${c2} canary; echo "$running"`,
       "stop",
       `serve ${c2}`,
     ])
+  })
+})
+
+// A roll that passed keeps its staging worktree, node_modules and all, so the next roll moves it to its target and installs there in the quick lane, and only a roll with no node_modules in staging clones, behind the clone brake
+const clones = () => keptLines(/^slot cp /)
+// rolls from c1 to each target in turn, the stand-in stack's pid put back after each, since the stubbed API a roll starts exits at once and the next roll's poll would read the stack as down
+const rolls = (...targets: string[]) =>
+  `running=${c1}; ${targets.map((t) => `roll_to ${t} canary; echo $stack > ${kept}/dashboard-dev.pid; echo $stack > ${kept}/dashboard-web.pid`).join("; ")}; echo "$running"`
+const installedAt = async () =>
+  (await Bun.file(join(kept, "installed-at")).exists())
+    ? (await Bun.file(join(kept, "installed-at")).text())
+        .trim()
+        .split("\n")
+        .map((line) => line.trimEnd())
+    : []
+
+describe("the supervisor's kept staging worktree", () => {
+  test("a second roll takes no clone: it moves the kept staging worktree to its target and installs and builds there", async () => {
+    fresh()
+    await slotted()
+    const rolled = await slotRun(rolls(c2, c5), c1)
+    expect(rolled).toEqual({ code: 0, out: c5 })
+    expect(await clones()).toEqual([steps[0]])
+    expect(await keptLines(/^(slot|build)/)).toEqual([
+      ...steps,
+      `build ${short(c2)}`,
+      steps[1],
+      steps[2],
+      `build ${short(c5)}`,
+    ])
+    expect(git(stage, "rev-parse", "HEAD")).toBe(c5)
+    expect(existsSync(join(stage, "node_modules"))).toBe(true)
+  })
+
+  test("a roll to a target whose bun.lock changed installs in the kept staging worktree at that target, with its lockfile", async () => {
+    fresh()
+    await slotted()
+    const rolled = await slotRun(rolls(c2, c4), c1)
+    expect(rolled).toEqual({ code: 0, out: c4 })
+    expect(await clones()).toEqual([steps[0]])
+    expect(await installedAt()).toEqual([`${short(c2)}`, `${short(c4)} lock 4`])
+    expect(await keptLines(/^serve /)).toEqual([`serve ${c2}`, `serve ${c4}`])
+  })
+
+  test("a failed install drops the kept staging worktree, so the roll after it clones again", async () => {
+    fresh()
+    await slotted()
+    await Bun.write(join(kept, "install-fails"), `${c4}\n`)
+    const rolled = await slotRun(rolls(c2, c4, c5), c1)
+    expect(rolled).toEqual({ code: 0, out: c5 })
+    expect(await clones()).toEqual([steps[0], steps[0]])
+    expect(await keptLines(/^say the staging worktree's install/)).toEqual([
+      `say the staging worktree's install for ${short(c4)} failed; building after the stop`,
+    ])
+    expect(git(stage, "rev-parse", "HEAD")).toBe(c5)
+  })
+
+  test("a staging worktree with no node_modules clones as today", async () => {
+    fresh()
+    await slotted()
+    git(wt, "reset", "-q", "--hard", c1)
+    git(wt, "worktree", "prune")
+    git(wt, "worktree", "add", "-q", "--detach", stage, c1)
+    const rolled = await slotRun(`running=${c1}; roll_to ${c2} canary; echo "$running"`, c1)
+    expect(rolled).toEqual({ code: 0, out: c2 })
+    expect(await clones()).toEqual([steps[0]])
+    expect(git(stage, "rev-parse", "HEAD")).toBe(c2)
   })
 })
 
