@@ -21,7 +21,7 @@ Two reasons this is a hard step rather than a courtesy. A shape is cheap to argu
 
 ## 1. Edit the schema
 
-- `auth.ts` is generated, never edited: declare a plugin or an `additionalFields` column in `packages/auth/src/schema.ts`, run `bun run auth:schema`, then continue below with the regenerated file. A hand edit fails `tests/packages/db/src/schema/auth.test.ts`.
+- `auth.ts` is generated, never edited: declare a plugin or an `additionalFields` column in `packages/auth/src/schema.ts`, run `bun run auth:schema`, then continue below with the regenerated file. A hand edit is caught by `bun run auth:schema --check`, which fails when the committed file differs from what the generator writes; nothing runs it for you, so run it before you push.
 - Schema files group by concern, not one per table: `auth.ts` holds the Better Auth tables, `console.ts` the ones the console owns. A new table joins the file for its concern, or starts a new one when it is a new concern, and that file needs an export from `index.ts`: `export * from "@/schema/<name>"`. Miss that export and the table never reaches a migration.
 - For examples, read `auth.ts` (tables, relations, indexes) and `waitlist.ts` (a minimal non-auth table).
 - A JSON column takes `jsonb` from `@/columns` (`packages/db/src/columns.ts`), never `json` or `jsonb` from `drizzle-orm/pg-core`: drizzle's own hand Bun's SQL client a JSON string, which Bun binds as json, so every object or array lands as one JSON string (`jsonb_typeof` reads `string`). `tests/packages/db/src/columns.test.ts` fails on a schema file that imports either of drizzle's.

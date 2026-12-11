@@ -531,6 +531,106 @@ describe("sweep: ops-tick ends what the detector flags", () => {
   })
 })
 
+// PG-3499: while spawn.sh's gate refuses worker starts, a done worker is kept for the next lane, for 30 minutes from its last merge
+describe("sweep: a done worker is kept while worker starts are refused", () => {
+  const capacity = (rows: (object | string)[]) => {
+    const path = join(mkdtempSync(join(tmpdir(), "auto-end-capacity-")), "capacity.jsonl")
+    writeFileSync(path, rows.map((r) => (typeof r === "string" ? r : JSON.stringify(r))).join("\n"))
+    return path
+  }
+  const refused = (at: string, session: string) => ({
+    at,
+    detail: "max(load1, load5) is 30 and 0 started in the last 5 minutes, at or over 24.",
+    gate: "load",
+    session,
+    verdict: "refused",
+  })
+  const sweepDone = (mergedAt: string, capacityLog: string) => {
+    const made = fakes({ capacityLog })
+    const lines = sweep(
+      input({
+        prState: async (url) => (url === URL ? { ...MERGED, mergedAt } : null),
+        roster: { "r3fz5k-worker": { kind: "worker", name: "r3fz5k-worker", pr: URL } },
+        sessions: { "r3fz5k-worker": live("r3fz5k-worker") },
+        workerPrs: async (name) => (name === "r3fz5k-worker" ? [URL] : []),
+      }),
+      made.deps,
+    )
+    return { ...made, lines }
+  }
+
+  test("kept with the lead's line while a worker start was refused in the last 15 minutes", async () => {
+    const log = capacity([
+      refused("2025-10-17T11:00:00Z", "b2c3d4-worker"),
+      refused("2025-10-17T11:15:00Z", "f5g6h7-worker"),
+      { at: "2025-10-17T11:16:00Z", gate: "load", session: "j8k9m2-worker", verdict: "pass" },
+    ])
+    const { closed, lines, reported } = sweepDone("2025-10-17T11:10:00Z", log)
+    expect(await lines).toEqual([
+      {
+        text: "Kept r3fz5k-worker: worker-prs-done (merged), #2110 merged as daaac8e; spawn.sh refuses worker starts, so it waits for the next lane until 2025-10-17T11:40:00Z; reassign it or end it",
+        to: "builder",
+      },
+    ])
+    expect([closed, reported]).toEqual([[], []])
+  })
+
+  test("ended when no worker start was refused in the last 15 minutes: an older one, a checker's and a pass keep nothing", async () => {
+    const log = capacity([
+      refused("2025-10-17T11:04:59Z", "b2c3d4-worker"),
+      refused("2025-10-17T11:15:00Z", "k3m9px-reviewer"),
+      { at: "2025-10-17T11:16:00Z", gate: "load", session: "j8k9m2-worker", verdict: "pass" },
+      "not json",
+    ])
+    const { closed, lines } = sweepDone("2025-10-17T11:10:00Z", log)
+    expect(await lines).toEqual([
+      {
+        text: "Ended r3fz5k-worker: worker-prs-done (merged), #2110 merged as daaac8e",
+        to: "builder",
+      },
+    ])
+    expect(closed).toEqual(["r3fz5k-worker"])
+  })
+
+  test("ended once 30 minutes have passed since its last merge, a fresh refusal or not", async () => {
+    const log = capacity([refused("2025-10-17T11:15:00Z", "f5g6h7-worker")])
+    const { closed, lines } = sweepDone("2025-10-17T10:50:00Z", log)
+    expect(await lines).toEqual([
+      {
+        text: "Ended r3fz5k-worker: worker-prs-done (merged), #2110 merged as daaac8e",
+        to: "builder",
+      },
+    ])
+    expect(closed).toEqual(["r3fz5k-worker"])
+  })
+
+  test("endMerged leaves the merged PR's worker to the sweep while a worker start was refused, and still ends its reviewer", async () => {
+    const roster = {
+      "r3fz5k-reviewer": {
+        kind: "reviewer",
+        name: "r3fz5k-reviewer",
+        pr: URL,
+        worker: "r3fz5k-worker",
+      },
+      "r3fz5k-worker": { kind: "worker", name: "r3fz5k-worker", pr: URL },
+    }
+    const sessions = {
+      "r3fz5k-reviewer": live("r3fz5k-reviewer"),
+      "r3fz5k-worker": live("r3fz5k-worker"),
+    }
+    const fresh = fakes({
+      capacityLog: capacity([refused("2025-10-17T11:15:00Z", "f5g6h7-worker")]),
+    })
+    await endMerged(URL, "daaac8e0000", input({ roster, sessions }), fresh.deps)
+    expect(fresh.closed).toEqual(["r3fz5k-reviewer"])
+    const stale = fakes({
+      capacityLog: capacity([refused("2025-10-17T11:04:59Z", "f5g6h7-worker")]),
+    })
+    await endMerged(URL, "daaac8e0000", input({ roster, sessions }), stale.deps)
+    expect(stale.closed).toEqual(["r3fz5k-reviewer", "r3fz5k-worker"])
+  })
+})
+
 describe("guards", () => {
   test("never a manager, the dispatcher, a runner, the optimizer or a probe, whatever its roster pr", async () => {
     const names = ["builder", "dispatcher", "optimizer", "runner-plain-relay", "z9xq7t-probe"]

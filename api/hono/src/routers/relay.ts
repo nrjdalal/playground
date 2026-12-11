@@ -1,9 +1,7 @@
 import { sValidator } from "@hono/standard-validator"
-import { pairKeySchema } from "@packages/message"
 import { Hono, type MiddlewareHandler } from "hono"
 import { describeRoute } from "hono-openapi"
 import type { UpgradeWebSocket } from "hono/ws"
-import { z } from "zod"
 
 import {
   ApiError,
@@ -18,6 +16,7 @@ import {
   RELAY_PREFIX,
   RELAY_WRITES,
   relayAllowed,
+  relayPairSchema,
   relayWriteSchema,
 } from "@/lib/relay/protocol"
 import type { YardVariables } from "@/lib/yard/caller"
@@ -101,7 +100,7 @@ export function relayRouter({
       "/pair",
       describeRoute({
         description:
-          "Sends the owner's browser's public key to the owner's Mac as a pair request, which the owner approves on the Mac's own Settings; the Mac answers with the key's fingerprint, and pairs nothing until then",
+          "Sends the owner's browser's public key, with its box key and the key's signature over it, to the owner's Mac as a pair request, which the owner approves on the Mac's own Settings; the Mac answers with the key's fingerprint, and pairs nothing until then",
         responses: {
           202: { description: "The Mac holds the request, with the key's fingerprint" },
           ...authErrorResponses,
@@ -113,13 +112,13 @@ export function relayRouter({
       }),
       owner,
       fromWeb,
-      sValidator("json", z.strictObject({ key: pairKeySchema }), (result) => {
+      sValidator("json", relayPairSchema.pick({ box: true, boxSig: true, key: true }), (result) => {
         if (!result.success)
           throw new ApiError(400, "VALIDATION_ERROR", "Invalid input", { issues: result.error })
       }),
       async (c) => {
         const caller = c.get("caller")
-        const answer = online(await hub.pair(caller.id, caller.login, c.req.valid("json").key))
+        const answer = online(await hub.pair(caller.id, caller.login, c.req.valid("json")))
         return new Response(Buffer.from(answer.body, "base64"), {
           headers: { "cache-control": "no-store", "content-type": "application/json" },
           status: answer.status,
