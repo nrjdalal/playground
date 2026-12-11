@@ -20,9 +20,8 @@ packages/safe-delete/ # playground rm's trash: quarantine, restore, the trash pu
 packages/settings/    # Playground's typed settings, the factory's items store and its jobs, read by the hooks and ops scripts
 packages/env/         # type-safe env, one validated entry per consumer
 packages/config/      # TS base, tsdown factory, and site.ts (brand identity)
-packages/scripts/     # build-only bun tooling (auth-schema, data-table-metrics, generate-env, lock, pr-merge, verify); every new script lands here, never bundled but for `ops-machine/readings`, which the API's bundle inlines
-packages/cli/         # the zerostarter scaffolding CLI (canonical repo only; init strips it)
-tests/                # the whole suite, mirroring each subject's path; *.e2e.test.ts drive a running stack (canonical repo only; forks take no tests)
+packages/scripts/     # build-only bun tooling (auth-schema, data-table-metrics, generate-env, lock, pr-merge, verify); every new script lands here, never bundled but for the modules its `exports` map names (`gh-read`, `local-model`, `machine-record/record`, `ops-machine/readings`, `ops-wa/seed`, `orphan-reapers`), which the API's bundle inlines
+tests/                # the whole suite, mirroring each subject's path
 ```
 
 Read `AGENTS.md` first for the rules (the dashboard app's are in `.agents/dashboard/<topic>.md`: AGENTS.md holds each ALWAYS rule in one line and a pointer naming when to read its file); `curl --cacert <pdir>/ca.pem "$(playground hosts <worktree> web)/llms-full.txt"`, with `<pdir>` the path the `dev` skill's Start prints and `<worktree>` the stack's absolute path, dumps the whole codebase as one context file.

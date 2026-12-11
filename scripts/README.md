@@ -290,6 +290,7 @@ The factory's hooks are in [hooks/README.md](./hooks/README.md).
 - The sync also asks for the skills-table markers back in `AGENTS.md`: leave `AGENTS.md` as it is, since this repo's `skills-manager.ts` writes the tables to `skills/zerostarter/README.md`.
 - Its publish-step files (`auto-release.yml`, `changelog.config.json`, `release-version.ts`, `changelog-manager.ts`, the `changelogen` catalog entry) stay out, since they commit and tag on `canary`; a ship's GitHub release notes still take their shape, rendered at the ship by `bun run release:notes` with no commit (the `release` skill's step 4).
 - In `skills/zerostarter/.sync.json`, each skill that takes the update keeps the entry the sync wrote, so `skills-manager.ts --outdated` reads it as synced rather than edited here.
+- The overlay brings back `skills/zerostarter/runtime-apis/index.md`, ZeroStarter's per-file `node:` inventory, whose rows name its `packages/cli` and `.tests` files: remove it again, since this repo's `runtime-apis` skill lists the imports on demand with `rg`.
 
 ## Run slots
 
