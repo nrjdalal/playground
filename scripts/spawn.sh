@@ -1619,6 +1619,16 @@ case "$MODE" in
       trusted_root "$IN_DIR" || refuse "--in $IN_DIR is outside $(code_root) and each folder of an org ext.links guards, so Claude's trust prompt there is the owner's to answer"
       DIR=$(cd -P "$IN_DIR" && pwd -P)
     fi
+    # A building worker starts in a worktree of its own, never the main checkout every installed skill follows, and that worktree holds the .env pre-commit's env-keys step needs (the dev skill's Start); a --sandbox start with no --in gets its own worktree below.
+    if [ "$ROLE" = worker ] && [ -z "$READS_ONLY" ]; then
+      main=$(cd -P "${PLAYGROUND_REPO:-$MAIN}" 2>/dev/null && pwd -P) || main=${PLAYGROUND_REPO:-$MAIN}
+      tree="$main/.claude/worktrees/<branch>"
+      make_env() { echo "bun --no-env-file -e 'require(\"$1/api/hono/src/lib/dev/first-env.ts\").firstEnv(\"$1\")'"; }
+      [ "$DIR" != "$main" ] || { [ -n "$SANDBOX_ARG" ] && [ -z "$IN_DIR" ]; } ||
+        refuse "$DIR is the main checkout, which every installed skill follows, so a building worker starts in a worktree of its own: git -C $main fetch origin canary && git -C $main worktree add --no-track $tree -b <branch> origin/canary, then $(make_env "$tree"), then start it with --in $tree; a worker that only reads starts with --reads-only"
+      [[ $DIR != "$main/.claude/worktrees/"* ]] || [ -e "$DIR/.env" ] ||
+        refuse "$DIR has no .env, which pre-commit's env-keys step needs at the worker's first commit: start one by the dev skill's Start, $(make_env "$DIR"), then start it again"
+    fi
     ;;
   column)
     [ $# -eq 5 ] || usage
@@ -1730,6 +1740,21 @@ case "$MODE" in
       fi
     }
     [ -d "$DIR" ] || { trail; refuse "$DIR is not a folder${branch:+, and its branch is $branch}: $(way_back "$DIR")"; }
+    # A building worker, one whose roster row names a branch, resumes in a worktree of the main checkout only on that branch, since a worker sent to a new worktree drifts back to its start folder at each resume; one that started in the main checkout itself resumes there with a warning until it ends, and a folder outside the main checkout, an org's, resumes as it is.
+    want=
+    [ "$ROLE" = worker ] && want=$(roster_field "$NAME" branch)
+    if [ -n "$want" ]; then
+      main=$(cd -P "${PLAYGROUND_REPO:-$MAIN}" 2>/dev/null && pwd -P) || main=${PLAYGROUND_REPO:-$MAIN}
+      real=$(cd -P "$DIR" && pwd -P)
+      fresh="spawn.sh worker $NAME <brief> --title \"<title>\" --in $main/.claude/worktrees/<branch>"
+      if [ "$real" = "$main" ]; then
+        echo "spawn.sh: $NAME resumes in the main checkout $main, where a building worker starts no more; at its next stop start it afresh in its own worktree: $fresh" >&2
+      elif [[ $real == "$main/.claude/worktrees/"* ]]; then
+        have=$(git -C "$real" branch --show-current 2>/dev/null) || have=
+        [ "$have" = "$want" ] ||
+          refuse "$DIR is on ${have:-no branch}, and $NAME's roster row names $want, so a resume there works on the wrong branch: start it afresh in its own worktree, $fresh"
+      fi
+    fi
     # The main rule keeps every session from building or committing in the main checkout, so a session that ran elsewhere never moves into it; one that started there, as spawn.sh worker starts every worker, keeps resuming there.
     if [ -n "$found" ] && [ "$(cd -P "$DIR" && pwd -P)" = "$MAIN" ]; then
       started=

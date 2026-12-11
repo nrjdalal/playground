@@ -414,6 +414,16 @@ const add = async (args: string[]): Promise<number> => {
   const command = addCommand(args, briefExists, pickName, models)
   if ("error" in command) fail(command.error)
   const { argv, started } = command as { argv: string[]; started: string }
+  // a worker builds in a worktree of its own, which spawn.sh refuses to start it without
+  if (argv[0] === "worker") {
+    const [{ mainCheckout }, { workerTree }] = await Promise.all([
+      import("../main-checkout"),
+      import("./worker-tree"),
+    ])
+    const made = workerTree(mainCheckout(REPO), argv[1]!)
+    if ("error" in made) fail(made.error)
+    argv.push("--in", (made as { tree: string }).tree)
+  }
   const result = await runSpawn(SPAWN, argv, HOME_DATA)
   if (result.code !== 0) {
     console.error(result.message)
