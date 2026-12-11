@@ -101,11 +101,13 @@ export function shipRefusals(facts: ShipFacts): string[] {
       `pr: it is ${facts.state.toLowerCase()} into ${facts.base}: ship:merge merges an open ship PR into main`,
     )
   const lines = bodyLines(facts.body)
-  const pass = gateLine(facts.head, false)
-  const fail = gateLine(facts.head, true)
-  if (lines.has(fail))
+  const pass = gateLine(facts.head, "PASS")
+  const held = (["FAIL", "INCONCLUSIVE"] as const)
+    .map((word) => gateLine(facts.head, word))
+    .find((line) => lines.has(line))
+  if (held)
     refusals.push(
-      `gate: the body holds "${fail}": a FAIL holds the ship, by the ship skill's step 1 line for a ship that stops`,
+      `gate: the body holds "${held}": a gate that did not pass holds the ship, by the ship skill's step 1 line for a ship that stops`,
     )
   else if (!lines.has(pass)) {
     const id = waiverId(facts.body, facts.head)

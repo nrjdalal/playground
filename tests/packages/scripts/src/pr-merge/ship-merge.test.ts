@@ -40,7 +40,7 @@ afterAll(() => rmSync(scratch, { force: true, recursive: true }))
 
 const ready = (): ShipFacts => ({
   base: "main",
-  body: `Two sentences.\n\n${gateLine(HEAD, false)}\n${rehearsalLine(HEAD, "PASS")}\n\n## What ships\n`,
+  body: `Two sentences.\n\n${gateLine(HEAD, "PASS")}\n${rehearsalLine(HEAD, "PASS")}\n\n## What ships\n`,
   checks: greenChecks(),
   decision: null,
   dispatcher: "dispatcher",
@@ -62,35 +62,35 @@ describe("shipRefusals (#1659)", () => {
 
   test("(a) a body with no gate line for the pin refuses, naming the gate to run", () => {
     expect(refusals({ body: rehearsalLine(HEAD, "PASS") })).toEqual([
-      expect.stringContaining(`no "${gateLine(HEAD, false)}" line`),
+      expect.stringContaining(`no "${gateLine(HEAD, "PASS")}" line`),
     ])
     expect(
-      refusals({ body: `${gateLine(OTHER, false)}\n${rehearsalLine(HEAD, "PASS")}` }),
+      refusals({ body: `${gateLine(OTHER, "PASS")}\n${rehearsalLine(HEAD, "PASS")}` }),
     ).toHaveLength(1)
   })
 
   test("(a) a FAIL gate line for the pin refuses, beside a PASS line too", () => {
-    const failed = `${gateLine(HEAD, true)}\n${rehearsalLine(HEAD, "PASS")}`
+    const failed = `${gateLine(HEAD, "FAIL")}\n${rehearsalLine(HEAD, "PASS")}`
     expect(refusals({ body: failed })).toEqual([expect.stringContaining("FAIL")])
-    expect(refusals({ body: `${gateLine(HEAD, false)}\n${failed}` })).toHaveLength(1)
+    expect(refusals({ body: `${gateLine(HEAD, "PASS")}\n${failed}` })).toHaveLength(1)
   })
 
   test("(a) an INCONCLUSIVE gate line for the pin refuses, naming the line, beside a PASS line too (PG-3549)", () => {
-    const unsure = `New-user gate at ${HEAD}: INCONCLUSIVE`
+    const unsure = gateLine(HEAD, "INCONCLUSIVE")
     const body = `${unsure}\n${rehearsalLine(HEAD, "PASS")}`
     expect(refusals({ body })).toEqual([expect.stringContaining(`"${unsure}"`)])
-    expect(refusals({ body: `${gateLine(HEAD, false)}\n${body}` })).toHaveLength(1)
+    expect(refusals({ body: `${gateLine(HEAD, "PASS")}\n${body}` })).toHaveLength(1)
   })
 
   test("(b) a body with no rehearsal line for the pin refuses; a not-needed one may merge", () => {
-    expect(refusals({ body: gateLine(HEAD, false) })).toEqual([
+    expect(refusals({ body: gateLine(HEAD, "PASS") })).toEqual([
       expect.stringContaining("Invitee rehearsal at"),
     ])
     expect(
-      refusals({ body: `${gateLine(HEAD, false)}\n${rehearsalLine(HEAD, "FAIL")}` }),
+      refusals({ body: `${gateLine(HEAD, "PASS")}\n${rehearsalLine(HEAD, "FAIL")}` }),
     ).toHaveLength(1)
     expect(
-      refusals({ body: `${gateLine(HEAD, false)}\n${rehearsalLine(HEAD, "not needed")}` }),
+      refusals({ body: `${gateLine(HEAD, "PASS")}\n${rehearsalLine(HEAD, "not needed")}` }),
     ).toEqual([])
   })
 
@@ -154,10 +154,11 @@ describe("shipRefusals takes a new-user gate waived by an approved Inbox decisio
     expect(waiverLine(HEAD, ID)).toBe(`New-user gate at ${HEAD}: waived by Inbox ${ID}`)
   })
 
-  test("a FAIL line for the head refuses beside a waiver", () => {
-    expect(refusals({ body: `${gateLine(HEAD, true)}\n${waived}`, decision: decision() })).toEqual([
-      expect.stringContaining("FAIL"),
-    ])
+  test("a FAIL or INCONCLUSIVE line for the head refuses beside a waiver", () => {
+    for (const word of ["FAIL", "INCONCLUSIVE"] as const)
+      expect(
+        refusals({ body: `${gateLine(HEAD, word)}\n${waived}`, decision: decision() }),
+      ).toEqual([expect.stringContaining(word)])
   })
 
   test("a waiver at another head refuses, naming the head it needs", () => {
