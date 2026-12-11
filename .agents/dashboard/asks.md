@@ -231,6 +231,9 @@
   Queued: `deliver()` reads `QUEUED`, Claude Code holding the answer while the session compacts or works, and the delivery records `{at, id, status: "queued", to}` with the try's own id, the line reading `Queued for <taker>`.
   The API reads it again under that id every 5 seconds (`follow` in `inbox.ts`, `QUEUED_POLL_MS`), typing nothing, and records what it settles to while the item still reads queued under that id: delivered once the transcript shows it, or failed as `LOST` once neither the screen nor the transcript shows it 10 minutes on.
   A transcript that cannot be read back that far fails it as `INTERRUPTED` (unconfirmed) instead.
+  An answer `deliver()` holds behind an earlier message from here that has not shown yet (`INPUT_NOT_EMPTY` marked `behind`, messages.md) reads queued too, its delivery marked `behind`, never `Send failed`.
+  `follow` sends it again under its id with no `queuedAt` until it is pasted, and records it failed as `INPUT_NOT_EMPTY`, which offers Retry, only when it is still behind after that message's 10 minutes and one last try.
+  It stops once a Retry has taken the answer, and a stuck one's Retry sends it fresh under its id.
   Each of those reads carries the delivery's `at` as `queuedAt`, and those reads are the API process's own, so a restart ends them: a card still reading queued `STUCK_QUEUED_MS`, 11 minutes, after its `at` (`stuckQueued`) offers Retry, which reads it again under its own id and `queuedAt`, typing nothing while Claude Code still holds it.
   A relay that fails records the dispatcher's own failure, and an item the dispatcher itself posted is never relayed.
   An answer whose delivery failed (on 9 Oct, 11 failed unseen with the code now named `SESSIONS_FAILED`, and #i76's Send never went out) still needs them (`deliveryFailed` in `api/hono/src/lib/dashboard/inbox.ts`, `sendFailed` in `web/next/src/lib/inbox.ts`):
