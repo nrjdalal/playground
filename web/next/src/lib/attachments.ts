@@ -1,6 +1,6 @@
 import type { AttachmentKind } from "@api/hono"
 
-import { apiClient, unwrap } from "@/lib/api/client"
+import { apiClient, relayFetch, unwrap } from "@/lib/api/client"
 import { retryDelay, UNREACHED_ATTEMPTS, type OutboxAttachment } from "@/lib/outbox"
 
 // The API keeps at most this many files with one message, each at most this large, and refuses more; the composer says so before uploading.
@@ -163,3 +163,31 @@ export async function uploadAttachment(file: File, signal?: AbortSignal) {
 // Where the dashboard serves an attachment, for an image's src or a file's link, or null for an id the API would not give. The API is the dashboard's own site, so the browser sends the session cookie with it.
 export const attachmentUrl = (id: string): string | null =>
   isAttachmentId(id) ? apiClient.v1.attachments[":id"].$url({ param: { id } }).toString() : null
+
+const MEDIA_TYPES: Record<string, string> = {
+  gif: "image/gif",
+  jpg: "image/jpeg",
+  pdf: "application/pdf",
+  png: "image/png",
+  webp: "image/webp",
+}
+
+// The type a kept file is read as, from its id's extension alone: an image or a PDF as itself, any other file as plain text, so no file opens as a page.
+export const attachmentMediaType = (id: string): string =>
+  MEDIA_TYPES[id.split(".").pop() ?? ""] ?? "text/plain"
+
+// The query for a kept file as a blob URL, fetched through the client's fetch, which opens the Mac's sealed answer on the hosted build, where an <img src> or a link would read it sealed; typed by its id, never by the answer, and kept for the page's life.
+export const attachmentBlobQuery = (id: string, load: typeof fetch = relayFetch) => ({
+  gcTime: Number.POSITIVE_INFINITY,
+  queryFn: async (): Promise<string> => {
+    const url = attachmentUrl(id)
+    if (!url) throw new Error("This file cannot be read")
+    const response = await load(url, { credentials: "include" })
+    if (!response.ok) throw new Error(`The file did not load (${response.status})`)
+    const blob = new Blob([await response.arrayBuffer()], { type: attachmentMediaType(id) })
+    return URL.createObjectURL(blob)
+  },
+  queryKey: ["attachment-blob", id],
+  retry: false,
+  staleTime: Number.POSITIVE_INFINITY,
+})

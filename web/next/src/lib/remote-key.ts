@@ -68,6 +68,12 @@ export async function readBrowserSigner(): Promise<{ id: string; privateKey: Cry
   return stored ? { id: (await keyIdOf(stored.publicKey)).id, privateKey: stored.privateKey } : null
 }
 
+// The private half of this browser's box key, which opens the answers the Mac sealed to it, or null with none kept.
+export async function readBrowserBox(): Promise<CryptoKey | null> {
+  const stored = await request<Stored | undefined>((store) => store.get(SLOT), "readonly")
+  return stored?.box?.privateKey ?? null
+}
+
 // Sends this browser's key and its box key to the Mac as a pair request, making a fresh pair only while it keeps none or one with no box key, so a request sent again carries the same keys and one Pair upgrades an old record. The fingerprint it gives is this browser's own, never the one the hosted hub passed back, and a Mac that received another key is refused, so a key the hosted side swapped in never reads as this one.
 export async function pairBrowser({
   make = makeBrowserKey,

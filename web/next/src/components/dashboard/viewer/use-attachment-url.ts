@@ -2,13 +2,13 @@
 
 import { useQuery } from "@tanstack/react-query"
 
-import { apiClient } from "@/lib/api/client"
+import { apiClient, relayFetch } from "@/lib/api/client"
 
 // What a file the API no longer holds settles to: a 404 (a fixture stack's restart drops the folder it was kept in, or the week's sweep took it) is an answer, kept for the page's life as a file is, so its card asks once and shows it missing rather than retrying.
 export const MISSING = "missing"
 
-// The query for one file, shared by its thumbnail, its slide and its open-in-tab square: one fetch a file for the page's life, and while enabled is false (a slide far from the one shown) none. load is fetch, a test's stand-in aside.
-export const attachmentQuery = (id: string, enabled = true, load: typeof fetch = fetch) => ({
+// The query for one file, shared by its thumbnail, its slide and its open-in-tab square: one fetch a file for the page's life, and while enabled is false (a slide far from the one shown) none. load is the client's fetch, which opens a sealed answer on the hosted build, a test's stand-in aside.
+export const attachmentQuery = (id: string, enabled = true, load: typeof fetch = relayFetch) => ({
   enabled,
   gcTime: Number.POSITIVE_INFINITY,
   queryFn: async (): Promise<string> => {

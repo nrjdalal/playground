@@ -1,4 +1,11 @@
-import { boxBytes, RELAY_ANSWER_KINDS, signedBytes } from "@packages/message"
+import {
+  type BoxKey,
+  boxBytes,
+  RELAY_ANSWER_KINDS,
+  SEALED_TYPE,
+  sealAnswer,
+  signedBytes,
+} from "@packages/message"
 
 import { type AuditLog, remoteAudit } from "@/lib/relay/audit"
 import { type KeyStore, type PairedKey, remoteKeys } from "@/lib/relay/key"
@@ -161,19 +168,31 @@ export function requireBotRead(
   return { read }
 }
 
-// The answer a route gave, as a frame: its status, the headers on RELAY_HEADERS, and its bytes.
-const framed = async (id: string, response: Response): Promise<RelayResponse> => ({
-  body: Buffer.from(await response.arrayBuffer()).toString("base64"),
-  headers: Object.fromEntries(
+// What this Mac answers an owner's read or write with while the paired key has no box key to seal to: never a plain answer.
+const PAIR_AGAIN = "Pair this browser again in Settings, under Remote"
+
+// The answer a route gave, as a frame: its status, the headers on RELAY_HEADERS, and its bytes, or with seal those headers and bytes sealed to its box key under its path, the status alone left outside.
+const framed = async (
+  id: string,
+  response: Response,
+  seal?: { box: BoxKey; path: string },
+): Promise<RelayResponse> => {
+  const body = new Uint8Array(await response.arrayBuffer())
+  const headers = Object.fromEntries(
     RELAY_HEADERS.flatMap((name) => {
       const value = response.headers.get(name)
       return value === null ? [] : [[name, value]]
     }),
-  ),
-  id,
-  status: response.status,
-  type: "response",
-})
+  )
+  const sealed = seal && (await sealAnswer(seal.box, seal.path, { body, headers }))
+  return {
+    body: Buffer.from(sealed ?? body).toString("base64"),
+    headers: sealed ? { "content-type": SEALED_TYPE } : headers,
+    id,
+    status: response.status,
+    type: "response",
+  }
+}
 
 type AnswerDeps = {
   audit?: Pick<AuditLog, "append">
@@ -196,6 +215,7 @@ type AnswerDeps = {
 // A write requireSignedWrite passed, run in this Mac's own API as its local owner's POST, marked in process so the loopback and origin guards take it, unless it reaches an Inbox card (cardsOf: an answer, a schedule, a dismiss or a message's reply) whose kind is off RELAY_ANSWER_KINDS, or one this Mac cannot read, or is a dismiss that lists no ids, which it refuses before any route runs.
 async function runWrite(
   write: RelayWrite,
+  box: BoxKey,
   { cookie, dispatch, kindOf }: Pick<AnswerDeps, "cookie" | "dispatch" | "kindOf">,
 ): Promise<RelayResponse> {
   const reached = cardsOf(write)
@@ -211,14 +231,14 @@ async function runWrite(
       headers: { "content-type": "application/json", cookie: await cookie() },
       method: "POST",
     })
-    return await framed(write.id, await dispatch(markRelayed(request)))
+    return await framed(write.id, await dispatch(markRelayed(request)), { box, path: write.path })
   } catch (error) {
     console.error("[relay] a write failed", error)
     return json(write.id, 500, "INTERNAL_SERVER_ERROR", "This Mac could not run it")
   }
 }
 
-// Answers one frame. A bot's read passes requireBotRead, runs as a read does, and has every secret hidden in its answer (redact). A pair request, once refuseStale and boxSigned pass it, waits in keys for the owner's Approve on this Mac and is answered with its fingerprint. A write passes requireSignedWrite against the paired key and RELAY_WRITES, then its id is kept on disk until it expires, so a replay after a restart is refused, then runWrite, and each one that ran or met the kind check leaves an audit line, its kind refusal included, so a hub that sends frames it cannot sign never pushes a write that ran out of the Remote section's list. A read passes requireRelay first. Both run in this Mac's own API as its local owner's session, so the routes' own owner check and limits still run here.
+// Answers one frame. A bot's read passes requireBotRead, runs as a read does, and has every secret hidden in its answer (redact). A pair request, once refuseStale and boxSigned pass it, waits in keys for the owner's Approve on this Mac and is answered with its fingerprint. A write passes requireSignedWrite against the paired key and RELAY_WRITES, is refused with PAIR_AGAIN while that key has no box key, then its id is kept on disk until it expires, so a replay after a restart is refused, then runWrite, and each one that ran or met the kind check leaves an audit line, its kind refusal included, so a hub that sends frames it cannot sign never pushes a write that ran out of the Remote section's list. A read passes requireRelay first and is refused with PAIR_AGAIN while no paired key has a box key. Both run in this Mac's own API as its local owner's session, so the routes' own owner check and limits still run here, and each one's answer is sealed to the paired box key under its path; a bot's read and a pair answer alone go back plain.
 export async function answerRelay(
   raw: string,
   {
@@ -261,6 +281,7 @@ export async function answerRelay(
     })
     if (checked === null || "refused" in checked) return checked?.refused ?? null
     const { write } = checked
+    if (!key?.box) return json(write.id, 403, "FORBIDDEN", PAIR_AGAIN)
     const claimed = await writeIds
       .claim(write.id, Date.parse(write.at) + RELAY_MAX_AGE_MS, now.getTime())
       .catch((error: unknown) => {
@@ -270,11 +291,11 @@ export async function answerRelay(
     if (claimed === null)
       return json(write.id, 500, "INTERNAL_SERVER_ERROR", "This Mac could not run it")
     if (!claimed) return json(write.id, 409, "CONFLICT", "This request was answered already")
-    const answer = await runWrite(write, { cookie, dispatch, kindOf })
+    const answer = await runWrite(write, key.box, { cookie, dispatch, kindOf })
     await audit
       .append({
         at: now.toISOString(),
-        fingerprint: key!.fingerprint,
+        fingerprint: key.fingerprint,
         path: write.path.split("?")[0]!,
         status: answer.status,
       })
@@ -301,10 +322,12 @@ export async function answerRelay(
   if (checked === null || "refused" in checked) return checked?.refused ?? null
   const { request } = checked
   try {
+    const box = (await keys.paired())?.box
+    if (!box) return json(request.id, 403, "FORBIDDEN", PAIR_AGAIN)
     const response = await dispatch(
       new Request(`http://127.0.0.1${request.path}`, { headers: { cookie: await cookie() } }),
     )
-    return await framed(request.id, response)
+    return await framed(request.id, response, { box, path: request.path })
   } catch (error) {
     console.error("[relay] a read failed", error)
     return json(request.id, 500, "INTERNAL_SERVER_ERROR", "This Mac could not read it")
@@ -340,6 +363,8 @@ type RelayDeps = {
   cookie: () => Promise<string>
   dispatch: (request: Request) => Promise<Response>
   heartbeatMs?: number
+  // the paired key, whose box key each answer is sealed to; remote-key.json in the data folder by default
+  keys?: Pick<KeyStore, "offer" | "paired">
   // the kind of the Inbox card a key names (an id, or the `#iN` a message names), which a relayed write reaching a card is checked against
   kindOf?: (key: string) => Promise<string | null>
   // the login the token's /me answers

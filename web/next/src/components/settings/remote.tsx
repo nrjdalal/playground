@@ -172,7 +172,7 @@ function MacRemote() {
         open={revoking}
         onOpenChange={setRevoking}
         title="Revoke the paired key?"
-        description="Writes that key signs are refused from now on. Pair again from the browser to send from Yard."
+        description="Reads and writes from that browser are refused from now on. Pair again from the browser to read and send from Yard."
         action="Revoke"
         variant="destructive"
         pending={revoke.isPending}
@@ -232,10 +232,10 @@ function PairThisBrowser() {
             ) : browserKey ? (
               <>
                 <span className="font-mono">{browserKey.fingerprint}</span>. Pair it with your Mac
-                to send from Yard.
+                to read and send from Yard.
               </>
             ) : (
-              "Pair this browser with your Mac to send from Yard. Its key stays in this browser."
+              "Pair this browser with your Mac to read and send from Yard. Its keys stay in this browser."
             )}
           </ItemDescription>
         </ItemContent>

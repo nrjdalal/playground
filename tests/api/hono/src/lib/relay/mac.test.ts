@@ -52,13 +52,21 @@ const spy = () => {
   return { dispatch, reached }
 }
 
+// a Mac paired with the test's browser, whose box key each answer is sealed to
 const deps = (dispatch: (request: Request) => Promise<Response>) => ({
   cookie: async () => "session=fake",
   dispatch,
+  keys: { offer: async () => null as never, paired: async () => pairedBox },
   login: "Owner",
   now: NOW,
   seen: new Map<string, number>(),
 })
+
+// an answer sealed to the test's box key, opened under path, its body as text
+const opened = async (answer: { body: string } | null, path = "/api/v1/workers") => {
+  const open = await openAnswer(boxPair.privateKey, path, Buffer.from(answer!.body, "base64"))
+  return { body: open.body, headers: open.headers, text: new TextDecoder().decode(open.body) }
+}
 
 describe("requireRelay, on this Mac", () => {
   test("passes a fresh GET on the allowlist for this Mac's own owner, the login in any case", () => {
@@ -139,7 +147,7 @@ describe("a relayed read that passes", () => {
     })
     expect(answer?.id).toBe(ID)
     expect(answer?.status).toBe(401)
-    expect(words(answer!.body).error.code).toBe("UNAUTHORIZED")
+    expect(JSON.parse((await opened(answer)).text).error.code).toBe("UNAUTHORIZED")
   })
 
   // the frame carried the content type alone, so a download lost its file name on the hosted origin
@@ -157,7 +165,8 @@ describe("a relayed read that passes", () => {
           }),
       ),
     })
-    expect([answer?.status, answer?.headers, [...Buffer.from(answer!.body, "base64")]]).toEqual([
+    const { body, headers } = await opened(answer)
+    expect([answer?.status, headers, [...body]]).toEqual([
       200,
       { "content-disposition": 'attachment; filename="a.png"', "content-type": "image/png" },
       [0, 255, 7],
@@ -216,6 +225,20 @@ const signed = async (
 }
 
 const browser = await browserKey()
+
+// a box key made for the test alone, ECDH P-256 as the hosted web makes one
+const boxPair = await crypto.subtle.generateKey({ name: "ECDH", namedCurve: "P-256" }, false, [
+  "deriveBits",
+])
+const box = boxKeySchema.parse(await crypto.subtle.exportKey("jwk", boxPair.publicKey))
+const pairedBox = {
+  box,
+  fingerprint: browser.fingerprint,
+  id: browser.id,
+  key: browser.key,
+  login: "owner",
+  pairedAt: NOW.toISOString(),
+}
 
 describe("requireSignedWrite, a write from Yard signed by the paired key", () => {
   const paired = {
@@ -421,6 +444,7 @@ describe("a pair request from the relay", () => {
 
 describe("a write from Yard through answerRelay", () => {
   const paired = {
+    box,
     fingerprint: browser.fingerprint,
     id: browser.id,
     key: browser.key,
@@ -465,7 +489,10 @@ describe("a write from Yard through answerRelay", () => {
     const { audited, ran, run } = rig()
     const raw = await signed(browser.privateKey, browser.id)
     const answer = await answerRelay(raw, run)
-    expect([answer?.status, answer && words(answer.body)]).toEqual([201, { data: { sent: true } }])
+    expect([answer?.status, JSON.parse((await opened(answer, "/api/v1/messages")).text)]).toEqual([
+      201,
+      { data: { sent: true } },
+    ])
     expect(ran).toEqual([
       {
         body: JSON.stringify({ text: "hello" }),
@@ -870,6 +897,7 @@ const relay = (
     cookie: async () => "session=fake",
     dispatch: async () =>
       new Response('{"data":[]}', { headers: { "content-type": "application/json" } }),
+    keys: { offer: async () => null as never, paired: async () => pairedBox },
     login: async () => "owner",
     token: async () => "yard_fake",
     ...over,
@@ -1317,12 +1345,6 @@ describe("a bot's read of the dispatcher's log, on this Mac (#1888)", () => {
     expect([answer?.status, reached]).toEqual([403, []])
   })
 })
-
-// a box key made for the test alone, ECDH P-256 as the hosted web makes one
-const boxPair = await crypto.subtle.generateKey({ name: "ECDH", namedCurve: "P-256" }, false, [
-  "deriveBits",
-])
-const box = boxKeySchema.parse(await crypto.subtle.exportKey("jwk", boxPair.publicKey))
 
 describe("a relayed answer, sealed to the paired box key (#3541)", () => {
   const ROUTE_TEXT = "a made-up worker's name, sealed"

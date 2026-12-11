@@ -1,3 +1,5 @@
+import { relayFetch } from "@/lib/api/client"
+
 // Pure: the name a Content-Disposition gives, its UTF-8 filename* first, else its filename; null when it names none.
 export function dispositionName(header: string | null): string | null {
   if (!header) return null
@@ -10,9 +12,9 @@ export function dispositionName(header: string | null): string | null {
   return /filename="([^"]*)"/i.exec(header)?.[1] || null
 }
 
-// Saves a file the API serves for download under the name the API gives it: fetched with the owner's cookie, since a route that takes a trusted Origin refuses a plain link, then handed to the browser as a blob.
+// Saves a file the API serves for download under the name the API gives it: fetched with the owner's cookie through the client's fetch, since a route that takes a trusted Origin refuses a plain link and a relayed answer comes sealed, then handed to the browser as a blob.
 export async function saveFrom(url: string): Promise<void> {
-  const response = await fetch(url, { credentials: "include" })
+  const response = await relayFetch(url, { credentials: "include" })
   if (!response.ok) throw new Error(`The file did not download (${response.status})`)
   const link = document.createElement("a")
   link.href = URL.createObjectURL(await response.blob())

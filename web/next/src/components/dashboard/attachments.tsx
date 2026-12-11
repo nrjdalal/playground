@@ -2,6 +2,7 @@
 
 import type { AttachmentKind, EntryAttachment } from "@api/hono"
 import { RiCloseLine, RiFilePdf2Line, RiFileTextLine, RiRefreshLine } from "@remixicon/react"
+import { useQuery, useQueryClient } from "@tanstack/react-query"
 import { cn } from "cn"
 import {
   useEffect,
@@ -10,6 +11,7 @@ import {
   type ChangeEvent,
   type ClipboardEvent,
   type DragEvent,
+  type MouseEvent,
 } from "react"
 
 import { Hint } from "@/components/hint"
@@ -28,6 +30,7 @@ import { Spinner } from "@/components/ui/spinner"
 import { toast } from "@/components/ui/toast"
 import {
   ACCEPT,
+  attachmentBlobQuery,
   attachmentUrl,
   byteLabel,
   fitFiles,
@@ -45,6 +48,7 @@ import {
   type HeldAction,
   type UploadWait,
 } from "@/lib/attachments"
+import { config } from "@/lib/config"
 import { dropFile, isKept, keepFile, keptFiles, withClaim } from "@/lib/draft-files"
 import { attachmentGone, keptAttachments } from "@/lib/drafts"
 import type { OutboxAttachment } from "@/lib/outbox"
@@ -407,7 +411,18 @@ function AttachmentChip({
   onRemove?: (key: string) => void
 }) {
   // A thumbnail that will not load: from the server, the file has left the folder (files are kept for a week); a picked file the browser cannot draw shows its icon instead.
-  const [broken, setBroken] = useState(false)
+  const [unloadable, setBroken] = useState(false)
+  const queryClient = useQueryClient()
+  // On the hosted build a kept file comes through the relay sealed, so its thumbnail and its open link read it through the client's fetch into a blob URL; a picked file's own blob URL and a local stack's address are used as they are.
+  const relayed = config.hosted && item.id && isAttachmentId(item.id) ? item.id : null
+  const sealedPreview =
+    relayed && item.preview && !item.preview.startsWith("blob:") ? relayed : null
+  const fetched = useQuery({
+    ...attachmentBlobQuery(sealedPreview ?? ""),
+    enabled: !!sealedPreview,
+  })
+  const preview = sealedPreview ? (fetched.data ?? null) : item.preview
+  const broken = unloadable || (sealedPreview !== null && fetched.isError)
   const expired = broken && Boolean(item.id) && !item.preview?.startsWith("blob:")
   const title = item.name ?? (item.kind ? kindLabel(item.kind) : "File")
   // A file named by id alone shows its kind over its extension, or over Document when the two would read the same (a PDF).
@@ -429,7 +444,21 @@ function AttachmentChip({
               .filter(Boolean)
               .join(" · ")
   const href = item.id && !item.uploading && !expired ? attachmentUrl(item.id) : null
-  const thumbnail = item.preview && !broken ? item.preview : null
+  const thumbnail = preview && !broken ? preview : null
+  // a new tab opened on the click, while it still counts as the owner's, then sent to the file once it is read
+  const openRelayed = (event: MouseEvent) => {
+    if (!relayed) return
+    event.preventDefault()
+    const tab = window.open("", "_blank")
+    if (tab) tab.opener = null
+    queryClient.fetchQuery(attachmentBlobQuery(relayed)).then(
+      (url) => tab?.location.replace(url),
+      (error: Error) => {
+        tab?.close()
+        toast.add({ title: error.message, type: "error" })
+      },
+    )
+  }
   return (
     <Attachment
       size="sm"
@@ -460,7 +489,14 @@ function AttachmentChip({
           <AttachmentTrigger
             aria-label={`Open ${label}`}
             className="focus-visible:bg-transparent"
-            render={<a href={href} target="_blank" rel="noreferrer" />}
+            render={
+              <a
+                href={href}
+                target="_blank"
+                rel="noreferrer"
+                onClick={relayed ? openRelayed : undefined}
+              />
+            }
           />
         </Hint>
       ) : null}

@@ -1,7 +1,13 @@
 import { describe, expect, test } from "bun:test"
 
-import { RELAY_PREFIX, signedBytes } from "../../../../../packages/message/src/index"
-import { signedFetch } from "../../../../../web/next/src/lib/relay-write"
+import {
+  boxKeySchema,
+  RELAY_PREFIX,
+  SEALED_TYPE,
+  sealAnswer,
+  signedBytes,
+} from "../../../../../packages/message/src/index"
+import { PAIR_AGAIN, signedFetch } from "../../../../../web/next/src/lib/relay-write"
 
 const BASE = "https://api.yard.example"
 
@@ -22,8 +28,40 @@ const hub = () => {
   return { send, sent }
 }
 
-const fetchFor = (send: typeof fetch, signer: typeof SIGNER | null = SIGNER) =>
-  signedFetch({ base: BASE, login: async () => "fixture-owner", send, signer: async () => signer })
+// This browser's box key, made for the test alone, whose public half the Mac seals each answer to.
+const boxPair = await crypto.subtle.generateKey({ name: "ECDH", namedCurve: "P-256" }, false, [
+  "deriveBits",
+])
+const BOX = boxKeySchema.parse(await crypto.subtle.exportKey("jwk", boxPair.publicKey))
+
+const fetchFor = (
+  send: typeof fetch,
+  signer: typeof SIGNER | null = SIGNER,
+  box: CryptoKey | null = boxPair.privateKey,
+) =>
+  signedFetch({
+    base: BASE,
+    box: async () => box,
+    login: async () => "fixture-owner",
+    send,
+    signer: async () => signer,
+  })
+
+// A send that answers every request with what the Mac sealed to BOX under path, as the hub carries it.
+const sealedHub = async (path: string, status = 200) => {
+  const sealed = await sealAnswer(BOX, path, {
+    body: new TextEncoder().encode('{"data":"made-up"}'),
+    headers: {
+      "content-disposition": 'inline; filename="a.json"',
+      "content-type": "application/json",
+    },
+  })
+  return (async () =>
+    new Response(sealed, {
+      headers: { "content-type": SEALED_TYPE },
+      status,
+    })) as unknown as typeof fetch
+}
 
 describe("a write from the hosted dashboard", () => {
   test("goes to the hub's write route as one frame this browser's key signed over its path, body and login", async () => {
@@ -94,5 +132,51 @@ describe("a write from the hosted dashboard", () => {
     expect(sent.map((one) => [one.method, one.url, one.headers.get("x-sig")])).toEqual([
       ["GET", `${BASE}${RELAY_PREFIX}/api/v1/inbox`, null],
     ])
+  })
+})
+
+describe("an answer the Mac sealed to this browser's box key (#3541)", () => {
+  test("a read's answer is opened under its path below the relay, its query kept, with the Mac's headers and the outer status", async () => {
+    const send = await sealedHub("/api/v1/workers?view=all", 201)
+    const answer = await fetchFor(send)(`${BASE}${RELAY_PREFIX}/api/v1/workers?view=all`)
+    expect([
+      answer.status,
+      answer.headers.get("content-type"),
+      answer.headers.get("content-disposition"),
+      await answer.json(),
+    ]).toEqual([201, "application/json", 'inline; filename="a.json"', { data: "made-up" }])
+  })
+
+  test("a write's answer is opened under the path it was signed for", async () => {
+    const send = await sealedHub("/api/v1/messages", 201)
+    const answer = await fetchFor(send)(`${BASE}${RELAY_PREFIX}/api/v1/messages`, {
+      body: "{}",
+      method: "POST",
+    })
+    expect([answer.status, await answer.json()]).toEqual([201, { data: "made-up" }])
+  })
+
+  test("an answer sealed for another path, to another key, or to a browser that keeps none says to pair again", async () => {
+    const other = await crypto.subtle.generateKey({ name: "ECDH", namedCurve: "P-256" }, false, [
+      "deriveBits",
+    ])
+    const url = `${BASE}${RELAY_PREFIX}/api/v1/workers`
+    const answers = [
+      await fetchFor(await sealedHub("/api/v1/board"))(url),
+      await fetchFor(await sealedHub("/api/v1/workers"), SIGNER, other.privateKey)(url),
+      await fetchFor(await sealedHub("/api/v1/workers"), SIGNER, null)(url),
+    ]
+    for (const answer of answers)
+      expect([answer.status, (await answer.json()).error.message]).toEqual([403, PAIR_AGAIN])
+  })
+
+  test("a plain answer, the hub's own refusal among them, passes as it came", async () => {
+    const send = (async () =>
+      Response.json(
+        { error: { code: "MAC_OFFLINE", message: "Your Mac is offline" } },
+        { status: 503 },
+      )) as unknown as typeof fetch
+    const answer = await fetchFor(send)(`${BASE}${RELAY_PREFIX}/api/v1/workers`)
+    expect([answer.status, (await answer.json()).error.code]).toEqual([503, "MAC_OFFLINE"])
   })
 })

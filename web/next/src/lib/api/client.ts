@@ -4,7 +4,7 @@ import { hc } from "hono/client"
 import { config } from "@/lib/config"
 import { relayedBase } from "@/lib/relay"
 import { signedFetch } from "@/lib/relay-write"
-import { readBrowserSigner } from "@/lib/remote-key"
+import { readBrowserBox, readBrowserSigner } from "@/lib/remote-key"
 
 type Client = ReturnType<typeof hc<AppType>>
 
@@ -26,11 +26,13 @@ const myLogin = (): Promise<string> =>
       throw error
     }))
 
+// The client's fetch: on the hosted build each write goes to the owner's Mac signed by this browser's paired key, and each answer the Mac sealed is opened with its box key, so a relayed read made outside the client (a file into a blob URL) takes this fetch too; the browser's own fetch on a local stack.
+export const relayFetch: typeof fetch = config.hosted
+  ? signedFetch({ base, box: readBrowserBox, login: myLogin, signer: readBrowserSigner })
+  : (((input, init) => fetch(input, init)) as typeof fetch)
+
 const honoClient = hcWithType(relayedBase(base, config.hosted), {
-  // on the hosted build each write goes to the owner's Mac signed by this browser's paired key
-  fetch: config.hosted
-    ? signedFetch({ base, login: myLogin, signer: readBrowserSigner })
-    : undefined,
+  fetch: relayFetch,
   init: {
     credentials: "include",
   },

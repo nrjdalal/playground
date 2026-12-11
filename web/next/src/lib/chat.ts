@@ -15,7 +15,7 @@ import {
 } from "react"
 
 import { useYardWrites } from "@/hooks/use-yard-writes"
-import { attachmentUrl } from "@/lib/attachments"
+import { attachmentMediaType, attachmentUrl } from "@/lib/attachments"
 import { config } from "@/lib/config"
 import { sendMessage, toolLabel } from "@/lib/dashboard"
 import { INBOX_QUERY_KEY } from "@/lib/inbox"
@@ -73,21 +73,12 @@ export const subagentRunning = (
   part.state === "input-streaming" ||
   tasks.some((task) => task.id === part.toolCallId && task.state === "running")
 
-const MEDIA_TYPES: Record<string, string> = {
-  gif: "image/gif",
-  jpg: "image/jpeg",
-  pdf: "application/pdf",
-  png: "image/png",
-  webp: "image/webp",
-}
-
 // A file a message carries, as a file part: its URL only when the id is one the API gives, so a transcript never points the page at another file.
 export function filePart(file: EntryAttachment): FileUIPart | null {
   if (file.id === null) return null
   const url = attachmentUrl(file.id)
   if (!url) return null
-  const extension = file.id.split(".").pop() ?? ""
-  return { filename: file.id, mediaType: MEDIA_TYPES[extension] ?? "text/plain", type: "file", url }
+  return { filename: file.id, mediaType: attachmentMediaType(file.id), type: "file", url }
 }
 
 const toolPart = (entry: Entry): DashboardToolPart => ({

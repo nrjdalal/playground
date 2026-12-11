@@ -1,9 +1,10 @@
-import { describe, expect, test } from "bun:test"
+import { describe, expect, spyOn, test } from "bun:test"
 
 import { EXTENSIONS } from "../../../../../api/hono/src/lib/dashboard/attachments"
 import {
   ACCEPT,
   ATTACHMENT_EXTENSIONS,
+  attachmentBlobQuery,
   attachmentUrl,
   byteLabel,
   fitFiles,
@@ -166,5 +167,38 @@ describe("fitRefs", () => {
     }))
     expect(fitRefs(MAX_FILES - 2, refs)).toEqual({ dropped: 1, taken: refs.slice(0, 2) })
     expect(fitRefs(0, refs)).toEqual({ dropped: 0, taken: refs })
+  })
+})
+
+describe("attachmentBlobQuery, a kept file as a blob URL through the client's fetch (#3541)", () => {
+  const ID = "0f8fad5b-d9cb-469f-a165-70867728950e"
+  // the blob each call makes, with a load that answers as the given type
+  const blobOf = async (id: string, type: string) => {
+    const made = spyOn(URL, "createObjectURL")
+    try {
+      const load = (async () =>
+        new Response("<script>made-up</script>", {
+          headers: { "content-type": type },
+        })) as unknown as typeof fetch
+      const url = await attachmentBlobQuery(id, load).queryFn()
+      return { type: (made.mock.calls[0]![0] as Blob).type, url }
+    } finally {
+      made.mockRestore()
+    }
+  }
+
+  test("types the blob by the file's id, never by the answer, so no file opens as a page", async () => {
+    expect((await blobOf(`${ID}.html`, "text/html")).type).toBe("text/plain")
+    expect((await blobOf(`${ID}.png`, "text/html")).type).toBe("image/png")
+    expect((await blobOf(`${ID}.pdf`, "text/html")).type).toBe("application/pdf")
+  })
+
+  test("throws on an answer that is not ok, so the chip shows the file as lost", async () => {
+    const load = (async () => new Response("", { status: 403 })) as unknown as typeof fetch
+    expect(
+      await attachmentBlobQuery(`${ID}.png`, load)
+        .queryFn()
+        .catch((e: Error) => e.message),
+    ).toBe("The file did not load (403)")
   })
 })
