@@ -1476,6 +1476,7 @@ case "$UNITS" in 1|2|3) ;; *) SIZE=medium UNITS=2 ;; esac
 # the touched set's file count touched-green names (RUN_SLOT_FILES), on this run's ticket and holder line, which big_set_held reads; empty for any other run
 FILES=${RUN_SLOT_FILES:-}
 case "$FILES" in *[!0-9]*) FILES= ;; esac
+unset RUN_SLOT_FILES
 # a ticket's units come from the run, so a light run from a big session ranks as small; a suite or a full build keeps its session's size
 HEAVY=
 heavy_build "$@" && HEAVY=1
@@ -1664,20 +1665,21 @@ first_waiter() {
   # when no run behind it fits, so it starts once its lanes open and is never starved (issue 1216: a pinned 3-unit head kept 11 smaller waiters
   # behind it for 25 minutes with 2 lanes free); with s2, only among the waiters that can take run-slot-2 (builder, 12 Oct: older copies at
   # the head left slot 2 idle)
-  local p t f c held list pc pl mode=${1:-} blocked="" lu holder
-  # the walk's lane units and priority holder read once, so it pays no read a ticket (issue 1654)
+  local p t f c held list pc pl mode=${1:-} blocked="" lu holder bh
+  # the walk's lane units, priority holder and big-set hold read once, so it pays no read a ticket (issue 1654)
   c=$(capacity); held=$(held_units)
   lu=$(lane_units); holder=$(prio_holder) || holder=
+  bh=; big_held && bh=1
   list=$(ordered_waiters)
   while read -r p t; do
     [ -n "$t" ] || continue
     f=; read -r f 2>/dev/null < "$QUEUE/$t" || :
     [ "$mode" = s2 ] && [ -z "$f" ] && continue
     set -- $f
-    if ! big_set_held "${7:-}" && unit_fits "${2:-22}" "${3:-2}" "${4:-medium}" "${t#*-*-}" "$c" "$held" "" "$lu" "$holder"; then echo "$t"; return; fi
+    if ! { [ -n "$bh" ] && big_set "${7:-}"; } && unit_fits "${2:-22}" "${3:-2}" "${4:-medium}" "${t#*-*-}" "$c" "$held" "" "$lu" "$holder"; then echo "$t"; return; fi
     [ "$p" = 1 ] || continue
     [ -n "${2:-}" ] && read -r pc pl <<< "$(passer_units "$t")"
-    if ! big_set_held "${7:-}" && { [ -z "${2:-}" ] || unit_fits "$2" "${3:-2}" "${4:-medium}" "${t#*-*-}" "$c" $((held - pc)) "$pl" "$lu" "$holder"; }; then echo "$t"; return; fi
+    if ! { [ -n "$bh" ] && big_set "${7:-}"; } && { [ -z "${2:-}" ] || unit_fits "$2" "${3:-2}" "${4:-medium}" "${t#*-*-}" "$c" $((held - pc)) "$pl" "$lu" "$holder"; }; then echo "$t"; return; fi
     [ -n "$blocked" ] || blocked=$t
   done <<< "$list"
   [ -z "$blocked" ] || echo "$blocked"
@@ -2393,20 +2395,22 @@ org_lane() {
 }
 # whether a touched set of $1 files waits (PG-3482, 10 Dec 14:09Z: four sets of 155 to 192 files started together over the cores and each went red on time bounds after about 1,650 s): a set of BIG_SET files or more, while another such set holds a CPU slot and load5 reads over the core count (clone_brake's); a smaller set, a run that names none, and any set at load5 at or under the cores go as before
 BIG_SET=100
-big_set_held() {
+# whether $1 names a set of BIG_SET files or more
+big_set() { case "${1:-}" in '' | *[!0-9]*) return 1 ;; esac; [ "$1" -ge "$BIG_SET" ]; }
+# whether a live holder of a CPU slot names a big set while load5 reads over the cores
+big_held() {
   local s pid f
-  case "${1:-}" in '' | *[!0-9]*) return 1 ;; esac
-  [ "$1" -ge "$BIG_SET" ] || return 1
   for s in run-slot run-slot-2 run-slot-3 run-slot-4; do
     [ -d "$OPS/$s" ] || continue
     pid= f=; read -r _ pid _ _ _ f _ 2>/dev/null < "$OPS/$s.holder"
     case "$pid:$f" in *[!0-9:]* | :* | *:) continue ;; esac
-    [ "$f" -ge "$BIG_SET" ] && alive "$pid" || continue
+    big_set "$f" && alive "$pid" || continue
     loadavg | awk -v c="$(clone_brake)" '{ exit !($3 > c) }'
     return
   done
   return 1
 }
+big_set_held() { big_set "${1:-}" && big_held; }
 # whether a run of $2 units fits beside $1 held within a limit of $3; any run fits while no slot is held, so a big run still starts on a quiet machine
 fits() { [ "$1" -eq 0 ] || [ $(($1 + $2)) -le "$3" ]; }
 reserve() { local r=$(($1 / 4)); [ "$r" -ge 1 ] && echo "$r" || echo 1; }
@@ -2811,7 +2815,7 @@ if [ -n "$ROOM_ONLY" ]; then
     t=$(first_waiter)
     if [ -n "$t" ]; then
       set -- $(cat "$QUEUE/$t" 2>/dev/null)
-      unit_fits "${2:-22}" "${3:-2}" "${4:-medium}" "${t#*-*-}" "$c" && free=$((c / 2 - held))
+      ! big_set_held "${7:-}" && unit_fits "${2:-22}" "${3:-2}" "${4:-medium}" "${t#*-*-}" "$c" && free=$((c / 2 - held))
     elif [ "$waiters" = 0 ]; then
       unit_fits 22 2 medium "" "$c" && free=$((c / 2 - held))
     fi
@@ -2826,8 +2830,8 @@ fi
 
 if [ -n "$CAN_TAKE" ]; then
   if [ -n "$CAN_TICKET" ]; then
-    rank="" UNITS="" SIZE=""
-    read -r _ rank UNITS SIZE _ 2>/dev/null < "$QUEUE/$CAN_TICKET"
+    rank="" UNITS="" SIZE="" FILES=""
+    read -r _ rank UNITS SIZE _ _ FILES _ 2>/dev/null < "$QUEUE/$CAN_TICKET"
     case "$rank" in [0-2][1-3]) CLASS=${rank%?} ;; *) CLASS=2 ;; esac
     case "$UNITS" in 1 | 2 | 3) ;; *) UNITS=2 SIZE=medium ;; esac
     # the ticket's own wait, its ask's time_ns in its name, so a small one past the backlog line answers for the hold the queue holds it under (issue 1417); a session-name ask has no wait to read and reads as fresh
@@ -2836,6 +2840,11 @@ if [ -n "$CAN_TAKE" ]; then
   # the hold the wait loop obeys first (its hold check) answers here too, so a held run reads closed to the verdict while it holds (issue 1818), and the stderr line names the hold for ops-unstick's slot-stuck alert (issue 1842); the line comes from the read focus_holds made, so a lapse between two reads prints no empty name (issue 1647)
   if focus_holds; then
     echo "run-slot.sh: held by run-slot.focus for $FOCUS_HOLDER" >&2
+    exit 1
+  fi
+  # the big-set hold the wait loop obeys answers here too, named for slot_stuck as the focus hold is
+  if big_set_held "$FILES"; then
+    echo "run-slot.sh: held by the big-set rule: a set of $BIG_SET or more test files holds a slot while load5 is over the $(clone_brake) cores" >&2
     exit 1
   fi
   reclaim "$OPS/$CAN_TAKE"

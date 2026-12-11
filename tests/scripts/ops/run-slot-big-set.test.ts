@@ -2,12 +2,11 @@ import { describe, expect, setDefaultTimeout, test } from "bun:test"
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 
-import { WAITING, machine, within } from "./run-slot-fake"
+import { NOW, SCRIPT, WAITING, machine, within } from "./run-slot-fake"
 
 // a check waits on its run's exit or a line it prints, so the timeout only catches a hang
 setDefaultTimeout(60_000)
 
-// PG-3482, 10 Dec 14:09Z: four touched sets of 155 to 192 files started together at load over the cores, and each went red on time bounds after about 1,650 s
 // A 15-core machine at load5 `load5` whose run-slot is held by a medium run of a touched set of `files` test files (none for a run that names no set)
 const loaded = (load5: number, files?: number) => {
   const m = machine({ cores: 15, load1: 2, load5 })
@@ -26,10 +25,34 @@ const loaded = (load5: number, files?: number) => {
   return { ...m, setLoad5 }
 }
 const set = (files: number) => ({ RUN_SLOT_FILES: String(files), RUN_SLOT_SIZE: "medium" })
+// a medium ticket of a set of `files` files that asked an hour ago, so the queue's walk pins it and names it as the head; its name, for can-take
+const aged = (m: ReturnType<typeof loaded>, files: number) => {
+  m.ticket((NOW - 3600) * 1e9, "worker-big", `s2 22 2 medium - ${NOW - 3600} ${files}`, 3600)
+  return m.tickets().find((t) => t.endsWith("-worker-big"))!
+}
+// what `run-slot.sh room` prints: "<lanes> <held> <free> <waiters>"
+const room = (m: ReturnType<typeof loaded>) =>
+  Bun.spawnSync(["bash", SCRIPT, "room"], { cwd: m.root, env: m.env() }).stdout.toString().trim()
 
 describe("a touched set of 100 or more files", () => {
   test("waits while another such set holds a slot and load5 is over the cores", async () => {
     expect(await loaded(18, 150).waits("worker-big", set(120))).toBe(true)
+  })
+
+  test("waits at the line: a set of 100 beside a held set of 100", async () => {
+    expect(await loaded(18, 100).waits("worker-big", set(100))).toBe(true)
+  })
+
+  test("can-take and room read the held ticket closed, as the wait loop holds it", async () => {
+    const m = loaded(18, 150)
+    expect(await m.canTake("run-slot-2", aged(m, 120))).toBe(false)
+    expect(room(m)).toBe("4 1 0 1")
+  })
+
+  test("can-take and room read the same ticket open at load5 equal to the cores", async () => {
+    const m = loaded(15, 150)
+    expect(await m.canTake("run-slot-2", aged(m, 120))).toBe(true)
+    expect(room(m)).toBe("4 1 3 1")
   })
 
   test("goes at load5 equal to the cores", async () => {
