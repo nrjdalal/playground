@@ -18,6 +18,7 @@ import { ASK_CODE_COLUMNS } from "../../../../../packages/config/src/inbox"
 import { testContainerName } from "../../../../container"
 import { onLiveDashboard } from "../../../../dashboard-fixture"
 import { liveReadsEnv } from "../../../../live-reads"
+import { storeWith } from "../../../../scripts/hooks/render-set"
 import { slowChild } from "../../../../slow-child"
 
 // The CLI driven as a poster runs it, as its own process, against a throwaway Postgres in Docker published on 127.0.0.1 only and migrated as the dashboard's is, so it proves the database local as it does on the dashboard. Skipped where Docker is not running.
@@ -305,6 +306,80 @@ describe.skipIf(!dockerUp())("the bun run ask CLI", () => {
     const { id } = await post(launch("The board is live: every session on one page. Try it today."))
     const got = await cli(["get", id])
     expect(JSON.parse(got.stdout)).toMatchObject({ kind: "draft", status: "open" })
+  })
+
+  // a draft with a link posts to a colleague in the owner's own voice, so it signs as no tool and names no session (PG-2353)
+  describe("PG-2353: a draft to a colleague in the owner's voice", () => {
+    let scratch = ""
+    let env: Record<string, string | undefined> = {}
+    const reply = (text: string) => ({
+      from: "worker-envy",
+      kind: "draft",
+      preview: {
+        link: "https://app.slack.com/client/T0000000000/D0MADEUP11",
+        text,
+        to: "@Merritt",
+      },
+      title: "Send Merritt the export note?",
+    })
+    const FIX = "hi Merritt, the export fix is on staging, can you try it today?"
+
+    beforeAll(async () => {
+      scratch = mkdtempSync(join(tmpdir(), "ask-org-draft-"))
+      // the repo's own terms plus a made-up tool's name, and a made-up session in the roster
+      const terms = await Bun.file(
+        join(import.meta.dir, "../../../../../extensions/core/lists/playground-terms.json"),
+      ).json()
+      storeWith(scratch, {
+        "playground-terms.json": JSON.stringify({
+          ...terms,
+          names: [...terms.names, "quillforge"],
+        }),
+      })
+      await Bun.write(
+        join(scratch, "roster.json"),
+        JSON.stringify({ agents: [{ name: "qz7k2m-worker", role: "worker" }] }),
+      )
+      env = liveReadsEnv({ ...process.env, PLAYGROUND_DATA_DIR: scratch, POSTGRES_URL: url })
+    })
+
+    afterAll(() => rmSync(scratch, { force: true, recursive: true }))
+
+    test.each([
+      ["the tool's name as a signature", `${FIX}\n\n- quillforge`, '"quillforge"'],
+      ["a Sent by line", `${FIX}\n\nSent by my assistant`, '"Sent by"'],
+      ["a signed Sent via line", `${FIX}\n\n_Sent via the desk_`, '"Sent via"'],
+      ["a session from the roster", `${FIX} qz7k2m-worker checked it.`, '"qz7k2m-worker"'],
+      ["a session by its role", `${FIX} worker-sloth checked it.`, '"worker-sloth"'],
+    ])("new refuses %s, naming it and the owner's voice", async (_, text, found) => {
+      const refused = await cli(["new"], JSON.stringify(reply(text)), env)
+      expect(refused.code).toBe(1)
+      expect(refused.stderr).toContain("goes out in the owner's own voice")
+      expect(refused.stderr).toContain(`holds ${found}`)
+      expect(refused.stdout).toBe("")
+    })
+
+    test("new posts a clean draft, Sent by mid-line included, and edit refuses a signed one", async () => {
+      const posted = await cli(
+        ["new"],
+        JSON.stringify(reply(`${FIX}\nThe file sent by the vendor had two rows.`)),
+        env,
+      )
+      expect(posted.code).toBe(0)
+      const id = posted.stdout.trim()
+      const edited = await cli(
+        ["edit", id],
+        JSON.stringify(reply(`${FIX}\n_Sent via quillforge_`)),
+        env,
+      )
+      expect(edited.code).toBe(1)
+      expect(edited.stderr).toContain("goes out in the owner's own voice")
+      const got = await cli(["get", id], undefined, env)
+      expect(JSON.parse(got.stdout)).toMatchObject({
+        kind: "draft",
+        preview: { text: `${FIX}\nThe file sent by the vendor had two rows.` },
+      })
+    })
   })
 
   test("new and edit refuse a progress block line that does not read, naming it, and post one that does with no width hint (PG-2617)", async () => {
