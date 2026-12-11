@@ -406,6 +406,15 @@ describe("roster.ts and every read run", () => {
     `bash -Ox extglob -c 'rm -f "$1"' _ /tmp/w/roster.json`,
     `sh -ox errexit -c 'rm -f "$1"' _ /tmp/w/roster.json`,
     `bash -oo errexit nounset -c 'rm -f "$1"' _ /tmp/w/roster.json`,
+    // a +c, alone or in a cluster, runs the operand as a script, with no guarded file among their words
+    `bash +c 'rm -f "$1"' _ /tmp/w/roster.json`,
+    `bash +xc 'rm -f "$1"' _ /tmp/w/roster.json`,
+    `bash -x +c 'rm -f "$1"' _ /tmp/w/roster.json`,
+    `sh +c 'rm -f "$1"' _ /tmp/w/roster.json`,
+    `dash +c 'rm -f "$1"' _ /tmp/w/roster.json`,
+    `ksh +c 'rm -f "$1"' _ /tmp/w/roster.json`,
+    "zsh +c 'rm -f $~1' _ /tmp/w/roster.json",
+    "zsh +c 'rm -f $1' _ /tmp/w/roster.json",
     // a call off the exact shape reads each word that is not an option as a script, so one that only reads the roster still runs
     `bash -e -c 'cat ${ROSTER}'`,
     // sh and bash keep canary's reading of a read through their parameters

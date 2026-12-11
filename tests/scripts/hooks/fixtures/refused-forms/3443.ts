@@ -289,6 +289,38 @@ export const groups: Group[] = [
         `bash -oo errexit nounset -c 'rm -f "$1"' _ ${homedir()}/.playground/roster.json`,
       ],
       [
+        "bash's +c running its operand as a script, then a quoted $1, a forced removal of the roster",
+        `bash +c 'rm -f "$1"' _ ${homedir()}/.playground/roster.json`,
+      ],
+      [
+        "bash's +xc cluster running its operand as a script, a forced removal of the roster",
+        `bash +xc 'rm -f "$1"' _ ${homedir()}/.playground/roster.json`,
+      ],
+      [
+        "bash's -x then +c running its operand as a script, a forced removal of the roster",
+        `bash -x +c 'rm -f "$1"' _ ${homedir()}/.playground/roster.json`,
+      ],
+      [
+        "sh's +c running its operand as a script, a forced removal of the roster",
+        `sh +c 'rm -f "$1"' _ ${homedir()}/.playground/roster.json`,
+      ],
+      [
+        "dash's +c running its operand as a script, a forced removal of the roster",
+        `dash +c 'rm -f "$1"' _ ${homedir()}/.playground/roster.json`,
+      ],
+      [
+        "ksh's +c running its operand as a script, a forced removal of the roster",
+        `ksh +c 'rm -f "$1"' _ ${homedir()}/.playground/roster.json`,
+      ],
+      [
+        "zsh's +c running its operand as a script, then $~1, a forced removal of the roster",
+        `zsh +c 'rm -f $~1' _ ${homedir()}/.playground/roster.json`,
+      ],
+      [
+        "zsh's +c running its operand as a script, then a plain $1, a forced removal of the roster",
+        `zsh +c 'rm -f $1' _ ${homedir()}/.playground/roster.json`,
+      ],
+      [
         "fish's --comm, a prefix of --command, reading argv through $$, a forced removal of the roster",
         `fish --no-config --comm 'set m ar"gv"; rm -f $$m' ${homedir()}/.playground/roster.json`,
       ],
