@@ -60,13 +60,11 @@ describe("slots 2 to 4 open on the CPU's idle share", () => {
   })
 })
 
-// a machine whose cached reading, `line` after its epoch second, is the one the next look reads: an epoch of 0 is past its 10 s, so the look reads top again with the cached idle as the reading before; the current second keeps it
+// a machine whose cached reading, `line` after its epoch second, is the one the next look reads: an epoch of 0 is past its 10 s, so the look reads top again with the cached idle as the reading before; the machine's own second keeps it, since its clock stands at that second however long the looks take (#3484, #3533: a loaded batch's look read a real clock past the 10 s)
 const cached = (setup: Setup, line: string, fresh = false) => {
-  const m = machine(setup)
-  writeFileSync(
-    join(m.ops, "run-slot.gauges"),
-    `${fresh ? Math.floor(Date.now() / 1000) : 0} ${line}\n`,
-  )
+  const now = Math.floor(Date.now() / 1000)
+  const m = machine({ now, ...setup })
+  writeFileSync(join(m.ops, "run-slot.gauges"), `${fresh ? now : 0} ${line}\n`)
   return m
 }
 
@@ -272,7 +270,7 @@ describe("the gauges", () => {
   })
 
   test("every look within 10 s shares one top reading, as top's own sample", () => {
-    const m = machine()
+    const m = machine({ now: Math.floor(Date.now() / 1000) })
     look(m)
     look(m)
     expect(readFileSync(join(m.root, "top.log"), "utf8")).toBe("-l 2 -n 0\n")
