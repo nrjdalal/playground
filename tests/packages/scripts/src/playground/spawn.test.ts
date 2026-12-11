@@ -96,9 +96,10 @@ describe("runSpawn on the real spawn.sh", () => {
     ["the folder itself", join(homedir(), ".playground")],
     ["a path with ..", "../x.md"],
   ])("hands back spawn.sh's brief rule for %s (#1546)", async (_, brief) => {
+    // --reads-only, since CI runs in a main checkout, where a building worker is refused before its brief is read
     const result = await runSpawn(
       SPAWN,
-      ["worker", "worker-otter", brief, "--title", "Fix the CSV export"],
+      ["worker", "worker-otter", brief, "--title", "Fix the CSV export", "--reads-only"],
       scratch(),
     )
     expect(result).toEqual({
