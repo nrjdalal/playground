@@ -415,6 +415,20 @@ describe("roster.ts and every read run", () => {
     `ksh +c 'rm -f "$1"' _ /tmp/w/roster.json`,
     "zsh +c 'rm -f $~1' _ /tmp/w/roster.json",
     "zsh +c 'rm -f $1' _ /tmp/w/roster.json",
+    // an option after -c puts the call off the exact shape, with no guarded file among their words, or a script that only echoes the roster's name
+    `bash -c -ox errexit 'rm -f "$1"' _ /tmp/w/roster.json`,
+    `sh -c -ox errexit 'rm -f "$1"' _ /tmp/w/roster.json`,
+    `dash -c -ox errexit 'rm -f "$1"' _ /tmp/w/roster.json`,
+    `bash -c +ox errexit 'rm -f "$1"' _ /tmp/w/roster.json`,
+    `bash -c -Ox extglob 'rm -f "$1"' _ /tmp/w/roster.json`,
+    `bash -c -oo errexit nounset 'rm -f "$1"' _ /tmp/w/roster.json`,
+    `bash -c -- 'rm -f "$1"' _ /tmp/w/roster.json`,
+    `bash -c -ox errexit 'echo "$1"' _ ${ROSTER}`,
+    `sh -c -ox errexit 'echo "$1"' _ ${ROSTER}`,
+    `dash -c -ox errexit 'echo "$1"' _ ${ROSTER}`,
+    `bash -c +ox errexit 'echo "$1"' _ ${ROSTER}`,
+    `bash -c -Ox extglob 'echo "$1"' _ ${ROSTER}`,
+    `bash -c -oo errexit nounset 'echo "$1"' _ ${ROSTER}`,
     // a call off the exact shape reads each word that is not an option as a script, so one that only reads the roster still runs
     `bash -e -c 'cat ${ROSTER}'`,
     // sh and bash keep canary's reading of a read through their parameters

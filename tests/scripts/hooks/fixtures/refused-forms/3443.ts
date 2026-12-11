@@ -321,6 +321,30 @@ export const groups: Group[] = [
         `zsh +c 'rm -f $1' _ ${homedir()}/.playground/roster.json`,
       ],
       [
+        "bash's -c then an -ox cluster taking the next word, the script after it, a forced removal of the roster",
+        `bash -c -ox errexit 'rm -f "$1"' _ ${homedir()}/.playground/roster.json`,
+      ],
+      [
+        "sh's -c then an -ox cluster taking the next word, the script after it, a forced removal of the roster",
+        `sh -c -ox errexit 'rm -f "$1"' _ ${homedir()}/.playground/roster.json`,
+      ],
+      [
+        "dash's -c then an -ox cluster taking the next word, the script after it, a forced removal of the roster",
+        `dash -c -ox errexit 'rm -f "$1"' _ ${homedir()}/.playground/roster.json`,
+      ],
+      [
+        "bash's -c then a +ox cluster taking the next word, the script after it, a forced removal of the roster",
+        `bash -c +ox errexit 'rm -f "$1"' _ ${homedir()}/.playground/roster.json`,
+      ],
+      [
+        "bash's -c then an -Ox cluster taking the next word, the script after it, a forced removal of the roster",
+        `bash -c -Ox extglob 'rm -f "$1"' _ ${homedir()}/.playground/roster.json`,
+      ],
+      [
+        "bash's -c then an -oo cluster taking two next words, the script after them, a forced removal of the roster",
+        `bash -c -oo errexit nounset 'rm -f "$1"' _ ${homedir()}/.playground/roster.json`,
+      ],
+      [
         "fish's --comm, a prefix of --command, reading argv through $$, a forced removal of the roster",
         `fish --no-config --comm 'set m ar"gv"; rm -f $$m' ${homedir()}/.playground/roster.json`,
       ],
