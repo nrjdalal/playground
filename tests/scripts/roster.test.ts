@@ -1,4 +1,4 @@
-import { afterAll, afterEach, beforeEach, describe, expect, test } from "bun:test"
+import { afterAll, afterEach, describe, expect, test } from "bun:test"
 import {
   existsSync,
   mkdirSync,
@@ -1751,9 +1751,9 @@ describe("restore points", () => {
 // The write lock, which serialises two roster writes so neither drops the other (#2966).
 const lockPathFor = (config: string) => join(config, "playground", "roster.json.lock")
 const isoNow = (): string => new Date().toISOString().replace(/\.\d{3}Z$/, "Z")
-// The sets still running, which the row's end stops by their own handles, and whether that end came, which the row's loop reads, so a row that times out leaves no set running and no later round asserting.
+// The sets still running, which each row's end stops by their own handles, and a count of ended rows, which a row's loop holds against its own start, so a row that times out leaves no set running and no later round asserting, even once the next row has begun.
 const lockSets = new Set<Bun.Subprocess>()
-let lockRowEnded = false
+let lockRowsEnded = 0
 const lockSet = async (
   config: string,
   name: string,
@@ -1775,9 +1775,8 @@ const lockSet = async (
 }
 
 describe("the write lock (#2966)", () => {
-  beforeEach(() => void (lockRowEnded = false))
   afterEach(() => {
-    lockRowEnded = true
+    lockRowsEnded++
     for (const proc of lockSets) proc.kill()
   })
 
@@ -1788,6 +1787,7 @@ describe("the write lock (#2966)", () => {
       { kind: "worker", name: "lock-r0", role: "worker", status: "working", task: "t" },
       { kind: "worker", name: "lock-r1", role: "worker", status: "working", task: "t" },
     ])
+    const ended = lockRowsEnded
     let losing = 0
     for (let round = 0; round < 50; round++) {
       const a = inMinutes(60 + round)
@@ -1796,7 +1796,7 @@ describe("the write lock (#2966)", () => {
         lockSet(config, "lock-r0", a),
         lockSet(config, "lock-r1", b),
       ])
-      if (lockRowEnded) return
+      if (lockRowsEnded !== ended) return
       expect(r0.code).toBe(0)
       expect(r1.code).toBe(0)
       const roster = JSON.parse(
