@@ -13,6 +13,7 @@ import { basename, dirname, isAbsolute, join, resolve } from "node:path"
 import { dataDir } from "@packages/env/data-dir"
 
 import { stackIn } from "../../../../api/hono/src/lib/dev/stop"
+import { registryName } from "../../../../scripts/hooks/role"
 import { withoutShebang } from "../shebang"
 
 // verify, pr:merge, the dev launcher, ask, thread, test:file and check-types:tests reach each workspace package through its built dist (its `types` always, its code where the entry has no `bun` condition), which a fresh worktree lacks, and which a pulled change can outgrow; it builds them only then, since a rebuild cleans the dist a running stack in this worktree imports (`bun run dev` refuses before this runs while one does). A dist that exists counts as unbuilt when a file under its package's `src` is newer than it while no stack runs in this worktree (since `bun run verify` runs beside this worktree's stack, and a rebuild under it hangs it), or when it lacks a name the target's sources import from it, those it reaches through relative, `@/` and absolute imports into this checkout included.
@@ -359,19 +360,21 @@ export const inCommitHook = (root: string, env: Record<string, string | undefine
   }
 }
 
-// The name the build asks its slot under: inside a commit's hook in a worktree under `.claude/worktrees/` (inCommitHook), `commit-<worktree>`, which run-slot gives `run-slot-commit` under RUN_SLOT_COMMIT_STEP=1 as it does commit-slot.ts' steps, for a commit hook's step that reaches prebuild outside commit-slot.ts (PG-3235: lefthook's `bun run test:file` steps did until PG-3433 put them under it); else the session run-slot records as the worktree's owner (`run-slot.owner/<worktree>`, written by each named run from it), so the build takes that session's class, priority pick and focus, where run-slot knows no `prebuild-<worktree>`; else `prebuild-<worktree>`.
+// The name the build asks its slot under: inside a commit's hook in a worktree under `.claude/worktrees/` (inCommitHook), `commit-<worktree>`, which run-slot gives `run-slot-commit` under RUN_SLOT_COMMIT_STEP=1 as it does commit-slot.ts' steps, for a commit hook's step that reaches prebuild outside commit-slot.ts (PG-3235: lefthook's `bun run test:file` steps did until PG-3433 put them under it); else the session running the build, its name in Claude Code's registry (`session`), so a dev stack's build in a fresh clone takes its session's class, priority window and focus (PG-3398); else the session run-slot records as the worktree's owner (`run-slot.owner/<worktree>`, written by each named run from it), where run-slot knows no `prebuild-<worktree>`; else `prebuild-<worktree>`.
 export const slotWho = (
   root: string,
   ops: string,
   env: Record<string, string | undefined>,
+  session?: string,
 ): string => {
   const tree = basename(root).replace(/[^A-Za-z0-9._#-]/g, "-")
   if (/\/\.claude\/worktrees\/[^/]+$/.test(root) && inCommitHook(root, env)) return `commit-${tree}`
+  const named = (name: string) =>
+    /^[A-Za-z0-9._-]+$/.test(name) && !/^(commit|prebuild)-/.test(name)
+  if (session && named(session)) return session
   const record = join(ops, "run-slot.owner", tree)
   const owner = existsSync(record) ? readFileSync(record, "utf8").trim() : ""
-  return /^[A-Za-z0-9._-]+$/.test(owner) && !/^(commit|prebuild)-/.test(owner)
-    ? owner
-    : `prebuild-${tree}`
+  return named(owner) ? owner : `prebuild-${tree}`
 }
 
 // The machine's run-slot.sh when it can run, else null.
@@ -400,7 +403,7 @@ const builtWith = (names: string[]): string[] => {
 }
 
 // Runs prebuildStep and builds what it names: each package by name, through the run slot by slotted (turbo builds its dependencies first) under the flags a worktree with no .env needs, then the data table's metrics when they are missing, then stamps every dist the build covered, its dependencies' included, with the build's start; the exit code.
-const prebuild = (target: string, missing: string[]): number => {
+const prebuild = async (target: string, missing: string[]): Promise<number> => {
   const step = prebuildStep(target, missing, ROOT, process.env.PLAYGROUND_REPO)
   if ("refused" in step) {
     console.error(step.refused)
@@ -423,7 +426,10 @@ const prebuild = (target: string, missing: string[]): number => {
     ...packages.map((name) => `--filter=${name}`),
     "--output-logs=errors-only",
   ]
-  const who = slotWho(ROOT, ops, process.env)
+  // a registry that does not read names no session, so the build keeps the owner's name or prebuild-<worktree>
+  const id = process.env.CLAUDE_CODE_SESSION_ID
+  const session = id ? await registryName(id).catch(() => undefined) : undefined
+  const who = slotWho(ROOT, ops, process.env, session)
   const build = slotted(turbo, who, process.env, runSlotScript(ops))
   const steps = [
     ...(packages.length > 0 ? [build] : []),
@@ -500,6 +506,9 @@ if (import.meta.main) {
     )
   const sources = await sourcesIn(target)
   process.exit(
-    prebuild(target, unbuilt(workspaceImports(sources), dirOf(target), importedNames(sources))),
+    await prebuild(
+      target,
+      unbuilt(workspaceImports(sources), dirOf(target), importedNames(sources)),
+    ),
   )
 }
