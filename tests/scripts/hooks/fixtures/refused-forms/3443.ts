@@ -269,6 +269,26 @@ export const groups: Group[] = [
         `bash -xo errexit -c 'rm -f "$1"' _ ${homedir()}/.playground/roster.json`,
       ],
       [
+        "bash's -o leading a short cluster, which reads on past it, then a quoted $1, a forced removal of the roster",
+        `bash -ox errexit -c 'rm -f "$1"' _ ${homedir()}/.playground/roster.json`,
+      ],
+      [
+        "bash's -o and -c in one cluster, each taking a next word, a forced removal of the roster",
+        `bash -oc errexit 'rm -f "$1"' _ ${homedir()}/.playground/roster.json`,
+      ],
+      [
+        "bash's -O leading a short cluster, then a quoted $1, a forced removal of the roster",
+        `bash -Ox extglob -c 'rm -f "$1"' _ ${homedir()}/.playground/roster.json`,
+      ],
+      [
+        "sh's -o leading a short cluster, then a quoted $1, a forced removal of the roster",
+        `sh -ox errexit -c 'rm -f "$1"' _ ${homedir()}/.playground/roster.json`,
+      ],
+      [
+        "bash's two -o in one cluster, each taking a next word, a forced removal of the roster",
+        `bash -oo errexit nounset -c 'rm -f "$1"' _ ${homedir()}/.playground/roster.json`,
+      ],
+      [
         "fish's --comm, a prefix of --command, reading argv through $$, a forced removal of the roster",
         `fish --no-config --comm 'set m ar"gv"; rm -f $$m' ${homedir()}/.playground/roster.json`,
       ],

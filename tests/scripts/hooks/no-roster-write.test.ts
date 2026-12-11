@@ -401,6 +401,11 @@ describe("roster.ts and every read run", () => {
     "zsh +xo errexit -c 'rm -f $~1' _ /tmp/w/roster.json",
     "zsh -xo errexit -c 'rm -f $1' _ /tmp/w/roster.json",
     `bash -xo errexit -c 'rm -f "$1"' _ /tmp/w/roster.json`,
+    `bash -ox errexit -c 'rm -f "$1"' _ /tmp/w/roster.json`,
+    `bash -oc errexit 'rm -f "$1"' _ /tmp/w/roster.json`,
+    `bash -Ox extglob -c 'rm -f "$1"' _ /tmp/w/roster.json`,
+    `sh -ox errexit -c 'rm -f "$1"' _ /tmp/w/roster.json`,
+    `bash -oo errexit nounset -c 'rm -f "$1"' _ /tmp/w/roster.json`,
     // sh and bash keep canary's reading of a read through their parameters
     `bash -c 'jq . "$1"' _ ${ROSTER}`,
     `sh -c 'ls "$1" | sort' _ ${DATA}`,
