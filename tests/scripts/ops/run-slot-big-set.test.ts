@@ -62,6 +62,17 @@ describe("a touched set of 100 or more files", () => {
     expect(room(m)).toBe("4 1 3 1")
   })
 
+  test("can-take asked by a session name reads no set from the caller's RUN_SLOT_FILES", async () => {
+    // the held set sits on run-slot-2, so run-slot, which no load5 line closes, is the slot asked for
+    const m = machine({ cores: 15, load1: 2, load5: 18 })
+    mkdirSync(join(m.ops, "run-slot-2"))
+    writeFileSync(
+      join(m.ops, "run-slot-2.holder"),
+      `worker-held ${process.pid} 2026-12-10T14:09:00Z 2 medium 150\n`,
+    )
+    expect(await m.canTake("run-slot", "worker-big", set(120))).toBe(true)
+  })
+
   test("goes at load5 equal to the cores", async () => {
     expect(await loaded(15, 150).runs("worker-big", set(120))).toBe(true)
   })

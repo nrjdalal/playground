@@ -1665,7 +1665,7 @@ first_waiter() {
   # when no run behind it fits, so it starts once its lanes open and is never starved (issue 1216: a pinned 3-unit head kept 11 smaller waiters
   # behind it for 25 minutes with 2 lanes free); with s2, only among the waiters that can take run-slot-2 (builder, 12 Oct: older copies at
   # the head left slot 2 idle)
-  local p t f c held list pc pl mode=${1:-} blocked="" lu holder bh
+  local p t f c held list pc pl mode=${1:-} blocked="" lu holder bh hb
   # the walk's lane units, priority holder and big-set hold read once, so it pays no read a ticket (issue 1654)
   c=$(capacity); held=$(held_units)
   lu=$(lane_units); holder=$(prio_holder) || holder=
@@ -1676,10 +1676,11 @@ first_waiter() {
     f=; read -r f 2>/dev/null < "$QUEUE/$t" || :
     [ "$mode" = s2 ] && [ -z "$f" ] && continue
     set -- $f
-    if ! { [ -n "$bh" ] && big_set "${7:-}"; } && unit_fits "${2:-22}" "${3:-2}" "${4:-medium}" "${t#*-*-}" "$c" "$held" "" "$lu" "$holder"; then echo "$t"; return; fi
+    hb=; [ -n "$bh" ] && big_set "${7:-}" && hb=1
+    if [ -z "$hb" ] && unit_fits "${2:-22}" "${3:-2}" "${4:-medium}" "${t#*-*-}" "$c" "$held" "" "$lu" "$holder"; then echo "$t"; return; fi
     [ "$p" = 1 ] || continue
     [ -n "${2:-}" ] && read -r pc pl <<< "$(passer_units "$t")"
-    if ! { [ -n "$bh" ] && big_set "${7:-}"; } && { [ -z "${2:-}" ] || unit_fits "$2" "${3:-2}" "${4:-medium}" "${t#*-*-}" "$c" $((held - pc)) "$pl" "$lu" "$holder"; }; then echo "$t"; return; fi
+    if [ -z "$hb" ] && { [ -z "${2:-}" ] || unit_fits "$2" "${3:-2}" "${4:-medium}" "${t#*-*-}" "$c" $((held - pc)) "$pl" "$lu" "$holder"; }; then echo "$t"; return; fi
     [ -n "$blocked" ] || blocked=$t
   done <<< "$list"
   [ -z "$blocked" ] || echo "$blocked"
@@ -1699,7 +1700,7 @@ reread() {
   [ -r "$SELF" ] || return
   echo "run-slot.sh: $SELF changed while $WHO waited; running the new copy" >&2
   [ -n "$TICKET" ] && rm -f "$TICKET"
-  RUN_SLOT_ASKED=$ASKED RUN_SLOT_ASK_STAMP=$ASK_STAMP exec bash "$SELF" "${ARGS[@]}"
+  RUN_SLOT_ASKED=$ASKED RUN_SLOT_ASK_STAMP=$ASK_STAMP RUN_SLOT_FILES=$FILES exec bash "$SELF" "${ARGS[@]}"
 }
 # A waiter's idle poll starts one process, its sleep (issue 1338, 7 Nov: sixteen waiters started about 60 processes a second between them, which held load5
 # between 30 and 42 on 15 cores with the CPU half idle, so the slots they waited for stayed shut): it reads what its last look read through bash builtins
@@ -2829,8 +2830,10 @@ if [ -n "$ROOM_ONLY" ]; then
 fi
 
 if [ -n "$CAN_TAKE" ]; then
+  # a session-name ask names no set, whatever the caller's environment holds
+  FILES=
   if [ -n "$CAN_TICKET" ]; then
-    rank="" UNITS="" SIZE="" FILES=""
+    rank="" UNITS="" SIZE=""
     read -r _ rank UNITS SIZE _ _ FILES _ 2>/dev/null < "$QUEUE/$CAN_TICKET"
     case "$rank" in [0-2][1-3]) CLASS=${rank%?} ;; *) CLASS=2 ;; esac
     case "$UNITS" in 1 | 2 | 3) ;; *) UNITS=2 SIZE=medium ;; esac
