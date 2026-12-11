@@ -1627,7 +1627,8 @@ const USAGE = `A PR's review state, read from GitHub and git each time, with no 
 
 A verdict is a comment by this gh account whose first line is
 \`## ReviewBot · round <r>: <s>/5 at <sha7>\`, the line \`bun run pr:merge\` reads; it reads
-ZeroStarter's plain \`## Review · round <r>\` the same way.`
+ZeroStarter's plain \`## Review · round <r>\` the same way. A header with no score on that line
+is no verdict: pr prints it as MALFORMED <url>, asking for a repost in the one-line form.`
 
 const main = async (argv: string[]): Promise<void> => {
   const cmd = argv[0] === undefined ? "" : argv[0]!
