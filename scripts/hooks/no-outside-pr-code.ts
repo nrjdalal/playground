@@ -23,7 +23,6 @@ import {
   run,
   SHELLS,
   shellOperand,
-  slice,
   type Text,
   type Visit,
   type Word,
@@ -95,7 +94,7 @@ const UTILITIES = new Set([
 ])
 // Interpreters that read no config from the folder they run in, so a skill's script runs as its author wrote it; bun is left out, since it reads the folder's bunfig.toml, whose preload runs first, and the shells are judged as shells.
 const INTERPRETERS = new Set(["node", "python", "python3"])
-// gh's command groups a checker posts and reads with, A to Z; a checkout (`pr checkout` or `pr co`, wherever the verb sits among gh's flags, and `issue develop`) is left out, since it runs the git hooks of the folder it lands in, and so is any `--`, which hands gh's clone git's own options.
+// gh's command groups a checker posts and reads with, A to Z; a checkout (`pr checkout` or `pr co`, wherever the verb sits among gh's flags, and `issue develop`) is left out, since it runs the git hooks of the folder it lands in, and so are `run download`, which unpacks files the hook never sees by name, and any `--`, which hands gh's clone git's own options.
 const GH = new Set(["api", "issue", "label", "pr", "repo", "run", "search"])
 // git's subcommands that read the repo and run nothing it holds, A to Z, with any option but the ones that start a program or write a file.
 const GIT_READS = new Set([
@@ -153,8 +152,17 @@ const STATE_READS = new Set(["checks", "delta", "fresh", "pr", "scan", "touched-
 const SED_ADDRESS = String.raw`(?:\d+|\$|/(?:[^/\\]|\\.)*/)`
 const SED_PRINT = new RegExp(`^${SED_ADDRESS}(?:,${SED_ADDRESS})?p$`)
 const SED_SUBSTITUTE = /^s\/(?:[^/\\]|\\.)*\/(?:[^/\\]|\\.)*\/[gIp\d]*$/
-// The playground command's verbs a checker reads with, A to Z; an item's reviewer shows and scores the item with ext's, reading a revision through `ext show --rev`; `add` and the manager verbs start a session that no read mode holds.
-const PLAYGROUND_READS = new Set(["ext score", "ext search", "ext show", "ext which", "rules"])
+// The playground command's verbs a checker reads with, A to Z; an item's reviewer shows and scores the item with ext's, reading a revision through `ext show --rev`, its history through `ext why`, a change through `ext diff` and the Inbox item it scores against through `ask get` with its id alone, since `--ack` records the read; `add` and the manager verbs start a session that no read mode holds.
+const PLAYGROUND_READS = new Set([
+  "ask get",
+  "ext diff",
+  "ext score",
+  "ext search",
+  "ext show",
+  "ext which",
+  "ext why",
+  "rules",
+])
 // find's actions that run a program, delete or write a file, A to Z, BSD's and GNU's
 const FIND_ACTIONS = new Set([
   "-delete",
@@ -415,7 +423,8 @@ export async function inspect(
       if (words[1] === "rm") reshapes = true
       return (
         (PLAYGROUND_READS.has(words[1]) ||
-          PLAYGROUND_READS.has(words.slice(1, 3).join(" ")) ||
+          (PLAYGROUND_READS.has(words.slice(1, 3).join(" ")) &&
+            (words[1] !== "ask" || (words.length === 4 && /^[\w-]+$/.test(words[3])))) ||
           (words[1] === "rm" &&
             args.length > 1 &&
             args.slice(1).every((a) => !a.value.startsWith("-") && ownPath(a, here)))) &&
@@ -429,17 +438,9 @@ export async function inspect(
         (group === "pr" && rest.some((w) => w === "checkout" || w === "co")) ||
         (group === "issue" && rest.includes("develop"))
       if (group === "repo" && rest.some((w) => w === "clone" || w === "fork")) reshapes = true
-      // a run's artifacts land in -D's folder, else the one it runs in, which an artifact alone fills
-      if (group === "run" && rest.includes("download")) {
-        const folders = args.flatMap((a, i) => {
-          if (a.value === "-D" || a.value === "--dir") return args[i + 1] ? [args[i + 1]] : [a]
-          if (a.value.startsWith("--dir=")) return [slice(a, 6)]
-          return a.value.startsWith("-D") ? [slice(a, a.value.startsWith("-D=") ? 3 : 2)] : []
-        })
-        const into = folders.length > 0 ? folders : [{ value: "." }]
-        if (!into.every((folder) => ownTarget(folder, here))) return false
-      }
-      return GH.has(group) && !checkout && !words.includes("--")
+      // an artifact can carry a git folder whose config a later git read runs
+      const unpacks = group === "run" && rest.includes("download")
+      return GH.has(group) && !checkout && !unpacks && !words.includes("--")
     }
     if (INTERPRETERS.has(name) && args[0] && !args[0].value.startsWith("-")) {
       const script = pathOf(args[0], here)
