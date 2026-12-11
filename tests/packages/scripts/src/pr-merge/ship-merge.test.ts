@@ -75,6 +75,13 @@ describe("shipRefusals (#1659)", () => {
     expect(refusals({ body: `${gateLine(HEAD, false)}\n${failed}` })).toHaveLength(1)
   })
 
+  test("(a) an INCONCLUSIVE gate line for the pin refuses, naming the line, beside a PASS line too (PG-3549)", () => {
+    const unsure = `New-user gate at ${HEAD}: INCONCLUSIVE`
+    const body = `${unsure}\n${rehearsalLine(HEAD, "PASS")}`
+    expect(refusals({ body })).toEqual([expect.stringContaining(`"${unsure}"`)])
+    expect(refusals({ body: `${gateLine(HEAD, false)}\n${body}` })).toHaveLength(1)
+  })
+
   test("(b) a body with no rehearsal line for the pin refuses; a not-needed one may merge", () => {
     expect(refusals({ body: gateLine(HEAD, false) })).toEqual([
       expect.stringContaining("Invitee rehearsal at"),
