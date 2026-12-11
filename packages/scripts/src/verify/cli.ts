@@ -40,7 +40,6 @@ import {
   VIEWPORTS,
   type Warm,
   warmFetch,
-  warmSignIn,
 } from "./checks"
 import { NO_ROSTER_SCRIPT, OBSERVER_SCRIPT, SECOND_DOWN_SCRIPT } from "./cls-observer"
 import { EXTENSION_NODE_SCRIPT, extensionNode } from "./extension-node"
@@ -381,8 +380,7 @@ const screenshots = (at: Target, label: Label) =>
     return browse(at, "screenshots", async (browser) => {
       await mkdir(values.out, { recursive: true })
       const warm: Warm = { done: new Set(), fetch: warmFetch }
-      await warmSignIn(warm, at.web)
-      await browser.signIn(at)
+      await browser.signIn(at, warm)
       const results: Result[] = []
       for (const theme of THEMES) {
         for (const viewport of SHOT_VIEWPORTS) {
