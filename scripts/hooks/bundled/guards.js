@@ -3673,7 +3673,7 @@ function handedWords(name, cmd, args) {
       return { scripts: [operand.value], words: [...prefix, ...after] };
     return;
   }
-  const scripts = name === "fish" ? fishScripts(args) : args.some((w) => /^-[A-Za-z0-9]*c[A-Za-z0-9]*$/.test(w.value)) ? args.filter((w) => !/^[-+]/.test(w.value)).map((w) => w.value) : [];
+  const scripts = name === "fish" ? fishScripts(args) : args.some((w) => /^[-+][A-Za-z0-9]*c[A-Za-z0-9]*$/.test(w.value)) ? args.filter((w) => !/^[-+]/.test(w.value)).map((w) => w.value) : [];
   return scripts.length ? { scripts, words: [...prefix, ...args] } : undefined;
 }
 var MOVING_ASSIGNMENT = /^(?:argv|BASH_ARGV0|\d+)(?:\[[^\]]*\])?\+?=/;
@@ -21059,7 +21059,7 @@ async function judgeBash(command, cwd, environment, { file, noun, refuse }) {
     if (SHELLS.has(program(name))) {
       const handed = handedWords(program(name), cmd, parsed.args);
       if (handed && await mayWrite(handed, at) && handed.words.some((w) => reachesFile(w, at)))
-        return refuse(`a zsh or fish -c script that may write, handed ${noun}`);
+        return refuse(`a shell script that may write, handed ${noun}`);
       if (!execs.has(parsed))
         return;
     }

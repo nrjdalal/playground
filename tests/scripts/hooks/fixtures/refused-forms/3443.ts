@@ -2,7 +2,7 @@ import { homedir } from "node:os"
 
 import type { Group } from "./_shared"
 
-// The forms #3443 names and those its review found: a zsh or fish -c script that may write, handed the roster in a word any spelling of a parameter may read, refused, failing closed; rows are data, as refused-forms.ts says.
+// The forms #3443 names and those its review found: a shell's script that may write, handed the roster in a word any spelling of a parameter may read, refused, failing closed; rows are data, as refused-forms.ts says.
 export const groups: Group[] = [
   {
     folders: ["process tmp"],

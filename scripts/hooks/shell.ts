@@ -4349,7 +4349,7 @@ function fishScripts(args: Word[]): string[] {
   })
 }
 
-// A shell call's scripts and the words handed to them, which a guard may fail closed on: in the exact shape `<shell> -c '<script>' <words>` (fish's with no other option, binder), a zsh or fish script, whose many spellings of a parameter can read any word, gets those after it and the call's prefix assignments, which `$$argv[1]` reads by name, and every other shell undefined, keeping its own reading; any shell's call off that shape that runs a script gives every word, its scripts fish's own (fishScripts) or else each word that is not an option, since a shell's options can take words in ways the reader does not follow (`bash -ox errexit -c`)
+// A shell call's scripts and the words handed to them, which a guard may fail closed on: in the exact shape `<shell> -c '<script>' <words>` (fish's with no other option, binder), a zsh or fish script, whose many spellings of a parameter can read any word, gets those after it and the call's prefix assignments, which `$$argv[1]` reads by name, and every other shell undefined, keeping its own reading; any shell's call off that shape that runs a script (a -c or +c, alone or in a cluster) gives every word, its scripts fish's own (fishScripts) or else each word that is not an option, since a shell's options can take words in ways the reader does not follow (`bash -ox errexit -c`)
 export function handedWords(name: string, cmd: Command, args: Word[]) {
   const prefix = cmd.words.filter((w) => /^\w+=/.test(w.value))
   const [first, operand, ...after] = args
@@ -4361,7 +4361,7 @@ export function handedWords(name: string, cmd: Command, args: Word[]) {
   const scripts =
     name === "fish"
       ? fishScripts(args)
-      : args.some((w) => /^-[A-Za-z0-9]*c[A-Za-z0-9]*$/.test(w.value))
+      : args.some((w) => /^[-+][A-Za-z0-9]*c[A-Za-z0-9]*$/.test(w.value))
         ? args.filter((w) => !/^[-+]/.test(w.value)).map((w) => w.value)
         : []
   return scripts.length ? { scripts, words: [...prefix, ...args] } : undefined

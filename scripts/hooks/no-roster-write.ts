@@ -598,11 +598,11 @@ async function judgeBash(
   const execs = new WeakSet<Parsed>()
   const visit: Visit = async (cmd, parsed, at) => {
     const { name, xargs } = parsed
-    // fail closed: a zsh or fish -c script that may write, handed a word that may reach the file (handedWords), whatever spelling of a parameter reads it; find's -exec judges the shell it runs as a program of its own below, and every other shell call is read through its script
+    // fail closed: a shell's script that may write, handed a word that may reach the file (handedWords: a zsh or fish one in the exact -c shape, any shell's off it), whatever spelling of a parameter reads it; find's -exec judges the shell it runs as a program of its own below, and every other shell call is read through its script
     if (SHELLS.has(program(name))) {
       const handed = handedWords(program(name), cmd, parsed.args)
       if (handed && (await mayWrite(handed, at)) && handed.words.some((w) => reachesFile(w, at)))
-        return refuse(`a zsh or fish -c script that may write, handed ${noun}`)
+        return refuse(`a shell script that may write, handed ${noun}`)
       if (!execs.has(parsed)) return
     }
     const args = parsed.args.map((a) => sharpened(a, at))
