@@ -60,13 +60,11 @@ describe("slots 2 to 4 open on the CPU's idle share", () => {
   })
 })
 
-// a machine whose cached reading, `line` after its epoch second, is the one the next look reads: an epoch of 0 is past its 10 s, so the look reads top again with the cached idle as the reading before; the current second keeps it
+// a machine whose cached reading, `line` after its epoch second, is the one the next look reads: an epoch of 0 is past its 10 s, so the look reads top again with the cached idle as the reading before; the machine's own second keeps it, since its clock stands at that second however long the looks take (#3484, #3533: a loaded batch's look read a real clock past the 10 s)
 const cached = (setup: Setup, line: string, fresh = false) => {
-  const m = machine(setup)
-  writeFileSync(
-    join(m.ops, "run-slot.gauges"),
-    `${fresh ? Math.floor(Date.now() / 1000) : 0} ${line}\n`,
-  )
+  const now = Math.floor(Date.now() / 1000)
+  const m = machine({ now, ...setup })
+  writeFileSync(join(m.ops, "run-slot.gauges"), `${fresh ? now : 0} ${line}\n`)
   return m
 }
 
@@ -87,9 +85,9 @@ describe("one CPU reading under the bar leaves slots 2 to 4 open, and two in a r
     expect(look(cached({ idle: 80, load1: 18 }, "39.9 0 120 3.50 0 -")).slots).toBe("4\n")
   })
 
-  // the last idle moves only when a look reads top afresh, so two looks inside one 10 s window read one low sample once, not twice
+  // the last idle moves only when a look reads top afresh, so two looks inside one 10 s window read one low sample once, not twice; its top takes 10 s, as a loaded batch's did, which on the real clock ended the first look's window before the second, and the standing clock keeps that window open (#3484)
   test("two looks on one 39.9% sample taken after 80% leave them open, with one top between them", () => {
-    const m = cached({ idle: 39.9, load1: 18 }, "80 0 120 3.50 0 -")
+    const m = cached({ idle: 39.9, load1: 18, topDelay: 10 }, "80 0 120 3.50 0 -")
     expect(look(m).slots).toBe("4\n")
     expect(look(m).slots).toBe("4\n")
     expect(readFileSync(join(m.root, "top.log"), "utf8")).toBe("-l 2 -n 0\n")
@@ -102,9 +100,14 @@ describe("one CPU reading under the bar leaves slots 2 to 4 open, and two in a r
 
   // a cache written before the last idle's field, as the live one is at the roll, has six fields: its last idle reads unread, so the current reading decides alone, as it did
   test("a six-field cache from before the roll lets the current reading decide alone", () => {
-    expect(look(cached({ load1: 18 }, "39.9 0 120 3.50 0", true)).slots).toBe("1\n")
-    expect(look(cached({ load1: 18 }, "80 0 120 3.50 0", true)).slots).toBe("4\n")
-    expect(look(cached({ load1: 18 }, "80 100 120 3.50 100", true)).slots).toBe("1\n")
+    const machines = [
+      [cached({ load1: 18 }, "39.9 0 120 3.50 0", true), "1\n"],
+      [cached({ load1: 18 }, "80 0 120 3.50 0", true), "4\n"],
+      [cached({ load1: 18 }, "80 100 120 3.50 100", true), "1\n"],
+    ] as const
+    // each look starts 10 s after its cache's stamp, as a loaded batch's did (#3533)
+    Bun.sleepSync(10_000)
+    for (const [m, slots] of machines) expect(look(m).slots).toBe(slots)
   })
 
   test("mem_ok reads the last swap-ins from a seven-field cache, past the last idle beside it", () => {
@@ -267,7 +270,7 @@ describe("the gauges", () => {
   })
 
   test("every look within 10 s shares one top reading, as top's own sample", () => {
-    const m = machine()
+    const m = machine({ now: Math.floor(Date.now() / 1000) })
     look(m)
     look(m)
     expect(readFileSync(join(m.root, "top.log"), "utf8")).toBe("-l 2 -n 0\n")

@@ -1668,6 +1668,23 @@ describe("worktreeRefusal", () => {
     git(roots.main, "push", "-q", "origin", "canary")
     expect(worktreeRefusal(fresh, roots, unmerged)).toBeNull()
   })
+
+  // A tester's before-clone sat clean on canary, held by a live row whose one tie was its merged PR's number in the folder name, since the clone lacked that PR's head, while the clone at the head went
+  test("a merged PR frees a clean checkout its base holds that lacks the PR's head, and holds it while the PR is open or the tree has changes", () => {
+    const { holders, roots } = withWorktree()
+    const before = join(roots.main, ".claude", "worktrees", "test-zs-1135-before")
+    git(roots.main, "worktree", "add", "-q", "-b", "test-zs-1135-before", before, "canary")
+    const row = { name: "bwbhk4-worker", pr: "https://github.com/o/r/pull/1135", status: "working" }
+    writeFileSync(holders.roster, JSON.stringify({ agents: [row] }))
+    const held = `${before} is held by bwbhk4-worker, which the roster lists as working`
+    // a merged head no clone here holds, as the before-clone lacked the PR's later head
+    const lacked = { ...holders, mergedHead: () => "1".repeat(40) }
+    expect(worktreeRefusal(before, roots, { ...holders, mergedHead: () => null })).toBe(held)
+    file(join(before, "notes.txt"))
+    expect(worktreeRefusal(before, roots, lacked)).toBe(held)
+    rmSync(join(before, "notes.txt"))
+    expect(worktreeRefusal(before, roots, lacked)).toBeNull()
+  })
 })
 
 describe("removeScratch", () => {

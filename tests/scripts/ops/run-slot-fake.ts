@@ -183,7 +183,7 @@ export type Setup = {
   load1?: number
   load5?: number
   mergeQueue?: unknown
-  // the epoch second every `date` that names no time of its own reads, so a log line written seconds back keeps its age through every look; an age run-slot.sh reads from a file's real mtime (the queue's AGED pin, the switch expiry, a stale holder, the gauges cache) then reads below zero and never trips, so a test of one of those leaves it unset
+  // the epoch second every `date` that names no time of its own reads, so a log line written seconds back keeps its age through every look; an age run-slot.sh reads from a file's real mtime (the queue's AGED pin, the switch expiry, a stale holder, the gauges refresh lock) then reads below zero and never trips, so a test of one of those leaves it unset; the gauges cache keeps its own epoch inside it, so a row that reads its age stands it (`cached()` in run-slot-lanes.test.ts)
   now?: number
   off?: string[]
   peers?: string[]
