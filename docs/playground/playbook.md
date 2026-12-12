@@ -152,6 +152,8 @@ A start in an org's checkout while an org job's window stands passes the same ga
 A reviewer's or tester's start while its worker's own window stands passes the same gates with no flag, though not focus.
 A session's window opens only with `playground priority on <session> --reason "<why>"`, and a lead opens one only on the owner's or the dispatcher's word; `playground priority off <session> --reason "<why>"` lifts it, ops-tick lifts one left standing after a set age, and each opening and lift is a line in `ops/priority.log`.
 While a window stands, run-slot's queue runs that session's heavy work first, after focus and a lead's hand-written pick.
+When a PR that fixes the run-slot queue or the start gate reaches touched-green, its lead opens a priority window for it with `playground priority on <session> --reason "<why>"`, one such PR at a time, since its merge shortens every other lane's wait; the focused session's runs still go ahead of it.
+The lead keeps that window open across the whole touched-green run, every chunk it asks run-slot for, and lifts it with `playground priority off <session> --reason "<why>"` once the last chunk ends.
 A resume within 15 minutes of `spawn.sh close` ending a row that read live passes the gates `SPAWN.md` names for it as well, as a Claude Code update's close and resume do.
 What comes into the Inbox meanwhile stays quiet, out of its counts and the tab's dot, but an alert such as a failed ship.
 Everything ends by itself at the focus end, so a forgotten focus holds nothing past its time.
