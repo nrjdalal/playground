@@ -5,7 +5,7 @@ export type GateWord = "FAIL" | "INCONCLUSIVE" | "PASS"
 
 export const gateLine = (sha: string, word: GateWord): string => `New-user gate at ${sha}: ${word}`
 
-// The line a ship whose gate the owner chose to skip holds in place of the gate's FAIL line: ship:merge reads the Inbox decision it names.
+// The line a ship whose gate the owner chose to skip holds in place of the gate's FAIL or INCONCLUSIVE line: ship:merge reads the Inbox decision it names.
 export const waiverLine = (sha: string, id: string): string =>
   `New-user gate at ${sha}: waived by Inbox ${id}`
 
