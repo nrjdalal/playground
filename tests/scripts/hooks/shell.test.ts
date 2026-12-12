@@ -543,29 +543,29 @@ describe("script and parallel read as the program they run", () => {
       .map(shown)
 
   test.each([
-    ["script's program after its file", "script -q /dev/null pkill node", "pkill node"],
-    ["script's program after its file and no option", "script /dev/null pkill node", "pkill node"],
-    ["script's -c text", "script -c 'pkill node'", "sh -c pkill node"],
+    ["script's program after its file", "script -q /dev/null touch f", "touch f"],
+    ["script's program after its file and no option", "script /dev/null touch f", "touch f"],
+    ["script's -c text", "script -c 'touch f'", "sh -c touch f"],
     [
       "script's -c in a cluster before its file",
-      "script -qc 'pkill node' /dev/null",
-      "sh -c pkill node /dev/null",
+      "script -qc 'touch f' /dev/null",
+      "sh -c touch f /dev/null",
     ],
     [
       "script's long command option with its text attached",
-      "script --command='pkill node' /dev/null",
-      "sh -c pkill node /dev/null",
+      "script --command='touch f' /dev/null",
+      "sh -c touch f /dev/null",
     ],
-    ["script's program after its file and a --", "script -q /dev/null -- pkill node", "pkill node"],
+    ["script's program after its file and a --", "script -q /dev/null -- touch f", "touch f"],
     [
       "script's program after a -- that may end its options with no file",
-      "script -q -- pkill node",
-      "pkill node",
+      "script -q -- touch f",
+      "touch f",
     ],
     [
       "script's program after -t, read as taking a value",
-      "script -t 0 /dev/null pkill node",
-      "pkill node",
+      "script -t 0 /dev/null touch f",
+      "touch f",
     ],
     ["script's program in a variable", 'script -q /dev/null "$X"', "?"],
     ["script's harmless program", "script -q /dev/null true", "true"],
@@ -574,21 +574,21 @@ describe("script and parallel read as the program they run", () => {
   })
 
   test.each([
-    ["a template with its input appended", "parallel pkill ::: node", ["sh -c pkill ?"]],
-    ["a template's replacement string", "parallel 'pkill {}' ::: node", ["sh -c pkill ?"]],
-    ["a template after a jobs option", "parallel -j 2 pkill ::: node", ["sh -c pkill ?"]],
-    ["a template's -I replacement string", "parallel -I X 'pkill X' ::: node", ["sh -c pkill ?"]],
-    ["a template behind nohup", "nohup parallel pkill ::: node", ["sh -c pkill ?"]],
-    ["moreutils' command before its --", "parallel pkill -- node", ["sh -c pkill -- node ?"]],
+    ["a template with its input appended", "parallel touch ::: node", ["sh -c touch ?"]],
+    ["a template's replacement string", "parallel 'touch {}' ::: node", ["sh -c touch ?"]],
+    ["a template after a jobs option", "parallel -j 2 touch ::: node", ["sh -c touch ?"]],
+    ["a template's -I replacement string", "parallel -I X 'touch X' ::: node", ["sh -c touch ?"]],
+    ["a template behind nohup", "nohup parallel touch ::: node", ["sh -c touch ?"]],
+    ["moreutils' command before its --", "parallel touch -- node", ["sh -c touch -- node ?"]],
     ["a template reading a file of inputs", "parallel echo :::: list.txt", ["sh -c echo ?"]],
     ["a harmless template", "parallel echo ::: a", ["sh -c echo ?"]],
-    ["a replacement string as the program", "parallel {} ::: pkill", ["sh -c ?"]],
+    ["a replacement string as the program", "parallel {} ::: touch", ["sh -c ?"]],
     ["a template in a variable", 'parallel "$X" ::: a', ["sh -c ? ?"]],
-    ["no template, so each input runs as a command", "parallel ::: 'pkill node'", ["?"]],
+    ["no template, so each input runs as a command", "parallel ::: 'touch f'", ["?"]],
     ["no template and no input named, so stdin's lines run", "parallel", ["?"]],
     ["a Perl replacement string", "parallel 'echo {= $_ =}' ::: a", ["?"]],
-    ["an ssh option, which runs its value", "parallel --ssh x pkill ::: node", ["?"]],
-    ["a moved separator", "parallel --arg-sep ,, pkill ,, node", ["?"]],
+    ["an ssh option, which runs its value", "parallel --ssh x touch ::: node", ["?"]],
+    ["a moved separator", "parallel --arg-sep ,, touch ,, node", ["?"]],
   ])("%s", (_, line, want) => {
     expect(via(line)).toEqual(want)
   })
