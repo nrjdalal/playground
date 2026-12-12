@@ -409,7 +409,7 @@ def held_at(f, key):
 
 
 def held_prs(repo):
-    """The repo's PR numbers held-prs.json holds, with "*" while a floor-wide hold stands, read as heldOf in packages/scripts/src/pr-merge/held.ts reads it (focus's "*" lapses at its `until`, a ship's freeze 4 hours after its `since`); none when it does not read, so the stall line still goes."""
+    """The repo's PR numbers held-prs.json holds, with "*" while a floor-wide hold or the repo's own "<repo>#*" line stands, read as heldOf in packages/scripts/src/pr-merge/held.ts reads it (focus's "*" lapses at its `until`, a ship's freeze 4 hours after its `since`); none when it does not read, so the stall line still goes."""
     try:
         f = json.load(open(os.environ.get("PLAYGROUND_HELD_PRS") or os.path.join(OPS, "report", "held-prs.json")))
         star = f["held"].get("*")
