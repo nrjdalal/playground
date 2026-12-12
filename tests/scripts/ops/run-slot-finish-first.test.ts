@@ -2,7 +2,7 @@ import { describe, expect, setDefaultTimeout, test } from "bun:test"
 import { chmodSync, readFileSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 
-import { WAITING, machine } from "./run-slot-fake"
+import { SCRIPT, WAITING, machine } from "./run-slot-fake"
 
 setDefaultTimeout(60_000)
 
@@ -60,7 +60,7 @@ describe("finish-first: a checker's run for a PR whose CI is otherwise green is 
     { name: "worker-b" },
   ]
 
-  test("a tester's run starts before a newer touched-green start of its class", async () => {
+  test("a tester's run on a green PR starts before a newer worker's touched-green start", async () => {
     expect(await order(worker(GREEN_PR), "a1b2c3-tester", "worker-b")).toEqual([
       "a1b2c3-tester",
       "worker-b",
@@ -129,5 +129,17 @@ describe("the tester class", () => {
     expect(
       await order([{ name: "worker-c" }, { name: "worker-b" }], "worker-c", "worker-b"),
     ).toEqual(["worker-b", "worker-c"])
+  })
+})
+
+// review round 1: the seventh class left the wall's reset at six, so a worker's ticket behind an unranked one stopped the walk under set -u
+describe("a wall", () => {
+  test("keeps a worker's ticket behind it in the queue's order", () => {
+    const m = machine()
+    m.ticket(1, "worker-old", "s2")
+    m.ticket(2, "worker-x", "s2 21 1 small")
+    const run = Bun.spawnSync(["bash", SCRIPT, "room"], { cwd: m.root, env: m.env() })
+    expect(run.stderr.toString()).not.toContain("unbound variable")
+    expect(run.stdout.toString().trim().split(" ")[3]).toBe("2")
   })
 })

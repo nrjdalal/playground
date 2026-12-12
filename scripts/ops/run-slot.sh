@@ -1602,7 +1602,7 @@ ticket() {
   TICKET="$QUEUE/$(python3 -I -c 'import time; print(time.time_ns())')-$$-$WHO"
   # "s2" marks a waiter that can take run-slot-2 in single-slot mode (#i162); an empty ticket is an older copy that takes run-slot only.
   # Then its rank (class and units, 01 to 23), units and size, which order the queue, and ask for the owner's own ask or finish for a checker's finish-first run, which an older copy ignores
-  # then ask or -, the second it first asked at, which a reread's new ticket keeps (load5_held), and a touched set's file count when it names one (big_set_held)
+  # then ask, finish or -, the second it first asked at, which a reread's new ticket keeps (load5_held), and a touched set's file count when it names one (big_set_held)
   # written beside the queue and moved in whole, as under_write does, since a reader that lists the queue mid-write reads an empty ticket as an older copy's (issue 2910)
   echo "s2 $CLASS$UNITS $UNITS $SIZE ${ASK:--} $ASKED${FILES:+ $FILES}" > "$OPS/.run-slot.ticket.$$" && mv -f "$OPS/.run-slot.ticket.$$" "$TICKET"
 }
@@ -1666,7 +1666,7 @@ ordered_waiters() {
     read -r _ rank _ _ ask _ 2>/dev/null < "$QUEUE/$t"
     case "$rank" in
       [0-2][1-3]) ;;
-      *) echo "$((seg + 1)) 0 0 00 1 $t"; seg=$((seg + 2)); subs=(1 1 1 1 1 1); continue ;;
+      *) echo "$((seg + 1)) 0 0 00 1 $t"; seg=$((seg + 2)); subs=(1 1 1 1 1 1 1); continue ;;
     esac
     aged=0
     [ $((now - m)) -lt "$AGED" ] || aged=1
