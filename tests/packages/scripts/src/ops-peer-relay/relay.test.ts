@@ -90,21 +90,25 @@ const shFar = (script: string): Far => {
   }
 }
 
-// A check returns true when the step is done, or the last state it saw otherwise, so a timeout names that state.
+// A check returns true when the step is done, or the last state it saw otherwise, so a failed wait names that state.
 const describeState = (value: boolean | number | string | Record<string, number>): string =>
   typeof value === "object" ? JSON.stringify(value) : String(value)
 
-// Wait until the check returns true, or give up after ms. On timeout the error names the step's label, the time waited, and the state the check last saw.
+// Wait until the check returns true, or fail once ended settles first (the link's or the loop's own end), naming the step's label, why it ended and the state the check last saw, so no wait reads a clock a loaded shard stretches (#3498).
 const until = async (
   check: () => boolean | number | string | Record<string, number>,
-  ms = 10_000,
   label: string,
+  ended: Promise<unknown>,
 ) => {
-  const end = Date.now() + ms
+  let over: { why: unknown } | undefined
+  void ended.then(
+    (why) => (over = { why }),
+    (error) => (over = { why: error }),
+  )
   let last: boolean | number | string | Record<string, number>
   while ((last = check()) !== true) {
-    if (Date.now() > end)
-      throw new Error(`timed out after ${ms}ms waiting for ${label}: last ${describeState(last)}`)
+    if (over)
+      throw new Error(`ended before ${label} (${String(over.why)}): last ${describeState(last)}`)
     await Bun.sleep(20)
   }
 }
@@ -214,8 +218,8 @@ describe("ops-peer-relay copies lines both ways (PG-2444)", () => {
         const hereRows = rows(here).length
         return thereRows === 2 && hereRows === 2 ? true : { there: thereRows, here: hereRows }
       },
-      10_000,
       "copied both ways",
+      link1.done,
     )
     await Bun.sleep(200)
     link1.stop()
@@ -240,8 +244,8 @@ describe("ops-peer-relay copies lines both ways (PG-2444)", () => {
         const hereRows = rows(here).length
         return thereRows === 2 && hereRows === 2 ? true : { there: thereRows, here: hereRows }
       },
-      10_000,
       "copied both ways",
+      link1.done,
     )
     await Bun.sleep(200)
     link1.stop()
@@ -264,8 +268,8 @@ describe("ops-peer-relay copies lines both ways (PG-2444)", () => {
         const local = cursorOf(here).local
         return thereRows === 1 && local === sent ? true : { there: thereRows, local }
       },
-      10_000,
       "copied up",
+      first.done,
     )
     first.stop()
     await first.done
@@ -284,8 +288,8 @@ describe("ops-peer-relay copies lines both ways (PG-2444)", () => {
         const hereRows = rows(here).length
         return thereRows === 3 && hereRows === 3 ? true : { there: thereRows, here: hereRows }
       },
-      10_000,
       "copied both ways",
+      second.done,
     )
     await Bun.sleep(200)
     second.stop()
@@ -330,8 +334,8 @@ describe("ops-peer-relay copies lines both ways (PG-2444)", () => {
         const toldLines = held.told.length
         return hereRows === 1 && toldLines === 2 ? true : { here: hereRows, told: toldLines }
       },
-      10_000,
       "copied and told",
+      held.done,
     )
     held.stop()
     await held.done
@@ -436,8 +440,8 @@ describe("ops-peer-relay copies lines both ways (PG-2444)", () => {
           const local = cursorOf(here).local
           return thereRows === 1 && local === sent ? true : { there: thereRows, local }
         },
-        10_000,
         "copied up",
+        second.done,
       )
       second.stop()
       await second.done
@@ -475,8 +479,8 @@ describe("the relay job's loop (PG-2444)", () => {
     })
     await until(
       () => existsSync(join(here, "ops", "peer-relay", `${PEER.name}.json`)),
-      10_000,
       "link written",
+      running,
     )
     write(here, line("first"))
     await until(
@@ -484,21 +488,21 @@ describe("the relay job's loop (PG-2444)", () => {
         const thereRows = rows(there).length
         return thereRows === 1 ? true : { there: thereRows }
       },
-      10_000,
       "copied up",
+      running,
     )
     fars[0]!.kill()
-    await until(() => (fars.length === 3 ? true : fars.length), 10_000, "links restarted")
+    await until(() => (fars.length === 3 ? true : fars.length), "links restarted", running)
     write(here, line("after the drop"))
     await until(
       () => {
         const thereRows = rows(there).length
         return thereRows === 2 ? true : { there: thereRows }
       },
-      10_000,
       "copied again",
+      running,
     )
-    await until(() => (told.length === 2 ? true : told.length), 10_000, "two tells")
+    await until(() => (told.length === 2 ? true : told.length), "two tells", running)
     stop.abort()
     await running
     expect(told[0]).toStartWith("spark-b: down: ")
@@ -536,8 +540,8 @@ describe("the relay job's loop (PG-2444)", () => {
         const s = said()
         return s.includes("spark-b: up: ") && s.includes("spark-c: down: ") ? true : s
       },
-      10_000,
       "one up one down",
+      running,
     )
     stop.abort()
     await running
@@ -571,8 +575,8 @@ describe("the relay job's loop (PG-2444)", () => {
         const s = said()
         return s.startsWith("idle: ") ? true : s
       },
-      10_000,
       "beats idle",
+      running,
     )
     stop.abort()
     await running
@@ -610,8 +614,8 @@ describe("the relay job's loop (PG-2444)", () => {
         const s = said()
         return s.includes("down: ") ? true : s
       },
-      10_000,
       "first down",
+      running,
     )
     phase = "idle"
     // the first bare idle: beat, from the no-peer branch
@@ -620,8 +624,8 @@ describe("the relay job's loop (PG-2444)", () => {
         const s = said()
         return s.startsWith("idle: ") ? true : s
       },
-      10_000,
       "bare idle",
+      running,
     )
     // sample several timer ticks; each must read the bare idle: alone
     const samples: string[] = []

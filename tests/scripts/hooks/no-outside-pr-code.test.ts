@@ -421,6 +421,13 @@ describe("no-outside-pr-code lets an item reviewer finish its review by reading"
       "playground ext show acme-owner script triage --rev abc123 | jq -r '.content.files | keys[]'",
     ],
     ["playground ext score", 'playground ext score acme-owner skill triage abc123 5 --reason "r"'],
+    ["playground ext why, the item's history", "playground ext why acme-owner skill triage"],
+    [
+      "playground ext diff between two revisions",
+      "playground ext diff acme-owner skill triage --from abc123 --to def456",
+    ],
+    ["playground ask get, the Inbox item it scores against", "playground ask get i123"],
+    ["playground ask get of an Inbox item by its #i ref", "playground ask get '#i123'"],
     ["playground rm of its scratchpad", `playground rm ${PAD}`],
     ["playground rm inside its scratch folder", `playground rm ${SCRATCH}/store/node_modules`],
     ["diff -q, which compares two files", `diff -q ${PAD}/repo/a.md ${HOME}/.playground/a.md`],
@@ -481,6 +488,32 @@ describe("no-outside-pr-code lets an item reviewer finish its review by reading"
     ],
     ["playground ext export with two folders", `playground ext export ${PAD}/a ${HOME}/x`],
     ["playground ext export into its own scratchpad", `playground ext export ${PAD}/store/`],
+    ["playground ext put", `playground ext put acme-owner skill triage ${PAD}/x --reason r`],
+    ["playground ext reject", "playground ext reject acme-owner skill triage abc123 --reason r"],
+    ["playground ask edit", "playground ask edit i123"],
+    ["playground ask get --ack, which records the read", "playground ask get i123 --ack"],
+    ["playground ask get with --ack from a variable", 'K="i123 --ack"; playground ask get $K'],
+    ["playground ask get with --ack from a substitution", "playground ask get $(echo i123 --ack)"],
+    ["playground ask get with --ack after $IFS", "playground ask get i123$IFS--ack"],
+    ["playground ask get with --ack from a brace", "playground ask get {i123,--ack}"],
+    ["playground ask get with --ack in place of its id", "playground ask get --ack"],
+    ["tar -x into its own scratch folder", `tar -xf ${SCRATCH}/a.tar -C ${SCRATCH}/x`],
+    ["bsdtar -x into its own scratch folder", `bsdtar -xf ${SCRATCH}/a.tar -C ${SCRATCH}/x`],
+    ["unzip into its own scratch folder", `unzip ${SCRATCH}/a.zip -d ${SCRATCH}/x`],
+    ["ditto -x into its own scratch folder", `ditto -x -k ${SCRATCH}/a.zip ${SCRATCH}/x`],
+    ["playground ask get with a word xargs appends", "echo --ack | xargs playground ask get i123"],
+    [
+      "playground ask get with a word xargs appends one at a time",
+      "echo --ack | xargs -n1 playground ask get i123",
+    ],
+    [
+      "playground ask get with words xargs -J puts in for its id",
+      "echo i123 --ack | xargs -J i123 playground ask get i123",
+    ],
+    [
+      "playground ask get with words xargs -J puts in for a marker",
+      "echo i123 --ack | xargs -J % playground ask get %",
+    ],
     [
       "a worktree of the PR whose link an export then writes through",
       `git -C ${OUTSIDE} worktree add --detach ${PAD}/w HEAD && playground ext export ${PAD}/w/l/new`,
@@ -700,14 +733,20 @@ describe("no-outside-pr-code's read mode writes only into its own folders", () =
       expect(await judgeIn(command, session)).toContain("no-outside-pr-code")
     })
 
-    test("gh run download in a folder already in its own, with no -D, passes", async () => {
-      expect(await judgeIn("gh run download 9", session, `${own}/c`)).toBeUndefined()
+    // an unpacked artifact can carry a git folder whose config a later git read runs, and the guard sees only the folder it lands in
+    test.each([
+      ["in a folder already in its own, with no -D", `${own}/c`],
+      ["into the folder it runs in, outside its own", `${SET}/triage`],
+    ])("gh run download %s is refused", async (_, cwd) => {
+      expect(await judgeIn("gh run download 9", session, cwd)).toContain("no-outside-pr-code")
     })
 
-    test("gh run download into the folder it runs in, outside its own, is refused", async () => {
-      expect(await judgeIn("gh run download 9", session, `${SET}/triage`)).toContain(
-        "no-outside-pr-code",
-      )
+    test.each([
+      ["into its own folder", `gh run download 9 -D ${own}/art`],
+      ["into a folder already in its own", `gh run download 9 -D ${own}/c`],
+      ["by --dir into its own folder", `gh run download 9 --dir ${own}/art`],
+    ])("gh run download %s is refused", async (_, command) => {
+      expect(await judgeIn(command, session)).toContain("no-outside-pr-code")
     })
 
     test.each([
@@ -727,8 +766,6 @@ describe("no-outside-pr-code's read mode writes only into its own folders", () =
       ["uniq in a pipeline", `grep -h x ${OUTSIDE}/a.ts | uniq -c`],
       ["uniq on one file", `uniq ${OUTSIDE}/a.ts`],
       ["uniq's output into its own folder", `uniq -c ${OUTSIDE}/a.ts ${own}/a.txt`],
-      ["gh run download into its own folder", `gh run download 9 -D ${own}/art`],
-      ["gh run download into a folder already in its own", `gh run download 9 -D ${own}/c`],
       ["gh run view's log", "gh run view 9 --log"],
       ["sed printing a range", `sed -n 1,5p ${OUTSIDE}/a.ts`],
       ["sed's plain substitution on a file", `sed 's/a/b/' ${OUTSIDE}/a.ts`],

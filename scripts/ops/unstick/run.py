@@ -572,8 +572,10 @@ def slot_alerts(jobs, cap, at):
     for j in jobs:
         if not j["inside"] and j["kind"] not in ("ci job", "dev stack"):
             alerts.append({"at": at, "kind": "outside-slot", "line": f"a {j['kind']} runs outside the run slots (pid {j['pid']}); use run-slot.sh", "name": j["where"], "since": at})
-    if len(jobs) > cap:
-        alerts.append({"at": at, "kind": "heavy-jobs", "line": f"{len(jobs)} heavy jobs at once (cap {cap}): " + ", ".join(f"{j['where']} {j['kind']}" for j in jobs), "name": "machine", "since": at})
+    # run-slot already holds the suites inside it to the slots it opens, so only the jobs outside it count toward the cap (issue 3556: six suites in four slots read as 6 heavy jobs at cap 2)
+    outside = [j for j in jobs if not j["inside"]]
+    if len(outside) > cap:
+        alerts.append({"at": at, "kind": "heavy-jobs", "line": f"{len(outside)} heavy jobs outside run-slot at once (cap {cap}): " + ", ".join(f"{j['where']} {j['kind']}" for j in outside), "name": "machine", "since": at})
     return alerts
 
 
@@ -1363,6 +1365,11 @@ def slot_stuck(state, now_t):
     hold = re.search(r"^run-slot\.sh: held by run-slot\.focus for (\S+)$", can.stderr, re.M)
     if can.returncode != 0 and hold:
         line = f"run-slot free for {int(now_t - sf['since'])}s while {first[2]} (pid {first[1]}) heads the queue, held by {hold.group(1)}'s focus (run-slot.focus), a hold, not a stall"
+        return {"at": now(), "kind": "slot-stuck", "case": "hold", "line": line, "name": first[2], "since": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(sf["since"]))}
+    # PG-3482: the big-set rule closes can-take on purpose too, so the line names that hold
+    big = re.search(r"^run-slot\.sh: held by the big-set rule: (.+)$", can.stderr, re.M)
+    if can.returncode != 0 and big:
+        line = f"run-slot free for {int(now_t - sf['since'])}s while {first[2]} (pid {first[1]}) heads the queue, held by the big-set rule ({big.group(1)}), a hold, not a stall"
         return {"at": now(), "kind": "slot-stuck", "case": "hold", "line": line, "name": first[2], "since": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(sf["since"]))}
     if can.returncode != 0:
         # issue 1416: the units rule beside a free slot is as designed, so the alert only names it: the slot, the head's units, each holder's

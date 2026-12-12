@@ -299,7 +299,7 @@ describe("DashboardHub", () => {
     leave()
   })
 
-  // The web raises the board's problem on the second error frame in a row, so an error frame equal to the last one still goes out.
+  // The web times an outage from the first error frame in a row, so an error frame equal to the last one still goes out.
   test("a sessions read that fails the same way twice sends both error frames", async () => {
     const { calls, hub } = hubWith()
     const frames: DashboardFrame[] = []

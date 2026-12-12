@@ -5086,6 +5086,179 @@ describe.skipIf(!dockerUp())("the inbox store", () => {
     expect(item && store.retryable(item)).toBe(true)
   })
 
+  // An answer saved while an earlier message from the same place has not shown yet waits behind it: its card reads queued, never Send failed, and its follow-up sends it under its one id once the earlier one shows (#i2014)
+  const BEHIND = {
+    behind: true as const,
+    code: "INPUT_NOT_EMPTY" as const,
+    ok: false as const,
+    reason:
+      "ops may still be taking an earlier message from here that has not shown yet, so this one waits until it does. Nothing was typed.",
+  }
+  const settled = async (id: string) => {
+    let item = await store.getItem(db, id)
+    for (let i = 0; i < 200 && item?.delivery?.status === "queued"; i++) {
+      await Bun.sleep(10)
+      item = await store.getItem(db, id)
+    }
+    return item
+  }
+
+  test("an answer held behind an earlier message from the same place reads queued, then delivered once it shows", async () => {
+    const posted = await post(decision(SLACK))
+    const sent: Delivery[] = []
+    const answers = [
+      BEHIND,
+      BEHIND,
+      { at: "2026-10-12T07:00:00.000Z", ok: true as const, sessionId: "s1" },
+    ]
+    const deliver = async (delivery: Delivery) => {
+      sent.push(delivery)
+      return answers.shift()!
+    }
+    const answered = await store.answerItem(
+      db,
+      posted.id,
+      { action: "approve" },
+      { actor, deliver, wait: async () => {} },
+    )
+    expect(answered.ok && answered.item.delivery).toMatchObject({ status: "queued", to: "ops" })
+    expect(answered.ok && store.deliveryFailed(answered.item)).toBe(false)
+    expect((await settled(posted.id))?.delivery).toMatchObject({ status: "delivered" })
+    expect(new Set(sent.map((d) => d.id)).size).toBe(1)
+    // it was never pasted, so no try reads it as one Claude Code holds
+    expect(sent.map((d) => d.queuedAt)).toEqual([undefined, undefined, undefined])
+  })
+
+  test("an answer still held behind past the earlier message's bound reads Send failed, which Retry follows", async () => {
+    const posted = await post(decision(SLACK))
+    let sends = 0
+    const deliver = async () => {
+      sends++
+      return BEHIND
+    }
+    await store.answerItem(
+      db,
+      posted.id,
+      { action: "approve" },
+      { actor, deliver, wait: async () => {} },
+    )
+    const item = await settled(posted.id)
+    expect(item?.delivery).toMatchObject({ code: "INPUT_NOT_EMPTY", status: "failed" })
+    expect(item && store.retryable(item)).toBe(true)
+    // its first send, one each poll until the earlier message ages out, and one last
+    expect(sends).toBe(1 + QUEUED_MS / store.QUEUED_POLL_MS + 1)
+  })
+
+  test("an answer a draft in the box holds still reads Send failed at once", async () => {
+    const posted = await post(decision(SLACK))
+    const { behind: _, ...draft } = BEHIND
+    const answered = await store.answerItem(
+      db,
+      posted.id,
+      { action: "approve" },
+      { actor, deliver: async () => ({ ...draft, reason: "ops's input holds a draft" }) },
+    )
+    expect(answered.ok && answered.item.delivery).toMatchObject({
+      code: "INPUT_NOT_EMPTY",
+      status: "failed",
+    })
+  })
+
+  test("Retry on an answer stuck behind sends it fresh under its id, and its follow-up then sends nothing", async () => {
+    const posted = await post(decision(SLACK))
+    const sent: Delivery[] = []
+    const answers = [BEHIND, { at: "2026-10-12T07:00:00.000Z", ok: true as const, sessionId: "s1" }]
+    const deliver = async (delivery: Delivery) => {
+      sent.push(delivery)
+      return answers.shift() ?? BEHIND
+    }
+    let wake = () => {}
+    const wait = () => new Promise<void>((resolve) => (wake = resolve))
+    const at = new Date("2026-10-12T06:00:00.000Z")
+    await store.answerItem(db, posted.id, { action: "approve" }, { actor, deliver, now: at, wait })
+    const stuck = new Date(at.getTime() + store.STUCK_QUEUED_MS)
+    const retried = await store.retryDelivery(db, posted.id, { actor, deliver, now: stuck, wait })
+    expect(retried.ok && retried.item.delivery).toMatchObject({ status: "delivered" })
+    expect(sent[1]).toMatchObject({ id: sent[0]?.id, to: "ops" })
+    expect(sent[1]?.queuedAt).toBeUndefined()
+    wake()
+    await Bun.sleep(200)
+    expect(sent).toHaveLength(2)
+    expect((await store.getItem(db, posted.id))?.delivery).toMatchObject({ status: "delivered" })
+  })
+
+  // a Retry that finds it behind again records it under the same id, so the earlier follow-up, still alive past STUCK_QUEUED_MS when its tries run long, stops on the new record's at
+  test("Retry on an answer stuck behind that comes back behind stops the earlier follow-up, which writes nothing", async () => {
+    const posted = await post(decision(SLACK))
+    const sent: Delivery[] = []
+    const deliver = async (delivery: Delivery) => {
+      sent.push(delivery)
+      return BEHIND
+    }
+    let wake = () => {}
+    const first = () => new Promise<void>((resolve) => (wake = resolve))
+    const at = new Date("2026-10-12T06:00:00.000Z")
+    await store.answerItem(
+      db,
+      posted.id,
+      { action: "approve" },
+      { actor, deliver, now: at, wait: first },
+    )
+    const stuck = new Date(at.getTime() + store.STUCK_QUEUED_MS)
+    const later = () => new Promise<void>(() => {})
+    const retried = await store.retryDelivery(db, posted.id, {
+      actor,
+      deliver,
+      now: stuck,
+      wait: later,
+    })
+    expect(retried.ok && retried.item.delivery).toMatchObject({
+      at: stuck.toISOString(),
+      behind: true,
+      status: "queued",
+    })
+    wake()
+    await Bun.sleep(200)
+    expect(sent).toHaveLength(2)
+    expect((await store.getItem(db, posted.id))?.delivery).toMatchObject({
+      at: stuck.toISOString(),
+      behind: true,
+      status: "queued",
+    })
+  })
+
+  // once pasted, the answer is a held one: its row loses the behind mark and takes the paste's time, and every later read carries that time as queuedAt, so a stuck Retry never pastes it twice
+  test("an answer behind that is pasted and held is recorded held from its paste, and read again with that queuedAt", async () => {
+    const posted = await post(decision(SLACK))
+    const pastedAt = "2026-10-12T06:00:05.000Z"
+    const sent: Delivery[] = []
+    const answers = [
+      BEHIND,
+      { code: "QUEUED", ok: false as const, queuedAt: pastedAt, reason: "ops holds the message" },
+      { at: "2026-10-12T07:00:00.000Z", ok: true as const, sessionId: "s1" },
+    ]
+    const deliver = async (delivery: Delivery) => {
+      sent.push(delivery)
+      return answers.shift()!
+    }
+    const gates: (() => void)[] = []
+    const wait = () => new Promise<void>((resolve) => gates.push(resolve))
+    const opened = async (count: number) => {
+      for (let i = 0; i < 200 && gates.length < count; i++) await Bun.sleep(10)
+      expect(gates).toHaveLength(count)
+    }
+    await store.answerItem(db, posted.id, { action: "approve" }, { actor, deliver, wait })
+    await opened(1)
+    gates[0]?.()
+    await opened(2)
+    const held = (await store.getItem(db, posted.id))?.delivery
+    expect(held).toMatchObject({ at: pastedAt, status: "queued" })
+    expect(held).not.toHaveProperty("behind")
+    gates[1]?.()
+    expect((await settled(posted.id))?.delivery).toMatchObject({ status: "delivered" })
+    expect(sent.map((d) => d.queuedAt)).toEqual([undefined, undefined, pastedAt])
+  })
+
   test("the stale read lists an answer its poster has not acked after the minutes given, not before, and not once acked", async () => {
     const posted = await post(decision(PREVIEWS.budget))
     const at = new Date()

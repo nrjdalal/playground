@@ -19,7 +19,7 @@ jobs:
     timeout-minutes: 5
 
     steps:
-      - name: Remove every Review score label unless a verdict names the new head
+      - name: Remove the Review • 5/5 label unless a verdict names the new head
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9
         with:
           github-token: ${{ secrets.GITHUB_TOKEN }}
@@ -42,7 +42,7 @@ jobs:
             }
 
             const { data: labels } = await github.rest.issues.listLabelsOnIssue({ owner, repo, issue_number: number, per_page: 100 });
-            for (const { name } of labels.filter((l) => /^Review • \d\/5$/.test(l.name))) {
+            for (const { name } of labels.filter((l) => l.name === 'Review • 5/5')) {
               try {
                 await github.rest.issues.removeLabel({ owner, repo, issue_number: number, name });
                 console.log(`Removed ${name}: ${sha.slice(0, 7)} has no verdict yet.`);

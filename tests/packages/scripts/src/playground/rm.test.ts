@@ -601,6 +601,10 @@ test.each(["scratchpad", "scratch"])(
   },
 )
 
+test("the tripwire's file count is 5,000 outside the rows that lower it", () => {
+  expect(FILES).toBe(5000)
+})
+
 // The tripwire's file count, lowered for these rows alone, so a folder past it holds 51 files rather than 5,001, whose writes and walks took one row past its 30 s at load5 21 to 35 (#3471); the rows outside keep 5,000 in the --worktree refusal's text
 describe("past the tripwire's file count", () => {
   beforeAll(() => void (LIMITS.files = 50))
@@ -690,6 +694,25 @@ describe("past the tripwire's file count", () => {
     overCount(theirs)
     expect(await runRm([theirs], deps)).toBe(1)
     expect(existsSync(join(theirs, "clone", "0", "0"))).toBe(true)
+  })
+
+  // #3412: an absolute PLAYGROUND_DATA_DIR away from HOME/.playground holds the session's own scratchpad
+  test("runRm moves a folder in the caller's own scratchpad whole past the tripwire's file count, under a data folder away from HOME", async () => {
+    const m = machine()
+    const data = join(m.root, "data")
+    mkdirSync(data, { recursive: true })
+    writeFileSync(
+      join(data, "roster.json"),
+      JSON.stringify({ agents: [{ name: "j6rjgy-worker", status: "working" }] }),
+    )
+    const deps = { ...m.deps, data }
+    const rehearsal = join(data, "scratchpad", "j6rjgy-worker", "ship-rehearsal")
+    overCount(rehearsal)
+    expect(await runRm([rehearsal], deps)).toBe(0)
+    expect(existsSync(rehearsal)).toBe(false)
+    expect(listTrash(join(data, "trash")).find((entry) => entry.path === rehearsal)?.files).toBe(
+      LIMITS.files + 1,
+    )
   })
 
   test("an end leaves its own scratch or scratchpad folder over the tripwire in place, with no move and no alert, its refusal naming who clears it", async () => {

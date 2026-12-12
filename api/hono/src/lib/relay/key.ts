@@ -1,15 +1,16 @@
 import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 
-import { keyIdOf, type PairKey, pairKeySchema } from "@packages/message"
+import { type BoxKey, boxKeySchema, keyIdOf, type PairKey, pairKeySchema } from "@packages/message"
 import { z } from "zod"
 
 import type { RelayPair } from "@/lib/relay/protocol"
 import { dataDir } from "@/lib/sessions/paths"
 
-// The one browser key this Mac takes signed writes from, kept in the data folder at mode 600, and the one pair request waiting on the owner's Approve on this Mac, kept in memory alone.
+// The one browser key this Mac takes signed writes from, with the box key it signed when it sent one, kept in the data folder at mode 600, and the one pair request waiting on the owner's Approve on this Mac, kept in memory alone.
 
 const pairedKeySchema = z.strictObject({
+  box: boxKeySchema.optional(),
   fingerprint: z.string(),
   id: z.string(),
   key: pairKeySchema,
@@ -21,6 +22,7 @@ export type PairedKey = z.infer<typeof pairedKeySchema>
 // A pair request as the Mac's Remote section shows it: the relay frame's id names it for Approve.
 export type PairRequest = {
   at: string
+  box?: BoxKey
   fingerprint: string
   id: string
   key: PairKey
@@ -58,6 +60,7 @@ export function keyStore({
       const { fingerprint } = await keyIdOf(pair.key)
       waiting = {
         at: now().toISOString(),
+        ...(pair.box && { box: pair.box }),
         fingerprint,
         id: pair.id,
         key: pair.key,
@@ -74,6 +77,7 @@ export function keyStore({
         const request = pending()
         if (!request || request.id !== id) return null
         const paired: PairedKey = {
+          ...(request.box && { box: request.box }),
           fingerprint: request.fingerprint,
           id: (await keyIdOf(request.key)).id,
           key: request.key,
