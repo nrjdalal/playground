@@ -11,7 +11,8 @@ export const giveBackSlot = (held = process.env.RUN_SLOT_HELD): boolean => {
     return false
   }
   if (line.split(" ")[1] !== pid) return false
-  for (const file of [".holder", ".child", ".preempted"]) rmSync(`${slot}${file}`, { force: true })
+  for (const file of [".holder", ".child", ".outside", ".preempted"])
+    rmSync(`${slot}${file}`, { force: true })
   // one rename out of the slot path, as run-slot's drop() does, so a reclaimer's claim that lands beforehand leaves with the folder
   const gone = `${slot}.gone-${process.pid}`
   try {

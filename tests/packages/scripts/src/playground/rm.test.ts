@@ -2812,6 +2812,60 @@ test.each([
   },
 )
 
+// #3539: a loose file a redirect wrote directly in the main checkout's .claude/worktrees is no worktree, so plain rm moves it
+test("a loose file in the main checkout's .claude/worktrees goes to the trash by plain rm, and --worktree names plain rm", async () => {
+  const { deps, worktrees } = cloneWithLinked()
+  const at = join(worktrees, "stray.log")
+  file(at)
+  expect(await rmSaid(["--worktree", at], deps)).toEqual({
+    code: 1,
+    said: [
+      `playground: ${at} is no worktree, since it is not a folder: playground rm ${at} moves it to the trash`,
+    ],
+  })
+  expect(existsSync(at)).toBe(true)
+  expect(await rmSaid([at], deps)).toEqual({ code: 0, said: [] })
+  expect(existsSync(at)).toBe(false)
+  expect(listTrash(join(deps.data, "trash")).map((entry) => entry.path)).toContain(at)
+})
+
+test("a symlink in the main checkout's .claude/worktrees to a folder outside it goes to the trash by plain rm as the link alone, its target's files and node_modules kept, and --worktree names plain rm (#3539)", async () => {
+  const { deps, root, worktrees } = cloneWithLinked()
+  const target = join(root, "outside")
+  file(join(target, "keep.txt"))
+  file(join(target, "nested", "also.txt"))
+  file(join(target, "node_modules", "pkg", "index.js"))
+  const at = join(worktrees, "link")
+  symlinkSync(target, at)
+  expect(await rmSaid(["--worktree", at], deps)).toEqual({
+    code: 1,
+    said: [
+      `playground: ${at} is no worktree, since it is not a folder: playground rm ${at} moves it to the trash`,
+    ],
+  })
+  expect(await rmSaid([at], deps)).toEqual({ code: 0, said: [] })
+  expect(lstatSync(at, { throwIfNoEntry: false })).toBeUndefined()
+  expect(existsSync(join(target, "keep.txt"))).toBe(true)
+  expect(existsSync(join(target, "nested", "also.txt"))).toBe(true)
+  expect(existsSync(join(target, "node_modules", "pkg", "index.js"))).toBe(true)
+  expect(listTrash(join(deps.data, "trash")).map((entry) => entry.path)).toContain(at)
+})
+
+test("plain rm of a symlink to a folder trashes the link alone and strips no node_modules in its target (#3539)", async () => {
+  const { deps, home, root } = machine()
+  const target = join(root, "outside")
+  file(join(target, "node_modules", "pkg", "index.js"))
+  file(join(target, "src", "index.ts"))
+  const scratch = join(home, ".playground", "scratch", "j6rjgy-worker")
+  mkdirSync(scratch, { recursive: true })
+  const at = join(scratch, "link")
+  symlinkSync(target, at)
+  expect(await rmSaid([at], deps)).toEqual({ code: 0, said: [] })
+  expect(lstatSync(at, { throwIfNoEntry: false })).toBeUndefined()
+  expect(existsSync(join(target, "node_modules", "pkg", "index.js"))).toBe(true)
+  expect(existsSync(join(target, "src", "index.ts"))).toBe(true)
+})
+
 test.each([
   ["a live linked worktree", (o: ReturnType<typeof cloneWithLinked>) => o.linked],
   ["a clone", (o: ReturnType<typeof cloneWithLinked>) => o.clone],
