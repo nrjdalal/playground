@@ -17,7 +17,6 @@ const SAMPLE: Partial<Record<Probe, unknown>> = {
   peer: "you@10.0.0.2",
   socketHolder: "/Users/you/.orbstack/run/docker.sock",
   sockets: 501,
-  starts: [9919, 11239],
 }
 const argvOf = (name: Probe): string[] =>
   (commandOf as (name: Probe, ...args: unknown[]) => string[])(
@@ -83,18 +82,8 @@ describe("commandOf", () => {
     }
   })
 
-  test("a start-time read takes whole-number pids alone, at least one", () => {
-    expect(commandOf("starts", [9919, 11239])).toEqual([
-      "ps",
-      "-o",
-      "pid=,lstart=",
-      "-p",
-      "9919,11239",
-    ])
-    expect(() => commandOf("starts", [])).toThrow("cannot take")
-    expect(() => commandOf("starts", [-1])).toThrow("cannot take")
-    expect(() => commandOf("starts", [1.5])).toThrow("cannot take")
-    expect(() => commandOf("starts", ["-A" as unknown as number])).toThrow("cannot take")
+  test("a start-time read lists every process once, which a loaded Mac answers far faster than a list of pids", () => {
+    expect(commandOf("starts")).toEqual(["ps", "-A", "-o", "pid=,lstart="])
   })
 })
 
@@ -109,9 +98,9 @@ test("probe() settles when its command traps TERM, killed after a short grace", 
     process.env.PATH = `${dir}:${path}`
     process.env.PLAYGROUND_LIVE_READS = "1"
     const started = Date.now()
-    const error = await probe("starts", [1]).catch((e) => e)
+    const error = await probe("starts").catch((e) => e)
     expect(error).toBeInstanceOf(Error)
-    expect(error.message).toBe("ps -o ran past 5s")
+    expect(error.message).toBe("ps -A ran past 5s")
     expect(Date.now() - started).toBeLessThan(15_000)
   } finally {
     process.env.PATH = path

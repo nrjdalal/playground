@@ -392,7 +392,7 @@ export function useDashboard(): DashboardContext {
 
 const sessionView = (sessionId: string) => `/dashboard?worker=${encodeURIComponent(sessionId)}`
 
-// One toast per outage of the live sessions read (the socket's problem, raised at its second miss), dismissed by itself as any toast is, or closed when a read recovers, so it never covers a phone's tabs for the whole outage, in place of a card on the chat's top edge.
+// One toast per outage of the live sessions read (the socket's problem, raised once reads have failed for OUTAGE_MS), dismissed by itself as any toast is, or closed when a read recovers, so it never covers a phone's tabs for the whole outage, in place of a card on the chat's top edge.
 function useProblemToast(problem: DashboardProblem | null) {
   const id = useRef<string | null>(null)
   useEffect(() => {
