@@ -1420,6 +1420,9 @@ box_fits() {
     esac
   done
 }
+BIG_SET=100
+# whether $1 names a set of BIG_SET files or more
+big_set() { case "${1:-}" in '' | *[!0-9]*) return 1 ;; esac; [ "$1" -ge "$BIG_SET" ]; }
 # a call inside a lane's run (RUN_SLOT_HELD, "<lane folder> <run-slot pid>") runs in that lane at once, before the runner host and with no ask line or ticket, while that run-slot lives, its holder line still names it and this call sits in the lane's .child group, the one preempt signals: the lane's units, preempt and its free() all stay the parent's; a --model-bound, docker or clone call keeps its own lane, and where ps is refused the call queues (issue 3403: touched-green wrapped in run-slot queued each chunk for a second lane while its own sat idle)
 nested_pass() {
   local lane=${RUN_SLOT_HELD% *} pid=${RUN_SLOT_HELD##* } holder= child=
@@ -1427,7 +1430,8 @@ nested_pass() {
   read -r _ holder _ 2>/dev/null < "$lane.holder"
   read -r child 2>/dev/null < "$lane.child"
   [ "$holder" = "$pid" ] && [ -n "$child" ] && [ -d "$lane" ] && alive "$pid" || return 1
-  [ "$(ps -o pgid= -p $$ 2>/dev/null | tr -d ' ')" = "$child" ] && [ -z "$(docker_kind "$@")" ] && [ "$(quick_kind "$@")" != clone ]
+  # a touched set of BIG_SET files or more queues, so the big-set rule (big_set_held) holds it as it holds a bare one (issue 3586)
+  ! big_set "${RUN_SLOT_FILES:-}" && [ "$(ps -o pgid= -p $$ 2>/dev/null | tr -d ' ')" = "$child" ] && [ -z "$(docker_kind "$@")" ] && [ "$(quick_kind "$@")" != clone ]
 }
 if [ -z "$KIND_ONLY$CAN_TAKE$MODEL_BOUND" ] && [ -n "${RUN_SLOT_HELD:-}" ] && nested_pass "$@"; then
   echo "run-slot.sh: runs at once in ${RUN_SLOT_HELD% *}, which its run-slot ${RUN_SLOT_HELD##* } holds" >&2
@@ -2408,9 +2412,6 @@ org_lane() {
   [ $(($2 / 2 - n)) -ge 2 ]
 }
 # whether a touched set of $1 files waits (PG-3482, 10 Dec 14:09Z: four sets of 155 to 192 files started together over the cores and each went red on time bounds after about 1,650 s): a set of BIG_SET files or more, while another such set holds a CPU slot and load5 reads over the core count (clone_brake's); a smaller set, a run that names none, and any set at load5 at or under the cores go as before
-BIG_SET=100
-# whether $1 names a set of BIG_SET files or more
-big_set() { case "${1:-}" in '' | *[!0-9]*) return 1 ;; esac; [ "$1" -ge "$BIG_SET" ]; }
 # whether a live holder of a CPU slot names a big set while load5 reads over the cores
 big_held() {
   local s pid f
