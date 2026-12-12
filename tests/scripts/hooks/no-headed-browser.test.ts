@@ -58,6 +58,48 @@ const REFUSED: [string, string, string][] = [
   ["npx agent-browser --headed open https://example.com", HEADED, "(--headed)"],
   ["npx -y agent-browser@0.43.0 --headed open https://example.com", HEADED, "(--headed)"],
   ["bunx agent-browser --headed open https://example.com", HEADED, "(--headed)"],
+  // agent-browser lowercases AGENT_BROWSER_HEADED and never trims it, so a padded off value is headed (flags.rs env_var_is_truthy, v0.43.0)
+  [
+    'AGENT_BROWSER_HEADED=" 0" agent-browser open https://example.com',
+    HEADED,
+    "AGENT_BROWSER_HEADED= 0",
+  ],
+  [
+    'AGENT_BROWSER_HEADED="false " agent-browser open https://example.com',
+    HEADED,
+    "AGENT_BROWSER_HEADED=false ",
+  ],
+  [
+    "AGENT_BROWSER_HEADED=$'0\\n' agent-browser open https://example.com",
+    HEADED,
+    "AGENT_BROWSER_HEADED=0",
+  ],
+  [
+    "AGENT_BROWSER_HEADED=' ' agent-browser open https://example.com",
+    HEADED,
+    "AGENT_BROWSER_HEADED= ",
+  ],
+  // agent-browser splits --args on a comma only before spaces or tabs and --, so another blank there keeps one launch arg (flags.rs split_launch_args, v0.43.0)
+  [
+    "agent-browser --extension /tmp/ext --args $'--mute-audio,\\v--headless=new' open about:blank",
+    HEADED,
+    EXTENSION,
+  ],
+  [
+    "agent-browser --extension /tmp/ext --args $'--mute-audio,\\f--headless=new' open about:blank",
+    HEADED,
+    EXTENSION,
+  ],
+  [
+    'agent-browser --extension /tmp/ext --args "--mute-audio,\u00a0--headless=new" open about:blank',
+    HEADED,
+    EXTENSION,
+  ],
+  [
+    "AGENT_BROWSER_EXTENSIONS=/tmp/ext AGENT_BROWSER_ARGS=$'--mute-audio,\\v--headless=new' agent-browser open about:blank",
+    HEADED,
+    EXTENSION,
+  ],
   ["playwright test --headed", HEADED, "(--headed)"],
   ["npx playwright test --headed", HEADED, "(--headed)"],
   ["bunx playwright test tests/e2e --headed", HEADED, "(--headed)"],
@@ -96,6 +138,7 @@ const PASSES = [
   "agent-browser open https://example.com",
   "agent-browser --session me open http://x.localhost",
   "agent-browser --session me close",
+  'agent-browser --extension /tmp/ext --args "--window-size=1280,720,--headless=new" open about:blank',
   "playwright test",
   "npx playwright test tests/e2e",
   "agent-browser screenshot $HOME/shot.png",
@@ -135,6 +178,13 @@ describe("no-headed-browser", () => {
       AGENT_BROWSER_HEADED: "1",
     })
     expect(reason).toContain("AGENT_BROWSER_HEADED=1")
+  })
+
+  test("refuses an inherited AGENT_BROWSER_HEADED padded around an off value", async () => {
+    const reason = await bash("agent-browser open https://example.com", {
+      AGENT_BROWSER_HEADED: " 0",
+    })
+    expect(reason).toContain("AGENT_BROWSER_HEADED= 0")
   })
 
   test("passes a call that empties an inherited AGENT_BROWSER_HEADED", async () => {
