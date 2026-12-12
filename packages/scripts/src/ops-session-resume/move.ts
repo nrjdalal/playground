@@ -140,10 +140,14 @@ export async function askedMoves(
 
 const askKey = (ask: Move): string => `${ask.name} ask ${ask.from}`
 
-// Pure: a card's state from `ask get`'s output, the item's JSON and then any line on stderr; undefined when it holds no item.
+// Pure: a card's state from `ask get`'s output, the item's JSON and then any line on stderr: its status, but the answer's choice on a card still open that holds one, since a reply in chat (`re #iN`) leaves it open with choice "replied" and is the owner's answer; undefined when it holds no item.
 export const askState = (out: string): string | undefined => {
   try {
-    return (JSON.parse(out.slice(0, out.lastIndexOf("\n}") + 2)) as { status?: string }).status
+    const item = JSON.parse(out.slice(0, out.lastIndexOf("\n}") + 2)) as {
+      answer?: { choice?: string } | null
+      status?: string
+    }
+    return item.status === "open" && item.answer?.choice ? item.answer.choice : item.status
   } catch {
     return undefined
   }
@@ -467,15 +471,6 @@ export async function moveCycle(options: {
     repo,
     run,
   })
-  // a card a move ran past is closed, so it no longer waits on the owner
-  for (const move of due.moves)
-    if (lines.includes(`moved ${move.name} to ${move.to}`))
-      await askCli(
-        "settle",
-        asked[askKey(move)]!.id,
-        "--note",
-        `No answer in ${askMinutes} minutes: moved to ${move.to}, conversation kept.`,
-      )
   const asks = plan.asks.map(
     (a) => `${a.name} is on ${a.from}, which a usage limit holds; ${a.to} has room`,
   )
@@ -502,6 +497,22 @@ export async function moveCycle(options: {
       join(ops, "outbox", "ops-session-resume.jsonl"),
       `${JSON.stringify({ at, job: "session-resume", text, to })}\n`,
     )
+  }
+  // a card a move ran past is closed, so it no longer waits on the owner; a settle that fails is told to Ops, since the card then still reads open
+  for (const move of due.moves) {
+    if (!lines.includes(`moved ${move.name} to ${move.to}`)) continue
+    const id = asked[askKey(move)]!.id
+    const settled = await askCli(
+      "settle",
+      id,
+      "--note",
+      `No answer in ${askMinutes} minutes: moved to ${move.to}, conversation kept.`,
+    )
+    if (settled.code !== 0)
+      await queue(
+        managerOf(agents, "ops"),
+        `Inbox ${id} for ${move.name}'s move not settled after the move: ${lastLine(settled.out)}`,
+      )
   }
   const missed = movesToTell(lines, told)
   for (const key of missed.keys) keep.add(key)
