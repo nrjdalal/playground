@@ -2624,6 +2624,15 @@ describe("the stall line", () => {
     expect(await machine([3, 4], held)).toEqual({ notified: [], result: null })
   })
 
+  test("a PR's own line or the repo's #* line in another case holds as pr:merge reads it, so sends nothing", async () => {
+    const own = { "Acme/Factory#3": "the owner's call", "ACME/factory#4": "the owner's call" }
+    expect(await machine([3, 4], own)).toEqual({ notified: [], result: null })
+    expect(await machine([3, 4], { "Acme/Factory#*": "by hand" })).toEqual({
+      notified: [],
+      result: null,
+    })
+  })
+
   test("a floor-wide hold sends nothing", async () => {
     expect(await machine([3, 4], { "*": "hand hold" })).toEqual({ notified: [], result: null })
   })
