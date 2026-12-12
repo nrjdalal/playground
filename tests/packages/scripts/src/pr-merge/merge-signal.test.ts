@@ -18,7 +18,7 @@ const alive = (pid: number): boolean => {
   }
 }
 
-// Starts the child with args, waits for its "ready" line, runs before, sends it signal, runs after, and returns its exit code and everything it printed; a child still running when the test ends is killed.
+// Starts the child with args, waits for its "ready" line, runs before, which fails at once when the gate ends or the child exits first (a step that never started), sends it signal, runs after, and returns its exit code and everything it printed; a child still running when the test ends is killed.
 async function stopped(
   args: string[],
   signal: NodeJS.Signals,
@@ -50,10 +50,22 @@ async function stopped(
       if (done) throw new Error(`the child ended before it was ready: ${out}`)
       out += new TextDecoder().decode(value)
     }
-    await before()
+    const rest = read()
+    let waiting = true
+    const stalled = (async () => {
+      while (
+        waiting &&
+        !out.includes("gate ended") &&
+        child.exitCode === null &&
+        child.signalCode === null
+      )
+        await Bun.sleep(10)
+      if (waiting) throw new Error(`the child stopped before its signal: ${out}`)
+    })()
+    await Promise.race([before(), stalled]).finally(() => (waiting = false))
     child.kill(signal)
     await after(child)
-    const [code] = await Promise.all([child.exited, read()])
+    const [code] = await Promise.all([child.exited, rest])
     return { code, out }
   } finally {
     if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL")
