@@ -409,13 +409,13 @@ def held_at(f, key):
 
 
 def held_prs(repo):
-    """The repo's PR numbers held-prs.json holds, with "*" while a floor-wide hold stands, read as heldOf in packages/scripts/src/pr-merge/held.ts reads it (focus's "*" lapses at its `until`, a ship's freeze 4 hours after its `since`); none when it does not read, so the stall line still goes."""
+    """The repo's PR numbers held-prs.json holds, with "*" while a floor-wide hold or the repo's own "<repo>#*" line stands, read as heldOf in packages/scripts/src/pr-merge/held.ts reads it (focus's "*" lapses at its `until`, a ship's freeze 4 hours after its `since`); none when it does not read, so the stall line still goes."""
     try:
         f = json.load(open(os.environ.get("PLAYGROUND_HELD_PRS") or os.path.join(OPS, "report", "held-prs.json")))
         star = f["held"].get("*")
     except (OSError, ValueError, KeyError, TypeError, AttributeError):
         return set()
-    held = {k[len(repo) + 1:] for k in f["held"] if k.startswith(f"{repo}#")}
+    held = {k[len(repo) + 1:] for k in f["held"] if k.lower().startswith(f"{repo.lower()}#")}
     until, since = held_at(f, "until"), held_at(f, "since")
     focus_over = str(star).endswith(" has focus: every merge waits until focus ends") and until is not None and time.time() >= until
     freeze_over = str(star).endswith(" ships: canary is frozen until its tag lands") and since is not None and time.time() - since >= 4 * 3600
@@ -572,8 +572,10 @@ def slot_alerts(jobs, cap, at):
     for j in jobs:
         if not j["inside"] and j["kind"] not in ("ci job", "dev stack"):
             alerts.append({"at": at, "kind": "outside-slot", "line": f"a {j['kind']} runs outside the run slots (pid {j['pid']}); use run-slot.sh", "name": j["where"], "since": at})
-    if len(jobs) > cap:
-        alerts.append({"at": at, "kind": "heavy-jobs", "line": f"{len(jobs)} heavy jobs at once (cap {cap}): " + ", ".join(f"{j['where']} {j['kind']}" for j in jobs), "name": "machine", "since": at})
+    # run-slot already holds the suites inside it to the slots it opens, so only the jobs outside it count toward the cap (issue 3556: six suites in four slots read as 6 heavy jobs at cap 2)
+    outside = [j for j in jobs if not j["inside"]]
+    if len(outside) > cap:
+        alerts.append({"at": at, "kind": "heavy-jobs", "line": f"{len(outside)} heavy jobs outside run-slot at once (cap {cap}): " + ", ".join(f"{j['where']} {j['kind']}" for j in outside), "name": "machine", "since": at})
     return alerts
 
 

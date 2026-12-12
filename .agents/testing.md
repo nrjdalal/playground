@@ -181,6 +181,7 @@ No end-to-end suite exists: `bun run test:e2e` matches no file.
 
 The new-user gate is the one end-to-end run: `bun run gate:new-user <sha>` (`packages/scripts/src/new-user-gate/`) installs that sha the way `curl | bash` does, in a scratch HOME inside its box,
 with stand-ins for claude, gh, brew, security and sudo, a logging curl (`stubs.ts`), a docker that reaches only the containers the box made (`docker.ts`) and its own portless proxy on port 14155.
+One run holds that port at a time: a second waits for the first through `new-user-gate.lock` in the data folder (`lock.ts`), checking every 5 s for up to 30 min, then exits 2 with no verdict; a `--keep` run stops the box's processes and keeps its files, and `--clean` takes the lock too.
 That docker labels each container the box starts, lists only those, takes `run` with first run's own flags alone (no volume, host path or host network, a publish on 127.0.0.1 alone), and refuses and logs any other call or one naming another's container, which fails step 2.
 It runs from a checkout at that sha, since the box is the calling checkout's gate code, and stops with exit 2 when that code differs from the sha's (the release skill's detached worktree).
 The install runs on this host's OS, since `installEnv` sets no `INSTALL_OS` and install.sh reads `uname -s`.
@@ -203,4 +204,4 @@ A step that fails while spawn.sh's capacity gate refused a start in the box (its
 A spawn the gate cannot start, the install's bash among them when the box's HOME has gone, stops the run as a gate environment fault naming the program and its folder (`spawnOrFault` in `cli.ts`), whose `--pr` verdict reads INCONCLUSIVE with that fault, and FAIL on its last line, since it reads this Mac, not the build;
 the install runs in a process group of its own, which the gate's own timer stops whole at the limit, so the run needs no coreutils `timeout`.
 Run it through run-slot before each ship (the release skill's step 1); it exits 1 when a step fails or a `--pr` post fails.
-Its last line, `New-user gate at <sha>: PASS` or `FAIL`, goes into the ship PR's body, where `ship:merge` reads it, the line and not the exit code, since a run whose only miss is INCONCLUSIVE exits 1 and reads PASS ([pr-merge's README](../packages/scripts/src/pr-merge/README.md#shipmerge)).
+Its last line, `New-user gate at <sha>: PASS`, `FAIL` or `INCONCLUSIVE`, goes into the ship PR's body, where `ship:merge` reads it and merges on PASS alone ([pr-merge's README](../packages/scripts/src/pr-merge/README.md#shipmerge)).
