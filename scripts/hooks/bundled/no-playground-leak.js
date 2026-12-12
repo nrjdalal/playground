@@ -10216,6 +10216,14 @@ var accountSettings = defineSettings({
     description: "The session kinds ops-session-resume keeps on the account the other sessions do not use, while that account has room and answers a 1-token call.",
     schema: array(string2().min(1))
   },
+  "usage.startPolicy": {
+    default: "",
+    description: "The account every start and resume takes until its end (until): ops-session-resume writes it as the workers' and the dispatcher's side at its next pass, over the side it kept, while the account has room and no limit holds it; empty for none.",
+    schema: union([
+      strictObject({ account: email2, until: string2().datetime({ offset: true }) }),
+      literal("")
+    ])
+  },
   "usage.switchAccount": {
     default: "",
     description: "The account whose full week the ops tick tells the dispatchers and leads about, so the factory moves off it; empty for none.",

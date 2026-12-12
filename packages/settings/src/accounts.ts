@@ -88,6 +88,15 @@ export const accountSettings = defineSettings({
       "The session kinds ops-session-resume keeps on the account the other sessions do not use, while that account has room and answers a 1-token call.",
     schema: z.array(z.string().min(1)),
   },
+  "usage.startPolicy": {
+    default: "",
+    description:
+      "The account every start and resume takes until its end (until): ops-session-resume writes it as the workers' and the dispatcher's side at its next pass, over the side it kept, while the account has room and no limit holds it; empty for none.",
+    schema: z.union([
+      z.strictObject({ account: email, until: z.string().datetime({ offset: true }) }),
+      z.literal(""),
+    ]),
+  },
   "usage.switchAccount": {
     default: "",
     description:
