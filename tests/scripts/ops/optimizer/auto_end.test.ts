@@ -1,5 +1,12 @@
 import { describe, expect, test } from "bun:test"
-import { existsSync, mkdirSync, mkdtempSync, realpathSync, writeFileSync } from "node:fs"
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  realpathSync,
+  writeFileSync,
+} from "node:fs"
 import { tmpdir } from "node:os"
 import { basename, dirname, join } from "node:path"
 
@@ -2386,17 +2393,57 @@ describe("an ended session's leftovers and the moves its end carried (#2407)", (
       "playground-k3m9px-worker2.Q2",
       "playground-builder.Z2",
     ]
-    expect(leftoversOf("k3m9px-worker", "/d", tmp, "darwin")).toEqual([
+    const entries = ["factory-settings-400k-memory-k3m9px-worker.json"]
+    expect(leftoversOf("k3m9px-worker", "/d", entries, tmp, "darwin")).toEqual([
       "/d/scratch/k3m9px-worker",
       "/d/scratchpad/k3m9px-worker",
       "/d/factory-settings-400k-memory-k3m9px-worker.json",
     ])
-    expect(leftoversOf("k3m9px-worker", "/d", tmp, "linux")).toEqual([
+    expect(leftoversOf("k3m9px-worker", "/d", entries, tmp, "linux")).toEqual([
       "/d/scratch/k3m9px-worker",
       "/d/scratchpad/k3m9px-worker",
       "/d/factory-settings-400k-memory-k3m9px-worker.json",
       "/tmp/playground-k3m9px-worker.AbC123",
       "/tmp/playground-k3m9px-worker.Zz9",
+    ])
+  })
+
+  // #3506: every settings file spawn.sh builds for the session alone (safe-delete's SESSION_SETTINGS) goes with it, read from the data folder itself
+  test("leftoversOf names each of the session's own settings files the data folder holds, a sandbox-tagged one included, and no other session's file or shared file (#3506)", () => {
+    const data = realpathSync(mkdtempSync(join(tmpdir(), "leftovers-")))
+    const own = [
+      "factory-settings-400k-memory-k3m9px-worker.json",
+      "factory-settings-glm-sandbox-400k-memory-k3m9px-worker.json",
+      "factory-settings-manager-sandbox-400k-k3m9px-worker.json",
+      "factory-settings-sandbox-closed-400k-k3m9px-worker.json",
+    ]
+    const others = [
+      "factory-settings-400k.json",
+      "factory-settings-400k-k3m9px-worker.json",
+      "factory-settings-400k-memory-k3m9px-worker2.json",
+      "factory-settings-400k-memory-x-k3m9px-worker.json",
+      "factory-settings-sandbox-closed-400k.json",
+      "factory-settings-sandbox-closed-400k-k3m9px-worker-x.json",
+      "roster.json",
+    ]
+    for (const name of [...own, ...others]) writeFileSync(join(data, name), "{}")
+    expect(
+      leftoversOf("k3m9px-worker", data, readdirSync(data), [], "darwin").filter((path) =>
+        basename(path).startsWith("factory-settings-"),
+      ),
+    ).toEqual(own.map((name) => join(data, name)))
+  })
+
+  test("leftoversOf reads no other session's memory file as its own: session memory-foo leaves foo's untagged memory file in place (#3506)", () => {
+    const entries = ["factory-settings-400k-memory-foo.json"]
+    expect(leftoversOf("memory-foo", "/d", entries, [], "darwin")).toEqual([
+      "/d/scratch/memory-foo",
+      "/d/scratchpad/memory-foo",
+    ])
+    expect(leftoversOf("foo", "/d", entries, [], "darwin")).toEqual([
+      "/d/scratch/foo",
+      "/d/scratchpad/foo",
+      "/d/factory-settings-400k-memory-foo.json",
     ])
   })
 
