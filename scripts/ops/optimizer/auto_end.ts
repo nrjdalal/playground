@@ -2,7 +2,7 @@
 // Two callers: ops-tick's auto-end beat every 5 minutes (sweep, over idle_sessions.ts's flags), and pr:merge and the train's land right after a merge (endMerged, over the PR's roster rows).
 // Guards: only a worker, reviewer or tester is ever ended, never a manager, the dispatcher, a runner, the optimizer or a probe; it must be not busy for 10+ minutes (a reviewer or tester whose PRs are all merged or closed once it reads `idle`), and a worker not in `shell`, since its background task is a step of its chore; uncommitted or unpushed work in a worktree it used keeps it open, told to its lead.
 // After a close, each worktree the session used is cleaned (cleanWorktree): its dev stack stopped, the worktree moved to the trash, its containers and branch removed, or kept with the reason; a checker's end cleans the other kind's clones of its PR an earlier end kept the same way, once no other live checker row names that PR as its pr, or, until that PR reads merged or closed, in its prs.
-// Then its leftovers go to the trash too: its scratch and scratchpad folders, its memory settings file and its temp folders. Every move is charged to the ended session under safe-delete's cap of 3 a minute, and a move past the cap is carried to the next auto-end beat.
+// Then its leftovers go to the trash too: its scratch and scratchpad folders, its own settings files and its temp folders. Every move is charged to the ended session under safe-delete's cap of 3 a minute, and a move past the cap is carried to the next auto-end beat.
 // Every end and every refusal is one line for its lead; it signals nothing itself but through bun run dev:stop, which signals only the process groups that worktree's stack recorded.
 
 import {
@@ -20,6 +20,7 @@ import { basename, dirname, isAbsolute, join, resolve } from "node:path"
 import { recordPath } from "../../../api/hono/src/lib/dev/stop"
 import { kindOf, managerKindOfName } from "../../../packages/config/src/kinds"
 import { dataDir } from "../../../packages/env/src/data-dir"
+import { ownSettings } from "../../../packages/safe-delete/src/index"
 import { readSides } from "../../../packages/scripts/src/ops-session-resume/sides"
 import {
   freedOf,
@@ -781,7 +782,13 @@ export async function cleanupDeps(): Promise<CleanupDeps | null> {
         : null
     },
     leftovers: (name) =>
-      leftoversOf(name, rm.data, readdirSync("/tmp"), process.platform).filter(existsSync),
+      leftoversOf(
+        name,
+        rm.data,
+        readdirSync(rm.data),
+        readdirSync("/tmp"),
+        process.platform,
+      ).filter(existsSync),
     live: (container) => isLiveDatabase(container, pair),
     liveBranch: pair.branch,
     main: dirname(common),
@@ -831,16 +838,20 @@ export const procHoldersOf = (path: string, proc = "/proc"): { command: string; 
   })
 }
 
-// Pure: the folders and files an ended session leaves, named for it: its scratch and scratchpad folders, the memory trial's settings file spawn.sh wrote for it, and on Linux each temp folder spawn.sh made it (/tmp/playground-<name>.XXXXXX, one per start), of tmp's entries; the caller keeps the ones that exist.
+// Pure: the folders and files an ended session leaves, named for it: its scratch and scratchpad folders, each of its own settings files spawn.sh wrote, of the data folder's entries (safe-delete's SESSION_SETTINGS), and on Linux each temp folder spawn.sh made it (/tmp/playground-<name>.XXXXXX, one per start), of tmp's entries; the caller keeps the ones that exist.
 export const leftoversOf = (
   name: string,
   data: string,
+  entries: string[],
   tmp: string[],
   platform: string,
 ): string[] => [
   join(data, "scratch", name),
   join(data, "scratchpad", name),
-  join(data, `factory-settings-400k-memory-${name}.json`),
+  ...entries
+    .filter((entry) => ownSettings(entry, name))
+    .sort()
+    .map((entry) => join(data, entry)),
   ...(platform === "linux"
     ? tmp
         .filter((entry) => entry.startsWith(`playground-${name}.`))
@@ -870,7 +881,7 @@ export async function drainCarried(
   return lines
 }
 
-// After a session closes, each worktree it used, one at a time; then, for a checker, each other checker kind's clone of its PR an earlier end kept, while no other live reviewer or tester row names that PR as its pr, or, until that PR reads merged or closed, in its prs; then its leftovers (its scratch and scratchpad folders, its memory settings file and its temp folders). Every move is charged to the session itself, so an end never spends its worker's cap or any other session's, and one past the cap is carried to the next beat.
+// After a session closes, each worktree it used, one at a time; then, for a checker, each other checker kind's clone of its PR an earlier end kept, while no other live reviewer or tester row names that PR as its pr, or, until that PR reads merged or closed, in its prs; then its leftovers (its scratch and scratchpad folders, its own settings files and its temp folders). Every move is charged to the session itself, so an end never spends its worker's cap or any other session's, and one past the cap is carried to the next beat.
 export const cleanupLive =
   (projectsDir: string, depsOf: () => Promise<CleanupDeps | null> = cleanupDeps) =>
   async (target: Target): Promise<string[]> => {
