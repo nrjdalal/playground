@@ -1173,14 +1173,13 @@ function awkRedirects(program: string): boolean {
   return false
 }
 
-// The literals a | may sit in without piping: a regex that is the program's whole leading pattern (`/a|b/`, `/a|b/ {…}`), and a regex or a string right after ~ (`$1 ~ /a|b/`, `$1 ~ "a|b"`), each holding no quote, no [ and no newline
-const AWK_LEAD = /^\s*\/(?:[^\\/"[\n]|\\.)*\/(?=\s*(?:\{|$))/
+// The literals a | may sit in without piping: a regex where awk reads only a pattern (AWK_PATTERN: `/a|b/ {…}`, `/x/{…} /(a|b)/{…}`), and a regex or a string right after ~ (`$1 ~ /a|b/`, `$1 ~ "a|b"`), each holding no quote, no [ and no newline
 const AWK_MATCH = /~\s*(?:\/(?:[^\\/"[\n]|\\.)*\/|"[^"\\\n]*")/g
 
 // Whether a program holding a | may pipe: once the allowed literals are cut out, any /, # or backslash left counts as one, as canary counted every |, and else a | outside its whole strings does (`print "x" | "sh"`), so one inside a string (`print "a|b"`) prints
 function awkPipe(program: string): boolean {
   if (!program.includes("|")) return false
-  const rest = program.replace(AWK_LEAD, " ").replace(AWK_MATCH, " ")
+  const rest = program.replace(AWK_PATTERN, "$1$2RE").replace(AWK_MATCH, " ")
   return /[/#\\]/.test(rest) || /["|]/.test(rest.replace(/"[^"\n]*"/g, "S"))
 }
 
@@ -1333,9 +1332,14 @@ const sedBody = (d: string) => String.raw`(?:[^${d}\\\n[]|\\.|${sedBracket(d)})*
 // an s command up to its replacement's closing delimiter, the replacement captured
 const sedSub = (d: string) => String.raw`s${d}${sedBody(d)}((?:[^${d}\\\n]|\\.)*${d})`
 const SED_ADDRESS = String.raw`(?:\d+|\$|/${sedBody("/")})`
+const SED_RANGE = String.raw`(?:${SED_ADDRESS}(?:[ \t]*,[ \t]*(?:${SED_ADDRESS}|[+~]\d+))?[ \t]*!?[ \t]*)?`
+// the commands that only print or move text between the pattern and hold spaces
+const SED_COMMAND = "[=dlnNpPqQgGhHx]"
+// one level of a { } block, its items those commands alone, each with its own addresses, so no s/// replacement sits where SED_STEPS cannot read it
+const SED_BLOCK = String.raw`\{(?:[ \t]*${SED_RANGE}${SED_COMMAND}[ \t]*;?)+[ \t]*\}`
 const sedItem = (d: string) =>
-  String.raw`[ \t]*(?:${SED_ADDRESS}(?:[ \t]*,[ \t]*(?:${SED_ADDRESS}|[+~]\d+))?[ \t]*!?[ \t]*)?(?:[=dlnNpPqQ]|${sedSub(d)}[giImMp0-9]*)[ \t]*`
-// a sed script read whole by a closed grammar: addresses, then =, d, l, n, N, p, P, q, Q or s/// with flags from g, i, I, m, M, p and digits, so it holds no w or W write, no e run and no r read of another file
+  String.raw`[ \t]*${SED_RANGE}(?:${SED_COMMAND}|${SED_BLOCK}|${sedSub(d)}[giImMp0-9]*)[ \t]*`
+// a sed script read whole by a closed grammar: addresses, then =, d, l, n, N, p, P, q, Q, the hold space's g, G, h, H and x, one { } block of those, or s/// with flags from g, i, I, m, M, p and digits, so it holds no w or W write, no e run and no r read of another file
 const SED_SCRIPT = SED_DELIMITERS.map(
   (d) => new RegExp(String.raw`^${sedItem(d)}(?:[;\n]${sedItem(d)})*;?$`),
 )
