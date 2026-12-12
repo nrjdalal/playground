@@ -198,12 +198,13 @@ const goneGitdir = (at: string): string | null => {
   return gitdir && !lstat(gitdir) ? gitdir : null
 }
 
-// The repo whose .claude/worktrees directly holds a path playground rm --worktree takes: the main checkout for any folder in its own but one whose .git names a gone gitdir (goneGitdir), or another repo when git proves the folder its worktree (its .git file points into that repo's .git/worktrees, and that repo's worktree list names it); else null.
+// The repo whose .claude/worktrees directly holds a path playground rm --worktree takes: the main checkout for any folder in its own but one whose .git names a gone gitdir (goneGitdir), never a file or a symlink there, which plain rm moves (issue 3539), or another repo when git proves the folder its worktree (its .git file points into that repo's .git/worktrees, and that repo's worktree list names it); else null.
 export const worktreeRepo = (path: string, roots: Roots): string | null => {
   const abs = resolve(path)
   const at = join(real(dirname(abs)), basename(abs))
   const folder = dirname(at)
-  if (folder === worktreesOf(roots)) return goneGitdir(at) ? null : real(roots.main)
+  if (folder === worktreesOf(roots))
+    return !lstat(at)?.isDirectory() || goneGitdir(at) ? null : real(roots.main)
   const repo = dirname(dirname(folder))
   if (basename(folder) !== "worktrees" || basename(dirname(folder)) !== ".claude") return null
   if (!lstat(at)?.isDirectory() || !lstat(join(repo, ".git"))?.isDirectory()) return null
@@ -698,6 +699,15 @@ export function quarantine(
   if (gone)
     return refused(
       `${abs} is no git worktree, since its .git names ${gone}, which is gone: playground rm ${abs} moves it to the trash`,
+    )
+  if (
+    !isWorktree &&
+    opts.worktree &&
+    real(dirname(abs)) === worktreesOf(roots) &&
+    !lstat(abs)?.isDirectory()
+  )
+    return refused(
+      `${abs} is no worktree, since it is not a folder: playground rm ${abs} moves it to the trash`,
     )
   if (!isWorktree && opts.worktree)
     return refused(
@@ -1550,9 +1560,10 @@ const STRIP_PACE_MS = 250
 const isRebuildable = (rel: string, name: string): boolean =>
   name === "node_modules" || rel === join("web", "next", ".next")
 
-// Removes a tree's node_modules folders, at any depth, and its web/next/.next, the folders an install or a build rebuilds, and returns the removed paths relative to the tree; a symlink is not followed, so a link named node_modules stays.
+// Removes a tree's node_modules folders, at any depth, and its web/next/.next, the folders an install or a build rebuilds, and returns the removed paths relative to the tree; a symlink is not followed, the tree itself included, so a link named node_modules stays and a trashed link strips nothing in its target (issue 3539).
 const stripRebuildable = (tree: string): string[] => {
   const removed: string[] = []
+  if (!lstat(tree)?.isDirectory()) return removed
   const walk = (dir: string, base: string): void => {
     for (const entry of entriesOf(dir)) {
       if (!entry.isDirectory()) continue
