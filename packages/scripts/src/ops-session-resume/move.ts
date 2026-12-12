@@ -1,7 +1,7 @@
 import { appendFile, mkdir, readdir, stat, unlink } from "node:fs/promises"
 import { join } from "node:path"
 
-import { factoryRoleOf, managerOf, placedKindOf } from "@packages/config/kinds"
+import { factoryRoleOf, type HostedMove, managerOf, placedKindOf } from "@packages/config/kinds"
 import { sessionStateDir } from "@packages/config/session-state"
 import { dataDirOf } from "@packages/env/data-dir"
 import { accountSettings, accountsOf, readPin, readPolicy, ruleSettings } from "@packages/settings"
@@ -139,6 +139,23 @@ export async function askedMoves(
 }
 
 const askKey = (ask: Move): string => `${ask.name} ask ${ask.from}`
+
+// Pure: whether a pass plans a live session, by its name and roster kind.
+export const plannedName = (name: string, kind: unknown): boolean =>
+  !["", "probe"].includes(factoryRoleOf(name, kind))
+
+// Pure: the due moves a pass runs by spawn.sh, and the hosted session's request.
+export function hostedRequest(
+  due: Move[],
+  asked: Asked,
+  file: HostedMove | null,
+  now: Date,
+): { moves: Move[]; request: HostedMove | null } {
+  void asked
+  void file
+  void now
+  return { moves: due, request: null }
+}
 
 // Pure: a card's state from `ask get`'s output, the item's JSON and then any line on stderr: its status, but the answer's choice on a card still open that holds one, since a reply in chat (`re #iN`) leaves it open with choice "replied" and is the owner's answer; undefined when it holds no item.
 export const askState = (out: string): string | undefined => {
@@ -404,7 +421,7 @@ export async function moveCycle(options: {
   for (const [sessionId, session] of await options.live()) {
     const { name } = session
     const kind = agents.find((a) => a?.name === name)?.kind
-    if (["", "probe"].includes(factoryRoleOf(name, kind))) continue
+    if (!plannedName(name, kind)) continue
     const pin = readPin(await read(join(data, "backends", name)))
     if (pin && (pin.harness !== "claude-code" || pin.backend !== "claude")) continue
     const path = join(data, "resume", `${name}.sh`)

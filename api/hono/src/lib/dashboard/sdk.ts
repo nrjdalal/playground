@@ -252,6 +252,10 @@ export type HostDeps = {
   login?: () => HostedLogin
   // The local models the composer's menu offers and their server (org.ts).
   local: { models: LocalModel[]; url: string }
+  // The login a moved session starts on: the seat token kept for that account.
+  loginFor?: (email: string) => HostedLogin
+  // The account an earlier move put the session on, which a start keeps.
+  movedTo?: () => string | null
   now: () => Date
   query: typeof query
   timeoutMs: number
@@ -292,6 +296,8 @@ export class SdkHost {
   private effort: SessionEffort | null = null
   sessionId: string | null = null
   transcript: string | null = null
+  // The account a move put the session on, or null while it runs on the stored login.
+  account: string | null = null
 
   constructor(private readonly deps: HostDeps = hostDeps) {}
 
@@ -645,6 +651,20 @@ export function startSdkProbe(
       error instanceof Error ? error.message : error,
     ),
   )
+}
+
+export type MoveDeps = {
+  host: SdkHost
+  live: () => boolean
+  now: () => Date
+  path: string
+  record: (event: ActivityEvent, run: () => Promise<void>) => Promise<void>
+  stored: () => string | null
+}
+
+export async function moveHosted(deps: MoveDeps): Promise<boolean> {
+  void deps
+  return false
 }
 
 // Whether the dashboard hosts this session itself, so its messages and answers go through here rather than herdr.

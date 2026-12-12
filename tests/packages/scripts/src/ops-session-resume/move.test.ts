@@ -4,15 +4,18 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 
 import { inboxInputSchema } from "../../../../../api/hono/src/lib/dashboard/inbox"
+import { SDK_PROBE } from "../../../../../packages/config/src/kinds"
 import {
   askCard,
   askedMoves,
   askState,
   checked,
   holdsOf,
+  hostedRequest,
   moveCycle,
   movePlan,
   movesToTell,
+  plannedName,
   PRIORITY_MOVE,
   resumeCommand,
   roomOf,
@@ -394,6 +397,57 @@ describe("askState", () => {
 
   test("output with no item reads nothing", () => {
     expect(askState("ask: no inbox item i1\n")).toBeUndefined()
+  })
+})
+
+describe("the hosted session's move", () => {
+  const KEY = `${SDK_PROBE} ask ${FIRST}`
+  const full = [room(FIRST, false, at(120)), room(SECOND, true)]
+  const hosted = { account: FIRST, composer: true, name: SDK_PROBE }
+
+  test("the pass plans the hosted session, and every other probe stays dropped", () => {
+    expect(plannedName(SDK_PROBE, undefined)).toBe(true)
+    expect(plannedName("k3m9px-probe", "probe")).toBe(false)
+    expect(plannedName("probe-anne-liaison", undefined)).toBe(false)
+  })
+
+  test("on a full account, its ask unanswered 15 minutes, it gets a request to restart on the account with room, and no spawn.sh move", async () => {
+    const plan = movePlan([hosted], full, [], NOW)
+    expect(plan.asks).toEqual([{ from: FIRST, name: SDK_PROBE, to: SECOND }])
+    const due = await askedMoves(
+      plan.asks,
+      { [KEY]: { at: at(-15), id: "i7" } },
+      NOW,
+      15,
+      () => true,
+      async () => "open",
+    )
+    expect(hostedRequest(due.moves, due.asked, null, NOW)).toEqual({
+      moves: [],
+      request: { at: NOW.toISOString(), from: FIRST, id: "i7", to: SECOND },
+    })
+  })
+
+  test("a denied ask writes no request", async () => {
+    const plan = movePlan([hosted], full, [], NOW)
+    const due = await askedMoves(
+      plan.asks,
+      { [KEY]: { at: at(-15), id: "i7" } },
+      NOW,
+      15,
+      () => true,
+      async () => "denied",
+    )
+    expect(hostedRequest(due.moves, due.asked, null, NOW)).toEqual({ moves: [], request: null })
+  })
+
+  test("a request the file already holds for the same card is not written again, and a session's own move still runs by spawn.sh", () => {
+    const worker = { from: FIRST, name: "b7k2mq-worker", to: SECOND }
+    const asked = { [KEY]: { at: at(-15), id: "i7" } }
+    const open = { at: at(-1), from: FIRST, id: "i7", to: SECOND }
+    expect(
+      hostedRequest([{ from: FIRST, name: SDK_PROBE, to: SECOND }, worker], asked, open, NOW),
+    ).toEqual({ moves: [worker], request: null })
   })
 })
 

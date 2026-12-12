@@ -23,6 +23,7 @@ import {
   LOCAL_READ_MS,
   LOCAL_TOKEN,
   localPlan,
+  moveHosted,
   resultOf,
   SDK_PROBE,
   SdkHost,
@@ -34,6 +35,7 @@ import {
   transcriptOf,
   type HostDeps,
   type HostedMode,
+  type MoveDeps,
 } from "../../../../../../api/hono/src/lib/dashboard/sdk"
 import type {
   HostedSetting,
@@ -1378,6 +1380,127 @@ describe("the hosted session on the board", () => {
 })
 
 // The hosted session takes a message or an answer only from the owner's own clicks, the acts deliver() types for: the composer's and the card's routes.
+describe("moveHosted", () => {
+  const FROM = "first@example.test"
+  const TO = "second@example.test"
+  const token = `made-up-seat-${crypto.randomUUID()}`
+  const request = { at: AT, from: FROM, id: "i7", to: TO }
+
+  // A host running on the stored login (FROM), its move file in dir, and the deps a tick reads; every event the move records is kept.
+  const setup = (seats: Record<string, string> = { [TO]: token }) => {
+    const dir = scratch()
+    const { calls, query } = fakeQuery()
+    const host = new SdkHost({
+      ...deps(query),
+      login: () => ({}),
+      loginFor: (email) =>
+        seats[email] ? { email, token: seats[email] } : { cause: "no seat token", email },
+    })
+    host.start(dir, CLAUDE, "default")
+    const path = join(dir, "hosted.json")
+    writeFileSync(path, JSON.stringify(request))
+    const events: unknown[] = []
+    const tick: MoveDeps = {
+      host,
+      live: () => true,
+      now: () => new Date(AT),
+      path,
+      record: async (event, run) => {
+        events.push(event)
+        await run()
+      },
+      stored: () => FROM,
+    }
+    const file = () => JSON.parse(readFileSync(path, "utf8"))
+    return { calls, dir, events, file, host, path, tick }
+  }
+
+  test("an open request restarts the session on the account with room, its conversation id kept, and the file says done there; no token is written", async () => {
+    const { calls, dir, events, file, host, path, tick } = setup()
+    const id = host.sessionId
+    try {
+      expect(await moveHosted(tick)).toBe(true)
+      expect(calls).toHaveLength(2)
+      expect(calls[0]!.closed).toBe(true)
+      expect(calls[1]!.options).toMatchObject({ resume: id })
+      expect(calls[1]!.options.env).toMatchObject({ CLAUDE_CODE_OAUTH_TOKEN: token })
+      expect(host.sessionId).toBe(id)
+      expect(host.account).toBe(TO)
+      expect(file()).toEqual({ ...request, account: TO, done: AT })
+      expect(readFileSync(path, "utf8")).not.toContain(token)
+      expect(JSON.stringify(events)).not.toContain(token)
+      expect(JSON.stringify(events)).toContain(TO)
+    } finally {
+      rmSync(dir, { force: true, recursive: true })
+    }
+  })
+
+  test("a fixture, test or factory stack reads no request and restarts nothing", async () => {
+    const { calls, dir, file, tick } = setup()
+    try {
+      expect(await moveHosted({ ...tick, live: () => false })).toBe(false)
+      expect(calls).toHaveLength(1)
+      expect(file()).toEqual(request)
+    } finally {
+      rmSync(dir, { force: true, recursive: true })
+    }
+  })
+
+  test("a request whose from is no longer the session's account is marked done with no restart", async () => {
+    const { calls, dir, file, tick } = setup()
+    try {
+      expect(await moveHosted({ ...tick, stored: () => TO })).toBe(false)
+      expect(calls).toHaveLength(1)
+      expect(file()).toEqual({ ...request, done: AT })
+    } finally {
+      rmSync(dir, { force: true, recursive: true })
+    }
+  })
+
+  test("with no seat token kept for to, the file names the account and the reason, and the session runs on where it is", async () => {
+    const { calls, dir, file, host, tick } = setup({})
+    try {
+      expect(await moveHosted(tick)).toBe(false)
+      expect(calls).toHaveLength(1)
+      expect(calls[0]!.closed).toBe(false)
+      expect(host.account).toBeNull()
+      expect(file().error).toContain(TO)
+      expect(file().done).toBeUndefined()
+    } finally {
+      rmSync(dir, { force: true, recursive: true })
+    }
+  })
+
+  test("two ticks during one restart run the restart once", async () => {
+    const { calls, dir, tick } = setup()
+    try {
+      const [first, second] = await Promise.all([moveHosted(tick), moveHosted(tick)])
+      expect([first, second].filter(Boolean)).toHaveLength(1)
+      expect(calls).toHaveLength(2)
+    } finally {
+      rmSync(dir, { force: true, recursive: true })
+    }
+  })
+
+  test("a later start keeps the account a move put the session on", () => {
+    const dir = scratch()
+    try {
+      const { calls, query } = fakeQuery()
+      const host = new SdkHost({
+        ...deps(query),
+        login: () => ({}),
+        loginFor: (email) => ({ email, token: `${email}-seat` }),
+        movedTo: () => TO,
+      })
+      host.start(dir, CLAUDE, "default")
+      expect(host.account).toBe(TO)
+      expect(calls[0]!.options.env).toMatchObject({ CLAUDE_CODE_OAUTH_TOKEN: `${TO}-seat` })
+    } finally {
+      rmSync(dir, { force: true, recursive: true })
+    }
+  })
+})
+
 describe("who reaches the hosted session", () => {
   test("only the dashboard router sends to it or answers it", async () => {
     const root = join(import.meta.dir, "../../../../../..")

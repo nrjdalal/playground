@@ -81,6 +81,21 @@ export const kindOf = (name: string, kind: unknown): RosterKind | null =>
 // The session the dashboard hosts on the Agent SDK (api/hono/src/lib/dashboard/sdk.ts): its name reads as a probe, and it runs as one for the factory's hooks, but no lead spawns or records it, so ops-sweep raises no probe alert for it.
 export const SDK_PROBE = "probe-sdk"
 
+// The hosted session's account move, one file both sides name through hostedMovePath: ops-session-resume writes a request (from, id, to, at) once its ask for SDK_PROBE sits unanswered, and the API restarts the session on `to` and writes done, or error with the account and the reason, plus the account it now runs on, which its next start keeps. No token is ever written here.
+export type HostedMove = {
+  account?: string
+  at?: string
+  done?: string
+  error?: string
+  from?: string
+  id?: string
+  to?: string
+}
+
+// The folder in the data folder (dataDirOf in @packages/env, which this package cannot import) that holds the hosted session's move file.
+export const hostedMovePath = (dataDir: string): string =>
+  `${dataDir.replace(/\/+$/, "")}/ops/session-resume/hosted.json`
+
 // The manager kinds, one live session each, in the chain's order of work: the planner, the builder, ops, then the optimizer.
 export const MANAGER_KINDS = ["planner", "builder", "ops", "optimizer"] as const
 
