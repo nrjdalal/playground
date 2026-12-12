@@ -303,6 +303,9 @@ esac
     `#!/bin/bash\n[ "$2" = factory.repo ] && { echo '"acme/app"'; exit 0; }\n[ "$2" = --guarded-orgs ] && { echo '["acme-co"]'; exit 0; }\n[ "$2" = slots.peers ] && { echo '${JSON.stringify(peers)}'; exit 0; }\n${windowJob === undefined ? "" : `[ "$2" = slots.windowJob ] && { echo '${JSON.stringify(windowJob)}'; exit 0; }\n`}exec ${process.execPath} "$@"\n`,
   )
   chmodSync(join(bin, "bun"), 0o755)
+  // a gh that fails every read, so a checker's CI read never reaches GitHub; a test writes its own over it
+  writeFileSync(join(bin, "gh"), "#!/bin/bash\nexit 1\n")
+  chmodSync(join(bin, "gh"), 0o755)
   if (now !== undefined) {
     writeFileSync(
       join(bin, "date"),

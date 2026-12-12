@@ -696,6 +696,25 @@ describe("past the tripwire's file count", () => {
     expect(existsSync(join(theirs, "clone", "0", "0"))).toBe(true)
   })
 
+  // #3412: an absolute PLAYGROUND_DATA_DIR away from HOME/.playground holds the session's own scratchpad
+  test("runRm moves a folder in the caller's own scratchpad whole past the tripwire's file count, under a data folder away from HOME", async () => {
+    const m = machine()
+    const data = join(m.root, "data")
+    mkdirSync(data, { recursive: true })
+    writeFileSync(
+      join(data, "roster.json"),
+      JSON.stringify({ agents: [{ name: "j6rjgy-worker", status: "working" }] }),
+    )
+    const deps = { ...m.deps, data }
+    const rehearsal = join(data, "scratchpad", "j6rjgy-worker", "ship-rehearsal")
+    overCount(rehearsal)
+    expect(await runRm([rehearsal], deps)).toBe(0)
+    expect(existsSync(rehearsal)).toBe(false)
+    expect(listTrash(join(data, "trash")).find((entry) => entry.path === rehearsal)?.files).toBe(
+      LIMITS.files + 1,
+    )
+  })
+
   test("an end leaves its own scratch or scratchpad folder over the tripwire in place, with no move and no alert, its refusal naming who clears it", async () => {
     for (const dir of ["scratch", "scratchpad"]) {
       const { deps, told } = pads([{ name: "j6rjgy-worker", status: "working" }])
