@@ -80,7 +80,9 @@ export function gatesOf(facts: ExtFacts): Gate[] {
       ok: facts.author.toLowerCase() === facts.viewer.toLowerCase(),
     },
     {
-      detail: facts.draft ? "a draft: mark it ready with gh pr ready" : "ready",
+      detail: facts.draft
+        ? "a draft: mark it ready with bun run pr:ready <n> -R <owner/repo>"
+        : "ready",
       name: "ready",
       ok: !facts.draft,
     },

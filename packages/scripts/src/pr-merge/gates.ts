@@ -454,7 +454,9 @@ export function gatesOf(facts: PrFacts, { gitGuardian, outsideAuthor }: GateOpti
       ok: facts.held === null,
     },
     {
-      detail: facts.draft ? "the PR is a draft; mark it ready first" : "ready for review",
+      detail: facts.draft
+        ? `the PR is a draft; mark it ready first with bun run pr:ready ${facts.n}`
+        : "ready for review",
       name: "ready",
       ok: !facts.draft,
     },
