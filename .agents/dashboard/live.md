@@ -3,7 +3,10 @@
   Each git call that reaches `origin` goes through `net-git.sh`, with no prompt and no credential helper and stopped after 20 seconds, so a hidden keychain prompt costs one logged line and the head stays.
   Its checkout stays on the branch `live.branch` names (`live/dashboard` by default), since the source rule and portless need that name, and ops-dashboard's supervisor (`scripts/ops/dashboard/supervisor.sh`) rolls it.
   `playground rm --worktree` refuses that checkout outright, `--discard` included, even with the Dashboard stopped (`worktreeRefusal` in `packages/safe-delete/src/index.ts`), so it moves only by this roll.
-  On each move of that branch it first builds the new head while the old stack serves (`prebuild`): from a detached staging worktree, `ops/dashboard/staging`, its `node_modules` a copy-on-write clone of the checkout's and its `.env` the checkout's, into `ops/dashboard/builds/<sha>` by `build_head`, then removes the staging worktree, whether the build passed or failed.
+  On each move of that branch it first builds the new head while the old stack serves (`prebuild`): from a detached staging worktree, `ops/dashboard/staging`, its `node_modules` a copy-on-write clone of the checkout's and its `.env` the checkout's, into `ops/dashboard/builds/<sha>` by `build_head`.
+  A build that passed keeps the staging worktree, `node_modules` and all, and the next roll moves it to its target (`git checkout --detach`) and installs there in the quick lane, so only a roll that finds no `node_modules` in staging clones, behind the clone brake.
+  A failed build, a failed install or a skipped step removes the staging worktree, so the roll after it clones again; the first roll on a machine clones too.
+  The brake itself stays the owner's rule.
   That clone runs `cp -cR` on macOS and `cp -R --reflink=auto` on Linux, whose `cp` has no `-c`.
   It installs there with `NODE_ENV` and `SKIP_ENV_VALIDATION` unset, as `redeploy-pull.sh` does, so bun keeps the dev dependencies the build needs.
   Its clone, install and build each go through run-slot as `ops-dashboard` (`slot_step`) when the data folder's `ops/run-slot.sh` is executable, and run bare on a machine with none: the install takes the quick lane, and the build queues first in the queue with `run-slot-2` open to it.

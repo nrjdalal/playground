@@ -49,13 +49,10 @@ const verdict = (at: string, login = "acme") => ({
 })
 
 describe("auto-review-label", () => {
-  test("a push removes every Review score label, at any score, and no other label", async () => {
+  test("a push removes the Review • 5/5 label alone, keeping every lower score and other label", async () => {
     const labels = ["@workflows", "Review • 5/5", "Review • 4/5", "Review • 2/5"]
-    expect(await run(labels, [verdict("1111111")])).toEqual([
-      "Review • 5/5",
-      "Review • 4/5",
-      "Review • 2/5",
-    ])
+    expect(await run(labels, [verdict("1111111")])).toEqual(["Review • 5/5"])
+    expect(await run(["Review • 4/5"], [verdict("1111111")])).toEqual([])
   })
 
   test("a verdict whose first line names the new head keeps the label, at 7 characters or the whole sha", async () => {

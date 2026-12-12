@@ -443,6 +443,44 @@ describe("screenshot", () => {
     ])
   })
 
+  // the sign-in wait lands on /dashboard, so a cold compile there fell inside the wait and wedged a cold stack's first run of every check that signs in (#3516, #3526)
+  test("a sign-in warms the page it posts from and the page its wait lands on before it opens either, and the first shot of /dashboard fetches neither again", async () => {
+    const order: string[] = []
+    class Recording extends FakeBrowser {
+      override async run(...args: string[]): Promise<Record<string, unknown>> {
+        if (args[0] === "open") order.push(`open ${args[1]}`)
+        return super.run(...args)
+      }
+    }
+    const browser = new Recording("late")
+    const warm = {
+      done: new Set<string>(),
+      fetch: async (url: string) => {
+        order.push(`fetch ${url}`)
+      },
+    }
+    await browser.signIn(at, warm)
+    expect(order).toEqual([
+      "fetch http://web/robots.txt",
+      "fetch http://web/dashboard",
+      "open http://web/robots.txt",
+    ])
+    await screenshot(
+      browser,
+      at,
+      "/dashboard",
+      SHOT_VIEWPORTS[0]!,
+      "/tmp/shots",
+      "after",
+      "light",
+      warm,
+    )
+    expect(order.filter((line) => line.startsWith("fetch"))).toEqual([
+      "fetch http://web/robots.txt",
+      "fetch http://web/dashboard",
+    ])
+  })
+
   test("a warm-up that fails or hangs still lets the shot go on", async () => {
     const browser = new FakeBrowser("late")
     const warm = {

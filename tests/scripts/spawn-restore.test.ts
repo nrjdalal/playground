@@ -357,7 +357,7 @@ describe("a manager's start or resume goes by the CPU's idle share and memory, a
     expect(r.err).toContain(
       "the load gate holds it: max(load1, load5) is 8.53 and 4 started in the last 5 minutes, at or over 11.25",
     )
-    expect(existsSync(join(r.home, "top.calls"))).toBe(false)
+    expect(readFileSync(join(r.home, "top.calls"), "utf8").trim().split("\n")).toHaveLength(1)
   })
 })
 

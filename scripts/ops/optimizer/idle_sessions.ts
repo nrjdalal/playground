@@ -67,6 +67,8 @@ export type PrState = {
 }
 
 export type Row = {
+  // when the PR that closed last merged or closed, as GitHub gives it
+  doneAt?: string
   donePr?: string
   kind: string | null
   lead?: string
@@ -235,6 +237,7 @@ export async function collect(input: CollectInput): Promise<Row[]> {
     if (r.status && ["ended", "paused"].includes(r.status)) why.push(`roster-says-${r.status}`)
     const worker = checker ? workerOf(name, r.worker) : undefined
     let refs: string[] = []
+    let doneAt: string | undefined
     let donePr: string | undefined
     let sha: string | undefined
     if (checker || kind === "worker") {
@@ -281,6 +284,7 @@ export async function collect(input: CollectInput): Promise<Row[]> {
         }
       })
       if (newest !== undefined) {
+        doneAt = newestAt || undefined
         donePr = PR_URL.exec(prs[newest] ?? "")?.[2]
         if (states[newest]?.state === "merged") sha = states[newest]?.mergeSha
       }
@@ -309,6 +313,7 @@ export async function collect(input: CollectInput): Promise<Row[]> {
     if (fresh) why.splice(0, why.length, ...why.filter((w) => w.startsWith("checker-pr-done")))
     if (why.length === 0) continue
     rows.push({
+      doneAt,
       donePr,
       kind,
       lead: r.lead ?? (worker ? roster[worker]?.lead : undefined),

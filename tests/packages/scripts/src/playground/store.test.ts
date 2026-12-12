@@ -631,6 +631,20 @@ describe("playground ext", () => {
       second.rev,
     ])
     expect(diff.out.split("\n")).toContain('+  "xylograph"')
+    // read mode runs ext diff, so a revision that reads as one of git's options writes no file
+    const written = join(scratch, "diff-output.txt")
+    const smuggled = await ext(at, [
+      "diff",
+      "tester",
+      "list",
+      "words",
+      "--from",
+      `--output=${written}`,
+      "--to",
+      second.rev,
+    ])
+    expect(smuggled.code).not.toBe(0)
+    expect(existsSync(written)).toBe(false)
   })
 
   test("export clones each scope into a new folder, refuses one that holds anything, and import brings it to another machine", async () => {
