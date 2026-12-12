@@ -281,6 +281,7 @@ Sessions that work together share a workspace as full-height columns ([SPAWN.md]
   `playground priority on` opens a session's window and `off` lifts it ([scripts/README.md](../../../../scripts/README.md#spawnsh) holds who may open one).
   A PR that fixes the run-slot queue or the start gate gets a priority window as soon as it reaches touched-green, one at a time, since its merge shortens every other lane's wait; a firefighting run in the queue still goes ahead of it.
   The window spans the whole touched-green run, every chunk it asks run-slot for, and lifts when the last chunk ends, never on one slot's release.
+  Below the open windows the queue runs finish-first: a reviewer's or tester's touched-test run for a PR whose CI is otherwise green, so that run is its last gate, ranks above every new touched-green start.
   For an urgent ticket, Ops runs `run-slot.sh preempt` after focus is on, which stops each run another session already holds a slot with; the run says focus preempted it and to run it again once focus ends.
   What comes into the Inbox meanwhile is held quiet, out of its counts and the tab's dot, but an alert update ([.agents/dashboard/asks.md](../../../../.agents/dashboard/asks.md)).
   Each part ends at the focus end by itself; `playground focus off` ends them early and prints how many runs queued while it stood and how long they waited, measured from `run-slot.runs.log`, the line ops-tick's focus card posts to the Inbox once focus ends either way, and a bare `playground focus` prints the focus standing.

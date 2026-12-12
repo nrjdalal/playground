@@ -154,6 +154,7 @@ A session's window opens only with `playground priority on <session> --reason "<
 While a window stands, run-slot's queue runs that session's heavy work first, after focus and a lead's hand-written pick.
 A PR that fixes the run-slot queue or the start gate gets a priority window as soon as it reaches touched-green, one at a time, since its merge shortens every other lane's wait; a firefighting run in the queue still goes ahead of it.
 The window spans the whole touched-green run, every chunk it asks run-slot for, and lifts when the last chunk ends, never on one slot's release.
+Below the open windows the queue runs finish-first: a reviewer's or tester's touched-test run for a PR whose CI is otherwise green, so that run is its last gate, ranks above every new touched-green start.
 A resume within 15 minutes of `spawn.sh close` ending a row that read live passes the gates `SPAWN.md` names for it as well, as a Claude Code update's close and resume do.
 What comes into the Inbox meanwhile stays quiet, out of its counts and the tab's dot, but an alert such as a failed ship.
 Everything ends by itself at the focus end, so a forgotten focus holds nothing past its time.
