@@ -54,6 +54,8 @@ const PRUNES = [
 ]
 // The usage rule's least span of an account's week readings for a forecast, since each is a whole percent.
 const WEEK_SPAN = 10800
+// The usage rule's trailing window for an account's pace, 6 hours before now, so a change in where starts go shows within hours though it writes no switch row (PG-3628).
+const WEEK_WINDOW = 21600
 
 const here = (ctx: Context) => join(ctx.ops, "sweep")
 const seconds = (ctx: Context) => ctx.now() / 1000
@@ -284,7 +286,7 @@ const samplesOf = async (ctx: Context, file: string): Promise<Sample[]> =>
       }
     })
 
-// One account's week projected to its reset by the usage rule's forecast (scripts/ops/README.md's Usage forecasts): its pace from the first reading of this week after the last move of sessions onto it, the row where week-samples.jsonl turns to it from another account, to a reading under 30 minutes old, once the two span 3 hours.
+// One account's week projected to its reset by the usage rule's forecast (scripts/ops/README.md's Usage forecasts): its pace from the first reading of this week at or after the later of the last move of sessions onto it (the row where week-samples.jsonl turns to it from another account) and 6 hours before now, to a reading under 30 minutes old, once the two span 3 hours.
 const weekOf = (factory: Sample[], others: Sample[], account: string, t: number) => {
   const mine = [...factory, ...others].filter((r) => r.account === account)
   const last = mine.reduce<Sample | undefined>((a, r) => (a && a.t >= r.t ? a : r), undefined)
@@ -293,7 +295,7 @@ const weekOf = (factory: Sample[], others: Sample[], account: string, t: number)
   const onto = factory.filter((r) => r.account === account && r.t > away).map((r) => r.t)
   const moved = onto.length ? Math.min(...onto) : -Infinity
   const first = mine
-    .filter((r) => Math.abs(r.reset - last.reset) < 300 && r.t >= moved)
+    .filter((r) => Math.abs(r.reset - last.reset) < 300 && r.t >= Math.max(moved, t - WEEK_WINDOW))
     .reduce((a, r) => (a.t <= r.t ? a : r))
   if (last.t - first.t < WEEK_SPAN) return undefined
   const rate = (last.week - first.week) / (last.t - first.t)
