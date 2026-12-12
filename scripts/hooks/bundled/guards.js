@@ -17438,6 +17438,12 @@ async function refusal(raw, environment = process.env, load5 = currentLoad5()) {
 }
 if (false) {}
 
+// scripts/hooks/no-headed-browser.ts
+async function check12(_raw, _environment = process.env) {
+  return;
+}
+if (false) {}
+
 // scripts/hooks/no-hidden-program.ts
 var changedIn = (command) => new Set([...PLAIN_PREFIXES].filter((name) => new RegExp(`(?:^|[\\s;&|(){}])${name}\\+=|\\$\\{${name}:{0,2}=`).test(command)));
 var NUMERIC_RANGE = /<\d*-\d*>/;
@@ -17476,7 +17482,7 @@ async function inspect8(raw, environment) {
     return "no-hidden-program hook refuses a call holding a zsh numeric range (`<->`, `<1-5>`), which zsh globs into a word where the shared reader reads a redirect, so the program that runs may not be the one the line spells. Spell the program's name or path as plain text, and put text holding a literal `<\u2026-\u2026>` in a file and pass the file (`git commit -F <file>`).";
   return run2(lex(command, env.known), env, visitOf(changedIn(command)));
 }
-async function check12(raw, environment = process.env) {
+async function check13(raw, environment = process.env) {
   try {
     return await inspect8(raw, environment);
   } catch (error) {
@@ -17641,7 +17647,7 @@ async function inspect9(raw, readProcs) {
   };
   return run2(lexed, { ...fresh(), visitShells: true }, visit);
 }
-async function check13(raw, readProcs = readTable) {
+async function check14(raw, readProcs = readTable) {
   try {
     return await inspect9(raw, readProcs);
   } catch {
@@ -17889,7 +17895,7 @@ function candidate3(command) {
 function createCall(subject) {
   return CREATE.test(subject) || /save_issue|create_?issue|issues?_?create/i.test(subject);
 }
-async function check14(raw, environment = process.env, now = new Date) {
+async function check15(raw, environment = process.env, now = new Date) {
   const role = await sessionRole(environment, sessionOf(raw));
   if (!role)
     return;
@@ -17992,7 +17998,7 @@ async function liveOf(environment) {
   return { hosts, ports };
 }
 var names3 = (text, host) => new RegExp(`(?<![\\w.-])${host.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\\w-])`).test(text);
-async function check15(raw, environment = process.env) {
+async function check16(raw, environment = process.env) {
   try {
     const { tool_input: toolInput, tool_name: tool } = JSON.parse(raw);
     if (tool !== "Bash" || typeof toolInput?.command !== "string")
@@ -18437,7 +18443,7 @@ async function inspect11(raw, environment) {
   const env = fresh();
   return run2(lex(command, env.known), env, visitWith((what, _cmd, e) => dashboardRuns(what, e.process, many)));
 }
-async function check16(raw, environment = process.env) {
+async function check17(raw, environment = process.env) {
   try {
     return await inspect11(raw, environment);
   } catch (error) {
@@ -18573,7 +18579,7 @@ async function inspect12(raw) {
   };
   return run2(lex(command, env.known), env, visit4);
 }
-async function check17(raw) {
+async function check18(raw) {
   try {
     return await inspect12(raw);
   } catch {
@@ -18864,7 +18870,7 @@ async function inspect13(raw, environment) {
   };
   return run2(lex(command, env.known), env, visitor2(0));
 }
-async function check18(raw, environment = process.env) {
+async function check19(raw, environment = process.env) {
   try {
     return await inspect13(raw, environment);
   } catch (error) {
@@ -19255,7 +19261,7 @@ async function readMode(sessionId, lookup) {
       return REASONS.outside;
   }
 }
-async function check19(raw, environment = process.env, lookup = live2(environment)) {
+async function check20(raw, environment = process.env, lookup = live2(environment)) {
   let input;
   try {
     input = JSON.parse(raw);
@@ -19482,7 +19488,7 @@ async function inspect15(raw) {
   };
   return run2(lex(command, env.known), env, visit5);
 }
-async function check20(raw) {
+async function check21(raw) {
   try {
     return await inspect15(raw);
   } catch {
@@ -19639,7 +19645,7 @@ var shipWrite = (raw) => {
     return false;
   }
 };
-async function check21(raw, environment = process.env, checkout) {
+async function check22(raw, environment = process.env, checkout) {
   const loaded = await guardList("no-public-leak", "no-public-leak", isPublicList, EMPTY_LIST, environment);
   if (loaded.refusal)
     return refusedList(raw, `${loaded.refusal} The list is a JSON object with an array of strings under each of ${LIST_KEYS.join(", ")}.`);
@@ -19978,7 +19984,7 @@ function commandOf2(raw) {
     return;
   }
 }
-async function check22(raw, environment = process.env) {
+async function check23(raw, environment = process.env) {
   try {
     return await withDeadline(1e4, async () => inspect16(raw, environment));
   } catch (error) {
@@ -20267,7 +20273,7 @@ async function inspect17(raw, environment) {
   };
   return run2(lex(command, env.known), env, visit6, true);
 }
-async function check23(raw, environment = process.env) {
+async function check24(raw, environment = process.env) {
   try {
     return await inspect17(raw, environment);
   } catch (error) {
@@ -20657,7 +20663,7 @@ function chain(name, args, shell) {
     args = rest.slice(at + 1);
   }
 }
-async function check24(raw, environment = process.env) {
+async function check25(raw, environment = process.env) {
   const {
     cwd,
     tool_input: toolInput,
@@ -21271,7 +21277,7 @@ async function inspect18(raw, environment) {
     }
   }
 }
-async function check25(raw, environment = process.env) {
+async function check26(raw, environment = process.env) {
   try {
     return await eachInput(raw, "no-roster-write", (one) => inspect18(one, environment));
   } catch {
@@ -21445,7 +21451,7 @@ async function inspect19(raw, environment) {
       return refuse15(`a Glob of ${pattern}, which reaches whatsapp/ in the data folder`);
   }
 }
-async function check26(raw, environment = process.env) {
+async function check27(raw, environment = process.env) {
   try {
     return await eachInput(raw, "no-raw-wa", (one) => inspect19(one, environment));
   } catch {
@@ -21661,7 +21667,7 @@ function candidate7(command) {
   const bare = command.replace(/[\\'"]/g, "");
   return command.includes("$'") || GH3.test(bare) && MAYBE_COMMENT.test(bare);
 }
-async function check27(raw, environment = process.env, lists = join24(coreDir(), "lists")) {
+async function check28(raw, environment = process.env, lists = join24(coreDir(), "lists")) {
   const owners = await guardList("no-release-comment", "release-owners", isStrings, [], environment, join24(lists, "release-owners.json"));
   if (owners.refusal)
     return commentCall(subjectOf3(raw)) ? owners.refusal : undefined;
@@ -22086,7 +22092,7 @@ function inspect21(raw, environment, main) {
   line = lexed.commands;
   return run2(lexed, env, visit);
 }
-async function check28(raw, environment = process.env, main = mainCheckout2(resolve16(__CHECKOUT + "/scripts/hooks", "..", ".."))) {
+async function check29(raw, environment = process.env, main = mainCheckout2(resolve16(__CHECKOUT + "/scripts/hooks", "..", ".."))) {
   try {
     return await inspect21(raw, environment, main);
   } catch {
@@ -22107,33 +22113,34 @@ var GUARDS = [
   { factory: true, name: "no-extensions-write", run: (raw, env) => guarded(raw, env) },
   { factory: true, name: "no-false-green", run: (raw, env) => check9(raw, env.SHELL ?? "zsh") },
   { factory: true, name: "no-glm-heavy-path", run: (raw, env) => refusal(raw, env) },
+  { factory: false, name: "no-headed-browser", run: (raw, env) => check12(raw, env) },
   { factory: false, name: "no-headless-login", run: (raw, env) => check10(raw, env) },
-  { factory: true, name: "no-hidden-program", run: (raw, env) => check12(raw, env) },
-  { factory: true, name: "no-kill-by-name", run: (raw) => check13(raw) },
-  { factory: false, name: "no-linear-ticket", run: (raw, env) => check14(raw, env) },
-  { factory: true, name: "no-live-sign-in", run: (raw, env) => check15(raw, env) },
-  { factory: true, name: "no-mac-web-build", run: (raw, env) => check16(raw, env) },
+  { factory: true, name: "no-hidden-program", run: (raw, env) => check13(raw, env) },
+  { factory: true, name: "no-kill-by-name", run: (raw) => check14(raw) },
+  { factory: false, name: "no-linear-ticket", run: (raw, env) => check15(raw, env) },
+  { factory: true, name: "no-live-sign-in", run: (raw, env) => check16(raw, env) },
+  { factory: true, name: "no-mac-web-build", run: (raw, env) => check17(raw, env) },
   { factory: true, name: "no-main-checkout", run: (raw, env) => check8(raw, env) },
-  { factory: false, name: "no-off-palette-label", run: (raw) => check17(raw) },
-  { factory: true, name: "no-ours-merge", run: (raw, env) => check18(raw, env) },
-  { factory: false, name: "no-outside-pr-code", run: (raw, env) => check19(raw, env) },
+  { factory: false, name: "no-off-palette-label", run: (raw) => check18(raw) },
+  { factory: true, name: "no-ours-merge", run: (raw, env) => check19(raw, env) },
+  { factory: false, name: "no-outside-pr-code", run: (raw, env) => check20(raw, env) },
   { factory: true, name: "no-playground-leak", run: (raw, env) => check6(raw, env) },
   { factory: true, name: "no-prepare-write", run: (raw, env) => check4(raw, env) },
-  { factory: true, name: "no-prompt-stop", run: (raw) => check20(raw) },
+  { factory: true, name: "no-prompt-stop", run: (raw) => check21(raw) },
   { factory: true, name: "no-protected-push", run: (raw, env) => check5(raw, env) },
-  { factory: true, name: "no-public-leak", run: (raw, env) => check21(raw, env) },
-  { factory: false, name: "no-raw-delete", run: (raw, env) => check22(raw, env) },
-  { factory: true, name: "no-raw-spawn", run: (raw, env) => check23(raw, env) },
-  { factory: true, name: "no-raw-vercel", run: (raw, env) => check24(raw, env) },
-  { factory: true, name: "no-raw-wa", run: (raw, env) => check26(raw, env) },
-  { factory: false, name: "no-release-comment", run: (raw, env) => check27(raw, env) },
-  { factory: true, name: "no-roster-write", run: (raw, env) => check25(raw, env) },
+  { factory: true, name: "no-public-leak", run: (raw, env) => check22(raw, env) },
+  { factory: false, name: "no-raw-delete", run: (raw, env) => check23(raw, env) },
+  { factory: true, name: "no-raw-spawn", run: (raw, env) => check24(raw, env) },
+  { factory: true, name: "no-raw-vercel", run: (raw, env) => check25(raw, env) },
+  { factory: true, name: "no-raw-wa", run: (raw, env) => check27(raw, env) },
+  { factory: false, name: "no-release-comment", run: (raw, env) => check28(raw, env) },
+  { factory: true, name: "no-roster-write", run: (raw, env) => check26(raw, env) },
   { factory: true, name: "no-stash", run: (raw, env) => check3(raw, env) },
-  { factory: true, name: "no-unslotted-run", run: (raw, env) => check28(raw, env) }
+  { factory: true, name: "no-unslotted-run", run: (raw, env) => check29(raw, env) }
 ];
 var threw = (name, error) => `guards hook: ${name} threw (${error instanceof Error ? error.message : String(error)}), so the call is refused until it runs; report it to your lead.`;
 var late = (names) => `guards hook: ${names.join(", ")} did not answer by its deadline, about ${DEADLINE / 1000} s, inside the runner's 15 s timeout, so the call is refused; split it into smaller calls, or report it to your lead.`;
-async function check29(raw, environment = process.env, guards = GUARDS, wait = DEADLINE) {
+async function check30(raw, environment = process.env, guards = GUARDS, wait = DEADLINE) {
   let factory;
   const verdicts = [];
   const answered = new Set;
@@ -22160,7 +22167,7 @@ async function check29(raw, environment = process.env, guards = GUARDS, wait = D
 }
 async function hook(guards = GUARDS, deadline = DEADLINE) {
   const raw = await input("guards", "guard", deadline);
-  const reason = await check29(raw, process.env, guards, deadline - performance.now());
+  const reason = await check30(raw, process.env, guards, deadline - performance.now());
   if (!reason)
     return 0;
   console.error(reason);
@@ -22170,6 +22177,6 @@ if (import.meta.main)
   process.exit(await hook());
 export {
   GUARDS,
-  check29 as check,
+  check30 as check,
   hook
 };
