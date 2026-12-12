@@ -530,3 +530,79 @@ describe("a package runner's program reads beside the runner", () => {
     expect(runsScript(reading("bun run del"), { ...at(root), cwdUnread: true })).toBe(false)
   })
 })
+
+// #3622: script runs the words after its file, or its -c text in a shell, and GNU parallel runs its template in a shell with each input put in, so each reads as the program behind it; the forms parallel or script take from their input read as a program the reader cannot read
+describe("script and parallel read as the program they run", () => {
+  const readings = (p: Parsed): Parsed[] => [p, ...p.also.flatMap(readings)]
+  const shown = (r: Parsed) =>
+    [r.first?.value ?? "", ...r.args.map((a) => a.value)].join(" ").replaceAll(UNKNOWN, "?")
+  const all = (line: string) => readings(parse(lex(line).commands[0])).map(shown)
+  const via = (line: string) =>
+    readings(parse(lex(line).commands[0]))
+      .filter((r) => r.via === "parallel")
+      .map(shown)
+
+  test.each([
+    ["script's program after its file", "script -q /dev/null pkill node", "pkill node"],
+    ["script's program after its file and no option", "script /dev/null pkill node", "pkill node"],
+    ["script's -c text", "script -c 'pkill node'", "sh -c pkill node"],
+    [
+      "script's -c in a cluster before its file",
+      "script -qc 'pkill node' /dev/null",
+      "sh -c pkill node /dev/null",
+    ],
+    [
+      "script's long command option with its text attached",
+      "script --command='pkill node' /dev/null",
+      "sh -c pkill node /dev/null",
+    ],
+    ["script's program after its file and a --", "script -q /dev/null -- pkill node", "pkill node"],
+    [
+      "script's program after a -- that may end its options with no file",
+      "script -q -- pkill node",
+      "pkill node",
+    ],
+    [
+      "script's program after -t, read as taking a value",
+      "script -t 0 /dev/null pkill node",
+      "pkill node",
+    ],
+    ["script's program in a variable", 'script -q /dev/null "$X"', "?"],
+    ["script's harmless program", "script -q /dev/null true", "true"],
+  ])("%s", (_, line, want) => {
+    expect(all(line)).toContain(want)
+  })
+
+  test.each([
+    ["a template with its input appended", "parallel pkill ::: node", ["sh -c pkill ?"]],
+    ["a template's replacement string", "parallel 'pkill {}' ::: node", ["sh -c pkill ?"]],
+    ["a template after a jobs option", "parallel -j 2 pkill ::: node", ["sh -c pkill ?"]],
+    ["a template's -I replacement string", "parallel -I X 'pkill X' ::: node", ["sh -c pkill ?"]],
+    ["a template behind nohup", "nohup parallel pkill ::: node", ["sh -c pkill ?"]],
+    ["moreutils' command before its --", "parallel pkill -- node", ["sh -c pkill -- node ?"]],
+    ["a template reading a file of inputs", "parallel echo :::: list.txt", ["sh -c echo ?"]],
+    ["a harmless template", "parallel echo ::: a", ["sh -c echo ?"]],
+    ["a replacement string as the program", "parallel {} ::: pkill", ["sh -c ?"]],
+    ["a template in a variable", 'parallel "$X" ::: a', ["sh -c ? ?"]],
+    ["no template, so each input runs as a command", "parallel ::: 'pkill node'", ["?"]],
+    ["no template and no input named, so stdin's lines run", "parallel", ["?"]],
+    ["a Perl replacement string", "parallel 'echo {= $_ =}' ::: a", ["?"]],
+    ["an ssh option, which runs its value", "parallel --ssh x pkill ::: node", ["?"]],
+    ["a moved separator", "parallel --arg-sep ,, pkill ,, node", ["?"]],
+  ])("%s", (_, line, want) => {
+    expect(via(line)).toEqual(want)
+  })
+
+  test.each<[string, string, StdinKind | undefined]>([
+    [
+      "script with no command starts a shell reading stdin",
+      "echo ls | script -q /dev/null",
+      "shell",
+    ],
+    ["script with a command of its own", "echo ls | script -q /dev/null cat", undefined],
+    ["parallel with no template runs stdin's lines", "echo ls | parallel", "shell"],
+    ["parallel with a template and its inputs named", "parallel echo ::: a", undefined],
+  ])("%s", (_, line, kind) => {
+    expect(stdinShell(lex(line).commands.at(-1)!)).toBe(kind)
+  })
+})
