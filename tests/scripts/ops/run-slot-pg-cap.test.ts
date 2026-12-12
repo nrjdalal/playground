@@ -1,5 +1,5 @@
 import { describe, expect, setDefaultTimeout, test } from "bun:test"
-import { mkdirSync, writeFileSync } from "node:fs"
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 
 import { SCRIPT, WAITING, machine, type Setup } from "./run-slot-fake"
@@ -123,6 +123,35 @@ describe("run-slot holds the Playground runs to slots.playgroundRuns at once, 2 
     m.hold("run-slot", 1, "small")
     outsideHolds(m, "run-slot-2", 1)
     expect(await pg(m).waits()).toBe(true)
+  })
+
+  // review round 2: run-slot itself writes the marker as an outside run takes its slot, and free() takes it away as that run ends
+  test("a live ZeroStarter run marks its own slot outside, so a second Playground run starts beside it, and its end takes the marker", async () => {
+    const m = capped()
+    m.hold("run-slot", 1, "small")
+    const gate = join(m.root, "gate.sh")
+    writeFileSync(gate, '#!/bin/sh\nwhile [ ! -e "$1.go" ]; do sleep 0.05; done\ntouch "$1"\n', {
+      mode: 0o755,
+    })
+    const outside = m.start("worker-zs", SMALL, SCRIPT, [gate], zsRepo(m))
+    const slots = ["run-slot-2", "run-slot-3", "run-slot-4"]
+    const held = () =>
+      slots.find((s) => {
+        const line = existsSync(join(m.ops, `${s}.holder`))
+          ? readFileSync(join(m.ops, `${s}.holder`), "utf8")
+          : ""
+        return line.startsWith("worker-zs ")
+      })
+    const end = Date.now() + 30_000
+    while (!held() && Date.now() < end) await Bun.sleep(20)
+    const slot = held()
+    expect(slot).toBeDefined()
+    const pid = readFileSync(join(m.ops, `${slot}.holder`), "utf8").split(" ")[1]
+    expect(readFileSync(join(m.ops, `${slot}.outside`), "utf8").trim()).toBe(pid)
+    expect(await pg(m).ran()).toBe(true)
+    writeFileSync(`${outside.marker}.go`, "")
+    expect(await outside.ran()).toBe(true)
+    expect(existsSync(join(m.ops, `${slot}.outside`))).toBe(false)
   })
 
   test("a cap of 3 lets a third Playground run start", async () => {
