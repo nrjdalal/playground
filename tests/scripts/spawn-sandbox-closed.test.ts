@@ -3,8 +3,10 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   realpathSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs"
 import { dirname, join } from "node:path"
@@ -209,6 +211,33 @@ describe("--sandbox starts a worker, a reviewer or a probe in the closed sandbox
     const r = await spawn(args, [], env, spawnSh)
     expect(r.code).toBe(1)
     expect(r.err).toContain("has no .env")
+  })
+
+  test("a worker started where bun is not on PATH, as launchd starts one, still gets its .env through bun's own install folder (#3610)", async () => {
+    const { env, main, spawnSh } = checkout()
+    // every fake but bun, and the system's own folders, so bun is found only at ~/.bun/bin/bun
+    const noBun = join(scratch, "bin-no-bun")
+    if (!existsSync(noBun)) {
+      mkdirSync(noBun)
+      for (const name of readdirSync(bin))
+        if (name !== "bun") symlinkSync(join(bin, name), join(noBun, name))
+    }
+    const args = ["worker", "worker-brave-otter", "b.md", "--reads-only", "--sandbox"]
+    const r = await spawn(
+      args,
+      [],
+      { ...env, PATH: `${noBun}:/usr/bin:/bin:/usr/sbin:/sbin` },
+      spawnSh,
+      undefined,
+      (home) => {
+        mkdirSync(join(home, ".bun", "bin"), { recursive: true })
+        symlinkSync(join(bin, "bun"), join(home, ".bun", "bin", "bun"))
+      },
+    )
+    expect(r.code, r.err).toBe(0)
+    expect(readFileSync(join(treeOf(main, "worker-brave-otter"), ".env"), "utf8")).toMatch(
+      /^BETTER_AUTH_SECRET=.+$/m,
+    )
   })
 
   test.each([
