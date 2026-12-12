@@ -19,8 +19,8 @@ A session loads it on its own while it keeps the board, and before any merge you
 Each row is one PR: its state, its number, what it does, a square for its size with its code lines, when it was last updated in your zone, and its last event, such as `review 5/5`, `tester PASS` or `pushed`.
 The states are 🟢 ready, 📝 draft, 🟠 in work, 💤 later and 🚫 do not merge; the squares are 🟩 to 125 code lines, 🟨 to 250, 🟧 to 500 and 🟥 over 500, with tests and docs left out.
 Only repos with a PR updated in the last 7 days show; in the repos you list first every author's PR is listed, elsewhere your own, and the canary-to-main ship PR stays hidden.
-Each line fits in 72 columns, an emoji counted as two, so the table never wraps on the card.
-The notes keep to one line each: what is ready on your word, each live PR's ETA from the roster, the last ship, today's merges as links, and the legend.
+Each line of the table fits in 72 columns, an emoji counted as two, so the table never wraps on the card.
+The notes keep to one line each: what is ready on your word, the roster's ETA for each live PR not yet ready, the last ship, today's merges as links, and the legend.
 
 ## The fresh head check
 
@@ -31,7 +31,7 @@ It writes them as one line of literal values, and merges only at that head, so a
 
 - The card's updated time moves only when a row or a note on it changed.
 - A PR you said yes to merges at the head you saw, and the board drops it on the next refresh.
-- The board's rows match what GitHub shows for each PR, and no line on the card wraps.
+- The board's rows match what GitHub shows for each PR, and no line of the table wraps.
 
 ## Where it fits
 
