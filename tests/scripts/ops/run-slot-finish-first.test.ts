@@ -27,7 +27,7 @@ esac`,
   slow: "exec sleep 8",
 }
 
-// The order two waiters take the one slot a held run frees: `first`'s run, asked first and medium unless `sizes` says, then `second`'s newer one, small unless `sizes` says, a touched-green chunk when it names its set (RUN_SLOT_FILES); the CPU 30% idle leaves run-slot the one slot
+// The order two waiters take the one slot a held run frees: `first`'s run, asked first and medium unless `sizes` says, then `second`'s newer one, small unless `sizes` says, a touched-green chunk when it names its set (RUN_SLOT_FILES); a small run holds each of the four slots, so either run fits the units beside them and the order alone decides, and run-slot is the one that frees
 const order = async (
   agents: { name: string; owner?: string; pr?: string; worker?: string }[],
   first: string,
@@ -38,7 +38,8 @@ const order = async (
   const m = machine({ idle: 30, roster: { agents } })
   writeFileSync(join(m.bin, "gh"), `#!/bin/bash\n${gh}\n`)
   chmodSync(join(m.bin, "gh"), 0o755)
-  m.hold("run-slot", 1, "small")
+  for (const slot of ["run-slot", "run-slot-2", "run-slot-3", "run-slot-4"])
+    m.hold(slot, 1, "small")
   const older = m.start(first, { RUN_SLOT_SIZE: sizes[0]! })
   expect(await older.saw(WAITING)).toBe(true)
   const newer = m.start(second, { RUN_SLOT_FILES: "12", RUN_SLOT_SIZE: sizes[1]! })
