@@ -639,7 +639,8 @@ else:
         # this factory's starts (a pass row, or a first dispatcher's skipped one), then each peer's (slots.peers) from its own log, read only, since the load average lags a start on either side; a row counts only on the machine it ran on, its readings' host or this one
         for path in [log_path] + [os.path.join(p, "capacity.jsonl") for p in gates["peers"] if isinstance(p, str)]:
             try:
-                with open(path) as f:
+                # errors="replace", so a line that is not UTF-8 fails its own parse alone and every good row still counts
+                with open(path, errors="replace") as f:
                     for line in f:
                         try:
                             row = json.loads(line)
@@ -922,7 +923,7 @@ try:
             refuse("usage", f"it cannot read {roster_path} (does not read), so it cannot count the local sessions")
         def pinned_local(name):
             try:
-                with open(os.path.join(data_dir, "backends", name)) as f:
+                with open(os.path.join(data_dir, "backends", name), errors="replace") as f:
                     return f.read().split() == ["claude-code", "local"]
             except OSError:
                 return False
