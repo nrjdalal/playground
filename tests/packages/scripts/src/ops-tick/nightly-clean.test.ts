@@ -1,5 +1,6 @@
 import { afterAll, describe, expect, test } from "bun:test"
 import {
+  chmodSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -2230,7 +2231,7 @@ describe("an ended row's folders within 7 days of its close (#3565, #3644)", () 
     const line = await t.run()
     expect(existsSync(kept)).toBe(true)
     expect(line).toContain(
-      `scratch ${kept} kept: its session closed under 7 days ago, so a resume finds it`,
+      `scratch ${kept} kept: a roster row closed under 7 days ago names it, so a resume finds it`,
     )
     expect(line).not.toContain(`scratch ${kept} as trash`)
   })
@@ -2291,7 +2292,7 @@ describe("an ended row's folders within 7 days of its close (#3565, #3644)", () 
     const line = await t.run()
     expect(existsSync(kept)).toBe(true)
     expect(line).toContain(
-      `scratchpad ${kept} kept: its session closed under 7 days ago, so a resume finds it`,
+      `scratchpad ${kept} kept: a roster row closed under 7 days ago names it, so a resume finds it`,
     )
     expect(existsSync(gone)).toBe(false)
     const id = new RegExp(`scratchpad ${gone} as trash (\\S+) `).exec(line)?.[1]
@@ -2336,6 +2337,29 @@ describe("an ended row's folders within 7 days of its close (#3565, #3644)", () 
     ])
       expect(existsSync(join(running, stays))).toBe(true)
     expect(line).not.toContain(running)
+  })
+
+  test("a strip that throws in a closed session's clone is named in its folder's line, and the step goes on to the next folder", async () => {
+    const t = goneNight([{ name: "gg5hhh-tester", status: "ended" }], [])
+    closedAgo(t.data, "gg5hhh-tester", 1)
+    const closed = clone(t.pad("gg5hhh-tester") + "/zerostarter")
+    // a folder under node_modules that cannot be emptied, so the strip's removal throws ENOTEMPTY
+    const locked = join(closed, "node_modules", "pkg")
+    mkdirSync(join(locked, "sub"), { recursive: true })
+    writeFileSync(join(locked, "sub", "f"), "x\n")
+    chmodSync(locked, 0o555)
+    const gone = fill(t.pad("qq1zzz"))
+    try {
+      const line = await t.run()
+      expect(line).toContain(
+        `scratchpad ${t.pad("gg5hhh-tester")} kept: a roster row closed under 7 days ago names it`,
+      )
+      expect(line).toContain(`could not strip ${closed} (`)
+      expect(existsSync(join(closed, "src", "main.ts"))).toBe(true)
+      expect(existsSync(gone)).toBe(false)
+    } finally {
+      chmodSync(locked, 0o755)
+    }
   })
 
   test("a link in a closed session's scratchpad leaves its target's node_modules and .next as they are", async () => {
