@@ -2247,7 +2247,7 @@ load1_max() {
 # a reading below the bar shuts only when the last one was below it too, or unread, as mem_ok reads the swap-ins, since a one-second sample spikes and falls back (issue 2405: on 16 Nov the next lanes line reopened all 59 CPU shuts, a median 17 s later)
 lanes_open() {
   local idle swap tps mbs lastidle load need="" verdict=shut why="" seen free level
-  # a read subcommand takes the verdict a waiter wrote in the last 30 s (the head rewrites it each poll while the gauges shut a slot, and, while they open one, whenever a fresh reading moves the readings past their stamp, gate_sig), so room, can-take and head see the lanes as the queue's head saw them, since the CPU gate can flip between two readings seconds apart (issue 1216: 55% then 33% idle); with none that fresh it reads the gauges itself
+  # a read subcommand takes the verdict a waiter wrote in the last 30 s (the head rewrites it each poll while the gauges shut a slot, and, while they open one, whenever a fresh reading moves the readings past their stamp, gate_sig), so room, can-take and head see the lanes as the queue's head saw them, since the CPU gate can flip between two readings seconds apart (issue 1216: 55% then 33% idle); with none that fresh it reads the gauges itself; can-take asked for a queue ticket takes only a verdict that ticket's own look wrote, since another waiter's fresh open once read as could-take while the head's own look read the lanes shut (issue 3553)
   if [ -n "$CAN_TAKE" ] && seen=$(fresh_lanes); then [ "$seen" = open ]; return; fi
   read -r idle swap tps mbs _ lastidle <<< "$(gauges)"
   load=$(loadavg | awk '{print $2}')
@@ -2265,10 +2265,11 @@ lanes_open() {
   else
     verdict=open
   fi
-  seen=$(cat "$OPS/run-slot.lanes" 2>/dev/null)
+  seen=""
+  { read -r seen _ < "$OPS/run-slot.lanes"; } 2>/dev/null
   if [ -z "$CAN_TAKE" ]; then
-    # every waiter's reading rewrites the verdict, so its age says how fresh it is (fresh_lanes)
-    echo "$verdict" > "$OPS/run-slot.lanes.$$" && mv -f "$OPS/run-slot.lanes.$$" "$OPS/run-slot.lanes"
+    # every waiter's reading rewrites the verdict, then its own queue ticket, so its age says how fresh it is and its ticket whose look it was (fresh_lanes)
+    echo "$verdict${TICKET:+ ${TICKET##*/}}" > "$OPS/run-slot.lanes.$$" && mv -f "$OPS/run-slot.lanes.$$" "$OPS/run-slot.lanes"
     if [ "$seen" != "$verdict" ]; then
       mem_read; free=$FREE level=$LEVEL
       rlog lanes "$verdict${why:+ why=$why} idle=$idle% load1=$load free=${free:--}${free:+%} pressure=${level:--} swapins=$swap disk0_tps=${tps:--} disk0_mbs=${mbs:--}"
@@ -2276,13 +2277,14 @@ lanes_open() {
   fi
   [ "$verdict" = open ]
 }
-# the lanes verdict a waiter wrote in the last 30 s, two of the head's polls at POLL 15; an older one, as a copy from before every look rewrote it leaves, or one the head last wrote with the lanes open, reads as none
+# the lanes verdict a waiter wrote in the last 30 s, two of the head's polls at POLL 15; an older one, as a copy from before every look rewrote it leaves, or one the head last wrote with the lanes open, reads as none, and so does one another ticket's look wrote when can-take asked for a ticket
 fresh_lanes() {
-  local m age v
+  local m age v w
   m=$(mtime "$OPS/run-slot.lanes") || return 1
   age=$(($(date +%s) - m))
   [ "$age" -ge 0 ] && [ "$age" -lt 30 ] || return 1
-  v=$(cat "$OPS/run-slot.lanes" 2>/dev/null)
+  { read -r v w < "$OPS/run-slot.lanes"; } 2>/dev/null
+  if [ -n "$CAN_TICKET" ] && [ "$w" != "$CAN_TICKET" ]; then return 1; fi
   case "$v" in open | shut) echo "$v" ;; *) return 1 ;; esac
 }
 

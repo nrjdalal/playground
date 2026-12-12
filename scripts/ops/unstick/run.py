@@ -572,8 +572,10 @@ def slot_alerts(jobs, cap, at):
     for j in jobs:
         if not j["inside"] and j["kind"] not in ("ci job", "dev stack"):
             alerts.append({"at": at, "kind": "outside-slot", "line": f"a {j['kind']} runs outside the run slots (pid {j['pid']}); use run-slot.sh", "name": j["where"], "since": at})
-    if len(jobs) > cap:
-        alerts.append({"at": at, "kind": "heavy-jobs", "line": f"{len(jobs)} heavy jobs at once (cap {cap}): " + ", ".join(f"{j['where']} {j['kind']}" for j in jobs), "name": "machine", "since": at})
+    # run-slot already holds the suites inside it to the slots it opens, so only the jobs outside it count toward the cap (issue 3556: six suites in four slots read as 6 heavy jobs at cap 2)
+    outside = [j for j in jobs if not j["inside"]]
+    if len(outside) > cap:
+        alerts.append({"at": at, "kind": "heavy-jobs", "line": f"{len(outside)} heavy jobs outside run-slot at once (cap {cap}): " + ", ".join(f"{j['where']} {j['kind']}" for j in outside), "name": "machine", "since": at})
     return alerts
 
 
