@@ -192,6 +192,46 @@ test.each([
   },
 )
 
+// the guarded folder is made in beforeAll, after test.each reads its table, so each row names it as GUARDED
+test.each([
+  ["a whole-path variable", `B=GUARDED/clean.md; gh pr comment 12 --body-file "$B"`, undefined],
+  ["a folder variable", `S=GUARDED; gh pr comment 12 -F "$S/clean.md"`, undefined],
+  [
+    "a whole-path variable naming a file that holds the word",
+    `B=GUARDED/notes.md; gh pr comment 12 --body-file "$B"`,
+    'its text contains "release"',
+  ],
+])(
+  "a body file named through %s the line sets to a literal path is read like the path itself",
+  async (_, command, refusal) => {
+    const verdict = await bash(command.replaceAll("GUARDED", guarded))
+    if (refusal) expect(verdict).toContain(refusal)
+    else expect(verdict).toBeUndefined()
+  },
+)
+
+test.each([
+  ["a redirect", `B=GUARDED/clean.md; echo release > "$B"; gh pr comment 12 --body-file "$B"`],
+  [
+    "an appending redirect",
+    `B=GUARDED/clean.md; echo release >> "$B"; gh pr comment 12 --body-file "$B"`,
+  ],
+  ["tee", `B=GUARDED/clean.md; echo release | tee "$B"; gh pr comment 12 --body-file "$B"`],
+  ["a heredoc", `B=GUARDED/clean.md; cat > "$B" <<'EOF'\nrelease\nEOF\ngh pr comment 12 -F "$B"`],
+  ["an && chain", `B=GUARDED/clean.md && echo release > "$B" && gh pr comment 12 -F "$B"`],
+  [
+    "a variable folder",
+    `D=GUARDED; echo release > "$D/clean.md"; gh pr comment 12 -F "$D/clean.md"`,
+  ],
+])(
+  "a body file the line writes through its variable by %s is read as written",
+  async (_, command) => {
+    expect(await bash(command.replaceAll("GUARDED", guarded))).toContain(
+      'its text contains "release"',
+    )
+  },
+)
+
 test.each([
   ["a --body-file named through a variable", 'gh pr comment 12 --body-file "$S/comment.md"'],
   [

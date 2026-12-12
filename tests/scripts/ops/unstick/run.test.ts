@@ -714,6 +714,31 @@ print(json.dumps({"alerts": [a for a in alerts if a["kind"] == "slot-stuck"], "s
     expect(alerts[0].line).not.toContain("could take")
   })
 
+  // PG-3621: a Playground head beside two Playground runs on run-slot-2 and run-slot-3, at the cap of 2, reads as the cap's hold while run-slot stands free
+  test("names the Playground cap's hold and sends no stall line", async () => {
+    const { alerts, sent } = await cycled(
+      (ops) => {
+        for (const slot of ["run-slot-2", "run-slot-3"]) {
+          mkdirSync(join(ops, slot))
+          writeFileSync(
+            join(ops, `${slot}.holder`),
+            `worker-s ${process.pid} 2026-12-12T15:00:00Z 1 small\n`,
+          )
+        }
+        const ticket = join(ops, "run-slot.waiters", `2-${process.pid}-worker-m`)
+        const asked = Math.floor(Date.now() / 1000) - 3600
+        writeFileSync(ticket, `s2 21 1 small - ${asked}\n`)
+        utimesSync(ticket, asked, asked)
+      },
+      machine({ playgroundRuns: 2 }).bin,
+    )
+    expect(sent).toEqual([])
+    expect(alerts).toHaveLength(1)
+    expect(alerts[0].case).toBe("hold")
+    expect(alerts[0].line).toContain("held by the Playground cap")
+    expect(alerts[0].line).not.toContain("could take")
+  })
+
   test("stays quiet while the waiter's units are not free", async () => {
     expect(await queue(true)).toBeNull()
   })
@@ -2622,6 +2647,15 @@ describe("the stall line", () => {
   test("a queue of only held PRs sends nothing", async () => {
     const held = { [`${REPO}#3`]: "the owner's call", [`${REPO}#4`]: "the owner's call" }
     expect(await machine([3, 4], held)).toEqual({ notified: [], result: null })
+  })
+
+  test("a PR's own line or the repo's #* line in another case holds as pr:merge reads it, so sends nothing", async () => {
+    const own = { "Acme/Factory#3": "the owner's call", "ACME/factory#4": "the owner's call" }
+    expect(await machine([3, 4], own)).toEqual({ notified: [], result: null })
+    expect(await machine([3, 4], { "Acme/Factory#*": "by hand" })).toEqual({
+      notified: [],
+      result: null,
+    })
   })
 
   test("a floor-wide hold sends nothing", async () => {
