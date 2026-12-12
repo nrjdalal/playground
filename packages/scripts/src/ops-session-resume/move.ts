@@ -123,7 +123,7 @@ export async function checked(
   return got
 }
 
-// Each ask posted minutes or more ago whose card is still open moves anyway, by the same close and resume Approve runs, so a session never waits on an owner who is away; a card answered any way, Deny included, keeps its own path, its status kept so a later pass reads it no more, and a session with no resume record keeps waiting on its card, since a move would start it with no conversation.
+// Each ask posted minutes or more ago whose card is still open moves anyway, by the same close and resume Approve runs, so a session never waits on an owner who is away; the hosted session (SDK_PROBE) moves on an Approve too, since only the API restarts it; a card answered any other way, Deny included, keeps its own path, its status kept so a later pass reads it no more, and a session with no resume record keeps waiting on its card, since a move would start it with no conversation.
 export async function askedMoves(
   asks: Move[],
   asked: Asked,
@@ -639,7 +639,7 @@ export async function moveCycle(options: {
   return lines
 }
 
-// The one Inbox decision for a composer session: Approve goes to Ops, which runs the same close and resume on the account with room, and no answer by moveAt runs it anyway, a session with no resume record given no moveAt since it waits on its card; checked names what depends on the session.
+// The one Inbox decision for a composer session: Approve goes to Ops, which runs the same close and resume on the account with room, and no answer by moveAt runs it anyway, while the hosted session's Approve and no answer both go to the API's restart, a session with no resume record given no moveAt since it waits on its card; checked names what depends on the session.
 export const askCard = (
   ops: string,
   ask: Move,
