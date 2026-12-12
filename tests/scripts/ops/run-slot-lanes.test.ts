@@ -85,7 +85,7 @@ describe("one CPU reading under the bar leaves slots 2 to 4 open, and two in a r
     expect(look(cached({ idle: 80, load1: 18 }, "39.9 0 120 3.50 0 -")).slots).toBe("4\n")
   })
 
-  // the last idle moves only when a look reads top afresh, so two looks inside one 10 s window read one low sample once, not twice; a top that takes 10 s, as a loaded batch's did, ends the first look's window before the second (#3484)
+  // the last idle moves only when a look reads top afresh, so two looks inside one 10 s window read one low sample once, not twice; its top takes 10 s, as a loaded batch's did, which on the real clock ended the first look's window before the second, and the standing clock keeps that window open (#3484)
   test("two looks on one 39.9% sample taken after 80% leave them open, with one top between them", () => {
     const m = cached({ idle: 39.9, load1: 18, topDelay: 10 }, "80 0 120 3.50 0 -")
     expect(look(m).slots).toBe("4\n")
