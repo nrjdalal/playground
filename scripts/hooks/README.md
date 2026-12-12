@@ -268,7 +268,8 @@ Done when your plan names the hook script, whether it is on `origin/main`, and t
   A zsh head whose body is a brace group in its own words (`repeat 3 { cd ..; }`, `while true { … }`, `if true { … }`: `Command.opaque`) sets `Env.cwdAnywhere`, since the reader does not read that body.
   A `while`'s or `until`'s condition outside every other loop, with no `&&` before the loop, runs at least once (`Command.atLeastOnce`, the script an `eval` or a `source` there reads included), so its `cd` into folders that are there drops the folder before it, as a sure `cd` does, and keeps each folder its passes reach.
   An `&&` before the loop (`false && while cd /tmp; do …`) may skip it, so its `cd` keeps the folder before it for every command after the loop, the ones the same chain joins included, though those run only once the loop has run.
-  A `cd` through a steady variable reads the folder the variable names, in a hook that holds them (`Env.hold`, which no-extensions-write, no-glm-heavy-path, no-main-checkout and no-roster-write set from `steady.ts`), so its climb is read from that folder; the start-folder reading the `cd` had stays beside it.
+  A `cd` through a steady variable reads the folder the variable names, in a hook that holds them (`Env.hold`, which no-extensions-write, no-glm-heavy-path, no-main-checkout, no-release-comment and no-roster-write set from `steady.ts`), so its climb is read from that folder; the start-folder reading the `cd` had stays beside it.
+  `record()` reads a redirect's or a `tee`'s target through `Env.hold` too, so a write through a steady variable lands where a later read through it looks, as no-release-comment's `--body-file` does.
   A steady value that is a literal absolute path with no glob (`W=/abs; cd "$W"`, `env -C $W`) is read as that `cd` typed (`landsHeld`), so it leaves no unread folder and `Env.cwd` names it, as a hook that reads that alone needs.
   A relative value, a substitution, a read, or a value holding a colon or a blank stays unread.
   The lexer reads a zsh modifier on an unbraced name (`$W:t`, `"$W:h"`) as a word it cannot know, so a `cd` to it is unread, and `sh_word_split` splits a blank into zsh's two-operand `cd`.
@@ -635,7 +636,7 @@ Done when your plan names the hook script, whether it is on `origin/main`, and t
   Every other form counts too: a zsh flag (`${=X}`, `$~X`, `${(…)X}`, quoted too), a subscript, `$@`, `$*`, and a value pasted into a line read again (an `eval`'s words, a double-quoted `-c` script), and an array assignment holds nothing steady.
   So quoting (`"$X"`, `"$(…)"`) keeps a word whole in every shell, and the refusal says so.
   macOS's `cp`, `ln` and `mv`, which write to their literal last operand, take such a word as a target only as `ln`'s lone operand.
-  The steady variable (`steady.ts`, no-glm-heavy-path's, no-main-checkout's and no-roster-write's too) is the one way a writer or a `cd` holds a value, an allow-list.
+  The steady variable (`steady.ts`, no-glm-heavy-path's, no-main-checkout's, no-release-comment's and no-roster-write's too) is the one way a writer or a `cd` holds a value, an allow-list.
   It is a variable the line names once, by a plain assignment that is its command's first word with its name unquoted (`"X=a"` is a command), at the line's top level (outside any function, `if`, loop, `case` arm, `{ }` group or subshell), and not piped or sent to the background.
   A redirect's target also reads a bare `export K=value` held by the same rule, and a `for` loop's literal words, each above.
   It holds for every later command when the shell always runs it (first, or after `;` or `&`), and only along its own `&&` chain when it follows `&&`, since the shell skips the rest of the chain with it.
