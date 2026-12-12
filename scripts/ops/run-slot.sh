@@ -602,6 +602,7 @@ noglob||
 nohup||
 pkexec|--disable-internal-agent --help --keep-cwd --version|--user
 repeat||
+script|-a -d -e -F -f -h -k -p -q -r -V --append --flush --force --help --quiet --return --version|-B -E -I -m -O -o -T --echo --log-in --log-io --log-out --log-timing --logging-format --output-limit
 setsid|-c -f -w --ctty --fork --wait|
 stdbuf||-e -i -o --error --input --output
 sudo|-A -B -b -E -e -H -i -K -k -l -N -n -P -S -s -V -v --askpass --background --bell --edit --help --list --login --non-interactive --preserve-env --preserve-groups --remove-timestamp --reset-timestamp --set-home --shell --stdin --validate --version|-C -D -g -h -p -R -r -T -t -U -u --chdir --chroot --close-from --command-timeout --group --host --other-user --prompt --role --type --user
@@ -610,7 +611,7 @@ time|-a -h -l -p -q -V -v --append --portability --quiet --verbose|-f -o --forma
 timeout|-f -p -v --foreground --preserve-status --verbose|-k -s --kill-after --signal
 xargs|-0 -i -o -p -r -t -x --exit --interactive --max-lines --no-run-if-empty --null --open-tty --replace --show-limits --verbose|-a -d -E -I -J -L -n -P -R -S -s --arg-file --delimiter --max-args --max-chars --max-procs --process-slot-var
 "
-CHAIN_COUNTED="flock repeat taskset timeout"
+CHAIN_COUNTED="flock repeat script taskset timeout"
 CHAIN_WRAPPERS=
 while IFS='|' read -r CHAIN_NAME _; do [ -n "$CHAIN_NAME" ] && CHAIN_WRAPPERS+="$CHAIN_NAME "; done <<< "$CHAIN_WRAPPER_OPTIONS"
 CHAIN_SHELLS="sh bash zsh dash ksh"

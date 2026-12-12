@@ -7310,6 +7310,10 @@ var WRAPPERS = new Map(Object.entries({
   nohup: ["", ""],
   pkexec: ["--disable-internal-agent --help --keep-cwd --version", "--user"],
   repeat: ["", ""],
+  script: [
+    "-a -d -e -F -f -h -k -p -q -r -V --append --flush --force --help --quiet --return --version",
+    "-B -E -I -m -O -o -T --echo --log-in --log-io --log-out --log-timing --logging-format --output-limit"
+  ],
   setsid: ["-c -f -w --ctty --fork --wait", ""],
   stdbuf: ["", "-e -i -o --error --input --output"],
   sudo: [
@@ -7348,6 +7352,7 @@ var MISE = runner("--deny-all --deny-env --deny-net --deny-read --deny-unix --de
 var WATCH = runner("-b -C -c -d -e -f -g -h -p -r -t -v -w -x --beep --chgexit --color --differences --errexit --exec --follow --help --no-color --no-rerun --no-title --no-wrap --precise --version", "-n -q -s --equexit --interval --shotsdir", { always: true });
 var WATCH_EXEC = /^(?:--exec|-[bCcefghprtvw]*x[bCcefghprtvwx]*(?:d.*)?)$/;
 var WATCH_DIFF = /^-[bCcefghprtvwx]*d/;
+var PARALLEL = runner("-0 -g -k -m -q -u -v -X -x --bar --dry-run --eta --group --keep-order --line-buffer --null --pipe --plus --progress --quote --tag --ungroup --verbose --will-cite --xargs", "-a -C -d -E -I -j -J -L -N -n -P -S -s --arg-file --arg-file-sep --arg-sep --argfilesep --argsep --basenameextensionreplace --basenamereplace --block --bner --bnr --colsep --compress-program --decompress-program --delay --delimiter --dirnamereplace --dnr --env --er --extensionreplace --filter --halt --header --joblog --jobs --limit --max-args --max-procs --memfree --nice --parens --profile --results --retries --rpl --seqreplace --slotreplace --sqlandworker --sqlworker --ssh --sshlogin --tagstring --timeout --tmpdir --workdir", { always: true });
 var BUN_FLAGS = "-b -i --bun --check --hot --if-present --no-clear-screen --no-exit-on-error --no-install --no-orphans --parallel --sequential --silent --smol --watch --workspaces";
 var BUN_VALUES = "-e -F -p -r --cwd --elide-lines --env-file --eval --filter --import --preload --print --require --shell";
 var DENO = runner("-A -q -r --allow-all --allow-env --allow-ffi --allow-import --allow-net --allow-read --allow-run --allow-scripts --allow-sys --allow-write --cached-only --check --coverage --deny-env --deny-ffi --deny-import --deny-net --deny-read --deny-run --deny-sys --deny-write --env-file --frozen --hmr --inspect --inspect-brk --inspect-wait --lock --no-check --no-clear-screen --no-code-cache --no-config --no-lock --no-npm --no-remote --node-modules-dir --quiet --reload --unsafely-ignore-certificate-errors --unstable --use-env-proxy --v8-flags --vendor --watch", "-c --cert --conditions --config --ext --import-map --location --min-dep-age --node-modules-linker --preload --require --seed --watch-exclude", { spec: true });
@@ -7364,6 +7369,7 @@ var RUNNERS = new Map([
   ["npm exec", NPM],
   ["npm x", NPM],
   ["npx", NPM],
+  ["parallel", PARALLEL],
   ["pnpm dlx", PNPM_DLX],
   ["pnpm exec", runner(PNPM_FLAGS, PNPM_VALUES, { folder: "-C --dir", joined: "-c --shell-mode" })],
   ["pnpx", PNPM_DLX],
@@ -7720,6 +7726,8 @@ function stdinShellOf(cmd, { args, first, name, xargs }) {
     return "root";
   if (!first && wrappers.some((wrapper) => BARE_ROOT.has(wrapper)))
     return "root";
+  if (!first && before.some((w) => program(w.value) === "script"))
+    return "shell";
   return fed && first ? "shell" : undefined;
 }
 var SU_PLAIN = new Set(["-", "-f", "-l", "-m"]);
@@ -7879,7 +7887,7 @@ function bodyOf(commands, k) {
   }
   return [];
 }
-var COUNTED = new Set(["flock", "repeat", "taskset", "timeout"]);
+var COUNTED = new Set(["flock", "repeat", "script", "taskset", "timeout"]);
 var REPEATS = new Set(["repeat", "timeout"]);
 var SHELLS = new Set(["bash", "csh", "dash", "fish", "ksh", "sh", "tcsh", "zsh"]);
 var QUOTED_ONE_WORD = /^(?:\$(?:[A-Za-z_]\w*|\d|\{(?:[A-Za-z_]\w*|\d+)(?::?[-+=?][^}@]*|(?:[#%]{1,2}|\/{1,2})[^}]*)?\}|\([\s\S]*\))|`[\s\S]*`)$/;
@@ -8909,8 +8917,10 @@ function unwrap(state, inside, budget) {
     }
     also.push(unwrap({
       chdir: state.chdir,
+      closed: state.closed,
       local: new Map(local),
       moved: state.moved,
+      replaces: state.replaces && [...state.replaces],
       rest: rest.slice(0, Math.max(0, rest.length - drop)),
       xargs: state.xargs && { ...state.xargs }
     }, wrapper, budget));
@@ -8945,12 +8955,16 @@ function unwrap(state, inside, budget) {
     const options = WRAPPERS.get(wrapper) ?? runs;
     spec = !!runs?.spec;
     let joined = runs?.joined === true;
+    let shelled = false;
+    let ended = false;
     for (let w = peek();w; w = peek()) {
       const v = w.value;
       const script = runs && namedOption(v, runs, runs.script);
       const folder = runs && namedOption(v, runs, runs.folder);
       if (wrapper === "xargs")
         xargsOption(state.xargs ??= {}, w, next(), state);
+      if (wrapper === "parallel")
+        parallelOption(state, w, next());
       if (runs && runs.joined !== true && joinsWords(v, runs.joined))
         joined = true;
       if (wrapper === "watch" && WATCH_EXEC.test(v))
@@ -8982,6 +8996,14 @@ function unwrap(state, inside, budget) {
         state.xargs.appends = v.startsWith("-J");
       } else if (wrapper === "env" && v === "-") {
         take();
+      } else if (wrapper === "script" && SCRIPT_COMMAND.test(v)) {
+        const attached = SCRIPT_COMMAND.exec(v)?.[1] ?? "";
+        take();
+        const text = attached || v.startsWith("--command=") ? slice(w, v.length - attached.length) : take();
+        if (text)
+          rest.push(text, ...SH_C);
+        shelled = true;
+        break;
       } else if (folder !== undefined) {
         take();
         state.chdir = chdirOf(state, folder === -1 ? take() : slice(w, folder));
@@ -8993,6 +9015,7 @@ function unwrap(state, inside, budget) {
         break;
       } else if (v === "--") {
         take();
+        ended = true;
         while (ASSIGN.test(peek()?.value ?? ""))
           assign(local, take());
         break;
@@ -9010,12 +9033,18 @@ function unwrap(state, inside, budget) {
       else
         break;
     }
+    if (wrapper === "parallel" && !parallelTemplate(state))
+      joined = false;
     if (joined && rest.length > 0) {
       const text = rest.toReversed().map((r) => r.value).join(" ");
       rest.length = 0;
       rest.push({ quoted: true, value: text }, ...SH_C);
     }
-    if (COUNTED.has(wrapper))
+    if (wrapper === "script" && ended && !shelled)
+      fork(undefined, 0);
+    if (COUNTED.has(wrapper) && !shelled)
+      take();
+    if (wrapper === "script" && !shelled && peek()?.value === "--")
       take();
     if (wrapper === "chrt" && /^\d+$/.test(peek()?.value ?? ""))
       take();
@@ -9052,6 +9081,87 @@ var SH_C = [
   { quoted: false, value: "sh" }
 ];
 var FLOCK_ATTACHED = /^(?:-c|--command(?:=|$))([\s\S]*)$/;
+var SCRIPT_COMMAND = /^(?:-[adeFfhkpqrV]*c|--command(?:=|$))([\s\S]*)$/;
+var PARALLEL_CLOSED = [
+  "--arg-file-sep",
+  "--arg-sep",
+  "--argfilesep",
+  "--argsep",
+  "--compress-program",
+  "--decompress-program",
+  "--filter",
+  "--limit",
+  "--parens",
+  "--rpl",
+  "--sqlandworker",
+  "--sqlworker",
+  "--ssh"
+];
+var PARALLEL_REPLACE = new Set([
+  "--basenameextensionreplace",
+  "--basenamereplace",
+  "--bner",
+  "--bnr",
+  "--dirnamereplace",
+  "--dnr",
+  "--er",
+  "--extensionreplace",
+  "--seqreplace",
+  "--slotreplace",
+  "-I"
+]);
+var PARALLEL_SOURCES = new Set([":::", ":::+", "::::", "::::+"]);
+var PARALLEL_STRING = /\{[^\s{}]*\}/g;
+function parallelOption(state, w, next) {
+  const v = w.value;
+  if (v.startsWith("--")) {
+    const eq = v.indexOf("=");
+    const name = eq === -1 ? v : v.slice(0, eq);
+    const exact = PARALLEL.flags.has(name) || PARALLEL.values.has(name);
+    const closing = PARALLEL_CLOSED.find((o) => o === name || !exact && o.startsWith(name));
+    if (name.length > 2 && closing)
+      state.closed ??= `parallel's ${closing}, which runs code or moves its source separators`;
+    if (name === "--replace")
+      (state.replaces ??= []).push(eq === -1 ? "{}" : v.slice(eq + 1));
+    else if (PARALLEL_REPLACE.has(name)) {
+      const value = eq === -1 ? next?.value : v.slice(eq + 1);
+      if (value)
+        (state.replaces ??= []).push(value);
+    }
+  } else if (v.startsWith("-I")) {
+    const value = v.length > 2 ? v.slice(2) : next?.value;
+    if (value)
+      (state.replaces ??= []).push(value);
+  } else if (v.startsWith("-i"))
+    (state.replaces ??= []).push(v.length > 2 ? v.slice(2) : "{}");
+}
+function parallelTemplate(state) {
+  const { rest } = state;
+  const words = rest.toReversed();
+  const end = words.findIndex((w) => PARALLEL_SOURCES.has(w.value));
+  const template = end === -1 ? words : words.slice(0, end);
+  const closed = state.closed ?? (template.length === 0 ? "the command parallel takes from each of its inputs" : template.some((w) => w.value.includes("{=")) ? "a Perl replacement string in parallel's template" : undefined);
+  rest.length = 0;
+  if (closed) {
+    rest.push({ quoted: false, ...unknown2(closed) });
+    return false;
+  }
+  let filled = false;
+  const fill = (value) => [...state.replaces ?? []].reduce((out, r) => {
+    if (!out.includes(r))
+      return out;
+    filled = true;
+    return out.replaceAll(r, () => UNKNOWN);
+  }, value).replace(PARALLEL_STRING, () => {
+    filled = true;
+    return UNKNOWN;
+  });
+  const out = template.map((w) => ({ quoted: w.quoted, value: fill(w.value) }));
+  if (!filled)
+    out.push({ quoted: false, value: UNKNOWN });
+  rest.push(...out.toReversed());
+  return true;
+}
 function namedOption(v, { values }, names) {
   if (!v.startsWith("-") || v === "-" || v === "--")
     return;
