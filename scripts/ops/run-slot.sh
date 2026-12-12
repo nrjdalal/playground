@@ -1518,9 +1518,11 @@ owner_of() { case "$1" in commit-*) cat "$OPS/run-slot.owner/${1#commit-}" 2>/de
 # A company's runs go ahead of every other waiter (the owner's priority): class 1, for a session whose roster
 # entry, or its worker's (a checker's), has a pr or repo under a GitHub org ext.links guards. Else a session whose entry, or its worker's, has an
 # owner (the owner's own ask, which its lead set) marks its ticket ask, which ordered_waiters ranks after the merge gates; a commit-<worktree>
-# pre-commit step reads as its worktree's session (owner_of)
+# pre-commit step reads as its worktree's session (owner_of). Else a checker's (<id>-reviewer, -reviewer-spec, -tester) whose entry's or worker's pr has every
+# required check passed at its head marks its ticket finish, ranked after the owner's ask, since that run is the PR's last gate (issue 3596): one read by
+# ci-green.ts as the ticket is written, none on a can-take ask, and a read that fails or takes past 5 s ranks the run as before
 ASK=""
-[ "$CLASS" = 2 ] && { python3 -I - "$(owner_of "$WHO")" "$SELF" <<'PY'
+[ "$CLASS" = 2 ] && { python3 -I - "$(owner_of "$WHO")" "$SELF" "$CAN_TAKE" <<'PY'
 import json, os, re, shutil, subprocess, sys
 
 data = os.path.abspath(os.environ.get("PLAYGROUND_DATA_DIR") or os.path.expanduser("~/.playground"))
@@ -1531,22 +1533,33 @@ except (OSError, ValueError, KeyError, TypeError):
     sys.exit(1)
 entry = by.get(sys.argv[1]) or {}
 chain = [entry, by.get(str(entry.get("worker"))) or {}]
-# exit 0 for an org's run, 3 for the owner's ask, 1 for neither
+# exit 0 for an org's run, 3 for the owner's ask, 4 for a checker's finish-first run, 1 for none
 other = 3 if any(str(e.get("owner") or "").strip() for e in chain) else 1
 values = [str(e.get(k, "")).lower() for e in chain for k in ("pr", "repo") if e.get(k)]
-if not values:
-    sys.exit(other)
-# the guarded orgs as the settings reader in this script's checkout prints them, read only for a session with a pr or repo
 root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.realpath(sys.argv[2]))))
 bun = shutil.which("bun") or os.path.expanduser("~/.bun/bin/bun")
+
+def rest():
+    pr = next((str(e["pr"]) for e in chain if re.fullmatch(r"https://github\.com/[\w.-]+/[\w.-]+/pull/\d+", str(e.get("pr", "")))), "")
+    if other == 3 or sys.argv[3] or not pr or not re.search(r"-(?:reviewer|reviewer-spec|tester)$", sys.argv[1]):
+        return other
+    try:
+        r = subprocess.run([bun, os.path.join(root, "packages", "scripts", "src", "ci-green.ts"), pr], capture_output=True, timeout=5, stdin=subprocess.DEVNULL)
+    except (OSError, subprocess.SubprocessError):
+        return other
+    return 4 if r.returncode == 0 else other
+
+if not values:
+    sys.exit(rest())
+# the guarded orgs as the settings reader in this script's checkout prints them, read only for a session with a pr or repo
 try:
     r = subprocess.run([bun, os.path.join(root, "packages", "scripts", "src", "playground", "setting.ts"), "--guarded-orgs"], capture_output=True, text=True, timeout=60, stdin=subprocess.DEVNULL)
     orgs = json.loads(r.stdout) if r.returncode == 0 else []
 except (OSError, ValueError, TypeError, subprocess.SubprocessError):
-    sys.exit(other)
-sys.exit(0 if any(re.search(rf"(?:^|/){re.escape(o)}/", v) for o in orgs for v in values) else other)
+    sys.exit(rest())
+sys.exit(0 if any(re.search(rf"(?:^|/){re.escape(o)}/", v) for o in orgs for v in values) else rest())
 PY
-  case $? in 0) CLASS=1 ;; 3) ASK=ask ;; esac; }
+  case $? in 0) CLASS=1 ;; 3) ASK=ask ;; 4) ASK=finish ;; esac; }
 # Caps pytest-xdist's `-n auto` at 4 workers (a 15-worker round pushed load5 to 26).
 export PYTEST_XDIST_AUTO_NUM_WORKERS=4
 SLOT=""
@@ -1629,12 +1642,12 @@ ready_place() {
 ordered_waiters() {
   # the live tickets in the order they take slots, one "<pinned 0|1> <ticket>" a line. A ticket with no rank (local CI's, an older copy's) is a wall
   # no newer ticket passes. Between walls go first the runs that go ahead, past AGED or not, class by class: an org's, then Checks for a PR in the
-  # ready line by its place there, then those that gate a merge, then one for the owner's own ask (a ticket marked ask), then a reviewer's
-  # (<id>-reviewer, -reviewer-spec), so a drafted review is never held behind workers' long runs (Ops, 2 Nov: 9 of 17 waiters were reviewers). Then
-  # the rest. Within each class one past AGED is pinned, so no newer ticket of its class passes it; each small before medium before big, oldest first, a ticket's wait taking a unit off its rank each AGE_STEP and pinning it once it ranks small.
+  # ready line by its place there, then those that gate a merge, then one for the owner's own ask (a ticket marked ask), then a checker's finish-first
+  # run (a ticket marked finish: its PR's last gate, issue 3596), then a checker's (<id>-reviewer, -reviewer-spec, -tester), so a drafted review or
+  # test is never held behind workers' long runs (Ops, 2 Nov: 9 of 17 waiters were reviewers). Then the rest. Within each class one past AGED is pinned, so no newer ticket of its class passes it; each small before medium before big, oldest first, a ticket's wait taking a unit off its rank each AGE_STEP and pinning it once it ranks small.
   # A dead waiter's goes on the way
   local t pid rank ask m p aged k sub seg=0 now ready mt u pin
-  local -a subs=(1 1 1 1 1 1)
+  local -a subs=(1 1 1 1 1 1 1)
   # the tickets' mtimes, one stat call for every ticket, each looked up by a name ls lists, with a stat of its own for a name that stat missed (a ticket
   # that arrived or went between the two reads), instead of a stat a ticket a call (issue 1654); ls alone names the tickets, so a ticket that only the
   # stat read waits for the next look, where pairing by line had shifted the lines and named one ticket twice (PG-3434)
@@ -1666,13 +1679,13 @@ ordered_waiters() {
     rank=${rank%?}$u
     case "$rank" in
       1?) rank=0$rank ;;
-      2?) case "${t#*-*-}" in *-reviewer|*-reviewer-spec) rank=21${rank#2} ;; *) rank=2$rank ;; esac ;;
+      2?) case "${t#*-*-}" in *-reviewer|*-reviewer-spec|*-tester) rank=21${rank#2} ;; *) rank=2$rank ;; esac ;;
       *) p=$(ready_place "${t#*-*-}" "$ready"); if [ -n "$p" ]; then rank=1$(printf '%04d' "$p"); else rank=2$rank; fi ;;
     esac
-    # the class: 0 an org's, 1 the ready line, 2 the merge gates, 3 the owner's ask, 4 a reviewer's, 5 the rest
-    case "$rank" in 0*) k=0 ;; 1*) k=1 ;; 20?) k=2 ;; 21?) k=4 ;; *) k=5 ;; esac
-    # an ask ticket ranks as 23<units>, its units aged as above, so a checker's and a worker's sort by those units within the class
-    [ "$k" -lt 4 ] || [ "$ask" != ask ] || { k=3; rank=23${rank: -1}; }
+    # the class: 0 an org's, 1 the ready line, 2 the merge gates, 3 the owner's ask, 4 finish-first, 5 a checker's, 6 the rest
+    case "$rank" in 0*) k=0 ;; 1*) k=1 ;; 20?) k=2 ;; 21?) k=5 ;; *) k=6 ;; esac
+    # an ask ticket ranks as 23<units> and a finish one as 24<units>, their units aged as above, so a checker's and a worker's sort by those units within the class
+    [ "$k" -lt 5 ] || case "$ask" in ask) k=3 rank=23${rank: -1} ;; finish) k=4 rank=24${rank: -1} ;; esac
     sub=${subs[$k]}
     if [ "$aged" = 0 ]; then echo "$seg $k $sub $rank $pin $t"; else echo "$seg $k $((sub + 1)) 00 1 $t"; subs[$k]=$((sub + 2)); fi
   done < <(awk -v q="$QUEUE/" 'FILENAME == ARGV[1] { i = index($0, " "); mt[substr($0, i + 1 + length(q))] = substr($0, 1, i - 1); next } { print $0, mt[$0] }' <(stat "${ST[0]}" "${ST[1]}" "$QUEUE"/* 2>/dev/null) <(ls "$QUEUE" 2>/dev/null | sort -t- -k1,1n)) | sort -s -k1,1n -k2,2n -k3,3n -k4,4 | cut -d' ' -f5,6
