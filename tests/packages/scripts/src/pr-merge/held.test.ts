@@ -40,6 +40,15 @@ describe("heldOf", () => {
     expect(heldOf(text, REPO, 7, NOW)).toBeNull()
   })
 
+  test("a repo-wide line and a PR's own line hold in any case on either side, as GitHub takes either", () => {
+    const wide = file({ "Acme/Starter#*": "starter PRs merge by hand" })
+    expect(heldOf(wide, "acme/starter", 7, NOW)).toBe("starter PRs merge by hand")
+    expect(heldOf(wide, "ACME/starter", 7, NOW)).toBe("starter PRs merge by hand")
+    const own = file({ "acme/Archive#742": "own" })
+    expect(heldOf(own, "Acme/archive", 742, NOW)).toBe("own")
+    expect(heldOf(own, "Acme/archive", 743, NOW)).toBeNull()
+  })
+
   test('a "*" key holds every PR with its reason, and a PR\'s own line keeps its own', () => {
     const text = file({ "*": "merges held until v0.0.35 ships", "acme/archive#9": "own reason" })
     expect(heldOf(text, REPO, 742, NOW)).toBe("merges held until v0.0.35 ships")
