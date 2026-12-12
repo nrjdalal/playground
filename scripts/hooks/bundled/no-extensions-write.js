@@ -11587,6 +11587,7 @@ var GUARD_KEYS = new Set([
   "ext.order",
   "ext.repos",
   "factory.archiveRepo",
+  "factory.deployDomains",
   "factory.publicRepo",
   "github.pollMinutes",
   "glm.readOnlyLoad5",
