@@ -17439,8 +17439,88 @@ async function refusal(raw, environment = process.env, load5 = currentLoad5()) {
 if (false) {}
 
 // scripts/hooks/no-headed-browser.ts
-async function check12(_raw, _environment = process.env) {
-  return;
+var GUARD3 = "no-headed-browser";
+var TOOL2 = /^agent-browser(?:@.*)?$/;
+var MENTION2 = /agent-browser/i;
+var OFF = new Set(["", "0", "false"]);
+var HEADLESS = new Set(["--headless", "--headless=new"]);
+var refused = (form) => `${GUARD3} hook refused this agent-browser call: it opens a headed browser window (${form}), and every agent-browser session runs headless (ui-verify skill). A headed window opens only on the owner's yes: tell your lead, who asks the owner with an Inbox decision (playground ask new); on that yes the owner runs the command with the ! prefix in the dispatcher's terminal, where it runs outside the hooks. To test, run it headless: drop --headed, leave AGENT_BROWSER_HEADED unset, and give an --extension session --args "--headless=new".`;
+var unread3 = (what) => `${GUARD3} hook refused this agent-browser call: it cannot read ${what} before the command runs, so it cannot tell whether the call opens a headed window. Write each agent-browser word, and each AGENT_BROWSER_ variable it sets, literally.`;
+var flagValues = (values, flag) => values.flatMap((v, k) => v === flag && values[k + 1] !== undefined ? [values[k + 1]] : v.startsWith(`${flag}=`) ? [v.slice(flag.length + 1)] : []);
+function judge5(words, variable) {
+  const hidden = words.find((w) => unreadable(w));
+  if (hidden)
+    return unread3(hidden.unknown ? `a word built from ${hidden.unknown}` : "a word");
+  const values = words.map((w) => w.value);
+  const headed = values.find((v, k) => v === "--headed" && values[k + 1] !== "false" || v.startsWith("--headed=") && v !== "--headed=false");
+  if (headed)
+    return refused(headed);
+  const read = (name) => {
+    const text = variable(name);
+    if (text === undefined)
+      return;
+    return unreadable(text) ? null : text.value;
+  };
+  const flag = read("AGENT_BROWSER_HEADED");
+  if (flag === null)
+    return unread3("the value of AGENT_BROWSER_HEADED");
+  if (flag !== undefined && !OFF.has(flag.trim().toLowerCase()))
+    return refused(`AGENT_BROWSER_HEADED=${flag}`);
+  const extensions = read("AGENT_BROWSER_EXTENSIONS");
+  if (extensions === null)
+    return unread3("the value of AGENT_BROWSER_EXTENSIONS");
+  if (flagValues(values, "--extension").length === 0 && !extensions)
+    return;
+  const args = flagValues(values, "--args").at(-1) ?? read("AGENT_BROWSER_ARGS");
+  if (args === null)
+    return unread3("the value of AGENT_BROWSER_ARGS");
+  const launch = (args ?? "").split(/[,\n]/).map((a) => a.trim());
+  if (!launch.some((a) => HEADLESS.has(a)))
+    return refused('an extension session with no "--headless=new" in its last --args');
+}
+async function check12(raw, environment = process.env) {
+  try {
+    const {
+      cwd,
+      tool_input: toolInput,
+      tool_name: tool
+    } = JSON.parse(raw);
+    if (tool !== "Bash" || typeof toolInput?.command !== "string")
+      return;
+    const command = toolInput.command;
+    if (!MENTION2.test(command.replace(/["'\\]/g, "")))
+      return;
+    const directory = typeof cwd === "string" ? cwd : undefined;
+    const env = {
+      cwd: directory,
+      files: new Map,
+      known: knownVariables(command, environment, directory),
+      process: {},
+      vars: new Map
+    };
+    const visit = async (cmd, parsed, at) => {
+      const { args, first, local, name, unread: hidden, xargs } = parsed;
+      const slotted = slotWords(parsed);
+      if (slotted?.length)
+        return examine({ ...cmd, words: slotted }, at, visit, false);
+      if (hidden || first && unreadable(first))
+        return unread3(`the program it runs (it comes from ${first?.unknown ?? "a word it cannot read"})`);
+      if (!TOOL2.test(program(name)))
+        return;
+      if (xargs !== undefined)
+        return unread3("the words xargs appends");
+      return judge5(args, (key) => {
+        const set = local.get(key) ?? at.vars.get(key);
+        if (set)
+          return set;
+        const inherited = environment[key];
+        return inherited === undefined ? undefined : { value: inherited };
+      });
+    };
+    return await run2(lex(command, env.known), env, visit);
+  } catch {
+    return;
+  }
 }
 if (false) {}
 
@@ -17767,7 +17847,7 @@ async function curl2(args, cmd, env, xargs) {
     sent.push(unknown(`what xargs puts in place of ${xargs?.replace}`));
   }
   const texts = await Promise.all([...urls, ...sent].map((t) => resolveText(viaXargs(t, xargs), env)));
-  return judge5("curl", texts, urls.some((u) => LINEAR.test(visible(u.value))), env.process, urls.length);
+  return judge6("curl", texts, urls.some((u) => LINEAR.test(visible(u.value))), env.process, urls.length);
 }
 async function gh2(args, cmd, env, xargs) {
   const { head, rest } = ghCommand(args);
@@ -17781,7 +17861,7 @@ async function gh2(args, cmd, env, xargs) {
   if (!open && !(URL_SCHEME.test(where.value) && !GITHUB.test(where.value)))
     return;
   const texts = await Promise.all([where, ...request.fields.map((f) => f.text), ...request.inputs].map((t) => resolveText(t, env)));
-  return judge5("gh api", texts, open || LINEAR.test(visible(where.value)), env.process, 1);
+  return judge6("gh api", texts, open || LINEAR.test(visible(where.value)), env.process, 1);
 }
 async function script2(language, args, cmd, env, stdin) {
   const takes = CODE_FLAGS.get(language) ?? new Set;
@@ -17814,9 +17894,9 @@ async function script2(language, args, cmd, env, stdin) {
     code.push(await stdinOf(cmd, env));
   }
   const texts = await Promise.all(code.map((c) => resolveText(c, env)));
-  return judge5(language, texts, false, env.process);
+  return judge6(language, texts, false, env.process);
 }
-function judge5(what, texts, toLinear, environment, targets = 0) {
+function judge6(what, texts, toLinear, environment, targets = 0) {
   if (texts.some((t) => CREATE.test(visible(t.value)))) {
     return refuse10(what, "it sends Linear's issueCreate, which files a new ticket", isDispatcher(environment) ? "Once he says yes, record it and file the ticket with the Linear MCP's save_issue, which the hook matches to the approval; a GraphQL create matches none." : ASK_UP);
   }
@@ -18494,7 +18574,7 @@ var SPECS = new Map([
 var LABELS = /^repos\/[^/]+\/[^/]+\/labels(\/[^/]+)?$/;
 var MCP_LABEL = /^mcp__.+__label_write$/;
 var refuse11 = (what, detail) => `no-off-palette-label hook refused ${what}: ${detail}. Every label is a Tailwind 500: ${PALETTE}. Give one of them as the color, written literally, and leave existing labels as they are.`;
-function judge6(what, color, create) {
+function judge7(what, color, create) {
   if (!color || color.value === "" && !unreadable(color))
     return create ? refuse11(what, "it sets no color, so GitHub picks one") : undefined;
   if (unreadable(color))
@@ -18519,7 +18599,7 @@ async function gh3(args, cmd, env) {
     return;
   const { flags } = parseFlags(rest, takes);
   const color = flags.findLast((f) => f.name === "-c" || f.name === "--color")?.value;
-  return judge6(`gh ${key}`, color && await resolveText(color, env), key === "label create");
+  return judge7(`gh ${key}`, color && await resolveText(color, env), key === "label create");
 }
 async function api3(args, cmd, env) {
   const request = await ghApi(args, cmd, env, undefined);
@@ -18533,7 +18613,7 @@ async function api3(args, cmd, env) {
   let color = request.fields.findLast((f) => f.key === "color")?.text;
   for (const input of request.inputs)
     color = colorOf(await resolveText(input, env)) ?? color;
-  return judge6(`gh api ${request.method} ${path}`, color && await resolveText(color, env), create);
+  return judge7(`gh api ${request.method} ${path}`, color && await resolveText(color, env), create);
 }
 function colorOf(body) {
   if (body.unknown)
@@ -18553,7 +18633,7 @@ function mcp3(input) {
     return;
   const { color } = input;
   const text = color === undefined || color === "" ? undefined : typeof color === "string" ? { value: color } : { unknown: "a color that is not text", value: "" };
-  return judge6(`label_write ${method}`, text, method === "create");
+  return judge7(`label_write ${method}`, text, method === "create");
 }
 async function inspect12(raw) {
   const {
@@ -19010,7 +19090,7 @@ var DEVICES = new Set(["/dev/null", "/dev/stderr", "/dev/stdout"]);
 var UNIQ_VALUED = new Set(["--check-chars", "--skip-chars", "--skip-fields", "-f", "-s", "-w"]);
 var writer = ({ op, target }) => [">", ">>", ">|", "<>"].includes(op) || op === ">&" && !/^(?:\d+|-)$/.test(target?.value ?? "");
 var GITHUB_URL2 = /^(?:https:\/\/github\.com\/|git@github\.com:)[\w.-]+\/[\w.-]+?(?:\.git)?$/;
-var unread3 = (repo, n) => `GitHub did not answer for ${repo}#${n}, so the hook counts it as an outside author's PR until a read of it succeeds. It reads again on the first call once the github rule's poll interval (github.pollMinutes, 5 minutes by default) has passed since the failed read.`;
+var unread4 = (repo, n) => `GitHub did not answer for ${repo}#${n}, so the hook counts it as an outside author's PR until a read of it succeeds. It reads again on the first call once the github rule's poll interval (github.pollMinutes, 5 minutes by default) has passed since the failed read.`;
 var REASONS = {
   none: "its roster row names no PR, so the hook cannot rule out an outside author's code. A row written before spawn.sh required a checker's --pr <pull url> has none; its worker or lead names the PR it serves from the main checkout: bun scripts/roster.ts set <this session's name> pr=<pull url>. An extension item's reviewer has no PR and stays in read mode: read each revision with playground ext show <scope> <kind> <key> --rev <sha> piped into jq (.content.files, .content.body), and say in the verdict that the item was read, not run.",
   outside: "it serves an outside author's PR, whose tests, scripts and installs run that author's code on this machine. Read the PR instead: the Read, Grep and Glob tools, gh pr diff, git diff and git show <rev> in the clone, and move a clone with no node_modules (a fresh one, never an installed one, whose git hooks would run) with git fetch and git checkout --detach. Score on the PR's own GitHub checks, and say in the verdict that its code was read, not run."
@@ -19256,7 +19336,7 @@ async function readMode(sessionId, lookup) {
   for (const { number, repo } of prs) {
     const pr = await lookup.author(repo, number);
     if (!pr)
-      return unread3(repo, number);
+      return unread4(repo, number);
     if (pr.ownerType === "User" && pr.author.toLowerCase() !== pr.owner.toLowerCase())
       return REASONS.outside;
   }
@@ -19441,10 +19521,10 @@ if (false) {}
 
 // scripts/hooks/no-prompt-stop.ts
 var GUARDED = /\$\{[A-Za-z_][A-Za-z0-9_]*:\?[^}]*\}/g;
-var GUARD3 = "__guarded__";
+var GUARD4 = "__guarded__";
 var VARIABLES_TO_STOP = 2;
 var variables = (path) => path.split("/").filter((part) => part.startsWith(UNKNOWN)).length;
-var shown2 = (path) => path.replaceAll(UNKNOWN, "$\u2026").replaceAll(GUARD3, "${\u2026:?}");
+var shown2 = (path) => path.replaceAll(UNKNOWN, "$\u2026").replaceAll(GUARD4, "${\u2026:?}");
 var FIX2 = {
   rm: "Name each path literally: a file in your worktree or scratchpad with rm, anything else with playground rm <literal path> (in a script, removeScratch for a folder makeScratch made), and run it again.",
   rmdir: 'Guard each one as ${VAR:?} ("${S:?}/${m:?}"), or name a literal path, and run it again.'
@@ -19477,7 +19557,7 @@ async function inspect15(raw) {
     return;
   if (!/\brm(?:dir)?\b/.test(toolInput.command))
     return;
-  const command = toolInput.command.replace(GUARDED, GUARD3);
+  const command = toolInput.command.replace(GUARDED, GUARD4);
   const directory = typeof cwd === "string" ? cwd : undefined;
   const env = {
     cwd: directory,
@@ -20405,7 +20485,7 @@ var outsideSetting = (flags, allowed) => flags.some((f) => {
   const v = f.value.value;
   return namesOutsideHost(v.slice(v.indexOf("=") + 1), allowed);
 });
-var MENTION2 = /\bv(?:ercel|c)\b|\byard\b/i;
+var MENTION3 = /\bv(?:ercel|c)\b|\byard\b/i;
 var STEP_NAMED = /\byard\b/i;
 var NAMED = /(?:^|[\s=;&|(`'"])v(?:ercel|c)(?=$|[\s;&|)`'"@])/i;
 function readingsOf(args, { flags, takes }, toSub = false) {
@@ -20493,11 +20573,11 @@ function judgeAll(args, fed, allowed) {
     if (!readings)
       return unread;
     for (const reading of readings)
-      verdicts.push(judge7(reading, args.some(unreadable), fed, allowed));
+      verdicts.push(judge8(reading, args.some(unreadable), fed, allowed));
   }
   return verdicts.find((v) => v && !v.production) ?? verdicts.find(Boolean);
 }
-function judge7({ flags, positionals }, unreadWord, fed, allowed) {
+function judge8({ flags, positionals }, unreadWord, fed, allowed) {
   if (flags.some((f) => HELP2.has(f.name)))
     return;
   const [sub, ...rest] = positionals;
@@ -20672,7 +20752,7 @@ async function check25(raw, environment = process.env) {
   if (tool !== "Bash" || typeof toolInput?.command !== "string")
     return;
   const command = toolInput.command;
-  if (!MENTION2.test(command.replace(/["'\\]/g, "")))
+  if (!MENTION3.test(command.replace(/["'\\]/g, "")))
     return;
   const allowed = await allowedDomains(environment);
   const verdicts = [];
@@ -21544,7 +21624,7 @@ async function gh4(args, cmd, env, local, xargs) {
     ...xargs && !xargs.replace ? [undefined] : []
   ];
   const target = decide2(named.length > 0 ? named : implicitRepos(env, local));
-  return judge8(`gh ${key}`, target, bodies.map((b) => viaXargs(b, xargs)), env);
+  return judge9(`gh ${key}`, target, bodies.map((b) => viaXargs(b, xargs)), env);
 }
 function altText(value) {
   const tail = Math.max(value.value.lastIndexOf(UNKNOWN), value.value.lastIndexOf(READ)) + 1;
@@ -21563,7 +21643,7 @@ async function api4(args, cmd, env, local, xargs) {
     const resolved = await Promise.all(documents.map((d) => resolveText(d, env)));
     if (!resolved.some((d) => d.unknown || COMMENT_MUTATION.test(d.value)))
       return;
-    return judge8("gh api graphql", { guarded: true, label: "a repository named only by a GraphQL node id" }, [...fields.map((f) => f.text), ...inputs], env, INLINE_QUERY);
+    return judge9("gh api graphql", { guarded: true, label: "a repository named only by a GraphQL node id" }, [...fields.map((f) => f.text), ...inputs], env, INLINE_QUERY);
   }
   const path = endpoint.value.replace(/^https?:\/\/[^/]+/i, "").replace(/^\/+/, "").replace(/^api\/v3\//, "").split("?")[0];
   const match = /^repos\/([^/]+)\/([^/]+)\/(.+)$/.exec(path);
@@ -21581,7 +21661,7 @@ async function api4(args, cmd, env, local, xargs) {
     ...fields.filter((f) => marked(f.key) || BODY_KEY.test(f.key)).map((f) => f.text),
     ...await Promise.all(inputs.map((i) => bodyOf2(i, env)))
   ];
-  return judge8(`gh api ${path.replaceAll(UNKNOWN, "*").replaceAll(READ, "*")}`, decide2(candidates), bodies, env);
+  return judge9(`gh api ${path.replaceAll(UNKNOWN, "*").replaceAll(READ, "*")}`, decide2(candidates), bodies, env);
 }
 async function bodyOf2(payload, env) {
   const text = await resolveText(payload, env);
@@ -21618,7 +21698,7 @@ async function curl3(args, cmd, env) {
   if (data.length === 0)
     return;
   const owner = marked(url[1]) ? undefined : { owner: url[1], repo: url[2] };
-  return judge8(`curl to api.github.com/repos/${url[1]}/${url[2]}`, decide2([owner]), await Promise.all(data.map((d) => bodyOf2(d, env))), env);
+  return judge9(`curl to api.github.com/repos/${url[1]}/${url[2]}`, decide2([owner]), await Promise.all(data.map((d) => bodyOf2(d, env))), env);
 }
 function decide2(candidates) {
   if (candidates.length === 0)
@@ -21635,7 +21715,7 @@ function refuse16(what, target, detail, fix) {
 var READABLE2 = "Put the text in the command itself, or write the text to a file with the Write tool first, then run the command again in a call of its own that names that file by its literal absolute path (--body-file /abs/body.md).";
 var INLINE_QUERY = "Write the query and each of its fields in the command itself, not in a variable: gh api graphql -f query='query { viewer { login } }'. For a long one, write it to a file with the Write tool first and pass it by its literal absolute path (-F query=@/abs/query.graphql, -F body=@/abs/body.md).";
 var REWORD = `Write "ship" or "publish step" instead, and "latest version" for a package's newest version, or leave the comment out. For a file or rule whose name holds the word, name it by what it is, such as "the ship rule" or "the comment hook", with its line number; for a patch that holds it, write the patch to a file in your scratchpad, send the PR's worker one SendMessage holding its absolute path and, under it, its whole text, since an auto-end moves your scratch folder to the trash, and say in the comment that a patch went to the author, since gh's \`--attach\` uploads only images and video.`;
-async function judge8(what, target, bodies, env, fix = READABLE2) {
+async function judge9(what, target, bodies, env, fix = READABLE2) {
   if (!target.guarded)
     return;
   const texts = await Promise.all(bodies.map((b) => resolveText(b, env)));

@@ -1005,6 +1005,17 @@ Done when your plan names the hook script, whether it is on `origin/main`, and t
   So are a client fed its input by a pipe or by `mysql`'s `source`, a recursive reader other than those above, a checkout more than 4 folders below a recursive read, a path built by arithmetic, and a file a program's inline code opens, and a glob or brace past its 200-match or 64-alternative cap leaves its further paths unchecked.
   A database URL in a container runner's own words (an `-e` value) goes unchecked once a client word follows, tracked as its own follow-up issue.
 
+## no-headed-browser
+
+- agent-browser runs headless (the `ui-verify` skill): `scripts/hooks/no-headed-browser.ts`, run on Bash by [guards](#guards) and acting for every session, refuses an `agent-browser` call that opens a headed window, a closed list of three forms:
+  `--headed` or `--headed=<value>` (`--headed false` and `--headed=false` run, which agent-browser's `--help` reads as headless), `AGENT_BROWSER_HEADED` set to anything but empty, `false` or `0` (a prefix, `env`, an `export` earlier in the line, or the session's own environment),
+  and `--extension` or `AGENT_BROWSER_EXTENSIONS` with no `--headless=new` or `--headless` among the comma or newline items of the last `--args` (else `AGENT_BROWSER_ARGS`), since agent-browser keeps the last `--args` and an extension session launches headed without the flag (measured, `ui-verify`).
+  A headless call runs: a bare `agent-browser open <url>`, `AGENT_BROWSER_HEADED=0`, an extension session given `--args "--headless=new"`, and a call that names agent-browser only as text another program takes (a commit message, a comment's body).
+  A headed window opens only on the owner's yes, so no flag frees a call: its refusal names the route, a lead's Inbox decision, on whose yes the owner runs the command with the `!` prefix in the dispatcher's terminal window, which runs outside the hooks.
+  It reads agent-browser behind `env` and the other wrappers `scripts/hooks/shell.ts` knows, `npx`, `bunx`, `bash -c`, `eval` and `run-slot.sh --`, and refuses what it cannot read in a call that names agent-browser: a word built from a variable or a substitution, a program in a variable, arguments xargs appends, and one of those `AGENT_BROWSER_` values it cannot read.
+  A text hook leaves open a config file's `headed` or `extensions` (`~/.agent-browser/config.json`, `./agent-browser.json`, `--config`), a `batch` command's words, `--cdp` or `--auto-connect` to an open browser, and agent-browser run from a script file or an interpreter's code.
+  It fails open on a call it cannot parse, and its tests are in `bun run test:file tests/scripts/hooks` too.
+
 ## no-headless-login
 
 - A factory session's headless `claude -p` (or `--print`) runs on the session's own account and carries its role: `scripts/hooks/no-headless-login.ts`, run on Bash by [guards](#guards) and acting for a factory session alone (`scripts/hooks/role.ts`), refuses one whose command sets no `CLAUDE_CODE_OAUTH_TOKEN` for it, as a prefix, through `env` or by an `export` earlier in the command,
