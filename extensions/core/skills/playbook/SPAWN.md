@@ -147,7 +147,8 @@ A worker whose roster row names a branch resumes in a worktree of the main check
 In the main checkout itself it resumes with one warning naming that fresh start, so a worker started there before the refusal comes back after a restart, and a folder outside the main checkout, an org's, resumes as before.
 Before you resume a checker that auto-end ended (`checker-worker-gone`), point its row at a live worker with `roster.ts assign <checker> <title> <task> worker=<live worker> pr=<an open pull request of that worker>`, then add the issues it serves with `prs+=`, since spawn.sh refuses the resume while the row's worker has ended;
 the assign sets the row back to `working`, so the resume then needs no `--force`, and a tester's resume names that pull request with `--pr`.
-When the session's last folder is gone, `spawn.sh resume <name> <dir> <session-id>` needs its session id, which `~/.playground/resume/<name>.sh` holds on its `exec` line, since with no id spawn.sh refuses a folder the session never ran in.
+A resume with no id takes the session id its resume record, `~/.playground/resume/<name>.sh`, holds on its `exec` line, else that of the one transcript in the folder naming the session, so Claude's resume picker never opens and the record keeps the id;
+with none it refuses, naming the grep that finds the id, and with several it lists each id with its time, for `spawn.sh resume <name> <dir> <session-id>` with the one you pick.
 After a resume, restart any dev stack you served, then re-arm your watches: run CronList before CronCreate, since a resume keeps the session's crons and drops only its background tasks.
 Done when the restarted stack answers its `/api/health` and each watch is armed once.
 Before a close that a resume follows (an account move), wait until the session has no run-slot run in flight, since the close kills that run.
