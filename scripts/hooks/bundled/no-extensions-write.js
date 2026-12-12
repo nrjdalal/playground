@@ -11813,12 +11813,11 @@ function awkRedirects(program) {
   }
   return false;
 }
-var AWK_LEAD = /^\s*\/(?:[^\\/"[\n]|\\.)*\/(?=\s*(?:\{|$))/;
 var AWK_MATCH = /~\s*(?:\/(?:[^\\/"[\n]|\\.)*\/|"[^"\\\n]*")/g;
 function awkPipe(program) {
   if (!program.includes("|"))
     return false;
-  const rest = program.replace(AWK_LEAD, " ").replace(AWK_MATCH, " ");
+  const rest = program.replace(AWK_PATTERN, "$1$2RE").replace(AWK_MATCH, " ");
   return /[/#\\]/.test(rest) || /["|]/.test(rest.replace(/"[^"\n]*"/g, "S"));
 }
 function awkPrinted(program) {
@@ -11948,7 +11947,10 @@ var sedBracket = (d) => String.raw`\[\^?\]?[^\]${d}[\n]*\]`;
 var sedBody = (d) => String.raw`(?:[^${d}\\\n[]|\\.|${sedBracket(d)})*${d}`;
 var sedSub = (d) => String.raw`s${d}${sedBody(d)}((?:[^${d}\\\n]|\\.)*${d})`;
 var SED_ADDRESS = String.raw`(?:\d+|\$|/${sedBody("/")})`;
-var sedItem = (d) => String.raw`[ \t]*(?:${SED_ADDRESS}(?:[ \t]*,[ \t]*(?:${SED_ADDRESS}|[+~]\d+))?[ \t]*!?[ \t]*)?(?:[=dlnNpPqQ]|${sedSub(d)}[giImMp0-9]*)[ \t]*`;
+var SED_RANGE = String.raw`(?:${SED_ADDRESS}(?:[ \t]*,[ \t]*(?:${SED_ADDRESS}|[+~]\d+))?[ \t]*!?[ \t]*)?`;
+var SED_COMMAND = "[=dlnNpPqQgGhHx]";
+var SED_BLOCK = String.raw`\{(?:[ \t]*${SED_RANGE}${SED_COMMAND}[ \t]*;?)+[ \t]*\}`;
+var sedItem = (d) => String.raw`[ \t]*${SED_RANGE}(?:${SED_COMMAND}|${SED_BLOCK}|${sedSub(d)}[giImMp0-9]*)[ \t]*`;
 var SED_SCRIPT = SED_DELIMITERS.map((d) => new RegExp(String.raw`^${sedItem(d)}(?:[;\n]${sedItem(d)})*;?$`));
 var SED_STEPS = SED_DELIMITERS.map((d) => new RegExp(String.raw`${sedItem(d)}(?:[;\n]|$)`, "y"));
 function sedReadScripts(args) {

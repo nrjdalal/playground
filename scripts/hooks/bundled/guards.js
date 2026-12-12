@@ -15658,7 +15658,10 @@ var sedBracket = (d) => String.raw`\[\^?\]?[^\]${d}[\n]*\]`;
 var sedBody = (d) => String.raw`(?:[^${d}\\\n[]|\\.|${sedBracket(d)})*${d}`;
 var sedSub = (d) => String.raw`s${d}${sedBody(d)}((?:[^${d}\\\n]|\\.)*${d})`;
 var SED_ADDRESS = String.raw`(?:\d+|\$|/${sedBody("/")})`;
-var sedItem = (d) => String.raw`[ \t]*(?:${SED_ADDRESS}(?:[ \t]*,[ \t]*(?:${SED_ADDRESS}|[+~]\d+))?[ \t]*!?[ \t]*)?(?:[=dlnNpPqQ]|${sedSub(d)}[giImMp0-9]*)[ \t]*`;
+var SED_RANGE = String.raw`(?:${SED_ADDRESS}(?:[ \t]*,[ \t]*(?:${SED_ADDRESS}|[+~]\d+))?[ \t]*!?[ \t]*)?`;
+var SED_COMMAND = "[=dlnNpPqQgGhHx]";
+var SED_BLOCK = String.raw`\{(?:[ \t]*${SED_RANGE}${SED_COMMAND}[ \t]*;?)+[ \t]*\}`;
+var sedItem = (d) => String.raw`[ \t]*${SED_RANGE}(?:${SED_COMMAND}|${SED_BLOCK}|${sedSub(d)}[giImMp0-9]*)[ \t]*`;
 var SED_SCRIPT = SED_DELIMITERS.map((d) => new RegExp(String.raw`^${sedItem(d)}(?:[;\n]${sedItem(d)})*;?$`));
 var SED_STEPS = SED_DELIMITERS.map((d) => new RegExp(String.raw`${sedItem(d)}(?:[;\n]|$)`, "y"));
 var TEXT_FLAGS = new Set(["--body", "--reason", "--title"]);
@@ -21518,7 +21521,7 @@ async function gh4(args, cmd, env, local, xargs) {
     else if (found.texts.includes(name))
       bodies.push(value);
     else if (found.files.includes(name)) {
-      bodies.push(value.value === "-" && !value.unknown ? await stdinOf(cmd, env) : await readPath(value, env));
+      bodies.push(value.value === "-" && !value.unknown ? await stdinOf(cmd, env) : await readPath(env.hold?.(value, cmd, env) ?? value, env));
     } else if (name === "-R" || name === "--repo")
       repos.push(value);
   }
@@ -21702,14 +21705,18 @@ async function inspect20(raw, environment) {
     if (typeof command !== "string" || !candidate7(command))
       return;
     const directory = typeof cwd === "string" ? cwd : undefined;
+    const known = knownVariables(command, environment, directory);
+    const lexed = lex(command, known);
+    const steadyAt = steadyNames(namings2(command), lexed.commands);
     const env = {
       cwd: directory,
       files: new Map,
-      known: knownVariables(command, environment, directory),
+      hold: (word, cmd, here) => heldWord(word, here, steadyAt(cmd)),
+      known,
       process: environment,
       vars: new Map
     };
-    return run2(lex(command, env.known), env, comment);
+    return run2(lexed, env, comment);
   }
   if (typeof tool === "string" && MCP_COMMENT.test(tool))
     return mcp4(tool, input);
