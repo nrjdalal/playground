@@ -356,7 +356,7 @@ export const discardable = (line: string): boolean =>
 const cliOf = (ctx: Context): string =>
   join(ctx.repo, "packages", "scripts", "src", "playground", "cli.ts")
 
-// A worktree's trash move under the owner's standing approval, the nightly cleanup acting on its own: playground rm --worktree --discard with the fixed reason nightly-clean, no delete decision asked, the id it prints the one playground rm --restore brings back.
+// A worktree's trash move, the nightly cleanup acting on its own: playground rm --worktree with the fixed reason nightly-clean, and --discard under the owner's standing approval only where discard says so, no delete decision asked, the id it prints the one playground rm --restore brings back.
 const trashWorktree = (ctx: Context, path: string, discard: boolean) =>
   ctx.run([
     "bun",
