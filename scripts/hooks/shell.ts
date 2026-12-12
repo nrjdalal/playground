@@ -2165,6 +2165,9 @@ type State = {
   quoted?: boolean
   replaces?: string[]
   rest: Word[]
+  // the variables the line set before this command, so one it exported reaches the program
+  vars?: ReadonlyMap<string, unknown>
+  waits?: boolean
   xargs: Xargs
 }
 // env's folder word, which a second -C leaves unread, since one env moves by each in turn and another by the last alone
@@ -2174,9 +2177,9 @@ const chdirOf = (state: State, word: Word | undefined): Word | undefined =>
 const READINGS = 16
 type Budget = { capped?: boolean; left: number }
 
-export function parse(cmd: Command): Parsed {
+export function parse(cmd: Command, vars?: ReadonlyMap<string, unknown>): Parsed {
   // the words still to read, the next one last, so env -S puts its words back in front in the time of their own count
-  const state: State = { local: new Map(), rest: cmd.words.toReversed(), xargs: undefined }
+  const state: State = { local: new Map(), rest: cmd.words.toReversed(), vars, xargs: undefined }
   const { rest } = state
   for (let w = rest.at(-1); w && !w.quoted; w = rest.at(-1)) {
     if (RESERVED.has(w.value)) rest.pop()
@@ -2221,6 +2224,8 @@ function unwrap(state: State, inside: string | undefined, budget: Budget): Parse
           quoted: state.quoted,
           replaces: state.replaces && [...state.replaces],
           rest: rest.slice(0, Math.max(0, rest.length - drop)),
+          vars: state.vars,
+          waits: state.waits,
           xargs: state.xargs && { ...state.xargs },
         },
         wrapper,
@@ -2239,6 +2244,7 @@ function unwrap(state: State, inside: string | undefined, budget: Budget): Parse
       local: new Map(local),
       moved: state.moved,
       rest: stack,
+      vars: state.vars,
       xargs: state.xargs && { ...state.xargs },
     }
     also.push(unwrap({ ...copy, chdir: state.chdir }, undefined, budget))
@@ -2361,7 +2367,7 @@ function unwrap(state: State, inside: string | undefined, budget: Budget): Parse
       const words = rest.toReversed()
       const end = words.findIndex((r) => PARALLEL_SOURCES.has(r.value))
       const commands = ended ? words.slice(0, end === -1 ? undefined : end) : []
-      joined = parallelTemplate(state)
+      joined = parallelTemplate(state, wrapper)
       for (const command of commands) readAlso([command, ...SH_C])
     }
     // pnpm's shell mode and yarn exec run the words left joined by spaces as one shell script
@@ -2428,13 +2434,32 @@ function scriptCommand(v: string): string | null | undefined {
   return long[2] ?? null
 }
 
-// The text of each -c or --command among script's words before a --, the next word last
+// util-linux script's options that take the next word as their value: a cluster of its flags ending in a value letter, or a unique prefix of a long value option (-t's value is attached alone)
+const SCRIPT_VALUE = /^-[adeFfhkpqrV]*[BEImOoT]$/
+const SCRIPT_LONG_VALUES = [
+  "--echo",
+  "--log-in",
+  "--log-io",
+  "--log-out",
+  "--log-timing",
+  "--logging-format",
+  "--output-limit",
+]
+const scriptTakesNext = (v: string): boolean =>
+  SCRIPT_VALUE.test(v) || (/^--[a-z-]+$/.test(v) && SCRIPT_LONG_VALUES.some((o) => o.startsWith(v)))
+
+// The text of each -c or --command among script's words before the -- that ends its options, the next word last; a -- that is an option's value or -c's own text ends nothing, and a value is still read as a -c, so a word getopt may take either way is read as a command
 function scriptTexts(rest: Word[]): Word[] {
   const out: Word[] = []
+  let value = false
   for (let k = rest.length - 1; k >= 0; k--) {
     const v = rest[k].value
-    if (v === "--") break
+    const wasValue = value
+    value = false
+    if (v === "--" && !wasValue) break
     const attached = scriptCommand(v)
+    if (attached === null) value = true
+    else if (!wasValue) value = scriptTakesNext(v)
     if (attached === undefined) continue
     const text =
       typeof attached === "string" ? slice(rest[k], v.length - attached.length) : rest[k - 1]
@@ -2464,7 +2489,7 @@ const PARALLEL_CLOSED = new Set([
   "--sshloginfile",
   "-J",
 ])
-// GNU parallel's options that print, wait or check and run no template, so a call holding one with no template runs nothing
+// GNU parallel's options that print or check and run nothing, so a call holding one and no other word runs nothing; sem's --wait is read apart (parallelTemplate)
 const PARALLEL_INFO = new Set([
   "--bibtex",
   "--citation",
@@ -2477,7 +2502,6 @@ const PARALLEL_INFO = new Set([
   "--number-of-sockets",
   "--number-of-threads",
   "--version",
-  "--wait",
   "-h",
   "-V",
 ])
@@ -2528,6 +2552,7 @@ function parallelOption(state: State, w: Word, next: Word | undefined) {
         close(option)
       if (option === "--quote") state.quoted = true
       if (PARALLEL_INFO.has(option)) state.info = true
+      if (option === "--wait") state.waits = true
       if (option === "--replace") {
         replace("{}")
         replace(optional(attached))
@@ -2554,17 +2579,19 @@ function parallelOption(state: State, w: Word, next: Word | undefined) {
   }
 }
 
-// GNU parallel's template, the words left up to its first source separator, with each replacement string in them read as a value the reader cannot read, and with none there one such value appended, as parallel appends each input; whether to join it into one `sh -c` line, false under -q, which quotes each word so they stay the program's own. With no template, an option that runs nothing leaves no program; otherwise one unread program word is left where parallel runs a command the line does not hold: an option parallelOption closed on, a PARALLEL options variable the line sets, a Perl replacement string, or no template, where each input runs as a command
-function parallelTemplate(state: State): boolean {
+// GNU parallel's template, the words left up to its first source separator, with each replacement string in them read as a value the reader cannot read, and with none there one such value appended, as parallel appends each input; whether to join it into one `sh -c` line, false under -q, which quotes each word so they stay the program's own. With no words left at all, an option that runs nothing leaves no program; otherwise one unread program word is left where parallel runs a command the line does not hold: an option parallelOption closed on, a PARALLEL options variable the line sets, on the command or before it, a Perl replacement string, or no template, where each input runs as a command
+function parallelTemplate(state: State, wrapper: string): boolean {
   const { rest } = state
   const words = rest.toReversed()
   const end = words.findIndex((w) => PARALLEL_SOURCES.has(w.value))
   const template = end === -1 ? words : words.slice(0, end)
   rest.length = 0
-  if (template.length === 0 && state.info) return false
+  // sem's --wait waits for the jobs it started, where parallel's reads its commands from stdin
+  const info = state.info || (state.waits && wrapper === "sem")
+  if (words.length === 0 && info) return false
   const closed =
     state.closed ??
-    (state.local.has("PARALLEL")
+    (state.local.has("PARALLEL") || state.vars?.has("PARALLEL")
       ? "the options the PARALLEL variable hands parallel"
       : template.length === 0
         ? "the command parallel takes from each of its inputs"
@@ -2678,6 +2705,7 @@ function viaRunner(parsed: Parsed, state: State, budget: Budget): Parsed | undef
       local: new Map(parsed.local),
       moved: state.moved,
       rest: words.toReversed(),
+      vars: state.vars,
       xargs: parsed.xargs && { ...parsed.xargs },
     },
     key,
@@ -3489,7 +3517,7 @@ export async function examine(
     env.cwdSure = undefined
     env.cwdUnread = true
   }
-  const [primary, ...others] = readings(parse(cmd))
+  const [primary, ...others] = readings(parse(cmd, env.vars))
   const vanished = emptyProgram(cmd, env)
   const array = arrayRun(cmd, primary.first, env)
   // a name a loop bound reads after its done as the value it held before the loop too (loopBefore), as canary's reader read it; that reading is judged but resolves nothing, so a loop value the reader cannot read still marks the command unread
@@ -3925,7 +3953,7 @@ async function examineExpanded(
   cmd.redirects = expanded.redirects
   cmd.words = expanded.words
   try {
-    for (const parsed of readings(parse(cmd))) {
+    for (const parsed of readings(parse(cmd, before.vars))) {
       const verdict = await examineReading(cmd, parsed, apart(before), visit, builtins)
       if (verdict) return verdict
     }

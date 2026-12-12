@@ -8118,8 +8118,8 @@ function xargsOption(xargs, w, next, state) {
 var splitFrom = new WeakMap;
 var chdirOf = (state, word) => state.chdir && word ? { ...word, ...unknown2("a second env -C") } : word;
 var READINGS = 16;
-function parse3(cmd) {
-  const state = { local: new Map, rest: cmd.words.toReversed(), xargs: undefined };
+function parse3(cmd, vars) {
+  const state = { local: new Map, rest: cmd.words.toReversed(), vars, xargs: undefined };
   const { rest } = state;
   for (let w = rest.at(-1);w && !w.quoted; w = rest.at(-1)) {
     if (RESERVED.has(w.value))
@@ -8161,6 +8161,8 @@ function unwrap(state, inside, budget) {
       quoted: state.quoted,
       replaces: state.replaces && [...state.replaces],
       rest: rest.slice(0, Math.max(0, rest.length - drop)),
+      vars: state.vars,
+      waits: state.waits,
       xargs: state.xargs && { ...state.xargs }
     }, wrapper, budget));
   };
@@ -8174,6 +8176,7 @@ function unwrap(state, inside, budget) {
       local: new Map(local),
       moved: state.moved,
       rest: stack,
+      vars: state.vars,
       xargs: state.xargs && { ...state.xargs }
     };
     also.push(unwrap({ ...copy, chdir: state.chdir }, undefined, budget));
@@ -8293,7 +8296,7 @@ function unwrap(state, inside, budget) {
       const words = rest.toReversed();
       const end = words.findIndex((r) => PARALLEL_SOURCES.has(r.value));
       const commands = ended ? words.slice(0, end === -1 ? undefined : end) : [];
-      joined = parallelTemplate(state);
+      joined = parallelTemplate(state, wrapper);
       for (const command of commands)
         readAlso([command, ...SH_C]);
     }
@@ -8352,13 +8355,31 @@ function scriptCommand(v) {
     return;
   return long[2] ?? null;
 }
+var SCRIPT_VALUE = /^-[adeFfhkpqrV]*[BEImOoT]$/;
+var SCRIPT_LONG_VALUES = [
+  "--echo",
+  "--log-in",
+  "--log-io",
+  "--log-out",
+  "--log-timing",
+  "--logging-format",
+  "--output-limit"
+];
+var scriptTakesNext = (v) => SCRIPT_VALUE.test(v) || /^--[a-z-]+$/.test(v) && SCRIPT_LONG_VALUES.some((o) => o.startsWith(v));
 function scriptTexts(rest) {
   const out = [];
+  let value = false;
   for (let k = rest.length - 1;k >= 0; k--) {
     const v = rest[k].value;
-    if (v === "--")
+    const wasValue = value;
+    value = false;
+    if (v === "--" && !wasValue)
       break;
     const attached = scriptCommand(v);
+    if (attached === null)
+      value = true;
+    else if (!wasValue)
+      value = scriptTakesNext(v);
     if (attached === undefined)
       continue;
     const text = typeof attached === "string" ? slice(rest[k], v.length - attached.length) : rest[k - 1];
@@ -8399,7 +8420,6 @@ var PARALLEL_INFO = new Set([
   "--number-of-sockets",
   "--number-of-threads",
   "--version",
-  "--wait",
   "-h",
   "-V"
 ]);
@@ -8440,6 +8460,8 @@ function parallelOption(state, w, next) {
         state.quoted = true;
       if (PARALLEL_INFO.has(option))
         state.info = true;
+      if (option === "--wait")
+        state.waits = true;
       if (option === "--replace") {
         replace("{}");
         replace(optional(attached));
@@ -8472,15 +8494,16 @@ function parallelOption(state, w, next) {
     return;
   }
 }
-function parallelTemplate(state) {
+function parallelTemplate(state, wrapper) {
   const { rest } = state;
   const words = rest.toReversed();
   const end = words.findIndex((w) => PARALLEL_SOURCES.has(w.value));
   const template = end === -1 ? words : words.slice(0, end);
   rest.length = 0;
-  if (template.length === 0 && state.info)
+  const info = state.info || state.waits && wrapper === "sem";
+  if (words.length === 0 && info)
     return false;
-  const closed = state.closed ?? (state.local.has("PARALLEL") ? "the options the PARALLEL variable hands parallel" : template.length === 0 ? "the command parallel takes from each of its inputs" : template.some((w) => w.value.includes("{=")) ? "a Perl replacement string in parallel's template" : undefined);
+  const closed = state.closed ?? (state.local.has("PARALLEL") || state.vars?.has("PARALLEL") ? "the options the PARALLEL variable hands parallel" : template.length === 0 ? "the command parallel takes from each of its inputs" : template.some((w) => w.value.includes("{=")) ? "a Perl replacement string in parallel's template" : undefined);
   if (closed) {
     rest.push({ quoted: false, ...unknown2(closed) });
     return false;
@@ -8578,6 +8601,7 @@ function viaRunner(parsed, state, budget) {
     local: new Map(parsed.local),
     moved: state.moved,
     rest: words.toReversed(),
+    vars: state.vars,
     xargs: parsed.xargs && { ...parsed.xargs }
   }, key, budget);
   if (!reading.first)
@@ -9162,7 +9186,7 @@ async function examine(cmd, env, visit, builtins) {
     env.cwdSure = undefined;
     env.cwdUnread = true;
   }
-  const [primary, ...others] = readings(parse3(cmd));
+  const [primary, ...others] = readings(parse3(cmd, env.vars));
   const vanished = emptyProgram(cmd, env);
   const array = arrayRun(cmd, primary.first, env);
   const prior = splitHeld(cmd, primary.name, env, true);
@@ -9495,7 +9519,7 @@ async function examineExpanded(cmd, expanded, before, visit, builtins) {
   cmd.redirects = expanded.redirects;
   cmd.words = expanded.words;
   try {
-    for (const parsed of readings(parse3(cmd))) {
+    for (const parsed of readings(parse3(cmd, before.vars))) {
       const verdict = await examineReading(cmd, parsed, apart(before), visit, builtins);
       if (verdict)
         return verdict;
