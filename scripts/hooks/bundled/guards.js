@@ -3534,8 +3534,10 @@ function isFolder(path) {
 }
 var SHELL_TAKES = new Set(["-o", "+o", "--init-file", "--rcfile"]);
 var BASH_TAKES = new Set([...SHELL_TAKES, "-O", "+O"]);
+var ZSH_TAKES = new Set([...SHELL_TAKES, "--emulate"]);
+var takesOf = (shell) => shell === "bash" || shell === "sh" ? BASH_TAKES : shell === "zsh" ? ZSH_TAKES : SHELL_TAKES;
 function noExec(args, shell) {
-  const takes = shell === "bash" || shell === "sh" ? BASH_TAKES : SHELL_TAKES;
+  const takes = takesOf(shell);
   let set = false;
   for (const { value } of args) {
     if (/^[-+][A-Za-z]*[oO]/.test(value) || value.startsWith("--") && value !== "--")
@@ -3548,15 +3550,20 @@ function noExec(args, shell) {
   return set;
 }
 function shellOperand(args, shell) {
-  const takes = shell === "bash" || shell === "sh" ? BASH_TAKES : SHELL_TAKES;
+  const takes = takesOf(shell);
+  const valued = [...takes].filter((t) => t.length === 2).map((t) => t[1]);
   let inline = false;
   for (let k = 0;k < args.length; k++) {
     const v = args[k].value;
     if (takes.has(v))
       k++;
-    else if (/^[-+][A-Za-z0-9]+$/.test(v))
-      inline ||= v.startsWith("-") && v.includes("c");
-    else if (!v.startsWith("--"))
+    else if (/^[-+][A-Za-z0-9]+$/.test(v)) {
+      const at = [...v.slice(1)].findIndex((ch) => valued.includes(ch));
+      const flags = at < 0 ? v : v.slice(0, at + 1);
+      inline ||= v.startsWith("-") && flags.includes("c");
+      if (at === v.length - 2)
+        k++;
+    } else if (!v.startsWith("--"))
       return { inline, operand: args[k] };
   }
   return { inline };
@@ -3569,19 +3576,20 @@ async function shell(name, args, cmd, env, visit, builtins, xargs) {
     return;
   const { inline, operand } = shellOperand(args, name);
   if (operand && inline) {
-    const script = operand.value;
+    const binds = binder(name, args);
+    const script = spelled(binds, operand.value);
     const after = args.slice(args.indexOf(operand) + 1);
     const { appends, replace } = xargs ?? {};
     if (!replace || ![operand, ...after].some((w) => w.value.includes(replace))) {
       const added = !!xargs && (!replace || !!appends);
-      const inner = withPositionals(name, cmd, env, script, after, (value) => value, added);
+      const inner = withPositionals(binds, cmd, env, script, after, (value) => value, added);
       return run2(lexScript(script, inner), inner, visit, builtins);
     }
     const bound = !appends ? after.length : operand.value.includes(replace) ? 0 : after.findIndex((w) => w.value.includes(replace));
     const texts = new Set([...await xargsTexts(cmd, [xargs], env)].map((text) => text ?? UNKNOWN));
     for (const text of texts.size > 0 ? texts : [""]) {
       const body = filled(script, replace, text);
-      const inner = withPositionals(name, cmd, env, body, after, (value) => filled(value, replace, text), !!appends, bound);
+      const inner = withPositionals(binds, cmd, env, body, after, (value) => filled(value, replace, text), !!appends, bound);
       const lexed = lexScript(body, inner);
       const verdict = await run2(lexed, inner, visit, builtins);
       if (verdict)
@@ -3621,6 +3629,53 @@ var KEEPS_POSITIONALS = new Set([
   "wc"
 ]);
 var NUMBERS_FROM_ZERO = new Set(["bash", "dash", "ksh", "sh", "zsh"]);
+var FISH_SPELLINGS = [
+  [/\$argv\[([1-9])\]/g, (_, n) => `\${${n}}`],
+  [/\$argv(?![\w[])/g, () => "$@"]
+];
+var binder = (name, args) => name !== "fish" || args[0]?.value === "-c" && !args.slice(2).some((w) => w.value.startsWith("-")) ? name : "";
+var spelled = (name, script) => name === "fish" ? FISH_SPELLINGS.reduce((text, [from, to]) => text.replace(from, (...m) => to(...m)), script) : script;
+function bindable(name, cmd, env, script, values) {
+  const known = { ...env.known };
+  for (const key of [...DIGIT_PARAMETERS, "@", "*"])
+    delete known[key];
+  const setsIFS = env.vars.has("IFS") || cmd.words.some((w) => /^IFS\+?=/.test(w.value));
+  return (NUMBERS_FROM_ZERO.has(name) || name === "fish") && !setsIFS && !script.includes(UNKNOWN) && !values.some((v) => SPLITS.test(v)) && !movesPositionals(script, { ...env, known });
+}
+function fishScripts(args) {
+  return args.flatMap((w, k) => {
+    const next = args[k + 1]?.value;
+    const long = /^--([^=]+)(?:=([\s\S]*))?$/.exec(w.value);
+    if (long) {
+      const [, option, value] = long;
+      const script = "command".startsWith(option) || option.length >= 3 && "init-command".startsWith(option);
+      return !script ? [] : value !== undefined ? [value] : next !== undefined ? [next] : [];
+    }
+    if (!/^-[^-]/.test(w.value))
+      return [];
+    for (let i = 1;i < w.value.length; i++) {
+      const flag = w.value[i];
+      if ("pdfDo".includes(flag))
+        return [];
+      if (flag === "c" || flag === "C") {
+        const rest = w.value.slice(i + 1);
+        return rest ? [rest] : next !== undefined ? [next] : [];
+      }
+    }
+    return [];
+  });
+}
+function handedWords(name, cmd, args) {
+  const prefix = cmd.words.filter((w) => /^\w+=/.test(w.value));
+  const [first, operand, ...after] = args;
+  if (first?.value === "-c" && operand && !/^[-+]/.test(operand.value) && binder(name, args)) {
+    if (["csh", "fish", "tcsh", "zsh"].includes(name) && after.length)
+      return { scripts: [operand.value], words: [...prefix, ...after] };
+    return;
+  }
+  const scripts = name === "fish" ? fishScripts(args) : args.some((w) => /^[-+][A-Za-z0-9]*c[A-Za-z0-9]*$/.test(w.value)) ? args.filter((w) => !/^[-+]/.test(w.value)).map((w) => w.value) : [];
+  return scripts.length ? { scripts, words: [...prefix, ...args] } : undefined;
+}
 var MOVING_ASSIGNMENT = /^(?:argv|BASH_ARGV0|\d+)(?:\[[^\]]*\])?\+?=/;
 var MAY_SET_POSITIONALS = /\$\{[\s|~=^]|\$\{[^}]*=|\bargv\b|BASH_ARGV|\bIFS\b|(?<!\$)(?<!\$\()\(/;
 var SPLITS = /[\s*?[{]/;
@@ -3642,13 +3697,12 @@ function withPositionals(name, cmd, env, script, after, fill, appended, bound = 
   const known = { ...env.known };
   for (const key of [...DIGIT_PARAMETERS, "@", "*"])
     delete known[key];
-  const values = after.slice(0, Math.min(bound, DIGIT_PARAMETERS.length)).map((w) => fill(w.value));
-  const setsIFS = env.vars.has("IFS") || cmd.words.some((w) => /^IFS\+?=/.test(w.value));
-  const binds = NUMBERS_FROM_ZERO.has(name) && !setsIFS && !script.includes(UNKNOWN) && !values.some((v) => SPLITS.test(v));
-  if (binds && !movesPositionals(script, { ...env, known })) {
+  const first = name === "fish" ? 1 : 0;
+  const values = after.slice(0, Math.min(bound, DIGIT_PARAMETERS.length - first)).map((w) => fill(w.value));
+  if (bindable(name, cmd, env, script, values)) {
     for (const [k, v] of values.entries())
-      known[DIGIT_PARAMETERS[k]] = v;
-    const oneWord = after.length === 2;
+      known[DIGIT_PARAMETERS[k + first]] = v;
+    const oneWord = after.length === 2 - first;
     if (oneWord && !appended)
       known["@"] = known["*"] = known["1"];
   }
@@ -9910,6 +9964,9 @@ var ZodUUID = /* @__PURE__ */ $constructor("ZodUUID", (inst, def) => {
   $ZodUUID.init(inst, def);
   ZodStringFormat.init(inst, def);
 });
+function uuid2(params) {
+  return _uuid(ZodUUID, params);
+}
 var ZodURL = /* @__PURE__ */ $constructor("ZodURL", (inst, def) => {
   $ZodURL.init(inst, def);
   ZodStringFormat.init(inst, def);
@@ -11091,6 +11148,11 @@ var factorySettings = defineSettings({
     description: "The archive repository: a link to it is private history, so the trace ratchet counts it and no-public-leak refuses it in a public write.",
     schema: repo
   },
+  "factory.deployDomains": {
+    default: [],
+    description: "The domains the factory's Vercel projects serve from: no-raw-vercel passes a deploy's app setting that names a host in one of them or a subdomain, beside PostHog's, and refuses every other host.",
+    schema: array(string2().regex(/^[a-z0-9-]+(?:\.[a-z0-9-]+)+$/, "a domain, lowercase"))
+  },
   "factory.publicRepo": {
     default: "",
     description: "The public repository, or a list of them, the checkout's origin when unset: no-public-leak refuses a write to one that holds private text, and the trace ratchet reads past each one's own name.",
@@ -11319,6 +11381,31 @@ var pathsSettings = defineSettings({
     default: ["{data}", "{checkout}", "~/models"],
     description: "The folders the factory may put things in, each an absolute path, a ~/ path, {data} (the data folder) or {checkout} (the Playground clone): the machine record's daily check names a new path outside them as misplaced.",
     schema: array(string2().regex(/^(?:\/.+|~\/.+|\{data\}|\{checkout\})$/, "a path, {data} or {checkout}")).min(1)
+  }
+});
+// packages/settings/src/pr-board.ts
+var repo2 = string2().regex(/^[A-Za-z0-9-]+\/[A-Za-z0-9._-]+$/, "a repo as owner/name");
+var pr = string2().regex(/^[A-Za-z0-9-]+\/[A-Za-z0-9._-]+#\d+$/, "a PR as owner/name#number");
+var prBoardSettings = defineSettings({
+  "prBoard.card": {
+    default: "",
+    description: "The Inbox card the pr-board skill edits in place with the board; empty, its render prints the board and edits nothing.",
+    schema: union([literal(""), uuid2()])
+  },
+  "prBoard.later": {
+    default: [],
+    description: "PRs the board lists under later with \uD83D\uDCA4, as owner/name#number, out of the ready line and the ETA lines.",
+    schema: array(pr)
+  },
+  "prBoard.never": {
+    default: [],
+    description: "PRs the board lists under do not merge with \uD83D\uDEAB, as owner/name#number, out of the ready line and the ETA lines.",
+    schema: array(pr)
+  },
+  "prBoard.repos": {
+    default: [],
+    description: "The repos the board lists first, in this order, with every author's open PR, whose rows wait on a review and a tester and whose merges and ships the notes name; the gh account's own PRs in other repos follow.",
+    schema: array(repo2)
   }
 });
 // packages/settings/src/rules.ts
@@ -15539,6 +15626,7 @@ var GUARD_KEYS = new Set([
   "ext.order",
   "ext.repos",
   "factory.archiveRepo",
+  "factory.deployDomains",
   "factory.publicRepo",
   "github.pollMinutes",
   "glm.readOnlyLoad5",
@@ -20262,6 +20350,55 @@ var LISTS = words("dns domains integration project teams");
 var HELP2 = new Set(["--help", "--version", "-h", "-v"]);
 var API_BODY = new Set(["--field", "--input", "--raw-field", "-F", "-f"]);
 var READINGS2 = 64;
+var POSTHOG = "i.posthog.com";
+var SETTINGS = new Set(["--build-env", "--env", "-b", "-e"]);
+var URL_START = /(?<![a-z0-9+.-])[a-z][a-z0-9+.-]*:|[\\/]{2}/gi;
+var SPECIAL = /^(?:file|ftp|https?|wss?):/i;
+var DROPPED = /[\t\n\r]/g;
+var ENDS = /^[\u0000-\u0020]+|[\u0000-\u0020]+$/g;
+var NUMBERS = /^(?:0x[0-9a-f]+|\d+(?:\.\d+){0,2})$/i;
+async function allowedDomains(environment) {
+  const value = (await readPolicy(dataDir(environment))).settings?.values["factory.deployDomains"];
+  const own = Array.isArray(value) ? value.filter((d) => typeof d === "string" && !!d) : [];
+  return [POSTHOG, ...own.map((d) => d.toLowerCase())];
+}
+var hostOf3 = (text) => {
+  try {
+    return new URL(text).hostname.toLowerCase();
+  } catch {
+    return;
+  }
+};
+function namesOutsideHost(raw, allowed) {
+  const value = raw.replace(DROPPED, "").replace(ENDS, "");
+  const hosts = [];
+  for (const match of value.matchAll(URL_START)) {
+    const rest = value.slice(match.index);
+    const scheme = !/^[\\/]/.test(rest);
+    const host = hostOf3(scheme ? rest : `https:${rest}`);
+    if (host)
+      hosts.push(host);
+    else if (host === undefined && (!scheme || SPECIAL.test(rest) || /^[^:]*:[\\/]{2}/.test(rest)))
+      hosts.push(undefined);
+  }
+  const bare = hostOf3(`https://${value}`)?.replace(/\.$/, "");
+  if (bare && (/\.[a-z][^.]*$/.test(bare) || bare.startsWith("[") || /^\d+\.\d+\.\d+\.\d+$/.test(bare) && !NUMBERS.test(value)))
+    hosts.push(bare);
+  return hosts.some((found) => {
+    if (found === undefined)
+      return true;
+    const host = found.replace(/\.$/, "");
+    return !allowed.some((d) => host === d || host.endsWith(`.${d}`));
+  });
+}
+var outsideSetting = (flags, allowed) => flags.some((f) => {
+  if (!SETTINGS.has(f.name))
+    return false;
+  if (!f.value || unreadable(f.value) || !f.value.value.includes("="))
+    return true;
+  const v = f.value.value;
+  return namesOutsideHost(v.slice(v.indexOf("=") + 1), allowed);
+});
 var MENTION2 = /\bv(?:ercel|c)\b|\byard\b/i;
 var STEP_NAMED = /\byard\b/i;
 var NAMED = /(?:^|[\s=;&|(`'"])v(?:ercel|c)(?=$|[\s;&|)`'"@])/i;
@@ -20329,7 +20466,7 @@ function readingsOf(args, { flags, takes }, toSub = false) {
   return walk(0, { flags: [], positionals: [] }) ? out : undefined;
 }
 var commandOf4 = (word) => word === undefined ? undefined : ALIASES.get(word.value) ?? word.value;
-function judgeAll(args, fed) {
+function judgeAll(args, fed, allowed) {
   const unread = {
     production: false,
     what: "a vercel call with more options than the hook reads"
@@ -20350,11 +20487,11 @@ function judgeAll(args, fed) {
     if (!readings)
       return unread;
     for (const reading of readings)
-      verdicts.push(judge7(reading, args.some(unreadable), fed));
+      verdicts.push(judge7(reading, args.some(unreadable), fed, allowed));
   }
   return verdicts.find((v) => v && !v.production) ?? verdicts.find(Boolean);
 }
-function judge7({ flags, positionals }, unreadWord, fed) {
+function judge7({ flags, positionals }, unreadWord, fed, allowed) {
   if (flags.some((f) => HELP2.has(f.name)))
     return;
   const [sub, ...rest] = positionals;
@@ -20382,9 +20519,14 @@ function judge7({ flags, positionals }, unreadWord, fed) {
     if (!/[./~]/.test(next))
       return { production: false, what: `\`vercel deploy ${next}\`` };
   }
-  const envLetter = flags.some((f) => f.name === "-e" && (!f.value || unreadable(f.value) || !f.value.value.includes("=")));
-  if (name === undefined || name === "deploy" || path)
-    return has("--prod") || toProduction(["--environment", "--target"], false) || envLetter || built ? { production: true, what: "a production deploy" } : undefined;
+  const deploys = name === undefined || name === "deploy" || path;
+  if (deploys && outsideSetting(flags, allowed))
+    return {
+      production: false,
+      what: "a deploy whose app setting names a host outside the project's own domains and PostHog's, or one the hook cannot read"
+    };
+  if (deploys)
+    return has("--prod") || toProduction(["--environment", "--target"], false) || built ? { production: true, what: "a production deploy" } : undefined;
   if (name === "redeploy")
     return toProduction(["--environment", "-e", "--target"], true) || built ? { production: true, what: "a redeploy that may land in production" } : undefined;
   if (name === "promote" || name === "rollback")
@@ -20526,6 +20668,7 @@ async function check24(raw, environment = process.env) {
   const command = toolInput.command;
   if (!MENTION2.test(command.replace(/["'\\]/g, "")))
     return;
+  const allowed = await allowedDomains(environment);
   const verdicts = [];
   const visit = async (_cmd, parsed, shell) => {
     if (parsed.first && unreadable(parsed.first) && NAMED.test(command))
@@ -20557,7 +20700,7 @@ async function check24(raw, environment = process.env) {
         }
         scanned ||= link.name === "npx";
         const words = toolWords(NAMES2, link.name, link.args, shell);
-        const verdict = words && judgeAll(words.map((w) => ({ ...w, ...viaXargs(w, parsed.xargs) })), parsed.xargs !== undefined);
+        const verdict = words && judgeAll(words.map((w) => ({ ...w, ...viaXargs(w, parsed.xargs) })), parsed.xargs !== undefined, allowed);
         if (verdict)
           verdicts.push(verdict);
       }
@@ -20822,7 +20965,8 @@ async function judgeBash(command, cwd, environment, { file, noun, refuse }) {
     files: new Map,
     known: knownVariables(command, environment, cwd),
     process: environment,
-    vars: new Map
+    vars: new Map,
+    visitShells: true
   };
   const pathsOf = (typed, at) => {
     const word = readOf(typed, at);
@@ -20978,8 +21122,39 @@ async function judgeBash(command, cwd, environment, { file, noun, refuse }) {
       return unseenReach() ? put([unseenRoster]) : [];
     return items.length ? put(items) : [];
   };
+  const reachesFile = (w, at) => {
+    const reads = [
+      w,
+      ...w.value.split(/\s+/).filter(Boolean).map((value) => ({ glob: /[*?[]/.test(value), quoted: false, value }))
+    ];
+    return namesRoster(w.value, targets, file) || /^~[^/]/.test(w.value) && basename12(w.value) === base || marked(w.value) && builtToward(w, at) || reads.some((r) => holdsWord(r, at) || writes(r, at) || r.value.includes("/") && ownFolder({ ...r, glob: false, value: dirname11(r.value) }, at) || !!pathsOf(r, at)?.some(({ path }) => targets.some((t) => t.startsWith(resolve14(path).toLowerCase()))));
+  };
+  const mayWrite = async ({ scripts, words }, at) => {
+    if (scripts.some((s) => /\$\{?[~=^+#]*~/.test(s)) && words.some((w) => w.value.includes("(")))
+      return true;
+    const all = (list) => list.flatMap((c) => [c, ...all(c.inner?.() ?? [])]);
+    if (scripts.some((s) => all(lex(s, at.known).commands).some((c) => c.redirects.some((r) => r.op.includes(">")))))
+      return true;
+    let found = false;
+    const note = async (_, p) => {
+      if (!READERS4.has(toolOf(p.name)))
+        found = true;
+      return;
+    };
+    for (const script of scripts)
+      await run2(lex(script, at.known), { ...at, vars: new Map(at.vars) }, note);
+    return found;
+  };
+  const execs = new WeakSet;
   const visit = async (cmd, parsed, at) => {
     const { name, xargs } = parsed;
+    if (SHELLS.has(program(name))) {
+      const handed = handedWords(program(name), cmd, parsed.args);
+      if (handed && await mayWrite(handed, at) && handed.words.some((w) => reachesFile(w, at)))
+        return refuse(`a shell script that may write, handed ${noun}`);
+      if (!execs.has(parsed))
+        return;
+    }
     const args = parsed.args.map((a) => sharpened(a, at));
     for (const r of cmd.redirects)
       if (r.target && r.op.includes(">") && writes(sharpened(r.target, at), at, true))
@@ -21021,13 +21196,15 @@ async function judgeBash(command, cwd, environment, { file, noun, refuse }) {
         if (found)
           return found;
         const [first, ...rest] = args.slice(i + 1, end < 0 ? undefined : end);
-        const own = await visit(cmd, {
+        const exec = {
           ...parsed,
           args: rest.map((w) => reached && w.value.includes("{}") ? roster : w),
           first,
           name: first.value,
           xargs: undefined
-        }, at);
+        };
+        execs.add(exec);
+        const own = await visit(cmd, exec, at);
         if (own)
           return own;
       }
@@ -21451,7 +21628,7 @@ function refuse16(what, target, detail, fix) {
 }
 var READABLE2 = "Put the text in the command itself, or write the text to a file with the Write tool first, then run the command again in a call of its own that names that file by its literal absolute path (--body-file /abs/body.md).";
 var INLINE_QUERY = "Write the query and each of its fields in the command itself, not in a variable: gh api graphql -f query='query { viewer { login } }'. For a long one, write it to a file with the Write tool first and pass it by its literal absolute path (-F query=@/abs/query.graphql, -F body=@/abs/body.md).";
-var REWORD = 'Write "ship" or "publish step" instead, or leave the comment out. For a file or rule whose name holds the word, name it by what it is, such as "the ship rule" or "the comment hook", with its line number; for a patch that holds it, write the patch to a file in your scratchpad, send the PR\'s worker one SendMessage holding its absolute path and, under it, its whole text, since an auto-end moves your scratch folder to the trash, and say in the comment that a patch went to the author, since gh\'s `--attach` uploads only images and video.';
+var REWORD = `Write "ship" or "publish step" instead, and "latest version" for a package's newest version, or leave the comment out. For a file or rule whose name holds the word, name it by what it is, such as "the ship rule" or "the comment hook", with its line number; for a patch that holds it, write the patch to a file in your scratchpad, send the PR's worker one SendMessage holding its absolute path and, under it, its whole text, since an auto-end moves your scratch folder to the trash, and say in the comment that a patch went to the author, since gh's \`--attach\` uploads only images and video.`;
 async function judge8(what, target, bodies, env, fix = READABLE2) {
   if (!target.guarded)
     return;

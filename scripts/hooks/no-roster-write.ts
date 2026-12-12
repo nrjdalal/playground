@@ -7,6 +7,7 @@ import { dataDirOf } from "../../packages/env/src/data-dir"
 import { eachInput } from "./codex"
 import {
   type Command,
+  handedWords,
   knownVariables,
   lex,
   marked,
@@ -14,8 +15,10 @@ import {
   places,
   program,
   run,
+  SHELLS,
   stdinOf,
   type Env,
+  type Parsed,
   UNKNOWN,
   varsSince,
   type Visit,
@@ -340,6 +343,7 @@ async function judgeBash(
     known: knownVariables(command, environment, cwd),
     process: environment,
     vars: new Map(),
+    visitShells: true,
   }
   // Each word as a path it may name in each folder the shell may be in: undefined when the word is unread.
   const pathsOf = (typed: Word, at: Env): { glob: boolean; path: string }[] | undefined => {
@@ -545,8 +549,62 @@ async function judgeBash(
     if (items.length > ITEMS) return unseenReach() ? put([unseenRoster]) : []
     return items.length ? put(items) : []
   }
+  // Whether a word handed to a shell's script (handedWords) may reach the file: it names it, a zsh named folder (`~-`) ends in its name, its known part is built toward it, or, as written or as an unquoted read splits and globs it, it is the file, a folder holding it, a name beside it or a leading part of its path (`~/.play`, which `$~1ground/roster.json` completes)
+  const reachesFile = (w: Word, at: Env) => {
+    const reads: Word[] = [
+      w,
+      ...w.value
+        .split(/\s+/)
+        .filter(Boolean)
+        .map((value) => ({ glob: /[*?[]/.test(value), quoted: false, value })),
+    ]
+    return (
+      namesRoster(w.value, targets, file) ||
+      (/^~[^/]/.test(w.value) && basename(w.value) === base) ||
+      (marked(w.value) && builtToward(w, at)) ||
+      reads.some(
+        (r) =>
+          holdsWord(r, at) ||
+          writes(r, at) ||
+          (r.value.includes("/") &&
+            ownFolder({ ...r, glob: false, value: dirname(r.value) }, at)) ||
+          !!pathsOf(r, at)?.some(({ path }) =>
+            targets.some((t) => t.startsWith(resolve(path).toLowerCase())),
+          ),
+      )
+    )
+  }
+  // Whether a shell's script handed words (handedWords) may write: zsh's `~` globs a word holding a qualifier, which runs code, a command of it, a builtin's or a bare one too, has a redirect that writes, or one runs a program off READERS, one the hook cannot name
+  const mayWrite = async ({ scripts, words }: { scripts: string[]; words: Word[] }, at: Env) => {
+    if (scripts.some((s) => /\$\{?[~=^+#]*~/.test(s)) && words.some((w) => w.value.includes("(")))
+      return true
+    const all = (list: Command[]): Command[] => list.flatMap((c) => [c, ...all(c.inner?.() ?? [])])
+    if (
+      scripts.some((s) =>
+        all(lex(s, at.known).commands).some((c) => c.redirects.some((r) => r.op.includes(">"))),
+      )
+    )
+      return true
+    let found = false
+    const note: Visit = async (_, p) => {
+      if (!READERS.has(toolOf(p.name))) found = true
+      return undefined
+    }
+    for (const script of scripts)
+      await run(lex(script, at.known), { ...at, vars: new Map(at.vars) }, note)
+    return found
+  }
+  // The readings find's -exec hands visit as a program of its own
+  const execs = new WeakSet<Parsed>()
   const visit: Visit = async (cmd, parsed, at) => {
     const { name, xargs } = parsed
+    // fail closed: a shell's script that may write, handed a word that may reach the file (handedWords: a zsh or fish one in the exact -c shape, any shell's off it), whatever spelling of a parameter reads it; find's -exec judges the shell it runs as a program of its own below, and every other shell call is read through its script
+    if (SHELLS.has(program(name))) {
+      const handed = handedWords(program(name), cmd, parsed.args)
+      if (handed && (await mayWrite(handed, at)) && handed.words.some((w) => reachesFile(w, at)))
+        return refuse(`a shell script that may write, handed ${noun}`)
+      if (!execs.has(parsed)) return
+    }
     const args = parsed.args.map((a) => sharpened(a, at))
     for (const r of cmd.redirects)
       if (r.target && r.op.includes(">") && writes(sharpened(r.target, at), at, true))
@@ -592,17 +650,15 @@ async function judgeBash(
         if (found) return found
         // the command itself, its {} a word of its own as find hands it (`sh -c 'rm "$0"' {}`), so a program the roster reaches as an argument is judged with it
         const [first, ...rest] = args.slice(i + 1, end < 0 ? undefined : end)
-        const own = await visit(
-          cmd,
-          {
-            ...parsed,
-            args: rest.map((w) => (reached && w.value.includes("{}") ? roster : w)),
-            first,
-            name: first!.value,
-            xargs: undefined,
-          },
-          at,
-        )
+        const exec: Parsed = {
+          ...parsed,
+          args: rest.map((w) => (reached && w.value.includes("{}") ? roster : w)),
+          first,
+          name: first!.value,
+          xargs: undefined,
+        }
+        execs.add(exec)
+        const own = await visit(cmd, exec, at)
         if (own) return own
       }
       return
