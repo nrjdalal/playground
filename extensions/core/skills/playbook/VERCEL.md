@@ -4,6 +4,10 @@ A factory session's `vercel` call passes the no-raw-vercel guard first ([scripts
 It runs `whoami`, `ls`, `inspect`, `logs`, help, the `ls` of `alias`, `dns`, `domains`, `integration`, `project` and `teams`, `env ls` without its values, `promote status`, `rollback status`, `rolling-release inspect`, a `vercel api` GET outside `/env`, and a preview deploy (`vercel deploy`, or `vercel ./<folder>`).
 A production move (a production deploy, a `redeploy` into production, a `promote`, `rollback`, alias change or rolling release step) passes for the Ops lead alone, since production ships from `main` through the release skill, whose step 4 deploys the hosted Yard with `bun run ship:yard <tag>`, a production move too.
 Every other call, `link` and `integration add` among them, is refused in the factory.
+A deploy whose app setting (`--build-env`, `--env` or their letters) names a host outside the project's own domains (the `factory.deployDomains` setting) and PostHog's is refused for every session, the Ops lead included.
+
+Run an echo or header test against a local stub alone, on loopback, never against a deploy, since a deploy pointed at an outside echo host hands it the app's traffic, the platform's request headers among it.
+Done when every URL the test calls is a loopback one.
 
 Three traps one CLI deploy met (measured), each a step at the command it follows.
 

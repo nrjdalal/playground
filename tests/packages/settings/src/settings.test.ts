@@ -53,6 +53,7 @@ describe("defineSettings", () => {
       "ext.order",
       "ext.repos",
       "factory.archiveRepo",
+      "factory.deployDomains",
       "factory.publicRepo",
       "factory.repo",
       "fixture.limit",
