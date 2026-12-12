@@ -3723,7 +3723,7 @@ async function record(cmd, name, args, env) {
   for (const r of cmd.redirects) {
     if (r.op !== ">" && r.op !== ">>" && r.op !== ">|")
       continue;
-    const path = r.target && pathOf(r.target, env);
+    const path = r.target && pathOf(env.hold?.(r.target, cmd, env) ?? r.target, env);
     if (!path)
       continue;
     const stdout = r.fd === "" || r.fd === "1" || r.fd === "&";
@@ -3735,7 +3735,7 @@ async function record(cmd, name, args, env) {
   const input = await stdinOf(cmd, env);
   const append = args.some((a) => a.value === "-a" || a.value === "--append");
   for (const a of args) {
-    const path = a.value.startsWith("-") ? undefined : pathOf(a, env);
+    const path = a.value.startsWith("-") ? undefined : pathOf(env.hold?.(a, cmd, env) ?? a, env);
     if (path)
       env.files.set(path, held(append ? join4([await existing(path, env), input]) : input));
   }
@@ -4659,6 +4659,7 @@ var CARVE_OUTS = {
     name: /^[A-Za-z0-9][A-Za-z0-9._-]{0,199}\.(?:html|pdf|txt)$/
   }
 };
+var SESSION = /^[A-Za-z0-9][A-Za-z0-9-]*$/;
 
 // packages/settings/src/folder.ts
 var STALE_MS = 5 * 60000;
@@ -11572,6 +11573,11 @@ var slotSettings = defineSettings({
     description: "The ops folders of other factories on this machine, each an absolute path: run-slot counts each live holder of their run slots against this factory's load units, and spawn.sh's load gate counts their starts beside its own, both reading only.",
     schema: array(string2().regex(/^\/.+/, "an absolute path"))
   },
+  "slots.playgroundRuns": {
+    default: 2,
+    description: "How many heavy Playground runs (a run for this repo's own work, by its session's roster entry and the folder it names) hold one of run-slot's CPU slots at once: a run past it waits in the queue, while an org's or ZeroStarter's run starts beside them.",
+    schema: number2().int().min(1).max(4)
+  },
   "slots.windowJob": {
     default: "",
     description: "The jobs.json row whose config.hours and daysOff hold an org's window, empty for none: while it stands, run-slot keeps an org's runs a free lane and spawn.sh gives a start in an org's checkout the priority path, though not focus.",
@@ -15657,7 +15663,10 @@ var sedBracket = (d) => String.raw`\[\^?\]?[^\]${d}[\n]*\]`;
 var sedBody = (d) => String.raw`(?:[^${d}\\\n[]|\\.|${sedBracket(d)})*${d}`;
 var sedSub = (d) => String.raw`s${d}${sedBody(d)}((?:[^${d}\\\n]|\\.)*${d})`;
 var SED_ADDRESS = String.raw`(?:\d+|\$|/${sedBody("/")})`;
-var sedItem = (d) => String.raw`[ \t]*(?:${SED_ADDRESS}(?:[ \t]*,[ \t]*(?:${SED_ADDRESS}|[+~]\d+))?[ \t]*!?[ \t]*)?(?:[=dlnNpPqQ]|${sedSub(d)}[giImMp0-9]*)[ \t]*`;
+var SED_RANGE = String.raw`(?:${SED_ADDRESS}(?:[ \t]*,[ \t]*(?:${SED_ADDRESS}|[+~]\d+))?[ \t]*!?[ \t]*)?`;
+var SED_COMMAND = "[=dlnNpPqQgGhHx]";
+var SED_BLOCK = String.raw`\{(?:[ \t]*${SED_RANGE}${SED_COMMAND}[ \t]*;?)+[ \t]*\}`;
+var sedItem = (d) => String.raw`[ \t]*${SED_RANGE}(?:${SED_COMMAND}|${SED_BLOCK}|${sedSub(d)}[giImMp0-9]*)[ \t]*`;
 var SED_SCRIPT = SED_DELIMITERS.map((d) => new RegExp(String.raw`^${sedItem(d)}(?:[;\n]${sedItem(d)})*;?$`));
 var SED_STEPS = SED_DELIMITERS.map((d) => new RegExp(String.raw`${sedItem(d)}(?:[;\n]|$)`, "y"));
 var TEXT_FLAGS = new Set(["--body", "--reason", "--title"]);
@@ -19761,7 +19770,7 @@ async function rootsOf(cwd, session, command, environment) {
   const worktree = /^(.*\/\.claude\/worktrees\/[^/]+)(?:\/|$)/.exec(at)?.[1];
   const id = typeof session === "string" && /^[\w-]+$/.test(session) ? session : undefined;
   const scratch = id ? new RegExp(`^(?:/private)?/tmp/claude-\\d+/[^/]+/${id}/scratchpad/`) : undefined;
-  const pad = id && /-[A-Za-z]*[rR]|--rec/.test(command) ? await registryName(id, environment).then((name) => name && /^[\w.-]+$/.test(name) ? real4(join22(dataDirOf(environment), "scratchpad", name)) : undefined).catch(() => {
+  const pad = id && /-[A-Za-z]*[rR]|--rec/.test(command) ? await registryName(id, environment).then((name) => name && SESSION.test(name) ? real4(join22(dataDirOf(environment), "scratchpad", name)) : undefined).catch(() => {
     return;
   }) : undefined;
   return { pad, scratch, worktree };
@@ -21517,7 +21526,7 @@ async function gh4(args, cmd, env, local, xargs) {
     else if (found.texts.includes(name))
       bodies.push(value);
     else if (found.files.includes(name)) {
-      bodies.push(value.value === "-" && !value.unknown ? await stdinOf(cmd, env) : await readPath(value, env));
+      bodies.push(value.value === "-" && !value.unknown ? await stdinOf(cmd, env) : await readPath(env.hold?.(value, cmd, env) ?? value, env));
     } else if (name === "-R" || name === "--repo")
       repos.push(value);
   }
@@ -21701,14 +21710,18 @@ async function inspect20(raw, environment) {
     if (typeof command !== "string" || !candidate7(command))
       return;
     const directory = typeof cwd === "string" ? cwd : undefined;
+    const known = knownVariables(command, environment, directory);
+    const lexed = lex(command, known);
+    const steadyAt = steadyNames(namings2(command), lexed.commands);
     const env = {
       cwd: directory,
       files: new Map,
-      known: knownVariables(command, environment, directory),
+      hold: (word, cmd, here) => heldWord(word, here, steadyAt(cmd)),
+      known,
       process: environment,
       vars: new Map
     };
-    return run2(lex(command, env.known), env, comment);
+    return run2(lexed, env, comment);
   }
   if (typeof tool === "string" && MCP_COMMENT.test(tool))
     return mcp4(tool, input);

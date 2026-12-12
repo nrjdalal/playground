@@ -433,6 +433,7 @@ describe("runUpdate", () => {
       mkdirSync(slot, { recursive: true })
       writeFileSync(`${slot}.holder`, `ops-ship ${pid} 2026-11-17T12:00:00Z 2 medium\n`)
       writeFileSync(`${slot}.child`, "4243\n")
+      writeFileSync(`${slot}.outside`, `${pid}\n`)
     }
     const update = async (roll: () => Promise<number>, said: string[] = [], to?: string) => {
       const was = process.env.RUN_SLOT_HELD
@@ -458,6 +459,7 @@ describe("runUpdate", () => {
       ).toBe(0)
       expect(held).toBe(false)
       expect(existsSync(`${slot}.child`)).toBe(false)
+      expect(existsSync(`${slot}.outside`)).toBe(false)
       expect(said).toContain(
         "playground update: gave its run slot back for the Dashboard roll, whose own steps queue in run-slot",
       )

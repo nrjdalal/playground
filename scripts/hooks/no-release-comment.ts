@@ -37,6 +37,7 @@ import {
   type Word,
   type Xargs,
 } from "./shell"
+import { heldWord, namings, steadyNames } from "./steady"
 
 type Target = { guarded: boolean; label: string }
 type Spec = { files: string[]; takes: Set<string>; texts: string[] }
@@ -115,7 +116,7 @@ async function gh(
       bodies.push(
         value.value === "-" && !value.unknown
           ? await stdinOf(cmd, env)
-          : await readPath(value, env),
+          : await readPath(env.hold?.(value, cmd, env) ?? value, env),
       )
     } else if (name === "-R" || name === "--repo") repos.push(value)
   }
@@ -369,14 +370,19 @@ async function inspect(
     const command = input?.command
     if (typeof command !== "string" || !candidate(command)) return
     const directory = typeof cwd === "string" ? cwd : undefined
+    const known = knownVariables(command, environment, directory)
+    const lexed = lex(command, known)
+    // a body file named through a variable the line sets to a literal is read as that path
+    const steadyAt = steadyNames(namings(command), lexed.commands)
     const env: Env = {
       cwd: directory,
       files: new Map(),
-      known: knownVariables(command, environment, directory),
+      hold: (word, cmd, here) => heldWord(word, here, steadyAt(cmd)),
+      known,
       process: environment,
       vars: new Map(),
     }
-    return run(lex(command, env.known), env, comment)
+    return run(lexed, env, comment)
   }
   if (typeof tool === "string" && MCP_COMMENT.test(tool)) return mcp(tool, input)
 }

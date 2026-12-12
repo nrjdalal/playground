@@ -1518,9 +1518,12 @@ owner_of() { case "$1" in commit-*) cat "$OPS/run-slot.owner/${1#commit-}" 2>/de
 # A company's runs go ahead of every other waiter (the owner's priority): class 1, for a session whose roster
 # entry, or its worker's (a checker's), has a pr or repo under a GitHub org ext.links guards. Else a session whose entry, or its worker's, has an
 # owner (the owner's own ask, which its lead set) marks its ticket ask, which ordered_waiters ranks after the merge gates; a commit-<worktree>
-# pre-commit step reads as its worktree's session (owner_of)
-ASK=""
-[ "$CLASS" = 2 ] && { python3 -I - "$(owner_of "$WHO")" "$SELF" <<'PY'
+# pre-commit step reads as its worktree's session (owner_of). Else a checker's (<id>-reviewer, -reviewer-spec, -tester) whose entry's or worker's pr has every
+# required check passed at its head marks its ticket finish, ranked after the owner's ask, since that run is the PR's last gate (issue 3596): one read by
+# ci-green.ts as the ticket is written, none on a can-take ask, and a read that fails or takes past 5 s ranks the run as before.
+# AWAY: 1 when every repo the entry's or its worker's pr and repo name is another than factory.repo, as a ZeroStarter session's is, which puts its runs outside the Playground cap (OUTSIDE, below; issue 3621)
+ASK="" AWAY=""
+[ "$CLASS" = 2 ] && { python3 -I - "$(owner_of "$WHO")" "$SELF" "$CAN_TAKE" <<'PY'
 import json, os, re, shutil, subprocess, sys
 
 data = os.path.abspath(os.environ.get("PLAYGROUND_DATA_DIR") or os.path.expanduser("~/.playground"))
@@ -1531,22 +1534,46 @@ except (OSError, ValueError, KeyError, TypeError):
     sys.exit(1)
 entry = by.get(sys.argv[1]) or {}
 chain = [entry, by.get(str(entry.get("worker"))) or {}]
-# exit 0 for an org's run, 3 for the owner's ask, 1 for neither
+# exit 0 for an org's run, 3 for the owner's ask, 4 for a checker's finish-first run, 1 for none, each but 0 plus 10 when the session works outside factory.repo (away)
 other = 3 if any(str(e.get("owner") or "").strip() for e in chain) else 1
 values = [str(e.get(k, "")).lower() for e in chain for k in ("pr", "repo") if e.get(k)]
-if not values:
-    sys.exit(other)
-# the guarded orgs as the settings reader in this script's checkout prints them, read only for a session with a pr or repo
 root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.realpath(sys.argv[2]))))
 bun = shutil.which("bun") or os.path.expanduser("~/.bun/bin/bun")
+
+def rest():
+    pr = next((str(e["pr"]) for e in chain if re.fullmatch(r"https://github\.com/[\w.-]+/[\w.-]+/pull/\d+", str(e.get("pr", "")))), "")
+    if other == 3 or sys.argv[3] or not pr or not re.search(r"-(?:reviewer|reviewer-spec|tester)$", sys.argv[1]):
+        return other
+    try:
+        r = subprocess.run([bun, os.path.join(root, "packages", "scripts", "src", "ci-green.ts"), pr], capture_output=True, timeout=5, stdin=subprocess.DEVNULL)
+    except (OSError, subprocess.SubprocessError):
+        return other
+    return 4 if r.returncode == 0 else other
+
+def setting(*words):
+    r = subprocess.run([bun, os.path.join(root, "packages", "scripts", "src", "playground", "setting.ts"), *words], capture_output=True, text=True, timeout=60, stdin=subprocess.DEVNULL)
+    return json.loads(r.stdout) if r.returncode == 0 else None
+
+def away():
+    repos = {m.group(1) for v in values for m in [re.match(r"(?:https://github\.com/)?([\w.-]+/[\w.-]+?)(?:\.git)?(?:/|$)", v)] if m}
+    try:
+        own = str(setting("factory.repo") or "").lower()
+    except (OSError, ValueError, TypeError, subprocess.SubprocessError):
+        return 0
+    return 10 if own and repos and own not in repos else 0
+
+if not values:
+    sys.exit(rest())
+# the guarded orgs as the settings reader in this script's checkout prints them, read only for a session with a pr or repo
 try:
-    r = subprocess.run([bun, os.path.join(root, "packages", "scripts", "src", "playground", "setting.ts"), "--guarded-orgs"], capture_output=True, text=True, timeout=60, stdin=subprocess.DEVNULL)
-    orgs = json.loads(r.stdout) if r.returncode == 0 else []
+    orgs = setting("--guarded-orgs") or []
 except (OSError, ValueError, TypeError, subprocess.SubprocessError):
-    sys.exit(other)
-sys.exit(0 if any(re.search(rf"(?:^|/){re.escape(o)}/", v) for o in orgs for v in values) else other)
+    sys.exit(rest() + away())
+sys.exit(0 if any(re.search(rf"(?:^|/){re.escape(o)}/", v) for o in orgs for v in values) else rest() + away())
 PY
-  case $? in 0) CLASS=1 ;; 3) ASK=ask ;; esac; }
+  roster_rc=$?
+  case $roster_rc in 0) CLASS=1 ;; 3 | 13) ASK=ask ;; 4 | 14) ASK=finish ;; esac
+  [ "$roster_rc" -lt 10 ] || AWAY=1; }
 # Caps pytest-xdist's `-n auto` at 4 workers (a 15-worker round pushed load5 to 26).
 export PYTEST_XDIST_AUTO_NUM_WORKERS=4
 SLOT=""
@@ -1581,6 +1608,13 @@ clone_brake() {
 # or its waiter ends. The dashboard's own build and the merge train take run-slot-2 outside the queue, as in single-slot mode.
 QUEUE="$OPS/run-slot.waiters"
 NEXTF="$OPS/run-slot.next"
+# OUTSIDE, 1 for a run outside the Playground cap (pg_lane): an org session's (CLASS 1), one whose session works outside factory.repo (AWAY), or one whose folder, the one a --cwd or -C word names or else its own (box_dir), sits in no checkout of the repo this script's checkout belongs to, as an org's or ZeroStarter's run does, run from the Playground checkout with bun --cwd or env -C included; a read subcommand counts as a Playground run (issue 3621)
+in_playground() {
+  local c
+  c=$(git -C "$(box_dir "$@")" rev-parse --path-format=absolute --git-common-dir 2>/dev/null) && [ "$c" = "$(git -C "$(checkout_root)" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)" ]
+}
+OUTSIDE=
+[ -n "$CAN_TAKE" ] || { [ "$CLASS" != 1 ] && [ -z "$AWAY" ] && in_playground "$@"; } || OUTSIDE=1
 TICKET=""
 CLONE_TICKET=""
 ticket() {
@@ -1588,10 +1622,12 @@ ticket() {
   mkdir -p "$QUEUE"
   TICKET="$QUEUE/$(python3 -I -c 'import time; print(time.time_ns())')-$$-$WHO"
   # "s2" marks a waiter that can take run-slot-2 in single-slot mode (#i162); an empty ticket is an older copy that takes run-slot only.
-  # Then its rank (class and units, 01 to 23), units and size, which order the queue, and ask for the owner's own ask, which an older copy ignores
-  # then ask or -, the second it first asked at, which a reread's new ticket keeps (load5_held), and a touched set's file count when it names one (big_set_held)
+  # Then its rank (class and units, 01 to 23), units and size, which order the queue, and ask for the owner's own ask or finish for a checker's finish-first run, which an older copy ignores
+  # then ask, finish or -, the second it first asked at, which a reread's new ticket keeps (load5_held), and a touched set's file count when it names one (big_set_held), - for none when outside follows, for a run outside the Playground cap (pg_lane)
   # written beside the queue and moved in whole, as under_write does, since a reader that lists the queue mid-write reads an empty ticket as an older copy's (issue 2910)
-  echo "s2 $CLASS$UNITS $UNITS $SIZE ${ASK:--} $ASKED${FILES:+ $FILES}" > "$OPS/.run-slot.ticket.$$" && mv -f "$OPS/.run-slot.ticket.$$" "$TICKET"
+  local tail=${FILES:+ $FILES}
+  [ -z "$OUTSIDE" ] || tail=" ${FILES:--} outside"
+  echo "s2 $CLASS$UNITS $UNITS $SIZE ${ASK:--} $ASKED$tail" > "$OPS/.run-slot.ticket.$$" && mv -f "$OPS/.run-slot.ticket.$$" "$TICKET"
 }
 ticket
 # A pinned ticket keeps its place by age: one with no rank, from an older copy or local CI (plain "s2", or empty), which no newer ticket
@@ -1629,12 +1665,12 @@ ready_place() {
 ordered_waiters() {
   # the live tickets in the order they take slots, one "<pinned 0|1> <ticket>" a line. A ticket with no rank (local CI's, an older copy's) is a wall
   # no newer ticket passes. Between walls go first the runs that go ahead, past AGED or not, class by class: an org's, then Checks for a PR in the
-  # ready line by its place there, then those that gate a merge, then one for the owner's own ask (a ticket marked ask), then a reviewer's
-  # (<id>-reviewer, -reviewer-spec), so a drafted review is never held behind workers' long runs (Ops, 2 Nov: 9 of 17 waiters were reviewers). Then
-  # the rest. Within each class one past AGED is pinned, so no newer ticket of its class passes it; each small before medium before big, oldest first, a ticket's wait taking a unit off its rank each AGE_STEP and pinning it once it ranks small.
+  # ready line by its place there, then those that gate a merge, then one for the owner's own ask (a ticket marked ask), then a checker's finish-first
+  # run (a ticket marked finish: its PR's last gate, issue 3596), then a checker's (<id>-reviewer, -reviewer-spec, -tester), so a drafted review or
+  # test is never held behind workers' long runs (Ops, 2 Nov: 9 of 17 waiters were reviewers). Then the rest. Within each class one past AGED is pinned, so no newer ticket of its class passes it; each small before medium before big, oldest first, a ticket's wait taking a unit off its rank each AGE_STEP and pinning it once it ranks small.
   # A dead waiter's goes on the way
   local t pid rank ask m p aged k sub seg=0 now ready mt u pin
-  local -a subs=(1 1 1 1 1 1)
+  local -a subs=(1 1 1 1 1 1 1)
   # the tickets' mtimes, one stat call for every ticket, each looked up by a name ls lists, with a stat of its own for a name that stat missed (a ticket
   # that arrived or went between the two reads), instead of a stat a ticket a call (issue 1654); ls alone names the tickets, so a ticket that only the
   # stat read waits for the next look, where pairing by line had shifted the lines and named one ticket twice (PG-3434)
@@ -1653,7 +1689,7 @@ ordered_waiters() {
     read -r _ rank _ _ ask _ 2>/dev/null < "$QUEUE/$t"
     case "$rank" in
       [0-2][1-3]) ;;
-      *) echo "$((seg + 1)) 0 0 00 1 $t"; seg=$((seg + 2)); subs=(1 1 1 1 1 1); continue ;;
+      *) echo "$((seg + 1)) 0 0 00 1 $t"; seg=$((seg + 2)); subs=(1 1 1 1 1 1 1); continue ;;
     esac
     aged=0
     [ $((now - m)) -lt "$AGED" ] || aged=1
@@ -1666,13 +1702,13 @@ ordered_waiters() {
     rank=${rank%?}$u
     case "$rank" in
       1?) rank=0$rank ;;
-      2?) case "${t#*-*-}" in *-reviewer|*-reviewer-spec) rank=21${rank#2} ;; *) rank=2$rank ;; esac ;;
+      2?) case "${t#*-*-}" in *-reviewer|*-reviewer-spec|*-tester) rank=21${rank#2} ;; *) rank=2$rank ;; esac ;;
       *) p=$(ready_place "${t#*-*-}" "$ready"); if [ -n "$p" ]; then rank=1$(printf '%04d' "$p"); else rank=2$rank; fi ;;
     esac
-    # the class: 0 an org's, 1 the ready line, 2 the merge gates, 3 the owner's ask, 4 a reviewer's, 5 the rest
-    case "$rank" in 0*) k=0 ;; 1*) k=1 ;; 20?) k=2 ;; 21?) k=4 ;; *) k=5 ;; esac
-    # an ask ticket ranks as 23<units>, its units aged as above, so a checker's and a worker's sort by those units within the class
-    [ "$k" -lt 4 ] || [ "$ask" != ask ] || { k=3; rank=23${rank: -1}; }
+    # the class: 0 an org's, 1 the ready line, 2 the merge gates, 3 the owner's ask, 4 finish-first, 5 a checker's, 6 the rest
+    case "$rank" in 0*) k=0 ;; 1*) k=1 ;; 20?) k=2 ;; 21?) k=5 ;; *) k=6 ;; esac
+    # an ask ticket ranks as 23<units> and a finish one as 24<units>, their units aged as above, so a checker's and a worker's sort by those units within the class
+    [ "$k" -lt 5 ] || case "$ask" in ask) k=3 rank=23${rank: -1} ;; finish) k=4 rank=24${rank: -1} ;; esac
     sub=${subs[$k]}
     if [ "$aged" = 0 ]; then echo "$seg $k $sub $rank $pin $t"; else echo "$seg $k $((sub + 1)) 00 1 $t"; subs[$k]=$((sub + 2)); fi
   done < <(awk -v q="$QUEUE/" 'FILENAME == ARGV[1] { i = index($0, " "); mt[substr($0, i + 1 + length(q))] = substr($0, 1, i - 1); next } { print $0, mt[$0] }' <(stat "${ST[0]}" "${ST[1]}" "$QUEUE"/* 2>/dev/null) <(ls "$QUEUE" 2>/dev/null | sort -t- -k1,1n)) | sort -s -k1,1n -k2,2n -k3,3n -k4,4 | cut -d' ' -f5,6
@@ -1683,10 +1719,11 @@ first_waiter() {
   # when no run behind it fits, so it starts once its lanes open and is never starved (issue 1216: a pinned 3-unit head kept 11 smaller waiters
   # behind it for 25 minutes with 2 lanes free); with s2, only among the waiters that can take run-slot-2 (builder, 12 Oct: older copies at
   # the head left slot 2 idle)
-  local p t f c held list pc pl mode=${1:-} blocked="" lu holder bh hb
+  local p t f c held list pc pl mode=${1:-} blocked="" lu holder bh hb OUTSIDE PG_HELD
   # the walk's lane units, priority holder and big-set hold read once, so it pays no read a ticket (issue 1654)
   c=$(capacity); held=$(held_units)
   lu=$(lane_units); holder=$(prio_holder) || holder=
+  pg_held PG_HELD
   bh=; big_held && bh=1
   list=$(ordered_waiters)
   while read -r p t; do
@@ -1694,6 +1731,7 @@ first_waiter() {
     f=; read -r f 2>/dev/null < "$QUEUE/$t" || :
     [ "$mode" = s2 ] && [ -z "$f" ] && continue
     set -- $f
+    OUTSIDE=; [ "${8:-}" != outside ] || OUTSIDE=1
     hb=; [ -n "$bh" ] && big_set "${7:-}" && hb=1
     if [ -z "$hb" ] && unit_fits "${2:-22}" "${3:-2}" "${4:-medium}" "${t#*-*-}" "$c" "$held" "" "$lu" "$holder"; then echo "$t"; return; fi
     [ "$p" = 1 ] || continue
@@ -1948,7 +1986,7 @@ free() {
   # give the slot back only while its holder line is still ours; giveBackSlot (packages/scripts/src/playground/give-back.ts) removes the same files, so a file added here goes there too
   if [ -n "$SLOT" ] && [ "$(cut -d' ' -f2 "$SLOT.holder" 2>/dev/null)" = "$$" ]; then
     # the holder line goes first, so a waiter whose mkdir loses to the next taker never reads our dead pid and reclaims that taker's slot (reviewer-ops-load-units, 19 Oct)
-    rm -f "$SLOT.holder" "$SLOT.child" "$SLOT.preempted"
+    rm -f "$SLOT.holder" "$SLOT.child" "$SLOT.preempted" "$SLOT.outside"
     drop "$SLOT"
   fi
   SLOT=""
@@ -2404,15 +2442,48 @@ unit_fits() {
   may_reserve "$1" "$3" "$4" "$r" m ${9+"$9"}
   # the walk's lane units pass through empty, so held_for reads its own only when it needs one, and a call that names none keeps its old cost (issue 1818)
   held_for "$m" "${6:-}" "${7:-0}" h "${8:-}"
-  fits "$h" "$2" $((c - m)) && org_lane "$1" "$c"
+  fits "$h" "$2" $((c - m)) && org_lane "$1" "$c" "$3" && pg_lane "$4"
 }
-# whether a run of rank $1 leaves an org's run its lane within capacity $2: while an org job's window stands (org_window), a run that is not an org's (rank 1x) takes a CPU lane only while another open one stays free after it, so an org's run can always start (the dispatcher, 27 Nov: three firefighting runs waited while three medium Playground runs held load5 at 18 to 24)
+# whether a run for $1 stays within the Playground cap, slots.playgroundRuns (PG_CAP): a run outside it (OUTSIDE, a waiter's from its ticket), room's count, which spawn.sh's slots gate reads for any session's start, and the dashboard's build and the merge train pass, and a Playground run only while fewer than PG_CAP Playground runs hold run-slot to run-slot-4 (issue 3621: checkers' runs outside their lead's turn took load5 to 13.4)
+pg_lane() {
+  [ -z "$OUTSIDE$ROOM_ONLY" ] || return 0
+  case "$1" in ops-dashboard | ops-merge-train) return 0 ;; esac
+  local n=${PG_HELD:-}
+  [ -n "$n" ] || pg_held n
+  [ "$n" -lt "${PG_CAP:-2}" ]
+}
+# sets $1 to how many of run-slot to run-slot-4 a Playground run holds, with builtins alone, after unit_fits's held count has reclaimed the dead holders: each held one but those whose <slot>.outside names its holder line's pid, which an outside run writes as it takes the slot, so a marker an ended run left counts for nothing
+pg_held() {
+  local s c=0 pid o
+  for s in run-slot run-slot-2 run-slot-3 run-slot-4; do
+    [ -d "$OPS/$s" ] || continue
+    pid= o=
+    read -r _ pid _ 2>/dev/null < "$OPS/$s.holder"
+    read -r o 2>/dev/null < "$OPS/$s.outside"
+    [ -n "$pid" ] && [ "$o" = "$pid" ] || c=$((c + 1))
+  done
+  printf -v "$1" '%s' "$c"
+}
+# whether a run of rank $1 and size $3 leaves an org's run its lane within capacity $2: while an org job's window stands (org_window), a run that is not an org's (rank 1x) takes a CPU lane only while another open one stays free after it, so an org's run can always start (the dispatcher, 27 Nov: three firefighting runs waited while three medium Playground runs held load5 at 18 to 24); a small run may take that last lane while no org run waits, since it holds it only minutes (the dispatcher, 11 Dec, PG-3520: a medium head waited 2723 s on an idle queue)
 org_lane() {
   local s n=0
   case "$1" in 1?) return 0 ;; esac
   org_window || return 0
   for s in run-slot run-slot-2 run-slot-3 run-slot-4; do [ -d "$OPS/$s" ] && n=$((n + 1)); done
-  [ $(($2 / 2 - n)) -ge 2 ]
+  [ $(($2 / 2 - n)) -ge 2 ] && return 0
+  [ "$3" = small ] && [ $(($2 / 2 - n)) -ge 1 ] && ! org_waits
+}
+# whether a live waiter's ticket in the queue is an org's run (rank 1x), read as ordered_waiters reads a ticket's rank and its pid's life
+org_waits() {
+  local t r pid
+  for t in "$QUEUE"/*; do
+    r=
+    read -r _ r _ 2>/dev/null < "$t" || continue
+    case "$r" in 1?) ;; *) continue ;; esac
+    pid=${t##*/}; pid=${pid#*-}; pid=${pid%%-*}
+    alive "$pid" && return 0
+  done
+  return 1
 }
 # whether a touched set of $1 files waits (PG-3482, 10 Dec 14:09Z: four sets of 155 to 192 files started together over the cores and each went red on time bounds after about 1,650 s): a set of BIG_SET files or more, while another such set holds a CPU slot and load5 reads over the core count (clone_brake's); a smaller set, a run that names none, and any set at load5 at or under the cores go as before
 # whether a live holder of a CPU slot names a big set while load5 reads over the cores
@@ -2815,6 +2886,9 @@ fi
 
 # slots.peers, one folder a line, read once here since held_units runs in a subshell; a reader that cannot answer counts no peer
 PEERS=$(setting slots.peers 2>/dev/null | python3 -I -c 'import json, sys; [print(p) for p in json.load(sys.stdin) if isinstance(p, str)]' 2>/dev/null)
+# slots.playgroundRuns, read once here as PEERS is, and 2 when the reader cannot answer
+PG_CAP=$(setting slots.playgroundRuns 2>/dev/null)
+case "$PG_CAP" in [1-4]) ;; *) PG_CAP=2 ;; esac
 # read here, in the main shell, so every walk's subshell inherits the window and reads it again only at its turn
 org_window || :
 [ -n "$HEAD_ONLY" ] && { first_waiter; exit 0; }
@@ -2851,7 +2925,8 @@ if [ -n "$CAN_TAKE" ]; then
   FILES=
   if [ -n "$CAN_TICKET" ]; then
     rank="" UNITS="" SIZE=""
-    read -r _ rank UNITS SIZE _ _ FILES _ 2>/dev/null < "$QUEUE/$CAN_TICKET"
+    read -r _ rank UNITS SIZE _ _ FILES OUTSIDE _ 2>/dev/null < "$QUEUE/$CAN_TICKET"
+    [ "$OUTSIDE" = outside ] && OUTSIDE=1 || OUTSIDE=
     case "$rank" in [0-2][1-3]) CLASS=${rank%?} ;; *) CLASS=2 ;; esac
     case "$UNITS" in 1 | 2 | 3) ;; *) UNITS=2 SIZE=medium ;; esac
     # the ticket's own wait, its ask's time_ns in its name, so a small one past the backlog line answers for the hold the queue holds it under (issue 1417); a session-name ask has no wait to read and reads as fresh
@@ -2869,8 +2944,11 @@ if [ -n "$CAN_TAKE" ]; then
   fi
   reclaim "$OPS/$CAN_TAKE"
   [ ! -d "$OPS/$CAN_TAKE" ] && slot_open "$CAN_TAKE" && ! burst_held > /dev/null || exit 1
-  unit_fits "$CLASS$UNITS" "$UNITS" "$SIZE" "$WHO"
-  exit
+  unit_fits "$CLASS$UNITS" "$UNITS" "$SIZE" "$WHO" && exit 0
+  rc=$?
+  # the Playground cap names itself for slot_stuck, as the focus and big-set holds do, read after unit_fits has reclaimed the dead holders
+  pg_lane "$WHO" || echo "run-slot.sh: held by the Playground cap: $PG_CAP Playground runs hold run-slot to run-slot-4 (slots.playgroundRuns)" >&2
+  exit "$rc"
 fi
 
 WAIT_FROM=$SECONDS FAT=0 HAT=0 QAT=0 UAT=0 BAT=0 SAT=0
@@ -2912,7 +2990,8 @@ while :; do
   if [ "$HEAD" = 0 ] && [ "$S2" = 0 ]; then
     if [ "$waited" -ge "$QAT" ]; then
       pos=$(ordered_waiters | cut -d' ' -f2 | grep -nxF "${TICKET##*/}" | cut -d: -f1)
-      echo "run-slot.sh: queued behind $(( ${pos:-1} - 1 )) waiter(s) ahead of it in the queue's order" >&2
+      # the queue's walk passes over a Playground run the cap holds, so its line names the cap rather than the waiters ahead
+      if pg_lane "$WHO"; then echo "run-slot.sh: queued behind $(( ${pos:-1} - 1 )) waiter(s) ahead of it in the queue's order" >&2; else echo "run-slot.sh: waiting for one of the $PG_CAP Playground runs that hold run-slot to run-slot-4 (slots.playgroundRuns) to end" >&2; fi
       QAT=$(((waited / 300 + 1) * 300))
     fi
     nap
@@ -2927,7 +3006,10 @@ while :; do
   c=$(capacity)
   if ! unit_fits "$CLASS$UNITS" "$UNITS" "$SIZE" "$WHO" "$c"; then
     m=$(may_reserve "$CLASS$UNITS" "$SIZE" "$WHO" "$(reserve "$c")")
-    if [ "$waited" -ge "$UAT" ]; then echo "run-slot.sh: waiting for $UNITS free load units ($SIZE; $(held_for "$m") of $c held)" >&2; UAT=$(((waited / 300 + 1) * 300)); fi
+    if [ "$waited" -ge "$UAT" ]; then
+      if pg_lane "$WHO"; then echo "run-slot.sh: waiting for $UNITS free load units ($SIZE; $(held_for "$m") of $c held)" >&2; else echo "run-slot.sh: waiting for one of the $PG_CAP Playground runs that hold run-slot to run-slot-4 (slots.playgroundRuns) to end" >&2; fi
+      UAT=$(((waited / 300 + 1) * 300))
+    fi
     sleep "$POLL"
     continue
   fi
@@ -2955,6 +3037,7 @@ while :; do
     fi
     if mkdir "$OPS/$s" 2>/dev/null; then
       SLOT="$OPS/$s"
+      if [ -n "$OUTSIDE" ]; then echo "$$" > "$SLOT.outside"; else rm -f "$SLOT.outside"; fi
       echo "$WHO $$ $(date -u +%FT%TZ) $UNITS $SIZE${FILES:+ $FILES}" > "$SLOT.holder"
       [ -n "$TICKET" ] && rm -f "$TICKET" && TICKET=""
       break 2
