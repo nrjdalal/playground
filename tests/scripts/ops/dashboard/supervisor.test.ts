@@ -887,9 +887,9 @@ describe("the supervisor's roll target", () => {
 
   test("is empty within the limit when git never answers, the line logged and the hung git stopped by its own process group", async () => {
     const dir = join(scratch, "hung-git")
-    const pid = join(dir, "pid")
-    await Bun.write(join(dir, "bin", "git"), `#!/bin/sh\necho $$ > ${pid}\nsleep 600\n`)
-    chmodSync(join(dir, "bin", "git"), 0o755)
+    const stub = join(dir, "bin", "git")
+    await Bun.write(stub, `#!/bin/sh\nsleep 600 &\nwait\n`)
+    chmodSync(stub, 0o755)
     const log = join(dir, "supervisor.log")
     const started = Date.now()
     const proc = Bun.spawn(
@@ -913,8 +913,9 @@ describe("the supervisor's roll target", () => {
     expect(await Bun.file(log).text()).toBe(
       "net-git: git ls-remote gave no answer in 1s, so it was stopped\n",
     )
-    const stub = Number((await Bun.file(pid).text()).trim())
-    expect(() => process.kill(stub, 0)).toThrow()
+    // a read of every process's command line, since a loaded run's limit can stop the stub before a pid file of its own is written (#3215)
+    const left = Bun.spawnSync(["ps", "-A", "-o", "args="]).stdout.toString()
+    expect(left.split("\n").filter((line) => line.includes(stub))).toEqual([])
   }, 15_000)
 })
 
