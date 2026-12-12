@@ -2,7 +2,7 @@ import { describe, expect, setDefaultTimeout, test } from "bun:test"
 import { mkdirSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 
-import { SCRIPT, WAITING, machine, runSlot, stop } from "./run-slot-fake"
+import { SCRIPT, WAITING, dockerMachine, machine, runSlot, stop } from "./run-slot-fake"
 
 // a check waits on its run's exit or a line it prints, so the timeout only catches a hang
 setDefaultTimeout(60_000)
@@ -101,6 +101,22 @@ describe("a run-slot call made inside a lane's run (RUN_SLOT_HELD)", () => {
     ])
     expect(err).toMatch(/holds run-slot-clone\n/)
     expect(err).not.toMatch(NESTED)
+  })
+
+  test("leaves a docker build to run-slot-docker and its capped builder", async () => {
+    const m = dockerMachine()
+    m.hold("run-slot-3", 1, "small")
+    writeFileSync(join(m.ops, "run-slot-3.child"), `${GROUP}\n`)
+    const err = await nested(m, `${join(m.ops, "run-slot-3")} ${process.pid}`, [
+      "worker-a",
+      "--",
+      "docker",
+      "compose",
+      "build",
+      "api",
+    ])
+    expect(err).not.toMatch(NESTED)
+    expect(m.dockerCalls().some((c) => /^BUILDX_BUILDER=\S+ compose build api/.test(c))).toBe(true)
   })
 
   test("leaves a --model-bound call to its own model lane", async () => {
