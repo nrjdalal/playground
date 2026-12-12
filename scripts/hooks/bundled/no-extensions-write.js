@@ -9889,7 +9889,7 @@ async function record2(cmd, name, args, env) {
   for (const r of cmd.redirects) {
     if (r.op !== ">" && r.op !== ">>" && r.op !== ">|")
       continue;
-    const path = r.target && pathOf(r.target, env);
+    const path = r.target && pathOf(env.hold?.(r.target, cmd, env) ?? r.target, env);
     if (!path)
       continue;
     const stdout = r.fd === "" || r.fd === "1" || r.fd === "&";
@@ -9901,7 +9901,7 @@ async function record2(cmd, name, args, env) {
   const input = await stdinOf(cmd, env);
   const append = args.some((a) => a.value === "-a" || a.value === "--append");
   for (const a of args) {
-    const path = a.value.startsWith("-") ? undefined : pathOf(a, env);
+    const path = a.value.startsWith("-") ? undefined : pathOf(env.hold?.(a, cmd, env) ?? a, env);
     if (path)
       env.files.set(path, held2(append ? join5([await existing(path, env), input]) : input));
   }
@@ -11923,12 +11923,11 @@ function awkRedirects(program) {
   }
   return false;
 }
-var AWK_LEAD = /^\s*\/(?:[^\\/"[\n]|\\.)*\/(?=\s*(?:\{|$))/;
 var AWK_MATCH = /~\s*(?:\/(?:[^\\/"[\n]|\\.)*\/|"[^"\\\n]*")/g;
 function awkPipe(program) {
   if (!program.includes("|"))
     return false;
-  const rest = program.replace(AWK_LEAD, " ").replace(AWK_MATCH, " ");
+  const rest = program.replace(AWK_PATTERN, "$1$2RE").replace(AWK_MATCH, " ");
   return /[/#\\]/.test(rest) || /["|]/.test(rest.replace(/"[^"\n]*"/g, "S"));
 }
 function awkPrinted(program) {
@@ -12058,7 +12057,10 @@ var sedBracket = (d) => String.raw`\[\^?\]?[^\]${d}[\n]*\]`;
 var sedBody = (d) => String.raw`(?:[^${d}\\\n[]|\\.|${sedBracket(d)})*${d}`;
 var sedSub = (d) => String.raw`s${d}${sedBody(d)}((?:[^${d}\\\n]|\\.)*${d})`;
 var SED_ADDRESS = String.raw`(?:\d+|\$|/${sedBody("/")})`;
-var sedItem = (d) => String.raw`[ \t]*(?:${SED_ADDRESS}(?:[ \t]*,[ \t]*(?:${SED_ADDRESS}|[+~]\d+))?[ \t]*!?[ \t]*)?(?:[=dlnNpPqQ]|${sedSub(d)}[giImMp0-9]*)[ \t]*`;
+var SED_RANGE = String.raw`(?:${SED_ADDRESS}(?:[ \t]*,[ \t]*(?:${SED_ADDRESS}|[+~]\d+))?[ \t]*!?[ \t]*)?`;
+var SED_COMMAND = "[=dlnNpPqQgGhHx]";
+var SED_BLOCK = String.raw`\{(?:[ \t]*${SED_RANGE}${SED_COMMAND}[ \t]*;?)+[ \t]*\}`;
+var sedItem = (d) => String.raw`[ \t]*${SED_RANGE}(?:${SED_COMMAND}|${SED_BLOCK}|${sedSub(d)}[giImMp0-9]*)[ \t]*`;
 var SED_SCRIPT = SED_DELIMITERS.map((d) => new RegExp(String.raw`^${sedItem(d)}(?:[;\n]${sedItem(d)})*;?$`));
 var SED_STEPS = SED_DELIMITERS.map((d) => new RegExp(String.raw`${sedItem(d)}(?:[;\n]|$)`, "y"));
 function sedReadScripts(args) {

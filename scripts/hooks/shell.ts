@@ -4577,7 +4577,8 @@ async function outputs(cmds: Command[], env: Env): Promise<Text> {
 async function record(cmd: Command, name: string, args: Word[], env: Env): Promise<void> {
   for (const r of cmd.redirects) {
     if (r.op !== ">" && r.op !== ">>" && r.op !== ">|") continue
-    const path = r.target && pathOf(r.target, env)
+    // a target through a steady variable (`env.hold`) lands where a later read through it looks
+    const path = r.target && pathOf(env.hold?.(r.target, cmd, env) ?? r.target, env)
     if (!path) continue
     const stdout = r.fd === "" || r.fd === "1" || r.fd === "&"
     const out = stdout
@@ -4589,7 +4590,7 @@ async function record(cmd: Command, name: string, args: Word[], env: Env): Promi
   const input = await stdinOf(cmd, env)
   const append = args.some((a) => a.value === "-a" || a.value === "--append")
   for (const a of args) {
-    const path = a.value.startsWith("-") ? undefined : pathOf(a, env)
+    const path = a.value.startsWith("-") ? undefined : pathOf(env.hold?.(a, cmd, env) ?? a, env)
     if (path) env.files.set(path, held(append ? join([await existing(path, env), input]) : input))
   }
 }
