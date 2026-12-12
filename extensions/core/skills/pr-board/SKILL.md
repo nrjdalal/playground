@@ -59,3 +59,7 @@ Write the check with each value inline, as `head 1a2b3c4 · draft false · CLEAN
 On a go, merge at that head alone: `gh pr merge <n> --repo <repo> --squash --match-head-commit <sha>`. A PR on the factory's own repo merges through `bun run pr:merge <n>` instead (the **gate** rule). On any other value, merge nothing and report the check line up the chain.
 
 Done when the PR reads `MERGED` at that sha and step 1 has refreshed the board, or the check line that stopped it has gone up the chain.
+
+## Keep the skills learning
+
+When you get past a hurdle this skill did not foresee, find a fix, or find a faster way, tell the `dispatcher` session: `SendMessage` to `dispatcher` with what happened, what worked, and which section it belongs in, in a few plain lines. When `ListAgents` lists no `dispatcher` session, end your report with the finding instead, so the owner can pass it on. A finding never carries a token, a secret or anyone's details.
