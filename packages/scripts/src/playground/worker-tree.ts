@@ -21,8 +21,12 @@ export const workerTree = (main: string, name: string): { tree: string } | { err
   return { tree }
 }
 
+// spawn.sh's argv for a worker, started --in the worktree cut gives it, or why it has none.
 export const workerArgv = (
   argv: string[],
-  _main: string,
-  _cut = workerTree,
-): { argv: string[] } | { error: string } => ({ argv })
+  main: string,
+  cut = workerTree,
+): { argv: string[] } | { error: string } => {
+  const made = cut(main, argv[1]!)
+  return "error" in made ? made : { argv: [...argv, "--in", made.tree] }
+}

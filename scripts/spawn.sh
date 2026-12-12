@@ -1743,7 +1743,7 @@ case "$MODE" in
       fi
     }
     [ -d "$DIR" ] || { trail; refuse "$DIR is not a folder${branch:+, and its branch is $branch}: $(way_back "$DIR")"; }
-    # A building worker, one whose roster row names a branch, resumes in a worktree of the main checkout only on that branch, since a worker sent to a new worktree drifts back to its start folder at each resume; one that started in the main checkout itself resumes there with a warning until it ends, and a folder outside the main checkout, an org's, resumes as it is.
+    # A building worker, one whose roster row names a branch, resumes in a worktree of the main checkout only on that branch, since a worker sent to a new worktree drifts back to its start folder at each resume; one that started in the main checkout itself resumes there with a warning until it ends, and a folder outside the main checkout, an org's, resumes as it is, as does a worktree on no branch, mid-rebase or detached.
     want=
     [ "$ROLE" = worker ] && want=$(roster_field "$NAME" branch)
     if [ -n "$want" ]; then
@@ -1754,8 +1754,8 @@ case "$MODE" in
         echo "spawn.sh: $NAME resumes in the main checkout $main, where a building worker starts no more; at its next stop start it afresh in its own worktree: $fresh" >&2
       elif [[ $real == "$main/.claude/worktrees/"* ]]; then
         have=$(git -C "$real" branch --show-current 2>/dev/null) || have=
-        [ "$have" = "$want" ] ||
-          refuse "$DIR is on ${have:-no branch}, and $NAME's roster row names $want, so a resume there works on the wrong branch: start it afresh in its own worktree, $fresh"
+        [ -z "$have" ] || [ "$have" = "$want" ] ||
+          refuse "$DIR is on $have, and $NAME's roster row names $want, so a resume there works on the wrong branch: start it afresh in its own worktree, $fresh"
       fi
     fi
     # The main rule keeps every session from building or committing in the main checkout, so a session that ran elsewhere never moves into it; one that started there, as spawn.sh worker started every worker before a building worker took a worktree of its own, keeps resuming there.
