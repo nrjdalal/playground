@@ -137,6 +137,27 @@ describe("a building worker resumes only on its roster row's branch", () => {
     expect(r.code).toBe(0)
   })
 
+  // a worker the restart caught mid-rebase, mid-bisect or on a detached HEAD is on no branch, not on another one
+  test("a worktree on no branch passes", async () => {
+    const { main, tree } = checkout("PG-2-new")
+    const git = (...args: string[]) =>
+      Bun.spawnSync([
+        "git",
+        "-C",
+        tree,
+        "-c",
+        "user.name=t",
+        "-c",
+        "user.email=t@example.test",
+        ...args,
+      ])
+    git("commit", "-q", "--allow-empty", "-m", "c")
+    git("checkout", "-q", "--detach")
+    const r = await resume(tree, { branch: "PG-2-new" }, main)
+    expect(r.err).toBe("")
+    expect(r.code).toBe(0)
+  })
+
   test("a row with no branch passes", async () => {
     const { main, tree } = checkout("PG-1-old")
     const r = await resume(tree, {}, main)

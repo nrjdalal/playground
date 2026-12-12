@@ -20,3 +20,9 @@ export const workerTree = (main: string, name: string): { tree: string } | { err
   firstEnv(tree)
   return { tree }
 }
+
+export const workerArgv = (
+  argv: string[],
+  _main: string,
+  _cut = workerTree,
+): { argv: string[] } | { error: string } => ({ argv })

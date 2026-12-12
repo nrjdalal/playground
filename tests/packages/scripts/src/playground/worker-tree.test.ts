@@ -3,7 +3,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "no
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
-import { workerTree } from "../../../../../packages/scripts/src/playground/worker-tree"
+import { workerArgv, workerTree } from "../../../../../packages/scripts/src/playground/worker-tree"
 
 const scratch = mkdtempSync(join(tmpdir(), "worker-tree-"))
 afterAll(() => rmSync(scratch, { force: true, recursive: true }))
@@ -54,5 +54,20 @@ describe("workerTree", () => {
       "abc123-worker has no worktree to start in: ",
     )
     expect(existsSync(join(main, ".claude", "worktrees", "abc123-worker"))).toBe(false)
+  })
+})
+
+describe("workerArgv", () => {
+  const argv = ["worker", "abc123-worker", "b.md", "--title", "t"]
+
+  test("starts the worker --in the worktree cut gives it", () => {
+    const cut = (main: string, name: string) => ({ tree: join(main, ".claude", "worktrees", name) })
+    expect(workerArgv(argv, "/m", cut)).toEqual({
+      argv: [...argv, "--in", "/m/.claude/worktrees/abc123-worker"],
+    })
+  })
+
+  test("hands back why, and no argv, when the cut fails", () => {
+    expect(workerArgv(argv, "/m", () => ({ error: "no canary" }))).toEqual({ error: "no canary" })
   })
 })
