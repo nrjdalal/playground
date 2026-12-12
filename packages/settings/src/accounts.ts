@@ -91,7 +91,7 @@ export const accountSettings = defineSettings({
   "usage.startPolicy": {
     default: "",
     description:
-      "The account every start and resume takes until its end (until): ops-session-resume writes it as the workers' and the dispatcher's side at its next pass, over the side it kept, while the account has room and no limit holds it; empty for none.",
+      "The account every start and resume takes until its end (until): ops-session-resume writes it as the workers' and the dispatcher's side at its next pass, over the side it kept, while no usage limit holds the account; empty for none.",
     schema: z.union([
       z.strictObject({ account: email, until: z.string().datetime({ offset: true }) }),
       z.literal(""),

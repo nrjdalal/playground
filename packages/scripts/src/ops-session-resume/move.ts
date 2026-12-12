@@ -42,7 +42,7 @@ export function movePlan(
   holds: Hold[],
   now: Date,
   prior?: string,
-  _startPolicy?: { account: string; until: string } | "",
+  startPolicy?: { account: string; until: string } | "",
 ): MovePlan {
   const lc = (account?: string) => account?.toLowerCase()
   const line = now.getTime() + MOVE_MIN_MS
@@ -54,6 +54,11 @@ export function movePlan(
   for (const h of holds) hold(h.account, h.until === null ? Infinity : Date.parse(h.until))
   const free = accounts.filter((a) => a.room && !held.has(lc(a.email)!)).map((a) => a.email)
   const kept = accounts.find((a) => lc(a.email) === lc(prior) && !held.has(lc(a.email)!))?.email
+  const named =
+    startPolicy && now.getTime() < Date.parse(startPolicy.until)
+      ? accounts.find((a) => lc(a.email) === lc(startPolicy.account) && !held.has(lc(a.email)!))
+          ?.email
+      : undefined
   const plan: MovePlan = { asks: [], checks: [], moves: [], sides: {}, waits: [] }
   const waiting = new Map<string, string[]>()
   const wait = (session: Mover) =>
@@ -62,7 +67,7 @@ export function movePlan(
   for (const session of sessions.filter((s) => !s.pinned)) {
     let where = session.account
     if (held.has(lc(session.account)!)) {
-      const to = free.find((a) => lc(a) === lc(kept)) ?? free[0]
+      const to = free.find((a) => lc(a) === lc(named ?? kept)) ?? free[0]
       if (!to) wait(session)
       else {
         const move = { from: lc(session.account)!, name: session.name, to }
@@ -74,9 +79,11 @@ export function movePlan(
   }
   const most = Math.max(0, ...accounts.map((a) => count.get(lc(a.email)!) ?? 0))
   const workers =
-    kept ?? (most ? accounts.find((a) => count.get(lc(a.email)!) === most)?.email : undefined)
+    named ??
+    kept ??
+    (most ? accounts.find((a) => count.get(lc(a.email)!) === most)?.email : undefined)
   const dispatcher =
-    free.find((a) => lc(a) !== lc(workers)) ?? free.find((a) => lc(a) === lc(workers))
+    named ?? free.find((a) => lc(a) !== lc(workers)) ?? free.find((a) => lc(a) === lc(workers))
   plan.sides = { ...(dispatcher ? { dispatcher } : {}), ...(workers ? { workers } : {}) }
   for (const session of sessions.filter((s) => s.pinned)) {
     const isHeld = held.has(lc(session.account)!)
@@ -389,6 +396,7 @@ export async function moveCycle(options: {
     holdsOf(limits, screens, accountOf),
     now,
     (await readSides(ops, now))?.workers,
+    accountSettings.get(policy.settings, "usage.startPolicy"),
   )
   // a dry run makes no call, so it prints each pinned move with the check it waits on
   const got = options.dryRun
