@@ -499,10 +499,16 @@ describe("restore resumes the herdr sessions its resume files list", () => {
     ])
   })
 
+  // worker-c and worker-d stay live in the next two rows, so each resumes worker-a alone: three resumes went past the 40 s limit in a loaded batch (#3535)
+  const othersLive = [
+    { name: "worker-c", pid: 5100 },
+    { name: "worker-d", pid: 5101 },
+  ]
+
   test("under inscope it reads the roster roster.ts writes, ~/.claude's", async () => {
     const r = await spawn(
       ["restore"],
-      [],
+      othersLive,
       {
         CLAUDE_CONFIG_DIR: "/no/such/inscope/dir",
         INSCOPE_CCD: "/no/such/inscope/dir",
@@ -519,7 +525,7 @@ describe("restore resumes the herdr sessions its resume files list", () => {
   test("a resume that fails is named and the run exits 1", async () => {
     const r = await spawn(
       ["restore"],
-      [],
+      othersLive,
       { ROSTER_JSON: roster, FAKE_HERDR_RUN_FAIL: "1" },
       undefined,
       undefined,
