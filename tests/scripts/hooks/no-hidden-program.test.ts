@@ -56,6 +56,7 @@ describe("a program name that is not one plain name is refused, naming the fix",
     "sem -j 2 echo hi",
     "sem --wait",
     "env_parallel echo ::: a",
+    "export X=1; parallel echo ::: a",
   ])("%s passes", async (command) => {
     expect(await check(call(command), {})).toBeUndefined()
   })

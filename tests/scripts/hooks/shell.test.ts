@@ -582,6 +582,21 @@ describe("script and parallel read as the program they run", () => {
     ],
     ["a --command prefix with its text apart", "script --com 'touch f' /dev/null", "sh -c touch f"],
     ["a word after moreutils' leading --", "parallel -- true 'touch f'", "sh -c touch f"],
+    [
+      "script's -c past a -- that is -B's value",
+      "script /dev/null -B -- -c 'touch f'",
+      "sh -c touch f",
+    ],
+    [
+      "script's -c past a -- that is --log-in's value",
+      "script /dev/null --log-in -- -c 'touch f'",
+      "sh -c touch f",
+    ],
+    [
+      "script's last -c past a -- that is the first -c's text",
+      "script -c -- -c 'touch f' /dev/null",
+      "sh -c touch f",
+    ],
   ])("%s", (_, line, want) => {
     expect(all(line)).toContain(want)
   })
@@ -628,6 +643,9 @@ describe("script and parallel read as the program they run", () => {
     ["an info option with no template", "parallel --version", []],
     ["sem's command", "sem -j 2 'touch f'", ["sh -c touch f ?"]],
     ["sem's wait with no command", "sem --wait", []],
+    ["parallel's --wait, which reads stdin's lines as commands", "parallel --wait", ["?"]],
+    ["parallel's --wait with a source", "parallel --wait ::: 'touch f'", ["?"]],
+    ["an info option with a source after it", "parallel --version ::: 'touch f'", ["?"]],
     ["env_parallel's template", "env_parallel touch ::: a", ["sh -c touch ?"]],
   ])("%s", (_, line, want) => {
     expect(via(line)).toEqual(want)

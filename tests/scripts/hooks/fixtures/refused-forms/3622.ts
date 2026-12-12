@@ -58,6 +58,27 @@ export const groups: Group[] = [
       ["a kill by name sem runs", "sem pkill node"],
       ["a kill by name in sem's template after a jobs option", "sem -j 2 'pkill node'"],
       ["a kill by name env_parallel's template runs", "env_parallel pkill ::: node"],
+      [
+        "a kill by name in script's -c past a -- that is -B's value",
+        "script /dev/null -B -- -c 'pkill node'",
+      ],
+      [
+        "a kill by name in script's -c past a -- that is -E's value",
+        "script /dev/null -E -- -c 'pkill node'",
+      ],
+      [
+        "a kill by name in script's -c past a -- that is --log-in's value",
+        "script /dev/null --log-in -- -c 'pkill node'",
+      ],
+      [
+        "a kill by name in script's -c past a -- that ends a flag cluster's value",
+        "script /dev/null -qB -- -c 'pkill node'",
+      ],
+      [
+        "a kill by name in script's last -c past a -- that is the first -c's text",
+        "script -c -- -c 'pkill node' /dev/null",
+      ],
+      ["a kill by name piped into parallel --wait", "echo 'pkill node' | parallel --wait"],
     ],
   },
   {
@@ -88,6 +109,17 @@ export const groups: Group[] = [
       ["options -J reads from a profile", "parallel -J prof true ::: a"],
       ["options --profile reads from a profile", "parallel --profile prof true ::: a"],
       ["options the PARALLEL variable hands parallel", "PARALLEL='--ssh x' parallel true ::: a"],
+      [
+        "options a PARALLEL exported earlier on the line hands parallel",
+        "export PARALLEL='--rpl x'; parallel true ::: a",
+      ],
+      [
+        "options a PARALLEL set and then exported earlier on the line hands parallel",
+        "PARALLEL='--rpl x'; export PARALLEL; parallel true ::: a",
+      ],
+      ["options a PARALLEL set earlier on the line hands sem", "PARALLEL=x; sem true"],
+      ["a program parallel --wait runs from its source", "parallel --wait ::: 'pkill node'"],
+      ["a program piped into env_parallel --wait", "echo 'pkill node' | env_parallel --wait"],
     ],
   },
   {
