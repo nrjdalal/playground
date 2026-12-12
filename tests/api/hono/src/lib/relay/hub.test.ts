@@ -54,7 +54,7 @@ describe("the relay's hub", () => {
     const hub = createHub({ id: () => ID, now: () => AT })
     const socket = mac()
     hub.attach("u1", socket)
-    const paired = hub.pair("u1", "owner", KEY)
+    const paired = hub.pair("u1", "owner", { key: KEY })
     expect(socket.sent.map((frame) => JSON.parse(frame))).toEqual([
       { at: AT.toISOString(), id: ID, key: KEY, login: "owner", type: "pair" },
     ])
@@ -265,7 +265,7 @@ describe("the relay's hub across instances", () => {
         setTimeout(() => holder.answer("u1", answer(id, "held")), 5)
       },
     })
-    const got = await other.pair("u1", "owner", KEY)
+    const got = await other.pair("u1", "owner", { key: KEY })
     expect(got.type === "response" && Buffer.from(got.body, "base64").toString()).toBe("held")
     expect(frames).toMatchObject([{ key: KEY, login: "owner", type: "pair" }])
   })

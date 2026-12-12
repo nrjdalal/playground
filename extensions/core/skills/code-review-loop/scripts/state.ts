@@ -6,6 +6,8 @@ import { join, relative, dirname, basename, isAbsolute } from "node:path"
 
 export const VERDICT =
   /^##\s*Review(?:Bot)?\s*·\s*round\s+(\d+):\s*(\d)\/5\s+at\s+`?([0-9a-f]{7,40})/i
+// A verdict header's opening alone, which VERDICT must then read whole, as packages/config/src/verdicts.ts reads it.
+const VERDICT_HEAD = /^##\s*(Review(?:Bot)?)\s*·\s*round\s+(\d+)/i
 // A reviewer's inline signature: ReviewBot, or ZeroStarter's plain Review · round <r>.
 export const SIGNED = /ReviewBot|\bReview\s*·\s*round\s+\d/
 export const WAIT_SECONDS = 300
@@ -221,6 +223,15 @@ export const io = {
 export const verdictOf = (body: string | null | undefined): [number, number, string] | null => {
   const m = VERDICT.exec((body || "").replace(/^\s+/, "").split("\n", 1)[0]!)
   return m ? [Number(m[1]), Number(m[2]), m[3]!.toLowerCase()] : null
+}
+
+// The report for a verdict header with no score on its own line, null for any other comment.
+export const malformedOf = (body: string | null | undefined): string | null => {
+  const line = (body || "").replace(/^\s+/, "").split("\n", 1)[0]!.trim()
+  const head = VERDICT_HEAD.exec(line)
+  if (!head || VERDICT.test(line)) return null
+  const [opening, name, round] = head
+  return `malformed verdict: \`${opening}\` has no \`: <s>/5 at <sha7>\` on its header line, so no gate reads it; repost it as one line: \`## ${name} · round ${round}: <s>/5 at <sha7> · ...\``
 }
 
 export const latestVerdict = (
@@ -684,6 +695,11 @@ export const cmdPr = async (repo: string, n: string): Promise<void> => {
     )
   }
   const since = comment ? ((comment as Json).createdAt as string) : null
+  for (const c of comments) {
+    const report =
+      (c.author || {}).login === me && !(since && c.createdAt <= since) && malformedOf(c.body)
+    if (report) console.log(`MALFORMED ${c.url}: ${report}`)
+  }
   const others = saidSince(comments, pr.reviews.nodes as Json[], since)
   console.log(`said since the verdict: ${others.length}`)
   for (const [at, who, line] of others) {
@@ -1611,7 +1627,8 @@ const USAGE = `A PR's review state, read from GitHub and git each time, with no 
 
 A verdict is a comment by this gh account whose first line is
 \`## ReviewBot · round <r>: <s>/5 at <sha7>\`, the line \`bun run pr:merge\` reads; it reads
-ZeroStarter's plain \`## Review · round <r>\` the same way.`
+ZeroStarter's plain \`## Review · round <r>\` the same way. A header with no score on that line
+is no verdict: pr prints it as MALFORMED <url>, asking for a repost in the one-line form.`
 
 const main = async (argv: string[]): Promise<void> => {
   const cmd = argv[0] === undefined ? "" : argv[0]!

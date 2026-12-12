@@ -314,7 +314,7 @@ export async function worktreesOf(
   for (const cwd of cwds) {
     const top = await git(cwd, ["rev-parse", "--show-toplevel"])
     if (!top) continue
-    // Every session starts in the main checkout (its git dir is the common one), so what sits there untracked is not this session's work.
+    // The main checkout (its git dir is the common one) is every session's shared folder, so what sits there untracked is not this session's work.
     const [gitDir, commonDir] = (
       (await git(top, ["rev-parse", "--path-format=absolute", "--git-dir", "--git-common-dir"])) ??
       ""

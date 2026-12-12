@@ -1,4 +1,4 @@
-import { isBotLogin, pairKeySchema } from "@packages/message"
+import { boxKeySchema, isBotLogin, pairKeySchema } from "@packages/message"
 import { z } from "zod"
 
 export { RELAY_PREFIX } from "@packages/message"
@@ -143,9 +143,14 @@ export const relayBotSchema = z.strictObject({
 })
 export type RelayBotRead = z.infer<typeof relayBotSchema>
 
-// The hub's pair request to this Mac: the owner's browser's public key, which waits on the Mac until the owner approves it there, with the same fresh id and time as a request.
+// A signature by the browser's paired key, base64url as WebCrypto's ECDSA P-256 makes it.
+const relaySigSchema = z.string().min(1).max(128)
+
+// The hub's pair request to this Mac: the owner's browser's public key, which waits on the Mac until the owner approves it there, with the same fresh id and time as a request, and its box key with the key's signature over it, which a browser or hub made before the box key leaves out.
 export const relayPairSchema = z.strictObject({
   at: z.iso.datetime(),
+  box: boxKeySchema.optional(),
+  boxSig: relaySigSchema.optional(),
   id: z.uuid(),
   key: pairKeySchema,
   login: z.string().min(1).max(64),
@@ -162,7 +167,7 @@ export const relayWriteSchema = z.strictObject({
   login: z.string().min(1).max(64),
   method: z.literal("POST"),
   path: z.string().min(1).max(2048),
-  sig: z.string().min(1).max(128),
+  sig: relaySigSchema,
   type: z.literal("write"),
 })
 export type RelayWrite = z.infer<typeof relayWriteSchema>

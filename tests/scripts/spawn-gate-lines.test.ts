@@ -1,5 +1,5 @@
 import { describe, expect, setDefaultTimeout, test } from "bun:test"
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
@@ -12,7 +12,7 @@ setDefaultTimeout(40_000)
 describe("the capacity gate refuses and spawns nothing", () => {
   // the owner's rule keeps the load under the line, the cores times its multiplier, so an idle CPU no longer lets a start past a load at or over it.
   describe("the core count", () => {
-    test("a load over the line refuses while the CPU is mostly idle, and never reads the CPU", async () => {
+    test("a load over the line refuses while the CPU is mostly idle, reading the CPU once, for its row alone", async () => {
       const r = await spawn(["runner", "runner-x", "b.md", "--size", "small"], [], {
         FAKE_CPU_IDLE: "55.00",
         FAKE_LOAD5: "34.00",
@@ -22,7 +22,7 @@ describe("the capacity gate refuses and spawns nothing", () => {
       expect(r.err).toContain(
         "max(load1, load5) is 34.00 and 0 started in the last 5 minutes, at or over 33, the 15 cores at gates.smallLoadMult 2.2. Wait for it to fall",
       )
-      expect(existsSync(join(r.home, "top.calls"))).toBe(false)
+      expect(readFileSync(join(r.home, "top.calls"), "utf8").trim().split("\n")).toHaveLength(1)
     })
 
     test("a --priority start passes a load over its line while priority.json stands, and the memory gate still holds it", async () => {
@@ -82,10 +82,10 @@ describe("the capacity gate refuses and spawns nothing", () => {
       },
     )
 
-    test("a start under the line never reads the CPU", async () => {
+    test("a start under the line reads the CPU once, for its row alone", async () => {
       const r = await spawn(["runner", "runner-x", "b.md", "--size", "small"], [])
       expect(r.code).toBe(0)
-      expect(existsSync(join(r.home, "top.calls"))).toBe(false)
+      expect(readFileSync(join(r.home, "top.calls"), "utf8").trim().split("\n")).toHaveLength(1)
     })
   })
 
