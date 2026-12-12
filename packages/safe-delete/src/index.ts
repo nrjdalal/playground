@@ -198,12 +198,13 @@ const goneGitdir = (at: string): string | null => {
   return gitdir && !lstat(gitdir) ? gitdir : null
 }
 
-// The repo whose .claude/worktrees directly holds a path playground rm --worktree takes: the main checkout for any folder in its own but one whose .git names a gone gitdir (goneGitdir), or another repo when git proves the folder its worktree (its .git file points into that repo's .git/worktrees, and that repo's worktree list names it); else null.
+// The repo whose .claude/worktrees directly holds a path playground rm --worktree takes: the main checkout for any folder in its own but one whose .git names a gone gitdir (goneGitdir), never a file or a symlink there, which plain rm moves (issue 3539), or another repo when git proves the folder its worktree (its .git file points into that repo's .git/worktrees, and that repo's worktree list names it); else null.
 export const worktreeRepo = (path: string, roots: Roots): string | null => {
   const abs = resolve(path)
   const at = join(real(dirname(abs)), basename(abs))
   const folder = dirname(at)
-  if (folder === worktreesOf(roots)) return goneGitdir(at) ? null : real(roots.main)
+  if (folder === worktreesOf(roots))
+    return !lstat(at)?.isDirectory() || goneGitdir(at) ? null : real(roots.main)
   const repo = dirname(dirname(folder))
   if (basename(folder) !== "worktrees" || basename(dirname(folder)) !== ".claude") return null
   if (!lstat(at)?.isDirectory() || !lstat(join(repo, ".git"))?.isDirectory()) return null
