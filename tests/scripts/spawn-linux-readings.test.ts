@@ -1,7 +1,10 @@
 import { describe, expect, setDefaultTimeout, test } from "bun:test"
+import { chmodSync, mkdtempSync, writeFileSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
 
 import { procDir, type Proc } from "./fixtures/proc"
-import { capacityLog, placing, spawn } from "./spawn-fake"
+import { bin, capacityLog, placing, spawn } from "./spawn-fake"
 
 // Every case runs spawn.sh, which starts fake processes and waits on them; one took 19.9s on the loaded runner box, so each gets twice that.
 setDefaultTimeout(40_000)
@@ -12,6 +15,28 @@ const linux = (proc: Proc = {}, omit: string[] = [], later: string[][] = []) => 
   PLAYGROUND_PROC: procDir(proc, omit, later),
 })
 const worker = ["worker", "worker-brave-otter", "b.md"]
+// A slow runner's clock as run-slot sees it (#3607): inside run-slot alone (RUN_SLOT_OPS set), each `date +%s` reads 20 s later than the last, so every gauges() look finds its 10 s cache stale and reads /proc again; every other date call is the real one.
+const jumps = mkdtempSync(join(tmpdir(), "date-jumps-"))
+writeFileSync(
+  join(jumps, "date"),
+  `#!/bin/bash
+if [ -n "$RUN_SLOT_OPS" ] && [ "$*" = "+%s" ]; then
+  n=$(( $(cat "$HOME/date.jumps" 2>/dev/null || echo 0) + 1 ))
+  echo "$n" > "$HOME/date.jumps"
+  echo $(( $(/bin/date +%s) + 20 * n ))
+  exit 0
+fi
+exec /bin/date "$@"
+`,
+)
+chmodSync(join(jumps, "date"), 0o755)
+const CLOCKS = [
+  ["a steady clock", {}],
+  [
+    "a clock that jumps 20 s a read, as a slow runner's",
+    { PATH: `${jumps}:${bin}:${process.env.PATH}` },
+  ],
+] as const
 const glm = [...worker, "--backend", "glm"]
 
 describe("on Linux the capacity gate reads /proc", () => {
@@ -63,34 +88,40 @@ describe("on Linux the capacity gate reads /proc", () => {
   })
 
   // a fresh worker's start reads run-slot's room first, whose gauges take the first two second reads, then the gate's three
-  test("pswpin's rise at 150 a second holds a fresh worker start", async () => {
-    const r = await spawn(
-      worker,
-      [],
-      linux(
-        { free: 62, swapins: 150 },
-        [],
-        [["stat"], ["vmstat"], ["vmstat"], ["vmstat"], ["vmstat"]],
-      ),
-    )
-    expect(r.code).not.toBe(0)
-    expect(r.err).toContain(
-      "the memory gate holds it: swap-ins are 150/s (/proc/vmstat), 100/s is the line, while free reads 62% (/proc/meminfo), which counts compressible pages",
-    )
-  })
+  test.each(CLOCKS)(
+    "pswpin's rise at 150 a second holds a fresh worker start, on %s",
+    async (_, clock) => {
+      const r = await spawn(worker, [], {
+        ...linux(
+          { free: 62, swapins: 150 },
+          [],
+          [["stat"], ["vmstat"], ["vmstat"], ["vmstat"], ["vmstat"]],
+        ),
+        ...clock,
+      })
+      expect(r.code).not.toBe(0)
+      expect(r.err).toContain(
+        "the memory gate holds it: swap-ins are 150/s (/proc/vmstat), 100/s is the line, while free reads 62% (/proc/meminfo), which counts compressible pages",
+      )
+    },
+  )
 
   // a GLM worker reads run-slot's room first too, whose gauges take the first two second reads (its swap-ins at 0), then the gate's three
-  test.each([
+  const glmCases: [string, number[], number][] = [
     ["a start on one second at 8403, then seconds at 5, passes, reading 5", [0, 8403, 5, 5], 5],
     ["two of the three seconds over 100 refuse, reading 150", [0, 150, 8403, 120], 150],
-  ])(
-    "PG-2659 a GLM start takes pswpin's median rise over 3 seconds: %s",
-    async (_, swapins, median) => {
-      const r = await spawn(
-        glm,
-        [],
-        linux({ swapins }, [], [["stat"], ["vmstat"], ["vmstat"], ["vmstat"], ["vmstat"]]),
-      )
+  ]
+  test.each(
+    CLOCKS.flatMap(([clockName, clock]) =>
+      glmCases.map(([name, swapins, median]) => [name, clockName, swapins, median, clock] as const),
+    ),
+  )(
+    "PG-2659 a GLM start takes pswpin's median rise over 3 seconds: %s, on %s",
+    async (_, __, swapins, median, clock) => {
+      const r = await spawn(glm, [], {
+        ...linux({ swapins }, [], [["stat"], ["vmstat"], ["vmstat"], ["vmstat"], ["vmstat"]]),
+        ...clock,
+      })
       expect(r.code === 0, r.err).toBe(median < 100)
       expect(capacityLog(r).at(-1).readings.swapins).toBe(median)
     },
