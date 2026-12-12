@@ -726,6 +726,22 @@ describe("a quoted argument is read as a command line only where a program runs 
     ["cut at a quoted brace", "cut -d'{' -f1 /dev/null"],
     ["sort keyed at a quoted bracket", "sort -t'[' -k2 /dev/null"],
     ["awk matching a regex that starts at / and holds a glob", "awk '/^a*b/' /dev/null"],
+    [
+      "awk printing a line held by a later pattern's grouped alternation",
+      "awk '/a/{f=$0} /(b|c)/{print f}' /tmp/x.log",
+    ],
+    [
+      "awk counting a later pattern's grouped alternation",
+      "awk '/a/ {n++} /(b|c)/ {print n}' /tmp/x.log",
+    ],
+    [
+      "sed printing a block of each of two -e scripts",
+      "sed -n -e '/a/{p}' -e '/(b|c)/{p}' /tmp/x.log",
+    ],
+    [
+      "sed printing a held line by a grouped alternation",
+      "sed -E -n '/x$/h; /\\((b|c)\\)/{x;p}' /tmp/x.log",
+    ],
     ["sed printing a bold list item's lines", "sed -n '/^- \\*\\*/p' ~/.playground/x.md"],
     [
       "sed printing a bold list item's text",
@@ -1872,6 +1888,19 @@ describe("text no program runs as a shell line stays text on a line read whole",
       `bun x.ts; sed -n '/(a)/p' ${ROOT}/*/x.md`,
     ],
     ["a reason that names the root", `playground ext score login x 5 --reason "see ${LIST}"`],
+    [
+      "an awk of a file in the root whose later pattern holds a grouped alternation",
+      `awk '/a/{f=$0} /(b|c)/{print f}' ${LIST}`,
+    ],
+    [
+      "an awk whose later pattern holds a grouped alternation and that runs a command",
+      `awk '/a/{system("touch ${LIST}")} /(b|c)/{print f}' /tmp/x.log`,
+    ],
+    ["a sed block of a file in the root", `sed -n -e '/a/{p}' -e '/(b|c)/{p}' ${LIST}`],
+    [
+      "a sed with a block beside a script that writes into the root",
+      `sed -n -e '/(b|c)/{h;p}' -e 'w ${LIST}' /tmp/x.log`,
+    ],
   ])("%s is still refused", async (_, command) => {
     expect(await bash(command)).toContain("no-extensions-write hook ")
   })

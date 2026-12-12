@@ -714,6 +714,31 @@ print(json.dumps({"alerts": [a for a in alerts if a["kind"] == "slot-stuck"], "s
     expect(alerts[0].line).not.toContain("could take")
   })
 
+  // PG-3621: a Playground head beside two Playground runs on run-slot-2 and run-slot-3, at the cap of 2, reads as the cap's hold while run-slot stands free
+  test("names the Playground cap's hold and sends no stall line", async () => {
+    const { alerts, sent } = await cycled(
+      (ops) => {
+        for (const slot of ["run-slot-2", "run-slot-3"]) {
+          mkdirSync(join(ops, slot))
+          writeFileSync(
+            join(ops, `${slot}.holder`),
+            `worker-s ${process.pid} 2026-12-12T15:00:00Z 1 small\n`,
+          )
+        }
+        const ticket = join(ops, "run-slot.waiters", `2-${process.pid}-worker-m`)
+        const asked = Math.floor(Date.now() / 1000) - 3600
+        writeFileSync(ticket, `s2 21 1 small - ${asked}\n`)
+        utimesSync(ticket, asked, asked)
+      },
+      machine({ playgroundRuns: 2 }).bin,
+    )
+    expect(sent).toEqual([])
+    expect(alerts).toHaveLength(1)
+    expect(alerts[0].case).toBe("hold")
+    expect(alerts[0].line).toContain("held by the Playground cap")
+    expect(alerts[0].line).not.toContain("could take")
+  })
+
   test("stays quiet while the waiter's units are not free", async () => {
     expect(await queue(true)).toBeNull()
   })

@@ -188,6 +188,8 @@ export type Setup = {
   off?: string[]
   peers?: string[]
   plan?: unknown
+  // the Playground runs slots.playgroundRuns lets hold a CPU slot at once, which the settings reader answers: 4 unless given, every lane, so a row that holds slots reads the cap only where it asks
+  playgroundRuns?: number
   // the seconds between two looks of a waiting run (run-slot.sh's RUN_SLOT_POLL: 15 real for a queued run's looks, 5 for a clone's and an --after wait; 0.2 in the tests, 0.05 in the commit-lane files)
   poll?: number
   pressure?: number
@@ -214,6 +216,7 @@ export const machine = ({
   off = [],
   peers = [],
   plan,
+  playgroundRuns = 4,
   poll,
   pressure = 1,
   proc,
@@ -297,10 +300,10 @@ esac
     )
     chmodSync(join(bin, "ps"), 0o755)
   }
-  // the settings reader answers factory.repo, the guarded orgs, slots.peers and a given slots.windowJob as a store that sets them would, and every other key as the real one does
+  // the settings reader answers factory.repo, the guarded orgs, slots.peers, slots.playgroundRuns and a given slots.windowJob as a store that sets them would, and every other key as the real one does
   writeFileSync(
     join(bin, "bun"),
-    `#!/bin/bash\n[ "$2" = factory.repo ] && { echo '"acme/app"'; exit 0; }\n[ "$2" = --guarded-orgs ] && { echo '["acme-co"]'; exit 0; }\n[ "$2" = slots.peers ] && { echo '${JSON.stringify(peers)}'; exit 0; }\n${windowJob === undefined ? "" : `[ "$2" = slots.windowJob ] && { echo '${JSON.stringify(windowJob)}'; exit 0; }\n`}exec ${process.execPath} "$@"\n`,
+    `#!/bin/bash\n[ "$2" = factory.repo ] && { echo '"acme/app"'; exit 0; }\n[ "$2" = --guarded-orgs ] && { echo '["acme-co"]'; exit 0; }\n[ "$2" = slots.peers ] && { echo '${JSON.stringify(peers)}'; exit 0; }\n[ "$2" = slots.playgroundRuns ] && { echo ${playgroundRuns}; exit 0; }\n${windowJob === undefined ? "" : `[ "$2" = slots.windowJob ] && { echo '${JSON.stringify(windowJob)}'; exit 0; }\n`}exec ${process.execPath} "$@"\n`,
   )
   chmodSync(join(bin, "bun"), 0o755)
   // a gh that fails every read, so a checker's CI read never reaches GitHub; a test writes its own over it
