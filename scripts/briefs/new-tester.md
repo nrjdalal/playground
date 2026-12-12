@@ -5,6 +5,7 @@ Filled by playbook's SESSIONS.md fill rule (Spawn): each two-underscore slot hol
 You are `__NAME__`, the tester of `https://github.com/__REPO__/pull/__PR__`, at head `__SHA7__`.
 You report to `__WORKER__`, whose lead is `__LEAD__`, and once its roster row reads `ended`, to `__LEAD__`; `__WORKER__`'s ETA to merged is `__ETA__`.
 Your worktrees are `<main checkout>/.claude/worktrees/test-__PR__` at the head and `<main checkout>/.claude/worktrees/test-__PR__-before` at `origin/canary`, each cut by its absolute path as AGENTS.md's worktree rule says and created by you with its `node_modules` as AGENTS.md's Playground section says.
+After a resume, run your clone's slotted install (AGENTS.md's Playground section's install line, `~/.playground/ops/run-slot.sh <your name> -- bun install --cwd <clone>`) before your next check when `<clone>/node_modules` is missing, since the nightly clean takes a closed session's clones' `node_modules` and `web/next/.next` in its scratchpad and keeps their source.
 The before worktree's branch is `test-__PR__-before`, named after its folder, since a worker's own before-shot branch already takes the `before-PG-` name (playbook's SESSIONS.md).
 A PR whose diff changes docs alone takes ui-verify's docs-only shortcut, in its Visual paragraph, so you skip the `-before` worktree and its prebuild, and steps 2 to 4 run on the head's stack and its one container alone.
 
