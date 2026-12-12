@@ -218,3 +218,40 @@ test("etasOf takes each live row's ETA for every PR it holds through pr or prs",
     "acme/site#3": "2026-12-12T02:00:00Z",
   })
 })
+
+test("one PR number in two repos links each row to its own PR", () => {
+  const card = build(
+    {
+      merged: [],
+      rows: [
+        row({ n: 5, repo: "acme/app", title: "feat: app side" }),
+        row({ n: 5, repo: "acme/site", title: "feat: site side" }),
+      ],
+      ship: null,
+    },
+    { ...CONFIG, repos: ["acme/app", "acme/site"] },
+    {},
+    NOW,
+  )
+  const lines = table(card)
+  for (const repo of ["acme/app", "acme/site"]) {
+    const side = repo.split("/")[1]
+    const line = lines.find((l) => l.includes(`${side} side`))!
+    const [key, links] = Object.entries(card.links).find(
+      ([k]) => line.includes(k) && k.startsWith("#5"),
+    )!
+    expect(key).toContain(`${side} side`)
+    expect(links["#5"]).toBe(`https://github.com/${repo}/pull/5`)
+  }
+})
+
+test("a board of 70 rows keeps its links within ask's cap of 200, every row's number still linked", () => {
+  const rows = Array.from({ length: 70 }, (_, i) =>
+    row({ n: i + 1, repo: `acme/r${i % 7}`, title: `feat: change ${i + 1}` }),
+  )
+  const card = build({ merged: [], rows, ship: null }, CONFIG, {}, NOW)
+  const total = Object.values(card.links).reduce((sum, map) => sum + Object.keys(map).length, 0)
+  expect(total).toBeLessThanOrEqual(200)
+  for (let n = 1; n <= 70; n++)
+    expect(Object.values(card.links).some((map) => map[`#${n}`]?.endsWith(`/pull/${n}`))).toBe(true)
+})

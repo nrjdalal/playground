@@ -8,6 +8,8 @@ export type Card = { links: Record<string, Record<string, string>>; text: string
 
 const TITLE = "Open PRs this week, all repos"
 const MAX = 72
+// MAX_CARD_LINKS in api/hono/src/lib/dashboard/inbox.ts, past which ask edit refuses the card.
+const MAX_LINKS = 200
 const WHAT = 28
 const WEEK = 7 * 24 * 3600_000
 const LEGEND =
@@ -107,14 +109,17 @@ export const build = (
         }
       return `${start}${" ".repeat(Math.max(1, lastCol - width(start) - 3))}⬛️ ${count} open`
     }
+    const keyed: [string, string][] = []
+    // A row's links sit under its number and label together, words its line alone holds, so one number in two repos keeps each row's own; its label links nothing, the number already opening the PR.
     const line = (r: Row, st: string) => {
       const label = cut(what(r), whatWidth)
-      links[`#${r.n}`] = {
+      const key = `#${r.n}  ${label}`
+      links[key] = {
         [`#${r.n}`]: urlOf(r),
-        [label]: urlOf(r),
         [square(r.code)]: urlOf(r).replace("https://github.com/", "https://diffshub.com/"),
         [r.last]: r.lastUrl || urlOf(r),
       }
+      keyed.push([key, `#${r.n}`])
       return `${st} ${`#${r.n}`.padStart(W)}  ${label.padEnd(whatWidth)}  ${square(r.code)} ${String(r.code).padStart(CW)}  ${when(r.updated, now, zone).padStart(UW)}  ${r.last}`
     }
     const lines = [head]
@@ -127,6 +132,12 @@ export const build = (
       ["do not merge", never, "🚫"],
     ] as const)
       if (set.length) lines.push("", group(name, set.length), ...set.map((r) => line(r, st)))
+    // Past ask's cap on a card's links, the lowest rows keep their number's link alone.
+    const count = () => Object.values(links).reduce((sum, map) => sum + Object.keys(map).length, 0)
+    for (const [key, number] of keyed.reverse()) {
+      if (count() <= MAX_LINKS) break
+      links[key] = { [number]: links[key]![number]! }
+    }
     return { lines, links }
   }
   let whatWidth = WHAT
