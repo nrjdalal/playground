@@ -1,0 +1,10 @@
+[package]
+name = "gauges"
+version.workspace = true
+edition.workspace = true
+publish = false
+
+[dependencies]
+core-foundation = { workspace = true }
+io-kit-sys = { workspace = true }
+libc = { workspace = true }
