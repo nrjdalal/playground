@@ -2,7 +2,7 @@ import { describe, expect, setDefaultTimeout, test } from "bun:test"
 import { readFileSync, readdirSync } from "node:fs"
 import { join } from "node:path"
 
-import { launchAfterRm, placing, root, spawn } from "./spawn-fake"
+import { launchAfterRm, placing, RAN_ID, root, spawn } from "./spawn-fake"
 
 // Every case runs spawn.sh, which starts fake processes and waits on them; one took 19.9s on the loaded runner box, so each gets twice that.
 setDefaultTimeout(40_000)
@@ -128,7 +128,7 @@ describe("--model picks the Claude model a session runs on", () => {
     )
     expect(sonnet.code).toBe(0)
     expect(command(sonnet)).toStartWith(
-      "(env PLAYGROUND_ROLE=worker claude --resume worker-brave-otter -n worker-brave-otter --model claude-sonnet-5-5 --effort high ",
+      `(env PLAYGROUND_ROLE=worker claude --resume ${RAN_ID} -n worker-brave-otter --model claude-sonnet-5-5 --effort high `,
     )
   })
 
