@@ -1023,13 +1023,15 @@ describe("a resume with no id finds the session's id or refuses, never the picke
   const OTHER = "7c1d2e3f-0000-4000-8000-0000000000b2"
   const claude = { name: "worker-x", backend: "claude" }
   const NONE = { NO_SESSION_TRANSCRIPT: "1" }
-  const recorded = (id: string) => (home: string) => {
-    mkdirSync(lw(home, "resume"), { recursive: true })
-    writeFileSync(
-      lw(home, "resume", "worker-x.sh"),
-      `#!/bin/bash\n# server: playground\nexec ${root}/scripts/spawn.sh resume worker-x ${root} ${id}\n`,
-    )
-  }
+  const recorded =
+    (id: string, dir = root) =>
+    (home: string) => {
+      mkdirSync(lw(home, "resume"), { recursive: true })
+      writeFileSync(
+        lw(home, "resume", "worker-x.sh"),
+        `#!/bin/bash\n# server: playground\nexec ${root}/scripts/spawn.sh resume worker-x ${dir} ${id}\n`,
+      )
+    }
   const both = (home: string) => {
     ranIn(join(home, ".claude"), root, "worker-x", SESSION)
     ranIn(join(home, ".claude"), root, "worker-x", OTHER)
@@ -1039,6 +1041,16 @@ describe("a resume with no id finds the session's id or refuses, never the picke
     const r = await spawn(["resume", "worker-x", root], [], NONE, undefined, claude, (home) => {
       recorded(SESSION)(home)
       both(home)
+    })
+    expect(r.err).toBe("")
+    expect(r.code).toBe(0)
+    expect(launchAfterRm(r)).toContain(`claude --resume ${SESSION} -n worker-x `)
+  })
+
+  test("a session id inside the record's folder path is passed over for the record's own id", async () => {
+    const r = await spawn(["resume", "worker-x", root], [], NONE, undefined, claude, (home) => {
+      recorded(SESSION, `/x/${OTHER}/wt`)(home)
+      ranIn(join(home, ".claude"), root, "worker-x", SESSION)
     })
     expect(r.err).toBe("")
     expect(r.code).toBe(0)
