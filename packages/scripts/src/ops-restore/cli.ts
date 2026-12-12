@@ -2,7 +2,7 @@ import { existsSync } from "node:fs"
 import { appendFile, cp, mkdir } from "node:fs/promises"
 import { dirname, join } from "node:path"
 
-import { quarantine, type Roots } from "@packages/safe-delete"
+import { dataOf, quarantine, type Roots } from "@packages/safe-delete"
 
 import { opsDir, REPO, run, scheduled, sendAs } from "../ops-job/job"
 import { preToolUseGuards } from "../ops-tick/guard-probe"
@@ -114,13 +114,7 @@ const putBack = async (
   const due = files.filter((file) => ctx.now.getTime() - Date.parse(since[file]!) >= SECOND_LOOK_MS)
   if (!due.length || (await upkeep(ctx))) return
   const at = roots()
-  const copies = join(
-    at.home,
-    ".playground",
-    "scratch",
-    "ops-restore",
-    now.replace(/[-:]|\.\d{3}/g, ""),
-  )
+  const copies = join(dataOf(at), "scratch", "ops-restore", now.replace(/[-:]|\.\d{3}/g, ""))
   for (const file of due) await cp(join(main, file), join(copies, file), { verbatimSymlinks: true })
   const moved = quarantine(
     copies,

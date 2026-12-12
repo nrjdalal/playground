@@ -71,7 +71,8 @@ Sessions run in bypass-permissions mode, yet some commands still prompt (`rm`, a
    A brief that has its session clone a repo no org guards places the clone under `.claude/worktrees/<name>` in the Playground checkout and has the session name the clone's path in its last report,
    since no automated cleanup reaches a plain clone but one a reviewer or tester made there itself, which its end takes (End, below) (two clones left in a session's scratch folder stayed behind), so its lead removes any other by hand with `playground rm --worktree <path>`,
    each linked worktree of the clone first, since `--worktree` refuses a clone whose `git worktree list` still names one;
-   under `~/.playground` only the caller's own `scratch/<name>/` and `scratchpad/<name>/`, its own loose file in `scratch/` (below), its own memory settings file `factory-settings-400k-memory-<name>.json` (a regular file),
+   under the data folder (`~/.playground`, or an absolute `PLAYGROUND_DATA_DIR`) only the caller's own `scratch/<name>/` and `scratchpad/<name>/`, its own loose file in `scratch/` (below),
+   its own settings files, each a regular file named as safe-delete's `SESSION_SETTINGS` lists spawn.sh's per-session builds (`factory-settings-400k-memory-<name>.json` and the closed sandbox's `factory-settings-sandbox-closed-400k-<name>.json`, under any backend, `manager-` or sandbox tag and window),
    a note directly in its own memory folder but `MEMORY.md` (a regular file), an ended session's whole `scratchpad/<folder>/` or `scratch/<folder>/` and a retired data folder whole (safe-delete's `RETIRED` list, `ci` today) clear,
    through a plain `playground rm <path>`, and every other path there stays refused;
    the ended folder, a retired data folder, a folder inside the caller's own `scratchpad/<name>/` (a ship rehearsal's two clones) and the caller's own temp folder (`/tmp/playground-<name>.*`) skip the 5,000-file tripwire and keep the 2 GB cap.
@@ -324,7 +325,7 @@ A finished worker, reviewer or tester ends automatically (`scripts/ops/optimizer
   with no Inbox decision;
   `--discard` first writes its commits no remote holds, read live by `git ls-remote`, to a git bundle beside it in the trash, and another repo's such worktree stays.
   The live dashboard's checkout stays, by its branch.
-  A worktree in a `.claude/worktrees` folder, a Playground one or another repo's, that a live session or a clone holds stays, where a hold by the merged PR's number alone, from the worker still merging it, does not count while the worktree sits at or behind that PR's head,
+  A worktree in a `.claude/worktrees` folder, a Playground one or another repo's, that a live session or a clone holds stays, where a hold by the merged PR's number alone, from the worker still merging it, does not count while the worktree sits at or behind that PR's head, or clean at a commit its base holds, as a `test-<pr>-before` clone made before the PR's last head does,
   nor does a row naming it by its branch or its own PR's number once that PR has merged or closed and the worktree sits at that PR's head (`playground rm`'s `freed by` line;
   commits past that head keep the hold, named with them), nor does any live row on a worktree sitting clean, detached, at a commit its base holds (`origin/canary`, or another repo's default branch).
   A before-shot worktree's branch is named `before-PG-<n>-<slug>`, a tester's `test-<pr>-before` (`scripts/briefs/new-tester.md`), each with no worker id, since safe-delete's byId rule (`packages/safe-delete/src/index.ts`) keeps a worktree whose folder or branch holds a live session's id until that session's row ends.
@@ -335,12 +336,12 @@ A finished worker, reviewer or tester ends automatically (`scripts/ops/optimizer
   its `node_modules` folders and `web/next/.next` removed from the trashed copy, which a `bun install` rebuilds, and then loses its `playground-<worktree>-db` and `-redis` containers (`docker rm -fv`, each name matched whole, never the live dashboard's database) and its local branch.
   Another repo's worktree goes through `git -C <repo> worktree remove <path>` with no force flag, then `git worktree prune` and `git branch -D`; the main checkout is never one.
   A checker's plain clone in `<main>/.claude/worktrees` goes whole through `playground rm --worktree`, never `--discard`, with no branch to delete.
-  Then it moves the session's leftovers to the trash, each whole: its `~/.playground/scratch/<name>/` and `scratchpad/<name>/`, its memory settings file `factory-settings-400k-memory-<name>.json`, and on Linux each temp folder spawn.sh made it (`/tmp/playground-<name>.*`), so a session spends no turn cleaning up after itself.
+  Then it moves the session's leftovers to the trash, each whole: its `~/.playground/scratch/<name>/` and `scratchpad/<name>/`, its own settings files, each named as safe-delete's `SESSION_SETTINGS` lists spawn.sh's per-session builds, and on Linux each temp folder spawn.sh made it (`/tmp/playground-<name>.*`), so a session spends no turn cleaning up after itself.
   Every move of an end, its worktrees' included, is charged to the ended session, so an end never spends its worker's minute under safe-delete's cap of 3 moves a minute (`removePath` in `packages/scripts/src/playground/rm.ts`).
   A move past the cap is carried to the next auto-end beat, which makes it before it ends anyone; a folder over the tripwire (5,000 files or 2 GB) stays whole, named in the lead's line, for the nightly clean (`scratch/<name>/`) or its lead's cleanup (`scratchpad/<name>/`, below).
   A temp folder skips the file count, since hook test data fills one past 5,000 files, and moves whole up to 2 GB; one past 2 GB stays in place with a plain refusal and no alert.
   A leftover that a live process still runs in, by its working folder or a file it holds open (an orphan that outlived the session), stays, and the lead's line names its pid.
-  Its `~/.playground/scratch/<name>/` and `scratchpad/<name>/`, each path resolved past symlinks, its own loose file in `scratch/` (below), its own memory settings file `factory-settings-400k-memory-<name>.json` (a regular file)
+  Its `~/.playground/scratch/<name>/` and `scratchpad/<name>/`, each path resolved past symlinks, its own loose file in `scratch/` (below), its own settings files (Spawn's list, above)
   and a note directly in its own memory folder but `MEMORY.md` (a regular file) are the places `playground rm` clears there for that session alone, and every other path there stays refused,
   another live session's scratch included,
   but the ended session's `scratchpad/<folder>/` or `scratch/<folder>/` below.

@@ -125,7 +125,7 @@ The dispatcher, the Planner and the two leads never close, except to be started 
 In herdr, sessions that work together share a workspace, each in a pane of its own: a checker opens as a column beside its worker's pane (`spawn.sh column`), and every other start opens a workspace of its own.
 A session ends when the one it reports to closes its pane, never the others.
 A finished worker, reviewer or tester also ends by itself: right after its PR merges, and from a check every 5 minutes, while one with work left unsaved stays open and its lead gets a `Not ended` line saying why, unless that work sits in one of Playground's own worktrees whose PR has merged or closed, which the cleanup moves to the trash.
-Each end also moves the session's own leftovers to the trash: its scratch and scratchpad folders, its memory settings file and its temp folders, so no session spends time cleaning up after itself.
+Each end also moves the session's own leftovers to the trash: its scratch and scratchpad folders, its own settings files and its temp folders, so no session spends time cleaning up after itself.
 A report a worker leaves in its own scratchpad goes with it, so its manager moves each finished report into its own scratchpad before the close.
 A worker whose last PR closed unmerged stays open too, and its lead gets a `Kept` line to reassign or end it.
 Sessions already running move at their next restart, so nothing is closed just to re-arrange it.
@@ -152,8 +152,9 @@ A start in an org's checkout while an org job's window stands passes the same ga
 A reviewer's or tester's start while its worker's own window stands passes the same gates with no flag, though not focus.
 A session's window opens only with `playground priority on <session> --reason "<why>"`, and a lead opens one only on the owner's or the dispatcher's word; `playground priority off <session> --reason "<why>"` lifts it, ops-tick lifts one left standing after a set age, and each opening and lift is a line in `ops/priority.log`.
 While a window stands, run-slot's queue runs that session's heavy work first, after focus and a lead's hand-written pick.
-When a PR that fixes the run-slot queue or the start gate reaches touched-green, its lead opens a priority window for it with `playground priority on <session> --reason "<why>"`, one such PR at a time, since its merge shortens every other lane's wait; the focused session's runs still go ahead of it.
+When a PR that fixes the run-slot queue or the start gate reaches touched-green, its lead opens a priority window for it, on this standing word of the dispatcher's, with `playground priority on <session> --reason "<why>"`, one such PR at a time, since its merge shortens every other lane's wait; the focused session's runs still go ahead of it.
 The lead keeps that window open across the whole touched-green run, every chunk it asks run-slot for, and lifts it with `playground priority off <session> --reason "<why>"` once the last chunk ends.
+Below the open windows the queue runs finish-first: a reviewer's or tester's run for a PR whose CI is otherwise green, so that run is its last gate, ranks above every new touched-green start but the owner's own ask's.
 A resume within 15 minutes of `spawn.sh close` ending a row that read live passes the gates `SPAWN.md` names for it as well, as a Claude Code update's close and resume do.
 What comes into the Inbox meanwhile stays quiet, out of its counts and the tab's dot, but an alert such as a failed ship.
 Everything ends by itself at the focus end, so a forgotten focus holds nothing past its time.
