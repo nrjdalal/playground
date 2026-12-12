@@ -17,6 +17,9 @@ export type Verdict = {
 // ## ReviewBot · round 2: 5/5 at 69a6a4c · 0 blocking, ... or ZeroStarter's plain ## Review · round 2: ...
 const REVIEW = /^##\s*Review(?:Bot)?\s*·\s*round\s+(\d+):\s*(\d)\/5\s+at\s+([0-9a-f]{7,40})/i
 
+// A review header's opening alone, which REVIEW must then read whole: ## ReviewBot · round 3 with its score on the next line is malformed.
+const REVIEW_HEAD = /^##\s*(Review(?:Bot)?)\s*·\s*round\s+(\d+)/i
+
 // ## TesterBot · PASS at 69a6a4c · ... or ZeroStarter's plain ## Tester · PASS at ...
 const TESTER = /^##\s*Tester(?:Bot)?\s*·\s*(PASS|FAIL)\s+at\s+([0-9a-f]{7,40})/i
 
@@ -54,6 +57,15 @@ export function verdictOf(body: string): Verdict | null {
     return { at: at.toLowerCase(), gate: "tester", pass: word.toUpperCase() === "PASS", text: line }
   }
   return null
+}
+
+// Pure: the report for a review header with no score on its own line, null for any other comment.
+export const malformedOf = (body: string): string | null => {
+  const line = body.trimStart().split("\n")[0]?.trim() ?? ""
+  const head = REVIEW_HEAD.exec(line)
+  if (!head || REVIEW.test(line)) return null
+  const [opening, name, round] = head
+  return `malformed verdict: \`${opening}\` has no \`: <s>/5 at <sha7>\` on its header line, so no gate reads it; repost it as one line: \`## ${name} · round ${round}: <s>/5 at <sha7> · ...\``
 }
 
 // Pure: the verdicts a comment carries, none or one.

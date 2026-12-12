@@ -19,7 +19,7 @@ One new comment per round, never an edit of an earlier one: the record of what w
 ## ReviewBot · round <r>: <s>/5 at <sha7> · <b> blocking, <f> should-fix, <k> nits
 ```
 
-This header is a contract the readers parse (`packages/config/src/verdicts.ts`, `state.ts`, the ops sweep and the label workflow): a Playground verdict opens `## ReviewBot · round <r>` or, for a tester, `## TesterBot · PASS`, and a ZeroStarter verdict opens `## Review · round <r>` or `## Tester · PASS` (or `FAIL`), which the readers accept beside them. On a ZeroStarter PR, write `Review` wherever this file writes `ReviewBot`, the last line and the inline review included, so every ZeroStarter comment carries the plain `Review` and `Tester` names alone.
+This header is a contract the readers parse (`packages/config/src/verdicts.ts`, `state.ts`, the ops sweep and the label workflow): a Playground verdict opens `## ReviewBot · round <r>` or, for a tester, `## TesterBot · PASS`, and a ZeroStarter verdict opens `## Review · round <r>` or `## Tester · PASS` (or `FAIL`), which the readers accept beside them. Keep the whole header on the first line: one that opens `## ReviewBot · round <r>` with its score on a later line counts as no verdict, and `state.ts pr` prints it as `MALFORMED <url>`, asking for a repost in the one-line form. On a ZeroStarter PR, write `Review` wherever this file writes `ReviewBot`, the last line and the inline review included, so every ZeroStarter comment carries the plain `Review` and `Tester` names alone.
 
 On an outside author's PR, the verdict also carries three lines: need (do we need it), hit (do we hit the problem it fixes, with evidence) and factory (does it upgrade or degrade the factory, and why).
 
