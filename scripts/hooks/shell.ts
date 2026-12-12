@@ -3611,7 +3611,7 @@ function scriptWords({ args, name }: Parsed): Word[] {
 
 // Whether a command's program word, or its eval's or shell -c's script, is built from an expansion the reader cannot read and no other reading resolves: the program word marked, written as an expansion, with no split or array reading naming a readable one, or a script word marked with none reading it whole
 function unreadCommand(cmd: Command, parsed: Parsed, resolving: Command[]): boolean {
-  const others = resolving.map(parse)
+  const others = resolving.map((c) => parse(c))
   // a program word the walk lexed from a script's unread part (`eval "$X"`'s) carries no expansion of its own: the script word that held it is the unread one
   if (marked(parsed.name))
     return /[$`]/.test(parsed.first?.source ?? "") && others.every((p) => marked(p.name))

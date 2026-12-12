@@ -2802,7 +2802,7 @@ function scriptWords({ args, name }) {
   return inline && operand ? [operand] : [];
 }
 function unreadCommand(cmd, parsed, resolving) {
-  const others = resolving.map(parse);
+  const others = resolving.map((c) => parse(c));
   if (marked(parsed.name))
     return /[$`]/.test(parsed.first?.source ?? "") && others.every((p) => marked(p.name));
   if (!scriptWords(parsed).some((w) => marked(w.value)))
