@@ -65,8 +65,7 @@ export const takeLock = (dir: string): { release: () => void } | { held: number 
   return { held: null }
 }
 
-// Runs spawn.sh with the argv addCommand built, under the lock; on a refusal it hands back spawn.sh's own refusal line (else its last stderr line, never a traceback's first) and its exit code.
-// While another start holds the lock it tries again every everyMs for up to waitMs, since a start holds it until spawn.sh exits, after the session it launched is up and may already run its own add.
+// Runs spawn.sh with the argv addCommand built, under the lock, trying again every everyMs for up to waitMs while another start holds it (a start holds it until spawn.sh exits, after the session it launched is up and may already run its own add); on a refusal it hands back spawn.sh's own refusal line (else its last stderr line, never a traceback's first) and its exit code.
 export const runSpawn = async (
   spawn: string,
   argv: string[],

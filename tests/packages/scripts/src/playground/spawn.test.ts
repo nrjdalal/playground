@@ -78,7 +78,7 @@ describe("runSpawn", () => {
 
   test("takes a stale lock, whose holder has gone, at once with no wait (#3602)", async () => {
     const home = scratch()
-    const acme = held(home, 999999)
+    const acme = held(home, 4194305)
     writeFileSync(join(acme, SPAWN_LOCK, MARKER), "")
     const marker = join(home, "ran")
     const spawn = fake(home, `touch ${marker}`)
