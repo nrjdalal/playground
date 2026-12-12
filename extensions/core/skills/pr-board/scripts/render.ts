@@ -59,12 +59,17 @@ const when = (iso: string, now: Date, zone: string): string =>
         .toLowerCase()
     : new Date(iso).toLocaleDateString("en-GB", { day: "numeric", month: "short", timeZone: zone })
 
-// A row with a merge conflict is in work; a configured repo's row is ready only at its 5/5 at its head, its tester's PASS there where it needs one, no open thread and green checks.
+// CodeRabbit's status text as pr:ready reads it (rabbitDone in packages/scripts/src/pr-merge/reviewed.ts), copied since a skill's script imports nothing outside its folder: its status is a success whatever it did.
+export const rabbitDone = (text: string | null): boolean =>
+  text === "Review completed" || (text?.startsWith("Path filters excluded") ?? false)
+
+// A row with a merge conflict is in work; a configured repo's row is ready only at its 5/5 at its head, its tester's PASS there where it needs one, no open thread, CodeRabbit's finished review where it posted a status, and green checks.
 const state = (r: Row, repos: string[]): string => {
   if (r.draft) return "📝"
   if (r.merge === "DIRTY") return "🟠"
   if (!repos.includes(r.repo)) return "🟢"
   if (!r.scored || !r.tested || r.threads) return "🟠"
+  if (r.rabbit !== null && !rabbitDone(r.rabbit)) return "🟠"
   return r.rollup && r.rollup !== "SUCCESS" ? "🟠" : "🟢"
 }
 

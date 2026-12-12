@@ -1,4 +1,4 @@
-// A check for the factory's sessions, run on Bash by guards.ts and on the GitHub tools by no-playground-leak's process, so it has no main block of its own: refuses a gh api write to the factory's repository that API_WRITES does not list, a GraphQL mutation that MUTATIONS does not list (on any repository), and a git push, a hand-run gh pr merge (the Builder's one form aside) or a GitHub tool write that writes main or canary of the factory's repository (factory.repo, else the main checkout's origin), since canary takes a pull request only through pr:merge or merge-on-ready and main moves only through the ship step's ship:merge, both of which merge through GitHub and run no git push of their own. A push it cannot read (a ref, a remote or a folder built at run time, an option it does not know, a branch an earlier command in the call may switch) is refused when it may land there; any other push passes.
+// A check for the factory's sessions, run on Bash by guards.ts and on the GitHub tools by no-playground-leak's process, so it has no main block of its own: refuses a gh api write to the factory's repository that API_WRITES does not list, a GraphQL mutation that MUTATIONS does not list (on any repository), and a git push, a hand-run gh pr merge (the Builder's one form aside) or a GitHub tool write that writes main or canary of the factory's repository (factory.repo, else the main checkout's origin), since canary takes a pull request only through pr:merge or merge-on-ready and main moves only through the ship step's ship:merge, both of which merge through GitHub and run no git push of their own. It also refuses a ready mark outside pr:ready on any repository (gh pr ready but its --undo, the markPullRequestReadyForReview mutation, the GitHub tool's update_pull_request with draft false), since pr:ready marks a PR only once its threads are resolved and CodeRabbit has reviewed its head. A push it cannot read (a ref, a remote or a folder built at run time, an option it does not know, a branch an earlier command in the call may switch) is refused when it may land there; any other push passes.
 import "../../packages/env/src/aliases"
 import { dispatcherOf } from "../../packages/config/src/kinds"
 import { dataDir } from "../../packages/env/src/data-dir"
@@ -358,6 +358,11 @@ const MERGE_TAKES = new Set([
   "--subject",
 ])
 const MERGE_FIX = "Land it with bun run pr:merge <n>, or let merge-on-ready land it."
+// A ready mark hands a PR on to the owner or to merge-on-ready, so it goes through pr:ready, which reads the PR first.
+const READY_FIX =
+  'Mark it ready with bun run --cwd "$PLAYGROUND_REPO" pr:ready <n> -R <owner/repo>, which marks it only once every review thread is resolved and, where the base branch holds .coderabbit.yaml, CodeRabbit has reviewed the head.'
+// The words that leave a gh pr ready call unrefused: back to draft, and its help
+const READY_PASSES = new Set(["--help", "--undo", "-h"])
 const BUILDER_FORM =
   "The Builder alone merges by hand, as gh pr merge <n> --squash --body-file <file> --match-head-commit <head> in a call that names no role variable and sources no file, the body passed by file since its text counts as the call's."
 // The words a refusal of a call the hook cannot read gives: the form that runs, which a thread reply, a resolve or a read takes.
@@ -398,7 +403,6 @@ const API_WRITES: readonly (readonly [string, RegExp])[] = [
 const MUTATIONS = new Set([
   "addPullRequestReviewThreadReply",
   "dequeuePullRequest",
-  "markPullRequestReadyForReview",
   "minimizeComment",
   "resolveReviewThread",
 ])
@@ -471,6 +475,8 @@ const GH_DEFAULT = (env: Env, local: Map<string, Text>): (Repo | undefined)[] =>
 function judgeTool(tool: string, input: Record<string, unknown>, factory: string) {
   const [, server, name] = MCP_TOOL.exec(tool) ?? []
   if (!server || !name || !/github/i.test(server)) return
+  if (name === "update_pull_request" && input.draft === false)
+    return `no-protected-push hook refuses ${tool}: it marks a pull request ready for review. ${READY_FIX}`
   if (name !== "merge_pull_request" && !FILE_TOOLS.has(name)) return
   const { branch, owner, repo } = input
   const repos = [
@@ -882,6 +888,8 @@ async function judgeApi(
     const readable = (t: Text) => !unreadable(t)
     const documents = documentsOf(queries.filter(readable), request.inputs.filter(readable))
     const runs = documents?.map(mutationsOf)
+    if (runs?.some((names) => names?.includes("markPullRequestReadyForReview")))
+      return `no-protected-push hook refuses this gh api graphql call: it runs markPullRequestReadyForReview, which marks a pull request ready for review. ${READY_FIX}`
     const off = runs?.flatMap((names) => names ?? []).find((n) => !MUTATIONS.has(n))
     if (off && REF_MOVE.test(off))
       return `no-protected-push hook refuses this gh api graphql call: it runs ${off}, which merges a pull request or moves a branch, and a node id names no repository, so the hook cannot tell it from a write to main or canary. Merge through gh pr merge's own route, bun run pr:merge <n>, and move a branch with git push.`
@@ -1040,6 +1048,8 @@ async function inspect(
       for (const [k, reading] of readings.entries()) {
         const { head, repos, rest } = ghCommand(reading.args)
         const merge = head[0] === "pr" && head[1] === "merge"
+        if (head[0] === "pr" && head[1] === "ready" && !rest.some((w) => READY_PASSES.has(w.value)))
+          return `no-protected-push hook refuses gh pr ready: it marks a pull request ready for review, on any repository. ${READY_FIX}`
         // a gh api reading of xargs' input is judged where gh runs, never where another program only names it (`xargs grep -l gh api`)
         const api = head[0] === "api" && (k === 0 || runs)
         if (k > 0 && !merge && !api && !reading.open) continue
@@ -1108,7 +1118,7 @@ export async function check(
   try {
     verdict = await inspect(raw, environment, checkout)
   } catch (error) {
-    if (!/push|merge|refs|contents|graphql|_file|\bgh\b[\s\S]*?\bapi\b/i.test(raw)) return
+    if (!/push|merge|ready|refs|contents|graphql|_file|\bgh\b[\s\S]*?\bapi\b/i.test(raw)) return
     return `no-protected-push hook could not read this call (${error}), which names a route onto main or canary, so it refuses it. ${FIX}`
   }
   const mutation = verdict && OFF_LIST.exec(verdict)?.[1]
