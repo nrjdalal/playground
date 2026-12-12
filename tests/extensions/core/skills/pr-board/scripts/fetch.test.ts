@@ -1,0 +1,139 @@
+import { expect, test } from "bun:test"
+
+import { codeOf, rowOf } from "../../../../../../extensions/core/skills/pr-board/scripts/fetch"
+
+const node = (over: Record<string, any> = {}): Record<string, any> => ({
+  baseRefName: "canary",
+  comments: { nodes: [] },
+  commits: {
+    nodes: [
+      {
+        commit: {
+          committedDate: "2026-12-11T10:00:00Z",
+          messageHeadline: "fix: a thing",
+          oid: "abc1234",
+          statusCheckRollup: { state: "SUCCESS" },
+        },
+      },
+    ],
+  },
+  files: { nodes: [{ additions: 4, deletions: 1, path: "src/a.ts" }] },
+  headRefName: "fix-a-thing",
+  isDraft: false,
+  mergeStateStatus: "CLEAN",
+  number: 9,
+  repository: { nameWithOwner: "acme/app" },
+  reviewThreads: { nodes: [{ isResolved: true }, { isResolved: false }] },
+  title: "fix: a thing",
+  updatedAt: "2026-12-11T11:00:00Z",
+  url: "https://github.com/acme/app/pull/9",
+  ...over,
+})
+
+const comment = (body: string, createdAt = "2026-12-11T10:30:00Z", login = "me") => ({
+  author: { login },
+  body,
+  createdAt,
+  url: "https://github.com/acme/app/pull/9#issuecomment-1",
+})
+
+test("codeOf counts code lines alone, leaving out tests and docs", () => {
+  expect(
+    codeOf([
+      { lines: 10, path: "src/a.ts" },
+      { lines: 20, path: "tests/a.test.ts" },
+      { lines: 30, path: "test/b.ts" },
+      { lines: 40, path: "docs/page.mdx" },
+      { lines: 50, path: "README.md" },
+      { lines: 60, path: "pkg/test/c.ts" },
+      { lines: 70, path: "src/d.test.tsx" },
+      { lines: 5, path: "src/e.tsx" },
+    ]),
+  ).toBe(15)
+})
+
+const withComments = (...nodes: ReturnType<typeof comment>[]) => node({ comments: { nodes } })
+const web = { files: { nodes: [{ additions: 1, deletions: 0, path: "web/next/src/page.tsx" }] } }
+
+test("rowOf reads a review header after the last commit as the last event", () => {
+  const row = rowOf(withComments(comment("## ReviewBot · round 2: 5/5 at abc1234")), "me")
+  expect(row).toMatchObject({
+    code: 5,
+    last: "review 5/5",
+    lastUrl: "https://github.com/acme/app/pull/9#issuecomment-1",
+    n: 9,
+    repo: "acme/app",
+    rollup: "SUCCESS",
+    scored: true,
+    tested: true,
+    threads: 1,
+  })
+})
+
+test("rowOf reads a push after the last comment as pushed, and a web diff waits on its tester", () => {
+  const row = rowOf(
+    node({
+      comments: {
+        nodes: [comment("## ReviewBot · round 1: 5/5 at abc0000", "2026-12-11T09:00:00Z")],
+      },
+      ...web,
+    }),
+    "me",
+  )
+  expect(row).toMatchObject({ last: "pushed", scored: false, tested: false })
+})
+
+test("rowOf reads a tester PASS and a merge of canary", () => {
+  expect(rowOf(withComments(comment("## TesterBot · PASS at abc1234")), "me").last).toBe(
+    "tester PASS",
+  )
+  const merged = node()
+  merged.commits.nodes[0].commit.messageHeadline = "Merge remote-tracking branch 'origin/canary'"
+  expect(rowOf(merged, "me").last).toBe("canary in")
+})
+
+test("rowOf scores only the newest review, and only at the head commit", () => {
+  const lower = withComments(
+    comment("## ReviewBot · round 2: 5/5 at abc1234"),
+    comment("## ReviewBot · round 3: 4/5 at abc1234", "2026-12-11T10:40:00Z"),
+    comment("a plain note", "2026-12-11T10:50:00Z"),
+  )
+  expect(rowOf(lower, "me")).toMatchObject({ last: "comment", scored: false })
+  const oldHead = withComments(comment("## ReviewBot · round 2: 5/5 at aaaaaaa"))
+  expect(rowOf(oldHead, "me").scored).toBe(false)
+})
+
+test("rowOf reads a verdict from the gh account's own login alone", () => {
+  const other = withComments(
+    comment("## ReviewBot · round 9: 5/5 at abc1234", "2026-12-11T10:30:00Z", "someone-else"),
+  )
+  expect(rowOf(other, "me")).toMatchObject({ last: "comment", scored: false })
+  const tester = node({
+    comments: {
+      nodes: [
+        comment("## ReviewBot · round 2: 5/5 at abc1234"),
+        comment("## TesterBot · PASS at abc1234", "2026-12-11T10:40:00Z", "someone-else"),
+      ],
+    },
+    ...web,
+  })
+  expect(rowOf(tester, "me")).toMatchObject({ scored: true, tested: false })
+})
+
+test("rowOf takes a web diff's tester word at the head: a PASS passes, a FAIL holds it", () => {
+  const at = (word: string) =>
+    rowOf(
+      node({
+        comments: {
+          nodes: [
+            comment("## ReviewBot · round 2: 5/5 at abc1234"),
+            comment(`## TesterBot · ${word} at abc1234`, "2026-12-11T10:40:00Z"),
+          ],
+        },
+        ...web,
+      }),
+      "me",
+    )
+  expect(at("PASS")).toMatchObject({ last: "tester PASS", tested: true })
+  expect(at("FAIL")).toMatchObject({ last: "tester FAIL", tested: false })
+})

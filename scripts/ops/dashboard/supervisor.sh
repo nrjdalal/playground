@@ -109,7 +109,7 @@ skip_roll() {
   say "roll to ${1:0:7} skipped: $why; trying again at the next tick"
   [ "$(wc -l < "$S/skips" | tr -d ' ')" -ne 3 ] || "$OPS/notify.sh" dashboard "dashboard roll to ${1:0:7} skipped 3 times: $why"
 }
-# Before a roll stops anything: build the target ($1, the roll tagged $2) into $S/builds/<sha> from a detached staging worktree while the old stack serves, so build_head finds it kept after the stop; a target that migrates, whose commit cannot be had here, or whose staging worktree or install fails, builds after the stop as before; a build that fails lists the target in bad-builds and returns 1 with nothing stopped; a step slot_step marks skipped skips the roll (skip_roll) and returns 1 with nothing stopped and no bad-builds entry; the staging worktree goes either way; roll_head names the head the roll goes to, the target or the newer one restage moved it to
+# Before a roll stops anything: build the target ($1, the roll tagged $2) into $S/builds/<sha> from a detached staging worktree while the old stack serves, so build_head finds it kept after the stop; a target that migrates, whose commit cannot be had here, or whose staging worktree or install fails, builds after the stop as before; a build that fails lists the target in bad-builds and returns 1 with nothing stopped; a step slot_step marks skipped skips the roll (skip_roll) and returns 1 with nothing stopped and no bad-builds entry; the staging worktree stays after a passed build, for the next roll, and goes otherwise; roll_head names the head the roll goes to, the target or the newer one restage moved it to
 prebuild() {
   local target=$1 tag=$2 stage=$S/staging rc=0
   prebuilt=; roll_head=$target; rm -f "$S/prebuild-skip"
@@ -117,8 +117,14 @@ prebuild() {
   "$D/net-git.sh" fetch -q origin >> "$LOG" 2>&1
   git cat-file -e "$target^{commit}" 2>/dev/null || { say "no commit ${target:0:7} here yet; building after the stop"; return 0; }
   git diff --quiet HEAD "$target" -- packages/db/drizzle/ || { say "${target:0:7} migrates; building after the stop"; return 0; }
-  rm -rf "$stage"; git worktree prune
-  git worktree add -q --detach "$stage" "$target" >> "$LOG" 2>&1 || { say "the staging worktree for ${target:0:7} failed; building after the stop"; drop_stage; return 0; }
+  # the staging worktree a passed roll kept moves to the target with its node_modules, so its install takes what the move changed and no clone waits on the clone brake, and its .turbo goes, so turbo's cache and run summaries never pile up from roll to roll; any other is made fresh, and clones
+  if [ -e "$stage/.git" ] && [ -d "$stage/node_modules" ] && git -C "$stage" checkout -q --force --detach "$target" >> "$LOG" 2>&1; then
+    rm -rf "$stage/.turbo"
+    say "the kept staging worktree moves to ${target:0:7}"
+  else
+    drop_stage
+    git worktree add -q --detach "$stage" "$target" >> "$LOG" 2>&1 || { say "the staging worktree for ${target:0:7} failed; building after the stop"; drop_stage; return 0; }
+  fi
   # once the clone has its slot, which can come hours after the roll queued, a head the upstream moved on to since, past the target and not in bad-builds, takes the roll: the staging worktree moves to it before the install, or, when it migrates or the move fails, the roll builds it after the stop (late)
   local late=
   restage() {
@@ -134,7 +140,7 @@ prebuild() {
   # node_modules as a copy-on-write clone of the checkout's (cp -c on macOS; --reflink=auto elsewhere, since GNU cp has no -c), then an install for what the move changed and each workspace's own links; .env as the checkout's, which bun run build loads
   # the install's subshell forks with this shell's stderr on /dev/null, as slot_step's forks do; its run-slot child sits in the subshell's process group, apart from this shell's
   local clone=(-cR) installed; [ "$(uname -s)" = Darwin ] || clone=(-R --reflink=auto)
-  if ! { { [ ! -d node_modules ] || slot_step clone . cp "${clone[@]}" node_modules "$stage/"; } && restage && { exec 3>&2 2>/dev/null; (unset NODE_ENV SKIP_ENV_VALIDATION && slot_step install "$stage" bun install --frozen-lockfile --ignore-scripts) 2>&3 3>&-; installed=$?; exec 2>&3 3>&-; [ "$installed" -eq 0 ]; }; } >> "$LOG" 2>&1; then
+  if ! { { [ ! -d node_modules ] || [ -d "$stage/node_modules" ] || slot_step clone . cp "${clone[@]}" node_modules "$stage/"; } && restage && { exec 3>&2 2>/dev/null; (unset NODE_ENV SKIP_ENV_VALIDATION && slot_step install "$stage" bun install --frozen-lockfile --ignore-scripts) 2>&3 3>&-; installed=$?; exec 2>&3 3>&-; [ "$installed" -eq 0 ]; }; } >> "$LOG" 2>&1; then
     [ -z "$late" ] || { drop_stage; return 0; }
     [ ! -s "$S/prebuild-skip" ] || { skip_roll "$target"; drop_stage; return 1; }
     say "the staging worktree's install for ${target:0:7} failed; building after the stop"
@@ -143,7 +149,7 @@ prebuild() {
   [ ! -f .env ] || cp .env "$stage/.env"
   say "building ${target:0:7} before the stop, from $stage"
   build_head "$stage" slot || rc=1
-  drop_stage
+  [ $rc -eq 0 ] && [ ! -s "$S/prebuild-skip" ] || drop_stage
   [ ! -s "$S/prebuild-skip" ] || { skip_roll "$target"; return 1; }
   [ $rc -eq 0 ] && { prebuilt=1; return 0; }
   echo "$target" >> "$BAD"
