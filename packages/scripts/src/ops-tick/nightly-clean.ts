@@ -638,14 +638,26 @@ export const nightlyClean =
           if (live.has(id) || open.texts.some((t) => t.includes(id))) continue
           const path = join(dir, entry.name)
           if (roster.texts.some((t) => t.includes(id))) {
-            const stripped =
-              folder === "scratchpad"
-                ? clonesIn(path).flatMap((clone) =>
-                    stripRebuildable(clone).map((rel) => join(clone, rel)),
-                  )
-                : []
+            const stripped: string[] = []
+            const unstripped: string[] = []
+            // a read or a strip that throws (a folder it cannot empty) is named in this folder's line, so the step goes on to the next entry
+            const why = (at: string, error: unknown) =>
+              unstripped.push(`${at} (${error instanceof Error ? error.message : String(error)})`)
+            let clones: string[] = []
+            if (folder === "scratchpad")
+              try {
+                clones = clonesIn(path)
+              } catch (error) {
+                why(path, error)
+              }
+            for (const clone of clones)
+              try {
+                stripped.push(...stripRebuildable(clone).map((rel) => join(clone, rel)))
+              } catch (error) {
+                why(clone, error)
+              }
             kept.push(
-              `${folder} ${path} kept: its session closed under 7 days ago, so a resume finds it${stripped.length ? `; removed what an install or a build rebuilds: ${stripped.join(", ")}` : ""}`,
+              `${folder} ${path} kept: a roster row closed under 7 days ago names it, so a resume finds it${stripped.length ? `; removed what an install or a build rebuilds: ${stripped.join(", ")}` : ""}${unstripped.length ? `; could not strip ${unstripped.join(", ")}` : ""}`,
             )
             continue
           }
