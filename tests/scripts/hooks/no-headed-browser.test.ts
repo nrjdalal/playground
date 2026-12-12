@@ -136,6 +136,19 @@ const REFUSED: [string, string, string][] = [
     EXTENSION,
   ],
   ["AGENT_BROWSER_EXTENSIONS=/tmp/ext agent-browser open about:blank", HEADED, EXTENSION],
+  // a variable the line sets once at its top level reads as its value (steady.ts)
+  ["F=--headed; agent-browser $F open https://example.com", HEADED, "(--headed)"],
+  [
+    'A=--mute-audio; agent-browser --extension /tmp/ext --args "$A" open about:blank',
+    HEADED,
+    EXTENSION,
+  ],
+  ["S=--headed; find . -exec agent-browser $S open {} \\;", HEADED, "(--headed)"],
+  [
+    "for s in a b; do agent-browser --session $s open https://example.com; done",
+    UNREAD,
+    "a word built from",
+  ],
   ["agent-browser $FLAG open https://example.com", UNREAD, "a word built from"],
   ['agent-browser "$(echo --headed)" open https://example.com', UNREAD, "a word built from"],
   [
@@ -153,6 +166,9 @@ const PASSES = [
   "agent-browser --session me open http://x.localhost",
   "agent-browser --session me close",
   'agent-browser --extension /tmp/ext --args "--window-size=1280,720,--headless=new" open about:blank',
+  "S=me; agent-browser --session $S open https://example.com",
+  'S=/tmp/shots; agent-browser screenshot "$S/before.png"',
+  'A=--headless=new; agent-browser --extension /tmp/ext --args "$A" open about:blank',
   "playwright test",
   "find . -name '*.png' -exec ls {} \\;",
   "find . -name '*.html' -exec agent-browser open {} \\;",

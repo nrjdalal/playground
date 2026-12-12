@@ -1,6 +1,7 @@
 // PreToolUse hook for every session run from this repo, through guards.ts: refuses an agent-browser call that opens a headed window (--headed, AGENT_BROWSER_HEADED set, or an extension with no headless launch arg), a playwright call with --headed, or one whose words it cannot read, as scripts/hooks/README.md's section states.
 import { input } from "./input"
 import {
+  type Command,
   type Env,
   examine,
   knownVariables,
@@ -13,6 +14,7 @@ import {
   type Visit,
   type Word,
 } from "./shell"
+import { heldWord, namings, steadyNames } from "./steady"
 
 type Environment = Record<string, string | undefined>
 
@@ -105,12 +107,20 @@ export async function check(
       process: {},
       vars: new Map(),
     }
+    const lexed = lex(command, env.known)
+    // a word built from a variable the line sets once, at its top level, reads as that value (`S=me; agent-browser --session $S`)
+    const steadyAt = steadyNames(namings(command), lexed.commands)
+    // the line's command each inner command run-slot or find runs came from, whose steady variables it reads
+    const outer = new WeakMap<Command, Command>()
     const visit: Visit = async (cmd, parsed, at) => {
       const { args, first, local, name, unread: hidden, xargs } = parsed
       // each command run-slot or find runs, with the assignments and wrappers before the program, which it inherits
       const before = first ? cmd.words.slice(0, Math.max(cmd.words.indexOf(first), 0)) : []
-      const inner = (words: Word[]) =>
-        examine({ ...cmd, words: [...before, ...words] }, at, visit, false)
+      const inner = (words: Word[]) => {
+        const run = { ...cmd, words: [...before, ...words] }
+        outer.set(run, outer.get(cmd) ?? cmd)
+        return examine(run, at, visit, false)
+      }
       const slotted = slotWords(parsed)
       if (slotted?.length) return inner(slotted)
       if (program(name) === "find")
@@ -128,14 +138,16 @@ export async function check(
       const tool = TOOLS.exec(program(name))?.[1]
       if (!tool) return
       if (xargs !== undefined) return unread("the words xargs appends")
-      return judge(tool, args, (key) => {
+      const steady = steadyAt(outer.get(cmd) ?? cmd)
+      const words = args.map((w) => (unreadable(w) ? (heldWord(w, at, steady) ?? w) : w))
+      return judge(tool, words, (key) => {
         const set = local.get(key) ?? at.vars.get(key)
         if (set) return set
         const inherited = environment[key]
         return inherited === undefined ? undefined : { value: inherited }
       })
     }
-    return await run(lex(command, env.known), env, visit)
+    return await run(lexed, env, visit)
   } catch {
     // Fails open: a call the hook cannot parse runs, so a parser bug never blocks a Bash command.
     return undefined

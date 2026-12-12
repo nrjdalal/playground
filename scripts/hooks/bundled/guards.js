@@ -17503,10 +17503,17 @@ async function check12(raw, environment = process.env) {
       process: {},
       vars: new Map
     };
+    const lexed = lex(command, env.known);
+    const steadyAt = steadyNames(namings2(command), lexed.commands);
+    const outer = new WeakMap;
     const visit = async (cmd, parsed, at) => {
       const { args, first, local, name, unread: hidden, xargs } = parsed;
       const before = first ? cmd.words.slice(0, Math.max(cmd.words.indexOf(first), 0)) : [];
-      const inner = (words) => examine({ ...cmd, words: [...before, ...words] }, at, visit, false);
+      const inner = (words) => {
+        const run = { ...cmd, words: [...before, ...words] };
+        outer.set(run, outer.get(cmd) ?? cmd);
+        return examine(run, at, visit, false);
+      };
       const slotted = slotWords(parsed);
       if (slotted?.length)
         return inner(slotted);
@@ -17527,7 +17534,9 @@ async function check12(raw, environment = process.env) {
         return;
       if (xargs !== undefined)
         return unread3("the words xargs appends");
-      return judge5(tool, args, (key) => {
+      const steady = steadyAt(outer.get(cmd) ?? cmd);
+      const words = args.map((w) => unreadable(w) ? heldWord(w, at, steady) ?? w : w);
+      return judge5(tool, words, (key) => {
         const set = local.get(key) ?? at.vars.get(key);
         if (set)
           return set;
@@ -17535,7 +17544,7 @@ async function check12(raw, environment = process.env) {
         return inherited === undefined ? undefined : { value: inherited };
       });
     };
-    return await run2(lex(command, env.known), env, visit);
+    return await run2(lexed, env, visit);
   } catch {
     return;
   }
