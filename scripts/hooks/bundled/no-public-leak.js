@@ -5972,6 +5972,11 @@ var accountSettings = defineSettings({
     description: "The accounts the factory spends, any number of each provider: a Claude row by its email, in the order the login flip reads them, with its plan's end or billing day, whether the near-limit marks count it, whether it is the owner's own (own, spent at a fifth of its share unless it resets within a day), the time until which no new session starts on it (parkedUntil), and its week's reset; a GLM row (provider glm) by its label, the Keychain item its key is kept under.",
     schema: array(account).refine((rows) => new Set(rows.map((row) => `${providerOf(row)}:${accountKey(row)}`)).size === rows.length, "each account is listed once")
   },
+  "usage.askMoveMinutes": {
+    default: 15,
+    description: "The minutes ops-session-resume waits on the owner's answer to its ask to move a composer session off a full account, before it moves the session anyway, its conversation kept; a Deny holds it on its reset.",
+    schema: number2().int().min(1)
+  },
   "usage.keychainService": {
     default: "playground-claude-oauth",
     description: "The macOS Keychain service each account's long-lived token is kept under, one item an account by its email: spawn.sh's --account and the usage probes read it.",
@@ -10955,7 +10960,6 @@ var MERGE_TAKES = new Set([
   "-t",
   "--subject"
 ]);
-var READY_PASSES = new Set(["--help", "--undo", "-h"]);
 var PINNED_FLAGS = new Set([
   "--body-file",
   "--match-head-commit",
@@ -10968,6 +10972,7 @@ var PINNED_FLAGS = new Set([
 var MUTATIONS = new Set([
   "addPullRequestReviewThreadReply",
   "dequeuePullRequest",
+  "markPullRequestReadyForReview",
   "minimizeComment",
   "resolveReviewThread"
 ]);

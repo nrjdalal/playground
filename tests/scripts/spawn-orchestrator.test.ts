@@ -7,6 +7,7 @@ import {
   launchAfterRm,
   minutesAgo,
   placing,
+  RAN_ID,
   root,
   script,
   spawn,
@@ -70,7 +71,7 @@ describe("spawn.sh manager starts any orchestrator the roster kinds", () => {
       backend: "claude",
     })
     expect(r.code, r.err).toBe(0)
-    expect(launchAfterRm(r)).toStartWith(`(env PLAYGROUND_ROLE=lead claude --resume ${ASSISTANT} `)
+    expect(launchAfterRm(r)).toStartWith(`(env PLAYGROUND_ROLE=lead claude --resume ${RAN_ID} `)
   })
 
   // The Assistant ran under a worker's name, and a resume that read its kind from the name rewrote its row to kind=worker (#805).
@@ -91,7 +92,7 @@ describe("spawn.sh manager starts any orchestrator the roster kinds", () => {
       backend: "claude",
     })
     expect(r.code, r.err).toBe(0)
-    expect(launchAfterRm(r)).toStartWith(`(env PLAYGROUND_ROLE=lead claude --resume ${name} `)
+    expect(launchAfterRm(r)).toStartWith(`(env PLAYGROUND_ROLE=lead claude --resume ${RAN_ID} `)
     expect(r.roster).toContain("kind=assistant")
     expect(r.roster).not.toContain("kind=worker")
   })

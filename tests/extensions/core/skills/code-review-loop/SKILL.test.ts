@@ -163,13 +163,13 @@ describe("code-review-loop keeps its reviewer for the merge (#1067)", () => {
     expect(await page()).toContain("A waiter starts from the main checkout")
   })
 
-  test("green CI at the head stands in for check-types, but not for a file packages/scripts imports from outside it (#166)", async () => {
+  test("green CI at the head stands in for check-types, but not for a file packages/scripts imports from outside it that turbo's check-types inputs leave out (#166, PG-3648)", async () => {
     const last = (await skill()).split("## The last 5/5")[1]?.split("\n## ")[0] ?? ""
     expect(last).toContain(
       "CI stands in (below) for check-types on the same two conditions as for the touched tests",
     )
     expect(last).toContain(
-      "The local run stays when the diff changes a file outside `packages/scripts` that one of its sources imports by relative path",
+      "is missing from `turbo.json`'s `@packages/scripts#check-types` inputs, which `tests/turbo.test.ts` already fails on",
     )
     expect(last.split("**Done when**")[1] ?? "").toContain(
       "check-types ran green or CI stood in for it",
