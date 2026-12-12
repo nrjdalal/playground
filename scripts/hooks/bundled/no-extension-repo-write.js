@@ -10716,7 +10716,7 @@ var slotSettings = defineSettings({
   },
   "slots.playgroundRuns": {
     default: 2,
-    description: "How many heavy Playground runs (a run started in a checkout of this repo) hold one of run-slot's CPU slots at once: a run past it waits in the queue, while an org's or ZeroStarter's run starts beside them.",
+    description: "How many heavy Playground runs (a run for this repo's own work, by its session's roster entry and the folder it names) hold one of run-slot's CPU slots at once: a run past it waits in the queue, while an org's or ZeroStarter's run starts beside them.",
     schema: number2().int().min(1).max(4)
   },
   "slots.windowJob": {
