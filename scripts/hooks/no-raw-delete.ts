@@ -4,6 +4,7 @@ import { realpathSync } from "node:fs"
 import { basename, dirname, join, resolve, sep } from "node:path"
 
 import { dataDirOf } from "../../packages/env/src/data-dir"
+import { SESSION } from "../../packages/safe-delete/src"
 import { input } from "./input"
 import { gitCommand } from "./no-stash"
 import { registryName } from "./role"
@@ -207,12 +208,12 @@ async function rootsOf(
   const scratch = id
     ? new RegExp(`^(?:/private)?/tmp/claude-\\d+/[^/]+/${id}/scratchpad/`)
     : undefined
-  // the registry is read only for a call that may hold a recursive option, and a failed read or a data folder dataDirOf refuses leaves the pad unset
+  // the registry is read only for a call that may hold a recursive option, and a failed read, a name no session may hold (safe-delete's SESSION, so .. never reads as the data folder) or a data folder dataDirOf refuses leaves the pad unset
   const pad =
     id && /-[A-Za-z]*[rR]|--rec/.test(command)
       ? await registryName(id, environment)
           .then((name) =>
-            name && /^[\w.-]+$/.test(name)
+            name && SESSION.test(name)
               ? real(join(dataDirOf(environment), "scratchpad", name))
               : undefined,
           )
