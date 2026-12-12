@@ -2907,7 +2907,6 @@ if [ -n "$ROOM_ONLY" ]; then
     t=$(first_waiter)
     if [ -n "$t" ]; then
       set -- $(cat "$QUEUE/$t" 2>/dev/null)
-      OUTSIDE=; [ "${8:-}" != outside ] || OUTSIDE=1
       ! big_set_held "${7:-}" && unit_fits "${2:-22}" "${3:-2}" "${4:-medium}" "${t#*-*-}" "$c" && free=$((c / 2 - held))
     elif [ "$waiters" = 0 ]; then
       unit_fits 22 2 medium "" "$c" && free=$((c / 2 - held))
@@ -2945,13 +2944,11 @@ if [ -n "$CAN_TAKE" ]; then
   fi
   reclaim "$OPS/$CAN_TAKE"
   [ ! -d "$OPS/$CAN_TAKE" ] && slot_open "$CAN_TAKE" && ! burst_held > /dev/null || exit 1
-  # the Playground cap names itself for slot_stuck, as the focus and big-set holds do
-  if ! pg_lane "$WHO"; then
-    echo "run-slot.sh: held by the Playground cap: $PG_CAP Playground runs hold run-slot to run-slot-4 (slots.playgroundRuns)" >&2
-    exit 1
-  fi
-  unit_fits "$CLASS$UNITS" "$UNITS" "$SIZE" "$WHO"
-  exit
+  unit_fits "$CLASS$UNITS" "$UNITS" "$SIZE" "$WHO" && exit 0
+  rc=$?
+  # the Playground cap names itself for slot_stuck, as the focus and big-set holds do, read after unit_fits has reclaimed the dead holders
+  pg_lane "$WHO" || echo "run-slot.sh: held by the Playground cap: $PG_CAP Playground runs hold run-slot to run-slot-4 (slots.playgroundRuns)" >&2
+  exit "$rc"
 fi
 
 WAIT_FROM=$SECONDS FAT=0 HAT=0 QAT=0 UAT=0 BAT=0 SAT=0
