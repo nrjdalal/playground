@@ -8,6 +8,7 @@ import {
   LIGHT_HOLD_MS,
   LIGHT_LABELS,
   afterFrame,
+  afterReconnect,
   agentGroup,
   checkerOf,
   etaLabel,
@@ -1281,6 +1282,12 @@ describe("afterFrame", () => {
     const raised = run([0, 30_000])
     expect(afterFrame(raised, failure, 31_000).problem).toEqual(failure)
     expect(afterFrame(raised, null, 31_000).problem).toBeNull()
+  })
+
+  test("a reconnect restarts the outage clock, so one slow read after a long disconnect raises nothing, and keeps a raised problem", () => {
+    const before = afterReconnect(run([0]))
+    expect(afterFrame(before, failure, 60_000).problem).toBeNull()
+    expect(afterReconnect(run([0, 30_000])).problem).toEqual(failure)
   })
 
   test("a board that reads clears it, and the outage starts again from the next failure", () => {

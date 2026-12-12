@@ -550,6 +550,9 @@ export const afterFrame = (
   return { problem: state.problem || now - since >= OUTAGE_MS ? failure : null, since }
 }
 
+// Pure: the socket's problem as a reconnect opens: a raised one stays until a board reads, and the outage clock starts again, so the time the socket was down never counts toward OUTAGE_MS.
+export const afterReconnect = (state: Misses): Misses => ({ problem: state.problem, since: null })
+
 // How often the hosted build reads the board through the relay.
 export const BOARD_POLL_MS = 5000
 
@@ -629,6 +632,7 @@ export function useDashboardSocket(enabled: boolean) {
       const sendWatch = (data: string) => opened.send(data)
       opened.addEventListener("open", () => {
         failures = 0
+        misses = afterReconnect(misses)
         fresh = true
         setConnected(true)
         watcher.current.connected(sendWatch)
