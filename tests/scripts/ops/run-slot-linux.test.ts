@@ -20,6 +20,18 @@ const look = (proc: Proc, omit: string[] = [], setup: Parameters<typeof machine>
   return { err: run.stderr.toString(), m, slots: run.stdout.toString() }
 }
 
+// A slow runner (#3624): mem_ok's first memory read, a sysctl Ubuntu refuses, sleeps 11 s by the real sleep (the fake one moves /proc text in), so mem_ok's gauges look comes past the 10 s cache lanes_open's look wrote
+const slowSecondLook = (bin: string) => {
+  writeFileSync(
+    join(bin, "sysctl"),
+    `#!/bin/bash
+if [ "$2" = kern.memorystatus_level ] && ! [ -e "$HOME/slowed" ]; then : > "$HOME/slowed"; /bin/sleep 11; fi
+echo "sysctl: cannot stat /proc/sys/\${2//.//}: No such file or directory" >&2
+exit 255
+`,
+  )
+}
+
 describe("on Linux the lanes read /proc", () => {
   test("a calm machine opens all four", () => {
     expect(look({ idle: 80 }).slots).toBe("4\n")
@@ -57,12 +69,16 @@ describe("on Linux the lanes read /proc", () => {
     expect(look({ idle: 80, some: 10 }).slots).toBe("1\n")
   })
 
-  test("pswpin's rise of 100 a second two readings in a row shuts them", () => {
+  test.each([
+    ["a quick runner", false],
+    ["a slow one, 11 s between lanes_open's look and mem_ok's", true],
+  ])("pswpin's rise of 100 a second two readings in a row shuts them, on %s", (_, slow) => {
     const m = machine({
       load1: 2,
       load5: 2,
       proc: procDir({ idle: 80, swapins: 100 }, [], [["stat"], ["vmstat"]]),
     })
+    if (slow) slowSecondLook(m.bin)
     writeFileSync(join(m.ops, "run-slot.gauges"), "0 80 100 120 3.50 -\n")
     const run = Bun.spawnSync(["bash", SCRIPT, "slots"], { cwd: m.root, env: m.env() })
     expect(run.stdout.toString()).toBe("1\n")
