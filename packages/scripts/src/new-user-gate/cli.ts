@@ -690,6 +690,8 @@ const waitForRoom = async () => {
   )
 }
 
+export const stopBox = (_box: string, _home: string, _portless = PORTLESS, _docker = "docker") => {}
+
 // Stops what the box started, each by its own handle: herdr's servers (whose panes run the ops jobs) through ops-herdr's own stop, the supervisor by the pid its job wrote, the dashboard's stack by the process groups procs.sh recorded, the box's proxy through portless on its own port, since a bare stop probes 443, 80 and 1355 and stops the machine's proxy there, and the gate's containers by the names its label lists.
 export const clean = (box: string, home: string, portless = PORTLESS, docker = "docker") => {
   const env = boxEnv(home)
