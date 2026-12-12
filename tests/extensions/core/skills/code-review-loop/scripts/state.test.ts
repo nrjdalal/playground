@@ -12,6 +12,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 
 import * as state from "../../../../../../extensions/core/skills/code-review-loop/scripts/state"
+import * as gate from "../../../../../../packages/config/src/verdicts"
 import { GH_STALE_MS } from "../../../../../../packages/scripts/src/gh-read"
 import { REQUIRED_CHECKS } from "../../../../../../packages/scripts/src/pr-merge/gates"
 import { TEST_DEADLINE_MS } from "../../../../../../packages/scripts/src/sandbox"
@@ -97,6 +98,38 @@ test("02 COMMENTS.md gives the verdict line, and pr:merge reads the same header"
   expect(state.verdictOf(filled)).toEqual([3, 4, "abc1234"])
   const gates = readFileSync(join(ROOT, "packages/config/src/verdicts.ts"), "utf8")
   expect(gates).toContain("Review(?:Bot)?\\s*·\\s*round")
+})
+
+// issue 3578: state.ts keeps its own copy of the gate's header reading, since the installed skill imports node built-ins alone, so both copies give one answer on each header, a sha in backticks read as no verdict and flagged by both
+test("02b state and the gate read each review header the same way, a backticked sha as malformed", () => {
+  const sha40 = "69a6a4c0123456789abcdef0123456789abcdef0"
+  const read = (line: string) => {
+    const g = gate.verdictOf(line)
+    return {
+      gate: g && [g.round, g.score, g.at],
+      gateMalformed: gate.malformedOf(line) !== null,
+      state: state.verdictOf(line),
+      stateMalformed: state.malformedOf(line) !== null,
+    }
+  }
+  expect(read("## ReviewBot · round 3: 4/5 at abc1234 · 1 should-fix")).toEqual({
+    gate: [3, 4, "abc1234"],
+    gateMalformed: false,
+    state: [3, 4, "abc1234"],
+    stateMalformed: false,
+  })
+  expect(read(`## Review · round 2: 5/5 at ${sha40} · 0 blocking`)).toEqual({
+    gate: [2, 5, sha40],
+    gateMalformed: false,
+    state: [2, 5, sha40],
+    stateMalformed: false,
+  })
+  expect(read("## ReviewBot · round 3: 4/5 at `abc1234` · 1 should-fix")).toEqual({
+    gate: null,
+    gateMalformed: true,
+    state: null,
+    stateMalformed: true,
+  })
 })
 
 test("03 the newest verdict by this account wins; another account's never counts", () => {
