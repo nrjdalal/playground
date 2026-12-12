@@ -467,6 +467,24 @@ describe("prMerge", () => {
     }
   })
 
+  test('a "<repo>#*" hold refuses a PR on that repo the list does not name, giving its reason, while another repo\'s merges', async () => {
+    writeFileSync(HELD, JSON.stringify({ held: { [`${REPO}#*`]: "merges only by hand" } }))
+    try {
+      const { calls, run } = stub()
+      const outcome = await prMerge(112, { repo: REPO }, run, local())
+      expect(outcome.kind).toBe("refused")
+      expect(outcome.gates.filter((gate) => !gate.ok)).toEqual([
+        { detail: "merges only by hand", name: "held", ok: false },
+      ])
+      expect(merges(calls)).toEqual([])
+      writeFileSync(HELD, JSON.stringify({ held: { "acme/starter#*": "merges only by hand" } }))
+      const twin = stub()
+      expect((await prMerge(112, { repo: REPO }, twin.run, local())).kind).toBe("merged")
+    } finally {
+      rmSync(HELD, { force: true })
+    }
+  })
+
   test('a floor-wide "*" hold refuses a PR the list does not name, giving its reason, and never calls gh pr merge', async () => {
     writeFileSync(HELD, JSON.stringify({ held: { "*": "merges held until v0.0.35 ships" } }))
     try {
@@ -577,6 +595,21 @@ describe("a hold written after the gates are read", () => {
     expect(outcome.kind).toBe("refused")
     expect(outcome.gates.find((gate) => gate.name === "held")).toMatchObject({
       detail: "read again before the merge: held for the ship",
+      ok: false,
+    })
+    expect(merges(calls)).toEqual([])
+  })
+
+  test('a "<repo>#*" hold written during the type check refuses at the re-read and never calls gh pr merge', async () => {
+    const { calls, run } = stub()
+    const outcome = await prMerge(
+      112,
+      { repo: REPO },
+      run,
+      holdingDuringTypes(JSON.stringify({ held: { [`${REPO}#*`]: "merges only by hand" } })),
+    )
+    expect(outcome.gates.find((gate) => gate.name === "held")).toMatchObject({
+      detail: "read again before the merge: merges only by hand",
       ok: false,
     })
     expect(merges(calls)).toEqual([])

@@ -32,6 +32,14 @@ describe("heldOf", () => {
     expect(heldOf(text, REPO, 742, NOW)).toBeNull()
   })
 
+  test('a "<repo>#*" key holds every PR on that repo with its reason, and a PR\'s own line keeps its own', () => {
+    const text = file({ "acme/starter#*": "starter PRs merge by hand", "acme/starter#9": "own" })
+    expect(heldOf(text, "acme/starter", 7, NOW)).toBe("starter PRs merge by hand")
+    expect(heldOf(text, "acme/starter", 9, NOW)).toBe("own")
+    expect(heldOf(text, "acme/other", 7, NOW)).toBeNull()
+    expect(heldOf(text, REPO, 7, NOW)).toBeNull()
+  })
+
   test('a "*" key holds every PR with its reason, and a PR\'s own line keeps its own', () => {
     const text = file({ "*": "merges held until v0.0.35 ships", "acme/archive#9": "own reason" })
     expect(heldOf(text, REPO, 742, NOW)).toBe("merges held until v0.0.35 ships")
