@@ -286,7 +286,7 @@ const SETTINGS_WORDS: Record<string, string> = {
 }
 
 // Whether name is one of session's own settings files (SESSION_SETTINGS), for a session holding a SESSION name alone.
-const ownSettings = (name: string, session: string): boolean =>
+export const ownSettings = (name: string, session: string): boolean =>
   SESSION.test(session) &&
   SESSION_SETTINGS.some(({ sandboxed, spawn }) =>
     new RegExp(
@@ -303,7 +303,7 @@ const ownSettings = (name: string, session: string): boolean =>
     ).test(name),
   )
 
-// The caller's own scratch in the data folder: scratch/<session> and scratchpad/<session>, symlinks resolved, path when it is the memory trial's settings file spawn.sh wrote for the session, and path, its parent resolved, when it is a regular file or nothing (a restore checks a gone path) and either a loose file directly in scratch/ named <session>- or <session>., while scratch/ is a real folder reached through no symlink from the real HOME, or a note other than MEMORY.md, in any case, directly in the session's own memory folder (memoryFolderOf); none for a name no session may hold.
+// The caller's own scratch in the data folder: scratch/<session> and scratchpad/<session>, symlinks resolved, path when it is one of the session's own settings files directly in the data folder (ownSettings), and path, its parent resolved, when it is a regular file or nothing (a restore checks a gone path) and either a loose file directly in scratch/ named <session>- or <session>., while scratch/ is a real folder reached through no symlink from the real data folder, or a note other than MEMORY.md, in any case, directly in the session's own memory folder (memoryFolderOf); none for a name no session may hold.
 const ownScratchOf = (data: string, session: string, path: string): string[] => {
   if (!SESSION.test(session)) return []
   const name = basename(path)
