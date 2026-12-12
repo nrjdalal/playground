@@ -781,7 +781,7 @@ export async function cleanupDeps(): Promise<CleanupDeps | null> {
         : null
     },
     leftovers: (name) =>
-      leftoversOf(name, rm.data, readdirSync("/tmp"), process.platform).filter(existsSync),
+      leftoversOf(name, rm.data, [], readdirSync("/tmp"), process.platform).filter(existsSync),
     live: (container) => isLiveDatabase(container, pair),
     liveBranch: pair.branch,
     main: dirname(common),
@@ -835,6 +835,7 @@ export const procHoldersOf = (path: string, proc = "/proc"): { command: string; 
 export const leftoversOf = (
   name: string,
   data: string,
+  _entries: string[],
   tmp: string[],
   platform: string,
 ): string[] => [
