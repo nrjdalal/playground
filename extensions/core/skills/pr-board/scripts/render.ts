@@ -113,7 +113,7 @@ export const build = (
     // A row's links sit under its number and label together, words its line alone holds, so one number in two repos keeps each row's own; its label links nothing, the number already opening the PR.
     const line = (r: Row, st: string) => {
       const label = cut(what(r), whatWidth)
-      const key = `#${r.n}  ${label}`
+      const key = `#${r.n}  ${label.padEnd(whatWidth)}`
       links[key] = {
         [`#${r.n}`]: urlOf(r),
         [square(r.code)]: urlOf(r).replace("https://github.com/", "https://diffshub.com/"),
@@ -179,10 +179,10 @@ export const build = (
   return { links: table.links, text, title: TITLE }
 }
 
-// ask fills {now} as it posts, so the live card's checked-at time reads back as {now} before the two are compared.
+// ask fills {now} as it posts and the Inbox trims a card's final newline, so the live card's checked-at time reads back as {now} and both texts drop their trailing whitespace before the two are compared.
 const words = (card: Card) => ({
   links: card.links,
-  text: card.text.replace(/\(checked at [^)]*\)/, "(checked at {now})"),
+  text: card.text.replace(/\(checked at [^)]*\)/, "(checked at {now})").trimEnd(),
   title: card.title,
 })
 

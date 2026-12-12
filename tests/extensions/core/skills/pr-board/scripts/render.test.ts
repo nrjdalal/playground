@@ -209,6 +209,14 @@ test("an unchanged render skips ask edit, and a changed one edits once", async (
   expect(edits).toEqual([moved])
 })
 
+test("a live card whose text the Inbox trimmed of its final newline reads unchanged", async () => {
+  const next = build({ merged: [], rows: [row({ n: 1 })], ship: null }, CONFIG, {}, NOW)
+  const live: Card = { ...next, text: next.text.replace("{now}", "5:28 am IST").trimEnd() }
+  const edits: Card[] = []
+  expect(await refresh(next, live, async (card) => void edits.push(card))).toBe("unchanged")
+  expect(edits).toEqual([])
+})
+
 test("etasOf takes each live row's ETA for every PR it holds through pr or prs", () => {
   expect(
     etasOf({
@@ -256,6 +264,24 @@ test("one PR number in two repos links each row to its own PR", () => {
     expect(key).toContain(`${side} side`)
     expect(links["#5"]).toBe(`https://github.com/${repo}/pull/5`)
   }
+})
+
+test("a row whose label starts another row's label anchors its links on its own line alone", () => {
+  const card = build(
+    {
+      merged: [],
+      rows: [
+        row({ n: 5, repo: "acme/app", title: "fix: sync" }),
+        row({ n: 5, repo: "acme/site", title: "fix: sync bug" }),
+      ],
+      ship: null,
+    },
+    { ...CONFIG, repos: ["acme/app", "acme/site"] },
+    {},
+    NOW,
+  )
+  const line = table(card).find((l) => l.includes("sync bug"))!
+  expect(Object.keys(card.links).filter((k) => line.includes(k))).toHaveLength(1)
 })
 
 test("a board of 70 rows keeps its links within ask's cap of 200, every row's number still linked", () => {
