@@ -673,7 +673,7 @@ export async function cleanWorktree(
 // Whether a worktree's PR, as rm's reader returns it (its head beside its number and state, or none), is finished: merged or closed, rm's freed reading.
 export const finishedOf = (pr: PrRead): boolean => freedOf(pr) !== undefined
 
-// Whether a worktree's PR is finished, read through the worktree's own HEAD: rm's freed reading, or, for a checker's clone of that PR n, HEAD at or behind the PR's own merged head, as safe-delete's atMergedHead reads it, since rm's reader reads a clone behind the head as no PR of its own, and any other checkout from an older canary sits behind some merged head.
+// Whether a worktree's PR is finished, read through the worktree's own HEAD: rm's freed reading, or, for a checker's clone of that PR n, HEAD at or behind the PR's own merged head, as safe-delete's atMergedHead reads it first (its clean-on-base reading lifts a roster hold, never a discard), since rm's reader reads a clone behind the head as no PR of its own, and any other checkout from an older canary sits behind some merged head.
 export async function finishedAt(
   path: string,
   pr: string | undefined,
