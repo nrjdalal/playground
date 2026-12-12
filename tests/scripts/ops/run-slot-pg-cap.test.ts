@@ -16,20 +16,24 @@ const ROSTER = {
   agents: [
     { name: "worker-lw", repo: "acme-co/web" },
     { name: "worker-pg", pr: "https://github.com/acme/app/pull/1" },
+    { name: "worker-zr", repo: "acme/zerostarter" },
     { name: "reviewer-pg", worker: "worker-pg" },
+    { name: "reviewer-zr", worker: "worker-zr" },
   ],
 }
 // a machine at the factory's cap of 2 Playground runs, every lane open
 const capped = (setup: Setup = {}) => machine({ playgroundRuns: 2, roster: ROSTER, ...setup })
 // a Playground run, started in this checkout
 const pg = (m: Machine, who = "worker-pg") => m.start(who, SMALL, SCRIPT, ["touch"], REPO)
-// a run started in a repo of its own, as ZeroStarter's checkout is
-const zs = (m: Machine) => {
+// a repo of its own, as ZeroStarter's checkout is
+const zsRepo = (m: Machine) => {
   const dir = join(m.root, "zerostarter")
   mkdirSync(dir)
   Bun.spawnSync(["git", "init", "-q", dir])
-  return m.start("worker-zs", SMALL, SCRIPT, ["touch"], dir)
+  return dir
 }
+// a run started in that repo
+const zs = (m: Machine) => m.start("worker-zs", SMALL, SCRIPT, ["touch"], zsRepo(m))
 // two Playground runs hold run-slot and run-slot-2, so two lanes stay open
 const twoHeld = (m: Machine) => {
   m.hold("run-slot", 1, "small")
@@ -63,14 +67,23 @@ describe("run-slot holds the Playground runs to slots.playgroundRuns at once, 2 
     expect(await run.ran()).toBe(true)
   })
 
-  test("an org's run starts beside the two while a Playground run waits", async () => {
+  // review round 1: an org's session runs from the Playground checkout, so its roster entry (an org's repo, CLASS 1) puts it outside
+  test("an org's run from this checkout starts beside the two while a Playground run waits", async () => {
     const m = capped()
     twoHeld(m)
     const run = pg(m)
     expect(await run.saw(WAITING)).toBe(true)
-    expect(await m.runs("worker-lw", SMALL)).toBe(true)
+    expect(await pg(m, "worker-lw").ran()).toBe(true)
     expect(await run.waits()).toBe(true)
   })
+
+  // review round 1: a ZeroStarter session's roster pr or repo names another repo than factory.repo, so a chain that cd's into its clone from this checkout starts too
+  for (const who of ["worker-zr", "reviewer-zr"])
+    test(`a run from this checkout by ${who}, whose roster names another repo than factory.repo, starts beside the two`, async () => {
+      const m = capped()
+      twoHeld(m)
+      expect(await pg(m, who).ran()).toBe(true)
+    })
 
   test("a ZeroStarter run starts beside the two, past an older Playground waiter", async () => {
     const m = capped()
@@ -79,6 +92,23 @@ describe("run-slot holds the Playground runs to slots.playgroundRuns at once, 2 
     expect(await run.saw(WAITING)).toBe(true)
     expect(await zs(m).ran()).toBe(true)
     expect(await run.waits()).toBe(true)
+  })
+
+  // review round 1: a ZeroStarter or org session runs from the Playground checkout and names its own folder by a -C or --cwd word (box_dir)
+  test("a run from this checkout whose env -C names another repo starts beside the two", async () => {
+    const m = capped()
+    twoHeld(m)
+    expect(
+      await m.start("worker-zs", SMALL, SCRIPT, ["env", "-C", zsRepo(m), "touch"], REPO).ran(),
+    ).toBe(true)
+  })
+
+  test("a run from outside whose env -C names this checkout waits as a Playground run", async () => {
+    const m = capped()
+    twoHeld(m)
+    expect(await m.start("worker-pg", SMALL, SCRIPT, ["env", "-C", REPO, "touch"]).waits()).toBe(
+      true,
+    )
   })
 
   test("a run outside the cap leaves the count, so a second Playground run starts beside it", async () => {
@@ -101,10 +131,32 @@ describe("run-slot holds the Playground runs to slots.playgroundRuns at once, 2 
     expect(await pg(m).ran()).toBe(true)
   })
 
-  test("the merge train starts past the cap, as it passes single", async () => {
+  for (const who of ["ops-merge-train", "ops-dashboard"])
+    test(`${who} starts past the cap, as it passes single`, async () => {
+      const m = capped()
+      twoHeld(m)
+      expect(await m.start(who, SMALL, SCRIPT, ["touch"], REPO).ran()).toBe(true)
+    })
+
+  test("a waiter at the cap says it waits for one of the Playground runs to end", async () => {
     const m = capped()
     twoHeld(m)
-    expect(await m.start("ops-merge-train", SMALL, SCRIPT, ["touch"], REPO).ran()).toBe(true)
+    const run = pg(m)
+    expect(
+      await run.saw(
+        /^run-slot\.sh: waiting for one of the 2 Playground runs that hold run-slot to run-slot-4 \(slots\.playgroundRuns\) to end$/gm,
+      ),
+    ).toBe(true)
+    expect(await run.waits()).toBe(true)
+  })
+
+  // review round 1: spawn.sh's slots gate reads room for any session's start, so a ZeroStarter or org start is never refused for Playground waiters at the cap
+  test("room leaves the cap out: two lanes read free beside a Playground waiter at the cap", () => {
+    const m = capped()
+    twoHeld(m)
+    m.ticket(1, "worker-pg", `s2 21 1 small - ${Math.floor(Date.now() / 1000)}`)
+    const run = Bun.spawnSync(["bash", SCRIPT, "room"], { cwd: m.root, env: m.env() })
+    expect(run.stdout.toString()).toBe("4 2 2 1\n")
   })
 
   test("can-take reads a ticket's outside mark against the cap", async () => {
@@ -113,7 +165,14 @@ describe("run-slot holds the Playground runs to slots.playgroundRuns at once, 2 
     const asked = Math.floor(Date.now() / 1000)
     m.ticket(1, "worker-pg", `s2 21 1 small - ${asked}`)
     m.ticket(2, "worker-zs", `s2 21 1 small - ${asked} - outside`)
-    expect(await m.canTake("run-slot-3", `1-${process.pid}-worker-pg`)).toBe(false)
+    const can = Bun.spawnSync(
+      ["bash", SCRIPT, "can-take", "run-slot-3", `1-${process.pid}-worker-pg`],
+      { cwd: m.root, env: m.env() },
+    )
+    expect(can.exitCode).toBe(1)
+    expect(can.stderr.toString()).toContain(
+      "run-slot.sh: held by the Playground cap: 2 Playground runs hold run-slot to run-slot-4 (slots.playgroundRuns)",
+    )
     expect(await m.canTake("run-slot-3", `2-${process.pid}-worker-zs`)).toBe(true)
   })
 })

@@ -1371,6 +1371,11 @@ def slot_stuck(state, now_t):
     if can.returncode != 0 and big:
         line = f"run-slot free for {int(now_t - sf['since'])}s while {first[2]} (pid {first[1]}) heads the queue, held by the big-set rule ({big.group(1)}), a hold, not a stall"
         return {"at": now(), "kind": "slot-stuck", "case": "hold", "line": line, "name": first[2], "since": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(sf["since"]))}
+    # PG-3621: the Playground cap closes can-take on purpose too, so the line names that hold
+    cap = re.search(r"^run-slot\.sh: held by the Playground cap: (.+)$", can.stderr, re.M)
+    if can.returncode != 0 and cap:
+        line = f"run-slot free for {int(now_t - sf['since'])}s while {first[2]} (pid {first[1]}) heads the queue, held by the Playground cap ({cap.group(1)}), a hold, not a stall"
+        return {"at": now(), "kind": "slot-stuck", "case": "hold", "line": line, "name": first[2], "since": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(sf["since"]))}
     if can.returncode != 0:
         # issue 1416: the units rule beside a free slot is as designed, so the alert only names it: the slot, the head's units, each holder's
         try:

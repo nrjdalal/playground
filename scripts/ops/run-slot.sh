@@ -1520,8 +1520,9 @@ owner_of() { case "$1" in commit-*) cat "$OPS/run-slot.owner/${1#commit-}" 2>/de
 # owner (the owner's own ask, which its lead set) marks its ticket ask, which ordered_waiters ranks after the merge gates; a commit-<worktree>
 # pre-commit step reads as its worktree's session (owner_of). Else a checker's (<id>-reviewer, -reviewer-spec, -tester) whose entry's or worker's pr has every
 # required check passed at its head marks its ticket finish, ranked after the owner's ask, since that run is the PR's last gate (issue 3596): one read by
-# ci-green.ts as the ticket is written, none on a can-take ask, and a read that fails or takes past 5 s ranks the run as before
-ASK=""
+# ci-green.ts as the ticket is written, none on a can-take ask, and a read that fails or takes past 5 s ranks the run as before.
+# AWAY: 1 when every repo the entry's or its worker's pr and repo name is another than factory.repo, as a ZeroStarter session's is, which puts its runs outside the Playground cap (OUTSIDE, below; issue 3621)
+ASK="" AWAY=""
 [ "$CLASS" = 2 ] && { python3 -I - "$(owner_of "$WHO")" "$SELF" "$CAN_TAKE" <<'PY'
 import json, os, re, shutil, subprocess, sys
 
@@ -1533,7 +1534,7 @@ except (OSError, ValueError, KeyError, TypeError):
     sys.exit(1)
 entry = by.get(sys.argv[1]) or {}
 chain = [entry, by.get(str(entry.get("worker"))) or {}]
-# exit 0 for an org's run, 3 for the owner's ask, 4 for a checker's finish-first run, 1 for none
+# exit 0 for an org's run, 3 for the owner's ask, 4 for a checker's finish-first run, 1 for none, each but 0 plus 10 when the session works outside factory.repo (away)
 other = 3 if any(str(e.get("owner") or "").strip() for e in chain) else 1
 values = [str(e.get(k, "")).lower() for e in chain for k in ("pr", "repo") if e.get(k)]
 root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.realpath(sys.argv[2]))))
@@ -1549,17 +1550,30 @@ def rest():
         return other
     return 4 if r.returncode == 0 else other
 
+def setting(*words):
+    r = subprocess.run([bun, os.path.join(root, "packages", "scripts", "src", "playground", "setting.ts"), *words], capture_output=True, text=True, timeout=60, stdin=subprocess.DEVNULL)
+    return json.loads(r.stdout) if r.returncode == 0 else None
+
+def away():
+    repos = {m.group(1) for v in values for m in [re.match(r"(?:https://github\.com/)?([\w.-]+/[\w.-]+?)(?:\.git)?(?:/|$)", v)] if m}
+    try:
+        own = str(setting("factory.repo") or "").lower()
+    except (OSError, ValueError, TypeError, subprocess.SubprocessError):
+        return 0
+    return 10 if own and repos and own not in repos else 0
+
 if not values:
     sys.exit(rest())
 # the guarded orgs as the settings reader in this script's checkout prints them, read only for a session with a pr or repo
 try:
-    r = subprocess.run([bun, os.path.join(root, "packages", "scripts", "src", "playground", "setting.ts"), "--guarded-orgs"], capture_output=True, text=True, timeout=60, stdin=subprocess.DEVNULL)
-    orgs = json.loads(r.stdout) if r.returncode == 0 else []
+    orgs = setting("--guarded-orgs") or []
 except (OSError, ValueError, TypeError, subprocess.SubprocessError):
-    sys.exit(rest())
-sys.exit(0 if any(re.search(rf"(?:^|/){re.escape(o)}/", v) for o in orgs for v in values) else rest())
+    sys.exit(rest() + away())
+sys.exit(0 if any(re.search(rf"(?:^|/){re.escape(o)}/", v) for o in orgs for v in values) else rest() + away())
 PY
-  case $? in 0) CLASS=1 ;; 3) ASK=ask ;; 4) ASK=finish ;; esac; }
+  roster_rc=$?
+  case $roster_rc in 0) CLASS=1 ;; 3 | 13) ASK=ask ;; 4 | 14) ASK=finish ;; esac
+  [ "$roster_rc" -lt 10 ] || AWAY=1; }
 # Caps pytest-xdist's `-n auto` at 4 workers (a 15-worker round pushed load5 to 26).
 export PYTEST_XDIST_AUTO_NUM_WORKERS=4
 SLOT=""
@@ -1594,13 +1608,13 @@ clone_brake() {
 # or its waiter ends. The dashboard's own build and the merge train take run-slot-2 outside the queue, as in single-slot mode.
 QUEUE="$OPS/run-slot.waiters"
 NEXTF="$OPS/run-slot.next"
-# OUTSIDE, 1 for a run outside the Playground cap (pg_lane): one whose folder sits in no checkout of the repo this script's checkout belongs to, as an org's or ZeroStarter's run does; a read subcommand counts as a Playground run (issue 3621)
+# OUTSIDE, 1 for a run outside the Playground cap (pg_lane): an org session's (CLASS 1), one whose session works outside factory.repo (AWAY), or one whose folder, the one a --cwd or -C word names or else its own (box_dir), sits in no checkout of the repo this script's checkout belongs to, as an org's or ZeroStarter's run does, run from the Playground checkout with bun --cwd or env -C included; a read subcommand counts as a Playground run (issue 3621)
 in_playground() {
   local c
-  c=$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null) && [ "$c" = "$(git -C "$(checkout_root)" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)" ]
+  c=$(git -C "$(box_dir "$@")" rev-parse --path-format=absolute --git-common-dir 2>/dev/null) && [ "$c" = "$(git -C "$(checkout_root)" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)" ]
 }
 OUTSIDE=
-[ -n "$CAN_TAKE" ] || in_playground || OUTSIDE=1
+[ -n "$CAN_TAKE" ] || { [ "$CLASS" != 1 ] && [ -z "$AWAY" ] && in_playground "$@"; } || OUTSIDE=1
 TICKET=""
 CLONE_TICKET=""
 ticket() {
@@ -2430,9 +2444,9 @@ unit_fits() {
   held_for "$m" "${6:-}" "${7:-0}" h "${8:-}"
   fits "$h" "$2" $((c - m)) && org_lane "$1" "$c" "$3" && pg_lane "$4"
 }
-# whether a run for $1 stays within the Playground cap, slots.playgroundRuns (PG_CAP): a run outside it (OUTSIDE, a waiter's from its ticket) and the dashboard's build and the merge train pass, and a Playground run only while fewer than PG_CAP Playground runs hold run-slot to run-slot-4 (issue 3621: checkers' runs outside their lead's turn took load5 to 13.4)
+# whether a run for $1 stays within the Playground cap, slots.playgroundRuns (PG_CAP): a run outside it (OUTSIDE, a waiter's from its ticket), room's count, which spawn.sh's slots gate reads for any session's start, and the dashboard's build and the merge train pass, and a Playground run only while fewer than PG_CAP Playground runs hold run-slot to run-slot-4 (issue 3621: checkers' runs outside their lead's turn took load5 to 13.4)
 pg_lane() {
-  [ -z "$OUTSIDE" ] || return 0
+  [ -z "$OUTSIDE$ROOM_ONLY" ] || return 0
   case "$1" in ops-dashboard | ops-merge-train) return 0 ;; esac
   local n=${PG_HELD:-}
   [ -n "$n" ] || pg_held n
@@ -2931,6 +2945,11 @@ if [ -n "$CAN_TAKE" ]; then
   fi
   reclaim "$OPS/$CAN_TAKE"
   [ ! -d "$OPS/$CAN_TAKE" ] && slot_open "$CAN_TAKE" && ! burst_held > /dev/null || exit 1
+  # the Playground cap names itself for slot_stuck, as the focus and big-set holds do
+  if ! pg_lane "$WHO"; then
+    echo "run-slot.sh: held by the Playground cap: $PG_CAP Playground runs hold run-slot to run-slot-4 (slots.playgroundRuns)" >&2
+    exit 1
+  fi
   unit_fits "$CLASS$UNITS" "$UNITS" "$SIZE" "$WHO"
   exit
 fi
@@ -2989,7 +3008,10 @@ while :; do
   c=$(capacity)
   if ! unit_fits "$CLASS$UNITS" "$UNITS" "$SIZE" "$WHO" "$c"; then
     m=$(may_reserve "$CLASS$UNITS" "$SIZE" "$WHO" "$(reserve "$c")")
-    if [ "$waited" -ge "$UAT" ]; then echo "run-slot.sh: waiting for $UNITS free load units ($SIZE; $(held_for "$m") of $c held)" >&2; UAT=$(((waited / 300 + 1) * 300)); fi
+    if [ "$waited" -ge "$UAT" ]; then
+      if pg_lane "$WHO"; then echo "run-slot.sh: waiting for $UNITS free load units ($SIZE; $(held_for "$m") of $c held)" >&2; else echo "run-slot.sh: waiting for one of the $PG_CAP Playground runs that hold run-slot to run-slot-4 (slots.playgroundRuns) to end" >&2; fi
+      UAT=$(((waited / 300 + 1) * 300))
+    fi
     sleep "$POLL"
     continue
   fi
