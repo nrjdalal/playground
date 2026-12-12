@@ -2316,7 +2316,7 @@ if [ -n "$SANDBOX_ARG" ] && [ -z "$IN_DIR" ] && [[ $ROLE =~ ^(worker|reviewer)$ 
   fi
   # A worker's worktree takes its .env by the dev skill's Start, since pre-commit's env-keys step refuses a commit in a checkout with none; firstEnv leaves an .env already there alone, and the paths reach bun as arguments.
   if [ "$ROLE" = worker ]; then
-    bun --no-env-file -e 'require(process.argv[1]).firstEnv(process.argv[2])' "$TREE/api/hono/src/lib/dev/first-env.ts" "$TREE" >/dev/null 2>&1 || true
+    "$BUN" --no-env-file -e 'require(process.argv[1]).firstEnv(process.argv[2])' "$TREE/api/hono/src/lib/dev/first-env.ts" "$TREE" >/dev/null 2>&1 || true
     [ -e "$TREE/.env" ] || refuse "$TREE has no .env, and firstEnv could not start one from its .env.example, so $NAME's first commit would be refused: start one by the dev skill's Start, then start it again"
   fi
   DIR=$(cd -P "$TREE" && pwd -P)
