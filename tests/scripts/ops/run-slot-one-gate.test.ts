@@ -1,8 +1,15 @@
 import { describe, expect, setDefaultTimeout, test } from "bun:test"
-import { existsSync, mkdirSync, readdirSync, utimesSync, writeFileSync } from "node:fs"
+import {
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  readdirSync,
+  utimesSync,
+  writeFileSync,
+} from "node:fs"
 import { join } from "node:path"
 
-import { SCRIPT, WAITING, machine } from "./run-slot-fake"
+import { SCRIPT, WAITING, machine, stop } from "./run-slot-fake"
 
 // a check waits on its run's exit or a line it prints, so the timeout only catches a hang
 setDefaultTimeout(60_000)
@@ -135,5 +142,34 @@ describe("can-take on a queue ticket reads that ticket's units", () => {
     m.hold("run-slot-2", 1, "small")
     m.ticket(1, "worker-old", "s2", PINNED)
     expect(await m.canTake("run-slot", `1-${process.pid}-worker-old`)).toBe(true)
+  })
+
+  // issue 3553: can-take on a ticket takes a fresh verdict only that ticket's own look wrote, since another waiter's fresh open once read as could-take while the head's own look read the lanes shut
+  test("its own ticket's fresh shut reads shut on gauges that open the lanes", async () => {
+    const m = machine()
+    m.hold("run-slot-2", 2, "medium")
+    m.ticket(1, "worker-m", "s2 22 2 medium", PINNED)
+    lanesSeen(m, `shut 1-${process.pid}-worker-m`, 5)
+    expect(await m.canTake("run-slot", `1-${process.pid}-worker-m`)).toBe(false)
+  })
+
+  test("another ticket's fresh shut is passed over for the gauges, which open the lanes", async () => {
+    const m = machine()
+    m.hold("run-slot-2", 2, "medium")
+    m.ticket(1, "worker-m", "s2 22 2 medium", PINNED)
+    lanesSeen(m, `shut 1-${process.pid}-worker-other`, 5)
+    expect(await m.canTake("run-slot", `1-${process.pid}-worker-m`)).toBe(true)
+  })
+
+  test("a waiter's look writes its verdict, then its own ticket", async () => {
+    const m = machine({ off: ["run-slot.3-off", "run-slot.4-off"] })
+    m.hold("run-slot", 2, "medium")
+    m.hold("run-slot-2", 2, "medium")
+    const w = m.start("worker-w", { RUN_SLOT_SIZE: "medium" })
+    expect(await w.saw(WAITING)).toBe(true)
+    const own = readdirSync(join(m.ops, "run-slot.waiters")).find((t) => t.endsWith("-worker-w"))!
+    const line = readFileSync(join(m.ops, "run-slot.lanes"), "utf8").trim()
+    await stop(w.p)
+    expect(line).toBe(`open ${own}`)
   })
 })
