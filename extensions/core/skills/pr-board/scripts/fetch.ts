@@ -1,5 +1,4 @@
 #!/usr/bin/env -S bun --no-env-file
-import { mkdirSync } from "node:fs"
 import { join } from "node:path"
 
 export type Row = {
@@ -238,7 +237,6 @@ const main = async () => {
       ),
     )
   const board: Board = { rows, ...notesOf(repos, new Date()) }
-  mkdirSync(join(boardPath(), ".."), { recursive: true })
   await Bun.write(boardPath(), JSON.stringify(board, null, 1))
   console.log(
     `${rows.length} open PRs, ${board.merged.length} merged lately, ${spent} GraphQL points: ${boardPath()}`,

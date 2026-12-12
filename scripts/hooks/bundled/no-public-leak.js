@@ -10331,8 +10331,10 @@ function isFolder(path) {
 }
 var SHELL_TAKES = new Set(["-o", "+o", "--init-file", "--rcfile"]);
 var BASH_TAKES = new Set([...SHELL_TAKES, "-O", "+O"]);
+var ZSH_TAKES = new Set([...SHELL_TAKES, "--emulate"]);
+var takesOf = (shell) => shell === "bash" || shell === "sh" ? BASH_TAKES : shell === "zsh" ? ZSH_TAKES : SHELL_TAKES;
 function noExec(args, shell) {
-  const takes = shell === "bash" || shell === "sh" ? BASH_TAKES : SHELL_TAKES;
+  const takes = takesOf(shell);
   let set = false;
   for (const { value } of args) {
     if (/^[-+][A-Za-z]*[oO]/.test(value) || value.startsWith("--") && value !== "--")
@@ -10345,15 +10347,20 @@ function noExec(args, shell) {
   return set;
 }
 function shellOperand(args, shell) {
-  const takes = shell === "bash" || shell === "sh" ? BASH_TAKES : SHELL_TAKES;
+  const takes = takesOf(shell);
+  const valued = [...takes].filter((t) => t.length === 2).map((t) => t[1]);
   let inline = false;
   for (let k = 0;k < args.length; k++) {
     const v = args[k].value;
     if (takes.has(v))
       k++;
-    else if (/^[-+][A-Za-z0-9]+$/.test(v))
-      inline ||= v.startsWith("-") && v.includes("c");
-    else if (!v.startsWith("--"))
+    else if (/^[-+][A-Za-z0-9]+$/.test(v)) {
+      const at = [...v.slice(1)].findIndex((ch) => valued.includes(ch));
+      const flags = at < 0 ? v : v.slice(0, at + 1);
+      inline ||= v.startsWith("-") && flags.includes("c");
+      if (at === v.length - 2)
+        k++;
+    } else if (!v.startsWith("--"))
       return { inline, operand: args[k] };
   }
   return { inline };
@@ -10366,19 +10373,20 @@ async function shell(name, args, cmd, env, visit, builtins, xargs) {
     return;
   const { inline, operand } = shellOperand(args, name);
   if (operand && inline) {
-    const script = operand.value;
+    const binds = binder(name, args);
+    const script = spelled(binds, operand.value);
     const after = args.slice(args.indexOf(operand) + 1);
     const { appends, replace } = xargs ?? {};
     if (!replace || ![operand, ...after].some((w) => w.value.includes(replace))) {
       const added = !!xargs && (!replace || !!appends);
-      const inner = withPositionals(name, cmd, env, script, after, (value) => value, added);
+      const inner = withPositionals(binds, cmd, env, script, after, (value) => value, added);
       return run2(lexScript(script, inner), inner, visit, builtins);
     }
     const bound = !appends ? after.length : operand.value.includes(replace) ? 0 : after.findIndex((w) => w.value.includes(replace));
     const texts = new Set([...await xargsTexts(cmd, [xargs], env)].map((text) => text ?? UNKNOWN));
     for (const text of texts.size > 0 ? texts : [""]) {
       const body = filled(script, replace, text);
-      const inner = withPositionals(name, cmd, env, body, after, (value) => filled(value, replace, text), !!appends, bound);
+      const inner = withPositionals(binds, cmd, env, body, after, (value) => filled(value, replace, text), !!appends, bound);
       const lexed = lexScript(body, inner);
       const verdict = await run2(lexed, inner, visit, builtins);
       if (verdict)
@@ -10418,6 +10426,19 @@ var KEEPS_POSITIONALS = new Set([
   "wc"
 ]);
 var NUMBERS_FROM_ZERO = new Set(["bash", "dash", "ksh", "sh", "zsh"]);
+var FISH_SPELLINGS = [
+  [/\$argv\[([1-9])\]/g, (_, n) => `\${${n}}`],
+  [/\$argv(?![\w[])/g, () => "$@"]
+];
+var binder = (name, args) => name !== "fish" || args[0]?.value === "-c" && !args.slice(2).some((w) => w.value.startsWith("-")) ? name : "";
+var spelled = (name, script) => name === "fish" ? FISH_SPELLINGS.reduce((text, [from, to]) => text.replace(from, (...m) => to(...m)), script) : script;
+function bindable(name, cmd, env, script, values) {
+  const known = { ...env.known };
+  for (const key of [...DIGIT_PARAMETERS, "@", "*"])
+    delete known[key];
+  const setsIFS = env.vars.has("IFS") || cmd.words.some((w) => /^IFS\+?=/.test(w.value));
+  return (NUMBERS_FROM_ZERO.has(name) || name === "fish") && !setsIFS && !script.includes(UNKNOWN) && !values.some((v) => SPLITS.test(v)) && !movesPositionals(script, { ...env, known });
+}
 var MOVING_ASSIGNMENT = /^(?:argv|BASH_ARGV0|\d+)(?:\[[^\]]*\])?\+?=/;
 var MAY_SET_POSITIONALS = /\$\{[\s|~=^]|\$\{[^}]*=|\bargv\b|BASH_ARGV|\bIFS\b|(?<!\$)(?<!\$\()\(/;
 var SPLITS = /[\s*?[{]/;
@@ -10439,13 +10460,12 @@ function withPositionals(name, cmd, env, script, after, fill, appended, bound = 
   const known = { ...env.known };
   for (const key of [...DIGIT_PARAMETERS, "@", "*"])
     delete known[key];
-  const values = after.slice(0, Math.min(bound, DIGIT_PARAMETERS.length)).map((w) => fill(w.value));
-  const setsIFS = env.vars.has("IFS") || cmd.words.some((w) => /^IFS\+?=/.test(w.value));
-  const binds = NUMBERS_FROM_ZERO.has(name) && !setsIFS && !script.includes(UNKNOWN) && !values.some((v) => SPLITS.test(v));
-  if (binds && !movesPositionals(script, { ...env, known })) {
+  const first = name === "fish" ? 1 : 0;
+  const values = after.slice(0, Math.min(bound, DIGIT_PARAMETERS.length - first)).map((w) => fill(w.value));
+  if (bindable(name, cmd, env, script, values)) {
     for (const [k, v] of values.entries())
-      known[DIGIT_PARAMETERS[k]] = v;
-    const oneWord = after.length === 2;
+      known[DIGIT_PARAMETERS[k + first]] = v;
+    const oneWord = after.length === 2 - first;
     if (oneWord && !appended)
       known["@"] = known["*"] = known["1"];
   }
