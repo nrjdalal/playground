@@ -11257,6 +11257,13 @@ var MERGE_TAKES = new Set([
 var MERGE_FIX = "Land it with bun run pr:merge <n>, or let merge-on-ready land it.";
 var READY_FIX = 'Mark it ready with bun run --cwd "$PLAYGROUND_REPO" pr:ready <n> -R <owner/repo>, which marks it only once every review thread is resolved and, where the base branch holds .coderabbit.yaml, CodeRabbit has reviewed the head.';
 var READY_PASSES = new Set(["--help", "--undo", "-h"]);
+var readyPasses = (rest) => {
+  const end = rest.findIndex((w) => w.value === "--");
+  const flags = end === -1 ? rest : rest.slice(0, end);
+  if (flags.some((w) => unreadable(w) || /^(?:--undo|--help|-h)=/.test(w.value)))
+    return false;
+  return flags.some((w) => READY_PASSES.has(w.value));
+};
 var BUILDER_FORM = "The Builder alone merges by hand, as gh pr merge <n> --squash --body-file <file> --match-head-commit <head> in a call that names no role variable and sources no file, the body passed by file since its text counts as the call's.";
 var UNREAD_FIX = "Spell the query file's path or the endpoint out literally, with no shell variable or substitution, or put the query inline in single quotes, and a read, a thread reply or a resolve runs.";
 var XARGS_API_FIX = "Spell each write's endpoint out, one gh api call per item, as gh api repos/<owner>/<repo>/issues/5/comments -f body=x; gh api repos/<owner>/<repo>/issues/6/comments -f body=x, since a loop's variable in a write's endpoint is refused too; a read runs with -I's string inside its typed endpoint, as xargs -I{} gh api repos/<owner>/<repo>/pulls/{}. Merge through bun run pr:merge <n>, and move a branch with git push.";
@@ -11810,7 +11817,7 @@ async function inspect(raw, environment, checkout) {
       for (const [k, reading] of readings.entries()) {
         const { head, repos, rest } = ghCommand(reading.args);
         const merge = head[0] === "pr" && head[1] === "merge";
-        if (head[0] === "pr" && head[1] === "ready" && !rest.some((w) => READY_PASSES.has(w.value)))
+        if (head[0] === "pr" && head[1] === "ready" && !readyPasses(rest))
           return `no-protected-push hook refuses gh pr ready: it marks a pull request ready for review, on any repository. ${READY_FIX}`;
         const api = head[0] === "api" && (k === 0 || runs);
         if (k > 0 && !merge && !api && !reading.open)
@@ -11852,7 +11859,7 @@ async function check2(raw, environment = process.env, checkout) {
   try {
     verdict = await inspect(raw, environment, checkout);
   } catch (error) {
-    if (!/push|merge|ready|refs|contents|graphql|_file|\bgh\b[\s\S]*?\bapi\b/i.test(raw))
+    if (!/push|merge|\bready\b|refs|contents|graphql|_file|\bgh\b[\s\S]*?\bapi\b/i.test(raw))
       return;
     return `no-protected-push hook could not read this call (${error}), which names a route onto main or canary, so it refuses it. ${FIX}`;
   }

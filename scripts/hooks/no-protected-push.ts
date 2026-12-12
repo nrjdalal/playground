@@ -363,6 +363,13 @@ const READY_FIX =
   'Mark it ready with bun run --cwd "$PLAYGROUND_REPO" pr:ready <n> -R <owner/repo>, which marks it only once every review thread is resolved and, where the base branch holds .coderabbit.yaml, CodeRabbit has reviewed the head.'
 // The words that leave a gh pr ready call unrefused: back to draft, and its help
 const READY_PASSES = new Set(["--help", "--undo", "-h"])
+// Pure: a gh pr ready call that only goes back to draft or prints help: a bare pass flag before any --, and no word gh may read as one of them set false, since gh takes a bool flag's last value (--undo --undo=false marks it ready); a word the hook cannot read may be such a value.
+const readyPasses = (rest: Word[]): boolean => {
+  const end = rest.findIndex((w) => w.value === "--")
+  const flags = end === -1 ? rest : rest.slice(0, end)
+  if (flags.some((w) => unreadable(w) || /^(?:--undo|--help|-h)=/.test(w.value))) return false
+  return flags.some((w) => READY_PASSES.has(w.value))
+}
 const BUILDER_FORM =
   "The Builder alone merges by hand, as gh pr merge <n> --squash --body-file <file> --match-head-commit <head> in a call that names no role variable and sources no file, the body passed by file since its text counts as the call's."
 // The words a refusal of a call the hook cannot read gives: the form that runs, which a thread reply, a resolve or a read takes.
@@ -1048,7 +1055,7 @@ async function inspect(
       for (const [k, reading] of readings.entries()) {
         const { head, repos, rest } = ghCommand(reading.args)
         const merge = head[0] === "pr" && head[1] === "merge"
-        if (head[0] === "pr" && head[1] === "ready" && !rest.some((w) => READY_PASSES.has(w.value)))
+        if (head[0] === "pr" && head[1] === "ready" && !readyPasses(rest))
           return `no-protected-push hook refuses gh pr ready: it marks a pull request ready for review, on any repository. ${READY_FIX}`
         // a gh api reading of xargs' input is judged where gh runs, never where another program only names it (`xargs grep -l gh api`)
         const api = head[0] === "api" && (k === 0 || runs)
@@ -1118,7 +1125,7 @@ export async function check(
   try {
     verdict = await inspect(raw, environment, checkout)
   } catch (error) {
-    if (!/push|merge|ready|refs|contents|graphql|_file|\bgh\b[\s\S]*?\bapi\b/i.test(raw)) return
+    if (!/push|merge|\bready\b|refs|contents|graphql|_file|\bgh\b[\s\S]*?\bapi\b/i.test(raw)) return
     return `no-protected-push hook could not read this call (${error}), which names a route onto main or canary, so it refuses it. ${FIX}`
   }
   const mutation = verdict && OFF_LIST.exec(verdict)?.[1]

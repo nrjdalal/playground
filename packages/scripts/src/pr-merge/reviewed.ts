@@ -59,7 +59,12 @@ export async function reviewedOf(run: Run, repo: string, n: number): Promise<Rev
     `n=${n}`,
   ])
   if (result.code !== 0) throw new Error(`${READ} failed: ${result.stderr.trim()}`)
-  const answer = JSON.parse(result.stdout)
+  let answer
+  try {
+    answer = JSON.parse(result.stdout)
+  } catch {
+    throw new Error(`${READ} failed: gh's answer is not JSON`)
+  }
   if (answer.errors?.length)
     throw new Error(
       `${READ} failed: ${answer.errors.map((e: { message: string }) => e.message).join("; ")}`,
