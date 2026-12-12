@@ -181,6 +181,7 @@ No end-to-end suite exists: `bun run test:e2e` matches no file.
 
 The new-user gate is the one end-to-end run: `bun run gate:new-user <sha>` (`packages/scripts/src/new-user-gate/`) installs that sha the way `curl | bash` does, in a scratch HOME inside its box,
 with stand-ins for claude, gh, brew, security and sudo, a logging curl (`stubs.ts`), a docker that reaches only the containers the box made (`docker.ts`) and its own portless proxy on port 14155.
+One run holds that port at a time: a second waits for the first through `new-user-gate.lock` in the data folder (`lock.ts`), checking every 5 s for up to 30 min, then exits 2 with no verdict; a `--keep` run stops the box's processes and keeps its files, and `--clean` takes the lock too.
 That docker labels each container the box starts, lists only those, takes `run` with first run's own flags alone (no volume, host path or host network, a publish on 127.0.0.1 alone), and refuses and logs any other call or one naming another's container, which fails step 2.
 It runs from a checkout at that sha, since the box is the calling checkout's gate code, and stops with exit 2 when that code differs from the sha's (the release skill's detached worktree).
 The install runs on this host's OS, since `installEnv` sets no `INSTALL_OS` and install.sh reads `uname -s`.

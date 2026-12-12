@@ -48,6 +48,7 @@ import {
   spawnOrFault,
   STEP_COUNT,
   type Step,
+  stopBox,
   strayStandIns,
   urlPort,
   usageWords,
@@ -55,6 +56,7 @@ import {
   verdictPost,
   zshStartup,
 } from "../../../../../packages/scripts/src/new-user-gate/cli"
+import { GATE_LOCK, withGateLock } from "../../../../../packages/scripts/src/new-user-gate/lock"
 import { stubs, usageReading } from "../../../../../packages/scripts/src/new-user-gate/stubs"
 import { liveSettings } from "../../../../../packages/settings/src/live"
 import { checkSetting } from "../../../../../packages/settings/src/settings"
@@ -928,6 +930,46 @@ describe("the box's own docker, in the gate", () => {
     expect(said).toContain("differs from 647bbfe's")
     expect(said).toContain("git worktree add --detach <dir> 647bbfe")
     expect(said).toContain("bun run --cwd <dir> gate:new-user 647bbfe")
+  })
+
+  test("a --keep run's end stops the box's proxy and containers, keeps its files and frees the gate lock, so the next gate takes it with no wait (#3612)", async () => {
+    const parent = realpathSync(mkdtempSync(join(tmpdir(), "gate-keep-")))
+    const box = makeBox("647bbfe931cab96aa71eca1bb15b01a26ae3cf69", parent)
+    const data = join(parent, "data")
+    const bin = join(parent, "bin")
+    const log = join(parent, "calls")
+    mkdirSync(bin)
+    writeFileSync(join(box, "calls.log"), "claude --session x\n")
+    writeFileSync(
+      join(bin, "docker"),
+      `#!/bin/sh\necho "docker $*" >> '${log}'\ncase "$*" in *"label=playground-gate-box=${basename(box)}"*) echo ${basename(box)}-db-Ab12 ;; esac\nexit 0\n`,
+    )
+    writeFileSync(join(bin, "portless"), `#!/bin/sh\necho "portless $*" >> '${log}'\nexit 0\n`)
+    chmodSync(join(bin, "docker"), 0o755)
+    chmodSync(join(bin, "portless"), 0o755)
+    try {
+      // the run as main ends it under --keep: its processes stopped and its files kept, inside the lock
+      const code = await withGateLock(data, async () => {
+        stopBox(box, join(box, "h"), join(bin, "portless"), join(bin, "docker"))
+        return 0
+      })
+      expect(code).toBe(0)
+      const said = readFileSync(log, "utf8")
+      expect(said).toContain("portless proxy stop -p 14155")
+      expect(said).toContain(`docker rm -fv ${basename(box)}-db-Ab12`)
+      expect(readFileSync(join(box, "calls.log"), "utf8")).toBe("claude --session x\n")
+      expect(existsSync(join(data, GATE_LOCK))).toBe(false)
+      let sleeps = 0
+      const next = await withGateLock(data, async () => 0, {
+        sleep: async () => {
+          sleeps++
+        },
+      })
+      expect(next).toBe(0)
+      expect(sleeps).toBe(0)
+    } finally {
+      rmSync(parent, { force: true, recursive: true })
+    }
   })
 
   test("clean removes every container carrying the box's label", () => {
