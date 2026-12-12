@@ -17,7 +17,7 @@ set -euo pipefail
 #   spawn.sh column    <manager> <pane> <brief>        a manager's column names it once: a lead (sessions.names' builder, ops or planner, an <id>-builder, -ops or -planner, or a name the roster kinds) reports to the first dispatcher, and the first dispatcher (sessions.names' dispatcher or an <id>-dispatcher) is briefed by the session running spawn.sh
 #   spawn.sh probe     <name> <reports-to> <brief>     in herdr alone: its own workspace, this checkout, for a server with no pane to split beside
 #   spawn.sh manager   <dispatcher|second dispatcher|optimizer|builder|ops|planner|orchestrator> <brief>   its own workspace in the main checkout's .claude/worktrees/leads: the first dispatcher (sessions.names' dispatcher), which works with the owner and reports to no session; the second dispatcher (Inbox #i520), sessions.names' dispatcher with -2 or an <id>-dispatcher it records as slot=2, on --backend glm or --account <a second account>; the optimizer (optimizer, an <id>-optimizer, or a session the roster gives the optimizer kind) and the builder, ops and planner (playground <manager> starts each), leads; these report to the first dispatcher; an orchestrator, a session whose roster row holds a manager kind of kinds.ts (ROSTER_ROLE_OF_KIND) and reportsTo, set first with roster.ts set <name> kind=<kind> reportsTo=<session>, a lead reporting to that session
-#   spawn.sh resume    <name> <dir> [session-id]        reopens a closed session: in herdr in the pane herdr kept under its label while that pane holds no agent, else in a workspace of its own; with no session id, only in a folder it ran in; a <dir> in the Desktop folder resumes in the same tree under the code root, its transcript copied there when a session id is given; with no code root it resumes in the Desktop folder itself
+#   spawn.sh resume    <name> <dir> [session-id]        reopens a closed session: in herdr in the pane herdr kept under its label while that pane holds no agent, else in a workspace of its own; with no session id, the one its resume record holds, else that of the one transcript naming it in <dir>'s project folder, refusing when neither gives one; a <dir> in the Desktop folder resumes in the same tree under the code root, its transcript copied there when it has a session id; with no code root it resumes in the Desktop folder itself
 #   spawn.sh restore                                    resumes every herdr session whose resume record (~/.playground/resume) names it on the server PLAYGROUND_HERDR_SESSION names (playground by default) and whose roster row is not done, ended, parked or paused, read again once its resume finds the session gone so a session closed mid-run stays down, each through `spawn.sh resume` and its gate with the --account its start was given, the --model it started with, for a reviewer or tester --pr with the PRs its roster row serves, else the --pr its record names, and an --effort other than high; a live one is skipped, each record it passes over and each resume that fails is named with its reason, and one restore runs at a time; the first dispatcher's record runs first, then every other manager's, then the rest, a resume a gate's falling reading or focus holds prints as waiting (restore_waits), and a restore whose only misses wait exits 0, since a later restore brings them back
 #   spawn.sh close     <name> [session-id]              closes the herdr pane spawn.sh opened for <name>, by the label it set, on the server its resume record names; a session whose start stopped before its runtime pin closes too while its record stands and one pane carries its label, the pin written first; it refuses any other pane and your own, and ends its roster row just before the pane closes, putting its status back when herdr refuses the close; with a session id, it closes the one labelled pane whose claude runs that session, so one of two panes under the name closes, the row and its close time left to the other while it stands
 #   spawn.sh read      <name> [session-id]              prints the last 200 lines of the herdr pane spawn.sh opened for <name>, found as close finds it, on the server its resume record names, playground-probes included, and writes nothing
@@ -1787,6 +1787,11 @@ case "$MODE" in
     desktop="$HOME/Desktop/" # the folder the factory left
     off_desktop() { local rest=${1#"$desktop"} root; root=$(code_root); [[ $1 == "$desktop"* && -d $root && $root/ != "$desktop"* ]] && echo "$root/${rest#"$(basename "$root")"/}" || echo "$1"; }
     [[ $DIR != "$desktop"* ]] || FROM=$DIR DIR=$(off_desktop "$DIR")
+    # With no id, the id the session's resume record names, since every herdr start writes it; Claude's --resume <name> opens its picker once two sessions in the folder share the name, and nobody answers it.
+    if [ $# -eq 2 ]; then
+      rec_id=$(sed -n '/^exec /p' "$RESUME_DIR/$NAME.sh" 2>/dev/null | grep -oE '(^| )[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}( |$)' | head -1 | tr -d ' ') || rec_id=
+      [ -z "$rec_id" ] || SESSION=$rec_id
+    fi
     [[ $SESSION == "$NAME" || $SESSION =~ ^[0-9a-f-]{36}$ ]] || refuse "$SESSION is not a session id"
     # The session's transcripts, whose newest line names the folder it ran in and its branch, so a refusal names the way back.
     # The newest copy is the one the session last wrote, since a Desktop move leaves the old project's copy behind; a folder it names there reads as its twin.
@@ -1841,8 +1846,8 @@ case "$MODE" in
         refuse "$DIR is the main checkout, and $NAME ran in ${ran:-another folder}: $back"
       fi
     fi
-    # With no id, the folder's project folder, whose transcripts the name check reads once the capacity gate has read as --check does (below).
-    [ $# -ne 2 ] || NAME_PROJECT=$(project_of "$(cd -P "$DIR" && pwd -P)")
+    # With no id on the command or the record, the folder's project folder, whose transcripts the name check reads once the capacity gate has read as --check does (below).
+    [ "$SESSION" != "$NAME" ] || NAME_PROJECT=$(project_of "$(cd -P "$DIR" && pwd -P)")
     ;;
   *) NAME=${MODE:-session}; usage ;;
 esac
@@ -2169,11 +2174,19 @@ PY
   { [ -n "$PRIORITY_FILE" ] && [ -z "$FOCUS_HOLDS" ]; } || case "$ROLE" in reviewer | tester) [ "${TO:-${serves:-}}" = "${FOCUS%% until *}" ] ;; *) false ;; esac ||
     refuse "focus stands for $FOCUS, so no new session starts until it ends but its own reviewer and tester (playground focus off ends it)"
 fi
-# With no id, Claude's resume picker looks the name up only in the transcripts of the folder it starts in (its project folder, named from the folder's real path), so in a folder the session never ran in it finds nothing and the launch waits out its timeout; that check reads every transcript there, so the gate reads first as --check does, logging no start, and the gate proper runs after it.
+# With no id, the one transcript in the folder's project folder (named from its real path) that names the session gives the id; none or several would leave Claude's resume picker finding nothing or waiting on a choice nobody makes, so both refuse; the check reads every transcript there, so the gate reads first as --check does, logging no start, and the gate proper runs after it.
 if [ -n "$NAME_PROJECT" ]; then
   (CHECK=1 && gate_capacity) > /dev/null || exit $?
-  grep -l -m 1 -F -e "\"customTitle\":\"$NAME\"" -e "\"agentName\":\"$NAME\"" "$NAME_PROJECT"/*.jsonl > /dev/null 2>&1 ||
-    refuse "no session named $NAME ran in $DIR, so Claude's resume picker would find nothing there: pass its session id, or resume it in the folder it ran in"
+  named=$(grep -l -m 1 -F -e "\"customTitle\":\"$NAME\"" -e "\"agentName\":\"$NAME\"" "$NAME_PROJECT"/*.jsonl 2> /dev/null) || named=
+  [ -n "$named" ] ||
+    refuse "no session named $NAME ran in $DIR, so Claude's resume picker would find nothing there: pass its session id, or resume it in the folder it ran in; find its id with grep -l '\"agentName\":\"$NAME\"' $PROJECTS/*/*.jsonl"
+  count=$(printf '%s\n' "$named" | wc -l | tr -d ' ')
+  if [ "$count" -gt 1 ]; then
+    list=
+    while IFS= read -r f; do list="$list${list:+, }$(basename "$f" .jsonl) $(date -u -r "$f" +%FT%TZ)"; done <<< "$named"
+    refuse "its resume record names no session id, and $count sessions named $NAME ran in $DIR ($list), so Claude's resume picker would wait on a choice nobody makes: pass one, spawn.sh resume $NAME $DIR <session-id>"
+  fi
+  SESSION=$(basename "$named" .jsonl)
 fi
 gate_capacity
 # Codex runs on the login its CODEX_HOME holds, so a Claude login the usage gate picked stays off its launch.
@@ -2303,7 +2316,7 @@ if [ -n "$SANDBOX_ARG" ] && [ -z "$IN_DIR" ] && [[ $ROLE =~ ^(worker|reviewer)$ 
   fi
   # A worker's worktree takes its .env by the dev skill's Start, since pre-commit's env-keys step refuses a commit in a checkout with none; firstEnv leaves an .env already there alone, and the paths reach bun as arguments.
   if [ "$ROLE" = worker ]; then
-    bun --no-env-file -e 'require(process.argv[1]).firstEnv(process.argv[2])' "$TREE/api/hono/src/lib/dev/first-env.ts" "$TREE" >/dev/null 2>&1 || true
+    "$BUN" --no-env-file -e 'require(process.argv[1]).firstEnv(process.argv[2])' "$TREE/api/hono/src/lib/dev/first-env.ts" "$TREE" >/dev/null 2>&1 || true
     [ -e "$TREE/.env" ] || refuse "$TREE has no .env, and firstEnv could not start one from its .env.example, so $NAME's first commit would be refused: start one by the dev skill's Start, then start it again"
   fi
   DIR=$(cd -P "$TREE" && pwd -P)
