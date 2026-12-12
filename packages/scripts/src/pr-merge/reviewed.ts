@@ -40,7 +40,11 @@ export function reviewedRefusal(r: Reviewed): string | null {
   if (!r.coderabbit || rabbitDone(r.rabbit)) return null
   const reads =
     r.rabbit === null ? "there is no CodeRabbit status" : `CodeRabbit's status reads "${r.rabbit}"`
-  return `CodeRabbit has not reviewed ${r.head.slice(0, 7)}: ${reads} at the head, and ${repo}'s base holds .coderabbit.yaml; read it with gh api repos/${repo}/commits/${r.head}/statuses --jq '.[] | select(.context == "CodeRabbit")'`
+  const ask =
+    r.rabbit === "Review in progress"
+      ? ""
+      : `; CodeRabbit skips a draft until asked, so comment @coderabbitai review on PR #${n}, wait for "Review completed" at ${r.head.slice(0, 7)}, then run pr:ready again`
+  return `CodeRabbit has not reviewed ${r.head.slice(0, 7)}: ${reads} at the head, and ${repo}'s base holds .coderabbit.yaml; read it with gh api repos/${repo}/commits/${r.head}/statuses --jq '.[] | select(.context == "CodeRabbit")'${ask}`
 }
 
 // One GraphQL read of the PR; a read that fails, answers errors, or whose last commit is not the head throws, naming the read, so every caller fails closed.
