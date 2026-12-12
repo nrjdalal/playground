@@ -1561,7 +1561,7 @@ const isRebuildable = (rel: string, name: string): boolean =>
   name === "node_modules" || rel === join("web", "next", ".next")
 
 // Removes a tree's node_modules folders, at any depth, and its web/next/.next, the folders an install or a build rebuilds, and returns the removed paths relative to the tree; a symlink is not followed, the tree itself included, so a link named node_modules stays and a trashed link strips nothing in its target (issue 3539).
-const stripRebuildable = (tree: string): string[] => {
+export const stripRebuildable = (tree: string): string[] => {
   const removed: string[] = []
   if (!lstat(tree)?.isDirectory()) return removed
   const walk = (dir: string, base: string): void => {
