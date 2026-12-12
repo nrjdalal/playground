@@ -1420,6 +1420,19 @@ box_fits() {
     esac
   done
 }
+# a call inside a lane's run (RUN_SLOT_HELD, "<lane folder> <run-slot pid>") runs in that lane at once, before the runner host and with no ask line or ticket, while that run-slot lives, its holder line still names it and this call sits in the lane's .child group, the one preempt signals: the lane's units, preempt and its free() all stay the parent's; a --model-bound, docker or clone call keeps its own lane, and where ps is refused the call queues (issue 3403: touched-green wrapped in run-slot queued each chunk for a second lane while its own sat idle)
+nested_pass() {
+  local lane=${RUN_SLOT_HELD% *} pid=${RUN_SLOT_HELD##* } holder= child=
+  case "$pid" in '' | *[!0-9]*) return 1 ;; esac
+  read -r _ holder _ 2>/dev/null < "$lane.holder"
+  read -r child 2>/dev/null < "$lane.child"
+  [ "$holder" = "$pid" ] && [ -n "$child" ] && [ -d "$lane" ] && alive "$pid" || return 1
+  [ "$(ps -o pgid= -p $$ 2>/dev/null | tr -d ' ')" = "$child" ] && [ -z "$(docker_kind "$@")" ] && [ "$(quick_kind "$@")" != clone ]
+}
+if [ -z "$KIND_ONLY$CAN_TAKE$MODEL_BOUND" ] && [ -n "${RUN_SLOT_HELD:-}" ] && nested_pass "$@"; then
+  echo "run-slot.sh: runs at once in ${RUN_SLOT_HELD% *}, which its run-slot ${RUN_SLOT_HELD##* } holds" >&2
+  exec "$@" 3<&-
+fi
 # runner-host/slot-off keeps run-slot's runs here and leaves the box to Checks (ops, 20 Oct: 19 one-file runs queued ahead of 3 gate suites on its 2 slots)
 if [ -z "$KIND_ONLY" ] && [ -z "$CAN_TAKE" ] && [ -z "$MODEL_BOUND" ] && [ -x "$OPS/runner-host/ci.sh" ] && ! switch_on runner-host/off && ! switch_on runner-host/slot-off && box_fits "$@" && [ -z "$(quick_kind "$@")" ]; then
   BOXDIR=$(box_dir "$@")
@@ -1446,19 +1459,6 @@ if [ -z "$KIND_ONLY" ] && [ -z "$CAN_TAKE" ] && [ -z "$MODEL_BOUND" ] && [ -x "$
   echo "$(date -u +%FT%TZ) end $WHO rc=$rc" >> "$OPS/runner-host/runs.log"
   [ "$rc" -ne 255 ] && exit "$rc"
   echo "run-slot.sh: the runner host could not take it, so it waits for a slot here" >&2
-fi
-# a call inside a lane's run (RUN_SLOT_HELD, "<lane folder> <run-slot pid>") that would wait in the general queue runs in that lane at once, with no ask line or ticket, while that run-slot lives, its holder line still names it and this call sits in the lane's .child group, the one preempt signals: the lane's units, preempt and its free() all stay the parent's; a --model-bound, docker or quick_kind call keeps its own lane, and where ps is refused the call queues (issue 3403: touched-green wrapped in run-slot queued each chunk for a second lane while its own sat idle)
-nested_pass() {
-  local lane=${RUN_SLOT_HELD% *} pid=${RUN_SLOT_HELD##* } holder= child=
-  case "$pid" in '' | *[!0-9]*) return 1 ;; esac
-  read -r _ holder _ 2>/dev/null < "$lane.holder"
-  read -r child 2>/dev/null < "$lane.child"
-  [ "$holder" = "$pid" ] && [ -n "$child" ] && [ -d "$lane" ] && alive "$pid" || return 1
-  [ "$(ps -o pgid= -p $$ 2>/dev/null | tr -d ' ')" = "$child" ] && [ -z "$(docker_kind "$@")$(quick_kind "$@")" ]
-}
-if [ -z "$KIND_ONLY$CAN_TAKE$MODEL_BOUND" ] && [ -n "${RUN_SLOT_HELD:-}" ] && nested_pass "$@"; then
-  echo "run-slot.sh: runs at once in ${RUN_SLOT_HELD% *}, which its run-slot ${RUN_SLOT_HELD##* } holds" >&2
-  exec "$@" 3<&-
 fi
 # one line when a Mac run asks, takes its slot and ends, so a run's wait sits beside its run time (optimizer, 19 Oct)
 rlog() { echo "$(date -u +%FT%TZ) $1 $WHO $$ $2" >> "$OPS/run-slot.runs.log" 2>/dev/null; }
