@@ -153,6 +153,11 @@ describe("reviewedOf reads the PR in one GraphQL call and fails closed", () => {
     await expect(reviewedOf(run, REPO, 5)).rejects.toThrow("the review threads and CodeRabbit read")
   })
 
+  test("an answer that is not JSON throws, naming the read", async () => {
+    const { run } = stub(ok("<html>"))
+    await expect(reviewedOf(run, REPO, 5)).rejects.toThrow("the review threads and CodeRabbit read")
+  })
+
   test("an answer with errors throws", async () => {
     const { run } = stub(ok(JSON.stringify({ data: null, errors: [{ message: "nope" }] })))
     await expect(reviewedOf(run, REPO, 5)).rejects.toThrow("nope")
