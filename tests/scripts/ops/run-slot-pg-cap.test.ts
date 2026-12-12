@@ -142,8 +142,7 @@ describe("run-slot holds the Playground runs to slots.playgroundRuns at once, 2 
           : ""
         return line.startsWith("worker-zs ")
       })
-    const end = Date.now() + 30_000
-    while (!held() && Date.now() < end) await Bun.sleep(20)
+    expect(await outside.saw(/^run-slot\.sh: worker-zs holds run-slot-[234]$/gm)).toBe(true)
     const slot = held()
     expect(slot).toBeDefined()
     const pid = readFileSync(join(m.ops, `${slot}.holder`), "utf8").split(" ")[1]
