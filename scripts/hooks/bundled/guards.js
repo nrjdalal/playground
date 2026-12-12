@@ -17440,18 +17440,23 @@ if (false) {}
 
 // scripts/hooks/no-headed-browser.ts
 var GUARD3 = "no-headed-browser";
-var TOOL2 = /^agent-browser(?:@.*)?$/;
-var MENTION2 = /agent-browser/i;
+var TOOLS2 = /^(agent-browser|playwright)(?:@.*)?$/;
+var MENTION2 = /agent-browser|playwright/i;
 var OFF = new Set(["", "0", "false"]);
 var HEADLESS = new Set(["--headless", "--headless=new"]);
-var refused = (form) => `${GUARD3} hook refused this agent-browser call: it opens a headed browser window (${form}), and every agent-browser session runs headless (ui-verify skill). A headed window opens only on the owner's yes: tell your lead, who asks the owner with an Inbox decision (playground ask new); on that yes the owner runs the command with the ! prefix in the dispatcher's terminal, where it runs outside the hooks. To test, run it headless: drop --headed, leave AGENT_BROWSER_HEADED unset, and give an --extension session --args "--headless=new".`;
-var unread3 = (what) => `${GUARD3} hook refused this agent-browser call: it cannot read ${what} before the command runs, so it cannot tell whether the call opens a headed window. Write each agent-browser word, and each AGENT_BROWSER_ variable it sets, literally.`;
+var FIND_RUNS = new Set(["-exec", "-execdir", "-ok", "-okdir"]);
+var refused = (form, tool = "agent-browser") => `${GUARD3} hook refused this ${tool} call: it opens a headed browser window (${form}), and every browser test runs headless (ui-verify skill). A headed window opens only on the owner's yes: tell your lead, who asks the owner with an Inbox decision (playground ask new); on that yes the owner runs the command with the ! prefix in the dispatcher's terminal, where it runs outside the hooks. To test, run it headless: drop --headed, leave AGENT_BROWSER_HEADED unset, and give an --extension session --args "--headless=new".`;
+var unread3 = (what) => `${GUARD3} hook refused this browser call: it cannot read ${what} before the command runs, so it cannot tell whether the call opens a headed window. Write each agent-browser or playwright word, and each AGENT_BROWSER_ variable it sets, literally.`;
 var flagValues = (values, flag) => values.flatMap((v, k) => v === flag && values[k + 1] !== undefined ? [values[k + 1]] : v.startsWith(`${flag}=`) ? [v.slice(flag.length + 1)] : []);
-function judge5(words, variable) {
+function judge5(tool, words, variable) {
   const hidden = words.find((w) => unreadable(w));
   if (hidden)
     return unread3(hidden.unknown ? `a word built from ${hidden.unknown}` : "a word");
   const values = words.map((w) => w.value);
+  if (tool === "playwright") {
+    const headed = values.find((v) => v === "--headed" || v.startsWith("--headed="));
+    return headed ? refused(headed, tool) : undefined;
+  }
   const headed = values.find((v, k) => v === "--headed" && values[k + 1] !== "false" || v.startsWith("--headed=") && v !== "--headed=false");
   if (headed)
     return refused(headed);
@@ -17464,7 +17469,7 @@ function judge5(words, variable) {
   const flag = read("AGENT_BROWSER_HEADED");
   if (flag === null)
     return unread3("the value of AGENT_BROWSER_HEADED");
-  if (flag !== undefined && !OFF.has(flag.trim().toLowerCase()))
+  if (flag !== undefined && !OFF.has(flag.toLowerCase()))
     return refused(`AGENT_BROWSER_HEADED=${flag}`);
   const extensions = read("AGENT_BROWSER_EXTENSIONS");
   if (extensions === null)
@@ -17474,7 +17479,7 @@ function judge5(words, variable) {
   const args = flagValues(values, "--args").at(-1) ?? read("AGENT_BROWSER_ARGS");
   if (args === null)
     return unread3("the value of AGENT_BROWSER_ARGS");
-  const launch = (args ?? "").split(/[,\n]/).map((a) => a.trim());
+  const launch = (args ?? "").split(/\r|\n|,(?=[ \t]*--)/).map((a) => a.trim());
   if (!launch.some((a) => HEADLESS.has(a)))
     return refused('an extension session with no "--headless=new" in its last --args');
 }
@@ -17500,16 +17505,29 @@ async function check12(raw, environment = process.env) {
     };
     const visit = async (cmd, parsed, at) => {
       const { args, first, local, name, unread: hidden, xargs } = parsed;
+      const before = first ? cmd.words.slice(0, Math.max(cmd.words.indexOf(first), 0)) : [];
+      const inner = (words) => examine({ ...cmd, words: [...before, ...words] }, at, visit, false);
       const slotted = slotWords(parsed);
       if (slotted?.length)
-        return examine({ ...cmd, words: slotted }, at, visit, false);
+        return inner(slotted);
+      if (program(name) === "find")
+        for (const [k, a] of args.entries()) {
+          if (!FIND_RUNS.has(a.value))
+            continue;
+          const rest = args.slice(k + 1);
+          const end = rest.findIndex((w) => w.value === ";" || w.value === "+");
+          const verdict = await inner(end === -1 ? rest : rest.slice(0, end));
+          if (verdict)
+            return verdict;
+        }
       if (hidden || first && unreadable(first))
         return unread3(`the program it runs (it comes from ${first?.unknown ?? "a word it cannot read"})`);
-      if (!TOOL2.test(program(name)))
+      const tool = TOOLS2.exec(program(name))?.[1];
+      if (!tool)
         return;
       if (xargs !== undefined)
         return unread3("the words xargs appends");
-      return judge5(args, (key) => {
+      return judge5(tool, args, (key) => {
         const set = local.get(key) ?? at.vars.get(key);
         if (set)
           return set;
@@ -18971,7 +18989,7 @@ if (false) {}
 import { existsSync as existsSync10, lstatSync as lstatSync2, mkdirSync as mkdirSync4, readFileSync as readFileSync8, realpathSync as realpathSync5 } from "fs";
 import { basename as basename9, dirname as dirname9, isAbsolute as isAbsolute8, join as join21, resolve as resolve10 } from "path";
 var CHECKERS = new Set(["reviewer", "tester"]);
-var TOOLS2 = new Set(["Bash", "Monitor"]);
+var TOOLS3 = new Set(["Bash", "Monitor"]);
 var FILE_TOOLS4 = new Map([
   ["Edit", "file_path"],
   ["MultiEdit", "file_path"],
@@ -19353,7 +19371,7 @@ async function check20(raw, environment = process.env, lookup = live2(environmen
     return;
   const key = FILE_TOOLS4.get(tool);
   const patch = tool === "apply_patch";
-  if (!TOOLS2.has(tool) && key === undefined && !patch)
+  if (!TOOLS3.has(tool) && key === undefined && !patch)
     return;
   const command = toolInput?.command;
   if (key === undefined && !patch && typeof command !== "string")

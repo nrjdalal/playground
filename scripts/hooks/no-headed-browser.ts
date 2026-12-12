@@ -1,4 +1,4 @@
-// PreToolUse hook for every session run from this repo, through guards.ts: refuses an agent-browser call that opens a headed window (--headed, AGENT_BROWSER_HEADED set, or an extension with no headless launch arg), or one whose words it cannot read, as scripts/hooks/README.md's section states.
+// PreToolUse hook for every session run from this repo, through guards.ts: refuses an agent-browser call that opens a headed window (--headed, AGENT_BROWSER_HEADED set, or an extension with no headless launch arg), a playwright call with --headed, or one whose words it cannot read, as scripts/hooks/README.md's section states.
 import { input } from "./input"
 import {
   type Env,
@@ -17,16 +17,18 @@ import {
 type Environment = Record<string, string | undefined>
 
 const GUARD = "no-headed-browser"
-const TOOL = /^agent-browser(?:@.*)?$/
-const MENTION = /agent-browser/i
+const TOOLS = /^(agent-browser|playwright)(?:@.*)?$/
+const MENTION = /agent-browser|playwright/i
 const OFF = new Set(["", "0", "false"])
 const HEADLESS = new Set(["--headless", "--headless=new"])
+// find's actions that run the words after them as a command, up to a ; or +
+const FIND_RUNS = new Set(["-exec", "-execdir", "-ok", "-okdir"])
 
-const refused = (form: string) =>
-  `${GUARD} hook refused this agent-browser call: it opens a headed browser window (${form}), and every agent-browser session runs headless (ui-verify skill). A headed window opens only on the owner's yes: tell your lead, who asks the owner with an Inbox decision (playground ask new); on that yes the owner runs the command with the ! prefix in the dispatcher's terminal, where it runs outside the hooks. To test, run it headless: drop --headed, leave AGENT_BROWSER_HEADED unset, and give an --extension session --args "--headless=new".`
+const refused = (form: string, tool = "agent-browser") =>
+  `${GUARD} hook refused this ${tool} call: it opens a headed browser window (${form}), and every browser test runs headless (ui-verify skill). A headed window opens only on the owner's yes: tell your lead, who asks the owner with an Inbox decision (playground ask new); on that yes the owner runs the command with the ! prefix in the dispatcher's terminal, where it runs outside the hooks. To test, run it headless: drop --headed, leave AGENT_BROWSER_HEADED unset, and give an --extension session --args "--headless=new".`
 
 const unread = (what: string) =>
-  `${GUARD} hook refused this agent-browser call: it cannot read ${what} before the command runs, so it cannot tell whether the call opens a headed window. Write each agent-browser word, and each AGENT_BROWSER_ variable it sets, literally.`
+  `${GUARD} hook refused this browser call: it cannot read ${what} before the command runs, so it cannot tell whether the call opens a headed window. Write each agent-browser or playwright word, and each AGENT_BROWSER_ variable it sets, literally.`
 
 // A flag's values in the call, by `--flag value` and `--flag=value`, in order.
 const flagValues = (values: string[], flag: string): string[] =>
@@ -38,11 +40,19 @@ const flagValues = (values: string[], flag: string): string[] =>
         : [],
   )
 
-// The verdict on one agent-browser call: its words, the program name excluded, and the variables it runs with.
-function judge(words: Word[], variable: (name: string) => Text | undefined): string | undefined {
+// The verdict on one agent-browser or playwright call: its words, the program name excluded, and the variables it runs with; playwright takes no value after --headed, so any --headed is headed there.
+function judge(
+  tool: string,
+  words: Word[],
+  variable: (name: string) => Text | undefined,
+): string | undefined {
   const hidden = words.find((w) => unreadable(w))
   if (hidden) return unread(hidden.unknown ? `a word built from ${hidden.unknown}` : "a word")
   const values = words.map((w) => w.value)
+  if (tool === "playwright") {
+    const headed = values.find((v) => v === "--headed" || v.startsWith("--headed="))
+    return headed ? refused(headed, tool) : undefined
+  }
   const headed = values.find(
     (v, k) =>
       (v === "--headed" && values[k + 1] !== "false") ||
@@ -56,14 +66,16 @@ function judge(words: Word[], variable: (name: string) => Text | undefined): str
   }
   const flag = read("AGENT_BROWSER_HEADED")
   if (flag === null) return unread("the value of AGENT_BROWSER_HEADED")
-  if (flag !== undefined && !OFF.has(flag.trim().toLowerCase()))
+  // agent-browser lowercases the value and never trims it (env_var_is_truthy, cli/src/flags.rs at v0.43.0)
+  if (flag !== undefined && !OFF.has(flag.toLowerCase()))
     return refused(`AGENT_BROWSER_HEADED=${flag}`)
   const extensions = read("AGENT_BROWSER_EXTENSIONS")
   if (extensions === null) return unread("the value of AGENT_BROWSER_EXTENSIONS")
   if (flagValues(values, "--extension").length === 0 && !extensions) return
   const args = flagValues(values, "--args").at(-1) ?? read("AGENT_BROWSER_ARGS")
   if (args === null) return unread("the value of AGENT_BROWSER_ARGS")
-  const launch = (args ?? "").split(/[,\n]/).map((a) => a.trim())
+  // agent-browser splits at a line break, and at a comma only before spaces or tabs and -- (split_launch_args, cli/src/flags.rs at v0.43.0)
+  const launch = (args ?? "").split(/\r|\n|,(?=[ \t]*--)/).map((a) => a.trim())
   if (!launch.some((a) => HEADLESS.has(a)))
     return refused('an extension session with no "--headless=new" in its last --args')
 }
@@ -95,15 +107,28 @@ export async function check(
     }
     const visit: Visit = async (cmd, parsed, at) => {
       const { args, first, local, name, unread: hidden, xargs } = parsed
+      // each command run-slot or find runs, with the assignments and wrappers before the program, which it inherits
+      const before = first ? cmd.words.slice(0, Math.max(cmd.words.indexOf(first), 0)) : []
+      const inner = (words: Word[]) =>
+        examine({ ...cmd, words: [...before, ...words] }, at, visit, false)
       const slotted = slotWords(parsed)
-      if (slotted?.length) return examine({ ...cmd, words: slotted }, at, visit, false)
+      if (slotted?.length) return inner(slotted)
+      if (program(name) === "find")
+        for (const [k, a] of args.entries()) {
+          if (!FIND_RUNS.has(a.value)) continue
+          const rest = args.slice(k + 1)
+          const end = rest.findIndex((w) => w.value === ";" || w.value === "+")
+          const verdict = await inner(end === -1 ? rest : rest.slice(0, end))
+          if (verdict) return verdict
+        }
       if (hidden || (first && unreadable(first)))
         return unread(
           `the program it runs (it comes from ${first?.unknown ?? "a word it cannot read"})`,
         )
-      if (!TOOL.test(program(name))) return
+      const tool = TOOLS.exec(program(name))?.[1]
+      if (!tool) return
       if (xargs !== undefined) return unread("the words xargs appends")
-      return judge(args, (key) => {
+      return judge(tool, args, (key) => {
         const set = local.get(key) ?? at.vars.get(key)
         if (set) return set
         const inherited = environment[key]

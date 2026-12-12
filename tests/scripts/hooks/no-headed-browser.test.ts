@@ -108,6 +108,16 @@ const REFUSED: [string, string, string][] = [
   ["find . -execdir agent-browser --headed open {} +", HEADED, "(--headed)"],
   ["find . -ok playwright test --headed {} \\;", HEADED, "(--headed)"],
   ["find . -okdir agent-browser --extension /tmp/ext open {} \\;", HEADED, EXTENSION],
+  [
+    "AGENT_BROWSER_HEADED=1 find . -exec agent-browser open {} \\;",
+    HEADED,
+    "AGENT_BROWSER_HEADED=1",
+  ],
+  [
+    "AGENT_BROWSER_HEADED=1 ~/.playground/ops/run-slot.sh me -- agent-browser open https://example.com",
+    HEADED,
+    "AGENT_BROWSER_HEADED=1",
+  ],
   ["/usr/local/bin/agent-browser --headed open https://example.com", HEADED, "(--headed)"],
   ["bash -c 'agent-browser --headed open https://example.com'", HEADED, "(--headed)"],
   ['sh -c "agent-browser --headed open https://example.com"', HEADED, "(--headed)"],
