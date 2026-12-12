@@ -192,6 +192,14 @@ test.each([
   },
 )
 
+test("a body file named through a variable the line sets to a literal path is read like the path itself", async () => {
+  expect(await bash(`B=${guarded}/clean.md; gh pr comment 12 --body-file "$B"`)).toBeUndefined()
+  expect(await bash(`S=${guarded}; gh pr comment 12 -F "$S/clean.md"`)).toBeUndefined()
+  expect(await bash(`B=${guarded}/notes.md; gh pr comment 12 --body-file "$B"`)).toContain(
+    'its text contains "release"',
+  )
+})
+
 test.each([
   ["a --body-file named through a variable", 'gh pr comment 12 --body-file "$S/comment.md"'],
   [
