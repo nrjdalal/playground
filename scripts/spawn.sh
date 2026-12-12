@@ -472,7 +472,8 @@ def cpu_idle5():
     path = os.path.join(data_dir, "ops", "cpu-ticks.jsonl")
     kept = []
     try:
-        with open(path) as f:
+        # errors="replace", so a line that is not UTF-8 fails its own parse alone and the gate still runs
+        with open(path, errors="replace") as f:
             for line in f:
                 try:
                     row = json.loads(line)

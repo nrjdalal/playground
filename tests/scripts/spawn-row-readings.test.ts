@@ -129,6 +129,17 @@ describe("cpu_idle5 reads the CPU's idle share over the last 4 to 6 minutes", ()
     expect(capacityLog(r).at(-1).readings.cpu_idle5).toBeNull()
   })
 
+  test("a line that is not UTF-8 is skipped, and the gate and the other lines still read", async () => {
+    const r = await spawn(worker, [], calm(), undefined, undefined, (home) =>
+      writeFileSync(
+        ticksPath(home),
+        Buffer.concat([Buffer.from([0xff, 0xfe, 0x0a]), Buffer.from(`${tick(5)}\n`)]),
+      ),
+    )
+    expect(r.code, r.err).toBe(0)
+    expect(capacityLog(r).at(-1).readings.cpu_idle5).toBe(60)
+  })
+
   test("each row appends this call's ticks and keeps only the last 15 minutes", async () => {
     const r = await spawn(
       worker,
