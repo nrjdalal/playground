@@ -12,6 +12,7 @@ import {
   checked,
   holdsOf,
   hostedRequest,
+  hostedSettle,
   moveCycle,
   movePlan,
   movesToTell,
@@ -473,6 +474,16 @@ describe("the hosted session's move", () => {
     )
     expect(card.preview.text).toContain(`the Dashboard restarts ${SDK_PROBE} on ${SECOND}`)
     expect(card.preview.text).not.toContain("Ops closes")
+  })
+
+  test("a done move acks an Approved card, which settle refuses, and settles an unanswered one with its note", () => {
+    expect(hostedSettle("i7", SECOND, "approved", 15)).toEqual(["ack", "i7"])
+    expect(hostedSettle("i7", SECOND, "open", 15)).toEqual([
+      "settle",
+      "i7",
+      "--note",
+      `No answer in 15 minutes: moved to ${SECOND}, conversation kept.`,
+    ])
   })
 })
 

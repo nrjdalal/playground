@@ -166,6 +166,22 @@ export function hostedRequest(
   return { moves, request: { at: now.toISOString(), from: move.from, id, to: move.to } }
 }
 
+// Pure: the ask call that closes a done move's card: an Approve is acked, as an answer acted on, since settle takes an open card alone; any other card is settled with the no-answer note.
+export const hostedSettle = (
+  id: string,
+  to: string,
+  state: string | undefined,
+  minutes: number,
+): string[] =>
+  state === "approved"
+    ? ["ack", id]
+    : [
+        "settle",
+        id,
+        "--note",
+        `No answer in ${minutes} minutes: moved to ${to}, conversation kept.`,
+      ]
+
 // Pure: a card's state from `ask get`'s output, the item's JSON and then any line on stderr: its status, but the answer's choice on a card still open that holds one, since a reply in chat (`re #iN`) leaves it open with choice "replied" and is the owner's answer; undefined when it holds no item.
 export const askState = (out: string): string | undefined => {
   try {
@@ -553,14 +569,10 @@ export async function moveCycle(options: {
         `Inbox ${id} for ${move.name}'s move not settled after the move: ${lastLine(settled.out)}`,
       )
   }
-  // the hosted session's move: a done one settles its card, once, and a failed one is told to Ops once a card
+  // the hosted session's move: a done one closes its card, once, and a failed one is told to Ops once a card
   if (hosted?.id && hosted.done) {
-    const settled = await askCli(
-      "settle",
-      hosted.id,
-      "--note",
-      `No answer in ${askMinutes} minutes: moved to ${hosted.to}, conversation kept.`,
-    )
+    const state = askState((await askCli("get", hosted.id)).out)
+    const settled = await askCli(...hostedSettle(hosted.id, hosted.to ?? "", state, askMinutes))
     if (settled.code === 0) {
       const kept: HostedMove = { ...hosted }
       delete kept.id
