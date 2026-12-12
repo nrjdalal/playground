@@ -172,3 +172,30 @@ describe("a set under 100 files", () => {
     expect(m.tickets().some((t) => t.endsWith("-worker-big"))).toBe(true)
   })
 })
+
+// this test's own process group, which a run-slot.sh it starts stays in, as a chunk a wrapped touched-green starts stays in its lane's .child group
+const GROUP = Bun.spawnSync(["ps", "-o", "pgid=", "-p", String(process.pid)])
+  .stdout.toString()
+  .trim()
+// a 15-core machine at load5 18 whose run-slot holds a set of 150 files, and whose run-slot-3 holds this test's own run as the wrap, its command in this test's group
+const wrapped = () => {
+  const m = loaded(18, 150)
+  m.hold("run-slot-3", 2, "medium")
+  writeFileSync(join(m.ops, "run-slot-3.child"), `${GROUP}\n`)
+  return { ...m, held: `${join(m.ops, "run-slot-3")} ${process.pid}` }
+}
+
+// issue 3586: a touched-green wrapped in run-slot made each chunk a nested call, which ran at once in the wrap's lane and so skipped the big-set rule
+describe("a touched set inside a wrap's lane (RUN_SLOT_HELD)", () => {
+  test("of 100 or more files queues, so it waits while another such set holds a slot over the cores", async () => {
+    const m = wrapped()
+    expect(await m.waits("worker-big", { ...set(120), RUN_SLOT_HELD: m.held })).toBe(true)
+  })
+
+  test("under 100 files still runs at once in the wrap's lane", async () => {
+    const m = wrapped()
+    const run = m.start("worker-small", { ...set(40), RUN_SLOT_HELD: m.held })
+    expect(await run.ran()).toBe(true)
+    expect(run.stderr()).toMatch(/^run-slot\.sh: runs at once in /m)
+  })
+})
