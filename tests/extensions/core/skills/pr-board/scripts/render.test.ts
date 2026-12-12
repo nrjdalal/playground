@@ -135,6 +135,9 @@ test("each row takes its state, and later and never PRs move to their own groups
         row({ n: 4, threads: 1 }),
         row({ n: 5 }),
         row({ n: 6 }),
+        row({ merge: "DIRTY", n: 7 }),
+        row({ n: 8, repo: "outside/lib", scored: false, tested: false }),
+        row({ n: 9, rollup: "FAILURE" }),
       ],
       ship: null,
     },
@@ -144,7 +147,17 @@ test("each row takes its state, and later and never PRs move to their own groups
   )
   const lines = table(card)
   const state = (n: number) => lines.find((line) => line.includes(`#${n} `))!.slice(0, 2)
-  expect([1, 2, 3, 4, 5, 6].map(state)).toEqual(["🟢", "📝", "🟠", "🟠", "💤", "🚫"])
+  expect([1, 2, 3, 4, 5, 6, 7, 8, 9].map(state)).toEqual([
+    "🟢",
+    "📝",
+    "🟠",
+    "🟠",
+    "💤",
+    "🚫",
+    "🟠",
+    "🟢",
+    "🟠",
+  ])
   expect(lines.some((line) => line.includes("later") && line.endsWith("1 open"))).toBe(true)
   expect(lines.some((line) => line.includes("do not merge"))).toBe(true)
 })
