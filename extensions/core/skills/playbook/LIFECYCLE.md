@@ -271,7 +271,8 @@ Sessions that work together share a workspace as full-height columns ([SPAWN.md]
   skipped while herdr fails spawn.sh's checks (its pin's sha256, its version, its server's socket and that server running).
   A job row an older install stored keeps its job: its runtime, whatever word it holds, reads as `herdr`, and a key the schema does not name is dropped on the read (`fromStored` in `packages/settings/src/jobs.ts`), so it starts in herdr on the next pass, from any terminal.
   A start that fails is logged whole in `up.log` and tried again on the next pass, with no GRACE wait.
-  `playground add` starts one session through `spawn.sh` under all its gates, one start at a time (`~/.playground/spawn.lock`), under a name from `bun run name <kind>` or a given name that gives its kind, as spawn.sh asks.
+  `playground add` starts one session through `spawn.sh` under all its gates, one start at a time (`~/.playground/spawn.lock`), under a name from `bun run name <kind>` or a given name that gives its kind, as spawn.sh asks, a worker in a worktree of its own it cuts first, `<main checkout>/.claude/worktrees/<name>` on a new branch `<name>` from `origin/canary`,
+  with its `.env` (`workerTree` in `packages/scripts/src/playground/worker-tree.ts`).
   `playground view` runs ops-herdr's `attach factory`, opening the server the sessions run on, and takes no other word; probes stay on their own server.
   `playground update` touches ops-dashboard's `roll-now`, and `playground status` only reads, ops-herdr's `status` lines among its own.
   `playground sweep <lead>` reads what changed since that lead's last sweep and prints it, or `quiet`, writing only its cursor, `sweep/<lead>.json` in the data folder ([SWEEP.md](SWEEP.md)).
