@@ -691,6 +691,29 @@ print(json.dumps({"alerts": [a for a in alerts if a["kind"] == "slot-stuck"], "s
     expect(alerts[0].line).not.toContain("could take")
   })
 
+  // PG-3482: a head the big-set rule holds, a set of 120 files asked an hour ago beside a held set of 150 at load5 18 on 15 cores, reads as that hold
+  test("names the big-set hold and sends no stall line", async () => {
+    const { alerts, sent } = await cycled(
+      (ops) => {
+        mkdirSync(join(ops, "run-slot-2"))
+        writeFileSync(
+          join(ops, "run-slot-2.holder"),
+          `worker-s ${process.pid} 2026-12-10T14:09:00Z 2 medium 150\n`,
+        )
+        const ticket = join(ops, "run-slot.waiters", `2-${process.pid}-worker-m`)
+        const asked = Math.floor(Date.now() / 1000) - 3600
+        writeFileSync(ticket, `s2 22 2 medium - ${asked} 120\n`)
+        utimesSync(ticket, asked, asked)
+      },
+      machine({ cores: 15, load1: 2, load5: 18 }).bin,
+    )
+    expect(sent).toEqual([])
+    expect(alerts).toHaveLength(1)
+    expect(alerts[0].case).toBe("hold")
+    expect(alerts[0].line).toContain("held by the big-set rule")
+    expect(alerts[0].line).not.toContain("could take")
+  })
+
   test("stays quiet while the waiter's units are not free", async () => {
     expect(await queue(true)).toBeNull()
   })
