@@ -1,4 +1,4 @@
-import { existsSync, lstatSync, readdirSync, statfsSync } from "node:fs"
+import { existsSync, lstatSync, readdirSync, readFileSync, realpathSync, statfsSync } from "node:fs"
 import { appendFile, lstat, mkdir, readdir, realpath, unlink } from "node:fs/promises"
 import { homedir } from "node:os"
 import { basename, dirname, join } from "node:path"
@@ -94,6 +94,23 @@ export const worktreesIn = (porcelain: string, main: string): Worktree[] =>
     if (!path || dirname(path) !== join(main, ".claude", "worktrees")) return []
     return [{ branch: /^branch refs\/heads\/(.+)$/m.exec(block)?.[1] ?? null, path }]
   })
+
+// The checkouts of other repos directly in <main>/.claude/worktrees, which git worktree list never names: a clone (its own .git folder) or a linked worktree whose .git file names a gitdir outside <main>/.git; linked ones first, so each goes before the clone it uses.
+export const foreignWorktrees = (main: string): string[] => {
+  const dir = join(main, ".claude", "worktrees")
+  if (!existsSync(dir)) return []
+  const own = [join(main, ".git"), join(realpathSync(main), ".git")]
+  const found = readdirSync(dir, { withFileTypes: true }).flatMap((e) => {
+    if (!e.isDirectory()) return []
+    const path = join(dir, e.name)
+    const git = lstatSync(join(path, ".git"), { throwIfNoEntry: false })
+    if (git?.isDirectory()) return [{ linked: false, path }]
+    if (!git?.isFile()) return []
+    const gitdir = /^gitdir: (.+)$/m.exec(readFileSync(join(path, ".git"), "utf8"))?.[1]?.trim()
+    return gitdir && !own.some((o) => gitdir.startsWith(`${o}/`)) ? [{ linked: true, path }] : []
+  })
+  return [...found.filter((f) => f.linked), ...found.filter((f) => !f.linked)].map((f) => f.path)
+}
 
 // Pure: the PR number a review-<n>, test-<n> or test-<n>-before clone's folder names, else undefined.
 const cloneOf = (path: string): number | undefined => {
@@ -340,7 +357,7 @@ const cliOf = (ctx: Context): string =>
   join(ctx.repo, "packages", "scripts", "src", "playground", "cli.ts")
 
 // A worktree's trash move under the owner's standing approval, the nightly cleanup acting on its own: playground rm --worktree --discard with the fixed reason nightly-clean, no delete decision asked, the id it prints the one playground rm --restore brings back.
-const trashWorktree = (ctx: Context, path: string) =>
+const trashWorktree = (ctx: Context, path: string, discard: boolean) =>
   ctx.run([
     "bun",
     "--no-env-file",
@@ -348,7 +365,7 @@ const trashWorktree = (ctx: Context, path: string) =>
     "rm",
     "--worktree",
     path,
-    "--discard",
+    ...(discard ? ["--discard"] : []),
     "--reason",
     "nightly-clean",
   ])
@@ -442,6 +459,20 @@ export const nightlyClean =
         }
         return true
       }
+      // One rm trash move, retried past rm's cap within the wait bound, each move that lands counted for the pace.
+      const capMove = async (path: string, discard: boolean) => {
+        let moved = await trashWorktree(ctx, path, discard)
+        if (moved.code === 0) moves.push(deps.now())
+        let capped = moved.code !== 0 && RM_CAP.test(moved.out)
+        while (capped && waited + CAP_WAIT_MS <= CAP_WAIT_BOUND_MS) {
+          await deps.sleep(CAP_WAIT_MS)
+          waited += CAP_WAIT_MS
+          moved = await trashWorktree(ctx, path, discard)
+          if (moved.code === 0) moves.push(deps.now())
+          capped = moved.code !== 0 && RM_CAP.test(moved.out)
+        }
+        return { capped, moved }
+      }
       for (const w of staleWorktrees(worktrees, prs)) {
         if (!(await paced())) {
           left(w.path)
@@ -455,16 +486,7 @@ export const nightlyClean =
         if (line.startsWith("removed ")) moves.push(deps.now())
         if (!discardable(line)) continue
         // The owner's standing approval: trashed with no decision, the 7-day trash holds it and playground rm --restore brings it back. The pace above this loop covers the rm this iteration reaches: no move lands between the two calls, since a removed line is not discardable, so one paced verdict per iteration is the whole contract.
-        let moved = await trashWorktree(ctx, w.path)
-        if (moved.code === 0) moves.push(deps.now())
-        let capped = moved.code !== 0 && RM_CAP.test(moved.out)
-        while (capped && waited + CAP_WAIT_MS <= CAP_WAIT_BOUND_MS) {
-          await deps.sleep(CAP_WAIT_MS)
-          waited += CAP_WAIT_MS
-          moved = await trashWorktree(ctx, w.path)
-          if (moved.code === 0) moves.push(deps.now())
-          capped = moved.code !== 0 && RM_CAP.test(moved.out)
-        }
+        const { capped, moved } = await capMove(w.path, true)
         const id = trashIdOf(moved.out)
         if (moved.code === 0 && id) {
           out.push(`trashed ${w.path} as ${id}, restorable with playground rm --restore ${id}`)
@@ -473,6 +495,60 @@ export const nightlyClean =
         else {
           out.push(`kept ${w.path}: its trash move failed: ${lines(moved.out).at(-1) ?? ""}`)
           kept.push(`worktree ${w.path} kept: its trash move failed`)
+        }
+      }
+      // Other repos' checkouts in Playground's own .claude/worktrees, which git worktree list never names: each whose branch's PR reads MERGED or CLOSED goes through plain playground rm --worktree, never --discard, so rm's own holds (a clone its linked worktrees use, a HEAD past its PR, a dirty tree) keep it, named; one with no PR, or an open one, stays.
+      const foreign = foreignWorktrees(main)
+      const byOrigin = new Map<string, { branch: string; path: string }[]>()
+      const prOf = new Map<string, Pr | "none" | "unread">()
+      for (const path of foreign) {
+        const branch = (
+          await ctx.run(["git", "-C", path, "symbolic-ref", "--quiet", "--short", "HEAD"])
+        ).out.trim()
+        const origin = (
+          await ctx.run(["git", "-C", path, "remote", "get-url", "origin"])
+        ).out.trim()
+        if (branch && origin)
+          byOrigin.set(origin, [...(byOrigin.get(origin) ?? []), { branch, path }])
+        else prOf.set(path, "none")
+      }
+      for (const trees of byOrigin.values()) {
+        const read = await deps.prs(
+          ctx,
+          trees.map((t) => t.branch),
+          [],
+          trees[0]!.path,
+        )
+        for (const t of trees)
+          prOf.set(t.path, read ? (read.byBranch.get(t.branch) ?? "none") : "unread")
+      }
+      for (const path of foreign) {
+        const pr = prOf.get(path)
+        const why =
+          pr === "unread"
+            ? "its PRs could not be read"
+            : pr === "none" || !pr
+              ? "it has no PR"
+              : pr.state === "OPEN"
+                ? "its PR is open"
+                : undefined
+        if (why) {
+          kept.push(`worktree ${path} kept: ${why}`)
+          continue
+        }
+        if (!(await paced())) {
+          left(path)
+          continue
+        }
+        const { capped, moved } = await capMove(path, false)
+        const id = trashIdOf(moved.out)
+        if (moved.code === 0 && id) {
+          out.push(`trashed ${path} as ${id}, restorable with playground rm --restore ${id}`)
+          removed.push(`worktree ${path} as trash ${id} (playground rm --restore ${id})`)
+        } else if (capped) left(path)
+        else {
+          out.push(`kept ${path}: ${lines(moved.out).at(-1) ?? ""}`)
+          kept.push(`worktree ${path} kept: ${lines(moved.out).at(-1) ?? ""}`)
         }
       }
       return out.length ? out.join("; ") : "none stale"
