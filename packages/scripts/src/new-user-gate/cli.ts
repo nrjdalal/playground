@@ -19,7 +19,7 @@ import { gateSettings, SCHEMA_VERSION } from "@packages/settings"
 import { networkChangedWait } from "../agent-browser-retry"
 import { boxEnv } from "../box-env"
 import { procSource, type SysctlName, sysctlOf } from "../ops-machine/readings"
-import { gateLine } from "../pr-merge/ship-lines"
+import { gateLine, type GateWord } from "../pr-merge/ship-lines"
 import { BOX_LABEL } from "./docker"
 import { stubs, usageReading } from "./stubs"
 
@@ -46,18 +46,24 @@ export type Step = {
 // The steps main checks, in order, so a run that stopped short of its last one is no pass.
 export const STEP_COUNT = 7
 
-// Pure: the gate's last line, which ship:merge reads in the ship PR's body: PASS only for a run that reached every step with none reading FAIL.
-export const resultLine = (sha: string, steps: Step[]): string =>
-  gateLine(sha, steps.length < STEP_COUNT || steps.some((s) => !s.ok && !s.inconclusive))
+// Pure: a run's word, FAIL for a step reading FAIL or a run that stopped short, else INCONCLUSIVE when a step was, else PASS.
+const gateWord = (steps: Step[]): GateWord =>
+  steps.length < STEP_COUNT || steps.some((s) => !s.ok && !s.inconclusive)
+    ? "FAIL"
+    : steps.some((s) => s.inconclusive)
+      ? "INCONCLUSIVE"
+      : "PASS"
 
-// Pure: the verdict --pr posts on a PR, which pr-merge's new-user gate reads at the head: FAIL as resultLine reads it, else INCONCLUSIVE when a step was, else PASS, then the count, each step that did not pass, and each step that passed with a `no shot:` shot named by its reason.
+// Pure: the gate's last line, which ship:merge reads in the ship PR's body: PASS only for a run whose every step passed.
+export const resultLine = (sha: string, steps: Step[]): string => gateLine(sha, gateWord(steps))
+
+// Pure: the verdict --pr posts on a PR, which pr-merge's new-user gate reads at the head: the word resultLine reads, then the count, each step that did not pass, and each step that passed with a `no shot:` shot named by its reason.
 // A run whose spawn could not start (spawnOrFault) reads INCONCLUSIVE with that fault, since it reads this machine, not the build.
 export const verdictLine = (sha: string, steps: Step[], fault?: string): string => {
   if (fault) return `## NewUserGate · INCONCLUSIVE at ${sha.slice(0, 7)} · ${fault}`
   const short = steps.length < STEP_COUNT
   const unsure = steps.filter((s) => s.inconclusive).length
-  const word =
-    short || steps.some((s) => !s.ok && !s.inconclusive) ? "FAIL" : unsure ? "INCONCLUSIVE" : "PASS"
+  const word = gateWord(steps)
   const why = [
     `${steps.filter((s) => s.ok).length} of ${STEP_COUNT} passed${unsure ? `, ${unsure} inconclusive` : ""}`,
     ...steps.flatMap((s, i) =>

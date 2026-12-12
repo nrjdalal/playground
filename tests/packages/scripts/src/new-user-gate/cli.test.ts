@@ -547,10 +547,14 @@ describe("the gate's last line, which ship:merge reads (#1659)", () => {
   })
   const all = () => Array.from({ length: STEP_COUNT }, (_, i) => step(`step ${i + 1}`, true))
 
-  test("a run that reached every step with none reading FAIL reads PASS, an INCONCLUSIVE step included", () => {
+  test("a run whose every step passed reads PASS", () => {
     expect(resultLine(SHA, all())).toBe(`New-user gate at ${SHA}: PASS`)
+  })
+
+  // a step that never ran is no pass, so ship:merge holds the ship on it as on FAIL (PG-3549)
+  test("a run that reached every step with none reading FAIL and one INCONCLUSIVE reads INCONCLUSIVE", () => {
     const unsure = [...all().slice(1), step("Usage", false, true)]
-    expect(resultLine(SHA, unsure)).toBe(`New-user gate at ${SHA}: PASS`)
+    expect(resultLine(SHA, unsure)).toBe(`New-user gate at ${SHA}: INCONCLUSIVE`)
   })
 
   test("a step reading FAIL, or a run that stopped short of its last step, reads FAIL", () => {

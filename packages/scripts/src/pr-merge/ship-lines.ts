@@ -1,10 +1,11 @@
 // The ship PR body's result lines, each keyed by the pinned sha: the new-user gate prints its own, the ship skill's rehearsal writes the other, and ship:merge reads both.
 
-// The new-user gate's line: PASS when no step reads FAIL, an INCONCLUSIVE step alone included, since INCONCLUSIVE reads this Mac, not the build.
-export const gateLine = (sha: string, failed: boolean): string =>
-  `New-user gate at ${sha}: ${failed ? "FAIL" : "PASS"}`
+// The new-user gate's word: PASS when every step passed, FAIL when one failed or the run stopped short, INCONCLUSIVE when none failed and one or more never ran, which holds a ship as FAIL does.
+export type GateWord = "FAIL" | "INCONCLUSIVE" | "PASS"
 
-// The line a ship whose gate the owner chose to skip holds in place of the gate's FAIL line: ship:merge reads the Inbox decision it names.
+export const gateLine = (sha: string, word: GateWord): string => `New-user gate at ${sha}: ${word}`
+
+// The line a ship whose gate the owner chose to skip holds in place of the gate's FAIL or INCONCLUSIVE line: ship:merge reads the Inbox decision it names.
 export const waiverLine = (sha: string, id: string): string =>
   `New-user gate at ${sha}: waived by Inbox ${id}`
 
