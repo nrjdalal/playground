@@ -245,12 +245,11 @@ const prep = (box: string, sha: string) => {
   const path = boxPath(box, hostTools(box, Bun.which("uv")))
   run(["git", "fetch", "-q", "origin"], { cwd: REPO })
   run(["git", "init", "-q", "--bare", join(box, "source.git")])
-  // git push runs maintenance --auto --detach, whose commit-graph write races the clone's hardlinks below, so the push into the box runs none
+  // a push into the box runs its receive side's maintenance --auto --detach, whose commit-graph write races the clone's hardlinks below; the repo's own config turns it off, since the receive side drops the pusher's -c
+  run(["git", "-C", join(box, "source.git"), "config", "maintenance.auto", "false"])
   const pushed = run(
     [
       "git",
-      "-c",
-      "maintenance.auto=false",
       "push",
       "-q",
       "--no-verify",
