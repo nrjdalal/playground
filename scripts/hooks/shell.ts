@@ -288,7 +288,7 @@ export const WRAPPERS = new Map<string, Options>(
     nohup: ["", ""],
     pkexec: ["--disable-internal-agent --help --keep-cwd --version", "--user"],
     repeat: ["", ""],
-    // macOS 26's script(1) and util-linux 2.40's; -t, a value on macOS and an optional attached one on util-linux, is read both ways, and -c or --command is read by hand (SCRIPT_COMMAND)
+    // macOS 26's script(1) and util-linux 2.40's; -t, a value on macOS and an optional attached one on util-linux, is read both ways, and -c or --command is read by hand (scriptCommand)
     script: [
       "-a -d -e -F -f -h -k -p -q -r -V --append --flush --force --help --quiet --return --version",
       "-B -E -I -m -O -o -T --echo --log-in --log-io --log-out --log-timing --logging-format --output-limit",
@@ -378,12 +378,14 @@ const WATCH = runner(
 const WATCH_EXEC = /^(?:--exec|-[bCcefghprtvw]*x[bCcefghprtvwx]*(?:d.*)?)$/
 // a cluster whose flags reach a d, which ends it: no letter after the d takes the next word
 const WATCH_DIFF = /^-[bCcefghprtvwx]*d/
-// GNU parallel's common options, from its man page (gnu.org/software/parallel/man.html): it runs its template, the words past its options up to its first source separator, joined into one line in $SHELL with each input put in (parallelTemplate); moreutils' parallel reads the same way up to its --
+// GNU parallel's common options, from its man page (gnu.org/software/parallel/man.html): it runs its template, the words past its options up to its first source separator, joined into one line in $SHELL with each input put in, or each word quoted under -q (parallelTemplate); moreutils' parallel reads the same way for a command before its --, and runs each word after a -- that ends its options as a command of its own
 const PARALLEL = runner(
-  "-0 -g -k -m -q -u -v -X -x --bar --dry-run --eta --group --keep-order --line-buffer --null --pipe --plus --progress --quote --tag --ungroup --verbose --will-cite --xargs",
-  "-a -C -d -E -I -j -J -L -N -n -P -S -s --arg-file --arg-file-sep --arg-sep --argfilesep --argsep --basenameextensionreplace --basenamereplace --block --bner --bnr --colsep --compress-program --decompress-program --delay --delimiter --dirnamereplace --dnr --env --er --extensionreplace --filter --halt --header --joblog --jobs --limit --max-args --max-procs --memfree --nice --parens --profile --results --retries --rpl --seqreplace --slotreplace --sqlandworker --sqlworker --ssh --sshlogin --tagstring --timeout --tmpdir --workdir",
+  "-0 -g -h -k -m -q -u -V -v -X -x --bar --bibtex --citation --dry-run --embed --eta --group --help --keep-order --line-buffer --max-line-length-allowed --null --number-of-cores --number-of-cpus --number-of-sockets --number-of-threads --pipe --plus --progress --quote --retry-failed --tag --ungroup --verbose --version --wait --will-cite --xargs",
+  "-a -C -d -E -I -j -J -L -N -n -P -S -s --arg-file --arg-file-sep --arg-sep --argfilesep --argsep --basenameextensionreplace --basenamereplace --block --bner --bnr --colsep --compress-program --decompress-program --delay --delimiter --dirnamereplace --dnr --env --er --extensionreplace --filter --halt --header --joblog --jobs --limit --max-args --max-procs --memfree --minversion --nice --parens --profile --results --retries --rpl --seqreplace --slf --slotreplace --sqlandworker --sqlworker --ssh --sshlogin --sshloginfile --tagstring --timeout --tmpdir --workdir",
   { always: true },
 )
+// GNU parallel and the front ends it ships, sem (its --semaphore mode) and env_parallel, each read by the same template rules
+const PARALLELS = new Set(["env_parallel", "parallel", "sem"])
 const BUN_FLAGS =
   "-b -i --bun --check --hot --if-present --no-clear-screen --no-exit-on-error --no-install --no-orphans --parallel --sequential --silent --smol --watch --workspaces"
 const BUN_VALUES =
@@ -401,6 +403,7 @@ export const RUNNERS = new Map<string, Runner>([
   ["corepack", runner("", "", { spec: true })],
   ["deno run", DENO],
   ["deno x", DENO],
+  ["env_parallel", PARALLEL],
   ["mise exec", MISE],
   ["mise x", MISE],
   ["npm exec", NPM],
@@ -410,6 +413,7 @@ export const RUNNERS = new Map<string, Runner>([
   ["pnpm dlx", PNPM_DLX],
   ["pnpm exec", runner(PNPM_FLAGS, PNPM_VALUES, { folder: "-C --dir", joined: "-c --shell-mode" })],
   ["pnpx", PNPM_DLX],
+  ["sem", PARALLEL],
   ["volta run", runner("--bundled-npm --no-yarn --quiet --verbose", "--env --node --npm --yarn")],
   ["watch", WATCH],
   ["yarn dlx", runner("-q --quiet", "-p --package", { spec: true })],
@@ -2151,12 +2155,14 @@ function xargsOption(
 const splitFrom = new WeakMap<Word, Word>()
 
 // `moved`: a privilege wrapper came before, which may run the rest in another folder or root (sudo -D, -i or -R, pkexec without --keep-cwd)
-// `replaces` and `closed` are GNU parallel's: the replacement strings its options name, and why the command it runs is one the line does not hold
+// `closed`, `info`, `quoted` and `replaces` are GNU parallel's: why the command it runs is one the line does not hold, an option that prints and runs nothing, -q's quoting of each word, and the replacement strings its options name
 type State = {
   chdir?: Word
   closed?: string
+  info?: boolean
   local: Map<string, Text>
   moved?: boolean
+  quoted?: boolean
   replaces?: string[]
   rest: Word[]
   xargs: Xargs
@@ -2209,8 +2215,10 @@ function unwrap(state: State, inside: string | undefined, budget: Budget): Parse
         {
           chdir: state.chdir,
           closed: state.closed,
+          info: state.info,
           local: new Map(local),
           moved: state.moved,
+          quoted: state.quoted,
           replaces: state.replaces && [...state.replaces],
           rest: rest.slice(0, Math.max(0, rest.length - drop)),
           xargs: state.xargs && { ...state.xargs },
@@ -2219,6 +2227,21 @@ function unwrap(state: State, inside: string | undefined, budget: Budget): Parse
         budget,
       ),
     )
+  }
+  // one more reading of the words `stack` holds, the next one last, its first word read as a program of its own
+  const readAlso = (stack: Word[]) => {
+    tick()
+    if (budget.left-- <= 0) {
+      budget.capped = true
+      return
+    }
+    const copy = {
+      local: new Map(local),
+      moved: state.moved,
+      rest: stack,
+      xargs: state.xargs && { ...state.xargs },
+    }
+    also.push(unwrap({ ...copy, chdir: state.chdir }, undefined, budget))
   }
   // a spec runner's program word is a package name, read as the program it names
   let spec = false
@@ -2243,6 +2266,8 @@ function unwrap(state: State, inside: string | undefined, budget: Budget): Parse
       if (wrapper === "xargs") state.xargs ??= {}
       take()
       last = wrapper
+      // util-linux's getopt permutes, so it reads script's -c anywhere before a --, the last one winning: each -c text there is one more reading
+      if (wrapper === "script") for (const text of scriptTexts(rest)) readAlso([text, ...SH_C])
     }
     const runs = RUNNERS.get(wrapper)
     const options = (WRAPPERS.get(wrapper) ?? runs) as Options
@@ -2256,7 +2281,7 @@ function unwrap(state: State, inside: string | undefined, budget: Budget): Parse
       const script = runs && namedOption(v, runs, runs.script)
       const folder = runs && namedOption(v, runs, runs.folder)
       if (wrapper === "xargs") xargsOption((state.xargs ??= {}), w, next(), state)
-      if (wrapper === "parallel") parallelOption(state, w, next())
+      if (PARALLELS.has(wrapper)) parallelOption(state, w, next())
       if (runs && runs.joined !== true && joinsWords(v, runs.joined)) joined = true
       if (wrapper === "watch" && WATCH_EXEC.test(v)) joined = false
       if (ASSIGN.test(v)) assign(local, take() as Word)
@@ -2286,12 +2311,11 @@ function unwrap(state: State, inside: string | undefined, budget: Budget): Parse
       } else if (wrapper === "env" && v === "-") {
         // a lone `-` is env's -i, and BSD env reads its options on after it
         take()
-      } else if (wrapper === "script" && SCRIPT_COMMAND.test(v)) {
-        // util-linux script's -c or --command runs its value in a shell, read as `sh -c` reads it, alone, attached or after a cluster of its flags
-        const attached = SCRIPT_COMMAND.exec(v)?.[1] ?? ""
+      } else if (wrapper === "script" && scriptCommand(v) !== undefined) {
+        // util-linux script's -c or --command runs its value in a shell, read as `sh -c` reads it
+        const attached = scriptCommand(v)
         take()
-        const text =
-          attached || v.startsWith("--command=") ? slice(w, v.length - attached.length) : take()
+        const text = typeof attached === "string" ? slice(w, v.length - attached.length) : take()
         if (text) rest.push(text, ...SH_C)
         shelled = true
         break
@@ -2332,7 +2356,14 @@ function unwrap(state: State, inside: string | undefined, budget: Budget): Parse
         take()
       else break
     }
-    if (wrapper === "parallel" && !parallelTemplate(state)) joined = false
+    if (PARALLELS.has(wrapper)) {
+      // moreutils' parallel runs each word after a -- that ends its options as a command of its own
+      const words = rest.toReversed()
+      const end = words.findIndex((r) => PARALLEL_SOURCES.has(r.value))
+      const commands = ended ? words.slice(0, end === -1 ? undefined : end) : []
+      joined = parallelTemplate(state)
+      for (const command of commands) readAlso([command, ...SH_C])
+    }
     // pnpm's shell mode and yarn exec run the words left joined by spaces as one shell script
     if (joined && rest.length > 0) {
       const text = rest
@@ -2387,11 +2418,33 @@ const SH_C: Word[] = [
   { quoted: false, value: "sh" },
 ]
 const FLOCK_ATTACHED = /^(?:-c|--command(?:=|$))([\s\S]*)$/
-// util-linux script's -c or --command, alone, after a cluster of script's flags, or with its text attached
-const SCRIPT_COMMAND = /^(?:-[adeFfhkpqrV]*c|--command(?:=|$))([\s\S]*)$/
 
-// GNU parallel's options that run code the line does not hold or move its source separators, so its template is not one the reader can find; Getopt::Long takes a long option by any unique prefix, so a prefix of one of these counts
-const PARALLEL_CLOSED = [
+// util-linux script's -c or --command, alone, after a cluster of script's flags, or by a unique prefix of --command, which getopt_long takes: its text attached, null for a text in the next word, undefined for any other word
+function scriptCommand(v: string): string | null | undefined {
+  const short = /^-[adeFfhkpqrV]*c([\s\S]*)$/.exec(v)
+  if (short) return short[1] || null
+  const long = /^--(c[a-z]*)(?:=([\s\S]*))?$/.exec(v)
+  if (!long || !"command".startsWith(long[1])) return
+  return long[2] ?? null
+}
+
+// The text of each -c or --command among script's words before a --, the next word last
+function scriptTexts(rest: Word[]): Word[] {
+  const out: Word[] = []
+  for (let k = rest.length - 1; k >= 0; k--) {
+    const v = rest[k].value
+    if (v === "--") break
+    const attached = scriptCommand(v)
+    if (attached === undefined) continue
+    const text =
+      typeof attached === "string" ? slice(rest[k], v.length - attached.length) : rest[k - 1]
+    if (text) out.push(text)
+  }
+  return out
+}
+
+// GNU parallel's options that run code the line does not show, or read options or commands from a file, or move its source separators, so its template is not one the reader can find: -J and --profile read options from a profile, --retry-failed reruns the commands its joblog holds, and an sshlogin may name the ssh command it runs (an -S or --sshlogin value holding a blank, or a file of them)
+const PARALLEL_CLOSED = new Set([
   "--arg-file-sep",
   "--arg-sep",
   "--argfilesep",
@@ -2401,12 +2454,34 @@ const PARALLEL_CLOSED = [
   "--filter",
   "--limit",
   "--parens",
+  "--profile",
+  "--retry-failed",
   "--rpl",
+  "--slf",
   "--sqlandworker",
   "--sqlworker",
   "--ssh",
-]
-// GNU parallel's options that name a replacement string of their own, each taking its value attached or as the next word (--replace and -i only attached, `{}` when none is)
+  "--sshloginfile",
+  "-J",
+])
+// GNU parallel's options that print, wait or check and run no template, so a call holding one with no template runs nothing
+const PARALLEL_INFO = new Set([
+  "--bibtex",
+  "--citation",
+  "--embed",
+  "--help",
+  "--max-line-length-allowed",
+  "--minversion",
+  "--number-of-cores",
+  "--number-of-cpus",
+  "--number-of-sockets",
+  "--number-of-threads",
+  "--version",
+  "--wait",
+  "-h",
+  "-V",
+])
+// GNU parallel's options that name a replacement string of their own, each taking its value attached or as the next word; --replace and -i take theirs only optionally, `{}` when none is
 const PARALLEL_REPLACE = new Set([
   "--basenameextensionreplace",
   "--basenamereplace",
@@ -2420,46 +2495,82 @@ const PARALLEL_REPLACE = new Set([
   "--slotreplace",
   "-I",
 ])
+// GNU parallel's long options the reader knows, which Getopt::Long also takes by any unique prefix
+const PARALLEL_LONG = [...PARALLEL.flags, ...PARALLEL.values, "--replace"].filter((o) =>
+  o.startsWith("--"),
+)
 // GNU parallel's source separators, which end its template
 const PARALLEL_SOURCES = new Set([":::", ":::+", "::::", "::::+"])
 // A replacement string of GNU parallel's own, `{}`, `{.}`, `{1/}` and --plus's, any brace pair with no blank or brace inside
 const PARALLEL_STRING = /\{[^\s{}]*\}/g
 
-// Records what one of GNU parallel's option words does to its template: a replacement string it names, or a reason the reader cannot find what parallel runs
+// Records what one of GNU parallel's option words does to its template, read as Getopt::Long reads it (a cluster letter by letter, a long name by any unique prefix, each option it may stand for): a replacement string it names, -q's quoting, an option that runs nothing, or a reason the reader cannot find what parallel runs
 function parallelOption(state: State, w: Word, next: Word | undefined) {
   const v = w.value
-  if (v.startsWith("--")) {
+  const replace = (value: string | undefined) => {
+    if (value) (state.replaces ??= []).push(value)
+  }
+  const close = (option: string) =>
+    (state.closed ??= `parallel's ${option}, which runs code the line does not show, reads options or commands from a file, or moves its source separators`)
+  // an optional value, --replace's or -i's, is the next word too when that word is no option
+  const optional = (attached: string | undefined) =>
+    attached ?? (next && !next.value.startsWith("-") ? next.value : undefined)
+  if (v.startsWith("--") && v.length > 2) {
     const eq = v.indexOf("=")
     const name = eq === -1 ? v : v.slice(0, eq)
-    const exact = PARALLEL.flags.has(name) || PARALLEL.values.has(name)
-    const closing = PARALLEL_CLOSED.find((o) => o === name || (!exact && o.startsWith(name)))
-    if (name.length > 2 && closing)
-      state.closed ??= `parallel's ${closing}, which runs code or moves its source separators`
-    if (name === "--replace") (state.replaces ??= []).push(eq === -1 ? "{}" : v.slice(eq + 1))
-    else if (PARALLEL_REPLACE.has(name)) {
-      const value = eq === -1 ? next?.value : v.slice(eq + 1)
-      if (value) (state.replaces ??= []).push(value)
+    const attached = eq === -1 ? undefined : v.slice(eq + 1)
+    const names = PARALLEL_LONG.includes(name)
+      ? [name]
+      : PARALLEL_LONG.filter((o) => o.startsWith(name))
+    for (const option of names) {
+      const value = attached ?? next?.value
+      if (PARALLEL_CLOSED.has(option) || (option === "--sshlogin" && /\s/.test(value ?? "")))
+        close(option)
+      if (option === "--quote") state.quoted = true
+      if (PARALLEL_INFO.has(option)) state.info = true
+      if (option === "--replace") {
+        replace("{}")
+        replace(optional(attached))
+      } else if (PARALLEL_REPLACE.has(option)) replace(value)
     }
-  } else if (v.startsWith("-I")) {
-    const value = v.length > 2 ? v.slice(2) : next?.value
-    if (value) (state.replaces ??= []).push(value)
-  } else if (v.startsWith("-i")) (state.replaces ??= []).push(v.length > 2 ? v.slice(2) : "{}")
+    return
+  }
+  if (!/^-[^-]/.test(v)) return
+  for (let k = 1; k < v.length; k++) {
+    const letter = `-${v[k]}`
+    const attached = v.slice(k + 1) || undefined
+    const value = attached ?? next?.value
+    if (letter === "-q") state.quoted = true
+    if (PARALLEL_INFO.has(letter)) state.info = true
+    if (letter === "-i") {
+      replace("{}")
+      replace(optional(attached))
+      return
+    }
+    if (!PARALLEL.values.has(letter)) continue
+    if (letter === "-I") replace(value)
+    if (PARALLEL_CLOSED.has(letter) || (letter === "-S" && /\s/.test(value ?? ""))) close(letter)
+    return
+  }
 }
 
-// GNU parallel's template, the words left up to its first source separator, with each replacement string in them read as a value the reader cannot read, and with none there one such value appended, as parallel appends each input; false, with one unread program word left, where parallel runs a command the line does not hold: an option parallelOption closed on, a Perl replacement string, or no template, where each input runs as a command
+// GNU parallel's template, the words left up to its first source separator, with each replacement string in them read as a value the reader cannot read, and with none there one such value appended, as parallel appends each input; whether to join it into one `sh -c` line, false under -q, which quotes each word so they stay the program's own. With no template, an option that runs nothing leaves no program; otherwise one unread program word is left where parallel runs a command the line does not hold: an option parallelOption closed on, a PARALLEL options variable the line sets, a Perl replacement string, or no template, where each input runs as a command
 function parallelTemplate(state: State): boolean {
   const { rest } = state
   const words = rest.toReversed()
   const end = words.findIndex((w) => PARALLEL_SOURCES.has(w.value))
   const template = end === -1 ? words : words.slice(0, end)
+  rest.length = 0
+  if (template.length === 0 && state.info) return false
   const closed =
     state.closed ??
-    (template.length === 0
-      ? "the command parallel takes from each of its inputs"
-      : template.some((w) => w.value.includes("{="))
-        ? "a Perl replacement string in parallel's template"
-        : undefined)
-  rest.length = 0
+    (state.local.has("PARALLEL")
+      ? "the options the PARALLEL variable hands parallel"
+      : template.length === 0
+        ? "the command parallel takes from each of its inputs"
+        : template.some((w) => w.value.includes("{="))
+          ? "a Perl replacement string in parallel's template"
+          : undefined)
   if (closed) {
     rest.push({ quoted: false, ...unknown(closed) })
     return false
@@ -2479,7 +2590,7 @@ function parallelTemplate(state: State): boolean {
   const out: Word[] = template.map((w) => ({ quoted: w.quoted, value: fill(w.value) }))
   if (!filled) out.push({ quoted: false, value: UNKNOWN })
   rest.push(...out.toReversed())
-  return true
+  return !state.quoted
 }
 
 // Where a runner's option word names one of `names`, an option that takes a value: the offset of its value attached (`--call=x`, `-cx`), -1 for a value in the next word, or undefined for an option word naming none of them
