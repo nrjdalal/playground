@@ -2851,6 +2851,21 @@ test("a symlink in the main checkout's .claude/worktrees to a folder outside it 
   expect(listTrash(join(deps.data, "trash")).map((entry) => entry.path)).toContain(at)
 })
 
+test("plain rm of a symlink to a folder trashes the link alone and strips no node_modules in its target (#3539)", async () => {
+  const { deps, home, root } = machine()
+  const target = join(root, "outside")
+  file(join(target, "node_modules", "pkg", "index.js"))
+  file(join(target, "src", "index.ts"))
+  const scratch = join(home, ".playground", "scratch", "j6rjgy-worker")
+  mkdirSync(scratch, { recursive: true })
+  const at = join(scratch, "link")
+  symlinkSync(target, at)
+  expect(await rmSaid([at], deps)).toEqual({ code: 0, said: [] })
+  expect(lstatSync(at, { throwIfNoEntry: false })).toBeUndefined()
+  expect(existsSync(join(target, "node_modules", "pkg", "index.js"))).toBe(true)
+  expect(existsSync(join(target, "src", "index.ts"))).toBe(true)
+})
+
 test.each([
   ["a live linked worktree", (o: ReturnType<typeof cloneWithLinked>) => o.linked],
   ["a clone", (o: ReturnType<typeof cloneWithLinked>) => o.clone],
