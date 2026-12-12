@@ -539,7 +539,7 @@ describe("script and parallel read as the program they run", () => {
   const all = (line: string) => readings(parse(lex(line).commands[0])).map(shown)
   const via = (line: string) =>
     readings(parse(lex(line).commands[0]))
-      .filter((r) => r.via === "parallel")
+      .filter((r) => ["env_parallel", "parallel", "sem"].includes(r.via ?? ""))
       .map(shown)
 
   test.each([
@@ -569,6 +569,19 @@ describe("script and parallel read as the program they run", () => {
     ],
     ["script's program in a variable", 'script -q /dev/null "$X"', "?"],
     ["script's harmless program", "script -q /dev/null true", "true"],
+    ["script's -c text after its file", "script /dev/null -c 'touch f'", "sh -c touch f"],
+    [
+      "script's second -c text, the one that wins",
+      "script -c true -c 'touch f' /dev/null",
+      "sh -c touch f",
+    ],
+    [
+      "a --command prefix with its text attached",
+      "script --comm='touch f' /dev/null",
+      "sh -c touch f",
+    ],
+    ["a --command prefix with its text apart", "script --com 'touch f' /dev/null", "sh -c touch f"],
+    ["a word after moreutils' leading --", "parallel -- true 'touch f'", "sh -c touch f"],
   ])("%s", (_, line, want) => {
     expect(all(line)).toContain(want)
   })
@@ -589,6 +602,33 @@ describe("script and parallel read as the program they run", () => {
     ["a Perl replacement string", "parallel 'echo {= $_ =}' ::: a", ["?"]],
     ["an ssh option, which runs its value", "parallel --ssh x touch ::: node", ["?"]],
     ["a moved separator", "parallel --arg-sep ,, touch ,, node", ["?"]],
+    [
+      "-q's words, each its own",
+      "parallel -q env \"X='\" sh -c 'touch f' \"{}'\" ::: a",
+      ["sh -c touch f ?'"],
+    ],
+    ["--quote's words, each its own", "parallel --quote touch ::: a", ["touch ?"]],
+    ["-I's string in a cluster", "parallel -kI X X node ::: touch", ["sh -c ? node"]],
+    ["-I's string attached in a cluster", "parallel -kIX X node ::: touch", ["sh -c ? node"]],
+    [
+      "a --replace prefix's string attached",
+      "parallel --repl=X X node ::: touch",
+      ["sh -c ? node"],
+    ],
+    [
+      "a --retry-failed, which reruns its joblog's commands",
+      "parallel --retry-failed --joblog log true ::: a",
+      ["?"],
+    ],
+    ["an sshlogin naming its ssh command", "parallel -S 'sh x' true ::: a", ["?"]],
+    ["a plain sshlogin", "parallel -S host true ::: a", ["sh -c true ?"]],
+    ["a file of sshlogins", "parallel --slf f true ::: a", ["?"]],
+    ["a profile of options", "parallel -J prof true ::: a", ["?"]],
+    ["options the PARALLEL variable holds", "PARALLEL='--ssh x' parallel true ::: a", ["?"]],
+    ["an info option with no template", "parallel --version", []],
+    ["sem's command", "sem -j 2 'touch f'", ["sh -c touch f ?"]],
+    ["sem's wait with no command", "sem --wait", []],
+    ["env_parallel's template", "env_parallel touch ::: a", ["sh -c touch ?"]],
   ])("%s", (_, line, want) => {
     expect(via(line)).toEqual(want)
   })

@@ -20,6 +20,44 @@ export const groups: Group[] = [
         "parallel 'pkill {}' ::: node",
       ],
       ["a kill by name parallel runs after a jobs option", "parallel -j 2 pkill ::: node"],
+      ["a kill by name in script's -c text after its file", "script /dev/null -c 'pkill node'"],
+      [
+        "a kill by name in script's -c text after a flag and its file",
+        "script -q /dev/null -c 'pkill node'",
+      ],
+      [
+        "a kill by name in script's second -c text, the one that wins",
+        "script -c true -c 'pkill node' /dev/null",
+      ],
+      [
+        "a kill by name in script's long command option after a -c",
+        "script -qc true --command 'pkill node' /dev/null",
+      ],
+      [
+        "a kill by name in a --command prefix with its text attached",
+        "script --comm='pkill node' /dev/null",
+      ],
+      [
+        "a kill by name in a --command prefix with its text apart",
+        "script --com 'pkill node' /dev/null",
+      ],
+      ["a kill by name in a short --command prefix and no file", "script --co='pkill node'"],
+      [
+        "a kill by name parallel -q runs as its own words",
+        "parallel -q env \"X='\" sh -c 'pkill node' \"{}'\" ::: a",
+      ],
+      [
+        "a kill by name parallel --quote runs as its own words",
+        "parallel --quote env \"X='\" sh -c 'pkill node' \"{}'\" ::: a",
+      ],
+      ["a kill by name in a word after moreutils' leading --", "parallel -- true 'pkill node'"],
+      [
+        "a kill by name in a word after moreutils' -- past an option",
+        "parallel -j2 -- true 'pkill node'",
+      ],
+      ["a kill by name sem runs", "sem pkill node"],
+      ["a kill by name in sem's template after a jobs option", "sem -j 2 'pkill node'"],
+      ["a kill by name env_parallel's template runs", "env_parallel pkill ::: node"],
     ],
   },
   {
@@ -30,6 +68,26 @@ export const groups: Group[] = [
       ["a program in a variable parallel runs", 'parallel "$X" ::: a'],
       ["a program parallel takes from its inputs", "parallel ::: 'pkill node'"],
       ["a program parallel puts in place of its replacement string", "parallel {} ::: pkill"],
+      ["a program in place of -I's string in a cluster", "parallel -kI X X node ::: pkill"],
+      ["a program in place of -I's string attached in a cluster", "parallel -kIX X node ::: pkill"],
+      [
+        "a program in place of a --replace prefix's string attached",
+        "parallel --repl=X X node ::: pkill",
+      ],
+      [
+        "a program in place of a --replace prefix's string apart",
+        "parallel --repla X X node ::: pkill",
+      ],
+      [
+        "a program parallel reruns from its joblog",
+        "parallel --retry-failed --joblog log true ::: a",
+      ],
+      ["a program an -S sshlogin names", "parallel -S 'sh x' true ::: a"],
+      ["a program a --sshlogin names", "parallel --sshlogin 'sh x' true ::: a"],
+      ["a program a file of sshlogins may name", "parallel --slf f true ::: a"],
+      ["options -J reads from a profile", "parallel -J prof true ::: a"],
+      ["options --profile reads from a profile", "parallel --profile prof true ::: a"],
+      ["options the PARALLEL variable hands parallel", "PARALLEL='--ssh x' parallel true ::: a"],
     ],
   },
   {

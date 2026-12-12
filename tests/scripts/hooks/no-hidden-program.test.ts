@@ -41,6 +41,25 @@ describe("a program name that is not one plain name is refused, naming the fix",
     expect(await check("{", {})).toContain("no-hidden-program hook could not read this call")
   })
 
+  // a script or parallel call that runs a plain program, or that prints and runs nothing (#3622)
+  test.each([
+    "script -q /dev/null true",
+    "parallel echo ::: a",
+    "parallel -q echo ::: a",
+    "parallel -S host true ::: a",
+    "parallel --bibtex",
+    "parallel --citation",
+    "parallel --help",
+    "parallel --number-of-cores",
+    "parallel --number-of-cpus",
+    "parallel --version",
+    "sem -j 2 echo hi",
+    "sem --wait",
+    "env_parallel echo ::: a",
+  ])("%s passes", async (command) => {
+    expect(await check(call(command), {})).toBeUndefined()
+  })
+
   test("another tool's call passes", async () => {
     expect(
       await check(JSON.stringify({ tool_input: { file_path: "/tmp/x" }, tool_name: "Read" }), {}),
