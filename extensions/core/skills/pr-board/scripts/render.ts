@@ -12,7 +12,6 @@ const WHAT = 28
 const WEEK = 7 * 24 * 3600_000
 const LEGEND =
   "_🟢 ready · 📝 draft · 🟠 in work · 💤 later · 🚫 do not merge · code 🟩 to 125 · 🟨 to 250 · 🟧 to 500 · 🟥 over 500 lines_"
-const WAITING = ["pushed", "canary in", "base in", "tester FAIL"]
 
 // A line's width in a monospace card: an emoji takes 2 columns, its variation selector none.
 export const width = (line: string): number => {
@@ -58,15 +57,13 @@ const when = (iso: string, now: Date, zone: string): string =>
         .toLowerCase()
     : new Date(iso).toLocaleDateString("en-GB", { day: "numeric", month: "short", timeZone: zone })
 
-// A configured repo's row is ready only at its 5/5, its tester's PASS where it needs one, no open thread and green checks.
+// A row with a merge conflict is in work; a configured repo's row is ready only at its 5/5 at its head, its tester's PASS there where it needs one, no open thread and green checks.
 const state = (r: Row, repos: string[]): string => {
   if (r.draft) return "📝"
   if (r.merge === "DIRTY") return "🟠"
   if (!repos.includes(r.repo)) return "🟢"
-  const scoring = r.last.startsWith("review ") && r.last !== "review 5/5"
-  if (WAITING.includes(r.last) || scoring || !r.scored || !r.tested) return "🟠"
-  if (r.threads || (r.rollup && r.rollup !== "SUCCESS")) return "🟠"
-  return "🟢"
+  if (!r.scored || !r.tested || r.threads) return "🟠"
+  return r.rollup && r.rollup !== "SUCCESS" ? "🟠" : "🟢"
 }
 
 export const build = (
@@ -197,14 +194,15 @@ const run = (argv: string[], stdin?: string): string => {
 
 const setting = (key: string): any => JSON.parse(run(["playground", "settings", "get", key])).value
 
-// Each live roster row's ETA by the PR it holds, as owner/name#number.
-const etasOf = async (data: string): Promise<Record<string, string>> => {
-  const file = Bun.file(join(data, "roster.json"))
-  const roster = (await file.exists()) ? await file.json() : {}
+// Each live roster row's ETA by every PR it holds, through pr or prs, as owner/name#number.
+export const etasOf = (roster: Record<string, any>): Record<string, string> => {
   const etas: Record<string, string> = {}
   for (const a of roster.agents ?? []) {
-    const pr = typeof a.pr === "string" && /github\.com\/([^/]+\/[^/]+)\/pull\/(\d+)/.exec(a.pr)
-    if (pr && a.status !== "ended" && typeof a.eta === "string") etas[`${pr[1]}#${pr[2]}`] = a.eta
+    if (a.status === "ended" || typeof a.eta !== "string") continue
+    for (const url of [a.pr, ...(Array.isArray(a.prs) ? a.prs : [])]) {
+      const pr = typeof url === "string" && /github\.com\/([^/]+\/[^/]+)\/pull\/(\d+)/.exec(url)
+      if (pr) etas[`${pr[1]}#${pr[2]}`] = a.eta
+    }
   }
   return etas
 }
@@ -218,7 +216,13 @@ const main = async (args: string[]) => {
     zone: setting("clock.ownerZone"),
   }
   const board: Board = await Bun.file(boardPath()).json()
-  const next = build(board, config, await etasOf(data), new Date())
+  const roster = Bun.file(join(data, "roster.json"))
+  const next = build(
+    board,
+    config,
+    etasOf((await roster.exists()) ? await roster.json() : {}),
+    new Date(),
+  )
   console.log(next.text)
   const id: string = setting("prBoard.card")
   if (!id) return console.log("prBoard.card is unset: printed only, no card edited")

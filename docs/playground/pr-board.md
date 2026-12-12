@@ -18,7 +18,7 @@ A session loads it on its own while it keeps the board, and before any merge you
 
 Each row is one PR: its state, its number, what it does, a square for its size with its code lines, when it was last updated in your zone, and its last event, such as `review 5/5`, `tester PASS` or `pushed`.
 The states are 🟢 ready, 📝 draft, 🟠 in work, 💤 later and 🚫 do not merge; the squares are 🟩 to 125 code lines, 🟨 to 250, 🟧 to 500 and 🟥 over 500, with tests and docs left out.
-Only repos with a PR updated in the last 7 days show, every author's PR is listed, and the canary-to-main ship PR stays hidden.
+Only repos with a PR updated in the last 7 days show; in the repos you list first every author's PR is listed, elsewhere your own, and the canary-to-main ship PR stays hidden.
 Each line fits in 72 columns, an emoji counted as two, so the table never wraps on the card.
 The notes keep to one line each: what is ready on your word, each live PR's ETA from the roster, the last ship, today's merges as links, and the legend.
 

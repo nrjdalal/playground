@@ -3,6 +3,7 @@ import { expect, test } from "bun:test"
 import type { Row } from "../../../../../../extensions/core/skills/pr-board/scripts/fetch"
 import {
   build,
+  etasOf,
   type Card,
   type Config,
   refresh,
@@ -130,7 +131,7 @@ test("each row takes its state, and later and never PRs move to their own groups
       rows: [
         row({ n: 1 }),
         row({ draft: true, n: 2 }),
-        row({ last: "review 3/5", n: 3 }),
+        row({ last: "review 3/5", n: 3, scored: false }),
         row({ n: 4, threads: 1 }),
         row({ n: 5 }),
         row({ n: 6 }),
@@ -193,4 +194,27 @@ test("an unchanged render skips ask edit, and a changed one edits once", async (
   const moved = build({ merged: [], rows: [row({ n: 1, code: 300 })], ship: null }, CONFIG, {}, NOW)
   expect(await refresh(moved, live, edit)).toBe("edited")
   expect(edits).toEqual([moved])
+})
+
+test("etasOf takes each live row's ETA for every PR it holds through pr or prs", () => {
+  expect(
+    etasOf({
+      agents: [
+        {
+          eta: "2026-12-12T02:00:00Z",
+          pr: "https://github.com/acme/app/pull/1",
+          prs: ["https://github.com/acme/app/pull/2", "https://github.com/acme/site/pull/3"],
+          status: "working",
+        },
+        { eta: "2026-12-12T03:00:00Z", prs: ["https://github.com/acme/app/pull/4"] },
+        { eta: "2026-12-12T04:00:00Z", pr: "https://github.com/acme/app/pull/5", status: "ended" },
+        { pr: "https://github.com/acme/app/pull/6" },
+      ],
+    }),
+  ).toEqual({
+    "acme/app#1": "2026-12-12T02:00:00Z",
+    "acme/app#2": "2026-12-12T02:00:00Z",
+    "acme/app#4": "2026-12-12T03:00:00Z",
+    "acme/site#3": "2026-12-12T02:00:00Z",
+  })
 })

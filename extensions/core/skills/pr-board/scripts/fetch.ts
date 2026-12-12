@@ -31,22 +31,48 @@ type Json = Record<string, any>
 // One search page of open PRs, 50 a page, each with what a row reads; its cost is the rateLimit it carries, about 3 points a page.
 const PRS = `query($q: String!, $endCursor: String) {
   rateLimit { cost remaining }
+  viewer { login }
   search(query: $q, type: ISSUE, first: 50, after: $endCursor) {
     pageInfo { hasNextPage endCursor }
     nodes { ... on PullRequest {
       number title isDraft updatedAt headRefName baseRefName mergeStateStatus url
       repository { nameWithOwner }
       files(first: 100) { pageInfo { hasNextPage } nodes { path additions deletions } }
-      comments(last: 50) { nodes { body createdAt url } }
+      comments(last: 50) { nodes { author { login } body createdAt url } }
       commits(last: 1) { nodes { commit { oid committedDate messageHeadline statusCheckRollup { state } } } }
       reviewThreads(first: 100) { nodes { isResolved } }
     } }
   }
 }`
 
-const REVIEW = /^## (?:ReviewBot|Review) · round \d+: (\d\/5)/
-const PASS = /^## (?:TesterBot|Tester) · PASS/
-const ADD_ON = "## TesterBot · e2e add-on to the PASS"
+// The review and tester headers as packages/config/src/verdicts.ts reads them, copied since a skill's script imports nothing outside its folder.
+const REVIEW = /^##\s*Review(?:Bot)?\s*·\s*round\s+\d+:\s*(\d)\/5\s+at\s+([0-9a-f]{7,40})/i
+const TESTER = /^##\s*Tester(?:Bot)?\s*·\s*(PASS|FAIL)\s+at\s+([0-9a-f]{7,40})/i
+
+type Verdict = { at: string; gate: "review" | "tester"; pass: boolean; word: string }
+
+const verdictOf = (body: string): Verdict | null => {
+  const line = body.trimStart().split("\n")[0]!.trim()
+  const review = REVIEW.exec(line)
+  if (review)
+    return {
+      at: review[2]!.toLowerCase(),
+      gate: "review",
+      pass: review[1] === "5",
+      word: `review ${review[1]}/5`,
+    }
+  const tester = TESTER.exec(line)
+  if (tester) {
+    const word = tester[1]!.toUpperCase()
+    return {
+      at: tester[2]!.toLowerCase(),
+      gate: "tester",
+      pass: word === "PASS",
+      word: `tester ${word}`,
+    }
+  }
+  return null
+}
 
 // Code lines alone: a test or a doc file's lines leave the size square as they are.
 export const codeOf = (files: { lines: number; path: string }[]): number =>
@@ -60,16 +86,21 @@ export const codeOf = (files: { lines: number; path: string }[]): number =>
     )
     .reduce((sum, { lines }) => sum + lines, 0)
 
-const passed = (body: string): boolean =>
-  PASS.test(body) || (body.startsWith(ADD_ON) && !body.split("\n")[0]!.includes("· FAIL"))
-
-// One search node as a board row: its last event since its last commit, and whether that commit has its 5/5 and, for a web diff, its tester's PASS.
-export const rowOf = (node: Json, files?: { lines: number; path: string }[]): Row => {
+// One search node as a board row: its last event since its last commit, and, as pr:merge reads them, whether the newest review by the gh account's own login (me) reads 5/5 at the head commit, and the newest tester's word there a PASS, which a web diff needs.
+export const rowOf = (node: Json, me: string, files?: { lines: number; path: string }[]): Row => {
   const repo: string = node.repository.nameWithOwner
   const commit: Json | undefined = node.commits.nodes.at(-1)?.commit
   const since: string = commit?.committedDate ?? ""
   const comments: Json[] = node.comments.nodes
-  const after = comments.filter((c) => c.createdAt >= since)
+  const mine = (c: Json) => (c.author?.login === me ? verdictOf(c.body) : null)
+  const newest = (gate: Verdict["gate"]) =>
+    comments
+      .map(mine)
+      .filter((v): v is Verdict => v?.gate === gate)
+      .at(-1)
+  const atHead = (v?: Verdict): v is Verdict => Boolean(v && commit?.oid.startsWith(v.at))
+  const review = newest("review")
+  const tester = newest("tester")
   const paths =
     files ?? node.files.nodes.map((f: Json) => ({ lines: f.additions + f.deletions, path: f.path }))
   const c = comments.at(-1)
@@ -77,14 +108,7 @@ export const rowOf = (node: Json, files?: { lines: number; path: string }[]): Ro
   let lastUrl = commit ? `${node.url}/commits/${commit.oid}` : node.url
   if (c && c.createdAt >= since) {
     lastUrl = c.url
-    const review = REVIEW.exec(c.body)
-    last = review
-      ? `review ${review[1]}`
-      : passed(c.body)
-        ? "tester PASS"
-        : c.body.startsWith("## TesterBot · FAIL")
-          ? "tester FAIL"
-          : "comment"
+    last = mine(c)?.word ?? "comment"
   } else if (commit?.messageHeadline.startsWith("Merge ")) {
     last = commit.messageHeadline.includes("canary") ? "canary in" : "base in"
   }
@@ -100,8 +124,8 @@ export const rowOf = (node: Json, files?: { lines: number; path: string }[]): Ro
     n: node.number,
     repo,
     rollup: commit?.statusCheckRollup?.state ?? null,
-    scored: after.some((x) => /^## (?:ReviewBot|Review) · round \d+: 5\/5/.test(x.body)),
-    tested: !web || after.some((x) => PASS.test(x.body)),
+    scored: atHead(review) && review.pass,
+    tested: atHead(tester) ? tester.pass : !web,
     threads: node.reviewThreads.nodes.filter((t: Json) => !t.isResolved).length,
     title: node.title,
     updated: node.updatedAt,
@@ -120,8 +144,9 @@ const setting = (key: string): any => {
   return JSON.parse(run.stdout.toString()).value
 }
 
-// The GraphQL points a run spends, summed from each page's rateLimit, which the run prints.
+// The GraphQL points a run spends, summed from each page's rateLimit, which the run prints, and the gh account's own login, whose verdicts alone count.
 let spent = 0
+let me = ""
 
 const search = (q: string): Json[] =>
   (
@@ -130,6 +155,7 @@ const search = (q: string): Json[] =>
     ) as Json[]
   ).flatMap((page) => {
     spent += page.data.rateLimit.cost
+    me = page.data.viewer.login
     return page.data.search.nodes
   })
 
@@ -205,6 +231,7 @@ const main = async () => {
     .map((node) =>
       rowOf(
         node,
+        me,
         node.files.pageInfo.hasNextPage
           ? allFiles(node.repository.nameWithOwner, node.number)
           : undefined,
