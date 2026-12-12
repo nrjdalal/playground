@@ -33,12 +33,12 @@ describe("the ship's merge step is ship:merge, which reads its gates at the head
     expect(text).not.toContain("`gh pr close <n>`")
   })
 
-  test("a red reruns once, a cancelled run whole, and a second red or a FAIL gate line holds the ship by step 1", async () => {
+  test("a red reruns once, a cancelled run whole, and a second red or a FAIL or INCONCLUSIVE gate line holds the ship by step 1", async () => {
     const text = await step3()
     expect(text).toContain("`gh run rerun <run id> --failed`")
     expect(text).toContain("`gh run rerun <run id>`")
     expect(text).toMatch(
-      /second red, or a FAIL gate line, holds the ship.*step 1's line for a ship that stops/s,
+      /second red, or a FAIL or INCONCLUSIVE gate line, holds the ship.*step 1's line for a ship that stops/s,
     )
   })
 
