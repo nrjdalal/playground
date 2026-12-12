@@ -700,6 +700,15 @@ export function quarantine(
     return refused(
       `${abs} is no git worktree, since its .git names ${gone}, which is gone: playground rm ${abs} moves it to the trash`,
     )
+  if (
+    !isWorktree &&
+    opts.worktree &&
+    real(dirname(abs)) === worktreesOf(roots) &&
+    !lstat(abs)?.isDirectory()
+  )
+    return refused(
+      `${abs} is no worktree, since it is not a folder: playground rm ${abs} moves it to the trash`,
+    )
   if (!isWorktree && opts.worktree)
     return refused(
       `--worktree takes a folder in ${worktreesOf(roots)} or a git worktree in another repo's .claude/worktrees, not ${abs}: playground rm ${abs} moves a folder outside it to the trash, with no --worktree or --discard, up to ${LIMITS.files.toLocaleString("en-US")} files or ${LIMITS.bytes / 1024 ** 3} GB; leave a bigger tree in place for your lead's cleanup`,
@@ -1551,9 +1560,10 @@ const STRIP_PACE_MS = 250
 const isRebuildable = (rel: string, name: string): boolean =>
   name === "node_modules" || rel === join("web", "next", ".next")
 
-// Removes a tree's node_modules folders, at any depth, and its web/next/.next, the folders an install or a build rebuilds, and returns the removed paths relative to the tree; a symlink is not followed, so a link named node_modules stays.
+// Removes a tree's node_modules folders, at any depth, and its web/next/.next, the folders an install or a build rebuilds, and returns the removed paths relative to the tree; a symlink is not followed, the tree itself included, so a link named node_modules stays and a trashed link strips nothing in its target (issue 3539).
 const stripRebuildable = (tree: string): string[] => {
   const removed: string[] = []
+  if (!lstat(tree)?.isDirectory()) return removed
   const walk = (dir: string, base: string): void => {
     for (const entry of entriesOf(dir)) {
       if (!entry.isDirectory()) continue
