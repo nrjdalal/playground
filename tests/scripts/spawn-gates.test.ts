@@ -61,13 +61,31 @@ describe("the capacity gate refuses and spawns nothing", () => {
     }
   })
 
-  test("load1 above load5 is the reading that counts", async () => {
+  // #3665: a row's load1 and load5 are each the real reading, and the gate's max sits under load_gate, so a reader of capacity.jsonl can tell them apart
+  test("load1 above load5 is the reading that counts, and the row keeps each reading apart", async () => {
     const r = await spawn(["runner", "runner-x", "b.md"], [], {
       FAKE_LOAD1: "20.00",
       FAKE_LOAD5: "2.00",
     })
     expect(r.code).not.toBe(0)
-    expect(r.err).toContain("max(load1, load5) is 20.00")
+    expect(r.err).toContain("max(load1, load5) is 20.00 (load1 20.00, load5 2.00) and 0 started")
+    expect(capacityLog(r).at(-1).readings).toEqual(
+      expect.objectContaining({ load1: 20, load5: 2, load_gate: 20 }),
+    )
+  })
+
+  test("a passing row keeps load1 and load5 apart too", async () => {
+    const r = await spawn(["runner", "runner-x", "b.md"], [], {
+      FAKE_LOAD1: "3.50",
+      FAKE_LOAD5: "1.25",
+    })
+    expect(r.code).toBe(0)
+    expect(capacityLog(r).at(-1)).toEqual(
+      expect.objectContaining({
+        readings: expect.objectContaining({ load1: 3.5, load5: 1.25, load_gate: 3.5 }),
+        verdict: "pass",
+      }),
+    )
   })
 
   test("starts of the last 5 minutes count toward the cores, and older ones do not", async () => {

@@ -15,7 +15,7 @@ const linux = (proc: Proc = {}, omit: string[] = [], later: string[][] = []) => 
   PLAYGROUND_PROC: procDir(proc, omit, later),
 })
 const worker = ["worker", "worker-brave-otter", "b.md"]
-// A slow runner's clock as run-slot sees it (#3607): inside run-slot alone (RUN_SLOT_OPS set), each `date +%s` reads 20 s later than the last, so every gauges() look finds its 10 s cache stale and reads /proc again; every other date call is the real one.
+// A slow runner's clock as run-slot sees it (#3607): inside run-slot alone (RUN_SLOT_OPS set), each `date +%s` reads 20 s later than the last, so every gauges() look on a real stamp finds its 10 s cache stale and reads /proc again, which quietRoom's stamp keeps from the cases that seed it; every other date call is the real one.
 const jumps = mkdtempSync(join(tmpdir(), "date-jumps-"))
 writeFileSync(
   join(jumps, "date"),
@@ -213,5 +213,8 @@ test("a start with PLAYGROUND_PROC set outside the test runner never reads its t
     TEST_SANDBOX_HOME: "",
   })
   expect(r.err).not.toContain("free is 3% (/proc/meminfo)")
-  expect(capacityLog(r).at(-1).readings.load5).not.toBe(7.75)
+  // load1 and load5 are each the real reading, the gate's max under load_gate (#3665); none of them reads the planted text
+  const { load1, load5, load_gate } = capacityLog(r).at(-1).readings
+  expect([load1, load5, load_gate]).not.toContain(7.25)
+  expect([load1, load5, load_gate]).not.toContain(7.75)
 })
