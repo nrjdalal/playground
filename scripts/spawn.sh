@@ -2231,6 +2231,11 @@ if [ -n "$SANDBOX_ARG" ] && [ -z "$IN_DIR" ] && [[ $ROLE =~ ^(worker|reviewer)$ 
     git -C "$MAIN" cat-file -e "$at^{commit}" 2>/dev/null || refuse "git fetch origin $ref did not bring $at, so $NAME has no commit to start its worktree at"
     made=$(git -C "$MAIN" worktree add -q --detach "$TREE" "$at" 2>&1) || refuse "git worktree add $TREE failed, so $NAME has no worktree to start in: ${made%%$'\n'*}"
   fi
+  # A worker's worktree takes its .env by the dev skill's Start, since pre-commit's env-keys step refuses a commit in a checkout with none; firstEnv leaves an .env already there alone, and the paths reach bun as arguments.
+  if [ "$ROLE" = worker ]; then
+    bun --no-env-file -e 'require(process.argv[1]).firstEnv(process.argv[2])' "$TREE/api/hono/src/lib/dev/first-env.ts" "$TREE" >/dev/null 2>&1 || true
+    [ -e "$TREE/.env" ] || refuse "$TREE has no .env, and firstEnv could not start one from its .env.example, so $NAME's first commit would be refused: start one by the dev skill's Start, then start it again"
+  fi
   DIR=$(cd -P "$TREE" && pwd -P)
 fi
 # The live dashboard's branch, live.branch, which a closed session's refs stay shut to beside canary and main; its default when the setting reads empty, so the deny never drops.
