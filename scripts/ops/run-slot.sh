@@ -2993,7 +2993,8 @@ while :; do
   if [ "$HEAD" = 0 ] && [ "$S2" = 0 ]; then
     if [ "$waited" -ge "$QAT" ]; then
       pos=$(ordered_waiters | cut -d' ' -f2 | grep -nxF "${TICKET##*/}" | cut -d: -f1)
-      echo "run-slot.sh: queued behind $(( ${pos:-1} - 1 )) waiter(s) ahead of it in the queue's order" >&2
+      # the queue's walk passes over a Playground run the cap holds, so its line names the cap rather than the waiters ahead
+      if pg_lane "$WHO"; then echo "run-slot.sh: queued behind $(( ${pos:-1} - 1 )) waiter(s) ahead of it in the queue's order" >&2; else echo "run-slot.sh: waiting for one of the $PG_CAP Playground runs that hold run-slot to run-slot-4 (slots.playgroundRuns) to end" >&2; fi
       QAT=$(((waited / 300 + 1) * 300))
     fi
     nap
