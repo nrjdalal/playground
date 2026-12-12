@@ -331,6 +331,7 @@ def refuse(gate, detail):
     if first:
         skips.append((gate, detail))
         raise Skip
+    row_fields()
     row = {"at": now.isoformat(timespec="seconds").replace("+00:00", "Z"), "detail": detail, "gate": gate, "readings": readings, "session": session, "verdict": "refused"}
     try:
         os.makedirs(os.path.dirname(log_path), exist_ok=True)
@@ -447,6 +448,73 @@ def cpu_idle():
         return None
     source["cpu_idle"] = "/proc/stat"
     return round((b[3] + b[4] - a[3] - a[4]) * 100 / total, 2)
+
+# the CPU's (idle, total) ticks since boot: idle and iowait of every field on Linux's /proc/stat cpu line, else macOS's host_statistics (HOST_CPU_LOAD_INFO's user, system, idle and nice), or None when neither reads
+def cpu_ticks():
+    try:
+        fields = [int(n) for n in re.search(r"^cpu\s+(.*)$", proc_text("stat") or "", re.M).group(1).split()[:8]]
+        return fields[3] + fields[4], sum(fields)
+    except (AttributeError, IndexError, ValueError):
+        pass
+    try:
+        import ctypes
+        lib = ctypes.CDLL(None)
+        lib.mach_host_self.restype = ctypes.c_uint32
+        info, count = (ctypes.c_uint32 * 4)(), ctypes.c_uint32(4)
+        if lib.host_statistics(lib.mach_host_self(), 3, info, ctypes.byref(count)) == 0:
+            return info[2], sum(info)
+    except (AttributeError, OSError):
+        pass
+    return None
+
+# the CPU's idle share since the ticks sample nearest 5 minutes back, one 4 to 6 minutes back in ops/cpu-ticks.jsonl, which each call appends its own ticks to, keeping the last 15 minutes; None with no such sample or no ticks
+def cpu_idle5():
+    path = os.path.join(data_dir, "ops", "cpu-ticks.jsonl")
+    kept = []
+    try:
+        # errors="replace", so a line that is not UTF-8 fails its own parse alone and the gate still runs
+        with open(path, errors="replace") as f:
+            for line in f:
+                try:
+                    row = json.loads(line)
+                    age = (now - from_iso(row["at"])).total_seconds()
+                    if 0 <= age <= 900 and all(type(row[k]) is int for k in ("idle", "total")):
+                        kept.append((age, row))
+                except (KeyError, TypeError, ValueError):
+                    continue
+    except OSError:
+        pass
+    ticks = cpu_ticks()
+    if ticks is None:
+        return None
+    share = None
+    back = [(abs(age - 300), row) for age, row in kept if 240 <= age <= 360]
+    if back:
+        row = min(back, key=lambda b: b[0])[1]
+        idle, total = ticks[0] - row["idle"], ticks[1] - row["total"]
+        if total > 0 and 0 <= idle <= total:
+            share = round(idle * 100 / total, 2)
+    kept.append((0, {"at": now.isoformat(timespec="seconds").replace("+00:00", "Z"), "idle": ticks[0], "total": ticks[1]}))
+    try:
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(f"{path}.{os.getpid()}", "w") as f:
+            f.writelines(json.dumps(row, sort_keys=True) + "\n" for _, row in kept)
+        os.replace(f"{path}.{os.getpid()}", path)
+    except OSError:
+        pass
+    return share
+
+# every row carries the CPU's idle share now (cpu_idle) and over about 5 minutes (cpu_idle5), the free share and reads_only, read here when its gates did not read them, for the Planner's read of the load gate; no gate reads these, and an --ssh start's row takes its target's free share and no CPU reading
+def row_fields():
+    if host:
+        readings.setdefault("free", target.get("free") if isinstance(target.get("free"), int) else None)
+    else:
+        if "cpu_idle" not in readings:
+            readings["cpu_idle"] = cpu_idle()
+        readings["cpu_idle5"] = cpu_idle5()
+        if "free" not in readings:
+            readings["free"] = free_share()
+    readings.setdefault("reads_only", bool(reads_only))
 
 # the swap-ins a second as the median of 3 one-second samples, so one burst (a page-in that spikes a single second) holds no start while a sustained rate does: vm_stat -c 4 1's three rows after its since-boot row under a header naming each column, else pswpin's rises over 3 seconds in Linux's /proc/vmstat, or None when neither reads
 SWAPIN_SAMPLES = 3
@@ -1055,6 +1123,7 @@ try:
 except Skip:
     pass
 
+row_fields()
 row = {"at": now.isoformat(timespec="seconds").replace("+00:00", "Z"), "gate": None, "readings": readings, "session": session, "verdict": "check" if check else "pass"}
 if skips:
     row.update(detail="; ".join(d for _, d in skips), gate=", ".join(g for g, _ in skips), verdict="check" if check else "skipped")
