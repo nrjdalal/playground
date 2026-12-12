@@ -44,20 +44,21 @@ Done when `render.ts` last printed `card <id> unchanged: no edit` or `card <id> 
 
 ## 2. Fresh head check
 
-Run it before any merge on the owner's word, reading the PR fresh, never from the board. With `<repo>` as `owner/name`, `<n>` its number and `<login>` the gh account's own login, which the `gh api user` line prints:
+Run it before any merge on the owner's word, reading the PR fresh, never from the board. With `<repo>` as `owner/name`, `<n>` its number, `<login>` the gh account's own login, which the `gh api user` line prints, and `<yes time>` the owner's message time, the Inbox answer's time or the owner's chat or Slack line's time:
 
 ```bash
 gh api repos/<repo>/pulls/<n> --jq '{sha: .head.sha, draft: .draft, state: .state}'
 gh pr view <n> --repo <repo> --json mergeStateStatus --jq .mergeStateStatus
 gh api 'repos/<repo>/commits/<sha>/check-runs?per_page=100' --paginate --jq '.check_runs[] | [.name, .status, .conclusion] | @tsv'
 gh api graphql -f query='query { repository(owner: "<owner>", name: "<name>") { pullRequest(number: <n>) { reviewThreads(first: 100) { nodes { isResolved } } } } }' --jq '[.data.repository.pullRequest.reviewThreads.nodes[] | select(.isResolved | not)] | length'
+gh api 'repos/<repo>/commits/<sha>/check-suites?per_page=100' --jq '[.check_suites[].created_at] | min'
 gh api user --jq .login
 gh api 'repos/<repo>/issues/<n>/comments?per_page=100' --paginate --jq '.[] | select(.user.login == "<login>") | .body | split("\n")[0] | select(test("^## (ReviewBot|Review|TesterBot|Tester) "))'
 ```
 
-Write the check with each value inline, as `head 1a2b3c4 · draft false · CLEAN · checks 3/3 success · 0 unresolved threads · ReviewBot 5/5 at 1a2b3c4 · TesterBot PASS at 1a2b3c4`. It is a go when the head is the one the owner's yes was for, the PR is open and no draft, `mergeStateStatus` reads `CLEAN`, every check run is completed as success, neutral or skipped, no thread is unresolved, and the newest review header from your own `<login>` reads 5/5 at that sha, with that login's tester PASS at it where the repo's gate asks for one; a header from any other account counts for nothing.
+Write the check with each value inline, as `head 1a2b3c4 · draft false · CLEAN · checks 3/3 success · 0 unresolved threads · ReviewBot 5/5 at 1a2b3c4 · TesterBot PASS at 1a2b3c4`. It is a go when the head's first check suite was created before `<yes time>`, since a push opens its check suites, the PR is open and no draft, `mergeStateStatus` reads `CLEAN`, every check run is completed as success, neutral or skipped, no thread is unresolved, and the newest review header from your own `<login>` reads 5/5 at that sha, with that login's tester PASS at it where the repo's gate asks for one; a header from any other account counts for nothing.
 
-On a go, merge at that head alone: `gh pr merge <n> --repo <repo> --squash --match-head-commit <sha>`. A PR on the factory's own repo merges through `bun run pr:merge <n>` instead (the **gate** rule). On any other value, merge nothing and report the check line up the chain.
+On a go, merge at that head alone: `gh pr merge <n> --repo <repo> --squash --match-head-commit <sha>`. A PR on the factory's own repo merges through `bun run pr:merge <n>` instead (the **gate** rule). A head first seen after `<yes time>` is a push that landed after the yes: merge nothing and take the new head back to the owner. On any other value, merge nothing and report the check line up the chain.
 
 Done when the PR reads `MERGED` at that sha and step 1 has refreshed the board, or the check line that stopped it has gone up the chain.
 
