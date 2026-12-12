@@ -2,7 +2,7 @@ import type { Group } from "./_shared"
 
 const R = "gh pr comment 12 -R qmarsh/demo"
 
-// A script the line writes through a variable it sets, then runs through that variable, for each other hook that holds a steady variable; a form canary passes for a hook too waits on #3630's reader, so that hook leaves it out
+// A script the line writes through a variable it sets, then runs through that variable, for each other hook that holds a steady variable, since record() in shell.ts, which all four share, now holds a write's target; a form canary passes for a hook too waits on #3630's reader, so that hook leaves it out
 const SH = "a redirect through the variable, fed to sh"
 const BASH = "tee through the variable, fed to bash"
 const SOURCED = "a heredoc through the variable, sourced"
