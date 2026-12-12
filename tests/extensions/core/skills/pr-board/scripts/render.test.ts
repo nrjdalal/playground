@@ -6,10 +6,12 @@ import {
   etasOf,
   type Card,
   type Config,
+  rabbitDone,
   refresh,
   square,
   width,
 } from "../../../../../../extensions/core/skills/pr-board/scripts/render"
+import { rabbitDone as readyReads } from "../../../../../../packages/scripts/src/pr-merge/reviewed"
 
 const NOW = new Date("2026-12-12T00:00:00Z")
 const CONFIG: Config = { later: [], never: [], repos: ["acme/app"], zone: "Asia/Kolkata" }
@@ -23,6 +25,7 @@ const row = (over: Partial<Row>): Row => ({
   lastUrl: "https://github.com/acme/app/pull/1#issuecomment-1",
   merge: "CLEAN",
   n: 1,
+  rabbit: null,
   repo: "acme/app",
   rollup: "SUCCESS",
   scored: true,
@@ -293,4 +296,40 @@ test("a board of 70 rows keeps its links within ask's cap of 200, every row's nu
   expect(total).toBeLessThanOrEqual(200)
   for (let n = 1; n <= 70; n++)
     expect(Object.values(card.links).some((map) => map[`#${n}`]?.endsWith(`/pull/${n}`))).toBe(true)
+})
+
+// CodeRabbit's status is a success whatever its text says, so a skipped or rate-limited review read as green (#3604).
+test("a row whose CodeRabbit text is no finished review is in work", () => {
+  const card = build(
+    {
+      merged: [],
+      rows: [
+        row({ n: 1, rabbit: "Review completed" }),
+        row({ n: 2, rabbit: "Review skipped" }),
+        row({ n: 3, rabbit: "Review rate limited" }),
+        row({ n: 4, rabbit: "Path filters excluded 3 files from this review" }),
+        row({ n: 5, rabbit: null }),
+      ],
+      ship: null,
+    },
+    CONFIG,
+    {},
+    NOW,
+  )
+  const lines = table(card)
+  const state = (n: number) => lines.find((line) => line.includes(`#${n} `))!.slice(0, 2)
+  expect([1, 2, 3, 4, 5].map(state)).toEqual(["🟢", "🟠", "🟠", "🟢", "🟢"])
+})
+
+// A skill's script imports nothing outside its folder, so the board keeps its own copy of pr:ready's reading.
+test.each([
+  "Review completed",
+  "Path filters excluded 1 file from this review",
+  "Review skipped",
+  "Review skipped: bot user not eligible for review",
+  "Review rate limited",
+  "Review in progress",
+  "",
+])("the board reads %p as pr:ready does", (text) => {
+  expect(rabbitDone(text)).toBe(readyReads(text))
 })

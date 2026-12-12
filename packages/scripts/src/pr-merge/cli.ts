@@ -32,6 +32,9 @@ at that head and the head is up to date with canary:
                 GitGuardian check, since a head it never started on ran no secret scan
   body          the PR body is the PR template the Changelog reads, and its Evidence names
                 each changed *.md path by its full path
+  threads       every review thread is resolved, and where the base holds .coderabbit.yaml,
+                CodeRabbit's newest status at the head reads "Review completed" or a
+                "Path filters excluded" note; bun run pr:ready runs the same read
   review        ## ReviewBot (or ## Review) · round <n>: 5/5 at <sha7>, at the head
   checks        a PR changing a check (CI's workflows or actions, the gate code, the
                 refused-forms harness) or deleting a refused-forms line has that 5/5 name

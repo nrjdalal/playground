@@ -25,7 +25,7 @@ Each is a `playground settings` key, set with `playground settings set <key> '<j
 `render.ts` and its test, `tests/extensions/core/skills/pr-board/scripts/render.test.ts`, hold these rules; a change to one changes both.
 
 - One row per PR: its state, number, what, size square with its code lines, updated time and last event.
-- State: 🟢 ready · 📝 draft · 🟠 in work · 💤 later · 🚫 do not merge. A row with a merge conflict is 🟠. A row in `prBoard.repos` is 🟢 only when the newest review header from the gh account's own login reads 5/5 at its head commit, the newest tester header from that login reads PASS there for a diff under `web/next/`, no thread is unresolved and its checks are green; a row in another repo is 🟢 while it is open, no draft and has no merge conflict.
+- State: 🟢 ready · 📝 draft · 🟠 in work · 💤 later · 🚫 do not merge. A row with a merge conflict is 🟠. A row in `prBoard.repos` is 🟢 only when the newest review header from the gh account's own login reads 5/5 at its head commit, the newest tester header from that login reads PASS there for a diff under `web/next/`, no thread is unresolved, CodeRabbit's newest status at its head, where it posted one, reads `Review completed` or a `Path filters excluded` note (its status is a success whatever it did), and its checks are green; a row in another repo is 🟢 while it is open, no draft and has no merge conflict.
 - Size square: 🟩 to 125 · 🟨 to 250 · 🟧 to 500 · 🟥 over 500 code lines, tests and docs left out.
 - The code and updated columns are only as wide as their widest value. Every table line is at most 72 columns, an emoji counting as 2; the what column shrinks from 28, to 8 at the least, until every table line fits.
 - Only repos with a PR updated in the last 7 days.

@@ -53,6 +53,7 @@
     "prepare": "bun packages/scripts/src/lefthook-prepare.ts",
     "parity": "bun packages/scripts/src/parity/cli.ts",
     "pr:merge": "bun packages/scripts/src/verify/prebuild.ts pr-merge && bun --no-env-file packages/scripts/src/pr-merge/cli.ts",
+    "pr:ready": "bun --no-env-file packages/scripts/src/pr-merge/mark-ready-cli.ts",
     "pr:train": "bun packages/scripts/src/verify/prebuild.ts pr-merge && bun --no-env-file packages/scripts/src/pr-merge/train-cli.ts",
     "precommit:light": "bun packages/scripts/src/precommit-light.ts",
     "queues": "bun api/hono/src/bin/dashboard-queues.ts",
