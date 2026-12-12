@@ -1787,6 +1787,12 @@ describe("a ready mark outside pr:ready is refused, on every repository and for 
     ["through run-slot", "~/.playground/ops/run-slot.sh w -- gh pr ready 5", () => dirs.app],
     ["through bash -c", "bash -c 'gh pr ready 5'", () => dirs.app],
     ["through xargs", "echo 5 | xargs gh pr ready", () => dirs.app],
+    // gh reads a bool flag's last value, so a later false turns the pass flag off and the call marks the PR ready
+    ["--undo turned off again", "gh pr ready 5 --undo --undo=false", () => dirs.app],
+    ["-h turned off by --help=false", "gh pr ready 5 -h --help=false", () => dirs.app],
+    ["--help turned off again", "gh pr ready 5 --help --help=false", () => dirs.app],
+    ["--undo beside a word built at run time", 'gh pr ready 5 --undo "$FLAG"', () => dirs.app],
+    ["--undo after --, where it is no flag", "gh pr ready 5 -- --undo", () => dirs.app],
     [
       "the GraphQL mutation",
       `gh api graphql -f query='mutation { markPullRequestReadyForReview(input: {pullRequestId: "x"}) { clientMutationId } }'`,
