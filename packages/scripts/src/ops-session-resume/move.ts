@@ -1,7 +1,14 @@
 import { appendFile, mkdir, readdir, stat, unlink } from "node:fs/promises"
 import { join } from "node:path"
 
-import { factoryRoleOf, type HostedMove, managerOf, placedKindOf } from "@packages/config/kinds"
+import {
+  factoryRoleOf,
+  type HostedMove,
+  hostedMovePath,
+  managerOf,
+  placedKindOf,
+  SDK_PROBE,
+} from "@packages/config/kinds"
 import { sessionStateDir } from "@packages/config/session-state"
 import { dataDirOf } from "@packages/env/data-dir"
 import { accountSettings, accountsOf, readPin, readPolicy, ruleSettings } from "@packages/settings"
@@ -132,7 +139,8 @@ export async function askedMoves(
     if (!posted || posted.answered || !resumable(ask.name)) continue
     if (now.getTime() - Date.parse(posted.at) < minutes * 60_000) continue
     const state = await status(posted.id)
-    if (state === "open") got.moves.push(ask)
+    // the hosted session's Approve moves it as no answer does, since only the API can restart it
+    if (state === "open" || (ask.name === SDK_PROBE && state === "approved")) got.moves.push(ask)
     else if (state) got.asked[key] = { ...posted, answered: state }
   }
   return got
@@ -140,21 +148,22 @@ export async function askedMoves(
 
 const askKey = (ask: Move): string => `${ask.name} ask ${ask.from}`
 
-// Pure: whether a pass plans a live session, by its name and roster kind.
+// Pure: whether a pass plans a live session, by its name and roster kind: every factory session but a probe, and the hosted session (SDK_PROBE), which reads as a probe but moves through the API.
 export const plannedName = (name: string, kind: unknown): boolean =>
-  !["", "probe"].includes(factoryRoleOf(name, kind))
+  name === SDK_PROBE || !["", "probe"].includes(factoryRoleOf(name, kind))
 
-// Pure: the due moves a pass runs by spawn.sh, and the hosted session's request.
+// Pure: the due moves a pass runs by spawn.sh, and the request its hosted session's move writes in place of a close and a resume, since that session has no resume record: the API restarts it on `to` (moveHosted in sdk.ts). A card the move file already names gets no second request, whether it is open, done or failed, so a failed move is told once and waits on the owner.
 export function hostedRequest(
   due: Move[],
   asked: Asked,
   file: HostedMove | null,
   now: Date,
 ): { moves: Move[]; request: HostedMove | null } {
-  void asked
-  void file
-  void now
-  return { moves: due, request: null }
+  const moves = due.filter((move) => move.name !== SDK_PROBE)
+  const move = due.find((m) => m.name === SDK_PROBE)
+  const id = move && asked[askKey(move)]?.id
+  if (!move || !id || file?.id === id) return { moves, request: null }
+  return { moves, request: { at: now.toISOString(), from: move.from, id, to: move.to } }
 }
 
 // Pure: a card's state from `ask get`'s output, the item's JSON and then any line on stderr: its status, but the answer's choice on a card still open that holds one, since a reply in chat (`re #iN`) leaves it open with choice "replied" and is the owner's answer; undefined when it holds no item.
@@ -416,6 +425,12 @@ export async function moveCycle(options: {
   } catch {}
   const sessions: Mover[] = []
   const resumable = new Set<string>()
+  // the hosted session's move file: the account a move put it on, and the request a pass wrote
+  const hostedPath = hostedMovePath(data)
+  let hosted: HostedMove | null = null
+  try {
+    hosted = JSON.parse(await read(hostedPath)) as HostedMove
+  } catch {}
   const accountOf = new Map<string, { account: string; resumedAt: number }>()
   const limits: { at: string; name: string; resetsAt: string }[] = []
   for (const [sessionId, session] of await options.live()) {
@@ -426,14 +441,19 @@ export async function moveCycle(options: {
     if (pin && (pin.harness !== "claude-code" || pin.backend !== "claude")) continue
     const path = join(data, "resume", `${name}.sh`)
     const record = await read(path)
-    const account = RECORD_ACCOUNT.map((r) => r.exec(record)?.[1]).find(Boolean) ?? fallback ?? ""
+    const account =
+      (name === SDK_PROBE
+        ? hosted?.account
+        : RECORD_ACCOUNT.map((r) => r.exec(record)?.[1]).find(Boolean)) ??
+      fallback ??
+      ""
     if (!account) continue
     accountOf.set(name, { account, resumedAt: (await stat(path).catch(() => null))?.mtimeMs ?? 0 })
     for (const r of limited)
       if (r.sessionId === sessionId) limits.push({ at: r.at, name, resetsAt: r.resetsAt! })
     const placed = placedKindOf(name, kind) ?? ""
     const pinned = pinnedKinds.includes(placed)
-    if (/^exec /m.test(record)) resumable.add(name)
+    if (name === SDK_PROBE || /^exec /m.test(record)) resumable.add(name)
     sessions.push({
       account,
       composer: !pinned && (COMPOSER_KINDS.has(placed) || !/^exec /m.test(record)),
@@ -480,7 +500,9 @@ export async function moveCycle(options: {
         async (id) => askState((await askCli("get", id)).out),
       )
   asked = due.asked
-  const lines = await runMoves([...plan.moves, ...got.moves, ...due.moves], {
+  const split = hostedRequest(due.moves, asked, hosted, now)
+  if (split.request) await writeAtomic(hostedPath, `${JSON.stringify(split.request)}\n`)
+  const lines = await runMoves([...plan.moves, ...got.moves, ...split.moves], {
     data,
     dryRun: options.dryRun ?? false,
     marked: (name) => agents.find((a) => a?.name === name)?.priority === "1",
@@ -530,6 +552,30 @@ export async function moveCycle(options: {
         managerOf(agents, "ops"),
         `Inbox ${id} for ${move.name}'s move not settled after the move: ${lastLine(settled.out)}`,
       )
+  }
+  // the hosted session's move: a done one settles its card, once, and a failed one is told to Ops once a card
+  if (hosted?.id && hosted.done) {
+    const settled = await askCli(
+      "settle",
+      hosted.id,
+      "--note",
+      `No answer in ${askMinutes} minutes: moved to ${hosted.to}, conversation kept.`,
+    )
+    if (settled.code === 0) {
+      const kept: HostedMove = { ...hosted }
+      delete kept.id
+      await writeAtomic(hostedPath, `${JSON.stringify(kept)}\n`)
+    } else
+      await queue(
+        managerOf(agents, "ops"),
+        `Inbox ${hosted.id} for ${SDK_PROBE}'s move not settled after the move: ${lastLine(settled.out)}`,
+      )
+  }
+  if (hosted?.id && hosted.error) {
+    const key = `${SDK_PROBE} move ${hosted.id}`
+    keep.add(key)
+    if (!told.has(key))
+      await queue(managerOf(agents, "ops"), `${SDK_PROBE}'s move failed: ${hosted.error}`)
   }
   const missed = movesToTell(lines, told)
   for (const key of missed.keys) keep.add(key)
@@ -595,7 +641,7 @@ export const askCard = (
     checked: `${ask.name}'s conversation and its background tasks; the resume keeps the conversation`,
     deny: "Leave it on its reset",
     options: [{ label: `Move ${ask.name} to ${ask.to}` }],
-    text: `${line}.${moveAt ? ` No answer by ${ownerTime(moveAt, zone)} moves it anyway, conversation kept.` : ""}\n\n- 🔁 Approve: Ops closes ${ask.name} and resumes it on ${ask.to}, its conversation kept.\n- ⏳ Deny: it waits for its reset.`,
+    text: `${line}.${moveAt ? ` No answer by ${ownerTime(moveAt, zone)} moves it anyway, conversation kept.` : ""}\n\n- 🔁 Approve: ${ask.name === SDK_PROBE ? `the Dashboard restarts ${ask.name} on ${ask.to}${moveAt ? ` by ${ownerTime(moveAt, zone)}` : ""}` : `Ops closes ${ask.name} and resumes it on ${ask.to}`}, its conversation kept.\n- ⏳ Deny: it waits for its reset.`,
     type: "ask",
   },
   title: `Move ${ask.name} to ${ask.to}?`,

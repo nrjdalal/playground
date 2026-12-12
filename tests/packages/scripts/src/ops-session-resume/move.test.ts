@@ -449,6 +449,31 @@ describe("the hosted session's move", () => {
       hostedRequest([{ from: FIRST, name: SDK_PROBE, to: SECOND }, worker], asked, open, NOW),
     ).toEqual({ moves: [worker], request: null })
   })
+
+  test("an Approve moves it as no answer does, since only the API can restart it", async () => {
+    const move = { from: FIRST, name: SDK_PROBE, to: SECOND }
+    const due = await askedMoves(
+      [move],
+      { [KEY]: { at: at(-15), id: "i7" } },
+      NOW,
+      15,
+      () => true,
+      async () => "approved",
+    )
+    expect(due.moves).toEqual([move])
+  })
+
+  test("its card says the Dashboard restarts it, never that Ops closes it", () => {
+    const card = askCard(
+      "ops",
+      { from: FIRST, name: SDK_PROBE, to: SECOND },
+      "a line",
+      new Date(at(15)),
+      "UTC",
+    )
+    expect(card.preview.text).toContain(`the Dashboard restarts ${SDK_PROBE} on ${SECOND}`)
+    expect(card.preview.text).not.toContain("Ops closes")
+  })
 })
 
 describe("askedMoves", () => {
