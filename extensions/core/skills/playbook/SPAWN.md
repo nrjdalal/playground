@@ -5,12 +5,13 @@ Read the section for the mode you start and for each flag you pass, and the sect
 
 ## Modes
 
-- **A worker** opens its own workspace, named after it, in the Playground checkout, or in the folder `--in <dir>` names under the code root or the folder of an org `ext.links` guards, reporting to the manager that ran the start (Ops, the Builder, the Planner or an orchestrator), else to the builder, or to the session `--reports-to <session>` names when its brief reports elsewhere;
+- **A worker** opens its own workspace, named after it, in the folder `--in <dir>` names under the code root or the folder of an org `ext.links` guards, else in the Playground checkout, which only a `--reads-only` worker takes, since spawn.sh refuses a building worker there and in a worktree of it with no `.env` ([SESSIONS.md](SESSIONS.md#spawn) step 2),
+  reporting to the manager that ran the start (Ops, the Builder, the Planner or an orchestrator), else to the builder, or to the session `--reports-to <session>` names when its brief reports elsewhere;
   **a runner** the same, reporting to ops, with no `--reports-to`.
   spawn.sh names each with `roster.ts who builder` and `who ops` ([ROSTER.md](ROSTER.md)), each seat's live holder, else its `sessions.names` name, so a manager respawned under a new name takes its new workers at once:
 
   ```bash
-  "${PLAYGROUND_REPO:?}/scripts/spawn.sh" worker <name> <brief> --title "<title>" --account <email> [--reports-to <session>]
+  "${PLAYGROUND_REPO:?}/scripts/spawn.sh" worker <name> <brief> --title "<title>" --account <email> (--in <worktree> | --reads-only) [--reports-to <session>]
   "${PLAYGROUND_REPO:?}/scripts/spawn.sh" runner <name> <brief>
   ```
 
@@ -140,6 +141,8 @@ After a restart, `python3 scripts/ops/up.py --sessions` prints the `spawn.sh res
 Without it, the first prompt has the session act on the `after-resume` hook's instruction (the **context** rule's re-arm and re-send, and a killed commit's edit put back), so a session idle at the restart still takes a turn, and names whom it reports to now, from its roster row ([scripts/README.md](../../../../scripts/README.md#spawnsh) holds the order).
 A resume leaves a finished session down: it refuses a name whose roster row reads `done`, or `ended` with an `endReason` (auto-end writes the check that ended it, [ROSTER.md](ROSTER.md)), naming the status and reason, and `--force`, anywhere among its words, brings it back on purpose, as auto-end's own resume line for a reviewer does.
 A plain `spawn.sh close` writes no reason, so a close then a resume (an account move) needs no `--force`.
+A worker whose roster row names a branch resumes in a worktree of the main checkout only on that branch: any other is refused, with or without `--force`, naming both branches and the fresh start in its own worktree.
+In the main checkout itself it resumes with one warning naming that fresh start, so a worker started there before the refusal comes back after a restart, and a folder outside the main checkout, an org's, resumes as before.
 Before you resume a checker that auto-end ended (`checker-worker-gone`), point its row at a live worker with `roster.ts assign <checker> <title> <task> worker=<live worker> pr=<an open pull request of that worker>`, then add the issues it serves with `prs+=`, since spawn.sh refuses the resume while the row's worker has ended;
 the assign sets the row back to `working`, so the resume then needs no `--force`, and a tester's resume names that pull request with `--pr`.
 When the session's last folder is gone, `spawn.sh resume <name> <dir> <session-id>` needs its session id, which `~/.playground/resume/<name>.sh` holds on its `exec` line, since with no id spawn.sh refuses a folder the session never ran in.
