@@ -11291,6 +11291,7 @@ var API_WRITES = [
   ["POST", /^pulls\/\d+\/reviews$/]
 ];
 var MUTATIONS = new Set([
+  "addDiscussionComment",
   "addPullRequestReviewThreadReply",
   "dequeuePullRequest",
   "markPullRequestReadyForReview",
