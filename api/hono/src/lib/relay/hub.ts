@@ -1,5 +1,4 @@
 import { env } from "@packages/env/api-hono"
-import type { PairKey } from "@packages/message"
 import { z } from "zod"
 
 import {
@@ -303,9 +302,13 @@ export function createHub({
       })
     },
 
-    // Sends the owner's browser's public key to the owner's Mac as a pair request, which waits there for the owner's Approve, and waits for the Mac's answer.
-    pair(userId: string, login: string, key: PairKey): Promise<Forwarded> {
-      return carry(userId, { at: now().toISOString(), id: id(), key, login, type: "pair" })
+    // Sends the owner's browser's public key, with its box key and signature when it sent them, to the owner's Mac as a pair request, which waits there for the owner's Approve, and waits for the Mac's answer.
+    pair(
+      userId: string,
+      login: string,
+      request: Pick<RelayPair, "box" | "boxSig" | "key">,
+    ): Promise<Forwarded> {
+      return carry(userId, { ...request, at: now().toISOString(), id: id(), login, type: "pair" })
     },
 
     // Carries one write the owner's browser signed to the owner's Mac as it was signed, through the instance holding its socket, and waits for its answer: its body is kept nowhere, only in memory until the Mac has it.

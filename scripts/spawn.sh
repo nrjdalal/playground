@@ -30,7 +30,7 @@ set -euo pipefail
 #   --ssh <user@host> --key <file>  with probe alone, anywhere among its words, each needing the other: the probe's claude runs on that machine under ssh -tt from its pane here, a plain user@host and an absolute path to a readable key file, both checked before any pane opens; the pane first copies the launch's settings file, skill plugin and brief into one new folder on that machine, the probe's temp folder, which the remote claude reads them from, and the other machine's own shell runs the launch with its own $HOME/.bun/bin put on PATH and reads an --account token from its own store; the load and memory gates read that machine through the System view's peer read, the other gates this one, and the roster row and spawn.sh close stay as a probe's, and restore leaves it down
 #   --force            with resume alone, anywhere among its words: brings back a session whose roster row reads done, or ended with an endReason (an auto-end's), which a resume refuses without it, naming the reason; a row a plain close ended carries none, so a close then a resume needs no --force
 #   --brief <file>     with resume alone, anywhere among its words: the resumed session's first prompt has it read ~/.playground/<file>; without it, a resume's first prompt has it act on the after-resume hook's instruction
-#   --account <email>  with any mode but restore, close or read, anywhere among its words, and on a worker's, reviewer's or tester's Claude start while usage.accounts lists a Claude row, which the refusal lists in order: the session logs in as that Claude account, its token read from the Keychain (the service usage.keychainService names) by the new pane's own shell, which stops on an empty one before claude runs; this machine's own login starts on its config with no token, past the account split, its usage judged as a bare start's; with --backend glm it takes a GLM row's label instead
+#   --account <email>  with any mode but restore, close or read, anywhere among its words, and on a worker's, reviewer's or tester's Claude start while usage.accounts lists a Claude row, which the refusal lists in order, and no ops/session-resume/sides.json under 10 minutes old names the workers' side, which a start with no --account takes first but for a usage.pinnedKinds kind: the session logs in as that Claude account, its token read from the Keychain (the service usage.keychainService names) by the new pane's own shell, which stops on an empty one before claude runs; this machine's own login starts on its config with no token, past the account split, its usage judged as a bare start's; with --backend glm it takes a GLM row's label instead
 #   --backend glm      with any mode but restore, close, read or a reviewer's or a tester's, outside a checkout of an org ext.links guards and on a brief naming no word of the glm-refused-sources list, anywhere among its words: the session runs on Z.ai's GLM (models.glm, glm-5.3-flash by default) through Claude Code, its key read from the Keychain (the service models.glmKeychainService names, the account its usage.accounts row's label names: --account's, else the first GLM row's) by the new pane's own shell, which stops on an empty one before claude runs
 #   --backend local    the places glm takes but a planner's or a researcher's, and with no --account, --model or --ssh: the session runs on this machine's local model (K) through Claude Code, at http://127.0.0.1:8000, under the served name local with a placeholder token, in the window its server card declares (max_model_len less 8192, else 120000), its --effort set as thinking and named on the launch line, since the model's chat template reads no effort: low turns thinking off, medium caps it at 8192 tokens, and high, xhigh and max leave it uncapped; refused while that port lists no served name local, and while this machine's maxSessions local sessions are live (models/state.json, else 6)
 #   --backend claude   the same places: the session runs on Claude (the default; named to set its pin on a fresh start)
@@ -42,7 +42,7 @@ set -euo pipefail
 #   --title "<title>"  with worker or a reviewer's or tester's column, anywhere among its words: the plain title the sidebar reads the session by, up to 40 characters; a worker needs one, and a checker with none takes "Review: " or "Test: " before its worker's roster title
 #   --pr <url>[,<url>]  with resume or a reviewer's or tester's column, anywhere among its words: the PRs the checker serves, each by its URL or its number alone, with an issue's URL beside a pull request for a PR not yet opened, or an extension item it scores as <scope>/<kind>/<key>; a reviewer's or tester's start is refused unless it names a pull request or an extension item, and its roster row records it before the pane opens; on an ended roster row it replaces the row's prs, and its pr with the first pull request named; on any other row, a parked one included, or none, it joins them and gives a row with no pr the first pull request named
 #   --reports-to <session>  with worker alone, anywhere among its words: the session it reports to, named in its first prompt in place of the manager that ran the start or the builder
-#   --in <dir>         with worker alone, anywhere among its words: the folder the worker runs in, in place of this checkout: an existing folder under the code root (paths.codeRoot) or under ~/<org> for an org ext.links guards, any other refused
+#   --in <dir>         with worker alone, anywhere among its words: the folder the worker runs in, in place of this checkout: an existing folder under the code root (paths.codeRoot) or under ~/<org> for an org ext.links guards, any other refused; a worker without --reads-only is refused in the main checkout, and in a worktree of it with no .env
 #   --memory <dir>     with any mode but restore, close or read, anywhere among its words: the launch runs with Claude Code's auto-memory on, writing to <dir>, an absolute folder: its built settings file, one of its own (factory-settings-...-memory-<name>.json), sets autoMemoryEnabled and autoMemoryDirectory, while every other launch's file stays as it is, for the auto-memory trial; --memory off launches with memory off on the shared file, whatever arm the role or the row would take
 #   --runtime herdr    with any mode but restore, close or read, anywhere among its words: the session opens in herdr, on the playground server of ~/.playground/herdr (PLAYGROUND_HERDR_DIR and PLAYGROUND_HERDR_SESSION move it), by the binary its pin.json names alone; a column's anchor is then a herdr pane id (w1:p2, or lettered as wN:p1A), its spawner's own being $HERDR_PANE_ID. The session's name is at most 32 characters, herdr's limit for an agent's name.
 #     With no --runtime, every start and resume opens in herdr, whatever terminal its spawner runs in.
@@ -294,7 +294,7 @@ gate_capacity() {
   target=
   [ -z "$SSH_HOST" ] || target=$("$BUN" --no-env-file "$REPO/packages/scripts/src/spawn/peer-gate.ts" "$SSH_HOST" "$SSH_KEY") || target="{\"problem\": \"peer-gate.ts failed\"}"
   verdict=$(
-    KEYCHAIN_SERVICE="$KEYCHAIN" python3 -I - "$DATA" "$ACCOUNT" "$BACKEND" "${CLAUDE_CONFIG_DIR:-$HOME/.claude}" "$(own_config)" "${CHECK:+check}" "$GATES" $ITEM "$ROLE" "$room" "${FIRST:+first}" "${PRIORITY_FILE:-}" "${JUST_CLOSED:-}" "$NAME" "$OWN_LOGIN" "${READS_ONLY:+reads-only}" "$ROSTER_JSON" "$MODE" "$SSH_HOST" "$target" "${LOCAL_CAP:-}" <<'PY'
+    KEYCHAIN_SERVICE="$KEYCHAIN" python3 -I - "$DATA" "$ACCOUNT" "$BACKEND" "${CLAUDE_CONFIG_DIR:-$HOME/.claude}" "$(own_config)" "${CHECK:+check}" "$GATES" $ITEM "$ROLE" "$room" "${FIRST:+first}" "${PRIORITY_FILE:-}" "${JUST_CLOSED:-}" "$NAME" "$OWN_LOGIN" "${READS_ONLY:+reads-only}" "$ROSTER_JSON" "$MODE" "$SSH_HOST" "$target" "${LOCAL_CAP:-}" "$WORKERS_SIDE" <<'PY'
 import datetime as dt
 import glob
 import json
@@ -304,7 +304,7 @@ import re
 import subprocess
 import sys
 
-data_dir, account, backend, config_dir, own_config, check, gates, size, units, role, room, first, priority, just_closed, session, own_pick, reads_only, roster_path, mode, host, target, local_cap = sys.argv[1:23]
+data_dir, account, backend, config_dir, own_config, check, gates, size, units, role, room, first, priority, just_closed, session, own_pick, reads_only, roster_path, mode, host, target, local_cap, workers_side = sys.argv[1:24]
 log_path = os.path.join(data_dir, "ops", "capacity.jsonl")
 units = int(units)
 gates = json.loads(gates)
@@ -1009,10 +1009,11 @@ try:
                 refuse("usage", logins[0][4] + (f". usage.accounts also lists {', '.join(others)}, not parked and not signed in on this machine: sign one in with Add account in the Dashboard's Settings, then start it again" if others else ""))
             readings["logins"] = {f"{email} ({name})": detail for email, name, _, _, detail in logins}
             refuse("usage", "every login is over it: " + "; ".join(f"{email} ({name}): {detail}" for email, name, _, _, detail in logins))
-        # the first passing login usage.accounts lists, in its order, an own account (the Own account switch, `own` on its row) after every other, so one account is spent before the next and an own one last; with none listed, login-flip.py's split, under 30 minutes old (two of the ops tick's 15-minute beats), picks among the passing logins it shares by smooth weighted round robin over split-picks.json (playbook's SPAWN.md, --account), else the lowest week
+        # the workers' side of a fresh sides.json while it passes, then the first passing login usage.accounts lists, in its order, an own account (the Own account switch, `own` on its row) after every other, so one account is spent before the next and an own one last; with none listed, login-flip.py's split, under 30 minutes old (two of the ops tick's 15-minute beats), picks among the passing logins it shares by smooth weighted round robin over split-picks.json (playbook's SPAWN.md, --account), else the lowest week
         claude_rows = [row for row in gates["accounts"] if isinstance(row, dict) and isinstance(row.get("email"), str)]
         order = [row["email"].lower() for row in sorted(claude_rows, key=lambda row: bool(row.get("own")))]
-        listed = next((login for email in order for login in passing if login[0].lower() == email), None)
+        side = next((login for login in passing if workers_side and login[0].lower() == workers_side.lower()), None)
+        listed = side or next((login for email in order for login in passing if login[0].lower() == email), None)
         flip_dir = os.path.join(data_dir, "ops", "usage")
         try:
             with open(os.path.join(flip_dir, "login-flip.json")) as f:
@@ -1044,7 +1045,7 @@ try:
         else:
             chosen = listed or min(passing, key=lambda login: login[3].get("week", 0))
             if listed:
-                readings["pick"] = "usage.accounts"
+                readings["pick"] = "sides.json" if side else "usage.accounts"
         readings.update(chosen[3])
         bare_seat = not own_pick and bool(login_ended) and isinstance(chosen[2], str) and chosen[2].lower() == str(runs_on).lower()
         if len(logins) > 1:
@@ -1067,7 +1068,7 @@ advice = re.compile(r"\. Wait for|\. Close a session|; wait for its next run")
 for gate, detail in skips:
     words = advice.split(detail)[0]
     print(f"past the first dispatcher starts past the {gate} gate, which would hold another start: {words}")
-why = f"next in the account split ({fmt(readings['share'] * 100)}% of new sessions)" if "share" in readings else "the first login in usage.accounts with room" if readings.get("pick") else "the login with the most room this week"
+why = f"next in the account split ({fmt(readings['share'] * 100)}% of new sessions)" if "share" in readings else "the workers' side in ops/session-resume/sides.json, with room" if readings.get("pick") == "sides.json" else "the first login in usage.accounts with room" if readings.get("pick") else "the login with the most room this week"
 if any(gate == "usage" for gate, _ in skips):
     print("ok")
 elif own_pick and on_seat:
@@ -1113,12 +1114,12 @@ GLM_ACCOUNT=
 GLM_GIVEN=
 # usage.accounts sits mid-list, since an empty list prints an empty line, which a last line would lose. The models a session runs on (models.*) and the capacity gate's lines (gates.*) are settings, each in the docs' list of keys, so changing one is a settings write, never an edit here.
 MODEL_SETTINGS=$(env $UNSET "$BUN" "$REPO/packages/scripts/src/playground/setting.ts" --text models.claude models.default models.checker models.glm models.glmKeychainService \
-  gates.glmLoad5Max gates.glmSwapinsMax gates.memoryFreeMin gates.reviewReserve gates.sessionCap gates.smallLoadMult gates.smallReserve gates.startsWindow usage.accounts sessions.names sessions.aliases context.window 2>&1) ||
+  gates.glmLoad5Max gates.glmSwapinsMax gates.memoryFreeMin gates.reviewReserve gates.sessionCap gates.smallLoadMult gates.smallReserve gates.startsWindow usage.accounts usage.pinnedKinds sessions.names sessions.aliases context.window 2>&1) ||
   { echo "spawn.sh refuses: it cannot read the model and gate settings: $MODEL_SETTINGS" >&2; exit 1; }
 {
   read -r CLAUDE_MODELS; read -r DEFAULT_MODEL; read -r CHECKER_MODEL; read -r GLM_ID; read -r GLM_KEYCHAIN
   read -r GLM_LOAD5_MAX; read -r GLM_SWAPINS_MAX; read -r MEMORY_FREE_MIN; read -r REVIEW_RESERVE; read -r SESSION_CAP; read -r SMALL_LOAD_MULT; read -r SMALL_RESERVE; read -r STARTS_WINDOW
-  read -r USAGE_ACCOUNTS; read -r SESSION_NAMES; read -r SESSION_ALIASES; read -r WINDOW
+  read -r USAGE_ACCOUNTS; read -r PINNED_KINDS; read -r SESSION_NAMES; read -r SESSION_ALIASES; read -r WINDOW
 } <<<"$MODEL_SETTINGS"
 SESSION_KINDS=$(python3 -I -c 'import json, sys; n, a = map(json.loads, sys.argv[1:3]); [print(*row) for row in [(v, k) for k, v in n.items()] + [(n["dispatcher"] + "-2", "dispatcher")] + list(a.items())]' "$SESSION_NAMES" "$SESSION_ALIASES")
 # slots.peers, the ops folders of the other factories on this machine, whose starts the load gate counts beside this one's; none when unread
@@ -1621,6 +1622,16 @@ case "$MODE" in
       trusted_root "$IN_DIR" || refuse "--in $IN_DIR is outside $(code_root) and each folder of an org ext.links guards, so Claude's trust prompt there is the owner's to answer"
       DIR=$(cd -P "$IN_DIR" && pwd -P)
     fi
+    # A building worker starts in a worktree of its own, never the main checkout every installed skill follows, and that worktree holds the .env pre-commit's env-keys step needs (the dev skill's Start); a --sandbox start with no --in gets its own worktree below.
+    if [ "$ROLE" = worker ] && [ -z "$READS_ONLY" ]; then
+      main=$(cd -P "${PLAYGROUND_REPO:-$MAIN}" 2>/dev/null && pwd -P) || main=${PLAYGROUND_REPO:-$MAIN}
+      tree="$main/.claude/worktrees/<branch>"
+      make_env() { echo "bun --no-env-file -e 'require(\"$main/api/hono/src/lib/dev/first-env.ts\").firstEnv(\"$1\")'"; }
+      [ "$DIR" != "$main" ] || { [ -n "$SANDBOX_ARG" ] && [ -z "$IN_DIR" ]; } ||
+        refuse "$DIR is the main checkout, which every installed skill follows, so a building worker starts in a worktree of its own: git -C $main fetch origin canary && git -C $main worktree add --no-track $tree -b <branch> origin/canary, then $(make_env "$tree"), then start it with --in $tree; a worker that only reads starts with --reads-only"
+      [[ $DIR != "$main/.claude/worktrees/"* ]] || [ -e "$DIR/.env" ] ||
+        refuse "$DIR has no .env, which pre-commit's env-keys step needs at the worker's first commit: start one by the dev skill's Start, $(make_env "$DIR"), then start it again"
+    fi
     ;;
   column)
     [ $# -eq 5 ] || usage
@@ -1732,7 +1743,22 @@ case "$MODE" in
       fi
     }
     [ -d "$DIR" ] || { trail; refuse "$DIR is not a folder${branch:+, and its branch is $branch}: $(way_back "$DIR")"; }
-    # The main rule keeps every session from building or committing in the main checkout, so a session that ran elsewhere never moves into it; one that started there, as spawn.sh worker starts every worker, keeps resuming there.
+    # A building worker, one whose roster row names a branch, resumes in a worktree of the main checkout only on that branch, since a worker sent to a new worktree drifts back to its start folder at each resume; one that started in the main checkout itself resumes there with a warning until it ends, and a folder outside the main checkout, an org's, resumes as it is, as does a worktree on no branch, mid-rebase or detached.
+    want=
+    [ "$ROLE" = worker ] && want=$(roster_field "$NAME" branch)
+    if [ -n "$want" ]; then
+      main=$(cd -P "${PLAYGROUND_REPO:-$MAIN}" 2>/dev/null && pwd -P) || main=${PLAYGROUND_REPO:-$MAIN}
+      real=$(cd -P "$DIR" && pwd -P)
+      fresh="spawn.sh worker $NAME <brief> --title \"<title>\" --account <email> --in $main/.claude/worktrees/<branch>"
+      if [ "$real" = "$main" ]; then
+        echo "spawn.sh: $NAME resumes in the main checkout $main, where a building worker starts no more; at its next stop start it afresh in its own worktree: $fresh" >&2
+      elif [[ $real == "$main/.claude/worktrees/"* ]]; then
+        have=$(git -C "$real" branch --show-current 2>/dev/null) || have=
+        [ -z "$have" ] || [ "$have" = "$want" ] ||
+          refuse "$DIR is on $have, and $NAME's roster row names $want, so a resume there works on the wrong branch: start it afresh in its own worktree, $fresh"
+      fi
+    fi
+    # The main rule keeps every session from building or committing in the main checkout, so a session that ran elsewhere never moves into it; one that started there, as spawn.sh worker started every worker before a building worker took a worktree of its own, keeps resuming there.
     if [ -n "$found" ] && [ "$(cd -P "$DIR" && pwd -P)" = "$MAIN" ]; then
       started=
       for home_dir in "$MAIN" ${FROM:+"$FROM"}; do
@@ -1751,8 +1777,17 @@ case "$MODE" in
   *) NAME=${MODE:-session}; usage ;;
 esac
 [ -z "$SANDBOX_ARG" ] || [[ $ROLE =~ ^(worker|reviewer|probe)$ ]] || usage "$SANDBOX_ONLY, not a $ROLE's"
-# A worker or checker names its login while usage.accounts lists a Claude row, since a bare start takes the first listed login with room and cannot follow which login takes which work; a fresh install lists none, so its bare start stays on this machine's own login.
-if [ -z "$ACCOUNT" ] && [ "$MODE" != resume ] && [[ ! $BACKEND =~ ^(glm|local)$ ]] && [[ $ROLE =~ ^(worker|reviewer|tester)$ ]]; then
+# The workers' side ops-session-resume last wrote to sides.json, under 10 minutes old (SIDES_MAX_MS in its sides.ts), which the usage gate's pick takes first for a Claude start with no --account whose kind usage.pinnedKinds does not name.
+WORKERS_SIDE=
+if [ -z "$ACCOUNT" ] && [[ ! $BACKEND =~ ^(glm|local)$ ]] && [[ " $PINNED_KINDS " != *" $KIND "* ]]; then
+  WORKERS_SIDE=$(python3 -I -c 'import datetime as dt, json, sys
+sides = json.load(open(sys.argv[1]))
+at = dt.datetime.fromisoformat(sides["at"].replace("Z", "+00:00"))
+if (dt.datetime.now(dt.timezone.utc) - at).total_seconds() < 600 and isinstance(sides.get("workers"), str):
+    print(sides["workers"])' "$DATA/ops/session-resume/sides.json" 2>/dev/null) || WORKERS_SIDE=
+fi
+# A worker or checker names its login while usage.accounts lists a Claude row, since a bare start takes the first listed login with room and cannot follow which login takes which work, unless a fresh sides.json names the workers' side; a fresh install lists none, so its bare start stays on this machine's own login.
+if [ -z "$ACCOUNT" ] && [ -z "$WORKERS_SIDE" ] && [ "$MODE" != resume ] && [[ ! $BACKEND =~ ^(glm|local)$ ]] && [[ $ROLE =~ ^(worker|reviewer|tester)$ ]]; then
   ORDER=$(python3 -I -c 'import datetime as dt, json, sys
 now = dt.datetime.now(dt.timezone.utc)
 def named(row):

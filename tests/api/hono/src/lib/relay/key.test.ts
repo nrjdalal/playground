@@ -1,5 +1,5 @@
 import { afterAll, describe, expect, test } from "bun:test"
-import { mkdirSync, mkdtempSync, readdirSync, rmSync, statSync } from "node:fs"
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
@@ -78,6 +78,22 @@ describe("the paired key, on this Mac", () => {
     const paired = await keys.approve(browser.frame.id)
     expect([await keys.paired(), keys.pending()]).toEqual([paired, null])
     expect(paired && [paired.fingerprint, paired.login]).toEqual([offered.fingerprint, "owner"])
+  })
+
+  test("keeps the box key a pair request carried in the key's file, and none for a request with none", async () => {
+    const { dir, keys } = store()
+    const browser = await browserKey()
+    const ecdh = await crypto.subtle.generateKey({ name: "ECDH", namedCurve: "P-256" }, false, [
+      "deriveBits",
+    ])
+    const box = pairKeySchema.parse(await crypto.subtle.exportKey("jwk", ecdh.publicKey))
+    await keys.offer({ ...browser.frame, box, boxSig: "made-up-sig" })
+    await keys.approve(browser.frame.id)
+    const kept = JSON.parse(readFileSync(join(dir, KEY_FILE), "utf8"))
+    const plain = await browserKey()
+    await keys.offer(plain.frame)
+    await keys.approve(plain.frame.id)
+    expect([kept.box, (await keys.paired())?.box]).toEqual([box, undefined])
   })
 
   test("keeps the key in the data folder at mode 600", async () => {
