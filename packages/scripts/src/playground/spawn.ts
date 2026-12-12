@@ -70,6 +70,7 @@ export const runSpawn = async (
   spawn: string,
   argv: string[],
   dir: string,
+  _wait: { everyMs?: number; sleep?: (ms: number) => Promise<void>; waitMs?: number } = {},
 ): Promise<{ code: number; message: string }> => {
   const lock = takeLock(dir)
   if ("held" in lock)
