@@ -4,7 +4,7 @@
 # It takes ops/run-slot, run-slot-2, run-slot-3 or run-slot-4 by mkdir, as the load rules (lanes_open) open them and its size's load units fit, waiting and
 # retrying while none does; writes "<who> <its own pid> <iso> <units> <size>" to the slot's .holder file beside it
 # (a quick lane writes "<who> <pid> <iso>", the clone lane adding its two checkouts, clone_ends); runs the command as its
-# child, in a new session and process group, which RUN_SLOT_HELD tells "<slot> <pid>" so it can give the slot back early (giveBackSlot);
+# child, in a new session and process group, which RUN_SLOT_HELD tells "<slot> <pid>" so it can give the slot back early (giveBackSlot) and a run-slot call inside it runs in that slot at once (nested_pass);
 # and gives the slot back (rmdir) however it ends: success, failure or a signal. A holder whose
 # pid has died is reclaimed; a slot whose holder line has no pid, or has no holder line, is held until it is 2 hours old, or while its age reads back empty. It prints the slot
 # it took to stderr and exits with the command's code.
@@ -1420,6 +1420,19 @@ box_fits() {
     esac
   done
 }
+# a call inside a lane's run (RUN_SLOT_HELD, "<lane folder> <run-slot pid>") runs in that lane at once, before the runner host and with no ask line or ticket, while that run-slot lives, its holder line still names it and this call sits in the lane's .child group, the one preempt signals: the lane's units, preempt and its free() all stay the parent's; a --model-bound, docker or clone call keeps its own lane, and where ps is refused the call queues (issue 3403: touched-green wrapped in run-slot queued each chunk for a second lane while its own sat idle)
+nested_pass() {
+  local lane=${RUN_SLOT_HELD% *} pid=${RUN_SLOT_HELD##* } holder= child=
+  case "$pid" in '' | *[!0-9]*) return 1 ;; esac
+  read -r _ holder _ 2>/dev/null < "$lane.holder"
+  read -r child 2>/dev/null < "$lane.child"
+  [ "$holder" = "$pid" ] && [ -n "$child" ] && [ -d "$lane" ] && alive "$pid" || return 1
+  [ "$(ps -o pgid= -p $$ 2>/dev/null | tr -d ' ')" = "$child" ] && [ -z "$(docker_kind "$@")" ] && [ "$(quick_kind "$@")" != clone ]
+}
+if [ -z "$KIND_ONLY$CAN_TAKE$MODEL_BOUND" ] && [ -n "${RUN_SLOT_HELD:-}" ] && nested_pass "$@"; then
+  echo "run-slot.sh: runs at once in ${RUN_SLOT_HELD% *}, which its run-slot ${RUN_SLOT_HELD##* } holds" >&2
+  exec "$@" 3<&-
+fi
 # runner-host/slot-off keeps run-slot's runs here and leaves the box to Checks (ops, 20 Oct: 19 one-file runs queued ahead of 3 gate suites on its 2 slots)
 if [ -z "$KIND_ONLY" ] && [ -z "$CAN_TAKE" ] && [ -z "$MODEL_BOUND" ] && [ -x "$OPS/runner-host/ci.sh" ] && ! switch_on runner-host/off && ! switch_on runner-host/slot-off && box_fits "$@" && [ -z "$(quick_kind "$@")" ]; then
   BOXDIR=$(box_dir "$@")
