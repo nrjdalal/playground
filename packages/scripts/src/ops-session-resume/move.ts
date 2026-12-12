@@ -140,6 +140,15 @@ export async function askedMoves(
 
 const askKey = (ask: Move): string => `${ask.name} ask ${ask.from}`
 
+// Pure: a card's state from `ask get`'s output, the item's JSON and then any line on stderr; undefined when it holds no item.
+export const askState = (out: string): string | undefined => {
+  try {
+    return (JSON.parse(out.slice(0, out.lastIndexOf("\n}") + 2)) as { status?: string }).status
+  } catch {
+    return undefined
+  }
+}
+
 // Pure: the resume a move runs, from a session's spawn.sh resume record: its exec line, which keeps its model, effort and PRs, with its account swapped for `to` and --priority added; null for a record with no exec line or an account that is no plain email.
 export function resumeCommand(record: string, to: string): string | null {
   const exec = record.split("\n").find((l) => l.startsWith("exec "))
@@ -447,16 +456,7 @@ export async function moveCycle(options: {
         now,
         askMinutes,
         (name) => resumable.has(name),
-        async (id) => {
-          const got = await askCli("get", id)
-          try {
-            return (
-              JSON.parse(got.out.slice(0, got.out.lastIndexOf("\n}") + 2)) as { status?: string }
-            ).status
-          } catch {
-            return undefined
-          }
-        },
+        async (id) => askState((await askCli("get", id)).out),
       )
   asked = due.asked
   const lines = await runMoves([...plan.moves, ...got.moves, ...due.moves], {

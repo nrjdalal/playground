@@ -7,6 +7,7 @@ import { inboxInputSchema } from "../../../../../api/hono/src/lib/dashboard/inbo
 import {
   askCard,
   askedMoves,
+  askState,
   checked,
   holdsOf,
   moveCycle,
@@ -367,6 +368,32 @@ describe("askCard", () => {
     )
     expect(card.preview.text).toStartWith("hosted is held.\n\n")
     expect(card.preview.text).not.toContain("No answer by")
+  })
+})
+
+// `ask get`'s output as move.ts reads it: the item's JSON as it prints it, then any line on stderr.
+const getOut = (item: Record<string, unknown>, ...stderr: string[]) =>
+  `${JSON.stringify({ id: "i1", kind: "decision", ...item }, null, 2)}\n${stderr.map((line) => `${line}\n`).join("")}`
+
+describe("askState", () => {
+  test("an open card with no answer reads open", () => {
+    expect(askState(getOut({ answer: null, status: "open" }))).toBe("open")
+  })
+
+  test("an open card the owner replied to in chat (re #iN) reads as answered, so the pass moves nothing", () => {
+    const out = getOut(
+      { answer: { at: NOW.toISOString(), choice: "replied", said: "keep it" }, status: "open" },
+      "ask: replied",
+    )
+    expect(askState(out)).toBe("replied")
+  })
+
+  test("a closed card reads its own status", () => {
+    expect(askState(getOut({ answer: { choice: "deny" }, status: "denied" }))).toBe("denied")
+  })
+
+  test("output with no item reads nothing", () => {
+    expect(askState("ask: no inbox item i1\n")).toBeUndefined()
   })
 })
 
