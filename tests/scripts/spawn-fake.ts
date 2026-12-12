@@ -283,12 +283,9 @@ export const BRIEF_AT: Record<string, number> = {
 // A session named <name> that ran in <dir>: a transcript in the project folder Claude Code names from the folder's real path.
 export const projectOf = (dir: string) =>
   (existsSync(dir) ? realpathSync(dir) : dir).replace(/[^A-Za-z0-9]/g, "-")
-export const ranIn = (
-  config: string,
-  dir: string,
-  name: string,
-  file = "a1b2c3d4-0000-4000-8000-000000000001",
-) => {
+// The id of the transcript each resume case's session ran under, which a resume with no id launches.
+export const RAN_ID = "a1b2c3d4-0000-4000-8000-000000000001"
+export const ranIn = (config: string, dir: string, name: string, file = RAN_ID) => {
   const folder = join(config, "projects", projectOf(dir))
   mkdirSync(folder, { recursive: true })
   writeFileSync(
@@ -393,7 +390,7 @@ export async function spawn(
         }),
     )
   }
-  // A resume with no id finds its session by name in its folder's transcripts, as Claude's picker does, and herdr resumes an id only once
+  // A resume with no id takes the id of the one transcript naming the session in its folder, and herdr resumes an id only once
   // its transcript exists, so each case's session has run there unless NO_SESSION_TRANSCRIPT says it never did.
   const words = args.filter(
     (word, i) => !word.startsWith("--") && !VALUED.includes(args[i - 1] ?? ""),
