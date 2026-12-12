@@ -1502,6 +1502,74 @@ describe("forecast", () => {
     expect(await forecast(ctx)).toEqual({ main: "no forecast yet" })
   })
 
+  // PG-3628: a change in where starts go writes no switch row, so the pace runs over the last 6 hours alone
+  test("an account whose pace doubles mid-week with no switch row projects from the new pace", async () => {
+    const { ctx } = setup()
+    mkdirSync(join(ctx.ops, "usage"), { recursive: true })
+    accounts(ctx, [{ email: A, label: "main" }])
+    // 1% an hour for 42 hours, then 2% an hour for the last 6: 54 + 2 x 12 at the reset, where the whole stretch's 1.125% an hour reads 67.5
+    week(
+      ctx,
+      [
+        { account: A, week: 0, at: -172800 },
+        { account: A, week: 42, at: -21600 },
+        { account: A, week: 54, at: 0 },
+      ],
+      43200,
+    )
+    expect(await forecast(ctx)).toEqual({ main: { week: 78 } })
+  })
+
+  test("an account the factory has left, flat for its last 6 hours, projects at its current week", async () => {
+    const { ctx } = setup()
+    mkdirSync(join(ctx.ops, "usage"), { recursive: true })
+    accounts(ctx, [{ email: B, label: "backup" }])
+    // B ran the factory until 10 hours ago, then A took it; B's whole stretch since its first reading would read 37.5
+    week(
+      ctx,
+      [
+        { account: B, week: 0, at: -172800 },
+        { account: B, week: 30, at: -36000 },
+        { account: A, week: 5, at: -35000 },
+        { account: B, week: 30, at: -21600 },
+        { account: B, week: 30, at: 0 },
+        { account: A, week: 20, at: 0 },
+      ],
+      43200,
+    )
+    expect(await forecast(ctx)).toEqual({ backup: { week: 30 } })
+  })
+
+  test("a switch row inside the last 6 hours still starts the pace", async () => {
+    const { ctx } = setup()
+    mkdirSync(join(ctx.ops, "usage"), { recursive: true })
+    accounts(ctx, [{ email: A, label: "main" }])
+    // B held the factory until 4 hours ago; A's pace runs from its first reading after that, 2% an hour, not from the window's start
+    week(
+      ctx,
+      [
+        { account: A, week: 0, at: -172800 },
+        { account: A, week: 5, at: -21600 },
+        { account: B, week: 50, at: -14400 },
+        { account: A, week: 10, at: -10800 },
+        { account: A, week: 16, at: 0 },
+      ],
+      43200,
+    )
+    expect(await forecast(ctx)).toEqual({ main: { week: 40 } })
+  })
+
+  test("an account whose newest reading is 30 minutes old reads no forecast yet", async () => {
+    const { ctx } = setup()
+    mkdirSync(join(ctx.ops, "usage"), { recursive: true })
+    accounts(ctx, [{ email: A, label: "main" }])
+    week(ctx, [
+      { account: A, week: 10, at: -21600 },
+      { account: A, week: 20, at: -1800 },
+    ])
+    expect(await forecast(ctx)).toEqual({ main: "no forecast yet" })
+  })
+
   test("with no usage.json, every account still reads its week", async () => {
     const { ctx } = setup()
     mkdirSync(join(ctx.ops, "usage"), { recursive: true })
