@@ -294,11 +294,7 @@ export async function readOps(dir = opsDir(), now = Date.now()): Promise<OpsRow[
     jobs.map((job) => readText(join(dir, `${job}.json`)).catch(() => null)),
   )
   const pids = texts.map(pidOf)
-  // ps exits 1 when no pid it is given runs, which would read as ps failing; the API's own pid always runs, so a null here means ps itself could not be read
-  const starts = await processStarts([
-    ...pids.filter((pid): pid is number => pid !== null),
-    process.pid,
-  ])
+  const starts = await processStarts(pids.filter((pid): pid is number => pid !== null))
   return jobs.map((job, i) => {
     const pid = pids[i] ?? null
     const alive = pid === null || starts === null ? null : starts.has(pid)

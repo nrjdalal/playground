@@ -50,10 +50,11 @@ The reviewer leaves every other check on the head, `GitGuardian` on `factory.rep
 
 ## It's working if
 
-- Every verdict's first line reads `## ReviewBot · round <r>: <s>/5 at <sha7>`, at the head it names, and `bun run pr:merge` accepts the last one.
+- Every verdict's first line reads `## ReviewBot · round <r>: <s>/5 at <sha7>` (`## Review · round <r>: <s>/5 at <sha7>` on a ZeroStarter PR), at the head it names, and `bun run pr:merge` accepts the last one.
+  A header with its score on a later line counts as no verdict, and `state.ts pr` reports it as `MALFORMED`.
 - Every verdict sets its PR's `Review • <s>/5` label, colored by its score (green for 5/5, orange for 4/5, red below) from the table in `references/COMMENTS.md`, so a label never lands in GitHub's gray.
   It removes the PR's older score labels in the same step, through `gh pr edit --remove-label` on an extension repository's PR, so the labels carry the newest score alone.
-  A push to the PR takes every score label off, unless a verdict already names the new head, so a label always speaks for the head the PR sits at.
+  A push to the PR takes a 5/5 label off, unless a verdict already names the new head, and keeps every lower score, so a 5/5 always speaks for the head the PR sits at.
 - Each finding of a round below 5/5 sits on its line in Files changed as well as in the verdict, while a 5/5's nits sit in the verdict alone, and the threads still open are exactly the findings still open.
 - A 5/5 also waits for 0 unresolved review threads on the PR, a bot's included, and a thread the head settles closes with a short `fixed in <sha7>: <what>` reply and no signature.
 - A push gets its round within a few minutes, announced or not.
@@ -89,6 +90,7 @@ The reviewer leaves every other check on the head, `GitGuardian` on `factory.rep
   A clone whose head changed `bun.lock`, a `package.json` or a `pnpm-lock.yaml` since its last install runs that install again before the check, so a dependency a canary merge brought in is there when the tests run.
 - `state.ts merge` runs the touched tests in chunks of 200 files or fewer; a chunk the sandbox's deadline or pytest's session timeout cuts prints `TIMEOUT`, naming the chunk and the files it left unreported, and reads those files as neither red nor clean, while a failed case its report names still reads red.
 - A clone with no `test:file` script runs its touched tests with pytest from its own `.venv` when it holds a `pyproject.toml`, and a clone with neither prints `NO-RUNNER` and runs none.
+  A ZeroStarter clone, whose `test` script builds first, has no `test:file`: the reviewer builds its `packages/*` once through run-slot with turbo, then runs the list with `bun test --timeout 30000`, since a fresh clone's `bun test` cannot find `@packages/env` before the build.
   A tree holding test files outside its test root that the run would miss (every one when it would run none, else those in a changed file's top folder) prints `NO-RUNNER` too, naming them so the reviewer runs the repo's own `test` script.
 - The touched tests a reviewer runs come from the diff: the test of every file the PR changes, every test file it changes, every test that names or imports one of those files, by its path or from the test's own folder, plus the tests that scan the whole repo;
   `state.ts touched-tests` lists them from the repo's test root, `tests/`, or `.tests/` in a repo that holds no `tests/`, naming a `.tests/` file `./.tests/<file>` since `bun test` skips a dot folder, and in a Python repo it adds each test that scans a folder holding a changed file and, when a prompt template changes, each test that pins a built prompt's digest.
@@ -138,8 +140,8 @@ The reviewer leaves every other check on the head, `GitGuardian` on `factory.rep
 - A reviewer agrees with an author's reply only once it has reproduced the author's reason with one command, named in its reply.
 - An extension item's fresh full read runs before `playground ext score … 5`, since a 5 accepts the item at once, reading each revision with `playground ext show <scope> <kind> <key> --rev <sha>` and jq, the base revision its fixed point, since an item has no git clone.
 - An extension item's reviewer judges it by reading alone, since its row names no PR and no-outside-pr-code's read mode refuses the item's tests and check-types; the verdict says the item was read, not run.
-  In read mode `playground ext diff` is refused: compare two revisions with `playground ext show --rev` and jq.
-  In read mode, call `playground ext score` by its bare name, in the CLI's positional form (scope, kind, key, sha, score, `--reason`); read mode refuses `bun run playground ext score` and any option before `ext`, and refuses `playground ext why` and `playground ext check-modes`.
+  It reads the change with `playground ext diff <scope> <kind> <key> --from <base> --to <rev>`, `<base>` the item's accepted sha, the newest revision `playground ext why` lists with `State: accepted`.
+  Call `playground ext score` by its bare name, in the CLI's positional form (scope, kind, key, sha, score, `--reason "<why>"`), since read mode refuses `bun run playground ext score`, any option before `ext`, and `playground ext check-modes`.
 - A PR's 5/5 verdict says the fresh full read found nothing blocking or should-fix and `bun run check-types` ran green, or green CI at the head stood in for it; a red run is a blocking finding.
 - Before a 5/5 posts, `bun run pr:merge <n> --explain`, bare and unpiped, reads ✓ on every gate but ready, ci, review, checks, tester and new-user (`code` reads ✗ in a clone whose gate code differs from `origin/canary`'s, which is the clone's and no finding),
   since the body gate also needs a doc that a reviewer's patch or the last commit changed named in the Evidence; a ✗ is a finding for the worker.

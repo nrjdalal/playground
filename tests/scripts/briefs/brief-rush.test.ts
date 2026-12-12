@@ -59,9 +59,7 @@ describe("brief-rush.md starts in the worktree and gives every file tool its abs
   test("the worktree step cds into the worktree first, and every file tool gets its absolute path", async () => {
     const text = await read(join("scripts/briefs", "brief-rush.md"))
     const stepLine = text.split("\n").find((l) => l.startsWith("- Worktree:")) ?? ""
-    expect(stepLine).toContain(
-      "Your first command once it exists is `cd <worktree>`, its absolute path",
-    )
+    expect(stepLine).toContain("Your first command is `cd <worktree>`, its absolute path")
     expect(stepLine).toContain("again after every resume")
     const fileLine = text.split("\n").find((l) => l.startsWith("- Give every file tool")) ?? ""
     expect(fileLine).toContain(

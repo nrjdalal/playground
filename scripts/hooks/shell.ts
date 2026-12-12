@@ -4162,13 +4162,16 @@ export function isFolder(path: string): boolean {
   }
 }
 
-// A shell's options that take the next word as their value; -O and +O take one in bash and sh alone, since zsh's take none.
+// A shell's options that take the next word as their value; -O and +O take one in bash and sh alone, since zsh's take none, and --emulate in zsh alone.
 const SHELL_TAKES = new Set(["-o", "+o", "--init-file", "--rcfile"])
 const BASH_TAKES = new Set([...SHELL_TAKES, "-O", "+O"])
+const ZSH_TAKES = new Set([...SHELL_TAKES, "--emulate"])
+const takesOf = (shell: string) =>
+  shell === "bash" || shell === "sh" ? BASH_TAKES : shell === "zsh" ? ZSH_TAKES : SHELL_TAKES
 
 // Whether a shell's options before its first operand leave -n (noexec) set, the last -n or +n winning, so it reads its script and runs none of it; a cluster holding o or O (-o, +xo, -eO) or a long option (zsh's --no-noexec), each of which can set an option by name, keeps it unset.
 export function noExec(args: Word[], shell: string): boolean {
-  const takes = shell === "bash" || shell === "sh" ? BASH_TAKES : SHELL_TAKES
+  const takes = takesOf(shell)
   let set = false
   for (const { value } of args) {
     if (/^[-+][A-Za-z]*[oO]/.test(value) || (value.startsWith("--") && value !== "--")) return false
@@ -4180,13 +4183,19 @@ export function noExec(args: Word[], shell: string): boolean {
 
 // A shell's first operand, and whether -c makes it the script's text rather than a script file's name; no operand means the shell reads its script from stdin.
 export function shellOperand(args: Word[], shell: string): { inline: boolean; operand?: Word } {
-  const takes = shell === "bash" || shell === "sh" ? BASH_TAKES : SHELL_TAKES
+  const takes = takesOf(shell)
+  // a cluster's letter that takes a value (`o`, and `O` in bash and sh) takes the rest of its word, or the next word when it ends the cluster (`-xo errexit`), as zsh reads it; bash and sh give each such letter a next word and read on, which no-roster-write fails closed on (handedWords)
+  const valued = [...takes].filter((t) => t.length === 2).map((t) => t[1]!)
   let inline = false
   for (let k = 0; k < args.length; k++) {
     const v = args[k].value
     if (takes.has(v)) k++
-    else if (/^[-+][A-Za-z0-9]+$/.test(v)) inline ||= v.startsWith("-") && v.includes("c")
-    else if (!v.startsWith("--")) return { inline, operand: args[k] }
+    else if (/^[-+][A-Za-z0-9]+$/.test(v)) {
+      const at = [...v.slice(1)].findIndex((ch) => valued.includes(ch))
+      const flags = at < 0 ? v : v.slice(0, at + 1)
+      inline ||= v.startsWith("-") && flags.includes("c")
+      if (at === v.length - 2) k++
+    } else if (!v.startsWith("--")) return { inline, operand: args[k] }
   }
   return { inline }
 }
@@ -4205,13 +4214,14 @@ async function shell(
   if (noExec(args, name)) return
   const { inline, operand } = shellOperand(args, name)
   if (operand && inline) {
-    const script = operand.value
+    const binds = binder(name, args)
+    const script = spelled(binds, operand.value)
     const after = args.slice(args.indexOf(operand) + 1)
     const { appends, replace } = xargs ?? {}
     if (!replace || ![operand, ...after].some((w) => w.value.includes(replace))) {
       // xargs with no -I, or a -J string no word holds, adds its items after the words (`xargs sh -c 'rm "$@"' sh`)
       const added = !!xargs && (!replace || !!appends)
-      const inner = withPositionals(name, cmd, env, script, after, (value) => value, added)
+      const inner = withPositionals(binds, cmd, env, script, after, (value) => value, added)
       return run(lexScript(script, inner), inner, visit, builtins)
     }
     // BSD xargs -J puts every item at its string's word, so the words from that one on move by the number of items
@@ -4227,7 +4237,7 @@ async function shell(
     for (const text of texts.size > 0 ? texts : [""]) {
       const body = filled(script, replace, text)
       const inner = withPositionals(
-        name,
+        binds,
         cmd,
         env,
         body,
@@ -4278,6 +4288,84 @@ const KEEPS_POSITIONALS = new Set([
 ])
 // The shells whose -c words bind `$0` first; csh, tcsh and fish put them all in argv
 const NUMBERS_FROM_ZERO = new Set(["bash", "dash", "ksh", "sh", "zsh"])
+// fish's `$argv[N]` and bare `$argv`, rewritten to the `${N}` and `$@` the reader binds, since fish binds from the first word after the script
+const FISH_SPELLINGS: [RegExp, (...m: string[]) => string][] = [
+  [/\$argv\[([1-9])\]/g, (_, n) => `\${${n}}`],
+  [/\$argv(?![\w[])/g, () => "$@"],
+]
+
+// The name a `-c` script's parameters bind under: fish only in its exact call shape (`fish -c '<script>' <words>`, no other option among them), every other shell its own name, and "" for none
+const binder = (name: string, args: Word[]) =>
+  name !== "fish" ||
+  (args[0]?.value === "-c" && !args.slice(2).some((w) => w.value.startsWith("-")))
+    ? name
+    : ""
+
+// A `-c` script with fish's spellings rewritten (FISH_SPELLINGS)
+const spelled = (name: string, script: string) =>
+  name === "fish"
+    ? FISH_SPELLINGS.reduce(
+        (text, [from, to]) => text.replace(from, (...m: string[]) => to(...m)),
+        script,
+      )
+    : script
+
+// Whether a `-c` script's words after it bind its parameters: a shell on NUMBERS_FROM_ZERO or fish, no IFS the line or the call's prefix sets (`IFS=x sh -c …`), no script part the reader cannot read, no word a read may split or glob, and no way the script may move them (movesPositionals)
+function bindable(name: string, cmd: Command, env: Env, script: string, values: string[]) {
+  const known = { ...env.known }
+  // a function's own parameters, which a guard may bind, are not the script's
+  for (const key of [...DIGIT_PARAMETERS, "@", "*"]) delete known[key]
+  const setsIFS = env.vars.has("IFS") || cmd.words.some((w) => /^IFS\+?=/.test(w.value))
+  return (
+    (NUMBERS_FROM_ZERO.has(name) || name === "fish") &&
+    !setsIFS &&
+    !script.includes(UNKNOWN) &&
+    !values.some((v) => SPLITS.test(v)) &&
+    !movesPositionals(script, { ...env, known })
+  )
+}
+
+// The scripts a fish call runs, read as fish parses its options (SHORT_OPTS `hPilNnvc:C:p:d:f:D:o:`, a long one by any unique prefix): a short cluster's `c` or `C` takes the rest of its word, else the next word, while `p`, `d`, `f`, `D` or `o` takes the rest as its own value; `--command` from `--c` and `--init-command` from `--ini` take theirs after `=`, else the next word
+function fishScripts(args: Word[]): string[] {
+  return args.flatMap((w, k) => {
+    const next = args[k + 1]?.value
+    const long = /^--([^=]+)(?:=([\s\S]*))?$/.exec(w.value)
+    if (long) {
+      const [, option, value] = long
+      const script =
+        "command".startsWith(option!) || (option!.length >= 3 && "init-command".startsWith(option!))
+      return !script ? [] : value !== undefined ? [value] : next !== undefined ? [next] : []
+    }
+    if (!/^-[^-]/.test(w.value)) return []
+    for (let i = 1; i < w.value.length; i++) {
+      const flag = w.value[i]!
+      if ("pdfDo".includes(flag)) return []
+      if (flag === "c" || flag === "C") {
+        const rest = w.value.slice(i + 1)
+        return rest ? [rest] : next !== undefined ? [next] : []
+      }
+    }
+    return []
+  })
+}
+
+// A shell call's scripts and the words handed to them, which a guard may fail closed on: in the exact shape `<shell> -c '<script>' <words>`, whose script starts with neither - nor + (fish's with no other option, binder), a csh, tcsh, fish or zsh script, whose argv or many spellings of a parameter can read any word, gets those after it and the call's prefix assignments, which `$$argv[1]` reads by name, and every other shell undefined, keeping its own reading; any shell's call off that shape that runs a script (a -c or +c, alone or in a cluster) gives every word, its scripts fish's own (fishScripts) or else each word that is not an option, since a shell's options can take words in ways the reader does not follow (`bash -ox errexit -c`)
+export function handedWords(name: string, cmd: Command, args: Word[]) {
+  const prefix = cmd.words.filter((w) => /^\w+=/.test(w.value))
+  const [first, operand, ...after] = args
+  if (first?.value === "-c" && operand && !/^[-+]/.test(operand.value) && binder(name, args)) {
+    if (["csh", "fish", "tcsh", "zsh"].includes(name) && after.length)
+      return { scripts: [operand.value], words: [...prefix, ...after] }
+    return
+  }
+  const scripts =
+    name === "fish"
+      ? fishScripts(args)
+      : args.some((w) => /^[-+][A-Za-z0-9]*c[A-Za-z0-9]*$/.test(w.value))
+        ? args.filter((w) => !/^[-+]/.test(w.value)).map((w) => w.value)
+        : []
+  return scripts.length ? { scripts, words: [...prefix, ...args] } : undefined
+}
 // An assignment that sets a positional parameter: zsh's `N=` and `argv`, and bash's `BASH_ARGV0` for `$0`
 const MOVING_ASSIGNMENT = /^(?:argv|BASH_ARGV0|\d+)(?:\[[^\]]*\])?\+?=/
 // Text that may set, split or glob a parameter with its quotes and escapes taken off: ksh's and bash's current-shell `${ list;}` and `${| list;}`, zsh's `${~1}`, `${=1}` and `${^1}`, an assigning expansion (`${1::=x}`), zsh's `argv`, bash's BASH_ARGV, IFS, and a `(` that opens no `$(` (zsh's glob qualifiers `(e:shift:)`, a definition's `()`)
@@ -4316,18 +4404,15 @@ function withPositionals(
   const known = { ...env.known }
   // a function's own parameters, which a guard may bind, are not the script's
   for (const key of [...DIGIT_PARAMETERS, "@", "*"]) delete known[key]
-  const values = after.slice(0, Math.min(bound, DIGIT_PARAMETERS.length)).map((w) => fill(w.value))
-  // fail closed: a shell that numbers otherwise, an IFS the line or the call's prefix sets (`IFS=x sh -c …`), a script part the reader cannot read, or a word a read may split or glob binds none
-  const setsIFS = env.vars.has("IFS") || cmd.words.some((w) => /^IFS\+?=/.test(w.value))
-  const binds =
-    NUMBERS_FROM_ZERO.has(name) &&
-    !setsIFS &&
-    !script.includes(UNKNOWN) &&
-    !values.some((v) => SPLITS.test(v))
-  if (binds && !movesPositionals(script, { ...env, known })) {
-    for (const [k, v] of values.entries()) known[DIGIT_PARAMETERS[k]!] = v
-    // `$0` and one word after it: `"$@"` and `"$*"` are that one word
-    const oneWord = after.length === 2
+  // fish binds from `$1`, every other shell from `$0`
+  const first = name === "fish" ? 1 : 0
+  const values = after
+    .slice(0, Math.min(bound, DIGIT_PARAMETERS.length - first))
+    .map((w) => fill(w.value))
+  if (bindable(name, cmd, env, script, values)) {
+    for (const [k, v] of values.entries()) known[DIGIT_PARAMETERS[k + first]!] = v
+    // one word bound to `$1` (after `$0`, or alone under fish): `"$@"` and `"$*"` are that one word
+    const oneWord = after.length === 2 - first
     if (oneWord && !appended) known["@"] = known["*"] = known["1"]!
   }
   return { ...subshell(env), known }
