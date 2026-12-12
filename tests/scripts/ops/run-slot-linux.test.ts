@@ -3,16 +3,17 @@ import { existsSync, mkdirSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 
 import { procDir, type Proc } from "../fixtures/proc"
-import { SCRIPT, machine, stop } from "./run-slot-fake"
+import { NOW, SCRIPT, machine, stop } from "./run-slot-fake"
 
 // a check waits on its run's exit, so the timeout only catches a hang
 setDefaultTimeout(60_000)
 
-// how many of run-slot to run-slot-4 are held or open now, on a machine that answers as Ubuntu does, every reading from /proc's recorded text; the gauges take the CPU's two /proc/stat reads, then the two /proc/vmstat reads (#2201)
+// how many of run-slot to run-slot-4 are held or open now, on a machine that answers as Ubuntu does, every reading from /proc's recorded text; the gauges take the CPU's two /proc/stat reads, then the two /proc/vmstat reads (#2201), once, since the clock is pinned (NOW) and mem_ok's look then keeps the cache lanes_open's look wrote however slow the runner (#3624)
 const look = (proc: Proc, omit: string[] = [], setup: Parameters<typeof machine>[0] = {}) => {
   const m = machine({
     load1: 2,
     load5: 2,
+    now: NOW,
     ...setup,
     proc: procDir(proc, omit, [["stat"], ["vmstat"]]),
   })
@@ -46,7 +47,7 @@ describe("on Linux the lanes read /proc", () => {
     [80, 4],
     [39, 1],
   ])("/proc/stat's 39%% idle after a reading of %d%% leaves %d slots open", (before, slots) => {
-    const m = machine({ load1: 2, load5: 2, proc: procDir({ idle: 39 }, [], [["stat"]]) })
+    const m = machine({ load1: 2, load5: 2, now: NOW, proc: procDir({ idle: 39 }, [], [["stat"]]) })
     writeFileSync(join(m.ops, "run-slot.gauges"), `0 ${before} 0 120 3.50 0 -\n`)
     const run = Bun.spawnSync(["bash", SCRIPT, "slots"], { cwd: m.root, env: m.env() })
     expect(run.stdout.toString()).toBe(`${slots}\n`)
@@ -76,6 +77,7 @@ describe("on Linux the lanes read /proc", () => {
     const m = machine({
       load1: 2,
       load5: 2,
+      now: NOW,
       proc: procDir({ idle: 80, swapins: 100 }, [], [["stat"], ["vmstat"]]),
     })
     if (slow) slowSecondLook(m.bin)
@@ -128,7 +130,7 @@ describe("on Linux a reading /proc does not give shuts slots 2 to 4, never readi
 
   // an unread idle share opens under the load1 stop and memory (issue 1818), so with load1 unread too the load1 stop shuts them
   test("with no /proc/stat and no load1 from /proc/loadavg or uptime", () => {
-    const m = machine({ load1: 2, load5: 2, proc: procDir({}, ["stat", "loadavg"]) })
+    const m = machine({ load1: 2, load5: 2, now: NOW, proc: procDir({}, ["stat", "loadavg"]) })
     writeFileSync(join(m.root, "bin", "uptime"), "#!/bin/bash\nexit 1\n")
     const run = Bun.spawnSync(["bash", SCRIPT, "slots"], { cwd: m.root, env: m.env() })
     expect(run.stdout.toString()).toBe("1\n")
