@@ -137,3 +137,25 @@ test("rowOf takes a web diff's tester word at the head: a PASS passes, a FAIL ho
   expect(at("PASS")).toMatchObject({ last: "tester PASS", tested: true })
   expect(at("FAIL")).toMatchObject({ last: "tester FAIL", tested: false })
 })
+
+test("rowOf reads CodeRabbit's newest status text at the head, or null with none", () => {
+  const commit = (status: unknown) => ({
+    commits: {
+      nodes: [
+        {
+          commit: {
+            committedDate: "2026-12-11T10:00:00Z",
+            messageHeadline: "fix: a thing",
+            oid: "abc1234",
+            status,
+            statusCheckRollup: { state: "SUCCESS" },
+          },
+        },
+      ],
+    },
+  })
+  const skipped = { context: { description: "Review skipped", state: "SUCCESS" } }
+  expect(rowOf(node(commit(skipped)), "me").rabbit).toBe("Review skipped")
+  expect(rowOf(node(commit({ context: null })), "me").rabbit).toBeNull()
+  expect(rowOf(node(commit(null)), "me").rabbit).toBeNull()
+})
