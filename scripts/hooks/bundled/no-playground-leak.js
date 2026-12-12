@@ -5414,6 +5414,9 @@ var ZodUUID = /* @__PURE__ */ $constructor("ZodUUID", (inst, def) => {
   $ZodUUID.init(inst, def);
   ZodStringFormat.init(inst, def);
 });
+function uuid2(params) {
+  return _uuid(ZodUUID, params);
+}
 var ZodURL = /* @__PURE__ */ $constructor("ZodURL", (inst, def) => {
   $ZodURL.init(inst, def);
   ZodStringFormat.init(inst, def);
@@ -10437,6 +10440,11 @@ var factorySettings = defineSettings({
     description: "The archive repository: a link to it is private history, so the trace ratchet counts it and no-public-leak refuses it in a public write.",
     schema: repo
   },
+  "factory.deployDomains": {
+    default: [],
+    description: "The domains the factory's Vercel projects serve from: no-raw-vercel passes a deploy's app setting that names a host in one of them or a subdomain, beside PostHog's, and refuses every other host.",
+    schema: array(string2().regex(/^[a-z0-9-]+(?:\.[a-z0-9-]+)+$/, "a domain, lowercase"))
+  },
   "factory.publicRepo": {
     default: "",
     description: "The public repository, or a list of them, the checkout's origin when unset: no-public-leak refuses a write to one that holds private text, and the trace ratchet reads past each one's own name.",
@@ -10656,6 +10664,31 @@ var pathsSettings = defineSettings({
     default: ["{data}", "{checkout}", "~/models"],
     description: "The folders the factory may put things in, each an absolute path, a ~/ path, {data} (the data folder) or {checkout} (the Playground clone): the machine record's daily check names a new path outside them as misplaced.",
     schema: array(string2().regex(/^(?:\/.+|~\/.+|\{data\}|\{checkout\})$/, "a path, {data} or {checkout}")).min(1)
+  }
+});
+// packages/settings/src/pr-board.ts
+var repo2 = string2().regex(/^[A-Za-z0-9-]+\/[A-Za-z0-9._-]+$/, "a repo as owner/name");
+var pr = string2().regex(/^[A-Za-z0-9-]+\/[A-Za-z0-9._-]+#\d+$/, "a PR as owner/name#number");
+var prBoardSettings = defineSettings({
+  "prBoard.card": {
+    default: "",
+    description: "The Inbox card the pr-board skill edits in place with the board; empty, its render prints the board and edits nothing.",
+    schema: union([literal(""), uuid2()])
+  },
+  "prBoard.later": {
+    default: [],
+    description: "PRs the board lists under later with \uD83D\uDCA4, as owner/name#number, out of the ready line and the ETA lines.",
+    schema: array(pr)
+  },
+  "prBoard.never": {
+    default: [],
+    description: "PRs the board lists under do not merge with \uD83D\uDEAB, as owner/name#number, out of the ready line and the ETA lines.",
+    schema: array(pr)
+  },
+  "prBoard.repos": {
+    default: [],
+    description: "The repos the board lists first, in this order, with every author's open PR, whose rows wait on a review and a tester and whose merges and ships the notes name; the gh account's own PRs in other repos follow.",
+    schema: array(repo2)
   }
 });
 // packages/settings/src/rules.ts

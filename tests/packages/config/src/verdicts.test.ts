@@ -1,6 +1,11 @@
 import { describe, expect, test } from "bun:test"
 
-import { atHead, verdictOf, verdictsOf } from "../../../../packages/config/src/verdicts"
+import {
+  atHead,
+  malformedOf,
+  verdictOf,
+  verdictsOf,
+} from "../../../../packages/config/src/verdicts"
 
 describe("a verdict comment", () => {
   test("a review reads its round, score and sha", () => {
@@ -66,6 +71,25 @@ describe("a verdict comment", () => {
     expect(
       verdictOf("## NewUserGate · inconclusive at 9D77E97 · 6 of 7 passed, 1 inconclusive"),
     ).toMatchObject({ at: "9d77e97", gate: "new-user", pass: false })
+  })
+
+  test("a review header with no score on its own line is reported as malformed, never read", () => {
+    const twoLine = "## Review · round 3\n4/5 at ebd66ca · 0 blocking"
+    expect(verdictOf(twoLine)).toBeNull()
+    expect(malformedOf(twoLine)).toBe(
+      "malformed verdict: `## Review · round 3` has no `: <s>/5 at <sha7>` on its header line, so no gate reads it; repost it as one line: `## Review · round 3: <s>/5 at <sha7> · ...`",
+    )
+    expect(malformedOf("## ReviewBot · round 2 · 5/5")).toContain(
+      "repost it as one line: `## ReviewBot · round 2: <s>/5 at <sha7> · ...`",
+    )
+  })
+
+  test("a one-line review header, or any other comment, is not malformed", () => {
+    const oneLine = "## ReviewBot · round 3: 4/5 at ebd66ca · 0 blocking"
+    expect(malformedOf(oneLine)).toBeNull()
+    expect(verdictOf(oneLine)).toMatchObject({ at: "ebd66ca", round: 3, score: 4 })
+    expect(malformedOf("## TesterBot · PASS at 9d77e97")).toBeNull()
+    expect(malformedOf("Looks good.\n## Review · round 3")).toBeNull()
   })
 
   test("any other comment, or a verdict below its first line, reads as nothing", () => {

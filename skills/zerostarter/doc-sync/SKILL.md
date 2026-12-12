@@ -45,6 +45,7 @@ rg -n "<changed-path-or-command>" web/next/content/docs README.md AGENTS.md .age
 A term whose meaning changes (a behaviour, a rule, what a command does) is also written in other words, which a grep on its name misses.
 Read each doc line the first grep hits, note every other wording it uses for the same rule, and grep each wording too: a grep for `slots gate` leads to lines that say `free run slot` and `run-slot lane free`, and each of those takes its own grep.
 One PR's grep on a rule's name alone missed three such lines, which took two review rounds.
+A skill's description is copied outside its `SKILL.md`, and `skills-manager` regenerates only `skills/zerostarter/README.md`'s table: when a description changes, grep its old words over the whole repo (`rg -n "<old words>" .`), which reaches the hand-written copies in `README.md`, `extensions/core/README.md`, `docs/playground/` and `web/next/content/docs`.
 Done when every wording has had its grep and each hit on the old meaning is fixed.
 
 ## 3. Sync, coupled surfaces included

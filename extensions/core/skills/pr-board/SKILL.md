@@ -1,0 +1,67 @@
+---
+name: pr-board
+description: "Build and refresh the open-PR board, the Inbox card with one row per open PR and lean notes: fetch the rows, render the card, edit it only when its words changed. Use on your cron tick or after a merge or a PR going ready while you keep the board, and before any merge on the owner's word, for the fresh head check."
+license: Complete terms in the repository's NOTICE
+---
+
+# pr-board
+
+The **board** is one Inbox card: a table of the open PRs in every repo with a PR updated in the last 7 days, then lean notes. Two scripts in this skill's `scripts/` build it, each run as `bun --no-env-file <this skill's folder>/scripts/<name>.ts`: `fetch.ts` reads GitHub into the data folder's `pr-board/board.json`, and `render.ts` turns that file into the card.
+
+## Settings
+
+Each is a `playground settings` key, set with `playground settings set <key> '<json>' --reason "<why>"`.
+
+| Key               | Default | Holds                                                                                                                                                |
+| ----------------- | ------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `prBoard.card`    | `""`    | The card's id. Empty, `render.ts` prints the board and edits nothing.                                                                                |
+| `prBoard.later`   | `[]`    | PRs listed under 💤 later, as `owner/name#number`.                                                                                                   |
+| `prBoard.never`   | `[]`    | PRs listed under 🚫 do not merge, as `owner/name#number`.                                                                                            |
+| `prBoard.repos`   | `[]`    | Repos listed first, in this order, with every author's open PR; their rows wait on a review and a tester, and their merges and ships fill the notes. |
+| `clock.ownerZone` | `UTC`   | The zone every time on the board reads in.                                                                                                           |
+
+## The board rules
+
+`render.ts` and its test, `tests/extensions/core/skills/pr-board/scripts/render.test.ts`, hold these rules; a change to one changes both.
+
+- One row per PR: its state, number, what, size square with its code lines, updated time and last event.
+- State: 🟢 ready · 📝 draft · 🟠 in work · 💤 later · 🚫 do not merge. A row with a merge conflict is 🟠. A row in `prBoard.repos` is 🟢 only when the newest review header from the gh account's own login reads 5/5 at its head commit, the newest tester header from that login reads PASS there for a diff under `web/next/`, no thread is unresolved and its checks are green; a row in another repo is 🟢 while it is open, no draft and has no merge conflict.
+- Size square: 🟩 to 125 · 🟨 to 250 · 🟧 to 500 · 🟥 over 500 code lines, tests and docs left out.
+- The code and updated columns are only as wide as their widest value. Every line is at most 72 columns, an emoji counting as 2; the what column shrinks from 28 until every line fits.
+- Only repos with a PR updated in the last 7 days.
+- Every author's PR in `prBoard.repos` is listed, and only the gh account's own PRs elsewhere; the canary→main ship PR is hidden.
+- Lean notes: a "Ready on your word" line, one short line per live PR with its ETA from the roster, the last ship, today's merges as links, and a one-line italic legend. No history, hashes or measurements.
+
+## 1. Refresh
+
+Refresh on your cron tick and right after each merge or PR going ready, while you keep the board.
+
+1. Run `fetch.ts`. It prints the open PRs it read and the GraphQL points it spent, about 5 a run.
+2. Run `render.ts`. It prints the card, then one last line: `card <id> unchanged: no edit`, `card <id> changed: a dry run, --edit writes it`, or `prBoard.card is unset: printed only, no card edited`.
+3. On `changed`, while you keep the board (the session the card was handed to), run `render.ts --edit`. It edits the card with `playground ask edit` as the card's poster, so the Inbox shows it updated only when the table or the notes changed.
+
+Done when `render.ts` last printed `card <id> unchanged: no edit` or `card <id> edited`, or, with no card set, the printed board.
+
+## 2. Fresh head check
+
+Run it before any merge on the owner's word, reading the PR fresh, never from the board. With `<repo>` as `owner/name`, `<n>` its number, `<login>` the gh account's own login, which the `gh api user` line prints, and `<yes time>` the owner's message time, the Inbox answer's time or the owner's chat or Slack line's time:
+
+```bash
+gh api repos/<repo>/pulls/<n> --jq '{sha: .head.sha, draft: .draft, state: .state}'
+gh pr view <n> --repo <repo> --json mergeStateStatus --jq .mergeStateStatus
+gh api 'repos/<repo>/commits/<sha>/check-runs?per_page=100' --paginate --jq '.check_runs[] | [.name, .status, .conclusion] | @tsv'
+gh api graphql -f query='query { repository(owner: "<owner>", name: "<name>") { pullRequest(number: <n>) { reviewThreads(first: 100) { nodes { isResolved } } } } }' --jq '[.data.repository.pullRequest.reviewThreads.nodes[] | select(.isResolved | not)] | length'
+gh api 'repos/<repo>/commits/<sha>/check-suites?per_page=100' --jq '[.check_suites[].created_at] | min'
+gh api user --jq .login
+gh api 'repos/<repo>/issues/<n>/comments?per_page=100' --paginate --jq '.[] | select(.user.login == "<login>") | .body | split("\n")[0] | select(test("^## (ReviewBot|Review|TesterBot|Tester) "))'
+```
+
+Write the check with each value inline, as `head 1a2b3c4 · draft false · CLEAN · checks 3/3 success · 0 unresolved threads · ReviewBot 5/5 at 1a2b3c4 · TesterBot PASS at 1a2b3c4`. It is a go when the head's first check suite was created before `<yes time>`, since a push opens its check suites, the PR is open and no draft, `mergeStateStatus` reads `CLEAN`, every check run is completed as success, neutral or skipped, no thread is unresolved, and the newest review header from your own `<login>` reads 5/5 at that sha, with that login's tester PASS at it where the repo's gate asks for one; a header from any other account counts for nothing.
+
+On a go, merge at that head alone: `gh pr merge <n> --repo <repo> --squash --match-head-commit <sha>`. A PR on the factory's own repo merges through `bun run pr:merge <n>` instead (the **gate** rule). A head first seen after `<yes time>` is a push that landed after the yes: merge nothing and take the new head back to the owner. On any other value, merge nothing and report the check line up the chain.
+
+Done when the PR reads `MERGED` at that sha and step 1 has refreshed the board, or the check line that stopped it has gone up the chain.
+
+## Keep the skills learning
+
+When you get past a hurdle this skill did not foresee, find a fix, or find a faster way, tell the `dispatcher` session: `SendMessage` to `dispatcher` with what happened, what worked, and which section it belongs in, in a few plain lines. When `ListAgents` lists no `dispatcher` session, end your report with the finding instead, so the owner can pass it on. A finding never carries a token, a secret or anyone's details.

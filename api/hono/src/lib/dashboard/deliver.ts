@@ -125,10 +125,17 @@ export const FAILURE_STATUS: Record<DeliveryFailure, [ContentfulStatusCode, Erro
 // How long a queued message may be gone from the screen with no transcript line before it reads lost: the longest compaction measured took 411s (3,224 compactions in this machine's transcripts on 3 Nov, p99 199s), so 10 minutes covers it with room.
 export const QUEUED_MS = 10 * 60_000
 
-// `at` is when the delivery finished, its Enter typed and its activity row written (for a retry answered by its row, when that row's transaction began, and `replayed` set); `reason` is a sentence to show as it is. `pasted` marks an INPUT_NOT_EMPTY whose message sits pasted and unsent in the box, which its retry presses Enter on, so a thread it opened is kept for that retry.
+// `at` is when the delivery finished, its Enter typed and its activity row written (for a retry answered by its row, when that row's transaction began, and `replayed` set); `reason` is a sentence to show as it is. `pasted` marks an INPUT_NOT_EMPTY whose message sits pasted and unsent in the box, which its retry presses Enter on, so a thread it opened is kept for that retry. `behind` marks an INPUT_NOT_EMPTY that only waits for an earlier message from here to show, nothing typed, which a retry under the same id sends once it shows or ages out.
 export type DeliveryResult =
   | { at: string; ok: true; replayed?: true; sessionId: string }
-  | { code: DeliveryFailure; ok: false; pasted?: true; queuedAt?: string; reason: string }
+  | {
+      behind?: true
+      code: DeliveryFailure
+      ok: false
+      pasted?: true
+      queuedAt?: string
+      reason: string
+    }
 
 export const MAX_CHARS = 8000
 export const MAX_LINES = 100
@@ -938,10 +945,13 @@ export async function deliver(
           if (earlier && earlier.id !== delivery.id) {
             if (deps.now().getTime() - earlier.at < QUEUED_MS) {
               throw new TypingStopped(
-                refused(
-                  "INPUT_NOT_EMPTY",
-                  `${worker.name} may still be taking an earlier message from here that has not shown yet, so this one waits until it does. Nothing was typed.`,
-                ),
+                {
+                  ...refused(
+                    "INPUT_NOT_EMPTY",
+                    `${worker.name} may still be taking an earlier message from here that has not shown yet, so this one waits until it does. Nothing was typed.`,
+                  ),
+                  behind: true,
+                },
                 "nothing",
               )
             }

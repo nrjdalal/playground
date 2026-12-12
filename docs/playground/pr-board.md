@@ -1,0 +1,39 @@
+## What it does
+
+`pr-board` keeps one Inbox card, the open-PR board, up to date: a table with one row per open PR, then a few lean notes on what is ready, what lands when, the last ship and today's merges.
+Its defining constraint is that the card changes only when its words do: a refresh that finds the same table and notes edits nothing, so the card shows as updated in the Inbox only when something on it moved.
+The card, the repos it puts first and the later and do-not-merge lists come from `prBoard.*` settings, empty by default, so a machine with no card set gets the board printed and no card touched.
+
+## When to reach for it
+
+A session loads it on its own while it keeps the board, and before any merge you said yes to.
+
+| Case                                     | What the skill does                                                                                            |
+| ---------------------------------------- | -------------------------------------------------------------------------------------------------------------- |
+| A cron tick, a merge or a PR going ready | Reads every open PR again, renders the card and edits it only when the table or the notes changed              |
+| No card set yet                          | Prints the board and edits nothing                                                                             |
+| A merge on your word                     | Reads the PR fresh at its head, writes each fact with its value, and merges only that head, or reports why not |
+
+## How the board reads
+
+Each row is one PR: its state, its number, what it does, a square for its size with its code lines, when it was last updated in your zone, and its last event, such as `review 5/5`, `tester PASS` or `pushed`.
+The states are 🟢 ready, 📝 draft, 🟠 in work, 💤 later and 🚫 do not merge; the squares are 🟩 to 125 code lines, 🟨 to 250, 🟧 to 500 and 🟥 over 500, with tests and docs left out.
+Only repos with a PR updated in the last 7 days show; in the repos you list first every author's PR is listed, elsewhere your own, and the canary-to-main ship PR stays hidden.
+Each line fits in 72 columns, an emoji counted as two, so the table never wraps on the card.
+The notes keep to one line each: what is ready on your word, each live PR's ETA from the roster, the last ship, today's merges as links, and the legend.
+
+## The fresh head check
+
+Before a merge on your word, the session reads the PR fresh rather than from the board: its head, draft state, merge state, checks, unresolved threads and the review and tester lines at that head.
+It writes them as one line of literal values, and merges only at that head, so a push after your yes never lands unseen.
+
+## It's working if
+
+- The card's updated time moves only when a row or a note on it changed.
+- A PR you said yes to merges at the head you saw, and the board drops it on the next refresh.
+- The board's rows match what GitHub shows for each PR, and no line on the card wraps.
+
+## Where it fits
+
+It posts through the Inbox's own `playground ask edit`, as the card's poster, and shapes its notes by [to-inbox](./to-inbox.md)'s owner style.
+A Playground PR still merges only through `bun run pr:merge`, under [playbook](./playbook.md)'s **gate** rule; the fresh head check covers the other repos the board lists.
