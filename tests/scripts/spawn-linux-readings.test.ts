@@ -30,6 +30,9 @@ exec /bin/date "$@"
 `,
 )
 chmodSync(join(jumps, "date"), 0o755)
+// run-slot's gauges cache stamped in 2100, so a fresh worker's room reads it on every look, however its clock runs, and takes none of the fed /proc reads: each `later` move goes to the gate's three swap-in seconds alone (#3607)
+const quietRoom = (home: string) =>
+  writeFileSync(join(home, ".playground", "ops", "run-slot.gauges"), "4102444800 60 0 - - 0 60\n")
 const CLOCKS = [
   ["a steady clock", {}],
   [
@@ -87,18 +90,21 @@ describe("on Linux the capacity gate reads /proc", () => {
     expect(r.err).toContain("the memory gate holds it: free is 7% (/proc/meminfo), 8% is the floor")
   })
 
-  // a fresh worker's start reads run-slot's room first, whose gauges take the first two second reads, then the gate's three
+  // a fresh worker's start reads run-slot's room first, from its gauges cache (quietRoom), so the gate's three swap-in seconds take every fed read
   test.each(CLOCKS)(
     "pswpin's rise at 150 a second holds a fresh worker start, on %s",
     async (_, clock) => {
-      const r = await spawn(worker, [], {
-        ...linux(
-          { free: 62, swapins: 150 },
-          [],
-          [["stat"], ["vmstat"], ["vmstat"], ["vmstat"], ["vmstat"]],
-        ),
-        ...clock,
-      })
+      const r = await spawn(
+        worker,
+        [],
+        {
+          ...linux({ free: 62, swapins: 150 }, [], [["vmstat"], ["vmstat"], ["vmstat"]]),
+          ...clock,
+        },
+        undefined,
+        undefined,
+        quietRoom,
+      )
       expect(r.code).not.toBe(0)
       expect(r.err).toContain(
         "the memory gate holds it: swap-ins are 150/s (/proc/vmstat), 100/s is the line, while free reads 62% (/proc/meminfo), which counts compressible pages",
@@ -106,10 +112,10 @@ describe("on Linux the capacity gate reads /proc", () => {
     },
   )
 
-  // a GLM worker reads run-slot's room first too, whose gauges take the first two second reads (its swap-ins at 0), then the gate's three
+  // a GLM worker reads run-slot's room first too, from its gauges cache (quietRoom), so the gate's three swap-in seconds take every fed read
   const glmCases: [string, number[], number][] = [
-    ["a start on one second at 8403, then seconds at 5, passes, reading 5", [0, 8403, 5, 5], 5],
-    ["two of the three seconds over 100 refuse, reading 150", [0, 150, 8403, 120], 150],
+    ["a start on one second at 8403, then seconds at 5, passes, reading 5", [8403, 5, 5], 5],
+    ["two of the three seconds over 100 refuse, reading 150", [150, 8403, 120], 150],
   ]
   test.each(
     CLOCKS.flatMap(([clockName, clock]) =>
@@ -118,10 +124,17 @@ describe("on Linux the capacity gate reads /proc", () => {
   )(
     "PG-2659 a GLM start takes pswpin's median rise over 3 seconds: %s, on %s",
     async (_, __, swapins, median, clock) => {
-      const r = await spawn(glm, [], {
-        ...linux({ swapins }, [], [["stat"], ["vmstat"], ["vmstat"], ["vmstat"], ["vmstat"]]),
-        ...clock,
-      })
+      const r = await spawn(
+        glm,
+        [],
+        {
+          ...linux({ swapins }, [], [["vmstat"], ["vmstat"], ["vmstat"]]),
+          ...clock,
+        },
+        undefined,
+        undefined,
+        quietRoom,
+      )
       expect(r.code === 0, r.err).toBe(median < 100)
       expect(capacityLog(r).at(-1).readings.swapins).toBe(median)
     },
