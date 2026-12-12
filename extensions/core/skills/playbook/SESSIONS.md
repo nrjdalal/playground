@@ -324,7 +324,7 @@ A finished worker, reviewer or tester ends automatically (`scripts/ops/optimizer
   with no Inbox decision;
   `--discard` first writes its commits no remote holds, read live by `git ls-remote`, to a git bundle beside it in the trash, and another repo's such worktree stays.
   The live dashboard's checkout stays, by its branch.
-  A worktree in a `.claude/worktrees` folder, a Playground one or another repo's, that a live session or a clone holds stays, where a hold by the merged PR's number alone, from the worker still merging it, does not count while the worktree sits at or behind that PR's head,
+  A worktree in a `.claude/worktrees` folder, a Playground one or another repo's, that a live session or a clone holds stays, where a hold by the merged PR's number alone, from the worker still merging it, does not count while the worktree sits at or behind that PR's head, or clean at a commit its base holds, as a `test-<pr>-before` clone made before the PR's last head does,
   nor does a row naming it by its branch or its own PR's number once that PR has merged or closed and the worktree sits at that PR's head (`playground rm`'s `freed by` line;
   commits past that head keep the hold, named with them), nor does any live row on a worktree sitting clean, detached, at a commit its base holds (`origin/canary`, or another repo's default branch).
   A before-shot worktree's branch is named `before-PG-<n>-<slug>`, a tester's `test-<pr>-before` (`scripts/briefs/new-tester.md`), each with no worker id, since safe-delete's byId rule (`packages/safe-delete/src/index.ts`) keeps a worktree whose folder or branch holds a live session's id until that session's row ends.
