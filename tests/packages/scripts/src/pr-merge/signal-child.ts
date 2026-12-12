@@ -1,4 +1,4 @@
-// A pr:merge stopped mid-run, for merge-signal.test.ts, each mode printing "ready" once there: `lock <root>` takes the merge lock for #112 and waits inside it; `types <root>` runs the types gate with a stub git, its worktree under root, inside its one step, which writes its pid to root/step.pid; `held-types <root>` takes the merge lock for #112 first, and its step, on its TERM, writes to root/step-saw whether the lock was still held half a second on; `merge <root> facts|squash` runs prMerge with stub gh and git, paused at reading the PR (answered when a signal comes) or inside the squash (answered on a line of stdin), printing each gh call it makes.
+// A pr:merge stopped mid-run, for merge-signal.test.ts, each mode printing "ready" once there: `lock <root>` takes the merge lock for #112 and waits inside it; `types <root>` runs the types gate with a stub git, its worktree under root, inside its one step, which writes its pid to root/step.pid; `held-types <root>` takes the merge lock for #112 first, and its step, on its TERM, writes to root/step-saw whether the lock was still held half a second on; both print "gate ended: <its result>" if the gate returns, as it does when its step never starts; `merge <root> facts|squash` runs prMerge with stub gh and git, paused at reading the PR (answered when a signal comes) or inside the squash (answered on a line of stdin), printing each gh call it makes.
 import { mkdirSync } from "node:fs"
 import { join } from "node:path"
 
@@ -77,10 +77,10 @@ if (mode === "lock") {
       const pid = join(root, "step.pid")
       return [{ argv: ["sh", "-c", 'echo $$ > "$0"; exec sleep 5', pid], name: "wait" }]
     },
-  })
+  }).then((gate) => console.log(`gate ended: ${JSON.stringify(gate)}`))
 } else if (mode === "held-types") {
   if ("holder" in (await takeLock(root, 112))) process.exit(2)
-  const saw = `kill $!; sleep 0.5; if [ -d "$1" ]; then echo held > "$2"; else echo released > "$2"; fi; exit 143`
+  const saw = `sleep 0.5; if [ -d "$1" ]; then echo held > "$2"; else echo released > "$2"; fi; exit 143`
   void typesGate({
     facts: { canary: "canary", head: "head", mergeTree: "tree", n: 112 },
     git,
@@ -88,10 +88,11 @@ if (mode === "lock") {
     steps: () => {
       console.log("ready")
       const args = [join(root, "merge.lock"), join(root, "step-saw"), join(root, "step.pid")]
-      const script = `trap '${saw}' TERM; echo $$ > "$3"; sleep 30 & wait`
+      // short foreground sleeps, each ending in the trap's check, while the child lives: no wait to miss the TERM and no sleep to outlive the child
+      const script = `trap '${saw}' TERM; echo $$ > "$3"; while kill -0 "$PPID" 2>/dev/null; do sleep 0.1; done`
       return [{ argv: ["sh", "-c", script, "sh", ...args], name: "wait" }]
     },
-  })
+  }).then((gate) => console.log(`gate ended: ${JSON.stringify(gate)}`))
 } else {
   process.env.PLAYGROUND_DATA_DIR = storeWith(join(root, "data"), {}, { "factory.repo": "acme/f" })
   process.env.PLAYGROUND_HELD_PRS = join(root, "held-prs.json")
