@@ -192,15 +192,24 @@ test.each([
   },
 )
 
-test("a body file named through a variable the line sets to a literal path is read like the path itself", async () => {
-  expect(await bash(`B=${guarded}/clean.md; gh pr comment 12 --body-file "$B"`)).toBeUndefined()
-  expect(await bash(`S=${guarded}; gh pr comment 12 -F "$S/clean.md"`)).toBeUndefined()
-  expect(await bash(`B=${guarded}/notes.md; gh pr comment 12 --body-file "$B"`)).toContain(
-    'its text contains "release"',
-  )
-})
-
 // the guarded folder is made in beforeAll, after test.each reads its table, so each row names it as GUARDED
+test.each([
+  ["a whole-path variable", `B=GUARDED/clean.md; gh pr comment 12 --body-file "$B"`, undefined],
+  ["a folder variable", `S=GUARDED; gh pr comment 12 -F "$S/clean.md"`, undefined],
+  [
+    "a whole-path variable naming a file that holds the word",
+    `B=GUARDED/notes.md; gh pr comment 12 --body-file "$B"`,
+    'its text contains "release"',
+  ],
+])(
+  "a body file named through %s the line sets to a literal path is read like the path itself",
+  async (_, command, refusal) => {
+    const verdict = await bash(command.replaceAll("GUARDED", guarded))
+    if (refusal) expect(verdict).toContain(refusal)
+    else expect(verdict).toBeUndefined()
+  },
+)
+
 test.each([
   ["a redirect", `B=GUARDED/clean.md; echo release > "$B"; gh pr comment 12 --body-file "$B"`],
   [
