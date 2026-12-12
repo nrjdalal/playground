@@ -117,6 +117,25 @@ describe("reviewedRefusal refuses until every thread is resolved and CodeRabbit 
     expect(reviewedRefusal(reviewed({ rabbit: null }))).toContain("no CodeRabbit status")
   })
 
+  // CodeRabbit skips a draft until it is asked, so a refusal for a review it has not started names the ask
+  test.each([
+    ["Review skipped"],
+    ["Review skipped: bot user not eligible for review"],
+    ["Review rate limited"],
+    [null],
+  ])("CodeRabbit reading %p names the way out: ask it on the PR, then pr:ready again", (text) => {
+    const why = reviewedRefusal(reviewed({ rabbit: text }))
+    expect(why).toContain("comment @coderabbitai review on PR #5")
+    expect(why).toContain(`wait for "Review completed" at ${HEAD.slice(0, 7)}`)
+    expect(why).toContain("run pr:ready again")
+  })
+
+  test("a review in progress names no ask, since CodeRabbit is already reviewing the head", () => {
+    expect(reviewedRefusal(reviewed({ rabbit: "Review in progress" }))).not.toContain(
+      "@coderabbitai",
+    )
+  })
+
   test.each([
     ["every thread resolved and Review completed", reviewed()],
     [
