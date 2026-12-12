@@ -39,17 +39,12 @@ const threeHeld = (m: Machine) => {
 }
 
 describe("in an org job's window, a run that is not an org's leaves the org's runs a lane", () => {
+  // a medium run, since a small one may take the last lane while no org run waits (below)
   test("a Playground run waits rather than take the last open lane", async () => {
     const m = windowed()
     jobs(m, { hours: INSIDE() })
     threeHeld(m)
-    expect(await m.waits("worker-pg", { RUN_SLOT_SIZE: "small" })).toBe(true)
-  })
-
-  test("a Playground run waits while one lane alone is open", async () => {
-    const m = windowed({ load1: 50, load5: 2 })
-    jobs(m, { hours: INSIDE() })
-    expect(await m.waits("worker-pg", { RUN_SLOT_SIZE: "small" })).toBe(true)
+    expect(await m.waits("worker-pg", { RUN_SLOT_SIZE: "medium" })).toBe(true)
   })
 
   // the start job's inWindow reads a row with no hours as any time
@@ -57,7 +52,7 @@ describe("in an org job's window, a run that is not an org's leaves the org's ru
     const m = windowed()
     jobs(m, {})
     threeHeld(m)
-    expect(await m.waits("worker-pg", { RUN_SLOT_SIZE: "small" })).toBe(true)
+    expect(await m.waits("worker-pg", { RUN_SLOT_SIZE: "medium" })).toBe(true)
   })
 
   test("a Playground run takes a lane while another stays free", async () => {
@@ -65,7 +60,7 @@ describe("in an org job's window, a run that is not an org's leaves the org's ru
     jobs(m, { hours: INSIDE() })
     m.hold("run-slot", 1, "small")
     m.hold("run-slot-2", 1, "small")
-    expect(await m.runs("worker-pg", { RUN_SLOT_SIZE: "small" })).toBe(true)
+    expect(await m.runs("worker-pg", { RUN_SLOT_SIZE: "medium" })).toBe(true)
   })
 
   test("an org's run takes the last open lane", async () => {
@@ -82,6 +77,46 @@ describe("in an org job's window, a run that is not an org's leaves the org's ru
   })
 })
 
+// PG-3520, 11 Dec: with the lanes shut and nothing held, a medium head waited 2723 s on an idle queue for the lane kept for an org's run, which no org run asked for; the ruling lets a small run take it while no org run waits
+describe("in an org job's window, a small run takes the reserved lane while no org run waits", () => {
+  const PG = { agents: [...ORG.agents, { name: "worker-pg", status: "working" }] }
+
+  test("a small run takes the one open lane, nothing held and no org run waiting", async () => {
+    const m = windowed({ load1: 50, load5: 2 })
+    jobs(m, { hours: INSIDE() })
+    expect(await m.runs("worker-pg", { RUN_SLOT_SIZE: "small" })).toBe(true)
+  })
+
+  test("a small run takes the last open lane of four, no org run waiting", async () => {
+    const m = windowed()
+    jobs(m, { hours: INSIDE() })
+    threeHeld(m)
+    expect(await m.runs("worker-pg", { RUN_SLOT_SIZE: "small" })).toBe(true)
+  })
+
+  for (const size of ["medium", "big"])
+    test(`a ${size} run still waits while one lane alone is open`, async () => {
+      const m = windowed({ load1: 50, load5: 2 })
+      jobs(m, { hours: INSIDE() })
+      expect(await m.waits("worker-pg", { RUN_SLOT_SIZE: size })).toBe(true)
+    })
+
+  test("an org run that asks while a small run holds the lane goes next, ahead of an older Playground waiter", async () => {
+    const m = windowed({ load1: 50, load5: 2, roster: PG })
+    jobs(m, { hours: INSIDE() })
+    m.hold("run-slot", 1, "small")
+    m.ticket(2, "worker-pg", "s2 21 1 small", 60)
+    m.ticket(3, "worker-lw", "s2 11 1 small")
+    const pg = `2-${process.pid}-worker-pg`
+    const org = `3-${process.pid}-worker-lw`
+    expect(await m.canTake("run-slot", org)).toBe(false)
+    m.release("run-slot")
+    expect(await m.canTake("run-slot", org)).toBe(true)
+    expect(await m.canTake("run-slot", pg)).toBe(false)
+  })
+})
+
+// medium runs, since a small one takes the last lane inside a window too while no org run waits, so only a medium one tells the window off from on
 describe("outside an org job's window the lanes are as before", () => {
   for (const [what, config, row] of [
     ["outside its hours", { hours: OUTSIDE() }, {}],
@@ -93,7 +128,7 @@ describe("outside an org job's window the lanes are as before", () => {
       const m = windowed()
       jobs(m, config, row)
       threeHeld(m)
-      expect(await m.runs("worker-pg", { RUN_SLOT_SIZE: "small" })).toBe(true)
+      expect(await m.runs("worker-pg", { RUN_SLOT_SIZE: "medium" })).toBe(true)
     })
 
   // another org row with the same hours and no days off, as a weekday alert keeps its own days in code, keeps no window on the start job's day off
@@ -103,19 +138,19 @@ describe("outside an org job's window the lanes are as before", () => {
       { config: { hours: INSIDE() }, name: "acme-alert", org: "acme-co" },
     ])
     threeHeld(m)
-    expect(await m.runs("worker-pg", { RUN_SLOT_SIZE: "small" })).toBe(true)
+    expect(await m.runs("worker-pg", { RUN_SLOT_SIZE: "medium" })).toBe(true)
   })
 
   test("a Playground run takes the last open lane while slots.windowJob is unset", async () => {
     const m = machine()
     jobs(m, { hours: INSIDE() })
     threeHeld(m)
-    expect(await m.runs("worker-pg", { RUN_SLOT_SIZE: "small" })).toBe(true)
+    expect(await m.runs("worker-pg", { RUN_SLOT_SIZE: "medium" })).toBe(true)
   })
 
   test("a Playground run takes the one open lane with no jobs.json", async () => {
     const m = windowed({ load1: 50, load5: 2 })
-    expect(await m.runs("worker-pg", { RUN_SLOT_SIZE: "small" })).toBe(true)
+    expect(await m.runs("worker-pg", { RUN_SLOT_SIZE: "medium" })).toBe(true)
   })
 })
 

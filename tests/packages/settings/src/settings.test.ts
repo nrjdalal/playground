@@ -108,6 +108,7 @@ describe("defineSettings", () => {
       "slack.sendServer",
       "slots.modelBound",
       "slots.peers",
+      "slots.playgroundRuns",
       "slots.windowJob",
       "tickets.tracker",
       "unstick.escalateMinutes",
