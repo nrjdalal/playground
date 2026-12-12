@@ -1787,6 +1787,11 @@ case "$MODE" in
     desktop="$HOME/Desktop/" # the folder the factory left
     off_desktop() { local rest=${1#"$desktop"} root; root=$(code_root); [[ $1 == "$desktop"* && -d $root && $root/ != "$desktop"* ]] && echo "$root/${rest#"$(basename "$root")"/}" || echo "$1"; }
     [[ $DIR != "$desktop"* ]] || FROM=$DIR DIR=$(off_desktop "$DIR")
+    # With no id, the id the session's resume record names, since every herdr start writes it; Claude's --resume <name> opens its picker once two sessions in the folder share the name, and nobody answers it.
+    if [ $# -eq 2 ]; then
+      rec_id=$(sed -n '/^exec /p' "$RESUME_DIR/$NAME.sh" 2>/dev/null | grep -oE '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}' | head -1) || rec_id=
+      [ -z "$rec_id" ] || SESSION=$rec_id
+    fi
     [[ $SESSION == "$NAME" || $SESSION =~ ^[0-9a-f-]{36}$ ]] || refuse "$SESSION is not a session id"
     # The session's transcripts, whose newest line names the folder it ran in and its branch, so a refusal names the way back.
     # The newest copy is the one the session last wrote, since a Desktop move leaves the old project's copy behind; a folder it names there reads as its twin.
@@ -1841,8 +1846,8 @@ case "$MODE" in
         refuse "$DIR is the main checkout, and $NAME ran in ${ran:-another folder}: $back"
       fi
     fi
-    # With no id, the folder's project folder, whose transcripts the name check reads once the capacity gate has read as --check does (below).
-    [ $# -ne 2 ] || NAME_PROJECT=$(project_of "$(cd -P "$DIR" && pwd -P)")
+    # With no id on the command or the record, the folder's project folder, whose transcripts the name check reads once the capacity gate has read as --check does (below).
+    [ "$SESSION" != "$NAME" ] || NAME_PROJECT=$(project_of "$(cd -P "$DIR" && pwd -P)")
     ;;
   *) NAME=${MODE:-session}; usage ;;
 esac
@@ -2169,11 +2174,19 @@ PY
   { [ -n "$PRIORITY_FILE" ] && [ -z "$FOCUS_HOLDS" ]; } || case "$ROLE" in reviewer | tester) [ "${TO:-${serves:-}}" = "${FOCUS%% until *}" ] ;; *) false ;; esac ||
     refuse "focus stands for $FOCUS, so no new session starts until it ends but its own reviewer and tester (playground focus off ends it)"
 fi
-# With no id, Claude's resume picker looks the name up only in the transcripts of the folder it starts in (its project folder, named from the folder's real path), so in a folder the session never ran in it finds nothing and the launch waits out its timeout; that check reads every transcript there, so the gate reads first as --check does, logging no start, and the gate proper runs after it.
+# With no id, the one transcript in the folder's project folder (named from its real path) that names the session gives the id; none or several would leave Claude's resume picker finding nothing or waiting on a choice nobody makes, so both refuse; the check reads every transcript there, so the gate reads first as --check does, logging no start, and the gate proper runs after it.
 if [ -n "$NAME_PROJECT" ]; then
   (CHECK=1 && gate_capacity) > /dev/null || exit $?
-  grep -l -m 1 -F -e "\"customTitle\":\"$NAME\"" -e "\"agentName\":\"$NAME\"" "$NAME_PROJECT"/*.jsonl > /dev/null 2>&1 ||
-    refuse "no session named $NAME ran in $DIR, so Claude's resume picker would find nothing there: pass its session id, or resume it in the folder it ran in"
+  named=$(grep -l -m 1 -F -e "\"customTitle\":\"$NAME\"" -e "\"agentName\":\"$NAME\"" "$NAME_PROJECT"/*.jsonl 2> /dev/null) || named=
+  [ -n "$named" ] ||
+    refuse "no session named $NAME ran in $DIR, so Claude's resume picker would find nothing there: pass its session id, or resume it in the folder it ran in; find its id with grep -l '\"agentName\":\"$NAME\"' $PROJECTS/*/*.jsonl"
+  count=$(printf '%s\n' "$named" | wc -l | tr -d ' ')
+  if [ "$count" -gt 1 ]; then
+    list=
+    while IFS= read -r f; do list="$list${list:+, }$(basename "$f" .jsonl) $(date -u -r "$f" +%FT%TZ)"; done <<< "$named"
+    refuse "its resume record names no session id, and $count sessions named $NAME ran in $DIR ($list), so Claude's resume picker would wait on a choice nobody makes: pass one, spawn.sh resume $NAME $DIR <session-id>"
+  fi
+  SESSION=$(basename "$named" .jsonl)
 fi
 gate_capacity
 # Codex runs on the login its CODEX_HOME holds, so a Claude login the usage gate picked stays off its launch.
