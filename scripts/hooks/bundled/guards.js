@@ -17510,9 +17510,9 @@ async function check12(raw, environment = process.env) {
       const { args, first, local, name, unread: hidden, xargs } = parsed;
       const before = first ? cmd.words.slice(0, Math.max(cmd.words.indexOf(first), 0)) : [];
       const inner = (words) => {
-        const run = { ...cmd, words: [...before, ...words] };
-        outer.set(run, outer.get(cmd) ?? cmd);
-        return examine(run, at, visit, false);
+        const runs = { ...cmd, words: [...before, ...words] };
+        outer.set(runs, outer.get(cmd) ?? cmd);
+        return examine(runs, at, visit, false);
       };
       const slotted = slotWords(parsed);
       if (slotted?.length)
@@ -17529,14 +17529,14 @@ async function check12(raw, environment = process.env) {
         }
       if (hidden || first && unreadable(first))
         return unread3(`the program it runs (it comes from ${first?.unknown ?? "a word it cannot read"})`);
-      const tool = TOOLS2.exec(program(name))?.[1];
-      if (!tool)
+      const browser = TOOLS2.exec(program(name))?.[1];
+      if (!browser)
         return;
       if (xargs !== undefined)
         return unread3("the words xargs appends");
       const steady = steadyAt(outer.get(cmd) ?? cmd);
       const words = args.map((w) => unreadable(w) ? heldWord(w, at, steady) ?? w : w);
-      return judge5(tool, words, (key) => {
+      return judge5(browser, words, (key) => {
         const set = local.get(key) ?? at.vars.get(key);
         if (set)
           return set;
