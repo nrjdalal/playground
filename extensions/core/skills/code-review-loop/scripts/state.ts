@@ -5,7 +5,7 @@ import { homedir, tmpdir } from "node:os"
 import { join, relative, dirname, basename, isAbsolute } from "node:path"
 
 export const VERDICT =
-  /^##\s*Review(?:Bot)?\s*·\s*round\s+(\d+):\s*(\d)\/5\s+at\s+`?([0-9a-f]{7,40})/i
+  /^##\s*Review(?:Bot)?\s*·\s*round\s+(\d+):\s*(\d)\/5\s+at\s+([0-9a-f]{7,40})/i
 // A verdict header's opening alone, which VERDICT must then read whole, as packages/config/src/verdicts.ts reads it.
 const VERDICT_HEAD = /^##\s*(Review(?:Bot)?)\s*·\s*round\s+(\d+)/i
 // A reviewer's inline signature: ReviewBot, or ZeroStarter's plain Review · round <r>.
