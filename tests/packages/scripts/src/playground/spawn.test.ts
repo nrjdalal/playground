@@ -68,19 +68,70 @@ describe("runSpawn", () => {
     expect(readFileSync(argv, "utf8")).toBe("worker worker-otter b.md\n")
   })
 
-  test("refuses while another start holds the lock, and never runs spawn.sh", async () => {
-    const home = scratch()
+  // A lock held by pid, a live one as the start that launched a lead holds it until spawn.sh exits.
+  const held = (home: string, pid = process.pid): string => {
     const acme = join(home, "dispatcher")
     mkdirSync(join(acme, SPAWN_LOCK), { recursive: true })
-    writeFileSync(join(acme, SPAWN_LOCK, "pid"), String(process.pid))
+    writeFileSync(join(acme, SPAWN_LOCK, "pid"), String(pid))
+    return acme
+  }
+
+  test("takes a stale lock, whose holder has gone, at once with no wait (#3602)", async () => {
+    const home = scratch()
+    const acme = held(home, 4194305)
+    writeFileSync(join(acme, SPAWN_LOCK, MARKER), "")
     const marker = join(home, "ran")
     const spawn = fake(home, `touch ${marker}`)
-    const result = await runSpawn(spawn, ["worker", "worker-otter", "b.md"], acme)
+    let sleeps = 0
+    const result = await runSpawn(spawn, ["worker", "worker-otter", "b.md"], acme, {
+      sleep: async () => {
+        sleeps++
+      },
+    })
+    expect(result).toEqual({ code: 0, message: "" })
+    expect(sleeps).toBe(0)
+    expect(existsSync(marker)).toBe(true)
+  })
+
+  test("waits while another start holds the lock, then takes it and runs spawn.sh (#3602)", async () => {
+    const home = scratch()
+    const acme = held(home)
+    const marker = join(home, "ran")
+    const spawn = fake(home, `touch ${marker}`)
+    let sleeps = 0
+    const result = await runSpawn(spawn, ["worker", "worker-otter", "b.md"], acme, {
+      // the holding start ends during the third wait
+      sleep: async () => {
+        if (++sleeps === 3) rmSync(join(acme, SPAWN_LOCK), { force: true, recursive: true })
+      },
+    })
+    expect(result).toEqual({ code: 0, message: "" })
+    expect(sleeps).toBe(3)
+    expect(existsSync(marker)).toBe(true)
+    expect(existsSync(join(acme, SPAWN_LOCK))).toBe(false)
+  })
+
+  test("refuses with today's words once the lock is still held at the end of its wait, and never runs spawn.sh (#3602)", async () => {
+    const home = scratch()
+    const acme = held(home)
+    const marker = join(home, "ran")
+    const spawn = fake(home, `touch ${marker}`)
+    let sleeps = 0
+    const result = await runSpawn(spawn, ["worker", "worker-otter", "b.md"], acme, {
+      everyMs: 5,
+      sleep: (ms) => {
+        sleeps++
+        return Bun.sleep(ms)
+      },
+      waitMs: 30,
+    })
+    expect(sleeps).toBeGreaterThan(0)
     expect(result.code).toBe(1)
     expect(result.message).toBe(
       `another start is running (pid ${process.pid}); try again once it ends`,
     )
     expect(existsSync(marker)).toBe(false)
+    expect(readFileSync(join(acme, SPAWN_LOCK, "pid"), "utf8")).toBe(String(process.pid))
   })
 })
 
@@ -96,9 +147,10 @@ describe("runSpawn on the real spawn.sh", () => {
     ["the folder itself", join(homedir(), ".playground")],
     ["a path with ..", "../x.md"],
   ])("hands back spawn.sh's brief rule for %s (#1546)", async (_, brief) => {
+    // --reads-only, since CI runs in a main checkout, where a building worker is refused before its brief is read
     const result = await runSpawn(
       SPAWN,
-      ["worker", "worker-otter", brief, "--title", "Fix the CSV export"],
+      ["worker", "worker-otter", brief, "--title", "Fix the CSV export", "--reads-only"],
       scratch(),
     )
     expect(result).toEqual({
