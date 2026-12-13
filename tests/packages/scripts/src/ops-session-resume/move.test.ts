@@ -323,6 +323,19 @@ describe("a start policy names the workers' and the pinned side until its end", 
     })
   })
 
+  test("a held session moves to the policy's account, past the kept side and an earlier account with room", () => {
+    const THIRD = "third@example.com"
+    const plan = movePlan(
+      [on(FIRST, "b7k2mq-worker")],
+      [room(FIRST, false), room(SECOND, true), room(THIRD, true)],
+      [held(FIRST, at(180))],
+      NOW,
+      SECOND,
+      policy(THIRD, 60),
+    )
+    expect(plan.moves).toEqual([{ from: FIRST, name: "b7k2mq-worker", to: THIRD }])
+  })
+
   test("a policy whose account a limit holds gives way to the normal pick", () => {
     const plan = movePlan(
       [on(FIRST, "b7k2mq-worker")],
