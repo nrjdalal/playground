@@ -199,7 +199,7 @@ test("the notes hold the ready line, each ETA, the last ship, today's merges and
   )
   expect(notes).toContain("- ✅ Merged today: [#40](https://github.com/acme/app/pull/40)")
   expect(notes).toMatch(
-    /\n_🟢 ready · 📝 draft · 🟠 in work · 1️⃣ 2️⃣ merge order · 💤 later · 🚫 do not merge · code 🟩 to 125 · 🟨 to 250 · 🟧 to 500 · 🟥 over 500 lines_\n?$/,
+    /\n_🟢 ready · 📝 draft · 🟠 in work · 💤 later · 🚫 do not merge · code 🟩 to 125 · 🟨 to 250 · 🟧 to 500 · 🟥 over 500 lines_\n?$/,
   )
 })
 
@@ -359,7 +359,7 @@ test("a fork's head branch takes no PR under it, though it shares a base's name"
   expect(rows[1]).toMatch(/#1  a change/)
 })
 
-test("prBoard.order numbers its open PRs with keycaps, closing up past a merged one, and leads the ready note in that order", () => {
+test("prBoard.order's live rows sit together as a tree in that order, closing up past a merged one, and lead the ready note", () => {
   const long = "feat: a title long enough to fill the what column and then some more"
   const card = build(
     {
@@ -375,15 +375,65 @@ test("prBoard.order numbers its open PRs with keycaps, closing up past a merged 
     {},
     NOW,
   )
-  const lines = table(card)
-  expect(lines.find((l) => l.includes("#1163"))).toMatch(/^1️⃣ +#1163  a title/)
-  expect(lines.find((l) => l.includes("#1130"))).toMatch(/^2️⃣ +#1130  a title/)
-  expect(lines.find((l) => l.includes("#5 "))).toMatch(/^🟢 +#5  plain/)
-  for (const line of lines) expect(width(line)).toBeLessThanOrEqual(72)
-  expect(width("1️⃣ 🔟")).toBe(5)
+  const [, , , ...rows] = table(card)
+  expect(rows[0]).toMatch(/^🟢 +#1163  a title/)
+  expect(rows[1]).toMatch(/^🟢 +#1130  └ a title/)
+  expect(rows[2]).toMatch(/^🟢 +#5  plain/)
+  for (const line of table(card)) expect(width(line)).toBeLessThanOrEqual(72)
+  expect(card.text).not.toMatch(/1️⃣|2️⃣/)
   expect(card.text).toContain(
-    "- 🟢 Ready on your word: 1️⃣ [#1163](https://github.com/acme/app/pull/1163) · 2️⃣ [#1130](https://github.com/acme/app/pull/1130) · [#5](https://github.com/acme/app/pull/5) plain",
+    "- 🟢 Ready on your word: [#1163](https://github.com/acme/app/pull/1163) a title long enough to fill… · [#1130](https://github.com/acme/app/pull/1130) a title long enough to fill… · [#5](https://github.com/acme/app/pull/5) plain",
   )
+})
+
+test("an ordered row that is also a stack parent keeps its child under it, and a key listed twice counts once", () => {
+  const long = "feat: a title long enough to fill the what column and then some more"
+  const card = build(
+    {
+      merged: [],
+      rows: [
+        row({ code: 1234567, draft: true, n: 1130, title: long }),
+        row({ head: "fix/audit", n: 1138, title: "fix: the audit" }),
+        row({ base: "fix/audit", n: 1162, title: "fix: the deferrals" }),
+        row({ n: 1163, title: long }),
+      ],
+      ship: null,
+    },
+    {
+      ...CONFIG,
+      order: ["acme/app#1163", "acme/app#1163", "acme/app#1138", "acme/app#1130"],
+    },
+    {},
+    NOW,
+  )
+  const [, , , ...rows] = table(card)
+  expect(rows).toHaveLength(4)
+  expect(rows[0]).toMatch(/^🟢 +#1163  a title/)
+  expect(rows[1]).toMatch(/^🟢 +#1138  ├ the audit/)
+  expect(rows[2]).toMatch(/^🟢 +#1162  │ └ the deferrals/)
+  expect(rows[3]).toMatch(/^📝 +#1130  └ a title/)
+  for (const line of table(card)) expect(width(line)).toBeLessThanOrEqual(72)
+})
+
+test("three children of one row take ├ ├ └, in a stack and in prBoard.order alike", () => {
+  const glyphs = (order: string[], rows: Row[]) =>
+    table(build({ merged: [], rows, ship: null }, { ...CONFIG, order }, {}, NOW))
+      .slice(3)
+      .map((l) => /#\d+  [├└│ ]*/.exec(l)![0])
+  const stack = [
+    row({ head: "p", n: 1, updated: "2026-12-11T23:00:00Z" }),
+    row({ base: "p", n: 2, updated: "2026-12-11T22:00:00Z" }),
+    row({ base: "p", n: 3, updated: "2026-12-11T21:00:00Z" }),
+    row({ base: "p", n: 4, updated: "2026-12-11T20:00:00Z" }),
+  ]
+  expect(glyphs([], stack)).toEqual(["#1  ", "#2  ├ ", "#3  ├ ", "#4  └ "])
+  const plain = [1, 2, 3, 4].map((n) => row({ n }))
+  expect(glyphs(["acme/app#4", "acme/app#2", "acme/app#3", "acme/app#1"], plain)).toEqual([
+    "#4  ",
+    "#2  ├ ",
+    "#3  ├ ",
+    "#1  └ ",
+  ])
 })
 
 test("rows in a loop of parents still print once each", () => {
@@ -431,7 +481,7 @@ test("a PR from canary or main into a feature branch parents nothing", () => {
   ])
 })
 
-test("a later PR in prBoard.order keeps 💤 and takes no number, and an ETA note shows the keycap", () => {
+test("a later PR in prBoard.order keeps 💤 and leaves the order, so the next live one leads it", () => {
   const card = build(
     {
       merged: [],
@@ -446,8 +496,8 @@ test("a later PR in prBoard.order keeps 💤 and takes no number, and an ETA not
     NOW,
   )
   expect(table(card).find((l) => l.includes("#1  "))).toMatch(/^💤 +#1  later one/)
-  expect(table(card).find((l) => l.includes("#2  "))).toMatch(/^1️⃣ +#2  waiting one/)
+  expect(table(card).find((l) => l.includes("#2  "))).toMatch(/^📝 +#2  waiting one/)
   expect(card.text).toContain(
-    "- 1️⃣ [#2](https://github.com/acme/app/pull/2) waiting one: about 7:30 am",
+    "- 📝 [#2](https://github.com/acme/app/pull/2) waiting one: about 7:30 am",
   )
 })
