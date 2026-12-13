@@ -38,8 +38,10 @@ export type Lookup = {
   // the gh account's login and whether it has push on the repo, undefined when either read fails
   account: (repo: string) => Promise<Account | undefined>
   author: (repo: string, pr: number) => Promise<Pr | undefined>
-  // each commit on the PR by its author's and committer's GitHub logins, undefined when the read fails or GitHub's list of 250 may be cut
-  commits: (repo: string, pr: number) => Promise<Commit[] | undefined>
+  // each commit on the PR at that head by its author's and committer's GitHub logins, undefined when the read fails or GitHub's list of 250 may be cut
+  commits: (repo: string, pr: number, head: string) => Promise<Commit[] | undefined>
+  // the PR's head sha by git's protocol, outside the API's budget, undefined when it fails or takes over HEAD_TIMEOUT_MS
+  head: (repo: string, pr: number) => Promise<string | undefined>
   holds: (
     folder: string,
     entry: ".git" | "bunfig.toml" | "HEAD" | "node_modules" | "objects" | "refs",
@@ -193,10 +195,12 @@ const GITHUB_URL = /^(?:https:\/\/github\.com\/|git@github\.com:)[\w.-]+\/[\w.-]
 // Read mode's reason, by why the session is in it; a PR GitHub did not answer for names when the hook reads it again.
 const unread = (what: string) =>
   `GitHub did not answer for ${what}, so the hook counts the PR as an outside author's until a read of it succeeds. It reads again on the first call once the github rule's poll interval (github.pollMinutes, 5 minutes by default) has passed since the failed read.`
+const READ_INSTEAD =
+  "Read the PR instead: the Read, Grep and Glob tools, gh pr diff, git diff and git show <rev> in the clone, and move a clone with no node_modules (a fresh one, never an installed one, whose git hooks would run) with git fetch and git checkout --detach. Score on the PR's own GitHub checks, and say in the verdict that its code was read, not run."
 const REASONS = {
   none: "its roster row names no PR, so the hook cannot rule out an outside author's code. A row written before spawn.sh required a checker's --pr <pull url> has none; its worker or lead names the PR it serves from the main checkout: bun scripts/roster.ts set <this session's name> pr=<pull url>. An extension item's reviewer has no PR and stays in read mode: read each revision with playground ext show <scope> <kind> <key> --rev <sha> piped into jq (.content.files, .content.body), and say in the verdict that the item was read, not run.",
-  outside:
-    "it serves an outside author's PR, whose tests, scripts and installs run that author's code on this machine. Read the PR instead: the Read, Grep and Glob tools, gh pr diff, git diff and git show <rev> in the clone, and move a clone with no node_modules (a fresh one, never an installed one, whose git hooks would run) with git fetch and git checkout --detach. Score on the PR's own GitHub checks, and say in the verdict that its code was read, not run.",
+  foreign: `it serves the gh account's own PR, but a commit on it is one GitHub attributes to another login, whose tests, scripts and installs would run that login's code on this machine. ${READ_INSTEAD}`,
+  outside: `it serves an outside author's PR, whose tests, scripts and installs run that author's code on this machine. ${READ_INSTEAD}`,
 }
 
 // A path with its symlinks and .. steps resolved in order, as the system resolves them, so a climb out of a folder is judged where it lands; the native call, since node's own resolves .. before it follows a link.
@@ -503,12 +507,14 @@ export async function readMode(sessionId: unknown, lookup: Lookup): Promise<stri
     if (!account) return unread(`the gh account's push on ${repo}`)
     const ours = (login: string | null) => login?.toLowerCase() === account.login.toLowerCase()
     if (!account.push || !ours(pr.author)) return REASONS.outside
-    // a collaborator with push, or the owner through "allow edits by maintainers", can push to our branch, so every commit on it is ours too
-    const commits = await lookup.commits(repo, number)
+    // a collaborator with push, or the owner through "allow edits by maintainers", can push to our branch, so every commit on it is ours too, read again whenever its head moves
+    const head = await lookup.head(repo, number)
+    if (!head) return unread(`${repo}#${number}'s head through git ls-remote`)
+    const commits = await lookup.commits(repo, number, head)
     if (!commits) return unread(`${repo}#${number}'s commits, or listed 250, the most it lists`)
     const own = ({ author, committer }: Commit) =>
       ours(author) && (ours(committer) || committer === "web-flow")
-    if (!commits.every(own)) return REASONS.outside
+    if (!commits.every(own)) return REASONS.foreign
   }
 }
 
@@ -571,20 +577,32 @@ export async function check(
   return `no-outside-pr-code hook keeps this reviewer or tester in read mode, which runs only reads, git's fetch, clone and detached checkout, gh, and a skill's scripts the main checkout tracks unchanged, and writes a file only into a folder already in its own scratch or scratchpad (make the folder in one call, then write in the next), outside any git folder: ${why}`
 }
 
-// A program's output when it exits 0, else its error text
-async function output(argv: string[]): Promise<{ error: string; text?: string }> {
+// A program's output when it exits 0 within the timeout, else its error text; the race ends the wait even when a child the program started holds its output open
+async function output(argv: string[], timeoutMs = 5000): Promise<{ error: string; text?: string }> {
   const child = Bun.spawn(argv, { stderr: "pipe", stdout: "pipe" })
-  const timer = setTimeout(() => child.kill(), 5000)
-  try {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const late = new Promise<{ error: string }>((done) => {
+    timer = setTimeout(() => {
+      child.kill()
+      done({ error: `timed out after ${timeoutMs} ms` })
+    }, timeoutMs)
+  })
+  const read = (async () => {
     const [text, error] = await Promise.all([
       new Response(child.stdout).text(),
       new Response(child.stderr).text(),
     ])
     return (await child.exited) === 0 ? { error, text: text.trim() } : { error }
+  })()
+  try {
+    return await Promise.race([read, late])
   } finally {
     clearTimeout(timer)
   }
 }
+
+// how long the PR's head read waits, so a slow network holds a call seconds, not minutes; a read that takes longer counts as outside
+export const HEAD_TIMEOUT_MS = 3000
 
 // gh's output, read once more after a second on a failure GitHub did not answer with a 4xx (a network error, a 5xx), so one blip does not hold the session in read mode for a poll interval
 async function ghText(argv: string[]): Promise<string | undefined> {
@@ -668,7 +686,7 @@ export function trackedIn(main: string, script: string): boolean {
   )
 }
 
-// The machine's own lookup: the session's roster row by its registry name, a PR's author by gh, kept in the data folder since it never changes, and the gh account's login and push on a repo and a PR's commits, kept for the github rule's poll interval since they can change; a read that fails is kept for that interval too, so a PR GitHub cannot answer costs one call each interval and a checker waits minutes, not an hour.
+// The machine's own lookup: the session's roster row by its registry name, a PR's author by gh, kept in the data folder since it never changes, the gh account's login and push on a repo, kept for the github rule's poll interval since push can change, a PR's head by git ls-remote on every call, and its commits, kept while that head holds; a read that fails is kept for that interval too, so a PR GitHub cannot answer costs one call each interval and a checker waits minutes, not an hour.
 export function live(environment: Environment): Lookup {
   const data = dataDirOf(environment)
   const cache = join(data, "hook-outside-pr")
@@ -678,21 +696,27 @@ export function live(environment: Environment): Lookup {
     const settings = read?.settings ?? { schemaVersion: 1 as const, values: {} }
     return ruleSettings.get(settings, "github.pollMinutes") * 60_000
   }
-  // a read whose answer can change (the gh account's push, a PR's commits): kept for the poll interval, a failure as failedAt
+  // a read whose answer can change: kept for the poll interval (the gh account's push), or, given a stamp (a PR's head for its commits), kept while the stamp holds; a failure is kept for the poll interval either way
   const keptFor = async <T>(
     file: string,
     valid: (value: unknown) => value is T,
     read: () => Promise<T | undefined>,
+    stamp?: string,
   ): Promise<T | undefined> => {
     try {
       const kept = (await Bun.file(file).json()) as {
         failedAt?: number
         readAt?: number
+        stamp?: string
         value?: unknown
       }
-      const at = kept.readAt ?? kept.failedAt
-      if (typeof at === "number" && Date.now() - at < (await pollMs()))
-        return valid(kept.value) ? kept.value : undefined
+      const recent = async (at: unknown) =>
+        typeof at === "number" && Date.now() - at < (await pollMs())
+      const fresh =
+        stamp === undefined
+          ? await recent(kept.readAt ?? kept.failedAt)
+          : kept.stamp === stamp && (kept.readAt !== undefined || (await recent(kept.failedAt)))
+      if (fresh) return valid(kept.value) ? kept.value : undefined
     } catch {}
     let value: T | undefined
     try {
@@ -703,7 +727,9 @@ export function live(environment: Environment): Lookup {
       await Bun.write(
         file,
         JSON.stringify(
-          value === undefined ? { failedAt: Date.now() } : { readAt: Date.now(), value },
+          value === undefined
+            ? { failedAt: Date.now(), stamp }
+            : { readAt: Date.now(), stamp, value },
         ),
       )
     } catch {}
@@ -739,7 +765,7 @@ export function live(environment: Environment): Lookup {
       } catch {}
       return isPr(read) ? read : undefined
     },
-    commits: (repo, pr) =>
+    commits: (repo, pr, head) =>
       keptFor(
         join(cache, `${repo.replace("/", "__")}__${pr}__commits.json`),
         areCommits,
@@ -751,7 +777,15 @@ export function live(environment: Environment): Lookup {
           // GitHub lists at most 250 of a PR's commits, so a list that long may be cut
           return areCommits(rows) && rows.length > 0 && rows.length < 250 ? rows : undefined
         },
+        head,
       ),
+    head: async (repo, pr) => {
+      const url = `https://github.com/${repo}`
+      const argv = ["git", "ls-remote", url, `refs/pull/${pr}/head`]
+      const { text } = await output(argv, HEAD_TIMEOUT_MS).catch(() => ({ text: undefined }))
+      const sha = text?.split(/\s/)[0]
+      return sha && /^[0-9a-f]{40}$/.test(sha) ? sha : undefined
+    },
     holds: (folder, entry) => existsSync(join(folder, entry)),
     // a guard runs from the main checkout (the settings' command cds there), so its folder is the checkout whose extensions hold the factory's own skills
     main: mainCheckout(process.cwd()),

@@ -16,6 +16,7 @@ import { writeRoot } from "../../../packages/settings/src/folder"
 import { extensionsDir } from "../../../packages/settings/src/rendered"
 import {
   check,
+  HEAD_TIMEOUT_MS,
   live,
   type Lookup,
   readMode,
@@ -48,6 +49,7 @@ const PRS: Record<string, { author: string; owner: string; ownerType: string }> 
   "acme-owner/widgets#508": { author: "acme-agent", owner: "acme-owner", ownerType: "User" },
   "acme-owner/widgets#510": { author: "acme-agent", owner: "acme-owner", ownerType: "User" },
   "acme-owner/widgets#511": { author: "acme-agent", owner: "acme-owner", ownerType: "User" },
+  "acme-owner/widgets#512": { author: "acme-agent", owner: "acme-owner", ownerType: "User" },
   "other-owner/gadgets#505": { author: "acme-agent", owner: "other-owner", ownerType: "User" },
   "third-owner/kit#506": { author: "acme-agent", owner: "third-owner", ownerType: "User" },
 }
@@ -58,6 +60,7 @@ const COMMITS: Record<string, { author: string | null; committer: string | null 
   "acme-owner/widgets#507": [OWN_COMMIT, { author: "acme-owner", committer: "acme-owner" }],
   "acme-owner/widgets#508": [OWN_COMMIT, { author: "acme-agent", committer: "acme-owner" }],
   "acme-owner/widgets#510": [OWN_COMMIT, { author: "acme-agent", committer: "web-flow" }],
+  "acme-owner/widgets#512": [OWN_COMMIT],
   "other-owner/gadgets#505": [OWN_COMMIT],
   "third-owner/kit#506": [OWN_COMMIT],
 }
@@ -80,6 +83,7 @@ const SESSIONS: Record<string, string[]> = {
   "s-pusher": [pull("acme-owner/widgets", 503)],
   "s-pusher-commits-unread": [pull("acme-owner/widgets", 511)],
   "s-pusher-foreign-author": [pull("acme-owner/widgets", 507)],
+  "s-pusher-head-unread": [pull("acme-owner/widgets", 512)],
   "s-pusher-foreign-committer": [pull("acme-owner/widgets", 508)],
   "s-pusher-web-flow": [pull("acme-owner/widgets", 510)],
   "s-unread": [pull("acme-owner/widgets", 509)],
@@ -120,6 +124,8 @@ const lookup: Lookup = {
   account: async (repo: string) => ACCOUNTS[repo],
   author: async (repo: string, pr: number) => PRS[`${repo}#${pr}`],
   commits: async (repo: string, pr: number) => COMMITS[`${repo}#${pr}`],
+  // every PR's head reads but #512's, whose ls-remote fails
+  head: async (_repo: string, pr: number) => (pr === 512 ? undefined : "a".repeat(40)),
   holds: (folder: string, entry: string) => HELD[folder]?.includes(entry) ?? false,
   main: MAIN,
   name: async (sessionId: unknown) =>
@@ -1035,17 +1041,22 @@ describe("no-outside-pr-code reads the session's PRs to choose read mode", () =>
     [
       "the gh account's own PR holding a commit another login wrote",
       "s-pusher-foreign-author",
-      "outside author",
+      "a commit on it is one GitHub attributes to another login",
     ],
     [
       "the gh account's own PR holding a commit another login committed",
       "s-pusher-foreign-committer",
-      "outside author",
+      "a commit on it is one GitHub attributes to another login",
     ],
     [
       "the gh account's own PR whose commits the hook cannot read",
       "s-pusher-commits-unread",
       "GitHub did not answer for acme-owner/widgets#511's commits",
+    ],
+    [
+      "the gh account's own PR whose head git ls-remote cannot read",
+      "s-pusher-head-unread",
+      "GitHub did not answer for acme-owner/widgets#512's head through git ls-remote",
     ],
     ["a PR the hook cannot read", "s-unread", "GitHub did not answer for acme-owner/widgets#509"],
     ["no PR on its row", "s-none", "bun scripts/roster.ts set <this session's name> pr=<pull url>"],
@@ -1154,6 +1165,7 @@ describe("no-outside-pr-code's live lookup", () => {
       account: lookup.account,
       author: lookup.author,
       commits: lookup.commits,
+      head: lookup.head,
       prsOf: async () => [pull("acme-owner/widgets", 501)],
     }
     const judgeHere = (command: string) => check(call(command), as("reviewer"), machine)
@@ -1174,6 +1186,7 @@ describe("no-outside-pr-code's live lookup", () => {
       account: lookup.account,
       author: lookup.author,
       commits: lookup.commits,
+      head: lookup.head,
       prsOf: async () => [pull("acme-owner/widgets", 501)],
     }
     expect(
@@ -1332,7 +1345,7 @@ describe("no-outside-pr-code's live lookup", () => {
     const script = join(data, "read.ts")
     await Bun.write(
       script,
-      `import { live } from ${JSON.stringify(hook)}\nconst lookup = live(process.env)\nconst reads = []\nfor (const n of [503, 503, 520, 521]) reads.push((await lookup.commits("acme-owner/widgets", n)) ?? "none")\nconsole.log(JSON.stringify(reads))\n`,
+      `import { live } from ${JSON.stringify(hook)}\nconst lookup = live(process.env)\nconst reads = []\nfor (const [n, head] of [[503, "h1"], [503, "h1"], [503, "h2"], [520, "h1"], [521, "h1"]]) reads.push((await lookup.commits("acme-owner/widgets", n, head)) ?? "none")\nconsole.log(JSON.stringify(reads))\n`,
     )
     const child = Bun.spawnSync([process.execPath, script], {
       cwd: data,
@@ -1342,9 +1355,36 @@ describe("no-outside-pr-code's live lookup", () => {
       { author: "acme-agent", committer: "web-flow" },
       { author: null, committer: "acme-agent" },
     ]
-    expect(JSON.parse(child.stdout.toString())).toEqual([listed, listed, "none", "none"])
-    // the second read of #503 comes from the kept file
-    expect((await Bun.file(join(data, "calls")).text()).length).toBe(3)
+    expect(JSON.parse(child.stdout.toString())).toEqual([listed, listed, listed, "none", "none"])
+    // #503's second read at the same head comes from the kept file with no call, and its read at a moved head calls again
+    expect((await Bun.file(join(data, "calls")).text()).length).toBe(4)
+  })
+
+  test("a PR's head is read with git ls-remote, and one that fails or passes HEAD_TIMEOUT_MS is undefined", async () => {
+    const data = join(scratch, "head")
+    const bin = join(data, "bin")
+    mkdirSync(bin, { recursive: true })
+    const sha = "b".repeat(40)
+    await Bun.write(
+      join(bin, "git"),
+      `#!/bin/sh\n[ "$1" = ls-remote ] || exit 3\ncase "$2 $3" in\n  "https://github.com/acme-owner/widgets refs/pull/503/head") printf '${sha}\\trefs/pull/503/head\\n' ;;\n  "https://github.com/acme-owner/widgets refs/pull/530/head") sleep 10 ;;\n  *) echo 'fatal: unable to access' >&2; exit 128 ;;\nesac\n`,
+    )
+    chmodSync(join(bin, "git"), 0o755)
+    const hook = join(import.meta.dir, "../../../scripts/hooks/no-outside-pr-code.ts")
+    const script = join(data, "read.ts")
+    await Bun.write(
+      script,
+      `import { live } from ${JSON.stringify(hook)}\nconst lookup = live(process.env)\nconst reads = []\nfor (const n of [503, 530, 531]) { const start = Date.now(); reads.push({ head: (await lookup.head("acme-owner/widgets", n)) ?? "none", ms: Date.now() - start }) }\nconsole.log(JSON.stringify(reads))\n`,
+    )
+    const child = Bun.spawnSync([process.execPath, script], {
+      cwd: data,
+      env: { ...environment, PATH: `${bin}:/usr/bin:/bin`, PLAYGROUND_DATA_DIR: data },
+    })
+    const [ok, slow, failed] = JSON.parse(child.stdout.toString())
+    expect([ok.head, slow.head, failed.head]).toEqual([sha, "none", "none"])
+    // the slow read ends at the timeout, well before the stub's 10 s
+    expect(slow.ms).toBeGreaterThanOrEqual(HEAD_TIMEOUT_MS - 100)
+    expect(slow.ms).toBeLessThan(HEAD_TIMEOUT_MS + 2000)
   })
 
   test("a failure younger than github.pollMinutes is kept, read from the policy", async () => {
