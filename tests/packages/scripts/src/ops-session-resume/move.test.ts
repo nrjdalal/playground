@@ -281,7 +281,7 @@ describe("the swap: a pinned session sits on the account the workers do not use,
   })
 })
 
-// PG-3652: a start policy (usage.startPolicy) names the account every start and resume takes until its end, so it outranks the side the last pass kept and the pinned side's swap
+// PG-3652: a start policy (usage.startPolicy) names the account a bare start and an ended checker's resume line take until its end, so it outranks the side the last pass kept and the pinned side's swap
 describe("a start policy names the workers' and the pinned side until its end", () => {
   const policy = (account: string, minutes: number) => ({ account, until: at(minutes) })
 

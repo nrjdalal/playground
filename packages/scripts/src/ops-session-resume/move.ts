@@ -12,7 +12,7 @@ import { writeAtomic } from "../write-atomic"
 import { type LiveSession, opsDirOf, records, rosterAgents } from "./resume"
 import { readSides, sidesPath } from "./sides"
 
-// The account move (issue 3468): when a usage limit holds an account, every factory session on it moves to the next account in usage.accounts' order with room, by spawn.sh close and its resume record's resume on that account, so no session waits for a reset another account could spare. A pinned kind (usage.pinnedKinds, the dispatcher by default) sits on the account the other sessions do not use while that one has room and answers a call, and the Assistant, run on the owner's own pick, gets one Inbox decision instead.
+// The account move (issue 3468): when a usage limit holds an account, every factory session on it moves to the next account in usage.accounts' order with room, by spawn.sh close and its resume record's resume on that account, so no session waits for a reset another account could spare. A pinned kind (usage.pinnedKinds, the dispatcher by default) sits on the account the other sessions do not use while that one has room and answers a call, or on the start policy's account (usage.startPolicy) while one stands, moving there only off a held account, and the Assistant, run on the owner's own pick, gets one Inbox decision instead.
 
 // A hold that lifts sooner than this moves nothing: the carry-on line at its reset costs less than a close and a resume.
 export const MOVE_MIN_MS = 10 * 60_000

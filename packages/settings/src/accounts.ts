@@ -91,7 +91,7 @@ export const accountSettings = defineSettings({
   "usage.pinnedKinds": {
     default: ["dispatcher"],
     description:
-      "The session kinds ops-session-resume keeps on the account the other sessions do not use, while that account has room and answers a 1-token call.",
+      "The session kinds ops-session-resume keeps on the account the other sessions do not use, while that account has room and answers a 1-token call; while usage.startPolicy stands, its account is that side too, and a pinned session moves to it only off a held account.",
     schema: z.array(z.string().min(1)),
   },
   "usage.startPolicy": {
