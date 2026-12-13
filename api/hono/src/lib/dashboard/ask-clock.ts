@@ -1,4 +1,5 @@
-import { CLOCK_SLACK_MS } from "@/lib/clock"
+// By relative path, since ops-session-resume's move.ts imports this file from outside the package.
+import { CLOCK_SLACK_MS } from "../clock"
 
 // The placeholder `bun run ask new` and `edit` fill with the time they post at, so a "now" in an item is the clock's and never typed (clock.md).
 export const NOW = "{now}"

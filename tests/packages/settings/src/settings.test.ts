@@ -113,6 +113,7 @@ describe("defineSettings", () => {
       "tickets.tracker",
       "unstick.escalateMinutes",
       "usage.accounts",
+      "usage.askMoveMinutes",
       "usage.keychainService",
       "usage.moveAtPercent",
       "usage.pinnedKinds",

@@ -10926,6 +10926,11 @@ var accountSettings = defineSettings({
     description: "The accounts the factory spends, any number of each provider: a Claude row by its email, in the order the login flip reads them, with its plan's end or billing day, whether the near-limit marks count it, whether it is the owner's own (own, spent at a fifth of its share unless it resets within a day), the time until which no new session starts on it (parkedUntil), and its week's reset; a GLM row (provider glm) by its label, the Keychain item its key is kept under.",
     schema: array(account).refine((rows) => new Set(rows.map((row) => `${providerOf(row)}:${accountKey(row)}`)).size === rows.length, "each account is listed once")
   },
+  "usage.askMoveMinutes": {
+    default: 15,
+    description: "The minutes ops-session-resume waits on the owner's answer to its ask to move a composer session off a full account, before it moves the session anyway, its conversation kept; a Deny holds it on its reset.",
+    schema: number2().int().min(1)
+  },
   "usage.keychainService": {
     default: "playground-claude-oauth",
     description: "The macOS Keychain service each account's long-lived token is kept under, one item an account by its email: spawn.sh's --account and the usage probes read it.",
@@ -17447,6 +17452,119 @@ async function refusal(raw, environment = process.env, load5 = currentLoad5()) {
 }
 if (false) {}
 
+// scripts/hooks/no-headed-browser.ts
+var GUARD3 = "no-headed-browser";
+var TOOLS2 = /^(agent-browser|playwright)(?:@.*)?$/;
+var MENTION2 = /agent-browser|playwright/i;
+var OFF = new Set(["", "0", "false"]);
+var HEADLESS = new Set(["--headless", "--headless=new"]);
+var FIND_RUNS = new Set(["-exec", "-execdir", "-ok", "-okdir"]);
+var refused = (form, tool = "agent-browser") => `${GUARD3} hook refused this ${tool} call: it opens a headed browser window (${form}), and every browser test runs headless (ui-verify skill). A headed window opens only on the owner's yes: tell your lead, who asks the owner with an Inbox decision (playground ask new); on that yes the owner runs the command with the ! prefix in the dispatcher's terminal, where it runs outside the hooks. To test, run it headless: drop --headed, leave AGENT_BROWSER_HEADED unset, and give an --extension session --args "--headless=new".`;
+var unread3 = (what) => `${GUARD3} hook refused this browser call: it cannot read ${what} before the command runs, so it cannot tell whether the call opens a headed window. Write each agent-browser or playwright word, and each AGENT_BROWSER_ variable it sets, literally.`;
+var flagValues = (values, flag) => values.flatMap((v, k) => v === flag && values[k + 1] !== undefined ? [values[k + 1]] : v.startsWith(`${flag}=`) ? [v.slice(flag.length + 1)] : []);
+function judge5(tool, words, variable) {
+  const hidden = words.find((w) => unreadable(w));
+  if (hidden)
+    return unread3(hidden.unknown ? `a word built from ${hidden.unknown}` : "a word");
+  const values = words.map((w) => w.value);
+  if (tool === "playwright") {
+    const headed = values.find((v) => v === "--headed" || v.startsWith("--headed="));
+    return headed ? refused(headed, tool) : undefined;
+  }
+  const headed = values.find((v, k) => v === "--headed" && values[k + 1] !== "false" || v.startsWith("--headed=") && v !== "--headed=false");
+  if (headed)
+    return refused(headed);
+  const read = (name) => {
+    const text = variable(name);
+    if (text === undefined)
+      return;
+    return unreadable(text) ? null : text.value;
+  };
+  const flag = read("AGENT_BROWSER_HEADED");
+  if (flag === null)
+    return unread3("the value of AGENT_BROWSER_HEADED");
+  if (flag !== undefined && !OFF.has(flag.toLowerCase()))
+    return refused(`AGENT_BROWSER_HEADED=${flag}`);
+  const extensions = read("AGENT_BROWSER_EXTENSIONS");
+  if (extensions === null)
+    return unread3("the value of AGENT_BROWSER_EXTENSIONS");
+  if (flagValues(values, "--extension").length === 0 && !extensions)
+    return;
+  const args = flagValues(values, "--args").at(-1) ?? read("AGENT_BROWSER_ARGS");
+  if (args === null)
+    return unread3("the value of AGENT_BROWSER_ARGS");
+  const launch = (args ?? "").split(/\r|\n|,(?=[ \t]*--)/).map((a) => a.trim());
+  if (!launch.some((a) => HEADLESS.has(a)))
+    return refused('an extension session with no "--headless=new" in its last --args');
+}
+async function check12(raw, environment = process.env) {
+  try {
+    const {
+      cwd,
+      tool_input: toolInput,
+      tool_name: tool
+    } = JSON.parse(raw);
+    if (tool !== "Bash" || typeof toolInput?.command !== "string")
+      return;
+    const command = toolInput.command;
+    if (!MENTION2.test(command.replace(/["'\\]/g, "")))
+      return;
+    const directory = typeof cwd === "string" ? cwd : undefined;
+    const env = {
+      cwd: directory,
+      files: new Map,
+      known: knownVariables(command, environment, directory),
+      process: {},
+      vars: new Map
+    };
+    const lexed = lex(command, env.known);
+    const steadyAt = steadyNames(namings2(command), lexed.commands);
+    const outer = new WeakMap;
+    const visit = async (cmd, parsed, at) => {
+      const { args, first, local, name, unread: hidden, xargs } = parsed;
+      const before = first ? cmd.words.slice(0, Math.max(cmd.words.indexOf(first), 0)) : [];
+      const inner = (words) => {
+        const runs = { ...cmd, words: [...before, ...words] };
+        outer.set(runs, outer.get(cmd) ?? cmd);
+        return examine(runs, at, visit, false);
+      };
+      const slotted = slotWords(parsed);
+      if (slotted?.length)
+        return inner(slotted);
+      if (program(name) === "find")
+        for (const [k, a] of args.entries()) {
+          if (!FIND_RUNS.has(a.value))
+            continue;
+          const rest = args.slice(k + 1);
+          const end = rest.findIndex((w) => w.value === ";" || w.value === "+");
+          const verdict = await inner(end === -1 ? rest : rest.slice(0, end));
+          if (verdict)
+            return verdict;
+        }
+      if (hidden || first && unreadable(first))
+        return unread3(`the program it runs (it comes from ${first?.unknown ?? "a word it cannot read"})`);
+      const browser = TOOLS2.exec(program(name))?.[1];
+      if (!browser)
+        return;
+      if (xargs !== undefined)
+        return unread3("the words xargs appends");
+      const steady = steadyAt(outer.get(cmd) ?? cmd);
+      const words = args.map((w) => unreadable(w) ? heldWord(w, at, steady) ?? w : w);
+      return judge5(browser, words, (key) => {
+        const set = local.get(key) ?? at.vars.get(key);
+        if (set)
+          return set;
+        const inherited = environment[key];
+        return inherited === undefined ? undefined : { value: inherited };
+      });
+    };
+    return await run2(lexed, env, visit);
+  } catch {
+    return;
+  }
+}
+if (false) {}
+
 // scripts/hooks/no-hidden-program.ts
 var changedIn = (command) => new Set([...PLAIN_PREFIXES].filter((name) => new RegExp(`(?:^|[\\s;&|(){}])${name}\\+=|\\$\\{${name}:{0,2}=`).test(command)));
 var NUMERIC_RANGE = /<\d*-\d*>/;
@@ -17485,7 +17603,7 @@ async function inspect8(raw, environment) {
     return "no-hidden-program hook refuses a call holding a zsh numeric range (`<->`, `<1-5>`), which zsh globs into a word where the shared reader reads a redirect, so the program that runs may not be the one the line spells. Spell the program's name or path as plain text, and put text holding a literal `<\u2026-\u2026>` in a file and pass the file (`git commit -F <file>`).";
   return run2(lex(command, env.known), env, visitOf(changedIn(command)));
 }
-async function check12(raw, environment = process.env) {
+async function check13(raw, environment = process.env) {
   try {
     return await inspect8(raw, environment);
   } catch (error) {
@@ -17650,7 +17768,7 @@ async function inspect9(raw, readProcs) {
   };
   return run2(lexed, { ...fresh(), visitShells: true }, visit);
 }
-async function check13(raw, readProcs = readTable) {
+async function check14(raw, readProcs = readTable) {
   try {
     return await inspect9(raw, readProcs);
   } catch {
@@ -17770,7 +17888,7 @@ async function curl2(args, cmd, env, xargs) {
     sent.push(unknown(`what xargs puts in place of ${xargs?.replace}`));
   }
   const texts = await Promise.all([...urls, ...sent].map((t) => resolveText(viaXargs(t, xargs), env)));
-  return judge5("curl", texts, urls.some((u) => LINEAR.test(visible(u.value))), env.process, urls.length);
+  return judge6("curl", texts, urls.some((u) => LINEAR.test(visible(u.value))), env.process, urls.length);
 }
 async function gh2(args, cmd, env, xargs) {
   const { head, rest } = ghCommand(args);
@@ -17784,7 +17902,7 @@ async function gh2(args, cmd, env, xargs) {
   if (!open && !(URL_SCHEME.test(where.value) && !GITHUB.test(where.value)))
     return;
   const texts = await Promise.all([where, ...request.fields.map((f) => f.text), ...request.inputs].map((t) => resolveText(t, env)));
-  return judge5("gh api", texts, open || LINEAR.test(visible(where.value)), env.process, 1);
+  return judge6("gh api", texts, open || LINEAR.test(visible(where.value)), env.process, 1);
 }
 async function script2(language, args, cmd, env, stdin) {
   const takes = CODE_FLAGS.get(language) ?? new Set;
@@ -17817,9 +17935,9 @@ async function script2(language, args, cmd, env, stdin) {
     code.push(await stdinOf(cmd, env));
   }
   const texts = await Promise.all(code.map((c) => resolveText(c, env)));
-  return judge5(language, texts, false, env.process);
+  return judge6(language, texts, false, env.process);
 }
-function judge5(what, texts, toLinear, environment, targets = 0) {
+function judge6(what, texts, toLinear, environment, targets = 0) {
   if (texts.some((t) => CREATE.test(visible(t.value)))) {
     return refuse10(what, "it sends Linear's issueCreate, which files a new ticket", isDispatcher(environment) ? "Once he says yes, record it and file the ticket with the Linear MCP's save_issue, which the hook matches to the approval; a GraphQL create matches none." : ASK_UP);
   }
@@ -17898,7 +18016,7 @@ function candidate3(command) {
 function createCall(subject) {
   return CREATE.test(subject) || /save_issue|create_?issue|issues?_?create/i.test(subject);
 }
-async function check14(raw, environment = process.env, now = new Date) {
+async function check15(raw, environment = process.env, now = new Date) {
   const role = await sessionRole(environment, sessionOf(raw));
   if (!role)
     return;
@@ -18001,7 +18119,7 @@ async function liveOf(environment) {
   return { hosts, ports };
 }
 var names3 = (text, host) => new RegExp(`(?<![\\w.-])${host.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\\w-])`).test(text);
-async function check15(raw, environment = process.env) {
+async function check16(raw, environment = process.env) {
   try {
     const { tool_input: toolInput, tool_name: tool } = JSON.parse(raw);
     if (tool !== "Bash" || typeof toolInput?.command !== "string")
@@ -18446,7 +18564,7 @@ async function inspect11(raw, environment) {
   const env = fresh();
   return run2(lex(command, env.known), env, visitWith((what, _cmd, e) => dashboardRuns(what, e.process, many)));
 }
-async function check16(raw, environment = process.env) {
+async function check17(raw, environment = process.env) {
   try {
     return await inspect11(raw, environment);
   } catch (error) {
@@ -18497,7 +18615,7 @@ var SPECS = new Map([
 var LABELS = /^repos\/[^/]+\/[^/]+\/labels(\/[^/]+)?$/;
 var MCP_LABEL = /^mcp__.+__label_write$/;
 var refuse11 = (what, detail) => `no-off-palette-label hook refused ${what}: ${detail}. Every label is a Tailwind 500: ${PALETTE}. Give one of them as the color, written literally, and leave existing labels as they are.`;
-function judge6(what, color, create) {
+function judge7(what, color, create) {
   if (!color || color.value === "" && !unreadable(color))
     return create ? refuse11(what, "it sets no color, so GitHub picks one") : undefined;
   if (unreadable(color))
@@ -18522,7 +18640,7 @@ async function gh3(args, cmd, env) {
     return;
   const { flags } = parseFlags(rest, takes);
   const color = flags.findLast((f) => f.name === "-c" || f.name === "--color")?.value;
-  return judge6(`gh ${key}`, color && await resolveText(color, env), key === "label create");
+  return judge7(`gh ${key}`, color && await resolveText(color, env), key === "label create");
 }
 async function api3(args, cmd, env) {
   const request = await ghApi(args, cmd, env, undefined);
@@ -18536,7 +18654,7 @@ async function api3(args, cmd, env) {
   let color = request.fields.findLast((f) => f.key === "color")?.text;
   for (const input of request.inputs)
     color = colorOf(await resolveText(input, env)) ?? color;
-  return judge6(`gh api ${request.method} ${path}`, color && await resolveText(color, env), create);
+  return judge7(`gh api ${request.method} ${path}`, color && await resolveText(color, env), create);
 }
 function colorOf(body) {
   if (body.unknown)
@@ -18556,7 +18674,7 @@ function mcp3(input) {
     return;
   const { color } = input;
   const text = color === undefined || color === "" ? undefined : typeof color === "string" ? { value: color } : { unknown: "a color that is not text", value: "" };
-  return judge6(`label_write ${method}`, text, method === "create");
+  return judge7(`label_write ${method}`, text, method === "create");
 }
 async function inspect12(raw) {
   const {
@@ -18582,7 +18700,7 @@ async function inspect12(raw) {
   };
   return run2(lex(command, env.known), env, visit4);
 }
-async function check17(raw) {
+async function check18(raw) {
   try {
     return await inspect12(raw);
   } catch {
@@ -18873,7 +18991,7 @@ async function inspect13(raw, environment) {
   };
   return run2(lex(command, env.known), env, visitor2(0));
 }
-async function check18(raw, environment = process.env) {
+async function check19(raw, environment = process.env) {
   try {
     return await inspect13(raw, environment);
   } catch (error) {
@@ -18894,7 +19012,7 @@ if (false) {}
 import { existsSync as existsSync10, lstatSync as lstatSync2, mkdirSync as mkdirSync4, readFileSync as readFileSync8, realpathSync as realpathSync5 } from "fs";
 import { basename as basename9, dirname as dirname9, isAbsolute as isAbsolute8, join as join21, resolve as resolve10 } from "path";
 var CHECKERS = new Set(["reviewer", "tester"]);
-var TOOLS2 = new Set(["Bash", "Monitor"]);
+var TOOLS3 = new Set(["Bash", "Monitor"]);
 var FILE_TOOLS4 = new Map([
   ["Edit", "file_path"],
   ["MultiEdit", "file_path"],
@@ -19013,7 +19131,7 @@ var DEVICES = new Set(["/dev/null", "/dev/stderr", "/dev/stdout"]);
 var UNIQ_VALUED = new Set(["--check-chars", "--skip-chars", "--skip-fields", "-f", "-s", "-w"]);
 var writer = ({ op, target }) => [">", ">>", ">|", "<>"].includes(op) || op === ">&" && !/^(?:\d+|-)$/.test(target?.value ?? "");
 var GITHUB_URL2 = /^(?:https:\/\/github\.com\/|git@github\.com:)[\w.-]+\/[\w.-]+?(?:\.git)?$/;
-var unread3 = (repo, n) => `GitHub did not answer for ${repo}#${n}, so the hook counts it as an outside author's PR until a read of it succeeds. It reads again on the first call once the github rule's poll interval (github.pollMinutes, 5 minutes by default) has passed since the failed read.`;
+var unread4 = (repo, n) => `GitHub did not answer for ${repo}#${n}, so the hook counts it as an outside author's PR until a read of it succeeds. It reads again on the first call once the github rule's poll interval (github.pollMinutes, 5 minutes by default) has passed since the failed read.`;
 var REASONS = {
   none: "its roster row names no PR, so the hook cannot rule out an outside author's code. A row written before spawn.sh required a checker's --pr <pull url> has none; its worker or lead names the PR it serves from the main checkout: bun scripts/roster.ts set <this session's name> pr=<pull url>. An extension item's reviewer has no PR and stays in read mode: read each revision with playground ext show <scope> <kind> <key> --rev <sha> piped into jq (.content.files, .content.body), and say in the verdict that the item was read, not run.",
   outside: "it serves an outside author's PR, whose tests, scripts and installs run that author's code on this machine. Read the PR instead: the Read, Grep and Glob tools, gh pr diff, git diff and git show <rev> in the clone, and move a clone with no node_modules (a fresh one, never an installed one, whose git hooks would run) with git fetch and git checkout --detach. Score on the PR's own GitHub checks, and say in the verdict that its code was read, not run."
@@ -19259,12 +19377,12 @@ async function readMode(sessionId, lookup) {
   for (const { number, repo } of prs) {
     const pr = await lookup.author(repo, number);
     if (!pr)
-      return unread3(repo, number);
+      return unread4(repo, number);
     if (pr.ownerType === "User" && pr.author.toLowerCase() !== pr.owner.toLowerCase())
       return REASONS.outside;
   }
 }
-async function check19(raw, environment = process.env, lookup = live2(environment)) {
+async function check20(raw, environment = process.env, lookup = live2(environment)) {
   let input;
   try {
     input = JSON.parse(raw);
@@ -19276,7 +19394,7 @@ async function check19(raw, environment = process.env, lookup = live2(environmen
     return;
   const key = FILE_TOOLS4.get(tool);
   const patch = tool === "apply_patch";
-  if (!TOOLS2.has(tool) && key === undefined && !patch)
+  if (!TOOLS3.has(tool) && key === undefined && !patch)
     return;
   const command = toolInput?.command;
   if (key === undefined && !patch && typeof command !== "string")
@@ -19444,10 +19562,10 @@ if (false) {}
 
 // scripts/hooks/no-prompt-stop.ts
 var GUARDED = /\$\{[A-Za-z_][A-Za-z0-9_]*:\?[^}]*\}/g;
-var GUARD3 = "__guarded__";
+var GUARD4 = "__guarded__";
 var VARIABLES_TO_STOP = 2;
 var variables = (path) => path.split("/").filter((part) => part.startsWith(UNKNOWN)).length;
-var shown2 = (path) => path.replaceAll(UNKNOWN, "$\u2026").replaceAll(GUARD3, "${\u2026:?}");
+var shown2 = (path) => path.replaceAll(UNKNOWN, "$\u2026").replaceAll(GUARD4, "${\u2026:?}");
 var FIX2 = {
   rm: "Name each path literally: a file in your worktree or scratchpad with rm, anything else with playground rm <literal path> (in a script, removeScratch for a folder makeScratch made), and run it again.",
   rmdir: 'Guard each one as ${VAR:?} ("${S:?}/${m:?}"), or name a literal path, and run it again.'
@@ -19480,7 +19598,7 @@ async function inspect15(raw) {
     return;
   if (!/\brm(?:dir)?\b/.test(toolInput.command))
     return;
-  const command = toolInput.command.replace(GUARDED, GUARD3);
+  const command = toolInput.command.replace(GUARDED, GUARD4);
   const directory = typeof cwd === "string" ? cwd : undefined;
   const env = {
     cwd: directory,
@@ -19491,7 +19609,7 @@ async function inspect15(raw) {
   };
   return run2(lex(command, env.known), env, visit5);
 }
-async function check20(raw) {
+async function check21(raw) {
   try {
     return await inspect15(raw);
   } catch {
@@ -19648,7 +19766,7 @@ var shipWrite = (raw) => {
     return false;
   }
 };
-async function check21(raw, environment = process.env, checkout) {
+async function check22(raw, environment = process.env, checkout) {
   const loaded = await guardList("no-public-leak", "no-public-leak", isPublicList, EMPTY_LIST, environment);
   if (loaded.refusal)
     return refusedList(raw, `${loaded.refusal} The list is a JSON object with an array of strings under each of ${LIST_KEYS.join(", ")}.`);
@@ -19987,7 +20105,7 @@ function commandOf2(raw) {
     return;
   }
 }
-async function check22(raw, environment = process.env) {
+async function check23(raw, environment = process.env) {
   try {
     return await withDeadline(1e4, async () => inspect16(raw, environment));
   } catch (error) {
@@ -20276,7 +20394,7 @@ async function inspect17(raw, environment) {
   };
   return run2(lex(command, env.known), env, visit6, true);
 }
-async function check23(raw, environment = process.env) {
+async function check24(raw, environment = process.env) {
   try {
     return await inspect17(raw, environment);
   } catch (error) {
@@ -20408,7 +20526,7 @@ var outsideSetting = (flags, allowed) => flags.some((f) => {
   const v = f.value.value;
   return namesOutsideHost(v.slice(v.indexOf("=") + 1), allowed);
 });
-var MENTION2 = /\bv(?:ercel|c)\b|\byard\b/i;
+var MENTION3 = /\bv(?:ercel|c)\b|\byard\b/i;
 var STEP_NAMED = /\byard\b/i;
 var NAMED = /(?:^|[\s=;&|(`'"])v(?:ercel|c)(?=$|[\s;&|)`'"@])/i;
 function readingsOf(args, { flags, takes }, toSub = false) {
@@ -20496,11 +20614,11 @@ function judgeAll(args, fed, allowed) {
     if (!readings)
       return unread;
     for (const reading of readings)
-      verdicts.push(judge7(reading, args.some(unreadable), fed, allowed));
+      verdicts.push(judge8(reading, args.some(unreadable), fed, allowed));
   }
   return verdicts.find((v) => v && !v.production) ?? verdicts.find(Boolean);
 }
-function judge7({ flags, positionals }, unreadWord, fed, allowed) {
+function judge8({ flags, positionals }, unreadWord, fed, allowed) {
   if (flags.some((f) => HELP2.has(f.name)))
     return;
   const [sub, ...rest] = positionals;
@@ -20666,7 +20784,7 @@ function chain(name, args, shell) {
     args = rest.slice(at + 1);
   }
 }
-async function check24(raw, environment = process.env) {
+async function check25(raw, environment = process.env) {
   const {
     cwd,
     tool_input: toolInput,
@@ -20675,7 +20793,7 @@ async function check24(raw, environment = process.env) {
   if (tool !== "Bash" || typeof toolInput?.command !== "string")
     return;
   const command = toolInput.command;
-  if (!MENTION2.test(command.replace(/["'\\]/g, "")))
+  if (!MENTION3.test(command.replace(/["'\\]/g, "")))
     return;
   const allowed = await allowedDomains(environment);
   const verdicts = [];
@@ -21280,7 +21398,7 @@ async function inspect18(raw, environment) {
     }
   }
 }
-async function check25(raw, environment = process.env) {
+async function check26(raw, environment = process.env) {
   try {
     return await eachInput(raw, "no-roster-write", (one) => inspect18(one, environment));
   } catch {
@@ -21454,7 +21572,7 @@ async function inspect19(raw, environment) {
       return refuse15(`a Glob of ${pattern}, which reaches whatsapp/ in the data folder`);
   }
 }
-async function check26(raw, environment = process.env) {
+async function check27(raw, environment = process.env) {
   try {
     return await eachInput(raw, "no-raw-wa", (one) => inspect19(one, environment));
   } catch {
@@ -21547,7 +21665,7 @@ async function gh4(args, cmd, env, local, xargs) {
     ...xargs && !xargs.replace ? [undefined] : []
   ];
   const target = decide2(named.length > 0 ? named : implicitRepos(env, local));
-  return judge8(`gh ${key}`, target, bodies.map((b) => viaXargs(b, xargs)), env);
+  return judge9(`gh ${key}`, target, bodies.map((b) => viaXargs(b, xargs)), env);
 }
 function altText(value) {
   const tail = Math.max(value.value.lastIndexOf(UNKNOWN), value.value.lastIndexOf(READ)) + 1;
@@ -21566,7 +21684,7 @@ async function api4(args, cmd, env, local, xargs) {
     const resolved = await Promise.all(documents.map((d) => resolveText(d, env)));
     if (!resolved.some((d) => d.unknown || COMMENT_MUTATION.test(d.value)))
       return;
-    return judge8("gh api graphql", { guarded: true, label: "a repository named only by a GraphQL node id" }, [...fields.map((f) => f.text), ...inputs], env, INLINE_QUERY);
+    return judge9("gh api graphql", { guarded: true, label: "a repository named only by a GraphQL node id" }, [...fields.map((f) => f.text), ...inputs], env, INLINE_QUERY);
   }
   const path = endpoint.value.replace(/^https?:\/\/[^/]+/i, "").replace(/^\/+/, "").replace(/^api\/v3\//, "").split("?")[0];
   const match = /^repos\/([^/]+)\/([^/]+)\/(.+)$/.exec(path);
@@ -21584,7 +21702,7 @@ async function api4(args, cmd, env, local, xargs) {
     ...fields.filter((f) => marked(f.key) || BODY_KEY.test(f.key)).map((f) => f.text),
     ...await Promise.all(inputs.map((i) => bodyOf2(i, env)))
   ];
-  return judge8(`gh api ${path.replaceAll(UNKNOWN, "*").replaceAll(READ, "*")}`, decide2(candidates), bodies, env);
+  return judge9(`gh api ${path.replaceAll(UNKNOWN, "*").replaceAll(READ, "*")}`, decide2(candidates), bodies, env);
 }
 async function bodyOf2(payload, env) {
   const text = await resolveText(payload, env);
@@ -21621,7 +21739,7 @@ async function curl3(args, cmd, env) {
   if (data.length === 0)
     return;
   const owner = marked(url[1]) ? undefined : { owner: url[1], repo: url[2] };
-  return judge8(`curl to api.github.com/repos/${url[1]}/${url[2]}`, decide2([owner]), await Promise.all(data.map((d) => bodyOf2(d, env))), env);
+  return judge9(`curl to api.github.com/repos/${url[1]}/${url[2]}`, decide2([owner]), await Promise.all(data.map((d) => bodyOf2(d, env))), env);
 }
 function decide2(candidates) {
   if (candidates.length === 0)
@@ -21638,7 +21756,7 @@ function refuse16(what, target, detail, fix) {
 var READABLE2 = "Put the text in the command itself, or write the text to a file with the Write tool first, then run the command again in a call of its own that names that file by its literal absolute path (--body-file /abs/body.md).";
 var INLINE_QUERY = "Write the query and each of its fields in the command itself, not in a variable: gh api graphql -f query='query { viewer { login } }'. For a long one, write it to a file with the Write tool first and pass it by its literal absolute path (-F query=@/abs/query.graphql, -F body=@/abs/body.md).";
 var REWORD = `Write "ship" or "publish step" instead, and "latest version" for a package's newest version, or leave the comment out. For a file or rule whose name holds the word, name it by what it is, such as "the ship rule" or "the comment hook", with its line number; for a patch that holds it, write the patch to a file in your scratchpad, send the PR's worker one SendMessage holding its absolute path and, under it, its whole text, since an auto-end moves your scratch folder to the trash, and say in the comment that a patch went to the author, since gh's \`--attach\` uploads only images and video.`;
-async function judge8(what, target, bodies, env, fix = READABLE2) {
+async function judge9(what, target, bodies, env, fix = READABLE2) {
   if (!target.guarded)
     return;
   const texts = await Promise.all(bodies.map((b) => resolveText(b, env)));
@@ -21670,7 +21788,7 @@ function candidate7(command) {
   const bare = command.replace(/[\\'"]/g, "");
   return command.includes("$'") || GH3.test(bare) && MAYBE_COMMENT.test(bare);
 }
-async function check27(raw, environment = process.env, lists = join24(coreDir(), "lists")) {
+async function check28(raw, environment = process.env, lists = join24(coreDir(), "lists")) {
   const owners = await guardList("no-release-comment", "release-owners", isStrings, [], environment, join24(lists, "release-owners.json"));
   if (owners.refusal)
     return commentCall(subjectOf3(raw)) ? owners.refusal : undefined;
@@ -22099,7 +22217,7 @@ function inspect21(raw, environment, main) {
   line = lexed.commands;
   return run2(lexed, env, visit);
 }
-async function check28(raw, environment = process.env, main = mainCheckout2(resolve16(__CHECKOUT + "/scripts/hooks", "..", ".."))) {
+async function check29(raw, environment = process.env, main = mainCheckout2(resolve16(__CHECKOUT + "/scripts/hooks", "..", ".."))) {
   try {
     return await inspect21(raw, environment, main);
   } catch {
@@ -22120,33 +22238,34 @@ var GUARDS = [
   { factory: true, name: "no-extensions-write", run: (raw, env) => guarded(raw, env) },
   { factory: true, name: "no-false-green", run: (raw, env) => check9(raw, env.SHELL ?? "zsh") },
   { factory: true, name: "no-glm-heavy-path", run: (raw, env) => refusal(raw, env) },
+  { factory: false, name: "no-headed-browser", run: (raw, env) => check12(raw, env) },
   { factory: false, name: "no-headless-login", run: (raw, env) => check10(raw, env) },
-  { factory: true, name: "no-hidden-program", run: (raw, env) => check12(raw, env) },
-  { factory: true, name: "no-kill-by-name", run: (raw) => check13(raw) },
-  { factory: false, name: "no-linear-ticket", run: (raw, env) => check14(raw, env) },
-  { factory: true, name: "no-live-sign-in", run: (raw, env) => check15(raw, env) },
-  { factory: true, name: "no-mac-web-build", run: (raw, env) => check16(raw, env) },
+  { factory: true, name: "no-hidden-program", run: (raw, env) => check13(raw, env) },
+  { factory: true, name: "no-kill-by-name", run: (raw) => check14(raw) },
+  { factory: false, name: "no-linear-ticket", run: (raw, env) => check15(raw, env) },
+  { factory: true, name: "no-live-sign-in", run: (raw, env) => check16(raw, env) },
+  { factory: true, name: "no-mac-web-build", run: (raw, env) => check17(raw, env) },
   { factory: true, name: "no-main-checkout", run: (raw, env) => check8(raw, env) },
-  { factory: false, name: "no-off-palette-label", run: (raw) => check17(raw) },
-  { factory: true, name: "no-ours-merge", run: (raw, env) => check18(raw, env) },
-  { factory: false, name: "no-outside-pr-code", run: (raw, env) => check19(raw, env) },
+  { factory: false, name: "no-off-palette-label", run: (raw) => check18(raw) },
+  { factory: true, name: "no-ours-merge", run: (raw, env) => check19(raw, env) },
+  { factory: false, name: "no-outside-pr-code", run: (raw, env) => check20(raw, env) },
   { factory: true, name: "no-playground-leak", run: (raw, env) => check6(raw, env) },
   { factory: true, name: "no-prepare-write", run: (raw, env) => check4(raw, env) },
-  { factory: true, name: "no-prompt-stop", run: (raw) => check20(raw) },
+  { factory: true, name: "no-prompt-stop", run: (raw) => check21(raw) },
   { factory: true, name: "no-protected-push", run: (raw, env) => check5(raw, env) },
-  { factory: true, name: "no-public-leak", run: (raw, env) => check21(raw, env) },
-  { factory: false, name: "no-raw-delete", run: (raw, env) => check22(raw, env) },
-  { factory: true, name: "no-raw-spawn", run: (raw, env) => check23(raw, env) },
-  { factory: true, name: "no-raw-vercel", run: (raw, env) => check24(raw, env) },
-  { factory: true, name: "no-raw-wa", run: (raw, env) => check26(raw, env) },
-  { factory: false, name: "no-release-comment", run: (raw, env) => check27(raw, env) },
-  { factory: true, name: "no-roster-write", run: (raw, env) => check25(raw, env) },
+  { factory: true, name: "no-public-leak", run: (raw, env) => check22(raw, env) },
+  { factory: false, name: "no-raw-delete", run: (raw, env) => check23(raw, env) },
+  { factory: true, name: "no-raw-spawn", run: (raw, env) => check24(raw, env) },
+  { factory: true, name: "no-raw-vercel", run: (raw, env) => check25(raw, env) },
+  { factory: true, name: "no-raw-wa", run: (raw, env) => check27(raw, env) },
+  { factory: false, name: "no-release-comment", run: (raw, env) => check28(raw, env) },
+  { factory: true, name: "no-roster-write", run: (raw, env) => check26(raw, env) },
   { factory: true, name: "no-stash", run: (raw, env) => check3(raw, env) },
-  { factory: true, name: "no-unslotted-run", run: (raw, env) => check28(raw, env) }
+  { factory: true, name: "no-unslotted-run", run: (raw, env) => check29(raw, env) }
 ];
 var threw = (name, error) => `guards hook: ${name} threw (${error instanceof Error ? error.message : String(error)}), so the call is refused until it runs; report it to your lead.`;
 var late = (names) => `guards hook: ${names.join(", ")} did not answer by its deadline, about ${DEADLINE / 1000} s, inside the runner's 15 s timeout, so the call is refused; split it into smaller calls, or report it to your lead.`;
-async function check29(raw, environment = process.env, guards = GUARDS, wait = DEADLINE) {
+async function check30(raw, environment = process.env, guards = GUARDS, wait = DEADLINE) {
   let factory;
   const verdicts = [];
   const answered = new Set;
@@ -22173,7 +22292,7 @@ async function check29(raw, environment = process.env, guards = GUARDS, wait = D
 }
 async function hook(guards = GUARDS, deadline = DEADLINE) {
   const raw = await input("guards", "guard", deadline);
-  const reason = await check29(raw, process.env, guards, deadline - performance.now());
+  const reason = await check30(raw, process.env, guards, deadline - performance.now());
   if (!reason)
     return 0;
   console.error(reason);
@@ -22183,6 +22302,6 @@ if (import.meta.main)
   process.exit(await hook());
 export {
   GUARDS,
-  check29 as check,
+  check30 as check,
   hook
 };
