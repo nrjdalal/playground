@@ -435,3 +435,30 @@ test("a later PR in prBoard.after keeps 💤 and its own title, and an ETA note 
     "- ⛓️ [#2](https://github.com/acme/app/pull/2) waiting one: about 7:30 am",
   )
 })
+
+test("prBoard.order numbers its open PRs with keycaps, closing up past a merged one, and leads the ready note in that order", () => {
+  const long = "feat: a title long enough to fill the what column and then some more"
+  const card = build(
+    {
+      merged: [],
+      rows: [
+        row({ code: 1234567, n: 1130, title: long, updated: "2026-12-11T23:00:00Z" }),
+        row({ n: 1163, title: long, updated: "2026-12-11T20:00:00Z" }),
+        row({ n: 5, title: "feat: plain", updated: "2026-12-11T21:00:00Z" }),
+      ],
+      ship: null,
+    },
+    { ...CONFIG, order: ["acme/app#1163", "acme/app#1138", "acme/app#1130"] },
+    {},
+    NOW,
+  )
+  const lines = table(card)
+  expect(lines.find((l) => l.includes("#1163"))).toMatch(/^1️⃣ +#1163  a title/)
+  expect(lines.find((l) => l.includes("#1130"))).toMatch(/^2️⃣ +#1130  a title/)
+  expect(lines.find((l) => l.includes("#5 "))).toMatch(/^🟢 +#5  plain/)
+  for (const line of lines) expect(width(line)).toBeLessThanOrEqual(72)
+  expect(width("1️⃣ 🔟")).toBe(5)
+  expect(card.text).toContain(
+    "- 🟢 Ready on your word: 1️⃣ [#1163](https://github.com/acme/app/pull/1163) · 2️⃣ [#1130](https://github.com/acme/app/pull/1130) · [#5](https://github.com/acme/app/pull/5) plain",
+  )
+})
