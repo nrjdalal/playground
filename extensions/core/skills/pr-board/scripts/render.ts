@@ -135,10 +135,10 @@ export const build = (
         ...kids.flatMap((c, i) => walk(c, next, i < kids.length - 1 ? "├ " : "└ ")),
       ]
     }
-    const lead = set.find((r) => chain.includes(r))
+    const earliest = set.find((r) => chain.includes(r))
     const roots = set
-      .filter((r) => r === lead || !parent(r))
-      .map((r) => (r === lead ? chain[0]! : r))
+      .filter((r) => r === earliest || !parent(r))
+      .map((r) => (r === earliest ? chain[0]! : r))
     return [...roots, ...set].flatMap((r) => (placed.has(r) ? [] : walk(r, "", "")))
   }
 

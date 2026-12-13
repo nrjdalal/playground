@@ -6,7 +6,7 @@ import { defineSettings } from "./settings"
 const repo = z.string().regex(/^[A-Za-z0-9-]+\/[A-Za-z0-9._-]+$/, "a repo as owner/name")
 const pr = z.string().regex(/^[A-Za-z0-9-]+\/[A-Za-z0-9._-]+#\d+$/, "a PR as owner/name#number")
 
-// The open-PR board the pr-board skill renders: the Inbox card it edits and the repos and PRs it groups and the merge order it numbers; none until set, so a run only prints.
+// The open-PR board the pr-board skill renders: the Inbox card it edits and the repos and PRs it groups and the merge order it draws as a tree; none until set, so a run only prints.
 export const prBoardSettings = defineSettings({
   "prBoard.card": {
     default: "",
