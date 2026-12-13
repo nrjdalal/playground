@@ -1605,6 +1605,14 @@ describe("a gh api graphql mutation off the hook's list is refused on any reposi
       `gh api graphql -f query='mutation { markPullRequestReadyForReview(input: {pullRequestId: "x"}) { clientMutationId } }'`,
     ],
     [
+      "a discussion's comment",
+      `gh api graphql -f query='mutation($id: ID!, $body: String!) { addDiscussionComment(input: {discussionId: $id, body: $body}) { comment { id } } }' -f id=x -f body=Approved`,
+    ],
+    [
+      "--input's JSON with a discussion's comment",
+      `echo '{"query": "mutation($id: ID!, $body: String!) { addDiscussionComment(input: {discussionId: $id, body: $body}) { comment { id } } }", "variables": {"body": "Approved", "id": "x"}}' | gh api graphql --input -`,
+    ],
+    [
       "--input's JSON with a listed mutation",
       `echo '{"query": "mutation($id: ID!) { resolveReviewThread(input: {threadId: $id}) { clientMutationId } }", "variables": {"id": "x"}}' | gh api graphql --input -`,
     ],

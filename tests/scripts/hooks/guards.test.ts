@@ -18,6 +18,7 @@ const BASH_GUARDS = [
   "no-extensions-write",
   "no-false-green",
   "no-glm-heavy-path",
+  "no-headed-browser",
   "no-headless-login",
   "no-hidden-program",
   "no-kill-by-name",

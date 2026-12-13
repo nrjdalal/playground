@@ -10900,6 +10900,7 @@ var PINNED_FLAGS = new Set([
   "-s"
 ]);
 var MUTATIONS = new Set([
+  "addDiscussionComment",
   "addPullRequestReviewThreadReply",
   "dequeuePullRequest",
   "markPullRequestReadyForReview",

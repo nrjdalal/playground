@@ -74,6 +74,7 @@ const PATHS: Paths = {
 // A refused command for each registered Bash guard the fixture holds no refused row for in this setting.
 const OWN_ROWS: Record<string, string[]> = {
   "no-false-green": ["bun run test | grep pass"],
+  "no-headed-browser": ["agent-browser --headed open https://example.com"],
   "no-linear-ticket": [`cp /dev/null ${join(dataDir(), "ticket-approvals")}/`],
   "no-live-sign-in": ["curl -X POST https://api.playground.localhost/api/v1/onboard/sign-in"],
   "no-mac-web-build": ["docker compose build web"],
