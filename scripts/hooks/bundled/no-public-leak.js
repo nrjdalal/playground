@@ -6648,11 +6648,6 @@ var pathsSettings = defineSettings({
 var repo2 = string2().regex(/^[A-Za-z0-9-]+\/[A-Za-z0-9._-]+$/, "a repo as owner/name");
 var pr = string2().regex(/^[A-Za-z0-9-]+\/[A-Za-z0-9._-]+#\d+$/, "a PR as owner/name#number");
 var prBoardSettings = defineSettings({
-  "prBoard.after": {
-    default: {},
-    description: "PRs the board marks \u26D3\uFE0F, each mapped to the PR it merges after, as owner/name#number to owner/name#number; an entry drops off the board once its target merges or closes.",
-    schema: record(pr, pr)
-  },
   "prBoard.card": {
     default: "",
     description: "The Inbox card the pr-board skill edits in place with the board; empty, its render prints the board and edits nothing.",
@@ -6666,6 +6661,11 @@ var prBoardSettings = defineSettings({
   "prBoard.never": {
     default: [],
     description: "PRs the board lists under do not merge with \uD83D\uDEAB, as owner/name#number, out of the ready line and the ETA lines.",
+    schema: array(pr)
+  },
+  "prBoard.order": {
+    default: [],
+    description: "PRs in the order they should merge, as owner/name#number; the board numbers each live one with a keycap, 1\uFE0F\u20E3 to \uD83D\uDD1F, and the numbers close up once one merges or closes.",
     schema: array(pr)
   },
   "prBoard.repos": {

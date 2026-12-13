@@ -13,9 +13,9 @@ import {
 
 const NOW = new Date("2026-12-12T00:00:00Z")
 const CONFIG: Config = {
-  after: {},
   later: [],
   never: [],
+  order: [],
   repos: ["acme/app"],
   zone: "Asia/Kolkata",
 }
@@ -199,7 +199,7 @@ test("the notes hold the ready line, each ETA, the last ship, today's merges and
   )
   expect(notes).toContain("- ✅ Merged today: [#40](https://github.com/acme/app/pull/40)")
   expect(notes).toMatch(
-    /\n_🟢 ready · 📝 draft · 🟠 in work · ⛓️ after another PR · 💤 later · 🚫 do not merge · code 🟩 to 125 · 🟨 to 250 · 🟧 to 500 · 🟥 over 500 lines_\n?$/,
+    /\n_🟢 ready · 📝 draft · 🟠 in work · 1️⃣ 2️⃣ merge order · 💤 later · 🚫 do not merge · code 🟩 to 125 · 🟨 to 250 · 🟧 to 500 · 🟥 over 500 lines_\n?$/,
   )
 })
 
@@ -359,83 +359,6 @@ test("a fork's head branch takes no PR under it, though it shares a base's name"
   expect(rows[1]).toMatch(/#1  a change/)
 })
 
-test("a PR set to merge after another reads ⛓️ with its target in the what column and the ready line", () => {
-  const card = build(
-    {
-      merged: [],
-      rows: [row({ n: 1130, title: "feat: form pattern" }), row({ n: 1138, title: "fix: web" })],
-      ship: null,
-    },
-    { ...CONFIG, after: { "acme/app#1130": "acme/app#1138" } },
-    {},
-    NOW,
-  )
-  const line = table(card).find((l) => l.includes("#1130"))!
-  expect(line).toMatch(/^⛓️ +#1130  after #1138: form pattern/)
-  expect(width(line)).toBeLessThanOrEqual(72)
-  expect(card.text).toContain(
-    "[#1130](https://github.com/acme/app/pull/1130) after [#1138](https://github.com/acme/app/pull/1138)",
-  )
-})
-
-test("an after entry whose target has merged or closed drops away", () => {
-  const card = build(
-    { merged: [], rows: [row({ n: 1130, title: "feat: form pattern" })], ship: null },
-    { ...CONFIG, after: { "acme/app#1130": "acme/app#1138" } },
-    {},
-    NOW,
-  )
-  const line = table(card).find((l) => l.includes("#1130"))!
-  expect(line).toMatch(/^🟢 +#1130  form pattern/)
-  expect(card.text).toContain("[#1130](https://github.com/acme/app/pull/1130) form pattern")
-})
-
-test("rows in a loop of parents still print once each, as a canary-into-feature PR makes", () => {
-  const card = build(
-    {
-      merged: [],
-      rows: [
-        row({ base: "feat-x", head: "canary", n: 1 }),
-        row({ base: "canary", head: "feat-x", n: 2 }),
-        row({ n: 3 }),
-        row({ n: 4 }),
-      ],
-      ship: null,
-    },
-    CONFIG,
-    {},
-    NOW,
-  )
-  const rows = table(card).slice(3)
-  expect(rows).toHaveLength(4)
-  for (const n of [1, 2, 3, 4]) expect(rows.filter((l) => l.includes(`#${n}  `))).toHaveLength(1)
-})
-
-test("a later PR in prBoard.after keeps 💤 and its own title, and an ETA note shows ⛓️", () => {
-  const card = build(
-    {
-      merged: [],
-      rows: [
-        row({ n: 1, title: "feat: later one" }),
-        row({ draft: true, n: 2, title: "feat: waiting one" }),
-        row({ n: 3 }),
-      ],
-      ship: null,
-    },
-    {
-      ...CONFIG,
-      after: { "acme/app#1": "acme/app#3", "acme/app#2": "acme/app#3" },
-      later: ["acme/app#1"],
-    },
-    { "acme/app#2": "2026-12-12T02:00:00Z" },
-    NOW,
-  )
-  expect(table(card).find((l) => l.includes("#1  "))).toMatch(/^💤 +#1  later one/)
-  expect(card.text).toContain(
-    "- ⛓️ [#2](https://github.com/acme/app/pull/2) waiting one: about 7:30 am",
-  )
-})
-
 test("prBoard.order numbers its open PRs with keycaps, closing up past a merged one, and leads the ready note in that order", () => {
   const long = "feat: a title long enough to fill the what column and then some more"
   const card = build(
@@ -460,5 +383,71 @@ test("prBoard.order numbers its open PRs with keycaps, closing up past a merged 
   expect(width("1️⃣ 🔟")).toBe(5)
   expect(card.text).toContain(
     "- 🟢 Ready on your word: 1️⃣ [#1163](https://github.com/acme/app/pull/1163) · 2️⃣ [#1130](https://github.com/acme/app/pull/1130) · [#5](https://github.com/acme/app/pull/5) plain",
+  )
+})
+
+test("rows in a loop of parents still print once each", () => {
+  const card = build(
+    {
+      merged: [],
+      rows: [
+        row({ base: "y", head: "x", n: 1 }),
+        row({ base: "x", head: "y", n: 2 }),
+        row({ base: "x", n: 3 }),
+      ],
+      ship: null,
+    },
+    CONFIG,
+    {},
+    NOW,
+  )
+  const rows = table(card).slice(3)
+  expect(rows).toHaveLength(3)
+  for (const n of [1, 2, 3]) expect(rows.filter((l) => l.includes(`#${n}  `))).toHaveLength(1)
+})
+
+test("a PR from canary or main into a feature branch parents nothing", () => {
+  const card = build(
+    {
+      merged: [],
+      rows: [
+        row({ base: "feat-x", head: "canary", n: 1, updated: "2026-12-11T20:00:00Z" }),
+        row({ base: "feat-x", head: "main", n: 2, updated: "2026-12-11T21:00:00Z" }),
+        row({ n: 3, updated: "2026-12-11T22:00:00Z" }),
+        row({ base: "main", n: 4, updated: "2026-12-11T23:00:00Z" }),
+      ],
+      ship: null,
+    },
+    CONFIG,
+    {},
+    NOW,
+  )
+  const rows = table(card).slice(3)
+  expect(rows.map((l) => /#(\d+)  ([├└│ ]*)a change/.exec(l)!.slice(1))).toEqual([
+    ["4", ""],
+    ["3", ""],
+    ["2", ""],
+    ["1", ""],
+  ])
+})
+
+test("a later PR in prBoard.order keeps 💤 and takes no number, and an ETA note shows the keycap", () => {
+  const card = build(
+    {
+      merged: [],
+      rows: [
+        row({ n: 1, title: "feat: later one" }),
+        row({ draft: true, n: 2, title: "feat: waiting one" }),
+      ],
+      ship: null,
+    },
+    { ...CONFIG, later: ["acme/app#1"], order: ["acme/app#1", "acme/app#2"] },
+    { "acme/app#2": "2026-12-12T02:00:00Z" },
+    NOW,
+  )
+  expect(table(card).find((l) => l.includes("#1  "))).toMatch(/^💤 +#1  later one/)
+  expect(table(card).find((l) => l.includes("#2  "))).toMatch(/^1️⃣ +#2  waiting one/)
+  expect(card.text).toContain(
+    "- 1️⃣ [#2](https://github.com/acme/app/pull/2) waiting one: about 7:30 am",
   )
 })
