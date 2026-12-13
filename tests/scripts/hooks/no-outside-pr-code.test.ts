@@ -44,8 +44,22 @@ const PRS: Record<string, { author: string; owner: string; ownerType: string }> 
   "acme-owner/widgets#501": { author: "ext-dev", owner: "acme-owner", ownerType: "User" },
   "acme-owner/widgets#502": { author: "acme-owner", owner: "acme-owner", ownerType: "User" },
   "acme-owner/widgets#503": { author: "acme-agent", owner: "acme-owner", ownerType: "User" },
+  "acme-owner/widgets#507": { author: "acme-agent", owner: "acme-owner", ownerType: "User" },
+  "acme-owner/widgets#508": { author: "acme-agent", owner: "acme-owner", ownerType: "User" },
+  "acme-owner/widgets#510": { author: "acme-agent", owner: "acme-owner", ownerType: "User" },
+  "acme-owner/widgets#511": { author: "acme-agent", owner: "acme-owner", ownerType: "User" },
   "other-owner/gadgets#505": { author: "acme-agent", owner: "other-owner", ownerType: "User" },
   "third-owner/kit#506": { author: "acme-agent", owner: "third-owner", ownerType: "User" },
+}
+// each PR's commits by their author's and committer's logins; #511's read fails
+const OWN_COMMIT = { author: "acme-agent", committer: "acme-agent" }
+const COMMITS: Record<string, { author: string | null; committer: string | null }[]> = {
+  "acme-owner/widgets#503": [OWN_COMMIT, OWN_COMMIT],
+  "acme-owner/widgets#507": [OWN_COMMIT, { author: "acme-owner", committer: "acme-owner" }],
+  "acme-owner/widgets#508": [OWN_COMMIT, { author: "acme-agent", committer: "acme-owner" }],
+  "acme-owner/widgets#510": [OWN_COMMIT, { author: "acme-agent", committer: "web-flow" }],
+  "other-owner/gadgets#505": [OWN_COMMIT],
+  "third-owner/kit#506": [OWN_COMMIT],
 }
 // the gh account's login and its push on each repo; third-owner/kit's read fails
 const ACCOUNTS: Record<string, { login: string; push: boolean }> = {
@@ -64,6 +78,10 @@ const SESSIONS: Record<string, string[]> = {
   "s-out-named": [pull("acme-owner/widgets", 501)],
   "s-own": [pull("acme-owner/widgets", 502)],
   "s-pusher": [pull("acme-owner/widgets", 503)],
+  "s-pusher-commits-unread": [pull("acme-owner/widgets", 511)],
+  "s-pusher-foreign-author": [pull("acme-owner/widgets", 507)],
+  "s-pusher-foreign-committer": [pull("acme-owner/widgets", 508)],
+  "s-pusher-web-flow": [pull("acme-owner/widgets", 510)],
   "s-unread": [pull("acme-owner/widgets", 509)],
 }
 
@@ -101,6 +119,7 @@ const EDITED = `${SKILLS}/code-review-loop/scripts/edited.mjs`
 const lookup: Lookup = {
   account: async (repo: string) => ACCOUNTS[repo],
   author: async (repo: string, pr: number) => PRS[`${repo}#${pr}`],
+  commits: async (repo: string, pr: number) => COMMITS[`${repo}#${pr}`],
   holds: (folder: string, entry: string) => HELD[folder]?.includes(entry) ?? false,
   main: MAIN,
   name: async (sessionId: unknown) =>
@@ -978,6 +997,10 @@ describe("no-outside-pr-code reads the session's PRs to choose read mode", () =>
     ["a checker of the owner's own PR", "s-own"],
     ["a checker of an org repo's PR", "s-org"],
     ["a checker of the gh account's own PR on a user's repo where it has push", "s-pusher"],
+    [
+      "a checker of the gh account's own PR whose commit GitHub's web-flow committed",
+      "s-pusher-web-flow",
+    ],
   ])("%s runs the PR's tests as before", async (_, session) => {
     expect(await judge(call("bun test", OUTSIDE, session))).toBeUndefined()
   })
@@ -1007,7 +1030,22 @@ describe("no-outside-pr-code reads the session's PRs to choose read mode", () =>
     [
       "the gh account's own PR whose push the hook cannot read",
       "s-account-unread",
+      "GitHub did not answer for the gh account's push on third-owner/kit",
+    ],
+    [
+      "the gh account's own PR holding a commit another login wrote",
+      "s-pusher-foreign-author",
       "outside author",
+    ],
+    [
+      "the gh account's own PR holding a commit another login committed",
+      "s-pusher-foreign-committer",
+      "outside author",
+    ],
+    [
+      "the gh account's own PR whose commits the hook cannot read",
+      "s-pusher-commits-unread",
+      "GitHub did not answer for acme-owner/widgets#511's commits",
     ],
     ["a PR the hook cannot read", "s-unread", "GitHub did not answer for acme-owner/widgets#509"],
     ["no PR on its row", "s-none", "bun scripts/roster.ts set <this session's name> pr=<pull url>"],
@@ -1115,6 +1153,7 @@ describe("no-outside-pr-code's live lookup", () => {
       ...live(environment),
       account: lookup.account,
       author: lookup.author,
+      commits: lookup.commits,
       prsOf: async () => [pull("acme-owner/widgets", 501)],
     }
     const judgeHere = (command: string) => check(call(command), as("reviewer"), machine)
@@ -1134,6 +1173,7 @@ describe("no-outside-pr-code's live lookup", () => {
       ...live(environment),
       account: lookup.account,
       author: lookup.author,
+      commits: lookup.commits,
       prsOf: async () => [pull("acme-owner/widgets", 501)],
     }
     expect(
@@ -1261,7 +1301,7 @@ describe("no-outside-pr-code's live lookup", () => {
     const script = join(data, "read.ts")
     await Bun.write(
       script,
-      `import { live } from ${JSON.stringify(hook)}\nconst lookup = live(process.env)\nconst reads = []\nfor (const repo of ["acme-owner/widgets", "acme-owner/widgets", "other-owner/gadgets", "third-owner/kit"]) reads.push((await lookup.account(repo)) ?? "none")\nconsole.log(JSON.stringify(reads))\n`,
+      `import { live } from ${JSON.stringify(hook)}\nconst lookup = live(process.env)\nconst reads = []\nfor (const repo of ["acme-owner/widgets", "acme-owner/widgets", "other-owner/gadgets", "third-owner/kit", "third-owner/kit"]) reads.push((await lookup.account(repo)) ?? "none")\nconsole.log(JSON.stringify(reads))\n`,
     )
     const child = Bun.spawnSync([process.execPath, script], {
       cwd: data,
@@ -1272,9 +1312,39 @@ describe("no-outside-pr-code's live lookup", () => {
       { login: "acme-agent", push: true },
       { login: "acme-agent", push: false },
       "none",
+      "none",
     ])
-    // the second read of acme-owner/widgets comes from the kept file, so three repos cost two calls each
+    // the second reads of acme-owner/widgets and of third-owner/kit's 404, a failure kept, come from the kept files, so three repos cost two calls each
     expect((await Bun.file(join(data, "calls")).text()).length).toBe(6)
+  })
+
+  test("a PR's commits are read from gh with --paginate and kept, and a failed read or a list of 250 is undefined", async () => {
+    const data = join(scratch, "commits")
+    const bin = join(data, "bin")
+    mkdirSync(bin, { recursive: true })
+    const row = '{"author":"acme-agent","committer":"web-flow"}'
+    await Bun.write(
+      join(bin, "gh"),
+      `#!/bin/sh\nprintf x >> "${data}/calls"\n[ "$2" = --paginate ] || exit 3\ncase "$3" in\n  repos/acme-owner/widgets/pulls/503/commits*) echo '${row}'; echo '{"author":null,"committer":"acme-agent"}' ;;\n  repos/acme-owner/widgets/pulls/520/commits*) i=0; while [ $i -lt 250 ]; do echo '${row}'; i=$((i+1)); done ;;\n  *) echo 'gh: Not Found (HTTP 404)' >&2; exit 1 ;;\nesac\n`,
+    )
+    chmodSync(join(bin, "gh"), 0o755)
+    const hook = join(import.meta.dir, "../../../scripts/hooks/no-outside-pr-code.ts")
+    const script = join(data, "read.ts")
+    await Bun.write(
+      script,
+      `import { live } from ${JSON.stringify(hook)}\nconst lookup = live(process.env)\nconst reads = []\nfor (const n of [503, 503, 520, 521]) reads.push((await lookup.commits("acme-owner/widgets", n)) ?? "none")\nconsole.log(JSON.stringify(reads))\n`,
+    )
+    const child = Bun.spawnSync([process.execPath, script], {
+      cwd: data,
+      env: { ...environment, PATH: `${bin}:/usr/bin:/bin`, PLAYGROUND_DATA_DIR: data },
+    })
+    const listed = [
+      { author: "acme-agent", committer: "web-flow" },
+      { author: null, committer: "acme-agent" },
+    ]
+    expect(JSON.parse(child.stdout.toString())).toEqual([listed, listed, "none", "none"])
+    // the second read of #503 comes from the kept file
+    expect((await Bun.file(join(data, "calls")).text()).length).toBe(3)
   })
 
   test("a failure younger than github.pollMinutes is kept, read from the policy", async () => {

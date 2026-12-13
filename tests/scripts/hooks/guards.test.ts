@@ -228,7 +228,7 @@ describe("guards runs no-outside-pr-code", () => {
   const ready = Promise.all([
     Bun.write(
       join(scratch, "data", "hook-outside-pr", "acme-owner__widgets__account.json"),
-      JSON.stringify({ login: "acme-agent", push: false, readAt: Date.now() }),
+      JSON.stringify({ readAt: Date.now(), value: { login: "acme-agent", push: false } }),
     ),
     ...Object.entries(PRS).map(([n, pr]) =>
       Bun.write(

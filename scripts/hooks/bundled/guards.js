@@ -19137,7 +19137,7 @@ var DEVICES = new Set(["/dev/null", "/dev/stderr", "/dev/stdout"]);
 var UNIQ_VALUED = new Set(["--check-chars", "--skip-chars", "--skip-fields", "-f", "-s", "-w"]);
 var writer = ({ op, target }) => [">", ">>", ">|", "<>"].includes(op) || op === ">&" && !/^(?:\d+|-)$/.test(target?.value ?? "");
 var GITHUB_URL2 = /^(?:https:\/\/github\.com\/|git@github\.com:)[\w.-]+\/[\w.-]+?(?:\.git)?$/;
-var unread4 = (repo, n) => `GitHub did not answer for ${repo}#${n}, so the hook counts it as an outside author's PR until a read of it succeeds. It reads again on the first call once the github rule's poll interval (github.pollMinutes, 5 minutes by default) has passed since the failed read.`;
+var unread4 = (what) => `GitHub did not answer for ${what}, so the hook counts the PR as an outside author's until a read of it succeeds. It reads again on the first call once the github rule's poll interval (github.pollMinutes, 5 minutes by default) has passed since the failed read.`;
 var REASONS = {
   none: "its roster row names no PR, so the hook cannot rule out an outside author's code. A row written before spawn.sh required a checker's --pr <pull url> has none; its worker or lead names the PR it serves from the main checkout: bun scripts/roster.ts set <this session's name> pr=<pull url>. An extension item's reviewer has no PR and stays in read mode: read each revision with playground ext show <scope> <kind> <key> --rev <sha> piped into jq (.content.files, .content.body), and say in the verdict that the item was read, not run.",
   outside: "it serves an outside author's PR, whose tests, scripts and installs run that author's code on this machine. Read the PR instead: the Read, Grep and Glob tools, gh pr diff, git diff and git show <rev> in the clone, and move a clone with no node_modules (a fresh one, never an installed one, whose git hooks would run) with git fetch and git checkout --detach. Score on the PR's own GitHub checks, and say in the verdict that its code was read, not run."
@@ -19383,11 +19383,14 @@ async function readMode(sessionId, lookup) {
   for (const { number, repo } of prs) {
     const pr = await lookup.author(repo, number);
     if (!pr)
-      return unread4(repo, number);
+      return unread4(`${repo}#${number}`);
     if (pr.ownerType !== "User" || pr.author.toLowerCase() === pr.owner.toLowerCase())
       continue;
     const account = await lookup.account(repo);
-    if (!account?.push || account.login.toLowerCase() !== pr.author.toLowerCase())
+    if (!account)
+      return unread4(`the gh account's push on ${repo}`);
+    const ours = (login) => login?.toLowerCase() === account.login.toLowerCase();
+    if (!account.push || !ours(pr.author))
       return REASONS.outside;
   }
 }
@@ -19457,8 +19460,18 @@ async function output(argv) {
     clearTimeout(timer);
   }
 }
+async function ghText(argv) {
+  const once = await output(argv);
+  if (once.text !== undefined || /HTTP 4\d\d/.test(once.error))
+    return once.text;
+  return (await Bun.sleep(1000).then(() => output(argv))).text;
+}
 var isPr = (read) => typeof read === "object" && read !== null && ["author", "owner", "ownerType"].every((key) => typeof read[key] === "string");
-var isAccount = (read) => typeof read.login === "string" && typeof read.push === "boolean";
+var areCommits = (read) => Array.isArray(read) && read.every((row) => typeof row === "object" && row !== null && ["author", "committer"].every((key) => {
+  const login = row[key];
+  return login === null || typeof login === "string";
+}));
+var isAccount = (read) => typeof read === "object" && read !== null && typeof read.login === "string" && typeof read.push === "boolean";
 var firstLine = (script) => {
   try {
     return readFileSync8(script, "utf8").split(`
@@ -19513,28 +19526,29 @@ function live2(environment) {
     const settings = read?.settings ?? { schemaVersion: 1, values: {} };
     return ruleSettings.get(settings, "github.pollMinutes") * 60000;
   };
+  const keptFor = async (file, valid, read) => {
+    try {
+      const kept = await Bun.file(file).json();
+      const at = kept.readAt ?? kept.failedAt;
+      if (typeof at === "number" && Date.now() - at < await pollMs())
+        return valid(kept.value) ? kept.value : undefined;
+    } catch {}
+    let value;
+    try {
+      value = await read();
+    } catch {}
+    try {
+      mkdirSync4(cache, { recursive: true });
+      await Bun.write(file, JSON.stringify(value === undefined ? { failedAt: Date.now() } : { readAt: Date.now(), value }));
+    } catch {}
+    return value;
+  };
   return {
-    account: async (repo) => {
-      const file = join21(cache, `${repo.replace("/", "__")}__account.json`);
-      try {
-        const kept = await Bun.file(file).json();
-        const at = kept.readAt ?? kept.failedAt;
-        if (typeof at === "number" && Date.now() - at < await pollMs())
-          return isAccount(kept) ? { login: kept.login, push: kept.push } : undefined;
-      } catch {}
-      let login;
-      let push;
-      try {
-        login = (await output(["gh", "api", "user", "--jq", ".login"])).text;
-        push = (await output(["gh", "api", `repos/${repo}`, "--jq", ".permissions.push"])).text;
-      } catch {}
-      const read = login && (push === "true" || push === "false") ? { login, push: push === "true" } : undefined;
-      try {
-        mkdirSync4(cache, { recursive: true });
-        await Bun.write(file, JSON.stringify(read ? { ...read, readAt: Date.now() } : { failedAt: Date.now() }));
-      } catch {}
-      return read;
-    },
+    account: (repo) => keptFor(join21(cache, `${repo.replace("/", "__")}__account.json`), isAccount, async () => {
+      const login = await ghText(["gh", "api", "user", "--jq", ".login"]);
+      const push = await ghText(["gh", "api", `repos/${repo}`, "--jq", ".permissions.push"]);
+      return login && (push === "true" || push === "false") ? { login, push: push === "true" } : undefined;
+    }),
     author: async (repo, pr) => {
       const file = join21(cache, `${repo.replace("/", "__")}__${pr}.json`);
       try {
@@ -19545,9 +19559,7 @@ function live2(environment) {
           return;
       } catch {}
       const jq = "{author: .user.login, owner: .base.repo.owner.login, ownerType: .base.repo.owner.type}";
-      const argv = ["gh", "api", `repos/${repo}/pulls/${pr}`, "--jq", jq];
-      const once = await output(argv);
-      const text = once.text ?? (/HTTP 4\d\d/.test(once.error) ? undefined : (await Bun.sleep(1000).then(() => output(argv))).text);
+      const text = await ghText(["gh", "api", `repos/${repo}/pulls/${pr}`, "--jq", jq]);
       let read;
       try {
         read = text ? JSON.parse(text) : undefined;
@@ -19558,6 +19570,14 @@ function live2(environment) {
       } catch {}
       return isPr(read) ? read : undefined;
     },
+    commits: (repo, pr) => keptFor(join21(cache, `${repo.replace("/", "__")}__${pr}__commits.json`), areCommits, async () => {
+      const jq = ".[] | {author: .author.login, committer: .committer.login}";
+      const url = `repos/${repo}/pulls/${pr}/commits?per_page=100`;
+      const text = await ghText(["gh", "api", "--paginate", url, "--jq", jq]);
+      const rows = text?.split(`
+`).map((line) => JSON.parse(line));
+      return areCommits(rows) && rows.length > 0 && rows.length < 250 ? rows : undefined;
+    }),
     holds: (folder, entry) => existsSync10(join21(folder, entry)),
     main: mainCheckout2(process.cwd()),
     name: async (sessionId) => {
