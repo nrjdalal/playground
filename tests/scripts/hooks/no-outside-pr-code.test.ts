@@ -43,16 +43,27 @@ const PRS: Record<string, { author: string; owner: string; ownerType: string }> 
   "acme-org/tools#504": { author: "colleague-dev", owner: "acme-org", ownerType: "Organization" },
   "acme-owner/widgets#501": { author: "ext-dev", owner: "acme-owner", ownerType: "User" },
   "acme-owner/widgets#502": { author: "acme-owner", owner: "acme-owner", ownerType: "User" },
+  "acme-owner/widgets#503": { author: "acme-agent", owner: "acme-owner", ownerType: "User" },
+  "other-owner/gadgets#505": { author: "acme-agent", owner: "other-owner", ownerType: "User" },
+  "third-owner/kit#506": { author: "acme-agent", owner: "third-owner", ownerType: "User" },
+}
+// the gh account's login and its push on each repo; third-owner/kit's read fails
+const ACCOUNTS: Record<string, { login: string; push: boolean }> = {
+  "acme-owner/widgets": { login: "acme-agent", push: true },
+  "other-owner/gadgets": { login: "acme-agent", push: false },
 }
 const SESSIONS: Record<string, string[]> = {
   "s-issue": ["https://github.com/acme-owner/widgets/issues/77"],
   "s-item": ["acme-owner/skill/triage"],
+  "s-account-unread": [pull("third-owner/kit", 506)],
   "s-mixed": [pull("acme-owner/widgets", 502), pull("acme-owner/widgets", 501)],
+  "s-no-push": [pull("other-owner/gadgets", 505)],
   "s-none": [],
   "s-org": [pull("acme-org/tools", 504)],
   "s-out": [pull("acme-owner/widgets", 501)],
   "s-out-named": [pull("acme-owner/widgets", 501)],
   "s-own": [pull("acme-owner/widgets", 502)],
+  "s-pusher": [pull("acme-owner/widgets", 503)],
   "s-unread": [pull("acme-owner/widgets", 509)],
 }
 
@@ -88,6 +99,7 @@ const CLONED = `${SKILLS}/zz-evil`
 const EDITED = `${SKILLS}/code-review-loop/scripts/edited.mjs`
 
 const lookup: Lookup = {
+  account: async (repo: string) => ACCOUNTS[repo],
   author: async (repo: string, pr: number) => PRS[`${repo}#${pr}`],
   holds: (folder: string, entry: string) => HELD[folder]?.includes(entry) ?? false,
   main: MAIN,
@@ -965,6 +977,7 @@ describe("no-outside-pr-code reads the session's PRs to choose read mode", () =>
   test.each([
     ["a checker of the owner's own PR", "s-own"],
     ["a checker of an org repo's PR", "s-org"],
+    ["a checker of the gh account's own PR on a user's repo where it has push", "s-pusher"],
   ])("%s runs the PR's tests as before", async (_, session) => {
     expect(await judge(call("bun test", OUTSIDE, session))).toBeUndefined()
   })
@@ -985,6 +998,17 @@ describe("no-outside-pr-code reads the session's PRs to choose read mode", () =>
 
   test.each([
     ["one outside PR among its PRs", "s-mixed", "outside author"],
+    ["a stranger's PR on a user's repo where the gh account has push", "s-out", "outside author"],
+    [
+      "the gh account's own PR on a user's repo where it has no push",
+      "s-no-push",
+      "outside author",
+    ],
+    [
+      "the gh account's own PR whose push the hook cannot read",
+      "s-account-unread",
+      "outside author",
+    ],
     ["a PR the hook cannot read", "s-unread", "GitHub did not answer for acme-owner/widgets#509"],
     ["no PR on its row", "s-none", "bun scripts/roster.ts set <this session's name> pr=<pull url>"],
     [
@@ -1089,6 +1113,7 @@ describe("no-outside-pr-code's live lookup", () => {
     await Bun.write(join(embedded, "config"), "[diff]\n\texternal = ./run.sh\n")
     const machine = {
       ...live(environment),
+      account: lookup.account,
       author: lookup.author,
       prsOf: async () => [pull("acme-owner/widgets", 501)],
     }
@@ -1107,6 +1132,7 @@ describe("no-outside-pr-code's live lookup", () => {
     symlinkSync(join(evil, "sub"), join(base, "link"))
     const machine = {
       ...live(environment),
+      account: lookup.account,
       author: lookup.author,
       prsOf: async () => [pull("acme-owner/widgets", 501)],
     }
@@ -1220,6 +1246,35 @@ describe("no-outside-pr-code's live lookup", () => {
       failed: "number",
       read: "none",
     })
+  })
+
+  test("the gh account's login and push are read from gh and kept for the poll interval, and a failed read is undefined", async () => {
+    const data = join(scratch, "account")
+    const bin = join(data, "bin")
+    mkdirSync(bin, { recursive: true })
+    await Bun.write(
+      join(bin, "gh"),
+      `#!/bin/sh\nprintf x >> "${data}/calls"\ncase "$2" in\n  user) echo acme-agent ;;\n  repos/acme-owner/widgets) echo true ;;\n  repos/other-owner/gadgets) echo false ;;\n  *) echo 'gh: Not Found (HTTP 404)' >&2; exit 1 ;;\nesac\n`,
+    )
+    chmodSync(join(bin, "gh"), 0o755)
+    const hook = join(import.meta.dir, "../../../scripts/hooks/no-outside-pr-code.ts")
+    const script = join(data, "read.ts")
+    await Bun.write(
+      script,
+      `import { live } from ${JSON.stringify(hook)}\nconst lookup = live(process.env)\nconst reads = []\nfor (const repo of ["acme-owner/widgets", "acme-owner/widgets", "other-owner/gadgets", "third-owner/kit"]) reads.push((await lookup.account(repo)) ?? "none")\nconsole.log(JSON.stringify(reads))\n`,
+    )
+    const child = Bun.spawnSync([process.execPath, script], {
+      cwd: data,
+      env: { ...environment, PATH: `${bin}:/usr/bin:/bin`, PLAYGROUND_DATA_DIR: data },
+    })
+    expect(JSON.parse(child.stdout.toString())).toEqual([
+      { login: "acme-agent", push: true },
+      { login: "acme-agent", push: true },
+      { login: "acme-agent", push: false },
+      "none",
+    ])
+    // the second read of acme-owner/widgets comes from the kept file, so three repos cost two calls each
+    expect((await Bun.file(join(data, "calls")).text()).length).toBe(6)
   })
 
   test("a failure younger than github.pollMinutes is kept, read from the policy", async () => {

@@ -30,9 +30,12 @@ import {
 
 type Environment = Record<string, string | undefined>
 type Pr = { author: string; owner: string; ownerType: string }
+type Account = { login: string; push: boolean }
 
 // What the hook reads off the machine and GitHub, a seam its tests fill with made-up sessions and PRs.
 export type Lookup = {
+  // the gh account's login and whether it has push on the repo, undefined when either read fails
+  account: (repo: string) => Promise<Account | undefined>
   author: (repo: string, pr: number) => Promise<Pr | undefined>
   holds: (
     folder: string,
@@ -578,6 +581,9 @@ const isPr = (read: unknown): read is Pr =>
     (key) => typeof (read as Record<string, unknown>)[key] === "string",
   )
 
+const isAccount = (read: Partial<Account>): read is Account =>
+  typeof read.login === "string" && typeof read.push === "boolean"
+
 // A script's first line, or undefined when it cannot be read.
 const firstLine = (script: string): string | undefined => {
   try {
@@ -628,7 +634,7 @@ export function trackedIn(main: string, script: string): boolean {
   )
 }
 
-// The machine's own lookup: the session's roster row by its registry name, and a PR's author by gh, kept in the data folder since it never changes; a read that fails is kept for the github rule's poll interval, so a PR GitHub cannot answer costs one call each interval and a checker waits minutes, not an hour.
+// The machine's own lookup: the session's roster row by its registry name, a PR's author by gh, kept in the data folder since it never changes, and the gh account's login and push on a repo, kept for the github rule's poll interval since push can change; a read that fails is kept for that interval too, so a PR GitHub cannot answer costs one call each interval and a checker waits minutes, not an hour.
 export function live(environment: Environment): Lookup {
   const data = dataDirOf(environment)
   const cache = join(data, "hook-outside-pr")
@@ -639,6 +645,32 @@ export function live(environment: Environment): Lookup {
     return ruleSettings.get(settings, "github.pollMinutes") * 60_000
   }
   return {
+    account: async (repo) => {
+      const file = join(cache, `${repo.replace("/", "__")}__account.json`)
+      try {
+        const kept = (await Bun.file(file).json()) as Partial<Account> & {
+          failedAt?: number
+          readAt?: number
+        }
+        const at = kept.readAt ?? kept.failedAt
+        if (typeof at === "number" && Date.now() - at < (await pollMs()))
+          return isAccount(kept) ? { login: kept.login, push: kept.push } : undefined
+      } catch {}
+      const login = (await output(["gh", "api", "user", "--jq", ".login"])).text
+      const push = (await output(["gh", "api", `repos/${repo}`, "--jq", ".permissions.push"])).text
+      const read =
+        login && (push === "true" || push === "false")
+          ? { login, push: push === "true" }
+          : undefined
+      try {
+        mkdirSync(cache, { recursive: true })
+        await Bun.write(
+          file,
+          JSON.stringify(read ? { ...read, readAt: Date.now() } : { failedAt: Date.now() }),
+        )
+      } catch {}
+      return read
+    },
     author: async (repo, pr) => {
       const file = join(cache, `${repo.replace("/", "__")}__${pr}.json`)
       try {

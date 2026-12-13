@@ -9595,6 +9595,7 @@ async function output(argv) {
   }
 }
 var isPr = (read) => typeof read === "object" && read !== null && ["author", "owner", "ownerType"].every((key) => typeof read[key] === "string");
+var isAccount = (read) => typeof read.login === "string" && typeof read.push === "boolean";
 var firstLine = (script) => {
   try {
     return readFileSync4(script, "utf8").split(`
@@ -9650,6 +9651,23 @@ function live(environment) {
     return ruleSettings.get(settings, "github.pollMinutes") * 60000;
   };
   return {
+    account: async (repo) => {
+      const file = join6(cache, `${repo.replace("/", "__")}__account.json`);
+      try {
+        const kept = await Bun.file(file).json();
+        const at = kept.readAt ?? kept.failedAt;
+        if (typeof at === "number" && Date.now() - at < await pollMs())
+          return isAccount(kept) ? { login: kept.login, push: kept.push } : undefined;
+      } catch {}
+      const login = (await output(["gh", "api", "user", "--jq", ".login"])).text;
+      const push = (await output(["gh", "api", `repos/${repo}`, "--jq", ".permissions.push"])).text;
+      const read = login && (push === "true" || push === "false") ? { login, push: push === "true" } : undefined;
+      try {
+        mkdirSync(cache, { recursive: true });
+        await Bun.write(file, JSON.stringify(read ? { ...read, readAt: Date.now() } : { failedAt: Date.now() }));
+      } catch {}
+      return read;
+    },
     author: async (repo, pr) => {
       const file = join6(cache, `${repo.replace("/", "__")}__${pr}.json`);
       try {
