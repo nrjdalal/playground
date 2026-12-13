@@ -1,10 +1,10 @@
 #!/usr/bin/env bun
 // idle_sessions.ts [hours]: live sessions that run with nothing to do, with each one's measured Claude spend over the last N hours (default 1).
-// Ported from ~/.playground/ops/optimizer/idle_sessions.py; a session's PRs are its roster pr and prs list, its worker's, every open one on its branch and every one its transcript links, so a checker serving a second PR is never listed while that one is open.
+// Ported from ~/.playground/ops/optimizer/idle_sessions.py; a session's PRs are its roster pr and prs list, its worker's, every open one on its branch and every one its transcript links; a checker serving a second PR on its prs list is never listed while that one is open, and checker-pr-done reads its own PRs alone, never its worker's.
 // Flags, from Claude's session registry (live pid, status, statusUpdatedAt), roster.json and GitHub REST reads per PR (an open PR cached 5 minutes, a merged or closed one for good):
 // Every flag needs 10+ minutes not busy, so a session finishing a step is never listed, but checker-pr-done on a checker whose status reads `idle`, which messages keep waking. ops-tick's auto-end beat ends what auto_end.ts takes of it.
 //   checker-worker-gone  a reviewer or tester whose worker has no live session and is not coming back (comingBack), with no open PR a live worker serves among its PRs
-//   checker-pr-done      a reviewer or tester whose PRs are all merged or closed
+//   checker-pr-done      a reviewer or tester whose own PRs are all merged or closed, never reading its worker's unless it has none of its own
 //   checker-nothing      a reviewer or tester not busy for 30+ minutes whose every PR head carries its verdict or is closed
 //   worker-prs-done      a worker whose roster holds a pr, whose PRs are all merged or closed, and whose /pull/ PR that closed last merged
 //   worker-pr-closed     a worker whose /pull/ PR that closed last closed unmerged; its lead is asked to reassign or end it
@@ -254,11 +254,11 @@ export async function collect(input: CollectInput): Promise<Row[]> {
       const states = await Promise.all(prs.map((url) => prState(url)))
       const open = states.flatMap((s, i) => (s?.state === "open" ? [prs[i]] : []))
       // A checker is kept while one of its own roster prs is open and was active under the last day, even with the row's worker paused and gone; a PR only a transcript links keeps none.
-      const own = new Set(roster[name]?.prs ?? [])
+      const listed = new Set(roster[name]?.prs ?? [])
       const active = prs.some((url, i) => {
         const s = states[i]
         return (
-          own.has(url) &&
+          listed.has(url) &&
           s?.state === "open" &&
           s.updatedAt !== undefined &&
           now - Date.parse(s.updatedAt) / 1000 < RECENT_S
@@ -302,10 +302,9 @@ export async function collect(input: CollectInput): Promise<Row[]> {
         donePr = PR_URL.exec(prs[newest] ?? "")?.[2]
         if (states[newest]?.state === "merged") sha = states[newest]?.mergeSha
       }
-      const done = decides.every((i) => {
-        const s = states[i]
-        return s !== null && (s?.state === "merged" || s?.state === "closed")
-      })
+      const done = decides.every(
+        (i) => states[i]?.state === "merged" || states[i]?.state === "closed",
+      )
       // The PR that closed last names the how alone: a worker whose last close was a close is kept and its lead asked, not ended.
       const how = newest !== undefined && states[newest]?.state === "merged" ? "merged" : "closed"
       // A worker only while its roster holds a pr: one with none sits between chores, since assign clears it.
