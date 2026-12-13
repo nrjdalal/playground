@@ -294,3 +294,40 @@ test("a board of 70 rows keeps its links within ask's cap of 200, every row's nu
   for (let n = 1; n <= 70; n++)
     expect(Object.values(card.links).some((map) => map[`#${n}`]?.endsWith(`/pull/${n}`))).toBe(true)
 })
+
+test("a stacked PR sits under its parent with a tree glyph, a child's child one level deeper", () => {
+  const long = "feat: a stacked change long enough to fill the what column"
+  const card = build(
+    {
+      merged: [],
+      rows: [
+        row({ n: 14, updated: "2026-12-11T23:30:00Z" }),
+        row({ head: "p", n: 10, title: long, updated: "2026-12-11T20:00:00Z" }),
+        row({
+          base: "p",
+          code: 300,
+          draft: true,
+          head: "c1",
+          n: 11,
+          title: long,
+          updated: "2026-12-11T23:50:00Z",
+        }),
+        row({ base: "c1", n: 12, title: long, updated: "2026-12-11T22:00:00Z" }),
+        row({ base: "p", n: 13, title: long, updated: "2026-12-11T21:00:00Z" }),
+      ],
+      ship: null,
+    },
+    CONFIG,
+    {},
+    NOW,
+  )
+  const lines = table(card)
+  const rows = lines.slice(3)
+  expect(rows).toHaveLength(5)
+  expect(rows[0]).toMatch(/#14  a change/)
+  expect(rows[1]).toMatch(/#10  a stacked/)
+  expect(rows[2]).toMatch(/^📝 +#11  ├ a stacked.*🟧  300  5:20 am  review 5\/5$/)
+  expect(rows[3]).toMatch(/#12  │ └ a stacked/)
+  expect(rows[4]).toMatch(/#13  └ a stacked/)
+  for (const line of lines) expect(width(line)).toBeLessThanOrEqual(72)
+})
