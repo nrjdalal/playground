@@ -192,7 +192,8 @@ Done when your plan names the hook script, whether it is on `origin/main`, and t
   `role.ts`'s read of the session names still runs `setting.ts` in a process of its own, and keeps a fresh install's names when that read fails.
   The refused-forms harness (`tests/scripts/hooks/refused-forms/`) runs each bundle from a scratch checkout no `node_modules` reaches and holds it to its source's verdict on every row.
   A headless scan run from outside the checkout exports `PLAYGROUND_REPO` as the factory's checkout and passes `--settings` naming that checkout's `scripts/factory-settings.json`, so its guards run rather than exit 0: the board scan's loop takes the checkout from `beat.py`'s `checkout()`, the end-of-day scan's `scan.sh` from its own path.
-  Four factory hooks act for every session: session-state writes every session's state, since the Dashboard is to show them all, no-off-palette-label guards every session's labels, since the label rule covers any label, no-desktop-owner-app guards every session's agent-desktop calls, since the owner's pointer and apps are the same whichever session drives them,
+  These factory hooks act for every session: session-state writes every session's state, since the Dashboard is to show them all, no-off-palette-label guards every session's labels, since the label rule covers any label, no-desktop-owner-app guards every session's agent-desktop calls, since the owner's pointer and apps are the same whichever session drives them,
+  no-headed-browser guards every session's agent-browser and playwright calls, since a headed window opens on the owner's screen whichever session opens it,
   and no-raw-delete guards every session's deletes, since a delete is final whoever runs it.
   Every other factory hook acts for a factory session alone, `PLAYGROUND_ROLE` or else its name in Claude Code's registry, placed by the roster's `kind` for that name and then by the factory's names (`scripts/hooks/role.ts`), so a session the owner opens in the factory's checkout passes them untouched.
   Claude Code loads project settings from the session's own folder alone, so a factory session restored where they lack the hooks (another checkout, an older one, a subfolder) is respawned with its settings (playbook's SPAWN.md, Role and settings), and `scripts/ops/up.py --sessions`, which reads each session's command line and its own folder's `.claude/settings.json`, names each one.
@@ -1007,6 +1008,22 @@ Done when your plan names the hook script, whether it is on `origin/main`, and t
   So are a client fed its input by a pipe or by `mysql`'s `source`, a recursive reader other than those above, a checkout more than 4 folders below a recursive read, a path built by arithmetic, and a file a program's inline code opens, and a glob or brace past its 200-match or 64-alternative cap leaves its further paths unchecked.
   A database URL in a container runner's own words (an `-e` value) goes unchecked once a client word follows, tracked as its own follow-up issue.
 
+## no-headed-browser
+
+- Browser tests run headless (the `ui-verify` skill): `scripts/hooks/no-headed-browser.ts`, run on Bash by [guards](#guards) and acting for every session, refuses a `playwright` call that carries `--headed` or `--headed=<value>`, and an `agent-browser` call that opens a headed window, a closed list of three forms:
+  `--headed` or `--headed=<value>` (`--headed false` and `--headed=false` run, which agent-browser's `--help` reads as headless),
+  `AGENT_BROWSER_HEADED` set to anything but empty, `false` or `0` in any case and untrimmed, as agent-browser reads it (a prefix, `env`, an `export` earlier in the line, or the session's own environment),
+  and `--extension` or `AGENT_BROWSER_EXTENSIONS` with no `--headless=new` or `--headless` among the items of the last `--args` (else `AGENT_BROWSER_ARGS`),
+  split as agent-browser splits them, at a line break and at a comma before spaces or tabs and `--`, since agent-browser keeps the last `--args` and an extension session launches headed without the flag (measured, `ui-verify`).
+  A headless call runs: a bare `agent-browser open <url>`, `playwright test`, `AGENT_BROWSER_HEADED=0`, an extension session given `--args "--headless=new"`, and a call that names either only as text another program takes (a commit message, a comment's body).
+  A headed window opens only on the owner's yes, so no flag frees a call: its refusal names the route, a lead's Inbox decision, on whose yes the owner runs the command with the `!` prefix in the dispatcher's terminal window, which runs outside the hooks.
+  It reads both behind `env` and the other wrappers `scripts/hooks/shell.ts` knows, `npx`, `bunx`, `bun x`, `bash -c`, `eval`, `run-slot.sh --` and `find`'s `-exec`, `-execdir`, `-ok` and `-okdir`, each with the assignments and wrappers before it,
+  and refuses what it cannot read in a call that names either: a word built from a substitution or from a variable it cannot hold, a program in a variable, arguments xargs appends, and one of those `AGENT_BROWSER_` values it cannot read.
+  A variable the line sets once at its top level reads as its value (`steadyNames` in `scripts/hooks/steady.ts`), so `S=me; agent-browser --session $S open <url>` runs and `F=--headed; agent-browser $F open <url>` is refused.
+  A text hook leaves open a config file's `headed` or `extensions` (`~/.agent-browser/config.json`, `./agent-browser.json`, `--config`), a `batch` command's words, `--cdp` or `--auto-connect` to an open browser,
+  a Playwright config's `headless: false` or `channel: "chrome"`, Playwright's own windows (`--debug`, `--ui`, `codegen`, `open` and `PWDEBUG=1`), and either run from a script file or an interpreter's code.
+  It fails open on a call it cannot parse, and its tests are in `bun run test:file tests/scripts/hooks` too.
+
 ## no-headless-login
 
 - A factory session's headless `claude -p` (or `--print`) runs on the session's own account and carries its role: `scripts/hooks/no-headless-login.ts`, run on Bash by [guards](#guards) and acting for a factory session alone (`scripts/hooks/role.ts`), refuses one whose command sets no `CLAUDE_CODE_OAUTH_TOKEN` for it, as a prefix, through `env` or by an `export` earlier in the command,
@@ -1441,7 +1458,7 @@ Done when your plan names the hook script, whether it is on `origin/main`, and t
     It fills gh's placeholders as gh does (`placeholderRE` in gh's `pkg/cmd/api/api.go`), in the endpoint and in every field, a `-f` field too though gh fills a `-F` one alone: `{owner}`, `{repo}` and `{branch}`, and `:owner`, `:repo` and `:branch` up to a word boundary, the repository from `GH_REPO` and the folder's remotes, the branch from the folder's checked-out branch,
     read before the call runs as a push's is.
     A `{branch}` it cannot read counts as either branch: a folder it cannot place, an earlier command that may switch the branch, a `GIT_` variable, or no branch checked out.
-  - `gh api graphql`, its path read as a REST path is, in any letter case, whose query runs a mutation `MUTATIONS` in the hook does not list, on any repository, since a node id names none: it lists the mutations the sessions' own calls run, a thread's reply and resolve, a comment's minimize, a draft's ready mark and a merge queue's dequeue.
+  - `gh api graphql`, its path read as a REST path is, in any letter case, whose query runs a mutation `MUTATIONS` in the hook does not list, on any repository, since a node id names none: it lists the mutations the sessions' own calls run, a discussion's comment, a thread's reply and resolve, a comment's minimize, a draft's ready mark and a merge queue's dequeue.
     It reads each mutation's top-level fields past strings, comments and aliases, and refuses a fragment there, and a query it cannot read: an open string or brace, or an `--input` that is no JSON object.
     A merge or ref mutation (no-prepare-write's `REF_MOVE`) names `bun run pr:merge <n>` and `git push` as the routes; any other names the route to add it, a PR to `MUTATIONS` ruled as a gated line.
     That refusal also queues one line to the dispatcher in the outbox (`queueLine` in `packages/scripts/src/stuck-alert.ts`, job `hook-refusal`), so a step that needs a new mutation gets a ruling at once; a queue write that fails or takes past `TELL_MS`, 1 s, leaves the refusal as it was.
