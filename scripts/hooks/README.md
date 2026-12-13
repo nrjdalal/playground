@@ -1344,7 +1344,10 @@ Done when your plan names the hook script, whether it is on `origin/main`, and t
 - A reviewer or tester reads an outside author's PR and leaves its code unrun, since its tests, scripts and installs would run that author's code on this machine.
   `scripts/hooks/no-outside-pr-code.ts` puts a session role.ts places as a `reviewer` or `tester` in read mode, its sub-agents included (they carry its session id, `PLAYGROUND_ROLE` and hooks), while its roster row serves an outside PR or names none.
   It finds the row by the session's registry name, the same read role.ts makes, and takes its PRs from the row's `pr` and the pull URLs in its `prs`.
-  A PR is outside when its author is not the repo's owner on a repo a user owns, read once with `gh api repos/<repo>/pulls/<n>` and kept in the data folder (`hook-outside-pr/`).
+  A PR is outside when, on a repo a user owns, its author is neither the repo's owner nor the gh account itself with push there.
+  Its author is read once with `gh api repos/<repo>/pulls/<n>` and kept in the data folder (`hook-outside-pr/`).
+  For a PR whose author is not the owner, the gh account's login (`gh api user`) and its push (`gh api repos/<repo>`, `.permissions.push`) are read from GitHub, never from a kept list, and kept beside it for the poll interval below, since push can change; a read of either that fails counts as outside.
+  So on another user's repo, the gh account's own PR where it has push is inside, its build and tests run as usual, and every other PR there is in read mode, scored from its author's verify script and that script's full output at the head.
   A read that fails without GitHub's 4xx answer (a network error, a 5xx) is made once more after a second, so one blip holds no session in read mode; a PR it still cannot read counts as outside, and the failure is kept for the **github** rule's poll interval, `github.pollMinutes` (5 minutes by default), read from the policy at each kept failure,
   so the first call after that interval reads the PR again; the reason names the PR and when it is read again.
   An org repo's PRs are its colleagues', so a checker of those, or of the owner's own PRs, runs them as before.
