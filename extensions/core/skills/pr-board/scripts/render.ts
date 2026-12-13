@@ -97,21 +97,31 @@ export const build = (
   const later = listed.filter((r) => config.later.includes(keyOf(r)))
   const never = listed.filter((r) => config.never.includes(keyOf(r)))
   const live = (r: Row) => !later.includes(r) && !never.includes(r)
-  // An after entry holds while its target is still open, so it drops away once that PR merges or closes.
-  const after = (r: Row) => board.rows.find((p) => keyOf(p) === config.after[keyOf(r)])
-  // A PR whose base is another listed PR's head sits under it with a tree glyph, one level deeper per link, so it takes no place of its own in the date order.
+  // A live row's after entry holds while its target is still open, so it drops away once that PR merges or closes.
+  const waits = new Map(
+    listed.filter(live).flatMap((r) => {
+      const to = board.rows.find((p) => keyOf(p) === config.after[keyOf(r)])
+      return to ? [[r, to] as const] : []
+    }),
+  )
+  const shown = (r: Row) => (waits.has(r) ? "⛓️" : state(r, config.repos))
+  // A PR whose base is another listed PR's head sits under it with a tree glyph, one level deeper per link, so it takes no place of its own in the date order; rows in a loop of parents, which no root reaches, still print once each.
   const stacked = (set: Row[]): [Row, string][] => {
     const parent = (r: Row) =>
       set.find((p) => p !== r && !p.fork && p.repo === r.repo && p.head === r.base)
+    const placed = new Set<Row>()
     const walk = (r: Row, lead: string, glyph: string): [Row, string][] => {
-      const kids = set.filter((c) => parent(c) === r)
+      placed.add(r)
+      const kids = set.filter((c) => !placed.has(c) && parent(c) === r)
       const next = lead + (glyph === "├ " ? "│ " : glyph && "  ")
       return [
         [r, lead + glyph],
         ...kids.flatMap((c, i) => walk(c, next, i < kids.length - 1 ? "├ " : "└ ")),
       ]
     }
-    return set.filter((r) => !parent(r)).flatMap((r) => walk(r, "", ""))
+    return [...set.filter((r) => !parent(r)), ...set].flatMap((r) =>
+      placed.has(r) ? [] : walk(r, "", ""),
+    )
   }
 
   const W = Math.max(5, ...listed.map((r) => `#${r.n}`.length))
@@ -134,9 +144,10 @@ export const build = (
     const keyed: [string, string][] = []
     // A row's links sit under its number and label together, words its line alone holds, so one number in two repos keeps each row's own; its label links nothing, the number already opening the PR.
     const line = ([r, glyph]: [Row, string], st: string) => {
-      const to = after(r)
+      const to = waits.get(r)
       const label =
-        glyph + cut(`${to ? `after #${to.n}: ` : ""}${what(r)}`, whatWidth - glyph.length)
+        glyph +
+        cut(`${to ? `after #${to.n}: ` : ""}${what(r)}`, Math.max(2, whatWidth - glyph.length))
       const key = `#${r.n}  ${label.padEnd(whatWidth)}`
       links[key] = {
         [`#${r.n}`]: urlOf(r),
@@ -150,7 +161,7 @@ export const build = (
     for (const repo of recent) {
       lines.push("", group(repo, by.get(repo)!.length, repo))
       for (const [r, glyph] of stacked(by.get(repo)!.filter(live)))
-        lines.push(line([r, glyph], after(r) ? "⛓️" : state(r, config.repos)))
+        lines.push(line([r, glyph], shown(r)))
     }
     for (const [name, set, st] of [
       ["later", later, "💤"],
@@ -178,12 +189,11 @@ export const build = (
     .sort((a, b) => b.mergedAt.localeCompare(a.mergedAt))
   const notes = [
     ready.length &&
-      `- 🟢 Ready on your word: ${ready.map((r) => `${link(r)} ${after(r) ? `after ${link(after(r)!)}` : short(r)}`).join(" · ")}`,
+      `- 🟢 Ready on your word: ${ready.map((r) => `${link(r)} ${waits.has(r) ? `after ${link(waits.get(r)!)}` : short(r)}`).join(" · ")}`,
     ...listed
       .filter((r) => live(r) && etas[keyOf(r)] && state(r, config.repos) !== "🟢")
       .map(
-        (r) =>
-          `- ${state(r, config.repos)} ${link(r)} ${short(r)}: about ${when(etas[keyOf(r)]!, now, zone)}`,
+        (r) => `- ${shown(r)} ${link(r)} ${short(r)}: about ${when(etas[keyOf(r)]!, now, zone)}`,
       ),
     board.ship &&
       `- 🚀 Last ship: [${board.ship.name}](${board.ship.url}), ${when(board.ship.at, now, zone)}`,

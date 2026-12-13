@@ -389,3 +389,49 @@ test("an after entry whose target has merged or closed drops away", () => {
   expect(line).toMatch(/^🟢 +#1130  form pattern/)
   expect(card.text).toContain("[#1130](https://github.com/acme/app/pull/1130) form pattern")
 })
+
+test("rows in a loop of parents still print once each, as a canary-into-feature PR makes", () => {
+  const card = build(
+    {
+      merged: [],
+      rows: [
+        row({ base: "feat-x", head: "canary", n: 1 }),
+        row({ base: "canary", head: "feat-x", n: 2 }),
+        row({ n: 3 }),
+        row({ n: 4 }),
+      ],
+      ship: null,
+    },
+    CONFIG,
+    {},
+    NOW,
+  )
+  const rows = table(card).slice(3)
+  expect(rows).toHaveLength(4)
+  for (const n of [1, 2, 3, 4]) expect(rows.filter((l) => l.includes(`#${n}  `))).toHaveLength(1)
+})
+
+test("a later PR in prBoard.after keeps 💤 and its own title, and an ETA note shows ⛓️", () => {
+  const card = build(
+    {
+      merged: [],
+      rows: [
+        row({ n: 1, title: "feat: later one" }),
+        row({ draft: true, n: 2, title: "feat: waiting one" }),
+        row({ n: 3 }),
+      ],
+      ship: null,
+    },
+    {
+      ...CONFIG,
+      after: { "acme/app#1": "acme/app#3", "acme/app#2": "acme/app#3" },
+      later: ["acme/app#1"],
+    },
+    { "acme/app#2": "2026-12-12T02:00:00Z" },
+    NOW,
+  )
+  expect(table(card).find((l) => l.includes("#1  "))).toMatch(/^💤 +#1  later one/)
+  expect(card.text).toContain(
+    "- ⛓️ [#2](https://github.com/acme/app/pull/2) waiting one: about 7:30 am",
+  )
+})
