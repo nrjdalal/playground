@@ -83,8 +83,8 @@ const SESSIONS: Record<string, string[]> = {
   "s-pusher": [pull("acme-owner/widgets", 503)],
   "s-pusher-commits-unread": [pull("acme-owner/widgets", 511)],
   "s-pusher-foreign-author": [pull("acme-owner/widgets", 507)],
-  "s-pusher-head-unread": [pull("acme-owner/widgets", 512)],
   "s-pusher-foreign-committer": [pull("acme-owner/widgets", 508)],
+  "s-pusher-head-unread": [pull("acme-owner/widgets", 512)],
   "s-pusher-web-flow": [pull("acme-owner/widgets", 510)],
   "s-unread": [pull("acme-owner/widgets", 509)],
 }
@@ -1056,7 +1056,7 @@ describe("no-outside-pr-code reads the session's PRs to choose read mode", () =>
     [
       "the gh account's own PR whose head git ls-remote cannot read",
       "s-pusher-head-unread",
-      "GitHub did not answer for acme-owner/widgets#512's head through git ls-remote",
+      "GitHub did not answer for acme-owner/widgets#512's head through git ls-remote, so the hook counts the PR as an outside author's until a read of it succeeds. It reads the head again on the next call.",
     ],
     ["a PR the hook cannot read", "s-unread", "GitHub did not answer for acme-owner/widgets#509"],
     ["no PR on its row", "s-none", "bun scripts/roster.ts set <this session's name> pr=<pull url>"],
@@ -1374,7 +1374,7 @@ describe("no-outside-pr-code's live lookup", () => {
     const sha = "b".repeat(40)
     await Bun.write(
       join(bin, "git"),
-      `#!/bin/sh\n[ "$1" = ls-remote ] || exit 3\ncase "$2 $3" in\n  "https://github.com/acme-owner/widgets refs/pull/503/head") printf '${sha}\\trefs/pull/503/head\\n' ;;\n  "https://github.com/acme-owner/widgets refs/pull/530/head") sleep 10 ;;\n  *) echo 'fatal: unable to access' >&2; exit 128 ;;\nesac\n`,
+      `#!/bin/sh\n[ "$1" = ls-remote ] || exit 3\ncase "$2 $3" in\n  "https://github.com/acme-owner/widgets refs/pull/503/head") printf '${sha}\\trefs/pull/503/head\\n' ;;\n  "https://github.com/acme-owner/widgets refs/pull/530/head") exec sleep 10 ;;\n  *) echo 'fatal: unable to access' >&2; exit 128 ;;\nesac\n`,
     )
     chmodSync(join(bin, "git"), 0o755)
     const hook = join(import.meta.dir, "../../../scripts/hooks/no-outside-pr-code.ts")
@@ -1391,7 +1391,7 @@ describe("no-outside-pr-code's live lookup", () => {
     expect([ok.head, slow.head, failed.head]).toEqual([sha, "none", "none"])
     // the slow read ends at the timeout, well before the stub's 10 s
     expect(slow.ms).toBeGreaterThanOrEqual(HEAD_TIMEOUT_MS - 100)
-    expect(slow.ms).toBeLessThan(HEAD_TIMEOUT_MS + 2000)
+    expect(slow.ms).toBeLessThan(9000)
   })
 
   test("a failure younger than github.pollMinutes is kept, read from the policy", async () => {

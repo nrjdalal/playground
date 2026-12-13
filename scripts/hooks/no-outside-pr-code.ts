@@ -192,14 +192,17 @@ const writer = ({ op, target }: { op: string; target?: Word }): boolean =>
   [">", ">>", ">|", "<>"].includes(op) || (op === ">&" && !/^(?:\d+|-)$/.test(target?.value ?? ""))
 const GITHUB_URL = /^(?:https:\/\/github\.com\/|git@github\.com:)[\w.-]+\/[\w.-]+?(?:\.git)?$/
 
-// Read mode's reason, by why the session is in it; a PR GitHub did not answer for names when the hook reads it again.
-const unread = (what: string) =>
-  `GitHub did not answer for ${what}, so the hook counts the PR as an outside author's until a read of it succeeds. It reads again on the first call once the github rule's poll interval (github.pollMinutes, 5 minutes by default) has passed since the failed read.`
+// Read mode's reason, by why the session is in it; a PR GitHub did not answer for names when the hook reads it again: a kept failure after the poll interval, the head, which is never kept, on the next call.
+const unread = (
+  what: string,
+  again = "It reads again on the first call once the github rule's poll interval (github.pollMinutes, 5 minutes by default) has passed since the failed read.",
+) =>
+  `GitHub did not answer for ${what}, so the hook counts the PR as an outside author's until a read of it succeeds. ${again}`
 const READ_INSTEAD =
   "Read the PR instead: the Read, Grep and Glob tools, gh pr diff, git diff and git show <rev> in the clone, and move a clone with no node_modules (a fresh one, never an installed one, whose git hooks would run) with git fetch and git checkout --detach. Score on the PR's own GitHub checks, and say in the verdict that its code was read, not run."
 const REASONS = {
-  none: "its roster row names no PR, so the hook cannot rule out an outside author's code. A row written before spawn.sh required a checker's --pr <pull url> has none; its worker or lead names the PR it serves from the main checkout: bun scripts/roster.ts set <this session's name> pr=<pull url>. An extension item's reviewer has no PR and stays in read mode: read each revision with playground ext show <scope> <kind> <key> --rev <sha> piped into jq (.content.files, .content.body), and say in the verdict that the item was read, not run.",
   foreign: `it serves the gh account's own PR, but a commit on it is one GitHub attributes to another login, whose tests, scripts and installs would run that login's code on this machine. ${READ_INSTEAD}`,
+  none: "its roster row names no PR, so the hook cannot rule out an outside author's code. A row written before spawn.sh required a checker's --pr <pull url> has none; its worker or lead names the PR it serves from the main checkout: bun scripts/roster.ts set <this session's name> pr=<pull url>. An extension item's reviewer has no PR and stays in read mode: read each revision with playground ext show <scope> <kind> <key> --rev <sha> piped into jq (.content.files, .content.body), and say in the verdict that the item was read, not run.",
   outside: `it serves an outside author's PR, whose tests, scripts and installs run that author's code on this machine. ${READ_INSTEAD}`,
 }
 
@@ -509,7 +512,11 @@ export async function readMode(sessionId: unknown, lookup: Lookup): Promise<stri
     if (!account.push || !ours(pr.author)) return REASONS.outside
     // a collaborator with push, or the owner through "allow edits by maintainers", can push to our branch, so every commit on it is ours too, read again whenever its head moves
     const head = await lookup.head(repo, number)
-    if (!head) return unread(`${repo}#${number}'s head through git ls-remote`)
+    if (!head)
+      return unread(
+        `${repo}#${number}'s head through git ls-remote`,
+        "It reads the head again on the next call.",
+      )
     const commits = await lookup.commits(repo, number, head)
     if (!commits)
       return unread(`${repo}#${number}'s commits at its head, or listed 250, the most it lists`)
@@ -579,8 +586,12 @@ export async function check(
 }
 
 // A program's output when it exits 0 within the timeout, else its error text; the race ends the wait even when a child the program started holds its output open
-async function output(argv: string[], timeoutMs = 5000): Promise<{ error: string; text?: string }> {
-  const child = Bun.spawn(argv, { stderr: "pipe", stdout: "pipe" })
+async function output(
+  argv: string[],
+  timeoutMs = 5000,
+  env?: Record<string, string | undefined>,
+): Promise<{ error: string; text?: string }> {
+  const child = Bun.spawn(argv, { env, stderr: "pipe", stdout: "pipe" })
   let timer: ReturnType<typeof setTimeout> | undefined
   const late = new Promise<{ error: string }>((done) => {
     timer = setTimeout(() => {
@@ -785,7 +796,10 @@ export function live(environment: Environment): Lookup {
     head: async (repo, pr) => {
       const url = `https://github.com/${repo}`
       const argv = ["git", "ls-remote", url, `refs/pull/${pr}/head`]
-      const { text } = await output(argv, HEAD_TIMEOUT_MS).catch(() => ({ text: undefined }))
+      const { text } = await output(argv, HEAD_TIMEOUT_MS, {
+        ...environment,
+        GIT_TERMINAL_PROMPT: "0",
+      }).catch(() => ({ text: undefined }))
       const sha = text?.split(/\s/)[0]
       return sha && /^[0-9a-f]{40}$/.test(sha) ? sha : undefined
     },

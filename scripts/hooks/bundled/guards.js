@@ -19137,11 +19137,11 @@ var DEVICES = new Set(["/dev/null", "/dev/stderr", "/dev/stdout"]);
 var UNIQ_VALUED = new Set(["--check-chars", "--skip-chars", "--skip-fields", "-f", "-s", "-w"]);
 var writer = ({ op, target }) => [">", ">>", ">|", "<>"].includes(op) || op === ">&" && !/^(?:\d+|-)$/.test(target?.value ?? "");
 var GITHUB_URL2 = /^(?:https:\/\/github\.com\/|git@github\.com:)[\w.-]+\/[\w.-]+?(?:\.git)?$/;
-var unread4 = (what) => `GitHub did not answer for ${what}, so the hook counts the PR as an outside author's until a read of it succeeds. It reads again on the first call once the github rule's poll interval (github.pollMinutes, 5 minutes by default) has passed since the failed read.`;
+var unread4 = (what, again = "It reads again on the first call once the github rule's poll interval (github.pollMinutes, 5 minutes by default) has passed since the failed read.") => `GitHub did not answer for ${what}, so the hook counts the PR as an outside author's until a read of it succeeds. ${again}`;
 var READ_INSTEAD = "Read the PR instead: the Read, Grep and Glob tools, gh pr diff, git diff and git show <rev> in the clone, and move a clone with no node_modules (a fresh one, never an installed one, whose git hooks would run) with git fetch and git checkout --detach. Score on the PR's own GitHub checks, and say in the verdict that its code was read, not run.";
 var REASONS = {
-  none: "its roster row names no PR, so the hook cannot rule out an outside author's code. A row written before spawn.sh required a checker's --pr <pull url> has none; its worker or lead names the PR it serves from the main checkout: bun scripts/roster.ts set <this session's name> pr=<pull url>. An extension item's reviewer has no PR and stays in read mode: read each revision with playground ext show <scope> <kind> <key> --rev <sha> piped into jq (.content.files, .content.body), and say in the verdict that the item was read, not run.",
   foreign: `it serves the gh account's own PR, but a commit on it is one GitHub attributes to another login, whose tests, scripts and installs would run that login's code on this machine. ${READ_INSTEAD}`,
+  none: "its roster row names no PR, so the hook cannot rule out an outside author's code. A row written before spawn.sh required a checker's --pr <pull url> has none; its worker or lead names the PR it serves from the main checkout: bun scripts/roster.ts set <this session's name> pr=<pull url>. An extension item's reviewer has no PR and stays in read mode: read each revision with playground ext show <scope> <kind> <key> --rev <sha> piped into jq (.content.files, .content.body), and say in the verdict that the item was read, not run.",
   outside: `it serves an outside author's PR, whose tests, scripts and installs run that author's code on this machine. ${READ_INSTEAD}`
 };
 function real3(path) {
@@ -19396,7 +19396,7 @@ async function readMode(sessionId, lookup) {
       return REASONS.outside;
     const head = await lookup.head(repo, number);
     if (!head)
-      return unread4(`${repo}#${number}'s head through git ls-remote`);
+      return unread4(`${repo}#${number}'s head through git ls-remote`, "It reads the head again on the next call.");
     const commits = await lookup.commits(repo, number, head);
     if (!commits)
       return unread4(`${repo}#${number}'s commits at its head, or listed 250, the most it lists`);
@@ -19458,8 +19458,8 @@ async function check20(raw, environment = process.env, lookup = live2(environmen
     return;
   return `no-outside-pr-code hook keeps this reviewer or tester in read mode, which runs only reads, git's fetch, clone and detached checkout, gh, and a skill's scripts the main checkout tracks unchanged, and writes a file only into a folder already in its own scratch or scratchpad (make the folder in one call, then write in the next), outside any git folder: ${why}`;
 }
-async function output(argv, timeoutMs = 5000) {
-  const child = Bun.spawn(argv, { stderr: "pipe", stdout: "pipe" });
+async function output(argv, timeoutMs = 5000, env) {
+  const child = Bun.spawn(argv, { env, stderr: "pipe", stdout: "pipe" });
   let timer;
   const late = new Promise((done) => {
     timer = setTimeout(() => {
@@ -19607,7 +19607,10 @@ function live2(environment) {
     head: async (repo, pr) => {
       const url = `https://github.com/${repo}`;
       const argv = ["git", "ls-remote", url, `refs/pull/${pr}/head`];
-      const { text } = await output(argv, HEAD_TIMEOUT_MS).catch(() => ({ text: undefined }));
+      const { text } = await output(argv, HEAD_TIMEOUT_MS, {
+        ...environment,
+        GIT_TERMINAL_PROMPT: "0"
+      }).catch(() => ({ text: undefined }));
       const sha = text?.split(/\s/)[0];
       return sha && /^[0-9a-f]{40}$/.test(sha) ? sha : undefined;
     },
