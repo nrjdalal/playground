@@ -105,7 +105,6 @@ export const build = (
     listed.some((r) => live(r) && keyOf(r) === key),
   )
   const rank = (r: Row) => (order.includes(keyOf(r)) ? order.indexOf(keyOf(r)) : order.length)
-  const shown = (r: Row) => state(r, config.repos)
   // A PR whose base is another listed PR's head sits under it with a tree glyph, one level deeper per link, so it takes no place of its own in the date order; rows in a loop of parents, which no root reaches, still print once each.
   // The order's rows sit together at the place of the first of them in the date order, each later one a child of the first, ahead of its stack children, so the same tree lines join them.
   const stacked = (set: Row[]): [Row, string][] => {
@@ -135,10 +134,10 @@ export const build = (
         ...kids.flatMap((c, i) => walk(c, next, i < kids.length - 1 ? "├ " : "└ ")),
       ]
     }
-    const earliest = set.find((r) => chain.includes(r))
+    const first = set.find((r) => chain.includes(r))
     const roots = set
-      .filter((r) => r === earliest || !parent(r))
-      .map((r) => (r === earliest ? chain[0]! : r))
+      .filter((r) => r === first || !parent(r))
+      .map((r) => (r === first ? chain[0]! : r))
     return [...roots, ...set].flatMap((r) => (placed.has(r) ? [] : walk(r, "", "")))
   }
 
@@ -176,7 +175,7 @@ export const build = (
     for (const repo of recent) {
       lines.push("", group(repo, by.get(repo)!.length, repo))
       for (const [r, glyph] of stacked(by.get(repo)!.filter(live)))
-        lines.push(line([r, glyph], shown(r)))
+        lines.push(line([r, glyph], state(r, config.repos)))
     }
     for (const [name, set, st] of [
       ["later", later, "💤"],
@@ -208,7 +207,8 @@ export const build = (
     ...listed
       .filter((r) => live(r) && etas[keyOf(r)] && state(r, config.repos) !== "🟢")
       .map(
-        (r) => `- ${shown(r)} ${link(r)} ${short(r)}: about ${when(etas[keyOf(r)]!, now, zone)}`,
+        (r) =>
+          `- ${state(r, config.repos)} ${link(r)} ${short(r)}: about ${when(etas[keyOf(r)]!, now, zone)}`,
       ),
     board.ship &&
       `- 🚀 Last ship: [${board.ship.name}](${board.ship.url}), ${when(board.ship.at, now, zone)}`,
