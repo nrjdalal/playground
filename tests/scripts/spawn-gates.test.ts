@@ -58,6 +58,9 @@ describe("the capacity gate refuses and spawns nothing", () => {
       expect(r.code).not.toBe(0)
       expect(placing(r)).toEqual([])
       expect(r.err).toContain(`PLAYGROUND_LOAD_MULT is ${mult}`)
+      expect(capacityLog(r).at(-1).readings).toEqual(
+        expect.objectContaining({ load1: 1, load5: 2, load_gate: 2, load_mult: mult }),
+      )
     }
   })
 
