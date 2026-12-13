@@ -38,6 +38,30 @@ describe("unknownHints", () => {
     ])
   })
 
+  // 2.1.300 to 2.1.337 follow each string with the next entry's header byte, then \0: "…immediately:\0" and "…them now \0"
+  test("a known hint followed by a string table's header byte and \\0, as 2.1.300 to 2.1.337 hold it, is known", () => {
+    const bin = bytes(`\0${NOW}:\0Press up to edit queued messages \0`)
+    expect(unknownHints(bin)).toEqual({ found: 2, unknown: [] })
+  })
+
+  test('a "Press up to" string with no queue in it is no queue hint', () => {
+    const bin = bytes(`\0Your message "hi" was taken back. Press up to find its text.\0${NOW}\0`)
+    expect(unknownHints(bin)).toEqual({ found: 1, unknown: [] })
+  })
+
+  // the string table keeps a string holding a character past Latin-1 as UTF-16LE
+  test("a hint stored as UTF-16LE is read too", () => {
+    const wide = Buffer.from(
+      `Press up to edit queued messages … Enter to send them now\0`,
+      "utf16le",
+    )
+    const bin = Buffer.concat([Buffer.from(`\0Press up to edit queued messages\0`, "latin1"), wide])
+    expect(unknownHints(bin)).toEqual({
+      found: 2,
+      unknown: ["Press up to edit queued messages … Enter to send them now"],
+    })
+  })
+
   test("a binary with no queue hint finds none", () => {
     expect(unknownHints(bytes("claude"))).toEqual({ found: 0, unknown: [] })
   })
