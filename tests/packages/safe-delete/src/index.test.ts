@@ -1203,6 +1203,10 @@ describe("worktreeRefusal", () => {
     expect(worktreeRefusal(wt, roots, holders)).toContain("k3m9qa-reviewer")
     rosterOf("https://github.com/o/r/pull/3721")
     expect(worktreeRefusal(wt, roots, { ...holders, ownPr: 3721 })).toContain("k3m9qa-reviewer")
+    // a fork's clone reviews its upstream's PRs, so any remote's repo counts
+    git(roots.main, "remote", "add", "upstream", "git@github.com:x/fork.git")
+    rosterOf("https://github.com/x/fork/pull/3699")
+    expect(worktreeRefusal(wt, roots, holders)).toContain("k3m9qa-reviewer")
   })
 
   // PG-2154: a checker serves every PR in its prs list, so a PR there holds the clone as its pr does, and --pr lifts it the same way
