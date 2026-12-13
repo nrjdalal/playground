@@ -19522,8 +19522,12 @@ function live2(environment) {
         if (typeof at === "number" && Date.now() - at < await pollMs())
           return isAccount(kept) ? { login: kept.login, push: kept.push } : undefined;
       } catch {}
-      const login = (await output(["gh", "api", "user", "--jq", ".login"])).text;
-      const push = (await output(["gh", "api", `repos/${repo}`, "--jq", ".permissions.push"])).text;
+      let login;
+      let push;
+      try {
+        login = (await output(["gh", "api", "user", "--jq", ".login"])).text;
+        push = (await output(["gh", "api", `repos/${repo}`, "--jq", ".permissions.push"])).text;
+      } catch {}
       const read = login && (push === "true" || push === "false") ? { login, push: push === "true" } : undefined;
       try {
         mkdirSync4(cache, { recursive: true });

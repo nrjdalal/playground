@@ -549,6 +549,7 @@ const guardsOf = (
       const environment = { HOME: home, PATH: "/usr/bin:/bin", PLAYGROUND_ROLE: "reviewer" }
       return c.outsidePrCode(raw, environment, {
         ...live(environment),
+        account: async () => undefined,
         author: async () => OUTSIDE_PR,
         main: PATHS.MAIN,
         prsOf: async () => ["https://github.com/acme-owner/widgets/pull/501"],
