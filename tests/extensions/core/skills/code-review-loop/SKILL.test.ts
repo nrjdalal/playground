@@ -691,7 +691,12 @@ describe("code-review-loop runs the touched tests as the sandbox and the repo al
 
   // #1280: read mode refuses an item reviewer's export and its git init, add and commit, so each revision is read from ext show
   test("an extension item's fresh read reads each revision from ext show", async () => {
-    const text = await last()
+    expect(await last()).toContain(
+      "For an extension item, follow [EXTENSION-ITEMS.md](references/EXTENSION-ITEMS.md) in place of a clone.",
+    )
+    const text = await Bun.file(
+      join(root, "extensions/core/skills/code-review-loop/references/EXTENSION-ITEMS.md"),
+    ).text()
     expect(text).toContain(
       "`playground ext show <scope> <kind> <key> --rev <sha> | jq -r '.content.files | keys[]'`",
     )
