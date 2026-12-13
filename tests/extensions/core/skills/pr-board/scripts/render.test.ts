@@ -12,12 +12,19 @@ import {
 } from "../../../../../../extensions/core/skills/pr-board/scripts/render"
 
 const NOW = new Date("2026-12-12T00:00:00Z")
-const CONFIG: Config = { later: [], never: [], repos: ["acme/app"], zone: "Asia/Kolkata" }
+const CONFIG: Config = {
+  later: [],
+  never: [],
+  order: [],
+  repos: ["acme/app"],
+  zone: "Asia/Kolkata",
+}
 
 const row = (over: Partial<Row>): Row => ({
   base: "canary",
   code: 10,
   draft: false,
+  fork: false,
   head: `branch-${over.n ?? 1}`,
   last: "review 5/5",
   lastUrl: "https://github.com/acme/app/pull/1#issuecomment-1",
@@ -35,7 +42,8 @@ const row = (over: Partial<Row>): Row => ({
 
 const table = (card: Card): string[] => card.text.split("```")[1]!.trim().split("\n")
 
-test("width counts an emoji as 2, a variation selector as 0 and an ellipsis as 1", () => {
+test("width counts an emoji as 2, a variation selector as 0, an ellipsis and a tree glyph as 1", () => {
+  expect(width("├│└")).toBe(3)
   expect(width("ab")).toBe(2)
   expect(width("🟢 #1")).toBe(5)
   expect(width("⬛️ x")).toBe(4)
@@ -191,7 +199,7 @@ test("the notes hold the ready line, each ETA, the last ship, today's merges and
   )
   expect(notes).toContain("- ✅ Merged today: [#40](https://github.com/acme/app/pull/40)")
   expect(notes).toMatch(
-    /\n_🟢 ready · 📝 draft · 🟠 in work · 💤 later · 🚫 do not merge · code 🟩 to 125 · 🟨 to 250 · 🟧 to 500 · 🟥 over 500 lines_\n?$/,
+    /\n_🟢 ready · 📝 draft · 🟠 in work · 1️⃣ 2️⃣ merge order · 💤 later · 🚫 do not merge · code 🟩 to 125 · 🟨 to 250 · 🟧 to 500 · 🟥 over 500 lines_\n?$/,
   )
 })
 
@@ -293,4 +301,153 @@ test("a board of 70 rows keeps its links within ask's cap of 200, every row's nu
   expect(total).toBeLessThanOrEqual(200)
   for (let n = 1; n <= 70; n++)
     expect(Object.values(card.links).some((map) => map[`#${n}`]?.endsWith(`/pull/${n}`))).toBe(true)
+})
+
+test("a stacked PR sits under its parent with a tree glyph, a child's child one level deeper", () => {
+  const long = "feat: a stacked change long enough to fill the what column"
+  const card = build(
+    {
+      merged: [],
+      rows: [
+        row({ n: 14, updated: "2026-12-11T23:30:00Z" }),
+        row({ head: "p", n: 10, title: long, updated: "2026-12-11T20:00:00Z" }),
+        row({
+          base: "p",
+          code: 300,
+          draft: true,
+          head: "c1",
+          n: 11,
+          title: long,
+          updated: "2026-12-11T23:50:00Z",
+        }),
+        row({ base: "c1", n: 12, title: long, updated: "2026-12-11T22:00:00Z" }),
+        row({ base: "p", n: 13, title: long, updated: "2026-12-11T21:00:00Z" }),
+      ],
+      ship: null,
+    },
+    CONFIG,
+    {},
+    NOW,
+  )
+  const lines = table(card)
+  const rows = lines.slice(3)
+  expect(rows).toHaveLength(5)
+  expect(rows[0]).toMatch(/#14  a change/)
+  expect(rows[1]).toMatch(/#10  a stacked/)
+  expect(rows[2]).toMatch(/^📝 +#11  ├ a stacked.*🟧  300  5:20 am  review 5\/5$/)
+  expect(rows[3]).toMatch(/#12  │ └ a stacked/)
+  expect(rows[4]).toMatch(/#13  └ a stacked/)
+  for (const line of lines) expect(width(line)).toBeLessThanOrEqual(72)
+})
+
+test("a fork's head branch takes no PR under it, though it shares a base's name", () => {
+  const card = build(
+    {
+      merged: [],
+      rows: [
+        row({ base: "canary", fork: true, head: "canary", n: 1, updated: "2026-12-11T20:00:00Z" }),
+        row({ n: 2, updated: "2026-12-11T22:00:00Z" }),
+      ],
+      ship: null,
+    },
+    CONFIG,
+    {},
+    NOW,
+  )
+  const rows = table(card).slice(3)
+  expect(rows[0]).toMatch(/#2  a change/)
+  expect(rows[1]).toMatch(/#1  a change/)
+})
+
+test("prBoard.order numbers its open PRs with keycaps, closing up past a merged one, and leads the ready note in that order", () => {
+  const long = "feat: a title long enough to fill the what column and then some more"
+  const card = build(
+    {
+      merged: [],
+      rows: [
+        row({ code: 1234567, n: 1130, title: long, updated: "2026-12-11T23:00:00Z" }),
+        row({ n: 1163, title: long, updated: "2026-12-11T20:00:00Z" }),
+        row({ n: 5, title: "feat: plain", updated: "2026-12-11T21:00:00Z" }),
+      ],
+      ship: null,
+    },
+    { ...CONFIG, order: ["acme/app#1163", "acme/app#1138", "acme/app#1130"] },
+    {},
+    NOW,
+  )
+  const lines = table(card)
+  expect(lines.find((l) => l.includes("#1163"))).toMatch(/^1️⃣ +#1163  a title/)
+  expect(lines.find((l) => l.includes("#1130"))).toMatch(/^2️⃣ +#1130  a title/)
+  expect(lines.find((l) => l.includes("#5 "))).toMatch(/^🟢 +#5  plain/)
+  for (const line of lines) expect(width(line)).toBeLessThanOrEqual(72)
+  expect(width("1️⃣ 🔟")).toBe(5)
+  expect(card.text).toContain(
+    "- 🟢 Ready on your word: 1️⃣ [#1163](https://github.com/acme/app/pull/1163) · 2️⃣ [#1130](https://github.com/acme/app/pull/1130) · [#5](https://github.com/acme/app/pull/5) plain",
+  )
+})
+
+test("rows in a loop of parents still print once each", () => {
+  const card = build(
+    {
+      merged: [],
+      rows: [
+        row({ base: "y", head: "x", n: 1 }),
+        row({ base: "x", head: "y", n: 2 }),
+        row({ base: "x", n: 3 }),
+      ],
+      ship: null,
+    },
+    CONFIG,
+    {},
+    NOW,
+  )
+  const rows = table(card).slice(3)
+  expect(rows).toHaveLength(3)
+  for (const n of [1, 2, 3]) expect(rows.filter((l) => l.includes(`#${n}  `))).toHaveLength(1)
+})
+
+test("a PR from canary or main into a feature branch parents nothing", () => {
+  const card = build(
+    {
+      merged: [],
+      rows: [
+        row({ base: "feat-x", head: "canary", n: 1, updated: "2026-12-11T20:00:00Z" }),
+        row({ base: "feat-x", head: "main", n: 2, updated: "2026-12-11T21:00:00Z" }),
+        row({ n: 3, updated: "2026-12-11T22:00:00Z" }),
+        row({ base: "main", n: 4, updated: "2026-12-11T23:00:00Z" }),
+      ],
+      ship: null,
+    },
+    CONFIG,
+    {},
+    NOW,
+  )
+  const rows = table(card).slice(3)
+  expect(rows.map((l) => /#(\d+)  ([├└│ ]*)a change/.exec(l)!.slice(1))).toEqual([
+    ["4", ""],
+    ["3", ""],
+    ["2", ""],
+    ["1", ""],
+  ])
+})
+
+test("a later PR in prBoard.order keeps 💤 and takes no number, and an ETA note shows the keycap", () => {
+  const card = build(
+    {
+      merged: [],
+      rows: [
+        row({ n: 1, title: "feat: later one" }),
+        row({ draft: true, n: 2, title: "feat: waiting one" }),
+      ],
+      ship: null,
+    },
+    { ...CONFIG, later: ["acme/app#1"], order: ["acme/app#1", "acme/app#2"] },
+    { "acme/app#2": "2026-12-12T02:00:00Z" },
+    NOW,
+  )
+  expect(table(card).find((l) => l.includes("#1  "))).toMatch(/^💤 +#1  later one/)
+  expect(table(card).find((l) => l.includes("#2  "))).toMatch(/^1️⃣ +#2  waiting one/)
+  expect(card.text).toContain(
+    "- 1️⃣ [#2](https://github.com/acme/app/pull/2) waiting one: about 7:30 am",
+  )
 })
