@@ -21,19 +21,12 @@ const WEEK = 7 * 24 * 3600_000
 const LEGEND =
   "_🟢 ready · 📝 draft · 🟠 in work · 💤 later · 🚫 do not merge · code 🟩 to 125 · 🟨 to 250 · 🟧 to 500 · 🟥 over 500 lines_"
 
-// A line's width in a monospace card: an emoji takes 2 columns, its variation selector none, an ellipsis, a box-drawing glyph or a keycap's enclosing mark 1, so a keycap with its digit takes 2.
+// A line's width in a monospace card: an emoji takes 2 columns, its variation selector none, an ellipsis or a box-drawing glyph 1.
 export const width = (line: string): number => {
   let w = 0
   for (const ch of line) {
     const c = ch.codePointAt(0)!
-    w +=
-      c === 0xfe0f
-        ? 0
-        : ch === "…" || c === 0x20e3 || (c >= 0x2500 && c < 0x2580)
-          ? 1
-          : c > 0x2000
-            ? 2
-            : 1
+    w += c === 0xfe0f ? 0 : ch === "…" || (c >= 0x2500 && c < 0x2580) ? 1 : c > 0x2000 ? 2 : 1
   }
   return w
 }
