@@ -9539,7 +9539,7 @@ async function readMode(sessionId, lookup) {
       return unread(`${repo}#${number}'s head through git ls-remote`);
     const commits = await lookup.commits(repo, number, head);
     if (!commits)
-      return unread(`${repo}#${number}'s commits, or listed 250, the most it lists`);
+      return unread(`${repo}#${number}'s commits at its head, or listed 250, the most it lists`);
     const own = ({ author, committer }) => ours(author) && (ours(committer) || committer === "web-flow");
     if (!commits.every(own))
       return REASONS.foreign;
@@ -9733,12 +9733,16 @@ function live(environment) {
       return isPr(read) ? read : undefined;
     },
     commits: (repo, pr, head) => keptFor(join6(cache, `${repo.replace("/", "__")}__${pr}__commits.json`), areCommits, async () => {
-      const jq = ".[] | {author: .author.login, committer: .committer.login}";
+      const jq = ".[] | {author: .author.login, committer: .committer.login, sha: .sha}";
       const url = `repos/${repo}/pulls/${pr}/commits?per_page=100`;
       const text = await ghText(["gh", "api", "--paginate", url, "--jq", jq]);
       const rows = text?.split(`
 `).map((line) => JSON.parse(line));
-      return areCommits(rows) && rows.length > 0 && rows.length < 250 ? rows : undefined;
+      if (!areCommits(rows) || rows.length === 0 || rows.length >= 250)
+        return;
+      if (rows.at(-1).sha !== head)
+        return;
+      return rows.map(({ author, committer }) => ({ author, committer }));
     }, head),
     head: async (repo, pr) => {
       const url = `https://github.com/${repo}`;

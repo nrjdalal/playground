@@ -38,7 +38,7 @@ export type Lookup = {
   // the gh account's login and whether it has push on the repo, undefined when either read fails
   account: (repo: string) => Promise<Account | undefined>
   author: (repo: string, pr: number) => Promise<Pr | undefined>
-  // each commit on the PR at that head by its author's and committer's GitHub logins, undefined when the read fails or GitHub's list of 250 may be cut
+  // each commit on the PR at that head by its author's and committer's GitHub logins, undefined when the read fails, GitHub's list of 250 may be cut, or the list's last commit is not that head
   commits: (repo: string, pr: number, head: string) => Promise<Commit[] | undefined>
   // the PR's head sha by git's protocol, outside the API's budget, undefined when it fails or takes over HEAD_TIMEOUT_MS
   head: (repo: string, pr: number) => Promise<string | undefined>
@@ -492,7 +492,7 @@ export async function inspect(
   return allowed && !(ownWrites && reshapes)
 }
 
-// Why the session is in read mode, or undefined when it serves inside PRs alone: an outside PR is one on a repo a user owns (an org repo's PRs are its colleagues') whose author is neither the repo's owner nor the gh account itself with push there and every commit its own, and a PR, a push or a commit list the hook cannot read counts as outside.
+// Why the session is in read mode, or undefined when it serves inside PRs alone: an outside PR is one on a repo a user owns (an org repo's PRs are its colleagues') whose author is neither the repo's owner nor the gh account itself with push there and every commit one GitHub attributes to it, and a PR, a push, a head or a commit list the hook cannot read counts as outside.
 export async function readMode(sessionId: unknown, lookup: Lookup): Promise<string | undefined> {
   const prs = (await lookup.prsOf(sessionId)).flatMap((url) => {
     const m = PULL.exec(url)
@@ -511,7 +511,8 @@ export async function readMode(sessionId: unknown, lookup: Lookup): Promise<stri
     const head = await lookup.head(repo, number)
     if (!head) return unread(`${repo}#${number}'s head through git ls-remote`)
     const commits = await lookup.commits(repo, number, head)
-    if (!commits) return unread(`${repo}#${number}'s commits, or listed 250, the most it lists`)
+    if (!commits)
+      return unread(`${repo}#${number}'s commits at its head, or listed 250, the most it lists`)
     const own = ({ author, committer }: Commit) =>
       ours(author) && (ours(committer) || committer === "web-flow")
     if (!commits.every(own)) return REASONS.foreign
@@ -770,12 +771,14 @@ export function live(environment: Environment): Lookup {
         join(cache, `${repo.replace("/", "__")}__${pr}__commits.json`),
         areCommits,
         async () => {
-          const jq = ".[] | {author: .author.login, committer: .committer.login}"
+          const jq = ".[] | {author: .author.login, committer: .committer.login, sha: .sha}"
           const url = `repos/${repo}/pulls/${pr}/commits?per_page=100`
           const text = await ghText(["gh", "api", "--paginate", url, "--jq", jq])
           const rows: unknown = text?.split("\n").map((line) => JSON.parse(line))
-          // GitHub lists at most 250 of a PR's commits, so a list that long may be cut
-          return areCommits(rows) && rows.length > 0 && rows.length < 250 ? rows : undefined
+          // GitHub lists at most 250 of a PR's commits, so a list that long may be cut, and one read just after a push can still end at the old head
+          if (!areCommits(rows) || rows.length === 0 || rows.length >= 250) return
+          if ((rows.at(-1) as { sha?: unknown }).sha !== head) return
+          return rows.map(({ author, committer }) => ({ author, committer }))
         },
         head,
       ),
