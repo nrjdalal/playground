@@ -10551,7 +10551,7 @@ var prBoardSettings = defineSettings({
   },
   "prBoard.order": {
     default: [],
-    description: "PRs in the order they should merge, as owner/name#number; the board numbers each live one with a keycap, 1\uFE0F\u20E3 to \uD83D\uDD1F, and the numbers close up once one merges or closes.",
+    description: "PRs in the order they should merge, as owner/name#number; the board lists the live ones together as a tree in that order, each after the first under it with a tree line (\u251C or \u2514), closing up once one merges or closes.",
     schema: array(pr)
   },
   "prBoard.repos": {
