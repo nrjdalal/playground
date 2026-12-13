@@ -7,8 +7,15 @@ const lsof = (...rows: [number, string][]) =>
   rows.map(([pid, name]) => `p${pid}\nf22\nn${name}`).join("\n") + "\n"
 
 // #3677: a ZeroStarter tester's stack listened on *:<port> for a whole drive, since the root dev script drops BUN_OPTIONS and next dev ignores portless's HOST.
-describe("a listener on every interface stops the drive", () => {
-  for (const name of ["*:4321", "0.0.0.0:4321", "[::]:4321"])
+describe("a listener past loopback stops the drive", () => {
+  for (const name of [
+    "*:4321",
+    "0.0.0.0:4321",
+    "10.0.0.7:4321",
+    "192.168.1.5:4321",
+    "[::]:4321",
+    "[fe80::1%en0]:4321",
+  ])
     test(`${name} stops it`, () => {
       const verdict = verdictOf(listenersOf(lsof([101, "127.0.0.1:4322"], [102, name])))
       expect(verdict.code).toBe(1)
