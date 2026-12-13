@@ -15,6 +15,7 @@ import {
   MAX_CHARS,
   MAX_LINES,
   normalize,
+  QUEUED_HINTS,
   QUEUED_MS,
   readSkills,
   refusal,
@@ -411,6 +412,29 @@ describe("inputState", () => {
       inputState(screen("❯ Press up to edit queued messages, Enter to send", "  them immediately")),
     ).toBe("empty")
   })
+
+  // the installed Claude Code's own queue hint, read from its binary, so a reworded one fails here before deliver refuses a busy session's messages; skipped where none is installed, as in CI
+  const installed = Bun.which("claude")
+  test.skipIf(!installed)(
+    "the installed Claude Code draws only queue hints deliver knows",
+    async () => {
+      const bin = Buffer.from(await Bun.file(installed!).arrayBuffer())
+      for (
+        let at = bin.indexOf("Press up to ");
+        at !== -1;
+        at = bin.indexOf("Press up to ", at + 1)
+      ) {
+        const text = bin.toString("utf8", at, at + 120)
+        const hint = [...QUEUED_HINTS]
+          .filter((known) => text.startsWith(known))
+          .sort((a, b) => b.length - a.length)[0]
+        expect({
+          text,
+          known: hint !== undefined && !/^[ ,.;:]/.test(text.slice(hint.length)),
+        }).toEqual({ text, known: true })
+      }
+    },
+  )
 
   // a pane narrower than the hint cuts it off with an ellipsis, as the 18-column dispatcher pane drew it after every send to it while busy
   test("a queue hint cut off at a narrow pane's edge reads empty", () => {
