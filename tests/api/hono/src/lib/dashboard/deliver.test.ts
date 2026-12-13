@@ -372,7 +372,7 @@ describe("inputState", () => {
   })
 
   // a busy probe's own screen on Claude Code 2.1.341, whose one queue hint ends "Enter to send them now", in a 36-column pane
-  test("a busy session on 2.1.341 with a message in its queue reads empty", () => {
+  test("a busy 2.1.341 box holding its queue hint reads empty", () => {
     const busy = (...box: string[]) =>
       [
         "✻ Doing… (13s · ↓ 327 tokens)",
