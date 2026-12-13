@@ -70,6 +70,12 @@ export const accountSettings = defineSettings({
         "each account is listed once",
       ),
   },
+  "usage.askMoveMinutes": {
+    default: 15,
+    description:
+      "The minutes ops-session-resume waits on the owner's answer to its ask to move a composer session off a full account, before it moves the session anyway, its conversation kept; a Deny holds it on its reset.",
+    schema: z.number().int().min(1),
+  },
   "usage.keychainService": {
     default: "playground-claude-oauth",
     description:
