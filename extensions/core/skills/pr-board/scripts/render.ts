@@ -19,7 +19,7 @@ const MAX_LINKS = 200
 const WHAT = 28
 const WEEK = 7 * 24 * 3600_000
 const LEGEND =
-  "_🟢 ready · 📝 draft · 🟠 in work · 1️⃣ 2️⃣ merge order · 💤 later · 🚫 do not merge · code 🟩 to 125 · 🟨 to 250 · 🟧 to 500 · 🟥 over 500 lines_"
+  "_🟢 ready · 📝 draft · 🟠 in work · 💤 later · 🚫 do not merge · code 🟩 to 125 · 🟨 to 250 · 🟧 to 500 · 🟥 over 500 lines_"
 
 // A line's width in a monospace card: an emoji takes 2 columns, its variation selector none, an ellipsis, a box-drawing glyph or a keycap's enclosing mark 1, so a keycap with its digit takes 2.
 export const width = (line: string): number => {
@@ -41,9 +41,8 @@ export const width = (line: string): number => {
 export const square = (code: number): string =>
   code <= 125 ? "🟩" : code <= 250 ? "🟨" : code <= 500 ? "🟧" : "🟥"
 
-// A PR from a repo's base branch, a canary-into-feature PR, parents nothing, or every PR on that base would sit under it.
+// A PR whose head is a base branch (canary into a feature branch) parents nothing, or every PR on that base would sit under it.
 const BASES = ["canary", "main"]
-const CAPS = ["1️⃣", "2️⃣", "3️⃣", "4️⃣", "5️⃣", "6️⃣", "7️⃣", "8️⃣", "9️⃣", "🔟"]
 
 const keyOf = (r: Row) => `${r.repo}#${r.n}`
 const urlOf = (r: Row) => `https://github.com/${r.repo}/pull/${r.n}`
@@ -108,31 +107,46 @@ export const build = (
   const later = listed.filter((r) => config.later.includes(keyOf(r)))
   const never = listed.filter((r) => config.never.includes(keyOf(r)))
   const live = (r: Row) => !later.includes(r) && !never.includes(r)
-  // A live row in prBoard.order takes a keycap for its place among the order's live rows, so the numbers close up once one merges or closes.
-  const order = config.order.filter((key) => listed.some((r) => live(r) && keyOf(r) === key))
-  const place = (r: Row) => (live(r) ? CAPS[order.indexOf(keyOf(r))] : undefined)
+  // prBoard.order's live rows, each key once, so the chain closes up once one merges or closes.
+  const order = [...new Set(config.order)].filter((key) =>
+    listed.some((r) => live(r) && keyOf(r) === key),
+  )
   const rank = (r: Row) => (order.includes(keyOf(r)) ? order.indexOf(keyOf(r)) : order.length)
-  const shown = (r: Row) => place(r) ?? state(r, config.repos)
+  const shown = (r: Row) => state(r, config.repos)
   // A PR whose base is another listed PR's head sits under it with a tree glyph, one level deeper per link, so it takes no place of its own in the date order; rows in a loop of parents, which no root reaches, still print once each.
+  // The order's rows sit together at the place of the first of them in the date order, each later one a child of the first, ahead of its stack children, so the same tree lines join them.
   const stacked = (set: Row[]): [Row, string][] => {
+    const chain = set.filter((r) => order.includes(keyOf(r))).sort((a, b) => rank(a) - rank(b))
     const parent = (r: Row) =>
-      set.find(
-        (p) =>
-          p !== r && !p.fork && !BASES.includes(p.head) && p.repo === r.repo && p.head === r.base,
-      )
+      chain.includes(r)
+        ? chain[0] === r
+          ? undefined
+          : chain[0]
+        : set.find(
+            (p) =>
+              p !== r &&
+              !p.fork &&
+              !BASES.includes(p.head) &&
+              p.repo === r.repo &&
+              p.head === r.base,
+          )
     const placed = new Set<Row>()
     const walk = (r: Row, lead: string, glyph: string): [Row, string][] => {
       placed.add(r)
-      const kids = set.filter((c) => !placed.has(c) && parent(c) === r)
+      const kids = set
+        .filter((c) => !placed.has(c) && parent(c) === r)
+        .sort((a, b) => rank(a) - rank(b))
       const next = lead + (glyph === "├ " ? "│ " : glyph && "  ")
       return [
         [r, lead + glyph],
         ...kids.flatMap((c, i) => walk(c, next, i < kids.length - 1 ? "├ " : "└ ")),
       ]
     }
-    return [...set.filter((r) => !parent(r)), ...set].flatMap((r) =>
-      placed.has(r) ? [] : walk(r, "", ""),
-    )
+    const lead = set.find((r) => chain.includes(r))
+    const roots = set
+      .filter((r) => r === lead || !parent(r))
+      .map((r) => (r === lead ? chain[0]! : r))
+    return [...roots, ...set].flatMap((r) => (placed.has(r) ? [] : walk(r, "", "")))
   }
 
   const W = Math.max(5, ...listed.map((r) => `#${r.n}`.length))
@@ -197,7 +211,7 @@ export const build = (
     .sort((a, b) => b.mergedAt.localeCompare(a.mergedAt))
   const notes = [
     ready.length &&
-      `- 🟢 Ready on your word: ${ready.map((r) => (place(r) ? `${place(r)} ${link(r)}` : `${link(r)} ${short(r)}`)).join(" · ")}`,
+      `- 🟢 Ready on your word: ${ready.map((r) => `${link(r)} ${short(r)}`).join(" · ")}`,
     ...listed
       .filter((r) => live(r) && etas[keyOf(r)] && state(r, config.repos) !== "🟢")
       .map(

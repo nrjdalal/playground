@@ -29,7 +29,7 @@ export const prBoardSettings = defineSettings({
   "prBoard.order": {
     default: [],
     description:
-      "PRs in the order they should merge, as owner/name#number; the board numbers each live one with a keycap, 1️⃣ to 🔟, and the numbers close up once one merges or closes.",
+      "PRs in the order they should merge, as owner/name#number; the board lists the live ones together as a tree in that order, each after the first under it with a tree line (├ or └), closing up once one merges or closes.",
     schema: z.array(pr),
   },
   "prBoard.repos": {
