@@ -408,6 +408,7 @@ const API_WRITES: readonly (readonly [string, RegExp])[] = [
 ]
 // The GraphQL mutations a session may run, measured from the sessions' own calls; the list holds on every repository, since a node id names none.
 const MUTATIONS = new Set([
+  "addDiscussionComment",
   "addPullRequestReviewThreadReply",
   "dequeuePullRequest",
   "minimizeComment",

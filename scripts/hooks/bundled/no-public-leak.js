@@ -10960,7 +10960,6 @@ var MERGE_TAKES = new Set([
   "-t",
   "--subject"
 ]);
-var READY_PASSES = new Set(["--help", "--undo", "-h"]);
 var PINNED_FLAGS = new Set([
   "--body-file",
   "--match-head-commit",
@@ -10971,8 +10970,10 @@ var PINNED_FLAGS = new Set([
   "-s"
 ]);
 var MUTATIONS = new Set([
+  "addDiscussionComment",
   "addPullRequestReviewThreadReply",
   "dequeuePullRequest",
+  "markPullRequestReadyForReview",
   "minimizeComment",
   "resolveReviewThread"
 ]);
