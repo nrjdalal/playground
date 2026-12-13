@@ -1331,21 +1331,21 @@ describe("no-outside-pr-code's live lookup", () => {
     expect((await Bun.file(join(data, "calls")).text()).length).toBe(6)
   })
 
-  test("a PR's commits are read from gh with --paginate and kept, and a failed read or a list of 250 is undefined", async () => {
+  test("a PR's commits are read from gh with --paginate and kept per head, and a failed read, a list of 250 or a list whose last commit is not the head is undefined", async () => {
     const data = join(scratch, "commits")
     const bin = join(data, "bin")
     mkdirSync(bin, { recursive: true })
-    const row = '{"author":"acme-agent","committer":"web-flow"}'
+    const row = '{"author":"acme-agent","committer":"web-flow","sha":"h0"}'
     await Bun.write(
       join(bin, "gh"),
-      `#!/bin/sh\nprintf x >> "${data}/calls"\n[ "$2" = --paginate ] || exit 3\ncase "$3" in\n  repos/acme-owner/widgets/pulls/503/commits*) echo '${row}'; echo '{"author":null,"committer":"acme-agent"}' ;;\n  repos/acme-owner/widgets/pulls/520/commits*) i=0; while [ $i -lt 250 ]; do echo '${row}'; i=$((i+1)); done ;;\n  *) echo 'gh: Not Found (HTTP 404)' >&2; exit 1 ;;\nesac\n`,
+      `#!/bin/sh\nprintf x >> "${data}/calls"\n[ "$2" = --paginate ] || exit 3\ncase "$3" in\n  repos/acme-owner/widgets/pulls/503/commits*) echo '${row}'; echo '{"author":null,"committer":"acme-agent","sha":"h2"}' ;;\n  repos/acme-owner/widgets/pulls/520/commits*) i=0; while [ $i -lt 250 ]; do echo '${row}'; i=$((i+1)); done ;;\n  *) echo 'gh: Not Found (HTTP 404)' >&2; exit 1 ;;\nesac\n`,
     )
     chmodSync(join(bin, "gh"), 0o755)
     const hook = join(import.meta.dir, "../../../scripts/hooks/no-outside-pr-code.ts")
     const script = join(data, "read.ts")
     await Bun.write(
       script,
-      `import { live } from ${JSON.stringify(hook)}\nconst lookup = live(process.env)\nconst reads = []\nfor (const [n, head] of [[503, "h1"], [503, "h1"], [503, "h2"], [520, "h1"], [521, "h1"]]) reads.push((await lookup.commits("acme-owner/widgets", n, head)) ?? "none")\nconsole.log(JSON.stringify(reads))\n`,
+      `import { live } from ${JSON.stringify(hook)}\nconst lookup = live(process.env)\nconst reads = []\nfor (const [n, head] of [[503, "h1"], [503, "h1"], [503, "h2"], [503, "h2"], [520, "h0"], [521, "h1"]]) reads.push((await lookup.commits("acme-owner/widgets", n, head)) ?? "none")\nconsole.log(JSON.stringify(reads))\n`,
     )
     const child = Bun.spawnSync([process.execPath, script], {
       cwd: data,
@@ -1355,8 +1355,15 @@ describe("no-outside-pr-code's live lookup", () => {
       { author: "acme-agent", committer: "web-flow" },
       { author: null, committer: "acme-agent" },
     ]
-    expect(JSON.parse(child.stdout.toString())).toEqual([listed, listed, listed, "none", "none"])
-    // #503's second read at the same head comes from the kept file with no call, and its read at a moved head calls again
+    expect(JSON.parse(child.stdout.toString())).toEqual([
+      "none",
+      "none",
+      listed,
+      listed,
+      "none",
+      "none",
+    ])
+    // #503 lists h2 as its last commit: its read at h1, a list from before a push, fails and is kept for the poll interval; at h2 it reads again and the second read there comes from the kept file with no call
     expect((await Bun.file(join(data, "calls")).text()).length).toBe(4)
   })
 
