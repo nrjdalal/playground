@@ -65,7 +65,7 @@ describe("on Linux the capacity gate reads /proc", () => {
     expect(r.code).not.toBe(0)
     expect(placing(r)).toEqual([])
     expect(r.err).toContain(
-      "the load gate holds it: max(load1, load5) is 20.00 and 0 started in the last 5 minutes, at or over",
+      "the load gate holds it: max(load1, load5) is 20.00 (load1 1.25, load5 20.00) and 0 started in the last 5 minutes, at or over",
     )
     expect(r.err).toContain("the 20 cores")
   })

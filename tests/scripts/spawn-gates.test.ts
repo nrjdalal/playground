@@ -25,7 +25,7 @@ describe("the capacity gate refuses and spawns nothing", () => {
     expect(r.code).not.toBe(0)
     expect(placing(r)).toEqual([])
     expect(r.err).toContain(
-      "the load gate holds it: max(load1, load5) is 15.00 and 0 started in the last 5 minutes",
+      "the load gate holds it: max(load1, load5) is 15.00 (load1 1.00, load5 15.00) and 0 started in the last 5 minutes",
     )
     expect(r.err).toContain("the 15 cores")
     expect(capacityLog(r)).toEqual([expect.objectContaining({ gate: "load", verdict: "refused" })])
@@ -47,7 +47,7 @@ describe("the capacity gate refuses and spawns nothing", () => {
     })
     expect(r.code).not.toBe(0)
     expect(r.err).toContain(
-      "the load gate holds it: max(load1, load5) is 18.00 and 0 started in the last 5 minutes",
+      "the load gate holds it: max(load1, load5) is 18.00 (load1 1.00, load5 18.00) and 0 started in the last 5 minutes",
     )
     expect(r.err).toContain("at or over 18, the 15 cores at PLAYGROUND_LOAD_MULT 1.2")
   })
