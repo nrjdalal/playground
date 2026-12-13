@@ -15,6 +15,8 @@ Read the section for the mode you start and for each flag you pass, and the sect
   "${PLAYGROUND_REPO:?}/scripts/spawn.sh" runner <name> <brief>
   ```
 
+  A worker whose work sits in another repo's clone starts `--in` a Playground worktree of its own with a `.env`, the clone beside it under `.claude/worktrees/`, never `--in` the clone, since the clone's folder-trust prompt is the owner's to answer; its checkers start as columns (below), which run in the main checkout, where no trust prompt shows, and reach the clone by absolute paths.
+
 - **A checker or probe** opens as a column in its spawner's herdr workspace, to the right of the newest member's pane (the worker for its reviewer, the reviewer for its tester), run from its spawner's session, which it reports to:
 
   ```bash
