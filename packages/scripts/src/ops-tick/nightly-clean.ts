@@ -1,7 +1,7 @@
 import { existsSync, lstatSync, readdirSync, readFileSync, realpathSync, statfsSync } from "node:fs"
 import { appendFile, lstat, mkdir, readdir, realpath, unlink } from "node:fs/promises"
 import { homedir } from "node:os"
-import { basename, dirname, join } from "node:path"
+import { basename, dirname, join, resolve } from "node:path"
 
 import { configDirOf } from "@packages/env/data-dir"
 import {
@@ -107,7 +107,8 @@ export const foreignWorktrees = (main: string): string[] => {
     if (git?.isDirectory()) return [{ linked: false, path }]
     if (!git?.isFile()) return []
     const gitdir = /^gitdir: (.+)$/m.exec(readFileSync(join(path, ".git"), "utf8"))?.[1]?.trim()
-    return gitdir && !own.some((o) => gitdir.startsWith(`${o}/`)) ? [{ linked: true, path }] : []
+    const at = gitdir && resolve(path, gitdir)
+    return at && !own.some((o) => at.startsWith(`${o}/`)) ? [{ linked: true, path }] : []
   })
   return [...found.filter((f) => f.linked), ...found.filter((f) => !f.linked)].map((f) => f.path)
 }
@@ -497,41 +498,64 @@ export const nightlyClean =
           kept.push(`worktree ${w.path} kept: its trash move failed`)
         }
       }
-      // Other repos' checkouts in Playground's own .claude/worktrees, which git worktree list never names: each whose branch's PR reads MERGED or CLOSED goes through plain playground rm --worktree, never --discard, so rm's own holds (a clone its linked worktrees use, a HEAD past its PR, a dirty tree) keep it, named; one with no PR, or an open one, stays.
+      // Other repos' checkouts in Playground's own .claude/worktrees, which git worktree list never names: one a live roster row's text names, one on no branch or its repo's default branch, or one with no PR, an open PR or a HEAD past its PR's head stays, named; the rest go through plain playground rm --worktree, never --discard, so rm's own holds (a clone its linked worktrees use, work not landed, a dirty tree) keep each, named.
       const foreign = foreignWorktrees(main)
+      const roster = foreign.length
+        ? await readRoster(data, (row) => row?.status !== "ended")
+        : null
       const byOrigin = new Map<string, { branch: string; path: string }[]>()
-      const prOf = new Map<string, Pr | "none" | "unread">()
+      const keep = new Map<string, string>()
+      const read = async (path: string, args: string[]) => {
+        const said = await ctx.run(["git", "-C", path, ...args])
+        return said.code === 0 ? said.out.trim() : ""
+      }
       for (const path of foreign) {
-        const branch = (
-          await ctx.run(["git", "-C", path, "symbolic-ref", "--quiet", "--short", "HEAD"])
-        ).out.trim()
-        const origin = (
-          await ctx.run(["git", "-C", path, "remote", "get-url", "origin"])
-        ).out.trim()
-        if (branch && origin)
-          byOrigin.set(origin, [...(byOrigin.get(origin) ?? []), { branch, path }])
-        else prOf.set(path, "none")
+        if (roster === null) keep.set(path, "the roster could not be read")
+        else if (roster.texts.some((t) => t.includes(path))) keep.set(path, "the roster names it")
+        if (keep.has(path)) continue
+        const branch = await read(path, ["symbolic-ref", "--quiet", "--short", "HEAD"])
+        const origin = await read(path, ["remote", "get-url", "origin"])
+        const trunk = await read(path, [
+          "symbolic-ref",
+          "--quiet",
+          "--short",
+          "refs/remotes/origin/HEAD",
+        ])
+        if (!branch) keep.set(path, "it is on no branch")
+        else if (!origin) keep.set(path, "it has no origin")
+        else if (trunk === `origin/${branch}`) keep.set(path, "it is on its repo's default branch")
+        else byOrigin.set(origin, [...(byOrigin.get(origin) ?? []), { branch, path }])
       }
       for (const trees of byOrigin.values()) {
-        const read = await deps.prs(
+        const prs = await deps.prs(
           ctx,
           trees.map((t) => t.branch),
           [],
           trees[0]!.path,
         )
-        for (const t of trees)
-          prOf.set(t.path, read ? (read.byBranch.get(t.branch) ?? "none") : "unread")
+        for (const t of trees) {
+          const pr = prs?.byBranch.get(t.branch)
+          if (!prs) keep.set(t.path, "its PRs could not be read")
+          else if (!pr) keep.set(t.path, "it has no PR")
+          else if (pr.state === "OPEN") keep.set(t.path, "its PR is open")
+          else if (
+            (
+              await ctx.run([
+                "git",
+                "-C",
+                t.path,
+                "merge-base",
+                "--is-ancestor",
+                "HEAD",
+                pr.headRefOid,
+              ])
+            ).code !== 0
+          )
+            keep.set(t.path, "its HEAD is past its PR's head")
+        }
       }
       for (const path of foreign) {
-        const pr = prOf.get(path)
-        const why =
-          pr === "unread"
-            ? "its PRs could not be read"
-            : pr === "none" || !pr
-              ? "it has no PR"
-              : pr.state === "OPEN"
-                ? "its PR is open"
-                : undefined
+        const why = keep.get(path)
         if (why) {
           kept.push(`worktree ${path} kept: ${why}`)
           continue
