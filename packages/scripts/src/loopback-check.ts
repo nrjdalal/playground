@@ -11,7 +11,7 @@ const USAGE = `Usage: bun packages/scripts/src/loopback-check.ts --state-dir <po
 Reads every TCP listener of the stack's own processes: each route's pid in <state dir>/routes.json, <state dir>/proxy.pid and each --pid, with all their descendants.
 
   exit 0  every listener is on 127.0.0.1 or [::1]
-  exit 1  a listener is on *, 0.0.0.0 or [::]: stop the drive until the stack binds 127.0.0.1
+  exit 1  a listener is on any other address: stop the drive until the stack binds 127.0.0.1
   exit 2  no listener found, so the stack is not up`
 
 export type Listener = { name: string; pid: number }
@@ -27,20 +27,20 @@ export const listenersOf = (out: string): Listener[] => {
   return listeners
 }
 
-const WIDE = /^(\*|0\.0\.0\.0|\[::\]):/
+const LOOPBACK = /^(127\.0\.0\.1|\[::1\]):/
 
-// Pure: 1 on any listener on every interface, 2 when nothing listens, 0 otherwise, each listener named.
+// Pure: 1 on any listener off loopback, 2 when nothing listens, 0 otherwise, each listener named.
 export const verdictOf = (listeners: Listener[]): { code: number; lines: string[] } => {
   if (listeners.length === 0) return { code: 2, lines: ["no listener: the stack is not up"] }
   const lines = listeners.map(({ name, pid }) => `pid ${pid} listens on ${name}`)
-  const wide = listeners.filter(({ name }) => WIDE.test(name))
-  return wide.length === 0
+  const past = listeners.filter(({ name }) => !LOOPBACK.test(name))
+  return past.length === 0
     ? { code: 0, lines }
     : {
         code: 1,
         lines: [
           ...lines,
-          `${wide.length} listener(s) past loopback: stop the drive until the stack binds 127.0.0.1`,
+          `${past.length} listener(s) past loopback: stop the drive until the stack binds 127.0.0.1`,
         ],
       }
 }
