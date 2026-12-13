@@ -485,7 +485,7 @@ export async function inspect(
   return allowed && !(ownWrites && reshapes)
 }
 
-// Why the session is in read mode, or undefined when it serves the owner's own PRs alone: an outside PR's author is not the repo's owner, on a repo a user owns (an org repo's PRs are its colleagues'), and a PR the hook cannot read counts as outside.
+// Why the session is in read mode, or undefined when it serves inside PRs alone: an outside PR is one on a repo a user owns (an org repo's PRs are its colleagues') whose author is neither the repo's owner nor the gh account itself with push there, and a PR or a push the hook cannot read counts as outside.
 export async function readMode(sessionId: unknown, lookup: Lookup): Promise<string | undefined> {
   const prs = (await lookup.prsOf(sessionId)).flatMap((url) => {
     const m = PULL.exec(url)
@@ -495,7 +495,9 @@ export async function readMode(sessionId: unknown, lookup: Lookup): Promise<stri
   for (const { number, repo } of prs) {
     const pr = await lookup.author(repo, number)
     if (!pr) return unread(repo, number)
-    if (pr.ownerType === "User" && pr.author.toLowerCase() !== pr.owner.toLowerCase())
+    if (pr.ownerType !== "User" || pr.author.toLowerCase() === pr.owner.toLowerCase()) continue
+    const account = await lookup.account(repo)
+    if (!account?.push || account.login.toLowerCase() !== pr.author.toLowerCase())
       return REASONS.outside
   }
 }

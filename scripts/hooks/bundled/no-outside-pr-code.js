@@ -9524,7 +9524,10 @@ async function readMode(sessionId, lookup) {
     const pr = await lookup.author(repo, number);
     if (!pr)
       return unread(repo, number);
-    if (pr.ownerType === "User" && pr.author.toLowerCase() !== pr.owner.toLowerCase())
+    if (pr.ownerType !== "User" || pr.author.toLowerCase() === pr.owner.toLowerCase())
+      continue;
+    const account = await lookup.account(repo);
+    if (!account?.push || account.login.toLowerCase() !== pr.author.toLowerCase())
       return REASONS.outside;
   }
 }
