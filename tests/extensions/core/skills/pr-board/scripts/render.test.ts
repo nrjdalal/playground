@@ -12,12 +12,19 @@ import {
 } from "../../../../../../extensions/core/skills/pr-board/scripts/render"
 
 const NOW = new Date("2026-12-12T00:00:00Z")
-const CONFIG: Config = { later: [], never: [], repos: ["acme/app"], zone: "Asia/Kolkata" }
+const CONFIG: Config = {
+  after: {},
+  later: [],
+  never: [],
+  repos: ["acme/app"],
+  zone: "Asia/Kolkata",
+}
 
 const row = (over: Partial<Row>): Row => ({
   base: "canary",
   code: 10,
   draft: false,
+  fork: false,
   head: `branch-${over.n ?? 1}`,
   last: "review 5/5",
   lastUrl: "https://github.com/acme/app/pull/1#issuecomment-1",
@@ -35,7 +42,8 @@ const row = (over: Partial<Row>): Row => ({
 
 const table = (card: Card): string[] => card.text.split("```")[1]!.trim().split("\n")
 
-test("width counts an emoji as 2, a variation selector as 0 and an ellipsis as 1", () => {
+test("width counts an emoji as 2, a variation selector as 0, an ellipsis and a tree glyph as 1", () => {
+  expect(width("├│└")).toBe(3)
   expect(width("ab")).toBe(2)
   expect(width("🟢 #1")).toBe(5)
   expect(width("⬛️ x")).toBe(4)
@@ -191,7 +199,7 @@ test("the notes hold the ready line, each ETA, the last ship, today's merges and
   )
   expect(notes).toContain("- ✅ Merged today: [#40](https://github.com/acme/app/pull/40)")
   expect(notes).toMatch(
-    /\n_🟢 ready · 📝 draft · 🟠 in work · 💤 later · 🚫 do not merge · code 🟩 to 125 · 🟨 to 250 · 🟧 to 500 · 🟥 over 500 lines_\n?$/,
+    /\n_🟢 ready · 📝 draft · 🟠 in work · ⛓️ after another PR · 💤 later · 🚫 do not merge · code 🟩 to 125 · 🟨 to 250 · 🟧 to 500 · 🟥 over 500 lines_\n?$/,
   )
 })
 
@@ -330,4 +338,54 @@ test("a stacked PR sits under its parent with a tree glyph, a child's child one 
   expect(rows[3]).toMatch(/#12  │ └ a stacked/)
   expect(rows[4]).toMatch(/#13  └ a stacked/)
   for (const line of lines) expect(width(line)).toBeLessThanOrEqual(72)
+})
+
+test("a fork's head branch takes no PR under it, though it shares a base's name", () => {
+  const card = build(
+    {
+      merged: [],
+      rows: [
+        row({ base: "canary", fork: true, head: "canary", n: 1, updated: "2026-12-11T20:00:00Z" }),
+        row({ n: 2, updated: "2026-12-11T22:00:00Z" }),
+      ],
+      ship: null,
+    },
+    CONFIG,
+    {},
+    NOW,
+  )
+  const rows = table(card).slice(3)
+  expect(rows[0]).toMatch(/#2  a change/)
+  expect(rows[1]).toMatch(/#1  a change/)
+})
+
+test("a PR set to merge after another reads ⛓️ with its target in the what column and the ready line", () => {
+  const card = build(
+    {
+      merged: [],
+      rows: [row({ n: 1130, title: "feat: form pattern" }), row({ n: 1138, title: "fix: web" })],
+      ship: null,
+    },
+    { ...CONFIG, after: { "acme/app#1130": "acme/app#1138" } },
+    {},
+    NOW,
+  )
+  const line = table(card).find((l) => l.includes("#1130"))!
+  expect(line).toMatch(/^⛓️ +#1130  after #1138: form pattern/)
+  expect(width(line)).toBeLessThanOrEqual(72)
+  expect(card.text).toContain(
+    "[#1130](https://github.com/acme/app/pull/1130) after [#1138](https://github.com/acme/app/pull/1138)",
+  )
+})
+
+test("an after entry whose target has merged or closed drops away", () => {
+  const card = build(
+    { merged: [], rows: [row({ n: 1130, title: "feat: form pattern" })], ship: null },
+    { ...CONFIG, after: { "acme/app#1130": "acme/app#1138" } },
+    {},
+    NOW,
+  )
+  const line = table(card).find((l) => l.includes("#1130"))!
+  expect(line).toMatch(/^🟢 +#1130  form pattern/)
+  expect(card.text).toContain("[#1130](https://github.com/acme/app/pull/1130) form pattern")
 })

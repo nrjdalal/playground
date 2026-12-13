@@ -91,6 +91,7 @@ describe("defineSettings", () => {
       "owner.voice",
       "paths.codeRoot",
       "paths.factoryHomes",
+      "prBoard.after",
       "prBoard.card",
       "prBoard.later",
       "prBoard.never",

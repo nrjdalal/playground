@@ -3,7 +3,13 @@ import { join } from "node:path"
 
 import { type Board, boardPath, type Row } from "./fetch"
 
-export type Config = { later: string[]; never: string[]; repos: string[]; zone: string }
+export type Config = {
+  after: Record<string, string>
+  later: string[]
+  never: string[]
+  repos: string[]
+  zone: string
+}
 export type Card = { links: Record<string, Record<string, string>>; text: string; title: string }
 
 const TITLE = "Open PRs this week, all repos"
@@ -13,14 +19,14 @@ const MAX_LINKS = 200
 const WHAT = 28
 const WEEK = 7 * 24 * 3600_000
 const LEGEND =
-  "_🟢 ready · 📝 draft · 🟠 in work · 💤 later · 🚫 do not merge · code 🟩 to 125 · 🟨 to 250 · 🟧 to 500 · 🟥 over 500 lines_"
+  "_🟢 ready · 📝 draft · 🟠 in work · ⛓️ after another PR · 💤 later · 🚫 do not merge · code 🟩 to 125 · 🟨 to 250 · 🟧 to 500 · 🟥 over 500 lines_"
 
-// A line's width in a monospace card: an emoji takes 2 columns, its variation selector none.
+// A line's width in a monospace card: an emoji takes 2 columns, its variation selector none, an ellipsis or a box-drawing glyph 1.
 export const width = (line: string): number => {
   let w = 0
   for (const ch of line) {
     const c = ch.codePointAt(0)!
-    w += c === 0xfe0f ? 0 : ch === "…" ? 1 : c > 0x2000 ? 2 : 1
+    w += c === 0xfe0f ? 0 : ch === "…" || (c >= 0x2500 && c < 0x2580) ? 1 : c > 0x2000 ? 2 : 1
   }
   return w
 }
@@ -91,6 +97,22 @@ export const build = (
   const later = listed.filter((r) => config.later.includes(keyOf(r)))
   const never = listed.filter((r) => config.never.includes(keyOf(r)))
   const live = (r: Row) => !later.includes(r) && !never.includes(r)
+  // An after entry holds while its target is still open, so it drops away once that PR merges or closes.
+  const after = (r: Row) => board.rows.find((p) => keyOf(p) === config.after[keyOf(r)])
+  // A PR whose base is another listed PR's head sits under it with a tree glyph, one level deeper per link, so it takes no place of its own in the date order.
+  const stacked = (set: Row[]): [Row, string][] => {
+    const parent = (r: Row) =>
+      set.find((p) => p !== r && !p.fork && p.repo === r.repo && p.head === r.base)
+    const walk = (r: Row, lead: string, glyph: string): [Row, string][] => {
+      const kids = set.filter((c) => parent(c) === r)
+      const next = lead + (glyph === "├ " ? "│ " : glyph && "  ")
+      return [
+        [r, lead + glyph],
+        ...kids.flatMap((c, i) => walk(c, next, i < kids.length - 1 ? "├ " : "└ ")),
+      ]
+    }
+    return set.filter((r) => !parent(r)).flatMap((r) => walk(r, "", ""))
+  }
 
   const W = Math.max(5, ...listed.map((r) => `#${r.n}`.length))
   const CW = Math.max(4, ...listed.map((r) => String(r.code).length))
@@ -111,8 +133,10 @@ export const build = (
     }
     const keyed: [string, string][] = []
     // A row's links sit under its number and label together, words its line alone holds, so one number in two repos keeps each row's own; its label links nothing, the number already opening the PR.
-    const line = (r: Row, st: string) => {
-      const label = cut(what(r), whatWidth)
+    const line = ([r, glyph]: [Row, string], st: string) => {
+      const to = after(r)
+      const label =
+        glyph + cut(`${to ? `after #${to.n}: ` : ""}${what(r)}`, whatWidth - glyph.length)
       const key = `#${r.n}  ${label.padEnd(whatWidth)}`
       links[key] = {
         [`#${r.n}`]: urlOf(r),
@@ -125,13 +149,15 @@ export const build = (
     const lines = [head]
     for (const repo of recent) {
       lines.push("", group(repo, by.get(repo)!.length, repo))
-      for (const r of by.get(repo)!.filter(live)) lines.push(line(r, state(r, config.repos)))
+      for (const [r, glyph] of stacked(by.get(repo)!.filter(live)))
+        lines.push(line([r, glyph], after(r) ? "⛓️" : state(r, config.repos)))
     }
     for (const [name, set, st] of [
       ["later", later, "💤"],
       ["do not merge", never, "🚫"],
     ] as const)
-      if (set.length) lines.push("", group(name, set.length), ...set.map((r) => line(r, st)))
+      if (set.length)
+        lines.push("", group(name, set.length), ...stacked(set).map((r) => line(r, st)))
     // Past ask's cap on a card's links, the lowest rows keep their number's link alone.
     const count = () => Object.values(links).reduce((sum, map) => sum + Object.keys(map).length, 0)
     for (const [key, number] of keyed.reverse()) {
@@ -152,7 +178,7 @@ export const build = (
     .sort((a, b) => b.mergedAt.localeCompare(a.mergedAt))
   const notes = [
     ready.length &&
-      `- 🟢 Ready on your word: ${ready.map((r) => `${link(r)} ${short(r)}`).join(" · ")}`,
+      `- 🟢 Ready on your word: ${ready.map((r) => `${link(r)} ${after(r) ? `after ${link(after(r)!)}` : short(r)}`).join(" · ")}`,
     ...listed
       .filter((r) => live(r) && etas[keyOf(r)] && state(r, config.repos) !== "🟢")
       .map(
@@ -221,6 +247,7 @@ export const etasOf = (roster: Record<string, any>): Record<string, string> => {
 const main = async (args: string[]) => {
   const data = join(boardPath(), "..", "..")
   const config: Config = {
+    after: setting("prBoard.after"),
     later: setting("prBoard.later"),
     never: setting("prBoard.never"),
     repos: setting("prBoard.repos"),
