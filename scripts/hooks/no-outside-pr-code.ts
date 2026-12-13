@@ -503,6 +503,12 @@ export async function readMode(sessionId: unknown, lookup: Lookup): Promise<stri
     if (!account) return unread(`the gh account's push on ${repo}`)
     const ours = (login: string | null) => login?.toLowerCase() === account.login.toLowerCase()
     if (!account.push || !ours(pr.author)) return REASONS.outside
+    // a collaborator with push, or the owner through "allow edits by maintainers", can push to our branch, so every commit on it is ours too
+    const commits = await lookup.commits(repo, number)
+    if (!commits) return unread(`${repo}#${number}'s commits, or listed 250, the most it lists`)
+    const own = ({ author, committer }: Commit) =>
+      ours(author) && (ours(committer) || committer === "web-flow")
+    if (!commits.every(own)) return REASONS.outside
   }
 }
 

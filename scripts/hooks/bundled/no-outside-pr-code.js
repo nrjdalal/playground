@@ -9532,6 +9532,12 @@ async function readMode(sessionId, lookup) {
     const ours = (login) => login?.toLowerCase() === account.login.toLowerCase();
     if (!account.push || !ours(pr.author))
       return REASONS.outside;
+    const commits = await lookup.commits(repo, number);
+    if (!commits)
+      return unread(`${repo}#${number}'s commits, or listed 250, the most it lists`);
+    const own = ({ author, committer }) => ours(author) && (ours(committer) || committer === "web-flow");
+    if (!commits.every(own))
+      return REASONS.outside;
   }
 }
 async function check(raw, environment = process.env, lookup = live(environment)) {
