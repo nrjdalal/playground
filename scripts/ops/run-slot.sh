@@ -90,6 +90,25 @@ alive() {
   kill -0 "$1" 2>/dev/null && return 0
   err=$(LC_ALL=C kill -0 "$1" 2>&1) || case "$err" in *"not permitted"*) true ;; *) false ;; esac
 }
+# a "<pid> <etime>" line for each running pid of the tickets in folder $1, one ps for the whole queue (issue 3682); nothing when it holds none or ps is refused (Claude Code's sandbox)
+ticket_ages() {
+  local f p=
+  for f in "$1"/*; do [ -e "$f" ] || continue; f=${f##*/}; f=${f#*-}; p=$p,${f%%-*}; done
+  [ -z "$p" ] || LC_ALL=C ps -o pid=,etime= -p "${p#,}" 2>/dev/null
+}
+# whether ticket $1's pid runs a process that started over 2 s after the ticket's <ns> prefix, its write time, by the pid's etime in AGES (ticket_ages), LATE the seconds after, so a pid a reboot gave to a newer process no longer holds the queue (issue 3682, 13 Dec: a 02:01Z ticket's pid went to a new -zsh after a power loss and the queue waited behind it); a pid AGES does not list or an etime that does not read keeps the ticket, since an unread start time is no proof, as in clone_first
+reused() {
+  local n=${1##*/} pid p e
+  pid=${n#*-}; pid=${pid%%-*}
+  while read -r p e; do [ "$p" = "$pid" ] && break; e=; done <<< "$AGES"
+  [[ $e =~ ^(([0-9]+)-)?(([0-9]+):)?([0-9]+):([0-9]+)$ ]] || return 1
+  n=${n%%-*}
+  case "$n" in '' | *[!0-9]*) return 1 ;; esac
+  if [ ${#n} -gt 9 ]; then n=${n:0:$((${#n} - 9))}; else n=0; fi
+  clock
+  LATE=$((NOW - 10#${BASH_REMATCH[2]:-0} * 86400 - 10#${BASH_REMATCH[4]:-0} * 3600 - 10#${BASH_REMATCH[5]} * 60 - 10#${BASH_REMATCH[6]} - 10#$n))
+  [ "$LATE" -gt 2 ]
+}
 # whether focus for session $1 spares session $2's runs, neither holding nor preempting them: its own, its own reviewer's and tester's (by name or by the roster row's worker), and ops' upkeep (ops-tick's beats, the dashboard), which keep running (dispatcher, 5 Nov)
 focus_spares() {
   case "$2" in "$1" | ops-dashboard | ops-tick) return 0 ;; esac
@@ -361,6 +380,18 @@ if [ "${1:-}" = clear-stale ]; then
       fi
       rm -f "$p.holder.gone-$$"
     fi
+  done
+  # then each waiter's ticket whose pid has ended or runs a newer process (reused), which the queue passes, so a lead has a path for it (issue 3682)
+  AGES=$(ticket_ages "$OPS/run-slot.waiters")
+  for t in "$OPS"/run-slot.waiters/*; do
+    [ -e "$t" ] || continue
+    n=${t##*/}; pid=${n#*-}; pid=${pid%%-*}
+    case "$pid" in '' | *[!0-9]*) continue ;; esac
+    if ! alive "$pid"; then why="pid $pid ended"
+    elif reused "$t"; then why="pid $pid runs a process that started $LATE s after the ticket"
+    else continue
+    fi
+    rm -f "$t" && echo "run-slot.waiters/$n: cleared a dead ticket ($why)"
   done
   exit 0
 fi
@@ -1604,7 +1635,7 @@ clone_brake() {
 }
 
 # Waiters take slots oldest first (builder, 12 Oct: a request queued at 13:28Z lost three slots in a row to later ones): each waiter leaves a
-# ticket, run-slot.waiters/<ns>-<pid>-<who>, and only the oldest ticket whose pid is alive may take a slot; a ticket goes once its slot is taken
+# ticket, run-slot.waiters/<ns>-<pid>-<who>, and only the oldest ticket whose pid is alive, with no newer process on it (reused), may take a slot; a ticket goes once its slot is taken
 # or its waiter ends. The dashboard's own build and the merge train take run-slot-2 outside the queue, as in single-slot mode.
 QUEUE="$OPS/run-slot.waiters"
 NEXTF="$OPS/run-slot.next"
@@ -1668,8 +1699,8 @@ ordered_waiters() {
   # ready line by its place there, then those that gate a merge, then one for the owner's own ask (a ticket marked ask), then a checker's finish-first
   # run (a ticket marked finish: its PR's last gate, issue 3596), then a checker's (<id>-reviewer, -reviewer-spec, -tester), so a drafted review or
   # test is never held behind workers' long runs (Ops, 2 Nov: 9 of 17 waiters were reviewers). Then the rest. Within each class one past AGED is pinned, so no newer ticket of its class passes it; each small before medium before big, oldest first, a ticket's wait taking a unit off its rank each AGE_STEP and pinning it once it ranks small.
-  # A dead waiter's goes on the way
-  local t pid rank ask m p aged k sub seg=0 now ready mt u pin
+  # A dead waiter's goes on the way, and so does one whose pid runs a process started after it (reused, issue 3682)
+  local t pid rank ask m p aged k sub seg=0 now ready mt u pin AGES LATE
   local -a subs=(1 1 1 1 1 1 1)
   # the tickets' mtimes, one stat call for every ticket, each looked up by a name ls lists, with a stat of its own for a name that stat missed (a ticket
   # that arrived or went between the two reads), instead of a stat a ticket a call (issue 1654); ls alone names the tickets, so a ticket that only the
@@ -1677,10 +1708,11 @@ ordered_waiters() {
   clock
   now=$NOW
   ready=$(ready_line)
+  AGES=$(ticket_ages "$QUEUE")
   while read -r t mt; do
     [ -n "$t" ] || continue
     pid=${t#*-}; pid=${pid%%-*}
-    if ! alive "$pid"; then rm -f "${QUEUE:?}/${t:?}"; continue; fi
+    if ! alive "$pid" || reused "$t"; then rm -f "${QUEUE:?}/${t:?}"; continue; fi
     # ST's format prints "<mtime> <path>", so the time alone is kept, since the path read as arithmetic ended the walk under set -u (issue 2508)
     if [ -z "$mt" ]; then mt=$(stat "${ST[0]}" "${ST[1]}" "$QUEUE/$t" 2>/dev/null); mt=${mt%% *}; fi
     [ -n "$mt" ] || continue
