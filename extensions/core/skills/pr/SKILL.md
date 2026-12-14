@@ -29,6 +29,8 @@ Use this template for writing the PR body:
 - **Before:** <screenshot/output/failing test run>
   **After:** <screenshot/output/passing test run>
 
+<last in Evidence, on a PR with a shot or flow: the Before | After table, see Evidence below>
+
 ## Merge Danger
 
 **Door:** <one-way or two-way>
@@ -190,6 +192,36 @@ Leave out tests, docs and comment-only files. Refresh the section after each pus
 Concrete evidence that the change works. Show a before and after.
 
 A PR whose code reads live machine state (a model server, herdr, docker, a systemd unit, the usage files) also gives one read of that code on the live layout, as a read-only run, with its output, not only the injected stub.
+
+Every PR with a shot or a flow, on any repo, ends its Evidence with a Before | After table: the text comes first (checks, measurements, tables of numbers), and the table is the section's last block. It is an HTML table, so each pair lines up top to top:
+
+````html
+<table>
+<tr><th width="50%" valign="top">Before</th><th width="50%" valign="top">After</th></tr>
+<tr><td colspan="2" valign="top"><b>what the flow shows</b></td></tr>
+<tr><td width="50%" valign="top">
+
+https://github.com/user-attachments/assets/before-video-id
+
+</td><td width="50%" valign="top">
+
+https://github.com/user-attachments/assets/after-video-id
+
+</td></tr>
+<tr><td colspan="2" valign="top"><b>both videos at 0:04, where the change shows</b></td></tr>
+<tr><td width="50%" valign="top"><img width="100%" src="before-frame-url"></td><td width="50%" valign="top"><img width="100%" src="after-frame-url"></td></tr>
+<tr><td colspan="2" valign="top"><b>what the shot shows</b></td></tr>
+<tr><td width="50%" valign="top"><img width="100%" src="before-image-url"></td><td width="50%" valign="top"><img width="100%" src="after-image-url"></td></tr>
+</table>
+````
+
+- One pair per shot or flow, each under a label row that names what it shows. Each video row comes first, then its still row (one frame from each video at the same timestamp, the frame where the change shows), then the screenshot rows.
+- Every Before and After cell takes `width="50%" valign="top"` and every image `width="100%"`, so the columns are equal.
+- A video cell holds its direct asset link on its own line, a blank line on each side, so GitHub draws the player in the cell itself rather than a link to the comment that holds it.
+- Capture both sides of a pair at the same viewport, scroll position and crop; when one capture cannot serve both, retake both sides.
+- Attach each file with `gh pr comment --attach`, and copy its `https://github.com/user-attachments/assets/...` URL from that comment's body into the cell.
+- Check each pair by measuring its two boxes in a browser on the PR page, their tops and heights equal, rather than by reading the HTML.
+- A PR whose only evidence is its CI run leaves the table out.
 
 Screenshots are S-tier - when the environment is set up for it and the change is visual.
 

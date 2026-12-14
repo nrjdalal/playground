@@ -32,6 +32,8 @@ Abridged from [its file](../../extensions/core/skills/pr/SKILL.md):
 - **Before:** <screenshot/output/failing test run>
   **After:** <screenshot/output/passing test run>
 
+<last in Evidence, on a PR with a shot or flow: the Before | After table, see Evidence below>
+
 ## Merge Danger
 
 **Door:** <one-way or two-way>
@@ -46,12 +48,15 @@ Abridged from [its file](../../extensions/core/skills/pr/SKILL.md):
 ```
 
 The first TL;DR bullet is load-bearing: the Changelog reads a merge's line from it, and the body gate in `bun run pr:merge` and merge-on-ready reads the body against the template it sits in.
+On every PR with a shot or a flow, on any repo, Evidence ends with a Before | After table, after its text: an HTML table whose cells take `width="50%" valign="top"` and whose images take `width="100%"`, so each pair lines up top to top.
+Each pair sits under a label row, each video row comes first with its direct asset link on its own line, then a still row of one frame from each video at the same timestamp, then the screenshot rows; both sides of a pair share one viewport, scroll position and crop, and a browser's measure of the two boxes checks it.
+A PR whose only evidence is its CI run leaves the table out; [the skill's own Evidence section](../../extensions/core/skills/pr/SKILL.md) holds the form.
 What Matters, on a PR that changes code, opens with the link to the commit that holds the code alone, then one dropdown per code file with its +/- counts and its diff; [the skill's own What Matters section](../../extensions/core/skills/pr/SKILL.md) holds the form.
 
 ## Common questions
 
 **Why is this skill someone else's?**
-It is upstream's `pr` skill with a TL;DR, a What Matters block and section, an Evidence note and a Links block added; core's NOTICE and the skill's CREDITS.md name its source and its credits, and a drift test holds the file to upstream plus those blocks, so an edit beyond them fails `bun run test`.
+It is upstream's `pr` skill with a TL;DR, a Before | After table, a What Matters block and section, an Evidence note and a Links block added; core's NOTICE and the skill's CREDITS.md name its source and its credits, and a drift test holds the file to upstream plus those blocks, so an edit beyond them fails `bun run test`.
 
 **What may a review change about a body or the template?**
 Nothing in the template: it is settled by the owner, and [code-review-loop](./code-review-loop.md) scores only that a body fills it and speaks in what the owner sees.
@@ -59,6 +64,7 @@ Nothing in the template: it is settled by the owner, and [code-review-loop](./co
 ## It's working if
 
 - The PRs you open read in the same sections, What Matters only when they change code, and a reviewer finds the proof under Evidence and the risk under Merge Danger without asking.
+- You see a PR's before and after side by side at the end of its Evidence, each pair lined up top to top, videos playing in the table itself with no comment to scroll to.
 - A merge's Changelog line comes straight off the TL;DR with no second write.
 - A body whose code reads live machine state shows one read-only run of that code on the live layout, its output beside the injected stub, under Evidence.
 
