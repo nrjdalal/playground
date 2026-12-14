@@ -18,6 +18,8 @@ Use this template for writing the PR body:
 
 ## Summary
 
+<first 2 to 4 plain sentences: the problem, what the PR changes, why it works; then the picture, see Summary below>
+
 <diagram, diff-sketch, or tree>
 
 ## What Matters
@@ -51,6 +53,8 @@ Use this template for writing the PR body:
 Skip all preambles and keep prose brief. Use the user's domain language from `GLOSSARY.md`.
 
 ### Summary
+
+Every PR body, on any repo, opens its Summary with 2 to 4 plain sentences: the problem, what the PR changes, and why it works. The picture (a diff, a tree or pseudocode) follows, with its own one-line note when it needs one.
 
 Pick the smallest view that makes the key point clear.
 
@@ -219,6 +223,7 @@ https://github.com/user-attachments/assets/after-video-id
 - Every Before and After cell takes `width="50%" valign="top"` and every image `width="100%"`, so the columns are equal.
 - A video cell holds its direct asset link on its own line, a blank line on each side, so GitHub draws the player in the cell itself rather than a link to the comment that holds it.
 - Capture both sides of a pair at the same viewport, scroll position and crop; when one capture cannot serve both, retake both sides.
+- Crop each shot to the changed region at the viewport size, the same crop on both sides, each image under about 300 KB, since a full-page shot in a 50% cell is unreadable and heavy.
 - Attach each file with `gh pr comment --attach`, and copy its `https://github.com/user-attachments/assets/...` URL from that comment's body into the cell.
 - Check each pair by measuring its two boxes in a browser on the PR page, their tops and heights equal, rather than by reading the HTML.
 - A PR whose only evidence is its CI run leaves the table out.
