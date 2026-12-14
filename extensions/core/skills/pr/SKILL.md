@@ -18,6 +18,11 @@ Use this template for writing the PR body:
 
 ## Summary
 
+| Before | After |
+| ------ | ----- |
+| ![before](<image url>) | ![after](<image url>) |
+| [before video](<video asset url>) | [after video](<video asset url>) |
+
 <diagram, diff-sketch, or tree>
 
 ## What Matters
@@ -28,6 +33,7 @@ Use this template for writing the PR body:
 
 - **Before:** <screenshot/output/failing test run>
   **After:** <screenshot/output/passing test run>
+  <each shot or flow: its row of the Before | After table under Summary, see Evidence below>
 
 ## Merge Danger
 
@@ -190,6 +196,8 @@ Leave out tests, docs and comment-only files. Refresh the section after each pus
 Concrete evidence that the change works. Show a before and after.
 
 A PR whose code reads live machine state (a model server, herdr, docker, a systemd unit, the usage files) also gives one read of that code on the live layout, as a read-only run, with its output, not only the injected stub.
+
+Every PR, on any repo, shows its before and after as the `| Before | After |` table right under `## Summary`, one row per shot or flow: an image inline in its cell (`![before](url) | ![after](url)`), a video as its direct asset link, never only a link to the comment that holds it, and a run with no picture as its short output in inline code. Attach each file with `gh pr comment --attach` and copy its `https://github.com/user-attachments/assets/...` URL from that comment's body into the cell. A PR whose only evidence is its CI run leaves the table out.
 
 Screenshots are S-tier - when the environment is set up for it and the change is visual.
 
