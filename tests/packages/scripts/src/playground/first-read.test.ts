@@ -47,17 +47,18 @@ const fixtureRepo = () => {
   return realpathSync(repo)
 }
 
-test("healthOf reads the health answer as setup, db ok or db unreachable, and quotes any other answer as down (#3699 D13)", () => {
-  expect(healthOf('{"setup":true}')).toBe("setup")
-  expect(healthOf('{"db":"ok","dashboard":"live"}')).toBe("db ok")
-  expect(healthOf('{"db":"unreachable"}')).toBe("db unreachable")
+test("healthOf reads the API's health answer, its fields under data, as setup, db ok or db unreachable, and quotes any other answer as down (#3699 D13)", () => {
+  expect(healthOf('{"data":{"message":"ok","setup":true}}')).toBe("setup")
+  expect(healthOf('{"data":{"dashboard":"live","db":"ok","message":"ok"}}')).toBe("db ok")
+  expect(healthOf('{"data":{"db":"unreachable","message":"ok"}}')).toBe("db unreachable")
+  expect(healthOf('{"db":"ok"}')).toBe('down: "{\\"db\\":\\"ok\\"}"')
   expect(healthOf("404 page not found\n")).toBe('down: "404 page not found"')
   expect(healthOf("")).toBe('down: ""')
 })
 
 test("the first read prints the Dashboard's health from the stubbed proxy and the open Inbox from the Dashboard's checkout (#3699 D13)", () => {
   const repo = fixtureRepo()
-  const got = run({ branch: "live", health: '{"db":"ok"}', repo })
+  const got = run({ branch: "live", health: '{"data":{"db":"ok"}}', repo })
   expect(got.code).toBe(0)
   expect(got.out).toContain("Dashboard: db ok\n")
   expect(got.out).toContain(
@@ -90,10 +91,10 @@ test("with no worktree on the live branch the first read says so, exit 0, readin
 test("the first read passes portless's CA to curl when portless has one (#3699 D13)", () => {
   const caDir = mkdtempSync(join(tmpdir(), "first-read-ca-"))
   const repo = fixtureRepo()
-  expect(run({ branch: "live", caDir, health: '{"db":"ok"}', repo }).err).not.toContain(
+  expect(run({ branch: "live", caDir, health: '{"data":{"db":"ok"}}', repo }).err).not.toContain(
     "arg:--cacert",
   )
   writeFileSync(join(caDir, "ca.pem"), "fixture")
-  const got = run({ branch: "live", caDir, health: '{"db":"ok"}', repo })
+  const got = run({ branch: "live", caDir, health: '{"data":{"db":"ok"}}', repo })
   expect(got.err).toContain(`arg:--cacert\narg:${join(caDir, "ca.pem")}\n`)
 })
