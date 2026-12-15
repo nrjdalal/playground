@@ -10557,6 +10557,11 @@ var prBoardSettings = defineSettings({
     description: "PRs the board lists under do not merge with \uD83D\uDEAB, as owner/name#number, out of the ready line and the ETA lines.",
     schema: array(pr)
   },
+  "prBoard.order": {
+    default: [],
+    description: "PRs in the order they should merge, as owner/name#number; the board lists the live ones together as a tree in that order, each after the first under it with a tree line (\u251C or \u2514), closing up once one merges or closes.",
+    schema: array(pr)
+  },
   "prBoard.repos": {
     default: [],
     description: "The repos the board lists first, in this order, with every author's open PR, whose rows wait on a review and a tester and whose merges and ships the notes name; the gh account's own PRs in other repos follow.",

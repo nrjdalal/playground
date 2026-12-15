@@ -549,7 +549,10 @@ const guardsOf = (
       const environment = { HOME: home, PATH: "/usr/bin:/bin", PLAYGROUND_ROLE: "reviewer" }
       return c.outsidePrCode(raw, environment, {
         ...live(environment),
+        account: async () => undefined,
         author: async () => OUTSIDE_PR,
+        commits: async () => undefined,
+        head: async () => undefined,
         main: PATHS.MAIN,
         prsOf: async () => ["https://github.com/acme-owner/widgets/pull/501"],
         // the made-up main checkout is no git repo, so the core skills' scripts it writes stand for the tracked and unchanged files of the real one

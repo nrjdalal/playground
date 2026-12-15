@@ -94,6 +94,7 @@ describe("defineSettings", () => {
       "prBoard.card",
       "prBoard.later",
       "prBoard.never",
+      "prBoard.order",
       "prBoard.repos",
       "release.hours",
       "release.merges",
