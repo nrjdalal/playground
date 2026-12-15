@@ -611,11 +611,11 @@ export async function moveCycle(options: {
       )
   }
   // the hosted session's move: a done one closes its card once, and a failed one is told to Ops once a card
-  // a pass that wrote a new request leaves the done one's close to the next pass, so its copy never replaces that request
-  if (hosted?.id && hosted.done && !options.dryRun && !split.request) {
+  if (hosted?.id && hosted.done && !options.dryRun) {
     const closed = await closeHosted({ ...hosted, id: hosted.id }, asked, askMinutes, askCli)
     asked = closed.asked
-    await writeAtomic(hostedPath, `${JSON.stringify(closed.file)}\n`)
+    // a pass that wrote a new request keeps it, so the closed copy of the old file never replaces it
+    if (!split.request) await writeAtomic(hostedPath, `${JSON.stringify(closed.file)}\n`)
     if (closed.failed) await queue(managerOf(agents, "ops"), closed.failed)
   }
   if (hosted?.id && hosted.error) {
