@@ -2995,6 +2995,18 @@ describe("the hook's run", () => {
     expect(await guarded("{}", ENV, 300, busy)).toContain("split it into shorter calls")
   })
 
+  // a Worker that cannot load, or whose check throws, gives no verdict, so the call is refused rather than let through (issue 3753)
+  test.each([
+    ["a Worker whose file is missing", "./fixtures/no-such-worker.ts"],
+    ["a Worker whose check throws", "./fixtures/throwing-worker.ts"],
+  ])("%s refuses the call", async (_, file) => {
+    const url = new URL(file, import.meta.url).href
+    const raw = JSON.stringify({ cwd: HOME, tool_input: { command: "echo hi" }, tool_name: "Bash" })
+    expect(await guarded(raw, ENV, 5_000, url)).toContain(
+      "its check's Worker did not start or failed",
+    )
+  })
+
   test("it fails open on input it cannot read", async () => {
     expect(await check("not json", ENV)).toBeUndefined()
   })
