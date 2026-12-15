@@ -46,6 +46,7 @@ After a `canary` merge into a JSON fixture whose rows are near-identical, the re
 Its waiter for the next push polls GitHub's REST API, so a reviewer waiting all afternoon spends none of the GraphQL budget every session shares.
 While the head's gate checks are not all green, its `checks` waiter takes the next push's waiter's place: it also ends once each concludes at the head, and started again after a red it waits for that check's re-run, so a red that clears on a re-run, which moves no head, is still seen.
 The gate checks are `Audit, Lint, and Build` and `test`, or, on a repo whose required checks have other names, the names `gh pr checks <n> --required` lists that the head's check runs also carry, passed after the head, since the waiter reads check runs alone and a required commit status never ends it.
+A repo with no `test` check and none required, such as ZeroStarter, passes `Audit, Lint, and Build` alone, since the waiter waits for every name it is given.
 The reviewer leaves every other check on the head, `GitGuardian` on `factory.repo` included, to pr:merge.
 
 ## It's working if
@@ -62,6 +63,7 @@ The reviewer leaves every other check on the head, `GitGuardian` on `factory.rep
 - Round 1 also greps the whole repo, code and command help text included, for each term whose meaning the diff changes, and files every doc still describing the old meaning as one finding, each by `file:line`, so later rounds spend no turn finding them one at a time, and reads each hit the PR body keeps, in context, checking its reason.
   When the PR moves text out of a file, it greps the old file's name over the whole repo, code comments included, since pointers to the old file can sit anywhere.
 - A reviewer reuses its newest free review clone, one whose PR has merged or closed and for which `roster.ts holders <old>` exits 1, naming no live row, moving it to `review-<n>` before it checks out PR n, since the nightly clean reads a detached clone's PR from its folder's name; it makes a fresh clone, about 115k files, only when none is free.
+  An outside repo's review clone is a standalone clone, which `git worktree move` refuses, so the reviewer moves its folder once its origin names the PR's repo.
   It checks PR n out by fetching the PR's branch and matching the fetched sha to the PR's head, since a new PR's `pull/<n>/head` ref can be missing for a while, and stops with the fetch's line when the branch is gone.
   Once it moves a clone, it sends the session it reports to the old and new paths, so the cleanup that clone's last PR handed it to drops the old one.
 - A reviewer reads its clone through `git -C`, `bun --cwd` and absolute paths from the folder its session starts in, as its brief's one-plain-command line says, so its shell's folder stays outside the clone and the cleanup can remove the clone once the review ends.
@@ -96,6 +98,7 @@ The reviewer leaves every other check on the head, `GitGuardian` on `factory.rep
   `state.ts touched-tests` lists them from the repo's test root, `tests/`, or `.tests/` in a repo that holds no `tests/`, naming a `.tests/` file `./.tests/<file>` since `bun test` skips a dot folder, and in a Python repo it adds each test that scans a folder holding a changed file and, when a prompt template changes, each test that pins a built prompt's digest.
   In any repo, a diff that adds a line of text also lists each Python test whose text holds `ls-files`, `os.walk` or `rglob`, a guard such as `tests/test_kill_by_name.py` that names no changed path.
 - When `state.ts checks` prints `CHECK success` for GitHub's `test` and `Audit, Lint, and Build` checks at the exact head, and canary has changed none of the PR's files since the base that run merged, the last 5/5 cites that run's link in place of a local run of the touched tests, since CI already ran the whole suite there.
+  On a repo whose one gate job runs the whole suite, such as ZeroStarter's `Audit, Lint, and Build`, that job's success stands for both.
   It fetches canary again once both checks are green and reads those conditions against it, since canary can move while CI runs.
   While those checks still run at the head, with canary unchanged on the PR's files, the reviewer waits for CI still running at the head with its `checks` waiter and cites it, queueing a local run only when a condition fails or a check goes red.
 - On a large app repo, when the touched tests run past about 100 files, green PR CI at the exact head stands as the merge evidence, and the reviewer runs the changed modules' own tests locally.
@@ -147,6 +150,7 @@ The reviewer leaves every other check on the head, `GitGuardian` on `factory.rep
   since the body gate also needs a doc that a reviewer's patch or the last commit changed named in the Evidence; a ✗ is a finding for the worker.
   `checks` reads ✗ until the 5/5 names each check change, a CI workflow or action, the gate code, the refused-forms harness, or a refused-forms file the diff deletes a line from (`packages/scripts/src/pr-merge/README.md`'s `checks` gate lists them), in a `Reviewed check change: <path>` line of its own.
   For an extension repository's PR, `bun run ext:merge <owner>/<repo> <n> --explain` runs in its place and reads ✓ on every gate of its own but ready, ci and review.
+  A PR on any other repo, such as ZeroStarter, takes no gate run: the reviewer reads its body against the pr skill's template and says so in the verdict.
 - A finding about the PR body alone is fixed by the worker's body edit at the same head, with no push and no new round, since a body fix during one round let its 5/5 post at that head and saved a round.
   The reviewer holds the verdict, sends the finding to its worker, and waits for the worker's reply that the edit landed, since its head waiter wakes only on a push or a close.
   Once `--explain` reads ✓ again, it reads the PR again for a new `read:` line, since the stale-read check names the edit, and posts the 5/5 at that head.
