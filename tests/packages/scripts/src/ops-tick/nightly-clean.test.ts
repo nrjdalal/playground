@@ -2341,6 +2341,8 @@ const goneNight = (agents: object[], live: string[]) => {
   } as NightDeps
   return {
     data,
+    // the night's log line, where each step's own result goes
+    log: () => readFileSync(join(ops, "log", "nightly-clean.log"), "utf8"),
     roots,
     run: async () => {
       await nightlyClean(deps)(ctx)
@@ -2398,16 +2400,14 @@ describe("an ended row's folders within 7 days of its close (#3565, #3644)", () 
     return path
   }
 
-  test("a row a plain close ended 2 days ago keeps its scratch folder, and the keep is named", async () => {
+  test("a row a plain close ended 2 days ago keeps its scratch folder, counted in the log and not named", async () => {
     const t = goneNight([{ name: "gg5hhh-worker", status: "ended" }], [])
     closedAgo(t.data, "gg5hhh-worker", 2)
     const kept = fill(t.scratch("gg5hhh-worker"))
     const line = await t.run()
     expect(existsSync(kept)).toBe(true)
-    expect(line).toContain(
-      `scratch ${kept} kept: a roster row closed under 7 days ago names it, so a resume finds it`,
-    )
-    expect(line).not.toContain(`scratch ${kept} as trash`)
+    expect(t.log()).toContain("gone sessions: trashed 0, kept 1 closed under 7 days ago")
+    expect(line).not.toContain(kept)
   })
 
   test("a loose <id>-* file of a row a plain close ended 2 days ago stays too", async () => {
@@ -2465,9 +2465,8 @@ describe("an ended row's folders within 7 days of its close (#3565, #3644)", () 
     const gone = fill(t.pad("mm7nnn-tester"))
     const line = await t.run()
     expect(existsSync(kept)).toBe(true)
-    expect(line).toContain(
-      `scratchpad ${kept} kept: a roster row closed under 7 days ago names it, so a resume finds it`,
-    )
+    expect(line).not.toContain(kept)
+    expect(t.log()).toContain("gone sessions: trashed 1, kept 1 closed under 7 days ago")
     expect(existsSync(gone)).toBe(false)
     const id = new RegExp(`scratchpad ${gone} as trash (\\S+) `).exec(line)?.[1]
     expect(id).toMatch(/^\d{8}T\d{6}Z-mm7nnn-tester\/1$/)
@@ -2503,6 +2502,7 @@ describe("an ended row's folders within 7 days of its close (#3565, #3644)", () 
     expect(line).toContain(
       `removed what an install or a build rebuilds: ${join(closed, "node_modules")}`,
     )
+    expect(t.log()).toContain("gone sessions: trashed 0, kept 0 closed under 7 days ago")
     for (const stays of [
       "node_modules/zod/index.js",
       "web/next/node_modules/react",
@@ -2564,6 +2564,36 @@ describe("an ended row's folders within 7 days of its close (#3565, #3644)", () 
     expect(existsSync(join(big, "bench", "cache.bin"))).toBe(true)
     expect(line).toContain(`scratchpad ${big} kept: `)
     expect(line).not.toContain(`scratchpad ${big} as trash`)
+  })
+
+  // a gone session's scratchpad over 2 GB, which quarantine refuses
+  const tooBig = (path: string) => {
+    mkdirSync(join(path, "bench"), { recursive: true })
+    writeFileSync(join(path, "bench", "cache.bin"), "")
+    truncateSync(join(path, "bench", "cache.bin"), 2 * 1024 ** 3 + 1)
+    return path
+  }
+
+  test("a refusal is named beside a counted routine keep", async () => {
+    const t = goneNight([{ name: "gg5hhh-worker", status: "ended" }], [])
+    closedAgo(t.data, "gg5hhh-worker", 2)
+    const routine = fill(t.scratch("gg5hhh-worker"))
+    const big = tooBig(t.pad("rr9sss-tester"))
+    const line = await t.run()
+    expect(line).toContain(`scratchpad ${big} kept: `)
+    expect(line).not.toContain(routine)
+    expect(t.log()).toContain("gone sessions: trashed 0, kept 1 closed under 7 days ago")
+  })
+
+  test("the ops line names the keeps before the removals", async () => {
+    const t = goneNight([], [])
+    const gone = fill(t.pad("mm7nnn-tester"))
+    const big = tooBig(t.pad("rr9sss-tester"))
+    const line = await t.run()
+    expect(existsSync(gone)).toBe(false)
+    expect(line).toContain(" as trash ")
+    expect(line.indexOf(`scratchpad ${big} kept: `)).toBeGreaterThan(-1)
+    expect(line.indexOf(`scratchpad ${big} kept: `)).toBeLessThan(line.indexOf(" as trash "))
   })
 
   test("a scratchpad folder no row owns goes; a live session's, an open row's, archive/ and a loose file stay", async () => {
