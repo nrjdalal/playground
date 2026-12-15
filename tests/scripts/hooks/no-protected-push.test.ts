@@ -1546,6 +1546,10 @@ describe("a gh api graphql mutation off the hook's list is refused on any reposi
       "--input's JSON",
       `echo '{"query": "mutation($id: ID!) { deleteRepositoryRuleset(input: {repositoryRulesetId: $id}) { clientMutationId } }", "variables": {"id": "x"}}' | gh api graphql --input -`,
     ],
+    [
+      "--input's JSON from echo with an escaped quote, which echo keeps (issue 3654)",
+      String.raw`echo '{"query": "mutation { deleteBranchProtectionRule(input: {branchProtectionRuleId: \"x\"}) { clientMutationId } }"}' | gh api graphql --input -`,
+    ],
   ])("%s", async (_, command) => {
     expect(await as("worker", command)).toContain("which is not on the hook's list")
   })
@@ -1574,6 +1578,10 @@ describe("a gh api graphql mutation off the hook's list is refused on any reposi
     [
       "an --input that is no JSON",
       `echo 'mutation { deleteRepositoryRuleset(input: {repositoryRulesetId: 5}) { clientMutationId } }' | gh api graphql --input -`,
+    ],
+    [
+      "an --input from a printf format holding an escaped quote, which zsh and bash print apart (issue 3654)",
+      String.raw`printf '{"query": "mutation { minimizeComment(input: {subjectId: \"x\", classifier: OUTDATED}) { clientMutationId } }"}' | gh api graphql --input -`,
     ],
   ])("a query it cannot read: %s", async (_, command) => {
     expect(await as("worker", command)).toContain("it sends a query the hook cannot read")
@@ -1615,6 +1623,18 @@ describe("a gh api graphql mutation off the hook's list is refused on any reposi
     [
       "--input's JSON with a listed mutation",
       `echo '{"query": "mutation($id: ID!) { resolveReviewThread(input: {threadId: $id}) { clientMutationId } }", "variables": {"id": "x"}}' | gh api graphql --input -`,
+    ],
+    [
+      "--input's JSON from echo with a discussion's comment whose body is an escaped quote (issue 3654)",
+      String.raw`echo '{"query": "mutation { addDiscussionComment(input: {discussionId: \"x\", body: \"Approved\"}) { comment { id } } }"}' | gh api graphql --input -`,
+    ],
+    [
+      "--input's JSON from echo with a comment minimized by an escaped quote (issue 3654)",
+      String.raw`echo '{"query": "mutation { minimizeComment(input: {subjectId: \"x\", classifier: OUTDATED}) { clientMutationId } }"}' | gh api graphql --input -`,
+    ],
+    [
+      "--input's JSON from echo with a read and a key holding an escaped quote (issue 3654)",
+      String.raw`echo '{"query": "query { viewer { login } }", "note": "a \"b\""}' | gh api graphql --input -`,
     ],
   ])("runs: %s", async (_, command) => {
     expect(await as("worker", command.replace("$S", scratch), dirs.other)).toBeUndefined()
