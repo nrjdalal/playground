@@ -52,6 +52,7 @@ const io = (dir: string, over: Partial<MarkIo> = {}): MarkIo & { ran: string[][]
     dirty: () => false,
     gitDir: () => dir,
     head: () => HEAD,
+    held: () => false,
     text: () => "",
     timings: () => ({}),
     touched: () => ["tests/a.test.ts", "tests/b.test.ts"],
@@ -82,6 +83,34 @@ describe("markGreen", () => {
       expect(stub.ran).toEqual([["tests/a.test.ts", "tests/b.test.ts"]])
       expect(mark(dir)).toBe(`${HEAD}\n`)
       expect(pushRefusal(line("PG-1-x", HEAD), mark(dir))).toBeNull()
+    } finally {
+      rmSync(dir, { force: true, recursive: true })
+    }
+  })
+
+  test("a run inside a run-slot lane refuses before any test run, naming the bare command", async () => {
+    const dir = scratch()
+    const error = spyOn(console, "error").mockImplementation(() => {})
+    try {
+      const stub = io(dir, { held: () => true })
+      expect(await markGreen(stub)).toBe(2)
+      expect(stub.ran).toEqual([])
+      expect(mark(dir)).toBeNull()
+      expect(error.mock.calls.flat().join("\n")).toContain(
+        "bun packages/scripts/src/touched-green.ts <your session name>",
+      )
+    } finally {
+      error.mockRestore()
+      rmSync(dir, { force: true, recursive: true })
+    }
+  })
+
+  test("a run outside a run-slot lane goes ahead", async () => {
+    const dir = scratch()
+    try {
+      const stub = io(dir, { held: () => false })
+      expect(await markGreen(stub)).toBe(0)
+      expect(stub.ran).toHaveLength(1)
     } finally {
       rmSync(dir, { force: true, recursive: true })
     }

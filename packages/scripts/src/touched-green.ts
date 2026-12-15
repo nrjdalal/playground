@@ -68,6 +68,7 @@ export type MarkIo = {
   dirty: () => boolean
   gitDir: () => string
   head: () => string
+  held?: () => boolean
   // `set` is the whole touched set's file count, which run-slot reads as RUN_SLOT_FILES to keep two big sets apart on a loaded machine; a lone retry names none
   tests: (files: string[], set?: number) => Run | Promise<Run>
   text: (test: string) => string
