@@ -27,7 +27,7 @@ test("the dispatcher starts the Optimizer at its own start, so ops-tick's retro 
 test("the dispatcher reads the Dashboard and the Inbox by first-read.ts at its start, and reports each by its output (PG-280, #3699 D13)", async () => {
   const text = await Bun.file(join(import.meta.dir, "../../../scripts/briefs/dispatcher.md")).text()
   const step = text.match(/^2\. .*$/m)?.[0] ?? ""
-  expect(step).toContain("`bun packages/scripts/src/playground/first-read.ts`")
+  expect(step).toContain("`bun --no-env-file packages/scripts/src/playground/first-read.ts`")
   expect(step).toContain("`dashboardCheckout()`")
   expect(step).toContain("(`setup`, `db ok`, `db unreachable`, or `down:` with its answer quoted)")
   expect(step).not.toContain('R="${PLAYGROUND_REPO')

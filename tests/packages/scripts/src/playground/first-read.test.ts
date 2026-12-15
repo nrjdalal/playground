@@ -1,5 +1,12 @@
 import { expect, test } from "bun:test"
-import { chmodSync, mkdtempSync, realpathSync, symlinkSync, writeFileSync } from "node:fs"
+import {
+  chmodSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
@@ -7,8 +14,15 @@ import { healthOf } from "../../../../../packages/scripts/src/playground/first-r
 
 const script = join(import.meta.dir, "../../../../../packages/scripts/src/playground/first-read.ts")
 
-// The script run with fakes first on PATH: playground prints the setting given (or fails on null), bun runs the real bun but answers `bun run ... ask open` itself, bunx names an API and curl answers the health given, printing its arguments on stderr.
-const run = (opts: { branch: string | null; caDir?: string; health?: string; repo: string }) => {
+// The script run with fakes first on PATH, or the shell command given run from cwd: playground prints the setting given (or fails on null), bun runs the real bun but answers `bun run ... ask open` itself with the POSTGRES_URL it got, bunx names an API and curl answers the health given, printing its arguments on stderr.
+const run = (opts: {
+  branch: string | null
+  caDir?: string
+  command?: string
+  cwd?: string
+  health?: string
+  repo: string
+}) => {
   const bin = mkdtempSync(join(tmpdir(), "first-read-bin-"))
   const fake = (name: string, body: string) => {
     writeFileSync(join(bin, name), `#!/bin/sh\n${body}\n`)
@@ -20,19 +34,26 @@ const run = (opts: { branch: string | null; caDir?: string; health?: string; rep
       ? 'echo "playground: settings failed" >&2; exit 1'
       : `echo '{"key":"live.branch","value":"${opts.branch}"}'`,
   )
-  fake("bun", `[ "$1" = run ] && { echo "inbox: $*"; exit 0; }; exec "${process.execPath}" "$@"`)
+  fake(
+    "bun",
+    `[ "$1" = run ] && { echo "inbox: $*"; echo "inbox env: POSTGRES_URL=\${POSTGRES_URL-unset}"; exit 0; }; exec "${process.execPath}" "$@"`,
+  )
   fake("bunx", 'echo "https://api.example.localhost"')
   fake("curl", `for a in "$@"; do echo "arg:$a" >&2; done; printf '%s' '${opts.health ?? ""}'`)
-  const child = Bun.spawnSync([process.execPath, script], {
-    env: {
-      HOME: process.env.HOME!,
-      PATH: `${bin}:/usr/bin:/bin`,
-      PLAYGROUND_REPO: opts.repo,
-      ...(opts.caDir ? { PORTLESS_STATE_DIR: opts.caDir } : {}),
+  const child = Bun.spawnSync(
+    opts.command ? ["bash", "-c", opts.command] : [process.execPath, script],
+    {
+      cwd: opts.cwd,
+      env: {
+        HOME: process.env.HOME!,
+        PATH: `${bin}:/usr/bin:/bin`,
+        PLAYGROUND_REPO: opts.repo,
+        ...(opts.caDir ? { PORTLESS_STATE_DIR: opts.caDir } : {}),
+      },
+      stderr: "pipe",
+      stdout: "pipe",
     },
-    stderr: "pipe",
-    stdout: "pipe",
-  })
+  )
   return { code: child.exitCode, err: child.stderr.toString(), out: child.stdout.toString() }
 }
 
@@ -97,4 +118,29 @@ test("the first read passes portless's CA to curl when portless has one (#3699 D
   writeFileSync(join(caDir, "ca.pem"), "fixture")
   const got = run({ branch: "live", caDir, health: '{"data":{"db":"ok"}}', repo })
   expect(got.err).toContain(`arg:--cacert\narg:${join(caDir, "ca.pem")}\n`)
+})
+
+// The old step ran its program in the session's own shell; a bare `bun` would load the clone root's .env, whose empty POSTGRES_URL the Inbox read would inherit and keep over the Dashboard checkout's own.
+test("the command step 2 names, run from a clone root whose .env leaves POSTGRES_URL empty, hands the Inbox read the session's environment (#3699 D13)", () => {
+  const brief = readFileSync(
+    join(import.meta.dir, "../../../../../scripts/briefs/dispatcher.md"),
+    "utf8",
+  )
+  const step = brief.match(/^2\. .*$/m)?.[0] ?? ""
+  const command = [...step.matchAll(/`([^`]+)`/g)]
+    .map((m) => m[1] ?? "")
+    .find((span) => span.endsWith("packages/scripts/src/playground/first-read.ts"))
+  expect(command).toBeDefined()
+  const clone = mkdtempSync(join(tmpdir(), "first-read-clone-"))
+  writeFileSync(join(clone, ".env"), "POSTGRES_URL=\n")
+  symlinkSync(join(import.meta.dir, "../../../../../packages"), join(clone, "packages"))
+  const got = run({
+    branch: "live",
+    command,
+    cwd: clone,
+    health: '{"data":{"db":"ok"}}',
+    repo: fixtureRepo(),
+  })
+  expect(got.out).toContain("Dashboard: db ok\n")
+  expect(got.out).toContain("inbox env: POSTGRES_URL=unset\n")
 })

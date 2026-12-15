@@ -1161,9 +1161,9 @@ describe("a quoted argument is read as a command line only where a program runs 
       .find((line) => line.startsWith("2. "))
     const spans = [...(step ?? "").matchAll(/`([^`]+)`/g)].map((m) => m[1])
     const call = spans.find((span) =>
-      span?.startsWith("bun packages/scripts/src/playground/first-read.ts"),
+      span?.endsWith("packages/scripts/src/playground/first-read.ts"),
     )
-    expect(call).toBe("bun packages/scripts/src/playground/first-read.ts")
+    expect(call).toBe("bun --no-env-file packages/scripts/src/playground/first-read.ts")
     expect(await at(call!, join(homedir(), "x", ".claude", "worktrees", "y"))).toBeUndefined()
   })
 
