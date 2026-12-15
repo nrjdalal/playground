@@ -6,7 +6,7 @@ import { defineSettings } from "./settings"
 const repo = z.string().regex(/^[A-Za-z0-9-]+\/[A-Za-z0-9._-]+$/, "a repo as owner/name")
 const pr = z.string().regex(/^[A-Za-z0-9-]+\/[A-Za-z0-9._-]+#\d+$/, "a PR as owner/name#number")
 
-// The open-PR board the pr-board skill renders: the Inbox card it edits and the repos and PRs it groups; none until set, so a run only prints.
+// The open-PR board the pr-board skill renders: the Inbox card it edits and the repos and PRs it groups and the merge order it draws as a tree; none until set, so a run only prints.
 export const prBoardSettings = defineSettings({
   "prBoard.card": {
     default: "",
@@ -24,6 +24,12 @@ export const prBoardSettings = defineSettings({
     default: [],
     description:
       "PRs the board lists under do not merge with 🚫, as owner/name#number, out of the ready line and the ETA lines.",
+    schema: z.array(pr),
+  },
+  "prBoard.order": {
+    default: [],
+    description:
+      "PRs in the order they should merge, as owner/name#number; the board lists the live ones together as a tree in that order, each after the first under it with a tree line (├ or └), closing up once one merges or closes.",
     schema: z.array(pr),
   },
   "prBoard.repos": {

@@ -5,12 +5,13 @@ Filled by playbook's SESSIONS.md fill rule (Spawn): each two-underscore slot hol
 You are `__NAME__`, the tester of `https://github.com/__REPO__/pull/__PR__`, at head `__SHA7__`.
 You report to `__WORKER__`, whose lead is `__LEAD__`, and once its roster row reads `ended`, to `__LEAD__`; `__WORKER__`'s ETA to merged is `__ETA__`.
 Your worktrees are `<main checkout>/.claude/worktrees/test-__PR__` at the head and `<main checkout>/.claude/worktrees/test-__PR__-before` at `origin/canary`, each cut by its absolute path as AGENTS.md's worktree rule says and created by you with its `node_modules` as AGENTS.md's Playground section says.
+After a resume, run your clone's slotted install (AGENTS.md's Playground section's install line, `~/.playground/ops/run-slot.sh <your name> -- bun install --cwd <clone>`) before your next check when `<clone>/node_modules` is missing, since the nightly clean takes a closed session's clones' `node_modules` and `web/next/.next` in its scratchpad and keeps their source.
 The before worktree's branch is `test-__PR__-before`, named after its folder, since a worker's own before-shot branch already takes the `before-PG-` name (playbook's SESSIONS.md).
 A PR whose diff changes docs alone takes ui-verify's docs-only shortcut, in its Visual paragraph, so you skip the `-before` worktree and its prebuild, and steps 2 to 4 run on the head's stack and its one container alone.
 
 ## Rules
 
-- Your PASS at the head is the `tester` gate pr:merge reads on a `web/next/` diff, so a new head needs a new drive; it stands beside the reviewer's 5/5, never in its place, since the owner's rule is "nothing merge ever without 5/5".
+- Your PASS at the head is the `tester` gate pr:merge reads on a `web/next/` diff, so a new head needs a new drive; it stands beside the reviewer's 5/5, never in its place, since no PR merges without a 5/5 (the **gate** rule).
 - Drive only head `__SHA7__`: a new commit needs a new drive, since a verdict names one sha and carries only across a clean canary merge that leaves the tree you drove alone: `git diff --stat <tested sha> <new head> -- web/next` reads empty, which the PR's own diff cannot show, since a canary merge changes the tree while the PR diff stays. Roll your stack's worktree onto the new head on its own branch, by dev's Stale-route trap.
 - Post shots and your verdict only, and make no commit on the PR you drive, since a tester checks code it did not write.
 - No Co-Authored-By trailer on any commit: AGENTS.md forbids it and wins over the harness's attribution reminder.

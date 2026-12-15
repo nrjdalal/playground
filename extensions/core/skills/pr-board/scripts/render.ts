@@ -3,7 +3,13 @@ import { join } from "node:path"
 
 import { type Board, boardPath, type Row } from "./fetch"
 
-export type Config = { later: string[]; never: string[]; repos: string[]; zone: string }
+export type Config = {
+  later: string[]
+  never: string[]
+  order: string[]
+  repos: string[]
+  zone: string
+}
 export type Card = { links: Record<string, Record<string, string>>; text: string; title: string }
 
 const TITLE = "Open PRs this week, all repos"
@@ -15,18 +21,21 @@ const WEEK = 7 * 24 * 3600_000
 const LEGEND =
   "_🟢 ready · 📝 draft · 🟠 in work · 💤 later · 🚫 do not merge · code 🟩 to 125 · 🟨 to 250 · 🟧 to 500 · 🟥 over 500 lines_"
 
-// A line's width in a monospace card: an emoji takes 2 columns, its variation selector none.
+// A line's width in a monospace card: an emoji takes 2 columns, its variation selector none, an ellipsis or a box-drawing glyph 1.
 export const width = (line: string): number => {
   let w = 0
   for (const ch of line) {
     const c = ch.codePointAt(0)!
-    w += c === 0xfe0f ? 0 : ch === "…" ? 1 : c > 0x2000 ? 2 : 1
+    w += c === 0xfe0f ? 0 : ch === "…" || (c >= 0x2500 && c < 0x2580) ? 1 : c > 0x2000 ? 2 : 1
   }
   return w
 }
 
 export const square = (code: number): string =>
   code <= 125 ? "🟩" : code <= 250 ? "🟨" : code <= 500 ? "🟧" : "🟥"
+
+// A PR whose head is a base branch (canary into a feature branch) parents nothing, or every PR on that base would sit under it.
+const BASES = ["canary", "main"]
 
 const keyOf = (r: Row) => `${r.repo}#${r.n}`
 const urlOf = (r: Row) => `https://github.com/${r.repo}/pull/${r.n}`
@@ -91,6 +100,46 @@ export const build = (
   const later = listed.filter((r) => config.later.includes(keyOf(r)))
   const never = listed.filter((r) => config.never.includes(keyOf(r)))
   const live = (r: Row) => !later.includes(r) && !never.includes(r)
+  // prBoard.order's live rows, each key once, so the chain closes up once one merges or closes.
+  const order = [...new Set(config.order)].filter((key) =>
+    listed.some((r) => live(r) && keyOf(r) === key),
+  )
+  const rank = (r: Row) => (order.includes(keyOf(r)) ? order.indexOf(keyOf(r)) : order.length)
+  // A PR whose base is another listed PR's head sits under it with a tree glyph, one level deeper per link, so it takes no place of its own in the date order; rows in a loop of parents, which no root reaches, still print once each.
+  // The order's rows sit together at the place of the first of them in the date order, each later one a child of the first, ahead of its stack children, so the same tree lines join them.
+  const stacked = (set: Row[]): [Row, string][] => {
+    const chain = set.filter((r) => order.includes(keyOf(r))).sort((a, b) => rank(a) - rank(b))
+    const parent = (r: Row) =>
+      chain.includes(r)
+        ? chain[0] === r
+          ? undefined
+          : chain[0]
+        : set.find(
+            (p) =>
+              p !== r &&
+              !p.fork &&
+              !BASES.includes(p.head) &&
+              p.repo === r.repo &&
+              p.head === r.base,
+          )
+    const placed = new Set<Row>()
+    const walk = (r: Row, lead: string, glyph: string): [Row, string][] => {
+      placed.add(r)
+      const kids = set
+        .filter((c) => !placed.has(c) && parent(c) === r)
+        .sort((a, b) => rank(a) - rank(b))
+      const next = lead + (glyph === "├ " ? "│ " : glyph && "  ")
+      return [
+        [r, lead + glyph],
+        ...kids.flatMap((c, i) => walk(c, next, i < kids.length - 1 ? "├ " : "└ ")),
+      ]
+    }
+    const first = set.find((r) => chain.includes(r))
+    const roots = set
+      .filter((r) => r === first || !parent(r))
+      .map((r) => (r === first ? chain[0]! : r))
+    return [...roots, ...set].flatMap((r) => (placed.has(r) ? [] : walk(r, "", "")))
+  }
 
   const W = Math.max(5, ...listed.map((r) => `#${r.n}`.length))
   const CW = Math.max(4, ...listed.map((r) => String(r.code).length))
@@ -111,8 +160,8 @@ export const build = (
     }
     const keyed: [string, string][] = []
     // A row's links sit under its number and label together, words its line alone holds, so one number in two repos keeps each row's own; its label links nothing, the number already opening the PR.
-    const line = (r: Row, st: string) => {
-      const label = cut(what(r), whatWidth)
+    const line = ([r, glyph]: [Row, string], st: string) => {
+      const label = glyph + cut(what(r), Math.max(2, whatWidth - glyph.length))
       const key = `#${r.n}  ${label.padEnd(whatWidth)}`
       links[key] = {
         [`#${r.n}`]: urlOf(r),
@@ -125,13 +174,15 @@ export const build = (
     const lines = [head]
     for (const repo of recent) {
       lines.push("", group(repo, by.get(repo)!.length, repo))
-      for (const r of by.get(repo)!.filter(live)) lines.push(line(r, state(r, config.repos)))
+      for (const [r, glyph] of stacked(by.get(repo)!.filter(live)))
+        lines.push(line([r, glyph], state(r, config.repos)))
     }
     for (const [name, set, st] of [
       ["later", later, "💤"],
       ["do not merge", never, "🚫"],
     ] as const)
-      if (set.length) lines.push("", group(name, set.length), ...set.map((r) => line(r, st)))
+      if (set.length)
+        lines.push("", group(name, set.length), ...stacked(set).map((r) => line(r, st)))
     // Past ask's cap on a card's links, the lowest rows keep their number's link alone.
     const count = () => Object.values(links).reduce((sum, map) => sum + Object.keys(map).length, 0)
     for (const [key, number] of keyed.reverse()) {
@@ -144,9 +195,9 @@ export const build = (
   let table = render(whatWidth)
   while (whatWidth > 8 && Math.max(...table.lines.map(width)) > MAX) table = render(--whatWidth)
 
-  const ready = listed.filter(
-    (r) => live(r) && config.repos.includes(r.repo) && state(r, config.repos) === "🟢",
-  )
+  const ready = listed
+    .filter((r) => live(r) && config.repos.includes(r.repo) && state(r, config.repos) === "🟢")
+    .sort((a, b) => rank(a) - rank(b))
   const today = board.merged
     .filter((m) => day(m.mergedAt, zone) === day(now, zone))
     .sort((a, b) => b.mergedAt.localeCompare(a.mergedAt))
@@ -223,6 +274,7 @@ const main = async (args: string[]) => {
   const config: Config = {
     later: setting("prBoard.later"),
     never: setting("prBoard.never"),
+    order: setting("prBoard.order"),
     repos: setting("prBoard.repos"),
     zone: setting("clock.ownerZone"),
   }

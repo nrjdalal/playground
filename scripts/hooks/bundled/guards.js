@@ -11408,6 +11408,11 @@ var prBoardSettings = defineSettings({
     description: "PRs the board lists under do not merge with \uD83D\uDEAB, as owner/name#number, out of the ready line and the ETA lines.",
     schema: array(pr)
   },
+  "prBoard.order": {
+    default: [],
+    description: "PRs in the order they should merge, as owner/name#number; the board lists the live ones together as a tree in that order, each after the first under it with a tree line (\u251C or \u2514), closing up once one merges or closes.",
+    schema: array(pr)
+  },
   "prBoard.repos": {
     default: [],
     description: "The repos the board lists first, in this order, with every author's open PR, whose rows wait on a review and a tester and whose merges and ships the notes name; the gh account's own PRs in other repos follow.",
@@ -19132,10 +19137,12 @@ var DEVICES = new Set(["/dev/null", "/dev/stderr", "/dev/stdout"]);
 var UNIQ_VALUED = new Set(["--check-chars", "--skip-chars", "--skip-fields", "-f", "-s", "-w"]);
 var writer = ({ op, target }) => [">", ">>", ">|", "<>"].includes(op) || op === ">&" && !/^(?:\d+|-)$/.test(target?.value ?? "");
 var GITHUB_URL2 = /^(?:https:\/\/github\.com\/|git@github\.com:)[\w.-]+\/[\w.-]+?(?:\.git)?$/;
-var unread4 = (repo, n) => `GitHub did not answer for ${repo}#${n}, so the hook counts it as an outside author's PR until a read of it succeeds. It reads again on the first call once the github rule's poll interval (github.pollMinutes, 5 minutes by default) has passed since the failed read.`;
+var unread4 = (what, again = "It reads again on the first call once the github rule's poll interval (github.pollMinutes, 5 minutes by default) has passed since the failed read.") => `GitHub did not answer for ${what}, so the hook counts the PR as an outside author's until a read of it succeeds. ${again}`;
+var READ_INSTEAD = "Read the PR instead: the Read, Grep and Glob tools, gh pr diff, git diff and git show <rev> in the clone, and move a clone with no node_modules (a fresh one, never an installed one, whose git hooks would run) with git fetch and git checkout --detach. Score on the PR's own GitHub checks, and say in the verdict that its code was read, not run.";
 var REASONS = {
+  foreign: `it serves the gh account's own PR, but a commit on it is one GitHub attributes to another login, whose tests, scripts and installs would run that login's code on this machine. ${READ_INSTEAD}`,
   none: "its roster row names no PR, so the hook cannot rule out an outside author's code. A row written before spawn.sh required a checker's --pr <pull url> has none; its worker or lead names the PR it serves from the main checkout: bun scripts/roster.ts set <this session's name> pr=<pull url>. An extension item's reviewer has no PR and stays in read mode: read each revision with playground ext show <scope> <kind> <key> --rev <sha> piped into jq (.content.files, .content.body), and say in the verdict that the item was read, not run.",
-  outside: "it serves an outside author's PR, whose tests, scripts and installs run that author's code on this machine. Read the PR instead: the Read, Grep and Glob tools, gh pr diff, git diff and git show <rev> in the clone, and move a clone with no node_modules (a fresh one, never an installed one, whose git hooks would run) with git fetch and git checkout --detach. Score on the PR's own GitHub checks, and say in the verdict that its code was read, not run."
+  outside: `it serves an outside author's PR, whose tests, scripts and installs run that author's code on this machine. ${READ_INSTEAD}`
 };
 function real3(path) {
   try {
@@ -19378,9 +19385,24 @@ async function readMode(sessionId, lookup) {
   for (const { number, repo } of prs) {
     const pr = await lookup.author(repo, number);
     if (!pr)
-      return unread4(repo, number);
-    if (pr.ownerType === "User" && pr.author.toLowerCase() !== pr.owner.toLowerCase())
+      return unread4(`${repo}#${number}`);
+    if (pr.ownerType !== "User" || pr.author.toLowerCase() === pr.owner.toLowerCase())
+      continue;
+    const account = await lookup.account(repo);
+    if (!account)
+      return unread4(`the gh account's push on ${repo}`);
+    const ours = (login) => login?.toLowerCase() === account.login.toLowerCase();
+    if (!account.push || !ours(pr.author))
       return REASONS.outside;
+    const head = await lookup.head(repo, number);
+    if (!head)
+      return unread4(`${repo}#${number}'s head through git ls-remote`, "It reads the head again on the next call.");
+    const commits = await lookup.commits(repo, number, head);
+    if (!commits)
+      return unread4(`${repo}#${number}'s commits at its head, or listed 250, the most it lists`);
+    const own = ({ author, committer }) => ours(author) && (ours(committer) || committer === "web-flow");
+    if (!commits.every(own))
+      return REASONS.foreign;
   }
 }
 async function check20(raw, environment = process.env, lookup = live2(environment)) {
@@ -19436,20 +19458,41 @@ async function check20(raw, environment = process.env, lookup = live2(environmen
     return;
   return `no-outside-pr-code hook keeps this reviewer or tester in read mode, which runs only reads, git's fetch, clone and detached checkout, gh, and a skill's scripts the main checkout tracks unchanged, and writes a file only into a folder already in its own scratch or scratchpad (make the folder in one call, then write in the next), outside any git folder: ${why}`;
 }
-async function output(argv) {
-  const child = Bun.spawn(argv, { stderr: "pipe", stdout: "pipe" });
-  const timer = setTimeout(() => child.kill(), 5000);
-  try {
+async function output(argv, timeoutMs = 5000, env) {
+  const child = Bun.spawn(argv, { env, stderr: "pipe", stdout: "pipe" });
+  let timer;
+  const late = new Promise((done) => {
+    timer = setTimeout(() => {
+      child.kill();
+      done({ error: `timed out after ${timeoutMs} ms` });
+    }, timeoutMs);
+  });
+  const read = (async () => {
     const [text, error] = await Promise.all([
       new Response(child.stdout).text(),
       new Response(child.stderr).text()
     ]);
     return await child.exited === 0 ? { error, text: text.trim() } : { error };
+  })();
+  try {
+    return await Promise.race([read, late]);
   } finally {
     clearTimeout(timer);
   }
 }
+var HEAD_TIMEOUT_MS = 3000;
+async function ghText(argv) {
+  const once = await output(argv);
+  if (once.text !== undefined || /HTTP 4\d\d/.test(once.error))
+    return once.text;
+  return (await Bun.sleep(1000).then(() => output(argv))).text;
+}
 var isPr = (read) => typeof read === "object" && read !== null && ["author", "owner", "ownerType"].every((key) => typeof read[key] === "string");
+var areCommits = (read) => Array.isArray(read) && read.every((row) => typeof row === "object" && row !== null && ["author", "committer"].every((key) => {
+  const login = row[key];
+  return login === null || typeof login === "string";
+}));
+var isAccount = (read) => typeof read === "object" && read !== null && typeof read.login === "string" && typeof read.push === "boolean";
 var firstLine = (script) => {
   try {
     return readFileSync8(script, "utf8").split(`
@@ -19504,7 +19547,30 @@ function live2(environment) {
     const settings = read?.settings ?? { schemaVersion: 1, values: {} };
     return ruleSettings.get(settings, "github.pollMinutes") * 60000;
   };
+  const keptFor = async (file, valid, read, stamp) => {
+    try {
+      const kept = await Bun.file(file).json();
+      const recent = async (at) => typeof at === "number" && Date.now() - at < await pollMs();
+      const fresh = stamp === undefined ? await recent(kept.readAt ?? kept.failedAt) : kept.stamp === stamp && (kept.readAt !== undefined || await recent(kept.failedAt));
+      if (fresh)
+        return valid(kept.value) ? kept.value : undefined;
+    } catch {}
+    let value;
+    try {
+      value = await read();
+    } catch {}
+    try {
+      mkdirSync4(cache, { recursive: true });
+      await Bun.write(file, JSON.stringify(value === undefined ? { failedAt: Date.now(), stamp } : { readAt: Date.now(), stamp, value }));
+    } catch {}
+    return value;
+  };
   return {
+    account: (repo) => keptFor(join21(cache, `${repo.replace("/", "__")}__account.json`), isAccount, async () => {
+      const login = await ghText(["gh", "api", "user", "--jq", ".login"]);
+      const push = await ghText(["gh", "api", `repos/${repo}`, "--jq", ".permissions.push"]);
+      return login && (push === "true" || push === "false") ? { login, push: push === "true" } : undefined;
+    }),
     author: async (repo, pr) => {
       const file = join21(cache, `${repo.replace("/", "__")}__${pr}.json`);
       try {
@@ -19515,9 +19581,7 @@ function live2(environment) {
           return;
       } catch {}
       const jq = "{author: .user.login, owner: .base.repo.owner.login, ownerType: .base.repo.owner.type}";
-      const argv = ["gh", "api", `repos/${repo}/pulls/${pr}`, "--jq", jq];
-      const once = await output(argv);
-      const text = once.text ?? (/HTTP 4\d\d/.test(once.error) ? undefined : (await Bun.sleep(1000).then(() => output(argv))).text);
+      const text = await ghText(["gh", "api", `repos/${repo}/pulls/${pr}`, "--jq", jq]);
       let read;
       try {
         read = text ? JSON.parse(text) : undefined;
@@ -19527,6 +19591,28 @@ function live2(environment) {
         await Bun.write(file, JSON.stringify(isPr(read) ? read : { failedAt: Date.now() }));
       } catch {}
       return isPr(read) ? read : undefined;
+    },
+    commits: (repo, pr, head) => keptFor(join21(cache, `${repo.replace("/", "__")}__${pr}__commits.json`), areCommits, async () => {
+      const jq = ".[] | {author: .author.login, committer: .committer.login, sha: .sha}";
+      const url = `repos/${repo}/pulls/${pr}/commits?per_page=100`;
+      const text = await ghText(["gh", "api", "--paginate", url, "--jq", jq]);
+      const rows = text?.split(`
+`).map((line) => JSON.parse(line));
+      if (!areCommits(rows) || rows.length === 0 || rows.length >= 250)
+        return;
+      if (rows.at(-1).sha !== head)
+        return;
+      return rows.map(({ author, committer }) => ({ author, committer }));
+    }, head),
+    head: async (repo, pr) => {
+      const url = `https://github.com/${repo}`;
+      const argv = ["git", "ls-remote", url, `refs/pull/${pr}/head`];
+      const { text } = await output(argv, HEAD_TIMEOUT_MS, {
+        ...environment,
+        GIT_TERMINAL_PROMPT: "0"
+      }).catch(() => ({ text: undefined }));
+      const sha = text?.split(/\s/)[0];
+      return sha && /^[0-9a-f]{40}$/.test(sha) ? sha : undefined;
     },
     holds: (folder, entry) => existsSync10(join21(folder, entry)),
     main: mainCheckout2(process.cwd()),
