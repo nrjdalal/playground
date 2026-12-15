@@ -680,7 +680,9 @@ export function startSdkProbe(
     answerDeps.record(event, async () => {}),
 ): void {
   if (!dir) return
-  ticking[TICK] ??= setInterval(
+  // re-armed on each start, so a reload under bun --hot ticks the new module's moveHosted
+  if (ticking[TICK]) clearInterval(ticking[TICK])
+  ticking[TICK] = setInterval(
     () =>
       void moveHosted().catch((error) =>
         console.error(

@@ -9,6 +9,7 @@ import {
   askCard,
   askedMoves,
   askState,
+  closeHosted,
   checked,
   holdsOf,
   hostedRequest,
@@ -409,7 +410,7 @@ describe("the hosted session's move", () => {
   test("the pass plans the hosted session, and every other probe stays dropped", () => {
     expect(plannedName(SDK_PROBE, undefined)).toBe(true)
     expect(plannedName("k3m9px-probe", "probe")).toBe(false)
-    expect(plannedName("probe-anne-liaison", undefined)).toBe(false)
+    expect(plannedName("probe-old-style", undefined)).toBe(false)
   })
 
   test("on a full account, its ask unanswered 15 minutes, it gets a request to restart on the account with room, and no spawn.sh move", async () => {
@@ -476,14 +477,79 @@ describe("the hosted session's move", () => {
     expect(card.preview.text).not.toContain("Ops closes")
   })
 
-  test("a done move acks an Approved card, which settle refuses, and settles an unanswered one with its note", () => {
-    expect(hostedSettle("i7", SECOND, "approved", 15)).toEqual(["ack", "i7"])
-    expect(hostedSettle("i7", SECOND, "open", 15)).toEqual([
+  test("an Approve on a card posted 2 minutes ago moves it at once, while no answer still waits for the line", async () => {
+    const move = { from: FIRST, name: SDK_PROBE, to: SECOND }
+    const asked = { [KEY]: { at: at(-2), id: "i7" } }
+    const run = (state: string) =>
+      askedMoves(
+        [move],
+        asked,
+        NOW,
+        15,
+        () => true,
+        async () => state,
+      )
+    expect((await run("approved")).moves).toEqual([move])
+    const open = await run("open")
+    expect(open.moves).toEqual([])
+    expect(open.asked[KEY]!.answered).toBeUndefined()
+  })
+
+  test("a second move's request keeps the account the first one put it on, so a start while it is open stays there", () => {
+    const done = { account: SECOND, done: at(-30), from: FIRST, to: SECOND }
+    const asked = { [`${SDK_PROBE} ask ${SECOND}`]: { at: at(-15), id: "i9" } }
+    expect(
+      hostedRequest([{ from: SECOND, name: SDK_PROBE, to: FIRST }], asked, done, NOW).request,
+    ).toEqual({ account: SECOND, at: NOW.toISOString(), from: SECOND, id: "i9", to: FIRST })
+  })
+
+  test("a done move settles an open card, its note saying whether it moved, and acks one answered any way, since settle takes an open card alone", () => {
+    const move = { account: SECOND, done: at(-1), from: FIRST, id: "i7", to: SECOND }
+    expect(hostedSettle(move, "open", 15)).toEqual([
       "settle",
       "i7",
       "--note",
       `No answer in 15 minutes: moved to ${SECOND}, conversation kept.`,
     ])
+    expect(hostedSettle({ ...move, account: FIRST }, "open", 15)).toEqual([
+      "settle",
+      "i7",
+      "--note",
+      `Not moved: ${SDK_PROBE} no longer ran on ${FIRST} when its move came due.`,
+    ])
+    expect(hostedSettle(move, "approved", 15)).toEqual(["ack", "i7"])
+    expect(hostedSettle(move, "denied", 15)).toEqual(["ack", "i7"])
+  })
+
+  test("a card denied after the move is closed once: the file loses its id and the ask reads answered even when the call fails, and Ops gets one line", async () => {
+    const move = { account: SECOND, done: at(-1), from: FIRST, id: "i7", to: SECOND }
+    const calls: string[][] = []
+    const ask = async (...words: string[]) => {
+      calls.push(words)
+      return words[0] === "get"
+        ? { code: 0, out: JSON.stringify({ status: "denied" }, null, 2) }
+        : { code: 1, out: "This item is already answered" }
+    }
+    const got = await closeHosted(move, { [KEY]: { at: at(-15), id: "i7" } }, 15, ask)
+    expect(calls).toEqual([
+      ["get", "i7"],
+      ["ack", "i7"],
+    ])
+    expect(got.file).toEqual({ account: SECOND, done: move.done, from: FIRST, to: SECOND })
+    expect(got.asked[KEY]!.answered).toBe("closed")
+    expect(got.failed).toContain("i7")
+    expect(
+      (
+        await askedMoves(
+          [{ from: FIRST, name: SDK_PROBE, to: SECOND }],
+          got.asked,
+          NOW,
+          15,
+          () => true,
+          async () => "approved",
+        )
+      ).moves,
+    ).toEqual([])
   })
 })
 

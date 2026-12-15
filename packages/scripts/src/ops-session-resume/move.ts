@@ -123,7 +123,7 @@ export async function checked(
   return got
 }
 
-// Each ask posted minutes or more ago whose card is still open moves anyway, by the same close and resume Approve runs, so a session never waits on an owner who is away; the hosted session (SDK_PROBE) moves on an Approve too, since only the API restarts it; a card answered any other way, Deny included, keeps its own path, its status kept so a later pass reads it no more, and a session with no resume record keeps waiting on its card, since a move would start it with no conversation.
+// Each ask posted minutes or more ago whose card is still open moves anyway, by the same close and resume Approve runs, so a session never waits on an owner who is away; the hosted session (SDK_PROBE) moves on an Approve too, at once, since only the API restarts it; a card answered any other way, Deny included, keeps its own path, its status kept so a later pass reads it no more, and a session with no resume record keeps waiting on its card, since a move would start it with no conversation.
 export async function askedMoves(
   asks: Move[],
   asked: Asked,
@@ -137,11 +137,13 @@ export async function askedMoves(
     const key = askKey(ask)
     const posted = got.asked[key]
     if (!posted || posted.answered || !resumable(ask.name)) continue
-    if (now.getTime() - Date.parse(posted.at) < minutes * 60_000) continue
+    const young = now.getTime() - Date.parse(posted.at) < minutes * 60_000
+    // the hosted session's card is read before its line, since its Approve moves it at once: only the API can restart it
+    if (young && ask.name !== SDK_PROBE) continue
     const state = await status(posted.id)
-    // the hosted session's Approve moves it as no answer does, since only the API can restart it
-    if (state === "open" || (ask.name === SDK_PROBE && state === "approved")) got.moves.push(ask)
-    else if (state) got.asked[key] = { ...posted, answered: state }
+    if ((state === "open" && !young) || (ask.name === SDK_PROBE && state === "approved"))
+      got.moves.push(ask)
+    else if (state && state !== "open") got.asked[key] = { ...posted, answered: state }
   }
   return got
 }
@@ -163,24 +165,45 @@ export function hostedRequest(
   const move = due.find((m) => m.name === SDK_PROBE)
   const id = move && asked[askKey(move)]?.id
   if (!move || !id || file?.id === id) return { moves, request: null }
-  return { moves, request: { at: now.toISOString(), from: move.from, id, to: move.to } }
+  const request: HostedMove = { at: now.toISOString(), from: move.from, id, to: move.to }
+  return { moves, request: file?.account ? { account: file.account, ...request } : request }
 }
 
-// Pure: the ask call that closes a done move's card: an Approve is acked, as an answer acted on, since settle takes an open card alone; any other card is settled with the no-answer note.
+// Pure: the ask call that closes a done move's card: an open one is settled, its note saying whether the API moved the session (the file's account is then `to`) or found it no longer on `from`, and a card answered any way, a Deny after the request included, is acked, since settle takes an open card alone.
 export const hostedSettle = (
-  id: string,
-  to: string,
+  move: HostedMove & { id: string },
   state: string | undefined,
   minutes: number,
-): string[] =>
-  state === "approved"
-    ? ["ack", id]
-    : [
-        "settle",
-        id,
-        "--note",
-        `No answer in ${minutes} minutes: moved to ${to}, conversation kept.`,
-      ]
+): string[] => {
+  if (state !== undefined && state !== "open") return ["ack", move.id]
+  const moved = move.to !== undefined && move.account?.toLowerCase() === move.to.toLowerCase()
+  const note = moved
+    ? `No answer in ${minutes} minutes: moved to ${move.to}, conversation kept.`
+    : `Not moved: ${SDK_PROBE} no longer ran on ${move.from} when its move came due.`
+  return ["settle", move.id, "--note", note]
+}
+
+// A done move's card closed once, whatever the call gives: the file loses its id and the ask is marked answered, so no later pass requests the move again or closes the card twice; failed is the line for Ops when the call failed.
+export async function closeHosted(
+  move: HostedMove & { id: string },
+  asked: Asked,
+  minutes: number,
+  ask: (...words: string[]) => Promise<{ code: number; out: string }>,
+): Promise<{ asked: Asked; failed?: string; file: HostedMove }> {
+  const state = askState((await ask("get", move.id)).out)
+  const closed = await ask(...hostedSettle(move, state, minutes))
+  const key = askKey({ from: move.from ?? "", name: SDK_PROBE, to: move.to ?? "" })
+  const next =
+    asked[key]?.id === move.id ? { ...asked, [key]: { ...asked[key]!, answered: "closed" } } : asked
+  const file: HostedMove = { ...move }
+  delete file.id
+  if (closed.code === 0) return { asked: next, file }
+  return {
+    asked: next,
+    failed: `Inbox ${move.id} for ${SDK_PROBE}'s move not closed after the move: ${lastLine(closed.out)}`,
+    file,
+  }
+}
 
 // Pure: a card's state from `ask get`'s output, the item's JSON and then any line on stderr: its status, but the answer's choice on a card still open that holds one, since a reply in chat (`re #iN`) leaves it open with choice "replied" and is the owner's answer; undefined when it holds no item.
 export const askState = (out: string): string | undefined => {
@@ -569,19 +592,12 @@ export async function moveCycle(options: {
         `Inbox ${id} for ${move.name}'s move not settled after the move: ${lastLine(settled.out)}`,
       )
   }
-  // the hosted session's move: a done one closes its card, once, and a failed one is told to Ops once a card
-  if (hosted?.id && hosted.done) {
-    const state = askState((await askCli("get", hosted.id)).out)
-    const settled = await askCli(...hostedSettle(hosted.id, hosted.to ?? "", state, askMinutes))
-    if (settled.code === 0) {
-      const kept: HostedMove = { ...hosted }
-      delete kept.id
-      await writeAtomic(hostedPath, `${JSON.stringify(kept)}\n`)
-    } else
-      await queue(
-        managerOf(agents, "ops"),
-        `Inbox ${hosted.id} for ${SDK_PROBE}'s move not settled after the move: ${lastLine(settled.out)}`,
-      )
+  // the hosted session's move: a done one closes its card once, and a failed one is told to Ops once a card
+  if (hosted?.id && hosted.done && !options.dryRun) {
+    const closed = await closeHosted({ ...hosted, id: hosted.id }, asked, askMinutes, askCli)
+    asked = closed.asked
+    await writeAtomic(hostedPath, `${JSON.stringify(closed.file)}\n`)
+    if (closed.failed) await queue(managerOf(agents, "ops"), closed.failed)
   }
   if (hosted?.id && hosted.error) {
     const key = `${SDK_PROBE} move ${hosted.id}`
@@ -653,7 +669,7 @@ export const askCard = (
     checked: `${ask.name}'s conversation and its background tasks; the resume keeps the conversation`,
     deny: "Leave it on its reset",
     options: [{ label: `Move ${ask.name} to ${ask.to}` }],
-    text: `${line}.${moveAt ? ` No answer by ${ownerTime(moveAt, zone)} moves it anyway, conversation kept.` : ""}\n\n- 🔁 Approve: ${ask.name === SDK_PROBE ? `the Dashboard restarts ${ask.name} on ${ask.to}${moveAt ? ` by ${ownerTime(moveAt, zone)}` : ""}` : `Ops closes ${ask.name} and resumes it on ${ask.to}`}, its conversation kept.\n- ⏳ Deny: it waits for its reset.`,
+    text: `${line}.${moveAt ? ` No answer by ${ownerTime(moveAt, zone)} moves it anyway, conversation kept.` : ""}\n\n- 🔁 Approve: ${ask.name === SDK_PROBE ? `the Dashboard restarts ${ask.name} on ${ask.to} at once` : `Ops closes ${ask.name} and resumes it on ${ask.to}`}, its conversation kept.\n- ⏳ Deny: it waits for its reset.`,
     type: "ask",
   },
   title: `Move ${ask.name} to ${ask.to}?`,
