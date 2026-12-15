@@ -1,5 +1,5 @@
 #!/usr/bin/env -S bun --no-env-file
-// The dispatcher's first read (scripts/briefs/dispatcher.md step 2): the Dashboard's health and the open Inbox, read in the Dashboard's checkout as dashboardCheckout() in probe.ts finds it, through the proxy portlessDir() in api/hono/src/lib/dev/proxy.ts names; it runs from a session the Dashboard hosts too, which gets no PLAYGROUND_REPO and runs in a checkout under the clone root.
+// The dispatcher's first read (scripts/briefs/dispatcher.md step 2): the Dashboard's health and the open Inbox, read in the Dashboard's checkout, never the clone root, since the clone's .env leaves POSTGRES_URL empty and `playground status` reads no Inbox.
 
 export const FINDS =
   'R="${PLAYGROUND_REPO:-$(dirname "$(git rev-parse --path-format=absolute --git-common-dir)")}"; B="$(playground settings get live.branch | bun -e \'console.log(JSON.parse(await Bun.stdin.text()).value)\')"; [ -n "$B" ] || { echo "could not read the live.branch setting, so neither read ran"; exit 1; }; D="$(git -C "$R" worktree list | grep -F "[$B]" | cut -d\' \' -f1)"; [ -n "$D" ] || { echo "no worktree is on $B, so no Dashboard is set up yet"; exit 0; }; P="$(bun --no-env-file -e "console.log((await import(\'$R/api/hono/src/lib/dev/proxy.ts\')).portlessDir())")"; C="$P/ca.pem"; [ -f "$C" ] || C='
@@ -11,7 +11,7 @@ export const INBOX = 'bun run --cwd "$D" ask open'
 
 export const healthOf = (answer: string): string => {
   try {
-    const read = JSON.parse(answer) as { db?: unknown; setup?: unknown }
+    const read = (JSON.parse(answer) as { data?: { db?: unknown; setup?: unknown } }).data ?? {}
     if (read.setup === true) return "setup"
     if (read.db === "ok") return "db ok"
     if (read.db === "unreachable") return "db unreachable"
