@@ -611,7 +611,8 @@ export async function moveCycle(options: {
       )
   }
   // the hosted session's move: a done one closes its card once, and a failed one is told to Ops once a card
-  if (hosted?.id && hosted.done && !options.dryRun) {
+  // a pass that wrote a new request leaves the done one's close to the next pass, so its copy never replaces that request
+  if (hosted?.id && hosted.done && !options.dryRun && !split.request) {
     const closed = await closeHosted({ ...hosted, id: hosted.id }, asked, askMinutes, askCli)
     asked = closed.asked
     await writeAtomic(hostedPath, `${JSON.stringify(closed.file)}\n`)

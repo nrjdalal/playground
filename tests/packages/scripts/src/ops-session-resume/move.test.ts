@@ -550,6 +550,33 @@ describe("the hosted session's move", () => {
     expect(card.preview.text).not.toContain("Ops closes")
   })
 
+  test("under a standing usage.startPolicy, its ask and then its request go to the policy's account, over the kept side and the first free one (PG-3652)", async () => {
+    const THIRD = "third@example.com"
+    const plan = movePlan(
+      [hosted],
+      [room(FIRST, false, at(120)), room(SECOND, true), room(THIRD, true)],
+      [],
+      NOW,
+      SECOND,
+      { account: THIRD, until: at(60) },
+    )
+    expect(plan.asks).toEqual([{ from: FIRST, name: SDK_PROBE, to: THIRD }])
+    const due = await askedMoves(
+      plan.asks,
+      { [KEY]: { at: at(-15), id: "i7" } },
+      NOW,
+      15,
+      () => true,
+      async () => "open",
+    )
+    expect(hostedRequest(due.moves, due.asked, null, NOW).request).toEqual({
+      at: NOW.toISOString(),
+      from: FIRST,
+      id: "i7",
+      to: THIRD,
+    })
+  })
+
   test("an Approve on a card posted 2 minutes ago moves it at once, while no answer still waits for the line", async () => {
     const move = { from: FIRST, name: SDK_PROBE, to: SECOND }
     const asked = { [KEY]: { at: at(-2), id: "i7" } }
