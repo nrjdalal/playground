@@ -10093,8 +10093,16 @@ var accountSettings = defineSettings({
   },
   "usage.pinnedKinds": {
     default: ["dispatcher"],
-    description: "The session kinds ops-session-resume keeps on the account the other sessions do not use, while that account has room and answers a 1-token call.",
+    description: "The session kinds ops-session-resume keeps on the account the other sessions do not use, while that account has room and answers a 1-token call; while usage.startPolicy stands, its account is that side too, and a pinned session moves to it only off a held account.",
     schema: array(string2().min(1))
+  },
+  "usage.startPolicy": {
+    default: "",
+    description: "The account ops-session-resume writes as the workers' and the dispatcher's side at each pass until its end (until), over the side it kept, while no usage limit holds the account, so a bare start and an ended checker's resume line take it; empty for none.",
+    schema: union([
+      strictObject({ account: email2, until: string2().datetime({ offset: true }) }),
+      literal("")
+    ])
   },
   "usage.switchAccount": {
     default: "",
@@ -10549,6 +10557,11 @@ var prBoardSettings = defineSettings({
     description: "PRs the board lists under do not merge with \uD83D\uDEAB, as owner/name#number, out of the ready line and the ETA lines.",
     schema: array(pr)
   },
+  "prBoard.order": {
+    default: [],
+    description: "PRs in the order they should merge, as owner/name#number; the board lists the live ones together as a tree in that order, each after the first under it with a tree line (\u251C or \u2514), closing up once one merges or closes.",
+    schema: array(pr)
+  },
   "prBoard.repos": {
     default: [],
     description: "The repos the board lists first, in this order, with every author's open PR, whose rows wait on a review and a tester and whose merges and ships the notes name; the gh account's own PRs in other repos follow.",
@@ -10892,6 +10905,7 @@ var PINNED_FLAGS = new Set([
   "-s"
 ]);
 var MUTATIONS = new Set([
+  "addDiscussionComment",
   "addPullRequestReviewThreadReply",
   "dequeuePullRequest",
   "markPullRequestReadyForReview",

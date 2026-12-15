@@ -100,6 +100,7 @@ Sessions that work together share a workspace as full-height columns ([SPAWN.md]
   a session with no resume record keeps waiting on its card, and an answer of any kind, a Deny included, leaves the session to it,
   and with no account with room Ops is told once a hold.
   The workers' side is the account the last pass wrote, while that account is not held, else the account most of the other sessions sit on, and a session on a held account moves to it while it has room.
+  While `usage.startPolicy` names an account whose `until` is still ahead and no limit holds it, that account is both sides and a held account's sessions move to it, over the side the last pass wrote; it takes effect at the next pass, which rewrites `sides.json`.
   A kind `usage.pinnedKinds` names (the dispatcher by default) moves the same way to the first account with room but that one, else to the workers' side, when its own account is held or is the workers' side,
   only once that account answers a 1-token call on its own seat token (Ops is told once of a call that fails); each pass writes both sides to `ops/session-resume/sides.json`, and ops-tick's resume line for an ended checker names the workers' side while that file is under 10 minutes old.
   `--dry-run` prints the check, close, resume, ask and wait lines and the sides, and changes nothing.
@@ -143,7 +144,9 @@ Sessions that work together share a workspace as full-height columns ([SPAWN.md]
   one goes by `git worktree remove` with no force flag, so git refuses a dirty tree, only when its PR merged or closed (or it has none, and a remote holds every commit or `archiveUnlanded` has archived them, below), it holds nothing but build output, and no live process or roster row has it, its branch kept so `git worktree add <path> <branch>` brings it back, and each one kept is named with why;
   `archiveUnlanded` writes each commit no remote holds by `git format-patch` into the data folder's `scratchpad/archive/<repo>/<worktree>-<HEAD sha7>/`, one patch for each, and a short or failed archive keeps the tree, naming why;
   which commits a remote holds is read live from each remote by `git ls-remote`, since a remote-tracking ref can be stale, and a tree with a commit past every live tip stays while one of its remotes cannot be read;
-  then each folder and each loose `<id>-*` file in the data folder's `scratch/` whose session is gone, no live session and no roster row whose status is not `ended` sharing its leading id, moved to the trash whole through safe-delete's `gone` option, past the 5,000-file tripwire and the 2 GB cap, which still guard every other path, a file with no `<id>-` lead kept,
+  then each folder and each loose `<id>-*` file in the data folder's `scratch/`, and each folder in its `scratchpad/` but `archive/`, whose session is gone, no live session, no roster row whose status is not `ended` and no ended row closed under 7 days ago by its `closes/<name>` record, whatever its `endReason`, since a resume can still bring it back, sharing its leading id,
+  moved to the trash whole through safe-delete's `gone` option (`scratch/`) or `ended` option (`scratchpad/`), past the 5,000-file tripwire, and for `scratch/` the 2 GB cap, which still guard every other path, a file with no `<id>-` lead kept and each keep named,
+  a kept session's clones in its `scratchpad/` losing their `node_modules` and `web/next/.next`, which an install or a build rebuilds, and keeping their source,
   each restorable with `playground rm --restore`;
   then local branches merged into `origin/canary`,
   local and remote branches a merged or closed PR still holds at its head;
@@ -345,6 +348,8 @@ Ops runs an update when the owner asks for one:
    **Done when** every other named session on the list runs again under its name.
 4. Run step 1's loop again, into a second file.
    **Done when** no line with `-n` reads `deleted`; each one that does goes back to step 3.
+5. Run `bun run queue-hints` in the main checkout: it reads the new binary's queue hints, the placeholder Claude Code draws in a busy session's empty input box, against deliver's `QUEUED_HINTS`, since the Dashboard refuses every message to a busy session whose hint it does not know.
+   **Done when** it exits 0; a hint it names goes into `api/hono/src/lib/dashboard/queue-hints.ts` by a PR, which Ops ships at once.
 
 ## Restoring the main checkout
 

@@ -371,11 +371,36 @@ describe("inputState", () => {
     expect(inputState(PROBE_QUEUED)).toBe("empty")
   })
 
+  // a busy probe's own screen on Claude Code 2.1.341, whose one queue hint ends "Enter to send them now", in a 36-column pane
+  test("a busy 2.1.341 box holding its queue hint reads empty", () => {
+    const busy = (...box: string[]) =>
+      [
+        "✻ Doing… (13s · ↓ 327 tokens)",
+        "",
+        `${"─".repeat(21)} bpfx3z-probe ─`,
+        ...box,
+        "─".repeat(36),
+        "  ⚡ $1.8k/d · 📂 playground · 🌱…",
+        "  ⏵⏵ bypass permissions on · esc …",
+      ].join("\n")
+    expect(inputState(busy("❯"))).toBe("empty")
+    expect(
+      inputState(busy(`❯${NBSP}Press up to edit queued messages, Enter to send them now`)),
+    ).toBe("empty")
+    expect(
+      inputState(busy("❯ Press up to edit queued messages,", "  Enter to send them now")),
+    ).toBe("empty")
+    expect(
+      inputState(busy("❯ Press up to edit queued messages, Enter to send them now please")),
+    ).toBe("holds")
+  })
+
   // Claude Code's queue hints (its prompt input's placeholder while messages wait), each drawn alone in an empty box, wrapped onto a second line in a narrow pane, and read with a no-break space or a plain one after the ❯.
   test("every queue hint Claude Code draws reads empty, wrapped or not, after either space", () => {
     for (const hint of [
       "Press up to edit queued messages",
       "Press up to edit queued messages, Enter to send them immediately",
+      "Press up to edit queued messages, Enter to send them now",
       "Press up to select a queued message to edit, or Enter to send them now",
       "Press up to select a queued message, then Enter to edit it",
     ]) {

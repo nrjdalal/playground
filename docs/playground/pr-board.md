@@ -2,7 +2,7 @@
 
 `pr-board` keeps one Inbox card, the open-PR board, up to date: a table with one row per open PR, then a few lean notes on what is ready, what lands when, the last ship and today's merges.
 Its defining constraint is that the card changes only when its words do: a refresh that finds the same table and notes edits nothing, so the card shows as updated in the Inbox only when something on it moved.
-The card, the repos it puts first and the later and do-not-merge lists come from `prBoard.*` settings, empty by default, so a machine with no card set gets the board printed and no card touched.
+The card, the repos it puts first, the later and do-not-merge lists and the merge order come from `prBoard.*` settings, empty by default, so a machine with no card set gets the board printed and no card touched.
 
 ## When to reach for it
 
@@ -17,10 +17,14 @@ A session loads it on its own while it keeps the board, and before any merge you
 ## How the board reads
 
 Each row is one PR: its state, its number, what it does, a square for its size with its code lines, when it was last updated in your zone, and its last event, such as `review 5/5`, `tester PASS` or `pushed`.
-The states are 🟢 ready, 📝 draft, 🟠 in work, 💤 later and 🚫 do not merge; the squares are 🟩 to 125 code lines, 🟨 to 250, 🟧 to 500 and 🟥 over 500, with tests and docs left out.
+A stacked PR, one built on another open PR's branch, sits right under that PR, unless your merge order places it, with a tree line (`├` or `└`), a level deeper for each PR in the chain, and keeps its own state, size, time and last event.
+The states are 🟢 ready, 📝 draft, 🟠 in work, 💤 later and 🚫 do not merge.
+The PRs in the merge order you set sit together in that order, each after the first under it with a tree line, as a stacked PR is, and the chain closes up as each one merges or closes.
+Each repo draws its own chain, and a PR in the merge order sits in the chain, not under the PR it is stacked on.
+The squares are 🟩 to 125 code lines, 🟨 to 250, 🟧 to 500 and 🟥 over 500, with tests and docs left out.
 Only repos with a PR updated in the last 7 days show; in the repos you list first every author's PR is listed, elsewhere your own, and the canary-to-main ship PR stays hidden.
 Each line of the table fits in 72 columns, an emoji counted as two, so the table never wraps on the card.
-The notes keep to one line each: what is ready on your word, the roster's ETA for each live PR not yet ready, the last ship, today's merges as links, and the legend.
+The notes keep to one line each: what is ready on your word, the merge order's PRs first in that order, the roster's ETA for each live PR not yet ready, the last ship, today's merges as links, and the legend.
 
 ## The fresh head check
 

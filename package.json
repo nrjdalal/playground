@@ -55,6 +55,7 @@
     "pr:merge": "bun packages/scripts/src/verify/prebuild.ts pr-merge && bun --no-env-file packages/scripts/src/pr-merge/cli.ts",
     "pr:train": "bun packages/scripts/src/verify/prebuild.ts pr-merge && bun --no-env-file packages/scripts/src/pr-merge/train-cli.ts",
     "precommit:light": "bun packages/scripts/src/precommit-light.ts",
+    "queue-hints": "bun api/hono/src/bin/queue-hints.ts",
     "queues": "bun api/hono/src/bin/dashboard-queues.ts",
     "release:notes": "bun --no-env-file packages/scripts/src/release-notes/cli.ts",
     "rename": "bun packages/scripts/src/rename/cli.ts",

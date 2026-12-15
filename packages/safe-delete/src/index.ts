@@ -1146,6 +1146,24 @@ export function worktreeRefusal(path: string, roots: Roots, holders: Holders): s
   const baseOf = () => (own ? "origin/canary" : defaultBase(git, holders, at))
   const folder = basename(at).toLowerCase()
   const where = `${folder} ${branch.toLowerCase()}`
+  // The numbers a PR holds the worktree by: its folder's or branch's PG-<n> key, a checker clone's review-<n> or test-<n> number (review-<repo>-<n>, test-<n>-before), and its own PR, so a lone digit in a slug matches none
+  const keys = new Set(
+    [folder, branch.toLowerCase()]
+      .flatMap((n) => [
+        /^pg-(\d+)(?:-|$)/.exec(n)?.[1],
+        /^(?:review|test)-(?:.+-)?(\d+)(?:-[a-z]+)?$/.exec(n)?.[1],
+      ])
+      .concat(holders.ownPr === undefined ? [] : [String(holders.ownPr)])
+      .filter((n): n is string => n !== undefined),
+  )
+  // The worktree's GitHub repos, one per remote (a fork's clone reviews its upstream's PRs), lowercased; none when no remote names GitHub, so the number alone decides
+  const repos = new Set(
+    git("remote", "-v")
+      .out.split("\n")
+      .flatMap(
+        (l) => /github\.com[/:]([^/\s]+\/[^/\s]+?)(?:\.git)?\s/i.exec(l)?.[1]?.toLowerCase() ?? [],
+      ),
+  )
   // Each name's slug, after its PG-<n>- prefix: lint holds PG-12-lint-job, not PG-5-splint.
   const slugs = [folder, branch.toLowerCase()].map((n) => n.replace(/^pg-\d+-/, ""))
   const heads = new Map<string, string | null>()
@@ -1176,17 +1194,15 @@ export function worktreeRefusal(path: string, roots: Roots, holders: Holders): s
     const byId = /\d/.test(id) && where.includes(id)
     const byBranch =
       typeof agent.branch === "string" && agent.branch.toLowerCase() === branch.toLowerCase()
-    // a row holds by its pr and every PR in its prs, each matched by its number in the folder or branch name or as the worktree's own PR (ownPr), but, where those PRs are its one hold, not by another PR that reads merged with HEAD at or behind its head (mergedHead) or clean on its base, so commits past it keep the hold, the worktree's own freed PR left to the freed check below; --pr lifts its own PR's hold, but under --discard only once that PR reads MERGED or CLOSED, so a live checker's clone of an open PR stays
+    // a row holds by its pr and every PR in its prs, each matched on the worktree's repo by its number as the worktree's key (keys), but, where those PRs are its one hold, not by another PR that reads merged with HEAD at or behind its head (mergedHead) or clean on its base, so commits past it keep the hold, the worktree's own freed PR left to the freed check below; --pr lifts its own PR's hold, but under --discard only once that PR reads MERGED or CLOSED, so a live checker's clone of an open PR stays
     const liftable = !holders.discard || holders.freed !== undefined
     const matched = rowPullRequests(agent)
       .filter((u) => !(liftable && u === holders.pr))
       .flatMap((u) => {
-        const n = /\/pull\/(\d+)$/.exec(u)?.[1]
-        return n ? [{ n, u }] : []
+        const m = /([^/]+\/[^/]+)\/pull\/(\d+)$/.exec(u)
+        return m ? [{ n: m[2]!, repo: m[1]!.toLowerCase(), u }] : []
       })
-      .filter(
-        ({ n }) => n === String(holders.ownPr) || new RegExp(`(^|\\D)${n}(\\D|$)`).test(where),
-      )
+      .filter(({ n, repo }) => keys.has(n) && (repos.size === 0 || repos.has(repo)))
     const byPrAlone = !byBranch && !byName && !byId
     const prs = (
       byPrAlone
@@ -1561,7 +1577,7 @@ const isRebuildable = (rel: string, name: string): boolean =>
   name === "node_modules" || rel === join("web", "next", ".next")
 
 // Removes a tree's node_modules folders, at any depth, and its web/next/.next, the folders an install or a build rebuilds, and returns the removed paths relative to the tree; a symlink is not followed, the tree itself included, so a link named node_modules stays and a trashed link strips nothing in its target (issue 3539).
-const stripRebuildable = (tree: string): string[] => {
+export const stripRebuildable = (tree: string): string[] => {
   const removed: string[] = []
   if (!lstat(tree)?.isDirectory()) return removed
   const walk = (dir: string, base: string): void => {

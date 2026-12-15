@@ -2470,7 +2470,7 @@ if [ "$MODE" = resume ]; then
   [ -z "$PROMPT" ] || COMMAND="$COMMAND \"$PROMPT\""
 else
   BINDS=
-  [ "$ROLE" = worker ] && [ -z "$OFF_CLAUDE" ] && [ -f "$DATA/brief-rush.md" ] && BINDS=" $SHOWN/brief-rush.md binds you too, on this Claude lane."
+  [ "$ROLE" = worker ] && [ -z "$OFF_CLAUDE" ] && [ -z "$READS_ONLY" ] && [ -f "$DATA/brief-rush.md" ] && BINDS=" $SHOWN/brief-rush.md binds you too, on this Claude lane."
   WHO="a $ROLE in the Playground factory; you report to $TO"
   REPORT=" Report to $TO with SendMessage (to: $TO)."
   # SendMessage reaches no session on another machine, so a start over --ssh reports through the outbox, which ops-peer-relay copies across, and waits on its own queue for the answers.

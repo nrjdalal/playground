@@ -18,6 +18,8 @@ import {
   roomOf,
   runMoves,
 } from "../../../../../packages/scripts/src/ops-session-resume/move"
+import { readSides } from "../../../../../packages/scripts/src/ops-session-resume/sides"
+import { policyPass } from "./policy-pass"
 
 const dirs: string[] = []
 afterAll(() => {
@@ -276,6 +278,77 @@ describe("the swap: a pinned session sits on the account the workers do not use,
     expect(plan.waits).toEqual([
       { account: FIRST, names: ["builder", "dispatcher"], until: at(300) },
     ])
+  })
+})
+
+// PG-3652: a start policy (usage.startPolicy) names the account a bare start and an ended checker's resume line take until its end, so it outranks the side the last pass kept and the pinned side's swap
+describe("a start policy names the workers' and the pinned side until its end", () => {
+  const policy = (account: string, minutes: number) => ({ account, until: at(minutes) })
+
+  test("a kept side on the second, under a policy for the first, reads the first", () => {
+    const plan = movePlan(
+      [on(SECOND, "b7k2mq-worker")],
+      [room(FIRST, true), room(SECOND, true)],
+      [],
+      NOW,
+      SECOND,
+      policy(FIRST, 60),
+    )
+    expect(plan.sides.workers).toBe(FIRST)
+  })
+
+  test("past the policy's end, the kept side and the normal pick apply again", () => {
+    const plan = movePlan(
+      [on(SECOND, "b7k2mq-worker")],
+      [room(FIRST, true), room(SECOND, true)],
+      [],
+      NOW,
+      SECOND,
+      policy(FIRST, -1),
+    )
+    expect(plan.sides).toEqual({ dispatcher: FIRST, workers: SECOND })
+  })
+
+  test("a policy for the first, with a pinned session on it and both accounts free, checks nothing and puts both sides on it", () => {
+    const plan = movePlan(
+      [on(FIRST, "dispatcher", "pinned"), on(FIRST, "b7k2mq-worker")],
+      [room(FIRST, true), room(SECOND, true)],
+      [],
+      NOW,
+      undefined,
+      policy(FIRST, 60),
+    )
+    expect(plan).toMatchObject({
+      checks: [],
+      moves: [],
+      sides: { dispatcher: FIRST, workers: FIRST },
+    })
+  })
+
+  test("a held session moves to the policy's account, past the kept side and an earlier account with room", () => {
+    const THIRD = "third@example.com"
+    const plan = movePlan(
+      [on(FIRST, "b7k2mq-worker")],
+      [room(FIRST, false), room(SECOND, true), room(THIRD, true)],
+      [held(FIRST, at(180))],
+      NOW,
+      SECOND,
+      policy(THIRD, 60),
+    )
+    expect(plan.moves).toEqual([{ from: FIRST, name: "b7k2mq-worker", to: THIRD }])
+  })
+
+  test("a policy whose account a limit holds gives way to the normal pick", () => {
+    const plan = movePlan(
+      [on(FIRST, "b7k2mq-worker")],
+      [room(FIRST, false, at(300)), room(SECOND, true)],
+      [],
+      NOW,
+      undefined,
+      policy(FIRST, 60),
+    )
+    expect(plan.moves).toEqual([{ from: FIRST, name: "b7k2mq-worker", to: SECOND }])
+    expect(plan.sides.workers).toBe(SECOND)
   })
 })
 
@@ -746,5 +819,11 @@ describe("moveCycle", () => {
       if (before === undefined) delete process.env.PLAYGROUND_DATA_DIR
       else process.env.PLAYGROUND_DATA_DIR = before
     }
+  })
+  // PG-3652: the pass writes the policy's account to sides.json, which auto_end's resume line and spawn.sh's bare pick read
+  test("a live pass under a start policy writes its account as the workers' side over the side the last pass wrote", async () => {
+    const { dir, now } = await policyPass([FIRST, SECOND], FIRST, SECOND)
+    dirs.push(dir)
+    expect((await readSides(join(dir, "ops"), now))?.workers).toBe(FIRST)
   })
 })
