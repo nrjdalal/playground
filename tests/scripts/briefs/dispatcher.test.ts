@@ -10,6 +10,7 @@ import {
 import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 
+import { FINDS, HEALTH } from "../../../packages/scripts/src/playground/first-read"
 import { dashboardCheckout } from "../../../packages/scripts/src/playground/probe"
 
 test("the dispatcher's brief template loads the playbook and carries the signal rule", async () => {
@@ -23,44 +24,22 @@ test("the dispatcher starts the Optimizer at its own start, so ops-tick's retro 
   expect(text).toContain("start the Optimizer with `playground optimizer`")
 })
 
-test("the dispatcher reads the Dashboard by /api/health and the Inbox by bun run ask at its start, and reports each by that result (PG-280)", async () => {
+test("the dispatcher reads the Dashboard and the Inbox by first-read.ts at its start, and reports each by its output (PG-280, #3699 D13)", async () => {
   const text = await Bun.file(join(import.meta.dir, "../../../scripts/briefs/dispatcher.md")).text()
   const step = text.match(/^2\. .*$/m)?.[0] ?? ""
-  expect(step).toContain(
-    'R="${PLAYGROUND_REPO:-$(dirname "$(git rev-parse --path-format=absolute --git-common-dir)")}"',
-  )
-  expect(step).toContain("playground settings get live.branch")
-  expect(step).toContain('git -C "$R" worktree list | grep -F "[$B]"')
-  expect(step).toContain('[ -n "$D" ] || {')
+  expect(step).toContain("`bun packages/scripts/src/playground/first-read.ts`")
   expect(step).toContain("`dashboardCheckout()`")
-  expect(step).toContain("a session the Dashboard hosts gets no `PLAYGROUND_REPO`")
-  expect(step).toContain(
-    '`curl -sS ${C:+--cacert} ${C:+"$C"} "$(cd "$D" && PORTLESS_STATE_DIR="$P" bunx portless get api.playground)/api/health"`',
-  )
-  expect(step).toContain(
-    'up in first-run setup, with no database yet, when it answers `"setup":true`',
-  )
-  expect(step).toContain(
-    'its database read from `db`, reachable on `"db":"ok"` and unreachable on `"db":"unreachable"`',
-  )
-  expect(step).not.toContain('`"message":"ok"`')
-  expect(step).toContain("down on any other answer")
-  expect(step).toContain('`bun run --cwd "$D" ask open`')
+  expect(step).toContain("(`setup`, `db ok`, `db unreachable`, or `down:` with its answer quoted)")
+  expect(step).not.toContain('R="${PLAYGROUND_REPO')
   expect(step).toContain("it has run neither read")
-  expect(step).toContain("Report each by that command's output alone")
-  expect(step).toContain("Done when your first report quotes each command's result")
+  expect(step).toContain("Report each by its output alone")
+  expect(step).toContain("Done when your first report quotes each result")
   expect(text).toMatch(/^3\. Read your roster entry and each manager's roster row, then/m)
 })
 
 const stepTwo = async () => {
   const text = await Bun.file(join(import.meta.dir, "../../../scripts/briefs/dispatcher.md")).text()
-  const step = text.match(/^2\. .*$/m)?.[0] ?? ""
-  const spans = [...step.matchAll(/`([^`]+)`/g)].map((m) => m[1]!)
-  return {
-    curl: spans.find((s) => s.startsWith("curl ")) ?? "",
-    finds: spans.find((s) => s.startsWith("R=")) ?? "",
-    step,
-  }
+  return { curl: HEALTH, finds: FINDS, step: text.match(/^2\. .*$/m)?.[0] ?? "" }
 }
 
 // The step's call run in bash with fakes first on PATH: playground prints the setting given (or fails on null), bunx names an API, and curl prints its arguments one a line.
@@ -116,7 +95,7 @@ test("a failed live.branch read stops the step with its own line and exit 1, nev
   expect(got.code).toBe(1)
   expect(got.out).toContain("could not read the live.branch setting")
   expect(got.out).not.toContain("no worktree is on")
-  expect(step).toContain("When the call prints that it could not read the live.branch setting")
+  expect(step).toContain("When it prints that it could not read the live.branch setting")
 })
 
 test("the step finds the checkout dashboardCheckout() finds, from PLAYGROUND_REPO or from a worktree under the clone root (PG-289)", async () => {
