@@ -32,9 +32,11 @@ Sessions run in bypass-permissions mode, yet some commands still prompt (`rm`, a
    Read [SPAWN.md](SPAWN.md) for the command of the mode you start (a worker, a runner, a checker's or probe's column, a manager) and for each flag you pass,
    and before you act on a refusal: it holds the capacity gate, the launch line with its model and effort, the resume, `--account`, `--backend glm`, `--backend local`, `--runtime herdr` with `spawn.sh restore`, `--check`, `--sandbox`, and the role and settings every launch carries.
    Before a building worker's start, its lead makes its worktree, `<main checkout>/.claude/worktrees/<branch>` on a new branch from `origin/canary`, gives it an `.env` by the `dev` skill's Start, a no-stack chore's included, and starts the worker with `--in` that worktree.
-   spawn.sh refuses a building worker whose folder is the main checkout, or a worktree there with no `.env`, and its refusal prints the commands that make both; a worker that only reads starts with `--reads-only` wherever it is.
+   spawn.sh refuses a building worker whose folder is the main checkout, or any folder under its `.claude/worktrees/` with no `.env`, another repo's clone included, and its refusal prints the commands that make both;
+   a worker on another repo's clone starts `--in` a Playground worktree beside the clone ([SPAWN.md](SPAWN.md#modes)), and a worker that only reads starts with `--reads-only` wherever it is.
    Done when the worktree is on its branch and holds an `.env`.
-   A worker moved to another worktree is paused, closed, then started again under its name with `spawn.sh worker <name> <brief> --in <worktree>`, since a message leaves its next resume in its old folder; spawn.sh refuses a building worker's resume in a worktree of the main checkout whose branch is not the one its roster row names, naming the fresh start.
+   A worker moved to another worktree is paused, closed, then started again under its name with `spawn.sh worker <name> <brief> --in <worktree>`, since a message leaves its next resume in its old folder, and its own `claude` process keeps working in the folder it started in, so `playground rm` refuses that worktree as held by its pid until the fresh start;
+   spawn.sh refuses a building worker's resume in a worktree of the main checkout whose branch is not the one its roster row names, naming the fresh start.
    A background loop around spawn.sh retries only a gate's refusal (load, memory, slots, capacity), which time clears, and stops on any other, such as a `--title` over 40 characters.
    Done when spawn.sh has printed herdr's `herdr pane <id> workspace <id>` line for the session, or a refusal you have acted on by its gate's section in SPAWN.md.
 
