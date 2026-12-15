@@ -17,6 +17,7 @@ Each is a `playground settings` key, set with `playground settings set <key> '<j
 | `prBoard.card`    | `""`    | The card's id. Empty, `render.ts` prints the board and edits nothing.                                                                                |
 | `prBoard.later`   | `[]`    | PRs listed under 💤 later, as `owner/name#number`.                                                                                                   |
 | `prBoard.never`   | `[]`    | PRs listed under 🚫 do not merge, as `owner/name#number`.                                                                                            |
+| `prBoard.order`   | `[]`    | PRs in the order they should merge, as `owner/name#number`; the live ones sit together as a tree in that order.                                      |
 | `prBoard.repos`   | `[]`    | Repos listed first, in this order, with every author's open PR; their rows wait on a review and a tester, and their merges and ships fill the notes. |
 | `clock.ownerZone` | `UTC`   | The zone every time on the board reads in.                                                                                                           |
 
@@ -25,12 +26,14 @@ Each is a `playground settings` key, set with `playground settings set <key> '<j
 `render.ts` and its test, `tests/extensions/core/skills/pr-board/scripts/render.test.ts`, hold these rules; a change to one changes both.
 
 - One row per PR: its state, number, what, size square with its code lines, updated time and last event.
+- Stack: a PR whose base is the head branch of another PR in the same group sits right under that parent, unless the Order line places it, its what led by a tree glyph (`├` for a middle child, `└` for the last), one level deeper per link, and takes no place of its own in the date order. The parent keeps its place; a child keeps its own state, size, updated time and last event. A fork's head branch, `canary` and `main` parent nothing. Rows in a loop of parents still print once each.
 - State: 🟢 ready · 📝 draft · 🟠 in work · 💤 later · 🚫 do not merge. A row with a merge conflict is 🟠. A row in `prBoard.repos` is 🟢 only when the newest review header from the gh account's own login reads 5/5 at its head commit, the newest tester header from that login reads PASS there for a diff under `web/next/`, no thread is unresolved, CodeRabbit's newest status at its head, where it posted one, reads `Review completed` or a `Path filters excluded` note (its status is a success whatever it did), and its checks are green; a row in another repo is 🟢 while it is open, no draft and has no merge conflict.
+- Order: the live rows in `prBoard.order` sit together, in that order, at the place of the first of them in the date order. Each repo's group draws its own chain, and an ordered row sits in the chain, not under its stack parent. The first shows its state and what; each later one sits under it as its stacked child, by the Stack line's tree glyphs, ahead of the first's own stack children, and keeps its own state. A later one's own stack children follow it a level deeper, a `│` carrying the line past them to the next. A key listed twice counts once, and once one merges or closes the chain closes up. A 💤 or 🚫 row keeps its group and leaves the order.
 - Size square: 🟩 to 125 · 🟨 to 250 · 🟧 to 500 · 🟥 over 500 code lines, tests and docs left out.
-- The code and updated columns are only as wide as their widest value. Every table line is at most 72 columns, an emoji counting as 2; the what column shrinks from 28, to 8 at the least, until every table line fits.
+- The code and updated columns are only as wide as their widest value. Every table line is at most 72 columns, an emoji counting as 2 and a tree glyph as 1; the what column shrinks from 28, to 8 at the least, until every table line fits.
 - Only repos with a PR updated in the last 7 days.
 - Every author's PR in `prBoard.repos` is listed, and only the gh account's own PRs elsewhere; the canary→main ship PR is hidden.
-- Lean notes: a "Ready on your word" line, one short line for each live PR that is not 🟢 and has an ETA in the roster, with that ETA, the last ship, today's merges as links, and a one-line italic legend. No history, hashes or measurements.
+- Lean notes: a "Ready on your word" line, its ordered rows first in that order, one short line for each live PR that is not 🟢 and has an ETA in the roster, with that ETA, the last ship, today's merges as links, and a one-line italic legend. No history, hashes or measurements.
 
 ## 1. Refresh
 

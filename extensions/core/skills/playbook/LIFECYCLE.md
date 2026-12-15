@@ -347,6 +347,8 @@ Ops runs an update when the owner asks for one:
    **Done when** every other named session on the list runs again under its name.
 4. Run step 1's loop again, into a second file.
    **Done when** no line with `-n` reads `deleted`; each one that does goes back to step 3.
+5. Run `bun run queue-hints` in the main checkout: it reads the new binary's queue hints, the placeholder Claude Code draws in a busy session's empty input box, against deliver's `QUEUED_HINTS`, since the Dashboard refuses every message to a busy session whose hint it does not know.
+   **Done when** it exits 0; a hint it names goes into `api/hono/src/lib/dashboard/queue-hints.ts` by a PR, which Ops ships at once.
 
 ## Restoring the main checkout
 
