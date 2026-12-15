@@ -11270,6 +11270,15 @@ var MERGE_TAKES = new Set([
   "--subject"
 ]);
 var MERGE_FIX = "Land it with bun run pr:merge <n>, or let merge-on-ready land it.";
+var READY_FIX = 'Mark it ready with bun run --cwd "$PLAYGROUND_REPO" pr:ready <n> -R <owner/repo>, which marks it only once every review thread is resolved and, where the base branch holds .coderabbit.yaml, CodeRabbit has reviewed the head.';
+var READY_PASSES = new Set(["--help", "--undo", "-h"]);
+var readyPasses = (rest) => {
+  const end = rest.findIndex((w) => w.value === "--");
+  const flags = end === -1 ? rest : rest.slice(0, end);
+  if (flags.some((w) => unreadable(w) || /^(?:--undo|--help|-h)=/.test(w.value)))
+    return false;
+  return flags.some((w) => READY_PASSES.has(w.value));
+};
 var BUILDER_FORM = "The Builder alone merges by hand, as gh pr merge <n> --squash --body-file <file> --match-head-commit <head> in a call that names no role variable and sources no file, the body passed by file since its text counts as the call's.";
 var UNREAD_FIX = "Spell the query file's path or the endpoint out literally, with no shell variable or substitution, or put the query inline in single quotes, and a read, a thread reply or a resolve runs.";
 var XARGS_API_FIX = "Spell each write's endpoint out, one gh api call per item, as gh api repos/<owner>/<repo>/issues/5/comments -f body=x; gh api repos/<owner>/<repo>/issues/6/comments -f body=x, since a loop's variable in a write's endpoint is refused too; a read runs with -I's string inside its typed endpoint, as xargs -I{} gh api repos/<owner>/<repo>/pulls/{}. Merge through bun run pr:merge <n>, and move a branch with git push.";
@@ -11304,7 +11313,6 @@ var MUTATIONS = new Set([
   "addDiscussionComment",
   "addPullRequestReviewThreadReply",
   "dequeuePullRequest",
-  "markPullRequestReadyForReview",
   "minimizeComment",
   "resolveReviewThread"
 ]);
@@ -11366,6 +11374,8 @@ function judgeTool(tool, input, factory) {
   const [, server, name] = MCP_TOOL2.exec(tool) ?? [];
   if (!server || !name || !/github/i.test(server))
     return;
+  if (name === "update_pull_request" && input.draft === false)
+    return `no-protected-push hook refuses ${tool}: it marks a pull request ready for review. ${READY_FIX}`;
   if (name !== "merge_pull_request" && !FILE_TOOLS.has(name))
     return;
   const { branch, owner, repo } = input;
@@ -11699,6 +11709,8 @@ async function judgeApi(rest, cmd, parsed, env, factory, settled, fed, inputsJud
     const readable = (t) => !unreadable(t);
     const documents = documentsOf(queries.filter(readable), request.inputs.filter(readable));
     const runs = documents?.map(mutationsOf);
+    if (runs?.some((names) => names?.includes("markPullRequestReadyForReview")))
+      return `no-protected-push hook refuses this gh api graphql call: it runs markPullRequestReadyForReview, which marks a pull request ready for review. ${READY_FIX}`;
     const off = runs?.flatMap((names) => names ?? []).find((n) => !MUTATIONS.has(n));
     if (off && REF_MOVE.test(off))
       return `no-protected-push hook refuses this gh api graphql call: it runs ${off}, which merges a pull request or moves a branch, and a node id names no repository, so the hook cannot tell it from a write to main or canary. Merge through gh pr merge's own route, bun run pr:merge <n>, and move a branch with git push.`;
@@ -11821,6 +11833,8 @@ async function inspect(raw, environment, checkout) {
       for (const [k, reading] of readings.entries()) {
         const { head, repos, rest } = ghCommand(reading.args);
         const merge = head[0] === "pr" && head[1] === "merge";
+        if (head[0] === "pr" && head[1] === "ready" && !readyPasses(rest))
+          return `no-protected-push hook refuses gh pr ready: it marks a pull request ready for review, on any repository. ${READY_FIX}`;
         const api = head[0] === "api" && (k === 0 || runs);
         if (k > 0 && !merge && !api && !reading.open)
           continue;
@@ -11861,7 +11875,7 @@ async function check2(raw, environment = process.env, checkout) {
   try {
     verdict = await inspect(raw, environment, checkout);
   } catch (error) {
-    if (!/push|merge|refs|contents|graphql|_file|\bgh\b[\s\S]*?\bapi\b/i.test(raw))
+    if (!/push|merge|\bready\b|refs|contents|graphql|_file|\bgh\b[\s\S]*?\bapi\b/i.test(raw))
       return;
     return `no-protected-push hook could not read this call (${error}), which names a route onto main or canary, so it refuses it. ${FIX}`;
   }
