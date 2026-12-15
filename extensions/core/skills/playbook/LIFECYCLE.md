@@ -101,6 +101,7 @@ Sessions that work together share a workspace as full-height columns ([SPAWN.md]
   any other session with no resume record keeps waiting on its card, and any other answer, a Deny included, leaves the session to it,
   and with no account with room Ops is told once a hold.
   The workers' side is the account the last pass wrote, while that account is not held, else the account most of the other sessions sit on, and a session on a held account moves to it while it has room.
+  While `usage.startPolicy` names an account whose `until` is still ahead and no limit holds it, that account is both sides and a held account's sessions move to it, over the side the last pass wrote; it takes effect at the next pass, which rewrites `sides.json`.
   A kind `usage.pinnedKinds` names (the dispatcher by default) moves the same way to the first account with room but that one, else to the workers' side, when its own account is held or is the workers' side,
   only once that account answers a 1-token call on its own seat token (Ops is told once of a call that fails); each pass writes both sides to `ops/session-resume/sides.json`, and ops-tick's resume line for an ended checker names the workers' side while that file is under 10 minutes old.
   `--dry-run` prints the check, close, resume, ask and wait lines and the sides, and changes nothing.

@@ -10,6 +10,7 @@ import {
 import { tmpdir } from "node:os"
 import { basename, dirname, join } from "node:path"
 
+import { readSides } from "../../../../packages/scripts/src/ops-session-resume/sides"
 import type { RmDeps } from "../../../../packages/scripts/src/playground/rm"
 import {
   type CleanupDeps,
@@ -40,6 +41,7 @@ import type {
   PrState,
   RegistryEntry,
 } from "../../../../scripts/ops/optimizer/idle_sessions"
+import { policyPass } from "../../../packages/scripts/src/ops-session-resume/policy-pass"
 
 const NOW = 1_760_700_000
 const URL = "https://github.com/o/r/pull/2110"
@@ -305,6 +307,29 @@ describe("sweep: ops-tick ends what the detector flags", () => {
       expect(lines).toEqual([
         hint(" --account seat-b@example.test"),
         hint(" --account seat-b@example.test"),
+      ])
+    })
+
+    // PG-3652: under a start policy the pass writes the policy's account as the workers' side, so the line names it over the side the last pass kept
+    test("a resume line under a start policy for the first account names the first, over a kept side on the second", async () => {
+      const resumeDir = realpathSync(mkdtempSync(join(tmpdir(), "auto-end-resume-")))
+      writeFileSync(
+        join(resumeDir, `${NAME}.sh`),
+        `${head}# account: seat-b@example.test\n${exec}\n`,
+      )
+      const { dir } = await policyPass(
+        ["seat-a@example.test", "seat-b@example.test"],
+        "seat-a@example.test",
+        "seat-b@example.test",
+      )
+      const { deps } = fakes({
+        resumeDir,
+        side: async () => (await readSides(join(dir, "ops")))?.workers,
+      })
+      const lines = (await endOne(target, "checker-nothing (head scored)", deps)).map((l) => l.text)
+      expect(lines).toEqual([
+        hint(" --account seat-a@example.test"),
+        hint(" --account seat-a@example.test"),
       ])
     })
 

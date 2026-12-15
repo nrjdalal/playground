@@ -19,7 +19,7 @@ import { writeAtomic } from "../write-atomic"
 import { type LiveSession, opsDirOf, records, rosterAgents } from "./resume"
 import { readSides, sidesPath } from "./sides"
 
-// The account move (issue 3468): when a usage limit holds an account, every factory session on it moves to the next account in usage.accounts' order with room, by spawn.sh close and its resume record's resume on that account, so no session waits for a reset another account could spare. A pinned kind (usage.pinnedKinds, the dispatcher by default) sits on the account the other sessions do not use while that one has room and answers a call, and the Assistant, run on the owner's own pick, gets one Inbox decision instead.
+// The account move (issue 3468): when a usage limit holds an account, every factory session on it moves to the next account in usage.accounts' order with room, by spawn.sh close and its resume record's resume on that account, so no session waits for a reset another account could spare. A pinned kind (usage.pinnedKinds, the dispatcher by default) sits on the account the other sessions do not use while that one has room and answers a call, or on the start policy's account (usage.startPolicy) while one stands, moving there only off a held account, and the Assistant, run on the owner's own pick, gets one Inbox decision instead.
 
 // A hold that lifts sooner than this moves nothing: the carry-on line at its reset costs less than a close and a resume.
 export const MOVE_MIN_MS = 10 * 60_000
@@ -45,13 +45,14 @@ export type MovePlan = {
 }
 export type Run = (argv: string[], stdin?: string) => Promise<{ code: number; out: string }>
 
-// Pure: what a pass does. An account is held while a hold on it, or its reading's full window, lifts MOVE_MIN_MS or more from now, or names no time; free while it has room and is not held. The workers' side is the one the last pass wrote (prior) while it is listed and not held, so one start more on another account flips nothing; else the account most other sessions sit on once each session on a held account moves, a composer session by an ask, to the free workers' side, else the first free account in order; and the pinned side the first free account but that, else the workers' side: a pinned session moves to it, after a live check, when its own account is held or is the workers' side. With no free account, one wait names every session a held account keeps. Accounts compare in any case.
+// Pure: what a pass does. An account is held while a hold on it, or its reading's full window, lifts MOVE_MIN_MS or more from now, or names no time; free while it has room and is not held. The workers' side is the start policy's account (startPolicy) while its until is ahead and it is listed and not held; else the one the last pass wrote (prior) while it is listed and not held, so one start more on another account flips nothing; else the account most other sessions sit on once each session on a held account moves, a composer session by an ask, to the free workers' side, else the first free account in order; and the pinned side the start policy's account, else the first free account but the workers' side, else the workers' side: a pinned session moves to it, after a live check, when its own account is held or is the workers' side. With no free account, one wait names every session a held account keeps. Accounts compare in any case.
 export function movePlan(
   sessions: Mover[],
   accounts: Room[],
   holds: Hold[],
   now: Date,
   prior?: string,
+  startPolicy?: { account: string; until: string } | "",
 ): MovePlan {
   const lc = (account?: string) => account?.toLowerCase()
   const line = now.getTime() + MOVE_MIN_MS
@@ -63,6 +64,11 @@ export function movePlan(
   for (const h of holds) hold(h.account, h.until === null ? Infinity : Date.parse(h.until))
   const free = accounts.filter((a) => a.room && !held.has(lc(a.email)!)).map((a) => a.email)
   const kept = accounts.find((a) => lc(a.email) === lc(prior) && !held.has(lc(a.email)!))?.email
+  const named =
+    startPolicy && now.getTime() < Date.parse(startPolicy.until)
+      ? accounts.find((a) => lc(a.email) === lc(startPolicy.account) && !held.has(lc(a.email)!))
+          ?.email
+      : undefined
   const plan: MovePlan = { asks: [], checks: [], moves: [], sides: {}, waits: [] }
   const waiting = new Map<string, string[]>()
   const wait = (session: Mover) =>
@@ -71,7 +77,7 @@ export function movePlan(
   for (const session of sessions.filter((s) => !s.pinned)) {
     let where = session.account
     if (held.has(lc(session.account)!)) {
-      const to = free.find((a) => lc(a) === lc(kept)) ?? free[0]
+      const to = free.find((a) => lc(a) === lc(named ?? kept)) ?? free[0]
       if (!to) wait(session)
       else {
         const move = { from: lc(session.account)!, name: session.name, to }
@@ -83,9 +89,11 @@ export function movePlan(
   }
   const most = Math.max(0, ...accounts.map((a) => count.get(lc(a.email)!) ?? 0))
   const workers =
-    kept ?? (most ? accounts.find((a) => count.get(lc(a.email)!) === most)?.email : undefined)
+    named ??
+    kept ??
+    (most ? accounts.find((a) => count.get(lc(a.email)!) === most)?.email : undefined)
   const dispatcher =
-    free.find((a) => lc(a) !== lc(workers)) ?? free.find((a) => lc(a) === lc(workers))
+    named ?? free.find((a) => lc(a) !== lc(workers)) ?? free.find((a) => lc(a) === lc(workers))
   plan.sides = { ...(dispatcher ? { dispatcher } : {}), ...(workers ? { workers } : {}) }
   for (const session of sessions.filter((s) => s.pinned)) {
     const isHeld = held.has(lc(session.account)!)
@@ -515,6 +523,7 @@ export async function moveCycle(options: {
     holdsOf(limits, screens, accountOf),
     now,
     (await readSides(ops, now))?.workers,
+    accountSettings.get(policy.settings, "usage.startPolicy"),
   )
   // a dry run makes no call, so it prints each pinned move with the check it waits on
   const got = options.dryRun
