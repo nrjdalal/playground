@@ -1152,7 +1152,7 @@ describe("a quoted argument is read as a command line only where a program runs 
     expect(await check(raw, env)).toBeDefined()
   })
 
-  test("the dispatcher brief's call that finds the Dashboard's checkout runs from a worktree", async () => {
+  test("the dispatcher brief's first read, which finds the Dashboard's checkout, runs from a worktree", async () => {
     const step = readFileSync(
       join(import.meta.dir, "../../../scripts/briefs/dispatcher.md"),
       "utf8",
@@ -1160,11 +1160,11 @@ describe("a quoted argument is read as a command line only where a program runs 
       .split("\n")
       .find((line) => line.startsWith("2. "))
     const spans = [...(step ?? "").matchAll(/`([^`]+)`/g)].map((m) => m[1])
-    const call = ['R="', "curl ", "bun run --cwd "]
-      .map((start) => spans.find((span) => span.startsWith(start)))
-      .join("; ")
-    expect(call).toContain("worktree list")
-    expect(await at(call, join(homedir(), "x", ".claude", "worktrees", "y"))).toBeUndefined()
+    const call = spans.find((span) =>
+      span?.startsWith("bun packages/scripts/src/playground/first-read.ts"),
+    )
+    expect(call).toBe("bun packages/scripts/src/playground/first-read.ts")
+    expect(await at(call!, join(homedir(), "x", ".claude", "worktrees", "y"))).toBeUndefined()
   })
 
   test.each([
