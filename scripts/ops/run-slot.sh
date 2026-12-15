@@ -93,7 +93,13 @@ alive() {
 # a "<pid> <etime>" line for each running pid of the tickets in folder $1, one ps for the whole queue (issue 3682); nothing when it holds none or ps is refused (Claude Code's sandbox)
 ticket_ages() {
   local f p=
-  for f in "$1"/*; do [ -e "$f" ] || continue; f=${f##*/}; f=${f#*-}; p=$p,${f%%-*}; done
+  for f in "$1"/*; do
+    [ -e "$f" ] || continue
+    f=${f##*/}; f=${f#*-}; f=${f%%-*}
+    # one id ps cannot read empties its whole answer, so a name with no number in its pid place is left out
+    case "$f" in '' | *[!0-9]*) continue ;; esac
+    p=$p,$f
+  done
   [ -z "$p" ] || LC_ALL=C ps -o pid=,etime= -p "${p#,}" 2>/dev/null
 }
 # whether ticket $1's pid runs a process that started over 2 s after the ticket's <ns> prefix, its write time, by the pid's etime in AGES (ticket_ages), LATE the seconds after, so a pid a reboot gave to a newer process no longer holds the queue (issue 3682, 13 Dec: a 02:01Z ticket's pid went to a new -zsh after a power loss and the queue waited behind it); a pid AGES does not list or an etime that does not read keeps the ticket, since an unread start time is no proof, as in clone_first
@@ -104,7 +110,8 @@ reused() {
   [[ $e =~ ^(([0-9]+)-)?(([0-9]+):)?([0-9]+):([0-9]+)$ ]] || return 1
   n=${n%%-*}
   case "$n" in '' | *[!0-9]*) return 1 ;; esac
-  if [ ${#n} -gt 9 ]; then n=${n:0:$((${#n} - 9))}; else n=0; fi
+  [ ${#n} -gt 9 ] || return 1
+  n=${n:0:$((${#n} - 9))}
   clock
   LATE=$((NOW - 10#${BASH_REMATCH[2]:-0} * 86400 - 10#${BASH_REMATCH[4]:-0} * 3600 - 10#${BASH_REMATCH[5]} * 60 - 10#${BASH_REMATCH[6]} - 10#$n))
   [ "$LATE" -gt 2 ]

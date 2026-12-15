@@ -13,6 +13,8 @@ type Machine = ReturnType<typeof machine>
 const SMALL = { RUN_SLOT_SIZE: "small" }
 // an hour back, as the ticket's <ns> prefix holds its write time
 const HOUR_AGO = (NOW - 3600) * 1e9
+// a pid past every platform's pid range, so no process holds it (.agents/testing.md: an exited child's pid can be reused)
+const DEAD = 4194305
 // a ticket from pid `pid`, written an hour back, a small worker's run asking since then
 const plant = (m: Machine, pid: number, who = "worker-a") => {
   mkdirSync(join(m.ops, "run-slot.waiters"), { recursive: true })
@@ -47,9 +49,7 @@ describe("a waiter's ticket whose pid runs a process started after the ticket wa
 
   test("a ticket whose pid has exited reads dead as before, and the next waiter starts", async () => {
     const m = machine()
-    const gone = Bun.spawn(["true"])
-    await gone.exited
-    const name = plant(m, gone.pid)
+    const name = plant(m, DEAD)
     expect(await m.start("worker-b", SMALL).ran()).toBe(true)
     expect(queued(m, name)).toBe(false)
   })
@@ -96,12 +96,10 @@ describe("a waiter's ticket whose pid runs a process started after the ticket wa
 
   test("clear-stale removes and names a ticket whose pid has exited", async () => {
     const m = machine()
-    const gone = Bun.spawn(["true"])
-    await gone.exited
-    const name = plant(m, gone.pid)
+    const name = plant(m, DEAD)
     const r = Bun.spawnSync(["bash", SCRIPT, "clear-stale"], { cwd: m.root, env: m.env() })
     expect(r.stdout.toString()).toContain(
-      `run-slot.waiters/${name}: cleared a dead ticket (pid ${gone.pid} ended)`,
+      `run-slot.waiters/${name}: cleared a dead ticket (pid ${DEAD} ended)`,
     )
     expect(queued(m, name)).toBe(false)
   })
