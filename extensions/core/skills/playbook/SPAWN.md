@@ -15,6 +15,8 @@ Read the section for the mode you start and for each flag you pass, and the sect
   "${PLAYGROUND_REPO:?}/scripts/spawn.sh" runner <name> <brief>
   ```
 
+  A worker whose work sits in another repo's clone starts `--in` a Playground worktree of its own with a `.env`, the clone beside it under `.claude/worktrees/`, never `--in` the clone, since the clone's folder-trust prompt is the owner's to answer; its checkers start as columns (below), which run in the main checkout, where no trust prompt shows, and reach the clone by absolute paths.
+
 - **A checker or probe** opens as a column in its spawner's herdr workspace, to the right of the newest member's pane (the worker for its reviewer, the reviewer for its tester), run from its spawner's session, which it reports to:
 
   ```bash
@@ -190,6 +192,7 @@ The launch then starts with `CLAUDE_CODE_OAUTH_TOKEN="$(security find-generic-pa
 A bare start the rule above passes picks among the machine's own login (the one in `.claude.json`'s `oauthAccount`, judged by `usage.json`, or by `ops/usage/stored-login.json` while `usage.json` reads the factory account, which then counts as another login), each other login with a `usage-<name>.json`, and each account login-flip probes with a reading in `login-flip.json`'s `seen`,
 keeping those that pass the usage gate, a login whose `usage.accounts` row sets `parkedUntil` to a later time counting as over it.
 It takes first the workers' side, the account ops-session-resume last wrote as `workers` to `ops/session-resume/sides.json`, while that file is under 10 minutes old and the account passes, for every kind but one `usage.pinnedKinds` names (the dispatcher by default), so a new start lands beside the other workers rather than beside the dispatcher.
+While `usage.startPolicy` names an account whose `until` is still ahead and no limit holds it, ops-session-resume's next pass writes that account as the workers' side, over the side it kept, so the pick takes it from that pass on.
 Else it takes the first of them in `usage.accounts`' order, a row that sets `own` after every other, so the owner's order is the order the accounts are spent in, each until it reads 100%, and an own account last.
 With none of them listed there, it takes the one next in the account split: `ops/usage/login-flip.json`'s `split.shares`, each account's week left per hour to its week reset or, for an ending account, 2 hours before its end, whichever comes first,
 a fifth of that for an account whose row sets `own` while that deadline is over a day away, none for a parked one, read under 30 minutes old (two of the ops tick's 15-minute beats).
