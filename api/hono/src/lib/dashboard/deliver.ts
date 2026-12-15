@@ -29,6 +29,7 @@ import {
   typeKeys,
   type KeyStep,
 } from "@/lib/dashboard/herdr"
+import { QUEUED_HINTS } from "@/lib/dashboard/queue-hints"
 import { settingCommand, settingSummary, type SessionSetting } from "@/lib/dashboard/setting"
 import { readScreen } from "@/lib/dashboard/terminal"
 import { readTail, TEXT_LIMIT, type Entry } from "@/lib/dashboard/transcript"
@@ -228,14 +229,6 @@ export const sessionSkills = (cwd: string): Promise<Set<string>> =>
 
 const RULE = /^─+$/
 const NAMED_RULE = /^─.*─$/
-// While messages wait in its queue, Claude Code fills its empty box with one of these dim hints (its prompt input's placeholder, 2.1.309) and draws the messages themselves above the box; the screen read drops the dimming, so a hint is matched whole.
-const QUEUED_HINTS = new Set([
-  "Press up to edit queued messages",
-  "Press up to edit queued messages, Enter to send them immediately",
-  "Press up to select a queued message to edit, or Enter to send them now",
-  "Press up to select a queued message, then Enter to edit it",
-])
-
 // Text as one line, every run of spaces (a no-break one and a line end too) one space, so a box wrapped in a narrow pane reads as its words.
 const flat = (text: string): string => text.replace(/\s+/g, " ").trim()
 

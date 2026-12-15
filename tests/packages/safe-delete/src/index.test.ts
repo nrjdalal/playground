@@ -743,7 +743,7 @@ const git = (cwd: string, ...args: string[]) => {
 }
 
 // A main checkout with a remote, and a worktree on branch PG-1-thing whose one commit is not pushed; its holders call that commit's PR merged, so a test of the holders meets no landed check.
-const withWorktree = () => {
+const withWorktree = (name = "pg-1", branch = "PG-1-thing") => {
   const roots = machine()
   const remote = join(roots.root, "remote.git")
   git(roots.root, "init", "--bare", "-q", remote)
@@ -753,8 +753,8 @@ const withWorktree = () => {
   git(roots.main, "commit", "-qm", "init")
   git(roots.main, "remote", "add", "origin", remote)
   git(roots.main, "push", "-q", "origin", "canary")
-  const wt = join(roots.main, ".claude", "worktrees", "pg-1")
-  git(roots.main, "worktree", "add", "-q", "-b", "PG-1-thing", wt)
+  const wt = join(roots.main, ".claude", "worktrees", name)
+  git(roots.main, "worktree", "add", "-q", "-b", branch, wt)
   file(join(wt, "new.txt"))
   git(wt, "add", ".")
   git(wt, "commit", "-qm", "work")
@@ -1181,6 +1181,32 @@ describe("worktreeRefusal", () => {
       worktreeRefusal(wt, roots, { ...holders, procs: [proc(7, "zsh", join(wt, "packages"))] }),
     ).toContain("pid 7")
     expect(worktreeRefusal(wt, roots, { ...holders, procs: null })).toContain("process")
+  })
+
+  // PG-3719: a row holds by its PR only on the worktree's repo and at the worktree's own number, so a fork's PR 3 never holds PG-3699-text3 by the digit its slug ends in
+  test("a row on another repo, or with a number that is not the worktree's, does not hold it; the same repo's matching PR does", () => {
+    const { holders, roots, wt } = withWorktree("PG-3699-text3", "PG-3699-text3")
+    git(wt, "push", "-q", "origin", "PG-3699-text3")
+    git(roots.main, "remote", "set-url", "origin", "https://github.com/o/r.git")
+    const rosterOf = (pr: string) =>
+      writeFileSync(
+        holders.roster,
+        JSON.stringify({ agents: [{ name: "k3m9qa-reviewer", pr, status: "working" }] }),
+      )
+    rosterOf("https://github.com/x/fork/pull/3")
+    expect(worktreeRefusal(wt, roots, holders)).toBeNull()
+    rosterOf("https://github.com/o/r/pull/3")
+    expect(worktreeRefusal(wt, roots, holders)).toBeNull()
+    rosterOf("https://github.com/x/fork/pull/3699")
+    expect(worktreeRefusal(wt, roots, holders)).toBeNull()
+    rosterOf("https://github.com/o/r/pull/3699")
+    expect(worktreeRefusal(wt, roots, holders)).toContain("k3m9qa-reviewer")
+    rosterOf("https://github.com/o/r/pull/3721")
+    expect(worktreeRefusal(wt, roots, { ...holders, ownPr: 3721 })).toContain("k3m9qa-reviewer")
+    // a fork's clone reviews its upstream's PRs, so any remote's repo counts
+    git(roots.main, "remote", "add", "upstream", "git@github.com:x/fork.git")
+    rosterOf("https://github.com/x/fork/pull/3699")
+    expect(worktreeRefusal(wt, roots, holders)).toContain("k3m9qa-reviewer")
   })
 
   // PG-2154: a checker serves every PR in its prs list, so a PR there holds the clone as its pr does, and --pr lifts it the same way

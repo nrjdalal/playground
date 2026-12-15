@@ -209,7 +209,7 @@ describe("check", () => {
   })
 })
 
-// #1280: a reviewer of a made-up outside author's PR, read through the hook's live lookup from a scratch registry, roster and kept PR answers, so no call reaches GitHub
+// #1280: a reviewer of a made-up outside author's PR, read through the hook's live lookup from a scratch registry, roster and kept PR and account answers, so no call reaches GitHub
 describe("guards runs no-outside-pr-code", () => {
   const scratch = mkdtempSync(join(tmpdir(), "guards-outside-pr-"))
   const environment = {
@@ -226,6 +226,10 @@ describe("guards runs no-outside-pr-code", () => {
   }
   const sessions = { "s-outside": ["q7v2kd-reviewer", 501], "s-own": ["r3m8wx-reviewer", 502] }
   const ready = Promise.all([
+    Bun.write(
+      join(scratch, "data", "hook-outside-pr", "acme-owner__widgets__account.json"),
+      JSON.stringify({ readAt: Date.now(), value: { login: "acme-agent", push: false } }),
+    ),
     ...Object.entries(PRS).map(([n, pr]) =>
       Bun.write(
         join(scratch, "data", "hook-outside-pr", `acme-owner__widgets__${n}.json`),

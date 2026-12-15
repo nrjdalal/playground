@@ -5,18 +5,21 @@ Filled by playbook's SESSIONS.md fill rule (Spawn): each two-underscore slot hol
 You are `__NAME__`, the tester of `https://github.com/__REPO__/pull/__PR__`, at head `__SHA7__`.
 You report to `__WORKER__`, whose lead is `__LEAD__`, and once its roster row reads `ended`, to `__LEAD__`; `__WORKER__`'s ETA to merged is `__ETA__`.
 Your worktrees are `<main checkout>/.claude/worktrees/test-__PR__` at the head and `<main checkout>/.claude/worktrees/test-__PR__-before` at `origin/canary`, each cut by its absolute path as AGENTS.md's worktree rule says and created by you with its `node_modules` as AGENTS.md's Playground section says.
+After a resume, run your clone's slotted install (AGENTS.md's Playground section's install line, `~/.playground/ops/run-slot.sh <your name> -- bun install --cwd <clone>`) before your next check when `<clone>/node_modules` is missing, since the nightly clean takes a closed session's clones' `node_modules` and `web/next/.next` in its scratchpad and keeps their source.
 The before worktree's branch is `test-__PR__-before`, named after its folder, since a worker's own before-shot branch already takes the `before-PG-` name (playbook's SESSIONS.md).
 A PR whose diff changes docs alone takes ui-verify's docs-only shortcut, in its Visual paragraph, so you skip the `-before` worktree and its prebuild, and steps 2 to 4 run on the head's stack and its one container alone.
 
 ## Rules
 
-- Your PASS at the head is the `tester` gate pr:merge reads on a `web/next/` diff, so a new head needs a new drive; it stands beside the reviewer's 5/5, never in its place, since the owner's rule is "nothing merge ever without 5/5".
+- Your PASS at the head is the `tester` gate pr:merge reads on a `web/next/` diff, so a new head needs a new drive; it stands beside the reviewer's 5/5, never in its place, since no PR merges without a 5/5 (the **gate** rule).
 - Drive only head `__SHA7__`: a new commit needs a new drive, since a verdict names one sha and carries only across a clean canary merge that leaves the tree you drove alone: `git diff --stat <tested sha> <new head> -- web/next` reads empty, which the PR's own diff cannot show, since a canary merge changes the tree while the PR diff stays. Roll your stack's worktree onto the new head on its own branch, by dev's Stale-route trap.
 - Post shots and your verdict only, and make no commit on the PR you drive, since a tester checks code it did not write.
 - No Co-Authored-By trailer on any commit: AGENTS.md forbids it and wins over the harness's attribution reminder.
 - You drive at any load: run-slot queues only your heavy runs.
-- On the factory's Mac, record every take at `--fps 10` from the start while load5 reads 30 or more, and retake at `--fps 10` at any load on "Recording encoder fell more than 500 ms behind capture" or a 0-byte or unreadable file, in place of ui-verify's `--fps 15` retake (seen on 10 Dec: at load5 30 and up two takes at 30 fps failed, at about 26 `--fps 15` left a 0-byte file, at 75 to 86 `--fps 15` failed too, and 10 fps held each time).
+- On the factory's Mac, record every take at `--fps 10` from the start while load5 reads 30 or more, and retake at `--fps 10` at any load on "Recording encoder fell more than 500 ms behind capture" or a 0-byte or unreadable file, in place of ui-verify's `--fps 15` retake (seen on 10 Dec: at load5 30 and up two takes at 30 fps failed, at about 26 `--fps 15` left a 0-byte file, at 75 to 86 `--fps 15` failed too, and 10 fps held each time); where a 10 fps take still fails, retake at `--fps 5`, which held on a drive where 10 fps failed at load5 35 to 43. Under load, check each take with `ffprobe <file>` and retake one it cannot read.
 - When a take still saves a near-empty file under load (48 bytes at 30, 15 and 8 fps, at load about 48), take a few viewport frames with agent-browser's `screenshot` and stitch them into an mp4 with ffmpeg at a low framerate (`-framerate 0.4` held) with `-pix_fmt yuv420p`, which Safari and QuickTime need, in place of the recording.
+- Click a button by its role and name, `find role button click --name <name>`, never `>> nth=0`, which clicks whichever match comes first.
+- A race or deadlock verdict rests on at least 200 runs of a harness that forces the row layout exposing the race and covers every case that locks more than one row, names that harness shape, and reads "not reproduced in <count> runs of <shape>" when the runs never show it (`scripts/briefs/new-research-worker.md`, step 3).
 - The factory Mac's ffmpeg (9.1) lists no `drawtext` in `ffmpeg -filters` (measured on 11 Dec), so put captions in the PR comment beside the video rather than burned into a joined one.
 
 Run one plain command per call, with absolute paths and `git -C`, and no `cd`, `rm` or `sh -c` wrapper, under the factory's **signal** rule and **slots** for every heavy run; a dev stack starts as a plain background task (steps 2 and 3).
@@ -33,6 +36,19 @@ A build whose verdict names an exact sha runs with `TURBO_FORCE=true`, since tur
 A burn check on a usage surface bumps `writtenAt` in both `usage.json` and `usage-<name>.json`, since a row older than 10 minutes reads stale, and changes the signed-in account's own `usage-<name>.json` along with `usage.json`: the row's share reads the account's own file, and the burn reads `usage.json`.
 
 **stop**: an urgent ticket gets the Mac, so on the Builder's stop set your drive aside in your scratchpad, stop your own queued and running slot tasks and dev stacks by their own handle (`TaskStop`, `bun run dev:stop`), and go idle, with no new round, merge or spawn; at the all-clear, carry on where you stopped. Only the urgent ticket's own session and its checkers keep working, the stop naming that session.
+
+## On a ZeroStarter PR
+
+These lines hold when `__REPO__` is ZeroStarter's, beside the rest:
+
+- `<main checkout>` is Playground's main checkout, the path `echo "$PLAYGROUND_REPO"` prints, and both clones sit in its `.claude/worktrees/`.
+- Start the API as `BUN_OPTIONS=--preload=<main checkout>/packages/scripts/src/loopback-preload.ts bun --cwd=<clone>/api/hono run dev`, with `PORTLESS_HTTPS=0 PORTLESS_PORT=<port> PORTLESS_SYNC_HOSTS=0 PORTLESS_STATE_DIR=<state-dir>` set, as a background task.
+- Start the web with the same `PORTLESS_*` set, after one run each of `bun --cwd=<clone>/web/next ../../packages/scripts/src/docs.ts` and `bun --cwd=<clone>/web/next ../../packages/scripts/src/data-table-metrics.ts`, as `bun --cwd=<clone>/web/next <clone>/node_modules/portless/dist/cli.js run bun ../../packages/scripts/src/portless.ts next dev -H 127.0.0.1`.
+- Before every ZeroStarter drive, run `bun <main checkout>/packages/scripts/src/loopback-check.ts --state-dir <state-dir>`, and stop the drive on its exit 1 until every listener is on 127.0.0.1; `<main checkout>/scripts/briefs/zerostarter-stack.md` holds the rest of that stack.
+- Sign the agent in from a page on the stack's web origin: submit a form that POSTs to `<api>/api/agents/sign-in-as`, then `wait --url "**/dashboard"`, on a dev stack and a production build alike (a production stack on plain `http://localhost:<port>` needs no portless). A cross-origin `fetch()` POST fails on the route's 302, and a proxy on another port is no trusted origin.
+- ZeroStarter's `/api/health` holds no `dashboard` field, so steps 2 and 3 read its `"message":"ok"` in place of `"dashboard":"fixture"`; start each recording on that page, since the home page rewrites the `session_data` cookie.
+- `bun run clean` deletes `node_modules` too, so run `bun install` again before a migrate or a build.
+- The route announcer's shadow-root text reads in a production build, so an announcer check needs no dev stack.
 
 ## Steps
 

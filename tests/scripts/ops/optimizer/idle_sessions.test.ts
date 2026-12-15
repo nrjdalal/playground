@@ -430,6 +430,65 @@ describe("collect: live sessions with nothing to do", () => {
     expect(whys(closed)).toEqual([["checker-pr-done (closed)"]])
   })
 
+  // #3720: a checker's own PRs decide checker-pr-done; its worker's other open PRs do not hold it
+  describe("checker-pr-done reads the checker's own PRs alone", () => {
+    const own = "https://github.com/o/r/pull/11"
+    const next = "https://github.com/o/r/pull/12"
+    const roster = (prs: string[]) => ({
+      "k3m9qa-reviewer": {
+        kind: "reviewer",
+        name: "k3m9qa-reviewer",
+        pr: prs[0],
+        prs,
+        worker: "k3m9qa-worker",
+      },
+      "k3m9qa-worker": { kind: "worker", name: "k3m9qa-worker", pr: next },
+    })
+    const sessions = {
+      "k3m9qa-reviewer": entry({ name: "k3m9qa-reviewer", sessionId: "sess-k3r" }),
+      "k3m9qa-worker": entry({ name: "k3m9qa-worker", sessionId: "sess-k3w" }),
+    }
+    const prState = async (url: string): Promise<PrState> =>
+      url === own
+        ? {
+            head: "aaa1111",
+            mergeSha: "c0ffee1234",
+            mergedAt: "2026-11-01T00:10:00Z",
+            state: "merged",
+            verdicts: [],
+          }
+        : { head: "bbb2222", state: "open", verdicts: [] }
+
+    test("ends once its own PR merged, while its worker holds another open PR", async () => {
+      const rows = await collect(
+        deps({
+          prState,
+          roster: roster([own]),
+          sessions,
+          workerPrs: async (name) =>
+            name === "k3m9qa-worker" ? [next] : name === "k3m9qa-reviewer" ? [own] : [],
+        }),
+      )
+      expect(rows.map((r) => [r.name, r.why, r.donePr, r.sha])).toEqual([
+        ["k3m9qa-reviewer", ["checker-pr-done (merged)"], "11", "c0ffee1234"],
+      ])
+    })
+
+    test("stays live while one of its own PRs is still open", async () => {
+      const third = "https://github.com/o/r/pull/13"
+      const rows = await collect(
+        deps({
+          prState,
+          roster: roster([own, third]),
+          sessions,
+          workerPrs: async (name) =>
+            name === "k3m9qa-worker" ? [next] : name === "k3m9qa-reviewer" ? [own] : [],
+        }),
+      )
+      expect(rows).toEqual([])
+    })
+  })
+
   // #1762: the PR that closed last names the how; an older merged PR on the list does not
   test("checker-pr-done: the how reads from the PR that closed last, not from an older merged one", async () => {
     const sessions = {

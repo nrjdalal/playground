@@ -10,6 +10,7 @@ import {
   quarantine,
   removeStale,
   type Roots,
+  stripRebuildable,
   unpushed,
 } from "@packages/safe-delete"
 import { codeRoot, guardedOrgs, readPolicyOrDefaults, type Settings } from "@packages/settings"
@@ -19,6 +20,7 @@ import {
   cleanupDeps,
   cleanWorktree,
 } from "../../../../scripts/ops/optimizer/auto_end"
+import STATUSES from "../../../../scripts/roster-statuses.json"
 import { reapersOf } from "../orphan-reapers"
 import { REHEARSAL_PREFIX } from "../ship/rehearsal"
 import { machineRoots } from "../trash"
@@ -28,9 +30,11 @@ import type { Context } from "./tick"
 import { aged, linesOf, livePlaces, type Machine, unusedEverywhere } from "./unused"
 import { APPROVALS, approvalsOf, cardNight, type CardState, type Kept } from "./unused-card"
 
-// ops-tick's nightly-clean beat: what no merge's cleanup reaches, in order: stale worktrees (trashed, each restorable), the orphans of factory scripts whose worktree is gone and of test runs whose sandbox is gone (ended by their own pid, orphans.ts), every other repo's stale worktrees (git worktree remove, its branch kept, a tree with no PR once its commits no remote holds are archived), the scratch folders and loose scratch files of sessions that are gone (trashed, each restorable), branches (each not useful kept in a git bundle in the trash first, each other unmerged head archived as a tag first), worktree containers and Docker's dangling images and build cache, the turbo cache over 2 days old, each invitee rehearsal's marked folder over a day old (ship:rehearsal's backstop for a rehearsal that died before its clear), then each machine's unused space, listed (unused.ts) and removed only as an approval from Ops or a dispatcher on that night's list names it, the list sent to ops as one outbox line and never to the owner's Inbox (unused-card.ts); then one log line with the free disk before and after and each machine's unused total, which the System page also shows, and one outbox line to ops naming each removal and each machine's unused items. The list is its one decision: each container or volume no rule removes is kept and named as kept.
+// ops-tick's nightly-clean beat: what no merge's cleanup reaches, in order: stale worktrees (trashed, each restorable), the orphans of factory scripts whose worktree is gone and of test runs whose sandbox is gone (ended by their own pid, orphans.ts), every other repo's stale worktrees (git worktree remove, its branch kept, a tree with no PR once its commits no remote holds are archived), the scratch and scratchpad folders and loose scratch files of sessions that are gone or closed over 7 days ago (trashed, each restorable), branches (each not useful kept in a git bundle in the trash first, each other unmerged head archived as a tag first), worktree containers and Docker's dangling images and build cache, the turbo cache over 2 days old, each invitee rehearsal's marked folder over a day old (ship:rehearsal's backstop for a rehearsal that died before its clear), then each machine's unused space, listed (unused.ts) and removed only as an approval from Ops or a dispatcher on that night's list names it, the list sent to ops as one outbox line and never to the owner's Inbox (unused-card.ts); then one log line with the free disk before and after and each machine's unused total, which the System page also shows, and one outbox line to ops naming each removal and each machine's unused items. The list is its one decision: each container or volume no rule removes is kept and named as kept.
 
 const GB = 1024 ** 3
+// How long an ended row keeps its scratch/ and scratchpad/ folders after its newest closes/<name> record, whatever its endReason, since a resume can bring it back.
+const CLOSE_KEEP_MS = 7 * 86_400_000
 const TURBO_CACHE = join(homedir(), ".cache", "turbo", "playground")
 
 export type Pr = { headRefOid: string; state: "CLOSED" | "MERGED" | "OPEN"; url: string }
@@ -157,14 +161,39 @@ export const rosterNames = (roster: unknown): { branches: Set<string>; texts: st
 }
 
 // The roster's names for one step, whole or with the rows a predicate keeps, or null when the file cannot be read.
-const readRoster = async (data: string, keep?: (row: { status?: unknown }) => boolean) =>
+const readRoster = async (
+  data: string,
+  keep?: (row: { name?: unknown; status?: unknown }) => boolean,
+) =>
   Bun.file(join(data, "roster.json"))
     .json()
     .then(
-      (r: { agents?: { status?: unknown }[] }) =>
+      (r: { agents?: { name?: unknown; status?: unknown }[] }) =>
         rosterNames(keep ? { ...r, agents: (r.agents ?? []).filter(keep) } : r),
       () => null,
     )
+
+// Whether an ended row closed under CLOSE_KEEP_MS before now, by its closes/<name> record, `<epoch s> <iso> <status>` as spawn.sh close writes it; a row with no readable record is not.
+export const closedLately = (
+  row: { name?: unknown; status?: unknown },
+  data: string,
+  now: number,
+): boolean => {
+  if (row?.status !== "ended" || typeof row.name !== "string" || !/^[A-Za-z0-9-]+$/.test(row.name))
+    return false
+  try {
+    const at = Number(readFileSync(join(data, "closes", row.name), "utf8").split(" ")[0]) * 1000
+    return Number.isFinite(at) && now - at < CLOSE_KEEP_MS
+  } catch {
+    return false
+  }
+}
+
+// Each clone directly in a folder: a real sub-folder by lstat, never a link (a scratchpad entry can link into a worktree, whose node_modules the strip must leave), holding a .git.
+const clonesIn = (folder: string): string[] =>
+  readdirSync(folder)
+    .map((name) => join(folder, name))
+    .filter((path) => lstatSync(path).isDirectory() && existsSync(join(path, ".git")))
 
 // Pure: the folders the factory works in, as spawn.sh trusts them: the code root, and ~/<org> for each org ext.links guards.
 export const rootsOf = (settings: Settings, checkout: string, home: string): string[] => [
@@ -679,42 +708,80 @@ export const nightlyClean =
       }
       return out.join("; ")
     })
-    // Each folder, and each loose <id>-* file, in the data folder's scratch/ whose session is gone: no live session and no roster row whose status is not ended shares its leading id, so a session's scratch/<id>-<task> stays while it lives or its row is not ended, and a file with no <id>- lead stays. It goes to the trash whole through quarantine's gone option, past the 5,000-file tripwire and the 2 GB cap, which still guard every other path, so the rest of the data folder stays protected and playground rm --restore brings it back.
+    // Each folder, and each loose <id>-* file, in the data folder's scratch/, and each folder in its scratchpad/ but archive/ (the worktree step's), whose session is gone: no live session, no roster row whose status is not ended and no ended row closed under CLOSE_KEEP_MS ago (closedLately, whatever its endReason) shares its leading id, and a file with no <id>- lead stays. It goes to the trash whole through quarantine, a scratch/ entry by its gone option, past the 5,000-file tripwire and the 2 GB cap, and a scratchpad/ folder by its ended option, past the tripwire alone, so the rest of the data folder stays protected and playground rm --restore brings it back. A kept closed session's scratchpad loses its clones' node_modules and web/next/.next, which an install or a build rebuilds, and keeps their source for the resume.
     await step("gone sessions", async () => {
-      const dir = join(data, "scratch")
-      const entries = await readdir(dir, { withFileTypes: true }).catch(() => null)
-      if (!entries) return "none: the data folder holds no folder of theirs"
-      // a row whose status is ended holds no folder
-      const roster = await readRoster(data, (row) => row?.status !== "ended")
-      if (roster === null) return "the roster unreadable, none removed"
+      const now = ctx.now.getTime()
+      // a row whose status is ended holds no folder, but one closed lately, which a resume can bring back
+      const open = await readRoster(data, (row) => row?.status !== "ended")
+      const roster = await readRoster(
+        data,
+        (row) => row?.status !== "ended" || closedLately(row, data, now),
+      )
+      if (open === null || roster === null) return "the roster unreadable, none removed"
       const idOf = (name: string) => name.split("-")[0]!
       const live = new Set((await deps.live()).map(idOf))
       let gone = 0
-      for (const entry of entries) {
-        const id = idOf(entry.name)
-        const kind = entry.isDirectory()
-          ? "folder"
-          : entry.isFile() && /^[A-Za-z0-9]+-/.test(entry.name)
-            ? "file"
-            : null
-        if (!kind || live.has(id) || roster.texts.some((t) => t.includes(id))) continue
-        const path = join(dir, entry.name)
-        const moved = quarantine(
-          path,
-          {
-            gone: true,
-            reason: `nightly-clean: the scratch ${kind} of a session that is gone`,
-            session: entry.name.replace(/[^A-Za-z0-9-]/g, "-"),
-          },
-          deps.trashRoots(),
-        )
-        if ("refused" in moved) kept.push(`scratch ${path} kept: ${moved.refused}`)
-        else {
-          gone++
-          removed.push(`scratch ${path} as trash ${moved.id} (playground rm --restore ${moved.id})`)
+      let read = 0
+      for (const folder of ["scratch", "scratchpad"] as const) {
+        const dir = join(data, folder)
+        const entries = await readdir(dir, { withFileTypes: true }).catch(() => null)
+        if (!entries) continue
+        read++
+        for (const entry of entries) {
+          const id = idOf(entry.name)
+          const kind = entry.isDirectory()
+            ? "folder"
+            : folder === "scratch" && entry.isFile() && /^[A-Za-z0-9]+-/.test(entry.name)
+              ? "file"
+              : null
+          if (!kind || (folder === "scratchpad" && entry.name === "archive")) continue
+          if (live.has(id) || open.texts.some((t) => t.includes(id))) continue
+          const path = join(dir, entry.name)
+          if (roster.texts.some((t) => t.includes(id))) {
+            const stripped: string[] = []
+            const unstripped: string[] = []
+            // a read or a strip that throws (a folder it cannot empty) is named in this folder's line, so the step goes on to the next entry
+            const why = (at: string, error: unknown) =>
+              unstripped.push(`${at} (${error instanceof Error ? error.message : String(error)})`)
+            let clones: string[] = []
+            if (folder === "scratchpad")
+              try {
+                clones = clonesIn(path)
+              } catch (error) {
+                why(path, error)
+              }
+            for (const clone of clones)
+              try {
+                stripped.push(...stripRebuildable(clone).map((rel) => join(clone, rel)))
+              } catch (error) {
+                why(clone, error)
+              }
+            kept.push(
+              `${folder} ${path} kept: a roster row closed under 7 days ago names it, so a resume finds it${stripped.length ? `; removed what an install or a build rebuilds: ${stripped.join(", ")}` : ""}${unstripped.length ? `; could not strip ${unstripped.join(", ")}` : ""}`,
+            )
+            continue
+          }
+          const moved = quarantine(
+            path,
+            {
+              ...(folder === "scratch"
+                ? { gone: true as const }
+                : { ended: { live: STATUSES.live, roster: join(data, "roster.json") } }),
+              reason: `nightly-clean: the ${folder} ${kind} of a session that is gone`,
+              session: entry.name.replace(/[^A-Za-z0-9-]/g, "-"),
+            },
+            deps.trashRoots(),
+          )
+          if ("refused" in moved) kept.push(`${folder} ${path} kept: ${moved.refused}`)
+          else {
+            gone++
+            removed.push(
+              `${folder} ${path} as trash ${moved.id} (playground rm --restore ${moved.id})`,
+            )
+          }
         }
       }
-      return `trashed ${gone}`
+      return read ? `trashed ${gone}` : "none: the data folder holds no folder of theirs"
     })
     await step("branches", async () => {
       if (!prs) return "GitHub unreadable, none read"

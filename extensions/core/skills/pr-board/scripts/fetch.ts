@@ -5,6 +5,7 @@ export type Row = {
   base: string
   code: number
   draft: boolean
+  fork: boolean
   head: string
   last: string
   lastUrl: string
@@ -34,7 +35,7 @@ const PRS = `query($q: String!, $endCursor: String) {
   search(query: $q, type: ISSUE, first: 50, after: $endCursor) {
     pageInfo { hasNextPage endCursor }
     nodes { ... on PullRequest {
-      number title isDraft updatedAt headRefName baseRefName mergeStateStatus url
+      number title isDraft isCrossRepository updatedAt headRefName baseRefName mergeStateStatus url
       repository { nameWithOwner }
       files(first: 100) { pageInfo { hasNextPage } nodes { path additions deletions } }
       comments(last: 50) { nodes { author { login } body createdAt url } }
@@ -116,6 +117,7 @@ export const rowOf = (node: Json, me: string, files?: { lines: number; path: str
     base: node.baseRefName,
     code: codeOf(paths),
     draft: node.isDraft,
+    fork: Boolean(node.isCrossRepository),
     head: node.headRefName,
     last,
     lastUrl,

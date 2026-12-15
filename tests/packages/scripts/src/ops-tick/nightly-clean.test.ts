@@ -1,5 +1,6 @@
 import { afterAll, describe, expect, test } from "bun:test"
 import {
+  chmodSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -7,6 +8,7 @@ import {
   readFileSync,
   realpathSync,
   rmSync,
+  symlinkSync,
   truncateSync,
   utimesSync,
   writeFileSync,
@@ -2338,11 +2340,13 @@ const goneNight = (agents: object[], live: string[]) => {
     unused: async () => [],
   } as NightDeps
   return {
+    data,
     roots,
     run: async () => {
       await nightlyClean(deps)(ctx)
       return sent.find((s) => s.to === "ops")?.text ?? ""
     },
+    pad: (name: string) => join(data, "scratchpad", name),
     scratch: (name: string) => join(data, "scratch", name),
   }
 }
@@ -2374,6 +2378,210 @@ test("a scratch folder no live session and no roster row but an ended one names 
   expect(line).toMatch(new RegExp(`scratch ${gone} as trash \\d{8}T\\d{6}Z-qq1zzz-1700/1 `))
   expect(line).not.toContain(alive)
   expect(line).not.toContain(rostered)
+})
+
+// #3565, #3644: spawn.sh close ends a row and writes closes/<name>, and a resume brings it back (with --force after an auto-end's checker-nothing), so for 7 days from that record the row's scratch/ and scratchpad/ folders stay for the resume, whatever its endReason; past it, both go to the trash
+describe("an ended row's folders within 7 days of its close (#3565, #3644)", () => {
+  // the night runs at 2026-11-11T03:00:00Z; a closes record is `<epoch s> <iso> <status>`, as spawn.sh writes it
+  const night = Date.parse("2026-11-11T03:00:00Z") / 1000
+  const closedAgo = (data: string, name: string, days: number) => {
+    mkdirSync(join(data, "closes"), { recursive: true })
+    const at = night - days * 86400
+    writeFileSync(
+      join(data, "closes", name),
+      `${at} ${new Date(at * 1000).toISOString()} working\n`,
+    )
+  }
+  const fill = (path: string) => {
+    mkdirSync(path, { recursive: true })
+    writeFileSync(join(path, "notes.md"), "x\n")
+    return path
+  }
+
+  test("a row a plain close ended 2 days ago keeps its scratch folder, and the keep is named", async () => {
+    const t = goneNight([{ name: "gg5hhh-worker", status: "ended" }], [])
+    closedAgo(t.data, "gg5hhh-worker", 2)
+    const kept = fill(t.scratch("gg5hhh-worker"))
+    const line = await t.run()
+    expect(existsSync(kept)).toBe(true)
+    expect(line).toContain(
+      `scratch ${kept} kept: a roster row closed under 7 days ago names it, so a resume finds it`,
+    )
+    expect(line).not.toContain(`scratch ${kept} as trash`)
+  })
+
+  test("a loose <id>-* file of a row a plain close ended 2 days ago stays too", async () => {
+    const t = goneNight([{ name: "gg5hhh-worker", status: "ended" }], [])
+    closedAgo(t.data, "gg5hhh-worker", 2)
+    const loose = t.scratch("gg5hhh-body.md")
+    writeFileSync(loose, "draft\n")
+    const line = await t.run()
+    expect(existsSync(loose)).toBe(true)
+    expect(line).not.toContain(`scratch ${loose} as trash`)
+  })
+
+  test("a row an auto-end ended 2 days ago, with an endReason, keeps its scratch folder too", async () => {
+    const t = goneNight(
+      [{ endReason: "checker-nothing", name: "jj6kkk-reviewer", status: "ended" }],
+      [],
+    )
+    closedAgo(t.data, "jj6kkk-reviewer", 2)
+    const kept = fill(t.scratch("jj6kkk-reviewer"))
+    const line = await t.run()
+    expect(existsSync(kept)).toBe(true)
+    expect(line).not.toContain(`scratch ${kept} as trash`)
+  })
+
+  test("a row closed 8 days ago loses its scratch folder, an endReason or none", async () => {
+    const t = goneNight(
+      [
+        { name: "mm7nnn-worker", status: "ended" },
+        { endReason: "done", name: "pp8qqq-worker", status: "ended" },
+      ],
+      [],
+    )
+    closedAgo(t.data, "mm7nnn-worker", 8)
+    closedAgo(t.data, "pp8qqq-worker", 8)
+    const plain = fill(t.scratch("mm7nnn-worker"))
+    const reasoned = fill(t.scratch("pp8qqq-worker"))
+    const line = await t.run()
+    expect(existsSync(plain)).toBe(false)
+    expect(existsSync(reasoned)).toBe(false)
+    expect(line).toMatch(new RegExp(`scratch ${plain} as trash \\d{8}T\\d{6}Z-mm7nnn-worker/1 `))
+    expect(line).toMatch(new RegExp(`scratch ${reasoned} as trash \\d{8}T\\d{6}Z-pp8qqq-worker/1 `))
+  })
+
+  test("a scratchpad folder: kept within 7 days of the close, taken past it, as scratch/ is", async () => {
+    const t = goneNight(
+      [
+        { name: "gg5hhh-worker", status: "ended" },
+        { endReason: "done", name: "mm7nnn-tester", status: "ended" },
+      ],
+      [],
+    )
+    closedAgo(t.data, "gg5hhh-worker", 2)
+    closedAgo(t.data, "mm7nnn-tester", 8)
+    const kept = fill(t.pad("gg5hhh-worker"))
+    const gone = fill(t.pad("mm7nnn-tester"))
+    const line = await t.run()
+    expect(existsSync(kept)).toBe(true)
+    expect(line).toContain(
+      `scratchpad ${kept} kept: a roster row closed under 7 days ago names it, so a resume finds it`,
+    )
+    expect(existsSync(gone)).toBe(false)
+    const id = new RegExp(`scratchpad ${gone} as trash (\\S+) `).exec(line)?.[1]
+    expect(id).toMatch(/^\d{8}T\d{6}Z-mm7nnn-tester\/1$/)
+    expect(restore(id!, t.roots)).toEqual({ path: gone })
+  })
+
+  // a clone in a scratchpad: a .git, its source, a node_modules at two depths and web/next/.next
+  const clone = (path: string) => {
+    for (const dir of [
+      ".git",
+      "src",
+      "node_modules/zod",
+      "web/next/node_modules/react",
+      "web/next/.next/cache",
+    ])
+      mkdirSync(join(path, dir), { recursive: true })
+    writeFileSync(join(path, "src", "main.ts"), "export {}\n")
+    writeFileSync(join(path, "node_modules", "zod", "index.js"), "\n")
+    writeFileSync(join(path, "web", "next", ".next", "cache", "a"), "\n")
+    return path
+  }
+
+  test("a closed session's clone in its scratchpad loses node_modules and web/next/.next at the night and keeps its source; a live session's clone keeps both", async () => {
+    const t = goneNight([{ name: "gg5hhh-tester", status: "ended" }], ["aa2bbb-tester"])
+    closedAgo(t.data, "gg5hhh-tester", 1)
+    const closed = clone(t.pad("gg5hhh-tester") + "/zerostarter")
+    const running = clone(t.pad("aa2bbb-tester") + "/zerostarter")
+    const line = await t.run()
+    expect(existsSync(join(closed, "src", "main.ts"))).toBe(true)
+    expect(existsSync(join(closed, ".git"))).toBe(true)
+    for (const gone of ["node_modules", "web/next/node_modules", "web/next/.next"])
+      expect(existsSync(join(closed, gone))).toBe(false)
+    expect(line).toContain(
+      `removed what an install or a build rebuilds: ${join(closed, "node_modules")}`,
+    )
+    for (const stays of [
+      "node_modules/zod/index.js",
+      "web/next/node_modules/react",
+      "web/next/.next/cache/a",
+      "src/main.ts",
+    ])
+      expect(existsSync(join(running, stays))).toBe(true)
+    expect(line).not.toContain(running)
+  })
+
+  test("a strip that throws in a closed session's clone is named in its folder's line, and the step goes on to the next folder", async () => {
+    const t = goneNight([{ name: "gg5hhh-tester", status: "ended" }], [])
+    closedAgo(t.data, "gg5hhh-tester", 1)
+    const closed = clone(t.pad("gg5hhh-tester") + "/zerostarter")
+    // a folder under node_modules that cannot be emptied, so the strip's removal throws ENOTEMPTY
+    const locked = join(closed, "node_modules", "pkg")
+    mkdirSync(join(locked, "sub"), { recursive: true })
+    writeFileSync(join(locked, "sub", "f"), "x\n")
+    chmodSync(locked, 0o555)
+    const gone = fill(t.pad("qq1zzz"))
+    try {
+      const line = await t.run()
+      expect(line).toContain(
+        `scratchpad ${t.pad("gg5hhh-tester")} kept: a roster row closed under 7 days ago names it`,
+      )
+      expect(line).toContain(`could not strip ${closed} (`)
+      expect(existsSync(join(closed, "src", "main.ts"))).toBe(true)
+      expect(existsSync(gone)).toBe(false)
+    } finally {
+      chmodSync(locked, 0o755)
+    }
+  })
+
+  test("a link in a closed session's scratchpad leaves its target's node_modules and .next as they are", async () => {
+    const t = goneNight([{ name: "gg5hhh-worker", status: "ended" }], [])
+    closedAgo(t.data, "gg5hhh-worker", 1)
+    const target = clone(join(scratch(), "PG-1-worktree"))
+    mkdirSync(t.pad("gg5hhh-worker"), { recursive: true })
+    symlinkSync(target, join(t.pad("gg5hhh-worker"), "wt"))
+    const line = await t.run()
+    for (const stays of [
+      "node_modules/zod/index.js",
+      "web/next/node_modules/react",
+      "web/next/.next/cache/a",
+    ])
+      expect(existsSync(join(target, stays))).toBe(true)
+    expect(line).not.toContain("removed what an install or a build rebuilds")
+  })
+
+  test("a gone session's scratchpad over 2 GB, node_modules aside, is kept and named, not half-moved", async () => {
+    const t = goneNight([], [])
+    const big = t.pad("rr9sss-tester")
+    mkdirSync(join(big, "bench"), { recursive: true })
+    writeFileSync(join(big, "bench", "notes.md"), "x\n")
+    writeFileSync(join(big, "bench", "cache.bin"), "")
+    truncateSync(join(big, "bench", "cache.bin"), 2 * 1024 ** 3 + 1)
+    const line = await t.run()
+    expect(existsSync(join(big, "bench", "notes.md"))).toBe(true)
+    expect(existsSync(join(big, "bench", "cache.bin"))).toBe(true)
+    expect(line).toContain(`scratchpad ${big} kept: `)
+    expect(line).not.toContain(`scratchpad ${big} as trash`)
+  })
+
+  test("a scratchpad folder no row owns goes; a live session's, an open row's, archive/ and a loose file stay", async () => {
+    const t = goneNight([{ name: "cc3ddd-worker", status: "working" }], ["aa2bbb-worker"])
+    const gone = fill(t.pad("qq1zzz"))
+    const alive = fill(t.pad("aa2bbb-worker"))
+    const open = fill(t.pad("cc3ddd-worker"))
+    const archive = fill(t.pad("archive"))
+    const loose = t.pad("qq1zzz-body.md")
+    writeFileSync(loose, "draft\n")
+    const line = await t.run()
+    expect(existsSync(gone)).toBe(false)
+    expect(line).toMatch(new RegExp(`scratchpad ${gone} as trash \\d{8}T\\d{6}Z-qq1zzz/1 `))
+    for (const path of [alive, open, archive, loose]) {
+      expect(existsSync(path)).toBe(true)
+      expect(line).not.toContain(`${path} as trash`)
+    }
+  })
 })
 
 // #2088: a loose <id>-* file a gone session left in scratch/ goes the same way, restorable; a live session's file and a file with no <id>- lead stay
