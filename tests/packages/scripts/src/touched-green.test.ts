@@ -727,6 +727,7 @@ describe("a docs-only head", () => {
       dirty: () => false,
       gitDir: () => dir,
       head: () => HEAD,
+      held: () => false,
       tests: (files) => {
         ran.push(files)
         return GREEN
