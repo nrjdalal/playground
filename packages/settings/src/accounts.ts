@@ -91,8 +91,17 @@ export const accountSettings = defineSettings({
   "usage.pinnedKinds": {
     default: ["dispatcher"],
     description:
-      "The session kinds ops-session-resume keeps on the account the other sessions do not use, while that account has room and answers a 1-token call.",
+      "The session kinds ops-session-resume keeps on the account the other sessions do not use, while that account has room and answers a 1-token call; while usage.startPolicy stands, its account is that side too, and a pinned session moves to it only off a held account.",
     schema: z.array(z.string().min(1)),
+  },
+  "usage.startPolicy": {
+    default: "",
+    description:
+      "The account ops-session-resume writes as the workers' and the dispatcher's side at each pass until its end (until), over the side it kept, while no usage limit holds the account, so a bare start and an ended checker's resume line take it; empty for none.",
+    schema: z.union([
+      z.strictObject({ account: email, until: z.string().datetime({ offset: true }) }),
+      z.literal(""),
+    ]),
   },
   "usage.switchAccount": {
     default: "",

@@ -10093,8 +10093,16 @@ var accountSettings = defineSettings({
   },
   "usage.pinnedKinds": {
     default: ["dispatcher"],
-    description: "The session kinds ops-session-resume keeps on the account the other sessions do not use, while that account has room and answers a 1-token call.",
+    description: "The session kinds ops-session-resume keeps on the account the other sessions do not use, while that account has room and answers a 1-token call; while usage.startPolicy stands, its account is that side too, and a pinned session moves to it only off a held account.",
     schema: array(string2().min(1))
+  },
+  "usage.startPolicy": {
+    default: "",
+    description: "The account ops-session-resume writes as the workers' and the dispatcher's side at each pass until its end (until), over the side it kept, while no usage limit holds the account, so a bare start and an ended checker's resume line take it; empty for none.",
+    schema: union([
+      strictObject({ account: email2, until: string2().datetime({ offset: true }) }),
+      literal("")
+    ])
   },
   "usage.switchAccount": {
     default: "",
@@ -10887,7 +10895,6 @@ var MERGE_TAKES = new Set([
   "-t",
   "--subject"
 ]);
-var READY_PASSES = new Set(["--help", "--undo", "-h"]);
 var PINNED_FLAGS = new Set([
   "--body-file",
   "--match-head-commit",
@@ -10901,6 +10908,7 @@ var MUTATIONS = new Set([
   "addDiscussionComment",
   "addPullRequestReviewThreadReply",
   "dequeuePullRequest",
+  "markPullRequestReadyForReview",
   "minimizeComment",
   "resolveReviewThread"
 ]);

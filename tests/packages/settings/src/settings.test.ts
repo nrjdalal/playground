@@ -118,6 +118,7 @@ describe("defineSettings", () => {
       "usage.keychainService",
       "usage.moveAtPercent",
       "usage.pinnedKinds",
+      "usage.startPolicy",
       "usage.switchAccount",
       "wa.alert",
       "wa.alertCheck",
