@@ -2117,8 +2117,8 @@ describe("other repos' worktrees", () => {
         hub: cloneAt("zs-hub"),
         nopr: cloneAt("zs-nopr"),
         open: cloneAt("zs-open"),
-        past: cloneAt("zs-past"),
         trunk: join(dir, "zs-trunk"),
+        unlanded: cloneAt("zs-unlanded"),
       }
       const base = git(z.hub, "rev-parse", "HEAD").trim()
       writeFileSync(join(z.ahead, "b.ts"), "b\n")
@@ -2142,7 +2142,7 @@ describe("other repos' worktrees", () => {
         "zs-hub": pr("MERGED", base),
         "zs-leaf": pr("MERGED", base),
         "zs-open": pr("OPEN", base),
-        "zs-past": pr("MERGED", base),
+        "zs-unlanded": pr("MERGED", base),
       })
       const prs = n.deps.prs
       n.deps.prs = async (ctx, branches, numbers, at, issues) =>
@@ -2154,9 +2154,9 @@ describe("other repos' worktrees", () => {
           code: 1,
           out: `playground: ${z.hub} is a clone whose linked worktrees ${leaf} still use it: playground rm --worktree removes each of them first\n`,
         },
-        [z.past]: {
+        [z.unlanded]: {
           code: 1,
-          out: `playground: ${z.past}'s HEAD holds work not landed on origin/main or on any remote branch: playground rm --worktree ${z.past} --discard removes it anyway\n`,
+          out: `playground: ${z.unlanded}'s HEAD holds work not landed on origin/main or on any remote branch: playground rm --worktree ${z.unlanded} --discard removes it anyway\n`,
         },
       }
       const rms: string[][] = []
@@ -2168,7 +2168,7 @@ describe("other repos' worktrees", () => {
         rms.push(argv)
         return answers[argv[at + 1]!] ?? { code: 1, out: "playground: unexpected\n" }
       }
-      return { ...n, dir, leaf, own, rel, rms, z }
+      return { ...n, answers, dir, leaf, own, rel, rms, z }
     }
     const rmOf = (rms: string[][], path: string) => rms.filter((r) => r.includes(path))
 
@@ -2194,16 +2194,16 @@ describe("other repos' worktrees", () => {
     test("a checkout whose HEAD is past its merged PR stays, rm's refusal named", async () => {
       const { ctx, deps, sent, z } = zs()
       await nightlyClean(deps)(ctx)
-      expect(existsSync(z.past)).toBe(true)
+      expect(existsSync(z.unlanded)).toBe(true)
       expect(outbox(sent)).toContain(
-        `worktree ${z.past} kept: playground: ${z.past}'s HEAD holds work not landed`,
+        `worktree ${z.unlanded} kept: playground: ${z.unlanded}'s HEAD holds work not landed`,
       )
     })
 
     test("no checkout of another repo is ever sent --discard", async () => {
       const { ctx, deps, rms, z } = zs()
       await nightlyClean(deps)(ctx)
-      expect(rmOf(rms, z.past)).toHaveLength(1)
+      expect(rmOf(rms, z.unlanded)).toHaveLength(1)
       expect(rms.some((r) => r.includes("--discard"))).toBe(false)
     })
 
@@ -2236,7 +2236,9 @@ describe("other repos' worktrees", () => {
       const { ctx, deps, rms, sent, z } = zs()
       await nightlyClean(deps)(ctx)
       expect(rmOf(rms, z.ahead)).toEqual([])
-      expect(outbox(sent)).toContain(`worktree ${z.ahead} kept: its HEAD is past its PR's head`)
+      expect(outbox(sent)).toContain(
+        `worktree ${z.ahead} kept: its HEAD is not at or behind its PR's head`,
+      )
     })
 
     test("a checkout on a detached HEAD stays unread by rm, named", async () => {
@@ -2271,6 +2273,50 @@ describe("other repos' worktrees", () => {
       await nightlyClean(deps)(ctx)
       expect(rms).toEqual([])
       expect(outbox(sent)).toContain(`worktree ${z.hub} kept: its PRs could not be read`)
+    })
+
+    test("a checkout whose PR's head it never fetched stays unread by rm, under the same label", async () => {
+      const { ctx, deps, dir, rms, sent, z } = zs()
+      const prs = deps.prs
+      deps.prs = async (c, branches, numbers, at, issues) => {
+        const read = await prs(c, branches, numbers, at, issues)
+        if (at?.startsWith(dir)) read?.byBranch.set("zs-hub", pr("MERGED", "1".repeat(40)))
+        return read
+      }
+      await nightlyClean(deps)(ctx)
+      expect(rmOf(rms, z.hub)).toEqual([])
+      expect(outbox(sent)).toContain(
+        `worktree ${z.hub} kept: its HEAD is not at or behind its PR's head`,
+      )
+    })
+
+    test("a checkout with no origin stays unread by rm, named", async () => {
+      const { ctx, deps, rms, sent, z } = zs()
+      git(z.nopr, "remote", "remove", "origin")
+      await nightlyClean(deps)(ctx)
+      expect(rmOf(rms, z.nopr)).toEqual([])
+      expect(outbox(sent)).toContain(`worktree ${z.nopr} kept: it has no origin`)
+    })
+
+    test("every checkout stays unread by rm while the roster cannot be read, named", async () => {
+      const { ctx, data, deps, rms, sent, z } = zs()
+      writeFileSync(join(data, "roster.json"), "{")
+      await nightlyClean(deps)(ctx)
+      expect(rms).toEqual([])
+      expect(outbox(sent)).toContain(`worktree ${z.hub} kept: the roster could not be read`)
+    })
+
+    test("a checkout rm's cap holds past the wait bound is left for the next run, named", async () => {
+      const { answers, ctx, deps, leaf, rms, sent } = zs()
+      answers[leaf] = {
+        code: 1,
+        out: "playground: refused a 4th removal: playground rm moved 3 paths in the last minute\n",
+      }
+      await nightlyClean(deps)(ctx)
+      expect(rmOf(rms, leaf).length).toBeGreaterThan(1)
+      expect(outbox(sent)).toContain(
+        `worktree ${leaf} left for the next run: rm's cap held past the wait bound`,
+      )
     })
   })
 })

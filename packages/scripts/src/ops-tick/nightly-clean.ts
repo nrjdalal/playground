@@ -527,7 +527,7 @@ export const nightlyClean =
           kept.push(`worktree ${w.path} kept: its trash move failed`)
         }
       }
-      // Other repos' checkouts in Playground's own .claude/worktrees, which git worktree list never names: one a live roster row's text names, one on no branch or its repo's default branch, or one with no PR, an open PR or a HEAD past its PR's head stays, named; the rest go through plain playground rm --worktree, never --discard, so rm's own holds (a clone its linked worktrees use, work not landed, a dirty tree) keep each, named.
+      // Other repos' checkouts in Playground's own .claude/worktrees, which git worktree list never names: one a live roster row's text names, one on no branch, on its repo's default branch or with no origin, or one with no PR, an open PR, PRs gh could not read or a HEAD not at or behind its PR's head (merge-base exits 1 past it, 128 when the PR's head is not in the checkout) stays, named, and every one stays while the roster cannot be read; the rest go through plain playground rm --worktree, never --discard, so rm's own holds (a clone its linked worktrees use, work not landed, a dirty tree) keep each, named.
       const foreign = foreignWorktrees(main)
       const roster = foreign.length
         ? await readRoster(data, (row) => row?.status !== "ended")
@@ -535,8 +535,8 @@ export const nightlyClean =
       const byOrigin = new Map<string, { branch: string; path: string }[]>()
       const keep = new Map<string, string>()
       const read = async (path: string, args: string[]) => {
-        const said = await ctx.run(["git", "-C", path, ...args])
-        return said.code === 0 ? said.out.trim() : ""
+        const ran = await ctx.run(["git", "-C", path, ...args])
+        return ran.code === 0 ? ran.out.trim() : ""
       }
       for (const path of foreign) {
         if (roster === null) keep.set(path, "the roster could not be read")
@@ -580,7 +580,7 @@ export const nightlyClean =
               ])
             ).code !== 0
           )
-            keep.set(t.path, "its HEAD is past its PR's head")
+            keep.set(t.path, "its HEAD is not at or behind its PR's head")
         }
       }
       for (const path of foreign) {
