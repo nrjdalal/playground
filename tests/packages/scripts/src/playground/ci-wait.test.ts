@@ -12,7 +12,13 @@ const A = "a".repeat(40)
 const B = "b".repeat(40)
 const NOW = Date.parse("2026-11-14T08:00:00Z")
 
-type Reply = { body?: unknown; headers?: Record<string, string>; path: string; status?: string }
+type Reply = {
+  body?: unknown
+  headers?: Record<string, string>
+  pages?: unknown[]
+  path: string
+  status?: string
+}
 
 const pr = (sha: string, mergeable: boolean | null = true, state = "open"): Reply => ({
   body: { base: "canary", mergeable, sha, state },
@@ -26,6 +32,14 @@ const workflows = (sha: string, ...list: [string, string, number][]): Reply => (
   body: list.map(([name, status, id]) => ({ id, name, status })),
   path: `repos/${REPO}/actions/runs?head_sha=${sha}&per_page=100`,
 })
+// the repo's workflows by name, read once at the first missing check, a page per list, each page holding the total GitHub counts
+const LIST = `repos/${REPO}/actions/workflows?per_page=100`
+const paged = (total: number, ...pages: string[][]): Reply => ({
+  pages: pages.map((names) => ({ names, total })),
+  path: LIST,
+})
+const listed = (...names: string[]): Reply => paged(names.length, names)
+const BOTH = ["auto-check-build", "auto-test"]
 const limited = (path: string, reset: number): Reply => ({
   headers: { "x-ratelimit-remaining": "0", "x-ratelimit-reset": String(reset) },
   path,
@@ -40,6 +54,12 @@ const fakeGh = (replies: Reply[]) => {
     expect(args.slice(0, 3)).toEqual(["api", "-i", next.path])
     const headers = Object.entries(next.headers ?? {}).map(([k, v]) => `${k}: ${v}`)
     const head = [`HTTP/2.0 ${next.status ?? "200 OK"}`, ...headers].join("\n")
+    if (next.pages)
+      return {
+        code: 0,
+        stderr: "",
+        stdout: next.pages.map((page) => `${head}\n\n${JSON.stringify(page)}\n`).join(""),
+      }
     if (next.body === undefined)
       return { code: 1, stderr: "gh: API rate limit exceeded", stdout: `${head}\n\n{}` }
     return { code: 0, stderr: "", stdout: `${head}\n\n${JSON.stringify(next.body)}` }
@@ -67,6 +87,7 @@ describe("playground ci-wait (PG-2113)", () => {
     const { code, lines, sleeps } = await wait([
       pr(A),
       runs(A, [BUILD, "completed", "success", 3]),
+      listed(...BOTH),
       workflows(A, ["auto-check-build", "completed", 10], ["auto-test", "queued", 11]),
       pr(A),
       runs(A, [BUILD, "completed", "success", 3], ["test", "completed", "success", 4]),
@@ -123,6 +144,7 @@ describe("playground ci-wait (PG-2113)", () => {
       runs(A, [BUILD, "in_progress", null, 3], ["test", "in_progress", null, 4]),
       pr(B),
       runs(B),
+      listed(...BOTH),
       workflows(B),
       pr(B),
       runs(B, [BUILD, "completed", "failure", 7], ["test", "completed", "success", 8]),
@@ -136,6 +158,7 @@ describe("playground ci-wait (PG-2113)", () => {
     const { code, sleeps } = await wait([
       pr(A),
       runs(A, ["Lint and Build", "completed", "success", 3], ["test", "completed", "success", 4]),
+      listed(...BOTH),
       workflows(A, ["auto-check-build", "in_progress", 10], ["auto-test", "completed", 11]),
       pr(A),
       runs(
@@ -153,12 +176,105 @@ describe("playground ci-wait (PG-2113)", () => {
     const { code, lines, sleeps } = await wait([
       pr(A),
       runs(A, ["Lint and Build", "completed", "success", 3], ["test", "completed", "success", 4]),
+      listed(...BOTH),
       workflows(A, ["auto-check-build", "completed", 10], ["auto-test", "completed", 11]),
     ])
     expect(code).toBe(1)
     expect(sleeps).toEqual([])
     expect(lines.join("\n")).toContain(`no ${BUILD} check`)
     expect(lines.join("\n")).toContain("gh run rerun 10")
+  })
+
+  // PG-3757: ZeroStarter has no auto-test workflow, so a wait on its test check never ended
+  test("a repo with no auto-test workflow waits on Audit, Lint, and Build alone, naming the check it skips", async () => {
+    const { code, lines, sleeps } = await wait([
+      pr(A),
+      runs(A, [BUILD, "completed", "success", 3]),
+      listed("auto-check-build", "auto-labeler"),
+    ])
+    expect(code).toBe(0)
+    expect(sleeps).toEqual([])
+    expect(lines).toContain(`not waiting on test: ${REPO} has no auto-test workflow`)
+    expect(lines.at(-1)).toBe(`success ${BUILD}`)
+  })
+
+  test("a repo with both workflows still waits on test, reading its workflows once", async () => {
+    const { code, lines, sleeps } = await wait([
+      pr(A),
+      runs(A, [BUILD, "completed", "success", 3]),
+      listed(...BOTH),
+      workflows(A, ["auto-check-build", "completed", 10], ["auto-test", "in_progress", 11]),
+      pr(A),
+      runs(A, [BUILD, "completed", "success", 3]),
+      workflows(A, ["auto-check-build", "completed", 10], ["auto-test", "in_progress", 11]),
+      pr(A),
+      runs(A, [BUILD, "completed", "success", 3], ["test", "completed", "success", 4]),
+    ])
+    expect(code).toBe(0)
+    expect(sleeps).toEqual([POLL_SECONDS, POLL_SECONDS])
+    expect(lines.join("\n")).not.toContain("not waiting on")
+  })
+
+  test("a workflows list that fails to read skips nothing: an error waits a poll and reads it again, a 404 or 401 exits 2", async () => {
+    const waited = await wait([
+      pr(A),
+      runs(A, [BUILD, "completed", "success", 3]),
+      { path: LIST, status: "500 Internal Server Error" },
+      pr(A),
+      runs(A, [BUILD, "completed", "success", 3], ["test", "completed", "failure", 4]),
+    ])
+    expect(waited.code).toBe(1)
+    expect(waited.sleeps).toEqual([POLL_SECONDS])
+    expect(waited.lines.join("\n")).not.toContain("not waiting on")
+    expect(waited.lines.at(-1)).toBe("failure test")
+    for (const status of ["404 Not Found", "401 Unauthorized"]) {
+      const { code, lines } = await wait([
+        pr(A),
+        runs(A, [BUILD, "completed", "success", 3]),
+        { path: LIST, status },
+      ])
+      expect(code).toBe(2)
+      expect(lines.join("\n")).not.toContain("not waiting on")
+    }
+  })
+
+  test("a workflows list whose auto-test sits on page 2 still waits on test", async () => {
+    const { code, lines, sleeps } = await wait([
+      pr(A),
+      runs(A, [BUILD, "completed", "success", 3]),
+      paged(2, ["auto-check-build"], ["auto-test"]),
+      workflows(A, ["auto-check-build", "completed", 10], ["auto-test", "in_progress", 11]),
+      pr(A),
+      runs(A, [BUILD, "completed", "success", 3], ["test", "completed", "success", 4]),
+    ])
+    expect(code).toBe(0)
+    expect(sleeps).toEqual([POLL_SECONDS])
+    expect(lines.join("\n")).not.toContain("not waiting on")
+  })
+
+  test("a workflows list read only in part, fewer names than its total, skips nothing and reads it again a poll on", async () => {
+    const { code, lines, sleeps } = await wait([
+      pr(A),
+      runs(A, [BUILD, "completed", "success", 3]),
+      paged(2, ["auto-check-build"]),
+      pr(A),
+      runs(A, [BUILD, "completed", "success", 3]),
+      listed(...BOTH),
+      workflows(A, ["auto-check-build", "completed", 10], ["auto-test", "in_progress", 11]),
+      pr(A),
+      runs(A, [BUILD, "completed", "success", 3], ["test", "completed", "success", 4]),
+    ])
+    expect(code).toBe(0)
+    expect(sleeps).toEqual([POLL_SECONDS, POLL_SECONDS])
+    expect(lines.join("\n")).not.toContain("not waiting on")
+    expect(lines.join("\n")).toContain("read 1 of 2 workflows")
+  })
+
+  test("a repo with no workflow for any required check exits 1, naming each", async () => {
+    const { code, lines } = await wait([pr(A), runs(A), listed("auto-labeler")])
+    expect(code).toBe(1)
+    expect(lines).toContain(`not waiting on ${BUILD}: ${REPO} has no auto-check-build workflow`)
+    expect(lines).toContain(`not waiting on test: ${REPO} has no auto-test workflow`)
   })
 
   test("a PR or repo GitHub does not know, or a login it refuses, exits 2 at once rather than waiting for good", async () => {
