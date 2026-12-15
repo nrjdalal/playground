@@ -169,17 +169,26 @@ export function hostedRequest(
   return { moves, request: file?.account ? { account: file.account, ...request } : request }
 }
 
-// Pure: the ask call that closes a done move's card: an open one is settled, its note saying whether the API moved the session (the file's account is then `to`) or found it no longer on `from`, and a card answered any way, a Deny after the request included, is acked, since settle takes an open card alone.
+// Pure: the ask call that closes a done move's card: an open one is settled, its note saying whether the API moved the session (the file's account is then `to`) or found it no longer on `from`; an Approve, a go, is acked with --no-link and that note, and a card answered any other way, a Deny after the request included, with a bare ack, since settle takes an open card alone.
 export const hostedSettle = (
   move: HostedMove & { id: string },
   state: string | undefined,
   minutes: number,
 ): string[] => {
-  if (state !== undefined && state !== "open") return ["ack", move.id]
   const moved = move.to !== undefined && move.account?.toLowerCase() === move.to.toLowerCase()
+  const notMoved = `Not moved: ${SDK_PROBE} no longer ran on ${move.from} when its move came due.`
+  // an Approve is a go, which ack closes only with where it landed, here no link and the move's note
+  if (state === "approved")
+    return [
+      "ack",
+      move.id,
+      "--no-link",
+      moved ? `Moved to ${move.to} on the Approve, conversation kept.` : notMoved,
+    ]
+  if (state !== undefined && state !== "open") return ["ack", move.id]
   const note = moved
     ? `No answer in ${minutes} minutes: moved to ${move.to}, conversation kept.`
-    : `Not moved: ${SDK_PROBE} no longer ran on ${move.from} when its move came due.`
+    : notMoved
   return ["settle", move.id, "--note", note]
 }
 

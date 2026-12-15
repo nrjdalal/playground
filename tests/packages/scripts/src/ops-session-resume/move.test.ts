@@ -503,7 +503,7 @@ describe("the hosted session's move", () => {
     ).toEqual({ account: SECOND, at: NOW.toISOString(), from: SECOND, id: "i9", to: FIRST })
   })
 
-  test("a done move settles an open card, its note saying whether it moved, and acks one answered any way, since settle takes an open card alone", () => {
+  test("a done move settles an open card, its note saying whether it moved, acks an Approve with --no-link and that note, since a go needs one, and acks any other answer bare", () => {
     const move = { account: SECOND, done: at(-1), from: FIRST, id: "i7", to: SECOND }
     expect(hostedSettle(move, "open", 15)).toEqual([
       "settle",
@@ -517,7 +517,18 @@ describe("the hosted session's move", () => {
       "--note",
       `Not moved: ${SDK_PROBE} no longer ran on ${FIRST} when its move came due.`,
     ])
-    expect(hostedSettle(move, "approved", 15)).toEqual(["ack", "i7"])
+    expect(hostedSettle(move, "approved", 15)).toEqual([
+      "ack",
+      "i7",
+      "--no-link",
+      `Moved to ${SECOND} on the Approve, conversation kept.`,
+    ])
+    expect(hostedSettle({ ...move, account: FIRST }, "approved", 15)).toEqual([
+      "ack",
+      "i7",
+      "--no-link",
+      `Not moved: ${SDK_PROBE} no longer ran on ${FIRST} when its move came due.`,
+    ])
     expect(hostedSettle(move, "denied", 15)).toEqual(["ack", "i7"])
   })
 
