@@ -258,6 +258,16 @@ describe("a signal to a pid you hold, and a read, pass", () => {
     "watch -xdn 'pkill node'",
     // -d takes the n as its value, so the 2 is the program, which names no kill
     "watch -dn 2 date",
+    // script and parallel running a harmless program (#3622)
+    "script -q /dev/null true",
+    "script -c 'echo hi' /dev/null",
+    "parallel echo ::: a",
+    "parallel 'echo {}' ::: a",
+    "parallel -q echo ::: a",
+    "parallel -- true 'echo hi'",
+    "sem -j 2 echo hi",
+    "script -q /dev/null -- grep -c x f",
+    "script -q /dev/null -B log -- grep -c x f",
     "echo skill",
     // #3155's twins: a kill of one pid after each signal form, a lone -1 kill reads as signal 1 with no pid, and -1 before a pid read as that signal
     "kill -TERM 1234",

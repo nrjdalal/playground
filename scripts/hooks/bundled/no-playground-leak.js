@@ -6490,6 +6490,10 @@ var WRAPPERS = new Map(Object.entries({
   nohup: ["", ""],
   pkexec: ["--disable-internal-agent --help --keep-cwd --version", "--user"],
   repeat: ["", ""],
+  script: [
+    "-a -d -e -F -f -h -k -p -q -r -V --append --flush --force --help --quiet --return --version",
+    "-B -E -I -m -O -o -T --echo --log-in --log-io --log-out --log-timing --logging-format --output-limit"
+  ],
   setsid: ["-c -f -w --ctty --fork --wait", ""],
   stdbuf: ["", "-e -i -o --error --input --output"],
   sudo: [
@@ -6528,6 +6532,8 @@ var MISE = runner("--deny-all --deny-env --deny-net --deny-read --deny-unix --de
 var WATCH = runner("-b -C -c -d -e -f -g -h -p -r -t -v -w -x --beep --chgexit --color --differences --errexit --exec --follow --help --no-color --no-rerun --no-title --no-wrap --precise --version", "-n -q -s --equexit --interval --shotsdir", { always: true });
 var WATCH_EXEC = /^(?:--exec|-[bCcefghprtvw]*x[bCcefghprtvwx]*(?:d.*)?)$/;
 var WATCH_DIFF = /^-[bCcefghprtvwx]*d/;
+var PARALLEL = runner("-0 -g -h -k -m -q -u -V -v -X -x --bar --bibtex --citation --dry-run --embed --eta --group --help --keep-order --line-buffer --max-line-length-allowed --null --number-of-cores --number-of-cpus --number-of-sockets --number-of-threads --pipe --plus --progress --quote --retry-failed --tag --ungroup --verbose --version --wait --will-cite --xargs", "-a -C -d -E -I -j -J -L -N -n -P -S -s --arg-file --arg-file-sep --arg-sep --argfilesep --argsep --basenameextensionreplace --basenamereplace --block --bner --bnr --colsep --compress-program --decompress-program --delay --delimiter --dirnamereplace --dnr --env --er --extensionreplace --filter --halt --header --joblog --jobs --limit --max-args --max-procs --memfree --minversion --nice --parens --profile --results --retries --rpl --seqreplace --slf --slotreplace --sqlandworker --sqlworker --ssh --sshlogin --sshloginfile --tagstring --timeout --tmpdir --workdir", { always: true });
+var PARALLELS = new Set(["env_parallel", "parallel", "sem"]);
 var BUN_FLAGS = "-b -i --bun --check --hot --if-present --no-clear-screen --no-exit-on-error --no-install --no-orphans --parallel --sequential --silent --smol --watch --workspaces";
 var BUN_VALUES = "-e -F -p -r --cwd --elide-lines --env-file --eval --filter --import --preload --print --require --shell";
 var DENO = runner("-A -q -r --allow-all --allow-env --allow-ffi --allow-import --allow-net --allow-read --allow-run --allow-scripts --allow-sys --allow-write --cached-only --check --coverage --deny-env --deny-ffi --deny-import --deny-net --deny-read --deny-run --deny-sys --deny-write --env-file --frozen --hmr --inspect --inspect-brk --inspect-wait --lock --no-check --no-clear-screen --no-code-cache --no-config --no-lock --no-npm --no-remote --node-modules-dir --quiet --reload --unsafely-ignore-certificate-errors --unstable --use-env-proxy --v8-flags --vendor --watch", "-c --cert --conditions --config --ext --import-map --location --min-dep-age --node-modules-linker --preload --require --seed --watch-exclude", { spec: true });
@@ -6539,14 +6545,17 @@ var RUNNERS = new Map([
   ["corepack", runner("", "", { spec: true })],
   ["deno run", DENO],
   ["deno x", DENO],
+  ["env_parallel", PARALLEL],
   ["mise exec", MISE],
   ["mise x", MISE],
   ["npm exec", NPM],
   ["npm x", NPM],
   ["npx", NPM],
+  ["parallel", PARALLEL],
   ["pnpm dlx", PNPM_DLX],
   ["pnpm exec", runner(PNPM_FLAGS, PNPM_VALUES, { folder: "-C --dir", joined: "-c --shell-mode" })],
   ["pnpx", PNPM_DLX],
+  ["sem", PARALLEL],
   ["volta run", runner("--bundled-npm --no-yarn --quiet --verbose", "--env --node --npm --yarn")],
   ["watch", WATCH],
   ["yarn dlx", runner("-q --quiet", "-p --package", { spec: true })],
@@ -6900,6 +6909,8 @@ function stdinShellOf(cmd, { args, first, name, xargs }) {
     return "root";
   if (!first && wrappers.some((wrapper) => BARE_ROOT.has(wrapper)))
     return "root";
+  if (!first && before.some((w) => program(w.value) === "script"))
+    return "shell";
   return fed && first ? "shell" : undefined;
 }
 var SU_PLAIN = new Set(["-", "-f", "-l", "-m"]);
@@ -7059,7 +7070,7 @@ function bodyOf(commands, k) {
   }
   return [];
 }
-var COUNTED = new Set(["flock", "repeat", "taskset", "timeout"]);
+var COUNTED = new Set(["flock", "repeat", "script", "taskset", "timeout"]);
 var REPEATS = new Set(["repeat", "timeout"]);
 var SHELLS = new Set(["bash", "csh", "dash", "fish", "ksh", "sh", "tcsh", "zsh"]);
 var QUOTED_ONE_WORD = /^(?:\$(?:[A-Za-z_]\w*|\d|\{(?:[A-Za-z_]\w*|\d+)(?::?[-+=?][^}@]*|(?:[#%]{1,2}|\/{1,2})[^}]*)?\}|\([\s\S]*\))|`[\s\S]*`)$/;
@@ -8053,8 +8064,8 @@ function xargsOption(xargs, w, next, state) {
 var splitFrom = new WeakMap;
 var chdirOf = (state, word) => state.chdir && word ? { ...word, ...unknown2("a second env -C") } : word;
 var READINGS = 16;
-function parse3(cmd) {
-  const state = { local: new Map, rest: cmd.words.toReversed(), xargs: undefined };
+function parse3(cmd, vars) {
+  const state = { local: new Map, rest: cmd.words.toReversed(), vars, xargs: undefined };
   const { rest } = state;
   for (let w = rest.at(-1);w && !w.quoted; w = rest.at(-1)) {
     if (RESERVED.has(w.value))
@@ -8089,11 +8100,32 @@ function unwrap(state, inside, budget) {
     }
     also.push(unwrap({
       chdir: state.chdir,
+      closed: state.closed,
+      info: state.info,
       local: new Map(local),
       moved: state.moved,
+      quoted: state.quoted,
+      replaces: state.replaces && [...state.replaces],
       rest: rest.slice(0, Math.max(0, rest.length - drop)),
+      vars: state.vars,
+      waits: state.waits,
       xargs: state.xargs && { ...state.xargs }
     }, wrapper, budget));
+  };
+  const readAlso = (stack) => {
+    tick();
+    if (budget.left-- <= 0) {
+      budget.capped = true;
+      return;
+    }
+    const copy = {
+      local: new Map(local),
+      moved: state.moved,
+      rest: stack,
+      vars: state.vars,
+      xargs: state.xargs && { ...state.xargs }
+    };
+    also.push(unwrap({ ...copy, chdir: state.chdir }, undefined, budget));
   };
   let spec = false;
   let last = inside;
@@ -8120,17 +8152,24 @@ function unwrap(state, inside, budget) {
         state.xargs ??= {};
       take();
       last = wrapper;
+      if (wrapper === "script")
+        for (const text of scriptTexts(rest))
+          readAlso([text, ...SH_C]);
     }
     const runs = RUNNERS.get(wrapper);
     const options = WRAPPERS.get(wrapper) ?? runs;
     spec = !!runs?.spec;
     let joined = runs?.joined === true;
+    let shelled = false;
+    let ended = false;
     for (let w = peek();w; w = peek()) {
       const v = w.value;
       const script = runs && namedOption(v, runs, runs.script);
       const folder = runs && namedOption(v, runs, runs.folder);
       if (wrapper === "xargs")
         xargsOption(state.xargs ??= {}, w, next(), state);
+      if (PARALLELS.has(wrapper))
+        parallelOption(state, w, next());
       if (runs && runs.joined !== true && joinsWords(v, runs.joined))
         joined = true;
       if (wrapper === "watch" && WATCH_EXEC.test(v))
@@ -8162,6 +8201,14 @@ function unwrap(state, inside, budget) {
         state.xargs.appends = v.startsWith("-J");
       } else if (wrapper === "env" && v === "-") {
         take();
+      } else if (wrapper === "script" && scriptCommand(v) !== undefined) {
+        const attached = scriptCommand(v);
+        take();
+        const text = typeof attached === "string" ? slice(w, v.length - attached.length) : take();
+        if (text)
+          rest.push(text, ...SH_C);
+        shelled = true;
+        break;
       } else if (folder !== undefined) {
         take();
         state.chdir = chdirOf(state, folder === -1 ? take() : slice(w, folder));
@@ -8173,6 +8220,7 @@ function unwrap(state, inside, budget) {
         break;
       } else if (v === "--") {
         take();
+        ended = true;
         while (ASSIGN.test(peek()?.value ?? ""))
           assign(local, take());
         break;
@@ -8190,12 +8238,24 @@ function unwrap(state, inside, budget) {
       else
         break;
     }
+    if (PARALLELS.has(wrapper)) {
+      const words = rest.toReversed();
+      const end = words.findIndex((r) => PARALLEL_SOURCES.has(r.value));
+      const commands = ended ? words.slice(0, end === -1 ? undefined : end) : [];
+      joined = parallelTemplate(state, wrapper);
+      for (const command of commands)
+        readAlso([command, ...SH_C]);
+    }
     if (joined && rest.length > 0) {
       const text = rest.toReversed().map((r) => r.value).join(" ");
       rest.length = 0;
       rest.push({ quoted: true, value: text }, ...SH_C);
     }
-    if (COUNTED.has(wrapper))
+    if (wrapper === "script" && ended && !shelled)
+      fork(undefined, 0);
+    if (COUNTED.has(wrapper) && !shelled)
+      take();
+    if (wrapper === "script" && !shelled && peek()?.value === "--")
       take();
     if (wrapper === "chrt" && /^\d+$/.test(peek()?.value ?? ""))
       take();
@@ -8232,6 +8292,184 @@ var SH_C = [
   { quoted: false, value: "sh" }
 ];
 var FLOCK_ATTACHED = /^(?:-c|--command(?:=|$))([\s\S]*)$/;
+function scriptCommand(v) {
+  const short = /^-[adeFfhkpqrV]*c([\s\S]*)$/.exec(v);
+  if (short)
+    return short[1] || null;
+  const long = /^--(c[a-z]*)(?:=([\s\S]*))?$/.exec(v);
+  if (!long || !"command".startsWith(long[1]))
+    return;
+  return long[2] ?? null;
+}
+var SCRIPT_VALUE = /^-[adeFfhkpqrV]*[BEImOoT]$/;
+var SCRIPT_LONG_VALUES = [
+  "--echo",
+  "--log-in",
+  "--log-io",
+  "--log-out",
+  "--log-timing",
+  "--logging-format",
+  "--output-limit"
+];
+var scriptTakesNext = (v) => SCRIPT_VALUE.test(v) || /^--[a-z-]+$/.test(v) && SCRIPT_LONG_VALUES.some((o) => o.startsWith(v));
+function scriptTexts(rest) {
+  const out = [];
+  let value = false;
+  for (let k = rest.length - 1;k >= 0; k--) {
+    const v = rest[k].value;
+    const wasValue = value;
+    value = false;
+    if (v === "--" && !wasValue)
+      break;
+    const attached = scriptCommand(v);
+    if (attached === null)
+      value = true;
+    else if (!wasValue)
+      value = scriptTakesNext(v);
+    if (attached === undefined)
+      continue;
+    const text = typeof attached === "string" ? slice(rest[k], v.length - attached.length) : rest[k - 1];
+    if (text)
+      out.push(text);
+  }
+  return out;
+}
+var PARALLEL_CLOSED = new Set([
+  "--arg-file-sep",
+  "--arg-sep",
+  "--argfilesep",
+  "--argsep",
+  "--compress-program",
+  "--decompress-program",
+  "--filter",
+  "--limit",
+  "--parens",
+  "--profile",
+  "--retry-failed",
+  "--rpl",
+  "--slf",
+  "--sqlandworker",
+  "--sqlworker",
+  "--ssh",
+  "--sshloginfile",
+  "-J"
+]);
+var PARALLEL_INFO = new Set([
+  "--bibtex",
+  "--citation",
+  "--embed",
+  "--help",
+  "--max-line-length-allowed",
+  "--minversion",
+  "--number-of-cores",
+  "--number-of-cpus",
+  "--number-of-sockets",
+  "--number-of-threads",
+  "--version",
+  "-h",
+  "-V"
+]);
+var PARALLEL_REPLACE = new Set([
+  "--basenameextensionreplace",
+  "--basenamereplace",
+  "--bner",
+  "--bnr",
+  "--dirnamereplace",
+  "--dnr",
+  "--er",
+  "--extensionreplace",
+  "--seqreplace",
+  "--slotreplace",
+  "-I"
+]);
+var PARALLEL_LONG = [...PARALLEL.flags, ...PARALLEL.values, "--replace"].filter((o) => o.startsWith("--"));
+var PARALLEL_SOURCES = new Set([":::", ":::+", "::::", "::::+"]);
+var PARALLEL_STRING = /\{[^\s{}]*\}/g;
+function parallelOption(state, w, next) {
+  const v = w.value;
+  const replace = (value) => {
+    if (value)
+      (state.replaces ??= []).push(value);
+  };
+  const close = (option) => state.closed ??= `parallel's ${option}, which runs code the line does not show, reads options or commands from a file, or moves its source separators`;
+  const optional = (attached) => attached ?? (next && !next.value.startsWith("-") ? next.value : undefined);
+  if (v.startsWith("--") && v.length > 2) {
+    const eq = v.indexOf("=");
+    const name = eq === -1 ? v : v.slice(0, eq);
+    const attached = eq === -1 ? undefined : v.slice(eq + 1);
+    const names = PARALLEL_LONG.includes(name) ? [name] : PARALLEL_LONG.filter((o) => o.startsWith(name));
+    for (const option of names) {
+      const value = attached ?? next?.value;
+      if (PARALLEL_CLOSED.has(option) || option === "--sshlogin" && /\s/.test(value ?? ""))
+        close(option);
+      if (option === "--quote")
+        state.quoted = true;
+      if (PARALLEL_INFO.has(option))
+        state.info = true;
+      if (option === "--wait")
+        state.waits = true;
+      if (option === "--replace") {
+        replace("{}");
+        replace(optional(attached));
+      } else if (PARALLEL_REPLACE.has(option))
+        replace(value);
+    }
+    return;
+  }
+  if (!/^-[^-]/.test(v))
+    return;
+  for (let k = 1;k < v.length; k++) {
+    const letter = `-${v[k]}`;
+    const attached = v.slice(k + 1) || undefined;
+    const value = attached ?? next?.value;
+    if (letter === "-q")
+      state.quoted = true;
+    if (PARALLEL_INFO.has(letter))
+      state.info = true;
+    if (letter === "-i") {
+      replace("{}");
+      replace(optional(attached));
+      return;
+    }
+    if (!PARALLEL.values.has(letter))
+      continue;
+    if (letter === "-I")
+      replace(value);
+    if (PARALLEL_CLOSED.has(letter) || letter === "-S" && /\s/.test(value ?? ""))
+      close(letter);
+    return;
+  }
+}
+function parallelTemplate(state, wrapper) {
+  const { rest } = state;
+  const words = rest.toReversed();
+  const end = words.findIndex((w) => PARALLEL_SOURCES.has(w.value));
+  const template = end === -1 ? words : words.slice(0, end);
+  rest.length = 0;
+  const info = state.info || state.waits && wrapper === "sem";
+  if (words.length === 0 && info)
+    return false;
+  const closed = state.closed ?? (state.local.has("PARALLEL") || state.vars?.has("PARALLEL") ? "the options the PARALLEL variable hands parallel" : template.length === 0 ? "the command parallel takes from each of its inputs" : template.some((w) => w.value.includes("{=")) ? "a Perl replacement string in parallel's template" : undefined);
+  if (closed) {
+    rest.push({ quoted: false, ...unknown2(closed) });
+    return false;
+  }
+  let filled = false;
+  const fill = (value) => [...state.replaces ?? []].reduce((out, r) => {
+    if (!out.includes(r))
+      return out;
+    filled = true;
+    return out.replaceAll(r, () => UNKNOWN);
+  }, value).replace(PARALLEL_STRING, () => {
+    filled = true;
+    return UNKNOWN;
+  });
+  const out = template.map((w) => ({ quoted: w.quoted, value: fill(w.value) }));
+  if (!filled)
+    out.push({ quoted: false, value: UNKNOWN });
+  rest.push(...out.toReversed());
+  return !state.quoted;
+}
 function namedOption(v, { values }, names) {
   if (!v.startsWith("-") || v === "-" || v === "--")
     return;
@@ -8309,6 +8547,7 @@ function viaRunner(parsed, state, budget) {
     local: new Map(parsed.local),
     moved: state.moved,
     rest: words.toReversed(),
+    vars: state.vars,
     xargs: parsed.xargs && { ...parsed.xargs }
   }, key, budget);
   if (!reading.first)
@@ -8840,7 +9079,7 @@ async function examine(cmd, env, visit, builtins) {
     env.cwdSure = undefined;
     env.cwdUnread = true;
   }
-  const [primary, ...others] = readings(parse3(cmd));
+  const [primary, ...others] = readings(parse3(cmd, env.vars));
   const vanished = emptyProgram(cmd, env);
   const array = arrayRun(cmd, primary.first, env);
   const prior = splitHeld(cmd, primary.name, env, true);
@@ -8928,7 +9167,7 @@ function scriptWords({ args, name }) {
   return inline && operand ? [operand] : [];
 }
 function unreadCommand(cmd, parsed, resolving) {
-  const others = resolving.map(parse3);
+  const others = resolving.map((c) => parse3(c));
   if (marked(parsed.name))
     return /[$`]/.test(parsed.first?.source ?? "") && others.every((p) => marked(p.name));
   if (!scriptWords(parsed).some((w) => marked(w.value)))
@@ -9173,7 +9412,7 @@ async function examineExpanded(cmd, expanded, before, visit, builtins) {
   cmd.redirects = expanded.redirects;
   cmd.words = expanded.words;
   try {
-    for (const parsed of readings(parse3(cmd))) {
+    for (const parsed of readings(parse3(cmd, before.vars))) {
       const verdict = await examineReading(cmd, parsed, apart(before), visit, builtins);
       if (verdict)
         return verdict;
