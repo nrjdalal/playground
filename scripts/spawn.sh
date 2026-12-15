@@ -2702,10 +2702,10 @@ write_row() {
   fi
   # set keeps an entry's work for a respawned session, and creates a new one.
   roster() { said=$(env $UNSET "$BUN" "$ROSTER" "$@" 2>&1 >/dev/null); }
-  # An entry with no title shows its first ask as its sidebar row, so a new probe takes a words-only default, a new runner its name, and a respawned one keeps the title its entry already holds; a worker's or checker's title is TITLE_ARG, above.
+  # An entry with no title shows its first ask as its sidebar row, so a new probe takes a words-only default, a new runner its name, and a respawned one keeps the title its entry already holds, a resumed <id>-probe setting none since only a start sets TO; a worker's or checker's title is TITLE_ARG, above.
   TITLE=
   if [ "$ROLE" = probe ]; then
-    [[ $NAME == probe-* ]] && TITLE="Probe: ${NAME#probe-}" || TITLE="Probe of $TO"
+    [[ $NAME == probe-* ]] && TITLE="Probe: ${NAME#probe-}" || [ -z "${TO:-}" ] || TITLE="Probe of $TO"
   elif [ "$ROLE" = runner ]; then
     TITLE=$NAME
   fi
