@@ -617,6 +617,7 @@ else:
             cores = cores_count()
             if cores is None:
                 refuse("load", "it cannot read the core count (sysctl hw.ncpu), nor Linux's /proc/stat")
+        readings["load1"], readings["load5"], readings["load_gate"] = load1, load5, max(load1, load5)
         readings["cores"] = cores
         # a small start adds tokens rather than CPU, since every heavy run queues in run-slot, so it takes its own line (gates.smallLoadMult); PLAYGROUND_LOAD_MULT wins for the call that sets it
         mult, mult_name = (gates["smallLoadMult"], "gates.smallLoadMult") if size == "small" else (1.0, None)
@@ -630,7 +631,6 @@ else:
             if not (math.isfinite(mult) and mult > 0):
                 readings["load_mult"] = raw_mult
                 refuse("load", f"PLAYGROUND_LOAD_MULT is {raw_mult}; set a number above 0, or unset it for the gate's own line")
-        readings["load1"], readings["load5"], readings["load_gate"] = load1, load5, max(load1, load5)
         readings["size"] = size
         readings["units"] = units
         readings["load_mult"] = mult

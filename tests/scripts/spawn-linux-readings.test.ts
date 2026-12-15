@@ -215,6 +215,7 @@ test("a start with PLAYGROUND_PROC set outside the test runner never reads its t
   expect(r.err).not.toContain("free is 3% (/proc/meminfo)")
   // load1 and load5 are each the real reading, the gate's max under load_gate (#3665); none of them reads the planted text
   const { load1, load5, load_gate } = capacityLog(r).at(-1).readings
+  for (const reading of [load1, load5, load_gate]) expect(reading).toBeNumber()
   expect([load1, load5, load_gate]).not.toContain(7.25)
   expect([load1, load5, load_gate]).not.toContain(7.75)
 })
