@@ -12,7 +12,7 @@ Sessions run in bypass-permissions mode, yet some commands still prompt (`rm`, a
    Give a worker its title with `--title "<title>"`: plain words of up to 40 characters saying what it does, which the sidebar shows in place of its first ask; spawn.sh refuses a worker without one.
    Keep it to 32 characters, so `Review: ` before it still fits the roster's 40.
    A checker takes `Review: <worker's title>` or `Test: <worker's title>` from its worker's roster row by itself, so a checker's start needs no `--title` while its worker has one.
-   A runner's title is its own name: a new one whose roster row holds none takes it, as a probe takes `Probe: <name>`, so neither row shows its first ask, and it takes no `--title`.
+   A runner's title is its own name: a new one whose roster row holds none takes it, as a probe takes `Probe: <word>` for a `probe-<word>` name and `Probe of <its manager>` for an `<id>-probe`, so neither row shows its first ask, and it takes no `--title`.
    A lead or manager also starts under its `sessions.names` name (`builder`, `dispatcher`, `ops`, `planner` by default, the second dispatcher the dispatcher's with `-2`), an old name `sessions.aliases` maps to its kind, `optimizer`, or one the roster gives its kind, and a resume keeps whatever name the session has.
    A session started under an old name (`worker-brave-otter`, `reviewer-brave-otter`, `probe-sdk`) keeps it, and a checker spawned again for a PR takes the name it had (**rounds**).
    A session respawned after a restore takes the name of the session it replaces, since it starts fresh from a handoff rather than resumed.
