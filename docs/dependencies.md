@@ -57,6 +57,13 @@ What the factory fetches from outside the lockfile runs at one known version, an
 
 ## Active overrides
 
+### `css-what` → `^8.1.0`
+
+- **Advisory:** [GHSA-4x64-245j-54h4](https://github.com/advisories/GHSA-4x64-245j-54h4) (moderate): selectors accept and re-emit raw CSS structural delimiters; affects `>=3.0.0 <8.1.0`. And [GHSA-2xp8-p559-r942](https://github.com/advisories/GHSA-2xp8-p559-r942) and [GHSA-9j36-46c5-8qff](https://github.com/advisories/GHSA-9j36-46c5-8qff) (moderate): deeply nested selectors overflow the call stack in `parse()` and `stringify()`; affect `<8.1.0`.
+- **Why an override:** `svgo@4.1.0`, the latest, declares `css-what ^7.0.0` and `css-select ^6.0.0`, whose `7.0.0` (the latest) still declares `css-what ^7.0.0`, so neither `bun update` nor a parent bump reaches `8.1.0`.
+- **Risk:** low. `css-what` 8's one breaking change is ESM-only, and `svgo` and `css-select` load it as ESM: the one caller here is `packages/scripts/src/compress-images.ts`, a Bun script on the repo's own SVGs, never untrusted input.
+- **Exit criteria:** remove once the `svgo` and `css-select` in the tree declare a `css-what` range that resolves `>=8.1.0` on its own.
+
 ### `seroval` → `^1.6.8`
 
 - **Advisory:** [GHSA-p6vx-979v-rg4c](https://github.com/advisories/GHSA-p6vx-979v-rg4c) (critical): `fromJSON()` Promise thenable assimilation invokes plugin-produced callables, a bypass of GHSA-mv8w-475r-vwqw; affects `>=0.12.0 <=1.6.0`. And [GHSA-jp82-f5mq-hwhp](https://github.com/advisories/GHSA-jp82-f5mq-hwhp) (high): memory exhaustion through an unchecked TypedArray length in JSON deserialization; affects `<=1.6.2`.

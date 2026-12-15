@@ -103,6 +103,7 @@
     "typescript": "catalog:"
   },
   "overrides": {
+    "css-what": "^8.1.0",
     "seroval": "^1.6.8",
     "shell-quote": "^1.11.0"
   },
@@ -191,7 +192,7 @@
     "oxlint": "^1.89.0",
     "portless": "^0.15.10",
     "postgres": "^3.4.9",
-    "posthog-js": "^1.438.21",
+    "posthog-js": "^1.461.1",
     "react": "^19.3.1",
     "react-day-picker": "^10.0.2",
     "react-dom": "^19.3.1",
@@ -200,7 +201,7 @@
     "remark-gfm": "^4.0.1",
     "remark-mdx": "^3.1.1",
     "remark-parse": "^11.0.0",
-    "shadcn": "^4.22.1",
+    "shadcn": "^4.24.1",
     "sharp": "^0.35.5",
     "shiki": "^4.5.0",
     "streamdown": "^2.7.0",
@@ -215,7 +216,7 @@
     "typescript": "^7.0.2",
     "unified": "^11.0.5",
     "wawoff2": "^2.0.1",
-    "ws": "^8.22.0",
+    "ws": "^8.23.2",
     "zod": "^4.6.7"
   },
   "patchedDependencies": {
