@@ -350,6 +350,7 @@ The factory's hooks are in [hooks/README.md](./hooks/README.md).
   A docs-only head, Markdown and `.mdx` alone, runs only the tests on that list that can read a doc, `readsDocs` in `packages/scripts/src/touched-green.ts`.
   A chunk whose every failed row is a bun timeout, a test's or a hook's, reruns each such file alone, one at a time, before it reads red, and prints a `touched-green: retry <file> > <row>` line with both times (`retried` in `touched-green.ts`), since a row red only under load passes alone.
   An assertion failure, a load error, a deadline kill and a second timeout stay red, and so does an unhandled error unless its stack names a file with a timed-out row, since a test bun timed out runs on and its body can throw after; CI keeps no retry, as the full signal.
+  It runs bare: inside a run-slot lane (`RUN_SLOT_HELD`) it refuses at once with exit 2, naming the bare command, since each chunk takes run-slot itself and a wrap would hold its lane idle while a chunk queues.
   Each chunk tells run-slot the whole set's file count (`RUN_SLOT_FILES`), so while load5 is over the cores a set of 100 or more files waits for another such set to end ([Run slots](#run-slots)); a lone retry names none.
   Each chunk's parallel pass has the test sandbox's deadline, 20 minutes grown by load5 over the cores (`loadScaled` in `packages/scripts/src/sandbox.ts`), so a loaded machine gets the time it needs; a chunk past it writes no mark, so rerun its timed-out files alone, then the whole run.
 
