@@ -1241,8 +1241,8 @@ export function pythonModule(
   return module && { module: module.value, rest: args.slice(at + 2) }
 }
 
-// Expands the backslash escapes of $'...', echo and printf.
-function decode(raw: string): string {
+// Expands the backslash escapes of $'...' (ansi), echo and printf; \", \' and \? are escapes of $'...' alone, so echo and printf keep them as typed, as zsh's and bash's do (issue 3654).
+function decode(raw: string, ansi = false): string {
   return raw.replace(
     /\\(?:x([\da-fA-F]{1,2})|u([\da-fA-F]{1,4})|U([\da-fA-F]{1,8})|0?([0-7]{1,3})|([\s\S]))/g,
     (whole, hex?: string, u4?: string, u8?: string, octal?: string, other?: string) => {
@@ -1252,6 +1252,7 @@ function decode(raw: string): string {
           ? Number.parseInt(hex ?? u4 ?? u8 ?? "", 16)
           : Number.parseInt(octal ?? "", 8)
       if (!Number.isNaN(point)) return point <= 0x10ffff ? String.fromCodePoint(point) : whole
+      if (!ansi && other && `"'?`.includes(other)) return whole
       return ESCAPES[other ?? ""] ?? whole
     },
   )
@@ -1842,7 +1843,7 @@ function ansi(lx: Lexer): Text {
   while (i < src.length && src[i] !== "'") i += src[i] === "\\" ? 2 : 1
   const raw = src.slice(lx.i + 2, Math.min(i, src.length))
   lx.i = i + 1
-  return { value: decode(raw) }
+  return { value: decode(raw, true) }
 }
 
 // `plain` is set where a quote is a plain character (inside double quotes, an unquoted heredoc's body), so a `${…}` or `$((…))` ends at its brace or parenthesis whatever quote sits before it and its text is read by textCommands(), which reaches each substitution past a quote.
@@ -4500,8 +4501,13 @@ export async function outputOf(cmd: Command, env: Env): Promise<Text> {
   const hidden = values.find((v) => v.unknown)
   if (hidden) return hidden
   // printf's leading -- ends its options, so the format is the word after it
-  if (name === "printf")
-    return { value: printf(values.slice(values[0]?.value === "--" ? 1 : 0).map((v) => v.value)) }
+  if (name === "printf") {
+    const words = values.slice(values[0]?.value === "--" ? 1 : 0).map((v) => v.value)
+    // bash's printf decodes a format's \", \' and \? and zsh's keeps them, so the hook reads neither (issue 3654)
+    if (/(?<!\\)(?:\\\\)*\\["'?]/.test(words[0] ?? ""))
+      return unknown("a printf format zsh and bash read apart")
+    return { value: printf(words) }
+  }
   let k = 0
   while (k < values.length && /^-[neE]+$/.test(values[k].value)) k++
   return {
