@@ -192,7 +192,7 @@
     "oxlint": "^1.89.0",
     "portless": "^0.15.10",
     "postgres": "^3.4.9",
-    "posthog-js": "^1.461.1",
+    "posthog-js": "^1.438.21",
     "react": "^19.3.1",
     "react-day-picker": "^10.0.2",
     "react-dom": "^19.3.1",
