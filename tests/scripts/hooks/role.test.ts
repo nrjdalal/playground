@@ -4,7 +4,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 
 import { mainCheckout } from "../../../scripts/hooks/no-main-checkout"
-import { roleOfName, sessionRole } from "../../../scripts/hooks/role"
+import { registryName, roleOfName, sessionRole } from "../../../scripts/hooks/role"
 import { OLD_NAMES } from "../../session-names"
 import { storeWith } from "./render-set"
 
@@ -56,6 +56,33 @@ beforeAll(async () => {
 
 afterAll(async () => {
   await rm(config, { force: true, recursive: true })
+})
+
+describe("a session's name in the registry", () => {
+  test("a file that escapes its sessionId, or opens with a byte-order mark, still names its session", async () => {
+    const own = await mkdtemp(join(tmpdir(), "role-registry-"))
+    try {
+      await Bun.write(
+        join(own, "sessions", "1.json"),
+        JSON.stringify({ name: "other", sessionId: "s-other" }),
+      )
+      await Bun.write(
+        join(own, "sessions", "2.json"),
+        '{"name":"escaped","sessionId":"s-\\u0065sc"}',
+      )
+      await Bun.write(
+        join(own, "sessions", "3.json"),
+        '\uFEFF{"name":"marked","sessionId":"s-bom"}',
+      )
+      const environment = { CLAUDE_CONFIG_DIR: own }
+      expect(await registryName("s-esc", environment)).toBe("escaped")
+      expect(await registryName("s-bom", environment)).toBe("marked")
+      expect(await registryName("s-other", environment)).toBe("other")
+      expect(await registryName("s-none", environment)).toBeUndefined()
+    } finally {
+      await rm(own, { force: true, recursive: true })
+    }
+  })
 })
 
 describe("a session's factory role", () => {
