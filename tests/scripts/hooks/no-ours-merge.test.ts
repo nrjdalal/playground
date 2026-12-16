@@ -316,6 +316,31 @@ describe("a commit, merge, pull or push with the hook manager's switch in its en
       "set -a and a name built from parts",
       (verb) => `set -a; N=LEFT; ((\${N}HOOK=0)); git ${verb}`,
     ],
+    [
+      "set with -a after an option that takes a word",
+      (verb) => `set -euo pipefail -a; ((LEFTHOOK=0)); git ${verb}`,
+    ],
+    [
+      "set with -a after -eo and its word",
+      (verb) => `set -eo pipefail -a; ((LEFTHOOK=0)); git ${verb}`,
+    ],
+    [
+      "a shell started with -a after an option that takes a word",
+      (verb) => `bash -euo pipefail -a -c '((LEFTHOOK=0)); git ${verb}'`,
+    ],
+    [
+      "a shell started with -a after a long option",
+      (verb) => `bash --norc -a -c '((LEFTHOOK=0)); git ${verb}'`,
+    ],
+    [
+      "a shell started with -a after two long options",
+      (verb) => `bash --noprofile --norc -a -c 'let LEFTHOOK=0; git ${verb}'`,
+    ],
+    ["set with a cluster it cannot read", (verb) => `set -e$X; ((LEFTHOOK=0)); git ${verb}`],
+    [
+      "set with a cluster whose part is set before it",
+      (verb) => `X=a; set -e$X; ((LEFTHOOK=0)); git ${verb}`,
+    ],
   ]
   test.each(
     forms.flatMap(([form, line]) =>
