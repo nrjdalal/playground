@@ -17,6 +17,7 @@ import {
   replyOf,
   termsOf,
   waitingLine,
+  yesNoOf,
   waits,
 } from "../../../../../packages/scripts/src/ops-wa/cards"
 import { reposOf } from "../../../../../packages/scripts/src/trace-count/kinds"
@@ -317,6 +318,27 @@ describe("the owner's chat style (PG-3888)", () => {
     const token = `Ghp_${"a".repeat(36)}`
     const { text } = cardOf(ask({}, { text: `Rotate it. ${token}` }), TERMS)
     expect(text).not.toContain("a".repeat(36))
+  })
+})
+
+describe("a quoted yes or no (PG-3888)", () => {
+  const go = (label: string) => ({ go: true, label })
+  const stop = (label: string) => ({ go: false, label })
+
+  test.each([
+    ["yes", 0],
+    ["Yes!", 0],
+    [" NO. ", 1],
+    ["no", 1],
+  ])("%j on a card of one go and one no-go row picks row %d", (text, row) => {
+    expect(yesNoOf(text, [go("merge it"), stop("hold it")])).toBe(row)
+    expect(yesNoOf(text, [stop("hold it"), go("merge it")])).toBe(1 - row)
+  })
+
+  test("any other words, or a card of other rows, pick none", () => {
+    expect(yesNoOf("yes please", [go("a"), stop("b")])).toBeUndefined()
+    expect(yesNoOf("yes", [go("a"), go("b"), stop("none of these")])).toBeUndefined()
+    expect(yesNoOf("yes", [go("a"), go("b")])).toBeUndefined()
   })
 })
 

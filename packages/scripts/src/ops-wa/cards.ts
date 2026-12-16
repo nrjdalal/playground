@@ -240,6 +240,13 @@ export const replyOf = (text: string): Reply | null => {
   return null
 }
 
+// Pure: the row a quoted yes or no picks, on a card of one go row and one no-go row; undefined for any other words or card.
+export const yesNoOf = (text: string, rows: Sent["rows"]): number | undefined => {
+  const word = /^(yes|no)[.!]?$/i.exec(text.trim())?.[1]?.toLowerCase()
+  if (!word || rows.length !== 2 || rows.filter((row) => row.go).length !== 1) return undefined
+  return rows.findIndex((row) => row.go === (word === "yes"))
+}
+
 // The lines a reply gets back when it answers nothing, and when it answers.
 export const NO_ID =
   "that reply names no card, so it answers nothing: reply with the number and the card's id, as 1 #i12."

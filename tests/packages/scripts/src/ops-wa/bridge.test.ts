@@ -1487,6 +1487,55 @@ const withPins = async (open: Card[], alert?: string) => {
 const idOf = (h: Awaited<ReturnType<typeof withPins>>, s: (typeof h.fake.sent)[number]) =>
   `m${h.fake.sent.indexOf(s) + 1}`
 
+describe("a quoted yes or no answers a two-row card (PG-3888)", () => {
+  // the owner's reply quoting one of ops-wa's messages by its id, as the phone sends one
+  const quoting = async (h: Awaited<ReturnType<typeof withCards>>, text: string, id: string) => {
+    const before = h.fake.sent.length
+    h.fake.upsert([
+      {
+        ...h.fake.message(jid(OWNER), ""),
+        message: {
+          extendedTextMessage: {
+            contextInfo: { quotedMessage: { conversation: "card 12" }, stanzaId: id },
+            text,
+          },
+        },
+      },
+    ])
+    await h.settle()
+    return h.fake.sent.slice(before).flatMap((s) => s.content.text ?? [])
+  }
+  const pollId = (h: Awaited<ReturnType<typeof withCards>>) =>
+    `m${h.fake.sent.indexOf(h.polls()[0]!) + 1}`
+
+  test("yes quoting the card's poll approves its go row, and says what it answered", async () => {
+    const h = await withCards([card(12)])
+    expect(await quoting(h, "Yes", pollId(h))).toEqual(["answered #i12: merge it."])
+    expect(h.answers).toEqual([{ answer: { action: "approve" }, id: "id-12" }])
+    expect(h.relayed.filter((line) => line.includes("reads: Yes"))).toEqual([])
+  })
+
+  test("no quoting the card's text denies it", async () => {
+    const h = await withPins([card(12)])
+    const text = idOf(
+      h,
+      h.fake.sent.find((s) => s.content.text === "card 12\nmerge tonight?")!,
+    )
+    expect(await quoting(h as never, "no.", text)).toEqual(["answered #i12: hold it."])
+    expect(h.answers).toEqual([{ answer: { action: "deny" }, id: "id-12" }])
+  })
+
+  test("a bare yes, a yes quoting a card of other rows, and other words quoting it reach the dispatcher", async () => {
+    const options = [{ label: "Tonight" }, { label: "Tomorrow" }]
+    const h = await withCards([card(12, {}, { approve: undefined, deny: undefined, options })])
+    expect(await say(h, "yes")).toEqual([])
+    expect(await quoting(h, "yes", pollId(h))).toEqual([])
+    expect(await quoting(h, "yes please, tonight", pollId(h))).toEqual([])
+    expect(h.answers).toEqual([])
+    expect(h.relayed.filter((line) => line.includes("reads: yes"))).toHaveLength(3)
+  })
+})
+
 describe("an open decision stays pinned (#2847)", () => {
   test("a decision's poll is pinned in the owner's chat for 7 days, a gap after it with no typing wait, and kept in pins.json at 600", async () => {
     const h = await withPins([card(12)])
@@ -2939,14 +2988,62 @@ describe("the reminder before the owner's 24 hours close (#2905)", () => {
     expect(reminders(h)).toHaveLength(1)
   })
 
-  test("quiet hours that end after the window closes leave no line", async () => {
+  // the owner writes at 03:00 UTC, so a zone sets the owner's local hour: Etc/GMT+1 reads it as 2 am, Etc/GMT-4 as 7 am, Etc/GMT-7 as 10 am
+  const quiet = (zone: string, start = 0, end = 6) => ({ end, start, zone })
+
+  test("a window that ends inside quiet hours gets its line in the last minute before they start (#3874)", async () => {
     const h = await opened()
-    h.mode.quiet = { end: 6, start: 0, zone: "UTC" }
-    h.advance(22 * HOUR)
+    h.mode.quiet = quiet("Etc/GMT+1")
+    h.advance(21 * HOUR + 58 * 60_000)
     await h.pass()
+    expect(reminders(h)).toEqual([])
+    h.advance(60_000)
+    await h.pass()
+    expect(reminders(h)).toHaveLength(1)
     h.advance(3 * HOUR)
     await h.pass()
+    expect(reminders(h)).toHaveLength(1)
+  })
+
+  test("a message at 10 am still gets its line at 8 am the next day (#3874)", async () => {
+    const h = await opened()
+    h.mode.quiet = quiet("Etc/GMT-7")
+    h.advance(21 * HOUR + 59 * 60_000)
+    await h.pass()
+    expect(reminders(h)).toEqual([])
+    h.advance(60_000)
+    await h.pass()
+    expect(reminders(h)).toHaveLength(1)
+  })
+
+  test("a window that ends after quiet hours end gets its line after them (#3874)", async () => {
+    const h = await opened()
+    h.mode.quiet = quiet("Etc/GMT-4")
+    h.advance(22 * HOUR)
+    await h.pass()
+    expect(reminders(h)).toEqual([])
+    h.advance(HOUR)
+    await h.pass()
+    expect(reminders(h)).toHaveLength(1)
+  })
+
+  test("quiet hours that start under 18 hours after the owner's message and outlast the window leave no line (#3874)", async () => {
+    const h = await opened()
+    h.mode.quiet = quiet("UTC", 20, 6)
+    h.advance(17 * HOUR - 60_000)
+    await h.pass()
+    h.advance(10 * HOUR)
+    await h.pass()
     expect(h.fake.sent).toEqual([])
+  })
+
+  test("the line reads in the owner's casing", async () => {
+    const h = await opened()
+    h.advance(22 * HOUR)
+    await h.pass()
+    expect(reminders(h)[0]).toBe(
+      "this chat can reply only within 24 hours of your last message, and those 24 hours end soon. send any reply to keep updates coming.",
+    )
   })
 })
 

@@ -27,6 +27,7 @@ import {
   type Terms,
   waitingLine,
   waits,
+  yesNoOf,
 } from "./cards"
 import {
   DRAFT_FILES,
@@ -403,6 +404,16 @@ async function inbound(io: Io & Mode, m: Incoming, me?: Sock["user"]) {
       ? (await readOwn<Drafts>(draftsFile(io.dir), {})).sent?.[quoted]
       : undefined
   if (draft) return answerDraft(io, io.inbox!, draft, text!)
+  // a yes or no quoting a card's text or poll answers it, on a card of one go row and one no-go row
+  const yesTo =
+    quoted && text && io.inbox
+      ? Object.entries((await readOwn<Cards>(cardsFile(io.dir), {})).sent ?? {}).find(
+          ([, card]) => card.text === quoted || card.poll?.id === quoted,
+        )
+      : undefined
+  const yesRow = yesTo ? yesNoOf(text!, yesTo[1].rows) : undefined
+  if (yesRow !== undefined)
+    return answerCard(io, io.inbox!, { number: yesRow + 1, ref: Number(yesTo![0]) })
   const reply = io.inbox && text ? replyOf(text) : null
   const toCard = !!reply && (bare(reply) ? await rowsWait(io, io.inbox!) : true)
   // a bare number goes to a card waiting on its rows first and a reaction leaves it waiting too; any other owner message, a vote, photo, voice note or delete included, settles it
@@ -721,7 +732,7 @@ async function cards(io: Io & Mode, inbox: Inbox) {
     }
     // the one place a settle shows, by any route: an answer on WhatsApp or in the Inbox, a settle, an ack or a resolve each takes the card off the open list or out of open
     if (io.pin) pins = await unpinSettled(io.pin, pins, open, io.log)
-    // a settled card's own text gets a ✅ once, and no line of text says so (PG-3888)
+    // a settled card's own text gets a ✅ once, and no line of text says so
     if (io.mark)
       for (const card of Object.values(sent)) {
         if (!card.text || card.marked || open.some((c) => c.id === card.id && c.status === "open"))
@@ -1236,8 +1247,10 @@ export const QUIET_IDLE_MS = HOUR
 const remindFile = (dir: string) => join(dir, "remind.json")
 // the reminder goes this long after the owner's last message, 2 hours before ops-wa can no longer reply
 export const REMIND_MS = 22 * HOUR
+// when the 24 hours end inside quiet hours, the reminder goes in the last minute before they start, once this long has passed since the owner's message
+export const REMIND_EARLY_MS = 18 * HOUR
 const REMIND =
-  "This chat can reply only within 24 hours of your last message, and those 24 hours end soon. Send any reply to keep updates coming."
+  "this chat can reply only within 24 hours of your last message, and those 24 hours end soon. send any reply to keep updates coming."
 const HELD =
   "held for quiet hours: the owner has read or written nothing in the last hour, so it goes out in one catch-up once the owner reads or writes, or when the quiet hours end"
 const QUIET_WAITS =
@@ -1254,6 +1267,17 @@ export const inQuiet = (at: number, q: Quiet): boolean => {
   )
   return q.start < q.end ? hour >= q.start && hour < q.end : hour >= q.start || hour < q.end
 }
+// Pure: when a window's reminder is due: at 22 hours, or, when the 24 hours end inside quiet hours, in the last minute before those quiet hours start, once REMIND_EARLY_MS has passed since the owner's message.
+export const remindAt = (ownerAt: number, q: Quiet | undefined): number => {
+  const late = ownerAt + REMIND_MS
+  const end = ownerAt + OWNER_WINDOW_MS
+  if (!q || !inQuiet(end - 60_000, q)) return late
+  let start = end - 60_000
+  while (start > ownerAt && inQuiet(start - 60_000, q)) start -= 60_000
+  const due = start - 60_000
+  return due - ownerAt >= REMIND_EARLY_MS && due < late ? due : late
+}
+
 // Pure: the one catch-up message, each held text under the time it was held, in the owner's zone.
 export const catchUpOf = (held: Held[], zone: string): string => {
   const time = new Intl.DateTimeFormat("en-US", {
@@ -1350,13 +1374,14 @@ export function sender(
     await sendNow(catchUpOf(held, zone), "reply", undefined, {}, false)
     await writeOwn(quietFile(io.dir), { held: [] })
   }
-  // one line a window at 22 hours, while the window is open and outside quiet hours, so the owner can keep it open with any reply; in quiet hours it waits for their end
+  // one line a window, while the window is open and outside quiet hours, so the owner can keep it open with any reply: at 22 hours, or in the last minute before quiet hours start when the window ends inside them (remindAt); in quiet hours it waits for their end
   const remindNow = async () => {
     const now = io.now()
     const { ownerAt } = await readOwn<Wrote>(ownerFile(io.dir), {})
-    if (ownerAt === undefined || now - ownerAt < REMIND_MS || windowLeft(ownerAt, now) === 0) return
+    if (ownerAt === undefined || now - ownerAt < REMIND_EARLY_MS || windowLeft(ownerAt, now) === 0)
+      return
     const q = await io.quiet?.()
-    if (q && inQuiet(now, q)) return
+    if ((q && inQuiet(now, q)) || now < remindAt(ownerAt, q)) return
     if ((await readOwn<{ for?: number }>(remindFile(io.dir), {})).for === ownerAt) return
     await sendNow(REMIND, "reply", undefined, {})
     await writeOwn(remindFile(io.dir), { for: ownerAt })
@@ -1657,7 +1682,7 @@ export function sender(
       await writeOwn(statusFile(io.dir), { ...live, shown: waiting || undefined, text })
     return failed
   }
-  // the waiting part as it stands, kept for the next status and edited into the live one while it can be; a change to it alone never sends a new message (PG-3888)
+  // the waiting part as it stands, kept for the next status and edited into the live one while it can be; a change to it alone never sends a new message
   const waitingNow = async (waiting: string) => {
     const live = await readOwn<Live>(statusFile(io.dir), {})
     if ((live.waiting ?? "") === waiting) return
