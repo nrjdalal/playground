@@ -21,8 +21,8 @@ import {
 const pages = join(import.meta.dir, "../../../../../web/next/src/app/(protected)")
 
 describe("APPS", () => {
-  test("every app's display name is one capitalised word", () => {
-    for (const app of APPS) expect(app.title, app.id).toMatch(/^[A-Z][a-z]+$/)
+  test("every app's display name is one capitalised word, a brand's in its own casing", () => {
+    for (const app of APPS) expect(app.title, app.id).toMatch(/^[A-Z][A-Za-z]+$/)
   })
 
   test("every app takes its title's word as its id and its segment", () => {
@@ -56,9 +56,9 @@ describe("APPS", () => {
 })
 
 describe("where an app is reached", () => {
-  test("the aside's squares, the Apps tab and the Apps home list Changelog, Plan, Previews and Usage parked", () => {
+  test("the aside's squares, the Apps tab and the Apps home list Changelog and WhatsApp, Plan, Previews and Usage parked", () => {
     const ids = dashboardApps().map((app) => app.id)
-    expect(ids).toEqual(["changelog"])
+    expect(ids).toEqual(["changelog", "whatsapp"])
     for (const parked of PARKED_APPS) expect(ids).not.toContain(parked)
   })
 
