@@ -94,15 +94,24 @@ describe("the pre-gate passes no call the full check refuses (PG-3260)", () => {
   // writes whose program word is built at run time, so no word the pre-gate reads stands in their text
   const gh = String.raw`$(printf '\147\150')`
   const write = `issue comment 1 -R acme-blue/app --body "from ${OLD.dispatcher}"`
+  // the script file the call names holds a write of its own, built at run time too; it is data the checks never read, and no row runs it
+  beforeAll(async () => {
+    await Bun.write(join(scratch, "post.sh"), `${gh} ${write}\n`)
+  })
+
+  test("the script file holds its write", async () => {
+    expect(await Bun.file(join(scratch, "post.sh")).text()).toContain(write)
+  })
+
   test.each([
     ["a program from a variable", `p=${gh}; $p ${write}`],
     ["a program joined from variables", `p=g; q=h; "$p$q" ${write}`],
     ["a program from $(…)", `${gh} ${write}`],
-    ["a script file the call runs", `bash ./post.sh "from ${OLD.dispatcher}"`],
-    ["an alias set in the call", `alias p="${gh}"; p ${write}`],
+    ["a write inside a script file the call runs", "bash ./post.sh"],
+    ["an alias set in the call, a control the gate passes on", `alias p="${gh}"; p ${write}`],
     ["an alias set before the call", `p ${write}`],
     ["eval of a joined string", `a=g; b=h; eval "$a$b ${write}"`],
-    ["eval of a quoted join", `eval "g""h ${write}"`],
+    ["eval of a quoted join, a control the gate passes on", `eval "g""h ${write}"`],
     ["eval of a decoded word", `eval "$(echo Z2g= | base64 -d) ${write}"`],
   ])("%s gets the full check's verdict", async (_, call) => {
     expect(await check(input(call), environment(), undefined, lists)).toEqual(
