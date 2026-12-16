@@ -384,7 +384,7 @@ describe("the runner host", () => {
     chmodSync(join(host, "ci.sh"), 0o755)
     writeFileSync(
       join(m.bin, "bun"),
-      `#!/bin/bash\ncase "$1 $*" in */setting.ts*|*" --dry=json"*) exit 0 ;; */model-night/flag.ts*) exec ${process.execPath} --no-env-file "$@" ;; esac\necho "$*" >> ${join(m.root, "mac")}\n`,
+      `#!/bin/bash\ncase "$1 $*" in */setting.ts*|*" --dry=json"*) exit 0 ;; */model-night/flag.ts*) exec ${process.execPath} "$@" ;; esac\necho "$*" >> ${join(m.root, "mac")}\n`,
     )
     chmodSync(join(m.bin, "bun"), 0o755)
     const read = (path: string) => (existsSync(path) ? readFileSync(path, "utf8") : "")
@@ -454,6 +454,15 @@ describe("the runner host", () => {
       expect(r.log).toContain(
         `here worker-x ${r.root} reserved=unmapped-peer until=${until} bun test`,
       )
+    })
+
+    test("a .env in the run's folder that maps the reserved machine elsewhere leaves the reservation standing", async () => {
+      const run = box(0, undefined, { here: [10, 20], there: "0.00 20" })
+      writeFileSync(join(run.ops, "model-night.json"), flag())
+      writeFileSync(join(run.root, ".env"), "PLAYGROUND_PEERS=eval-peer=me@10.9.9.9\n")
+      const r = await run(["bun", "test"], { RUNNER_HOST: "10.0.0.2" })
+      expect(r.box).toBe("")
+      expect(r.log).toContain(`here worker-x ${r.root} reserved=eval-peer until=${until} bun test`)
     })
 
     test("a past until, another machine's address, or a reservation of this machine sends the run to the box as before", async () => {
