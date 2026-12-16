@@ -1719,12 +1719,19 @@ export function InboxCard({
         )}
       {buttons.includes("moveBack") &&
         !(config.hosted && shelf === "planned") &&
-        verb("Move back", "back to your list, to answer it again", <RiInboxUnarchiveLine />, () => {
-          onBack?.()
-          void (shelf === "planned"
-            ? settle(() => planItem(item.id, false))
-            : onAnswer("unarchive"))
-        })}
+        verb(
+          "Move back",
+          shelf !== "planned" && (item.preview as { planned?: boolean }).planned
+            ? "back to Planned, where it was"
+            : "back to your list, to answer it again",
+          <RiInboxUnarchiveLine />,
+          () => {
+            onBack?.()
+            void (shelf === "planned"
+              ? settle(() => planItem(item.id, false))
+              : onAnswer("unarchive"))
+          },
+        )}
       {buttons.includes("dismiss") &&
         verb(
           "Dismiss",
@@ -2366,19 +2373,24 @@ const tabLabel = (tab: Tab): string =>
 function TabRow({
   actions,
   counts,
+  doneMuted = false,
   onPick,
   tab,
 }: {
   actions?: ReactNode
   counts: Partial<Record<Shelf, number>>
+  doneMuted?: boolean
   onPick: (tab: Tab) => void
   tab: Tab
 }) {
   const more = (MORE as readonly Tab[]).includes(tab) || tab === "preview"
+  // Done reads muted once none of it is unread (shelfRow), in More's menu and on More while it shows
+  const dim = "opacity-50 hover:opacity-100 focus-visible:opacity-100"
   return (
     // the row is the Tabs' first child, never a last row, so its line always shows, over STICKY_HEADER's rule for a shut last row
     <div className={cn(STICKY_HEADER, OPEN_HEADER, "flex items-center gap-2 py-1.5 after:block!")}>
-      <TabsList className="min-w-0 overflow-x-auto">
+      {/* justify-start, so a row wider than the pane overflows to the right, where it scrolls, never off the left edge */}
+      <TabsList className="min-w-0 justify-start overflow-x-auto">
         {TABS.map((place) => (
           <TabsTrigger key={place} value={place} className="flex-none text-xs">
             {tabLabel(place)}
@@ -2388,7 +2400,12 @@ function TabRow({
         <DropdownMenu>
           {/* a tab that opens the menu, taking the picked shelf's value so it lights while that shows */}
           <DropdownMenuTrigger
-            render={<TabsTrigger value={more ? tab : "more"} className="flex-none text-xs" />}
+            render={
+              <TabsTrigger
+                value={more ? tab : "more"}
+                className={cn("flex-none text-xs", tab === "done" && doneMuted && dim)}
+              />
+            }
           >
             {more ? tabLabel(tab) : "More"}
             {more && <TabCount count={tab === "preview" ? undefined : counts[tab as Shelf]} />}
@@ -2398,7 +2415,11 @@ function TabRow({
             {MORE.map((place) => {
               const Icon = SHELF_ICONS[place]
               return (
-                <DropdownMenuItem key={place} className="text-xs" onClick={() => onPick(place)}>
+                <DropdownMenuItem
+                  key={place}
+                  className={cn("text-xs", place === "done" && doneMuted && dim)}
+                  onClick={() => onPick(place)}
+                >
                   <Icon />
                   <span className="flex-1">{tabLabel(place)}</span>
                   <TabCount count={counts[place]} />
@@ -2655,7 +2676,13 @@ export function Inbox({ viewing }: { viewing: boolean }) {
             if ((TABS as readonly string[]).includes(value)) setTab(value as Tab)
           }}
         >
-          <TabRow actions={actions || null} counts={counts} onPick={setTab} tab={tab} />
+          <TabRow
+            actions={actions || null}
+            counts={counts}
+            doneMuted={shelfRow("done", done).muted}
+            onPick={setTab}
+            tab={tab}
+          />
           {bulkError && <p className="text-destructive pt-4 text-xs">{bulkError}</p>}
           {/* every panel stays mounted while another shows, so a card keeps what it holds: a draft typed, a picked option, a half-set Later, a reopened card */}
           <TabsContent value="inbox" keepMounted className={SHELF_PANEL}>

@@ -2481,6 +2481,7 @@ describe("a multiSelect ask's card (PG-3177)", () => {
 // PG-2736: the pane's shelves are tabs, Inbox, In progress and Planned, then More holding Later, Archive, Done and Preview, each count one circle of one size
 describe("the Inbox's tabs (PG-2736)", () => {
   const at = "2026-10-12T10:05:00.000Z"
+  const source = readFileSync(join(web, "src/components/dashboard/inbox.tsx"), "utf8")
   const card = (ref: number, over: object = {}) =>
     ({ ...decision, id: `id-${ref}`, ref, title: `Fake card ${ref}`, ...over }) as InboxItem
   const pane = (items: InboxItem[]) => {
@@ -2547,6 +2548,23 @@ describe("the Inbox's tabs (PG-2736)", () => {
     ])
     expect(row[0]).toContain('aria-selected="true"')
     for (const tab of row.slice(0, 3)) expect(circle(tab)).not.toBeNull()
+  })
+
+  test("the row starts at the left, so a row wider than a phone's pane scrolls and never cuts the Inbox tab", () => {
+    expect(source).toContain('<TabsList className="min-w-0 justify-start overflow-x-auto">')
+  })
+
+  test("Move back on a planned card set aside in Archive says it goes back to Planned", () => {
+    expect(source).toContain('? "back to Planned, where it was"')
+  })
+
+  test("Done reads muted in More's menu, and on More while it shows, once none of it is unread", () => {
+    expect(source).toContain('doneMuted={shelfRow("done", done).muted}')
+    expect(source).toContain('className={cn("text-xs", place === "done" && doneMuted && dim)}')
+    expect(source).toContain(
+      'className={cn("flex-none text-xs", tab === "done" && doneMuted && dim)}',
+    )
+    expect(source).toContain('const dim = "opacity-50 hover:opacity-100 focus-visible:opacity-100"')
   })
 
   test("Planned with nothing on it reads Nothing planned, and a planned card is on Planned, never the Inbox tab", () => {
