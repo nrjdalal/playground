@@ -1,4 +1,5 @@
 import type { InboxItem } from "@api/hono"
+import { orderInboxItems } from "@packages/config/inbox"
 import { useSyncExternalStore } from "react"
 
 import { changedAt, needsYou } from "@/lib/inbox"
@@ -81,12 +82,19 @@ export const loudItems = ({ items, quiet }: { items: InboxItem[]; quiet: string[
 export const newInInbox = (items: InboxItem[], seenAt: string | null): boolean =>
   newInInboxCount(items, seenAt) > 0
 
-// Pure: how many such items there are, the bar's count, which a look at the Inbox clears without answering any.
-export const newInInboxCount = (items: InboxItem[], seenAt: string | null): number =>
+const newSince = (items: InboxItem[], seenAt: string | null): InboxItem[] =>
   items.filter(
     (item) =>
       needsYou(item) && (at(item.createdAt) > at(seenAt) || at(snoozedUntil(item)) > at(seenAt)),
-  ).length
+  )
+
+// Pure: how many such items there are, the bar's count, which a look at the Inbox clears without answering any.
+export const newInInboxCount = (items: InboxItem[], seenAt: string | null): number =>
+  newSince(items, seenAt).length
+
+// Pure: the first of those items as the list draws it, a pinned one first, which the Inbox square's click opens; null when none is new.
+export const firstNew = (items: InboxItem[], seenAt: string | null): string | null =>
+  orderInboxItems(newSince(items, seenAt))[0]?.id ?? null
 
 // Pure: the mark viewing the inbox leaves: the newest time an item was posted, changed or set to come back, by the server's clock that stamped it, so this browser's clock never hides a later one; null when the inbox is empty.
 export const inboxMark = (items: InboxItem[]): string | null =>

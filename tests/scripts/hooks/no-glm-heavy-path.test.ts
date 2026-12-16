@@ -3,6 +3,7 @@ import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
+import { PORTS } from "../../../packages/scripts/src/local-model/state"
 import { writeRoot } from "../../../packages/settings/src/folder"
 import { extensionsDir } from "../../../packages/settings/src/rendered"
 import { check, heavy, onGlm, refusal } from "../../../scripts/hooks/no-glm-heavy-path"
@@ -823,11 +824,16 @@ describe("which sessions it acts for", () => {
       join(CONFIG, "sessions", "105.json"),
       JSON.stringify({ name: "worker-local-pin", sessionId: "s-local" }),
     )
+    await Bun.write(
+      join(CONFIG, "sessions", "106.json"),
+      JSON.stringify({ name: "worker-local-port-pin", sessionId: "s-local-port" }),
+    )
     await pin("worker-glm-pin", "glm")
     await pin("worker-claude-pin", "claude")
     await pin("worker-harness-glm-pin", "claude-code glm")
     await pin("worker-harness-claude-pin", "claude-code claude")
     await pin("worker-local-pin", "claude-code local")
+    await pin("worker-local-port-pin", "claude-code local 18001")
   })
 
   test.each([
@@ -839,6 +845,12 @@ describe("which sessions it acts for", () => {
     { label: "no pin and no base URL", env, session: "s-none", want: false },
     { label: "a claude-code local pin", env, session: "s-local", want: true },
     {
+      label: "a claude-code local pin on the tunnel's port (#3894)",
+      env,
+      session: "s-local-port",
+      want: true,
+    },
+    {
       label: "the local model's base URL",
       env: { ...env, ...LOCAL },
       session: "s-none",
@@ -849,6 +861,18 @@ describe("which sessions it acts for", () => {
       env: { ...env, ANTHROPIC_BASE_URL: "http://localhost:8000/" },
       session: "s-none",
       want: true,
+    },
+    ...PORTS.map((port) => ({
+      label: `the peer's model's base URL through the tunnel, on ${port + 10000} (#3894), before any pin exists`,
+      env: { ...env, ANTHROPIC_BASE_URL: `http://127.0.0.1:${port + 10000}` },
+      session: "s-none",
+      want: true,
+    })),
+    {
+      label: "a base URL on a port past the tunnel's",
+      env: { ...env, ANTHROPIC_BASE_URL: `http://127.0.0.1:${PORTS.at(-1)! + 10001}` },
+      session: "s-none",
+      want: false,
     },
     {
       label: "a base URL on another local port",
@@ -1694,5 +1718,17 @@ describe("its registration", () => {
       ])
         expect({ file, tool, sent: matcher.test(tool) }).toEqual({ file, tool, sent: false })
     }
+  })
+})
+
+// #3130: a -c script that moves its positional parameters binds none of them, so one whose commands name no parameter runs, as does a bound one on the temp folder
+describe("a -c script's moved positional parameters", () => {
+  test.each([
+    `bash -c 'shift; cd /tmp && git status' _ /tmp /tmp/w`,
+    `sh -c 'set -- /tmp/w; cd /tmp && git status' sh /tmp`,
+    `bash -c 'cd "$1" && git status' _ /tmp`,
+    `bash -c '"shift"; cd /tmp && git status' _ /tmp /tmp/w`,
+  ])("%s runs", async (command) => {
+    expect(await bash(command, "/tmp")).toBeUndefined()
   })
 })

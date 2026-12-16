@@ -1,7 +1,14 @@
 import { readFileSync } from "node:fs"
 import { join } from "node:path"
 
-import { keychainServiceOf, loginOf, settingRows, settingsFor } from "@packages/settings"
+import {
+  accountSettings,
+  accountsOf,
+  keychainServiceOf,
+  loginOf,
+  settingRows,
+  settingsFor,
+} from "@packages/settings"
 
 import { accountOf, claudeConfigFile } from "@/lib/dashboard/account"
 import { readsLive } from "@/lib/dashboard/fixture"
@@ -62,10 +69,12 @@ export function storedLoginOf(
   return { state: "live" }
 }
 
-// The login the hosted session starts on: the stored one (no token) while it reads live, else the own account's kept seat token; cause is set when the stored login has ended and no seat token is kept, the words spawn.sh refuses with.
-export type HostedLogin = { cause?: string; email?: string; token?: string }
+// The login the hosted session starts on: the stored one (no token) while it reads live and is not parked, else a kept seat token, a picked account's for a parked one and the own account's otherwise; cause is set when the stored login has ended and no seat token is kept, the words spawn.sh refuses with, or with parked when a parked one that has not ended stays for want of a picked account's token.
+export type HostedLogin = { cause?: string; email?: string; parked?: true; token?: string }
 
 export type SeatIo = {
+  // usage.accounts' Claude rows as the login's settings set them, in their order
+  accounts: () => { email: string; own?: true; parkedUntil?: string }[]
   config: () => string | null
   now: () => number
   read: (path: string) => string | null
@@ -75,7 +84,7 @@ export type SeatIo = {
   service: () => string | null
 }
 
-// Which login the hosted session starts on, by spawn.sh's own rule: the stored login while ops-usage reads it, else the seat token usage.keychainService keeps for the config's account.
+// Which login the hosted session starts on, by spawn.sh's own rule: the stored login while ops-usage reads it and usage.accounts parks it until no later time, else the seat token usage.keychainService keeps, for a parked login the first account in usage.accounts' order, an own row after every other, that is not parked and has one, as spawn.sh's bare start takes them, else the config's account.
 export function hostedLogin(io: SeatIo, data: string): HostedLogin {
   const email = accountOf(io.config() ?? "")?.email
   if (!email) return {}
@@ -85,8 +94,40 @@ export function hostedLogin(io: SeatIo, data: string): HostedLogin {
     io.read(join(data, STATUS)),
     io.now(),
   )
-  if (stored.state === "live") return {}
+  const parkedUntil = (address: string) =>
+    io
+      .accounts()
+      .find(
+        (row) =>
+          row.email.toLowerCase() === address.toLowerCase() &&
+          row.parkedUntil &&
+          Date.parse(row.parkedUntil) > io.now(),
+      )?.parkedUntil
+  const until = parkedUntil(email)
+  if (stored.state === "live" && !until) return {}
   const service = io.service()
+  if (until) {
+    const rows = io.accounts()
+    const picked = [...rows.filter((row) => !row.own), ...rows.filter((row) => row.own)]
+      .map((row) => row.email)
+      .filter((account) => !parkedUntil(account))
+    for (const account of picked) {
+      const token = service === null ? null : io.seat(service, account)
+      if (token) return { email: account, token }
+    }
+    const why = `${email} is parked until ${until} (usage.accounts parkedUntil), and the Keychain holds no ${service ?? "usage.keychainService"} item for ${picked.length ? `${picked.join(" or ")}, in usage.accounts' order` : "another account usage.accounts lists that is not parked"}`
+    // an ended login no longer works, so it reads as ended, never as parked
+    if (stored.state === "ended")
+      return {
+        cause: `${stored.cause}, and ${why}, so it has no login to start on. The owner's /login in Claude Code brings the login back, and \`playground accounts add\` keeps a seat token for it`,
+        email,
+      }
+    return {
+      cause: `${why}, so it stays on the stored login. \`playground accounts add\` keeps a seat token for it`,
+      email,
+      parked: true,
+    }
+  }
   const token = service === null ? null : io.seat(service, email)
   if (token) return { email, token }
   if (stored.state !== "ended") return {}
@@ -95,6 +136,21 @@ export function hostedLogin(io: SeatIo, data: string): HostedLogin {
     email,
   }
 }
+
+// The login a move starts the hosted session on: the seat token usage.keychainService keeps for email, else the cause there is none, which names the account and never a token.
+export function accountLogin(io: SeatIo, email: string): HostedLogin {
+  const service = io.service()
+  const token = service === null ? null : io.seat(service, email)
+  if (token) return { email, token }
+  return {
+    cause: `the Keychain keeps no ${service ?? "usage.keychainService"} seat token for it`,
+    email,
+  }
+}
+
+// The account the stored login runs on, from Claude Code's config, or null when it names none.
+export const storedAccount = (io: Pick<SeatIo, "config">): string | null =>
+  accountOf(io.config() ?? "")?.email ?? null
 
 const readText = (path: string): string | null => {
   try {
@@ -113,10 +169,35 @@ export const seatService = (data: string): string | null => {
   }
 }
 
+// usage.accounts' Claude rows as the login's settings in this data folder set them, in their order, none when they do not read.
+export const seatAccounts = (
+  data: string,
+): { email: string; own?: true; parkedUntil?: string }[] => {
+  try {
+    return accountsOf(
+      accountSettings.get(settingsFor(settingRows(data), loginOf(data)), "usage.accounts"),
+      "claude",
+    ).flatMap((row) =>
+      "email" in row && typeof row.email === "string"
+        ? [
+            {
+              email: row.email,
+              ...(row.own && { own: true as const }),
+              ...(row.parkedUntil && { parkedUntil: row.parkedUntil }),
+            },
+          ]
+        : [],
+    )
+  } catch {
+    return []
+  }
+}
+
 // How long the Keychain read may take before it reads as no token, since the hosted session's start waits on it.
 export const SEAT_READ_MS = 5_000
 
 export const seatIo: SeatIo = {
+  accounts: () => seatAccounts(dataDir()),
   config: () => readText(claudeConfigFile()),
   now: Date.now,
   read: readText,

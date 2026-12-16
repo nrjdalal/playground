@@ -8,13 +8,13 @@ import {
   statSync,
   writeFileSync,
 } from "node:fs"
-import { availableParallelism, constants } from "node:os"
-import { basename, isAbsolute, join, relative } from "node:path"
+import { availableParallelism, constants, homedir, loadavg, userInfo } from "node:os"
+import { basename, isAbsolute, join, relative, resolve } from "node:path"
 
 import { removeScratch } from "@packages/safe-delete"
 
 import { CLOCK_EXEMPT, clockExempt } from "./clock-exempt"
-import { sandbox } from "./sandbox"
+import { hidden, loadScaled, sandbox, TEST_DEADLINE_MS } from "./sandbox"
 import { py } from "./test-skills"
 import { isMainCheckout, prebuildTests } from "./verify/prebuild"
 
@@ -27,6 +27,22 @@ const SERIAL = [
   "tests/check-types-env.test.ts",
 ]
 
+// on Linux the sandbox empties each folder hidden() lists, so a checkout inside one holds no test there and bun says only "did not match": refuse it first, naming the folder and the fix (PG-3836)
+if (process.platform === "linux") {
+  const here = process.cwd()
+  const over = hidden(homedir(), userInfo().uid, process.env).find((dir) => {
+    if (!existsSync(dir)) return false
+    const real = realpathSync(dir)
+    return here === real || here.startsWith(`${real}/`)
+  })
+  if (over) {
+    console.error(
+      `test-sandbox: this checkout is under ${over}, which the sandbox empties on Linux (hidden() in packages/scripts/src/sandbox.ts), so no test here can run; clone it under .claude/worktrees/ in your Playground checkout and run it there`,
+    )
+    process.exit(2)
+  }
+}
+
 const { env, scratch, wrap } = sandbox()
 // a worktree .env set for a hosted stack would turn the hosted build's gates on in every test, and bun test fills only a key its env leaves unset, so both flags go in empty, which the env schemas read as unset; a test that wants the hosted build sets the flag itself
 Object.assign(env, { NEXT_PUBLIC_PLAYGROUND_HOSTED: "", PLAYGROUND_HOSTED: "" })
@@ -38,14 +54,26 @@ const dropScratch = () => {
 const ahead = Boolean(process.env.CLOCK_AHEAD_DAYS)
 const clock = ahead ? [`--preload=${join(import.meta.dir, "../../../tests/clock-ahead.ts")}`] : []
 // bun's own test timeout cannot stop a test blocked in sync code (a spawnSync that never returns held a worker 29 minutes once), so the parallel pass has a deadline: each worker marks the file it holds through a preload that runs once per test file, and a pass past the deadline is killed as a group and fails naming the files still marked
-const DEADLINE_MS = Number(process.env.TEST_PARALLEL_DEADLINE_MS) || 20 * 60_000
+// the default grows by load5 over the cores, read once here as the run starts; a deadline TEST_PARALLEL_DEADLINE_MS sets stays as set, since GitHub's shards and the runner box each hold theirs inside an outer job timeout
+const DEADLINE_MS =
+  Number(process.env.TEST_PARALLEL_DEADLINE_MS) ||
+  loadScaled(TEST_DEADLINE_MS, loadavg()[1] ?? 0, availableParallelism())
 const running = join(scratch, "running")
 mkdirSync(running)
+// every file a worker starts, one line each, so a deadline counts the files that ran and the ones that never started (PG-3254: a list of 867 cut at about 186 read as 867 run)
+const started = join(scratch, "started")
 const preload = join(scratch, "running.ts")
 writeFileSync(
   preload,
-  `import { afterAll } from "bun:test"\nimport { rmSync, writeFileSync } from "node:fs"\nconst mark = ${JSON.stringify(running)} + "/" + process.pid\nwriteFileSync(mark, Bun.main)\nafterAll(() => rmSync(mark, { force: true }))\n`,
+  `import { afterAll } from "bun:test"\nimport { appendFileSync, rmSync, writeFileSync } from "node:fs"\nconst mark = ${JSON.stringify(running)} + "/" + process.pid\nwriteFileSync(mark, Bun.main)\nappendFileSync(${JSON.stringify(started)}, Bun.main + "\\n")\nafterAll(() => rmSync(mark, { force: true }))\n`,
 )
+const startedCount = () => {
+  try {
+    return new Set(readFileSync(started, "utf8").split("\n").filter(Boolean)).size
+  } catch {
+    return 0
+  }
+}
 const held = () =>
   readdirSync(running).flatMap((pid) => {
     try {
@@ -57,7 +85,7 @@ const held = () =>
 let interrupted: NodeJS.Signals | undefined
 // each pass runs bun test in a process group of its own, which ends whole as the pass ends: a child a test left running, after it passed or bun timed it out, once spun with parent pid 1 until a reboot; sh leads the group and ends it from inside with kill 0 once bun test exits, so the signal reaches this group alone, where a pid already reaped can name a new process within a second; its trap outlives a forwarded Ctrl-C, which bun test takes, so the group still ends; on Linux the group is bwrap's, outside the pid view, so a forwarded signal ends bwrap and --die-with-parent ends the whole view at once, bun test and the trap included
 let passes = 0
-const runPass = async (argv: string[], deadline?: number) => {
+const runPass = async (argv: string[], deadline?: number, total?: number | null) => {
   const status = join(scratch, `pass-${++passes}`)
   const child = Bun.spawn(
     wrap([
@@ -93,10 +121,16 @@ const runPass = async (argv: string[], deadline?: number) => {
   process.off("SIGTERM", forward)
   if (code !== "late") return existsSync(status) ? Number(readFileSync(status, "utf8")) : code
   const files = held()
+  const ran = Math.max(startedCount(), files.length)
   stop("SIGKILL")
   await child.exited
+  const counted = total == null ? `${ran} files ran` : `${ran} of ${total} files ran`
+  const never =
+    total == null
+      ? "; a name filter leaves the total uncounted"
+      : `; ${Math.max(0, total - ran)} never started`
   console.error(
-    `test-sandbox: parallel pass passed its deadline (${Math.round(DEADLINE_MS / 1000)}s), still running: ${files.join(", ") || "no file named"}`,
+    `test-sandbox: parallel pass passed its deadline (${Math.round(DEADLINE_MS / 1000)}s): ${counted} (${ran - files.length} finished, ${files.length} still running: ${files.join(", ") || "no file named"})${never}`,
   )
   return 124
 }
@@ -278,18 +312,39 @@ const skipValidation = async (): Promise<boolean> => {
 }
 if (await skipValidation())
   Object.assign(env, { SKIP_ENV_VALIDATION: process.env.SKIP_ENV_VALIDATION ?? "true" })
+// a target's path from the root whatever form it was named in, absolute, through another folder or through a link (an existing one by its real path), so the serial and clock-ahead lists match it (PG-3836)
+const fromRoot = (path: string) =>
+  relative(process.cwd(), existsSync(path) ? realpathSync(path) : resolve(path)) || "."
 const serial = SERIAL.filter((file) =>
-  bunTargets.map(bare).some((path) => path === "." || file === path || file.startsWith(`${path}/`)),
+  bunTargets
+    .map(fromRoot)
+    .some((path) => path === "." || file === path || file.startsWith(`${path}/`)),
 )
 // a shard names its files, which no ignore pattern drops, so the clock-ahead pass drops its exempt ones here
-const left = ahead ? bunTargets.filter((path) => clockExempt(bare(path))) : []
-const rest = bunTargets.filter((path) => !SERIAL.includes(bare(path)) && !left.includes(path))
+const left = ahead ? bunTargets.filter((path) => clockExempt(fromRoot(path))) : []
+const rest = bunTargets.filter((path) => !SERIAL.includes(fromRoot(path)) && !left.includes(path))
 if (left.length > 0)
-  console.error(`test-sandbox: the clock-ahead pass leaves out ${left.join(", ")}`)
+  console.error(`test-sandbox: the clock-ahead pass leaves out ${left.map(fromRoot).join(", ")}`)
 
 console.error(
   `test-sandbox: ${workers} workers with a ${Math.round(DEADLINE_MS / 1000)}s deadline, then ${serial.length} serial files`,
 )
+// the parallel pass's test files, each named file and each file of a named folder but the ones its ignore patterns leave out, or null when a name filter picks them
+const passTotal = (): number | null => {
+  const all = new Set<string>()
+  for (const arg of rest) {
+    if (arg.startsWith("-")) continue
+    const b = bare(arg)
+    if (isBunTest(b)) all.add(realpathSync(b))
+    else if (existsSync(b) && statSync(b).isDirectory())
+      for (const full of scanFolder(b).bun) {
+        const path = relative(process.cwd(), full)
+        if (!SERIAL.includes(path) && !(ahead && clockExempt(path))) all.add(realpathSync(full))
+      }
+    else return null
+  }
+  return all.size
+}
 // a flag left alone in `rest` (every path named was serial) would have bun test run the whole suite
 const named = (list: string[]) => list.some((path) => !path.startsWith("-"))
 const parallel =
@@ -306,6 +361,7 @@ const parallel =
           ...rest,
         ],
         DEADLINE_MS,
+        passTotal(),
       )
     : 0
 if (interrupted) {
@@ -344,10 +400,13 @@ const pyClause =
         !pyRan ? "skipped" : pyFailed.length ? "failed" : "passed"
       }`
     : ""
+const serialClause =
+  serial.length === 0
+    ? ": no serial files"
+    : ` ${alone === 0 ? "passed" : `failed (exit ${alone})`}`
+// when nothing ran serially, name it instead of saying the serial pass passed
 console.error(
-  `test-sandbox: parallel pass ${parallel === 0 ? "passed" : `failed (exit ${parallel})`}, serial pass ${
-    alone === 0 ? "passed" : `failed (exit ${alone})`
-  }${pyClause}`,
+  `test-sandbox: parallel pass ${parallel === 0 ? "passed" : `failed (exit ${parallel})`}, serial pass${serialClause}${pyClause}`,
 )
 // a line of its own, since suite.sh's sandbox_ok reads the parallel pass line by its exact text
 if (leftOutPy.length > 0)

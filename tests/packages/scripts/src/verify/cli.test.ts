@@ -13,6 +13,7 @@ import { join } from "node:path"
 
 import { readCheck, strayRoutes } from "../../../../../packages/scripts/src/verify/checks"
 import { scratchEnv } from "../../../../scratch-env"
+import { scratchWorktree } from "../../../../scratch-worktree"
 
 const CLI = join(import.meta.dir, "../../../../../packages/scripts/src/verify/cli.ts")
 
@@ -108,7 +109,30 @@ const running = (pid: number) => {
     return false
   }
 }
-const ROWS = ["bun", CLI, "rows", "--web", "http://127.0.0.1:9", "--api", "http://127.0.0.1:9"]
+// A stand-in stack whose /api/health reads the fixture at the version a run expects, so a check gets past its stack's identity to its browser, logging each path it is asked for.
+const stack = (version = "0.0.0-test", dashboard = "fixture") => {
+  const paths: string[] = []
+  const server = Bun.serve({
+    fetch: (request) => {
+      paths.push(new URL(request.url).pathname)
+      return Response.json({ data: { dashboard, environment: "local", message: "ok", version } })
+    },
+    hostname: "127.0.0.1",
+    port: 0,
+  })
+  return { paths, server, url: `http://127.0.0.1:${server.port}` }
+}
+const ROWS = (url: string) => [
+  "bun",
+  CLI,
+  "rows",
+  "--web",
+  url,
+  "--api",
+  url,
+  "--expect",
+  "0.0.0-test",
+]
 const closesItsOwn = (calls: string) => {
   const session = calls.match(/--session (verify-\d+-rows)/)?.[1]
   expect(session).toBeDefined()
@@ -119,9 +143,15 @@ const closesItsOwn = (calls: string) => {
 for (const signal of ["SIGINT", "SIGTERM"] as const) {
   test(`verify closes its browser session on ${signal}`, async () => {
     const { dir, env, hung, log } = fakeBrowser("hang")
+    const served = stack()
     let pid = 0
     try {
-      const run = Bun.spawn(ROWS, { env, stderr: "ignore", stdin: "ignore", stdout: "ignore" })
+      const run = Bun.spawn(ROWS(served.url), {
+        env,
+        stderr: "ignore",
+        stdin: "ignore",
+        stdout: "ignore",
+      })
       for (let i = 0; i < 200 && !(existsSync(hung) && readFileSync(hung, "utf8").trim()); i++)
         await Bun.sleep(50)
       pid = Number(readFileSync(hung, "utf8").trim())
@@ -133,19 +163,22 @@ for (const signal of ["SIGINT", "SIGTERM"] as const) {
       expect(running(pid)).toBe(false)
     } finally {
       if (pid && running(pid)) process.kill(pid, "SIGTERM")
+      await served.server.stop(true)
       rmSync(dir, { force: true, recursive: true })
     }
   }, 20_000)
 }
 
-test("verify closes its browser session when a browser call fails", () => {
+test("verify closes its browser session when a browser call fails", async () => {
   const { dir, env, log } = fakeBrowser("fail")
+  const served = stack()
   try {
-    const run = Bun.spawnSync(ROWS, { env, stdin: "ignore" })
-    expect(run.exitCode).toBe(1)
-    expect(run.stdout.toString()).toContain("boom")
+    const run = Bun.spawn(ROWS(served.url), { env, stdin: "ignore", stdout: "pipe" })
+    expect(await run.exited).toBe(1)
+    expect(await new Response(run.stdout).text()).toContain("boom")
     closesItsOwn(readFileSync(log, "utf8"))
   } finally {
+    await served.server.stop(true)
     rmSync(dir, { force: true, recursive: true })
   }
 })
@@ -164,11 +197,159 @@ test("verify asks portless get in the folder portlessDir() names, the 1355 proxy
     )
     chmodSync(join(home, "bunx"), 0o755)
     const env = scratchEnv(home, { PATH: `${home}:${process.env.PATH}` })
-    Bun.spawnSync(["bun", CLI, "health"], { env, stdin: "ignore" })
+    Bun.spawnSync(["bun", CLI, "health"], { cwd: home, env, stdin: "ignore" })
     expect(readFileSync(log, "utf8")).toBe(
       `portless get api.playground|${fallback}\nportless get playground|${fallback}\n`,
     )
   } finally {
     rmSync(home, { force: true, recursive: true })
+  }
+})
+
+// Every check that reads a stack first asks /api/health on the web and the API and refuses one at another head, naming the version it found, before any page or API answer is read: the server sees /api/health alone and no browser opens (PG-2810).
+const READS = [
+  ["aside-bar"],
+  ["changelog-entry"],
+  ["cls"],
+  ["cursor"],
+  ["ended", "probe-x"],
+  ["extension-node"],
+  ["facets"],
+  ["focus-marks"],
+  ["pages"],
+  ["problems"],
+  ["rail"],
+  ["reply-focus"],
+  ["rows"],
+  ["screenshots", "--label", "after"],
+  ["send-focus"],
+  ["send-top"],
+  ["signin"],
+  ["slash-menu"],
+  ["stream-renders"],
+  ["system"],
+  ["tooltips"],
+  ["typing-lag"],
+  ["upload-keep"],
+  ["ws"],
+  ["all"],
+]
+
+for (const words of READS) {
+  test(`verify ${words[0]} refuses a stack at another head before it reads (PG-2810)`, async () => {
+    const { dir, env, log } = fakeBrowser("fail")
+    const served = stack("0.0.0-older")
+    try {
+      const run = Bun.spawn(
+        ["bun", CLI, ...words, "--web", served.url, "--api", served.url, "--expect", "0.0.0-test"],
+        { env, stderr: "pipe", stdin: "ignore", stdout: "pipe" },
+      )
+      const out = (await new Response(run.stdout).text()) + (await new Response(run.stderr).text())
+      expect(await run.exited).toBe(1)
+      expect(out).toContain(`${served.url} runs 0.0.0-older (dashboard: fixture), not 0.0.0-test`)
+      expect(new Set(served.paths)).toEqual(new Set(["/api/health"]))
+      expect(existsSync(log)).toBe(false)
+    } finally {
+      await served.server.stop(true)
+      rmSync(dir, { force: true, recursive: true })
+    }
+  })
+}
+
+// The fixture checks, named here as literals so a check dropped from FIXTURE_CHECKS fails its row: each refuses a stack that reads live data at the expected head, while a read-only check passes its stack line there (PG-2810).
+const FIXTURE_READS = [
+  ["cls"],
+  ["reply-focus"],
+  ["screenshots", "--label", "after"],
+  ["send-focus"],
+  ["send-top"],
+  ["slash-menu"],
+  ["stream-renders"],
+  ["typing-lag"],
+  ["upload-keep"],
+]
+
+for (const words of FIXTURE_READS) {
+  test(`verify ${words[0]} refuses a stack that reads live data before it reads (PG-2810)`, async () => {
+    const { dir, env, log } = fakeBrowser("fail")
+    const served = stack("0.0.0-test", "live")
+    try {
+      const run = Bun.spawn(
+        ["bun", CLI, ...words, "--web", served.url, "--api", served.url, "--expect", "0.0.0-test"],
+        { env, stderr: "pipe", stdin: "ignore", stdout: "pipe" },
+      )
+      const out = (await new Response(run.stdout).text()) + (await new Response(run.stderr).text())
+      expect(await run.exited).toBe(1)
+      expect(out).toContain(`${served.url} reports dashboard: live, not fixture`)
+      expect(new Set(served.paths)).toEqual(new Set(["/api/health"]))
+      expect(existsSync(log)).toBe(false)
+    } finally {
+      await served.server.stop(true)
+      rmSync(dir, { force: true, recursive: true })
+    }
+  })
+}
+
+test("verify rows passes its stack line on a stack that reads live data at the expected head (PG-2810)", async () => {
+  const { dir, env, log } = fakeBrowser("fail")
+  const served = stack("0.0.0-test", "live")
+  try {
+    const run = Bun.spawn(ROWS(served.url), {
+      env,
+      stderr: "pipe",
+      stdin: "ignore",
+      stdout: "pipe",
+    })
+    const out = (await new Response(run.stdout).text()) + (await new Response(run.stderr).text())
+    await run.exited
+    expect(out).toContain(
+      `✓ stack  ${served.url} runs 0.0.0-test (dashboard: live), as 0.0.0-test expects`,
+    )
+    expect(existsSync(log)).toBe(true)
+  } finally {
+    await served.server.stop(true)
+    rmSync(dir, { force: true, recursive: true })
+  }
+})
+
+test("verify health refuses a web at another head than its API's, naming both (PG-2810)", async () => {
+  const older = stack("0.0.0-older")
+  const newer = stack()
+  try {
+    const run = Bun.spawn(
+      ["bun", CLI, "health", "--web", older.url, "--api", newer.url, "--expect", "0.0.0-test"],
+      { stderr: "pipe", stdin: "ignore", stdout: "pipe" },
+    )
+    const out = (await new Response(run.stdout).text()) + (await new Response(run.stderr).text())
+    expect(await run.exited).toBe(1)
+    expect(out).toContain(
+      `${older.url} runs 0.0.0-older (dashboard: fixture) but ${newer.url} runs 0.0.0-test (dashboard: fixture)`,
+    )
+  } finally {
+    await older.server.stop(true)
+    await newer.server.stop(true)
+  }
+})
+
+// In a linked worktree on a prefixed branch verify reads that worktree's own hosts (hostsOf), and anywhere else, the main checkout the live roll runs it in included, it keeps portless get's bare names
+test("verify reads a prefixed worktree's own hosts there, and keeps the bare names in the main checkout", () => {
+  const { linked, main, root } = scratchWorktree()
+  const log = join(root, "bunx.log")
+  try {
+    writeFileSync(join(root, "bunx"), `#!/bin/sh\necho "$*" >> "${log}"\necho http://127.0.0.1:9\n`)
+    chmodSync(join(root, "bunx"), 0o755)
+    const env = scratchEnv(root, {
+      PATH: `${root}:${process.env.PATH}`,
+      PORTLESS_STATE_DIR: join(root, "portless"),
+    })
+    const own = Bun.spawnSync(["bun", CLI, "health"], { cwd: linked, env, stdin: "ignore" })
+    expect([existsSync(log), own.stdout.toString() + own.stderr.toString()]).toEqual([
+      false,
+      expect.stringContaining("pg-1-made-up-hosts.playground.localhost"),
+    ])
+    Bun.spawnSync(["bun", CLI, "health"], { cwd: main, env, stdin: "ignore" })
+    expect(readFileSync(log, "utf8")).toBe("portless get api.playground\nportless get playground\n")
+  } finally {
+    rmSync(root, { force: true, recursive: true })
   }
 })

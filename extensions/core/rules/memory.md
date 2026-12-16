@@ -1,5 +1,7 @@
 Everything you learn lands in this repo, as a PR or a line to your lead, so every session works better from what one learned.
-A finding, a correction or a preference becomes a PR at the strongest layer it fits (**correction**), or a line to your lead to put in one.
+A finding, a correction or a shareable preference becomes a PR at the strongest layer it fits (**correction**), or a line to your lead to put in one.
+A process done by hand a second time becomes a skill, with a script for its fixed steps (**skillify**).
+A preference about the owner lands in a synced place, never in a memory note alone, since a memory folder lives on one machine: a shareable one in a skill or rule, and one about the owner alone in the owner's login extension as a `doc` item (`playground ext put <login> doc <key> <file> --reason "<why>"`).
 Claude Code's auto-memory runs only for the trial's sessions, which spawn.sh starts with it on in the data folder's `memory/<role>/`; the shared settings files keep `autoMemoryEnabled` false, and `tests/scripts/factory-settings.test.ts` holds them to it.
 A trial session's memory holds the verified rules and facts a later session of its role will need; changing state (a PR's head, an ETA, a load reading) lives in the roster and the handoffs.
 A note that turns out wrong or done goes with `playground rm <path> --reason "<why>"`, which takes a regular file directly in the session's own `memory/<role>/`, the folder its settings file names when that is the one spawn.sh picks for its kind; you edit its line out of `MEMORY.md` yourself, since `MEMORY.md`, a symlink, a subfolder and another role's folder stay refused.

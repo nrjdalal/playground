@@ -10,8 +10,10 @@ import {
   stateNow,
 } from "@packages/config/session-state"
 import { dataDirOf } from "@packages/env/data-dir"
+import { readPin } from "@packages/settings"
 
 import { roleOfName } from "../../../../scripts/hooks/role"
+import { metricsBusy } from "../local-model/model"
 import { escalateMs, leadOf } from "../ops-tick/tick"
 import {
   alertText,
@@ -26,6 +28,16 @@ import {
   transcriptPathOf,
 } from "../stuck-alert"
 import { writeAtomic } from "../write-atomic"
+
+// Whether a session the local model serves reads busy on its own server's /metrics: the port its pin names (spawn.sh's --server, the peer's through ops-model-tunnel), else the reader's default, this machine's; a pin that is not local reads no /metrics and is not busy.
+export const localBusyOn = async (
+  pinText: string,
+  metrics: (url?: string) => Promise<string | null>,
+): Promise<boolean> => {
+  const pin = readPin(pinText)
+  if (pin?.backend !== "local") return false
+  return metricsBusy(await metrics(pin.port ? `http://127.0.0.1:${pin.port}` : undefined))
+}
 
 // ops-session-resume: a session whose turn ended on a usage limit sits idle after its reset, since nothing wakes it (GLM's, and a claude.ai limit Claude Code does not continue itself). Each cycle this job reads the state files the session-state hook writes and queues one resume line for each session past its reset, in the ops outbox the relay sends with SendMessage (ADR 0010), so the line arrives from a session and never as keys typed into the pane.
 export const CYCLE_SECONDS = 60
@@ -256,7 +268,7 @@ export function due(records: SessionState[], sent: Set<string>, now: Date): Sess
 }
 
 // Each session's record, in session id order, since readdir's order is the filesystem's own (APFS, ext4 and tmpfs each list a folder differently) and the lines a pass queues follow it.
-async function records(dir: string): Promise<SessionState[]> {
+export async function records(dir: string): Promise<SessionState[]> {
   const files = await readdir(dir).catch(() => [] as string[])
   const read = await Promise.all(
     files
@@ -321,11 +333,17 @@ export async function leadName(ops: string, name: string): Promise<string> {
 export const primaryDispatcher = async (ops: string): Promise<string> =>
   dispatcherOf(await rosterAgents(ops), 1)
 
-const rosterAgents = async (ops: string) => {
+export const rosterAgents = async (ops: string) => {
   const roster = (await Bun.file(join(ops, "..", "roster.json"))
     .json()
     .catch(() => null)) as {
-    agents?: { kind?: unknown; name?: unknown; task?: unknown; worker?: unknown }[]
+    agents?: {
+      kind?: unknown
+      name?: unknown
+      priority?: unknown
+      task?: unknown
+      worker?: unknown
+    }[]
   } | null
   return Array.isArray(roster?.agents) ? roster.agents : undefined
 }

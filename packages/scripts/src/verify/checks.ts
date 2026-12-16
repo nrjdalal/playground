@@ -32,14 +32,14 @@ export const fixtureDirOf = (
   )
 }
 
-// 1280 is the narrowest desktop the dashboard promises; 1782×972 is the ui-verify skill's default, so these screenshots pair with the ones a PR already carries.
+// 1280 is the narrowest desktop the dashboard promises; 1366×768 is the ui-verify skill's default, so these screenshots pair with the ones a PR already carries.
 export const VIEWPORTS: Viewport[] = [
   { height: 800, width: 1280 },
-  { height: 972, width: 1782 },
+  { height: 768, width: 1366 },
 ]
 
 // A PR's shots cover a phone too, and each viewport in both themes, so a reviewer sees every surface the change draws.
-export const SHOT_VIEWPORTS: Viewport[] = [...VIEWPORTS, { height: 844, width: 390 }]
+export const SHOT_VIEWPORTS: Viewport[] = [...VIEWPORTS, { height: 896, width: 414 }]
 export const THEMES = ["light", "dark"] as const
 export type Theme = (typeof THEMES)[number]
 
@@ -353,8 +353,12 @@ export class Browser {
     return (await this.run("eval", script)).result as T
   }
 
-  // Signs the browser in through a form posted from the web origin, so its cookie lands as a person's would; it posts from robots.txt, since / goes on to /dashboard, whose first-run pane signs the owner in by itself.
-  async signIn({ api, web }: Target): Promise<void> {
+  // Signs the browser in through a form posted from the web origin, so its cookie lands as a person's would; it posts from robots.txt, since / goes on to /dashboard, whose first-run pane signs the owner in by itself. It warms both pages first (warmSignIn), since a cold /dashboard compile took as long as the whole wait and wedged a cold stack's first check.
+  async signIn(
+    { api, web }: Target,
+    warm: Warm = { done: new Set(), fetch: warmFetch },
+  ): Promise<void> {
+    await warmSignIn(warm, web)
     await this.run("open", `${web}/robots.txt`)
     await this.eval(
       `(() => { const form = Object.assign(document.createElement("form"), { method: "POST", action: ${JSON.stringify(`${api}/api/agents/sign-in-as`)} }); document.body.append(form); form.submit(); return true })()`,
@@ -662,33 +666,57 @@ export const clsChat = async (browser: Browser, { web }: Target): Promise<Result
   return { ...clsResult("/dashboard", "warm", shifts), check }
 }
 
-// Screenshots leave the machine on PRs, so they are taken only on a stack whose dashboard reads the fixture, a made-up machine: a stack that reads the live one (the live dashboard, PLAYGROUND_LIVE_READS, or a person's own clone) shows every real session's name, task and words. The web is asked as well as the API, through its own /api rewrite, since its pages show the API it proxies to, whatever --api names. cls holds to it too, since the live machine's sessions come and go as it loads, and so does send-top, since it types into the dispatcher and writes its reply into the fixture, and send-focus, which sends the dispatcher one message, and slash-menu, which needs the fixture's many skills and types into the dispatcher's box, and reply-focus and aside-bar, which post a card into this checkout's own database, and upload-keep, which uploads a file into the fixture's folder, and stream-renders and typing-lag, which write steps into the fixture's transcripts.
-export const fixtureOnly = async (
+// Screenshots leave the machine on PRs, so they are taken only on a stack whose dashboard reads the fixture, a made-up machine: a stack that reads the live one (the live dashboard, PLAYGROUND_LIVE_READS, or a person's own clone) shows every real session's name, task and words. cls holds to it too, since the live machine's sessions come and go as it loads, and so does send-top, since it types into the dispatcher and writes its reply into the fixture, and send-focus, which sends the dispatcher one message, and slash-menu, which needs the fixture's many skills and types into the dispatcher's box, and reply-focus, which posts a card into this checkout's own database, and upload-keep, which uploads a file into the fixture's folder, and stream-renders and typing-lag, which write steps into the fixture's transcripts.
+export const FIXTURE_CHECKS = [
+  "cls",
+  "reply-focus",
+  "screenshots",
+  "send-focus",
+  "send-top",
+  "slash-menu",
+  "stream-renders",
+  "typing-lag",
+  "upload-keep",
+] as const
+
+const identityOf = (data: Health) => `${data.version} (dashboard: ${data.dashboard ?? "unknown"})`
+
+// Which stack serves and which head it runs, asked before a check reads any page or API answer, so a check never judges a stack it did not mean: the web is asked as well as the API, through its own /api rewrite, since its pages show the API it proxies to, whatever --api names; both must be one stack, at the head --expect names, and a fixture check's must read the fixture.
+export const stackIdentity = async (
   { api, web }: Target,
-  check:
-    | "aside-bar"
-    | "cls"
-    | "reply-focus"
-    | "screenshots"
-    | "send-focus"
-    | "send-top"
-    | "slash-menu"
-    | "stream-renders"
-    | "typing-lag"
-    | "upload-keep" = "screenshots",
+  check: string,
+  { fixture, head }: { fixture: boolean; head: Expectation },
 ): Promise<Result> => {
-  const bases = [...new Set([web, api])]
-  for (const base of bases) {
+  const read: { base: string; data: Health }[] = []
+  for (const base of new Set([web, api])) {
     const data = await readHealth(base)
-    if (typeof data === "string") return fail(check, data)
-    if (data.dashboard !== "fixture") {
+    if (typeof data === "string") return fail("stack", data)
+    read.push({ base, data })
+  }
+  for (const { base, data } of read) {
+    if (fixture && data.dashboard !== "fixture")
       return fail(
-        check,
+        "stack",
         `${base} reports dashboard: ${data.dashboard ?? "unknown"}, not fixture, so its pages show live data; run ${check} only on a fixture stack (a checkout under .claude/worktrees/ or a session with PLAYGROUND_ROLE, or PLAYGROUND_FIXTURE set, with PLAYGROUND_LIVE_READS unset)`,
       )
-    }
   }
-  return pass(check, `${bases.join(" and ")} read the fixture`)
+  const [first, second] = read as [{ base: string; data: Health }, { base: string; data: Health }?]
+  const at = identityOf(first.data)
+  if (second && identityOf(second.data) !== at)
+    return fail(
+      "stack",
+      `${first.base} runs ${at} but ${second.base} runs ${identityOf(second.data)}: --web and --api name two stacks, so pass one stack's web and API`,
+    )
+  if (!versionMatches(first.data.version, head))
+    return fail(
+      "stack",
+      `${first.base} runs ${at}, not ${head.label}. \`bun run dev\` hands the API the sha HEAD had when the stack started, so restart a stack started before ${head.label} was checked out, or name the head another checkout's stack runs with --expect`,
+    )
+  const bases = read.map(({ base }) => base)
+  return pass(
+    "stack",
+    `${bases.join(" and ")} ${bases.length > 1 ? "run" : "runs"} ${at}, as ${head.label} expects`,
+  )
 }
 
 export const LABELS = ["after", "before"] as const
@@ -750,6 +778,12 @@ export const warmUp = async (warm: Warm, web: string, route: string): Promise<vo
   if (warm.done.has(route)) return
   warm.done.add(route)
   await warm.fetch(`${web}${route}`).catch(() => undefined)
+}
+
+// Warms the page a sign-in posts from and /dashboard, where its wait lands, so a cold compile of either never falls inside the sign-in
+export const warmSignIn = async (warm: Warm, web: string): Promise<void> => {
+  await warmUp(warm, web, "/robots.txt")
+  await warmUp(warm, web, "/dashboard")
 }
 
 // Each shot loads its page fresh through a blank page, since an open that changes only the hash keeps the page an earlier shot loaded; a route READY does not name (a session's own page) waits on its data alone; a wait that runs out still takes the shot, and the result names each wait that ran out.

@@ -41,6 +41,24 @@ describe("templateBody", () => {
     expect(templateBody(SKILL_BODY.replace("## TL;DR", "## TLDR"))).toBe(true)
   })
 
+  test("reads a What Matters dropdown's 4-backtick diff fence whole, a bare ``` context line inside it included", () => {
+    const dropdown = [
+      "## What Matters",
+      "",
+      "<details><summary><code>a.md</code>&nbsp; $\\color{green}{\\textsf{+1}}$</summary><p/>",
+      "",
+      "````diff",
+      " ```",
+      "+one line",
+      "````",
+      "",
+      "</details>",
+    ].join("\n")
+    const body = SKILL_BODY.replace("## Evidence", `${dropdown}\n\n## Evidence`)
+    expect(templateBody(body)).toBe(true)
+    expect(bodyRefusal(body)).toBeNull()
+  })
+
   test("refuses a short TL;DR, anything above it, a missing section, or the sections out of order", () => {
     expect(templateBody(SKILL_BODY.replace(" You see one row for each PR.", ""))).toBe(false)
     expect(templateBody(`Outcome: one. Two.\n\n${SKILL_BODY}`)).toBe(false)

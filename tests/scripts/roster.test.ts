@@ -1,4 +1,4 @@
-import { afterAll, describe, expect, test } from "bun:test"
+import { afterAll, afterEach, describe, expect, test } from "bun:test"
 import {
   existsSync,
   mkdirSync,
@@ -616,6 +616,7 @@ describe("unknown keys (#1290)", () => {
       lastReport: "r1",
       lastReportAt: "2026-10-01T00:00:00Z",
       lead: "builder",
+      machine: "pride@spark-bravo",
       memory: "off",
       mode: "prepare",
       owner: "PG-1290",
@@ -1053,6 +1054,38 @@ describe("status", () => {
       "status=ended",
     ])
     expect(agentOf(report.roster, "worker-greed")?.status).toBe("ended")
+  })
+})
+
+// a lead that spawned and briefed a session skipped assign, so its row read starting long after it had reported (#3192).
+describe("a starting row's first report", () => {
+  // the row as spawn.sh's start writes it
+  const spawned = async () => {
+    const config = configWith([])
+    const r = await run(config, ["set", "x7mh4d-worker", "kind=worker", "task=brief.md"])
+    expect(agentOf(r.roster, "x7mh4d-worker")?.status).toBe("starting")
+    return config
+  }
+
+  test.each([
+    ["report", ["report", "x7mh4d-worker", "red test committed"]],
+    ["set eta=", ["set", "x7mh4d-worker", `eta=${inMinutes(60)}`]],
+    ["set lastReport=", ["set", "x7mh4d-worker", "lastReport=PR opened"]],
+  ])("by %s moves it to working", async (_case, args) => {
+    const config = await spawned()
+    const r = await run(config, args)
+    expect(r.code).toBe(0)
+    expect(agentOf(r.roster, "x7mh4d-worker")?.status).toBe("working")
+  })
+
+  test("leaves a row whose session never came up at starting, and a status the call gives wins", async () => {
+    const config = await spawned()
+    const title = await run(config, ["set", "x7mh4d-worker", "title=Export fix"])
+    expect(agentOf(title.roster, "x7mh4d-worker")?.status).toBe("starting")
+    const waiting = await run(config, ["report", "x7mh4d-worker", "at a prompt", "status=waiting"])
+    expect(agentOf(waiting.roster, "x7mh4d-worker")?.status).toBe("waiting")
+    const later = await run(config, ["report", "x7mh4d-worker", "still at it"])
+    expect(agentOf(later.roster, "x7mh4d-worker")?.status).toBe("waiting")
   })
 })
 
@@ -1529,6 +1562,47 @@ describe("holders", () => {
     expect(bytes(config)).toBe(before)
   })
 
+  // PG-3214: a checker's row can hold an extension repo's PR, and a bare number read as the factory repo's alone exited 1 there, which frees a clone that PR still holds
+  test("a bare number counts a live row holding that PR on any repo, an extension repo's included, naming each row", async () => {
+    const config = configWith([
+      ...rows,
+      {
+        name: "m4t8kq-reviewer",
+        pr: "https://github.com/acme/ext/pull/27",
+        status: "working",
+        task: "t",
+      },
+      {
+        name: "p6v3hd-reviewer",
+        prs: ["https://github.com/other/tools/pull/27"],
+        status: "waiting",
+        task: "t",
+      },
+      {
+        name: "w9c2rn-reviewer",
+        pr: "https://github.com/acme/ext/pull/27",
+        status: "ended",
+        task: "t",
+      },
+    ])
+    const before = bytes(config)
+    for (const pr of ["27", "#27"]) {
+      const r = await run(config, ["holders", pr])
+      expect([r.code, r.out.split("\n").filter(Boolean)]).toEqual([
+        0,
+        ["m4t8kq-reviewer", "p6v3hd-reviewer"],
+      ])
+    }
+    const url = await run(config, ["holders", "https://github.com/acme/ext/pull/27"])
+    expect([url.code, url.out.split("\n").filter(Boolean)]).toEqual([0, ["m4t8kq-reviewer"]])
+    const factory = await run(config, ["holders", "7"])
+    expect([factory.code, factory.out.split("\n").filter(Boolean)]).toEqual([
+      0,
+      ["k3m9px-reviewer", "q8r2tx-reviewer"],
+    ])
+    expect(bytes(config)).toBe(before)
+  })
+
   test("a roster that does not read exits 2, never 1, so a bad read never frees a clone", async () => {
     const missing = await run(configWith(null), ["holders", "7"])
     expect([missing.code, missing.out, missing.roster]).toEqual([2, "", null])
@@ -1678,6 +1752,9 @@ describe("restore points", () => {
 // The write lock, which serialises two roster writes so neither drops the other (#2966).
 const lockPathFor = (config: string) => join(config, "playground", "roster.json.lock")
 const isoNow = (): string => new Date().toISOString().replace(/\.\d{3}Z$/, "Z")
+// The sets still running, which each row's end stops by their own handles, and a count of ended rows, which a row's loop holds against its own start, so a row that times out leaves no set running and no later round asserting, even once the next row has begun.
+const lockSets = new Set<Bun.Subprocess>()
+let lockRowsEnded = 0
 const lockSet = async (
   config: string,
   name: string,
@@ -1692,17 +1769,26 @@ const lockSet = async (
     stderr: "pipe",
     stdout: "pipe",
   })
+  lockSets.add(proc)
   const code = await proc.exited
+  lockSets.delete(proc)
   return { code, err: await new Response(proc.stderr).text() }
 }
 
 describe("the write lock (#2966)", () => {
+  afterEach(() => {
+    lockRowsEnded++
+    for (const proc of lockSets) proc.kill()
+  })
+
   // Two sets on two rows, launched before either is awaited, so both load the same file and race; each round's times are distinct, so a lost change shows on read-back.
+  // Its limit of 250 s is its work, 50 rounds of the lock's 5 s wait at most, where 30 s ran out at load5 about 30; not timeout 0, since then an earlier row's spent timer ends this row's sets (oven-sh/bun#50348, measured).
   test("fifty rounds of two overlapping sets each keep both updates", async () => {
     const config = configWith([
       { kind: "worker", name: "lock-r0", role: "worker", status: "working", task: "t" },
       { kind: "worker", name: "lock-r1", role: "worker", status: "working", task: "t" },
     ])
+    const ended = lockRowsEnded
     let losing = 0
     for (let round = 0; round < 50; round++) {
       const a = inMinutes(60 + round)
@@ -1711,6 +1797,7 @@ describe("the write lock (#2966)", () => {
         lockSet(config, "lock-r0", a),
         lockSet(config, "lock-r1", b),
       ])
+      if (lockRowsEnded !== ended) return
       expect(r0.code).toBe(0)
       expect(r1.code).toBe(0)
       const roster = JSON.parse(
@@ -1719,7 +1806,7 @@ describe("the write lock (#2966)", () => {
       if (agentOf(roster, "lock-r0")?.eta !== a || agentOf(roster, "lock-r1")?.eta !== b) losing++
     }
     expect(losing).toBe(0)
-  })
+  }, 250_000)
 
   // A lock whose pid is gone is stale, so the next write takes it over, says so on stderr and leaves none behind; the pid is above every system's pid limit, so no process can hold it (.agents/testing.md's Traps).
   test("a lock left by a process that is gone is taken over, saying so on stderr", async () => {

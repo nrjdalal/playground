@@ -5,6 +5,7 @@ import { atHead, verdictsOf, type GateName, type Verdict } from "@packages/confi
 import { newUserFiles } from "../new-user-gate/paths"
 import { bodyRefusal } from "./body"
 import type { Lost } from "./lost"
+import { type Reviewed, reviewedRefusal } from "./reviewed"
 
 export { atHead, verdictOf, verdictsOf } from "@packages/config/verdicts"
 export type { GateName, Verdict } from "@packages/config/verdicts"
@@ -57,7 +58,7 @@ export type PrFacts = {
   head: string
   // Why held-prs.json holds the PR, or null when it is not held.
   held: string | null
-  // The PR's label names; a `ship-now` one sends Ops the ship-now line once it merges, where shipNowLine ships it; absent only in a test.
+  // The PR's label names; a `ship-now` one sends Ops the ship-now line once it merges, where shipNowLine ships it, on the install factory.shipper names (any, while it is empty); absent only in a test.
   labels?: string[]
   // The lines canary added that a merge of canary into the PR dropped from git's own merge and the squash still lacks, or why they could not be read (lostLines).
   lost: Lost
@@ -68,8 +69,12 @@ export type PrFacts = {
   parents?: { n: number; state: string }[]
   // Each path the diff deletes a line from, and each renamed file's old path, from the same files read; left out in a test, which skips the checks gate.
   removed?: string[]
+  // Each renamed file's old path to its new one, from the same files read; the checks gate counts a 5/5 naming the new path as naming the old.
+  renamed?: Record<string, string>
   // The pr template's own placeholders, read at the head, which the body gate refuses in the body's prose; left out in a test, which skips that check.
   placeholders?: string[]
+  // The review threads and CodeRabbit's status at the head (reviewedOf), which the threads gate reads; left out in a test, which skips that gate.
+  reviewed?: Reviewed
   state: string
   // The PR's title, whose fix( opening ships a ship-now PR (shipNowLine); absent only in a test.
   title?: string
@@ -393,7 +398,7 @@ export const CHECK_CODE = [
   ".github/workflows/",
   ...GATE_CODE,
   "tests/scripts/hooks/fixtures/refused-forms.ts",
-  "tests/scripts/hooks/refused-forms.test.ts",
+  "tests/scripts/hooks/refused-forms/",
 ]
 const under = (path: string, entry: string) =>
   entry.endsWith("/") ? path.startsWith(entry) : path === entry || path.startsWith(`${entry}/`)
@@ -410,7 +415,7 @@ export const checkChangesOf = (files: string[], removed: string[]): string[] =>
     ]),
   ].sort()
 
-// Pure: the checks gate, since a change can never edit the check that judges it unseen: a PR changing one merges only once its 5/5 at the head names each such path in a `Reviewed check change: <path>` line; null where the facts read no removed list.
+// Pure: the checks gate, since a change can never edit the check that judges it unseen: a PR changing one merges only once its 5/5 at the head names each such path in a `Reviewed check change: <path>` line, a line naming a renamed check's new path naming its old one too; null where the facts read no removed list.
 function checksGate(facts: PrFacts): Gate | null {
   if (!facts.removed) return null
   const changes = checkChangesOf(facts.files, facts.removed)
@@ -420,11 +425,15 @@ function checksGate(facts: PrFacts): Gate | null {
   const named = new Set(
     review?.pass ? [...review.body.matchAll(REVIEWED_CHANGE)].map((line) => line[1]) : [],
   )
-  const missing = changes.filter((path) => !named.has(path))
+  const renamed = facts.renamed ?? {}
+  const missing = changes.filter((path) => !named.has(path) && !named.has(renamed[path] ?? ""))
+  const unnamed = missing.map((path) =>
+    renamed[path] ? `${path} (renamed to ${renamed[path]}, which names it)` : path,
+  )
   return missing.length === 0
     ? { detail: `its 5/5 names each check change: ${changes.join(", ")}`, name: "checks", ok: true }
     : {
-        detail: `the PR changes a check that judges it (${changes.join(", ")}): its 5/5 at ${facts.head.slice(0, 7)} does not name ${missing.join(", ")} in a \`Reviewed check change: <path>\` line`,
+        detail: `the PR changes a check that judges it (${changes.join(", ")}): its 5/5 at ${facts.head.slice(0, 7)} does not name ${unnamed.join(", ")} in a \`Reviewed check change: <path>\` line`,
         name: "checks",
         ok: false,
       }
@@ -445,7 +454,9 @@ export function gatesOf(facts: PrFacts, { gitGuardian, outsideAuthor }: GateOpti
       ok: facts.held === null,
     },
     {
-      detail: facts.draft ? "the PR is a draft; mark it ready first" : "ready for review",
+      detail: facts.draft
+        ? `the PR is a draft; mark it ready first with bun run pr:ready ${facts.n}`
+        : "ready for review",
       name: "ready",
       ok: !facts.draft,
     },
@@ -473,6 +484,14 @@ export function gatesOf(facts: PrFacts, { gitGuardian, outsideAuthor }: GateOpti
       why
         ? { detail: `${why}; fix the body (no push)`, name: "body", ok: false }
         : { detail: "the PR template", name: "body", ok: true },
+    )
+  }
+  if (facts.reviewed) {
+    const why = reviewedRefusal(facts.reviewed)
+    gates.push(
+      why
+        ? { detail: why, name: "threads", ok: false }
+        : { detail: "every review thread resolved", name: "threads", ok: true },
     )
   }
   gates.push(reviewGate(facts))

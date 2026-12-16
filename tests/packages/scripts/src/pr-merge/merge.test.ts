@@ -1,4 +1,4 @@
-import { afterAll, afterEach, describe, expect, test } from "bun:test"
+import { afterAll, afterEach, describe, expect, spyOn, test } from "bun:test"
 import {
   existsSync,
   mkdirSync,
@@ -29,11 +29,16 @@ import {
   type Run,
   type RunResult,
 } from "../../../../../packages/scripts/src/pr-merge/merge"
+import {
+  readShipNowSeen,
+  shipNowSeenPath,
+  thisMachine,
+} from "../../../../../packages/scripts/src/pr-merge/ship-marker"
 import "./scratch-config"
 import { withGhDown } from "../../../../gh-down"
 import { storeWith } from "../../../../scripts/hooks/render-set"
 import { PR_TEMPLATE, SKILL_BODY } from "./bodies"
-import { greenChecks } from "./suite"
+import { greenChecks, reviewedAnswer } from "./suite"
 
 const HEAD = "69a6a4c5e6caf46c4abda6a89de4ce6f3b309e88"
 const CANARY = "6f3db1ea4cb7ea4072e0d5454da0026c89635cab"
@@ -127,6 +132,13 @@ const GUARDIAN = { name: "GitGuardian Security Checks" }
 const GUARDIAN_PASSED = { ...GUARDIAN, conclusion: "SUCCESS", status: "COMPLETED" }
 const GUARDIAN_RUNNING = { ...GUARDIAN, conclusion: "", status: "IN_PROGRESS" }
 
+// No ship marker on GitHub: the variable's read answers 404.
+const NO_MARKER: RunResult = { code: 1, stderr: "gh: Not Found (HTTP 404)", stdout: "" }
+const markerOf = (machine: string, ago: number): RunResult =>
+  ok(
+    `${JSON.stringify({ machine, since: new Date(Date.now() - ago).toISOString(), version: "v0.0.170" })}\n`,
+  )
+
 // A stubbed gh: each call's arguments are recorded, and the merge's answers come from `merges` in order.
 function stub({
   aheadBy = "0",
@@ -138,9 +150,11 @@ function stub({
   comments = PASSING,
   files = ["AGENTS.md", "packages/scripts/src/ship/cli.ts"],
   labels = [] as string[],
+  marker = NO_MARKER,
   merges = [ok("")],
   parents = {},
   stateAfter = ["MERGED"],
+  threads = 0,
   title = "feat(PG-112): x",
   viewBody,
 }: {
@@ -153,9 +167,11 @@ function stub({
   ready?: RunResult
   files?: string[]
   labels?: string[]
+  marker?: RunResult
   merges?: RunResult[]
   parents?: Record<number, RunResult>
   stateAfter?: string[]
+  threads?: number
   title?: string
   viewBody?: string
 } = {}) {
@@ -184,9 +200,11 @@ function stub({
         }),
       )
     }
+    if (joined.includes("/actions/variables/SHIP_MARKER")) return marker
     if (joined.includes("/files")) return ok(files.map((file) => `${file}\n`).join(""))
     if (joined.includes("/comments")) return ok(comments)
     if (joined.includes("/compare/") && joined.includes("...canary")) return ok(aheadBy)
+    if (joined.startsWith("api graphql")) return ok(reviewedAnswer(HEAD, threads))
     if (joined.startsWith("pr comment")) return ok("")
     if (joined.startsWith("pr ready")) return ready
     if (joined.startsWith("pr view") && joined.includes("--json body")) return ok(body)
@@ -209,6 +227,16 @@ const readies = (calls: string[][]) =>
   calls.filter((args) => args[0] === "pr" && args[1] === "ready")
 
 describe("prMerge", () => {
+  // pr:merge had no thread gate, so merge-on-ready marked a draft ready and merged it with a thread open (#3604).
+  test("an open review thread refuses at the threads gate: no ready mark, no merge", async () => {
+    const { calls, run } = stub({ draft: true, threads: 1 })
+    const outcome = await prMerge(112, { repo: REPO }, run, local())
+    expect(outcome.kind).toBe("refused")
+    expect(outcome.gates.find((gate) => gate.name === "threads")).toMatchObject({ ok: false })
+    expect(readies(calls)).toEqual([])
+    expect(merges(calls)).toEqual([])
+  })
+
   test("merges a PR that passed every gate, at exactly its head, and returns the merge SHA", async () => {
     const { calls, run } = stub()
     const outcome = await prMerge(112, { repo: REPO }, run, local())
@@ -344,6 +372,87 @@ describe("prMerge", () => {
     expect(outcome).toMatchObject({ kind: "merged" })
   })
 
+  // a second install merges into canary while the shipping install ships, so the ship marker on GitHub holds its merges too (#2765)
+  test("another machine's standing ship marker holds a PR at 5/5 with green checks, naming that machine; one past its lapse merges", async () => {
+    const standing = stub({ marker: markerOf("that-box", 60_000) })
+    const outcome = await prMerge(112, { repo: REPO }, standing.run, local())
+    expect(outcome.kind).toBe("refused")
+    expect(outcome.gates.find((gate) => gate.name === "held")).toMatchObject({
+      detail: expect.stringContaining("that-box is shipping v0.0.170"),
+      ok: false,
+    })
+    expect(merges(standing.calls)).toEqual([])
+    const lapsed = stub({ marker: markerOf("that-box", FREEZE_LAPSE_MS + 60_000) })
+    expect(await prMerge(112, { repo: REPO }, lapsed.run, local())).toMatchObject({
+      kind: "merged",
+    })
+  })
+
+  test("a PR on a repo other than factory.repo reads no ship marker, which the freeze sets on the factory's repository alone", async () => {
+    const other = stub({
+      marker: {
+        code: 1,
+        stderr: "gh: You must have repository read permissions (HTTP 403)",
+        stdout: "",
+      },
+    })
+    expect(await prMerge(112, { repo: "acme/other" }, other.run, local())).toMatchObject({
+      kind: "merged",
+    })
+    expect(other.calls.filter((args) => args.join(" ").includes("/actions/variables/"))).toEqual([])
+  })
+
+  test("a ship marker read that fails for any reason but a 404 holds the merge, naming why", async () => {
+    const failing = stub({
+      marker: {
+        code: 1,
+        stderr: "gh: Resource not accessible by integration (HTTP 403)",
+        stdout: "",
+      },
+    })
+    const outcome = await prMerge(112, { repo: REPO }, failing.run, local())
+    expect(outcome.gates.find((gate) => gate.name === "held")).toMatchObject({
+      detail: expect.stringContaining("HTTP 403"),
+      ok: false,
+    })
+    expect(merges(failing.calls)).toEqual([])
+  })
+
+  test("a ship-now merge on an install factory.shipper does not name sends Ops nothing and prints that the shipping install ships it", async () => {
+    const sent: string[] = []
+    const printed = spyOn(console, "error").mockImplementation(() => {})
+    try {
+      const labelled = stub({ labels: ["ship-now"], title: "fix(PG-112): x" })
+      expect(
+        await prMerge(112, { repo: REPO }, labelled.run, {
+          ...local(),
+          shipNow: async (line) => void sent.push(line),
+          shipper: "that-box",
+        }),
+      ).toMatchObject({ kind: "merged" })
+      expect(sent).toEqual([])
+      expect(printed.mock.calls.map((call) => String(call[0]))).toContainEqual(
+        expect.stringContaining("that-box ships it"),
+      )
+    } finally {
+      printed.mockRestore()
+    }
+  })
+
+  test("a ship-now merge on the named install sends its line and records the PR in the seen file the sweep reads", async () => {
+    const sent: string[] = []
+    const labelled = stub({ labels: ["ship-now"], title: "fix(PG-112): x" })
+    expect(
+      await prMerge(112, { repo: REPO }, labelled.run, {
+        ...local(),
+        shipNow: async (line) => void sent.push(line),
+        shipper: thisMachine(),
+      }),
+    ).toMatchObject({ kind: "merged" })
+    expect(sent).toHaveLength(1)
+    expect(await readShipNowSeen(shipNowSeenPath())).toContain(112)
+  })
+
   test("a compare answer that is not a count refuses, never reading as up to date", async () => {
     for (const aheadBy of ["", "null", " "]) {
       const { calls, run } = stub({ aheadBy })
@@ -440,6 +549,17 @@ describe("prMerge", () => {
     )
   })
 
+  test("a renamed check, read from the files call's previous path, merges once its 5/5 names the new path alone", async () => {
+    const old = "tests/scripts/hooks/refused-forms/harness.ts"
+    const moved = "tests/scripts/hooks/refused-forms/run.ts"
+    const named = comment(
+      `## ReviewBot · round 1: 5/5 at 69a6a4c · 0 blocking\n\nReviewed check change: \`${moved}\``,
+      "2026-10-06T19:00:00Z",
+    )
+    const passed = stub({ comments: named, files: [`${moved}\t${old}\t3`] })
+    expect((await prMerge(112, { repo: REPO }, passed.run, local())).kind).toBe("merged")
+  })
+
   test("refuses a PR the held list names, saying why, and never calls gh pr merge", async () => {
     writeFileSync(HELD, JSON.stringify({ held: { [`${REPO}#112`]: "held for Merritt's notes" } }))
     try {
@@ -451,6 +571,24 @@ describe("prMerge", () => {
         ok: false,
       })
       expect(merges(calls)).toEqual([])
+    } finally {
+      rmSync(HELD, { force: true })
+    }
+  })
+
+  test('a "<repo>#*" hold refuses a PR on that repo the list does not name, giving its reason, while another repo\'s merges', async () => {
+    writeFileSync(HELD, JSON.stringify({ held: { [`${REPO}#*`]: "merges only by hand" } }))
+    try {
+      const { calls, run } = stub()
+      const outcome = await prMerge(112, { repo: REPO }, run, local())
+      expect(outcome.kind).toBe("refused")
+      expect(outcome.gates.filter((gate) => !gate.ok)).toEqual([
+        { detail: "merges only by hand", name: "held", ok: false },
+      ])
+      expect(merges(calls)).toEqual([])
+      writeFileSync(HELD, JSON.stringify({ held: { "acme/starter#*": "merges only by hand" } }))
+      const twin = stub()
+      expect((await prMerge(112, { repo: REPO }, twin.run, local())).kind).toBe("merged")
     } finally {
       rmSync(HELD, { force: true })
     }
@@ -566,6 +704,21 @@ describe("a hold written after the gates are read", () => {
     expect(outcome.kind).toBe("refused")
     expect(outcome.gates.find((gate) => gate.name === "held")).toMatchObject({
       detail: "read again before the merge: held for the ship",
+      ok: false,
+    })
+    expect(merges(calls)).toEqual([])
+  })
+
+  test('a "<repo>#*" hold written during the type check refuses at the re-read and never calls gh pr merge', async () => {
+    const { calls, run } = stub()
+    const outcome = await prMerge(
+      112,
+      { repo: REPO },
+      run,
+      holdingDuringTypes(JSON.stringify({ held: { [`${REPO}#*`]: "merges only by hand" } })),
+    )
+    expect(outcome.gates.find((gate) => gate.name === "held")).toMatchObject({
+      detail: "read again before the merge: merges only by hand",
       ok: false,
     })
     expect(merges(calls)).toEqual([])

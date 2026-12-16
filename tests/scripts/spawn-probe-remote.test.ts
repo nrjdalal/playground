@@ -89,24 +89,49 @@ const key = (home: string) => {
 const probe = ["probe", "probe-far", OLD.ops, "b.md"]
 const ssh = ["--ssh", "pride@spark-bravo", "--key", "{home}/key"]
 
-describe("--remote-control and --ssh are a probe's start alone", () => {
-  test.each([
-    ["--remote-control", ["--remote-control", "rc-a"]],
-    ["--ssh", ssh],
-    ["--key", ["--key", "{home}/key"]],
-  ])("%s is refused in every mode but probe, naming the flag and the mode", async (flag, words) => {
+describe("--remote-control is a probe's start alone, and --ssh a probe's or a worker's", () => {
+  const modes = [
+    ["runner", ["runner", "runner-calm-heron", "b.md"]],
+    ["column", ["column", "probe", "probe-x", "worker-y", "w1:p2", "b.md"]],
+    ["resume", ["resume", OLD.ops, root, "a7e37f18-1fa1-4cb2-a26e-4ff414fd4b27"]],
+  ] as const
+  test("--remote-control is refused in every mode but probe, naming the flag and the mode", async () => {
     for (const [mode, args] of [
       ["worker", ["worker", "worker-brave-otter", "b.md"]],
-      ["runner", ["runner", "runner-calm-heron", "b.md"]],
-      ["column", ["column", "probe", "probe-x", "worker-y", "w1:p2", "b.md"]],
-      ["resume", ["resume", OLD.ops, root, "a7e37f18-1fa1-4cb2-a26e-4ff414fd4b27"]],
+      ...modes,
     ] as const) {
-      const r = await spawn([...args, ...words], [], {}, undefined, undefined, key)
+      const r = await spawn(
+        [...args, "--remote-control", "rc-a"],
+        [],
+        {},
+        undefined,
+        undefined,
+        key,
+      )
       expect(r.code).toBe(2)
-      expect(r.err).toContain(`${flag} is for a probe's start (spawn.sh probe), not a ${mode}'s`)
+      expect(r.err).toContain(
+        `--remote-control is for a probe's start (spawn.sh probe), not a ${mode}'s`,
+      )
       expect(placing(r)).toEqual([])
     }
   })
+
+  test.each([
+    ["--ssh", ssh],
+    ["--key", ["--key", "{home}/key"]],
+  ])(
+    "%s is refused in every mode but probe and worker, naming the flag and the mode",
+    async (flag, words) => {
+      for (const [mode, args] of modes) {
+        const r = await spawn([...args, ...words], [], {}, undefined, undefined, key)
+        expect(r.code).toBe(2)
+        expect(r.err).toContain(
+          `${flag} is for a probe's or a worker's start (spawn.sh probe or worker), not a ${mode}'s`,
+        )
+        expect(placing(r)).toEqual([])
+      }
+    },
+  )
 })
 
 describe("--remote-control warns where Remote Control forms no link, a start on a token", () => {
@@ -322,7 +347,9 @@ describe("an --ssh probe's load and memory gates read its target, through the Sy
       cores: 20,
       free: 80,
       host: target,
+      load1: 0.5,
       load5: 0.6,
+      load_gate: 0.6,
       starts: 0,
     })
   })
@@ -337,7 +364,9 @@ describe("an --ssh probe's load and memory gates read its target, through the Sy
       far(),
     )
     expect(r.code).toBe(1)
-    expect(r.err).toContain("the load gate holds it: max(load1, load5) is 30.00 and 0 started")
+    expect(r.err).toContain(
+      "the load gate holds it: max(load1, load5) is 30.00 (load1 30.00, load5 30.00) and 0 started",
+    )
     expect(r.err).toContain(`the 20 cores on ${target}`)
     expect(placing(r)).toEqual([])
   })
@@ -352,7 +381,7 @@ describe("an --ssh probe's load and memory gates read its target, through the Sy
       far(),
     )
     expect(r.code).toBe(1)
-    expect(r.err).toContain("max(load1, load5) is 0.60 and 25 started")
+    expect(r.err).toContain("max(load1, load5) is 0.60 (load1 0.50, load5 0.60) and 25 started")
     const here = await spawn(probe, [], { CAPACITY_JSONL: recent(25, { host: target }) })
     expect(here.code).toBe(0)
     expect(capacityLog(here).at(-1).readings).toMatchObject({ starts: 0 })
@@ -564,8 +593,7 @@ describe("restore and resume leave a remote probe down", () => {
       }
       transcript(home, sid)
     })
-    const reason =
-      "it started with --ssh or --remote-control, a probe's start alone, so restore leaves it down"
+    const reason = "it started as a probe with --ssh or --remote-control, so restore leaves it down"
     expect(r.out).toBe(`skipped probe-far: ${reason}\nskipped probe-rc: ${reason}\n`)
     expect(placing(r)).toEqual([])
   })

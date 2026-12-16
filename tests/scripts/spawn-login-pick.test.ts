@@ -2,13 +2,13 @@ import { describe, expect, setDefaultTimeout, test } from "bun:test"
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 
+import { hostedLogin } from "../../api/hono/src/lib/dashboard/seat-login"
 import {
   capacityLog,
   execLine,
   herdrPin,
   launchOf,
   minutesAgo,
-  offUntilUtc,
   placing,
   resumeFile,
   root,
@@ -36,7 +36,7 @@ describe("the capacity gate refuses and spawns nothing", () => {
     const r = await spawn(
       ["worker", "worker-brave-otter", "b.md"],
       [],
-      { PACE_OFF_UNTIL: offUntilUtc, USAGE_JSON: weekAt(98) },
+      { USAGE_JSON: weekAt(98) },
       script,
       undefined,
       loginFiles({
@@ -77,6 +77,73 @@ describe("the capacity gate refuses and spawns nothing", () => {
     expect(launchOf(r)).not.toContain("CLAUDE_CODE_OAUTH_TOKEN")
   })
 
+  // A bare start spends usage.accounts in its order: the first listed login with room, over a fresher one and over the split, so one account is spent before the next.
+  const ordered = JSON.stringify({
+    "usage.accounts": [
+      { email: "blue@example.com" },
+      { email: "co@example.com" },
+      { label: "zai", provider: "glm" },
+    ],
+  })
+  test.each([
+    ["the first listed login with room", 99, "blue@example.com", "99% (usage-blue.json)"],
+    [
+      "the next listed login once the first is at 100%",
+      100,
+      "co@example.com",
+      "10% (usage-co.json)",
+    ],
+  ])("a bare spawn starts on %s, past the split", async (_, blueWeek, on, week) => {
+    const r = await spawn(
+      ["runner", "runner-calm-heron", "b.md"],
+      [],
+      { SETTINGS_JSON: ordered, USAGE_JSON: weekAt(100) },
+      script,
+      undefined,
+      (h) => {
+        loginFiles({
+          "usage-blue.json": login("blue@example.com", blueWeek),
+          "usage-co.json": login("co@example.com", 10),
+        })(h)
+        splitFiles({ "co@example.com": 1 })(h)
+      },
+    )
+    expect(r.code).toBe(0)
+    expect(r.out).toContain(
+      `no --account, so it starts on ${on}, the first login in usage.accounts with room: its week is at ${week}`,
+    )
+    expect(launchOf(r)).toContain(`-a ${on} -w`)
+  })
+
+  // An own account (the Own account switch, `own` on its row) is spent last: the order pick passes over it while a listed login without `own` has room.
+  const ownFirst = JSON.stringify({
+    "usage.accounts": [
+      { email: "blue@example.com", own: true },
+      { email: "co@example.com" },
+      { label: "zai", provider: "glm" },
+    ],
+  })
+  test.each([
+    ["the next listed login, past an own account listed first", 10, "co@example.com", "10%"],
+    ["the own account once every other listed login is at 100%", 100, "blue@example.com", "50%"],
+  ])("a bare spawn starts on %s", async (_, coWeek, on, week) => {
+    const r = await spawn(
+      ["runner", "runner-calm-heron", "b.md"],
+      [],
+      { SETTINGS_JSON: ownFirst, USAGE_JSON: weekAt(100) },
+      script,
+      undefined,
+      loginFiles({
+        "usage-blue.json": login("blue@example.com", 50),
+        "usage-co.json": login("co@example.com", coWeek),
+      }),
+    )
+    expect(r.code).toBe(0)
+    expect(r.out).toContain(
+      `no --account, so it starts on ${on}, the first login in usage.accounts with room: its week is at ${week}`,
+    )
+  })
+
   // a bare spawn follows login-flip.json's account split, by smooth weighted round robin over split-picks.json's credits
   const splitFiles =
     (shares: Record<string, number>, credit?: Record<string, number>, age = 0) =>
@@ -94,7 +161,7 @@ describe("the capacity gate refuses and spawns nothing", () => {
     const r = await spawn(
       ["worker", "worker-brave-otter", "b.md"],
       [],
-      { PACE_OFF_UNTIL: offUntilUtc },
+      {},
       script,
       undefined,
       (h) => {
@@ -121,7 +188,7 @@ describe("the capacity gate refuses and spawns nothing", () => {
     const r = await spawn(
       ["worker", "worker-brave-otter", "b.md"],
       [],
-      { PACE_OFF_UNTIL: offUntilUtc },
+      {},
       script,
       undefined,
       (h) => {
@@ -143,7 +210,7 @@ describe("the capacity gate refuses and spawns nothing", () => {
     const r = await spawn(
       ["worker", "worker-brave-otter", "b.md"],
       [],
-      { PACE_OFF_UNTIL: offUntilUtc },
+      {},
       script,
       undefined,
       (h) => {
@@ -180,7 +247,7 @@ describe("the capacity gate refuses and spawns nothing", () => {
     weekReset: Date.now() / 1000 + 5 * 86_400,
   })
 
-  test("a bare spawn whose own login is over its pace starts on an account login-flip probes, by its share in the split (#85)", async () => {
+  test("a bare spawn starts on an account login-flip probes, by its share in the split (#85)", async () => {
     const r = await spawn(
       ["worker", "worker-brave-otter", "b.md"],
       [],
@@ -196,12 +263,12 @@ describe("the capacity gate refuses and spawns nothing", () => {
     expect(launchOf(r)).toContain("-a probed@example.com -w")
   })
 
-  test("a probed reading with no 5-hour window passes on its week, and one whose 5-hour window is at 95% does not (#85)", async () => {
+  test("a probed reading with no 5-hour window passes on its week, and one whose 5-hour window is at 100% does not (#85)", async () => {
     const run = (five: number | null) =>
       spawn(
         ["worker", "worker-brave-otter", "b.md"],
         [],
-        { USAGE_JSON: weekAt(98) },
+        { USAGE_JSON: weekAt(100) },
         script,
         undefined,
         probedFiles(
@@ -218,14 +285,14 @@ describe("the capacity gate refuses and spawns nothing", () => {
     const none = await run(null)
     expect(none.code).toBe(0)
     expect(launchOf(none)).toContain("-a probed@example.com -w")
-    expect((await run(95)).code).not.toBe(0)
+    expect((await run(100)).code).not.toBe(0)
   })
 
   test("a probed reading 60 minutes old is not followed, and the refusal names its age (#85)", async () => {
     const r = await spawn(
       ["worker", "worker-brave-otter", "b.md"],
       [],
-      { USAGE_JSON: weekAt(98) },
+      { USAGE_JSON: weekAt(100) },
       script,
       undefined,
       probedFiles({ "probed@example.com": probed(20, 61) }, { "probed@example.com": 0.5 }),
@@ -258,11 +325,11 @@ describe("the capacity gate refuses and spawns nothing", () => {
     const r = await spawn(
       ["worker", "worker-brave-otter", "b.md"],
       [],
-      { PACE_OFF_UNTIL: offUntilUtc, USAGE_JSON: weekAt(98) },
+      { USAGE_JSON: weekAt(100) },
       script,
       undefined,
       loginFiles({
-        "usage-spare.json": login("spare@example.com", 99),
+        "usage-spare.json": login("spare@example.com", 100),
         "usage-nd941z.json": login("quilla@example.net", 30, minutesAgo(75)),
       }),
     )
@@ -270,8 +337,8 @@ describe("the capacity gate refuses and spawns nothing", () => {
     expect(placing(r)).toEqual([])
     for (const fragment of [
       "the usage gate holds it: every login is over it:",
-      "quilla@example.org (usage.json): the week is at 98% (usage.json seven_day.used_percentage)",
-      "spare@example.com (usage-spare.json): the week is at 99% (usage-spare.json seven_day.used_percentage)",
+      "quilla@example.org (usage.json): the week is at 100% (usage.json seven_day.used_percentage)",
+      "spare@example.com (usage-spare.json): the week is at 100% (usage-spare.json seven_day.used_percentage)",
       "quilla@example.net (usage-nd941z.json): usage-nd941z.json was written 75 minutes ago (writtenAt), 60 is its limit",
     ])
       expect(r.err).toContain(fragment)
@@ -282,7 +349,7 @@ describe("the capacity gate refuses and spawns nothing", () => {
     const r = await spawn(
       ["resume", "worker-brave-otter", root],
       [],
-      { PACE_OFF_UNTIL: offUntilUtc, USAGE_JSON: weekAt(98) },
+      { USAGE_JSON: weekAt(98) },
       script,
       { name: "worker-brave-otter", backend: "claude" },
       loginFiles({ "usage-nd941z.json": login("quilla@example.net", 30) }),
@@ -298,7 +365,7 @@ describe("the capacity gate refuses and spawns nothing", () => {
     const r = await spawn(
       ["worker", "worker-x", "b.md", "--runtime", "herdr"],
       [],
-      { PACE_OFF_UNTIL: offUntilUtc, USAGE_JSON: weekAt(98) },
+      { USAGE_JSON: weekAt(98) },
       script,
       undefined,
       (home) => {
@@ -334,7 +401,7 @@ describe("the capacity gate refuses and spawns nothing", () => {
     },
   )
 
-  test("an --account whose week reads under 100% still starts, the pace left to its own login", async () => {
+  test("an --account whose week reads under 100% still starts", async () => {
     const r = await spawn(
       ["worker", "worker-brave-otter", "b.md", "--account", "quilla@example.net"],
       [],
@@ -418,14 +485,14 @@ describe("the capacity gate refuses and spawns nothing", () => {
     const r = await spawn(
       ["worker", "worker-brave-otter", "b.md"],
       [],
-      { PACE_OFF_UNTIL: offUntilUtc, USAGE_JSON: weekAt(98) },
+      { USAGE_JSON: weekAt(100) },
       script,
       undefined,
       loginFiles({ "usage-quilla.json": login("quilla@example.org", 10) }),
     )
     expect(r.code).not.toBe(0)
     expect(r.err).toContain(
-      "the usage gate holds it: the week is at 98% (usage.json seven_day.used_percentage)",
+      "the usage gate holds it: the week is at 100% (usage.json seven_day.used_percentage)",
     )
   })
 
@@ -448,7 +515,6 @@ describe("the capacity gate refuses and spawns nothing", () => {
       [],
       {
         CLAUDE_JSON: ownLogin,
-        PACE_OFF_UNTIL: offUntilUtc,
         USAGE_JSON: factoryUsage(53),
       },
       script,
@@ -476,17 +542,16 @@ describe("the capacity gate refuses and spawns nothing", () => {
       [],
       {
         CLAUDE_JSON: ownLogin,
-        PACE_OFF_UNTIL: offUntilUtc,
-        USAGE_JSON: factoryUsage(99),
+        USAGE_JSON: factoryUsage(100),
       },
       script,
       undefined,
-      storedLogin("own@example.com", 98),
+      storedLogin("own@example.com", 100),
     )
     expect(r.code).not.toBe(0)
     expect(placing(r)).toEqual([])
     expect(r.err).toContain(
-      "own@example.com (stored-login.json): the week is at 98% (ops/usage/stored-login.json seven_day.used_percentage)",
+      "own@example.com (stored-login.json): the week is at 100% (ops/usage/stored-login.json seven_day.used_percentage)",
     )
   })
 
@@ -496,7 +561,6 @@ describe("the capacity gate refuses and spawns nothing", () => {
       [],
       {
         CLAUDE_JSON: ownLogin,
-        PACE_OFF_UNTIL: offUntilUtc,
         USAGE_JSON: factoryUsage(53),
       },
       script,
@@ -530,8 +594,7 @@ describe("the capacity gate refuses and spawns nothing", () => {
         [],
         {
           CLAUDE_JSON: ownLogin,
-          PACE_OFF_UNTIL: offUntilUtc,
-          USAGE_JSON: factoryUsage(99),
+          USAGE_JSON: factoryUsage(100),
         },
         script,
         undefined,
@@ -560,7 +623,7 @@ describe("the capacity gate refuses and spawns nothing", () => {
     const r = await spawn(
       ["worker", "worker-brave-otter", "b.md", "--account", "own@example.com"],
       [],
-      { CLAUDE_JSON: ownLogin, PACE_OFF_UNTIL: offUntilUtc, USAGE_JSON: factoryUsage(10) },
+      { CLAUDE_JSON: ownLogin, USAGE_JSON: factoryUsage(10) },
       script,
       undefined,
       splitToFactory,
@@ -589,7 +652,7 @@ describe("the capacity gate refuses and spawns nothing", () => {
       const r = await spawn(
         ["worker", "worker-brave-otter", "b.md", "--account", "own@example.com"],
         [],
-        { CLAUDE_JSON: ownLogin, PACE_OFF_UNTIL: offUntilUtc, USAGE_JSON: factoryUsage(10) },
+        { CLAUDE_JSON: ownLogin, USAGE_JSON: factoryUsage(10) },
         script,
         undefined,
         files,
@@ -606,7 +669,6 @@ describe("the capacity gate refuses and spawns nothing", () => {
   type Seat = { five?: number; limitedFor?: number; readAge?: number; week: number }
   const ownEnv = (env: object = {}) => ({
     CLAUDE_JSON: ownLogin,
-    PACE_OFF_UNTIL: offUntilUtc,
     USAGE_JSON: factoryUsage(10),
     ...env,
   })
@@ -712,6 +774,64 @@ describe("the capacity gate refuses and spawns nothing", () => {
     },
   )
 
+  // #3182: a start or resume with no --account that lands on the own login takes its seat token while loginEnded stands, as an --account start on it does
+  const bareSeatLine =
+    "no --account, so it starts on own@example.com, this machine's own login, whose Claude Code login has ended (loginEnded: time_limit), so it starts on its seat token, the login with the most room this week: its week is at 76% (login-flip.json seen)"
+  const sid = "a7e37f18-1fa1-4cb2-a26e-4ff414fd4b27"
+  test.each<[string, string[], object]>([
+    [
+      "a start, usage.json naming the own login",
+      ["worker", "worker-brave-otter", "b.md"],
+      ownUsage,
+    ],
+    [
+      "a start the split places on the own login over the factory at 90%",
+      ["worker", "worker-brave-otter", "b.md"],
+      { USAGE_JSON: factoryUsage(90) },
+    ],
+    ["a resume", ["resume", "worker-brave-otter", root, sid], ownUsage],
+  ])(
+    "%s with no --account takes the own login's seat token while its Claude Code login has ended",
+    async (_, args, env) => {
+      const r = await spawn(
+        args,
+        [],
+        ownEnv(env),
+        script,
+        args[0] === "resume" ? { backend: "claude", name: "worker-brave-otter" } : undefined,
+        ownFiles({ ended: "time_limit", seat: { five: 30, week: 76 }, stored: 0 }),
+      )
+      expect(r.code).toBe(0)
+      expect(r.out).toContain(bareSeatLine)
+      expect(r.security).toContain(
+        "find-generic-password -s playground-claude-oauth -a own@example.com",
+      )
+      expect(launchOf(r)).toContain("-a own@example.com -w")
+      expect(launchOf(r)).toContain("CLAUDE_CODE_OAUTH_TOKEN")
+      expect(execLine(r, "worker-brave-otter")).not.toContain("--account")
+      expect(capacityLog(r)).toEqual([
+        expect.objectContaining({
+          readings: expect.objectContaining({ account: "own@example.com", week: 76 }),
+          verdict: "pass",
+        }),
+      ])
+    },
+  )
+
+  test("a start with no --account whose own login has ended and keeps no seat token starts on another login", async () => {
+    const r = await spawn(
+      ["worker", "worker-brave-otter", "b.md"],
+      [],
+      ownEnv({ FAKE_NO_ITEM: "own@example.com", USAGE_JSON: factoryUsage(50) }),
+      script,
+      undefined,
+      ownFiles({ ended: "time_limit", seat: { week: 20 }, stored: 0 }),
+    )
+    expect(r.code).toBe(0)
+    expect(r.out).toContain("no --account, so it starts on factory@example.com")
+    expect(launchOf(r)).toContain("-a factory@example.com -w")
+  })
+
   test.each<[string, Parameters<typeof ownFiles>[0], object, string]>([
     ["usage.json names it", {}, ownUsage, "its week is at 20% (usage.json)"],
     ["its stored reading is fresh", { stored: 0 }, {}, "its week is at 20% (stored-login.json)"],
@@ -738,14 +858,14 @@ describe("the capacity gate refuses and spawns nothing", () => {
 
   test.each<[string, Seat | undefined, string]>([
     [
-      "its seen reading is over the 98% backstop",
-      { week: 99 },
-      "the week is at 99% (login-flip.json seen seven_day.used_percentage)",
+      "its seen reading's week is at 100%",
+      { week: 100 },
+      "the week is at 100% (login-flip.json seen seven_day.used_percentage), 100 is its limit",
     ],
     [
-      "its 5-hour window is at 95%",
-      { five: 95, week: 20 },
-      "the 5-hour window is at 95% (login-flip.json seen five_hour.used_percentage), 90 is its cap",
+      "its 5-hour window is at 100%",
+      { five: 100, week: 20 },
+      "the 5-hour window is at 100% (login-flip.json seen five_hour.used_percentage), 100 is its limit",
     ],
     ["its account is limited", { limitedFor: 30, week: 20 }, "its account is limited until "],
     [
@@ -812,10 +932,10 @@ describe("the capacity gate refuses and spawns nothing", () => {
       ownEnv(),
       script,
       undefined,
-      ownFiles({ seat: { week: 99 }, week: 20 }),
+      ownFiles({ seat: { week: 100 }, week: 20 }),
     )
     expect(r.code).not.toBe(0)
-    expect(r.err).toContain("the week is at 99% (login-flip.json seen seven_day.used_percentage)")
+    expect(r.err).toContain("the week is at 100% (login-flip.json seen seven_day.used_percentage)")
   })
 
   test("with no seat item, an ended Claude Code login refuses its --account start, naming the owner's /login and playground accounts add", async () => {
@@ -859,11 +979,11 @@ describe("the capacity gate refuses and spawns nothing", () => {
       { CLAUDE_JSON: ownLogin, USAGE_JSON: factoryUsage(10) },
       script,
       undefined,
-      ownFiles({ seat: { week: 10 }, stored: 0, week: 40 }),
+      ownFiles({ seat: { week: 10 }, stored: 0, week: 100 }),
     )
     expect(r.code).not.toBe(0)
     expect(r.err).toContain(
-      "the week is at 40% (ops/usage/stored-login.json seven_day.used_percentage)",
+      "the week is at 100% (ops/usage/stored-login.json seven_day.used_percentage)",
     )
     expect(r.security).toBeUndefined()
   })
@@ -897,7 +1017,7 @@ describe("the capacity gate refuses and spawns nothing", () => {
     const r = await spawn(
       ["worker", "worker-brave-otter", "b.md"],
       [],
-      { CLAUDE_JSON: ownLogin, PACE_OFF_UNTIL: offUntilUtc, USAGE_JSON: factoryUsage(99) },
+      { CLAUDE_JSON: ownLogin, USAGE_JSON: factoryUsage(100) },
       script,
       undefined,
       ownFiles({ expired: true }),
@@ -952,7 +1072,6 @@ describe("the capacity gate refuses and spawns nothing", () => {
         [],
         {
           CLAUDE_JSON: ownLogin,
-          PACE_OFF_UNTIL: offUntilUtc,
           USAGE_JSON: login("own@example.com", 20, minutesAgo(30)),
         },
         script,
@@ -974,7 +1093,6 @@ describe("the capacity gate refuses and spawns nothing", () => {
       [],
       {
         CLAUDE_JSON: ownLogin,
-        PACE_OFF_UNTIL: offUntilUtc,
         USAGE_JSON: login("own@example.com", 20, minutesAgo(30)),
       },
       script,
@@ -1021,7 +1139,7 @@ describe("the capacity gate refuses and spawns nothing", () => {
     const r = await spawn(
       ["runner", "runner-calm-heron", "b.md"],
       [],
-      { PACE_OFF_UNTIL: offUntilUtc, SETTINGS_JSON: parkedRows(), USAGE_JSON: weekAt(98) },
+      { SETTINGS_JSON: parkedRows(), USAGE_JSON: weekAt(98) },
       script,
       undefined,
       parkedFiles,
@@ -1033,21 +1151,24 @@ describe("the capacity gate refuses and spawns nothing", () => {
     expect(launchOf(r)).toContain("-a second@example.com -w")
   })
 
-  test("a parked login that is the only one under its pace is never picked: the start refuses with the usage gate's line", async () => {
+  test("a parked login that is the only one with room is never picked: the start refuses with the usage gate's line", async () => {
     const r = await spawn(
       ["runner", "runner-calm-heron", "b.md"],
       [],
-      { SETTINGS_JSON: parkedRows(), USAGE_JSON: weekAt(98) },
+      { SETTINGS_JSON: parkedRows(), USAGE_JSON: weekAt(100) },
       script,
       undefined,
-      parkedFiles,
+      (h) => {
+        parkedFiles(h)
+        loginFiles({ "usage-second.json": login("second@example.com", 100) })(h)
+      },
     )
     expect(r.code).not.toBe(0)
     expect(placing(r)).toEqual([])
     for (const fragment of [
       "the usage gate holds it: every login is over it:",
       `spare@example.com (usage-spare.json): it is parked until ${until} (usage.accounts parkedUntil)`,
-      "second@example.com (usage-second.json): the week is at 95%",
+      "second@example.com (usage-second.json): the week is at 100%",
     ])
       expect(r.err).toContain(fragment)
   })
@@ -1087,7 +1208,7 @@ describe("the capacity gate refuses and spawns nothing", () => {
     expect(r.err).not.toContain("also lists")
   })
 
-  test("a login whose parkedUntil has passed is picked as before", async () => {
+  test("a login whose parkedUntil has passed is picked again, first in usage.accounts", async () => {
     const r = await spawn(
       ["runner", "runner-calm-heron", "b.md"],
       [],
@@ -1098,7 +1219,7 @@ describe("the capacity gate refuses and spawns nothing", () => {
     )
     expect(r.code).toBe(0)
     expect(r.out).toContain(
-      "no --account, so it starts on spare@example.com, next in the account split",
+      "no --account, so it starts on spare@example.com, the first login in usage.accounts with room",
     )
   })
 
@@ -1119,5 +1240,104 @@ describe("the capacity gate refuses and spawns nothing", () => {
     expect(r.err).toContain(
       `the usage gate holds it: --account spare@example.com is parked until ${until} (usage.accounts parkedUntil).`,
     )
+  })
+
+  // #2931: a bare start whose own login, the stored one, is parked moves to the seat token of the first account in usage.accounts' order with room, an own row after every other, as the hosted session does, and refuses while the Keychain holds none for it
+  const seenFor = (weeks: Record<string, number>) =>
+    Object.fromEntries(
+      Object.entries(weeks).map(([account, week]) => [
+        account,
+        { at: Date.now() / 1000 - 300, week, weekReset: Date.now() / 1000 + 5 * 86_400 },
+      ]),
+    )
+  const parkedOwnFiles =
+    (weeks: Record<string, number> = { "factory@example.com": 10 }) =>
+    (home: string) => {
+      storedLogin("own@example.com", 20)(home)
+      writeFileSync(
+        join(home, ".playground", "ops", "usage", "login-flip.json"),
+        JSON.stringify({ seen: seenFor(weeks) }),
+      )
+    }
+  const parkedOwnRows = [
+    { email: "own@example.com", parkedUntil: until },
+    { email: "factory@example.com" },
+  ]
+  const parkedOwnEnv = (env: object = {}, rows: object[] = parkedOwnRows) => ({
+    CLAUDE_JSON: ownLogin,
+    SETTINGS_JSON: JSON.stringify({ "usage.accounts": rows }),
+    USAGE_JSON: login("own@example.com", 20),
+    ...env,
+  })
+
+  test("a bare start whose stored login is parked starts on the seat token of the first account usage.accounts lists with room", async () => {
+    const r = await spawn(
+      ["runner", "runner-calm-heron", "b.md"],
+      [],
+      parkedOwnEnv(),
+      script,
+      undefined,
+      parkedOwnFiles(),
+    )
+    expect(r.code).toBe(0)
+    expect(r.out).toContain(
+      "no --account, so it starts on factory@example.com, the first login in usage.accounts with room",
+    )
+    expect(r.security).toContain(
+      "find-generic-password -s playground-claude-oauth -a factory@example.com",
+    )
+    expect(launchOf(r)).toContain("-a factory@example.com -w")
+  })
+
+  test("a bare start whose stored login is parked refuses while the Keychain holds no seat token for the account it picks", async () => {
+    const r = await spawn(
+      ["runner", "runner-calm-heron", "b.md"],
+      [],
+      parkedOwnEnv({ FAKE_NO_ITEM: "1" }),
+      script,
+      undefined,
+      parkedOwnFiles(),
+    )
+    expect(r.code).not.toBe(0)
+    expect(placing(r)).toEqual([])
+    expect(r.err).toContain(
+      "the Keychain holds no playground-claude-oauth item for factory@example.com",
+    )
+  })
+
+  test("the hosted session and a bare start pick the same account from the same usage.accounts, a parked one never and an own one last", async () => {
+    // a parked seat with the most room comes first, an own row second, and the account both take third
+    const rows = [
+      { email: "own@example.com", parkedUntil: until },
+      { email: "seat@example.com", parkedUntil: until },
+      { email: "personal@example.com", own: true as const },
+      { email: "factory@example.com" },
+    ]
+    const r = await spawn(
+      ["runner", "runner-calm-heron", "b.md"],
+      [],
+      parkedOwnEnv({}, rows),
+      script,
+      undefined,
+      parkedOwnFiles({
+        "factory@example.com": 10,
+        "personal@example.com": 5,
+        "seat@example.com": 1,
+      }),
+    )
+    expect(r.code).toBe(0)
+    expect(r.out).toContain("no --account, so it starts on factory@example.com")
+    const hosted = hostedLogin(
+      {
+        accounts: () => rows,
+        config: () => ownLogin,
+        now: Date.now,
+        read: () => null,
+        seat: (_service, email) => `made-up-seat-for-${email}`,
+        service: () => "playground-claude-oauth",
+      },
+      "/data",
+    )
+    expect(hosted.email).toBe("factory@example.com")
   })
 })

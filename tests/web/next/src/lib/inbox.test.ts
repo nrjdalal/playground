@@ -4,6 +4,7 @@ import { join } from "node:path"
 import type { InboxItem } from "../../../../../api/hono/src/lib/dashboard/inbox"
 import {
   ACKS_STAMPED_FROM as API_ACKS_STAMPED_FROM,
+  answerInputSchema as API_answerInputSchema,
   filesToUpload as API_filesToUpload,
   GO_CHOICES as API_GO_CHOICES,
   PLACED_TYPES as API_PLACED_TYPES,
@@ -43,10 +44,13 @@ import {
   movedStep,
   needsYou,
   newLabel,
+  noteKey,
   outcomeLine,
   pickedAt,
+  pillTarget,
   pinnedView,
   PLACED_TYPES,
+  questionComments,
   resultLink,
   RETRY_CODES,
   retryable,
@@ -61,12 +65,16 @@ import {
   shelfRow,
   shelfToOpen,
   STUCK_QUEUED_MS,
+  takenSpan,
+  targetStep,
+  tickRow,
   updatedSince,
   upfrontLink,
   slackPlaced,
   uploadsOn,
   verbs,
 } from "../../../../../web/next/src/lib/inbox"
+import type { Shelf } from "../../../../../web/next/src/lib/inbox"
 import { QUEUED_POLL_MS } from "../../../../../web/next/src/lib/outbox"
 import { statusIcon } from "../../../../../web/next/src/lib/status-icons"
 import { fullTime } from "../../../../../web/next/src/lib/time"
@@ -95,6 +103,8 @@ const item = (over: Partial<InboxItem> & Pick<InboxItem, "kind">): InboxItem =>
         : over.kind === "draft"
           ? { text: "hi", to: "@Merritt" }
           : { sha: "3f9a2c1", prs: [{ number: 270, title: "x" }], type: "ship" },
+    pinnedAt: null,
+    rank: null,
     readAt: null,
     ref: 1,
     status: over.kind === "update" ? "done" : "open",
@@ -473,16 +483,102 @@ describe("a link to an item", () => {
     expect(inboxTarget("id-41", items)).toBe(false)
   })
 
-  test("opens the Done shelf only for a click: a page loaded with a Done card's hash starts with it shut", () => {
+  test("opens the Done shelf only for a click: a page loaded with a Done card's hash starts on the tab it was on", () => {
     const shelves = [
-      ["progress", null, []],
-      ["done", null, [items[4]!]],
+      ["progress", []],
+      ["done", [items[4]!]],
     ] as const
     const anchor = `needs-you-${items[4]!.id}`
-    expect(shelfToOpen(anchor, "link", shelves, [])).toBeNull()
-    expect(shelfToOpen(anchor, "click", shelves, [])).toBe("done")
-    expect(shelfToOpen(anchor, "click", shelves, ["done"])).toBeNull()
-    expect(shelfToOpen("needs-you-id-41", "click", shelves, [])).toBeNull()
+    expect(shelfToOpen(anchor, "link", shelves, "inbox")).toBeNull()
+    expect(shelfToOpen(anchor, "click", shelves, "inbox")).toBe("done")
+    expect(shelfToOpen(anchor, "click", shelves, "done")).toBeNull()
+    expect(shelfToOpen("needs-you-id-41", "click", shelves, "inbox")).toBeNull()
+  })
+
+  // PG-2736: each shelf is a tab, so a link to a card opens its tab: a card that waits on him (Inbox, Planned) on any link, a card on Later, Archive or Done on a click
+  test("opens a planned card's tab on any link, and Later's, Archive's or Done's on a click", () => {
+    const card = (ref: number) => item({ kind: "decision", ref })
+    const shelves = [
+      ["inbox", [card(1)]],
+      ["planned", [card(2)]],
+      ["snoozed", [card(3)]],
+      ["archived", [card(4)]],
+      ["done", [card(5)]],
+    ] as const
+    for (const source of ["click", "link"] as const) {
+      expect(shelfToOpen("needs-you-id-2", source, shelves, "inbox")).toBe("planned")
+      expect(shelfToOpen("needs-you-id-1", source, shelves, "done")).toBe("inbox")
+      expect(shelfToOpen("needs-you-id-2", source, shelves, "planned")).toBeNull()
+    }
+    expect(shelfToOpen("needs-you-id-3", "click", shelves, "inbox")).toBe("snoozed")
+    expect(shelfToOpen("needs-you-id-4", "click", shelves, "planned")).toBe("archived")
+    expect(shelfToOpen("needs-you-id-5", "click", shelves, "snoozed")).toBe("done")
+    for (const ref of [3, 4, 5])
+      expect(shelfToOpen(`needs-you-id-${ref}`, "link", shelves, "inbox")).toBeNull()
+  })
+})
+
+// PG-3370: every way to open a card (its #iN link, the sidebar, the Inbox square, the pill) asks for it by its anchor, and the list takes the steps to it one render at a time.
+describe("opening a card scrolls the list to it, past the pinned ones", () => {
+  const pinned = item({ kind: "update", pinnedAt: "2026-10-07T12:00:00.000Z", ref: 50 })
+  const fresh = item({ kind: "decision", ref: 60 })
+  const older = item({ kind: "decision", ref: 41 })
+  const onShelf = (ref: number) => item({ kind: "update", readAt: "2026-10-07T11:00:00.000Z", ref })
+  const shelves = [
+    ["inbox", [pinned, fresh, older]],
+    ["progress", [onShelf(71)]],
+    ["snoozed", [onShelf(72)]],
+    ["archived", [onShelf(73)]],
+    ["done", [onShelf(74)]],
+  ] as const
+  const view = { active: "inbox" as Shelf | null, held: [], shelves, unfolded: null }
+  const at = (ref: number) => `needs-you-id-${ref}`
+
+  test("a card behind the pill is taken first", () => {
+    const behind = [["inbox", [pinned, older]], ...shelves.slice(1)] as const
+    expect(targetStep(at(60), "click", { ...view, held: [fresh], shelves: behind })).toBe("take")
+    expect(targetStep(at(60), "link", { ...view, held: [fresh], shelves: behind })).toBe("take")
+  })
+
+  // PG-2736: the list is the Inbox tab, so a card in it shows that tab first, from another tab or from Preview (active null)
+  test("a card in the list shows the Inbox tab first, on a click or a link", () => {
+    for (const source of ["click", "link"] as const) {
+      expect(targetStep(at(60), source, { ...view, active: "done" })).toEqual({ shelf: "inbox" })
+      expect(targetStep(at(60), source, { ...view, active: null })).toEqual({ shelf: "inbox" })
+    }
+  })
+
+  test("a card on each other tab shows that tab first, for a click", () => {
+    expect(targetStep(at(71), "click", view)).toEqual({ shelf: "progress" })
+    expect(targetStep(at(72), "click", view)).toEqual({ shelf: "snoozed" })
+    expect(targetStep(at(73), "click", view)).toEqual({ shelf: "archived" })
+    expect(targetStep(at(74), "click", view)).toEqual({ shelf: "done" })
+  })
+
+  test("a page loaded on a shelf card's link keeps the shelf shut (PG-1488)", () => {
+    expect(targetStep(at(74), "link", view)).not.toEqual({ shelf: "done" })
+  })
+
+  test("a card the list draws under a pinned one unfolds, then scrolls", () => {
+    expect(targetStep(at(60), "click", view)).toBe("unfold")
+    expect(targetStep(at(60), "link", view)).toBe("unfold")
+    expect(targetStep(at(60), "click", { ...view, unfolded: at(60) })).toBe("scroll")
+    expect(targetStep(at(71), "click", { ...view, active: "progress" })).toBe("unfold")
+    expect(targetStep(at(71), "click", { ...view, active: "progress", unfolded: at(71) })).toBe(
+      "scroll",
+    )
+  })
+
+  test("another card unfolded earlier does not skip this one's unfold", () => {
+    expect(targetStep(at(60), "click", { ...view, unfolded: at(41) })).toBe("unfold")
+  })
+
+  test("the pill's take aims at the first card it puts in the list, as the list draws it", () => {
+    const newer = item({ kind: "decision", ref: 61 })
+    const pinnedNew = item({ kind: "decision", pinnedAt: "2026-10-07T12:00:00.000Z", ref: 62 })
+    expect(pillTarget([newer, fresh])).toBe("id-61")
+    expect(pillTarget([newer, pinnedNew])).toBe("id-62")
+    expect(pillTarget([])).toBeNull()
   })
 })
 
@@ -504,7 +600,13 @@ describe("inboxView", () => {
   // the owner's ask on the new Inbox: a card moves when a verb moves it, never by a clock
   test("an approved card its poster has not closed stays In progress past ten minutes, until its ack moves it to Done", () => {
     const go = answered(12, ago(60 * 60_000))
-    expect(inboxView([go])).toEqual({ archived: [], done: [], progress: [go], shown: [] })
+    expect(inboxView([go])).toEqual({
+      archived: [],
+      done: [],
+      planned: [],
+      progress: [go],
+      shown: [],
+    })
     const acked = item({
       answer: {
         ackedAt: ago(1_000),
@@ -516,7 +618,13 @@ describe("inboxView", () => {
       ref: 12,
       status: "approved",
     })
-    expect(inboxView([acked])).toEqual({ archived: [], done: [acked], progress: [], shown: [] })
+    expect(inboxView([acked])).toEqual({
+      archived: [],
+      done: [acked],
+      planned: [],
+      progress: [],
+      shown: [],
+    })
   })
 
   test("a card he only commented on stays waiting in the list past five minutes, until its poster closes it", () => {
@@ -525,7 +633,13 @@ describe("inboxView", () => {
       kind: "decision",
       ref: 42,
     })
-    expect(inboxView([replied])).toEqual({ archived: [], done: [], progress: [], shown: [replied] })
+    expect(inboxView([replied])).toEqual({
+      archived: [],
+      done: [],
+      planned: [],
+      progress: [],
+      shown: [replied],
+    })
   })
 
   test("a read update stays in the list until he dismisses it, and one read before the clocks stopped is in Done", () => {
@@ -643,6 +757,44 @@ describe("inboxView", () => {
   })
 })
 
+describe("a pinned update (PG-3345)", () => {
+  const READ = "2026-10-07T11:00:00.000Z"
+  const pinned = (ref: number, answer: Extract<InboxItem, { kind: "update" }>["answer"] = null) =>
+    item({
+      answer,
+      kind: "update",
+      preview: { outcome: "finding", pinned: true },
+      readAt: READ,
+      ref,
+    })
+
+  test("read, it still needs him and stays in the list", () => {
+    const read = pinned(1)
+    expect(needsYou(read)).toBe(true)
+    expect(inboxWaiting([read])).toEqual(["id-1"])
+    expect(inboxView([read]).shown).toEqual([read])
+  })
+
+  test("resolved by its poster, it leaves what needs him and the list", () => {
+    const resolved = pinned(2, { at: READ, by: "ops", choice: "resolved" })
+    expect(needsYou(resolved)).toBe(false)
+    expect(inboxView([resolved]).shown).toEqual([])
+  })
+
+  test("dismissed or sent to Done, it leaves what needs him and the list", () => {
+    const dismissed = pinned(3, { dismissed: true, dismissedAt: READ })
+    const done = pinned(4, { dismissedAt: READ })
+    expect([dismissed, done].filter(needsYou)).toEqual([])
+    expect(inboxView([dismissed, done]).shown).toEqual([])
+  })
+
+  test("an unpinned update leaves what needs him once read, as before", () => {
+    const read = item({ kind: "update", readAt: READ, ref: 5 })
+    expect(needsYou(read)).toBe(false)
+    expect(needsYou(item({ kind: "update", ref: 6 }))).toBe(true)
+  })
+})
+
 describe("Dismiss", () => {
   const NOW = Date.parse("2026-10-07T12:00:00.000Z")
   const ago = (ms: number) => new Date(NOW - ms).toISOString()
@@ -718,6 +870,37 @@ describe("Dismiss", () => {
     expect(resultLink(update)).toBeNull()
   })
 
+  // PG-2736: a card its poster or the owner marked planned waits on the Planned shelf, out of the list and its count, until it is answered, moved back or started
+  test("a planned card waits on Planned, out of the list, and leaves it once answered", () => {
+    const planned = (over: Partial<InboxItem> & Pick<InboxItem, "kind">) =>
+      item({
+        ...over,
+        preview:
+          over.kind === "update"
+            ? { outcome: "merged", planned: true }
+            : { planned: true, text: "Port the fix.", type: "ask" },
+      } as never)
+    const ask = planned({ kind: "decision", ref: 20 })
+    const draft = planned({ kind: "draft", ref: 21 })
+    const update = planned({ kind: "update", ref: 22 })
+    const unplanned = item({
+      kind: "decision",
+      preview: { planned: false, text: "x", type: "ask" },
+      ref: 23,
+    } as never)
+    const view = inboxView([ask, update, unplanned])
+    expect(view.planned.map((i) => i.ref)).toEqual([20, 22])
+    expect(view.shown.map((i) => i.ref)).toEqual([23])
+    expect(inboxView([draft]).planned).toEqual([draft])
+    // answered, it is In progress, the flag left on its preview reading nothing
+    const go = {
+      ...ask,
+      answer: { at: ago(60_000), choice: "approve" },
+      status: "approved",
+    } as InboxItem
+    expect(inboxView([go])).toMatchObject({ planned: [], progress: [go], shown: [] })
+  })
+
   // Mark as read keeps the message as it is and drops the double tick.
   test("an open ask marked read stays in the list as it is, still waiting on an answer, however long ago", () => {
     const seen = item({ kind: "decision", readAt: ago(6 * 60 * 60_000), ref: 8 })
@@ -727,7 +910,7 @@ describe("Dismiss", () => {
   })
 })
 
-// PG-1074: a shelf's row does what its place says, whatever words it shows.
+// PG-1074: a shelf's tab does what its place says, whatever words it shows.
 describe("a shelf's row, by its place", () => {
   const read = item({ answer: { dismissedAt: "2026-10-07T11:00:00.000Z" }, kind: "update", ref: 2 })
   const unread = item({ kind: "update", ref: 3 })
@@ -740,7 +923,7 @@ describe("a shelf's row, by its place", () => {
     })
   })
 
-  test("Done's one click marks what is unread on it as read, and the row reads muted once none is", () => {
+  test("Done's one click marks what is unread on it as read, and it reads muted once none is", () => {
     expect(shelfRow("done", [read, unread])).toEqual({
       bulk: { each: false, ids: ["id-3"] },
       muted: false,
@@ -753,20 +936,21 @@ describe("a shelf's row, by its place", () => {
     })
   })
 
-  test("In progress and Later have no one click and never read muted", () => {
-    for (const place of ["progress", "snoozed"] as const)
+  test("In progress, Planned and Later have no one click and never read muted", () => {
+    for (const place of ["planned", "progress", "snoozed"] as const)
       expect(shelfRow(place, [waiting, unread])).toEqual({ bulk: null, muted: false })
   })
 
   test("an empty shelf has no one click", () => {
-    for (const place of ["archived", "done", "progress", "snoozed"] as const)
+    for (const place of ["archived", "done", "planned", "progress", "snoozed"] as const)
       expect(shelfRow(place, []).bulk).toBeNull()
   })
 
-  test("each place keeps its words: In progress, Later, Archive and Done", () => {
+  test("each place keeps its words: In progress, Planned, Later, Archive and Done", () => {
     expect(SHELF_LABELS).toEqual({
       archived: "Archive",
       done: "Done",
+      planned: "Planned",
       progress: "In progress",
       snoozed: "Later",
     })
@@ -1020,7 +1204,13 @@ describe("an answer that failed to send", () => {
     const item = failed(76)
     expect(sendFailed(item)).toBe(true)
     expect(needsYou(item)).toBe(true)
-    expect(inboxView([item])).toEqual({ archived: [], done: [], progress: [], shown: [item] })
+    expect(inboxView([item])).toEqual({
+      archived: [],
+      done: [],
+      planned: [],
+      progress: [],
+      shown: [item],
+    })
     expect(outcomeLine(item)).toBe("Sent · Send failed: no answer from cmux")
     expect(inboxSummary([item])).toBe("1 failed to send")
   })
@@ -1228,6 +1418,44 @@ describe("the order the owner sees: an update keeps its place and shows a new-up
     const view = pinnedView([c, d], ["id-1"])
     expect(refs(view.rows)).toEqual([4, 3])
     expect(view.held).toEqual([])
+  })
+
+  test("a card he pins rises to the top at once, the newest pin first, and the rest keep their places (PG-3362)", () => {
+    const pinned = { ...b, pinnedAt: "2026-12-08T09:00:00.000Z" }
+    const newer = { ...d, pinnedAt: "2026-12-08T10:00:00.000Z" }
+    const view = pinnedView([a, pinned, c, newer], ["id-3", "id-1", "id-2", "id-4"])
+    expect(refs(view.rows)).toEqual([4, 2, 3, 1])
+    expect(view.held).toEqual([])
+    // the order he keeps holds no pin, so it stays as it was
+    expect(view.kept).toEqual(["id-3", "id-1", "id-2", "id-4"])
+  })
+
+  test("a card he unpins goes back to its place, kept since before the pin (PG-3362)", () => {
+    const first = pinnedView([a, b, c, d], null)
+    expect(first.kept).toEqual(["id-1", "id-2", "id-3", "id-4"])
+    const pinned = pinnedView([a, b, { ...c, pinnedAt: "2026-12-08T09:00:00.000Z" }, d], first.kept)
+    expect(refs(pinned.rows)).toEqual([3, 1, 2, 4])
+    const unpinned = pinnedView([a, b, c, d], pinned.kept)
+    expect(refs(unpinned.rows)).toEqual([1, 2, 3, 4])
+  })
+
+  test("a card pinned at the first read leads it, and its unpin puts it at its place in the API's order (PG-3362)", () => {
+    const first = pinnedView([a, b, { ...c, pinnedAt: "2026-12-08T09:00:00.000Z" }, d], null)
+    expect(refs(first.rows)).toEqual([3, 1, 2, 4])
+    expect(refs(pinnedView([a, b, c, d], first.kept).rows)).toEqual([1, 2, 3, 4])
+  })
+
+  test("a pinned card leads its shelf too (PG-3362)", () => {
+    const done = (ref: number, pinnedAt: string | null = null) =>
+      item({
+        answer: { dismissedAt: "2026-10-07T11:00:00.000Z" },
+        kind: "update",
+        pinnedAt,
+        readAt: "2026-10-07T11:00:00.000Z",
+        ref,
+      })
+    const view = inboxView([done(1), done(2, "2026-12-08T09:00:00.000Z"), done(3)])
+    expect(refs(view.done)).toEqual([2, 3, 1])
   })
 
   test("the pill counts what waits", () => {
@@ -1475,6 +1703,14 @@ describe("a take by the keyboard", () => {
     expect(focusAfterTake(pill, "a card's Approve", "first card")).toBeNull()
     expect(focusAfterTake(null, "pill", "first card")).toBeNull()
     expect(focusAfterTake(pill, "pill", null)).toBeNull()
+  })
+
+  test("the cards taken from behind the pill sit under the pinned rows, where the glide and the focus find them (PG-3362)", () => {
+    expect(takenSpan(["p1", "t1", "t2", "k1"], ["t1", "t2"])).toEqual({ count: 2, first: 1 })
+    expect(takenSpan(["t1", "k1"], ["t1"])).toEqual({ count: 1, first: 0 })
+    // a taken card that is pinned draws among the pins, so the span reaches it
+    expect(takenSpan(["t2", "p1", "t1", "k1"], ["t1", "t2"])).toEqual({ count: 3, first: 0 })
+    expect(takenSpan(["k1"], [])).toBeNull()
   })
 })
 
@@ -1725,6 +1961,38 @@ describe("a decision's options", () => {
   })
 })
 
+describe("a multiSelect ask's ticks (PG-3177)", () => {
+  const OPTIONS = [{ label: "Nudge Ana" }, { label: "Nudge Bo" }, { label: "Nudge Cy" }]
+  const ask = (preview: object, answer: object) =>
+    item({
+      answer,
+      kind: "decision",
+      preview: { text: "Who gets a nudge?", type: "ask", ...preview },
+      status: "approved",
+    } as never)
+  const rows = decisionChoices(ask({ multiSelect: true, options: OPTIONS }, {}))!.rows
+
+  test("ticking a go row adds or takes it away, and None of these clears the rest, as a go row clears None of these", () => {
+    expect(tickRow(rows, [], 2)).toEqual([2])
+    expect(tickRow(rows, [2], 0)).toEqual([0, 2])
+    expect(tickRow(rows, [0, 2], 2)).toEqual([0])
+    expect(tickRow(rows, [0, 2], 3)).toEqual([3])
+    expect(tickRow(rows, [3], 1)).toEqual([1])
+  })
+
+  test("the result line names every ticked option by its letter and label", () => {
+    expect(
+      outcomeLine({
+        ...ask(
+          { multiSelect: true, options: OPTIONS },
+          { at: "x", choice: "approve", options: [0, 2] },
+        ),
+        delivery: { status: "pending" },
+      } as InboxItem),
+    ).toBe(`A. ${OPTIONS[0]!.label} · C. ${OPTIONS[2]!.label}`)
+  })
+})
+
 describe("a card's Cmd/Ctrl+Enter", () => {
   const enter = {
     altKey: false,
@@ -1778,6 +2046,51 @@ describe("a card's Cmd/Ctrl+Enter", () => {
       { ...enter, keyCode: 229 },
     ]) {
       expect(cardKey(key, { ...card, draftReady: true })).toBeNull()
+    }
+  })
+})
+
+describe("Enter in a card's comment box", () => {
+  const enter = {
+    altKey: false,
+    ctrlKey: false,
+    isComposing: false,
+    key: "Enter",
+    keyCode: 13,
+    metaKey: false,
+    repeat: false,
+    shiftKey: false,
+    target: "box" as const,
+  }
+  const update = { replies: true, text: "please rebase first" }
+
+  test("sends the words as Reply does, on an update, an answered card and an open decision or draft alike", () => {
+    expect(noteKey(enter, update)).toBe("send")
+  })
+
+  test("leaves Shift+Enter to the box, so it adds a line", () => {
+    expect(noteKey({ ...enter, shiftKey: true }, update)).toBeNull()
+  })
+
+  test("leaves Enter to the box on a card that draws no Reply (the hosted build), so it adds a line and sends nothing", () => {
+    expect(noteKey(enter, { ...update, replies: false })).toBeNull()
+  })
+
+  test("holds the key with nothing to send, and on a repeat, so a held key sends once", () => {
+    expect(noteKey(enter, { ...update, text: "  " })).toBe("hold")
+    expect(noteKey({ ...enter, repeat: true }, update)).toBe("hold")
+  })
+
+  test("leaves Cmd, Ctrl or Alt+Enter, any other key and a key that composes text to the box", () => {
+    for (const key of [
+      { ...enter, metaKey: true },
+      { ...enter, ctrlKey: true },
+      { ...enter, altKey: true },
+      { ...enter, key: "a" },
+      { ...enter, isComposing: true },
+      { ...enter, keyCode: 229 },
+    ]) {
+      expect(noteKey(key, update)).toBeNull()
     }
   })
 })
@@ -1923,11 +2236,12 @@ describe("a card's verbs on each state (#882)", () => {
       ...over,
     } as never)
 
-  test("a waiting ask, draft or secret takes Later, Archive and Dismiss, and Seen while unread", () => {
+  test("a waiting ask, draft or secret takes Later, Plan, Archive and Dismiss, and Seen while unread", () => {
     for (const card of [item({ kind: "decision" }), item({ kind: "draft" }), secret()]) {
-      expect(verbs(card, "inbox")).toEqual(["seen", "later", "archive", "dismiss"])
+      expect(verbs(card, "inbox")).toEqual(["seen", "later", "plan", "archive", "dismiss"])
       expect(verbs({ ...card, readAt: READ } as InboxItem, "inbox")).toEqual([
         "later",
+        "plan",
         "archive",
         "dismiss",
       ])
@@ -1939,20 +2253,52 @@ describe("a card's verbs on each state (#882)", () => {
     expect(verbs(snoozed, "snoozed")).toEqual(["seen", "later", "archive", "dismiss"])
   })
 
-  test("an update in the list takes Done, Later, Archive and Dismiss, and Seen while unread", () => {
+  test("an update in the list takes Done, Later, Plan, Archive and Dismiss, and Seen while unread", () => {
     expect(verbs(item({ kind: "update" }), "inbox")).toEqual([
       "seen",
       "done",
       "later",
+      "plan",
       "archive",
       "dismiss",
     ])
     expect(verbs(item({ kind: "update", readAt: READ }), "inbox")).toEqual([
       "done",
       "later",
+      "plan",
       "archive",
       "dismiss",
     ])
+  })
+
+  // PG-2736: Plan holds an open decision, draft or update on the Planned shelf, and Move back there returns it to the list
+  test("a planned card takes Move back in Plan's place, and Plan is offered nowhere but the list", () => {
+    const waitingCard = item({
+      kind: "decision",
+      preview: { planned: true, text: "x", type: "ask" },
+    } as never)
+    expect(verbs(waitingCard, "planned")).toEqual([
+      "seen",
+      "later",
+      "moveBack",
+      "archive",
+      "dismiss",
+    ])
+    const update = item({
+      kind: "update",
+      preview: { outcome: "merged", planned: true },
+      readAt: READ,
+    } as never)
+    expect(verbs(update, "planned")).toEqual(["done", "later", "moveBack", "archive", "dismiss"])
+    const snoozed = item({ answer: { snoozedUntil: "2026-11-04T10:00:00.000Z" }, kind: "draft" })
+    for (const [card, shelf] of [
+      [snoozed, "snoozed"],
+      [answered(), "inbox"],
+      [answered(), "progress"],
+      [item({ answer: { archivedAt: READ }, kind: "decision" } as never), "archived"],
+      [answered({ answer: { at: "x", choice: "approve", dismissedAt: READ } } as never), "done"],
+    ] as const)
+      expect(verbs(card, shelf)).not.toContain("plan")
   })
 
   test("an answered, working or failed card takes Done and Dismiss, with no Later or Archive", () => {
@@ -2172,5 +2518,22 @@ describe("the Stop gate's listed rule", () => {
       ...item,
     } as unknown as InboxItem
     expect(listedItem(item)).toBe(inboxView([full]).shown.length === 1)
+  })
+})
+
+describe("a comment on each question of a multi-question ask (#3388)", () => {
+  test("keys each said comment by its question from q1, trimmed, leaving the blank ones out", () => {
+    expect(questionComments(["", "  after the freeze ", "\n"])).toEqual({ q2: "after the freeze" })
+    expect(questionComments(["a", "b"])).toEqual({ q1: "a", q2: "b" })
+  })
+
+  test("carries none when every box is blank, so the answer posts no comments", () => {
+    expect(questionComments([])).toBeUndefined()
+    expect(questionComments([" ", ""])).toBeUndefined()
+  })
+
+  test("its keys are the ones the API's answer takes", () => {
+    const comments = questionComments(Array.from({ length: 20 }, (_, at) => `c${at}`))
+    expect(API_answerInputSchema.safeParse({ action: "deny", comments }).success).toBe(true)
   })
 })

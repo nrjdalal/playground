@@ -12,9 +12,12 @@ import {
   CLOCKS_STOPPED_AT,
   HEX64,
   MAX_OPTIONS,
+  multiSelect,
   picksOf,
   ROOT_NAMES,
   rowOfAnswer,
+  ticksAnswer,
+  ticksOf,
 } from "@packages/config/inbox"
 import { cloneOf, type Peer, peerSchema } from "@packages/config/org"
 import type { ActivityActor, Database } from "@packages/db"
@@ -87,6 +90,9 @@ const oneLine = (max: number) =>
     .refine((value) => !/[\r\n]/.test(value), "Must be one line")
 
 const words = z.string().trim().min(1)
+
+// A card can be marked planned, held for the Planned shelf, kept in the preview (no schema change, PG-2736 half 1): ask new/edit set it or clear it, ask start clears it.
+const planned = { planned: z.boolean().optional() }
 
 // A Slack link reaches the owner in the app form they open, never the archives form; slack.linkConverter names the command that rewrites one, and slack.sendServer the MCP server a send goes through, each read from the extensions' policy when a message is made, "" when unset or unreadable.
 const ARCHIVES = /\b(?:[a-z0-9-]+\.)?slack\.com\/archives\//i
@@ -181,6 +187,38 @@ export type InboxAttachment = z.infer<typeof attachmentSchema>
 // The files an ask, a draft, a Slack decision or a read-only update shows on its card.
 const attachments = z.array(attachmentSchema).min(1).max(MAX_INBOX_ATTACHMENTS).optional()
 
+export const MAX_CARD_LINKS = 200
+
+// A card's own links for the words in its code blocks, each word to an https page, so a table links its PR numbers with no Links section under it; a word here wins over the same word linked in the text, and a word mapped to its own map scopes that map's texts to the lines holding the word, so each row of a table links its own (asks.md).
+const cardLink = z.url({ error: "A link is an https URL", protocol: /^https$/ }).max(2000)
+const linkKey = (key: string) => key.length >= 1 && key.length <= 64
+const cardLinks = z
+  .record(z.string(), z.union([cardLink, z.record(z.string(), cardLink)]))
+  .refine(
+    (links) =>
+      Object.entries(links).every(
+        ([key, value]) =>
+          linkKey(key) && (typeof value === "string" || Object.keys(value).every(linkKey)),
+      ),
+    { error: "A links key holds 1 to 64 characters" },
+  )
+  .refine(
+    (links) =>
+      Object.values(links).every(
+        (value) => typeof value === "string" || Object.keys(value).length > 0,
+      ),
+    { error: "An anchor's links map holds at least 1 link" },
+  )
+  .refine(
+    (links) =>
+      Object.values(links).reduce(
+        (sum, value) => sum + (typeof value === "string" ? 1 : Object.keys(value).length),
+        0,
+      ) <= MAX_CARD_LINKS,
+    { error: `links holds at most ${MAX_CARD_LINKS} entries` },
+  )
+  .optional()
+
 // What the other side has said so far, one line per message in their words' gist, oldest first, so a Slack message or draft reads in its context.
 const soFar = z
   .array(z.strictObject({ said: oneLine(LIMITS.line), who: oneLine(LIMITS.name) }))
@@ -255,6 +293,7 @@ const acceptSchema = z.strictObject({
   key: proposalSchema.shape.key,
   kind: proposalSchema.shape.kind,
   more: z.array(proposalSchema).min(1).max(20).optional(),
+  ...planned,
   rev: proposalSchema.shape.rev,
   scope: proposalSchema.shape.scope,
   type: z.literal("accept"),
@@ -325,6 +364,7 @@ export const GRANT_PANES = {
 // A macOS permission agent-desktop needs, which the owner grants in System Settings: Approve opens its pane on this Mac, and the poster rechecks the grant itself, since macOS grants the app that launches agent-desktop, which only the poster's own run reads.
 const grantSchema = z.strictObject({
   permission: z.enum(Object.keys(GRANT_PANES) as [keyof typeof GRANT_PANES]),
+  ...planned,
   type: z.literal("grant"),
   why: words,
 })
@@ -344,6 +384,7 @@ const rootSchema = z.strictObject({
     .optional(),
   // a machine org.cluster names, whose steps run over ssh (system/peer-root.ts); none for this one
   machine: peerSchema.shape.name.optional(),
+  ...planned,
   scripts: z
     .array(
       z.strictObject({
@@ -373,6 +414,7 @@ const APP_NAME = /^[\p{L}\p{N}][\p{L}\p{N} ._&'()+-]*$/u
 const appsSchema = z.strictObject({
   app: z.string().trim().min(1).max(LIMITS.name).regex(APP_NAME, "Must be an app's name"),
   change: z.enum(["add", "remove"]),
+  ...planned,
   type: z.literal("apps"),
   why: words,
 })
@@ -436,6 +478,7 @@ const orgJobKeySchema = z
 const guardSchema = z
   .strictObject({
     key: z.union([z.enum(GUARD_SETTING_KEYS), z.enum(JOB_KEYS), orgJobKeySchema]),
+    ...planned,
     scope: extScopeSchema,
     type: z.literal("guard"),
     value: z.unknown().optional(),
@@ -469,6 +512,7 @@ export type InboxGuard = z.infer<typeof guardSchema>
 const ownSchema = z.strictObject({
   key: z.email().max(LIMITS.name),
   own: z.boolean(),
+  ...planned,
   scope: extScopeSchema,
   type: z.literal("own"),
   why: words,
@@ -488,6 +532,7 @@ const cloneRepoSchema = z.strictObject({
 
 // The extensions' first clone on a new machine, which only the owner may write: the login's repo first, through ext init, then each further one through ext add, in order. Each scope once.
 const cloneSchema = z.strictObject({
+  ...planned,
   repos: z
     .array(cloneRepoSchema)
     .min(1)
@@ -643,11 +688,14 @@ export const previewSchema = z.discriminatedUnion("type", [
     attachments,
     checked: oneLine(LIMITS.line).optional(),
     deny: oneLine(LIMITS.line).optional(),
+    links: cardLinks,
+    multiSelect: z.literal(true).optional(),
     options: z
       .array(askOption)
       .min(1, OPTIONS_MESSAGE)
       .max(MAX_OPTIONS, OPTIONS_MESSAGE)
       .optional(),
+    ...planned,
     questions: z
       .array(askQuestion)
       .min(MIN_QUESTIONS, QUESTIONS_MESSAGE)
@@ -660,6 +708,7 @@ export const previewSchema = z.discriminatedUnion("type", [
   z.strictObject({
     attachments,
     ...place,
+    ...planned,
     text: words,
     thread: soFar,
     to: oneLine(LIMITS.name),
@@ -667,6 +716,7 @@ export const previewSchema = z.discriminatedUnion("type", [
   }),
   z.strictObject({
     ...place,
+    ...planned,
     prs: z
       .array(
         z.strictObject({
@@ -686,23 +736,30 @@ export const previewSchema = z.discriminatedUnion("type", [
   z.strictObject({
     body: words,
     ...place,
+    ...planned,
     team: oneLine(LIMITS.name),
     title: oneLine(LIMITS.line),
     type: z.literal("ticket"),
   }),
-  z.strictObject({ type: z.literal("delete"), what: words, why: words }),
-  z.strictObject({ shape: words, type: z.literal("schema") }),
-  z.strictObject({ amount: oneLine(LIMITS.name), type: z.literal("budget"), why: words }),
+  z.strictObject({ ...planned, type: z.literal("delete"), what: words, why: words }),
+  z.strictObject({ ...planned, shape: words, type: z.literal("schema") }),
+  z.strictObject({
+    amount: oneLine(LIMITS.name),
+    ...planned,
+    type: z.literal("budget"),
+    why: words,
+  }),
   z.strictObject({
     key: z
       .string()
       .max(LIMITS.name)
       .regex(/^[A-Za-z_][A-Za-z0-9_]*$/, "Must be an environment variable's name"),
+    ...planned,
     sink: secretSinkSchema,
     type: z.literal("secret"),
   }),
   // shows a Keychain item's value on the owner's click, in that one response alone (revealSecret); it names the item by its full service, so the card shows which one
-  z.strictObject({ service: playgroundService, type: z.literal("reveal"), why: words }),
+  z.strictObject({ ...planned, service: playgroundService, type: z.literal("reveal"), why: words }),
   acceptSchema,
   appsSchema,
   cloneSchema,
@@ -721,6 +778,7 @@ const link = z
 export const draftSchema = z.strictObject({
   attachments,
   ...place,
+  ...planned,
   text: words,
   thread: soFar,
   to: oneLine(LIMITS.name),
@@ -734,7 +792,11 @@ export const updateSchema = z.strictObject({
   approve: link,
   attachments,
   link,
+  links: cardLinks,
   outcome: z.enum(OUTCOMES),
+  // stays under Needs you, read or not, until its poster resolves it or the owner sends it to Done or dismisses it
+  pinned: z.boolean().optional(),
+  ...planned,
   scope,
   text: words.optional(),
 })
@@ -788,6 +850,16 @@ export const inboxInputSchema = z
       ),
     "An ask holds either a single question's options, approve or deny, or a questions list, not both",
   )
+  .refine(
+    (input) =>
+      input.kind !== "decision" ||
+      input.preview.type !== "ask" ||
+      !input.preview.multiSelect ||
+      ((input.preview.options?.length ?? 0) >= 2 &&
+        !input.preview.approve &&
+        !input.preview.questions),
+    `A multiSelect ask ticks among 2 to ${MAX_OPTIONS} options, so it takes an options list of 2 or more and no approve or questions`,
+  )
 
 // Pure: whether an item's preview names a place it lands, so it carries a link or a noLink.
 function namesPlace(input: { kind: string; preview: object }): boolean {
@@ -838,6 +910,8 @@ export type InboxAnswer = {
   at: string
   choice: InboxChoice
   cloned?: RunResult
+  // a multi-question ask's comment on one question, keyed q1 on as answerInputSchema takes them
+  comments?: Record<string, string>
   dismissed?: true
   dismissedAt?: string
   editedText?: string
@@ -954,10 +1028,10 @@ export type InboxScheduled = { snoozedUntil: string }
 // An open decision or draft, or an update, he archived: out of his list and its count, unanswered, its poster told nothing and still waiting, until he moves it back, puts it off until a time or dismisses it.
 export type InboxArchived = { archivedAt: string }
 
-// How the answer reached its poster, or the dispatcher when the poster had ended: typed into a session (to: the session that took it, absent on a row from before it was recorded), or read through bun run ask. queued: Claude Code holds it until the session is free (deliver.ts's QUEUED), under the delivery's id, which the dashboard reads again until it reads delivered, or failed as LOST.
+// How the answer reached its poster, or the dispatcher when the poster had ended: typed into a session (to: the session that took it, absent on a row from before it was recorded), or read through bun run ask. queued: Claude Code holds it until the session is free (deliver.ts's QUEUED), under the delivery's id, which the dashboard reads again until it reads delivered, or failed as LOST; or, `behind`, it waits untyped for an earlier message from here to show (deliver.ts's INPUT_NOT_EMPTY marked behind), which the dashboard sends again under that id.
 export type InboxDelivery =
   | { status: "pending" }
-  | { at: string; id: string; status: "queued"; to: string }
+  | { at: string; behind?: true; id: string; status: "queued"; to: string }
   | { at: string; status: "delivered"; to?: string; via: "cli" | "session" }
   | { code: string; reason: string; status: "failed" }
 
@@ -966,6 +1040,10 @@ type Common = {
   delivery: InboxDelivery | null
   from: string
   id: string
+  // when it was pinned to the top of its tab, else null, the owner's Unpin included
+  pinnedAt: string | null
+  // the owner's manual place in its tab, else null for today's order
+  rank: string | null
   readAt: string | null
   ref: number
   status: InboxStatus
@@ -1013,30 +1091,49 @@ const sent = (max: number) =>
       `Must be at most ${max} characters as sent, a line break or a quote counting twice`,
     )
 
-// What the dashboard posts for an item: the action, the words that go with Edit or with a draft changed before Send or Draft, and seen, the updatedAt of the card he answered, so an answer never lands on words its poster edited after he read them.
-export const answerInputSchema = z.strictObject({
-  action: z.enum(ACTIONS),
-  note: sent(LIMITS.note).optional(),
-  option: z
-    .number()
-    .int()
-    .min(0)
-    .max(MAX_OPTIONS - 1)
-    .optional(),
-  options: z
-    .array(
-      z
-        .number()
-        .int()
-        .min(0)
-        .max(MAX_OPTIONS - 1),
-    )
-    .min(MIN_QUESTIONS)
-    .max(MAX_QUESTIONS)
-    .optional(),
-  seen: z.iso.datetime().optional(),
-  text: sent(LIMITS.changed).optional(),
-})
+// a multi-question ask's question, numbered from 1 as its comments are keyed
+const QUESTION_KEY = /^q([1-9]\d?)$/
+
+// What the dashboard posts for an item: the action, the words that go with Edit or with a draft changed before Send or Draft, comments on a multi-question ask's questions, and seen, the updatedAt of the card he answered, so an answer never lands on words its poster edited after he read them.
+export const answerInputSchema = z
+  .strictObject({
+    action: z.enum(ACTIONS),
+    comments: z
+      .record(z.string().regex(QUESTION_KEY, "Must name a question, q1 on"), sent(LIMITS.note))
+      .optional(),
+    note: sent(LIMITS.note).optional(),
+    option: z
+      .number()
+      .int()
+      .min(0)
+      .max(MAX_OPTIONS - 1)
+      .optional(),
+    options: z
+      .array(
+        z
+          .number()
+          .int()
+          .min(0)
+          .max(MAX_OPTIONS - 1),
+      )
+      .min(1)
+      .max(MAX_QUESTIONS)
+      .optional(),
+    seen: z.iso.datetime().optional(),
+    text: sent(LIMITS.changed).optional(),
+  })
+  // the note and every question's comment ride the one line together, so they share the note's cap
+  .refine(
+    ({ comments, note }) =>
+      [note, ...Object.values(comments ?? {})].reduce(
+        (sum, words) => sum + (words ? JSON.stringify(words).length - 2 : 0),
+        0,
+      ) <= LIMITS.note,
+    {
+      message: `The comment and the questions' comments must hold at most ${LIMITS.note} characters together as sent`,
+      path: ["comments"],
+    },
+  )
 
 export type AnswerInput = z.input<typeof answerInputSchema>
 
@@ -1050,7 +1147,7 @@ export type Delivery = {
 }
 export type DeliveryResult =
   | { at: string; ok: true; sessionId: string }
-  | { code: string; ok: false; queuedAt?: string; reason: string }
+  | { behind?: true; code: string; ok: false; queuedAt?: string; reason: string }
 export type Deliver = (delivery: Delivery) => Promise<DeliveryResult>
 
 export type InboxFailure = { code: "CONFLICT" | "NOT_FOUND" | "VALIDATION_ERROR"; message: string }
@@ -1088,9 +1185,33 @@ export function checkAnswer(
   const parsed = answerInputSchema.safeParse(input)
   if (!parsed.success) return { message: zodMessage(parsed.error) }
   const checked = answerOf(item, parsed.data)
-  // his note, typed in the card's last box, goes with whatever he answers
+  if (!("answer" in checked)) return checked
+  // his note, typed in the card's last box, goes with whatever he answers, and so does each comment typed on a question of a multi-question ask
   const { note } = parsed.data
-  return note && "answer" in checked ? { ...checked, answer: { ...checked.answer, note } } : checked
+  const comments = commentsOf(item, parsed.data.comments)
+  if (typeof comments === "string") return { message: comments }
+  return {
+    ...checked,
+    answer: { ...checked.answer, ...(comments && { comments }), ...(note && { note }) },
+  }
+}
+
+// Pure: a multi-question ask's comments, the empty ones dropped and the rest in question order; undefined with none, or why they do not fit the item.
+function commentsOf(
+  item: Shape<"kind" | "preview" | "status">,
+  comments: Record<string, string> | undefined,
+): Record<string, string> | string | undefined {
+  const said = Object.entries(comments ?? {})
+    .filter(([, words]) => words !== "")
+    .map(([key, words]) => [Number(QUESTION_KEY.exec(key)![1]), words] as const)
+  if (said.length === 0) return undefined
+  const count =
+    item.kind === "decision" && item.preview.type === "ask"
+      ? (item.preview.questions?.length ?? 0)
+      : 0
+  if (count === 0) return "Only a multi-question ask takes a comment on a question"
+  if (said.some(([at]) => at > count)) return `Its questions are q1 to q${count}`
+  return Object.fromEntries(said.sort(([a], [b]) => a - b).map(([at, words]) => [`q${at}`, words]))
 }
 
 function answerOf(
@@ -1112,16 +1233,20 @@ function answerOf(
       message: "A multi-question ask's approve names a pick for each question, not a single option",
     }
   }
+  const ticking = item.kind === "decision" && multiSelect(item.preview)
   if (
     options !== undefined &&
     !(
       item.kind === "decision" &&
       action === "approve" &&
       item.preview.type === "ask" &&
-      !!item.preview.questions
+      (!!item.preview.questions || ticking)
     )
   ) {
-    return { message: "Only a multi-question ask's approve names a pick for each question" }
+    return {
+      message:
+        "Only a multi-question ask's approve names a pick for each question, and a multiSelect ask's its ticks",
+    }
   }
   // Dismiss on what still waits sets it aside as the old `clear` did, its poster told so, and sends it to Done; a secret ask takes it too, since no value travels
   if (action === "dismiss") return { answer: { choice: "clear" }, status: "cleared" }
@@ -1143,6 +1268,19 @@ function answerOf(
         return { message: `Pick one of each of its ${questions.length} questions` }
       }
       return { answer: { choice: "approve", options }, status: "approved" }
+    }
+    // a multiSelect ask is approved with every option the owner ticked, at least one and each once, and denied or set aside as a whole
+    if (ticking) {
+      if (action === "clear") return { answer: { choice: "clear" }, status: "cleared" }
+      if (action === "deny") return { answer: { choice: "deny" }, status: "denied" }
+      const go = choicesOf(item.preview)?.rows.filter((row) => row.go) ?? []
+      const ticks =
+        action === "approve" && options && option === undefined ? ticksAnswer(go, options) : null
+      return ticks?.action === "approve"
+        ? { answer: { choice: "approve", options: ticks.options }, status: "approved" }
+        : {
+            message: `Tick one or more of its ${go.length} options, 0 to ${go.length - 1}, each once`,
+          }
     }
     // a lettered decision's go names which of its go rows the owner picked, and takes no Edit, which names none; a yes or no has one
     const go = choicesOf(item.preview)?.rows.filter((row) => row.go).length ?? 1
@@ -1230,7 +1368,8 @@ export function getPickLine(item: InboxItem): string | null {
     "options" in item.answer &&
     item.answer.options
   ) {
-    const picks = picksOf(item.preview, item.answer.options)
+    const picks =
+      ticksOf(item.preview, item.answer.options) ?? picksOf(item.preview, item.answer.options)
     return picks?.length ? picks.map((p) => `${p.letter}: ${p.label}`).join(" · ") : null
   }
   const single = pickOf(item)
@@ -1276,7 +1415,10 @@ export function answerPayload(
       verb: "submit",
     }
   }
-  const comment = answer.note ? { comment: answer.note } : {}
+  const comment = {
+    ...(answer.note && { comment: answer.note }),
+    ...(answer.comments && { comments: answer.comments }),
+  }
   const text = answer.editedText ? { text: answer.editedText } : {}
   switch (answer.choice) {
     case "approve":
@@ -1323,7 +1465,9 @@ export function answerPayload(
         go: true,
         next: "carry-out",
         ...(answer.options
-          ? { picks: picksFor(item, answer.options) }
+          ? item.kind === "decision" && multiSelect(item.preview)
+            ? { options: ticksOf(item.preview, answer.options) ?? undefined }
+            : { picks: picksFor(item, answer.options) }
           : { option: optionOf(item, answer) }),
         verb: "pick",
       }
@@ -1469,8 +1613,11 @@ export const RETRY_CODES = [
   "UPLOAD_FAILED",
 ] as const
 
-// How long an answer reads queued before its card offers Retry: deliver.ts's QUEUED_MS, by which its follow-up reads it delivered or lost, and a minute more, so a card still queued then lost its follow-up to an API restart (a test holds the two apart by that minute).
-export const STUCK_QUEUED_MS = 11 * 60_000
+// deliver.ts's QUEUED_MS restated, since this file cannot resolve the API's @/ paths: how long it holds a message held or behind an earlier one.
+const QUEUED_MS = 10 * 60_000
+
+// How long an answer reads queued before its card offers Retry: QUEUED_MS, by which its follow-up reads it delivered, lost or still behind, and a minute more, so a card still queued then lost its follow-up to an API restart (a test holds the two apart by that minute).
+export const STUCK_QUEUED_MS = QUEUED_MS + 60_000
 
 // Pure: an answer still reading queued STUCK_QUEUED_MS after it was queued, whose follow-up has gone.
 export const stuckQueued = (item: InboxItem, now: Date): boolean =>
@@ -1562,9 +1709,13 @@ const NEEDS_YOU = (item: InboxItem, now: Date): boolean =>
   ((item.status === "open" && item.kind !== "update" && choiceOf(item) !== "replied") ||
     deliveryFailed(item))
 const UNREAD = (item: InboxItem, now: Date): boolean =>
-  item.kind === "update" && item.readAt === null && awake(item, now)
+  item.kind === "update" &&
+  (item.readAt === null ||
+    (item.preview.pinned === true &&
+      !(item.answer && ("dismissedAt" in item.answer || "choice" in item.answer)))) &&
+  awake(item, now)
 
-// Pure: the count on the Inbox tab, the open decisions and drafts and the answers that did not reach their poster, plus the unread updates; a scheduled item counts once its time arrives.
+// Pure: the count on the Inbox tab, the open decisions and drafts and the answers that did not reach their poster, plus the unread updates and the pinned ones not resolved or dismissed; a scheduled item counts once its time arrives.
 export const inboxCount = (items: InboxItem[], now = new Date()): number =>
   items.filter((item) => NEEDS_YOU(item, now) || UNREAD(item, now)).length
 
@@ -1577,13 +1728,16 @@ export const quietIds = (items: InboxItem[], focus: { since: string } | null): s
         .filter((item) => item.kind !== "update" || item.preview.outcome !== "alert")
         .map((item) => item.id)
 
-// Pure: the list in priority order: what needs him, then unread updates, then everything else, each newest first by when it was posted (#i545); a scheduled item sleeps in with the rest until its time.
+// Pure: the list in priority order: what needs him, then unread updates and pinned ones not resolved or dismissed, then everything else, each newest first by when it was posted (#i545); a scheduled item sleeps in with the rest until its time.
 export function inboxOrder(items: InboxItem[], now = new Date()): InboxItem[] {
   const rank = (item: InboxItem) => (NEEDS_YOU(item, now) ? 0 : UNREAD(item, now) ? 1 : 2)
   return [...items].sort((a, b) => rank(a) - rank(b) || b.ref - a.ref || a.id.localeCompare(b.id))
 }
 
 type Row = typeof inboxItem.$inferSelect
+
+// The owner's Unpin, stored as pinned_at at the epoch with no new column, so a session's later pin, which sets only a null one, never undoes it; toItem reads it as not pinned.
+export const OWNER_UNPINNED = new Date(0)
 
 const toItem = (row: Row): InboxItem =>
   ({
@@ -1603,7 +1757,12 @@ const toItem = (row: Row): InboxItem =>
     from: row.from,
     id: row.id,
     kind: row.kind,
+    pinnedAt:
+      row.pinnedAt && row.pinnedAt.getTime() !== OWNER_UNPINNED.getTime()
+        ? row.pinnedAt.toISOString()
+        : null,
     preview: row.preview,
+    rank: row.rank,
     readAt: row.readAt?.toISOString() ?? null,
     ref: row.ref,
     status: row.status,
@@ -1767,6 +1926,12 @@ const ownerDone = (item: InboxItem): boolean => {
 // Pure: an update a poster may still edit, its twin postOrEdit takes, a closed one except the owner's Done (PG-2720).
 const stillEditable = (item: InboxItem): boolean => !closed(item) || ownerDone(item)
 
+// An edit that leaves planned out keeps the owner's Plan; true or false sets or clears it.
+const keepPlanned = <P extends object>(stored: unknown, next: P): P =>
+  (stored as { planned?: boolean }).planned === true && !("planned" in next)
+    ? { ...next, planned: true }
+    : next
+
 // Pure: what a card says, its files by name alone, since bun run ask copies a file under a new id on every edit.
 const wordsOf = ({ preview, title }: { preview: unknown; title: string }): unknown =>
   JSON.parse(
@@ -1804,7 +1969,9 @@ export async function editItem(
   if (parsed.data.kind !== item.kind) {
     return { code: "VALIDATION_ERROR", message: `This item is a ${item.kind}`, ok: false }
   }
-  const reopens = ownerDone(item) && !isDeepStrictEqual(wordsOf(data), wordsOf(item))
+  const preview = keepPlanned(item.preview, data.preview)
+  const reopens =
+    ownerDone(item) && !isDeepStrictEqual(wordsOf({ ...data, preview }), wordsOf(item))
   if (closed(item) && !reopens) {
     return {
       code: "CONFLICT",
@@ -1821,7 +1988,7 @@ export async function editItem(
         answer: sql`nullif(${inboxItem.answer} - 'dismissedAt', '{}'::jsonb)`,
         readAt: null,
       }),
-      preview: data.preview,
+      preview,
       title: data.title,
       // past the stamp he read, even inside its millisecond, so an answer whose seen names the old words is refused (answerItem)
       updatedAt: sql`greatest(${now.toISOString()}::timestamptz, ${inboxItem.updatedAt} + interval '1 millisecond')`,
@@ -1862,7 +2029,8 @@ export async function postOrEdit(
     .orderBy(desc(inboxItem.createdAt))
   const twin = rows.map(toItem).find((item) => !closed(item) || ownerDone(item))
   if (!twin) return postItem(db, input, threadId, now, settingsData)
-  if (isDeepStrictEqual(wordsOf(parsed.data), wordsOf(twin)))
+  const preview = keepPlanned(twin.preview, parsed.data.preview)
+  if (isDeepStrictEqual(wordsOf({ ...parsed.data, preview }), wordsOf(twin)))
     return { item: twin, ok: true, unchanged: true }
   const edited = await editItem(db, twin.id, input, now, settingsData)
   return edited.ok ? { ...edited, edited: true } : edited
@@ -2058,7 +2226,8 @@ export async function answerItem(
       ok: false,
     }
   }
-  if (await holdsRevealed(current, [input.note, input.text], reveal)) return REVEALED
+  const words = [input.note, input.text, ...Object.values(input.comments ?? {})]
+  if (await holdsRevealed(current, words, reveal)) return REVEALED
   if (input.action === "archive") return archive(db, current, now)
   if (input.action === "unarchive") return unarchive(db, current, now)
   if (input.action === "dismiss" && !waits(current)) {
@@ -2792,12 +2961,12 @@ async function send(
   }
   const { relay, text } = linesOf(count)
   const one = (to: string, words: string) => ({ actor, id: crypto.randomUUID(), text: words, to })
-  // a stuck queued answer is read again under its own id and queued time, so this try types nothing: it reads queued, delivered, lost or unconfirmed, and only a Retry after lost types it
+  // a stuck queued answer is read again under its own id and queued time, so this try types nothing: it reads queued, delivered, lost or unconfirmed, and only a Retry after lost types it; one stuck behind was never pasted, so it is sent fresh under its id
   let sent: Delivery & { id: string } = held
     ? {
         actor,
         id: held.id,
-        queuedAt: held.at,
+        queuedAt: held.behind ? undefined : held.at,
         text: held.to === item.from ? text : relay,
         to: held.to,
       }
@@ -2813,7 +2982,8 @@ async function send(
     void follow(
       db,
       item.id,
-      { ...sent, queuedAt: sent.queuedAt ?? delivery.at },
+      delivery.behind ? sent : { ...sent, queuedAt: sent.queuedAt ?? delivery.at },
+      delivery.at,
       { deliver, wait },
     ).catch((error: unknown) => {
       console.warn(`Could not follow the queued answer on ${item.id}:`, error)
@@ -2822,18 +2992,32 @@ async function send(
   return recorded
 }
 
-// Reads a queued answer again until Claude Code lets it go, then records what became of it in place of queued, while the item still reads queued under this delivery's id.
+// Reads a queued answer again until Claude Code lets it go, then records what became of it in place of queued, while the item still reads queued under this delivery's id and the `at` this follow-up last recorded, so it stops once a Retry has taken it or recorded it again. One held behind an earlier message was never pasted, so it is sent again with no queuedAt until it is pasted, and reads failed once still behind past that message's QUEUED_MS and one last try.
 async function follow(
   db: Database,
   id: string,
   sent: Delivery & { id: string },
+  at: string,
   { deliver, wait }: { deliver: Deliver; wait: (ms: number) => Promise<void> },
 ): Promise<void> {
-  for (;;) {
+  for (let behind = 0; ;) {
     await wait(QUEUED_POLL_MS)
+    const current = (await getItem(db, id))?.delivery
+    if (current?.status !== "queued" || current.id !== sent.id || current.at !== at) return
     const now = new Date()
-    const delivery = await attempt(deliver, sent, now)
-    if (delivery.status === "queued") continue
+    let delivery = await attempt(deliver, sent, now)
+    if (delivery.status === "queued" && delivery.behind) {
+      if (++behind <= QUEUED_MS / QUEUED_POLL_MS) continue
+      delivery = {
+        code: "INPUT_NOT_EMPTY",
+        reason: `${sent.to} still had not taken an earlier message from here ${QUEUED_MS / 60_000} minutes on, so this one was not typed.`,
+        status: "failed",
+      }
+    } else if (delivery.status === "queued") {
+      if (sent.queuedAt) continue
+      // pasted at last, so it is read again from when it was pasted, as any held answer is
+      sent = { ...sent, queuedAt: delivery.at }
+    }
     await db
       .update(inboxItem)
       .set({ delivery, updatedAt: now, version: sql`${inboxItem.version} + 1` })
@@ -2842,9 +3026,11 @@ async function follow(
           eq(inboxItem.id, id),
           sql`${inboxItem.delivery} ->> 'status' = 'queued'`,
           sql`${inboxItem.delivery} ->> 'id' = ${sent.id}`,
+          sql`${inboxItem.delivery} ->> 'at' = ${at}`,
         ),
       )
-    return
+    if (delivery.status !== "queued") return
+    at = delivery.at
   }
 }
 
@@ -2867,6 +3053,14 @@ async function attempt(
   try {
     const result = await deliver(delivery)
     if (result.ok) return { at: result.at, status: "delivered", to: delivery.to, via: "session" }
+    if (result.behind)
+      return {
+        at: now.toISOString(),
+        behind: true,
+        id: delivery.id,
+        status: "queued",
+        to: delivery.to,
+      }
     return result.code === "QUEUED"
       ? {
           at: result.queuedAt ?? now.toISOString(),
@@ -3159,6 +3353,38 @@ export async function scheduleItem(
     .returning()
   if (!row) return { code: "CONFLICT", message: "This item is already answered", ok: false }
   return { item: toItem(row), ok: true }
+}
+
+// Pin or Unpin: pins the item to the top of its tab, its newest pin first, or takes it off. The owner's own verb always lands, and his Unpin is kept (OWNER_UNPINNED); a session's pin sets only an item never pinned or unpinned, and its unpin clears only a pin. Neither touches updatedAt or version, so a pin never reads as an edit or stales an answer.
+export async function pinItem(
+  db: Database,
+  key: string,
+  pinned: boolean,
+  { by, now = new Date() }: { by: "owner" | "session"; now?: Date },
+): Promise<{ item: InboxItem; ok: true } | Refused> {
+  const current = await getItem(db, key)
+  if (!current) return NOT_FOUND
+  const where =
+    by === "owner"
+      ? eq(inboxItem.id, current.id)
+      : pinned
+        ? and(eq(inboxItem.id, current.id), isNull(inboxItem.pinnedAt))
+        : and(eq(inboxItem.id, current.id), gt(inboxItem.pinnedAt, OWNER_UNPINNED))
+  const [row] = await db
+    .update(inboxItem)
+    .set({ pinnedAt: pinned ? now : by === "owner" ? OWNER_UNPINNED : null })
+    .where(where)
+    .returning()
+  if (row) return { item: toItem(row), ok: true }
+  const [kept] = await db.select().from(inboxItem).where(eq(inboxItem.id, current.id))
+  if (!kept) return NOT_FOUND
+  if (pinned && kept.pinnedAt?.getTime() === OWNER_UNPINNED.getTime())
+    return {
+      code: "CONFLICT",
+      message: "The owner unpinned this item; a session's pin does not undo that",
+      ok: false,
+    }
+  return { item: toItem(kept), ok: true }
 }
 
 // A reply he sent naming the item (`re #iN`, recorded once it is out, by routers/dashboard.ts for a chat message and by replyItem for a card's Reply): the time and his words (saidOf). Nothing else changes: the item waits on its poster closing it, which the sweep keeps chasing.
@@ -3483,6 +3709,53 @@ async function recordLink(
   return row ? toItem(row) : null
 }
 
+// The owner's Plan holds an open decision or draft, or an update not dismissed, on the Planned shelf, kept in its preview's planned as ask new sets it (PG-2736); Move back clears it, as ask start does, from any card. Both move the version, in one write that holds only while the card is as read; an answered card or a dismissed one is refused a Plan.
+export async function planItem(
+  db: Database,
+  id: string,
+  planned: boolean,
+  { now = new Date() }: { now?: Date } = {},
+): Promise<{ item: InboxItem; ok: true } | Refused> {
+  const current = await getItem(db, id)
+  if (!current || current.id !== id) return NOT_FOUND
+  const answer = current.answer
+  const unplannable =
+    (current.kind !== "update" && current.status !== "open") ||
+    (answer !== null && "dismissedAt" in answer) ||
+    (current.kind !== "update" &&
+      answer !== null &&
+      "choice" in answer &&
+      answer.choice !== "replied")
+  if (planned && unplannable) {
+    return {
+      code: "CONFLICT",
+      message: "Only an open decision or draft, or an update in your list, can be planned",
+      ok: false,
+    }
+  }
+  const preview = { ...(current.preview as unknown as Record<string, unknown>) }
+  if (planned) preview.planned = true
+  else delete preview.planned
+  const [row] = await db
+    .update(inboxItem)
+    .set({ preview, updatedAt: now, version: sql`${inboxItem.version} + 1` })
+    .where(unchanged(current))
+    .returning()
+  return row ? { item: toItem(row), ok: true } : CHANGED
+}
+
+// The poster begins a card it marked planned (`bun run ask start <id|#iN>`, PG-2736 half 1): planItem's Move back by id or tag, so the card leaves the Planned shelf and stays open and answerable; a card not planned is returned as it is, and an unknown key is refused.
+export async function startItem(
+  db: Database,
+  key: string,
+  now = new Date(),
+): Promise<{ item: InboxItem; ok: true } | Refused> {
+  const item = await getItem(db, key)
+  if (!item) return NOT_FOUND
+  if ((item.preview as { planned?: boolean }).planned !== true) return { item, ok: true }
+  return planItem(db, item.id, false, { now })
+}
+
 // The poster closes its own open decision or draft (`bun run ask settle`), when it was decided another way: it reads Decided by the poster, with the note, and goes to Done at once, as a closed answer does. One the owner has answered is refused, as is a reply its poster has acked (a settle would replace its answer) and an update, which asks nothing.
 export async function settleItem(
   db: Database,
@@ -3553,7 +3826,7 @@ export async function settleItem(
   return { item: toItem(row), ok: true }
 }
 
-// The poster clears its own update (`bun run ask resolve`) once it has settled: an alert whose cause cleared, a progress card whose last step is done, the focus card once what it pointed at is answered. It marks the update read, records the resolution inside its answer and leaves it closed, so the owner never presses Done on it by hand. Another session's update, a decision or draft and an unknown id are refused.
+// The poster clears its own update (`bun run ask resolve`) once it has settled: an alert whose cause cleared, a progress card whose last step is done, the focus card once what it pointed at is answered or put away. It marks the update read, records the resolution inside its answer and leaves it closed, so the owner never presses Done on it by hand. Another session's update, a decision or draft and an unknown id are refused.
 export async function resolveItem(
   db: Database,
   key: string,

@@ -4,8 +4,10 @@ import {
   type Choices,
   choicesOf,
   CLOCKS_STOPPED_AT,
+  orderInboxItems,
   picksOf,
   rowOfAnswer,
+  ticksOf,
 } from "@packages/config/inbox"
 import { useQuery } from "@tanstack/react-query"
 
@@ -35,15 +37,24 @@ export async function answerItem(
   note?: string,
   option?: number,
   options?: number[],
+  comments?: Record<string, string>,
 ) {
   const { data, error } = await unwrap(
     apiClient.v1.inbox[":id"].answer.$post({
-      json: { action, note, option, options, seen: updatedAt, text },
+      json: { action, comments, note, option, options, seen: updatedAt, text },
       param: { id },
     }),
   )
   if (error) throw new Error(error.message)
   return data
+}
+
+// Pure: a multi-question ask's comment on each question, keyed q1 on as its answer takes them, trimmed, with the empty ones left out; undefined with none.
+export function questionComments(comments: string[]): Record<string, string> | undefined {
+  const said = comments.flatMap((words, at) =>
+    words.trim() === "" ? [] : [[`q${at + 1}`, words.trim()] as const],
+  )
+  return said.length ? Object.fromEntries(said) : undefined
 }
 
 // A card's Reply: his comment alone, typed into its poster as re #iN.
@@ -108,6 +119,24 @@ export async function dismissItems(ids: string[], tell?: true) {
 export async function scheduleItem(id: string, at: string) {
   const { data, error } = await unwrap(
     apiClient.v1.inbox[":id"].schedule.$post({ json: { at }, param: { id } }),
+  )
+  if (error) throw new Error(error.message)
+  return data
+}
+
+// Pin or Unpin: pins the card to the top of its tab, the newest pin first, or takes it off; his Unpin stays, so a session's later pin does not undo it.
+export async function pinItem(id: string, pinned: boolean) {
+  const { data, error } = await unwrap(
+    apiClient.v1.inbox[":id"].pin.$post({ json: { pinned }, param: { id } }),
+  )
+  if (error) throw new Error(error.message)
+  return data
+}
+
+// Plan: holds an open decision or draft, or an update, on the Planned shelf, out of the list and its count until it is answered, moved back or started; with planned false, Move back returns it to the list.
+export async function planItem(id: string, planned: boolean) {
+  const { data, error } = await unwrap(
+    apiClient.v1.inbox[":id"].plan.$post({ json: { planned }, param: { id } }),
   )
   if (error) throw new Error(error.message)
   return data
@@ -351,12 +380,14 @@ export function pickedAt(day: Date | undefined, time: string, now: Date): Date |
 export const isArchived = (item: InboxItem): boolean =>
   item.answer !== null && "archivedAt" in item.answer && !("dismissedAt" in item.answer)
 
-// Pure: whether an item asks something of the owner now: an open decision or draft, an answer that failed to send, or an update not read yet. A reply took an item off his hands, so it waits on its poster alone, and one he archived waits on him moving it back.
+// Pure: whether an item asks something of the owner now: an open decision or draft, an answer that failed to send, an update not read yet, or a pinned one not resolved or sent to Done. A reply took an item off his hands, so it waits on its poster alone, and one he archived waits on him moving it back.
 export const needsYou = (item: InboxItem): boolean =>
   isArchived(item)
     ? false
     : item.kind === "update"
-      ? item.readAt === null
+      ? item.readAt === null ||
+        (item.preview?.pinned === true &&
+          !(item.answer && ("dismissedAt" in item.answer || "choice" in item.answer)))
       : (item.status === "open" && chosen(item)?.choice !== "replied") || sendFailed(item)
 
 // Pure: whether a card shows folded until he opens it: every card but one that needs an answer now, so an ask put away with Later folds until its time and a card that rises to needing him shows open.
@@ -367,19 +398,20 @@ export const foldsByDefault = (item: InboxItem, now: number): boolean =>
     "snoozedUntil" in item.answer &&
     Date.parse(item.answer.snoozedUntil) > now)
 
-// The shelf a card sits on: the list, or one of the rows under it.
-export type Shelf = "archived" | "done" | "inbox" | "progress" | "snoozed"
+// The shelf a card sits on, each one tab of the pane: the list, or one of the shelves beside it.
+export type Shelf = "archived" | "done" | "inbox" | "planned" | "progress" | "snoozed"
 
-// The words each shelf's row shows; what a row does reads its place, never these, so they can change.
+// The words each shelf's tab shows; what a tab does reads its place, never these, so they can change.
 export const SHELF_LABELS: Record<Exclude<Shelf, "inbox">, string> = {
   archived: "Archive",
   done: "Done",
+  planned: "Planned",
   progress: "In progress",
   snoozed: "Later",
 }
 
-// A card's verbs, beside its own answers and Reply: Seen marks it read, Done sends it to Done, Later puts it off until a time, Archive takes it off his list or Done onto the Archive shelf and Move back returns it, and Dismiss sends it to Done marked dismissed.
-export type Verb = "archive" | "dismiss" | "done" | "later" | "moveBack" | "seen"
+// A card's verbs, beside its own answers and Reply: Seen marks it read, Done sends it to Done, Later puts it off until a time, Plan holds it on the Planned shelf, Archive takes it off his list or Done onto the Archive shelf, Move back returns it from either, and Dismiss sends it to Done marked dismissed.
+export type Verb = "archive" | "dismiss" | "done" | "later" | "moveBack" | "plan" | "seen"
 
 // Pure: whether an item still waits on his answer: an open decision, draft or secret ask he has not replied to.
 export const waiting = (item: InboxItem): boolean =>
@@ -389,7 +421,7 @@ export const waiting = (item: InboxItem): boolean =>
 const dismissedMark = (item: InboxItem): boolean =>
   item.answer !== null && "dismissed" in item.answer && item.answer.dismissed === true
 
-// Pure: the verbs a card offers on its shelf, by its state: Seen while unread; what waits takes Later, Archive and Dismiss; an update in the list takes Done too; an answered, working or failed one takes Done and Dismiss; an archived one Later, Move back and Dismiss, with no Later on one answered; and one on Done its Archive and Dismiss until dismissed, with Move back and no Archive on one set aside while it waited, and no Archive on one whose send failed.
+// Pure: the verbs a card offers on its shelf, by its state: Seen while unread; what waits takes Later, Archive and Dismiss, with Plan in the list and Move back on Planned; an update in the list takes Done too; an answered, working or failed one takes Done and Dismiss, with Move back on Planned; an archived one Later, Move back and Dismiss, with no Later on one answered; and one on Done its Archive and Dismiss until dismissed, with Move back and no Archive on one set aside while it waited, and no Archive on one whose send failed.
 export function verbs(item: InboxItem, shelf: Shelf): Verb[] {
   if (shelf === "done") {
     const archives = item.status !== "cleared" && item.delivery?.status !== "failed"
@@ -407,9 +439,12 @@ export function verbs(item: InboxItem, shelf: Shelf): Verb[] {
       : ["moveBack", "dismiss"]
   }
   const seen = item.readAt === null ? (["seen"] as const) : []
-  if (waiting(item)) return [...seen, "later", "archive", "dismiss"]
-  if (item.kind === "update") return [...seen, "done", "later", "archive", "dismiss"]
-  return [...seen, "done", "dismiss"]
+  // Plan is offered in the list alone, and Move back in its place on Planned (PG-2736)
+  const hold =
+    shelf === "inbox" ? (["plan"] as const) : shelf === "planned" ? (["moveBack"] as const) : []
+  if (waiting(item)) return [...seen, "later", ...hold, "archive", "dismiss"]
+  if (item.kind === "update") return [...seen, "done", "later", ...hold, "archive", "dismiss"]
+  return [...seen, "done", ...(shelf === "planned" ? (["moveBack"] as const) : []), "dismiss"]
 }
 
 // Pure: the ids of what waits on the owner in the Inbox, in the list's order, so Playground's row's link reaches the first.
@@ -440,10 +475,15 @@ const doneAt = (item: InboxItem): number => {
   return Date.parse(chosen(item)?.at ?? item.updatedAt)
 }
 
-// Pure: the list as shown, moved by a verb alone, never a clock: the items that ask something of him, the cards he only commented on and the updates he has not dismissed, in the API's order; In progress, the answers their posters are carrying out, newest first; Archive, what he set aside to talk about later (Archive's `cleared`) and has not dismissed, newest first; and Done, the rest, the newest first. Nothing is deleted.
+// Pure: whether a card its poster or he marked planned is held for later (PG-2736): the flag in its preview, which an answer reads past, since an answered card leaves the list.
+export const plannedFlag = (item: InboxItem): boolean =>
+  (item.preview as { planned?: boolean } | undefined)?.planned === true
+
+// Pure: the list as shown, moved by a verb alone, never a clock: the items that ask something of him, the cards he only commented on and the updates he has not dismissed, in the API's order, but those marked planned, which wait on Planned in the same order; In progress, the answers their posters are carrying out, newest first; Archive, what he set aside to talk about later (Archive's `cleared`) and has not dismissed, newest first; and Done, the rest, the newest first. Nothing is deleted.
 export function inboxView(items: InboxItem[]): {
   archived: InboxItem[]
   done: InboxItem[]
+  planned: InboxItem[]
   progress: InboxItem[]
   shown: InboxItem[]
 } {
@@ -452,26 +492,34 @@ export function inboxView(items: InboxItem[]): {
     item.status === "cleared" && !answeredDismissedAt(item) && !sendFailed(item)
   const newest = (a: InboxItem, b: InboxItem) => b.ref - a.ref
   const rest = items.filter((item) => !shelved(item))
+  // each shelf's pinned cards lead it, the newest pin first (orderInboxItems); the list's are sorted as shown, by pinnedView, so its kept order holds no pin
   return {
-    archived: items.filter(shelved).sort(newest),
-    done: rest
-      .filter((item) => !listed(item) && !working(item))
-      .sort((a, b) => doneAt(b) - doneAt(a) || newest(a, b)),
-    progress: rest.filter((item) => !listed(item) && working(item)).sort(newest),
-    shown: rest.filter(listed),
+    archived: orderInboxItems(items.filter(shelved).sort(newest)),
+    done: orderInboxItems(
+      rest
+        .filter((item) => !listed(item) && !working(item))
+        .sort((a, b) => doneAt(b) - doneAt(a) || newest(a, b)),
+    ),
+    planned: orderInboxItems(rest.filter((item) => listed(item) && plannedFlag(item))),
+    progress: orderInboxItems(rest.filter((item) => !listed(item) && working(item)).sort(newest)),
+    shown: rest.filter((item) => listed(item) && !plannedFlag(item)),
   }
 }
 
-// Pure: the list as he sees it: the items in his order keep their places and one that left drops out, while one that arrived since waits in held, newest first, until he takes it. With no order yet, every item shows in the API's order, and with nothing left in view what arrived shows at once, since nothing can move under him.
+// Pure: the list as he sees it: the items in his order keep their places, the pinned ones shown first, and one that left drops out, while one that arrived since waits in held, newest first, until he takes it. With no order yet, every item shows in the API's order, and with nothing left in view what arrived shows at once, since nothing can move under him.
 export function pinnedView(
   shown: InboxItem[],
   order: readonly string[] | null,
-): { held: InboxItem[]; rows: InboxItem[] } {
-  if (order === null) return { held: [], rows: shown }
+): { held: InboxItem[]; kept: string[]; rows: InboxItem[] } {
   const byId = new Map(shown.map((item) => [item.id, item]))
-  const rows = order.flatMap((id) => byId.get(id) ?? [])
-  const held = shown.filter((item) => !order.includes(item.id)).sort((a, b) => b.ref - a.ref)
-  return rows.length === 0 ? { held: [], rows: held } : { held, rows }
+  const placed = order === null ? shown : order.flatMap((id) => byId.get(id) ?? [])
+  const held =
+    order === null
+      ? []
+      : shown.filter((item) => !order.includes(item.id)).sort((a, b) => b.ref - a.ref)
+  const [base, waiting] = placed.length === 0 ? [held, []] : [placed, held]
+  // a card pinned, by him or a session, rises at once and an unpinned one goes back to its place, since kept, the order he keeps, holds no pin
+  return { held: waiting, kept: base.map((item) => item.id), rows: orderInboxItems(base) }
 }
 
 export const newLabel = (count: number): string => `${count} new update${count === 1 ? "" : "s"}`
@@ -482,6 +530,15 @@ export const focusAfterTake = <T>(
   active: unknown,
   first: T | null,
 ): T | null => (pill?.contains(active as never) ? first : null)
+
+// Pure: where the cards taken from behind the pill sit in the rows drawn, the first one's index and the span to the last, since pinned rows draw above them; null when none is drawn.
+export function takenSpan(
+  rowIds: readonly string[],
+  taken: readonly string[],
+): { count: number; first: number } | null {
+  const at = rowIds.flatMap((id, index) => (taken.includes(id) ? [index] : []))
+  return at.length === 0 ? null : { count: at.at(-1)! - at[0]! + 1, first: at[0]! }
+}
 
 // How long a row's buttons stay paused after it moves under him, so a click meant for another item never lands on it.
 export const MOVED_PAUSE_MS = 1_000
@@ -528,16 +585,33 @@ export function cardKey(
   return card.draftReady ? "send" : "hold"
 }
 
+// Pure: what Enter alone does in a card's comment box: where the card takes a Reply (never on the hosted build) it sends the words as Reply does, on an open decision or draft too, whose Send still carries them as the answer's note, and holds the key with nothing to send or on a repeat; null leaves it to the box, so Shift+Enter adds a line.
+export function noteKey(
+  key: CardKey,
+  card: { replies: boolean; text: string },
+): "hold" | "send" | null {
+  if (key.key !== "Enter" || key.shiftKey || key.altKey || key.metaKey || key.ctrlKey) return null
+  if (key.isComposing || key.keyCode === 229 || !card.replies) return null
+  return key.repeat || card.text.trim() === "" ? "hold" : "send"
+}
+
 // Pure: why a decision's Send is off, its hover and screen-reader words, until a row is picked.
 export const sendWhy = (pick: ChoiceRow | null): string | null =>
   pick === null ? "Pick an option first" : null
+
+// Pure: a multiSelect ask's ticks once the owner ticks or unticks a row, in the rows' order: a go row comes or goes and clears None of these, which, ticked, stands alone, so what Send takes is always an answer.
+export const tickRow = (rows: ChoiceRow[], ticks: number[], index: number): number[] => {
+  if (ticks.includes(index)) return ticks.filter((at) => at !== index)
+  if (rows[index] && !rows[index].go) return [index]
+  return [...ticks.filter((at) => rows[at]?.go), index].sort((a, b) => a - b)
+}
 
 // Pure: whether Dismiss is offered: an answered decision or draft, one that failed to send included, one he replied to, which stays open, or any update, read or not, still in the list; dismissing an update marks it read.
 export const dismissable = (item: InboxItem): boolean =>
   (item.kind === "update" || item.status !== "open" || chosen(item)?.choice === "replied") &&
   !answeredDismissedAt(item)
 
-// Pure: what a shelf's row does, by its place: Archive's one click dismisses each card in turn, Done's marks what is unread on it as read and the row reads muted once none is, and In progress and Later have no one click.
+// Pure: what a shelf's tab does, by its place: Archive's one click dismisses each card in turn, Done's marks what is unread on it as read and its menu entry reads muted once none is, and In progress and Later have no one click.
 export function shelfRow(
   place: Exclude<Shelf, "inbox">,
   shelf: InboxItem[],
@@ -884,18 +958,43 @@ export const inboxTarget = (anchor: string, items: readonly InboxItem[]): boolea
   return anchor.startsWith(prefix) && items.some((item) => item.id === anchor.slice(prefix.length))
 }
 
-// Pure: the shut shelf an asked-for card waits on, opened for a click alone; null for none.
+// Pure: the tab an asked-for card waits on when another shows (active null while Preview shows): the Inbox's or Planned's on any link, since they wait on him, and a shelf's on a click alone, so a page loaded with a Done card's hash starts on the tab it was on; null for none.
 export const shelfToOpen = (
   anchor: string,
   source: TargetSource,
-  shelves: readonly (readonly [Shelf, unknown, readonly InboxItem[]])[],
-  open: readonly string[],
+  shelves: readonly (readonly [Shelf, readonly InboxItem[]])[],
+  active: Shelf | null,
 ): Shelf | null => {
-  const shelf = shelves.find(([, , list]) =>
+  const shelf = shelves.find(([, list]) =>
     list.some((item) => needsYouAnchor(item.id) === anchor),
   )?.[0]
-  return source === "click" && shelf && !open.includes(shelf) ? shelf : null
+  if (!shelf || shelf === active) return null
+  return source === "click" || shelf === "inbox" || shelf === "planned" ? shelf : null
 }
+
+// The next step toward an asked-for card; every step but scroll needs one more render before the card shows as it should.
+export type TargetStep = "scroll" | "take" | "unfold" | { shelf: Shelf }
+
+// Pure: the next step toward the card an anchor names: take it from behind the pill, show its tab, unfold it, then scroll to it; shelves holds the Inbox tab's own rows as its first.
+export const targetStep = (
+  anchor: string,
+  source: TargetSource,
+  view: {
+    active: Shelf | null
+    held: readonly InboxItem[]
+    shelves: readonly (readonly [Shelf, readonly InboxItem[]])[]
+    unfolded: string | null
+  },
+): TargetStep => {
+  if (view.held.some((item) => needsYouAnchor(item.id) === anchor)) return "take"
+  const shelf = shelfToOpen(anchor, source, view.shelves, view.active)
+  if (shelf) return { shelf }
+  return view.unfolded === anchor ? "scroll" : "unfold"
+}
+
+// Pure: the card the pill's take aims at, the first of what waits as the list will draw it; null when nothing waits.
+export const pillTarget = (held: readonly InboxItem[]): string | null =>
+  orderInboxItems([...held])[0]?.id ?? null
 
 // Pure: a decision's rows as its card shows them (choicesOf), or null for a secret and any other item.
 export const decisionChoices = (item: InboxItem): Choices | null =>
@@ -907,7 +1006,7 @@ function pickedLine(
   answer: { choice: string; option?: number; options?: number[] },
 ): string {
   if (answer.options && item.kind === "decision") {
-    const picks = picksOf(item.preview, answer.options)
+    const picks = ticksOf(item.preview, answer.options) ?? picksOf(item.preview, answer.options)
     if (picks) return picks.map((p) => `${p.letter}. ${p.label}`).join(" · ")
   }
   const side = answer.choice === "deny" ? "Deny" : "Approve"

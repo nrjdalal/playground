@@ -5,7 +5,7 @@ import type { ReactNode } from "react"
 
 import { openPreview, previewClick } from "@/lib/previews"
 
-// The sidebar's brand: home, and on the dashboard also the Inbox's Preview row, where the owner works on a stack beside the chat.
+// The sidebar's brand: home, and on the dashboard also the Inbox's Preview tab, where the owner works on a stack beside the chat.
 export function BrandLink({
   children,
   className,

@@ -26,16 +26,20 @@ const scratch = mkdtempSync(join(tmpdir(), "restore-route-"))
 const saved = {
   fixtureDir: process.env.PLAYGROUND_FIXTURE_DIR,
   liveReads: process.env.PLAYGROUND_LIVE_READS,
+  loadWait: process.env.RUN_SLOT_LOAD_WAIT,
 }
 // A test run reads a fixture, and its scratch copy sits in this file's own folder, so the checkout the route restores is <scratch>/fixture/checkout and never a real one.
+// The press's bun install goes through run-slot.sh, whose quick lane waits up to 300 s for the machine's load5 under its cap, past these tests' limits on a busy Mac (#3396), so it starts at once here.
 beforeAll(() => {
   process.env.PLAYGROUND_FIXTURE_DIR = join(scratch, "fixture")
   delete process.env.PLAYGROUND_LIVE_READS
+  process.env.RUN_SLOT_LOAD_WAIT = "0"
 })
 afterAll(() => {
   for (const [key, value] of [
     ["PLAYGROUND_FIXTURE_DIR", saved.fixtureDir],
     ["PLAYGROUND_LIVE_READS", saved.liveReads],
+    ["RUN_SLOT_LOAD_WAIT", saved.loadWait],
   ] as const)
     if (value === undefined) delete process.env[key]
     else process.env[key] = value

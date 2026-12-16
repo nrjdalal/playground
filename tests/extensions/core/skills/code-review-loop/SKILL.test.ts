@@ -52,15 +52,19 @@ describe("code-review-loop keeps its reviewer for the merge (#1067)", () => {
     expect(await page()).toContain("stays up after its 5/5")
   })
 
-  test("a PR its lead holds keeps no waiter until the lead's resume word, and a ship's freeze is no hold (#2343)", async () => {
+  test("a PR its lead names a full hold keeps no waiter until the lead's resume word, and any other held line holds the merge alone (#2343)", async () => {
     const [step, done] = (
       (await skill()).match(/^8\. \*\*Report and wait\.\*\*.*$/m)?.[0] ?? ""
     ).split("**Done when**")
     expect(step).toContain("stop its waiter with `TaskStop`")
     expect(step).toContain("that lead's resume word")
     expect(step).toContain("a ship's freeze")
-    expect(done ?? "").toContain("on a PR its lead holds, stopped until the lead's resume word")
-    expect(await page()).toContain("stops its waiter while its lead holds the PR")
+    expect(done ?? "").toContain(
+      "on a PR its lead names a full hold, stopped until the lead's resume word",
+    )
+    expect(await page()).toContain(
+      "stops its waiter while its lead names the PR's hold a full hold",
+    )
   })
 
   test("a moved canary touching the PR's files gets its touched tests run on a local merge", async () => {
@@ -159,13 +163,13 @@ describe("code-review-loop keeps its reviewer for the merge (#1067)", () => {
     expect(await page()).toContain("A waiter starts from the main checkout")
   })
 
-  test("green CI at the head stands in for check-types, but not for a file packages/scripts imports from outside it (#166)", async () => {
+  test("green CI at the head stands in for check-types, but not for a file packages/scripts imports from outside it that turbo's check-types inputs leave out (#166, PG-3648)", async () => {
     const last = (await skill()).split("## The last 5/5")[1]?.split("\n## ")[0] ?? ""
     expect(last).toContain(
       "CI stands in (below) for check-types on the same two conditions as for the touched tests",
     )
     expect(last).toContain(
-      "The local run stays when the diff changes a file outside `packages/scripts` that one of its sources imports by relative path",
+      "is missing from `turbo.json`'s `@packages/scripts#check-types` inputs, which `tests/turbo.test.ts` already fails on",
     )
     expect(last.split("**Done when**")[1] ?? "").toContain(
       "check-types ran green or CI stood in for it",
@@ -259,9 +263,12 @@ describe("code-review-loop's touched tests come from the diff (#1104, #1525)", (
     expect(rule).toContain(
       "state.ts touched-tests <clone> <merge base> <head> > <scratch>/touched.txt",
     )
-    expect(rule).toContain("in a TypeScript repo, the file holds at least one path")
-    expect(rule).toContain("A Python repo's list can be empty with nothing wrong")
-    expect(rule).toContain("grep -l <dotted name> -- tests")
+    expect(rule).toContain("it exits 0 and the file holds at least one path")
+    expect(rule).toContain("Another repo's list can be empty with nothing wrong")
+    expect(rule).toContain(
+      "a Python repo's holds each test that imports a changed module by its dotted name",
+    )
+    expect(rule).toContain("An empty list in a repo that has tests means the whole suite")
     expect(rule).toContain("xargs ~/.playground/ops/run-slot.sh")
     expect(rule).toContain("test:file < <scratch>/touched.txt")
     expect(rule).not.toContain("| xargs")
@@ -358,7 +365,7 @@ describe("a diff that loosens a guard is reviewed by a refusal table (PG-439)", 
       "Each row canary refuses stays refused at the head, or its source file's `allowed` list names it",
     )
     expect(line).toContain(
-      "the fixture's other rows stand through `tests/scripts/hooks/refused-forms.test.ts`'s pass count at canary and at the head",
+      "the fixture's other rows stand through `tests/scripts/hooks/refused-forms/`'s pass count at canary and at the head",
     )
     expect(line).toContain("each bypass the review finds that canary refuses")
     expect(line).toContain("blocking finding")
@@ -394,7 +401,7 @@ describe("code-review-loop's round 1 greps each changed term", () => {
   test("step 4 runs the changed-term grep in round 1, names its finding's shape and its Done when, with its measured case", async () => {
     const step = await stepFour()
     expect(step).toContain(
-      "the changed-term grep (`git grep -lE <term>` over the whole repo, code and command help text included) for each term whose meaning the diff changes",
+      "the changed-term grep (`git grep -liE <term>` over the whole repo, code and command help text included) for each term whose meaning the diff changes",
     )
     expect(step).toContain(
       "file every list or doc either leaves behind as one such finding, each as `file:line`",
@@ -410,7 +417,7 @@ describe("code-review-loop's round 1 greps each changed term", () => {
   test("the pre-review pass in .agents/shipping.md runs the same grep before round 1", async () => {
     const agents = await Bun.file(join(root, ".agents/shipping.md")).text()
     const line = agents.split("\n").find((l) => l.includes("changed-term grep")) ?? ""
-    expect(line).toContain("`git grep -lE <term>` over the whole repo, code and help text too")
+    expect(line).toContain("`git grep -liE <term>` over the whole repo, code and help text too")
     expect(line).toContain("each term whose meaning the diff changes")
     expect(agents).toContain("each list grep and changed-term grep with its hits")
   })
@@ -439,14 +446,28 @@ describe("code-review-loop's round 1 greps each changed term", () => {
 })
 
 describe("code-review-loop keeps its clone at the head and asks the lead on a trust-widening nit", () => {
-  test("step 4's sub-agents leave the clone as it stands, and its Done when checks HEAD after they return (#1624)", async () => {
+  test("step 4's sub-agent prompts carry the slots and signal rules and a scratch folder inside the reviewer's, and its Done when checks them (#3222, #3244)", async () => {
     const [step, done] = await part("Fresh read")
-    expect(step).toContain("with no merge, checkout or reset there")
-    expect(step).toContain("17 of `canary`'s files")
-    expect(done ?? "").toContain(
-      "`git -C <clone> rev-parse HEAD` printed the head after every `code-review` call",
+    expect(step).toContain("Their prompts also carry the **slots** and **signal** rules")
+    expect(step).toContain(
+      "`~/.playground/ops/run-slot.sh <your name> --`, or else reasons about the code without running it",
     )
-    expect(await page()).toContain("They leave the review clone as it stands")
+    expect(step).toContain("`~/.playground/scratch/<your name>/std/` or `spec/`")
+    expect(done ?? "").toContain(
+      "carried the **slots** and **signal** rules with its scratch folder",
+    )
+    expect(await page()).toContain("Their prompts carry the slots and signal rules too")
+  })
+
+  test("step 4's sub-agents read the PR pinned to the head's sha, never the clone's working files, and its Done when checks each prompt pinned them (#1624, #i1069)", async () => {
+    const [step, done] = await part("Fresh read")
+    expect(step).toContain("git's object reads pinned to the head's sha alone")
+    expect(step).toContain("never the clone's working files")
+    expect(step).toContain("17 of `canary`'s files")
+    expect(done ?? "").toContain("every sub-agent prompt pinned its reads to the head's sha")
+    expect(await page()).toContain(
+      "They read the PR through git's object reads pinned to the head's sha, never the clone's working files",
+    )
   })
 
   test("step 6 sends a trust-widening nit to the lead before the 5/5, and The last 5/5 points to it (#1613)", async () => {
@@ -469,7 +490,7 @@ describe("code-review-loop checks its own fixes and a repo scanner's landing (PG
   test("step 5 runs the checks a patch's files call for before posting it with the results (R11.1: #61, #186, #212, #246)", async () => {
     const step = (await skill()).match(/^5\. \*\*Hand small fixes over\.\*\*.*$/m)?.[0] ?? ""
     expect(step).toContain(
-      "a wording you suggest in a finding included, and run the checks its files call for (`bun run docs:wrap --check` on a wrapped doc, `bun run test:file tests/packages/scripts/src/trace-count/count.test.ts` and `scripts/check-em-dashes.sh` on any doc, the test that pins the wording, `bun run test:file` on the file's mirrored test",
+      "a wording you suggest in a finding included, since a patch checked on part of a file can fail on the whole one, and run the checks its files call for (`bun run docs:wrap --check` on a wrapped doc, `bun run test:file tests/packages/scripts/src/trace-count/count.test.ts` and `scripts/check-em-dashes.sh` on any doc, the test that pins the wording, `bun run test:file` on the file's mirrored test",
     )
     expect(step).toContain(
       "check the patch applies at the PR's head with `git -C <clone> apply --check <scratch>/fix.patch`, and post the saved `fix.patch` as a `diff` block, unedited: the file appended verbatim to the verdict's body file between the fence lines (`cat <scratch>/fix.patch >> <body file>`) rather than retyped, every context line kept so `git apply` takes the block as it stands, or the wording, with those results in the verdict",
@@ -677,22 +698,6 @@ describe("code-review-loop runs the touched tests as the sandbox and the repo al
     expect(text).toContain("`jq -r '.content.files[\"<path>\"]'`")
     expect(text).not.toContain("playground ext export")
   })
-})
-
-// PG-2575: the round-4 line and each round's read kind, one rule in the skill, VERIFY.md, its docs page and SWEEP.md step 4
-test("SKILL.md, VERIFY.md, the docs page and SWEEP.md step 4 say the round-4 and read-kind rule", async () => {
-  const read = (path: string) => Bun.file(join(root, path)).text()
-  const sweep = (await read("extensions/core/skills/playbook/SWEEP.md"))
-    .split("## 4.")[1]!
-    .split("## 5.")[0]!
-  for (const [name, text] of [
-    ["SKILL.md", await read("extensions/core/skills/code-review-loop/SKILL.md")],
-    ["VERIFY.md", await read("extensions/core/skills/code-review-loop/references/VERIFY.md")],
-    ["docs page", await read("docs/playground/code-review-loop.md")],
-    ["SWEEP.md step 4", sweep],
-  ] as const)
-    for (const phrase of ["round 4 below 5/5", "delta read", "fresh full read", "`[ops-review]`"])
-      expect(text, `${name}: ${phrase}`).toContain(phrase)
 })
 
 // #3069: a round whose head brought in a dependency runs the clone's install again, else the merge check reads the missing package as the PR's red

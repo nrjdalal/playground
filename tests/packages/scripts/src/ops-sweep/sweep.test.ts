@@ -33,6 +33,7 @@ import {
   stalledPrs,
 } from "../../../../../packages/scripts/src/ops-sweep/sweep"
 import { RETIRED } from "../../../../../packages/settings/src/jobs"
+import { testContainerName } from "../../../../container"
 import { storeWith } from "../../../../scripts/hooks/render-set"
 
 const dirs: string[] = []
@@ -204,6 +205,13 @@ describe("leakedTests", () => {
     expect(calls.some((c) => c.argv.join(" ") === "docker rm -fv playground-test-ask-4242")).toBe(
       true,
     )
+  })
+
+  test("reads the sandbox runner's host pid from a test container's name, not the pid a box's own view gives its test (#2608)", async () => {
+    const { ctx } = setup({ [TEST_PS]: { out: `${testContainerName("sweep-row")}\n` } })
+    const asked: number[] = []
+    await leakedTests(ctx, (pid) => (asked.push(pid), true))
+    expect(asked).toEqual([Number(process.env.TEST_SANDBOX_OUTER_PID)])
   })
 
   test("leaves a playground-test- container whose pid still runs alone", async () => {
@@ -601,6 +609,7 @@ describe("lateReviewers", () => {
   test("stays quiet before 20 minutes, after a review round, with a live reviewer, or while the checks are not green (#129)", async () => {
     expect((await late(answer(19))).told).toEqual([])
     expect((await late(answer(30, ["## ReviewBot · round 1: 3/5 at 1234567"]))).told).toEqual([])
+    expect((await late(answer(30, ["## Review · round 1: 3/5 at 1234567"]))).told).toEqual([])
     expect((await late(answer(30), [["ghjkmn-reviewer", "busy"]])).told).toEqual([])
     expect((await late(answer(30, [], "PENDING"))).told).toEqual([])
   })
@@ -890,6 +899,7 @@ describe("stalledPrs", () => {
     labels?: string[]
     number?: number
     repo?: string
+    suiteAges?: number[]
   }
   // open PRs as GitHub's GraphQL search answers them: each opened `createdAge` minutes ago (by default when its head was committed) with its head committed `commitAge` minutes ago, its checks in the rollup state given, and its comments oldest first
   const answer = (prs: Pr[]) =>
@@ -908,6 +918,9 @@ describe("stalledPrs", () => {
               nodes: [
                 {
                   commit: {
+                    checkSuites: {
+                      nodes: (p.suiteAges ?? []).map((age) => ({ createdAt: minutesAgo(age) })),
+                    },
                     committedDate: minutesAgo(p.commitAge ?? 5),
                     statusCheckRollup: { state: p.checks ?? "FAILURE" },
                   },
@@ -990,6 +1003,27 @@ describe("stalledPrs", () => {
     expect(await lines([{ commitAge: 120, createdAge: 120 }])).toEqual([
       "no new commit, verdict or comment for 120m",
     ])
+  })
+
+  // PG-3256: #3249's head was committed at 22:20:48Z and pushed at 23:24:26Z, its first check suite's createdAt, and the sweep read it as idle for 79m about 21 minutes after the push
+  test("reads a head's push, its earliest check suite in any order, as activity, so a head committed an hour ago and pushed 5 minutes ago is not idle", async () => {
+    expect(await lines([{ commitAge: 60, createdAge: 60, suiteAges: [5] }])).toEqual([])
+    expect(await lines([{ commitAge: 60, createdAge: 60, suiteAges: [45] }])).toEqual([
+      "no new commit, verdict or comment for 45m",
+    ])
+    // the schema states no order for a commit's suites, so a later re-run's suite listed first still reads the push, the earliest
+    expect(await lines([{ commitAge: 60, createdAge: 60, suiteAges: [5, 45] }])).toEqual([
+      "no new commit, verdict or comment for 45m",
+    ])
+    expect(await lines([{ commitAge: 60, createdAge: 60 }])).toEqual([
+      "no new commit, verdict or comment for 60m",
+    ])
+  })
+
+  test("asks for each head's check suites in the same search", async () => {
+    const { queries } = await stalled(answer([{ commitAge: 60, suiteAges: [5] }]))
+    expect(queries).toHaveLength(1)
+    expect(queries[0]).toMatch(/checkSuites\(first: \d+\) \{ nodes \{ createdAt \} \}/)
   })
 
   test("joins both reasons in one entry for a PR that is idle and repeats its score (#454)", async () => {
@@ -1476,6 +1510,74 @@ describe("forecast", () => {
     expect(await forecast(ctx)).toEqual({ main: "no forecast yet" })
   })
 
+  // PG-3628: a change in where starts go writes no switch row, so the pace runs over the last 6 hours alone
+  test("an account whose pace doubles mid-week with no switch row projects from the new pace", async () => {
+    const { ctx } = setup()
+    mkdirSync(join(ctx.ops, "usage"), { recursive: true })
+    accounts(ctx, [{ email: A, label: "main" }])
+    // 1% an hour for 42 hours, then 2% an hour for the last 6: 54 + 2 x 12 at the reset, where the whole stretch's 1.125% an hour reads 67.5
+    week(
+      ctx,
+      [
+        { account: A, week: 0, at: -172800 },
+        { account: A, week: 42, at: -21600 },
+        { account: A, week: 54, at: 0 },
+      ],
+      43200,
+    )
+    expect(await forecast(ctx)).toEqual({ main: { week: 78 } })
+  })
+
+  test("an account the factory has left, flat for its last 6 hours, projects at its current week", async () => {
+    const { ctx } = setup()
+    mkdirSync(join(ctx.ops, "usage"), { recursive: true })
+    accounts(ctx, [{ email: B, label: "backup" }])
+    // B ran the factory until 10 hours ago, then A took it; B's whole stretch since its first reading would read 37.5
+    week(
+      ctx,
+      [
+        { account: B, week: 0, at: -172800 },
+        { account: B, week: 30, at: -36000 },
+        { account: A, week: 5, at: -35000 },
+        { account: B, week: 30, at: -21600 },
+        { account: B, week: 30, at: 0 },
+        { account: A, week: 20, at: 0 },
+      ],
+      43200,
+    )
+    expect(await forecast(ctx)).toEqual({ backup: { week: 30 } })
+  })
+
+  test("a switch row inside the last 6 hours still starts the pace", async () => {
+    const { ctx } = setup()
+    mkdirSync(join(ctx.ops, "usage"), { recursive: true })
+    accounts(ctx, [{ email: A, label: "main" }])
+    // B held the factory until 4 hours ago; A's pace runs from its first reading after that, 2% an hour, not from the window's start
+    week(
+      ctx,
+      [
+        { account: A, week: 0, at: -172800 },
+        { account: A, week: 5, at: -21600 },
+        { account: B, week: 50, at: -14400 },
+        { account: A, week: 10, at: -10800 },
+        { account: A, week: 16, at: 0 },
+      ],
+      43200,
+    )
+    expect(await forecast(ctx)).toEqual({ main: { week: 40 } })
+  })
+
+  test("an account whose newest reading is 30 minutes old reads no forecast yet", async () => {
+    const { ctx } = setup()
+    mkdirSync(join(ctx.ops, "usage"), { recursive: true })
+    accounts(ctx, [{ email: A, label: "main" }])
+    week(ctx, [
+      { account: A, week: 10, at: -21600 },
+      { account: A, week: 20, at: -1800 },
+    ])
+    expect(await forecast(ctx)).toEqual({ main: "no forecast yet" })
+  })
+
   test("with no usage.json, every account still reads its week", async () => {
     const { ctx } = setup()
     mkdirSync(join(ctx.ops, "usage"), { recursive: true })
@@ -1518,144 +1620,6 @@ describe("forecast", () => {
     highFiveHour(ctx)
     expect(await forecast(ctx)).toEqual({ main: { week: "no forecast yet", fiveHour: 130 } })
     expect(await check(ctx)).toContain("no-headroom")
-  })
-})
-
-describe("pace off", () => {
-  const T = NOW / 1000
-  const A = "one@example.com"
-  const B = "two@example.com"
-  // week-marks.py's samples of one account, `before`% 3 hours back and `now`% now, its week resetting `reset` seconds on; the other accounts' go to account-samples.jsonl.
-  const week = (ctx: Context, account: string, before: number, now: number, reset: number) =>
-    writeFileSync(
-      join(ctx.ops, "usage", account === A ? "week-samples.jsonl" : "account-samples.jsonl"),
-      [before, now]
-        .map(
-          (w, i) =>
-            `${JSON.stringify({ account, reset: T + reset, t: T - 10800 + i * 10800, week: w })}\n`,
-        )
-        .join(""),
-    )
-  // login-flip.py's split of new sessions, written now.
-  const split = (ctx: Context, shares: Record<string, number>) =>
-    write(join(ctx.ops, "usage", "login-flip.json"), { split: { at: T, shares } })
-  const machine = () => {
-    const made = setup()
-    roster(made.ctx, [])
-    mkdirSync(join(made.ops, "usage"), { recursive: true })
-    storeWith(made.ctx.data, {}, { "usage.accounts": [{ email: A, label: "main" }, { email: B }] })
-    split(made.ctx, { [A]: 1, [B]: 0 })
-    return made
-  }
-  const paceFile = (ctx: Context) => join(ctx.data, "usage-pace-off-until")
-  const text = (path: string) => readFileSync(path, "utf8").trim()
-
-  test("a week forecast under 100% at its reset turns the pace off for an hour and records the forecast by label", async () => {
-    const { ctx, sweep } = machine()
-    week(ctx, A, 39, 40, 86400)
-    await check(ctx)
-    expect(text(paceFile(ctx))).toBe("2026-10-20T13:00:00Z")
-    expect(read(join(sweep, "pace-off.json"))).toEqual({
-      at: "2026-10-20T12:00:00Z",
-      forecast: { main: 48 },
-      until: "2026-10-20T13:00:00Z",
-    })
-  })
-
-  test("the pace-off time is never later than the week's reset", async () => {
-    const { ctx } = machine()
-    week(ctx, A, 39, 40, 1800)
-    await check(ctx)
-    expect(text(paceFile(ctx))).toBe("2026-10-20T12:30:00Z")
-  })
-
-  test("a week forecast at 100% or more writes nothing and removes the time the sweep wrote", async () => {
-    const { ctx, sweep } = machine()
-    week(ctx, A, 80, 90, 86400)
-    await check(ctx)
-    expect(await Bun.file(paceFile(ctx)).exists()).toBe(false)
-    writeFileSync(paceFile(ctx), "2026-10-20T12:55:00Z\n")
-    write(join(sweep, "pace-off.json"), { until: "2026-10-20T12:55:00Z" })
-    await check(ctx)
-    expect(await Bun.file(paceFile(ctx)).exists()).toBe(false)
-    expect(read(join(sweep, "pace-off.json"))).toEqual({
-      at: "2026-10-20T12:00:00Z",
-      forecast: { main: 170 },
-      until: null,
-    })
-  })
-
-  test("headroom on an account the split gives no share to turns nothing off, and on one it picks does", async () => {
-    const { ctx, sweep } = machine()
-    week(ctx, A, 80, 90, 86400)
-    week(ctx, B, 39, 40, 86400)
-    await check(ctx)
-    expect(await Bun.file(paceFile(ctx)).exists()).toBe(false)
-    split(ctx, { [A]: 0.5, [B]: 0.5 })
-    await check(ctx)
-    expect(text(paceFile(ctx))).toBe("2026-10-20T13:00:00Z")
-    expect(read(join(sweep, "pace-off.json")).forecast).toEqual({ "account 2": 48, main: 170 })
-  })
-
-  test("the pace runs from the move onto the account, so idle hours before it never read as room", async () => {
-    const { ctx, sweep } = machine()
-    const row = (account: string, t: number, week: number) =>
-      `${JSON.stringify({ account, reset: T + 14400, t: T - t, week })}\n`
-    writeFileSync(join(ctx.ops, "usage", "account-samples.jsonl"), row(A, 10800, 50))
-    writeFileSync(
-      join(ctx.ops, "usage", "week-samples.jsonl"),
-      row(B, 7201, 20) + row(A, 7200, 50) + row(A, 0, 70),
-    )
-    await check(ctx)
-    expect(await Bun.file(paceFile(ctx)).exists()).toBe(false)
-    expect(read(join(sweep, "pace-off.json")).forecast).toEqual({})
-  })
-
-  test("readings that span under 3 hours forecast nothing, so the pace stays on", async () => {
-    const { ctx, sweep } = machine()
-    writeFileSync(
-      join(ctx.ops, "usage", "week-samples.jsonl"),
-      [39, 40]
-        .map(
-          (w, i) =>
-            `${JSON.stringify({ account: A, reset: T + 86400, t: T - 3600 + i * 3600, week: w })}\n`,
-        )
-        .join(""),
-    )
-    await check(ctx)
-    expect(await Bun.file(paceFile(ctx)).exists()).toBe(false)
-    expect(read(join(sweep, "pace-off.json")).forecast).toEqual({})
-  })
-
-  test("with no fresh split, usage.json's account is the one forecast", async () => {
-    const { ctx } = machine()
-    write(join(ctx.ops, "usage", "login-flip.json"), {
-      split: { at: T - 3600, shares: { [B]: 1 } },
-    })
-    write(join(ctx.data, "usage.json"), { account: A })
-    week(ctx, A, 39, 40, 86400)
-    week(ctx, B, 80, 90, 86400)
-    await check(ctx)
-    expect(text(paceFile(ctx))).toBe("2026-10-20T13:00:00Z")
-  })
-
-  test("a future time written by hand is left as it is, headroom or none", async () => {
-    const { ctx } = machine()
-    writeFileSync(paceFile(ctx), "2026-10-22T09:00:00+05:30\n")
-    week(ctx, A, 39, 40, 86400)
-    await check(ctx)
-    expect(text(paceFile(ctx))).toBe("2026-10-22T09:00:00+05:30")
-    week(ctx, A, 80, 90, 86400)
-    await check(ctx)
-    expect(text(paceFile(ctx))).toBe("2026-10-22T09:00:00+05:30")
-  })
-
-  test("a past time written by hand no longer holds the file", async () => {
-    const { ctx } = machine()
-    writeFileSync(paceFile(ctx), "2026-10-19T09:00:00Z\n")
-    week(ctx, A, 39, 40, 86400)
-    await check(ctx)
-    expect(text(paceFile(ctx))).toBe("2026-10-20T13:00:00Z")
   })
 })
 

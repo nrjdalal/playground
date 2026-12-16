@@ -5,13 +5,18 @@ Read the section for the mode you start and for each flag you pass, and the sect
 
 ## Modes
 
-- **A worker** opens its own workspace, named after it, in the Playground checkout, or in the folder `--in <dir>` names under the code root or the folder of an org `ext.links` guards, reporting to the builder, or to the session `--reports-to <session>` names when its brief reports elsewhere; **a runner** the same, reporting to ops, with no `--reports-to`.
+- **A worker** opens its own workspace, named after it, in the folder `--in <dir>` names under the code root or the folder of an org `ext.links` guards, else in the Playground checkout, which only a `--reads-only` worker takes, since spawn.sh refuses a building worker there and in any folder under its `.claude/worktrees/` with no `.env`,
+  another repo's clone included ([SESSIONS.md](SESSIONS.md#spawn) step 2),
+  reporting to the manager that ran the start (Ops, the Builder, the Planner or an orchestrator), else to the builder, or to the session `--reports-to <session>` names when its brief reports elsewhere;
+  **a runner** the same, reporting to ops, with no `--reports-to`.
   spawn.sh names each with `roster.ts who builder` and `who ops` ([ROSTER.md](ROSTER.md)), each seat's live holder, else its `sessions.names` name, so a manager respawned under a new name takes its new workers at once:
 
   ```bash
-  "${PLAYGROUND_REPO:?}/scripts/spawn.sh" worker <name> <brief> --title "<title>" --account <email> [--reports-to <session>]
+  "${PLAYGROUND_REPO:?}/scripts/spawn.sh" worker <name> <brief> --title "<title>" --account <email> (--in <worktree> | --reads-only) [--reports-to <session>]
   "${PLAYGROUND_REPO:?}/scripts/spawn.sh" runner <name> <brief>
   ```
+
+  A worker whose work sits in another repo's clone starts `--in` a Playground worktree of its own with a `.env`, the clone beside it under `.claude/worktrees/`, never `--in` the clone, since the clone's folder-trust prompt is the owner's to answer; its checkers start as columns (below), which run in the main checkout, where no trust prompt shows, and reach the clone by absolute paths.
 
 - **A checker or probe** opens as a column in its spawner's herdr workspace, to the right of the newest member's pane (the worker for its reviewer, the reviewer for its tester), run from its spawner's session, which it reports to:
 
@@ -34,17 +39,22 @@ Read the section for the mode you start and for each flag you pass, and the sect
 
 This section is the one list of spawn.sh's start gates, each with its rule; every other doc and spawn.sh's own comments point here, so a gate changes in this section alone.
 spawn.sh holds the machine's room in code (the room is the cores in use, not a count of slots), through a capacity gate of five gates in order that refuses, failing closed, the first failure naming its gate and its reading (while no session cap is set, Ops watches the live board for the risk of a terminal that stops answering, as cmux did at 49 live sessions and load5 97).
-A **priority start** below is a `--priority` start while a priority file stands in the data folder: `priority.json`, an org's own `priority-<name>.json`, a job's own `priority-start.json` or a session's own window (`playground priority on`, [scripts/README.md](../../../../scripts/README.md#spawnsh)) for that session's own start, since priority work comes first;
+A **priority start** below is a `--priority` start while a priority file stands in the data folder: `priority.json`, an org's own `priority-<name>.json`, a job's own `priority-start.json` or a session's own window (`playground priority on`, [scripts/README.md](../../../../scripts/README.md#spawnsh)) for the start of the session it names or of its reviewer or tester (focus still holds theirs),
+whoever runs that start,
+since priority work comes first;
 with no priority file that passes it, a `--priority` start is refused, naming each file that stands and why it passes none, or the command that opens one when none stands.
+A start in a guarded org's checkout while an org job's window stands (`run-slot.sh org-window`, the hours run-slot keeps a lane for an org's runs) is a priority start with no flag, its `readings.priority` naming `jobs.json`, though focus still holds it, so firefighting goes first in its hours.
+A reviewer's or tester's start while its worker's own window stands (the worker a column reports to, or a resume's roster row names) is a priority start with no flag, its `readings.priority` naming that window, though focus still holds it, so a windowed worker's checkers go first with it.
 A window passes as run-slot's queue reads it (`run-slot.sh window`), a `priority*.json` that is no JSON object, such as a window emptied mid-write, passes no start, and the row's `readings.priority` names the file the start passed on.
 A session's own window also ranks that session's heavy runs first in run-slot's queue, after focus and a lead's hand-written `run-slot.priority`, while it has a run waiting ([scripts/ops/README.md](../../../../scripts/ops/README.md)).
 A **just-closed resume** below is a resume within 15 minutes of `spawn.sh close` ending a row that read live (not `ended`, `parked`, `paused` or `done`), which the close keeps in the data folder's `closes/<name>` with its time and the row's status.
 
 1. **load**: the higher of load1 and load5 (the third field of `sysctl -n vm.loadavg`, on Linux `/proc/loadavg`), plus the starts of the last 5 minutes (`gates.startsWindow`) in its own `capacity.jsonl` and in each `slots.peers` folder's,
    each weighing half its item's load units (small 1, medium 2, big 3: `--size small|medium|big`, else small for a reviewer or tester, else what `scripts/ops/run-slot.sh size <name>` reads from the roster and plan.json; [rules/slots.md](../../rules/slots.md)),
-   under the core count (`sysctl hw.ncpu`, on Linux `/proc/stat`'s `cpu<n>` lines) times `PLAYGROUND_LOAD_MULT` (default 1.0), less a quarter (`gates.smallReserve`) kept for small items unless the start is small, so a big plan never blocks the small ones, while a small worker keeps an eighth (`gates.reviewReserve`) in its place for the reviewers and testers, which start small,
+   under the core count (`sysctl hw.ncpu`, on Linux `/proc/stat`'s `cpu<n>` lines) times 2.2 for a small start (`gates.smallLoadMult`, since a small start adds tokens rather than CPU while every heavy run queues in run-slot) and 1.0 for a medium or big one, `PLAYGROUND_LOAD_MULT` replacing either for the call that sets it,
+   less a quarter (`gates.smallReserve`) kept for small items unless the start is small, so a big plan never blocks the small ones, while a small worker keeps an eighth (`gates.reviewReserve`) in its place for the reviewers and testers, which start small,
    so a held review starts ahead of a new worker.
-   It refuses at or over that line whatever the CPU's idle share, since the owner's rule keeps the load under the cores so a worker or two can be closed to make room, the refusal naming the load, the starts and the line.
+   It refuses at or over that line whatever the CPU's idle share, since the owner's rule keeps the load under its line so a worker or two can be closed to make room, the refusal naming the load with load1 and load5 each labelled, the starts and the line.
    A priority start passes it, and so does a just-closed resume, its row's `readings.just_closed` naming the close, since that session already counts in the load it comes back into.
    A manager's start or resume (role dispatcher or lead, an orchestrator's included, by every path: `spawn.sh restore`, `playground <manager>`, the Dashboard's start, switch and restart) passes it while the CPU reads 40% idle or more (`top -l 2 -n 0`'s second sample, on Linux two `/proc/stat` reads a second apart, run-slot's default bar for slots 2 to 4),
    its row's `readings.cpu_idle` naming the share,
@@ -57,28 +67,32 @@ A **just-closed resume** below is a resume within 15 minutes of `spawn.sh close`
    refusing while no lane is free and a run waits in the queue, or when room gives no reading, so a new worker never joins a queue it has no room in.
    A priority start passes a full queue, and a `--reads-only` worker start passes it with its row's `readings.reads_only` true, since a worker that only reads runs nothing through run-slot, while the other four gates still hold it; a reviewer, tester or resume skips it, so work already admitted finishes.
 4. **sessions**, while `gates.sessionCap` is set (0, the default, caps nothing): a worker, reviewer or tester start under that many live workers and checkers in the roster, rows reading `starting`, `waiting` or `working` named `<id>-worker`, `-reviewer` or `-tester`, or with that word first, the starting name's own row left out, so a checker `roster.ts assign` wrote first counts once,
+   and a row naming a `machine` left out too, since a worker on a peer counts at the peer's gate,
    refusing at or over the cap, naming the count, the rows and the cap, its row's `readings.sessions` and `readings.session_cap` naming the count and the cap, and failing closed on a roster file that does not read, while no roster file at all counts none.
    A priority start passes it and marks its row `priority=1`, which the count leaves out, so a job's own priority starts sit outside the cap (a start without the flag clears the mark, as for `sandbox=on`); a resume of a row reading live passes it, and so does a just-closed resume, its row's `readings.counted` true, since the count held that session.
 5. **usage**, the launching backend's own window, which a priority start still meets.
-   Claude's from `usage.json`: written in the last 15 minutes, the 5-hour window under 90%, the week within its pace, which never sits below one day's share of 14.3 points, so a week that has just reset passes its first day,
-   or under 98%, a sanity backup, while `~/.playground/usage-pace-off-until` holds a future ISO 8601 time with its zone, which ops-sweep writes and renews while an account the split can pick projects under 100% at its week reset (`scripts/ops/README.md`'s Usage forecasts), or a person writes by hand, and the pass line names, a missing, empty, past or unreadable time leaving the pace on.
-   A resume of a session whose own roster row reads live, or a just-closed resume, is judged against the 98% backstop alone in place of the pace, on every login and `--account` reading, since it brings back work already running; its row's `readings.pace` names the skip.
+   Claude's from `usage.json`: written in the last 15 minutes, its 5-hour window and its week each under 100%, the account's real limit, so a start and a resume alike spend all of it; a refusal names the window at 100% and when it resets.
    A `usage.json` never written, as on a fresh install before the ops-usage job first runs, passes every start, its pass line reading `unread (usage.json not yet written)`, while one that exists still has to read, be fresh and be under its limits.
    Each other login's `usage-<name>.json`, and each account login-flip probes by its reading in `login-flip.json`'s `seen`, takes the same checks, its reading valid for 60 minutes, a missing 5-hour window reading as no 5-hour limit, never 0%.
-   A start with no `--account` runs on the passing login next in login-flip.py's account split, else the one with the lowest week, naming it, and refuses only when every login is over, naming each one's reading, a stale one's file and age included ([--account](#--account) holds the pick).
-   A login whose `usage.accounts` row sets `parkedUntil` to a later time counts as over, `it is parked until <time> (usage.accounts parkedUntil)`, so neither the split nor the lowest week picks it, and an `--account` naming it is refused with that line, a past time read as none.
+   A start with no `--account` runs on the workers' side of a fresh `ops/session-resume/sides.json` while it passes, else on the first passing login in `usage.accounts`' order, else the one next in login-flip.py's account split, else the one with the lowest week, naming it, and refuses only when every login is over, naming each one's reading,
+   a stale one's file and age included ([--account](#--account) holds the pick).
+   A login whose `usage.accounts` row sets `parkedUntil` to a later time counts as over, `it is parked until <time> (usage.accounts parkedUntil)`, so no pick takes it, and an `--account` naming it is refused with that line, a past time read as none.
+   A bare start whose stored login is parked starts on the login that pick takes, on its seat token, and refuses while the Keychain holds none for it.
+   The hosted session, which has no usage gate and reads no `sides.json`, moves the same way to the first account in `usage.accounts`' order, an own row after every other, that is not parked and has a seat token, else stays on the stored login (`.agents/dashboard/messages.md`).
    When this machine reads one login alone and it is parked, the refusal also names each `usage.accounts` Claude row neither parked nor read here, and says to sign one in with Add account in the Dashboard's Settings; with none, it stays that one line.
    A bare start runs on the login in Claude Code's config (`.claude.json`'s `oauthAccount.emailAddress`), so while `usage.json` reads another account, the factory's, that login is judged by `ops/usage/stored-login.json` (ops-usage's full reading of it, written in the last 15 minutes and naming that login, else it fails), and the factory account counts as another login, reached by `--account`.
    An `--account` start naming that login starts on the login's seat token under `usage.keychainService`, as a second login does, while its `stored-login.json` gives no reading (stale or missing), or, whichever account `usage.json` reads, while ops-usage's status under 15 minutes old reads its Claude Code login ended (`ops/usage/stored-login-status.json`'s `loginEnded`).
+   A start or resume with no `--account` that would land on that login takes its seat token the same way while that status reads `loginEnded`, judged as below; with no seat item or a failing seat reading, the pick takes another login.
    That start is judged as a probed login is, by `login-flip.json`'s `seen` reading of it (its week, its 5-hour window and its `limitedUntil`), valid for 60 minutes.
    spawn.sh checks only that the seat item exists, and inside the sandbox leaves that check to the new pane with a line saying so; with none, an ended login is refused naming the owner's `/login` and `playground accounts add`, and a live one's stale reading is refused as before.
    While ops-usage's status, under 15 minutes old, reads `tokenExpired` (the login's access token expired, which Claude Code refreshes only while it runs), every refusal from the login's stale reading, `stored-login.json`'s or, while it names that login, `usage.json`'s, names that cause and its fixes: opening Claude Code, the owner's `/login` or `playground accounts add`.
    A seat that `login-flip.json` lists in neither its `accounts` nor its rotation pool is never probed, so its refusal says to add it to `usage.accounts`, or to `login-flip.json`'s `accounts` while that list is set, rather than to wait for a run.
-   `--account X` naming another login is judged by X's own `usage-<local part>.json`, which ops-tick's `other-logins` beat writes every 30 minutes for each Claude row of `usage.accounts` but the stored login: the same 5-hour cap and week pace as a bare start, or the 98% backup while the pace is off, refused as `--account X: <reading>`.
+   `--account X` naming another login is judged by X's own `usage-<local part>.json`, which ops-tick's `other-logins` beat writes every 30 minutes for each Claude row of `usage.accounts` but the stored login: the same 100% limits as a bare start, refused as `--account X: <reading>`.
    The check skips only while this machine holds no such file naming X under 60 minutes old, its pass line naming the beat, and the beat tells ops once when a login's read fails twice in a row, so a skip never lasts unseen.
    Either way `--account` refuses a week a reading names at 100% until its `resets_at`, `usage.json`'s `accounts` map among those readings (its `week` until its `weekReset`), naming the account with the most room, the lowest `week` under 100, as ops-unstick's limit alert names it.
    GLM's from `zai-usage.json`: the 5-hour window under 95% of its credits, with no week check, since its credits run on the 5-hour window alone, and no empty `balance`, which an hour after the failure that set it lets GLM starts try again, only while the ops-zai-usage job's last beat is ok and within 3 cycles, so every GLM spawn refuses until `bun run ops:zai-usage` has beaten once.
-   The local model's: fewer live local sessions (roster rows live, each pinned `claude-code local`) than the `maxSessions` the model switch's `models/state.json` gives this machine's server on port 8000 (`packages/scripts/src/spawn/local-cap.ts`), 6 when the file, the machine's entry or that server is missing (K's measured limit, `LOCAL_SESSION_CAP`),
+   The local model's: fewer live local sessions on its port (roster rows live, each pinned `claude-code local` on this machine's model, `claude-code local <port>` on a tunnel port's, whose cap is 2, below) than the `maxSessions` the model switch's `models/state.json` gives this machine's server on port 8000 (`packages/scripts/src/spawn/local-cap.ts`), 6 when the file,
+   the machine's entry or that server is missing (K's measured limit, `LOCAL_SESSION_CAP`),
    and while that server's speed from the keep beat is under 15 minutes old: no request waiting, and where its window holds samples, `ttftMean` under `localModels.maxFirstTokenSeconds` and, beside n live local sessions (n of 1 or more), `decodeTps` times n/(n+1) at or over `localModels.minTps`;
    a resume of a live row passes the count, as at gate 4, and a file that exists but does not read refuses.
 
@@ -91,6 +105,9 @@ and where the sandbox refuses the pressure level the memory gate passes on swap-
 On Linux each reading macOS's command does not give comes from `/proc`'s text, as above, and a reading neither gives refuses, never reading as 0; the pressure level puts PSI on macOS's scale, 4 once `full avg10` is 10% or more, 2 once `some avg10` is, else 1 (the 10% lines are estimated, from Android's lmkd, which acts on memory stalls of 70 to 100 ms a second).
 A test points `PLAYGROUND_PROC` at recorded `/proc` text (`tests/scripts/fixtures/proc.ts`), which the readings take under the test sandbox's marker (`TEST_SANDBOX_HOME`) alone, so a session that sets it reads the real machine.
 Every pass and refusal is one line in `~/.playground/ops/capacity.jsonl` naming its session (`session`), which the load gate counts its starts from, a refusal's carrying the words it printed as `detail`.
+Every row's readings, whichever gate decided it, carry `cpu_idle` (top's 1 s sample above, on Linux two `/proc/stat` reads a second apart), `cpu_idle5`, `free` and `reads_only`, logged for the Planner's read of the load gate and read by no gate.
+`cpu_idle5` is the idle share since the CPU ticks sample nearest 5 minutes back, one 4 to 6 minutes back in `~/.playground/ops/cpu-ticks.jsonl`, which each row appends its ticks to and keeps 15 minutes of, null with none; an `--ssh` probe's row carries its target's `free` and no CPU reading.
+A row the load gate or GLM's gate read carries `load1` and `load5`, each the real reading, and the load gate's row adds `load_gate`, the higher of the two it compares with the line, so a reader of the log tells them apart.
 Every manager start takes the gate, an orchestrator's included, but the first dispatcher's, by `manager` or by `resume` (`first_dispatcher`), which starts past a failing gate so the owner always has one:
 every gate still reads past a failing one and the login pick runs, a failing usage gate leaving it on the config's own login, and its one row reads `skipped`, naming each gate it went past with a refusal's words, and counts as a start.
 `bun run verify system` reads how many more workers and how many more orchestrators fit now, and what limits each.
@@ -111,7 +128,7 @@ every session runs on `models.default` (Opus) unless it starts with `--model` na
 so a resume takes `--model` afresh and one without it runs on Opus) or with `--backend glm` or `--backend local` (below) (Opus at extra-high effort for research and everything else, never Sonnet), and every subagent a session starts runs on Sonnet unless it names a model,
 from the factory settings' `CLAUDE_CODE_SUBAGENT_MODEL=sonnet` (the owner approved #i492, 17 Oct; on GLM the alias maps to GLM), so a brief or subagent call that needs Opus names `model: opus`; a scheduled ops job that calls a model keeps its own.
 A resume of a dispatcher, the Assistant or the hosted session keeps neither a model nor an effort the owner picked in its Dashboard composer ([SKILL.md](SKILL.md#chain)).
-Its first prompt names the session, its role and who it reports to, and has it load this skill and read `<brief>`, a file under `~/.playground`, which spawn.sh refuses to start without (a Claude worker's adds that `brief-rush.md` binds it on its Claude lane, within the lanes its own header scopes, while that file exists; a GLM or local worker's leaves it out).
+Its first prompt names the session, its role and who it reports to, and has it load this skill and read `<brief>`, a file under `~/.playground`, which spawn.sh refuses to start without (a building Claude worker's adds that `brief-rush.md` binds it on its Claude lane, within the lanes its own header scopes, while that file exists; a `--reads-only`, GLM or local worker's leaves it out).
 spawn.sh reads `<brief>` relative to `~/.playground` (`handoffs/brief-<name>.md`), so a bare file name fails with `is not a file`.
 Every start and resume makes the session's scratchpad, the data folder's `scratchpad/<name>/`, at mode 700 before the pane opens, so its first note or log lands there.
 Its skills come by `--plugin-dir` from the folder `playground orgs resolve --repo <its folder>` writes fresh from each scope's accepted copy at every start: an org's worker, in a checkout whose GitHub origin the org owns, or in a folder with no GitHub origin inside the org's own folder in the home folder (`~/<org>`), gets that org's extension's skills over core's.
@@ -134,14 +151,17 @@ After a restart, `python3 scripts/ops/up.py --sessions` prints the `spawn.sh res
 Without it, the first prompt has the session act on the `after-resume` hook's instruction (the **context** rule's re-arm and re-send, and a killed commit's edit put back), so a session idle at the restart still takes a turn, and names whom it reports to now, from its roster row ([scripts/README.md](../../../../scripts/README.md#spawnsh) holds the order).
 A resume leaves a finished session down: it refuses a name whose roster row reads `done`, or `ended` with an `endReason` (auto-end writes the check that ended it, [ROSTER.md](ROSTER.md)), naming the status and reason, and `--force`, anywhere among its words, brings it back on purpose, as auto-end's own resume line for a reviewer does.
 A plain `spawn.sh close` writes no reason, so a close then a resume (an account move) needs no `--force`.
+A worker whose roster row names a branch resumes in a worktree of the main checkout only on that branch: any other is refused, with or without `--force`, naming both branches and the fresh start in its own worktree.
+In the main checkout itself it resumes with one warning naming that fresh start, so a worker started there before the refusal comes back after a restart, and a folder outside the main checkout, an org's, resumes as before.
 Before you resume a checker that auto-end ended (`checker-worker-gone`), point its row at a live worker with `roster.ts assign <checker> <title> <task> worker=<live worker> pr=<an open pull request of that worker>`, then add the issues it serves with `prs+=`, since spawn.sh refuses the resume while the row's worker has ended;
 the assign sets the row back to `working`, so the resume then needs no `--force`, and a tester's resume names that pull request with `--pr`.
-When the session's last folder is gone, `spawn.sh resume <name> <dir> <session-id>` needs its session id, which `~/.playground/resume/<name>.sh` holds on its `exec` line, since with no id spawn.sh refuses a folder the session never ran in.
+A resume with no id takes the session id its resume record, `~/.playground/resume/<name>.sh`, holds on its `exec` line, else that of the one transcript in the folder naming the session, so Claude's resume picker never opens and the record keeps the id;
+with none it refuses, naming the grep that finds the id, and with several it lists each id with its time, for `spawn.sh resume <name> <dir> <session-id>` with the one you pick.
 After a resume, restart any dev stack you served, then re-arm your watches: run CronList before CronCreate, since a resume keeps the session's crons and drops only its background tasks.
 Done when the restarted stack answers its `/api/health` and each watch is armed once.
 Before a close that a resume follows (an account move), wait until the session has no run-slot run in flight, since the close kills that run.
 Before an account move, its dispatcher tells every session that serves a dev stack, so what it serves does not go down unannounced.
-A just-closed resume passes the load and sessions gates and meets the usage gate's 98% backstop in place of its pace (the capacity gate, above); later resumes go about 2 minutes apart, since the gate counts recent starts and refuses a burst, and a refused resume waits and runs again.
+A just-closed resume passes the load and sessions gates and meets the usage gate as a start does (the capacity gate, above); later resumes go about 2 minutes apart, since the gate counts recent starts and refuses a burst, and a refused resume waits and runs again.
 
 ## What it records
 
@@ -161,12 +181,13 @@ On a Mac whose inscope exports a workspace's own `CLAUDE_CONFIG_DIR` (its `insco
 
 ## --account
 
-`--account <email>`, with any mode and anywhere among its words, has the session log in as that Claude account: the lead names it to pin a login (`spawn.sh resume dispatcher <dir> <session-id> --account <email>`, `spawn.sh worker <name> <brief> --title "<title>" --in <dir> --account <email>`), and a running session never switches accounts by itself.
+`--account <email>`, with any mode and anywhere among its words, has the session log in as that Claude account: the lead names it to pin a login (`spawn.sh resume dispatcher <dir> <session-id> --account <email>`, `spawn.sh worker <name> <brief> --title "<title>" --in <dir> --account <email>`), and a running session switches accounts only by a close and a resume,
+which ops-session-resume runs on its own when a usage limit holds its account (LIFECYCLE.md's ops-session-resume).
 A start script resolves the login into `$acct` first, `acct=$(bun packages/scripts/src/playground/cli.ts accounts list | grep -o "<pattern>" | head -1)`, and passes `--account "$acct"`,
 so no call's input holds a full email address, which makes the privacy hook ask the owner to confirm.
 `<pattern>` matches the whole address while it spells only the login's local part, such as `<local part>@[^:]*`, since `grep -o` prints only the text it matches and a domain alone can match two logins.
 A worker's, reviewer's or tester's Claude start names its login by full email, never its domain alone, since one domain can match two logins: while `usage.accounts` lists a Claude row, spawn.sh refuses one with no `--account`, listing those rows in their order, a parked one with its `parkedUntil`,
-since the account split below ranks logins by week left per hour and cannot follow which login takes which work.
+since a bare start takes the first listed login with room (below) and cannot follow which login takes which work; a fresh `sides.json` naming the workers' side lifts the refusal, since the pick then takes that side.
 A fresh install lists no Claude row, so its bare start stays on the machine's own login; a runner, probe, manager, resume or restore starts bare as below, a probe's `--account` being optional.
 spawn.sh refuses, before it opens a pane, an email that is not a plain `local@domain`, and one with no item in the Keychain under `usage.keychainService`, checking only that the item exists; on Linux the secret store answers the same `security` calls (scripts/README.md, The secret store on Linux).
 An `--account` naming the machine's own login (`oauthAccount.emailAddress` in Claude Code's `.claude.json`, under `$CLAUDE_CONFIG_DIR` else in `~`, matched in any case) starts on it as a bare start that stays there does, with no token and the account split skipped, so a lead steers a start onto the own login by naming it:
@@ -176,10 +197,16 @@ It also refuses an `--account` whose week a reading names at 100% (`usage.json`,
 The launch then starts with `CLAUDE_CODE_OAUTH_TOKEN="$(security find-generic-password -s <usage.keychainService> -a <email> -w)"` as text, so the new pane's own shell reads the token into the session's environment and it never reaches herdr's argv, spawn.sh's output, the roster or a log; a read that comes back empty stops the pane there, before claude runs, naming the save-it-again command.
 A bare start the rule above passes picks among the machine's own login (the one in `.claude.json`'s `oauthAccount`, judged by `usage.json`, or by `ops/usage/stored-login.json` while `usage.json` reads the factory account, which then counts as another login), each other login with a `usage-<name>.json`, and each account login-flip probes with a reading in `login-flip.json`'s `seen`,
 keeping those that pass the usage gate, a login whose `usage.accounts` row sets `parkedUntil` to a later time counting as over it.
-It takes the one next in the account split: `ops/usage/login-flip.json`'s `split.shares`, each account's week left per hour to its week reset or, for an ending account, 2 hours before its end, whichever comes first, a fifth of that for an account whose row sets `own` while that deadline is over a day away, none for a parked one, read under 30 minutes old (two of the ops tick's 15-minute beats).
+It takes first the workers' side, the account ops-session-resume last wrote as `workers` to `ops/session-resume/sides.json`, while that file is under 10 minutes old and the account passes, for every kind but one `usage.pinnedKinds` names (the dispatcher by default), so a new start lands beside the other workers rather than beside the dispatcher.
+While `usage.startPolicy` names an account whose `until` is still ahead and no limit holds it, ops-session-resume's next pass writes that account as the workers' side, over the side it kept, so the pick takes it from that pass on.
+Else it takes the first of them in `usage.accounts`' order, a row that sets `own` after every other, so the owner's order is the order the accounts are spent in, each until it reads 100%, and an own account last.
+With none of them listed there, it takes the one next in the account split: `ops/usage/login-flip.json`'s `split.shares`, each account's week left per hour to its week reset or, for an ending account, 2 hours before its end, whichever comes first,
+a fifth of that for an account whose row sets `own` while that deadline is over a day away, none for a parked one, read under 30 minutes old (two of the ops tick's 15-minute beats).
 The pick is a smooth weighted round robin: each start adds every passing login's share to its credit in `ops/usage/split-picks.json`, takes the highest, and takes the shares' sum off it.
 With no fresh split, or none of it passing, it takes the one with the lowest week.
-It prints `no --account, so it starts on <email>, next in the account split (<share>% of new sessions)` (or `the login with the most room this week`) when that is another login, which then starts on it as `--account <email>` would, and `so it stays on <email>` when it is the machine's own.
+It prints `no --account, so it starts on <email>, the first login in usage.accounts with room` (or `the workers' side in ops/session-resume/sides.json, with room`, or `next in the account split (<share>% of new sessions)`, or `the login with the most room this week`) when that is another login, which then starts on it as `--account <email>` would,
+and `so it stays on <email>` when it is the machine's own,
+or, while its status reads `loginEnded`, `so it starts on <email>, this machine's own login, whose Claude Code login has ended (loginEnded: <reason>), so it starts on its seat token`.
 A bare `resume` or `restore` picks the same way and prints the same line, so a session can come back on another login than it ran on: the resume record's exec line keeps only an `--account` you gave, while its `# account:` line names the login the session runs on, a pick included.
 It refuses only when every login is over the gate, naming each one's reading, a stale one's file and age included.
 
@@ -199,7 +226,8 @@ The launch starts with `ANTHROPIC_BASE_URL=https://api.z.ai/api/anthropic`, `ANT
 which carries 3x the plan's quota of glm-5.3 and keeps the 1M window the `[1m]` gives Claude Code; the small fast one `models.glm` bare), `ENABLE_TOOL_SEARCH=true`, since on a base URL that is not Anthropic's Claude Code would load every MCP tool's schema at start, past that window, and runs `--model 'glm-5.3-flash[1m]'` with `--settings ~/.playground/factory-settings-glm-400k.json`,
 which spawn.sh rebuilds from the factory's settings on every GLM launch with the telemetry turned off (`CLAUDE_CODE_ENABLE_TELEMETRY=0`, `OTEL_METRICS_EXPORTER=none`), since the user settings may export usage to an org's usage collector, which counts Claude usage alone; that file's env outranks the user settings' env, and it holds every factory hook.
 The session compacts in the factory's one 400k window (**context**).
-A start records its harness and backend in `~/.playground/backends/<name>` once herdr has the session, as `claude-code glm`, `claude-code local`, `claude-code claude` or `codex openai` (`--backend claude` names the default; `HARNESSES` in `packages/settings/src/harnesses.ts` lists each harness with its backends), and a resume runs that backend, reading the pin by its words whatever their spacing,
+A start records its harness and backend in `~/.playground/backends/<name>` once herdr has the session, as `claude-code glm`, `claude-code local` (with its port after it on a `--server` tunnel port), `claude-code claude` or `codex openai` (`--backend claude` names the default; `HARNESSES` in `packages/settings/src/harnesses.ts` lists each harness with its backends), and a resume runs that backend,
+reading the pin by its words whatever their spacing,
 and a pin of the backend alone too,
 as one written before the harness split holds: it refuses `--backend` or `--harness` while a pin stands, a resume with no pin and neither given, and a pin that reads none of those.
 So a running session moves to GLM only by a close and a fresh start under `--backend glm`.
@@ -208,17 +236,19 @@ The 98% switch to GLM is retired by his decision on Inbox #i827: the account rot
 ## --backend local
 
 `--backend local` runs the session on this machine's local model (K) through Claude Code, on its loopback port 8000, under GLM's limits: a lead picks it for the same small, bounded build tasks **glm** gives GLM.
-The `no-glm-heavy-path` hook fences it as a GLM session, its pin or its base URL on port 8000 telling it, so the fenced paths, the load line and the org fence hold alike.
+`--server <port>` runs it on the peer's model instead, through `ops-model-tunnel`'s loopback port, 18000 or 18001 (`TUNNEL_PORTS` in `packages/scripts/src/spawn/local-cap.ts`, each of `PORTS` at 10000 more); spawn.sh refuses any other port before any read, and `--server` without `--backend local`.
+The `no-glm-heavy-path` hook fences it as a GLM session, its pin or its base URL on port 8000, or on a tunnel port before its pin lands, telling it, so the fenced paths, the load line and the org fence hold alike.
 spawn.sh refuses it where it refuses GLM (a reviewer or tester, an org's checkout, a brief naming a `glm-refused-sources` word) and also for a planner and a researcher, since Claude plans and researches; it refuses `--account`, `--model` and an `--ssh` probe beside it, since the model listens on this machine's loopback alone.
-Before the gate it GETs `http://127.0.0.1:8000/v1/models` (`LOCAL_URL`) with a 5 s timeout and refuses when the server is silent or lists no model named `local`, the name `serve.sh` gives each model (`LOCAL_SERVED`).
-Its gate (Capacity gate, gate 5) admits at most the `maxSessions` the model switch's state gives this machine's server, else 6, and only above the speed floors that server's speed reading holds; M runs on the other machine, so no M swap holds a local start.
+Before the gate it GETs `/v1/models` on that port (`LOCAL_URL`, `http://127.0.0.1:8000` by default) with a 5 s timeout and refuses when the server is silent or lists no model named `local`, the name `serve.sh` gives each model (`LOCAL_SERVED`).
+Its gate (Capacity gate, gate 5) admits at most the `maxSessions` the model switch's state gives this machine's server, else 6, and only above the speed floors that server's speed reading holds; a tunnel port admits 2 (`TUNNEL_SESSION_CAP`), since the peer serves 4 requests at once beside its other checks, and each port counts only the sessions pinned on it;
+M runs on the other machine, so no M swap holds a local start.
 The model's chat template reads no effort, so each `--effort` sets Claude Code's thinking instead: `low` turns it off (`CLAUDE_CODE_EXTRA_BODY='{"thinking":{"type":"disabled"}}'`), `medium` caps it at 8192 tokens (`MAX_THINKING_TOKENS=8192` with `CLAUDE_CODE_MODEL_CAPABILITIES=local=-adaptive_thinking`), and `high`, `xhigh` and `max` leave it uncapped.
 Off Anthropic's API Claude Code sends no `thinking` field at `MAX_THINKING_TOKENS=0` and adaptive thinking whatever the cap says, and the server thinks without a field, so low names `disabled` in the body itself; `bun packages/scripts/src/local-thinking-check.ts` prints what each level sends to a loopback stub.
-The launch starts with a no-op label naming both, such as `: effort low, thinking off;`, then those variables, then `ANTHROPIC_BASE_URL=http://127.0.0.1:8000`, `ANTHROPIC_AUTH_TOKEN=local` (a placeholder: no Keychain read), every model mapped to `local`, `CLAUDE_CODE_MAX_CONTEXT_TOKENS` and `ENABLE_TOOL_SEARCH=true`,
+The launch starts with a no-op label naming both, such as `: effort low, thinking off;`, then those variables, then `ANTHROPIC_BASE_URL=http://127.0.0.1:8000` (the `--server` port in its place), `ANTHROPIC_AUTH_TOKEN=local` (a placeholder: no Keychain read), every model mapped to `local`, `CLAUDE_CODE_MAX_CONTEXT_TOKENS` and `ENABLE_TOOL_SEARCH=true`,
 and runs `--model local --effort <effort>` with `--settings ~/.playground/factory-settings-local-120k.json`, GLM's file with the telemetry off, in a 120k window.
 `CLAUDE_CODE_MAX_CONTEXT_TOKENS` declares the server's own window, since Claude Code assumes 1M for a model name it does not know and so never compacted before the server refused: the `local` card's `max_model_len` from that GET, less 8192 for the reply, which shares the window; a card with no number above 16384 takes 120000.
 The 120k compact window is capped at the declared one, so a session on a smaller server compacts inside it.
-A start records `claude-code local`, which a resume runs on.
+A start records `claude-code local`, or `claude-code local <port>` on a tunnel port, which a resume runs on, on the same port.
 A `--backend local` session always starts and resumes at `--effort high`, so its thinking stays uncapped, per the model rule (`scripts/briefs/brief-rush.md`), and a resume passes `--effort high` explicitly rather than the effort its record carries.
 
 ## --runtime herdr and restore
@@ -264,6 +294,7 @@ A session gets exactly one `--settings`, since Claude Code keeps only the last o
 Every launch merges its compact window (**context**): spawn.sh rebuilds that file on each launch into `factory-settings-400k.json` for a worker, a runner or a checker, `factory-settings-glm-400k.json` on GLM and `factory-settings-local-120k.json` on the local model, in its own smaller window, so a resume keeps the same window.
 A dispatcher or a lead takes `factory-settings-manager-400k.json` (`factory-settings-glm-manager-400k.json` on GLM, `factory-settings-local-manager-120k.json` on the local model), the same file plus a deny of the Agent and Workflow tools, which its memory-trial file carries too (**workers**, scripts/README.md).
 A probe takes `factory-settings-sandbox-400k.json` (`factory-settings-glm-sandbox-400k.json` on GLM, `factory-settings-local-sandbox-120k.json` on the local model), the same file plus Claude Code's sandbox around its shell commands (scripts/README.md, spawn.sh); an `--ssh` probe's is one of its own ([--remote-control and --ssh](#--remote-control-and---ssh)).
+That sandbox lets a probe write only under its own start folder, and `--in <dir>` starts a worker alone, so a build, an install or a timing in a separate worktree goes to a runner or to a worker started with `--in <worktree>`, never to a probe (a probe's `git worktree add` met "Read-only file system" on the main checkout's `.git`, and turbo failed in 0.08 s in a worktree its lead made, measured).
 On Linux that sandbox needs `bwrap` and `socat` on PATH and a `bwrap` that opens a network namespace, which Ubuntu 24.04's `kernel.apparmor_restrict_unprivileged_userns=1` refuses without an AppArmor profile for `bwrap`, and its settings' `failIfUnavailable` exits claude in its pane without them,
 so before the pane opens, a probe's or a `--sandbox` start (a resume of a row recording it too, and `--check`) runs `bwrap --ro-bind / / --unshare-net true` and refuses, naming each missing piece and quoting bwrap's first error line, and installs nothing.
 herdr's own resume is off (`resume_agents_on_restore = false` in ops-herdr's `config.toml`), since it would bring a session back without `--settings` or the role, as a bare `claude --resume` by hand does.
@@ -280,7 +311,8 @@ A resumed session, a checker included, runs in the worktree or clone it ran in: 
 `--sandbox`, with a worker's or probe's start or a reviewer's or probe's column, starts the session in the closed sandbox, a file of its own, `factory-settings-sandbox-closed-400k-<name>.json` (`factory-settings-glm-sandbox-closed-400k-<name>.json` on GLM), since its allow list names the session.
 That is a probe's sandbox that also closes loopback, Keychain reads (on Linux, Claude Code's login file), and reads and writes of the data folder's secret files to its shell commands, holds outbound hosts to GitHub's and the npm registry, and commits unsigned (scripts/README.md, spawn.sh).
 A session works in the worktree it starts in, since Claude Code's own sandbox rule (2.1.323) reads "The repository's `.git/worktrees` is read-only in the sandbox, apart from this session's own worktrees", so `git worktree add` inside it fails and no allow in the settings file opens it.
-So a fresh worker or reviewer start with no `--in` runs in a detached worktree spawn.sh makes before launch, outside the sandbox, at the commit it works from, fetched from origin: a reviewer of the checkout's own PR in `.claude/worktrees/review-<n>` at the PR's head, the clone code-review-loop reuses, and any other in `.claude/worktrees/<name>` at origin's `canary`;
+So a fresh worker or reviewer start with no `--in` runs in a detached worktree spawn.sh makes before launch, outside the sandbox, at the commit it works from, fetched from origin: a reviewer of the checkout's own PR in `.claude/worktrees/review-<n>` at the PR's head, the clone code-review-loop reuses, and any other in `.claude/worktrees/<name>` at origin's `canary`,
+a worker's given an `.env` by the dev skill's Start, the start refused when none can be made;
 while GitHub has not made the PR's pull ref yet, the reviewer's starts at the PR's branch, refused unless that branch sits at the head GitHub names;
 a probe starts where it does today.
 Claude Code's sandbox also keeps the session's own `.claude/` read-only, and with it `skills/zerostarter/`, which `.claude/skills` links to (measured in a closed review): a checkout or merge that changes a file there fails on `unable to unlink old '<path>': Operation not permitted` and leaves it stale, and a later checkout over it aborts on local changes.
@@ -295,7 +327,7 @@ A start from inside it leaves the `--account` and GLM key check to the new pane'
 
 ## --remote-control and --ssh
 
-Both take a probe's own start alone, `spawn.sh probe <name> <reports-to> <brief>`, anywhere among its words; spawn.sh refuses each in every other mode, a probe's column and a resume included, naming the flag and the mode, since a session that does real work stays where its gate, guards and restore read it.
+Both take a probe's own start, `spawn.sh probe <name> <reports-to> <brief>`, anywhere among its words, and `--ssh` a worker's start too ([A worker on a peer](#a-worker-on-a-peer)); spawn.sh refuses each in every other mode, a probe's column and a resume included, naming the flag and the mode, since every other session stays where its gate, guards and restore read it.
 
 - `--remote-control <name>` starts the probe's claude with Claude Code's `--remote-control <name>`, "Start an interactive session with Remote Control enabled (optionally named)" (`claude --help`, 2.1.325); the name is lowercase words joined by hyphens.
   Remote Control forms no link for a start on a token (`CLAUDE_CODE_OAUTH_TOKEN`), measured on 16 Nov 2026: its session record's `bridgeSessionId` stays null, while a start on this machine's claude.ai sign-in forms one within 7 s.
@@ -319,3 +351,26 @@ Both take a probe's own start alone, `spawn.sh probe <name> <reports-to> <brief>
   The live-name check reads this machine's sessions alone, so it misses a name live on the other one.
   Ops' sweep counts it live while any pane labelled with its name, on its resume record's server, still runs `ssh` (`sshLive` in `packages/scripts/src/ops-sweep/sweep.ts`): past 15 minutes it raises `probe-over-15m`, and once no such pane runs `ssh`, `probe-gone-unended`.
   The Dashboard's live list counts it live by the same rule (`packages/config/src/ssh-probe.ts`), as a remote row with no transcript, which it neither types into nor restarts.
+
+### A worker on a peer
+
+`spawn.sh worker <name> <brief> --title "<t>" --in <peer folder> --ssh <user@host> --key <file>` starts the worker on that machine through the peer's own spawn.sh, so the peer's capacity gate, run-slot and pinned herdr hold it, as they hold one its own lead starts there.
+
+1. Cut its worktree on the peer first, by AGENTS.md's worktree rule run there over `ssh -i <key> -o IdentitiesOnly=yes -o BatchMode=yes <user@host>`:
+   `git -C <main checkout> fetch origin canary`, `git -C <main checkout> worktree add --no-track <main checkout>/.claude/worktrees/<branch> -b <branch> origin/canary`, its `.env` by the dev skill's Start,
+   and `bun install` through the peer's `~/.playground/ops/run-slot.sh`.
+   The peer holds the checkout at this one's path, as an `--ssh` probe's does.
+   Done when the worktree there holds `node_modules` and an `.env`.
+2. Run the start here.
+   It copies the brief into the peer's data folder under the same name, then runs `<main checkout>/scripts/spawn.sh worker <name> <brief> <the same words less --ssh and --key>` there over ssh, adding `--reports-to <the session here>` when the start names none.
+   The peer checks the `--in` folder, the login and every gate; a refusal stops the start with the peer's words, and this machine writes nothing.
+   The worker runs on the peer's own stored login, which the peer's account check reads; an `--account` names a login in the peer's store, and no token crosses from this machine.
+   Done when spawn.sh exits 0 and this machine's roster row reads `machine=<user@host>`.
+3. Talk to it through the outbox: its prompt names `playground send <reports-to> <text>` and a background `playground alerts-wait <name>`, since SendMessage reaches no other machine ([SESSIONS.md](SESSIONS.md#message-a-session)).
+   Its reviewer and tester start on the peer and talk to it by SendMessage there.
+   Done when its first report reaches your `playground alerts-wait` as an `[ops-peer] <at> <name>: <text>` line.
+4. Read and close it from here by name: `spawn.sh read <name>` and `spawn.sh close <name>` run the peer's own read or close over ssh by the handle the start kept in `peers/<name>` in the data folder,
+   so the pane goes by the label the peer's spawn.sh set, and close ends this machine's row and drops the handle once the peer's close passes or the peer finds no pane under the label, as when the session ended there first.
+   Its lead closes it that way once it reports its merge, since auto-end here reads none of its transcript or PRs.
+   That is the **signal** rule across machines: a peer session stops by that handle or a pid you started, and `no-kill-by-name` refuses a kill by name, pattern or port inside an ssh call's remote line as it does here.
+   Done when this machine's row reads `ended`.

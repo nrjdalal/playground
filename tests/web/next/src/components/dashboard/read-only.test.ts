@@ -80,8 +80,8 @@ describe("the hosted dashboard writes only what a paired key signs", () => {
       'const noted = outcome === null && item.kind !== "update" && !secretAsk',
     )
     expect(source).toContain("!folded && answers && (noted || !config.hosted) ? (")
-    expect(source).toContain(
-      "answerItem(item, action, text, note.trim() || undefined, option, options)",
+    expect(source).toMatch(
+      /answerItem\(\s+item,\s+action,\s+text,\s+note\.trim\(\) \|\| undefined,\s+option,\s+options,\s+carries \? questionComments\(comments\) : undefined,\s+\)/,
     )
   })
 
@@ -98,7 +98,7 @@ describe("the hosted dashboard writes only what a paired key signs", () => {
       /\{!config\.hosted && \(\n\s+<Hint\n\s+content=\{\n\s+held \?\?\n\s+\(secretAsk \|\| !chat/,
     )
     expect(source).toContain("{config.hosted ? null : clearing === 0 ? (")
-    expect(source).toContain("{sweep && !config.hosted && (")
+    expect(source).toContain("if (!sweep || config.hosted) return null")
   })
 
   test("every other write button on the dashboard stands down on the hosted build", async () => {

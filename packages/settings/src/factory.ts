@@ -15,6 +15,12 @@ export const factorySettings = defineSettings({
       "The archive repository: a link to it is private history, so the trace ratchet counts it and no-public-leak refuses it in a public write.",
     schema: repo,
   },
+  "factory.deployDomains": {
+    default: [],
+    description:
+      "The domains the factory's Vercel projects serve from: no-raw-vercel passes a deploy's app setting that names a host in one of them or a subdomain, beside PostHog's, and refuses every other host.",
+    schema: z.array(z.string().regex(/^[a-z0-9-]+(?:\.[a-z0-9-]+)+$/, "a domain, lowercase")),
+  },
   "factory.publicRepo": {
     default: "",
     description:
@@ -26,5 +32,13 @@ export const factorySettings = defineSettings({
     description:
       "The repository the factory's pull requests land in, the checkout's origin when unset: pr:merge needs GitGuardian's check there, Checks reads its PRs, and the roster links a bare PR number into it.",
     schema: repo,
+  },
+  "factory.shipper": {
+    default: "",
+    description:
+      "The one install that ships, by its machine's short hostname, the name the ship marker carries: ship:freeze and ship:merge refuse on any other install, whose ship-now merges this install's sweep ships; empty, any install ships, one at a time by the marker.",
+    schema: z
+      .string()
+      .regex(/^[A-Za-z0-9-]*$/, "a machine's short hostname, or empty for any install"),
   },
 })

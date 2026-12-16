@@ -17,6 +17,13 @@ import { MARKER, makeScratch } from "@packages/safe-delete"
 
 import { BOX_ENV_KEYS, boxEnv } from "./box-env"
 
+// The test sandbox's parallel pass deadline on an idle machine, which test-sandbox.ts grows by load (loadScaled) unless TEST_PARALLEL_DEADLINE_MS sets its own, and code-review-loop's state.ts holds in seconds for a pytest run's session timeout.
+export const TEST_DEADLINE_MS = 20 * 60_000
+
+// A deadline grown by load5 over the cores and never shrunk, since a loaded machine runs every file slower (PG-3390: at load5 43 to 54 on 15 cores a 1200 s pass ran 35 to 76 of 179 files)
+export const loadScaled = (ms: number, load5: number, cores: number): number =>
+  Math.round(ms * Math.max(1, load5 / cores))
+
 // The caller's variables a test or check still reads: the suite's own switches, Docker's socket and the URLs `test:e2e` passes; every other one, the live state an absolute path names included, stays out
 export const SANDBOX_KEYS: readonly string[] = [
   ...BOX_ENV_KEYS,
@@ -95,7 +102,7 @@ export const sandbox = () => {
   mkdirSync(box, { recursive: true })
   env.TEST_SANDBOX_BOX = box
   const boxed = process.platform === "linux" && !nested
-  // the outermost runner's pid, which tests/sandbox.test.ts tries to signal, to show a test cannot reach a process outside the suite
+  // the outermost runner's host pid, which tests/sandbox.test.ts tries to signal, to show a test cannot reach a process outside the suite, and which tests/container.ts ends a test container's name with, since a test's own pid sits in its box's pid view
   env.TEST_SANDBOX_OUTER_PID = process.env.TEST_SANDBOX_OUTER_PID ?? String(process.pid)
   // off PATH, since wrap binds it over each root tool's own path
   const refused = join(scratch, "root-refused")

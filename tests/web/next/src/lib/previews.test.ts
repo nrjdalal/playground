@@ -6,6 +6,8 @@ import {
   loadable,
   OPEN_PREVIEW,
   openPreview,
+  PAGES_TIMED_OUT,
+  pagesRetry,
   previewClick,
   previewUrl,
   stackGroups,
@@ -64,7 +66,7 @@ describe("previewUrl", () => {
   })
 })
 
-// the Inbox's Preview row loads a local stack or a page from Previews, and nothing from elsewhere
+// the Inbox's Preview tab loads a local stack or a page from Previews, and nothing from elsewhere
 describe("loadable", () => {
   const api = "https://api.playground.localhost"
   test("a local stack, on https or http, and a page from Previews", () => {
@@ -163,7 +165,7 @@ describe("stackGroups", () => {
 
 // a click on the Playground logo switches to Vibeground
 describe("openPreview", () => {
-  test("the brand's click asks for the Preview row once, so an Inbox that mounts after it still opens it, and one that mounts later does not", () => {
+  test("the brand's click asks for the Preview tab once, so an Inbox that mounts after it still shows it, and one that mounts later does not", () => {
     const heard: string[] = []
     const listen = () => heard.push("open")
     globalThis.window ??= globalThis as unknown as Window & typeof globalThis
@@ -196,7 +198,7 @@ describe("openPreview", () => {
     takePreview()
   })
 
-  test("a plain click opens the row, moving the page unless it is already home; a modified click opens a tab and leaves the row alone", () => {
+  test("a plain click shows the Preview tab, moving the page unless it is already home; a modified click opens a browser tab and leaves the Inbox alone", () => {
     const click = { altKey: false, button: 0, ctrlKey: false, metaKey: false, shiftKey: false }
     const home = { pathname: "/dashboard", search: "" }
     expect(previewClick(click, "/dashboard", home)).toEqual({ from: null })
@@ -241,5 +243,16 @@ describe("stoppedIn", () => {
       { path: "/w/b", url: "https://b.localhost", vibe: false },
     ])
     expect(stacks[0]?.url).toBe("https://a.localhost")
+  })
+})
+
+describe("pagesRetry (#3402)", () => {
+  test("a read that timed out is not tried again, so the Pages tab shows its error at once", () => {
+    expect(pagesRetry(0, new Error(PAGES_TIMED_OUT))).toBe(false)
+  })
+
+  test("any other failure is tried again three times, as every read is", () => {
+    expect(pagesRetry(0, new Error("Network request failed"))).toBe(true)
+    expect(pagesRetry(3, new Error("Network request failed"))).toBe(false)
   })
 })

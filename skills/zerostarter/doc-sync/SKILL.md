@@ -17,15 +17,19 @@ Hand-authored, keep each in step with the code:
 
 | Surface | Documents | Drifts when |
 | --- | --- | --- |
-| `web/next/content/docs/**.mdx` | concepts and how-to (getting-started, deployment, manage, resources) | a feature, convention, API, command, script, or env var it describes changes |
+| `web/next/content/docs/*.mdx` | the product's pages (install, dashboard, factory, settings, and the rest) | a feature, convention, API, command, script, or env var it describes changes |
 | `web/next/docs.config.ts` | the docs nav and page registry, the single source the sidebar, `meta.json`, and MDX frontmatter all derive from | a doc page is added, removed, renamed, or re-slugged |
 | `README.md` | top-level story: stack, structure, quick start, scripts, deployment | the stack, setup, scripts, or pitch changes |
-| `.agents/skills/<name>/SKILL.md` | one task procedure each (canonical; `.claude` and `.github` symlink in) | a command, path, convention, or tooling a skill encodes changes, or a skill is added or removed |
+| `skills/zerostarter/<name>/SKILL.md` | one task procedure each (canonical; `.agents/skills`, `.claude/skills` and `.github/skills` link to it) | a command, path, convention, or tooling a skill encodes changes, or a skill is added or removed |
+| `extensions/core/skills/<name>/`, `extensions/core/README.md`, `docs/playground/<name>.md` | Playground's own skills, their index and each one's docs page | a command, path or convention a Playground skill encodes changes, or one is added, renamed or removed |
 | `AGENTS.md` (`CLAUDE.md` symlinks in) | the rules; ships to every fork whole, so a rule must read true there too | a rule changes |
 | `.agents/dashboard/<topic>.md` | the dashboard app's rules, one file per topic, each reached from `AGENTS.md` by a pointer naming when to read it, each ALWAYS rule also there in one line | a dashboard rule changes: edit the topic file that holds it, and its one-line form in `AGENTS.md` when its meaning moves; a new topic file gets its pointer, and a new ALWAYS rule its line under that pointer |
 | `.agents/testing.md` | the test suite's reference (the sandbox, the parallel pass, its traps), reached from `AGENTS.md`'s test rule by a pointer | the suite's runner or its sandbox changes |
 | `scripts/README.md`, `scripts/hooks/README.md` | spawn.sh's and ops-herdr's full rules, each reached from its one line in `AGENTS.md`, and the factory hooks', one section per hook, each named in `AGENTS.md`'s hooks pointer | a hook, spawn.sh or ops-herdr changes: edit its section, and spawn.sh's or ops-herdr's line in `AGENTS.md` when its meaning moves; a new hook gets a section and its name in that pointer |
 | `packages/config/src/site.ts` | the brand, the feature flags, and the hand-written preamble served at the top of `/llms-full.txt` | the layout, the route groups, the packages, or the API surface it describes changes |
+
+A README you write or rework, in any repo, takes the shape of ZeroStarter's README (the source repo above) and gitpick's (its npm page links it); read both first.
+That shape is `# Name`, a one-line `>` tagline, badges, one hero visual near the top, then emoji H2 sections (Features, Quick Start, Examples with a `# comment` line above each command, Documentation, Contributing, Contributors, License), with depth behind `> [!NOTE]` pointers to the docs, so it stays short and scannable.
 
 Generated, never hand-edit (they regenerate from the surfaces above): `content/docs/meta.json` (git-ignored), the `/llms.txt` and `/llms-full.txt` routes, and the fumadocs search index. The one hand-written part of those routes is the `/llms-full.txt` preamble, which lives in `site.ts` above.
 
@@ -38,12 +42,13 @@ List what the diff touched: paths, commands, script names, env vars, conventions
 Grep every surface for each changed path, command, or symbol; every hit is a candidate:
 
 ```bash
-rg -n "<changed-path-or-command>" web/next/content/docs README.md AGENTS.md .agents/dashboard .agents/skills .agents/testing.md scripts/README.md scripts/hooks/README.md web/next/docs.config.ts
+rg -n "<changed-path-or-command>" web/next/content/docs README.md AGENTS.md .agents/dashboard skills extensions/core/skills extensions/core/README.md docs/playground .agents/testing.md scripts/README.md scripts/hooks/README.md web/next/docs.config.ts
 ```
 
 A term whose meaning changes (a behaviour, a rule, what a command does) is also written in other words, which a grep on its name misses.
 Read each doc line the first grep hits, note every other wording it uses for the same rule, and grep each wording too: a grep for `slots gate` leads to lines that say `free run slot` and `run-slot lane free`, and each of those takes its own grep.
 One PR's grep on a rule's name alone missed three such lines, which took two review rounds.
+A skill's description is copied outside its `SKILL.md`, and `skills-manager` regenerates only `skills/zerostarter/README.md`'s table: when a description changes, grep its old words over the whole repo (`rg -n "<old words>" .`), which reaches the hand-written copies in `README.md`, `extensions/core/README.md`, `docs/playground/` and `web/next/content/docs`.
 Done when every wording has had its grep and each hit on the old meaning is fixed.
 
 ## 3. Sync, coupled surfaces included
@@ -64,5 +69,5 @@ This is the fast gate (seconds): it exits non-zero on any `.mdx` missing from `d
 
 ## Notes
 
-- Skills are symlinked: `.agents/skills` is canonical, so edit once.
+- Skills are linked: `skills/zerostarter/` is canonical, so edit once.
 - The `/llms.txt` and `/llms-full.txt` routes mirror the docs and regenerate at build, so fix the doc, never the route.

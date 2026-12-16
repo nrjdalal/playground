@@ -20,7 +20,7 @@ import {
 } from "../../../../../packages/scripts/src/pr-merge/types"
 import "./scratch-config"
 import { PR_TEMPLATE } from "./bodies"
-import { greenChecks } from "./suite"
+import { greenChecks, reviewedAnswer } from "./suite"
 
 // The repo's own tsc, run on a three-file project, so the gate's run stays fast.
 const TSC = join(import.meta.dir, "../../../../../node_modules/.bin/tsc")
@@ -174,6 +174,8 @@ const gh = (head: string, aheadBy: string) => {
           ],
         }),
       )
+    if (joined.includes("/actions/variables/SHIP_MARKER"))
+      return { code: 1, stderr: "gh: Not Found (HTTP 404)", stdout: "" }
     if (joined.includes("/files")) return ok("extra.ts\n")
     if (joined.includes("/comments"))
       return ok(
@@ -184,6 +186,7 @@ const gh = (head: string, aheadBy: string) => {
         }),
       )
     if (joined.includes("/compare/")) return ok(aheadBy)
+    if (joined.startsWith("api graphql")) return ok(reviewedAnswer(head))
     if (joined.startsWith("pr view") && joined.includes("--json body")) return ok("Closes #360")
     if (joined.startsWith("pr merge")) return ok("")
     if (joined.startsWith("pr view") && joined.includes("mergeCommit"))

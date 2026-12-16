@@ -1,4 +1,4 @@
-import { appendFile, readdir, rm } from "node:fs/promises"
+import { appendFile, readdir } from "node:fs/promises"
 import { join } from "node:path"
 
 import { kindOf, placedKindOf, SDK_PROBE } from "@packages/config/kinds"
@@ -11,6 +11,7 @@ import { askItemText } from "../ops-job/ask-item"
 import { leadName } from "../ops-session-resume/resume"
 import { factoryRepoOf } from "../playground/setting"
 import { writeAtomic } from "../write-atomic"
+import { shipNowSweep } from "./ship-now"
 
 export type Run = (
   argv: string[],
@@ -40,7 +41,6 @@ export const HEADROOM = 85
 export const IDLE_DB_AFTER = 7200
 export const IDLE_DB_GAP = 900
 export const NO_PR_AFTER = 900
-export const PACE_OFF_FOR = 3600
 export const PRUNE_EVERY = 21600
 export const REPEATS = 4
 export const REVIEWER_LATE = 1200
@@ -55,6 +55,8 @@ const PRUNES = [
 ]
 // The usage rule's least span of an account's week readings for a forecast, since each is a whole percent.
 const WEEK_SPAN = 10800
+// The usage rule's trailing window for an account's pace, 6 hours before now, so a change in where starts go shows within hours though it writes no switch row (PG-3628).
+const WEEK_WINDOW = 21600
 
 const here = (ctx: Context) => join(ctx.ops, "sweep")
 const seconds = (ctx: Context) => ctx.now() / 1000
@@ -245,7 +247,7 @@ export async function forecast(ctx: Context): Promise<Record<string, ForecastEnt
   return out
 }
 
-// The accounts login-flip.py's split gives a share of new sessions while it is under 30 minutes old, as spawn.sh reads it, else usage.json's account; each by its usage.accounts label, else `account <n>` by its row, else `unlisted <n>` in the order met, never its address.
+// The accounts login-flip.py's split gives a share of new sessions while it is under 30 minutes old, else usage.json's account; each by its usage.accounts label, else `account <n>` by its row, else `unlisted <n>` in the order met, never its address.
 const pickable = async (ctx: Context): Promise<Map<string, string>> => {
   const rows = await usageAccounts(ctx)
   let unlisted = 0
@@ -285,7 +287,7 @@ const samplesOf = async (ctx: Context, file: string): Promise<Sample[]> =>
       }
     })
 
-// One account's week projected to its reset by the usage rule's forecast (scripts/ops/README.md's Usage forecasts): its pace from the first reading of this week after the last move of sessions onto it, the row where week-samples.jsonl turns to it from another account, to a reading under 30 minutes old, once the two span 3 hours.
+// One account's week projected to its reset by the usage rule's forecast (scripts/ops/README.md's Usage forecasts): its pace from the first reading of this week at or after the later of the last move of sessions onto it (the row where week-samples.jsonl turns to it from another account) and 6 hours before now, to a reading under 30 minutes old, once the two span 3 hours.
 const weekOf = (factory: Sample[], others: Sample[], account: string, t: number) => {
   const mine = [...factory, ...others].filter((r) => r.account === account)
   const last = mine.reduce<Sample | undefined>((a, r) => (a && a.t >= r.t ? a : r), undefined)
@@ -294,7 +296,7 @@ const weekOf = (factory: Sample[], others: Sample[], account: string, t: number)
   const onto = factory.filter((r) => r.account === account && r.t > away).map((r) => r.t)
   const moved = onto.length ? Math.min(...onto) : -Infinity
   const first = mine
-    .filter((r) => Math.abs(r.reset - last.reset) < 300 && r.t >= moved)
+    .filter((r) => Math.abs(r.reset - last.reset) < 300 && r.t >= Math.max(moved, t - WEEK_WINDOW))
     .reduce((a, r) => (a.t <= r.t ? a : r))
   if (last.t - first.t < WEEK_SPAN) return undefined
   const rate = (last.week - first.week) / (last.t - first.t)
@@ -302,40 +304,6 @@ const weekOf = (factory: Sample[], others: Sample[], account: string, t: number)
     reset: last.reset,
     week: Math.round((last.week + rate * (last.reset - last.t)) * 10) / 10,
   }
-}
-
-// The week pace's off switch spawn.sh reads: while an account the split can pick projects under 100% at its own reset, the sweep writes a time PACE_OFF_FOR on, never past that reset, and records the forecast it used in pace-off.json; once none does, it removes the time it wrote. A future time it did not write, one written by hand, stays as it is.
-export async function paceOff(ctx: Context): Promise<void> {
-  const file = join(ctx.data, "usage-pace-off-until")
-  const recordPath = join(here(ctx), "pace-off.json")
-  const record = await readJson<Json>(recordPath, {})
-  const held = (
-    await Bun.file(file)
-      .text()
-      .catch(() => "")
-  ).trim()
-  const handSet = held !== "" && held !== record.until
-  if (handSet && /(Z|[+-]\d\d:?\d\d)$/.test(held) && Date.parse(held) > ctx.now()) return
-  const t = seconds(ctx)
-  const factory = await samplesOf(ctx, "week-samples.jsonl")
-  const others = await samplesOf(ctx, "account-samples.jsonl")
-  const projected: Record<string, number> = {}
-  let until: number | undefined
-  for (const [account, label] of await pickable(ctx)) {
-    const week = weekOf(factory, others, account, t)
-    if (!week) continue
-    projected[label] = week.week
-    if (week.week < 100) until = Math.min(until ?? t + PACE_OFF_FOR, week.reset)
-  }
-  const at = stamp(ctx)
-  if (until === undefined) {
-    if (held && !handSet) await rm(file, { force: true })
-    await writeAtomic(recordPath, JSON.stringify({ at, forecast: projected, until: null }))
-    return
-  }
-  const iso = `${new Date(Math.floor(until) * 1000).toISOString().slice(0, 19)}Z`
-  await writeAtomic(file, `${iso}\n`)
-  await writeAtomic(recordPath, JSON.stringify({ at, forecast: projected, until: iso }))
 }
 
 // A steady beat that is not `ok` but is not a failure: up: for the tunnel, idle: for the relay, while waiting: (nothing to read yet) stays healthy for every job. The Dashboard reads this same list, its copy kept in step by a test.
@@ -418,7 +386,7 @@ const pullOf = (pr: unknown, repo: string): number | undefined => {
   return m ? Number(m[1]) : undefined
 }
 
-// A worker's PR whose head has been ready (its checks green) REVIEWER_LATE seconds with no review round (a ReviewBot verdict at any head) and no live session for the reviewer the roster names on it, by its pr or any entry of its prs: one line to the worker's lead, once per head, since a reviewer started late or by hand left heads ready for over an hour. A draft PR and a parked row wait by design, so neither raises a line; the runner check below reads the parked one.
+// A worker's PR whose head has been ready (its checks green) REVIEWER_LATE seconds with no review round (a review verdict at any head) and no live session for the reviewer the roster names on it, by its pr or any entry of its prs: one line to the worker's lead, once per head, since a reviewer started late or by hand left heads ready for over an hour. A draft PR and a parked row wait by design, so neither raises a line; the runner check below reads the parked one.
 // The same read finds a worker's PR, a draft's too, that conflicts with its base (mergeable CONFLICTING or mergeStateStatus DIRTY) with no GitHub Actions run at its head, which GitHub never starts on it: CONFLICT_AFTER seconds after a sweep first sees it, one line to the worker and one to its lead once per head, read against the branch's live tip: a head the remote moved past sends nothing and the PR stays untold for the next pass, an unreadable tip sends nothing and is named, and a matching head tells as before; conflict-told.json keeps only the PRs conflicting now, a read of UNKNOWN at the same head keeping its entry, so a fixed conflict that comes back alerts again. A conflicting PR raises no late-reviewer line, since its head is not ready.
 export async function lateReviewers(
   ctx: Context,
@@ -518,8 +486,7 @@ export async function lateReviewers(
       ),
     )
     if (!readyAt || now - readyAt < REVIEWER_LATE) continue
-    if ((pr.comments?.nodes ?? []).some((c) => /^## ReviewBot · round /.test(c.body ?? "")))
-      continue
+    if ((pr.comments?.nodes ?? []).some((c) => verdictOf(c.body ?? "")?.gate === "review")) continue
     const reviewers = open.filter(
       (a) =>
         kindOf(String(a.name), a.kind) === "reviewer" &&
@@ -595,7 +562,7 @@ export async function prlessBranches(ctx: Context, agents: Json[]): Promise<stri
   return []
 }
 
-// Each open PR of ours in the factory repo, and each PR a live roster row names (pr or prs) in any other repo, read in one GraphQL search into ops/alerts-prs.json, which ops-unstick folds into alerts-pending.json: one whose last REPEATS ReviewBot verdicts hold one score below 5 (a fresh round resets the idle clock, so a 3/5 every 20 minutes never idles), and one with no opening, new commit, verdict or comment for STALL_AFTER seconds that waits on neither its checks nor merge-on-ready. A PR held on purpose is left out: a park or hold label, or a line of its body or newest comment opening with Held: or Parked:.
+// Each open PR of ours in the factory repo, and each PR a live roster row names (pr or prs) in any other repo, read in one GraphQL search into ops/alerts-prs.json, which ops-unstick folds into alerts-pending.json: one whose last REPEATS review verdicts hold one score below 5 (a fresh round resets the idle clock, so a 3/5 every 20 minutes never idles), and one with no opening, new commit, verdict or comment for STALL_AFTER seconds that waits on neither its checks nor merge-on-ready. A PR held on purpose is left out: a park or hold label, or a line of its body or newest comment opening with Held: or Parked:.
 export async function stalledPrs(ctx: Context, agents: Json[]): Promise<string[]> {
   let factory: string
   try {
@@ -619,7 +586,7 @@ export async function stalledPrs(ctx: Context, agents: Json[]): Promise<string[]
     .map((r) => `repo:${r}`)
     .join(" ")}`
   const fields =
-    "number body createdAt repository { nameWithOwner } labels(first: 20) { nodes { name } } comments(last: 100) { nodes { body createdAt } } reviews(last: 1) { nodes { submittedAt } } commits(last: 1) { nodes { commit { committedDate statusCheckRollup { state } } } }"
+    "number body createdAt repository { nameWithOwner } labels(first: 20) { nodes { name } } comments(last: 100) { nodes { body createdAt } } reviews(last: 1) { nodes { submittedAt } } commits(last: 1) { nodes { commit { checkSuites(first: 10) { nodes { createdAt } } committedDate statusCheckRollup { state } } } }"
   const query = `{ search(query: ${JSON.stringify(search)}, type: ISSUE, first: 50) { nodes { ... on PullRequest { ${fields} } } } }`
   const r = await ctx.run(["gh", "api", "graphql", "-f", `query=${query}`], { timeoutMs: 60_000 })
   let prs: {
@@ -627,7 +594,11 @@ export async function stalledPrs(ctx: Context, agents: Json[]): Promise<string[]
     comments?: { nodes?: { body?: string; createdAt?: string }[] }
     commits?: {
       nodes?: {
-        commit?: { committedDate?: string; statusCheckRollup?: { state?: string } | null }
+        commit?: {
+          checkSuites?: { nodes?: { createdAt?: string }[] }
+          committedDate?: string
+          statusCheckRollup?: { state?: string } | null
+        }
       }[]
     }
     createdAt?: string
@@ -664,6 +635,10 @@ export async function stalledPrs(ctx: Context, agents: Json[]): Promise<string[]
     )
       continue
     const commit = pr.commits?.nodes?.[0]?.commit
+    // the head's push, its earliest check suite, since the schema states no order for checkSuites: committedDate is the worker's clock at commit, which a long local run before the push leaves old (PG-3256)
+    const pushed = Math.min(
+      ...(commit?.checkSuites?.nodes ?? []).map((n) => Date.parse(n?.createdAt ?? "") || Infinity),
+    )
     const last = Math.max(
       0,
       ...[
@@ -672,6 +647,7 @@ export async function stalledPrs(ctx: Context, agents: Json[]): Promise<string[]
         comments.at(-1)?.createdAt,
         pr.reviews?.nodes?.at(-1)?.submittedAt,
       ].map((t) => Date.parse(t ?? "") || 0),
+      Number.isFinite(pushed) ? pushed : 0,
     )
     const reasons: string[] = []
     const scores = comments.flatMap((c) => {
@@ -799,7 +775,7 @@ export async function leakedTests(
   return removed
 }
 
-// One read of runners, probes, the managers' asks, unclosed answers, the ops jobs, idle databases, the runner-box route, late reviewers and conflicting PRs, branches with no PR, stalled PRs and the usage forecast.
+// One read of runners, probes, the managers' asks, unclosed answers, the ops jobs, idle databases, the runner-box route, late reviewers and conflicting PRs, branches with no PR, stalled PRs, the ship-now PRs the shipping install has not sent yet and the usage forecast.
 export async function check(ctx: Context): Promise<string[]> {
   let roster: Json
   try {
@@ -863,6 +839,7 @@ export async function check(ctx: Context): Promise<string[]> {
   found.push(...(await lateReviewers(ctx, agents, live)))
   found.push(...(await prlessBranches(ctx, agents)))
   found.push(...(await stalledPrs(ctx, agents)))
+  found.push(...(await shipNowSweep(ctx)))
   const picked = new Set((await pickable(ctx)).values())
   const figures: number[] = []
   for (const [label, entry] of Object.entries(await forecast(ctx))) {
@@ -872,11 +849,6 @@ export async function check(ctx: Context): Promise<string[]> {
     if (typeof entry.fiveHour === "number") figures.push(entry.fiveHour)
   }
   if (figures.length) found.push(figures.some((v) => v > HEADROOM) ? "no-headroom" : "headroom")
-  try {
-    await paceOff(ctx)
-  } catch (err) {
-    found.push(`pace-off-unwritten:${(err as { code?: string }).code ?? "Error"}`)
-  }
   return found
 }
 

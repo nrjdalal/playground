@@ -1,6 +1,7 @@
 import type { Preview } from "@api/hono"
 
 import { apiClient, unwrap } from "@/lib/api/client"
+import { queryRetry } from "@/lib/query"
 
 export const PREVIEWS_QUERY_KEY = ["apps", "previews"] as const
 
@@ -10,12 +11,22 @@ export async function fetchPreviews() {
   return data
 }
 
-// The pages a session's Pages tab lists: those it made or that were made for it, every page on the primary dispatcher's.
+export const PAGES_TIMEOUT_MS = 15_000
+export const PAGES_TIMED_OUT = `The pages took longer than ${PAGES_TIMEOUT_MS / 1000} seconds to load`
+
+// The pages a session's Pages tab lists: those it made or that were made for it, every page on the primary dispatcher's; a read that takes longer than PAGES_TIMEOUT_MS fails, so the tab never waits on it forever.
 export async function fetchPages(session: string) {
-  const { data, error } = await unwrap(apiClient.v1.apps.previews.$get({ query: { session } }))
-  if (error) throw new Error(error.message)
+  const signal = AbortSignal.timeout(PAGES_TIMEOUT_MS)
+  const { data, error } = await unwrap(
+    apiClient.v1.apps.previews.$get({ query: { session } }, { init: { signal } }),
+  )
+  if (error) throw new Error(signal.aborted ? PAGES_TIMED_OUT : error.message)
   return data
 }
+
+// Pure: whether the Pages tab tries its read again: a read that timed out shows its error at once, rather than waiting out three more.
+export const pagesRetry = (count: number, error: Error): boolean =>
+  error.message !== PAGES_TIMED_OUT && queryRetry(count, error)
 
 // Deletes a kept page by its name: its file, its caption and its record leave the previews folder.
 export async function deletePage(name: string) {
@@ -94,7 +105,7 @@ export const stoppedIn = <T extends { path: string | null; url: string | null; v
 ): T[] =>
   stacks.map((stack) => (stack.path === path ? { ...stack, url: null, vibe: false } : stack))
 
-// The brand's click opens the Inbox's Preview row: the aside turns to the Inbox, and the Inbox, now or once it mounts, opens the row; a click that moves the page also asks the aside, once, for the Inbox at the first address past the one it left, after the move resets its tab.
+// The brand's click opens the Inbox's Preview tab: the aside turns to the Inbox, and the Inbox, now or once it mounts, shows the tab; a click that moves the page also asks the aside, once, for the Inbox at the first address past the one it left, after the move resets its tab.
 export const OPEN_PREVIEW = "dashboard:open-preview"
 let previewWanted = false
 let previewFrom: string | null = null

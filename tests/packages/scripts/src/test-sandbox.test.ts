@@ -13,6 +13,8 @@ import {
 import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 
+import { boxEnv } from "../../../../packages/scripts/src/box-env"
+
 const SCRIPT = join(import.meta.dir, "../../../../packages/scripts/src/test-sandbox.ts")
 const DIR = mkdtempSync(join(tmpdir(), "test-sandbox-test-"))
 // 2711: the suite runner has no uv on PATH, so each Python row sets PATH to this stub first, which runs the file with python3
@@ -58,6 +60,81 @@ test("CLOCK_AHEAD_DAYS moves a running clock that many days ahead, and leaves ou
   expect(runs[1]!.stderr).toContain("(fail) exempt")
 }, 60_000)
 
+// PG-3836: a glob-exempt file named by an absolute path, through another folder or through a linked folder, was dropped by bun's ignore pattern alone, unnamed, and bun then failed on a filter that matched nothing
+test("the clock-ahead pass names a glob-exempt file it leaves out, given absolute, through another folder or through a link, and exits 0", () => {
+  const dir = join(DIR, "clock-glob")
+  mkdirSync(join(dir, "tests/scripts"), { recursive: true })
+  symlinkSync(dir, join(DIR, "clock-glob-link"))
+  for (const name of ["spawn-a", "spawn-b", "spawn-c"])
+    writeFileSync(
+      join(dir, `tests/scripts/${name}.test.ts`),
+      'import { expect, test } from "bun:test"\ntest("exempt", () => expect(1).toBe(2))\n',
+    )
+  const { CLOCK_AHEAD_DAYS: _, ...real } = process.env
+  const run = Bun.spawnSync(
+    [
+      "bun",
+      SCRIPT,
+      join(dir, "tests/scripts/spawn-a.test.ts"),
+      "../clock-glob/tests/scripts/spawn-b.test.ts",
+      join(DIR, "clock-glob-link/tests/scripts/spawn-c.test.ts"),
+    ],
+    { cwd: dir, env: { ...real, CLOCK_AHEAD_DAYS: "30" }, stderr: "pipe", stdout: "ignore" },
+  )
+  const stderr = run.stderr.toString()
+  expect(stderr).toContain(
+    "the clock-ahead pass leaves out tests/scripts/spawn-a.test.ts, tests/scripts/spawn-b.test.ts, tests/scripts/spawn-c.test.ts",
+  )
+  expect(stderr).not.toContain("did not match")
+  expect(run.exitCode).toBe(0)
+}, 60_000)
+
+// PG-3836: a serial file named by an absolute path missed the serial pass, and the parallel pass's ignore pattern then dropped it unnamed
+test("a serial file named by an absolute path runs in the serial pass", () => {
+  const dir = join(DIR, "serial-abs")
+  mkdirSync(join(dir, "tests"), { recursive: true })
+  writeFileSync(
+    join(dir, "tests/check-types-env.test.ts"),
+    'import { expect, test } from "bun:test"\ntest("serial", () => expect(1).toBe(1))\n',
+  )
+  const run = Bun.spawnSync(["bun", SCRIPT, join(dir, "tests/check-types-env.test.ts")], {
+    cwd: dir,
+    stderr: "pipe",
+    stdout: "ignore",
+  })
+  const stderr = run.stderr.toString()
+  expect(stderr).toContain("then 1 serial files")
+  expect(stderr).toMatch(/\b1 pass\b/)
+  expect(stderr).not.toContain("did not match")
+  expect(run.exitCode).toBe(0)
+}, 60_000)
+
+// PG-3836: on Linux the sandbox empties each folder hidden() lists, the data folder among them, so a checkout there showed bun's bare "did not match"
+test.if(process.platform === "linux")(
+  "a checkout inside a folder the sandbox hides is refused at the start, naming the folder and the fix",
+  () => {
+    const home = join(DIR, "hidden-home")
+    const checkout = join(home, ".playground/scratch/x")
+    mkdirSync(join(checkout, "tests"), { recursive: true })
+    writeFileSync(
+      join(checkout, "tests/plain.test.ts"),
+      'import { expect, test } from "bun:test"\ntest("plain", () => expect(1).toBe(1))\n',
+    )
+    const run = Bun.spawnSync(["bun", SCRIPT, "tests/plain.test.ts"], {
+      cwd: checkout,
+      env: boxEnv(home),
+      stderr: "pipe",
+      stdout: "ignore",
+    })
+    const stderr = run.stderr.toString()
+    expect(stderr).toContain(`this checkout is under ${join(home, ".playground")}`)
+    expect(stderr).toContain(".claude/worktrees/")
+    expect(stderr).not.toContain("did not match")
+    expect(run.exitCode).toBe(2)
+  },
+  60_000,
+)
+
 test("a parallel pass past its deadline fails, naming the file still running", async () => {
   writeFileSync(
     join(DIR, "quick.test.ts"),
@@ -83,6 +160,37 @@ test("a parallel pass past its deadline fails, naming the file still running", a
   expect(stderr).not.toMatch(/still running:.*quick\.test\.ts/)
   expect(Date.now() - started).toBeLessThan(10_000)
 }, 20_000)
+
+// PG-3254: a test:file call over 867 files hit its deadline with about 186 run, and was read as 867 files with 0 fail, since the message named only the files still running
+test("a deadline counts the files that ran and the files that never started, out of the pass's total", async () => {
+  const dir = join(DIR, "never-started")
+  mkdirSync(dir)
+  const files = Array.from({ length: 8 }, (_, i) => `./stuck-${i}.test.ts`)
+  for (const file of files)
+    writeFileSync(
+      join(dir, file),
+      'import { test } from "bun:test"\ntest("stuck", () => { Bun.sleepSync(20_000) }, 60_000)\n',
+    )
+  const run = Bun.spawn(["bun", SCRIPT, ...files], {
+    cwd: dir,
+    env: { ...process.env, TEST_PARALLEL_DEADLINE_MS: "5000" },
+    stderr: "pipe",
+    stdout: "ignore",
+    timeout: 15_000,
+  })
+  const [stderr, code] = await Promise.all([new Response(run.stderr).text(), run.exited])
+  expect(run.signalCode).toBeNull()
+  expect(code).toBe(124)
+  const counts =
+    /(\d+) of 8 files ran \(0 finished, (\d+) still running: [^)]+\); (\d+) never started/.exec(
+      stderr,
+    )
+  expect(counts).not.toBeNull()
+  const [ran, running, never] = counts!.slice(1).map(Number)
+  expect(running).toBe(ran!)
+  expect(ran! + never!).toBe(8)
+  expect(never).toBeGreaterThanOrEqual(4)
+}, 25_000)
 
 // A stub's subshell that loops writing (a bare wait did so on GitHub's runner, 31 Oct) outlives bun's own kill of its test, so only the deadline's stop of the whole group ends it
 test("the deadline also stops a child a stuck test leaves looping, so the run ends and the loop stops writing", async () => {
@@ -669,6 +777,43 @@ test("a flag given beside a path reaches bun test (#2711)", async () => {
   const [stderr, code] = await Promise.all([new Response(run.stderr).text(), run.exited])
   expect(stderr).toContain("parallel pass passed")
   expect(code).toBe(0)
+}, 180_000)
+
+// no serial file ran, so the summary names that, and a failed parallel pass never reads half-green (#3812)
+test("a red pass with no serial files prints no serial pass passed and says no file ran serially (#3812)", async () => {
+  const dir = join(DIR, "no-serial-red")
+  mkdirSync(join(dir, "tests", "x"), { recursive: true })
+  writeFileSync(join(dir, "tests", "x", "red.test.ts"), redTest)
+  const run = Bun.spawn(["bun", SCRIPT, "tests/x/red.test.ts"], {
+    cwd: dir,
+    stderr: "pipe",
+    stdout: "ignore",
+    timeout: 120_000,
+  })
+  const [stderr, code] = await Promise.all([new Response(run.stderr).text(), run.exited])
+  expect(code).not.toBe(0)
+  expect(stderr).toContain("parallel pass failed")
+  expect(stderr).toContain("serial pass: no serial files")
+  expect(stderr).not.toContain("serial pass passed")
+}, 180_000)
+
+test("a green pass with no serial files still reads passed, and says no file ran serially (#3812)", async () => {
+  const dir = join(DIR, "no-serial-green")
+  mkdirSync(join(dir, "tests", "x"), { recursive: true })
+  writeFileSync(
+    join(dir, "tests", "x", "ok.test.ts"),
+    'import { test } from "bun:test"\ntest("ok", () => {})\n',
+  )
+  const run = Bun.spawn(["bun", SCRIPT, "tests/x/ok.test.ts"], {
+    cwd: dir,
+    stderr: "pipe",
+    stdout: "ignore",
+    timeout: 120_000,
+  })
+  const [stderr, code] = await Promise.all([new Response(run.stderr).text(), run.exited])
+  expect(code).toBe(0)
+  expect(stderr).toContain("parallel pass passed")
+  expect(stderr).toContain("serial pass: no serial files")
 }, 180_000)
 
 test("a Python test named by its absolute path runs, as the main checkout's rule asks (#2711)", async () => {

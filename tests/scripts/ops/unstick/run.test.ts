@@ -15,6 +15,7 @@ import { join } from "node:path"
 import { HERDR_SESSIONS } from "../../../../packages/scripts/src/ops-herdr/herdr"
 import { refusalOf } from "../../../../packages/scripts/src/playground/prompt"
 import { callKey, transcriptOf } from "../../../../packages/scripts/src/stuck-alert"
+import { LIMIT_LINES } from "../../../limit-lines"
 import { OLD_NAMES } from "../../../session-names"
 import { storeWith } from "../../hooks/render-set"
 import { machine } from "../run-slot-fake"
@@ -36,7 +37,8 @@ notified = []
 run.notify = lambda text, to="dispatcher": notified.append([to, text])
 paths = [run.CODE, run.LW, run.OPS, run.HERE]
 out = paths if call["fn"] == "paths" else getattr(run, call["fn"])(*call["args"])
-print(json.dumps({"notified": notified, "result": out} if call.get("notified") else {"result": out, "state": call["args"][0]} if call.get("state") else out))
+state = {"state": call["args"][call.get("stateArg", 0)]} if call.get("state") else {}
+print(json.dumps({"notified": notified, "result": out} | state if call.get("notified") else {"result": out} | state if state else out))
 `
 
 const dirs: string[] = []
@@ -51,11 +53,18 @@ const scratch = (): string => {
   return dir
 }
 
-// Every run swaps notify for a recorder, so no test sends a line; `notified` returns what it would have sent beside the result, and `state` the first argument as the call left it.
+// Every run swaps notify for a recorder, so no test sends a line; `notified` returns what it would have sent beside the result, and `state` the argument at `stateArg` (the first by default) as the call left it.
 const drive = async (
   env: Record<string, string>,
   config: string,
-  body: { args: unknown[]; at?: number; fn: string; notified?: true; state?: true },
+  body: {
+    args: unknown[]
+    at?: number
+    fn: string
+    notified?: true
+    state?: true
+    stateArg?: number
+  },
 ): Promise<unknown> => {
   const proc = Bun.spawn([...PYTHON, "-I", "-c", DRIVER, RUN_PY], {
     env: {
@@ -106,50 +115,63 @@ const liveAs = (config: string, names: string[]) => {
 }
 
 const DAY = 86_400
-// The reset as Claude Code prints it, "Oct 20 at 9:30pm", days from now in local time.
-const printed = (days: number): string => {
+// The reset as Claude Code prints it, days from now in local time: "Dec 14, 8:30pm" today, "Oct 20 at 9:30pm" before.
+const FORMS = ["new", "old"] as const
+type Form = (typeof FORMS)[number]
+const printed = (days: number, form: Form = "old"): string => {
   const at = new Date(Date.now() + days * DAY * 1000)
   const month = at.toLocaleString("en-US", { month: "short" })
-  return `${month} ${at.getDate()} at 9:30pm`
+  return form === "new" ? `${month} ${at.getDate()}, 9:30pm` : `${month} ${at.getDate()} at 9:30pm`
 }
 const prompt = ["", "────────────────", "> ", "────────────────", "  ? for shortcuts"]
-const weekly = (days: number, credits: "inline" | "below") => [
+const weekly = (days: number, credits: "inline" | "below", form: Form) => [
   "⏺ Working on the fix.",
   ...(credits === "inline"
     ? [
-        `  ⎿  You've hit your weekly limit · resets ${printed(days)} · /usage-credits to finish what you're working on`,
+        `  ⎿  You've hit your weekly limit · resets ${printed(days, form)} · /usage-credits to finish what you're working on`,
       ]
     : [
-        `  ⎿  You've hit your weekly limit · resets ${printed(days)}`,
+        `  ⎿  You've hit your weekly limit · resets ${printed(days, form)}`,
         "     /usage-credits to finish what you're working on",
       ]),
   ...prompt,
 ]
 
 describe("ops-unstick reads Claude Code's weekly limit line", () => {
-  for (const credits of ["below", "inline"] as const)
-    test(`as a usage-limit block until its dated reset, the /usage-credits hint ${credits}`, async () => {
-      const config = scratch()
-      const [kind, line, stuck] = (await call(config, "read_block", weekly(2, credits), {})) as [
-        string,
-        string,
-        [string, number],
-      ]
-      expect(kind).toBe("usage-limit")
-      expect(line).toBe(`hit your weekly limit · resets ${printed(2)}`)
-      expect(stuck[1]).toBeLessThan(-DAY)
-      expect(stuck[1]).toBeGreaterThan(-3 * DAY)
-    })
-
-  test("as stuck, not a block, once its dated reset is past", async () => {
-    const [kind, , stuck] = (await call(scratch(), "read_block", weekly(-1, "below"), {})) as [
-      string | null,
-      string,
-      [string, number],
-    ]
-    expect(kind).toBeNull()
-    expect(stuck[1]).toBeGreaterThan(0)
+  test("in every form the Dashboard's reader takes, up to the reset as printed", async () => {
+    for (const { line, resets } of LIMIT_LINES) {
+      const [text] = (await call(scratch(), "limit_line", [line])) as [string, number]
+      expect(text.endsWith(`resets ${resets}`), line).toBe(true)
+    }
   })
+
+  for (const form of FORMS) {
+    for (const credits of ["below", "inline"] as const)
+      test(`as a usage-limit block until its dated reset, the /usage-credits hint ${credits}, the ${form} form`, async () => {
+        const config = scratch()
+        const [kind, line, stuck] = (await call(
+          config,
+          "read_block",
+          weekly(2, credits, form),
+          {},
+        )) as [string, string, [string, number]]
+        expect(kind).toBe("usage-limit")
+        expect(line).toBe(`hit your weekly limit · resets ${printed(2, form)}`)
+        expect(stuck[1]).toBeLessThan(-DAY)
+        expect(stuck[1]).toBeGreaterThan(-3 * DAY)
+      })
+
+    test(`as stuck, not a block, once its dated reset is past, the ${form} form`, async () => {
+      const [kind, , stuck] = (await call(
+        scratch(),
+        "read_block",
+        weekly(-1, "below", form),
+        {},
+      )) as [string | null, string, [string, number]]
+      expect(kind).toBeNull()
+      expect(stuck[1]).toBeGreaterThan(0)
+    })
+  }
 
   // at 20:40Z (02:10 local) "resets 7:30pm" read as 400m past, though it was that evening's 7:30pm, and the block flapped on and off the list.
   const clock = (minutesFromNow: number, timeZone = "UTC"): string =>
@@ -271,6 +293,20 @@ describe("a session's account, for the capped account line and the dialog's room
     ])
     expect(sent).toEqual([])
     expect(result).toEqual([])
+  })
+
+  test("#3894 reads a local pin, with its port or without, as local, and any other pin as not", async () => {
+    const config = scratch()
+    for (const [name, pin] of [
+      ["here", "claude-code local"],
+      ["tunnel", "claude-code local 18001"],
+      ["on-glm", "claude-code glm"],
+    ])
+      write(join(config, "playground", "backends", name!), `${pin}\n`)
+    expect(await call(config, "is_local", "here")).toBe(true)
+    expect(await call(config, "is_local", "tunnel")).toBe(true)
+    expect(await call(config, "is_local", "on-glm")).toBe(false)
+    expect(await call(config, "is_local", "unpinned")).toBe(false)
   })
 
   test("reads a pin that names its harness, claude-code glm, as GLM, off the own login at 100%", async () => {
@@ -691,8 +727,86 @@ print(json.dumps({"alerts": [a for a in alerts if a["kind"] == "slot-stuck"], "s
     expect(alerts[0].line).not.toContain("could take")
   })
 
+  // PG-3482: a head the big-set rule holds, a set of 120 files asked an hour ago beside a held set of 150 at load5 18 on 15 cores, reads as that hold
+  test("names the big-set hold and sends no stall line", async () => {
+    const { alerts, sent } = await cycled(
+      (ops) => {
+        mkdirSync(join(ops, "run-slot-2"))
+        writeFileSync(
+          join(ops, "run-slot-2.holder"),
+          `worker-s ${process.pid} 2026-12-10T14:09:00Z 2 medium 150\n`,
+        )
+        const ticket = join(ops, "run-slot.waiters", `2-${process.pid}-worker-m`)
+        const asked = Math.floor(Date.now() / 1000) - 3600
+        writeFileSync(ticket, `s2 22 2 medium - ${asked} 120\n`)
+        utimesSync(ticket, asked, asked)
+      },
+      machine({ cores: 15, load1: 2, load5: 18 }).bin,
+    )
+    expect(sent).toEqual([])
+    expect(alerts).toHaveLength(1)
+    expect(alerts[0].case).toBe("hold")
+    expect(alerts[0].line).toContain("held by the big-set rule")
+    expect(alerts[0].line).not.toContain("could take")
+  })
+
+  // PG-3621: a Playground head beside two Playground runs on run-slot-2 and run-slot-3, at the cap of 2, reads as the cap's hold while run-slot stands free
+  test("names the Playground cap's hold and sends no stall line", async () => {
+    const { alerts, sent } = await cycled(
+      (ops) => {
+        for (const slot of ["run-slot-2", "run-slot-3"]) {
+          mkdirSync(join(ops, slot))
+          writeFileSync(
+            join(ops, `${slot}.holder`),
+            `worker-s ${process.pid} 2026-12-12T15:00:00Z 1 small\n`,
+          )
+        }
+        const ticket = join(ops, "run-slot.waiters", `2-${process.pid}-worker-m`)
+        const asked = Math.floor(Date.now() / 1000) - 3600
+        writeFileSync(ticket, `s2 21 1 small - ${asked}\n`)
+        utimesSync(ticket, asked, asked)
+      },
+      machine({ playgroundRuns: 2 }).bin,
+    )
+    expect(sent).toEqual([])
+    expect(alerts).toHaveLength(1)
+    expect(alerts[0].case).toBe("hold")
+    expect(alerts[0].line).toContain("held by the Playground cap")
+    expect(alerts[0].line).not.toContain("could take")
+  })
+
   test("stays quiet while the waiter's units are not free", async () => {
     expect(await queue(true)).toBeNull()
+  })
+
+  // issue 3553: can-take took the lanes verdict another waiter wrote 14 s before (open), so it counted slots 3 and 4 open and said could-take, while the head's own look read the lanes shut and its 2 units fit no slot
+  test("names no-fit for a head whose 2 units fit no slot while another waiter's fresh verdict reads the lanes open", async () => {
+    const config = scratch()
+    const ops = join(config, "playground", "ops")
+    const { bin } = machine({ pressure: 4 })
+    mkdirSync(join(ops, "run-slot.waiters"), { recursive: true })
+    mkdirSync(join(ops, "run-slot-2"))
+    writeFileSync(
+      join(ops, "run-slot-2.holder"),
+      `worker-s ${process.pid} 2026-12-11T13:14:00Z 2 medium\n`,
+    )
+    writeFileSync(join(ops, "run-slot.lanes"), "open\n")
+    const head = join(ops, "run-slot.waiters", `1-${process.pid}-worker-m`)
+    writeFileSync(head, "s2 22 2 medium\n")
+    const pinned = Date.now() / 1000 - 1300
+    utimesSync(head, pinned, pinned)
+    const now = Date.now() / 1000
+    const state = { slot_free: { since: now - 200, ticket: `1${process.pid}` } }
+    const alert = (await callWith(
+      { PATH: `${bin}:${process.env.PATH}`, RUN_SLOT_SIZE: "medium" },
+      config,
+      "slot_stuck",
+      state,
+      now,
+    )) as { case: string; line: string }
+    expect(alert.case).toBe("no-fit")
+    expect(alert.line).toContain("its 2 units fit no open slot")
+    expect(alert.line).not.toContain("could take")
   })
 
   // issue 1216: can-take read the session's size, so a pinned big head read as a medium paged while its own 3 units could not fit;
@@ -1228,6 +1342,81 @@ describe("an api-error stop", () => {
     expect(await stop()).not.toBeNull()
   })
 
+  // Each cycle as cycle() runs it: the transcript's newest entry read by api_error_stop, then api_stop_alerts on what it found.
+  const turn = (config: string, entry: Record<string, unknown>) => {
+    const transcript = join(config, "turn.jsonl")
+    writeFileSync(
+      transcript,
+      `${JSON.stringify({ timestamp: "2026-12-10T03:23:00.000Z", ...entry })}\n`,
+    )
+    return transcript
+  }
+  const errorEntry = (uuid: string, text: string) => ({
+    error: "authentication_failed",
+    isApiErrorMessage: true,
+    message: { content: [{ text, type: "text" }], role: "assistant" },
+    type: "assistant",
+    uuid,
+  })
+  const LOGIN = "Login expired · Please run /login"
+  const cycles = async (config: string, entries: Record<string, unknown>[]) => {
+    mkdirSync(join(config, "playground", "ops", "unstick"), { recursive: true })
+    let state: Record<string, unknown> = {}
+    const sent: [string, string][] = []
+    for (const entry of entries) {
+      const at = Date.now() / 1000 + 300
+      const session = { session_id: "s1", transcript_path: turn(config, entry) }
+      const stop = await call(config, "api_error_stop", session, at)
+      const found = stop === null ? {} : { s1: ["worker-x", stop] }
+      const run = (await drive({}, config, {
+        args: [state, found, at],
+        fn: "api_stop_alerts",
+        notified: true,
+        state: true,
+      })) as { notified: [string, string][]; result: unknown[]; state: Record<string, unknown> }
+      sent.push(...run.notified)
+      state = run.state
+      if (run.result.length) sent.push(["alerts-pending", JSON.stringify(run.result)])
+    }
+    return sent
+  }
+  const normal = {
+    message: { content: [{ text: "Done.", type: "text" }], role: "assistant" },
+    type: "assistant",
+    uuid: "n1",
+  }
+
+  test("a capped session that shows the new limit form before its reset gets no line, nor does its lead", async () => {
+    const config = scratch()
+    const sent = await cycles(config, [
+      errorEntry("e1", `You've hit your weekly limit · resets ${printed(2, "new")}`),
+    ])
+    expect(sent).toEqual([])
+  })
+
+  test("a login-expired entry gets no resume line, and its lead one line naming the Dashboard card", async () => {
+    const sent = await cycles(scratch(), [errorEntry("e1", LOGIN)])
+    expect(sent).toHaveLength(1)
+    expect(sent[0][0]).toBe("builder")
+    expect(sent[0][1]).toContain("worker-x's Claude login expired")
+    expect(sent[0][1]).toContain("card on its Dashboard page")
+    expect(sent[0][1].length).toBeLessThanOrEqual(400)
+  })
+
+  test("three login-expired entries in a row, each with its own id, still send one lead line", async () => {
+    const sent = await cycles(scratch(), [
+      errorEntry("e1", LOGIN),
+      errorEntry("e2", "OAuth token expired · Please run /login"),
+      errorEntry("e3", LOGIN),
+    ])
+    expect(sent).toHaveLength(1)
+  })
+
+  test("a login stop, a normal turn, then a new login stop send two lead lines in all", async () => {
+    const sent = await cycles(scratch(), [errorEntry("e1", LOGIN), normal, errorEntry("e2", LOGIN)])
+    expect(sent.map(([to]) => to)).toEqual(["builder", "builder"])
+  })
+
   test("any other API error keeps its redo line", async () => {
     const config = scratch()
     const [resume, lead] = (await call(
@@ -1347,13 +1536,43 @@ describe("ops-unstick's slot alerts", () => {
     const jobs = [
       { inside: false, kind: "dev stack", pid: "101", where: "pg-2088-usage-bars" },
       { inside: false, kind: "dev stack", pid: "102", where: "pg-2090-question-red-flash" },
-      { inside: true, kind: "suite", pid: "103", where: "review-2112" },
+      { inside: false, kind: "dev stack", pid: "103", where: "pg-2112-review-stack" },
+      { inside: true, kind: "suite", pid: "107", where: "review-2112" },
     ]
     expect(await call(scratch(), "slot_alerts", jobs, 2, at)).toEqual([
       {
         at,
         kind: "heavy-jobs",
-        line: "3 heavy jobs at once (cap 2): pg-2088-usage-bars dev stack, pg-2090-question-red-flash dev stack, review-2112 suite",
+        line: "3 heavy jobs outside run-slot at once (cap 2): pg-2088-usage-bars dev stack, pg-2090-question-red-flash dev stack, pg-2112-review-stack dev stack",
+        name: "machine",
+        since: at,
+      },
+    ])
+  })
+
+  // issue 3556: run-slot admits its own runs by load units, so a drain of suites it holds is its own load, never past the cap; the cap counts the heavy jobs outside it
+  test("six suites run-slot holds raise no heavy-jobs alert", async () => {
+    const jobs = Array.from({ length: 6 }, (_, i) => ({
+      inside: true,
+      kind: "suite",
+      pid: `${110 + i}`,
+      where: `pg-35${50 + i}-drain`,
+    }))
+    expect(await call(scratch(), "slot_alerts", jobs, 2, at)).toEqual([])
+  })
+
+  test("heavy jobs outside run-slot past the cap still raise heavy-jobs", async () => {
+    const jobs = [
+      { inside: false, kind: "dev stack", pid: "121", where: "pg-3551-signin-warm" },
+      { inside: false, kind: "dev stack", pid: "122", where: "pg-3524-cold-wedge" },
+      { inside: false, kind: "ci job", pid: "123", where: "mac-runner" },
+      { inside: true, kind: "suite", pid: "124", where: "review-3551" },
+    ]
+    expect(await call(scratch(), "slot_alerts", jobs, 2, at)).toEqual([
+      {
+        at,
+        kind: "heavy-jobs",
+        line: "3 heavy jobs outside run-slot at once (cap 2): pg-3551-signin-warm dev stack, pg-3524-cold-wedge dev stack, mac-runner ci job",
         name: "machine",
         since: at,
       },
@@ -1391,14 +1610,15 @@ describe("ops-unstick's slot alerts", () => {
     expect(await call(scratch(), "slot_alerts", jobs, 2, at)).toEqual([])
     const more = [
       ...jobs,
-      { inside: true, kind: "suite", pid: "105", where: "review-2112" },
-      { inside: true, kind: "suite", pid: "106", where: "review-2113" },
+      { inside: false, kind: "dev stack", pid: "105", where: "pg-2112-review-stack" },
+      { inside: false, kind: "dev stack", pid: "106", where: "pg-2113-review-stack" },
+      { inside: true, kind: "suite", pid: "108", where: "review-2113" },
     ]
     expect(await call(scratch(), "slot_alerts", more, 2, at)).toEqual([
       {
         at,
         kind: "heavy-jobs",
-        line: "3 heavy jobs at once (cap 2): mac-runner ci job, review-2112 suite, review-2113 suite",
+        line: "3 heavy jobs outside run-slot at once (cap 2): mac-runner ci job, pg-2112-review-stack dev stack, pg-2113-review-stack dev stack",
         name: "machine",
         since: at,
       },
@@ -2179,7 +2399,7 @@ describe("the capped and ending account lines (#1457)", () => {
     expect(line).toContain("worker-two-c")
     expect(line).not.toContain("worker-plain")
     expect(line).toContain("own@example.net")
-    expect(line).toContain("spawn.sh close")
+    expect(line).toContain("ops-session-resume moves them to the account with room on its own")
     const again = (
       await notified(config, "capped_alert", [
         "worker-on-two",
@@ -2490,5 +2710,171 @@ print(json.dumps({"blocked": blocked, "sent": sent}))
     ]
     const { sent } = await compact([quoted, quoted], 2, 1200, false)
     expect(sent, "nothing").toEqual([])
+  })
+})
+
+// issue 3306: the stall line counts only the queued PRs a session could move, so a queue of drafts and held PRs sends nothing
+describe("the stall line", () => {
+  const REPO = "acme/factory"
+  // PRs 1 and 2 open drafts, 3 and 4 open and ready; a fake gh answers the list as gh does, through jq when --jq is given
+  const machine = (queue: number[], held: Record<string, string> = {}, since = {}) => {
+    const config = scratch()
+    storeWith(
+      join(config, "playground"),
+      {},
+      { "factory.repo": REPO, "sessions.aliases": OLD_NAMES },
+    )
+    const bin = join(config, "bin")
+    mkdirSync(bin)
+    mkdirSync(join(config, "playground", "ops", "unstick"), { recursive: true })
+    const prs = JSON.stringify([1, 2, 3, 4].map((number) => ({ isDraft: number < 3, number })))
+    writeFileSync(
+      join(bin, "gh"),
+      `#!/bin/sh\nwhile [ $# -gt 0 ]; do if [ "$1" = --jq ]; then printf '%s' '${prs}' | jq -r "$2"; exit; fi; shift; done\necho '${prs}'\n`,
+    )
+    chmodSync(join(bin, "gh"), 0o755)
+    writeFileSync(
+      join(config, "playground", "merge-queue.json"),
+      JSON.stringify({ queue: queue.map((pr) => ({ pr })) }),
+    )
+    const heldFile = join(config, "held-prs.json")
+    writeFileSync(heldFile, JSON.stringify({ held, since }))
+    const transcript = join(config, "t.jsonl")
+    writeFileSync(transcript, "")
+    const hourAgo = Date.now() / 1000 - 3600
+    utimesSync(transcript, hourAgo, hourAgo)
+    const env = { PATH: `${bin}:${process.env.PATH}`, PLAYGROUND_HELD_PRS: heldFile }
+    return drive(env, config, {
+      args: [[{ transcript_path: transcript }], {}],
+      fn: "stall",
+      notified: true,
+    }) as Promise<{ notified: [string, string][]; result: string | null }>
+  }
+
+  test("a queue of only drafts sends nothing", async () => {
+    expect(await machine([1, 2])).toEqual({ notified: [], result: null })
+  })
+
+  test("a queue of only held PRs sends nothing", async () => {
+    const held = { [`${REPO}#3`]: "the owner's call", [`${REPO}#4`]: "the owner's call" }
+    expect(await machine([3, 4], held)).toEqual({ notified: [], result: null })
+  })
+
+  test("a PR's own line or the repo's #* line in another case holds as pr:merge reads it, so sends nothing", async () => {
+    const own = { "Acme/Factory#3": "the owner's call", "ACME/factory#4": "the owner's call" }
+    expect(await machine([3, 4], own)).toEqual({ notified: [], result: null })
+    expect(await machine([3, 4], { "Acme/Factory#*": "by hand" })).toEqual({
+      notified: [],
+      result: null,
+    })
+  })
+
+  test("a floor-wide hold sends nothing", async () => {
+    expect(await machine([3, 4], { "*": "hand hold" })).toEqual({ notified: [], result: null })
+  })
+
+  test("one movable PR beside drafts and a held one sends the line naming only it", async () => {
+    const { notified, result } = await machine([1, 2, 3, 4], { [`${REPO}#3`]: "the owner's call" })
+    expect(result).toBe("stall 1h00m")
+    expect(notified).toHaveLength(1)
+    expect(notified[0][0]).toBe("builder")
+    expect(notified[0][1]).toEndWith("neither drafts nor held (#4)")
+  })
+
+  test("a ship's freeze past its lapse holds nothing, as pr:merge reads it", async () => {
+    const held = { "*": "v1.2.3 ships: canary is frozen until its tag lands" }
+    const since = { "*": new Date(Date.now() - 5 * 3_600_000).toISOString() }
+    const { notified } = await machine([3, 4], held, since)
+    expect(notified.map(([, line]) => line.slice(line.indexOf("(")))).toEqual(["(#3, #4)"])
+  })
+})
+
+// gh-auth keyring leak: the stall line's gh call waits while ops-tick's gh-auth beat reads failed and fresh, as ghDown reads it, logging one line per outage
+describe("the stall line while gh fails", () => {
+  const machine = (ok: boolean) => {
+    const config = scratch()
+    storeWith(
+      join(config, "playground"),
+      {},
+      { "factory.repo": "acme/factory", "sessions.aliases": OLD_NAMES },
+    )
+    const bin = join(config, "bin")
+    mkdirSync(bin)
+    mkdirSync(join(config, "playground", "ops", "unstick"), { recursive: true })
+    mkdirSync(join(config, "playground", "ops", "tick"), { recursive: true })
+    // the beat's result, gh down or up, and the merge queue's PRs, either rewritten between runs
+    const ghAuth = (ok: boolean) =>
+      writeFileSync(
+        join(config, "playground", "ops", "tick", "gh-auth.json"),
+        JSON.stringify({
+          at: new Date(Date.now() - 30_000).toISOString(),
+          ok,
+          ...(ok ? {} : { reason: "sign in at the desktop to unlock the keyring" }),
+        }),
+      )
+    const queue = (prs: number[]) =>
+      writeFileSync(
+        join(config, "playground", "merge-queue.json"),
+        JSON.stringify({ queue: prs.map((pr) => ({ pr })) }),
+      )
+    ghAuth(ok)
+    queue([3])
+    const started = join(config, "gh-started")
+    writeFileSync(join(bin, "gh"), `#!/bin/sh\necho gh >> '${started}'\necho 3\n`)
+    chmodSync(join(bin, "gh"), 0o755)
+    const heldFile = join(config, "held-prs.json")
+    writeFileSync(heldFile, JSON.stringify({ held: {} }))
+    const transcript = join(config, "t.jsonl")
+    writeFileSync(transcript, "")
+    const hourAgo = Date.now() / 1000 - 3600
+    utimesSync(transcript, hourAgo, hourAgo)
+    const env = { PATH: `${bin}:${process.env.PATH}`, PLAYGROUND_HELD_PRS: heldFile }
+    const stall = async (state: Record<string, unknown>) =>
+      (await drive(env, config, {
+        args: [[{ transcript_path: transcript }], state],
+        fn: "stall",
+        state: true,
+        stateArg: 1,
+      })) as { result: string | null; state: Record<string, unknown> }
+    const starts = () =>
+      existsSync(started) ? readFileSync(started, "utf8").trim().split("\n") : []
+    const logged = () => {
+      const log = join(config, "playground", "ops", "unstick", "unstick.log")
+      return existsSync(log)
+        ? readFileSync(log, "utf8")
+            .split("\n")
+            .filter((line) => line.includes("gh unreachable"))
+        : []
+    }
+    return { ghAuth, logged, queue, stall, starts }
+  }
+
+  test("starts no gh while gh-auth.json reads failed and fresh, logging it once per outage", async () => {
+    const { logged, stall, starts } = machine(false)
+    const first = await stall({})
+    expect(first.result).toBeNull()
+    await stall(first.state)
+    expect(starts()).toEqual([])
+    expect(logged()).toHaveLength(1)
+    expect(logged()[0]).toContain("sign in at the desktop to unlock the keyring")
+  })
+
+  // an outage flag left from a queue that emptied mid-outage clears once gh reads, so the next outage logs its line
+  test("logs a second outage after the queue empties and gh reads again in between", async () => {
+    const { ghAuth, logged, queue, stall } = machine(false)
+    const first = await stall({})
+    queue([])
+    ghAuth(true)
+    const between = await stall(first.state)
+    queue([3])
+    ghAuth(false)
+    await stall(between.state)
+    expect(logged()).toHaveLength(2)
+  })
+
+  test("runs its gh once gh-auth.json reads ok", async () => {
+    const { stall, starts } = machine(true)
+    expect((await stall({})).result).toBe("stall 1h00m")
+    expect(starts()).toEqual(["gh"])
   })
 })

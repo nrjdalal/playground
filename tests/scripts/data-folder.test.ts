@@ -29,8 +29,7 @@ describe("PLAYGROUND_DATA_DIR is the one data folder spawn.sh and its hooks read
     expect(r.err).toContain("PLAYGROUND_DATA_DIR is relative (data)")
   })
 
-  test("spawn.sh reads the usage files and the pace override there, logs its gate there, and hands the folder to the session", async () => {
-    const offUntil = new Date(Math.floor(Date.now() / 1000 + 86_400) * 1000)
+  test("spawn.sh reads the usage files there, logs its gate there, and hands the folder to the session", async () => {
     const week = usage({
       rate_limits: {
         five_hour: {
@@ -47,7 +46,6 @@ describe("PLAYGROUND_DATA_DIR is the one data folder spawn.sh and its hooks read
       ["worker", "worker-brave-otter", "b.md"],
       [],
       {
-        PACE_OFF_UNTIL: `${offUntil.toISOString().slice(0, 19)}Z\n`,
         PLAYGROUND_DATA_DIR: "{home}/data",
         USAGE_JSON: JSON.stringify(week),
       },

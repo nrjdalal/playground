@@ -14,7 +14,7 @@ import {
   writeFileSync,
 } from "node:fs"
 import { tmpdir } from "node:os"
-import { join } from "node:path"
+import { dirname, join } from "node:path"
 
 import type { SpawnOptions, Subprocess } from "bun"
 
@@ -174,6 +174,8 @@ afterAll(async () => {
 }, 30_000)
 
 export type Setup = {
+  // a cap the settings reader writes to policy.json right after its first answer of slots.playgroundRuns, as a settings change landing just as a run reads the cap does
+  capAfterRead?: number
   // the core count sysctl's hw.ncpu reads
   cores?: number
   // disk0's transfers/s and MB/s in iostat's second sample
@@ -183,11 +185,13 @@ export type Setup = {
   load1?: number
   load5?: number
   mergeQueue?: unknown
-  // the epoch second every `date` that names no time of its own reads, so a log line written seconds back keeps its age through every look; an age run-slot.sh reads from a file's real mtime (the queue's AGED pin, the switch expiry, a stale holder, the gauges cache) then reads below zero and never trips, so a test of one of those leaves it unset
+  // the epoch second every `date` that names no time of its own reads, so a log line written seconds back keeps its age through every look; an age run-slot.sh reads from a file's real mtime (the queue's AGED pin, the switch expiry, a stale holder, the gauges refresh lock) then reads below zero and never trips, so a test of one of those leaves it unset; the gauges cache keeps its own epoch inside it, so a row that reads its age stands it (`cached()` in run-slot-lanes.test.ts)
   now?: number
   off?: string[]
   peers?: string[]
   plan?: unknown
+  // the Playground runs slots.playgroundRuns lets hold a CPU slot at once, which the settings reader answers: 4 unless given, every lane, so a row that holds slots reads the cap only where it asks
+  playgroundRuns?: number
   // the seconds between two looks of a waiting run (run-slot.sh's RUN_SLOT_POLL: 15 real for a queued run's looks, 5 for a clone's and an --after wait; 0.2 in the tests, 0.05 in the commit-lane files)
   poll?: number
   pressure?: number
@@ -197,10 +201,13 @@ export type Setup = {
   sandboxed?: boolean
   swapins?: number
   topDelay?: number
+  // the job slots.windowJob names, which the settings reader answers as a store that sets it would
+  windowJob?: string
 }
 
 // A scratch state folder and config folder, with a fake sysctl on PATH giving the load asked for (load5 and load15 as load1 unless given), the core count asked for (15 unless given) and normal memory, a fake uptime giving the same load, a fake top whose second sample reads the CPU idle share asked for, a fake vm_stat whose last row reads the swap-ins asked for, and a fake iostat whose second sample reads disk0's transfers/s and MB/s asked for; sandboxed, sysctl and ps refuse every read as Claude Code's sandbox does, so the load comes from uptime alone.
 export const machine = ({
+  capAfterRead,
   cores = 15,
   disk = [120, 3.5],
   free = 80,
@@ -212,6 +219,7 @@ export const machine = ({
   off = [],
   peers = [],
   plan,
+  playgroundRuns = 4,
   poll,
   pressure = 1,
   proc,
@@ -219,6 +227,7 @@ export const machine = ({
   sandboxed = false,
   swapins = 0,
   topDelay = 0,
+  windowJob,
 }: Setup = {}) => {
   const root = mkdtempSync(join(tmpdir(), "run-slot-"))
   dirs.push(root)
@@ -287,6 +296,12 @@ esac
     writeFileSync(join(bin, "sleep"), FAKE_SLEEP)
     chmodSync(join(bin, "sleep"), 0o755)
   }
+  // a ps that answers the queue's start-time read, `-o pid=,etime= -p <pids>`, from the root's ps-etime file ("<pid> <etime>" lines) and lists no other pid, so a ticket a row writes for this test's own pid keeps its place unless the row gives that pid an age; every other ps form goes to the real one
+  writeFileSync(
+    join(bin, "ps"),
+    `#!/bin/bash\nif [ "$1 $2 $3" = "-o pid=,etime= -p" ]; then\n  r=1\n  [ -e ${join(root, "ps-etime")} ] && while read -r p e; do case ",$4," in *",$p,"*) echo "$p $e"; r=0 ;; esac; done < ${join(root, "ps-etime")}\n  exit $r\nfi\nPATH=${process.env.PATH} exec ps "$@"\n`,
+  )
+  chmodSync(join(bin, "ps"), 0o755)
   if (sandboxed) {
     writeFileSync(
       join(bin, "ps"),
@@ -294,12 +309,17 @@ esac
     )
     chmodSync(join(bin, "ps"), 0o755)
   }
-  // the settings reader answers factory.repo, the guarded orgs and slots.peers as a store that sets them would, and every other key as the real one does
+  // the extensions' policy.json, which cap() writes, so a row moves slots.playgroundRuns under a waiter as a settings change does
+  const policy = join(config, "playground", "extensions", "policy.json")
+  // the settings reader answers factory.repo, the guarded orgs, slots.peers, slots.playgroundRuns (from policy.json once cap() has written it) and a given slots.windowJob as a store that sets them would, and every other key as the real one does
   writeFileSync(
     join(bin, "bun"),
-    `#!/bin/bash\n[ "$2" = factory.repo ] && { echo '"acme/app"'; exit 0; }\n[ "$2" = --guarded-orgs ] && { echo '["acme-co"]'; exit 0; }\n[ "$2" = slots.peers ] && { echo '${JSON.stringify(peers)}'; exit 0; }\nexec ${process.execPath} "$@"\n`,
+    `#!/bin/bash\n[ "$2" = factory.repo ] && { echo '"acme/app"'; exit 0; }\n[ "$2" = --guarded-orgs ] && { echo '["acme-co"]'; exit 0; }\n[ "$2" = slots.peers ] && { echo '${JSON.stringify(peers)}'; exit 0; }\n${capAfterRead === undefined ? "" : `[ "$2" = slots.playgroundRuns ] && ! [ -f ${policy} ] && { echo ${playgroundRuns}; mkdir -p ${dirname(policy)}; echo '{"values":{"slots.playgroundRuns":${capAfterRead}}}' > ${policy}; exit 0; }\n`}[ "$2" = slots.playgroundRuns ] && { [ -f ${policy} ] && sed -n 's/.*"slots\\.playgroundRuns": *\\([0-9]*\\).*/\\1/p' ${policy} || echo ${playgroundRuns}; exit 0; }\n${windowJob === undefined ? "" : `[ "$2" = slots.windowJob ] && { echo '${JSON.stringify(windowJob)}'; exit 0; }\n`}exec ${process.execPath} "$@"\n`,
   )
   chmodSync(join(bin, "bun"), 0o755)
+  // a gh that fails every read, so a checker's CI read never reaches GitHub; a test writes its own over it
+  writeFileSync(join(bin, "gh"), "#!/bin/bash\nexit 1\n")
+  chmodSync(join(bin, "gh"), 0o755)
   if (now !== undefined) {
     writeFileSync(
       join(bin, "date"),
@@ -447,9 +467,15 @@ esac
     if (!ended) await stop(p)
     return existsSync(join(from.startsWith("node_modules") ? join(root, "x") : root, to))
   }
+  // Moves the cap the settings reader answers to n, by writing policy.json whole as a settings change does.
+  const cap = (n: number) => {
+    mkdirSync(dirname(policy), { recursive: true })
+    writeFileSync(policy, `${JSON.stringify({ values: { "slots.playgroundRuns": n } })}\n`)
+  }
   return {
     bin,
     canTake,
+    cap,
     clones,
     env,
     hold,

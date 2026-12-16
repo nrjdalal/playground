@@ -264,7 +264,7 @@ summary() { awk '/^ *[0-9]+ (pass|fail|errors?)$/ { n[$2 ~ /^error/ ? "errors" :
 sandbox_ok() {
   local last
   last=$(grep '^test-sandbox: parallel pass' "$1" | tail -1)
-  [ -z "$last" ] || [ "$last" = "test-sandbox: parallel pass passed, serial pass passed" ]
+  [ -z "$last" ] || [ "$last" = "test-sandbox: parallel pass passed, serial pass passed" ] || [ "$last" = "test-sandbox: parallel pass passed, serial pass: no serial files" ]
 }
 # a repository of one commit, since some tests run git; EMAIL gives git an identity, since this host's name has no domain
 export EMAIL=ci@localhost
@@ -302,8 +302,8 @@ step install 900 bun install --ignore-scripts --frozen-lockfile
 # audit.ts retries a hang or 5xx inside this step's 300s, and with ci.sh's base lockfile fails only on what the head adds
 over=()
 [ -f "$F.base" ] && over=(--new-over "$F.base")
-# GHSA-67mh-4wv8-2f99 (esbuild) and GHSA-g3hv-75wg-m249 (minimatch): only dev tooling reaches them, and each parent's latest still pins the old range
-step audit 300 bun packages/scripts/src/audit.ts --audit-level moderate --ignore GHSA-67mh-4wv8-2f99 --ignore GHSA-g3hv-75wg-m249 "${over[@]}"
+# GHSA-67mh-4wv8-2f99 (esbuild): only dev tooling reaches it, and its parent's latest still pins the old range
+step audit 300 bun packages/scripts/src/audit.ts --audit-level moderate --ignore GHSA-67mh-4wv8-2f99 "${over[@]}"
 step format:check 600 bun run format:check
 step lint 600 bun run lint
 step check-types 1200 bun run check-types

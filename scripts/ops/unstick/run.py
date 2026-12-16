@@ -15,7 +15,7 @@ dispatcher running it and an `until`), the per-session limit alerts wait and tha
 A compacting pane is alerted to its manager when it has held the "Compacting conversation…"
 screen past 10 minutes, or at first sight when the stop already sits above the line (a ⎿ notice line reading "Prompt is too long" or an invalid_request API error), naming the session and how long it has compacted; only then is it listed in state.json as a block. For a session the local model does not serve the 10-minute line is wall-clock; a healthy local compaction can run past it (48m on 2026-11-19), so for the local model the 10-minute line reads the spinner's ↓ count unchanged for those 10 minutes, and a count that moves raises nothing. Each re-alerts every REALERT; nothing is pressed in the pane.
 A stall alarm tells the builder (it was dispatcher) when the
-merge queue holds open PRs and no session has taken a turn in 10 minutes. state.json in its state folder (ops/unstick) lists what is blocked now. No model call; one instance (flock).
+merge queue holds open PRs that are neither drafts nor held (held-prs.json, as pr:merge reads it) and no session has taken a turn in 10 minutes. state.json in its state folder (ops/unstick) lists what is blocked now. No model call; one instance (flock).
 `--once` runs one pass in the foreground and prints it.
 """
 import calendar, datetime, fcntl, glob, json, os, re, shutil, subprocess, sys, time
@@ -400,6 +400,28 @@ def ago(t):
     return f"{m}m" if m < 60 else f"{m // 60}h{m % 60:02d}m"
 
 
+def held_at(f, key):
+    """The time held-prs.json's `since` or `until` map gives its "*" line, else None."""
+    try:
+        return calendar.timegm(time.strptime(f[key]["*"][:19], "%Y-%m-%dT%H:%M:%S"))
+    except (KeyError, TypeError, ValueError):
+        return None
+
+
+def held_prs(repo):
+    """The repo's PR numbers held-prs.json holds, with "*" while a floor-wide hold or the repo's own "<repo>#*" line stands, read as heldOf in packages/scripts/src/pr-merge/held.ts reads it (focus's "*" lapses at its `until`, a ship's freeze 4 hours after its `since`); none when it does not read, so the stall line still goes."""
+    try:
+        f = json.load(open(os.environ.get("PLAYGROUND_HELD_PRS") or os.path.join(OPS, "report", "held-prs.json")))
+        star = f["held"].get("*")
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return set()
+    held = {k[len(repo) + 1:] for k in f["held"] if k.lower().startswith(f"{repo.lower()}#")}
+    until, since = held_at(f, "until"), held_at(f, "since")
+    focus_over = str(star).endswith(" has focus: every merge waits until focus ends") and until is not None and time.time() >= until
+    freeze_over = str(star).endswith(" ships: canary is frozen until its tag lands") and since is not None and time.time() - since >= 4 * 3600
+    return held | ({"*"} if "*" in f["held"] and not (focus_over or freeze_over) else set())
+
+
 def stall(live, state):
     newest = 0.0
     for s in live:
@@ -416,16 +438,27 @@ def stall(live, state):
     except (OSError, ValueError):
         q = []
     prs = [str(i.get("pr")) for i in q if i.get("pr")]
-    if not prs or gh_down():
+    # gh waits while ops-tick's gh-auth beat reads it failed, since every gh start reaches a locked keyring; one log line per outage, the flag cleared whenever gh reads, an empty queue's run included
+    down = gh_down()
+    if not down:
+        state.pop("ghDown", None)
+    if not prs:
         return None
-    r = subprocess.run(["gh", "pr", "list", "--repo", setting("factory.repo"), "--state", "open", "--json", "number", "--jq", ".[].number"], capture_output=True, text=True, timeout=60)
-    open_prs = [p for p in prs if p in r.stdout.split()]
+    if down:
+        if not state.get("ghDown"):
+            log(f"stall check waits: gh unreachable: {down}")
+        state["ghDown"] = True
+        return None
+    repo = setting("factory.repo")
+    r = subprocess.run(["gh", "pr", "list", "--repo", repo, "--state", "open", "--json", "number,isDraft", "--jq", ".[] | select(.isDraft | not) | .number"], capture_output=True, text=True, timeout=60)
+    held = held_prs(repo)
+    open_prs = [p for p in prs if p in r.stdout.split() and "*" not in held and p not in held]
     if not open_prs:
         return None
     last = state.get("stall", 0)
     if time.time() - last >= REALERT:
         state["stall"] = time.time()
-        msg = f"stall: no factory session has taken a turn in {ago(newest)} while the merge queue holds open PRs ({', '.join('#' + p for p in open_prs[:8])})"
+        msg = f"stall: no factory session has taken a turn in {ago(newest)} while the merge queue holds open PRs that are neither drafts nor held ({', '.join('#' + p for p in open_prs[:8])})"
         notify(msg, to="builder")  # the merge-queue idle alarm is the builder's to clear, not dispatcher's
         log(msg)
     return f"stall {ago(newest)}"
@@ -438,7 +471,7 @@ HEAVY = re.compile(r"(NODE_ENV=test bun test|(^|/)bun test tests|bun run test(:s
 HEAVY_PROGRAM = re.compile(r"^(\S*/)?(bun|node|turbo|tsc|next)(\s|$)")
 # run-slot.sh as ps shows it, run by a shell or by its own shebang
 RUN_SLOT = re.compile(r"^((\S*/)?(ba|z)?sh\s+)?(\S*/)?run-slot\.sh(\s|$)")
-# precommit:light runs outside the slots by rule (scripts/ops/README.md) and its checks (trace-count's test, env-keys' one-package build) take seconds, so nothing under it is a job or counts toward the cap
+# precommit:light runs outside the slots by rule (scripts/ops/README.md) and its checks (trace-count's test, which takes the commit slot through run-slot, and env-keys' one-package build, which takes it when turbo has work for it) take seconds, so nothing under it is a job or counts toward the cap
 PRECOMMIT_LIGHT = re.compile(r"^(\S*/)?bun\s+(\S*/)?packages/scripts/src/precommit-light\.ts(\s|$)")
 
 
@@ -548,15 +581,17 @@ def slot_alerts(jobs, cap, at):
     for j in jobs:
         if not j["inside"] and j["kind"] not in ("ci job", "dev stack"):
             alerts.append({"at": at, "kind": "outside-slot", "line": f"a {j['kind']} runs outside the run slots (pid {j['pid']}); use run-slot.sh", "name": j["where"], "since": at})
-    if len(jobs) > cap:
-        alerts.append({"at": at, "kind": "heavy-jobs", "line": f"{len(jobs)} heavy jobs at once (cap {cap}): " + ", ".join(f"{j['where']} {j['kind']}" for j in jobs), "name": "machine", "since": at})
+    # run-slot already holds the suites inside it to the slots it opens, so only the jobs outside it count toward the cap (issue 3556: six suites in four slots read as 6 heavy jobs at cap 2)
+    outside = [j for j in jobs if not j["inside"]]
+    if len(outside) > cap:
+        alerts.append({"at": at, "kind": "heavy-jobs", "line": f"{len(outside)} heavy jobs outside run-slot at once (cap {cap}): " + ", ".join(f"{j['where']} {j['kind']}" for j in outside), "name": "machine", "since": at})
     return alerts
 
 
 # Claude Code now waits out a usage limit by itself ("Usage limit reached · continuing automatically at 12:20am"), so there is no dialog to
 # clear; a session still showing the limit line more than 2 minutes past the reset time printed on it is stuck, and dispatcher or the Builder nudges it.
-# Before that reset the line is a usage-limit block (18 Oct: "⎿ You've hit your weekly limit · resets Oct 20 at 9:30pm" sat unseen on 5 sessions).
-LIMIT_LINE = re.compile(r"(Usage limit reached|hit your [\w -]*?limit)[^\n]*?resets? (?:at )?(?:([A-Z][a-z]{2,8}) (\d{1,2}),? at )?(\d{1,2}(?::\d\d)?\s*[ap]m)", re.I)
+# Before that reset the line is a usage-limit block, its date printed as "resets Dec 14, 8:30pm" since December and "resets Oct 20 at 9:30pm" before (18 Oct: the old form sat unseen on 5 sessions).
+LIMIT_LINE = re.compile(r"(Usage limit reached|hit your [\w -]*?limit)[^\n]*?resets? (?:at )?(?:([A-Z][a-z]{2,8}) (\d{1,2})(?:,? at|,) )?(\d{1,2}(?::\d\d)?\s*[ap]m)", re.I)
 
 
 LIVE_SECONDS = 60
@@ -699,6 +734,7 @@ def memory_files():
 # error mid-response" puts no prompt on screen, so the session sits idle with nothing to answer; read it from the transcript instead
 API_IDLE = 120  # dispatcher, 18 Oct: worker-sharp-quill sat on "Connection lost mid-response"; resume after 2 minutes idle
 API_ESCALATE = 600  # still idle 10 minutes after its resume line: its lead hears
+LOGIN_ERROR = re.compile(r"Login expired|Please run /login|OAuth token (has )?expired|Invalid API key", re.I)
 
 
 def kind_of_name(name):
@@ -776,8 +812,10 @@ def quiet_for(path, now_t):
 
 
 def api_error_stop(s, now_t):
-    """(entry id, its text, idle seconds) when the session's newest user or assistant entry is an API error line and its transcript has
-    been quiet API_IDLE seconds; else None. A usage limit or a failed turn its hooks recorded is ops-session-resume's, so it is left out here."""
+    """(entry id, its text, idle seconds, "api" or "login") when the session's newest user or assistant entry is an API error line and its
+    transcript has been quiet API_IDLE seconds; False when that entry ends a turn with no error; else None. A usage limit or a failed turn its
+    hooks recorded is ops-session-resume's, so it is left out here. A login stop (LOGIN_ERROR) is left out of the resume lines, since a resume
+    fails on the same login: it comes back as "login", for api_stop_alerts to tell the lead once."""
     p = s.get("transcript_path")
     try:
         idle = now_t - os.path.getmtime(p or "")
@@ -797,7 +835,7 @@ def api_error_stop(s, now_t):
         if d.get("type") not in ("user", "assistant"):
             continue
         if d.get("type") != "assistant" or not d.get("isApiErrorMessage"):
-            return None
+            return False
         content = (d.get("message") or {}).get("content")
         text = " ".join(c.get("text", "") for c in content if isinstance(c, dict)) if isinstance(content, list) else str(content or "")
         flat = " ".join(text.split())
@@ -806,7 +844,7 @@ def api_error_stop(s, now_t):
             return None  # a usage limit before its reset, which the screen read holds as a usage-limit block; a resume line does nothing until then
         if resume_owned(s.get("session_id") or "", d.get("timestamp") or ""):
             return None
-        return d.get("uuid") or d.get("timestamp"), flat[:120] or "API error", idle
+        return d.get("uuid") or d.get("timestamp"), flat[:120] or "API error", idle, "login" if LOGIN_ERROR.search(flat) else "api"
     return None
 
 
@@ -825,9 +863,21 @@ def api_stop_lines(name, text, idle):
 
 def api_stop_alerts(state, found, now_t):
     """Each stopped session gets one resume line through the relay (SendMessage, never a key: **voice**) and its lead is told once; still
-    stopped on the same entry 10 minutes after the resume line, its lead is alerted once. Logged as its own kind, "api-error stop"."""
+    stopped on the same entry 10 minutes after the resume line, its lead is alerted once. Logged as its own kind, "api-error stop".
+    A login stop gets no resume line and tells its lead alone once, off the alert list every manager's sweep reads; it stays told across new
+    login errors until a turn ends with none (found's False), and a session not read this cycle keeps its mark."""
     prev, cur, out = state.get("api_stops", {}), {}, []
-    for sid, (name, (eid, text, idle)) in found.items():
+    told = {sid for sid in state.get("login_stops", []) if sid not in found}
+    for sid, (name, stop) in found.items():
+        if not stop:
+            continue
+        eid, text, idle, kind = stop
+        if kind == "login":
+            if sid not in state.get("login_stops", []):
+                notify(f"{name}'s Claude login expired ({text}); a resume line fails on it, so none was sent. Sign it in from the \"Claude login expired\" card on its Dashboard page (login stop).", to=lead_of(name))
+                log(f"{name}: login stop: {text}; {lead_of(name)} told")
+            told.add(sid)
+            continue
         e = prev.get(sid) if (prev.get(sid) or {}).get("entry") == eid else {"entry": eid, "name": name, "since": now_t - idle, "cycles": 0, "escalated": False, "sent": now_t}
         e["cycles"] += 1
         if e["cycles"] == 1:
@@ -841,7 +891,7 @@ def api_stop_alerts(state, found, now_t):
             log(f"{name}: api-error stop still idle 10 minutes after its resume line; {lead_of(name)} alerted")
         cur[sid] = e
         out.append({"at": now(), "kind": "api-error stop", "line": text, "name": name, "since": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(e["since"]))})
-    state["api_stops"] = cur
+    state["api_stops"], state["login_stops"] = cur, sorted(told)
     return out
 
 
@@ -948,11 +998,12 @@ def session_account(name):
 
 def is_local(name):
     """Whether the named session runs on the machine's local model, the same ~/.playground/backends/<name> account file session_account reads for "glm":
-    it is local when that file is "claude-code local", else the session is not (a local model cannot be told apart from a healthy compaction by time alone,
+    it is local when that file is "claude-code local", with or without the port spawn.sh's --server names after it, else the session is not (a local model cannot be told apart from a healthy compaction by time alone,
     so only it is held to a frozen token count, see the compaction branch in the pass loop)."""
     try:
         with open(os.path.join(LW, "backends", name)) as f:
-            return f.read().split() == ["claude-code", "local"]
+            words = f.read().split()
+        return words[:2] == ["claude-code", "local"] and len(words) <= 3
     except OSError:
         return False
 
@@ -982,8 +1033,8 @@ def readings():
 
 def capped_alert(names, limited=None):
     """One line per capped account a named live session runs on, to the builder and ops once a reset, naming every session on the account
-    and the account with the most room, since the owner's rule is to use a week to 100%, not to shut anything down: the sessions move by
-    spawn.sh close, then spawn.sh resume --account. limited holds the accounts the usage limit holds live; its key is the reset to the hour,
+    and the account with the most room, since the owner's rule is to use a week to 100%, not to shut anything down: ops-session-resume's account
+    move moves them (playbook's LIFECYCLE.md). limited holds the accounts the usage limit holds live; its key is the reset to the hour,
     which falls on the hour, since usage.json's resets_at wobbles by a second (1793026800 and 1793026799 sent the line twice), or the ISO
     week for a reading with no reset."""
     weeks = {}
@@ -1009,7 +1060,7 @@ def capped_alert(names, limited=None):
         when = time.strftime("%a %d %b %H:%MZ", time.gmtime(reset)) if timed else "unknown"
         target = most_room(acct)
         move = f"Most room: {target[0]} (week {target[1]:g}%)" if target else "No account in usage.json's accounts has room"
-        line = f"CAP 100%: {acct}'s week is at {pct:.0f}% (resets {when}); on it: {', '.join(sorted(by_acct[acct]))}. {move}; move them with spawn.sh close, then spawn.sh resume --account."
+        line = f"CAP 100%: {acct}'s week is at {pct:.0f}% (resets {when}); on it: {', '.join(sorted(by_acct[acct]))}. {move}; {'ops-session-resume moves them to the account with room on its own' if target else 'each waits for its reset'}."
         if sent.get(acct) != key:
             for to in ("builder", "ops"):
                 notify(line, to=to)
@@ -1083,7 +1134,7 @@ def cycle(state):
             pass
         if (role in FACTORY_KINDS or is_lead(name, kinds) or "dispatcher" in (role, manager_kind_of_name(name), named_kind(name))) and role != "probe":
             stop = api_error_stop(s, now_t)
-            if stop:
+            if stop is not None:
                 api_found[s["session_id"]] = (name, stop)
         try:
             lines = screen(s)
@@ -1160,7 +1211,7 @@ def cycle(state):
                 line = f"{line} (no room: {why})"
         blocks[key] = {"kind": kind, "line": line, "name": name, "since": since, "alerted": prev.get("alerted", 0), "surface": s["surface_id"], "workspace": s["workspace_id"]}
         if kind in LIMIT_KINDS:
-            blocks[key]["account"] = session_account(name)  # ops-tick's limitWatch names it to the builder
+            blocks[key]["account"] = session_account(name)  # capped_alert reads it as an account the limit holds live
         due = not blocks[key]["alerted"] if kind in LIMIT_KINDS else now_t - blocks[key]["alerted"] >= REALERT
         if due and not held_for_move(kind, mover) and not (kind != "usage-limit" and hook_owned(s["session_id"])):
             blocks[key]["alerted"] = now_t
@@ -1210,6 +1261,7 @@ def cycle(state):
         alerts += ending_alert()
     except Exception as e:
         log(f"ending account check failed: {type(e).__name__}: {e}")
+    state["login_stops"] = [sid for sid in state.get("login_stops", []) if sid in {s["session_id"] for s in live}]
     try:
         alerts += api_stop_alerts(state, api_found, now_t)
     except Exception as e:
@@ -1339,6 +1391,16 @@ def slot_stuck(state, now_t):
     hold = re.search(r"^run-slot\.sh: held by run-slot\.focus for (\S+)$", can.stderr, re.M)
     if can.returncode != 0 and hold:
         line = f"run-slot free for {int(now_t - sf['since'])}s while {first[2]} (pid {first[1]}) heads the queue, held by {hold.group(1)}'s focus (run-slot.focus), a hold, not a stall"
+        return {"at": now(), "kind": "slot-stuck", "case": "hold", "line": line, "name": first[2], "since": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(sf["since"]))}
+    # PG-3482: the big-set rule closes can-take on purpose too, so the line names that hold
+    big = re.search(r"^run-slot\.sh: held by the big-set rule: (.+)$", can.stderr, re.M)
+    if can.returncode != 0 and big:
+        line = f"run-slot free for {int(now_t - sf['since'])}s while {first[2]} (pid {first[1]}) heads the queue, held by the big-set rule ({big.group(1)}), a hold, not a stall"
+        return {"at": now(), "kind": "slot-stuck", "case": "hold", "line": line, "name": first[2], "since": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(sf["since"]))}
+    # PG-3621: the Playground cap closes can-take on purpose too, so the line names that hold
+    cap = re.search(r"^run-slot\.sh: held by the Playground cap: (.+)$", can.stderr, re.M)
+    if can.returncode != 0 and cap:
+        line = f"run-slot free for {int(now_t - sf['since'])}s while {first[2]} (pid {first[1]}) heads the queue, held by the Playground cap ({cap.group(1)}), a hold, not a stall"
         return {"at": now(), "kind": "slot-stuck", "case": "hold", "line": line, "name": first[2], "since": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(sf["since"]))}
     if can.returncode != 0:
         # issue 1416: the units rule beside a free slot is as designed, so the alert only names it: the slot, the head's units, each holder's

@@ -11,7 +11,6 @@ import {
   ended,
   endedResult,
   fixtureDirOf,
-  fixtureOnly,
   health,
   launchArgs,
   problems,
@@ -24,6 +23,7 @@ import {
   signInWaitArgs,
   SIGNIN_WAIT_MS,
   spkiOf,
+  stackIdentity,
   systemResults,
   THEMES,
   versionMatches,
@@ -84,39 +84,52 @@ test("screenshotName names a route at a viewport, led by the side of the change 
   expect(screenshotName("/dashboard?worker=s-1", at, "after")).toBe(
     "after-dashboard-worker-s-1-1280x800.png",
   )
-  expect(screenshotName("/", { height: 972, width: 1782 }, "after")).toBe("after-home-1782x972.png")
-  expect(screenshotName("/dashboard", { height: 844, width: 390 }, "after", "dark")).toBe(
-    "after-dashboard-390x844-dark.png",
+  expect(screenshotName("/", { height: 768, width: 1366 }, "after")).toBe("after-home-1366x768.png")
+  expect(screenshotName("/dashboard", { height: 896, width: 414 }, "after", "dark")).toBe(
+    "after-dashboard-414x896-dark.png",
   )
 })
 
 test("screenshots cover a phone and both themes", () => {
-  expect(SHOT_VIEWPORTS).toContainEqual({ height: 844, width: 390 })
+  expect(SHOT_VIEWPORTS).toContainEqual({ height: 896, width: 414 })
   expect(SHOT_VIEWPORTS).toContainEqual({ height: 800, width: 1280 })
   expect([...THEMES]).toEqual(["light", "dark"])
 })
 
-describe("fixtureOnly", () => {
-  // A stand-in API whose /api/health reports the dashboard source each test names.
-  const serve = (dashboard: string | undefined) =>
-    Bun.serve({
-      fetch: () => Response.json({ data: { dashboard, environment: "local", message: "ok" } }),
-      hostname: "127.0.0.1",
-      port: 0,
-    })
+// One stand-in /api/health per stack, reporting the dashboard source and version each test names.
+const serveHealth = (dashboard: string | undefined, version = "0.0.0-8064f3d") =>
+  Bun.serve({
+    fetch: () =>
+      Response.json({ data: { dashboard, environment: "local", message: "ok", version } }),
+    hostname: "127.0.0.1",
+    port: 0,
+  })
+const HEAD = { label: "HEAD", sha: SHA }
 
+describe("stackIdentity (PG-2810)", () => {
   test("passes a stack whose dashboard reads the fixture", async () => {
-    const server = serve("fixture")
+    const server = serveHealth("fixture")
     const api = `http://127.0.0.1:${server.port}`
-    expect((await fixtureOnly({ api, web: api })).ok).toBe(true)
+    const result = await stackIdentity({ api, web: api }, "screenshots", {
+      fixture: true,
+      head: HEAD,
+    })
+    expect(result).toEqual({
+      check: "stack",
+      detail: `${api} runs 0.0.0-8064f3d (dashboard: fixture), as HEAD expects`,
+      ok: true,
+    })
     await server.stop(true)
   })
 
   test("refuses one that reads the live machine, or does not say, since its pages show live data", async () => {
     for (const dashboard of ["live", "refused", undefined]) {
-      const server = serve(dashboard)
+      const server = serveHealth(dashboard)
       const api = `http://127.0.0.1:${server.port}`
-      const result = await fixtureOnly({ api, web: api })
+      const result = await stackIdentity({ api, web: api }, "screenshots", {
+        fixture: true,
+        head: HEAD,
+      })
       expect(result.ok).toBe(false)
       expect(result.detail).toContain(`reports dashboard: ${dashboard ?? "unknown"}, not fixture`)
       await server.stop(true)
@@ -124,15 +137,65 @@ describe("fixtureOnly", () => {
   })
 
   test("asks the web too, since its pages show the API it proxies to, whatever --api names", async () => {
-    const live = serve("live")
-    const fixture = serve("fixture")
+    const live = serveHealth("live")
+    const fixture = serveHealth("fixture")
     const web = `http://127.0.0.1:${live.port}`
     const api = `http://127.0.0.1:${fixture.port}`
-    const result = await fixtureOnly({ api, web })
+    const result = await stackIdentity({ api, web }, "screenshots", { fixture: true, head: HEAD })
     expect(result.ok).toBe(false)
     expect(result.detail).toContain(`${web} reports dashboard: live, not fixture`)
     await live.stop(true)
     await fixture.stop(true)
+  })
+
+  test("refuses a stack at another head, naming the version it runs and the one expected", async () => {
+    const server = serveHealth("fixture", "0.0.0-3e13863")
+    const api = `http://127.0.0.1:${server.port}`
+    for (const fixture of [true, false]) {
+      const result = await stackIdentity({ api, web: api }, "pages", { fixture, head: HEAD })
+      expect(result.ok).toBe(false)
+      expect(result.detail).toContain(`${api} runs 0.0.0-3e13863 (dashboard: fixture), not HEAD`)
+    }
+    await server.stop(true)
+  })
+
+  test("refuses a web and an API that are two stacks, naming each", async () => {
+    const older = serveHealth("fixture", "0.0.0-3e13863")
+    const newer = serveHealth("fixture")
+    const web = `http://127.0.0.1:${older.port}`
+    const api = `http://127.0.0.1:${newer.port}`
+    const result = await stackIdentity({ api, web }, "pages", { fixture: false, head: HEAD })
+    expect(result.ok).toBe(false)
+    expect(result.detail).toContain(
+      `${web} runs 0.0.0-3e13863 (dashboard: fixture) but ${api} runs 0.0.0-8064f3d (dashboard: fixture)`,
+    )
+    await older.stop(true)
+    await newer.stop(true)
+  })
+
+  test("a read-only check passes a stack that reads the live machine at the expected head", async () => {
+    const server = serveHealth("live")
+    const api = `http://127.0.0.1:${server.port}`
+    const result = await stackIdentity({ api, web: api }, "pages", { fixture: false, head: HEAD })
+    expect(result.ok).toBe(true)
+    expect(result.detail).toContain("(dashboard: live)")
+    await server.stop(true)
+  })
+
+  test("refuses a stack it cannot read, naming the answer", async () => {
+    const server = Bun.serve({
+      fetch: () => new Response("down", { status: 502 }),
+      hostname: "127.0.0.1",
+      port: 0,
+    })
+    const api = `http://127.0.0.1:${server.port}`
+    const result = await stackIdentity({ api, web: api }, "pages", { fixture: false, head: HEAD })
+    expect(result).toEqual({
+      check: "stack",
+      detail: `${api}/api/health answered 502`,
+      ok: false,
+    })
+    await server.stop(true)
   })
 })
 
@@ -443,6 +506,44 @@ describe("screenshot", () => {
     ])
   })
 
+  // the sign-in wait lands on /dashboard, so a cold compile there fell inside the wait and wedged a cold stack's first run of every check that signs in (#3516, #3526)
+  test("a sign-in warms the page it posts from and the page its wait lands on before it opens either, and the first shot of /dashboard fetches neither again", async () => {
+    const order: string[] = []
+    class Recording extends FakeBrowser {
+      override async run(...args: string[]): Promise<Record<string, unknown>> {
+        if (args[0] === "open") order.push(`open ${args[1]}`)
+        return super.run(...args)
+      }
+    }
+    const browser = new Recording("late")
+    const warm = {
+      done: new Set<string>(),
+      fetch: async (url: string) => {
+        order.push(`fetch ${url}`)
+      },
+    }
+    await browser.signIn(at, warm)
+    expect(order).toEqual([
+      "fetch http://web/robots.txt",
+      "fetch http://web/dashboard",
+      "open http://web/robots.txt",
+    ])
+    await screenshot(
+      browser,
+      at,
+      "/dashboard",
+      SHOT_VIEWPORTS[0]!,
+      "/tmp/shots",
+      "after",
+      "light",
+      warm,
+    )
+    expect(order.filter((line) => line.startsWith("fetch"))).toEqual([
+      "fetch http://web/robots.txt",
+      "fetch http://web/dashboard",
+    ])
+  })
+
   test("a warm-up that fails or hangs still lets the shot go on", async () => {
     const browser = new FakeBrowser("late")
     const warm = {
@@ -613,14 +714,14 @@ describe("screenshot", () => {
 
   test("the sidebar counts as drawn only once a menu of the nav reads ready and none reads loading", () => {
     expect(SIDEBAR_READY[0]).toBe("--fn")
-    expect(sidebarDrawn(1782, [])).toBe(false)
-    expect(sidebarDrawn(1782, ["nav ready", "nav loading"])).toBe(false)
-    expect(sidebarDrawn(1782, ["nav ready"])).toBe(true)
+    expect(sidebarDrawn(1366, [])).toBe(false)
+    expect(sidebarDrawn(1366, ["nav ready", "nav loading"])).toBe(false)
+    expect(sidebarDrawn(1366, ["nav ready"])).toBe(true)
     // the header's dispatcher rows read ready while the nav has not drawn yet
-    expect(sidebarDrawn(1782, ["header ready"])).toBe(false)
-    expect(sidebarDrawn(1782, ["header ready", "nav ready"])).toBe(true)
-    expect(sidebarDrawn(1782, ["header loading", "nav ready"])).toBe(false)
-    expect(sidebarDrawn(390, [])).toBe(true)
+    expect(sidebarDrawn(1366, ["header ready"])).toBe(false)
+    expect(sidebarDrawn(1366, ["header ready", "nav ready"])).toBe(true)
+    expect(sidebarDrawn(1366, ["header loading", "nav ready"])).toBe(false)
+    expect(sidebarDrawn(414, [])).toBe(true)
   })
 })
 
