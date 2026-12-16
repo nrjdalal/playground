@@ -57,7 +57,7 @@ export const gateOf = (
   }
 }
 
-// spawn.sh's local gate: `bun local-cap.ts <port>` prints gateOf's reading as one JSON line, with the pin a session on that port takes and the words that name its server, or exits 1 naming a port no local start takes, or a state file or settings that do not read.
+// spawn.sh's local gate: `bun local-cap.ts <port>` prints gateOf's reading as one JSON line, with the pins whose live sessions its cap counts and the words that name its server, or exits 1 naming a port no local start takes, or a state file or settings that do not read.
 if (import.meta.main) {
   const port = Number(process.argv[2])
   if (!Number.isInteger(port)) {

@@ -1481,7 +1481,7 @@ BOX_FLOOR=0.75 BOX_MARGIN=0.25
 box_wins() {
   local here there="" n floor="" night night_machine night_until
   # an eval night Ops reserves the box for in model-night.json keeps every run here (packages/scripts/src/model-night/flag.ts, PG-3921)
-  if [ -e "$OPS/model-night.json" ] && night=$("$BUN" "$(checkout_root)/packages/scripts/src/model-night/flag.ts" "$OPS/model-night.json" "${RUNNER_HOST:-$(cat "$OPS/runner-host/ip" 2> /dev/null)}" < /dev/null); then
+  if [ -e "$OPS/model-night.json" ] && night=$("$BUN" --no-env-file "$(checkout_root)/packages/scripts/src/model-night/flag.ts" "$OPS/model-night.json" "${RUNNER_HOST:-$(cat "$OPS/runner-host/ip" 2> /dev/null)}" < /dev/null); then
     read -r night_machine night_until _ <<< "$night"
     BOX_WHY="reserved=$night_machine until=$night_until"
     return 1
