@@ -10,6 +10,7 @@ import {
   InboxRefsContext,
   TranscriptMarkdown,
   fitWidth,
+  measureWidestEm,
   overlaysIn,
   untitle,
 } from "../../../../../web/next/src/components/transcript-markdown"
@@ -462,6 +463,50 @@ describe("a drawing on a card", () => {
 
   test("the widest line an ask's drawing runs is the owner's chosen width, which a narrow card shrinks to 10px or scrolls", () => {
     expect(ASK_CODE_COLUMNS).toBe(72)
+  })
+})
+
+describe("a drawing's measure (PG-3934)", () => {
+  // Holds the fonts' promise open until the test loads them, and lists each style read, since the test runs with no DOM.
+  const stubFonts = (fontFamily: string) => {
+    const g = globalThis as Record<string, unknown>
+    const saved = { document: g.document, getComputedStyle: g.getComputedStyle }
+    let load = () => {}
+    const reads: unknown[] = []
+    g.document = { fonts: { ready: { then: (fn: () => void) => void (load = fn) } } }
+    g.getComputedStyle = (el: unknown) => (reads.push(el), { fontFamily })
+    const restore = () => {
+      for (const [key, value] of Object.entries(saved))
+        if (value === undefined) delete g[key]
+        else g[key] = value
+    }
+    return { load: () => load(), reads, restore }
+  }
+
+  test("a drawing unmounted before the fonts load reads no style, throws nothing and sets no width", () => {
+    const fonts = stubFonts("ui-monospace")
+    try {
+      const set: number[] = []
+      const unmount = measureWidestEm({} as Element, "┌──┐", (em) => set.push(em))
+      unmount()
+      expect(() => fonts.load()).not.toThrow()
+      expect(fonts.reads).toEqual([])
+      expect(set).toEqual([])
+    } finally {
+      fonts.restore()
+    }
+  })
+
+  test("a drawing whose font family reads empty measures nothing and sets no width", () => {
+    const fonts = stubFonts("")
+    try {
+      const set: number[] = []
+      measureWidestEm({} as Element, "┌──┐", (em) => set.push(em))
+      expect(() => fonts.load()).not.toThrow()
+      expect(set).toEqual([])
+    } finally {
+      fonts.restore()
+    }
   })
 })
 
