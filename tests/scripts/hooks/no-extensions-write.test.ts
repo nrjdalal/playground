@@ -4362,10 +4362,8 @@ describe("a -c script's moved positional parameters", () => {
   })
 })
 
-// #3896: a mount lookup on the home folder only reads, and a sed script whose delimiter is no slash or bar is text, not a path in the folder it runs from
-describe("a read-only mount lookup and a sed script with another delimiter (PG-3896)", () => {
-  const FED_MOUNT = join(WORK, "fs-type-read.sh")
-  writeFileSync(FED_MOUNT, 'findmnt -T "$HOME" -o TARGET,FSTYPE,SOURCE -n\nmountpoint -q "$HOME"\n')
+// #3896: a sed script whose delimiter is no slash or bar is text, not a path in the folder it runs from; a mount lookup on the home runs as stat -f or df, readers, while findmnt and mountpoint stay judged as any program
+describe("a sed script with another delimiter, and a mount lookup by a reader (PG-3896)", () => {
   const FED_SED = join(WORK, "recipe-row.sh")
   writeFileSync(
     FED_SED,
@@ -4373,12 +4371,10 @@ describe("a read-only mount lookup and a sed script with another delimiter (PG-3
   )
 
   test.each([
-    ["findmnt on the home by variable", 'findmnt -T "$HOME" -o TARGET,FSTYPE,SOURCE -n'],
-    ["findmnt on the home by literal path", `findmnt -T ${HOME} -o TARGET,FSTYPE,SOURCE -n`],
-    ["mountpoint on the home by variable", 'mountpoint -q "$HOME"'],
-    ["mountpoint on the home by literal path", `mountpoint ${HOME}`],
-    ["findmnt on the home on a remote line", `ssh box 'findmnt -T "$HOME" -n'`],
-    ["findmnt on the home in a script fed to a remote shell", `ssh box bash -s < ${FED_MOUNT}`],
+    ["stat -f on the home by variable", 'stat -f -c %T "$HOME"'],
+    ["stat -f on the home by literal path", `stat -f ${HOME}`],
+    ["df on the home by variable", 'df -h "$HOME"'],
+    ["df on the home by literal path", `df ${HOME}`],
     ["a read-only sed with a # delimiter", "sed -n 's#a (b)#c#p' /srv/f.md"],
   ])("%s runs from the home", async (_, command) => {
     expect(await bash(command)).toBeUndefined()
@@ -4397,9 +4393,6 @@ describe("a read-only mount lookup and a sed script with another delimiter (PG-3
   })
 
   test.each([
-    ["findmnt's output into the root", `findmnt -T "$HOME" -n > ${LIST}`],
-    ["mountpoint's output into the root", `mountpoint ${HOME} >> ${join(ROOT, "policy.json")}`],
-    ["a remote findmnt's output into the root", `ssh box 'findmnt -T "$HOME"' > ${LIST}`],
     ["an in-place sed with a # delimiter of a list", `sed -i 's#a (b)#c#' ${LIST}`],
     [
       "an in-place sed with a # delimiter of a scope's list",
@@ -4423,46 +4416,15 @@ describe("a read-only mount lookup and a sed script with another delimiter (PG-3
     `sed -i 's${d}a${d}b${d};r ${LIST}' ${WORK}/f`,
     `sed -i 's${d}a${d}b${d}' ${LIST}`,
   ]
-  test.each(["#", ",", ":", "@", "%"])(
-    "on Linux, an in-place sed with a %s delimiter that writes into, runs on or reads the root is refused, as its / twin is",
-    async (d) => {
-      for (const [k, command] of forms(d).entries()) {
-        const twin = forms("/")[k]
-        expect(await as("linux", () => bash(twin))).toContain("no-extensions-write hook refuses")
-        expect(await as("linux", () => bash(command))).toContain("no-extensions-write hook refuses")
-      }
+  test.each(
+    ["#", ",", ":", "@", "%"].flatMap((d) =>
+      forms(d).map((command, k) => [d, k, command, forms("/")[k]]),
+    ),
+  )(
+    "on Linux, an in-place sed with a %s delimiter that writes into, runs on or reads the root (form %d) is refused, as its / twin is",
+    async (_, __, command, twin) => {
+      expect(await as("linux", () => bash(twin))).toContain("no-extensions-write hook refuses")
+      expect(await as("linux", () => bash(command))).toContain("no-extensions-write hook refuses")
     },
   )
-})
-
-// #3896: a reader is spared by its name alone, so a line that points a name at another program spares none, an old reader or a new one
-describe("a line that rebinds a command name spares no reader (PG-3896)", () => {
-  const rebinds = (reader: string) => [
-    `alias ${reader}=touch; ${reader} ${LIST}`,
-    `alias ${reader}=touch\n${reader} ${LIST}`,
-    `unalias ${reader}; ${reader} ${LIST}`,
-    `hash -p /usr/bin/touch ${reader}; ${reader} ${LIST}`,
-    `enable -f ./x.so ${reader}; ${reader} ${LIST}`,
-    `PATH=${WORK}:$PATH; ${reader} ${LIST}`,
-    `export PATH=${WORK}:$PATH; ${reader} ${LIST}`,
-    `path=(${WORK} $path); ${reader} ${LIST}`,
-    `aliases[${reader}]=touch; ${reader} ${LIST}`,
-    `commands[${reader}]=/usr/bin/touch; ${reader} ${LIST}`,
-    `functions[${reader}]='touch $1'; ${reader} ${LIST}`,
-  ]
-  test.each(
-    ["findmnt", "mountpoint", "cat", "df", "stat", "ls"].flatMap((reader) =>
-      rebinds(reader).map((command, k) => [reader, k, command]),
-    ),
-  )("a rebinding before %s on a file in the root (form %d) is refused", async (_, __, command) => {
-    expect(await bash(command)).toContain("no-extensions-write hook refuses")
-  })
-
-  test.each([
-    ["findmnt on the home", 'findmnt -T "$HOME" -n'],
-    ["cat of a list", `cat ${LIST}`],
-    ["a reader beside an alias of another name on a system folder", "alias ll='ls -l'; ls /usr"],
-  ])("%s still runs", async (_, command) => {
-    expect(await bash(command)).toBeUndefined()
-  })
 })

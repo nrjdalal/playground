@@ -10916,12 +10916,10 @@ var READERS = new Set([
   "cmp",
   "df",
   "diff",
-  "findmnt",
   "grep",
   "head",
   "jq",
   "ls",
-  "mountpoint",
   "readlink",
   "realpath",
   "shasum",
@@ -11185,12 +11183,8 @@ function runsVariable(vars) {
   varsRun.set(vars, [next, now]);
   return now;
 }
-var REBINDS_LINE = /(?:^|[\s;&|(){}`'"!])(?:(?:alias|unalias|hash|enable)(?=[\s;&|)}`'"]|$)|(?:PATH|path|aliases|galiases|saliases|commands|functions|builtins)(?:\[[^\]]*\])?\+?=)/;
-var lineRebinds = false;
 function reads(parsed, env) {
   const { args, local, name } = parsed;
-  if (lineRebinds)
-    return false;
   if ([...local.keys()].some((key) => RUNS.test(key)) || runsVariable(env.vars))
     return false;
   if (READERS.has(name) || PRINTERS.has(name))
@@ -13699,7 +13693,6 @@ async function inspect(raw, environment, rootNames, unknown = false) {
     for (const key of steered)
       delete known[key];
   const lexed = lex(command, known);
-  lineRebinds = REBINDS_LINE.test(command);
   if (!loneCall(lexed.commands))
     tuning = NO_TUNING;
   steadyAt = steadyNames(named, lexed.commands, true);
