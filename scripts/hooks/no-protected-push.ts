@@ -418,6 +418,9 @@ const ADD_ROUTE =
   "To allow it, a PR adds its line to that list, and the line goes to your lead as a gated line for the dispatcher's ruling."
 const XARGS_WORD_FIX =
   "xargs may add words past the call, such as -X DELETE with fields, so its method is one the hook cannot read. Put the replace string inside the endpoint, as xargs -I{} gh api repos/<owner>/<repo>/pulls/{}, where it adds no word, or call gh api once per line in a shell loop, as while read n; do gh api repos/<owner>/<repo>/pulls/$n; done < list."
+// A contents-API commit lands unsigned under the token account's email, so a repository other than the factory's takes a commit only from a local clone
+const CONTENTS_FIX =
+  "Commit to that repository only from a local clone, committed and signed as the owner there, and push it with git push."
 const METHOD_FIX = "Type the method as a word of its own, as -X POST, and the list judges it."
 // The programs past which gh runs under xargs with its input readings judged: op's and uv's run subcommand, which exec gh as its words stand
 const RUNNERS = new Set(["op", "uv"])
@@ -951,6 +954,9 @@ async function judgeApi(
     if (/^repositories\//i.test(at))
       return `no-protected-push hook refuses this gh api ${call}: repositories/<id>/ names a repository by its id, which the hook cannot place, so it may write main or canary of ${place}. Spell it as repos/<owner>/<repo>/.`
     const m = REPO_PATH.exec(at)
+    // a write to contents/<path> of any repository but the factory's, whose own takes the judging below
+    if (m && !mayHit(m) && /^contents\/./i.test(m[3] ?? ""))
+      return `no-protected-push hook refuses this gh api ${methodUnread ? "call, whose method it cannot read," : call}: it commits to ${m[1]}/${m[2]} through GitHub's contents API, which writes the commit under the token account's email and signs it with no key of the owner's. ${CONTENTS_FIX}`
     if (!mayHit(m)) continue
     const tail = m![3] ?? ""
     const fields = request.fields.map((f) => ({ ...f, text: filled(f.text, repo, branch) }))

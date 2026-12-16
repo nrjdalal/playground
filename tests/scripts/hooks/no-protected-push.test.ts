@@ -779,8 +779,8 @@ describe("a gh api write that moves main or canary of the factory's repository i
       "app",
     ],
     [
-      "a file write by {owner}/{repo} in another checkout",
-      "gh api -X PUT repos/{owner}/{repo}/contents/x -f message=m -f content=Zg== -f branch=main",
+      "a ref update by {owner}/{repo} in another checkout",
+      "gh api -X PATCH repos/{owner}/{repo}/git/refs/heads/main -f sha=abc1234",
       "other",
     ],
   ])("runs: %s", async (_, command, dir) => {
