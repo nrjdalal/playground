@@ -22,7 +22,7 @@ A count of files names the command that gave it, its `find` or `ls` form written
 A check GitHub cannot answer reads `unchecked: gh down` with the UTC time, never open, closed or none, since those read as facts the run never checked.
 Search issues with the query first and the flags after it, `gh search issues "<words>" --repo <owner>/<repo> --state open`, since `gh search issues` reads every word after `--` as the search text.
 Save a download to your scratch folder with `curl -sL -o <path>`, then pass the path to the interpreter, since a pipe into an interpreter is refused.
-Write a scratchpad path literally in every write command (`cp`, `sed -i`), since `no-extensions-write` refuses a target held in a shell variable, a quoted one included.
+Write a scratchpad path literally in every write command (`cp`, `sed -i`), since each Bash call starts a fresh shell and `no-extensions-write` refuses a target held in a variable the same call does not set, a quoted one included.
 Open agent-browser in a session of your own, `--session <your name>` on every command, and close that session by name, `agent-browser --session <your name> close`, since a bare `close` is refused and the default session is every session's.
 One plain command per call, with absolute paths and no `cd`.
 **Program names**: spell each command's program word out as its name or path, a `$HOME/` or `$PLAYGROUND_REPO/` folder before it included, never a variable or a substitution as the program, since no-hidden-program refuses one; to look a program up, name it literally or test with `type`; put text holding a `<N-M>` range in a file and pass the file (`git commit -F <file>`).
