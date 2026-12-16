@@ -13,6 +13,7 @@ import {
 } from "node:fs"
 import { dirname, join } from "node:path"
 
+import { OLD } from "../session-names"
 import {
   capacityLog,
   execLine,
@@ -499,10 +500,16 @@ describe("restore resumes the herdr sessions its resume files list", () => {
     ])
   })
 
+  // worker-c and worker-d stay live in the next two rows, so each resumes worker-a alone: three resumes went past the 40 s limit in a loaded batch (#3535)
+  const othersLive = [
+    { name: "worker-c", pid: 5100 },
+    { name: "worker-d", pid: 5101 },
+  ]
+
   test("under inscope it reads the roster roster.ts writes, ~/.claude's", async () => {
     const r = await spawn(
       ["restore"],
-      [],
+      othersLive,
       {
         CLAUDE_CONFIG_DIR: "/no/such/inscope/dir",
         INSCOPE_CCD: "/no/such/inscope/dir",
@@ -519,7 +526,7 @@ describe("restore resumes the herdr sessions its resume files list", () => {
   test("a resume that fails is named and the run exits 1", async () => {
     const r = await spawn(
       ["restore"],
-      [],
+      othersLive,
       { ROSTER_JSON: roster, FAKE_HERDR_RUN_FAIL: "1" },
       undefined,
       undefined,
@@ -917,13 +924,15 @@ describe("a resume with no id finds its session by name in its folder (#1201)", 
     expect(r.cmux).toBeUndefined()
   })
 
-  test("a session that ran in the folder resumes by name, as before", async () => {
+  test("a session that ran in the folder resumes by its one transcript's id, never by name (#3635)", async () => {
     const r = await spawn(["resume", "worker-x", root], [], NONE, undefined, claude, (home) =>
       ranIn(join(home, ".claude"), root, "worker-x"),
     )
     expect(r.err).toBe("")
     expect(r.code).toBe(0)
-    expect(launchAfterRm(r)).toContain("claude --resume worker-x -n worker-x ")
+    expect(launchAfterRm(r)).toContain(
+      "claude --resume a1b2c3d4-0000-4000-8000-000000000001 -n worker-x ",
+    )
   })
 
   test("a resume with an id needs no transcript naming it, and herdr starts it afresh under that id", async () => {
@@ -1015,6 +1024,77 @@ describe("a resume with no id finds its session by name in its folder (#1201)", 
   })
 })
 
+// Claude's --resume <name> opens its "Resume session" picker once two sessions in the folder share the name, and nobody answers it, so the pane sits there deaf; a resume with no id took the name as its id and wrote it into the resume record, so every later restore did the same (#3635, #3339).
+describe("a resume with no id finds the session's id or refuses, never the picker (#3635)", () => {
+  const SESSION = "0b6e3c1a-4d2f-4e8a-9c7b-1f2e3d4c5b6a"
+  const OTHER = "7c1d2e3f-0000-4000-8000-0000000000b2"
+  const claude = { name: "worker-x", backend: "claude" }
+  const NONE = { NO_SESSION_TRANSCRIPT: "1" }
+  const recorded =
+    (id: string, dir = root) =>
+    (home: string) => {
+      mkdirSync(lw(home, "resume"), { recursive: true })
+      writeFileSync(
+        lw(home, "resume", "worker-x.sh"),
+        `#!/bin/bash\n# server: playground\nexec ${root}/scripts/spawn.sh resume worker-x ${dir} ${id}\n`,
+      )
+    }
+  const both = (home: string) => {
+    ranIn(join(home, ".claude"), root, "worker-x", SESSION)
+    ranIn(join(home, ".claude"), root, "worker-x", OTHER)
+  }
+
+  test("with an id on its resume record, it launches --resume <that id>, ahead of the folder's transcripts", async () => {
+    const r = await spawn(["resume", "worker-x", root], [], NONE, undefined, claude, (home) => {
+      recorded(SESSION)(home)
+      both(home)
+    })
+    expect(r.err).toBe("")
+    expect(r.code).toBe(0)
+    expect(launchAfterRm(r)).toContain(`claude --resume ${SESSION} -n worker-x `)
+  })
+
+  test("a session id inside the record's folder path is passed over for the record's own id", async () => {
+    const r = await spawn(["resume", "worker-x", root], [], NONE, undefined, claude, (home) => {
+      recorded(SESSION, `/x/${OTHER}/wt`)(home)
+      ranIn(join(home, ".claude"), root, "worker-x", SESSION)
+    })
+    expect(r.err).toBe("")
+    expect(r.code).toBe(0)
+    expect(launchAfterRm(r)).toContain(`claude --resume ${SESSION} -n worker-x `)
+  })
+
+  test("the resume record it writes keeps that id, never the name", async () => {
+    const r = await spawn(["resume", "worker-x", root], [], NONE, undefined, claude, (home) => {
+      recorded(SESSION)(home)
+      ranIn(join(home, ".claude"), root, "worker-x", SESSION)
+    })
+    expect(r.code).toBe(0)
+    expect(execLine(r, "worker-x")).toMatch(new RegExp(` resume worker-x \\S+ ${SESSION}( |$)`))
+  })
+
+  test("two transcripts sharing the name, with no id on the record, refuse with both ids and open no pane", async () => {
+    const r = await spawn(["resume", "worker-x", root], [], NONE, undefined, claude, (home) => {
+      recorded("worker-x")(home)
+      both(home)
+    })
+    expect(r.code).toBe(1)
+    expect(r.err).toContain("spawn.sh refuses worker-x: ")
+    expect(r.err).toContain(SESSION)
+    expect(r.err).toContain(OTHER)
+    expect(r.err).toContain(`spawn.sh resume worker-x ${root} <session-id>`)
+    expect(existsSync(lw(r.home, "launch"))).toBe(false)
+  })
+
+  test("with no id on the record and no transcript naming it, it refuses, naming the grep that finds its id", async () => {
+    const r = await spawn(["resume", "worker-x", root], [], NONE, undefined, claude)
+    expect(r.code).toBe(1)
+    expect(r.err).toContain(`no session named worker-x ran in ${root}`)
+    expect(r.err).toContain(`grep -l '"agentName":"worker-x"'`)
+    expect(existsSync(lw(r.home, "launch"))).toBe(false)
+  })
+})
+
 // the checker reaper ends a checker whose roster worker has ended, so one resumed to serve another worker with its old row would be ended again on its next pass
 describe("a resume of a checker whose roster worker has ended", () => {
   const SESSION = "5e6f7a8b-9c0d-4e1f-8a2b-3c4d5e6f7a8b"
@@ -1089,5 +1169,56 @@ describe("a resume of a checker whose roster worker has ended", () => {
     expect(r.err).toBe("")
     expect(r.code).toBe(0)
     expect(launchOf(r)).toContain(`claude --session-id ${SESSION} -n ${name} `)
+  })
+})
+
+// only a probe's start sets TO, so a resume that read it for a default title stopped on an unbound variable under set -u, its row left ended while the probe ran
+describe("a probe's resume (#3637)", () => {
+  const SESSION = "6f7a8b9c-0d1e-4f2a-8b3c-4d5e6f7a8b9c"
+  const ended = (name: string) => ({
+    NO_SESSION_TRANSCRIPT: "1",
+    ROSTER_JSON: JSON.stringify({
+      agents: [{ kind: "probe", name, status: "ended", title: `Probe of ${OLD.planner}` }],
+    }),
+  })
+  const pin = (name: string) => ({ name, backend: "claude" })
+
+  test("an <id>-probe resumes, writing its row starting with no new title", async () => {
+    const name = "k3m9px-probe"
+    const r = await spawn(["resume", name, root, SESSION], [], ended(name), undefined, pin(name))
+    expect(r.err).toBe("")
+    expect(r.code).toBe(0)
+    expect(r.roster).toContain("status=starting")
+    expect(r.roster?.filter((arg) => arg.startsWith("title="))).toEqual([])
+  })
+
+  test("an <id>-probe's resumed row reads starting and keeps its start's title, through roster.ts", async () => {
+    const name = "k3m9px-probe"
+    const r = await spawn(
+      ["resume", name, root, SESSION],
+      [],
+      { ...ended(name), FAKE_ROSTER_REAL: "1" },
+      undefined,
+      pin(name),
+    )
+    expect(r.code).toBe(0)
+    const { agents } = JSON.parse(readFileSync(join(r.home, ".playground", "roster.json"), "utf8"))
+    const row = agents.find((a: { name: string }) => a.name === name)
+    expect(row.status).toBe("starting")
+    expect(row.title).toBe(`Probe of ${OLD.planner}`)
+  })
+
+  test("an <id>-probe's start still titles itself by whom it reports to", async () => {
+    const r = await spawn(["probe", "k3m9px-probe", OLD.planner, "b.md"], [])
+    expect(r.code).toBe(0)
+    expect(r.roster).toContain(`title=Probe of ${OLD.planner}`)
+    expect(r.roster).toContain("kind=probe")
+  })
+
+  test("a probe-* name resumes as before", async () => {
+    const name = "probe-herdr-a"
+    const r = await spawn(["resume", name, root, SESSION], [], ended(name), undefined, pin(name))
+    expect(r.err).toBe("")
+    expect(r.code).toBe(0)
   })
 })

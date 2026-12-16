@@ -181,7 +181,8 @@ export function filled(script: string, mark: string, value: string): string {
   const count = script.split(mark).length - 1
   if (deadlines.getStore() !== undefined && script.length + count * value.length > MAX_SCRIPT)
     throw new RangeError("a script too large to read")
-  return script.replaceAll(mark, value)
+  // a function replacement, so a value holding `$'` or `$&` is inserted as written, never as a replacement pattern
+  return script.replaceAll(mark, () => value)
 }
 
 // A text a command writes or reads from stdin, unknown past the size of a file the hook reads, so a text that doubles stops growing.
@@ -217,6 +218,8 @@ const FREES = new Set(["\n", ";", ";;", "&", "||"])
 // Tokens are handed out across every script the hook reads, so a script's own run never shares one with the line that read it.
 let tokens = 0
 const freshToken = () => ++tokens
+// The reserved words a brace group may follow in command position, so `! { …; }`, `then { …; }`, `do { …; }` and `coproc { …; }` open a group as a bare `{ …; }` does
+const GROUP_LEADS = new Set(["!", "coproc", "do", "elif", "else", "if", "then", "until", "while"])
 // The reserved words a body's own commands carry, which the shell may not run
 const BODIES = new Set(["do", "elif", "else", "then"])
 // The words that open zsh's `repeat N` body: a `do` up to its `done`, or a brace up to its own
@@ -360,6 +363,16 @@ const MISE = runner(
   "-c -j --allow-env --allow-net --allow-read --allow-unix --allow-write --command --jobs --secrets",
   { script: "-c --command", tools: true },
 )
+// watch, from procps-ng's watch(1) and watch.c's getopt string (`+bCcefd::ghq:n:prs:twvx`), reruns its words past its options joined into one `sh -c` line, or as its program's own words after -x (WATCH_EXEC)
+const WATCH = runner(
+  "-b -C -c -d -e -f -g -h -p -r -t -v -w -x --beep --chgexit --color --differences --errexit --exec --follow --help --no-color --no-rerun --no-title --no-wrap --precise --version",
+  "-n -q -s --equexit --interval --shotsdir",
+  { always: true },
+)
+// in a cluster, -d takes the rest as its optional value, so an x counts only before any d (`-xd` execs, `-dx` diffs)
+const WATCH_EXEC = /^(?:--exec|-[bCcefghprtvw]*x[bCcefghprtvwx]*(?:d.*)?)$/
+// a cluster whose flags reach a d, which ends it: no letter after the d takes the next word
+const WATCH_DIFF = /^-[bCcefghprtvwx]*d/
 const BUN_FLAGS =
   "-b -i --bun --check --hot --if-present --no-clear-screen --no-exit-on-error --no-install --no-orphans --parallel --sequential --silent --smol --watch --workspaces"
 const BUN_VALUES =
@@ -386,6 +399,7 @@ export const RUNNERS = new Map<string, Runner>([
   ["pnpm exec", runner(PNPM_FLAGS, PNPM_VALUES, { folder: "-C --dir", joined: "-c --shell-mode" })],
   ["pnpx", PNPM_DLX],
   ["volta run", runner("--bundled-npm --no-yarn --quiet --verbose", "--env --node --npm --yarn")],
+  ["watch", WATCH],
   ["yarn dlx", runner("-q --quiet", "-p --package", { spec: true })],
   ["yarn exec", runner("", "", { always: true })],
 ])
@@ -756,7 +770,7 @@ function stdinShellOf(cmd: Command, { args, first, name, xargs }: Parsed): Stdin
       return call && (fed || stdinFed(cmd)) ? sshStdin(cmd, call) : undefined
     }
     if (name === "." || name === "source" || name === "eval")
-      return fed || (name !== "eval" && STDIN_PATHS.has(args[0]?.value ?? "")) ? "shell" : undefined
+      return fed || (name !== "eval" && stdinPath(args[0]?.value ?? "")) ? "shell" : undefined
     const family = familyOf(name)
     if (family) return fed && interpreted(family, args, xargs) ? "code" : undefined
     // su, busybox's applet included, with no command of its own starts a root shell that reads its script from stdin, as `sudo -s` does
@@ -764,7 +778,7 @@ function stdinShellOf(cmd: Command, { args, first, name, xargs }: Parsed): Stdin
     if (!SHELLS.has(name) || noExec(args, name)) return undefined
     if (fed) return "shell"
     const { inline, operand } = shellOperand(args, name)
-    return inline || (operand && !STDIN_PATHS.has(operand.value)) ? undefined : "shell"
+    return inline || (operand && !stdinPath(operand.value)) ? undefined : "shell"
   }
   let at = 0
   for (let w = cmd.words[at]; w && !w.quoted; w = cmd.words[at]) {
@@ -868,7 +882,7 @@ const familyOf = (name: string): Family | undefined => {
 function interpreted(family: Family, args: Word[], xargs: Xargs): boolean {
   const filled = (word: Word) =>
     marked(word.value) || (!!xargs?.replace && word.value.includes(xargs.replace))
-  const own = (word: Word | undefined) => !!word && !filled(word) && !STDIN_PATHS.has(word.value)
+  const own = (word: Word | undefined) => !!word && !filled(word) && !stdinPath(word.value)
   // bun and deno run a bare name as a package script, a subcommand or a program on PATH (`bun run sh`, `bun x sh`, `bun repl`, `deno task x`), so there only a JavaScript or TypeScript file's name is a script of its own
   const runner = family === FAMILIES.bun || family === FAMILIES.deno
   const script = (word: Word | undefined) =>
@@ -968,6 +982,32 @@ const QUOTED_ONE_WORD =
   /^(?:\$(?:[A-Za-z_]\w*|\d|\{(?:[A-Za-z_]\w*|\d+)(?::?[-+=?][^}@]*|(?:[#%]{1,2}|\/{1,2})[^}]*)?\}|\([\s\S]*\))|`[\s\S]*`)$/
 // The script names a shell or a source reads stdin through
 const STDIN_PATHS = new Set(["-", "/dev/fd/0", "/dev/stdin", "/proc/self/fd/0"])
+// An absolute path with its `.` segments, doubled slashes and a trailing slash read past; a `..` stays, since it climbs from wherever a link leads
+const plainPath = (value: string) =>
+  value.startsWith("/")
+    ? `/${value
+        .split("/")
+        .filter((s) => s && s !== ".")
+        .join("/")}`
+    : value
+// Whether a word names stdin, spelled plainly or through ./ hops and doubled slashes, a relative path read from each folder the command may run in, both as a logical cd folds its `..` and by its real path (a link or a hop to the root is the root), or from the root where the reader can place none
+export const stdinPath = (value: string, env?: Env): boolean => {
+  if (STDIN_PATHS.has(plainPath(value))) return true
+  if (!env || value.startsWith("/") || marked(value)) return false
+  const folders = places(env).flatMap((e) => (e.cwd === undefined ? [] : [e.cwd]))
+  return (folders.length > 0 ? folders : ["/"]).some((dir) =>
+    [realFolder(dir), realFolder(resolve(dir))].some((at) =>
+      STDIN_PATHS.has(plainPath(`${at}/${value}`)),
+    ),
+  )
+}
+const realFolder = (dir: string): string => {
+  try {
+    return realpathSync.native(dir)
+  } catch {
+    return dir
+  }
+}
 export const EXPORTS = new Set(["declare", "export", "local", "readonly", "typeset"])
 export const PRINTERS = new Set(["echo", "printf"])
 // Every git-reading hook's one list of the words git 2.56 steps over before its subcommand: each option that takes the next word as its value, and --exec-path, which takes none but whose bare form prints git's folder and exits, so the word after it never runs.
@@ -1151,13 +1191,14 @@ const SHELL_OWN = new Set([
   "unalias",
   "unset",
 ])
-// Homebrew coreutils' second copies of the wrappers, each run with its plain name's options
+// Homebrew's g-named copies of the wrappers (coreutils', and findutils' gxargs), each run with its plain name's options
 const G_WRAPPERS = new Map([
   ["genv", "env"],
   ["gnice", "nice"],
   ["gnohup", "nohup"],
   ["gstdbuf", "stdbuf"],
   ["gtimeout", "timeout"],
+  ["gxargs", "xargs"],
 ])
 // A command word's program by its basename, in lower case, since macOS's filesystem ignores case and runs a program named in any case; a builtin of SHELL_OWN keeps the word as written unless it is the bare lower-case name, since in another case or by a path it runs macOS's /usr/bin stand-in in a child, and a g-wrapper reads as its plain name
 export const program = (value: string): string => {
@@ -1200,8 +1241,8 @@ export function pythonModule(
   return module && { module: module.value, rest: args.slice(at + 2) }
 }
 
-// Expands the backslash escapes of $'...', echo and printf.
-function decode(raw: string): string {
+// Expands the backslash escapes of $'...' (ansi), echo and printf; \", \' and \? are escapes of $'...' alone, so echo and printf keep them as typed, as zsh's and bash's do (issue 3654).
+function decode(raw: string, ansi = false): string {
   return raw.replace(
     /\\(?:x([\da-fA-F]{1,2})|u([\da-fA-F]{1,4})|U([\da-fA-F]{1,8})|0?([0-7]{1,3})|([\s\S]))/g,
     (whole, hex?: string, u4?: string, u8?: string, octal?: string, other?: string) => {
@@ -1211,6 +1252,7 @@ function decode(raw: string): string {
           ? Number.parseInt(hex ?? u4 ?? u8 ?? "", 16)
           : Number.parseInt(octal ?? "", 8)
       if (!Number.isNaN(point)) return point <= 0x10ffff ? String.fromCodePoint(point) : whole
+      if (!ansi && other && `"'?`.includes(other)) return whole
       return ESCAPES[other ?? ""] ?? whole
     },
   )
@@ -1438,13 +1480,16 @@ function walk(lx: Lexer, scope: number, nested: boolean, inherit?: Command): voi
         opens.push(lx.commands.length)
         fedOpens.push(fedOpens.at(-1))
       }
-      for (const w of done.words) {
-        if (w.value !== "{" || w.quoted) break
+      const lead = done.words.findIndex(
+        (w) => w.quoted || (w.value !== "{" && !GROUP_LEADS.has(w.value)),
+      )
+      for (const w of done.words.slice(0, lead < 0 ? undefined : lead)) {
+        if (w.value !== "{") continue
         opens.push(lx.commands.length)
         fedOpens.push(done.stdin ?? done.braceFed)
       }
       // an exec with a redirect swaps the group's descriptors (`{ exec 0<&3; xargs …; }`), so the commands after it read the pipe no more
-      const called = done.words.find((w) => w.value !== "{" || w.quoted)
+      const called = lead < 0 ? undefined : done.words[lead]
       if (
         fedOpens.length > 0 &&
         called?.value === "exec" &&
@@ -1798,7 +1843,7 @@ function ansi(lx: Lexer): Text {
   while (i < src.length && src[i] !== "'") i += src[i] === "\\" ? 2 : 1
   const raw = src.slice(lx.i + 2, Math.min(i, src.length))
   lx.i = i + 1
-  return { value: decode(raw) }
+  return { value: decode(raw, true) }
 }
 
 // `plain` is set where a quote is a plain character (inside double quotes, an unquoted heredoc's body), so a `${…}` or `$((…))` ends at its brace or parenthesis whatever quote sits before it and its text is read by textCommands(), which reaches each substitution past a quote.
@@ -1849,7 +1894,10 @@ function dollar(lx: Lexer, plain = false): Text {
   // a positional parameter is one digit unbraced (`$10` is `$1` then `0`), read only from a value a guard binds in `known`
   if (/[\d@*#?$!-]/.test(next)) {
     lx.i += 2
-    return /\d/.test(next) ? variable(next) : unknown("a shell variable")
+    // `$@` and `$*` read only as the one word a `-c` script's positional parameters bind (withPositionals)
+    return /\d/.test(next) || ((next === "@" || next === "*") && lx.known[next] !== undefined)
+      ? variable(next)
+      : unknown("a shell variable")
   }
   lx.i++
   return { value: "$" }
@@ -1978,14 +2026,16 @@ function mktempPath(cmd: Command, known: Record<string, string>): string | undef
   return template ? template.value : `${known.TMPDIR.replace(/\/$/, "")}/tmp.mktemp`
 }
 
-// xargs in front of a command: `replace` is its -I (or BSD -J) string, which marks where stdin goes; without one, stdin is appended as arguments. `filled` holds each word in a program position after it (a wrapper's name or the program) that holds that string or an outer xargs' one in `outer`, which an inner xargs' own leaves in force, each with the string it holds, which xargs fills from its input. GNU's input options: `files` holds each file -a or --arg-file reads in place of stdin, with env -C's folder word before xargs (`chdir`) and whether a privilege wrapper before it may move the folder or the root (`moved`), and `delimiters` each string -d, --delimiter, -0 or --null splits the input at, undefined for an escape the reader cannot decode.
+// xargs in front of a command: `replace` is its -I (or BSD -J) string, which marks where stdin goes; without one, stdin is appended as arguments. `filled` holds each word in a program position after it (a wrapper's name or the program) that holds that string or an outer xargs' one in `outer`, which an inner xargs' own leaves in force, each with the string it holds, which xargs fills from its input. `appends` marks a BSD -J string, after which xargs appends its input to the words when no word is that string, and `wrapped` a wrapper after an xargs with no replace string or a -J one that is given no program word (`xargs nohup`), whose program is xargs' input words. GNU's input options: `files` holds each file -a or --arg-file reads in place of stdin, with env -C's folder word before xargs (`chdir`) and whether a privilege wrapper before it may move the folder or the root (`moved`), and `delimiters` each string -d, --delimiter, -0 or --null splits the input at, undefined for an escape the reader cannot decode.
 export type Xargs =
   | {
+      appends?: boolean
       delimiters?: (string | undefined)[]
       files?: { chdir?: Word; file: Word; moved?: boolean }[]
       filled?: [Word, string][]
       outer?: string[]
       replace?: string
+      wrapped?: boolean
     }
   | undefined
 
@@ -2071,8 +2121,10 @@ function xargsOption(
   }
   if (name === "i" || name === "replace") xargs.replace = value?.value || "{}"
   else if (name === "null") split("\0")
-  else if (name === "I" || name === "J") xargs.replace = (value ?? next)?.value
-  else if (name === "a" || name === "arg-file")
+  else if (name === "I" || name === "J") {
+    xargs.replace = (value ?? next)?.value
+    xargs.appends = name === "J"
+  } else if (name === "a" || name === "arg-file")
     xargs.files = [
       ...(xargs.files ?? []),
       ...[value ?? next]
@@ -2146,6 +2198,7 @@ function unwrap(state: State, inside: string | undefined, budget: Budget): Parse
   }
   // a spec runner's program word is a package name, read as the program it names
   let spec = false
+  let last = inside
   for (let wrapper = inside; ; wrapper = undefined) {
     if (!wrapper) {
       const word = peek()
@@ -2165,6 +2218,7 @@ function unwrap(state: State, inside: string | undefined, budget: Budget): Parse
         state.xargs = { ...state.xargs, outer: [...(state.xargs.outer ?? []), state.xargs.replace] }
       if (wrapper === "xargs") state.xargs ??= {}
       take()
+      last = wrapper
     }
     const runs = RUNNERS.get(wrapper)
     const options = (WRAPPERS.get(wrapper) ?? runs) as Options
@@ -2176,6 +2230,7 @@ function unwrap(state: State, inside: string | undefined, budget: Budget): Parse
       const folder = runs && namedOption(v, runs, runs.folder)
       if (wrapper === "xargs") xargsOption((state.xargs ??= {}), w, next(), state)
       if (runs && runs.joined !== true && joinsWords(v, runs.joined)) joined = true
+      if (wrapper === "watch" && WATCH_EXEC.test(v)) joined = false
       if (ASSIGN.test(v)) assign(local, take() as Word)
       // env -S splits its one string into the words it runs
       else if (wrapper === "env" && SPLIT.test(v)) {
@@ -2199,6 +2254,7 @@ function unwrap(state: State, inside: string | undefined, budget: Budget): Parse
         take()
         state.xargs ??= {}
         state.xargs.replace = v === "-I" || v === "-J" ? take()?.value : attached || "{}"
+        state.xargs.appends = v.startsWith("-J")
       } else if (wrapper === "env" && v === "-") {
         // a lone `-` is env's -i, and BSD env reads its options on after it
         take()
@@ -2217,9 +2273,9 @@ function unwrap(state: State, inside: string | undefined, budget: Budget): Parse
         while (ASSIGN.test(peek()?.value ?? "")) assign(local, take() as Word)
         break
       } else if (v.startsWith("-") && v !== "-") {
-        // nice's own -<number> is its adjustment
+        // nice's own -<number> is its adjustment, and watch's -d takes the rest of its cluster as its value
         const end =
-          wrapper === "nice" && /^-\d+$/.test(v)
+          (wrapper === "nice" && /^-\d+$/.test(v)) || (wrapper === "watch" && WATCH_DIFF.test(v))
             ? "own"
             : marked(v)
               ? undefined
@@ -2230,7 +2286,12 @@ function unwrap(state: State, inside: string | undefined, budget: Budget): Parse
           fork(wrapper, 3)
         }
         rest.length = Math.max(0, rest.length - (end === "next" ? 2 : 1))
-      } else if (runs?.tools && rest.some((r) => !r.quoted && r.value === "--")) take()
+      } else if (
+        runs?.tools &&
+        rest.some((r) => r.value === "--" || namedOption(r.value, runs, runs.script) !== undefined)
+      )
+        // a tool name sits before mise's -- or its command option, wherever that option falls
+        take()
       else break
     }
     // pnpm's shell mode and yarn exec run the words left joined by spaces as one shell script
@@ -2244,16 +2305,25 @@ function unwrap(state: State, inside: string | undefined, budget: Budget): Parse
     }
     if (COUNTED.has(wrapper)) take()
     if (wrapper === "chrt" && /^\d+$/.test(peek()?.value ?? "")) take()
-    // flock's -c or --command after its file runs the next word in a shell
-    if (wrapper === "flock" && !peek()?.quoted && FLOCK_SCRIPT.has(peek()?.value ?? "")) {
-      take()
-      const text = take()
+    // flock's -c or --command after its file runs the next word in a shell, or its text attached (`-cX`, `--command=X`), read the same though util-linux takes only the bare word
+    const lock = wrapper === "flock" ? FLOCK_ATTACHED.exec(peek()?.value ?? "") : null
+    if (lock) {
+      const w = take() as Word
+      const text = lock[1] ? slice(w, w.value.length - lock[1].length) : take()
       if (text) rest.push(text, ...SH_C)
     }
     // zsh's `repeat N do … done` and `repeat N { … }` run their body's first command after the do or the brace
     if (wrapper === "repeat" && REPEAT_BODY.has(peek()?.value ?? "") && !peek()?.quoted) take()
   }
   const typed = take()
+  if (
+    !typed &&
+    state.xargs &&
+    (!state.xargs.replace || state.xargs.appends) &&
+    last &&
+    last !== "xargs"
+  )
+    state.xargs = { ...state.xargs, wrapped: true }
   const first = spec && typed ? packageName(typed) : typed
   const parsed: Parsed = {
     also,
@@ -2274,7 +2344,7 @@ const SH_C: Word[] = [
   { quoted: false, value: "-c" },
   { quoted: false, value: "sh" },
 ]
-const FLOCK_SCRIPT = new Set(["-c", "--command"])
+const FLOCK_ATTACHED = /^(?:-c|--command(?:=|$))([\s\S]*)$/
 
 // Where a runner's option word names one of `names`, an option that takes a value: the offset of its value attached (`--call=x`, `-cx`), -1 for a value in the next word, or undefined for an option word naming none of them
 function namedOption(v: string, { values }: Options, names: Set<string>): number | undefined {
@@ -2366,7 +2436,8 @@ function viaRunner(parsed: Parsed, state: State, budget: Budget): Parsed | undef
     key,
     budget,
   )
-  if (!reading.first) return
+  // a runner xargs gives no program word (`xargs watch`) runs xargs' input words, which xargsFilled reads from the wrapped mark this reading carries
+  if (!reading.first) return reading.xargs?.wrapped ? { ...reading, via: key } : undefined
   const file = reading.first.value
   if (key === "bun run" && (file.includes("/") || SCRIPT_FILE.test(file))) return
   if (key === "deno run" && words.includes(reading.first)) return
@@ -2822,7 +2893,7 @@ const unquote = (part: string): string =>
     : part.slice(1, part.endsWith(part[0]) && part.length > 1 ? -1 : undefined)
 
 // A program word holding a brace list the shell sees (`/usr/bin/pk{i,x}ll`) runs as the words its expansion makes (braceWords), each lexed again, the first the program and the rest its first arguments, a brace or comma inside quotes or after a backslash kept as text, and a zsh group in them globbed after (`/usr/bin/pk{(i|x),y}ll`), as zsh expands braces first; null when the reader cannot expand it (a sequence, a list past braceWords' cap, an expansion in the word), so the command reads as unread; undefined for a word that also holds a paren the shell sees whose words do not lex as one command, code a guard reads as a line (`f({a, b})`), and for any other program word
-function braceRun(cmd: Command, first: Word | undefined): Command | null | undefined {
+export function braceRun(cmd: Command, first: Word | undefined): Command | null | undefined {
   if (first?.unknown !== BRACE) return
   const source = (first.source ?? "").replace(/\\\n/g, "")
   if (/[$`]/.test(source)) return null
@@ -2838,6 +2909,69 @@ function braceRun(cmd: Command, first: Word | undefined): Command | null | undef
   }
   if (words.length === 0) return null
   return { ...cmd, words: cmd.words.flatMap((w) => (w === first ? words : [w])) }
+}
+
+// The values a word holding a brace list or sequence the shell sees expands to (`hook{s,x}`, `pre-commi{t..t}`), its quotes removed, as a write target reads them; null when the reader cannot expand it (an expansion in the word, past BRACE_WORDS), and undefined for a word with none
+export function braceValues(word: Word): string[] | null | undefined {
+  if (word.unknown !== BRACE) return
+  const source = (word.source ?? "").replace(/\\\n/g, "")
+  if (/[$`]/.test(source)) return null
+  const masked = source.replace(QUOTED, (part) => part.replace(/[{,}()]/g, hide))
+  const expanded = braceSequences(masked)
+  if (!expanded) return null
+  const values: string[] = []
+  for (const each of expanded) {
+    const { commands } = lex(unhide(each))
+    const words = commands[0]?.words ?? []
+    if (commands.length > 1 || words.length !== 1 || marked(words[0].value)) return null
+    values.push(words[0].value)
+  }
+  return values.length > 0 ? values : null
+}
+
+// A brace sequence bash and zsh expand: two integers or two single letters, and an optional step
+const BRACE_SEQUENCE = /\{(-?\d+|[A-Za-z])\.\.(-?\d+|[A-Za-z])(?:\.\.(-?\d+))?\}/
+
+// The words a word's brace lists and sequences expand to (braceWords, then each sequence's terms, an integer one padded to its widest zero-led end), or undefined past BRACE_WORDS
+function braceSequences(word: string): string[] | undefined {
+  const done: string[] = []
+  const todo = [word]
+  while (todo.length > 0) {
+    const lists = braceWords(todo.pop()!)
+    if (!lists || done.length + todo.length + lists.length > BRACE_WORDS) return undefined
+    for (const each of lists) {
+      const found = BRACE_SEQUENCE.exec(each)
+      if (!found) {
+        done.push(each)
+        continue
+      }
+      const [whole, from, to, by] = found
+      const numeric = /\d/.test(from) && /\d/.test(to)
+      if (!numeric && (/\d/.test(from) || /\d/.test(to))) {
+        done.push(each)
+        continue
+      }
+      const start = numeric ? Number(from) : from.charCodeAt(0)
+      const end = numeric ? Number(to) : to.charCodeAt(0)
+      const step = Math.abs(Number(by ?? 1)) || 1
+      if (Math.abs(end - start) / step + 1 > BRACE_WORDS) return undefined
+      const width =
+        numeric && [from, to].some((end) => /^-?0\d/.test(end))
+          ? Math.max(from.length, to.length)
+          : 0
+      const padded = (n: number) =>
+        width
+          ? `${n < 0 ? "-" : ""}${String(Math.abs(n)).padStart(width - (n < 0 ? 1 : 0), "0")}`
+          : String(n)
+      for (let n = start; start <= end ? n <= end : n >= end; n += start <= end ? step : -step)
+        todo.push(
+          each.slice(0, found.index) +
+            (numeric ? padded(n) : String.fromCharCode(n)) +
+            each.slice(found.index + whole.length),
+        )
+    }
+  }
+  return done
 }
 
 // A quoted part of a word, or a character after a backslash, whose braces and commas the shell's brace expansion leaves as text
@@ -3138,7 +3272,11 @@ export async function examine(
     ...resolving,
     ...prior,
     ...vanished,
-    ...(await xargsFilled(cmd, [primary, ...others], env)),
+    ...(await xargsFilled(
+      cmd,
+      [primary, ...others].map((p) => p.xargs),
+      env,
+    )),
   ]
   // only the primary reading moves the folder, sets variables and records files, as canary's one reading did; each other runs on a copy of the env before the command
   const before = others.length > 0 || expanded.length > 0 ? apart(env) : env
@@ -3222,14 +3360,14 @@ export const unreadRun = ({ first, unread }: Parsed): boolean =>
 
 // Whether a shell or a source reads its script from stdin, as shell() and examineReading read it
 function stdinScript({ args, name }: Parsed): boolean {
-  if (name === "." || name === "source") return STDIN_PATHS.has(args[0]?.value ?? "")
+  if (name === "." || name === "source") return stdinPath(args[0]?.value ?? "")
   if (!SHELLS.has(name)) return false
   const { inline, operand } = shellOperand(args, name)
-  return !operand || (!inline && STDIN_PATHS.has(operand.value))
+  return !operand || (!inline && stdinPath(operand.value))
 }
 
 // The text GNU xargs' -a reads in place of stdin: a process substitution's output, else the file, which readPath reads only when it is a regular file within MAX_BYTES, so any other reads as unread; a relative path from env -C's folder before xargs, as examineReading's `here` reads it, and any file as unread after a privilege wrapper, which may move the folder or the root
-async function argFile(
+export async function argFile(
   { chdir, file, moved }: NonNullable<NonNullable<Xargs>["files"]>[number],
   cmd: Command,
   env: Env,
@@ -3250,14 +3388,13 @@ const itemsOf = (fed: Text, split: string | null | undefined): string[] | undefi
   return [fed.value, ...fed.value.split(split)]
 }
 
-// The readings of a command whose program word, or a wrapper's name after xargs, holds xargs' replace string (GNU -I, -i, --replace, BSD -J) or an outer xargs' one, which xargs fills from its input, so it runs a program no typed word names: each such word filled with each text itemsOf reads from stdin and from each file GNU's -a names (stdin's name aside, which stdin's reading covers), split by default and at each -d or -0 delimiter, a text holding a quote or a backslash with them stripped, as xargs strips them, and split at blanks into the words xargs runs; or unread when the hook cannot read an input or decode a delimiter, one input's split holds more texts than READINGS, or a text holds a quote or a backslash, so each guard's rule for an unread program applies. Each is judged beside the typed reading, so a verdict only moves to refused.
-async function xargsFilled(cmd: Command, parsed: Parsed[], env: Env): Promise<Command[]> {
-  const filled = new Map<Word, string[]>()
-  for (const [word, replace] of parsed.flatMap((p) => p.xargs?.filled ?? []))
-    filled.set(word, [...new Set([...(filled.get(word) ?? []), replace])])
-  if (filled.size === 0) return []
-  const xargs = parsed.map((p) => p.xargs)
-  const files = xargs.flatMap((x) => x?.files ?? []).filter((f) => !STDIN_PATHS.has(f.file.value))
+// Each text xargs may hand its program from one input: what itemsOf reads from stdin and from each file GNU's -a names (stdin's name aside, which stdin's reading covers), split by default and at each -d or -0 delimiter, with a quote or a backslash stripped as xargs strips them; undefined among them when the hook cannot read an input or decode a delimiter, one input's split holds more texts than READINGS, or a text holds a quote or a backslash.
+export async function xargsTexts(
+  cmd: Command,
+  xargs: Xargs[],
+  env: Env,
+): Promise<Set<string | undefined>> {
+  const files = xargs.flatMap((x) => x?.files ?? []).filter((f) => !stdinPath(f.file.value))
   const splits = [null, ...new Set(xargs.flatMap((x) => x?.delimiters ?? []))]
   const inputs = [
     await stdinOf(cmd, env),
@@ -3272,21 +3409,53 @@ async function xargsFilled(cmd: Command, parsed: Parsed[], env: Env): Promise<Co
     else for (const text of items) texts.add(text)
     if (raw?.some((text) => /["'\\]/.test(text))) texts.add(undefined)
   }
+  return texts
+}
+
+// The readings of a command whose program word, or a wrapper's name after xargs, holds xargs' replace string (GNU -I, -i, --replace, BSD -J) or an outer xargs' one, or whose wrapper after xargs is given no program word (`xargs nohup`, its input words appended as that program), which xargs fills from its input, so it runs a program no typed word names: each such word filled with each text itemsOf reads from stdin and from each file GNU's -a names (stdin's name aside, which stdin's reading covers), split by default and at each -d or -0 delimiter, a text holding a quote or a backslash with them stripped, as xargs strips them, and split at blanks into the words xargs runs; or unread when the hook cannot read an input or decode a delimiter, one input's split holds more texts than READINGS, or a text holds a quote or a backslash, so each guard's rule for an unread program applies. Each is judged beside the typed reading, so a verdict only moves to refused.
+async function xargsFilled(cmd: Command, xargs: Xargs[], env: Env): Promise<Command[]> {
+  const filled = new Map<Word, string[]>()
+  for (const [word, replace] of xargs.flatMap((x) => x?.filled ?? []))
+    filled.set(word, [...new Set([...(filled.get(word) ?? []), replace])])
+  const wrapped = xargs.some((x) => x?.wrapped)
+  if (filled.size === 0 && !wrapped) return []
+  const texts = await xargsTexts(cmd, xargs, env)
+  const wordsOf = (value: string): Word[] =>
+    value
+      .split(/\s+/)
+      .filter(Boolean)
+      .map((value) => ({ quoted: false, value }))
   const fill = (text: string | undefined) => ({
     ...cmd,
-    words: cmd.words.flatMap((w): Word[] => {
-      const held = filled.get(w)
-      if (!held) return [w]
-      if (text === undefined)
-        return [{ ...w, ...unknown(`the program xargs puts in place of ${held.join(" or ")}`) }]
-      return held
-        .reduce((value, replace) => value.replaceAll(replace, text), w.value)
-        .split(/\s+/)
-        .filter(Boolean)
-        .map((value) => ({ quoted: false, value }))
-    }),
+    words: [
+      ...cmd.words.flatMap((w): Word[] => {
+        const held = filled.get(w)
+        if (!held) return [w]
+        if (text === undefined)
+          return [{ ...w, ...unknown(`the program xargs puts in place of ${held.join(" or ")}`) }]
+        return wordsOf(
+          held.reduce((value, replace) => value.replaceAll(replace, () => text), w.value),
+        )
+      }),
+      ...(!wrapped
+        ? []
+        : text === undefined
+          ? [{ quoted: false, ...unknown("the program xargs hands its wrapper") }]
+          : wordsOf(text)),
+    ],
   })
   return [...texts].map(fill)
+}
+
+// The commands xargs hands run-slot.sh's slot, read as xargsFilled reads a wrapper's program: each slot word holding xargs' replace string or an outer one filled from its input, and with no replace string, or a -J one no word is, the input's words appended, so a guard judges each beside the typed slot.
+export function slotFilled(slot: Command, xargs: NonNullable<Xargs>, env: Env): Promise<Command[]> {
+  const held = [xargs.replace, ...(xargs.outer ?? [])].filter((r): r is string => !!r)
+  const filled = slot.words.flatMap((w) =>
+    held.filter((r) => w.value.includes(r)).map((r): [Word, string] => [w, r]),
+  )
+  const wrapped =
+    !xargs.replace || (!!xargs.appends && !slot.words.some((w) => w.value === xargs.replace))
+  return xargsFilled(slot, [{ ...xargs, filled, wrapped }], env)
 }
 
 const BLIND = "zsh's ~-, the folder the shell last left, which the hook cannot name on this line"
@@ -3367,7 +3536,7 @@ function relexedValue(raw: string, known: Record<string, string>): string | unde
 }
 
 // The home an unquoted assignment expands the value's leading ~ to (`S=~/x`), which the held value keeps as written; a quoted value (`S="~/x"`) keeps its ~ literal, as bash does, so a quoted assignment passes quoted true; splitValue still reads each split word's leading ~ as the home, which errs toward refusing.
-const tildeHome = (value: string, quoted = false): string =>
+export const tildeHome = (value: string, quoted = false): string =>
   quoted || marked(value) ? value : value.replace(/^~(?=\/|$)/, homedir())
 
 // The variables the line set whose value the reader can build, each resolved through those set before it and an unread part kept, over the base environment; a copy's raw holds `key=value`, so its value is read after the first `=`. A copy's value captured where it was set (heldResolved) overrides this read, so a later reassignment of its source does not leak in; the read stands alone across a scope copy, whose fresh vars map carries no capture.
@@ -3589,7 +3758,7 @@ async function examineReading(
       (await nested(cmd, env, () => shell(name, args, cmd, here, visit, builtins, parsed.xargs)))
   else if (
     (name === "source" || name === ".") &&
-    (args[0]?.procs || STDIN_PATHS.has(args[0]?.value ?? ""))
+    (args[0]?.procs || stdinPath(args[0]?.value ?? "", here))
   ) {
     const scripts = await scriptOf(args[0], cmd, here)
     verdict = scripts[0].unknown ? await visit(cmd, parsed, here) : undefined
@@ -3669,7 +3838,7 @@ const onceOrMore = (cmd: Command, parsed: Parsed): boolean =>
   (ownFirst(cmd, parsed.first) || throughBuiltin(cmd, parsed))
 
 // Whether `builtin` or `command` runs the command's program, with nothing but their own options, reserved words and assignments in front of it; each counts only as its bare lower-case word, since `COMMAND` runs macOS's /usr/bin/command in a child and `BUILTIN` is not found.
-const throughBuiltin = (cmd: Command, { first }: Parsed): boolean => {
+export const throughBuiltin = (cmd: Command, { first }: Parsed): boolean => {
   if (!first) return false
   const before = cmd.words.slice(0, cmd.words.indexOf(first))
   return (
@@ -3994,13 +4163,16 @@ export function isFolder(path: string): boolean {
   }
 }
 
-// A shell's options that take the next word as their value; -O and +O take one in bash and sh alone, since zsh's take none.
+// A shell's options that take the next word as their value; -O and +O take one in bash and sh alone, since zsh's take none, and --emulate in zsh alone.
 const SHELL_TAKES = new Set(["-o", "+o", "--init-file", "--rcfile"])
 const BASH_TAKES = new Set([...SHELL_TAKES, "-O", "+O"])
+const ZSH_TAKES = new Set([...SHELL_TAKES, "--emulate"])
+const takesOf = (shell: string) =>
+  shell === "bash" || shell === "sh" ? BASH_TAKES : shell === "zsh" ? ZSH_TAKES : SHELL_TAKES
 
 // Whether a shell's options before its first operand leave -n (noexec) set, the last -n or +n winning, so it reads its script and runs none of it; a cluster holding o or O (-o, +xo, -eO) or a long option (zsh's --no-noexec), each of which can set an option by name, keeps it unset.
 export function noExec(args: Word[], shell: string): boolean {
-  const takes = shell === "bash" || shell === "sh" ? BASH_TAKES : SHELL_TAKES
+  const takes = takesOf(shell)
   let set = false
   for (const { value } of args) {
     if (/^[-+][A-Za-z]*[oO]/.test(value) || (value.startsWith("--") && value !== "--")) return false
@@ -4012,13 +4184,19 @@ export function noExec(args: Word[], shell: string): boolean {
 
 // A shell's first operand, and whether -c makes it the script's text rather than a script file's name; no operand means the shell reads its script from stdin.
 export function shellOperand(args: Word[], shell: string): { inline: boolean; operand?: Word } {
-  const takes = shell === "bash" || shell === "sh" ? BASH_TAKES : SHELL_TAKES
+  const takes = takesOf(shell)
+  // a cluster's letter that takes a value (`o`, and `O` in bash and sh) takes the rest of its word, or the next word when it ends the cluster (`-xo errexit`), as zsh reads it; bash and sh give each such letter a next word and read on, which no-roster-write fails closed on (handedWords)
+  const valued = [...takes].filter((t) => t.length === 2).map((t) => t[1]!)
   let inline = false
   for (let k = 0; k < args.length; k++) {
     const v = args[k].value
     if (takes.has(v)) k++
-    else if (/^[-+][A-Za-z0-9]+$/.test(v)) inline ||= v.startsWith("-") && v.includes("c")
-    else if (!v.startsWith("--")) return { inline, operand: args[k] }
+    else if (/^[-+][A-Za-z0-9]+$/.test(v)) {
+      const at = [...v.slice(1)].findIndex((ch) => valued.includes(ch))
+      const flags = at < 0 ? v : v.slice(0, at + 1)
+      inline ||= v.startsWith("-") && flags.includes("c")
+      if (at === v.length - 2) k++
+    } else if (!v.startsWith("--")) return { inline, operand: args[k] }
   }
   return { inline }
 }
@@ -4037,12 +4215,43 @@ async function shell(
   if (noExec(args, name)) return
   const { inline, operand } = shellOperand(args, name)
   if (operand && inline) {
-    let script = operand.value
-    if (xargs?.replace && script.includes(xargs.replace)) {
-      const fed = await stdinOf(cmd, env)
-      script = filled(script, xargs.replace, fed.unknown ? UNKNOWN : fed.value.trim())
+    const binds = binder(name, args)
+    const script = spelled(binds, operand.value)
+    const after = args.slice(args.indexOf(operand) + 1)
+    const { appends, replace } = xargs ?? {}
+    if (!replace || ![operand, ...after].some((w) => w.value.includes(replace))) {
+      // xargs with no -I, or a -J string no word holds, adds its items after the words (`xargs sh -c 'rm "$@"' sh`)
+      const added = !!xargs && (!replace || !!appends)
+      const inner = withPositionals(binds, cmd, env, script, after, (value) => value, added)
+      return run(lexScript(script, inner), inner, visit, builtins)
     }
-    return run(lexScript(script, env), subshell(env), visit, builtins)
+    // BSD xargs -J puts every item at its string's word, so the words from that one on move by the number of items
+    const bound = !appends
+      ? after.length
+      : operand.value.includes(replace)
+        ? 0
+        : after.findIndex((w) => w.value.includes(replace))
+    // the script and its positional parameters are filled with each text xargsTexts reads from stdin and -a's files, so an item -0 or -d splits off runs as xargs runs it (`printf 'x\0pkill node'`), and one it cannot read as unknown
+    const texts = new Set(
+      [...(await xargsTexts(cmd, [xargs!], env))].map((text) => text ?? UNKNOWN),
+    )
+    for (const text of texts.size > 0 ? texts : [""]) {
+      const body = filled(script, replace, text)
+      const inner = withPositionals(
+        binds,
+        cmd,
+        env,
+        body,
+        after,
+        (value) => filled(value, replace, text),
+        !!appends,
+        bound,
+      )
+      const lexed = lexScript(body, inner)
+      const verdict = await run(lexed, inner, visit, builtins)
+      if (verdict) return verdict
+    }
+    return
   }
   for (const script of await scriptOf(operand, cmd, env)) {
     const text = known(script)
@@ -4051,13 +4260,172 @@ async function shell(
   }
 }
 
+// The positional parameters a `-c` script's words bind, `$0` to `$9`; one past `$9` stays unread
+const DIGIT_PARAMETERS = ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9"] as const
+
+// The programs a script may run and still bind its positional parameters: each one a program of its own or a builtin that neither runs stored text nor sets a parameter, so only a builtin off this list (shift, set, trap, alias, read, typeset, zparseopts and the rest) can move them
+const KEEPS_POSITIONALS = new Set([
+  "[",
+  "cat",
+  "cd",
+  "cp",
+  "echo",
+  "false",
+  "git",
+  "grep",
+  "head",
+  "ls",
+  "mkdir",
+  "mv",
+  "printf",
+  "pwd",
+  "rm",
+  "tail",
+  "tee",
+  "test",
+  "touch",
+  "true",
+  "wc",
+])
+// The shells whose -c words bind `$0` first; csh, tcsh and fish put them all in argv
+const NUMBERS_FROM_ZERO = new Set(["bash", "dash", "ksh", "sh", "zsh"])
+// fish's `$argv[N]` and bare `$argv`, rewritten to the `${N}` and `$@` the reader binds, since fish binds from the first word after the script
+const FISH_SPELLINGS: [RegExp, (...m: string[]) => string][] = [
+  [/\$argv\[([1-9])\]/g, (_, n) => `\${${n}}`],
+  [/\$argv(?![\w[])/g, () => "$@"],
+]
+
+// The name a `-c` script's parameters bind under: fish only in its exact call shape (`fish -c '<script>' <words>`, no other option among them), every other shell its own name, and "" for none
+const binder = (name: string, args: Word[]) =>
+  name !== "fish" ||
+  (args[0]?.value === "-c" && !args.slice(2).some((w) => w.value.startsWith("-")))
+    ? name
+    : ""
+
+// A `-c` script with fish's spellings rewritten (FISH_SPELLINGS)
+const spelled = (name: string, script: string) =>
+  name === "fish"
+    ? FISH_SPELLINGS.reduce(
+        (text, [from, to]) => text.replace(from, (...m: string[]) => to(...m)),
+        script,
+      )
+    : script
+
+// Whether a `-c` script's words after it bind its parameters: a shell on NUMBERS_FROM_ZERO or fish, no IFS the line or the call's prefix sets (`IFS=x sh -c …`), no script part the reader cannot read, no word a read may split or glob, and no way the script may move them (movesPositionals)
+function bindable(name: string, cmd: Command, env: Env, script: string, values: string[]) {
+  const known = { ...env.known }
+  // a function's own parameters, which a guard may bind, are not the script's
+  for (const key of [...DIGIT_PARAMETERS, "@", "*"]) delete known[key]
+  const setsIFS = env.vars.has("IFS") || cmd.words.some((w) => /^IFS\+?=/.test(w.value))
+  return (
+    (NUMBERS_FROM_ZERO.has(name) || name === "fish") &&
+    !setsIFS &&
+    !script.includes(UNKNOWN) &&
+    !values.some((v) => SPLITS.test(v)) &&
+    !movesPositionals(script, { ...env, known })
+  )
+}
+
+// The scripts a fish call runs, read as fish parses its options (SHORT_OPTS `hPilNnvc:C:p:d:f:D:o:`, a long one by any unique prefix): a short cluster's `c` or `C` takes the rest of its word, else the next word, while `p`, `d`, `f`, `D` or `o` takes the rest as its own value; `--command` from `--c` and `--init-command` from `--ini` take theirs after `=`, else the next word
+function fishScripts(args: Word[]): string[] {
+  return args.flatMap((w, k) => {
+    const next = args[k + 1]?.value
+    const long = /^--([^=]+)(?:=([\s\S]*))?$/.exec(w.value)
+    if (long) {
+      const [, option, value] = long
+      const script =
+        "command".startsWith(option!) || (option!.length >= 3 && "init-command".startsWith(option!))
+      return !script ? [] : value !== undefined ? [value] : next !== undefined ? [next] : []
+    }
+    if (!/^-[^-]/.test(w.value)) return []
+    for (let i = 1; i < w.value.length; i++) {
+      const flag = w.value[i]!
+      if ("pdfDo".includes(flag)) return []
+      if (flag === "c" || flag === "C") {
+        const rest = w.value.slice(i + 1)
+        return rest ? [rest] : next !== undefined ? [next] : []
+      }
+    }
+    return []
+  })
+}
+
+// A shell call's scripts and the words handed to them, which a guard may fail closed on: in the exact shape `<shell> -c '<script>' <words>`, whose script starts with neither - nor + (fish's with no other option, binder), a csh, tcsh, fish or zsh script, whose argv or many spellings of a parameter can read any word, gets those after it and the call's prefix assignments, which `$$argv[1]` reads by name, and every other shell undefined, keeping its own reading; any shell's call off that shape that runs a script (a -c or +c, alone or in a cluster) gives every word, its scripts fish's own (fishScripts) or else each word that is not an option, since a shell's options can take words in ways the reader does not follow (`bash -ox errexit -c`)
+export function handedWords(name: string, cmd: Command, args: Word[]) {
+  const prefix = cmd.words.filter((w) => /^\w+=/.test(w.value))
+  const [first, operand, ...after] = args
+  if (first?.value === "-c" && operand && !/^[-+]/.test(operand.value) && binder(name, args)) {
+    if (["csh", "fish", "tcsh", "zsh"].includes(name) && after.length)
+      return { scripts: [operand.value], words: [...prefix, ...after] }
+    return
+  }
+  const scripts =
+    name === "fish"
+      ? fishScripts(args)
+      : args.some((w) => /^[-+][A-Za-z0-9]*c[A-Za-z0-9]*$/.test(w.value))
+        ? args.filter((w) => !/^[-+]/.test(w.value)).map((w) => w.value)
+        : []
+  return scripts.length ? { scripts, words: [...prefix, ...args] } : undefined
+}
+// An assignment that sets a positional parameter: zsh's `N=` and `argv`, and bash's `BASH_ARGV0` for `$0`
+const MOVING_ASSIGNMENT = /^(?:argv|BASH_ARGV0|\d+)(?:\[[^\]]*\])?\+?=/
+// Text that may set, split or glob a parameter with its quotes and escapes taken off: ksh's and bash's current-shell `${ list;}` and `${| list;}`, zsh's `${~1}`, `${=1}` and `${^1}`, an assigning expansion (`${1::=x}`), zsh's `argv`, bash's BASH_ARGV, IFS, and a `(` that opens no `$(` (zsh's glob qualifiers `(e:shift:)`, a definition's `()`)
+const MAY_SET_POSITIONALS = /\$\{[\s|~=^]|\$\{[^}]*=|\bargv\b|BASH_ARGV|\bIFS\b|(?<!\$)(?<!\$\()\(/
+// A bound word an unquoted read would split, glob or brace-expand: a blank, a glob character, or ksh93's `{`
+const SPLITS = /[\s*?[{]/
+
+// A script that may move its positional parameters or read them in a function of its own, read as the shared lexer reads it: every command, inner ones too, binds them only when each of its readings runs a program on KEEPS_POSITIONALS or none (a plain assignment), no word sets a parameter (MOVING_ASSIGNMENT, MAY_SET_POSITIONALS) and no definition opens (`function f`)
+function movesPositionals(script: string, env: Env): boolean {
+  if (MAY_SET_POSITIONALS.test(script.replace(/["'\\]/g, ""))) return true
+  const all = (list: Command[]): Command[] => list.flatMap((c) => [c, ...all(c.inner?.() ?? [])])
+  return all(lexScript(script, env).commands).some((c) => {
+    const lead = c.words.find((w) => w.quoted || !RESERVED.has(w.value))
+    if (lead && !lead.quoted && lead.value === "function") return true
+    if (c.words.some((w) => MOVING_ASSIGNMENT.test(w.value))) return true
+    // zsh's printf -v sets the variable it names, a positional parameter too (`printf -v 1 …`)
+    const setsVariable = (args: Word[]) => args.some((a) => /^-[^-]*v/.test(a.value))
+    return readings(parse(c)).some(
+      ({ args, name }) =>
+        name !== "" && (!KEEPS_POSITIONALS.has(name) || (name === "printf" && setsVariable(args))),
+    )
+  })
+}
+
+// A `-c` script's subshell, its positional parameters read as the words after the script (`$0`, `$1` and on, and `"$@"` or `"$*"` when one word follows `$0` and no xargs adds its items after them), each filled as the script is, and all unread when the script may move them (movesPositionals); `bound` is how many of the words bind, fewer when a BSD xargs -J string moves the rest
+function withPositionals(
+  name: string,
+  cmd: Command,
+  env: Env,
+  script: string,
+  after: Word[],
+  fill: (value: string) => string,
+  appended: boolean,
+  bound = after.length,
+): Env {
+  const known = { ...env.known }
+  // a function's own parameters, which a guard may bind, are not the script's
+  for (const key of [...DIGIT_PARAMETERS, "@", "*"]) delete known[key]
+  // fish binds from `$1`, every other shell from `$0`
+  const first = name === "fish" ? 1 : 0
+  const values = after
+    .slice(0, Math.min(bound, DIGIT_PARAMETERS.length - first))
+    .map((w) => fill(w.value))
+  if (bindable(name, cmd, env, script, values)) {
+    for (const [k, v] of values.entries()) known[DIGIT_PARAMETERS[k + first]!] = v
+    // one word bound to `$1` (after `$0`, or alone under fish): `"$@"` and `"$*"` are that one word
+    const oneWord = after.length === 2 - first
+    if (oneWord && !appended) known["@"] = known["*"] = known["1"]!
+  }
+  return { ...subshell(env), known }
+}
+
 // A script's parts the hook can read, each part it cannot read (a `curl`'s output in a group) taken as a line break, so the rest is still walked.
 export const known = (script: Text): string => script.value.replaceAll(UNKNOWN, "\n")
 
 // A shell's or source's scripts: stdin's readings with no operand or stdin's name (`-`, `/dev/stdin`, `/dev/fd/0`), a process substitution's output, else unknown; a walk with a budget throws on one too large to hold.
 async function scriptOf(operand: Word | undefined, cmd: Command, env: Env): Promise<Text[]> {
   const scripts =
-    !operand || STDIN_PATHS.has(operand.value)
+    !operand || stdinPath(operand.value, env)
       ? await scriptStdin(cmd, env)
       : [operand.procs ? await outputs(operand.procs, env) : unknown("a script file")]
   if (deadlines.getStore() !== undefined && scripts.some((s) => s.unknown === LARGE))
@@ -4073,7 +4441,8 @@ async function outputs(cmds: Command[], env: Env): Promise<Text> {
 async function record(cmd: Command, name: string, args: Word[], env: Env): Promise<void> {
   for (const r of cmd.redirects) {
     if (r.op !== ">" && r.op !== ">>" && r.op !== ">|") continue
-    const path = r.target && pathOf(r.target, env)
+    // a target through a steady variable (`env.hold`) lands where a later read through it looks
+    const path = r.target && pathOf(env.hold?.(r.target, cmd, env) ?? r.target, env)
     if (!path) continue
     const stdout = r.fd === "" || r.fd === "1" || r.fd === "&"
     const out = stdout
@@ -4085,7 +4454,7 @@ async function record(cmd: Command, name: string, args: Word[], env: Env): Promi
   const input = await stdinOf(cmd, env)
   const append = args.some((a) => a.value === "-a" || a.value === "--append")
   for (const a of args) {
-    const path = a.value.startsWith("-") ? undefined : pathOf(a, env)
+    const path = a.value.startsWith("-") ? undefined : pathOf(env.hold?.(a, cmd, env) ?? a, env)
     if (path) env.files.set(path, held(append ? join([await existing(path, env), input]) : input))
   }
 }
@@ -4132,8 +4501,13 @@ export async function outputOf(cmd: Command, env: Env): Promise<Text> {
   const hidden = values.find((v) => v.unknown)
   if (hidden) return hidden
   // printf's leading -- ends its options, so the format is the word after it
-  if (name === "printf")
-    return { value: printf(values.slice(values[0]?.value === "--" ? 1 : 0).map((v) => v.value)) }
+  if (name === "printf") {
+    const words = values.slice(values[0]?.value === "--" ? 1 : 0).map((v) => v.value)
+    // bash's printf decodes a format's \", \' and \? and zsh's keeps them, so the hook reads neither (issue 3654)
+    if (/(?<!\\)(?:\\\\)*\\["'?]/.test(words[0] ?? ""))
+      return unknown("a printf format zsh and bash read apart")
+    return { value: printf(words) }
+  }
   let k = 0
   while (k < values.length && /^-[neE]+$/.test(values[k].value)) k++
   return {

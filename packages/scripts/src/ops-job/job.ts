@@ -14,6 +14,7 @@ import {
   type Context,
   cycle,
   CYCLE_SECONDS,
+  lastRunPath,
   resultOf,
   runner,
   type Runner,
@@ -125,7 +126,7 @@ export async function hold(
   return signal ? 128 + constants.signals[signal] : code
 }
 
-// The file in an org's script folder under ops naming the accepted revision the render last wrote there (installScripts in playground/jobs.ts).
+// The file in an org's script folder under ops naming the accepted revision the render or ext-sync last wrote there (installScripts in playground/jobs.ts).
 export const REVISION = ".revision"
 
 // A scope's last commit on any of the paths in its clone, as a short sha, else "".
@@ -180,7 +181,7 @@ export function scheduled(
 ) {
   const path = join(ops, `${job}.json`)
   const startedAt = new Date()
-  const state = runner()
+  const state = runner({ path: lastRunPath(ops, job) })
   const send = sendAs(job)
   const data = dirname(ops)
   const revision = revisionOf(main, data)

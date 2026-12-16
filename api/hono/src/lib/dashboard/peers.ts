@@ -149,7 +149,11 @@ export function startsOf(out: string): Map<number, string> {
 // When each pid's process started, as the machine says now; a pid no process holds is absent. null when ps could not be run, so a caller can fall back rather than read every pid as gone.
 export async function processStarts(pids: number[]): Promise<Map<number, string> | null> {
   if (pids.length === 0) return new Map()
-  return probe("starts", pids).then(startsOf, () => null)
+  const asked = new Set(pids)
+  return probe("starts").then(
+    (out) => new Map([...startsOf(out)].filter(([pid]) => asked.has(pid))),
+    () => null,
+  )
 }
 
 // When each registered pid's process started, in the form its file records it (inRecordedForm in sessions/proc-start.ts); null when ps could not be run.

@@ -183,11 +183,13 @@ export type Setup = {
   load1?: number
   load5?: number
   mergeQueue?: unknown
-  // the epoch second every `date` that names no time of its own reads, so a log line written seconds back keeps its age through every look; an age run-slot.sh reads from a file's real mtime (the queue's AGED pin, the switch expiry, a stale holder, the gauges cache) then reads below zero and never trips, so a test of one of those leaves it unset
+  // the epoch second every `date` that names no time of its own reads, so a log line written seconds back keeps its age through every look; an age run-slot.sh reads from a file's real mtime (the queue's AGED pin, the switch expiry, a stale holder, the gauges refresh lock) then reads below zero and never trips, so a test of one of those leaves it unset; the gauges cache keeps its own epoch inside it, so a row that reads its age stands it (`cached()` in run-slot-lanes.test.ts)
   now?: number
   off?: string[]
   peers?: string[]
   plan?: unknown
+  // the Playground runs slots.playgroundRuns lets hold a CPU slot at once, which the settings reader answers: 4 unless given, every lane, so a row that holds slots reads the cap only where it asks
+  playgroundRuns?: number
   // the seconds between two looks of a waiting run (run-slot.sh's RUN_SLOT_POLL: 15 real for a queued run's looks, 5 for a clone's and an --after wait; 0.2 in the tests, 0.05 in the commit-lane files)
   poll?: number
   pressure?: number
@@ -197,6 +199,8 @@ export type Setup = {
   sandboxed?: boolean
   swapins?: number
   topDelay?: number
+  // the job slots.windowJob names, which the settings reader answers as a store that sets it would
+  windowJob?: string
 }
 
 // A scratch state folder and config folder, with a fake sysctl on PATH giving the load asked for (load5 and load15 as load1 unless given), the core count asked for (15 unless given) and normal memory, a fake uptime giving the same load, a fake top whose second sample reads the CPU idle share asked for, a fake vm_stat whose last row reads the swap-ins asked for, and a fake iostat whose second sample reads disk0's transfers/s and MB/s asked for; sandboxed, sysctl and ps refuse every read as Claude Code's sandbox does, so the load comes from uptime alone.
@@ -212,6 +216,7 @@ export const machine = ({
   off = [],
   peers = [],
   plan,
+  playgroundRuns = 4,
   poll,
   pressure = 1,
   proc,
@@ -219,6 +224,7 @@ export const machine = ({
   sandboxed = false,
   swapins = 0,
   topDelay = 0,
+  windowJob,
 }: Setup = {}) => {
   const root = mkdtempSync(join(tmpdir(), "run-slot-"))
   dirs.push(root)
@@ -287,6 +293,12 @@ esac
     writeFileSync(join(bin, "sleep"), FAKE_SLEEP)
     chmodSync(join(bin, "sleep"), 0o755)
   }
+  // a ps that answers the queue's start-time read, `-o pid=,etime= -p <pids>`, from the root's ps-etime file ("<pid> <etime>" lines) and lists no other pid, so a ticket a row writes for this test's own pid keeps its place unless the row gives that pid an age; every other ps form goes to the real one
+  writeFileSync(
+    join(bin, "ps"),
+    `#!/bin/bash\nif [ "$1 $2 $3" = "-o pid=,etime= -p" ]; then\n  r=1\n  [ -e ${join(root, "ps-etime")} ] && while read -r p e; do case ",$4," in *",$p,"*) echo "$p $e"; r=0 ;; esac; done < ${join(root, "ps-etime")}\n  exit $r\nfi\nPATH=${process.env.PATH} exec ps "$@"\n`,
+  )
+  chmodSync(join(bin, "ps"), 0o755)
   if (sandboxed) {
     writeFileSync(
       join(bin, "ps"),
@@ -294,12 +306,15 @@ esac
     )
     chmodSync(join(bin, "ps"), 0o755)
   }
-  // the settings reader answers factory.repo, the guarded orgs and slots.peers as a store that sets them would, and every other key as the real one does
+  // the settings reader answers factory.repo, the guarded orgs, slots.peers, slots.playgroundRuns and a given slots.windowJob as a store that sets them would, and every other key as the real one does
   writeFileSync(
     join(bin, "bun"),
-    `#!/bin/bash\n[ "$2" = factory.repo ] && { echo '"acme/app"'; exit 0; }\n[ "$2" = --guarded-orgs ] && { echo '["acme-co"]'; exit 0; }\n[ "$2" = slots.peers ] && { echo '${JSON.stringify(peers)}'; exit 0; }\nexec ${process.execPath} "$@"\n`,
+    `#!/bin/bash\n[ "$2" = factory.repo ] && { echo '"acme/app"'; exit 0; }\n[ "$2" = --guarded-orgs ] && { echo '["acme-co"]'; exit 0; }\n[ "$2" = slots.peers ] && { echo '${JSON.stringify(peers)}'; exit 0; }\n[ "$2" = slots.playgroundRuns ] && { echo ${playgroundRuns}; exit 0; }\n${windowJob === undefined ? "" : `[ "$2" = slots.windowJob ] && { echo '${JSON.stringify(windowJob)}'; exit 0; }\n`}exec ${process.execPath} "$@"\n`,
   )
   chmodSync(join(bin, "bun"), 0o755)
+  // a gh that fails every read, so a checker's CI read never reaches GitHub; a test writes its own over it
+  writeFileSync(join(bin, "gh"), "#!/bin/bash\nexit 1\n")
+  chmodSync(join(bin, "gh"), 0o755)
   if (now !== undefined) {
     writeFileSync(
       join(bin, "date"),
@@ -736,16 +751,20 @@ export const starts = async (
   const from = waiters.map((w) => w.err.length)
   const before = readFileSync(count, "utf8").split("\n").length
   await Promise.all([Bun.sleep(window * 1000), during()])
-  const execs = readFileSync(count, "utf8").split("\n").length - before
+  const lines = readFileSync(count, "utf8").split("\n")
+  const execs = lines.length - before
   const forks = waiters.reduce((n, w, i) => n + subshells(w.err.slice(from[i])), 0)
   const rate = (execs + forks) / window
-  if (rate >= 5)
+  // what the window counted, so a rate of 5 or more names its starts: each command by name, the forks, and each waiter's looks (a queue waiter's) and clone verdicts (a clone waiter's)
+  if (rate >= 5) {
+    const named: Record<string, number> = {}
+    for (const name of lines.slice(before - 1).filter(Boolean)) named[name] = (named[name] ?? 0) + 1
+    const each = (marks: RegExp) =>
+      waiters.map((w, i) => (w.err.slice(from[i]).match(marks) ?? []).length).join(",")
     console.error(
-      "looks in the window:",
-      waiters
-        .map((w, i) => (w.err.slice(from[i]).match(/^\++\d+ look_mark$/gm) ?? []).length)
-        .join(","),
+      `the window's ${execs} commands ${JSON.stringify(named)} and ${forks} forks; looks ${each(/^\++\d+ look_mark$/gm)}; clone verdicts ${each(/^\++\d+ clone_spaced$/gm)}`,
     )
+  }
   await Promise.all(waiters.map((w) => stop(w.p)))
   expect(waiters.every((w) => !existsSync(w.marker))).toBe(true)
   return rate
@@ -768,4 +787,56 @@ export const gated = (m: Machine, who: string, rc: number) => {
     { cwd: m.root, env: m.env(), stderr: "ignore", ops: m.ops },
   )
   return { open: () => writeFileSync(gate, ""), p }
+}
+
+// A machine whose fake docker reports an 8 GiB VM (`info`, or the memory file's bytes), keeps its capped builder's cap in a marker (`buildx create` writes it, `buildx inspect` reports it, `buildx rm` removes it), lists api and web for `compose config --services`, logs each compose build's services as it starts and ends (a pause between, so two builds at once interleave), and touches its last word for any other call.
+export const dockerMachine = () => {
+  const m = machine()
+  const log = join(m.root, "docker.log")
+  // every docker call with the builder it runs under, and the marker holding the capped builder's memory cap
+  const calls = join(m.root, "docker-calls.log")
+  const made = join(m.root, "builder-made")
+  const memory = join(m.root, "vm-memory")
+  writeFileSync(
+    join(m.bin, "docker"),
+    `#!/bin/bash
+echo "BUILDX_BUILDER=\${BUILDX_BUILDER:-} $*" >> ${calls}
+case " $* " in
+  *" info "*) [ -f ${memory} ] && cat ${memory} || echo 8391860224; exit 0 ;;
+  *" buildx inspect "*) [ -f ${made} ] || exit 1; echo "Driver Options: default-load=\\"true\\" memory=\\"$(cat ${made})\\" memory-swap=\\"$(cat ${made})\\""; exit 0 ;;
+  *" buildx create "*) for a; do case "$a" in memory=*) echo "\${a#memory=}" > ${made} ;; esac; done; exit 0 ;;
+  *" buildx rm "*) rm -f ${made}; exit 0 ;;
+  *" buildx stop "*) exit 0 ;;
+  *" config "*"--services "*) printf 'api\\nweb\\n'; exit 0 ;;
+  *" compose "*"build "*) while [ "$1" != build ]; do shift; done; shift
+    echo "start $*" >> ${log}; sleep 0.3; echo "end $*" >> ${log}; exit 0 ;;
+esac
+touch "\${@: -1}"
+`,
+  )
+  chmodSync(join(m.bin, "docker"), 0o755)
+  const holdDocker = () => m.hold("run-slot-docker", 0, "docker")
+  const builds = () => (existsSync(log) ? readFileSync(log, "utf8").trim().split("\n") : [])
+  // a docker command through run-slot, its stderr read as it comes, as start() reads a run's
+  const docker = (who: string, words: string[], flags: string[] = []) => {
+    const p = runSlot(["bash", SCRIPT, who, ...flags, "--", ...words], {
+      cwd: m.root,
+      env: m.env(),
+      stderr: "pipe",
+      ops: m.ops,
+    })
+    let err = ""
+    const read = (async () => {
+      for await (const chunk of p.stderr) err += new TextDecoder().decode(chunk)
+    })()
+    const done = async () => {
+      const code = await p.exited
+      await read
+      return { code, err }
+    }
+    return { done, p, stderr: () => err }
+  }
+  const dockerCalls = () =>
+    existsSync(calls) ? readFileSync(calls, "utf8").trim().split("\n") : []
+  return { ...m, builds, docker, dockerCalls, holdDocker, made, memory }
 }

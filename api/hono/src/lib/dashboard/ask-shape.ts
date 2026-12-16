@@ -5,6 +5,7 @@ import {
   progressItems,
 } from "@packages/config/inbox"
 import { placedKindOf } from "@packages/config/kinds"
+import { UI_LANGUAGE, uiSpec } from "@packages/config/ui-spec"
 
 // An Inbox ask reads the way chat talks to the owner: a picture of the point first, with a one-sentence note under it (the plain-words skill), then short bullets, then its options, in its `options` and `deny` labels.
 
@@ -24,7 +25,7 @@ export type ShapeHint =
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value)
 
-// Pure: the characters in the longest line inside a text's code blocks, counted by code point, so a box-drawing character counts as one; a diff block is skipped, since the card wraps it, and a progress block, which the card draws at its own width.
+// Pure: the characters in the longest line inside a text's code blocks, counted by code point, so a box-drawing character counts as one; a diff block is skipped, since the card wraps it, and a progress or a ui block, which the card draws at its own width.
 const longestCodeLine = (text: string): number => {
   let inside = false
   let skipped = false
@@ -32,7 +33,11 @@ const longestCodeLine = (text: string): number => {
   for (const line of text.split("\n")) {
     const fence = line.match(/^\s*```\s*(\S*)/)
     if (fence) {
-      skipped = !inside && (fence[1]!.toLowerCase() === "diff" || fence[1] === PROGRESS_LANGUAGE)
+      skipped =
+        !inside &&
+        (fence[1]!.toLowerCase() === "diff" ||
+          fence[1] === PROGRESS_LANGUAGE ||
+          fence[1] === UI_LANGUAGE)
       inside = !inside
     } else if (inside && !skipped) longest = Math.max(longest, [...line].length)
   }
@@ -129,6 +134,38 @@ export function progressRefusal(input: unknown): string | null {
           ? "has a percent outside 0 to 100"
           : `has the state "${fault.state}", not ${STATES}`
     return `${at} ${why}: "${fault.text}"; ${shape}`
+  }
+  return null
+}
+
+// A ui block, its content between its fences, in order.
+const uiBlocks = (text: string): string[] => {
+  const blocks: string[] = []
+  let block: string[] | null = null
+  let inside = false
+  for (const line of text.split("\n")) {
+    const fence = line.match(/^\s*```\s*(\S*)/)
+    if (fence) {
+      if (inside && block) blocks.push(block.join("\n"))
+      block = !inside && fence[1] === UI_LANGUAGE ? [] : null
+      inside = !inside
+    } else if (block) block.push(line)
+  }
+  return blocks
+}
+
+// Pure: why bun run ask refuses an ask's or a read-only update's text, whose card would draw a ui block it cannot parse into a progress or a steps object: the first bad block's reason, named by its place, or null when every block parses.
+export function uiRefusal(input: unknown): string | null {
+  const preview = isRecord(input) ? input.preview : undefined
+  if (!isRecord(preview) || typeof preview.text !== "string") return null
+  if (preview.type !== "ask" && !(isRecord(input) && input.kind === "update")) return null
+  for (const [index, block] of uiBlocks(preview.text).entries()) {
+    const result = uiSpec(block)
+    if (!("reason" in result)) continue
+    const where = `ui block ${index + 1}`
+    return result.reason.startsWith("the ui block")
+      ? result.reason.replace("the ui block", where)
+      : `${where}, ${result.reason}`
   }
   return null
 }

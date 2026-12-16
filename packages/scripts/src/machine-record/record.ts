@@ -255,6 +255,8 @@ export function findings(
     if (held.has(path) || before.has(path) || knownPaths.has(path)) continue
     // Finder writes .DS_Store in any folder it opens, so it is never the factory's
     if (basename(path) === ".DS_Store") continue
+    // Claude Code writes its config through a temp file it renames over it, so one a stopped write left behind is never the factory's
+    if (/^\.claude\.json\.tmp\.\d+\.[0-9a-f]+$/.test(basename(path))) continue
     const placed = path.startsWith("/") && !homes.some((home) => inside(path, home))
     lines.push(`${placed ? "misplaced" : "unrecorded"}: ${path}`)
   }

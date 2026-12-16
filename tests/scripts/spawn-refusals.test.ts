@@ -130,7 +130,7 @@ describe("a session starts the same on any Mac", () => {
     const r = await spawn(["worker", "worker-brave-otter", "b.md"], [])
     expect(r.rosterScript).toBe(join(root, "scripts", "roster.ts"))
     expect(r.rosterLog).toEqual([
-      "set worker-brave-otter kind=worker reportsTo=builder surface= title=Plain test work task=b.md memory=off",
+      "set worker-brave-otter kind=worker reportsTo=builder surface= title=Plain test work task=~/.playground/b.md memory=off",
     ])
   })
 
@@ -155,6 +155,14 @@ describe("a worker's prompt names brief-rush.md only while that file exists (#14
 
   test("a GLM worker is never told, since the rush is a Claude lane's", async () => {
     const r = await spawn(["worker", "worker-brave-otter", "b.md", "--backend", "glm"], [], {
+      RUSH: "1",
+    })
+    expect(launchOf(r)).toContain("read it in full and follow it.")
+    expect(launchOf(r)).not.toContain("brief-rush.md")
+  })
+
+  test("a read-only worker is never told brief-rush.md binds it", async () => {
+    const r = await spawn(["worker", "worker-brave-otter", "b.md", "--reads-only"], [], {
       RUSH: "1",
     })
     expect(launchOf(r)).toContain("read it in full and follow it.")

@@ -45,12 +45,13 @@ applyEnvAliases();
 
 // scripts/hooks/no-playground-leak.ts
 import { AsyncLocalStorage as AsyncLocalStorage3 } from "async_hooks";
-import { existsSync as existsSync3, readdirSync as readdirSync2, readFileSync as readFileSync3, statSync as statSync2 } from "fs";
-import { basename as basename2, join as join6 } from "path";
+import { existsSync as existsSync3, readdirSync as readdirSync2, readFileSync as readFileSync4, statSync as statSync2 } from "fs";
+import { basename as basename2, join as join8 } from "path";
 
 // packages/env/src/data-dir.ts
 import { homedir } from "os";
 import { isAbsolute, join, resolve } from "path";
+var configDirOf = (env = process.env) => env.CLAUDE_CONFIG_DIR || join(homedir(), ".claude");
 var dataDirOf = (env, home = env.HOME || homedir()) => {
   const named = env.PLAYGROUND_DATA_DIR;
   if (!named)
@@ -65,7 +66,7 @@ var dataDir = (env = process.env) => dataDirOf(env);
 import { AsyncLocalStorage } from "async_hooks";
 var budget = new AsyncLocalStorage;
 function withLiveBudget(body, ms = 6000) {
-  return budget.getStore() ? body() : budget.run({ reads: new Map, until: performance.now() + ms }, body);
+  return budget.getStore() ? body() : budget.run({ heads: new Map, reads: new Map, until: performance.now() + ms }, body);
 }
 var run = (at, args, env, timeout) => {
   const proc = Bun.spawnSync(["git", "-C", at, ...args], {
@@ -78,11 +79,7 @@ var run = (at, args, env, timeout) => {
   return { ok: proc.exitCode === 0, out: proc.stdout.toString() };
 };
 function liveHeads(at, remote, timeout) {
-  const command = process.env.GIT_SSH_COMMAND || run(at, ["config", "--get", "core.sshCommand"]).out.trim() || (process.env.GIT_SSH ? "" : "ssh");
-  const env = { GIT_TERMINAL_PROMPT: "0" };
-  if (command)
-    env.GIT_SSH_COMMAND = `${command} -o BatchMode=yes -o ConnectTimeout=10`;
-  const live = run(at, ["ls-remote", "--heads", "--", remote], env, timeout);
+  const live = run(at, ["ls-remote", "--heads", "--", remote], quiet(at), timeout);
   if (!live.ok)
     return null;
   const tips = [];
@@ -93,6 +90,27 @@ function liveHeads(at, remote, timeout) {
       tips.push({ ref: `${remote}/${name.slice("refs/heads/".length)}`, sha });
   }
   return tips;
+}
+function quiet(at) {
+  const command = process.env.GIT_SSH_COMMAND || run(at, ["config", "--get", "core.sshCommand"]).out.trim() || (process.env.GIT_SSH ? "" : "ssh");
+  const env = { GIT_TERMINAL_PROMPT: "0" };
+  if (command)
+    env.GIT_SSH_COMMAND = `${command} -o BatchMode=yes -o ConnectTimeout=10`;
+  return env;
+}
+function liveDefault(at, remote, timeout = 5000) {
+  const call = budget.getStore();
+  const key = `${at}\x00${remote}`;
+  const had = call?.heads.get(key);
+  if (had !== undefined)
+    return had;
+  if (call)
+    call.headsUntil ??= Math.min(call.until, performance.now() + timeout);
+  const left = call ? Math.floor(call.headsUntil - performance.now()) : timeout;
+  const live = left > 0 ? run(at, ["ls-remote", "--symref", "--", remote, "HEAD"], quiet(at), left) : undefined;
+  const head = live?.ok && /^ref: refs\/heads\/(\S+)\tHEAD$/m.exec(live.out)?.[1] || null;
+  call?.heads.set(key, head);
+  return head;
 }
 function present(at, tips) {
   if (!tips.length)
@@ -5396,6 +5414,9 @@ var ZodUUID = /* @__PURE__ */ $constructor("ZodUUID", (inst, def) => {
   $ZodUUID.init(inst, def);
   ZodStringFormat.init(inst, def);
 });
+function uuid2(params) {
+  return _uuid(ZodUUID, params);
+}
 var ZodURL = /* @__PURE__ */ $constructor("ZodURL", (inst, def) => {
   $ZodURL.init(inst, def);
   ZodStringFormat.init(inst, def);
@@ -6166,6 +6187,7 @@ import { appendFileSync, mkdirSync } from "fs";
 import { join as join5 } from "path";
 
 // scripts/hooks/role.ts
+import { readFileSync as readFileSync2 } from "fs";
 import { homedir as homedir2 } from "os";
 import { join as join3 } from "path";
 
@@ -6226,11 +6248,33 @@ var namedKinds = () => {
   ]);
 };
 var placedKindOfName = (name) => kindOfName(name) ?? namedKinds().get(name) ?? null;
+var slotOfName = (name) => {
+  const kinds = namedKinds();
+  if (name.endsWith("-2") && kinds.get(name.slice(0, -2)) === "dispatcher")
+    return 2;
+  return kinds.get(name) === "dispatcher" ? 1 : null;
+};
 function roleOfName(name) {
   const kind = placedKindOfName(name);
   return kind ? FACTORY_ROLE_OF_KIND[kind] : "";
 }
 var SEATLESS = new Set(["ended", "parked"]);
+var seatedOf = (agents, kind) => (Array.isArray(agents) ? agents : []).flatMap((agent) => {
+  if (typeof agent !== "object" || agent === null)
+    return [];
+  const {
+    kind: given,
+    name,
+    slot,
+    status
+  } = agent;
+  if (typeof name !== "string" || (isRosterKind(given) ? given : placedKindOfName(name)) !== kind)
+    return [];
+  return SEATLESS.has(String(status)) ? [] : [{ name, slot, starting: status === "starting" }];
+});
+var newestOf = (held) => held.findLast((entry) => !entry.starting)?.name ?? held.at(-1)?.name;
+var dispatcherSeatOf = (agents, slot) => newestOf(seatedOf(agents, "dispatcher").filter((entry) => Number(entry.slot ?? slotOfName(entry.name) ?? 1) === slot));
+var dispatcherOf = (agents, slot) => dispatcherSeatOf(agents, slot) ?? `${getSessionNames().names.dispatcher}${slot === 1 ? "" : "-2"}`;
 
 // scripts/hooks/role.ts
 var MANAGER_ROLES = new Set(["dispatcher", "lead", "manager"]);
@@ -6254,9 +6298,12 @@ function loadNames(environment = process.env) {
 }
 async function registryName(sessionId, environment = process.env) {
   const dir = join3(environment.CLAUDE_CONFIG_DIR || join3(homedir2(), ".claude"), "sessions");
-  for await (const file of new Bun.Glob("*.json").scan(dir)) {
+  for (const file of new Bun.Glob("*.json").scanSync(dir)) {
     try {
-      const entry = await Bun.file(join3(dir, file)).json();
+      const text = readFileSync2(join3(dir, file), "utf8");
+      if (!text.includes(sessionId) && !text.includes("\\"))
+        continue;
+      const entry = JSON.parse(text.replace(/^\uFEFF/, ""));
       if (entry.sessionId === sessionId && typeof entry.name === "string")
         return entry.name;
     } catch {}
@@ -6335,7 +6382,7 @@ function sessionOf(raw) {
 
 // scripts/hooks/shell.ts
 import { AsyncLocalStorage as AsyncLocalStorage2 } from "async_hooks";
-import { lstatSync, readdirSync, readFileSync as readFileSync2, realpathSync, statSync } from "fs";
+import { lstatSync, readdirSync, readFileSync as readFileSync3, realpathSync, statSync } from "fs";
 import { homedir as homedir3 } from "os";
 import { basename, dirname, isAbsolute as isAbsolute2, resolve as resolve2 } from "path";
 var UNKNOWN = "\x00";
@@ -6364,7 +6411,7 @@ function filled(script, mark, value) {
   const count = script.split(mark).length - 1;
   if (deadlines.getStore() !== undefined && script.length + count * value.length > MAX_SCRIPT)
     throw new RangeError("a script too large to read");
-  return script.replaceAll(mark, value);
+  return script.replaceAll(mark, () => value);
 }
 var held2 = (text) => text.value.length > MAX_BYTES ? unknown2(LARGE) : text;
 var BREAK = new Set([" ", "\t", `
@@ -6394,6 +6441,7 @@ var FREES = new Set([`
 `, ";", ";;", "&", "||"]);
 var tokens = 0;
 var freshToken = () => ++tokens;
+var GROUP_LEADS = new Set(["!", "coproc", "do", "elif", "else", "if", "then", "until", "while"]);
 var BODIES = new Set(["do", "elif", "else", "then"]);
 var REPEAT_BODY = new Set(["do", "{"]);
 var MARKERS = new Set([...RESERVED, ...OPENS, ...CLOSES, ...BODIES]);
@@ -6481,6 +6529,9 @@ var PNPM_FLAGS = "-c -r -w -y --aggregate-output --color --fail-if-no-match --ig
 var PNPM_VALUES = "-C -F --changed-files-ignore-pattern --dir --env-file --filter --filter-prod --http-proxy --https-proxy --loglevel --no-proxy --npmrc-auth-file --registry --reporter --state-dir --store-dir --test-pattern --userconfig --workspace-concurrency --workspace-packages";
 var PNPM_DLX = runner(`${PNPM_FLAGS} -v --version`, `${PNPM_VALUES} --allow-build --cpu --libc --os --package`, { folder: "-C --dir", joined: "-c --shell-mode", spec: true });
 var MISE = runner("--deny-all --deny-env --deny-net --deny-read --deny-unix --deny-write --fresh-env --no-deps --raw --secrets-all", "-c -j --allow-env --allow-net --allow-read --allow-unix --allow-write --command --jobs --secrets", { script: "-c --command", tools: true });
+var WATCH = runner("-b -C -c -d -e -f -g -h -p -r -t -v -w -x --beep --chgexit --color --differences --errexit --exec --follow --help --no-color --no-rerun --no-title --no-wrap --precise --version", "-n -q -s --equexit --interval --shotsdir", { always: true });
+var WATCH_EXEC = /^(?:--exec|-[bCcefghprtvw]*x[bCcefghprtvwx]*(?:d.*)?)$/;
+var WATCH_DIFF = /^-[bCcefghprtvwx]*d/;
 var BUN_FLAGS = "-b -i --bun --check --hot --if-present --no-clear-screen --no-exit-on-error --no-install --no-orphans --parallel --sequential --silent --smol --watch --workspaces";
 var BUN_VALUES = "-e -F -p -r --cwd --elide-lines --env-file --eval --filter --import --preload --print --require --shell";
 var DENO = runner("-A -q -r --allow-all --allow-env --allow-ffi --allow-import --allow-net --allow-read --allow-run --allow-scripts --allow-sys --allow-write --cached-only --check --coverage --deny-env --deny-ffi --deny-import --deny-net --deny-read --deny-run --deny-sys --deny-write --env-file --frozen --hmr --inspect --inspect-brk --inspect-wait --lock --no-check --no-clear-screen --no-code-cache --no-config --no-lock --no-npm --no-remote --node-modules-dir --quiet --reload --unsafely-ignore-certificate-errors --unstable --use-env-proxy --v8-flags --vendor --watch", "-c --cert --conditions --config --ext --import-map --location --min-dep-age --node-modules-linker --preload --require --seed --watch-exclude", { spec: true });
@@ -6501,6 +6552,7 @@ var RUNNERS = new Map([
   ["pnpm exec", runner(PNPM_FLAGS, PNPM_VALUES, { folder: "-C --dir", joined: "-c --shell-mode" })],
   ["pnpx", PNPM_DLX],
   ["volta run", runner("--bundled-npm --no-yarn --quiet --verbose", "--env --node --npm --yarn")],
+  ["watch", WATCH],
   ["yarn dlx", runner("-q --quiet", "-p --package", { spec: true })],
   ["yarn exec", runner("", "", { always: true })]
 ]);
@@ -6814,7 +6866,7 @@ function stdinShellOf(cmd, { args, first, name, xargs }) {
       return call && (fed || stdinFed(cmd)) ? sshStdin(cmd, call) : undefined;
     }
     if (name === "." || name === "source" || name === "eval")
-      return fed || name !== "eval" && STDIN_PATHS.has(args[0]?.value ?? "") ? "shell" : undefined;
+      return fed || name !== "eval" && stdinPath(args[0]?.value ?? "") ? "shell" : undefined;
     const family = familyOf(name);
     if (family)
       return fed && interpreted(family, args, xargs) ? "code" : undefined;
@@ -6825,7 +6877,7 @@ function stdinShellOf(cmd, { args, first, name, xargs }) {
     if (fed)
       return "shell";
     const { inline, operand } = shellOperand(args, name);
-    return inline || operand && !STDIN_PATHS.has(operand.value) ? undefined : "shell";
+    return inline || operand && !stdinPath(operand.value) ? undefined : "shell";
   }
   let at = 0;
   for (let w = cmd.words[at];w && !w.quoted; w = cmd.words[at]) {
@@ -6923,7 +6975,7 @@ var familyOf = (name) => {
 };
 function interpreted(family, args, xargs) {
   const filled = (word) => marked(word.value) || !!xargs?.replace && word.value.includes(xargs.replace);
-  const own = (word) => !!word && !filled(word) && !STDIN_PATHS.has(word.value);
+  const own = (word) => !!word && !filled(word) && !stdinPath(word.value);
   const runner = family === FAMILIES.bun || family === FAMILIES.deno;
   const script = (word) => own(word) && (!runner || /\.[cm]?[jt]sx?$/.test(word?.value ?? ""));
   let sub = false;
@@ -7016,6 +7068,22 @@ var REPEATS = new Set(["repeat", "timeout"]);
 var SHELLS = new Set(["bash", "csh", "dash", "fish", "ksh", "sh", "tcsh", "zsh"]);
 var QUOTED_ONE_WORD = /^(?:\$(?:[A-Za-z_]\w*|\d|\{(?:[A-Za-z_]\w*|\d+)(?::?[-+=?][^}@]*|(?:[#%]{1,2}|\/{1,2})[^}]*)?\}|\([\s\S]*\))|`[\s\S]*`)$/;
 var STDIN_PATHS = new Set(["-", "/dev/fd/0", "/dev/stdin", "/proc/self/fd/0"]);
+var plainPath = (value) => value.startsWith("/") ? `/${value.split("/").filter((s) => s && s !== ".").join("/")}` : value;
+var stdinPath = (value, env) => {
+  if (STDIN_PATHS.has(plainPath(value)))
+    return true;
+  if (!env || value.startsWith("/") || marked(value))
+    return false;
+  const folders = places(env).flatMap((e) => e.cwd === undefined ? [] : [e.cwd]);
+  return (folders.length > 0 ? folders : ["/"]).some((dir) => [realFolder(dir), realFolder(resolve2(dir))].some((at) => STDIN_PATHS.has(plainPath(`${at}/${value}`))));
+};
+var realFolder = (dir) => {
+  try {
+    return realpathSync.native(dir);
+  } catch {
+    return dir;
+  }
+};
 var EXPORTS = new Set(["declare", "export", "local", "readonly", "typeset"]);
 var PRINTERS = new Set(["echo", "printf"]);
 var GIT_TAKES = new Set([
@@ -7200,7 +7268,8 @@ var G_WRAPPERS = new Map([
   ["gnice", "nice"],
   ["gnohup", "nohup"],
   ["gstdbuf", "stdbuf"],
-  ["gtimeout", "timeout"]
+  ["gtimeout", "timeout"],
+  ["gxargs", "xargs"]
 ]);
 var program = (value) => {
   const base = basename(value.replace(/^=/, ""));
@@ -7228,12 +7297,14 @@ var UV_TAKES = new Set([
   "--with-editable",
   "--with-requirements"
 ]);
-function decode2(raw) {
+function decode2(raw, ansi = false) {
   return raw.replace(/\\(?:x([\da-fA-F]{1,2})|u([\da-fA-F]{1,4})|U([\da-fA-F]{1,8})|0?([0-7]{1,3})|([\s\S]))/g, (whole, hex, u4, u8, octal, other) => {
     tick();
     const point = hex || u4 || u8 ? Number.parseInt(hex ?? u4 ?? u8 ?? "", 16) : Number.parseInt(octal ?? "", 8);
     if (!Number.isNaN(point))
       return point <= 1114111 ? String.fromCodePoint(point) : whole;
+    if (!ansi && other && `"'?`.includes(other))
+      return whole;
     return ESCAPES[other ?? ""] ?? whole;
   });
 }
@@ -7426,13 +7497,14 @@ function walk(lx, scope, nested, inherit) {
         opens.push(lx.commands.length);
         fedOpens.push(fedOpens.at(-1));
       }
-      for (const w of done.words) {
-        if (w.value !== "{" || w.quoted)
-          break;
+      const lead = done.words.findIndex((w) => w.quoted || w.value !== "{" && !GROUP_LEADS.has(w.value));
+      for (const w of done.words.slice(0, lead < 0 ? undefined : lead)) {
+        if (w.value !== "{")
+          continue;
         opens.push(lx.commands.length);
         fedOpens.push(done.stdin ?? done.braceFed);
       }
-      const called = done.words.find((w) => w.value !== "{" || w.quoted);
+      const called = lead < 0 ? undefined : done.words[lead];
       if (fedOpens.length > 0 && called?.value === "exec" && !called.quoted && done.redirects.length > 0)
         fedOpens[fedOpens.length - 1] = undefined;
       lx.commands.push(done);
@@ -7772,7 +7844,7 @@ function ansi(lx) {
     i += src[i] === "\\" ? 2 : 1;
   const raw = src.slice(lx.i + 2, Math.min(i, src.length));
   lx.i = i + 1;
-  return { value: decode2(raw) };
+  return { value: decode2(raw, true) };
 }
 function dollar(lx, plain = false) {
   tick();
@@ -7815,7 +7887,7 @@ function dollar(lx, plain = false) {
   }
   if (/[\d@*#?$!-]/.test(next)) {
     lx.i += 2;
-    return /\d/.test(next) ? variable(next) : unknown2("a shell variable");
+    return /\d/.test(next) || (next === "@" || next === "*") && lx.known[next] !== undefined ? variable(next) : unknown2("a shell variable");
   }
   lx.i++;
   return { value: "$" };
@@ -7973,9 +8045,10 @@ function xargsOption(xargs, w, next, state) {
     xargs.replace = value?.value || "{}";
   else if (name === "null")
     split("\x00");
-  else if (name === "I" || name === "J")
+  else if (name === "I" || name === "J") {
     xargs.replace = (value ?? next)?.value;
-  else if (name === "a" || name === "arg-file")
+    xargs.appends = name === "J";
+  } else if (name === "a" || name === "arg-file")
     xargs.files = [
       ...xargs.files ?? [],
       ...[value ?? next].filter((file) => file !== undefined).map((file) => ({ chdir: state.chdir, file, moved: state.moved }))
@@ -8029,6 +8102,7 @@ function unwrap(state, inside, budget) {
     }, wrapper, budget));
   };
   let spec = false;
+  let last = inside;
   for (let wrapper = inside;; wrapper = undefined) {
     if (!wrapper) {
       const word = peek();
@@ -8051,6 +8125,7 @@ function unwrap(state, inside, budget) {
       if (wrapper === "xargs")
         state.xargs ??= {};
       take();
+      last = wrapper;
     }
     const runs = RUNNERS.get(wrapper);
     const options = WRAPPERS.get(wrapper) ?? runs;
@@ -8064,6 +8139,8 @@ function unwrap(state, inside, budget) {
         xargsOption(state.xargs ??= {}, w, next(), state);
       if (runs && runs.joined !== true && joinsWords(v, runs.joined))
         joined = true;
+      if (wrapper === "watch" && WATCH_EXEC.test(v))
+        joined = false;
       if (ASSIGN.test(v))
         assign(local, take());
       else if (wrapper === "env" && SPLIT.test(v)) {
@@ -8088,6 +8165,7 @@ function unwrap(state, inside, budget) {
         take();
         state.xargs ??= {};
         state.xargs.replace = v === "-I" || v === "-J" ? take()?.value : attached || "{}";
+        state.xargs.appends = v.startsWith("-J");
       } else if (wrapper === "env" && v === "-") {
         take();
       } else if (folder !== undefined) {
@@ -8105,7 +8183,7 @@ function unwrap(state, inside, budget) {
           assign(local, take());
         break;
       } else if (v.startsWith("-") && v !== "-") {
-        const end = wrapper === "nice" && /^-\d+$/.test(v) ? "own" : marked(v) ? undefined : optionValue(v, options);
+        const end = wrapper === "nice" && /^-\d+$/.test(v) || wrapper === "watch" && WATCH_DIFF.test(v) ? "own" : marked(v) ? undefined : optionValue(v, options);
         if (!end)
           fork(wrapper, 2);
         else if (end === "next" && marked(next()?.value ?? "")) {
@@ -8113,7 +8191,7 @@ function unwrap(state, inside, budget) {
           fork(wrapper, 3);
         }
         rest.length = Math.max(0, rest.length - (end === "next" ? 2 : 1));
-      } else if (runs?.tools && rest.some((r) => !r.quoted && r.value === "--"))
+      } else if (runs?.tools && rest.some((r) => r.value === "--" || namedOption(r.value, runs, runs.script) !== undefined))
         take();
       else
         break;
@@ -8127,9 +8205,10 @@ function unwrap(state, inside, budget) {
       take();
     if (wrapper === "chrt" && /^\d+$/.test(peek()?.value ?? ""))
       take();
-    if (wrapper === "flock" && !peek()?.quoted && FLOCK_SCRIPT.has(peek()?.value ?? "")) {
-      take();
-      const text = take();
+    const lock = wrapper === "flock" ? FLOCK_ATTACHED.exec(peek()?.value ?? "") : null;
+    if (lock) {
+      const w = take();
+      const text = lock[1] ? slice(w, w.value.length - lock[1].length) : take();
       if (text)
         rest.push(text, ...SH_C);
     }
@@ -8137,6 +8216,8 @@ function unwrap(state, inside, budget) {
       take();
   }
   const typed = take();
+  if (!typed && state.xargs && (!state.xargs.replace || state.xargs.appends) && last && last !== "xargs")
+    state.xargs = { ...state.xargs, wrapped: true };
   const first = spec && typed ? packageName(typed) : typed;
   const parsed = {
     also,
@@ -8156,7 +8237,7 @@ var SH_C = [
   { quoted: false, value: "-c" },
   { quoted: false, value: "sh" }
 ];
-var FLOCK_SCRIPT = new Set(["-c", "--command"]);
+var FLOCK_ATTACHED = /^(?:-c|--command(?:=|$))([\s\S]*)$/;
 function namedOption(v, { values }, names) {
   if (!v.startsWith("-") || v === "-" || v === "--")
     return;
@@ -8237,7 +8318,7 @@ function viaRunner(parsed, state, budget) {
     xargs: parsed.xargs && { ...parsed.xargs }
   }, key, budget);
   if (!reading.first)
-    return;
+    return reading.xargs?.wrapped ? { ...reading, via: key } : undefined;
   const file = reading.first.value;
   if (key === "bun run" && (file.includes("/") || SCRIPT_FILE.test(file)))
     return;
@@ -8271,7 +8352,7 @@ function runsScript({ first, via }, env) {
 function packageScripts(path) {
   let text;
   try {
-    text = readFileSync2(path, "utf8");
+    text = readFileSync3(path, "utf8");
   } catch {
     return;
   }
@@ -8281,6 +8362,12 @@ function packageScripts(path) {
   } catch {
     return {};
   }
+}
+function slotWords({ args, name }) {
+  if (name !== "run-slot.sh")
+    return;
+  const at = args.findIndex((a, i) => i > 0 && a.value === "--");
+  return at === -1 ? [] : args.slice(at + 1);
 }
 function shellSlot(args, shell) {
   const { inline, operand } = shellOperand(args, shell);
@@ -8788,7 +8875,7 @@ async function examine(cmd, env, visit, builtins) {
     ...resolving,
     ...prior,
     ...vanished,
-    ...await xargsFilled(cmd, [primary, ...others], env)
+    ...await xargsFilled(cmd, [primary, ...others].map((p) => p.xargs), env)
   ];
   const before = others.length > 0 || expanded.length > 0 ? apart(env) : env;
   const verdict = await examineReading(cmd, primary, env, visit, builtins);
@@ -8856,11 +8943,11 @@ function unreadCommand(cmd, parsed, resolving) {
 }
 function stdinScript({ args, name }) {
   if (name === "." || name === "source")
-    return STDIN_PATHS.has(args[0]?.value ?? "");
+    return stdinPath(args[0]?.value ?? "");
   if (!SHELLS.has(name))
     return false;
   const { inline, operand } = shellOperand(args, name);
-  return !operand || !inline && STDIN_PATHS.has(operand.value);
+  return !operand || !inline && stdinPath(operand.value);
 }
 async function argFile({ chdir, file, moved }, cmd, env) {
   if (file.procs)
@@ -8878,14 +8965,8 @@ var itemsOf = (fed, split) => {
 `), ...fed.value.split(/\s+/)];
   return [fed.value, ...fed.value.split(split)];
 };
-async function xargsFilled(cmd, parsed, env) {
-  const filled = new Map;
-  for (const [word, replace] of parsed.flatMap((p) => p.xargs?.filled ?? []))
-    filled.set(word, [...new Set([...filled.get(word) ?? [], replace])]);
-  if (filled.size === 0)
-    return [];
-  const xargs = parsed.map((p) => p.xargs);
-  const files = xargs.flatMap((x) => x?.files ?? []).filter((f) => !STDIN_PATHS.has(f.file.value));
+async function xargsTexts(cmd, xargs, env) {
+  const files = xargs.flatMap((x) => x?.files ?? []).filter((f) => !stdinPath(f.file.value));
   const splits = [null, ...new Set(xargs.flatMap((x) => x?.delimiters ?? []))];
   const inputs = [
     await stdinOf(cmd, env),
@@ -8902,16 +8983,30 @@ async function xargsFilled(cmd, parsed, env) {
     if (raw?.some((text) => /["'\\]/.test(text)))
       texts.add(undefined);
   }
+  return texts;
+}
+async function xargsFilled(cmd, xargs, env) {
+  const filled = new Map;
+  for (const [word, replace] of xargs.flatMap((x) => x?.filled ?? []))
+    filled.set(word, [...new Set([...filled.get(word) ?? [], replace])]);
+  const wrapped = xargs.some((x) => x?.wrapped);
+  if (filled.size === 0 && !wrapped)
+    return [];
+  const texts = await xargsTexts(cmd, xargs, env);
+  const wordsOf = (value) => value.split(/\s+/).filter(Boolean).map((value) => ({ quoted: false, value }));
   const fill = (text) => ({
     ...cmd,
-    words: cmd.words.flatMap((w) => {
-      const held = filled.get(w);
-      if (!held)
-        return [w];
-      if (text === undefined)
-        return [{ ...w, ...unknown2(`the program xargs puts in place of ${held.join(" or ")}`) }];
-      return held.reduce((value, replace) => value.replaceAll(replace, text), w.value).split(/\s+/).filter(Boolean).map((value) => ({ quoted: false, value }));
-    })
+    words: [
+      ...cmd.words.flatMap((w) => {
+        const held = filled.get(w);
+        if (!held)
+          return [w];
+        if (text === undefined)
+          return [{ ...w, ...unknown2(`the program xargs puts in place of ${held.join(" or ")}`) }];
+        return wordsOf(held.reduce((value, replace) => value.replaceAll(replace, () => text), w.value));
+      }),
+      ...!wrapped ? [] : text === undefined ? [{ quoted: false, ...unknown2("the program xargs hands its wrapper") }] : wordsOf(text)
+    ]
   });
   return [...texts].map(fill);
 }
@@ -9151,7 +9246,7 @@ async function examineReading(cmd, parsed, env, visit, builtins) {
       verdict = await visit(cmd, parsed, here);
   } else if (SHELLS.has(name))
     verdict = (here.visitShells ? await visit(cmd, parsed, here) : undefined) ?? await nested(cmd, env, () => shell(name, args, cmd, here, visit, builtins, parsed.xargs));
-  else if ((name === "source" || name === ".") && (args[0]?.procs || STDIN_PATHS.has(args[0]?.value ?? ""))) {
+  else if ((name === "source" || name === ".") && (args[0]?.procs || stdinPath(args[0]?.value ?? "", here))) {
     const scripts = await scriptOf(args[0], cmd, here);
     verdict = scripts[0].unknown ? await visit(cmd, parsed, here) : undefined;
     for (const script of verdict ? [] : scripts) {
@@ -9428,8 +9523,10 @@ function isFolder(path) {
 }
 var SHELL_TAKES = new Set(["-o", "+o", "--init-file", "--rcfile"]);
 var BASH_TAKES = new Set([...SHELL_TAKES, "-O", "+O"]);
+var ZSH_TAKES = new Set([...SHELL_TAKES, "--emulate"]);
+var takesOf = (shell) => shell === "bash" || shell === "sh" ? BASH_TAKES : shell === "zsh" ? ZSH_TAKES : SHELL_TAKES;
 function noExec(args, shell) {
-  const takes = shell === "bash" || shell === "sh" ? BASH_TAKES : SHELL_TAKES;
+  const takes = takesOf(shell);
   let set = false;
   for (const { value } of args) {
     if (/^[-+][A-Za-z]*[oO]/.test(value) || value.startsWith("--") && value !== "--")
@@ -9442,15 +9539,20 @@ function noExec(args, shell) {
   return set;
 }
 function shellOperand(args, shell) {
-  const takes = shell === "bash" || shell === "sh" ? BASH_TAKES : SHELL_TAKES;
+  const takes = takesOf(shell);
+  const valued = [...takes].filter((t) => t.length === 2).map((t) => t[1]);
   let inline = false;
   for (let k = 0;k < args.length; k++) {
     const v = args[k].value;
     if (takes.has(v))
       k++;
-    else if (/^[-+][A-Za-z0-9]+$/.test(v))
-      inline ||= v.startsWith("-") && v.includes("c");
-    else if (!v.startsWith("--"))
+    else if (/^[-+][A-Za-z0-9]+$/.test(v)) {
+      const at = [...v.slice(1)].findIndex((ch) => valued.includes(ch));
+      const flags = at < 0 ? v : v.slice(0, at + 1);
+      inline ||= v.startsWith("-") && flags.includes("c");
+      if (at === v.length - 2)
+        k++;
+    } else if (!v.startsWith("--"))
       return { inline, operand: args[k] };
   }
   return { inline };
@@ -9463,12 +9565,26 @@ async function shell(name, args, cmd, env, visit, builtins, xargs) {
     return;
   const { inline, operand } = shellOperand(args, name);
   if (operand && inline) {
-    let script = operand.value;
-    if (xargs?.replace && script.includes(xargs.replace)) {
-      const fed = await stdinOf(cmd, env);
-      script = filled(script, xargs.replace, fed.unknown ? UNKNOWN : fed.value.trim());
+    const binds = binder(name, args);
+    const script = spelled(binds, operand.value);
+    const after = args.slice(args.indexOf(operand) + 1);
+    const { appends, replace } = xargs ?? {};
+    if (!replace || ![operand, ...after].some((w) => w.value.includes(replace))) {
+      const added = !!xargs && (!replace || !!appends);
+      const inner = withPositionals(binds, cmd, env, script, after, (value) => value, added);
+      return run2(lexScript(script, inner), inner, visit, builtins);
     }
-    return run2(lexScript(script, env), subshell(env), visit, builtins);
+    const bound = !appends ? after.length : operand.value.includes(replace) ? 0 : after.findIndex((w) => w.value.includes(replace));
+    const texts = new Set([...await xargsTexts(cmd, [xargs], env)].map((text) => text ?? UNKNOWN));
+    for (const text of texts.size > 0 ? texts : [""]) {
+      const body = filled(script, replace, text);
+      const inner = withPositionals(binds, cmd, env, body, after, (value) => filled(value, replace, text), !!appends, bound);
+      const lexed = lexScript(body, inner);
+      const verdict = await run2(lexed, inner, visit, builtins);
+      if (verdict)
+        return verdict;
+    }
+    return;
   }
   for (const script of await scriptOf(operand, cmd, env)) {
     const text = known(script);
@@ -9477,10 +9593,80 @@ async function shell(name, args, cmd, env, visit, builtins, xargs) {
       return verdict;
   }
 }
+var DIGIT_PARAMETERS = ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9"];
+var KEEPS_POSITIONALS = new Set([
+  "[",
+  "cat",
+  "cd",
+  "cp",
+  "echo",
+  "false",
+  "git",
+  "grep",
+  "head",
+  "ls",
+  "mkdir",
+  "mv",
+  "printf",
+  "pwd",
+  "rm",
+  "tail",
+  "tee",
+  "test",
+  "touch",
+  "true",
+  "wc"
+]);
+var NUMBERS_FROM_ZERO = new Set(["bash", "dash", "ksh", "sh", "zsh"]);
+var FISH_SPELLINGS = [
+  [/\$argv\[([1-9])\]/g, (_, n) => `\${${n}}`],
+  [/\$argv(?![\w[])/g, () => "$@"]
+];
+var binder = (name, args) => name !== "fish" || args[0]?.value === "-c" && !args.slice(2).some((w) => w.value.startsWith("-")) ? name : "";
+var spelled = (name, script) => name === "fish" ? FISH_SPELLINGS.reduce((text, [from, to]) => text.replace(from, (...m) => to(...m)), script) : script;
+function bindable(name, cmd, env, script, values) {
+  const known = { ...env.known };
+  for (const key of [...DIGIT_PARAMETERS, "@", "*"])
+    delete known[key];
+  const setsIFS = env.vars.has("IFS") || cmd.words.some((w) => /^IFS\+?=/.test(w.value));
+  return (NUMBERS_FROM_ZERO.has(name) || name === "fish") && !setsIFS && !script.includes(UNKNOWN) && !values.some((v) => SPLITS.test(v)) && !movesPositionals(script, { ...env, known });
+}
+var MOVING_ASSIGNMENT = /^(?:argv|BASH_ARGV0|\d+)(?:\[[^\]]*\])?\+?=/;
+var MAY_SET_POSITIONALS = /\$\{[\s|~=^]|\$\{[^}]*=|\bargv\b|BASH_ARGV|\bIFS\b|(?<!\$)(?<!\$\()\(/;
+var SPLITS = /[\s*?[{]/;
+function movesPositionals(script, env) {
+  if (MAY_SET_POSITIONALS.test(script.replace(/["'\\]/g, "")))
+    return true;
+  const all = (list) => list.flatMap((c) => [c, ...all(c.inner?.() ?? [])]);
+  return all(lexScript(script, env).commands).some((c) => {
+    const lead = c.words.find((w) => w.quoted || !RESERVED.has(w.value));
+    if (lead && !lead.quoted && lead.value === "function")
+      return true;
+    if (c.words.some((w) => MOVING_ASSIGNMENT.test(w.value)))
+      return true;
+    const setsVariable = (args) => args.some((a) => /^-[^-]*v/.test(a.value));
+    return readings(parse3(c)).some(({ args, name }) => name !== "" && (!KEEPS_POSITIONALS.has(name) || name === "printf" && setsVariable(args)));
+  });
+}
+function withPositionals(name, cmd, env, script, after, fill, appended, bound = after.length) {
+  const known = { ...env.known };
+  for (const key of [...DIGIT_PARAMETERS, "@", "*"])
+    delete known[key];
+  const first = name === "fish" ? 1 : 0;
+  const values = after.slice(0, Math.min(bound, DIGIT_PARAMETERS.length - first)).map((w) => fill(w.value));
+  if (bindable(name, cmd, env, script, values)) {
+    for (const [k, v] of values.entries())
+      known[DIGIT_PARAMETERS[k + first]] = v;
+    const oneWord = after.length === 2 - first;
+    if (oneWord && !appended)
+      known["@"] = known["*"] = known["1"];
+  }
+  return { ...subshell(env), known };
+}
 var known = (script) => script.value.replaceAll(UNKNOWN, `
 `);
 async function scriptOf(operand, cmd, env) {
-  const scripts = !operand || STDIN_PATHS.has(operand.value) ? await scriptStdin(cmd, env) : [operand.procs ? await outputs(operand.procs, env) : unknown2("a script file")];
+  const scripts = !operand || stdinPath(operand.value, env) ? await scriptStdin(cmd, env) : [operand.procs ? await outputs(operand.procs, env) : unknown2("a script file")];
   if (deadlines.getStore() !== undefined && scripts.some((s) => s.unknown === LARGE))
     throw new RangeError(LARGE);
   return scripts;
@@ -9492,7 +9678,7 @@ async function record2(cmd, name, args, env) {
   for (const r of cmd.redirects) {
     if (r.op !== ">" && r.op !== ">>" && r.op !== ">|")
       continue;
-    const path = r.target && pathOf(r.target, env);
+    const path = r.target && pathOf(env.hold?.(r.target, cmd, env) ?? r.target, env);
     if (!path)
       continue;
     const stdout = r.fd === "" || r.fd === "1" || r.fd === "&";
@@ -9504,7 +9690,7 @@ async function record2(cmd, name, args, env) {
   const input = await stdinOf(cmd, env);
   const append = args.some((a) => a.value === "-a" || a.value === "--append");
   for (const a of args) {
-    const path = a.value.startsWith("-") ? undefined : pathOf(a, env);
+    const path = a.value.startsWith("-") ? undefined : pathOf(env.hold?.(a, cmd, env) ?? a, env);
     if (path)
       env.files.set(path, held2(append ? join4([await existing(path, env), input]) : input));
   }
@@ -9547,8 +9733,12 @@ async function outputOf(cmd, env) {
   const hidden = values.find((v) => v.unknown);
   if (hidden)
     return hidden;
-  if (name === "printf")
-    return { value: printf(values.slice(values[0]?.value === "--" ? 1 : 0).map((v) => v.value)) };
+  if (name === "printf") {
+    const words = values.slice(values[0]?.value === "--" ? 1 : 0).map((v) => v.value);
+    if (/(?<!\\)(?:\\\\)*\\["'?]/.test(words[0] ?? ""))
+      return unknown2("a printf format zsh and bash read apart");
+    return { value: printf(words) };
+  }
   let k = 0;
   while (k < values.length && /^-[neE]+$/.test(values[k].value))
     k++;
@@ -9988,7 +10178,7 @@ async function check(raw, environment = process.env) {
 }
 
 // packages/scripts/src/playground/setting.ts
-import { resolve as resolve3 } from "path";
+import { join as join6, resolve as resolve3 } from "path";
 
 // packages/settings/src/accounts.ts
 var email2 = string2().email();
@@ -10021,10 +10211,33 @@ var accountSettings = defineSettings({
     description: "The accounts the factory spends, any number of each provider: a Claude row by its email, in the order the login flip reads them, with its plan's end or billing day, whether the near-limit marks count it, whether it is the owner's own (own, spent at a fifth of its share unless it resets within a day), the time until which no new session starts on it (parkedUntil), and its week's reset; a GLM row (provider glm) by its label, the Keychain item its key is kept under.",
     schema: array(account).refine((rows) => new Set(rows.map((row) => `${providerOf(row)}:${accountKey(row)}`)).size === rows.length, "each account is listed once")
   },
+  "usage.askMoveMinutes": {
+    default: 15,
+    description: "The minutes ops-session-resume waits on the owner's answer to its ask to move a composer session off a full account, before it moves the session anyway, its conversation kept; a Deny holds it on its reset.",
+    schema: number2().int().min(1)
+  },
   "usage.keychainService": {
     default: "playground-claude-oauth",
     description: "The macOS Keychain service each account's long-lived token is kept under, one item an account by its email: spawn.sh's --account and the usage probes read it.",
     schema: string2().regex(/^[A-Za-z0-9._-]+$/, "a Keychain service name")
+  },
+  "usage.moveAtPercent": {
+    default: 99,
+    description: "The use, in percent of a 5-hour or week window, at which ops-session-resume counts an account full and moves the sessions on it to the account with room.",
+    schema: number2().int().min(1).max(100)
+  },
+  "usage.pinnedKinds": {
+    default: ["dispatcher"],
+    description: "The session kinds ops-session-resume keeps on the account the other sessions do not use, while that account has room and answers a 1-token call; while usage.startPolicy stands, its account is that side too, and a pinned session moves to it only off a held account.",
+    schema: array(string2().min(1))
+  },
+  "usage.startPolicy": {
+    default: "",
+    description: "The account ops-session-resume writes as the workers' and the dispatcher's side at each pass until its end (until), over the side it kept, while no usage limit holds the account, so a bare start and an ended checker's resume line take it; empty for none.",
+    schema: union([
+      strictObject({ account: email2, until: string2().datetime({ offset: true }) }),
+      literal("")
+    ])
   },
   "usage.switchAccount": {
     default: "",
@@ -10207,7 +10420,7 @@ var JOBS = {
     ]
   },
   "ops-session-resume": launchd("ops-session-resume", {
-    description: "Queues a carry-on line for each factory session once its usage limit resets.",
+    description: "Moves each factory session off an account a usage limit holds to the next account with room, and queues a carry-on line for each one whose limit resets.",
     schedule: { every: 60 }
   }),
   "ops-sweep": terminal("ops-sweep", bunJob("ops-sweep"), {
@@ -10215,7 +10428,7 @@ var JOBS = {
     schedule: { every: 300 }
   }),
   "ops-tick": launchd("ops-tick", {
-    description: "The factory's timed beats: the roll gate, the tick, the usage-limit watch and the sweeps.",
+    description: "The factory's timed beats: the roll gate, the tick and the sweeps.",
     schedule: { every: 60 }
   }),
   "ops-tunnel": terminal("ops-tunnel", `${bunJob("ops-tunnel")} --data {data}`, {
@@ -10270,6 +10483,11 @@ var factorySettings = defineSettings({
     description: "The archive repository: a link to it is private history, so the trace ratchet counts it and no-public-leak refuses it in a public write.",
     schema: repo
   },
+  "factory.deployDomains": {
+    default: [],
+    description: "The domains the factory's Vercel projects serve from: no-raw-vercel passes a deploy's app setting that names a host in one of them or a subdomain, beside PostHog's, and refuses every other host.",
+    schema: array(string2().regex(/^[a-z0-9-]+(?:\.[a-z0-9-]+)+$/, "a domain, lowercase"))
+  },
   "factory.publicRepo": {
     default: "",
     description: "The public repository, or a list of them, the checkout's origin when unset: no-public-leak refuses a write to one that holds private text, and the trace ratchet reads past each one's own name.",
@@ -10300,13 +10518,18 @@ var gateSettings = defineSettings({
   },
   "gates.reviewReserve": {
     default: 0.125,
-    description: "The share of the load gate's line a small worker keeps back for reviewers and testers, so a held review starts first; set it under gates.smallReserve, or a small worker's line falls below a medium one's.",
+    description: "The share of the load gate's line a small worker keeps back for reviewers and testers, so a held review starts first; keep gates.smallLoadMult times one less it over one less gates.smallReserve, or a small worker's line falls below a medium one's.",
     schema: number2().min(0).lt(1)
   },
   "gates.sessionCap": {
     default: 0,
     description: "The live workers, reviewers and testers in the roster a new one starts under, so the floor keeps to the cap the factory runs to; 0 caps nothing.",
     schema: number2().int().min(0)
+  },
+  "gates.smallLoadMult": {
+    default: 2.2,
+    description: "The multiple of the cores a small start's load line sits at, since a small start adds tokens rather than CPU while every heavy run queues in run-slot; medium and big starts keep the cores' own line.",
+    schema: number2().positive()
   },
   "gates.smallReserve": {
     default: 0.25,
@@ -10345,7 +10568,13 @@ var modelSettings = defineSettings({
     schema: id
   },
   "models.claude": {
-    default: ["claude-opus-5-5", "claude-fable-5-1", "claude-sonnet-5-5", "claude-haiku-5-5"],
+    default: [
+      "claude-opus-5-5",
+      "claude-fable-5-2",
+      "claude-fable-5-1",
+      "claude-sonnet-5-5",
+      "claude-haiku-5-5"
+    ],
     description: "The Claude models spawn.sh and playground add take with --model.",
     schema: array(id).min(1)
   },
@@ -10478,6 +10707,36 @@ var pathsSettings = defineSettings({
     default: ["{data}", "{checkout}", "~/models"],
     description: "The folders the factory may put things in, each an absolute path, a ~/ path, {data} (the data folder) or {checkout} (the Playground clone): the machine record's daily check names a new path outside them as misplaced.",
     schema: array(string2().regex(/^(?:\/.+|~\/.+|\{data\}|\{checkout\})$/, "a path, {data} or {checkout}")).min(1)
+  }
+});
+// packages/settings/src/pr-board.ts
+var repo2 = string2().regex(/^[A-Za-z0-9-]+\/[A-Za-z0-9._-]+$/, "a repo as owner/name");
+var pr = string2().regex(/^[A-Za-z0-9-]+\/[A-Za-z0-9._-]+#\d+$/, "a PR as owner/name#number");
+var prBoardSettings = defineSettings({
+  "prBoard.card": {
+    default: "",
+    description: "The Inbox card the pr-board skill edits in place with the board; empty, its render prints the board and edits nothing.",
+    schema: union([literal(""), uuid2()])
+  },
+  "prBoard.later": {
+    default: [],
+    description: "PRs the board lists under later with \uD83D\uDCA4, as owner/name#number, out of the ready line and the ETA lines.",
+    schema: array(pr)
+  },
+  "prBoard.never": {
+    default: [],
+    description: "PRs the board lists under do not merge with \uD83D\uDEAB, as owner/name#number, out of the ready line and the ETA lines.",
+    schema: array(pr)
+  },
+  "prBoard.order": {
+    default: [],
+    description: "PRs in the order they should merge, as owner/name#number; the board lists the live ones together as a tree in that order, each after the first under it with a tree line (\u251C or \u2514), closing up once one merges or closes.",
+    schema: array(pr)
+  },
+  "prBoard.repos": {
+    default: [],
+    description: "The repos the board lists first, in this order, with every author's open PR, whose rows wait on a review and a tester and whose merges and ships the notes name; the gh account's own PRs in other repos follow.",
+    schema: array(repo2)
   }
 });
 // packages/settings/src/rules.ts
@@ -10643,6 +10902,16 @@ var slotSettings = defineSettings({
     default: [],
     description: "The ops folders of other factories on this machine, each an absolute path: run-slot counts each live holder of their run slots against this factory's load units, and spawn.sh's load gate counts their starts beside its own, both reading only.",
     schema: array(string2().regex(/^\/.+/, "an absolute path"))
+  },
+  "slots.playgroundRuns": {
+    default: 2,
+    description: "How many heavy Playground runs (a run for this repo's own work, by its session's roster entry and the folder it names) hold one of run-slot's CPU slots at once: a run past it waits in the queue, while an org's or ZeroStarter's run starts beside them.",
+    schema: number2().int().min(1).max(4)
+  },
+  "slots.windowJob": {
+    default: "",
+    description: "The jobs.json row whose config.hours and daysOff hold an org's window, empty for none: while it stands, run-slot keeps an org's runs a free lane and spawn.sh gives a start in an org's checkout the priority path, though not focus.",
+    schema: string2().regex(/^(?:[a-z0-9][a-z0-9-]*)?$/, "a job's name, or empty")
   }
 });
 // packages/settings/src/whatsapp.ts
@@ -10726,6 +10995,44 @@ var factoryRepo = (settings, checkout = CHECKOUT) => factorySettings.get(setting
 if (false)
   ;
 
+// packages/scripts/src/stuck-alert.ts
+import { appendFile, mkdir, readdir } from "fs/promises";
+import { join as join7 } from "path";
+var HEAD_BYTES = 64 * 1024;
+var TAIL_BYTES = 256 * 1024;
+var META = new Set(["description", "run_in_background", "timeout"]);
+var rosterAgents = async (environment) => {
+  const roster = await Bun.file(join7(dataDir(environment), "roster.json")).json().catch(() => null);
+  return Array.isArray(roster?.agents) ? roster.agents : [];
+};
+async function liveNames(environment) {
+  const dir = join7(configDirOf(environment), "sessions");
+  const live = new Map;
+  for (const file of await readdir(dir).catch(() => [])) {
+    if (!file.endsWith(".json"))
+      continue;
+    try {
+      const entry = await Bun.file(join7(dir, file)).json();
+      if (typeof entry.name !== "string" || typeof entry.sessionId !== "string")
+        continue;
+      if (typeof entry.pid !== "number")
+        continue;
+      process.kill(entry.pid, 0);
+      live.set(entry.name, { pid: entry.pid, sessionId: entry.sessionId });
+    } catch {}
+  }
+  return live;
+}
+async function queueLine(environment, job, to, text, now = new Date) {
+  const outbox = join7(dataDir(environment), "ops", "outbox");
+  await mkdir(outbox, { recursive: true });
+  const at = now.toISOString().replace(/\.\d{3}Z$/, "Z");
+  await appendFile(join7(outbox, `ops-${job}.jsonl`), `${JSON.stringify({ at, job, text, to })}
+`);
+}
+var WAITER_GRACE_MS = 5 * 60000;
+if (false) {}
+
 // scripts/hooks/no-protected-push.ts
 var PROTECTED = new Set(["canary", "main"]);
 var PUSH_TAKES = new Set([
@@ -10790,6 +11097,7 @@ var GIT_KEEPS_HEAD = new Set([
 ]);
 var ROUTE = "canary takes a pull request only through bun run pr:merge <n> or merge-on-ready, and main moves only through the release skill's ship:merge.";
 var FIX = "Push your work branch as a call of its own, a bare git push from it or git push origin HEAD:<branch>, then land it through its pull request.";
+var GUARD_FIX = "main's and canary's names, their protection and the repository's rulesets are the owner's to change: send the change up the chain for an Inbox decision.";
 var git = (dir, args) => {
   const out = Bun.spawnSync(["git", "-C", dir, ...args], {
     env: { ...process.env, GIT_OPTIONAL_LOCKS: "0" },
@@ -10805,6 +11113,7 @@ function branchOf(name) {
   const bare = name.replace(/^(?:refs\/)?heads\//, "");
   return bare.startsWith("refs/") ? undefined : bare.toLowerCase();
 }
+var checkedOut = (dir) => lines(git(dir, ["symbolic-ref", "--short", "-q", "HEAD"]))[0];
 function writes(rest, dir, settled) {
   const { flags, positionals } = parseFlags(rest, PUSH_TAKES);
   const odd = flags.find((f) => !PLAIN2.has(f.name) && !["--tags", "--delete", "-d"].includes(f.name));
@@ -10820,7 +11129,7 @@ function writes(rest, dir, settled) {
         names: [],
         unread: "it pushes the checked-out branch, which this call may switch before the push runs"
       };
-    const branch = lines(git(dir, ["symbolic-ref", "--short", "-q", "HEAD"]))[0];
+    const branch = checkedOut(dir);
     return { branch, names: branch ? [branch.toLowerCase()] : [] };
   };
   if (specs.length === 0) {
@@ -10923,6 +11232,7 @@ function signingOff(environment) {
   }
   return Object.keys(environment).filter(gitVariable).every((name) => expected.has(name));
 }
+var carries = (parsed, env) => [...parsed.local.keys(), ...env.vars.keys()].some(gitVariable) || !signingOff(env.process) && Object.keys(env.process).some(gitVariable);
 function aliasOf(sub, args, dir) {
   if (builtin(sub))
     return false;
@@ -10937,7 +11247,7 @@ function judge(args, parsed, env, factory, settled) {
   if (!sub)
     return;
   const { carried: optioned, dir } = globals(args, env);
-  const carried = optioned || [...parsed.local.keys(), ...env.vars.keys()].some(gitVariable) || !signingOff(env.process) && Object.keys(env.process).some(gitVariable);
+  const carried = optioned || carries(parsed, env);
   if (sub.value !== "push") {
     const other = sub.value === "send-pack" || sub.value === "subtree" && rest[0]?.value === "push";
     const alias = other || marked(sub.value) ? undefined : aliasOf(sub.value, args, dir);
@@ -10978,8 +11288,103 @@ var MERGE_TAKES = new Set([
   "--subject"
 ]);
 var MERGE_FIX = "Land it with bun run pr:merge <n>, or let merge-on-ready land it.";
+var READY_FIX = 'Mark it ready with bun run --cwd "$PLAYGROUND_REPO" pr:ready <n> -R <owner/repo>, which marks it only once every review thread is resolved and, where the base branch holds .coderabbit.yaml, CodeRabbit has reviewed the head.';
+var READY_PASSES = new Set(["--help", "--undo", "-h"]);
+var readyPasses = (rest) => {
+  const end = rest.findIndex((w) => w.value === "--");
+  const flags = end === -1 ? rest : rest.slice(0, end);
+  if (flags.some((w) => unreadable(w) || /^(?:--undo|--help|-h)=/.test(w.value)))
+    return false;
+  return flags.some((w) => READY_PASSES.has(w.value));
+};
 var BUILDER_FORM = "The Builder alone merges by hand, as gh pr merge <n> --squash --body-file <file> --match-head-commit <head> in a call that names no role variable and sources no file, the body passed by file since its text counts as the call's.";
 var UNREAD_FIX = "Spell the query file's path or the endpoint out literally, with no shell variable or substitution, or put the query inline in single quotes, and a read, a thread reply or a resolve runs.";
+var XARGS_API_FIX = "Spell each write's endpoint out, one gh api call per item, as gh api repos/<owner>/<repo>/issues/5/comments -f body=x; gh api repos/<owner>/<repo>/issues/6/comments -f body=x, since a loop's variable in a write's endpoint is refused too; a read runs with -I's string inside its typed endpoint, as xargs -I{} gh api repos/<owner>/<repo>/pulls/{}. Merge through bun run pr:merge <n>, and move a branch with git push.";
+var PINNED_FLAGS = new Set([
+  "--body-file",
+  "--match-head-commit",
+  "--repo",
+  "--squash",
+  "-F",
+  "-R",
+  "-s"
+]);
+var API_WRITES = [
+  ["DELETE", /^git\/refs\/heads\/.+$/],
+  ["DELETE", /^issues\/\d+\/labels\/.+$/],
+  ["DELETE", /^issues\/comments\/\d+$/],
+  ["PATCH", /^issues\/\d+$/],
+  ["PATCH", /^issues\/comments\/\d+$/],
+  ["PATCH", /^pulls\/\d+$/],
+  ["PATCH", /^pulls\/comments\/\d+$/],
+  ["POST", /^actions\/runs\/\d+\/(?:approve|cancel|force-cancel)$/],
+  ["POST", /^git\/refs$/],
+  ["POST", /^issues$/],
+  ["POST", /^issues\/\d+\/comments$/],
+  ["POST", /^issues\/\d+\/labels$/],
+  ["POST", /^pulls$/],
+  ["POST", /^pulls\/\d+\/comments$/],
+  ["POST", /^pulls\/\d+\/comments\/\d+\/replies$/],
+  ["POST", /^pulls\/\d+\/reviews$/]
+];
+var MUTATIONS = new Set([
+  "addDiscussionComment",
+  "addPullRequestReviewThreadReply",
+  "dequeuePullRequest",
+  "minimizeComment",
+  "resolveReviewThread"
+]);
+var ADD_ROUTE = "To allow it, a PR adds its line to that list, and the line goes to your lead as a gated line for the dispatcher's ruling.";
+var XARGS_WORD_FIX = "xargs may add words past the call, such as -X DELETE with fields, so its method is one the hook cannot read. Put the replace string inside the endpoint, as xargs -I{} gh api repos/<owner>/<repo>/pulls/{}, where it adds no word, or call gh api once per line in a shell loop, as while read n; do gh api repos/<owner>/<repo>/pulls/$n; done < list.";
+var METHOD_FIX = "Type the method as a word of its own, as -X POST, and the list judges it.";
+var RUNNERS2 = new Set(["op", "uv"]);
+var NAMERS = new Set(["egrep", "fgrep", "grep", "wc"]);
+var pager = (word) => word.startsWith("--pag");
+var SEARCHERS = new Map([
+  ["ack", pager],
+  ["ag", pager],
+  ["rg", (word) => word === "--pre" || word.startsWith("--pre=")]
+]);
+var gateRefusal = (name) => `no-protected-push hook refuses this gh call: under xargs gh runs past ${name}, a program the hook does not follow, so it gets no reading of the input and runs there only as a literal read, as xargs -I{} ${name} gh api repos/<owner>/<repo>/pulls/5, with no method but GET, no placeholder or replace string and no field or input. Run gh under xargs itself, past a program the hook follows, or type each call.`;
+var READ_FLAGS = new Map([
+  ["--cache", true],
+  ["--include", false],
+  ["--jq", true],
+  ["--paginate", false],
+  ["--silent", false],
+  ["--slurp", false],
+  ["--template", true],
+  ["-i", false],
+  ["-q", true],
+  ["-t", true]
+]);
+function literalRead(after, xargs) {
+  if (!xargs.replace || xargs.appends || after[0]?.value !== "api")
+    return false;
+  const strings = [xargs.replace, ...xargs.outer ?? []].filter((s) => !!s);
+  if (after.some((w) => strings.some((s) => w.value.includes(s))))
+    return false;
+  let endpoint;
+  for (let k = 1;k < after.length; k++) {
+    const w = after[k];
+    if (/^(?:-X|--method)$/.test(w.value) && after[k + 1]?.value === "GET")
+      k++;
+    else if (w.value === "-XGET" || w.value === "--method=GET")
+      continue;
+    else if (READ_FLAGS.has(w.value))
+      k += READ_FLAGS.get(w.value) ? 1 : 0;
+    else if (/^--(?:cache|jq|template)=/.test(w.value))
+      continue;
+    else if (w.value.startsWith("-") || endpoint)
+      return false;
+    else
+      endpoint = w;
+  }
+  return !!endpoint && !unreadable(endpoint) && !/[{}$`]|^:|\/:/.test(endpoint.value);
+}
+var FIELD_FLAGS = new Set(["--field", "--raw-field", "-F", "-f"]);
+var OFF_LIST = /runs the mutation (\w+), which is not on/;
+var TELL_MS = 1000;
 var named = (repo, factory) => !!repo && `${repo.owner}/${repo.repo}`.toLowerCase() === factory;
 var mayBe = (repos, factory) => !factory || repos.some((repo) => repo === undefined || named(repo, factory));
 var GH_DEFAULT = (env, local) => env.cwd || local.has("GH_REPO") || env.vars.has("GH_REPO") || env.process.GH_REPO ? implicitRepos(env, local) : [undefined];
@@ -10987,6 +11392,8 @@ function judgeTool(tool, input, factory) {
   const [, server, name] = MCP_TOOL2.exec(tool) ?? [];
   if (!server || !name || !/github/i.test(server))
     return;
+  if (name === "update_pull_request" && input.draft === false)
+    return `no-protected-push hook refuses ${tool}: it marks a pull request ready for review. ${READY_FIX}`;
   if (name !== "merge_pull_request" && !FILE_TOOLS.has(name))
     return;
   const { branch, owner, repo } = input;
@@ -11006,7 +11413,7 @@ function judgeTool(tool, input, factory) {
   const what = typeof branch === "string" && branch !== "" ? branch : "the default branch, canary";
   return `no-protected-push hook refuses ${tool}: it writes ${what} of ${place}. ${ROUTE} ${FIX}`;
 }
-async function judgeMerge(rest, repos, parsed, env, factory, builder, command) {
+async function judgeMerge(rest, repos, parsed, env, factory, builder, command, xargsUnread) {
   const { flags, positionals } = parseFlags(rest, MERGE_TAKES);
   if (flags.some((f) => f.name === "--help" || f.name === "-h"))
     return;
@@ -11017,17 +11424,77 @@ async function judgeMerge(rest, repos, parsed, env, factory, builder, command) {
   const [target] = positionals;
   const url = target && !unreadable(target) ? /github\.com\/([^/\s]+)\/([^/\s]+)\/pull\//i.exec(target.value) : null;
   const candidates = url ? [{ owner: url[1], repo: url[2] }] : given.length > 0 ? [repoOf(given.at(-1))] : GH_DEFAULT(env, parsed.local);
-  if (target && unreadable(target))
+  if (target && unreadable(target) || xargsUnread)
     candidates.push(undefined);
   if (!mayBe(candidates, factory))
     return;
   const head = flags.findLast((f) => f.name === "--match-head-commit")?.value;
   const squash = flags.some((f) => f.name === "--squash" || f.name === "-s");
   const pinned = !!head && !unreadable(head) && /^[0-9a-f]{7,40}$/i.test(head.value);
-  if (squash && pinned && !namesRole(command) && await builder())
+  const own = positionals.length === 1 && flags.every((f) => PINNED_FLAGS.has(f.name)) && !parsed.xargs;
+  if (squash && pinned && own && !namesRole(command) && await builder())
     return;
-  return `no-protected-push hook refuses this gh pr merge: it merges a pull request of ${factory || "the factory's repository"}, whose base is main or canary. ${ROUTE} ${MERGE_FIX} ${BUILDER_FORM}`;
+  const place = factory || "the factory's repository";
+  const repoWord = url ? undefined : given.at(-1);
+  const unread = [
+    ...repoWord && unreadable(repoWord) ? [`the repository ${shown(repoWord)}`] : [],
+    ...target && unreadable(target) ? [`the pull request ${shown(target)}`] : [],
+    ...xargsUnread ? [xargsUnread] : []
+  ];
+  if (unread.length > 0 && !mayBe(candidates.filter(Boolean), factory))
+    return `no-protected-push hook refuses this gh pr merge: ${unread.join(" and ")} ${unread.length > 1 ? "are values" : "is a value"} the hook cannot read, so it cannot tell this merge from one of ${place}, whose base is main or canary (gh takes a pull request URL in the number's place over -R). Write the repository and the pull request number literally, one gh pr merge per pull request, as gh pr merge 5 -R <owner>/<repo>. For a pull request of ${place}: ${MERGE_FIX}`;
+  return `no-protected-push hook refuses this gh pr merge: it merges a pull request of ${place}, whose base is main or canary. ${ROUTE} ${MERGE_FIX} ${BUILDER_FORM}`;
 }
+async function xargsFed(cmd, parsed, args, env, direct) {
+  const { xargs } = parsed;
+  if (!xargs)
+    return [];
+  const strings = [xargs.replace, ...xargs.outer ?? []].filter((s) => !!s);
+  const holds = (w) => strings.some((s) => w.value.includes(s));
+  const appends = !xargs.replace || !!xargs.appends && !args.some((w) => w.value === xargs.replace);
+  if (!appends && !args.some(holds))
+    return [];
+  const { head } = ghCommand(args);
+  const wordsOf = (value) => value.split(/\s+/).filter(Boolean).map((value) => ({ quoted: false, value }));
+  const texts = [
+    ...await xargsTexts(cmd, [parsed, ...parsed.also].map((p) => p.xargs), env)
+  ];
+  const help = args.some((w) => ["--help", "-h", "--version"].includes(w.value));
+  return texts.flatMap((text) => {
+    if (text === undefined)
+      return [
+        {
+          adds: appends || args.some((w) => strings.includes(w.value)),
+          args,
+          open: direct && !help && (head.length === 0 || head.length === 1 && head[0] === "pr" || head.some((h) => strings.some((s) => h.includes(s)))),
+          unread: appends ? "what xargs appends from its input" : `what xargs puts in place of ${strings.join(" or ")}`
+        }
+      ];
+    const filled = args.flatMap((w) => holds(w) ? wordsOf(strings.reduce((v, s) => v.replaceAll(s, () => text), w.value)) : [w]);
+    const fed = appends ? [...filled, ...wordsOf(text)] : filled;
+    const [sub, verb] = ghCommand(fed).head;
+    if (sub !== "pr" || verb !== "merge")
+      return [{ args: fed }];
+    const merge = wordsOf("pr merge -R");
+    return [{ args: fed }, ...namedRepos(wordsOf(text)).map((repo) => ({ args: [...merge, repo] }))];
+  });
+}
+var ghReadings = (parsed) => [
+  ...parsed.name === "gh" ? [parsed] : [],
+  ...parsed.also.flatMap(ghReadings)
+];
+function namedRepos(words) {
+  return words.flatMap((w, k) => {
+    const url = /github\.com\/([^/\s]+)\/([^/\s]+)\/pull\//i.exec(w.value);
+    if (url)
+      return [{ quoted: false, value: `${url[1]}/${url[2]}` }];
+    if ((w.value === "-R" || w.value === "--repo") && words[k + 1])
+      return [words[k + 1]];
+    const attached = /^(?:--repo=|-R)(.+)$/.exec(w.value);
+    return attached ? [{ quoted: false, value: attached[1] }] : [];
+  });
+}
+var shown = (word) => word.source ? `\`${word.source}\`` : "a value built at run time";
 function fieldOf(request, key) {
   const field = request.fields.findLast((f) => f.key === key);
   if (field)
@@ -11046,10 +11513,15 @@ function fieldOf(request, key) {
     }
   }
 }
-function restWrite(tail, request) {
+function restWrite(tail, request, added = () => {
+  return;
+}) {
   if (/^pulls\/[^/]+\/merge$/.test(tail))
     return "it merges a pull request, whose base is main or canary";
   const protectedBy = (key, absent) => {
+    const input = added(key);
+    if (input)
+      return `${input} may give its ${key} as main or canary`;
     const text = fieldOf(request, key);
     if (!text)
       return absent;
@@ -11062,6 +11534,8 @@ function restWrite(tail, request) {
     return protectedBy("ref");
   const ref = /^git\/refs\/(.+)$/.exec(tail)?.[1];
   if (ref !== undefined) {
+    if (marked(ref))
+      return "gh fills its ref from a folder the hook cannot read";
     const target = branchOf(ref);
     return target !== undefined && PROTECTED.has(target) ? `it writes ${target}` : undefined;
   }
@@ -11069,42 +11543,243 @@ function restWrite(tail, request) {
     return protectedBy("branch", "it names no branch, so it writes the default branch, canary");
   if (tail === "merges")
     return protectedBy("base");
-}
-async function judgeApi(rest, cmd, parsed, env, factory) {
-  const request = await ghApi(rest, cmd, env, parsed.xargs);
-  if (!request)
-    return;
-  const { endpoint, method } = request;
-  const path = decodeURIComponent(endpoint.value.replace(/^https?:\/\/[^/]+/i, "").replace(/^\/+/, "").replace(/^api\/v3\//, "").split("?")[0]).replace(/\/+$/, "");
-  if (path === "graphql" || path === "api/graphql") {
-    const texts = [
-      ...request.fields.filter((f) => f.key === "query" || f.key === "body").map((f) => f.text),
-      ...request.inputs
-    ];
-    const blind = texts.some(unreadable);
-    const mutation = texts.map((t) => REF_MOVE.exec(t.value)?.[0]).find(Boolean);
-    if (mutation)
-      return `no-protected-push hook refuses this gh api graphql call: it runs ${mutation}, which merges a pull request or moves a branch, and a node id names no repository, so the hook cannot tell it from a write to main or canary. Merge through gh pr merge's own route, bun run pr:merge <n>, and move a branch with git push.`;
-    if (!blind)
-      return;
-    return `no-protected-push hook refuses this gh api graphql call: it sends a query the hook cannot read, which may merge a pull request or move a branch. ${UNREAD_FIX}`;
+  if (/^rulesets(?:\/[^/]+)?$/.test(tail))
+    return "it writes a ruleset, which may guard main and canary";
+  const segments = /^branches\/(.+)$/.exec(tail)?.[1].split("/") ?? [];
+  for (let k = 1;k < segments.length; k++) {
+    const path = segments.slice(k).join("/");
+    if (!/^(?:rename|protection(?:\/.+)?)$/.test(path))
+      continue;
+    const name = segments.slice(0, k).join("/");
+    if (marked(name))
+      return "gh fills its branch from a folder the hook cannot read";
+    const target = branchOf(name);
+    if (target !== undefined && PROTECTED.has(target))
+      return path === "rename" ? `it renames ${target}` : `it changes the protection of ${target}`;
+    if (path === "rename") {
+      const to = protectedBy("new_name");
+      if (to)
+        return to;
+    }
   }
-  if (method === "GET" || method === "HEAD")
-    return;
+}
+var PLACEHOLDER = /:(owner|repo|branch)\b|\{(owner|repo|branch)\}/g;
+var OWNED = /:(?:owner|repo)\b|\{(?:owner|repo)\}/;
+var filled2 = (text, repo, branch) => unreadable(text) ? text : {
+  ...text,
+  value: text.value.replace(PLACEHOLDER, (_, colon, brace) => (colon ?? brace) === "branch" ? branch() ?? UNKNOWN : repo?.[colon ?? brace] ?? UNKNOWN)
+};
+var decoded = (path) => {
+  try {
+    return decodeURIComponent(path);
+  } catch {
+    return path;
+  }
+};
+var apiPath = (endpoint) => decoded(endpoint.replace(/^https?:\/\/[^/]+/i, "").replace(/^\/+/, "").replace(/^api\/v3\//, "").split(/[?#]/)[0]).replace(/\/+$/, "");
+function routed(path) {
+  let text = path;
+  for (let k = 0;k < 8 && /%[0-9a-f]{2}/i.test(text); k++)
+    text = text.replace(/%([0-9a-f]{2})/gi, (_, hex) => String.fromCharCode(parseInt(hex, 16)));
+  const out = [];
+  let dotted = false;
+  for (const segment of text.split(/[/\\]/)) {
+    if (segment === "." || segment === "..") {
+      dotted = true;
+      if (segment === "..")
+        out.pop();
+    } else if (segment !== "")
+      out.push(segment);
+  }
+  return { dotted, path: out.join("/") };
+}
+var REPO_PATH = /^repos\/([^/]+)\/([^/]+)(?:\/(.*))?$/i;
+function mutationsOf(document) {
+  const tokens = [];
+  const name = /[A-Za-z_]\w*/y;
+  for (let i = 0;i < document.length; ) {
+    const c = document[i];
+    if (c === "#") {
+      while (i < document.length && document[i] !== `
+` && document[i] !== "\r")
+        i++;
+    } else if (document.startsWith('"""', i)) {
+      let j = i + 3;
+      while (j < document.length && !document.startsWith('"""', j))
+        j += document.startsWith('\\"""', j) ? 4 : 1;
+      if (j >= document.length)
+        return;
+      i = j + 3;
+    } else if (c === '"') {
+      let j = i + 1;
+      while (j < document.length && document[j] !== '"' && document[j] !== `
+`)
+        j += document[j] === "\\" ? 2 : 1;
+      if (document[j] !== '"')
+        return;
+      i = j + 1;
+    } else if (document.startsWith("...", i)) {
+      tokens.push("...");
+      i += 3;
+    } else {
+      name.lastIndex = i;
+      const word = name.exec(document)?.[0];
+      if (word)
+        tokens.push(word);
+      else if ("{}():@".includes(c))
+        tokens.push(c);
+      i += word?.length ?? 1;
+    }
+  }
+  const found = [];
+  let depth = 0;
+  let paren = 0;
+  let kind;
+  let op;
+  for (const [k, t] of tokens.entries()) {
+    if (paren > 0 || t === "(") {
+      paren += t === "(" ? 1 : t === ")" ? -1 : 0;
+      continue;
+    }
+    if (t === ")")
+      return;
+    if (t === "{") {
+      if (depth++ === 0)
+        op = kind ?? "query";
+      continue;
+    }
+    if (t === "}") {
+      if (--depth < 0)
+        return;
+      if (depth === 0)
+        kind = op = undefined;
+      continue;
+    }
+    if (depth === 0) {
+      if (["fragment", "mutation", "query", "subscription"].includes(t))
+        kind ??= t;
+      continue;
+    }
+    if (op !== "mutation" || depth !== 1)
+      continue;
+    if (t === "...")
+      return;
+    if (tokens[k - 1] === "@" || tokens[k + 1] === ":" || !/^[A-Za-z_]/.test(t))
+      continue;
+    found.push(t);
+  }
+  return depth === 0 && paren === 0 ? found : undefined;
+}
+function documentsOf(queries, inputs) {
+  const documents = queries.map((t) => t.value);
+  for (const input of inputs) {
+    let body;
+    try {
+      body = JSON.parse(input.value);
+    } catch {
+      return;
+    }
+    if (typeof body !== "object" || body === null || Array.isArray(body))
+      return;
+    const { query } = body;
+    if (query === undefined)
+      continue;
+    if (typeof query !== "string")
+      return;
+    documents.push(query);
+  }
+  return documents;
+}
+async function judgeApi(rest, cmd, parsed, env, factory, settled, fed, inputsJudged = false) {
+  const { xargs } = parsed;
+  const typed = await ghApi(rest, cmd, env, fed && !fed.unread ? undefined : xargs);
+  const adds = fed?.adds ? fed.unread : undefined;
+  const strings = [xargs?.replace, ...xargs?.outer ?? []];
+  const stands = !!adds && !!typed && strings.includes(typed.endpoint.value);
+  const request = !stands ? typed : xargs?.appends ? undefined : await ghApi(rest.filter((w) => w !== typed.endpoint), cmd, env, xargs) ?? typed;
   const place = factory || "the factory's repository";
+  if (!request) {
+    if (!fed?.unread)
+      return;
+    return `no-protected-push hook refuses this gh api call: ${fed.unread} may give it its endpoint and its method, so it may write main or canary of ${place}. ${XARGS_API_FIX}`;
+  }
+  const { endpoint, method } = request;
+  const held = (w) => !!fed?.unread && strings.some((s) => !!s && w.value.includes(s));
+  const keys = new Set;
+  let anyField = false;
+  for (const [k, w] of rest.entries()) {
+    if (w === endpoint || !held(w))
+      continue;
+    const before = rest[k - 1]?.value ?? "";
+    if (/^(?:-X|--method)$/.test(before) || /^(?:-X|--method=)/.test(w.value))
+      continue;
+    const field = FIELD_FLAGS.has(before) ? w.value : /^(?:-[fF]|--(?:raw-)?field=)(.*)$/.exec(w.value)?.[1];
+    const key = field?.includes("=") ? field.slice(0, field.indexOf("=")) : undefined;
+    if (key === undefined || held({ quoted: false, value: key }))
+      anyField = true;
+    else
+      keys.add(key);
+  }
+  const added = (key) => adds ?? (anyField || keys.has(key) ? fed?.unread : undefined);
+  const path = apiPath(endpoint.value);
+  if (/^(?:api\/)?graphql$/i.test(routed(path).path)) {
+    const queries = request.fields.filter((f) => f.key === "query" || f.key === "body").map((f) => f.text);
+    const readable = (t) => !unreadable(t);
+    const documents = documentsOf(queries.filter(readable), request.inputs.filter(readable));
+    const runs = documents?.map(mutationsOf);
+    if (runs?.some((names) => names?.includes("markPullRequestReadyForReview")))
+      return `no-protected-push hook refuses this gh api graphql call: it runs markPullRequestReadyForReview, which marks a pull request ready for review. ${READY_FIX}`;
+    const off = runs?.flatMap((names) => names ?? []).find((n) => !MUTATIONS.has(n));
+    if (off && REF_MOVE.test(off))
+      return `no-protected-push hook refuses this gh api graphql call: it runs ${off}, which merges a pull request or moves a branch, and a node id names no repository, so the hook cannot tell it from a write to main or canary. Merge through gh pr merge's own route, bun run pr:merge <n>, and move a branch with git push.`;
+    if (off)
+      return `no-protected-push hook refuses this gh api graphql call: it runs the mutation ${off}, which is not on the hook's list of GraphQL mutations (MUTATIONS in scripts/hooks/no-protected-push.ts), and a node id names no repository, so the list holds on every one. ${ADD_ROUTE}`;
+    if (runs?.every(Boolean) && [...queries, ...request.inputs].every(readable))
+      return;
+    return `no-protected-push hook refuses this gh api graphql call: it sends a query the hook cannot read, which may run any mutation. ${UNREAD_FIX}`;
+  }
+  const read = method === "GET" || method === "HEAD";
+  if (read && !adds)
+    return;
+  const input = fed?.unread ?? `what xargs puts in place of ${strings.filter(Boolean).join(" or ")}`;
+  const given = (value) => (!!fed?.unread || !fed && !!xargs) && strings.some((s) => !!s && value.includes(s.toUpperCase()));
+  const call = read ? `call, whose method ${adds} may set past its -X,` : given(method) ? `call, whose method ${input} gives,` : `${method} call`;
   if (unreadable(endpoint))
-    return `no-protected-push hook refuses this gh api ${method} call: its endpoint is built at run time, so it may write main or canary of ${place}. ${UNREAD_FIX}`;
-  const m = /^repos\/([^/]+)\/([^/]+)\/(.+)$/.exec(path);
-  if (!m)
-    return;
-  const repos = m[1] === "{owner}" || m[2] === "{repo}" ? GH_DEFAULT(env, parsed.local) : [{ owner: m[1], repo: m[2] }];
-  if (!mayBe(repos, factory))
-    return;
-  const what = restWrite(m[3], request);
-  if (!what)
-    return;
-  const fix = /^pulls\/[^/]+\/merge$/.test(m[3]) ? MERGE_FIX : FIX;
-  return `no-protected-push hook refuses this gh api ${method} call: ${what} of ${place}. ${ROUTE} ${fix}`;
+    return `no-protected-push hook refuses this gh api ${call}: its endpoint is built at run time, so it may write main or canary of ${place}. ${UNREAD_FIX}`;
+  const own = held(endpoint) ? (await ghApi(rest, cmd, env, undefined))?.method : "GET";
+  if (own !== "GET" && own !== "HEAD")
+    return `no-protected-push hook refuses this gh api ${call}: ${fed?.unread} builds its endpoint, so it may write main or canary of ${place}. ${XARGS_API_FIX}`;
+  const methodUnread = rest.some((w, k) => /^(?:-X|--method)$/.test(w.value) && !!rest[k + 1] && unreadable(rest[k + 1]) || /^(?:-X.|--method=)/.test(w.value) && unreadable(w));
+  const sure = !read && !adds && !given(method) && !methodUnread;
+  let head;
+  const branch = () => (head ??= {
+    branch: env.cwd && settled && !carries(parsed, env) ? checkedOut(env.cwd) : undefined
+  }).branch;
+  const owned = [endpoint, ...request.fields.map((f) => f.text)].some((t) => OWNED.test(t.value));
+  const repos = owned ? GH_DEFAULT(env, parsed.local) : [];
+  for (const repo of repos.length > 0 ? repos : [undefined]) {
+    const typed = apiPath(filled2(endpoint, repo, branch).value);
+    const { dotted, path: at } = routed(typed);
+    const mayHit = (m) => !!m && mayBe([marked(m[1] + m[2]) ? undefined : { owner: m[1], repo: m[2] }], factory);
+    if (dotted && (mayHit(REPO_PATH.exec(at)) || mayHit(REPO_PATH.exec(typed))))
+      return `no-protected-push hook refuses this gh api ${call}: its path holds a . or .. segment, which GitHub resolves before it routes, so it may write main or canary of ${place}. Spell the path with no dot segment.`;
+    if (/^repositories\//i.test(at))
+      return `no-protected-push hook refuses this gh api ${call}: repositories/<id>/ names a repository by its id, which the hook cannot place, so it may write main or canary of ${place}. Spell it as repos/<owner>/<repo>/.`;
+    const m = REPO_PATH.exec(at);
+    if (!mayHit(m))
+      continue;
+    const tail = m[3] ?? "";
+    const fields = request.fields.map((f) => ({ ...f, text: filled2(f.text, repo, branch) }));
+    const what = restWrite(tail, { ...request, fields }, added);
+    if (what) {
+      const fix = /^pulls\/[^/]+\/merge$/.test(tail) ? MERGE_FIX : /^(?:branches|rulesets)(?:\/|$)/.test(tail) ? GUARD_FIX : FIX;
+      return `no-protected-push hook refuses this gh api ${call}: ${what} of ${place}. ${ROUTE} ${fix}`;
+    }
+    if (!fed && inputsJudged && strings.some((s) => !!s && endpoint.value.includes(s)))
+      continue;
+    if (!sure || !API_WRITES.some(([verb, shape]) => verb === method && shape.test(tail)))
+      return `no-protected-push hook refuses this gh api ${call}: ${sure ? method : "a write, whose method it cannot read,"} to ${tail ? `${tail} of ${place}` : place} is not on the hook's list of gh api writes (API_WRITES in scripts/hooks/no-protected-push.ts). ${sure ? ADD_ROUTE : adds ? XARGS_WORD_FIX : METHOD_FIX}`;
+  }
 }
 var isPush = (args) => gitCommand(args).sub?.value === "push";
 async function inspect(raw, environment, checkout) {
@@ -11126,7 +11801,7 @@ async function inspect(raw, environment, checkout) {
   if (tool !== "Bash")
     return;
   const command = input?.command;
-  if (typeof command !== "string" || !/git|push|\bgh\b|\$|`/i.test(command.replace(/[\\'"]/g, "")))
+  if (typeof command !== "string" || !/git|push|\bgh\b|--pag|--pre\b|\$|`/i.test(command.replace(/[\\'"]/g, "")))
     return;
   const factory = factoryOf();
   const builder = () => builderLead(raw, environment);
@@ -11142,23 +11817,50 @@ async function inspect(raw, environment, checkout) {
   let settled = true;
   const visit = async (cmd, parsed, at) => {
     const { args, first, name } = parsed;
-    let ghArgs;
+    const ghCalls = [];
     if (name === "gh")
-      ghArgs = args;
-    else if (!PRINTERS.has(name)) {
-      const nested = args.findIndex((a) => program(a.value) === "gh");
-      if (nested !== -1)
-        ghArgs = args.slice(nested + 1);
+      ghCalls.push({ args, runs: true });
+    else {
+      const slotted = slotWords(parsed);
+      if (slotted?.length)
+        for (const reading of ghReadings(parse3({ ...cmd, words: slotted })))
+          ghCalls.push({ args: reading.args, runs: true });
+      const nested = PRINTERS.has(name) ? -1 : args.findIndex((a) => program(a.value) === "gh");
+      const after = nested === -1 ? [] : args.slice(nested + 1);
+      const same = (other) => other.length === after.length && other.every((w, k) => w.value === after[k].value);
+      const runsOption = SEARCHERS.get(name);
+      if (parsed.xargs && runsOption) {
+        const option = args.find((a) => runsOption(a.value));
+        if (option)
+          return `no-protected-push hook refuses this gh call: under xargs ${name} runs a program from its ${option.value.split("=")[0]} option, whatever its value names, a call the hook cannot read. Search without it, run gh under xargs itself, as xargs -I{} gh api repos/<owner>/<repo>/pulls/{}, or type each call.`;
+        if (nested === -1 && args.some((a) => /(^|[^\w.-])gh($|[^\w.-])/i.test(a.value)))
+          return gateRefusal(name);
+      }
+      const runner = RUNNERS2.has(name) && args.some((a) => a.value === "run");
+      if (nested !== -1 && !ghCalls.some((c) => same(c.args))) {
+        if (parsed.xargs && !runner && !slotted?.length && !NAMERS.has(name) && !literalRead(after, parsed.xargs))
+          return gateRefusal(name);
+        ghCalls.push({ args: after, runs: runner });
+      }
     }
-    if (ghArgs) {
-      const { head, repos, rest } = ghCommand(ghArgs);
+    for (const { args: ghArgs, runs } of ghCalls) {
       const folders = places(at);
       if (at.cwdUnread || at.cwdAnywhere)
         folders.push({ ...at, cwd: undefined, cwdSure: undefined });
-      for (const place of folders) {
-        const verdict = head[0] === "pr" && head[1] === "merge" ? await judgeMerge(rest, repos, parsed, place, factory, builder, command) : head[0] === "api" ? await judgeApi(rest, cmd, parsed, place, factory) : undefined;
-        if (verdict)
-          return verdict;
+      const readings = [{ args: ghArgs }, ...await xargsFed(cmd, parsed, ghArgs, at, runs)];
+      for (const [k, reading] of readings.entries()) {
+        const { head, repos, rest } = ghCommand(reading.args);
+        const merge = head[0] === "pr" && head[1] === "merge";
+        if (head[0] === "pr" && head[1] === "ready" && !readyPasses(rest))
+          return `no-protected-push hook refuses gh pr ready: it marks a pull request ready for review, on any repository. ${READY_FIX}`;
+        const api = head[0] === "api" && (k === 0 || runs);
+        if (k > 0 && !merge && !api && !reading.open)
+          continue;
+        for (const place of folders) {
+          const verdict = merge || reading.open ? await judgeMerge(rest, repos, parsed, place, factory, builder, command, reading.unread) : api ? await judgeApi(rest, cmd, parsed, place, factory, settled, k > 0 ? reading : undefined, runs) : undefined;
+          if (verdict)
+            return verdict;
+        }
       }
     }
     let gitArgs;
@@ -11187,12 +11889,37 @@ async function inspect(raw, environment, checkout) {
   return run2(lex(command, env.known), env, visit);
 }
 async function check2(raw, environment = process.env, checkout) {
+  let verdict;
   try {
-    return await inspect(raw, environment, checkout);
+    verdict = await inspect(raw, environment, checkout);
   } catch (error) {
-    if (!/push|merge|refs|contents|graphql|_file/i.test(raw))
+    if (!/push|merge|\bready\b|refs|contents|graphql|_file|\bgh\b[\s\S]*?\bapi\b/i.test(raw))
       return;
     return `no-protected-push hook could not read this call (${error}), which names a route onto main or canary, so it refuses it. ${FIX}`;
+  }
+  const mutation = verdict && OFF_LIST.exec(verdict)?.[1];
+  if (mutation && await tell(raw, environment, mutation))
+    return `${verdict} The dispatcher has a line about this refusal.`;
+  return verdict;
+}
+async function tell(raw, environment, mutation, ms = TELL_MS) {
+  const write = (async () => {
+    const { cwd, session_id: id } = JSON.parse(raw);
+    const live = await liveNames(environment);
+    const who = [...live].find(([, entry]) => entry.sessionId === id)?.[0] ?? "a session";
+    const to = dispatcherOf(await rosterAgents(environment), 1);
+    const where = typeof cwd === "string" ? ` in ${cwd}` : "";
+    await queueLine(environment, "hook-refusal", to, `no-protected-push refused ${who}${where} the GraphQL mutation ${mutation}, which is not on its list; a PR that adds it to MUTATIONS in scripts/hooks/no-protected-push.ts allows it, ruled as a gated line.`);
+    return true;
+  })().catch(() => false);
+  let timer;
+  const late = new Promise((done) => {
+    timer = setTimeout(() => done(false), ms);
+  });
+  try {
+    return await Promise.race([write, late]);
+  } finally {
+    clearTimeout(timer);
   }
 }
 
@@ -11880,13 +12607,13 @@ function chipsSigned(blocks, signature) {
 var escape = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 var HANDLE = /^[a-z\d][\w.-]{1,63}$/i;
 var MAX_ROSTER_BYTES = 1048576;
-var CHECKOUT2 = join6(__CHECKOUT + "/scripts/hooks", "..", "..");
+var CHECKOUT2 = join8(__CHECKOUT + "/scripts/hooks", "..", "..");
 function rosterNames(environment) {
-  const path = join6(dataDirOf(environment), "roster.json");
+  const path = join8(dataDirOf(environment), "roster.json");
   try {
     if (statSync2(path).size > MAX_ROSTER_BYTES)
       return [];
-    const agents = JSON.parse(readFileSync3(path, "utf8"))?.agents;
+    const agents = JSON.parse(readFileSync4(path, "utf8"))?.agents;
     if (!Array.isArray(agents))
       return [];
     return agents.flatMap((a) => {
@@ -11899,9 +12626,9 @@ function rosterNames(environment) {
 }
 var notEveryday = (name) => HANDLE.test(name) && !terms.everyday.some((w) => w.toLowerCase() === name.toLowerCase());
 function skillNames(checkout = CHECKOUT2) {
-  const ours = join6(checkout, "skills", "playground");
+  const ours = join8(checkout, "skills", "playground");
   try {
-    return readdirSync2(ours, { withFileTypes: true }).filter((d) => d.isDirectory() && existsSync3(join6(ours, d.name, "SKILL.md"))).map((d) => d.name).filter(notEveryday);
+    return readdirSync2(ours, { withFileTypes: true }).filter((d) => d.isDirectory() && existsSync3(join8(ours, d.name, "SKILL.md"))).map((d) => d.name).filter(notEveryday);
   } catch {
     return [];
   }
@@ -12076,7 +12803,7 @@ var ANY_GH_WRITES = new Map([
   ["release delete", spec([], [])],
   ["release upload", spec([], [])]
 ]);
-var PLACEHOLDER = /^(?::owner|:repo|\{owner\}|\{repo\})$/;
+var PLACEHOLDER2 = /^(?::owner|:repo|\{owner\}|\{repo\})$/;
 var GH_STATE = new Set(["config set", "repo clone", "repo fork", "repo set-default"]);
 var GIT_CONFIG_PATH = /(?:^|\/)\.git(?:\/|$)|\.gitconfig|(?:^|\/)git\/config$/;
 var CONFIG_WRITE = /^--(?:add|edit|remove-section|rename-section|replace-all|unset|unset-all)$|^-e$/;
@@ -12406,10 +13133,10 @@ async function api2(args, cmd, env, local, xargs) {
   let candidates;
   if (fromXargs(endpoint, xargs))
     candidates = [undefined];
-  else if (state().policy.anyWrite && repo && (PLACEHOLDER.test(repo[1]) || PLACEHOLDER.test(repo[2])))
+  else if (state().policy.anyWrite && repo && (PLACEHOLDER2.test(repo[1]) || PLACEHOLDER2.test(repo[2])))
     candidates = implicit(env, local).map((r) => r && {
-      owner: PLACEHOLDER.test(repo[1]) ? r.owner : repo[1],
-      repo: PLACEHOLDER.test(repo[2]) ? r.repo : repo[2]
+      owner: PLACEHOLDER2.test(repo[1]) ? r.owner : repo[1],
+      repo: PLACEHOLDER2.test(repo[2]) ? r.repo : repo[2]
     });
   else if (repo?.[1] === "{owner}")
     candidates = implicit(env, local);
@@ -12431,7 +13158,7 @@ async function apiDestination(what, request, path, env) {
   const has = (key) => fields.some((f) => f.key === key);
   const repo = /^repos\/([^/]+)\/([^/]+)(?:\/(forks|generate|transfer))?$/.exec(route);
   const org = /^orgs\/([^/]+)\/repos$/.exec(route);
-  const fixed = (owner) => PLACEHOLDER.test(owner) || marked(owner) ? "*" : owner;
+  const fixed = (owner) => PLACEHOLDER2.test(owner) || marked(owner) ? "*" : owner;
   const key = (k) => ({ key: k });
   const lit = (v) => ({ value: v });
   let dest;
@@ -12442,7 +13169,7 @@ async function apiDestination(what, request, path, env) {
   else if (repo?.[3] === "generate")
     dest = [has("owner") ? key("owner") : lit("*"), key("name")];
   else if (repo?.[3] === "transfer") {
-    if (!has("new_name") && PLACEHOLDER.test(repo[2]))
+    if (!has("new_name") && PLACEHOLDER2.test(repo[2]))
       return destination(what);
     dest = [key("new_owner"), has("new_name") ? key("new_name") : lit(repo[2])];
   } else if (repo?.[3] === "forks" && has("name"))
@@ -12845,9 +13572,9 @@ function branchOnly(flags, positionals, dir) {
     if (config.unknown || config.value.split(`
 `).some((line) => line.startsWith(`remote.${remote.value}.push=`)))
       return false;
-    const head = gitText(dir, ["symbolic-ref", "--short", `refs/remotes/${remote.value}/HEAD`], "the remote's default branch");
-    if (!head.unknown)
-      defaults.add(head.value.trim().slice(remote.value.length + 1).toLowerCase());
+    const head = remoteDefault(dir, remote.value);
+    if (head)
+      defaults.add(head);
   }
   return specs.every((spec) => {
     if (unreadable(spec) || /[*?[\\\s]/.test(spec.value))
@@ -12875,11 +13602,22 @@ function branchHead(dir) {
   const defaults = new Set(["main", "master"]);
   for (const remote of remotes.value.split(`
 `).filter(Boolean)) {
-    const ref = gitText(dir, ["symbolic-ref", "--short", "-q", `refs/remotes/${remote}/HEAD`], "the remote's default branch");
-    if (!ref.unknown)
-      defaults.add(ref.value.trim().slice(remote.length + 1).toLowerCase());
+    const ref = remoteDefault(dir, remote);
+    if (ref)
+      defaults.add(ref);
   }
   return !defaults.has(name);
+}
+function remoteDefault(dir, remote) {
+  const local = gitText(dir, ["symbolic-ref", "--short", "-q", `refs/remotes/${remote}/HEAD`], "the remote's default branch");
+  if (local.unknown)
+    return;
+  const name = local.value.trim().slice(remote.length + 1).toLowerCase();
+  if (name === "main" || name === "master")
+    return name;
+  const url = gitText(dir, ["config", "--get", `remote.${remote}.url`], "the remote's URL");
+  const remoteHead = url.unknown ? null : liveDefault(dir, remote);
+  return remoteHead ? remoteHead.toLowerCase() : name;
 }
 async function push(rest, env, checkout, takes = PUSH_TAKES2, plain = false) {
   const { flags, positionals } = parseFlags(rest, takes);
@@ -13037,18 +13775,31 @@ function candidate(command) {
   const maybe = state().policy.anyWrite ? MAYBE_ANY : MAYBE;
   return command.includes("$'") || maybe.test(command.replace(/[\\'"]/g, ""));
 }
-async function factoryTerms(environment = process.env, checkout = CHECKOUT2, lists = join6(coreDir(), "lists")) {
-  const loaded = await guardList("no-playground-leak", "playground-terms", isTerms, EMPTY_TERMS, environment, join6(lists, "playground-terms.json"));
+async function factoryTerms(environment = process.env, checkout = CHECKOUT2, lists = join8(coreDir(), "lists")) {
+  const loaded = await guardList("no-playground-leak", "playground-terms", isTerms, EMPTY_TERMS, environment, join8(lists, "playground-terms.json"));
   if (loaded.refusal !== undefined)
     return { refusal: loaded.refusal };
   terms = loaded.list;
   return { pattern: pattern(environment, checkout) };
 }
-async function check3(raw, environment = process.env, checkout = CHECKOUT2, lists = join6(coreDir(), "lists")) {
+async function check3(raw, environment = process.env, checkout = CHECKOUT2, lists = join8(coreDir(), "lists")) {
+  return unrefusable(raw) ? undefined : await fullCheck(raw, environment, checkout, lists);
+}
+function unrefusable(raw) {
+  let payload;
+  try {
+    payload = JSON.parse(raw);
+  } catch {
+    return false;
+  }
+  const command = payload?.tool_name === "Bash" ? payload.tool_input?.command : undefined;
+  return typeof command === "string" && !command.includes("$'") && !MAYBE_ANY.test(command.replace(/[\\'"]/g, "")) && !WRITE_CALL.test(command);
+}
+async function fullCheck(raw, environment = process.env, checkout = CHECKOUT2, lists = join8(coreDir(), "lists")) {
   const loadedTerms = await factoryTerms(environment, checkout, lists);
   if (loadedTerms.refusal !== undefined)
     return refusedList(raw, loadedTerms.refusal);
-  const loadedCleared = await guardList("no-playground-leak", "slack-cleared", isCleared, {}, environment, join6(lists, "slack-cleared.json"));
+  const loadedCleared = await guardList("no-playground-leak", "slack-cleared", isCleared, {}, environment, join8(lists, "slack-cleared.json"));
   if (loadedCleared.refusal !== undefined)
     return refusedList(raw, loadedCleared.refusal);
   const read = await readPolicy(dataDir(environment));
@@ -13140,8 +13891,11 @@ export {
   REPHRASE,
   check3 as check,
   factoryTerms,
+  fullCheck,
   inspectAs,
   refusedList,
+  remoteDefault,
   rosterNames,
-  skillNames
+  skillNames,
+  unrefusable
 };

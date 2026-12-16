@@ -50,11 +50,12 @@ import { type AsideDoc, closeDoc, type DocTab, docTab, openDoc } from "@/lib/asi
 import { isPrimary } from "@/lib/dashboard"
 import { BAR_ITEM, FLOATING_BAR } from "@/lib/floating-bar"
 import { inboxTarget, inboxView, useInbox } from "@/lib/inbox"
-import { feedNeeds, useNeedsYouTarget } from "@/lib/needs-you"
+import { feedNeeds, targetNeedsYou, useNeedsYouTarget } from "@/lib/needs-you"
 import { moveOldKeys } from "@/lib/old-keys"
 import { sentSince } from "@/lib/outbox"
 import { OPEN_PREVIEW, takeMove } from "@/lib/previews"
 import {
+  firstNew,
   inboxMark,
   loudItems,
   newInInboxCount,
@@ -108,12 +109,12 @@ const iconTab = (
   value: string,
   name: string,
   icon: ReactNode,
-  { count = 0, dot = false }: { count?: number; dot?: boolean } = {},
+  { count = 0, dot = false, onClick }: { count?: number; dot?: boolean; onClick?: () => void } = {},
 ) => {
   const marks = cornerMarks(count, dot)
   return (
     <Hint content={name} description={null}>
-      <TabsTrigger value={value} aria-label={name} className={ICON_TAB}>
+      <TabsTrigger value={value} aria-label={name} className={ICON_TAB} onClick={onClick}>
         {icon}
         {(marks.count || marks.dot) && <CountBadge count={count} />}
       </TabsTrigger>
@@ -312,9 +313,10 @@ export function DashboardAside({ children, split }: { children: ReactNode; split
     )
 
   // the bar counts what needs you and arrived since you last looked at the Inbox, so a look clears it with no answer given; what focus holds quiet counts once it ends
-  const count = inbox.data
-    ? newInInboxCount(inboxView(loudItems(inbox.data)).shown, inboxSeenAt)
-    : 0
+  const loud = inbox.data ? inboxView(loudItems(inbox.data)).shown : []
+  const count = newInInboxCount(loud, inboxSeenAt)
+  // the square's click opens the first new card, scrolled into view past any pinned one
+  const opensFirst = firstNew(loud, inboxSeenAt)
   // which squares show hangs on the socket's first frame (the view, Playground's chat), so the bar keeps its room but shows none until then, then all at once, never growing under the eye; an error frame sets dispatchers too, so a dashboard that cannot read its sessions still shows its Inbox
   const bar = cn(TAB_BAR, !dispatchers && "invisible")
   const squares: Partial<Record<AsideTab, ReactNode>> = {
@@ -324,7 +326,11 @@ export function DashboardAside({ children, split }: { children: ReactNode; split
       "inbox",
       iconTabName("Inbox", [count > 0 ? `${count} new` : fresh.inbox && "new"]),
       <RiInboxLine />,
-      { count, dot: fresh.inbox },
+      {
+        count,
+        dot: fresh.inbox,
+        onClick: opensFirst ? () => targetNeedsYou(opensFirst) : undefined,
+      },
     ),
     pages: iconTab("pages", "Pages", <RiPagesLine />),
   }

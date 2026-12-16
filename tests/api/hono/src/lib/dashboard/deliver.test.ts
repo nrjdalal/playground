@@ -371,11 +371,36 @@ describe("inputState", () => {
     expect(inputState(PROBE_QUEUED)).toBe("empty")
   })
 
+  // a busy probe's own screen on Claude Code 2.1.341, whose one queue hint ends "Enter to send them now", in a 36-column pane
+  test("a busy 2.1.341 box holding its queue hint reads empty", () => {
+    const busy = (...box: string[]) =>
+      [
+        "✻ Doing… (13s · ↓ 327 tokens)",
+        "",
+        `${"─".repeat(21)} bpfx3z-probe ─`,
+        ...box,
+        "─".repeat(36),
+        "  ⚡ $1.8k/d · 📂 playground · 🌱…",
+        "  ⏵⏵ bypass permissions on · esc …",
+      ].join("\n")
+    expect(inputState(busy("❯"))).toBe("empty")
+    expect(
+      inputState(busy(`❯${NBSP}Press up to edit queued messages, Enter to send them now`)),
+    ).toBe("empty")
+    expect(
+      inputState(busy("❯ Press up to edit queued messages,", "  Enter to send them now")),
+    ).toBe("empty")
+    expect(
+      inputState(busy("❯ Press up to edit queued messages, Enter to send them now please")),
+    ).toBe("holds")
+  })
+
   // Claude Code's queue hints (its prompt input's placeholder while messages wait), each drawn alone in an empty box, wrapped onto a second line in a narrow pane, and read with a no-break space or a plain one after the ❯.
   test("every queue hint Claude Code draws reads empty, wrapped or not, after either space", () => {
     for (const hint of [
       "Press up to edit queued messages",
       "Press up to edit queued messages, Enter to send them immediately",
+      "Press up to edit queued messages, Enter to send them now",
       "Press up to select a queued message to edit, or Enter to send them now",
       "Press up to select a queued message, then Enter to edit it",
     ]) {
@@ -2261,8 +2286,8 @@ describe("a paste Claude Code draws late", () => {
   const FIRST = "What reads the Inbox preferably"
   const SECOND = "the tick and loader, should be one until sent"
   // the box as Claude Code holds it, the prompts it took, and how many more reads still show the box as it was before the last paste
-  function lateClaude(lag: number) {
-    const state = live([worker()], { "s-dispatcher": PANE })
+  function lateClaude(lag: number, sessionId = "s-dispatcher") {
+    const state = live([worker({ sessionId })], { [sessionId]: PANE })
     const { deps } = fakes(state)
     let box = ""
     let shown = ""
@@ -2340,6 +2365,58 @@ describe("a paste Claude Code draws late", () => {
         else if (result.code === "QUEUED") send.queuedAt = result.queuedAt
       }
     }
+    expect(took).toEqual([FIRST, SECOND])
+  })
+
+  // an Inbox answer behind an earlier paste not yet shown is marked behind, so its card reads queued and its follow-up sends it once the earlier one shows; a draft in the box is not
+  test("a message held behind an earlier unshown paste is marked behind, and a draft is not", async () => {
+    const { deps } = lateClaude(12, "s-behind")
+    const first = await deliver(
+      { actor, id: "44444444-5555-4666-8777-000000000001", text: FIRST, to: "dispatcher" },
+      deps,
+    )
+    expect(first).toMatchObject({ code: "QUEUED", ok: false })
+    const answer = {
+      actor,
+      id: "44444444-5555-4666-8777-000000000002",
+      text: SECOND,
+      to: "dispatcher",
+    }
+    expect(await deliver(answer, deps)).toMatchObject({
+      behind: true,
+      code: "INPUT_NOT_EMPTY",
+      ok: false,
+    })
+    const draft = fakes(board())
+    draft.deps.readScreen = async () => screen("❯ a draft")
+    const held = await deliver({ actor, text: "hi", to: "dispatcher" }, draft.deps)
+    expect(held).toMatchObject({ code: "INPUT_NOT_EMPTY", ok: false })
+    expect(held).not.toHaveProperty("behind")
+  })
+
+  // the answer's follow-up and a Retry may send it under its one id in the same tick once the earlier paste shows: it is typed once
+  test("two sends of one held answer under its id, once the earlier paste shows, type it once", async () => {
+    const { deps, took } = lateClaude(12, "s-behind-twice")
+    const firstId = "44444444-5555-4666-8777-000000000003"
+    const first = await deliver({ actor, id: firstId, text: FIRST, to: "dispatcher" }, deps)
+    const queuedAt = first.ok ? undefined : first.queuedAt
+    const answer = {
+      actor,
+      id: "44444444-5555-4666-8777-000000000004",
+      text: SECOND,
+      to: "dispatcher",
+    }
+    expect(await deliver(answer, deps)).toMatchObject({ behind: true })
+    for (let tries = 0; tries < 20; tries++) {
+      const shown = await deliver(
+        { actor, id: firstId, queuedAt, text: FIRST, to: "dispatcher" },
+        deps,
+      )
+      if (shown.ok) break
+    }
+    const [one, two] = await Promise.all([deliver(answer, deps), deliver(answer, deps)])
+    expect(one).toMatchObject({ ok: true })
+    expect(two).toMatchObject({ ok: true })
     expect(took).toEqual([FIRST, SECOND])
   })
 })

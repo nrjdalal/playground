@@ -18,7 +18,8 @@ export const COMMANDS = {
   peer: (target: string) => peerArgv(target, org.cluster.key),
   processes: () => ["ps", "-axo", "pid=,ppid=,rss=,time="],
   socketHolder: (path: string) => ["lsof", "-nPw", "-Fp", path],
-  starts: (pids: readonly number[]) => ["ps", "-o", "pid=,lstart=", "-p", pids.join(",")],
+  // every process at once: on a loaded Mac `ps -p` with 43 pids took 6 to 8 s where this took under 1 s (measured)
+  starts: () => ["ps", "-A", "-o", "pid=,lstart="],
   sockets: (uid: number) => [
     "lsof",
     "-nPw",
@@ -48,13 +49,12 @@ const ENV: Partial<Record<Probe, Record<string, string>>> = { starts: { LC_ALL: 
 const whole = (value: unknown): boolean =>
   typeof value === "number" && Number.isInteger(value) && value >= 0
 
-// Pure: the argv for one probe. A uid is a whole number, pids a list of them, a socket an absolute path and a peer user@host, so none can become a flag.
+// Pure: the argv for one probe. A uid is a whole number, a socket an absolute path and a peer user@host, so none can become a flag.
 export function commandOf<K extends Probe>(name: K, ...args: Parameters<(typeof COMMANDS)[K]>) {
   const [arg] = args as unknown[]
   if (arg !== undefined) {
-    const ok = Array.isArray(arg)
-      ? arg.length > 0 && arg.every(whole)
-      : name === "peer"
+    const ok =
+      name === "peer"
         ? peerSchema.shape.target.safeParse(arg).success
         : typeof arg === "number"
           ? whole(arg)
@@ -64,11 +64,9 @@ export function commandOf<K extends Probe>(name: K, ...args: Parameters<(typeof 
   return (COMMANDS[name] as (...a: unknown[]) => string[])(...args)
 }
 
-// lsof exits 1 when part of what it was asked for matched nothing (no TCP socket at all), and ps -p when no pid it was given is running, which is still an answer.
-const answered = (command: string[], code: number, err: string): boolean =>
-  code === 0 ||
-  (code === 1 && command[0] === "lsof") ||
-  (code === 1 && command[0] === "ps" && command.includes("-p") && !err.trim())
+// lsof exits 1 when part of what it was asked for matched nothing (no TCP socket at all), which is still an answer.
+const answered = (command: string[], code: number): boolean =>
+  code === 0 || (code === 1 && command[0] === "lsof")
 
 // One probe's stdout. A command that cannot start, runs past its time or exits with a failure throws, naming the command. A fixture stack runs none: its fixture holds what each would print.
 export async function probe<K extends Probe>(
@@ -79,11 +77,8 @@ export async function probe<K extends Probe>(
   if (!readsLive()) {
     const machine = readFixtureMachine()
     if (name === "starts") {
-      return (args[0] as readonly number[])
-        .flatMap((pid) => {
-          const process = machine.processes[String(pid)]
-          return process ? [`${pid} ${process.start}`] : []
-        })
+      return Object.entries(machine.processes)
+        .map(([pid, process]) => `${pid} ${process.start}`)
         .join("\n")
     }
     const out = machine.system.probes[name === "peer" ? `peer ${String(args[0])}` : name]
@@ -119,7 +114,7 @@ export async function probe<K extends Probe>(
   const label = name === "peer" ? `ssh ${String(args[0])}` : command.slice(0, 2).join(" ")
   if (!settled || timedOut) throw new Error(`${label} ran past ${timeoutMs / 1000}s`)
   const [out, err, code] = settled
-  if (!answered(command, code, err)) {
+  if (!answered(command, code)) {
     throw new Error(`${label} exited ${code}: ${(err || out).trim().slice(0, 200)}`)
   }
   return out

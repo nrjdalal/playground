@@ -2,7 +2,7 @@ import { describe, expect, setDefaultTimeout, test } from "bun:test"
 import { existsSync, readFileSync, readdirSync } from "node:fs"
 import { join } from "node:path"
 
-import { FACTORY_SETTINGS, launchAfterRm, lw, placing, root, spawn } from "./spawn-fake"
+import { FACTORY_SETTINGS, launchAfterRm, lw, placing, RAN_ID, root, spawn } from "./spawn-fake"
 
 // Every case runs spawn.sh, which starts fake processes and waits on them; one took 19.9s on the loaded runner box, so each gets twice that.
 setDefaultTimeout(40_000)
@@ -168,13 +168,14 @@ describe("the backend pin carries a start onto its resume", () => {
   const pinOf = (r: Awaited<ReturnType<typeof spawn>>, name: string) =>
     readFileSync(join(r.home, ".playground", "backends", name), "utf8").trim()
 
-  test("a start records glm or claude beside the session's name", async () => {
-    const glm = await spawn(["worker", "worker-brave-otter", "b.md", "--backend", "glm"], [])
-    expect(glm.code).toBe(0)
-    expect(pinOf(glm, "worker-brave-otter")).toBe("claude-code glm")
-    const plain = await spawn(["worker", "worker-calm-heron", "b.md"], [])
-    expect(plain.code).toBe(0)
-    expect(pinOf(plain, "worker-calm-heron")).toBe("claude-code claude")
+  // one start a row, as every other row here runs, since two in one row passed 40 s at load (#3473)
+  test.each([
+    ["glm", ["--backend", "glm"]],
+    ["claude", []],
+  ])("a start records %s beside the session's name", async (backend, flags) => {
+    const r = await spawn(["worker", "worker-brave-otter", "b.md", ...flags], [])
+    expect(r.code).toBe(0)
+    expect(pinOf(r, "worker-brave-otter")).toBe(`claude-code ${backend}`)
   })
 
   test("a resume of a session started on glm relaunches the whole GLM launch from its pin", async () => {
@@ -184,7 +185,7 @@ describe("the backend pin carries a start onto its resume", () => {
     })
     expect(r.code).toBe(0)
     expect(command(r)).toStartWith(
-      `(${lookup}env PLAYGROUND_ROLE=worker claude --resume worker-brave-otter -n worker-brave-otter `,
+      `(${lookup}env PLAYGROUND_ROLE=worker claude --resume ${RAN_ID} -n worker-brave-otter `,
     )
     expect(command(r)).toContain(" --model 'glm-5.3-flash[1m]' --effort high ")
     expect(command(r)).not.toContain("claude-opus")
@@ -209,7 +210,7 @@ describe("the backend pin carries a start onto its resume", () => {
       backend: "claude",
     })
     expect(r.code).toBe(0)
-    expect(command(r)).toStartWith("(env PLAYGROUND_ROLE=worker claude --resume worker-brave-otter")
+    expect(command(r)).toStartWith(`(env PLAYGROUND_ROLE=worker claude --resume ${RAN_ID}`)
     expect(command(r)).not.toContain("ANTHROPIC_BASE_URL")
   })
 
@@ -230,7 +231,7 @@ describe("the backend pin carries a start onto its resume", () => {
     const r = await spawn(["resume", "worker-brave-otter", root, "--backend", "claude"], [])
     expect(r.code).toBe(0)
     expect(pinOf(r, "worker-brave-otter")).toBe("claude-code claude")
-    expect(command(r)).toStartWith("(env PLAYGROUND_ROLE=worker claude --resume worker-brave-otter")
+    expect(command(r)).toStartWith(`(env PLAYGROUND_ROLE=worker claude --resume ${RAN_ID}`)
     expect(command(r)).not.toContain("ANTHROPIC_BASE_URL")
     expect(r.security).toBeUndefined()
   })

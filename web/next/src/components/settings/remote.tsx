@@ -21,7 +21,7 @@ import { Spinner } from "@/components/ui/spinner"
 import { toast } from "@/components/ui/toast"
 import { apiClient, unwrap } from "@/lib/api/client"
 import { config } from "@/lib/config"
-import { BROWSER_KEY, type BrowserKey, pairBrowser, readBrowserKey } from "@/lib/remote-key"
+import { BROWSER_KEY, type PairBody, pairBrowser, readBrowserKey } from "@/lib/remote-key"
 import { relativeTime } from "@/lib/time"
 
 const REMOTE_KEY = ["remote"] as const
@@ -183,9 +183,9 @@ function MacRemote() {
 }
 
 // the pair request goes to the hosted relay itself, which apiClient points past
-async function sendPair(publicKey: BrowserKey["publicKey"]): Promise<string> {
+async function sendPair(pair: PairBody): Promise<string> {
   const response = await fetch(`${config.api.url}${RELAY_PREFIX}/pair`, {
-    body: JSON.stringify({ key: publicKey }),
+    body: JSON.stringify(pair),
     credentials: "include",
     headers: { "content-type": "application/json" },
     method: "POST",

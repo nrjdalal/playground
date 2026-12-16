@@ -8,11 +8,11 @@ The factory's hooks are in [hooks/README.md](./hooks/README.md).
 
 ## spawn.sh
 
-- While `playground focus` stands (the data folder's `focus.json`, playbook's LIFECYCLE.md), spawn.sh refuses every start, naming focus's session and its end, but two: a reviewer or tester that reports to the focused session (a resume's, the worker its roster row names),
-  and a `--priority` start while a priority file stands in the data folder: `priority.json`, an urgent window, or any `priority-<name>.json`, an org's own urgent window, a session's own window for that session's own start or a job's own start file, `priority-start.json`, each writer keeping its own file.
+- While `playground focus` stands (the data folder's `focus.json`, playbook's LIFECYCLE.md), spawn.sh refuses every start, naming focus's session, its end and its reason, but two: a reviewer or tester that reports to the focused session (a resume's, the worker its roster row names),
+  and a `--priority` start while a priority file stands in the data folder: `priority.json`, an urgent window, or any `priority-<name>.json`, an org's own urgent window, a session's own window for the start of the session it names, whoever runs it, or a job's own start file, `priority-start.json`, each writer keeping its own file.
   Each one passes focus, and the gates SPAWN.md's Capacity gate names for a priority start.
 - A session opens a priority window only with `playground priority on <session> --reason "<why>"`, which writes `priority-<session>.json` naming the session, who opened it, the reason and the time, and lifts it with `playground priority off <session> --reason "<why>"`; a window written by hand passes no review of who opened it or why.
-  spawn.sh reads a window through `run-slot.sh window`, the queue's own reader, so it passes only the `--priority` start of the session it names, and a priority file that is no JSON object passes none: lift it once that start is done.
+  spawn.sh reads a window through `run-slot.sh window`, the queue's own reader, so it passes only the `--priority` start of the session it names and its reviewer's and tester's start, flag or none, and a priority file that is no JSON object passes none: lift it once that start is done.
   A lead opens one only on the owner's or the dispatcher's word, never on its own.
   Each `on`, `off` and lapse is a line in the data folder's `ops/priority.log`, and ops-tick's `priority-lapse` beat lifts a window still standing after `LAPSE_HOURS` (`packages/scripts/src/playground/priority.ts`), telling ops, so a forgotten window stops passing starts by itself.
   Tests: `bun run test:file tests/packages/scripts/src/playground/priority.test.ts`.
@@ -45,8 +45,10 @@ The factory's hooks are in [hooks/README.md](./hooks/README.md).
   with `refs/heads/canary`, `refs/heads/main`, `refs/heads/<live.branch>` (the live dashboard's, `live/dashboard` by default, when the setting reads empty too), their `logs/refs/heads/` entries and `packed-refs` denied inside the writable folders, since a deny wins there (measured), so a session never moves a branch the main checkout, the merge flow or the live dashboard follows,
   and it pushes with `git push origin HEAD:<branch>`, since `-u` writes the shut `.git/config`.
   A start from inside the sandbox (`SANDBOX_RUNTIME=1`), where the Keychain reads as empty, leaves the `--account` and GLM key check to the new pane's shell, which runs outside it and stops on a missing item before claude runs.
-  `--account <email>` logs the session in as that Claude account, and a worker's, reviewer's or tester's Claude start needs one while `usage.accounts` lists a Claude row, refused with those rows in order (playbook's SPAWN.md, --account): spawn.sh refuses an email that is not a plain `local@domain`,
-  starts one naming this machine's own login (Claude Code's `oauthAccount.emailAddress` in `.claude.json`, matched in any case) on that login with no token, the account split skipped and its usage judged as a bare start's, or on its seat token while ops-usage's fresh status reads its Claude Code login ended, whichever account `usage.json` reads (playbook's SPAWN.md, --account),
+  `--account <email>` logs the session in as that Claude account, and a worker's, reviewer's or tester's Claude start needs one while `usage.accounts` lists a Claude row, refused with those rows in order, and no `ops/session-resume/sides.json` under 10 minutes old names the workers' side,
+  which a start with no `--account` takes first but for a `usage.pinnedKinds` kind (playbook's SPAWN.md, --account): spawn.sh refuses an email that is not a plain `local@domain`,
+  starts one naming this machine's own login (Claude Code's `oauthAccount.emailAddress` in `.claude.json`, matched in any case) on that login with no token, the account split skipped and its usage judged as a bare start's, or on its seat token while ops-usage's fresh status reads its Claude Code login ended, whichever account `usage.json` reads,
+  as a start or resume with no `--account` that lands on that login does (playbook's SPAWN.md, --account),
   and for any other checks only that the Keychain holds an item for it under the `usage.keychainService` setting's service (`playground-claude-oauth` by default),
   and the launch carries `CLAUDE_CODE_OAUTH_TOKEN="$(security find-generic-password ... -w)"` as text for the new pane's shell to expand, so the token reaches no argv, output or log, and that shell stops there on an empty token or key, before claude runs.
   `--backend glm` runs the session on Z.ai's GLM through Claude Code (`ANTHROPIC_BASE_URL` its Anthropic-compatible endpoint, Opus and Sonnet mapped to `models.glm` with `[1m]` and Haiku to `models.glm`, 3x the plan's quota, the suffix gives Claude Code GLM's 1M window, compacting in the same 400k window as a Claude session does, with `ENABLE_TOOL_SEARCH=true`,
@@ -81,8 +83,11 @@ The factory's hooks are in [hooks/README.md](./hooks/README.md).
   `--title "<title>"` gives a start the plain title the sidebar reads it by, up to 40 characters: a `worker` is refused without one, and a reviewer's or tester's column with none takes `Review: ` or `Test: ` before its worker's roster title, keeps the title its row already holds, or is refused.
   A probe keeps its words-only default and a new runner takes its name, and every other mode refuses it, a resume, a close and a restore included.
   Keep a worker's title to 32 characters, so its checkers' titles show whole.
-  `--reports-to <session>` names the session a `worker` reports to, in both places its first prompt names it and as the row's `reportsTo`, in place of the builder, whose seat a worker's row records without it, as a runner's records ops'; it is refused for a value that is not a session name and with every other mode.
+  `--reports-to <session>` names the session a `worker` reports to, in both places its first prompt names it and as the row's `reportsTo`; without it, a worker reports to the manager that ran the start (a session of the builder, ops, planner or orchestrator kind, read from Claude's registry entry for `CLAUDE_PID`), else to the builder's seat, as a runner's row records ops';
+  it is refused for a value that is not a session name and with every other mode.
   `--in <dir>` starts a `worker` in that folder in place of this checkout: an existing folder under the code root (`paths.codeRoot`) or under `~/<org>` for an org `ext.links` guards, the folders whose trust prompt spawn.sh answers; any other folder, and every other mode, is refused.
+  A `worker` without `--reads-only` is refused in the main checkout (`PLAYGROUND_REPO`, else this checkout's), with or without `--in` (a `--sandbox` start with no `--in` aside, which gets a worktree of its own), and in any folder under its `.claude/worktrees/` that holds no `.env`, another repo's clone included, each refusal printing the commands that make the worktree and its `.env`;
+  a `resume` of a `worker` whose roster row names a branch is refused in a worktree there on any other branch, warns in the main checkout itself, and passes in any other folder.
   `--memory <dir>` turns Claude Code's auto-memory on for that one start or resume, writing to `<dir>`, whatever the session's role.
   Its launch reads a built settings file of its own, `factory-settings-<...>k-memory-<name>.json`, which adds `autoMemoryEnabled: true` and `autoMemoryDirectory: <dir>` (beside the Agent and Workflow deny, for a dispatcher or a lead), so the shared file every other launch reads stays as it is.
   `--memory off` keeps it off for that one start or resume, on the shared settings file, whatever arm the role or the row would take.
@@ -161,11 +166,12 @@ The factory's hooks are in [hooks/README.md](./hooks/README.md).
   A start naming neither refuses before any pane opens, naming `--pr`; an item alone leaves the row with no `pr`, which holds the checker in no-outside-pr-code's read mode, as reading an item needs.
   A checker's roster row is written before its pane opens, every other row once its session has started, since no-outside-pr-code reads the checker's PR at its first tool call; a checker's failed write refuses its start, and any other's warns.
   On a row that reads `ended` or `done`, which still lists the PRs it last served, which auto-end and the sweep read as done, `--pr` sets the row back to starting with `prs` of those PRs alone and `pr` of the first pull request named.
-  On a live row, or none, `--pr` joins `prs`, as `assign` does, and a row with no `pr` takes the first pull request named; roster.ts refuses that write while the row's `worker` is unset or ended, naming `roster.ts assign <checker> <title> <task> worker=<live worker> pr=<n>`, which a lead starting a checker from its own column runs first.
+  On any other row, a parked one included, or none, `--pr` joins `prs`, as `assign` does, and a row with no `pr` takes the first pull request named; roster.ts refuses that write while the row's `worker` is unset or ended, naming `roster.ts assign <checker> <title> <task> worker=<live worker> pr=<n>`, which a lead starting a checker from its own column runs first.
   `spawn.sh restore` passes a checker's `--pr` itself, its row's `pr` first, then the rest of its `prs`.
   The dashboard's login-expired restart closes the pane, which ends the row, so its resume of a checker passes `--pr` with the row's `pr` first, then the rest of its `prs`, read before the close.
   `spawn.sh restore` names such a checker as not restored and runs the rest, and exits 1, so ops:herdr's beat names it with the log that holds its line; once one of those two commands runs, `spawn.sh resume` brings it back.
-  A `spawn.sh resume <name> <dir>` with no session id refuses, before any pane opens, a folder whose project folder under `$CLAUDE_CONFIG_DIR/projects` holds no transcript naming the session, since Claude's resume picker would find nothing there.
+  A `spawn.sh resume <name> <dir>` with no session id takes the id its resume record's `exec` line holds, else the id of the one transcript naming the session in the folder's project folder under `$CLAUDE_CONFIG_DIR/projects`, so the resume record keeps that id;
+  before any pane opens it refuses when no transcript there names the session, naming the grep that finds its id, and when several do, listing each id with its time, since Claude's resume picker would find nothing or wait on a choice nobody makes.
   That check reads every transcript in the project folder, so the capacity gate reads first, as `--check` runs it, and logs the resume's start only once the check passes.
   A `<dir>` under the Desktop folder resumes in the same tree under the code root, and with a session id its transcript is copied into that folder's project after `--check`, so a moved session keeps its conversation; with no code root folder, or one on the Desktop, it resumes in the Desktop folder itself.
   At `--check`, before any close, a resume refuses the main checkout for a session whose transcript is not already in its project folder, naming the folder the session ran in, and refuses a missing folder, naming its branch, and for a worktree under the main checkout's `.claude/worktrees/` the `git -C <main> worktree add` line that brings it back,
@@ -182,7 +188,8 @@ The factory's hooks are in [hooks/README.md](./hooks/README.md).
 
 - The herdr servers belong to one ops job, `bun run ops:herdr` (`packages/scripts/src/ops-herdr/`): it starts each that is down on the binary the repo's `pin.json` beside it names, with its `config.toml`, so both change only through a merged PR, and `bun run ops:herdr stop <session>` refuses while the session holds a pane, since a stop exits every pane;
   `stop default` stops herdr's own default server (`~/.config/herdr/herdr.sock`), which no job starts, refusing only while one of its panes runs an agent.
-  The binary is Playground's own copy at `~/.playground/bin/herdr`, following HOME alone as the sockets do, and `playground herdr pin` (`packages/scripts/src/playground/herdr-pin.ts`) puts it there: it downloads the pinned version's release asset for this machine, checks its SHA-256 against the pin before the move, and refuses a mismatch naming both sums.
+  The binary is Playground's own copy at `~/.playground/bin/herdr`, following HOME alone as the sockets do, and `playground herdr pin` (`packages/scripts/src/playground/herdr-pin.ts`) puts it there: it downloads the pinned version's release asset for this machine,
+  stops a try once no data has arrived for 60 seconds, tries a download that resets or times out 3 more times after 1, 2 and 4 seconds, checks its SHA-256 against the pin before the move, and refuses a mismatch naming both sums.
   The pin holds GitHub's digest of each release asset, keyed `darwin-arm64`, `darwin-x64`, `linux-arm64` and `linux-x64`, and the job takes this machine's, refusing a machine the pin names no asset for; a herdr on PATH is the human's own, which nothing runs.
   Moving to a new herdr is a PR to `pin.json`: its version and every asset's sum.
   Once it has started a server, any of `PLAYGROUND_HERDR_SESSIONS` (`playground,playground-probes` by default; a name that is not a word is named on its beat and skipped), it runs `spawn.sh restore` pointed at that server, since the pinned config turns herdr's own resume off,
@@ -226,6 +233,14 @@ The factory's hooks are in [hooks/README.md](./hooks/README.md).
   The folder stays in place, and a merge now stops on each conflict for its author to resolve.
   Tests: `bun run test:file tests/scripts/link-skills-settings.test.ts tests/scripts/link-skills-unlinked.test.ts`.
 
+## An MCP server's token
+
+- A stdio MCP server whose token sat in `~/.mcp.json`'s `env` starts through `packages/scripts/src/mcp-keychain/cli.ts` instead: its entry's command is `bun` and its args `--no-env-file <checkout>/packages/scripts/src/mcp-keychain/cli.ts <service> <account> <ENV_NAME> -- <the server's command...>`, with no `env`, so the file holds no secret.
+- The launcher reads the item with `security find-generic-password -s <service> -a <account> -w`, starts the server with the token under `<ENV_NAME>` in its env alone, its stdio passed through for the MCP pipe, and exits with the server's code; a missing or empty item exits 1 naming the service and account, with no server started.
+  The item is the service `playground-mcp` under the server's own name as its account, saved by the one writer, `storeItem` in `packages/settings/src/keychain.ts`.
+- Claude Code starts a local MCP server outside its sandbox, so a `--sandbox` session's server reads the Keychain its shell cannot.
+  Tests: `bun run test:file tests/packages/scripts/src/mcp-keychain/cli.test.ts tests/packages/settings/src/keychain.test.ts`.
+
 ## The secret store on Linux
 
 - Linux has no Keychain, so there `packages/scripts/src/security/cli.ts` answers as `security`, linked to `~/.bun/bin/security` by link-skills.sh, and every factory caller of `security` runs unchanged.
@@ -255,7 +270,8 @@ The factory's hooks are in [hooks/README.md](./hooks/README.md).
   Tests: `bun run test:file tests/scripts/ops/run-slot-nested-clone.test.ts tests/packages/scripts/src/playground/rm.test.ts tests/packages/safe-delete/src/index.test.ts`.
   A review worktree that only reads (no test run, no commit) takes no install at all.
   AGENTS.md has worktrees removed one at a time, since removing several at once drove fseventsd past 300% CPU and the load to 77.
-- A worker, reviewer or tester that ends automatically takes its worktrees with it, one at a time, a reviewer's `review-<n>` clone or a tester's `test-<n>` and `test-<n>-before` of its roster PR n among them,
+- A worker, reviewer or tester that ends automatically takes its worktrees with it, one at a time, a reviewer's `review-<n>` clone or a tester's `test-<n>` and `test-<n>-before` of its roster PR n among them, and each folder a checker's own `git clone`, `git worktree add` or `git worktree move` made directly in a `.claude/worktrees` folder,
+  whatever its name, a linked worktree in any checkout's and a plain clone in the Playground checkout's alone,
   and the other kind's of PR n an earlier end kept, once no other live checker row names it as its `pr`, or, until it reads merged or closed, in its `prs`: dev stack, worktree, `playground-<worktree>-db` and `-redis` containers and branch (`cleanWorktree` in `scripts/ops/optimizer/auto_end.ts`; the factory's SESSIONS.md End holds the rules).
 - After `git worktree move`, remove the moved worktree's `web/next/.source` and `web/next/.next`, which keep the old absolute path, so the next pre-commit build fails with `webpack loader path ... is outside configured roots`.
 - Spotlight skips any path under a dot folder, so a new factory path under `.claude/` or `.playground/` stays out of its index with no setting, while a `.metadata_never_index` file does nothing at folder level on this macOS (measured: a plain folder holding one was indexed anyway).
@@ -276,6 +292,7 @@ The factory's hooks are in [hooks/README.md](./hooks/README.md).
 - The sync also asks for the skills-table markers back in `AGENTS.md`: leave `AGENTS.md` as it is, since this repo's `skills-manager.ts` writes the tables to `skills/zerostarter/README.md`.
 - Its publish-step files (`auto-release.yml`, `changelog.config.json`, `release-version.ts`, `changelog-manager.ts`, the `changelogen` catalog entry) stay out, since they commit and tag on `canary`; a ship's GitHub release notes still take their shape, rendered at the ship by `bun run release:notes` with no commit (the `release` skill's step 4).
 - In `skills/zerostarter/.sync.json`, each skill that takes the update keeps the entry the sync wrote, so `skills-manager.ts --outdated` reads it as synced rather than edited here.
+- The overlay brings back `skills/zerostarter/runtime-apis/index.md`, ZeroStarter's per-file `node:` inventory, whose rows name its `packages/cli` and `.tests` files: remove it again, since this repo's `runtime-apis` skill lists the imports on demand with `rg`.
 
 ## Run slots
 
@@ -286,7 +303,10 @@ The factory's hooks are in [hooks/README.md](./hooks/README.md).
   Leave every staged file unedited until the commit's hooks finish, since pre-commit's lint-staged runs with `--no-stash` (`lefthook.yml`) and stages each staged file's working-tree content as its hooks run, so an edit made during a slow, queued pre-commit lands in that commit.
 - In single-slot mode (`run-slot.single`) the machine holds 4 units across slots 1 and 2, so beside a big run's 3 units only a 1-unit run fits, by design, and a 2-unit waiter waits for the big to end (measured: it started 22.2 s after it arrived, when the big's 20 s hold ended, and the free slot stood idle the whole hold);
   the rule and its 7 Nov window are written in [ops/README.md](ops/README.md#run-slot).
+- A touched set of 100 or more test files waits while another such set holds a run slot and load5 is over the core count, since big sets side by side all go red on time bounds; touched-green names its set's file count to run-slot as `RUN_SLOT_FILES`, and the rule and its 10 Dec cost are in [ops/README.md](ops/README.md#run-slot).
 - A backlog drains spaced: a small run that has waited past `BACKLOG_WAIT` waits for `burst_held` as medium and big runs do, since load5 shows a draining queue's starts only about a minute later, while a fresh small run starts at once; the rule and its 7 Nov burst are in [ops/README.md](ops/README.md#run-slot).
+- A waiting run keeps its queued ticket rather than asking again at a new size, since its place within its class goes with the ticket: its wait takes a unit off its rank every `AGE_STEP` (5 minutes), one aged to a small one's rank or past `AGED` (20 minutes) is pinned, and a new ask starts behind every pinned waiter of its class;
+  a lead's priority pick (`run-slot.priority`) moves it up ([ops/README.md](ops/README.md#run-slot)).
 
 ## A factory script's orphan
 
@@ -325,7 +345,14 @@ The factory's hooks are in [hooks/README.md](./hooks/README.md).
   It runs through `packages/scripts/src/commit-slot.ts`, so parallel pushes from several worktrees take the commit slot, where it ran 102 s on 16 Nov (measured); a push of docs or briefs alone, no `SKILL.md` among them, skips it, since no file on the glob changed.
   `tests/lefthook.test.ts` reads the `steps` list, so a step's new file fails there until the glob holds it.
   A command that starts a database or stops a process outside the glob is still yours to check: run `bun run test:skills` by hand before that push.
-- Run the touched tests before every push, beside `test:skills`: its steps leave out a test that pins a skill's wording, which only CI then catches (code-review-loop's **The touched tests** lists them with `state.ts touched-tests`).
+- Run the touched tests before every push, beside `test:skills`, with `bun packages/scripts/src/touched-green.ts <your name>`: its steps leave out a test that pins a skill's wording, which only CI then catches (code-review-loop's **The touched tests** lists them with `state.ts touched-tests`).
+  The run marks the head green in the worktree's git dir (`touched-green`, the head's sha) once every file passes, and lefthook's pre-push script `touched-green` refuses a push of a `PG-` branch whose pushed sha that mark does not name, naming the command to run.
+  A docs-only head, Markdown and `.mdx` alone, runs only the tests on that list that can read a doc, `readsDocs` in `packages/scripts/src/touched-green.ts`.
+  A chunk whose every failed row is a bun timeout, a test's or a hook's, reruns each such file alone, one at a time, before it reads red, and prints a `touched-green: retry <file> > <row>` line with both times (`retried` in `touched-green.ts`), since a row red only under load passes alone.
+  An assertion failure, a load error, a deadline kill and a second timeout stay red, and so does an unhandled error unless its stack names a file with a timed-out row, since a test bun timed out runs on and its body can throw after; CI keeps no retry, as the full signal.
+  It runs bare: inside a run-slot lane (`RUN_SLOT_HELD`) it refuses at once with exit 2, naming the bare command, since each chunk takes run-slot itself and a wrap would hold its lane idle while a chunk queues.
+  Each chunk tells run-slot the whole set's file count (`RUN_SLOT_FILES`), so while load5 is over the cores a set of 100 or more files waits for another such set to end ([Run slots](#run-slots)); a lone retry names none.
+  Each chunk's parallel pass has the test sandbox's deadline, 20 minutes grown by load5 over the cores (`loadScaled` in `packages/scripts/src/sandbox.ts`), so a loaded machine gets the time it needs; a chunk past it writes no mark, so rerun its timed-out files alone, then the whole run.
 
 ## bun run hooks:differential
 
@@ -334,8 +361,12 @@ The factory's hooks are in [hooks/README.md](./hooks/README.md).
   - `sweep --forms <module>` passes the forms the module exports (`forms: { command, inClass }[]`) from the home, the data folder and a worktree;
   - `replay` passes every Bash call of this machine's transcripts from the last 24 hours (`--hours <n>`), a sub-agent's nested transcripts included, each from its own folder.
 - Name `--hook guards` only when the PR changes `guards` itself: it runs every single hook again, so it takes most of a full replay's time, and the 34 single hooks run in about 19 minutes a side without it (measured 14 Nov, 13850 calls).
+  Run it in a call of its own, so the hooks queued behind it in one run slot never wait on it.
+  It judges no-extensions-write by the `check()` that hook's Worker runs, in this thread (`IN_THREAD`), since a Worker's start was most of its time, so a change to `guarded()`'s Worker or its 12 s timeout is not measured by it.
 - Each form and call reaches the hook only as data, through its `check()` with `HOME`, `PATH` and a data folder of the run's own (`PLAYGROUND_DATA_DIR`) in its environment, and none is run; its input names the event, `"hook_event_name": "PreToolUse"`, as Claude Code's does, so a hook that judges only in that branch is reached.
-  That folder, one per hook, copies the real data folder's `COPIED` entries (the roster), starts its `EMPTY` ones (writing-first's marks) empty and links every other entry, so a hook's write lands in the copy while each read and each protected path resolves to the real entry; it stays in the temp folder after the run, as the registry `--role session` writes does.
+  Both sides of each form and call read one 5-minute load, read once: each hook on `TAKES_LOAD` (no-glm-heavy-path, which refuses a push above `glm.readOnlyLoad5`) takes it as its `check()`'s `load5`, and as its `refusal()`'s under `--hook guards`, so it never crosses that limit between the two reads.
+  That folder, one per hook, copies the real data folder's `COPIED` entries (the roster), starts its `EMPTY` ones (writing-first's marks) empty and links every other entry, so a hook's write lands in the copy while each read and each protected path resolves to the real entry;
+  `ops` is a folder of its own whose entries link to the real ones but its `outbox`, which starts empty, so a line a hook queues (no-protected-push's to the dispatcher) reaches no live session; the folder stays in the temp folder after the run, as the registry `--role session` writes does.
   A hook canary lacks replays against a baseline that allows every call, so each call it refuses counts as newly refused, and its counts line carries `"baseline":"allow-all: canary has no such hook"`.
   With no role a role-gated hook allows every call before it judges one, so its counts read 0: `--role <role>` runs every `check()` under `PLAYGROUND_ROLE=<role>`, and its counts line carries the `role`.
   `--role session`, for a replay alone, judges each call as the session that made it: the role the roster's kind gives the name its transcript's agent-name lines last carry, with that session named in a scratch registry (`CLAUDE_CONFIG_DIR`) and its `session_id` in the input, one call kept per session, folder and command.

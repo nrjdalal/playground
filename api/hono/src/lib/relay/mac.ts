@@ -1,4 +1,4 @@
-import { RELAY_ANSWER_KINDS, signedBytes } from "@packages/message"
+import { boxBytes, RELAY_ANSWER_KINDS, signedBytes } from "@packages/message"
 
 import { type AuditLog, remoteAudit } from "@/lib/relay/audit"
 import { type KeyStore, type PairedKey, remoteKeys } from "@/lib/relay/key"
@@ -15,6 +15,7 @@ import {
   relayAllowed,
   type RelayBotRead,
   relayBotSchema,
+  type RelayPair,
   relayPairSchema,
   RELAY_WRITES,
   type RelayRequest,
@@ -123,6 +124,23 @@ export async function requireSignedWrite(
   return { write }
 }
 
+// Whether a pair request's box key is signed by the request's own key: true with neither the box key nor its signature, as from a browser or a hub made before them, and false with one alone or a signature that does not verify.
+export async function boxSigned({ box, boxSig, key }: RelayPair): Promise<boolean> {
+  if (!box && !boxSig) return true
+  if (!box || !boxSig) return false
+  return crypto.subtle
+    .importKey("jwk", key, { name: "ECDSA", namedCurve: "P-256" }, false, ["verify"])
+    .then((publicKey) =>
+      crypto.subtle.verify(
+        { hash: "SHA-256", name: "ECDSA" },
+        publicKey,
+        new Uint8Array(Buffer.from(boxSig, "base64url")),
+        boxBytes(box),
+      ),
+    )
+    .catch(() => false)
+}
+
 // Pure but for seen, which it shares with requireRelay: the bot's read a frame holds, or the answer that refuses it, before any route runs. It refuses as refuseStale does, then a bot off readers (the yard.logReaders setting) or one whose DM is not the one its login is listed with, as a bot made again under a revoked bot's name, then a path off BOT_GETS, so a bot reaches no RELAY_GETS or RELAY_WRITES route.
 export function requireBotRead(
   raw: string,
@@ -200,7 +218,7 @@ async function runWrite(
   }
 }
 
-// Answers one frame. A bot's read passes requireBotRead, runs as a read does, and has every secret hidden in its answer (redact). A pair request, once refuseStale passes it, waits in keys for the owner's Approve on this Mac and is answered with its fingerprint. A write passes requireSignedWrite against the paired key and RELAY_WRITES, then its id is kept on disk until it expires, so a replay after a restart is refused, then runWrite, and each one that ran or met the kind check leaves an audit line, its kind refusal included, so a hub that sends frames it cannot sign never pushes a write that ran out of the Remote section's list. A read passes requireRelay first. Both run in this Mac's own API as its local owner's session, so the routes' own owner check and limits still run here.
+// Answers one frame. A bot's read passes requireBotRead, runs as a read does, and has every secret hidden in its answer (redact). A pair request, once refuseStale and boxSigned pass it, waits in keys for the owner's Approve on this Mac and is answered with its fingerprint. A write passes requireSignedWrite against the paired key and RELAY_WRITES, then its id is kept on disk until it expires, so a replay after a restart is refused, then runWrite, and each one that ran or met the kind check leaves an audit line, its kind refusal included, so a hub that sends frames it cannot sign never pushes a write that ran out of the Remote section's list. A read passes requireRelay first. Both run in this Mac's own API as its local owner's session, so the routes' own owner check and limits still run here.
 export async function answerRelay(
   raw: string,
   {
@@ -221,6 +239,8 @@ export async function answerRelay(
   if (pair.success) {
     const refused = refuseStale(pair.data, { login, now, seen })
     if (refused) return refused
+    if (!(await boxSigned(pair.data)))
+      return json(pair.data.id, 403, "FORBIDDEN", "This browser's box key is not signed by its key")
     const { fingerprint } = await keys.offer(pair.data)
     return {
       body: Buffer.from(JSON.stringify({ data: { fingerprint } })).toString("base64"),

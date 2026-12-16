@@ -1,8 +1,8 @@
 // auto_end.ts: ends a worker, reviewer or tester once its work is done, by SESSIONS.md#end (spawn.sh close, then its roster report), so no finished session sits idle.
 // Two callers: ops-tick's auto-end beat every 5 minutes (sweep, over idle_sessions.ts's flags), and pr:merge and the train's land right after a merge (endMerged, over the PR's roster rows).
-// Guards: only a worker, reviewer or tester is ever ended, never a manager, the dispatcher, a runner, the optimizer or a probe; it must be not busy for 10+ minutes, and a worker not in `shell`, since its background task is a step of its chore; uncommitted or unpushed work in a worktree it used keeps it open, told to its lead.
+// Guards: only a worker, reviewer or tester is ever ended, never a manager, the dispatcher, a runner, the optimizer or a probe; it must be not busy for 10+ minutes (a reviewer or tester whose own PRs are all merged or closed once it reads `idle`), and a worker not in `shell`, since its background task is a step of its chore; uncommitted or unpushed work in a worktree it used keeps it open, told to its lead.
 // After a close, each worktree the session used is cleaned (cleanWorktree): its dev stack stopped, the worktree moved to the trash, its containers and branch removed, or kept with the reason; a checker's end cleans the other kind's clones of its PR an earlier end kept the same way, once no other live checker row names that PR as its pr, or, until that PR reads merged or closed, in its prs.
-// Then its leftovers go to the trash too: its scratch and scratchpad folders, its memory settings file and its temp folders. Every move is charged to the ended session under safe-delete's cap of 3 a minute, and a move past the cap is carried to the next auto-end beat.
+// Then its leftovers go to the trash too: its scratch and scratchpad folders, its own settings files and its temp folders. Every move is charged to the ended session under safe-delete's cap of 3 a minute, and a move past the cap is carried to the next auto-end beat.
 // Every end and every refusal is one line for its lead; it signals nothing itself but through bun run dev:stop, which signals only the process groups that worktree's stack recorded.
 
 import {
@@ -14,17 +14,22 @@ import {
   renameSync,
 } from "node:fs"
 import { appendFile, mkdir } from "node:fs/promises"
-import { basename, dirname, join } from "node:path"
+import { homedir } from "node:os"
+import { basename, dirname, isAbsolute, join, resolve } from "node:path"
 
 import { recordPath } from "../../../api/hono/src/lib/dev/stop"
 import { kindOf, managerKindOfName } from "../../../packages/config/src/kinds"
 import { dataDir } from "../../../packages/env/src/data-dir"
+import { ownSettings } from "../../../packages/safe-delete/src/index"
+import { readSides } from "../../../packages/scripts/src/ops-session-resume/sides"
 import {
   freedOf,
   ownPrOf,
   type PrRead,
   type RmDeps,
 } from "../../../packages/scripts/src/playground/rm"
+import { type Env, GIT_TAKES, lex, marked, parseFlags, run, type Word } from "../../hooks/shell"
+import { heldWord, namings, steadyNames } from "../../hooks/steady"
 import STATUSES from "../../roster-statuses.json"
 import {
   type CollectInput,
@@ -55,11 +60,15 @@ export type Target = {
 export type Line = { text: string; to: string }
 
 export type EndDeps = {
+  // spawn.sh's capacity.jsonl, whose refused worker starts keep a done worker for the next lane
+  capacityLog?: string
   carried?: () => Promise<Line[]>
   cleanup?: (target: Target) => Promise<string[]>
   close: (name: string) => Promise<{ ok: boolean; out: string }>
   report: (name: string, text: string) => Promise<void>
   resumeDir?: string
+  // the workers' side ops-session-resume last read, which an ended checker resumes on in place of its record's account
+  side?: () => Promise<string | undefined>
   unsaved: (target: Target) => Promise<string | null>
 }
 
@@ -76,7 +85,7 @@ export function endsOn(row: Row): string | null {
 const leadOf = (lead?: string, worker?: string) =>
   lead ?? (managerKindOfName(worker ?? "") === "ops" ? "ops" : "builder")
 
-// One session ended, its unsaved work checked first; the line for its lead either way, and a reviewer ended idle tells its worker too, who resumes it in the folder, by the session id and on the account its resume record names, read before the close.
+// One session ended, its unsaved work checked first; the line for its lead either way, and a reviewer ended idle tells its worker too, who resumes it in the folder and by the session id its resume record names, read before the close, on the workers' side while ops-session-resume reads one, else on its record's account.
 export async function endOne(target: Target, why: string, deps: EndDeps): Promise<Line[]> {
   const to = leadOf(target.lead, target.worker)
   if (!ENDABLE.has(target.kind ?? ""))
@@ -101,7 +110,8 @@ export async function endOne(target: Target, why: string, deps: EndDeps): Promis
     : record.dir
       ? ""
       : ` (its resume record${where} names no folder, so fill in its folder and session id)`
-  const { account, dir = "<dir>", sessionId = "<session id>" } = record ?? {}
+  const { dir = "<dir>", sessionId = "<session id>" } = record ?? {}
+  const account = (await deps.side?.()) ?? record?.account
   const text = `Ended ${target.name}: ${why}${after}; resume it on the next push${missing}: scripts/spawn.sh resume ${target.name} ${dir} ${sessionId} --force --pr ${target.pr ?? "<PR url>"}${account ? ` --account ${account}` : ""}`
   return target.worker && target.worker !== to
     ? [
@@ -111,7 +121,40 @@ export async function endOne(target: Target, why: string, deps: EndDeps): Promis
     : [{ text, to }]
 }
 
-// ops-tick's sweep: first each cleanup move an earlier end carried past the cap, then every session idle_sessions.ts flags with a flag that ends it; a worker whose PR closed last unmerged is kept instead, one line asking its lead to reassign or end it.
+// A worker start refused this recently keeps a done worker, for this long after its last PR closed.
+const REFUSED_S = 15 * 60
+const KEEP_S = 30 * 60
+
+// A second-precision UTC time, as capacity.jsonl writes its rows' at.
+const isoAt = (s: number) => `${new Date(s * 1000).toISOString().slice(0, 19)}Z`
+
+// Pure: whether capacity.jsonl's lines hold a worker start refused at or after since, in epoch seconds.
+export const workerRefusedSince = (log: string, since: number): boolean => {
+  for (const line of log.split("\n")) {
+    let row: { at?: unknown; session?: unknown; verdict?: unknown }
+    try {
+      row = JSON.parse(line)
+    } catch {
+      continue
+    }
+    const { at, session, verdict } = row ?? {}
+    if (verdict !== "refused" || typeof at !== "string" || typeof session !== "string") continue
+    if (kindOf(session, undefined) === "worker" && Date.parse(at) / 1000 >= since) return true
+  }
+  return false
+}
+
+// Whether deps' capacity.jsonl holds a worker start refused in the REFUSED_S before now; an unreadable log holds none.
+const refusing = async (deps: EndDeps, now: number): Promise<boolean> =>
+  !!deps.capacityLog &&
+  workerRefusedSince(
+    await Bun.file(deps.capacityLog)
+      .text()
+      .catch(() => ""),
+    now - REFUSED_S,
+  )
+
+// ops-tick's sweep: first each cleanup move an earlier end carried past the cap, then every session idle_sessions.ts flags with a flag that ends it; a worker whose PR closed last unmerged is kept instead, one line asking its lead to reassign or end it, and so is a worker whose PRs are done while capacity.jsonl holds a worker start refused in the last 15 minutes, for 30 minutes after its last PR closed, so the next lane finds it live while the gate refuses a fresh start.
 export async function sweep(input: CollectInput, deps: EndDeps): Promise<Line[]> {
   const out: Line[] = deps.carried ? await deps.carried() : []
   for (const row of await collect(input)) {
@@ -133,12 +176,24 @@ export async function sweep(input: CollectInput, deps: EndDeps): Promise<Line[]>
           ? `, #${row.donePr} closed`
           : ""
       : ""
+    const done = Date.parse(row.doneAt ?? "") / 1000
+    if (
+      why.startsWith("worker-prs-done") &&
+      input.now - done < KEEP_S &&
+      (await refusing(deps, input.now))
+    ) {
+      out.push({
+        text: `Kept ${row.name}: ${why}${mark}; spawn.sh refuses worker starts, so it waits for the next lane until ${isoAt(done + KEEP_S)}; reassign it or end it`,
+        to: leadOf(row.lead, row.worker),
+      })
+      continue
+    }
     out.push(...(await endOne(row, `${why}${mark}`, deps)))
   }
   return out
 }
 
-// Right after a merge: the PR's worker, reviewer and tester by their roster pr. A worker the roster gave a next task holds no pr of this PR (assign clears it), and a checker whose worker's row names another PR may serve it, so neither is ended, nor is one with another of its PRs open, as the sweep holds it, nor one whose roster prs list holds a PR or issue not merged or closed. One with no live session has its row ended; a busy one, one quiet under 10 minutes or a worker in `shell` is left to the sweep.
+// Right after a merge: the PR's worker, reviewer and tester by their roster pr. A worker the roster gave a next task holds no pr of this PR (assign clears it), and a checker whose worker's row names another PR is left to the sweep, which ends it once its own PRs are all merged or closed, so neither is ended here, nor is one with another of its PRs open, as the sweep holds it, nor one whose roster prs list holds a PR or issue not merged or closed. One with no live session has its row ended; a busy one, one quiet under 10 minutes, a worker in `shell` or a worker while capacity.jsonl holds a worker start refused in the last 15 minutes is left to the sweep, which keeps the last.
 export async function endMerged(
   url: string,
   sha: string,
@@ -172,7 +227,7 @@ export async function endMerged(
     }
     const quiet = (input.now - (d.statusUpdatedAt || d.updatedAt || input.now * 1000) / 1000) / 60
     if (d.status === "busy" || !(quiet >= QUIET_MINUTES)) continue
-    if (kind === "worker" && d.status === "shell") continue
+    if (kind === "worker" && (d.status === "shell" || (await refusing(deps, input.now)))) continue
     const others = (await sessionPrs(input, name, worker, d.sessionId)).filter((u) => u !== url)
     const states = await Promise.all(others.map((u) => input.prState(u)))
     // A failed read (null) holds too, as collect holds on it: a rate limit is no proof a PR closed.
@@ -260,7 +315,7 @@ export async function worktreesOf(
   for (const cwd of cwds) {
     const top = await git(cwd, ["rev-parse", "--show-toplevel"])
     if (!top) continue
-    // Every session starts in the main checkout (its git dir is the common one), so what sits there untracked is not this session's work.
+    // The main checkout (its git dir is the common one) is every session's shared folder, so what sits there untracked is not this session's work.
     const [gitDir, commonDir] = (
       (await git(top, ["rev-parse", "--path-format=absolute", "--git-dir", "--git-common-dir"])) ??
       ""
@@ -279,7 +334,127 @@ export async function worktreesOf(
   const leaves = CLONES[target.kind ?? ""]
   const n = main && leaves ? await ownPr(target.pr, main) : undefined
   if (main && leaves && n) for (const clone of clonesAt(leaves, n, main)) dirs.add(clone)
+  if (main && leaves && target.sessionId)
+    for (const made of await madeBy(target.sessionId, projectsDir)) dirs.add(made)
   return [...dirs]
+}
+
+// A Bash call that may make a folder with git: a clone, a worktree add or a worktree move.
+const MAKES = /\b(?:clone|worktree)\b/
+
+type Part = {
+  id?: unknown
+  input?: { command?: unknown }
+  is_error?: unknown
+  name?: unknown
+  tool_use_id?: unknown
+  type?: unknown
+} | null
+
+// The folders a session's own Bash calls made with git clone, worktree add or worktree move, a call whose result reads as an error aside, that sit directly in a .claude/worktrees folder, the leads worktree aside, and still exist, the last made first, so a worktree goes before the clone it hangs off; a folder it only entered or read, or a clone's or a move's source, is none of them.
+async function madeBy(sessionId: string, projectsDir: string): Promise<string[]> {
+  const made: string[] = []
+  for (const rel of new Bun.Glob(`*/${sessionId}.jsonl`).scanSync({ cwd: projectsDir })) {
+    const text = await Bun.file(join(projectsDir, rel))
+      .text()
+      .catch(() => "")
+    const calls: { command: string; cwd?: string; id: unknown }[] = []
+    const failed = new Set<unknown>()
+    for (const line of text.split("\n")) {
+      const use = line.includes('"tool_use"') && MAKES.test(line)
+      if (!use && !(line.includes('"tool_result"') && line.includes('"is_error":true'))) continue
+      let entry: { cwd?: unknown; message?: { content?: Part[] } }
+      try {
+        entry = JSON.parse(line)
+      } catch {
+        continue
+      }
+      const cwd = typeof entry.cwd === "string" ? entry.cwd : undefined
+      for (const part of Array.isArray(entry.message?.content) ? entry.message.content : []) {
+        if (part?.type === "tool_result" && part.is_error === true) failed.add(part.tool_use_id)
+        if (
+          part?.type === "tool_use" &&
+          part.name === "Bash" &&
+          typeof part.input?.command === "string"
+        )
+          calls.push({ command: part.input.command, cwd, id: part.id })
+      }
+    }
+    for (const call of calls)
+      if (!failed.has(call.id)) made.push(...(await gitMade(call.command, call.cwd)))
+  }
+  return [...new Set(made.toReversed())].filter(
+    (dir) => inWorktrees(dir) && basename(dir) !== basename(LEADS_WORKTREE) && existsSync(dir),
+  )
+}
+
+// Whether a folder sits directly in a .claude/worktrees folder, any checkout's.
+const inWorktrees = (dir: string) =>
+  basename(dirname(dir)) === "worktrees" && basename(dirname(dirname(dir))) === ".claude"
+
+// git's global options and those of clone and worktree add that take the next word as their value (git clone --help, git worktree --help), so no value reads as an operand.
+const MAKE_TAKES = new Set([
+  ...GIT_TAKES,
+  "--branch",
+  "--bundle-uri",
+  "--config",
+  "--depth",
+  "--filter",
+  "--jobs",
+  "--origin",
+  "--reason",
+  "--reference",
+  "--reference-if-able",
+  "--revision",
+  "--separate-git-dir",
+  "--server-option",
+  "--shallow-exclude",
+  "--shallow-since",
+  "--template",
+  "--upload-pack",
+  "-B",
+  "-b",
+  "-j",
+  "-o",
+  "-u",
+])
+
+// The folder each git clone, worktree add and worktree move one command runs makes: clone's directory, else its repository's last part, worktree add's path and worktree move's new path, resolved against the folder it ran in and its -C, as the hooks' shell reader reads them, a variable set once on the line read through its value; one it cannot read is none.
+async function gitMade(command: string, cwd: string | undefined): Promise<string[]> {
+  const out: string[] = []
+  const lexed = lex(command)
+  const steadyAt = steadyNames(namings(command), lexed.commands)
+  const env: Env = {
+    cwd,
+    cwdSure: cwd,
+    files: new Map(),
+    hold: (word, cmd, here) => heldWord(word, here, steadyAt(cmd)),
+    known: {},
+    process: { HOME: homedir() },
+    vars: new Map(),
+  }
+  await run(lexed, env, async (cmd, { args, name }, here) => {
+    if (name !== "git") return
+    const valueOf = (w: Word) => heldWord(w, here, steadyAt(cmd))?.value ?? w.value
+    const { flags, positionals } = parseFlags(args, MAKE_TAKES)
+    const [sub, verb, ...rest] = positionals.map(valueOf)
+    const repo = sub === "clone" ? verb : undefined
+    const target =
+      sub === "clone"
+        ? (rest[0] ?? (repo && !marked(repo) ? basename(repo).replace(/\.git$/, "") : undefined))
+        : sub === "worktree" && verb === "add"
+          ? rest[0]
+          : sub === "worktree" && verb === "move"
+            ? rest[1]
+            : undefined
+    const dirs = flags.filter((f) => f.name === "-C").map((f) => (f.value ? valueOf(f.value) : ""))
+    // a relative path reads only against the folder the reader proved the shell is in
+    const base = dirs.some(marked) ? undefined : here.cwdSure
+    if (target && !marked(target) && (isAbsolute(target) || base))
+      out.push(resolve(base ?? "/", ...dirs, target))
+    return undefined
+  }).catch(() => undefined)
+  return out
 }
 
 // A checker's clones of its PR n in .claude/worktrees: code-review-loop's for a reviewer, new-tester.md's for a tester.
@@ -413,7 +588,7 @@ export const containersFor = (
   return [`playground-${name}-db`, `playground-${name}-redis`].filter((c) => !live(c))
 }
 
-// One worktree a closed session used, cleaned once its work is saved or, for a Playground worktree, its PR has merged or closed (then through --discard to the trash, whatever it holds), a hold by its PR's number alone from another session of that PR (the merging worker, a sibling checker) not counting, and a commit pushed counts as saved (a PR's head GitHub keeps after its branch is deleted on merge): a Playground worktree's dev stack stopped, the worktree moved to the trash by playground rm (which refuses one a live session or a process holds), then its containers removed by exact name; another repo's worktree removed by git with no force flag, then pruned; then its branch deleted. The line saying what went, or why it stayed.
+// One worktree a closed session used, cleaned once its work is saved or, for a Playground worktree, its PR has merged or closed (then through --discard to the trash, whatever it holds), a hold by its PR's number alone from another session of that PR (the merging worker, a sibling checker) not counting, and a commit pushed counts as saved (a PR's head GitHub keeps after its branch is deleted on merge): a Playground worktree's dev stack stopped, the worktree moved to the trash by playground rm (which refuses one a live session or a process holds), then its containers removed by exact name, a checker's plain clone in <main>/.claude/worktrees the same way but never discarded; another repo's worktree, held the same way when it sits in a .claude/worktrees folder, removed by git with no force flag, then pruned; then a linked worktree's branch deleted. The line saying what went, or why it stayed.
 export async function cleanWorktree(
   path: string,
   reason: string,
@@ -428,7 +603,15 @@ export async function cleanWorktree(
       "--git-common-dir",
     ])) ?? ""
   ).split("\n")
-  if (!gitDir || !commonDir || gitDir === commonDir) return `kept ${path}: not a linked worktree`
+  // a checker's own git clone directly in <main>/.claude/worktrees goes whole through playground rm, never discarded
+  const plain = gitDir === commonDir
+  if (
+    !gitDir ||
+    !commonDir ||
+    (plain &&
+      (gitDir !== join(path, ".git") || dirname(path) !== join(deps.main, ".claude", "worktrees")))
+  )
+    return `kept ${path}: not a linked worktree`
   const branch = await deps.git(path, ["symbolic-ref", "--short", "-q", "HEAD"])
   if (branch === deps.liveBranch) return `kept ${path}: the live dashboard's checkout`
   const status = await deps.git(path, ["status", "--porcelain"])
@@ -445,17 +628,19 @@ export async function cleanWorktree(
       ])
   if (!status && ahead === null) return `kept ${path}: could not count its unpushed commits`
   const unsaved = status ? "uncommitted work" : Number(ahead) > 0 ? "unpushed commits" : null
-  const repo = dirname(commonDir)
-  const discard = unsaved !== null && repo === deps.main && (await deps.finished(path, pr))
+  const repo = plain ? deps.main : dirname(commonDir)
+  const discardable = !plain && repo === deps.main
+  const discard = unsaved !== null && discardable && (await deps.finished(path, pr))
   if (unsaved && !discard) return `kept ${path}: ${unsaved}`
   const gone: string[] = []
   let listed: string[] | null = []
+  const own = repo === deps.main ? containersFor(path, deps.main, deps.live) : []
+  if (repo === deps.main && !own.length)
+    return `kept ${path}: not a worktree in ${join(deps.main, ".claude", "worktrees")}`
+  // safe-delete reads holds on a worktree in a .claude/worktrees folder alone, where a checker makes its clones
+  const holder = repo === deps.main || inWorktrees(path) ? await deps.held(path, pr) : null
+  if (holder) return `kept ${path}: ${holder}`
   if (repo === deps.main) {
-    const own = containersFor(path, deps.main, deps.live)
-    if (!own.length)
-      return `kept ${path}: not a worktree in ${join(deps.main, ".claude", "worktrees")}`
-    const holder = await deps.held(path, pr)
-    if (holder) return `kept ${path}: ${holder}`
     // a clone with no stack record has no stack to stop, and a reviewer's clone with no node_modules cannot load dev:stop at all
     const stopped = existsSync(recordPath(path)) ? await deps.devStop(path) : { ok: true, out: "" }
     if (!stopped.ok && !stopped.out.includes("no stack is recorded"))
@@ -464,7 +649,7 @@ export async function cleanWorktree(
     if (who && !(await roomFor(item, deps))) return carriedLine(item)
     let moved = await deps.rm(path, reason, pr, discard, who)
     // rm's refusal of work landed on neither canary nor a branch origin holds names --discard, which a finished PR's worktree takes
-    if (!moved.ok && !discard && moved.out.includes("--discard removes it anyway"))
+    if (!moved.ok && !discard && discardable && moved.out.includes("--discard removes it anyway"))
       if (await deps.finished(path, pr)) moved = await deps.rm(path, reason, pr, true, who)
     if (!moved.ok) return `kept ${path}: ${moved.out}`
     listed = await deps.containers()
@@ -476,7 +661,8 @@ export async function cleanWorktree(
       return `kept ${path}: git worktree remove refused it`
     await deps.git(repo, ["worktree", "prune"])
   }
-  const deleted = branch ? (await deps.git(repo, ["branch", "-D", branch])) !== null : false
+  const deleted =
+    branch && !plain ? (await deps.git(repo, ["branch", "-D", branch])) !== null : false
   const containers = listed
     ? gone.length
       ? `, containers ${gone.join(", ")}`
@@ -488,7 +674,7 @@ export async function cleanWorktree(
 // Whether a worktree's PR, as rm's reader returns it (its head beside its number and state, or none), is finished: merged or closed, rm's freed reading.
 export const finishedOf = (pr: PrRead): boolean => freedOf(pr) !== undefined
 
-// Whether a worktree's PR is finished, read through the worktree's own HEAD: rm's freed reading, or, for a checker's clone of that PR n, HEAD at or behind the PR's own merged head, as safe-delete's atMergedHead reads it, since rm's reader reads a clone behind the head as no PR of its own, and any other checkout from an older canary sits behind some merged head.
+// Whether a worktree's PR is finished, read through the worktree's own HEAD: rm's freed reading, or, for a checker's clone of that PR n, HEAD at or behind the PR's own merged head, as safe-delete's atMergedHead reads it first (its clean-on-base reading lifts a roster hold, never a discard), since rm's reader reads a clone behind the head as no PR of its own, and any other checkout from an older canary sits behind some merged head.
 export async function finishedAt(
   path: string,
   pr: string | undefined,
@@ -596,7 +782,13 @@ export async function cleanupDeps(): Promise<CleanupDeps | null> {
         : null
     },
     leftovers: (name) =>
-      leftoversOf(name, rm.data, readdirSync("/tmp"), process.platform).filter(existsSync),
+      leftoversOf(
+        name,
+        rm.data,
+        readdirSync(rm.data),
+        readdirSync("/tmp"),
+        process.platform,
+      ).filter(existsSync),
     live: (container) => isLiveDatabase(container, pair),
     liveBranch: pair.branch,
     main: dirname(common),
@@ -646,16 +838,20 @@ export const procHoldersOf = (path: string, proc = "/proc"): { command: string; 
   })
 }
 
-// Pure: the folders and files an ended session leaves, named for it: its scratch and scratchpad folders, the memory trial's settings file spawn.sh wrote for it, and on Linux each temp folder spawn.sh made it (/tmp/playground-<name>.XXXXXX, one per start), of tmp's entries; the caller keeps the ones that exist.
+// Pure: the folders and files an ended session leaves, named for it: its scratch and scratchpad folders, each of its own settings files spawn.sh wrote, of the data folder's entries (safe-delete's SESSION_SETTINGS), and on Linux each temp folder spawn.sh made it (/tmp/playground-<name>.XXXXXX, one per start), of tmp's entries; the caller keeps the ones that exist.
 export const leftoversOf = (
   name: string,
   data: string,
+  entries: string[],
   tmp: string[],
   platform: string,
 ): string[] => [
   join(data, "scratch", name),
   join(data, "scratchpad", name),
-  join(data, `factory-settings-400k-memory-${name}.json`),
+  ...entries
+    .filter((entry) => ownSettings(entry, name))
+    .sort()
+    .map((entry) => join(data, entry)),
   ...(platform === "linux"
     ? tmp
         .filter((entry) => entry.startsWith(`playground-${name}.`))
@@ -685,7 +881,7 @@ export async function drainCarried(
   return lines
 }
 
-// After a session closes, each worktree it used, one at a time; then, for a checker, each other checker kind's clone of its PR an earlier end kept, while no other live reviewer or tester row names that PR as its pr, or, until that PR reads merged or closed, in its prs; then its leftovers (its scratch and scratchpad folders, its memory settings file and its temp folders). Every move is charged to the session itself, so an end never spends its worker's cap or any other session's, and one past the cap is carried to the next beat.
+// After a session closes, each worktree it used, one at a time; then, for a checker, each other checker kind's clone of its PR an earlier end kept, while no other live reviewer or tester row names that PR as its pr, or, until that PR reads merged or closed, in its prs; then its leftovers (its scratch and scratchpad folders, its own settings files and its temp folders). Every move is charged to the session itself, so an end never spends its worker's cap or any other session's, and one past the cap is carried to the next beat.
 export const cleanupLive =
   (projectsDir: string, depsOf: () => Promise<CleanupDeps | null> = cleanupDeps) =>
   async (target: Target): Promise<string[]> => {
@@ -749,6 +945,7 @@ export const reportArgv = (name: string, text: string): string[] => [
 ]
 
 export const liveDeps = (projectsDir: string): EndDeps => ({
+  capacityLog: join(dataDir(), "ops", "capacity.jsonl"),
   carried: async () => {
     const taking = `${CARRIED}.${process.pid}`
     try {
@@ -781,6 +978,7 @@ export const liveDeps = (projectsDir: string): EndDeps => ({
   },
   report: async (name, text) => void (await runIn(reportArgv(name, text))),
   resumeDir: join(dataDir(), "resume"),
+  side: async () => (await readSides(join(dataDir(), "ops")))?.workers,
   unsaved: async (target) => unsavedLive(target, projectsDir, (await cleanupDeps()) ?? undefined),
 })
 
