@@ -3285,21 +3285,37 @@ async function examineReading(cmd, parsed, env, visit, builtins) {
     if (builtins)
       verdict = await visit(cmd, parsed, here);
   } else if (SHELLS.has(name))
-    verdict = (here.visitShells ? await visit(cmd, parsed, here) : undefined) ?? await nested(cmd, env, () => shell(name, args, cmd, here, visit, builtins, parsed.xargs));
+    verdict = (here.visitShells ? await visit(cmd, parsed, here) : undefined) ?? await nested(cmd, env, () => withOwn(local, here, () => shell(name, args, cmd, here, visit, builtins, parsed.xargs)));
   else if ((name === "source" || name === ".") && (args[0]?.procs || stdinPath(args[0]?.value ?? "", here))) {
     const scripts = await scriptOf(args[0], cmd, here);
     verdict = scripts[0].unknown ? await visit(cmd, parsed, here) : undefined;
     for (const script of verdict ? [] : scripts) {
-      verdict = await nested(cmd, env, () => run2(again(lexScript(known(script), env), cmd, parsed), here, visit, builtins));
+      verdict = await nested(cmd, env, () => withOwn(local, here, () => run2(again(lexScript(known(script), env), cmd, parsed), here, visit, builtins)));
       if (verdict)
         break;
     }
   } else if (name === "eval") {
-    verdict = (args.some(unreadWord) ? await visit(cmd, parsed, here) : undefined) ?? await nested(cmd, env, () => run2(again(lexScript(evalText(args), env), cmd, parsed), here, visit, builtins));
+    verdict = (args.some(unreadWord) ? await visit(cmd, parsed, here) : undefined) ?? await nested(cmd, env, () => withOwn(local, here, () => run2(again(lexScript(evalText(args), env), cmd, parsed), here, visit, builtins)));
   } else
     verdict = await visit(cmd, parsed, here);
   await record(cmd, name, args, here);
   return verdict;
+}
+async function withOwn(own, env, body) {
+  if (!own.size)
+    return body();
+  const before = new Map([...own.keys()].map((key) => [key, env.vars.get(key)]));
+  for (const [key, value] of own)
+    setVar(env.vars, key, value);
+  try {
+    return await body();
+  } finally {
+    for (const [key, value] of before)
+      if (value === undefined)
+        env.vars.delete(key);
+      else
+        env.vars.set(key, value);
+  }
 }
 var evalText = (args) => (args[0]?.value === "--" ? args.slice(1) : args).map((a) => a.value).join(" ");
 function again(lexed, cmd, parsed) {
@@ -19182,9 +19198,8 @@ var SEQUENCE2 = /\{[^{}]*\.\.[^{}]*\}/;
 var INSTEAD3 = "Merge canary in plainly instead: git merge origin/canary, and resolve each conflict keeping both sides' meaning. With ours, the PR's squash onto canary deletes whatever canary added that the merge ignored, while every gate still reads green.";
 var EXCEPTION = (path) => `A commit with its hooks off passes only once the owner answers an Inbox decision with a go and the dispatcher records it in ${path} as {"exceptions": [{"ask": "#i<n>", "branch": "<branch prefix>", "repo": "<owner>/<name>"}]} for that UTC day; ask up the chain for one.`;
 var AGAIN = "Run it again without --no-verify (or a commit's -n), so git runs the hooks of the commit it makes. A reviewer's local merge of canary drops --no-verify too: git -C <clone> merge --no-edit origin/canary runs the clone's own hooks.";
-var SWITCHES = ["LEFTHOOK", "LEFTHOOK_EXCLUDE"];
+var SWITCHES = ["LEFTHOOK", "LEFTHOOK_BIN", "LEFTHOOK_CONFIG", "LEFTHOOK_EXCLUDE"];
 var HOOKED = new Set(["commit", "merge", "pull", "push"]);
-var SETTERS = new Set(["declare", "export", "local", "readonly", "typeset"]);
 var WITHOUT = "Run the same git call without the variable, so git runs its hooks.";
 var PLAIN3 = "it is not a plain git commit, and the hook reads the branch and origin before the line runs, so anything else on it could move either first; run it as a plain git commit";
 var plainGit = (words) => {
@@ -19407,7 +19422,7 @@ async function readGit(args, env, depth, ctx, cluster, skip) {
     const problem = await excepted(args, env, ctx);
     if (problem === undefined)
       return;
-    return `no-ours-merge hook refuses git commit ${off}, which turns its hooks off, and no exception of the owner's passes it here: ${problem}. ${AGAIN} ${EXCEPTION(exceptionPath(env.process, ctx.now))}`;
+    return `no-ours-merge hook refuses git commit ${off}, which turns its hooks off, and no exception of the owner's passes it here: ${problem}. ${AGAIN}${skip ? ` It also runs with ${skip} in its environment. ${WITHOUT}` : ""} ${EXCEPTION(exceptionPath(env.process, ctx.now))}`;
   }
   if (skip)
     return switched;
@@ -19439,14 +19454,15 @@ var expanded = (args) => args.flatMap((w) => {
 var visitor2 = (depth, base) => async (cmd, { args: typed, first, local, name }, env) => {
   if (cmd.bareOf || !name)
     return;
-  if (SETTERS.has(name)) {
+  if (EXPORTS.has(name)) {
+    base.seen.named ??= SWITCHES.find((key) => typed.some((a) => a.value.split("=")[0] === key));
     base.seen.unread ??= typed.find((a) => !a.value.startsWith("-") && marked(a.value.split("=")[0]));
     return;
   }
   const args = expanded(typed);
   const ctx = { ...base, cmd, local };
   const unread = (word) => word && `a variable whose name it cannot read (${visible(word.source ?? word.value)})`;
-  const skip = switchIn(local) ?? switchIn(env.vars) ?? unread(base.seen.unread);
+  const skip = switchIn(local) ?? switchIn(env.vars) ?? base.seen.named ?? unread(base.seen.unread);
   if (name === "git")
     return judgeGit2(args, env, depth, { ...ctx, git: true }, true, true, skip);
   if (first && (first.unknown || marked(first.value)) && (verified(args) || aliasDefined(args, false)))
@@ -19454,14 +19470,16 @@ var visitor2 = (depth, base) => async (cmd, { args: typed, first, local, name },
   if (PRINTERS.has(name))
     return;
   const nested = args.findIndex((a, j) => program(a.value) === "git" && (judged(args.slice(j + 1)) || aliasDefined(args.slice(j + 1), false)));
+  const own = switchIn(local);
   if (nested === -1)
-    return;
+    return own && HOOKED_LINE.test(BARE4(base.line)) ? `no-ours-merge hook refuses ${name} with ${own} in its environment on a line that runs a git commit, merge, pull or push, which it may run with its hooks skipped. ${WITHOUT}` : undefined;
   const before = args.slice(0, nested);
   const assigned = SWITCHES.find((key) => before.some((a) => a.value.startsWith(`${key}=`)));
   const hidden = first && marked(first.value) ? first : before.find((a, j) => marked(a.value) && before.slice(0, j).some((w) => program(w.value) === "env"));
   return judgeGit2(args.slice(nested + 1), env, depth, ctx, false, false, skip ?? assigned ?? unread(hidden));
 };
 var BARE4 = (command) => command.replace(/[\\'"]/g, "");
+var HOOKED_LINE = /\bgit\b[\s\S]*\b(?:commit|merge|pull|push)\b/;
 var candidate5 = (command) => command.includes("$'") || /ours|veri|alias|config-env|lefthook|(?:^|\s)-c\s|(?:^|[\s{,])-[^\s-]*n|\{[^}]*(?:,|\.\.)/i.test(BARE4(command)) || /[$`]/.test(command) && /\b(?:commit|merge|pull|push)\b/.test(command);
 var mergeCall = (command) => {
   const bare = BARE4(command);

@@ -14,6 +14,7 @@ import { gitCommand } from "./no-stash"
 import { fromFactory } from "./role"
 import {
   BRACE,
+  EXPORTS,
   type Command,
   braceWords,
   type Env,
@@ -52,11 +53,9 @@ const AGAIN =
   "Run it again without --no-verify (or a commit's -n), so git runs the hooks of the commit it makes. A reviewer's local merge of canary drops --no-verify too: git -C <clone> merge --no-edit origin/canary runs the clone's own hooks."
 
 // The variables of the repo's hook manager that, in a git call's environment, can skip the hooks of the commit or push it makes, whatever their value
-const SWITCHES = ["LEFTHOOK", "LEFTHOOK_EXCLUDE"]
+const SWITCHES = ["LEFTHOOK", "LEFTHOOK_BIN", "LEFTHOOK_CONFIG", "LEFTHOOK_EXCLUDE"]
 // The subcommands whose hooks a switch can skip
 const HOOKED = new Set(["commit", "merge", "pull", "push"])
-// The builtins that set a variable, whose name the hook may not read (`export "$N=0"`)
-const SETTERS = new Set(["declare", "export", "local", "readonly", "typeset"])
 const WITHOUT = "Run the same git call without the variable, so git runs its hooks."
 
 // What the hooks-off exception reads beside the call: the command visited, whether its program is git itself, the line's one command (none when it holds more), the line, the call's own assignments (GIT_DIR=x git commit -n), the clock, the Inbox reader and its budget, and the setters seen earlier on the line.
@@ -330,7 +329,7 @@ async function readGit(
   if (off && sub.value === "commit" && depth === 0) {
     const problem = await excepted(args, env, ctx)
     if (problem === undefined) return
-    return `no-ours-merge hook refuses git commit ${off}, which turns its hooks off, and no exception of the owner's passes it here: ${problem}. ${AGAIN} ${EXCEPTION(exceptionPath(env.process, ctx.now))}`
+    return `no-ours-merge hook refuses git commit ${off}, which turns its hooks off, and no exception of the owner's passes it here: ${problem}. ${AGAIN}${skip ? ` It also runs with ${skip} in its environment. ${WITHOUT}` : ""} ${EXCEPTION(exceptionPath(env.process, ctx.now))}`
   }
   // a commit with its hooks off keeps the exception's reason above; a switch is refused on every other hooked call
   if (skip) return switched
@@ -357,8 +356,8 @@ const judged = (args: Word[]) => {
 const switchIn = (vars: Map<string, Text>): string | undefined =>
   SWITCHES.find((key) => vars.has(key))
 
-// A setter's word the line ran earlier whose variable name the hook cannot read, kept for every git call after it
-type Seen = { unread?: Word }
+// What the line's setters ran earlier, kept for every git call after it: a switch they named, its value set by any form (`export LEFTHOOK; ((LEFTHOOK=0))`), and a word whose variable name the hook cannot read
+type Seen = { named?: string; unread?: Word }
 
 // Each word as the shell's brace expansion makes it; a list past braceWords' cap or holding a sequence keeps its BRACE mark, as a word the hook cannot read
 const expanded = (args: Word[]): Word[] =>
@@ -374,7 +373,8 @@ const visitor =
   (depth: number, base: Context): Visit =>
   async (cmd, { args: typed, first, local, name }, env) => {
     if (cmd.bareOf || !name) return
-    if (SETTERS.has(name)) {
+    if (EXPORTS.has(name)) {
+      base.seen.named ??= SWITCHES.find((key) => typed.some((a) => a.value.split("=")[0] === key))
       base.seen.unread ??= typed.find(
         (a) => !a.value.startsWith("-") && marked(a.value.split("=")[0]),
       )
@@ -384,7 +384,8 @@ const visitor =
     const ctx = { ...base, cmd, local }
     const unread = (word?: Word) =>
       word && `a variable whose name it cannot read (${visible(word.source ?? word.value)})`
-    const skip = switchIn(local) ?? switchIn(env.vars) ?? unread(base.seen.unread)
+    const skip =
+      switchIn(local) ?? switchIn(env.vars) ?? base.seen.named ?? unread(base.seen.unread)
     if (name === "git") return judgeGit(args, env, depth, { ...ctx, git: true }, true, true, skip)
     if (
       first &&
@@ -398,7 +399,12 @@ const visitor =
         program(a.value) === "git" &&
         (judged(args.slice(j + 1)) || aliasDefined(args.slice(j + 1), false)),
     )
-    if (nested === -1) return
+    // a switch on any other command, a function the line defines among them, reaches a hooked git call the command may run, so it is refused on a line that holds one
+    const own = switchIn(local)
+    if (nested === -1)
+      return own && HOOKED_LINE.test(BARE(base.line))
+        ? `no-ours-merge hook refuses ${name} with ${own} in its environment on a line that runs a git commit, merge, pull or push, which it may run with its hooks skipped. ${WITHOUT}`
+        : undefined
     // a wrapper's words before the git it runs: an env assignment of a switch, or a word it cannot read where env may take it as an assignment (the program word itself, or a word after an env)
     const before = args.slice(0, nested)
     const assigned = SWITCHES.find((key) => before.some((a) => a.value.startsWith(`${key}=`)))
@@ -420,8 +426,10 @@ const visitor =
   }
 
 const BARE = (command: string) => command.replace(/[\\'"]/g, "")
+// A line that names git and a hooked verb
+const HOOKED_LINE = /\bgit\b[\s\S]*\b(?:commit|merge|pull|push)\b/
 
-// The cheap first look: ours, veri (--no-verify and its abbreviations), a short option holding n, a brace list or sequence, alias, a -c or --config-env named anywhere, a hook manager switch, quotes gone so o'u'rs still counts; $'...' can spell any word, so it always counts, and so does a $ or backtick beside a hooked verb, since it can set a switch.
+// The cheap first look: ours, veri (--no-verify and its abbreviations), a short option holding n, a brace list or sequence, alias, a -c or --config-env named anywhere, a hook manager switch, quotes gone so o'u'rs still counts; $'...' can spell any word, so it always counts, and so does a $ or backtick anywhere on a line that names a hooked verb, since it can set a switch.
 const candidate = (command: string): boolean =>
   command.includes("$'") ||
   /ours|veri|alias|config-env|lefthook|(?:^|\s)-c\s|(?:^|[\s{,])-[^\s-]*n|\{[^}]*(?:,|\.\.)/i.test(
