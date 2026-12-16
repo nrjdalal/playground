@@ -2572,7 +2572,18 @@ describe("the Inbox's tabs (PG-2736)", () => {
   })
 
   test("the row starts at the left, so a row wider than a phone's pane scrolls and never cuts the Inbox tab", () => {
-    expect(source).toContain('<TabsList className="min-w-0 justify-start overflow-x-auto">')
+    expect(source).toContain(
+      '<TabsList className="min-w-0 justify-start overflow-x-auto bg-transparent">',
+    )
+  })
+
+  test("the row has no bar behind it, and the open tab alone is marked, by a muted fill in light (PG-3948)", () => {
+    expect(source).toContain(
+      '<TabsList className="min-w-0 justify-start overflow-x-auto bg-transparent">',
+    )
+    expect(source).toContain(
+      '"group/tab flex-none text-xs data-active:bg-muted group-data-[variant=default]/tabs-list:data-active:shadow-none"',
+    )
   })
 
   test("Move back on a planned card set aside in Archive says it goes back to Planned", () => {

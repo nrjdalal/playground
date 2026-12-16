@@ -75,6 +75,7 @@ const watch = async ({
   now = NOW,
   sources = [] as string[],
   state = SEEN as Kept | null,
+  zone,
 }: {
   answers?: Record<string, unknown>
   asked?: { code?: number; out: string }
@@ -82,12 +83,20 @@ const watch = async ({
   now?: Date
   sources?: string[]
   state?: Kept | null
+  zone?: string
 }) => {
   const data = mkdtempSync(join(tmpdir(), "model-watch-"))
   dirs.push(data)
   mkdirSync(join(data, "ops"))
   const path = join(data, "model-watch.json")
   if (state) writeFileSync(path, JSON.stringify(state))
+  if (zone) {
+    mkdirSync(join(data, "extensions"))
+    writeFileSync(
+      join(data, "extensions", "policy.json"),
+      JSON.stringify({ values: { "clock.ownerZone": zone } }),
+    )
+  }
   const { calls, get } = fakeGet(answers)
   const { inputs, run } = fakeRun({ "ask new": asked })
   const ctx: Context = { now, ops: join(data, "ops"), repo: "/repo", run, send: async () => true }
@@ -469,6 +478,18 @@ describe("model-watch", () => {
     expect(run.cards).toEqual([])
     expect(run.kept!.labs).toEqual(["acme", "newlab", "quantco"])
     expect(run.kept!.seen["newlab/Model-20B"]).toBe("2026-12-17T03:35:00Z")
+  })
+
+  test("the card names the owner's zone as the dashboard does: New York by its abbreviation, Asia/Kolkata as IST", async () => {
+    const answers = {
+      [list("acme")]: [listed("acme/Small-20B", "text-generation")],
+      [about("acme/Small-20B")]: detail([["model.safetensors", 20]]),
+    }
+    const york = await watch({ answers, zone: "America/New_York" })
+    expect(york.error).toBeUndefined()
+    expect(textOf(york.cards[0])).toContain("- 🕐 acme/Small-20B came out 16 Dec, 3:00 pm EST.")
+    const kolkata = await watch({ answers, zone: "Asia/Kolkata" })
+    expect(textOf(kolkata.cards[0])).toContain("- 🕐 acme/Small-20B came out 17 Dec, 1:30 am IST.")
   })
 
   test("the card's text", async () => {

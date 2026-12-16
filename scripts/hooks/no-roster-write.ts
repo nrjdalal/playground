@@ -11,6 +11,7 @@ import {
   handedWords,
   knownVariables,
   lex,
+  lowerGlob,
   marked,
   outputOf,
   places,
@@ -18,6 +19,7 @@ import {
   READ,
   run,
   SHELLS,
+  shellGlob,
   stdinOf,
   type Env,
   type Parsed,
@@ -177,7 +179,7 @@ const targetsOf = (environment: Environment, file: string): string[] => {
   return [...new Set([data, real].map((d) => resolve(d, file).toLowerCase()))]
 }
 
-const segments = (path: string) => resolve(path).toLowerCase().split("/").filter(Boolean)
+const segments = (path: string) => lowerGlob(resolve(path)).split("/").filter(Boolean)
 
 // Whether a path, a glob's pattern when glob is set, may be the roster itself.
 const isRoster = (path: string, targets: string[], glob = false) =>
@@ -185,7 +187,7 @@ const isRoster = (path: string, targets: string[], glob = false) =>
     const p = segments(path)
     const t = segments(target)
     if (p.length !== t.length) return glob && p.some((s) => s.includes("**"))
-    return p.every((s, i) => (glob ? new Bun.Glob(s).match(t[i]!) : s === t[i]))
+    return p.every((s, i) => (glob ? shellGlob(s).match(t[i]!) : s === t[i]))
   })
 
 // Whether a call's text names the file, as its path or under .playground or $PLAYGROUND_DATA_DIR, whatever reads it.
@@ -287,21 +289,28 @@ const tailOf = (source: string): string => {
   return rest.replace(/^(?:\w+|[-@*#?$!])/, "")
 }
 
-// The text after a word's last unread part as the shell makes it, in lower case: quotes and escapes gone, a variable the hook reads put in, each brace list's words, and dot segments and doubled slashes resolved; none when the word has no unread part.
+// The text after a word's last unread part as the shell makes it, in lower case: quotes and escapes gone, a variable the hook reads put in, each brace list's words, and dot segments and doubled slashes resolved; none when the word has no unread part. Unread parts that end the word are passed over, since each may be empty.
 const afterUnread = (value: string): string[] => {
-  const at = Math.max(value.lastIndexOf(UNKNOWN), value.lastIndexOf(READ))
+  const kept = value.replace(new RegExp(`[${UNKNOWN}${READ}]+$`), "")
+  const at = Math.max(kept.lastIndexOf(UNKNOWN), kept.lastIndexOf(READ))
   if (at < 0) return []
-  const after = value.slice(at + 1).toLowerCase()
+  const after = lowerGlob(kept.slice(at + 1))
   return (braceWords(after) ?? [after]).map((text) => (text ? posix.normalize(text) : text))
 }
 
-// The last expansion in a word's source the hook cannot read, as typed: a variable by its name, else the substitution (a backtick one too) or special parameter itself, so a refusal can name it; a variable the line set to text the hook reads is passed over.
+// The last expansion in a word's source the hook cannot read, as typed: a variable by its name, else the substitution (a backtick one too) or special parameter itself, so a refusal can name it; a variable the line set to text the hook reads is passed over, and so are the expansions that end the word after other text, as afterUnread passes them.
 const unreadExpansionOf = (source: string, at: Env): string | undefined => {
   const text = source.replace(/["'\\]/g, "")
   const found = [
     ...text.matchAll(/\$(?:\{#?(\w+)[^}]*\}|\((?:[^()]|\([^()]*\))*\)|(\w+)|[-@*#?$!])|`[^`]*`/g),
   ]
+  let end = text.length
+  for (const m of [...found].reverse())
+    if (m.index + m[0].length === end) end = m.index
+    else break
+  if (end === 0) end = text.length
   for (const m of found.reverse()) {
+    if (m.index >= end) continue
     const name = m[1] ?? m[2]
     const held = name ? at.vars.get(name) : undefined
     if (held && !marked(held.value)) continue
@@ -397,15 +406,15 @@ async function judgeBash(
       inOwnFolder(at)
     )
   }
-  // A word unread in a write position (a redirect's target, a placer's destination, a writer's operand, sort's -o) may write the roster when it may be built toward it (builtToward) and the text after its last expansion may end its path; an unread operand of any other program runs.
   // The fix a refusal of an unread folder before the guarded file's name carries, set by the writes call that refuses
   let fix = ""
-  // Whether the path after a word's last unread part, as the shell makes it, ends in the guarded file's own name, so the unread folder before it may hold the data folder at run time
+  // Whether the path after a word's last unread part but those that end it, as the shell makes it, ends in the guarded file's own name, so the unread folder before it may hold the data folder at run time
   const endsInFile = (typed: Word) =>
     afterUnread(typed.value).some((after) => {
       const name = after.slice(after.lastIndexOf("/") + 1)
-      return typed.glob ? new Bun.Glob(name).match(base) : name === base
+      return typed.glob ? shellGlob(name).match(base) : name === base
     })
+  // A word unread in a write position (a redirect's target, a placer's destination, a writer's operand, sort's -o) may write the roster when it may be built toward it (builtToward) and the text after its last expansion may end its path; an unread operand of any other program runs.
   const writes = (typed: Word, at: Env, position = false) => {
     fix = ""
     const paths = pathsOf(typed, at)
@@ -441,8 +450,7 @@ async function judgeBash(
       const t = segments(target)
       if (glob && p.some((s) => s.includes("**"))) return true
       return (
-        p.length <= t.length &&
-        p.every((s, i) => (glob ? new Bun.Glob(s).match(t[i]!) : s === t[i]))
+        p.length <= t.length && p.every((s, i) => (glob ? shellGlob(s).match(t[i]!) : s === t[i]))
       )
     })
   const holdsWord = (word: Word, at: Env) =>
@@ -507,7 +515,7 @@ async function judgeBash(
     return names.some(({ insensitive, word }) => {
       const read = readOf(word, at)
       if (!read || read.value.includes("\\")) return true
-      return new Bun.Glob(insensitive ? read.value.toLowerCase() : read.value).match(base)
+      return shellGlob(insensitive ? lowerGlob(read.value) : read.value).match(base)
     })
   }
   const isFind = (cmd: Command | undefined) => !!cmd && FINDS.has(toolOf(cmd.words[0]?.value ?? ""))
