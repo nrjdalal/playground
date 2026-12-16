@@ -61,6 +61,14 @@ describe("orgOf", () => {
     expect(() => orgOf({ PLAYGROUND_ORG_PRODUCTS: "[quokka" })).toThrow()
   })
 
+  test("an org pattern holding PostgreSQL's \\m or \\M word boundary is refused with the \\b fix, and an escaped backslash before m reads", () => {
+    expect(() => orgOf({ PLAYGROUND_ORG_NAMES: "\\mzephyr\\M" })).toThrow(/\\b/)
+    expect(() => orgOf({ PLAYGROUND_ORG_PRODUCTS: "^grade\\M" })).toThrow(/\\b/)
+    expect(orgOf({ PLAYGROUND_ORG_NAMES: "\\bzephyr\\b|a\\\\m" }).sessions.names).toBe(
+      "\\bzephyr\\b|a\\\\m",
+    )
+  })
+
   test("peers are a comma list of name=user@host, each read in its order, spaces around an entry dropped", () => {
     expect(
       orgOf({ PLAYGROUND_PEERS: "machine-b=you@10.0.0.2, machine-c=me@machine-c" }).cluster.peers,

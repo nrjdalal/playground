@@ -35,14 +35,20 @@ export const cloneOf = (repo: string, home: string): string | null => {
     : null
 }
 
-// One regex, its alternatives joined with |, refused when JavaScript cannot compile it.
-const pattern = z.string().refine((value) => {
-  try {
-    return Boolean(new RegExp(value))
-  } catch {
-    return false
-  }
-}, "a regex")
+// One JavaScript regex, its alternatives joined with |, refused when JavaScript cannot compile it, and when it holds PostgreSQL's \m or \M word boundary, which JavaScript reads as a plain letter, so a pattern copied from SQL would miss without a word.
+const pattern = z
+  .string()
+  .refine((value) => {
+    try {
+      return Boolean(new RegExp(value))
+    } catch {
+      return false
+    }
+  }, "a JavaScript regex")
+  .refine(
+    (value) => !/(^|[^\\])(\\\\)*\\[mM]/.test(value),
+    "a JavaScript regex: write \\b for a word boundary, not PostgreSQL's \\m or \\M",
+  )
 
 // The one place an organisation's own values come from: who owns the dashboard and whose work queue it reads, each read from env with a generic default, so a copy for anyone else names no person, team or workspace. Pure: it reads only the env it is given. The data folder is data-dir.ts's, in packages/env, since it reads the disk.
 export const orgSchema = z.object({
@@ -66,7 +72,7 @@ export const orgSchema = z.object({
     url: z.url({ protocol: /^https?$/ }).default(LOCAL_MODEL_URL),
   }),
   owner: z.object({ name: z.string().default("Owner") }),
-  // The org's own work among stored sessions, which a pass that sends them to a model drops (org-sessions.ts): a regex of the org's names and one of its headless product prompts, each matched without case; unset, nothing matches.
+  // The org's own work among stored sessions, which a pass that sends them to a model drops (org-sessions.ts): a JavaScript regex of the org's names and one of its headless product prompts, each matched without case; unset, nothing matches.
   sessions: z.object({ names: pattern.optional(), products: pattern.optional() }),
   // The owner's day-job pull requests, which the Pull requests tab shows beside the dashboard's own queue: the GitHub org they are read from (unset, no work queue) and what the queue is called.
   work: z.object({
