@@ -13,6 +13,7 @@ import {
 } from "node:fs"
 import { dirname, join } from "node:path"
 
+import { OLD } from "../session-names"
 import {
   capacityLog,
   execLine,
@@ -1168,5 +1169,56 @@ describe("a resume of a checker whose roster worker has ended", () => {
     expect(r.err).toBe("")
     expect(r.code).toBe(0)
     expect(launchOf(r)).toContain(`claude --session-id ${SESSION} -n ${name} `)
+  })
+})
+
+// only a probe's start sets TO, so a resume that read it for a default title stopped on an unbound variable under set -u, its row left ended while the probe ran
+describe("a probe's resume (#3637)", () => {
+  const SESSION = "6f7a8b9c-0d1e-4f2a-8b3c-4d5e6f7a8b9c"
+  const ended = (name: string) => ({
+    NO_SESSION_TRANSCRIPT: "1",
+    ROSTER_JSON: JSON.stringify({
+      agents: [{ kind: "probe", name, status: "ended", title: `Probe of ${OLD.planner}` }],
+    }),
+  })
+  const pin = (name: string) => ({ name, backend: "claude" })
+
+  test("an <id>-probe resumes, writing its row starting with no new title", async () => {
+    const name = "k3m9px-probe"
+    const r = await spawn(["resume", name, root, SESSION], [], ended(name), undefined, pin(name))
+    expect(r.err).toBe("")
+    expect(r.code).toBe(0)
+    expect(r.roster).toContain("status=starting")
+    expect(r.roster?.filter((arg) => arg.startsWith("title="))).toEqual([])
+  })
+
+  test("an <id>-probe's resumed row reads starting and keeps its start's title, through roster.ts", async () => {
+    const name = "k3m9px-probe"
+    const r = await spawn(
+      ["resume", name, root, SESSION],
+      [],
+      { ...ended(name), FAKE_ROSTER_REAL: "1" },
+      undefined,
+      pin(name),
+    )
+    expect(r.code).toBe(0)
+    const { agents } = JSON.parse(readFileSync(join(r.home, ".playground", "roster.json"), "utf8"))
+    const row = agents.find((a: { name: string }) => a.name === name)
+    expect(row.status).toBe("starting")
+    expect(row.title).toBe(`Probe of ${OLD.planner}`)
+  })
+
+  test("an <id>-probe's start still titles itself by whom it reports to", async () => {
+    const r = await spawn(["probe", "k3m9px-probe", OLD.planner, "b.md"], [])
+    expect(r.code).toBe(0)
+    expect(r.roster).toContain(`title=Probe of ${OLD.planner}`)
+    expect(r.roster).toContain("kind=probe")
+  })
+
+  test("a probe-* name resumes as before", async () => {
+    const name = "probe-herdr-a"
+    const r = await spawn(["resume", name, root, SESSION], [], ended(name), undefined, pin(name))
+    expect(r.err).toBe("")
+    expect(r.code).toBe(0)
   })
 })
