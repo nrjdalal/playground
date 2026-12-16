@@ -24,7 +24,7 @@ def ops_dir():
 
 
 OPS = ops_dir()
-GH_STALE = 120  # GH_STALE_MS in packages/scripts/src/gh-read.ts, in seconds, which a test holds equal
+GH_STALE = 900  # GH_STALE_MS in packages/scripts/src/gh-read.ts, in seconds, which a test holds equal
 
 
 def gh_down(path=None, now=None):
