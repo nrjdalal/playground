@@ -142,11 +142,12 @@ function liveCheckout(environment: Environment): string {
 export const liveDecision = (environment: Environment): ReadDecision => {
   let checkout: string | undefined
   return async (ref, ms) => {
+    const start = Date.now()
     checkout ??= liveCheckout(environment)
     const out = await output(
       ["bun", join(checkout, "api/hono/src/bin/dashboard-ask.ts"), "get", ref],
       checkout,
-      ms,
+      Math.max(ms - (Date.now() - start), 1),
     )
     return JSON.parse(out) as Decision
   }
@@ -192,7 +193,11 @@ export async function exceptionProblem(
   const verdicts = await Promise.all(
     refs.map(async (ref) => {
       try {
-        const decision = await within(read(ref, left), left)
+        // the read starts after the timer, so finding the live checkout counts against the budget
+        const decision = await within(
+          Promise.resolve().then(() => read(ref, deadline - Date.now())),
+          left,
+        )
         return isGo(decision)
           ? undefined
           : `#${ref} is not answered with a go (status ${String(decision.status)})`

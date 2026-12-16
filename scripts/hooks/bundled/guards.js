@@ -19132,8 +19132,9 @@ function liveCheckout2(environment) {
 var liveDecision = (environment) => {
   let checkout;
   return async (ref, ms) => {
+    const start = Date.now();
     checkout ??= liveCheckout2(environment);
-    const out = await output(["bun", join21(checkout, "api/hono/src/bin/dashboard-ask.ts"), "get", ref], checkout, ms);
+    const out = await output(["bun", join21(checkout, "api/hono/src/bin/dashboard-ask.ts"), "get", ref], checkout, Math.max(ms - (Date.now() - start), 1));
     return JSON.parse(out);
   };
 };
@@ -19161,7 +19162,7 @@ async function exceptionProblem(folder, environment, now, read, budget = BUDGET_
   const left = deadline - Date.now();
   const verdicts = await Promise.all(refs.map(async (ref) => {
     try {
-      const decision = await within2(read(ref, left), left);
+      const decision = await within2(Promise.resolve().then(() => read(ref, deadline - Date.now())), left);
       return isGo(decision) ? undefined : `#${ref} is not answered with a go (status ${String(decision.status)})`;
     } catch (error) {
       return `#${ref} cannot be read (${error instanceof Error ? error.message : error})`;
@@ -19185,10 +19186,11 @@ var AGAIN = "Run it again without --no-verify (or a commit's -n), so git runs th
 var PLAIN3 = "it is not a plain git commit, and the hook reads the branch and origin before the line runs, so anything else on it could move either first; run it as a plain git commit";
 async function excepted(args, env, ctx) {
   const alone = ctx.only && (ctx.cmd === ctx.only || ctx.cmd?.bareOf === ctx.only);
-  if (!ctx.git || !alone || !plainLine(ctx.line))
+  const assigned = [...ctx.local?.keys() ?? [], ...env.vars.keys()];
+  if (!ctx.git || !alone || !plainLine(ctx.line) || assigned.some((k) => k.startsWith("GIT_")))
     return PLAIN3;
-  const { also, cwd } = gitCall(args, env, ctx.local);
-  const sure = env.cwdSure !== undefined && !env.cwdAnywhere && !env.cwdUnread && !env.cwdMaybe?.length && also.length === 0 && !env.process.GIT_DIR && !env.process.GIT_WORK_TREE;
+  const { cwd } = gitCall(args, env, ctx.local);
+  const sure = env.cwdSure !== undefined && !env.cwdAnywhere && !env.cwdUnread && !env.cwdMaybe?.length && !env.process.GIT_DIR && !env.process.GIT_WORK_TREE;
   return exceptionProblem(sure ? cwd : undefined, env.process, ctx.now, ctx.read, ctx.budget);
 }
 var TAKES3 = {

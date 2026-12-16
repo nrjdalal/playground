@@ -66,17 +66,18 @@ type Context = {
 const PLAIN =
   "it is not a plain git commit, and the hook reads the branch and origin before the line runs, so anything else on it could move either first; run it as a plain git commit"
 
-// Why a commit with its hooks off is not let through by today's exception (hooks-off.ts), else undefined: git itself is its line's one command, every word a plain literal (plainLine), in a folder the reader proved, with no GIT_DIR or GIT_WORK_TREE naming another tree.
+// Why a commit with its hooks off is not let through by today's exception (hooks-off.ts), else undefined: git itself is its line's one command, every word a plain literal (plainLine), with no GIT_* variable set on the line (GIT_INDEX_FILE, GIT_COMMON_DIR, GIT_CONFIG_COUNT move what git reads), in a folder the reader proved.
 async function excepted(args: Word[], env: Env, ctx: Context): Promise<string | undefined> {
   const alone = ctx.only && (ctx.cmd === ctx.only || ctx.cmd?.bareOf === ctx.only)
-  if (!ctx.git || !alone || !plainLine(ctx.line)) return PLAIN
-  const { also, cwd } = gitCall(args, env, ctx.local)
+  const assigned = [...(ctx.local?.keys() ?? []), ...env.vars.keys()]
+  if (!ctx.git || !alone || !plainLine(ctx.line) || assigned.some((k) => k.startsWith("GIT_")))
+    return PLAIN
+  const { cwd } = gitCall(args, env, ctx.local)
   const sure =
     env.cwdSure !== undefined &&
     !env.cwdAnywhere &&
     !env.cwdUnread &&
     !env.cwdMaybe?.length &&
-    also.length === 0 &&
     !env.process.GIT_DIR &&
     !env.process.GIT_WORK_TREE
   return exceptionProblem(sure ? cwd : undefined, env.process, ctx.now, ctx.read, ctx.budget)

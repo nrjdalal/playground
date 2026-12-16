@@ -97,6 +97,11 @@ describe("an owner's exception passes a commit with its hooks off", () => {
     ],
     ["a second prefix on an ssh origin", () => hotfix, "git commit --no-verify -m x"],
     ["behind env", () => develop, "env NODE_ENV=production git commit --no-verify -m x"],
+    [
+      "behind env with its options, git's runner",
+      () => develop,
+      "env -i -u HOME -- git commit -n -m x",
+    ],
     ["a quoted message", () => develop, 'git commit -n -m "fix: a message"'],
     ["a single-quoted message", () => develop, "git commit -n -m 'costs $5, `as is`'"],
   ])("%s", async (_, cwd, command) => {
@@ -148,6 +153,12 @@ describe("a commit with its hooks off is still refused", () => {
     ["a newline", "git commit -n -m x\ngit checkout main"],
     ["behind run-slot", `/opt/run-slot.sh w -- git -C ${join("..", "develop")} commit -n -m x`],
     ["behind a wrapper the hook cannot read", "uv run git commit -n -m x"],
+    ["a GIT_ variable", "GIT_COMMON_DIR=x git commit -n -m x"],
+    ["a GIT_ variable behind env", "env GIT_INDEX_FILE=x git commit -n -m x"],
+    [
+      "a GIT_CONFIG_COUNT",
+      "GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.hooksPath GIT_CONFIG_VALUE_0=/dev/null git commit -n -m x",
+    ],
   ])("%s", async (_, command) => {
     expect(await commit(develop, command)).toContain("run it as a plain git commit")
   })
@@ -198,16 +209,19 @@ describe("a commit with its hooks off is still refused", () => {
     }
   })
 
-  test("beside another command, from a folder it cannot prove, or with GIT_DIR naming another tree", async () => {
+  test("beside another command, from another folder env -C or git -C names, or with GIT_DIR naming another tree", async () => {
     expect(await commit(develop, 'cd "$X"; git commit --no-verify -m x')).toContain(
       "run it as a plain git commit",
     )
     expect(await commit(develop, "git -C ../other commit --no-verify -m x")).toContain(
       "no prefix of fix-123-develop in acme/gadgets",
     )
+    expect(await commit(develop, "env -C ../other git commit --no-verify -m x")).toContain(
+      "no prefix of fix-123-develop in acme/gadgets",
+    )
     expect(
       await commit(develop, `GIT_DIR=${join(other, ".git")} git commit --no-verify -m x`),
-    ).toContain("cannot prove which folder")
+    ).toContain("run it as a plain git commit")
   })
 
   test.each([
@@ -227,7 +241,7 @@ describe("a commit with its hooks off is still refused", () => {
       tool_input: { command: "git commit -n -m x" },
       tool_name: "Bash",
     })
-    expect(await check(raw, { PLAYGROUND_DATA_DIR: data }, NOW, stalled, 50)).toContain(
+    expect(await check(raw, { PLAYGROUND_DATA_DIR: data }, NOW, stalled, 1000)).toContain(
       "#i1 cannot be read (timed out after 1s)",
     )
   })
