@@ -284,6 +284,8 @@ if (import.meta.main) {
             ...files,
           ],
           {
+            // run-slot records its owner by the folder it starts in, so it starts in this worktree
+            cwd: top,
             env: set === undefined ? process.env : { ...process.env, RUN_SLOT_FILES: String(set) },
             stderr: "pipe",
             stdout: "pipe",
@@ -309,6 +311,7 @@ if (import.meta.main) {
       timings: () => timingsOf(top),
       touched: (head) => {
         const out = Bun.spawnSync(["bun", state, "touched-tests", top, BASE, head], {
+          cwd: top,
           stderr: "inherit",
         })
         if (out.exitCode !== 0) throw new Error("touched-tests failed, so no list to run")
