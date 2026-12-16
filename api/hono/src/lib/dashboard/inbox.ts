@@ -1926,13 +1926,13 @@ const ownerDone = (item: InboxItem): boolean => {
 // Pure: an update a poster may still edit, its twin postOrEdit takes, a closed one except the owner's Done (PG-2720).
 const stillEditable = (item: InboxItem): boolean => !closed(item) || ownerDone(item)
 
-// Pure: what a card says, its files by name alone, since bun run ask copies a file under a new id on every edit.
-// An edit that leaves planned out keeps the owner's Plan; true or false sets or clears it
+// An edit that leaves planned out keeps the owner's Plan; true or false sets or clears it.
 const keepPlanned = <P extends object>(stored: unknown, next: P): P =>
   (stored as { planned?: boolean }).planned === true && !("planned" in next)
     ? { ...next, planned: true }
     : next
 
+// Pure: what a card says, its files by name alone, since bun run ask copies a file under a new id on every edit.
 const wordsOf = ({ preview, title }: { preview: unknown; title: string }): unknown =>
   JSON.parse(
     JSON.stringify({ preview, title }, (key, value) =>

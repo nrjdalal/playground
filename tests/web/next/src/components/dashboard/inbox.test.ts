@@ -1104,7 +1104,6 @@ describe("the comment box and Reply on every card", () => {
   })
 })
 
-// The Inbox is one accordion: the open items' row, then a row for each shelf.
 describe("the Inbox as tabs: Inbox, In progress and Planned, then More for Later, Archive, Done and Preview (PG-2736)", () => {
   const source = readFileSync(join(web, "src/components/dashboard/inbox.tsx"), "utf8")
 
@@ -1799,7 +1798,7 @@ describe("a held Yard post's card", () => {
   })
 })
 
-// PG-1074: each shelf's row does what its place says, so renaming a row's words changes those words alone.
+// PG-1074: each shelf's tab does what its place says, so renaming a tab's words changes those words alone.
 describe("the shelves beside the list, by place", () => {
   const at = "2026-10-12T10:05:00.000Z"
   const card = (ref: number, over: object) =>
