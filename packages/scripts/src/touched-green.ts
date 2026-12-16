@@ -2,7 +2,7 @@
 
 import { readFileSync } from "node:fs"
 import { homedir } from "node:os"
-import { join, resolve } from "node:path"
+import { join } from "node:path"
 
 import {
   chunksOf,
@@ -242,9 +242,11 @@ const git = (...args: string[]): string => {
   return out.stdout.toString().trim()
 }
 
-const gitDir = (): string => resolve(git("rev-parse", "--git-dir"))
+// a repo's git dir, the pushed repo's (the folder pre-push runs in) by default
+const gitDir = (from = "."): string => git("-C", from, "rev-parse", "--absolute-git-dir")
 
-export const worktree = (): string => git("rev-parse", "--show-toplevel")
+// the worktree this file sits in, so a run started from another worktree's folder tests and marks its own branch (PG-3837)
+export const worktree = (): string => git("-C", import.meta.dir, "rev-parse", "--show-toplevel")
 
 if (import.meta.main) {
   const arg = process.argv[2]
@@ -265,7 +267,7 @@ if (import.meta.main) {
           .split("\n")
           .filter(Boolean),
       dirty: () => git("-C", top, "status", "--porcelain") !== "",
-      gitDir,
+      gitDir: () => gitDir(top),
       head: () => git("-C", top, "rev-parse", "HEAD"),
       held: () => process.env.RUN_SLOT_HELD !== undefined,
       tests: async (files, set) => {
