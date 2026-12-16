@@ -285,3 +285,26 @@ describe("an Inbox answer refuses the agent sign-in off a fixture stack", () => 
     expect(handlers).toContain(refuseAgentOffFixture)
   })
 })
+
+// PG-2736: Plan holds a card on the Planned shelf and Move back clears it, one owner-rung write that takes the flag alone
+describe("planning an item", () => {
+  test("is a route, a write guarded like an answer, that takes planned alone", async () => {
+    expect(inboxRouter.routes.some((r) => r.method === "POST" && r.path === "/:id/plan")).toBe(true)
+    const plan = (
+      body: string,
+      headers: Record<string, string>,
+      server?: ReturnType<typeof peer>,
+    ) =>
+      inboxRouter.request(
+        "http://127.0.0.1/0b9c6f1e-1111-4111-8111-000000000001/plan",
+        { body, headers: { "content-type": "application/json", ...headers }, method: "POST" },
+        server,
+      )
+    const body = JSON.stringify({ planned: true })
+    expect((await plan(body, { origin: "http://evil.localhost" }, peer("127.0.0.1"))).status).toBe(
+      403,
+    )
+    expect((await plan(body, { origin: trusted() }, peer("192.168.1.20"))).status).toBe(403)
+    expect((await plan(body, { origin: trusted() }, peer("127.0.0.1"))).status).toBe(401)
+  })
+})

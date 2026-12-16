@@ -17,15 +17,15 @@ const { renderToStaticMarkup } = (await import(Bun.resolveSync("react-dom/server
   renderToStaticMarkup: (node: unknown) => string
 }
 
-describe("the accordion rows the Inbox and the Changelog share", () => {
-  // a bottom border on the trigger once Done opens
+describe("the sticky headers the Inbox's tab row and the Changelog's rows share", () => {
+  // a bottom border on the trigger once the last row opens
   test("a stuck header draws its full-width line, the last row's too once it is open", () => {
     expect(STICKY_HEADER).toContain("sticky top-[calc(var(--pane-top,0px)*-1)]")
     expect(STICKY_HEADER).toContain("-mx-(--pane-x) px-(--pane-x)")
     expect(STICKY_HEADER).toContain("[:last-child:not([data-open])>&]:after:hidden")
   })
 
-  test("the open row paints over the pane's top padding, an open row draws a line after its section, and an empty row reads gray on the default cursor", () => {
+  test("the Inbox's tab row paints over the pane's top padding, an open row draws a line after its section, and an empty row reads gray on the default cursor", () => {
     expect(OPEN_HEADER).toContain("before:bottom-full")
     expect(SHELF_ITEM).toContain("not-last:data-open:after:h-px")
     expect(SHELF_ROW).toContain("disabled:cursor-default disabled:opacity-50")
@@ -33,15 +33,12 @@ describe("the accordion rows the Inbox and the Changelog share", () => {
     expect(SHELF_ROW.split(" ")).toContain("min-w-0")
   })
 
-  // a circle on an empty row, a right chevron on a shut one, and a hover state
-  test("a row hides the stock chevrons for its ShelfMark: a circle when empty, else a right chevron turning down while open, on a square while hovered", () => {
+  // a right chevron on a shut row, and a hover state
+  test("a row hides the stock chevrons for its ShelfMark: a right chevron turning down while open, on a square while hovered", () => {
     expect(SHELF_ROW).toContain("[&>[data-slot=accordion-trigger-icon]]:hidden!")
-    const empty = renderToStaticMarkup(createElement(ShelfMark, { empty: true }))
     const full = renderToStaticMarkup(createElement(ShelfMark))
-    expect(empty).toContain('aria-hidden="true"')
-    expect(empty).toContain("remixicon")
+    expect(full).toContain('aria-hidden="true"')
     expect(full).toContain("group-aria-expanded/accordion-trigger:rotate-90")
-    expect(empty).not.toContain("rotate-90")
     expect(full).toContain("group-hover/accordion-trigger:group-enabled/accordion-trigger:bg-muted")
   })
 })
