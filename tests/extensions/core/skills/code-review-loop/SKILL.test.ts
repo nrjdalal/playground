@@ -700,6 +700,21 @@ describe("code-review-loop runs the touched tests as the sandbox and the repo al
   })
 })
 
+// PG-2575: the round-4 line, one rule in the skill, its docs page and SWEEP.md step 4
+test("SKILL.md, the docs page and SWEEP.md step 4 say the round-4 rule", async () => {
+  const read = (path: string) => Bun.file(join(root, path)).text()
+  const sweep = (await read("extensions/core/skills/playbook/SWEEP.md"))
+    .split("## 4.")[1]!
+    .split("## 5.")[0]!
+  for (const [name, text] of [
+    ["SKILL.md", await read("extensions/core/skills/code-review-loop/SKILL.md")],
+    ["docs page", await read("docs/playground/code-review-loop.md")],
+    ["SWEEP.md step 4", sweep],
+  ] as const)
+    for (const phrase of ["round 4 below 5/5", "`[ops-review]`"])
+      expect(text, `${name}: ${phrase}`).toContain(phrase)
+})
+
 // #3069: a round whose head brought in a dependency runs the clone's install again, else the merge check reads the missing package as the PR's red
 describe("code-review-loop installs its clone again after a dependency change (#3069)", () => {
   test("step 1 runs the install again before step 2 when the head changed bun.lock, a package.json or a pnpm-lock.yaml, and its Done when checks it (#3078)", async () => {
