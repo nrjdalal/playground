@@ -88,9 +88,9 @@ const beat = (name: string) => BEATS.find((b) => b.name === name)!
 
 const QUIET_LOAD = { "vm.loadavg": "{ 2.10 3.40 4.00 }" }
 
-// ps's lines as the load report reads them: CPU, pid, command
+// ps's lines as the load report reads them: etime, CPU, pid, command
 const PS =
-  "  300.0  4242 /Users/me/.bun/bin/bun\n   90.0   311 /Applications/cmux.app/Contents/MacOS/cmux\n   10.0   12 launchd\n    0.0  1 kernel_task\n    0.0  2 idle"
+  "  1500  300.0  4242 /Users/me/.bun/bin/bun\n  1200  90.0   311 /Applications/cmux.app/Contents/MacOS/cmux\n   800  10.0   12 launchd\n   500  0.0  1 kernel_task\n   300  0.0  2 idle"
 
 // bun run ask new's stdout, the posted item's id on a line of its own
 const ASKED = { "ask new": "f167b6b9-f570-4f15-a4b4-eb15b8c4876f\n#i601\n" }
@@ -364,6 +364,19 @@ describe("tick", () => {
     expect(JSON.parse(inputs[0]!).preview.text).toContain("[System page](/dashboard/system)")
   })
 
+  test("a young process and the scan's own ps stay off the load line", async () => {
+    const { ctx, sent } = fake(scratch(), at(13, 18), {
+      "vm.loadavg": "{ 2.10 16.50 4.00 }",
+      "pcpu=": [
+        "    2  600.0  9999 cargo",
+        "    1  200.0  8888 ps",
+        "  1500  300.0  4242 bun",
+      ].join("\n"),
+    })
+    await beat("tick").run(ctx)
+    expect(sent).toEqual([{ text: "load5 16.5: bun pid 4242: 300% CPU", to: "builder" }])
+  })
+
   test("an Inbox alert that fails to post is named to the builder, and its line still goes", async () => {
     const { ctx, sent } = fake(scratch(), at(13, 3), {
       ...QUIET_LOAD,
@@ -415,7 +428,7 @@ describe("tick", () => {
     const ops = scratch()
     const jobs = runner()
     const busy = (load5: number) => ({
-      "pcpu=": "  300.0  4242 bun",
+      "pcpu=": " 1500  300.0  4242 bun",
       "vm.loadavg": `{ 12.00 ${load5}.00 9.00 }`,
     })
     for (const [i, hour] of [13, 14, 15, 16, 17].entries()) {
