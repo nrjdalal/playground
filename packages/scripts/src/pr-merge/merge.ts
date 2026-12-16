@@ -1,10 +1,12 @@
 import "@packages/env/aliases"
+import { existsSync } from "node:fs"
 import { mkdir, rename } from "node:fs/promises"
 import { join } from "node:path"
 
 import { envValue } from "@packages/config/org"
 import { dataDir } from "@packages/env/data-dir"
 import type { LockStore } from "@packages/redis"
+import { readPolicyOrDefaults, settingValue } from "@packages/settings"
 
 import { endMergedLive } from "../../../../scripts/ops/optimizer/auto_end"
 import { ghSkipped } from "../gh-read"
@@ -27,6 +29,7 @@ import {
 } from "./gates"
 import { heldPath, readHeld } from "./held"
 import { lostLines } from "./lost"
+import { reviewedOf } from "./reviewed"
 import { onStop, settleFirst, stopping } from "./stop"
 import { ciSteps, typesExplained, typesGate, type TypeSteps } from "./types"
 
@@ -178,6 +181,19 @@ export async function gateCodeOf(git: Run, canary: string): Promise<string[]> {
   return diff.stdout.split("\n").filter(Boolean)
 }
 
+// Whether merge-on-ready lands PRs on this machine: the merge train's job enabled in the data folder's store (jobs.opsMergeTrain, off by default) and no no-ready file pausing it (scripts/ops/merge-train/run.py); a store it cannot read reads false, so the code gate names the way on that always works
+export function mergeOnReadyRuns(
+  environment: Record<string, string | undefined> = process.env,
+): boolean {
+  const data = dataDir(environment)
+  const read = readPolicyOrDefaults(data)
+  if (read.refusal !== undefined) return false
+  const job = settingValue(read.settings, "jobs.opsMergeTrain")?.value as
+    | { enabled?: unknown }
+    | undefined
+  return job?.enabled === true && !existsSync(join(data, "ops", "merge-train", "no-ready"))
+}
+
 // The gate's own folders, whose code, docs and tests name sample tokens (SUITE_LINE), so the grep leaves them out and a sample stays unfound.
 export const GATE_OWN = ["packages/scripts/src/pr-merge", "tests/packages/scripts/src/pr-merge"]
 
@@ -245,14 +261,15 @@ export const gh = async (run: Run, args: string[]): Promise<string> => {
 export const repoOf = async (run: Run, repo?: string): Promise<string> =>
   repo || gh(run, ["repo", "view", "--json", "nameWithOwner", "--jq", ".nameWithOwner"])
 
-// The files PR n changes; a renamed file counts by both paths, so canary's edit to its old path, which git's merge carries onto the new one, reads as the PR's. removed: each file the diff deletes a line from, and each renamed file's old path, which the checks gate reads for a refused-forms row; a line with no tab is a file's name alone.
+// The files PR n changes; a renamed file counts by both paths, so canary's edit to its old path, which git's merge carries onto the new one, reads as the PR's. removed: each file the diff deletes a line from, and each renamed file's old path, which the checks gate reads for a refused-forms row. renamed: each renamed file's old path to its new one; a line with no tab is a file's name alone.
 async function filesOf(
   run: Run,
   repo: string,
   n: number,
-): Promise<{ files: string[]; removed: string[] }> {
+): Promise<{ files: string[]; removed: string[]; renamed: Record<string, string> }> {
   const files: string[] = []
   const removed: string[] = []
+  const renamed: Record<string, string> = {}
   const rows = await gh(run, [
     "api",
     `repos/${repo}/pulls/${n}/files`,
@@ -263,11 +280,14 @@ async function filesOf(
   for (const row of rows.split("\n").filter(Boolean)) {
     const [name = "", previous = "", deletions = "0"] = row.split("\t")
     files.push(name)
-    if (previous) files.push(previous)
     if (Number(deletions) > 0) removed.push(name)
-    if (previous) removed.push(previous)
+    if (previous) {
+      files.push(previous)
+      removed.push(previous)
+      renamed[previous] = name
+    }
   }
-  return { files, removed }
+  return { files, removed, renamed }
 }
 
 // Everything the gates read about one PR, from gh: its state, head and base, the files its diff touches, every comment with its author, how far canary is ahead of its head, the state of each PR its body says it is stacked on, and its merge with canary now.
@@ -299,11 +319,12 @@ export async function factsOf(
     statusCheckRollup: Check[] | null
     title?: string
   }
-  const [{ files, removed }, comments, ahead, held] = await Promise.all([
+  const [{ files, removed, renamed }, comments, ahead, held, reviewed] = await Promise.all([
     filesOf(run, repo, n),
     commentsOf(run, repo, n),
     gh(run, ["api", `repos/${repo}/compare/${view.headRefOid}...${BASE}`, "--jq", ".ahead_by"]),
     readHeld(heldPath(), repo, n, Date.now()),
+    reviewedOf(run, repo, n),
   ])
   const owner = repo.split("/")[0] ?? ""
   const parents = await Promise.all(
@@ -354,8 +375,11 @@ export async function factsOf(
     parents,
     placeholders,
     removed,
+    renamed,
+    reviewed,
     state: view.state,
     title: view.title,
+    trainRuns: mergeOnReadyRuns(),
     unfound,
   }
 }

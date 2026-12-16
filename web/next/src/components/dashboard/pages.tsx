@@ -8,6 +8,7 @@ import * as React from "react"
 import { ConfirmDialog } from "@/components/common/confirm-dialog"
 import { useAsideDocs } from "@/components/dashboard/aside-docs"
 import { Hint } from "@/components/hint"
+import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
 import {
   DropdownMenu,
@@ -33,7 +34,13 @@ import { agentLabel } from "@/lib/agent-label"
 import { pageDoc } from "@/lib/aside-docs"
 import { config } from "@/lib/config"
 import { useNow } from "@/lib/dashboard"
-import { deletePage, fetchPages, PREVIEWS_QUERY_KEY, previewDownloadUrl } from "@/lib/previews"
+import {
+  deletePage,
+  fetchPages,
+  pagesRetry,
+  PREVIEWS_QUERY_KEY,
+  previewDownloadUrl,
+} from "@/lib/previews"
 import { fullTime, relativeTime } from "@/lib/time"
 
 const keptAt = (preview: Preview) => preview.page?.at ?? preview.modifiedAt
@@ -216,10 +223,11 @@ export function PageList({
 export function Pages({ all, session }: { all: boolean; session: string }) {
   const now = useNow()
   const queryClient = useQueryClient()
-  const { data, error, isPending } = useQuery({
+  const { data, error, isPending, refetch } = useQuery({
     queryFn: () => fetchPages(session),
     queryKey: [...PREVIEWS_QUERY_KEY, "pages", session],
     refetchInterval: 30_000,
+    retry: pagesRetry,
   })
   const [deleting, setDeleting] = React.useState<Deleting | null>(null)
   const openInAside = useAsideDocs()
@@ -244,7 +252,15 @@ export function Pages({ all, session }: { all: boolean; session: string }) {
       {isPending ? (
         <CenterSpinner />
       ) : error ? (
-        <p className="text-destructive text-sm">{error.message}</p>
+        <Alert variant="destructive">
+          <AlertTitle>The pages could not be read</AlertTitle>
+          <AlertDescription>
+            {error.message}{" "}
+            <button type="button" className="underline" onClick={() => void refetch()}>
+              Try again
+            </button>
+          </AlertDescription>
+        </Alert>
       ) : data.previews.length ? (
         <PageList
           apiUrl={config.api.url}

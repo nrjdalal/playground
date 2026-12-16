@@ -854,7 +854,7 @@ exit 0`)
       const audit = (calls: string[]) =>
         calls.find((c) => c.startsWith("bun packages/scripts/src/audit.ts"))
       const strict =
-        "bun packages/scripts/src/audit.ts --audit-level moderate --ignore GHSA-67mh-4wv8-2f99 --ignore GHSA-g3hv-75wg-m249"
+        "bun packages/scripts/src/audit.ts --audit-level moderate --ignore GHSA-67mh-4wv8-2f99"
       const over = suiteExec([], undefined, "suite", "{}")
       expect(audit(over.calls)).toBe(`${strict} --new-over ${join(over.root, "run.base")}`)
       expect(audit(suiteExec([], undefined, "suite").calls)).toBe(strict)
@@ -1195,20 +1195,28 @@ describe("ci.sh exec", () => {
     expect(r.read("full").split("\n")[0]).toStartWith("-i /keys/peer -o IdentitiesOnly=yes ")
   })
 
+  // one boxExec a row, since each runs git and ci.sh unbounded and a loaded batch stretched five in one row past its limit (#3475)
   test("a box whose free memory would go under the model server's 15 GiB floor exits 255 before any upload, so the run stays here", () => {
     const low = boxExec("exit 0\n", { freeKb: 17 * 1024 * 1024 - 1 })
     expect(low.code).toBe(255)
     expect(low.err).toContain("under the model server's 15 GiB floor")
     expect(low.read("tar")).toBe("")
     expect(low.read("argv").trim().split("\n")).toHaveLength(1)
+  })
+
+  test("a box with the floor and an exec's peak free takes the run", () => {
     expect(boxExec("exit 0\n", { freeKb: 17 * 1024 * 1024 }).code).toBe(0)
-    for (const home of ["", "/home/two words", "relative/home"]) {
+  })
+
+  test.each(["", "/home/two words", "relative/home"])(
+    "a box whose home reads %p exits 255 before any upload",
+    (home) => {
       const lost = boxExec("exit 0\n", { home })
       expect(lost.code).toBe(255)
       expect(lost.err).toContain("the box's home or free memory did not read")
       expect(lost.read("tar")).toBe("")
-    }
-  })
+    },
+  )
 
   test.each([
     [["bun", "run", "test"]],

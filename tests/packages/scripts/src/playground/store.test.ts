@@ -513,6 +513,55 @@ describe("playground ext", () => {
     expect((await ext(at, ["which"])).code).toBe(2)
   })
 
+  // PG-3172: a bare which of a skill only an org's extension holds exited 2, so a hook that ran it never ran the skill's script
+  test("which with no flag finds a skill exactly one org scope holds, names each scope when two do, and keeps the home set's copy first", async () => {
+    const at = folder("which-holder")
+    const skills = (scope: string, names: string[]) =>
+      writeFiles(
+        at,
+        scope,
+        new Map(names.map((name) => [`skills/${name}/SKILL.md`, `# ${scope}'s ${name}\n`])),
+        { author: "owner", reason: `${scope}'s skills` },
+      )
+    skills("acme", ["acme-only", "code-review-loop", "shared"])
+    skills("beta", ["shared"])
+    const io: Io = { data: at, out: () => {}, stdin: async () => "", write: Bun.write }
+    for (const [key, value] of [
+      ["ext.order", ["acme", "beta"]],
+      ["ext.links", { acme: ["acme-inc"], beta: ["beta-co"] }],
+    ] as const) {
+      const set = ["set", key, JSON.stringify(value), "--reason", "two org scopes"]
+      expect(await runStore("settings", set, io, () => {})).toBe(0)
+    }
+    const folderOf = (scope: string, name: string) => join(scopeDir(at, scope), "skills", name)
+    expect(await ext(at, ["which", "acme-only"])).toMatchObject({
+      code: 0,
+      out: folderOf("acme", "acme-only"),
+    })
+    const none = await ext(at, ["which", "no-such-skill"])
+    expect(none.code).toBe(2)
+    expect(none.err).toContain("no scope holds the skill no-such-skill")
+    const two = await ext(at, ["which", "shared"])
+    expect(two.code).toBe(2)
+    expect(two.err).toContain("acme (--org acme-inc)")
+    expect(two.err).toContain("beta (--org beta-co)")
+    expect(two.err).not.toContain("no scope holds the skill")
+    expect(await ext(at, ["which", "shared", "--org", "beta-co"])).toMatchObject({
+      code: 0,
+      out: folderOf("beta", "shared"),
+    })
+    const core = await ext(at, ["which", "code-review-loop"])
+    expect(core.code).toBe(0)
+    expect(core.out).toEndWith(join("extensions", "core", "skills", "code-review-loop"))
+    expect(await ext(at, ["which", "code-review-loop", "--org", "acme-inc"])).toMatchObject({
+      code: 0,
+      out: folderOf("acme", "code-review-loop"),
+    })
+    const why = await ext(at, ["why", "acme-only"])
+    expect(why.code).not.toBe(0)
+    expect(why.err).toContain("no scope holds the skill acme-only")
+  })
+
   test("show --rev of a proposal beside an accepted copy prints the proposal's body and its state", async () => {
     const at = folder("show-rev")
     const put = async (body: string, role?: string) =>
@@ -582,6 +631,20 @@ describe("playground ext", () => {
       second.rev,
     ])
     expect(diff.out.split("\n")).toContain('+  "xylograph"')
+    // read mode runs ext diff, so a revision that reads as one of git's options writes no file
+    const written = join(scratch, "diff-output.txt")
+    const smuggled = await ext(at, [
+      "diff",
+      "tester",
+      "list",
+      "words",
+      "--from",
+      `--output=${written}`,
+      "--to",
+      second.rev,
+    ])
+    expect(smuggled.code).not.toBe(0)
+    expect(existsSync(written)).toBe(false)
   })
 
   test("export clones each scope into a new folder, refuses one that holds anything, and import brings it to another machine", async () => {
@@ -669,6 +732,47 @@ describe("playground ext", () => {
     }
   })
 
+  // PG-2996: a skill put from a copy written without modes, as one rebuilt from ext show's files, stored its #! script 644, at its first put or over a stored 755
+  test("put stores a script's or a skill's file that starts with #! as 755 from a copy at 644, and show names the files that run", async () => {
+    const at = folder("shebang-modes")
+    const skill = join(scratch, "shebang-greeter")
+    mkdirSync(join(skill, "scripts"), { recursive: true })
+    writeFileSync(join(skill, "SKILL.md"), "---\nname: greeter\ndescription: d\n---\nRun it.\n")
+    const greet = join(skill, "scripts", "greet.sh")
+    const modes = () =>
+      git(at, "tester", ["ls-files", "-s"])
+        .replace(/ [0-9a-f]{40} 0\t/g, " ")
+        .split("\n")
+    const put = async () =>
+      JSON.parse((await ext(at, ["put", "tester", "skill", "greeter", skill, "--reason", "r"])).out)
+        .rev as string
+    writeFileSync(greet, "#!/bin/sh\necho made-up greet\n")
+    chmodSync(greet, 0o644)
+    const first = await put()
+    await ext(
+      at,
+      ["put", "tester", "script", "hello", "-", "--reason", "r"],
+      "#!/bin/sh\necho hi\n",
+    )
+    expect(modes()).toEqual([
+      "100755 proposed/scripts/hello",
+      "100644 proposed/skills/greeter/SKILL.md",
+      "100755 proposed/skills/greeter/scripts/greet.sh",
+    ])
+    expect(
+      (await ext(at, ["accept", "tester", "skill", "greeter", first, "--reason", "r"])).code,
+    ).toBe(0)
+    writeFileSync(greet, "#!/bin/sh\necho made-up greet again\n")
+    const second = await put()
+    expect(modes()).toContain("100755 proposed/skills/greeter/scripts/greet.sh")
+    for (const words of [[], ["--rev", first], ["--rev", second]]) {
+      const shown = JSON.parse(
+        (await ext(at, ["show", "tester", "skill", "greeter", ...words])).out,
+      )
+      expect(shown.content.executable).toEqual(["scripts/greet.sh"])
+    }
+  })
+
   test("check-modes lists each stored file that starts with #! but lost its executable bit, and changes nothing (PG-1377)", async () => {
     const at = folder("check-modes")
     writeFiles(
@@ -692,7 +796,7 @@ describe("playground ext", () => {
     expect(r.code).toBe(0)
     expect(r.out.split("\n")).toEqual([
       "tester scripts/old",
-      "put each again from a copy that has its executable bit: playground ext put <scope> <kind> <key> <path> --reason <why>",
+      "put each again, which stores it executable: playground ext put <scope> <kind> <key> <path> --reason <why>",
     ])
     expect(git(at, "tester", ["rev-parse", "HEAD"])).toBe(head)
     const none = await ext(folder("check-modes-none"), ["check-modes"])

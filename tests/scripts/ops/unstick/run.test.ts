@@ -36,7 +36,7 @@ notified = []
 run.notify = lambda text, to="dispatcher": notified.append([to, text])
 paths = [run.CODE, run.LW, run.OPS, run.HERE]
 out = paths if call["fn"] == "paths" else getattr(run, call["fn"])(*call["args"])
-print(json.dumps({"notified": notified, "result": out} if call.get("notified") else {"result": out, "state": call["args"][0]} if call.get("state") else out))
+print(json.dumps({"notified": notified, "result": out} if call.get("notified") else {"result": out, "state": call["args"][call.get("stateArg", 0)]} if call.get("state") else out))
 `
 
 const dirs: string[] = []
@@ -51,11 +51,18 @@ const scratch = (): string => {
   return dir
 }
 
-// Every run swaps notify for a recorder, so no test sends a line; `notified` returns what it would have sent beside the result, and `state` the first argument as the call left it.
+// Every run swaps notify for a recorder, so no test sends a line; `notified` returns what it would have sent beside the result, and `state` the argument at `stateArg` (the first by default) as the call left it.
 const drive = async (
   env: Record<string, string>,
   config: string,
-  body: { args: unknown[]; at?: number; fn: string; notified?: true; state?: true },
+  body: {
+    args: unknown[]
+    at?: number
+    fn: string
+    notified?: true
+    state?: true
+    stateArg?: number
+  },
 ): Promise<unknown> => {
   const proc = Bun.spawn([...PYTHON, "-I", "-c", DRIVER, RUN_PY], {
     env: {
@@ -691,8 +698,86 @@ print(json.dumps({"alerts": [a for a in alerts if a["kind"] == "slot-stuck"], "s
     expect(alerts[0].line).not.toContain("could take")
   })
 
+  // PG-3482: a head the big-set rule holds, a set of 120 files asked an hour ago beside a held set of 150 at load5 18 on 15 cores, reads as that hold
+  test("names the big-set hold and sends no stall line", async () => {
+    const { alerts, sent } = await cycled(
+      (ops) => {
+        mkdirSync(join(ops, "run-slot-2"))
+        writeFileSync(
+          join(ops, "run-slot-2.holder"),
+          `worker-s ${process.pid} 2026-12-10T14:09:00Z 2 medium 150\n`,
+        )
+        const ticket = join(ops, "run-slot.waiters", `2-${process.pid}-worker-m`)
+        const asked = Math.floor(Date.now() / 1000) - 3600
+        writeFileSync(ticket, `s2 22 2 medium - ${asked} 120\n`)
+        utimesSync(ticket, asked, asked)
+      },
+      machine({ cores: 15, load1: 2, load5: 18 }).bin,
+    )
+    expect(sent).toEqual([])
+    expect(alerts).toHaveLength(1)
+    expect(alerts[0].case).toBe("hold")
+    expect(alerts[0].line).toContain("held by the big-set rule")
+    expect(alerts[0].line).not.toContain("could take")
+  })
+
+  // PG-3621: a Playground head beside two Playground runs on run-slot-2 and run-slot-3, at the cap of 2, reads as the cap's hold while run-slot stands free
+  test("names the Playground cap's hold and sends no stall line", async () => {
+    const { alerts, sent } = await cycled(
+      (ops) => {
+        for (const slot of ["run-slot-2", "run-slot-3"]) {
+          mkdirSync(join(ops, slot))
+          writeFileSync(
+            join(ops, `${slot}.holder`),
+            `worker-s ${process.pid} 2026-12-12T15:00:00Z 1 small\n`,
+          )
+        }
+        const ticket = join(ops, "run-slot.waiters", `2-${process.pid}-worker-m`)
+        const asked = Math.floor(Date.now() / 1000) - 3600
+        writeFileSync(ticket, `s2 21 1 small - ${asked}\n`)
+        utimesSync(ticket, asked, asked)
+      },
+      machine({ playgroundRuns: 2 }).bin,
+    )
+    expect(sent).toEqual([])
+    expect(alerts).toHaveLength(1)
+    expect(alerts[0].case).toBe("hold")
+    expect(alerts[0].line).toContain("held by the Playground cap")
+    expect(alerts[0].line).not.toContain("could take")
+  })
+
   test("stays quiet while the waiter's units are not free", async () => {
     expect(await queue(true)).toBeNull()
+  })
+
+  // issue 3553: can-take took the lanes verdict another waiter wrote 14 s before (open), so it counted slots 3 and 4 open and said could-take, while the head's own look read the lanes shut and its 2 units fit no slot
+  test("names no-fit for a head whose 2 units fit no slot while another waiter's fresh verdict reads the lanes open", async () => {
+    const config = scratch()
+    const ops = join(config, "playground", "ops")
+    const { bin } = machine({ pressure: 4 })
+    mkdirSync(join(ops, "run-slot.waiters"), { recursive: true })
+    mkdirSync(join(ops, "run-slot-2"))
+    writeFileSync(
+      join(ops, "run-slot-2.holder"),
+      `worker-s ${process.pid} 2026-12-11T13:14:00Z 2 medium\n`,
+    )
+    writeFileSync(join(ops, "run-slot.lanes"), "open\n")
+    const head = join(ops, "run-slot.waiters", `1-${process.pid}-worker-m`)
+    writeFileSync(head, "s2 22 2 medium\n")
+    const pinned = Date.now() / 1000 - 1300
+    utimesSync(head, pinned, pinned)
+    const now = Date.now() / 1000
+    const state = { slot_free: { since: now - 200, ticket: `1${process.pid}` } }
+    const alert = (await callWith(
+      { PATH: `${bin}:${process.env.PATH}`, RUN_SLOT_SIZE: "medium" },
+      config,
+      "slot_stuck",
+      state,
+      now,
+    )) as { case: string; line: string }
+    expect(alert.case).toBe("no-fit")
+    expect(alert.line).toContain("its 2 units fit no open slot")
+    expect(alert.line).not.toContain("could take")
   })
 
   // issue 1216: can-take read the session's size, so a pinned big head read as a medium paged while its own 3 units could not fit;
@@ -1347,13 +1432,43 @@ describe("ops-unstick's slot alerts", () => {
     const jobs = [
       { inside: false, kind: "dev stack", pid: "101", where: "pg-2088-usage-bars" },
       { inside: false, kind: "dev stack", pid: "102", where: "pg-2090-question-red-flash" },
-      { inside: true, kind: "suite", pid: "103", where: "review-2112" },
+      { inside: false, kind: "dev stack", pid: "103", where: "pg-2112-review-stack" },
+      { inside: true, kind: "suite", pid: "107", where: "review-2112" },
     ]
     expect(await call(scratch(), "slot_alerts", jobs, 2, at)).toEqual([
       {
         at,
         kind: "heavy-jobs",
-        line: "3 heavy jobs at once (cap 2): pg-2088-usage-bars dev stack, pg-2090-question-red-flash dev stack, review-2112 suite",
+        line: "3 heavy jobs outside run-slot at once (cap 2): pg-2088-usage-bars dev stack, pg-2090-question-red-flash dev stack, pg-2112-review-stack dev stack",
+        name: "machine",
+        since: at,
+      },
+    ])
+  })
+
+  // issue 3556: run-slot admits its own runs by load units, so a drain of suites it holds is its own load, never past the cap; the cap counts the heavy jobs outside it
+  test("six suites run-slot holds raise no heavy-jobs alert", async () => {
+    const jobs = Array.from({ length: 6 }, (_, i) => ({
+      inside: true,
+      kind: "suite",
+      pid: `${110 + i}`,
+      where: `pg-35${50 + i}-drain`,
+    }))
+    expect(await call(scratch(), "slot_alerts", jobs, 2, at)).toEqual([])
+  })
+
+  test("heavy jobs outside run-slot past the cap still raise heavy-jobs", async () => {
+    const jobs = [
+      { inside: false, kind: "dev stack", pid: "121", where: "pg-3551-signin-warm" },
+      { inside: false, kind: "dev stack", pid: "122", where: "pg-3524-cold-wedge" },
+      { inside: false, kind: "ci job", pid: "123", where: "mac-runner" },
+      { inside: true, kind: "suite", pid: "124", where: "review-3551" },
+    ]
+    expect(await call(scratch(), "slot_alerts", jobs, 2, at)).toEqual([
+      {
+        at,
+        kind: "heavy-jobs",
+        line: "3 heavy jobs outside run-slot at once (cap 2): pg-3551-signin-warm dev stack, pg-3524-cold-wedge dev stack, mac-runner ci job",
         name: "machine",
         since: at,
       },
@@ -1391,14 +1506,15 @@ describe("ops-unstick's slot alerts", () => {
     expect(await call(scratch(), "slot_alerts", jobs, 2, at)).toEqual([])
     const more = [
       ...jobs,
-      { inside: true, kind: "suite", pid: "105", where: "review-2112" },
-      { inside: true, kind: "suite", pid: "106", where: "review-2113" },
+      { inside: false, kind: "dev stack", pid: "105", where: "pg-2112-review-stack" },
+      { inside: false, kind: "dev stack", pid: "106", where: "pg-2113-review-stack" },
+      { inside: true, kind: "suite", pid: "108", where: "review-2113" },
     ]
     expect(await call(scratch(), "slot_alerts", more, 2, at)).toEqual([
       {
         at,
         kind: "heavy-jobs",
-        line: "3 heavy jobs at once (cap 2): mac-runner ci job, review-2112 suite, review-2113 suite",
+        line: "3 heavy jobs outside run-slot at once (cap 2): mac-runner ci job, pg-2112-review-stack dev stack, pg-2113-review-stack dev stack",
         name: "machine",
         since: at,
       },
@@ -1424,6 +1540,154 @@ describe("ops-unstick's slot alerts", () => {
     `  999442 ${holder} git commit`,
     "  999443 999442 bun run test:file tests/AGENTS.test.ts /x/.claude/worktrees/pg-334-x",
   ]
+
+  // pre-push's tree as ps shows it: commit-slot.ts holds the commit slot by spawning run-slot.sh, which then runs bun run test:skills
+  const committingHook = () => [
+    `  999471      1 bun packages/scripts/src/commit-slot.ts bun run test:skills /x/.claude/worktrees/PG-2831-commit-slot-check`,
+    "  999472 999471 bash /x/.playground/ops/run-slot.sh commit-PG-2831-commit-slot-check -- bun run test:skills",
+    "  999473 999472 bun run test:skills /x/.claude/worktrees/PG-2831-commit-slot-check",
+  ]
+  // the same tree while run-slot.sh still waits: it starts the step only once it holds the slot
+  const waitingHook = () => committingHook().slice(0, 2)
+  // the commit slot's holder as run-slot.sh writes it, its own pid the child that holds the slot, under the slot name commit-slot.ts acquires
+  const committingHookSlot = () => {
+    const config = scratch()
+    const ops = join(config, "playground", "ops")
+    mkdirSync(join(ops, "run-slot-commit"), { recursive: true })
+    writeFileSync(
+      join(ops, "run-slot-commit.holder"),
+      "commit-PG-2831-commit-slot-check 999472 2026-11-01T13:00:00Z 1 small\n",
+    )
+    return config
+  }
+
+  // commit-slot.ts runs the step bare outside a worktree, with no run-slot.sh under it
+  const bareHook = () => [
+    `  999471      1 bun packages/scripts/src/commit-slot.ts bun run test:skills /x/.claude/worktrees/PG-2831-commit-slot-check`,
+    "  999473 999471 bun run test:skills /x/.claude/worktrees/PG-2831-commit-slot-check",
+  ]
+
+  // a pre-push run that started no run-slot.sh is still outside-slot, its own pid never counts it as inside a slot
+  test("a pre-push run with no run-slot under it is outside-slot", async () => {
+    const jobs = await call(scratch(), "heavy_jobs", bareHook())
+    expect(jobs).toEqual([
+      { inside: false, kind: "suite", pid: "999471", where: "PG-2831-commit-slot-check" },
+    ])
+    expect(await call(scratch(), "slot_alerts", jobs, 2, at)).toEqual([
+      {
+        at,
+        kind: "outside-slot",
+        line: `a suite runs outside the run slots (pid 999471); use run-slot.sh`,
+        name: "PG-2831-commit-slot-check",
+        since: at,
+      },
+    ])
+  })
+
+  // a heavy run that commit-slot.ts started, under the commit slot's holder, reads inside a slot, not outside
+  test("a pre-push run under the commit slot's holder reads inside a slot", async () => {
+    expect(await call(committingHookSlot(), "heavy_jobs", committingHook())).toEqual([
+      { inside: true, kind: "suite", pid: "999471", where: "PG-2831-commit-slot-check" },
+    ])
+  })
+
+  // the commit lane writes no holder or ticket while its run-slot.sh waits, so the run-slot.sh child alone shows the run is in line for a slot
+  test("a pre-push run whose run-slot child still waits for the commit slot reads inside a slot", async () => {
+    const jobs = await call(scratch(), "heavy_jobs", waitingHook())
+    expect(jobs).toEqual([
+      { inside: true, kind: "suite", pid: "999471", where: "PG-2831-commit-slot-check" },
+    ])
+    expect(await call(scratch(), "slot_alerts", jobs, 2, at)).toEqual([])
+  })
+
+  // a run that started run-slot.sh but also runs a suite itself beside it, as its own child outside run-slot.sh
+  const besideHook = [
+    `  999491      1 bun packages/scripts/src/commit-slot.ts bun run test:skills /x/.claude/worktrees/pg-3-beside`,
+    "  999492 999491 bash /x/.playground/ops/run-slot.sh commit-pg-3-beside -- bun run test:skills",
+    "  999493 999491 bun run test:file tests/c.test.ts /x/.claude/worktrees/pg-3-beside",
+  ]
+  const besideHeld = () => {
+    const config = scratch()
+    const ops = join(config, "playground", "ops")
+    mkdirSync(join(ops, "run-slot-commit"), { recursive: true })
+    writeFileSync(
+      join(ops, "run-slot-commit.holder"),
+      "commit-pg-3-beside 999492 2026-11-01T13:00:00Z 1 small\n",
+    )
+    return config
+  }
+  for (const [state, config] of [
+    ["waits", scratch],
+    ["holds the slot", besideHeld],
+  ] as const)
+    test(`a run with a suite beside its run-slot child stays outside-slot while that child ${state}`, async () => {
+      expect(await call(config(), "heavy_jobs", besideHook)).toEqual([
+        { inside: false, kind: "suite", pid: "999491", where: "pg-3-beside" },
+      ])
+    })
+
+  // a run inside a slot, listed first, never hides a bare suite in the same worktree: the bare suite's own pid raises the alert
+  const besideBare = (where: string, pid: string) =>
+    `  ${pid}      1 bun run test:file tests/d.test.ts /x/.claude/worktrees/${where}`
+  for (const [name, config, rows, where] of [
+    [
+      "a waiting pre-push",
+      scratch,
+      [...waitingHook(), besideBare("PG-2831-commit-slot-check", "999474")],
+      "PG-2831-commit-slot-check",
+    ],
+    [
+      "a run-slot chain",
+      () => held("run-slot"),
+      [...committing("999441"), besideBare("pg-334-x", "999474")],
+      "pg-334-x",
+    ],
+  ] as const)
+    test(`${name} beside a bare suite in the same worktree alerts for the bare suite's pid`, async () => {
+      const jobs = await call(config(), "heavy_jobs", rows)
+      expect(await call(scratch(), "slot_alerts", jobs, 2, at)).toEqual([
+        {
+          at,
+          kind: "outside-slot",
+          line: "a suite runs outside the run slots (pid 999474); use run-slot.sh",
+          name: where,
+          since: at,
+        },
+      ])
+    })
+
+  // a bare suite in the same session as a held run both climb to the session's own claude, but the bare run holds no slot and stays outside
+  const siblingHeld = () => {
+    const rows = [
+      "  999481      1 claude",
+      "  999482 999481 /bin/zsh -c run-slot",
+      "  999483 999482 bash /x/.playground/ops/run-slot.sh worker-x -- bun run test:file a",
+      "  999484 999483 bun run test:file tests/a.test.ts /x/.claude/worktrees/pg-1-held",
+      "  999485 999481 /bin/zsh -c bare",
+      "  999486 999485 bun run test:file tests/b.test.ts /x/.claude/worktrees/pg-2-bare",
+    ]
+    const config = scratch()
+    const ops = join(config, "playground", "ops")
+    mkdirSync(join(ops, "run-slot"), { recursive: true })
+    writeFileSync(join(ops, "run-slot.holder"), "worker-x 999483 2026-11-01T13:00:00Z 1 small\n")
+    return { config, rows }
+  }
+
+  // a bare suite beside a held run in the same session climbs to the same claude but holds no slot, so it stays outside-slot
+  test("a bare suite beside a held run in the same session stays outside-slot", async () => {
+    const { config, rows } = siblingHeld()
+    const jobs = await call(config, "heavy_jobs", rows)
+    expect(jobs).toEqual([{ inside: false, kind: "suite", pid: "999486", where: "pg-2-bare" }])
+    expect(await call(scratch(), "slot_alerts", jobs, 2, at)).toEqual([
+      {
+        at,
+        kind: "outside-slot",
+        line: "a suite runs outside the run slots (pid 999486); use run-slot.sh",
+        name: "pg-2-bare",
+        since: at,
+      },
+    ])
+  })
 
   for (const slot of ["run-slot-commit", "run-slot-model-2"])
     test(`a suite under ${slot}'s holder reads as inside a slot`, async () => {
@@ -1810,7 +2074,7 @@ run.named_kind = lambda name: None
 run.quiet_for = lambda path, now_t: 3600
 run.screen = lambda s: ["You've hit your weekly limit"]
 stuck = sys.argv[2] == "usage-limit-stuck"
-run.read_block = lambda lines, s: (None, None, ("You've hit your weekly limit", 1800)) if stuck else (sys.argv[2], "You've hit your weekly limit", None)
+run.read_block = lambda lines, s: (None, None, ("You've hit your weekly limit", 1800), None) if stuck else (sys.argv[2], "You've hit your weekly limit", None, None)
 run.session_account = lambda name: "acct-spent"
 run.moving = lambda now_t=None: None
 for fn in ("stall",):
@@ -2031,7 +2295,7 @@ describe("the capped and ending account lines (#1457)", () => {
     expect(line).toContain("worker-two-c")
     expect(line).not.toContain("worker-plain")
     expect(line).toContain("own@example.net")
-    expect(line).toContain("spawn.sh close")
+    expect(line).toContain("ops-session-resume moves them to the account with room on its own")
     const again = (
       await notified(config, "capped_alert", [
         "worker-on-two",
@@ -2148,5 +2412,365 @@ describe("the live dashboard's db reading", () => {
     expect(readFileSync(log, "utf8")).toBe(
       `bunx portless get api.playground|${pdir}\ncurl -s -m 5 --cacert ${pdir}/ca.pem http://127.0.0.1:9/api/health\n`,
     )
+  })
+})
+
+// The compaction the pane shows is not one of the blocking KINDS (blocked() bails on its "esc to interrupt" footer), so these run run.py's real compaction() and tick_count() through cycle(), stubbing only the herdr, roster and side checks; the manager is "lead" and is_local picks the local path.
+describe("ops-unstick reads a compacting pane", () => {
+  const DRIVER = `
+import importlib.util, json, os, sys, time
+spec = importlib.util.spec_from_file_location("run", sys.argv[1])
+run = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(run)
+clock = [1_800_000_000.0]
+run.time.time = lambda: clock[0]
+run.time.sleep = lambda s: None
+_screens = json.loads(os.environ["SCREEN"])
+_screen_idx = [0]
+def _screen(s):
+    if _screen_idx[0] < len(_screens):
+        i = _screen_idx[0]
+        _screen_idx[0] += 1
+        return _screens[i]
+    return _screens[-1]
+run.screen = _screen
+run.quiet_for = lambda path, now_t: 3600
+run.is_local = lambda name: os.environ.get("IS_LOCAL", "false").lower() == "true"
+run.herdr_sessions = lambda: [session]
+run.name_of = lambda s: "worker-a"
+run.roster_kinds = lambda: {}
+run.kind_of = lambda name, kinds=None: "worker"
+run.is_lead = lambda name, kinds: False
+run.manager_kind_of_name = lambda name: None
+run.named_kind = lambda name: None
+run.alert_to = lambda name, transcript: "lead"
+run.session_account = lambda name: "acct"
+run.moving = lambda now_t=None: None
+run.api_error_stop = lambda s, now_t: None
+run.hook_owned = lambda sid: os.environ.get("HOOK_OWNED") == "true"
+sent = []
+run.notify = lambda text, to="dispatcher": sent.append([to, text])
+run.log = lambda line: None
+for fn in ("capped_alert", "ending_alert", "api_stop_alerts", "slot_idle_alerts", "docker_check", "memory_files", "heavy_jobs", "slot_alerts"):
+    setattr(run, fn, lambda *a, **k: [])
+setattr(run, "stall", lambda *a, **k: None)
+setattr(run, "slot_stuck", lambda *a, **k: None)
+setattr(run, "move_summary", lambda *a, **k: [])
+run.heavy_cap = lambda: 1
+session = {"session_id": "s-1", "surface_id": "w1:p1", "workspace_id": "w1", "transcript_path": ""}
+os.makedirs(run.HERE, exist_ok=True)
+state = {"blocks": {}}
+for _ in range(int(os.environ.get("PASSES", "1"))):
+    run.cycle(state)
+    clock[0] += float(os.environ.get("STEP", "1200"))
+blocked = [b["kind"] for b in json.load(open(os.path.join(run.HERE, "state.json")))["blocked"]]
+print(json.dumps({"blocked": blocked, "sent": sent}))
+`
+  const compact = async (
+    screens: string[][],
+    passes = 1,
+    step = 1200,
+    isLocal = false,
+    hookOwned = false,
+  ): Promise<{ blocked: string[]; sent: [string, string][] }> => {
+    const config = scratch()
+    const env = {
+      HOOK_OWNED: hookOwned ? "true" : "false",
+      IS_LOCAL: isLocal ? "true" : "false",
+      PASSES: String(passes),
+      SCREEN: JSON.stringify(screens),
+      STEP: String(step),
+    }
+    const proc = Bun.spawn([...PYTHON, "-I", "-c", DRIVER, RUN_PY], {
+      env: {
+        CLAUDE_CONFIG_DIR: config,
+        HOME: process.env.HOME,
+        PATH: process.env.PATH,
+        PLAYGROUND_DATA_DIR: join(config, "playground"),
+        TZ: "UTC",
+        UV_CACHE_DIR: process.env.UV_CACHE_DIR,
+        UV_PYTHON_INSTALL_DIR: process.env.UV_PYTHON_INSTALL_DIR,
+        ...env,
+      },
+      stderr: "pipe",
+      stdout: "pipe",
+    })
+    const [out, err, code] = await Promise.all([
+      new Response(proc.stdout).text(),
+      new Response(proc.stderr).text(),
+      proc.exited,
+    ])
+    if (code !== 0) throw new Error(`unstick exited ${code}: ${err}`)
+    return JSON.parse(out) as { blocked: string[]; sent: [string, string][] }
+  }
+  // A real compacting pane, the "Compacting conversation…" line, its spinner, and the esc footer the kind matcher bails on.
+  const compaction = (tick: string) => [
+    "  ? Esc to interrupt",
+    "────────────────────────────────────────",
+    `✶ Compacting conversation… (16m 32s · ↓ ${tick} tokens)`,
+    "  ? esc to interrupt",
+  ]
+  test("a Prompt is too long stop above the line alerts the manager at first sight", async () => {
+    const { sent } = await compact([["  ⎿  Prompt is too long", ...compaction("1.8k")]], 1)
+    expect(sent, "one alert").toHaveLength(1)
+    expect(sent[0][0]).toBe("lead")
+    expect(sent[0][1]).toContain("Compacting conversation")
+    expect(sent[0][1]).toContain("above the line")
+  })
+
+  test("a stop above the line re-alerts every REALERT while it holds, its count still moving", async () => {
+    const stopped = (tick: string) => ["  ⎿  Prompt is too long", ...compaction(tick)]
+    const { sent } = await compact([stopped("1.8k"), stopped("2.0k")], 2, 1200, true)
+    expect(sent, "two alerts").toHaveLength(2)
+  })
+
+  test("a stop that shows past 10 minutes sends one alert on that pass, not two", async () => {
+    const { sent } = await compact(
+      [compaction("1.8k"), ["  ⎿  Prompt is too long", ...compaction("2.0k")]],
+      2,
+      1200,
+    )
+    expect(sent, "one alert").toHaveLength(1)
+    expect(sent[0][1]).toContain("above the line")
+  })
+
+  // state.json's blocked list is what the Dashboard shows as Stuck and the leads' sweep reads, and most compactions are healthy.
+  test("a healthy compaction is not listed as blocked in state.json", async () => {
+    const { blocked, sent } = await compact([compaction("300")], 1)
+    expect(sent, "nothing").toEqual([])
+    expect(blocked, "no blocked entry").toEqual([])
+  })
+
+  test("a compaction past the 10-minute line is listed as blocked in state.json", async () => {
+    const { blocked, sent } = await compact([compaction("1.8k"), compaction("2.0k")], 2, 1200)
+    expect(sent, "one alert").toHaveLength(1)
+    expect(blocked, "one compacting entry").toEqual(["compacting"])
+  })
+
+  test("a line that only quotes the stop's words above a healthy compaction raises nothing", async () => {
+    const quoted = [
+      '+STOP = re.compile(r"Prompt is too long|invalid_request", re.I)',
+      "  ⎿  run.py:55: Prompt is too long",
+      ...compaction("300"),
+    ]
+    const { blocked, sent } = await compact([quoted], 1)
+    expect(sent, "nothing").toEqual([])
+    expect(blocked, "no blocked entry").toEqual([])
+  })
+
+  test("a compaction the session-state hook recorded as stuck or failed raises nothing", async () => {
+    const { sent } = await compact(
+      [["  ⎿  Prompt is too long", ...compaction("1.8k")]],
+      1,
+      1200,
+      false,
+      true,
+    )
+    expect(sent, "nothing").toEqual([])
+  })
+
+  test("a local compaction whose ↓ count is unchanged past 10 minutes alerts, with the frozen count", async () => {
+    const { sent } = await compact([compaction("1.8k"), compaction("1.8k")], 2, 1200, true)
+    expect(sent, "one alert").toHaveLength(1)
+    expect(sent[0][0]).toBe("lead")
+    expect(sent[0][1]).toContain("Compacting conversation")
+    expect(sent[0][1]).toContain("frozen at 1800")
+  })
+
+  test("a slow local compaction whose ↓ count moves raises nothing", async () => {
+    const { sent } = await compact([compaction("1.8k"), compaction("2.0k")], 2, 1200, true)
+    expect(sent, "nothing").toEqual([])
+  })
+
+  test("a Claude-served session still compacting 10 minutes on alerts", async () => {
+    const { sent } = await compact([compaction("1.8k"), compaction("2.0k")], 2, 1200, false)
+    expect(sent, "one alert").toHaveLength(1)
+    expect(sent[0][0]).toBe("lead")
+    expect(sent[0][1]).toContain("Compacting conversation")
+    expect(sent[0][1]).toContain("stuck past 10 minutes")
+  })
+
+  test("a session that moved on between passes raises nothing", async () => {
+    const { sent } = await compact([compaction("1.8k"), ["⏺ Working on the fix."]], 2, 1200, false)
+    expect(sent, "nothing").toEqual([])
+  })
+
+  // A pane quoting the phrase on a tool output line and prose only, with no real spinner line, must match no compaction and so raises nothing.
+  test("a pane that only quotes the phrase on a tool line and prose raises nothing", async () => {
+    const quoted = [
+      "  ? Esc to interrupt",
+      "────────────────────────────────────────",
+      "⎿  Compacting conversation: a running summary is not in progress",
+      "   the log names the phrase again below the tool output as plain prose",
+      "  ? esc to interrupt",
+    ]
+    const { sent } = await compact([quoted, quoted], 2, 1200, false)
+    expect(sent, "nothing").toEqual([])
+  })
+})
+
+// issue 3306: the stall line counts only the queued PRs a session could move, so a queue of drafts and held PRs sends nothing
+describe("the stall line", () => {
+  const REPO = "acme/factory"
+  // PRs 1 and 2 open drafts, 3 and 4 open and ready; a fake gh answers the list as gh does, through jq when --jq is given
+  const machine = (queue: number[], held: Record<string, string> = {}, since = {}) => {
+    const config = scratch()
+    storeWith(
+      join(config, "playground"),
+      {},
+      { "factory.repo": REPO, "sessions.aliases": OLD_NAMES },
+    )
+    const bin = join(config, "bin")
+    mkdirSync(bin)
+    mkdirSync(join(config, "playground", "ops", "unstick"), { recursive: true })
+    const prs = JSON.stringify([1, 2, 3, 4].map((number) => ({ isDraft: number < 3, number })))
+    writeFileSync(
+      join(bin, "gh"),
+      `#!/bin/sh\nwhile [ $# -gt 0 ]; do if [ "$1" = --jq ]; then printf '%s' '${prs}' | jq -r "$2"; exit; fi; shift; done\necho '${prs}'\n`,
+    )
+    chmodSync(join(bin, "gh"), 0o755)
+    writeFileSync(
+      join(config, "playground", "merge-queue.json"),
+      JSON.stringify({ queue: queue.map((pr) => ({ pr })) }),
+    )
+    const heldFile = join(config, "held-prs.json")
+    writeFileSync(heldFile, JSON.stringify({ held, since }))
+    const transcript = join(config, "t.jsonl")
+    writeFileSync(transcript, "")
+    const hourAgo = Date.now() / 1000 - 3600
+    utimesSync(transcript, hourAgo, hourAgo)
+    const env = { PATH: `${bin}:${process.env.PATH}`, PLAYGROUND_HELD_PRS: heldFile }
+    return drive(env, config, {
+      args: [[{ transcript_path: transcript }], {}],
+      fn: "stall",
+      notified: true,
+    }) as Promise<{ notified: [string, string][]; result: string | null }>
+  }
+
+  test("a queue of only drafts sends nothing", async () => {
+    expect(await machine([1, 2])).toEqual({ notified: [], result: null })
+  })
+
+  test("a queue of only held PRs sends nothing", async () => {
+    const held = { [`${REPO}#3`]: "the owner's call", [`${REPO}#4`]: "the owner's call" }
+    expect(await machine([3, 4], held)).toEqual({ notified: [], result: null })
+  })
+
+  test("a PR's own line or the repo's #* line in another case holds as pr:merge reads it, so sends nothing", async () => {
+    const own = { "Acme/Factory#3": "the owner's call", "ACME/factory#4": "the owner's call" }
+    expect(await machine([3, 4], own)).toEqual({ notified: [], result: null })
+    expect(await machine([3, 4], { "Acme/Factory#*": "by hand" })).toEqual({
+      notified: [],
+      result: null,
+    })
+  })
+
+  test("a floor-wide hold sends nothing", async () => {
+    expect(await machine([3, 4], { "*": "hand hold" })).toEqual({ notified: [], result: null })
+  })
+
+  test("one movable PR beside drafts and a held one sends the line naming only it", async () => {
+    const { notified, result } = await machine([1, 2, 3, 4], { [`${REPO}#3`]: "the owner's call" })
+    expect(result).toBe("stall 1h00m")
+    expect(notified).toHaveLength(1)
+    expect(notified[0][0]).toBe("builder")
+    expect(notified[0][1]).toEndWith("neither drafts nor held (#4)")
+  })
+
+  test("a ship's freeze past its lapse holds nothing, as pr:merge reads it", async () => {
+    const held = { "*": "v1.2.3 ships: canary is frozen until its tag lands" }
+    const since = { "*": new Date(Date.now() - 5 * 3_600_000).toISOString() }
+    const { notified } = await machine([3, 4], held, since)
+    expect(notified.map(([, line]) => line.slice(line.indexOf("(")))).toEqual(["(#3, #4)"])
+  })
+})
+
+// gh-auth keyring leak: the stall line's gh call waits while ops-tick's gh-auth beat reads failed and fresh, as ghDown reads it, logging one line per outage
+describe("the stall line while gh fails", () => {
+  const machine = (ok: boolean) => {
+    const config = scratch()
+    storeWith(
+      join(config, "playground"),
+      {},
+      { "factory.repo": "acme/factory", "sessions.aliases": OLD_NAMES },
+    )
+    const bin = join(config, "bin")
+    mkdirSync(bin)
+    mkdirSync(join(config, "playground", "ops", "unstick"), { recursive: true })
+    mkdirSync(join(config, "playground", "ops", "tick"), { recursive: true })
+    // the beat's result, gh down or up, and the merge queue's PRs, either rewritten between runs
+    const ghAuth = (ok: boolean) =>
+      writeFileSync(
+        join(config, "playground", "ops", "tick", "gh-auth.json"),
+        JSON.stringify({
+          at: new Date(Date.now() - 30_000).toISOString(),
+          ok,
+          ...(ok ? {} : { reason: "sign in at the desktop to unlock the keyring" }),
+        }),
+      )
+    const queue = (prs: number[]) =>
+      writeFileSync(
+        join(config, "playground", "merge-queue.json"),
+        JSON.stringify({ queue: prs.map((pr) => ({ pr })) }),
+      )
+    ghAuth(ok)
+    queue([3])
+    const started = join(config, "gh-started")
+    writeFileSync(join(bin, "gh"), `#!/bin/sh\necho gh >> '${started}'\necho 3\n`)
+    chmodSync(join(bin, "gh"), 0o755)
+    const heldFile = join(config, "held-prs.json")
+    writeFileSync(heldFile, JSON.stringify({ held: {} }))
+    const transcript = join(config, "t.jsonl")
+    writeFileSync(transcript, "")
+    const hourAgo = Date.now() / 1000 - 3600
+    utimesSync(transcript, hourAgo, hourAgo)
+    const env = { PATH: `${bin}:${process.env.PATH}`, PLAYGROUND_HELD_PRS: heldFile }
+    const stall = async (state: Record<string, unknown>) =>
+      (await drive(env, config, {
+        args: [[{ transcript_path: transcript }], state],
+        fn: "stall",
+        state: true,
+        stateArg: 1,
+      })) as { result: string | null; state: Record<string, unknown> }
+    const starts = () =>
+      existsSync(started) ? readFileSync(started, "utf8").trim().split("\n") : []
+    const logged = () => {
+      const log = join(config, "playground", "ops", "unstick", "unstick.log")
+      return existsSync(log)
+        ? readFileSync(log, "utf8")
+            .split("\n")
+            .filter((line) => line.includes("gh unreachable"))
+        : []
+    }
+    return { ghAuth, logged, queue, stall, starts }
+  }
+
+  test("starts no gh while gh-auth.json reads failed and fresh, logging it once per outage", async () => {
+    const { logged, stall, starts } = machine(false)
+    const first = await stall({})
+    expect(first.result).toBeNull()
+    await stall(first.state)
+    expect(starts()).toEqual([])
+    expect(logged()).toHaveLength(1)
+    expect(logged()[0]).toContain("sign in at the desktop to unlock the keyring")
+  })
+
+  // round 1 of #3794: the queue emptying while gh is down must not swallow the next outage's line
+  test("logs a second outage after the queue empties and gh reads again in between", async () => {
+    const { ghAuth, logged, queue, stall } = machine(false)
+    const first = await stall({})
+    queue([])
+    ghAuth(true)
+    const between = await stall(first.state)
+    queue([3])
+    ghAuth(false)
+    await stall(between.state)
+    expect(logged()).toHaveLength(2)
+  })
+
+  test("runs its gh once gh-auth.json reads ok", async () => {
+    const { stall, starts } = machine(true)
+    expect((await stall({})).result).toBe("stall 1h00m")
+    expect(starts()).toEqual(["gh"])
   })
 })

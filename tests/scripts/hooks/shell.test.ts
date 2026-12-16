@@ -7,6 +7,7 @@ import {
   type Env,
   GIT_TAKES,
   lex,
+  outputOf,
   parse,
   type Parsed,
   pastDeadline,
@@ -45,10 +46,10 @@ describe("git's value-taking options live in one list", () => {
 })
 
 describe("each withDeadline call keeps its own deadline (PG-1690)", () => {
-  // a check reads its verdict once its wait is over: past its own deadline, or in time
-  const check = (budget: number, wait: Promise<unknown>) =>
+  // a check reads its verdict once its wait is over: past its own deadline, or in time; the wait starts inside, after the deadline is set, so a stalled machine can only make it end later
+  const check = (budget: number, wait: () => Promise<unknown>) =>
     withDeadline(budget, async () => {
-      await wait
+      await wait()
       try {
         pastDeadline()
         return "in time"
@@ -58,8 +59,8 @@ describe("each withDeadline call keeps its own deadline (PG-1690)", () => {
     })
 
   test("two overlapping checks in one Promise.all both keep their verdicts, and leave no deadline behind", async () => {
-    const short = check(1, Bun.sleep(20))
-    const long = check(60_000, short)
+    const short = check(1, () => Bun.sleep(20))
+    const long = check(60_000, () => short)
     expect(await Promise.all([short, long])).toEqual(["past", "in time"])
     expect(() => pastDeadline()).not.toThrow()
   })
@@ -528,5 +529,35 @@ describe("a package runner's program reads beside the runner", () => {
     expect(runsScript(reading("pnpm del"), at(root))).toBe(true)
     expect(runsScript(reading("bun run rmx"), at(root))).toBe(false)
     expect(runsScript(reading("bun run del"), { ...at(root), cwdUnread: true })).toBe(false)
+  })
+})
+
+describe("echo and printf keep the escapes only $'...' reads (issue 3654)", () => {
+  const output = async (line: string) => {
+    const env: Env = { files: new Map(), known: {}, process: {}, vars: new Map() }
+    const [cmd] = lex(line).commands
+    return outputOf(cmd, env)
+  }
+
+  test.each([
+    ["echo keeps an escaped double quote", String.raw`echo 'a\"b'`, String.raw`a\"b` + "\n"],
+    ["echo -e keeps an escaped double quote", String.raw`echo -e 'a\"b'`, String.raw`a\"b` + "\n"],
+    ["echo keeps an escaped single quote", String.raw`echo 'a\'"'"'b'`, String.raw`a\'b` + "\n"],
+    ["echo keeps an escaped question mark", String.raw`echo 'a\?b'`, String.raw`a\?b` + "\n"],
+    [
+      "printf's %b argument keeps an escaped double quote",
+      String.raw`printf '%b' 'a\"b'`,
+      String.raw`a\"b`,
+    ],
+    ["printf's %s argument stays as typed", String.raw`printf '%s' 'a\"b'`, String.raw`a\"b`],
+    ["a $'...' here-string still reads its escapes", String.raw`cat <<< $'a\"b'`, 'a"b\n'],
+  ])("%s", async (_, line, value) => {
+    const text = await output(line)
+    expect(text.unknown).toBeUndefined()
+    expect(text.value).toBe(value)
+  })
+
+  test("a printf format holding an escaped quote reads as unknown, since zsh and bash print it apart", async () => {
+    expect((await output(String.raw`printf 'a\"b'`)).unknown).toBeTruthy()
   })
 })

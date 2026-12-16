@@ -53,8 +53,10 @@
     "prepare": "bun packages/scripts/src/lefthook-prepare.ts",
     "parity": "bun packages/scripts/src/parity/cli.ts",
     "pr:merge": "bun packages/scripts/src/verify/prebuild.ts pr-merge && bun --no-env-file packages/scripts/src/pr-merge/cli.ts",
+    "pr:ready": "bun --no-env-file packages/scripts/src/pr-merge/mark-ready-cli.ts",
     "pr:train": "bun packages/scripts/src/verify/prebuild.ts pr-merge && bun --no-env-file packages/scripts/src/pr-merge/train-cli.ts",
     "precommit:light": "bun packages/scripts/src/precommit-light.ts",
+    "queue-hints": "bun api/hono/src/bin/queue-hints.ts",
     "queues": "bun api/hono/src/bin/dashboard-queues.ts",
     "release:notes": "bun --no-env-file packages/scripts/src/release-notes/cli.ts",
     "rename": "bun packages/scripts/src/rename/cli.ts",
@@ -87,6 +89,7 @@
     "@types/bun": "catalog:",
     "@types/node": "catalog:",
     "@viz-js/viz": "catalog:",
+    "fast-check": "catalog:",
     "globby": "catalog:",
     "hono": "catalog:",
     "lefthook": "catalog:",
@@ -101,6 +104,7 @@
     "typescript": "catalog:"
   },
   "overrides": {
+    "css-what": "^8.1.0",
     "seroval": "^1.6.8",
     "shell-quote": "^1.11.0"
   },
@@ -109,7 +113,7 @@
       "@commitlint/config-conventional"
     ]
   },
-  "packageManager": "bun@1.4.4",
+  "packageManager": "bun@1.4.5",
   "catalog": {
     "@ai-sdk/react": "^4.0.131",
     "@anthropic-ai/claude-agent-sdk": "^0.3.293",
@@ -146,7 +150,7 @@
     "@tanstack/react-query-devtools": "^5.104.5",
     "@tanstack/react-table": "^9.3.1",
     "@tanstack/react-virtual": "^3.14.22",
-    "@types/bun": "^1.4.4",
+    "@types/bun": "^1.4.5",
     "@types/fontkit": "^2.0.9",
     "@types/mdx": "^2.0.14",
     "@types/node": "^26.6.5",
@@ -169,6 +173,7 @@
     "drizzle-orm": "^0.45.4",
     "embla-carousel-react": "^8.6.0",
     "entities": "^8.1.0",
+    "fast-check": "^4.10.2",
     "fontkit": "^2.0.4",
     "fumadocs-core": "^16.17.8",
     "fumadocs-mdx": "^15.4.10",
@@ -197,7 +202,7 @@
     "remark-gfm": "^4.0.1",
     "remark-mdx": "^3.1.1",
     "remark-parse": "^11.0.0",
-    "shadcn": "^4.22.1",
+    "shadcn": "^4.24.1",
     "sharp": "^0.35.5",
     "shiki": "^4.5.0",
     "streamdown": "^2.7.0",
@@ -212,7 +217,7 @@
     "typescript": "^7.0.2",
     "unified": "^11.0.5",
     "wawoff2": "^2.0.1",
-    "ws": "^8.22.0",
+    "ws": "^8.23.2",
     "zod": "^4.6.7"
   },
   "patchedDependencies": {

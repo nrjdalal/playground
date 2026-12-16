@@ -22,6 +22,7 @@ import {
   opened,
   others,
   placing,
+  RAN_ID,
   root,
   scratch,
   script,
@@ -72,7 +73,7 @@ describe("a manager starts in a workspace of its own, in the leads worktree", ()
       `${OLD.dispatcher}-2`,
       "kind=dispatcher",
       "surface=",
-      `task=brief-${OLD.dispatcher}-2.md`,
+      `task=~/.playground/brief-${OLD.dispatcher}-2.md`,
       "memory=off",
     ])
   })
@@ -139,7 +140,7 @@ describe("a manager starts in a workspace of its own, in the leads worktree", ()
       "--no-focus",
     ])
     expect(launchAfterRm(r)).toStartWith(
-      `(${lookup}env PLAYGROUND_ROLE=dispatcher claude --resume ${OLD.dispatcher}-2 -n ${OLD.dispatcher}-2 `,
+      `(${lookup}env PLAYGROUND_ROLE=dispatcher claude --resume ${RAN_ID} -n ${OLD.dispatcher}-2 `,
     )
     expect(r.roster).toContain("kind=dispatcher")
   })
@@ -166,7 +167,7 @@ describe("a manager starts in a workspace of its own, in the leads worktree", ()
     )
     expect(r.code).toBe(0)
     expect(launchAfterRm(r)).toContain(
-      `CLAUDE_CODE_OAUTH_TOKEN="$tk" env PLAYGROUND_ROLE=dispatcher claude --resume ${OLD.dispatcher}-2 -n ${OLD.dispatcher}-2 `,
+      `CLAUDE_CODE_OAUTH_TOKEN="$tk" env PLAYGROUND_ROLE=dispatcher claude --resume ${RAN_ID} -n ${OLD.dispatcher}-2 `,
     )
   })
 
@@ -521,7 +522,7 @@ describe("a manager starts in a workspace of its own, in the leads worktree", ()
       "optimizer",
       "kind=optimizer",
       "surface=",
-      "task=brief-optimizer.md",
+      "task=~/.playground/brief-optimizer.md",
       "memory=off",
     ])
   })
@@ -542,7 +543,7 @@ describe("a manager starts in a workspace of its own, in the leads worktree", ()
       "--no-focus",
     ])
     expect(launchAfterRm(r)).toStartWith(
-      "(env PLAYGROUND_ROLE=lead claude --resume optimizer -n optimizer --model claude-opus-5-5 ",
+      `(env PLAYGROUND_ROLE=lead claude --resume ${RAN_ID} -n optimizer --model claude-opus-5-5 `,
     )
     expect(r.roster).toContain("kind=optimizer")
   })

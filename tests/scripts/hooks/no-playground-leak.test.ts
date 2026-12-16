@@ -1,9 +1,11 @@
-import { afterAll, beforeAll, describe, expect, test } from "bun:test"
+import { afterAll, beforeAll, describe, expect, spyOn, test } from "bun:test"
 import { chmodSync } from "node:fs"
 import { mkdir, mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
+import * as settings from "../../../packages/settings/src/rendered"
+import * as guardLists from "../../../scripts/hooks/lists"
 import {
   check,
   inspectAs,
@@ -1745,5 +1747,39 @@ describe("each inspectAs call keeps its own policy (PG-1702)", () => {
       [alone[0], partners[0]],
       [alone[1], partners[1]],
     ])
+  })
+})
+
+describe("a Bash call no list can refuse passes before any list is read (PG-3260)", () => {
+  test.each([
+    ["ls -la", false],
+    ["cat notes.md | wc -l", false],
+    ["git log --oneline -5", true],
+    ["cu''rl -s https://example.com", true],
+    [String.raw`echo $'\x67it'`, true],
+    ["linear issue create --title x", true],
+    ["echo the repo alias", true],
+  ])("%s reads the lists and the policy: %p", async (command, reads) => {
+    const list = spyOn(guardLists, "guardList")
+    const policy = spyOn(settings, "readPolicy")
+    try {
+      await bash(command)
+      expect([list.mock.calls.length > 0, policy.mock.calls.length > 0]).toEqual([reads, reads])
+    } finally {
+      list.mockRestore()
+      policy.mockRestore()
+    }
+  })
+
+  test("an MCP tool still reads them", async () => {
+    const list = spyOn(guardLists, "guardList")
+    const policy = spyOn(settings, "readPolicy")
+    try {
+      await mcp("mcp__linear-shared__list_issues", { team: "AI" })
+      expect([list.mock.calls.length > 0, policy.mock.calls.length > 0]).toEqual([true, true])
+    } finally {
+      list.mockRestore()
+      policy.mockRestore()
+    }
   })
 })

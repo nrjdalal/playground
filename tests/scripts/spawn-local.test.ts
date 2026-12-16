@@ -368,6 +368,16 @@ describe("the local gate: at most the sessions this machine's model server takes
     expect(r.code, r.err).toBe(0)
   })
 
+  // #3603: a pin that is not UTF-8 reads as not local, as an unreadable one does, so the gate still runs
+  test("a sixth starts beside a live row whose pin is not UTF-8, which counts for none", async () => {
+    const rows = [...six.slice(0, 5).map((n) => row(n)), row(six[5]!)]
+    const r = await local(start, roster(rows), (home) => {
+      pinned(six.slice(0, 5))(home)
+      writeFileSync(lw(home, "backends", six[5]!), Buffer.from([0xff, 0xfe, 0x0a]))
+    })
+    expect(r.code, r.err).toBe(0)
+  })
+
   test("the cap is the maxSessions the model switch gives this machine's server", async () => {
     const two = six.slice(0, 2)
     const r = await local(start, roster(two.map((n) => row(n))), pinned(two, sized(2)))
