@@ -2555,8 +2555,11 @@ describe("the Inbox's tabs (PG-2736)", () => {
     expect(source).toContain('? "back to Planned, where it was"')
   })
 
-  test("Done reads muted in More's menu, and on More while it shows, once none of it is unread", () => {
-    expect(source).toContain('doneMuted={shelfRow("done", done).muted}')
+  test("Done reads muted in More's menu, and on More while it shows, once none of it is unread, and tells a screen reader how many are", () => {
+    expect(source).toContain('const doneRow = shelfRow("done", done)')
+    expect(source).toContain("doneMuted={doneRow.muted}")
+    expect(source).toContain("doneUnread={doneRow.unread}")
+    expect(source).toContain('<span className="sr-only">, {doneUnread} unread</span>')
     expect(source).toContain('className={cn("text-xs", place === "done" && doneMuted && dim)}')
     expect(source).toContain(
       'className={cn("flex-none text-xs", tab === "done" && doneMuted && dim)}',

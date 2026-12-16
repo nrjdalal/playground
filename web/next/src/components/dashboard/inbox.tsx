@@ -2374,12 +2374,14 @@ function TabRow({
   actions,
   counts,
   doneMuted = false,
+  doneUnread,
   onPick,
   tab,
 }: {
   actions?: ReactNode
   counts: Partial<Record<Shelf, number>>
   doneMuted?: boolean
+  doneUnread?: number
   onPick: (tab: Tab) => void
   tab: Tab
 }) {
@@ -2421,7 +2423,12 @@ function TabRow({
                   onClick={() => onPick(place)}
                 >
                   <Icon />
-                  <span className="flex-1">{tabLabel(place)}</span>
+                  <span className="flex-1">
+                    {tabLabel(place)}
+                    {place === "done" && doneUnread !== undefined && (
+                      <span className="sr-only">, {doneUnread} unread</span>
+                    )}
+                  </span>
                   <TabCount count={counts[place]} />
                 </DropdownMenuItem>
               )
@@ -2599,6 +2606,8 @@ export function Inbox({ viewing }: { viewing: boolean }) {
     .filter((item) => item.readAt === null && (item.kind === "update" || item.status === "open"))
     .map((item) => item.id)
   const clearing = unreadIds.length
+  // Done reads muted once none of it is unread, and tells a screen reader how many are
+  const doneRow = shelfRow("done", done)
   const counts: Partial<Record<Shelf, number>> = {
     inbox: shown.length,
     ...Object.fromEntries(shelves.map(([place, shelf]) => [place, shelf.length])),
@@ -2679,7 +2688,8 @@ export function Inbox({ viewing }: { viewing: boolean }) {
           <TabRow
             actions={actions || null}
             counts={counts}
-            doneMuted={shelfRow("done", done).muted}
+            doneMuted={doneRow.muted}
+            doneUnread={doneRow.unread}
             onPick={setTab}
             tab={tab}
           />

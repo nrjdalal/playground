@@ -53,7 +53,7 @@
   offering Later, Move back and Dismiss (Move back and Dismiss alone on a `cleared` one, no longer open, and on one answered before it was archived), and the row's right end a ghost Dismiss all in Archive while it shows (a ✓, `RiCheckLine`, `ShelfDismiss`), which does to every card on it what that card's own Dismiss does, one after another (`dismissEach`):
   one that still waits is set aside, its poster told `set-aside`, and anything else marked dismissed, its poster told `dismiss`;
   Done the rest of what settled, the row's right end a ghost Mark all in Done as read while it shows (`ShelfDismiss`) marking every item in it read, through `dismissItems`' `dismissedAt` on each not yet stamped, and typing nothing into any session,
-  gone once none is left, as Dismiss all in Archive is, and its count everything it holds, its history too, its menu entry muted once none is unread.
+  gone once none is left, as Dismiss all in Archive is, and its count everything it holds, its history too, its menu entry muted once none is unread, with `, N unread` for a screen reader.
   Each shelf's place (`progress`, `planned`, `snoozed`, `archived`, `done`) is its tab's value and decides what its one click does (`shelfRow` in `web/next/src/lib/inbox.ts`), while its words come from `SHELF_LABELS` alone, so renaming a shelf changes only what it shows.
   A link to a card on another tab shows that tab first (`shelfToOpen`): the Inbox's or Planned's on any link, a shelf's on a click alone.
   Preview is More's last entry, after Done, there in an empty Inbox too: picked, `PreviewPane` in `web/next/src/components/dashboard/preview-pane.tsx` fills the pane below it with a frame down to the pane's bottom edge.
