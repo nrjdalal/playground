@@ -11,14 +11,20 @@ A ship promotes `canary` to `main` by hand: one PR `canary -> main`, merged with
 No workflow tags a ship or writes a changelog, so every step below is yours.
 `main` deploys to production, so ship only on the user's go-ahead (playbook's **release** rule gives it to Ops).
 An `[ops-ship]` line reading `#<n> carries ship-now and merged at <sha>: ship canary now by the release skill, ...` starts a ship at step 1 outside the usual beat, the **release** rule's `ship-now`; when a ship you are already running pinned a `CANARY` that holds it (`git merge-base --is-ancestor <sha> "$CANARY"` exits 0), that ship carries it, and every step's gate below holds for it as for any ship.
+The line comes from `pr:merge` on this install or, for a PR another install merged, from this install's ops-sweep, which reads the label on GitHub; an `[ops-ship]` line reading `#<n> carries ship-now but starts no ship: ...` starts none.
 
 Run every command from a cwd inside the Playground checkout, so `gh` reads the right repository.
 
 ## 1. Pin the content
 
+One install ships: the one `factory.shipper` names by its machine's short hostname (`bun packages/scripts/src/playground/setting.ts --text factory.shipper`), or any install while it is empty.
+On another install the ship is a request: add the `ship-now` label to the newest merged PR the ship is for (`gh pr edit <n> --add-label ship-now`), tell your lead the shipping install's sweep ships it, naming that install, and stop here.
+Done when the setting names this machine or is empty, or the label is on that PR.
+
 Every PR meant for this ship is squash-merged into `canary`.
 The ship's version `vX.Y.Z` is the last tag's patch plus one (`v0.0.98` is followed by `v0.0.99`); the root `package.json` version is not moved and does not decide it.
-Freeze `canary` at that version, so `pr:merge` and merge-on-ready hold every PR, then pin the head you ship:
+Freeze `canary` at that version, so `pr:merge` and merge-on-ready hold every PR on every install, then pin the head you ship.
+The freeze sets the ship marker on GitHub naming this machine ([pr-merge's Holds and rulings](../../../packages/scripts/src/pr-merge/README.md#holds-and-rulings)), and refuses while another machine's marker stands, naming it, or when GitHub refuses the write; a refusal is the ship's stop:
 
 ```bash
 gh pr list --base canary --state open   # anything that should ship still open?
@@ -27,7 +33,7 @@ CANARY=$(gh api repos/{owner}/{repo}/branches/canary --jq .commit.sha)
 ```
 
 A ship still short of step 4 as the freeze nears its lapse ([pr-merge's Holds and rulings](../../../packages/scripts/src/pr-merge/README.md#holds-and-rulings)) runs `bun run ship:freeze vX.Y.Z` again, which restarts it.
-A ship that stops before its tag ends the freeze with `bun run ship:freeze --end`, so the held PRs merge again, and clears its rehearsal's scratch folder (the rehearsal's **Clear**).
+A ship that stops before its tag ends the freeze with `bun run ship:freeze --end`, which clears this machine's marker too, so the held PRs merge again on every install, and clears its rehearsal's scratch folder (the rehearsal's **Clear**).
 
 Run the new-user gate on it from a detached worktree at `$CANARY`, through run-slot as `ops-ship`, so it runs at class 0, beside the runs that gate a merge, and a ship needs no focus (`.agents/testing.md`, End-to-end tests).
 The box is the calling checkout's gate code, so the gate runs from the pin's own: the gate stops with exit 2 in a checkout whose gate code differs from the sha's, since a main checkout's older gate once let its box reach the live dashboard's database.
@@ -43,7 +49,7 @@ playground rm --worktree "$GATE" --reason "ship gate at ${CANARY:0:7}"
 Its last line, `New-user gate at <sha>: PASS`, `New-user gate at <sha>: FAIL` or `New-user gate at <sha>: INCONCLUSIVE`, goes into the ship PR's body on a line of its own, for step 3's `ship:merge` to read, with each FAIL and INCONCLUSIVE line it printed named below it.
 A ship the owner approves past a FAIL or INCONCLUSIVE line takes the dispatcher's Inbox decision whose title or text names `vX.Y.Z` and whose approved row reads `Ship everything now, skip the new-user check this once` verbatim (`WAIVER_LABEL`), the label the dispatcher offers for it: write `New-user gate at <sha>: waived by Inbox <id>` in place of that line, the lines that did not pass still named below it, since `ship:merge` refuses a FAIL or INCONCLUSIVE line beside a waiver too and reads the decision through `playground ask get` ([pr-merge's README, ship:merge](../../../packages/scripts/src/pr-merge/README.md#shipmerge)).
 
-Done when `bun run ship:freeze status` prints the `"*"` line naming `vX.Y.Z` (step 3's `ship:merge` refuses a line Ops wrote by hand, so ask Ops to lift one), `CANARY` holds the SHA you mean to ship and the gate's last line for it, or its waiver line, is in hand. When `canary` moves before step 3, read it again.
+Done when `ship:freeze` printed `the ship marker on GitHub names <this machine> shipping vX.Y.Z`, `bun run ship:freeze status` prints the `"*"` line naming `vX.Y.Z` (step 3's `ship:merge` refuses a line Ops wrote by hand, so ask Ops to lift one), `CANARY` holds the SHA you mean to ship and the gate's last line for it, or its waiver line, is in hand. When `canary` moves before step 3, read it again.
 
 ## Rehearse an invitee's update
 
@@ -110,9 +116,10 @@ d. **Update.** Run the update, then `playground doctor`, still contained:
    The first run leaves the tag's own commit in the throwaway data folder's `ops/update-head`, so a second run reads an empty change set and skips the install, the build and the skills line: first move that file aside when the change is on the no-record path, or write the last tag's commit into it when the change reads the change set, so the second run reads what the first did (the v0.0.26 rehearsal on 1 Nov: the first run ran v0.0.25's `update.ts`, and only the second, with the file moved aside, printed the candidate's new no-record line).
    Done when each update exits 0, doctor's version line reads `at <tag>` after each, and the MISSING lines are only the containment's own and the machine's own gaps: `claude` off `PATH`, `docker` and `gh` left off it and the pinned `herdr` the throwaway `HOME` lacks, while every need the update itself runs on reads ok (`bun`, `git` and `node`, with `python3` from the system basics); the after-state, taken the same way, reads unchanged against the before-state, the real cache's listing by step b's comparison alone, and each stub's log names the calls the real machine would have taken, and a second run's output shows the step the candidate's change is on, with the line that change adds when it adds one. A step that fails names its caller: when a stub took that call, the update needs it, so contain that call another way (a flag, an env) and run the rehearsal again.
 
-The rehearsal's result goes into the ship PR's body beside the new-user gate's line, as `Invitee rehearsal at <sha>: PASS` on a line of its own, `<sha>` the full `$CANARY`; a candidate that changes no update path writes `Invitee rehearsal at <sha>: not needed` there, since step 3's `ship:merge` reads one of the two.
+The rehearsal's result goes into the ship PR's body beside the new-user gate's line, as `Invitee rehearsal at <sha>: PASS in <box>` on a line of its own, `<sha>` the full `$CANARY` and `<box>` the scratch folder `ship:rehearsal new` printed; a candidate that changes no update path writes `Invitee rehearsal at <sha>: not needed` there, since step 3's `ship:merge` reads one of the two.
+For a PASS, `ship:merge` checks the box is one `ship:rehearsal new` made: named `ops-r<suffix>`, holding safe-delete's marker, directly in a temp folder nightly-clean reads (`rehearsalBoxRefusal` in `packages/scripts/src/ship/rehearsal.ts`), and refuses, naming each part that fails, a box made any other way, such as with `mkdir`.
 
-**Clear.** Clear the scratch folder with `bun run ship:rehearsal clear <scratch>` once step 3's `ship:merge` has merged, since the ship PR's body cites its before and after files and a held ship reruns from it; a ship that fails or stops clears it as its freeze ends.
+**Clear.** Clear the scratch folder with `bun run ship:rehearsal clear <scratch>` once step 3's `ship:merge` has merged, since `ship:merge` reads the box the PASS line names, the ship PR's body cites its before and after files and a held ship reruns from it; a ship that fails or stops clears it as its freeze ends.
 The clear removes the whole folder, about 140,000 entries, past `playground rm`'s cap of 5,000 files or 2 GB, and keeps any folder without the marker, outside your temp folder or not named `ops-r` (`packages/scripts/src/ship/rehearsal.ts`); nightly-clean removes a marked one left over a day, so a rehearsal that dies frees its disk by the next night.
 Done when `ship:rehearsal clear` printed `removed <scratch>`, or kept it as `is not a folder`, since a clear or the nightly clean already removed it, or as `not a folder made in the temp folder`, since on Linux a session started again since `new` has a new temp folder, and the nightly clean removes that folder after a day.
 
@@ -129,7 +136,7 @@ When a dispatch of `auto-canary-into-main` already opened it as a draft, `gh pr 
 
 ## 3. Merge into `main`
 
-Merge with `ship:merge`, the one merge into `main`, which refuses, naming each reason, until its gates hold at the ship PR's head ([pr-merge's README, ship:merge](../../../packages/scripts/src/pr-merge/README.md#shipmerge)), then merges with a merge commit at that head:
+Merge with `ship:merge`, the one merge into `main`, which refuses, naming each reason, on an install `factory.shipper` does not name, while another machine's ship marker stands, and until its gates hold at the ship PR's head ([pr-merge's README, ship:merge](../../../packages/scripts/src/pr-merge/README.md#shipmerge)), then merges with a merge commit at that head:
 
 ```bash
 bun run ship:merge <n>
@@ -162,7 +169,7 @@ bun run ship:title vX.Y.Z
 
 When a guard refuses the notes, edit the file in a call of its own, then create the release again in the next: an edit and the create in one call are refused again, since the guard read the file before the edit. Cut a refused contributor line to `- @<login>` and keep the section; delete a line only when the guard refuses its login itself.
 `--title` names the version by its tag, since GitHub otherwise takes the tagged commit's subject (the ship PR's merge line); `ship:title` (`packages/scripts/src/ship/title.ts`) reads the name back and, when it is not the tag, prints the `gh release edit vX.Y.Z --title vX.Y.Z` line that fixes it and exits 1: run that line, then `ship:title` again.
-Then end step 1's freeze with `bun run ship:freeze --end`.
+Then end step 1's freeze with `bun run ship:freeze --end`, which also clears the ship marker on GitHub.
 
 Then deploy the hosted Yard from the tag with `bun run ship:yard vX.Y.Z` (`packages/scripts/src/ship/yard.ts`), the Ops lead's call alone: no-raw-vercel reads it as a production move, and the step itself stops unless the claude process it runs under is the Ops lead's (`PLAYGROUND_ROLE` lead, the roster's ops kind, read from that process), naming what it found.
 It fetches the tag, deploys the API and then the web with `vercel deploy --prod` from a detached worktree at the tag, checks the live host after each (`/api/health` answers 200, `/api/v1/yard/channels` answers 401 with no token), records the tag in the data folder's `ops/yard-tag`, and removes the worktree.
@@ -171,7 +178,7 @@ When the tag changes `packages/db`'s schema or migrations since the recorded tag
 With no record yet it stops once and asks for `--since <the tag live now>`.
 A failed deploy or check stops it before the next project, naming the URL and the status it answered: send that line up the chain.
 
-Done when `gh release list -L 1` shows `vX.Y.Z` marked Latest, `ship:title` printed `ship:title: vX.Y.Z is named vX.Y.Z`, its page opens with the compare link, `--end` printed `removed the "*" line` or that a line Ops wrote by hand stays for Ops to remove; and `ship:yard` exited 0, both projects' live checks passing.
+Done when `gh release list -L 1` shows `vX.Y.Z` marked Latest, `ship:title` printed `ship:title: vX.Y.Z is named vX.Y.Z`, its page opens with the compare link, `--end` printed `removed the "*" line` or that a line Ops wrote by hand stays for Ops to remove, and `cleared this machine's ship marker on GitHub`; and `ship:yard` exited 0, both projects' live checks passing.
 
 ## 5. Pull the main checkout
 

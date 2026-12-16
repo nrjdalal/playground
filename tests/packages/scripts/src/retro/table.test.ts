@@ -14,6 +14,7 @@ import {
   searchOf,
   TRIES,
 } from "../../../../../packages/scripts/src/retro/table"
+import { storeWith } from "../../../../scripts/hooks/render-set"
 
 const by = (login: string, body: string) => ({ author: { login }, body })
 const NOW = new Date("2026-10-31T12:00:00Z")
@@ -129,9 +130,16 @@ exit "$(cat "${dir}/$n.code")"
 // a case that waits out the retries gets their full wait on top of the run's own time
 const RETRIES_TIMEOUT = (TRIES - 1) * RETRY_MS + 20_000
 
+// factory.repo set in a scratch store, so table.ts never reads the checkout's origin, which a CI clone lacks
+const DATA = storeWith(
+  join(mkdtempSync(join(tmpdir(), "retro-data-")), "playground"),
+  {},
+  { "factory.repo": "acme/factory" },
+)
+
 const runTable = async (dir: string, args = ["--since", "2026-10-31T00:00:00Z"]) => {
   const proc = Bun.spawn(["bun", "--no-env-file", TABLE, ...args], {
-    env: { ...process.env, PATH: `${dir}:${process.env.PATH}` },
+    env: { ...process.env, PATH: `${dir}:${process.env.PATH}`, PLAYGROUND_DATA_DIR: DATA },
     stderr: "pipe",
     stdout: "pipe",
   })

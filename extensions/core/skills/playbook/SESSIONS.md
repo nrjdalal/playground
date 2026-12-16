@@ -54,6 +54,7 @@ Sessions run in bypass-permissions mode, yet some commands still prompt (`rm`, a
    A worker's brief says that any change under `web/next/`, a docs `.mdx` included, gets its tester's drive, posted as a `## TesterBot · PASS at <sha7>` comment.
    A guard's plan and its brief (a hook or a gate that refuses calls) each name its threat model as a closed list of literal forms (for a path guard: an Edit or Write tool call on the path, and a shell write, copy, move or delete that names the path literally),
    say plainly that a same-user session can still get past the guard by a form outside that list, and hold a Done when that names only forms from that list.
+   The lead keeps each private form that list cites in a mode-600 file of its own folder, copied there before the checker holding it ends ([LIFECYCLE.md](LIFECYCLE.md)'s auto-end line).
    A guard that reads a program started by a wrapper (`xargs`, `env`, `nice`, `timeout` and the like) names in its plan every wrapper option that changes what runs or what it runs with,
    such as xargs' `-I`, `-J` and `--replace`, whose replace string can stand for the program's own word, and `--process-slot-var`, which sets a variable such as `PATH` in the program's environment, since one PR's round 1 found two such bypasses its new reader had opened.
    A guard's brief tells its worker that it, and every harness it starts, tests each form only as data, through the hook's own `check()` or test entry point, and runs no recursive-delete form at all, since a form can name a path outside HOME, so pointing HOME at a scratch folder contains nothing.
@@ -113,6 +114,7 @@ Sessions run in bypass-permissions mode, yet some commands still prompt (`rm`, a
    Done when the filled brief's This PR section names the scope, the bar and the harness, or that there is none, and spawn.sh starts the reviewer, since it refuses a brief still holding the `__SPEC__` token, naming it.
    The tester template carries no such slot, since a tester drives the diff's surfaces and posts PASS or FAIL, the `tester` gate on a `web/next/` diff, not a score against the scope.
    A probe's brief adds that it ends by telling its spawner it is done, so the spawner closes its pane (End).
+   A probe's brief asks for no build, install or timing in a separate worktree, which its sandbox cannot write ([SPAWN.md](SPAWN.md#role-and-settings)'s probe line).
    A brief that has a script written for `/bin/bash` keeps it to macOS's bash 3.2.57, which stops on a fractional `read -t 0.5` (`invalid timeout specification`): wait in whole seconds (`read -t 1`), or run the script under zsh or bun.
    A rule that changes while a checker is live goes to it at once from its worker's lead by `SendMessage`, as an addition to its brief, since a checker that never heard of the change scores it as a finding (12 Oct).
 4. Record the start by [ROSTER.md](ROSTER.md)'s start rows (a session respawned after a restore, by the respawned-session row, which keeps the entry's work).
@@ -142,7 +144,8 @@ A reviewer's round sorts its findings into blocking, should-fix and nits; the wo
 - A fix push that changes a figure, row count or table the body's Evidence measured refreshes the body in the same update, its Evidence naming the new head, so every round opens on a body that describes the head it scores.
 - When a scope ruling drops or changes an item, change the PR's title in the same update as its body (`gh pr edit <n> --title <title> --body-file <file>`), since the merge commit and the Changelog take the title: one PR merged under a title naming an item its ruling had dropped.
 - Keep a nit only if it fixes a wrong statement, a misleading name or comment, or a real readability problem; drop a style-only nit with a one-line note.
-- A head at 5/5 with green checks, and each PASS its diff calls for (the tester's, the new-user gate's), merges as it stands through `bun run pr:merge <n>`; fold each kept nit into the next PR that touches the same file, never a nits-only PR.
+- A head at 5/5 with green checks, and each PASS its diff calls for (the tester's, the new-user gate's), merges as it stands through `bun run pr:merge <n>`: run pr:merge from a worktree at origin/canary, or merge canary first, since its `code` gate refuses from a branch whose gate code (`GATE_CODE` in `packages/scripts/src/pr-merge/gates.ts`) canary has changed;
+  fold each kept nit into the next PR that touches the same file, never a nits-only PR.
 - Post one sort comment per PR, naming each nit kept, with the PR it waits for, or dropped, with why; it posts once, before or after the merge, since pr:merge marks a green 5/5 draft ready itself and, where `jobs.opsMergeTrain` is on, merge-on-ready can take it within a minute of its label (`packages/scripts/src/pr-merge/README.md`'s Gates).
 - Apply a patch copied from a GitHub comment with `git apply --recount <file>`, since a comment's patch often carries stale hunk counts.
 - A lead hands a reviewer's patch on by the reviewer's own path, its verdict comment or the file it saved, never as a copy the lead writes out again, since a rewritten copy lost the leading space of its blank context lines and failed `git apply --check`.
@@ -183,6 +186,7 @@ A sweep reads each agent's state from four places:
 - `herdr pane list`, run in a pane on the session's server: the pane whose `label` is the session's name has `agent_status`, which reads `blocked` while the session waits on a person, `working` while it runs, and `idle` or `done` while it waits.
 - `herdr pane read <pane id> --source visible --lines 40` (raise `--lines` for more): what it waits on, a picker or a permission prompt; `visible` reads the screen as it shows now, where `recent` would scroll the session.
   A session on another server, such as a probe on `playground-probes`, reads through `spawn.sh read <name> [session-id]`, since `no-raw-spawn` refuses a herdr call carrying `HERDR_SOCKET_PATH`: it prints the last 200 lines of the pane spawn.sh opened under that name, found as `spawn.sh close` finds it, and writes nothing.
+  A worker on another machine (its roster row's `machine`) reads the same way: `spawn.sh read <name>` runs the peer's own read over ssh ([SPAWN.md](SPAWN.md#a-worker-on-a-peer)), the sweep's one read of its state, since `ListAgents` and herdr here hold none of it.
 - the session-state record at `session-state/<session id>.json` in the data folder: its `state` reads `working`, `idle`, `stuck`, `failed` or `usage-limit`.
   The way from a session's name to its id: the `~/.claude/sessions/<pid>.json` file that names the session holds its `sessionId`.
   A `stuck` or `usage-limit` record goes stale once the transcript holds a newer turn (`stateNow()` in `packages/config/src/session-state.ts` reads it as over), so the positive check is the record reading `working` with `at` after the send.
@@ -201,7 +205,7 @@ Before you report that a session is acting on your message, read its session-sta
 Done when the send, or its one re-send, returns success.
 
 `SendMessage` reaches the sessions of its own machine alone.
-A session on the other machine, a probe started over `spawn.sh --ssh`, takes `playground send <name> <text>` both ways: it queues `{at, from, id, text, to}` in the outbox's `ops-peer.jsonl`, which Ops' ops-peer-relay job copies to the other machine ([LIFECYCLE.md](LIFECYCLE.md#starts-and-ends)).
+A session on the other machine, a probe or worker started over `spawn.sh --ssh`, takes `playground send <name> <text>` both ways: it queues `{at, from, id, text, to}` in the outbox's `ops-peer.jsonl`, which Ops' ops-peer-relay job copies to the other machine ([LIFECYCLE.md](LIFECYCLE.md#starts-and-ends)).
 The session it names reads it through its own `playground alerts-wait <its name>` ([Keep the sweep running](#keep-the-sweep-running)) as `[ops-peer] <at> <from>: <text>`, so each side keeps its waiter running while the other lives.
 On the machine the job runs on, Ops' drain also sends an `ops-peer` line to a session in that machine's registry, the backstop for one with no waiter, and leaves every other one in its file.
 Done when the send prints `queued <id> for <name>`.
@@ -289,6 +293,7 @@ When either check fails, report it to your lead at once, since a dead waiter, on
 Wait on CI with `playground ci-wait <pr>` as a background task (`--repo <owner/name>` for a PR on another repo, such as a ZeroStarter PR, since it reads this repo by default), which polls the PR's head over REST every 5 minutes (the **github** rule's cap) until each check pr:merge needs whose workflow the repo has exists there and has concluded, then exits 0 when all passed and 1 when any failed,
 waiting afresh on a head that moves, since a hand-written loop once read a check GitHub had not yet created as done.
 A repo with no `auto-test` workflow waits on `Audit, Lint, and Build` alone, and one with neither exits 1.
+A workflow counts only while its state is `active` and its file is on the PR's base branch, so a disabled one, or one only another branch ran, is skipped too, unless its check already has a run at the head; a read of the list or the base that fails skips nothing, and ci-wait waits on, naming the read.
 It exits 1 at once on a PR that conflicts with its base, naming the merge it needs, since GitHub starts no CI run on one and a reopen starts none either; merge the base into the branch and push.
 Before you report CI green, read the check-runs at the head sha once in the foreground (`gh api --paginate 'repos/<repo>/commits/<head sha>/check-runs?per_page=100'`, matched by `.app.slug`, since a head with the full suite has more than the 30 runs one page holds).
 A background or Monitor event alone is not a green.
@@ -307,6 +312,7 @@ Done when the session's state record reads `working` with `at` after the resume,
 
 ## End
 
+A worker on another machine ends by its lead's `spawn.sh close <name>` here once it reports its merge ([SPAWN.md](SPAWN.md#a-worker-on-a-peer)).
 A finished worker, reviewer or tester ends automatically (`scripts/ops/optimizer/auto_end.ts`), so a lead ends one by hand only on a `Not ended` line, and reassigns or ends a worker on a `Kept` line:
 
 - `pr:merge` and the train's land end the merged PR's sessions by their roster `pr`, right after the merge; a worker `assign` gave a next task holds no `pr` of it, a checker whose worker's row names another PR is left to the sweep, which ends it once its own PRs are all merged or closed, and a session with another of its PRs open, its roster `prs` list's among them, stays, as the sweep holds it.

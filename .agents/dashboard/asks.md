@@ -106,7 +106,7 @@
   `ASK_CODE_COLUMNS` (`@packages/config/inbox`), 72 columns, is the owner's chosen drawing width, wider than the narrowest card, which shrinks, then scrolls, any line wider than itself.
   A word in a drawing or a `diff` block links when the card's text links that same whole word once, `[#N](https://...)` under a table of PR numbers (`cardLinks` and `codeLinkParts` in `web/next/src/lib/markdown.ts`).
   The word matches whole, so a longer number that starts the same stays plain;
-  the word keeps the block's own colour and font and underlines on hover alone, so its column and its drawing stay as written, and its tooltip (`Hint`) names where it goes on hover and on focus, a card's title for an `#iN` and the page's URL for any other word, with nothing fetched;
+  the word shows in the info blue (`text-info`, `CODE_LINK` in `transcript-markdown.tsx`) and underlines on hover, keeping the block's own font, so its column and its drawing stay as written, and its tooltip (`Hint`) names where it goes on hover and on focus, a card's title for an `#iN` and the page's URL for any other word, with nothing fetched;
   a highlighted language's block (`ts`, `json`) keeps its colours and links nothing.
   An ask or an update may also carry `preview.links`, a map of such words to https pages that links them in its code blocks alone, with no Links section in its text, a word in both taking the map's page.
   `bun run ask new` and `edit` refuse a map with a page that is not https or runs past 2000 characters, a key past 64 characters or more than 200 entries (`MAX_CARD_LINKS` in `api/hono/src/lib/dashboard/inbox.ts`).
@@ -629,7 +629,7 @@ every reader sees as not pinned.
      Draw several items or events as a compact table, one row per item, over a tall chain of one event per line.
      A wider drawing still posts: the card shrinks its font until the widest line fits, down to 10px, and scrolls sideways only when that line is still wider at 10px, so the limit is a writing guide.
      A note of one sentence on the point follows the picture, by the `plain-words` skill's owner style (`extensions/core/skills/plain-words/SKILL.md`).
-  2. Short bullets, one fact each, an emoji as each one's marker.
+  2. Short bullets, one fact each, led by to-inbox's legend emoji where one fits.
   3. The options: for a true yes or no, one `options` row saying what Approve does, with `deny` beside it; for real alternatives, 2 to 5 rows, A to E, each a `label` and an optional `description`.
      The card shows them as its choices under the text, in place of its On Approve line.
      For several calls at once, a `questions` list in place of `options`: 2 to 20 questions, each its own 1 to 5 `options` and an optional `recommended` index, which the card asks one at a time and sends together.

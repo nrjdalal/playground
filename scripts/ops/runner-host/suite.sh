@@ -264,7 +264,7 @@ summary() { awk '/^ *[0-9]+ (pass|fail|errors?)$/ { n[$2 ~ /^error/ ? "errors" :
 sandbox_ok() {
   local last
   last=$(grep '^test-sandbox: parallel pass' "$1" | tail -1)
-  [ -z "$last" ] || [ "$last" = "test-sandbox: parallel pass passed, serial pass passed" ]
+  [ -z "$last" ] || [ "$last" = "test-sandbox: parallel pass passed, serial pass passed" ] || [ "$last" = "test-sandbox: parallel pass passed, serial pass: no serial files" ]
 }
 # a repository of one commit, since some tests run git; EMAIL gives git an identity, since this host's name has no domain
 export EMAIL=ci@localhost

@@ -1,6 +1,6 @@
 ---
 name: to-inbox
-description: "Write every message the owner reads at a glance, an Inbox item or a reply in chat, Slack or Yard: a picture of the point with a short note (diff, ASCII, before and after shots, an HTML demo), emoji bullets in plain words, one callout, times in the owner's zone. Use before every `playground ask new` and every message to the owner: an ask, a draft, an update, a work status, a relay in chat or a demo."
+description: "Write every message the owner reads at a glance, an Inbox item or a reply in chat, Slack or Yard: a picture of the point with a short note (diff, ASCII, before and after shots, an HTML demo), emoji bullets on a card and plain ones in chat, in plain words, one callout, times in the owner's zone. Use before every `playground ask new` and every message to the owner: an ask, a draft, an update, a work status, a relay in chat or a demo."
 license: Complete terms in the repository's NOTICE
 ---
 
@@ -17,7 +17,7 @@ An `ask` decision renders its text as markdown, with its attachments under it: e
 - A `secret` ask carries only its key and sink, which the card words itself: its title takes step 5, then step 9; the value itself is the owner's to type into the card, so it appears nowhere in the item.
 - A `reveal` card carries only the item's full `service` and a `why`, a plain line: its title takes step 5, then step 9; the card fetches the value on the owner's own click, so it appears nowhere in the item either.
 
-An `ask` or an update about the factory's own work carries `scope: "factory"`, so it can reach the owner on WhatsApp too; an org's work names its org, and a card with no scope stays in the Inbox alone (asks.md, ADR 0024).
+An `ask` or an update about the factory's own work carries `scope: "factory"`, so it can reach the owner on WhatsApp too, where ops-wa's copy of a decision is its one WhatsApp question (the whatsapp skill's Inbox cards on WhatsApp); an org's work names its org, and a card with no scope stays in the Inbox alone (asks.md, ADR 0024).
 A card held for a later start carries `planned: true`, so it waits on the Planned shelf; its poster clears it with `playground ask start <id|#iN>` when it is due, leaving the shelf and staying open (the field is in asks.md's ask shape).
 
 Every decision and draft then takes step 10 once the owner answers; an update gets no answer, so it ends at step 9.
@@ -26,7 +26,9 @@ A message outside the Inbox, a dispatcher's reply in chat or a Slack or Yard DM,
 In chat, step 2's picture is a fenced block (an ASCII flow or a diff; a work status block lives in its card, which chat names by its `#iN`), since no-chat-question sends a table, or three or more numbered steps, to one Inbox card instead, unless every row or step names an issue or PR (`scripts/hooks/README.md`).
 
 Pick the kind by how its card closes (asks.md's `settle` and `resolve` lines): you settle a decision or a draft you decided another way, and you resolve your own update once it has settled: an alert that has fixed itself, a progress card whose last step is done.
-A job in flight is a row on the dispatcher's one in-flight card, which the dispatcher posts and edits in place with `playground ask edit`; every other session sends its progress and ETA moves up the chain and posts no progress card, so a new card is posted only for a decision or a finished result; the daily ledger card, the dispatcher's card titled with the ledger prefix (`PLAYGROUND_LEDGER_TITLE`), posts beside it ([PROGRESS.md](references/PROGRESS.md)).
+A job in flight is a row on the dispatcher's one in-flight card, which the dispatcher posts and edits in place with `playground ask edit`; every other session sends its progress and ETA moves up the chain and posts no progress card, so a new card is posted only for a decision or a finished result the owner comes back to; the daily ledger card, the dispatcher's card titled with the ledger prefix (`PLAYGROUND_LEDGER_TITLE`), posts beside it ([PROGRESS.md](references/PROGRESS.md)).
+A card is for what the owner must decide, send or come back to, so it earns its place on his list: a chore he followed in chat ends in one or two plain chat lines with no card, and a factory health alert, a usage reading or a housekeeping result (a cleanup, freed disk) goes to the dispatcher or Ops alone, while an alert only the owner's own act can clear (a desktop sign-in to unlock the keyring) still reaches him as a card, the owner hearing of usage only when an account will cap before its reset and that changes what runs, in one or two chat lines with no table.
+Research or a plan with choices across several areas reaches the owner as one plan doc, kept with `playground page` and as a `doc plan-<slug>` item, on one read-only update with no options, so he reads the whole picture before he answers in his own words; a single yes or no stays a decision.
 A card that offers a new Claude start, or a resume, first runs that start with `spawn.sh --check`, states the measured result on the card, a pass or the gate's refusal line, and keeps `--priority`'s order: open the priority window (`playground priority on <session> --reason "<why>"`, on the owner's or the dispatcher's word) before a `--check --priority`, or check without `--priority`.
 Until you resolve it or the owner presses Dismiss, an update stays editable (below, Done), as an ask stays editable, answered or not, until it closes, so a card you will replace (a mock's first version) or a progress you carry takes `playground ask edit` before that.
 
@@ -43,18 +45,25 @@ On an update, Done types you `done`: edit the same card for more, which brings i
    | The item is about                                      | Its picture                                                                                                            |
    | ------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------- |
    | A number or a short comparison                         | a markdown table of three columns or fewer                                                                             |
+   | What changes where                                     | a fenced tree, a `# why` comment on the line under each branch, each branch led by an emoji on a card                  |
+   | A current state beside a proposed one                  | a `\| Before \| After \|` table, one row per aspect (plain-words' owner style)                                         |
+   | A live status of many items (a status board)           | the PR board's code block, as [pr-board](../pr-board/SKILL.md) draws it (below the table)                              |
    | A UI not yet built, or a demo                          | an ASCII sketch of the page; one `html` attachment built by [HTML.md](references/HTML.md)                              |
    | A PDF                                                  | the PDF itself as one `pdf` attachment, by [HTML.md's A PDF](references/HTML.md#a-pdf)                                 |
    | A code change past a few lines                         | its patch as a file, `git diff > x.diff`, which the viewer draws as a patch view                                       |
-   | A job of several steps (a plan, a lane, a PR series)   | the **work status** `progress` block, on the dispatcher's one in-flight card, by [PROGRESS.md](references/PROGRESS.md) |
+   | One job of several steps (a plan, a lane, a PR series) | the **work status** `progress` block, on the dispatcher's one in-flight card, by [PROGRESS.md](references/PROGRESS.md) |
    | A UI change in motion (a flash or a transition)        | its before and after video as a gif pair in one group, exported by the line below                                      |
    | A few steps and where each stands, or bars on any card | a `ui` block's `steps` list or `progress` bars, by [UI.md](references/UI.md)                                           |
 
    A card takes a video as a gif, an `image` attachment, which it plays in place: export each mp4 of ui-verify's Video at 30 fps and the size it was recorded at with `ffmpeg -i <video>.mp4 -vf "fps=30,split[a][b];[a]palettegen=stats_mode=diff[p];[b][p]paletteuse=dither=sierra2_4a" <video>.gif`, which kept an 11.9 s dashboard flow at 1366×768 at 1.8 MB, far under the 10 MB a card's file takes (measured).
 
+   A status board, a live status or firefighting card that covers many items, takes the PR board's shape: one code block of group header rows with their live counts, then one row per item (its state emoji, number, short what, progress, ETA), then **Notes** bullets with links and an italic legend line, laid out by a script, since hand-padding drifts. Each row's progress is its real measure (CI 12/12, review round 2/5, a step count), with a percent only where one fits. A blocked row's last cell names its blocker, and one `> [!WARNING]` callout under the block says what blocks it and what clears it. PROGRESS.md's percent block stays for one job's steps.
+
+   A diff on an approval card holds the exact words that will land, every path and phrase whole, since a reviewer checks the PR against the card word for word and reads a shortened line as a change the owner never approved; the card wraps a long `diff` line itself.
+
    Mermaid is to render once the Inbox takes it; until then, draw the flow in ASCII.
 
-3. **Bullets.** Write three to five of asks.md's bullets, one fact each, each led by one emoji: the legend's when one fits, else any emoji that names the fact, as asks.md's worked examples do (🧪, 🖼️). Done when no bullet holds two facts.
+3. **Bullets.** Write three to five of asks.md's bullets, one fact each. On a card, lead a bullet with the legend's emoji where one fits and with none where none does, and keep the card lean, with no emoji beyond those markers and the tables its picture asks for. In chat, Slack, Yard or WhatsApp, write plain bullets or short sentences, with at most one emoji in the whole message, its picture included, and none by default, since a row of emoji reads as noise there. Done when no bullet holds two facts, and a message outside the Inbox holds one emoji or none.
 
    | Emoji | Marks                             |
    | ----- | --------------------------------- |
@@ -66,10 +75,12 @@ On an update, Done types you `done`: edit the same card for more, which brings i
    | 🕐    | a clock time, in the owner's zone |
    | ⏱️    | how long it takes                 |
    | 💰    | a cost or a usage figure          |
+   | 🧪    | a test run                        |
+   | 🖼️    | a shot or a picture               |
 
    A decision that needs more than one answer asks them as a `questions` list the card collects one pick at a time (step 7), where each answer is a choice; or, where the answers are freeform, as numbered questions in the text, the most important first, one idea each, with a one-line why only where a question could be misread.
 
-4. **Links.** Link each PR, ticket, commit, chat thread, doc and page the item names, in markdown, so the owner opens it from the card; an Inbox ref (`#iN`) stays as written, since the card links it to that item itself. A table kept in a code block for its columns links its words too: put each word's page in `preview.links` (`{"#N": "https://..."}`), and the same word in the block opens that page with no Links section under it; for a link per row, map the row's anchor to its own map (`{"#N": {"<title>": "<PR>", "🟨": "<DiffsHub page>"}}`), whose texts link on that row alone. Done when each one the item names is a link.
+4. **Links.** Link each PR, ticket, commit, chat thread, doc and page the item names, in markdown, so the owner opens it from the card; an Inbox ref (`#iN`) stays as written, since the card links it to that item itself. A table kept in a code block for its columns links its words too: put each word's page in `preview.links` (`{"#N": "https://..."}`), and the same word in the block opens that page with no Links section under it; for a link per row, map the row's anchor to its own map (`{"#N": {"<title>": "<PR>", "🟨": "<DiffsHub page>"}}`), whose texts link on that row alone. A decision card opens with one links line, the PR, the page it acts on and the tool's official docs, and a card about a tool gives what those docs recommend before your own change. Done when each one the item names is a link.
 
    | It names                  | Its link                                                                                                                                                                                    |
    | ------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -91,9 +102,9 @@ On an update, Done types you `done`: edit the same card for more, which brings i
    | `> [!WARNING]`   | a risk that can be undone                 |
    | `> [!IMPORTANT]` | the one thing the owner must do or decide |
    | `> [!NOTE]`      | context the choice depends on             |
-   | `> [!TIP]`       | a faster way the owner may like           |
+   | `> [!TIP]`       | why the recommended option is the pick    |
 
-7. **Choices.** Pick the shape, then label each option in the same plain words (asks.md's `options` and `deny`). A true yes or no takes one `options` row, what Approve does, and `deny`, what Deny means; a choice between real alternatives takes 2 to 5 rows, lettered A to E on the card, each a `label` and an optional `description`, with None of these after them; when the owner may pick several of those rows at once, add `multiSelect: true`, and the card shows them as checkboxes. For several independent calls at once, a `questions` list in place of `options`: 2 to 20 questions, each its own 1 to 5 labelled options and an optional `recommended` index, which the card asks one at a time and sends together. Done when the shape fits the question and each label starts with a verb.
+7. **Choices.** Pick the shape, then label each option in the same plain words (asks.md's `options` and `deny`). A true yes or no takes one `options` row, what Approve does, and `deny`, what Deny means; a choice between real alternatives takes 2 to 5 rows, lettered A to E on the card, each a `label` and an optional `description`, with None of these after them; when the owner may pick several of those rows at once, add `multiSelect: true`, and the card shows them as checkboxes. For several independent calls at once, a `questions` list in place of `options`: 2 to 20 questions, each its own 1 to 5 labelled options and an optional `recommended` index, which the card asks one at a time and sends together. Put your pick first, its label ending `(Recommended)`, a single `options` row included when Approve is your pick, with one `> [!TIP]` callout on why (step 6), and mark it with `recommended` in a `questions` list, since the owner decides from the card alone. A card for a step only the owner can do (a switch in a host's dashboard, a delete no session may run) labels each option as his act done, in the past tense, `I turned the setting off`, its text saying the pick itself does nothing, the fastest GUI act first, since an imperative label reads as an order to the factory. Done when the shape fits the question, your pick leads with its why, and each label starts with a verb, or with `I` and a past-tense verb on an owner's-act card.
 
 8. **Fake data.** Read the text and every attachment once more. Done when no part holds a token, a customer detail or a real database row, a demo's or screenshot's names and rows are made up, and a public post's draft (the `noLink` draft above) keeps to the **public** rule.
 
@@ -105,8 +116,9 @@ On an update, Done types you `done`: edit the same card for more, which brings i
 
 Draw each code or ASCII line up to `ASK_CODE_COLUMNS` (`packages/config/src/inbox.ts`), 72 columns, the owner's chosen drawing width, an emoji counted as two.
 The card shows a drawing at its 12px code size, and on a card narrower than its widest line shrinks the font to fit, down to 10px, before it scrolls sideways.
-Keep a drawing compact: several items or events go in a table, one row per item, over a tall chain of one event per line.
+Keep a drawing compact: several items or events go in a table, one row per item, over a tall chain of one event per line; a timeline takes one row per item with its stage times as columns, edited in place as a stage lands.
 Line up a column of emoji with ⬛ (U+2B1B) as the blank in a row with no emoji, such as the header: it takes an emoji's width, and the card draws it invisible inside a code block.
+In such a table, put one space after each emoji, then its right-aligned field (`🟥  120`), right-align every number and time, make each column as wide as its widest value with two spaces to the next, and sort a list of PRs by last update, newest first; lay it out with a script that checks the width, since spaces never match an emoji's drawn width by hand.
 A picture that still runs past the width becomes a table of three columns or fewer, or bullets.
 A `progress` block's lines, and a `ui` block's, are free of the width, since the card draws its bars and steps at the card's own width ([PROGRESS.md](references/PROGRESS.md), [UI.md](references/UI.md)).
 
