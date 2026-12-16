@@ -19,7 +19,7 @@ const MAX_LINKS = 200
 const WHAT = 28
 const WEEK = 7 * 24 * 3600_000
 const LEGEND =
-  "_🟢 ready · 📝 draft · 🟠 in work · 💤 later · 🚫 do not merge · code 🟩 to 125 · 🟨 to 250 · 🟧 to 500 · 🟥 over 500 lines_"
+  "_🟢 ready · 📝 draft · 🔔 waits on you · 🟠 in work · 💤 later · 🚫 do not merge · code 🟩 to 125 · 🟨 to 250 · 🟧 to 500 · 🟥 over 500 lines_"
 
 // A line's width in a monospace card: an emoji takes 2 columns, its variation selector none, an ellipsis or a box-drawing glyph 1.
 export const width = (line: string): number => {
@@ -73,8 +73,9 @@ export const rabbitDone = (text: string | null): boolean =>
   text === "Review completed" || (text?.startsWith("Path filters excluded") ?? false)
 
 // A row with a merge conflict is in work; a configured repo's row is ready only at its 5/5 at its head, its tester's PASS there where it needs one, no open thread, CodeRabbit's finished review where it posted a status, and green checks.
-const state = (r: Row, repos: string[]): string => {
+const state = (r: Row, repos: string[], waiters: Record<string, number>): string => {
   if (r.draft) return "📝"
+  if (waiters[keyOf(r)]) return "🔔"
   if (r.merge === "DIRTY") return "🟠"
   if (!repos.includes(r.repo)) return "🟢"
   if (!r.scored || !r.tested || r.threads) return "🟠"
@@ -87,6 +88,7 @@ export const build = (
   config: Config,
   etas: Record<string, string>,
   now: Date,
+  waiters: Record<string, number> = {},
 ): Card => {
   const { zone } = config
   const rows = board.rows.filter((r) => !(r.head === "canary" && r.base === "main"))
@@ -168,19 +170,22 @@ export const build = (
     const line = ([r, glyph]: [Row, string], st: string) => {
       const label = glyph + cut(what(r), Math.max(2, whatWidth - glyph.length))
       const key = `#${r.n}  ${label.padEnd(whatWidth)}`
-      links[key] = {
+      // A row an open card names shows its last event as the card's #iN, a label naming the card it waits on, not the PR's last event.
+      const shown = st === "🔔" ? `#i${waiters[keyOf(r)]}` : r.last
+      const linksMap: Record<string, string> = {
         [`#${r.n}`]: urlOf(r),
         [square(r.code)]: urlOf(r).replace("https://github.com/", "https://diffshub.com/"),
-        [r.last]: r.lastUrl || urlOf(r),
       }
+      if (st !== "🔔") linksMap[shown] = r.lastUrl || urlOf(r)
+      links[key] = linksMap
       keyed.push([key, `#${r.n}`])
-      return `${st} ${`#${r.n}`.padStart(W)}  ${label.padEnd(whatWidth)}  ${square(r.code)} ${String(r.code).padStart(CW)}  ${when(r.updated, now, zone).padStart(UW)}  ${r.last}`
+      return `${st} ${`#${r.n}`.padStart(W)}  ${label.padEnd(whatWidth)}  ${square(r.code)} ${String(r.code).padStart(CW)}  ${when(r.updated, now, zone).padStart(UW)}  ${shown}`
     }
     const lines = [head]
     for (const repo of recent) {
       lines.push("", group(repo, by.get(repo)!.length, repo))
       for (const [r, glyph] of stacked(by.get(repo)!.filter(live)))
-        lines.push(line([r, glyph], state(r, config.repos)))
+        lines.push(line([r, glyph], state(r, config.repos, waiters)))
     }
     for (const [name, set, st] of [
       ["later", later, "💤"],
@@ -201,7 +206,9 @@ export const build = (
   while (whatWidth > 8 && Math.max(...table.lines.map(width)) > MAX) table = render(--whatWidth)
 
   const ready = listed
-    .filter((r) => live(r) && config.repos.includes(r.repo) && state(r, config.repos) === "🟢")
+    .filter(
+      (r) => live(r) && config.repos.includes(r.repo) && state(r, config.repos, waiters) === "🟢",
+    )
     .sort((a, b) => rank(a) - rank(b))
   const today = board.merged
     .filter((m) => day(m.mergedAt, zone) === day(now, zone))
@@ -210,10 +217,10 @@ export const build = (
     ready.length &&
       `- 🟢 Ready on your word: ${ready.map((r) => `${link(r)} ${short(r)}`).join(" · ")}`,
     ...listed
-      .filter((r) => live(r) && etas[keyOf(r)] && state(r, config.repos) !== "🟢")
+      .filter((r) => live(r) && etas[keyOf(r)] && state(r, config.repos, waiters) !== "🟢")
       .map(
         (r) =>
-          `- ${state(r, config.repos)} ${link(r)} ${short(r)}: about ${when(etas[keyOf(r)]!, now, zone)}`,
+          `- ${state(r, config.repos, waiters)} ${link(r)} ${short(r)}: about ${when(etas[keyOf(r)]!, now, zone)}`,
       ),
     board.ship &&
       `- 🚀 Last ship: [${board.ship.name}](${board.ship.url}), ${when(board.ship.at, now, zone)}`,
@@ -274,6 +281,35 @@ export const etasOf = (roster: Record<string, any>): Record<string, string> => {
   return etas
 }
 
+// An open Inbox card names a PR by its github pull link, or by a bare #N. Its own id #iN has a letter after the #, so it never matches, and one bare #N is scoped to the open repos so it names one PR, not several.
+const waitsFromCards = (
+  cards: { ref: number; text: string }[],
+  openKeys: Set<string>,
+): Record<string, number> => {
+  const byNum = new Map<string, string[]>()
+  for (const key of openKeys) {
+    const [repo, n] = key.split("#")
+    ;(byNum.get(n) ?? byNum.set(n, []).get(n)!).push(repo)
+  }
+  const waiters: Record<string, number> = {}
+  for (const card of cards) {
+    const found = new Set<string>()
+    const linkRe = /https?:\/\/github\.com\/([^/]+\/[^/]+)\/pull\/(\d+)/g
+    let m: RegExpExecArray | null
+    while ((m = linkRe.exec(card.text)) !== null) {
+      const key = `${m[1]}#${m[2]}`
+      if (openKeys.has(key)) found.add(key)
+    }
+    const bareRe = /#(\d{1,6})/g
+    while ((m = bareRe.exec(card.text)) !== null) {
+      const ns = byNum.get(m[1])
+      if (ns?.length === 1) found.add(`${ns[0]}#${m[1]}`)
+    }
+    for (const key of found) waiters[key] = card.ref
+  }
+  return waiters
+}
+
 const main = async (args: string[]) => {
   const data = join(boardPath(), "..", "..")
   const config: Config = {
@@ -284,12 +320,33 @@ const main = async (args: string[]) => {
     zone: setting("clock.ownerZone"),
   }
   const board: Board = await Bun.file(boardPath()).json()
+  // The open PRs the board lists, so an open card's #N or link resolves to one row, not a closed PR's number.
+  const openKeys = new Set(
+    board.rows
+      .filter((r) => !(r.head === "canary" && r.base === "main"))
+      .map((r) => `${r.repo}#${r.n}`),
+  )
+  // One read of the open cards per refresh, keyed by the open PR it waits on; a failed read leaves every row as today.
+  let waiters: Record<string, number> = {}
+  try {
+    const cards = run(["playground", "ask", "open", "--json"])
+      .split("\n")
+      .filter((line) => line.startsWith("{"))
+      .map((line) => {
+        const item = JSON.parse(line) as { preview: { text?: string }; ref: number }
+        return { ref: item.ref, text: item.preview?.text ?? "" }
+      })
+    waiters = waitsFromCards(cards, openKeys)
+  } catch {
+    waiters = {}
+  }
   const roster = Bun.file(join(data, "roster.json"))
   const next = build(
     board,
     config,
     etasOf((await roster.exists()) ? await roster.json() : {}),
     new Date(),
+    waiters,
   )
   console.log(next.text)
   const id: string = setting("prBoard.card")
