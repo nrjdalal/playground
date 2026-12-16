@@ -89,24 +89,49 @@ const key = (home: string) => {
 const probe = ["probe", "probe-far", OLD.ops, "b.md"]
 const ssh = ["--ssh", "pride@spark-bravo", "--key", "{home}/key"]
 
-describe("--remote-control and --ssh are a probe's start alone", () => {
-  test.each([
-    ["--remote-control", ["--remote-control", "rc-a"]],
-    ["--ssh", ssh],
-    ["--key", ["--key", "{home}/key"]],
-  ])("%s is refused in every mode but probe, naming the flag and the mode", async (flag, words) => {
+describe("--remote-control is a probe's start alone, and --ssh a probe's or a worker's", () => {
+  const modes = [
+    ["runner", ["runner", "runner-calm-heron", "b.md"]],
+    ["column", ["column", "probe", "probe-x", "worker-y", "w1:p2", "b.md"]],
+    ["resume", ["resume", OLD.ops, root, "a7e37f18-1fa1-4cb2-a26e-4ff414fd4b27"]],
+  ] as const
+  test("--remote-control is refused in every mode but probe, naming the flag and the mode", async () => {
     for (const [mode, args] of [
       ["worker", ["worker", "worker-brave-otter", "b.md"]],
-      ["runner", ["runner", "runner-calm-heron", "b.md"]],
-      ["column", ["column", "probe", "probe-x", "worker-y", "w1:p2", "b.md"]],
-      ["resume", ["resume", OLD.ops, root, "a7e37f18-1fa1-4cb2-a26e-4ff414fd4b27"]],
+      ...modes,
     ] as const) {
-      const r = await spawn([...args, ...words], [], {}, undefined, undefined, key)
+      const r = await spawn(
+        [...args, "--remote-control", "rc-a"],
+        [],
+        {},
+        undefined,
+        undefined,
+        key,
+      )
       expect(r.code).toBe(2)
-      expect(r.err).toContain(`${flag} is for a probe's start (spawn.sh probe), not a ${mode}'s`)
+      expect(r.err).toContain(
+        `--remote-control is for a probe's start (spawn.sh probe), not a ${mode}'s`,
+      )
       expect(placing(r)).toEqual([])
     }
   })
+
+  test.each([
+    ["--ssh", ssh],
+    ["--key", ["--key", "{home}/key"]],
+  ])(
+    "%s is refused in every mode but probe and worker, naming the flag and the mode",
+    async (flag, words) => {
+      for (const [mode, args] of modes) {
+        const r = await spawn([...args, ...words], [], {}, undefined, undefined, key)
+        expect(r.code).toBe(2)
+        expect(r.err).toContain(
+          `${flag} is for a probe's or a worker's start (spawn.sh probe or worker), not a ${mode}'s`,
+        )
+        expect(placing(r)).toEqual([])
+      }
+    },
+  )
 })
 
 describe("--remote-control warns where Remote Control forms no link, a start on a token", () => {
