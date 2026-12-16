@@ -688,14 +688,16 @@ describe("an eval night's reservation and the local-start log", () => {
     ).toBe(1)
   })
 
-  test("a resume pinned on the tunnel keeps its pin inside the window", async () => {
+  test("a resume pinned on the tunnel falls back to 8000 inside the window and keeps its pin for after the night", async () => {
     const r = await local(["resume", "t4n7vx-worker", root, ID], {}, flagged(flag()), {
       backend: `claude-code local ${TUNNEL}`,
       name: "t4n7vx-worker",
     })
     expect(r.code, r.err).toBe(0)
-    expect(command(r)).toContain(`ANTHROPIC_BASE_URL=${at(TUNNEL)} `)
-    expect(r.err).not.toContain("falls back")
+    expect(r.curl).toEqual([`-sS --max-time 5 ${at(8000)}/v1/models`])
+    expect(command(r)).toContain(`ANTHROPIC_BASE_URL=${at(8000)} `)
+    expect(pinOf(r, "t4n7vx-worker")).toBe(`claude-code local ${TUNNEL}\n`)
+    expect(r.err.match(/reserves eval-peer until/g)?.length).toBe(1)
   })
 
   test("a local start appends one line with its time, name and port; a Claude start appends none", async () => {
