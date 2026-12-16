@@ -54,7 +54,7 @@ const ready = (): ShipFacts => ({
   head: HEAD,
   machine: "this-box",
   marker: null,
-  rehearsalBox: null,
+  rehearsalBoxRefusal: null,
   shipper: "",
   state: "OPEN",
   version: "v0.0.84",
@@ -124,7 +124,7 @@ describe("shipRefusals (#1659)", () => {
   test("(b) a PASS that names no box refuses, and one whose box is not a rehearsal box refuses, naming why and the skill's Rehearse section", () => {
     const bare = `${gateLine(HEAD, "PASS")}\nInvitee rehearsal at ${HEAD}: PASS`
     expect(refusals({ body: bare })).toEqual([expect.stringContaining("names no box")])
-    expect(refusals({ rehearsalBox: "its name does not start with ops-r" })).toEqual([
+    expect(refusals({ rehearsalBoxRefusal: "its name does not start with ops-r" })).toEqual([
       expect.stringMatching(/^rehearsal: .*its name does not start with ops-r.*Rehearse/),
     ])
   })

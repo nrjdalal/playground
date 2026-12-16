@@ -31,7 +31,7 @@ export function rehearsalBoxRefusal(dir: string, temps: string[] = tempFolders()
   const parent = realpathSync(dirname(dir))
   if (!temps.some((tmp) => realpathSync(tmp) === parent))
     parts.push(
-      `it does not sit directly in a temp folder ship:rehearsal new uses (${temps.join(", ") || "none found"})`,
+      `its folder ${parent} is not a temp folder ship:rehearsal new uses (tempFolders() in ops-tick/nightly-clean.ts)`,
     )
   return parts.length ? parts.join("; ") : null
 }

@@ -53,7 +53,7 @@ export type ShipFacts = {
   // The ship marker on GitHub while it stands, null when none is set or it has lapsed.
   marker: Marker | null
   // Why the box the PASS line names is not one ship:rehearsal new made, null when it is or no PASS line names one.
-  rehearsalBox: string | null
+  rehearsalBoxRefusal: string | null
   shipper: string
   state: string
   // The version this ship tags: the last tag's patch plus one.
@@ -146,9 +146,9 @@ export function shipRefusals(facts: ShipFacts): string[] {
   const box = rehearsalBoxOf(facts.body, facts.head)
   const bare = rehearsalLine(facts.head, "PASS")
   const skipped = lines.has(rehearsalLine(facts.head, REHEARSAL_SKIPPED))
-  if (!skipped && box && facts.rehearsalBox)
+  if (!skipped && box && facts.rehearsalBoxRefusal)
     refusals.push(
-      `rehearsal: the PASS line's box ${box} is not one bun run ship:rehearsal new made: ${facts.rehearsalBox}; rehearse in a box it makes (the ship skill's Rehearse an invitee's update)`,
+      `rehearsal: the PASS line's box ${box} is not one bun run ship:rehearsal new made: ${facts.rehearsalBoxRefusal}; rehearse in a box it makes (the ship skill's Rehearse an invitee's update)`,
     )
   else if (!skipped && !box)
     refusals.push(
@@ -252,7 +252,7 @@ export async function shipFactsOf(
     head: view.headRefOid,
     machine: thisMachine(),
     marker: stands(marker, now) ? marker : null,
-    rehearsalBox: box ? rehearsalBoxRefusal(box, temps) : null,
+    rehearsalBoxRefusal: box ? rehearsalBoxRefusal(box, temps) : null,
     shipper: shipperOf(),
     state: view.state,
     version: nextVersion(tag),
