@@ -265,6 +265,22 @@ describe("a commit, merge, pull or push with the hook manager's switch in its en
     ["a substitution for the value", (verb) => `LEFTHOOK=$(echo 0) git ${verb}`],
     ["an export whose name it cannot read", (verb) => `export "$N=0"; git ${verb}`],
     ["env with a word it cannot read", (verb) => `env "$V" git ${verb}`],
+    ["the binary switch", (verb) => `LEFTHOOK_BIN=/bin/true git ${verb}`],
+    ["the config switch", (verb) => `LEFTHOOK_CONFIG=/tmp/empty.yml git ${verb}`],
+    ["a prefix assignment on bash -c", (verb) => `LEFTHOOK=0 bash -c 'git ${verb}'`],
+    ["a prefix assignment on sh -c", (verb) => `LEFTHOOK=0 sh -c 'git ${verb}'`],
+    ["env on bash -c", (verb) => `env LEFTHOOK=0 bash -c 'git ${verb}'`],
+    ["a prefix assignment on eval", (verb) => `LEFTHOOK=0 eval 'git ${verb}'`],
+    ["a prefix assignment on an unquoted eval", (verb) => `LEFTHOOK=0 eval git ${verb}`],
+    ["a prefix assignment on source", (verb) => `LEFTHOOK=0 source /dev/stdin <<< 'git ${verb}'`],
+    ["a prefix assignment on a function", (verb) => `f(){ git ${verb}; }; LEFTHOOK=0 f`],
+    ["a prefix assignment on bash -s", (verb) => `LEFTHOOK=0 bash -s <<< 'git ${verb}'`],
+    [
+      "a prefix assignment on bash reading stdin",
+      (verb) => `LEFTHOOK=0 bash < /dev/stdin <<< 'git ${verb}'`,
+    ],
+    ["declare -x of the bare name", (verb) => `declare -x LEFTHOOK; ((LEFTHOOK=0)); git ${verb}`],
+    ["export of the bare name", (verb) => `export LEFTHOOK; : \${LEFTHOOK:=0}; git ${verb}`],
   ]
   test.each(
     forms.flatMap(([form, line]) =>

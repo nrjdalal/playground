@@ -304,7 +304,9 @@ describe("a hook manager switch while an exception is live", () => {
   test.each(["LEFTHOOK=0 git commit -n -m x", "env LEFTHOOK=0 git commit --no-verify -m x"])(
     "refuses %s as not a plain git commit",
     async (command) => {
-      expect(await commit(develop, command)).toContain("run it as a plain git commit")
+      const reason = await commit(develop, command)
+      expect(reason).toContain("run it as a plain git commit")
+      expect(reason).toContain("without the variable")
     },
   )
 
