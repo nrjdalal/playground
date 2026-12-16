@@ -1,12 +1,19 @@
 // PreToolUse hook: refuses a git merge or git pull with the ours strategy or the ours strategy option, since the PR's squash onto canary then deletes whatever canary added that the merge ignored, while canary reads as merged in and every gate stays green; a git merge, pull or commit with its hooks off (--no-verify, a commit's -n), since its commit then skips commit-msg and a commit's pre-commit; and a git call that defines an alias on its own line, which can carry either.
 
-import { exceptionPath, exceptionProblem, liveDecision, type ReadDecision } from "./hooks-off"
+import {
+  BUDGET_MS,
+  exceptionPath,
+  exceptionProblem,
+  liveDecision,
+  type ReadDecision,
+} from "./hooks-off"
 import { input } from "./input"
 import { gitCall } from "./no-main-checkout"
 import { gitCommand } from "./no-stash"
 import { fromFactory } from "./role"
 import {
   BRACE,
+  type Command,
   braceWords,
   type Env,
   GIT_TAKES,
@@ -43,11 +50,26 @@ const EXCEPTION = (path: string) =>
 const AGAIN =
   "Run it again without --no-verify (or a commit's -n), so git runs the hooks of the commit it makes. A reviewer's local merge of canary drops --no-verify too: git -C <clone> merge --no-edit origin/canary runs the clone's own hooks."
 
-// What the hooks-off exception reads beside the call: the call's own assignments (GIT_DIR=x git commit -n), the clock and the Inbox reader.
-type Context = { local?: Map<string, Text>; now: Date; read: ReadDecision }
+// What the hooks-off exception reads beside the call: the command visited and the line's one command (none when it holds more), the line, the call's own assignments (GIT_DIR=x git commit -n), the clock, the Inbox reader and its budget.
+type Context = {
+  budget: number
+  cmd?: Command
+  line: string
+  local?: Map<string, Text>
+  now: Date
+  only?: Command
+  read: ReadDecision
+}
 
-// Why a commit with its hooks off is not let through by today's exception (hooks-off.ts), else undefined: it runs in a folder the reader proved, with no GIT_DIR or GIT_WORK_TREE naming another tree.
+// A substitution runs its own command before the commit does: $(…), a backtick, <(…) or >(…).
+const SUBSTITUTION = /\$\(|`|[<>]\(/
+
+// Why a commit with its hooks off is not let through by today's exception (hooks-off.ts), else undefined: it is its line's one command, holding no substitution, since the hook reads the branch and origin before the line runs and a command beside it could move either first; it runs in a folder the reader proved, with no GIT_DIR or GIT_WORK_TREE naming another tree.
 async function excepted(args: Word[], env: Env, ctx: Context): Promise<string | undefined> {
+  if (!ctx.only || (ctx.cmd !== ctx.only && ctx.cmd?.bareOf !== ctx.only))
+    return "it is not the one command on its line, and a command beside it could move the branch or origin first; run the commit as a call of its own"
+  if (SUBSTITUTION.test(ctx.line))
+    return "its line holds a substitution, which runs before the commit; run the commit as a call of its own"
   const { also, cwd } = gitCall(args, env, ctx.local)
   const sure =
     env.cwdSure !== undefined &&
@@ -57,7 +79,7 @@ async function excepted(args: Word[], env: Env, ctx: Context): Promise<string | 
     also.length === 0 &&
     !env.process.GIT_DIR &&
     !env.process.GIT_WORK_TREE
-  return exceptionProblem(sure ? cwd : undefined, env.process, ctx.now, ctx.read)
+  return exceptionProblem(sure ? cwd : undefined, env.process, ctx.now, ctx.read, ctx.budget)
 }
 
 // The values of options a merge, pull or commit takes as the next word, so a value spelled --no-verify is read as git reads it
@@ -304,9 +326,9 @@ const expanded = (args: Word[]): Word[] =>
 // git itself, a name the hook cannot read with a merge, pull or commit after it, or git behind a wrapper the reader does not know (run-slot.sh <who> -- git merge ...); depth counts the aliases followed to reach it.
 const visitor =
   (depth: number, base: Context): Visit =>
-  async (_cmd, { args: typed, first, local, name }, env) => {
+  async (cmd, { args: typed, first, local, name }, env) => {
     const args = expanded(typed)
-    const ctx = { ...base, local }
+    const ctx = { ...base, cmd, local }
     if (name === "git") return judgeGit(args, env, depth, ctx)
     if (
       first &&
@@ -347,6 +369,7 @@ async function inspect(
   environment: Record<string, string | undefined>,
   now: Date,
   read: ReadDecision,
+  budget: number,
 ) {
   let payload: unknown
   try {
@@ -371,7 +394,9 @@ async function inspect(
     process: environment,
     vars: new Map(),
   }
-  return run(lex(command, env.known), env, visitor(0, { now, read }))
+  const lexed = lex(command, env.known)
+  const only = lexed.commands.length === 1 ? lexed.commands[0] : undefined
+  return run(lexed, env, visitor(0, { budget, line: command, now, only, read }))
 }
 
 // Fails closed only on a call that reads as a merge with ours, a git call with its hooks off or one that defines an alias: an error on any other call lets it run, so a parser bug cannot block every Bash command.
@@ -380,9 +405,10 @@ export async function check(
   environment: Record<string, string | undefined> = process.env,
   now: Date = new Date(),
   read: ReadDecision = liveDecision(environment),
+  budget: number = BUDGET_MS,
 ): Promise<string | undefined> {
   try {
-    return await inspect(raw, environment, now, read)
+    return await inspect(raw, environment, now, read, budget)
   } catch (error) {
     let command = raw
     try {

@@ -97,12 +97,40 @@ describe("an owner's exception passes a commit with its hooks off", () => {
     ],
     ["a second prefix on an ssh origin", () => hotfix, "git commit --no-verify -m x"],
     ["behind env", () => develop, "env NODE_ENV=production git commit --no-verify -m x"],
+    [
+      "behind run-slot",
+      () => scratch,
+      `~/.playground/ops/run-slot.sh w -- git -C ${join(scratch, "develop")} commit -n -m x`,
+    ],
   ])("%s", async (_, cwd, command) => {
     expect(await commit(cwd(), command)).toBeUndefined()
   })
 })
 
 describe("a commit with its hooks off is still refused", () => {
+  // the hook reads the branch and origin before the line runs, so a command beside the commit could move either first
+  test.each([
+    ["after a switch to another branch", "git switch -c main && git commit -n -m x"],
+    ["after a checkout of another branch", "git checkout main; git commit -n -m x"],
+    [
+      "after origin is moved",
+      "git remote set-url origin https://github.com/acme/secret.git && git commit -n -m x",
+    ],
+    ["after a cd", `cd ${join("..", "develop")} && git commit -n -m x`],
+    ["beside a background checkout", "git checkout main & git commit -n -m x"],
+    ["after a pipe", "git checkout main | git commit -n -m x"],
+    ["inside a subshell", "(git checkout main; git commit -n -m x)"],
+    ["inside a brace group", "{ git checkout main; git commit -n -m x; }"],
+    ["inside bash -c", "bash -c 'git checkout main; git commit -n -m x'"],
+    ["alone inside bash -c", "bash -c 'git commit -n -m x'"],
+    ["beside a substitution in its message", 'git commit -n -m "$(git checkout main)"'],
+    ["beside a backtick substitution", "git commit -n -m `git checkout main`"],
+    ["beside a process substitution", "git commit -n -F <(git checkout main)"],
+    ["inside a function", "f() { git commit -n -m x; }; f"],
+  ])("%s", async (_, command) => {
+    expect(await commit(develop, command)).toContain("no-ours-merge hook refuses")
+  })
+
   test("on another repository, whose prefix fix-12 does not cover fix-123", async () => {
     expect(await commit(other, "git commit --no-verify -m x")).toContain(
       "today's exceptions name no prefix of fix-123-develop in acme/gadgets",
@@ -149,8 +177,11 @@ describe("a commit with its hooks off is still refused", () => {
     }
   })
 
-  test("from a folder it cannot prove, or with GIT_DIR naming another tree", async () => {
+  test("beside another command, from a folder it cannot prove, or with GIT_DIR naming another tree", async () => {
     expect(await commit(develop, 'cd "$X"; git commit --no-verify -m x')).toContain(
+      "it is not the one command on its line",
+    )
+    expect(await commit(develop, 'git -C "$X" commit --no-verify -m x')).toContain(
       "cannot prove which folder",
     )
     expect(
@@ -165,6 +196,19 @@ describe("a commit with its hooks off is still refused", () => {
     ["an alias", "git -c alias.c='commit --no-verify' c -m x"],
   ])("%s, whatever the exception", async (_, command) => {
     expect(await commit(develop, command)).toContain("no-ours-merge hook refuses")
+  })
+
+  test("when the Inbox read does not answer inside its budget", async () => {
+    const stalled = () => new Promise<Decision>(() => {})
+    const raw = JSON.stringify({
+      cwd: develop,
+      hook_event_name: "PreToolUse",
+      tool_input: { command: "git commit -n -m x" },
+      tool_name: "Bash",
+    })
+    expect(await check(raw, { PLAYGROUND_DATA_DIR: data }, NOW, stalled, 50)).toContain(
+      "#i1 cannot be read (timed out after 1s)",
+    )
   })
 
   test("by a file that is not the exceptions list", async () => {

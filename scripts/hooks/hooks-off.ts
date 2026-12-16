@@ -14,13 +14,14 @@ export type Decision = {
   preview?: unknown
   status?: unknown
 }
-export type ReadDecision = (ref: string) => Promise<Decision>
+// Reads one decision in `ms` at most.
+export type ReadDecision = (ref: string, ms: number) => Promise<Decision>
 
 type Exception = { ask: string; branch: string; repo: string }
 
 const MAX_BYTES = 65_536
-// The read of a decision stays inside the guards' 13 s deadline (input.ts), its git reads included.
-const READ_TIMEOUT_MS = 9000
+// Every read the exception makes, git's and the Inbox's, shares one budget that ends before the guards' 13 s deadline (input.ts), so a stalled read refuses with this hook's own reason.
+export const BUDGET_MS = 10_000
 const GIT_TIMEOUT_MS = 2000
 const ASK = /^#?i(\d+)$/
 const REPO = /^[\w.-]+\/[\w.-]+$/
@@ -102,56 +103,69 @@ async function readExceptions(
   return { exceptions: list }
 }
 
-// A command's stdout, killed past its timeout by Bun.spawn's own timer; a timeout or a failed exit throws, naming why.
-async function output(command: string[], cwd: string): Promise<string> {
+// A command's stdout, killed past `ms` by Bun.spawn's own timer; a timeout or a failed exit throws, naming why.
+async function output(command: string[], cwd: string, ms: number): Promise<string> {
   // the checkout's own .env names its database, which a POSTGRES_URL in the session's env would override
   const { POSTGRES_URL: _, ...env } = process.env
-  const run = Bun.spawn(command, {
-    cwd,
-    env,
-    stderr: "pipe",
-    stdout: "pipe",
-    timeout: READ_TIMEOUT_MS,
-  })
+  const run = Bun.spawn(command, { cwd, env, stderr: "pipe", stdout: "pipe", timeout: ms })
   const [out, err, code] = await Promise.all([
     new Response(run.stdout).text(),
     new Response(run.stderr).text(),
     run.exited,
   ])
-  if (run.signalCode) throw new Error(`timed out after ${READ_TIMEOUT_MS / 1000}s`)
+  if (run.signalCode) throw new Error(`timed out after ${Math.ceil(ms / 1000)}s`)
   if (code !== 0) throw new Error(err.trim().split("\n").at(-1) || `exited ${code}`)
   return out
 }
 
-// The decision as the live dashboard's checkout reads it from the owner's Inbox, bun run ask get without --ack, so the read records nothing.
-export const liveDecision =
-  (environment: Environment): ReadDecision =>
-  async (ref) => {
-    const read = readPolicySync(dataDirOf(environment))
-    const branch = liveSettings.get(
-      read.settings ?? { schemaVersion: 1, values: {} },
-      "live.branch",
-    )
-    const listed = git(import.meta.dir, "worktree", "list", "--porcelain") ?? ""
-    const block = listed
-      .split("\n\n")
-      .find((b) => b.split("\n").includes(`branch refs/heads/${branch}`))
-    const checkout = block?.match(/^worktree (.+)$/m)?.[1]
-    if (!checkout) throw new Error(`no ${branch} checkout in git worktree list`)
+// The live dashboard's checkout, the worktree on the branch live.branch names, whose database is the owner's Inbox.
+function liveCheckout(environment: Environment): string {
+  const read = readPolicySync(dataDirOf(environment))
+  const branch = liveSettings.get(read.settings ?? { schemaVersion: 1, values: {} }, "live.branch")
+  const listed = git(import.meta.dir, "worktree", "list", "--porcelain") ?? ""
+  const block = listed
+    .split("\n\n")
+    .find((b) => b.split("\n").includes(`branch refs/heads/${branch}`))
+  const checkout = block?.match(/^worktree (.+)$/m)?.[1]
+  if (!checkout) throw new Error(`no ${branch} checkout in git worktree list`)
+  return checkout
+}
+
+// The decision as the live dashboard's checkout reads it from the owner's Inbox, bun run ask get without --ack, so the read records nothing; the checkout is found once for every read of the call.
+export const liveDecision = (environment: Environment): ReadDecision => {
+  let checkout: string | undefined
+  return async (ref, ms) => {
+    checkout ??= liveCheckout(environment)
     const out = await output(
       ["bun", join(checkout, "api/hono/src/bin/dashboard-ask.ts"), "get", ref],
       checkout,
+      ms,
     )
     return JSON.parse(out) as Decision
   }
+}
 
-// Why today's exception does not pass a hooks-off commit in `folder`, or undefined when it does; every read it cannot make refuses.
+// A read that has not answered in `ms` throws, whatever the reader does.
+const within = <T>(read: Promise<T>, ms: number): Promise<T> =>
+  Promise.race([
+    read,
+    new Promise<never>((_, reject) =>
+      setTimeout(
+        () => reject(new Error(`timed out after ${Math.ceil(ms / 1000)}s`)),
+        Math.max(ms, 0),
+      ).unref(),
+    ),
+  ])
+
+// Why today's exception does not pass a hooks-off commit in `folder`, or undefined when it does; every read it cannot make inside `budget` refuses.
 export async function exceptionProblem(
   folder: string | undefined,
   environment: Environment,
   now: Date,
   read: ReadDecision,
+  budget = BUDGET_MS,
 ): Promise<string | undefined> {
+  const deadline = Date.now() + budget
   const { exceptions, problem } = await readExceptions(exceptionPath(environment, now))
   if (!exceptions) return problem ?? "no exception is recorded for today"
   if (!folder) return "the hook cannot prove which folder the commit runs in"
@@ -159,22 +173,27 @@ export async function exceptionProblem(
   const repo = url && repoOf(url)
   const branch = git(folder, "symbolic-ref", "--short", "-q", "HEAD")
   if (!repo || !branch) return "the hook cannot read the commit's origin repository and branch"
-  const matching = exceptions.filter(
-    (e) => e.repo.toLowerCase() === repo && branchMatches(branch, e.branch),
+  const refs = [
+    ...new Set(
+      exceptions
+        .filter((e) => e.repo.toLowerCase() === repo && branchMatches(branch, e.branch))
+        .map((e) => `i${ASK.exec(e.ask)?.[1]}`),
+    ),
+  ]
+  if (refs.length === 0) return `today's exceptions name no prefix of ${branch} in ${repo}`
+  const left = deadline - Date.now()
+  const verdicts = await Promise.all(
+    refs.map(async (ref) => {
+      try {
+        const decision = await within(read(ref, left), left)
+        return isGo(decision)
+          ? undefined
+          : `#${ref} is not answered with a go (status ${String(decision.status)})`
+      } catch (error) {
+        return `#${ref} cannot be read (${error instanceof Error ? error.message : error})`
+      }
+    }),
   )
-  if (matching.length === 0) return `today's exceptions name no prefix of ${branch} in ${repo}`
-  const refused: string[] = []
-  for (const { ask } of matching) {
-    const ref = `i${ASK.exec(ask)?.[1]}`
-    let decision: Decision
-    try {
-      decision = await read(ref)
-    } catch (error) {
-      refused.push(`#${ref} cannot be read (${error instanceof Error ? error.message : error})`)
-      continue
-    }
-    if (isGo(decision)) return
-    refused.push(`#${ref} is not answered with a go (status ${String(decision.status)})`)
-  }
-  return refused.join("; ")
+  if (verdicts.includes(undefined)) return
+  return verdicts.join("; ")
 }
