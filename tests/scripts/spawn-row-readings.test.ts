@@ -117,14 +117,15 @@ describe("cpu_idle5 reads the CPU's idle share over the last 4 to 6 minutes", ()
     expect(capacityLog(r).at(-1).readings.cpu_idle5).toBe(60)
   })
 
-  test.each([
-    ["none", []],
-    ["only samples under 4 minutes back", [tick(1), tick(3.5)]],
-    ["only samples over 6 minutes back", [tick(6.5), tick(12)]],
-    ["a sample whose ticks do not rise", [tick(5, { idle: 0, total: 0 })]],
-    ["a line that does not read", ["not json", JSON.stringify({ at: minutesAgo(5) })]],
+  // each row builds its lines as its test runs, since a timestamp built as the file loads ages past the window on a loaded machine (PG-3761)
+  test.each<[string, () => string[]]>([
+    ["none", () => []],
+    ["only samples under 4 minutes back", () => [tick(1), tick(3.5)]],
+    ["only samples over 6 minutes back", () => [tick(6.5), tick(12)]],
+    ["a sample whose ticks do not rise", () => [tick(5, { idle: 0, total: 0 })]],
+    ["a line that does not read", () => ["not json", JSON.stringify({ at: minutesAgo(5) })]],
   ])("it is null with %s", async (_, lines) => {
-    const r = await spawn(worker, [], calm(), undefined, undefined, withTicks(lines))
+    const r = await spawn(worker, [], calm(), undefined, undefined, withTicks(lines()))
     expect(r.code, r.err).toBe(0)
     expect(capacityLog(r).at(-1).readings.cpu_idle5).toBeNull()
   })
