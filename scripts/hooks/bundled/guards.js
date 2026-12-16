@@ -1,5 +1,32 @@
 // @bun
 const __CHECKOUT = import.meta.dir.slice(0, import.meta.dir.lastIndexOf("/scripts/hooks/bundled"));
+var __defProp = Object.defineProperty;
+var __returnValue = (v) => v;
+function __exportSetter(name, newValue) {
+  this[name] = __returnValue.bind(null, newValue);
+}
+var __export = (target, all) => {
+  for (var name in all)
+    __defProp(target, name, {
+      get: all[name],
+      enumerable: true,
+      configurable: true,
+      set: __exportSetter.bind(all, name)
+    });
+};
+
+// node_modules/.bun/zod@4.6.7/node_modules/zod/v4/classic/iso.js
+var exports_iso = {};
+__export(exports_iso, {
+  ZodISODate: () => ZodISODate,
+  ZodISODateTime: () => ZodISODateTime,
+  ZodISODuration: () => ZodISODuration,
+  ZodISOTime: () => ZodISOTime,
+  date: () => date2,
+  datetime: () => datetime2,
+  duration: () => duration2,
+  time: () => time2
+});
 
 // packages/safe-delete/src/live-refs.ts
 import { AsyncLocalStorage } from "async_hooks";
@@ -10513,6 +10540,19 @@ function refine(fn, _params = {}) {
 function superRefine(fn, params) {
   return _superRefine(fn, params);
 }
+// node_modules/.bun/zod@4.6.7/node_modules/zod/v4/classic/iso.js
+function datetime2(params) {
+  return _isoDateTime(ZodISODateTime, params);
+}
+function date2(params) {
+  return _isoDate(ZodISODate, params);
+}
+function time2(params) {
+  return _isoTime(ZodISOTime, params);
+}
+function duration2(params) {
+  return _isoDuration(ZodISODuration, params);
+}
 // packages/settings/src/settings.ts
 var KINDS = ["doc", "learning", "list", "rule", "script", "skill", "template"];
 var REVIEWED_KINDS = KINDS.filter((kind) => kind !== "list");
@@ -11185,6 +11225,11 @@ var factorySettings = defineSettings({
     default: "",
     description: "The repository the factory's pull requests land in, the checkout's origin when unset: pr:merge needs GitGuardian's check there, Checks reads its PRs, and the roster links a bare PR number into it.",
     schema: repo
+  },
+  "factory.shipper": {
+    default: "",
+    description: "The one install that ships, by its machine's short hostname, the name the ship marker carries: ship:freeze and ship:merge refuse on any other install, whose ship-now merges this install's sweep ships; empty, any install ships, one at a time by the marker.",
+    schema: string2().regex(/^[A-Za-z0-9-]*$/, "a machine's short hostname, or empty for any install")
   }
 });
 // packages/settings/src/gates.ts
@@ -18760,6 +18805,378 @@ async function check18(raw) {
 }
 if (false) {}
 
+// scripts/hooks/hooks-off.ts
+import { join as join21 } from "path";
+
+// packages/config/src/inbox.ts
+var ANSWER_VERBS = [
+  "discard",
+  "dismiss",
+  "done",
+  "draft",
+  "pick",
+  "send",
+  "set-aside",
+  "submit"
+];
+var ranSchema = strictObject({ exitCode: number2().int(), line: string2() });
+var answerPayloadSchema = strictObject({
+  accepted: ranSchema.optional(),
+  at: exports_iso.datetime(),
+  close: string2().min(1).optional(),
+  cloned: ranSchema.optional(),
+  comment: string2().optional(),
+  comments: record2(string2().regex(/^q\d+$/), string2()).optional(),
+  go: boolean2(),
+  id: string2().min(1),
+  kind: _enum(["decision", "draft", "update"]),
+  linkConverter: string2().optional(),
+  listed: ranSchema.optional(),
+  next: _enum(["carry-out", "close", "nothing"]),
+  opened: ranSchema.optional(),
+  option: strictObject({
+    index: number2().int().min(0).max(5),
+    label: string2().min(1),
+    letter: string2().length(1)
+  }).optional(),
+  options: array(strictObject({
+    index: number2().int().min(0).max(5),
+    label: string2().min(1),
+    letter: string2().length(1)
+  })).optional(),
+  owned: ranSchema.optional(),
+  picks: array(strictObject({
+    index: number2().int().min(0).max(5),
+    label: string2().min(1),
+    letter: string2().length(1),
+    question: string2().min(1)
+  })).optional(),
+  ref: string2().regex(/^#i\d+$/),
+  relay: strictObject({ for: string2().min(1), why: literal("poster-ended") }).optional(),
+  results: array(strictObject({
+    environment: string2(),
+    exitCode: number2().int().nullable(),
+    line: string2().optional()
+  })).optional(),
+  rooted: ranSchema.optional(),
+  set: ranSchema.optional(),
+  text: string2().optional(),
+  title: string2(),
+  type: string2().optional(),
+  v: literal(1),
+  verb: _enum(ANSWER_VERBS)
+});
+var defaultLabels = (preview) => {
+  switch (preview.type) {
+    case "accept":
+      return [
+        `Accept the ${preview.kind} ${preview.key}${preview.more?.length ? ` and ${preview.more.length} more` : ""}`,
+        preview.more?.length ? "Leave them unaccepted" : "Leave it unaccepted"
+      ];
+    case "apps":
+      return [
+        `${preview.change === "add" ? "Add" : "Remove"} ${preview.app}`,
+        "Keep the list as it is"
+      ];
+    case "budget":
+      return [`Spend ${preview.amount}`, "Do not spend it"];
+    case "clone":
+      return [
+        preview.repos.length > 1 ? `Clone the ${preview.repos.length} repos` : `Clone ${preview.repos[0]?.repo}`,
+        "Do not clone"
+      ];
+    case "delete":
+      return ["Delete it", "Keep it"];
+    case "grant":
+      return [`Open the ${preview.permission} settings`, "Not now"];
+    case "guard":
+      return preview.value === undefined ? [`Take ${preview.key} back to its default`, "Keep it as it is"] : [`Set ${preview.key}`, "Keep it as it is"];
+    case "own":
+      return preview.own ? [`Mark ${preview.key} as your own account`, "Keep it as it is"] : [`Unmark ${preview.key} as your own account`, "Keep it as it is"];
+    case "reveal":
+      return ["Done, I have it", "I do not need it"];
+    case "root":
+      return preview.step === "install" ? ["Install the root steps", "Do not install them"] : [`Run ${preview.step} as root`, "Do not run it"];
+    case "schema":
+      return ["Apply this schema", "Do not apply it"];
+    case "ship":
+      return [`Ship ${preview.sha.slice(0, 7)} to main`, "Hold the ship"];
+    case "slack":
+      return [`Send it to ${preview.to}`, "Do not send it"];
+    case "ticket":
+      return [`File it in ${preview.team}`, "Do not file it"];
+  }
+};
+var optionLetter = (index) => String.fromCharCode(65 + index);
+function choicesOf(preview) {
+  if (preview.type === "secret")
+    return null;
+  if (preview.type !== "ask") {
+    const [go, no] = defaultLabels(preview);
+    return {
+      rows: lettered([
+        { go: true, label: go },
+        { go: false, label: no }
+      ]),
+      shape: "yes-no"
+    };
+  }
+  const go = preview.options ?? [{ label: preview.approve ?? "Approve" }];
+  const shape = go.length > 1 ? "letters" : "yes-no";
+  const no = preview.deny ?? (shape === "letters" ? "None of these" : "Deny");
+  return {
+    rows: lettered([...go.map((row) => ({ ...row, go: true })), { go: false, label: no }]),
+    shape
+  };
+}
+var lettered = (rows) => rows.map((row, index) => ({ ...row, index, letter: optionLetter(index) }));
+function rowOfAnswer(preview, answer) {
+  const rows = choicesOf(preview)?.rows ?? [];
+  const row = answer.choice === "deny" ? rows.find((r) => !r.go) : rows.filter((r) => r.go)[answer.option ?? 0];
+  return row ?? null;
+}
+var ROOT_STEPS = {
+  "bwrap-userns": {
+    adds: ["/etc/apparmor.d/bwrap"],
+    undo: "remove /etc/apparmor.d/bwrap and unload its AppArmor profile",
+    what: "Lets Claude Code's sandbox start: an AppArmor profile that lets bwrap make a user namespace"
+  },
+  "chromium-ca": {
+    adds: [
+      "/etc/chromium/policies/managed/portless-ca.json",
+      "/etc/opt/chrome_for_testing/policies/managed/portless-ca.json"
+    ],
+    undo: "remove /etc/chromium/policies/managed/portless-ca.json and /etc/opt/chrome_for_testing/policies/managed/portless-ca.json",
+    what: "Lets Helium and Chrome for Testing trust the Dashboard's certificate for .localhost addresses alone, through a browser policy; Helium may then show Managed by your organization in its menu, and needs one restart"
+  }
+};
+var ROOT_NAMES = Object.keys(ROOT_STEPS);
+var ROOT_BASE = "/usr/local/lib/playground";
+var ROOT_DIR = `${ROOT_BASE}/root`;
+var ROOT_CA = `${ROOT_BASE}/data/portless-ca.der`;
+var CA_MAX_BYTES = 16384;
+var REFUSE_HASH = 'echo "refused: a hash is not 64 lowercase hex" >&2; exit 1';
+var refuse12 = (why) => `{ echo "refused: ${why}" >&2; exit 1; }`;
+var INSTALL_TEXT = [
+  "set -eu",
+  "umask 022",
+  `base=${ROOT_BASE}`,
+  "src=$1",
+  "shift",
+  'case $src in /*) ;; *) echo "refused: the scripts folder is not an absolute path" >&2; exit 1 ;; esac',
+  `[ $# -eq ${ROOT_NAMES.length} ] || [ $# -eq ${ROOT_NAMES.length + 2} ] || ${refuse12(`${ROOT_NAMES.length} hashes are needed, one for each script, then the CA's path and hash or neither`)}`,
+  "n=0",
+  'for h in "$@"; do',
+  "  n=$((n + 1))",
+  `  [ $n -le ${ROOT_NAMES.length} ] || break`,
+  `  case $h in *[!0123456789abcdef]*) ${REFUSE_HASH} ;; esac`,
+  `  [ \${#h} -eq 64 ] || { ${REFUSE_HASH}; }`,
+  "done",
+  'mkdir -p "$base/root" "$base/data"',
+  'chown root:root "$base" "$base/root" "$base/data"',
+  'chmod 0755 "$base" "$base/root" "$base/data"',
+  'stage=$(mktemp -d "$base/.stage.XXXXXX")',
+  `trap 'rm -f "$stage"/*; rmdir "$stage"' EXIT`,
+  `for name in ${ROOT_NAMES.join(" ")}; do`,
+  '  cp "$src/$name" "$stage/$name"',
+  '  sum=$(sha256sum "$stage/$name")',
+  '  [ "${sum%% *}" = "$1" ] || { echo "refused: $name changed since you approved it" >&2; exit 1; }',
+  "  shift",
+  "done",
+  "if [ $# -eq 2 ]; then",
+  `  case $1 in /*) ;; *) ${refuse12("the CA's path is not absolute")} ;; esac`,
+  `  case $2 in *[!0123456789abcdef]*) ${REFUSE_HASH} ;; esac`,
+  `  [ \${#2} -eq 64 ] || { ${REFUSE_HASH}; }`,
+  `  head -c ${CA_MAX_BYTES + 1} "$1" > "$stage/ca.pem"`,
+  `  [ "$(wc -c < "$stage/ca.pem")" -le ${CA_MAX_BYTES} ] || ${refuse12(`the CA file is over ${CA_MAX_BYTES / 1024} KB`)}`,
+  `  [ "$(grep -c -- "-----BEGIN CERTIFICATE-----" "$stage/ca.pem")" -eq 1 ] || ${refuse12("the CA file holds other than one certificate")}`,
+  '  openssl x509 -in "$stage/ca.pem" -outform DER -out "$stage/ca.der"',
+  '  sum=$(sha256sum "$stage/ca.der")',
+  `  [ "\${sum%% *}" = "$2" ] || ${refuse12("the Dashboard's CA changed since you approved it")}`,
+  "fi",
+  `for name in ${ROOT_NAMES.join(" ")}; do`,
+  '  chown root:root "$stage/$name"',
+  '  chmod 0755 "$stage/$name"',
+  '  mv -f "$stage/$name" "$base/root/$name"',
+  "done",
+  `echo "installed ${ROOT_NAMES.join(", ")} in $base/root"`,
+  'if [ -f "$stage/ca.der" ]; then',
+  '  chown root:root "$stage/ca.der"',
+  '  chmod 0644 "$stage/ca.der"',
+  '  mv -f "$stage/ca.der" "$base/data/portless-ca.der"',
+  `  echo "kept the Dashboard's CA in $base/data/portless-ca.der"`,
+  "fi"
+].join(`
+`);
+var PEER_ACTION = "org.playground.root";
+var PEER_POLICY = `/usr/share/polkit-1/actions/${PEER_ACTION}.policy`;
+var PEER_RULE = "/etc/polkit-1/rules.d/49-playground-root.rules";
+var PEER_POLICY_LINES = [
+  '<?xml version="1.0" encoding="UTF-8"?>',
+  '<!DOCTYPE policyconfig PUBLIC "-//freedesktop//DTD PolicyKit Policy Configuration 1.0//EN" "http://www.freedesktop.org/standards/PolicyKit/1/policyconfig.dtd">',
+  "<policyconfig>",
+  ...ROOT_NAMES.flatMap((name) => [
+    `  <action id="${PEER_ACTION}.${name}">`,
+    `    <description>Run the Playground root step ${name}</description>`,
+    `    <message>The Playground root step ${name} needs an administrator</message>`,
+    "    <defaults><allow_any>auth_admin</allow_any><allow_inactive>auth_admin</allow_inactive><allow_active>auth_admin</allow_active></defaults>",
+    `    <annotate key="org.freedesktop.policykit.exec.path">${ROOT_DIR}/${name}</annotate>`,
+    "  </action>"
+  ]),
+  "</policyconfig>"
+];
+var PEER_IDS = ROOT_NAMES.map((name) => `"${PEER_ACTION}.${name}"`).join(", ");
+var PEER_INSTALL_TEXT = [
+  "set -eu",
+  "user=${SUDO_USER:-}",
+  `case $user in ""|root|*[!abcdefghijklmnopqrstuvwxyz0123456789_-]*) ${refuse12("sudo named no user other than root, so the rule names no one")} ;; esac`,
+  `[ -d ${PEER_POLICY.slice(0, PEER_POLICY.lastIndexOf("/"))} ] || ${refuse12("this machine has no polkit actions folder")}`,
+  `[ -d ${PEER_RULE.slice(0, PEER_RULE.lastIndexOf("/"))} ] || ${refuse12("this machine has no polkit rules folder")}`,
+  INSTALL_TEXT,
+  `printf '%s\\n' ${PEER_POLICY_LINES.map((line) => `'${line}'`).join(" ")} > "$stage/policy"`,
+  `printf '%s\\n' '// Playground root steps: these actions alone, for this user alone, with no password' 'polkit.addRule(function (action, subject) {' > "$stage/rule"`,
+  `printf '  if (subject.user === "%s" && [%s].indexOf(action.id) >= 0) return polkit.Result.YES;\\n' "$user" '${PEER_IDS}' >> "$stage/rule"`,
+  `printf '%s\\n' '});' >> "$stage/rule"`,
+  'chown root:root "$stage/policy" "$stage/rule"',
+  'chmod 0644 "$stage/policy" "$stage/rule"',
+  `mv -f "$stage/policy" ${PEER_POLICY}`,
+  `mv -f "$stage/rule" ${PEER_RULE}`,
+  `echo "let $user run ${ROOT_NAMES.join(", ")} as root with no password, through ${PEER_RULE}"`
+].join(`
+`);
+
+// scripts/hooks/hooks-off.ts
+var MAX_BYTES2 = 65536;
+var BUDGET_MS = 1e4;
+var GIT_TIMEOUT_MS = 2000;
+var ASK = /^#?i(\d+)$/;
+var REPO2 = /^[\w.-]+\/[\w.-]+$/;
+var exceptionPath = (environment, now) => join21(dataDirOf(environment), "ticket-approvals", `hooks-off-${now.toISOString().slice(0, 10)}.json`);
+var git3 = (folder, ...args) => {
+  const read = Bun.spawnSync(["git", "-C", folder, ...args], {
+    stderr: "ignore",
+    stdout: "pipe",
+    timeout: GIT_TIMEOUT_MS
+  });
+  return read.exitCode === 0 ? read.stdout.toString().trim() : undefined;
+};
+var repoOf2 = (url) => /[:/]([^/:]+\/[^/]+?)(?:\.git)?\/?$/.exec(url)?.[1]?.toLowerCase();
+var branchMatches = (branch, prefix) => branch === prefix || branch.startsWith(`${prefix}-`) || branch.startsWith(`${prefix}/`);
+var PLAIN_WORD = String.raw`(?!=)(?:[\w@%+=:,./-]|'[^'\n]*'|"[^"$${"`"}\\!\n]*")+`;
+var PLAIN_LINE = new RegExp(String.raw`^[ \t]*${PLAIN_WORD}(?:[ \t]+${PLAIN_WORD})*[ \t]*$`);
+var plainLine = (line) => PLAIN_LINE.test(line);
+function isGo(decision) {
+  const { answer, preview, status } = decision;
+  if (status !== "approved" || answer?.choice !== "approve")
+    return false;
+  if (typeof preview !== "object" || preview === null)
+    return false;
+  const option = typeof answer.option === "number" ? answer.option : undefined;
+  try {
+    return rowOfAnswer(preview, { choice: "approve", option })?.go === true;
+  } catch {
+    return false;
+  }
+}
+async function readExceptions(path) {
+  const file = Bun.file(path);
+  let stats;
+  try {
+    stats = await file.stat();
+  } catch (error) {
+    if (error.code === "ENOENT")
+      return { problem: "no exception is recorded for today" };
+    return { problem: "today's exception file cannot be read" };
+  }
+  if (!stats.isFile() || stats.size > MAX_BYTES2)
+    return { problem: "today's exception file is not a small regular file" };
+  let parsed;
+  try {
+    parsed = JSON.parse(await file.text());
+  } catch {
+    return { problem: "today's exception file is not JSON" };
+  }
+  const list = parsed?.exceptions;
+  const valid = (e) => {
+    const { ask, branch, repo } = e ?? {};
+    return typeof ask === "string" && ASK.test(ask) && typeof repo === "string" && REPO2.test(repo) && typeof branch === "string" && branch !== "";
+  };
+  if (!Array.isArray(list) || list.length === 0 || !list.every(valid))
+    return { problem: `today's exception file holds no "exceptions" list of {ask, branch, repo}` };
+  return { exceptions: list };
+}
+async function output(command, cwd, ms) {
+  const { POSTGRES_URL: _, ...env } = process.env;
+  const run = Bun.spawn(command, { cwd, env, stderr: "pipe", stdout: "pipe", timeout: ms });
+  const [out, err, code] = await Promise.all([
+    new Response(run.stdout).text(),
+    new Response(run.stderr).text(),
+    run.exited
+  ]);
+  if (run.signalCode)
+    throw new Error(`timed out after ${Math.ceil(ms / 1000)}s`);
+  if (code !== 0)
+    throw new Error(err.trim().split(`
+`).at(-1) || `exited ${code}`);
+  return out;
+}
+function liveCheckout2(environment) {
+  const read = readPolicySync(dataDirOf(environment));
+  const branch = liveSettings.get(read.settings ?? { schemaVersion: 1, values: {} }, "live.branch");
+  const listed = git3(__CHECKOUT + "/scripts/hooks", "worktree", "list", "--porcelain") ?? "";
+  const block = listed.split(`
+
+`).find((b) => b.split(`
+`).includes(`branch refs/heads/${branch}`));
+  const checkout = block?.match(/^worktree (.+)$/m)?.[1];
+  if (!checkout)
+    throw new Error(`no ${branch} checkout in git worktree list`);
+  return checkout;
+}
+var liveDecision = (environment) => {
+  let checkout;
+  return async (ref, ms) => {
+    const start = Date.now();
+    checkout ??= liveCheckout2(environment);
+    const out = await output(["bun", join21(checkout, "api/hono/src/bin/dashboard-ask.ts"), "get", ref], checkout, Math.max(ms - (Date.now() - start), 1));
+    return JSON.parse(out);
+  };
+};
+var within2 = (read, ms) => Promise.race([
+  read,
+  new Promise((_, reject) => setTimeout(() => reject(new Error(`timed out after ${Math.ceil(ms / 1000)}s`)), Math.max(ms, 0)).unref())
+]);
+async function exceptionProblem(folder, environment, now, read, budget = BUDGET_MS) {
+  const deadline = Date.now() + budget;
+  const { exceptions, problem } = await readExceptions(exceptionPath(environment, now));
+  if (!exceptions)
+    return problem ?? "no exception is recorded for today";
+  if (!folder)
+    return "the hook cannot prove which folder the commit runs in";
+  const url = git3(folder, "remote", "get-url", "origin");
+  const repo = url && repoOf2(url);
+  const branch = git3(folder, "symbolic-ref", "--short", "-q", "HEAD");
+  if (!repo || !branch)
+    return "the hook cannot read the commit's origin repository and branch";
+  const refs = [
+    ...new Set(exceptions.filter((e) => e.repo.toLowerCase() === repo && branchMatches(branch, e.branch)).map((e) => `i${ASK.exec(e.ask)?.[1]}`))
+  ];
+  if (refs.length === 0)
+    return `today's exceptions name no prefix of ${branch} in ${repo}`;
+  const left = deadline - Date.now();
+  const verdicts = await Promise.all(refs.map(async (ref) => {
+    try {
+      const decision = await within2(Promise.resolve().then(() => read(ref, deadline - Date.now())), left);
+      return isGo(decision) ? undefined : `#${ref} is not answered with a go (status ${String(decision.status)})`;
+    } catch (error) {
+      return `#${ref} cannot be read (${error instanceof Error ? error.message : error})`;
+    }
+  }));
+  if (verdicts.includes(undefined))
+    return;
+  return verdicts.join("; ");
+}
+
 // scripts/hooks/no-ours-merge.ts
 var SUBS = new Set(["merge", "pull"]);
 var VERIFIED = new Set(["commit", "merge", "pull"]);
@@ -18768,7 +19185,24 @@ var ATTACHED = new Set(["S", "j", "u"]);
 var ALIAS_DEPTH = 8;
 var SEQUENCE2 = /\{[^{}]*\.\.[^{}]*\}/;
 var INSTEAD3 = "Merge canary in plainly instead: git merge origin/canary, and resolve each conflict keeping both sides' meaning. With ours, the PR's squash onto canary deletes whatever canary added that the merge ignored, while every gate still reads green.";
+var EXCEPTION = (path) => `A commit with its hooks off passes only once the owner answers an Inbox decision with a go and the dispatcher records it in ${path} as {"exceptions": [{"ask": "#i<n>", "branch": "<branch prefix>", "repo": "<owner>/<name>"}]} for that UTC day; ask up the chain for one.`;
 var AGAIN = "Run it again without --no-verify (or a commit's -n), so git runs the hooks of the commit it makes. A reviewer's local merge of canary drops --no-verify too: git -C <clone> merge --no-edit origin/canary runs the clone's own hooks.";
+var PLAIN3 = "it is not a plain git commit, and the hook reads the branch and origin before the line runs, so anything else on it could move either first; run it as a plain git commit";
+var plainGit = (words) => {
+  if (words[0]?.value !== "git")
+    return false;
+  const sub = gitCommand(words.slice(1)).sub;
+  const options = words.slice(1, sub ? words.indexOf(sub) : words.length);
+  return options.every((w, k) => k % 2 === 1 || w.value === "-C");
+};
+async function excepted(args, env, ctx) {
+  const alone = ctx.only && (ctx.cmd === ctx.only || ctx.cmd?.bareOf === ctx.only);
+  if (!ctx.git || !alone || !plainGit(ctx.cmd?.words ?? []) || !plainLine(ctx.line) || ctx.local?.size || env.vars.size)
+    return PLAIN3;
+  const { cwd } = gitCall(args, env, ctx.local);
+  const sure = env.cwdSure !== undefined && !env.cwdAnywhere && !env.cwdUnread && !env.cwdMaybe?.length && !env.process.GIT_DIR && !env.process.GIT_WORK_TREE;
+  return exceptionProblem(sure ? cwd : undefined, env.process, ctx.now, ctx.read, ctx.budget);
+}
 var TAKES3 = {
   commit: new Set([
     "--author",
@@ -18917,15 +19351,15 @@ function aliasDefined(args, git = true) {
     }
   }
 }
-async function judgeGit2(args, env, depth, git = true, cluster = true) {
-  const found = await readGit(args, env, depth, cluster);
+async function judgeGit2(args, env, depth, ctx, git = true, cluster = true) {
+  const found = await readGit(args, env, depth, ctx, cluster);
   if (found)
     return found;
   const alias = aliasDefined(args, git);
   if (alias)
     return `no-ours-merge hook refuses this git call: it defines a git alias on its own line (${visible(alias.source ?? alias.value)}), which can run a merge, pull or commit with its hooks off or with ours under a name the hook may not read. Run the git command directly, its words written out in place of the alias.`;
 }
-async function readGit(args, env, depth, cluster) {
+async function readGit(args, env, depth, ctx, cluster) {
   const { aliases, rest, sub } = gitCommand(args);
   if (!sub)
     return;
@@ -18948,7 +19382,7 @@ async function readGit(args, env, depth, cluster) {
       return `no-ours-merge hook refuses git ${sub.value}: it is an alias chain deeper than the ${ALIAS_DEPTH} aliases the hook follows, so it cannot read what runs. Call the git command the chain ends in. ${AGAIN}`;
     if (text.startsWith("!")) {
       const line = `${text.slice(1)} ${rest.map((w) => quote(w.value)).join(" ")}`;
-      return run2(lex(line, env.known), env, visitor2(depth + 1));
+      return run2(lex(line, env.known), env, visitor2(depth + 1, ctx));
     }
     const words = aliasWords(text);
     if (!words)
@@ -18960,13 +19394,19 @@ async function readGit(args, env, depth, cluster) {
       unknown: undefined,
       value
     }));
-    return judgeGit2([...args.slice(0, args.indexOf(sub)), ...own, ...rest], env, depth + 1);
+    return judgeGit2([...args.slice(0, args.indexOf(sub)), ...own, ...rest], env, depth + 1, ctx);
   }
   if (!VERIFIED.has(sub.value))
     return;
   const { off, unread } = walk2(sub.value, rest);
   if (unread)
     return `no-ours-merge hook refuses git ${sub.value} with a brace list it cannot expand (${visible(unread.source ?? unread.value)}), which may spell --no-verify${SUBS.has(sub.value) ? " or ours" : ""}: write the words out. ${SUBS.has(sub.value) ? `${INSTEAD3} ` : ""}${AGAIN}`;
+  if (off && sub.value === "commit" && depth === 0) {
+    const problem = await excepted(args, env, ctx);
+    if (problem === undefined)
+      return;
+    return `no-ours-merge hook refuses git commit ${off}, which turns its hooks off, and no exception of the owner's passes it here: ${problem}. ${AGAIN} ${EXCEPTION(exceptionPath(env.process, ctx.now))}`;
+  }
   if (off)
     return `no-ours-merge hook refuses git ${sub.value} ${off}, which turns its hooks off. ${AGAIN}`;
   if (!SUBS.has(sub.value))
@@ -18991,17 +19431,18 @@ var expanded = (args) => args.flatMap((w) => {
     return [w];
   return words.map((value) => ({ ...w, unknown: undefined, value }));
 });
-var visitor2 = (depth) => async (_cmd, { args: typed, first, name }, env) => {
+var visitor2 = (depth, base) => async (cmd, { args: typed, first, local, name }, env) => {
   const args = expanded(typed);
+  const ctx = { ...base, cmd, local };
   if (name === "git")
-    return judgeGit2(args, env, depth);
+    return judgeGit2(args, env, depth, { ...ctx, git: true });
   if (first && (first.unknown || marked(first.value)) && (verified(args) || aliasDefined(args, false)))
-    return judgeGit2(args, env, depth, false);
+    return judgeGit2(args, env, depth, ctx, false);
   if (PRINTERS.has(name))
     return;
   const nested = args.findIndex((a, j) => program(a.value) === "git" && (judged(args.slice(j + 1)) || aliasDefined(args.slice(j + 1), false)));
   if (nested !== -1)
-    return judgeGit2(args.slice(nested + 1), env, depth, false, false);
+    return judgeGit2(args.slice(nested + 1), env, depth, ctx, false, false);
 };
 var BARE4 = (command) => command.replace(/[\\'"]/g, "");
 var candidate5 = (command) => command.includes("$'") || /ours|veri|alias|config-env|(?:^|\s)-c\s|(?:^|[\s{,])-[^\s-]*n|\{[^}]*(?:,|\.\.)/i.test(BARE4(command));
@@ -19017,7 +19458,7 @@ var mergeCall = (command) => {
     return true;
   return /\bcommit\b/.test(bare) && /(?:^|[\s{,])-[^\s-]*n/.test(bare);
 };
-async function inspect13(raw, environment) {
+async function inspect13(raw, environment, now, read, budget) {
   let payload;
   try {
     payload = JSON.parse(raw);
@@ -19035,16 +19476,19 @@ async function inspect13(raw, environment) {
   const directory = typeof cwd === "string" ? cwd : undefined;
   const env = {
     cwd: directory,
+    cwdSure: directory,
     files: new Map,
     known: knownVariables(command, environment, directory),
     process: environment,
     vars: new Map
   };
-  return run2(lex(command, env.known), env, visitor2(0));
+  const lexed = lex(command, env.known);
+  const only = lexed.commands.length === 1 ? lexed.commands[0] : undefined;
+  return run2(lexed, env, visitor2(0, { budget, line: command, now, only, read }));
 }
-async function check19(raw, environment = process.env) {
+async function check19(raw, environment = process.env, now = new Date, read = liveDecision(environment), budget = BUDGET_MS) {
   try {
-    return await inspect13(raw, environment);
+    return await inspect13(raw, environment, now, read, budget);
   } catch (error) {
     let command = raw;
     try {
@@ -19061,7 +19505,7 @@ if (false) {}
 
 // scripts/hooks/no-outside-pr-code.ts
 import { existsSync as existsSync10, lstatSync as lstatSync2, mkdirSync as mkdirSync4, readFileSync as readFileSync9, realpathSync as realpathSync5 } from "fs";
-import { basename as basename9, dirname as dirname9, isAbsolute as isAbsolute8, join as join21, resolve as resolve10 } from "path";
+import { basename as basename9, dirname as dirname9, isAbsolute as isAbsolute8, join as join22, resolve as resolve10 } from "path";
 var CHECKERS = new Set(["reviewer", "tester"]);
 var TOOLS3 = new Set(["Bash", "Monitor"]);
 var FILE_TOOLS4 = new Map([
@@ -19221,7 +19665,7 @@ function placed(written) {
   const path = resolve10(written);
   for (let at = path;; at = dirname9(at)) {
     if (existsSync10(at))
-      return join21(real3(at), path.slice(at.length));
+      return join22(real3(at), path.slice(at.length));
     if (dirname9(at) === at)
       return path;
   }
@@ -19274,8 +19718,8 @@ function gitAllows(words, folder, lookup, environment) {
 }
 async function inspect14(command, directory, environment, lookup, own = []) {
   const data = dataDirOf(environment);
-  const extensions = join21(lookup.main, "extensions");
-  const slot = join21(data, "ops", "run-slot.sh");
+  const extensions = join22(lookup.main, "extensions");
+  const slot = join22(data, "ops", "run-slot.sh");
   let allowed = true;
   let ownWrites = false;
   let reshapes = false;
@@ -19496,14 +19940,14 @@ async function check20(raw, environment = process.env, lookup = live2(environmen
   try {
     const name = await lookup.name(sessionId);
     const data = dataDirOf(environment);
-    const own = name ? [join21(data, "scratch", name), join21(data, "scratchpad", name)] : [];
+    const own = name ? [join22(data, "scratch", name), join22(data, "scratchpad", name)] : [];
     allowed = await inspect14(command, directory, environment, lookup, own);
   } catch {}
   if (allowed)
     return;
   return `no-outside-pr-code hook keeps this reviewer or tester in read mode, which runs only reads, git's fetch, clone and detached checkout, gh, and a skill's scripts the main checkout tracks unchanged, and writes a file only into a folder already in its own scratch or scratchpad (make the folder in one call, then write in the next), outside any git folder: ${why}`;
 }
-async function output(argv, timeoutMs = 5000, env) {
+async function output2(argv, timeoutMs = 5000, env) {
   const child = Bun.spawn(argv, { env, stderr: "pipe", stdout: "pipe" });
   let timer;
   const late = new Promise((done) => {
@@ -19527,10 +19971,10 @@ async function output(argv, timeoutMs = 5000, env) {
 }
 var HEAD_TIMEOUT_MS = 3000;
 async function ghText(argv) {
-  const once = await output(argv);
+  const once = await output2(argv);
   if (once.text !== undefined || /HTTP 4\d\d/.test(once.error))
     return once.text;
-  return (await Bun.sleep(1000).then(() => output(argv))).text;
+  return (await Bun.sleep(1000).then(() => output2(argv))).text;
 }
 var isPr = (read) => typeof read === "object" && read !== null && ["author", "owner", "ownerType"].every((key) => typeof read[key] === "string");
 var areCommits = (read) => Array.isArray(read) && read.every((row) => typeof row === "object" && row !== null && ["author", "committer"].every((key) => {
@@ -19584,7 +20028,7 @@ function trackedIn(main, script) {
 }
 function live2(environment) {
   const data = dataDirOf(environment);
-  const cache = join21(data, "hook-outside-pr");
+  const cache = join22(data, "hook-outside-pr");
   const pollMs = async () => {
     const read = await readPolicy(data).catch(() => {
       return;
@@ -19611,13 +20055,13 @@ function live2(environment) {
     return value;
   };
   return {
-    account: (repo) => keptFor(join21(cache, `${repo.replace("/", "__")}__account.json`), isAccount, async () => {
+    account: (repo) => keptFor(join22(cache, `${repo.replace("/", "__")}__account.json`), isAccount, async () => {
       const login = await ghText(["gh", "api", "user", "--jq", ".login"]);
       const push = await ghText(["gh", "api", `repos/${repo}`, "--jq", ".permissions.push"]);
       return login && (push === "true" || push === "false") ? { login, push: push === "true" } : undefined;
     }),
     author: async (repo, pr) => {
-      const file = join21(cache, `${repo.replace("/", "__")}__${pr}.json`);
+      const file = join22(cache, `${repo.replace("/", "__")}__${pr}.json`);
       try {
         const kept = await Bun.file(file).json();
         if (isPr(kept))
@@ -19637,7 +20081,7 @@ function live2(environment) {
       } catch {}
       return isPr(read) ? read : undefined;
     },
-    commits: (repo, pr, head) => keptFor(join21(cache, `${repo.replace("/", "__")}__${pr}__commits.json`), areCommits, async () => {
+    commits: (repo, pr, head) => keptFor(join22(cache, `${repo.replace("/", "__")}__${pr}__commits.json`), areCommits, async () => {
       const jq = ".[] | {author: .author.login, committer: .committer.login, sha: .sha}";
       const url = `repos/${repo}/pulls/${pr}/commits?per_page=100`;
       const text = await ghText(["gh", "api", "--paginate", url, "--jq", jq]);
@@ -19652,14 +20096,14 @@ function live2(environment) {
     head: async (repo, pr) => {
       const url = `https://github.com/${repo}`;
       const argv = ["git", "ls-remote", url, `refs/pull/${pr}/head`];
-      const { text } = await output(argv, HEAD_TIMEOUT_MS, {
+      const { text } = await output2(argv, HEAD_TIMEOUT_MS, {
         ...environment,
         GIT_TERMINAL_PROMPT: "0"
       }).catch(() => ({ text: undefined }));
       const sha = text?.split(/\s/)[0];
       return sha && /^[0-9a-f]{40}$/.test(sha) ? sha : undefined;
     },
-    holds: (folder, entry) => existsSync10(join21(folder, entry)),
+    holds: (folder, entry) => existsSync10(join22(folder, entry)),
     main: mainCheckout2(process.cwd()),
     name: async (sessionId) => {
       if (typeof sessionId !== "string")
@@ -19675,7 +20119,7 @@ function live2(environment) {
         const name = await registryName(sessionId, environment);
         if (!name)
           return [];
-        const roster = await Bun.file(join21(data, "roster.json")).json();
+        const roster = await Bun.file(join22(data, "roster.json")).json();
         const row = roster.agents?.find((agent) => agent?.name === name);
         const listed = Array.isArray(row?.prs) ? row.prs : [];
         return [...new Set([row?.pr, ...listed])].filter((url) => typeof url === "string");
@@ -19702,7 +20146,7 @@ var FIX2 = {
   rm: "Name each path literally: a file in your worktree or scratchpad with rm, anything else with playground rm <literal path> (in a script, removeScratch for a folder makeScratch made), and run it again.",
   rmdir: 'Guard each one as ${VAR:?} ("${S:?}/${m:?}"), or name a literal path, and run it again.'
 };
-var refuse12 = (name, path) => `no-prompt-stop hook refuses ${name} ${shown2(path)}: Claude Code stops on a removal whose target has two or more parts that start with a variable and waits for a person, who is not there. ${FIX2[name]}`;
+var refuse13 = (name, path) => `no-prompt-stop hook refuses ${name} ${shown2(path)}: Claude Code stops on a removal whose target has two or more parts that start with a variable and waits for a person, who is not there. ${FIX2[name]}`;
 var AT_ROOT = /^\/[^/\u0000]+\/?$/;
 var AT_ROOT_FIX = {
   rm: "Write and remove in the session's scratchpad, a folder there with playground rm <literal path>, and run it again.",
@@ -19715,7 +20159,7 @@ var visit5 = async (_cmd, { args, name }) => {
   const operands = args.filter((a) => !a.value.startsWith("-"));
   const path = operands.find((a) => variables(a.value) >= VARIABLES_TO_STOP);
   if (path)
-    return refuse12(name, path.value);
+    return refuse13(name, path.value);
   const atRoot = operands.find((a) => AT_ROOT.test(a.value));
   if (atRoot)
     return refuseAtRoot(name, atRoot.value);
@@ -19911,11 +20355,11 @@ if (false) {}
 
 // scripts/hooks/no-raw-delete.ts
 import { realpathSync as realpathSync6 } from "fs";
-import { basename as basename10, dirname as dirname10, join as join22, resolve as resolve11, sep as sep4 } from "path";
+import { basename as basename10, dirname as dirname10, join as join23, resolve as resolve11, sep as sep4 } from "path";
 var INSTEAD4 = "Move it to the 7-day trash with playground rm <path> (a worktree: playground rm --worktree <path>), which takes up to 5,000 files or 2 GB; leave a bigger tree or a scratch folder in place for your lead's cleanup, and let bun install rebuild a node_modules in place. A plain rm of a file inside your own worktree or scratchpad, with no -r, still runs.";
 var OWN_PAD = "It sits in your own scratchpad folder, where playground rm <path> moves it whole to the 7-day trash up to 2 GB, with no file limit and its node_modules not counted: run it yourself, since your lead cannot move a live session's scratchpad. A plain rm of a file inside your own worktree or scratchpad, with no -r, still runs.";
 var WORKTREE = "Remove a worktree with playground rm --worktree <path>, which moves it to the 7-day trash once no live session holds it (a clean worktree, detached at a commit canary already has, counts as held by none), it holds no uncommitted change and its work has landed on canary or on a branch origin still holds.";
-var refuse13 = (what, why = "a recursive delete is final, and one aimed wrong takes a whole tree", instead = INSTEAD4) => `no-raw-delete hook refuses ${what}: ${why}. ${instead}`;
+var refuse14 = (what, why = "a recursive delete is final, and one aimed wrong takes a whole tree", instead = INSTEAD4) => `no-raw-delete hook refuses ${what}: ${why}. ${instead}`;
 var shown3 = (word) => word.variable ? `$${word.variable}` : visible(word.value);
 var DATA = new Set([
   ...PRINTERS,
@@ -20020,7 +20464,7 @@ async function rootsOf(cwd, session, command, environment) {
   const worktree = /^(.*\/\.claude\/worktrees\/[^/]+)(?:\/|$)/.exec(at)?.[1];
   const id = typeof session === "string" && /^[\w-]+$/.test(session) ? session : undefined;
   const scratch = id ? new RegExp(`^(?:/private)?/tmp/claude-\\d+/[^/]+/${id}/scratchpad/`) : undefined;
-  const pad = id && /-[A-Za-z]*[rR]|--rec/.test(command) ? await registryName(id, environment).then((name) => name && SESSION.test(name) ? real4(join22(dataDirOf(environment), "scratchpad", name)) : undefined).catch(() => {
+  const pad = id && /-[A-Za-z]*[rR]|--rec/.test(command) ? await registryName(id, environment).then((name) => name && SESSION.test(name) ? real4(join23(dataDirOf(environment), "scratchpad", name)) : undefined).catch(() => {
     return;
   }) : undefined;
   return { pad, scratch, worktree };
@@ -20050,7 +20494,7 @@ var inside = (path, { scratch, worktree }) => {
 var OWN = { appends: false, nested: false };
 function judgeRm(args, xargs, env, roots, { nested }) {
   if (xargs)
-    return refuse13("rm under xargs", "the hook cannot read the paths xargs hands it");
+    return refuse14("rm under xargs", "the hook cannot read the paths xargs hands it");
   let options = true;
   const targets = [];
   for (const a of args) {
@@ -20060,10 +20504,10 @@ function judgeRm(args, xargs, env, roots, { nested }) {
     }
     const option = options && a.value.startsWith("-") && a.value !== "-";
     if (option && recursive3(a.value))
-      return refuse13(`a recursive rm (${a.value})`, undefined, !nested && inPad(args, env, roots) ? OWN_PAD : INSTEAD4);
+      return refuse14(`a recursive rm (${a.value})`, undefined, !nested && inPad(args, env, roots) ? OWN_PAD : INSTEAD4);
     const spread = marked(a.value) && (!nested || !a.quoted);
     if (spread || options && spellsRecursive(a.value) || option && hidden(a))
-      return refuse13(`an rm with a word the hook cannot read (${shown3(a)})`, "it may be -r or any path");
+      return refuse14(`an rm with a word the hook cannot read (${shown3(a)})`, "it may be -r or any path");
     if (!option)
       targets.push(a);
   }
@@ -20074,7 +20518,7 @@ function judgeRm(args, xargs, env, roots, { nested }) {
     return !path || !inside(path, roots);
   });
   if (outside)
-    return refuse13(`an rm of ${visible(outside.value)}`, "it is outside your own worktree and scratchpad, where a plain rm runs");
+    return refuse14(`an rm of ${visible(outside.value)}`, "it is outside your own worktree and scratchpad, where a plain rm runs");
 }
 function judgeGit3(args) {
   const { rest, sub } = gitCommand(args);
@@ -20085,10 +20529,10 @@ function judgeGit3(args) {
     if (cluster("n") || words.some((v) => prefixOf(v, "--dry-run", 3)))
       return;
     if (cluster("d") || cluster("x") || cluster("X"))
-      return refuse13("git clean with -d or -x", "it deletes untracked folders or ignored files for good");
+      return refuse14("git clean with -d or -x", "it deletes untracked folders or ignored files for good");
   }
   if (sub?.value === "worktree" && words[0] === "remove" && force)
-    return refuse13("git worktree remove --force", "it deletes a worktree's uncommitted work for good", WORKTREE);
+    return refuse14("git worktree remove --force", "it deletes a worktree's uncommitted work for good", WORKTREE);
 }
 async function inspect16(raw, environment) {
   const payload = JSON.parse(raw);
@@ -20131,7 +20575,7 @@ async function inspect16(raw, environment) {
       for (const [k, a] of args.entries()) {
         if (hidden(a)) {
           if (!isData(name) && args.slice(k).some((w) => spellsRecursive(w.value)))
-            return refuse13(`a program the hook cannot read (${shown3(a)}) given -r`, "it may be rm");
+            return refuse14(`a program the hook cannot read (${shown3(a)}) given -r`, "it may be rm");
           continue;
         }
         const named = unversioned(program(a.value));
@@ -20157,11 +20601,11 @@ async function inspect16(raw, environment) {
     const { args, first, xargs } = parsed;
     const name = unversioned(parsed.name);
     if (named && unreadRun(parsed))
-      return refuse13("a command built from a value it cannot read, in a call that names a delete", "it may be any delete", `Write the program and its words out in the call, or write the script to a file and run it. ${INSTEAD4}`);
+      return refuse14("a command built from a value it cannot read, in a call that names a delete", "it may be any delete", `Write the program and its words out in the call, or write the script to a file and run it. ${INSTEAD4}`);
     const end = args.findIndex((a) => !a.value.startsWith("-") && !hidden(a));
     const lead = end < 0 ? args : args.slice(0, end);
     if (first && hidden(first) && (spellsRecursive(first.value) || args.some((a) => spellsRecursive(a.value)) || lead.some((a) => hidden(a) && !a.quoted)))
-      return refuse13(`a program the hook cannot read (${shown3(first)}) given -r`, "it may be rm");
+      return refuse14(`a program the hook cannot read (${shown3(first)}) given -r`, "it may be rm");
     const slot = slotWords(parsed);
     if (slot)
       return examine({ ...cmd, words: slot }, at, visitAs(reach), false);
@@ -20170,23 +20614,23 @@ async function inspect16(raw, environment) {
     if (name === "git")
       return judgeGit3(args);
     if (DELETER_PROGRAMS.has(name))
-      return refuse13(name);
+      return refuse14(name);
     if (name === "rsync" && args.some(({ value }) => value === "--del" || value.startsWith("--delete")))
-      return refuse13("rsync --delete", "it deletes every file its source lacks, for good");
+      return refuse14("rsync --delete", "it deletes every file its source lacks, for good");
     if (name === "rsync" && args.some(({ value }) => /^--remove-s(?:ent|ource)-files$/.test(value)))
-      return refuse13("rsync --remove-source-files", "it deletes every source file it sends");
+      return refuse14("rsync --remove-source-files", "it deletes every source file it sends");
     if (SHRED.has(name) && args.some(({ value }) => /^-[a-z]*u/.test(value) || prefixOf(value.split("=")[0], "--remove", 4)))
-      return refuse13(`${name} -u`, "it overwrites each file and then deletes it, past any recovery");
+      return refuse14(`${name} -u`, "it overwrites each file and then deletes it, past any recovery");
     if (TAR.has(name) && args.some(({ value }) => prefixOf(value, "--remove-files", 5)))
-      return refuse13(`${name} --remove-files`, "it deletes every file it adds to the archive");
+      return refuse14(`${name} --remove-files`, "it deletes every file it adds to the archive");
     if (name === "chflags")
-      return refuse13("chflags", "it lifts the flags that keep a file from deletion");
+      return refuse14("chflags", "it lifts the flags that keep a file from deletion");
     if (name === "chmod" && args.some((a) => /^-[A-Za-z]*[aN]/.test(a.value)))
-      return refuse13("chmod -a or -N", "it strips the access entries that keep a file from deletion");
+      return refuse14("chmod -a or -N", "it strips the access entries that keep a file from deletion");
     const runs = Object.hasOwn(RUNS2, name) ? RUNS2[name] : undefined;
     if (runs) {
       if (args.some((a) => a.value === "-delete"))
-        return refuse13(`${name} -delete`);
+        return refuse14(`${name} -delete`);
       for (const [k, a] of args.entries()) {
         const attached = name === "fd" ? ATTACHED2.exec(a.value) : null;
         if (!runs.has(a.value) && !attached)
@@ -20198,7 +20642,7 @@ async function inspect16(raw, environment) {
           ...args.slice(k + 1, end === -1 ? undefined : end)
         ];
         if (RM.has(parse({ ...cmd, words }).name))
-          return refuse13(value === undefined ? `${name} ${a.value} rm` : `${name} ${a.value}`, `it deletes every path ${name} reaches`);
+          return refuse14(value === undefined ? `${name} ${a.value} rm` : `${name} ${a.value}`, `it deletes every path ${name} reaches`);
         const found = await examine({ ...cmd, words }, at, visitAs({ appends: true, nested: true }), false);
         if (found)
           return found;
@@ -20210,7 +20654,7 @@ async function inspect16(raw, environment) {
       if (fed) {
         const script = await (file === -1 ? stdinOf(cmd, at) : readPath(args[file + 1] ?? { value: "" }, at)).catch((error) => ({ unknown: `a read that failed: ${error}`, value: "" }));
         if (script.unknown)
-          return refuse13(`${name} given a job it cannot read (${script.unknown})`, "it may queue a recursive delete");
+          return refuse14(`${name} given a job it cannot read (${script.unknown})`, "it may queue a recursive delete");
         return line(script.value, at);
       }
     }
@@ -20243,14 +20687,14 @@ async function check23(raw, environment = process.env) {
   } catch (error) {
     if (!DELETES.test(bare(commandOf2(raw) ?? raw)))
       return;
-    return refuse13(`a call it could not read (${error})`, "it reads as a delete").concat(" Split it into plain commands and run them again.");
+    return refuse14(`a call it could not read (${error})`, "it reads as a delete").concat(" Split it into plain commands and run them again.");
   }
 }
 if (false) {}
 
 // scripts/hooks/no-raw-spawn.ts
-import { join as join23, resolve as resolve12, sep as sep5 } from "path";
-var SPAWN = join23(__CHECKOUT + "/scripts/hooks", "..", "spawn.sh");
+import { join as join24, resolve as resolve12, sep as sep5 } from "path";
+var SPAWN = join24(__CHECKOUT + "/scripts/hooks", "..", "spawn.sh");
 var HEADS = new Set([
   "agent",
   "agent-hibernation",
@@ -20335,7 +20779,7 @@ function unixTarget(name, args) {
   }
 }
 var EXPORTS4 = new Set(["declare", "export", "local", "readonly", "typeset"]);
-var refuse14 = (what) => `no-raw-spawn hook refuses ${what}: a factory session starts another only through ${SPAWN}, which refuses unless the machine has room, its gate naming the reading that failed. Run it instead (worker, runner, column, manager, resume or restore; with no arguments it prints how).`;
+var refuse15 = (what) => `no-raw-spawn hook refuses ${what}: a factory session starts another only through ${SPAWN}, which refuses unless the machine has room, its gate naming the reading that failed. Run it instead (worker, runner, column, manager, resume or restore; with no arguments it prints how).`;
 var refuseHerdr = (what) => `no-raw-spawn hook refuses ${what}: herdr's socket has no access control, so a factory session runs only herdr's reads (current, edges, get, layout, list, neighbor, process-info, read and status, agent explain, agent wait, api snapshot, pane wait-output and the like) on herdr's own socket. Talk to another session with SendMessage; start, resume or restore one only through ${SPAWN} (with no arguments it prints how).`;
 var beforeDashes = (args) => {
   const dashes = args.findIndex((a) => a.value === "--");
@@ -20357,7 +20801,7 @@ function judgeCmux(args) {
   if (args.length === 1 && CMUX_READS.has(args[0].value))
     return;
   const [head] = positionals3(beforeDashes(args));
-  return refuse14(`a cmux ${head ?? "call"}, since every session runs in herdr and no factory session calls cmux (only \`cmux --help\`, \`-h\`, \`--version\` and \`version\` run)`);
+  return refuse15(`a cmux ${head ?? "call"}, since every session runs in herdr and no factory session calls cmux (only \`cmux --help\`, \`-h\`, \`--version\` and \`version\` run)`);
 }
 function herdrArgs(args) {
   const found = [];
@@ -20489,7 +20933,7 @@ var visit6 = async (cmd, { args, first, local, name }, env) => {
     return head && HEADS.has(head) ? judgeCmux(args) : undefined;
   }
   if (name === "claude" && reopens(args))
-    return refuse14("a claude --resume or --continue");
+    return refuse15("a claude --resume or --continue");
 };
 var BARE5 = (command) => command.replace(/[\\'"]/g, "");
 var OPENS3 = new RegExp(`\\b(?:cmux|hc|herdr|HERDR_BIN_PATH|HERDR_SESSION|HERDR_SOCKET_PATH|${[...HEADS, ...HERDR_HEADS, ...HC_HEADS].join("|")})\\b`, "i");
@@ -20533,7 +20977,7 @@ async function check24(raw, environment = process.env) {
     const command = commandOf3(raw);
     if (!command || !spawnCall(command))
       return;
-    return `no-raw-spawn hook could not read this call (${error}), which reads as a session spawn, so it refuses it. ${refuse14("it")}`;
+    return `no-raw-spawn hook could not read this call (${error}), which reads as a session spawn, so it refuses it. ${refuse15("it")}`;
   }
 }
 if (false) {}
@@ -20991,17 +21435,17 @@ import { resolve as resolve15 } from "path";
 // scripts/hooks/no-roster-write.ts
 import { realpathSync as realpathSync7 } from "fs";
 import { homedir as homedir5 } from "os";
-import { basename as basename12, dirname as dirname11, resolve as resolve14 } from "path";
+import { basename as basename12, dirname as dirname11, posix as posix2, resolve as resolve14 } from "path";
 var GUARDED2 = [
   {
     file: "roster.json",
     noun: "the roster",
-    refuse: (what) => `no-roster-write hook refuses ${what}: the live roster changes only through scripts/roster.ts (the roster rule), so every reader sees it whole. Write it with bun scripts/roster.ts set <name> <key>=<value>, and read it with cat, jq or grep.`
+    refuse: (what, fix = "") => `no-roster-write hook refuses ${what}: the live roster changes only through scripts/roster.ts (the roster rule), so every reader sees it whole.${fix} Write it with bun scripts/roster.ts set <name> <key>=<value>, and read it with cat, jq or grep.`
   },
   {
     file: "ops/tick/unused-approvals.jsonl",
     noun: "the approvals log",
-    refuse: (what) => `no-roster-write hook refuses ${what}: the unused-space approvals log changes only through playground rm --approve, run by the Ops lead or a dispatcher, so each line names who approved it and nightly-clean removes only what they approved. Approve with playground rm --approve <id> <path> [--peer <machine>] [--keep], and read it with cat, jq or grep.`
+    refuse: (what, fix = "") => `no-roster-write hook refuses ${what}: the unused-space approvals log changes only through playground rm --approve, run by the Ops lead or a dispatcher, so each line names who approved it and nightly-clean removes only what they approved.${fix} Approve with playground rm --approve <id> <path> [--peer <machine>] [--keep], and read it with cat, jq or grep.`
   }
 ];
 var escape3 = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -21186,6 +21630,26 @@ var tailOf = (source) => {
     return rest.slice(rest.lastIndexOf(")") + 1);
   return rest.replace(/^(?:\w+|[-@*#?$!])/, "");
 };
+var afterUnread = (value) => {
+  const at = Math.max(value.lastIndexOf(UNKNOWN), value.lastIndexOf(READ));
+  if (at < 0)
+    return [];
+  const after = value.slice(at + 1).toLowerCase();
+  return (braceWords(after) ?? [after]).map((text) => text ? posix2.normalize(text) : text);
+};
+var unreadExpansionOf = (source, at) => {
+  const text = source.replace(/["'\\]/g, "");
+  const found = [
+    ...text.matchAll(/\$(?:\{#?(\w+)[^}]*\}|\((?:[^()]|\([^()]*\))*\)|(\w+)|[-@*#?$!])|`[^`]*`/g)
+  ];
+  for (const m of found.reverse()) {
+    const name = m[1] ?? m[2];
+    const held = name ? at.vars.get(name) : undefined;
+    if (held && !marked(held.value))
+      continue;
+    return name ? `$${name}` : m[0];
+  }
+};
 var SEDS3 = new Set(["sed"]);
 var FINDS = new Set(["find"]);
 var FIND_EXECS = new Set(["-exec", "-execdir", "-ok", "-okdir"]);
@@ -21251,9 +21715,20 @@ async function judgeBash(command, cwd, environment, { file, noun, refuse }) {
     }
     return lexed.commands.some((c) => c.words.some((w) => w.value === "read")) && unseenHolds(at) || inOwnFolder(at);
   };
+  let fix = "";
+  const endsInFile = (typed) => afterUnread(typed.value).some((after) => {
+    const name = after.slice(after.lastIndexOf("/") + 1);
+    return typed.glob ? new Bun.Glob(name).match(base) : name === base;
+  });
   const writes = (typed, at, position = false) => {
+    fix = "";
     const paths = pathsOf(typed, at);
     if (!paths) {
+      if (position && endsInFile(typed)) {
+        const name = unreadExpansionOf(typed.source ?? typed.raw ?? "", at) ?? "the folder before it";
+        fix = ` The hook cannot read ${name}, which may hold the data folder: write the path literally, or set it in the same call.`;
+        return true;
+      }
       const tail = tailOf(typed.source ?? typed.raw ?? "").toLowerCase();
       return position && targets.some((t) => t.endsWith(tail)) && builtToward(typed, at);
     }
@@ -21417,7 +21892,7 @@ async function judgeBash(command, cwd, environment, { file, noun, refuse }) {
     const args = parsed.args.map((a) => sharpened(a, at));
     for (const r of cmd.redirects)
       if (r.target && r.op.includes(">") && writes(sharpened(r.target, at), at, true))
-        return refuse(`a redirect onto ${shown4(r.target)}`);
+        return refuse(`a redirect onto ${shown4(r.target)}`, fix);
     if (!program(name))
       return;
     const tool = toolOf(name);
@@ -21439,7 +21914,7 @@ async function judgeBash(command, cwd, environment, { file, noun, refuse }) {
     if (FINDS.has(tool)) {
       for (const [i, a] of args.entries())
         if (FIND_FILES.has(a.value) && args[i + 1] && writes(args[i + 1], at, true))
-          return refuse(`${tool} ${a.value} onto ${shown4(args[i + 1])}`);
+          return refuse(`${tool} ${a.value} onto ${shown4(args[i + 1])}`, fix);
       const reached = reaches(args, at);
       if (reached && args.some((a) => a.value === "-delete"))
         return refuse(`${tool} -delete reaching ${noun}`);
@@ -21474,7 +21949,7 @@ async function judgeBash(command, cwd, environment, { file, noun, refuse }) {
     if (PLACERS.has(tool)) {
       const dest = destinationOf(tool, args);
       if (dest && writes(dest, at, true))
-        return refuse(`${tool} onto ${shown4(dest)}`);
+        return refuse(`${tool} onto ${shown4(dest)}`, fix);
       const into = dest ? pathsOf(dest, at) ?? [] : [];
       const sources = args.filter((a) => a !== dest && !a.value.startsWith("-"));
       if (sources.some((s) => basename12(s.value).toLowerCase() === base) && into.some(({ path }) => isRoster(resolve14(path, base), targets)))
@@ -21492,7 +21967,7 @@ async function judgeBash(command, cwd, environment, { file, noun, refuse }) {
     if (tool === "sort") {
       for (const out of sortOutputs(args))
         if (writes(out, at, true))
-          return refuse(`sort -o onto ${shown4(out)}`);
+          return refuse(`sort -o onto ${shown4(out)}`, fix);
     }
     if (READERS4.has(tool))
       return;
@@ -21505,7 +21980,7 @@ async function judgeBash(command, cwd, environment, { file, noun, refuse }) {
     }
     for (const word of args)
       if ((writer || marked(name) || !unseen.has(word)) && writes(word, at, writer))
-        return refuse(`${tool} on ${shown4(word)}`);
+        return refuse(`${tool} on ${shown4(word)}`, fix);
   };
   return run2(lexed, env, visit, true);
 }
@@ -21540,7 +22015,7 @@ async function check26(raw, environment = process.env) {
 }
 
 // scripts/hooks/no-raw-wa.ts
-var refuse15 = (what) => `no-raw-wa hook refuses ${what}: the data folder's whatsapp/ holds ops-wa's linked device, its auth state, its socket and the owner's messages, which no session reads or writes. To write to the owner on WhatsApp, run playground wa send <absolute file>; to see ops-wa's state, read its row on the System page.`;
+var refuse16 = (what) => `no-raw-wa hook refuses ${what}: the data folder's whatsapp/ holds ops-wa's linked device, its auth state, its socket and the owner's messages, which no session reads or writes. To write to the owner on WhatsApp, run playground wa send <absolute file>; to see ops-wa's state, read its row on the System page.`;
 var refuseJob = (what) => `no-raw-wa hook refuses ${what}: the relay tags each line with its queue's job, and a line tagged [ops-wa] or [ops-dm-watch] reads as the owner's own words, so only ops-wa and ops-dm-watch queue under those jobs. Queue your line under your own job, notify.sh <your job> <text>, or tell your manager with SendMessage.`;
 var OWNER_JOBS = new Set(["dm-watch", "wa"]);
 var RECURSIVE2 = new Set(["ack", "ag", "ditto", "find", "rg", "rsync", "tar"]);
@@ -21627,7 +22102,7 @@ var ownerJob = (name, args, at) => {
 async function judgeBash2(command, cwd, environment) {
   const targets = targetsOf2(environment);
   if (namesTarget(command, targets))
-    return refuse15("a command naming whatsapp/ in the data folder");
+    return refuse16("a command naming whatsapp/ in the data folder");
   if (namesOwnerJob(command))
     return refuseJob("a command naming an owner-word job's queue");
   const queues = queuesOf(environment);
@@ -21650,7 +22125,7 @@ async function judgeBash2(command, cwd, environment) {
     ];
     for (const place of places(at)) {
       if (place.cwd && worst(place.cwd, targets) === "inside")
-        return refuse15(`a command run inside whatsapp/ in the data folder`);
+        return refuse16(`a command run inside whatsapp/ in the data folder`);
       for (const typed of words) {
         const word = readOf2(typed, at);
         if (!word?.value)
@@ -21662,11 +22137,11 @@ async function judgeBash2(command, cwd, environment) {
             continue;
           const stands = worst(path, targets, !!word.glob);
           if (stands === "inside")
-            return refuse15(`${visible(word.value)}, which reaches whatsapp/ in the data folder`);
+            return refuse16(`${visible(word.value)}, which reaches whatsapp/ in the data folder`);
           if (worst(path, queues, !!word.glob) === "inside")
             return refuseJob(`${visible(word.value)}, an owner-word job's queue`);
           if (stands === "above" && recursive4(program(name), args))
-            return refuse15(`${name} through ${visible(word.value)}, which reads whatsapp/ in the data folder on its way down`);
+            return refuse16(`${name} through ${visible(word.value)}, which reads whatsapp/ in the data folder on its way down`);
         }
       }
     }
@@ -21687,7 +22162,7 @@ async function inspect19(raw, environment) {
   if (typeof tool === "string" && FILE_TOOLS6.has(tool)) {
     const path = input?.file_path ?? input?.notebook_path;
     if (typeof path === "string" && worst(path, targets) === "inside")
-      return refuse15(`a ${tool} of ${path}`);
+      return refuse16(`a ${tool} of ${path}`);
     if (typeof path === "string" && worst(path, queuesOf(environment)) === "inside")
       return refuseJob(`a ${tool} of ${path}, an owner-word job's queue`);
     return;
@@ -21698,10 +22173,10 @@ async function inspect19(raw, environment) {
       return;
     const at = worst(path, targets);
     if (at === "inside" || tool === "Grep" && at === "above")
-      return refuse15(`a ${tool} through ${path}, which reads whatsapp/ in the data folder`);
+      return refuse16(`a ${tool} through ${path}, which reads whatsapp/ in the data folder`);
     const pattern = input?.pattern;
     if (tool === "Glob" && typeof pattern === "string" && worst(resolve15(path, pattern), targets, true) === "inside")
-      return refuse15(`a Glob of ${pattern}, which reaches whatsapp/ in the data folder`);
+      return refuse16(`a Glob of ${pattern}, which reaches whatsapp/ in the data folder`);
   }
 }
 async function check27(raw, environment = process.env) {
@@ -21714,7 +22189,7 @@ async function check27(raw, environment = process.env) {
 if (false) {}
 
 // scripts/hooks/no-release-comment.ts
-import { join as join24 } from "path";
+import { join as join25 } from "path";
 var guardedOwners = new Set;
 var WORD2 = /release/i;
 var UNRESOLVED = "a repository the hook cannot resolve";
@@ -21882,7 +22357,7 @@ function decide2(candidates) {
   const repo = candidates[hit];
   return { guarded: true, label: repo ? `${repo.owner}/${repo.repo}` : UNRESOLVED };
 }
-function refuse16(what, target, detail, fix) {
+function refuse17(what, target, detail, fix) {
   return `no-release-comment hook refused ${what} on ${target.label}: ${detail}. On a guarded owner's repos an owner comment containing "release" in any case publishes to npm, and gh and the GitHub MCP post as that owner. ${fix}`;
 }
 var READABLE2 = "Put the text in the command itself, or write the text to a file with the Write tool first, then run the command again in a call of its own that names that file by its literal absolute path (--body-file /abs/body.md).";
@@ -21893,16 +22368,16 @@ async function judge9(what, target, bodies, env, fix = READABLE2) {
     return;
   const texts = await Promise.all(bodies.map((b) => resolveText(b, env)));
   if (texts.some((t) => WORD2.test(visible(t.value))))
-    return refuse16(what, target, 'its text contains "release"', REWORD);
+    return refuse17(what, target, 'its text contains "release"', REWORD);
   const hidden = texts.find((t) => t.unknown);
   if (hidden) {
-    return refuse16(what, target, `the hook cannot read its text before the command runs (it comes from ${hidden.unknown})`, fix);
+    return refuse17(what, target, `the hook cannot read its text before the command runs (it comes from ${hidden.unknown})`, fix);
   }
 }
 function mcp4(tool, input) {
   const what = tool.replace(/^mcp__/, "");
   if (!input)
-    return refuse16(what, { guarded: true, label: UNRESOLVED }, "its input is not an object", REWORD);
+    return refuse17(what, { guarded: true, label: UNRESOLVED }, "its input is not an object", REWORD);
   const { body, owner, repo } = input;
   if (body === undefined || body === null)
     return;
@@ -21911,17 +22386,17 @@ function mcp4(tool, input) {
   if (!target.guarded)
     return;
   if (typeof body !== "string")
-    return refuse16(what, target, "its body is not text the hook can read", REWORD);
+    return refuse17(what, target, "its body is not text the hook can read", REWORD);
   if (WORD2.test(body))
-    return refuse16(what, target, 'its text contains "release"', REWORD);
+    return refuse17(what, target, 'its text contains "release"', REWORD);
 }
 var commentCall = (raw) => GH3.test(raw) && COMMENT_CALL.test(raw);
 function candidate7(command) {
   const bare = command.replace(/[\\'"]/g, "");
   return command.includes("$'") || GH3.test(bare) && MAYBE_COMMENT.test(bare);
 }
-async function check28(raw, environment = process.env, lists = join24(coreDir(), "lists")) {
-  const owners = await guardList("no-release-comment", "release-owners", isStrings, [], environment, join24(lists, "release-owners.json"));
+async function check28(raw, environment = process.env, lists = join25(coreDir(), "lists")) {
+  const owners = await guardList("no-release-comment", "release-owners", isStrings, [], environment, join25(lists, "release-owners.json"));
   if (owners.refusal)
     return commentCall(subjectOf3(raw)) ? owners.refusal : undefined;
   guardedOwners = new Set((owners.list ?? []).map((owner) => owner.toLowerCase()));
@@ -21981,8 +22456,8 @@ if (false) {}
 // scripts/hooks/no-unslotted-run.ts
 import { existsSync as existsSync11, mkdtempSync, rmdirSync as rmdirSync2, rmSync as rmSync3 } from "fs";
 import { tmpdir } from "os";
-import { join as join25, resolve as resolve16, sep as sep6 } from "path";
-var refuse17 = (what, cd, command) => `no-unslotted-run hook refuses ${what} in a worktree outside run-slot: every heavy run goes through it (playbook's **slots**), so the machine runs a few at a time. Run it as ${cd}~/.playground/ops/run-slot.sh <your name> -- ${command}`;
+import { join as join26, resolve as resolve16, sep as sep6 } from "path";
+var refuse18 = (what, cd, command) => `no-unslotted-run hook refuses ${what} in a worktree outside run-slot: every heavy run goes through it (playbook's **slots**), so the machine runs a few at a time. Run it as ${cd}~/.playground/ops/run-slot.sh <your name> -- ${command}`;
 var refuseDocker = (what, cd, command, fix) => fix ? `no-unslotted-run hook refuses ${what} from any folder, which run-slot refuses too: ${fix}` : `no-unslotted-run hook refuses ${what} outside run-slot, from any folder: a build fills the Docker VM the live dashboard's Postgres shares (6 Nov: a parallel compose build got it killed), so run-slot runs one docker build at a time, a compose build one service at a time. Run it as ${cd}~/.playground/ops/run-slot.sh <your name> -- ${command}`;
 var COMMIT_TAKES3 = new Set([
   "--author",
@@ -22059,11 +22534,11 @@ async function commitLint(cmd, args, env, wrote) {
     stderr: "ignore"
   });
   const root = top.success ? top.stdout.toString().trim() : "";
-  const lint = join25(root, "node_modules", ".bin", "commitlint");
+  const lint = join26(root, "node_modules", ".bin", "commitlint");
   if (!root || !existsSync11(lint))
     return;
-  const folder = mkdtempSync(join25(tmpdir(), "commit-msg-"));
-  const file = join25(folder, "COMMIT_EDITMSG");
+  const folder = mkdtempSync(join26(tmpdir(), "commit-msg-"));
+  const file = join26(folder, "COMMIT_EDITMSG");
   let out = "";
   let err = "";
   let code;
@@ -22278,8 +22753,8 @@ function inspect21(raw, environment, main) {
   if (typeof command !== "string")
     return;
   const worktrees = [
-    join25(main, ".claude", "worktrees"),
-    real(join25(main, ".claude", "worktrees"))
+    join26(main, ".claude", "worktrees"),
+    real(join26(main, ".claude", "worktrees"))
   ].map((w) => w + sep6);
   const inWorktree = (dir) => dir !== undefined && [resolve16(dir), real(resolve16(dir))].some((d) => worktrees.some((w) => d.startsWith(w)));
   const directory = typeof cwd === "string" ? cwd : undefined;
@@ -22334,7 +22809,7 @@ function inspect21(raw, environment, main) {
         return;
       const moved = here.cwd !== undefined && (directory === undefined || resolve16(here.cwd) !== resolve16(directory));
       const cd = moved ? `cd ${quotedDir(here.cwd)} && ` : "";
-      return found.anywhere ? refuseDocker(found.what, cd, line, found.fix) : refuse17(found.what, cd, line);
+      return found.anywhere ? refuseDocker(found.what, cd, line, found.fix) : refuse18(found.what, cd, line);
     }
   };
   const env = {

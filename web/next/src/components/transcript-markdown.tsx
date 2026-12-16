@@ -348,8 +348,8 @@ function FencedCode({
   )
 }
 
-// A linked word in code keeps the block's own colour and font, so a drawing still reads as one, and shows an underline on hover alone; its Hint names where it goes, a card by its title and a page by its URL, on hover and on focus alike.
-const CODE_LINK = "hover:underline"
+// A linked word in code shows in the info blue at rest and underlines on hover, keeping the block's own font, so a drawing's columns stay as written; its Hint names where it goes, a card by its title and a page by its URL, on hover and on focus alike.
+const CODE_LINK = "text-info hover:underline"
 
 function CodeLinks({ parts }: { parts: ReturnType<typeof codeLinkParts> }) {
   const cardOf = use(InboxRefsContext)

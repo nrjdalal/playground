@@ -1831,6 +1831,10 @@ reread() {
 REF="$OPS/.run-slot-ref-$$"
 # whether this script was written since the last look, a replaced copy included, by its mtime; a copy that kept an older mtime waits for the next look's reread
 self_changed() { ! [ "$SELF" -ot "$REF" ]; }
+# the extensions' policy.json, which holds slots.playgroundRuns, and whether it was written since pg_cap's own mark, taken right before each read, so a write the read missed is no older than the mark and the next look reads the cap again (issue 3653: a cap read once as a run joined missed every waiter already queued)
+POLICY="$PDATA/extensions/policy.json"
+CAP_REF="$OPS/.run-slot-cap-$$"
+policy_changed() { [ -e "$POLICY" ] && ! [ "$POLICY" -ot "$CAP_REF" ]; }
 # SIG: each run-slot entry of the ops folder and the queue by name, with the line of each holder and of the switches whose line counts, each peer's holder
 # lines, and a mark for each holder's or ticket's pid that has ended, since a killed run leaves its line; the runs log, the lanes' and gauges' caches,
 # run-slot.next (the oldest waiter's own write), this script and the switches' history stay out
@@ -1855,7 +1859,7 @@ cheap_sig() {
   windows_sig
   SIG="$SIG$WSIG"
   # a look mark whose pid has ended is swept here, since the waiter it belonged to was killed past its trap and free() never ran
-  for f in "$OPS"/.run-slot-ref-*; do [ -e "$f" ] || continue; p=${f##*-}; case "$p" in '' | *[!0-9]*) continue ;; esac; [ "$p" = "$$" ] && continue; alive "$p" || rm -f "$f"; done
+  for f in "$OPS"/.run-slot-ref-* "$OPS"/.run-slot-cap-*; do [ -e "$f" ] || continue; p=${f##*-}; case "$p" in '' | *[!0-9]*) continue ;; esac; [ "$p" = "$$" ] && continue; alive "$p" || rm -f "$f"; done
 }
 # the load's line, its 1- and 5-minute loads in whole numbers, which a waiter at the head looks again on (two processes, so only the head's polls read it)
 cheap_load() { local l; l=$(loadavg); set -- $l; LOAD="${2%%.*} ${3%%.*}"; }
@@ -1923,6 +1927,7 @@ gate_sig() { G=shut; lanes_open && G=open; switch_on run-slot.single && ! lifted
 cheap_idle() {
   local a pid l=
   self_changed && return 1
+  policy_changed && return 1
   a=("$QUEUE"/*)
   if [ -e "${a[0]}" ]; then pid=${a[0]##*/}; pid=${pid#*-}; pid=${pid%%-*}; alive "$pid" || return 1; fi
   cheap_sig $PEERS
@@ -2066,6 +2071,7 @@ free() {
   [ -n "$TICKET" ] && rm -f "$TICKET"
   [ -n "$CLONE_TICKET" ] && rm -f "$CLONE_TICKET"
   [ -e "$REF" ] && rm -f "$REF"
+  [ -e "$CAP_REF" ] && rm -f "$CAP_REF"
   [ -n "${MEM_TOLD:-}" ] && rm -f "$MEM_TOLD-suite" "$MEM_TOLD-clone" "$MEM_TOLD-idle" "$MEM_TOLD-swap" "$MEM_TOLD-busy"
 }
 trap 'free' EXIT
@@ -2510,6 +2516,13 @@ unit_fits() {
   held_for "$m" "${6:-}" "${7:-0}" h "${8:-}"
   fits "$h" "$2" $((c - m)) && org_lane "$1" "$c" "$3" && pg_lane "$4"
 }
+# sets PG_CAP to slots.playgroundRuns, keeping the cap it holds, else 2, when the reader cannot answer; a run that can wait marks first, so policy_changed finds a write that lands after the read, and a read subcommand (CAN_TAKE), which never waits, leaves no mark for free() to remove (issue 2852's head cost)
+pg_cap() {
+  local n
+  [ -n "$CAN_TAKE" ] || : > "$CAP_REF" 2>/dev/null
+  n=$(setting slots.playgroundRuns 2>/dev/null)
+  case "$n" in [1-4]) PG_CAP=$n ;; *) case "${PG_CAP-}" in [1-4]) ;; *) PG_CAP=2 ;; esac ;; esac
+}
 # whether a run for $1 stays within the Playground cap, slots.playgroundRuns (PG_CAP): a run outside it (OUTSIDE, a waiter's from its ticket), room's count, which spawn.sh's slots gate reads for any session's start, and the dashboard's build and the merge train pass, and a Playground run only while fewer than PG_CAP Playground runs hold run-slot to run-slot-4 (issue 3621: checkers' runs outside their lead's turn took load5 to 13.4)
 pg_lane() {
   [ -z "$OUTSIDE$ROOM_ONLY" ] || return 0
@@ -2943,9 +2956,8 @@ fi
 
 # slots.peers, one folder a line, read once here since held_units runs in a subshell; a reader that cannot answer counts no peer
 PEERS=$(setting slots.peers 2>/dev/null | python3 -I -c 'import json, sys; [print(p) for p in json.load(sys.stdin) if isinstance(p, str)]' 2>/dev/null)
-# slots.playgroundRuns, read once here as PEERS is, and 2 when the reader cannot answer
-PG_CAP=$(setting slots.playgroundRuns 2>/dev/null)
-case "$PG_CAP" in [1-4]) ;; *) PG_CAP=2 ;; esac
+# slots.playgroundRuns, read here as PEERS is, and again on a waiter's look once policy.json changes
+pg_cap
 # read here, in the main shell, so every walk's subshell inherits the window and reads it again only at its turn
 org_window || :
 [ -n "$HEAD_ONLY" ] && { first_waiter; exit 0; }
@@ -3021,6 +3033,7 @@ while :; do
   look_mark
   # the script's stamp is read after the mark, so a copy put in place once it is read is no older than the mark, and the next poll finds it (issue 1414)
   reread
+  ! policy_changed || pg_cap
   # HEAD: first in the queue (any slot); S2: first among waiters that can take run-slot-2, so an older copy at the head cannot idle it
   HEAD=1; S2=1; fw= fw2=
   if [ -n "$TICKET" ] && prio_for "$WHO"; then
