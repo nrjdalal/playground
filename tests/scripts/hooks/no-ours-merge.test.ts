@@ -236,6 +236,61 @@ describe("a git call that defines an alias on its own line is refused", () => {
   })
 })
 
+describe("a commit, merge, pull or push with the hook manager's switch in its environment is refused", () => {
+  const verbs = ["commit -m x", "merge origin/canary", "pull origin canary", "push origin HEAD"]
+  const forms: [string, (verb: string) => string][] = [
+    ["a prefix assignment", (verb) => `LEFTHOOK=0 git ${verb}`],
+    [
+      "a prefix assignment of the exclude list",
+      (verb) => `LEFTHOOK_EXCLUDE=pre-commit git ${verb}`,
+    ],
+    ["a prefix assignment of true", (verb) => `LEFTHOOK=true git ${verb}`],
+    ["a prefix assignment of 1", (verb) => `LEFTHOOK=1 git ${verb}`],
+    ["env", (verb) => `env LEFTHOOK=0 git ${verb}`],
+    ["env with the exclude list", (verb) => `env LEFTHOOK_EXCLUDE=commit-msg git ${verb}`],
+    ["env -S", (verb) => `env -S 'LEFTHOOK=0 git' ${verb}`],
+    [
+      "env behind run-slot",
+      (verb) => `~/.playground/ops/run-slot.sh w -- env LEFTHOOK=0 git ${verb}`,
+    ],
+    ["an export before it", (verb) => `export LEFTHOOK=0; git ${verb}`],
+    ["a plain assignment before it", (verb) => `LEFTHOOK=0; git ${verb}`],
+    [
+      "an export in the subshell that runs it",
+      (verb) => `(export LEFTHOOK_EXCLUDE=x; git ${verb})`,
+    ],
+    ["an assignment in the group that runs it", (verb) => `{ LEFTHOOK=false; git ${verb}; }`],
+    ["declare -x before it", (verb) => `declare -x LEFTHOOK=0; git ${verb}`],
+    ["a value it cannot read", (verb) => `LEFTHOOK="$X" git ${verb}`],
+    ["a substitution for the value", (verb) => `LEFTHOOK=$(echo 0) git ${verb}`],
+    ["an export whose name it cannot read", (verb) => `export "$N=0"; git ${verb}`],
+    ["env with a word it cannot read", (verb) => `env "$V" git ${verb}`],
+  ]
+  test.each(
+    forms.flatMap(([form, line]) =>
+      verbs.map((verb) => [`${form}, git ${verb.split(" ")[0]}`, line(verb)]),
+    ),
+  )("%s", async (_, command) => {
+    const reason = await bash(command)
+    expect(reason).toContain("no-ours-merge hook refuses")
+    expect(reason).toContain("without the variable")
+  })
+
+  test.each([
+    ["a plain commit", "git commit -m x"],
+    ["a -c email", "git -c user.email=a@b.c commit -m x"],
+    ["a merge's -n", "git merge -n origin/canary"],
+    ["the switch on another program", "LEFTHOOK=0 echo x"],
+    ["the switch on a git call that makes no commit", "LEFTHOOK=0 git status"],
+    ["an export with no git call after it", "export LEFTHOOK=0"],
+    ["an echo of the call", "echo LEFTHOOK=0 git commit -m x"],
+    ["an export whose name it cannot read beside a status", 'export "$N=0"; git status'],
+    ["a search for the name", "git log --grep LEFTHOOK"],
+  ])("%s runs", async (_, command) => {
+    expect(await bash(command)).toBeUndefined()
+  })
+})
+
 describe("every other call runs", () => {
   test.each([
     [
