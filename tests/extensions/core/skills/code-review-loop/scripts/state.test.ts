@@ -15,6 +15,7 @@ import { join } from "node:path"
 
 import * as state from "../../../../../../extensions/core/skills/code-review-loop/scripts/state"
 import * as gate from "../../../../../../packages/config/src/verdicts"
+import { boxEnv } from "../../../../../../packages/scripts/src/box-env"
 import { GH_STALE_MS } from "../../../../../../packages/scripts/src/gh-read"
 import { REQUIRED_CHECKS } from "../../../../../../packages/scripts/src/pr-merge/gates"
 import { TEST_DEADLINE_MS } from "../../../../../../packages/scripts/src/sandbox"
@@ -3578,7 +3579,7 @@ test("PG-3920 merge stopped by a signal while it waits for a run slot leaves the
   const run = Bun.spawn(
     [process.execPath, STATE_TS, "merge", repo, head, "canary", "probe-worker"],
     {
-      env: { ...process.env, HOME: home },
+      env: boxEnv(home),
       stderr: "pipe",
       stdout: "pipe",
     },
@@ -3606,7 +3607,7 @@ test("PG-3920 merge run to its end through run-slot reads clean and leaves the c
   const run = Bun.spawn(
     [process.execPath, STATE_TS, "merge", repo, head, "canary", "probe-worker"],
     {
-      env: { ...process.env, HOME: slotHome("pass") },
+      env: boxEnv(slotHome("pass")),
       stderr: "pipe",
       stdout: "pipe",
     },
