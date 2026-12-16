@@ -702,6 +702,43 @@ test("a flag given beside a path reaches bun test (#2711)", async () => {
   expect(code).toBe(0)
 }, 180_000)
 
+// no serial file ran, so the summary names that, and a failed parallel pass never reads half-green (#3812)
+test("a red pass with no serial files prints no serial pass passed and says no file ran serially (#3812)", async () => {
+  const dir = join(DIR, "no-serial-red")
+  mkdirSync(join(dir, "tests", "x"), { recursive: true })
+  writeFileSync(join(dir, "tests", "x", "red.test.ts"), redTest)
+  const run = Bun.spawn(["bun", SCRIPT, "tests/x/red.test.ts"], {
+    cwd: dir,
+    stderr: "pipe",
+    stdout: "ignore",
+    timeout: 120_000,
+  })
+  const [stderr, code] = await Promise.all([new Response(run.stderr).text(), run.exited])
+  expect(code).not.toBe(0)
+  expect(stderr).toContain("parallel pass failed")
+  expect(stderr).toContain("serial pass: no serial files")
+  expect(stderr).not.toContain("serial pass passed")
+}, 180_000)
+
+test("a green pass with no serial files still reads passed, and says no file ran serially (#3812)", async () => {
+  const dir = join(DIR, "no-serial-green")
+  mkdirSync(join(dir, "tests", "x"), { recursive: true })
+  writeFileSync(
+    join(dir, "tests", "x", "ok.test.ts"),
+    'import { test } from "bun:test"\ntest("ok", () => {})\n',
+  )
+  const run = Bun.spawn(["bun", SCRIPT, "tests/x/ok.test.ts"], {
+    cwd: dir,
+    stderr: "pipe",
+    stdout: "ignore",
+    timeout: 120_000,
+  })
+  const [stderr, code] = await Promise.all([new Response(run.stderr).text(), run.exited])
+  expect(code).toBe(0)
+  expect(stderr).toContain("parallel pass passed")
+  expect(stderr).toContain("serial pass: no serial files")
+}, 180_000)
+
 test("a Python test named by its absolute path runs, as the main checkout's rule asks (#2711)", async () => {
   const dir = join(DIR, "py-absolute")
   mkdirSync(join(dir, "tests", "x"), { recursive: true })

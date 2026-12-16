@@ -27,3 +27,4 @@ One session goes back to off at its next start or resume with spawn.sh's `--memo
 - Every session spawned after the ship starts in an arm. The shared settings files are unchanged, so a session spawn.sh did not start keeps memory off.
 - A learning a session remembers still has to reach the repo through a PR, by the **memory** rule, before another role reads it.
 - The trial's readout decides between this ADR and ADR 0009.
+- Memory notes stay on one machine, so a preference about the owner also lands in a synced place, a skill, a rule or the owner's login extension, by the **memory** rule.
