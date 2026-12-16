@@ -3029,6 +3029,32 @@ describe("gh-auth", () => {
     }
   })
 
+  // the network check stays off the REST API, whose 60 token-free calls an hour every other token-free read on the machine shares (#3777)
+  test("a gh that hangs for 30 beats with the desktop up names no api.github.com in any argv", async () => {
+    const ops = scratch()
+    const named: string[][] = []
+    for (let beat = 0; beat < 30; beat++) {
+      const made = fake(ops, new Date(at(10, 0).getTime() + beat * 60_000), {
+        ...ASKED,
+        "kern.boottime": kernAt(DAY_AGO),
+        ...SEATED,
+        curl: { code: 0 },
+      })
+      const others = made.ctx.run
+      made.ctx.run = async (argv, timeoutMs, stdin) => {
+        if (argv[0] !== "gh") return others(argv, timeoutMs, stdin)
+        await Bun.sleep((timeoutMs ?? 0) + 5)
+        return { code: 1, out: "" }
+      }
+      await ghAuth(20)(made.ctx)
+      named.push(
+        ...made.runs.filter((argv) => argv.some((word) => word.includes("api.github.com"))),
+      )
+    }
+    expect(result(ops).reason).toBe(GH_HANGS)
+    expect(named).toEqual([])
+  })
+
   test("a gh that hangs names the network when GitHub gives no answer, and the keyring when it answers or no curl runs (#3349)", async () => {
     // curl's exits as measured: a proxy that never replies, a refused one, and one that reads; then 127, a shell's exit for a command it cannot find
     const cases: [string, Answers, string][] = [
