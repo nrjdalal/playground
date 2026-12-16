@@ -18,13 +18,13 @@ It is done when it prints `<name>'s row is in .../results.md`; a busy box or a r
 
 Everything the runner reads and writes lives in `~/models/evals/` on the box (`MODEL_EVALS_DIR` moves it), never in git:
 
-| Path                       | Holds                                                                                                                           |
-| -------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
-| `config/runner/v<N>.json`  | every run condition, the `RunnerConfig` type in `versions.ts`                                                                   |
-| `sets/<suite>/v<N>/`       | the set's files and a `manifest.json`, `{"files": {"<name>": "<sha256>"}}`; a file that differs from its sha256 refuses the set |
-| `runs/<name>/<UTC stamp>/` | each call's raw result and the run's `row.json`                                                                                 |
-| `runs/<name>/gate.json`    | MemAvailable after the model's last clean run, which the next gate compares to                                                  |
-| `results.md`               | the table, one row per run                                                                                                      |
+| Path                       | Holds                                                                                                                                                               |
+| -------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `config/runner/v<N>.json`  | every run condition, the `RunnerConfig` type in `versions.ts`                                                                                                       |
+| `sets/<suite>/v<N>/`       | the set's files and a `manifest.json`, `{"files": {"<name>": "<sha256>"}}`; a file that differs from its sha256, or one the manifest does not list, refuses the set |
+| `runs/<name>/<UTC stamp>/` | each call's raw result and the run's `row.json`                                                                                                                     |
+| `runs/<name>/gate.json`    | MemAvailable after the model's last clean run, which the next gate compares to                                                                                      |
+| `results.md`               | the table, one row per run                                                                                                                                          |
 
 A change to a set, its grader or the config is a new version folder beside the old one, and Ornith-35B reruns on it before any row compares.
 
@@ -51,7 +51,9 @@ The box needs the pinned vLLM image (`engine.image`) pulled, llama-benchy at `ll
 ## The suites
 
 **speed**: each `speed.cells` cell `(c, n)` runs the pinned image's `vllm bench serve` on real-text prompts, one warm-up (r0) and `speed.runs` measured runs, repeat r on `decode-2k-r<r>.jsonl`.
-The cells share those files, so each call sends a `cache_salt` of its own (the run, cell, repeat and attempt), and no request meets a prefix an earlier call cached. Figures: 1-stream tok/s (1000 / median TPOT), output tok/s, TTFT p50 and p99.
+The cells share those files, so each call sends a `cache_salt` of its own (the run, cell, repeat and attempt), and no request meets a prefix an earlier call cached.
+It passes `--no-oversample`, so a file shorter than the cell's n sends fewer prompts, which count as failed and throw the run out, in place of repeats that would hit the cache.
+Figures: 1-stream tok/s (1000 / median TPOT), output tok/s, TTFT p50 and p99.
 Then llama-benchy, cold (`--no-cache`) and cached (`--enable-prefix-caching`), `speed.runs` calls of one run each at every `speed.depths` depth, with `speed.pp` new tokens and `speed.tg` out. Figures per depth: prefill tok/s, decode tok/s and TTFT.
 Each speed call also prints `draft accept %`, the draft model's accepted over drafted tokens from `/metrics` before and after it, when the server runs a draft.
 Neither speed call sends a sampling field, so the server's pin (`--generation-config vllm --override-generation-config`, in the config's `server`) sets sampling for every model, as it does for Claude Code, which sends none either.

@@ -83,7 +83,7 @@ export const loadConfig = async (root: string, pin?: string): Promise<LoadedConf
   }
 }
 
-// A suite's set at its latest version or its pin, refused when any file differs from the sha256 its manifest pins; the hash is the manifest's own.
+// A suite's set at its latest version or its pin, refused when any file differs from the sha256 its manifest pins or is not listed there; the hash is the manifest's own.
 export const loadSet = async (root: string, suite: string, pin?: string): Promise<Loaded> => {
   const dir = join(root, "sets", suite)
   const version = resolveVersion(await readdir(dir), pin)
@@ -99,5 +99,10 @@ export const loadSet = async (root: string, suite: string, pin?: string): Promis
         `${suite} ${version}'s ${name} differs from its manifest, so the set is not run: a changed file is a new version beside it`,
       )
   }
+  for (const name of await readdir(path))
+    if (name !== "manifest.json" && !(name in files))
+      throw new Error(
+        `${suite} ${version} holds ${name}, which its manifest does not pin, so the set is not run: a new file is a new version beside it`,
+      )
   return { hash: sha256(manifest), path, version }
 }

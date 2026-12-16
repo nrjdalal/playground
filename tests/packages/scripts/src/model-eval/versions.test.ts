@@ -34,6 +34,7 @@ const set = (version: string, files: Record<string, string>, pinned = files) => 
 const v1 = set("v1", { "items.jsonl": "one\n" })
 const v2 = set("v2", { "items.jsonl": "two\n" })
 set("v3", { "items.jsonl": "edited in place\n" }, { "items.jsonl": "three\n" })
+set("v4", { "items.jsonl": "four\n", "notes.txt": "added by hand\n" }, { "items.jsonl": "four\n" })
 
 describe("resolveVersion", () => {
   test("the latest is the highest number, not the last in text order", () => {
@@ -70,6 +71,10 @@ describe("loadConfig and loadSet", () => {
   })
 
   test("a file that no longer matches its manifest refuses the set", async () => {
-    await expect(loadSet(root, "tools")).rejects.toThrow("items.jsonl")
+    await expect(loadSet(root, "tools", "v3")).rejects.toThrow("items.jsonl")
+  })
+
+  test("a file the manifest does not list refuses the set", async () => {
+    await expect(loadSet(root, "tools")).rejects.toThrow("notes.txt")
   })
 })

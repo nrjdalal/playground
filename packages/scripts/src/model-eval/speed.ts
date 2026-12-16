@@ -76,6 +76,7 @@ export const cellAArgv = (
   "--ignore-eos",
   "--max-concurrency",
   String(c),
+  "--no-oversample",
   "--num-prompts",
   String(n),
   "--request-rate",
