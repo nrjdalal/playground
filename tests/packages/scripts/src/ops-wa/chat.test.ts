@@ -88,7 +88,7 @@ describe("the chat record", () => {
       const dir = scratch()
       await writeChat(dir, line, NOW)
       expect(lines(dir)).toEqual([line])
-      expect(await readChat(dir, iso(NOW - 1))).toEqual([line])
+      expect(await readChat(dir, iso(NOW - 1), NOW)).toEqual([line])
     },
   )
 
@@ -114,6 +114,53 @@ describe("the chat record", () => {
         kind: "file",
       },
     ])
+  })
+
+  test("hides every secret shape a line holds, the owner's own words included, so no token, key or password lands in the record", async () => {
+    const dir = scratch()
+    // each built from parts, so this file's own text holds no token shape
+    const github = `gh${"p_"}${"A".repeat(36)}`
+    const anthropic = `sk-${"ant-"}${"b".repeat(24)}`
+    const slack = `xo${"xb-"}${"1".repeat(12)}`
+    const key = `-----BEGIN ${"PRIVATE"} KEY-----\nMIIEv\n-----END ${"PRIVATE"} KEY-----`
+    await writeChat(
+      dir,
+      { ...text("S1", NOW, `here it is ${github}`), quote: { id: "S0", text: anthropic } },
+      NOW,
+    )
+    await writeChat(
+      dir,
+      {
+        at: iso(NOW),
+        caption: key,
+        file: { kind: "pdf", name: `${slack}.pdf`, size: 1 },
+        from: "playground",
+        id: "S2",
+        kind: "file",
+      },
+      NOW,
+    )
+    await writeChat(
+      dir,
+      {
+        at: iso(NOW),
+        from: "playground",
+        id: "S3",
+        kind: "poll",
+        name: "Which?",
+        selectableCount: 1,
+        values: [github, "No"],
+      },
+      NOW,
+    )
+    const record = readFileSync(chatFile(dir), "utf8")
+    for (const secret of [github, anthropic, slack, "PRIVATE KEY"])
+      expect(record).not.toContain(secret)
+    expect(lines(dir)[0]).toMatchObject({
+      quote: { text: "[hidden]" },
+      text: "here it is [hidden]",
+    })
+    expect(lines(dir)[2]).toMatchObject({ values: ["[hidden]", "No"] })
   })
 
   test("keeps 24 hours: each write drops the lines a day old", async () => {
@@ -145,17 +192,28 @@ describe("readChat", () => {
     await writeChat(dir, text("B1", NOW - 3_000), NOW)
     await writeChat(dir, text("B3", NOW - 1_000), NOW)
     await writeChat(dir, text("B2", NOW - 2_000), NOW)
-    expect((await readChat(dir, iso(NOW - 3_000))).map((line) => line.id)).toEqual(["B2", "B3"])
-    expect((await readChat(dir, iso(NOW - 10_000))).map((line) => line.id)).toEqual([
+    expect((await readChat(dir, iso(NOW - 3_000), NOW)).map((line) => line.id)).toEqual([
+      "B2",
+      "B3",
+    ])
+    expect((await readChat(dir, iso(NOW - 10_000), NOW)).map((line) => line.id)).toEqual([
       "B1",
       "B2",
       "B3",
     ])
-    expect(await readChat(dir, iso(NOW))).toEqual([])
+    expect(await readChat(dir, iso(NOW), NOW)).toEqual([])
+  })
+
+  test("leaves out a line a day old, though the file still holds it until the next write", async () => {
+    const dir = scratch()
+    await writeChat(dir, text("STALE", NOW - CHAT_KEEP_MS - 1), NOW - 60_000)
+    await writeChat(dir, text("FRESH", NOW - 1_000), NOW - 60_000)
+    expect(lines(dir).map((line) => line.id)).toEqual(["STALE", "FRESH"])
+    expect((await readChat(dir, iso(0), NOW)).map((line) => line.id)).toEqual(["FRESH"])
   })
 
   test("reads none from a folder with no record", async () => {
-    expect(await readChat(scratch(), iso(NOW - CHAT_KEEP_MS))).toEqual([])
+    expect(await readChat(scratch(), iso(NOW - CHAT_KEEP_MS), NOW)).toEqual([])
   })
 
   test("skips a line it cannot parse, so one torn line never hides the chat", async () => {
@@ -165,7 +223,10 @@ describe("readChat", () => {
       `${JSON.stringify(text("G1", NOW - 2_000))}\n{"at":"2026-12\n${JSON.stringify(text("G2", NOW - 1_000))}\n`,
       { mode: 0o600 },
     )
-    expect((await readChat(dir, iso(NOW - 10_000))).map((line) => line.id)).toEqual(["G1", "G2"])
+    expect((await readChat(dir, iso(NOW - 10_000), NOW)).map((line) => line.id)).toEqual([
+      "G1",
+      "G2",
+    ])
   })
 })
 
