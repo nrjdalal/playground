@@ -76,7 +76,6 @@ import {
   RiSlackLine,
   RiTableLine,
   RiTicketLine,
-  RiUnpinLine,
   RiUserStarLine,
   RiWindowLine,
   RiZzzLine,
@@ -322,11 +321,11 @@ const posterTone = (from: string): string | undefined => {
   return role && role in POSTER_TONES ? POSTER_TONES[role as keyof typeof POSTER_TONES] : undefined
 }
 
-// A control in a card's band: its tick, its drag handle and its chevron, muted icons at the band's own size, lit on hover.
+// A control in a card's band: its tick, its pin, its drag handle and its chevron, muted icons at the band's own size, lit on hover.
 const BAND_BUTTON =
   "hover:text-foreground text-muted-foreground -m-1 rounded-sm p-1 outline-none disabled:opacity-50"
 
-// The item's kind as an icon and a word, its id, who posted it, and Updated when it changed since his last look, in one muted band across the pane at the card's start, ending in its pin while it is pinned and collapsed by hand, one time, a tick, its drag handle and its chevron: the only place an item says what it is, and all a card collapsed by hand shows. A click on the band's own space opens or folds the card; one on the poster, the time, a link or a button does only its own job.
+// The item's kind as an icon and a word, its id, who posted it, and Updated when it changed since his last look, in one muted band across the pane at the card's start, ending in one time, a tick, its pin, its drag handle and its chevron: the only place an item says what it is, and all a card collapsed by hand shows. A click on the band's own space opens or folds the card; one on the poster, the time, a link or a button does only its own job.
 function KindBand({
   busy,
   chevron,
@@ -405,7 +404,6 @@ function KindBand({
         )}
         {/* at the right end one time, the last change, then a tick: one to mark it read, two once read, muted */}
         <span className="ml-auto flex items-center gap-1.5">
-          {pin}
           {/* plain text on the default cursor, reading when it was read on hover once it is */}
           <time
             dateTime={changed ?? item.createdAt}
@@ -437,6 +435,7 @@ function KindBand({
               <RiCheckDoubleLine className="text-muted-foreground size-3.5" aria-label="Read" />
             </Hint>
           )}
+          {pin}
           {handle}
           {chevron}
         </span>
@@ -1357,17 +1356,8 @@ export function InboxCard({
   // a folded row keeps its verbs, and the answers that need nothing its body holds; Seen is the band's tick, on a card in his list he has not marked read, and reading answers nothing
   const buttons = verbs(item, shelf)
   const unread = buttons.includes("seen")
-  // a pinned card leads its tab (orderInboxItems), marked by a pin at its title's end
+  // a pinned card leads its tab (orderInboxItems), its band's pin filled
   const pinned = Boolean(item.pinnedAt)
-  const pinMark = pinned && (
-    <>
-      <RiPushpinFill
-        aria-hidden
-        className="text-muted-foreground mt-0.5 ml-auto size-3.5 shrink-0"
-      />
-      <span className="sr-only"> (pinned)</span>
-    </>
-  )
   // the hosted build's relay carries no read mark, so a click there leaves it to this Mac
   const read = () =>
     unread && !paused && !config.hosted ? void settle(() => markRead([item.id])) : undefined
@@ -1728,21 +1718,6 @@ export function InboxCard({
   )
   const right = (
     <div className="ml-auto flex shrink-0 gap-2">
-      {/* the relay carries no pin, so the hosted build's card leaves it to this Mac */}
-      {!config.hosted &&
-        (pinned
-          ? verb(
-              "Unpin",
-              "it goes back to its place in this tab",
-              <RiUnpinLine />,
-              () => void settle(() => pinItem(item.id, false)),
-            )
-          : verb(
-              "Pin",
-              "it stays at the top of this tab, the newest pin first",
-              <RiPushpinLine />,
-              () => void settle(() => pinItem(item.id, true)),
-            ))}
       {buttons.includes("done") &&
         verb(
           "Done",
@@ -2063,11 +2038,35 @@ export function InboxCard({
         now={now}
         onRead={() => read()}
         onToggle={() => setToggled(!open)}
-        // a pinned card collapsed by hand keeps its pin in the band, since its title is gone
+        // one toggle beside the handle, filled while pinned; the relay carries no pin, so the hosted build's card leaves it to this Mac
         pin={
-          fold === "collapsed" && pinned ? (
-            <RiPushpinFill aria-label="Pinned" className="text-muted-foreground size-3.5" />
-          ) : null
+          config.hosted ? null : (
+            <Hint
+              content={
+                held ??
+                (pinned
+                  ? "Unpin: it goes back to its place in this tab"
+                  : "Pin: it stays at the top of this tab, the newest pin first")
+              }
+            >
+              <button
+                type="button"
+                aria-label={`${pinned ? "Unpin" : "Pin"} ${itemTag(item)}`}
+                className={cn(BAND_BUTTON, "aria-disabled:opacity-50")}
+                disabled={pending}
+                aria-disabled={paused || undefined}
+                onClick={() => {
+                  if (!paused) void settle(() => pinItem(item.id, !pinned))
+                }}
+              >
+                {pinned ? (
+                  <RiPushpinFill className="size-3.5" aria-hidden />
+                ) : (
+                  <RiPushpinLine className="size-3.5" aria-hidden />
+                )}
+              </button>
+            </Hint>
+          )
         }
         replying={marked}
         unread={unread}
@@ -2132,7 +2131,6 @@ export function InboxCard({
                     </span>
                     {title}
                     {unread && <span className="sr-only"> (unread)</span>}
-                    {pinMark}
                   </CardTitle>
                   {preview && (
                     <CardDescription className="flex flex-col gap-1 text-xs [&>[data-slot=attachment-thumbs]]:mt-2">
@@ -2209,7 +2207,6 @@ export function InboxCard({
                     </span>
                     {title}
                     {unread && <span className="sr-only"> (unread)</span>}
-                    {pinMark}
                   </QuestionnaireTitle>
                   {preview && (
                     <QuestionnaireDescription
