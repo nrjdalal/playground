@@ -714,6 +714,46 @@ describe("an eval night's reservation and the local-start log", () => {
     expect(r.err.match(/reserves eval-peer until/g)?.length).toBe(1)
   })
 
+  test("a healed resume, no pin and --server on the tunnel, falls back to 8000 inside the window and pins the tunnel for after the night", async () => {
+    const r = await local(
+      ["resume", "t4n7vx-worker", root, ID, "--backend", "local", "--server", String(TUNNEL)],
+      {},
+      flagged(flag()),
+    )
+    expect(r.code, r.err).toBe(0)
+    expect(command(r)).toContain(`ANTHROPIC_BASE_URL=${at(8000)} `)
+    expect(pinOf(r, "t4n7vx-worker")).toBe(`claude-code local ${TUNNEL}\n`)
+  })
+
+  test("8000's cap counts the live sessions pinned on the tunnel while the window holds the peer, and only then", async () => {
+    const onTunnel = ["b2c3d4-worker", "c3d4f5-worker"]
+    const env = {
+      FAKE_CPU_IDLE: "80",
+      ROSTER_JSON: JSON.stringify({
+        agents: onTunnel.map((name) => ({ name, role: "worker", status: "working", task: "t" })),
+      }),
+    }
+    const setup = (text: string) => (home: string) => {
+      modelState(sized(2))(home)
+      mkdirSync(lw(home, "ops"), { recursive: true })
+      writeFileSync(lw(home, "ops", "model-night.json"), text)
+      mkdirSync(lw(home, "backends"), { recursive: true })
+      for (const name of onTunnel)
+        writeFileSync(lw(home, "backends", name), `claude-code local ${TUNNEL}\n`)
+    }
+    const night = await local(start, env, setup(flag()))
+    expect(night.code).toBe(1)
+    expect(night.err).toContain(
+      "2 live local sessions (b2c3d4-worker, c3d4f5-worker), and the local model here serves 2 at once",
+    )
+    const day = await local(
+      start,
+      env,
+      setup(flag({ until: new Date(Date.now() - 60_000).toISOString() })),
+    )
+    expect(day.code, day.err).toBe(0)
+  })
+
   test("a local start appends one line with its time, name and port; a Claude start appends none", async () => {
     const r = await local([...start, "--server", String(TUNNEL)])
     expect(r.code, r.err).toBe(0)
