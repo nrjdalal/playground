@@ -27,12 +27,13 @@ set -euo pipefail
 #   --sandbox          with worker, probe or a reviewer's or probe's column alone, anywhere among its words: the session runs its shell commands in the closed sandbox, a probe's sandbox that also closes loopback, Keychain reads and the data folder's secret files, holds outbound hosts to the ones a worker's loop needs, and a worker or reviewer with no --in starts in a detached worktree made for it (review-<n> for this checkout's PR n, else <name>), whose folder, git entry and the main checkout's FETCH_HEAD, objects, refs and logs it writes, canary's, main's and live.branch's refs left shut; its roster row records sandbox=on, which a resume keeps and a start without it clears
 #   --reads-only       with worker alone, anywhere among its words: the worker only reads (research, a fetch, an investigation) and runs nothing through run-slot, which its brief bars, so its start passes the slots gate while the other gates still hold it (playbook's SPAWN.md, Capacity gate)
 #   --remote-control <name>  with probe alone, anywhere among its words: the probe's claude starts with Claude Code's --remote-control <name>, a name of lowercase words joined by hyphens; it warns on a start that runs on a token (an --account one, or an --ssh one whose machine holds no ~/.claude/.credentials.json), where Remote Control forms no link; restore leaves a probe started with it down
-#   --ssh <user@host> --key <file>  with probe alone, anywhere among its words, each needing the other: the probe's claude runs on that machine under ssh -tt from its pane here, a plain user@host and an absolute path to a readable key file, both checked before any pane opens; the pane first copies the launch's settings file, skill plugin and brief into one new folder on that machine, the probe's temp folder, which the remote claude reads them from, and the other machine's own shell runs the launch with its own $HOME/.bun/bin put on PATH and reads an --account token from its own store; the load and memory gates read that machine through the System view's peer read, the other gates this one, and the roster row and spawn.sh close stay as a probe's, and restore leaves it down
+#   --ssh <user@host> --key <file>  with probe or worker, anywhere among its words, each needing the other: the probe's claude runs on that machine under ssh -tt from its pane here, a plain user@host and an absolute path to a readable key file, both checked before any pane opens; the pane first copies the launch's settings file, skill plugin and brief into one new folder on that machine, the probe's temp folder, which the remote claude reads them from, and the other machine's own shell runs the launch with its own $HOME/.bun/bin put on PATH and reads an --account token from its own store; the load and memory gates read that machine through the System view's peer read, the other gates this one, and the roster row and spawn.sh close stay as a probe's, and restore leaves it down;
+#                      with worker, the start runs on that machine through its own spawn.sh, at this main checkout's path, its brief copied into its data folder under the same name, the same words less --ssh and --key plus --reports-to: its gate, run-slot, herdr, --in and login are the peer's, a peer refusal stops the start, this machine's roster row names machine=<user@host>, ~/.playground/peers/<name> keeps the handle, and close and read of the name run the peer's own over ssh
 #   --force            with resume alone, anywhere among its words: brings back a session whose roster row reads done, or ended with an endReason (an auto-end's), which a resume refuses without it, naming the reason; a row a plain close ended carries none, so a close then a resume needs no --force
 #   --brief <file>     with resume alone, anywhere among its words: the resumed session's first prompt has it read ~/.playground/<file>; without it, a resume's first prompt has it act on the after-resume hook's instruction
 #   --account <email>  with any mode but restore, close or read, anywhere among its words, and on a worker's, reviewer's or tester's Claude start while usage.accounts lists a Claude row, which the refusal lists in order, and no ops/session-resume/sides.json under 10 minutes old names the workers' side, which a start with no --account takes first but for a usage.pinnedKinds kind: the session logs in as that Claude account, its token read from the Keychain (the service usage.keychainService names) by the new pane's own shell, which stops on an empty one before claude runs; this machine's own login starts on its config with no token, past the account split, its usage judged as a bare start's; with --backend glm it takes a GLM row's label instead
 #   --backend glm      with any mode but restore, close, read or a reviewer's or a tester's, outside a checkout of an org ext.links guards and on a brief naming no word of the glm-refused-sources list, anywhere among its words: the session runs on Z.ai's GLM (models.glm, glm-5.3-flash by default) through Claude Code, its key read from the Keychain (the service models.glmKeychainService names, the account its usage.accounts row's label names: --account's, else the first GLM row's) by the new pane's own shell, which stops on an empty one before claude runs
-#   --backend local    the places glm takes but a planner's or a researcher's, and with no --account, --model or --ssh: the session runs on this machine's local model (K) through Claude Code, at http://127.0.0.1:8000, under the served name local with a placeholder token, in the window its server card declares (max_model_len less 8192, else 120000), its --effort set as thinking and named on the launch line, since the model's chat template reads no effort: low turns thinking off, medium caps it at 8192 tokens, and high, xhigh and max leave it uncapped; refused while that port lists no served name local, and while this machine's maxSessions local sessions are live (models/state.json, else 6)
+#   --backend local    the places glm takes but a planner's or a researcher's, and with no --account, --model or --ssh: the session runs on this machine's local model (K) through Claude Code, at http://127.0.0.1:8000, or with --server <port> on the peer's through ops-model-tunnel's loopback port (local-cap.ts's TUNNEL_PORTS), under the served name local with a placeholder token, in the window its server card declares (max_model_len less 8192, else 120000), its --effort set as thinking and named on the launch line, since the model's chat template reads no effort: low turns thinking off, medium caps it at 8192 tokens, and high, xhigh and max leave it uncapped; refused while that port lists no served name local, and while this machine's maxSessions local sessions are live (models/state.json, else 6)
 #   --backend claude   the same places: the session runs on Claude (the default; named to set its pin on a fresh start)
 #   --harness codex    with the first dispatcher's manager start or its resume alone, on a scratch data folder (PLAYGROUND_DATA_DIR naming one) until phase 3 lifts that, and no --backend, --account, --model or --effort: the session runs in Codex (the codex on PATH), its CODEX_HOME the data folder's codex/, whose config.toml, hooks.json (the factory's guards and the beat) and app-server-daemon/settings.json each launch writes; its hooks always run trusted (--dangerously-bypass-hook-trust), and it fails closed: a session whose SessionStart hook writes no beat within 60 seconds has its pane closed and the start refused, with no new pin, record or roster row (a resume keeps its earlier ones), and a pane herdr will not close is named for you to close; a Codex start also stops when PowerShell is installed (a pwsh or powershell on PATH, or /usr/local/bin/pwsh), which the beat names. The beat names its thread, which takes the session's name through codex app-server's thread/name/set.
 #   --harness claude-code  the default: the session runs in Claude Code.
@@ -290,7 +291,7 @@ gate_capacity() {
     room=$(RUN_SLOT_OPS="$DATA/ops" bash "$REPO/scripts/ops/run-slot.sh" room 2>/dev/null) || room=
     [ -n "$room" ] || room=unread
   fi
-  # an --ssh start's load and memory gates read its target, through the System view's peer read
+  # an --ssh probe's load and memory gates read its target, through the System view's peer read
   target=
   [ -z "$SSH_HOST" ] || target=$("$BUN" --no-env-file "$REPO/packages/scripts/src/spawn/peer-gate.ts" "$SSH_HOST" "$SSH_KEY") || target="{\"problem\": \"peer-gate.ts failed\"}"
   verdict=$(
@@ -504,7 +505,7 @@ def cpu_idle5():
         pass
     return share
 
-# every row carries the CPU's idle share now (cpu_idle) and over about 5 minutes (cpu_idle5), the free share and reads_only, read here when its gates did not read them, for the Planner's read of the load gate; no gate reads these, and an --ssh start's row takes its target's free share and no CPU reading
+# every row carries the CPU's idle share now (cpu_idle) and over about 5 minutes (cpu_idle5), the free share and reads_only, read here when its gates did not read them, for the Planner's read of the load gate; no gate reads these, and an --ssh probe's row takes its target's free share and no CPU reading
 def row_fields():
     if host:
         readings.setdefault("free", target.get("free") if isinstance(target.get("free"), int) else None)
@@ -765,7 +766,7 @@ try:
         rows = roster_rows()
         if rows is None:
             refuse("sessions", f"it cannot read {roster_path} (does not read)")
-        live = sorted(a["name"] for a in rows if a["name"] != session and a.get("status") in LIVE and a.get("priority") != "1" and CAPPED.fullmatch(a["name"]))
+        live = sorted(a["name"] for a in rows if a["name"] != session and a.get("status") in LIVE and a.get("priority") != "1" and not a.get("machine") and CAPPED.fullmatch(a["name"]))
         readings.update(session_cap=cap, sessions=len(live))
         # priority work comes first, as at the load and slots gates, and a live resume (resumes_live) brings back a session the count held
         if priority:
@@ -924,7 +925,7 @@ try:
         def pinned_local(name):
             try:
                 with open(os.path.join(data_dir, "backends", name), errors="replace") as f:
-                    return f.read().split() == ["claude-code", "local"]
+                    return f.read().split() == gate["pin"].split()
             except OSError:
                 return False
         live = sorted(a["name"] for a in rows if a["name"] != session and a.get("status") in LIVE and pinned_local(a["name"]))
@@ -932,7 +933,7 @@ try:
         if resumes_live(rows):
             readings["counted"] = True
         elif len(live) >= cap:
-            refuse("usage", f"{len(live)} live local sessions ({', '.join(live)}), and the local model here serves {cap} at once ({cap_from}). Wait for one to end, close a session that is done, or start it on --backend glm or claude.")
+            refuse("usage", f"{len(live)} live local sessions ({', '.join(live)}), and the local model {gate['where']} serves {cap} at once ({cap_from}). Wait for one to end, close a session that is done, or start it on --backend glm or claude.")
         elif speed:
             # a request waiting refuses at any n; the decode and first-token terms need samples, and the decode term reads only beside live local sessions, whose share of the server it is
             n, tps, ttft = len(live), speed["decodeTps"], speed["ttftMean"]
@@ -1179,6 +1180,7 @@ PY
 ACCOUNT=
 PICKED=
 BACKEND=
+LOCAL_PORT=
 HARNESS=
 GLM_ACCOUNT=
 GLM_GIVEN=
@@ -1220,7 +1222,10 @@ SSH_HOST=
 SSH_KEY=
 FORCE=
 words=()
+# Each flag with its value as given, but --ssh's and --key's, which a worker's start over --ssh hands the peer's spawn.sh
+PEER_FLAGS=()
 while [ $# -gt 0 ]; do
+  given=("$@") had=${#words[@]}
   if [ "$1" = --account ]; then
     [ $# -ge 2 ] && [ -n "$2" ] && [ -z "$ACCOUNT" ] || usage
     case "$2" in --*) usage "--account needs a value; \"$2\" starts with --" ;; esac
@@ -1230,6 +1235,10 @@ while [ $# -gt 0 ]; do
     [ $# -ge 2 ] && [ -n "$2" ] && [ -z "$BACKEND" ] || usage
     case "$2" in --*) usage "--backend needs a value; \"$2\" starts with --" ;; esac
     BACKEND=$2
+    shift 2
+  elif [ "$1" = --server ]; then
+    [ $# -ge 2 ] && [ -z "$LOCAL_PORT" ] && [[ $2 =~ ^[1-9][0-9]*$ ]] || usage "--server takes a port, once"
+    LOCAL_PORT=$2
     shift 2
   elif [ "$1" = --harness ]; then
     [ $# -ge 2 ] && [ -z "$HARNESS" ] || usage "--harness takes claude-code or codex, once"
@@ -1323,6 +1332,7 @@ while [ $# -gt 0 ]; do
     words+=("$1")
     shift
   fi
+  [[ ${given[0]} =~ ^--(ssh|key)$ ]] || [ ${#words[@]} -gt "$had" ] || PEER_FLAGS+=("${given[@]:0:${#given[@]}-$#}")
 done
 set -- ${words[@]+"${words[@]}"}
 
@@ -1401,9 +1411,10 @@ SANDBOX_ONLY="--sandbox is for a worker's, a reviewer's or a probe's start"
 [ -z "$SANDBOX_ARG" ] || [[ $MODE =~ ^(worker|column|probe)$ ]] || usage "$SANDBOX_ONLY, not a ${MODE:-session}'s"
 [ -z "$PR_ARG" ] || [[ $MODE =~ ^(column|resume)$ ]] || usage "--pr is for a reviewer's or tester's column or resume, not ${MODE:-no mode}"
 [ -z "$TITLE_ARG" ] || [[ $MODE =~ ^(worker|column|resume)$ ]] || usage "--title is for a worker or a reviewer's or tester's column, not ${MODE:-no mode}"
-# A probe alone runs on another machine or with Remote Control, so a session that does real work stays here, where its gate, its guards and restore read it.
-for flag in remote-control:"$REMOTE_CONTROL" ssh:"$SSH_HOST" key:"$SSH_KEY"; do
-  [ -z "${flag#*:}" ] || [ "$MODE" = probe ] || usage "--${flag%%:*} is for a probe's start (spawn.sh probe), not a ${MODE:-session}'s"
+# A probe alone runs with Remote Control, and a probe or a worker on another machine, a worker there under that machine's own spawn.sh, gate and guards; every other session stays here, where its gate, its guards and restore read it.
+[ -z "$REMOTE_CONTROL" ] || [ "$MODE" = probe ] || usage "--remote-control is for a probe's start (spawn.sh probe), not a ${MODE:-session}'s"
+for flag in ssh:"$SSH_HOST" key:"$SSH_KEY"; do
+  [ -z "${flag#*:}" ] || [[ $MODE =~ ^(probe|worker)$ ]] || usage "--${flag%%:*} is for a probe's or a worker's start (spawn.sh probe or worker), not a ${MODE:-session}'s"
 done
 [ -z "$SSH_HOST" ] || [ -n "$SSH_KEY" ] || usage "--ssh needs --key <file>"
 [ -z "$SSH_KEY" ] || [ -n "$SSH_HOST" ] || usage "--key needs --ssh <user@host>"
@@ -1411,7 +1422,7 @@ done
 # herdr 0.9.5 keeps a resume command only from a source that holds the pane through report-agent, and then shows that source's state in place of its own (measured: a 14s turn read idle throughout), so restore reruns the sessions spawn.sh itself listed, with ops-herdr's resume_agents_on_restore off. Each goes through resume, so the gate and the live-name check judge it, and a live one is left as it is.
 if [ "$MODE" = restore ]; then
   NAME=restore
-  [ $# -eq 0 ] && [ -z "$CHECK$ACCOUNT$BACKEND$CLAUDE_MODEL$EFFORT$HARNESS$MEMORY_DIR$MEMORY_OFF$PRIORITY$RESUME_BRIEF$RUNTIME$SIZE" ] || usage "restore takes no other words"
+  [ $# -eq 0 ] && [ -z "$CHECK$ACCOUNT$BACKEND$CLAUDE_MODEL$EFFORT$HARNESS$LOCAL_PORT$MEMORY_DIR$MEMORY_OFF$PRIORITY$RESUME_BRIEF$RUNTIME$SIZE" ] || usage "restore takes no other words"
   # One restore at a time: ops-herdr's start and its job's next cycle can both run one, and two resumes of a name both pass the live-name check until its claude writes its registry file, so it would start twice. The lock is a symlink naming its holder's pid and start time, so a holder that died, or a pid macOS handed on, frees it.
   LOCK="$RESUME_DIR/.restore.lock"
   ME=$(started $$)
@@ -1478,7 +1489,7 @@ for file in sorted(os.listdir(folder)) if os.path.isdir(folder) else []:
     extras = words[6:]
     keys = extras[::2]
     if {"--ssh", "--remote-control"} & set(keys):
-        skip(name, "it started with --ssh or --remote-control, a probe's start alone, so restore leaves it down")
+        skip(name, "it started as a probe with --ssh or --remote-control, so restore leaves it down")
         continue
     if (
         len(words) >= 6
@@ -1584,12 +1595,28 @@ except (OSError, ValueError, KeyError, TypeError, AttributeError):
     [ "$count" -eq 1 ] || refuse "$count panes on the herdr server $server carry the label $NAME, so it cannot tell which one spawn.sh opened$unpinned; name the session id of the one to $MODE"
   fi
 }
+# ssh to a peer as an --ssh start reaches it: its key alone, and no prompt, so a key that fails or an unknown host key stops the call; the peer's shell puts its own ~/.bun/bin on PATH, since ssh hands a command the system's alone, and PLAYGROUND_FROM_PEER tells its spawn.sh the call came from here.
+PEER_SSH=(-i "$SSH_KEY" -o IdentitiesOnly=yes -o BatchMode=yes)
+PEER_ENV='PATH="$HOME/.bun/bin:$PATH" PLAYGROUND_FROM_PEER=1'
+# A worker started on a peer is read and closed by the peer's own spawn.sh, by the label it set there, over ssh by the handle its start kept: "<user@host> <key>" in $DATA/peers/<name>; a call from a peer's spawn.sh reads none, so it never hands on again.
+peer_handle() {
+  [ -z "${PLAYGROUND_FROM_PEER:-}" ] && [ -f "$DATA/peers/$NAME" ] || return 1
+  read -r SSH_HOST SSH_KEY _ <"$DATA/peers/$NAME" || true
+  [[ $SSH_HOST =~ ^[a-z_][a-z0-9_-]*@[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?$ ]] && [[ $SSH_KEY == /* ]] ||
+    refuse "its peer handle ($SHOWN/peers/$NAME) does not read as <user@host> <key>"
+  PEER_SSH=(-i "$SSH_KEY" -o IdentitiesOnly=yes -o BatchMode=yes)
+}
+peer_call() { ssh "${PEER_SSH[@]}" "$SSH_HOST" "$PEER_ENV $(printf '%q ' "$MAIN/scripts/spawn.sh" "$MODE" "$NAME" ${WANT_SID:+"$WANT_SID"})" </dev/null; }
 # A factory session reads a pane on a herdr server other than the default only here, since no-raw-spawn refuses a herdr call carrying HERDR_SOCKET_PATH: it finds the pane as close does and runs herdr's read alone there, on that server's own socket, writing nothing.
 if [ "$MODE" = read ]; then
   NAME=${1:-read} WANT_SID=${2:-} unpinned=
-  [ $# -ge 1 ] && [ $# -le 2 ] && [ -z "$CHECK$ACCOUNT$BACKEND$CLAUDE_MODEL$EFFORT$HARNESS$MEMORY_DIR$MEMORY_OFF$PRIORITY$RESUME_BRIEF$RUNTIME$SIZE" ] || usage "read takes a session's name, and its session id to pick one of two panes under the name"
+  [ $# -ge 1 ] && [ $# -le 2 ] && [ -z "$CHECK$ACCOUNT$BACKEND$CLAUDE_MODEL$EFFORT$HARNESS$LOCAL_PORT$MEMORY_DIR$MEMORY_OFF$PRIORITY$RESUME_BRIEF$RUNTIME$SIZE" ] || usage "read takes a session's name, and its session id to pick one of two panes under the name"
   word "$NAME" || refuse "a name is lowercase words joined by hyphens"
   [ -z "$WANT_SID" ] || [[ $WANT_SID =~ ^[0-9a-f-]{36}$ ]] || refuse "$WANT_SID is not a session id"
+  if peer_handle; then
+    peer_call || refuse "$SSH_HOST's spawn.sh could not read it, or ssh could not reach it"
+    exit 0
+  fi
   labelled_pane
   hr pane read "$panes" --source recent-unwrapped --lines 200 || refuse "herdr could not read pane $panes on $server"
   exit 0
@@ -1597,9 +1624,24 @@ fi
 # A factory session closes a herdr session's pane only here, since the no-raw-spawn hook refuses herdr's own pane close: herdr's socket has no access control. It closes only a pane spawn.sh opened, by the label it set, on the server the session's resume record names, and ends the session's roster row just before the pane closes (putting its status back when herdr refuses the close), so a restore that finds the session gone reads ended, keeping its time and the row's status in $DATA/closes/<name> for the load gate (JUST_CLOSED) and leaving the pins and the record as they are, so a resume, which sets the row back to starting, can reopen it; a pin a stopped start left unwritten, it writes before the close.
 if [ "$MODE" = close ]; then
   NAME=${1:-close} WANT_SID=${2:-}
-  [ $# -ge 1 ] && [ $# -le 2 ] && [ -z "$CHECK$ACCOUNT$BACKEND$CLAUDE_MODEL$EFFORT$HARNESS$MEMORY_DIR$MEMORY_OFF$PRIORITY$RESUME_BRIEF$RUNTIME$SIZE" ] || usage "close takes a session's name, and its session id to pick one of two panes under the name"
+  [ $# -ge 1 ] && [ $# -le 2 ] && [ -z "$CHECK$ACCOUNT$BACKEND$CLAUDE_MODEL$EFFORT$HARNESS$LOCAL_PORT$MEMORY_DIR$MEMORY_OFF$PRIORITY$RESUME_BRIEF$RUNTIME$SIZE" ] || usage "close takes a session's name, and its session id to pick one of two panes under the name"
   word "$NAME" || refuse "a name is lowercase words joined by hyphens"
   [ -z "$WANT_SID" ] || [[ $WANT_SID =~ ^[0-9a-f-]{36}$ ]] || refuse "$WANT_SID is not a session id"
+  # A peer's worker: its row here ends, and its handle goes, once the peer's spawn.sh has closed its pane by the label it set there, or finds none under it, as when the session ended there first; a close by session id leaves both, as one here does.
+  if peer_handle; then
+    { peer_err=$(peer_call 2>&1 >&3 3>&-); } 3>&1 && closed=1 || closed=
+    [ -z "$peer_err" ] || printf '%s\n' "$peer_err" >&2
+    if [ -z "$closed" ]; then
+      [ -z "$WANT_SID" ] && grep -qE "refuses $NAME: no pane on the herdr server [a-z0-9-]+ carries the label $NAME," <<<"$peer_err" ||
+        refuse "$SSH_HOST's spawn.sh did not close it, or ssh could not reach it, so its row here stays as it is"
+      echo "spawn.sh: $NAME has no pane on $SSH_HOST, so it has ended there; its row here ends too"
+    fi
+    [ -z "$WANT_SID" ] || exit 0
+    rostered=$(env $UNSET "$BUN" "$ROSTER" set "$NAME" status=ended 2>&1 >/dev/null) ||
+      echo "spawn.sh: $NAME closed on $SSH_HOST, but its roster write here failed (${rostered:-no answer}); record it with $BUN $ROSTER set $NAME status=ended" >&2
+    rm -f -- "$DATA/peers/$NAME"
+    exit 0
+  fi
   # A start stopped after herdr ran the session but before its pin landed leaves its record and its pane, so an absent pin passes on to them, and their refusals name it.
   unpinned=
   if [ ! -e "$DATA/runtimes/$NAME" ]; then
@@ -1687,13 +1729,14 @@ case "$MODE" in
       word "$TO" || refuse "roster.ts who gave $TO, not a session name"
     fi
     DIR=$REPO
-    if [ -n "$IN_DIR" ]; then
+    # A worker started on a peer (--ssh) runs in a folder there, which the peer's own spawn.sh checks.
+    if [ -n "$IN_DIR" ] && [ -z "$SSH_HOST" ]; then
       [ -d "$IN_DIR" ] || refuse "--in names no folder: $IN_DIR"
       trusted_root "$IN_DIR" || refuse "--in $IN_DIR is outside $(code_root) and each folder of an org ext.links guards, so Claude's trust prompt there is the owner's to answer"
       DIR=$(cd -P "$IN_DIR" && pwd -P)
     fi
     # A building worker starts in a worktree of its own, never the main checkout every installed skill follows, and that worktree holds the .env pre-commit's env-keys step needs (the dev skill's Start); a --sandbox start with no --in gets its own worktree below.
-    if [ "$ROLE" = worker ] && [ -z "$READS_ONLY" ]; then
+    if [ "$ROLE" = worker ] && [ -z "$READS_ONLY" ] && [ -z "$SSH_HOST" ]; then
       main=$(cd -P "${PLAYGROUND_REPO:-$MAIN}" 2>/dev/null && pwd -P) || main=${PLAYGROUND_REPO:-$MAIN}
       tree="$main/.claude/worktrees/<branch>"
       make_env() { echo "bun --no-env-file -e 'require(\"$main/api/hono/src/lib/dev/first-env.ts\").firstEnv(\"$1\")'"; }
@@ -1861,8 +1904,8 @@ at = dt.datetime.fromisoformat(sides["at"].replace("Z", "+00:00"))
 if (dt.datetime.now(dt.timezone.utc) - at).total_seconds() < 600 and isinstance(sides.get("workers"), str):
     print(sides["workers"])' "$DATA/ops/session-resume/sides.json" 2>/dev/null) || WORKERS_SIDE=
 fi
-# A worker or checker names its login while usage.accounts lists a Claude row, since a bare start takes the first listed login with room and cannot follow which login takes which work, unless a fresh sides.json names the workers' side; a fresh install lists none, so its bare start stays on this machine's own login.
-if [ -z "$ACCOUNT" ] && [ -z "$WORKERS_SIDE" ] && [ "$MODE" != resume ] && [[ ! $BACKEND =~ ^(glm|local)$ ]] && [[ $ROLE =~ ^(worker|reviewer|tester)$ ]]; then
+# A worker or checker names its login while usage.accounts lists a Claude row (a worker on a peer by that machine's own list, its spawn.sh's check), since a bare start takes the first listed login with room and cannot follow which login takes which work, unless a fresh sides.json names the workers' side; a fresh install lists none, so its bare start stays on this machine's own login.
+if [ -z "$ACCOUNT" ] && [ -z "$WORKERS_SIDE" ] && [ -z "$SSH_HOST" ] && [ "$MODE" != resume ] && [[ ! $BACKEND =~ ^(glm|local)$ ]] && [[ $ROLE =~ ^(worker|reviewer|tester)$ ]]; then
   ORDER=$(python3 -I -c 'import datetime as dt, json, sys
 now = dt.datetime.now(dt.timezone.utc)
 def named(row):
@@ -1911,11 +1954,26 @@ if [ "$MODE" != resume ] || [ -n "$BRIEF" ]; then
   left=$([ -z "$slots" ] || grep -oE '__[A-Z0-9]+__' "$DATA/$BRIEF" | sort -u | grep -Fx -f <(printf '%s\n' "$slots") | paste -sd ' ' - || true)
   [ -z "$left" ] || refuse "$SHOWN/$BRIEF still holds the slot $left: fill each one, read the brief back, then run spawn.sh again (playbook's SESSIONS.md, the fill rule)"
 fi
+# A worker started with --ssh runs on that peer, started there by the peer's own spawn.sh, so the peer's capacity gate, run-slot and pinned herdr hold it, and its reviewer and tester start there too: the brief is copied into the peer's data folder under the same name, then the peer's spawn.sh, at this main checkout's path as an --ssh probe's checkout is, takes the same words less --ssh and --key, --reports-to naming the session here it reports to, and PLAYGROUND_FROM_PEER, so its prompt reports through playground send; once the peer starts it, this machine's row names the peer (machine=), and $SHOWN/peers/<name> keeps the handle close and read reach it by.
+if [ "$MODE" = worker ] && [ -n "$SSH_HOST" ]; then
+  [ -n "$REPORTS_TO" ] || PEER_FLAGS+=(--reports-to "$TO")
+  ssh "${PEER_SSH[@]}" "$SSH_HOST" "d=\"\${PLAYGROUND_DATA_DIR:-\$HOME/.playground}\" && mkdir -p \"\$d/$(dirname "$BRIEF")\" && cat > \"\$d/$BRIEF\"" <"$DATA/$BRIEF" ||
+    refuse "it cannot copy the brief to $SSH_HOST over ssh"
+  if ! ssh "${PEER_SSH[@]}" "$SSH_HOST" "$PEER_ENV $(printf '%q ' "$MAIN/scripts/spawn.sh" worker "$NAME" "$BRIEF" "${PEER_FLAGS[@]}")" </dev/null; then
+    refuse "$SSH_HOST's spawn.sh refused the start, or ssh could not reach it, so nothing runs there and this machine writes no row"
+  fi
+  [ -z "$CHECK" ] || exit 0
+  { mkdir -p "$DATA/peers" && printf '%s %s\n' "$SSH_HOST" "$SSH_KEY" >"$DATA/peers/$NAME"; } ||
+    echo "spawn.sh: $NAME runs on $SSH_HOST, but its handle could not be written to $SHOWN/peers/$NAME, so close and read cannot reach it from here" >&2
+  said=$(env $UNSET "$BUN" "$ROSTER" set "$NAME" kind=worker status=working "machine=$SSH_HOST" "reportsTo=$TO" "task=$SHOWN/$BRIEF" "title=$TITLE_ARG" 2>&1 >/dev/null) ||
+    echo "spawn.sh: $NAME runs on $SSH_HOST, but its roster write failed (${said:-no answer}); record it with $BUN $ROSTER set $NAME machine=$SSH_HOST reportsTo=$TO" >&2
+  exit 0
+fi
 # A resume runs the session the way its start recorded; only a start takes a backend fresh.
 PIN_GIVEN=
 if [ "$MODE" = resume ]; then
   if [ -e "$PINS/$NAME" ]; then
-    [ -z "$BACKEND$HARNESS" ] || refuse "the pin decides how $NAME runs; --backend or --harness would change it mid-life. Close it and start it again instead."
+    [ -z "$BACKEND$HARNESS$LOCAL_PORT" ] || refuse "the pin decides how $NAME runs; --backend, --harness or --server would change it mid-life. Close it and start it again instead."
     pin=$(cat "$PINS/$NAME") || refuse "it cannot read the backend pin for $NAME"
     # Its words, one space apart, as readPin() reads them, so a hand edit's spacing changes nothing.
     read -ra pin_words <<<"$pin" || true
@@ -1924,9 +1982,12 @@ if [ "$MODE" = resume ]; then
     case "$pin" in
       glm | "claude-code glm") BACKEND=glm ;;
       "claude-code local") BACKEND=local ;;
+      "claude-code local "*)
+        [[ ${pin#claude-code local } =~ ^[1-9][0-9]*$ ]] || refuse "the backend pin for $NAME reads $pin, whose port is no number: it cannot know which local model $NAME ran on. Fix or remove $SHOWN/backends/$NAME, then resume."
+        BACKEND=local LOCAL_PORT=${pin#claude-code local } ;;
       claude | "claude-code claude") ;;
       "codex openai") HARNESS=codex ;;
-      *) refuse "the backend pin for $NAME reads none of claude-code claude, claude-code glm, claude-code local, codex openai, glm or claude: it cannot know how $NAME ran. Fix or remove $SHOWN/backends/$NAME, then resume." ;;
+      *) refuse "the backend pin for $NAME reads none of claude-code claude, claude-code glm, claude-code local (with or without a port), codex openai, glm or claude: it cannot know how $NAME ran. Fix or remove $SHOWN/backends/$NAME, then resume." ;;
     esac
   elif [ -n "$BACKEND$HARNESS" ]; then
     PIN_GIVEN=1
@@ -2010,6 +2071,7 @@ if [ "$BACKEND" = local ]; then
   esac
   [ -z "$SSH_HOST" ] || refuse "the local model listens on this machine's loopback alone, so an --ssh probe takes no --backend local"
 fi
+[ -z "$LOCAL_PORT" ] || [ "$BACKEND" = local ] || refuse "--server picks a local model, so it takes --backend local"
 # Inbox #i520: the second dispatcher (a manager start, a dispatcher's name with -2, or a roster slot of 2) never shares the first's login, so it keeps answering when the first runs out.
 if [ "$KIND" = dispatcher ] && { { [ "$MODE" = manager ] && [ -z "$FIRST" ]; } || second_dispatcher "$NAME" || [ "$(roster_field "$NAME" slot)" = 2 ]; } && [ "$BACKEND" != glm ] && [ -z "$ACCOUNT" ]; then
   refuse "$NAME, the second dispatcher, runs on --backend glm, or on Claude with --account <email>, a second account: on this machine's own login it would run out with the first, and --backend local takes no dispatcher, since a dispatcher plans"
@@ -2046,9 +2108,13 @@ if [ -n "$OFF_CLAUDE" ]; then
 fi
 # The local model answers on this machine's one model server port; a start checks it lists the served name, which also tells the model is up. A test holds it to packages/config/src/console.ts's LOCAL_URL.
 LOCAL_URL=http://127.0.0.1:8000
+# --server names another model the factory reaches on loopback, the peer's through ops-model-tunnel; local-cap.ts takes only the ports it lists, and this machine's own pins as before.
+[ "$LOCAL_PORT" = "${LOCAL_URL##*:}" ] && LOCAL_PORT=
+[ -z "$LOCAL_PORT" ] || LOCAL_URL=http://127.0.0.1:$LOCAL_PORT
 # The name serve.sh gives every local model (--served-model-name local), so a swap changes no launch. A test holds it to packages/config/src/console.ts's LOCAL_SERVED.
 LOCAL_SERVED=local
 if [ "$BACKEND" = local ]; then
+  LOCAL_CAP=$( (cd / && env $UNSET "$BUN" --no-env-file "$REPO/packages/scripts/src/spawn/local-cap.ts" "${LOCAL_URL##*:}") 2>&1) || refuse "$LOCAL_CAP"
   # The room kept for the reply, which shares the server's window.
   LOCAL_MARGIN=8192
   listed=$(curl -sS --max-time 5 "$LOCAL_URL/v1/models" 2>&1) || refuse "the local model at $LOCAL_URL did not answer in 5 s ($listed): ask Ops to bring it up, or start it on --backend glm or claude"
@@ -2065,7 +2131,6 @@ print(n if type(n) is int and n > 2 * int(sys.argv[3]) else "")' "$listed" "$LOC
   # Claude Code assumes 1M for a model name it does not know, so the session declares the server's own window, its card's max_model_len, less 8192 for the reply that shares it; a card without a number above twice that takes 120000, a round default under K's 131072 less 8192, which is 122880.
   LOCAL_CONTEXT=120000
   [ -n "$LOCAL_LEN" ] && LOCAL_CONTEXT=$((LOCAL_LEN - LOCAL_MARGIN))
-  LOCAL_CAP=$( (cd / && env $UNSET "$BUN" --no-env-file "$REPO/packages/scripts/src/spawn/local-cap.ts" "${LOCAL_URL##*:}") 2>&1) || refuse "$LOCAL_CAP"
 fi
 if [ "$BACKEND" = glm ]; then
   # The GLM key is a usage.accounts row of provider glm: the one --account labels, else the first; ACCOUNT then empties, since it names a Claude login everywhere below.
@@ -2473,8 +2538,8 @@ else
   [ "$ROLE" = worker ] && [ -z "$OFF_CLAUDE" ] && [ -z "$READS_ONLY" ] && [ -f "$DATA/brief-rush.md" ] && BINDS=" $SHOWN/brief-rush.md binds you too, on this Claude lane."
   WHO="a $ROLE in the Playground factory; you report to $TO"
   REPORT=" Report to $TO with SendMessage (to: $TO)."
-  # SendMessage reaches no session on another machine, so a start over --ssh reports through the outbox, which ops-peer-relay copies across, and waits on its own queue for the answers.
-  [ -z "$SSH_HOST" ] || REPORT=" Report to $TO with: playground send $TO <your text>, since SendMessage does not reach $TO from this machine, and keep playground alerts-wait $NAME running as a background task, started again after each line it prints, for the answers."
+  # SendMessage reaches no session on another machine, so a start over --ssh, or one a peer's spawn.sh asked for, reports through the outbox, which ops-peer-relay copies across, and waits on its own queue for the answers.
+  [ -z "$SSH_HOST${PLAYGROUND_FROM_PEER:-}" ] || REPORT=" Report to $TO with: playground send $TO <your text>, since SendMessage does not reach $TO from this machine, and keep playground alerts-wait $NAME running as a background task, started again after each line it prints, for the answers."
   if [ "$ROLE" = dispatcher ]; then
     WHO="the Playground factory's dispatcher; $TO briefs you with a handoff"
     [ -z "$FIRST" ] || WHO="the Playground factory's dispatcher; you work with the owner, who talks to you here and in the Dashboard's chat"
@@ -2879,7 +2944,7 @@ fi
 
 # The pin lands only once herdr has the session; a healed resume records the backend it was given.
 if [ "$MODE" != resume ] || [ -n "$PIN_GIVEN" ]; then
-  pin="claude-code ${BACKEND:-claude}"
+  pin="claude-code ${BACKEND:-claude}${LOCAL_PORT:+ $LOCAL_PORT}"
   [ "$HARNESS" = codex ] && pin="codex openai"
   if ! { mkdir -p "$PINS" && printf '%s\n' "$pin" > "$PINS/$NAME"; }; then
     echo "spawn.sh: $NAME started, but its backend pin write failed; its next resume refuses until the pin reads $pin" >&2

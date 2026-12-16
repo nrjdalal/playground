@@ -1,6 +1,6 @@
 ---
 name: app-install
-description: Install, move or update an app on a factory machine so it starts the way the owner starts it, keep a default the owner asked for in its build, and call it ready only with proof. Use before you install, move or update an app, a browser or any build the owner opens, when the owner asks for a default in one, and before you report one ready, installed or live.
+description: Install, move, update or remove an app on a factory machine so it starts the way the owner starts it, keep a default the owner asked for in its build, and call it ready only with proof. Use before you install, move, update or remove an app, a browser or any build the owner opens, when the owner asks for a default in one, and before you report one ready, installed or live.
 ---
 
 # App install
@@ -29,6 +29,12 @@ A version print, a `--help` or a run from the build folder proves the build, not
    Done when the report names the launch and its evidence.
 
 Sources: https://discourse.ubuntu.com/t/ubuntu-24-04-lts-noble-numbat-release-notes/39890, https://discourse.ubuntu.com/t/understanding-apparmor-user-namespace-restriction/58007
+
+## Removing an app's packages
+
+On a DGX OS machine, a removal reviews `apt autoremove`'s list before anything runs, since that list can hold much of the vendor's GPU and Ubuntu stack once their metapackages are gone.
+Save the package state to dated files first (`dpkg --get-selections`, `apt-mark showmanual`), then run the dry run `apt-get -s autoremove`, search its list for `nvidia`, `cuda`, `linux-`, `dgx`, `gdm`, `gnome`, `ssh` and `network`, and stop on any hit, sending the list to your lead; the removal itself runs only on the owner's yes, as a root step.
+Done when the saved state exists and the dry run's list holds none of those eight words, or the removal has stopped on a hit with its list sent.
 
 ## A default the owner asked for
 

@@ -1,7 +1,7 @@
 ## What it does
 
 `playbook` holds the operating rules of Playground's factory, the Claude Code sessions herdr runs on the owner's behalf: who does what, who reports to whom, how sessions start and end, how the leads keep watch,
-and the standing rules (ask, ci, classified, clock, close, comments, context, correction, dashboard, eta, gate, github, glm, local page, main, memory, override, polling, public, release, roster, rounds, signal, slots, talk, terminal, tickets, unstick, upstream, usage, verify, voice, workers, writing).
+and the standing rules (ask, ci, classified, clock, close, comments, context, correction, dashboard, eta, gate, github, glm, local page, main, memory, override, polling, public, release, roster, rounds, signal, skillify, slots, talk, terminal, tickets, unstick, upstream, usage, verify, voice, workers, writing).
 It lives in the repo rather than in one session's memory, so every session loads the same rules.
 
 ## When to reach for it
@@ -232,9 +232,10 @@ Like the ticket guard, a hook that cannot start refuses the call, and one that t
   a worker that only reads (`--reads-only`) starts anywhere.
   In the main checkout and its worktrees a Claude start is refused until Claude Code's config holds the owner's yes for the checkout, which install.sh records for the checkout it cloned and first run's **Trust this folder** on Claude Code's card records otherwise; an `--ssh` probe skips it, since its claude reads the other machine's config.
   A probe on a herdr server with no pane yet opens in a workspace of its own (`spawn.sh probe`), and when herdr refuses to open one, spawn.sh shows herdr's own reason.
-  A probe alone can start with Remote Control on (`--remote-control <name>`), or run on another machine over ssh (`--ssh <user@host> --key <file>`) from its pane here, its brief copied there, its load and memory gates reading that machine, and Ops' sweep and the Dashboard counting it live while its pane here still runs ssh; the restore below leaves such a probe down.
+  A probe alone can start with Remote Control on (`--remote-control <name>`), and a probe can run on another machine over ssh (`--ssh <user@host> --key <file>`) from its pane here, its brief copied there, its load and memory gates reading that machine, and Ops' sweep and the Dashboard counting it live while its pane here still runs ssh; the restore below leaves such a probe down.
   `--remote-control` warns on a start that runs on a token (an `--account` one, or one on a machine with no claude.ai sign-in), since Remote Control forms no link there.
-  A probe on another machine reports with `playground send <name> <text>`, which the ops-peer-relay job carries across, and waits for answers with `playground alerts-wait <its name>`, since SendMessage reaches the sessions of its own machine alone.
+  A worker can start on another machine too (`--ssh <user@host> --key <file>` on its start), through that machine's own spawn.sh, so its gate, run-slot and herdr hold it there; its roster row here names the machine, and `spawn.sh read` and `close` of its name reach it over ssh.
+  A probe or worker on another machine reports with `playground send <name> <text>`, which the ops-peer-relay job carries across, and waits for answers with `playground alerts-wait <its name>`, since SendMessage reaches the sessions of its own machine alone.
   Before its pane opens, a probe or a `--sandbox` start checks that its machine can run Claude Code's sandbox (on Linux `bwrap`, `socat`, and the AppArmor profile Ubuntu 24.04 needs for `bwrap`), and a probe on another machine also that Claude Code finished its first run there, and stops naming what is missing, installing nothing.
   After a herdr server restarts, the factory's or the probes', its ops job runs `spawn.sh restore` for it, which brings back every herdr session that ran on that server and whose roster row is not done, ended, parked or paused (that row read again once its resume finds the session gone, so a session you closed stays down), one that never got its first message included,
   the first dispatcher first and past the busy-machine check, then the other managers, which pass that check as `SPAWN.md`'s load gate says, then the rest,
