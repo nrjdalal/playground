@@ -3,7 +3,7 @@ import { mkdtempSync, readFileSync } from "node:fs"
 import { join } from "node:path"
 
 import { ID_ALPHABET } from "../../packages/config/src/kinds"
-import { launchAfterRm, placing, root, scratch, spawn } from "./spawn-fake"
+import { launchAfterRm, placing, RAN_ID, root, scratch, spawn } from "./spawn-fake"
 
 // Every case runs spawn.sh, which starts fake processes and waits on them; one took 19.9s on the loaded runner box, so each gets twice that.
 setDefaultTimeout(40_000)
@@ -151,9 +151,7 @@ describe("the roster's kind", () => {
       { name: "anne-liaison", backend: "claude" },
     )
     expect(r.code, r.err).toBe(0)
-    expect(launchAfterRm(r)).toStartWith(
-      "(env PLAYGROUND_ROLE=worker claude --resume anne-liaison ",
-    )
+    expect(launchAfterRm(r)).toStartWith(`(env PLAYGROUND_ROLE=worker claude --resume ${RAN_ID} `)
     expect(r.roster?.slice(0, 3)).toEqual(["set", "anne-liaison", "kind=worker"])
   })
 
@@ -171,7 +169,7 @@ describe("the roster's kind", () => {
     )
     expect(roster.code).toBe(0)
     expect(launchAfterRm(roster)).toStartWith(
-      "(env PLAYGROUND_ROLE=reviewer claude --resume k3m9px-worker ",
+      `(env PLAYGROUND_ROLE=reviewer claude --resume ${RAN_ID} `,
     )
     const bare = await spawn(["resume", "k3m9px-tester", root, "--pr", "1"], [], {}, undefined, {
       name: "k3m9px-tester",
@@ -179,7 +177,7 @@ describe("the roster's kind", () => {
     })
     expect(bare.code).toBe(0)
     expect(launchAfterRm(bare)).toStartWith(
-      "(env PLAYGROUND_ROLE=tester claude --resume k3m9px-tester ",
+      `(env PLAYGROUND_ROLE=tester claude --resume ${RAN_ID} `,
     )
     expect(bare.roster?.slice(0, 3)).toEqual(["set", "k3m9px-tester", "kind=tester"])
   })
@@ -203,9 +201,7 @@ describe("the roster's kind", () => {
       { name: "k3v9q2-wizard", backend: "claude" },
     )
     expect(r.code).toBe(0)
-    expect(launchAfterRm(r)).toStartWith(
-      "(env PLAYGROUND_ROLE=reviewer claude --resume k3v9q2-wizard ",
-    )
+    expect(launchAfterRm(r)).toStartWith(`(env PLAYGROUND_ROLE=reviewer claude --resume ${RAN_ID} `)
     expect(r.roster?.slice(0, 3)).toEqual(["set", "k3v9q2-wizard", "kind=reviewer"])
   })
 
@@ -214,9 +210,7 @@ describe("the roster's kind", () => {
       name: "worker-greed",
       backend: "claude",
     })
-    expect(launchAfterRm(old)).toStartWith(
-      "(env PLAYGROUND_ROLE=worker claude --resume worker-greed ",
-    )
+    expect(launchAfterRm(old)).toStartWith(`(env PLAYGROUND_ROLE=worker claude --resume ${RAN_ID} `)
     expect(old.roster?.slice(0, 3)).toEqual(["set", "worker-greed", "kind=worker"])
     const offList = await spawn(
       ["resume", "worker-greed", root],
@@ -226,7 +220,7 @@ describe("the roster's kind", () => {
       { name: "worker-greed", backend: "claude" },
     )
     expect(launchAfterRm(offList)).toStartWith(
-      "(env PLAYGROUND_ROLE=worker claude --resume worker-greed ",
+      `(env PLAYGROUND_ROLE=worker claude --resume ${RAN_ID} `,
     )
     const none = await spawn(["resume", "k3v9q2-wizard", root, "--backend", "claude"], [])
     expect(none.code).toBe(1)

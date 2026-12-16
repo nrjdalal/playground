@@ -29,6 +29,7 @@ import {
 } from "./gates"
 import { heldPath, readHeld } from "./held"
 import { lostLines } from "./lost"
+import { reviewedOf } from "./reviewed"
 import {
   markShipNowSeen,
   notShipper,
@@ -271,14 +272,15 @@ export const gh = async (run: Run, args: string[]): Promise<string> => {
 export const repoOf = async (run: Run, repo?: string): Promise<string> =>
   repo || gh(run, ["repo", "view", "--json", "nameWithOwner", "--jq", ".nameWithOwner"])
 
-// The files PR n changes; a renamed file counts by both paths, so canary's edit to its old path, which git's merge carries onto the new one, reads as the PR's. removed: each file the diff deletes a line from, and each renamed file's old path, which the checks gate reads for a refused-forms row; a line with no tab is a file's name alone.
+// The files PR n changes; a renamed file counts by both paths, so canary's edit to its old path, which git's merge carries onto the new one, reads as the PR's. removed: each file the diff deletes a line from, and each renamed file's old path, which the checks gate reads for a refused-forms row. renamed: each renamed file's old path to its new one; a line with no tab is a file's name alone.
 async function filesOf(
   run: Run,
   repo: string,
   n: number,
-): Promise<{ files: string[]; removed: string[] }> {
+): Promise<{ files: string[]; removed: string[]; renamed: Record<string, string> }> {
   const files: string[] = []
   const removed: string[] = []
+  const renamed: Record<string, string> = {}
   const rows = await gh(run, [
     "api",
     `repos/${repo}/pulls/${n}/files`,
@@ -289,11 +291,14 @@ async function filesOf(
   for (const row of rows.split("\n").filter(Boolean)) {
     const [name = "", previous = "", deletions = "0"] = row.split("\t")
     files.push(name)
-    if (previous) files.push(previous)
     if (Number(deletions) > 0) removed.push(name)
-    if (previous) removed.push(previous)
+    if (previous) {
+      files.push(previous)
+      removed.push(previous)
+      renamed[previous] = name
+    }
   }
-  return { files, removed }
+  return { files, removed, renamed }
 }
 
 // Why the PR is held: its own line or the `"*"` line in held-prs.json, else a ship marker standing on GitHub, which holds every merge on every install.
@@ -335,11 +340,12 @@ export async function factsOf(
     statusCheckRollup: Check[] | null
     title?: string
   }
-  const [{ files, removed }, comments, ahead, held] = await Promise.all([
+  const [{ files, removed, renamed }, comments, ahead, held, reviewed] = await Promise.all([
     filesOf(run, repo, n),
     commentsOf(run, repo, n),
     gh(run, ["api", `repos/${repo}/compare/${view.headRefOid}...${BASE}`, "--jq", ".ahead_by"]),
     holdOf(run, repo, n),
+    reviewedOf(run, repo, n),
   ])
   const owner = repo.split("/")[0] ?? ""
   const parents = await Promise.all(
@@ -390,6 +396,8 @@ export async function factsOf(
     parents,
     placeholders,
     removed,
+    renamed,
+    reviewed,
     state: view.state,
     title: view.title,
     trainRuns: mergeOnReadyRuns(),

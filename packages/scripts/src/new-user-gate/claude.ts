@@ -1,5 +1,5 @@
 #!/usr/bin/env bun
-// The gate's scripted claude, which the box's claude stand-in runs for a launch that names its session (-n): it stays up as a live session (Claude's registry file at its pid, its transcript under ~/.claude/projects, its state reported to herdr as claude's), draws the input box and ready mark spawn.sh and the Dashboard read, and plays one routed task by its role: the dispatcher, on its first typed message, hands the task to a brief and starts the builder; the builder starts a worker on it; the worker opens its PR through gh, which the box's gh stand-in logs. It calls no model.
+// The gate's scripted claude, which the box's claude stand-in runs for a launch that names its session (-n): it stays up as a live session (Claude's registry file at its pid, its transcript under ~/.claude/projects, its state reported to herdr as claude's), draws the input box and ready mark spawn.sh and the Dashboard read, and plays one routed task by its role: the dispatcher, on its first typed message, hands the task to a brief and starts the builder; the builder starts a worker on it through playground add, which cuts the worker's own worktree; the worker opens its PR through gh, which the box's gh stand-in logs. It calls no model.
 import { appendFileSync, mkdirSync, rmSync } from "node:fs"
 import { join } from "node:path"
 
@@ -79,10 +79,11 @@ export const stepOf = (
     return ["bun", join(repo, "packages", "scripts", "src", "playground", "cli.ts"), "builder"]
   if (role === "lead" && !typed)
     return [
-      "bash",
-      join(repo, "scripts", "spawn.sh"),
-      "worker",
+      "bun",
+      join(repo, "packages", "scripts", "src", "playground", "cli.ts"),
+      "add",
       WORKER,
+      "--brief",
       TASK,
       "--title",
       "the routed task",

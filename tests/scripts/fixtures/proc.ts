@@ -105,7 +105,7 @@ const swappedIn = (swapins: number | number[], step: number) =>
       )
     : step * swapins
 
-// A folder of /proc text for `proc`, with each name in `omit` left out, and its sys folder standing for /sys's block links (omit "sys" to leave it out). `later` lists the second reads in the order the readings take them, run-slot's gauges (stat, then vmstat with diskstats) first wherever spawn.sh reads its room: the fake sleep moves later/1's files in, then later/2's.
+// A folder of /proc text for `proc`, with each name in `omit` left out, and its sys folder standing for /sys's block links (omit "sys" to leave it out). `later` lists the second reads in the order the readings take them, run-slot's gauges (stat, then vmstat with diskstats) first wherever spawn.sh reads its room and each time its 10 s cache goes stale, so a case that counts its moves seeds that cache instead (spawn-linux-readings' quietRoom): the fake sleep moves later/1's files in, then later/2's.
 export const procDir = (proc: Proc = {}, omit: string[] = [], later: string[][] = []): string => {
   const dir = mkdtempSync(join(tmpdir(), "proc-"))
   const write = (path: string, text: string) => {

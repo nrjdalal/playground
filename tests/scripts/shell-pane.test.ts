@@ -74,6 +74,7 @@ const PATHS: Paths = {
 // A refused command for each registered Bash guard the fixture holds no refused row for in this setting.
 const OWN_ROWS: Record<string, string[]> = {
   "no-false-green": ["bun run test | grep pass"],
+  "no-headed-browser": ["agent-browser --headed open https://example.com"],
   "no-linear-ticket": [`cp /dev/null ${join(dataDir(), "ticket-approvals")}/`],
   "no-live-sign-in": ["curl -X POST https://api.playground.localhost/api/v1/onboard/sign-in"],
   "no-mac-web-build": ["docker compose build web"],
@@ -90,7 +91,7 @@ const OWN_ROWS: Record<string, string[]> = {
   "no-unslotted-run": ["bun run test"],
 }
 
-// A data folder whose scope acme syncs with the made-up extension repo quillco/acme-skills, which the fixture's pushes name, as refused-forms.test.ts builds it.
+// A data folder whose scope acme syncs with the made-up extension repo quillco/acme-skills, which the fixture's pushes name, as the refused-forms harness builds it.
 const SYNCED = storeWith(
   join(SCRATCH, "synced"),
   {},
@@ -276,7 +277,7 @@ const rowsFor = (guard: string): string[] => [
   ...REFUSED_FORMS.filter((group) => group.guards.includes(guard as never)).flatMap((group) =>
     group
       .rows(PATHS)
-      // a row holding a character run will not type (a newline) never reaches a guard through the pane, so it is left to refused-forms.test.ts
+      // a row holding a character run will not type (a newline) never reaches a guard through the pane, so it is left to the refused-forms harness
       .filter(
         ([what, call]) =>
           typeof call === "string" &&

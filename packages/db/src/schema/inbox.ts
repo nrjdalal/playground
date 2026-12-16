@@ -17,7 +17,7 @@ export const inboxItem = pgTable("inbox_item", {
     .$defaultFn(() => crypto.randomUUID()),
   // decision, draft or update.
   kind: text("kind").notNull(),
-  // When the owner pinned it, or null; pinned cards sort first in their tab.
+  // When it was pinned, or null; the epoch is the owner's Unpin (OWNER_UNPINNED in api/hono/src/lib/dashboard/inbox.ts), read as not pinned; pinned cards sort first in their tab, the newest pin on top.
   pinnedAt: timestamp("pinned_at", { withTimezone: true }),
   // The kind's own payload: a decision's preview of what Approve does, a draft's recipient and text, an update's outcome and link.
   preview: jsonb("preview").notNull(),

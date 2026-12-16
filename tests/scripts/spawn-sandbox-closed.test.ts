@@ -3,8 +3,10 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   realpathSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs"
 import { dirname, join } from "node:path"
@@ -47,7 +49,8 @@ const here = [
 ]
 
 // A main checkout of its own with spawn.sh in it and an origin on GitHub, so a fresh closed start makes its worktree here rather than in the checkout the suite runs from; it holds another session's worktree and a worktree a worker's --in can name.
-const checkout = () => {
+const FIRST_ENV = join("api", "hono", "src", "lib", "dev", "first-env.ts")
+const checkout = (seeded = [FIRST_ENV, ".env.example"]) => {
   const main = realpathSync(mkdtempSync(join(scratch, "main-2052-")))
   const git = (...args: string[]) =>
     expect(Bun.spawnSync(["git", ...args], { cwd: main, stderr: "ignore" }).exitCode).toBe(0)
@@ -60,6 +63,11 @@ const checkout = () => {
       join(main, "packages", "env", "src", file),
       readFileSync(join(root, "packages", "env", "src", file)),
     )
+  // a worker's fresh worktree takes its .env from these, by the dev skill's Start
+  for (const file of seeded) {
+    mkdirSync(dirname(join(main, file)), { recursive: true })
+    writeFileSync(join(main, file), readFileSync(join(root, file)))
+  }
   git("init", "-q", "-b", "canary")
   git("add", ".")
   git("-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "-m", "x")
@@ -183,6 +191,54 @@ describe("--sandbox starts a worker, a reviewer or a probe in the closed sandbox
       expect(existsSync(settingsOf(r, "factory-settings-sandbox-400k.json"))).toBe(false)
     },
   )
+
+  // pre-commit's env-keys step refuses a commit in a checkout with no .env
+  test("a worker's fresh worktree holds an .env with its own secret, which no output names (#3595)", async () => {
+    const { env, main, spawnSh } = checkout()
+    const args = ["worker", "worker-brave-otter", "b.md", "--reads-only", "--sandbox"]
+    const r = await spawn(args, [], env, spawnSh)
+    expect(r.code, r.err).toBe(0)
+    const secret = readFileSync(join(treeOf(main, "worker-brave-otter"), ".env"), "utf8").match(
+      /^BETTER_AUTH_SECRET=(.+)$/m,
+    )?.[1]
+    expect(secret).toBeTruthy()
+    expect(`${r.out}${r.err}`).not.toContain(secret!)
+  })
+
+  test("a worker whose fresh worktree gets no .env is refused (#3595)", async () => {
+    const { env, spawnSh } = checkout([FIRST_ENV])
+    const args = ["worker", "worker-brave-otter", "b.md", "--reads-only", "--sandbox"]
+    const r = await spawn(args, [], env, spawnSh)
+    expect(r.code).toBe(1)
+    expect(r.err).toContain("has no .env")
+  })
+
+  test("a worker started where bun is not on PATH, as launchd starts one, still gets its .env through bun's own install folder (#3610)", async () => {
+    const { env, main, spawnSh } = checkout()
+    // every fake but bun, and the system's own folders, so bun is found only at ~/.bun/bin/bun
+    const noBun = join(scratch, "bin-no-bun")
+    if (!existsSync(noBun)) {
+      mkdirSync(noBun)
+      for (const name of readdirSync(bin))
+        if (name !== "bun") symlinkSync(join(bin, name), join(noBun, name))
+    }
+    const args = ["worker", "worker-brave-otter", "b.md", "--reads-only", "--sandbox"]
+    const r = await spawn(
+      args,
+      [],
+      { ...env, PATH: `${noBun}:/usr/bin:/bin:/usr/sbin:/sbin` },
+      spawnSh,
+      undefined,
+      (home) => {
+        mkdirSync(join(home, ".bun", "bin"), { recursive: true })
+        symlinkSync(join(bin, "bun"), join(home, ".bun", "bin", "bun"))
+      },
+    )
+    expect(r.code, r.err).toBe(0)
+    expect(readFileSync(join(treeOf(main, "worker-brave-otter"), ".env"), "utf8")).toMatch(
+      /^BETTER_AUTH_SECRET=.+$/m,
+    )
+  })
 
   test.each([
     ["a probe", ["--sandbox", "probe", "probe-x", "ops", "p.md"]],

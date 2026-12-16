@@ -425,6 +425,7 @@ export const diffItem = (data: string, ref: Ref, from: string, to: string): stri
   const [path] = candidates(ref.kind, ref.key)
   const diff = extGit(scopeDir(data, ref.scope), [
     "diff",
+    "--end-of-options",
     from,
     to,
     "--",

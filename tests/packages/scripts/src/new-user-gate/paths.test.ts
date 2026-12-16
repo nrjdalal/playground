@@ -10,6 +10,7 @@ describe("the new-user gate's paths", () => {
   test.each([
     "install.sh",
     "packages/scripts/src/playground/claude-trust.ts",
+    "packages/scripts/src/playground/herdr-pin.ts",
     "packages/scripts/src/playground/uninstall.ts",
     "packages/scripts/src/new-user-gate/cli.ts",
     "api/hono/src/lib/onboard/fix.ts",

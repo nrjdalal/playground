@@ -38,7 +38,7 @@ import "./scratch-config"
 import { withGhDown } from "../../../../gh-down"
 import { storeWith } from "../../../../scripts/hooks/render-set"
 import { PR_TEMPLATE, SKILL_BODY } from "./bodies"
-import { greenChecks } from "./suite"
+import { greenChecks, reviewedAnswer } from "./suite"
 
 const HEAD = "69a6a4c5e6caf46c4abda6a89de4ce6f3b309e88"
 const CANARY = "6f3db1ea4cb7ea4072e0d5454da0026c89635cab"
@@ -154,6 +154,7 @@ function stub({
   merges = [ok("")],
   parents = {},
   stateAfter = ["MERGED"],
+  threads = 0,
   title = "feat(PG-112): x",
   viewBody,
 }: {
@@ -170,6 +171,7 @@ function stub({
   merges?: RunResult[]
   parents?: Record<number, RunResult>
   stateAfter?: string[]
+  threads?: number
   title?: string
   viewBody?: string
 } = {}) {
@@ -202,6 +204,7 @@ function stub({
     if (joined.includes("/files")) return ok(files.map((file) => `${file}\n`).join(""))
     if (joined.includes("/comments")) return ok(comments)
     if (joined.includes("/compare/") && joined.includes("...canary")) return ok(aheadBy)
+    if (joined.startsWith("api graphql")) return ok(reviewedAnswer(HEAD, threads))
     if (joined.startsWith("pr comment")) return ok("")
     if (joined.startsWith("pr ready")) return ready
     if (joined.startsWith("pr view") && joined.includes("--json body")) return ok(body)
@@ -224,6 +227,16 @@ const readies = (calls: string[][]) =>
   calls.filter((args) => args[0] === "pr" && args[1] === "ready")
 
 describe("prMerge", () => {
+  // pr:merge had no thread gate, so merge-on-ready marked a draft ready and merged it with a thread open (#3604).
+  test("an open review thread refuses at the threads gate: no ready mark, no merge", async () => {
+    const { calls, run } = stub({ draft: true, threads: 1 })
+    const outcome = await prMerge(112, { repo: REPO }, run, local())
+    expect(outcome.kind).toBe("refused")
+    expect(outcome.gates.find((gate) => gate.name === "threads")).toMatchObject({ ok: false })
+    expect(readies(calls)).toEqual([])
+    expect(merges(calls)).toEqual([])
+  })
+
   test("merges a PR that passed every gate, at exactly its head, and returns the merge SHA", async () => {
     const { calls, run } = stub()
     const outcome = await prMerge(112, { repo: REPO }, run, local())
@@ -522,6 +535,17 @@ describe("prMerge", () => {
     )
   })
 
+  test("a renamed check, read from the files call's previous path, merges once its 5/5 names the new path alone", async () => {
+    const old = "tests/scripts/hooks/refused-forms/harness.ts"
+    const moved = "tests/scripts/hooks/refused-forms/run.ts"
+    const named = comment(
+      `## ReviewBot · round 1: 5/5 at 69a6a4c · 0 blocking\n\nReviewed check change: \`${moved}\``,
+      "2026-10-06T19:00:00Z",
+    )
+    const passed = stub({ comments: named, files: [`${moved}\t${old}\t3`] })
+    expect((await prMerge(112, { repo: REPO }, passed.run, local())).kind).toBe("merged")
+  })
+
   test("refuses a PR the held list names, saying why, and never calls gh pr merge", async () => {
     writeFileSync(HELD, JSON.stringify({ held: { [`${REPO}#112`]: "held for Merritt's notes" } }))
     try {
@@ -533,6 +557,24 @@ describe("prMerge", () => {
         ok: false,
       })
       expect(merges(calls)).toEqual([])
+    } finally {
+      rmSync(HELD, { force: true })
+    }
+  })
+
+  test('a "<repo>#*" hold refuses a PR on that repo the list does not name, giving its reason, while another repo\'s merges', async () => {
+    writeFileSync(HELD, JSON.stringify({ held: { [`${REPO}#*`]: "merges only by hand" } }))
+    try {
+      const { calls, run } = stub()
+      const outcome = await prMerge(112, { repo: REPO }, run, local())
+      expect(outcome.kind).toBe("refused")
+      expect(outcome.gates.filter((gate) => !gate.ok)).toEqual([
+        { detail: "merges only by hand", name: "held", ok: false },
+      ])
+      expect(merges(calls)).toEqual([])
+      writeFileSync(HELD, JSON.stringify({ held: { "acme/starter#*": "merges only by hand" } }))
+      const twin = stub()
+      expect((await prMerge(112, { repo: REPO }, twin.run, local())).kind).toBe("merged")
     } finally {
       rmSync(HELD, { force: true })
     }
@@ -648,6 +690,21 @@ describe("a hold written after the gates are read", () => {
     expect(outcome.kind).toBe("refused")
     expect(outcome.gates.find((gate) => gate.name === "held")).toMatchObject({
       detail: "read again before the merge: held for the ship",
+      ok: false,
+    })
+    expect(merges(calls)).toEqual([])
+  })
+
+  test('a "<repo>#*" hold written during the type check refuses at the re-read and never calls gh pr merge', async () => {
+    const { calls, run } = stub()
+    const outcome = await prMerge(
+      112,
+      { repo: REPO },
+      run,
+      holdingDuringTypes(JSON.stringify({ held: { [`${REPO}#*`]: "merges only by hand" } })),
+    )
+    expect(outcome.gates.find((gate) => gate.name === "held")).toMatchObject({
+      detail: "read again before the merge: merges only by hand",
       ok: false,
     })
     expect(merges(calls)).toEqual([])
