@@ -98,7 +98,10 @@
   The names share one column of at most 6rem, so every bar starts at one x and a long name never narrows them: a name past it is cut short, its whole name on hover.
   A name written as a markdown link to an http or https page, `[ABC-12](https://...)`, draws as that link once `transcriptLink` passes it (`web/next/src/lib/markdown.ts`, messages.md's transcript rule), another site's in a new tab and the app's own in this one,
   its label alone shown, cut short and on hover, and named in the bar's accessible name; any other name, a refused link's included, draws as plain text (`LINK` in `progress-block.tsx`).
-  A block with a line that does not read stays the plain code block, and `bun run ask` refuses it before it posts (below).
+  A block with a line that does not read stays the plain code block with one muted line under it, `Shown as code: <reason>` (`ShownAsCode`, `progressReason` in `web/next/src/components/ui-block.tsx`), and `bun run ask` refuses it before it posts (below).
+  A `ui` block holds one JSON object the card draws from a fixed catalog, `uiSpecSchema` in `@packages/config/ui-spec`: a `progress` entry draws through `ProgressBlock`, and a `steps` entry as a steps list (`UiBlock` in `web/next/src/components/ui-block.tsx`; to-inbox's UI.md holds the format).
+  A steps list draws one row a step: its status's light (`StatusIcon`), its label and its status in muted words at the right.
+  A `ui` block that fails `uiSpec`, or throws while drawing (`UiBoundary`), shows as the plain code block with the same muted line naming the reason, so a card is never blank; the `progress` fence stays its shorthand.
   A drawing (a `text`, `txt` or `ascii` block, or one with no language) keeps its lines whole, its font shrinking from 12px to fit its widest line, measured with pretext, down to 10px before it scrolls sideways.
   `ASK_CODE_COLUMNS` (`@packages/config/inbox`), 72 columns, is the owner's chosen drawing width, wider than the narrowest card, which shrinks, then scrolls, any line wider than itself.
   A word in a drawing or a `diff` block links when the card's text links that same whole word once, `[#N](https://...)` under a table of PR numbers (`cardLinks` and `codeLinkParts` in `web/next/src/lib/markdown.ts`).
@@ -622,7 +625,7 @@ every reader sees as not pinned.
 
 - The ask's shape: an `ask` decision's text reads the way chat talks to the owner, in three parts, top to bottom:
   1. A picture of the point: a diff or code block for a code change, before and after pictures for a UI change (as `attachments` with the smart viewer), an ASCII flow in a code block for a plain decision.
-     Keep each code or ASCII line within `ASK_CODE_COLUMNS` characters, the drawing width the card paragraph above names; a `diff` block's lines may run longer, since the card wraps them, and a `progress` block's, which the card draws at its own width.
+     Keep each code or ASCII line within `ASK_CODE_COLUMNS` characters, the drawing width the card paragraph above names; a `diff` block's lines may run longer, since the card wraps them, and a `progress` or `ui` block's, which the card draws at its own width.
      Draw several items or events as a compact table, one row per item, over a tall chain of one event per line.
      A wider drawing still posts: the card shrinks its font until the widest line fits, down to 10px, and scrolls sideways only when that line is still wider at 10px, so the limit is a writing guide.
      A note of one sentence on the point follows the picture, by the `plain-words` skill's owner style (`extensions/core/skills/plain-words/SKILL.md`).
@@ -637,8 +640,10 @@ every reader sees as not pinned.
   `bun run ask example code|decision|delete|questions|slack|ui` prints each worked example as an item to fill in, the asks below and the delete and slack decisions above.
   `bun run ask new` prints a hint on stderr, and posts the item all the same, when an ask's text runs past 300 characters with no list, code block or attachment, an ask labels no options,
   a line of an ask's or a read-only update's text outside a code block names a PR (a number after a `#` or after `PR`), a tracker ID (`ABC-123`, never a version such as `GLM-4.7`) or a commit sha with no link on that line (an Inbox ref, `#iN`, needs none),
-  or a code block other than a `diff` or `progress` one in an ask's or a read-only update's text holds a line past `ASK_CODE_COLUMNS` (`shapeHints`).
+  or a code block other than a `diff`, `progress` or `ui` one in an ask's or a read-only update's text holds a line past `ASK_CODE_COLUMNS` (`shapeHints`).
   `bun run ask new` and `ask edit` refuse an ask's or a read-only update's `progress` block whose line holds other than 4 or 5 fields, a percent outside 0 to 100 or a state none of the four, naming the block, the line and its words, and post nothing (`progressRefusal` in `api/hono/src/lib/dashboard/ask-shape.ts`).
+  `bun run ask new` and `ask edit` refuse an ask's or a read-only update's `ui` block whose type, a step's or line's prop, percent, status or state, is missing or not one of the catalog, or whose list is missing or holds no step or line, naming the block by its place, its step or line and the reason,
+  and post nothing (`uiRefusal` in `api/hono/src/lib/dashboard/ask-shape.ts`, the catalog in `packages/config/src/ui-spec.ts`).
   a `progress` block is the dispatcher's one in-flight card, so `ask new` refuses a second of it: a non-dispatcher's card, or the dispatcher's own card a second time, a different title, naming the open one, while `ask edit` carries the dispatcher's card to its end, so a job keeps one card (`progressCardRefusal`, PG-2720).
   the daily ledger card posts beside it: a dispatcher card whose title is the ledger prefix (`PLAYGROUND_LEDGER_TITLE`, Firefighting, stack.md's org rule) alone or followed by `: ` and a day passes, and is never the in-flight card (`isLedgerTitle`, `inflightOf` in `api/hono/src/lib/dashboard/inbox.ts`).
   The four, as their card shows the text (`tests/api/hono/src/lib/dashboard/ask-shape.test.ts` holds this file to the templates):
