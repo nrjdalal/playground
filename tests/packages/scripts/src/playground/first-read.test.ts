@@ -70,11 +70,24 @@ const fixtureRepo = () => {
 
 test("healthOf reads the API's health answer, its fields under data, as setup, db ok or db unreachable, and quotes any other answer as down (#3699 D13)", () => {
   expect(healthOf('{"data":{"message":"ok","setup":true}}')).toBe("setup")
-  expect(healthOf('{"data":{"dashboard":"live","db":"ok","message":"ok"}}')).toBe("db ok")
+  expect(healthOf('{"data":{"db":"ok","message":"ok"}}')).toBe("db ok")
   expect(healthOf('{"data":{"db":"unreachable","message":"ok"}}')).toBe("db unreachable")
   expect(healthOf('{"db":"ok"}')).toBe('down: "{\\"db\\":\\"ok\\"}"')
   expect(healthOf("404 page not found\n")).toBe('down: "404 page not found"')
   expect(healthOf("")).toBe('down: ""')
+})
+
+test("healthOf names the answer's dashboard source beside the verdict, so a fixture or hosted stack never reads as the live one, and leaves a missing or unknown source out (#3699 D13 A/B)", () => {
+  expect(healthOf('{"data":{"dashboard":"fixture","db":"ok","message":"ok"}}')).toBe(
+    "db ok (fixture)",
+  )
+  expect(healthOf('{"data":{"dashboard":"live","db":"ok","message":"ok"}}')).toBe("db ok (live)")
+  expect(healthOf('{"data":{"dashboard":"hosted","db":"ok","message":"ok"}}')).toBe(
+    "db ok (hosted)",
+  )
+  expect(healthOf('{"data":{"dashboard":"live","db":"unreachable"}}')).toBe("db unreachable (live)")
+  expect(healthOf('{"data":{"dashboard":"elsewhere","db":"ok"}}')).toBe("db ok")
+  expect(healthOf('{"data":{"dashboard":7,"db":"ok"}}')).toBe("db ok")
 })
 
 test("the first read prints the Dashboard's health from the stubbed proxy and the open Inbox from the Dashboard's checkout (#3699 D13)", () => {
