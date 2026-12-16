@@ -823,11 +823,16 @@ describe("which sessions it acts for", () => {
       join(CONFIG, "sessions", "105.json"),
       JSON.stringify({ name: "worker-local-pin", sessionId: "s-local" }),
     )
+    await Bun.write(
+      join(CONFIG, "sessions", "106.json"),
+      JSON.stringify({ name: "worker-local-port-pin", sessionId: "s-local-port" }),
+    )
     await pin("worker-glm-pin", "glm")
     await pin("worker-claude-pin", "claude")
     await pin("worker-harness-glm-pin", "claude-code glm")
     await pin("worker-harness-claude-pin", "claude-code claude")
     await pin("worker-local-pin", "claude-code local")
+    await pin("worker-local-port-pin", "claude-code local 18001")
   })
 
   test.each([
@@ -838,6 +843,12 @@ describe("which sessions it acts for", () => {
     { label: "a claude-code claude pin", env, session: "s-harness-claude", want: false },
     { label: "no pin and no base URL", env, session: "s-none", want: false },
     { label: "a claude-code local pin", env, session: "s-local", want: true },
+    {
+      label: "a claude-code local pin on the tunnel's port (#3894)",
+      env,
+      session: "s-local-port",
+      want: true,
+    },
     {
       label: "the local model's base URL",
       env: { ...env, ...LOCAL },
