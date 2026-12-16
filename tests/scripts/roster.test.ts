@@ -616,6 +616,7 @@ describe("unknown keys (#1290)", () => {
       lastReport: "r1",
       lastReportAt: "2026-10-01T00:00:00Z",
       lead: "builder",
+      machine: "pride@spark-bravo",
       memory: "off",
       mode: "prepare",
       owner: "PG-1290",
