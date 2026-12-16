@@ -16,12 +16,13 @@ import {
   readPreview,
   readPreviews,
 } from "@/lib/apps/previews"
-import { chatSchema, readChat } from "@/lib/apps/whatsapp"
+import { chatSchema, readChat, readChatFile, type ChatFile } from "@/lib/apps/whatsapp"
 import { DISPATCHER } from "@/lib/dashboard/workers"
 import { attachmentDisposition } from "@/lib/download"
 import {
   ApiError,
   authErrorResponses,
+  conflictErrorResponses,
   errorResponse,
   forbiddenErrorResponses,
   notFoundErrorResponses,
@@ -70,6 +71,20 @@ export async function servePreview(
 
 // A Pages tab's session: its name, as the roster and pages.jsonl give it.
 const previewsQuerySchema = z.object({ session: z.string().min(1).max(200).optional() })
+
+// A chat file's response: an image inline and a PDF as a download, sandboxed, never sniffed or cached; a 404 when it was not found.
+export function serveChatFile(file: ChatFile | null): Response {
+  if (!file) throw new ApiError(404, "NOT_FOUND", "No image or PDF by that name in the chat")
+  return new Response(file.bytes, {
+    headers: {
+      "cache-control": "no-store",
+      "content-disposition": file.type === "application/pdf" ? "attachment" : "inline",
+      "content-security-policy": "default-src 'none'; sandbox",
+      "content-type": file.type,
+      "x-content-type-options": "nosniff",
+    },
+  })
+}
 
 // The WhatsApp app's poll: the lines after the newest it holds.
 const chatQuerySchema = z.object({ since: z.iso.datetime({ offset: true }).optional() })
@@ -239,7 +254,7 @@ export const appsRouter = new Hono<{ Variables: Session }>()
     describeRoute({
       tags: ["Apps"],
       description:
-        "The chat between ops-wa and the owner's number, as ops-wa's chat record holds it: each message and update after since, oldest first, a file by its kind, name and size alone. A fixture stack reads its fixture's made-up chat, and any other stack an empty one. The owner's own browser alone reads it: the agent sign-in reads it on a fixture stack alone, and nothing is cached.",
+        "The chat between ops-wa and the owner's number, as ops-wa's chat record holds it: each message and update after since, oldest first, a file by its kind, name and size alone. A fixture stack reads its fixture's made-up chat, a stack that reads this machine ops-wa's record, opened read-only with no symlink followed and refused with 409 unless it is a regular file of this user's alone with mode 600, and a hosted stack an empty one. The owner's own browser alone reads it: the agent sign-in reads it on a fixture stack alone, and nothing is cached.",
       responses: {
         200: {
           description: "OK",
@@ -248,6 +263,7 @@ export const appsRouter = new Hono<{ Variables: Session }>()
         ...validationErrorResponses,
         ...authErrorResponses,
         ...forbiddenErrorResponses,
+        ...conflictErrorResponses,
       },
     }),
     refuseAgentReadOffFixture,
@@ -260,5 +276,21 @@ export const appsRouter = new Hono<{ Variables: Session }>()
       c.header("cache-control", "no-store")
       return c.json({ data: await readChat(c.req.valid("query").since) })
     },
+  )
+  .get(
+    "/whatsapp/files/:name",
+    describeRoute({
+      tags: ["Apps"],
+      description:
+        "An image or a PDF the WhatsApp chat names, by the name its record gives, from ops-wa's media and outbox folders alone: a bare name with an image's or a PDF's extension, a regular file with one link in a folder this user owns, opened with no symlink followed, its bytes deciding its type. The owner's own browser alone reads it, as the chat, and nothing is cached; 404 for any other name or file.",
+      responses: {
+        200: { description: "The file's bytes" },
+        ...authErrorResponses,
+        ...forbiddenErrorResponses,
+        ...notFoundErrorResponses,
+      },
+    }),
+    refuseAgentReadOffFixture,
+    async (c) => serveChatFile(await readChatFile(c.req.param("name"))),
   )
   .route("/", pluginsRouter)
