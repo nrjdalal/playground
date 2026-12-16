@@ -82,6 +82,11 @@ describe("futureNowTimes", () => {
     expect(futureNowTimes("measured Mon 10:10 pm", tues, "Asia/Kolkata")).toEqual([])
     expect(futureNowTimes("measured 10:10 pm Mon", tues, "Asia/Kolkata")).toEqual([])
     expect(futureNowTimes("measured 10:10 pm on 23 Nov", tues, "Asia/Kolkata")).toEqual([])
+    // issue 3783: the day is read in the time's own zone, so `31 Oct` (today in UTC,
+    // yesterday in the owner's zone at 21:43Z / Nov 1 IST) sets the day in UTC, not the owner's.
+    expect(futureNowTimes("measured 10:10 pm UTC 31 Oct", NOW, "Asia/Kolkata")).toEqual([
+      '"measured 10:10 pm UTC 31 Oct": 27 min ahead',
+    ])
   })
 
   test("a bare clock time, and a weekday that is today, still read as ahead", () => {
