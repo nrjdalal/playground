@@ -602,16 +602,16 @@ describe("a card's verbs", () => {
     )
   })
 
-  test("every card offers Pin, and a pinned one Unpin and a pin mark at its title's end (PG-3362)", () => {
+  test("every card offers Pin, and a pinned one Unpin, in its band, with no second pin mark at its title's end (PG-3362, PG-2737)", () => {
+    const tag = `#i${decision.ref}`
     const html = opened(decision, "inbox")
-    expect(named(html, "Pin")).toContain('aria-label="Pin"')
-    expect(html).not.toContain("(pinned)")
+    expect(named(html, `Pin ${tag}`)).toContain(`aria-label="Pin ${tag}"`)
     const pinned = opened(
       { ...decision, pinnedAt: "2026-12-08T10:00:00.000Z" } as InboxItem,
       "inbox",
     )
-    expect(named(pinned, "Unpin")).toContain('aria-label="Unpin"')
-    expect(pinned).toContain("(pinned)")
+    expect(named(pinned, `Unpin ${tag}`)).toContain(`aria-label="Unpin ${tag}"`)
+    expect(pinned).not.toContain("(pinned)")
   })
 })
 
@@ -1471,10 +1471,9 @@ describe("every kind of card on the Questionnaire", () => {
     const actions = html.split('data-slot="questionnaire-actions"')[1] ?? ""
     const buttons = [...actions.matchAll(/<button[^>]*>[\s\S]*?<\/button>/g)].map(([b]) => b)
     expect(buttons[0]).toContain('data-slot="questionnaire-submit"')
-    expect(buttons[1]).toContain('aria-label="Pin"')
-    expect(buttons[2]).toContain('aria-label="Later"')
-    expect(buttons[3]).toContain('aria-label="Plan"')
-    expect(buttons[4]).toContain('aria-label="Archive"')
+    expect(buttons[1]).toContain('aria-label="Later"')
+    expect(buttons[2]).toContain('aria-label="Plan"')
+    expect(buttons[3]).toContain('aria-label="Archive"')
     expect(/data-slot="questionnaire-actions" class="([^"]*)"/.exec(html)?.[1]).toMatch(
       /\bflex flex-wrap\b/,
     )
@@ -2632,6 +2631,43 @@ describe("a card's chevron and drag handle in its band (PG-2737)", () => {
 
   test("a card's band holds its drag handle, named by its #iN", () => {
     expect(named(band(render(false), decision), `Move #i${decision.ref}`)).not.toBe("")
+  })
+
+  test("a card's band holds its pin right beside its handle, the tick before it and the chevron after, named Pin #iN, then Unpin #iN once pinned", () => {
+    const tag = `#i${decision.ref}`
+    const order = (html: string, pin: string) => {
+      const strip = band(html, decision)
+      return ["Mark as read", `${pin} ${tag}`, `Move ${tag}`, "Collapse"].map((label) =>
+        strip.indexOf(named(strip, label)),
+      )
+    }
+    const unpinned = order(render(false), "Pin")
+    expect(unpinned.every((at) => at > 0)).toBe(true)
+    expect([...unpinned].sort((a, b) => a - b)).toEqual(unpinned)
+    const pinned = { ...decision, pinnedAt: "2026-12-08T10:00:00.000Z" } as InboxItem
+    const html = render(false, pinned)
+    expect(named(band(html, decision), `Unpin ${tag}`)).not.toBe("")
+    expect(named(html, `Pin ${tag}`)).toBe("")
+    const at = order(html, "Unpin")
+    expect(at.every((i) => i > 0)).toBe(true)
+    expect([...at].sort((a, b) => a - b)).toEqual(at)
+  })
+
+  test("a folded card keeps its pin in its band, and no footer offers Pin or Unpin", () => {
+    const tag = `#i${read.ref}`
+    expect(named(band(render(false, read), read), `Pin ${tag}`)).not.toBe("")
+    const pinned = { ...read, pinnedAt: "2026-12-08T10:00:00.000Z" } as InboxItem
+    expect(named(band(render(false, pinned), pinned), `Unpin ${tag}`)).not.toBe("")
+    for (const html of [opened(decision, "inbox"), opened(pinned, "inbox")]) {
+      expect(named(html, "Pin")).toBe("")
+      expect(named(html, "Unpin")).toBe("")
+    }
+  })
+
+  test("a card that just moved keeps its pin focusable, dimmed, as its handle does", () => {
+    const pin = (html: string) => named(html, `Pin #i${decision.ref}`).split(">")[0]!
+    expect(pin(render(true))).toContain('aria-disabled="true"')
+    expect(pin(render(true))).not.toContain('disabled=""')
   })
 
   test("a card that just moved keeps its handle focusable, dimmed, so a keyboard move keeps its place", () => {
