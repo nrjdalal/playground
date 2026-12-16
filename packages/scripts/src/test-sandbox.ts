@@ -379,10 +379,13 @@ const pyClause =
         !pyRan ? "skipped" : pyFailed.length ? "failed" : "passed"
       }`
     : ""
+const serialClause =
+  serial.length === 0
+    ? ": no serial files"
+    : ` ${alone === 0 ? "passed" : `failed (exit ${alone})`}`
+// when nothing ran serially, name it instead of saying the serial pass passed
 console.error(
-  `test-sandbox: parallel pass ${parallel === 0 ? "passed" : `failed (exit ${parallel})`}, serial pass ${
-    alone === 0 ? "passed" : `failed (exit ${alone})`
-  }${pyClause}`,
+  `test-sandbox: parallel pass ${parallel === 0 ? "passed" : `failed (exit ${parallel})`}, serial pass${serialClause}${pyClause}`,
 )
 // a line of its own, since suite.sh's sandbox_ok reads the parallel pass line by its exact text
 if (leftOutPy.length > 0)
