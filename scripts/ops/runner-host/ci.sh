@@ -6,8 +6,8 @@
 # caller runs the suite on its own machine through run-slot instead. The host is RUNNER_HOST, else the address in
 # the data folder's ops/runner-host/ip, reached as this user with no root, its state under its own ~/$BOX_CI_DIR. A re-run of a Linux-only
 # test (below) runs in the current checkout, so <rev> is its HEAD.
-# The other modes: ci.sh web <rev> builds the web image there, ci.sh exec <dir> -- <command...> runs one command, and ci.sh cancel <run>
-# stops a run by the id ci.sh printed on stderr as it started (all below).
+# The other modes: ci.sh web <rev> builds the web image there, ci.sh exec <dir> -- <command...> runs one command, ci.sh load reads the box's
+# load, and ci.sh cancel <run> stops a run by the id ci.sh printed on stderr as it started (all below).
 set -uo pipefail
 
 HERE=$(cd "$(dirname "$0")" && pwd)
@@ -117,6 +117,14 @@ output() {
   fi
   exit "$code"
 }
+
+# ci.sh load: the box's 1-minute load and core count, `<load1> <cores>`, from one ssh call that only reads, which run-slot.sh's box route reads before it sends a run (PG-3838); 255 with nothing printed when the box does not answer or answers something else
+if [ "${1:-}" = load ]; then
+  got=$("${SSH[@]}" 'read -r a _ < /proc/loadavg && echo "$a $(nproc)"' < /dev/null) || exit 255
+  [[ "$got" =~ ^[0-9]+(\.[0-9]+)?\ [0-9]+$ ]] || exit 255
+  echo "$got"
+  exit 0
+fi
 
 # ci.sh cancel <run>: stops a run of yours, by the id ci.sh printed as it started it, queued or running, and prints the unit's state after
 if [ "${1:-}" = cancel ]; then
