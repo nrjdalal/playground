@@ -1484,7 +1484,7 @@ for file in sorted(os.listdir(folder)) if os.path.isdir(folder) else []:
     extras = words[6:]
     keys = extras[::2]
     if {"--ssh", "--remote-control"} & set(keys):
-        skip(name, "it started with --ssh or --remote-control, a probe's start alone, so restore leaves it down")
+        skip(name, "it started as a probe with --ssh or --remote-control, so restore leaves it down")
         continue
     if (
         len(words) >= 6
