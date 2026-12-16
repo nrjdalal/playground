@@ -1691,8 +1691,35 @@ export async function factoryTerms(
   return { pattern: pattern(environment, checkout) }
 }
 
-// Fails closed only on a call that may carry a factory term to a guarded org (leakPolicy, over the orgs the data folder's policy names, or a policy it cannot read): an error on any other call lets it run, so a parser bug cannot block every call.
+// The hook's verdict: fullCheck's, for every call but one unrefusable passes before any list is read.
 export async function check(
+  raw: string,
+  environment: Environment = process.env,
+  checkout = CHECKOUT,
+  lists = join(coreDir(), "lists"),
+): Promise<string | undefined> {
+  return unrefusable(raw) ? undefined : await fullCheck(raw, environment, checkout, lists)
+}
+
+// A Bash call candidate() passes under either policy and a list that fails cannot refuse (refusedList), told before any list or the policy is read.
+export function unrefusable(raw: string): boolean {
+  let payload: { tool_input?: { command?: unknown } | null; tool_name?: unknown } | null
+  try {
+    payload = JSON.parse(raw)
+  } catch {
+    return false
+  }
+  const command = payload?.tool_name === "Bash" ? payload.tool_input?.command : undefined
+  return (
+    typeof command === "string" &&
+    !command.includes("$'") &&
+    !MAYBE_ANY.test(command.replace(/[\\'"]/g, "")) &&
+    !WRITE_CALL.test(command)
+  )
+}
+
+// Fails closed only on a call that may carry a factory term to a guarded org (leakPolicy, over the orgs the data folder's policy names, or a policy it cannot read): an error on any other call lets it run, so a parser bug cannot block every call.
+export async function fullCheck(
   raw: string,
   environment: Environment = process.env,
   checkout = CHECKOUT,

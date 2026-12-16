@@ -1125,6 +1125,7 @@ Done when your plan names the hook script, whether it is on `origin/main`, and t
   The hook reads the declaration alone, and the extension's own gate stays the one check of a message's words.
   A Slack upload from a path that holds a factory term (the scratchpad folder's name does) is refused, so copy the file first to `/tmp/claude-<uid>/<topic>/`, a `<topic>` that names no session and holds no term.
   When it cannot start it refuses and a timeout acts as [Registered in both settings files](#registered-in-both-settings-files) says, and its two lists are read as [Guard lists](#guard-lists) says.
+  A Bash call that holds none of `MAYBE_ANY`'s words, no word of `WRITE_CALL` and no `$'` passes before either list, the roster, the skills or the policy is read, since none of them could refuse it.
   It shares `scripts/hooks/shell.ts` and `scripts/hooks/github.ts` (the repository resolver) with the other hooks, and its tests are in `bun run test:file tests/scripts/hooks`.
   Its term pattern also reads a public post's draft for `bun run ask new` and `edit`, through `factoryTerms` ([The public-draft check](#the-public-draft-check)).
 

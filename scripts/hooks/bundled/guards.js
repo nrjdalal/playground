@@ -14623,6 +14623,19 @@ async function factoryTerms(environment = process.env, checkout = CHECKOUT2, lis
   return { pattern: pattern(environment, checkout) };
 }
 async function check6(raw, environment = process.env, checkout = CHECKOUT2, lists = join11(coreDir(), "lists")) {
+  return unrefusable(raw) ? undefined : await fullCheck(raw, environment, checkout, lists);
+}
+function unrefusable(raw) {
+  let payload;
+  try {
+    payload = JSON.parse(raw);
+  } catch {
+    return false;
+  }
+  const command = payload?.tool_name === "Bash" ? payload.tool_input?.command : undefined;
+  return typeof command === "string" && !command.includes("$'") && !MAYBE_ANY.test(command.replace(/[\\'"]/g, "")) && !WRITE_CALL.test(command);
+}
+async function fullCheck(raw, environment = process.env, checkout = CHECKOUT2, lists = join11(coreDir(), "lists")) {
   const loadedTerms = await factoryTerms(environment, checkout, lists);
   if (loadedTerms.refusal !== undefined)
     return refusedList(raw, loadedTerms.refusal);
