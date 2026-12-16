@@ -10,7 +10,7 @@ import { listLive } from "@/lib/dashboard/workers"
 import { portlessDir } from "@/lib/dev/proxy"
 import { readRecord, RECORD } from "@/lib/dev/stop"
 
-// A worktree of a project this machine works in, for the Inbox's Preview row: its stack's https URL while `bun run dev` serves it there, else null, and the session working in it.
+// A worktree of a project this machine works in, for the Inbox's Preview tab: its stack's https URL while `bun run dev` serves it there, else null, and the session working in it.
 export type Stack = {
   branch: string | null
   // its host's first label while it runs, else its folder's name

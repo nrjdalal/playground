@@ -442,7 +442,7 @@
     },
     {
       "route": "GET /api/v1/stacks",
-      "use": "Every project's worktrees on this machine, running or stopped, each Vibeground marked, with the web stacks portless serves, which the Inbox's Preview row offers in its picker on every dashboard page's aside rather than one page."
+      "use": "Every project's worktrees on this machine, running or stopped, each Vibeground marked, with the web stacks portless serves, which the Inbox's Preview tab offers in its picker on every dashboard page's aside rather than one page."
     },
     {
       "route": "GET /api/v1/threads",
@@ -474,11 +474,11 @@
     },
     {
       "route": "POST /api/v1/stacks/start",
-      "use": "Starts a stopped worktree as a Vibeground on a copy of the live data, from Start in the Inbox's Preview row on every dashboard page's aside."
+      "use": "Starts a stopped worktree as a Vibeground on a copy of the live data, from Start in the Inbox's Preview tab on every dashboard page's aside."
     },
     {
       "route": "POST /api/v1/stacks/stop",
-      "use": "Stops a Vibeground and removes its copy, keeping the worktree, from Stop in the Inbox's Preview row's bar on every dashboard page's aside."
+      "use": "Stops a Vibeground and removes its copy, keeping the worktree, from Stop in the Inbox's Preview tab's bar on every dashboard page's aside."
     },
     {
       "route": "PUT /api/v1/settings/:key",

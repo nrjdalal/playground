@@ -265,7 +265,7 @@ export function DashboardAside({ children, split }: { children: ReactNode; split
     if (seen.current && sentSince(seen.current, his)) setTab(home ? "page" : "chat")
     seen.current = new Set(his.map((m) => m.id))
   }, [home, primary?.name, outbox.messages])
-  // the brand's click opens the Inbox tab, whose Preview row it opens (openPreview)
+  // the brand's click opens the Inbox, which shows its Preview tab (openPreview)
   useEffect(() => {
     const open = () => {
       setTab("inbox")

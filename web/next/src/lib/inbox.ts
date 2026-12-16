@@ -611,7 +611,7 @@ export const dismissable = (item: InboxItem): boolean =>
   (item.kind === "update" || item.status !== "open" || chosen(item)?.choice === "replied") &&
   !answeredDismissedAt(item)
 
-// Pure: what a shelf's row does, by its place: Archive's one click dismisses each card in turn, Done's marks what is unread on it as read and the row reads muted once none is, and In progress and Later have no one click.
+// Pure: what a shelf's tab does, by its place: Archive's one click dismisses each card in turn, Done's marks what is unread on it as read and its menu entry reads muted once none is, and In progress and Later have no one click.
 export function shelfRow(
   place: Exclude<Shelf, "inbox">,
   shelf: InboxItem[],

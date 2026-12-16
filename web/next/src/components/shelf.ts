@@ -1,4 +1,4 @@
-// The Inbox's accordion rows, which the Changelog lists its versions in too.
+// The Changelog's accordion rows, whose sticky header the Inbox's tab row takes too.
 
 // Each row's header sticks to the top of the pane, up over its top padding (--pane-top) so no text shows above it, while its section scrolls under it, on the pane's own background, with a line between rows and none around the whole, running the pane's full width out over its side padding (--pane-x) so a band scrolling under a stuck header never shows at its sides.
 export const STICKY_HEADER =

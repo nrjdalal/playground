@@ -66,7 +66,7 @@ describe("previewUrl", () => {
   })
 })
 
-// the Inbox's Preview row loads a local stack or a page from Previews, and nothing from elsewhere
+// the Inbox's Preview tab loads a local stack or a page from Previews, and nothing from elsewhere
 describe("loadable", () => {
   const api = "https://api.playground.localhost"
   test("a local stack, on https or http, and a page from Previews", () => {
@@ -165,7 +165,7 @@ describe("stackGroups", () => {
 
 // a click on the Playground logo switches to Vibeground
 describe("openPreview", () => {
-  test("the brand's click asks for the Preview row once, so an Inbox that mounts after it still opens it, and one that mounts later does not", () => {
+  test("the brand's click asks for the Preview tab once, so an Inbox that mounts after it still shows it, and one that mounts later does not", () => {
     const heard: string[] = []
     const listen = () => heard.push("open")
     globalThis.window ??= globalThis as unknown as Window & typeof globalThis
