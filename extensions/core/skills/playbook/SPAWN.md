@@ -361,6 +361,7 @@ Both take a probe's own start, `spawn.sh probe <name> <reports-to> <brief>`, any
    Done when spawn.sh exits 0 and this machine's roster row reads `machine=<user@host>`.
 3. Talk to it through the outbox: its prompt names `playground send <reports-to> <text>` and a background `playground alerts-wait <name>`, since SendMessage reaches no other machine ([SESSIONS.md](SESSIONS.md#message-a-session)).
    Its reviewer and tester start on the peer and talk to it by SendMessage there.
+   Done when its first report reaches your `playground alerts-wait` as an `[ops-peer] <at> <name>: <text>` line.
 4. Read and close it from here by name: `spawn.sh read <name>` and `spawn.sh close <name>` run the peer's own read or close over ssh by the handle the start kept in `peers/<name>` in the data folder,
    so the pane goes by the label the peer's spawn.sh set, and close ends this machine's row and drops the handle once the peer's close passes or the peer finds no pane under the label, as when the session ended there first.
    Its lead closes it that way once it reports its merge, since auto-end here reads none of its transcript or PRs.
