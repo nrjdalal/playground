@@ -2,7 +2,7 @@ export {}
 
 declare const self: Worker
 
-// A check that throws inside its Worker, as one that errors on its input would.
+// A Worker whose message handler throws outside check(), which catches its own errors.
 self.onmessage = () => {
-  throw new Error("the stub check threw")
+  throw new Error("the stub handler threw")
 }
