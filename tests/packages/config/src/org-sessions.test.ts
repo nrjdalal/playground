@@ -4,6 +4,7 @@ import { orgOf } from "../../../../packages/config/src/org"
 import {
   orgSession,
   orgSessions,
+  orgTerms,
   type StoredSession,
 } from "../../../../packages/config/src/org-sessions"
 
@@ -82,6 +83,25 @@ describe("orgSession", () => {
     const none = orgOf({}).sessions
     const lines = opening("Grade the quokka tickets")
     expect(orgSession(session({ labels: ["zephyrco"], lines }), none)).toBe(false)
+  })
+})
+
+describe("orgTerms", () => {
+  test("a config naming a work org with both patterns empty is refused, so a pass never runs with no filter", () => {
+    expect(() => orgTerms(orgOf({ WORK_GITHUB_ORG: "example" }))).toThrow(/PLAYGROUND_ORG_NAMES/)
+  })
+
+  test("a work org with either pattern set reads, and a config with no work org reads empty", () => {
+    expect(
+      orgTerms(orgOf({ PLAYGROUND_ORG_NAMES: "zephyrco", WORK_GITHUB_ORG: "example" })),
+    ).toEqual({
+      names: "zephyrco",
+      products: undefined,
+    })
+    expect(
+      orgTerms(orgOf({ PLAYGROUND_ORG_PRODUCTS: "^grade", WORK_GITHUB_ORG: "example" })).products,
+    ).toBe("^grade")
+    expect(orgTerms(orgOf({}))).toEqual({ names: undefined, products: undefined })
   })
 })
 
