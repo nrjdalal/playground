@@ -883,6 +883,13 @@ describe("toWhatsApp", () => {
     expect(toWhatsApp("```ui\nnot json\n```")).toBe("progress is in the Inbox")
   })
 
+  test("a ui fence the card reads, with a space, a title or CRLF line ends, goes as plain lines too", () => {
+    const json = JSON.stringify({ steps: [{ label: "Fix", status: "done" }], type: "steps" })
+    for (const open of ["```ui ", "```ui title", "``` ui"])
+      expect(toWhatsApp(`${open}\n${json}\n\`\`\``)).toBe("Fix: done")
+    expect(toWhatsApp(`\`\`\`ui\r\n${json}\r\n\`\`\``)).toBe("Fix: done")
+  })
+
   test("every other fenced block goes as it is", () => {
     const fenced =
       '```ts\nconst a = **1**\n```\n```json\n{"type":"steps"}\n```\n```\n| a | b |\n```'

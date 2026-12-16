@@ -938,7 +938,7 @@ export const toWhatsApp = (md: string): string =>
         .replace(/\*\*(.+?)\*\*/g, "*$1*")
         .replace(/__(.+?)__/g, "_$1_")
         .replace(/\[([^\]]+)\]\((\S+?)\)/g, "$1 ($2)"),
-    (fence) => (fence.startsWith(`\`\`\`${UI_LANGUAGE}\n`) ? uiLines(fence) : fence),
+    (fence) => (/^```[ \t]*(\S*)/.exec(fence)?.[1] === UI_LANGUAGE ? uiLines(fence) : fence),
   )
 
 const outsideFences = (
