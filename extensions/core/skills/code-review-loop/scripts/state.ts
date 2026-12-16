@@ -170,7 +170,7 @@ export const cutOf = (run: { code: number; out: string }, runner: Runner): strin
 }
 
 // GH_STALE_MS in packages/scripts/src/gh-read.ts, in seconds, which a test holds equal; a skill's script imports nothing outside its folder, so ghDown's rule is kept here too.
-export const GH_STALE_SECONDS = 120
+export const GH_STALE_SECONDS = 900
 
 // Why gh fails, from ops-tick's gh sign-in probe (ops/tick/gh-auth.json in the data folder) while its result reads failed and is under GH_STALE_SECONDS old, else null, so a waiter skips gh rather than flood a broken one.
 export const ghDown = (
