@@ -5235,12 +5235,13 @@ var HARNESSES = [
 ];
 var readPin = (text) => {
   const words = text.trim().split(/\s+/);
+  const port = words.length === 3 && words[1] === "local" && /^\d+$/.test(words[2]) ? Number(words.pop()) : undefined;
   const [harnessId, backend] = words.length === 1 ? ["claude-code", words[0]] : words;
   if (words.length > 2)
     return null;
   const harness = HARNESSES.find((h) => h.id === harnessId);
   const found = harness?.backends.find((b) => b === backend);
-  return harness && found ? { backend: found, harness: harness.id } : null;
+  return harness && found ? { backend: found, harness: harness.id, ...port !== undefined && { port } } : null;
 };
 
 // packages/settings/src/rules.ts
