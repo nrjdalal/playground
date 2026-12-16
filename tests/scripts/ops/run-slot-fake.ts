@@ -14,7 +14,7 @@ import {
   writeFileSync,
 } from "node:fs"
 import { tmpdir } from "node:os"
-import { join } from "node:path"
+import { dirname, join } from "node:path"
 
 import type { SpawnOptions, Subprocess } from "bun"
 
@@ -306,10 +306,12 @@ esac
     )
     chmodSync(join(bin, "ps"), 0o755)
   }
-  // the settings reader answers factory.repo, the guarded orgs, slots.peers, slots.playgroundRuns and a given slots.windowJob as a store that sets them would, and every other key as the real one does
+  // the extensions' policy.json, which cap() writes, so a row moves slots.playgroundRuns under a waiter as a settings change does
+  const policy = join(config, "playground", "extensions", "policy.json")
+  // the settings reader answers factory.repo, the guarded orgs, slots.peers, slots.playgroundRuns (from policy.json once cap() has written it) and a given slots.windowJob as a store that sets them would, and every other key as the real one does
   writeFileSync(
     join(bin, "bun"),
-    `#!/bin/bash\n[ "$2" = factory.repo ] && { echo '"acme/app"'; exit 0; }\n[ "$2" = --guarded-orgs ] && { echo '["acme-co"]'; exit 0; }\n[ "$2" = slots.peers ] && { echo '${JSON.stringify(peers)}'; exit 0; }\n[ "$2" = slots.playgroundRuns ] && { echo ${playgroundRuns}; exit 0; }\n${windowJob === undefined ? "" : `[ "$2" = slots.windowJob ] && { echo '${JSON.stringify(windowJob)}'; exit 0; }\n`}exec ${process.execPath} "$@"\n`,
+    `#!/bin/bash\n[ "$2" = factory.repo ] && { echo '"acme/app"'; exit 0; }\n[ "$2" = --guarded-orgs ] && { echo '["acme-co"]'; exit 0; }\n[ "$2" = slots.peers ] && { echo '${JSON.stringify(peers)}'; exit 0; }\n[ "$2" = slots.playgroundRuns ] && { [ -f ${policy} ] && sed -n 's/.*"slots\\.playgroundRuns": *\\([0-9]*\\).*/\\1/p' ${policy} || echo ${playgroundRuns}; exit 0; }\n${windowJob === undefined ? "" : `[ "$2" = slots.windowJob ] && { echo '${JSON.stringify(windowJob)}'; exit 0; }\n`}exec ${process.execPath} "$@"\n`,
   )
   chmodSync(join(bin, "bun"), 0o755)
   // a gh that fails every read, so a checker's CI read never reaches GitHub; a test writes its own over it
@@ -462,9 +464,15 @@ esac
     if (!ended) await stop(p)
     return existsSync(join(from.startsWith("node_modules") ? join(root, "x") : root, to))
   }
+  // Moves the cap the settings reader answers to n, by writing policy.json whole as a settings change does.
+  const cap = (n: number) => {
+    mkdirSync(dirname(policy), { recursive: true })
+    writeFileSync(policy, `${JSON.stringify({ values: { "slots.playgroundRuns": n } })}\n`)
+  }
   return {
     bin,
     canTake,
+    cap,
     clones,
     env,
     hold,
