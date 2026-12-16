@@ -132,6 +132,20 @@ describe("the sessions gate caps the live workers and checkers at gates.sessionC
     ])
   })
 
+  test("a worker running on a peer, its row naming the machine, counts on the peer alone", async () => {
+    const r = await start(worker, 3, [
+      ...FLOOR,
+      { ...row("p4nq7z-worker"), machine: "pride@spark-bravo" },
+    ])
+    expect(r.code).toBe(0)
+    expect(capacityLog(r)).toEqual([
+      expect.objectContaining({
+        readings: expect.objectContaining({ sessions: 2 }),
+        verdict: "pass",
+      }),
+    ])
+  })
+
   test("a start without --priority clears the mark a row kept", async () => {
     const r = await start(worker, 3, [...FLOOR, row("t4n7vx-worker", "ended", { priority: "1" })])
     expect(r.code).toBe(0)

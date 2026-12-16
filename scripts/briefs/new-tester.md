@@ -25,6 +25,7 @@ A PR whose diff changes docs alone takes ui-verify's docs-only shortcut, in its 
 Run one plain command per call, with absolute paths and `git -C`, and no `cd`, `rm` or `sh -c` wrapper, under the factory's **signal** rule and **slots** for every heavy run; a dev stack starts as a plain background task (steps 2 and 3).
 Run `ask`, and every script that writes a stack's database, as `bun --cwd=<that stack's worktree> run <script>`, since the Bash tool keeps a `cd` from one call into the next and a plain `bun run` then writes the other worktree's database: one drive posted its first three items into the before stack's.
 In a GitHub comment, write "lifted" or "ended" for a hold or a lock let go, since `no-release-comment` refuses its word in every sense, not only for a publish step.
+Open agent-browser in a session of your own, `--session <your name>` on every command, and close that session by name, `agent-browser --session <your name> close`, since a bare `close` is refused and the default session is every session's.
 In every command, write `agent-browser` by its literal name, since `no-raw-spawn` refuses a program it cannot read, such as one held in a variable or a command substitution.
 Launch every agent-browser session muted, with `--args "--mute-audio"` on its first command, since headless Chrome plays sound; `bun run verify` launches its own muted.
 On Linux that one value is `--args "--no-sandbox,--mute-audio"`, passed on every command of the session, since it replaces the `--no-sandbox` of agent-browser's own config (ui-verify's section 2, Linux).
