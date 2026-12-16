@@ -102,7 +102,7 @@ export const sandbox = () => {
   mkdirSync(box, { recursive: true })
   env.TEST_SANDBOX_BOX = box
   const boxed = process.platform === "linux" && !nested
-  // the outermost runner's pid, which tests/sandbox.test.ts tries to signal, to show a test cannot reach a process outside the suite
+  // the outermost runner's host pid, which tests/sandbox.test.ts tries to signal, to show a test cannot reach a process outside the suite, and which tests/container.ts ends a test container's name with, since a test's own pid sits in its box's pid view
   env.TEST_SANDBOX_OUTER_PID = process.env.TEST_SANDBOX_OUTER_PID ?? String(process.pid)
   // off PATH, since wrap binds it over each root tool's own path
   const refused = join(scratch, "root-refused")

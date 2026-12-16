@@ -14,7 +14,7 @@ import {
   writeFileSync,
 } from "node:fs"
 import { tmpdir } from "node:os"
-import { join } from "node:path"
+import { dirname, join } from "node:path"
 
 import type { SpawnOptions, Subprocess } from "bun"
 
@@ -174,6 +174,8 @@ afterAll(async () => {
 }, 30_000)
 
 export type Setup = {
+  // a cap the settings reader writes to policy.json right after its first answer of slots.playgroundRuns, as a settings change landing just as a run reads the cap does
+  capAfterRead?: number
   // the core count sysctl's hw.ncpu reads
   cores?: number
   // disk0's transfers/s and MB/s in iostat's second sample
@@ -205,6 +207,7 @@ export type Setup = {
 
 // A scratch state folder and config folder, with a fake sysctl on PATH giving the load asked for (load5 and load15 as load1 unless given), the core count asked for (15 unless given) and normal memory, a fake uptime giving the same load, a fake top whose second sample reads the CPU idle share asked for, a fake vm_stat whose last row reads the swap-ins asked for, and a fake iostat whose second sample reads disk0's transfers/s and MB/s asked for; sandboxed, sysctl and ps refuse every read as Claude Code's sandbox does, so the load comes from uptime alone.
 export const machine = ({
+  capAfterRead,
   cores = 15,
   disk = [120, 3.5],
   free = 80,
@@ -306,10 +309,12 @@ esac
     )
     chmodSync(join(bin, "ps"), 0o755)
   }
-  // the settings reader answers factory.repo, the guarded orgs, slots.peers, slots.playgroundRuns and a given slots.windowJob as a store that sets them would, and every other key as the real one does
+  // the extensions' policy.json, which cap() writes, so a row moves slots.playgroundRuns under a waiter as a settings change does
+  const policy = join(config, "playground", "extensions", "policy.json")
+  // the settings reader answers factory.repo, the guarded orgs, slots.peers, slots.playgroundRuns (from policy.json once cap() has written it) and a given slots.windowJob as a store that sets them would, and every other key as the real one does
   writeFileSync(
     join(bin, "bun"),
-    `#!/bin/bash\n[ "$2" = factory.repo ] && { echo '"acme/app"'; exit 0; }\n[ "$2" = --guarded-orgs ] && { echo '["acme-co"]'; exit 0; }\n[ "$2" = slots.peers ] && { echo '${JSON.stringify(peers)}'; exit 0; }\n[ "$2" = slots.playgroundRuns ] && { echo ${playgroundRuns}; exit 0; }\n${windowJob === undefined ? "" : `[ "$2" = slots.windowJob ] && { echo '${JSON.stringify(windowJob)}'; exit 0; }\n`}exec ${process.execPath} "$@"\n`,
+    `#!/bin/bash\n[ "$2" = factory.repo ] && { echo '"acme/app"'; exit 0; }\n[ "$2" = --guarded-orgs ] && { echo '["acme-co"]'; exit 0; }\n[ "$2" = slots.peers ] && { echo '${JSON.stringify(peers)}'; exit 0; }\n${capAfterRead === undefined ? "" : `[ "$2" = slots.playgroundRuns ] && ! [ -f ${policy} ] && { echo ${playgroundRuns}; mkdir -p ${dirname(policy)}; echo '{"values":{"slots.playgroundRuns":${capAfterRead}}}' > ${policy}; exit 0; }\n`}[ "$2" = slots.playgroundRuns ] && { [ -f ${policy} ] && sed -n 's/.*"slots\\.playgroundRuns": *\\([0-9]*\\).*/\\1/p' ${policy} || echo ${playgroundRuns}; exit 0; }\n${windowJob === undefined ? "" : `[ "$2" = slots.windowJob ] && { echo '${JSON.stringify(windowJob)}'; exit 0; }\n`}exec ${process.execPath} "$@"\n`,
   )
   chmodSync(join(bin, "bun"), 0o755)
   // a gh that fails every read, so a checker's CI read never reaches GitHub; a test writes its own over it
@@ -462,9 +467,15 @@ esac
     if (!ended) await stop(p)
     return existsSync(join(from.startsWith("node_modules") ? join(root, "x") : root, to))
   }
+  // Moves the cap the settings reader answers to n, by writing policy.json whole as a settings change does.
+  const cap = (n: number) => {
+    mkdirSync(dirname(policy), { recursive: true })
+    writeFileSync(policy, `${JSON.stringify({ values: { "slots.playgroundRuns": n } })}\n`)
+  }
   return {
     bin,
     canTake,
+    cap,
     clones,
     env,
     hold,
