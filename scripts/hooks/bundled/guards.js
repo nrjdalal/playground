@@ -19495,8 +19495,13 @@ var visitor2 = (depth, base) => async (cmd, { args: typed, first, local, name },
 };
 var BARE4 = (command) => command.replace(/[\\'"]/g, "");
 var HOOKED_LINE = /\b(?:commit|merge|pull|push)\b/;
-var ALLEXPORT = /\bset\s+(?:-\w*a\w*\b|-o\s*allexport\b)|\b(?:bash|dash|ksh|sh|zsh)\b(?:\s+-\w+)*\s+-\w*a/;
-var exported = (bare) => ALLEXPORT.test(bare) ? SWITCHES.find((key) => new RegExp(`(?<!\\w)${key}(?!\\w)`).test(bare)) : undefined;
+var ALLEXPORT = [
+  /\ballexport\b/i,
+  /\bset\b(?:\s+(?:-o\s+\w+|[-+]\w+))*\s+-\w*a/,
+  /\b(?:bash|dash|ksh|sh|zsh)\b(?:\s+(?:-o\s+\w+|[-+]\w+))*\s+-\w*a/,
+  /\b(?:set|setopt|bash|dash|ksh|sh|zsh)\b(?:\s+(?:-o\s+\w+|[-+]\w+))*\s+-?[$`]/
+];
+var exported = (bare) => ALLEXPORT.some((mode) => mode.test(bare)) ? SWITCHES.find((key) => new RegExp(`(?<!\\w)${key}(?!\\w)`).test(bare)) ?? "a mode that exports every variable the line sets" : undefined;
 var candidate5 = (command) => command.includes("$'") || /ours|veri|alias|config-env|lefthook|(?:^|\s)-c\s|(?:^|[\s{,])-[^\s-]*n|\{[^}]*(?:,|\.\.)/i.test(BARE4(command)) || /[$`]/.test(command) && /\b(?:commit|merge|pull|push)\b/.test(command);
 var mergeCall = (command) => {
   const bare = BARE4(command);

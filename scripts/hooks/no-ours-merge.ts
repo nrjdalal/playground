@@ -428,13 +428,18 @@ const visitor =
 const BARE = (command: string) => command.replace(/[\\'"]/g, "")
 // A line that names a hooked verb, which a word the hook cannot read may run as git
 const HOOKED_LINE = /\b(?:commit|merge|pull|push)\b/
-// A shell mode that exports every variable it sets, whatever sets it: set -a, set -o allexport, or a shell started with -a
-const ALLEXPORT =
-  /\bset\s+(?:-\w*a\w*\b|-o\s*allexport\b)|\b(?:bash|dash|ksh|sh|zsh)\b(?:\s+-\w+)*\s+-\w*a/
-// The switch a line names as a word under a mode that exports every variable, which any builtin may then set
+// A line that may turn on a mode exporting every variable it sets, in any spelling: the word allexport (set -o, setopt, a shell's -o), an option cluster holding a among set's or a shell's options, or an option word there the hook cannot read
+const ALLEXPORT = [
+  /\ballexport\b/i,
+  /\bset\b(?:\s+(?:-o\s+\w+|[-+]\w+))*\s+-\w*a/,
+  /\b(?:bash|dash|ksh|sh|zsh)\b(?:\s+(?:-o\s+\w+|[-+]\w+))*\s+-\w*a/,
+  /\b(?:set|setopt|bash|dash|ksh|sh|zsh)\b(?:\s+(?:-o\s+\w+|[-+]\w+))*\s+-?[$`]/,
+]
+// Under such a mode any builtin may set a switch, its name built from parts too, so every hooked git call on the line counts as run with one: the switch the line names, else the mode itself
 const exported = (bare: string): string | undefined =>
-  ALLEXPORT.test(bare)
-    ? SWITCHES.find((key) => new RegExp(`(?<!\\w)${key}(?!\\w)`).test(bare))
+  ALLEXPORT.some((mode) => mode.test(bare))
+    ? (SWITCHES.find((key) => new RegExp(`(?<!\\w)${key}(?!\\w)`).test(bare)) ??
+      "a mode that exports every variable the line sets")
     : undefined
 
 // The cheap first look: ours, veri (--no-verify and its abbreviations), a short option holding n, a brace list or sequence, alias, a -c or --config-env named anywhere, a hook manager switch, quotes gone so o'u'rs still counts; $'...' can spell any word, so it always counts, and so does a $ or backtick anywhere on a line that names a hooked verb, since it can set a switch.
