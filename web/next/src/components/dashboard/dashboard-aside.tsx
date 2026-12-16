@@ -265,7 +265,7 @@ export function DashboardAside({ children, split }: { children: ReactNode; split
     if (seen.current && sentSince(seen.current, his)) setTab(home ? "page" : "chat")
     seen.current = new Set(his.map((m) => m.id))
   }, [home, primary?.name, outbox.messages])
-  // the brand's click opens the Inbox tab, whose Preview row it opens (openPreview)
+  // the brand's click opens the Inbox, which shows its Preview tab (openPreview)
   useEffect(() => {
     const open = () => {
       setTab("inbox")
@@ -522,7 +522,7 @@ export function DashboardAside({ children, split }: { children: ReactNode; split
                     className={
                       value === "chat"
                         ? `col-start-1 row-start-1 flex min-h-0 flex-col px-1 data-hidden:invisible ${BAR_ROOM} ${CHAT_BOTTOM}`
-                        : // the Inbox rises over the aside's top padding, so its sticky first row sits at the top edge; the other panes keep a 4px top their sticky rows cover (--pane-top)
+                        : // the Inbox rises over the aside's top padding, so its sticky tab row sits at the top edge; the other panes keep a 4px top their sticky rows cover (--pane-top)
                           `relative col-start-1 row-start-1 -mx-6 min-h-0 overflow-y-auto px-(--pane-x) [--pane-x:--spacing(7)] ${value === "inbox" ? "-mt-3 has-[[data-preview-frame]]:pb-0" : "pt-(--pane-top) [--pane-top:--spacing(1)]"} ${paneBottom}`
                     }
                   >

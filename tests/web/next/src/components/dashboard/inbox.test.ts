@@ -1104,7 +1104,6 @@ describe("the comment box and Reply on every card", () => {
   })
 })
 
-// The Inbox is one accordion: the open items' row, then a row for each shelf.
 describe("the Inbox as tabs: Inbox, In progress and Planned, then More for Later, Archive, Done and Preview (PG-2736)", () => {
   const source = readFileSync(join(web, "src/components/dashboard/inbox.tsx"), "utf8")
 
@@ -1125,9 +1124,7 @@ describe("the Inbox as tabs: Inbox, In progress and Planned, then More for Later
     expect(source).toContain(
       "if ((TABS as readonly string[]).includes(value)) setTab(value as Tab)",
     )
-    expect(source).toContain(
-      'render={<TabsTrigger value={more ? tab : "more"} className="flex-none text-xs" />}',
-    )
+    expect(source).toContain('value={more ? tab : "more"}')
     expect(source).toContain("onClick={() => onPick(place)}")
     expect(source).toContain('onClick={() => onPick("preview")}')
   })
@@ -1801,7 +1798,7 @@ describe("a held Yard post's card", () => {
   })
 })
 
-// PG-1074: each shelf's row does what its place says, so renaming a row's words changes those words alone.
+// PG-1074: each shelf's tab does what its place says, so renaming a tab's words changes those words alone.
 describe("the shelves beside the list, by place", () => {
   const at = "2026-10-12T10:05:00.000Z"
   const card = (ref: number, over: object) =>
@@ -2478,9 +2475,10 @@ describe("a multiSelect ask's card (PG-3177)", () => {
   })
 })
 
-// PG-2736: the pane's shelves are tabs, Inbox, In progress and Planned, then More holding Later, Archive, Done and Preview, each count one circle of one size
+// PG-2736: the pane's shelves are tabs, Inbox, In progress and Planned, then More holding Later, Archive, Done and Preview, each tab its icon and count, each count one soft pill
 describe("the Inbox's tabs (PG-2736)", () => {
   const at = "2026-10-12T10:05:00.000Z"
+  const source = readFileSync(join(web, "src/components/dashboard/inbox.tsx"), "utf8")
   const card = (ref: number, over: object = {}) =>
     ({ ...decision, id: `id-${ref}`, ref, title: `Fake card ${ref}`, ...over }) as InboxItem
   const pane = (items: InboxItem[]) => {
@@ -2507,7 +2505,7 @@ describe("the Inbox's tabs (PG-2736)", () => {
   const circle = (html: string) =>
     /<span [^>]*data-slot="tab-count"[^>]*>([^<]*)<\/span>/.exec(html)
 
-  test("a count is one circle of one size for 0, 1, 9, 10 and 99+, and a hidden count keeps its slot", () => {
+  test("a count is one soft pill of one size for 0, 1, 9, 10 and 99+, and a hidden count keeps its slot", () => {
     const shapes = new Set<string>()
     for (const [count, label] of [
       [0, "0"],
@@ -2523,10 +2521,15 @@ describe("the Inbox's tabs (PG-2736)", () => {
     }
     expect(shapes.size).toBe(1)
     const [shape] = [...shapes]
-    expect(shape).toContain("size-5")
+    expect(shape).toContain("h-4 w-6")
     expect(shape).toContain("rounded-full")
+    expect(shape).toContain("bg-foreground/5")
+    expect(shape).toContain("group-data-active/tab:bg-foreground/10")
+    expect(shape).not.toMatch(/\bborder\b/)
     const hidden = renderToStaticMarkup(createElement(TabCount, {}))
-    expect(hidden).toContain("size-5")
+    expect(hidden).toContain("h-4 w-6")
+    // an empty slot carries no fill at all, so the open tab (Preview, or the Inbox before its first read) draws no empty pill
+    expect(hidden).not.toContain("bg-")
     expect(hidden).toContain('aria-hidden="true"')
     expect(circle(hidden)?.[1]).toBe("")
   })
@@ -2547,6 +2550,44 @@ describe("the Inbox's tabs (PG-2736)", () => {
     ])
     expect(row[0]).toContain('aria-selected="true"')
     for (const tab of row.slice(0, 3)) expect(circle(tab)).not.toBeNull()
+  })
+
+  test("each tab is its icon and count, its name shown on the open tab alone and a hover and a screen reader's for the rest, More three dots, and no tab casts a shadow", () => {
+    const [inbox, progress, planned, more] = tabs(pane([card(59)]))
+    expect(inbox).toContain("<svg")
+    expect(inbox).toMatch(/<span>Inbox<\/span>/)
+    for (const [tab, name] of [
+      [progress, "In progress"],
+      [planned, "Planned"],
+      [more, "More"],
+    ] as const) {
+      expect(tab).toContain("<svg")
+      expect(tab).toContain(`<span class="sr-only">${name}</span>`)
+    }
+    expect(source).toContain(
+      "<Hint key={place} content={tab === place ? null : tabLabel(place)} description={null}>",
+    )
+    expect(source).toContain('<Hint content={more ? null : "More"} description={null}>')
+    expect(source).toContain("<RiMoreLine />")
+    expect(source).toContain("group-data-[variant=default]/tabs-list:data-active:shadow-none")
+  })
+
+  test("the row starts at the left, so a row wider than a phone's pane scrolls and never cuts the Inbox tab", () => {
+    expect(source).toContain('<TabsList className="min-w-0 justify-start overflow-x-auto">')
+  })
+
+  test("Move back on a planned card set aside in Archive says it goes back to Planned", () => {
+    expect(source).toContain('? "back to Planned, where it was"')
+  })
+
+  test("Done reads muted in More's menu, and on More while it shows, once none of it is unread, and tells a screen reader how many are", () => {
+    expect(source).toContain('const doneRow = shelfRow("done", done)')
+    expect(source).toContain("doneMuted={doneRow.muted}")
+    expect(source).toContain("doneUnread={doneRow.unread}")
+    expect(source).toContain('<span className="sr-only">, {doneUnread} unread</span>')
+    expect(source).toContain('className={cn("text-xs", place === "done" && doneMuted && dim)}')
+    expect(source).toContain('className={cn(TAB, tab === "done" && doneMuted && dim)}')
+    expect(source).toContain('const dim = "opacity-50 hover:opacity-100 focus-visible:opacity-100"')
   })
 
   test("Planned with nothing on it reads Nothing planned, and a planned card is on Planned, never the Inbox tab", () => {

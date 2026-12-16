@@ -105,7 +105,7 @@ const oneLine = (max: number) =>
 
 const words = z.string().trim().min(1)
 
-// A card can be marked planned, held for the Planned shelf, kept in the preview (no schema change, PG-2736 half 1): ask new/edit set it or clear it, ask start clears it. A card's preview, over the kind, one strict object per shape; this carries across every branch, so an ask's, an accept, a grant, a root, a guard, an apps or own step, a clone, a Slack send, a ship, a ticket, a delete, a schema, a budget, a secret or a reveal each take it.
+// A card can be marked planned, held for the Planned shelf, kept in the preview (no schema change, PG-2736 half 1): ask new/edit set it or clear it, ask start clears it.
 const planned = { planned: z.boolean().optional() }
 
 // A Slack link reaches the owner in the app form they open, never the archives form; slack.linkConverter names the command that rewrites one, and slack.sendServer the MCP server a send goes through, each read from the extensions' policy when a message is made, "" when unset or unreadable.
@@ -807,10 +807,10 @@ export const updateSchema = z.strictObject({
   attachments,
   link,
   links: cardLinks,
-  ...planned,
   outcome: z.enum(OUTCOMES),
   // stays under Needs you, read or not, until its poster resolves it or the owner sends it to Done or dismisses it
   pinned: z.boolean().optional(),
+  ...planned,
   scope,
   text: words.optional(),
 })
@@ -1940,6 +1940,12 @@ const ownerDone = (item: InboxItem): boolean => {
 // Pure: an update a poster may still edit, its twin postOrEdit takes, a closed one except the owner's Done (PG-2720).
 const stillEditable = (item: InboxItem): boolean => !closed(item) || ownerDone(item)
 
+// An edit that leaves planned out keeps the owner's Plan; true or false sets or clears it.
+const keepPlanned = <P extends object>(stored: unknown, next: P): P =>
+  (stored as { planned?: boolean }).planned === true && !("planned" in next)
+    ? { ...next, planned: true }
+    : next
+
 // Pure: what a card says, its files by name alone, since bun run ask copies a file under a new id on every edit.
 const wordsOf = ({ preview, title }: { preview: unknown; title: string }): unknown =>
   JSON.parse(
@@ -1977,7 +1983,9 @@ export async function editItem(
   if (parsed.data.kind !== item.kind) {
     return { code: "VALIDATION_ERROR", message: `This item is a ${item.kind}`, ok: false }
   }
-  const reopens = ownerDone(item) && !isDeepStrictEqual(wordsOf(data), wordsOf(item))
+  const preview = keepPlanned(item.preview, data.preview)
+  const reopens =
+    ownerDone(item) && !isDeepStrictEqual(wordsOf({ ...data, preview }), wordsOf(item))
   if (closed(item) && !reopens) {
     return {
       code: "CONFLICT",
@@ -1995,7 +2003,7 @@ export async function editItem(
         rank: null,
         readAt: null,
       }),
-      preview: data.preview,
+      preview,
       title: data.title,
       // past the stamp he read, even inside its millisecond, so an answer whose seen names the old words is refused (answerItem)
       updatedAt: sql`greatest(${now.toISOString()}::timestamptz, ${inboxItem.updatedAt} + interval '1 millisecond')`,
@@ -2036,7 +2044,8 @@ export async function postOrEdit(
     .orderBy(desc(inboxItem.createdAt))
   const twin = rows.map(toItem).find((item) => !closed(item) || ownerDone(item))
   if (!twin) return postItem(db, input, threadId, now, settingsData)
-  if (isDeepStrictEqual(wordsOf(parsed.data), wordsOf(twin)))
+  const preview = keepPlanned(twin.preview, parsed.data.preview)
+  if (isDeepStrictEqual(wordsOf({ ...parsed.data, preview }), wordsOf(twin)))
     return { item: twin, ok: true, unchanged: true }
   const edited = await editItem(db, twin.id, input, now, settingsData)
   return edited.ok ? { ...edited, edited: true } : edited
@@ -3780,14 +3789,14 @@ export async function planItem(
   const current = await getItem(db, id)
   if (!current || current.id !== id) return NOT_FOUND
   const answer = current.answer
-  const closed =
+  const unplannable =
     (current.kind !== "update" && current.status !== "open") ||
     (answer !== null && "dismissedAt" in answer) ||
     (current.kind !== "update" &&
       answer !== null &&
       "choice" in answer &&
       answer.choice !== "replied")
-  if (planned && closed) {
+  if (planned && unplannable) {
     return {
       code: "CONFLICT",
       message: "Only an open decision or draft, or an update in your list, can be planned",
@@ -3805,7 +3814,7 @@ export async function planItem(
   return row ? { item: toItem(row), ok: true } : CHANGED
 }
 
-// The poster begins a card it marked planned (`bun run ask start <id>`), PG-2736 half 1: it clears planned from the card's preview, so the card leaves the Planned shelf and stays open and answerable, and its version moves. A decision, a draft or an update each take it; an unknown id is refused.
+// The poster begins a card it marked planned (`bun run ask start <id|#iN>`, PG-2736 half 1): planItem's Move back by id or tag, so the card leaves the Planned shelf and stays open and answerable; a card not planned is returned as it is, and an unknown key is refused.
 export async function startItem(
   db: Database,
   key: string,
@@ -3813,27 +3822,8 @@ export async function startItem(
 ): Promise<{ item: InboxItem; ok: true } | Refused> {
   const item = await getItem(db, key)
   if (!item) return NOT_FOUND
-  // clear planned from the preview so the card leaves the Planned shelf, open and answerable
-  const preview = { ...(item.preview as unknown as Record<string, unknown>) }
-  delete (preview as { planned?: boolean }).planned
-  const [row] = await db
-    .update(inboxItem)
-    .set({
-      preview,
-      rank: null,
-      updatedAt: now,
-      version: sql`${inboxItem.version} + 1`,
-    })
-    .where(and(eq(inboxItem.id, item.id), eq(inboxItem.version, item.version)))
-    .returning()
-  if (!row) {
-    return {
-      code: "CONFLICT",
-      message: "This card changed while starting it; try again",
-      ok: false,
-    }
-  }
-  return { item: toItem(row), ok: true }
+  if ((item.preview as { planned?: boolean }).planned !== true) return { item, ok: true }
+  return planItem(db, item.id, false, { now })
 }
 
 // The poster closes its own open decision or draft (`bun run ask settle`), when it was decided another way: it reads Decided by the poster, with the note, and goes to Done at once, as a closed answer does. One the owner has answered is refused, as is a reply its poster has acked (a settle would replace its answer) and an update, which asks nothing.

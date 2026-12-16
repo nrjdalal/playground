@@ -59,6 +59,7 @@ import {
   RiKey2Line,
   RiLockPasswordLine,
   RiMoneyDollarCircleLine,
+  RiMoreLine,
   RiProgress4Line,
   RiPushpinFill,
   RiPushpinLine,
@@ -205,6 +206,8 @@ import {
   pillTarget,
   pinItem,
   pinnedView,
+  planItem,
+  plannedFlag,
   provideSecret,
   questionComments,
   reopenable,
@@ -216,7 +219,6 @@ import {
   revealSecret,
   schedulable,
   scheduleChoices,
-  planItem,
   scheduleItem,
   sendFailed,
   sendUnconfirmed,
@@ -1775,12 +1777,19 @@ export function InboxCard({
         )}
       {buttons.includes("moveBack") &&
         !(config.hosted && shelf === "planned") &&
-        verb("Move back", "back to your list, to answer it again", <RiInboxUnarchiveLine />, () => {
-          onBack?.()
-          void (shelf === "planned"
-            ? settle(() => planItem(item.id, false))
-            : onAnswer("unarchive"))
-        })}
+        verb(
+          "Move back",
+          shelf !== "planned" && plannedFlag(item)
+            ? "back to Planned, where it was"
+            : "back to your list, to answer it again",
+          <RiInboxUnarchiveLine />,
+          () => {
+            onBack?.()
+            void (shelf === "planned"
+              ? settle(() => planItem(item.id, false))
+              : onAnswer("unarchive"))
+          },
+        )}
       {buttons.includes("dismiss") &&
         verb(
           "Dismiss",
@@ -2355,15 +2364,16 @@ function useMovedPause(key: string | null): ReadonlySet<string> {
 // Links in a card keep their own look.
 const SHELF_PANEL = "[&_a]:no-underline [&_p:not(:last-child)]:mb-0"
 
-// A tab's count, one circle of one size whatever it holds: an outline ring fitting 1 or 2 digits, 99+ past 99 by countLabel, the corner mark's rule; with no count its slot stays, empty, so no label moves as a count comes, changes or goes (PG-2736).
+// A tab's count, one soft pill of one size whatever it holds: h-4 by w-6, fitting 1 or 2 digits, 99+ past 99 by countLabel, the corner mark's rule; with no count its slot stays, empty, so no label moves as a count comes, changes or goes (PG-2736).
 export function TabCount({ count }: { count?: number }) {
   return (
     <span
       aria-hidden={count === undefined || undefined}
       data-slot="tab-count"
       className={cn(
-        "text-2xs grid size-5 shrink-0 place-items-center rounded-full border font-mono leading-none tabular-nums",
-        count === undefined && "border-transparent",
+        "text-2xs text-muted-foreground grid h-4 w-6 shrink-0 place-items-center rounded-full font-mono leading-none tabular-nums",
+        count !== undefined &&
+          "bg-foreground/5 group-data-active/tab:bg-foreground/10 group-data-active/tab:text-foreground",
       )}
     >
       {count === undefined ? null : countLabel(count)}
@@ -2460,41 +2470,81 @@ const tabLabel = (tab: Tab): string =>
 function TabRow({
   actions,
   counts,
+  doneMuted = false,
+  doneUnread,
   onPick,
   tab,
 }: {
   actions?: ReactNode
   counts: Partial<Record<Shelf, number>>
+  doneMuted?: boolean
+  doneUnread?: number
   onPick: (tab: Tab) => void
   tab: Tab
 }) {
   const more = (MORE as readonly Tab[]).includes(tab) || tab === "preview"
+  // Done reads muted once none of it is unread (shelfRow), in More's menu and on More while it shows
+  const dim = "opacity-50 hover:opacity-100 focus-visible:opacity-100"
+  const Picked = tab === "preview" ? RiWindowLine : SHELF_ICONS[tab as Shelf]
   return (
     // the row is the Tabs' first child, never a last row, so its line always shows, over STICKY_HEADER's rule for a shut last row
     <div className={cn(STICKY_HEADER, OPEN_HEADER, "flex items-center gap-2 py-1.5 after:block!")}>
-      <TabsList className="min-w-0 overflow-x-auto">
-        {TABS.map((place) => (
-          <TabsTrigger key={place} value={place} className="flex-none text-xs">
-            {tabLabel(place)}
-            <TabCount count={counts[place]} />
-          </TabsTrigger>
-        ))}
+      {/* justify-start, so a row wider than the pane overflows to the right, where it scrolls, never off the left edge */}
+      <TabsList className="min-w-0 justify-start overflow-x-auto">
+        {TABS.map((place) => {
+          const Icon = SHELF_ICONS[place]
+          // each tab is its icon and count, its name shown on the open tab alone and on hover for the rest
+          return (
+            <Hint key={place} content={tab === place ? null : tabLabel(place)} description={null}>
+              <TabsTrigger value={place} className={TAB}>
+                <Icon />
+                <span className={tab === place ? undefined : "sr-only"}>{tabLabel(place)}</span>
+                <TabCount count={counts[place]} />
+              </TabsTrigger>
+            </Hint>
+          )
+        })}
         <DropdownMenu>
-          {/* a tab that opens the menu, taking the picked shelf's value so it lights while that shows */}
-          <DropdownMenuTrigger
-            render={<TabsTrigger value={more ? tab : "more"} className="flex-none text-xs" />}
-          >
-            {more ? tabLabel(tab) : "More"}
-            {more && <TabCount count={tab === "preview" ? undefined : counts[tab as Shelf]} />}
-            <RiArrowDownSLine data-icon="inline-end" />
-          </DropdownMenuTrigger>
+          <Hint content={more ? null : "More"} description={null}>
+            {/* a tab that opens the menu, taking the picked shelf's value so it lights while that shows */}
+            <DropdownMenuTrigger
+              render={
+                <TabsTrigger
+                  value={more ? tab : "more"}
+                  className={cn(TAB, tab === "done" && doneMuted && dim)}
+                />
+              }
+            >
+              {more ? (
+                <>
+                  <Picked />
+                  {tabLabel(tab)}
+                  <TabCount count={tab === "preview" ? undefined : counts[tab as Shelf]} />
+                </>
+              ) : (
+                <>
+                  <RiMoreLine />
+                  <span className="sr-only">More</span>
+                </>
+              )}
+            </DropdownMenuTrigger>
+          </Hint>
           <DropdownMenuContent align="end" className="w-auto">
             {MORE.map((place) => {
               const Icon = SHELF_ICONS[place]
               return (
-                <DropdownMenuItem key={place} className="text-xs" onClick={() => onPick(place)}>
+                <DropdownMenuItem
+                  key={place}
+                  className={cn("text-xs", place === "done" && doneMuted && dim)}
+                  onClick={() => onPick(place)}
+                >
                   <Icon />
-                  <span className="flex-1">{tabLabel(place)}</span>
+                  <span className="flex-1">
+                    {tabLabel(place)}
+                    {place === "done" && doneUnread !== undefined && (
+                      <span className="sr-only">, {doneUnread} unread</span>
+                    )}
+                  </span>
                   <TabCount count={counts[place]} />
                 </DropdownMenuItem>
               )
@@ -2512,7 +2562,11 @@ function TabRow({
   )
 }
 
-// Each shelf's icon, in More's menu and on a tab with nothing on it.
+// One tab in the row: its words small, and the open one lit by its fill alone, with the stock shadow off
+const TAB =
+  "group/tab flex-none text-xs group-data-[variant=default]/tabs-list:data-active:shadow-none"
+
+// Each shelf's icon, on its tab, in More's menu and on a tab with nothing on it.
 const SHELF_ICONS: Record<Shelf, RemixiconComponentType> = {
   archived: RiArchive2Line,
   done: RiCheckDoubleLine,
@@ -2724,6 +2778,8 @@ export function Inbox({ viewing }: { viewing: boolean }) {
     .filter((item) => item.readAt === null && (item.kind === "update" || item.status === "open"))
     .map((item) => item.id)
   const clearing = unreadIds.length
+  // Done reads muted once none of it is unread, and tells a screen reader how many are
+  const doneRow = shelfRow("done", done)
   const counts: Partial<Record<Shelf, number>> = {
     inbox: shown.length,
     ...Object.fromEntries(shelves.map(([place, shelf]) => [place, shelf.length])),
@@ -2792,7 +2848,7 @@ export function Inbox({ viewing }: { viewing: boolean }) {
     <InboxRefsContext value={cardOf}>
       <section aria-label="Inbox" className="@container flex flex-col gap-3">
         {!writes.send && <ReadOnlyLine />}
-        {/* no gap under the tab row, so the cards start as far under it as they did under the open row */}
+        {/* no gap under the tab row, so each panel's pt-8 alone sets where its cards start */}
         <Tabs
           className="gap-0"
           value={tab}
@@ -2801,7 +2857,14 @@ export function Inbox({ viewing }: { viewing: boolean }) {
             if ((TABS as readonly string[]).includes(value)) setTab(value as Tab)
           }}
         >
-          <TabRow actions={actions || null} counts={counts} onPick={setTab} tab={tab} />
+          <TabRow
+            actions={actions || null}
+            counts={counts}
+            doneMuted={doneRow.muted}
+            doneUnread={doneRow.unread}
+            onPick={setTab}
+            tab={tab}
+          />
           {bulkError && <p className="text-destructive pt-4 text-xs">{bulkError}</p>}
           {/* every panel stays mounted while another shows, so a card keeps what it holds: a draft typed, a picked option, a half-set Later, a reopened card */}
           <TabsContent value="inbox" keepMounted className={SHELF_PANEL}>

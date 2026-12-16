@@ -3196,7 +3196,38 @@ describe.skipIf(!dockerUp())("the inbox store", () => {
     expect((clear.item.preview as { planned?: boolean }).planned).toBe(false)
   })
 
-  test("start clears planned, leaves the card open and answerable, and moves its version (PG-2736 half 1)", async () => {
+  test("an edit that leaves planned out keeps the owner's Plan, a progress repeat included", async () => {
+    const posted = await post(decision(PREVIEWS.ask))
+    expect((await store.planItem(db, posted.id, true)).ok).toBe(true)
+    const at = new Date(Date.parse(posted.updatedAt) + 60_000)
+    const edited = await store.editItem(
+      db,
+      posted.id,
+      { from: "ops", preview: { text: "New words.", type: "ask" }, title: "Plan the port" },
+      at,
+    )
+    expect(edited).toMatchObject({ item: { preview: { planned: true, text: "New words." } } })
+    const step = (text: string) => ({
+      from: "ops",
+      kind: "update",
+      preview: { outcome: "finding", text },
+      title: "PG-2736 planned progress",
+    })
+    const filed = await store.postOrEdit(db, step("40%"))
+    if (!filed.ok) throw new Error(filed.message)
+    expect((await store.planItem(db, filed.item.id, true)).ok).toBe(true)
+    const repeat = await store.postOrEdit(db, step("80%"))
+    expect(repeat).toMatchObject({
+      edited: true,
+      item: { id: filed.item.id, preview: { planned: true, text: "80%" } },
+    })
+    expect(await store.postOrEdit(db, step("80%"))).toMatchObject({
+      item: { version: repeat.ok ? repeat.item.version : -1 },
+      unchanged: true,
+    })
+  })
+
+  test("start clears planned, leaves the card open and answerable, and moves its version; a card not planned stays as it is (PG-2736 half 1)", async () => {
     const posted = await post({
       from: "ops",
       preview: { planned: true, text: "Port the fix to staging.", type: "ask" },
@@ -3210,6 +3241,21 @@ describe.skipIf(!dockerUp())("the inbox store", () => {
     expect(started.item.status).toBe("open")
     expect(started.item.answer).toBeNull()
     expect(started.item.version).toBe(posted.version + 1)
+    // a card not planned is returned as it is, so it never reads Updated for nothing
+    expect(await store.startItem(db, posted.id)).toMatchObject({
+      item: { updatedAt: started.item.updatedAt, version: started.item.version },
+      ok: true,
+    })
+    // a card whose planned is false is not planned either, so it stays as it is too
+    const unplanned = await post({
+      from: "ops",
+      preview: { planned: false, text: "Port the fix to prod.", type: "ask" },
+      title: "Port to prod",
+    })
+    expect(await store.startItem(db, unplanned.id)).toMatchObject({
+      item: { updatedAt: unplanned.updatedAt, version: unplanned.version },
+      ok: true,
+    })
     expect(await store.startItem(db, `#i999999`)).toMatchObject({
       code: "NOT_FOUND",
       ok: false,

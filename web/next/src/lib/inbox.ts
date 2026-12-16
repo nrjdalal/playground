@@ -527,7 +527,7 @@ const doneAt = (item: InboxItem): number => {
 }
 
 // Pure: whether a card its poster or he marked planned is held for later (PG-2736): the flag in its preview, which an answer reads past, since an answered card leaves the list.
-const plannedFlag = (item: InboxItem): boolean =>
+export const plannedFlag = (item: InboxItem): boolean =>
   (item.preview as { planned?: boolean } | undefined)?.planned === true
 
 // Pure: the list as shown, moved by a verb alone, never a clock: the items that ask something of him, the cards he only commented on and the updates he has not dismissed, in the API's order, but those marked planned, which wait on Planned in the same order; In progress, the answers their posters are carrying out, newest first; Archive, what he set aside to talk about later (Archive's `cleared`) and has not dismissed, newest first; and Done, the rest, the newest first. Nothing is deleted.
@@ -662,7 +662,7 @@ export const dismissable = (item: InboxItem): boolean =>
   (item.kind === "update" || item.status !== "open" || chosen(item)?.choice === "replied") &&
   !answeredDismissedAt(item)
 
-// Pure: what a shelf's row does, by its place: Archive's one click dismisses each card in turn, Done's marks what is unread on it as read and the row reads muted once none is, and In progress and Later have no one click.
+// Pure: what a shelf's tab does, by its place: Archive's one click dismisses each card in turn, Done's marks what is unread on it as read and its menu entry reads muted once none is, and In progress and Later have no one click.
 export function shelfRow(
   place: Exclude<Shelf, "inbox">,
   shelf: InboxItem[],
