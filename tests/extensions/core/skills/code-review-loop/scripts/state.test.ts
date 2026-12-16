@@ -1,5 +1,7 @@
 import { afterAll, expect, spyOn, test } from "bun:test"
 import {
+  chmodSync,
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -3548,4 +3550,67 @@ test("PG-2575 pr sends the round-4 line to the PR's lead at round 4 below 5/5 al
   expect(lost.out).toContain(
     `ROUND-4 no lead in the roster holds this PR: send your worker's lead this line by SendMessage: ${line}`,
   )
+})
+
+// A fake run-slot.sh in a scratch HOME, where testsArgv looks for it: "wait" marks it reached and waits as a queued run would, its pid in the mark; "pass" ends green with no report
+const slotHome = (mode: "wait" | "pass"): string => {
+  const home = scratch()
+  mkdirSync(join(home, ".playground", "ops"), { recursive: true })
+  const slot = join(home, ".playground", "ops", "run-slot.sh")
+  writeFileSync(
+    slot,
+    mode === "wait"
+      ? `#!/bin/sh\necho $$ > "${home}/waiting"\nexec sleep 30\n`
+      : "#!/bin/sh\nexit 0\n",
+  )
+  chmodSync(slot, 0o755)
+  return home
+}
+
+test("PG-3920 merge stopped by a signal while it waits for a run slot leaves the clone at the head", async () => {
+  const [repo, head] = mergeRepo(
+    { "src/a.ts": "export const a = 2\n" },
+    { "b.txt": "b, from canary\n" },
+  )
+  const home = slotHome("wait")
+  const mark = join(home, "waiting")
+  const run = Bun.spawn(
+    [process.execPath, STATE_TS, "merge", repo, head, "canary", "probe-worker"],
+    {
+      env: { ...process.env, HOME: home },
+      stderr: "pipe",
+      stdout: "pipe",
+    },
+  )
+  try {
+    for (let i = 0; i < 200 && !existsSync(mark); i++) await Bun.sleep(50)
+    expect(existsSync(mark)).toBe(true)
+    run.kill("SIGTERM")
+    expect(await run.exited).not.toBe(0)
+    expect(git(repo, "rev-parse", "HEAD")).toBe(head)
+    expect(git(repo, "status", "--porcelain")).toBe("")
+  } finally {
+    run.kill("SIGKILL")
+    const sleeper = existsSync(mark) ? Number(readFileSync(mark, "utf8").trim()) : 0
+    if (sleeper) Bun.spawnSync(["kill", "-KILL", String(sleeper)])
+  }
+})
+
+test("PG-3920 merge run to its end through run-slot reads clean and leaves the clone at the head, as before", async () => {
+  const [repo, head] = mergeRepo(
+    { "src/a.ts": "export const a = 2\n" },
+    { "b.txt": "b, from canary\n" },
+  )
+  const canary = git(repo, "rev-parse", "--short=7", "canary")
+  const run = Bun.spawn(
+    [process.execPath, STATE_TS, "merge", repo, head, "canary", "probe-worker"],
+    {
+      env: { ...process.env, HOME: slotHome("pass") },
+      stderr: "pipe",
+      stdout: "pipe",
+    },
+  )
+  expect(await run.exited).toBe(0)
+  expect((await new Response(run.stdout).text()).trim()).toBe(`CLEAN on ${canary}: 1 touched tests`)
+  expect(git(repo, "rev-parse", "HEAD")).toBe(head)
 })
