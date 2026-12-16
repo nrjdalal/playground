@@ -3,6 +3,7 @@ import { describe, expect, test } from "bun:test"
 import {
   acceptOf,
   cellAArgv,
+  cellASalt,
   cellBArgv,
   parseCellA,
   parseCellB,
@@ -35,12 +36,18 @@ const plan: SpeedPlan = {
 
 // every sampling field either client could send; a per-request value overrides the server's pin
 const SAMPLING =
-  /^--(temperature|top-p|top-k|min-p|frequency-penalty|presence-penalty|repetition-penalty|extra-body)(=|$)/
+  /^--(temperature|top-p|top-k|min-p|frequency-penalty|presence-penalty|repetition-penalty)(=|$)/
+
+// an --extra-body whose only key is cache_salt, the one extra body field a call may carry
+const extraBodies = (argv: string[]) =>
+  argv.flatMap((arg, at) => (arg === "--extra-body" ? [JSON.parse(argv[at + 1]!)] : []))
 
 describe("the speed calls send no sampling field, so the server's pin holds", () => {
   test("vllm bench serve's argv", () => {
-    const argv = cellAArgv(plan, 4, 16, 2, "A-c4-r2-t0.json")
+    const argv = cellAArgv(plan, 4, 16, 2, 0)
     expect(argv.filter((arg) => SAMPLING.test(arg))).toEqual([])
+    expect(extraBodies(argv).map((body) => Object.keys(body))).toEqual([["cache_salt"]])
+    expect(argv).toContain("A-c4-r2-t0.json")
     expect(argv).toContain("/evals/sets/speed/v1/decode-2k-r2.jsonl")
     expect(argv).toContain("/evals/runs/model-1/stamp")
     expect(argv.slice(argv.indexOf("--seed"), argv.indexOf("--seed") + 2)).toEqual(["--seed", "2"])
@@ -49,8 +56,24 @@ describe("the speed calls send no sampling field, so the server's pin holds", ()
   test("llama-benchy's argv", () => {
     const argv = cellBArgv(plan, true, "http://127.0.0.1:9/book.txt", "/tmp/out.json")
     expect(argv.filter((arg) => SAMPLING.test(arg))).toEqual([])
+    expect(extraBodies(argv)).toEqual([])
     expect(argv).toContain("--enable-prefix-caching")
     expect(cellBArgv(plan, false, "u", "p")).toContain("--no-cache")
+  })
+})
+
+describe("cache salts", () => {
+  test("no two cell A calls share a salt: across cells, repeats, reruns and runs", () => {
+    const salts = new Set<string>()
+    let calls = 0
+    for (const runDir of ["/evals/runs/m/run-1", "/evals/runs/m/run-2"])
+      for (const c of [1, 4, 16])
+        for (let r = 0; r <= 5; r++)
+          for (let tries = 0; tries <= 3; tries++) {
+            calls++
+            salts.add(cellASalt({ ...plan, runDir }, c, r, tries))
+          }
+    expect(salts.size).toBe(calls)
   })
 })
 

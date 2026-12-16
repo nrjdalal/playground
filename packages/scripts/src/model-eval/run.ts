@@ -13,7 +13,15 @@ import {
   waitForGate,
 } from "./gate"
 import { engineOf, type Row, serverDrift, type ToolsRow, withRow } from "./row"
-import { acceptOf, cellAArgv, cellBArgv, parseCellA, parseCellB, type SpeedPlan } from "./speed"
+import {
+  acceptOf,
+  cellAArgv,
+  cellAFile,
+  cellBArgv,
+  parseCellA,
+  parseCellB,
+  type SpeedPlan,
+} from "./speed"
 import { passAll, type Summary, summary, wilson } from "./stats"
 import {
   type AssistantTurn,
@@ -157,12 +165,26 @@ export async function modelEval(options: EvalOptions, deps: EvalDeps): Promise<E
     return refuse(
       `${container} is not served as config runner/${loaded.version} pins, so nothing ran: ${drift.join("; ")}`,
     )
-  const engine = await engineOf(
-    inspect,
-    digests.code === 0 ? (JSON.parse(digests.out) as string[]) : [],
-    version.version ?? "unknown",
-    deps.readHost,
-  )
+  const repoDigests = digests.code === 0 ? (JSON.parse(digests.out) as string[]) : []
+  // the serving image and the bench client are one pinned image, so a server on another build is never measured as the pin
+  const pinned = /@(sha256:[0-9a-f]+)$/.exec(config.engine.image)?.[1]
+  if (!pinned)
+    return refuse(
+      `config runner/${loaded.version}'s engine.image pins no @sha256 digest, so nothing ran`,
+    )
+  if (!repoDigests.some((digest) => digest.endsWith(`@${pinned}`)))
+    return refuse(
+      `${container} runs ${repoDigests.join(", ") || inspect.Image}, not config runner/${loaded.version}'s ${pinned}, so nothing ran`,
+    )
+  if (options.suites.includes("speed")) {
+    const benchy = await box.run([config.llamaBenchy.bin, "--version"])
+    // a vcs build's version names its commit, as 0.4.1.dev3+ge9be344
+    if (benchy.code !== 0 || !benchy.out.includes(config.llamaBenchy.commit.slice(0, 7)))
+      return refuse(
+        `${config.llamaBenchy.bin} is not the build at ${config.llamaBenchy.commit.slice(0, 7)} (it says ${benchy.out.trim().slice(0, 100) || "nothing"}), so nothing ran`,
+      )
+  }
+  const engine = await engineOf(inspect, repoDigests, version.version ?? "unknown", deps.readHost)
   const at = now().toISOString()
   const modelDir = join(options.root, "runs", options.name)
   const runDir = join(modelDir, at.replaceAll(":", "-"))
@@ -293,8 +315,8 @@ export async function modelEval(options: EvalOptions, deps: EvalDeps): Promise<E
           c,
           async (r, tries) =>
             drafted(async () => {
-              const file = `A-c${c}-r${r}-t${tries}.json`
-              const ran = await box.run(cellAArgv(plan, c, n, r, file), SPEED_CALL_MS)
+              const file = cellAFile(c, r, tries)
+              const ran = await box.run(cellAArgv(plan, c, n, r, tries), SPEED_CALL_MS)
               const text = await deps.readHost(join(runDir, file))
               if (text === null) return { failed: n, figures: {} as Figures }
               const { failed, figures } = parseCellA(JSON.parse(text))

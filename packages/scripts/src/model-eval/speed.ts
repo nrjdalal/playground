@@ -1,4 +1,4 @@
-import { relative } from "node:path"
+import { basename, relative } from "node:path"
 
 import { sumOf } from "../local-model/speed"
 import type { RunnerConfig } from "./versions"
@@ -22,13 +22,20 @@ export type DepthB = { depth: number; pp: number; tg: number; ttftMs: number }
 const EVALS = "/evals"
 const inImage = (plan: SpeedPlan, path: string) => `${EVALS}/${relative(plan.root, path)}`
 
-// Pure: the argv of one cell A call: the pinned image's `vllm bench serve` on repeat r's real-text prompts, its result saved under the run folder.
+// Pure: the result file of cell (c, n)'s repeat r, attempt tries.
+export const cellAFile = (c: number, r: number, tries: number) => `A-c${c}-r${r}-t${tries}.json`
+
+// Pure: one call's cache_salt, its own for each run, cell, repeat and attempt, since the cells share their prompt files and vLLM's prefix cache would answer a prompt an earlier call sent.
+export const cellASalt = (plan: SpeedPlan, c: number, r: number, tries: number) =>
+  `${basename(plan.runDir)}-c${c}-r${r}-t${tries}`
+
+// Pure: the argv of one cell A call: the pinned image's `vllm bench serve` on repeat r's real-text prompts under a salt of its own, its result saved under the run folder.
 export const cellAArgv = (
   plan: SpeedPlan,
   c: number,
   n: number,
   r: number,
-  file: string,
+  tries: number,
 ): string[] => [
   "docker",
   "run",
@@ -86,8 +93,10 @@ export const cellAArgv = (
   "--save-result",
   "--result-dir",
   inImage(plan, plan.runDir),
+  "--extra-body",
+  JSON.stringify({ cache_salt: cellASalt(plan, c, r, tries) }),
   "--result-filename",
-  file,
+  cellAFile(c, r, tries),
 ]
 
 // Pure: the argv of one cell B call: llama-benchy at every depth, one run, cold or on the cached context, its book served on loopback.

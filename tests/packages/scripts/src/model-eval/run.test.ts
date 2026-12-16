@@ -11,9 +11,9 @@ afterAll(() => rmSync(root, { force: true, recursive: true }))
 
 const config = {
   box: "made-up-box",
-  engine: { image: "made-up-image" },
+  engine: { image: "made-up@sha256:abc" },
   gate: { load5Max: 1, memSlackPct: 5, recheckMinutes: 15, waitMinutes: 120 },
-  llamaBenchy: { bin: "llama-benchy", commit: "made-up" },
+  llamaBenchy: { bin: "llama-benchy", commit: "e9be344578cec17745066b220798b80a0d2686d3" },
   noisyAbove: 2,
   retries: 3,
   server: { "--served-model-name": "local" },
@@ -56,6 +56,10 @@ writeFileSync(
   }),
 )
 
+const speedDir = join(root, "sets/speed/v1")
+mkdirSync(speedDir, { recursive: true })
+writeFileSync(join(speedDir, "manifest.json"), JSON.stringify({ files: {} }))
+
 const INSPECT = [
   {
     Args: ["serve", "made-up/model-1", "--served-model-name", "local"],
@@ -91,6 +95,8 @@ const fakeBox = () => {
       if (line.startsWith("docker top")) return { code: 0, out: "PID\n4242\n" }
       if (line.includes("--query-compute-apps")) return { code: 0, out: "4242\n" }
       if (argv[0] === "nvidia-smi") return { code: 0, out: "2500, 60, 0x0\n" }
+      if (line === "llama-benchy --version")
+        return { code: 0, out: "llama-benchy 0.4.1.dev3+gdeadbee\n" }
       return { code: 0, out: "" }
     },
   }
@@ -111,6 +117,29 @@ const fakeFetch = (async (url: string | URL | Request) => {
     ],
   })
 }) as typeof fetch
+
+// deps for a run that is refused before it reads the box's state
+const quietDeps = (box: ReturnType<typeof fakeBox>) => ({
+  box,
+  bun: "1.0.0",
+  fetch: fakeFetch,
+  hostname: "made-up-box",
+  mkdir: async () => {},
+  now: () => new Date(),
+  readHost: async () => null,
+  repoSha: "0",
+  say: () => {},
+  sleep: async () => {},
+  user: "1000:1000",
+  write: async () => {},
+})
+const options = (suites: ("speed" | "tools")[]) => ({
+  endpoint: "http://127.0.0.1:18001",
+  name: "model-1",
+  root,
+  setPins: {},
+  suites,
+})
 
 describe("modelEval", () => {
   test("a tools run reruns its thrown-out pass and writes one row with every field", async () => {
@@ -217,5 +246,27 @@ describe("modelEval", () => {
     )
     expect(result).toMatchObject({ code: 1 })
     expect(result.line).toContain("made-up-box")
+  })
+
+  test("a server on another image than the config's digest is refused", async () => {
+    const box = fakeBox()
+    const other = {
+      ...box,
+      run: async (argv: string[]) =>
+        argv.join(" ").startsWith("docker image")
+          ? { code: 0, out: '["made-up@sha256:def"]' }
+          : box.run(argv),
+    }
+    const result = await modelEval(options(["tools"]), quietDeps(other))
+    expect(result.code).toBe(1)
+    expect(result.line).toContain("made-up@sha256:def")
+    expect(result.line).toContain("sha256:abc")
+  })
+
+  test("a llama-benchy built from another commit refuses the speed suite", async () => {
+    const result = await modelEval(options(["speed"]), quietDeps(fakeBox()))
+    expect(result.code).toBe(1)
+    expect(result.line).toContain("e9be344")
+    expect(result.line).toContain("deadbee")
   })
 })

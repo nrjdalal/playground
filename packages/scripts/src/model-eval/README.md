@@ -35,7 +35,8 @@ The sets' files:
 
 ## Before it runs
 
-The runner reads the server's container, the one publishing the endpoint's port, with `docker inspect`, and refuses it when a flag in the config's `server` differs from the container's args, naming each.
+The runner reads the server's container, the one publishing the endpoint's port, with `docker inspect`, and refuses it when a flag in the config's `server` differs from the container's args, naming each, or when its image is not the `@sha256` digest `engine.image` pins.
+The speed suite also refuses a `llamaBenchy.bin` whose `--version` does not name `llamaBenchy.commit`.
 The row's engine record comes from the same read: vLLM's `/version`, the image digest, the chat template's sha256 (from `--chat-template` through its mount), the tool and reasoning parsers, the draft method and its token count, and the model's repo and revision (from the HF cache's `refs/main`).
 
 The box needs the pinned vLLM image (`engine.image`) pulled, llama-benchy at `llamaBenchy.commit` on `PATH` as `llamaBenchy.bin`, `nvidia-smi`, and `systemctl --user` for the `ci-*` units.
@@ -49,7 +50,8 @@ The box needs the pinned vLLM image (`engine.image`) pulled, llama-benchy at `ll
 
 ## The suites
 
-**speed**: each `speed.cells` cell `(c, n)` runs the pinned image's `vllm bench serve` on real-text prompts, one warm-up (r0) and `speed.runs` measured runs, each on its own prompt file. Figures: 1-stream tok/s (1000 / median TPOT), output tok/s, TTFT p50 and p99.
+**speed**: each `speed.cells` cell `(c, n)` runs the pinned image's `vllm bench serve` on real-text prompts, one warm-up (r0) and `speed.runs` measured runs, repeat r on `decode-2k-r<r>.jsonl`.
+The cells share those files, so each call sends a `cache_salt` of its own (the run, cell, repeat and attempt), and no request meets a prefix an earlier call cached. Figures: 1-stream tok/s (1000 / median TPOT), output tok/s, TTFT p50 and p99.
 Then llama-benchy, cold (`--no-cache`) and cached (`--enable-prefix-caching`), `speed.runs` calls of one run each at every `speed.depths` depth, with `speed.pp` new tokens and `speed.tg` out. Figures per depth: prefill tok/s, decode tok/s and TTFT.
 Each speed call also prints `draft accept %`, the draft model's accepted over drafted tokens from `/metrics` before and after it, when the server runs a draft.
 Neither speed call sends a sampling field, so the server's pin (`--generation-config vllm --override-generation-config`, in the config's `server`) sets sampling for every model, as it does for Claude Code, which sends none either.
