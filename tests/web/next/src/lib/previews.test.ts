@@ -198,7 +198,7 @@ describe("openPreview", () => {
     takePreview()
   })
 
-  test("a plain click opens the row, moving the page unless it is already home; a modified click opens a tab and leaves the row alone", () => {
+  test("a plain click shows the Preview tab, moving the page unless it is already home; a modified click opens a browser tab and leaves the Inbox alone", () => {
     const click = { altKey: false, button: 0, ctrlKey: false, metaKey: false, shiftKey: false }
     const home = { pathname: "/dashboard", search: "" }
     expect(previewClick(click, "/dashboard", home)).toEqual({ from: null })

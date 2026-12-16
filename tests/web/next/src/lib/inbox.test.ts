@@ -910,7 +910,7 @@ describe("Dismiss", () => {
   })
 })
 
-// PG-1074: a shelf's row does what its place says, whatever words it shows.
+// PG-1074: a shelf's tab does what its place says, whatever words it shows.
 describe("a shelf's row, by its place", () => {
   const read = item({ answer: { dismissedAt: "2026-10-07T11:00:00.000Z" }, kind: "update", ref: 2 })
   const unread = item({ kind: "update", ref: 3 })
@@ -923,7 +923,7 @@ describe("a shelf's row, by its place", () => {
     })
   })
 
-  test("Done's one click marks what is unread on it as read, and the row reads muted once none is", () => {
+  test("Done's one click marks what is unread on it as read, and it reads muted once none is", () => {
     expect(shelfRow("done", [read, unread])).toEqual({
       bulk: { each: false, ids: ["id-3"] },
       muted: false,

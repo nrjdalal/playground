@@ -17,7 +17,7 @@ const { renderToStaticMarkup } = (await import(Bun.resolveSync("react-dom/server
   renderToStaticMarkup: (node: unknown) => string
 }
 
-describe("the accordion rows the Inbox and the Changelog share", () => {
+describe("the sticky headers the Inbox's tab row and the Changelog's rows share", () => {
   // a bottom border on the trigger once Done opens
   test("a stuck header draws its full-width line, the last row's too once it is open", () => {
     expect(STICKY_HEADER).toContain("sticky top-[calc(var(--pane-top,0px)*-1)]")

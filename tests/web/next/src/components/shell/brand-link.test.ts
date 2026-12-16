@@ -17,7 +17,7 @@ describe("the sidebar's brand", () => {
     expect(await read("app/(console)/console/layout.tsx")).not.toContain("opensPreview")
   })
 
-  test("the aside turns to the Inbox, again after a move resets its tab, and the Inbox opens the row, now or once it mounts", async () => {
+  test("the aside turns to the Inbox, again after a move resets its tab, and the Inbox shows the Preview tab, now or once it mounts", async () => {
     const aside = await read("components/dashboard/dashboard-aside.tsx")
     expect(aside).toContain("window.addEventListener(OPEN_PREVIEW, open)")
     expect(aside).toMatch(/if \(!takeMove\(at\)\) return\s+setTab\("inbox"\)/)
