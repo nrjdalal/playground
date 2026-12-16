@@ -3719,14 +3719,14 @@ export async function planItem(
   const current = await getItem(db, id)
   if (!current || current.id !== id) return NOT_FOUND
   const answer = current.answer
-  const closed =
+  const unplannable =
     (current.kind !== "update" && current.status !== "open") ||
     (answer !== null && "dismissedAt" in answer) ||
     (current.kind !== "update" &&
       answer !== null &&
       "choice" in answer &&
       answer.choice !== "replied")
-  if (planned && closed) {
+  if (planned && unplannable) {
     return {
       code: "CONFLICT",
       message: "Only an open decision or draft, or an update in your list, can be planned",
