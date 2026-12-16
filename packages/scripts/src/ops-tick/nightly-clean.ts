@@ -30,7 +30,7 @@ import type { Context } from "./tick"
 import { aged, linesOf, livePlaces, type Machine, unusedEverywhere } from "./unused"
 import { APPROVALS, approvalsOf, cardNight, type CardState, type Kept } from "./unused-card"
 
-// ops-tick's nightly-clean beat: what no merge's cleanup reaches, in order: stale worktrees (trashed, each restorable), the orphans of factory scripts whose worktree is gone and of test runs whose sandbox is gone (ended by their own pid, orphans.ts), every other repo's stale worktrees (git worktree remove, its branch kept, a tree with no PR once its commits no remote holds are archived), the scratch and scratchpad folders and loose scratch files of sessions that are gone or closed over 7 days ago (trashed, each restorable), branches (each not useful kept in a git bundle in the trash first, each other unmerged head archived as a tag first), worktree containers and Docker's dangling images and build cache, the turbo cache over 2 days old, each invitee rehearsal's marked folder over a day old (ship:rehearsal's backstop for a rehearsal that died before its clear), then each machine's unused space, listed (unused.ts) and removed only as an approval from Ops or a dispatcher on that night's list names it, the list sent to ops as one outbox line and never to the owner's Inbox (unused-card.ts); then one log line with the free disk before and after and each machine's unused total, which the System page also shows, and one outbox line to ops naming each removal and each machine's unused items. The list is its one decision: each container or volume no rule removes is kept and named as kept.
+// ops-tick's nightly-clean beat: what no merge's cleanup reaches, in order: stale worktrees (trashed, each restorable), the orphans of factory scripts whose worktree is gone and of test runs whose sandbox is gone (ended by their own pid, orphans.ts), every other repo's stale worktrees (git worktree remove, its branch kept, a tree with no PR once its commits no remote holds are archived), the scratch and scratchpad folders and loose scratch files of sessions that are gone or closed over 7 days ago (trashed, each restorable), branches (each not useful kept in a git bundle in the trash first, each other unmerged head archived as a tag first), worktree containers and Docker's dangling images and build cache, the turbo cache over 2 days old, each invitee rehearsal's marked folder over a day old (ship:rehearsal's backstop for a rehearsal that died before its clear), then each machine's unused space, listed (unused.ts) and removed only as an approval from Ops or a dispatcher on that night's list names it, the list sent to ops as one outbox line and never to the owner's Inbox (unused-card.ts); then one log line with the free disk before and after and each machine's unused total, which the System page also shows, and one outbox line to ops naming each keep first, then each removal and each machine's unused items. The list is its one decision: each container or volume no rule removes is kept and named as kept.
 
 const GB = 1024 ** 3
 // How long an ended row keeps its scratch/ and scratchpad/ folders after its newest closes/<name> record, whatever its endReason, since a resume can bring it back.
@@ -527,7 +527,7 @@ export const nightlyClean =
           kept.push(`worktree ${w.path} kept: its trash move failed`)
         }
       }
-      // Other repos' checkouts in Playground's own .claude/worktrees, which git worktree list never names: one a live roster row's text names, one on no branch or its repo's default branch, or one with no PR, an open PR or a HEAD past its PR's head stays, named; the rest go through plain playground rm --worktree, never --discard, so rm's own holds (a clone its linked worktrees use, work not landed, a dirty tree) keep each, named.
+      // Other repos' checkouts in Playground's own .claude/worktrees, which git worktree list never names: one a live roster row's text names, one on no branch, on its repo's default branch or with no origin, or one with no PR, an open PR, PRs gh could not read or a HEAD not at or behind its PR's head (merge-base exits 1 past it, 128 when the PR's head is not in the checkout) stays, named, and every one stays while the roster cannot be read; the rest go through plain playground rm --worktree, never --discard, so rm's own holds (a clone its linked worktrees use, work not landed, a dirty tree) keep each, named.
       const foreign = foreignWorktrees(main)
       const roster = foreign.length
         ? await readRoster(data, (row) => row?.status !== "ended")
@@ -535,8 +535,8 @@ export const nightlyClean =
       const byOrigin = new Map<string, { branch: string; path: string }[]>()
       const keep = new Map<string, string>()
       const read = async (path: string, args: string[]) => {
-        const said = await ctx.run(["git", "-C", path, ...args])
-        return said.code === 0 ? said.out.trim() : ""
+        const ran = await ctx.run(["git", "-C", path, ...args])
+        return ran.code === 0 ? ran.out.trim() : ""
       }
       for (const path of foreign) {
         if (roster === null) keep.set(path, "the roster could not be read")
@@ -580,7 +580,7 @@ export const nightlyClean =
               ])
             ).code !== 0
           )
-            keep.set(t.path, "its HEAD is past its PR's head")
+            keep.set(t.path, "its HEAD is not at or behind its PR's head")
         }
       }
       for (const path of foreign) {
@@ -708,7 +708,7 @@ export const nightlyClean =
       }
       return out.join("; ")
     })
-    // Each folder, and each loose <id>-* file, in the data folder's scratch/, and each folder in its scratchpad/ but archive/ (the worktree step's), whose session is gone: no live session, no roster row whose status is not ended and no ended row closed under CLOSE_KEEP_MS ago (closedLately, whatever its endReason) shares its leading id, and a file with no <id>- lead stays. It goes to the trash whole through quarantine, a scratch/ entry by its gone option, past the 5,000-file tripwire and the 2 GB cap, and a scratchpad/ folder by its ended option, past the tripwire alone, so the rest of the data folder stays protected and playground rm --restore brings it back. A kept closed session's scratchpad loses its clones' node_modules and web/next/.next, which an install or a build rebuilds, and keeps their source for the resume.
+    // Each folder, and each loose <id>-* file, in the data folder's scratch/, and each folder in its scratchpad/ but archive/ (the worktree step's), whose session is gone: no live session, no roster row whose status is not ended and no ended row closed under CLOSE_KEEP_MS ago (closedLately, whatever its endReason) shares its leading id, and a file with no <id>- lead stays. It goes to the trash whole through quarantine, a scratch/ entry by its gone option, past the 5,000-file tripwire and the 2 GB cap, and a scratchpad/ folder by its ended option, past the tripwire alone, so the rest of the data folder stays protected and playground rm --restore brings it back. A kept closed session's scratchpad loses its clones' node_modules and web/next/.next, which an install or a build rebuilds, and keeps their source for the resume; each kept entry is counted in the step's log line, and one whose strip removed something or failed is named too.
     await step("gone sessions", async () => {
       const now = ctx.now.getTime()
       // a row whose status is ended holds no folder, but one closed lately, which a resume can bring back
@@ -722,6 +722,7 @@ export const nightlyClean =
       const live = new Set((await deps.live()).map(idOf))
       let gone = 0
       let read = 0
+      let recent = 0
       for (const folder of ["scratch", "scratchpad"] as const) {
         const dir = join(data, folder)
         const entries = await readdir(dir, { withFileTypes: true }).catch(() => null)
@@ -756,6 +757,8 @@ export const nightlyClean =
               } catch (error) {
                 why(clone, error)
               }
+            recent++
+            if (!stripped.length && !unstripped.length) continue
             kept.push(
               `${folder} ${path} kept: a roster row closed under 7 days ago names it, so a resume finds it${stripped.length ? `; removed what an install or a build rebuilds: ${stripped.join(", ")}` : ""}${unstripped.length ? `; could not strip ${unstripped.join(", ")}` : ""}`,
             )
@@ -781,7 +784,9 @@ export const nightlyClean =
           }
         }
       }
-      return read ? `trashed ${gone}` : "none: the data folder holds no folder of theirs"
+      return read
+        ? `trashed ${gone}, kept ${recent} closed under 7 days ago`
+        : "none: the data folder holds no folder of theirs"
     })
     await step("branches", async () => {
       if (!prs) return "GitHub unreadable, none read"
@@ -1051,7 +1056,7 @@ export const nightlyClean =
       Date.parse(state.at ?? "") || ctx.now.getTime() - 86_400_000,
     )
     said.push(`trash: ${purged} batches purged since the last run`)
-    const named = [...removed, ...kept]
+    const named = [...kept, ...removed]
     if (named.length || unused.length)
       await ctx.send(
         "ops",
