@@ -4982,7 +4982,7 @@
       },
       {
         "at": "2026-01-01T10:44:11.000Z",
-        "from": "playground",
+        "from": "owner",
         "id": "WA-FX-06",
         "kind": "react",
         "of": "WA-FX-01",
@@ -5105,9 +5105,17 @@
         "on": true
       },
       {
-        "at": "2026-01-01T11:50:00.000Z",
+        "at": "2026-01-01T11:48:10.000Z",
         "from": "owner",
         "id": "WA-FX-20",
+        "kind": "receipt",
+        "of": "WA-FX-18",
+        "status": "delivered"
+      },
+      {
+        "at": "2026-01-01T11:50:00.000Z",
+        "from": "owner",
+        "id": "WA-FX-21",
         "kind": "text",
         "quote": {
           "id": "WA-FX-08",
@@ -5116,27 +5124,27 @@
         "text": "push PR #104 to tomorrow"
       },
       {
-        "at": "2026-01-01T11:50:02.000Z",
+        "at": "2026-01-01T11:50:20.000Z",
         "from": "playground",
-        "id": "WA-FX-21",
+        "id": "WA-FX-22",
+        "kind": "text",
+        "text": "moved: PR #104 starts tomorrow at `09:00`."
+      },
+      {
+        "at": "2026-01-01T11:50:22.000Z",
+        "from": "owner",
+        "id": "WA-FX-23",
         "kind": "receipt",
-        "of": "WA-FX-20",
+        "of": "WA-FX-22",
         "status": "delivered"
       },
       {
-        "at": "2026-01-01T11:50:30.000Z",
-        "from": "playground",
-        "id": "WA-FX-22",
-        "kind": "receipt",
-        "of": "WA-FX-20",
-        "status": "read"
-      },
-      {
         "at": "2026-01-01T11:51:00.000Z",
-        "from": "playground",
-        "id": "WA-FX-23",
-        "kind": "text",
-        "text": "moved: PR #104 starts tomorrow at `09:00`."
+        "from": "owner",
+        "id": "WA-FX-24",
+        "kind": "receipt",
+        "of": "WA-FX-22",
+        "status": "read"
       }
     ]
   },

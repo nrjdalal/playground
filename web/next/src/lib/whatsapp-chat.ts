@@ -34,10 +34,8 @@ export type Bubble = {
   from: Sender
   id: string
   reactions: string[]
-  receipt: "delivered" | "read" | "sent" | null
+  receipt: "delivered" | "read" | null
 }
-
-const RANK = { delivered: 2, read: 3, sent: 1 } as const
 
 // A message's own body, before any update to it.
 function bodyOf(line: Message): Bubble["body"] {
@@ -67,7 +65,7 @@ function bodyOf(line: Message): Bubble["body"] {
 const isMessage = (line: ChatLine): line is Message =>
   line.kind === "file" || line.kind === "location" || line.kind === "poll" || line.kind === "text"
 
-// Pure: the chat's bubbles, oldest first, each with every update to it folded in (an edit or delete by its sender, each sender's latest reaction and vote, the best receipt on yours), and the pinned bubble, the latest pin still on; an update for a message the chat does not hold is left out.
+// Pure: the chat's bubbles, oldest first, each with every update to it folded in (an edit or delete by its sender, each sender's latest reaction and vote, the owner's best receipt on Playground's, the one receipt ops-wa records), and the pinned bubble, the latest pin still on; an update for a message the chat does not hold is left out.
 export function bubblesOf(lines: ChatLine[]): { bubbles: Bubble[]; pinned: Bubble | null } {
   const byId = new Map<string, Bubble>()
   const reactions = new Map<string, Map<Sender, string>>()
@@ -82,7 +80,7 @@ export function bubblesOf(lines: ChatLine[]): { bubbles: Bubble[]; pinned: Bubbl
         from: line.from,
         id: line.id,
         reactions: [],
-        receipt: line.from === "owner" ? "sent" : null,
+        receipt: null,
       })
       continue
     }
@@ -111,7 +109,8 @@ export function bubblesOf(lines: ChatLine[]): { bubbles: Bubble[]; pinned: Bubbl
         break
       }
       case "receipt":
-        if (target.receipt && RANK[line.status] > RANK[target.receipt]) target.receipt = line.status
+        if (line.from === "owner" && target.from === "playground" && target.receipt !== "read")
+          target.receipt = line.status
         break
       case "vote": {
         const own = votes.get(target.id) ?? new Map<Sender, string[]>()

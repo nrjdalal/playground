@@ -46,7 +46,7 @@ export function WhatsappView() {
       {allowed ? (
         <Chat />
       ) : (
-        <OwnerOnly title="WhatsApp is yours alone" why="It shows your own chat" />
+        <OwnerOnly title="WhatsApp is yours alone" why="Its messages are yours" />
       )}
     </>
   )

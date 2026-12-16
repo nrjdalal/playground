@@ -75,7 +75,7 @@ describe("bubblesOf", () => {
 
   test("each sender keeps one reaction, their latest, and an empty one takes theirs off", () => {
     const lines = [
-      text("a", "hi"),
+      text("a", "hi", "owner"),
       update({ from: "owner", kind: "react", of: "a", text: "👍" }),
       update({ kind: "react", of: "a", text: "✅" }),
       update({ from: "owner", kind: "react", of: "a", text: "🎉" }),
@@ -102,17 +102,15 @@ describe("bubblesOf", () => {
     })
   })
 
-  test("the owner's bubble reads sent, then its best receipt; Playground's has none", () => {
-    const mine = text("a", "mine", "owner")
-    expect(only([mine]).receipt).toBe("sent")
-    expect(
-      only([
-        mine,
-        update({ kind: "receipt", of: "a", status: "read" }),
-        update({ kind: "receipt", of: "a", status: "delivered" }),
-      ]).receipt,
-    ).toBe("read")
-    expect(only([text("b", "theirs")]).receipt).toBeNull()
+  test("Playground's bubble takes the owner's best receipt, and a bubble with none reads none", () => {
+    const sent = text("a", "a card")
+    const receipt = (status: string) => update({ from: "owner", kind: "receipt", of: "a", status })
+    expect(only([sent]).receipt).toBeNull()
+    expect(only([sent, receipt("delivered")]).receipt).toBe("delivered")
+    expect(only([sent, receipt("read"), receipt("delivered")]).receipt).toBe("read")
+    const mine = text("b", "mine", "owner")
+    expect(only([mine]).receipt).toBeNull()
+    expect(only([mine, update({ kind: "receipt", of: "b", status: "read" })]).receipt).toBeNull()
   })
 
   test("the pinned bubble is the latest pin still on", () => {
