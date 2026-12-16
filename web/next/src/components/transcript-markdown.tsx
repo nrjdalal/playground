@@ -116,7 +116,7 @@ const CodeLinksContext = createContext<{
   scoped: ReadonlyMap<string, ReadonlyMap<string, string>>
 } | null>(null)
 
-// A link to an Inbox card opens it the way a sidebar row's does, its shelf first when it waits on a shut one.
+// A link to an Inbox card opens it the way a sidebar row's does, showing its tab first when another tab shows.
 const openCard = (anchor: string) => (event: MouseEvent) => {
   event.preventDefault()
   targetNeedsYou(anchor.slice(needsYouAnchor("").length))
