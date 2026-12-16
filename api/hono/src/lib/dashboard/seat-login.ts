@@ -133,6 +133,21 @@ export function hostedLogin(io: SeatIo, data: string): HostedLogin {
   }
 }
 
+// The login a move starts the hosted session on: the seat token usage.keychainService keeps for email, else the cause there is none, which names the account and never a token.
+export function accountLogin(io: SeatIo, email: string): HostedLogin {
+  const service = io.service()
+  const token = service === null ? null : io.seat(service, email)
+  if (token) return { email, token }
+  return {
+    cause: `the Keychain keeps no ${service ?? "usage.keychainService"} seat token for it`,
+    email,
+  }
+}
+
+// The account the stored login runs on, from Claude Code's config, or null when it names none.
+export const storedAccount = (io: Pick<SeatIo, "config">): string | null =>
+  accountOf(io.config() ?? "")?.email ?? null
+
 const readText = (path: string): string | null => {
   try {
     return readFileSync(path, "utf8")

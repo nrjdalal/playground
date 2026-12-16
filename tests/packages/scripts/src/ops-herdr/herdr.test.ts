@@ -759,7 +759,7 @@ const AFTER_BOOT = [
   "skipped i-worker: its roster row reads ended",
   "skipped j-worker: its roster row reads parked",
   "skipped k-worker: its exec line does not parse",
-  "waiting g-worker: the usage gate holds it: the 5-hour window is at 90% (usage.json five_hour.used_percentage), 90 is its cap",
+  "waiting g-worker: the usage gate holds it: the 5-hour window is at 100% (usage.json five_hour.used_percentage), 100 is its limit",
   ...["d", "e", "f"].map(
     (id) =>
       `waiting ${id}-worker: the load gate holds it: max(load1, load5) is 17.23 and 10 started in the last 5 minutes. Wait for it to fall, or close a session that is done, and run it again.`,
@@ -771,6 +771,17 @@ describe("restoreSummary", () => {
   test("counts each kind of line, the gates' waits apart from the failures and in A to Z order", () => {
     expect(restoreSummary(`${AFTER_BOOT}\n`)).toBe(
       "1 restored · 2 already running · 2 down in the roster · 1 passed over · 3 waiting for load to drop · 1 waiting on the usage gate · 1 not restored (the waiting ones come back on their own)",
+    )
+  })
+
+  // PG-3217: focus's own text is free, so a focus line whose text holds a gate's words counts as focus, and only the reason's own prefix names a gate
+  test("reads a gate only from the reason's own prefix, so a focus line naming a gate in its text counts as focus", () => {
+    const output = [
+      "waiting a-worker: focus stands for the load gate holds it: ship it, so no new session starts until it ends but its own reviewer and tester (playground focus off ends it)",
+      "waiting b-worker: the load gate holds it: max(load1, load5) is 17.23",
+    ].join("\n")
+    expect(restoreSummary(`${output}\n`)).toBe(
+      "1 waiting for focus to end · 1 waiting for load to drop (the waiting ones come back on their own)",
     )
   })
 

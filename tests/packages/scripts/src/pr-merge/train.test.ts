@@ -223,6 +223,33 @@ describe("pr:train", () => {
     expect(lapsed.order.map((c) => c.n)).toEqual([3, 5])
   })
 
+  test('a "<repo>#*" line holds every pick on that repo at 5/5 with green checks, and another repo\'s line holds none', async () => {
+    const w = world({ 3: { "a.txt": edit("3") }, 5: { "b.txt": edit("5") } })
+    const h = hub(w, [3, 5])
+    const local = localOf(w, h, { queue: [3, 5] })
+    const reading =
+      (text: string) =>
+      async (run: Run, repo: string, n: number): Promise<PrFacts> => ({
+        ...(await local.facts(run, repo, n)),
+        held: heldOf(text, repo, n, Date.now()),
+      })
+    const line = "merges only by hand"
+    const held = await gatedOf(
+      h.run,
+      REPO,
+      reading(JSON.stringify({ held: { [`${REPO}#*`]: line } })),
+      local.queue,
+    )
+    expect(held.order).toEqual([])
+    expect(held.held).toEqual([
+      { n: 3, why: `not gated: held (${line})` },
+      { n: 5, why: `not gated: held (${line})` },
+    ])
+    const other = JSON.stringify({ held: { "acme/starter#*": line } })
+    const free = await gatedOf(h.run, REPO, reading(other), local.queue)
+    expect(free.order.map((c) => c.n)).toEqual([3, 5])
+  })
+
   test("a stacked PR whose parent is open is held, and one whose parent merged is gated (PG-1274)", async () => {
     const w = world({ 3: { "a.txt": edit("3") }, 5: { "b.txt": edit("5") } })
     const h = hub(w, [3, 5])

@@ -15,11 +15,14 @@ export const linearGql =
     }).catch((err: unknown) => {
       throw new Error((err instanceof Error ? err.message : String(err)).replaceAll(key, "***"))
     })
-    const body = (await res.json().catch(() => ({}))) as {
-      data?: unknown
-      errors?: { message?: string }[]
-    }
-    if (res.ok && body.data && !body.errors?.length) return body.data
-    const message = (body.errors?.[0]?.message ?? res.statusText).replaceAll(key, "***")
+    const body = (await res.json().catch(() => undefined)) as
+      | { data?: unknown; errors?: { message?: string }[] }
+      | null
+      | undefined
+    if (res.ok && body?.data && !body.errors?.length) return body.data
+    const message = (
+      body?.errors?.[0]?.message ??
+      (!res.ok ? res.statusText : body === undefined ? "the body is not JSON" : "no data")
+    ).replaceAll(key, "***")
     throw new Error(`Linear ${res.status}: ${message}`.slice(0, 200))
   }

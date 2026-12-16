@@ -1,5 +1,6 @@
 // A session's factory role, which the hooks read: PLAYGROUND_ROLE, else the role its name in Claude Code's registry, or a Codex thread's name, gives, through the roster's kind for that name first and the name itself second, since a session resumed without its settings (playbook's SPAWN.md, Role and settings) lacks the env var, else "" for a session outside the factory.
 import "../../packages/env/src/aliases"
+import { readFileSync } from "node:fs"
 import { homedir } from "node:os"
 import { join } from "node:path"
 
@@ -46,9 +47,12 @@ export async function registryName(
   environment: Environment = process.env,
 ): Promise<string | undefined> {
   const dir = join(environment.CLAUDE_CONFIG_DIR || join(homedir(), ".claude"), "sessions")
-  for await (const file of new Bun.Glob("*.json").scan(dir)) {
+  // Read in sync, and parsed only when its text can hold the id (names it, or holds a backslash that may escape it), since a guard reads it on every call; a leading byte-order mark is dropped, as Bun.file's json() drops it
+  for (const file of new Bun.Glob("*.json").scanSync(dir)) {
     try {
-      const entry = (await Bun.file(join(dir, file)).json()) as {
+      const text = readFileSync(join(dir, file), "utf8")
+      if (!text.includes(sessionId) && !text.includes("\\")) continue
+      const entry = JSON.parse(text.replace(/^\uFEFF/, "")) as {
         name?: unknown
         sessionId?: unknown
       }

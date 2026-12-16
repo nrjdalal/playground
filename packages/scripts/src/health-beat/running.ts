@@ -111,9 +111,9 @@ export const kindOf = ({
   }
 }
 
-type Route = { hostname: string; pid: number; port: number }
+export type Route = { hostname: string; pid: number; port: number }
 
-const readRoutes = async (portless: string): Promise<Route[]> => {
+export const readRoutes = async (portless: string): Promise<Route[]> => {
   try {
     const rows = (await Bun.file(join(portless, "routes.json")).json()) as unknown
     return Array.isArray(rows)

@@ -19,9 +19,11 @@ In chat the picture is a fenced block, since a table or a list of three or more 
 | A decision about a code change                                             | a `diff` block of the lines that change                                 |
 | A decision about a flow or a plan                                          | an ASCII drawing                                                        |
 | A UI change                                                                | before and after shots in one group                                     |
+| A UI change in motion                                                      | its before and after video as a gif pair in one group                   |
 | A UI not yet built, or a demo                                              | an HTML page                                                            |
 | A PDF                                                                      | the PDF itself, attached                                                |
 | A job of several steps                                                     | a `progress` block of bars at the card's width, edited as steps land    |
+| A few steps and where each stands                                          | a `ui` block's steps list, drawn from a fixed catalog                   |
 | Something to look at, with no answer                                       | an update with text and files, read-only                                |
 | A plain update, or a ship or schema decision                               | its fields alone, under a plain title                                   |
 | An accept, apps, budget, clone, delete, grant, guard, own or root decision | its why as plain lines, one fact each, a delete's linking what it names |
@@ -50,6 +52,7 @@ links     each PR, ticket and page it names
 callout   one, only for what must not be missed
 choices   yes or no: Approve: <verb ...>  Deny: <verb ...>
           or A to E: A. <verb ...>  B. <verb ...>  None of these
+          or A to E ticked: multiSelect, checkboxes, None of these alone
           or questions: 2 to 20, each its own A to E, asked one at a time
 ```
 

@@ -1,4 +1,4 @@
-import { afterAll, describe, expect, test } from "bun:test"
+import { afterEach, describe, expect, test } from "bun:test"
 import {
   chmodSync,
   existsSync,
@@ -43,14 +43,15 @@ import {
   restore,
   type Roots,
   rowPullRequests,
+  SESSION_SETTINGS,
   stripTrash,
   unpushed,
   worktreeRefusal,
 } from "../../../../packages/safe-delete/src"
 
 const dirs: string[] = []
-afterAll(() => {
-  for (const dir of dirs) rmSync(dir, { force: true, recursive: true })
+afterEach(() => {
+  for (const dir of dirs.splice(0)) rmSync(dir, { force: true, recursive: true })
 })
 
 // A made-up process for the holder check: no process starts, the list is data.
@@ -82,6 +83,20 @@ const file = (path: string, text = "x"): string => {
 
 const NOW = new Date("2026-11-02T12:00:00Z")
 const opts = { reason: "test", session: "j6rjgy-worker" }
+
+// #3424: one hook that deletes every test's tree at the end of the file passed its timeout under load.
+describe("the file's cleanup", () => {
+  let earlier = ""
+  test("a test makes a temp root", () => {
+    earlier = machine().root
+    expect(existsSync(earlier)).toBe(true)
+  })
+
+  test("deletes it when that test ends, so no one hook deletes every tree", () => {
+    expect(existsSync(earlier)).toBe(false)
+    expect(dirs).toEqual([])
+  })
+})
 
 describe("isProtected", () => {
   test.each([
@@ -490,7 +505,7 @@ describe("the tripwire", () => {
     })
   })
 
-  // #2088: the nightly clean's gone option moves an entry directly in scratch/ whole, a loose file included, under the 2 GB cap alone; without it a session's own scratch folder keeps the file count
+  // #2088: the nightly clean's gone option moves an entry directly in scratch/ whole, a loose file included, past the file count; without it a session's own scratch folder keeps the file count
   test("a gone session's entry directly in scratch/ moves whole past 5,000 files and comes back; without gone it is refused, and gone reaches nothing else", () => {
     const roots = machine()
     const dir = join(roots.home, ".playground", "scratch")
@@ -511,13 +526,6 @@ describe("the tripwire", () => {
     expect(existsSync(loose)).toBe(false)
     expect(restore((moved as Quarantined).id, roots)).toEqual({ path: loose })
     expect(existsSync(loose)).toBe(true)
-    const huge = file(join(dir, "q1w2e3-huge.bin"), "")
-    truncateSync(huge, 2 * 1024 ** 3 + 1)
-    expect(
-      quarantine(huge, { ...gone, session: "q1w2e3-huge" }, roots, { now: NOW }),
-    ).toMatchObject({
-      kind: "tripwire",
-    })
     symlinkSync(join(roots.home, ".ssh"), join(dir, "q1w2e3-keys"))
     for (const path of [
       join(own, "deep", "1"),
@@ -530,6 +538,49 @@ describe("the tripwire", () => {
       ).toMatchObject({
         kind: "protected",
       })
+  })
+
+  // #3142: a gone session's entry directly in scratch/ over 2 GB moves whole with its manifest line, so a bench folder leaves; the 2 GB tripwire holds for the same folder without gone, and for gone anywhere else
+  test("a gone session's entry directly in scratch/ over 2 GB moves whole with its manifest line; without gone, or outside scratch/, it is refused", () => {
+    const roots = machine()
+    const dir = join(roots.home, ".playground", "scratch")
+    const huge = (folder: string) => {
+      mkdirSync(join(folder, "bench"), { recursive: true })
+      truncateSync(file(join(folder, "bench", "cache.bin"), ""), 2 * 1024 ** 3 + 1)
+      return folder
+    }
+    const gone = { gone: true as const, reason: "test", session: "q1w2e3-tester" }
+    const bench = huge(join(dir, "q1w2e3-tester"))
+    expect(
+      quarantine(bench, { ...opts, session: "q1w2e3-tester" }, roots, { now: NOW }),
+    ).toHaveProperty(
+      "refused",
+      `${bench} holds over 5000 files or 2 GB, past the tripwire: leave it in place whole, never split, for the nightly clean (scratch/) or your lead's cleanup (scratchpad/)`,
+    )
+    expect(existsSync(bench)).toBe(true)
+    const moved = quarantine(bench, gone, roots, { now: NOW }) as Quarantined
+    expect(moved).toHaveProperty("id")
+    expect(moved.size).toBeGreaterThan(LIMITS.bytes)
+    expect(existsSync(bench)).toBe(false)
+    expect(listTrash(roots.trash)).toMatchObject([
+      { ended: join(realpathSync(dir), "q1w2e3-tester"), id: moved.id, path: bench },
+    ])
+    const loose = file(join(dir, "q1w2e3-huge.bin"), "")
+    truncateSync(loose, 2 * 1024 ** 3 + 1)
+    expect(
+      quarantine(loose, { ...gone, session: "q1w2e3-huge" }, roots, { now: NOW }),
+    ).toHaveProperty("id")
+    const pad = huge(join(roots.home, ".playground", "scratchpad", "q1w2e3-tester"))
+    expect(quarantine(pad, gone, roots, { now: NOW })).toHaveProperty(
+      "refused",
+      `${pad} holds over 5000 files or 2 GB, past the tripwire: leave it in place whole, never split, for the nightly clean (scratch/) or your lead's cleanup (scratchpad/)`,
+    )
+    const outside = huge(join(roots.home, "bench"))
+    expect(quarantine(outside, { ...gone, session: "q1w2e3-other" }, roots, { now: NOW })).toEqual({
+      kind: "tripwire",
+      refused: `${outside} holds over 5000 files or 2 GB, past the tripwire`,
+    })
+    for (const path of [pad, outside]) expect(existsSync(path)).toBe(true)
   })
 
   test("refuses a path of more than 2 GB", () => {
@@ -692,7 +743,7 @@ const git = (cwd: string, ...args: string[]) => {
 }
 
 // A main checkout with a remote, and a worktree on branch PG-1-thing whose one commit is not pushed; its holders call that commit's PR merged, so a test of the holders meets no landed check.
-const withWorktree = () => {
+const withWorktree = (name = "pg-1", branch = "PG-1-thing") => {
   const roots = machine()
   const remote = join(roots.root, "remote.git")
   git(roots.root, "init", "--bare", "-q", remote)
@@ -702,8 +753,8 @@ const withWorktree = () => {
   git(roots.main, "commit", "-qm", "init")
   git(roots.main, "remote", "add", "origin", remote)
   git(roots.main, "push", "-q", "origin", "canary")
-  const wt = join(roots.main, ".claude", "worktrees", "pg-1")
-  git(roots.main, "worktree", "add", "-q", "-b", "PG-1-thing", wt)
+  const wt = join(roots.main, ".claude", "worktrees", name)
+  git(roots.main, "worktree", "add", "-q", "-b", branch, wt)
   file(join(wt, "new.txt"))
   git(wt, "add", ".")
   git(wt, "commit", "-qm", "work")
@@ -1130,6 +1181,32 @@ describe("worktreeRefusal", () => {
       worktreeRefusal(wt, roots, { ...holders, procs: [proc(7, "zsh", join(wt, "packages"))] }),
     ).toContain("pid 7")
     expect(worktreeRefusal(wt, roots, { ...holders, procs: null })).toContain("process")
+  })
+
+  // PG-3719: a row holds by its PR only on the worktree's repo and at the worktree's own number, so a fork's PR 3 never holds PG-3699-text3 by the digit its slug ends in
+  test("a row on another repo, or with a number that is not the worktree's, does not hold it; the same repo's matching PR does", () => {
+    const { holders, roots, wt } = withWorktree("PG-3699-text3", "PG-3699-text3")
+    git(wt, "push", "-q", "origin", "PG-3699-text3")
+    git(roots.main, "remote", "set-url", "origin", "https://github.com/o/r.git")
+    const rosterOf = (pr: string) =>
+      writeFileSync(
+        holders.roster,
+        JSON.stringify({ agents: [{ name: "k3m9qa-reviewer", pr, status: "working" }] }),
+      )
+    rosterOf("https://github.com/x/fork/pull/3")
+    expect(worktreeRefusal(wt, roots, holders)).toBeNull()
+    rosterOf("https://github.com/o/r/pull/3")
+    expect(worktreeRefusal(wt, roots, holders)).toBeNull()
+    rosterOf("https://github.com/x/fork/pull/3699")
+    expect(worktreeRefusal(wt, roots, holders)).toBeNull()
+    rosterOf("https://github.com/o/r/pull/3699")
+    expect(worktreeRefusal(wt, roots, holders)).toContain("k3m9qa-reviewer")
+    rosterOf("https://github.com/o/r/pull/3721")
+    expect(worktreeRefusal(wt, roots, { ...holders, ownPr: 3721 })).toContain("k3m9qa-reviewer")
+    // a fork's clone reviews its upstream's PRs, so any remote's repo counts
+    git(roots.main, "remote", "add", "upstream", "git@github.com:x/fork.git")
+    rosterOf("https://github.com/x/fork/pull/3699")
+    expect(worktreeRefusal(wt, roots, holders)).toContain("k3m9qa-reviewer")
   })
 
   // PG-2154: a checker serves every PR in its prs list, so a PR there holds the clone as its pr does, and --pr lifts it the same way
@@ -1616,6 +1693,23 @@ describe("worktreeRefusal", () => {
     git(roots.main, "commit", "-qm", "canary moves on")
     git(roots.main, "push", "-q", "origin", "canary")
     expect(worktreeRefusal(fresh, roots, unmerged)).toBeNull()
+  })
+
+  // A tester's before-clone sat clean on canary, held by a live row whose one tie was its merged PR's number in the folder name, since the clone lacked that PR's head, while the clone at the head went
+  test("a merged PR frees a clean checkout its base holds that lacks the PR's head, and holds it while the PR is open or the tree has changes", () => {
+    const { holders, roots } = withWorktree()
+    const before = join(roots.main, ".claude", "worktrees", "test-zs-1135-before")
+    git(roots.main, "worktree", "add", "-q", "-b", "test-zs-1135-before", before, "canary")
+    const row = { name: "bwbhk4-worker", pr: "https://github.com/o/r/pull/1135", status: "working" }
+    writeFileSync(holders.roster, JSON.stringify({ agents: [row] }))
+    const held = `${before} is held by bwbhk4-worker, which the roster lists as working`
+    // a merged head no clone here holds, as the before-clone lacked the PR's later head
+    const lacked = { ...holders, mergedHead: () => "1".repeat(40) }
+    expect(worktreeRefusal(before, roots, { ...holders, mergedHead: () => null })).toBe(held)
+    file(join(before, "notes.txt"))
+    expect(worktreeRefusal(before, roots, lacked)).toBe(held)
+    rmSync(join(before, "notes.txt"))
+    expect(worktreeRefusal(before, roots, lacked)).toBeNull()
   })
 })
 
@@ -2196,5 +2290,161 @@ describe("a model test's replay worktree", () => {
     ).toEqual({
       diff: join(recorded, "pr0004.diff"),
     })
+  })
+})
+
+// #3412: safe-delete read a session's own scratch folders from HOME/.playground, while the trash, and so every scratch folder, sits in the data folder an absolute PLAYGROUND_DATA_DIR names
+describe("a data folder away from HOME/.playground", () => {
+  // the trash sits in the data folder, as every caller's roots put it
+  const away = () => {
+    const roots = machine()
+    const data = join(roots.root, "data")
+    mkdirSync(data)
+    return { ...roots, data, trash: join(data, "trash") }
+  }
+  const many = (folder: string) => {
+    mkdirSync(folder, { recursive: true })
+    for (let i = 0; i <= LIMITS.files; i++) writeFileSync(join(folder, String(i)), "")
+    return folder
+  }
+
+  test("a folder in the session's own scratchpad moves whole past 5,000 files", () => {
+    const roots = away()
+    const clone = many(join(roots.data, "scratchpad", opts.session, "clone"))
+    expect(quarantine(clone, opts, roots, { now: NOW })).toMatchObject({ files: LIMITS.files + 1 })
+    expect(existsSync(clone)).toBe(false)
+  })
+
+  test("the session's own scratchpad past the tripwire is a plain refusal to leave it whole", () => {
+    const roots = away()
+    const pad = join(roots.data, "scratchpad", opts.session)
+    truncateSync(file(join(pad, "cache.bin"), ""), 2 * 1024 ** 3 + 1)
+    expect(quarantine(pad, opts, roots, { now: NOW })).toEqual({
+      kind: "refused",
+      refused: `${pad} holds over 5000 files or 2 GB, past the tripwire: leave it in place whole, never split, for the nightly clean (scratch/) or your lead's cleanup (scratchpad/)`,
+    })
+  })
+
+  test("an ended session's scratchpad moves whole past 5,000 files and comes back", () => {
+    const roots = away()
+    const roster = file(join(roots.root, "roster.json"), JSON.stringify({ agents: [] }))
+    const pad = many(join(roots.data, "scratchpad", "q1w2e3-tester"))
+    const moved = quarantine(pad, { ...opts, ended: { live: ["working"], roster } }, roots, {
+      now: NOW,
+    }) as Quarantined
+    expect(moved).toMatchObject({ files: LIMITS.files + 1 })
+    expect(restore(moved.id, roots)).toEqual({ path: pad })
+    expect(existsSync(join(pad, "0"))).toBe(true)
+  })
+})
+
+// #3035: a --sandbox session's memory settings file carries spawn.sh's sandbox tag, and the exemption named the untagged file alone
+describe("a session's own settings files", () => {
+  const SPAWN = readFileSync(join(import.meta.dir, "../../../../scripts/spawn.sh"), "utf8")
+
+  test("each name spawn.sh builds for one session is that session's own, and another's is refused", () => {
+    const roots = machine()
+    const data = join(roots.home, ".playground")
+    const names = [
+      `factory-settings-400k-memory-${opts.session}.json`,
+      `factory-settings-sandbox-closed-400k-memory-${opts.session}.json`,
+      `factory-settings-sandbox-closed-400k-${opts.session}.json`,
+      `factory-settings-glm-sandbox-closed-400k-memory-${opts.session}.json`,
+      `factory-settings-manager-sandbox-400k-${opts.session}.json`,
+      `factory-settings-sandbox-400k-${opts.session}.json`,
+    ]
+    for (const name of names) {
+      const own = file(join(data, name), "{}")
+      expect(isProtected(own, roots, opts.session)).toBeNull()
+      expect(isProtected(own, roots, "a4b5c6-worker")).toBeString()
+    }
+    for (const name of [
+      "factory-settings-sandbox-closed-400k-memory-a4b5c6-worker.json",
+      "factory-settings-sandbox-closed-400k.json",
+      "factory-settings-manager-400k.json",
+      `factory-settings-400k-${opts.session}.json`,
+      `factory-settings-manager-400k-${opts.session}.json`,
+    ])
+      expect(isProtected(file(join(data, name), "{}"), roots, opts.session)).toBeString()
+  })
+
+  test("only the memory form goes without a sandbox tag, so session memory-foo never reads foo's memory file as its own", () => {
+    const roots = machine()
+    const data = join(roots.home, ".playground")
+    const foos = file(join(data, "factory-settings-400k-memory-foo.json"), "{}")
+    expect(isProtected(foos, roots, "memory-foo")).toBeString()
+    expect(isProtected(foos, roots, "foo")).toBeNull()
+  })
+
+  test("a --sandbox session's memory note goes, as the untagged one's does", () => {
+    const roots = machine()
+    const data = join(roots.home, ".playground")
+    const memory = join(data, "memory", "worker-b")
+    file(
+      join(data, `factory-settings-sandbox-closed-400k-memory-${opts.session}.json`),
+      JSON.stringify({ autoMemoryDirectory: memory, autoMemoryEnabled: true }),
+    )
+    expect(isProtected(file(join(memory, "a-note.md"), "note"), roots, opts.session)).toBeNull()
+  })
+
+  test("the names are the per-session settings files spawn.sh builds, read from one list", () => {
+    const built = [...SPAWN.matchAll(/BUILT="\$DATA\/(factory-settings-[^"]*-\$NAME\.json)"/g)].map(
+      ([, name]) => name,
+    )
+    expect(built).toEqual(SESSION_SETTINGS.map((form) => form.spawn))
+  })
+})
+
+// #2946: an unfinished model download leaves one .incomplete file under .cache/huggingface/download/, which no card could remove
+describe("an unfinished download's .incomplete file", () => {
+  const card = "11111111-2222-3333-4444-555555555555"
+
+  test("counts as weights under ~/models or a recorded folder, at any depth below download/", () => {
+    const roots = machine()
+    const recorded = join(roots.home, "probe-local-model", "gguf")
+    const folders = [recorded]
+    for (const path of [
+      join(recorded, ".cache", "huggingface", "download", "a.incomplete"),
+      join(recorded, ".cache", "huggingface", "download", "x", "y", "b.incomplete"),
+      join(roots.home, "models", ".cache", "huggingface", "download", "c.incomplete"),
+    ])
+      expect(isWeights(file(path, "part"), roots.home, folders)).toBe(true)
+  })
+
+  test("a .incomplete elsewhere, under another root, the .cache folder, a lock or metadata file and a symlink stay out", () => {
+    const roots = machine()
+    const recorded = join(roots.home, "probe-local-model", "gguf")
+    const folders = [recorded]
+    const download = join(recorded, ".cache", "huggingface", "download")
+    const real = file(join(download, "a.incomplete"), "part")
+    const link = join(download, "link.incomplete")
+    symlinkSync(real, link)
+    for (const path of [
+      file(join(recorded, "stray.incomplete"), "part"),
+      file(join(roots.home, "other", ".cache", "huggingface", "download", "d.incomplete"), "part"),
+      join(recorded, ".cache"),
+      file(join(download, "a.lock"), ""),
+      file(join(download, "a.metadata"), ""),
+      link,
+    ])
+      expect(isWeights(path, roots.home, folders)).toBe(false)
+  })
+
+  test("an approved .incomplete is deleted at its exact size", () => {
+    const roots = machine()
+    const recorded = join(roots.home, "probe-local-model", "gguf")
+    const part = file(
+      join(recorded, ".cache", "huggingface", "download", "a.incomplete"),
+      "partial",
+    )
+    expect(
+      deleteWeights(
+        part,
+        { approved: { bytes: 7, card }, folders: [recorded], reason: "t", session: "shell" },
+        roots,
+        NOW,
+      ),
+    ).toEqual({ size: 7 })
+    expect(existsSync(part)).toBe(false)
   })
 })

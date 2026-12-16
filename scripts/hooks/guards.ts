@@ -8,6 +8,7 @@ import { check as extensionRepoWrite } from "./no-extension-repo-write"
 import { guarded as extensionsWrite } from "./no-extensions-write"
 import { check as falseGreen } from "./no-false-green"
 import { refusal as glmHeavyPath } from "./no-glm-heavy-path"
+import { check as headedBrowser } from "./no-headed-browser"
 import { check as headlessLogin } from "./no-headless-login"
 import { check as hiddenProgram } from "./no-hidden-program"
 import { check as killByName } from "./no-kill-by-name"
@@ -54,6 +55,7 @@ export const GUARDS: readonly Guard[] = [
   { factory: true, name: "no-extensions-write", run: (raw, env) => extensionsWrite(raw, env) },
   { factory: true, name: "no-false-green", run: (raw, env) => falseGreen(raw, env.SHELL ?? "zsh") },
   { factory: true, name: "no-glm-heavy-path", run: (raw, env) => glmHeavyPath(raw, env) },
+  { factory: false, name: "no-headed-browser", run: (raw, env) => headedBrowser(raw, env) },
   { factory: false, name: "no-headless-login", run: (raw, env) => headlessLogin(raw, env) },
   { factory: true, name: "no-hidden-program", run: (raw, env) => hiddenProgram(raw, env) },
   { factory: true, name: "no-kill-by-name", run: (raw) => killByName(raw) },

@@ -1,10 +1,15 @@
 #!/usr/bin/env -S bun --no-env-file
 import { spawnSync } from "node:child_process"
-import { existsSync, readFileSync, readdirSync, rmSync } from "node:fs"
+import { existsSync, readFileSync, readdirSync, realpathSync, rmSync, statSync } from "node:fs"
 import { homedir, tmpdir } from "node:os"
 import { join, relative, dirname, basename, isAbsolute } from "node:path"
 
-export const VERDICT = /^##\s*ReviewBot\s*·\s*round\s+(\d+):\s*(\d)\/5\s+at\s+`?([0-9a-f]{7,40})/i
+export const VERDICT =
+  /^##\s*Review(?:Bot)?\s*·\s*round\s+(\d+):\s*(\d)\/5\s+at\s+([0-9a-f]{7,40})/i
+// A verdict header's opening alone, which VERDICT must then read whole, as packages/config/src/verdicts.ts reads it.
+const VERDICT_HEAD = /^##\s*(Review(?:Bot)?)\s*·\s*round\s+(\d+)/i
+// A reviewer's inline signature: ReviewBot, or ZeroStarter's plain Review · round <r>.
+export const SIGNED = /ReviewBot|\bReview\s*·\s*round\s+\d/
 export const WAIT_SECONDS = 300
 
 export const PR_QUERY = `query($owner:String!,$name:String!,$n:Int!){repository(owner:$owner,name:$name){pullRequest(number:$n){
@@ -63,6 +68,7 @@ export const testsArgv = (
         "-o",
         "junit_family=xunit1",
         `--junitxml=${report}`,
+        ...(timeoutPlugin(clone) ? [`--session-timeout=${DEADLINE_SECONDS}`] : []),
       ]
     : [
         "bun",
@@ -72,8 +78,11 @@ export const testsArgv = (
         "--reporter=junit",
         `--reporter-outfile=${report}`,
       ]),
-  ...files,
+  ...(runner === "pytest" ? files : files.map(runPath)),
 ]
+
+// A test's path as a run names it: bun test skips a dot folder when it scans, so a .tests/ file takes a leading ./, which makes it a path rather than a filter
+export const runPath = (file: string): string => (file.startsWith(".tests/") ? `./${file}` : file)
 
 // The clone's test runner: its test:file script, else a pyproject.toml's pytest in its .venv, else none, which the merge names rather than read every file red.
 export const runnerOf = (clone: string): Runner | undefined => {
@@ -87,18 +96,81 @@ export const runnerOf = (clone: string): Runner | undefined => {
     : undefined
 }
 
+// A moved clone's stale .venv: the first absolute path a site-packages .pth names outside the clone, since uv sync's editable install writes the clone's own folder there and a git worktree move leaves the old one; an import line, a relative line and a clone with no .venv name none.
+export const staleVenv = (clone: string): string | undefined => {
+  const lib = join(clone, ".venv", "lib")
+  const sites = existsSync(lib) ? readdirSync(lib).map((py) => join(lib, py, "site-packages")) : []
+  const roots = [clone, realpathSync(clone)]
+  const inside = (path: string) =>
+    [path, existsSync(path) ? realpathSync(path) : path].some((p) =>
+      roots.some((root) => p === root || p.startsWith(`${root}/`)),
+    )
+  for (const site of sites.filter((s) => existsSync(s)))
+    for (const pth of readdirSync(site).filter(
+      (f) => f.endsWith(".pth") && statSync(join(site, f), { throwIfNoEntry: false })?.isFile(),
+    ))
+      for (const line of readFileSync(join(site, pth), "utf8").split("\n"))
+        if (isAbsolute(line.trim()) && !inside(line.trim())) return line.trim()
+}
+
+// The test sandbox's deadline in seconds, sandbox.ts's TEST_DEADLINE_MS, which a test holds equal, since a skill's script imports nothing outside its folder.
+export const DEADLINE_SECONDS = 1200
+
+// Whether the clone's .venv holds pytest-timeout: a pytest run then takes --session-timeout at the sandbox's idle deadline, after the repo's own addopts and over its session_timeout, so a 200-file chunk is cut where a bun one is on an idle machine (a loaded one grows the bun deadline alone, loadScaled in sandbox.ts); pytest refuses the flag (exit 4) without the plugin, and -o session_timeout does not override the repo's setting (both measured on pytest-timeout 2.4.0).
+export const timeoutPlugin = (clone: string): boolean => {
+  const lib = join(clone, ".venv", "lib")
+  return (
+    existsSync(lib) &&
+    readdirSync(lib).some((py) => existsSync(join(lib, py, "site-packages", "pytest_timeout.py")))
+  )
+}
+
 // The skill's whole-suite chunk: one call on more files misses the test sandbox's 1200 s deadline.
 const CHUNK = 200
-export const chunksOf = (files: string[]): string[][] =>
-  Array.from({ length: Math.ceil(files.length / CHUNK) }, (_, i) =>
-    files.slice(i * CHUNK, (i + 1) * CHUNK),
-  )
+// A chunk's summed serial time from tests/timings.json, not its wall time: a loaded 4-worker pass runs about 0.4 of it (501 s for 1277 s, 630 s for 1411 s, measured on a whole-suite PR on 28 Nov), so about 500 s, under half the sandbox's deadline
+const BUDGET_MS = 1_200_000
+// The suite's own timings, tests/timings.json's files, each file's last passing time in ms; none for a clone without the file
+export const timingsOf = (clone: string): Record<string, number> => {
+  try {
+    const files = JSON.parse(readFileSync(join(clone, "tests", "timings.json"), "utf8")).files
+    return files && typeof files === "object" ? files : {}
+  } catch {
+    return {}
+  }
+}
+const costOf = (timings: Record<string, number>, file: string): number =>
+  typeof timings[file] === "number" ? timings[file] : BUDGET_MS / CHUNK
+// Chunks in the list's order, each at most CHUNK files and BUDGET_MS of expected time, a file with no timing costing 1/CHUNK of the budget, so an untimed list keeps 200-file chunks; a file past the budget runs alone
+export const chunksOf = (files: string[], timings: Record<string, number> = {}): string[][] => {
+  const chunks: string[][] = []
+  let spent = 0
+  for (const file of files) {
+    const ms = costOf(timings, file)
+    const last = chunks.at(-1)
+    if (last && last.length < CHUNK && spent + ms <= BUDGET_MS) {
+      last.push(file)
+      spent += ms
+    } else {
+      chunks.push([file])
+      spent = ms
+    }
+  }
+  return chunks
+}
 
 // The test sandbox's exit on its deadline (timeout(1)'s code).
 const DEADLINE = 124
 
+// Pure: what cut a run short, or undefined for a run that ended on its own: the sandbox's deadline by its exit, or a pytest run's session timeout by the line pytest-timeout prints, since that run stops between tests and exits 1 with every case it ran passed.
+export const cutOf = (run: { code: number; out: string }, runner: Runner): string | undefined => {
+  if (run.code === DEADLINE) return "the sandbox's deadline"
+  const secs =
+    runner === "pytest" ? /session-timeout: ([\d.]+) sec exceeded/.exec(run.out)?.[1] : undefined
+  return secs === undefined ? undefined : `pytest's session timeout (${secs} s)`
+}
+
 // GH_STALE_MS in packages/scripts/src/gh-read.ts, in seconds, which a test holds equal; a skill's script imports nothing outside its folder, so ghDown's rule is kept here too.
-export const GH_STALE_SECONDS = 120
+export const GH_STALE_SECONDS = 900
 
 // Why gh fails, from ops-tick's gh sign-in probe (ops/tick/gh-auth.json in the data folder) while its result reads failed and is under GH_STALE_SECONDS old, else null, so a waiter skips gh rather than flood a broken one.
 export const ghDown = (
@@ -126,24 +198,40 @@ export const io = {
     return stdout
   },
   sleep: (s: number): Promise<void> => Bun.sleep(s * 1000),
-  // One run of test files in the clone through run-slot, its exit code (0 green), its junit report written to <report>.
+  // One run of test files in the clone through run-slot, its exit code (0 green) and, for pytest alone, its output, which cutOf reads for the session-timeout line and which prints once the run ends; every other runner prints as it goes, since a bun chunk can run 20 minutes, its junit report written to <report>.
   tests: (
     session: string,
     clone: string,
     files: string[],
     report: string,
     runner: Runner,
-  ): number =>
-    Bun.spawnSync(testsArgv(session, clone, files, report, runner), {
-      stdout: "inherit",
-      stderr: "inherit",
-    }).exitCode ?? 1,
+  ): { code: number; out: string } => {
+    const argv = testsArgv(session, clone, files, report, runner)
+    if (runner !== "pytest")
+      return {
+        code: Bun.spawnSync(argv, { stdout: "inherit", stderr: "inherit" }).exitCode ?? 1,
+        out: "",
+      }
+    const run = Bun.spawnSync(argv, { stdout: "pipe", stderr: "pipe" })
+    process.stdout.write(run.stdout)
+    process.stderr.write(run.stderr)
+    return { code: run.exitCode ?? 1, out: `${run.stdout}${run.stderr}` }
+  },
   time: (): number => Date.now() / 1000,
 }
 
 export const verdictOf = (body: string | null | undefined): [number, number, string] | null => {
   const m = VERDICT.exec((body || "").replace(/^\s+/, "").split("\n", 1)[0]!)
   return m ? [Number(m[1]), Number(m[2]), m[3]!.toLowerCase()] : null
+}
+
+// The report for a verdict header with no score on its own line, null for any other comment.
+export const malformedOf = (body: string | null | undefined): string | null => {
+  const line = (body || "").replace(/^\s+/, "").split("\n", 1)[0]!.trim()
+  const head = VERDICT_HEAD.exec(line)
+  if (!head || VERDICT.test(line)) return null
+  const [opening, name, round] = head
+  return `malformed verdict: \`${opening}\` has no \`: <s>/5 at <sha7>\` on its header line, so no gate reads it; repost it as one line: \`## ${name} · round ${round}: <s>/5 at <sha7> · ...\``
 }
 
 export const latestVerdict = (
@@ -205,7 +293,11 @@ export const liveAgents = (roster: Json | null): Json[] =>
 export const holders = (roster: Json | null, repo: string, n: number): string[] => {
   const url = prUrl(repo, n)
   return liveAgents(roster)
-    .filter((a) => typeof a.pr === "string" && url.test(a.pr))
+    .filter((a) =>
+      [a.pr, ...(Array.isArray(a.prs) ? a.prs : [])].some(
+        (pr) => typeof pr === "string" && url.test(pr),
+      ),
+    )
     .map((a) => a.name as string)
     .sort()
 }
@@ -305,7 +397,7 @@ export const openThreads = (threads: Json[]): Json[] => {
     const opener = t.opener && t.opener.nodes !== undefined ? t.opener : t.comments
     const notes = t.comments.nodes as Json[]
     if (t.isResolved || !opener.nodes.length) continue
-    const ours = ((opener.nodes[0] as Json)?.body || "").includes("ReviewBot")
+    const ours = SIGNED.test((opener.nodes[0] as Json)?.body || "")
     const line = t.line || t.originalLine
     out.push({
       by: (opener.nodes[0] as Json)?.author?.login ?? "?",
@@ -313,8 +405,7 @@ export const openThreads = (threads: Json[]): Json[] => {
       id: t.id,
       last: (notes.at(-1) as Json)?.author?.login ?? "?",
       ours,
-      replied:
-        ours && notes.length > 0 && !((notes.at(-1) as Json).body || "").includes("ReviewBot"),
+      replied: ours && notes.length > 0 && !SIGNED.test((notes.at(-1) as Json).body || ""),
       unknown: t.isResolved === null,
       where: line ? `${t.path}:${line}` : `${t.path} (outdated)`,
     })
@@ -604,6 +695,11 @@ export const cmdPr = async (repo: string, n: string): Promise<void> => {
     )
   }
   const since = comment ? ((comment as Json).createdAt as string) : null
+  for (const c of comments) {
+    const report =
+      (c.author || {}).login === me && !(since && c.createdAt <= since) && malformedOf(c.body)
+    if (report) console.log(`MALFORMED ${c.url}: ${report}`)
+  }
   const others = saidSince(comments, pr.reviews.nodes as Json[], since)
   console.log(`said since the verdict: ${others.length}`)
   for (const [at, who, line] of others) {
@@ -802,17 +898,21 @@ const stripValues = (text: string): string => {
   return out
 }
 // A git grep run as a shell line or an argv, wrapped across lines or with options before the subcommand (PG-2323's old-proxy)
-const GIT_GREP =
+export const GIT_GREP =
   /\bgit["'`]?(?:[\s,\[]+(?:["']?-[\w-]+["']?|\$?\{?[\w.$]+\}?|["'][^"'\n]*["'])){0,3}?[\s,\[]+["'`]?grep\b/
 const SCAN_PY = "rglob\\(|\\.glob\\(|os\\.walk|read_text\\("
 // A Python test that walks the whole repo, a guard reading every file's text, which names no changed path: one PR's touched tests ran green while CI went red on such a guard; a walk joins whatever paths its text names, since a root walk can still name one to skip
-const PY_TEST = /^tests\/(.+\/)?test_[^/]+\.py$/
-const WALKS_REPO = /ls-files|os\.walk\(|rglob\(/
+const pyTest = (root: string): RegExp =>
+  new RegExp(`^${root.replace(".", "\\.")}/(.+/)?test_[^/]+\\.py$`)
+export const WALKS_REPO = /ls-files|os\.walk\(|rglob\(/
 // Tests whose imported source scans the repo, so no grep of their own text finds them
-const SCANS_THROUGH_SOURCE = [
+export const SCANS_THROUGH_SOURCE = [
   "tests/api/hono/src/hosted.test.ts",
   "tests/api/hono/src/main.test.ts",
+  "tests/extensions/core/skills/playbook/core.test.ts",
   "tests/packages/scripts/src/parity/record.test.ts",
+  "tests/packages/scripts/src/playground/rules.test.ts",
+  "tests/packages/scripts/src/skills-manager.test.ts",
   "tests/packages/scripts/src/trace-count/count.test.ts",
   "tests/packages/scripts/src/verify/dashboard-map.test.ts",
   "tests/packages/scripts/src/verify/prebuild.test.ts",
@@ -825,15 +925,21 @@ const TEMPLATE = /^src\/(.+\/)?templates\/[^/]+\.md$/
 const DIGEST_PIN = "sha256\\(.*prompt|DIGEST"
 const PATH_CHAIN = /["'][\w./-]+["'](?:\s*\/\s*["'][\w./-]+["'])*/g
 
-export const isTest = (path: string, python: boolean): boolean => {
-  const name = path.split("/").at(-1)!
-  return (
-    path.startsWith("tests/") &&
-    (name.endsWith(".test.ts") ||
-      name.endsWith(".test.tsx") ||
-      (python && name.startsWith("test_") && name.endsWith(".py")))
-  )
+// The repo's test root, read from its tree: tests/ when the tree holds it, else .tests/ when the tree holds that, else tests/
+export const testRoot = (tree: Iterable<string>): string => {
+  const paths = [...tree]
+  return paths.some((f) => f.startsWith("tests/")) || !paths.some((f) => f.startsWith(".tests/"))
+    ? "tests"
+    : ".tests"
 }
+
+const isTestName = (name: string, python: boolean): boolean =>
+  name.endsWith(".test.ts") ||
+  name.endsWith(".test.tsx") ||
+  (python && name.startsWith("test_") && name.endsWith(".py"))
+
+export const isTest = (path: string, python: boolean, root = "tests"): boolean =>
+  path.startsWith(`${root}/`) && isTestName(path.split("/").at(-1)!, python)
 
 // A path with its last name's extension cut, so a dotfile (.gitignore) or a dotted folder keeps its whole name
 export const stemOf = (path: string): string => {
@@ -842,9 +948,9 @@ export const stemOf = (path: string): string => {
   return dot > start && /[^.]/.test(path.slice(start, dot)) ? path.slice(0, dot) : path
 }
 
-export const mirrors = (path: string): Set<string> => {
+export const mirrors = (path: string, root = "tests"): Set<string> => {
   const stem = stemOf(path)
-  return new Set([`tests/${stem}.test.ts`, `tests/${stem}.test.tsx`])
+  return new Set([`${root}/${stem}.test.ts`, `${root}/${stem}.test.tsx`])
 }
 
 const QUOTES = ['"', "'", "`"]
@@ -867,12 +973,12 @@ export const spellings = (path: string): string[] => {
   return out
 }
 
-export const spelledNear = (text: string, path: string, test: string): boolean => {
+export const spelledNear = (text: string, path: string, test: string, root = "tests"): boolean => {
   const stem = stemOf(path)
   const folder = dirname(test)
   const rel = relative(folder, stem)
   const names = [rel.startsWith("../") ? rel : `./${rel}`]
-  if (folder === join("tests", dirname(path))) names.push(basename(stem))
+  if (folder === join(root, dirname(path))) names.push(basename(stem))
   return names.some((n) =>
     new RegExp(`["']${n.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(\\.\\w+)?["']`).test(text),
   )
@@ -891,6 +997,45 @@ export const scannedPaths = (text: string, paths: Set<string>): Set<string> => {
   return out
 }
 
+// A Python file's dotted module name: a src/ layout's leading src dropped and a package's __init__.py read as the package, so src/pkg/a.py is pkg.a and src/pkg/__init__.py is pkg
+export const dottedName = (path: string): string | undefined => {
+  if (!path.endsWith(".py")) return undefined
+  const parts = path
+    .replace(/^src\//, "")
+    .slice(0, -3)
+    .split("/")
+  if (parts.at(-1) === "__init__") parts.pop()
+  return parts.length && parts.every((p) => /^[A-Za-z_]\w*$/.test(p)) ? parts.join(".") : undefined
+}
+
+// A Python text imports mod by `from mod import f`, `import mod` or `from parent import leaf`, at any indent, its comments and backslash continuations read out first; a submodule's import counts for its package, since it runs the package's __init__.py
+export const importsModule = (source: string, mod: string): boolean => {
+  const text = source.replace(/#[^\n]*/g, "").replace(/\\\n/g, " ")
+  const name = mod.replaceAll(".", "\\.")
+  const direct = new RegExp(
+    `^[ \\t]*(?:from[ \\t]+|import[ \\t]+(?:[\\w.]+(?:[ \\t]+as[ \\t]+\\w+)?[ \\t]*,[ \\t]*)*)${name}(?!\\w)`,
+    "m",
+  )
+  if (direct.test(text)) return true
+  const dot = mod.lastIndexOf(".")
+  if (dot < 0) return false
+  const parent = mod.slice(0, dot).replaceAll(".", "\\.")
+  const leaf = mod.slice(dot + 1)
+  const from = new RegExp(
+    `^[ \\t]*from[ \\t]+${parent}[ \\t]+import[ \\t]+(\\([^)]*\\)|[^\\n]*)`,
+    "gm",
+  )
+  for (const m of text.matchAll(from))
+    if (
+      m[1]!
+        .replace(/[()]/g, "")
+        .split(",")
+        .some((n) => n.trim().split(/\s+/)[0] === leaf)
+    )
+      return true
+  return false
+}
+
 export const covers = (scanned: Set<string>, changed: string[]): boolean =>
   [...scanned].some((p) => changed.some((f) => f === p || f.startsWith(`${p}/`)))
 
@@ -901,11 +1046,17 @@ export const folders = (tree: Set<string>): Set<string> => {
   return out
 }
 
-const grep = (clone: string, head: string, mode: string, patterns: string[]): Set<string> => {
+const grep = (
+  clone: string,
+  head: string,
+  root: string,
+  mode: string,
+  patterns: string[],
+): Set<string> => {
   if (!patterns.length) return new Set()
   const args = ["git", "-C", clone, "grep", "-l", mode]
   for (const p of patterns) args.push("-e", p)
-  const out = Bun.spawnSync([...args, head, "--", "tests"], { stdout: "pipe", stderr: "pipe" })
+  const out = Bun.spawnSync([...args, head, "--", root], { stdout: "pipe", stderr: "pipe" })
   const code = out.exitCode ?? 1
   if (code > 1) throw new Called(args, out.stdout.toString(), out.stderr.toString())
   return new Set(
@@ -942,27 +1093,61 @@ const readBlobs = (
   return texts
 }
 
-export const touchedTests = (clone: string, base: string, head: string): string[] => {
-  const changed = io
+// A tree's suite: its test root, whether it is a Python repo, and every test file under that root
+export const suiteOf = (
+  tree: Set<string>,
+): { python: boolean; root: string; tests: Set<string> } => {
+  const python = tree.has("pyproject.toml")
+  const root = testRoot(tree)
+  return { python, root, tests: new Set([...tree].filter((f) => isTest(f, python, root))) }
+}
+
+// The tree's test files outside its test root, which touched-tests never looks at
+export const strays = (tree: Set<string>): string[] => {
+  const { python, root } = suiteOf(tree)
+  return [...tree]
+    .filter((f) => !f.startsWith(`${root}/`) && isTestName(f.split("/").at(-1)!, python))
+    .sort()
+}
+
+// The strays a run would miss: every one when it runs no test, else each whose top folder holds a changed file, so a change outside their folders runs its tests as before
+export const missed = (tree: Set<string>, changed: string[], running: number): string[] => {
+  const top = (f: string) => f.slice(0, f.indexOf("/") + 1)
+  const found = strays(tree)
+  return running ? found.filter((s) => changed.some((c) => c.startsWith(top(s)))) : found
+}
+
+const changedIn = (clone: string, base: string, head: string): string[] =>
+  io
     .run("git", "-C", clone, "diff", "--name-only", "--no-renames", "-z", `${base}...${head}`)
     .split("\0")
     .filter(Boolean)
+
+// The NO-RUNNER reason for a tree holding strays, naming the clone, the count and the first few
+const strayReason = (clone: string, found: string[], root: string): string =>
+  `${clone} holds ${found.length} test files outside ${root}/, where touched-tests does not look (${found.slice(0, 3).join(" ")}${found.length > 3 ? " ..." : ""}), so no test ran; run the repo's own test script by hand through run-slot`
+
+const treeAt = (clone: string, sha: string): Set<string> =>
+  new Set(io.run("git", "-C", clone, "ls-tree", "-r", "--name-only", "-z", sha).split("\0"))
+
+export const touchedTests = (clone: string, base: string, head: string): string[] => {
+  const changed = changedIn(clone, base, head)
   const tree = new Set(
     io
       .run("git", "-C", clone, "ls-tree", "-r", "--name-only", "-z", head)
       .split("\0")
       .filter(Boolean),
   )
-  const python = tree.has("pyproject.toml")
-  const tests = new Set([...tree].filter((f) => isTest(f, python)))
+  const { python, root, tests } = suiteOf(tree)
   const picked = new Set<string>([
-    ...[...changed].flatMap((f) => [...mirrors(f)]),
+    ...[...changed].flatMap((f) => [...mirrors(f, root)]),
     ...changed,
     ...SCANS_THROUGH_SOURCE,
   ])
   for (const f of grep(
     clone,
     head,
+    root,
     "-F",
     changed.flatMap((f) => spellings(f)),
   ))
@@ -972,6 +1157,7 @@ export const touchedTests = (clone: string, base: string, head: string): string[
       ...grep(
         clone,
         head,
+        root,
         "-F",
         changed.map((f) => basename(stemOf(f))),
       ),
@@ -979,19 +1165,21 @@ export const touchedTests = (clone: string, base: string, head: string): string[
   )
   const nearTexts = readBlobs(clone, head, near)
   for (const [t, text] of Object.entries(nearTexts))
-    if (changed.some((f) => spelledNear(text, f, t))) picked.add(t)
-  const tsScanCandidates = [...grep(clone, head, "-E", [SCAN_TS])].filter((f) => !f.endsWith(".py"))
+    if (changed.some((f) => spelledNear(text, f, t, root))) picked.add(t)
+  const tsScanCandidates = [...grep(clone, head, root, "-E", [SCAN_TS])].filter(
+    (f) => !f.endsWith(".py"),
+  )
   const tsScanTexts = readBlobs(clone, head, tsScanCandidates)
   for (const [f, text] of Object.entries(tsScanTexts))
     if (SCAN_RE.test(stripValues(text))) picked.add(f)
   const grepping = new Set(
-    [...grep(clone, head, "-F", ["grep"])].filter((f) => tests.has(f) && !f.endsWith(".py")),
+    [...grep(clone, head, root, "-F", ["grep"])].filter((f) => tests.has(f) && !f.endsWith(".py")),
   )
   const grepTexts = readBlobs(clone, head, grepping)
   for (const [f, text] of Object.entries(grepTexts))
     if (GIT_GREP.test(stripValues(text))) picked.add(f)
   if (python) {
-    const scanners = [...grep(clone, head, "-E", [SCAN_PY])].filter(
+    const scanners = [...grep(clone, head, root, "-E", [SCAN_PY])].filter(
       (f) => tests.has(f) && f.endsWith(".py"),
     )
     const paths = new Set([...tree, ...folders(tree)])
@@ -999,7 +1187,14 @@ export const touchedTests = (clone: string, base: string, head: string): string[
     for (const [f, text] of Object.entries(scannerTexts))
       if (covers(scannedPaths(text, paths), changed)) picked.add(f)
     if (changed.some((f) => TEMPLATE.test(f)))
-      for (const f of grep(clone, head, "-E", [DIGEST_PIN])) picked.add(f)
+      for (const f of grep(clone, head, root, "-E", [DIGEST_PIN])) picked.add(f)
+    const modules = changed.flatMap((f) => dottedName(f) ?? [])
+    const leaves = [...new Set(modules.map((m) => m.split(".").at(-1)!))]
+    const importers = [...grep(clone, head, root, "-F", leaves)].filter(
+      (f) => tests.has(f) && f.endsWith(".py"),
+    )
+    for (const [f, text] of Object.entries(readBlobs(clone, head, importers)))
+      if (modules.some((m) => importsModule(text, m))) picked.add(f)
   }
   const listed = new Set([...picked].filter((f) => tests.has(f)))
   const addsText = io
@@ -1011,15 +1206,39 @@ export const touchedTests = (clone: string, base: string, head: string): string[
       readBlobs(
         clone,
         head,
-        [...tree].filter((f) => PY_TEST.test(f)),
+        [...tree].filter((f) => pyTest(root).test(f)),
       ),
     ))
       if (WALKS_REPO.test(text)) listed.add(f)
   return [...listed].sort()
 }
 
+// merge's own cut of a list file for a run by hand: chunk-01.txt and on in <out>, one path a line, each printed with its file count and expected time
+export const cmdChunks = async (clone: string, list: string, out: string): Promise<void> => {
+  const files = (await Bun.file(list).text())
+    .split("\n")
+    .map((line) => line.trim())
+    .filter(Boolean)
+  const timings = timingsOf(clone)
+  for (const [i, chunk] of chunksOf(files, timings).entries()) {
+    const path = join(out, `chunk-${String(i + 1).padStart(2, "0")}.txt`)
+    await Bun.write(path, `${chunk.join("\n")}\n`)
+    const ms = chunk.reduce((sum, f) => sum + costOf(timings, f), 0)
+    console.log(`${path} ${chunk.length} files, ${Math.round(ms / 1000)} s expected`)
+  }
+}
+
 export const cmdTouchedTests = (clone: string, base: string, head: string): void => {
-  for (const f of touchedTests(clone, base, head)) console.log(f)
+  const tree = treeAt(clone, head)
+  const listed = touchedTests(clone, base, head)
+  const { root, tests } = suiteOf(tree)
+  const found = missed(tree, changedIn(clone, base, head), listed.length || tests.size)
+  if (found.length) {
+    console.error(`NO-RUNNER: ${strayReason(clone, found, root)}`)
+    process.exitCode = 1
+    return
+  }
+  for (const f of listed) console.log(runPath(f))
 }
 
 const LOCKS = /(^|\/)(bun\.lock|package\.json|pnpm-lock\.yaml)$/
@@ -1112,11 +1331,33 @@ export const cmdMerge = (...args: string[]): void => {
     console.log(`LOCK-CHANGED on ${baseSha.slice(0, 7)}: ${locks.join(" ")}; no tests ran`)
     return
   }
-  const tests = touchedTests(clone, baseSha, merge)
+  const mergeTree = treeAt(clone, merge)
+  // An empty selection on a repo that has tests runs the whole suite, since zero tests run would read as a clean merge
+  const touched = touchedTests(clone, baseSha, merge)
+  const tests = touched.length ? touched : [...suiteOf(mergeTree).tests].sort()
+  const found = missed(mergeTree, changedIn(clone, baseSha, merge), tests.length)
+  if (found.length) {
+    console.log(
+      `NO-RUNNER on ${baseSha.slice(0, 7)}: ${strayReason(clone, found, suiteOf(mergeTree).root)}`,
+    )
+    process.exitCode = 1
+    return
+  }
+  // What a line names the run as: the touched tests, or the whole suite when none is touched
+  const whole = !touched.length && tests.length > 0
+  const none = whole ? `none of the whole suite's ${tests.length} tests ran` : "no touched test ran"
   const runner = runnerOf(clone)
   if (tests.length && !runner) {
     console.log(
-      `NO-RUNNER on ${baseSha.slice(0, 7)}: the clone has no test:file script and no pyproject.toml with a .venv, so no touched test ran; run them by hand by code-review-loop's touched-tests form`,
+      `NO-RUNNER on ${baseSha.slice(0, 7)}: the clone has no test:file script and no pyproject.toml with a .venv, so ${none}; run them by hand by code-review-loop's ${whole ? "The whole suite" : "touched-tests"} form`,
+    )
+    process.exitCode = 1
+    return
+  }
+  const stale = tests.length && runner === "pytest" ? staleVenv(clone) : undefined
+  if (stale) {
+    console.log(
+      `STALE-VENV on ${baseSha.slice(0, 7)}: ${join(clone, ".venv")} points at ${stale}, outside the clone, as a moved clone's old .venv does, so ${none}; run ~/.playground/ops/run-slot.sh ${session} -- /usr/bin/env -C ${clone} uv sync${existsSync(join(clone, "uv.lock")) ? " --frozen" : ""}, then the merge again`,
     )
     process.exitCode = 1
     return
@@ -1133,14 +1374,20 @@ export const cmdMerge = (...args: string[]): void => {
     for (const f of files) cases.set(f, casesIn(xml, f))
     return xml
   }
-  // A run the sandbox's deadline cut keeps the failed cases its report names as red; each other file it ran goes in cut, which TIMEOUT alone names and every red state leaves out, so a cut never reads as a red or a green.
-  const timedOut: { label: string; files: string[] }[] = []
+  // A run the sandbox's deadline or pytest's session timeout cut keeps the failed cases its report names as red; each other file it ran goes in cut, which TIMEOUT alone names and every red state leaves out, so a cut never reads as a red or a green.
+  const timedOut: { by: string; label: string; files: string[] }[] = []
   const cut = new Set<string>()
-  const timeout = (files: string[], xml: string | undefined, label: string): string[] => {
+  const timeout = (
+    files: string[],
+    xml: string | undefined,
+    label: string,
+    by: string,
+  ): string[] => {
     const { failed } = redIn(xml, files)
     const unreported = files.filter((f) => !failed.includes(f))
     for (const f of unreported) cut.add(f)
     timedOut.push({
+      by,
       label: `${label} (${files.length} file${files.length === 1 ? "" : "s"})`,
       files: unreported,
     })
@@ -1148,19 +1395,20 @@ export const cmdMerge = (...args: string[]): void => {
   }
   const redAlone = (f: string, label: string): boolean => {
     rmSync(report, { force: true })
-    const code = io.tests(session, clone, [f], report, runner!)
-    if (code === DEADLINE)
-      return timeout([f], readReport([f]), `${label}, a lone run of ${f}`).length > 0
-    if (code !== 0) return true
+    const run = io.tests(session, clone, [f], report, runner!)
+    const by = cutOf(run, runner!)
+    if (by) return timeout([f], readReport([f]), `${label}, a lone run of ${f}`, by).length > 0
+    if (run.code !== 0) return true
     const xml = readReport([f])
     return xml !== undefined && redIn(xml, [f]).leftOut.length === 0
   }
   const chunkRed = (files: string[], stage: string, label: string): string[] => {
     rmSync(report, { force: true })
-    const code = io.tests(session, clone, files, report, runner!)
-    if (code === 0) return []
+    const run = io.tests(session, clone, files, report, runner!)
+    if (run.code === 0) return []
     const xml = readReport(files)
-    if (code === DEADLINE) return timeout(files, xml, `${stage}, ${label}`)
+    const by = cutOf(run, runner!)
+    if (by) return timeout(files, xml, `${stage}, ${label}`, by)
     if (files.length === 1) return files
     const { failed, leftOut } = redIn(xml, files)
     const named = files.filter(
@@ -1169,19 +1417,17 @@ export const cmdMerge = (...args: string[]): void => {
     if (named.length || leftOut.some((f) => cut.has(f))) return named
     unnamed.push(
       stage === "on the merge"
-        ? `on the merge, so all ${tests.length} touched tests ran again`
+        ? `on the merge, so all ${tests.length} ${whole ? "" : "touched "}tests ran again`
         : stage,
     )
     return files
   }
   const red = (files: string[], stage: string): string[] => {
-    const chunks = chunksOf(files)
+    const chunks = chunksOf(files, timingsOf(clone))
     return chunks.flatMap((c, i) => chunkRed(c, stage, `chunk ${i + 1} of ${chunks.length}`))
   }
-  const treeOf = (sha: string): Set<string> =>
-    new Set(io.run("git", "-C", clone, "ls-tree", "-r", "--name-only", "-z", sha).split("\0"))
   const at = (sha: string, files: string[], stage: string): string[] => {
-    const tree = treeOf(sha)
+    const tree = treeAt(clone, sha)
     const there = files.filter((f) => tree.has(f))
     if (!there.length) return []
     io.run("git", "-C", clone, "checkout", "-q", "--detach", sha)
@@ -1224,16 +1470,18 @@ export const cmdMerge = (...args: string[]): void => {
   const canaryOnly = onMerge.filter(
     (f) => !atHead.includes(f) && !atBase.includes(f) && !cut.has(f),
   )
-  for (const { label, files } of timedOut)
+  for (const { by, label, files } of timedOut)
     console.log(
-      `TIMEOUT on ${c7}: ${label} hit the sandbox's deadline, so the files it had not reported read neither red nor clean: ${files.join(" ")}`,
+      `TIMEOUT on ${c7}: ${label} hit ${by}, so the files it had not reported read neither red nor clean: ${files.join(" ")}`,
     )
   if (timedOut.length) process.exitCode = 1
   if (canaryOnly.length) {
     console.log(`CANARY-RED on ${c7}: ${canaryOnly.join(" ")}`)
     process.exitCode = 1
   } else if (!together.length && !timedOut.length)
-    console.log(`CLEAN on ${c7}: ${tests.length} touched tests`)
+    console.log(
+      `CLEAN on ${c7}: ${whole ? `0 touched tests, so the whole suite ran: ${tests.length} tests` : `${tests.length} touched tests`}`,
+    )
   if (together.length)
     console.log(
       `BATCH-RED on ${c7}: ${together.join(" ")} (merged with head ${headSha.slice(0, 7)}); open or link one issue for each by code-review-loop's step 2, never a second rerun`,
@@ -1355,6 +1603,7 @@ const COMMANDS: Record<
   { argc: number; more?: true; run: (...args: string[]) => void | Promise<void> }
 > = {
   checks: { argc: 3, more: true, run: cmdChecks },
+  chunks: { argc: 3, run: cmdChunks },
   delta: { argc: 4, run: cmdDelta },
   fresh: { argc: 4, run: cmdFresh },
   merge: { argc: 3, more: true, run: cmdMerge },
@@ -1372,12 +1621,14 @@ const USAGE = `A PR's review state, read from GitHub and git each time, with no 
   state.ts fresh <owner/repo> <n> <read-at> <digest>    exit 1 naming each body edit, comment, thread reply or review since pr's read line, else FRESH; chain it before the verdict's post
   state.ts wait <owner/repo> <n> <sha>                  block until the PR's head moves off <sha> or the PR closes (REST, every 5 minutes)
   state.ts checks <owner/repo> <n> <sha> [<check>...]  as wait, and also return once each gate check concludes at <sha>, one CHECK <conclusion> <name> line each; a red from before it started waits for its re-run. The gate checks are the names given after <sha>, else Audit, Lint, and Build and test
-  state.ts merge <clone> <head> <base> <session>        the head's merge with <base>: CONFLICT <files> (exit 1); LOCK-CHANGED <files>, no tests run; else the touched tests on a local merge through run-slot as <session>, kept on this machine, the reds their junit report names run again on the merge, at the head and at <base>: CANARY-RED <tests> (exit 1), BATCH-RED <tests> for a red only beside the others, naming the issue to open or link for each in place of a second rerun, or CLEAN, then HEAD-RED (the PR's own), BASE-RED (canary's own, a red the head shares counted there when the head's failed cases are read and all fail at <base>) and NO-REPORT (a red run that named no file, all its files counted red); each run goes in chunks of at most 200 files, and a chunk the sandbox's deadline cut (exit 124) prints TIMEOUT <where>, chunk <i> of <n> (exit 1), its files reading red only for a failed case its report names; a clone with no test:file script runs pytest through <clone>/.venv/bin/python when it holds a pyproject.toml, else prints NO-RUNNER (exit 1) and runs none; the clone ends at <head>
+  state.ts merge <clone> <head> <base> <session>        the head's merge with <base>: CONFLICT <files> (exit 1); LOCK-CHANGED <files>, no tests run; NO-RUNNER (exit 1), no tests run, when the merge's tree holds test files outside its test root that the run would miss (every one when it would run none, else those whose top folder holds a changed file), naming them; else the touched tests, the whole suite when it touches none, on a local merge through run-slot as <session>, kept on this machine, the reds their junit report names run again on the merge, at the head and at <base>: CANARY-RED <tests> (exit 1), BATCH-RED <tests> for a red only beside the others, naming the issue to open or link for each in place of a second rerun, or CLEAN, then HEAD-RED (the PR's own), BASE-RED (canary's own, a red the head shares counted there when the head's failed cases are read and all fail at <base>) and NO-REPORT (a red run that named no file, all its files counted red); each run goes in chunks of at most 200 files, and a chunk the sandbox's deadline (exit 124) or pytest's session timeout (its session-timeout line) cut prints TIMEOUT <where>, chunk <i> of <n> (exit 1), its files reading red only for a failed case its report names; a clone with no test:file script runs pytest through <clone>/.venv/bin/python when it holds a pyproject.toml, its session timeout set to the sandbox's 1200 s deadline when that .venv holds pytest-timeout, else prints NO-RUNNER (exit 1) and runs none, and prints STALE-VENV (exit 1) and runs none when a .pth in that .venv names a folder outside the clone, as a moved clone's old .venv does, naming the fix, uv sync in the clone through run-slot (--frozen when it holds a uv.lock); the clone ends at <head>
   state.ts merge --conflict-only <clone> <head> <base>  the head's merge with <base> by merge-tree alone, running none of the PR's code (an outside author's PR): CONFLICT <files> (exit 1), else CLEAN
-  state.ts touched-tests <clone> <base> <head>          the tests a change touches, one path per line, by SKILL.md's four rules
+  state.ts touched-tests <clone> <base> <head>          the tests a change touches, one path per line, a .tests/ file as ./.tests/<file>, by SKILL.md's four rules; NO-RUNNER on stderr (exit 1) and no list when <head>'s tree holds test files outside its test root that the list would miss, by merge's rule
 
 A verdict is a comment by this gh account whose first line is
-\`## ReviewBot · round <r>: <s>/5 at <sha7>\`, the line \`bun run pr:merge\` reads.`
+\`## ReviewBot · round <r>: <s>/5 at <sha7>\`, the line \`bun run pr:merge\` reads; it reads
+ZeroStarter's plain \`## Review · round <r>\` the same way. A header with no score on that line
+is no verdict: pr prints it as MALFORMED <url>, asking for a repost in the one-line form.`
 
 const main = async (argv: string[]): Promise<void> => {
   const cmd = argv[0] === undefined ? "" : argv[0]!

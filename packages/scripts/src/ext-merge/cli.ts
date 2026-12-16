@@ -22,7 +22,8 @@ at that head:
   ready        the PR is not a draft
   base         it merges into the repository's default branch
   head         its head is a branch of the same repository
-  review       ## ReviewBot · round <n>: 5/5 at <sha7>, at the head, from the signed-in account
+  review       ## ReviewBot (or ## Review) · round <n>: 5/5 at <sha7>, at the head, from the
+               signed-in account
   independent  a reviewer session other than the PR's author lists the PR in the roster
   ci           every check at the head finished and passed; a head with none passes only when
                the repository has no workflow file at the head or on the default branch
