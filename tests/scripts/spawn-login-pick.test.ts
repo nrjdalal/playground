@@ -1130,7 +1130,7 @@ describe("the capacity gate refuses and spawns nothing", () => {
         seen: {
           "factory@example.com": {
             at: Date.now() / 1000 - 300,
-            week: 40,
+            week: 10,
             weekReset: Date.now() / 1000 + 5 * 86_400,
           },
         },
@@ -1140,7 +1140,6 @@ describe("the capacity gate refuses and spawns nothing", () => {
   }
   const parkedOwnEnv = (env: object = {}) => ({
     CLAUDE_JSON: ownLogin,
-    PACE_OFF_UNTIL: offUntilUtc,
     SETTINGS_JSON: JSON.stringify({
       "usage.accounts": [
         { email: "own@example.com", parkedUntil: until },
@@ -1162,7 +1161,7 @@ describe("the capacity gate refuses and spawns nothing", () => {
     )
     expect(r.code).toBe(0)
     expect(r.out).toContain(
-      "no --account, so it starts on factory@example.com, next in the account split (100% of new sessions): its week is at 40% (login-flip.json seen)",
+      "no --account, so it starts on factory@example.com, next in the account split (100% of new sessions): its week is at 10% (login-flip.json seen)",
     )
     expect(r.security).toContain(
       "find-generic-password -s playground-claude-oauth -a factory@example.com",
