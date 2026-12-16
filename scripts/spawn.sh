@@ -291,7 +291,7 @@ gate_capacity() {
     room=$(RUN_SLOT_OPS="$DATA/ops" bash "$REPO/scripts/ops/run-slot.sh" room 2>/dev/null) || room=
     [ -n "$room" ] || room=unread
   fi
-  # an --ssh start's load and memory gates read its target, through the System view's peer read
+  # an --ssh probe's load and memory gates read its target, through the System view's peer read
   target=
   [ -z "$SSH_HOST" ] || target=$("$BUN" --no-env-file "$REPO/packages/scripts/src/spawn/peer-gate.ts" "$SSH_HOST" "$SSH_KEY") || target="{\"problem\": \"peer-gate.ts failed\"}"
   verdict=$(
@@ -505,7 +505,7 @@ def cpu_idle5():
         pass
     return share
 
-# every row carries the CPU's idle share now (cpu_idle) and over about 5 minutes (cpu_idle5), the free share and reads_only, read here when its gates did not read them, for the Planner's read of the load gate; no gate reads these, and an --ssh start's row takes its target's free share and no CPU reading
+# every row carries the CPU's idle share now (cpu_idle) and over about 5 minutes (cpu_idle5), the free share and reads_only, read here when its gates did not read them, for the Planner's read of the load gate; no gate reads these, and an --ssh probe's row takes its target's free share and no CPU reading
 def row_fields():
     if host:
         readings.setdefault("free", target.get("free") if isinstance(target.get("free"), int) else None)
@@ -766,7 +766,7 @@ try:
         rows = roster_rows()
         if rows is None:
             refuse("sessions", f"it cannot read {roster_path} (does not read)")
-        live = sorted(a["name"] for a in rows if a["name"] != session and a.get("status") in LIVE and a.get("priority") != "1" and CAPPED.fullmatch(a["name"]))
+        live = sorted(a["name"] for a in rows if a["name"] != session and a.get("status") in LIVE and a.get("priority") != "1" and not a.get("machine") and CAPPED.fullmatch(a["name"]))
         readings.update(session_cap=cap, sessions=len(live))
         # priority work comes first, as at the load and slots gates, and a live resume (resumes_live) brings back a session the count held
         if priority:
@@ -1622,11 +1622,19 @@ if [ "$MODE" = close ]; then
   [ $# -ge 1 ] && [ $# -le 2 ] && [ -z "$CHECK$ACCOUNT$BACKEND$CLAUDE_MODEL$EFFORT$HARNESS$MEMORY_DIR$MEMORY_OFF$PRIORITY$RESUME_BRIEF$RUNTIME$SIZE" ] || usage "close takes a session's name, and its session id to pick one of two panes under the name"
   word "$NAME" || refuse "a name is lowercase words joined by hyphens"
   [ -z "$WANT_SID" ] || [[ $WANT_SID =~ ^[0-9a-f-]{36}$ ]] || refuse "$WANT_SID is not a session id"
-  # A peer's worker: its row here ends once the peer's spawn.sh has closed its pane, by the label it set there; a close by session id leaves it, as one here does.
+  # A peer's worker: its row here ends, and its handle goes, once the peer's spawn.sh has closed its pane by the label it set there, or finds none under it, as when the session ended there first; a close by session id leaves both, as one here does.
   if peer_handle; then
-    peer_call || refuse "$SSH_HOST's spawn.sh did not close it, or ssh could not reach it, so its row here stays as it is"
-    [ -n "$WANT_SID" ] || rostered=$(env $UNSET "$BUN" "$ROSTER" set "$NAME" status=ended 2>&1 >/dev/null) ||
+    { peer_err=$(peer_call 2>&1 >&3 3>&-); } 3>&1 && closed=1 || closed=
+    [ -z "$peer_err" ] || printf '%s\n' "$peer_err" >&2
+    if [ -z "$closed" ]; then
+      [ -z "$WANT_SID" ] && grep -qE "refuses $NAME: no pane on the herdr server [a-z0-9-]+ carries the label $NAME," <<<"$peer_err" ||
+        refuse "$SSH_HOST's spawn.sh did not close it, or ssh could not reach it, so its row here stays as it is"
+      echo "spawn.sh: $NAME has no pane on $SSH_HOST, so it has ended there; its row here ends too"
+    fi
+    [ -z "$WANT_SID" ] || exit 0
+    rostered=$(env $UNSET "$BUN" "$ROSTER" set "$NAME" status=ended 2>&1 >/dev/null) ||
       echo "spawn.sh: $NAME closed on $SSH_HOST, but its roster write here failed (${rostered:-no answer}); record it with $BUN $ROSTER set $NAME status=ended" >&2
+    rm -f -- "$DATA/peers/$NAME"
     exit 0
   fi
   # A start stopped after herdr ran the session but before its pin landed leaves its record and its pane, so an absent pin passes on to them, and their refusals name it.
@@ -1941,8 +1949,7 @@ if [ "$MODE" != resume ] || [ -n "$BRIEF" ]; then
   left=$([ -z "$slots" ] || grep -oE '__[A-Z0-9]+__' "$DATA/$BRIEF" | sort -u | grep -Fx -f <(printf '%s\n' "$slots") | paste -sd ' ' - || true)
   [ -z "$left" ] || refuse "$SHOWN/$BRIEF still holds the slot $left: fill each one, read the brief back, then run spawn.sh again (playbook's SESSIONS.md, the fill rule)"
 fi
-# A worker started with --ssh runs on that peer, started there by the peer's own spawn.sh, so the peer's capacity gate, run-slot and pinned herdr hold it, and its reviewer and tester start there too: the brief is copied into the peer's data folder under the same name, then the peer's spawn.sh, at this main checkout's path as an --ssh probe's checkout is, takes the same words less --ssh and --key, --reports-to naming the session here it reports to, and PLAYGROUND_FROM_PEER, so its prompt reports through playground send.
-# Once the peer starts it, this machine's row names the peer (machine=), and $SHOWN/peers/<name> keeps the handle close and read reach it by.
+# A worker started with --ssh runs on that peer, started there by the peer's own spawn.sh, so the peer's capacity gate, run-slot and pinned herdr hold it, and its reviewer and tester start there too: the brief is copied into the peer's data folder under the same name, then the peer's spawn.sh, at this main checkout's path as an --ssh probe's checkout is, takes the same words less --ssh and --key, --reports-to naming the session here it reports to, and PLAYGROUND_FROM_PEER, so its prompt reports through playground send; once the peer starts it, this machine's row names the peer (machine=), and $SHOWN/peers/<name> keeps the handle close and read reach it by.
 if [ "$MODE" = worker ] && [ -n "$SSH_HOST" ]; then
   [ -n "$REPORTS_TO" ] || PEER_FLAGS+=(--reports-to "$TO")
   ssh "${PEER_SSH[@]}" "$SSH_HOST" "d=\"\${PLAYGROUND_DATA_DIR:-\$HOME/.playground}\" && mkdir -p \"\$d/$(dirname "$BRIEF")\" && cat > \"\$d/$BRIEF\"" <"$DATA/$BRIEF" ||

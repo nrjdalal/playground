@@ -233,8 +233,22 @@ describe("close and read of a peer worker go to the peer's spawn.sh, by the hand
     expect(calls[0]?.at(-1)).toContain(`${TRUSTED[0]}/scripts/spawn.sh close ${NAME}`)
     expect(placing(r).filter((c) => c[1] === "close")).toEqual([["pane", "close", "w2:p3"]])
     expect(r.out).toContain(`closed ${NAME} (pane w2:p3 on playground)`)
-    // the peer's row, then this machine's
+    // the peer's row, then this machine's, and the handle goes with it
     expect(r.rosterLog).toEqual([`set ${NAME} status=ended`, `set ${NAME} status=ended`])
+    expect(existsSync(peerHandle(r.home))).toBe(false)
+  })
+
+  test("a worker whose pane the peer already closed ends here too, with its handle", async () => {
+    const r = await spawn(["close", NAME], [], farPath, undefined, undefined, (home) => {
+      started(home)
+      writeFileSync(join(home, "herdr.panes"), JSON.stringify({ result: { panes: [] } }))
+    })
+    expect(r.code).toBe(0)
+    expect(r.err).toContain(`no pane on the herdr server playground carries the label ${NAME}`)
+    expect(r.out).toContain(`${NAME} has no pane on ${HOST}, so it has ended there`)
+    expect(placing(r).filter((c) => c[1] === "close")).toEqual([])
+    expect(r.rosterLog).toEqual([`set ${NAME} status=ended`])
+    expect(existsSync(peerHandle(r.home))).toBe(false)
   })
 
   test("a close ssh cannot carry is refused, and this machine's row stays as it is", async () => {
@@ -250,6 +264,7 @@ describe("close and read of a peer worker go to the peer's spawn.sh, by the hand
     expect(r.err).toContain("Connection refused")
     expect(placing(r).filter((c) => c[1] === "close")).toEqual([])
     expect(r.rosterLog).toBeUndefined()
+    expect(existsSync(peerHandle(r.home))).toBe(true)
   })
 
   test("read prints the peer's pane, by the peer's spawn.sh read", async () => {
