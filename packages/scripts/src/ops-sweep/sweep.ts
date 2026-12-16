@@ -11,7 +11,6 @@ import { askItemText } from "../ops-job/ask-item"
 import { leadName } from "../ops-session-resume/resume"
 import { factoryRepoOf } from "../playground/setting"
 import { writeAtomic } from "../write-atomic"
-import { splitAccounts } from "./split"
 
 export type Run = (
   argv: string[],
@@ -247,17 +246,21 @@ export async function forecast(ctx: Context): Promise<Record<string, ForecastEnt
   return out
 }
 
-// The accounts splitAccounts names, each by its usage.accounts label, else `account <n>` by its row, else `unlisted <n>` in the order met, never its address.
+// The accounts login-flip.py's split gives a share of new sessions while it is under 30 minutes old, else usage.json's account; each by its usage.accounts label, else `account <n>` by its row, else `unlisted <n>` in the order met, never its address.
 const pickable = async (ctx: Context): Promise<Map<string, string>> => {
   const rows = await usageAccounts(ctx)
   let unlisted = 0
   const labelOf = (account: string) =>
     rows.find((row) => row.account === account)?.label ?? `unlisted ${++unlisted}`
-  const picked = splitAccounts(
-    await readJson<Json>(join(ctx.ops, "usage", "login-flip.json"), {}),
-    await readJson<Json>(join(ctx.data, "usage.json"), {}),
-    seconds(ctx),
-  )
+  const split = (await readJson<Json>(join(ctx.ops, "usage", "login-flip.json"), {})).split as Json
+  const shares =
+    typeof split?.at === "number" && seconds(ctx) - split.at < 1800 ? split.shares : null
+  const picked =
+    shares && typeof shares === "object"
+      ? Object.entries(shares).flatMap(([a, share]) => (Number(share) > 0 ? [a] : []))
+      : [(await readJson<Json>(join(ctx.data, "usage.json"), {})).account].filter(
+          (a): a is string => typeof a === "string",
+        )
   return new Map(picked.map((a) => [a.toLowerCase(), labelOf(a.toLowerCase())]))
 }
 

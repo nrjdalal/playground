@@ -1,7 +1,6 @@
 import { readFileSync } from "node:fs"
 import { join } from "node:path"
 
-import { splitAccounts } from "@packages/scripts/ops-sweep/split"
 import {
   accountSettings,
   accountsOf,
@@ -20,7 +19,6 @@ export const STORED_LIMIT_MINUTES = 15
 
 const STORED = "ops/usage/stored-login.json"
 const STATUS = "ops/usage/stored-login-status.json"
-const FLIP = "ops/usage/login-flip.json"
 
 // The stored login as ops-usage last read it: live while stored-login.json names the login and is fresh, else stale, empty or ended with spawn.sh's words for it, ended when stored-login-status.json, fresh, gives a loginEnded reason.
 export type StoredLogin = { state: "live" } | { cause: string; state: "empty" | "ended" | "stale" }
@@ -75,8 +73,8 @@ export function storedLoginOf(
 export type HostedLogin = { cause?: string; email?: string; parked?: true; token?: string }
 
 export type SeatIo = {
-  // usage.accounts' Claude rows as the login's settings set them
-  accounts: () => { email: string; parkedUntil?: string }[]
+  // usage.accounts' Claude rows as the login's settings set them, in their order
+  accounts: () => { email: string; own?: true; parkedUntil?: string }[]
   config: () => string | null
   now: () => number
   read: (path: string) => string | null
@@ -86,7 +84,7 @@ export type SeatIo = {
   service: () => string | null
 }
 
-// Which login the hosted session starts on, by spawn.sh's own rule: the stored login while ops-usage reads it and usage.accounts parks it until no later time, else the seat token usage.keychainService keeps, for a parked login the first account the split picks (splitAccounts) that is not parked, else the config's account.
+// Which login the hosted session starts on, by spawn.sh's own rule: the stored login while ops-usage reads it and usage.accounts parks it until no later time, else the seat token usage.keychainService keeps, for a parked login the first account in usage.accounts' order, an own row after every other, that is not parked and has one, as spawn.sh's bare start takes them, else the config's account.
 export function hostedLogin(io: SeatIo, data: string): HostedLogin {
   const email = accountOf(io.config() ?? "")?.email
   if (!email) return {}
@@ -109,17 +107,16 @@ export function hostedLogin(io: SeatIo, data: string): HostedLogin {
   if (stored.state === "live" && !until) return {}
   const service = io.service()
   if (until) {
-    const picked = splitAccounts(
-      parse(io.read(join(data, FLIP))),
-      parse(io.read(join(data, "usage.json"))),
-      io.now() / 1000,
-    ).filter((account) => !parkedUntil(account))
+    const rows = io.accounts()
+    const picked = [...rows.filter((row) => !row.own), ...rows.filter((row) => row.own)]
+      .map((row) => row.email)
+      .filter((account) => !parkedUntil(account))
     for (const account of picked) {
       const token = service === null ? null : io.seat(service, account)
       if (token) return { email: account, token }
     }
     return {
-      cause: `${email} is parked until ${until} (usage.accounts parkedUntil), and the Keychain holds no ${service ?? "usage.keychainService"} item for ${picked.length ? `${picked.join(" or ")}, the account the split picks` : "an account the split picks"}, so it stays on the stored login. \`playground accounts add\` keeps a seat token for it`,
+      cause: `${email} is parked until ${until} (usage.accounts parkedUntil), and the Keychain holds no ${service ?? "usage.keychainService"} item for ${picked.length ? `${picked.join(" or ")}, in usage.accounts' order` : "another account usage.accounts lists that is not parked"}, so it stays on the stored login. \`playground accounts add\` keeps a seat token for it`,
       email,
       parked: true,
     }
@@ -165,15 +162,23 @@ export const seatService = (data: string): string | null => {
   }
 }
 
-// usage.accounts' Claude rows as the login's settings in this data folder set them, none when they do not read.
-export const seatAccounts = (data: string): { email: string; parkedUntil?: string }[] => {
+// usage.accounts' Claude rows as the login's settings in this data folder set them, in their order, none when they do not read.
+export const seatAccounts = (
+  data: string,
+): { email: string; own?: true; parkedUntil?: string }[] => {
   try {
     return accountsOf(
       accountSettings.get(settingsFor(settingRows(data), loginOf(data)), "usage.accounts"),
       "claude",
     ).flatMap((row) =>
       "email" in row && typeof row.email === "string"
-        ? [{ email: row.email, ...(row.parkedUntil && { parkedUntil: row.parkedUntil }) }]
+        ? [
+            {
+              email: row.email,
+              ...(row.own && { own: true as const }),
+              ...(row.parkedUntil && { parkedUntil: row.parkedUntil }),
+            },
+          ]
         : [],
     )
   } catch {
