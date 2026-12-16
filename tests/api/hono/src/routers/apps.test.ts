@@ -397,10 +397,12 @@ describe("the WhatsApp file route", () => {
     expect(handlers).toContain(refuseAgentReadOffFixture)
   })
 
-  test("answers 404 for a name the chat's folders do not hold", async () => {
+  test("answers 404 for a name the chat's folders do not hold, never cached", async () => {
     spy = signedIn("owner", site.owner.email)
     for (const name of ["missing.png", "page.svg", "..%2Fchat.jsonl"]) {
-      expect((await request(`/whatsapp/files/${name}`)).status, name).toBe(404)
+      const response = await request(`/whatsapp/files/${name}`)
+      expect(response.status, name).toBe(404)
+      expect(response.headers.get("cache-control"), name).toBe("no-store")
     }
   })
 

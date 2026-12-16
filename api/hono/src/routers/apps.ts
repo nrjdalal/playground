@@ -22,7 +22,6 @@ import { attachmentDisposition } from "@/lib/download"
 import {
   ApiError,
   authErrorResponses,
-  conflictErrorResponses,
   errorResponse,
   forbiddenErrorResponses,
   notFoundErrorResponses,
@@ -263,7 +262,10 @@ export const appsRouter = new Hono<{ Variables: Session }>()
         ...validationErrorResponses,
         ...authErrorResponses,
         ...forbiddenErrorResponses,
-        ...conflictErrorResponses,
+        409: errorResponse(
+          "CONFLICT",
+          "ops-wa's chat record is not a regular file of this user's alone with mode 600",
+        ),
       },
     }),
     refuseAgentReadOffFixture,
@@ -291,6 +293,9 @@ export const appsRouter = new Hono<{ Variables: Session }>()
       },
     }),
     refuseAgentReadOffFixture,
-    async (c) => serveChatFile(await readChatFile(c.req.param("name"))),
+    async (c) => {
+      c.header("cache-control", "no-store")
+      return serveChatFile(await readChatFile(c.req.param("name")))
+    },
   )
   .route("/", pluginsRouter)
