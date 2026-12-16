@@ -247,27 +247,23 @@ describe("a card as WhatsApp shows it", () => {
     expect(pollOf(3, "x", [row("same"), row("same")])!.values).toEqual(["1. same", "2. same"])
   })
 
-  test("the waiting message names each kept card by its title alone, one 📥 line each", () => {
+  test("the waiting part names each kept card by its title alone, in the owner's casing, with no emoji (PG-3888)", () => {
     const titled = (...titles: string[]) => titles.map((title) => ({ title }))
     expect(waitingLine(titled("Add the second number", "Merge #12?"), TERMS)).toBe(
-      "📥 Add the second number\n📥 Merge #12?",
+      "2 in the Inbox: add the second number, merge #12?",
+    )
+    expect(waitingLine([], TERMS)).toBe("")
+  })
+
+  test("past 5 cards it names 5, then counts the rest", () => {
+    const seven = Array.from({ length: 7 }, (_, i) => ({ title: `Card ${i + 1}` }))
+    expect(waitingLine(seven, TERMS)).toBe(
+      "7 in the Inbox: card 1, card 2, card 3, card 4, card 5, +2",
     )
   })
 
-  test("past 5 cards it shows 5, then one line counting the rest", () => {
-    const seven = Array.from({ length: 7 }, (_, i) => ({ title: `Card ${i + 1}` }))
-    expect(waitingLine(seven, TERMS).split("\n")).toEqual([
-      "📥 Card 1",
-      "📥 Card 2",
-      "📥 Card 3",
-      "📥 Card 4",
-      "📥 Card 5",
-      "📥 +2 more in the Inbox",
-    ])
-  })
-
   test("a title's token or hide term reads [hidden], and a title holding a kept-back term shows only in the count", () => {
-    const lines = waitingLine(
+    const line = waitingLine(
       [
         { title: `Rotate ghp_${"a".repeat(36)}` },
         { title: "Ask Quillon Barr" },
@@ -275,13 +271,13 @@ describe("a card as WhatsApp shows it", () => {
       ],
       TERMS,
     )
-    expect(lines).toBe("📥 Rotate [hidden]\n📥 Ask [hidden]\n📥 +1 more in the Inbox")
-    expect(lines).not.toContain("Acmeworks")
-    expect(waitingLine([{ title: "Acmeworks renewal" }], TERMS)).toBe("📥 1 card in the Inbox")
+    expect(line).toBe("3 in the Inbox: rotate [hidden], ask [hidden], +1")
+    expect(line).not.toContain("Acmeworks")
+    expect(waitingLine([{ title: "Acmeworks renewal" }], TERMS)).toBe("1 in the Inbox")
   })
 
   test("while the terms cannot be read, the count alone goes", () => {
-    expect(waitingLine([{ title: "a" }, { title: "b" }], undefined)).toBe("📥 2 cards in the Inbox")
+    expect(waitingLine([{ title: "a" }, { title: "b" }], undefined)).toBe("2 in the Inbox")
   })
 })
 

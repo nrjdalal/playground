@@ -47,11 +47,15 @@ export type Card = {
 export type Sent = {
   at: number
   id: string
+  // set once the settled card's text has its ✅
+  marked?: true
   // the card's poll, when one went: its message id and its secret in base64, so the owner's vote reads back as a row
   poll?: { id: string; secret: string }
   rows: { go: boolean; label: string }[]
   // a multiSelect poll's newest vote, by its rows and when it came, which answers the card once no newer vote comes for VOTE_SETTLE_MS
   ticked?: { at: number; rows: number[] }
+  // its text's message id, which the ✅ goes on once it settles
+  text?: string
   // a multiSelect ask's card, whose poll takes several answers and whose reply takes several numbers
   ticking?: true
 }
@@ -197,20 +201,19 @@ export function cardOf(
 
 export const WAITING_SHOWN = 5
 
-// Pure: the lines that stand for the cards kept in the Inbox: one 📥 line per card by its title alone, redacted, never its text or files, at most WAITING_SHOWN, then one line counting the rest and every card whose title holds a term goesOut() keeps back; while the terms cannot be read, that count alone.
+// Pure: the live status's waiting part, the cards kept in the Inbox as one line with no emoji: their count, then each card's title alone, redacted and in the owner's casing, never its text or files, at most WAITING_SHOWN, then +N for the rest and every card whose title holds a term goesOut() keeps back; while the terms cannot be read, the count alone; empty with no card kept.
 export const waitingLine = (cards: Pick<Card, "title">[], terms: Terms | undefined): string => {
+  if (cards.length === 0) return ""
   const shown = terms
     ? cards
         .filter((card) => !holds(card.title, terms.org))
         .slice(0, WAITING_SHOWN)
-        .map((card) => `📥 ${redact(card.title, terms)}`)
+        .map((card) => redact(ownerCase(redact(card.title, terms)), terms))
     : []
   const rest = cards.length - shown.length
-  if (rest === 0) return shown.join("\n")
-  const count = shown.length
-    ? `📥 +${rest} more in the Inbox`
-    : `📥 ${rest} ${rest === 1 ? "card" : "cards"} in the Inbox`
-  return [...shown, count].join("\n")
+  const count = `${cards.length} in the Inbox`
+  if (shown.length === 0) return count
+  return `${count}: ${[...shown, ...(rest > 0 ? [`+${rest}`] : [])].join(", ")}`
 }
 
 // What a message is, read as an answer to a card: a number and a card's id in either order, a number alone, or an id alone; null for any other message, which goes to the dispatcher.

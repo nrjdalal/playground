@@ -125,6 +125,8 @@ export type Mode = {
   escalate?: (body: string) => Promise<string>
   // the Inbox, for its cards on WhatsApp; a bridge with none sends none
   inbox?: Inbox
+  // reacts ✅ on one of our own messages in the owner's chat, a settled card's text; a bridge with none marks no card
+  mark?: (id: string) => Promise<void>
   // where a photo, voice note, video or document is kept and how it is read; a bridge with none names only its kind
   media?: Media
   // pins our own message in the owner's chat for 7 days, or with off takes the pin away; a bridge with none pins nothing
@@ -135,6 +137,8 @@ export type Mode = {
   poll?: (name: string, values: string[], selectableCount?: 0 | 1) => Promise<PollSent>
   // sends the owner one line at 22 hours of the owner's 24 asking for any reply, once a window; a bridge with none sends none
   remind?: () => Promise<void>
+  // keeps the cards' waiting part in the live status, edited in while it can be; a bridge with none shows no waiting part
+  waiting?: (line: string) => Promise<void>
   // reads a vote on a card's poll (votes.ts), so a bridge with none answers no vote
   votes?: typeof votedOptions
   // whether a manager's playground alerts-wait runs now or handed it an alert at or after since; a bridge with none sends nothing on through Ops
@@ -190,9 +194,9 @@ type Partial = { at: number; ids: string[]; parts: number }
 const handedFile = (dir: string) => join(dir, "handed.json")
 // alert.json, the bridge's queue's too: when the alert number first and last wrote, and its chat, so an alert reaches it once it has written
 const alertFile = (dir: string) => join(dir, "alert.json")
-// cards.json, the bridge's queue's too: each card sent by its ref, and the ids the last waiting line counted
+// cards.json, the bridge's queue's too: each card sent by its ref
 const cardsFile = (dir: string) => join(dir, "cards.json")
-type Cards = { held?: string; sent?: Record<string, Sent> }
+type Cards = { sent?: Record<string, Sent> }
 // drafts.json: each draft sent to the owner's chat, by the id of each of its messages, so a reply to any of them answers that draft
 const draftsFile = (dir: string) => join(dir, "drafts.json")
 type Drafts = { sent?: Record<string, DraftSent> }
@@ -704,7 +708,6 @@ async function cards(io: Io & Mode, inbox: Inbox) {
   const sent = Object.fromEntries(
     Object.entries(state.sent ?? {}).filter(([, s]) => now - s.at < CARD_KEEP_MS),
   )
-  let held = state.held
   let pins = await pinsOf(io.dir, now)
   try {
     const [open, terms] = await Promise.all([inbox.open(), inbox.terms()])
@@ -718,6 +721,16 @@ async function cards(io: Io & Mode, inbox: Inbox) {
     }
     // the one place a settle shows, by any route: an answer on WhatsApp or in the Inbox, a settle, an ack or a resolve each takes the card off the open list or out of open
     if (io.pin) pins = await unpinSettled(io.pin, pins, open, io.log)
+    // a settled card's own text gets a ✅ once, and no line of text says so (PG-3888)
+    if (io.mark)
+      for (const card of Object.values(sent)) {
+        if (!card.text || card.marked || open.some((c) => c.id === card.id && c.status === "open"))
+          continue
+        await io.mark(card.text).then(
+          () => void (card.marked = true),
+          (error: Error) => io.log(`ops-wa: a settled card's ✅: ${error.message}`),
+        )
+      }
     if (io.draft)
       await drafts(io, open, io.draft).catch((error: Error) =>
         io.log(`ops-wa: the Inbox's drafts: ${error.message}`),
@@ -740,7 +753,13 @@ async function cards(io: Io & Mode, inbox: Inbox) {
           if ((error as Error).message === QUIET_WAITS) continue
           throw error
         }
-        sent[card.ref] = { at: io.now(), id: card.id, rows, ...(ticking && { ticking }) }
+        sent[card.ref] = {
+          at: io.now(),
+          id: card.id,
+          rows,
+          ...(textId && { text: textId }),
+          ...(ticking && { ticking }),
+        }
         // the poll goes after the text, and a poll that fails sends the reply lines after it, so a typed reply still answers the card
         if (poll && io.poll)
           try {
@@ -757,14 +776,10 @@ async function cards(io: Io & Mode, inbox: Inbox) {
           pins = await pinOne(io.pin, pins, { at: io.now(), id, ref: card.ref }, io.log)
       }
     }
-    const key = kept
-      .map((card) => card.id)
-      .sort()
-      .join(",")
-    if (kept.length > 0 && key !== held) await io.reply(waitingLine(kept, terms))
-    held = key
+    // the kept cards stand as the live status's waiting part, never a message of their own
+    if (io.waiting) await io.waiting(waitingLine(kept, terms))
   } finally {
-    await writeOwn(cardsFile(io.dir), { held, sent })
+    await writeOwn(cardsFile(io.dir), { sent })
     await writeOwn(pinsFile(io.dir), { pins })
   }
 }
@@ -1197,8 +1212,10 @@ async function receiptLines(dir: string, numbers: { alert: string; owner: string
 }
 // WhatsApp takes an edit in a message's first 15 minutes.
 const EDIT_MS = 15 * 60_000
-// status.json, the sender's chain's: the live status in the owner's chat, by its id, its words and its first send's time, which WhatsApp's edit window counts from.
-type Live = { at?: number; id?: string; text?: string }
+// status.json, the sender's chain's: the live status in the owner's chat, by its id, its words and its first send's time, which WhatsApp's edit window counts from, and the cards' waiting part: as it stands now, and as the live status shows it.
+type Live = { at?: number; id?: string; shown?: string; text?: string; waiting?: string }
+// Pure: a status's words with the waiting part under them, when one stands.
+const withWaiting = (text: string, waiting: string) => (waiting ? `${text}\n\n${waiting}` : text)
 const statusFile = (dir: string) => join(dir, "status.json")
 // The owner's chat messages after the live status, the owner's and ours, at which it has scrolled away.
 const STATUS_SCROLL = 5
@@ -1581,7 +1598,7 @@ export function sender(
         : "sent",
     )
   }
-  // the live status: one message in the owner's chat, edited in place while WhatsApp takes an edit and it has not scrolled away, else sent anew as the live one; an unchanged status sends nothing
+  // the live status: one message in the owner's chat, its words and then the waiting part ops-wa keeps in it, edited in place while WhatsApp takes an edit and it has not scrolled away, else sent anew as the live one; an unchanged status sends nothing
   const statusNow = async (body: string, kind: Kind, extra: Extra): Promise<Out> => {
     const shape = extraRefusal(extra, body)
     if (shape) throw new Error(shape)
@@ -1592,41 +1609,61 @@ export function sender(
     const text = body.trim()
     if (split(toWhatsApp(text)).length > 1)
       throw new Error(`a status fits one message, ${SEND.partChars} characters`)
-    const { at, id, text: was } = await readOwn<Live>(statusFile(io.dir), {})
-    if (id && was === text)
+    const live = await readOwn<Live>(statusFile(io.dir), {})
+    if (live.id && live.text === text && (live.shown ?? "") === (live.waiting ?? ""))
       return { ids: [], said: "unchanged: the live status already reads this" }
-    const now = io.now()
-    let failed: string | undefined
-    if (id && at !== undefined && now - at < EDIT_MS) {
-      const owner = jidOf(io.owner)
-      const { messages: kept = [] } = await readOwn<{ messages?: Kept[] }>(messagesFile(io.dir), {})
-      const own = (await readOwn<{ messages?: Own[] }>(ownFile(io.dir), {})).messages ?? []
-      const after =
-        kept.filter((k) => k.who === "owner" && k.at > at).length +
-        own.filter((o) => o.jid === owner && o.id !== id && o.at > at).length
-      // only the edit's own failure falls back to a new message; the state's write after a good edit throws as it is
-      const edited =
-        after < STATUS_SCROLL &&
-        (await sendNow(text, "reply", undefined, { edit: id }).then(
-          () => true,
-          (error: Error) => {
-            failed = error.message
-            return false
-          },
-        ))
-      if (edited) {
-        await writeOwn(statusFile(io.dir), { at, id, text })
-        return { ids: [id], said: "edited the live status" }
-      }
-    }
-    const out = await sendNow(text, "reply", undefined, { status: true })
-    if (out.ids[0]) await writeOwn(statusFile(io.dir), { at: io.now(), id: out.ids[0], text })
-    return failed !== undefined
+    const failed = await liveEdit(live, text)
+    if (failed === undefined) return { ids: [live.id!], said: "edited the live status" }
+    const waiting = live.waiting ?? ""
+    const out = await sendNow(withWaiting(text, waiting), "reply", undefined, { status: true })
+    if (out.ids[0])
+      await writeOwn(statusFile(io.dir), {
+        ...live,
+        at: io.now(),
+        id: out.ids[0],
+        shown: waiting || undefined,
+        text,
+      })
+    return failed
       ? {
           ...out,
           said: `${out.said}: the live status's edit failed (${failed}), so this one is live now`,
         }
       : out
+  }
+  // the live status edited to its words and the waiting part, while WhatsApp takes an edit and it has not scrolled away: undefined once edited, else why not, empty when no edit was tried; only the edit's own failure is a reason, and the state's write after a good edit throws as it is
+  const liveEdit = async (live: Live, text: string): Promise<string | undefined> => {
+    const { at, id } = live
+    const now = io.now()
+    if (!id || at === undefined || now - at >= EDIT_MS) return ""
+    const owner = jidOf(io.owner)
+    const { messages: kept = [] } = await readOwn<{ messages?: Kept[] }>(messagesFile(io.dir), {})
+    const own = (await readOwn<{ messages?: Own[] }>(ownFile(io.dir), {})).messages ?? []
+    const after =
+      kept.filter((k) => k.who === "owner" && k.at > at).length +
+      own.filter((o) => o.jid === owner && o.id !== id && o.at > at).length
+    if (after >= STATUS_SCROLL) return ""
+    const waiting = live.waiting ?? ""
+    const failed = await sendNow(
+      withWaiting(text, waiting),
+      "reply",
+      undefined,
+      { edit: id },
+      false,
+    )
+      .then(() => undefined)
+      .catch((error: Error) => error.message)
+    if (failed === undefined)
+      await writeOwn(statusFile(io.dir), { ...live, shown: waiting || undefined, text })
+    return failed
+  }
+  // the waiting part as it stands, kept for the next status and edited into the live one while it can be; a change to it alone never sends a new message (PG-3888)
+  const waitingNow = async (waiting: string) => {
+    const live = await readOwn<Live>(statusFile(io.dir), {})
+    if ((live.waiting ?? "") === waiting) return
+    await writeOwn(statusFile(io.dir), { ...live, waiting: waiting || undefined })
+    if (live.text !== undefined && (live.shown ?? "") !== waiting)
+      await liveEdit({ ...live, waiting }, live.text)
   }
   // a send, or the live status when its extra marks it
   const anySend = (body: string, kind: Kind, source: string | undefined, extra: Extra) =>
@@ -1635,6 +1672,13 @@ export function sender(
     const run = chain.then(job)
     chain = run.catch(() => {})
     return run
+  }
+  // a ✅ on one of our own messages in the owner's chat, one send with the gap and no typing time; a reaction on our own message pings no one
+  const markNow = async (id: string) => {
+    const owner = jidOf(io.owner)
+    await paced(null, SEND.gapMs, owner, {
+      react: { key: { fromMe: true, id, remoteJid: owner }, text: "✅" },
+    })
   }
   // a reaction on a kept message of the last 24 hours, the latest of who's or the one named by its id, one send with the gap and no typing time
   const reactNow = async (emoji: string, on: { id?: string; who?: Who }) => {
@@ -1701,10 +1745,12 @@ export function sender(
       // the same send, with the ids of the messages it sent, which an edit or a delete names
       out: (body: string, kind: Kind, source?: string, extra: Extra = {}) =>
         queued(() => anySend(body, kind, source, extra)),
+      mark: (id: string) => queued(() => markNow(id)),
       pin: (id: string, off = false) => queued(() => pinNow(id, off)),
       poll: (name: string, values: string[], selectableCount?: 0 | 1) =>
         queued(() => pollNow(name, values, selectableCount)),
       remind: () => queued(remindNow),
+      waiting: (line: string) => queued(() => waitingNow(line)),
       react: (emoji: string, on: { id?: string; who?: Who }) => queued(() => reactNow(emoji, on)),
     },
   )

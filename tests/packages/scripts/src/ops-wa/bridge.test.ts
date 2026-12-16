@@ -111,6 +111,7 @@ const harness = (inbox?: Inbox, media?: Media, alert?: string) => {
     },
     card: (text: string) => (mode.pins ? send.card(text) : send(text).then(() => undefined)),
     draft: send.draft,
+    mark: send.mark,
     pin: async (id: string, off?: boolean) => {
       if (mode.pins) await send.pin(id, off)
     },
@@ -123,6 +124,7 @@ const harness = (inbox?: Inbox, media?: Media, alert?: string) => {
     policy: async () => mode.policy,
     waiter: async (_: string, since: number) =>
       mode.waiter || (mode.printedAt !== undefined && mode.printedAt >= since),
+    waiting: send.waiting,
   })
   watched.attach(fake.sock)
   return {
@@ -981,6 +983,11 @@ const withCards = async (open: Card[], terms?: typeof TERMS | null, alert?: stri
   const polls = () => h.fake.sent.flatMap((s) => (s.content.poll ? [s] : []))
   return { ...h, ...ib, polls, texts }
 }
+// The live status the dispatcher sends next, as the owner reads it: its words, then the waiting part ops-wa keeps in it (PG-3888).
+const liveStatus = async (h: Awaited<ReturnType<typeof withCards>>, body = "2 PRs in review") => {
+  await h.send(body, "reply", undefined, { status: true })
+  return h.fake.sent.at(-1)!.content.text
+}
 const say = async (h: Awaited<ReturnType<typeof withCards>>, text: string, from = OWNER) => {
   const before = h.fake.sent.length
   h.fake.upsert([h.fake.message(jid(from), text)])
@@ -1045,12 +1052,13 @@ describe("Inbox cards on WhatsApp", () => {
     expect(h.texts()).toHaveLength(1)
   })
 
-  test("a card with no scope or an org's scope stays in the Inbox and counts in the waiting line, failing closed", async () => {
+  test("a card with no scope or an org's scope stays in the Inbox and counts in the live status's waiting part, failing closed", async () => {
     const h = await withCards([
       card(12, {}, { scope: undefined }),
       card(13, {}, { scope: "zyx-org" }),
     ])
-    expect(h.texts()).toEqual(["📥 Card 12\n📥 Card 13"])
+    expect(h.texts()).toEqual([])
+    expect(await liveStatus(h)).toBe("2 PRs in review\n\n2 in the Inbox: card 12, card 13")
     expect(await say(h, "1 #i13")).toEqual([notSent(13)])
     expect(h.answers).toEqual([])
   })
@@ -1061,7 +1069,8 @@ describe("Inbox cards on WhatsApp", () => {
       card(13, { answer: { choice: "replied" } }, { scope: undefined }),
       card(14, { answer: { snoozedUntil: "2026-11-12T00:00:00Z" } }, { scope: undefined }),
     ])
-    expect(h.texts()).toEqual(["📥 Card 12"])
+    expect(h.texts()).toEqual([])
+    expect(await liveStatus(h)).toBe("2 PRs in review\n\n1 in the Inbox: card 12")
   })
 
   test("no card goes before the owner has written, since ops-wa never starts a chat", async () => {
@@ -1136,17 +1145,12 @@ describe("Inbox cards on WhatsApp", () => {
       card(25, {}, { key: "wa.owner", type: "guard", value: "15550000000" } as never),
     ]
     const h = await withCards(kept)
-    expect(h.texts()).toEqual([
-      [
-        "📥 Card 20",
-        "📥 Card 21",
-        "📥 Card 22",
-        "📥 Card 23",
-        "📥 Card 24",
-        "📥 +1 more in the Inbox",
-      ].join("\n"),
-    ])
-    expect(h.texts().join("\n")).not.toContain("15550000000")
+    expect(h.texts()).toEqual([])
+    const status = await liveStatus(h)
+    expect(status).toBe(
+      "2 PRs in review\n\n6 in the Inbox: card 20, card 21, card 22, card 23, card 24, +1",
+    )
+    expect(status).not.toContain("15550000000")
     for (const ref of [20, 21, 22, 23, 24, 25])
       expect(await say(h, `1 #i${ref}`)).toEqual([notSent(ref)])
     expect(h.answers).toEqual([])
@@ -1174,20 +1178,53 @@ describe("Inbox cards on WhatsApp", () => {
     expect(h.answers).toEqual([])
   })
 
-  test("each kept card counts in one waiting line, sent again only when the cards it counts change", async () => {
+  test("a change to the waiting part edits the live status in place while it can, and sends no new message (PG-3888)", async () => {
     const open = [
       card(12),
       card(40, { from: "acme-sync" }),
       card(41, {}, { text: "for Acmeworks" }),
     ]
     const h = await withCards(open)
-    expect(h.texts()).toEqual(["card 12\nmerge tonight?", "📥 Card 40\n📥 Card 41"])
-    await h.pass()
-    expect(h.texts()).toHaveLength(2)
+    expect(h.texts()).toEqual(["card 12\nmerge tonight?"])
+    expect(await liveStatus(h)).toBe("2 PRs in review\n\n2 in the Inbox: card 40, card 41")
+    const status = h.fake.sent.length
+    const id = `m${status}`
     open.push(card(42, {}, { scope: undefined }))
     await h.pass()
-    expect(h.texts().at(-1)).toBe("📥 Card 40\n📥 Card 41\n📥 Card 42")
+    expect(h.fake.sent).toHaveLength(status + 1)
+    expect(h.fake.sent.at(-1)!.content).toMatchObject({
+      edit: { id },
+      text: "2 PRs in review\n\n3 in the Inbox: card 40, card 41, card 42",
+    })
+    await h.pass()
+    expect(h.fake.sent).toHaveLength(status + 1)
+    open.splice(1)
+    await h.pass()
+    expect(h.fake.sent.at(-1)!.content).toMatchObject({ edit: { id }, text: "2 PRs in review" })
     expect(h.texts().join("\n")).not.toContain("Acmeworks")
+  })
+
+  test("past the live status's 15 minutes a waiting change sends nothing, and the next status carries it (PG-3888)", async () => {
+    const open = [card(40, {}, { scope: undefined })]
+    const h = await withCards(open)
+    await liveStatus(h)
+    const sent = h.fake.sent.length
+    h.advance(16 * 60_000)
+    open.push(card(41, {}, { scope: undefined }))
+    await h.pass()
+    expect(h.fake.sent).toHaveLength(sent)
+    expect(await liveStatus(h, "#12 merged")).toBe("#12 merged\n\n2 in the Inbox: card 40, card 41")
+    expect(h.fake.sent).toHaveLength(sent + 1)
+  })
+
+  test("a status that only repeats its words and waiting part sends nothing (PG-3888)", async () => {
+    const h = await withCards([card(40, {}, { scope: undefined })])
+    await liveStatus(h)
+    const sent = h.fake.sent.length
+    expect(await h.send("2 PRs in review", "reply", undefined, { status: true })).toContain(
+      "unchanged",
+    )
+    expect(h.fake.sent).toHaveLength(sent)
   })
 
   test("a three-part card whose second part fails sends its first part once, then the other two on the next pass (#2899)", async () => {
@@ -1222,7 +1259,8 @@ describe("Inbox cards on WhatsApp", () => {
 
   test("while no-public-leak's list cannot be read, no card goes, and the waiting line counts them all", async () => {
     const h = await withCards([card(12), card(13)], null)
-    expect(h.texts()).toEqual(["📥 2 cards in the Inbox"])
+    expect(h.texts()).toEqual([])
+    expect(await liveStatus(h)).toBe("2 PRs in review\n\n2 in the Inbox")
   })
 
   test("while WhatsApp mode is off, a reply is no answer and gets the off line", async () => {
@@ -1496,6 +1534,25 @@ describe("an open decision stays pinned (#2847)", () => {
         { pin: pinned, type: 2 },
       ])
       expect(await h.kept()).toEqual([])
+    })
+
+  for (const [route, settle] of routes)
+    test(`${route} marks the card's own text with ✅ on the next pass, once, and sends no line (PG-3888)`, async () => {
+      const h = await withPins([card(12)])
+      const text = idOf(
+        h,
+        h.fake.sent.find((s) => s.content.text === "card 12\nmerge tonight?")!,
+      )
+      await settle(h)
+      await h.settle()
+      const before = h.fake.sent.length
+      await h.pass()
+      await h.pass()
+      const marks = h.fake.sent.slice(before).filter((s) => s.content.react)
+      expect(marks.map((s) => s.content)).toEqual([
+        { react: { key: { fromMe: true, id: text, remoteJid: jid(OWNER) }, text: "✅" } },
+      ])
+      expect(h.fake.sent.slice(before).flatMap((s) => s.content.text ?? [])).toEqual([])
     })
 
   test("with WhatsApp mode off, a decision settled in the Inbox comes unpinned on the next pass, and nothing else goes", async () => {
