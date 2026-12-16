@@ -58,6 +58,33 @@ test("CLOCK_AHEAD_DAYS moves a running clock that many days ahead, and leaves ou
   expect(runs[1]!.stderr).toContain("(fail) exempt")
 }, 60_000)
 
+// PG-3836: a glob-exempt file named by an absolute path, or one through another folder, was dropped by bun's ignore pattern alone, unnamed, and bun then failed on a filter that matched nothing
+test("the clock-ahead pass names a glob-exempt file it leaves out, given absolute or through another folder, and exits 0", () => {
+  const dir = join(DIR, "clock-glob")
+  mkdirSync(join(dir, "tests/scripts"), { recursive: true })
+  for (const name of ["spawn-a", "spawn-b"])
+    writeFileSync(
+      join(dir, `tests/scripts/${name}.test.ts`),
+      'import { expect, test } from "bun:test"\ntest("exempt", () => expect(1).toBe(2))\n',
+    )
+  const { CLOCK_AHEAD_DAYS: _, ...real } = process.env
+  const run = Bun.spawnSync(
+    [
+      "bun",
+      SCRIPT,
+      join(dir, "tests/scripts/spawn-a.test.ts"),
+      "../clock-glob/tests/scripts/spawn-b.test.ts",
+    ],
+    { cwd: dir, env: { ...real, CLOCK_AHEAD_DAYS: "30" }, stderr: "pipe", stdout: "ignore" },
+  )
+  const stderr = run.stderr.toString()
+  expect(stderr).toContain(
+    "the clock-ahead pass leaves out tests/scripts/spawn-a.test.ts, tests/scripts/spawn-b.test.ts",
+  )
+  expect(stderr).not.toContain("did not match")
+  expect(run.exitCode).toBe(0)
+}, 60_000)
+
 test("a parallel pass past its deadline fails, naming the file still running", async () => {
   writeFileSync(
     join(DIR, "quick.test.ts"),
