@@ -19,6 +19,7 @@ import {
   type Worker,
 } from "../../../../../../api/hono/src/lib/dashboard/workers"
 import type { Usage } from "../../../../../../api/hono/src/lib/usage/window"
+import { LIMIT_LINES } from "../../../../../limit-lines"
 import { liveReads } from "../../../../../live-reads"
 
 // These drive the live paths against the test's own scratch files.
@@ -211,6 +212,11 @@ describe("usageLimitOf", () => {
         resetsAt: null,
       })
   })
+
+  for (const { line, resets } of LIMIT_LINES)
+    test(`the line's own reset, dated or not, over a full window: ${resets}`, () => {
+      expect(usageLimitOf([limit(line)], usage(40, 100))).toEqual({ resets, resetsAt: null })
+    })
 
   test("else the reset of the window that is full, else the soonest one", () => {
     expect(usageLimitOf([limit("You've hit your limit")], usage(40, 100))).toEqual({

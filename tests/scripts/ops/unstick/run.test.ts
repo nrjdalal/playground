@@ -15,6 +15,7 @@ import { join } from "node:path"
 import { HERDR_SESSIONS } from "../../../../packages/scripts/src/ops-herdr/herdr"
 import { refusalOf } from "../../../../packages/scripts/src/playground/prompt"
 import { callKey, transcriptOf } from "../../../../packages/scripts/src/stuck-alert"
+import { LIMIT_LINES } from "../../../limit-lines"
 import { OLD_NAMES } from "../../../session-names"
 import { storeWith } from "../../hooks/render-set"
 import { machine } from "../run-slot-fake"
@@ -137,6 +138,13 @@ const weekly = (days: number, credits: "inline" | "below", form: Form) => [
 ]
 
 describe("ops-unstick reads Claude Code's weekly limit line", () => {
+  test("in every form the Dashboard's reader takes, up to the reset as printed", async () => {
+    for (const { line, resets } of LIMIT_LINES) {
+      const [text] = (await call(scratch(), "limit_line", [line])) as [string, number]
+      expect(text.endsWith(`resets ${resets}`), line).toBe(true)
+    }
+  })
+
   for (const form of FORMS) {
     for (const credits of ["below", "inline"] as const)
       test(`as a usage-limit block until its dated reset, the /usage-credits hint ${credits}, the ${form} form`, async () => {
