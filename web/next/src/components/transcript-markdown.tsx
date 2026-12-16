@@ -260,21 +260,26 @@ const diffLine = (line: string) =>
     ? null
     : { text: line.slice(1), variant: line[0] === "+" ? ("added" as const) : ("removed" as const) }
 
-// A drawing's widest line in em, measured in its own font with pretext once the fonts load; null until then, and off the card.
+// Measures a drawing's widest line in em, in its own font with pretext once the fonts load, and returns the cleanup that drops the result.
+export function measureWidestEm(el: Element, code: string, setEm: (em: number) => void) {
+  let live = true
+  void document.fonts.ready.then(() => {
+    const font = `${MEASURE_PX}px ${getComputedStyle(el).fontFamily}`
+    const width = measureNaturalWidth(prepare(code, font, { whiteSpace: "pre-wrap" }))
+    if (live) setEm(width / MEASURE_PX)
+  })
+  return () => {
+    live = false
+  }
+}
+
+// A drawing's widest line in em; null until the fonts load, and off the card.
 function useWidestEm(code: string, drawing: boolean, pre: RefObject<HTMLPreElement | null>) {
   const [em, setEm] = useState<number | null>(null)
   useEffect(() => {
     const el = pre.current
     if (!drawing || !el) return
-    let live = true
-    void document.fonts.ready.then(() => {
-      const font = `${MEASURE_PX}px ${getComputedStyle(el).fontFamily}`
-      const width = measureNaturalWidth(prepare(code, font, { whiteSpace: "pre-wrap" }))
-      if (live) setEm(width / MEASURE_PX)
-    })
-    return () => {
-      live = false
-    }
+    return measureWidestEm(el, code, setEm)
   }, [code, drawing, pre])
   return em
 }
