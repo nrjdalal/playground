@@ -4459,7 +4459,7 @@ var afterUnread = (value) => {
 var unreadExpansionOf = (source, at) => {
   const text = source.replace(/["'\\]/g, "");
   const found = [
-    ...text.matchAll(/\$(?:\{#?(\w+)[^}]*\}|\((?:[^()]|\([^()]*\))*\)|(\w+)|[-@*#?$!])/g)
+    ...text.matchAll(/\$(?:\{#?(\w+)[^}]*\}|\((?:[^()]|\([^()]*\))*\)|(\w+)|[-@*#?$!])|`[^`]*`/g)
   ];
   for (const m of found.reverse()) {
     const name = m[1] ?? m[2];

@@ -295,11 +295,11 @@ const afterUnread = (value: string): string[] => {
   return (braceWords(after) ?? [after]).map((text) => (text ? posix.normalize(text) : text))
 }
 
-// The last expansion in a word's source the hook cannot read, as typed: a variable by its name, else the substitution or special parameter itself, so a refusal can name it; a variable the line set to text the hook reads is passed over.
+// The last expansion in a word's source the hook cannot read, as typed: a variable by its name, else the substitution (a backtick one too) or special parameter itself, so a refusal can name it; a variable the line set to text the hook reads is passed over.
 const unreadExpansionOf = (source: string, at: Env): string | undefined => {
   const text = source.replace(/["'\\]/g, "")
   const found = [
-    ...text.matchAll(/\$(?:\{#?(\w+)[^}]*\}|\((?:[^()]|\([^()]*\))*\)|(\w+)|[-@*#?$!])/g),
+    ...text.matchAll(/\$(?:\{#?(\w+)[^}]*\}|\((?:[^()]|\([^()]*\))*\)|(\w+)|[-@*#?$!])|`[^`]*`/g),
   ]
   for (const m of found.reverse()) {
     const name = m[1] ?? m[2]

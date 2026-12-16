@@ -140,7 +140,7 @@ describe("a write position whose unread folder ends in roster.json", () => {
     expect(reason).toContain("write the path literally, or set it in the same call")
   })
 
-  // the tail read as the shell makes it: sort's attached and = forms, dot segments, a backslash, a glob or brace, a variable the hook reads after the unread one
+  // the tail read as the shell makes it: sort's attached and = forms, dot segments, a backslash, a glob or brace, a variable the hook reads after the unread one, a backtick or $( substitution
   test.each([
     ['sort -o"$UNSET/roster.json" a', "the folder before it"],
     ['sort -uo"$UNSET/roster.json" a', "the folder before it"],
@@ -159,6 +159,10 @@ describe("a write position whose unread folder ends in roster.json", () => {
     ['f=roster.json; cp a "$UNSET/$f"', "$UNSET"],
     ['f=roster.json; tee "$UNSET/$f"', "$UNSET"],
     ['echo x > "$UNSET/ROSTER.JSON"', "$UNSET"],
+    ['echo x > "`pwd`/roster.json"', "`pwd`"],
+    ["tee `pwd`/roster.json", "`pwd`"],
+    ['cp a "`pwd`"/roster.json', "`pwd`"],
+    ['echo x > "$(pwd)/roster.json"', "$(pwd)"],
   ])("refuses %s, naming %s", async (command, name) => {
     const reason = await bash(command)
     expect(reason).toContain("no-roster-write hook refuses")
