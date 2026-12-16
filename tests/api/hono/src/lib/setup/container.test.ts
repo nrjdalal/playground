@@ -232,6 +232,34 @@ describe("startLocal", () => {
     expect(moveTo).toHaveBeenCalledTimes(1)
   })
 
+  test.each([
+    ["stopped", "playground-db-x9Kq\texited"],
+    ["moved aside", "playground-db-x9Kq-old\texited"],
+  ])(
+    "asked to move with its database %s, it names that container and starts no empty one (PG-3829)",
+    async (_, listed) => {
+      const docker = new FakeDocker("Starting", [listed], 216)
+      const moveTo = vi.fn(async () => ["Moved"])
+      const error = await go(docker, "", { move: true, moveTo }).catch((e: Error) => e)
+      expect(error).toBeInstanceOf(Error)
+      expect((error as Error).message).toContain(listed.split("\t")[0])
+      expect(docker.calls.find((c) => c.args[0] === "run")).toBeUndefined()
+      expect(moveTo).not.toHaveBeenCalled()
+      expect(readFileSync(envFile, "utf8")).toBe("")
+    },
+  )
+
+  test("asked to move with no leftover of its own, only another checkout's stopped container, a clean first run still starts one", async () => {
+    const docker = new FakeDocker("Starting", ["other-db-x9Kq\texited"], 216)
+    const moveTo = vi.fn(async () => ["Moved"])
+    const url = await go(docker, "", { move: true, moveTo })
+    const run = docker.calls.find((c) => c.args[0] === "run")
+    expect(run).toBeDefined()
+    expect(named(run!.args)).toMatch(/^playground-db-[0-9a-zA-Z]{4}$/)
+    expect(moveTo).not.toHaveBeenCalled()
+    expect(readFileSync(envFile, "utf8")).toContain(url)
+  })
+
   test("a reused container's URL reads its password from docker inspect, not a fixed one", async () => {
     const docker = new FakeDocker("Starting", ["playground-db-x9Kq"], 216)
     const origRun = docker.run
