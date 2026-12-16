@@ -54,6 +54,25 @@ describe("the inbox routes", () => {
     expect((await answer({ origin: trusted() }, peer("::ffff:127.0.0.1"))).status).toBe(401)
     expect((await answer({ origin: trusted() }, peer("::1"))).status).toBe(401)
   })
+
+  test("an answer past its cap is refused with a message naming the field and its bound, which the card shows (#2970)", async () => {
+    const { invalidAnswer } = await import("../../../../../api/hono/src/routers/inbox")
+    const { answerInputSchema } = await import("../../../../../api/hono/src/lib/dashboard/inbox")
+    const source = await Bun.file(
+      join(import.meta.dir, "../../../../../api/hono/src/routers/inbox.ts"),
+    ).text()
+    expect(source).toContain('sValidator("json", answerInputSchema, invalidAnswer)')
+    // the route's validator hands its hook the schema's standard issues, as here
+    const check = async (body: object) => {
+      const result = await answerInputSchema["~standard"].validate(body)
+      return () =>
+        invalidAnswer(result.issues ? { error: result.issues, success: false } : { success: true })
+    }
+    expect(await check({ action: "approve", note: "x".repeat(3001) })).toThrow(
+      "note: Must be at most 3000 characters as sent, a line break or a quote counting twice",
+    )
+    expect(await check({ action: "approve", note: "x".repeat(3000) })).not.toThrow()
+  })
 })
 
 describe("scheduling an item", () => {
@@ -79,6 +98,35 @@ describe("scheduling an item", () => {
       (await schedule(JSON.stringify({ until: at }), { origin: trusted() }, peer("127.0.0.1")))
         .status,
     ).toBe(401)
+  })
+})
+
+describe("pinning an item (PG-3362)", () => {
+  test("is a write, guarded like an answer, and takes pinned alone", async () => {
+    const pin = (body: string, headers: Record<string, string>, server?: ReturnType<typeof peer>) =>
+      inboxRouter.request(
+        "http://127.0.0.1/0b9c6f1e-1111-4111-8111-000000000001/pin",
+        { body, headers: { "content-type": "application/json", ...headers }, method: "POST" },
+        server,
+      )
+    const body = JSON.stringify({ pinned: true })
+    expect((await pin(body, {}, peer("127.0.0.1"))).status).toBe(403)
+    expect((await pin(body, { origin: "http://evil.localhost" }, peer("127.0.0.1"))).status).toBe(
+      403,
+    )
+    expect((await pin(body, { origin: trusted() }, peer("192.168.1.20"))).status).toBe(403)
+    expect((await pin(body, { origin: trusted() })).status).toBe(403)
+    expect((await pin(body, { origin: trusted() }, peer("127.0.0.1"))).status).toBe(401)
+    // validation runs once the write guards pass, so an unauthenticated call stops at 401, not 400
+    expect(
+      (await pin(JSON.stringify({ pinned: "yes" }), { origin: trusted() }, peer("127.0.0.1")))
+        .status,
+    ).toBe(401)
+    const source = await Bun.file(
+      join(import.meta.dir, "../../../../../api/hono/src/routers/inbox.ts"),
+    ).text()
+    expect(source).toContain('sValidator("json", pinInputSchema, invalid)')
+    expect(source).toContain('by: "owner"')
   })
 })
 

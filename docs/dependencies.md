@@ -43,6 +43,12 @@ What the factory fetches from outside the lockfile runs at one known version, an
 - **Cost:** about 101 KB gzip with its own Shiki highlighter (measured on 1.6.2 with `bun build --minify`, React external), loaded through `next/dynamic` only when a patch opens, so no other page carries it; `tests/web/next/src/components/dashboard/viewer/patch-view.test.ts` fails when any other file imports it.
 - **Watch:** a fast-moving 1.x (17 publishes in the 90 days to 2 Nov 2026) under a caret range; a minor that changes `FileDiff`'s options or `parsePatchFiles` shows in that test and in the viewer's own fallback to text, which takes any render the package throws on.
 
+### `fast-check` (`^4.10.2`, root dev)
+
+- **What:** the property test runner behind the guards' generated spellings (`tests/scripts/hooks/refused-spellings.ts`, `.agents/testing.md`'s property test). MIT, from `dubzzz/fast-check`, with one dependency, `pure-rand`.
+- **Cost:** tests alone; nothing in a build or a bundle imports it.
+- **Watch:** a major that changes `fc.assert`, `fc.asyncProperty`, `fc.constantFrom` or the `seed` and `examples` parameters shows as a red refused-forms test.
+
 ### `next`: its agent upgrade stop is off (web)
 
 - **What:** `web/next/next.config.ts` sets `experimental.agentUpgrade: false`. Left at its default, `'security'`, `next build` in an agent session stops with `SecurityFatalError` whenever npm's advisory feed lists the installed Next. It skips the stop with no agent and no TTY, so CI stays green while every session's pre-commit build stops, as it did on 16 Nov 2026 for about 90 minutes at 16.4.3 ([GHSA-mfr8-8qww-v76h](https://github.com/advisories/GHSA-mfr8-8qww-v76h)).
@@ -50,6 +56,13 @@ What the factory fetches from outside the lockfile runs at one known version, an
 - **Watch:** `tests/web/next/next.config.test.ts` fails when a ZeroStarter sync or a Next upgrade drops the key, and when an env schema or `turbo.json` passes `__NEXT_AGENT_UPGRADE`, which Next reads ahead of the config, to a build.
 
 ## Active overrides
+
+### `css-what` → `^8.1.0`
+
+- **Advisory:** [GHSA-4x64-245j-54h4](https://github.com/advisories/GHSA-4x64-245j-54h4) (moderate): selectors accept and re-emit raw CSS structural delimiters; affects `>=3.0.0 <8.1.0`. And [GHSA-2xp8-p559-r942](https://github.com/advisories/GHSA-2xp8-p559-r942) and [GHSA-9j36-46c5-8qff](https://github.com/advisories/GHSA-9j36-46c5-8qff) (moderate): deeply nested selectors overflow the call stack in `parse()` and `stringify()`; affect `<8.1.0`.
+- **Why an override:** `svgo@4.1.0`, the latest, declares `css-what ^7.0.0` and `css-select ^6.0.0`, and `css-select@6.0.0` declares `css-what ^7.0.0` too; `css-select@7.0.0`, the latest, moves to `css-what ^8.0.0`, but `svgo`'s `^6.0.0` keeps it out, so neither `bun update` nor a parent bump reaches `8.1.0`.
+- **Risk:** low. `css-what` 8's one breaking change is ESM-only, and `svgo` and `css-select` load it as ESM: the one caller here is `packages/scripts/src/compress-images.ts`, a Bun script on the repo's own SVGs, never untrusted input.
+- **Exit criteria:** remove once the `svgo` and `css-select` in the tree declare a `css-what` range that resolves `>=8.1.0` on its own.
 
 ### `seroval` → `^1.6.8`
 
@@ -87,13 +100,6 @@ Every audit gate fails on a moderate advisory or worse. An advisory that no upda
 - **Why an ignore:** the tree's `esbuild@0.18.20` comes only through `drizzle-kit@0.31.11` (the latest) > `@esbuild-kit/esm-loader@2.6.5` > `@esbuild-kit/core-utils@3.3.2`, which pins `esbuild ~0.18.20` and is deprecated with no later release. An override by name would also move the tree's other copies (`0.25.12` and `0.28.2`) to one range, across esbuild's breaking releases for `fumadocs-mdx` and `tsdown`'s `tsx`.
 - **Risk:** negligible. The copy loads `packages/db`'s config for the `drizzle-kit` CLI (`bun run db:generate`, `db:migrate`, `db:studio`), a dev dependency that only transforms code and never starts esbuild's server; nothing the api bundle or the web app ships imports it.
 - **Exit criteria:** drop the ignore once a `drizzle-kit` past `0.31.11` drops `@esbuild-kit/esm-loader` (it declares `^2.5.5`, and `2.6.5`, the latest, holds `@esbuild-kit/core-utils@3.3.2` and its `esbuild ~0.18.20`), or the tree resolves no `esbuild` below `0.25.0`.
-
-### `minimatch` ([GHSA-g3hv-75wg-m249](https://github.com/advisories/GHSA-g3hv-75wg-m249))
-
-- **Advisory:** moderate: denial of service through glob-part amplification in a crafted pattern. Affects `minimatch >=7.0.0 <11.0.1`; patched in `11.0.1`.
-- **Why an ignore:** the tree's `minimatch@10.2.6` comes only through `@ts-morph/common`, at `0.29.0` under `ts-morph@28.0.0` (the latest) and `0.27.0` under `shadcn@4.22.1`'s `ts-morph ^26` (`4.23.0`, the latest, declares the same); both declare `minimatch ^10.0.1`, so the fix is a major away and an override would cross it under them.
-- **Risk:** negligible. `ts-morph` runs only in dev tooling: `packages/scripts/src/shadcn-customize.ts` and the `shadcn` CLI behind `bun run shadcn:update`, each on the repo's own fixed globs, never a pattern from untrusted input.
-- **Exit criteria:** drop the ignore once a `@ts-morph/common` past `0.29.0` (reached by `ts-morph` past `28.0.0`, and by a `shadcn` past `4.23.0`, whose `ts-morph ^26` holds `0.27.0`) declares a `minimatch` range that resolves `>=11.0.1`, or the tree resolves no `minimatch` below it.
 
 ## Retired overrides
 

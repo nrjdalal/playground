@@ -52,15 +52,19 @@ describe("code-review-loop keeps its reviewer for the merge (#1067)", () => {
     expect(await page()).toContain("stays up after its 5/5")
   })
 
-  test("a PR its lead holds keeps no waiter until the lead's resume word, and a ship's freeze is no hold (#2343)", async () => {
+  test("a PR its lead names a full hold keeps no waiter until the lead's resume word, and any other held line holds the merge alone (#2343)", async () => {
     const [step, done] = (
       (await skill()).match(/^8\. \*\*Report and wait\.\*\*.*$/m)?.[0] ?? ""
     ).split("**Done when**")
     expect(step).toContain("stop its waiter with `TaskStop`")
     expect(step).toContain("that lead's resume word")
     expect(step).toContain("a ship's freeze")
-    expect(done ?? "").toContain("on a PR its lead holds, stopped until the lead's resume word")
-    expect(await page()).toContain("stops its waiter while its lead holds the PR")
+    expect(done ?? "").toContain(
+      "on a PR its lead names a full hold, stopped until the lead's resume word",
+    )
+    expect(await page()).toContain(
+      "stops its waiter while its lead names the PR's hold a full hold",
+    )
   })
 
   test("a moved canary touching the PR's files gets its touched tests run on a local merge", async () => {
@@ -159,13 +163,13 @@ describe("code-review-loop keeps its reviewer for the merge (#1067)", () => {
     expect(await page()).toContain("A waiter starts from the main checkout")
   })
 
-  test("green CI at the head stands in for check-types, but not for a file packages/scripts imports from outside it (#166)", async () => {
+  test("green CI at the head stands in for check-types, but not for a file packages/scripts imports from outside it that turbo's check-types inputs leave out (#166, PG-3648)", async () => {
     const last = (await skill()).split("## The last 5/5")[1]?.split("\n## ")[0] ?? ""
     expect(last).toContain(
       "CI stands in (below) for check-types on the same two conditions as for the touched tests",
     )
     expect(last).toContain(
-      "The local run stays when the diff changes a file outside `packages/scripts` that one of its sources imports by relative path",
+      "is missing from `turbo.json`'s `@packages/scripts#check-types` inputs, which `tests/turbo.test.ts` already fails on",
     )
     expect(last.split("**Done when**")[1] ?? "").toContain(
       "check-types ran green or CI stood in for it",
@@ -252,21 +256,24 @@ describe("code-review-loop keeps its reviewer for the merge (#1067)", () => {
 describe("code-review-loop's touched tests come from the diff (#1104, #1525)", () => {
   test("one definition runs state.ts touched-tests and names its four rules", async () => {
     const text = await skill()
-    expect(text.match(/\*\*The touched tests\*\*/g)?.length).toBe(1)
-    const rule = text.split("**The touched tests**")[1]?.split("**Done when** every test")[0] ?? ""
+    expect(text.match(/\*\*The touched tests\*\* /g)?.length).toBe(1)
+    const rule = text.split("**The touched tests** ")[1]?.split("**Done when** every test")[0] ?? ""
     expect(rule).toContain("come from the diff")
     expect(rule).toContain("state.ts touched-tests <clone> <merge base> <head>")
     expect(rule).toContain(
       "state.ts touched-tests <clone> <merge base> <head> > <scratch>/touched.txt",
     )
-    expect(rule).toContain("in a TypeScript repo, the file holds at least one path")
-    expect(rule).toContain("A Python repo's list can be empty with nothing wrong")
-    expect(rule).toContain("grep -l <dotted name> -- tests")
+    expect(rule).toContain("it exits 0 and the file holds at least one path")
+    expect(rule).toContain("Another repo's list can be empty with nothing wrong")
+    expect(rule).toContain(
+      "a Python repo's holds each test that imports a changed module by its dotted name",
+    )
+    expect(rule).toContain("An empty list in a repo that has tests means the whole suite")
     expect(rule).toContain("xargs ~/.playground/ops/run-slot.sh")
     expect(rule).toContain("test:file < <scratch>/touched.txt")
     expect(rule).not.toContain("| xargs")
     expect(rule).toContain("the source's extension swapped for `.test.ts` or `.test.tsx`")
-    expect(rule).toContain("`readdirSync` or `readdir(`")
+    expect(rule).toContain("`readdirSync`, `readdir(` or `scanImports(`")
     expect(rule).toContain(
       "a `git grep` (in a shell line or as argv, wrapped across lines or after an option like `-C`: `GIT_GREP` in the script)",
     )
@@ -358,7 +365,7 @@ describe("a diff that loosens a guard is reviewed by a refusal table (PG-439)", 
       "Each row canary refuses stays refused at the head, or its source file's `allowed` list names it",
     )
     expect(line).toContain(
-      "the fixture's other rows stand through `tests/scripts/hooks/refused-forms.test.ts`'s pass count at canary and at the head",
+      "the fixture's other rows stand through `tests/scripts/hooks/refused-forms/`'s pass count at canary and at the head",
     )
     expect(line).toContain("each bypass the review finds that canary refuses")
     expect(line).toContain("blocking finding")
@@ -439,14 +446,28 @@ describe("code-review-loop's round 1 greps each changed term", () => {
 })
 
 describe("code-review-loop keeps its clone at the head and asks the lead on a trust-widening nit", () => {
-  test("step 4's sub-agents leave the clone as it stands, and its Done when checks HEAD after they return (#1624)", async () => {
+  test("step 4's sub-agent prompts carry the slots and signal rules and a scratch folder inside the reviewer's, and its Done when checks them (#3222, #3244)", async () => {
     const [step, done] = await part("Fresh read")
-    expect(step).toContain("with no merge, checkout or reset there")
-    expect(step).toContain("17 of `canary`'s files")
-    expect(done ?? "").toContain(
-      "`git -C <clone> rev-parse HEAD` printed the head after every `code-review` call",
+    expect(step).toContain("Their prompts also carry the **slots** and **signal** rules")
+    expect(step).toContain(
+      "`~/.playground/ops/run-slot.sh <your name> --`, or else reasons about the code without running it",
     )
-    expect(await page()).toContain("They leave the review clone as it stands")
+    expect(step).toContain("`~/.playground/scratch/<your name>/std/` or `spec/`")
+    expect(done ?? "").toContain(
+      "carried the **slots** and **signal** rules with its scratch folder",
+    )
+    expect(await page()).toContain("Their prompts carry the slots and signal rules too")
+  })
+
+  test("step 4's sub-agents read the PR pinned to the head's sha, never the clone's working files, and its Done when checks each prompt pinned them (#1624, #i1069)", async () => {
+    const [step, done] = await part("Fresh read")
+    expect(step).toContain("git's object reads pinned to the head's sha alone")
+    expect(step).toContain("never the clone's working files")
+    expect(step).toContain("17 of `canary`'s files")
+    expect(done ?? "").toContain("every sub-agent prompt pinned its reads to the head's sha")
+    expect(await page()).toContain(
+      "They read the PR through git's object reads pinned to the head's sha, never the clone's working files",
+    )
   })
 
   test("step 6 sends a trust-widening nit to the lead before the 5/5, and The last 5/5 points to it (#1613)", async () => {
@@ -469,7 +490,7 @@ describe("code-review-loop checks its own fixes and a repo scanner's landing (PG
   test("step 5 runs the checks a patch's files call for before posting it with the results (R11.1: #61, #186, #212, #246)", async () => {
     const step = (await skill()).match(/^5\. \*\*Hand small fixes over\.\*\*.*$/m)?.[0] ?? ""
     expect(step).toContain(
-      "a wording you suggest in a finding included, and run the checks its files call for (`bun run docs:wrap --check` on a wrapped doc, `bun run test:file tests/packages/scripts/src/trace-count/count.test.ts` and `scripts/check-em-dashes.sh` on any doc, the test that pins the wording, `bun run test:file` on the file's mirrored test",
+      "a wording you suggest in a finding included, since a patch checked on part of a file can fail on the whole one, and run the checks its files call for (`bun run docs:wrap --check` on a wrapped doc, `bun run test:file tests/packages/scripts/src/trace-count/count.test.ts` and `scripts/check-em-dashes.sh` on any doc, the test that pins the wording, `bun run test:file` on the file's mirrored test",
     )
     expect(step).toContain(
       "check the patch applies at the PR's head with `git -C <clone> apply --check <scratch>/fix.patch`, and post the saved `fix.patch` as a `diff` block, unedited: the file appended verbatim to the verdict's body file between the fence lines (`cat <scratch>/fix.patch >> <body file>`) rather than retyped, every context line kept so `git apply` takes the block as it stands, or the wording, with those results in the verdict",
@@ -645,7 +666,8 @@ describe("code-review-loop runs the touched tests as the sandbox and the repo al
     const text = await last()
     const line = text.split("\n").find((l) => l.startsWith("**The whole suite**")) ?? ""
     expect(line).toContain("a change to the root `package.json` or `bun.lock`")
-    expect(line).toContain("chunks of 200 files per `bun run test:file` call")
+    expect(line).toContain("`state.ts merge` runs it in chunks of 200 files a call itself")
+    expect(line).toContain("200 files per `bun run test:file` call")
     expect(line).toContain("1200 s deadline")
     expect(line).toContain("CI's green run does not stand in for it")
   })
@@ -675,5 +697,44 @@ describe("code-review-loop runs the touched tests as the sandbox and the repo al
     )
     expect(text).toContain("`jq -r '.content.files[\"<path>\"]'`")
     expect(text).not.toContain("playground ext export")
+  })
+})
+
+// #3069: a round whose head brought in a dependency runs the clone's install again, else the merge check reads the missing package as the PR's red
+describe("code-review-loop installs its clone again after a dependency change (#3069)", () => {
+  test("step 1 runs the install again before step 2 when the head changed bun.lock, a package.json or a pnpm-lock.yaml, and its Done when checks it (#3078)", async () => {
+    const recover = (await skill()).match(/^1\. \*\*Recover\.\*\*.*$/m)?.[0] ?? ""
+    const [steps, done] = recover.split("**Done when**")
+    expect(steps).toContain(
+      "`git -C <clone> diff --name-only <the head of the clone's last install> <head> -- bun.lock '*package.json' '*pnpm-lock.yaml'`",
+    )
+    expect(steps).toContain(
+      "run the install line above again through run-slot and let it end before step 2",
+    )
+    expect(done ?? "").toContain(
+      "on a later round whose head changed `bun.lock`, a `package.json` or a `pnpm-lock.yaml` since the clone's last install, that install ran again and ended",
+    )
+    expect(await page()).toContain(
+      "A clone whose head changed `bun.lock`, a `package.json` or a `pnpm-lock.yaml` since its last install runs that install again before the check",
+    )
+  })
+})
+
+describe("code-review-loop's last 5/5 installs a pnpm repo's merge again after a lockfile change (#3091)", () => {
+  test("the merge install names the pnpm install line for a pnpm-lock.yaml or package.json change", async () => {
+    const last = (await skill()).split("## The last 5/5")[1]?.split("\n## ")[0] ?? ""
+    expect(last).toContain(
+      "or, in a pnpm repo, `~/.playground/ops/run-slot.sh <your session name> -- /usr/bin/env -C <clone>/<pkg> pnpm install --frozen-lockfile` when it changed `pnpm-lock.yaml` or a `package.json`",
+    )
+  })
+})
+
+describe("code-review-loop's last 5/5 runs its bun install through run-slot (#3097)", () => {
+  test("the merge install's bun half carries the run-slot wrapper no-unslotted-run asks for", async () => {
+    const last = (await skill()).split("## The last 5/5")[1]?.split("\n## ")[0] ?? ""
+    expect(last).toContain(
+      "Then `~/.playground/ops/run-slot.sh <your session name> -- bun install --ignore-scripts --cwd <clone>` when the merge changed `package.json` or `bun.lock`",
+    )
+    expect(last).not.toContain("Then `bun install")
   })
 })

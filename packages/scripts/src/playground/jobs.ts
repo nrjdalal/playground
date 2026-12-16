@@ -83,6 +83,10 @@ const installScripts = async (
   return changed
 }
 
+// installScripts for every org, run by ext-sync after its pull, so a job run from its ops/<key>/ copy restarts on the pulled revision with no render pass; the paths it wrote.
+export const installOrgScripts = (data: string, err: (line: string) => void): Promise<string[]> =>
+  installScripts(data, orgScripts(data, loginOf(data)), err)
+
 type Run = (args: string[]) => Promise<{ code: number; out: string }>
 
 // On macOS the folder launchd loads each agent from at login (HOME's LaunchAgents), its gui domain's uid and the launchctl that loads into it; on Linux the folder systemd reads user units from (HOME's .config/systemd/user), systemctl --user, and loginctl with the user's uid, which keeps the user's units running with no one logged in. A test fakes each.

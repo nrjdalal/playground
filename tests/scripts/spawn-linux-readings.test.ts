@@ -1,7 +1,10 @@
 import { describe, expect, setDefaultTimeout, test } from "bun:test"
+import { chmodSync, mkdtempSync, writeFileSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
 
 import { procDir, type Proc } from "./fixtures/proc"
-import { capacityLog, placing, spawn } from "./spawn-fake"
+import { bin, capacityLog, placing, spawn } from "./spawn-fake"
 
 // Every case runs spawn.sh, which starts fake processes and waits on them; one took 19.9s on the loaded runner box, so each gets twice that.
 setDefaultTimeout(40_000)
@@ -12,6 +15,31 @@ const linux = (proc: Proc = {}, omit: string[] = [], later: string[][] = []) => 
   PLAYGROUND_PROC: procDir(proc, omit, later),
 })
 const worker = ["worker", "worker-brave-otter", "b.md"]
+// A slow runner's clock as run-slot sees it (#3607): inside run-slot alone (RUN_SLOT_OPS set), each `date +%s` reads 20 s later than the last, so every gauges() look on a real stamp finds its 10 s cache stale and reads /proc again, which quietRoom's stamp keeps from the cases that seed it; every other date call is the real one.
+const jumps = mkdtempSync(join(tmpdir(), "date-jumps-"))
+writeFileSync(
+  join(jumps, "date"),
+  `#!/bin/bash
+if [ -n "$RUN_SLOT_OPS" ] && [ "$*" = "+%s" ]; then
+  n=$(( $(cat "$HOME/date.jumps" 2>/dev/null || echo 0) + 1 ))
+  echo "$n" > "$HOME/date.jumps"
+  echo $(( $(/bin/date +%s) + 20 * n ))
+  exit 0
+fi
+exec /bin/date "$@"
+`,
+)
+chmodSync(join(jumps, "date"), 0o755)
+// run-slot's gauges cache stamped in 2100, so a fresh worker's room reads it on every look, however its clock runs, and takes none of the fed /proc reads: each `later` move goes to the gate's three swap-in seconds alone (#3607)
+const quietRoom = (home: string) =>
+  writeFileSync(join(home, ".playground", "ops", "run-slot.gauges"), "4102444800 60 0 - - 0 60\n")
+const CLOCKS = [
+  ["a steady clock", {}],
+  [
+    "a clock that jumps 20 s a read, as a slow runner's",
+    { PATH: `${jumps}:${bin}:${process.env.PATH}` },
+  ],
+] as const
 const glm = [...worker, "--backend", "glm"]
 
 describe("on Linux the capacity gate reads /proc", () => {
@@ -37,7 +65,7 @@ describe("on Linux the capacity gate reads /proc", () => {
     expect(r.code).not.toBe(0)
     expect(placing(r)).toEqual([])
     expect(r.err).toContain(
-      "the load gate holds it: max(load1, load5) is 20.00 and 0 started in the last 5 minutes, at or over",
+      "the load gate holds it: max(load1, load5) is 20.00 (load1 1.25, load5 20.00) and 0 started in the last 5 minutes, at or over",
     )
     expect(r.err).toContain("the 20 cores")
   })
@@ -62,34 +90,50 @@ describe("on Linux the capacity gate reads /proc", () => {
     expect(r.err).toContain("the memory gate holds it: free is 7% (/proc/meminfo), 8% is the floor")
   })
 
-  // a fresh worker's start reads run-slot's room first, whose gauges take the first two second reads, then the gate's three
-  test("pswpin's rise at 150 a second holds a fresh worker start", async () => {
-    const r = await spawn(
-      worker,
-      [],
-      linux(
-        { free: 62, swapins: 150 },
+  // a fresh worker's start reads run-slot's room first, from its gauges cache (quietRoom), so the gate's three swap-in seconds take every fed read
+  test.each(CLOCKS)(
+    "pswpin's rise at 150 a second holds a fresh worker start, on %s",
+    async (_, clock) => {
+      const r = await spawn(
+        worker,
         [],
-        [["stat"], ["vmstat"], ["vmstat"], ["vmstat"], ["vmstat"]],
-      ),
-    )
-    expect(r.code).not.toBe(0)
-    expect(r.err).toContain(
-      "the memory gate holds it: swap-ins are 150/s (/proc/vmstat), 100/s is the line, while free reads 62% (/proc/meminfo), which counts compressible pages",
-    )
-  })
+        {
+          ...linux({ free: 62, swapins: 150 }, [], [["vmstat"], ["vmstat"], ["vmstat"]]),
+          ...clock,
+        },
+        undefined,
+        undefined,
+        quietRoom,
+      )
+      expect(r.code).not.toBe(0)
+      expect(r.err).toContain(
+        "the memory gate holds it: swap-ins are 150/s (/proc/vmstat), 100/s is the line, while free reads 62% (/proc/meminfo), which counts compressible pages",
+      )
+    },
+  )
 
-  // a GLM worker reads run-slot's room first too, whose gauges take the first two second reads (its swap-ins at 0), then the gate's three
-  test.each([
-    ["a start on one second at 8403, then seconds at 5, passes, reading 5", [0, 8403, 5, 5], 5],
-    ["two of the three seconds over 100 refuse, reading 150", [0, 150, 8403, 120], 150],
-  ])(
-    "PG-2659 a GLM start takes pswpin's median rise over 3 seconds: %s",
-    async (_, swapins, median) => {
+  // a GLM worker reads run-slot's room first too, from its gauges cache (quietRoom), so the gate's three swap-in seconds take every fed read
+  const glmCases: [string, number[], number][] = [
+    ["a start on one second at 8403, then seconds at 5, passes, reading 5", [8403, 5, 5], 5],
+    ["two of the three seconds over 100 refuse, reading 150", [150, 8403, 120], 150],
+  ]
+  test.each(
+    CLOCKS.flatMap(([clockName, clock]) =>
+      glmCases.map(([name, swapins, median]) => [name, clockName, swapins, median, clock] as const),
+    ),
+  )(
+    "PG-2659 a GLM start takes pswpin's median rise over 3 seconds: %s, on %s",
+    async (_, __, swapins, median, clock) => {
       const r = await spawn(
         glm,
         [],
-        linux({ swapins }, [], [["stat"], ["vmstat"], ["vmstat"], ["vmstat"], ["vmstat"]]),
+        {
+          ...linux({ swapins }, [], [["vmstat"], ["vmstat"], ["vmstat"]]),
+          ...clock,
+        },
+        undefined,
+        undefined,
+        quietRoom,
       )
       expect(r.code === 0, r.err).toBe(median < 100)
       expect(capacityLog(r).at(-1).readings.swapins).toBe(median)
@@ -169,5 +213,9 @@ test("a start with PLAYGROUND_PROC set outside the test runner never reads its t
     TEST_SANDBOX_HOME: "",
   })
   expect(r.err).not.toContain("free is 3% (/proc/meminfo)")
-  expect(capacityLog(r).at(-1).readings.load5).not.toBe(7.75)
+  // load1 and load5 are each the real reading, the gate's max under load_gate (#3665); none of them reads the planted text
+  const { load1, load5, load_gate } = capacityLog(r).at(-1).readings
+  for (const reading of [load1, load5, load_gate]) expect(reading).toBeNumber()
+  expect([load1, load5, load_gate]).not.toContain(7.25)
+  expect([load1, load5, load_gate]).not.toContain(7.75)
 })

@@ -1,8 +1,16 @@
 import { describe, expect, test } from "bun:test"
-import { existsSync, mkdirSync, mkdtempSync, realpathSync, writeFileSync } from "node:fs"
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  realpathSync,
+  writeFileSync,
+} from "node:fs"
 import { tmpdir } from "node:os"
-import { join } from "node:path"
+import { basename, dirname, join } from "node:path"
 
+import { readSides } from "../../../../packages/scripts/src/ops-session-resume/sides"
 import type { RmDeps } from "../../../../packages/scripts/src/playground/rm"
 import {
   type CleanupDeps,
@@ -18,6 +26,7 @@ import {
   endOne,
   LEADS_WORKTREE,
   reportArgv,
+  finishedAt,
   finishedOf,
   leftoversOf,
   procHoldersOf,
@@ -32,6 +41,7 @@ import type {
   PrState,
   RegistryEntry,
 } from "../../../../scripts/ops/optimizer/idle_sessions"
+import { policyPass } from "../../../packages/scripts/src/ops-session-resume/policy-pass"
 
 const NOW = 1_760_700_000
 const URL = "https://github.com/o/r/pull/2110"
@@ -210,7 +220,11 @@ describe("sweep: ops-tick ends what the detector flags", () => {
   })
 
   test("a reviewer idle 30+ minutes on a scored head ends with its resume named and its worktrees left for that resume; a tester does not", async () => {
-    const scored: PrState = { head: "abc1234567", state: "open", verdicts: ["abc1234"] }
+    const scored: PrState = {
+      head: "abc1234567",
+      state: "open",
+      verdicts: [{ at: "abc1234", gate: "review" }],
+    }
     const cleaned: string[] = []
     const { closed, deps } = fakes({
       cleanup: async (target) => (cleaned.push(target.name), [`removed /wt/${target.name}`]),
@@ -234,7 +248,7 @@ describe("sweep: ops-tick ends what the detector flags", () => {
     expect(closed).toEqual(["k8wjf3-reviewer"])
     expect(cleaned).toEqual([])
     const text =
-      "Ended k8wjf3-reviewer: checker-nothing (head scored); resume it on the next push: scripts/spawn.sh resume k8wjf3-reviewer <dir> --force --pr <PR url>"
+      "Ended k8wjf3-reviewer: checker-nothing (head scored); resume it on the next push (no resume record, so fill in its folder and session id): scripts/spawn.sh resume k8wjf3-reviewer <dir> <session id> --force --pr <PR url>"
     expect(lines).toEqual([
       { text, to: "builder" },
       { text, to: "k8wjf3-worker" },
@@ -242,7 +256,8 @@ describe("sweep: ops-tick ends what the detector flags", () => {
   })
 
   // PG-2228: the hint keeps the account the session runs on, read from its resume record before the close, since a resume rewrites it.
-  describe("an idle reviewer's resume hint names the account its resume record holds", () => {
+  // #3020: and the folder and session id the record's exec line names, so the resume runs where the session ran.
+  describe("an idle reviewer's resume hint names the account, folder and session id its resume record holds", () => {
     const NAME = "m4tq7x-reviewer"
     const target: Target = {
       kind: "reviewer",
@@ -252,22 +267,27 @@ describe("sweep: ops-tick ends what the detector flags", () => {
       worker: "m4tq7x-worker",
     }
     const head = "#!/bin/bash\n# server: playground\n"
-    const exec = `exec /m/scripts/spawn.sh resume ${NAME} /wt 1111`
-    const hint = (account: string) =>
-      `Ended ${NAME}: checker-nothing (head scored); resume it on the next push: scripts/spawn.sh resume ${NAME} <dir> --force --pr ${URL}${account}`
+    const SID = "0b6f2c4e-1d3a-4f5b-8c7d-9e0a1b2c3d4e"
+    const exec = `exec /m/scripts/spawn.sh resume ${NAME} /m ${SID}`
+    const hint = (account: string, at = `/m ${SID}`, note = "") =>
+      `Ended ${NAME}: checker-nothing (head scored); resume it on the next push${note}: scripts/spawn.sh resume ${NAME} ${at} --force --pr ${URL}${account}`
     const end = async (record: string | null) => {
       const resumeDir = realpathSync(mkdtempSync(join(tmpdir(), "auto-end-resume-")))
       const path = join(resumeDir, `${NAME}.sh`)
       if (record !== null) writeFileSync(path, record)
       const { deps } = fakes({
-        close: async () => (writeFileSync(path, `${head}${exec}\n`), { ok: true, out: "" }),
+        close: async () => (
+          writeFileSync(path, `${head}exec /m/scripts/spawn.sh resume ${NAME} /wt 1111\n`),
+          { ok: true, out: "" }
+        ),
         resumeDir,
       })
-      return (await endOne(target, "checker-nothing (head scored)", deps)).map((l) => l.text)
+      const lines = (await endOne(target, "checker-nothing (head scored)", deps)).map((l) => l.text)
+      return { lines, path }
     }
 
     test("an account line, a gate's pick included, is read before the close rewrites the record", async () => {
-      const lines = await end(
+      const { lines } = await end(
         `${head}# account: seat-b@example.test\n${exec} --model claude-opus-5-5\n`,
       )
       expect(lines).toEqual([
@@ -276,17 +296,77 @@ describe("sweep: ops-tick ends what the detector flags", () => {
       ])
     })
 
+    test("a resume line for a reviewer whose record names the first account prints the workers' side ops-session-resume read", async () => {
+      const resumeDir = realpathSync(mkdtempSync(join(tmpdir(), "auto-end-resume-")))
+      writeFileSync(
+        join(resumeDir, `${NAME}.sh`),
+        `${head}# account: seat-a@example.test\n${exec}\n`,
+      )
+      const { deps } = fakes({ resumeDir, side: async () => "seat-b@example.test" })
+      const lines = (await endOne(target, "checker-nothing (head scored)", deps)).map((l) => l.text)
+      expect(lines).toEqual([
+        hint(" --account seat-b@example.test"),
+        hint(" --account seat-b@example.test"),
+      ])
+    })
+
+    // PG-3652: under a start policy the pass writes the policy's account as the workers' side, so the line names it over the side the last pass kept
+    test("a resume line under a start policy for the first account names the first, over a kept side on the second", async () => {
+      const resumeDir = realpathSync(mkdtempSync(join(tmpdir(), "auto-end-resume-")))
+      writeFileSync(
+        join(resumeDir, `${NAME}.sh`),
+        `${head}# account: seat-b@example.test\n${exec}\n`,
+      )
+      const { dir } = await policyPass(
+        ["seat-a@example.test", "seat-b@example.test"],
+        "seat-a@example.test",
+        "seat-b@example.test",
+      )
+      const { deps } = fakes({
+        resumeDir,
+        side: async () => (await readSides(join(dir, "ops")))?.workers,
+      })
+      const lines = (await endOne(target, "checker-nothing (head scored)", deps)).map((l) => l.text)
+      expect(lines).toEqual([
+        hint(" --account seat-a@example.test"),
+        hint(" --account seat-a@example.test"),
+      ])
+    })
+
     test("with no account line, the exec line's --account, as an own login's record holds it", async () => {
-      const lines = await end(`${head}${exec} --account seat-c@example.test\n`)
+      const { lines } = await end(`${head}${exec} --account seat-c@example.test\n`)
       expect(lines).toEqual([
         hint(" --account seat-c@example.test"),
         hint(" --account seat-c@example.test"),
       ])
     })
 
-    test("a record naming no account, or none at all, keeps today's hint", async () => {
-      expect(await end(`${head}${exec}\n`)).toEqual([hint(""), hint("")])
-      expect(await end(null)).toEqual([hint(""), hint("")])
+    test("a record naming no account keeps its folder and session id, as spawn.sh quoted them", async () => {
+      expect((await end(`${head}${exec}\n`)).lines).toEqual([hint(""), hint("")])
+      const spaced = `/m/my\\ repo ${SID}`
+      expect(
+        (await end(`${head}exec /m/scripts/spawn.sh resume ${NAME} ${spaced} --pr ${URL}\n`)).lines,
+      ).toEqual([hint("", spaced), hint("", spaced)])
+    })
+
+    test("with no resume record, the hint keeps its placeholders and names the missing record", async () => {
+      const { lines, path } = await end(null)
+      const missing = hint(
+        "",
+        "<dir> <session id>",
+        ` (no resume record at ${path}, so fill in its folder and session id)`,
+      )
+      expect(lines).toEqual([missing, missing])
+    })
+
+    test("a record whose exec line names no folder keeps its placeholders and says so", async () => {
+      const { lines, path } = await end(`${head}# account: seat-b@example.test\n`)
+      const unnamed = hint(
+        " --account seat-b@example.test",
+        "<dir> <session id>",
+        ` (its resume record at ${path} names no folder, so fill in its folder and session id)`,
+      )
+      expect(lines).toEqual([unnamed, unnamed])
     })
   })
 
@@ -480,6 +560,106 @@ describe("sweep: ops-tick ends what the detector flags", () => {
         to: "builder",
       },
     ])
+  })
+})
+
+// PG-3499: while spawn.sh's gate refuses worker starts, a done worker is kept for the next lane, for 30 minutes from its last merge
+describe("sweep: a done worker is kept while worker starts are refused", () => {
+  const capacity = (rows: (object | string)[]) => {
+    const path = join(mkdtempSync(join(tmpdir(), "auto-end-capacity-")), "capacity.jsonl")
+    writeFileSync(path, rows.map((r) => (typeof r === "string" ? r : JSON.stringify(r))).join("\n"))
+    return path
+  }
+  const refused = (at: string, session: string) => ({
+    at,
+    detail: "max(load1, load5) is 30 and 0 started in the last 5 minutes, at or over 24.",
+    gate: "load",
+    session,
+    verdict: "refused",
+  })
+  const sweepDone = (mergedAt: string, capacityLog: string) => {
+    const made = fakes({ capacityLog })
+    const lines = sweep(
+      input({
+        prState: async (url) => (url === URL ? { ...MERGED, mergedAt } : null),
+        roster: { "r3fz5k-worker": { kind: "worker", name: "r3fz5k-worker", pr: URL } },
+        sessions: { "r3fz5k-worker": live("r3fz5k-worker") },
+        workerPrs: async (name) => (name === "r3fz5k-worker" ? [URL] : []),
+      }),
+      made.deps,
+    )
+    return { ...made, lines }
+  }
+
+  test("kept with the lead's line while a worker start was refused in the last 15 minutes", async () => {
+    const log = capacity([
+      refused("2025-10-17T11:00:00Z", "b2c3d4-worker"),
+      refused("2025-10-17T11:15:00Z", "f5g6h7-worker"),
+      { at: "2025-10-17T11:16:00Z", gate: "load", session: "j8k9m2-worker", verdict: "pass" },
+    ])
+    const { closed, lines, reported } = sweepDone("2025-10-17T11:10:00Z", log)
+    expect(await lines).toEqual([
+      {
+        text: "Kept r3fz5k-worker: worker-prs-done (merged), #2110 merged as daaac8e; spawn.sh refuses worker starts, so it waits for the next lane until 2025-10-17T11:40:00Z; reassign it or end it",
+        to: "builder",
+      },
+    ])
+    expect([closed, reported]).toEqual([[], []])
+  })
+
+  test("ended when no worker start was refused in the last 15 minutes: an older one, a checker's and a pass keep nothing", async () => {
+    const log = capacity([
+      refused("2025-10-17T11:04:59Z", "b2c3d4-worker"),
+      refused("2025-10-17T11:15:00Z", "k3m9px-reviewer"),
+      { at: "2025-10-17T11:16:00Z", gate: "load", session: "j8k9m2-worker", verdict: "pass" },
+      "not json",
+    ])
+    const { closed, lines } = sweepDone("2025-10-17T11:10:00Z", log)
+    expect(await lines).toEqual([
+      {
+        text: "Ended r3fz5k-worker: worker-prs-done (merged), #2110 merged as daaac8e",
+        to: "builder",
+      },
+    ])
+    expect(closed).toEqual(["r3fz5k-worker"])
+  })
+
+  test("ended once 30 minutes have passed since its last merge, a fresh refusal or not", async () => {
+    const log = capacity([refused("2025-10-17T11:15:00Z", "f5g6h7-worker")])
+    const { closed, lines } = sweepDone("2025-10-17T10:50:00Z", log)
+    expect(await lines).toEqual([
+      {
+        text: "Ended r3fz5k-worker: worker-prs-done (merged), #2110 merged as daaac8e",
+        to: "builder",
+      },
+    ])
+    expect(closed).toEqual(["r3fz5k-worker"])
+  })
+
+  test("endMerged leaves the merged PR's worker to the sweep while a worker start was refused, and still ends its reviewer", async () => {
+    const roster = {
+      "r3fz5k-reviewer": {
+        kind: "reviewer",
+        name: "r3fz5k-reviewer",
+        pr: URL,
+        worker: "r3fz5k-worker",
+      },
+      "r3fz5k-worker": { kind: "worker", name: "r3fz5k-worker", pr: URL },
+    }
+    const sessions = {
+      "r3fz5k-reviewer": live("r3fz5k-reviewer"),
+      "r3fz5k-worker": live("r3fz5k-worker"),
+    }
+    const fresh = fakes({
+      capacityLog: capacity([refused("2025-10-17T11:15:00Z", "f5g6h7-worker")]),
+    })
+    await endMerged(URL, "daaac8e0000", input({ roster, sessions }), fresh.deps)
+    expect(fresh.closed).toEqual(["r3fz5k-reviewer"])
+    const stale = fakes({
+      capacityLog: capacity([refused("2025-10-17T11:04:59Z", "f5g6h7-worker")]),
+    })
+    await endMerged(URL, "daaac8e0000", input({ roster, sessions }), stale.deps)
+    expect(stale.closed).toEqual(["r3fz5k-reviewer", "r3fz5k-worker"])
   })
 })
 
@@ -1535,6 +1715,308 @@ describe("cleanWorktree: each worktree a closed session used, removed with its c
     expect(await worktreesOf(target, projects)).toEqual([])
   })
 
+  // PG-3328: a checker's clone of another repo's PR, a plain git clone in <main>/.claude/worktrees or a worktree of <other checkout>, is found from the git clone, worktree add or worktree move its own transcript ran
+  const made = () => {
+    const { main, root } = machine()
+    run(main, "git", "remote", "set-url", "origin", "https://github.com/o/r.git")
+    const other = join(root, "other")
+    run(root, "git", "clone", "-q", join(root, "remote.git"), other)
+    const at = (leaf: string) => join(main, ".claude", "worktrees", leaf)
+    const shapes = {
+      "review-<n> in <other checkout>": join(other, ".claude", "worktrees", "review-991"),
+      "review-<repo>-<n> in <main>": at("review-z-995"),
+      "test-<n> in <main>": at("test-991"),
+      "test-<repo>-<n> in <main>": at("test-z-991"),
+    }
+    const commands = {
+      "review-<n> in <other checkout>": [
+        `git -C ${other} worktree add --detach ${other}/.claude/worktrees/review-994 HEAD`,
+        `git -C ${other} worktree move .claude/worktrees/review-994 .claude/worktrees/review-991`,
+      ],
+      "review-<repo>-<n> in <main>": [
+        `git clone --quiet https://github.com/o/z.git ${shapes["review-<repo>-<n> in <main>"]}`,
+      ],
+      "test-<n> in <main>": [
+        `C=${main}/.claude/worktrees/test-991; git clone -q https://github.com/o/z "$C" && git -C "$C" log -1`,
+      ],
+      "test-<repo>-<n> in <main>": [
+        `cd .claude/worktrees && git clone https://github.com/o/z test-z-991`,
+      ],
+    }
+    run(other, "git", "worktree", "add", "-q", "--detach", shapes["review-<n> in <other checkout>"])
+    for (const leaf of ["review-z-995", "test-991", "test-z-991"])
+      run(root, "git", "clone", "-q", join(root, "remote.git"), at(leaf))
+    const projects = join(root, "projects")
+    mkdirSync(join(projects, "-scratch"), { recursive: true })
+    const transcript = (shape: keyof typeof shapes) =>
+      writeFileSync(
+        join(projects, "-scratch", "sess-1.jsonl"),
+        commands[shape]
+          .map((command) =>
+            JSON.stringify({
+              cwd: main,
+              message: { content: [{ input: { command }, name: "Bash", type: "tool_use" }] },
+              type: "assistant",
+            }),
+          )
+          .join("\n"),
+      )
+    return { main, other, projects, shapes, transcript }
+  }
+  // the trash move and git's worktree remove and branch delete are recorded, never run, so no folder moves
+  const recording = (main: string) => {
+    const calls: string[] = []
+    const { deps } = fakes(main, [], undefined, {
+      git: async (dir, args) => {
+        if (["branch", "worktree"].includes(args[0]!) && args[1] !== "list") {
+          calls.push(`git -C ${dir} ${args.join(" ")}`)
+          return ""
+        }
+        const r = Bun.spawnSync(["git", "-C", dir, ...args], { env: ENV })
+        return r.exitCode === 0 ? r.stdout.toString().trim() : null
+      },
+      rm: async (path, reason, _pr, discard) => (
+        calls.push(`rm ${path} (${reason})${discard ? " --discard" : ""}`),
+        { ok: true, out: "" }
+      ),
+    })
+    return { calls, deps }
+  }
+  const SHAPES = [
+    "review-<n> in <other checkout>",
+    "review-<repo>-<n> in <main>",
+    "test-<n> in <main>",
+    "test-<repo>-<n> in <main>",
+  ] as const
+  const REASONS = ["checker-pr-done (#991 merged)", "checker-worker-gone (q7wz2b-worker)"]
+  for (const shape of SHAPES)
+    for (const why of REASONS)
+      test(`a checker ended as ${why.split(" ")[0]} has its ${shape} clone of another repo's PR removed, found from its own transcript`, async () => {
+        const { main, other, projects, shapes, transcript } = made()
+        transcript(shape)
+        const clone = shapes[shape]
+        const kind = shape.startsWith("review") ? "reviewer" : "tester"
+        const target: Target = {
+          kind,
+          name: `k3m9px-${kind}`,
+          pr: "https://github.com/o/z/pull/991",
+          refs: [],
+          sessionId: "sess-1",
+        }
+        const { calls, deps } = recording(main)
+        const lines = await endOne(target, why, {
+          cleanup: cleanupLive(projects, async () => deps),
+          close: async () => ({ ok: true, out: "" }),
+          report: async () => {},
+          unsaved: async () => null,
+        })
+        expect(lines).toEqual([
+          { text: `Ended ${target.name}: ${why}; cleanup: removed ${clone}`, to: "builder" },
+        ])
+        expect(calls).toEqual(
+          shape.endsWith("<other checkout>")
+            ? [`git -C ${other} worktree remove ${clone}`, `git -C ${other} worktree prune`]
+            : [`rm ${clone} (${target.name} ended)`],
+        )
+      })
+
+  const ended = (kind: "reviewer" | "tester"): Target => ({
+    kind,
+    name: `k3m9px-${kind}`,
+    pr: "https://github.com/o/z/pull/991",
+    refs: [],
+    sessionId: "sess-1",
+  })
+
+  test("a made clone a live session holds, or one with uncommitted or unpushed work, is kept and named in its lead's line, and nothing of it moves", async () => {
+    for (const shape of SHAPES) {
+      const { main, projects, shapes, transcript } = made()
+      transcript(shape)
+      const clone = shapes[shape]
+      const target = ended(shape.startsWith("review") ? "reviewer" : "tester")
+      const end = async (over: Partial<CleanupDeps>) => {
+        const { calls, deps } = recording(main)
+        const lines = await endOne(target, "checker-worker-gone (q7wz2b-worker)", {
+          cleanup: cleanupLive(projects, async () => Object.assign(deps, over)),
+          close: async () => ({ ok: true, out: "" }),
+          report: async () => {},
+          unsaved: async () => null,
+        })
+        return { calls, text: lines.map((l) => l.text) }
+      }
+      const holder = `${clone} is held by m2xv8k-reviewer, which the roster lists as working`
+      const why = (kept: string) => [
+        `Ended ${target.name}: checker-worker-gone (q7wz2b-worker); cleanup: kept ${clone}: ${kept}`,
+      ]
+      expect(await end({ held: async () => holder })).toEqual({ calls: [], text: why(holder) })
+      writeFileSync(join(clone, "wip.txt"), "x\n")
+      expect(await end({})).toEqual({ calls: [], text: why("uncommitted work") })
+      run(clone, "git", "add", "wip.txt")
+      run(clone, "git", "commit", "-qm", "wip")
+      expect(await end({ finished: async () => true })).toEqual({
+        calls: [],
+        text: why("unpushed commits"),
+      })
+    }
+  })
+
+  test("a made plain clone that is still the parent of a linked worktree is kept through the held check and named in its lead's line, and nothing of it moves", async () => {
+    const { main, projects, shapes, transcript } = made()
+    transcript("review-<repo>-<n> in <main>")
+    const clone = shapes["review-<repo>-<n> in <main>"]
+    const linked = join(main, ".claude", "worktrees", "review-zs-983")
+    run(clone, "git", "worktree", "add", "-q", "--detach", linked)
+    const root = dirname(main)
+    writeFileSync(join(root, "roster.json"), JSON.stringify({ agents: [] }))
+    const rm: RmDeps = {
+      clones: () => [],
+      data: root,
+      defaultBranch: () => null,
+      home: root,
+      liveBranch: () => "live/dashboard",
+      main,
+      merged: () => null,
+      mergedHead: () => null,
+      notify: () => {},
+      places: () => [],
+      prState: async () => null,
+      procs: () => [],
+      session: async () => "t",
+    }
+    const { calls, deps } = recording(main)
+    deps.held = (path, pr) => cleanupHeld(path, pr, rm)
+    const target = ended("reviewer")
+    const lines = await endOne(target, "checker-pr-done (#998 merged)", {
+      cleanup: cleanupLive(projects, async () => deps),
+      close: async () => ({ ok: true, out: "" }),
+      report: async () => {},
+      unsaved: async () => null,
+    })
+    expect(lines.map((l) => l.text)).toEqual([
+      `Ended ${target.name}: checker-pr-done (#998 merged); cleanup: kept ${clone}: ${clone} is a clone whose linked worktrees ${linked} still use it: playground rm --worktree removes each of them first`,
+    ])
+    expect(calls).toEqual([])
+    expect(existsSync(linked)).toBe(true)
+  })
+
+  test("a review-<n> worktree of <other checkout> goes through that checkout's own git, whose worktree list then no longer names it", async () => {
+    const { main, other, projects, shapes, transcript } = made()
+    transcript("review-<n> in <other checkout>")
+    const clone = shapes["review-<n> in <other checkout>"]
+    const { calls, deps } = fakes(main, [])
+    expect(await cleanupLive(projects, async () => deps)(ended("reviewer"))).toEqual([
+      `removed ${clone}`,
+    ])
+    expect(calls).toEqual([])
+    const list = Bun.spawnSync(["git", "-C", other, "worktree", "list", "--porcelain"])
+    expect(list.stdout.toString()).not.toContain(clone)
+  })
+
+  test("a clone the checker only entered or read, or one its own command made outside a .claude/worktrees folder, stays", async () => {
+    const { main, projects, shapes } = made()
+    const clone = shapes["test-<repo>-<n> in <main>"]
+    const outside = join(main, "..", "z-991")
+    run(main, "git", "clone", "-q", join(main, "..", "remote.git"), outside)
+    const command = [
+      `cd ${clone} && git log -1`,
+      `git -C ${clone} status`,
+      `git clone -q https://github.com/o/z ${outside}`,
+      `git worktree add --detach "$UNSET/.claude/worktrees/test-z-991"`,
+    ]
+    writeFileSync(
+      join(projects, "-scratch", "sess-1.jsonl"),
+      command
+        .map((c) =>
+          JSON.stringify({
+            cwd: main,
+            message: { content: [{ input: { command: c }, name: "Bash", type: "tool_use" }] },
+            type: "assistant",
+          }),
+        )
+        .join("\n"),
+    )
+    expect(await worktreesOf(ended("tester"), projects, main)).toEqual([])
+    expect(existsSync(clone)).toBe(true)
+  })
+
+  test.each([
+    ["a clone's source", (c: string) => `git clone --depth 1 ${c} /tmp/elsewhere`, false],
+    [
+      "a failed move's source",
+      (c: string) => `git worktree move ${c} ${dirname(c)}/review-3329`,
+      false,
+    ],
+    [
+      "a worktree add's -b branch",
+      (c: string) => `git -C ${dirname(c)} worktree add -b ${basename(c)} /tmp/elsewhere HEAD`,
+      false,
+    ],
+    [
+      "a clone git refused, its result an error",
+      (c: string) => `git clone -q https://github.com/o/z ${c}`,
+      true,
+    ],
+  ])(
+    "%s is never taken as made, though it sits in .claude/worktrees",
+    async (_what, command, error) => {
+      const { main, projects, shapes } = made()
+      const clone = shapes["test-<repo>-<n> in <main>"]
+      const lines = [
+        {
+          cwd: main,
+          message: {
+            content: [
+              { id: "toolu_1", input: { command: command(clone) }, name: "Bash", type: "tool_use" },
+            ],
+          },
+          type: "assistant",
+        },
+        ...(error
+          ? [
+              {
+                cwd: main,
+                message: {
+                  content: [
+                    {
+                      content: "fatal: destination path already exists",
+                      is_error: true,
+                      tool_use_id: "toolu_1",
+                      type: "tool_result",
+                    },
+                  ],
+                },
+                type: "user",
+              },
+            ]
+          : []),
+      ]
+      writeFileSync(
+        join(projects, "-scratch", "sess-1.jsonl"),
+        lines.map((l) => JSON.stringify(l)).join("\n"),
+      )
+      expect(await worktreesOf(ended("tester"), projects, main)).toEqual([])
+    },
+  )
+
+  test("a clone named by no directory is its repository's last part in the folder the clone ran in", async () => {
+    const { main, projects } = made()
+    const worktrees = join(main, ".claude", "worktrees")
+    const clone = join(worktrees, "z")
+    run(main, "git", "clone", "-q", join(main, "..", "remote.git"), clone)
+    const command = `cd ${worktrees} && git clone -q https://github.com/o/z.git`
+    writeFileSync(
+      join(projects, "-scratch", "sess-1.jsonl"),
+      JSON.stringify({
+        cwd: main,
+        message: {
+          content: [{ id: "toolu_1", input: { command }, name: "Bash", type: "tool_use" }],
+        },
+        type: "assistant",
+      }),
+    )
+    expect(await worktreesOf(ended("tester"), projects, main)).toEqual([clone])
+  })
+
   // PG-2144: an end keeps the other checker's clone of its PR while that checker is live, so the other checker's own end takes it
   const reading = (deps: CleanupDeps, live: string[] | null) =>
     Object.assign(deps, { checkers: async (_pr: string) => live })
@@ -1568,7 +2050,7 @@ describe("cleanWorktree: each worktree a closed session used, removed with its c
       `removed ${clone}`,
       ...rest.map((p) => `kept ${p}: q7wz2b-tester still checks #7`),
     ])
-    expect(asked).toEqual([target.pr!])
+    expect(asked).toEqual(rest.map(() => target.pr!))
     expect(calls).toEqual([`rm ${clone} (k3m9px-reviewer ended)`])
     expect(rest.filter((p) => existsSync(p))).toEqual(rest)
   })
@@ -1601,6 +2083,189 @@ describe("cleanWorktree: each worktree a closed session used, removed with its c
     expect(await cleanupLive(projects, async () => bare.deps)(tester)).toEqual(
       rest.map((p) => `removed ${p}`),
     )
+  })
+
+  // PG-2937: a checker holds PR n's clone while its pr is n, or n is in its prs and n is neither merged nor closed; a merged n drops the prs-listed checker, and a failed read holds
+  test("a merged #7 is no longer held by a checker whose pr is #8, only its own clones going", async () => {
+    const { clone, main, projects, rest, target } = cloned(["review-7", "test-7", "test-7-before"])
+    const url = "https://github.com/o/r/pull/7"
+    const roster = JSON.stringify({
+      agents: [
+        {
+          name: "q7wz2b-tester",
+          pr: "https://github.com/o/r/pull/8",
+          prs: [url],
+          status: "working",
+        },
+      ],
+    })
+    const { deps } = fakes(main, [], undefined, {
+      checkers: async (pr, prsToo) => checkersOf(roster, pr, prsToo),
+      finished: async () => true,
+    })
+    expect(await cleanupLive(projects, async () => deps)(target)).toEqual([
+      `removed ${clone}`,
+      ...rest.map((p) => `removed ${p}`),
+    ])
+  })
+
+  test("an open #7 is still held by a checker whose pr is #8, listed only in its prs", async () => {
+    const { clone, main, projects, rest, target } = cloned(["review-7", "test-7", "test-7-before"])
+    const url = "https://github.com/o/r/pull/7"
+    const roster = JSON.stringify({
+      agents: [
+        {
+          name: "q7wz2b-tester",
+          pr: "https://github.com/o/r/pull/8",
+          prs: [url],
+          status: "working",
+        },
+      ],
+    })
+    const { deps } = fakes(main, [], undefined, {
+      checkers: async (pr, prsToo) => checkersOf(roster, pr, prsToo),
+      finished: async () => false,
+    })
+    expect(await cleanupLive(projects, async () => deps)(target)).toEqual([
+      `removed ${clone}`,
+      ...rest.map((p) => `kept ${p}: q7wz2b-tester still checks #7`),
+    ])
+  })
+
+  test("a #7 whose state fails to read is held, the failed read being neither merged nor closed", async () => {
+    const { clone, main, projects, rest, target } = cloned(["review-7", "test-7", "test-7-before"])
+    const url = "https://github.com/o/r/pull/7"
+    const roster = JSON.stringify({
+      agents: [
+        {
+          name: "q7wz2b-tester",
+          pr: "https://github.com/o/r/pull/8",
+          prs: [url],
+          status: "working",
+        },
+      ],
+    })
+    const { deps } = fakes(main, [], undefined, {
+      checkers: async (pr, prsToo) => checkersOf(roster, pr, prsToo),
+      finished: async () => finishedOf(null),
+    })
+    expect(await cleanupLive(projects, async () => deps)(target)).toEqual([
+      `removed ${clone}`,
+      ...rest.map((p) => `kept ${p}: q7wz2b-tester still checks #7`),
+    ])
+  })
+
+  test("a merged #7 is still held by a checker whose own pr is #7, its pr counting on its own", async () => {
+    const { clone, main, projects, rest, target } = cloned(["review-7", "test-7", "test-7-before"])
+    const url = "https://github.com/o/r/pull/7"
+    const roster = JSON.stringify({
+      agents: [{ name: "q7wz2b-tester", pr: url, status: "working" }],
+    })
+    const { deps } = fakes(main, [], undefined, {
+      checkers: async (pr, prsToo) => checkersOf(roster, pr, prsToo),
+      finished: async () => true,
+    })
+    expect(await cleanupLive(projects, async () => deps)(target)).toEqual([
+      `removed ${clone}`,
+      ...rest.map((p) => `kept ${p}: q7wz2b-tester still checks #7`),
+    ])
+  })
+
+  // #3025: each kept clone's PR is read through that clone's own HEAD, so one clone's reading never holds or frees another
+  const URL7 = "https://github.com/o/r/pull/7"
+  const twoClones = () => {
+    const c = cloned(["review-7", "test-7", "test-7-before"])
+    const [first, second] = c.rest as [string, string]
+    const commit = (dir: string, file: string) => {
+      writeFileSync(join(dir, file), `${file}\n`)
+      run(dir, "git", "add", file)
+      run(dir, "git", "commit", "-qm", file)
+      return Bun.spawnSync(["git", "-C", dir, "rev-parse", "HEAD"]).stdout.toString().trim()
+    }
+    // the PR's merged head, on a remote ref as its pushed branch is
+    const merged = commit(second, "b.txt")
+    run(c.main, "git", "update-ref", "refs/remotes/origin/PG-7-thing", merged)
+    const roster = JSON.stringify({
+      agents: [
+        {
+          name: "q7wz2b-tester",
+          pr: "https://github.com/o/r/pull/8",
+          prs: [URL7],
+          status: "working",
+        },
+      ],
+    })
+    return { ...c, commit, first, merged, roster, second }
+  }
+
+  test("a kept clone at the merged head is freed though the first kept clone reads unfinished", async () => {
+    const { clone, commit, first, main, projects, roster, second, target } = twoClones()
+    commit(first, "c.txt")
+    const { deps } = fakes(main, [], undefined, {
+      checkers: async (pr, prsToo) => checkersOf(roster, pr, prsToo),
+      finished: async (path, pr) => pr === URL7 && path === second,
+    })
+    const lines = await cleanupLive(projects, async () => deps)(target)
+    expect(lines).toContain(`removed ${second}`)
+    expect(lines[0]).toBe(`removed ${clone}`)
+  })
+
+  test("a kept clone holding a commit no remote holds stays held, named with the checker that holds it", async () => {
+    const { commit, first, main, projects, roster, second, target } = twoClones()
+    commit(first, "c.txt")
+    const { deps } = fakes(main, [], undefined, {
+      checkers: async (pr, prsToo) => checkersOf(roster, pr, prsToo),
+      finished: async (path, pr) => pr === URL7 && path === second,
+    })
+    expect(await cleanupLive(projects, async () => deps)(target)).toContain(
+      `kept ${first}: q7wz2b-tester still checks #7`,
+    )
+    expect(existsSync(first)).toBe(true)
+  })
+
+  // rm's reader for one machine: MERGED only for the clone at the PR's head, as for a clone at or past it, and null for one behind it or another PR's worktree
+  const rmAt = (main: string, at: string, merged: string) => ({
+    main,
+    mergedHead: (_path: string, url: string) => (url === URL7 ? merged : null),
+    prState: async (path: string, pr?: string) =>
+      pr === URL7 && path === at ? ({ head: merged, number: 7, state: "MERGED" } as const) : null,
+  })
+
+  test("finishedAt frees a clone of the PR at its merged head or behind it, and holds one with a commit the merged head lacks", async () => {
+    const { clone, commit, first, main, merged, projects, roster, second, target } = twoClones()
+    const rm = rmAt(main, second, merged)
+    expect(await finishedAt(second, URL7, rm)).toBe(true)
+    expect(await finishedAt(first, URL7, rm)).toBe(true)
+    expect(await finishedAt(first, undefined, rm)).toBe(false)
+    const { deps } = fakes(main, [], undefined, {
+      checkers: async (pr, prsToo) => checkersOf(roster, pr, prsToo),
+      finished: (path, pr) => finishedAt(path, pr, rm),
+    })
+    expect(await cleanupLive(projects, async () => deps)(target)).toEqual(
+      [clone, first, second].map((p) => `removed ${p}`),
+    )
+    const past = twoClones()
+    commit(past.first, "c.txt")
+    expect(await finishedAt(past.first, URL7, rmAt(past.main, past.second, past.merged))).toBe(
+      false,
+    )
+  })
+
+  test("a worktree whose own PR is open, behind another PR's merged head with uncommitted work, stays held", async () => {
+    const { main, merged, second } = twoClones()
+    const wt = join(main, ".claude", "worktrees", "PG-9-other")
+    run(main, "git", "worktree", "add", "-q", "-b", "PG-9-other", wt, "HEAD")
+    writeFileSync(join(wt, "wip.txt"), "x\n")
+    const rm = rmAt(main, second, merged)
+    expect(await finishedAt(wt, URL7, rm)).toBe(false)
+    const { calls, deps } = fakes(main, [], undefined, {
+      finished: (path, pr) => finishedAt(path, pr, rm),
+    })
+    expect(await cleanWorktree(wt, "r ended", deps, { pr: URL7 })).toBe(
+      `kept ${wt}: uncommitted work`,
+    )
+    expect(calls).toEqual([])
+    expect(existsSync(join(wt, "wip.txt"))).toBe(true)
   })
 
   // #2407: safe-delete's cap of 3 moves a minute for each charged name, as a count; each move's name and each carried move kept
@@ -1753,17 +2418,57 @@ describe("an ended session's leftovers and the moves its end carried (#2407)", (
       "playground-k3m9px-worker2.Q2",
       "playground-builder.Z2",
     ]
-    expect(leftoversOf("k3m9px-worker", "/d", tmp, "darwin")).toEqual([
+    const entries = ["factory-settings-400k-memory-k3m9px-worker.json"]
+    expect(leftoversOf("k3m9px-worker", "/d", entries, tmp, "darwin")).toEqual([
       "/d/scratch/k3m9px-worker",
       "/d/scratchpad/k3m9px-worker",
       "/d/factory-settings-400k-memory-k3m9px-worker.json",
     ])
-    expect(leftoversOf("k3m9px-worker", "/d", tmp, "linux")).toEqual([
+    expect(leftoversOf("k3m9px-worker", "/d", entries, tmp, "linux")).toEqual([
       "/d/scratch/k3m9px-worker",
       "/d/scratchpad/k3m9px-worker",
       "/d/factory-settings-400k-memory-k3m9px-worker.json",
       "/tmp/playground-k3m9px-worker.AbC123",
       "/tmp/playground-k3m9px-worker.Zz9",
+    ])
+  })
+
+  // #3506: every settings file spawn.sh builds for the session alone (safe-delete's SESSION_SETTINGS) goes with it, read from the data folder itself
+  test("leftoversOf names each of the session's own settings files the data folder holds, a sandbox-tagged one included, and no other session's file or shared file (#3506)", () => {
+    const data = realpathSync(mkdtempSync(join(tmpdir(), "leftovers-")))
+    const own = [
+      "factory-settings-400k-memory-k3m9px-worker.json",
+      "factory-settings-glm-sandbox-400k-memory-k3m9px-worker.json",
+      "factory-settings-manager-sandbox-400k-k3m9px-worker.json",
+      "factory-settings-sandbox-closed-400k-k3m9px-worker.json",
+    ]
+    const others = [
+      "factory-settings-400k.json",
+      "factory-settings-400k-k3m9px-worker.json",
+      "factory-settings-400k-memory-k3m9px-worker2.json",
+      "factory-settings-400k-memory-x-k3m9px-worker.json",
+      "factory-settings-sandbox-closed-400k.json",
+      "factory-settings-sandbox-closed-400k-k3m9px-worker-x.json",
+      "roster.json",
+    ]
+    for (const name of [...own, ...others]) writeFileSync(join(data, name), "{}")
+    expect(
+      leftoversOf("k3m9px-worker", data, readdirSync(data), [], "darwin").filter((path) =>
+        basename(path).startsWith("factory-settings-"),
+      ),
+    ).toEqual(own.map((name) => join(data, name)))
+  })
+
+  test("leftoversOf reads no other session's memory file as its own: session memory-foo leaves foo's untagged memory file in place (#3506)", () => {
+    const entries = ["factory-settings-400k-memory-foo.json"]
+    expect(leftoversOf("memory-foo", "/d", entries, [], "darwin")).toEqual([
+      "/d/scratch/memory-foo",
+      "/d/scratchpad/memory-foo",
+    ])
+    expect(leftoversOf("foo", "/d", entries, [], "darwin")).toEqual([
+      "/d/scratch/foo",
+      "/d/scratchpad/foo",
+      "/d/factory-settings-400k-memory-foo.json",
     ])
   })
 

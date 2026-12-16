@@ -10,6 +10,7 @@ import {
 } from "@packages/config/kinds"
 import { site } from "@packages/config/site"
 
+import { linkMatches, type MdNode } from "./md-links"
 import { dispatcherLabel } from "./model-label"
 
 // What is not a name, so is shown as written: an address (a peer's `uds:` socket) or an opaque id (a subagent's `a1e70e17b7e32f9a6`).
@@ -193,40 +194,15 @@ export const withoutSenderName = (text: string, sender: string): string => {
   return own ? text.slice(match[0].length) : text
 }
 
-type MdNode = { children?: MdNode[]; type: string; url?: string; value?: string }
-
 // An @Name in a session's words, written as its label or its raw name in any case; its trailing hyphen is not part of it.
 const MENTION = /(^|[^\w@])@([A-Za-z0-9][\w-]*[A-Za-z0-9]|[A-Za-z0-9])/g
 
 // A remark plugin that turns each @Name a session wrote into a link to that agent's view, as the sender label links: href gives the view for a mention that names a live agent, else null and the words stay as written. Code and the text of a link are left alone.
-export const remarkMentions =
-  (href: (mention: string) => string | null) => () => (tree: MdNode) => {
-    const walk = (node: MdNode) => {
-      if (!node.children || node.type === "link" || node.type === "linkReference") return
-      node.children = node.children.flatMap((child): MdNode[] => {
-        if (child.type !== "text") {
-          walk(child)
-          return [child]
-        }
-        const value = child.value ?? ""
-        const parts: MdNode[] = []
-        let last = 0
-        for (const match of value.matchAll(MENTION)) {
-          const url = href(match[2] ?? "")
-          if (!url) continue
-          const start = (match.index ?? 0) + (match[1] ?? "").length
-          if (start > last) parts.push({ type: "text", value: value.slice(last, start) })
-          const mention = `@${match[2]}`
-          parts.push({ children: [{ type: "text", value: mention }], type: "link", url })
-          last = start + mention.length
-        }
-        if (!parts.length) return [child]
-        if (last < value.length) parts.push({ type: "text", value: value.slice(last) })
-        return parts
-      })
-    }
-    walk(tree)
-  }
+export const remarkMentions = (href: (mention: string) => string | null) => () => (tree: MdNode) =>
+  linkMatches(tree, MENTION, (match) => {
+    const url = href(match[2] ?? "")
+    return url ? { at: match.index + (match[1] ?? "").length, text: `@${match[2]}`, url } : null
+  })
 
 // A recipient as SendMessage takes it may carry its ` [ref]`; the session it names goes by the name alone.
 export const withoutRef = (to: string): string => to.trim().replace(/\s*\[[^\]]*\]$/, "")

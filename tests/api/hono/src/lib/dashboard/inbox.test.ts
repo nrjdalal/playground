@@ -19,7 +19,7 @@ import {
   readAttachment,
   storeAttachment,
 } from "../../../../../../api/hono/src/lib/dashboard/attachments"
-import { QUEUED_MS } from "../../../../../../api/hono/src/lib/dashboard/deliver"
+import { MAX_CHARS, QUEUED_MS } from "../../../../../../api/hono/src/lib/dashboard/deliver"
 import { standingFocus } from "../../../../../../api/hono/src/lib/dashboard/focus"
 import {
   acceptArgs,
@@ -33,6 +33,7 @@ import {
   checkAnswer,
   closedPayload,
   type CloneRun,
+  getPickLine,
   inboxCount,
   inboxInputSchema,
   type Delivery,
@@ -54,6 +55,7 @@ import {
   sinkArgv,
   slackPlace,
   voiceRefusal,
+  zodMessage,
 } from "../../../../../../api/hono/src/lib/dashboard/inbox"
 import { uploadSpec } from "../../../../../../api/hono/src/lib/dashboard/slack-upload"
 import { KEYCHAIN_ITEM_NAMES } from "../../../../../../api/hono/src/lib/keychain-items"
@@ -69,6 +71,7 @@ import {
   ANSWER_LEAD,
   CLOCKS_STOPPED_AT,
   INSTALL_TEXT,
+  orderInboxItems,
   payloadOf,
   ROOT_STEPS,
 } from "../../../../../../packages/config/src/inbox"
@@ -133,6 +136,50 @@ const OPTIONS = [
 ]
 
 describe("what bun run ask takes", () => {
+  test("an ask or an update may carry a links map for its code blocks' words: https pages, keys of at most 64 characters, at most 200 entries", () => {
+    const pr = "https://github.com/acme/app/pull/101"
+    const ask = (links: unknown) => inboxInputSchema.safeParse(decision({ ...PREVIEWS.ask, links }))
+    const update = (links: unknown) =>
+      inboxInputSchema.safeParse({
+        from: "ops",
+        kind: "update",
+        preview: { links, outcome: "finding", text: "```\n#101 merged\n```" },
+        title: "Merged",
+      })
+    expect(ask({ "#101": pr }).data?.preview).toMatchObject({ links: { "#101": pr } })
+    expect(update({ "#101": pr }).success).toBe(true)
+    const reason = (parsed: ReturnType<typeof ask>) =>
+      parsed.success ? "" : zodMessage(parsed.error)
+    expect(reason(ask({ "#101": "http://github.com/acme/app/pull/101" }))).toContain("https")
+    expect(reason(update({ "#101": "javascript:alert(1)" }))).toContain("https")
+    expect(reason(ask({ ["x".repeat(65)]: pr }))).toContain("64 characters")
+    expect(reason(ask({ "": pr }))).toContain("64 characters")
+    const many = Object.fromEntries(Array.from({ length: 201 }, (_, at) => [`#${at}`, pr]))
+    expect(reason(ask(many))).toContain("200")
+    expect(ask(Object.fromEntries(Object.entries(many).slice(0, 200))).success).toBe(true)
+  })
+
+  test("a links value may be a map scoped to the lines that hold its key, held to the same rules, every entry counted", () => {
+    const pr = "https://github.com/acme/app/pull/101"
+    const ask = (links: unknown) => inboxInputSchema.safeParse(decision({ ...PREVIEWS.ask, links }))
+    const reason = (parsed: ReturnType<typeof ask>) =>
+      parsed.success ? "" : zodMessage(parsed.error)
+    expect(
+      ask({
+        "#101": { "fix the export": pr, "\u{1F7E8}": "https://diffshub.com/acme/app/pull/101" },
+      }).success,
+    ).toBe(true)
+    expect(reason(ask({ "#101": { title: "http://github.com/acme/app/pull/101" } }))).toContain(
+      "https",
+    )
+    expect(reason(ask({ "#101": { ["x".repeat(65)]: pr } }))).toContain("64 characters")
+    expect(ask({ "#101": { title: { deeper: pr } } }).success).toBe(false)
+    expect(reason(ask({ "#101": {} }))).toContain("at least 1 link")
+    const inner = Object.fromEntries(Array.from({ length: 151 }, (_, at) => [`w${at}`, pr]))
+    const flat = Object.fromEntries(Array.from({ length: 50 }, (_, at) => [`#${at}`, pr]))
+    expect(reason(ask({ ...flat, "#101": inner }))).toContain("200")
+  })
+
   test("a decision for each kind of approval, a decision being the kind when none is named", () => {
     for (const [type, preview] of Object.entries(PREVIEWS)) {
       const parsed = inboxInputSchema.safeParse(decision(preview))
@@ -802,6 +849,77 @@ describe("an answer", () => {
     })
   })
 
+  test("a multi-question ask takes a comment on each question, keyed q1 on, beside its note (#3388)", () => {
+    const multi = item({
+      kind: "decision",
+      preview: {
+        questions: [
+          { options: [{ label: "staging" }, { label: "main" }], question: "Base?" },
+          { options: [{ label: "now" }, { label: "later" }], question: "When?" },
+        ],
+        text: "Pick for each.",
+        type: "ask",
+      } as never,
+    })
+    // trimmed, the empty ones left out, in question order, beside the card's own note
+    expect(
+      checkAnswer(multi, {
+        action: "approve",
+        comments: { q1: "  ", q2: " after the freeze " },
+        note: "thanks",
+        options: [0, 1],
+      }),
+    ).toEqual({
+      answer: {
+        choice: "approve",
+        comments: { q2: "after the freeze" },
+        note: "thanks",
+        options: [0, 1],
+      },
+      status: "approved",
+    })
+    expect(
+      checkAnswer(multi, { action: "deny", comments: { q2: "not this week", q1: "fine" } }),
+    ).toEqual({
+      answer: { choice: "deny", comments: { q1: "fine", q2: "not this week" } },
+      status: "denied",
+    })
+    // toEqual reads no key order, so the order is read on its own
+    const denied = checkAnswer(multi, { action: "deny", comments: { q2: "b", q1: "a" } })
+    expect("answer" in denied && Object.keys(denied.answer.comments ?? {})).toEqual(["q1", "q2"])
+    // only empty comments carry none
+    expect(
+      checkAnswer(multi, { action: "approve", comments: { q1: "" }, options: [0, 0] }),
+    ).toEqual({
+      answer: { choice: "approve", options: [0, 0] },
+      status: "approved",
+    })
+    expect(
+      checkAnswer(multi, { action: "approve", comments: { q3: "x" }, options: [0, 0] }),
+    ).toEqual({
+      message: "Its questions are q1 to q2",
+    })
+    expect(
+      checkAnswer(item({ kind: "decision" }), { action: "approve", comments: { q1: "x" } }),
+    ).toEqual({
+      message: "Only a multi-question ask takes a comment on a question",
+    })
+    for (const key of ["q0", "Q1", "1", "q01", "question1"]) {
+      expect(
+        answerInputSchema.safeParse({ action: "deny", comments: { [key]: "x" } }).success,
+      ).toBe(false)
+    }
+    // the note and the comments share the note's cap, as sent on the one line
+    const half = "a".repeat(1500)
+    expect(
+      answerInputSchema.safeParse({ action: "deny", comments: { q1: half }, note: half }).success,
+    ).toBe(true)
+    expect(
+      answerInputSchema.safeParse({ action: "deny", comments: { q1: half, q2: "b" }, note: half })
+        .success,
+    ).toBe(false)
+  })
+
   test("sends a draft as written or as changed, or discards it", () => {
     const draft = item({ kind: "draft" })
     expect(checkAnswer(draft, { action: "send", text: "hi" })).toEqual({
@@ -887,12 +1005,27 @@ describe("an answer", () => {
     expect(checkAnswer(item({ kind: "update" }), { action: "approve", note: "x" })).toEqual({
       message: "An update is read, not answered",
     })
-    expect(answerInputSchema.safeParse({ action: "approve", note: "x".repeat(4000) }).success).toBe(
-      true,
-    )
-    expect(answerInputSchema.safeParse({ action: "approve", note: "x".repeat(4001) }).success).toBe(
-      false,
-    )
+  })
+
+  // the card's text takes any length (#2970), but an answer's note and changed words ride deliver()'s one line, so they keep a cap sized to fit it
+  test("the longest note and changed draft an answer takes make a line deliver() takes", () => {
+    const longest = { note: '"'.repeat(1500), text: "y".repeat(4000) }
+    const parsed = answerInputSchema.safeParse({ action: "send", ...longest })
+    expect(parsed.success).toBe(true)
+    if (!parsed.success) return
+    const draft = item({ kind: "draft", title: '"'.repeat(200) })
+    const checked = checkAnswer(draft, parsed.data)
+    if (!("answer" in checked)) throw new Error(checked.message)
+    const line = answerLine(answerPayload(draft, { ...checked.answer, at: AT }))
+    expect(payloadOf(line)).toMatchObject({ comment: longest.note, text: longest.text })
+    expect(line.length).toBeLessThanOrEqual(MAX_CHARS)
+    // one character more, or a line break that JSON writes as two, is refused at the box
+    for (const over of [
+      { note: "x".repeat(3001) },
+      { note: `x\n${"x".repeat(2998)}` },
+      { text: "y".repeat(4001) },
+    ])
+      expect(answerInputSchema.safeParse({ action: "send", ...over }).success).toBe(false)
   })
 
   test("leaves an update and an answered item alone", () => {
@@ -1057,6 +1190,29 @@ describe("an answer", () => {
         { at: AT, choice: "approve", note: "both fine", options: [0, 2] },
         {
           comment: "both fine",
+          go: true,
+          next: "carry-out",
+          picks: [
+            { index: 0, label: "staging", letter: "A", question: "Base?" },
+            { index: 2, label: "soon", letter: "C", question: "When?" },
+          ],
+          type: "ask",
+          verb: "pick",
+        },
+      ],
+      // and each question's comment, keyed by the question it was typed on
+      [
+        several,
+        {
+          at: AT,
+          choice: "approve",
+          comments: { q2: "after the freeze" },
+          note: "both fine",
+          options: [0, 2],
+        },
+        {
+          comment: "both fine",
+          comments: { q2: "after the freeze" },
           go: true,
           next: "carry-out",
           picks: [
@@ -1277,6 +1433,37 @@ describe("the list", () => {
     ]
     expect(inboxCount(items)).toBe(2)
     expect(inboxOrder(items).map((i) => i.ref)).toEqual([2, 3, 7])
+  })
+
+  test("a pinned update counts, read or not, until resolved or dismissed; an unpinned one until read (PG-3345)", () => {
+    const READ = "2026-10-07T11:00:00.000Z"
+    const preview = { outcome: "finding", pinned: true } as const
+    const items = [
+      item({ kind: "update", preview, readAt: READ, ref: 1 }),
+      item({
+        answer: { at: READ, by: "ops", choice: "resolved" },
+        kind: "update",
+        preview,
+        readAt: READ,
+        ref: 2,
+      }),
+      item({
+        answer: { dismissed: true, dismissedAt: READ },
+        kind: "update",
+        preview,
+        readAt: READ,
+        ref: 3,
+      }),
+      item({ answer: { dismissedAt: READ }, kind: "update", preview, readAt: READ, ref: 4 }),
+      item({ kind: "update", readAt: READ, ref: 5 }),
+    ]
+    expect(inboxCount(items)).toBe(1)
+    expect(inboxOrder(items).map((i) => i.ref)).toEqual([1, 5, 4, 3, 2])
+    const post = { from: "ops", kind: "update", preview, title: "Firefighting today" }
+    expect(inboxInputSchema.safeParse(post).success).toBe(true)
+    expect(
+      inboxInputSchema.safeParse({ ...post, preview: { ...preview, pinned: "yes" } }).success,
+    ).toBe(false)
   })
 
   test("a scheduled item is out of the count and what needs him until its time passes, then back (Schedule)", () => {
@@ -2336,6 +2523,22 @@ describe.skipIf(!dockerUp())("the inbox store", () => {
     expect(await store.attachmentDownloadName(db, lone)).toBe("Weekly plan, final.html")
   })
 
+  test("a card's text past 4000 characters posts, edits and reads back whole (#2970)", async () => {
+    const long = "The ledger lists every open ticket with its owner and its age. ".repeat(80).trim()
+    expect(long.length).toBeGreaterThan(4000)
+    const card = (text: string) => ({
+      from: "ops",
+      kind: "update",
+      preview: { outcome: "finding", text },
+      title: "Firefighting ledger",
+    })
+    const posted = await post(card(long))
+    expect((await store.getItem(db, posted.id))?.preview).toMatchObject({ text: long })
+    const longer = `${long}\n\n${long}`
+    expect((await store.editItem(db, posted.id, card(longer)))?.ok).toBe(true)
+    expect((await store.getItem(db, posted.id))?.preview).toMatchObject({ text: longer })
+  })
+
   test("an item gets a tag that counts up, and is found by its id or its tag", async () => {
     const a = await post(decision(SLACK))
     const b = await post(decision(PREVIEWS.ship))
@@ -2378,7 +2581,7 @@ describe.skipIf(!dockerUp())("the inbox store", () => {
     })
   })
 
-  test("a multi-question ask stores one pick per question and tells its poster each, with the Note (#1250)", async () => {
+  test("a multi-question ask stores one pick per question and tells its poster each, with the Note and each question's comment (#1250, #3388)", async () => {
     const posted = await post(
       decision({
         questions: [
@@ -2396,7 +2599,12 @@ describe.skipIf(!dockerUp())("the inbox store", () => {
     const answered = await store.answerItem(
       db,
       posted.id,
-      { action: "approve", note: "both fine", options: [0, 2] },
+      {
+        action: "approve",
+        comments: { q2: "after the freeze" },
+        note: "both fine",
+        options: [0, 2],
+      },
       {
         actor,
         deliver: async (delivery) => {
@@ -2410,12 +2618,18 @@ describe.skipIf(!dockerUp())("the inbox store", () => {
     expect(answered.item.status).toBe("approved")
     expect(answered.item.answer).toMatchObject({
       choice: "approve",
+      comments: { q2: "after the freeze" },
       note: "both fine",
       options: [0, 2],
     })
-    // read the stored answer back: one index per question, and the Note
+    // read the stored answer back: one index per question, the Note and the question's comment
     const got = await store.getItem(db, posted.id)
-    expect(got?.answer).toMatchObject({ choice: "approve", note: "both fine", options: [0, 2] })
+    expect(got?.answer).toMatchObject({
+      choice: "approve",
+      comments: { q2: "after the freeze" },
+      note: "both fine",
+      options: [0, 2],
+    })
     // the poster is told each pick by its letter and label, and the Note as a comment
     const payload = payloadOf(sent[0]?.text ?? "")
     expect(payload?.picks).toEqual([
@@ -2423,6 +2637,8 @@ describe.skipIf(!dockerUp())("the inbox store", () => {
       { index: 2, label: "soon", letter: "C", question: "When?" },
     ])
     expect(payload?.comment).toBe("both fine")
+    // and the second question's comment keyed by it, so it reads against picks[1]
+    expect(payload?.comments).toEqual({ q2: "after the freeze" })
   })
 
   describe("a Slack send's files (PG-649)", () => {
@@ -3127,6 +3343,101 @@ describe.skipIf(!dockerUp())("the inbox store", () => {
         code: "CONFLICT",
         ok: false,
       })
+    })
+  })
+
+  describe("a pin (PG-3362)", () => {
+    const progress = (text: string) => ({
+      from: "builder",
+      kind: "update",
+      preview: { outcome: "finding", text },
+      title: `Pinned ${crypto.randomUUID()}`,
+    })
+
+    test("pins and unpins by id or tag, and neither reads as an edit", async () => {
+      const posted = await post(decision(PREVIEWS.ask))
+      const at = new Date("2026-12-08T10:00:00.000Z")
+      const pinned = await store.pinItem(db, `#i${posted.ref}`, true, { by: "owner", now: at })
+      expect(pinned).toMatchObject({
+        item: { pinnedAt: at.toISOString(), updatedAt: posted.updatedAt, version: posted.version },
+        ok: true,
+      })
+      expect(await store.pinItem(db, posted.id, false, { by: "owner" })).toMatchObject({
+        item: { pinnedAt: null },
+        ok: true,
+      })
+      expect(await store.pinItem(db, "#i999999", true, { by: "owner" })).toMatchObject({
+        code: "NOT_FOUND",
+        ok: false,
+      })
+    })
+
+    test("the owner's Unpin wins over a session's later pin, reads as not pinned and sorts with the unpinned, and his own Pin still lands", async () => {
+      const posted = await post(decision(PREVIEWS.ask))
+      expect(await store.pinItem(db, posted.id, true, { by: "session" })).toMatchObject({
+        ok: true,
+      })
+      expect(await store.pinItem(db, posted.id, false, { by: "owner" })).toMatchObject({
+        item: { pinnedAt: null },
+        ok: true,
+      })
+      expect(await store.pinItem(db, posted.id, true, { by: "session" })).toMatchObject({
+        code: "CONFLICT",
+        ok: false,
+      })
+      // a session's unpin leaves his Unpin as it is, so a later session pin is still refused
+      expect(await store.pinItem(db, posted.id, false, { by: "session" })).toMatchObject({
+        item: { pinnedAt: null },
+        ok: true,
+      })
+      expect((await store.pinItem(db, posted.id, true, { by: "session" })).ok).toBe(false)
+      const kept = await store.getItem(db, posted.id)
+      expect(kept?.pinnedAt).toBeNull()
+      const other = await store.pinItem(db, (await post(decision(PREVIEWS.ask))).id, true, {
+        by: "owner",
+      })
+      if (!other.ok || !kept) throw new Error("no items")
+      expect(orderInboxItems([kept, other.item]).map((item) => item.id)).toEqual([
+        other.item.id,
+        kept.id,
+      ])
+      expect(await store.pinItem(db, posted.id, true, { by: "owner" })).toMatchObject({
+        item: { pinnedAt: expect.any(String) },
+        ok: true,
+      })
+    })
+
+    test("a session's pin keeps the pin time it found", async () => {
+      const posted = await post(decision(PREVIEWS.ask))
+      const at = new Date("2026-12-08T09:00:00.000Z")
+      await store.pinItem(db, posted.id, true, { by: "owner", now: at })
+      expect(await store.pinItem(db, posted.id, true, { by: "session" })).toMatchObject({
+        item: { pinnedAt: at.toISOString() },
+        ok: true,
+      })
+    })
+
+    test("stays through an edit and through an edit that reopens a Done update as unread", async () => {
+      const ask = await post(decision(PREVIEWS.ask))
+      await store.pinItem(db, ask.id, true, { by: "owner" })
+      const edited = await store.editItem(db, ask.id, decision(PREVIEWS.delete))
+      expect(edited).toMatchObject({ item: { pinnedAt: expect.any(String) }, ok: true })
+      const update = await post(progress("40%"))
+      await store.pinItem(db, update.id, true, { by: "owner" })
+      expect(await store.dismissItems(db, [update.id])).toBe(1)
+      const reopened = await store.editItem(db, update.id, {
+        ...progress("80%"),
+        title: update.title,
+      })
+      expect(reopened).toMatchObject({
+        item: { pinnedAt: expect.any(String), readAt: null },
+        ok: true,
+        reopened: true,
+      })
+      const listed = await store.listItems(db)
+      expect(listed.items.find((item) => item.id === update.id)?.pinnedAt).toEqual(
+        expect.any(String),
+      )
     })
   })
 
@@ -4773,6 +5084,179 @@ describe.skipIf(!dockerUp())("the inbox store", () => {
     }
     expect(item?.delivery).toMatchObject({ code: "LOST", status: "failed" })
     expect(item && store.retryable(item)).toBe(true)
+  })
+
+  // An answer saved while an earlier message from the same place has not shown yet waits behind it: its card reads queued, never Send failed, and its follow-up sends it under its one id once the earlier one shows (#i2014)
+  const BEHIND = {
+    behind: true as const,
+    code: "INPUT_NOT_EMPTY" as const,
+    ok: false as const,
+    reason:
+      "ops may still be taking an earlier message from here that has not shown yet, so this one waits until it does. Nothing was typed.",
+  }
+  const settled = async (id: string) => {
+    let item = await store.getItem(db, id)
+    for (let i = 0; i < 200 && item?.delivery?.status === "queued"; i++) {
+      await Bun.sleep(10)
+      item = await store.getItem(db, id)
+    }
+    return item
+  }
+
+  test("an answer held behind an earlier message from the same place reads queued, then delivered once it shows", async () => {
+    const posted = await post(decision(SLACK))
+    const sent: Delivery[] = []
+    const answers = [
+      BEHIND,
+      BEHIND,
+      { at: "2026-10-12T07:00:00.000Z", ok: true as const, sessionId: "s1" },
+    ]
+    const deliver = async (delivery: Delivery) => {
+      sent.push(delivery)
+      return answers.shift()!
+    }
+    const answered = await store.answerItem(
+      db,
+      posted.id,
+      { action: "approve" },
+      { actor, deliver, wait: async () => {} },
+    )
+    expect(answered.ok && answered.item.delivery).toMatchObject({ status: "queued", to: "ops" })
+    expect(answered.ok && store.deliveryFailed(answered.item)).toBe(false)
+    expect((await settled(posted.id))?.delivery).toMatchObject({ status: "delivered" })
+    expect(new Set(sent.map((d) => d.id)).size).toBe(1)
+    // it was never pasted, so no try reads it as one Claude Code holds
+    expect(sent.map((d) => d.queuedAt)).toEqual([undefined, undefined, undefined])
+  })
+
+  test("an answer still held behind past the earlier message's bound reads Send failed, which Retry follows", async () => {
+    const posted = await post(decision(SLACK))
+    let sends = 0
+    const deliver = async () => {
+      sends++
+      return BEHIND
+    }
+    await store.answerItem(
+      db,
+      posted.id,
+      { action: "approve" },
+      { actor, deliver, wait: async () => {} },
+    )
+    const item = await settled(posted.id)
+    expect(item?.delivery).toMatchObject({ code: "INPUT_NOT_EMPTY", status: "failed" })
+    expect(item && store.retryable(item)).toBe(true)
+    // its first send, one each poll until the earlier message ages out, and one last
+    expect(sends).toBe(1 + QUEUED_MS / store.QUEUED_POLL_MS + 1)
+  })
+
+  test("an answer a draft in the box holds still reads Send failed at once", async () => {
+    const posted = await post(decision(SLACK))
+    const { behind: _, ...draft } = BEHIND
+    const answered = await store.answerItem(
+      db,
+      posted.id,
+      { action: "approve" },
+      { actor, deliver: async () => ({ ...draft, reason: "ops's input holds a draft" }) },
+    )
+    expect(answered.ok && answered.item.delivery).toMatchObject({
+      code: "INPUT_NOT_EMPTY",
+      status: "failed",
+    })
+  })
+
+  test("Retry on an answer stuck behind sends it fresh under its id, and its follow-up then sends nothing", async () => {
+    const posted = await post(decision(SLACK))
+    const sent: Delivery[] = []
+    const answers = [BEHIND, { at: "2026-10-12T07:00:00.000Z", ok: true as const, sessionId: "s1" }]
+    const deliver = async (delivery: Delivery) => {
+      sent.push(delivery)
+      return answers.shift() ?? BEHIND
+    }
+    let wake = () => {}
+    const wait = () => new Promise<void>((resolve) => (wake = resolve))
+    const at = new Date("2026-10-12T06:00:00.000Z")
+    await store.answerItem(db, posted.id, { action: "approve" }, { actor, deliver, now: at, wait })
+    const stuck = new Date(at.getTime() + store.STUCK_QUEUED_MS)
+    const retried = await store.retryDelivery(db, posted.id, { actor, deliver, now: stuck, wait })
+    expect(retried.ok && retried.item.delivery).toMatchObject({ status: "delivered" })
+    expect(sent[1]).toMatchObject({ id: sent[0]?.id, to: "ops" })
+    expect(sent[1]?.queuedAt).toBeUndefined()
+    wake()
+    await Bun.sleep(200)
+    expect(sent).toHaveLength(2)
+    expect((await store.getItem(db, posted.id))?.delivery).toMatchObject({ status: "delivered" })
+  })
+
+  // a Retry that finds it behind again records it under the same id, so the earlier follow-up, still alive past STUCK_QUEUED_MS when its tries run long, stops on the new record's at
+  test("Retry on an answer stuck behind that comes back behind stops the earlier follow-up, which writes nothing", async () => {
+    const posted = await post(decision(SLACK))
+    const sent: Delivery[] = []
+    const deliver = async (delivery: Delivery) => {
+      sent.push(delivery)
+      return BEHIND
+    }
+    let wake = () => {}
+    const first = () => new Promise<void>((resolve) => (wake = resolve))
+    const at = new Date("2026-10-12T06:00:00.000Z")
+    await store.answerItem(
+      db,
+      posted.id,
+      { action: "approve" },
+      { actor, deliver, now: at, wait: first },
+    )
+    const stuck = new Date(at.getTime() + store.STUCK_QUEUED_MS)
+    const later = () => new Promise<void>(() => {})
+    const retried = await store.retryDelivery(db, posted.id, {
+      actor,
+      deliver,
+      now: stuck,
+      wait: later,
+    })
+    expect(retried.ok && retried.item.delivery).toMatchObject({
+      at: stuck.toISOString(),
+      behind: true,
+      status: "queued",
+    })
+    wake()
+    await Bun.sleep(200)
+    expect(sent).toHaveLength(2)
+    expect((await store.getItem(db, posted.id))?.delivery).toMatchObject({
+      at: stuck.toISOString(),
+      behind: true,
+      status: "queued",
+    })
+  })
+
+  // once pasted, the answer is a held one: its row loses the behind mark and takes the paste's time, and every later read carries that time as queuedAt, so a stuck Retry never pastes it twice
+  test("an answer behind that is pasted and held is recorded held from its paste, and read again with that queuedAt", async () => {
+    const posted = await post(decision(SLACK))
+    const pastedAt = "2026-10-12T06:00:05.000Z"
+    const sent: Delivery[] = []
+    const answers = [
+      BEHIND,
+      { code: "QUEUED", ok: false as const, queuedAt: pastedAt, reason: "ops holds the message" },
+      { at: "2026-10-12T07:00:00.000Z", ok: true as const, sessionId: "s1" },
+    ]
+    const deliver = async (delivery: Delivery) => {
+      sent.push(delivery)
+      return answers.shift()!
+    }
+    const gates: (() => void)[] = []
+    const wait = () => new Promise<void>((resolve) => gates.push(resolve))
+    const opened = async (count: number) => {
+      for (let i = 0; i < 200 && gates.length < count; i++) await Bun.sleep(10)
+      expect(gates).toHaveLength(count)
+    }
+    await store.answerItem(db, posted.id, { action: "approve" }, { actor, deliver, wait })
+    await opened(1)
+    gates[0]?.()
+    await opened(2)
+    const held = (await store.getItem(db, posted.id))?.delivery
+    expect(held).toMatchObject({ at: pastedAt, status: "queued" })
+    expect(held).not.toHaveProperty("behind")
+    gates[1]?.()
+    expect((await settled(posted.id))?.delivery).toMatchObject({ status: "delivered" })
+    expect(sent.map((d) => d.queuedAt)).toEqual([undefined, undefined, pastedAt])
   })
 
   test("the stale read lists an answer its poster has not acked after the minutes given, not before, and not once acked", async () => {
@@ -7468,5 +7952,89 @@ describe.skipIf(!dockerUp())("the inbox store", () => {
       expect(calls).toEqual([])
       expect(existsSync(scopeDir(data, ME))).toBe(false)
     })
+  })
+})
+
+describe("a multiSelect ask takes several ticked options (PG-3177)", () => {
+  const ticks = { ...PREVIEWS.ask, multiSelect: true, options: OPTIONS }
+  const ticked = item({ id: "tik", kind: "decision", preview: ticks as never, ref: 49 })
+
+  test("an ask sets multiSelect over 2 to 5 lettered options, and never beside questions, approve or a single option", () => {
+    const ask = (over: object) => inboxInputSchema.safeParse(decision({ ...PREVIEWS.ask, ...over }))
+    expect(ask({ multiSelect: true, options: OPTIONS }).success).toBe(true)
+    const refusals = [
+      { multiSelect: true },
+      { multiSelect: true, options: [{ label: "Port it" }] },
+      { approve: "Port it", multiSelect: true },
+      {
+        multiSelect: true,
+        questions: [
+          { options: [{ label: "Yes" }], question: "One?" },
+          { options: [{ label: "Yes" }], question: "Two?" },
+        ],
+      },
+    ]
+    for (const over of refusals) {
+      const parsed = ask(over)
+      expect(parsed.success, JSON.stringify(over)).toBe(false)
+    }
+    expect(JSON.stringify(ask({ multiSelect: true }).error?.issues)).toContain(
+      "A multiSelect ask ticks among 2 to 5 options",
+    )
+  })
+
+  test("its Approve takes every ticked option, at least one, each once and within its options", () => {
+    expect(checkAnswer(ticked, { action: "approve", options: [2, 0] })).toEqual({
+      answer: { choice: "approve", options: [0, 2] },
+      status: "approved",
+    })
+    expect(checkAnswer(ticked, { action: "approve", options: [1] })).toEqual({
+      answer: { choice: "approve", options: [1] },
+      status: "approved",
+    })
+    expect(checkAnswer(ticked, { action: "deny" })).toEqual({
+      answer: { choice: "deny" },
+      status: "denied",
+    })
+    const refused: Parameters<typeof checkAnswer>[1][] = [
+      { action: "approve" },
+      { action: "approve", option: 0 },
+      { action: "approve", options: [0, 0] },
+      { action: "approve", options: [3] },
+      // a stray single option beside the ticks is refused, not dropped
+      { action: "approve", option: 0, options: [0, 2] },
+    ]
+    for (const input of refused) {
+      expect(checkAnswer(ticked, input), JSON.stringify(input)).toEqual({
+        message: "Tick one or more of its 3 options, 0 to 2, each once",
+      })
+    }
+    // a one-pick ask still refuses a list of picks
+    const lettered = item({
+      kind: "decision",
+      preview: { ...PREVIEWS.ask, options: OPTIONS } as never,
+    })
+    expect(checkAnswer(lettered, { action: "approve", options: [0, 1] })).toHaveProperty("message")
+    expect(answerInputSchema.safeParse({ action: "approve", options: [1] }).success).toBe(true)
+  })
+
+  test("its poster's line names every ticked option by its letter and label, and ask get prints each", () => {
+    const answer = { at: AT, choice: "approve" as const, options: [0, 2] }
+    const payload = answerPayload(ticked, answer)
+    expect(payload).toMatchObject({
+      go: true,
+      next: "carry-out",
+      options: [
+        { index: 0, label: "Port to staging, then main", letter: "A" },
+        { index: 2, label: "Wait for the next ship", letter: "C" },
+      ],
+      verb: "pick",
+    })
+    expect(payload).not.toHaveProperty("option")
+    expect(payload).not.toHaveProperty("picks")
+    expect(payloadOf(answerLine(payload))?.options).toHaveLength(2)
+    expect(getPickLine({ ...ticked, answer, status: "approved" } as never)).toBe(
+      "A: Port to staging, then main · C: Wait for the next ship",
+    )
   })
 })

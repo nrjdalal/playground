@@ -260,7 +260,7 @@ failing_files() { awk '/^tests\/.*\.test\.tsx?:$/ { f = $0; sub(/:$/, "", f) } /
 failing_names() { grep '^(fail)' "$1" | sort -u | head -5 | cut -c8-110 | paste -sd ';' -; }
 # the parallel pass and the serial pass each print their own counts, summed here
 summary() { awk '/^ *[0-9]+ (pass|fail|errors?)$/ { n[$2 ~ /^error/ ? "errors" : $2] += $1 } END { s = (n["pass"] + 0) " pass, " (n["fail"] + 0) " fail"; if (n["errors"]) s = s ", " n["errors"] " errors"; print s }' "$1"; }
-# the last test-sandbox: line says how both passes went; an older tree prints none, and its exit alone decides
+# the last test-sandbox: parallel pass line says how both passes went; an older tree prints none, and its exit alone decides
 sandbox_ok() {
   local last
   last=$(grep '^test-sandbox: parallel pass' "$1" | tail -1)
@@ -302,8 +302,8 @@ step install 900 bun install --ignore-scripts --frozen-lockfile
 # audit.ts retries a hang or 5xx inside this step's 300s, and with ci.sh's base lockfile fails only on what the head adds
 over=()
 [ -f "$F.base" ] && over=(--new-over "$F.base")
-# GHSA-67mh-4wv8-2f99 (esbuild) and GHSA-g3hv-75wg-m249 (minimatch): only dev tooling reaches them, and each parent's latest still pins the old range
-step audit 300 bun packages/scripts/src/audit.ts --audit-level moderate --ignore GHSA-67mh-4wv8-2f99 --ignore GHSA-g3hv-75wg-m249 "${over[@]}"
+# GHSA-67mh-4wv8-2f99 (esbuild): only dev tooling reaches it, and its parent's latest still pins the old range
+step audit 300 bun packages/scripts/src/audit.ts --audit-level moderate --ignore GHSA-67mh-4wv8-2f99 "${over[@]}"
 step format:check 600 bun run format:check
 step lint 600 bun run lint
 step check-types 1200 bun run check-types

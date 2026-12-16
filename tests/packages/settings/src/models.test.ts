@@ -6,6 +6,7 @@ test("each model key defaults to the model a session runs on today", () => {
   const unset = settingsFor([], "me")
   expect(modelSettings.get(unset, "models.claude")).toEqual([
     "claude-opus-5-5",
+    "claude-fable-5-2",
     "claude-fable-5-1",
     "claude-sonnet-5-5",
     "claude-haiku-5-5",

@@ -10,7 +10,7 @@ import {
   writeFileSync,
 } from "node:fs"
 import { tmpdir } from "node:os"
-import { dirname, join } from "node:path"
+import { dirname, join, relative } from "node:path"
 
 import { drain, localNames, pending } from "../../../../../packages/scripts/src/ops-outbox/drain"
 
@@ -175,7 +175,11 @@ describe("drain's ops-peer lines (PG-2444)", () => {
       }
     }
     expect(seen.size).toBeGreaterThan(1)
-    expect([...seen].filter((file) => /deliver|herdr|pane|sdk/.test(file))).toEqual([])
+    // each file's path below the repo, since a checkout's own folder can hold one of these words
+    const root = join(import.meta.dir, "../../../../..")
+    expect([...seen].filter((file) => /deliver|herdr|pane|sdk/.test(relative(root, file)))).toEqual(
+      [],
+    )
     expect(readFileSync(drainPath, "utf8")).not.toMatch(/herdr|Bun\.spawn|deliver\(/)
   })
 })

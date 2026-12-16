@@ -6,8 +6,8 @@ import {
   capacityLog,
   launchAfterRm,
   minutesAgo,
-  offUntilUtc,
   placing,
+  RAN_ID,
   root,
   script,
   spawn,
@@ -36,7 +36,7 @@ const failing: [string, Record<string, string>, string][] = [
   [
     "load",
     { FAKE_LOAD5: "15.00" },
-    "max(load1, load5) is 15.00 and 0 started in the last 5 minutes",
+    "max(load1, load5) is 15.00 (load1 1.00, load5 15.00) and 0 started in the last 5 minutes",
   ],
   [
     "memory",
@@ -71,7 +71,7 @@ describe("spawn.sh manager starts any orchestrator the roster kinds", () => {
       backend: "claude",
     })
     expect(r.code, r.err).toBe(0)
-    expect(launchAfterRm(r)).toStartWith(`(env PLAYGROUND_ROLE=lead claude --resume ${ASSISTANT} `)
+    expect(launchAfterRm(r)).toStartWith(`(env PLAYGROUND_ROLE=lead claude --resume ${RAN_ID} `)
   })
 
   // The Assistant ran under a worker's name, and a resume that read its kind from the name rewrote its row to kind=worker (#805).
@@ -92,7 +92,7 @@ describe("spawn.sh manager starts any orchestrator the roster kinds", () => {
       backend: "claude",
     })
     expect(r.code, r.err).toBe(0)
-    expect(launchAfterRm(r)).toStartWith(`(env PLAYGROUND_ROLE=lead claude --resume ${name} `)
+    expect(launchAfterRm(r)).toStartWith(`(env PLAYGROUND_ROLE=lead claude --resume ${RAN_ID} `)
     expect(r.roster).toContain("kind=assistant")
     expect(r.roster).not.toContain("kind=worker")
   })
@@ -198,7 +198,7 @@ describe("a manager start takes the capacity gate, and the first dispatcher star
     const r = await spawn(
       ["manager", "dispatcher", "b.md"],
       [],
-      { FAKE_LOAD5: "15.00", PACE_OFF_UNTIL: offUntilUtc, USAGE_JSON: weekAt(98) },
+      { FAKE_LOAD5: "15.00", USAGE_JSON: weekAt(98) },
       script,
       undefined,
       other,

@@ -106,6 +106,8 @@ describe.skipIf(!dockerUp())("the bun run ask CLI", () => {
   let answerRelayed: (id: string) => Promise<{ delivery: unknown }>
   let reply: (tag: string) => Promise<void>
   let snooze: (id: string) => Promise<void>
+  let archive: (id: string) => Promise<void>
+  let ownerPin: (id: string, pinned: boolean) => Promise<void>
 
   beforeAll(async () => {
     container = Bun.spawnSync([
@@ -148,7 +150,7 @@ describe.skipIf(!dockerUp())("the bun run ask CLI", () => {
       }
     }
     await admin!.close()
-    const { answerItem, dismissItems, recordReply, scheduleItem } =
+    const { answerItem, dismissItems, pinItem, recordReply, scheduleItem } =
       await import("../../../../../api/hono/src/lib/dashboard/inbox")
     const db = (await import("../../../../../packages/db/dist/index.mjs")).createDatabase(url)
     answer = async (id, input = { action: "approve" }) => {
@@ -180,8 +182,16 @@ describe.skipIf(!dockerUp())("the bun run ask CLI", () => {
       const snoozed = await scheduleItem(db, id, new Date(Date.now() + DAY).toISOString())
       if (!snoozed.ok) throw new Error(snoozed.message)
     }
+    archive = async (id) => {
+      const archived = await answerItem(db, id, { action: "archive" }, { actor: { label: "test" } })
+      if (!archived.ok) throw new Error(archived.message)
+    }
     dismiss = async (id) => {
       if ((await dismissItems(db, [id])) !== 1) throw new Error(`${id} was not dismissed`)
+    }
+    ownerPin = async (id, pinned) => {
+      const done = await pinItem(db, id, pinned, { by: "owner" })
+      if (!done.ok) throw new Error(done.message)
     }
   }, 60_000)
 
@@ -345,6 +355,54 @@ describe.skipIf(!dockerUp())("the bun run ask CLI", () => {
     expect(edited.stderr).not.toContain("columns the owner chose")
     // clear the dispatcher progress card so a later test sees none as its in-flight card
     await dismiss(id)
+  })
+
+  test("new and edit refuse a bad ```ui block, naming it, and post a progress card unchanged (PG-2722)", async () => {
+    const ui = (text: string) => ({
+      from: "worker-envy",
+      kind: "update",
+      preview: { outcome: "merged", text },
+      title: "Yard control ui",
+    })
+    const block = (...json: string[]) => ["```ui", ...json, "```", "", "- One line."].join("\n")
+
+    // a good ```ui card posts, and its edit takes the same shape, so it is the card to edit
+    const good = ui(
+      block(JSON.stringify({ type: "steps", steps: [{ label: "Write it", status: "done" }] })),
+    )
+    const first = await post(good)
+
+    // a bad ```ui block is refused on new and on an edit, naming the reason, before it posts
+    const bad = ui(
+      block(JSON.stringify({ type: "steps", steps: [{ label: "Write it", status: "nope" }] })),
+    )
+    const newRefused = await cli(["new"], JSON.stringify(bad))
+    expect(newRefused.code).toBe(1)
+    expect(newRefused.stderr).toContain('step 1 has an unknown status "nope"')
+    expect(newRefused.stdout).toBe("")
+    const editRefused = await cli(["edit", first.tag], JSON.stringify(bad))
+    expect(editRefused.code).toBe(1)
+    expect(editRefused.stderr).toContain('step 1 has an unknown status "nope"')
+
+    // an old ```progress card with no ui block posts unchanged, so the check leaves progress cards alone
+    const progress = await cli(
+      ["new"],
+      JSON.stringify({
+        from: "dispatcher",
+        kind: "update",
+        preview: {
+          outcome: "merged",
+          text: "```progress\nMac reads | 100 | Reads every Mac | 9:10 pm\n```",
+        },
+        title: "Yard control progress",
+      }),
+    )
+    expect(progress.code).toBe(0)
+    expect(progress.stdout).toMatch(/^\S+\n$/)
+
+    // clear both cards so a later test sees none as its in-flight card
+    await dismiss(first.id)
+    await dismiss(progress.stdout.trim())
   })
 
   test("refuses an invalid item with the reason, and posts nothing", async () => {
@@ -697,6 +755,36 @@ describe.skipIf(!dockerUp())("the bun run ask CLI", () => {
     expect((await cli(["open", "--until", "later"])).stderr).toContain("--until takes an ISO time")
   })
 
+  // PG-3174: ops-tick's focus card reads open --awake with its window, so both filters hold at once
+  test("open --awake with --since and --until keeps only an awake item posted in the window", async () => {
+    const postedAt = async (id: string) =>
+      Date.parse(JSON.parse((await cli(["get", id])).stdout).createdAt)
+    const before = await post({ ...DECISION, from: "worker-open-u", title: "Ship the one before?" })
+    const since = new Date((await postedAt(before.id)) + 1).toISOString()
+    await Bun.sleep(5)
+    const awake = await post({ ...DECISION, from: "worker-open-u", title: "Ship the awake one?" })
+    const archived = await post({
+      ...DECISION,
+      from: "worker-open-u",
+      title: "Ship the archived one?",
+    })
+    const later = await post({ ...DECISION, from: "worker-open-u", title: "Ship the later one?" })
+    const until = new Date((await postedAt(later.id)) + 1).toISOString()
+    await Bun.sleep(5)
+    const after = await post({ ...DECISION, from: "worker-open-u", title: "Ship the one after?" })
+    await archive(archived.id)
+    await snooze(later.id)
+    const window = ["--from", "worker-open-u", "--since", since, "--until", until]
+    const all = await cli(["open", ...window])
+    expect(all.code).toBe(0)
+    for (const item of [awake, archived, later]) expect(all.stdout).toContain(`${item.tag} `)
+    const listed = await cli(["open", "--awake", ...window])
+    expect(listed.code).toBe(0)
+    expect(listed.stdout).toContain(`${awake.tag} decision from worker-open-u`)
+    for (const item of [before, archived, later, after])
+      expect(listed.stdout).not.toContain(`${item.tag} `)
+  })
+
   // a chat-replied item the owner had moved to Done kept its open status, so it still listed as open
   test("open lists an item put away with Later and one replied to in chat until it moves to Done, and never an update", async () => {
     const snoozed = await post({
@@ -728,6 +816,64 @@ describe.skipIf(!dockerUp())("the bun run ask CLI", () => {
     expect(after).not.toContain(`${replied.tag} `)
   })
 
+  // PG-3171: an item the owner archived or put off read as waiting on him, so sessions named it as waiting after he had put it away
+  test("open and get show the owner's Archive and Later beside an awake item, and open --awake leaves them out", async () => {
+    const titled = (title: string) => post({ ...DECISION, from: "worker-open-v", title })
+    const archived = await titled("Ship the archived one?")
+    const later = await titled("Ship the later one?")
+    const awake = await titled("Ship the awake one?")
+    await archive(archived.id)
+    await snooze(later.id)
+    const answerOf = async (id: string) => JSON.parse((await cli(["get", id])).stdout).answer
+    const archivedAt: string = (await answerOf(archived.id)).archivedAt
+    const laterUntil: string = (await answerOf(later.id)).snoozedUntil
+    const plain = (await cli(["open", "--from", "worker-open-v"])).stdout
+    expect(plain).toContain(
+      `${archived.tag} decision from worker-open-v · Ship the archived one? · archived ${archivedAt}\n`,
+    )
+    expect(plain).toContain(
+      `${later.tag} decision from worker-open-v · Ship the later one? · later until ${laterUntil}\n`,
+    )
+    expect(plain).toContain(`${awake.tag} decision from worker-open-v · Ship the awake one?\n`)
+    const json = (await cli(["open", "--from", "worker-open-v", "--json"])).stdout
+      .trim()
+      .split("\n")
+      .map((line) => JSON.parse(line))
+    expect(json.map(({ id, view, viewAt }) => ({ id, view, viewAt }))).toEqual([
+      { id: archived.id, view: "archived", viewAt: archivedAt },
+      { id: later.id, view: "later", viewAt: laterUntil },
+      { id: awake.id, view: "awake", viewAt: undefined },
+    ])
+    const awakeOnly = await cli(["open", "--from", "worker-open-v", "--awake"])
+    expect(awakeOnly.code).toBe(0)
+    expect(awakeOnly.stdout).toBe(
+      `${awake.tag} decision from worker-open-v · Ship the awake one?\n`,
+    )
+    const awakeJson = (await cli(["open", "--awake", "--json", "--from", "worker-open-v"])).stdout
+    expect(
+      awakeJson
+        .trim()
+        .split("\n")
+        .map((line) => JSON.parse(line).id),
+    ).toEqual([awake.id])
+    for (const [item, view, viewAt, line] of [
+      [archived, "archived", archivedAt, `ask: archived ${archivedAt}`],
+      [later, "later", laterUntil, `ask: later until ${laterUntil}`],
+      [awake, "awake", undefined, null],
+    ] as const) {
+      const got = await cli(["get", item.tag])
+      expect(got.code).toBe(0)
+      expect(JSON.parse(got.stdout)).toMatchObject({ status: "open", view })
+      expect(JSON.parse(got.stdout).viewAt).toBe(viewAt)
+      if (line) expect(got.stderr).toContain(`${line}\n`)
+      else expect(got.stderr).not.toMatch(/ask: (archived|later until) /)
+    }
+    const usage = (await cli(["open", "--asleep"])).stderr.replace(/\s+/g, " ")
+    expect(usage).toContain("[--awake] [--json]")
+    expect(usage).toContain('"archived <iso>" or "later until <iso>"')
+    expect(usage).toContain('"ask: archived <iso>" or "ask: later until <iso>" on stderr')
+  })
+
   test("resolve closes the poster's own alert update; another session, a decision and an unknown id are refused (#658)", async () => {
     const alertPost = {
       from: "worker-envy",
@@ -757,6 +903,31 @@ describe.skipIf(!dockerUp())("the bun run ask CLI", () => {
       "no inbox item",
     )
     expect((await cli(["resolve", id, "--note", "Plugged in"])).code).toBe(2)
+  })
+
+  test("pin and unpin set and clear an item's pin, and a pin after the owner's Unpin is refused (PG-3362)", async () => {
+    const { id, tag } = await post()
+    const pinned = await cli(["pin", tag])
+    expect(pinned.code).toBe(0)
+    expect(pinned.stdout).toContain(`${tag} pinned `)
+    expect(JSON.parse((await cli(["get", id])).stdout).pinnedAt).not.toBeNull()
+    const unpinned = await cli(["unpin", id])
+    expect(unpinned.code).toBe(0)
+    expect(unpinned.stdout).toContain(`${tag} not pinned`)
+    expect(JSON.parse((await cli(["get", id])).stdout).pinnedAt).toBeNull()
+    // the owner's own Unpin wins: a session's later pin is refused and the item stays unpinned
+    await ownerPin(id, true)
+    await ownerPin(id, false)
+    const refused = await cli(["pin", tag])
+    expect(refused.code).toBe(1)
+    expect(refused.stderr).toContain("The owner unpinned this item")
+    expect(JSON.parse((await cli(["get", id])).stdout).pinnedAt).toBeNull()
+    // and the owner's own Pin still lands
+    await ownerPin(id, true)
+    expect(JSON.parse((await cli(["get", id])).stdout).pinnedAt).not.toBeNull()
+    expect((await cli(["pin", "#i999999"])).stderr).toContain("no inbox item")
+    expect((await cli(["pin"])).code).toBe(2)
+    expect((await cli(["unpin", id, "extra"])).code).toBe(2)
   })
 
   test("new copies a slack decision's attachment into the attachments folder, and the card's item names it (PG-648)", async () => {

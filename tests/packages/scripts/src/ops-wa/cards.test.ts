@@ -1,4 +1,7 @@
 import { describe, expect, test } from "bun:test"
+import { mkdtempSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
 
 import {
   answerOf,
@@ -6,6 +9,7 @@ import {
   cardOf,
   goesOut,
   HIDDEN,
+  POLL_MAX,
   pollOf,
   redact,
   replyOf,
@@ -13,17 +17,24 @@ import {
   waitingLine,
   waits,
 } from "../../../../../packages/scripts/src/ops-wa/cards"
-import { UNSET_REPOS } from "../../../../../packages/scripts/src/trace-count/kinds"
+import { reposOf } from "../../../../../packages/scripts/src/trace-count/kinds"
+import { originCheckout } from "../../../../machine"
 
 // A made-up list for no-public-leak: none of its words is a real person, handle, company, channel or ticket key.
 const LIST = {
   companies: ["Acmeworks"],
   handles: ["zed-handle"],
-  linearKeys: ["ZZQ"],
+  linearKeys: ["ABC"],
   names: ["Quillon Barr"],
   slackIds: ["C0FAKE0001"],
 }
-const TERMS = termsOf(LIST, UNSET_REPOS)
+// A stub origin list, the same on every machine, so the terms row names a made-up repo, not the running checkout's, which a clone with none lacks.
+const REPOS = reposOf(
+  { schemaVersion: 1, values: {} },
+  originCheckout(mkdtempSync(join(tmpdir(), "pg-2616-origin")), "example-owner/example-repo"),
+)
+
+const TERMS = termsOf(LIST, REPOS)
 
 const ask = (over: Partial<Card> = {}, preview: Partial<Card["preview"]> = {}): Card => ({
   answer: null,
@@ -117,7 +128,6 @@ describe("the redactor", () => {
     ["a handle", "ping zed-handle"],
     ["a company term", "the Acmeworks build"],
     ["a Slack id", "see C0FAKE0001"],
-    ["a Linear key", "filed ZZQ-42"],
     ["an email", "mail made.up@example.com"],
     ["a GitHub token", `token ghp_${"a".repeat(36)}`],
     ["a Slack token", "token xoxb-1234567890-fake"],
@@ -142,14 +152,23 @@ describe("the redactor", () => {
       "#1828 merged; the suite is green",
     )
   })
+
+  test("keeps a tracker id and hides an email in the same card", () => {
+    const { text } = cardOf(
+      ask({ title: "Claim ABC-123" }, { text: "Mail made.up@example.com about ABC-123?" }),
+      TERMS,
+    )
+    expect(text).toContain("*Claim ABC-123*")
+    expect(text).toContain(`Mail ${HIDDEN} about ABC-123?`)
+    expect(text).not.toContain("made.up@example.com")
+  })
 })
 
 describe("a card as WhatsApp shows it", () => {
-  test("a yes or no ask: its title, words and two numbered rows naming its id", () => {
-    const { rows, text } = cardOf(ask({}, { approve: "Merge it", deny: "Hold it" }), TERMS)
-    expect(text).toBe(
-      "*Merge tonight*\nMerge the fix tonight?\nReply 1 #i12 to Merge it\nReply 2 #i12 to Hold it",
-    )
+  test("a yes or no ask: its title and words, and apart from them two numbered lines naming its id, since its poll holds the choices (PG-3319)", () => {
+    const { replies, rows, text } = cardOf(ask({}, { approve: "Merge it", deny: "Hold it" }), TERMS)
+    expect(text).toBe("*Merge tonight*\nMerge the fix tonight?")
+    expect(replies).toBe("Reply 1 #i12 to Merge it\nReply 2 #i12 to Hold it")
     expect(rows).toEqual([
       { go: true, label: "Merge it" },
       { go: false, label: "Hold it" },
@@ -157,13 +176,23 @@ describe("a card as WhatsApp shows it", () => {
   })
 
   test("a lettered ask numbers each option, then None of these", () => {
-    const { text } = cardOf(
+    const { replies, text } = cardOf(
       ask({}, { options: [{ label: "Tonight" }, { label: "Tomorrow" }] }),
       TERMS,
     )
-    expect(text).toContain(
+    expect(replies).toBe(
       "Reply 1 #i12 to Tonight\nReply 2 #i12 to Tomorrow\nReply 3 #i12 to None of these",
     )
+    expect(text).not.toContain("Reply")
+  })
+
+  test("a card of more than POLL_MAX rows has no poll, so its text keeps every numbered line (PG-3319)", () => {
+    const options = Array.from({ length: POLL_MAX }, (_, i) => ({ label: `Plan ${i + 1}` }))
+    const { poll, replies, rows, text } = cardOf(ask({}, { options }), TERMS)
+    expect(rows).toHaveLength(POLL_MAX + 1)
+    expect(poll).toBeUndefined()
+    expect(text).toBe(`*Merge tonight*\nMerge the fix tonight?\n${replies}`)
+    expect(text).toEndWith(`Reply 12 #i12 to Plan 12\nReply 13 #i12 to None of these`)
   })
 
   test("files stay in the Inbox, and the text says so", () => {
@@ -179,15 +208,20 @@ describe("a card as WhatsApp shows it", () => {
     )
     expect(card).toEqual({
       poll: undefined,
+      replies: "#i12 is an update: it asks nothing.",
       rows: [],
       text: "*#1828 merged*\nCI is green\n#i12 is an update: it asks nothing.",
     })
   })
 
   test("the redactor runs over the rows too", () => {
-    const { rows, text } = cardOf(ask({}, { approve: "Tell Quillon Barr", deny: "Hold" }), TERMS)
+    const { replies, rows, text } = cardOf(
+      ask({}, { approve: "Tell Quillon Barr", deny: "Hold" }),
+      TERMS,
+    )
     expect(rows[0]!.label).toBe(`Tell ${HIDDEN}`)
     expect(text).not.toContain("Quillon")
+    expect(replies).toBe(`Reply 1 #i12 to Tell ${HIDDEN}\nReply 2 #i12 to Hold`)
   })
 
   test("its poll names the card's id and redacted title, one numbered option per row, and fits WhatsApp's 2 to 12 options (#2752)", () => {
@@ -279,5 +313,41 @@ describe("reading a reply", () => {
     ]
     expect(answerOf(letters, 1)).toEqual({ action: "approve", option: 1 })
     expect(answerOf(letters, 2)).toEqual({ action: "deny" })
+  })
+})
+
+test("the repo list its origin rows read names the stub repo, so a clone with no origin still checks them", () => {
+  expect(REPOS.public).toEqual(["example-owner/example-repo"])
+})
+
+describe("a multiSelect ask on WhatsApp (PG-3177)", () => {
+  const several = ask(
+    {},
+    { multiSelect: true, options: [{ label: "Nudge Ana" }, { label: "Nudge Bo" }] },
+  )
+
+  test("its card's reply lines say several numbers pick more than one, apart from its text, and its poll takes several answers", () => {
+    const { poll, replies, text, ticking } = cardOf(several, TERMS)
+    expect(ticking).toBe(true)
+    expect(text).toBe("*Merge tonight*\nMerge the fix tonight?")
+    expect(replies).toBe(
+      "Reply 1 #i12 to Nudge Ana\nReply 2 #i12 to Nudge Bo\nReply 3 #i12 to None of these\nReply several numbers, as 1 2 #i12, to pick more than one.",
+    )
+    expect(poll?.values).toEqual(["1. Nudge Ana", "2. Nudge Bo", "3. None of these"])
+    expect(
+      cardOf(ask({}, { options: [{ label: "A" }, { label: "B" }] }), TERMS),
+    ).not.toHaveProperty("ticking")
+  })
+
+  test.each([
+    ["1 3 #i12", { numbers: [1, 3], ref: 12 }],
+    ["1,3 #i12", { numbers: [1, 3], ref: 12 }],
+    ["#i12 1, 2, 3", { numbers: [1, 2, 3], ref: 12 }],
+  ])("%s reads as several numbers for one card", (text, reply) => {
+    expect(replyOf(text)).toEqual(reply)
+  })
+
+  test("several numbers with no card id are no card reply", () => {
+    expect(replyOf("1 3")).toBeNull()
   })
 })

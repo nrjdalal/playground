@@ -18,6 +18,7 @@ const BASH_GUARDS = [
   "no-extensions-write",
   "no-false-green",
   "no-glm-heavy-path",
+  "no-headed-browser",
   "no-headless-login",
   "no-hidden-program",
   "no-kill-by-name",
@@ -38,16 +39,18 @@ const BASH_GUARDS = [
   "no-raw-vercel",
   "no-raw-wa",
   "no-release-comment",
+  "no-roster-write",
   "no-stash",
   "no-unslotted-run",
 ]
 
-// A check module guards.ts runs that has no process of its own, so no main block: no-playground-leak's process runs no-prepare-write and no-protected-push on the MCP tools, and no-hidden-program and no-raw-vercel guard Bash alone.
+// A check module guards.ts runs that has no process of its own, so no main block: no-playground-leak's process runs no-prepare-write and no-protected-push on the MCP tools, no-raw-wa's runs no-roster-write on the file tools, and no-hidden-program and no-raw-vercel guard Bash alone.
 const MODULES = new Set([
   "no-hidden-program",
   "no-prepare-write",
   "no-protected-push",
   "no-raw-vercel",
+  "no-roster-write",
 ])
 const MAIN_GUARDS = BASH_GUARDS.filter((name) => !MODULES.has(name))
 
@@ -206,7 +209,7 @@ describe("check", () => {
   })
 })
 
-// #1280: a reviewer of a made-up outside author's PR, read through the hook's live lookup from a scratch registry, roster and kept PR answers, so no call reaches GitHub
+// #1280: a reviewer of a made-up outside author's PR, read through the hook's live lookup from a scratch registry, roster and kept PR and account answers, so no call reaches GitHub
 describe("guards runs no-outside-pr-code", () => {
   const scratch = mkdtempSync(join(tmpdir(), "guards-outside-pr-"))
   const environment = {
@@ -223,6 +226,10 @@ describe("guards runs no-outside-pr-code", () => {
   }
   const sessions = { "s-outside": ["q7v2kd-reviewer", 501], "s-own": ["r3m8wx-reviewer", 502] }
   const ready = Promise.all([
+    Bun.write(
+      join(scratch, "data", "hook-outside-pr", "acme-owner__widgets__account.json"),
+      JSON.stringify({ readAt: Date.now(), value: { login: "acme-agent", push: false } }),
+    ),
     ...Object.entries(PRS).map(([n, pr]) =>
       Bun.write(
         join(scratch, "data", "hook-outside-pr", `acme-owner__widgets__${n}.json`),

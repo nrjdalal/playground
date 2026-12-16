@@ -16,6 +16,7 @@ import {
   dismissItems,
   listItems,
   markRead,
+  pinItem,
   provideSecret,
   replyInputSchema,
   replyItem,
@@ -23,6 +24,7 @@ import {
   revealSecret,
   scheduleItem,
   secretInputSchema,
+  zodMessage,
 } from "@/lib/dashboard/inbox"
 import { runArgv } from "@/lib/dashboard/run-argv"
 import { readFromKeychain, runSink, saveToKeychain } from "@/lib/dashboard/secret-sink"
@@ -59,6 +61,18 @@ const invalid = (result: { success: boolean; error?: unknown }) => {
   }
 }
 
+// An answer's refusal names each field and its bound (a note past its cap), so the card says why.
+export const invalidAnswer = (result: {
+  success: boolean
+  error?: Parameters<typeof zodMessage>[0]["issues"]
+}) => {
+  if (!result.success) {
+    throw new ApiError(400, "VALIDATION_ERROR", zodMessage({ issues: result.error ?? [] }), {
+      issues: result.error,
+    })
+  }
+}
+
 const idsInputSchema = z.strictObject({ ids: z.array(z.string().min(1)).min(1).max(200) })
 
 // A secret's refusal names no field and carries no issue, so nothing of what was typed comes back.
@@ -72,6 +86,7 @@ const invalidSecret = (result: { success: boolean }) => {
 const dismissInputSchema = idsInputSchema.extend({ tell: z.literal(true).optional() })
 
 const scheduleInputSchema = z.strictObject({ at: z.iso.datetime() })
+const pinInputSchema = z.strictObject({ pinned: z.boolean() })
 
 // Playground's Inbox (see lib/dashboard/inbox.ts), on the dashboard's owner rung since an answer is typed into a session. Its writes must come from the dashboard's own page on this machine before anything else is read.
 export const inboxRouter = new Hono<{ Variables: Session }>()
@@ -84,7 +99,7 @@ export const inboxRouter = new Hono<{ Variables: Session }>()
     describeRoute({
       tags: ["Inbox"],
       description:
-        "Playground's Inbox in priority order: open decisions and drafts, then unread updates, then the rest of the last week, each newest first, with the count of what needs the owner; while `playground focus` stands, `quiet` names each item that came in since it began, an alert update aside, and the count leaves those out until it ends",
+        "Playground's Inbox in priority order: open decisions and drafts, then unread and pinned updates, then the rest of the last week, each newest first, with the count of what needs the owner; while `playground focus` stands, `quiet` names each item that came in since it began, an alert update aside, and the count leaves those out until it ends",
       responses: { 200: { description: "OK" }, ...authErrorResponses, ...forbiddenErrorResponses },
     }),
     async (c) => {
@@ -170,7 +185,7 @@ export const inboxRouter = new Hono<{ Variables: Session }>()
       },
     }),
     refuseAgentOffFixture,
-    sValidator("json", answerInputSchema, invalid),
+    sValidator("json", answerInputSchema, invalidAnswer),
     async (c) => {
       const user = c.get("user")
       const result = await answerItem(db, c.req.param("id"), c.req.valid("json"), {
@@ -275,6 +290,29 @@ export const inboxRouter = new Hono<{ Variables: Session }>()
     sValidator("json", scheduleInputSchema, invalid),
     async (c) => {
       const result = await scheduleItem(db, c.req.param("id"), c.req.valid("json").at)
+      if (!result.ok) throw new ApiError(STATUS[result.code], result.code, result.message)
+      return c.json({ data: result.item })
+    },
+  )
+  .post(
+    "/:id/pin",
+    describeRoute({
+      tags: ["Inbox"],
+      description:
+        "Pin an item to the top of its tab, the newest pin first, or unpin it; the owner's Unpin stays, so a session's later pin does not undo it",
+      responses: {
+        200: { description: "OK" },
+        ...validationErrorResponses,
+        ...authErrorResponses,
+        ...forbiddenErrorResponses,
+        ...notFoundErrorResponses,
+      },
+    }),
+    sValidator("json", pinInputSchema, invalid),
+    async (c) => {
+      const result = await pinItem(db, c.req.param("id"), c.req.valid("json").pinned, {
+        by: "owner",
+      })
       if (!result.ok) throw new ApiError(STATUS[result.code], result.code, result.message)
       return c.json({ data: result.item })
     },

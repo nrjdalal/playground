@@ -22,6 +22,12 @@ const since = (m: ReturnType<typeof machine>) =>
   existsSync(join(m.ops, UNDER))
     ? Number(readFileSync(join(m.ops, UNDER), "utf8").split(" ")[0])
     : null
+// slots()'s answer and the seconds its run began and ended, so a row places the mark's reading inside the run's own span, where a fixed 2 s read 4 on a loaded runner whose call took 3,989 ms (#3519)
+const timedSlots = (m: ReturnType<typeof machine>) => {
+  const start = now()
+  const out = slots(m)
+  return { end: now(), out, start }
+}
 
 describe("a load throttle lifts by itself once load5 holds under its cap", () => {
   test("single lifts after 5 minutes under the cap, so all four slots open", () => {
@@ -34,8 +40,10 @@ describe("a load throttle lifts by itself once load5 holds under its cap", () =>
 
   test("the first reading under the cap starts the 5 minutes", () => {
     const m = throttled(5, ["run-slot.single"])
-    expect(slots(m)).toBe("2\n")
-    expect(Math.abs(since(m)! - now())).toBeLessThanOrEqual(2)
+    const run = timedSlots(m)
+    expect(run.out).toBe("2\n")
+    expect(since(m)).toBeGreaterThanOrEqual(run.start)
+    expect(since(m)).toBeLessThanOrEqual(run.end)
   })
 
   test("single comes back on when load5 crosses the cap, before its end time", () => {
@@ -48,8 +56,10 @@ describe("a load throttle lifts by itself once load5 holds under its cap", () =>
   test("a mark whose last reading is over 90 s old starts the 5 minutes again, since a crossing may lie in the gap", () => {
     const m = throttled(5, ["run-slot.single"])
     writeFileSync(join(m.ops, UNDER), `${now() - 3600} ${now() - 91}\n`)
-    expect(slots(m)).toBe("2\n")
-    expect(Math.abs(since(m)! - now())).toBeLessThanOrEqual(2)
+    const run = timedSlots(m)
+    expect(run.out).toBe("2\n")
+    expect(since(m)).toBeGreaterThanOrEqual(run.start)
+    expect(since(m)).toBeLessThanOrEqual(run.end)
   })
 
   test("an expired throttle holds nothing, whatever the mark says", () => {

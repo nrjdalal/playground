@@ -121,12 +121,12 @@ for pid in \${pids//,/ }; do
 done
 exit 0`,
 )
-// A fake Keychain: it holds an item unless FAKE_NO_ITEM, and gives TOKEN for -w (nothing when FAKE_EMPTY_TOKEN is set), so a leak would show.
+// A fake Keychain: it holds an item unless FAKE_NO_ITEM (every item, or the one account it names), and gives TOKEN for -w (nothing when FAKE_EMPTY_TOKEN is set), so a leak would show.
 export const TOKEN = "sk-ant-oat-fake-token"
 fake(
   "security",
   `printf '%s\\n' "$*" >> "$HOME/security.args"
-[ -n "$FAKE_NO_ITEM" ] && exit 44
+case "$FAKE_NO_ITEM" in "") ;; 1) exit 44 ;; *) case " $* " in *" -a $FAKE_NO_ITEM "*) exit 44 ;; esac ;; esac
 case " $* " in *" -w "*) [ -n "$FAKE_EMPTY_TOKEN" ] || echo "${TOKEN}" ;; *) echo 'keychain: "/fake.keychain-db"' ;; esac
 exit 0`,
 )
@@ -138,7 +138,7 @@ fake(
 [ -n "$FAKE_LOCAL_MODELS" ] && { echo "$FAKE_LOCAL_MODELS"; exit 0; }
 echo '{"object":"list","data":[{"id":"local","max_model_len":131072}]}'`,
 )
-// A leads worktree's install, bun install <args>: the args as one line to bun-install.log, failing as a frozen lockfile does under FAKE_INSTALL_FAIL. The roster write, bun <checkout>/scripts/roster.ts <args>: the script's path to roster.script, the args one a line to roster.args and as one line to roster.log. A read, roster.ts who, and the data folder's and a setting's reads (bun --no-env-file) run the real bun, but the skill resolver, orgs.ts, the settings reader, setting.ts, and playground's cli.ts run from this checkout, since a case's copy of spawn.sh sits in a scratch checkout without them.
+// A leads worktree's install, bun install <args>: the args as one line to bun-install.log, failing as a frozen lockfile does under FAKE_INSTALL_FAIL. The roster write, bun <checkout>/scripts/roster.ts <args>: the script's path to roster.script, the args one a line to roster.args and as one line to roster.log, then under FAKE_ROSTER_REAL this checkout's roster.ts on the case's own roster. A read, roster.ts who, and the data folder's and a setting's reads (bun --no-env-file) run the real bun, but the skill resolver, orgs.ts, the settings reader, setting.ts, and playground's cli.ts run from this checkout, since a case's copy of spawn.sh sits in a scratch checkout without them.
 fake(
   "bun",
   `[ "$1" = install ] && { printf '%s\\n' "$*" >> "$HOME/bun-install.log"; [ -z "$FAKE_INSTALL_FAIL" ] || { echo "error: lockfile had changes, but lockfile is frozen"; exit 1; }; exit 0; }
@@ -152,6 +152,7 @@ shift
 printf '%s\\n' "$*" >> "$HOME/roster.log"
 (IFS=$'\\n'; printf '%s' "$*") > "$HOME/roster.args"
 [ -n "$FAKE_ROSTER_BROKEN" ] && { echo "roster broken" >&2; exit 1; }
+[ -n "$FAKE_ROSTER_REAL" ] && exec "${process.execPath}" "${join(root, "scripts", "roster.ts")}" "$@"
 exit 0`,
 )
 // The launch file runs claude once its pane starts, which only the self-removal test does; the fake logs and stops there.
@@ -176,7 +177,7 @@ case "$2" in
   *) exit 1 ;;
 esac`,
 )
-// The CPU read, top -l 2 -n 0, which run-slot's gauges and spawn.sh's load gate for a manager take: each call logged to top.calls, idle at FAKE_CPU_IDLE (0 by default).
+// The CPU read, top -l 2 -n 0, which run-slot's gauges, spawn.sh's load gate for a manager and every capacity row take: each call logged to top.calls, idle at FAKE_CPU_IDLE (0 by default).
 fake(
   "top",
   `echo "$*" >> "$HOME/top.calls"
@@ -282,12 +283,9 @@ export const BRIEF_AT: Record<string, number> = {
 // A session named <name> that ran in <dir>: a transcript in the project folder Claude Code names from the folder's real path.
 export const projectOf = (dir: string) =>
   (existsSync(dir) ? realpathSync(dir) : dir).replace(/[^A-Za-z0-9]/g, "-")
-export const ranIn = (
-  config: string,
-  dir: string,
-  name: string,
-  file = "a1b2c3d4-0000-4000-8000-000000000001",
-) => {
+// The id of the transcript each resume case's session ran under, which a resume with no id launches.
+export const RAN_ID = "a1b2c3d4-0000-4000-8000-000000000001"
+export const ranIn = (config: string, dir: string, name: string, file = RAN_ID) => {
   const folder = join(config, "projects", projectOf(dir))
   mkdirSync(folder, { recursive: true })
   writeFileSync(
@@ -357,9 +355,6 @@ export async function spawn(
   file(join("ops", "ops-zai-usage.json"), env.ZAI_HEARTBEAT_JSON, beat())
   if (env.CAPACITY_JSONL !== undefined)
     writeFileSync(join(acme, "ops", "capacity.jsonl"), env.CAPACITY_JSONL)
-  // The week-pace override the dispatcher writes; unset leaves the file off, as it is on most days.
-  if (env.PACE_OFF_UNTIL !== undefined)
-    writeFileSync(join(acme, "usage-pace-off-until"), env.PACE_OFF_UNTIL)
   // Claude Code's own config, which names this machine's login: ~/.claude.json, or the config folder's with CONFIG_DIR_CLAUDE_JSON; each holds the yes to Claude Code's folder trust question for each checkout the case's spawn.sh checks, its own main checkout and PLAYGROUND_REPO, which NO_CLAUDE_TRUST leaves off, as on a fresh machine.
   const checkouts = [
     ...new Set([mainOf(path), env.PLAYGROUND_REPO ?? join(home, "code", "factory")]),
@@ -395,7 +390,7 @@ export async function spawn(
         }),
     )
   }
-  // A resume with no id finds its session by name in its folder's transcripts, as Claude's picker does, and herdr resumes an id only once
+  // A resume with no id takes the id of the one transcript naming the session in its folder, and herdr resumes an id only once
   // its transcript exists, so each case's session has run there unless NO_SESSION_TRANSCRIPT says it never did.
   const words = args.filter(
     (word, i) => !word.startsWith("--") && !VALUED.includes(args[i - 1] ?? ""),
@@ -461,8 +456,8 @@ export async function spawn(
   }
 }
 export type Spawned = Awaited<ReturnType<typeof spawn>>
-// A usage.json whose week is at week%, its 5-hour window at fiveHour%, daysIn days into the week.
-export const weekAt = (week: number, fiveHour = 10, daysIn = 2) =>
+// A usage.json whose week is at week%, resetting in 5 days, and its 5-hour window at fiveHour%, resetting in an hour.
+export const weekAt = (week: number, fiveHour = 10) =>
   JSON.stringify(
     usage({
       rate_limits: {
@@ -472,14 +467,11 @@ export const weekAt = (week: number, fiveHour = 10, daysIn = 2) =>
         },
         seven_day: {
           used_percentage: week,
-          resets_at: new Date(Date.now() + (7 - daysIn) * 86_400_000).toISOString(),
+          resets_at: new Date(Date.now() + 5 * 86_400_000).toISOString(),
         },
       },
     }),
   )
-// A whole-second time a day out, for usage-pace-off-until, and the UTC form a pass line names.
-export const offUntil = new Date(Math.floor(Date.now() / 1000 + 86_400) * 1000)
-export const offUntilUtc = `${offUntil.toISOString().slice(0, 19)}Z`
 // The capacity gate's log of a spawn's home, one verdict a line.
 export const capacityLog = (r: { home: string }) =>
   (readFileSync(join(r.home, ".playground", "ops", "capacity.jsonl"), "utf8") || "")

@@ -3,6 +3,7 @@ import { afterEach, describe, expect, test } from "bun:test"
 import { INBOX_REFRESH_MS, inboxPolling } from "../../../../../web/next/src/lib/inbox"
 import {
   DOT,
+  firstNew,
   inboxMark,
   loudItems,
   newInInbox,
@@ -187,5 +188,18 @@ describe("inboxMark and a change", () => {
       updatedAt: T2,
     })
     expect(inboxMark([changed, item(T1)])).toBe(T2)
+  })
+})
+
+// PG-3370: the Inbox square's click opens the first card its count counts, so a pinned card on top never hides it.
+describe("firstNew", () => {
+  test("names the first new item as the list draws it, a pin first, and none once all is seen", () => {
+    const pin = item(T2, { id: "pinned-new", pinnedAt: T2 })
+    expect(firstNew([item(T0, { id: "old" }), item(T2, { id: "new" })], T1)).toBe("new")
+    expect(firstNew([item(T2, { id: "new" }), pin], T1)).toBe("pinned-new")
+    expect(firstNew([item(T2, { id: "new" }), item(T0, { id: "old", pinnedAt: T2 })], T1)).toBe(
+      "new",
+    )
+    expect(firstNew([item(T0)], T1)).toBeNull()
   })
 })

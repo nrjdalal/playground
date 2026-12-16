@@ -12,9 +12,10 @@ at that head and the head is up to date with canary:
                 passes, which pr:merge marks ready (gh pr ready) just before it merges
   author        the repo's owner opened it, or --outside-author names who did
   held          ~/.playground/ops/report/held-prs.json does not list it (or
-                PLAYGROUND_HELD_PRS) at the gates or just before the merge call; a "*"
-                line, until it lapses (bun run ship:freeze), or a file that does not read,
-                holds every PR
+                PLAYGROUND_HELD_PRS) at the gates or just before the merge call; a
+                "<owner>/<name>#*" line holds every PR on that repo, and a "*" line, until
+                it lapses (bun run ship:freeze), or a file that does not read, holds
+                every PR
   base          it merges into canary
   code          this checkout's pr-merge code, verdicts.ts and the new-user gate's paths.ts,
                 uncommitted edits included, match origin/canary's, so a checkout behind
@@ -32,11 +33,15 @@ at that head and the head is up to date with canary:
                 GitGuardian check, since a head it never started on ran no secret scan
   body          the PR body is the PR template the Changelog reads, and its Evidence names
                 each changed *.md path by its full path
-  review        ## ReviewBot · round <n>: 5/5 at <sha7>, at the head
+  threads       every review thread is resolved, and where the base holds .coderabbit.yaml,
+                CodeRabbit's newest status at the head reads "Review completed" or a
+                "Path filters excluded" note; bun run pr:ready runs the same read
+  review        ## ReviewBot (or ## Review) · round <n>: 5/5 at <sha7>, at the head
   checks        a PR changing a check (CI's workflows or actions, the gate code, the
                 refused-forms harness) or deleting a refused-forms line has that 5/5 name
                 each such path: Reviewed check change: <path>
-  tester        on a diff under web/next/: ## TesterBot · PASS at <sha7>, at the head
+  tester        on a diff under web/next/: ## TesterBot (or ## Tester) · PASS at <sha7>,
+                at the head
   new-user      on an installer or first-run diff (NEW_USER_PATHS): ## NewUserGate · PASS
                 at <sha7>, at the head
   types         last, inside the merge lock: the tree the squash makes type-checks by CI's own
