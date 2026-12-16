@@ -708,7 +708,7 @@ export const nightlyClean =
       }
       return out.join("; ")
     })
-    // Each folder, and each loose <id>-* file, in the data folder's scratch/, and each folder in its scratchpad/ but archive/ (the worktree step's), whose session is gone: no live session, no roster row whose status is not ended and no ended row closed under CLOSE_KEEP_MS ago (closedLately, whatever its endReason) shares its leading id, and a file with no <id>- lead stays. It goes to the trash whole through quarantine, a scratch/ entry by its gone option, past the 5,000-file tripwire and the 2 GB cap, and a scratchpad/ folder by its ended option, past the tripwire alone, so the rest of the data folder stays protected and playground rm --restore brings it back. A kept closed session's scratchpad loses its clones' node_modules and web/next/.next, which an install or a build rebuilds, and keeps their source for the resume; a kept entry whose strip removed nothing and failed nowhere is counted in the step's log line, and the rest are named.
+    // Each folder, and each loose <id>-* file, in the data folder's scratch/, and each folder in its scratchpad/ but archive/ (the worktree step's), whose session is gone: no live session, no roster row whose status is not ended and no ended row closed under CLOSE_KEEP_MS ago (closedLately, whatever its endReason) shares its leading id, and a file with no <id>- lead stays. It goes to the trash whole through quarantine, a scratch/ entry by its gone option, past the 5,000-file tripwire and the 2 GB cap, and a scratchpad/ folder by its ended option, past the tripwire alone, so the rest of the data folder stays protected and playground rm --restore brings it back. A kept closed session's scratchpad loses its clones' node_modules and web/next/.next, which an install or a build rebuilds, and keeps their source for the resume; each kept entry is counted in the step's log line, and one whose strip removed something or failed is named too.
     await step("gone sessions", async () => {
       const now = ctx.now.getTime()
       // a row whose status is ended holds no folder, but one closed lately, which a resume can bring back
@@ -757,10 +757,8 @@ export const nightlyClean =
               } catch (error) {
                 why(clone, error)
               }
-            if (!stripped.length && !unstripped.length) {
-              recent++
-              continue
-            }
+            recent++
+            if (!stripped.length && !unstripped.length) continue
             kept.push(
               `${folder} ${path} kept: a roster row closed under 7 days ago names it, so a resume finds it${stripped.length ? `; removed what an install or a build rebuilds: ${stripped.join(", ")}` : ""}${unstripped.length ? `; could not strip ${unstripped.join(", ")}` : ""}`,
             )

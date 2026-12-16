@@ -2549,7 +2549,7 @@ describe("an ended row's folders within 7 days of its close (#3565, #3644)", () 
     expect(line).toContain(
       `removed what an install or a build rebuilds: ${join(closed, "node_modules")}`,
     )
-    expect(t.log()).toContain("gone sessions: trashed 0, kept 0 closed under 7 days ago")
+    expect(t.log()).toContain("gone sessions: trashed 0, kept 1 closed under 7 days ago")
     for (const stays of [
       "node_modules/zod/index.js",
       "web/next/node_modules/react",
@@ -2599,20 +2599,6 @@ describe("an ended row's folders within 7 days of its close (#3565, #3644)", () 
     expect(line).not.toContain("removed what an install or a build rebuilds")
   })
 
-  test("a gone session's scratchpad over 2 GB, node_modules aside, is kept and named, not half-moved", async () => {
-    const t = goneNight([], [])
-    const big = t.pad("rr9sss-tester")
-    mkdirSync(join(big, "bench"), { recursive: true })
-    writeFileSync(join(big, "bench", "notes.md"), "x\n")
-    writeFileSync(join(big, "bench", "cache.bin"), "")
-    truncateSync(join(big, "bench", "cache.bin"), 2 * 1024 ** 3 + 1)
-    const line = await t.run()
-    expect(existsSync(join(big, "bench", "notes.md"))).toBe(true)
-    expect(existsSync(join(big, "bench", "cache.bin"))).toBe(true)
-    expect(line).toContain(`scratchpad ${big} kept: `)
-    expect(line).not.toContain(`scratchpad ${big} as trash`)
-  })
-
   // a gone session's scratchpad over 2 GB, which quarantine refuses
   const tooBig = (path: string) => {
     mkdirSync(join(path, "bench"), { recursive: true })
@@ -2620,6 +2606,17 @@ describe("an ended row's folders within 7 days of its close (#3565, #3644)", () 
     truncateSync(join(path, "bench", "cache.bin"), 2 * 1024 ** 3 + 1)
     return path
   }
+
+  test("a gone session's scratchpad over 2 GB, node_modules aside, is kept and named, not half-moved", async () => {
+    const t = goneNight([], [])
+    const big = tooBig(t.pad("rr9sss-tester"))
+    writeFileSync(join(big, "bench", "notes.md"), "x\n")
+    const line = await t.run()
+    expect(existsSync(join(big, "bench", "notes.md"))).toBe(true)
+    expect(existsSync(join(big, "bench", "cache.bin"))).toBe(true)
+    expect(line).toContain(`scratchpad ${big} kept: `)
+    expect(line).not.toContain(`scratchpad ${big} as trash`)
+  })
 
   test("a refusal is named beside a counted routine keep", async () => {
     const t = goneNight([{ name: "gg5hhh-worker", status: "ended" }], [])
