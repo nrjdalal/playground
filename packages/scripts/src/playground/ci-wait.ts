@@ -1,4 +1,4 @@
-// playground ci-wait <pr> [--repo <owner/name>]: one wait on a PR's CI for every session, so none writes its own loop, which once read a required check GitHub had not yet created as done. It waits until each of pr:merge's REQUIRED_CHECKS exists at the PR's current head and has concluded, then prints each conclusion and exits 0 when all passed, 1 when any did not, 1 at once on a PR GitHub reads as conflicting with its base (it starts no pull_request run on one), and 2 on a PR or repo GitHub does not know; it reads over REST every POLL_SECONDS (the github rule), waits out a rate limit's reset, and waits afresh on a head that moves.
+// playground ci-wait <pr> [--repo <owner/name>]: one wait on a PR's CI for every session, so none writes its own loop, which once read a required check GitHub had not yet created as done. It waits until each of pr:merge's REQUIRED_CHECKS whose workflow the repo has exists at the PR's current head and has concluded, naming each check it skips (1 when the repo has none of them), then prints each conclusion and exits 0 when all passed, 1 when any did not, 1 at once on a PR GitHub reads as conflicting with its base (it starts no pull_request run on one), and 2 on a PR or repo GitHub does not know; it reads over REST every POLL_SECONDS (the github rule), waits out a rate limit's reset, and waits afresh on a head that moves.
 import { ghSkipped } from "../gh-read"
 import { PASSED, REQUIRED_CHECKS, REQUIRED_WORKFLOWS } from "../pr-merge/gates"
 
@@ -39,9 +39,19 @@ const split = (text: string): [Record<string, string>, string] => {
 // A read that no wait can mend: a PR or repo GitHub does not know (404), or a login it refuses (401).
 class Unreadable extends Error {}
 
-// One REST read, or null once a failed read has waited out its pause: a spent rate limit until its reset, any other failure a poll; a 404 or 401 throws Unreadable, since reading again would wait for good.
-const read = async <T>(deps: CiWaitDeps, path: string, jq: string): Promise<T | null> => {
-  const answer = deps.gh(["api", "-i", path, "--jq", jq])
+// One REST read, or null once a failed read has waited out its pause: a spent rate limit until its reset, any other failure a poll; a 404 or 401 throws Unreadable, since reading again would wait for good. A paginated read answers one body per page, each after its own headers.
+const read = async <T>(
+  deps: CiWaitDeps,
+  path: string,
+  jq: string,
+  paginate = false,
+): Promise<T | null> => {
+  const answer = deps.gh(["api", "-i", path, ...(paginate ? ["--paginate"] : []), "--jq", jq])
+  if (answer.code === 0 && paginate)
+    return answer.stdout
+      .replace(/\r\n/g, "\n")
+      .split(/^(?=HTTP\/)/m)
+      .map((page) => JSON.parse(split(page)[1])) as T
   if (answer.code === 0) return JSON.parse(split(answer.stdout)[1]) as T
   const status = answer.stdout.split("\n", 1)[0]!.trim()
   if (/^HTTP\/\S+ 40[14]\b/.test(status)) throw new Unreadable(`gh api ${path}: ${status}`)
@@ -57,8 +67,8 @@ const read = async <T>(deps: CiWaitDeps, path: string, jq: string): Promise<T | 
 }
 
 // Pure: each required check's newest run by id, matched by its exact name, so a near-twin such as Lint and Build never stands in for Audit, Lint, and Build.
-export const newestRequired = (runs: Run[]): (Run | undefined)[] =>
-  REQUIRED_CHECKS.map((name) =>
+export const newestRequired = (runs: Run[], checks = REQUIRED_CHECKS): (Run | undefined)[] =>
+  checks.map((name) =>
     runs
       .filter((run) => run.name === name)
       .reduce<Run | undefined>((held, run) => (held && held.id > run.id ? held : run), undefined),
@@ -66,6 +76,8 @@ export const newestRequired = (runs: Run[]): (Run | undefined)[] =>
 
 export async function ciWait(repo: string, n: string, deps: CiWaitDeps): Promise<number> {
   let head = ""
+  let required = REQUIRED_CHECKS
+  let listed = false
   for (;;) {
     const pr = await read<{ base: string; mergeable: boolean | null; sha: string; state: string }>(
       deps,
@@ -84,7 +96,7 @@ export async function ciWait(repo: string, n: string, deps: CiWaitDeps): Promise
     }
     if (pr.sha !== head) {
       deps.out(
-        `${head ? "head moved: waiting afresh" : "waiting"} on ${REQUIRED_CHECKS.join(" and ")} at ${pr.sha.slice(0, 7)}`,
+        `${head ? "head moved: waiting afresh" : "waiting"} on ${required.join(" and ")} at ${pr.sha.slice(0, 7)}`,
       )
       head = pr.sha
     }
@@ -94,12 +106,37 @@ export async function ciWait(repo: string, n: string, deps: CiWaitDeps): Promise
       "[.check_runs[] | {conclusion, id, name, status}]",
     )
     if (!runs) continue
-    const newest = newestRequired(runs)
+    // a repo with no workflow for a required check (ZeroStarter has no auto-test) never creates it, so the first missing check reads the repo's workflows once and drops each check it cannot run; a failed or partial read skips nothing
+    if (!listed && newestRequired(runs, required).some((run) => !run)) {
+      const path = `repos/${repo}/actions/workflows?per_page=100`
+      const pages = await read<{ names: string[]; total: number }[]>(
+        deps,
+        path,
+        "{names: [.workflows[].name], total: .total_count}",
+        true,
+      )
+      if (!pages) continue
+      const names = pages.flatMap((page) => page.names)
+      const total = Math.max(...pages.map((page) => page.total))
+      if (names.length < total) {
+        deps.err(
+          `gh api ${path} read ${names.length} of ${total} workflows, reading again in ${POLL_SECONDS}s`,
+        )
+        await deps.sleep(POLL_SECONDS)
+        continue
+      }
+      listed = true
+      for (const name of required.filter((check) => !names.includes(REQUIRED_WORKFLOWS[check]!)))
+        deps.out(`not waiting on ${name}: ${repo} has no ${REQUIRED_WORKFLOWS[name]} workflow`)
+      required = required.filter((check) => names.includes(REQUIRED_WORKFLOWS[check]!))
+      if (!required.length) return 1
+    }
+    const newest = newestRequired(runs, required)
     if (newest.every((run) => run?.status === "completed")) {
       for (const run of newest) deps.out(`${run!.conclusion} ${run!.name}`)
       return newest.every((run) => PASSED.has(run!.conclusion?.toUpperCase() ?? "")) ? 0 : 1
     }
-    const missing = REQUIRED_CHECKS.filter((_, i) => !newest[i])
+    const missing = required.filter((_, i) => !newest[i])
     if (missing.length) {
       const workflows = await read<{ id: number; name: string; status: string }[]>(
         deps,
