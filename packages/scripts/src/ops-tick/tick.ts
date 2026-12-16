@@ -1234,7 +1234,7 @@ const desktopUp = async (ctx: Context): Promise<boolean> => {
   })
 }
 
-// One probe of gh's sign-in, null when it reads, else why not: past timeoutMs gh hangs, the network's when a token-free curl of GitHub then fails too within 5 s (a proxy or route that never answers holds gh past the cap), else the keyring's, a curl that cannot run (126, 127 or a throw) included; a failure whose Error line names a dial is the network's (gh calls the token invalid for any failed read), and a failure whose account line names the keyring as its store ("default" when the keyring gave no token, as a locked one gives none) with no desktop session up is the locked keyring's. ctx.run is async, so a hang holds no other beat.
+// One probe of gh's sign-in, null when it reads, else why not: past timeoutMs gh hangs, the network's when a HEAD of https://github.com then fails too within 5 s (a proxy or route that never answers holds gh past the cap; github.com, not api.github.com, since the API's 60 token-free calls an hour are every other token-free read's on the machine), else the keyring's, a curl that cannot run (126, 127 or a throw) included; a failure whose Error line names a dial is the network's (gh calls the token invalid for any failed read), and a failure whose account line names the keyring as its store ("default" when the keyring gave no token, as a locked one gives none) with no desktop session up is the locked keyring's. ctx.run is async, so a hang holds no other beat.
 const ghProbe = async (ctx: Context, timeoutMs: number): Promise<string | null> => {
   const start = performance.now()
   const probe = await ctx
@@ -1242,7 +1242,7 @@ const ghProbe = async (ctx: Context, timeoutMs: number): Promise<string | null> 
     .catch(() => ({ code: 1, out: "" }))
   if (performance.now() - start >= timeoutMs) {
     const reach = await ctx
-      .run(["curl", "-sS", "-o", "/dev/null", "--max-time", "5", "https://api.github.com"], 6000)
+      .run(["curl", "-sS", "-I", "-o", "/dev/null", "--max-time", "5", "https://github.com"], 6000)
       .catch(() => null)
     return reach && ![0, 126, 127].includes(reach.code) ? GH_OFFLINE : GH_HANGS
   }
