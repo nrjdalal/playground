@@ -156,6 +156,15 @@ export function dropOrder(rows: InboxItem[], active: string, over: string): stri
   return next
 }
 
+// Pure: what a screen reader hears as a dragged card is dropped.
+export function dropWords(rows: InboxItem[], active: string, over: string | null): string {
+  const tag = (id: string) => {
+    const item = rows.find((row) => row.id === id)
+    return item ? itemTag(item) : "the card"
+  }
+  return over ? `${tag(active)} was dropped in ${tag(over)}'s place` : `${tag(active)} was dropped`
+}
+
 // Pure: the ranks a drop writes (rankMoves) laid on the list the dashboard holds, so the card lands at once, before the API's answer reads it back.
 export function withRanks<
   T extends { archived: InboxItem[]; items: InboxItem[]; snoozed: InboxItem[] },

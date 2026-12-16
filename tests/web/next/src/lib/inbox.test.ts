@@ -28,6 +28,7 @@ import {
   changedAt,
   dismissable,
   dropOrder,
+  dropWords,
   focusAfterTake,
   foldOf,
   foldsByDefault,
@@ -2558,5 +2559,17 @@ describe("a card's fold and its place by a drop (PG-2737)", () => {
     expect(dropOrder([pin, pin2, a, b, c], pin2.id, pin.id)).toEqual([pin2.id, pin.id])
     expect(dropOrder([pin, pin2, a, b, c], a.id, pin.id)).toBeNull()
     expect(dropOrder([pin, pin2, a, b, c], a.id, a.id)).toBeNull()
+  })
+
+  test("a screen reader hears where a dropped card really is: in the place it took, or still in its own when the drop moves none", () => {
+    const pin = item({ kind: "update", pinnedAt: "2026-10-07T11:00:00.000Z", ref: 9 })
+    const [a, b] = [3, 2].map((ref) => item({ kind: "update", ref }))
+    const rows = [pin, a, b]
+    expect(dropWords(rows, b.id, a.id)).toBe("#i2 was dropped in #i3's place")
+    expect(dropWords(rows, a.id, pin.id)).toBe(
+      "#i3 stays in its place: pinned and unpinned cards move apart",
+    )
+    expect(dropWords(rows, a.id, a.id)).toBe("#i3 stays in its place")
+    expect(dropWords(rows, a.id, null)).toBe("#i3 stays in its place")
   })
 })

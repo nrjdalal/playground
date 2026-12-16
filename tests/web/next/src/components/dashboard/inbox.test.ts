@@ -2670,6 +2670,19 @@ describe("a card's chevron and drag handle in its band (PG-2737)", () => {
     expect(pin(render(true))).not.toContain('disabled=""')
   })
 
+  test("E that collapses a card moves focus to its band's chevron first, so focus on a footer button it hides stays in the card", () => {
+    expect(named(band(render(false), decision), "Collapse")).toContain("data-chevron")
+    const source = readFileSync(join(web, "src/components/dashboard/inbox.tsx"), "utf8")
+    const keys = source.slice(
+      source.indexOf("onKeyDown={(event) => {"),
+      source.indexOf("// the layer markCard tints"),
+    )
+    expect(keys).toContain(
+      'if (open) event.currentTarget.querySelector<HTMLElement>("[data-chevron]")?.focus()',
+    )
+    expect(keys.indexOf("[data-chevron]")).toBeLessThan(keys.indexOf("setToggled(!open)"))
+  })
+
   test("a card that just moved keeps its handle focusable, dimmed, so a keyboard move keeps its place", () => {
     const handle = (html: string) => named(html, `Move #i${decision.ref}`).split(">")[0]!
     expect(handle(render(false))).not.toBe("")
