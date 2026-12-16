@@ -29,6 +29,7 @@ import {
 } from "./gates"
 import { heldPath, readHeld } from "./held"
 import { lostLines } from "./lost"
+import { reviewedOf } from "./reviewed"
 import { onStop, settleFirst, stopping } from "./stop"
 import { ciSteps, typesExplained, typesGate, type TypeSteps } from "./types"
 
@@ -318,11 +319,12 @@ export async function factsOf(
     statusCheckRollup: Check[] | null
     title?: string
   }
-  const [{ files, removed, renamed }, comments, ahead, held] = await Promise.all([
+  const [{ files, removed, renamed }, comments, ahead, held, reviewed] = await Promise.all([
     filesOf(run, repo, n),
     commentsOf(run, repo, n),
     gh(run, ["api", `repos/${repo}/compare/${view.headRefOid}...${BASE}`, "--jq", ".ahead_by"]),
     readHeld(heldPath(), repo, n, Date.now()),
+    reviewedOf(run, repo, n),
   ])
   const owner = repo.split("/")[0] ?? ""
   const parents = await Promise.all(
@@ -374,6 +376,7 @@ export async function factsOf(
     placeholders,
     removed,
     renamed,
+    reviewed,
     state: view.state,
     title: view.title,
     trainRuns: mergeOnReadyRuns(),

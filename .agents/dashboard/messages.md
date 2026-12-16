@@ -111,6 +111,7 @@
   and on the own account's seat token once the stored login gives no live reading, by spawn.sh's own rule (`api/hono/src/lib/dashboard/seat-login.ts`): while `ops/usage/stored-login.json` is stale, empty or names another account, or `ops/usage/stored-login-status.json` names a `loginEnded` reason,
   a cloud start reads the token `usage.keychainService` keeps for the account `.claude.json` names and adds it as `CLAUDE_CODE_OAUTH_TOKEN`, the one value outside the list, never in a log line, a row or a file;
   with an ended login and no seat token it starts as before, its row shows the expired login, and the API's log gives spawn.sh's refusal words; a stack that reads a fixture never reads the Keychain,
+  or on the account an account move put it on, by that account's kept seat token: on a live stack alone, `moveHosted()`, on a 10-second timer `startSdkProbe()` arms, restarts it between turns on the account a request in `ops/session-resume/hosted.json` names, resuming the same id, and its next start keeps that account,
   or, on a local model (above), on that model's server: `hostedEnv()` then adds `ANTHROPIC_BASE_URL` and the fixed `LOCAL_TOKEN` as `ANTHROPIC_AUTH_TOKEN`, so the login's own token never goes there,
   the local id as `ANTHROPIC_DEFAULT_OPUS_MODEL`, `_SONNET_` and `_HAIKU_` (Claude Code's background calls ask for haiku), and `CLAUDE_CODE_MAX_RETRIES=2`, so a server that stops answering mid-chat shows Claude Code's API error line in the stream within seconds,
   the `claude_code` system prompt and tools, every settings source,

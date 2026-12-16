@@ -20,7 +20,7 @@ describe("the capacity gate refuses and spawns nothing", () => {
       expect(r.code).not.toBe(0)
       expect(placing(r)).toEqual([])
       expect(r.err).toContain(
-        "max(load1, load5) is 34.00 and 0 started in the last 5 minutes, at or over 33, the 15 cores at gates.smallLoadMult 2.2. Wait for it to fall",
+        "max(load1, load5) is 34.00 (load1 1.00, load5 34.00) and 0 started in the last 5 minutes, at or over 33, the 15 cores at gates.smallLoadMult 2.2. Wait for it to fall",
       )
       expect(readFileSync(join(r.home, "top.calls"), "utf8").trim().split("\n")).toHaveLength(1)
     })
