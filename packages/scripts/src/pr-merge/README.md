@@ -89,7 +89,7 @@ An outside author's PR goes to the Builder, who gives its go only after a read-o
 
 ## ship:merge
 
-`bun run ship:merge <n>` is the ship skill's step 3, the one merge into `main` (`ship-merge.ts`): it merges ship PR `<n>` with a merge commit, `--match-head-commit` at the head it read, and refuses, naming each reason (`shipRefusals`), unless:
+`bun run ship:merge <n>` is the ship skill's step 3, the one merge into `main` (`ship-merge.ts`): it merges ship PR `<n>` on `factory.repo`, the repository `ship:freeze` sets the marker on, with a merge commit, `--match-head-commit` at the head it read, and refuses, naming each reason (`shipRefusals`), unless:
 
 - `pr`: the PR is open, into `main`;
 - `gate`: the body holds the new-user gate's PASS line for the head on a line of its own, and no FAIL or INCONCLUSIVE line for it; the gate prints that line last (`resultLine` in `new-user-gate/cli.ts`, its words from `gateLine` in `ship-lines.ts`), PASS only for a run whose every step passed, and INCONCLUSIVE for a run that reached every step with none reading FAIL and one or more reading INCONCLUSIVE, since a step that never ran is no pass.

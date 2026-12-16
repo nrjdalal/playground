@@ -4,10 +4,11 @@ import { rowOfAnswer } from "@packages/config/inbox"
 import { dataDir } from "@packages/env/data-dir"
 import { readSessionNames } from "@packages/settings"
 
+import { factoryRepoOf } from "../playground/setting"
 import { rehearsalBoxRefusal } from "../ship/rehearsal"
 import { ciGate, REQUIRED_CHECKS, type Check } from "./gates"
 import { freezeLine, freezeStatus, heldPath } from "./held"
-import { gh, repoOf, runGh, type Run } from "./merge"
+import { gh, runGh, type Run } from "./merge"
 import { gateLine, REHEARSAL_SKIPPED, rehearsalLine, WAIVER_LABEL, waiverLine } from "./ship-lines"
 import {
   type Marker,
@@ -309,7 +310,7 @@ if (import.meta.main) {
     process.exit(arg === "-h" || arg === "--help" ? 0 : 1)
   }
   try {
-    const repo = await repoOf(runGh)
+    const repo = await factoryRepoOf()
     const outcome = await shipMerge(runGh, repo, Number(arg))
     if ("refusals" in outcome) {
       console.error(
