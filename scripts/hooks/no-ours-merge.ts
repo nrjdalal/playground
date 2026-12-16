@@ -1,10 +1,20 @@
 // PreToolUse hook: refuses a git merge or git pull with the ours strategy or the ours strategy option, since the PR's squash onto canary then deletes whatever canary added that the merge ignored, while canary reads as merged in and every gate stays green; a git merge, pull or commit with its hooks off (--no-verify, a commit's -n), since its commit then skips commit-msg and a commit's pre-commit; a git commit, merge, pull or push with a hook manager switch in its environment, which turns its hooks off the same way; and a git call that defines an alias on its own line, which can carry any of them.
 
+import {
+  BUDGET_MS,
+  exceptionPath,
+  exceptionProblem,
+  liveDecision,
+  plainLine,
+  type ReadDecision,
+} from "./hooks-off"
 import { input } from "./input"
+import { gitCall } from "./no-main-checkout"
 import { gitCommand } from "./no-stash"
 import { fromFactory } from "./role"
 import {
   BRACE,
+  type Command,
   braceWords,
   type Env,
   GIT_TAKES,
@@ -34,6 +44,10 @@ const SEQUENCE = /\{[^{}]*\.\.[^{}]*\}/
 const INSTEAD =
   "Merge canary in plainly instead: git merge origin/canary, and resolve each conflict keeping both sides' meaning. With ours, the PR's squash onto canary deletes whatever canary added that the merge ignored, while every gate still reads green."
 
+// Where the owner's dated exception for a commit lives (hooks-off.ts).
+const EXCEPTION = (path: string) =>
+  `A commit with its hooks off passes only once the owner answers an Inbox decision with a go and the dispatcher records it in ${path} as {"exceptions": [{"ask": "#i<n>", "branch": "<branch prefix>", "repo": "<owner>/<name>"}]} for that UTC day; ask up the chain for one.`
+
 const AGAIN =
   "Run it again without --no-verify (or a commit's -n), so git runs the hooks of the commit it makes. A reviewer's local merge of canary drops --no-verify too: git -C <clone> merge --no-edit origin/canary runs the clone's own hooks."
 
@@ -44,6 +58,53 @@ const HOOKED = new Set(["commit", "merge", "pull", "push"])
 // The builtins that set a variable, whose name the hook may not read (`export "$N=0"`)
 const SETTERS = new Set(["declare", "export", "local", "readonly", "typeset"])
 const WITHOUT = "Run the same git call without the variable, so git runs its hooks."
+
+// What the hooks-off exception reads beside the call: the command visited, whether its program is git itself, the line's one command (none when it holds more), the line, the call's own assignments (GIT_DIR=x git commit -n), the clock, the Inbox reader and its budget, and the setters seen earlier on the line.
+type Context = {
+  budget: number
+  cmd?: Command
+  git?: boolean
+  line: string
+  local?: Map<string, Text>
+  now: Date
+  only?: Command
+  read: ReadDecision
+  seen: Seen
+}
+
+const PLAIN =
+  "it is not a plain git commit, and the hook reads the branch and origin before the line runs, so anything else on it could move either first; run it as a plain git commit"
+
+// Whether the words are git itself, typed first, with -C <folder> as its one global option before the subcommand, so no runner, assignment or git option on the line can run code or move what git loads.
+const plainGit = (words: Word[]): boolean => {
+  if (words[0]?.value !== "git") return false
+  const sub = gitCommand(words.slice(1)).sub
+  const options = words.slice(1, sub ? words.indexOf(sub) : words.length)
+  return options.every((w, k) => k % 2 === 1 || w.value === "-C")
+}
+
+// Why a commit with its hooks off is not let through by today's exception (hooks-off.ts), else undefined: git [-C <folder>] commit is its line's one command, every word a plain literal (plainLine), with no variable set on the line, in a folder the reader proved.
+async function excepted(args: Word[], env: Env, ctx: Context): Promise<string | undefined> {
+  const alone = ctx.only && (ctx.cmd === ctx.only || ctx.cmd?.bareOf === ctx.only)
+  if (
+    !ctx.git ||
+    !alone ||
+    !plainGit(ctx.cmd?.words ?? []) ||
+    !plainLine(ctx.line) ||
+    ctx.local?.size ||
+    env.vars.size
+  )
+    return PLAIN
+  const { cwd } = gitCall(args, env, ctx.local)
+  const sure =
+    env.cwdSure !== undefined &&
+    !env.cwdAnywhere &&
+    !env.cwdUnread &&
+    !env.cwdMaybe?.length &&
+    !env.process.GIT_DIR &&
+    !env.process.GIT_WORK_TREE
+  return exceptionProblem(sure ? cwd : undefined, env.process, ctx.now, ctx.read, ctx.budget)
+}
 
 // The values of options a merge, pull or commit takes as the next word, so a value spelled --no-verify is read as git reads it
 const TAKES: Record<string, Set<string>> = {
@@ -190,11 +251,12 @@ async function judgeGit(
   args: Word[],
   env: Env,
   depth: number,
+  ctx: Context,
   git = true,
   cluster = true,
   skip?: string,
 ): Promise<string | undefined> {
-  const found = await readGit(args, env, depth, cluster, skip)
+  const found = await readGit(args, env, depth, ctx, cluster, skip)
   if (found) return found
   const alias = aliasDefined(args, git)
   if (alias)
@@ -205,6 +267,7 @@ async function readGit(
   args: Word[],
   env: Env,
   depth: number,
+  ctx: Context,
   cluster: boolean,
   skip?: string,
 ): Promise<string | undefined> {
@@ -237,7 +300,7 @@ async function readGit(
     // a ! alias is a shell line git runs with the typed words after it; any other is git with its own options, the alias's words and the typed words
     if (text.startsWith("!")) {
       const line = `${text.slice(1)} ${rest.map((w) => quote(w.value)).join(" ")}`
-      return run(lex(line, env.known), env, visitor(depth + 1, {}), true)
+      return run(lex(line, env.known), env, visitor(depth + 1, ctx), true)
     }
     const words = aliasWords(text)
     if (!words) return
@@ -252,18 +315,25 @@ async function readGit(
       [...args.slice(0, args.indexOf(sub)), ...own, ...rest],
       env,
       depth + 1,
+      ctx,
       true,
       true,
       skip,
     )
   }
-  if (skip && HOOKED.has(sub.value))
-    return `no-ours-merge hook refuses git ${sub.value} with ${skip} in its environment, which can skip its hooks. ${WITHOUT}`
-  if (!VERIFIED.has(sub.value)) return
+  const switched = `no-ours-merge hook refuses git ${sub.value} with ${skip} in its environment, which can skip its hooks. ${WITHOUT}`
+  if (!VERIFIED.has(sub.value)) return skip && HOOKED.has(sub.value) ? switched : undefined
   // a -h or --help lets no refused call through, since the walk may read a word as help that git takes as an option's value
   const { off, unread } = walk(sub.value, rest)
   if (unread)
     return `no-ours-merge hook refuses git ${sub.value} with a brace list it cannot expand (${visible(unread.source ?? unread.value)}), which may spell --no-verify${SUBS.has(sub.value) ? " or ours" : ""}: write the words out. ${SUBS.has(sub.value) ? `${INSTEAD} ` : ""}${AGAIN}`
+  if (off && sub.value === "commit" && depth === 0) {
+    const problem = await excepted(args, env, ctx)
+    if (problem === undefined) return
+    return `no-ours-merge hook refuses git commit ${off}, which turns its hooks off, and no exception of the owner's passes it here: ${problem}. ${AGAIN} ${EXCEPTION(exceptionPath(env.process, ctx.now))}`
+  }
+  // a commit with its hooks off keeps the exception's reason above; a switch is refused on every other hooked call
+  if (skip) return switched
   if (off)
     return `no-ours-merge hook refuses git ${sub.value} ${off}, which turns its hooks off. ${AGAIN}`
   if (!SUBS.has(sub.value)) return
@@ -301,24 +371,27 @@ const expanded = (args: Word[]): Word[] =>
 
 // git itself, a name the hook cannot read with a merge, pull or commit after it, or git behind a wrapper the reader does not know (run-slot.sh <who> -- git merge ...); depth counts the aliases followed to reach it, and skip names a hook manager switch the call runs with.
 const visitor =
-  (depth: number, seen: Seen): Visit =>
+  (depth: number, base: Context): Visit =>
   async (cmd, { args: typed, first, local, name }, env) => {
     if (cmd.bareOf || !name) return
     if (SETTERS.has(name)) {
-      seen.unread ??= typed.find((a) => !a.value.startsWith("-") && marked(a.value.split("=")[0]))
+      base.seen.unread ??= typed.find(
+        (a) => !a.value.startsWith("-") && marked(a.value.split("=")[0]),
+      )
       return
     }
     const args = expanded(typed)
+    const ctx = { ...base, cmd, local }
     const unread = (word?: Word) =>
       word && `a variable whose name it cannot read (${visible(word.source ?? word.value)})`
-    const skip = switchIn(local) ?? switchIn(env.vars) ?? unread(seen.unread)
-    if (name === "git") return judgeGit(args, env, depth, true, true, skip)
+    const skip = switchIn(local) ?? switchIn(env.vars) ?? unread(base.seen.unread)
+    if (name === "git") return judgeGit(args, env, depth, { ...ctx, git: true }, true, true, skip)
     if (
       first &&
       (first.unknown || marked(first.value)) &&
       (verified(args) || aliasDefined(args, false))
     )
-      return judgeGit(args, env, depth, false, true, skip)
+      return judgeGit(args, env, depth, ctx, false, true, skip)
     if (PRINTERS.has(name)) return
     const nested = args.findIndex(
       (a, j) =>
@@ -339,6 +412,7 @@ const visitor =
       args.slice(nested + 1),
       env,
       depth,
+      ctx,
       false,
       false,
       skip ?? assigned ?? unread(hidden),
@@ -366,7 +440,13 @@ const mergeCall = (command: string): boolean => {
   return /\bcommit\b/.test(bare) && /(?:^|[\s{,])-[^\s-]*n/.test(bare)
 }
 
-async function inspect(raw: string, environment: Record<string, string | undefined>) {
+async function inspect(
+  raw: string,
+  environment: Record<string, string | undefined>,
+  now: Date,
+  read: ReadDecision,
+  budget: number,
+) {
   let payload: unknown
   try {
     payload = JSON.parse(raw)
@@ -384,21 +464,27 @@ async function inspect(raw: string, environment: Record<string, string | undefin
   const directory = typeof cwd === "string" ? cwd : undefined
   const env: Env = {
     cwd: directory,
+    cwdSure: directory,
     files: new Map(),
     known: knownVariables(command, environment, directory),
     process: environment,
     vars: new Map(),
   }
-  return run(lex(command, env.known), env, visitor(0, {}), true)
+  const lexed = lex(command, env.known)
+  const only = lexed.commands.length === 1 ? lexed.commands[0] : undefined
+  return run(lexed, env, visitor(0, { budget, line: command, now, only, read, seen: {} }), true)
 }
 
 // Fails closed only on a call that reads as a merge with ours, a git call with its hooks off or one that defines an alias: an error on any other call lets it run, so a parser bug cannot block every Bash command.
 export async function check(
   raw: string,
   environment: Record<string, string | undefined> = process.env,
+  now: Date = new Date(),
+  read: ReadDecision = liveDecision(environment),
+  budget: number = BUDGET_MS,
 ): Promise<string | undefined> {
   try {
-    return await inspect(raw, environment)
+    return await inspect(raw, environment, now, read, budget)
   } catch (error) {
     let command = raw
     try {
