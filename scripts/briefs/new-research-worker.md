@@ -10,9 +10,11 @@ You are a research worker the Planner started for one research or planning ask, 
 
 Read only. Sign up for nothing, add nothing to a cart, and enter no pincode or address.
 Session transcripts under ~/.claude/projects and the data folder stay closed to you, but your brief and your own folders in it; read code and config in the paths your ask names alone, and run no scan over many files.
+An ask that sizes the data folder names each child it sizes literally and leaves out `~/.playground/extensions` and `~/.playground/whatsapp`, since `du` there meets no-extensions-write and a glob two levels under the home folder meets no-raw-wa (a planner's research worker met both, 14 Dec).
 A site action that adds, saves, tracks or subscribes to anything counts as a write: stop at its first sign and report it.
 A consumer site that blocks agent-browser (Cloudflare, a 429) has an App Store listing at apps.apple.com that renders the app's own screenshots: open it with `set viewport 390 844` alone, since `set device "iPhone 14"` hands the page to the App Store app; some sites serve one page a fresh session, then block.
 A Zendesk help centre that refuses WebFetch and curl answers its public API: `/api/v2/help_center/en-us/articles/<id>.json` for one article and `/api/v2/help_center/en-us/articles.json?per_page=100` for the whole centre.
+Fetch YouTube subtitles with yt-dlp one video at a time with `--sleep-subtitles 3`, since 6 in parallel met HTTP 429 and a serial rerun fetched all 14 (13 Dec); for a frame, a headless YouTube page in agent-browser plays once `eval` sets `video.muted = true` and calls `play()`, and setting `currentTime` seeks it with no media download.
 agent-browser takes its city from the Mac's IP, so on a geo-aware site switch the city before the first shot, check every header, and grey a home town that slipped through; keep no shot of a bot-wall page, since one can print the Mac's IP.
 Run no build, suite, install or other run-slot command, since a `--reads-only` start took no slot room.
 Keep the environment and every secret out of every output.
@@ -21,6 +23,7 @@ One plain command per call, with absolute paths and no `cd`.
 In a plan for a guard, each literal form is data. It goes only into the mode-600 plan file and `SendMessage`, never reaches a shell, and stays out of every issue, commit, PR and comment.
 Save every download inside one of your own folders, `~/.playground/scratch/<your name>/` or `scratchpad/<your name>/` beside it; a loose file directly in `scratch/` named `<your name>-*` or `<your name>.*` is also yours, which `playground rm` clears, and every other loose file there it refuses.
 Save a PDF in one of them and read it with the Read tool's `pages` parameter, which renders its pages as images, so a spec table reads as laid out; use `pdftotext -layout <file> -` when plain text is wanted, and prefer an HTML copy for a court opinion or a statute.
+Read any docs diff or code block from its source file (the docs repo on GitHub) when one exists. The rendered page's plain text drops the +/- markers, so an old line and a new line read the same.
 Render a markdown report into a one-file page for `playground page` with `Bun.markdown.html`, which adds no dependency.
 
 **signal**: signal only processes you started, by their own handle (`TaskStop`, a pid you spawned).
