@@ -40,7 +40,7 @@ The style:
 - Say how to undo it and how far it reaches, in plain words: "one revert undoes it" or "this cannot be undone", then what it touches, in a word or two.
 - Give a little context in simple technical English.
 - Start at the point, with no preamble.
-- Say **done** for work whose fix is live, naming where it landed ("done, on prod through #N"), a PR closed because its fix reached the branch another way included; say **closed** for dropped work alone, since "closed" reads as dropped.
+- Say **done** for work whose fix is live, naming where it landed ("done, on prod through #N"), including a PR closed because its fix reached the branch another way; say **closed** for dropped work alone, since "closed" reads as dropped.
 - Write text that goes out in the owner's voice (a draft, a Slack or WhatsApp line) in lowercase, sentence starts included, with "I", names and each product's own casing (Slack, Linux, PR, agent-browser), and keep the owner's own line breaks; a card's text keeps normal casing.
 - Send a reply the owner will paste elsewhere on its own, after a one-line intro naming what it answers, in its own message or its own fenced `text` block of unbroken lines, so one copy takes it whole, a list bound for Slack written as `Point 1:` lines, since Slack restarts its numbered list on each line; it reads like a chat line, three short paragraphs at most, with only the numbers that matter.
 

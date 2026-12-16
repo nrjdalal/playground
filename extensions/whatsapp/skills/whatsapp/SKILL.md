@@ -31,7 +31,7 @@ Write every WhatsApp text, to the owner and to the guest alike, in the owner's c
 
 Every decision for the owner goes both ways in the same turn: one Inbox card, and one plain yes or no question on WhatsApp in your own words, never the card's text or its reply lines, beside ops-wa's own copy and poll of the card.
 Either answer settles it, so the owner answers once: when the Inbox answers first, send one WhatsApp line saying the Inbox has it; when the owner answers your question on WhatsApp, carry it out, then settle the card with `playground ask settle '#iN' --note "answered on WhatsApp"`.
-Post the card for every decision, whatever an older line of the owner's seemed to say about chat alone, since such a line spoke to its own moment; call a practice run's items pretend.
+A practice alert (`--source test:<stamp>`, below) calls itself pretend in its first words, so the owner never reads it as a real one.
 Done when the decision has its card and its WhatsApp question, and the side not answered is settled.
 
 `wa send` refuses a body holding a token shape, sends to the owner's number (or the guest's, with `--to alert`), and only within 24 hours of that number's last message, since ops-wa never starts a chat, but for the alert number the owner approved, which takes a reply at any time; a refusal names its reason.

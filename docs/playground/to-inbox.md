@@ -68,7 +68,7 @@ A whole patch can ride along as a file: a `.diff` or `.patch` attachment (`git d
 - An item from any session reads like one from any other.
 - Every clock time on a card reads in your own time zone, the `clock.ownerZone` setting, and names it ("9:30 pm UTC").
 - A card reaches you only for what you decide, send or come back to, and its first choice is the recommended one, with a tip on why.
-- A reply in chat holds one emoji or none.
+- A reply in chat holds one emoji or none, its picture included.
 
 ## Where it fits
 
