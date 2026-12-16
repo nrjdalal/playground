@@ -2277,8 +2277,9 @@ export function TabCount({ count }: { count?: number }) {
       aria-hidden={count === undefined || undefined}
       data-slot="tab-count"
       className={cn(
-        "text-2xs text-muted-foreground group-data-active/tab:bg-foreground/10 group-data-active/tab:text-foreground grid h-4 w-6 shrink-0 place-items-center rounded-full bg-foreground/5 font-mono leading-none tabular-nums",
-        count === undefined && "bg-transparent",
+        "text-2xs text-muted-foreground grid h-4 w-6 shrink-0 place-items-center rounded-full font-mono leading-none tabular-nums",
+        count !== undefined &&
+          "bg-foreground/5 group-data-active/tab:bg-foreground/10 group-data-active/tab:text-foreground",
       )}
     >
       {count === undefined ? null : countLabel(count)}

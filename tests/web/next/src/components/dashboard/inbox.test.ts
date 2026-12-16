@@ -2528,7 +2528,8 @@ describe("the Inbox's tabs (PG-2736)", () => {
     expect(shape).not.toMatch(/\bborder\b/)
     const hidden = renderToStaticMarkup(createElement(TabCount, {}))
     expect(hidden).toContain("h-4 w-6")
-    expect(hidden).toContain("bg-transparent")
+    // an empty slot carries no fill at all, so the open tab (Preview, or the Inbox before its first read) draws no empty pill
+    expect(hidden).not.toContain("bg-")
     expect(hidden).toContain('aria-hidden="true"')
     expect(circle(hidden)?.[1]).toBe("")
   })
