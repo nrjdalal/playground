@@ -58,11 +58,12 @@ test("CLOCK_AHEAD_DAYS moves a running clock that many days ahead, and leaves ou
   expect(runs[1]!.stderr).toContain("(fail) exempt")
 }, 60_000)
 
-// PG-3836: a glob-exempt file named by an absolute path, or one through another folder, was dropped by bun's ignore pattern alone, unnamed, and bun then failed on a filter that matched nothing
-test("the clock-ahead pass names a glob-exempt file it leaves out, given absolute or through another folder, and exits 0", () => {
+// PG-3836: a glob-exempt file named by an absolute path, through another folder or through a linked folder, was dropped by bun's ignore pattern alone, unnamed, and bun then failed on a filter that matched nothing
+test("the clock-ahead pass names a glob-exempt file it leaves out, given absolute, through another folder or through a link, and exits 0", () => {
   const dir = join(DIR, "clock-glob")
   mkdirSync(join(dir, "tests/scripts"), { recursive: true })
-  for (const name of ["spawn-a", "spawn-b"])
+  symlinkSync(dir, join(DIR, "clock-glob-link"))
+  for (const name of ["spawn-a", "spawn-b", "spawn-c"])
     writeFileSync(
       join(dir, `tests/scripts/${name}.test.ts`),
       'import { expect, test } from "bun:test"\ntest("exempt", () => expect(1).toBe(2))\n',
@@ -74,16 +75,63 @@ test("the clock-ahead pass names a glob-exempt file it leaves out, given absolut
       SCRIPT,
       join(dir, "tests/scripts/spawn-a.test.ts"),
       "../clock-glob/tests/scripts/spawn-b.test.ts",
+      join(DIR, "clock-glob-link/tests/scripts/spawn-c.test.ts"),
     ],
     { cwd: dir, env: { ...real, CLOCK_AHEAD_DAYS: "30" }, stderr: "pipe", stdout: "ignore" },
   )
   const stderr = run.stderr.toString()
   expect(stderr).toContain(
-    "the clock-ahead pass leaves out tests/scripts/spawn-a.test.ts, tests/scripts/spawn-b.test.ts",
+    "the clock-ahead pass leaves out tests/scripts/spawn-a.test.ts, tests/scripts/spawn-b.test.ts, tests/scripts/spawn-c.test.ts",
   )
   expect(stderr).not.toContain("did not match")
   expect(run.exitCode).toBe(0)
 }, 60_000)
+
+// PG-3836: a serial file named by an absolute path missed the serial pass, and the parallel pass's ignore pattern then dropped it unnamed
+test("a serial file named by an absolute path runs in the serial pass", () => {
+  const dir = join(DIR, "serial-abs")
+  mkdirSync(join(dir, "tests"), { recursive: true })
+  writeFileSync(
+    join(dir, "tests/check-types-env.test.ts"),
+    'import { expect, test } from "bun:test"\ntest("serial", () => expect(1).toBe(1))\n',
+  )
+  const run = Bun.spawnSync(["bun", SCRIPT, join(dir, "tests/check-types-env.test.ts")], {
+    cwd: dir,
+    stderr: "pipe",
+    stdout: "ignore",
+  })
+  const stderr = run.stderr.toString()
+  expect(stderr).toContain("then 1 serial files")
+  expect(stderr).toMatch(/\b1 pass\b/)
+  expect(stderr).not.toContain("did not match")
+  expect(run.exitCode).toBe(0)
+}, 60_000)
+
+// PG-3836: on Linux the sandbox empties each folder hidden() lists, the data folder among them, so a checkout there showed bun's bare "did not match"
+test.if(process.platform === "linux")(
+  "a checkout inside a folder the sandbox hides is refused at the start, naming the folder and the fix",
+  () => {
+    const home = join(DIR, "hidden-home")
+    const checkout = join(home, ".playground/scratch/x")
+    mkdirSync(join(checkout, "tests"), { recursive: true })
+    writeFileSync(
+      join(checkout, "tests/plain.test.ts"),
+      'import { expect, test } from "bun:test"\ntest("plain", () => expect(1).toBe(1))\n',
+    )
+    const run = Bun.spawnSync(["bun", SCRIPT, "tests/plain.test.ts"], {
+      cwd: checkout,
+      env: { ...process.env, HOME: home, PLAYGROUND_DATA_DIR: "" },
+      stderr: "pipe",
+      stdout: "ignore",
+    })
+    const stderr = run.stderr.toString()
+    expect(stderr).toContain(`this checkout is under ${join(home, ".playground")}`)
+    expect(stderr).toContain(".claude/worktrees/")
+    expect(stderr).not.toContain("did not match")
+    expect(run.exitCode).toBe(2)
+  },
+  60_000,
+)
 
 test("a parallel pass past its deadline fails, naming the file still running", async () => {
   writeFileSync(
