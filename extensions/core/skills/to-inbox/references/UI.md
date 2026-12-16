@@ -5,9 +5,9 @@ The catalog holds two entries, a `progress` block and a `steps` list, each with 
 
 ## Format
 
-- **One object per block:** its `type` names the entry, one of `progress` or `steps`, and its other keys are that entry's alone. A key the entry does not name, a type the catalog does not hold, a state or status outside its list, or a list with no step or line, fails the check.
+- **One object per block:** its `type` names the entry, one of `progress` or `steps`, and its other keys are that entry's alone. A key the entry does not name, a type the catalog does not hold, a missing type or status, a state or status outside its list, or a list that is missing or holds no step or line, fails the check.
 - **One line of JSON or several:** the card reads the whole block, and a ui block's lines are free of the drawing width, since the card draws the entry at its own width.
-- `playground ask new` and `ask edit` refuse a block that fails the check, naming the reason (`uiRefusal`), so fix it and post again.
+- `playground ask new` and `ask edit` refuse a block that fails the check, naming the block by its place and the reason (`uiRefusal`), so fix it and post again.
 - A block that still fails on the card, or throws while drawing, shows as written with one muted line under it, `Shown as code: <reason>`, so a card is never blank.
 
 ## A progress block

@@ -154,14 +154,18 @@ const uiBlocks = (text: string): string[] => {
   return blocks
 }
 
-// Pure: why bun run ask refuses an ask's or a read-only update's text, whose card would draw a ui block it cannot parse into a progress or a steps object: the first block's reason, or null when every block parses.
+// Pure: why bun run ask refuses an ask's or a read-only update's text, whose card would draw a ui block it cannot parse into a progress or a steps object: the first bad block's reason, named by its place, or null when every block parses.
 export function uiRefusal(input: unknown): string | null {
   const preview = isRecord(input) ? input.preview : undefined
   if (!isRecord(preview) || typeof preview.text !== "string") return null
   if (preview.type !== "ask" && !(isRecord(input) && input.kind === "update")) return null
-  for (const block of uiBlocks(preview.text)) {
+  for (const [index, block] of uiBlocks(preview.text).entries()) {
     const result = uiSpec(block)
-    if ("reason" in result) return result.reason
+    if (!("reason" in result)) continue
+    const where = `ui block ${index + 1}`
+    return result.reason.startsWith("the ui block")
+      ? result.reason.replace("the ui block", where)
+      : `${where}, ${result.reason}`
   }
   return null
 }

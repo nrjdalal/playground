@@ -379,7 +379,7 @@ describe("uiRefusal", () => {
 
   test("names the first bad block's type, prop, percent, or status, on an ask and an edit's update", () => {
     expect(uiRefusal(ask(block(JSON.stringify({ type: "bogus" }))))).toContain(
-      'the ui block holds an unknown type "bogus"',
+      'ui block 1 holds an unknown type "bogus"',
     )
 
     expect(

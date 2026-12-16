@@ -103,7 +103,9 @@ const reasonFor = (
   const byLine = (typeof path[1] === "number" ? path[1] + 1 : 1).toString()
   const where = path[0] === "steps" ? "step" : "line"
   if (issue.code === "invalid_union")
-    return `the ui block holds an unknown type "${String(at)}", one of progress or steps`
+    return at === undefined
+      ? "the ui block has no type, one of progress or steps"
+      : `the ui block holds an unknown type "${String(at)}", one of progress or steps`
   if (issue.code === "too_small" && path.length === 1)
     return `the ui block holds no ${path[0] === "steps" ? "step" : "line"}`
   if (issue.code === "unrecognized_keys")
@@ -113,9 +115,12 @@ const reasonFor = (
   if (issue.code === "invalid_value")
     return path[0] === "items"
       ? `line ${byLine} has the state "${String(at)}", not ${PROGRESS_STATE_LIST}`
-      : `step ${byLine} has an unknown status "${String(at)}", one of ${UI_STEP_STATUSES}`
+      : at === undefined
+        ? `step ${byLine} has no status, one of ${UI_STEP_STATUSES}`
+        : `step ${byLine} has an unknown status "${String(at)}", one of ${UI_STEP_STATUSES}`
   if ((issue.code === "too_small" || issue.code === "too_big") && path[2] === "percent")
     return `line ${byLine} has a percent outside 0 to 100`
+  if (path.length === 1) return `the ui block's ${path[0]} is missing or not a list`
   return `${where} ${byLine} has a field of the wrong shape`
 }
 
