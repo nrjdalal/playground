@@ -2,7 +2,7 @@
 
 import { readFileSync } from "node:fs"
 import { homedir } from "node:os"
-import { join, resolve } from "node:path"
+import { join } from "node:path"
 
 import {
   chunksOf,
@@ -242,7 +242,11 @@ const git = (...args: string[]): string => {
   return out.stdout.toString().trim()
 }
 
-const gitDir = (): string => resolve(git("rev-parse", "--git-dir"))
+// a repo's git dir, the pushed repo's (the folder pre-push runs in) by default
+const gitDir = (from = "."): string => git("-C", from, "rev-parse", "--absolute-git-dir")
+
+// the worktree this file sits in, so a run started from another worktree's folder tests and marks its own branch (PG-3837)
+export const worktree = (): string => git("-C", import.meta.dir, "rev-parse", "--show-toplevel")
 
 if (import.meta.main) {
   const arg = process.argv[2]
@@ -255,7 +259,7 @@ if (import.meta.main) {
       process.exit(1)
     }
   } else if (arg && !arg.startsWith("-")) {
-    const top = git("rev-parse", "--show-toplevel")
+    const top = worktree()
     const state = join(top, "extensions/core/skills/code-review-loop/scripts/state.ts")
     process.exitCode = await markGreen({
       changed: (head) =>
@@ -263,7 +267,7 @@ if (import.meta.main) {
           .split("\n")
           .filter(Boolean),
       dirty: () => git("-C", top, "status", "--porcelain") !== "",
-      gitDir,
+      gitDir: () => gitDir(top),
       head: () => git("-C", top, "rev-parse", "HEAD"),
       held: () => process.env.RUN_SLOT_HELD !== undefined,
       tests: async (files, set) => {
@@ -280,6 +284,8 @@ if (import.meta.main) {
             ...files,
           ],
           {
+            // run-slot records its owner by the folder it starts in, so it starts in this worktree
+            cwd: top,
             env: set === undefined ? process.env : { ...process.env, RUN_SLOT_FILES: String(set) },
             stderr: "pipe",
             stdout: "pipe",
@@ -305,6 +311,7 @@ if (import.meta.main) {
       timings: () => timingsOf(top),
       touched: (head) => {
         const out = Bun.spawnSync(["bun", state, "touched-tests", top, BASE, head], {
+          cwd: top,
           stderr: "inherit",
         })
         if (out.exitCode !== 0) throw new Error("touched-tests failed, so no list to run")

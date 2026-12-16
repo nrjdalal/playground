@@ -1,3 +1,3 @@
-// A test suite's throwaway container, named so it reads as a test's and as throwaway: playground-test-<suite>-<pid>, the pid of the test runner that started it. ops-sweep removes one whose pid no longer runs (a run killed before afterAll never reaches the suite's cleanup); every other container stays.
+// A test suite's throwaway container, named so it reads as a test's and as throwaway: playground-test-<suite>-<pid>, the host pid of the sandbox runner that started it (TEST_SANDBOX_OUTER_PID), since on Linux a test's own pid sits in its box's pid view, the same small number in every run at once, so a second run's start of the same name failed (#2608). ops-sweep removes one whose pid no longer runs (a run killed before afterAll never reaches the suite's cleanup); every other container stays.
 export const testContainerName = (suite: string): string =>
-  `playground-test-${suite}-${process.pid}`
+  `playground-test-${suite}-${process.env.TEST_SANDBOX_OUTER_PID ?? process.pid}`
