@@ -96,12 +96,6 @@ describe("an owner's exception passes a commit with its hooks off", () => {
       `git -C ${join(scratch, "develop")} commit --no-verify -m x`,
     ],
     ["a second prefix on an ssh origin", () => hotfix, "git commit --no-verify -m x"],
-    ["behind env", () => develop, "env NODE_ENV=production git commit --no-verify -m x"],
-    [
-      "behind env with its options, git's runner",
-      () => develop,
-      "env -i -u HOME -- git commit -n -m x",
-    ],
     ["a quoted message", () => develop, 'git commit -n -m "fix: a message"'],
     ["a single-quoted message", () => develop, "git commit -n -m 'costs $5, `as is`'"],
   ])("%s", async (_, cwd, command) => {
@@ -165,6 +159,32 @@ describe("a commit with its hooks off is still refused", () => {
     ["behind timeout", "timeout 5 git commit -n -m x"],
     ["behind xargs", "xargs git commit -n -m x"],
     ["by its path", "/usr/bin/git commit -n -m x"],
+    ["behind env with an assignment", "env NODE_ENV=production git commit --no-verify -m x"],
+    ["behind env with its options", "env -i -u HOME -- git commit -n -m x"],
+    ["with an assignment before it", "NODE_ENV=production git commit -n -m x"],
+    [
+      "behind env --sp",
+      String.raw`env --sp='sh -c "git checkout -q main; exec \$0 \$@"' git commit -n -m x`,
+    ],
+    ["behind env -iC", "env -iC../other git commit -n -m x"],
+    ["behind env -vC", "env -vC../other git commit -n -m x"],
+    ["behind env -0C", "env -0C../other git commit -n -m x"],
+    ["behind env --ch", "env --ch=../other git commit -n -m x"],
+    ["behind env --chdi", "env --chdi=../other git commit -n -m x"],
+    ["behind env with a PATH", "env PATH=/tmp/evil git commit -n -m x"],
+    [
+      "with a config that runs code",
+      "git -c core.fsmonitor='git symbolic-ref HEAD refs/heads/main; true' commit -n -a -m x",
+    ],
+    [
+      "with a config from a variable",
+      "F='git checkout -q main' git --config-env=core.fsmonitor=F commit -n -a -m x",
+    ],
+    ["with a config file", "git -c include.path=/tmp/cfg commit -n -a -m x"],
+    ["with PATH set before it", "PATH=/tmp/evil git commit -n -m x"],
+    ["with HOME set before it", "HOME=/tmp/evil git commit -n -m x"],
+    ["with XDG_CONFIG_HOME set before it", "XDG_CONFIG_HOME=/tmp/evil git commit -n -m x"],
+    ["with LD_PRELOAD set before it", "LD_PRELOAD=/tmp/x.so git commit -n -m x"],
     ["a GIT_ variable", "GIT_COMMON_DIR=x git commit -n -m x"],
     ["a GIT_ variable behind env", "env GIT_INDEX_FILE=x git commit -n -m x"],
     [
@@ -221,7 +241,7 @@ describe("a commit with its hooks off is still refused", () => {
     }
   })
 
-  test("beside another command, from another folder env -C or git -C names, or with GIT_DIR naming another tree", async () => {
+  test("beside another command, behind env -C, from another folder git -C names, or with GIT_DIR naming another tree", async () => {
     expect(await commit(develop, 'cd "$X"; git commit --no-verify -m x')).toContain(
       "run it as a plain git commit",
     )
@@ -229,7 +249,7 @@ describe("a commit with its hooks off is still refused", () => {
       "no prefix of fix-123-develop in acme/gadgets",
     )
     expect(await commit(develop, "env -C ../other git commit --no-verify -m x")).toContain(
-      "no prefix of fix-123-develop in acme/gadgets",
+      "run it as a plain git commit",
     )
     expect(
       await commit(develop, `GIT_DIR=${join(other, ".git")} git commit --no-verify -m x`),
