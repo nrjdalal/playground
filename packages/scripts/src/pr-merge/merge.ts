@@ -301,12 +301,15 @@ async function filesOf(
   return { files, removed, renamed }
 }
 
-// Why the PR is held: its own line or the `"*"` line in held-prs.json, else a ship marker standing on GitHub, which holds every merge on every install.
+// Why the PR is held: its own line or the `"*"` line in held-prs.json, else a ship marker standing on GitHub, which holds every merge on every install; the freeze sets it on factory.repo alone, so another repo reads none, and a factory.repo that does not read reads it anyway.
 const holdOf = async (run: Run, repo: string, n: number): Promise<string | null> => {
   const now = Date.now()
+  const factory = await factoryRepoOf().catch(() => null)
   const [local, marker] = await Promise.all([
     readHeld(heldPath(), repo, n, now),
-    shipHold(run, repo, now),
+    factory === null || repo.toLowerCase() === factory.toLowerCase()
+      ? shipHold(run, repo, now)
+      : null,
   ])
   return local ?? marker
 }
