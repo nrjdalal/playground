@@ -641,3 +641,131 @@ describe("--server picks the local model a local session runs on", () => {
     expect(home.code, home.err).toBe(0)
   })
 })
+
+// PG-3921: while Ops' model-night.json reserves the peer for an eval night, its model is stopped, so a start through the tunnel falls back to this machine's own; and every local start leaves a line in ops/local-starts.jsonl
+describe("an eval night's reservation and the local-start log", () => {
+  const TUNNEL = PORTS[1] + 10000
+  const at = (port: number) => `http://127.0.0.1:${port}`
+  const start = ["worker", "t4n7vx-worker", "b.md", "--backend", "local"]
+  const hour = 3_600_000
+  const until = new Date(Date.now() + hour).toISOString()
+  const flag = (over: Record<string, string> = {}) =>
+    JSON.stringify({
+      by: "ops",
+      from: new Date(Date.now() - hour).toISOString(),
+      machine: "eval-peer",
+      reason: "eval night: a model",
+      until,
+      ...over,
+    })
+  const flagged = (text: string) => (home: string) => {
+    modelState()(home)
+    mkdirSync(lw(home, "ops"), { recursive: true })
+    writeFileSync(lw(home, "ops", "model-night.json"), text)
+  }
+  const starts = (home: string) =>
+    readFileSync(lw(home, "ops", "local-starts.jsonl"), "utf8")
+      .split("\n")
+      .filter(Boolean)
+      .map((line) => JSON.parse(line))
+
+  test("a tunnel start inside the window falls back to 8000, pinned there, with one line naming the file and until", async () => {
+    const r = await local([...start, "--server", String(TUNNEL)], {}, flagged(flag()))
+    expect(r.code, r.err).toBe(0)
+    expect(r.curl).toEqual([`-sS --max-time 5 ${at(8000)}/v1/models`])
+    expect(command(r)).toContain(`ANTHROPIC_BASE_URL=${at(8000)} `)
+    expect(pinOf(r, "t4n7vx-worker")).toBe("claude-code local\n")
+    expect(r.err.match(/reserves eval-peer until/g)?.length).toBe(1)
+    expect(r.err).toContain(
+      `model-night.json reserves eval-peer until ${until}, so the tunnel's port ${TUNNEL} falls back to this machine's own model on port 8000`,
+    )
+  })
+
+  test("a past until, a reservation of this machine, or a file that does not read keeps the tunnel", async () => {
+    for (const text of [
+      flag({ until: new Date(Date.now() - 60_000).toISOString() }),
+      flag({ machine: HERE }),
+      "{not json",
+    ]) {
+      const r = await local([...start, "--server", String(TUNNEL)], {}, flagged(text))
+      expect(r.code, r.err).toBe(0)
+      expect(command(r)).toContain(`ANTHROPIC_BASE_URL=${at(TUNNEL)} `)
+      expect(r.err).not.toContain("falls back")
+    }
+  })
+
+  test("a file that does not read warns once", async () => {
+    const r = await local([...start, "--server", String(TUNNEL)], {}, flagged("{not json"))
+    expect(
+      r.err.match(/model-night: .*model-night\.json is no JSON, so it counts as no reservation/g)
+        ?.length,
+    ).toBe(1)
+  })
+
+  test("a resume pinned on the tunnel falls back to 8000 inside the window and keeps its pin for after the night", async () => {
+    const r = await local(["resume", "t4n7vx-worker", root, ID], {}, flagged(flag()), {
+      backend: `claude-code local ${TUNNEL}`,
+      name: "t4n7vx-worker",
+    })
+    expect(r.code, r.err).toBe(0)
+    expect(r.curl).toEqual([`-sS --max-time 5 ${at(8000)}/v1/models`])
+    expect(command(r)).toContain(`ANTHROPIC_BASE_URL=${at(8000)} `)
+    expect(pinOf(r, "t4n7vx-worker")).toBe(`claude-code local ${TUNNEL}\n`)
+    expect(r.err.match(/reserves eval-peer until/g)?.length).toBe(1)
+  })
+
+  test("a healed resume, no pin and --server on the tunnel, falls back to 8000 inside the window and pins the tunnel for after the night", async () => {
+    const r = await local(
+      ["resume", "t4n7vx-worker", root, ID, "--backend", "local", "--server", String(TUNNEL)],
+      {},
+      flagged(flag()),
+    )
+    expect(r.code, r.err).toBe(0)
+    expect(command(r)).toContain(`ANTHROPIC_BASE_URL=${at(8000)} `)
+    expect(pinOf(r, "t4n7vx-worker")).toBe(`claude-code local ${TUNNEL}\n`)
+  })
+
+  test("8000's cap counts the live sessions pinned on the tunnel while the window holds the peer, and only then", async () => {
+    const onTunnel = ["b2c3d4-worker", "c3d4f5-worker"]
+    const env = {
+      FAKE_CPU_IDLE: "80",
+      ROSTER_JSON: JSON.stringify({
+        agents: onTunnel.map((name) => ({ name, role: "worker", status: "working", task: "t" })),
+      }),
+    }
+    const setup = (text: string) => (home: string) => {
+      modelState(sized(2))(home)
+      mkdirSync(lw(home, "ops"), { recursive: true })
+      writeFileSync(lw(home, "ops", "model-night.json"), text)
+      mkdirSync(lw(home, "backends"), { recursive: true })
+      for (const name of onTunnel)
+        writeFileSync(lw(home, "backends", name), `claude-code local ${TUNNEL}\n`)
+    }
+    const night = await local(start, env, setup(flag()))
+    expect(night.code).toBe(1)
+    expect(night.err).toContain(
+      "2 live local sessions (b2c3d4-worker, c3d4f5-worker), and the local model here serves 2 at once",
+    )
+    const day = await local(
+      start,
+      env,
+      setup(flag({ until: new Date(Date.now() - 60_000).toISOString() })),
+    )
+    expect(day.code, day.err).toBe(0)
+  })
+
+  test("a local start appends one line with its time, name and port; a Claude start appends none", async () => {
+    const r = await local([...start, "--server", String(TUNNEL)])
+    expect(r.code, r.err).toBe(0)
+    const lines = starts(r.home)
+    expect(lines).toHaveLength(1)
+    expect(lines[0]).toEqual({
+      at: expect.stringMatching(/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/),
+      name: "t4n7vx-worker",
+      port: TUNNEL,
+    })
+    const claude = await local(["worker", "t4n7vx-worker", "b.md"])
+    expect(claude.code, claude.err).toBe(0)
+    expect(() => starts(claude.home)).toThrow()
+  })
+})
