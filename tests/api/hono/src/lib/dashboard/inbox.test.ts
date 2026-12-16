@@ -3649,6 +3649,8 @@ describe.skipIf(!dockerUp())("the inbox store", () => {
       )
       if (!scheduled.ok) throw new Error(scheduled.message)
       expect(scheduled.item.rank).toBeNull()
+      // to Done, so a later test's list a week on counts no card this one woke
+      expect(await store.dismissItems(db, [later.id])).toBe(1)
     })
 
     test("Plan and Move back off Planned each keep a card's pin and drop its place", async () => {

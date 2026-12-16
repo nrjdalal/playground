@@ -384,13 +384,13 @@ export type InboxPlace = {
   rank: string | null
 }
 
-// Pure: the cards, pinned first with the newest pin on top, then each group's unranked first in the order given (today's order, since the sort is stable), then its ranked by rank; a rank compares by code point here, never in ORDER BY, whose collation can read the same keys differently.
+// Pure: the cards, pinned first, then each group's unranked first, the pinned newest pin on top and the rest in the order given (today's order, since the sort is stable), then its ranked by rank, so a drop among the pinned holds and a new pin still lands on top; a rank compares by code point here, never in ORDER BY, whose collation can read the same keys differently.
 export function orderInboxItems<T extends InboxPlace>(items: T[]): T[] {
   const byRank = (a: T, b: T): number =>
     a.rank === b.rank ? 0 : a.rank === null ? -1 : b.rank === null ? 1 : a.rank < b.rank ? -1 : 1
   const pinned = (item: T): number => (item.pinnedAt ? Date.parse(item.pinnedAt) : 0)
   return [...items].sort(
-    (a, b) => Number(!a.pinnedAt) - Number(!b.pinnedAt) || pinned(b) - pinned(a) || byRank(a, b),
+    (a, b) => Number(!a.pinnedAt) - Number(!b.pinnedAt) || byRank(a, b) || pinned(b) - pinned(a),
   )
 }
 
@@ -401,11 +401,32 @@ export function rankBetween(prev: string | null, next: string | null): string {
   return rankMidpoint(prev ?? "", next)
 }
 
+// Pure: the ranks a drop writes, given its group's cards in their new order: the unranked cards above it keep today's order with no rank, the dropped card takes a key between its neighbours, and each card after it that is unranked or no longer reads after the one above takes the next key, so a drop between ranked neighbours writes its own row alone.
 export function rankMoves(
-  _order: readonly { id: string; rank: string | null }[],
-  _moved: string,
+  order: readonly { id: string; rank: string | null }[],
+  moved: string,
 ): { id: string; rank: string }[] {
-  return []
+  const at = order.findIndex((card) => card.id === moved)
+  if (at === -1) return []
+  const writes: { id: string; rank: string }[] = []
+  let prev: string | null = null
+  for (const [index, card] of order.entries()) {
+    if (prev === null && writes.length === 0 && index < at && card.rank === null) continue
+    if (index !== at && card.rank !== null && (prev === null || card.rank > prev)) {
+      prev = card.rank
+      continue
+    }
+    const next = order
+      .slice(index + 1)
+      .find(
+        (later) =>
+          later.id !== moved && later.rank !== null && (prev === null || later.rank > prev),
+      )
+    const rank = rankBetween(prev, next?.rank ?? null)
+    writes.push({ id: card.id, rank })
+    prev = rank
+  }
+  return writes
 }
 
 function rankMidpoint(low: string, high: string | null): string {
