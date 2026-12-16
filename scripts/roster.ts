@@ -406,6 +406,7 @@ const KNOWN_KEYS: readonly string[] = [
   "lastReport",
   "lastReportAt",
   "lead",
+  "machine",
   "memory",
   "mode",
   "owner",
