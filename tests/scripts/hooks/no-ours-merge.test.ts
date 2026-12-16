@@ -281,6 +281,19 @@ describe("a commit, merge, pull or push with the hook manager's switch in its en
     ],
     ["declare -x of the bare name", (verb) => `declare -x LEFTHOOK; ((LEFTHOOK=0)); git ${verb}`],
     ["export of the bare name", (verb) => `export LEFTHOOK; : \${LEFTHOOK:=0}; git ${verb}`],
+    [
+      "an exported function a child shell runs",
+      (verb) => `f(){ git ${verb}; }; export -f f; LEFTHOOK=0 bash -c f`,
+    ],
+    [
+      "a function whose git it cannot read",
+      (verb) => `f(){ "$(printf gi)t" ${verb}; }; LEFTHOOK=0 f`,
+    ],
+    ["a function given git as a word", (verb) => `f(){ $1 ${verb}; }; LEFTHOOK=0 f git`],
+    ["set -a and arithmetic", (verb) => `set -a; ((LEFTHOOK=0)); git ${verb}`],
+    ["set -a and a default", (verb) => `set -a; : \${LEFTHOOK:=0}; git ${verb}`],
+    ["set -o allexport and let", (verb) => `set -o allexport; let LEFTHOOK=0; git ${verb}`],
+    ["a shell started with -a", (verb) => `bash -a -c '((LEFTHOOK=0)); git ${verb}'`],
   ]
   test.each(
     forms.flatMap(([form, line]) =>
