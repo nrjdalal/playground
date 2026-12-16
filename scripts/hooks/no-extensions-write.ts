@@ -450,12 +450,12 @@ function runsVariable(vars: Map<string, Text>): boolean {
   return now
 }
 
-// Whether a command only reads what it names: a reader with no option or variable that makes it run a program.
 // A line that rebinds a command name, read from its text so a script inside a quoted -c string counts too: an alias, unalias, hash or enable call in a command's place, or an assignment or export of PATH or of zsh's path, aliases, galiases, saliases, commands, functions or builtins, any subscript included; a reader is spared by its name alone, so on such a line the name may run a writer
 const REBINDS_LINE =
   /(?:^|[\s;&|(){}`'"!])(?:(?:alias|unalias|hash|enable)(?=[\s;&|)}`'"]|$)|(?:PATH|path|aliases|galiases|saliases|commands|functions|builtins)(?:\[[^\]]*\])?\+?=)/
 // whether the line inspect reads now rebinds a command name (REBINDS_LINE), set once a line before its walk, so no reader on it is spared
 let lineRebinds = false
+// Whether a command only reads what it names: a reader with no option or variable that makes it run a program, on a line that rebinds no command name (lineRebinds).
 function reads(parsed: Parsed, env: Env): boolean {
   const { args, local, name } = parsed
   if (lineRebinds) return false
