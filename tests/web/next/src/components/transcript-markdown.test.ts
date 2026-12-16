@@ -727,7 +727,7 @@ describe("links in a card's code block", () => {
     const [drawing = "", diff = "", ts = ""] = blocks(card(TEXT))
     // each link keeps the line's text as written, and its tooltip names where it goes: a page by its URL, a card by its title
     const link = (href: string, hint: string, text: string) =>
-      `<a class="hover:underline" href="${href}"[^>]*data-slot="tooltip-trigger" aria-description="${hint}">${text}</a>`
+      `<a class="text-info hover:underline" href="${href}"[^>]*data-slot="tooltip-trigger" aria-description="${hint}">${text}</a>`
     expect(drawing).toMatch(
       new RegExp(
         `${link(PR, PR, "#1074")}   merged   ${link("#needs-you-item-42", "Ship it\\?", "#i42")}`,
@@ -737,7 +737,7 @@ describe("links in a card's code block", () => {
     expect(drawing).toContain(
       '<span aria-hidden="true" class="invisible">\u2B1B</span> PR      state',
     )
-    expect(diff).toContain(`<a class="hover:underline" href="${PR}"`)
+    expect(diff).toContain(`<a class="text-info hover:underline" href="${PR}"`)
     expect(ts).not.toContain("<a ")
   })
 
