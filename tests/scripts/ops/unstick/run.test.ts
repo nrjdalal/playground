@@ -1377,7 +1377,8 @@ describe("an api-error stop", () => {
     expect(sent).toHaveLength(1)
     expect(sent[0][0]).toBe("builder")
     expect(sent[0][1]).toContain("worker-x's Claude login expired")
-    expect(sent[0][1]).toContain("Dashboard")
+    expect(sent[0][1]).toContain("card on its Dashboard page")
+    expect(sent[0][1].length).toBeLessThanOrEqual(400)
   })
 
   test("three login-expired entries in a row, each with its own id, still send one lead line", async () => {
