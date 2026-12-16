@@ -1,6 +1,8 @@
 import { readFile } from "node:fs/promises"
 import { join } from "node:path"
 
+import { hideSecrets } from "@packages/settings"
+
 import { writeAtomic } from "../write-atomic"
 import { OWNER_WINDOW_MS } from "./habits"
 
@@ -28,6 +30,16 @@ export type ChatLine = Base &
 export const CHAT_KEEP_MS = OWNER_WINDOW_MS
 
 export const chatFile = (dir: string) => join(dir, "chat.jsonl")
+
+// Every string in a line, a key's value or a list's item, with each secret shape in it hidden, so no token, key or password reaches the record whoever wrote it, the owner included.
+const hidden = (value: unknown): unknown =>
+  typeof value === "string"
+    ? hideSecrets(value)
+    : Array.isArray(value)
+      ? value.map(hidden)
+      : value && typeof value === "object"
+        ? Object.fromEntries(Object.entries(value).map(([key, item]) => [key, hidden(item)]))
+        : value
 
 // The fields each kind keeps beside at, from, id and kind; any other a caller hands in, a file's bytes or a thumbnail among them, is left out.
 const KEYS: { [K in ChatLine["kind"]]: string[] } = {
@@ -57,7 +69,7 @@ const shapeOf = (line: ChatLine): ChatLine => {
   if (line.kind === "file")
     kept.file = { kind: line.file.kind, name: line.file.name, size: line.file.size }
   if (line.kind === "text" && line.quote) kept.quote = { id: line.quote.id, text: line.quote.text }
-  return kept as ChatLine
+  return hidden(kept) as ChatLine
 }
 
 // Each line that parses as one record line; a torn or foreign one is skipped, so it never hides the rest.
@@ -87,9 +99,9 @@ export function writeChat(dir: string, line: ChatLine, now = Date.now()): Promis
   return write
 }
 
-// The record's lines after since, oldest first; it parses the file and nothing else.
-export async function readChat(dir: string, since: string): Promise<ChatLine[]> {
-  const after = Date.parse(since)
+// The record's lines after since and inside the last 24 hours, oldest first, so no word shows past its day while the file waits for its next write; it parses the file and nothing else.
+export async function readChat(dir: string, since: string, now = Date.now()): Promise<ChatLine[]> {
+  const after = Math.max(Date.parse(since), now - CHAT_KEEP_MS)
   return (await linesOf(chatFile(dir)))
     .filter((line) => Date.parse(line.at) > after)
     .toSorted((a, b) => Date.parse(a.at) - Date.parse(b.at))
