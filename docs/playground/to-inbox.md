@@ -22,7 +22,8 @@ In chat the picture is a fenced block, since a table or a list of three or more 
 | A UI change in motion                                                      | its before and after video as a gif pair in one group                   |
 | A UI not yet built, or a demo                                              | an HTML page                                                            |
 | A PDF                                                                      | the PDF itself, attached                                                |
-| A job of several steps                                                     | a `progress` block of bars at the card's width, edited as steps land    |
+| One job of several steps                                                   | a `progress` block of bars at the card's width, edited as steps land    |
+| A live status of many items                                                | the PR board's code block: group rows, a row per item, notes, a legend  |
 | A few steps and where each stands                                          | a `ui` block's steps list, drawn from a fixed catalog                   |
 | Something to look at, with no answer                                       | an update with text and files, read-only                                |
 | A plain update, or a ship or schema decision                               | its fields alone, under a plain title                                   |
@@ -66,6 +67,8 @@ A whole patch can ride along as a file: a `.diff` or `.patch` attachment (`git d
 - No drawing on a card runs past 72 columns, and several items read as one compact table.
 - An item from any session reads like one from any other.
 - Every clock time on a card reads in your own time zone, the `clock.ownerZone` setting, and names it ("9:30 pm UTC").
+- A card reaches you only for what you decide, send or come back to, and its first choice is the recommended one, with a tip on why.
+- A reply in chat holds one emoji or none.
 
 ## Where it fits
 

@@ -9,6 +9,7 @@ license: Complete terms in the repository's NOTICE
 Every text a person reads passes two rules, ASD-STE100 and ELI5, and a message to the owner also takes the owner style below.
 The **talk** rule sends every session here before it writes for a person.
 An issue or a PR body keeps its own template, the [pr](../pr/SKILL.md) skill's for a PR, and takes the two rules sentence by sentence.
+An issue's template is a `## TL;DR` of bullets, then the to-spec sections that fit it (the problem, a picture of what works today, the options, user stories, testing, out of scope), then `## Links`, so an issue reads like the PR bodies beside it.
 
 ## Rule 1: ASD-STE100
 
@@ -25,6 +26,7 @@ Done when each sentence passes all four:
 Write for an adult who is new to the topic, in an adult's voice.
 Name each technical word in everyday words the first time it appears.
 An everyday comparison can sit beside a fact, and the fact stays.
+A size reads in KB or MB with one or two decimals, 1 KB being 1,000 bytes (9.9 KB, 1.23 MB), in every text but a raw log, since a byte count makes the reader do the sum.
 Done when a reader with no context can say, from the text alone, what changed and what comes next.
 
 ## Owner style: picture first
@@ -34,10 +36,13 @@ A draft, a `slack` or a `ticket` decision keeps its own text's shape (to-inbox).
 The style:
 
 - Open on the smallest picture that makes the point ([to-inbox](../to-inbox/SKILL.md) picks it), with a short note of one sentence on the line under it.
-- Give the evidence as a before and an after.
+- Give the evidence as a before and an after, in a `| Before | After |` table with one row per aspect, and keep code blocks for diffs and flows.
 - Say how to undo it and how far it reaches, in plain words: "one revert undoes it" or "this cannot be undone", then what it touches, in a word or two.
 - Give a little context in simple technical English.
 - Start at the point, with no preamble.
+- Say **done** for work whose fix is live, naming where it landed ("done, on prod through #N"), a PR closed because its fix reached the branch another way included; say **closed** for dropped work alone, since "closed" reads as dropped.
+- Write text that goes out in the owner's voice (a draft, a Slack or WhatsApp line) in lowercase, sentence starts included, with "I", names and each product's own casing (Slack, Linux, PR, agent-browser), and keep the owner's own line breaks; a card's text keeps normal casing.
+- Send a reply the owner will paste elsewhere on its own, after a one-line intro naming what it answers, in its own message or its own block, so one copy takes it whole; it reads like a chat line, three short paragraphs at most, with only the numbers that matter.
 
 Done when the message opens on its picture with its note under it (on its note, when to-inbox shows the picture as an attachment under the text), and a message about a change names its before and after, its undo and its reach.
 
