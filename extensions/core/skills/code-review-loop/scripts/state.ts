@@ -302,10 +302,10 @@ export const verdictsOf = (comments: Json[], login: string): Verdict[] =>
     return [{ counts, round: v[0], score: v[1], sha: v[2], url: c.url as string }]
   })
 
-// The one line a PR's lead gets once its newest verdict sits below 5/5 at round 4 or later, else null.
+// The one line a PR's lead gets when its newest verdict is round 4's and below 5/5, else null.
 export const roundFourLine = (repo: string, n: number, verdicts: Verdict[]): string | null => {
   const last = verdicts.at(-1)
-  if (!last || last.round < 4 || last.score >= 5) return null
+  if (!last || last.round !== 4 || last.score >= 5) return null
   const scores = verdicts.map((v) => `${v.score}/5`).join(", ")
   const open = last.counts
     ? `${last.counts.blocking} blocking, ${last.counts.shouldFix} should-fix, ${last.counts.nits} nits`
@@ -1714,7 +1714,7 @@ const COMMANDS: Record<
 
 const USAGE = `A PR's review state, read from GitHub and git each time, with no memory of its own.
 
-  state.ts pr <owner/repo> <n>                          one PR: head, newest verdict, open (over REST, unknown) threads, what was said since, another account's lines marked untrusted; at round 4 or later below 5/5, one ROUND-4 line queued for the PR's lead in the outbox, once a PR
+  state.ts pr <owner/repo> <n>                          one PR: head, newest verdict, open (over REST, unknown) threads, what was said since, another account's lines marked untrusted; at round 4 below 5/5, one ROUND-4 line queued for the PR's lead in the outbox, once a PR
   state.ts scan <owner/repo>                            every open PR: is its head scored, and who holds it? (the recovery scan)
   state.ts delta <worktree> <base> <old head> <new head>  did a push change the PR's own work, or only merge the base?
   state.ts fresh <owner/repo> <n> <read-at> <digest>    exit 1 naming each body edit, comment, thread reply or review since pr's read line, else FRESH; chain it before the verdict's post

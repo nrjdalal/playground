@@ -3454,7 +3454,7 @@ test("PG-2575 verdictsOf reads every verdict this account posted, oldest first, 
   ).toBeNull()
 })
 
-test("PG-2575 the round-4 line comes at round 4 below 5/5, never at round 3 or at a 5/5", () => {
+test("PG-2575 the round-4 line comes at round 4 below 5/5 alone, never at round 3, at a 5/5 or at a later round", () => {
   const v = (...scores: number[]) => state.verdictsOf(rounds(...scores), "acme-owner")
   expect(state.roundFourLine("acme/archive", 160, [])).toBeNull()
   expect(state.roundFourLine("acme/archive", 160, v(3, 3, 3))).toBeNull()
@@ -3466,7 +3466,8 @@ test("PG-2575 the round-4 line comes at round 4 below 5/5, never at round 3 or a
   expect(line).toContain("open: 1 blocking, 2 should-fix, 0 nits")
   expect(line).toContain("narrow the change, move the layer, or park it")
   expect(line).toContain("https://x/2026-10-04T10:00:00Z")
-  expect(state.roundFourLine("acme/archive", 160, v(3, 3, 4, 5, 3))).toContain("round 5 below 5/5")
+  expect(state.roundFourLine("acme/archive", 160, v(3, 3, 4, 5, 3))).toBeNull()
+  expect(state.roundFourLine("acme/archive", 160, v(3, 3, 4, 3, 3))).toBeNull()
   const bare = state.verdictsOf(
     [
       ...rounds(3, 3, 3),
