@@ -208,23 +208,28 @@ export const io = {
   },
   sleep: (s: number): Promise<void> => Bun.sleep(s * 1000),
   // One run of test files in the clone through run-slot, its exit code (0 green) and, for pytest alone, its output, which cutOf reads for the session-timeout line and which prints once the run ends; every other runner prints as it goes, since a bun chunk can run 20 minutes, its junit report written to <report>.
-  tests: (
+  tests: async (
     session: string,
     clone: string,
     files: string[],
     report: string,
     runner: Runner,
-  ): { code: number; out: string } => {
+  ): Promise<{ code: number; out: string }> => {
     const argv = testsArgv(session, clone, files, report, runner)
-    if (runner !== "pytest")
-      return {
-        code: Bun.spawnSync(argv, { stdout: "inherit", stderr: "inherit" }).exitCode ?? 1,
-        out: "",
-      }
-    const run = Bun.spawnSync(argv, { stdout: "pipe", stderr: "pipe" })
-    process.stdout.write(run.stdout)
-    process.stderr.write(run.stderr)
-    return { code: run.exitCode ?? 1, out: `${run.stdout}${run.stderr}` }
+    if (runner !== "pytest") {
+      const run = Bun.spawn(argv, { stdout: "inherit", stderr: "inherit" })
+      await run.exited
+      return { code: run.exitCode ?? 1, out: "" }
+    }
+    const run = Bun.spawn(argv, { stdout: "pipe", stderr: "pipe" })
+    const [stdout, stderr] = await Promise.all([
+      new Response(run.stdout).text(),
+      new Response(run.stderr).text(),
+    ])
+    await run.exited
+    process.stdout.write(stdout)
+    process.stderr.write(stderr)
+    return { code: run.exitCode ?? 1, out: `${stdout}${stderr}` }
   },
   time: (): number => Date.now() / 1000,
   // Queues <text> for session <to> in the outbox's REVIEW_QUEUE, once a <key> and <to>: the at of the line already queued under them, else null once queued.
@@ -1375,7 +1380,7 @@ export const casesIn = (xml: string | undefined, file: string): Set<string> =>
   )
 
 // Each round's first read: the PR's merge with <base>, as merge-tree writes it, then its touched tests on that merge, a test red there run again at the head; the clone ends at <head> whatever happens. --conflict-only stops after merge-tree, running none of the PR's code, for an outside author's PR.
-export const cmdMerge = (...args: string[]): void => {
+export const cmdMerge = async (...args: string[]): Promise<void> => {
   const conflictOnly = args.includes("--conflict-only")
   const [clone = "", head = "", base = "", session = ""] = args.filter(
     (a) => a !== "--conflict-only",
@@ -1492,27 +1497,28 @@ export const cmdMerge = (...args: string[]): void => {
     })
     return failed
   }
-  const redAlone = (f: string, label: string): boolean => {
+  const redAlone = async (f: string, label: string): Promise<boolean> => {
     rmSync(report, { force: true })
-    const run = io.tests(session, clone, [f], report, runner!)
+    const run = await io.tests(session, clone, [f], report, runner!)
     const by = cutOf(run, runner!)
     if (by) return timeout([f], readReport([f]), `${label}, a lone run of ${f}`, by).length > 0
     if (run.code !== 0) return true
     const xml = readReport([f])
     return xml !== undefined && redIn(xml, [f]).leftOut.length === 0
   }
-  const chunkRed = (files: string[], stage: string, label: string): string[] => {
+  const chunkRed = async (files: string[], stage: string, label: string): Promise<string[]> => {
     rmSync(report, { force: true })
-    const run = io.tests(session, clone, files, report, runner!)
+    const run = await io.tests(session, clone, files, report, runner!)
     if (run.code === 0) return []
     const xml = readReport(files)
     const by = cutOf(run, runner!)
     if (by) return timeout(files, xml, `${stage}, ${label}`, by)
     if (files.length === 1) return files
     const { failed, leftOut } = redIn(xml, files)
-    const named = files.filter(
-      (f) => failed.includes(f) || (leftOut.includes(f) && redAlone(f, `${stage}, ${label}`)),
-    )
+    const named: string[] = []
+    for (const f of files)
+      if (failed.includes(f) || (leftOut.includes(f) && (await redAlone(f, `${stage}, ${label}`))))
+        named.push(f)
     if (named.length || leftOut.some((f) => cut.has(f))) return named
     unnamed.push(
       stage === "on the merge"
@@ -1521,11 +1527,14 @@ export const cmdMerge = (...args: string[]): void => {
     )
     return files
   }
-  const red = (files: string[], stage: string): string[] => {
+  const red = async (files: string[], stage: string): Promise<string[]> => {
     const chunks = chunksOf(files, timingsOf(clone))
-    return chunks.flatMap((c, i) => chunkRed(c, stage, `chunk ${i + 1} of ${chunks.length}`))
+    const reds: string[] = []
+    for (const [i, c] of chunks.entries())
+      reds.push(...(await chunkRed(c, stage, `chunk ${i + 1} of ${chunks.length}`)))
+    return reds
   }
-  const at = (sha: string, files: string[], stage: string): string[] => {
+  const at = async (sha: string, files: string[], stage: string): Promise<string[]> => {
     const tree = treeAt(clone, sha)
     const there = files.filter((f) => tree.has(f))
     if (!there.length) return []
@@ -1551,11 +1560,11 @@ export const cmdMerge = (...args: string[]): void => {
   let atBase: string[]
   const headCases = new Map<string, Set<string>>()
   try {
-    first = at(merge, tests, "on the merge")
-    onMerge = red(first, "on the merge's second run")
-    atHead = at(headSha, onMerge, "at the head")
+    first = await at(merge, tests, "on the merge")
+    onMerge = await red(first, "on the merge's second run")
+    atHead = await at(headSha, onMerge, "at the head")
     for (const f of atHead) headCases.set(f, cases.get(f) ?? new Set())
-    atBase = at(baseSha, onMerge, `at ${c7}`).filter((f) => {
+    atBase = (await at(baseSha, onMerge, `at ${c7}`)).filter((f) => {
       const own = headCases.get(f)
       return !own || (own.size > 0 && [...own].every((c) => cases.get(f)?.has(c)))
     })
