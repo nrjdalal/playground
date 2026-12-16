@@ -6,6 +6,7 @@ import {
   CLOCKS_STOPPED_AT,
   orderInboxItems,
   picksOf,
+  rankMoves,
   rowOfAnswer,
   ticksOf,
 } from "@packages/config/inbox"
@@ -131,6 +132,61 @@ export async function pinItem(id: string, pinned: boolean) {
   )
   if (error) throw new Error(error.message)
   return data
+}
+
+// A drag or a keyboard move within a tab: order is the card's group there in its new order, and the API writes the fewest ranks that hold it.
+export async function moveItem(id: string, order: string[]) {
+  const { data, error } = await unwrap(
+    apiClient.v1.inbox[":id"].move.$post({ json: { order }, param: { id } }),
+  )
+  if (error) throw new Error(error.message)
+  return data
+}
+
+// Pure: a drop's group in its new order, the dragged card taking the place of the card it was dropped on, as dnd-kit's arrayMove does; null for a drop on itself or across the pinned and the unpinned, which a move never crosses.
+export function dropOrder(rows: InboxItem[], active: string, over: string): string[] | null {
+  const card = rows.find((item) => item.id === active)
+  const target = rows.find((item) => item.id === over)
+  if (!card || !target || active === over) return null
+  const pinned = card.pinnedAt !== null
+  if (pinned !== (target.pinnedAt !== null)) return null
+  const ids = rows.filter((item) => (item.pinnedAt !== null) === pinned).map((item) => item.id)
+  const next = ids.filter((id) => id !== active)
+  next.splice(ids.indexOf(over), 0, active)
+  return next
+}
+
+// Pure: what a screen reader hears as a dragged card is dropped, where it really is: in the place it took, or in its own when the drop moves none (dropOrder), across the pinned line included.
+export function dropWords(rows: InboxItem[], active: string, over: string | null): string {
+  const tag = (id: string) => {
+    const item = rows.find((row) => row.id === id)
+    return item ? itemTag(item) : "the card"
+  }
+  if (over === null || over === active) return `${tag(active)} stays in its place`
+  return dropOrder(rows, active, over)
+    ? `${tag(active)} was dropped in ${tag(over)}'s place`
+    : `${tag(active)} stays in its place: pinned and unpinned cards move apart`
+}
+
+// Pure: the ranks a drop writes (rankMoves) laid on the list the dashboard holds, so the card lands at once, before the API's answer reads it back.
+export function withRanks<
+  T extends { archived: InboxItem[]; items: InboxItem[]; snoozed: InboxItem[] },
+>(list: T, rows: InboxItem[], order: string[], active: string): T {
+  const byId = new Map(rows.map((item) => [item.id, item.rank]))
+  const ranks = new Map(
+    rankMoves(
+      order.map((id) => ({ id, rank: byId.get(id) ?? null })),
+      active,
+    ).map((write) => [write.id, write.rank]),
+  )
+  const ranked = (items: InboxItem[]) =>
+    items.map((item) => (ranks.has(item.id) ? { ...item, rank: ranks.get(item.id)! } : item))
+  return {
+    ...list,
+    archived: ranked(list.archived),
+    items: ranked(list.items),
+    snoozed: ranked(list.snoozed),
+  }
 }
 
 // Plan: holds an open decision or draft, or an update, on the Planned shelf, out of the list and its count until it is answered, moved back or started; with planned false, Move back returns it to the list.
@@ -397,6 +453,13 @@ export const foldsByDefault = (item: InboxItem, now: number): boolean =>
     item.answer !== null &&
     "snoozedUntil" in item.answer &&
     Date.parse(item.answer.snoozedUntil) > now)
+
+// A card's look: open whole; folded by default (foldsByDefault), its band, place line, title, result line and verbs; or collapsed to its band alone, which only the owner's own fold gives.
+export type Fold = "collapsed" | "folded" | "open"
+
+// Pure: a card's look from the owner's own toggle (null until the chevron, the band, a click or E moves it) and whether it folds by default.
+export const foldOf = (toggled: boolean | null, folds: boolean): Fold =>
+  toggled === false ? "collapsed" : (toggled ?? !folds) ? "open" : "folded"
 
 // The shelf a card sits on, each one tab of the pane: the list, or one of the shelves beside it.
 export type Shelf = "archived" | "done" | "inbox" | "planned" | "progress" | "snoozed"

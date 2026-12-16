@@ -16,6 +16,7 @@ import {
   dismissItems,
   listItems,
   markRead,
+  moveItem,
   pinItem,
   planItem,
   provideSecret,
@@ -88,6 +89,7 @@ const dismissInputSchema = idsInputSchema.extend({ tell: z.literal(true).optiona
 
 const planInputSchema = z.strictObject({ planned: z.boolean() })
 const scheduleInputSchema = z.strictObject({ at: z.iso.datetime() })
+const moveInputSchema = z.strictObject({ order: idsInputSchema.shape.ids })
 const pinInputSchema = z.strictObject({ pinned: z.boolean() })
 
 // Playground's Inbox (see lib/dashboard/inbox.ts), on the dashboard's owner rung since an answer is typed into a session. Its writes must come from the dashboard's own page on this machine before anything else is read.
@@ -314,6 +316,28 @@ export const inboxRouter = new Hono<{ Variables: Session }>()
     sValidator("json", scheduleInputSchema, invalid),
     async (c) => {
       const result = await scheduleItem(db, c.req.param("id"), c.req.valid("json").at)
+      if (!result.ok) throw new ApiError(STATUS[result.code], result.code, result.message)
+      return c.json({ data: result.item })
+    },
+  )
+  .post(
+    "/:id/move",
+    describeRoute({
+      tags: ["Inbox"],
+      description:
+        "Move a card within its tab, by a drag or the keyboard: order names the card's group there, its pinned or its unpinned cards, in the new order, and the fewest ranks that hold it are written, the card's own alone when it lands between two cards already placed; the cards above it that were never placed keep today's order. The owner's own view, as a pin is, so it writes no updatedAt or version and its poster is told nothing; a write that raced it is refused whole",
+      responses: {
+        200: { description: "OK" },
+        ...validationErrorResponses,
+        ...authErrorResponses,
+        ...forbiddenErrorResponses,
+        ...notFoundErrorResponses,
+        ...conflictErrorResponses,
+      },
+    }),
+    sValidator("json", moveInputSchema, invalid),
+    async (c) => {
+      const result = await moveItem(db, c.req.param("id"), c.req.valid("json").order)
       if (!result.ok) throw new ApiError(STATUS[result.code], result.code, result.message)
       return c.json({ data: result.item })
     },
