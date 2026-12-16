@@ -57,6 +57,13 @@ What the factory fetches from outside the lockfile runs at one known version, an
 
 ## Active overrides
 
+### `css-what` → `^8.1.0`
+
+- **Advisory:** [GHSA-4x64-245j-54h4](https://github.com/advisories/GHSA-4x64-245j-54h4) (moderate): selectors accept and re-emit raw CSS structural delimiters; affects `>=3.0.0 <8.1.0`. And [GHSA-2xp8-p559-r942](https://github.com/advisories/GHSA-2xp8-p559-r942) and [GHSA-9j36-46c5-8qff](https://github.com/advisories/GHSA-9j36-46c5-8qff) (moderate): deeply nested selectors overflow the call stack in `parse()` and `stringify()`; affect `<8.1.0`.
+- **Why an override:** `svgo@4.1.0`, the latest, declares `css-what ^7.0.0` and `css-select ^6.0.0`, and `css-select@6.0.0` declares `css-what ^7.0.0` too; `css-select@7.0.0`, the latest, moves to `css-what ^8.0.0`, but `svgo`'s `^6.0.0` keeps it out, so neither `bun update` nor a parent bump reaches `8.1.0`.
+- **Risk:** low. `css-what` 8's one breaking change is ESM-only, and `svgo` and `css-select` load it as ESM: the one caller here is `packages/scripts/src/compress-images.ts`, a Bun script on the repo's own SVGs, never untrusted input.
+- **Exit criteria:** remove once the `svgo` and `css-select` in the tree declare a `css-what` range that resolves `>=8.1.0` on its own.
+
 ### `seroval` → `^1.6.8`
 
 - **Advisory:** [GHSA-p6vx-979v-rg4c](https://github.com/advisories/GHSA-p6vx-979v-rg4c) (critical): `fromJSON()` Promise thenable assimilation invokes plugin-produced callables, a bypass of GHSA-mv8w-475r-vwqw; affects `>=0.12.0 <=1.6.0`. And [GHSA-jp82-f5mq-hwhp](https://github.com/advisories/GHSA-jp82-f5mq-hwhp) (high): memory exhaustion through an unchecked TypedArray length in JSON deserialization; affects `<=1.6.2`.
@@ -93,13 +100,6 @@ Every audit gate fails on a moderate advisory or worse. An advisory that no upda
 - **Why an ignore:** the tree's `esbuild@0.18.20` comes only through `drizzle-kit@0.31.11` (the latest) > `@esbuild-kit/esm-loader@2.6.5` > `@esbuild-kit/core-utils@3.3.2`, which pins `esbuild ~0.18.20` and is deprecated with no later release. An override by name would also move the tree's other copies (`0.25.12` and `0.28.2`) to one range, across esbuild's breaking releases for `fumadocs-mdx` and `tsdown`'s `tsx`.
 - **Risk:** negligible. The copy loads `packages/db`'s config for the `drizzle-kit` CLI (`bun run db:generate`, `db:migrate`, `db:studio`), a dev dependency that only transforms code and never starts esbuild's server; nothing the api bundle or the web app ships imports it.
 - **Exit criteria:** drop the ignore once a `drizzle-kit` past `0.31.11` drops `@esbuild-kit/esm-loader` (it declares `^2.5.5`, and `2.6.5`, the latest, holds `@esbuild-kit/core-utils@3.3.2` and its `esbuild ~0.18.20`), or the tree resolves no `esbuild` below `0.25.0`.
-
-### `minimatch` ([GHSA-g3hv-75wg-m249](https://github.com/advisories/GHSA-g3hv-75wg-m249))
-
-- **Advisory:** moderate: denial of service through glob-part amplification in a crafted pattern. Affects `minimatch >=7.0.0 <11.0.1`; patched in `11.0.1`.
-- **Why an ignore:** the tree's `minimatch@10.2.6` comes only through `@ts-morph/common`, at `0.29.0` under `ts-morph@28.0.0` (the latest) and `0.27.0` under `shadcn@4.22.1`'s `ts-morph ^26` (`4.23.0`, the latest, declares the same); both declare `minimatch ^10.0.1`, so the fix is a major away and an override would cross it under them.
-- **Risk:** negligible. `ts-morph` runs only in dev tooling: `packages/scripts/src/shadcn-customize.ts` and the `shadcn` CLI behind `bun run shadcn:update`, each on the repo's own fixed globs, never a pattern from untrusted input.
-- **Exit criteria:** drop the ignore once a `@ts-morph/common` past `0.29.0` (reached by `ts-morph` past `28.0.0`, and by a `shadcn` past `4.23.0`, whose `ts-morph ^26` holds `0.27.0`) declares a `minimatch` range that resolves `>=11.0.1`, or the tree resolves no `minimatch` below it.
 
 ## Retired overrides
 

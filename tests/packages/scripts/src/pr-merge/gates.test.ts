@@ -626,3 +626,39 @@ describe("the checks gate holds a PR that changes a check judging it for its 5/5
     expect(gatesOf(facts({ files: [WORKFLOW] })).find((g) => g.name === "checks")).toBe(undefined)
   })
 })
+
+// pr:merge had no thread gate, so merge-on-ready marked a draft ready and merged it with a review thread open (#3604).
+describe("the threads gate", () => {
+  const threads = (patch: Partial<PrFacts>) =>
+    gatesOf(facts(patch)).find((g) => g.name === "threads")
+  const read = {
+    coderabbit: false,
+    head: HEAD,
+    more: false,
+    n: 7,
+    open: 0,
+    rabbit: null,
+    repo: "acme/app",
+  }
+
+  test("an open thread refuses, naming the count", () => {
+    expect(threads({ reviewed: { ...read, open: 2 } })).toMatchObject({ ok: false })
+    expect(threads({ reviewed: { ...read, open: 2 } })?.detail).toContain(
+      "2 review threads are open",
+    )
+  })
+
+  test("CodeRabbit's skipped review refuses where the base holds .coderabbit.yaml", () => {
+    expect(
+      threads({ reviewed: { ...read, coderabbit: true, rabbit: "Review skipped" } }),
+    ).toMatchObject({ ok: false })
+  })
+
+  test("every thread resolved passes, with no CodeRabbit set up", () => {
+    expect(threads({ reviewed: read })).toMatchObject({ ok: true })
+  })
+
+  test("facts read with no review read, as a test's, meet no threads gate", () => {
+    expect(threads({})).toBe(undefined)
+  })
+})

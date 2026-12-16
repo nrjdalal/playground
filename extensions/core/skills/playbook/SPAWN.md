@@ -5,7 +5,8 @@ Read the section for the mode you start and for each flag you pass, and the sect
 
 ## Modes
 
-- **A worker** opens its own workspace, named after it, in the folder `--in <dir>` names under the code root or the folder of an org `ext.links` guards, else in the Playground checkout, which only a `--reads-only` worker takes, since spawn.sh refuses a building worker there and in a worktree of it with no `.env` ([SESSIONS.md](SESSIONS.md#spawn) step 2),
+- **A worker** opens its own workspace, named after it, in the folder `--in <dir>` names under the code root or the folder of an org `ext.links` guards, else in the Playground checkout, which only a `--reads-only` worker takes, since spawn.sh refuses a building worker there and in any folder under its `.claude/worktrees/` with no `.env`,
+  another repo's clone included ([SESSIONS.md](SESSIONS.md#spawn) step 2),
   reporting to the manager that ran the start (Ops, the Builder, the Planner or an orchestrator), else to the builder, or to the session `--reports-to <session>` names when its brief reports elsewhere;
   **a runner** the same, reporting to ops, with no `--reports-to`.
   spawn.sh names each with `roster.ts who builder` and `who ops` ([ROSTER.md](ROSTER.md)), each seat's live holder, else its `sessions.names` name, so a manager respawned under a new name takes its new workers at once:
@@ -53,7 +54,7 @@ A **just-closed resume** below is a resume within 15 minutes of `spawn.sh close`
    under the core count (`sysctl hw.ncpu`, on Linux `/proc/stat`'s `cpu<n>` lines) times 2.2 for a small start (`gates.smallLoadMult`, since a small start adds tokens rather than CPU while every heavy run queues in run-slot) and 1.0 for a medium or big one, `PLAYGROUND_LOAD_MULT` replacing either for the call that sets it,
    less a quarter (`gates.smallReserve`) kept for small items unless the start is small, so a big plan never blocks the small ones, while a small worker keeps an eighth (`gates.reviewReserve`) in its place for the reviewers and testers, which start small,
    so a held review starts ahead of a new worker.
-   It refuses at or over that line whatever the CPU's idle share, since the owner's rule keeps the load under its line so a worker or two can be closed to make room, the refusal naming the load, the starts and the line.
+   It refuses at or over that line whatever the CPU's idle share, since the owner's rule keeps the load under its line so a worker or two can be closed to make room, the refusal naming the load with load1 and load5 each labelled, the starts and the line.
    A priority start passes it, and so does a just-closed resume, its row's `readings.just_closed` naming the close, since that session already counts in the load it comes back into.
    A manager's start or resume (role dispatcher or lead, an orchestrator's included, by every path: `spawn.sh restore`, `playground <manager>`, the Dashboard's start, switch and restart) passes it while the CPU reads 40% idle or more (`top -l 2 -n 0`'s second sample, on Linux two `/proc/stat` reads a second apart, run-slot's default bar for slots 2 to 4),
    its row's `readings.cpu_idle` naming the share,
@@ -102,6 +103,7 @@ A test points `PLAYGROUND_PROC` at recorded `/proc` text (`tests/scripts/fixture
 Every pass and refusal is one line in `~/.playground/ops/capacity.jsonl` naming its session (`session`), which the load gate counts its starts from, a refusal's carrying the words it printed as `detail`.
 Every row's readings, whichever gate decided it, carry `cpu_idle` (top's 1 s sample above, on Linux two `/proc/stat` reads a second apart), `cpu_idle5`, `free` and `reads_only`, logged for the Planner's read of the load gate and read by no gate.
 `cpu_idle5` is the idle share since the CPU ticks sample nearest 5 minutes back, one 4 to 6 minutes back in `~/.playground/ops/cpu-ticks.jsonl`, which each row appends its ticks to and keeps 15 minutes of, null with none; an `--ssh` start's row carries its target's `free` and no CPU reading.
+A row the load gate or GLM's gate read carries `load1` and `load5`, each the real reading, and the load gate's row adds `load_gate`, the higher of the two it compares with the line, so a reader of the log tells them apart.
 Every manager start takes the gate, an orchestrator's included, but the first dispatcher's, by `manager` or by `resume` (`first_dispatcher`), which starts past a failing gate so the owner always has one:
 every gate still reads past a failing one and the login pick runs, a failing usage gate leaving it on the config's own login, and its one row reads `skipped`, naming each gate it went past with a refusal's words, and counts as a start.
 `bun run verify system` reads how many more workers and how many more orchestrators fit now, and what limits each.

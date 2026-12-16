@@ -54,7 +54,8 @@ Start each task with the `codebase-map` skill to orient, then load the task skil
   Update it in the same change when a convention changes.
 - ALWAYS: For any frontend or UI change, verify it in a real browser with agent-browser before opening or updating a PR; drive the actual page or flow, do not rely on type-check and lint alone.
   Run the end-to-end flow when the change spans it or when asked.
-  Capture screenshots and videos only on a fixture stack (its `/api/health` reads `"dashboard":"fixture"`; see the dashboard section below): full-page shots before and after (`bun run verify screenshots --label before|after`) and a video of the flow before and after at the same viewport, and attach them to the PR with `gh pr comment --attach`.
+  Capture screenshots and videos only on a fixture stack (its `/api/health` reads `"dashboard":"fixture"`; see the dashboard section below): full-page shots before and after (`bun run verify screenshots --label before|after`) and a video of the flow before and after at the same viewport,
+  and attach them to the PR with `gh pr comment --attach`, each shot in the PR's table cropped to the changed region, the same crop on both sides (the `pr` skill's Evidence).
   See the `ui-verify` skill.
 
 ## Commits
@@ -215,7 +216,7 @@ The owner does not review Playground PRs: the review loop is the gate ([ADR 0004
    Read [.agents/shipping.md](./.agents/shipping.md) before you write its body and again before the review's round 1: it holds the body's template and its gate, and the pass that settles docs, skills and the body first.
 2. Have a reviewer agent other than its author (a session started for the review, in its own scratch clone, its brief carrying The factory's signal rule, above) score it out of 5 through the [code-review-loop](./extensions/core/skills/code-review-loop/SKILL.md) skill, and fix what it finds, until it scores 5/5 on the latest head,
    every check there is green (`Audit, Lint, and Build`, `test` and, on `factory.repo`, `GitGuardian`), each PASS pr:merge asks holds there, and only nits are left (SESSIONS.md, Fix pushes and nits).
-3. Mark it ready at 5/5 and merge it with `bun run pr:merge <n>` bare and unpiped, the way a Playground PR reaches `canary`; merge-on-ready (`bun run pr:train ready`) lands it too, but only where `jobs.opsMergeTrain` is on, off by default.
+3. Mark it ready at 5/5 with `bun run pr:ready <n>`, which refuses while a review thread is open or CodeRabbit has not reviewed the head, and merge it with `bun run pr:merge <n>` bare and unpiped, the way a Playground PR reaches `canary`; merge-on-ready (`bun run pr:train ready`) lands it too, but only where `jobs.opsMergeTrain` is on, off by default.
    Their gates, the merge lock and the merge queue are written in [packages/scripts/src/pr-merge/README.md](./packages/scripts/src/pr-merge/README.md); read it before a merge or gate ruling.
 4. `main`, which the main checkout and so every installed skill follows, moves only through the `release` skill, run by Ops on the owner's standing go-ahead (playbook's **release** rule), whose step 5 then brings the main checkout up to it; say what landed.
 

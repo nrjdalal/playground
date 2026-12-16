@@ -2099,6 +2099,180 @@ describe("other repos' worktrees", () => {
     expect(runs.some((r) => r.some((a) => a.startsWith(join(main, ".claude"))))).toBe(false)
     expect(runs.some((r) => r.includes("remove") && r.includes(main))).toBe(false)
   })
+
+  // #3658: other repos' checkouts in Playground's own .claude/worktrees, which git worktree list never names, each answered by plain playground rm --worktree, whose own holds keep it
+  describe("other repos' checkouts in Playground's own .claude/worktrees", () => {
+    const zs = () => {
+      const n = night()
+      const dir = join(n.main, ".claude", "worktrees")
+      const origin = join(dirname(n.w.done), "..", "..", "..", "app-origin.git")
+      const cloneAt = (name: string) => {
+        git(dir, "clone", "-q", "-b", "main", origin, name)
+        git(join(dir, name), "checkout", "-qb", name)
+        return join(dir, name)
+      }
+      const z = {
+        ahead: cloneAt("zs-ahead"),
+        detached: cloneAt("zs-detached"),
+        hub: cloneAt("zs-hub"),
+        nopr: cloneAt("zs-nopr"),
+        open: cloneAt("zs-open"),
+        past: cloneAt("zs-past"),
+        trunk: join(dir, "zs-trunk"),
+      }
+      const base = git(z.hub, "rev-parse", "HEAD").trim()
+      writeFileSync(join(z.ahead, "b.ts"), "b\n")
+      git(z.ahead, "add", ".")
+      git(z.ahead, "commit", "-qm", "past its PR")
+      git(z.detached, "checkout", "-q", "--detach")
+      git(dir, "clone", "-q", "-b", "main", origin, "zs-trunk")
+      git(z.trunk, "remote", "set-head", "origin", "main")
+      const leaf = join(dir, "zs-leaf")
+      git(z.hub, "worktree", "add", "-q", leaf, "-b", "zs-leaf")
+      const own = join(dir, "pg-1-own")
+      mkdirSync(own)
+      writeFileSync(join(own, ".git"), `gitdir: ${join(n.main, ".git", "worktrees", "pg-1-own")}\n`)
+      const rel = join(dir, "pg-2-rel")
+      mkdirSync(rel)
+      writeFileSync(join(rel, ".git"), "gitdir: ../../../.git/worktrees/pg-2-rel\n")
+      const zsPrs = prsOf({
+        main: pr("MERGED", base),
+        "zs-ahead": pr("MERGED", base),
+        "zs-detached": pr("MERGED", base),
+        "zs-hub": pr("MERGED", base),
+        "zs-leaf": pr("MERGED", base),
+        "zs-open": pr("OPEN", base),
+        "zs-past": pr("MERGED", base),
+      })
+      const prs = n.deps.prs
+      n.deps.prs = async (ctx, branches, numbers, at, issues) =>
+        at?.startsWith(dir) ? zsPrs : prs(ctx, branches, numbers, at, issues)
+      // rm's own answers, as it gives them: the linked worktree goes, the clone it used is held by it, and the HEAD past its PR holds work not landed
+      const answers: Record<string, { code: number; out: string }> = {
+        [leaf]: { code: 0, out: "Moved to the trash as 20261111T030000Z-shell/1 (3 files)\n" },
+        [z.hub]: {
+          code: 1,
+          out: `playground: ${z.hub} is a clone whose linked worktrees ${leaf} still use it: playground rm --worktree removes each of them first\n`,
+        },
+        [z.past]: {
+          code: 1,
+          out: `playground: ${z.past}'s HEAD holds work not landed on origin/main or on any remote branch: playground rm --worktree ${z.past} --discard removes it anyway\n`,
+        },
+      }
+      const rms: string[][] = []
+      const run = n.ctx.run
+      n.ctx.run = async (argv, timeoutMs, stdin) => {
+        const at = argv.indexOf("--worktree")
+        if (argv[0] !== "bun" || at < 0 || !argv[at + 1]!.startsWith(dir))
+          return run(argv, timeoutMs, stdin)
+        rms.push(argv)
+        return answers[argv[at + 1]!] ?? { code: 1, out: "playground: unexpected\n" }
+      }
+      return { ...n, dir, leaf, own, rel, rms, z }
+    }
+    const rmOf = (rms: string[][], path: string) => rms.filter((r) => r.includes(path))
+
+    test("a linked worktree whose PR merged goes through playground rm --worktree, before the clone it uses", async () => {
+      const { ctx, deps, leaf, rms, sent, z } = zs()
+      await nightlyClean(deps)(ctx)
+      expect(rmOf(rms, leaf)).toHaveLength(1)
+      expect(outbox(sent)).toContain(`worktree ${leaf} as trash 20261111T030000Z-shell/1`)
+      expect(rms.findIndex((r) => r.includes(leaf))).toBeLessThan(
+        rms.findIndex((r) => r.includes(z.hub)),
+      )
+    })
+
+    test("a clone its linked worktrees still use stays, rm's refusal named", async () => {
+      const { ctx, deps, leaf, sent, z } = zs()
+      await nightlyClean(deps)(ctx)
+      expect(existsSync(z.hub)).toBe(true)
+      expect(outbox(sent)).toContain(
+        `worktree ${z.hub} kept: playground: ${z.hub} is a clone whose linked worktrees ${leaf} still use it`,
+      )
+    })
+
+    test("a checkout whose HEAD is past its merged PR stays, rm's refusal named", async () => {
+      const { ctx, deps, sent, z } = zs()
+      await nightlyClean(deps)(ctx)
+      expect(existsSync(z.past)).toBe(true)
+      expect(outbox(sent)).toContain(
+        `worktree ${z.past} kept: playground: ${z.past}'s HEAD holds work not landed`,
+      )
+    })
+
+    test("no checkout of another repo is ever sent --discard", async () => {
+      const { ctx, deps, rms, z } = zs()
+      await nightlyClean(deps)(ctx)
+      expect(rmOf(rms, z.past)).toHaveLength(1)
+      expect(rms.some((r) => r.includes("--discard"))).toBe(false)
+    })
+
+    test("a checkout with no PR, or an open one, stays unread by rm, named", async () => {
+      const { ctx, deps, rms, sent, z } = zs()
+      await nightlyClean(deps)(ctx)
+      expect(rmOf(rms, z.nopr)).toEqual([])
+      expect(rmOf(rms, z.open)).toEqual([])
+      expect(outbox(sent)).toContain(`worktree ${z.nopr} kept: it has no PR`)
+      expect(outbox(sent)).toContain(`worktree ${z.open} kept: its PR is open`)
+    })
+
+    test("a Playground worktree is left to the Playground step, as before, its gitdir absolute or relative", async () => {
+      const { ctx, deps, own, rel, rms, runs } = zs()
+      await nightlyClean(deps)(ctx)
+      for (const path of [own, rel]) {
+        expect(rmOf(rms, path)).toEqual([])
+        expect(runs.some((r) => r.some((a) => a.startsWith(path)))).toBe(false)
+      }
+    })
+
+    test("a checkout on its repo's default branch stays unread by rm, though a PR from that branch merged", async () => {
+      const { ctx, deps, rms, sent, z } = zs()
+      await nightlyClean(deps)(ctx)
+      expect(rmOf(rms, z.trunk)).toEqual([])
+      expect(outbox(sent)).toContain(`worktree ${z.trunk} kept: it is on its repo's default branch`)
+    })
+
+    test("a checkout whose HEAD is past its merged PR's head stays unread by rm, named", async () => {
+      const { ctx, deps, rms, sent, z } = zs()
+      await nightlyClean(deps)(ctx)
+      expect(rmOf(rms, z.ahead)).toEqual([])
+      expect(outbox(sent)).toContain(`worktree ${z.ahead} kept: its HEAD is past its PR's head`)
+    })
+
+    test("a checkout on a detached HEAD stays unread by rm, named", async () => {
+      const { ctx, deps, rms, sent, z } = zs()
+      await nightlyClean(deps)(ctx)
+      expect(rmOf(rms, z.detached)).toEqual([])
+      expect(outbox(sent)).toContain(`worktree ${z.detached} kept: it is on no branch`)
+    })
+
+    test("a checkout a live roster row's text names stays unread by rm, and an ended row's keeps none", async () => {
+      const { ctx, data, deps, leaf, rms, sent, z } = zs()
+      writeFileSync(
+        join(data, "roster.json"),
+        JSON.stringify({
+          agents: [
+            { name: "ghi789-worker", status: "working", task: `keep ${leaf}` },
+            { name: "jkl012-worker", status: "ended", task: `keep ${z.hub}` },
+          ],
+        }),
+      )
+      await nightlyClean(deps)(ctx)
+      expect(rmOf(rms, leaf)).toEqual([])
+      expect(outbox(sent)).toContain(`worktree ${leaf} kept: the roster names it`)
+      expect(rmOf(rms, z.hub)).toHaveLength(1)
+    })
+
+    test("every checkout stays unread by rm when its PRs cannot be read, named", async () => {
+      const { ctx, deps, dir, rms, sent, z } = zs()
+      const prs = deps.prs
+      deps.prs = async (c, branches, numbers, at, issues) =>
+        at?.startsWith(dir) ? null : prs(c, branches, numbers, at, issues)
+      await nightlyClean(deps)(ctx)
+      expect(rms).toEqual([])
+      expect(outbox(sent)).toContain(`worktree ${z.hub} kept: its PRs could not be read`)
+    })
+  })
 })
 
 test("a worktree's work: a change or untracked file, else an ignored path outside build output", () => {
