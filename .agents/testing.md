@@ -68,6 +68,13 @@ The Shards job merges the newest passing run's over `tests/timings.json` before 
 Only a run from a branch of this repo counts, since a fork's run could upload any times; with none to read, the split keeps the committed file, and a shard whose artifact does not read is skipped by name.
 No workflow commits the merged times, since a change reaches `canary` only through `pr:merge`, so the committed file stays a seed that `bun run test:timings`, committed in any PR, refreshes.
 `tests/` is fork-excluded, so the root script no-ops where the directory is absent.
+
+### Time a perf change
+
+Two reads of the same measure read differently on a loaded Mac, so one before and one after run can say anything.
+Time the work before and after in turns, call by call, over one fixed list of calls, and compare each call on both sides: each must agree, or the gap is load, not the change, so rerun once load5 (uptime's middle figure) is quiet.
+The guard-cost measure once read 4.214 ms and 0.519 ms across two runs with no code change, an 8x range that said nothing about the change.
+Label each figure measured, since a time read under load is a sample.
 Pre-commit runs the tests that read every tracked file, since a commit anywhere can break them: `trace-count` runs the trace ratchet's test, `text-tests` runs the two tests that scan the tracked tree's text (`TREE_TEXT_TESTS` in `tests/lefthook.test.ts`, which holds both in that one job), and `no-raw-delete` runs `tests/no-raw-delete.test.ts`,
 each on every commit but one of images and fonts alone.
 
@@ -180,6 +187,7 @@ The sandbox stays in that folder, since the nightly clean reads the session a sa
 A fixture that stands for a large file is a small real file, never a sparse one made with `truncate -s`, since a sparse file takes almost nothing on disk but reads at its full apparent size: safe-delete measures apparent size, so a fixture taking 156K on disk read as 4.9G on the owner's removal card (measured, 17 Nov).
 Edit a bash script only once every live run of it has ended, since bash reads a script a block at a time as it runs, so an edit made mid-run can change what that run does next.
 A dry-run mode fakes only the writes and reads real state, since a faked read hides real gaps (measured on 10 Dec: one extension's `--dry`, faking a PR as merged, hid a missing second reminder round and wrong `--tidy-only` deletes).
+A time-relative `test.each` row builds its timestamps inside its test, as the row runs, never as the file loads: make the table a list of functions (a `() =>` per row), so each row stamps its own `now` when it runs, since a table fixed at the top of the file locks every stamp to the load, and a loaded machine can reach the row over 30 s later and read a stale sample.
 
 ## End-to-end tests
 
