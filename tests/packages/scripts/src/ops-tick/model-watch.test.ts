@@ -1,0 +1,389 @@
+import { afterAll, describe, expect, test } from "bun:test"
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+
+import { managerOf } from "../../../../../packages/config/src/kinds"
+import { type Get, modelWatch } from "../../../../../packages/scripts/src/ops-tick/model-watch"
+import { BEATS, type Context } from "../../../../../packages/scripts/src/ops-tick/tick"
+import { fakeRun } from "./fake-run"
+
+const dirs: string[] = []
+afterAll(() => {
+  for (const dir of dirs) rmSync(dir, { force: true, recursive: true })
+})
+
+const GIB = 2 ** 30
+const NOW = new Date("2026-12-17T03:35:00Z")
+const LAST = "2026-12-16T03:31:00Z"
+const OUT = "2026-12-16T20:00:00.000Z"
+
+const list = (author: string) =>
+  `https://huggingface.co/api/models?author=${author}&sort=createdAt&direction=-1&limit=50`
+const about = (id: string) => `https://huggingface.co/api/models/${id}?blobs=true`
+const commits = (repo: string, since = LAST) =>
+  `https://api.github.com/repos/${repo}/commits?since=${since}&per_page=10`
+const repos = (owner: string) =>
+  `https://api.github.com/users/${owner}/repos?sort=pushed&per_page=10`
+
+// One row of HF's model list as measured on 16 Dec: id, createdAt and pipeline_tag, the tag absent on an untagged model.
+const listed = (id: string, tag?: string) => ({
+  createdAt: OUT,
+  id,
+  ...(tag && { pipeline_tag: tag }),
+})
+
+// HF's ?blobs=true detail as measured: each file a sibling with its size in bytes, the base model in cardData, the architectures in config.
+const detail = (files: [string, number][], extra: Record<string, unknown> = {}) => ({
+  siblings: files.map(([rfilename, gib]) => ({ rfilename, size: Math.round(gib * GIB) })),
+  ...extra,
+})
+
+// GitHub's commits list as measured: the message and committer date under commit.
+const commit = (message: string, date: string) => ({ commit: { committer: { date }, message } })
+
+// A get that answers each URL from answers, throwing an Error answer and any URL it has no answer for, and records each URL in order.
+const fakeGet = (answers: Record<string, unknown>) => {
+  const calls: string[] = []
+  const get: Get = async (url) => {
+    calls.push(url)
+    if (!(url in answers)) throw new Error(`404 ${url}`)
+    const answer = answers[url]
+    if (answer instanceof Error) throw answer
+    return answer
+  }
+  return { calls, get }
+}
+
+type Kept = { at: string; labs: string[]; seen: Record<string, string> }
+
+const SEEN: Kept = { at: LAST, labs: ["acme", "quantco"], seen: { "acme/Old-7B": LAST } }
+
+const ASKED = "f167b6b9-f570-4f15-a4b4-eb15b8c4876f\n#i601\n"
+
+// One run of the watch in a scratch data folder holding state as model-watch.json, answering each HF and GitHub read from answers.
+const watch = async ({
+  answers = {},
+  asked = { out: ASKED } as { code?: number; out: string },
+  authors = ["acme"],
+  now = NOW,
+  sources = [] as string[],
+  state = SEEN as Kept | null,
+}: {
+  answers?: Record<string, unknown>
+  asked?: { code?: number; out: string }
+  authors?: string[]
+  now?: Date
+  sources?: string[]
+  state?: Kept | null
+}) => {
+  const data = mkdtempSync(join(tmpdir(), "model-watch-"))
+  dirs.push(data)
+  mkdirSync(join(data, "ops"))
+  const path = join(data, "model-watch.json")
+  if (state) writeFileSync(path, JSON.stringify(state))
+  const { calls, get } = fakeGet(answers)
+  const { inputs, run } = fakeRun({ "ask new": asked })
+  const ctx: Context = { now, ops: join(data, "ops"), repo: "/repo", run, send: async () => true }
+  let error: unknown
+  try {
+    await modelWatch({ authors, get, sources })(ctx)
+  } catch (thrown) {
+    error = thrown
+  }
+  const logPath = join(data, "ops", "log", "model-watch.log")
+  return {
+    calls,
+    cards: inputs.map((input) => JSON.parse(input)),
+    error,
+    kept: existsSync(path) ? (JSON.parse(readFileSync(path, "utf8")) as Kept) : null,
+    log: existsSync(logPath) ? readFileSync(logPath, "utf8") : "",
+  }
+}
+
+const textOf = (card: { preview: { text: string } }) => card.preview.text
+
+describe("model-watch", () => {
+  test("the ops tick starts it every 5 minutes, and it runs on the first beat after 03:30 UTC once a day", async () => {
+    const beat = BEATS.find((b) => b.name === "model-watch")
+    expect(beat?.cron).toBe("*/5 * * * *")
+    const answers = { [list("acme")]: [] }
+    const before = await watch({ answers, now: new Date("2026-12-17T03:29:00Z") })
+    expect(before.calls).toEqual([])
+    expect(before.kept).toEqual(SEEN)
+    const due = await watch({ answers, now: new Date("2026-12-17T03:30:00Z") })
+    expect(due.calls).toEqual([list("acme")])
+    expect(due.kept?.at).toBe("2026-12-17T03:30:00Z")
+    const again = await watch({
+      answers,
+      now: new Date("2026-12-17T21:00:00Z"),
+      state: { ...SEEN, at: "2026-12-17T03:30:00Z" },
+    })
+    expect(again.calls).toEqual([])
+  })
+
+  test("the first run marks every listed model seen and posts nothing", async () => {
+    const first = await watch({
+      answers: { [list("acme")]: [listed("acme/Small-20B", "text-generation")] },
+      sources: ["builder-x/recipes"],
+      state: null,
+    })
+    expect(first.error).toBeUndefined()
+    expect(first.calls).toEqual([list("acme")])
+    expect(first.cards).toEqual([])
+    expect(first.kept).toEqual({
+      at: "2026-12-17T03:35:00Z",
+      labs: ["acme"],
+      seen: { "acme/Small-20B": "2026-12-17T03:35:00Z" },
+    })
+  })
+
+  test("a new model that fits one Spark and one that fits both make rows, and one that fits neither is only marked seen", async () => {
+    const run = await watch({
+      answers: {
+        [list("acme")]: [
+          listed("acme/Small-20B", "text-generation"),
+          listed("acme/Big-120B", "image-text-to-text"),
+          listed("acme/Huge-400B", "text-generation"),
+        ],
+        [about("acme/Small-20B")]: detail([["model.safetensors", 20]]),
+        [about("acme/Big-120B")]: detail([
+          ["model-00001-of-00002.safetensors", 60],
+          ["model-00002-of-00002.safetensors", 60],
+        ]),
+        [about("acme/Huge-400B")]: detail([["model.safetensors", 400]]),
+      },
+    })
+    expect(run.error).toBeUndefined()
+    expect(run.cards).toHaveLength(1)
+    const text = textOf(run.cards[0])
+    expect(text).toContain(
+      "| [acme/Small-20B](https://huggingface.co/acme/Small-20B) | 20.0 GiB | one Spark |",
+    )
+    expect(text).toContain(
+      "| [acme/Big-120B](https://huggingface.co/acme/Big-120B) | 120.0 GiB | both |",
+    )
+    expect(text).not.toContain("Huge-400B")
+    expect(Object.keys(run.kept!.seen).sort()).toEqual([
+      "acme/Big-120B",
+      "acme/Huge-400B",
+      "acme/Old-7B",
+      "acme/Small-20B",
+    ])
+  })
+
+  test("two quant builds of one base model make one row, its smallest build, a GGUF repo sized by its smallest quant", async () => {
+    const base = { cardData: { base_model: "acme/Fresh-30B" } }
+    const run = await watch({
+      answers: {
+        [list("acme")]: [listed("acme/Fresh-30B", "text-generation")],
+        [list("quantco")]: [
+          listed("quantco/Fresh-30B-FP8", "text-generation"),
+          listed("quantco/Fresh-30B-GGUF", "text-generation"),
+        ],
+        [about("acme/Fresh-30B")]: detail([["model.safetensors", 60]]),
+        [about("quantco/Fresh-30B-FP8")]: detail([["model.safetensors", 30]], base),
+        [about("quantco/Fresh-30B-GGUF")]: detail(
+          [
+            ["Q4_K_M/Fresh-30B-Q4_K_M-00001-of-00002.gguf", 9],
+            ["Q4_K_M/Fresh-30B-Q4_K_M-00002-of-00002.gguf", 9],
+            ["Q8_0/Fresh-30B-Q8_0-00001-of-00002.gguf", 16],
+            ["Q8_0/Fresh-30B-Q8_0-00002-of-00002.gguf", 16],
+            ["mmproj-F16.gguf", 1],
+          ],
+          { cardData: { base_model: ["acme/Fresh-30B"] } },
+        ),
+      },
+      authors: ["acme", "quantco"],
+    })
+    expect(run.error).toBeUndefined()
+    const text = textOf(run.cards[0])
+    expect(text).toContain(
+      "| [quantco/Fresh-30B-GGUF](https://huggingface.co/quantco/Fresh-30B-GGUF) | 18.0 GiB | one Spark |",
+    )
+    expect(text.match(/huggingface\.co/g)).toHaveLength(1)
+  })
+
+  test("a quant of a base model the seen file already has makes no row", async () => {
+    const run = await watch({
+      answers: {
+        [list("quantco")]: [listed("quantco/Old-7B-GGUF", "text-generation")],
+        [about("quantco/Old-7B-GGUF")]: detail([["Old-7B-Q4_K_M.gguf", 4]], {
+          cardData: { base_model: "acme/Old-7B" },
+        }),
+      },
+      authors: ["quantco"],
+    })
+    expect(run.error).toBeUndefined()
+    expect(run.cards).toEqual([])
+    expect(run.kept!.seen["quantco/Old-7B-GGUF"]).toBe("2026-12-17T03:35:00Z")
+  })
+
+  test("a model already seen is not read again, and a run with nothing new posts nothing", async () => {
+    const run = await watch({
+      answers: { [list("acme")]: [listed("acme/Old-7B", "text-generation")] },
+    })
+    expect(run.calls).toEqual([list("acme")])
+    expect(run.cards).toEqual([])
+    expect(run.kept).toEqual({ ...SEEN, at: "2026-12-17T03:35:00Z" })
+  })
+
+  test("a non-chat pipeline_tag is never sized, and an untagged model stays only with a text architecture", async () => {
+    const run = await watch({
+      answers: {
+        [list("acme")]: [
+          listed("acme/Depth-1B", "depth-estimation"),
+          listed("acme/Plain-9B"),
+          listed("acme/Vision-2B"),
+        ],
+        [about("acme/Plain-9B")]: detail([["model.safetensors", 9]], {
+          config: { architectures: ["LlamaForCausalLM"] },
+        }),
+        [about("acme/Vision-2B")]: detail([["model.safetensors", 2]], {
+          config: { architectures: ["ViTModel"] },
+        }),
+      },
+    })
+    expect(run.calls).toEqual([list("acme"), about("acme/Plain-9B"), about("acme/Vision-2B")])
+    const text = textOf(run.cards[0])
+    expect(text).toContain("acme/Plain-9B")
+    expect(text).not.toContain("Vision-2B")
+    expect(text).not.toContain("Depth-1B")
+    expect(run.kept!.seen["acme/Depth-1B"]).toBe("2026-12-17T03:35:00Z")
+  })
+
+  test("a GitHub repo with a new commit makes a recipe row, one with none makes none, and an owner's repo pushed since the last run is read", async () => {
+    const run = await watch({
+      answers: {
+        [list("acme")]: [],
+        [commits("builder-x/recipes")]: [
+          commit("Add a recipe for Fresh-30B\n\nlong body", "2026-12-16T09:15:00Z"),
+        ],
+        [commits("builder-y/quiet")]: [],
+        [repos("cooker")]: [
+          {
+            created_at: "2026-01-01T00:00:00Z",
+            full_name: "cooker/new-kit",
+            pushed_at: "2026-12-16T11:00:00Z",
+          },
+          {
+            created_at: "2026-01-01T00:00:00Z",
+            full_name: "cooker/old-kit",
+            pushed_at: "2026-12-10T11:00:00Z",
+          },
+        ],
+        [commits("cooker/new-kit")]: [commit("Tune | batch size", "2026-12-16T11:00:00Z")],
+      },
+      sources: ["builder-x/recipes", "builder-y/quiet", "cooker"],
+    })
+    expect(run.error).toBeUndefined()
+    expect(run.calls).not.toContain(commits("cooker/old-kit"))
+    const text = textOf(run.cards[0])
+    expect(text.split("\n")[0]).toBe("0 new models fit our Sparks, and 2 recipes changed.")
+    expect(text).toContain(
+      "| [builder-x/recipes](https://github.com/builder-x/recipes) | Add a recipe for Fresh-30B |",
+    )
+    expect(text).toContain(
+      "| [cooker/new-kit](https://github.com/cooker/new-kit) | Tune \\| batch size |",
+    )
+    expect(text).not.toContain("builder-y/quiet")
+    expect(text).not.toContain("| Model |")
+  })
+
+  test("a lab that fails to read is skipped for the day with one log line, and the rest still post", async () => {
+    const run = await watch({
+      answers: {
+        [list("acme")]: [listed("acme/Small-20B", "text-generation")],
+        [about("acme/Small-20B")]: detail([["model.safetensors", 20]]),
+        [list("quantco")]: new Error("429 Too Many Requests"),
+      },
+      authors: ["acme", "quantco"],
+    })
+    expect(run.error).toBeUndefined()
+    expect(run.log).toBe("2026-12-17T03:35:00Z quantco: skipped today, 429 Too Many Requests\n")
+    expect(textOf(run.cards[0])).toContain("acme/Small-20B")
+  })
+
+  test("a failed size read skips its whole lab, so none of its models is marked seen", async () => {
+    const run = await watch({
+      answers: {
+        [list("acme")]: [
+          listed("acme/Small-20B", "text-generation"),
+          listed("acme/Big-120B", "text-generation"),
+        ],
+        [about("acme/Small-20B")]: detail([["model.safetensors", 20]]),
+        [about("acme/Big-120B")]: new Error("500 Internal Server Error"),
+      },
+    })
+    expect(run.cards).toEqual([])
+    expect(run.kept).toEqual({ ...SEEN, at: "2026-12-17T03:35:00Z" })
+    expect(run.log).toBe("2026-12-17T03:35:00Z acme: skipped today, 500 Internal Server Error\n")
+  })
+
+  test("a lab new to the list is marked seen on its first read and posts nothing", async () => {
+    const run = await watch({
+      answers: {
+        [list("acme")]: [],
+        [list("newlab")]: [listed("newlab/Model-20B", "text-generation")],
+      },
+      authors: ["acme", "newlab"],
+    })
+    expect(run.calls).toEqual([list("acme"), list("newlab")])
+    expect(run.cards).toEqual([])
+    expect(run.kept!.labs).toEqual(["acme", "newlab", "quantco"])
+    expect(run.kept!.seen["newlab/Model-20B"]).toBe("2026-12-17T03:35:00Z")
+  })
+
+  test("the card's text", async () => {
+    const run = await watch({
+      answers: {
+        [list("acme")]: [listed("acme/Small-20B", "text-generation")],
+        [about("acme/Small-20B")]: detail([["model.safetensors", 20]]),
+        [commits("builder-x/recipes")]: [
+          commit("Add a recipe for Fresh-30B", "2026-12-16T09:15:00Z"),
+        ],
+      },
+      sources: ["builder-x/recipes"],
+    })
+    expect(run.cards).toEqual([
+      {
+        from: managerOf(undefined, "ops"),
+        kind: "update",
+        preview: {
+          outcome: "finding",
+          scope: "factory",
+          text: [
+            "1 new model fits our Sparks, and 1 recipe changed.",
+            "",
+            "| Model | Size | Fit |",
+            "| --- | --- | --- |",
+            "| [acme/Small-20B](https://huggingface.co/acme/Small-20B) | 20.0 GiB | one Spark |",
+            "",
+            "**New Spark recipes**",
+            "",
+            "| Recipe | Newest commit | Date |",
+            "| --- | --- | --- |",
+            "| [builder-x/recipes](https://github.com/builder-x/recipes) | Add a recipe for Fresh-30B | 16 Dec, 9:15 am UTC |",
+            "",
+            "- 🕐 acme/Small-20B came out 16 Dec, 8:00 pm UTC.",
+            "- 📨 The Planner weighs each one before any bench.",
+          ].join("\n"),
+        },
+        title: "New local models that fit",
+      },
+    ])
+  })
+
+  test("a failed post keeps the seen file, so the next run sends the same card and the card is left unchanged", async () => {
+    const answers = {
+      [list("acme")]: [listed("acme/Small-20B", "text-generation")],
+      [about("acme/Small-20B")]: detail([["model.safetensors", 20]]),
+    }
+    const failed = await watch({ answers, asked: { code: 1, out: "ask: the database is down" } })
+    expect(failed.error).toBeInstanceOf(Error)
+    expect(failed.kept).toEqual(SEEN)
+    const again = await watch({ answers, now: new Date("2026-12-17T03:40:00Z") })
+    expect(again.error).toBeUndefined()
+    expect(again.cards).toEqual(failed.cards)
+  })
+})
