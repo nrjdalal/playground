@@ -19500,12 +19500,14 @@ var visitor2 = (depth, base) => async (cmd, { args: typed, first, local, name },
 };
 var BARE4 = (command) => command.replace(/[\\'"]/g, "");
 var HOOKED_LINE = /\b(?:commit|merge|pull|push)\b/;
+var GIT_LINE = /\bgit\b[\s\S]*\b(?:commit|merge|pull|push)\b/;
 var SHELL_WORDS = ["set", ...SHELLS].join("|");
 var OPTIONS = String.raw`(?:\s+(?!-[^\s-]*c|--(?:\s|$))[^\s;&|()]+)*?`;
+var AFTER_C = String.raw`(?:\s+-[^\s-]*c[^\s;&|()]*(?:\s+[-+][^\s;&|()]*)*?)?`;
 var ALLEXPORT = [
   /\ballexport\b/i,
-  new RegExp(`\\b(?:${SHELL_WORDS})\\b${OPTIONS}\\s+-[^\\s-]*a`),
-  new RegExp(`\\b(?:setopt|${SHELL_WORDS})\\b${OPTIONS}\\s+[-+]\\S*[$\`]`),
+  new RegExp(`\\b(?:${SHELL_WORDS})\\b${OPTIONS}${AFTER_C}\\s+-[^\\s-]*a`),
+  new RegExp(`\\b(?:setopt|${SHELL_WORDS})\\b${OPTIONS}${AFTER_C}\\s+[-+]\\S*[$\`]`),
   new RegExp(`\\b(?:setopt|${SHELL_WORDS})\\s+[$\`]`)
 ];
 var exported = (bare) => ALLEXPORT.some((mode) => mode.test(bare)) ? SWITCHES.find((key) => new RegExp(`(?<!\\w)${key}(?!\\w)`).test(bare)) ?? "a mode that exports every variable the line sets" : undefined;
@@ -19551,7 +19553,10 @@ async function inspect13(raw, environment, now, read, budget) {
   const lexed = lex(command, env.known);
   const only = lexed.commands.length === 1 ? lexed.commands[0] : undefined;
   const seen = { named: exported(BARE4(command)) };
-  return run2(lexed, env, visitor2(0, { budget, line: command, now, only, read, seen }), true);
+  const verdict = await run2(lexed, env, visitor2(0, { budget, line: command, now, only, read, seen }), true);
+  if (verdict || !seen.named || !GIT_LINE.test(BARE4(command)))
+    return verdict;
+  return `no-ours-merge hook refuses this call: it may run git with ${seen.named} in its environment, which turns its hooks off, through a script it cannot read. ${WITHOUT}`;
 }
 async function check19(raw, environment = process.env, now = new Date, read = liveDecision(environment), budget = BUDGET_MS) {
   try {

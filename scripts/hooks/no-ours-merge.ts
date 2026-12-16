@@ -429,15 +429,19 @@ const visitor =
 const BARE = (command: string) => command.replace(/[\\'"]/g, "")
 // A line that names a hooked verb, which a word the hook cannot read may run as git
 const HOOKED_LINE = /\b(?:commit|merge|pull|push)\b/
+// A line that names git and a hooked verb, which a script the hook cannot read may run under a mode that exports every variable
+const GIT_LINE = /\bgit\b[\s\S]*\b(?:commit|merge|pull|push)\b/
 // The names that take the mode's letter as an option: set and every shell the reader follows
 const SHELL_WORDS = ["set", ...SHELLS].join("|")
-// The option words after such a name, up to a shell's script (a cluster holding c) or set's positionals (--), each word inside its own command
+// The option words after such a name, up to a shell's -c cluster or set's positionals (--), each word inside its own command
 const OPTIONS = String.raw`(?:\s+(?!-[^\s-]*c|--(?:\s|$))[^\s;&|()]+)*?`
+// A shell's -c cluster and the option words after it, since a shell reads options up to its script, the first word that is not one
+const AFTER_C = String.raw`(?:\s+-[^\s-]*c[^\s;&|()]*(?:\s+[-+][^\s;&|()]*)*?)?`
 // A line that may turn on a mode exporting every variable it sets, in any spelling: the word allexport (set -o, setopt, a shell's -o), a short option word holding a among set's or a shell's options, an option word there holding a part the hook cannot read, or such a part as the first word
 const ALLEXPORT = [
   /\ballexport\b/i,
-  new RegExp(`\\b(?:${SHELL_WORDS})\\b${OPTIONS}\\s+-[^\\s-]*a`),
-  new RegExp(`\\b(?:setopt|${SHELL_WORDS})\\b${OPTIONS}\\s+[-+]\\S*[$\`]`),
+  new RegExp(`\\b(?:${SHELL_WORDS})\\b${OPTIONS}${AFTER_C}\\s+-[^\\s-]*a`),
+  new RegExp(`\\b(?:setopt|${SHELL_WORDS})\\b${OPTIONS}${AFTER_C}\\s+[-+]\\S*[$\`]`),
   new RegExp(`\\b(?:setopt|${SHELL_WORDS})\\s+[$\`]`),
 ]
 // Under such a mode any builtin may set a switch, its name built from parts too, so every hooked git call on the line counts as run with one: the switch the line names, else the mode itself
@@ -499,7 +503,14 @@ async function inspect(
   const lexed = lex(command, env.known)
   const only = lexed.commands.length === 1 ? lexed.commands[0] : undefined
   const seen: Seen = { named: exported(BARE(command)) }
-  return run(lexed, env, visitor(0, { budget, line: command, now, only, read, seen }), true)
+  const verdict = await run(
+    lexed,
+    env,
+    visitor(0, { budget, line: command, now, only, read, seen }),
+    true,
+  )
+  if (verdict || !seen.named || !GIT_LINE.test(BARE(command))) return verdict
+  return `no-ours-merge hook refuses this call: it may run git with ${seen.named} in its environment, which turns its hooks off, through a script it cannot read. ${WITHOUT}`
 }
 
 // Fails closed only on a call that reads as a merge with ours, a git call with its hooks off or one that defines an alias: an error on any other call lets it run, so a parser bug cannot block every Bash command.
