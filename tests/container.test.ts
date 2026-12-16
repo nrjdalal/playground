@@ -6,8 +6,10 @@ import { testContainerName } from "./container"
 
 const ROOT = join(import.meta.dir, "..")
 
-test("a test container's name reads playground-test-<suite>-<pid>, the runner's pid last (#1480)", () => {
-  expect(testContainerName("ask")).toBe(`playground-test-ask-${process.pid}`)
+// On Linux each box has a pid view of its own, so a test's own pid is the same small number in every run at once, and a second run's docker run of the same name fails (#2608)
+test("a test container's name reads playground-test-<suite>-<pid>, the sandbox runner's host pid last (#1480, #2608)", () => {
+  expect(process.env.TEST_SANDBOX_OUTER_PID).toMatch(/^\d+$/)
+  expect(testContainerName("ask")).toBe(`playground-test-ask-${process.env.TEST_SANDBOX_OUTER_PID}`)
   expect(testContainerName("dashboard-ingest")).toMatch(/^playground-test-[a-z0-9-]+-\d+$/)
 })
 
