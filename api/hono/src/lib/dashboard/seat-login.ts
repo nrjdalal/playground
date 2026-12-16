@@ -69,7 +69,7 @@ export function storedLoginOf(
   return { state: "live" }
 }
 
-// The login the hosted session starts on: the stored one (no token) while it reads live and is not parked, else a kept seat token, a picked account's for a parked one and the own account's otherwise; cause is set when the stored login has ended and no seat token is kept, the words spawn.sh refuses with, or with parked when a parked one stays for want of a picked account's token.
+// The login the hosted session starts on: the stored one (no token) while it reads live and is not parked, else a kept seat token, a picked account's for a parked one and the own account's otherwise; cause is set when the stored login has ended and no seat token is kept, the words spawn.sh refuses with, or with parked when a parked one that has not ended stays for want of a picked account's token.
 export type HostedLogin = { cause?: string; email?: string; parked?: true; token?: string }
 
 export type SeatIo = {
@@ -115,8 +115,15 @@ export function hostedLogin(io: SeatIo, data: string): HostedLogin {
       const token = service === null ? null : io.seat(service, account)
       if (token) return { email: account, token }
     }
+    const why = `${email} is parked until ${until} (usage.accounts parkedUntil), and the Keychain holds no ${service ?? "usage.keychainService"} item for ${picked.length ? `${picked.join(" or ")}, in usage.accounts' order` : "another account usage.accounts lists that is not parked"}`
+    // an ended login no longer works, so it reads as ended, never as parked
+    if (stored.state === "ended")
+      return {
+        cause: `${stored.cause}, and ${why}, so it has no login to start on. The owner's /login in Claude Code brings the login back, and \`playground accounts add\` keeps a seat token for it`,
+        email,
+      }
     return {
-      cause: `${email} is parked until ${until} (usage.accounts parkedUntil), and the Keychain holds no ${service ?? "usage.keychainService"} item for ${picked.length ? `${picked.join(" or ")}, in usage.accounts' order` : "another account usage.accounts lists that is not parked"}, so it stays on the stored login. \`playground accounts add\` keeps a seat token for it`,
+      cause: `${why}, so it stays on the stored login. \`playground accounts add\` keeps a seat token for it`,
       email,
       parked: true,
     }

@@ -345,7 +345,7 @@ export class SdkHost {
       : this.account
         ? this.loginFor(this.account)
         : (this.deps.login?.() ?? {})
-    // a parked login that stays still works, so its cause is told, never shown as an expired login
+    // a parked login that stays has not ended (hostedLogin sets no parked on an ended one), so it still works and its cause is told, never shown as an expired login
     this.loginCause = login.token || login.parked ? null : (login.cause ?? null)
     if (login.token)
       console.error(
