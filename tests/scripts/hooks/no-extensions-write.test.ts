@@ -57,7 +57,12 @@ const nest = (depth: number, inner: string): string =>
 
 const tool = (tool_name: string, input: Record<string, unknown>) =>
   check(
-    JSON.stringify({ cwd: HOME, hook_event_name: "PreToolUse", tool_input: input, tool_name }),
+    JSON.stringify({
+      cwd: HOME,
+      hook_event_name: "PreToolUse",
+      tool_input: input,
+      tool_name,
+    }),
     ENV,
   )
 
@@ -499,7 +504,15 @@ describe("a direct write into the extensions root is refused, naming the owner's
   test("a slow lex refuses at the walk's deadline, whatever made it slow", async () => {
     const command = `echo ${"a(".repeat(20_000)}${")".repeat(20_000)}`
     const [reason, steps] = await stepsOf(() =>
-      check(JSON.stringify({ cwd: "/tmp", tool_input: { command }, tool_name: "Bash" }), ENV, 0),
+      check(
+        JSON.stringify({
+          cwd: "/tmp",
+          tool_input: { command },
+          tool_name: "Bash",
+        }),
+        ENV,
+        0,
+      ),
     )
     expect(reason).toContain("split it into shorter calls")
     expect(steps).toBeLessThan(2_048)
@@ -541,7 +554,11 @@ describe("a write by ~ is judged against the home the shell expands it to", () =
     ["a cd by ~, then a relative rm", "cd ~ && rm -rf .playground/extensions/.no-such-folder"],
   ])("%s", async (_, command) => {
     const reason = await check(
-      JSON.stringify({ cwd: tmpdir(), tool_input: { command }, tool_name: "Bash" }),
+      JSON.stringify({
+        cwd: tmpdir(),
+        tool_input: { command },
+        tool_name: "Bash",
+      }),
       real,
     )
     expect(reason).toContain("no-extensions-write hook refuses")
@@ -583,7 +600,11 @@ describe("a write by ~ is judged against the home the shell expands it to", () =
     ],
   ])("%s is refused from a worktree", async (_, command) => {
     const reason = await check(
-      JSON.stringify({ cwd: worktree, tool_input: { command }, tool_name: "Bash" }),
+      JSON.stringify({
+        cwd: worktree,
+        tool_input: { command },
+        tool_name: "Bash",
+      }),
       real,
     )
     expect(reason).toContain("no-extensions-write hook refuses")
@@ -609,7 +630,11 @@ describe("a write by ~ is judged against the home the shell expands it to", () =
     ],
   ])("%s runs from a worktree", async (_, command) => {
     const reason = await check(
-      JSON.stringify({ cwd: worktree, tool_input: { command }, tool_name: "Bash" }),
+      JSON.stringify({
+        cwd: worktree,
+        tool_input: { command },
+        tool_name: "Bash",
+      }),
       real,
     )
     expect(reason).toBeUndefined()
@@ -629,9 +654,16 @@ describe("a quoted argument is read as a command line only where a program runs 
 
   // #1799: a quiet commit's message names the home by ~/ as text, under run-slot and with its own log redirect too; the real home, since the shell reads ~ as the process's home
   const atHome = (command: string) =>
-    check(JSON.stringify({ cwd: tmpdir(), tool_input: { command }, tool_name: "Bash" }), {
-      HOME: homedir(),
-    })
+    check(
+      JSON.stringify({
+        cwd: tmpdir(),
+        tool_input: { command },
+        tool_name: "Bash",
+      }),
+      {
+        HOME: homedir(),
+      },
+    )
   const log = join(tmpdir(), "commit.log")
   test.each([
     [
@@ -1140,7 +1172,11 @@ describe("a quoted argument is read as a command line only where a program runs 
     ],
   ])("%s runs from the home with TMPDIR set", async (_, command) => {
     const env = { HOME: homedir(), TMPDIR: tmpdir() }
-    const raw = JSON.stringify({ cwd: homedir(), tool_input: { command }, tool_name: "Bash" })
+    const raw = JSON.stringify({
+      cwd: homedir(),
+      tool_input: { command },
+      tool_name: "Bash",
+    })
     expect(await check(raw, env)).toBeUndefined()
   })
 
@@ -1148,7 +1184,11 @@ describe("a quoted argument is read as a command line only where a program runs 
   test("rm of a folder made by mktemp in capitals is refused from the home with TMPDIR set", async () => {
     const env = { HOME: homedir(), TMPDIR: tmpdir() }
     const command = 'T=$(MKTEMP -d); rm -rf "$T"'
-    const raw = JSON.stringify({ cwd: homedir(), tool_input: { command }, tool_name: "Bash" })
+    const raw = JSON.stringify({
+      cwd: homedir(),
+      tool_input: { command },
+      tool_name: "Bash",
+    })
     expect(await check(raw, env)).toBeDefined()
   })
 
@@ -2523,7 +2563,11 @@ describe("a writer's file a cd's && chain sets to a literal runs past the chain,
       `cd /tmp && f=/tmp/out.txt; cp /tmp/a "$f"`,
     ],
   ])("%s stays refused", async (_, command) => {
-    const raw = JSON.stringify({ cwd: HOME, tool_input: { command }, tool_name: "Bash" })
+    const raw = JSON.stringify({
+      cwd: HOME,
+      tool_input: { command },
+      tool_name: "Bash",
+    })
     expect(await check(raw, { ...ENV, f: `${ROOT}/x` })).toBeDefined()
   })
 
@@ -2985,7 +3029,11 @@ describe("the hook's run", () => {
   // the timer fires at 1 s; a slow step left to the worker answers only at the walk's 10 s deadline or later, past this test's time
   test("a single step the deadline cannot interrupt is refused when the main thread's timer fires", async () => {
     const command = `printf '%s${",".repeat(60)}' '{' ${"x ".repeat(6_000)}| xargs -I @ frob '@ a'; playground ext import x`
-    const raw = JSON.stringify({ cwd: "/tmp", tool_input: { command }, tool_name: "Bash" })
+    const raw = JSON.stringify({
+      cwd: "/tmp",
+      tool_input: { command },
+      tool_name: "Bash",
+    })
     expect(await guarded(raw, ENV, 1_000)).toContain("split it into shorter calls")
   }, 5_000)
 
@@ -3000,7 +3048,11 @@ describe("the hook's run", () => {
     ["a Worker that throws outside its check()", "./fixtures/throwing-worker.ts"],
   ])("%s refuses the call", async (_, file) => {
     const url = new URL(file, import.meta.url).href
-    const raw = JSON.stringify({ cwd: HOME, tool_input: { command: "echo hi" }, tool_name: "Bash" })
+    const raw = JSON.stringify({
+      cwd: HOME,
+      tool_input: { command: "echo hi" },
+      tool_name: "Bash",
+    })
     expect(await guarded(raw, ENV, 5_000, url)).toContain(
       "its check's Worker did not start or failed",
     )
@@ -3016,7 +3068,9 @@ describe("the hook's run", () => {
       const reason = await check(
         JSON.stringify({
           cwd: home,
-          tool_input: { command: `mkdir -p ${home}/.playground/extensions/hooks` },
+          tool_input: {
+            command: `mkdir -p ${home}/.playground/extensions/hooks`,
+          },
           tool_name: "Bash",
         }),
         { HOME: home },
@@ -3511,7 +3565,10 @@ describe("a write outside the root whose text names an extension script runs, an
     [
       "a Write into the root",
       "Write",
-      { content: `{"command":"${SCRIPT}"}`, file_path: join(ROOT, "policy.json") },
+      {
+        content: `{"command":"${SCRIPT}"}`,
+        file_path: join(ROOT, "policy.json"),
+      },
     ],
   ])("%s is refused", async (_, name, input) => {
     expect(await tool(name, input)).toContain("no-extensions-write hook refuses")
@@ -3837,7 +3894,10 @@ describe("an echo into the folder core.hooksPath names is judged as one into a g
     mkdirSync(join(dir, hooks), { recursive: true })
     mkdirSync(join(dir, "notes"), { recursive: true })
     const git = (...args: string[]) =>
-      Bun.spawnSync(["git", "-C", dir, ...args], { stderr: "ignore", stdout: "ignore" })
+      Bun.spawnSync(["git", "-C", dir, ...args], {
+        stderr: "ignore",
+        stdout: "ignore",
+      })
     git("init", "-q")
     git("config", "core.hooksPath", hooks)
     return dir
@@ -4196,7 +4256,9 @@ describe("a glob-option switch on a remote or fed line", () => {
   // a qualifier after a * a digit follows is no switch, so its line counts dots as on, and a dot-led link in the home into the root is still judged; this home holds one, ~/.p1 to the data folder
   describe("a * a digit follows, then a qualifier", () => {
     const home = mkdtempSync(join(tmpdir(), "no-extensions-write-digit-"))
-    mkdirSync(join(home, ".playground", "extensions", "hooks"), { recursive: true })
+    mkdirSync(join(home, ".playground", "extensions", "hooks"), {
+      recursive: true,
+    })
     writeFileSync(join(home, ".playground", "extensions", "policy.json"), "{}\n")
     symlinkSync(join(home, ".playground"), join(home, ".p1"))
     afterAll(() => rmSync(home, { force: true, recursive: true }))
@@ -4359,5 +4421,58 @@ describe("a -c script's moved positional parameters", () => {
   // a glob word run from a folder that holds the guarded one may name it, so zsh's argv[1]= runs from /usr, which holds none
   test("zsh -c 'argv[1]=/tmp/w/x; cat $1' _ /tmp/a runs", async () => {
     expect(await bash("zsh -c 'argv[1]=/tmp/w/x; cat $1' _ /tmp/a", "/usr")).toBeUndefined()
+  })
+})
+
+// #3896: a mount lookup on the home folder only reads, and a sed script whose delimiter is no slash or bar is text, not a path in the folder it runs from
+describe("a read-only mount lookup and a sed script with another delimiter (PG-3896)", () => {
+  const FED_MOUNT = join(WORK, "fs-type-read.sh")
+  writeFileSync(FED_MOUNT, 'findmnt -T "$HOME" -o TARGET,FSTYPE,SOURCE -n\nmountpoint -q "$HOME"\n')
+  const FED_SED = join(WORK, "recipe-row.sh")
+  writeFileSync(
+    FED_SED,
+    "sed -i 's#^| a quality check | pending (c7bhg4) |$#| a quality check (c7bhg4) | 8/13 (62%) |#' /srv/models/recipe.md\n",
+  )
+
+  test.each([
+    ["findmnt on the home by variable", 'findmnt -T "$HOME" -o TARGET,FSTYPE,SOURCE -n'],
+    ["findmnt on the home by literal path", `findmnt -T ${HOME} -o TARGET,FSTYPE,SOURCE -n`],
+    ["mountpoint on the home by variable", 'mountpoint -q "$HOME"'],
+    ["mountpoint on the home by literal path", `mountpoint ${HOME}`],
+    ["findmnt on the home on a remote line", `ssh box 'findmnt -T "$HOME" -n'`],
+    ["findmnt on the home in a script fed to a remote shell", `ssh box bash -s < ${FED_MOUNT}`],
+    ["a read-only sed with a # delimiter", "sed -n 's#a (b)#c#p' /srv/f.md"],
+  ])("%s runs from the home", async (_, command) => {
+    expect(await bash(command)).toBeUndefined()
+  })
+
+  test.each([
+    ["an in-place sed with a # delimiter", "sed -i 's#^| a | b (c) |$#| d |#' /srv/f.md"],
+    ["an in-place sed with a , delimiter", "sed -i 's,a*b$,c,' /srv/f.md"],
+    ["an in-place sed in a script fed to a remote shell", `ssh box bash -s < ${FED_SED}`],
+  ])("on Linux, %s runs from the home", async (_, command) => {
+    expect(await as("linux", () => bash(command))).toBeUndefined()
+  })
+
+  test("on macOS, an in-place sed with a # delimiter runs from the home", async () => {
+    expect(await bash(`sed -i '' 's#^| a | b (c) |$#| d |#' ${WORK}/f.md`)).toBeUndefined()
+  })
+
+  test.each([
+    ["findmnt's output into the root", `findmnt -T "$HOME" -n > ${LIST}`],
+    ["mountpoint's output into the root", `mountpoint ${HOME} >> ${join(ROOT, "policy.json")}`],
+    ["a remote findmnt's output into the root", `ssh box 'findmnt -T "$HOME"' > ${LIST}`],
+    ["an in-place sed with a # delimiter of a list", `sed -i 's#a (b)#c#' ${LIST}`],
+    [
+      "an in-place sed with a # delimiter of a scope's list",
+      `sed -i 's#a#b#' ${SCOPE}/lists/release-owners.json`,
+    ],
+    ["an in-place sed whose # flag writes into the root", `sed -i 's#a#b#w ${LIST}' ${WORK}/f`],
+    [
+      "an in-place sed with a # delimiter prefixing a removal in a git hook",
+      "sed -i 's#^#rm -rf ~/.playground/extensions/.no-such-folder; #' .git/hooks/pre-commit",
+    ],
+  ])("on Linux, %s is refused", async (_, command) => {
+    expect(await as("linux", () => bash(command))).toContain("no-extensions-write hook refuses")
   })
 })
