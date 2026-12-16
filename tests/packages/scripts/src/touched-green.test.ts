@@ -3,7 +3,6 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSyn
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
-import { boxEnv } from "../../../../packages/scripts/src/box-env"
 import {
   docsOnly,
   failedRows,
@@ -13,6 +12,7 @@ import {
   readsDocs,
   type MarkIo,
 } from "../../../../packages/scripts/src/touched-green"
+import { scratchEnv } from "../../../scratch-env"
 
 const ZERO = "0".repeat(40)
 const OLD = "a".repeat(40)
@@ -117,11 +117,11 @@ describe("markGreen", () => {
     }
   })
 
-  // the real script in a scratch repo with an untracked file, so a run that misses RUN_SLOT_HELD stops at dirty() (exit 1), under boxEnv's HOME with no run-slot.sh and none of this machine's git settings
+  // the real script in a scratch repo with an untracked file, so a run that misses RUN_SLOT_HELD stops at dirty() (exit 1), under scratchEnv's HOME with no run-slot.sh and none of this machine's git settings
   test("the script reads RUN_SLOT_HELD: set refuses with exit 2, unset goes on to the next check", () => {
     const dir = scratch()
     const script = join(import.meta.dir, "../../../../packages/scripts/src/touched-green.ts")
-    const env = boxEnv(dir, { GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1" })
+    const env = scratchEnv(dir, { GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1" })
     const run = (held?: string) => {
       const out = Bun.spawnSync(["bun", "--no-env-file", script, "worker-x"], {
         cwd: dir,
