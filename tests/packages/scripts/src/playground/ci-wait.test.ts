@@ -331,6 +331,23 @@ describe("playground ci-wait (PG-2113)", () => {
     expect(lines.at(-1)).toBe(`success ${BUILD}`)
   })
 
+  // GitHub runs a pull_request workflow from the PR's merge ref, so a PR that adds a required workflow's file runs its check though the base has no such file
+  test("a check with a run at the head counts though its workflow has no file on the base, as when the PR adds it", async () => {
+    const { code, lines, sleeps } = await wait([
+      pr(A),
+      runs(A, ["test", "in_progress", null, 4]),
+      listed(...BOTH),
+      atBase("auto-check-build"),
+      workflows(A, ["auto-check-build", "queued", 10], ["auto-test", "in_progress", 11]),
+      pr(A),
+      runs(A, [BUILD, "completed", "success", 3], ["test", "completed", "failure", 4]),
+    ])
+    expect(code).toBe(1)
+    expect(sleeps).toEqual([POLL_SECONDS])
+    expect(lines.join("\n")).not.toContain("not waiting on")
+    expect(lines.slice(-2)).toEqual([`success ${BUILD}`, "failure test"])
+  })
+
   test("a base read that fails skips nothing: it waits a poll naming the read, and reads again", async () => {
     const { code, lines, sleeps } = await wait([
       pr(A),
@@ -353,11 +370,23 @@ describe("playground ci-wait (PG-2113)", () => {
     expect(lines.join("\n")).not.toContain("not waiting on")
   })
 
-  // a 404 counts no workflow, so it ends as a repo with neither does, at 1, never at a green from a check it skipped
-  test("a base with no workflows folder (a 404 after the PR read) exits 1 naming both checks, though one passed, and a 401 exits 2", async () => {
-    const absent = await wait([
+  // a 404 counts no workflow file, so only a check with a run at the head stays, and with none it ends as a repo with neither does, at 1, never at a green from a check it skipped
+  test("a base with no workflows folder (a 404 after the PR read) keeps only a check with a run at the head, exits 1 when none has one, and a 401 exits 2", async () => {
+    const ran = await wait([
       pr(A),
       runs(A, [BUILD, "completed", "success", 3]),
+      listed(...BOTH),
+      { path: BASE, status: "404 Not Found" },
+    ])
+    expect(ran.code).toBe(0)
+    expect(ran.sleeps).toEqual([])
+    expect(ran.lines.slice(-2)).toEqual([
+      `not waiting on test: ${REPO}'s auto-test workflow has no file on canary`,
+      `success ${BUILD}`,
+    ])
+    const absent = await wait([
+      pr(A),
+      runs(A),
       listed(...BOTH),
       { path: BASE, status: "404 Not Found" },
     ])
