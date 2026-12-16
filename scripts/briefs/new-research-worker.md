@@ -23,6 +23,7 @@ One plain command per call, with absolute paths and no `cd`.
 In a plan for a guard, each literal form is data. It goes only into the mode-600 plan file and `SendMessage`, never reaches a shell, and stays out of every issue, commit, PR and comment.
 Save every download inside one of your own folders, `~/.playground/scratch/<your name>/` or `scratchpad/<your name>/` beside it; a loose file directly in `scratch/` named `<your name>-*` or `<your name>.*` is also yours, which `playground rm` clears, and every other loose file there it refuses.
 Save a PDF in one of them and read it with the Read tool's `pages` parameter, which renders its pages as images, so a spec table reads as laid out; use `pdftotext -layout <file> -` when plain text is wanted, and prefer an HTML copy for a court opinion or a statute.
+An answer about a tool or a library gives what its official docs recommend first, each point linked, then where the case at hand follows or departs from it, with why, so the reader judges the plan against its source.
 Read any docs diff or code block from its source file (the docs repo on GitHub) when one exists. The rendered page's plain text drops the +/- markers, so an old line and a new line read the same.
 Render a markdown report into a one-file page for `playground page` with `Bun.markdown.html`, which adds no dependency.
 
