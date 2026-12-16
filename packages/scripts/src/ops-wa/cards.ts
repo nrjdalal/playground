@@ -134,7 +134,27 @@ export const redact = (text: string, terms: Terms): string =>
 
 const tag = (ref: number) => `#i${ref}`
 
-// Pure: a card as WhatsApp shows it, redacted: its text of title, words and a line for its files; its replies, one numbered line per choice or for an update that it asks nothing, which the text holds unless a poll goes, since the poll shows the choices; and the rows a reply picks from.
+// Pure: text in the owner's chat casing: a word that opens a line, a list item, an emoji's line or a sentence is lowercased, unless it is I or holds a capital past its first letter (PR, GitHub); a word inside a sentence keeps its casing, as a name or a product name does, and code and links stay as written.
+export const ownerCase = (text: string): string =>
+  text.replace(
+    /(```[\s\S]*?```|`[^`\n]*`|https?:\/\/\S+)|(^[ \t]*(?:[-*>][ \t]+|\d+\.[ \t]+)?(?:\p{Extended_Pictographic}\uFE0F?[ \t]+)?(?:\*{1,2}|_)?|[.!?:][ \t]+(?:\*{1,2}|_)?)([A-Z][a-z']*)(?![A-Za-z])/gmu,
+    (all, code: string | undefined, lead: string, word: string) =>
+      code !== undefined || word === "I" || word.startsWith("I'") ? all : lead + word.toLowerCase(),
+  )
+
+const EMOJI =
+  /[ \t]?\p{Extended_Pictographic}(?:\uFE0F|\u200D\p{Extended_Pictographic}|[\u{1F3FB}-\u{1F3FF}])*/gu
+
+// Pure: text with its first emoji alone kept, the owner's one emoji at most.
+export const oneEmoji = (text: string): string => {
+  let seen = false
+  return text.replace(EMOJI, (emoji) => (seen ? "" : ((seen = true), emoji)))
+}
+
+// Pure: text as the owner's chat writes it, cased and with one emoji at most.
+export const ownerStyle = (text: string): string => oneEmoji(ownerCase(text))
+
+// Pure: a card as WhatsApp shows it, redacted, then in the owner's chat style: its text of title, words and a line for its files; its replies, one numbered line per choice or for an update that it asks nothing, which the text holds unless a poll goes, since the poll shows the choices; and the rows a reply picks from.
 export function cardOf(
   card: Card,
   terms: Terms,
@@ -145,31 +165,33 @@ export function cardOf(
   text: string
   ticking?: true
 } {
+  // redacted again once cased, since lowercasing can turn a word into a token's shape
+  const said = (text: string) => redact(ownerStyle(redact(text, terms)), terms)
   const ticking = card.kind === "decision" && multiSelect(card.preview as ChoicePreview)
   const files = card.preview.attachments?.length ?? 0
-  const lines = [`*${card.title}*`, card.preview.text ?? ""]
+  const lines = [card.title, card.preview.text ?? ""]
   if (files > 0)
-    lines.push(`It holds ${files === 1 ? "a file" : `${files} files`}: open it in the Inbox.`)
+    lines.push(`it holds ${files === 1 ? "a file" : `${files} files`}: open it in the Inbox.`)
   const rows =
     card.kind === "decision"
       ? (choicesOf(card.preview as ChoicePreview)?.rows ?? []).map((row) => ({
           go: row.go,
-          label: redact(row.label, terms),
+          label: said(row.label),
         }))
       : []
   const answers = rows.length
-    ? rows.map((row, i) => `Reply ${i + 1} ${tag(card.ref)} to ${row.label}`)
+    ? rows.map((row, i) => `reply ${i + 1} ${tag(card.ref)} to ${row.label}`)
     : [`${tag(card.ref)} is an update: it asks nothing.`]
   if (ticking)
-    answers.push(`Reply several numbers, as 1 2 ${tag(card.ref)}, to pick more than one.`)
-  const poll = pollOf(card.ref, redact(card.title, terms), rows)
+    answers.push(`reply several numbers, as 1 2 ${tag(card.ref)}, to pick more than one.`)
+  const poll = pollOf(card.ref, said(card.title), rows)
   if (!poll) lines.push(...answers)
   return {
     ...(ticking && { ticking: true as const }),
     poll,
-    replies: redact(answers.join("\n"), terms),
+    replies: said(answers.join("\n")),
     rows,
-    text: redact(lines.filter(Boolean).join("\n"), terms),
+    text: said(lines.filter(Boolean).join("\n")),
   }
 }
 
@@ -217,20 +239,20 @@ export const replyOf = (text: string): Reply | null => {
 
 // The lines a reply gets back when it answers nothing, and when it answers.
 export const NO_ID =
-  "That reply names no card, so it answers nothing: reply with the number and the card's id, as 1 #i12."
+  "that reply names no card, so it answers nothing: reply with the number and the card's id, as 1 #i12."
 export const notSent = (ref: number) =>
   `${tag(ref)} is no card I sent here, so this answers nothing: answer it in the Inbox.`
 export const noRow = (ref: number, rows: number) =>
   rows === 0
     ? `${tag(ref)} asks nothing, so this answers nothing.`
     : `${tag(ref)} has no choice like that, so this answers nothing: reply with 1 to ${rows} and its id.`
-export const answered = (ref: number, label: string) => `Answered ${tag(ref)}: ${label}.`
+export const answered = (ref: number, label: string) => `answered ${tag(ref)}: ${label}.`
 export const oneRow = (ref: number) =>
   `${tag(ref)} takes one choice, so this answers nothing: reply with one number and its id.`
 export const noneAlone = (ref: number, label: string) =>
   `${tag(ref)} takes ${label} on its own, so this answers nothing: reply with it alone, or with the rows you pick.`
 export const notAnswered = (ref: number, why: string) =>
-  `${tag(ref)} was not answered: ${why}. Answer it in the Inbox.`
+  ownerCase(`${tag(ref)} was not answered: ${why}. Answer it in the Inbox.`)
 
 // Pure: the Inbox answer a row picks: a go row approves, the first of several go rows by its place, a no-go row denies.
 export const answerOf = (

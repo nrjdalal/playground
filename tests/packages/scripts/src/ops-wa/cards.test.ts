@@ -9,6 +9,8 @@ import {
   cardOf,
   goesOut,
   HIDDEN,
+  oneEmoji,
+  ownerCase,
   POLL_MAX,
   pollOf,
   redact,
@@ -158,8 +160,8 @@ describe("the redactor", () => {
       ask({ title: "Claim ABC-123" }, { text: "Mail made.up@example.com about ABC-123?" }),
       TERMS,
     )
-    expect(text).toContain("*Claim ABC-123*")
-    expect(text).toContain(`Mail ${HIDDEN} about ABC-123?`)
+    expect(text).toContain("claim ABC-123")
+    expect(text).toContain(`mail ${HIDDEN} about ABC-123?`)
     expect(text).not.toContain("made.up@example.com")
   })
 })
@@ -167,11 +169,11 @@ describe("the redactor", () => {
 describe("a card as WhatsApp shows it", () => {
   test("a yes or no ask: its title and words, and apart from them two numbered lines naming its id, since its poll holds the choices (PG-3319)", () => {
     const { replies, rows, text } = cardOf(ask({}, { approve: "Merge it", deny: "Hold it" }), TERMS)
-    expect(text).toBe("*Merge tonight*\nMerge the fix tonight?")
-    expect(replies).toBe("Reply 1 #i12 to Merge it\nReply 2 #i12 to Hold it")
+    expect(text).toBe("merge tonight\nmerge the fix tonight?")
+    expect(replies).toBe("reply 1 #i12 to merge it\nreply 2 #i12 to hold it")
     expect(rows).toEqual([
-      { go: true, label: "Merge it" },
-      { go: false, label: "Hold it" },
+      { go: true, label: "merge it" },
+      { go: false, label: "hold it" },
     ])
   })
 
@@ -181,9 +183,9 @@ describe("a card as WhatsApp shows it", () => {
       TERMS,
     )
     expect(replies).toBe(
-      "Reply 1 #i12 to Tonight\nReply 2 #i12 to Tomorrow\nReply 3 #i12 to None of these",
+      "reply 1 #i12 to tonight\nreply 2 #i12 to tomorrow\nreply 3 #i12 to none of these",
     )
-    expect(text).not.toContain("Reply")
+    expect(text).not.toContain("reply")
   })
 
   test("a card of more than POLL_MAX rows has no poll, so its text keeps every numbered line (PG-3319)", () => {
@@ -191,13 +193,13 @@ describe("a card as WhatsApp shows it", () => {
     const { poll, replies, rows, text } = cardOf(ask({}, { options }), TERMS)
     expect(rows).toHaveLength(POLL_MAX + 1)
     expect(poll).toBeUndefined()
-    expect(text).toBe(`*Merge tonight*\nMerge the fix tonight?\n${replies}`)
-    expect(text).toEndWith(`Reply 12 #i12 to Plan 12\nReply 13 #i12 to None of these`)
+    expect(text).toBe(`merge tonight\nmerge the fix tonight?\n${replies}`)
+    expect(text).toEndWith(`reply 12 #i12 to plan 12\nreply 13 #i12 to none of these`)
   })
 
   test("files stay in the Inbox, and the text says so", () => {
     expect(cardOf(ask({}, { attachments: [{}, {}] }), TERMS).text).toContain(
-      "It holds 2 files: open it in the Inbox.",
+      "it holds 2 files: open it in the Inbox.",
     )
   })
 
@@ -210,7 +212,7 @@ describe("a card as WhatsApp shows it", () => {
       poll: undefined,
       replies: "#i12 is an update: it asks nothing.",
       rows: [],
-      text: "*#1828 merged*\nCI is green\n#i12 is an update: it asks nothing.",
+      text: "#1828 merged\nCI is green\n#i12 is an update: it asks nothing.",
     })
   })
 
@@ -219,9 +221,9 @@ describe("a card as WhatsApp shows it", () => {
       ask({}, { approve: "Tell Quillon Barr", deny: "Hold" }),
       TERMS,
     )
-    expect(rows[0]!.label).toBe(`Tell ${HIDDEN}`)
+    expect(rows[0]!.label).toBe(`tell ${HIDDEN}`)
     expect(text).not.toContain("Quillon")
-    expect(replies).toBe(`Reply 1 #i12 to Tell ${HIDDEN}\nReply 2 #i12 to Hold`)
+    expect(replies).toBe(`reply 1 #i12 to tell ${HIDDEN}\nreply 2 #i12 to hold`)
   })
 
   test("its poll names the card's id and redacted title, one numbered option per row, and fits WhatsApp's 2 to 12 options (#2752)", () => {
@@ -230,8 +232,8 @@ describe("a card as WhatsApp shows it", () => {
       TERMS,
     )
     expect(poll).toEqual({
-      name: `#i12 Tell ${HIDDEN}?`,
-      values: ["1. Merge it", "2. Hold it"],
+      name: `#i12 tell ${HIDDEN}?`,
+      values: ["1. merge it", "2. hold it"],
     })
     const row = (label: string) => ({ go: true, label })
     expect(pollOf(3, "x", [row("only")])).toBeUndefined()
@@ -283,6 +285,45 @@ describe("a card as WhatsApp shows it", () => {
   })
 })
 
+describe("the owner's chat style (PG-3888)", () => {
+  test.each([
+    ["Merge the fix tonight? Then ship it.", "merge the fix tonight? then ship it."],
+    [
+      "I think GitHub is up. I'll ship. PR 12 is green.",
+      "I think GitHub is up. I'll ship. PR 12 is green.",
+    ],
+    ["- Ship it\n- Hold\n1. Tonight", "- ship it\n- hold\n1. tonight"],
+    ["Ask Ana about WhatsApp: Done", "ask Ana about WhatsApp: done"],
+    ["✅ Merged", "✅ merged"],
+    [
+      "Run `Make` now. See https://example.com/Path",
+      "run `Make` now. see https://example.com/Path",
+    ],
+  ])("%j reads lowercase but I, names, product names, code and links", (text, said) => {
+    expect(ownerCase(text)).toBe(said)
+  })
+
+  test("a message keeps its first emoji alone", () => {
+    expect(oneEmoji("✅ merged 🎉 and shipped 🚀 👍🏽")).toBe("✅ merged and shipped")
+    expect(oneEmoji("no emoji here")).toBe("no emoji here")
+  })
+
+  test("a card keeps one emoji across its title, words and rows", () => {
+    const { rows, text } = cardOf(
+      ask({ title: "🚀 Ship it?" }, { approve: "🎉 Yes", deny: "Not now", text: "All green ✅" }),
+      TERMS,
+    )
+    expect(text).toBe("🚀 ship it?\nall green")
+    expect(rows.map((row) => row.label)).toEqual(["🎉 yes", "not now"])
+  })
+
+  test("a word the casing turns into a token's shape is hidden too", () => {
+    const token = `Ghp_${"a".repeat(36)}`
+    const { text } = cardOf(ask({}, { text: `Rotate it. ${token}` }), TERMS)
+    expect(text).not.toContain("a".repeat(36))
+  })
+})
+
 describe("reading a reply", () => {
   test.each([
     ["1 #i12", { number: 1, ref: 12 }],
@@ -329,11 +370,11 @@ describe("a multiSelect ask on WhatsApp (PG-3177)", () => {
   test("its card's reply lines say several numbers pick more than one, apart from its text, and its poll takes several answers", () => {
     const { poll, replies, text, ticking } = cardOf(several, TERMS)
     expect(ticking).toBe(true)
-    expect(text).toBe("*Merge tonight*\nMerge the fix tonight?")
+    expect(text).toBe("merge tonight\nmerge the fix tonight?")
     expect(replies).toBe(
-      "Reply 1 #i12 to Nudge Ana\nReply 2 #i12 to Nudge Bo\nReply 3 #i12 to None of these\nReply several numbers, as 1 2 #i12, to pick more than one.",
+      "reply 1 #i12 to nudge Ana\nreply 2 #i12 to nudge Bo\nreply 3 #i12 to none of these\nreply several numbers, as 1 2 #i12, to pick more than one.",
     )
-    expect(poll?.values).toEqual(["1. Nudge Ana", "2. Nudge Bo", "3. None of these"])
+    expect(poll?.values).toEqual(["1. nudge Ana", "2. nudge Bo", "3. none of these"])
     expect(
       cardOf(ask({}, { options: [{ label: "A" }, { label: "B" }] }), TERMS),
     ).not.toHaveProperty("ticking")

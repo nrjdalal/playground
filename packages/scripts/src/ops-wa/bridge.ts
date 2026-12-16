@@ -1,7 +1,7 @@
 import { appendFile } from "node:fs/promises"
 import { dirname, join } from "node:path"
 
-import { ticksAnswer } from "@packages/config/inbox"
+import { PROGRESS_LANGUAGE, progressItems, ticksAnswer } from "@packages/config/inbox"
 import { UI_LANGUAGE, uiSpec } from "@packages/config/ui-spec"
 import { DEFAULT_POLICY, secretIn, shownValue } from "@packages/settings"
 
@@ -119,8 +119,8 @@ export type Mode = {
   check?: (source: string, at: number) => Promise<boolean>
   // the owner's yes or no to a setting waiting on it: true when the text was that answer, which goes no further (setting-set.ts's confirm); answered names the message it quotes and the time of his message before it
   confirm?: (text: string, reaction?: string, answered?: Answered) => Promise<boolean>
-  // sends a draft's text to the owner and gives the ids of its messages, which a reply to it names; a bridge with none sends no draft
-  draft?: (body: string) => Promise<string[]>
+  // sends a draft's messages to the owner, each on its own, and gives the ids of them all, which a reply to it names; a bridge with none sends no draft
+  draft?: (bodies: string[]) => Promise<string[]>
   // the send of a pending alert on to the alert number; a bridge with none leaves pending alerts as they are
   escalate?: (body: string) => Promise<string>
   // the Inbox, for its cards on WhatsApp; a bridge with none sends none
@@ -676,12 +676,12 @@ async function drafts(io: Io & Mode, open: Card[], send: NonNullable<Mode["draft
     for (const card of open) {
       const version = `${card.id} ${card.updatedAt}`
       if (card.kind !== "draft" || !waits(card, now) || went.has(version)) continue
-      const body = draftOf(card)
+      const bodies = draftOf(card)
       // a draft the sender refuses, a token shape in it, is kept as gone, so it is logged once and stays in the Inbox; any other failed send is tried again next pass, and one in quiet hours waits unlogged
-      const refusal = refusalOf(body)
+      const refusal = refusalOf(bodies.join("\n"))
       const ids = refusal
         ? [`none-${card.id}`]
-        : await send(body).catch((error: Error) => {
+        : await send(bodies).catch((error: Error) => {
             if (error.message === QUIET_WAITS) return null
             io.log(`ops-wa: #i${card.ref}'s draft waits for the next pass: ${error.message}`)
             return null
@@ -928,7 +928,7 @@ export function bridge(io: Io & Mode) {
   }
 }
 
-// Markdown as WhatsApp marks it: a table as a monospace block or label: value lines, a callout as one plain line, headings and bold as *bold*, __x__ as _x_, a link as its text and URL, a ui block as plain lines; any other fenced block stays as it is.
+// Markdown as WhatsApp marks it: a table as a monospace block or label: value lines, a callout as one plain line, headings and bold as *bold*, __x__ as _x_, a link as its text and URL, a ui or progress block as plain lines; any other fenced block stays as it is.
 export const toWhatsApp = (md: string): string =>
   outsideFences(
     outsideFences(md, (piece) => tables(callouts(piece))),
@@ -938,7 +938,14 @@ export const toWhatsApp = (md: string): string =>
         .replace(/\*\*(.+?)\*\*/g, "*$1*")
         .replace(/__(.+?)__/g, "_$1_")
         .replace(/\[([^\]]+)\]\((\S+?)\)/g, "$1 ($2)"),
-    (fence) => (/^```[ \t]*(\S*)/.exec(fence)?.[1] === UI_LANGUAGE ? uiLines(fence) : fence),
+    (fence) => {
+      const language = /^```[ \t]*(\S*)/.exec(fence)?.[1]
+      return language === UI_LANGUAGE
+        ? uiLines(fence)
+        : language === PROGRESS_LANGUAGE
+          ? progressLines(fence)
+          : fence
+    },
   )
 
 const outsideFences = (
@@ -968,7 +975,19 @@ const uiLines = (block: string): string => {
   return `steps: ${done} of ${spec.steps.length} done${next ? `, next: ${next.label}` : ""}`
 }
 
-// A GitHub callout (> [!NOTE] and the rest) as one plain line, its kind and its words.
+// A card's progress block as a phone reads it: one line per step, its name, a link by its label, its percent, words and eta, and one that does not read as a pointer to the Inbox.
+const progressLines = (block: string): string => {
+  const read = progressItems(block.replace(/^```.*\r?\n?|\r?\n?```$/g, "").replace(/\r/g, ""))
+  if (!read.ok) return "progress is in the Inbox"
+  return read.items
+    .map(
+      (item) =>
+        `${item.name.replace(/\[([^\]]+)\]\(\S+?\)/g, "$1")} ${item.percent}%, ${item.text}${item.eta ? `, eta ${item.eta}` : ""}`,
+    )
+    .join("\n")
+}
+
+// A GitHub callout (> [!NOTE] and the rest) as one plain line, its kind in the owner's casing and its words.
 const callouts = (md: string) =>
   md.replace(
     /^> \[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\][^\S\n]*\n?((?:>.*(?:\n|$))*)/gim,
@@ -979,7 +998,7 @@ const callouts = (md: string) =>
         .filter(Boolean)
         .join(" ")
       const end = body.endsWith("\n") ? "\n" : ""
-      return `${kind[0]!.toUpperCase()}${kind.slice(1).toLowerCase()}: ${words}${end}`
+      return `${kind.toLowerCase()}: ${words}${end}`
     },
   )
 
@@ -1343,13 +1362,15 @@ export function sender(
     if (!id) throw new Error("WhatsApp gave the poll no id, so its votes cannot be read")
     return { id, secret: Buffer.from(messageSecret).toString("base64") }
   }
+  // a body of several messages sends each as its own, split on its own, as a draft's intro and words go
   const sendNow = async (
-    body: string,
+    bodies: string | string[],
     kind: Kind,
     source: string | undefined,
     extra: Extra,
     answers = true,
   ): Promise<Out> => {
+    const body = [bodies].flat().join("\n\n")
     if (kind !== "reply" && kind !== "guest" && Object.keys(extra).length > 0)
       throw new Error("wa alert sends text alone")
     const shape = extraRefusal(extra, body)
@@ -1447,13 +1468,16 @@ export function sender(
     if (extra.edit && now - mine!.at > EDIT_MS)
       throw new Error("WhatsApp edits a message only in its first 15 minutes")
     const key: OwnKey | undefined = mine && { fromMe: true, id: mine.id, remoteJid: jid }
-    const messages = messagesOf(split(toWhatsApp(body)), {
-      ...(extra.delete && { delete: key }),
-      ...(extra.edit && { edit: key }),
-      file,
-      location: extra.location,
-      ...(quoted && { quote: { id: quoted.id, jid: quoted.jid, text: quoted.text! } }),
-    })
+    const messages = messagesOf(
+      [bodies].flat().flatMap((one) => split(toWhatsApp(one))),
+      {
+        ...(extra.delete && { delete: key }),
+        ...(extra.edit && { edit: key }),
+        file,
+        location: extra.location,
+        ...(quoted && { quote: { id: quoted.id, jid: quoted.jid, text: quoted.text! } }),
+      },
+    )
     const sends = await recent(now)
     const partials = Object.fromEntries(
       Object.entries(
@@ -1669,10 +1693,10 @@ export function sender(
         }),
       catchUp: () => queued(catchUpNow),
       // a draft's text to the owner, giving the ids a reply to it names; in quiet hours it waits whole, as a card does
-      draft: (body: string) =>
+      draft: (bodies: string[]) =>
         queued(async () => {
           if (await quietNow(io.now())) throw new Error(QUIET_WAITS)
-          return (await sendNow(body, "reply", undefined, {})).ids
+          return (await sendNow(bodies, "reply", undefined, {})).ids
         }),
       // the same send, with the ids of the messages it sent, which an edit or a delete names
       out: (body: string, kind: Kind, source?: string, extra: Extra = {}) =>
