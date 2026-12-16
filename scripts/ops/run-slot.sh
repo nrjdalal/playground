@@ -2488,10 +2488,10 @@ unit_fits() {
   held_for "$m" "${6:-}" "${7:-0}" h "${8:-}"
   fits "$h" "$2" $((c - m)) && org_lane "$1" "$c" "$3" && pg_lane "$4"
 }
-# sets PG_CAP to slots.playgroundRuns, keeping the cap it holds, else 2, when the reader cannot answer; its mark goes first, so policy_changed finds a write that lands after the read
+# sets PG_CAP to slots.playgroundRuns, keeping the cap it holds, else 2, when the reader cannot answer; a run that can wait marks first, so policy_changed finds a write that lands after the read, and a read subcommand (CAN_TAKE), which never waits, leaves no mark for free() to remove (issue 2852's head cost)
 pg_cap() {
   local n
-  : > "$CAP_REF" 2>/dev/null
+  [ -n "$CAN_TAKE" ] || : > "$CAP_REF" 2>/dev/null
   n=$(setting slots.playgroundRuns 2>/dev/null)
   case "$n" in [1-4]) PG_CAP=$n ;; *) case "${PG_CAP-}" in [1-4]) ;; *) PG_CAP=2 ;; esac ;; esac
 }
