@@ -176,6 +176,18 @@ describe("hostedLogin", () => {
     })
   })
 
+  test("a parked stored login that has also ended, with no seat token for a listed account, shows the expired login and names both reasons", () => {
+    const files = {
+      [at("/data", "stored-login-status.json")]: status(2, "time_limit"),
+      [at("/data", "stored-login.json")]: stored(5),
+    }
+    const ended: SeatIo = { ...parkedIo(later, {}), read: (path) => files[path] ?? null }
+    expect(hostedLogin(ended, "/data")).toEqual({
+      cause: `its Claude Code login has ended (loginEnded: time_limit), and ${EMAIL} is parked until ${later} (usage.accounts parkedUntil), and the Keychain holds no acme-claude item for ${PICKED}, in usage.accounts' order, so it has no login to start on. The owner's /login in Claude Code brings the login back, and \`playground accounts add\` keeps a seat token for it`,
+      email: EMAIL,
+    })
+  })
+
   test("a parked account is never picked, its seat token held or not, even listed first", () => {
     const asked: [string, string][] = []
     const seat = "seat@example.test"
