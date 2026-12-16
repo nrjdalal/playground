@@ -2,6 +2,7 @@ import { appendFile } from "node:fs/promises"
 import { dirname, join } from "node:path"
 
 import { ticksAnswer } from "@packages/config/inbox"
+import { UI_LANGUAGE, uiSpec } from "@packages/config/ui-spec"
 import { DEFAULT_POLICY, secretIn, shownValue } from "@packages/settings"
 
 import { handOn, type Stuck } from "../ops-job/dispatcher"
@@ -927,7 +928,7 @@ export function bridge(io: Io & Mode) {
   }
 }
 
-// Markdown as WhatsApp marks it: a table as a monospace block or label: value lines, a callout as one plain line, headings and bold as *bold*, __x__ as _x_, a link as its text and URL; a fenced block stays as it is.
+// Markdown as WhatsApp marks it: a table as a monospace block or label: value lines, a callout as one plain line, headings and bold as *bold*, __x__ as _x_, a link as its text and URL, a ui block as plain lines; any other fenced block stays as it is.
 export const toWhatsApp = (md: string): string =>
   outsideFences(
     outsideFences(md, (piece) => tables(callouts(piece))),
@@ -937,13 +938,35 @@ export const toWhatsApp = (md: string): string =>
         .replace(/\*\*(.+?)\*\*/g, "*$1*")
         .replace(/__(.+?)__/g, "_$1_")
         .replace(/\[([^\]]+)\]\((\S+?)\)/g, "$1 ($2)"),
+    (fence) => (/^```[ \t]*(\S*)/.exec(fence)?.[1] === UI_LANGUAGE ? uiLines(fence) : fence),
   )
 
-const outsideFences = (md: string, fn: (piece: string) => string) =>
+const outsideFences = (
+  md: string,
+  fn: (piece: string) => string,
+  fenced: (fence: string) => string = (fence) => fence,
+) =>
   md
     .split(/(```[\s\S]*?```)/)
-    .map((piece, i) => (i % 2 === 1 ? piece : fn(piece)))
+    .map((piece, i) => (i % 2 === 1 ? fenced(piece) : fn(piece)))
     .join("")
+
+// A card's ui block as a phone reads it: up to 6 steps one line each, more as their done count and the next, a progress entry per line, and one that fails its check as a pointer to the Inbox.
+const uiLines = (block: string): string => {
+  const read = uiSpec(block)
+  if (!("spec" in read)) return "progress is in the Inbox"
+  const { spec } = read
+  if (spec.type === "progress")
+    return spec.items
+      .map(
+        (item) => `${item.name} ${item.percent}%, ${item.on}${item.eta ? `, eta ${item.eta}` : ""}`,
+      )
+      .join("\n")
+  if (spec.steps.length <= 6) return spec.steps.map((s) => `${s.label}: ${s.status}`).join("\n")
+  const done = spec.steps.filter((s) => s.status === "done").length
+  const next = spec.steps.find((s) => s.status !== "done")
+  return `steps: ${done} of ${spec.steps.length} done${next ? `, next: ${next.label}` : ""}`
+}
 
 // A GitHub callout (> [!NOTE] and the rest) as one plain line, its kind and its words.
 const callouts = (md: string) =>
