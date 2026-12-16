@@ -83,7 +83,7 @@ describe("the chat record", () => {
     { at: iso(NOW), from: "owner", id: "C1", kind: "receipt", of: "T1", status: "read" },
   ]
   test.each(KINDS.map((line): [string, ChatLine] => [line.kind, line]))(
-    "keeps a %s line as the panel's chat route reads it, field for field",
+    "keeps the %s kind as the panel's chat route reads it, field for field",
     async (_kind, line) => {
       const dir = scratch()
       await writeChat(dir, line, NOW)
