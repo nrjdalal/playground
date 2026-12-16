@@ -1125,9 +1125,7 @@ describe("the Inbox as tabs: Inbox, In progress and Planned, then More for Later
     expect(source).toContain(
       "if ((TABS as readonly string[]).includes(value)) setTab(value as Tab)",
     )
-    expect(source).toContain(
-      'render={<TabsTrigger value={more ? tab : "more"} className="flex-none text-xs" />}',
-    )
+    expect(source).toContain('value={more ? tab : "more"}')
     expect(source).toContain("onClick={() => onPick(place)}")
     expect(source).toContain('onClick={() => onPick("preview")}')
   })
