@@ -76,8 +76,9 @@ export function blockedSessions(
 // When a session the usage limit holds can go on: the dialog's own words (`resets 3am (Asia/Calcutta)`), else the reset of a usage window, as an ISO time.
 export type UsageLimit = { resets: string | null; resetsAt: string | null }
 
-// The reset's time and its zone alone, as ops-unstick's own LIMIT_LINE reads it, so what it appends after the dialog's words (`(no room: …)`) or a boxed line's border never shows.
-const RESETS = /\bresets?\s+(?:at\s+)?(\d{1,2}(?::\d\d)?\s*[ap]m(?:\s*\([A-Za-z][\w/+-]*\))?)/i
+// The reset's date as printed when it has one ("Dec 14, 8:30pm", "Oct 20 at 9:30pm"), its time and its zone alone, in the forms ops-unstick's own LIMIT_LINE reads (tests/limit-lines.ts holds both to one list), so what it appends after the dialog's words (`(no room: …)`) or a boxed line's border never shows.
+const RESETS =
+  /\bresets?\s+(?:at\s+)?((?:[A-Z][a-z]{2,8}\s+\d{1,2}(?:,?\s+at|,)\s+)?\d{1,2}(?::\d\d)?\s*[ap]m(?:\s*\([A-Za-z][\w/+-]*\))?)/i
 
 // ops-unstick appends this when it found room and its Escape left the dialog up, so the limit is not what holds the session.
 const NOT_CLEARED = "(Escape did not clear it)"
