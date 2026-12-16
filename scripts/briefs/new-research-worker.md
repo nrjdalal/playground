@@ -18,11 +18,18 @@ Fetch YouTube subtitles with yt-dlp one video at a time with `--sleep-subtitles 
 agent-browser takes its city from the Mac's IP, so on a geo-aware site switch the city before the first shot, check every header, and grey a home town that slipped through; keep no shot of a bot-wall page, since one can print the Mac's IP.
 Run no build, suite, install or other run-slot command, since a `--reads-only` start took no slot room.
 Keep the environment and every secret out of every output.
+A count of files names the command that gave it, its `find` or `ls` form written out (`-maxdepth`, `-name`), so a second reader gets the same number, since one folder once read 82 files to one reader and 41 to another.
+A check GitHub cannot answer reads `unchecked: gh down` with the UTC time, never open, closed or none, since those read as facts the run never checked.
+Search issues with the query first and the flags after it, `gh search issues "<words>" --repo <owner>/<repo> --state open`, since `gh search issues` reads every word after `--` as the search text.
+Save a download to your scratch folder with `curl -sL -o <path>`, then pass the path to the interpreter, since a pipe into an interpreter is refused.
+Write a scratchpad path literally in every write command (`cp`, `sed -i`), since each Bash call starts a fresh shell and `no-extensions-write` refuses a target held in a variable the same call does not set, a quoted one included.
+Open agent-browser in a session of your own, `--session <your name>` on every command, and close that session by name, `agent-browser --session <your name> close`, since a bare `close` is refused and the default session is every session's.
 One plain command per call, with absolute paths and no `cd`.
 **Program names**: spell each command's program word out as its name or path, a `$HOME/` or `$PLAYGROUND_REPO/` folder before it included, never a variable or a substitution as the program, since no-hidden-program refuses one; to look a program up, name it literally or test with `type`; put text holding a `<N-M>` range in a file and pass the file (`git commit -F <file>`).
 In a plan for a guard, each literal form is data. It goes only into the mode-600 plan file and `SendMessage`, never reaches a shell, and stays out of every issue, commit, PR and comment.
 Save every download inside one of your own folders, `~/.playground/scratch/<your name>/` or `scratchpad/<your name>/` beside it; a loose file directly in `scratch/` named `<your name>-*` or `<your name>.*` is also yours, which `playground rm` clears, and every other loose file there it refuses.
 Save a PDF in one of them and read it with the Read tool's `pages` parameter, which renders its pages as images, so a spec table reads as laid out; use `pdftotext -layout <file> -` when plain text is wanted, and prefer an HTML copy for a court opinion or a statute.
+An answer about a tool or a library gives what its official docs recommend first, each point linked, then where the case at hand follows or departs from it, with why, so the reader judges the plan against its source.
 Read any docs diff or code block from its source file (the docs repo on GitHub) when one exists. The rendered page's plain text drops the +/- markers, so an old line and a new line read the same.
 Render a markdown report into a one-file page for `playground page` with `Bun.markdown.html`, which adds no dependency.
 

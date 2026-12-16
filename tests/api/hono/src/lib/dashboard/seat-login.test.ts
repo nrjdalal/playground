@@ -6,6 +6,7 @@ import { join } from "node:path"
 import {
   hostedLogin,
   machineHostedLogin,
+  seatAccounts,
   type SeatIo,
   seatIo,
   seatService,
@@ -70,6 +71,7 @@ describe("hostedLogin", () => {
     seat: string | null,
     asked: [string, string][] = [],
   ): SeatIo => ({
+    accounts: () => [],
     config: () => CONFIG,
     now: () => NOW,
     read: (path) => files[path] ?? null,
@@ -139,6 +141,94 @@ describe("hostedLogin", () => {
   test("a config that names no account keeps today's start", () => {
     expect(hostedLogin({ ...io({}, TOKEN), config: () => null }, "/data")).toEqual({})
   })
+
+  // #2931: a stored login parked until a later time reads as not live, so the hosted session moves to the seat token of the first account in usage.accounts' order, an own row after every other, that is not parked, as spawn.sh's bare start picks since #3308
+  const PICKED = "picked@example.test"
+  const later = new Date(NOW + 86_400_000).toISOString()
+  const parkedIo = (
+    parkedUntil: string | undefined,
+    seats: Record<string, string>,
+    asked: [string, string][] = [],
+    others: { email: string; own?: true; parkedUntil?: string }[] = [{ email: PICKED }],
+  ): SeatIo => ({
+    ...io({ [at("/data", "stored-login.json")]: stored(5) }, null),
+    accounts: () => [{ email: EMAIL, ...(parkedUntil && { parkedUntil }) }, ...others],
+    seat: (service, email) => {
+      asked.push([service, email])
+      return seats[email] ?? null
+    },
+  })
+
+  test("a parked stored login moves to the seat token of the next account usage.accounts lists", () => {
+    const asked: [string, string][] = []
+    expect(hostedLogin(parkedIo(later, { [PICKED]: TOKEN }, asked), "/data")).toEqual({
+      email: PICKED,
+      token: TOKEN,
+    })
+    expect(asked).toEqual([["acme-claude", PICKED]])
+  })
+
+  test("a parked stored login with no seat token for a listed account stays on the stored login and names why", () => {
+    expect(hostedLogin(parkedIo(later, { [EMAIL]: TOKEN }), "/data")).toEqual({
+      cause: `${EMAIL} is parked until ${later} (usage.accounts parkedUntil), and the Keychain holds no acme-claude item for ${PICKED}, in usage.accounts' order, so it stays on the stored login. \`playground accounts add\` keeps a seat token for it`,
+      email: EMAIL,
+      parked: true,
+    })
+  })
+
+  test("a parked stored login that has also ended, with no seat token for a listed account, shows the expired login and names both reasons", () => {
+    const files = {
+      [at("/data", "stored-login-status.json")]: status(2, "time_limit"),
+      [at("/data", "stored-login.json")]: stored(5),
+    }
+    const ended: SeatIo = { ...parkedIo(later, {}), read: (path) => files[path] ?? null }
+    expect(hostedLogin(ended, "/data")).toEqual({
+      cause: `its Claude Code login has ended (loginEnded: time_limit), and ${EMAIL} is parked until ${later} (usage.accounts parkedUntil), and the Keychain holds no acme-claude item for ${PICKED}, in usage.accounts' order, so it has no login to start on. The owner's /login in Claude Code brings the login back, and \`playground accounts add\` keeps a seat token for it`,
+      email: EMAIL,
+    })
+  })
+
+  test("a parked account is never picked, its seat token held or not, even listed first", () => {
+    const asked: [string, string][] = []
+    const seat = "seat@example.test"
+    expect(
+      hostedLogin(
+        parkedIo(later, { [PICKED]: TOKEN, [seat]: "held" }, asked, [
+          { email: seat, parkedUntil: later },
+          { email: PICKED },
+        ]),
+        "/data",
+      ),
+    ).toEqual({ email: PICKED, token: TOKEN })
+    expect(asked).toEqual([["acme-claude", PICKED]])
+  })
+
+  test("an own row is tried after every other, whatever its place in usage.accounts", () => {
+    const own = "own@example.test"
+    const others = [{ email: own, own: true as const }, { email: PICKED }]
+    const asked: [string, string][] = []
+    expect(
+      hostedLogin(parkedIo(later, { [PICKED]: TOKEN, [own]: "held" }, asked, others), "/data"),
+    ).toEqual({ email: PICKED, token: TOKEN })
+    expect(asked).toEqual([["acme-claude", PICKED]])
+    expect(hostedLogin(parkedIo(later, { [own]: TOKEN }, [], others), "/data")).toEqual({
+      email: own,
+      token: TOKEN,
+    })
+  })
+
+  test("a live stored login that is not parked keeps today's start, and the Keychain is never read", () => {
+    const asked: [string, string][] = []
+    expect(hostedLogin(parkedIo(undefined, { [PICKED]: TOKEN }, asked), "/data")).toEqual({})
+    expect(asked).toEqual([])
+  })
+
+  test("a parkedUntil in the past reads as live", () => {
+    const asked: [string, string][] = []
+    const past = new Date(NOW - 60_000).toISOString()
+    expect(hostedLogin(parkedIo(past, { [PICKED]: TOKEN }, asked), "/data")).toEqual({})
+    expect(asked).toEqual([])
+  })
 })
 
 describe("the machine's seat reads", () => {
@@ -187,5 +277,28 @@ exit 44
       JSON.stringify({ "usage.keychainService": "acme-claude" }),
     )
     expect(seatService(data)).toBe("acme-claude")
+  })
+
+  test("the accounts are the login's usage.accounts Claude rows, and none before a login is named (PG-2931)", () => {
+    const data = join(dir, "accounts-data")
+    expect(seatAccounts(data)).toEqual([])
+    mkdirSync(join(data, "extensions", "me", ".git"), { recursive: true })
+    writeFileSync(join(data, "extensions", "login"), "me\n")
+    writeFileSync(
+      join(data, "extensions", "me", "settings.json"),
+      JSON.stringify({
+        "usage.accounts": [
+          { email: EMAIL, parkedUntil: "2026-11-30T00:00:00Z" },
+          { email: "own@example.test", own: true },
+          { email: "picked@example.test" },
+          { label: "zai", provider: "glm" },
+        ],
+      }),
+    )
+    expect(seatAccounts(data)).toEqual([
+      { email: EMAIL, parkedUntil: "2026-11-30T00:00:00Z" },
+      { email: "own@example.test", own: true },
+      { email: "picked@example.test" },
+    ])
   })
 })

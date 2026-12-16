@@ -2,7 +2,7 @@
 
 import { readFileSync } from "node:fs"
 import { homedir } from "node:os"
-import { join, resolve } from "node:path"
+import { join } from "node:path"
 
 import {
   chunksOf,
@@ -14,6 +14,8 @@ import {
 } from "../../../extensions/core/skills/code-review-loop/scripts/state"
 
 export const MARK = "touched-green"
+// The head a run is at, then each file whose chunk passed there, so a rerun at that head skips them
+export const PASSED = "touched-green-passed"
 const BASE = "origin/canary"
 const ZERO = /^0+$/
 const PG = /^refs\/heads\/pg-\d/i
@@ -175,7 +177,17 @@ const retried = async (io: MarkIo, chunk: string[], first: Run): Promise<number>
   return python.length > 0 ? (await io.tests(python)).code : 0
 }
 
-// Runs the head's touched tests in chunks cut by expected time (state.ts's chunksOf over its timings), so each fits the test sandbox's 1200 s deadline, stopping at the first red one after a red chunk of timeouts alone has had its one retry (retried), and marks the head once every chunk is green, its exit code; a docs-only head runs only those that can read a doc (readsDocs), since no other test reads its text; a run inside a run-slot lane runs nothing and exits 2, naming the bare command; a tree with uncommitted edits or an untracked file runs nothing, since its run would not be the head's.
+// The files whose chunk passed at head, from the git dir's PASSED record, empty when it names another head
+const passedAt = (dir: string, head: string): Set<string> => {
+  try {
+    const [at, ...files] = readFileSync(join(dir, PASSED), "utf8").split("\n").filter(Boolean)
+    return new Set(at === head ? files : [])
+  } catch {
+    return new Set()
+  }
+}
+
+// Runs the head's touched tests in chunks cut by expected time (state.ts's chunksOf over its timings), so each fits the test sandbox's 1200 s deadline, stopping at the first red one after a red chunk of timeouts alone has had its one retry (retried), and marks the head once every chunk is green, its exit code; a docs-only head runs only those that can read a doc (readsDocs), since no other test reads its text; a rerun at a head skips the files whose chunk passed there with the tree still clean and the head unmoved (PASSED), so a stop costs only its own chunk; a run inside a run-slot lane runs nothing and exits 2, naming the bare command; a tree with uncommitted edits or an untracked file runs nothing, since its run would not be the head's.
 export const markGreen = async (io: MarkIo): Promise<number> => {
   if (io.held()) {
     console.error(
@@ -197,13 +209,27 @@ export const markGreen = async (io: MarkIo): Promise<number> => {
     console.log(
       `touched-green: a docs-only head runs ${files.length} of ${touched.length} touched tests`,
     )
-  for (const chunk of chunksOf(files, io.timings())) {
+  const passed = passedAt(io.gitDir(), head)
+  const rest = files.filter((f) => !passed.has(f))
+  if (rest.length < files.length)
+    console.log(
+      `touched-green: ${files.length - rest.length} of ${files.length} touched tests passed at ${head.slice(0, 7)} already; running the other ${rest.length}`,
+    )
+  for (const chunk of chunksOf(rest, io.timings())) {
     const run = await io.tests(chunk, files.length)
     const code = run.code === 0 ? 0 : await retried(io, chunk, run)
     if (code !== 0) {
       console.error(`touched-green: a touched test is red at ${head.slice(0, 7)}; no mark written`)
       return code
     }
+    if (io.dirty() || io.head() !== head) {
+      console.error(
+        `touched-green: the tree or head changed during the run at ${head.slice(0, 7)}; no chunk recorded, no mark written`,
+      )
+      return 1
+    }
+    for (const f of chunk) passed.add(f)
+    await Bun.write(join(io.gitDir(), PASSED), `${[head, ...passed].join("\n")}\n`)
   }
   await Bun.write(join(io.gitDir(), MARK), `${head}\n`)
   console.log(`touched-green: ${files.length} touched tests green at ${head.slice(0, 7)}; marked`)
@@ -216,7 +242,11 @@ const git = (...args: string[]): string => {
   return out.stdout.toString().trim()
 }
 
-const gitDir = (): string => resolve(git("rev-parse", "--git-dir"))
+// a repo's git dir, the pushed repo's (the folder pre-push runs in) by default
+const gitDir = (from = "."): string => git("-C", from, "rev-parse", "--absolute-git-dir")
+
+// the worktree this file sits in, so a run started from another worktree's folder tests and marks its own branch (PG-3837)
+export const worktree = (): string => git("-C", import.meta.dir, "rev-parse", "--show-toplevel")
 
 if (import.meta.main) {
   const arg = process.argv[2]
@@ -229,7 +259,7 @@ if (import.meta.main) {
       process.exit(1)
     }
   } else if (arg && !arg.startsWith("-")) {
-    const top = git("rev-parse", "--show-toplevel")
+    const top = worktree()
     const state = join(top, "extensions/core/skills/code-review-loop/scripts/state.ts")
     process.exitCode = await markGreen({
       changed: (head) =>
@@ -237,7 +267,7 @@ if (import.meta.main) {
           .split("\n")
           .filter(Boolean),
       dirty: () => git("-C", top, "status", "--porcelain") !== "",
-      gitDir,
+      gitDir: () => gitDir(top),
       head: () => git("-C", top, "rev-parse", "HEAD"),
       held: () => process.env.RUN_SLOT_HELD !== undefined,
       tests: async (files, set) => {
@@ -254,6 +284,8 @@ if (import.meta.main) {
             ...files,
           ],
           {
+            // run-slot records its owner by the folder it starts in, so it starts in this worktree
+            cwd: top,
             env: set === undefined ? process.env : { ...process.env, RUN_SLOT_FILES: String(set) },
             stderr: "pipe",
             stdout: "pipe",
@@ -279,6 +311,7 @@ if (import.meta.main) {
       timings: () => timingsOf(top),
       touched: (head) => {
         const out = Bun.spawnSync(["bun", state, "touched-tests", top, BASE, head], {
+          cwd: top,
           stderr: "inherit",
         })
         if (out.exitCode !== 0) throw new Error("touched-tests failed, so no list to run")

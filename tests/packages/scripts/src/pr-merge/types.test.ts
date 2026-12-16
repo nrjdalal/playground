@@ -174,6 +174,8 @@ const gh = (head: string, aheadBy: string) => {
           ],
         }),
       )
+    if (joined.includes("/actions/variables/SHIP_MARKER"))
+      return { code: 1, stderr: "gh: Not Found (HTTP 404)", stdout: "" }
     if (joined.includes("/files")) return ok("extra.ts\n")
     if (joined.includes("/comments"))
       return ok(
