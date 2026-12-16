@@ -187,7 +187,7 @@ const passedAt = (dir: string, head: string): Set<string> => {
   }
 }
 
-// Runs the head's touched tests in chunks cut by expected time (state.ts's chunksOf over its timings), so each fits the test sandbox's 1200 s deadline, stopping at the first red one after a red chunk of timeouts alone has had its one retry (retried), and marks the head once every chunk is green, its exit code; a docs-only head runs only those that can read a doc (readsDocs), since no other test reads its text; a rerun at a head skips the files whose chunk passed there (PASSED), so a stop costs only its own chunk; a run inside a run-slot lane runs nothing and exits 2, naming the bare command; a tree with uncommitted edits or an untracked file runs nothing, since its run would not be the head's.
+// Runs the head's touched tests in chunks cut by expected time (state.ts's chunksOf over its timings), so each fits the test sandbox's 1200 s deadline, stopping at the first red one after a red chunk of timeouts alone has had its one retry (retried), and marks the head once every chunk is green, its exit code; a docs-only head runs only those that can read a doc (readsDocs), since no other test reads its text; a rerun at a head skips the files whose chunk passed there with the tree still clean and the head unmoved (PASSED), so a stop costs only its own chunk; a run inside a run-slot lane runs nothing and exits 2, naming the bare command; a tree with uncommitted edits or an untracked file runs nothing, since its run would not be the head's.
 export const markGreen = async (io: MarkIo): Promise<number> => {
   if (io.held()) {
     console.error(
@@ -221,6 +221,12 @@ export const markGreen = async (io: MarkIo): Promise<number> => {
     if (code !== 0) {
       console.error(`touched-green: a touched test is red at ${head.slice(0, 7)}; no mark written`)
       return code
+    }
+    if (io.dirty() || io.head() !== head) {
+      console.error(
+        `touched-green: the tree or head changed during the run at ${head.slice(0, 7)}; no chunk recorded, no mark written`,
+      )
+      return 1
     }
     for (const f of chunk) passed.add(f)
     await Bun.write(join(io.gitDir(), PASSED), `${[head, ...passed].join("\n")}\n`)
