@@ -83,13 +83,13 @@ describe("a worker start with --ssh runs on the peer through the peer's own spaw
     expect(calls[1]?.slice(0, -1)).toEqual(opts(r.home))
     const line = calls[1]?.at(-1) ?? ""
     expect(line).toContain('PATH="$HOME/.bun/bin:$PATH"')
-    expect(line).toContain("PLAYGROUND_PEER_START=1")
+    expect(line).toContain("PLAYGROUND_FROM_PEER=1")
     expect(line).toContain(`${TRUSTED[0]}/scripts/spawn.sh worker ${NAME} b.md`)
     expect(line).toContain("--reports-to builder")
     expect(line).not.toContain("--ssh")
     expect(line).not.toContain("--key")
     // the peer's gate ran, reading its own run-slot room, and its herdr opened the pane
-    expect(capacityLog(r)).toEqual([expect.objectContaining({ name: NAME, verdict: "pass" })])
+    expect(capacityLog(r)).toEqual([expect.objectContaining({ session: NAME, verdict: "pass" })])
     expect(placing(r).some((c) => c[0] === "workspace" && c[1] === "create")).toBe(true)
     expect(placing(r).some((c) => c[0] === "pane" && c[1] === "run")).toBe(true)
     // SendMessage reaches no other machine, so the worker reports through the outbox
@@ -98,7 +98,7 @@ describe("a worker start with --ssh runs on the peer through the peer's own spaw
     // this machine's row names the peer, and the handle close and read use is kept
     expect(machineRows(r)).toHaveLength(1)
     expect(machineRows(r)[0]).toContain("reportsTo=builder")
-    expect(machineRows(r)[0]).toContain("role=worker")
+    expect(machineRows(r)[0]).toContain("kind=worker")
     expect(readFileSync(peerHandle(r.home), "utf8")).toBe(`${HOST} ${join(r.home, "key")}\n`)
   })
 
@@ -154,7 +154,7 @@ describe("a peer that refuses the start stops it here, naming the peer's words",
     expect(r.err).toContain("the sessions gate holds it")
     expect(r.err).toContain(`${HOST}'s spawn.sh refused the start`)
     expect(capacityLog(r)).toEqual([
-      expect.objectContaining({ gate: "sessions", name: NAME, verdict: "refused" }),
+      expect.objectContaining({ gate: "sessions", session: NAME, verdict: "refused" }),
     ])
     expect(placing(r)).toEqual([])
     expect(machineRows(r)).toEqual([])

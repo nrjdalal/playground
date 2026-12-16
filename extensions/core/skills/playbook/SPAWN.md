@@ -319,7 +319,7 @@ A start from inside it leaves the `--account` and GLM key check to the new pane'
 
 ## --remote-control and --ssh
 
-Both take a probe's own start alone, `spawn.sh probe <name> <reports-to> <brief>`, anywhere among its words; spawn.sh refuses each in every other mode, a probe's column and a resume included, naming the flag and the mode, since a session that does real work stays where its gate, guards and restore read it.
+Both take a probe's own start, `spawn.sh probe <name> <reports-to> <brief>`, anywhere among its words, and `--ssh` a worker's start too ([A worker on a peer](#a-worker-on-a-peer)); spawn.sh refuses each in every other mode, a probe's column and a resume included, naming the flag and the mode, since every other session stays where its gate, guards and restore read it.
 
 - `--remote-control <name>` starts the probe's claude with Claude Code's `--remote-control <name>`, "Start an interactive session with Remote Control enabled (optionally named)" (`claude --help`, 2.1.325); the name is lowercase words joined by hyphens.
   Remote Control forms no link for a start on a token (`CLAUDE_CODE_OAUTH_TOKEN`), measured on 16 Nov 2026: its session record's `bridgeSessionId` stays null, while a start on this machine's claude.ai sign-in forms one within 7 s.
@@ -343,3 +343,25 @@ Both take a probe's own start alone, `spawn.sh probe <name> <reports-to> <brief>
   The live-name check reads this machine's sessions alone, so it misses a name live on the other one.
   Ops' sweep counts it live while any pane labelled with its name, on its resume record's server, still runs `ssh` (`sshLive` in `packages/scripts/src/ops-sweep/sweep.ts`): past 15 minutes it raises `probe-over-15m`, and once no such pane runs `ssh`, `probe-gone-unended`.
   The Dashboard's live list counts it live by the same rule (`packages/config/src/ssh-probe.ts`), as a remote row with no transcript, which it neither types into nor restarts.
+
+### A worker on a peer
+
+`spawn.sh worker <name> <brief> --title "<t>" --in <peer folder> --ssh <user@host> --key <file>` starts the worker on that machine through the peer's own spawn.sh, so the peer's capacity gate, run-slot and pinned herdr hold it, as they hold one its own lead starts there.
+
+1. Cut its worktree on the peer first, by AGENTS.md's worktree rule run there over `ssh -i <key> -o IdentitiesOnly=yes -o BatchMode=yes <user@host>`:
+   `git -C <main checkout> fetch origin canary`, `git -C <main checkout> worktree add --no-track <main checkout>/.claude/worktrees/<branch> -b <branch> origin/canary`, its `.env` by the dev skill's Start,
+   and `bun install` through the peer's `~/.playground/ops/run-slot.sh`.
+   The peer holds the checkout at this one's path, as an `--ssh` probe's does.
+   Done when the worktree there holds `node_modules` and an `.env`.
+2. Run the start here.
+   It copies the brief into the peer's `~/.playground` under the same name, then runs `<main checkout>/scripts/spawn.sh worker <name> <brief> <the same words less --ssh and --key>` there over ssh, adding `--reports-to <the session here>` when the start names none.
+   The peer checks the `--in` folder, the login and every gate; a refusal stops the start with the peer's words, and this machine writes nothing.
+   The worker runs on the peer's own stored login, which the peer's account check reads; an `--account` names a login in the peer's store, and no token crosses from this machine.
+   Done when spawn.sh exits 0 and this machine's roster row reads `machine=<user@host>`.
+3. Talk to it through the outbox: its prompt names `playground send <reports-to> <text>` and a background `playground alerts-wait <name>`, since SendMessage reaches no other machine ([SESSIONS.md](SESSIONS.md#message-a-session)).
+   Its reviewer and tester start on the peer and talk to it by SendMessage there.
+4. Read and close it from here by name: `spawn.sh read <name>` and `spawn.sh close <name>` run the peer's own read or close over ssh by the handle the start kept in `peers/<name>` in the data folder,
+   so the pane goes by the label the peer's spawn.sh set, and close ends this machine's row once the peer's close passes.
+   Its lead closes it that way once it reports its merge, since auto-end here reads none of its transcript or PRs.
+   That is the **signal** rule across machines: a peer session stops by that handle or a pid you started, and `no-kill-by-name` refuses a kill by name, pattern or port inside an ssh call's remote line as it does here.
+   Done when this machine's row reads `ended`.
