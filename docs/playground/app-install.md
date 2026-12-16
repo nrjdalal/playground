@@ -6,19 +6,26 @@ The skill carries the repo's own `bwrap-userns` lesson for Claude Code's sandbox
 
 ## When to reach for it
 
-A session loads it on its own before it installs, moves, or updates an app, a browser, or any build the owner opens, and before it reports one ready, installed, or live.
+A session loads it on its own before it installs, moves, or updates an app, a browser, or any build the owner opens, when the owner asks for a default in one, and before it reports one ready, installed, or live.
 
-| Case                                                   | What the skill does                                                                                                                                           |
-| ------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| An app with a sandbox has no profile covering its path | Adds or extends an AppArmor profile granting `userns,` to the path, loading it, and sends the `/etc` write to the owner as one Inbox root step                |
-| The app is at its installed path                       | Launches it with its sandbox on and its real settings, in a profile folder of its own, keeping the exit status or a screenshot, and never with `--no-sandbox` |
-| The install writes a `.desktop` entry                  | Keeps its 644 mode, runs `update-desktop-database`, and gives an app the owner expects to see a spot on page 1 of Show Apps through `app-picker-layout`       |
-| The skill has finished                                 | Reports the app ready or installed only with the launch and its evidence, otherwise built or staged                                                           |
+| Case                                                   | What the skill does                                                                                                                                                                      |
+| ------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| An app with a sandbox has no profile covering its path | Adds or extends an AppArmor profile granting `userns,` to the path, loading it, and sends the `/etc` write to the owner as one Inbox root step                                           |
+| The app is at its installed path                       | Launches it with its sandbox on and its real settings, in a profile folder of its own, keeping the exit status or a screenshot, and never with `--no-sandbox`                            |
+| The install writes a `.desktop` entry                  | Keeps its 644 mode, runs `update-desktop-database`, and gives an app the owner expects to see a spot on page 1 of Show Apps through `app-picker-layout`                                  |
+| The owner asks for a default in a build                | Carries it as a patch in the build's series behind its own dry-run gate, writes the profile preferences as the fallback while the browser is closed after dated backups, and checks both |
+| The skill has finished                                 | Reports the app ready or installed only with the launch and its evidence, otherwise built or staged                                                                                      |
 
 ## The launch proof
 
 A version print, a `--help`, or a run from the build folder proves the build, not the install, since a build can print its version and still fail at its first real start.
 Ready is claimed only after the app launches at its installed path, as the owner's user, with its sandbox on and its real settings, in a profile folder of its own.
+
+## A default the owner asked for
+
+A default the owner asks for in a build is kept twice: as a patch in the build's series, each patch behind its own dry-run gate, so every rebuild keeps it, and as profile preferences, the fallback that needs no rebuild, written only while the browser is closed, after dated backups of the profile's state files;
+a restart the owner asks for is one clean quit of the browser's own process, found from its profile lock, never by name.
+Each is checked: the preferences read back after the next start, and the feature is tested in a throwaway profile, seeding any consent it waits on and restarting once where a part it needs loads only at the next start.
 
 ## It's working if
 
@@ -26,6 +33,7 @@ Ready is claimed only after the app launches at its installed path, as the owner
 - The app opens at its installed path with no "No usable sandbox!"
   message, and stderr holds no sandbox or permission error.
 - The entry is 644 and the app shows in Show Apps where the owner expects it.
+- A default the owner asked for survives a rebuild through its patch, and its preferences read back after the next start.
 - A report says built or staged until the launch is proven, then ready with the launch and its evidence cited.
 
 ## Where it fits
