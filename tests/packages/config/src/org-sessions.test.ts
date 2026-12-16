@@ -77,6 +77,9 @@ describe("orgSession", () => {
     expect(at("/home/you/.playground/orgs/acme/skills")).toBe(true)
     expect(at("/home/you/Desktop/playground/extensions/core/skills")).toBe(false)
     expect(at("/home/you/.playground/orgs/home/skills")).toBe(false)
+    expect(at("/home/you/Desktop/playground/extensions/core")).toBe(false)
+    expect(at("/home/you/Desktop/playground/extensions/core-x/skills")).toBe(true)
+    expect(at("/home/you/.playground/orgs/home-x/skills")).toBe(true)
   })
 
   test("with no org terms set, a name or a product prompt matches nothing", () => {

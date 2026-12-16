@@ -25,7 +25,7 @@ export const orgSessionTerms = (
 }
 
 // A folder of another extension or another login's org scope, whose sessions are that org's work whether or not its terms are set.
-const OTHER_SCOPE = /\/extensions\/(?!core\b)|\/orgs\/(?!home\b)/
+const OTHER_SCOPE = /\/extensions\/(?!core(?:\/|$))|\/orgs\/(?!home(?:\/|$))/
 
 const regexOf = (value: string | undefined): RegExp | null =>
   value ? new RegExp(value, "i") : null
@@ -44,7 +44,7 @@ export const orgSession = (session: StoredSession, terms: Org["sessions"]): bool
   return Boolean(first && products.test(first.text.trim()))
 }
 
-// Pure: the ids of every org session and every session under one by parent, at any depth, so a matched run's subagents go with it.
+// Pure: the ids of every org session and every session under one by parent, at any depth, so a matched run's subagents go with it; a parent missing from the list (filtered out before) carries none of its children with it, so pass every session the read holds.
 export const orgSessions = (sessions: StoredSession[], terms: Org["sessions"]): Set<string> => {
   const dropped = new Set(sessions.filter((s) => orgSession(s, terms)).map((s) => s.id))
   let grew = true
