@@ -10,6 +10,7 @@ import {
   progressRefusal,
   PROSE_LIMIT,
   shapeHints,
+  uiRefusal,
 } from "../../../../../../api/hono/src/lib/dashboard/ask-shape"
 import {
   deleteRefusal,
@@ -113,6 +114,17 @@ describe("shapeHints", () => {
     const wide = `Sign-in | 40 | ${"x".repeat(ASK_CODE_COLUMNS)} | 1:00 am`
     expect(shapeHints(ask(`\`\`\`progress\n${wide}\n\`\`\`\n\n- One line.`))).toEqual([])
     expect(shapeHints(ask(`\`\`\`progress\n${wide}\n\`\`\`\n\n\`\`\`\n${wide}\n\`\`\``))).toEqual([
+      { kind: "wide", longest: [...wide].length },
+    ])
+  })
+
+  test("skips a ui block's lines, which the card draws from its catalog at its own width (PG-2722)", () => {
+    const wide = JSON.stringify({
+      type: "steps",
+      steps: [{ label: "x".repeat(ASK_CODE_COLUMNS), status: "done" }],
+    })
+    expect(shapeHints(ask(`\`\`\`ui\n${wide}\n\`\`\`\n\n- One line.`))).toEqual([])
+    expect(shapeHints(ask(`\`\`\`ui\n${wide}\n\`\`\`\n\n\`\`\`\n${wide}\n\`\`\``))).toEqual([
       { kind: "wide", longest: [...wide].length },
     ])
   })
@@ -337,6 +349,120 @@ describe("progressRefusal", () => {
         preview: { text: block("B | 140 | x | y"), type: "draft" },
       }),
     ).toBeNull()
+  })
+})
+
+describe("uiRefusal", () => {
+  const update = (text: string) => ({ kind: "update", preview: { outcome: "merged", text } })
+  const block = (...json: string[]) => ["```ui", ...json, "```", "", "- One line."].join("\n")
+
+  test("passes a good steps and progress spec, and a plain prose or progress card, on an ask and an update", () => {
+    const steps = block(
+      JSON.stringify({ type: "steps", steps: [{ label: "Write it", status: "done" }] }),
+    )
+    expect(uiRefusal(ask(steps))).toBeNull()
+    expect(uiRefusal(update(steps))).toBeNull()
+
+    const progress = block(
+      JSON.stringify({
+        type: "progress",
+        items: [{ name: "Sign-in", on: "Login", percent: 40, state: "active" }],
+      }),
+    )
+    expect(uiRefusal(ask(progress))).toBeNull()
+    expect(uiRefusal(update(progress))).toBeNull()
+
+    // a ```progress block is not a ui block, so it passes, and a block that does not parse is refused
+    expect(uiRefusal(ask("```progress\nA | 100 | done\n```"))).toBeNull()
+    expect(uiRefusal(ask("```ui\n{ not json\n```"))).toContain("no JSON")
+  })
+
+  test("names the first bad block's type, prop, percent, or status, on an ask and an edit's update", () => {
+    expect(uiRefusal(ask(block(JSON.stringify({ type: "bogus" }))))).toContain(
+      'ui block 1 holds an unknown type "bogus"',
+    )
+
+    expect(
+      uiRefusal(
+        update(
+          block(
+            JSON.stringify({
+              type: "steps",
+              steps: [{ label: "Write it", status: "done", bogus: true }],
+            }),
+          ),
+        ),
+      ),
+    ).toContain('step 1 has an unknown prop "bogus"')
+
+    expect(
+      uiRefusal(
+        ask(
+          block(
+            JSON.stringify({
+              type: "progress",
+              items: [{ name: "Sign-in", on: "Login", percent: 40, bogus: true }],
+            }),
+          ),
+        ),
+      ),
+    ).toContain('line 1 has an unknown prop "bogus"')
+
+    expect(
+      uiRefusal(
+        update(
+          block(
+            JSON.stringify({
+              type: "progress",
+              items: [{ name: "Sign-in", on: "Login", percent: 140 }],
+            }),
+          ),
+        ),
+      ),
+    ).toContain("line 1 has a percent outside 0 to 100")
+
+    expect(
+      uiRefusal(
+        ask(
+          block(
+            JSON.stringify({
+              type: "steps",
+              steps: [{ label: "Write it", status: "nope" }],
+            }),
+          ),
+        ),
+      ),
+    ).toContain('step 1 has an unknown status "nope"')
+  })
+
+  test("refuses a progress line's state the shorthand refuses, naming it, before the card posts (PG-2722)", () => {
+    expect(
+      uiRefusal(
+        ask(
+          block(
+            JSON.stringify({
+              type: "progress",
+              items: [{ name: "a", on: "b", percent: 50, state: "actve" }],
+            }),
+          ),
+        ),
+      ),
+    ).toContain('line 1 has the state "actve", not active, done, held or waiting')
+  })
+
+  test("names the bad block by its place among the card's ui blocks (PG-2722)", () => {
+    const good = JSON.stringify({ type: "steps", steps: [{ label: "a", status: "done" }] })
+    expect(uiRefusal(ask(block(JSON.stringify({ type: "bogus" }))))).toBe(
+      'ui block 1 holds an unknown type "bogus", one of progress or steps',
+    )
+    expect(uiRefusal(ask([block(good), block('{"type":"progress"}')].join("\n")))).toBe(
+      "ui block 2's items is missing or not a list",
+    )
+    expect(
+      uiRefusal(update(block('{"type":"steps","steps":[{"label":"a","status":"nope"}]}'))),
+    ).toBe(
+      'ui block 1, step 1 has an unknown status "nope", one of approval, done, fixing, gated, parked, ready, waiting or working',
+    )
   })
 })
 

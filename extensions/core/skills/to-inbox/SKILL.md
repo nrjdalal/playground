@@ -35,18 +35,19 @@ On an update, Done types you `done`: edit the same card for more, which brings i
 ## Steps
 
 1. **Already open?** Run `playground ask open` before you write anything (asks.md). Done when no open item asks the same thing, or you have named that item's `#iN` in chat and stopped here.
-2. **Picture and note.** Load [plain-words](../plain-words/SKILL.md) with the Skill tool, then pick the one picture asks.md's shape leads with, by its owner style, each line within the drawing width ([Fit the card](#fit-the-card)), which a `diff` block is free of, since the card wraps it, and a `progress` block, which the card draws at its own width. Under it, write the picture's note: one sentence on the point. Attachments always show under the text, so an item whose picture is an attachment opens its text on the note, then the bullets. A work status card's `progress` block is its picture, and its note names the steps done of the total ([PROGRESS.md](references/PROGRESS.md)). Done when the text opens on that picture with its note under it, or, when the picture is an attachment, on the note.
+2. **Picture and note.** Load [plain-words](../plain-words/SKILL.md) with the Skill tool, then pick the one picture asks.md's shape leads with, by its owner style, each line within the drawing width ([Fit the card](#fit-the-card)), which a `diff` block is free of, since the card wraps it, and a `progress` or `ui` block, which the card draws at its own width. Under it, write the picture's note: one sentence on the point. Attachments always show under the text, so an item whose picture is an attachment opens its text on the note, then the bullets. A work status card's `progress` block is its picture, and its note names the steps done of the total ([PROGRESS.md](references/PROGRESS.md)). Done when the text opens on that picture with its note under it, or, when the picture is an attachment, on the note.
 
    Beside asks.md's diff, ASCII flow and before and after pair, these fit:
 
-   | The item is about                                    | Its picture                                                                                                            |
-   | ---------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
-   | A number or a short comparison                       | a markdown table of three columns or fewer                                                                             |
-   | A UI not yet built, or a demo                        | an ASCII sketch of the page; one `html` attachment built by [HTML.md](references/HTML.md)                              |
-   | A PDF                                                | the PDF itself as one `pdf` attachment, by [HTML.md's A PDF](references/HTML.md#a-pdf)                                 |
-   | A code change past a few lines                       | its patch as a file, `git diff > x.diff`, which the viewer draws as a patch view                                       |
-   | A job of several steps (a plan, a lane, a PR series) | the **work status** `progress` block, on the dispatcher's one in-flight card, by [PROGRESS.md](references/PROGRESS.md) |
-   | A UI change in motion (a flash or a transition)      | its before and after video as a gif pair in one group, exported by the line below                                      |
+   | The item is about                                      | Its picture                                                                                                            |
+   | ------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------- |
+   | A number or a short comparison                         | a markdown table of three columns or fewer                                                                             |
+   | A UI not yet built, or a demo                          | an ASCII sketch of the page; one `html` attachment built by [HTML.md](references/HTML.md)                              |
+   | A PDF                                                  | the PDF itself as one `pdf` attachment, by [HTML.md's A PDF](references/HTML.md#a-pdf)                                 |
+   | A code change past a few lines                         | its patch as a file, `git diff > x.diff`, which the viewer draws as a patch view                                       |
+   | A job of several steps (a plan, a lane, a PR series)   | the **work status** `progress` block, on the dispatcher's one in-flight card, by [PROGRESS.md](references/PROGRESS.md) |
+   | A UI change in motion (a flash or a transition)        | its before and after video as a gif pair in one group, exported by the line below                                      |
+   | A few steps and where each stands, or bars on any card | a `ui` block's `steps` list or `progress` bars, by [UI.md](references/UI.md)                                           |
 
    A card takes a video as a gif, an `image` attachment, which it plays in place: export each mp4 of ui-verify's Video at 30 fps and the size it was recorded at with `ffmpeg -i <video>.mp4 -vf "fps=30,split[a][b];[a]palettegen=stats_mode=diff[p];[b][p]paletteuse=dither=sierra2_4a" <video>.gif`, which kept an 11.9 s dashboard flow at 1366×768 at 1.8 MB, far under the 10 MB a card's file takes (measured).
 
@@ -106,7 +107,7 @@ The card shows a drawing at its 12px code size, and on a card narrower than its 
 Keep a drawing compact: several items or events go in a table, one row per item, over a tall chain of one event per line.
 Line up a column of emoji with ⬛ (U+2B1B) as the blank in a row with no emoji, such as the header: it takes an emoji's width, and the card draws it invisible inside a code block.
 A picture that still runs past the width becomes a table of three columns or fewer, or bullets.
-A `progress` block's lines are free of the width, since the card draws its bars at the card's own width ([PROGRESS.md](references/PROGRESS.md)).
+A `progress` block's lines, and a `ui` block's, are free of the width, since the card draws its bars and steps at the card's own width ([PROGRESS.md](references/PROGRESS.md), [UI.md](references/UI.md)).
 
 ## Example
 
