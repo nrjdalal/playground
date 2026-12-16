@@ -5,7 +5,7 @@ const __CHECKOUT = import.meta.dir.slice(0, import.meta.dir.lastIndexOf("/script
 import {
   existsSync as existsSync2,
   readdirSync as readdirSync2,
-  readFileSync as readFileSync3,
+  readFileSync as readFileSync4,
   readlinkSync,
   realpathSync as realpathSync2,
   statSync as statSync2
@@ -5348,6 +5348,7 @@ async function input(name, kind, deadline = DEADLINE) {
 }
 
 // scripts/hooks/role.ts
+import { readFileSync as readFileSync2 } from "fs";
 import { homedir as homedir2 } from "os";
 import { join as join3 } from "path";
 
@@ -5436,9 +5437,12 @@ function loadNames(environment = process.env) {
 }
 async function registryName(sessionId, environment = process.env) {
   const dir = join3(environment.CLAUDE_CONFIG_DIR || join3(homedir2(), ".claude"), "sessions");
-  for await (const file of new Bun.Glob("*.json").scan(dir)) {
+  for (const file of new Bun.Glob("*.json").scanSync(dir)) {
     try {
-      const entry = await Bun.file(join3(dir, file)).json();
+      const text = readFileSync2(join3(dir, file), "utf8");
+      if (!text.includes(sessionId) && !text.includes("\\"))
+        continue;
+      const entry = JSON.parse(text.replace(/^\uFEFF/, ""));
       if (entry.sessionId === sessionId && typeof entry.name === "string")
         return entry.name;
     } catch {}
@@ -5504,7 +5508,7 @@ function sessionOf(raw) {
 
 // scripts/hooks/shell.ts
 import { AsyncLocalStorage as AsyncLocalStorage2 } from "async_hooks";
-import { lstatSync, readdirSync, readFileSync as readFileSync2, realpathSync, statSync } from "fs";
+import { lstatSync, readdirSync, readFileSync as readFileSync3, realpathSync, statSync } from "fs";
 import { homedir as homedir3 } from "os";
 import { basename, dirname, isAbsolute as isAbsolute2, resolve as resolve2 } from "path";
 var UNKNOWN = "\x00";
@@ -6425,12 +6429,14 @@ function pythonModule(name, args) {
   const module = at === -1 ? undefined : args[at + 1];
   return module && { module: module.value, rest: args.slice(at + 2) };
 }
-function decode2(raw) {
+function decode2(raw, ansi = false) {
   return raw.replace(/\\(?:x([\da-fA-F]{1,2})|u([\da-fA-F]{1,4})|U([\da-fA-F]{1,8})|0?([0-7]{1,3})|([\s\S]))/g, (whole, hex, u4, u8, octal, other) => {
     tick();
     const point = hex || u4 || u8 ? Number.parseInt(hex ?? u4 ?? u8 ?? "", 16) : Number.parseInt(octal ?? "", 8);
     if (!Number.isNaN(point))
       return point <= 1114111 ? String.fromCodePoint(point) : whole;
+    if (!ansi && other && `"'?`.includes(other))
+      return whole;
     return ESCAPES[other ?? ""] ?? whole;
   });
 }
@@ -6970,7 +6976,7 @@ function ansi(lx) {
     i += src[i] === "\\" ? 2 : 1;
   const raw = src.slice(lx.i + 2, Math.min(i, src.length));
   lx.i = i + 1;
-  return { value: decode2(raw) };
+  return { value: decode2(raw, true) };
 }
 function dollar(lx, plain = false) {
   tick();
@@ -7013,7 +7019,7 @@ function dollar(lx, plain = false) {
   }
   if (/[\d@*#?$!-]/.test(next)) {
     lx.i += 2;
-    return /\d/.test(next) ? variable(next) : unknown("a shell variable");
+    return /\d/.test(next) || (next === "@" || next === "*") && lx.known[next] !== undefined ? variable(next) : unknown("a shell variable");
   }
   lx.i++;
   return { value: "$" };
@@ -7478,7 +7484,7 @@ function runsScript({ first, via }, env) {
 function packageScripts(path) {
   let text;
   try {
-    text = readFileSync2(path, "utf8");
+    text = readFileSync3(path, "utf8");
   } catch {
     return;
   }
@@ -8649,8 +8655,10 @@ function isFolder(path) {
 }
 var SHELL_TAKES = new Set(["-o", "+o", "--init-file", "--rcfile"]);
 var BASH_TAKES = new Set([...SHELL_TAKES, "-O", "+O"]);
+var ZSH_TAKES = new Set([...SHELL_TAKES, "--emulate"]);
+var takesOf = (shell) => shell === "bash" || shell === "sh" ? BASH_TAKES : shell === "zsh" ? ZSH_TAKES : SHELL_TAKES;
 function noExec(args, shell) {
-  const takes = shell === "bash" || shell === "sh" ? BASH_TAKES : SHELL_TAKES;
+  const takes = takesOf(shell);
   let set = false;
   for (const { value } of args) {
     if (/^[-+][A-Za-z]*[oO]/.test(value) || value.startsWith("--") && value !== "--")
@@ -8663,15 +8671,20 @@ function noExec(args, shell) {
   return set;
 }
 function shellOperand(args, shell) {
-  const takes = shell === "bash" || shell === "sh" ? BASH_TAKES : SHELL_TAKES;
+  const takes = takesOf(shell);
+  const valued = [...takes].filter((t) => t.length === 2).map((t) => t[1]);
   let inline = false;
   for (let k = 0;k < args.length; k++) {
     const v = args[k].value;
     if (takes.has(v))
       k++;
-    else if (/^[-+][A-Za-z0-9]+$/.test(v))
-      inline ||= v.startsWith("-") && v.includes("c");
-    else if (!v.startsWith("--"))
+    else if (/^[-+][A-Za-z0-9]+$/.test(v)) {
+      const at = [...v.slice(1)].findIndex((ch) => valued.includes(ch));
+      const flags = at < 0 ? v : v.slice(0, at + 1);
+      inline ||= v.startsWith("-") && flags.includes("c");
+      if (at === v.length - 2)
+        k++;
+    } else if (!v.startsWith("--"))
       return { inline, operand: args[k] };
   }
   return { inline };
@@ -8684,13 +8697,22 @@ async function shell(name, args, cmd, env, visit, builtins, xargs) {
     return;
   const { inline, operand } = shellOperand(args, name);
   if (operand && inline) {
-    const script = operand.value;
-    if (!xargs?.replace || !script.includes(xargs.replace))
-      return run2(lexScript(script, env), subshell(env), visit, builtins);
+    const binds = binder(name, args);
+    const script = spelled(binds, operand.value);
+    const after = args.slice(args.indexOf(operand) + 1);
+    const { appends, replace } = xargs ?? {};
+    if (!replace || ![operand, ...after].some((w) => w.value.includes(replace))) {
+      const added = !!xargs && (!replace || !!appends);
+      const inner = withPositionals(binds, cmd, env, script, after, (value) => value, added);
+      return run2(lexScript(script, inner), inner, visit, builtins);
+    }
+    const bound = !appends ? after.length : operand.value.includes(replace) ? 0 : after.findIndex((w) => w.value.includes(replace));
     const texts = new Set([...await xargsTexts(cmd, [xargs], env)].map((text) => text ?? UNKNOWN));
     for (const text of texts.size > 0 ? texts : [""]) {
-      const lexed = lexScript(filled(script, xargs.replace, text), env);
-      const verdict = await run2(lexed, subshell(env), visit, builtins);
+      const body = filled(script, replace, text);
+      const inner = withPositionals(binds, cmd, env, body, after, (value) => filled(value, replace, text), !!appends, bound);
+      const lexed = lexScript(body, inner);
+      const verdict = await run2(lexed, inner, visit, builtins);
       if (verdict)
         return verdict;
     }
@@ -8702,6 +8724,76 @@ async function shell(name, args, cmd, env, visit, builtins, xargs) {
     if (verdict)
       return verdict;
   }
+}
+var DIGIT_PARAMETERS = ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9"];
+var KEEPS_POSITIONALS = new Set([
+  "[",
+  "cat",
+  "cd",
+  "cp",
+  "echo",
+  "false",
+  "git",
+  "grep",
+  "head",
+  "ls",
+  "mkdir",
+  "mv",
+  "printf",
+  "pwd",
+  "rm",
+  "tail",
+  "tee",
+  "test",
+  "touch",
+  "true",
+  "wc"
+]);
+var NUMBERS_FROM_ZERO = new Set(["bash", "dash", "ksh", "sh", "zsh"]);
+var FISH_SPELLINGS = [
+  [/\$argv\[([1-9])\]/g, (_, n) => `\${${n}}`],
+  [/\$argv(?![\w[])/g, () => "$@"]
+];
+var binder = (name, args) => name !== "fish" || args[0]?.value === "-c" && !args.slice(2).some((w) => w.value.startsWith("-")) ? name : "";
+var spelled = (name, script) => name === "fish" ? FISH_SPELLINGS.reduce((text, [from, to]) => text.replace(from, (...m) => to(...m)), script) : script;
+function bindable(name, cmd, env, script, values) {
+  const known = { ...env.known };
+  for (const key of [...DIGIT_PARAMETERS, "@", "*"])
+    delete known[key];
+  const setsIFS = env.vars.has("IFS") || cmd.words.some((w) => /^IFS\+?=/.test(w.value));
+  return (NUMBERS_FROM_ZERO.has(name) || name === "fish") && !setsIFS && !script.includes(UNKNOWN) && !values.some((v) => SPLITS.test(v)) && !movesPositionals(script, { ...env, known });
+}
+var MOVING_ASSIGNMENT = /^(?:argv|BASH_ARGV0|\d+)(?:\[[^\]]*\])?\+?=/;
+var MAY_SET_POSITIONALS = /\$\{[\s|~=^]|\$\{[^}]*=|\bargv\b|BASH_ARGV|\bIFS\b|(?<!\$)(?<!\$\()\(/;
+var SPLITS = /[\s*?[{]/;
+function movesPositionals(script, env) {
+  if (MAY_SET_POSITIONALS.test(script.replace(/["'\\]/g, "")))
+    return true;
+  const all = (list) => list.flatMap((c) => [c, ...all(c.inner?.() ?? [])]);
+  return all(lexScript(script, env).commands).some((c) => {
+    const lead = c.words.find((w) => w.quoted || !RESERVED.has(w.value));
+    if (lead && !lead.quoted && lead.value === "function")
+      return true;
+    if (c.words.some((w) => MOVING_ASSIGNMENT.test(w.value)))
+      return true;
+    const setsVariable = (args) => args.some((a) => /^-[^-]*v/.test(a.value));
+    return readings(parse3(c)).some(({ args, name }) => name !== "" && (!KEEPS_POSITIONALS.has(name) || name === "printf" && setsVariable(args)));
+  });
+}
+function withPositionals(name, cmd, env, script, after, fill, appended, bound = after.length) {
+  const known = { ...env.known };
+  for (const key of [...DIGIT_PARAMETERS, "@", "*"])
+    delete known[key];
+  const first = name === "fish" ? 1 : 0;
+  const values = after.slice(0, Math.min(bound, DIGIT_PARAMETERS.length - first)).map((w) => fill(w.value));
+  if (bindable(name, cmd, env, script, values)) {
+    for (const [k, v] of values.entries())
+      known[DIGIT_PARAMETERS[k + first]] = v;
+    const oneWord = after.length === 2 - first;
+    if (oneWord && !appended)
+      known["@"] = known["*"] = known["1"];
+  }
+  return { ...subshell(env), known };
 }
 var known = (script) => script.value.replaceAll(UNKNOWN, `
 `);
@@ -8718,7 +8810,7 @@ async function record2(cmd, name, args, env) {
   for (const r of cmd.redirects) {
     if (r.op !== ">" && r.op !== ">>" && r.op !== ">|")
       continue;
-    const path = r.target && pathOf(r.target, env);
+    const path = r.target && pathOf(env.hold?.(r.target, cmd, env) ?? r.target, env);
     if (!path)
       continue;
     const stdout = r.fd === "" || r.fd === "1" || r.fd === "&";
@@ -8730,7 +8822,7 @@ async function record2(cmd, name, args, env) {
   const input = await stdinOf(cmd, env);
   const append = args.some((a) => a.value === "-a" || a.value === "--append");
   for (const a of args) {
-    const path = a.value.startsWith("-") ? undefined : pathOf(a, env);
+    const path = a.value.startsWith("-") ? undefined : pathOf(env.hold?.(a, cmd, env) ?? a, env);
     if (path)
       env.files.set(path, held2(append ? join4([await existing(path, env), input]) : input));
   }
@@ -8773,8 +8865,12 @@ async function outputOf(cmd, env) {
   const hidden = values.find((v) => v.unknown);
   if (hidden)
     return hidden;
-  if (name === "printf")
-    return { value: printf(values.slice(values[0]?.value === "--" ? 1 : 0).map((v) => v.value)) };
+  if (name === "printf") {
+    const words = values.slice(values[0]?.value === "--" ? 1 : 0).map((v) => v.value);
+    if (/(?<!\\)(?:\\\\)*\\["'?]/.test(words[0] ?? ""))
+      return unknown("a printf format zsh and bash read apart");
+    return { value: printf(words) };
+  }
   let k = 0;
   while (k < values.length && /^-[neE]+$/.test(values[k].value))
     k++;
@@ -9553,11 +9649,11 @@ function heldVars(env, steady, raw) {
     if (key === "TMPDIR" || !held)
       continue;
     if (!text.unknown && !marked(text.value))
-      known[key] = text.value;
+      known[key] = tildeHome(text.value, "quoted" in text && text.quoted === true);
     else if ("raw" in text && typeof text.raw === "string") {
       const again = relexed(text.raw, known)?.value;
       if (again?.startsWith(`${key}=`))
-        known[key] = again.slice(key.length + 1);
+        known[key] = tildeHome(again.slice(key.length + 1));
     }
   }
   return known;
@@ -9983,7 +10079,7 @@ function packageScripts2(dir) {
   const found = new Map;
   for (let at = dir;; at = dirname2(at)) {
     try {
-      const { scripts } = JSON.parse(readFileSync3(join5(at, "package.json"), "utf8"));
+      const { scripts } = JSON.parse(readFileSync4(join5(at, "package.json"), "utf8"));
       for (const [name, command] of Object.entries(scripts ?? {}))
         if (!found.has(name) && typeof command === "string")
           found.set(name, { at, command });

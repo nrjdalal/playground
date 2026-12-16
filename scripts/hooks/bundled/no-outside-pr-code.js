@@ -44,7 +44,7 @@ var applyEnvAliases = (env = process.env) => {
 applyEnvAliases();
 
 // scripts/hooks/no-outside-pr-code.ts
-import { existsSync as existsSync3, lstatSync as lstatSync2, mkdirSync, readFileSync as readFileSync4, realpathSync as realpathSync3 } from "fs";
+import { existsSync as existsSync3, lstatSync as lstatSync2, mkdirSync, readFileSync as readFileSync5, realpathSync as realpathSync3 } from "fs";
 import { basename as basename3, dirname as dirname3, isAbsolute as isAbsolute4, join as join6, resolve as resolve4 } from "path";
 
 // packages/env/src/data-dir.ts
@@ -5100,7 +5100,7 @@ async function input(name, kind, deadline = DEADLINE) {
 }
 
 // scripts/hooks/no-main-checkout.ts
-import { existsSync as existsSync2, readdirSync as readdirSync2, readFileSync as readFileSync3, realpathSync as realpathSync2 } from "fs";
+import { existsSync as existsSync2, readdirSync as readdirSync2, readFileSync as readFileSync4, realpathSync as realpathSync2 } from "fs";
 import { basename as basename2, dirname as dirname2, isAbsolute as isAbsolute3, join as join5, normalize, resolve as resolve3, sep } from "path";
 
 // packages/settings/src/live.ts
@@ -5118,6 +5118,7 @@ var liveSettings = defineSettings({
 });
 
 // scripts/hooks/role.ts
+import { readFileSync as readFileSync2 } from "fs";
 import { homedir as homedir2 } from "os";
 import { join as join3 } from "path";
 
@@ -5206,9 +5207,12 @@ function loadNames(environment = process.env) {
 }
 async function registryName(sessionId, environment = process.env) {
   const dir = join3(environment.CLAUDE_CONFIG_DIR || join3(homedir2(), ".claude"), "sessions");
-  for await (const file of new Bun.Glob("*.json").scan(dir)) {
+  for (const file of new Bun.Glob("*.json").scanSync(dir)) {
     try {
-      const entry = await Bun.file(join3(dir, file)).json();
+      const text = readFileSync2(join3(dir, file), "utf8");
+      if (!text.includes(sessionId) && !text.includes("\\"))
+        continue;
+      const entry = JSON.parse(text.replace(/^\uFEFF/, ""));
       if (entry.sessionId === sessionId && typeof entry.name === "string")
         return entry.name;
     } catch {}
@@ -5264,7 +5268,7 @@ async function sessionRole(environment, sessionId) {
 
 // scripts/hooks/shell.ts
 import { AsyncLocalStorage } from "async_hooks";
-import { lstatSync, readdirSync, readFileSync as readFileSync2, realpathSync, statSync } from "fs";
+import { lstatSync, readdirSync, readFileSync as readFileSync3, realpathSync, statSync } from "fs";
 import { homedir as homedir3 } from "os";
 import { basename, dirname, isAbsolute as isAbsolute2, resolve as resolve2 } from "path";
 var UNKNOWN = "\x00";
@@ -6177,12 +6181,14 @@ var UV_TAKES = new Set([
   "--with-editable",
   "--with-requirements"
 ]);
-function decode2(raw) {
+function decode2(raw, ansi = false) {
   return raw.replace(/\\(?:x([\da-fA-F]{1,2})|u([\da-fA-F]{1,4})|U([\da-fA-F]{1,8})|0?([0-7]{1,3})|([\s\S]))/g, (whole, hex, u4, u8, octal, other) => {
     tick();
     const point = hex || u4 || u8 ? Number.parseInt(hex ?? u4 ?? u8 ?? "", 16) : Number.parseInt(octal ?? "", 8);
     if (!Number.isNaN(point))
       return point <= 1114111 ? String.fromCodePoint(point) : whole;
+    if (!ansi && other && `"'?`.includes(other))
+      return whole;
     return ESCAPES[other ?? ""] ?? whole;
   });
 }
@@ -6722,7 +6728,7 @@ function ansi(lx) {
     i += src[i] === "\\" ? 2 : 1;
   const raw = src.slice(lx.i + 2, Math.min(i, src.length));
   lx.i = i + 1;
-  return { value: decode2(raw) };
+  return { value: decode2(raw, true) };
 }
 function dollar(lx, plain = false) {
   tick();
@@ -6765,7 +6771,7 @@ function dollar(lx, plain = false) {
   }
   if (/[\d@*#?$!-]/.test(next)) {
     lx.i += 2;
-    return /\d/.test(next) ? variable(next) : unknown("a shell variable");
+    return /\d/.test(next) || (next === "@" || next === "*") && lx.known[next] !== undefined ? variable(next) : unknown("a shell variable");
   }
   lx.i++;
   return { value: "$" };
@@ -7230,7 +7236,7 @@ function runsScript({ first, via }, env) {
 function packageScripts(path) {
   let text;
   try {
-    text = readFileSync2(path, "utf8");
+    text = readFileSync3(path, "utf8");
   } catch {
     return;
   }
@@ -8395,8 +8401,10 @@ function isFolder(path) {
 }
 var SHELL_TAKES = new Set(["-o", "+o", "--init-file", "--rcfile"]);
 var BASH_TAKES = new Set([...SHELL_TAKES, "-O", "+O"]);
+var ZSH_TAKES = new Set([...SHELL_TAKES, "--emulate"]);
+var takesOf = (shell) => shell === "bash" || shell === "sh" ? BASH_TAKES : shell === "zsh" ? ZSH_TAKES : SHELL_TAKES;
 function noExec(args, shell) {
-  const takes = shell === "bash" || shell === "sh" ? BASH_TAKES : SHELL_TAKES;
+  const takes = takesOf(shell);
   let set = false;
   for (const { value } of args) {
     if (/^[-+][A-Za-z]*[oO]/.test(value) || value.startsWith("--") && value !== "--")
@@ -8409,15 +8417,20 @@ function noExec(args, shell) {
   return set;
 }
 function shellOperand(args, shell) {
-  const takes = shell === "bash" || shell === "sh" ? BASH_TAKES : SHELL_TAKES;
+  const takes = takesOf(shell);
+  const valued = [...takes].filter((t) => t.length === 2).map((t) => t[1]);
   let inline = false;
   for (let k = 0;k < args.length; k++) {
     const v = args[k].value;
     if (takes.has(v))
       k++;
-    else if (/^[-+][A-Za-z0-9]+$/.test(v))
-      inline ||= v.startsWith("-") && v.includes("c");
-    else if (!v.startsWith("--"))
+    else if (/^[-+][A-Za-z0-9]+$/.test(v)) {
+      const at = [...v.slice(1)].findIndex((ch) => valued.includes(ch));
+      const flags = at < 0 ? v : v.slice(0, at + 1);
+      inline ||= v.startsWith("-") && flags.includes("c");
+      if (at === v.length - 2)
+        k++;
+    } else if (!v.startsWith("--"))
       return { inline, operand: args[k] };
   }
   return { inline };
@@ -8430,13 +8443,22 @@ async function shell(name, args, cmd, env, visit, builtins, xargs) {
     return;
   const { inline, operand } = shellOperand(args, name);
   if (operand && inline) {
-    const script = operand.value;
-    if (!xargs?.replace || !script.includes(xargs.replace))
-      return run(lexScript(script, env), subshell(env), visit, builtins);
+    const binds = binder(name, args);
+    const script = spelled(binds, operand.value);
+    const after = args.slice(args.indexOf(operand) + 1);
+    const { appends, replace } = xargs ?? {};
+    if (!replace || ![operand, ...after].some((w) => w.value.includes(replace))) {
+      const added = !!xargs && (!replace || !!appends);
+      const inner = withPositionals(binds, cmd, env, script, after, (value) => value, added);
+      return run(lexScript(script, inner), inner, visit, builtins);
+    }
+    const bound = !appends ? after.length : operand.value.includes(replace) ? 0 : after.findIndex((w) => w.value.includes(replace));
     const texts = new Set([...await xargsTexts(cmd, [xargs], env)].map((text) => text ?? UNKNOWN));
     for (const text of texts.size > 0 ? texts : [""]) {
-      const lexed = lexScript(filled(script, xargs.replace, text), env);
-      const verdict = await run(lexed, subshell(env), visit, builtins);
+      const body = filled(script, replace, text);
+      const inner = withPositionals(binds, cmd, env, body, after, (value) => filled(value, replace, text), !!appends, bound);
+      const lexed = lexScript(body, inner);
+      const verdict = await run(lexed, inner, visit, builtins);
       if (verdict)
         return verdict;
     }
@@ -8448,6 +8470,76 @@ async function shell(name, args, cmd, env, visit, builtins, xargs) {
     if (verdict)
       return verdict;
   }
+}
+var DIGIT_PARAMETERS = ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9"];
+var KEEPS_POSITIONALS = new Set([
+  "[",
+  "cat",
+  "cd",
+  "cp",
+  "echo",
+  "false",
+  "git",
+  "grep",
+  "head",
+  "ls",
+  "mkdir",
+  "mv",
+  "printf",
+  "pwd",
+  "rm",
+  "tail",
+  "tee",
+  "test",
+  "touch",
+  "true",
+  "wc"
+]);
+var NUMBERS_FROM_ZERO = new Set(["bash", "dash", "ksh", "sh", "zsh"]);
+var FISH_SPELLINGS = [
+  [/\$argv\[([1-9])\]/g, (_, n) => `\${${n}}`],
+  [/\$argv(?![\w[])/g, () => "$@"]
+];
+var binder = (name, args) => name !== "fish" || args[0]?.value === "-c" && !args.slice(2).some((w) => w.value.startsWith("-")) ? name : "";
+var spelled = (name, script) => name === "fish" ? FISH_SPELLINGS.reduce((text, [from, to]) => text.replace(from, (...m) => to(...m)), script) : script;
+function bindable(name, cmd, env, script, values) {
+  const known = { ...env.known };
+  for (const key of [...DIGIT_PARAMETERS, "@", "*"])
+    delete known[key];
+  const setsIFS = env.vars.has("IFS") || cmd.words.some((w) => /^IFS\+?=/.test(w.value));
+  return (NUMBERS_FROM_ZERO.has(name) || name === "fish") && !setsIFS && !script.includes(UNKNOWN) && !values.some((v) => SPLITS.test(v)) && !movesPositionals(script, { ...env, known });
+}
+var MOVING_ASSIGNMENT = /^(?:argv|BASH_ARGV0|\d+)(?:\[[^\]]*\])?\+?=/;
+var MAY_SET_POSITIONALS = /\$\{[\s|~=^]|\$\{[^}]*=|\bargv\b|BASH_ARGV|\bIFS\b|(?<!\$)(?<!\$\()\(/;
+var SPLITS = /[\s*?[{]/;
+function movesPositionals(script, env) {
+  if (MAY_SET_POSITIONALS.test(script.replace(/["'\\]/g, "")))
+    return true;
+  const all = (list) => list.flatMap((c) => [c, ...all(c.inner?.() ?? [])]);
+  return all(lexScript(script, env).commands).some((c) => {
+    const lead = c.words.find((w) => w.quoted || !RESERVED.has(w.value));
+    if (lead && !lead.quoted && lead.value === "function")
+      return true;
+    if (c.words.some((w) => MOVING_ASSIGNMENT.test(w.value)))
+      return true;
+    const setsVariable = (args) => args.some((a) => /^-[^-]*v/.test(a.value));
+    return readings(parse3(c)).some(({ args, name }) => name !== "" && (!KEEPS_POSITIONALS.has(name) || name === "printf" && setsVariable(args)));
+  });
+}
+function withPositionals(name, cmd, env, script, after, fill, appended, bound = after.length) {
+  const known = { ...env.known };
+  for (const key of [...DIGIT_PARAMETERS, "@", "*"])
+    delete known[key];
+  const first = name === "fish" ? 1 : 0;
+  const values = after.slice(0, Math.min(bound, DIGIT_PARAMETERS.length - first)).map((w) => fill(w.value));
+  if (bindable(name, cmd, env, script, values)) {
+    for (const [k, v] of values.entries())
+      known[DIGIT_PARAMETERS[k + first]] = v;
+    const oneWord = after.length === 2 - first;
+    if (oneWord && !appended)
+      known["@"] = known["*"] = known["1"];
+  }
+  return { ...subshell(env), known };
 }
 var known = (script) => script.value.replaceAll(UNKNOWN, `
 `);
@@ -8464,7 +8556,7 @@ async function record2(cmd, name, args, env) {
   for (const r of cmd.redirects) {
     if (r.op !== ">" && r.op !== ">>" && r.op !== ">|")
       continue;
-    const path = r.target && pathOf(r.target, env);
+    const path = r.target && pathOf(env.hold?.(r.target, cmd, env) ?? r.target, env);
     if (!path)
       continue;
     const stdout = r.fd === "" || r.fd === "1" || r.fd === "&";
@@ -8476,7 +8568,7 @@ async function record2(cmd, name, args, env) {
   const input = await stdinOf(cmd, env);
   const append = args.some((a) => a.value === "-a" || a.value === "--append");
   for (const a of args) {
-    const path = a.value.startsWith("-") ? undefined : pathOf(a, env);
+    const path = a.value.startsWith("-") ? undefined : pathOf(env.hold?.(a, cmd, env) ?? a, env);
     if (path)
       env.files.set(path, held2(append ? join4([await existing(path, env), input]) : input));
   }
@@ -8519,8 +8611,12 @@ async function outputOf(cmd, env) {
   const hidden = values.find((v) => v.unknown);
   if (hidden)
     return hidden;
-  if (name === "printf")
-    return { value: printf(values.slice(values[0]?.value === "--" ? 1 : 0).map((v) => v.value)) };
+  if (name === "printf") {
+    const words = values.slice(values[0]?.value === "--" ? 1 : 0).map((v) => v.value);
+    if (/(?<!\\)(?:\\\\)*\\["'?]/.test(words[0] ?? ""))
+      return unknown("a printf format zsh and bash read apart");
+    return { value: printf(words) };
+  }
   let k = 0;
   while (k < values.length && /^-[neE]+$/.test(values[k].value))
     k++;
@@ -8876,7 +8972,7 @@ var LEADS = new Set(["!", "coproc", "do", "elif", "else", "then", "time"]);
 // scripts/hooks/no-main-checkout.ts
 function mainCheckout(dir) {
   try {
-    const gitdir = /^gitdir: (.+)$/m.exec(readFileSync3(join5(dir, ".git"), "utf8"))?.[1];
+    const gitdir = /^gitdir: (.+)$/m.exec(readFileSync4(join5(dir, ".git"), "utf8"))?.[1];
     const main = gitdir && /^(.+)\/\.git\/worktrees\/[^/]+$/.exec(resolve3(dir, gitdir.trim()))?.[1];
     if (main)
       return main;
@@ -9166,7 +9262,16 @@ var STATE_READS = new Set(["checks", "delta", "fresh", "pr", "scan", "touched-te
 var SED_ADDRESS = String.raw`(?:\d+|\$|/(?:[^/\\]|\\.)*/)`;
 var SED_PRINT = new RegExp(`^${SED_ADDRESS}(?:,${SED_ADDRESS})?p$`);
 var SED_SUBSTITUTE = /^s\/(?:[^/\\]|\\.)*\/(?:[^/\\]|\\.)*\/[gIp\d]*$/;
-var PLAYGROUND_READS = new Set(["ext score", "ext search", "ext show", "ext which", "rules"]);
+var PLAYGROUND_READS = new Set([
+  "ask get",
+  "ext diff",
+  "ext score",
+  "ext search",
+  "ext show",
+  "ext which",
+  "ext why",
+  "rules"
+]);
 var FIND_ACTIONS = new Set([
   "-delete",
   "-exec",
@@ -9182,10 +9287,12 @@ var DEVICES = new Set(["/dev/null", "/dev/stderr", "/dev/stdout"]);
 var UNIQ_VALUED = new Set(["--check-chars", "--skip-chars", "--skip-fields", "-f", "-s", "-w"]);
 var writer = ({ op, target }) => [">", ">>", ">|", "<>"].includes(op) || op === ">&" && !/^(?:\d+|-)$/.test(target?.value ?? "");
 var GITHUB_URL = /^(?:https:\/\/github\.com\/|git@github\.com:)[\w.-]+\/[\w.-]+?(?:\.git)?$/;
-var unread = (repo, n) => `GitHub did not answer for ${repo}#${n}, so the hook counts it as an outside author's PR until a read of it succeeds. It reads again on the first call once the github rule's poll interval (github.pollMinutes, 5 minutes by default) has passed since the failed read.`;
+var unread = (what, again = "It reads again on the first call once the github rule's poll interval (github.pollMinutes, 5 minutes by default) has passed since the failed read.") => `GitHub did not answer for ${what}, so the hook counts the PR as an outside author's until a read of it succeeds. ${again}`;
+var READ_INSTEAD = "Read the PR instead: the Read, Grep and Glob tools, gh pr diff, git diff and git show <rev> in the clone, and move a clone with no node_modules (a fresh one, never an installed one, whose git hooks would run) with git fetch and git checkout --detach. Score on the PR's own GitHub checks, and say in the verdict that its code was read, not run.";
 var REASONS = {
+  foreign: `it serves the gh account's own PR, but a commit on it is one GitHub attributes to another login, whose tests, scripts and installs would run that login's code on this machine. ${READ_INSTEAD}`,
   none: "its roster row names no PR, so the hook cannot rule out an outside author's code. A row written before spawn.sh required a checker's --pr <pull url> has none; its worker or lead names the PR it serves from the main checkout: bun scripts/roster.ts set <this session's name> pr=<pull url>. An extension item's reviewer has no PR and stays in read mode: read each revision with playground ext show <scope> <kind> <key> --rev <sha> piped into jq (.content.files, .content.body), and say in the verdict that the item was read, not run.",
-  outside: "it serves an outside author's PR, whose tests, scripts and installs run that author's code on this machine. Read the PR instead: the Read, Grep and Glob tools, gh pr diff, git diff and git show <rev> in the clone, and move a clone with no node_modules (a fresh one, never an installed one, whose git hooks would run) with git fetch and git checkout --detach. Score on the PR's own GitHub checks, and say in the verdict that its code was read, not run."
+  outside: `it serves an outside author's PR, whose tests, scripts and installs run that author's code on this machine. ${READ_INSTEAD}`
 };
 function real(path) {
   try {
@@ -9323,7 +9430,7 @@ async function inspect(command, directory, environment, lookup, own = []) {
     return path !== undefined && DEVICES.has(path) || ownTarget(r.target, here);
   });
   const permitted = (cmd, parsed, here) => {
-    const { args, first, local, name } = parsed;
+    const { args, first, local, name, xargs } = parsed;
     if (name === "")
       return args.length === 0 && [...local.keys()].every((key) => !(key in environment));
     if (marked(name) || local.size > 0)
@@ -9377,26 +9484,15 @@ async function inspect(command, directory, environment, lookup, own = []) {
     if (name === "playground") {
       if (words[1] === "rm")
         reshapes = true;
-      return (PLAYGROUND_READS.has(words[1]) || PLAYGROUND_READS.has(words.slice(1, 3).join(" ")) || words[1] === "rm" && args.length > 1 && args.slice(1).every((a) => !a.value.startsWith("-") && ownPath(a, here))) && here.cwd !== undefined && (!lookup.holds(here.cwd, "bunfig.toml") || inMain(here.cwd));
+      return (PLAYGROUND_READS.has(words[1]) || PLAYGROUND_READS.has(words.slice(1, 3).join(" ")) && (words[1] !== "ask" || !xargs && words.length === 4 && /^#?\w[\w-]*$/.test(words[3])) || words[1] === "rm" && args.length > 1 && args.slice(1).every((a) => !a.value.startsWith("-") && ownPath(a, here))) && here.cwd !== undefined && (!lookup.holds(here.cwd, "bunfig.toml") || inMain(here.cwd));
     }
     if (name === "gh") {
       const [group, ...rest] = words.slice(1);
       const checkout = group === "pr" && rest.some((w) => w === "checkout" || w === "co") || group === "issue" && rest.includes("develop");
       if (group === "repo" && rest.some((w) => w === "clone" || w === "fork"))
         reshapes = true;
-      if (group === "run" && rest.includes("download")) {
-        const folders = args.flatMap((a, i) => {
-          if (a.value === "-D" || a.value === "--dir")
-            return args[i + 1] ? [args[i + 1]] : [a];
-          if (a.value.startsWith("--dir="))
-            return [slice(a, 6)];
-          return a.value.startsWith("-D") ? [slice(a, a.value.startsWith("-D=") ? 3 : 2)] : [];
-        });
-        const into = folders.length > 0 ? folders : [{ value: "." }];
-        if (!into.every((folder) => ownTarget(folder, here)))
-          return false;
-      }
-      return GH2.has(group) && !checkout && !words.includes("--");
+      const unpacks = group === "run" && rest.includes("download");
+      return GH2.has(group) && !checkout && !unpacks && !words.includes("--");
     }
     if (INTERPRETERS.has(name) && args[0] && !args[0].value.startsWith("-")) {
       const script = pathOf(args[0], here);
@@ -9439,9 +9535,24 @@ async function readMode(sessionId, lookup) {
   for (const { number, repo } of prs) {
     const pr = await lookup.author(repo, number);
     if (!pr)
-      return unread(repo, number);
-    if (pr.ownerType === "User" && pr.author.toLowerCase() !== pr.owner.toLowerCase())
+      return unread(`${repo}#${number}`);
+    if (pr.ownerType !== "User" || pr.author.toLowerCase() === pr.owner.toLowerCase())
+      continue;
+    const account = await lookup.account(repo);
+    if (!account)
+      return unread(`the gh account's push on ${repo}`);
+    const ours = (login) => login?.toLowerCase() === account.login.toLowerCase();
+    if (!account.push || !ours(pr.author))
       return REASONS.outside;
+    const head = await lookup.head(repo, number);
+    if (!head)
+      return unread(`${repo}#${number}'s head through git ls-remote`, "It reads the head again on the next call.");
+    const commits = await lookup.commits(repo, number, head);
+    if (!commits)
+      return unread(`${repo}#${number}'s commits at its head, or listed 250, the most it lists`);
+    const own = ({ author, committer }) => ours(author) && (ours(committer) || committer === "web-flow");
+    if (!commits.every(own))
+      return REASONS.foreign;
   }
 }
 async function check(raw, environment = process.env, lookup = live(environment)) {
@@ -9497,23 +9608,44 @@ async function check(raw, environment = process.env, lookup = live(environment))
     return;
   return `no-outside-pr-code hook keeps this reviewer or tester in read mode, which runs only reads, git's fetch, clone and detached checkout, gh, and a skill's scripts the main checkout tracks unchanged, and writes a file only into a folder already in its own scratch or scratchpad (make the folder in one call, then write in the next), outside any git folder: ${why}`;
 }
-async function output(argv) {
-  const child = Bun.spawn(argv, { stderr: "pipe", stdout: "pipe" });
-  const timer = setTimeout(() => child.kill(), 5000);
-  try {
+async function output(argv, timeoutMs = 5000, env) {
+  const child = Bun.spawn(argv, { env, stderr: "pipe", stdout: "pipe" });
+  let timer;
+  const late = new Promise((done) => {
+    timer = setTimeout(() => {
+      child.kill();
+      done({ error: `timed out after ${timeoutMs} ms` });
+    }, timeoutMs);
+  });
+  const read = (async () => {
     const [text, error] = await Promise.all([
       new Response(child.stdout).text(),
       new Response(child.stderr).text()
     ]);
     return await child.exited === 0 ? { error, text: text.trim() } : { error };
+  })();
+  try {
+    return await Promise.race([read, late]);
   } finally {
     clearTimeout(timer);
   }
 }
+var HEAD_TIMEOUT_MS = 3000;
+async function ghText(argv) {
+  const once = await output(argv);
+  if (once.text !== undefined || /HTTP 4\d\d/.test(once.error))
+    return once.text;
+  return (await Bun.sleep(1000).then(() => output(argv))).text;
+}
 var isPr = (read) => typeof read === "object" && read !== null && ["author", "owner", "ownerType"].every((key) => typeof read[key] === "string");
+var areCommits = (read) => Array.isArray(read) && read.every((row) => typeof row === "object" && row !== null && ["author", "committer"].every((key) => {
+  const login = row[key];
+  return login === null || typeof login === "string";
+}));
+var isAccount = (read) => typeof read === "object" && read !== null && typeof read.login === "string" && typeof read.push === "boolean";
 var firstLine = (script) => {
   try {
-    return readFileSync4(script, "utf8").split(`
+    return readFileSync5(script, "utf8").split(`
 `, 1)[0];
   } catch {
     return;
@@ -9565,7 +9697,30 @@ function live(environment) {
     const settings = read?.settings ?? { schemaVersion: 1, values: {} };
     return ruleSettings.get(settings, "github.pollMinutes") * 60000;
   };
+  const keptFor = async (file, valid, read, stamp) => {
+    try {
+      const kept = await Bun.file(file).json();
+      const recent = async (at) => typeof at === "number" && Date.now() - at < await pollMs();
+      const fresh = stamp === undefined ? await recent(kept.readAt ?? kept.failedAt) : kept.stamp === stamp && (kept.readAt !== undefined || await recent(kept.failedAt));
+      if (fresh)
+        return valid(kept.value) ? kept.value : undefined;
+    } catch {}
+    let value;
+    try {
+      value = await read();
+    } catch {}
+    try {
+      mkdirSync(cache, { recursive: true });
+      await Bun.write(file, JSON.stringify(value === undefined ? { failedAt: Date.now(), stamp } : { readAt: Date.now(), stamp, value }));
+    } catch {}
+    return value;
+  };
   return {
+    account: (repo) => keptFor(join6(cache, `${repo.replace("/", "__")}__account.json`), isAccount, async () => {
+      const login = await ghText(["gh", "api", "user", "--jq", ".login"]);
+      const push = await ghText(["gh", "api", `repos/${repo}`, "--jq", ".permissions.push"]);
+      return login && (push === "true" || push === "false") ? { login, push: push === "true" } : undefined;
+    }),
     author: async (repo, pr) => {
       const file = join6(cache, `${repo.replace("/", "__")}__${pr}.json`);
       try {
@@ -9576,9 +9731,7 @@ function live(environment) {
           return;
       } catch {}
       const jq = "{author: .user.login, owner: .base.repo.owner.login, ownerType: .base.repo.owner.type}";
-      const argv = ["gh", "api", `repos/${repo}/pulls/${pr}`, "--jq", jq];
-      const once = await output(argv);
-      const text = once.text ?? (/HTTP 4\d\d/.test(once.error) ? undefined : (await Bun.sleep(1000).then(() => output(argv))).text);
+      const text = await ghText(["gh", "api", `repos/${repo}/pulls/${pr}`, "--jq", jq]);
       let read;
       try {
         read = text ? JSON.parse(text) : undefined;
@@ -9588,6 +9741,28 @@ function live(environment) {
         await Bun.write(file, JSON.stringify(isPr(read) ? read : { failedAt: Date.now() }));
       } catch {}
       return isPr(read) ? read : undefined;
+    },
+    commits: (repo, pr, head) => keptFor(join6(cache, `${repo.replace("/", "__")}__${pr}__commits.json`), areCommits, async () => {
+      const jq = ".[] | {author: .author.login, committer: .committer.login, sha: .sha}";
+      const url = `repos/${repo}/pulls/${pr}/commits?per_page=100`;
+      const text = await ghText(["gh", "api", "--paginate", url, "--jq", jq]);
+      const rows = text?.split(`
+`).map((line) => JSON.parse(line));
+      if (!areCommits(rows) || rows.length === 0 || rows.length >= 250)
+        return;
+      if (rows.at(-1).sha !== head)
+        return;
+      return rows.map(({ author, committer }) => ({ author, committer }));
+    }, head),
+    head: async (repo, pr) => {
+      const url = `https://github.com/${repo}`;
+      const argv = ["git", "ls-remote", url, `refs/pull/${pr}/head`];
+      const { text } = await output(argv, HEAD_TIMEOUT_MS, {
+        ...environment,
+        GIT_TERMINAL_PROMPT: "0"
+      }).catch(() => ({ text: undefined }));
+      const sha = text?.split(/\s/)[0];
+      return sha && /^[0-9a-f]{40}$/.test(sha) ? sha : undefined;
     },
     holds: (folder, entry) => existsSync3(join6(folder, entry)),
     main: mainCheckout(process.cwd()),
@@ -9628,6 +9803,7 @@ if (import.meta.main) {
   }
 }
 export {
+  HEAD_TIMEOUT_MS,
   check,
   inspect,
   live,

@@ -17,8 +17,12 @@ import { MARKER, makeScratch } from "@packages/safe-delete"
 
 import { BOX_ENV_KEYS, boxEnv } from "./box-env"
 
-// The test sandbox's parallel pass deadline, which test-sandbox.ts takes unless TEST_PARALLEL_DEADLINE_MS sets its own, and code-review-loop's state.ts holds in seconds for a pytest run's session timeout.
+// The test sandbox's parallel pass deadline on an idle machine, which test-sandbox.ts grows by load (loadScaled) unless TEST_PARALLEL_DEADLINE_MS sets its own, and code-review-loop's state.ts holds in seconds for a pytest run's session timeout.
 export const TEST_DEADLINE_MS = 20 * 60_000
+
+// A deadline grown by load5 over the cores and never shrunk, since a loaded machine runs every file slower (PG-3390: at load5 43 to 54 on 15 cores a 1200 s pass ran 35 to 76 of 179 files)
+export const loadScaled = (ms: number, load5: number, cores: number): number =>
+  Math.round(ms * Math.max(1, load5 / cores))
 
 // The caller's variables a test or check still reads: the suite's own switches, Docker's socket and the URLs `test:e2e` passes; every other one, the live state an absolute path names included, stays out
 export const SANDBOX_KEYS: readonly string[] = [

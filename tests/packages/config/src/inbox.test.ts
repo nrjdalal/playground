@@ -178,10 +178,18 @@ describe("orderInboxItems", () => {
     ).toEqual([2, 3, 4, 1])
   })
 
-  test("pinned cards order by their rank's code point, not the order they came in", () => {
+  test("pinned at the same time, pinned cards order by their rank's code point, not the order they came in", () => {
     expect(
       refs(orderInboxItems([card(1, "2020", "c"), card(2, "2020", "a"), card(3, "2020", "b")])),
     ).toEqual([2, 3, 1])
+  })
+
+  test("two pins put the newest on top, and an unpinned card with a rank sits below them (PG-3362)", () => {
+    const early = "2026-12-08T09:00:00.000Z"
+    const late = "2026-12-08T10:00:00.000Z"
+    expect(
+      refs(orderInboxItems([card(5, null, "a"), card(1, early), card(4), card(2, late)])),
+    ).toEqual([2, 1, 4, 5])
   })
 
   test("unpinned, unranked cards keep today's order as given, whatever their refs", () => {

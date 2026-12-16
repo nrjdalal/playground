@@ -8,13 +8,13 @@ import {
   statSync,
   writeFileSync,
 } from "node:fs"
-import { availableParallelism, constants } from "node:os"
+import { availableParallelism, constants, loadavg } from "node:os"
 import { basename, isAbsolute, join, relative } from "node:path"
 
 import { removeScratch } from "@packages/safe-delete"
 
 import { CLOCK_EXEMPT, clockExempt } from "./clock-exempt"
-import { sandbox, TEST_DEADLINE_MS } from "./sandbox"
+import { loadScaled, sandbox, TEST_DEADLINE_MS } from "./sandbox"
 import { py } from "./test-skills"
 import { isMainCheckout, prebuildTests } from "./verify/prebuild"
 
@@ -38,7 +38,10 @@ const dropScratch = () => {
 const ahead = Boolean(process.env.CLOCK_AHEAD_DAYS)
 const clock = ahead ? [`--preload=${join(import.meta.dir, "../../../tests/clock-ahead.ts")}`] : []
 // bun's own test timeout cannot stop a test blocked in sync code (a spawnSync that never returns held a worker 29 minutes once), so the parallel pass has a deadline: each worker marks the file it holds through a preload that runs once per test file, and a pass past the deadline is killed as a group and fails naming the files still marked
-const DEADLINE_MS = Number(process.env.TEST_PARALLEL_DEADLINE_MS) || TEST_DEADLINE_MS
+// the default grows by load5 over the cores, read once here as the run starts; a deadline TEST_PARALLEL_DEADLINE_MS sets stays as set, since GitHub's shards and the runner box each hold theirs inside an outer job timeout
+const DEADLINE_MS =
+  Number(process.env.TEST_PARALLEL_DEADLINE_MS) ||
+  loadScaled(TEST_DEADLINE_MS, loadavg()[1] ?? 0, availableParallelism())
 const running = join(scratch, "running")
 mkdirSync(running)
 // every file a worker starts, one line each, so a deadline counts the files that ran and the ones that never started (PG-3254: a list of 867 cut at about 186 read as 867 run)

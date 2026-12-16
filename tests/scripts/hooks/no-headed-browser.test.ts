@@ -1,0 +1,241 @@
+import { describe, expect, test } from "bun:test"
+
+import { check } from "../../../scripts/hooks/no-headed-browser"
+
+const HOME = "/nonexistent-home"
+
+const bash = (command: string, environment: Record<string, string> = {}) =>
+  check(
+    JSON.stringify({
+      cwd: "/tmp",
+      hook_event_name: "PreToolUse",
+      tool_input: { command },
+      tool_name: "Bash",
+    }),
+    { HOME, ...environment },
+  )
+
+const HEADED = "it opens a headed browser window"
+const UNREAD = "it cannot read"
+const EXTENSION = 'an extension session with no "--headless=new" in its last --args'
+
+// Each refused form, fed to check() as data alone, with the words its reason names.
+const REFUSED: [string, string, string][] = [
+  ["agent-browser --headed open https://example.com", HEADED, "(--headed)"],
+  ["agent-browser open --headed https://example.com", HEADED, "(--headed)"],
+  ["agent-browser --headed true open https://example.com", HEADED, "(--headed)"],
+  ["agent-browser --headed=true open https://example.com", HEADED, "(--headed=true)"],
+  [
+    "AGENT_BROWSER_HEADED=1 agent-browser open https://example.com",
+    HEADED,
+    "AGENT_BROWSER_HEADED=1",
+  ],
+  [
+    "AGENT_BROWSER_HEADED=true agent-browser open https://example.com",
+    HEADED,
+    "AGENT_BROWSER_HEADED=true",
+  ],
+  [
+    "AGENT_BROWSER_HEADED=yes agent-browser open https://example.com",
+    HEADED,
+    "AGENT_BROWSER_HEADED=yes",
+  ],
+  [
+    "env AGENT_BROWSER_HEADED=1 agent-browser open https://example.com",
+    HEADED,
+    "AGENT_BROWSER_HEADED=1",
+  ],
+  [
+    "export AGENT_BROWSER_HEADED=1; agent-browser open https://example.com",
+    HEADED,
+    "AGENT_BROWSER_HEADED=1",
+  ],
+  [
+    "export AGENT_BROWSER_HEADED=1 && agent-browser open https://example.com",
+    HEADED,
+    "AGENT_BROWSER_HEADED=1",
+  ],
+  ["npx agent-browser --headed open https://example.com", HEADED, "(--headed)"],
+  ["npx -y agent-browser@0.43.0 --headed open https://example.com", HEADED, "(--headed)"],
+  ["bunx agent-browser --headed open https://example.com", HEADED, "(--headed)"],
+  // agent-browser lowercases AGENT_BROWSER_HEADED and never trims it, so a padded off value is headed (flags.rs env_var_is_truthy, v0.43.0)
+  [
+    'AGENT_BROWSER_HEADED=" 0" agent-browser open https://example.com',
+    HEADED,
+    "AGENT_BROWSER_HEADED= 0",
+  ],
+  [
+    'AGENT_BROWSER_HEADED="false " agent-browser open https://example.com',
+    HEADED,
+    "AGENT_BROWSER_HEADED=false ",
+  ],
+  [
+    "AGENT_BROWSER_HEADED=$'0\\n' agent-browser open https://example.com",
+    HEADED,
+    "AGENT_BROWSER_HEADED=0",
+  ],
+  [
+    "AGENT_BROWSER_HEADED=' ' agent-browser open https://example.com",
+    HEADED,
+    "AGENT_BROWSER_HEADED= ",
+  ],
+  // agent-browser splits --args on a comma only before spaces or tabs and --, so another blank there keeps one launch arg (flags.rs split_launch_args, v0.43.0)
+  [
+    "agent-browser --extension /tmp/ext --args $'--mute-audio,\\v--headless=new' open about:blank",
+    HEADED,
+    EXTENSION,
+  ],
+  [
+    "agent-browser --extension /tmp/ext --args $'--mute-audio,\\f--headless=new' open about:blank",
+    HEADED,
+    EXTENSION,
+  ],
+  [
+    'agent-browser --extension /tmp/ext --args "--mute-audio,\u00a0--headless=new" open about:blank',
+    HEADED,
+    EXTENSION,
+  ],
+  [
+    "AGENT_BROWSER_EXTENSIONS=/tmp/ext AGENT_BROWSER_ARGS=$'--mute-audio,\\v--headless=new' agent-browser open about:blank",
+    HEADED,
+    EXTENSION,
+  ],
+  ["playwright test --headed", HEADED, "(--headed)"],
+  ["npx playwright test --headed", HEADED, "(--headed)"],
+  ["bunx playwright test tests/e2e --headed", HEADED, "(--headed)"],
+  ["bun x playwright test --headed", HEADED, "(--headed)"],
+  ["find . -name x -exec agent-browser --headed open {} \\;", HEADED, "(--headed)"],
+  ["find . -execdir agent-browser --headed open {} +", HEADED, "(--headed)"],
+  ["find . -ok playwright test --headed {} \\;", HEADED, "(--headed)"],
+  ["find . -okdir agent-browser --extension /tmp/ext open {} \\;", HEADED, EXTENSION],
+  [
+    "AGENT_BROWSER_HEADED=1 find . -exec agent-browser open {} \\;",
+    HEADED,
+    "AGENT_BROWSER_HEADED=1",
+  ],
+  [
+    "AGENT_BROWSER_HEADED=1 ~/.playground/ops/run-slot.sh me -- agent-browser open https://example.com",
+    HEADED,
+    "AGENT_BROWSER_HEADED=1",
+  ],
+  ["/usr/local/bin/agent-browser --headed open https://example.com", HEADED, "(--headed)"],
+  ["bash -c 'agent-browser --headed open https://example.com'", HEADED, "(--headed)"],
+  ['sh -c "agent-browser --headed open https://example.com"', HEADED, "(--headed)"],
+  ["eval 'agent-browser --headed open https://example.com'", HEADED, "(--headed)"],
+  [
+    "~/.playground/ops/run-slot.sh me -- agent-browser --headed open https://example.com",
+    HEADED,
+    "(--headed)",
+  ],
+  ["agent-browser --extension /tmp/ext open about:blank", HEADED, EXTENSION],
+  ["agent-browser --extension=/tmp/ext open about:blank", HEADED, EXTENSION],
+  ["agent-browser --extension /tmp/ext --args --mute-audio open about:blank", HEADED, EXTENSION],
+  [
+    'agent-browser --extension /tmp/ext --args "--headless=new" --args "--mute-audio" open about:blank',
+    HEADED,
+    EXTENSION,
+  ],
+  ["AGENT_BROWSER_EXTENSIONS=/tmp/ext agent-browser open about:blank", HEADED, EXTENSION],
+  // a variable the line sets once at its top level reads as its value (steady.ts)
+  ["F=--headed; agent-browser $F open https://example.com", HEADED, "(--headed)"],
+  [
+    'A=--mute-audio; agent-browser --extension /tmp/ext --args "$A" open about:blank',
+    HEADED,
+    EXTENSION,
+  ],
+  ["S=--headed; find . -exec agent-browser $S open {} \\;", HEADED, "(--headed)"],
+  [
+    "for s in a b; do agent-browser --session $s open https://example.com; done",
+    UNREAD,
+    "a word built from",
+  ],
+  ["agent-browser $FLAG open https://example.com", UNREAD, "a word built from"],
+  ['agent-browser "$(echo --headed)" open https://example.com', UNREAD, "a word built from"],
+  [
+    "X=$(cat f); AGENT_BROWSER_HEADED=$X agent-browser open https://example.com",
+    UNREAD,
+    "AGENT_BROWSER_HEADED",
+  ],
+  ["echo --headed | xargs agent-browser open", UNREAD, "the words xargs appends"],
+  ["$B --headed open https://example.com # agent-browser", UNREAD, "the program it runs"],
+]
+
+// The headless forms and the calls that only name agent-browser, each of which runs.
+const PASSES = [
+  "agent-browser open https://example.com",
+  "agent-browser --session me open http://x.localhost",
+  "agent-browser --session me close",
+  'agent-browser --extension /tmp/ext --args "--window-size=1280,720,--headless=new" open about:blank',
+  "S=me; agent-browser --session $S open https://example.com",
+  'S=/tmp/shots; agent-browser screenshot "$S/before.png"',
+  'A=--headless=new; agent-browser --extension /tmp/ext --args "$A" open about:blank',
+  "playwright test",
+  "find . -name '*.png' -exec ls {} \\;",
+  "find . -name '*.html' -exec agent-browser open {} \\;",
+  "npx playwright test tests/e2e",
+  "agent-browser screenshot $HOME/shot.png",
+  "agent-browser --headed false open https://example.com",
+  "agent-browser --headed=false open https://example.com",
+  "AGENT_BROWSER_HEADED=0 agent-browser open https://example.com",
+  "AGENT_BROWSER_HEADED=false agent-browser open https://example.com",
+  "AGENT_BROWSER_HEADED= agent-browser open https://example.com",
+  'agent-browser --session me --extension /tmp/ext --args "--headless=new" open about:blank',
+  'agent-browser --extension /tmp/ext --args "--headless=new,--mute-audio" open about:blank',
+  "AGENT_BROWSER_EXTENSIONS=/tmp/ext AGENT_BROWSER_ARGS=--headless=new agent-browser open about:blank",
+  'git commit -m "agent-browser --headed is refused"',
+  "gh pr comment 1 --body 'agent-browser --headed is refused'",
+  "ls -la",
+]
+
+describe("no-headed-browser", () => {
+  test.each(REFUSED)("refuses %s", async (command, kind, names) => {
+    const reason = await bash(command)
+    expect(reason).toContain(kind)
+    expect(reason).toContain(names)
+  })
+
+  test("its reason names the owner's route and the headless fix", async () => {
+    const reason = await bash("agent-browser --headed open https://example.com")
+    expect(reason).toContain("tell your lead, who asks the owner with an Inbox decision")
+    expect(reason).toContain("with the ! prefix")
+    expect(reason).toContain('--args "--headless=new"')
+  })
+
+  test.each(PASSES)("passes %s", async (command) => {
+    expect(await bash(command)).toBeUndefined()
+  })
+
+  test("refuses every agent-browser call while the session's own environment sets AGENT_BROWSER_HEADED", async () => {
+    const reason = await bash("agent-browser open https://example.com", {
+      AGENT_BROWSER_HEADED: "1",
+    })
+    expect(reason).toContain("AGENT_BROWSER_HEADED=1")
+  })
+
+  test("refuses an inherited AGENT_BROWSER_HEADED padded around an off value", async () => {
+    const reason = await bash("agent-browser open https://example.com", {
+      AGENT_BROWSER_HEADED: " 0",
+    })
+    expect(reason).toContain("AGENT_BROWSER_HEADED= 0")
+  })
+
+  test("passes a call that empties an inherited AGENT_BROWSER_HEADED", async () => {
+    const reason = await bash("AGENT_BROWSER_HEADED= agent-browser open https://example.com", {
+      AGENT_BROWSER_HEADED: "1",
+    })
+    expect(reason).toBeUndefined()
+  })
+
+  test("passes an inherited AGENT_BROWSER_HEADED=0", async () => {
+    expect(
+      await bash("agent-browser open https://example.com", { AGENT_BROWSER_HEADED: "0" }),
+    ).toBeUndefined()
+  })
+
+  test("passes a call that is not Bash, or holds no command", async () => {
+    expect(
+      await check(JSON.stringify({ tool_input: { file_path: "/x" }, tool_name: "Read" })),
+    ).toBeUndefined()
+    expect(await check("not json")).toBeUndefined()
+  })
+})

@@ -9,6 +9,7 @@ import {
   opened,
   others,
   placing,
+  RAN_ID,
   root,
   scratch,
   Session,
@@ -485,7 +486,7 @@ describe("under the gates it spawns", () => {
       "--no-focus",
     ])
     expect(launchAfterRm(r)).toContain(
-      "env PLAYGROUND_ROLE=reviewer claude --resume reviewer-brave-otter -n reviewer-brave-otter --model",
+      `env PLAYGROUND_ROLE=reviewer claude --resume ${RAN_ID} -n reviewer-brave-otter --model`,
     )
   })
 

@@ -28,6 +28,7 @@ import {
   check,
   dropPaths,
   type Entry,
+  findings,
   peerRecordArgv,
   type Places,
   readRecord,
@@ -96,6 +97,23 @@ describe("the daily check (PG-2538)", () => {
     const made = join(home, ".cache", "by-hand")
     writeFileSync(made, "")
     expect(await check(data, places())).toEqual([`misplaced: ${made}`])
+  })
+
+  test("a config temp file Claude Code left behind raises no finding, its config and near misses still do (PG-3495)", () => {
+    const named = [
+      "/Users/someone/.claude.json",
+      "/Users/someone/.claude.json.tmp.x.abc",
+      "/Users/someone/.claude.json.tmp.12345.ABCDEF",
+      "/Users/someone/.claude.json.tmp.12345.abcdef012345.bak",
+      "/Users/someone/x.claude.json.tmp.12345.abcdef012345",
+    ]
+    const now = {
+      known: [],
+      seen: ["/Users/someone/.claude.json.tmp.12345.abcdef012345", ...named],
+      unreadable: [],
+    }
+    const record = { baseline: [], entries: [], known: [] }
+    expect(findings(record, now, new Map(), [])).toEqual(named.map((path) => `misplaced: ${path}`))
   })
 
   test("a new path inside the factory's homes reads unrecorded, outside them misplaced", async () => {

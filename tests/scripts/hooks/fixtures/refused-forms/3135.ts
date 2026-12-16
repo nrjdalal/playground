@@ -273,6 +273,7 @@ export const groups: Group[] = [
 ]
 
 // An org's pull request fed through xargs runs, and so does a view.
+// #3437: an rg naming gh under xargs is refused, since rg may run it from its --pre or its config file.
 export const allowed = [
   "an org URL appended past -R",
   "an org URL appended past --repo",
@@ -299,9 +300,7 @@ export const allowed = [
   "an org merge through run-slot's env -u gh",
   "an org URL appended through run-slot's env -u gh",
   "a grep for gh after its --",
-  "an rg for gh after its --",
   "a grep for gh over the tracked files",
-  "an rg for gh over an unread list",
   "a wc naming gh over an unread list",
   "a grep for gh in place of -I's string",
   "gh's version under an unread input",

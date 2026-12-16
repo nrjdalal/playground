@@ -759,7 +759,7 @@ const AFTER_BOOT = [
   "skipped i-worker: its roster row reads ended",
   "skipped j-worker: its roster row reads parked",
   "skipped k-worker: its exec line does not parse",
-  "waiting g-worker: the usage gate holds it: the 5-hour window is at 90% (usage.json five_hour.used_percentage), 90 is its cap",
+  "waiting g-worker: the usage gate holds it: the 5-hour window is at 100% (usage.json five_hour.used_percentage), 100 is its limit",
   ...["d", "e", "f"].map(
     (id) =>
       `waiting ${id}-worker: the load gate holds it: max(load1, load5) is 17.23 and 10 started in the last 5 minutes. Wait for it to fall, or close a session that is done, and run it again.`,

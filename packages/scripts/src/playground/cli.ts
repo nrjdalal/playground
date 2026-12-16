@@ -413,7 +413,18 @@ const add = async (args: string[]): Promise<number> => {
   const models = modelSettings.get(policy.settings!, "models.claude")
   const command = addCommand(args, briefExists, pickName, models)
   if ("error" in command) fail(command.error)
-  const { argv, started } = command as { argv: string[]; started: string }
+  const { started } = command as { argv: string[]; started: string }
+  let { argv } = command as { argv: string[] }
+  // a worker builds in a worktree of its own, which spawn.sh refuses to start it without
+  if (argv[0] === "worker") {
+    const [{ mainCheckout }, { workerArgv }] = await Promise.all([
+      import("../main-checkout"),
+      import("./worker-tree"),
+    ])
+    const made = workerArgv(argv, mainCheckout(REPO))
+    if ("error" in made) fail(made.error)
+    argv = (made as { argv: string[] }).argv
+  }
   const result = await runSpawn(SPAWN, argv, HOME_DATA)
   if (result.code !== 0) {
     console.error(result.message)
@@ -474,6 +485,13 @@ const sendTo = async ([to, ...words]: string[]): Promise<number> => {
   return 0
 }
 
+// playground hosts: a worktree's own stack URLs by its path, from any folder (hosts.ts), loaded only for this command.
+const hostsFor = async (words: string[]): Promise<number> => {
+  const { code, out } = (await import("./hosts")).hostsCli(words)
+  ;(code === 0 ? console.log : console.error)(out)
+  return code
+}
+
 // playground ci-wait: blocks until the PR's required checks exist at its head and conclude (ci-wait.ts), loaded only for this command.
 const ciWaitFor = async (words: string[]): Promise<number> => {
   const { machineGh, runCiWait } = await import("./ci-wait")
@@ -488,10 +506,12 @@ const ciWaitFor = async (words: string[]): Promise<number> => {
   })
 }
 
-// playground focus's reads and writes: the data folder, held-prs.json, the clock and this checkout's run-slot.sh, loaded only for this command.
+// playground focus's reads and writes: the caller's name, the data folder, held-prs.json, the clock and this checkout's run-slot.sh, loaded only for this command.
 const focusDeps = async () => {
   const { heldPath } = await import("../pr-merge/held")
+  const { sessionName } = await import("../trash")
   return {
+    by: sessionName,
     data: dataDir(),
     heldPath: heldPath(),
     now: () => new Date(),
@@ -630,11 +650,13 @@ const code =
                                                         ? await verb(command, rest)
                                                         : command === "ci-wait"
                                                           ? await ciWaitFor(rest)
-                                                          : command === "model"
-                                                            ? await (
-                                                                await import("../local-model/live")
-                                                              ).runModel(rest)
-                                                            : fail(
-                                                                `no command ${command}; playground --help lists them`,
-                                                              )
+                                                          : command === "hosts"
+                                                            ? await hostsFor(rest)
+                                                            : command === "model"
+                                                              ? await (
+                                                                  await import("../local-model/live")
+                                                                ).runModel(rest)
+                                                              : fail(
+                                                                  `no command ${command}; playground --help lists them`,
+                                                                )
 process.exit(code)

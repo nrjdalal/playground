@@ -343,11 +343,22 @@ await Bun.write(join(wt, "packages", "db", "drizzle", "0001_x.sql"), "create tab
 git(wt, "add", "packages")
 git(wt, "commit", "-qm", "c3")
 const c3 = git(wt, "rev-parse", "HEAD")
+// c4 changes bun.lock from c2, and c5 follows it, so a staging worktree a roll kept meets a target whose lockfile changed
+const branch = git(wt, "symbolic-ref", "--short", "HEAD")
+git(wt, "checkout", "-q", "--detach", c2)
+await Bun.write(join(wt, "bun.lock"), "lock 4\n")
+git(wt, "add", "bun.lock")
+git(wt, "commit", "-qm", "c4")
+const c4 = git(wt, "rev-parse", "HEAD")
+await Bun.write(join(wt, "README"), "r5\n")
+git(wt, "commit", "-qam", "c5")
+const c5 = git(wt, "rev-parse", "HEAD")
+git(wt, "checkout", "-q", branch)
 
 // roll_up passes START and FALLBACK and fails every roll, so finish_roll falls back; result records each line results.log would get
 const stubs = `S=${state} WT=${wt} OPS=${scratch}/ops BAD=${state}/bad-builds LOG=${state}/supervisor.log DEVLOG=${state}/dev.log
 say() { :; }; result() { echo "result $*" >> ${calls}; }; stop_all() { :; }; tell_dispatcher() { echo "tell $1" >> ${calls}; }
-prebuild() { :; }
+prebuild() { roll_head=$1; }
 roll_up() { echo "roll_up $1" >> ${calls}; [ "$1" = START ] || [ "$1" = FALLBACK ]; }
 UPSTREAM=canary
 ${fn("upstream_head")}
@@ -876,9 +887,10 @@ describe("the supervisor's roll target", () => {
 
   test("is empty within the limit when git never answers, the line logged and the hung git stopped by its own process group", async () => {
     const dir = join(scratch, "hung-git")
-    const pid = join(dir, "pid")
-    await Bun.write(join(dir, "bin", "git"), `#!/bin/sh\necho $$ > ${pid}\nsleep 600\n`)
-    chmodSync(join(dir, "bin", "git"), 0o755)
+    const stub = join(dir, "bin", "git")
+    // the child takes the stub's path as its $0, so the ps read below sees it too, and "; :" keeps macOS's sh from exec-ing sleep in its place, which drops that tag
+    await Bun.write(stub, `#!/bin/sh\nsh -c "sleep 15; :" "$0" &\nwait\n`)
+    chmodSync(stub, 0o755)
     const log = join(dir, "supervisor.log")
     const started = Date.now()
     const proc = Bun.spawn(
@@ -902,8 +914,9 @@ describe("the supervisor's roll target", () => {
     expect(await Bun.file(log).text()).toBe(
       "net-git: git ls-remote gave no answer in 1s, so it was stopped\n",
     )
-    const stub = Number((await Bun.file(pid).text()).trim())
-    expect(() => process.kill(stub, 0)).toThrow()
+    // a read of every process's command line, since a loaded run's limit can stop the stub before a pid file of its own is written (#3215)
+    const left = Bun.spawnSync(["ps", "-A", "-o", "args="]).stdout.toString()
+    expect(left.split("\n").filter((line) => line.includes(stub))).toEqual([])
   }, 15_000)
 })
 
@@ -1099,6 +1112,7 @@ describe("the supervisor's production build", () => {
 const has = (name: string) => (script.includes(`\n${name}() {\n`) ? block(name) : "")
 const prebuilt = `${keptStubs}
 stop_all() { echo stop >> ${keptCalls}; }
+UPSTREAM=canary; upstream_head() { cat ${kept}/upstream 2>/dev/null; }
 ${block("pull_to")}
 ${has("slot_step")}
 ${has("skip_roll")}
@@ -1131,8 +1145,8 @@ describe("the supervisor's build before the stop (#122)", () => {
     expect(await keptLines(/^result /)).toEqual([
       `result ROLL canary ${short(c2)} PASS verify=PASS follower=running`,
     ])
-    expect(existsSync(join(kept, "staging"))).toBe(false)
-    expect(worktrees()).toBe(1)
+    expect(git(join(kept, "staging"), "rev-parse", "HEAD")).toBe(c2)
+    expect(worktrees()).toBe(2)
   })
 
   test("the target's build keeps the target's own web launcher, bundled in the staging worktree while the checkout is still on the head before", async () => {
@@ -1205,8 +1219,8 @@ describe("the supervisor's build before the stop (#122)", () => {
     clean()
     expect((await prebuiltRun(`running=${c0}; roll_to ${c1} canary`, c0)).code).toBe(75)
     expect(await keptLines(/^(build|stop)/)).toEqual([`build ${short(c1)}`, "stop"])
-    expect(existsSync(join(kept, "staging"))).toBe(false)
-    expect(worktrees()).toBe(1)
+    expect(git(join(kept, "staging"), "rev-parse", "HEAD")).toBe(c1)
+    expect(worktrees()).toBe(2)
     expect((await keptRun(`finish_roll "ROLL canary" ${c1} ${c0} ""`, c1)).code).toBe(0)
     expect(await keptLines(/^(build|stop|serve)/)).toEqual([
       `build ${short(c1)}`,
@@ -1215,9 +1229,45 @@ describe("the supervisor's build before the stop (#122)", () => {
     ])
     clean()
   })
+
+  // the upstream is read again once the clone has its slot, which can come hours after the roll queued (#3418); the run-slot rows below move it during the clone's wait
+  test("a roll whose upstream stayed, or moved to a head bad-builds lists, builds the head it queued for", async () => {
+    for (const [upstream, bad] of [
+      [c2, ""],
+      [c3, `${c3}\n`],
+    ]) {
+      fresh()
+      await Bun.write(join(kept, "upstream"), `${upstream}\n`)
+      if (bad) await Bun.write(join(kept, "bad-builds"), bad)
+      const rolled = await prebuiltRun(`running=${c1}; roll_to ${c2} canary; echo "$running"`, c1)
+      expect(rolled).toEqual({ code: 0, out: c2 })
+      expect(await keptLines(/^(build|stop|serve)/)).toEqual([
+        `build ${short(c2)}`,
+        "stop",
+        `serve ${c2}`,
+      ])
+    }
+  })
+
+  test("a roll whose upstream moved on to a head that migrates builds that head after the stop, as before", async () => {
+    fresh()
+    await Bun.write(join(kept, "upstream"), `${c3}\n`)
+    const rolled = await prebuiltRun(`running=${c1}; roll_to ${c2} canary; echo "$running"`, c1)
+    expect(rolled).toEqual({ code: 0, out: c3 })
+    expect(await keptLines(/^(build|stop|serve)/)).toEqual([
+      "stop",
+      `build ${short(c3)}`,
+      `serve ${c3}`,
+    ])
+    expect(await keptLines(/^say .*migrates/)).toEqual([
+      `say ${short(c3)} migrates; building after the stop`,
+    ])
+    expect(existsSync(join(kept, "staging"))).toBe(false)
+    expect(worktrees()).toBe(1)
+  })
 })
 
-// A roll's build before the stop queues in run-slot (#1099): a stand-in run-slot.sh logs each step it is given, refuses one with the exit slot-refuses names or holds one for the seconds slot-slow names (a TERM there logs and exits 143, as run-slot's trap does), then logs its start in runs.log and runs it, the clone as a plain folder; a sleep stands in for the serving stack, its pid the API's and the web's
+// A roll's build before the stop queues in run-slot (#1099): a stand-in run-slot.sh logs each step it is given, refuses one with the exit slot-refuses names or holds one for the seconds slot-slow names (a TERM there logs and exits 143, as run-slot's trap does), then logs its start in runs.log and runs it, the clone as a plain folder that first moves the upstream to the head clone-moves names; a sleep stands in for the serving stack, its pid the API's and the web's
 const slotted = async () => {
   await Bun.write(
     join(kept, "stubs.sh"),
@@ -1226,11 +1276,13 @@ bun() {
   case "$1 $2" in
     "run build") echo "build $(git rev-parse --short HEAD)" >> ${keptCalls}
       echo "envs \${HONO_APP_URL:-} \${HONO_TRUSTED_ORIGINS:-} \${NEXT_PUBLIC_API_URL:-} \${NEXT_PUBLIC_APP_URL:-} \${NODE_ENV:-} \${SKIP_ENV_VALIDATION_SERVER:-}" >> ${keptCalls}
+      case $PWD in */staging) mkdir -p .turbo/cache && git rev-parse --short HEAD > ".turbo/cache/$(git rev-parse --short HEAD)" ;; esac
       listed build-fails && { echo "Error: next build failed"; return 1; }
       listed build-exits-2 && { echo "Error: next build failed"; return 2; }
       mkdir -p web/next/.next/standalone/web/next web/next/.next/static
       git rev-parse HEAD > web/next/.next/standalone/web/next/server.js ;;
     "install --frozen-lockfile") echo "NODE_ENV=\${NODE_ENV:-} SKIP_ENV_VALIDATION=\${SKIP_ENV_VALIDATION:-}" >> ${kept}/installs
+      echo "$(git rev-parse --short HEAD) $(cat bun.lock 2>/dev/null)" >> ${kept}/installed-at
       ! listed install-fails ;;
   esac
 }
@@ -1242,14 +1294,14 @@ bun() {
 echo "$(date -u +%FT%TZ) ask $1 $$ $*" >> ${kept}/runs.log
 shift 2
 case "$1 $2" in "cp "*) step=clone ;; "bun install") step=install ;; *) step=build ;; esac
+trap 'kill $! 2>/dev/null; echo "slot stopped $step" >> ${keptCalls}; exit 143' TERM
 echo "slot $*" >> ${keptCalls}
 code=$(sed -n "s/^$step //p" ${kept}/slot-refuses 2>/dev/null)
 [ -z "$code" ] || { echo "run-slot.sh: refusing the $step" >&2; exit "$code"; }
-trap 'kill $! 2>/dev/null; echo "slot stopped $step" >> ${keptCalls}; exit 143' TERM
 slow=$(sed -n "s/^$step //p" ${kept}/slot-slow 2>/dev/null)
 [ -z "$slow" ] || { sleep "$slow" & wait $!; }
 echo "$(date -u +%FT%TZ) start ops-dashboard $$ run-slot waited=7s" >> ${kept}/runs.log
-[ "$step" != clone ] || { mkdir -p "\${@: -1}node_modules"; exit 0; }
+[ "$step" != clone ] || { [ ! -s ${kept}/clone-moves ] || cp ${kept}/clone-moves ${kept}/upstream; mkdir -p "\${@: -1}node_modules"; exit 0; }
 . ${kept}/stubs.sh
 "$@"
 `,
@@ -1274,6 +1326,9 @@ const slotRun = async (body: string, at: string) => {
   rmSync(join(wt, "node_modules"), { force: true, recursive: true })
   return { code, out: (await new Response(proc.stdout).text()).trim() }
 }
+// A background kill once the clone has queued, its TERM trap set, where a kill one second in found no clone yet at load1 about 88 (#3301); the wait ends with the row's shell, so a clone that never queues leaves no loop to kill a reused pid later
+const killOnceQueued = (target: string) =>
+  `(until grep -q '^slot cp ' ${keptCalls} 2>/dev/null; do builtin kill -0 $$ 2>/dev/null || exit; sleep 0.05; done; kill ${target}) &`
 const stage = join(kept, "staging")
 const cloneFlags = (system: string) => (system === "Darwin" ? "-cR" : "-R --reflink=auto")
 const steps = [
@@ -1306,7 +1361,28 @@ describe("the supervisor's build before the stop queues in run-slot (#1099)", ()
       "say prebuild install queued 7s",
       "say prebuild build queued 7s",
     ])
-    expect(existsSync(stage)).toBe(false)
+    expect(existsSync(join(stage, "node_modules"))).toBe(true)
+  })
+
+  // the upstream moves while the clone waits for its slot, so only a read after the clone sees it (#3418); the roll reloads (75), since c2 changes scripts/ops/dashboard/ from c0
+  test("a roll whose upstream moved on while its clone queued stages, builds and rolls to the newest head", async () => {
+    fresh()
+    await slotted()
+    await Bun.write(join(kept, "clone-moves"), `${c2}\n`)
+    const rolled = await slotRun(
+      `trap 'kill $stack 2>/dev/null' EXIT; running=${c0}; roll_to ${c1} canary`,
+      c0,
+    )
+    expect(rolled.code).toBe(75)
+    expect(git(wt, "rev-parse", "HEAD")).toBe(c2)
+    expect(await keptLines(/^(slot|build|stop|say canary moved)/)).toEqual([
+      steps[0],
+      `say canary moved to ${short(c2)} while the roll to ${short(c1)} queued, so the roll takes ${short(c2)}`,
+      ...steps.slice(1),
+      `build ${short(c2)}`,
+      "stop",
+    ])
+    expect(git(stage, "rev-parse", "HEAD")).toBe(c2)
   })
 
   // GNU cp has no -c, so the macOS clone flag failed the clone on Linux (#2334); uname is a shell function here, which the prebuild's command substitution sees
@@ -1362,17 +1438,19 @@ describe("the supervisor's build before the stop queues in run-slot (#1099)", ()
     expect(await keptLines(/^(slot|build|stop)/)).toEqual([...steps, `build ${short(c2)}`, "stop"])
   })
 
+  // the poll that first finds the stack down sends the TERM, read from the calls' order rather than the clock: alive logs each look that finds it down, kill each TERM
   test("a stack that goes down while the clone queues stops the clone by its pid within a poll, and the roll is skipped, nothing stopped", async () => {
     fresh()
     await slotted()
     await Bun.write(join(kept, "slot-slow"), "clone 60\n")
-    const t0 = Date.now()
     const rolled = await slotRun(
-      `(sleep 1; kill $stack) & running=${c1}; roll_to ${c2} canary; echo "$running"`,
+      `alive() { builtin kill -0 "$(cat "$S/$1.pid" 2>/dev/null)" 2>/dev/null || { echo down >> ${keptCalls}; return 1; }; }
+kill() { [ "$1" != -TERM ] || echo term >> ${keptCalls}; builtin kill "$@"; }
+${killOnceQueued("$stack")} running=${c1}; roll_to ${c2} canary; echo "$running"`,
       c1,
     )
-    expect(Date.now() - t0).toBeLessThan(15_000)
     expect(rolled).toEqual({ code: 0, out: c1 })
+    expect((await keptLines(/^(down|term)$/)).slice(0, 2)).toEqual(["down", "term"])
     expect(await keptLines(/^(slot|build|stop|serve)/)).toEqual([steps[0], "slot stopped clone"])
     expect(await keptLines(/^say roll to/)).toEqual([
       `say roll to ${short(c2)} skipped: the stack went down during prebuild's clone, so the supervisor stopped it; trying again at the next tick`,
@@ -1390,7 +1468,7 @@ describe("the supervisor's build before the stop queues in run-slot (#1099)", ()
     const trap = script.match(/^trap 'say "supervisor stopping".*$/m)?.[0]
     if (!trap) throw new Error("the supervisor's stop trap is gone from supervisor.sh")
     const rolled = await slotRun(
-      `${trap}\nstop_all() { sleep 0.5; echo stop >> ${keptCalls}; kill $stack 2>/dev/null; }\n(sleep 1; kill -TERM $$) & running=${c1}; roll_to ${c2} canary`,
+      `${trap}\nstop_all() { sleep 0.5; echo stop >> ${keptCalls}; kill $stack 2>/dev/null; }\n${killOnceQueued("-TERM $$")} running=${c1}; roll_to ${c2} canary`,
       c1,
     )
     expect(rolled.code).toBe(0)
@@ -1407,7 +1485,7 @@ describe("the supervisor's build before the stop queues in run-slot (#1099)", ()
     await slotted()
     await Bun.write(join(kept, "slot-slow"), "clone 60\n")
     const rolled = await slotRun(
-      `(sleep 1; kill $stack) & running=${c1}; roll_to ${c2} canary
+      `${killOnceQueued("$stack")} running=${c1}; roll_to ${c2} canary
 rm ${kept}/slot-slow; sleep 300 & stack=$!; echo $stack > ${kept}/dashboard-dev.pid; echo $stack > ${kept}/dashboard-web.pid
 roll_to ${c2} canary; echo "$running"`,
       c1,
@@ -1426,7 +1504,7 @@ roll_to ${c2} canary; echo "$running"`,
 
   test("the loop checks the stack right after a roll, in the same tick, so a skipped roll's dead stack restarts then", () => {
     const loop = script.slice(script.indexOf("\nwhile true; do\n"))
-    const roll = loop.indexOf('roll_to "$target" "$why"; held_said=')
+    const roll = loop.indexOf('roll_to "$target" "$why"; target=$roll_head; held_said=')
     const down = loop.indexOf("  if ! alive dashboard-dev; then")
     expect(roll).toBeGreaterThan(0)
     expect(down).toBeGreaterThan(roll)
@@ -1547,6 +1625,80 @@ roll_to ${c2} canary; echo "$running"`,
       "stop",
       `serve ${c2}`,
     ])
+  })
+})
+
+// A roll that passed keeps its staging worktree, node_modules and all, so the next roll moves it to its target and installs there in the quick lane, and only a roll with no node_modules in staging clones, behind the clone brake
+const clones = () => keptLines(/^slot cp /)
+// rolls from c1 to each target in turn, the stand-in stack's pid put back after each, since the stubbed API a roll starts exits at once and the next roll's poll would read the stack as down
+const rolls = (...targets: string[]) =>
+  `running=${c1}; ${targets.map((t) => `roll_to ${t} canary; echo $stack > ${kept}/dashboard-dev.pid; echo $stack > ${kept}/dashboard-web.pid`).join("; ")}; echo "$running"`
+const installedAt = async () =>
+  (await Bun.file(join(kept, "installed-at")).exists())
+    ? (await Bun.file(join(kept, "installed-at")).text())
+        .trim()
+        .split("\n")
+        .map((line) => line.trimEnd())
+    : []
+
+describe("the supervisor's kept staging worktree", () => {
+  test("a second roll takes no clone: it moves the kept staging worktree to its target and installs and builds there", async () => {
+    fresh()
+    await slotted()
+    const rolled = await slotRun(rolls(c2, c5), c1)
+    expect(rolled).toEqual({ code: 0, out: c5 })
+    expect(await clones()).toEqual([steps[0]])
+    expect(await keptLines(/^(slot|build)/)).toEqual([
+      ...steps,
+      `build ${short(c2)}`,
+      steps[1],
+      steps[2],
+      `build ${short(c5)}`,
+    ])
+    expect(git(stage, "rev-parse", "HEAD")).toBe(c5)
+    expect(existsSync(join(stage, "node_modules"))).toBe(true)
+  })
+
+  test("a roll to a target whose bun.lock changed installs in the kept staging worktree at that target, with its lockfile", async () => {
+    fresh()
+    await slotted()
+    const rolled = await slotRun(rolls(c2, c4), c1)
+    expect(rolled).toEqual({ code: 0, out: c4 })
+    expect(await clones()).toEqual([steps[0]])
+    expect(await installedAt()).toEqual([`${short(c2)}`, `${short(c4)} lock 4`])
+    expect(await keptLines(/^serve /)).toEqual([`serve ${c2}`, `serve ${c4}`])
+  })
+
+  test("a failed install drops the kept staging worktree, so the roll after it clones again", async () => {
+    fresh()
+    await slotted()
+    await Bun.write(join(kept, "install-fails"), `${c4}\n`)
+    const rolled = await slotRun(rolls(c2, c4, c5), c1)
+    expect(rolled).toEqual({ code: 0, out: c5 })
+    expect(await clones()).toEqual([steps[0], steps[0]])
+    expect(await keptLines(/^say the staging worktree's install/)).toEqual([
+      `say the staging worktree's install for ${short(c4)} failed; building after the stop`,
+    ])
+    expect(git(stage, "rev-parse", "HEAD")).toBe(c5)
+  })
+
+  test("a roll that moves the kept staging worktree finds no turbo cache from the roll before, so the kept tree stays flat", async () => {
+    fresh()
+    await slotted()
+    expect(await slotRun(rolls(c2, c5), c1)).toEqual({ code: 0, out: c5 })
+    expect(readdirSync(join(stage, ".turbo", "cache"))).toEqual([short(c5)])
+  })
+
+  test("a staging worktree with no node_modules clones as today", async () => {
+    fresh()
+    await slotted()
+    git(wt, "reset", "-q", "--hard", c1)
+    git(wt, "worktree", "prune")
+    git(wt, "worktree", "add", "-q", "--detach", stage, c1)
+    const rolled = await slotRun(`running=${c1}; roll_to ${c2} canary; echo "$running"`, c1)
+    expect(rolled).toEqual({ code: 0, out: c2 })
+    expect(await clones()).toEqual([steps[0]])
+    expect(git(stage, "rev-parse", "HEAD")).toBe(c2)
   })
 })
 

@@ -1,8 +1,16 @@
 import { describe, expect, test } from "bun:test"
-import { existsSync, mkdirSync, mkdtempSync, realpathSync, writeFileSync } from "node:fs"
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  realpathSync,
+  writeFileSync,
+} from "node:fs"
 import { tmpdir } from "node:os"
 import { basename, dirname, join } from "node:path"
 
+import { readSides } from "../../../../packages/scripts/src/ops-session-resume/sides"
 import type { RmDeps } from "../../../../packages/scripts/src/playground/rm"
 import {
   type CleanupDeps,
@@ -33,6 +41,7 @@ import type {
   PrState,
   RegistryEntry,
 } from "../../../../scripts/ops/optimizer/idle_sessions"
+import { policyPass } from "../../../packages/scripts/src/ops-session-resume/policy-pass"
 
 const NOW = 1_760_700_000
 const URL = "https://github.com/o/r/pull/2110"
@@ -287,6 +296,43 @@ describe("sweep: ops-tick ends what the detector flags", () => {
       ])
     })
 
+    test("a resume line for a reviewer whose record names the first account prints the workers' side ops-session-resume read", async () => {
+      const resumeDir = realpathSync(mkdtempSync(join(tmpdir(), "auto-end-resume-")))
+      writeFileSync(
+        join(resumeDir, `${NAME}.sh`),
+        `${head}# account: seat-a@example.test\n${exec}\n`,
+      )
+      const { deps } = fakes({ resumeDir, side: async () => "seat-b@example.test" })
+      const lines = (await endOne(target, "checker-nothing (head scored)", deps)).map((l) => l.text)
+      expect(lines).toEqual([
+        hint(" --account seat-b@example.test"),
+        hint(" --account seat-b@example.test"),
+      ])
+    })
+
+    // PG-3652: under a start policy the pass writes the policy's account as the workers' side, so the line names it over the side the last pass kept
+    test("a resume line under a start policy for the first account names the first, over a kept side on the second", async () => {
+      const resumeDir = realpathSync(mkdtempSync(join(tmpdir(), "auto-end-resume-")))
+      writeFileSync(
+        join(resumeDir, `${NAME}.sh`),
+        `${head}# account: seat-b@example.test\n${exec}\n`,
+      )
+      const { dir } = await policyPass(
+        ["seat-a@example.test", "seat-b@example.test"],
+        "seat-a@example.test",
+        "seat-b@example.test",
+      )
+      const { deps } = fakes({
+        resumeDir,
+        side: async () => (await readSides(join(dir, "ops")))?.workers,
+      })
+      const lines = (await endOne(target, "checker-nothing (head scored)", deps)).map((l) => l.text)
+      expect(lines).toEqual([
+        hint(" --account seat-a@example.test"),
+        hint(" --account seat-a@example.test"),
+      ])
+    })
+
     test("with no account line, the exec line's --account, as an own login's record holds it", async () => {
       const { lines } = await end(`${head}${exec} --account seat-c@example.test\n`)
       expect(lines).toEqual([
@@ -514,6 +560,106 @@ describe("sweep: ops-tick ends what the detector flags", () => {
         to: "builder",
       },
     ])
+  })
+})
+
+// PG-3499: while spawn.sh's gate refuses worker starts, a done worker is kept for the next lane, for 30 minutes from its last merge
+describe("sweep: a done worker is kept while worker starts are refused", () => {
+  const capacity = (rows: (object | string)[]) => {
+    const path = join(mkdtempSync(join(tmpdir(), "auto-end-capacity-")), "capacity.jsonl")
+    writeFileSync(path, rows.map((r) => (typeof r === "string" ? r : JSON.stringify(r))).join("\n"))
+    return path
+  }
+  const refused = (at: string, session: string) => ({
+    at,
+    detail: "max(load1, load5) is 30 and 0 started in the last 5 minutes, at or over 24.",
+    gate: "load",
+    session,
+    verdict: "refused",
+  })
+  const sweepDone = (mergedAt: string, capacityLog: string) => {
+    const made = fakes({ capacityLog })
+    const lines = sweep(
+      input({
+        prState: async (url) => (url === URL ? { ...MERGED, mergedAt } : null),
+        roster: { "r3fz5k-worker": { kind: "worker", name: "r3fz5k-worker", pr: URL } },
+        sessions: { "r3fz5k-worker": live("r3fz5k-worker") },
+        workerPrs: async (name) => (name === "r3fz5k-worker" ? [URL] : []),
+      }),
+      made.deps,
+    )
+    return { ...made, lines }
+  }
+
+  test("kept with the lead's line while a worker start was refused in the last 15 minutes", async () => {
+    const log = capacity([
+      refused("2025-10-17T11:00:00Z", "b2c3d4-worker"),
+      refused("2025-10-17T11:15:00Z", "f5g6h7-worker"),
+      { at: "2025-10-17T11:16:00Z", gate: "load", session: "j8k9m2-worker", verdict: "pass" },
+    ])
+    const { closed, lines, reported } = sweepDone("2025-10-17T11:10:00Z", log)
+    expect(await lines).toEqual([
+      {
+        text: "Kept r3fz5k-worker: worker-prs-done (merged), #2110 merged as daaac8e; spawn.sh refuses worker starts, so it waits for the next lane until 2025-10-17T11:40:00Z; reassign it or end it",
+        to: "builder",
+      },
+    ])
+    expect([closed, reported]).toEqual([[], []])
+  })
+
+  test("ended when no worker start was refused in the last 15 minutes: an older one, a checker's and a pass keep nothing", async () => {
+    const log = capacity([
+      refused("2025-10-17T11:04:59Z", "b2c3d4-worker"),
+      refused("2025-10-17T11:15:00Z", "k3m9px-reviewer"),
+      { at: "2025-10-17T11:16:00Z", gate: "load", session: "j8k9m2-worker", verdict: "pass" },
+      "not json",
+    ])
+    const { closed, lines } = sweepDone("2025-10-17T11:10:00Z", log)
+    expect(await lines).toEqual([
+      {
+        text: "Ended r3fz5k-worker: worker-prs-done (merged), #2110 merged as daaac8e",
+        to: "builder",
+      },
+    ])
+    expect(closed).toEqual(["r3fz5k-worker"])
+  })
+
+  test("ended once 30 minutes have passed since its last merge, a fresh refusal or not", async () => {
+    const log = capacity([refused("2025-10-17T11:15:00Z", "f5g6h7-worker")])
+    const { closed, lines } = sweepDone("2025-10-17T10:50:00Z", log)
+    expect(await lines).toEqual([
+      {
+        text: "Ended r3fz5k-worker: worker-prs-done (merged), #2110 merged as daaac8e",
+        to: "builder",
+      },
+    ])
+    expect(closed).toEqual(["r3fz5k-worker"])
+  })
+
+  test("endMerged leaves the merged PR's worker to the sweep while a worker start was refused, and still ends its reviewer", async () => {
+    const roster = {
+      "r3fz5k-reviewer": {
+        kind: "reviewer",
+        name: "r3fz5k-reviewer",
+        pr: URL,
+        worker: "r3fz5k-worker",
+      },
+      "r3fz5k-worker": { kind: "worker", name: "r3fz5k-worker", pr: URL },
+    }
+    const sessions = {
+      "r3fz5k-reviewer": live("r3fz5k-reviewer"),
+      "r3fz5k-worker": live("r3fz5k-worker"),
+    }
+    const fresh = fakes({
+      capacityLog: capacity([refused("2025-10-17T11:15:00Z", "f5g6h7-worker")]),
+    })
+    await endMerged(URL, "daaac8e0000", input({ roster, sessions }), fresh.deps)
+    expect(fresh.closed).toEqual(["r3fz5k-reviewer"])
+    const stale = fakes({
+      capacityLog: capacity([refused("2025-10-17T11:04:59Z", "f5g6h7-worker")]),
+    })
+    await endMerged(URL, "daaac8e0000", input({ roster, sessions }), stale.deps)
+    expect(stale.closed).toEqual(["r3fz5k-reviewer", "r3fz5k-worker"])
   })
 })
 
@@ -2272,17 +2418,57 @@ describe("an ended session's leftovers and the moves its end carried (#2407)", (
       "playground-k3m9px-worker2.Q2",
       "playground-builder.Z2",
     ]
-    expect(leftoversOf("k3m9px-worker", "/d", tmp, "darwin")).toEqual([
+    const entries = ["factory-settings-400k-memory-k3m9px-worker.json"]
+    expect(leftoversOf("k3m9px-worker", "/d", entries, tmp, "darwin")).toEqual([
       "/d/scratch/k3m9px-worker",
       "/d/scratchpad/k3m9px-worker",
       "/d/factory-settings-400k-memory-k3m9px-worker.json",
     ])
-    expect(leftoversOf("k3m9px-worker", "/d", tmp, "linux")).toEqual([
+    expect(leftoversOf("k3m9px-worker", "/d", entries, tmp, "linux")).toEqual([
       "/d/scratch/k3m9px-worker",
       "/d/scratchpad/k3m9px-worker",
       "/d/factory-settings-400k-memory-k3m9px-worker.json",
       "/tmp/playground-k3m9px-worker.AbC123",
       "/tmp/playground-k3m9px-worker.Zz9",
+    ])
+  })
+
+  // #3506: every settings file spawn.sh builds for the session alone (safe-delete's SESSION_SETTINGS) goes with it, read from the data folder itself
+  test("leftoversOf names each of the session's own settings files the data folder holds, a sandbox-tagged one included, and no other session's file or shared file (#3506)", () => {
+    const data = realpathSync(mkdtempSync(join(tmpdir(), "leftovers-")))
+    const own = [
+      "factory-settings-400k-memory-k3m9px-worker.json",
+      "factory-settings-glm-sandbox-400k-memory-k3m9px-worker.json",
+      "factory-settings-manager-sandbox-400k-k3m9px-worker.json",
+      "factory-settings-sandbox-closed-400k-k3m9px-worker.json",
+    ]
+    const others = [
+      "factory-settings-400k.json",
+      "factory-settings-400k-k3m9px-worker.json",
+      "factory-settings-400k-memory-k3m9px-worker2.json",
+      "factory-settings-400k-memory-x-k3m9px-worker.json",
+      "factory-settings-sandbox-closed-400k.json",
+      "factory-settings-sandbox-closed-400k-k3m9px-worker-x.json",
+      "roster.json",
+    ]
+    for (const name of [...own, ...others]) writeFileSync(join(data, name), "{}")
+    expect(
+      leftoversOf("k3m9px-worker", data, readdirSync(data), [], "darwin").filter((path) =>
+        basename(path).startsWith("factory-settings-"),
+      ),
+    ).toEqual(own.map((name) => join(data, name)))
+  })
+
+  test("leftoversOf reads no other session's memory file as its own: session memory-foo leaves foo's untagged memory file in place (#3506)", () => {
+    const entries = ["factory-settings-400k-memory-foo.json"]
+    expect(leftoversOf("memory-foo", "/d", entries, [], "darwin")).toEqual([
+      "/d/scratch/memory-foo",
+      "/d/scratchpad/memory-foo",
+    ])
+    expect(leftoversOf("foo", "/d", entries, [], "darwin")).toEqual([
+      "/d/scratch/foo",
+      "/d/scratchpad/foo",
+      "/d/factory-settings-400k-memory-foo.json",
     ])
   })
 

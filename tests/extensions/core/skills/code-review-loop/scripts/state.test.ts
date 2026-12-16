@@ -12,6 +12,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 
 import * as state from "../../../../../../extensions/core/skills/code-review-loop/scripts/state"
+import * as gate from "../../../../../../packages/config/src/verdicts"
 import { GH_STALE_MS } from "../../../../../../packages/scripts/src/gh-read"
 import { REQUIRED_CHECKS } from "../../../../../../packages/scripts/src/pr-merge/gates"
 import { TEST_DEADLINE_MS } from "../../../../../../packages/scripts/src/sandbox"
@@ -73,6 +74,12 @@ test("01 the verdict line", () => {
   expect(state.verdictOf("ReviewBot round 2 inline findings at 69a6a4c")).toBeNull()
 })
 
+test("01b the plain verdict line reads as the ReviewBot one", () => {
+  expect(
+    state.verdictOf("## Review · round 1: 4/5 at e965057 · 0 blocking, 1 should-fix, 1 nit"),
+  ).toEqual([1, 4, "e965057"])
+})
+
 test("01a the shebang keeps bun from loading the working folder's env file", () => {
   expect(readFileSync(STATE_TS, "utf8").split("\n")[0]).toContain("--no-env-file")
 })
@@ -90,7 +97,39 @@ test("02 COMMENTS.md gives the verdict line, and pr:merge reads the same header"
     .replaceAll("<sha7>", "abc1234")
   expect(state.verdictOf(filled)).toEqual([3, 4, "abc1234"])
   const gates = readFileSync(join(ROOT, "packages/config/src/verdicts.ts"), "utf8")
-  expect(gates).toContain("ReviewBot\\s*·\\s*round")
+  expect(gates).toContain("Review(?:Bot)?\\s*·\\s*round")
+})
+
+// issue 3578: state.ts keeps its own copy of the gate's header reading, since the installed skill imports node built-ins alone, so both copies give one answer on each header, a sha in backticks read as no verdict and flagged by both
+test("02b state and the gate read each review header the same way, a backticked sha as malformed", () => {
+  const sha40 = "69a6a4c0123456789abcdef0123456789abcdef0"
+  const read = (line: string) => {
+    const g = gate.verdictOf(line)
+    return {
+      gate: g && [g.round, g.score, g.at],
+      gateMalformed: gate.malformedOf(line) !== null,
+      state: state.verdictOf(line),
+      stateMalformed: state.malformedOf(line) !== null,
+    }
+  }
+  expect(read("## ReviewBot · round 3: 4/5 at abc1234 · 1 should-fix")).toEqual({
+    gate: [3, 4, "abc1234"],
+    gateMalformed: false,
+    state: [3, 4, "abc1234"],
+    stateMalformed: false,
+  })
+  expect(read(`## Review · round 2: 5/5 at ${sha40} · 0 blocking`)).toEqual({
+    gate: [2, 5, sha40],
+    gateMalformed: false,
+    state: [2, 5, sha40],
+    stateMalformed: false,
+  })
+  expect(read("## ReviewBot · round 3: 4/5 at `abc1234` · 1 should-fix")).toEqual({
+    gate: null,
+    gateMalformed: true,
+    state: null,
+    stateMalformed: true,
+  })
 })
 
 test("03 the newest verdict by this account wins; another account's never counts", () => {
@@ -169,6 +208,26 @@ const plans = {
 test("04d a PR's holders are its agents not ended, never #1570's or another repo's", () => {
   expect(state.holders(roster, "acme/archive", 157)).toEqual(["reviewer-greed", "worker-greed"])
   expect(state.holders(null, "acme/archive", 157)).toEqual([])
+})
+
+test("04d2 a checker holds every PR its prs lists, not its pr alone", () => {
+  const serving = {
+    agents: [
+      {
+        name: "k3m9px-reviewer",
+        pr: "https://github.com/acme/archive/pull/200",
+        prs: [
+          "https://github.com/acme/archive/pull/200",
+          "https://github.com/acme/archive/pull/201",
+        ],
+        status: "working",
+      },
+      { name: "old-reviewer", prs: ["https://github.com/acme/archive/pull/201"], status: "ended" },
+      { name: "odd-reviewer", prs: [201, null], status: "working" },
+    ],
+  }
+  expect(state.holders(serving, "acme/archive", 201)).toEqual(["k3m9px-reviewer"])
+  expect(state.holders(serving, "acme/archive", 200)).toEqual(["k3m9px-reviewer"])
 })
 
 test("04f a plan naming #71 parks it; #860, ##86 and #86x do not name #86", () => {
@@ -389,6 +448,31 @@ test("05d the opener decides ours past 20 replies, and an outdated line falls ba
   expect(t5.ours).toBe(true)
   expect(t5.replied).toBe(true)
   expect(t5.where).toBe("e.ts:9")
+})
+
+test("05e a thread signed with the plain Review · round line is ours, and a reply under it is not", () => {
+  const plain = {
+    id: "T6",
+    isResolved: false,
+    path: "f.ts",
+    line: 2,
+    comments: {
+      nodes: [
+        comment("Name it.\n\nReview · round 1"),
+        comment("renamed", "acme-owner", "2026-10-07T11:00:00Z"),
+      ],
+    },
+  }
+  const [t6] = state.openThreads([plain])
+  expect(t6!.ours).toBe(true)
+  expect(t6!.replied).toBe(true)
+  expect(
+    state.openThreads([{ ...plain, comments: { nodes: [plain.comments.nodes[0]!] } }])[0]!.replied,
+  ).toBe(false)
+  expect(
+    state.openThreads([{ ...plain, comments: { nodes: [comment("Review this please")] } }])[0]!
+      .ours,
+  ).toBe(false)
 })
 
 const response = (body: string, status = "200 OK", headers = ""): string =>
@@ -1104,6 +1188,69 @@ test("09f pr reads over REST when GraphQL is spent, and says so", async () => {
   expect(text).toContain("comment 1 a.py:3 (ours, author replied, resolution unknown): Off by one.")
   expect(calls.filter((c) => c.includes("graphql")).length).toBe(1)
   expect(calls.length).toBe(6)
+})
+
+// pr's printed lines over REST for these issue comments, no threads or reviews.
+const prOver = async (comments: object[]): Promise<string> => {
+  const lines: string[] = []
+  await withIo(
+    (...args: string[]) => {
+      if (args.includes("graphql"))
+        throw new state.Called(args, "", "GraphQL: API rate limit already exceeded for user ID 1.")
+      if (args[2] === "user") return "acme-owner\n"
+      const path = args.find((a) => a.startsWith("repos/"))!
+      if (path.endsWith("/pulls/160")) return JSON.stringify(restView)
+      if (path.includes("/issues/160/comments")) return JSON.stringify([comments])
+      if (path.includes("/pulls/160/")) return JSON.stringify([[]])
+      throw new Error(path)
+    },
+    async () => {
+      const realLog = console.log
+      console.log = (line?: unknown) => {
+        lines.push(String(line))
+      }
+      try {
+        await state.cmdPr("acme/archive", "160")
+      } finally {
+        console.log = realLog
+      }
+    },
+  )
+  return lines.join("\n")
+}
+
+const twoLine = (round: number, at: string) =>
+  restComment(`## Review · round ${round}\n5/5 at 69a6a4c`, "acme-owner", at)
+
+test("09g pr reports a review header with no score on its line as malformed", async () => {
+  const text = await prOver([
+    restComment("## ReviewBot · round 2: 4/5 at 69a6a4c · 1 should-fix"),
+    twoLine(3, "2026-10-07T11:00:00Z"),
+  ])
+  expect(text).toContain("verdict: round 2 4/5")
+  expect(text).toContain(
+    "MALFORMED https://x/2026-10-07T11:00:00Z: malformed verdict: `## Review · round 3` has no `: <s>/5 at <sha7>` on its header line, so no gate reads it; repost it as one line: `## Review · round 3: <s>/5 at <sha7> · ...`",
+  )
+  expect(state.malformedOf("## ReviewBot · round 3: 5/5 at 69a6a4c")).toBeNull()
+})
+
+test("09g reports a malformed round 1 on a PR with no verdict yet", async () => {
+  const text = await prOver([twoLine(1, "2026-10-07T11:00:00Z")])
+  expect(text).toContain("verdict: none yet (round 1)")
+  expect(text).toContain("MALFORMED https://x/2026-10-07T11:00:00Z: ")
+})
+
+test("09g stays quiet on a malformed round a one-line repost follows", async () => {
+  const text = await prOver([
+    twoLine(3, "2026-10-07T11:00:00Z"),
+    restComment(
+      "## Review · round 3: 5/5 at 69a6a4c · 0 blocking",
+      "acme-owner",
+      "2026-10-07T11:05:00Z",
+    ),
+  ])
+  expect(text).toContain("verdict: round 3 5/5")
+  expect(text).not.toContain("MALFORMED")
 })
 
 test("09h any other GraphQL failure still fails, never falls back", async () => {
@@ -2414,6 +2561,60 @@ test("13a chunksOf splits a whole-suite list of 855 files into 5 chunks of 200 o
   expect(chunks.flat()).toEqual(files)
 })
 
+// The sandbox's deadline cut a 200-file chunk whose slow run-slot and spawn files landed together, every round on a PR that changes bun.lock, so the cut reads each file's expected time from the suite's own timings
+test("13v chunksOf cuts by expected time: slow files that would fill one 200-file chunk past the deadline spread across chunks, and a file with no timing counts as 1/200 of one", () => {
+  const slow = Array.from({ length: 40 }, (_, i) => `tests/slow${i}.test.ts`)
+  const fast = Array.from({ length: 160 }, (_, i) => `tests/fast${i}.test.ts`)
+  const timings = Object.fromEntries([
+    ...slow.map((f) => [f, 120_000]),
+    ...fast.map((f) => [f, 100]),
+  ])
+  const chunks = state.chunksOf([...slow, ...fast], timings)
+  expect(chunks.map((c) => c.length)).toEqual([10, 10, 10, 10, 160])
+  expect(chunks.flat()).toEqual([...slow, ...fast])
+  const untimed = Array.from({ length: 455 }, (_, i) => `tests/u${i}.test.ts`)
+  expect(state.chunksOf(untimed, timings).map((c) => c.length)).toEqual([200, 200, 55])
+  expect(
+    state
+      .chunksOf(["tests/huge.test.ts", ...fast.slice(0, 2)], { "tests/huge.test.ts": 5_000_000 })
+      .map((c) => c.length),
+  ).toEqual([1, 2])
+})
+
+test("13w merge cuts its chunks by the clone's tests/timings.json", () => {
+  const timings = { files: { [t(1)]: 1_000_000, [t(2)]: 1_000_000 } }
+  const [repo, head] = mergeRepo(
+    { ...eight, "tests/timings.json": `${JSON.stringify(timings)}\n` },
+    { "b.txt": "b, from canary\n" },
+  )
+  const canary = git(repo, "rev-parse", "--short=7", "canary")
+  const out = runMerge(repo, head)
+  expect(out.lines).toEqual([`CLEAN on ${canary}: 8 touched tests`])
+  expect(out.calls.map((c) => c.slice(1))).toEqual([[t(1)], [2, 3, 4, 5, 6, 7, 8].map(t)])
+})
+
+// A reviewer's run by hand cut by count alone hits the deadline merge's time cut avoids, so chunks writes merge's own cut as list files for it
+test("13x chunks writes the list's time cut as one list file per chunk and prints each one's path, file count and expected time", () => {
+  const clone = scratch()
+  const files = ["tests/a.test.ts", "tests/b.test.ts", "tests/c.test.ts", "tests/d.test.ts"]
+  const timings = { files: { [files[0]!]: 1_000_000, [files[1]!]: 900_000 } }
+  mkdirSync(join(clone, "tests"))
+  writeFileSync(join(clone, "tests", "timings.json"), `${JSON.stringify(timings)}\n`)
+  const list = join(clone, "touched.txt")
+  writeFileSync(list, `${files.join("\n")}\n\n`)
+  const out = join(clone, "chunks")
+  const run = runCli(["chunks", clone, list, out])
+  expect(run.stderr).toBe("")
+  expect(run.code).toBe(0)
+  const paths = [1, 2].map((i) => join(out, `chunk-0${i}.txt`))
+  expect(run.stdout.trim().split("\n")).toEqual([
+    `${paths[0]} 1 files, 1000 s expected`,
+    `${paths[1]} 3 files, 912 s expected`,
+  ])
+  expect(readFileSync(paths[0]!, "utf8")).toBe(`${files[0]}\n`)
+  expect(readFileSync(paths[1]!, "utf8")).toBe(`${files.slice(1).join("\n")}\n`)
+})
+
 test("13b merge runs a touched list past 200 files in chunks, one call each (#3045)", () => {
   const many = Object.fromEntries(
     Array.from({ length: 201 }, (_, i) => [`tests/src/c${i}.test.ts`, "green\n"]),
@@ -2980,4 +3181,170 @@ test("io.run skips gh while the gh sign-in probe's fresh result reads failed, an
   result(true)
   expect(state.ghDown(data)).toBeNull()
   expect(state.GH_STALE_SECONDS * 1000).toBe(GH_STALE_MS)
+})
+
+// A repo whose suite lives in .tests/ (#3341): its root is read from the tree, and a run names each file as ./.tests/<file>, since bun test skips a dot folder when it scans
+test("10v touched-tests: a repo whose tests live in .tests/ lists them by mirror, spelling and scan, each as ./.tests/<file> (#3341)", () => {
+  const repo = scratch()
+  scratchRepo(repo, {
+    ".tests/scan.test.ts": 'readdirSync("src")\n',
+    ".tests/src/a.test.ts": "x\n",
+    ".tests/src/b.test.ts": 'import { a } from "../../src/a"\n',
+    ".tests/unrelated.test.ts": "x\n",
+    "src/a.ts": "x\n",
+  })
+  writeFiles(repo, { "src/a.ts": "y\n" })
+  git(repo, "commit", "-qam", "change")
+  const { code, listed, stderr } = touched(repo)
+  expect(code, stderr).toBe(0)
+  expect(listed).toEqual([
+    "./.tests/scan.test.ts",
+    "./.tests/src/a.test.ts",
+    "./.tests/src/b.test.ts",
+  ])
+})
+
+test("13v testsArgv names a .tests/ file as ./.tests/<file> for bun and keeps a tests/ file as it is (#3341)", () => {
+  const argv = state.testsArgv("s", "/c", [".tests/src/a.test.ts", "tests/src/b.test.ts"], "/r.xml")
+  expect(argv.slice(-2)).toEqual(["./.tests/src/a.test.ts", "tests/src/b.test.ts"])
+})
+
+test("13w merge on a .tests/ repo runs the touched .tests/ test and reads it clean (#3341)", () => {
+  const [repo, head] = mergeRepo(
+    { "src/a.ts": "export const a = 2\n" },
+    { "b.txt": "b, from canary\n" },
+    {
+      ".tests/src/a.test.ts": "green\n",
+      "b.txt": "b\n",
+      "package.json": '{"scripts":{"test:file":"bun test"}}\n',
+      "src/a.ts": "export const a = 1\n",
+    },
+  )
+  const canary = git(repo, "rev-parse", "--short=7", "canary")
+  const out = runMerge(repo, head)
+  expect(out.calls).toEqual([["probe-worker", ".tests/src/a.test.ts"]])
+  expect(out.lines).toEqual([`CLEAN on ${canary}: 1 touched tests`])
+})
+
+test("13x merge with no touched test on a repo that has tests runs the whole suite and says so, never a clean on zero tests (#3341)", () => {
+  const [repo, head] = mergeRepo(
+    { "b.txt": "b, from the PR\n" },
+    { "src/a.ts": "export const a = 3\n" },
+    {
+      ...BUN_BASE,
+      "tests/src/c.test.ts": "green\n",
+    },
+  )
+  const canary = git(repo, "rev-parse", "--short=7", "canary")
+  const out = runMerge(repo, head)
+  expect(out.calls).toEqual([["probe-worker", "tests/src/a.test.ts", "tests/src/c.test.ts"]])
+  expect(out.lines).toEqual([
+    `CLEAN on ${canary}: 0 touched tests, so the whole suite ran: 2 tests`,
+  ])
+})
+
+test("13y merge with no touched test on a repo with tests and no runner names the whole suite it could not run, never the empty touched list (#3341)", () => {
+  const [repo, head] = mergeRepo(
+    { "b.txt": "b, from the PR\n" },
+    { "src/a.ts": "export const a = 3\n" },
+    { ...BUN_BASE, "package.json": "{}\n" },
+  )
+  const canary = git(repo, "rev-parse", "--short=7", "canary")
+  const out = runMerge(repo, head)
+  expect(out.calls).toEqual([])
+  expect(out.code).toBe(1)
+  expect(out.lines).toEqual([
+    `NO-RUNNER on ${canary}: the clone has no test:file script and no pyproject.toml with a .venv, so none of the whole suite's 1 tests ran; run them by hand by code-review-loop's The whole suite form`,
+  ])
+})
+
+// A repo whose tests sit beside each skill, with no root tests/ folder, and a changed test file (#3464)
+const STRAY_BASE = {
+  "package.json": '{"scripts":{"test":"bun test"}}\n',
+  "skills/a/SKILL.md": "a\n",
+  "skills/a/tests/a.test.ts": "green\n",
+  "skills/b/tests/b.test.ts": "green\n",
+}
+
+test("13z merge on a repo whose tests sit outside its test root names them and exits 1, never a clean on zero tests (#3464)", () => {
+  const [repo, head] = mergeRepo(
+    { "skills/a/tests/a.test.ts": "changed\n" },
+    { "skills/b/SKILL.md": "b, from canary\n" },
+    STRAY_BASE,
+  )
+  const canary = git(repo, "rev-parse", "--short=7", "canary")
+  const out = runMerge(repo, head)
+  expect(out.calls).toEqual([])
+  expect(out.code).toBe(1)
+  expect(out.lines).toEqual([
+    `NO-RUNNER on ${canary}: ${repo} holds 2 test files outside tests/, where touched-tests does not look (skills/a/tests/a.test.ts skills/b/tests/b.test.ts), so no test ran; run the repo's own test script by hand through run-slot`,
+  ])
+})
+
+test("13za touched-tests on a repo whose tests sit outside its test root names them on stderr and exits 1, so no empty list reads as nothing to run (#3464)", () => {
+  const repo = scratch()
+  scratchRepo(repo, STRAY_BASE)
+  writeFiles(repo, { "skills/a/tests/a.test.ts": "changed\n" })
+  git(repo, "commit", "-qam", "pr")
+  const out = touched(repo)
+  expect(out.listed).toEqual([])
+  expect(out.code).toBe(1)
+  expect(out.stderr).toContain(
+    `NO-RUNNER: ${repo} holds 2 test files outside tests/, where touched-tests does not look`,
+  )
+})
+
+test("13zb strays reads a test-named file outside the root, a Python test only on a Python tree (#3464)", () => {
+  expect(
+    state.strays(new Set(["tests/a.test.ts", "src/a.ts", "skills/b/tests/b.test.tsx"])),
+  ).toEqual(["skills/b/tests/b.test.tsx"])
+  expect(
+    state.strays(new Set(["pyproject.toml", ".tests/test_a.py", "lib/test_b.py", "lib/b.py"])),
+  ).toEqual(["lib/test_b.py"])
+  expect(state.strays(new Set(["lib/test_b.py"]))).toEqual([])
+})
+
+test("13zc the factory repo's own tree holds no test outside tests/, so its merge reads as before (#3464)", () => {
+  const tree = new Set(git(ROOT, "ls-tree", "-r", "--name-only", "HEAD").split("\n"))
+  expect(tree.has("tests/extensions/core/skills/code-review-loop/scripts/state.test.ts")).toBe(true)
+  expect(state.strays(tree)).toEqual([])
+})
+
+test("13zd merge on a repo with a root tests/ and a test beside its source runs the touched tests for a change outside that test's folder, and reads NO-RUNNER for one inside it (#3464)", () => {
+  const mixed = {
+    ...BUN_BASE,
+    "web/src/b.ts": "export const b = 1\n",
+    "web/src/b.test.ts": "green\n",
+  }
+  const [repo, head] = mergeRepo(
+    { "src/a.ts": "export const a = 2\n" },
+    { "b.txt": "b, from canary\n" },
+    mixed,
+  )
+  const canary = git(repo, "rev-parse", "--short=7", "canary")
+  const out = runMerge(repo, head)
+  expect(out.calls).toEqual([["probe-worker", "tests/src/a.test.ts"]])
+  expect(out.lines).toEqual([`CLEAN on ${canary}: 1 touched tests`])
+  const [web, webHead] = mergeRepo(
+    { "web/src/b.ts": "export const b = 2\n" },
+    { "b.txt": "b, from canary\n" },
+    mixed,
+  )
+  const webCanary = git(web, "rev-parse", "--short=7", "canary")
+  const webOut = runMerge(web, webHead)
+  expect(webOut.calls).toEqual([])
+  expect(webOut.code).toBe(1)
+  expect(webOut.lines).toEqual([
+    `NO-RUNNER on ${webCanary}: ${web} holds 1 test files outside tests/, where touched-tests does not look (web/src/b.test.ts), so no test ran; run the repo's own test script by hand through run-slot`,
+  ])
+})
+
+test("13ze missed names every stray when nothing would run, else only those whose top folder holds a changed file (#3464)", () => {
+  const tree = new Set(["tests/a.test.ts", "web/b.test.ts", "c.test.ts", "src/a.ts"])
+  expect(state.missed(tree, ["src/a.ts"], 0)).toEqual(["c.test.ts", "web/b.test.ts"])
+  expect(state.missed(new Set(["tests/a.test.ts", "web/b.test.ts"]), ["src/a.ts"], 1)).toEqual([])
+  expect(state.missed(tree, ["web/b.ts"], 1)).toEqual(["c.test.ts", "web/b.test.ts"])
+  expect(state.missed(new Set(["tests/a.test.ts", "web/b.test.ts"]), ["web/b.ts"], 1)).toEqual([
+    "web/b.test.ts",
+  ])
 })

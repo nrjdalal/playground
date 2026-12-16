@@ -91,6 +91,19 @@ describe("the capacity gate refuses and spawns nothing", () => {
     ])
   })
 
+  // #3665: the GLM gate reads load5 alone, and its row records load1 beside it, each the real reading
+  test("a GLM row records load1 and load5 as their own readings", async () => {
+    const glm = await spawn(["worker", "worker-brave-otter", "b.md", "--backend", "glm"], [], {
+      FAKE_LOAD1: "6.50",
+      FAKE_LOAD5: "4.25",
+      ZAI_USAGE_JSON: JSON.stringify(zai(1400, 138600)),
+    })
+    expect(glm.code).toBe(0)
+    expect(capacityLog(glm).at(-1).readings).toEqual(
+      expect.objectContaining({ backend: "glm", load1: 6.5, load5: 4.25 }),
+    )
+  })
+
   test("GLM usage: the 5-hour window at 94% passes the gate", async () => {
     const glm = await spawn(["worker", "worker-brave-otter", "b.md", "--backend", "glm"], [], {
       ZAI_USAGE_JSON: JSON.stringify(zai(26320, 70000)),

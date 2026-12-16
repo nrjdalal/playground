@@ -163,13 +163,13 @@ describe("code-review-loop keeps its reviewer for the merge (#1067)", () => {
     expect(await page()).toContain("A waiter starts from the main checkout")
   })
 
-  test("green CI at the head stands in for check-types, but not for a file packages/scripts imports from outside it (#166)", async () => {
+  test("green CI at the head stands in for check-types, but not for a file packages/scripts imports from outside it that turbo's check-types inputs leave out (#166, PG-3648)", async () => {
     const last = (await skill()).split("## The last 5/5")[1]?.split("\n## ")[0] ?? ""
     expect(last).toContain(
       "CI stands in (below) for check-types on the same two conditions as for the touched tests",
     )
     expect(last).toContain(
-      "The local run stays when the diff changes a file outside `packages/scripts` that one of its sources imports by relative path",
+      "is missing from `turbo.json`'s `@packages/scripts#check-types` inputs, which `tests/turbo.test.ts` already fails on",
     )
     expect(last.split("**Done when**")[1] ?? "").toContain(
       "check-types ran green or CI stood in for it",
@@ -263,9 +263,12 @@ describe("code-review-loop's touched tests come from the diff (#1104, #1525)", (
     expect(rule).toContain(
       "state.ts touched-tests <clone> <merge base> <head> > <scratch>/touched.txt",
     )
-    expect(rule).toContain("in a TypeScript repo, the file holds at least one path")
-    expect(rule).toContain("A Python repo's list can be empty with nothing wrong")
-    expect(rule).toContain("it holds each test that imports a changed module by its dotted name")
+    expect(rule).toContain("it exits 0 and the file holds at least one path")
+    expect(rule).toContain("Another repo's list can be empty with nothing wrong")
+    expect(rule).toContain(
+      "a Python repo's holds each test that imports a changed module by its dotted name",
+    )
+    expect(rule).toContain("An empty list in a repo that has tests means the whole suite")
     expect(rule).toContain("xargs ~/.playground/ops/run-slot.sh")
     expect(rule).toContain("test:file < <scratch>/touched.txt")
     expect(rule).not.toContain("| xargs")
@@ -362,7 +365,7 @@ describe("a diff that loosens a guard is reviewed by a refusal table (PG-439)", 
       "Each row canary refuses stays refused at the head, or its source file's `allowed` list names it",
     )
     expect(line).toContain(
-      "the fixture's other rows stand through `tests/scripts/hooks/refused-forms.test.ts`'s pass count at canary and at the head",
+      "the fixture's other rows stand through `tests/scripts/hooks/refused-forms/`'s pass count at canary and at the head",
     )
     expect(line).toContain("each bypass the review finds that canary refuses")
     expect(line).toContain("blocking finding")

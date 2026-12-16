@@ -1,4 +1,4 @@
-// precommit:light: the checks that take seconds and bounce a commit or test:skills, run before a chain is queued through run-slot, so a bounce costs no place in the queue; env-keys' build of @packages/env takes the commit slot first in a worktree whose turbo cache lacks it, as pre-commit's does
+// precommit:light: the checks that take seconds and bounce a commit or test:skills, run before a chain is queued through run-slot, so a bounce costs no place in the queue; env-keys' build of @packages/env, in a worktree whose turbo cache lacks it, and trace-count's test take the commit slot first, as pre-commit's do
 import { join } from "node:path"
 
 export const CHECKS = [
@@ -23,7 +23,7 @@ export const CHECKS = [
     argv: [
       "bash",
       "-c",
-      "bun run test:file tests/packages/scripts/src/trace-count/count.test.ts && bun --no-env-file packages/scripts/src/trace-count/cli.ts --lists",
+      "bun --no-env-file packages/scripts/src/commit-slot.ts bun run test:file tests/packages/scripts/src/trace-count/count.test.ts && bun --no-env-file packages/scripts/src/trace-count/cli.ts --lists",
     ],
     name: "trace-count",
   },

@@ -55,8 +55,10 @@ export const PREVIEW_EXTENSIONS = [...IMAGE_PREVIEW_EXTENSIONS, "html"] as const
 
 export const MAX_PREVIEW_BYTES = 20 * 1024 * 1024
 const MAX_CAPTION_BYTES = 2 * 1024
-// An image is told by its first bytes (a WebP's mark ends at the 12th); an HTML page is read whole, since only all of it shows it is text.
+// An image is told by its first bytes (a WebP's mark ends at the 12th).
 const SNIFF_BYTES = 16
+// The list reads an HTML page's head alone, so a folder of large pages lists quickly; the serve route reads it whole, since only all of it shows it is text.
+const HTML_HEAD_BYTES = 4096
 
 // The only names the dashboard serves: a letter or digit, then letters, digits, ., _ or -, and one of the four extensions. A name like this holds no / and no .., so it cannot reach outside the folder; a name with .. anywhere is refused too.
 export const PREVIEW_NAME_PATTERN = new RegExp(
@@ -106,7 +108,7 @@ async function readOwnFile(
   try {
     const info = await handle.stat()
     if (!info.isFile() || info.nlink !== 1 || info.size > max) return null
-    if (head === undefined) return Uint8Array.from(await handle.readFile())
+    if (head === undefined) return new Uint8Array(await handle.readFile())
     const bytes = new Uint8Array(Math.min(head, info.size))
     await handle.read(bytes, 0, bytes.length, 0)
     return bytes
@@ -222,9 +224,9 @@ export async function readPreviews(
     const bytes = await readOwnFile(
       join(folder, name),
       MAX_PREVIEW_BYTES,
-      kind === "image" ? SNIFF_BYTES : undefined,
+      kind === "image" ? SNIFF_BYTES : HTML_HEAD_BYTES,
     )
-    if (!bytes || sniff(bytes, name) !== extensionOf(name)) {
+    if (!bytes || sniff(bytes, name, { head: true }) !== extensionOf(name)) {
       problems.push(`${name}: its bytes are not a ${extensionOf(name).toUpperCase()}`)
       continue
     }

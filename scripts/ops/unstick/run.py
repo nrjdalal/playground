@@ -409,13 +409,13 @@ def held_at(f, key):
 
 
 def held_prs(repo):
-    """The repo's PR numbers held-prs.json holds, with "*" while a floor-wide hold stands, read as heldOf in packages/scripts/src/pr-merge/held.ts reads it (focus's "*" lapses at its `until`, a ship's freeze 4 hours after its `since`); none when it does not read, so the stall line still goes."""
+    """The repo's PR numbers held-prs.json holds, with "*" while a floor-wide hold or the repo's own "<repo>#*" line stands, read as heldOf in packages/scripts/src/pr-merge/held.ts reads it (focus's "*" lapses at its `until`, a ship's freeze 4 hours after its `since`); none when it does not read, so the stall line still goes."""
     try:
         f = json.load(open(os.environ.get("PLAYGROUND_HELD_PRS") or os.path.join(OPS, "report", "held-prs.json")))
         star = f["held"].get("*")
     except (OSError, ValueError, KeyError, TypeError, AttributeError):
         return set()
-    held = {k[len(repo) + 1:] for k in f["held"] if k.startswith(f"{repo}#")}
+    held = {k[len(repo) + 1:] for k in f["held"] if k.lower().startswith(f"{repo.lower()}#")}
     until, since = held_at(f, "until"), held_at(f, "since")
     focus_over = str(star).endswith(" has focus: every merge waits until focus ends") and until is not None and time.time() >= until
     freeze_over = str(star).endswith(" ships: canary is frozen until its tag lands") and since is not None and time.time() - since >= 4 * 3600
@@ -470,7 +470,7 @@ HEAVY = re.compile(r"(NODE_ENV=test bun test|(^|/)bun test tests|bun run test(:s
 HEAVY_PROGRAM = re.compile(r"^(\S*/)?(bun|node|turbo|tsc|next)(\s|$)")
 # run-slot.sh as ps shows it, run by a shell or by its own shebang
 RUN_SLOT = re.compile(r"^((\S*/)?(ba|z)?sh\s+)?(\S*/)?run-slot\.sh(\s|$)")
-# precommit:light runs outside the slots by rule (scripts/ops/README.md) and its checks (trace-count's test, env-keys' one-package build, which takes the commit slot through run-slot when turbo has work for it) take seconds, so nothing under it is a job or counts toward the cap
+# precommit:light runs outside the slots by rule (scripts/ops/README.md) and its checks (trace-count's test, which takes the commit slot through run-slot, and env-keys' one-package build, which takes it when turbo has work for it) take seconds, so nothing under it is a job or counts toward the cap
 PRECOMMIT_LIGHT = re.compile(r"^(\S*/)?bun\s+(\S*/)?packages/scripts/src/precommit-light\.ts(\s|$)")
 
 
@@ -580,8 +580,10 @@ def slot_alerts(jobs, cap, at):
     for j in jobs:
         if not j["inside"] and j["kind"] not in ("ci job", "dev stack"):
             alerts.append({"at": at, "kind": "outside-slot", "line": f"a {j['kind']} runs outside the run slots (pid {j['pid']}); use run-slot.sh", "name": j["where"], "since": at})
-    if len(jobs) > cap:
-        alerts.append({"at": at, "kind": "heavy-jobs", "line": f"{len(jobs)} heavy jobs at once (cap {cap}): " + ", ".join(f"{j['where']} {j['kind']}" for j in jobs), "name": "machine", "since": at})
+    # run-slot already holds the suites inside it to the slots it opens, so only the jobs outside it count toward the cap (issue 3556: six suites in four slots read as 6 heavy jobs at cap 2)
+    outside = [j for j in jobs if not j["inside"]]
+    if len(outside) > cap:
+        alerts.append({"at": at, "kind": "heavy-jobs", "line": f"{len(outside)} heavy jobs outside run-slot at once (cap {cap}): " + ", ".join(f"{j['where']} {j['kind']}" for j in outside), "name": "machine", "since": at})
     return alerts
 
 
@@ -1014,8 +1016,8 @@ def readings():
 
 def capped_alert(names, limited=None):
     """One line per capped account a named live session runs on, to the builder and ops once a reset, naming every session on the account
-    and the account with the most room, since the owner's rule is to use a week to 100%, not to shut anything down: the sessions move by
-    spawn.sh close, then spawn.sh resume --account. limited holds the accounts the usage limit holds live; its key is the reset to the hour,
+    and the account with the most room, since the owner's rule is to use a week to 100%, not to shut anything down: ops-session-resume's account
+    move moves them (playbook's LIFECYCLE.md). limited holds the accounts the usage limit holds live; its key is the reset to the hour,
     which falls on the hour, since usage.json's resets_at wobbles by a second (1793026800 and 1793026799 sent the line twice), or the ISO
     week for a reading with no reset."""
     weeks = {}
@@ -1041,7 +1043,7 @@ def capped_alert(names, limited=None):
         when = time.strftime("%a %d %b %H:%MZ", time.gmtime(reset)) if timed else "unknown"
         target = most_room(acct)
         move = f"Most room: {target[0]} (week {target[1]:g}%)" if target else "No account in usage.json's accounts has room"
-        line = f"CAP 100%: {acct}'s week is at {pct:.0f}% (resets {when}); on it: {', '.join(sorted(by_acct[acct]))}. {move}; move them with spawn.sh close, then spawn.sh resume --account."
+        line = f"CAP 100%: {acct}'s week is at {pct:.0f}% (resets {when}); on it: {', '.join(sorted(by_acct[acct]))}. {move}; {'ops-session-resume moves them to the account with room on its own' if target else 'each waits for its reset'}."
         if sent.get(acct) != key:
             for to in ("builder", "ops"):
                 notify(line, to=to)
@@ -1192,7 +1194,7 @@ def cycle(state):
                 line = f"{line} (no room: {why})"
         blocks[key] = {"kind": kind, "line": line, "name": name, "since": since, "alerted": prev.get("alerted", 0), "surface": s["surface_id"], "workspace": s["workspace_id"]}
         if kind in LIMIT_KINDS:
-            blocks[key]["account"] = session_account(name)  # ops-tick's limitWatch names it to the builder
+            blocks[key]["account"] = session_account(name)  # capped_alert reads it as an account the limit holds live
         due = not blocks[key]["alerted"] if kind in LIMIT_KINDS else now_t - blocks[key]["alerted"] >= REALERT
         if due and not held_for_move(kind, mover) and not (kind != "usage-limit" and hook_owned(s["session_id"])):
             blocks[key]["alerted"] = now_t
@@ -1371,6 +1373,16 @@ def slot_stuck(state, now_t):
     hold = re.search(r"^run-slot\.sh: held by run-slot\.focus for (\S+)$", can.stderr, re.M)
     if can.returncode != 0 and hold:
         line = f"run-slot free for {int(now_t - sf['since'])}s while {first[2]} (pid {first[1]}) heads the queue, held by {hold.group(1)}'s focus (run-slot.focus), a hold, not a stall"
+        return {"at": now(), "kind": "slot-stuck", "case": "hold", "line": line, "name": first[2], "since": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(sf["since"]))}
+    # PG-3482: the big-set rule closes can-take on purpose too, so the line names that hold
+    big = re.search(r"^run-slot\.sh: held by the big-set rule: (.+)$", can.stderr, re.M)
+    if can.returncode != 0 and big:
+        line = f"run-slot free for {int(now_t - sf['since'])}s while {first[2]} (pid {first[1]}) heads the queue, held by the big-set rule ({big.group(1)}), a hold, not a stall"
+        return {"at": now(), "kind": "slot-stuck", "case": "hold", "line": line, "name": first[2], "since": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(sf["since"]))}
+    # PG-3621: the Playground cap closes can-take on purpose too, so the line names that hold
+    cap = re.search(r"^run-slot\.sh: held by the Playground cap: (.+)$", can.stderr, re.M)
+    if can.returncode != 0 and cap:
+        line = f"run-slot free for {int(now_t - sf['since'])}s while {first[2]} (pid {first[1]}) heads the queue, held by the Playground cap ({cap.group(1)}), a hold, not a stall"
         return {"at": now(), "kind": "slot-stuck", "case": "hold", "line": line, "name": first[2], "since": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(sf["since"]))}
     if can.returncode != 0:
         # issue 1416: the units rule beside a free slot is as designed, so the alert only names it: the slot, the head's units, each holder's

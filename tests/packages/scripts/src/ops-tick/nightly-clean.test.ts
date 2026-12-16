@@ -1,5 +1,6 @@
 import { afterAll, describe, expect, test } from "bun:test"
 import {
+  chmodSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -7,6 +8,8 @@ import {
   readFileSync,
   realpathSync,
   rmSync,
+  symlinkSync,
+  truncateSync,
   utimesSync,
   writeFileSync,
 } from "node:fs"
@@ -832,9 +835,10 @@ describe("one night's run against a fixture data folder", () => {
       `list ${CARD} approved on spark-9dfb: docker image rm sha256:ccc`,
     )
     expect(runs.some((argv) => argv.includes("ask"))).toBe(false)
-    expect(
-      JSON.parse(readFileSync(join(ops, "tick", "nightly-clean.json"), "utf8")).card,
-    ).toBeUndefined()
+    const state = JSON.parse(readFileSync(join(ops, "tick", "nightly-clean.json"), "utf8"))
+    expect(state.card).toBeUndefined()
+    // the list the peer's line names stays readable after the night drops its card (#3161)
+    expect(state.sent).toEqual({ at: "2026-11-17T03:00:00.000Z", id: CARD, items: [items[1]] })
   })
 
   test("an image of unknown age is kept off the night's lines, its first night written to the state file for the next run", async () => {
@@ -1589,8 +1593,9 @@ describe("one night's run against a fixture data folder", () => {
     expect(log).not.toContain(`trashed ${wt("pg-2")}`)
     expect(inputs).toEqual([])
     const line = sent.find((s) => s.to === "ops")
-    expect(line?.text).toContain(`worktree ${wt("pg-2")} kept: its trash move failed`)
-    expect(line?.text).toContain("removed 1, kept 1: container playground-gone-db; ")
+    expect(line?.text).toContain(
+      `removed 1, kept 1: worktree ${wt("pg-2")} kept: its trash move failed; container playground-gone-db`,
+    )
   })
 
   // PG-1165
@@ -2095,6 +2100,226 @@ describe("other repos' worktrees", () => {
     expect(runs.some((r) => r.some((a) => a.startsWith(join(main, ".claude"))))).toBe(false)
     expect(runs.some((r) => r.includes("remove") && r.includes(main))).toBe(false)
   })
+
+  // #3658: other repos' checkouts in Playground's own .claude/worktrees, which git worktree list never names, each answered by plain playground rm --worktree, whose own holds keep it
+  describe("other repos' checkouts in Playground's own .claude/worktrees", () => {
+    const zs = () => {
+      const n = night()
+      const dir = join(n.main, ".claude", "worktrees")
+      const origin = join(dirname(n.w.done), "..", "..", "..", "app-origin.git")
+      const cloneAt = (name: string) => {
+        git(dir, "clone", "-q", "-b", "main", origin, name)
+        git(join(dir, name), "checkout", "-qb", name)
+        return join(dir, name)
+      }
+      const z = {
+        ahead: cloneAt("zs-ahead"),
+        detached: cloneAt("zs-detached"),
+        hub: cloneAt("zs-hub"),
+        nopr: cloneAt("zs-nopr"),
+        open: cloneAt("zs-open"),
+        trunk: join(dir, "zs-trunk"),
+        unlanded: cloneAt("zs-unlanded"),
+      }
+      const base = git(z.hub, "rev-parse", "HEAD").trim()
+      writeFileSync(join(z.ahead, "b.ts"), "b\n")
+      git(z.ahead, "add", ".")
+      git(z.ahead, "commit", "-qm", "past its PR")
+      git(z.detached, "checkout", "-q", "--detach")
+      git(dir, "clone", "-q", "-b", "main", origin, "zs-trunk")
+      git(z.trunk, "remote", "set-head", "origin", "main")
+      const leaf = join(dir, "zs-leaf")
+      git(z.hub, "worktree", "add", "-q", leaf, "-b", "zs-leaf")
+      const own = join(dir, "pg-1-own")
+      mkdirSync(own)
+      writeFileSync(join(own, ".git"), `gitdir: ${join(n.main, ".git", "worktrees", "pg-1-own")}\n`)
+      const rel = join(dir, "pg-2-rel")
+      mkdirSync(rel)
+      writeFileSync(join(rel, ".git"), "gitdir: ../../../.git/worktrees/pg-2-rel\n")
+      const zsPrs = prsOf({
+        main: pr("MERGED", base),
+        "zs-ahead": pr("MERGED", base),
+        "zs-detached": pr("MERGED", base),
+        "zs-hub": pr("MERGED", base),
+        "zs-leaf": pr("MERGED", base),
+        "zs-open": pr("OPEN", base),
+        "zs-unlanded": pr("MERGED", base),
+      })
+      const prs = n.deps.prs
+      n.deps.prs = async (ctx, branches, numbers, at, issues) =>
+        at?.startsWith(dir) ? zsPrs : prs(ctx, branches, numbers, at, issues)
+      // rm's own answers, as it gives them: the linked worktree goes, the clone it used is held by it, and the HEAD past its PR holds work not landed
+      const answers: Record<string, { code: number; out: string }> = {
+        [leaf]: { code: 0, out: "Moved to the trash as 20261111T030000Z-shell/1 (3 files)\n" },
+        [z.hub]: {
+          code: 1,
+          out: `playground: ${z.hub} is a clone whose linked worktrees ${leaf} still use it: playground rm --worktree removes each of them first\n`,
+        },
+        [z.unlanded]: {
+          code: 1,
+          out: `playground: ${z.unlanded}'s HEAD holds work not landed on origin/main or on any remote branch: playground rm --worktree ${z.unlanded} --discard removes it anyway\n`,
+        },
+      }
+      const rms: string[][] = []
+      const run = n.ctx.run
+      n.ctx.run = async (argv, timeoutMs, stdin) => {
+        const at = argv.indexOf("--worktree")
+        if (argv[0] !== "bun" || at < 0 || !argv[at + 1]!.startsWith(dir))
+          return run(argv, timeoutMs, stdin)
+        rms.push(argv)
+        return answers[argv[at + 1]!] ?? { code: 1, out: "playground: unexpected\n" }
+      }
+      return { ...n, answers, dir, leaf, own, rel, rms, z }
+    }
+    const rmOf = (rms: string[][], path: string) => rms.filter((r) => r.includes(path))
+
+    test("a linked worktree whose PR merged goes through playground rm --worktree, before the clone it uses", async () => {
+      const { ctx, deps, leaf, rms, sent, z } = zs()
+      await nightlyClean(deps)(ctx)
+      expect(rmOf(rms, leaf)).toHaveLength(1)
+      expect(outbox(sent)).toContain(`worktree ${leaf} as trash 20261111T030000Z-shell/1`)
+      expect(rms.findIndex((r) => r.includes(leaf))).toBeLessThan(
+        rms.findIndex((r) => r.includes(z.hub)),
+      )
+    })
+
+    test("a clone its linked worktrees still use stays, rm's refusal named", async () => {
+      const { ctx, deps, leaf, sent, z } = zs()
+      await nightlyClean(deps)(ctx)
+      expect(existsSync(z.hub)).toBe(true)
+      expect(outbox(sent)).toContain(
+        `worktree ${z.hub} kept: playground: ${z.hub} is a clone whose linked worktrees ${leaf} still use it`,
+      )
+    })
+
+    test("a checkout whose HEAD is past its merged PR stays, rm's refusal named", async () => {
+      const { ctx, deps, sent, z } = zs()
+      await nightlyClean(deps)(ctx)
+      expect(existsSync(z.unlanded)).toBe(true)
+      expect(outbox(sent)).toContain(
+        `worktree ${z.unlanded} kept: playground: ${z.unlanded}'s HEAD holds work not landed`,
+      )
+    })
+
+    test("no checkout of another repo is ever sent --discard", async () => {
+      const { ctx, deps, rms, z } = zs()
+      await nightlyClean(deps)(ctx)
+      expect(rmOf(rms, z.unlanded)).toHaveLength(1)
+      expect(rms.some((r) => r.includes("--discard"))).toBe(false)
+    })
+
+    test("a checkout with no PR, or an open one, stays unread by rm, named", async () => {
+      const { ctx, deps, rms, sent, z } = zs()
+      await nightlyClean(deps)(ctx)
+      expect(rmOf(rms, z.nopr)).toEqual([])
+      expect(rmOf(rms, z.open)).toEqual([])
+      expect(outbox(sent)).toContain(`worktree ${z.nopr} kept: it has no PR`)
+      expect(outbox(sent)).toContain(`worktree ${z.open} kept: its PR is open`)
+    })
+
+    test("a Playground worktree is left to the Playground step, as before, its gitdir absolute or relative", async () => {
+      const { ctx, deps, own, rel, rms, runs } = zs()
+      await nightlyClean(deps)(ctx)
+      for (const path of [own, rel]) {
+        expect(rmOf(rms, path)).toEqual([])
+        expect(runs.some((r) => r.some((a) => a.startsWith(path)))).toBe(false)
+      }
+    })
+
+    test("a checkout on its repo's default branch stays unread by rm, though a PR from that branch merged", async () => {
+      const { ctx, deps, rms, sent, z } = zs()
+      await nightlyClean(deps)(ctx)
+      expect(rmOf(rms, z.trunk)).toEqual([])
+      expect(outbox(sent)).toContain(`worktree ${z.trunk} kept: it is on its repo's default branch`)
+    })
+
+    test("a checkout whose HEAD is past its merged PR's head stays unread by rm, named", async () => {
+      const { ctx, deps, rms, sent, z } = zs()
+      await nightlyClean(deps)(ctx)
+      expect(rmOf(rms, z.ahead)).toEqual([])
+      expect(outbox(sent)).toContain(
+        `worktree ${z.ahead} kept: its HEAD is not at or behind its PR's head`,
+      )
+    })
+
+    test("a checkout on a detached HEAD stays unread by rm, named", async () => {
+      const { ctx, deps, rms, sent, z } = zs()
+      await nightlyClean(deps)(ctx)
+      expect(rmOf(rms, z.detached)).toEqual([])
+      expect(outbox(sent)).toContain(`worktree ${z.detached} kept: it is on no branch`)
+    })
+
+    test("a checkout a live roster row's text names stays unread by rm, and an ended row's keeps none", async () => {
+      const { ctx, data, deps, leaf, rms, sent, z } = zs()
+      writeFileSync(
+        join(data, "roster.json"),
+        JSON.stringify({
+          agents: [
+            { name: "ghi789-worker", status: "working", task: `keep ${leaf}` },
+            { name: "jkl012-worker", status: "ended", task: `keep ${z.hub}` },
+          ],
+        }),
+      )
+      await nightlyClean(deps)(ctx)
+      expect(rmOf(rms, leaf)).toEqual([])
+      expect(outbox(sent)).toContain(`worktree ${leaf} kept: the roster names it`)
+      expect(rmOf(rms, z.hub)).toHaveLength(1)
+    })
+
+    test("every checkout stays unread by rm when its PRs cannot be read, named", async () => {
+      const { ctx, deps, dir, rms, sent, z } = zs()
+      const prs = deps.prs
+      deps.prs = async (c, branches, numbers, at, issues) =>
+        at?.startsWith(dir) ? null : prs(c, branches, numbers, at, issues)
+      await nightlyClean(deps)(ctx)
+      expect(rms).toEqual([])
+      expect(outbox(sent)).toContain(`worktree ${z.hub} kept: its PRs could not be read`)
+    })
+
+    test("a checkout whose PR's head it never fetched stays unread by rm, under the same label", async () => {
+      const { ctx, deps, dir, rms, sent, z } = zs()
+      const prs = deps.prs
+      deps.prs = async (c, branches, numbers, at, issues) => {
+        const read = await prs(c, branches, numbers, at, issues)
+        if (at?.startsWith(dir)) read?.byBranch.set("zs-hub", pr("MERGED", "1".repeat(40)))
+        return read
+      }
+      await nightlyClean(deps)(ctx)
+      expect(rmOf(rms, z.hub)).toEqual([])
+      expect(outbox(sent)).toContain(
+        `worktree ${z.hub} kept: its HEAD is not at or behind its PR's head`,
+      )
+    })
+
+    test("a checkout with no origin stays unread by rm, named", async () => {
+      const { ctx, deps, rms, sent, z } = zs()
+      git(z.nopr, "remote", "remove", "origin")
+      await nightlyClean(deps)(ctx)
+      expect(rmOf(rms, z.nopr)).toEqual([])
+      expect(outbox(sent)).toContain(`worktree ${z.nopr} kept: it has no origin`)
+    })
+
+    test("every checkout stays unread by rm while the roster cannot be read, named", async () => {
+      const { ctx, data, deps, rms, sent, z } = zs()
+      writeFileSync(join(data, "roster.json"), "{")
+      await nightlyClean(deps)(ctx)
+      expect(rms).toEqual([])
+      expect(outbox(sent)).toContain(`worktree ${z.hub} kept: the roster could not be read`)
+    })
+
+    test("a checkout rm's cap holds past the wait bound is left for the next run, named", async () => {
+      const { answers, ctx, deps, leaf, rms, sent } = zs()
+      answers[leaf] = {
+        code: 1,
+        out: "playground: refused a 4th removal: playground rm moved 3 paths in the last minute\n",
+      }
+      await nightlyClean(deps)(ctx)
+      expect(rmOf(rms, leaf).length).toBeGreaterThan(1)
+      expect(outbox(sent)).toContain(
+        `worktree ${leaf} left for the next run: rm's cap held past the wait bound`,
+      )
+    })
+  })
 })
 
 test("a worktree's work: a change or untracked file, else an ignored path outside build output", () => {
@@ -2162,11 +2387,15 @@ const goneNight = (agents: object[], live: string[]) => {
     unused: async () => [],
   } as NightDeps
   return {
+    data,
+    // the night's log line, where each step's own result goes
+    log: () => readFileSync(join(ops, "log", "nightly-clean.log"), "utf8"),
     roots,
     run: async () => {
       await nightlyClean(deps)(ctx)
       return sent.find((s) => s.to === "ops")?.text ?? ""
     },
+    pad: (name: string) => join(data, "scratchpad", name),
     scratch: (name: string) => join(data, "scratch", name),
   }
 }
@@ -2200,6 +2429,235 @@ test("a scratch folder no live session and no roster row but an ended one names 
   expect(line).not.toContain(rostered)
 })
 
+// #3565, #3644: spawn.sh close ends a row and writes closes/<name>, and a resume brings it back (with --force after an auto-end's checker-nothing), so for 7 days from that record the row's scratch/ and scratchpad/ folders stay for the resume, whatever its endReason; past it, both go to the trash
+describe("an ended row's folders within 7 days of its close (#3565, #3644)", () => {
+  // the night runs at 2026-11-11T03:00:00Z; a closes record is `<epoch s> <iso> <status>`, as spawn.sh writes it
+  const night = Date.parse("2026-11-11T03:00:00Z") / 1000
+  const closedAgo = (data: string, name: string, days: number) => {
+    mkdirSync(join(data, "closes"), { recursive: true })
+    const at = night - days * 86400
+    writeFileSync(
+      join(data, "closes", name),
+      `${at} ${new Date(at * 1000).toISOString()} working\n`,
+    )
+  }
+  const fill = (path: string) => {
+    mkdirSync(path, { recursive: true })
+    writeFileSync(join(path, "notes.md"), "x\n")
+    return path
+  }
+
+  test("a row a plain close ended 2 days ago keeps its scratch folder, counted in the log and not named", async () => {
+    const t = goneNight([{ name: "gg5hhh-worker", status: "ended" }], [])
+    closedAgo(t.data, "gg5hhh-worker", 2)
+    const kept = fill(t.scratch("gg5hhh-worker"))
+    const line = await t.run()
+    expect(existsSync(kept)).toBe(true)
+    expect(t.log()).toContain("gone sessions: trashed 0, kept 1 closed under 7 days ago")
+    expect(line).not.toContain(kept)
+  })
+
+  test("a loose <id>-* file of a row a plain close ended 2 days ago stays too", async () => {
+    const t = goneNight([{ name: "gg5hhh-worker", status: "ended" }], [])
+    closedAgo(t.data, "gg5hhh-worker", 2)
+    const loose = t.scratch("gg5hhh-body.md")
+    writeFileSync(loose, "draft\n")
+    const line = await t.run()
+    expect(existsSync(loose)).toBe(true)
+    expect(line).not.toContain(`scratch ${loose} as trash`)
+  })
+
+  test("a row an auto-end ended 2 days ago, with an endReason, keeps its scratch folder too", async () => {
+    const t = goneNight(
+      [{ endReason: "checker-nothing", name: "jj6kkk-reviewer", status: "ended" }],
+      [],
+    )
+    closedAgo(t.data, "jj6kkk-reviewer", 2)
+    const kept = fill(t.scratch("jj6kkk-reviewer"))
+    const line = await t.run()
+    expect(existsSync(kept)).toBe(true)
+    expect(line).not.toContain(`scratch ${kept} as trash`)
+  })
+
+  test("a row closed 8 days ago loses its scratch folder, an endReason or none", async () => {
+    const t = goneNight(
+      [
+        { name: "mm7nnn-worker", status: "ended" },
+        { endReason: "done", name: "pp8qqq-worker", status: "ended" },
+      ],
+      [],
+    )
+    closedAgo(t.data, "mm7nnn-worker", 8)
+    closedAgo(t.data, "pp8qqq-worker", 8)
+    const plain = fill(t.scratch("mm7nnn-worker"))
+    const reasoned = fill(t.scratch("pp8qqq-worker"))
+    const line = await t.run()
+    expect(existsSync(plain)).toBe(false)
+    expect(existsSync(reasoned)).toBe(false)
+    expect(line).toMatch(new RegExp(`scratch ${plain} as trash \\d{8}T\\d{6}Z-mm7nnn-worker/1 `))
+    expect(line).toMatch(new RegExp(`scratch ${reasoned} as trash \\d{8}T\\d{6}Z-pp8qqq-worker/1 `))
+  })
+
+  test("a scratchpad folder: kept within 7 days of the close, taken past it, as scratch/ is", async () => {
+    const t = goneNight(
+      [
+        { name: "gg5hhh-worker", status: "ended" },
+        { endReason: "done", name: "mm7nnn-tester", status: "ended" },
+      ],
+      [],
+    )
+    closedAgo(t.data, "gg5hhh-worker", 2)
+    closedAgo(t.data, "mm7nnn-tester", 8)
+    const kept = fill(t.pad("gg5hhh-worker"))
+    const gone = fill(t.pad("mm7nnn-tester"))
+    const line = await t.run()
+    expect(existsSync(kept)).toBe(true)
+    expect(line).not.toContain(kept)
+    expect(t.log()).toContain("gone sessions: trashed 1, kept 1 closed under 7 days ago")
+    expect(existsSync(gone)).toBe(false)
+    const id = new RegExp(`scratchpad ${gone} as trash (\\S+) `).exec(line)?.[1]
+    expect(id).toMatch(/^\d{8}T\d{6}Z-mm7nnn-tester\/1$/)
+    expect(restore(id!, t.roots)).toEqual({ path: gone })
+  })
+
+  // a clone in a scratchpad: a .git, its source, a node_modules at two depths and web/next/.next
+  const clone = (path: string) => {
+    for (const dir of [
+      ".git",
+      "src",
+      "node_modules/zod",
+      "web/next/node_modules/react",
+      "web/next/.next/cache",
+    ])
+      mkdirSync(join(path, dir), { recursive: true })
+    writeFileSync(join(path, "src", "main.ts"), "export {}\n")
+    writeFileSync(join(path, "node_modules", "zod", "index.js"), "\n")
+    writeFileSync(join(path, "web", "next", ".next", "cache", "a"), "\n")
+    return path
+  }
+
+  test("a closed session's clone in its scratchpad loses node_modules and web/next/.next at the night and keeps its source; a live session's clone keeps both", async () => {
+    const t = goneNight([{ name: "gg5hhh-tester", status: "ended" }], ["aa2bbb-tester"])
+    closedAgo(t.data, "gg5hhh-tester", 1)
+    const closed = clone(t.pad("gg5hhh-tester") + "/zerostarter")
+    const running = clone(t.pad("aa2bbb-tester") + "/zerostarter")
+    const line = await t.run()
+    expect(existsSync(join(closed, "src", "main.ts"))).toBe(true)
+    expect(existsSync(join(closed, ".git"))).toBe(true)
+    for (const gone of ["node_modules", "web/next/node_modules", "web/next/.next"])
+      expect(existsSync(join(closed, gone))).toBe(false)
+    expect(line).toContain(
+      `removed what an install or a build rebuilds: ${join(closed, "node_modules")}`,
+    )
+    expect(t.log()).toContain("gone sessions: trashed 0, kept 1 closed under 7 days ago")
+    for (const stays of [
+      "node_modules/zod/index.js",
+      "web/next/node_modules/react",
+      "web/next/.next/cache/a",
+      "src/main.ts",
+    ])
+      expect(existsSync(join(running, stays))).toBe(true)
+    expect(line).not.toContain(running)
+  })
+
+  test("a strip that throws in a closed session's clone is named in its folder's line, and the step goes on to the next folder", async () => {
+    const t = goneNight([{ name: "gg5hhh-tester", status: "ended" }], [])
+    closedAgo(t.data, "gg5hhh-tester", 1)
+    const closed = clone(t.pad("gg5hhh-tester") + "/zerostarter")
+    // a folder under node_modules that cannot be emptied, so the strip's removal throws ENOTEMPTY
+    const locked = join(closed, "node_modules", "pkg")
+    mkdirSync(join(locked, "sub"), { recursive: true })
+    writeFileSync(join(locked, "sub", "f"), "x\n")
+    chmodSync(locked, 0o555)
+    const gone = fill(t.pad("qq1zzz"))
+    try {
+      const line = await t.run()
+      expect(line).toContain(
+        `scratchpad ${t.pad("gg5hhh-tester")} kept: a roster row closed under 7 days ago names it`,
+      )
+      expect(line).toContain(`could not strip ${closed} (`)
+      expect(existsSync(join(closed, "src", "main.ts"))).toBe(true)
+      expect(existsSync(gone)).toBe(false)
+    } finally {
+      chmodSync(locked, 0o755)
+    }
+  })
+
+  test("a link in a closed session's scratchpad leaves its target's node_modules and .next as they are", async () => {
+    const t = goneNight([{ name: "gg5hhh-worker", status: "ended" }], [])
+    closedAgo(t.data, "gg5hhh-worker", 1)
+    const target = clone(join(scratch(), "PG-1-worktree"))
+    mkdirSync(t.pad("gg5hhh-worker"), { recursive: true })
+    symlinkSync(target, join(t.pad("gg5hhh-worker"), "wt"))
+    const line = await t.run()
+    for (const stays of [
+      "node_modules/zod/index.js",
+      "web/next/node_modules/react",
+      "web/next/.next/cache/a",
+    ])
+      expect(existsSync(join(target, stays))).toBe(true)
+    expect(line).not.toContain("removed what an install or a build rebuilds")
+  })
+
+  // a gone session's scratchpad over 2 GB, which quarantine refuses
+  const tooBig = (path: string) => {
+    mkdirSync(join(path, "bench"), { recursive: true })
+    writeFileSync(join(path, "bench", "cache.bin"), "")
+    truncateSync(join(path, "bench", "cache.bin"), 2 * 1024 ** 3 + 1)
+    return path
+  }
+
+  test("a gone session's scratchpad over 2 GB, node_modules aside, is kept and named, not half-moved", async () => {
+    const t = goneNight([], [])
+    const big = tooBig(t.pad("rr9sss-tester"))
+    writeFileSync(join(big, "bench", "notes.md"), "x\n")
+    const line = await t.run()
+    expect(existsSync(join(big, "bench", "notes.md"))).toBe(true)
+    expect(existsSync(join(big, "bench", "cache.bin"))).toBe(true)
+    expect(line).toContain(`scratchpad ${big} kept: `)
+    expect(line).not.toContain(`scratchpad ${big} as trash`)
+  })
+
+  test("a refusal is named beside a counted routine keep", async () => {
+    const t = goneNight([{ name: "gg5hhh-worker", status: "ended" }], [])
+    closedAgo(t.data, "gg5hhh-worker", 2)
+    const routine = fill(t.scratch("gg5hhh-worker"))
+    const big = tooBig(t.pad("rr9sss-tester"))
+    const line = await t.run()
+    expect(line).toContain(`scratchpad ${big} kept: `)
+    expect(line).not.toContain(routine)
+    expect(t.log()).toContain("gone sessions: trashed 0, kept 1 closed under 7 days ago")
+  })
+
+  test("the ops line names the keeps before the removals", async () => {
+    const t = goneNight([], [])
+    const gone = fill(t.pad("mm7nnn-tester"))
+    const big = tooBig(t.pad("rr9sss-tester"))
+    const line = await t.run()
+    expect(existsSync(gone)).toBe(false)
+    expect(line).toContain(" as trash ")
+    expect(line.indexOf(`scratchpad ${big} kept: `)).toBeGreaterThan(-1)
+    expect(line.indexOf(`scratchpad ${big} kept: `)).toBeLessThan(line.indexOf(" as trash "))
+  })
+
+  test("a scratchpad folder no row owns goes; a live session's, an open row's, archive/ and a loose file stay", async () => {
+    const t = goneNight([{ name: "cc3ddd-worker", status: "working" }], ["aa2bbb-worker"])
+    const gone = fill(t.pad("qq1zzz"))
+    const alive = fill(t.pad("aa2bbb-worker"))
+    const open = fill(t.pad("cc3ddd-worker"))
+    const archive = fill(t.pad("archive"))
+    const loose = t.pad("qq1zzz-body.md")
+    writeFileSync(loose, "draft\n")
+    const line = await t.run()
+    expect(existsSync(gone)).toBe(false)
+    expect(line).toMatch(new RegExp(`scratchpad ${gone} as trash \\d{8}T\\d{6}Z-qq1zzz/1 `))
+    for (const path of [alive, open, archive, loose]) {
+      expect(existsSync(path)).toBe(true)
+      expect(line).not.toContain(`${path} as trash`)
+    }
+  })
+})
+
 // #2088: a loose <id>-* file a gone session left in scratch/ goes the same way, restorable; a live session's file and a file with no <id>- lead stay
 test("a gone session's loose scratch file goes to the trash and comes back; a live session's file and one with no <id>- lead stay", async () => {
   const night = goneNight([{ name: "cc3ddd-worker", status: "working" }], ["aa2bbb-worker"])
@@ -2224,7 +2682,7 @@ test("a gone session's loose scratch file goes to the trash and comes back; a li
   expect(readFileSync(gone, "utf8")).toBe("<html></html>\n")
 })
 
-// #2088's add: a gone session's scratch folder past the 5,000-file tripwire goes whole under the 2 GB cap; a live session's stays
+// #2088's add: a gone session's scratch folder past the 5,000-file tripwire goes whole; a live session's stays
 test("a gone session's scratch folder past 5,000 files goes to the trash whole; a live session's stays", async () => {
   const night = goneNight([], ["aa2bbb-worker"])
   const big = (name: string) => {
@@ -2239,5 +2697,24 @@ test("a gone session's scratch folder past 5,000 files goes to the trash whole; 
   expect(existsSync(gone)).toBe(false)
   expect(existsSync(alive)).toBe(true)
   expect(line).toMatch(new RegExp(`scratch ${gone} as trash \\d{8}T\\d{6}Z-qq1zzz-worker/1 `))
+  expect(line).not.toContain(alive)
+})
+
+// #3142: a gone session's scratch folder over 2 GB, such as a bench run's copies, goes to the trash whole past the byte cap; a live session's stays
+test("a gone session's scratch folder over 2 GB goes to the trash whole; a live session's stays", async () => {
+  const night = goneNight([{ name: "w2jx7t-tester", status: "ended" }], ["aa2bbb-worker"])
+  const huge = (name: string) => {
+    const path = night.scratch(name)
+    mkdirSync(join(path, "bench"), { recursive: true })
+    writeFileSync(join(path, "bench", "cache.bin"), "")
+    truncateSync(join(path, "bench", "cache.bin"), 2 * 1024 ** 3 + 1)
+    return path
+  }
+  const gone = huge("w2jx7t-tester")
+  const alive = huge("aa2bbb-worker")
+  const line = await night.run()
+  expect(existsSync(gone)).toBe(false)
+  expect(existsSync(alive)).toBe(true)
+  expect(line).toMatch(new RegExp(`scratch ${gone} as trash \\d{8}T\\d{6}Z-w2jx7t-tester/1 `))
   expect(line).not.toContain(alive)
 })

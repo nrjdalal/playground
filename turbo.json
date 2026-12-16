@@ -26,8 +26,11 @@
       "dependsOn": ["^build"],
       "inputs": [
         "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/api/hono/src/lib/clock.ts",
+        "$TURBO_ROOT$/api/hono/src/lib/dashboard/ask-clock.ts",
         "$TURBO_ROOT$/api/hono/src/lib/dashboard/delete-targets.ts",
         "$TURBO_ROOT$/api/hono/src/lib/dev/ca-trust.ts",
+        "$TURBO_ROOT$/api/hono/src/lib/dev/first-env.ts",
         "$TURBO_ROOT$/api/hono/src/lib/dev/live-dashboard.ts",
         "$TURBO_ROOT$/api/hono/src/lib/dev/proxy.ts",
         "$TURBO_ROOT$/api/hono/src/lib/dev/stop.ts",
@@ -47,6 +50,7 @@
         "$TURBO_ROOT$/web/next/src/lib/agent-label.ts",
         "$TURBO_ROOT$/web/next/src/lib/blog-policy.ts",
         "$TURBO_ROOT$/web/next/src/lib/docs.ts",
+        "$TURBO_ROOT$/web/next/src/lib/md-links.ts",
         "$TURBO_ROOT$/web/next/src/lib/model-label.ts",
         "$TURBO_ROOT$/web/next/src/lib/tooltip.ts",
         "$TURBO_ROOT$/web/next/src/lib/verify-visit.ts"

@@ -391,6 +391,13 @@ const copyPrebuild = (dir: string): string => {
   )
   mkdirSync(join(dir, "api/hono/src/lib/dev"), { recursive: true })
   cpSync(join(ROOT, "api/hono/src/lib/dev/stop.ts"), join(dir, "api/hono/src/lib/dev/stop.ts"))
+  // role.ts reads the session's name, and imports its packages' sources by relative path; a folder with no package.json is no workspace
+  mkdirSync(join(dir, "scripts/hooks"), { recursive: true })
+  cpSync(join(ROOT, "scripts/hooks/role.ts"), join(dir, "scripts/hooks/role.ts"))
+  for (const name of ["config", "env"]) {
+    mkdirSync(join(dir, "packages", name), { recursive: true })
+    symlinkSync(join(ROOT, "packages", name, "src"), join(dir, "packages", name, "src"))
+  }
   mkdirSync(join(dir, "node_modules/@packages"), { recursive: true })
   symlinkSync(join(ROOT, "packages/env"), join(dir, "node_modules/@packages/env"))
   symlinkSync(join(ROOT, "packages/safe-delete"), join(dir, "node_modules/@packages/safe-delete"))
@@ -711,7 +718,7 @@ test("slotted puts the build behind run-slot.sh under the name given, and leaves
   expect(prebuild.slotted(argv, "abc1de-worker", {}, null)).toEqual(argv)
 })
 
-// run-slot ranks a run, picks it for a priority and spares it under focus by its session's name, and records the name of each named run from a worktree as that worktree's owner, which a prebuild-<worktree> name would overwrite with a name it knows no session by
+// run-slot ranks a run, picks it for a priority and spares it under focus by its session's name, and records the name of each named run from a worktree as that worktree's owner, so a build asked as prebuild-<worktree>, a name it knows no session by, loses that session's class and window
 test("slotWho names the session run-slot records as the worktree's owner, and prebuild-<worktree> with no record, an empty one, or one that names no session (PG-3212)", () => {
   const ops = mkdtempSync(join(tmpdir(), "prebuild-ops-"))
   try {
@@ -728,6 +735,54 @@ test("slotWho names the session run-slot records as the worktree's owner, and pr
     rmSync(ops, { force: true, recursive: true })
   }
 })
+
+// a tester's fresh clone has no owner record yet, so its dev stack's prebuild asked as prebuild-<worktree> and lost the tester's priority window and class (PG-3398)
+test("slotWho names the session running the build ahead of the worktree's owner, and keeps the owner or prebuild-<worktree> for no session or one that names none (PG-3398)", () => {
+  const ops = mkdtempSync(join(tmpdir(), "prebuild-ops-"))
+  try {
+    expect(prebuild.slotWho("/w/PG-1 my tree", ops, {}, "g7h8i9-tester")).toBe("g7h8i9-tester")
+    mkdirSync(join(ops, "run-slot.owner"))
+    writeFileSync(join(ops, "run-slot.owner", "PG-1-my-tree"), "abc1de-worker\n")
+    expect(prebuild.slotWho("/w/PG-1 my tree", ops, {}, "g7h8i9-tester")).toBe("g7h8i9-tester")
+    for (const session of [undefined, "", "a b", "prebuild-PG-1-my-tree", "commit-PG-1-my-tree"])
+      expect(prebuild.slotWho("/w/PG-1 my tree", ops, {}, session)).toBe("abc1de-worker")
+    rmSync(join(ops, "run-slot.owner"), { force: true, recursive: true })
+    expect(prebuild.slotWho("/w/PG-1 my tree", ops, {}, undefined)).toBe("prebuild-PG-1-my-tree")
+  } finally {
+    rmSync(ops, { force: true, recursive: true })
+  }
+})
+
+test(
+  "test:file's due build asks run-slot under the name Claude Code's registry gives CLAUDE_CODE_SESSION_ID, and as prebuild-<worktree> when it names no registered session (PG-3398)",
+  () => {
+    const { dir, log, run } = clone()
+    try {
+      const slot = join(dir, "data/ops/run-slot.sh")
+      mkdirSync(join(dir, "data/ops"), { recursive: true })
+      writeFileSync(
+        slot,
+        `#!/bin/bash\necho "slot $1 $2" >> ${JSON.stringify(join(dir, "build.log"))}\nshift 2\nexec "$@"\n`,
+      )
+      chmodSync(slot, 0o755)
+      const config = join(dir, "claude")
+      mkdirSync(join(config, "sessions"), { recursive: true })
+      writeFileSync(
+        join(config, "sessions", "4242.json"),
+        JSON.stringify({ name: "g7h8i9-tester", sessionId: "sid-tester" }),
+      )
+      const as = (id: string) => ({ CLAUDE_CODE_SESSION_ID: id, CLAUDE_CONFIG_DIR: config })
+      expect(run(["tests/one.test.ts"], false, as("sid-tester")).exitCode).toBe(0)
+      expect(log().split("\n").filter(Boolean)[0]).toBe("slot g7h8i9-tester --")
+      rmSync(join(dir, "packages/one/dist"), { force: true, recursive: true })
+      expect(run(["tests/one.test.ts"], false, as("sid-gone")).exitCode).toBe(0)
+      expect(log().split("\n").filter(Boolean)[2]).toBe(`slot prebuild-${basename(dir)} --`)
+    } finally {
+      rmSync(dir, { force: true, recursive: true })
+    }
+  },
+  within(2),
+)
 
 test(
   "test:file's due build goes through the data folder's run-slot.sh under the worktree's owner once run-slot records one, in place under a held slot, and with nothing due takes no slot (PG-3212)",

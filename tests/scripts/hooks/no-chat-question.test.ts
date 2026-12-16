@@ -105,6 +105,42 @@ const stop = (
     { itemStatus: fakeDashboard(statuses), ownerNames: async () => OWNER, sessionName: () => name },
   )
 
+// 11 Dec: three of a lead's replies in a row that the gate nudged (PG-3554); the first puts a merge on him, the other two say only that no card waits on him.
+const MERGE_IS_HIS = `I merged [#3551](https://github.com/owner/repo/pull/3551) at 6:54 pm IST and confirmed it on GitHub. A first run on a fresh machine no longer gets stuck at sign-in.
+
+\`\`\`
+#3551 ✅ merged ──▶ issue #3526 closed
+w78wxq ──▶ waiting on ZeroStarter #1120 (your call)
+\`\`\`
+
+- ✅ Every check that signs in now loads the dashboard page once first, so a cold start no longer hangs.
+- ⏸️ The worker on it is now waiting on ZeroStarter [#1120](https://github.com/owner/starter/pull/1120), which is yours to merge.
+- 🚦 Eight Playground PRs are waiting to merge: [#3459](https://github.com/owner/repo/pull/3459), [#3509](https://github.com/owner/repo/pull/3509), [#3512](https://github.com/owner/repo/pull/3512), [#3521](https://github.com/owner/repo/pull/3521), [#3534](https://github.com/owner/repo/pull/3534), [#3547](https://github.com/owner/repo/pull/3547), [#3548](https://github.com/owner/repo/pull/3548) and [#3550](https://github.com/owner/repo/pull/3550).
+
+One Inbox card is open: #i1958.`
+const CARD_ALREADY_APPROVED = `I need to correct my last message: the card I said was still open, #i1958, is already approved. You approved it at 5:42 pm IST. I checked the Inbox just now, and no card is waiting on you.
+
+\`\`\`
+Inbox: #i1958 ✅ approved 5:42 pm IST ──▶ no card waiting on you
+New fix: #3553 ──▶ added to the plan as a small item, staffed at the next free slot
+\`\`\`
+
+- ✅ #i1958 is the fseventsd restart you approved. fseventsd is the macOS service that watches file changes, and it has been using a lot of CPU. A worker restarts it once the machine has been idle for 30 minutes.
+- 🐛 New issue [#3553](https://github.com/owner/repo/issues/3553): the stuck-session alert fires on a test run that is only waiting its turn. Leads then waste time chasing a healthy run.
+- 📋 I added the fix to the plan as a small item. Its test fails first, then passes with the fix. The Builder staffs it at the next free slot.
+
+Nothing is waiting on you in the Inbox.`
+const NOTHING_TO_SEND = `My last message holds no question for you, so there is nothing to send to the Inbox. I checked the Inbox again, and no card is waiting on you.
+
+\`\`\`
+Inbox ──▶ empty
+\`\`\`
+
+- ✅ The card I named earlier is already approved, and my last message says so.
+- 📋 The [#3553](https://github.com/owner/repo/issues/3553) fix is in the plan for the Builder to staff.
+
+Nothing is waiting on you in the Inbox.`
+
 describe("a manager's reply that asks Quilla a decision is refused until it is in the inbox", () => {
   test.each([
     ["tonight's miss: can we", "Can we apply the SQL to dev ourselves?"],
@@ -246,6 +282,10 @@ describe("a manager's reply that asks Quilla a decision is refused until it is i
       "No merge is waiting on you; the fix is waiting on you.",
     ],
     ["is waiting on you after no mid-sentence", "The merge with no conflicts is waiting on you."],
+    [
+      "is waiting on you after a no clause and and",
+      "No PR is blocked, and the merge is waiting on you.",
+    ],
     ["<verb> it yourself", "Run it yourself from the main checkout."],
     ["a bare imperative addressed to Quilla", "Quilla, plug in the Mac."],
     ["a bare imperative addressed to @Quilla", "@Quilla: paste the token in 1Password."],
@@ -296,6 +336,12 @@ describe("a manager's reply that asks Quilla a decision is refused until it is i
     })
     expect(reason).toStartWith(LEAD_REASON)
     expect(reason).toContain("#i40 is approved")
+  })
+
+  test("a lead's status that puts a merge on him is refused while the card it names is approved", async () => {
+    const reason = await stop(MERGE_IS_HIS, { role: "lead", statuses: { "#i1958": "approved" } })
+    expect(reason).toStartWith(LEAD_REASON)
+    expect(reason).toContain("#i1958 is approved")
   })
 
   test("a second stop in the same turn is refused too, so the ask cannot stand", async () => {
@@ -386,6 +432,12 @@ describe("what passes", () => {
       "Both merged. No decision is waiting on you.",
     ],
     ["no one waiting on him", "No one is waiting on you."],
+    ["no card waiting on him after and", "I checked the Inbox, and no card is waiting on you."],
+    ["no card waiting on him after but", "Two PRs merged, but no card is waiting on you."],
+    ["no card waiting on him after so", "Both merged, so no card is waiting on you."],
+    ["no card waiting on him after a comma", "The Inbox is empty, no card is waiting on you."],
+    ["a lead's correction: the card is already approved", CARD_ALREADY_APPROVED],
+    ["a lead's status: nothing to send to the Inbox", NOTHING_TO_SEND],
     ["nothing he needs to do", "Nothing you need to do here."],
     ["a need under if", "If you need to roll back, run the old build."],
     ["a need under anything", "Anything you need to decide reaches you through your Inbox."],
@@ -421,6 +473,113 @@ describe("what passes", () => {
     ],
   ])("not a request for his action: %s", async (_name, last) => {
     expect(await stop(last)).toBeUndefined()
+  })
+
+  // a lead's stop was refused three turns in a row on a status line after its card was approved, each asking him nothing (PG-3213)
+  test.each([
+    [
+      "an until clause before it yourself",
+      "The PR stays a draft until you merge it yourself.",
+      false,
+    ],
+    [
+      "nothing else from me waiting on him",
+      "There's no open question for you. #i1217 is approved and settled, and nothing else from me is waiting on you.",
+      false,
+    ],
+    [
+      "nothing of mine waiting on him",
+      "Nothing of mine is waiting on you, so I posted nothing.",
+      false,
+    ],
+    ["is waiting on you still asks", "The ship is waiting on you.", true],
+    ["then <verb> it yourself still asks", "Then merge it yourself.", true],
+    ["an until clause after an order still asks", "Don't merge until you test it yourself.", true],
+    ["hold off until still asks", "Hold off until you check it yourself.", true],
+    ["do nothing until still asks", "Do nothing until you review it yourself.", true],
+    ["wait until still asks", "Wait until you try it yourself.", true],
+    ["allowed word a", "It stays a draft until you merge it yourself.", false],
+    ["allowed word an", "It stays an unmerged draft until you merge it yourself.", false],
+    ["allowed word the", "It stays the draft until you merge it yourself.", false],
+    ["allowed word draft", "It remains draft until you merge it yourself.", false],
+    ["allowed word open", "The PR stays open until you merge it yourself.", false],
+    ["allowed word held", "It remains held until you merge it yourself.", false],
+    ["allowed word parked", "It sits parked until you merge it yourself.", false],
+    ["allowed word unmerged", "The branch stays unmerged until you merge it yourself.", false],
+    ["allowed words on and hold", "It is kept on hold until you merge it yourself.", false],
+    ["no word between", "The ship waits until you approve it yourself.", false],
+    [
+      "an off-list word between still asks",
+      "The PR stays open for review until you merge it yourself.",
+      true,
+    ],
+    [
+      "four allowed words between still ask",
+      "It stays a draft on hold until you merge it yourself.",
+      true,
+    ],
+    [
+      "four words between the status verb and until still ask",
+      "The PR stays open for code review until you merge it yourself.",
+      true,
+    ],
+    [
+      "the owner named between still asks",
+      "The PR waits on you until you merge it yourself.",
+      true,
+    ],
+    ["for you between still asks", "The PR waits for you until you merge it yourself.", true],
+    ["with you between still asks", "It stays with you until you merge it yourself.", true],
+    ["your desk between still asks", "It sits on your desk until you merge it yourself.", true],
+    [
+      "yours to merge between still asks",
+      "The PR stays yours to merge until you test it yourself.",
+      true,
+    ],
+    ["a run-on order still asks", "It stays open now merge until you check it yourself.", true],
+    [
+      "a so clause after the status verb still asks",
+      "The PR stays a draft, so don't merge until you test it yourself.",
+      true,
+    ],
+    [
+      "an and clause after a comma still asks",
+      "It stays open, and hold off until you check it yourself.",
+      true,
+    ],
+    [
+      "a then clause still asks",
+      "The ship waits for CI, then wait until you try it yourself.",
+      true,
+    ],
+    [
+      "a but clause still asks",
+      "The fix stays in, but don't ship until you test it yourself.",
+      true,
+    ],
+    [
+      "an order after a colon still asks",
+      "It remains held: don't merge until you test it yourself.",
+      true,
+    ],
+    [
+      "an and clause with no comma still asks",
+      "It stays open and hold off until you check it yourself.",
+      true,
+    ],
+    [
+      "an order after a dash still asks",
+      "It stays open - merge until you check it yourself.",
+      true,
+    ],
+    ["an or clause still asks", "It stays green or merge until you check it yourself.", true],
+    [
+      "an until clause opening a sentence still asks",
+      "Until you merge it yourself, nothing ships.",
+      true,
+    ],
+  ])("a status line asks only when it puts work on him: %s", (_name, line, asks) => {
+    expect(asksDecision(line)).toBe(asks)
   })
 
   // 16 Nov: a lead's reports naming a done item were refused, while its real question was not (PG-2404)

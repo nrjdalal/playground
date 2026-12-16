@@ -1,7 +1,7 @@
 ## What it does
 
 `playbook` holds the operating rules of Playground's factory, the Claude Code sessions herdr runs on the owner's behalf: who does what, who reports to whom, how sessions start and end, how the leads keep watch,
-and the standing rules (ask, ci, classified, clock, comments, context, correction, dashboard, eta, gate, github, glm, local page, main, memory, override, polling, public, release, roster, rounds, signal, slots, talk, terminal, tickets, unstick, upstream, usage, verify, voice, workers, writing).
+and the standing rules (ask, ci, classified, clock, close, comments, context, correction, dashboard, eta, gate, github, glm, local page, main, memory, override, polling, public, release, roster, rounds, signal, slots, talk, terminal, tickets, unstick, upstream, usage, verify, voice, workers, writing).
 It lives in the repo rather than in one session's memory, so every session loads the same rules.
 
 ## When to reach for it
@@ -11,6 +11,7 @@ It lives in the repo rather than in one session's memory, so every session loads
 | the dispatcher, the Planner, the Builder, Ops, the Optimizer, the Assistant, a worker, reviewer, tester, runner or probe | your role, who you report to and the rules you keep                                                                   |
 | Spawn, brief, rename, check or end a session                                                                             | the lifecycle (`LIFECYCLE.md`), the herdr commands (`SESSIONS.md`) and spawn.sh's modes, gates and flags (`SPAWN.md`) |
 | Answer a review round's findings                                                                                         | what a fix push carries, the PR body included, and how nits are kept or dropped (`SESSIONS.md`, Fix pushes and nits)  |
+| Hold an extension item's put                                                                                             | the worker that put it rejects each proposed revision, and its reviewer scores no more (`SESSIONS.md`)                |
 | Update Claude Code                                                                                                       | the update steps in `LIFECYCLE.md`                                                                                    |
 | Route a new ask, or run a lead's sweep                                                                                   | `DISPATCH.md` and `SWEEP.md`                                                                                          |
 | Answer the owner's DM while Slack mode is on                                                                             | the `slack` skill (`extensions/slack`) and `playground dm send`                                                       |
@@ -95,7 +96,9 @@ It then ends each script the factory left running after its worktree was removed
 The same night it sweeps every other repo the factory works in: each checkout directly in the code root, or in `~/<org>` for an org `ext.links` guards.
 A worktree there goes by `git worktree remove`, its branch kept, only when its PR merged or closed (or it has none, and every commit is on a branch a remote holds now, or, every remote read, saved as a patch in the data folder's `scratchpad/archive/`, which stays on this Mac), it holds nothing but build output, and no live process or roster row has it; each one kept is named with why.
 To keep a clean one past its session, name its path in a live roster row's task or report; a path in roster text keeps no Playground worktree, which goes by its PR as above.
-It also moves to the trash each folder and each loose `<id>-*` file in the data folder's `scratch/` whose session is gone, with no live session and no roster row naming it that has not ended, whole past the 5,000-file tripwire and under its 2 GB cap, each restorable with `playground rm --restore`.
+It also moves to the trash each folder and each loose `<id>-*` file in the data folder's `scratch/`, and each folder in its `scratchpad/` but `archive/`, whose session is gone, with no live session, no roster row naming it that has not ended and no ended row closed under 7 days ago, whatever its end reason, since a resume can still bring it back.
+A `scratch/` entry moves whole past the 5,000-file tripwire and the 2 GB cap, a `scratchpad/` folder past the tripwire alone, each restorable with `playground rm --restore`.
+While a closed session's scratchpad is kept, its clones lose their `node_modules` and `web/next/.next`, which an install or a build rebuilds, and keep their source.
 An unmerged branch that is not useful (a copy by its name, such as `pg435-backup` or `test-54`, one whose issue is closed or whose newest commit says it was superseded, or one at a deleted or merged branch's head) goes into one git bundle in the trash, kept as long as the trash and never pushed, then is deleted; the log names the bundle and the `git fetch` that brings a branch back.
 A branch whose issue is open and that is no copy stays.
 Any other unmerged branch's head is tagged `archive/<branch>` on origin before any delete, so the tag holds it and `git branch <name> archive/<branch>` brings the branch back; one whose tag cannot be made, or whose origin head is not the local head the tag would hold, stays, named in the log.
@@ -108,14 +111,15 @@ A model stored as shards, the files in one folder that share a stem and end `-NN
 `bun packages/scripts/src/ops-tick/unused.ts` runs the same list by hand, a dry run that removes nothing.
 The list names the 20 largest items over 100 MB and leaves out the model test's own runs and logs and a rehearsal whose version tag is not out yet; it goes to Ops as one outbox line each night, never to the Inbox, and `playground rm --approve <id> <path> [--peer <machine>] [--keep]` approves one item, a Remove or a Keep, logged with who approved it.
 Each approved Remove still listed at the list's size goes the next night: an image through `docker image rm`, model weights deleted outright since they download again, and anything else to the 7-day trash, each through `playground rm --card`.
-A Remove on another machine reaches Ops as the command `playground rm --card <id> --peer <machine> <path>`, which re-checks the path on that peer before it deletes, and a Keep holds until the item's size changes.
+A Remove on another machine reaches Ops as the command `playground rm --card <id> --peer <machine> <path>`, which re-checks the path on that peer before it deletes and still runs after the next list is saved, until the night after, and a Keep holds until the item's size changes.
 Each removal goes in `ops/log/nightly-clean.log` and in the outbox line to ops, which carries it to the dispatcher in its batch, with each machine's unused items.
 The log line also holds the free disk before and after, which the System page shows too, and each machine's unused total.
 The list is its one decision: a container or unused volume over 1 GB that no rule takes, the one leftover it cannot judge, is kept, and named as kept in the same log and outbox line, as is a container whose removal failed.
 Each machine keeps a record of every path the factory put on it, `machine-record.json` in the data folder, written by `playground record add` and the steps that make such a path: an Inbox root card that ran, `link-skills.sh`'s links outside the data folder, and the run folder and Postgres image the runner box's heavy runs use (`ci.sh`).
 A path the OS made, a snapd unit under `~/.config` for example, goes through `playground record known <path> --why "<who made it>"` so the nightly check skips it.
 Every night at 3:45 a check compares it with the watched places here and on each peer: the home folder's top level, `~/.bun/bin`, `~/.cache`, `~/.config`, systemd user units, `~/.local/bin`, Docker's images and containers, and the root-step folders.
-It sends ops one line a finding: a new path the record lacks (misplaced outside `paths.factoryHomes`, unrecorded inside, Finder's `.DS_Store` aside), a recorded path that is gone, a root-only place the user cannot list and the record holds a path in (known with its reason, never unreadable, and left out where the record holds none), or one it cannot read.
+It sends ops one line a finding: a new path the record lacks (misplaced outside `paths.factoryHomes`, unrecorded inside, Finder's `.DS_Store` and Claude Code's leftover `.claude.json.tmp.<pid>.<hex>` aside), a recorded path that is gone,
+a root-only place the user cannot list and the record holds a path in (known with its reason, never unreadable, and left out where the record holds none), or one it cannot read.
 A worker spawns its own reviewer and tester, each briefed from a template it fills in, and the Dashboard nests them under it; the reviewer scores the PR through [code-review-loop](./code-review-loop.md).
 A probe lives for one test and never waits on the owner.
 The dispatcher, the Planner and the two leads never close, except to be started again with their settings after a restore or from a handoff once their guidance changes; they compact their own context in one 400k window (`autoCompactWindow` 400000) and keep their pane and name.
@@ -123,7 +127,8 @@ The dispatcher, the Planner and the two leads never close, except to be started 
 In herdr, sessions that work together share a workspace, each in a pane of its own: a checker opens as a column beside its worker's pane (`spawn.sh column`), and every other start opens a workspace of its own.
 A session ends when the one it reports to closes its pane, never the others.
 A finished worker, reviewer or tester also ends by itself: right after its PR merges, and from a check every 5 minutes, while one with work left unsaved stays open and its lead gets a `Not ended` line saying why, unless that work sits in one of Playground's own worktrees whose PR has merged or closed, which the cleanup moves to the trash.
-Each end also moves the session's own leftovers to the trash: its scratch and scratchpad folders, its memory settings file and its temp folders, so no session spends time cleaning up after itself.
+Each end also moves the session's own leftovers to the trash: its scratch and scratchpad folders, its own settings files and its temp folders, so no session spends time cleaning up after itself.
+A report a worker leaves in its own scratchpad goes with it, so its manager moves each finished report into its own scratchpad before the close.
 A worker whose last PR closed unmerged stays open too, and its lead gets a `Kept` line to reassign or end it.
 Sessions already running move at their next restart, so nothing is closed just to re-arrange it.
 
@@ -144,16 +149,20 @@ For a focused stretch, such as a timed test, a demo or an hour of deep work, `pl
 While it stands, every merge waits, every other session's heavy run waits in the queue, and no new session starts, while the factory's own upkeep and that session's own reviewer and tester keep running.
 For an urgent ticket, `run-slot.sh preempt` also stops the runs other sessions already hold, and each says to run it again once focus ends.
 A priority start (spawn.sh's `--priority`) passes the gates `SPAWN.md` names for it while a priority file that passes it stands, its roster row marked so it counts against no later start.
-It passes focus too on any of them: `priority.json`, an org's own `priority-<name>.json`, a session's own window for that session's own start or a job's own `priority-start.json`.
+It passes focus too on any of them: `priority.json`, an org's own `priority-<name>.json`, a session's own window for the start of the session it names, whoever runs it, or a job's own `priority-start.json`.
 A start in an org's checkout while an org job's window stands passes the same gates with no flag, though not focus.
+A reviewer's or tester's start while its worker's own window stands passes the same gates with no flag, though not focus.
 A session's window opens only with `playground priority on <session> --reason "<why>"`, and a lead opens one only on the owner's or the dispatcher's word; `playground priority off <session> --reason "<why>"` lifts it, ops-tick lifts one left standing after a set age, and each opening and lift is a line in `ops/priority.log`.
 While a window stands, run-slot's queue runs that session's heavy work first, after focus and a lead's hand-written pick.
+When a PR that fixes the run-slot queue or the start gate reaches touched-green, its lead opens a priority window for it, on this standing word of the dispatcher's, with `playground priority on <session> --reason "<why>"`, one such PR at a time, since its merge shortens every other lane's wait; the focused session's runs still go ahead of it.
+The lead keeps that window open across the whole touched-green run, every chunk it asks run-slot for, and lifts it with `playground priority off <session> --reason "<why>"` once the last chunk ends.
+Below the open windows the queue runs finish-first: a reviewer's or tester's run for a PR whose CI is otherwise green, so that run is its last gate, ranks above every new touched-green start but the owner's own ask's.
 A resume within 15 minutes of `spawn.sh close` ending a row that read live passes the gates `SPAWN.md` names for it as well, as a Claude Code update's close and resume do.
 What comes into the Inbox meanwhile stays quiet, out of its counts and the tab's dot, but an alert such as a failed ship.
 Everything ends by itself at the focus end, so a forgotten focus holds nothing past its time.
 `playground focus off` ends it early and says how many runs queued while it stood and how long they waited.
-Once focus ends, either way, one Inbox card says the same, and the quiet items count again.
-The card moves to Done by itself once everything that came in while focus stood is answered or put away with Archive or Later.
+Once focus ends, either way, the quiet items count again, and one card says the same: a line to the dispatcher for a focus a session turned on, or an Inbox card for one the owner turned on at a terminal of his own.
+That Inbox card moves to Done by itself once everything that came in while focus stood is answered or put away with Archive or Later.
 
 ## Tickets
 
@@ -199,10 +208,11 @@ Like the ticket guard, a hook that cannot start refuses the call, and one that t
 - A manager starts no hidden helper: its settings deny it the Agent and Workflow tools, so every build, read or research it hands off shows as a worker in the sidebar.
 - A heavy run in a worktree (an install, a `node_modules` copy, a build, a type check or the whole test suite) waits for a free run slot, so the machine runs a few at a time: the `no-unslotted-run` hook refuses one typed without `run-slot.sh`, naming the form to use.
   A docker image build waits too, from any folder, one at a time in a builder capped at half the Docker VM's memory, so a build that grows too big fails alone and the live dashboard's database keeps running.
-- No factory session starts unless the machine has room: `scripts/spawn.sh` refuses while the load is at or over the core count, while memory pressure is critical or free memory is under 8%, for a new worker (a `--reads-only` one aside) while no run slot can take a run and other runs wait for one, or while the model's usage window is near its cap, naming what it read,
+- No factory session starts unless the machine has room: `scripts/spawn.sh` refuses while the load is at or over the core count (2.2 times it for a small start, `gates.smallLoadMult`), while memory pressure is critical or free memory is under 8%, for a new worker (a `--reads-only` one aside) while no run slot can take a run and other runs wait for one,
+  or while the model's usage window is near its cap, naming what it read,
   and when a live session already holds the name, so a respawned session starts only once the old one has closed,
   and the `no-raw-spawn` hook refuses a session not started through it.
-  A session started with `--account <email>` runs on that account, and its token shows in no command, message or log; a worker, reviewer or tester names one whenever your settings list a Claude account, so each starts on the login its lead picked.
+  A session started with `--account <email>` runs on that account, and its token shows in no command, message or log; a worker, reviewer or tester names one whenever your settings list a Claude account and no `ops/session-resume/sides.json` under 10 minutes old names the workers' side, so each starts on the login its lead picked or beside the other workers.
   A worker started with `--backend glm` runs on Z.ai's GLM model in place of Claude, with its key kept just as safe, and keeps that model when it is resumed; a reviewer or tester always runs on Claude.
   The first dispatcher started with `--harness codex` runs in Codex in place of Claude Code, and keeps it when it is resumed; a Codex session whose safety guards fail to load is stopped within a minute of starting, and a Codex start stops when PowerShell is installed.
   A GLM session takes tiny mechanical work as well as docs, skill text, research reads and plan drafts, and stays on Playground's own work, an org's work staying on Claude.
@@ -218,6 +228,8 @@ Like the ticket guard, a hook that cannot start refuses the call, and one that t
 - A session started with no `--runtime`, from any terminal, or with `--runtime herdr`, opens in herdr, in a pane labelled with its name, and its next resume opens there too.
   spawn.sh opens every session in herdr: it refuses a `--runtime` other than herdr and a column started beside anything but a herdr pane, and every resume opens in herdr, whatever word its runtime pin held.
   Claude's folder trust and MCP prompts are answered for it only under the code root (`paths.codeRoot`, else the folder that holds the main checkout) and `~/<org>` for each org `ext.links` guards; anywhere else it waits for the owner.
+  A worker that builds starts in a worktree of its own that holds an `.env`, made by its lead: spawn.sh refuses one in the main checkout or in any folder under its `.claude/worktrees/` with no `.env`, another repo's clone included, and a resume in such a worktree on another branch than its roster row's, each refusal naming the commands that fix it;
+  a worker that only reads (`--reads-only`) starts anywhere.
   In the main checkout and its worktrees a Claude start is refused until Claude Code's config holds the owner's yes for the checkout, which install.sh records for the checkout it cloned and first run's **Trust this folder** on Claude Code's card records otherwise; an `--ssh` probe skips it, since its claude reads the other machine's config.
   A probe on a herdr server with no pane yet opens in a workspace of its own (`spawn.sh probe`), and when herdr refuses to open one, spawn.sh shows herdr's own reason.
   A probe alone can start with Remote Control on (`--remote-control <name>`), or run on another machine over ssh (`--ssh <user@host> --key <file>`) from its pane here, its brief copied there, its load and memory gates reading that machine, and Ops' sweep and the Dashboard counting it live while its pane here still runs ssh; the restore below leaves such a probe down.
@@ -226,7 +238,7 @@ Like the ticket guard, a hook that cannot start refuses the call, and one that t
   Before its pane opens, a probe or a `--sandbox` start checks that its machine can run Claude Code's sandbox (on Linux `bwrap`, `socat`, and the AppArmor profile Ubuntu 24.04 needs for `bwrap`), and a probe on another machine also that Claude Code finished its first run there, and stops naming what is missing, installing nothing.
   After a herdr server restarts, the factory's or the probes', its ops job runs `spawn.sh restore` for it, which brings back every herdr session that ran on that server and whose roster row is not done, ended, parked or paused (that row read again once its resume finds the session gone, so a session you closed stays down), one that never got its first message included,
   the first dispatcher first and past the busy-machine check, then the other managers, which pass that check as `SPAWN.md`'s load gate says, then the rest,
-  on the account its start named, else the login with the most room, the model it started with, an effort other than high and, for a reviewer or tester, the PRs its roster row serves, else the PR its record names, and skips any still running.
+  on the account its start named, else the workers' side of a fresh `ops/session-resume/sides.json` but for a `usage.pinnedKinds` kind, else the first login in `usage.accounts` with room, the model it started with, an effort other than high and, for a reviewer or tester, the PRs its roster row serves, else the PR its record names, and skips any still running.
   It prints one line for each session it brings back, leaves down or cannot bring back, naming the reason, so a session the busy-machine check held back is named with the check's words, and counts as on its way back, not as a failure.
   A factory session can only read from herdr: the `no-raw-spawn` hook refuses any herdr call that types into, closes or speaks for another pane, since herdr lets anything on the machine control it.
   The one exception is a scratch herdr server the session starts for a test, its socket in the session's own temporary folder, which it can drive through that socket alone, but never to start Claude.
@@ -267,6 +279,7 @@ Like the ticket guard, a hook that cannot start refuses the call, and one that t
 - A changed draft reaches the owner through its Inbox item, never as a second Slack draft for an item he has already sent.
 - No session polls a PR more often than every 5 minutes, and reads and comment posts go through GitHub's REST API where they can, so the shared GraphQL quota lasts the hour; a sweep over many PRs is the exception, one batched GraphQL query ([GITHUB-BULK-READS.md](../../extensions/core/skills/playbook/GITHUB-BULK-READS.md), which also holds the read of canary's own checks).
 - A check that needs a PR's whole file list (an overlap with another PR, a stack's files) reads it page by page, since the plain read stops at 100 files without saying so.
+  A shared file is only a candidate conflict: `bun run pr:train forecast` makes the call for the merge queue, and for open PRs it does not read, `git merge-tree` for each pair, its exit code read on its own, in a bare blob-less clone.
 - No session writes Claude Code memory: every learning arrives as a PR to this repo.
 - Every skill, agent guide, docs page, handoff and brief a session writes reads as writing-for-agents shapes it: lean, each step ending on a completion criterion, phrased as what to do, a hook turns back a factory session's write to one until it has loaded the skill,
   and the reviewer scores the changed ones against it.
@@ -274,7 +287,7 @@ Like the ticket guard, a hook that cannot start refuses the call, and one that t
 - No brief agrees in advance to raising a ratchet, or loosening any check whose own rule says it never rises: that call goes to the rule's owner, on the PR or directly, before the code relies on it.
 - Every Linear ticket a factory session files traces to an Inbox decision the owner approved, and none names Playground.
 - No guarded org's ticket, PR, commit, branch, comment or Slack message names Playground, a lead, a factory session or the live dashboard.
-- Every Playground PR merges through `bun run pr:merge <n>` or merge-on-ready (`bun run pr:train ready`), so none lands unless the repo's owner opened it (an outside author's only on the Builder's word, with `--outside-author <login>`), nor while Ops' held list names it,
+- Every Playground PR merges through `bun run pr:merge <n>`, or through merge-on-ready (`bun run pr:train ready`, only where `jobs.opsMergeTrain` is on, off by default), so none lands unless the repo's owner opened it (an outside author's only on the Builder's word, with `--outside-author <login>`), nor while Ops' held list names it,
   nor while a merge of `canary` inside it dropped lines `canary` added (the `keeps canary` gate in [pr-merge's README](../../packages/scripts/src/pr-merge/README.md); a factory hook also refuses `-s ours` and `-X ours`),
   nor without a 5/5 and GitHub's `Audit, Lint, and Build` and `test` and every other check green at its head, and, on `factory.repo`, a `GitGuardian` check among them, nor, for a `web/next/` diff, without its tester's PASS there, nor, for an installer or first-run diff, without the new-user gate's PASS there (`**ci**`).
   A merge of `canary` makes a new head, which needs its own checks and 5/5, and its own tester's or new-user gate's PASS where its diff calls for one.
