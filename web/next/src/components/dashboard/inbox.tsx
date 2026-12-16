@@ -2700,7 +2700,7 @@ export function Inbox({ viewing }: { viewing: boolean }) {
     <InboxRefsContext value={cardOf}>
       <section aria-label="Inbox" className="@container flex flex-col gap-3">
         {!writes.send && <ReadOnlyLine />}
-        {/* no gap under the tab row, so the cards start as far under it as they did under the open row */}
+        {/* no gap under the tab row, so each panel's pt-8 alone sets where its cards start */}
         <Tabs
           className="gap-0"
           value={tab}
