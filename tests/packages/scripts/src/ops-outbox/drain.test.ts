@@ -293,10 +293,22 @@ describe("pending", () => {
     expect((await drain(dir)).map((r) => r.text)).toEqual(["[ops-dashboard] new"])
   })
 
-  test("a padding-only line is counted as no waiting line by newerLine", async () => {
+  test("a cursor with a padding-only line: none, so a padding line counts as no waiting line", async () => {
     const dir = scratch()
-    writeFileSync(join(dir, Q), "\u0000\u0000\u0000\u0000")
-    expect(await pending(dir, "2026-10-19T05:00:00.000Z")).toEqual([])
+    writeFileSync(join(dir, Q), rec("2026-10-23T07:00:00Z", "dashboard", "seed"))
+    await drain(dir)
+    appendFileSync(join(dir, Q), "\u0000\u0000\u0000\u0000\n")
+    expect(await pending(dir)).toEqual([])
+    expect(await drain(dir)).toEqual([])
+  })
+
+  test("a padded-good-line is counted as a waiting line by newerLine", async () => {
+    const dir = scratch()
+    writeFileSync(
+      join(dir, Q),
+      "\u0000\u0000\u0000\u0000" + rec("2026-10-19T07:00:00Z", "dashboard", "padded"),
+    )
+    expect(await pending(dir, "2026-10-19T05:00:00.000Z")).toEqual([Q])
     expect(existsSync(join(dir, "cursor.json"))).toBe(false)
   })
 })

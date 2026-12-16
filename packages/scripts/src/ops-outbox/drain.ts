@@ -11,7 +11,7 @@ export type Queued = { at: string; from?: string; job: string; text: string; to:
 
 // A queue's bytes, NUL padding stripped as one read, so drain, pending and newerLine read the same bytes the same way.
 const readNulFree = (bytes: Uint8Array): string =>
-  new TextDecoder().decode(new Uint8Array(bytes).filter((byte) => byte !== 0))
+  new TextDecoder().decode(bytes.filter((byte) => byte !== 0))
 
 // A queue file's job, from its name alone (ops-<job>.jsonl), never from a line it holds.
 export const jobOf = (file: string): string => file.slice("ops-".length, -".jsonl".length)
@@ -37,8 +37,7 @@ export async function localNames(configDir = configDirOf(process.env)): Promise<
   return names
 }
 
-// The outbox lines notify.sh queued since the last drain, oldest first, for Ops' sweep to send whole (a script cannot SendMessage, ADR 0010), each its job and its text's lead tag read from its queue file (`tagged`); cursor.json holds each queue's byte offset, and is rewritten only when it moved, the move relay-watch in ops-tick reads; a first run starts it at every queue's end. An ops-peer line goes out only when its to is one of this machine's sessions, the backstop for one with no alerts-wait running; every other one stays in its file, read on the other machine, and the cursor moves past it.
-// NUL padding from an unclean shutdown is stripped before a line parses, so padding is skipped not a bad line.
+// The outbox lines notify.sh queued since the last drain, oldest first, for Ops' sweep to send whole (a script cannot SendMessage, ADR 0010), each its job and its text's lead tag read from its queue file (`tagged`); cursor.json holds each queue's byte offset, and is rewritten only when it moved, the move relay-watch in ops-tick reads; a first run starts it at every queue's end. An ops-peer line goes out only when its to is one of this machine's sessions, the backstop for one with no alerts-wait running; every other one stays in its file, read on the other machine, and the cursor moves past it. NUL padding from an unclean shutdown is stripped before a line parses, so padding is skipped not a bad line.
 export async function drain(outbox: string, here?: Set<string>): Promise<Queued[]> {
   if (await Bun.file(join(outbox, "relay.py")).exists())
     throw new Error(`${outbox}/relay.py owns cursor.json here: its relay sends these lines`)
@@ -95,7 +94,9 @@ export async function pending(outbox: string, since?: string): Promise<string[]>
       continue
     }
     const from = (cursor[file] ?? 0) > bytes.length ? 0 : (cursor[file] ?? 0)
-    if (bytes.lastIndexOf(10) + 1 > from) waiting.push(file)
+    const end = bytes.lastIndexOf(10) + 1
+    const lines = readNulFree(bytes.subarray(from, end)).split("\n").filter(Boolean)
+    if (lines.length > 0) waiting.push(file)
   }
   return waiting
 }
