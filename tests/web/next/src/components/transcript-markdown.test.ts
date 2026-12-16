@@ -727,7 +727,7 @@ describe("links in a card's code block", () => {
     const [drawing = "", diff = "", ts = ""] = blocks(card(TEXT))
     // each link keeps the line's text as written, and its tooltip names where it goes: a page by its URL, a card by its title
     const link = (href: string, hint: string, text: string) =>
-      `<a class="text-info hover:underline" href="${href}"[^>]*data-slot="tooltip-trigger" aria-description="${hint}">${text}</a>`
+      `<a class="underline! decoration-muted-foreground/40 hover:decoration-current" href="${href}"[^>]*data-slot="tooltip-trigger" aria-description="${hint}">${text}</a>`
     expect(drawing).toMatch(
       new RegExp(
         `${link(PR, PR, "#1074")}   merged   ${link("#needs-you-item-42", "Ship it\\?", "#i42")}`,
@@ -737,15 +737,20 @@ describe("links in a card's code block", () => {
     expect(drawing).toContain(
       '<span aria-hidden="true" class="invisible">\u2B1B</span> PR      state',
     )
-    expect(diff).toContain(`<a class="text-info hover:underline" href="${PR}"`)
+    expect(diff).toContain(
+      `<a class="underline! decoration-muted-foreground/40 hover:decoration-current" href="${PR}"`,
+    )
     expect(ts).not.toContain("<a ")
   })
 
-  test("a linked word shows in the link colour at rest and underlines on hover, its line's text and width as written (PG-3816)", () => {
+  test("a linked word keeps the text's colour with a faint underline at rest, solid on hover, its line's text and width as written (PG-3924)", () => {
     const [drawing = ""] = blocks(card(TEXT))
     const classes = [...drawing.matchAll(/<a class="([^"]*)"/g)].map((match) => match[1])
-    expect(classes).toEqual(["text-info hover:underline", "text-info hover:underline"])
-    // the class sets a colour alone, no font, size or weight, so the line keeps its text and its width
+    expect(classes).toEqual([
+      "underline! decoration-muted-foreground/40 hover:decoration-current",
+      "underline! decoration-muted-foreground/40 hover:decoration-current",
+    ])
+    // the class sets the underline alone, no colour, font, size or weight, so the line keeps its text, its colour and its width
     expect(drawing.replace(/<[^>]+>/g, "")).toBe(TEXT.split("\n").slice(1, 4).join(""))
   })
 
