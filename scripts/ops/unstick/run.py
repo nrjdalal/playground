@@ -590,8 +590,8 @@ def slot_alerts(jobs, cap, at):
 
 # Claude Code now waits out a usage limit by itself ("Usage limit reached · continuing automatically at 12:20am"), so there is no dialog to
 # clear; a session still showing the limit line more than 2 minutes past the reset time printed on it is stuck, and dispatcher or the Builder nudges it.
-# Before that reset the line is a usage-limit block (18 Oct: "⎿ You've hit your weekly limit · resets Oct 20 at 9:30pm" sat unseen on 5 sessions).
-LIMIT_LINE = re.compile(r"(Usage limit reached|hit your [\w -]*?limit)[^\n]*?resets? (?:at )?(?:([A-Z][a-z]{2,8}) (\d{1,2}),? at )?(\d{1,2}(?::\d\d)?\s*[ap]m)", re.I)
+# Before that reset the line is a usage-limit block, its date printed as "resets Dec 14, 8:30pm" since December and "resets Oct 20 at 9:30pm" before (18 Oct: the old form sat unseen on 5 sessions).
+LIMIT_LINE = re.compile(r"(Usage limit reached|hit your [\w -]*?limit)[^\n]*?resets? (?:at )?(?:([A-Z][a-z]{2,8}) (\d{1,2})(?:,? at|,) )?(\d{1,2}(?::\d\d)?\s*[ap]m)", re.I)
 
 
 LIVE_SECONDS = 60
@@ -734,6 +734,7 @@ def memory_files():
 # error mid-response" puts no prompt on screen, so the session sits idle with nothing to answer; read it from the transcript instead
 API_IDLE = 120  # dispatcher, 18 Oct: worker-sharp-quill sat on "Connection lost mid-response"; resume after 2 minutes idle
 API_ESCALATE = 600  # still idle 10 minutes after its resume line: its lead hears
+LOGIN_ERROR = re.compile(r"Login expired|Please run /login|OAuth token (has )?expired|Invalid API key", re.I)
 
 
 def kind_of_name(name):
@@ -811,8 +812,10 @@ def quiet_for(path, now_t):
 
 
 def api_error_stop(s, now_t):
-    """(entry id, its text, idle seconds) when the session's newest user or assistant entry is an API error line and its transcript has
-    been quiet API_IDLE seconds; else None. A usage limit or a failed turn its hooks recorded is ops-session-resume's, so it is left out here."""
+    """(entry id, its text, idle seconds, "api" or "login") when the session's newest user or assistant entry is an API error line and its
+    transcript has been quiet API_IDLE seconds; False when that entry ends a turn with no error; else None. A usage limit or a failed turn its
+    hooks recorded is ops-session-resume's, so it is left out here. A login stop (LOGIN_ERROR) is left out of the resume lines, since a resume
+    fails on the same login: it comes back as "login", for api_stop_alerts to tell the lead once."""
     p = s.get("transcript_path")
     try:
         idle = now_t - os.path.getmtime(p or "")
@@ -832,7 +835,7 @@ def api_error_stop(s, now_t):
         if d.get("type") not in ("user", "assistant"):
             continue
         if d.get("type") != "assistant" or not d.get("isApiErrorMessage"):
-            return None
+            return False
         content = (d.get("message") or {}).get("content")
         text = " ".join(c.get("text", "") for c in content if isinstance(c, dict)) if isinstance(content, list) else str(content or "")
         flat = " ".join(text.split())
@@ -841,7 +844,7 @@ def api_error_stop(s, now_t):
             return None  # a usage limit before its reset, which the screen read holds as a usage-limit block; a resume line does nothing until then
         if resume_owned(s.get("session_id") or "", d.get("timestamp") or ""):
             return None
-        return d.get("uuid") or d.get("timestamp"), flat[:120] or "API error", idle
+        return d.get("uuid") or d.get("timestamp"), flat[:120] or "API error", idle, "login" if LOGIN_ERROR.search(flat) else "api"
     return None
 
 
@@ -860,9 +863,21 @@ def api_stop_lines(name, text, idle):
 
 def api_stop_alerts(state, found, now_t):
     """Each stopped session gets one resume line through the relay (SendMessage, never a key: **voice**) and its lead is told once; still
-    stopped on the same entry 10 minutes after the resume line, its lead is alerted once. Logged as its own kind, "api-error stop"."""
+    stopped on the same entry 10 minutes after the resume line, its lead is alerted once. Logged as its own kind, "api-error stop".
+    A login stop gets no resume line and tells its lead alone once, off the alert list every manager's sweep reads; it stays told across new
+    login errors until a turn ends with none (found's False), and a session not read this cycle keeps its mark."""
     prev, cur, out = state.get("api_stops", {}), {}, []
-    for sid, (name, (eid, text, idle)) in found.items():
+    told = {sid for sid in state.get("login_stops", []) if sid not in found}
+    for sid, (name, stop) in found.items():
+        if not stop:
+            continue
+        eid, text, idle, kind = stop
+        if kind == "login":
+            if sid not in state.get("login_stops", []):
+                notify(f"{name}'s Claude login expired ({text}); a resume line fails on it, so none was sent. Sign it in from the \"Claude login expired\" card on its Dashboard page (login stop).", to=lead_of(name))
+                log(f"{name}: login stop: {text}; {lead_of(name)} told")
+            told.add(sid)
+            continue
         e = prev.get(sid) if (prev.get(sid) or {}).get("entry") == eid else {"entry": eid, "name": name, "since": now_t - idle, "cycles": 0, "escalated": False, "sent": now_t}
         e["cycles"] += 1
         if e["cycles"] == 1:
@@ -876,7 +891,7 @@ def api_stop_alerts(state, found, now_t):
             log(f"{name}: api-error stop still idle 10 minutes after its resume line; {lead_of(name)} alerted")
         cur[sid] = e
         out.append({"at": now(), "kind": "api-error stop", "line": text, "name": name, "since": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(e["since"]))})
-    state["api_stops"] = cur
+    state["api_stops"], state["login_stops"] = cur, sorted(told)
     return out
 
 
@@ -1118,7 +1133,7 @@ def cycle(state):
             pass
         if (role in FACTORY_KINDS or is_lead(name, kinds) or "dispatcher" in (role, manager_kind_of_name(name), named_kind(name))) and role != "probe":
             stop = api_error_stop(s, now_t)
-            if stop:
+            if stop is not None:
                 api_found[s["session_id"]] = (name, stop)
         try:
             lines = screen(s)
@@ -1245,6 +1260,7 @@ def cycle(state):
         alerts += ending_alert()
     except Exception as e:
         log(f"ending account check failed: {type(e).__name__}: {e}")
+    state["login_stops"] = [sid for sid in state.get("login_stops", []) if sid in {s["session_id"] for s in live}]
     try:
         alerts += api_stop_alerts(state, api_found, now_t)
     except Exception as e:
