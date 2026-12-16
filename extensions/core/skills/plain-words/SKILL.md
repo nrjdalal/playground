@@ -42,7 +42,7 @@ The style:
 - Start at the point, with no preamble.
 - Say **done** for work whose fix is live, naming where it landed ("done, on prod through #N"), a PR closed because its fix reached the branch another way included; say **closed** for dropped work alone, since "closed" reads as dropped.
 - Write text that goes out in the owner's voice (a draft, a Slack or WhatsApp line) in lowercase, sentence starts included, with "I", names and each product's own casing (Slack, Linux, PR, agent-browser), and keep the owner's own line breaks; a card's text keeps normal casing.
-- Send a reply the owner will paste elsewhere on its own, after a one-line intro naming what it answers, in its own message or its own block, so one copy takes it whole; it reads like a chat line, three short paragraphs at most, with only the numbers that matter.
+- Send a reply the owner will paste elsewhere on its own, after a one-line intro naming what it answers, in its own message or its own fenced `text` block of unbroken lines, so one copy takes it whole, a list bound for Slack written as `Point 1:` lines, since Slack restarts its numbered list on each line; it reads like a chat line, three short paragraphs at most, with only the numbers that matter.
 
 Done when the message opens on its picture with its note under it (on its note, when to-inbox shows the picture as an attachment under the text), and a message about a change names its before and after, its undo and its reach.
 
