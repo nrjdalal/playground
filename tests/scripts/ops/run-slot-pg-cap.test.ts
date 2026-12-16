@@ -170,6 +170,15 @@ describe("run-slot holds the Playground runs to slots.playgroundRuns at once, 2 
     expect(run.stderr()).toContain("run-slot.sh: worker-pg holds run-slot-3")
   })
 
+  // review round 1: a cap written after a waiter's first read and before its first look was older than every look's mark, so the waiter kept 2
+  test("a cap written right after a waiter's first read reaches it, so it takes run-slot-3", async () => {
+    const m = capped({ capAfterRead: 3 })
+    twoHeld(m)
+    const run = pg(m)
+    expect(await run.ran()).toBe(true)
+    expect(run.stderr()).toContain("run-slot.sh: worker-pg holds run-slot-3")
+  })
+
   for (const who of ["ops-merge-train", "ops-dashboard"])
     test(`${who} starts past the cap, as it passes single`, async () => {
       const m = capped()
