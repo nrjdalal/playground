@@ -112,7 +112,6 @@ reused() {
   case "$n" in '' | *[!0-9]*) return 1 ;; esac
   [ ${#n} -gt 9 ] || return 1
   n=${n:0:$((${#n} - 9))}
-  clock
   LATE=$((NOW - 10#${BASH_REMATCH[2]:-0} * 86400 - 10#${BASH_REMATCH[4]:-0} * 3600 - 10#${BASH_REMATCH[5]} * 60 - 10#${BASH_REMATCH[6]} - 10#$n))
   [ "$LATE" -gt 2 ]
 }
