@@ -46,18 +46,17 @@ export const holds = (
   return peer.target.split("@")[1] === host
 }
 
-// `bun flag.ts <flag file> [<host>]`: prints "<machine> <until> <file>" and exits 0 while the reservation holds that machine, else exits 1, with one warning on stderr for a file that does not read; PLAYGROUND_PEERS comes from the environment when set, else from the .env peerEnvText reads.
-if (import.meta.main) {
-  const [path = "", host = ""] = process.argv.slice(2)
+// The reservation in <path> that holds the machine at <host> now (the tunnel's peer when no host is given), else null, with one warning on stderr for a file that does not read; PLAYGROUND_PEERS comes from the environment when set, else from the .env peerEnvText reads, and only when a host is given.
+export const standing = async (path: string, host = ""): Promise<Reservation | null> => {
   const text = await Bun.file(path)
     .text()
     .catch(() => null)
   const reservation = reservationOf(text, new Date())
   if (reservation && "warning" in reservation) {
     console.error(`model-night: ${path} ${reservation.warning}, so it counts as no reservation`)
-    process.exit(1)
+    return null
   }
-  if (!reservation) process.exit(1)
+  if (!reservation) return null
   let peers: Peer[] | null = null
   if (host) {
     const keys =
@@ -67,6 +66,13 @@ if (import.meta.main) {
     const cluster = clusterOf(keys, process.env.HOME || homedir())
     if (!("why" in cluster)) peers = cluster.peers
   }
-  if (!holds(reservation, host || null, peers, thisMachine())) process.exit(1)
+  return holds(reservation, host || null, peers, thisMachine()) ? reservation : null
+}
+
+// `bun flag.ts <flag file> [<host>]`: prints "<machine> <until> <file>" and exits 0 while standing() holds that machine, else exits 1.
+if (import.meta.main) {
+  const [path = "", host = ""] = process.argv.slice(2)
+  const reservation = await standing(path, host)
+  if (!reservation) process.exit(1)
   console.log(`${reservation.machine} ${reservation.until} ${path}`)
 }
