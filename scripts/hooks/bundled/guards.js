@@ -11284,12 +11284,13 @@ var GLM_MODEL = "glm";
 var LOCAL_MODEL = "local";
 var readPin = (text) => {
   const words = text.trim().split(/\s+/);
+  const port = words.length === 3 && words[1] === "local" && /^\d+$/.test(words[2]) ? Number(words.pop()) : undefined;
   const [harnessId, backend] = words.length === 1 ? ["claude-code", words[0]] : words;
   if (words.length > 2)
     return null;
   const harness = HARNESSES.find((h) => h.id === harnessId);
   const found = harness?.backends.find((b) => b === backend);
-  return harness && found ? { backend: found, harness: harness.id } : null;
+  return harness && found ? { backend: found, harness: harness.id, ...port !== undefined && { port } } : null;
 };
 
 // packages/settings/src/harness-alpha.ts
@@ -15759,7 +15760,7 @@ var SCORE_AS_OTHER = `playground ext score on a line that clears or sets ${IDENT
 var AWKS = new Set(["awk", "gawk", "mawk", "nawk"]);
 var EVALUATES2 = new Set(["-e", "-ep", "--eval", "-p", "-pe", "--print"]);
 var SEDS = new Set(["gsed", "sed"]);
-var SED_DELIMITERS = ["/", "\\|"];
+var SED_DELIMITERS = ["/", "\\|", "#", ",", ":", "@", "%"];
 var sedBracket = (d) => String.raw`\[\^?\]?[^\]${d}[\n]*\]`;
 var sedBody = (d) => String.raw`(?:[^${d}\\\n[]|\\.|${sedBracket(d)})*${d}`;
 var sedSub = (d) => String.raw`s${d}${sedBody(d)}((?:[^${d}\\\n]|\\.)*${d})`;
@@ -15995,6 +15996,9 @@ import {
 import { loadavg } from "os";
 import { basename as basename5, dirname as dirname6, isAbsolute as isAbsolute6, join as join16, relative as relative2, resolve as resolve8 } from "path";
 
+// packages/scripts/src/local-model/state.ts
+var PORTS = [8000, 8001];
+
 // scripts/hooks/no-headless-login.ts
 import { join as join15 } from "path";
 var TOKEN = "CLAUDE_CODE_OAUTH_TOKEN";
@@ -16133,7 +16137,8 @@ async function onGlm(raw, environment = process.env) {
   const base = environment.ANTHROPIC_BASE_URL ?? "";
   if (/(?:^|\/\/|\.)api\.z\.ai(?:[:/]|$)/.test(base))
     return true;
-  if (/^https?:\/\/(?:127\.0\.0\.1|localhost):8000(?:\/|$)/.test(base))
+  const local = /^https?:\/\/(?:127\.0\.0\.1|localhost):(\d+)(?:\/|$)/.exec(base)?.[1];
+  if (local && [PORTS[0], ...PORTS.map((port) => port + 1e4)].includes(Number(local)))
     return true;
   const id = sessionOf(raw);
   if (typeof id !== "string")
@@ -17802,6 +17807,10 @@ var xargsWords = async (cmd, args, xargs, env) => {
   const replace = xargs.replace;
   return replace && words.some((w) => w.includes(replace)) ? words.flatMap((w) => w.includes(replace) ? items.map((item) => w.replaceAll(replace, () => item)) : [w]) : [...words, ...items];
 };
+var remoteLine = (parsed) => {
+  const call = sshCall(parsed);
+  return call?.remote.length ? lex(call.remote.map((w) => w.value).join(" ")) : undefined;
+};
 async function inspect9(raw, readProcs) {
   let table;
   const { tool_input: toolInput, tool_name: tool } = JSON.parse(raw);
@@ -17825,6 +17834,9 @@ async function inspect9(raw, readProcs) {
     const slot = slotWords(parsed);
     if (slot?.length)
       return examine({ ...cmd, words: slot }, env, find, false);
+    const far = remoteLine(parsed);
+    if (far)
+      return run2(far, fresh(), find);
     if (isSearch(parsed.name, parsed.args))
       search ??= parsed.name;
     return;
@@ -17844,6 +17856,9 @@ async function inspect9(raw, readProcs) {
       }
       return;
     }
+    const far = remoteLine(parsed);
+    if (far)
+      return run2(far, { ...fresh(), visitShells: true }, visit);
     const { args, first, name, xargs } = parsed;
     if (parsed.unread && namesKill)
       return refuse9("a command built from a value it cannot read, in a call that names a kill", " Write the program and its words out in the call.");

@@ -20,6 +20,7 @@ import {
   GRACE_MS,
   interruptedAfter,
   leadName,
+  localBusyOn,
   liveSessions,
   lostTurn,
   opsDirOf,
@@ -913,5 +914,34 @@ describe("a stuck or quiet session (PG-2184)", () => {
       if (before === undefined) delete process.env.PLAYGROUND_DATA_DIR
       else process.env.PLAYGROUND_DATA_DIR = before
     }
+  })
+})
+
+// #3904: a session on the peer's model through the tunnel reads busy on its own port's /metrics, never this machine's
+describe("localBusyOn", () => {
+  const BUSY = "vllm:num_requests_running 1\n"
+  const asked = (busyAt: string | undefined) => {
+    const urls: (string | undefined)[] = []
+    const metrics = async (url?: string) => (urls.push(url), url === busyAt ? BUSY : null)
+    return { metrics, urls }
+  }
+
+  test("a pin on a tunnel port reads that port's /metrics", async () => {
+    const { metrics, urls } = asked("http://127.0.0.1:18001")
+    expect(await localBusyOn("claude-code local 18001\n", metrics)).toBe(true)
+    expect(urls).toEqual(["http://127.0.0.1:18001"])
+  })
+
+  test("a pin with no port reads this machine's server, the reader's default", async () => {
+    const { metrics, urls } = asked(undefined)
+    expect(await localBusyOn("claude-code local\n", metrics)).toBe(true)
+    expect(urls).toEqual([undefined])
+  })
+
+  test("a pin that is not local, or none, reads no /metrics and is not busy", async () => {
+    const { metrics, urls } = asked(undefined)
+    expect(await localBusyOn("claude-code glm\n", metrics)).toBe(false)
+    expect(await localBusyOn("", metrics)).toBe(false)
+    expect(urls).toEqual([])
   })
 })

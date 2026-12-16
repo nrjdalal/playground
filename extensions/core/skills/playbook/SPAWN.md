@@ -67,6 +67,7 @@ A **just-closed resume** below is a resume within 15 minutes of `spawn.sh close`
    refusing while no lane is free and a run waits in the queue, or when room gives no reading, so a new worker never joins a queue it has no room in.
    A priority start passes a full queue, and a `--reads-only` worker start passes it with its row's `readings.reads_only` true, since a worker that only reads runs nothing through run-slot, while the other four gates still hold it; a reviewer, tester or resume skips it, so work already admitted finishes.
 4. **sessions**, while `gates.sessionCap` is set (0, the default, caps nothing): a worker, reviewer or tester start under that many live workers and checkers in the roster, rows reading `starting`, `waiting` or `working` named `<id>-worker`, `-reviewer` or `-tester`, or with that word first, the starting name's own row left out, so a checker `roster.ts assign` wrote first counts once,
+   and a row naming a `machine` left out too, since a worker on a peer counts at the peer's gate,
    refusing at or over the cap, naming the count, the rows and the cap, its row's `readings.sessions` and `readings.session_cap` naming the count and the cap, and failing closed on a roster file that does not read, while no roster file at all counts none.
    A priority start passes it and marks its row `priority=1`, which the count leaves out, so a job's own priority starts sit outside the cap (a start without the flag clears the mark, as for `sandbox=on`); a resume of a row reading live passes it, and so does a just-closed resume, its row's `readings.counted` true, since the count held that session.
 5. **usage**, the launching backend's own window, which a priority start still meets.
@@ -90,7 +91,8 @@ A **just-closed resume** below is a resume within 15 minutes of `spawn.sh close`
    The check skips only while this machine holds no such file naming X under 60 minutes old, its pass line naming the beat, and the beat tells ops once when a login's read fails twice in a row, so a skip never lasts unseen.
    Either way `--account` refuses a week a reading names at 100% until its `resets_at`, `usage.json`'s `accounts` map among those readings (its `week` until its `weekReset`), naming the account with the most room, the lowest `week` under 100, as ops-unstick's limit alert names it.
    GLM's from `zai-usage.json`: the 5-hour window under 95% of its credits, with no week check, since its credits run on the 5-hour window alone, and no empty `balance`, which an hour after the failure that set it lets GLM starts try again, only while the ops-zai-usage job's last beat is ok and within 3 cycles, so every GLM spawn refuses until `bun run ops:zai-usage` has beaten once.
-   The local model's: fewer live local sessions (roster rows live, each pinned `claude-code local`) than the `maxSessions` the model switch's `models/state.json` gives this machine's server on port 8000 (`packages/scripts/src/spawn/local-cap.ts`), 6 when the file, the machine's entry or that server is missing (K's measured limit, `LOCAL_SESSION_CAP`),
+   The local model's: fewer live local sessions on its port (roster rows live, each pinned `claude-code local` on this machine's model, `claude-code local <port>` on a tunnel port's, whose cap is 2, below) than the `maxSessions` the model switch's `models/state.json` gives this machine's server on port 8000 (`packages/scripts/src/spawn/local-cap.ts`), 6 when the file,
+   the machine's entry or that server is missing (K's measured limit, `LOCAL_SESSION_CAP`),
    and while that server's speed from the keep beat is under 15 minutes old: no request waiting, and where its window holds samples, `ttftMean` under `localModels.maxFirstTokenSeconds` and, beside n live local sessions (n of 1 or more), `decodeTps` times n/(n+1) at or over `localModels.minTps`;
    a resume of a live row passes the count, as at gate 4, and a file that exists but does not read refuses.
 
@@ -104,7 +106,7 @@ On Linux each reading macOS's command does not give comes from `/proc`'s text, a
 A test points `PLAYGROUND_PROC` at recorded `/proc` text (`tests/scripts/fixtures/proc.ts`), which the readings take under the test sandbox's marker (`TEST_SANDBOX_HOME`) alone, so a session that sets it reads the real machine.
 Every pass and refusal is one line in `~/.playground/ops/capacity.jsonl` naming its session (`session`), which the load gate counts its starts from, a refusal's carrying the words it printed as `detail`.
 Every row's readings, whichever gate decided it, carry `cpu_idle` (top's 1 s sample above, on Linux two `/proc/stat` reads a second apart), `cpu_idle5`, `free` and `reads_only`, logged for the Planner's read of the load gate and read by no gate.
-`cpu_idle5` is the idle share since the CPU ticks sample nearest 5 minutes back, one 4 to 6 minutes back in `~/.playground/ops/cpu-ticks.jsonl`, which each row appends its ticks to and keeps 15 minutes of, null with none; an `--ssh` start's row carries its target's `free` and no CPU reading.
+`cpu_idle5` is the idle share since the CPU ticks sample nearest 5 minutes back, one 4 to 6 minutes back in `~/.playground/ops/cpu-ticks.jsonl`, which each row appends its ticks to and keeps 15 minutes of, null with none; an `--ssh` probe's row carries its target's `free` and no CPU reading.
 A row the load gate or GLM's gate read carries `load1` and `load5`, each the real reading, and the load gate's row adds `load_gate`, the higher of the two it compares with the line, so a reader of the log tells them apart.
 Every manager start takes the gate, an orchestrator's included, but the first dispatcher's, by `manager` or by `resume` (`first_dispatcher`), which starts past a failing gate so the owner always has one:
 every gate still reads past a failing one and the login pick runs, a failing usage gate leaving it on the config's own login, and its one row reads `skipped`, naming each gate it went past with a refusal's words, and counts as a start.
@@ -224,7 +226,8 @@ The launch starts with `ANTHROPIC_BASE_URL=https://api.z.ai/api/anthropic`, `ANT
 which carries 3x the plan's quota of glm-5.3 and keeps the 1M window the `[1m]` gives Claude Code; the small fast one `models.glm` bare), `ENABLE_TOOL_SEARCH=true`, since on a base URL that is not Anthropic's Claude Code would load every MCP tool's schema at start, past that window, and runs `--model 'glm-5.3-flash[1m]'` with `--settings ~/.playground/factory-settings-glm-400k.json`,
 which spawn.sh rebuilds from the factory's settings on every GLM launch with the telemetry turned off (`CLAUDE_CODE_ENABLE_TELEMETRY=0`, `OTEL_METRICS_EXPORTER=none`), since the user settings may export usage to an org's usage collector, which counts Claude usage alone; that file's env outranks the user settings' env, and it holds every factory hook.
 The session compacts in the factory's one 400k window (**context**).
-A start records its harness and backend in `~/.playground/backends/<name>` once herdr has the session, as `claude-code glm`, `claude-code local`, `claude-code claude` or `codex openai` (`--backend claude` names the default; `HARNESSES` in `packages/settings/src/harnesses.ts` lists each harness with its backends), and a resume runs that backend, reading the pin by its words whatever their spacing,
+A start records its harness and backend in `~/.playground/backends/<name>` once herdr has the session, as `claude-code glm`, `claude-code local` (with its port after it on a `--server` tunnel port), `claude-code claude` or `codex openai` (`--backend claude` names the default; `HARNESSES` in `packages/settings/src/harnesses.ts` lists each harness with its backends), and a resume runs that backend,
+reading the pin by its words whatever their spacing,
 and a pin of the backend alone too,
 as one written before the harness split holds: it refuses `--backend` or `--harness` while a pin stands, a resume with no pin and neither given, and a pin that reads none of those.
 So a running session moves to GLM only by a close and a fresh start under `--backend glm`.
@@ -233,17 +236,19 @@ The 98% switch to GLM is retired by his decision on Inbox #i827: the account rot
 ## --backend local
 
 `--backend local` runs the session on this machine's local model (K) through Claude Code, on its loopback port 8000, under GLM's limits: a lead picks it for the same small, bounded build tasks **glm** gives GLM.
-The `no-glm-heavy-path` hook fences it as a GLM session, its pin or its base URL on port 8000 telling it, so the fenced paths, the load line and the org fence hold alike.
+`--server <port>` runs it on the peer's model instead, through `ops-model-tunnel`'s loopback port, 18000 or 18001 (`TUNNEL_PORTS` in `packages/scripts/src/spawn/local-cap.ts`, each of `PORTS` at 10000 more); spawn.sh refuses any other port before any read, and `--server` without `--backend local`.
+The `no-glm-heavy-path` hook fences it as a GLM session, its pin or its base URL on port 8000, or on a tunnel port before its pin lands, telling it, so the fenced paths, the load line and the org fence hold alike.
 spawn.sh refuses it where it refuses GLM (a reviewer or tester, an org's checkout, a brief naming a `glm-refused-sources` word) and also for a planner and a researcher, since Claude plans and researches; it refuses `--account`, `--model` and an `--ssh` probe beside it, since the model listens on this machine's loopback alone.
-Before the gate it GETs `http://127.0.0.1:8000/v1/models` (`LOCAL_URL`) with a 5 s timeout and refuses when the server is silent or lists no model named `local`, the name `serve.sh` gives each model (`LOCAL_SERVED`).
-Its gate (Capacity gate, gate 5) admits at most the `maxSessions` the model switch's state gives this machine's server, else 6, and only above the speed floors that server's speed reading holds; M runs on the other machine, so no M swap holds a local start.
+Before the gate it GETs `/v1/models` on that port (`LOCAL_URL`, `http://127.0.0.1:8000` by default) with a 5 s timeout and refuses when the server is silent or lists no model named `local`, the name `serve.sh` gives each model (`LOCAL_SERVED`).
+Its gate (Capacity gate, gate 5) admits at most the `maxSessions` the model switch's state gives this machine's server, else 6, and only above the speed floors that server's speed reading holds; a tunnel port admits 2 (`TUNNEL_SESSION_CAP`), since the peer serves 4 requests at once beside its other checks, and each port counts only the sessions pinned on it;
+M runs on the other machine, so no M swap holds a local start.
 The model's chat template reads no effort, so each `--effort` sets Claude Code's thinking instead: `low` turns it off (`CLAUDE_CODE_EXTRA_BODY='{"thinking":{"type":"disabled"}}'`), `medium` caps it at 8192 tokens (`MAX_THINKING_TOKENS=8192` with `CLAUDE_CODE_MODEL_CAPABILITIES=local=-adaptive_thinking`), and `high`, `xhigh` and `max` leave it uncapped.
 Off Anthropic's API Claude Code sends no `thinking` field at `MAX_THINKING_TOKENS=0` and adaptive thinking whatever the cap says, and the server thinks without a field, so low names `disabled` in the body itself; `bun packages/scripts/src/local-thinking-check.ts` prints what each level sends to a loopback stub.
-The launch starts with a no-op label naming both, such as `: effort low, thinking off;`, then those variables, then `ANTHROPIC_BASE_URL=http://127.0.0.1:8000`, `ANTHROPIC_AUTH_TOKEN=local` (a placeholder: no Keychain read), every model mapped to `local`, `CLAUDE_CODE_MAX_CONTEXT_TOKENS` and `ENABLE_TOOL_SEARCH=true`,
+The launch starts with a no-op label naming both, such as `: effort low, thinking off;`, then those variables, then `ANTHROPIC_BASE_URL=http://127.0.0.1:8000` (the `--server` port in its place), `ANTHROPIC_AUTH_TOKEN=local` (a placeholder: no Keychain read), every model mapped to `local`, `CLAUDE_CODE_MAX_CONTEXT_TOKENS` and `ENABLE_TOOL_SEARCH=true`,
 and runs `--model local --effort <effort>` with `--settings ~/.playground/factory-settings-local-120k.json`, GLM's file with the telemetry off, in a 120k window.
 `CLAUDE_CODE_MAX_CONTEXT_TOKENS` declares the server's own window, since Claude Code assumes 1M for a model name it does not know and so never compacted before the server refused: the `local` card's `max_model_len` from that GET, less 8192 for the reply, which shares the window; a card with no number above 16384 takes 120000.
 The 120k compact window is capped at the declared one, so a session on a smaller server compacts inside it.
-A start records `claude-code local`, which a resume runs on.
+A start records `claude-code local`, or `claude-code local <port>` on a tunnel port, which a resume runs on, on the same port.
 A `--backend local` session always starts and resumes at `--effort high`, so its thinking stays uncapped, per the model rule (`scripts/briefs/brief-rush.md`), and a resume passes `--effort high` explicitly rather than the effort its record carries.
 
 ## --runtime herdr and restore
@@ -322,7 +327,7 @@ A start from inside it leaves the `--account` and GLM key check to the new pane'
 
 ## --remote-control and --ssh
 
-Both take a probe's own start alone, `spawn.sh probe <name> <reports-to> <brief>`, anywhere among its words; spawn.sh refuses each in every other mode, a probe's column and a resume included, naming the flag and the mode, since a session that does real work stays where its gate, guards and restore read it.
+Both take a probe's own start, `spawn.sh probe <name> <reports-to> <brief>`, anywhere among its words, and `--ssh` a worker's start too ([A worker on a peer](#a-worker-on-a-peer)); spawn.sh refuses each in every other mode, a probe's column and a resume included, naming the flag and the mode, since every other session stays where its gate, guards and restore read it.
 
 - `--remote-control <name>` starts the probe's claude with Claude Code's `--remote-control <name>`, "Start an interactive session with Remote Control enabled (optionally named)" (`claude --help`, 2.1.325); the name is lowercase words joined by hyphens.
   Remote Control forms no link for a start on a token (`CLAUDE_CODE_OAUTH_TOKEN`), measured on 16 Nov 2026: its session record's `bridgeSessionId` stays null, while a start on this machine's claude.ai sign-in forms one within 7 s.
@@ -346,3 +351,26 @@ Both take a probe's own start alone, `spawn.sh probe <name> <reports-to> <brief>
   The live-name check reads this machine's sessions alone, so it misses a name live on the other one.
   Ops' sweep counts it live while any pane labelled with its name, on its resume record's server, still runs `ssh` (`sshLive` in `packages/scripts/src/ops-sweep/sweep.ts`): past 15 minutes it raises `probe-over-15m`, and once no such pane runs `ssh`, `probe-gone-unended`.
   The Dashboard's live list counts it live by the same rule (`packages/config/src/ssh-probe.ts`), as a remote row with no transcript, which it neither types into nor restarts.
+
+### A worker on a peer
+
+`spawn.sh worker <name> <brief> --title "<t>" --in <peer folder> --ssh <user@host> --key <file>` starts the worker on that machine through the peer's own spawn.sh, so the peer's capacity gate, run-slot and pinned herdr hold it, as they hold one its own lead starts there.
+
+1. Cut its worktree on the peer first, by AGENTS.md's worktree rule run there over `ssh -i <key> -o IdentitiesOnly=yes -o BatchMode=yes <user@host>`:
+   `git -C <main checkout> fetch origin canary`, `git -C <main checkout> worktree add --no-track <main checkout>/.claude/worktrees/<branch> -b <branch> origin/canary`, its `.env` by the dev skill's Start,
+   and `bun install` through the peer's `~/.playground/ops/run-slot.sh`.
+   The peer holds the checkout at this one's path, as an `--ssh` probe's does.
+   Done when the worktree there holds `node_modules` and an `.env`.
+2. Run the start here.
+   It copies the brief into the peer's data folder under the same name, then runs `<main checkout>/scripts/spawn.sh worker <name> <brief> <the same words less --ssh and --key>` there over ssh, adding `--reports-to <the session here>` when the start names none.
+   The peer checks the `--in` folder, the login and every gate; a refusal stops the start with the peer's words, and this machine writes nothing.
+   The worker runs on the peer's own stored login, which the peer's account check reads; an `--account` names a login in the peer's store, and no token crosses from this machine.
+   Done when spawn.sh exits 0 and this machine's roster row reads `machine=<user@host>`.
+3. Talk to it through the outbox: its prompt names `playground send <reports-to> <text>` and a background `playground alerts-wait <name>`, since SendMessage reaches no other machine ([SESSIONS.md](SESSIONS.md#message-a-session)).
+   Its reviewer and tester start on the peer and talk to it by SendMessage there.
+   Done when its first report reaches your `playground alerts-wait` as an `[ops-peer] <at> <name>: <text>` line.
+4. Read and close it from here by name: `spawn.sh read <name>` and `spawn.sh close <name>` run the peer's own read or close over ssh by the handle the start kept in `peers/<name>` in the data folder,
+   so the pane goes by the label the peer's spawn.sh set, and close ends this machine's row and drops the handle once the peer's close passes or the peer finds no pane under the label, as when the session ended there first.
+   Its lead closes it that way once it reports its merge, since auto-end here reads none of its transcript or PRs.
+   That is the **signal** rule across machines: a peer session stops by that handle or a pid you started, and `no-kill-by-name` refuses a kill by name, pattern or port inside an ssh call's remote line as it does here.
+   Done when this machine's row reads `ended`.
