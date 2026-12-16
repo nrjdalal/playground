@@ -3153,6 +3153,168 @@ describe.skipIf(!dockerUp())("the inbox store", () => {
     ).toMatchObject({ code: "VALIDATION_ERROR", ok: false })
   })
 
+  // PG-2736 half 1: a card may carry planned, held for the Planned shelf; it lives in the stored preview, no schema change. ask new/edit set or clear it, ask start clears it.
+  test("an ask may carry planned, held for the Planned shelf; a card posted without the field reads as before", async () => {
+    const planned = await post({
+      from: "ops",
+      preview: { planned: true, text: "Port the fix to staging.", type: "ask" },
+      title: "Plan the port",
+    })
+    expect((planned.preview as { planned?: boolean }).planned).toBe(true)
+    const plain = await post(decision(PREVIEWS.ask))
+    expect((plain.preview as { planned?: boolean }).planned).toBeUndefined()
+  })
+
+  test("edit sets planned, then clears it", async () => {
+    const posted = await post(decision(PREVIEWS.ask))
+    const at = new Date(Date.parse(posted.updatedAt) + 60_000)
+    const set = await store.editItem(
+      db,
+      `#i${posted.ref}`,
+      {
+        from: "ops",
+        preview: { planned: true, text: "Port the fix to staging.", type: "ask" },
+        title: "Plan the port",
+      },
+      at,
+    )
+    expect(set.ok).toBe(true)
+    if (!set.ok) return
+    expect((set.item.preview as { planned?: boolean }).planned).toBe(true)
+    const clear = await store.editItem(
+      db,
+      `#i${posted.ref}`,
+      {
+        from: "ops",
+        preview: { planned: false, text: "Port the fix to staging.", type: "ask" },
+        title: "Plan the port",
+      },
+      at,
+    )
+    expect(clear.ok).toBe(true)
+    if (!clear.ok) return
+    expect((clear.item.preview as { planned?: boolean }).planned).toBe(false)
+  })
+
+  test("an edit that leaves planned out keeps the owner's Plan, a progress repeat included", async () => {
+    const posted = await post(decision(PREVIEWS.ask))
+    expect((await store.planItem(db, posted.id, true)).ok).toBe(true)
+    const at = new Date(Date.parse(posted.updatedAt) + 60_000)
+    const edited = await store.editItem(
+      db,
+      posted.id,
+      { from: "ops", preview: { text: "New words.", type: "ask" }, title: "Plan the port" },
+      at,
+    )
+    expect(edited).toMatchObject({ item: { preview: { planned: true, text: "New words." } } })
+    const step = (text: string) => ({
+      from: "ops",
+      kind: "update",
+      preview: { outcome: "finding", text },
+      title: "PG-2736 planned progress",
+    })
+    const filed = await store.postOrEdit(db, step("40%"))
+    if (!filed.ok) throw new Error(filed.message)
+    expect((await store.planItem(db, filed.item.id, true)).ok).toBe(true)
+    const repeat = await store.postOrEdit(db, step("80%"))
+    expect(repeat).toMatchObject({
+      edited: true,
+      item: { id: filed.item.id, preview: { planned: true, text: "80%" } },
+    })
+    expect(await store.postOrEdit(db, step("80%"))).toMatchObject({
+      item: { version: repeat.ok ? repeat.item.version : -1 },
+      unchanged: true,
+    })
+  })
+
+  test("start clears planned, leaves the card open and answerable, and moves its version; a card not planned stays as it is (PG-2736 half 1)", async () => {
+    const posted = await post({
+      from: "ops",
+      preview: { planned: true, text: "Port the fix to staging.", type: "ask" },
+      title: "Plan the port",
+    })
+    const started = await store.startItem(db, `#i${posted.ref}`)
+    expect(started.ok).toBe(true)
+    if (!started.ok) return
+    // start deletes the flag, so the card leaves the Planned shelf: planned is gone, not set
+    expect((started.item.preview as { planned?: boolean }).planned).toBeUndefined()
+    expect(started.item.status).toBe("open")
+    expect(started.item.answer).toBeNull()
+    expect(started.item.version).toBe(posted.version + 1)
+    // a card not planned is returned as it is, so it never reads Updated for nothing
+    expect(await store.startItem(db, posted.id)).toMatchObject({
+      item: { updatedAt: started.item.updatedAt, version: started.item.version },
+      ok: true,
+    })
+    // a card whose planned is false is not planned either, so it stays as it is too
+    const unplanned = await post({
+      from: "ops",
+      preview: { planned: false, text: "Port the fix to prod.", type: "ask" },
+      title: "Port to prod",
+    })
+    expect(await store.startItem(db, unplanned.id)).toMatchObject({
+      item: { updatedAt: unplanned.updatedAt, version: unplanned.version },
+      ok: true,
+    })
+    expect(await store.startItem(db, `#i999999`)).toMatchObject({
+      code: "NOT_FOUND",
+      ok: false,
+    })
+  })
+
+  // PG-2736 half 2: the owner's Plan holds an open decision, draft or update on the Planned shelf, and Move back clears it; each moves the version, and a closed card or an unknown id is refused
+  test("plan sets planned on an open card and clears it on Move back, moving its version each time", async () => {
+    const posted = await post(decision(PREVIEWS.ask))
+    const planned = await store.planItem(db, posted.id, true)
+    expect(planned.ok).toBe(true)
+    if (!planned.ok) return
+    expect((planned.item.preview as { planned?: boolean }).planned).toBe(true)
+    expect(planned.item.status).toBe("open")
+    expect(planned.item.answer).toBeNull()
+    expect(planned.item.version).toBe(posted.version + 1)
+    const back = await store.planItem(db, posted.id, false)
+    expect(back.ok).toBe(true)
+    if (!back.ok) return
+    expect((back.item.preview as { planned?: boolean }).planned).toBeUndefined()
+    expect(back.item.version).toBe(posted.version + 2)
+    const update = await post({
+      from: "ops",
+      kind: "update",
+      preview: { outcome: "finding" },
+      title: "Port later",
+    })
+    expect(await store.planItem(db, update.id, true)).toMatchObject({
+      item: { preview: { planned: true } },
+      ok: true,
+    })
+  })
+
+  test("plan refuses an answered card, a dismissed update and an unknown id", async () => {
+    const answered = await post(decision(PREVIEWS.ship))
+    expect(await store.answerItem(db, answered.id, { action: "approve" }, { actor })).toMatchObject(
+      { ok: true },
+    )
+    expect(await store.planItem(db, answered.id, true)).toMatchObject({
+      code: "CONFLICT",
+      ok: false,
+    })
+    const update = await post({
+      from: "ops",
+      kind: "update",
+      preview: { outcome: "finding" },
+      title: "Gone",
+    })
+    await store.dismissItems(db, [update.id])
+    expect(await store.planItem(db, update.id, true)).toMatchObject({
+      code: "CONFLICT",
+      ok: false,
+    })
+    expect(await store.planItem(db, crypto.randomUUID(), true)).toMatchObject({
+      code: "NOT_FOUND",
+      ok: false,
+    })
+  })
+
   test("the poster edits its own item in place, bumping updatedAt and version; another session's, a closed item and a bad shape are refused (PG-2547)", async () => {
     const posted = await post(decision(SLACK))
     const at = new Date(Date.parse(posted.updatedAt) + 60_000)

@@ -1,0 +1,6 @@
+A process done by hand a second time becomes a skill, with a script for its fixed steps.
+The trigger is the second run, by any session on any machine, and the skill and script land before the third: the session that sees it sends its lead one line naming the process, both runs and their steps, and the lead files it as an issue.
+First read the skills and `playground --help`: when one already covers the process, the fix is a line naming it where the session missed it; otherwise extend the nearest skill, and write a new skill only when none fits.
+A script holds every step that runs the same each time (fetch, start, bench, record), and lands in `packages/scripts/src/` with a test, by AGENTS.md's script rule, since a scratchpad lives on one machine and a new machine starts without it; the skill holds the judgement around it (which one, keep or drop) and points at the script.
+Both land as a PR at the layer **correction** names.
+A process done by hand drifts between runs and machines, and each run pays for its calls again: four model trials on the peer machine in one day were each a hand-copied set of scripts edited with sed, about 70 minutes a trial (estimated), where a script runs the same way every time from one call.
