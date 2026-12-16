@@ -2,6 +2,7 @@ import { describe, expect, setDefaultTimeout, test } from "bun:test"
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 
+import { hostedLogin } from "../../api/hono/src/lib/dashboard/seat-login"
 import {
   capacityLog,
   execLine,
@@ -1241,47 +1242,46 @@ describe("the capacity gate refuses and spawns nothing", () => {
     )
   })
 
-  // #2931: a bare start whose own login, the stored one, is parked moves to the seat token of the account the split picks, as the hosted session does, and refuses while the Keychain holds none for it
-  const parkedOwnFiles = (home: string) => {
-    storedLogin("own@example.com", 20)(home)
-    writeFileSync(
-      join(home, ".playground", "ops", "usage", "login-flip.json"),
-      JSON.stringify({
-        seen: {
-          "factory@example.com": {
-            at: Date.now() / 1000 - 300,
-            week: 10,
-            weekReset: Date.now() / 1000 + 5 * 86_400,
-          },
-        },
-        split: { at: Date.now() / 1000 - 60, shares: { "factory@example.com": 1 } },
-      }),
+  // #2931: a bare start whose own login, the stored one, is parked moves to the seat token of the first account in usage.accounts' order with room, an own row after every other, as the hosted session does, and refuses while the Keychain holds none for it
+  const seenFor = (weeks: Record<string, number>) =>
+    Object.fromEntries(
+      Object.entries(weeks).map(([account, week]) => [
+        account,
+        { at: Date.now() / 1000 - 300, week, weekReset: Date.now() / 1000 + 5 * 86_400 },
+      ]),
     )
-  }
-  const parkedOwnEnv = (env: object = {}) => ({
+  const parkedOwnFiles =
+    (weeks: Record<string, number> = { "factory@example.com": 10 }) =>
+    (home: string) => {
+      storedLogin("own@example.com", 20)(home)
+      writeFileSync(
+        join(home, ".playground", "ops", "usage", "login-flip.json"),
+        JSON.stringify({ seen: seenFor(weeks) }),
+      )
+    }
+  const parkedOwnRows = [
+    { email: "own@example.com", parkedUntil: until },
+    { email: "factory@example.com" },
+  ]
+  const parkedOwnEnv = (env: object = {}, rows: object[] = parkedOwnRows) => ({
     CLAUDE_JSON: ownLogin,
-    SETTINGS_JSON: JSON.stringify({
-      "usage.accounts": [
-        { email: "own@example.com", parkedUntil: until },
-        { email: "factory@example.com" },
-      ],
-    }),
+    SETTINGS_JSON: JSON.stringify({ "usage.accounts": rows }),
     USAGE_JSON: login("own@example.com", 20),
     ...env,
   })
 
-  test("a bare start whose stored login is parked starts on the seat token of the account the split picks", async () => {
+  test("a bare start whose stored login is parked starts on the seat token of the first account usage.accounts lists with room", async () => {
     const r = await spawn(
       ["runner", "runner-calm-heron", "b.md"],
       [],
       parkedOwnEnv(),
       script,
       undefined,
-      parkedOwnFiles,
+      parkedOwnFiles(),
     )
     expect(r.code).toBe(0)
     expect(r.out).toContain(
-      "no --account, so it starts on factory@example.com, next in the account split (100% of new sessions): its week is at 10% (login-flip.json seen)",
+      "no --account, so it starts on factory@example.com, the first login in usage.accounts with room",
     )
     expect(r.security).toContain(
       "find-generic-password -s playground-claude-oauth -a factory@example.com",
@@ -1289,19 +1289,55 @@ describe("the capacity gate refuses and spawns nothing", () => {
     expect(launchOf(r)).toContain("-a factory@example.com -w")
   })
 
-  test("a bare start whose stored login is parked refuses while the Keychain holds no seat token for the account the split picks", async () => {
+  test("a bare start whose stored login is parked refuses while the Keychain holds no seat token for the account it picks", async () => {
     const r = await spawn(
       ["runner", "runner-calm-heron", "b.md"],
       [],
       parkedOwnEnv({ FAKE_NO_ITEM: "1" }),
       script,
       undefined,
-      parkedOwnFiles,
+      parkedOwnFiles(),
     )
     expect(r.code).not.toBe(0)
     expect(placing(r)).toEqual([])
     expect(r.err).toContain(
       "the Keychain holds no playground-claude-oauth item for factory@example.com",
     )
+  })
+
+  test("the hosted session and a bare start pick the same account from the same usage.accounts, a parked one never and an own one last", async () => {
+    // a parked seat with the most room comes first, an own row second, and the account both take third
+    const rows = [
+      { email: "own@example.com", parkedUntil: until },
+      { email: "seat@example.com", parkedUntil: until },
+      { email: "personal@example.com", own: true as const },
+      { email: "factory@example.com" },
+    ]
+    const r = await spawn(
+      ["runner", "runner-calm-heron", "b.md"],
+      [],
+      parkedOwnEnv({}, rows),
+      script,
+      undefined,
+      parkedOwnFiles({
+        "factory@example.com": 10,
+        "personal@example.com": 5,
+        "seat@example.com": 1,
+      }),
+    )
+    expect(r.code).toBe(0)
+    expect(r.out).toContain("no --account, so it starts on factory@example.com")
+    const hosted = hostedLogin(
+      {
+        accounts: () => rows,
+        config: () => ownLogin,
+        now: Date.now,
+        read: () => null,
+        seat: (_service, email) => `made-up-seat-for-${email}`,
+        service: () => "playground-claude-oauth",
+      },
+      "/data",
+    )
+    expect(hosted.email).toBe("factory@example.com")
   })
 })
