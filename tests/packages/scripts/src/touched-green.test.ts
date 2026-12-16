@@ -1,5 +1,13 @@
 import { describe, expect, spyOn, test } from "bun:test"
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
+import {
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
@@ -11,9 +19,26 @@ import {
   PASSED,
   pushRefusal,
   readsDocs,
+  worktree,
   type MarkIo,
 } from "../../../../packages/scripts/src/touched-green"
 import { scratchEnv } from "../../../scratch-env"
+
+// PG-3837: started from another worktree's folder, a run tested that folder's branch and marked it
+describe("worktree", () => {
+  test("names the worktree its own file sits in, run from another repo's folder", () => {
+    const dir = mkdtempSync(join(tmpdir(), "touched-green-worktree-"))
+    const back = process.cwd()
+    try {
+      expect(Bun.spawnSync(["git", "init", "-q"], { cwd: dir }).exitCode).toBe(0)
+      process.chdir(dir)
+      expect(realpathSync(worktree())).toBe(realpathSync(join(import.meta.dir, "../../../..")))
+    } finally {
+      process.chdir(back)
+      rmSync(dir, { force: true, recursive: true })
+    }
+  })
+})
 
 const ZERO = "0".repeat(40)
 const OLD = "a".repeat(40)

@@ -244,6 +244,8 @@ const git = (...args: string[]): string => {
 
 const gitDir = (): string => resolve(git("rev-parse", "--git-dir"))
 
+export const worktree = (): string => git("rev-parse", "--show-toplevel")
+
 if (import.meta.main) {
   const arg = process.argv[2]
   if (arg === "--push") {
@@ -255,7 +257,7 @@ if (import.meta.main) {
       process.exit(1)
     }
   } else if (arg && !arg.startsWith("-")) {
-    const top = git("rev-parse", "--show-toplevel")
+    const top = worktree()
     const state = join(top, "extensions/core/skills/code-review-loop/scripts/state.ts")
     process.exitCode = await markGreen({
       changed: (head) =>
