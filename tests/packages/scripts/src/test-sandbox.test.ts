@@ -13,6 +13,8 @@ import {
 import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 
+import { boxEnv } from "../../../../packages/scripts/src/box-env"
+
 const SCRIPT = join(import.meta.dir, "../../../../packages/scripts/src/test-sandbox.ts")
 const DIR = mkdtempSync(join(tmpdir(), "test-sandbox-test-"))
 // 2711: the suite runner has no uv on PATH, so each Python row sets PATH to this stub first, which runs the file with python3
@@ -120,7 +122,7 @@ test.if(process.platform === "linux")(
     )
     const run = Bun.spawnSync(["bun", SCRIPT, "tests/plain.test.ts"], {
       cwd: checkout,
-      env: { ...process.env, HOME: home, PLAYGROUND_DATA_DIR: "" },
+      env: boxEnv(home),
       stderr: "pipe",
       stdout: "ignore",
     })
