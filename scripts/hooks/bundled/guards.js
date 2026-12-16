@@ -2684,8 +2684,9 @@ function heldGlob(cmd, first, env) {
   return globRun({ ...cmd, words: cmd.words.map((w) => w === first ? word : w) }, word, env, true);
 }
 var GLOB_PATTERN = /[*?]|\[[^\]]*\]/;
-var shellGlob = (part) => new Bun.Glob(part.replace(/^!/, "\\!").replace(BRACKET, (bracket) => bracket.slice(1, -1).replace(/\[:([a-z]+):\]/g, (_, name) => POSIX_CLASSES[name] ?? " -~").replace(/\[([=.])(.)\1\]/g, "$2").replace(/^/, "[").concat("]")));
-var BRACKET = /\[[!^]?\]?(?:\[:[a-z]+:\]|\[([=.]).\1\]|[^\]])*\]/g;
+var shellGlob = (part) => new Bun.Glob(part.replace(/^!/, "\\!").replace(BRACKET, (bracket) => [...bracket.matchAll(/\[:(\w+):\]/g)].some(([, name]) => !POSIX_CLASSES[name]) || /\[([=.])[^\]]{2,}?\1\]/.test(bracket) ? "?" : bracket.slice(1, -1).replace(/\[:(\w+):\]/g, (_, name) => POSIX_CLASSES[name]).replace(/\[([=.])(.)\1\]/g, "$2").replace(/^/, "[").concat("]")));
+var BRACKET = /\[[!^]?\]?(?:\[:\w+:\]|\[([=.])(?:.|[^\]]+?)\1\]|[^\]])*\]/g;
+var lowerGlob = (pattern) => pattern.replace(BRACKET, (bracket) => bracket === bracket.toLowerCase() ? bracket : "?").toLowerCase();
 var POSIX_CLASSES = {
   alnum: "0-9A-Za-z",
   alpha: "A-Za-z",
@@ -21570,13 +21571,13 @@ var targetsOf = (environment, file) => {
   } catch {}
   return [...new Set([data, real].map((d) => resolve14(d, file).toLowerCase()))];
 };
-var segments = (path) => resolve14(path).toLowerCase().split("/").filter(Boolean);
+var segments = (path) => lowerGlob(resolve14(path)).split("/").filter(Boolean);
 var isRoster = (path, targets, glob = false) => targets.some((target) => {
   const p = segments(path);
   const t = segments(target);
   if (p.length !== t.length)
     return glob && p.some((s) => s.includes("**"));
-  return p.every((s, i) => glob ? new Bun.Glob(s).match(t[i]) : s === t[i]);
+  return p.every((s, i) => glob ? shellGlob(s).match(t[i]) : s === t[i]);
 });
 var namesRoster = (text, targets, file) => {
   const plain = text.replace(/["'\\]/g, "").toLowerCase();
@@ -21649,10 +21650,11 @@ var tailOf = (source) => {
   return rest.replace(/^(?:\w+|[-@*#?$!])/, "");
 };
 var afterUnread = (value) => {
-  const at = Math.max(value.lastIndexOf(UNKNOWN), value.lastIndexOf(READ));
+  const kept = value.replace(new RegExp(`[${UNKNOWN}${READ}]+$`), "");
+  const at = Math.max(kept.lastIndexOf(UNKNOWN), kept.lastIndexOf(READ));
   if (at < 0)
     return [];
-  const after = value.slice(at + 1).toLowerCase();
+  const after = lowerGlob(kept.slice(at + 1));
   return (braceWords(after) ?? [after]).map((text) => text ? posix2.normalize(text) : text);
 };
 var unreadExpansionOf = (source, at) => {
@@ -21660,7 +21662,17 @@ var unreadExpansionOf = (source, at) => {
   const found = [
     ...text.matchAll(/\$(?:\{#?(\w+)[^}]*\}|\((?:[^()]|\([^()]*\))*\)|(\w+)|[-@*#?$!])|`[^`]*`/g)
   ];
+  let end = text.length;
+  for (const m of [...found].reverse())
+    if (m.index + m[0].length === end)
+      end = m.index;
+    else
+      break;
+  if (end === 0)
+    end = text.length;
   for (const m of found.reverse()) {
+    if (m.index >= end)
+      continue;
     const name = m[1] ?? m[2];
     const held = name ? at.vars.get(name) : undefined;
     if (held && !marked(held.value))
@@ -21736,7 +21748,7 @@ async function judgeBash(command, cwd, environment, { file, noun, refuse }) {
   let fix = "";
   const endsInFile = (typed) => afterUnread(typed.value).some((after) => {
     const name = after.slice(after.lastIndexOf("/") + 1);
-    return typed.glob ? new Bun.Glob(name).match(base) : name === base;
+    return typed.glob ? shellGlob(name).match(base) : name === base;
   });
   const writes = (typed, at, position = false) => {
     fix = "";
@@ -21766,7 +21778,7 @@ async function judgeBash(command, cwd, environment, { file, noun, refuse }) {
     const t = segments(target);
     if (glob && p.some((s) => s.includes("**")))
       return true;
-    return p.length <= t.length && p.every((s, i) => glob ? new Bun.Glob(s).match(t[i]) : s === t[i]);
+    return p.length <= t.length && p.every((s, i) => glob ? shellGlob(s).match(t[i]) : s === t[i]);
   });
   const holdsWord = (word, at) => pathsOf(word, at)?.some(({ glob, path }) => holds(path, glob)) ?? false;
   const ownFolder = (word, at) => pathsOf(word, at)?.some(({ path }) => targets.some((target) => segments(path).length === segments(target).length - 1 && holds(path, false))) ?? false;
@@ -21816,7 +21828,7 @@ async function judgeBash(command, cwd, environment, { file, noun, refuse }) {
       const read = readOf(word, at);
       if (!read || read.value.includes("\\"))
         return true;
-      return new Bun.Glob(insensitive ? read.value.toLowerCase() : read.value).match(base);
+      return shellGlob(insensitive ? lowerGlob(read.value) : read.value).match(base);
     });
   };
   const isFind = (cmd) => !!cmd && FINDS.has(toolOf(cmd.words[0]?.value ?? ""));

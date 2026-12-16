@@ -2997,21 +2997,30 @@ function heldGlob(cmd: Command, first: Word | undefined, env: Env): Command[] | 
 // The characters a glob reads as a pattern, a lone `[` aside, which is test's own name
 const GLOB_PATTERN = /[*?]|\[[^\]]*\]/
 
-// One path part's pattern as the shell reads it, where a leading `!` is a plain character rather than Bun.Glob's negation, and a POSIX class (`[:alpha:]`), equivalence class (`[=a=]`) or collating symbol (`[.a.]`) inside a bracket is the set it names, which Bun.Glob does not read; a class it cannot spell as ranges takes every printable character, so it errs toward a match
-const shellGlob = (part: string) =>
+// One path part's pattern as the shell reads it, where a leading `!` is a plain character rather than Bun.Glob's negation, and a POSIX class (`[:alpha:]`), equivalence class (`[=a=]`) or collating symbol (`[.a.]`) inside a bracket is the set it names, which Bun.Glob does not read; a bracket holding a class it cannot spell as ranges, or a longer symbol, matches any one character, negated or not, so it errs toward a match
+export const shellGlob = (part: string) =>
   new Bun.Glob(
     part.replace(/^!/, "\\!").replace(BRACKET, (bracket: string) =>
-      bracket
-        .slice(1, -1)
-        .replace(/\[:([a-z]+):\]/g, (_, name: string) => POSIX_CLASSES[name] ?? " -~")
-        .replace(/\[([=.])(.)\1\]/g, "$2")
-        .replace(/^/, "[")
-        .concat("]"),
+      [...bracket.matchAll(/\[:(\w+):\]/g)].some(([, name]) => !POSIX_CLASSES[name!]) ||
+      /\[([=.])[^\]]{2,}?\1\]/.test(bracket)
+        ? "?"
+        : bracket
+            .slice(1, -1)
+            .replace(/\[:(\w+):\]/g, (_, name: string) => POSIX_CLASSES[name]!)
+            .replace(/\[([=.])(.)\1\]/g, "$2")
+            .replace(/^/, "[")
+            .concat("]"),
     ),
   )
 
-// A bracket expression, its classes inside it whole, so `[[:alpha:]]` is one set while a lone `[:k:]` is a set of `:` and `k`
-const BRACKET = /\[[!^]?\]?(?:\[:[a-z]+:\]|\[([=.]).\1\]|[^\]])*\]/g
+// A bracket expression, its classes and symbols inside it whole, so `[[:alpha:]]` is one set while a lone `[:k:]` is a set of `:` and `k`
+const BRACKET = /\[[!^]?\]?(?:\[:\w+:\]|\[([=.])(?:.|[^\]]+?)\1\]|[^\]])*\]/g
+
+// A pattern in lower case for a match that ignores case: a bracket lowering would change (an upper-case letter, or a class name the shell reads only as written) matches any one character, since its lowered set may leave out a letter the typed one takes
+export const lowerGlob = (pattern: string) =>
+  pattern
+    .replace(BRACKET, (bracket: string) => (bracket === bracket.toLowerCase() ? bracket : "?"))
+    .toLowerCase()
 
 // The POSIX bracket classes as Bun.Glob's ranges, in the C locale
 const POSIX_CLASSES: Record<string, string> = {

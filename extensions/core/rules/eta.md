@@ -1,4 +1,4 @@
-A worker sends its lead a UTC ETA to merged, `date -u +%FT%TZ` plus its estimate, when it starts and with every report, and the lead records it with `roster.ts set <name> eta=<iso>`.
+A worker sends its lead a UTC ETA to merged (**clock**) when it starts and with every report, and the lead records it with `roster.ts set <name> eta=<iso>`.
 An ETA to merged lets a lead plan the merge order and tell the owner what is left.
 It counts the build left, each review round, the tester and the Checks queue at their measured times, plus the slip seen so far.
 The lead clears it when the PR merges, and a runner, whose job has no end, sends none.

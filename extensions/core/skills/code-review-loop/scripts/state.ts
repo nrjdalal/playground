@@ -10,7 +10,7 @@ import {
   rmSync,
   statSync,
 } from "node:fs"
-import { homedir, tmpdir } from "node:os"
+import { constants, homedir, tmpdir } from "node:os"
 import { join, relative, dirname, basename, isAbsolute } from "node:path"
 
 export const VERDICT =
@@ -208,23 +208,29 @@ export const io = {
   },
   sleep: (s: number): Promise<void> => Bun.sleep(s * 1000),
   // One run of test files in the clone through run-slot, its exit code (0 green) and, for pytest alone, its output, which cutOf reads for the session-timeout line and which prints once the run ends; every other runner prints as it goes, since a bun chunk can run 20 minutes, its junit report written to <report>.
-  tests: (
+  tests: async (
     session: string,
     clone: string,
     files: string[],
     report: string,
     runner: Runner,
-  ): { code: number; out: string } => {
+    signal?: AbortSignal,
+  ): Promise<{ code: number; out: string }> => {
     const argv = testsArgv(session, clone, files, report, runner)
-    if (runner !== "pytest")
-      return {
-        code: Bun.spawnSync(argv, { stdout: "inherit", stderr: "inherit" }).exitCode ?? 1,
-        out: "",
-      }
-    const run = Bun.spawnSync(argv, { stdout: "pipe", stderr: "pipe" })
-    process.stdout.write(run.stdout)
-    process.stderr.write(run.stderr)
-    return { code: run.exitCode ?? 1, out: `${run.stdout}${run.stderr}` }
+    if (runner !== "pytest") {
+      const run = Bun.spawn(argv, { signal, stdout: "inherit", stderr: "inherit" })
+      await run.exited
+      return { code: run.exitCode ?? 1, out: "" }
+    }
+    const run = Bun.spawn(argv, { signal, stdout: "pipe", stderr: "pipe" })
+    const [stdout, stderr] = await Promise.all([
+      new Response(run.stdout).text(),
+      new Response(run.stderr).text(),
+    ])
+    await run.exited
+    process.stdout.write(stdout)
+    process.stderr.write(stderr)
+    return { code: run.exitCode ?? 1, out: `${stdout}${stderr}` }
   },
   time: (): number => Date.now() / 1000,
   // Queues <text> for session <to> in the outbox's REVIEW_QUEUE, once a <key> and <to>: the at of the line already queued under them, else null once queued.
@@ -1375,7 +1381,7 @@ export const casesIn = (xml: string | undefined, file: string): Set<string> =>
   )
 
 // Each round's first read: the PR's merge with <base>, as merge-tree writes it, then its touched tests on that merge, a test red there run again at the head; the clone ends at <head> whatever happens. --conflict-only stops after merge-tree, running none of the PR's code, for an outside author's PR.
-export const cmdMerge = (...args: string[]): void => {
+export const cmdMerge = async (...args: string[]): Promise<void> => {
   const conflictOnly = args.includes("--conflict-only")
   const [clone = "", head = "", base = "", session = ""] = args.filter(
     (a) => a !== "--conflict-only",
@@ -1463,6 +1469,8 @@ export const cmdMerge = (...args: string[]): void => {
   }
   // A run's red files, read from its report; a red one-file run is its file, and a file the report leaves out runs alone, red when that run is red or its report lists the file (it threw as it loaded beside the others), and not red when that green run wrote no report (it defines no test, or runs in the test sandbox's serial pass, which writes none); a red run whose report names none counts every file it ran as red, and says where.
   const report = join(tmpdir(), `merge-check-${process.pid}.xml`)
+  // ends the test run in flight when a signal stops the merge
+  const stop = new AbortController()
   const unnamed: string[] = []
   const cases = new Map<string, Set<string>>()
   const readReport = (files: string[]): string | undefined => {
@@ -1492,27 +1500,28 @@ export const cmdMerge = (...args: string[]): void => {
     })
     return failed
   }
-  const redAlone = (f: string, label: string): boolean => {
+  const redAlone = async (f: string, label: string): Promise<boolean> => {
     rmSync(report, { force: true })
-    const run = io.tests(session, clone, [f], report, runner!)
+    const run = await io.tests(session, clone, [f], report, runner!, stop.signal)
     const by = cutOf(run, runner!)
     if (by) return timeout([f], readReport([f]), `${label}, a lone run of ${f}`, by).length > 0
     if (run.code !== 0) return true
     const xml = readReport([f])
     return xml !== undefined && redIn(xml, [f]).leftOut.length === 0
   }
-  const chunkRed = (files: string[], stage: string, label: string): string[] => {
+  const chunkRed = async (files: string[], stage: string, label: string): Promise<string[]> => {
     rmSync(report, { force: true })
-    const run = io.tests(session, clone, files, report, runner!)
+    const run = await io.tests(session, clone, files, report, runner!, stop.signal)
     if (run.code === 0) return []
     const xml = readReport(files)
     const by = cutOf(run, runner!)
     if (by) return timeout(files, xml, `${stage}, ${label}`, by)
     if (files.length === 1) return files
     const { failed, leftOut } = redIn(xml, files)
-    const named = files.filter(
-      (f) => failed.includes(f) || (leftOut.includes(f) && redAlone(f, `${stage}, ${label}`)),
-    )
+    const named: string[] = []
+    for (const f of files)
+      if (failed.includes(f) || (leftOut.includes(f) && (await redAlone(f, `${stage}, ${label}`))))
+        named.push(f)
     if (named.length || leftOut.some((f) => cut.has(f))) return named
     unnamed.push(
       stage === "on the merge"
@@ -1521,11 +1530,14 @@ export const cmdMerge = (...args: string[]): void => {
     )
     return files
   }
-  const red = (files: string[], stage: string): string[] => {
+  const red = async (files: string[], stage: string): Promise<string[]> => {
     const chunks = chunksOf(files, timingsOf(clone))
-    return chunks.flatMap((c, i) => chunkRed(c, stage, `chunk ${i + 1} of ${chunks.length}`))
+    const reds: string[] = []
+    for (const [i, c] of chunks.entries())
+      reds.push(...(await chunkRed(c, stage, `chunk ${i + 1} of ${chunks.length}`)))
+    return reds
   }
-  const at = (sha: string, files: string[], stage: string): string[] => {
+  const at = async (sha: string, files: string[], stage: string): Promise<string[]> => {
     const tree = treeAt(clone, sha)
     const there = files.filter((f) => tree.has(f))
     if (!there.length) return []
@@ -1550,20 +1562,32 @@ export const cmdMerge = (...args: string[]): void => {
   let atHead: string[]
   let atBase: string[]
   const headCases = new Map<string, Set<string>>()
+  const restore = (): void => {
+    rmSync(report, { force: true })
+    io.run("git", "-C", clone, "checkout", "-q", ...back)
+  }
+  // A signal (a TaskStop, a Ctrl-C), as a slot's wait or a run goes on, ends that run and puts the clone back at the head before it exits, as finally does on every other end; SIGKILL alone skips it (PG-3920).
+  const onSignal = (signal: NodeJS.Signals): void => {
+    stop.abort()
+    restore()
+    process.exit(128 + constants.signals[signal])
+  }
+  const SIGNALS = ["SIGHUP", "SIGINT", "SIGTERM"] as const
+  for (const signal of SIGNALS) process.on(signal, onSignal)
   try {
-    first = at(merge, tests, "on the merge")
-    onMerge = red(first, "on the merge's second run")
-    atHead = at(headSha, onMerge, "at the head")
+    first = await at(merge, tests, "on the merge")
+    onMerge = await red(first, "on the merge's second run")
+    atHead = await at(headSha, onMerge, "at the head")
     for (const f of atHead) headCases.set(f, cases.get(f) ?? new Set())
-    atBase = at(baseSha, onMerge, `at ${c7}`).filter((f) => {
+    atBase = (await at(baseSha, onMerge, `at ${c7}`)).filter((f) => {
       const own = headCases.get(f)
       return !own || (own.size > 0 && [...own].every((c) => cases.get(f)?.has(c)))
     })
     atHead = atHead.filter((f) => !atBase.includes(f) && !cut.has(f))
     atBase = atBase.filter((f) => !cut.has(f))
   } finally {
-    rmSync(report, { force: true })
-    io.run("git", "-C", clone, "checkout", "-q", ...back)
+    for (const signal of SIGNALS) process.off(signal, onSignal)
+    restore()
   }
   const together = first.filter((f) => !onMerge.includes(f) && !cut.has(f))
   const canaryOnly = onMerge.filter(
@@ -1720,7 +1744,7 @@ const USAGE = `A PR's review state, read from GitHub and git each time, with no 
   state.ts fresh <owner/repo> <n> <read-at> <digest>    exit 1 naming each body edit, comment, thread reply or review since pr's read line, else FRESH; chain it before the verdict's post
   state.ts wait <owner/repo> <n> <sha>                  block until the PR's head moves off <sha> or the PR closes (REST, every 5 minutes)
   state.ts checks <owner/repo> <n> <sha> [<check>...]  as wait, and also return once each gate check concludes at <sha>, one CHECK <conclusion> <name> line each; a red from before it started waits for its re-run. The gate checks are the names given after <sha>, else Audit, Lint, and Build and test
-  state.ts merge <clone> <head> <base> <session>        the head's merge with <base>: CONFLICT <files> (exit 1); LOCK-CHANGED <files>, no tests run; NO-RUNNER (exit 1), no tests run, when the merge's tree holds test files outside its test root that the run would miss (every one when it would run none, else those whose top folder holds a changed file), naming them; else the touched tests, the whole suite when it touches none, on a local merge through run-slot as <session>, kept on this machine, the reds their junit report names run again on the merge, at the head and at <base>: CANARY-RED <tests> (exit 1), BATCH-RED <tests> for a red only beside the others, naming the issue to open or link for each in place of a second rerun, or CLEAN, then HEAD-RED (the PR's own), BASE-RED (canary's own, a red the head shares counted there when the head's failed cases are read and all fail at <base>) and NO-REPORT (a red run that named no file, all its files counted red); each run goes in chunks of at most 200 files, and a chunk the sandbox's deadline (exit 124) or pytest's session timeout (its session-timeout line) cut prints TIMEOUT <where>, chunk <i> of <n> (exit 1), its files reading red only for a failed case its report names; a clone with no test:file script runs pytest through <clone>/.venv/bin/python when it holds a pyproject.toml, its session timeout set to the sandbox's 1200 s deadline when that .venv holds pytest-timeout, else prints NO-RUNNER (exit 1) and runs none, and prints STALE-VENV (exit 1) and runs none when a .pth in that .venv names a folder outside the clone, as a moved clone's old .venv does, naming the fix, uv sync in the clone through run-slot (--frozen when it holds a uv.lock); the clone ends at <head>
+  state.ts merge <clone> <head> <base> <session>        the head's merge with <base>: CONFLICT <files> (exit 1); LOCK-CHANGED <files>, no tests run; NO-RUNNER (exit 1), no tests run, when the merge's tree holds test files outside its test root that the run would miss (every one when it would run none, else those whose top folder holds a changed file), naming them; else the touched tests, the whole suite when it touches none, on a local merge through run-slot as <session>, kept on this machine, the reds their junit report names run again on the merge, at the head and at <base>: CANARY-RED <tests> (exit 1), BATCH-RED <tests> for a red only beside the others, naming the issue to open or link for each in place of a second rerun, or CLEAN, then HEAD-RED (the PR's own), BASE-RED (canary's own, a red the head shares counted there when the head's failed cases are read and all fail at <base>) and NO-REPORT (a red run that named no file, all its files counted red); each run goes in chunks of at most 200 files, and a chunk the sandbox's deadline (exit 124) or pytest's session timeout (its session-timeout line) cut prints TIMEOUT <where>, chunk <i> of <n> (exit 1), its files reading red only for a failed case its report names; a clone with no test:file script runs pytest through <clone>/.venv/bin/python when it holds a pyproject.toml, its session timeout set to the sandbox's 1200 s deadline when that .venv holds pytest-timeout, else prints NO-RUNNER (exit 1) and runs none, and prints STALE-VENV (exit 1) and runs none when a .pth in that .venv names a folder outside the clone, as a moved clone's old .venv does, naming the fix, uv sync in the clone through run-slot (--frozen when it holds a uv.lock); the clone ends at <head>, also on a SIGHUP, SIGINT or SIGTERM
   state.ts merge --conflict-only <clone> <head> <base>  the head's merge with <base> by merge-tree alone, running none of the PR's code (an outside author's PR): CONFLICT <files> (exit 1), else CLEAN
   state.ts touched-tests <clone> <base> <head>          the tests a change touches, one path per line, a .tests/ file as ./.tests/<file>, by SKILL.md's four rules; NO-RUNNER on stderr (exit 1) and no list when <head>'s tree holds test files outside its test root that the list would miss, by merge's rule
 
