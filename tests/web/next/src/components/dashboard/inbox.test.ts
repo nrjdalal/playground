@@ -19,19 +19,13 @@ import { DashboardContext } from "../../../../../../web/next/src/components/dash
 import {
   AskChoices,
   choicesKey,
-  FOLDS_OPEN,
   Inbox,
   InboxCard,
   NewPill,
   picksKey,
   ShelfDismiss,
-  ShelfLabel,
+  TabCount,
 } from "../../../../../../web/next/src/components/dashboard/inbox"
-import {
-  Accordion,
-  AccordionItem,
-  AccordionTrigger,
-} from "../../../../../../web/next/src/components/ui/accordion"
 import {
   Questionnaire,
   QuestionnaireItem,
@@ -575,7 +569,7 @@ describe("a card's verbs", () => {
     expect(done).toContain("void settle(() => dismissItems([item.id], true))")
     expect(source).toContain('() => void onAnswer("archive"),')
     expect(source).toContain('() => void onAnswer("dismiss"),')
-    expect(source).toContain('void onAnswer("unarchive")')
+    expect(source).toContain(': onAnswer("unarchive"))')
   })
 
   test("a waiting card's Dismiss says its poster is told it is set aside, and an answered one's that it is marked dismissed", () => {
@@ -1110,45 +1104,15 @@ describe("the comment box and Reply on every card", () => {
   })
 })
 
-// The Inbox is one accordion: the open items' row, then a row for each shelf.
-describe("the Inbox as one accordion: the open items, then Later, Archive and Done", () => {
+describe("the Inbox as tabs: Inbox, In progress and Planned, then More for Later, Archive, Done and Preview (PG-2736)", () => {
   const source = readFileSync(join(web, "src/components/dashboard/inbox.tsx"), "utf8")
-  const shelf = (count: number) =>
-    renderToStaticMarkup(
-      createElement(
-        Accordion,
-        { multiple: true },
-        createElement(
-          AccordionItem,
-          { disabled: count === 0, value: "Later" },
-          createElement(
-            AccordionTrigger,
-            null,
-            createElement(ShelfLabel, { count, icon: () => null, label: "Later" }),
-          ),
-        ),
-      ),
-    )
 
-  test("a shelf's row reads its name, then its count as a mono outline label", () => {
-    const html = shelf(3)
-    const badge = /<span [^>]*data-slot="badge"[^>]*>3<\/span>/.exec(html)?.[0] ?? ""
-    expect(badge).toContain('data-variant="outline"')
-    expect(badge).toContain("font-mono")
-    expect(html.indexOf("Later")).toBeLessThan(html.indexOf(badge))
-  })
-
-  test("an empty shelf's row is grayed and shut, and one with items opens", () => {
-    const trigger = (html: string) =>
-      /<button [^>]*data-slot="accordion-trigger"[^>]*>/.exec(html)?.[0] ?? ""
-    expect(trigger(shelf(0))).toContain('disabled=""')
-    expect(trigger(shelf(2))).not.toContain('disabled=""')
-  })
-
-  test("the rows run open items, In progress, Later, Archive, Done, and the ones put away with Later come from the API's own list, never items", () => {
-    expect(source).toContain('<AccordionItem value="open" disabled={rows.length === 0}')
-    const order = ['["progress"', '["snoozed"', '["archived"', '["done"'].map((row) =>
-      source.indexOf(row),
+  test("the tabs run Inbox, In progress, Planned, then More's Later, Archive and Done, and the ones put away with Later come from the API's own list, never items", () => {
+    expect(source).toContain('const TABS = ["inbox", "progress", "planned"] as const')
+    expect(source).toContain('const MORE = ["snoozed", "archived", "done"] as const')
+    const shelves = source.slice(source.indexOf("const shelves = ["))
+    const order = ['["progress"', '["planned"', '["snoozed"', '["archived"', '["done"'].map((row) =>
+      shelves.indexOf(row),
     )
     expect(order.every((at) => at > 0)).toBe(true)
     expect([...order].sort((a, b) => a - b)).toEqual(order)
@@ -1156,27 +1120,34 @@ describe("the Inbox as one accordion: the open items, then Later, Archive and Do
     expect(source).toContain("const summary = inboxSummary(shown)")
   })
 
-  test("the open items start open and the shelves shut, and taking the pill or a link to a folded card opens the list", () => {
-    expect(FOLDS_OPEN).toEqual({ open: true })
-    expect(source).toContain("const [listOpen, setListOpen] = useState<boolean>(FOLDS_OPEN.open)")
-    expect(source).toContain("const [shelvesOpen, setShelvesOpen] = useState<string[]>([])")
-    expect(source).toContain('...(listOpen && rows.length > 0 ? ["open"] : []),')
-    expect(source).toMatch(/const take = \(\) => \{\n\s+setListOpen\(true\)/)
-    expect(source).toContain('else if (step === "list") setListOpen(true)')
+  test("the three tabs pick themselves, More's shelves come from its menu alone, and More takes the picked shelf's value so it lights while that shows", () => {
+    expect(source).toContain(
+      "if ((TABS as readonly string[]).includes(value)) setTab(value as Tab)",
+    )
+    expect(source).toContain('value={more ? tab : "more"}')
+    expect(source).toContain("onClick={() => onPick(place)}")
+    expect(source).toContain('onClick={() => onPick("preview")}')
+  })
+
+  test("each tab and each of More's shelves reads its count from one table, so the menu's counts match each shelf's", () => {
+    const row = source.slice(source.indexOf("function TabRow"), source.indexOf("const SHELF_ICONS"))
+    expect(row.match(/<TabCount count=\{counts\[place\]\} \/>/g)).toHaveLength(2)
+    expect(source).toContain(
+      "...Object.fromEntries(shelves.map(([place, shelf]) => [place, shelf.length])),",
+    )
+  })
+
+  test("taking the pill or a link to a card behind it shows the Inbox tab, and a link to a card on another tab shows that tab first", () => {
+    expect(source).toMatch(/const take = \(\) => \{\n\s+setTab\("inbox"\)/)
+    expect(source).toContain('else if (step !== "scroll") setTab(step.shelf)')
+    expect(source).toContain('active: tab === "preview" ? null : tab,')
+    expect(source).toContain('shelves: [["inbox", rows], ...shelves],')
     // PG-3370: the pill asks for the first card it takes, so the list scrolls past any pinned card to it
     expect(source).toContain("onTake={takeToCard}")
     expect(source).toContain("const id = pillTarget(held)")
   })
 
-  test("an empty row is never open: with no items, no row shows on a blank panel, and the open list keeps his choice for when items come", () => {
-    expect(source).toContain('...(listOpen && rows.length > 0 ? ["open"] : []),')
-    expect(source).toContain(
-      '...shelvesOpen.filter((key) => key === "Preview" || (shelfSizes[key] ?? 0) > 0),',
-    )
-    expect(source).toContain('if (rows.length > 0) setListOpen(value.includes("open"))')
-  })
-
-  test("a card set aside before Archive kept items open is the same card on Archive, opened to Move back and Dismiss, and the Archive row empties in one click", () => {
+  test("a card set aside before Archive kept items open is the same card on Archive, opened to Move back and Dismiss, and Archive empties in one click", () => {
     const archived = {
       ...decision,
       answer: { at: "2026-10-12T10:05:00.000Z", choice: "clear" },
@@ -1187,7 +1158,7 @@ describe("the Inbox as one accordion: the open items, then Later, Archive and Do
     expect(html).not.toContain("bg-muted/40")
     expect(named(html, "Move back")).not.toBe("")
     expect(named(html, "Dismiss")).not.toBe("")
-    for (const label of ["Archive", "Done", "Later"]) expect(named(html, label)).toBe("")
+    for (const label of ["Archive", "Done", "Later", "Plan"]) expect(named(html, label)).toBe("")
     expect(source).toContain("shelf={place}")
     // Move back is his own click, so the card takes the list's top as it arrives, never behind the new-updates pill
     expect(source).toContain("onBack={() => setBack(item.id)}")
@@ -1197,6 +1168,21 @@ describe("the Inbox as one accordion: the open items, then Later, Archive and Do
     const bulkDismiss = source.slice(source.indexOf("onDismiss={(ids) =>"))
     expect(bulkDismiss).toMatch(
       /sweep\.each\s+\? dismissEach\(shelf\.filter\(\(item\) => ids\.includes\(item\.id\)\)\)\s+: dismissItems\(ids\),/,
+    )
+  })
+
+  test("a card on the list offers Plan, and on Planned Move back in its place, which clears the flag rather than unarchiving", () => {
+    expect(named(opened(decision), "Plan")).not.toBe("")
+    const planned = {
+      ...decision,
+      preview: { ...decision.preview, planned: true },
+    } as InboxItem
+    const html = opened(planned, "planned")
+    expect(named(html, "Plan")).toBe("")
+    expect(named(html, "Move back")).not.toBe("")
+    expect(source).toContain("() => void settle(() => planItem(item.id, true)),")
+    expect(source).toMatch(
+      /void \(shelf === "planned"\s+\? settle\(\(\) => planItem\(item\.id, false\)\)\s+: onAnswer\("unarchive"\)\)/,
     )
   })
 
@@ -1217,46 +1203,19 @@ describe("the Inbox as one accordion: the open items, then Later, Archive and Do
     expect(button([])).toBe("")
   })
 
-  test("an empty shelf's row is disabled", () => {
-    expect(source).toContain("disabled={shelf.length === 0}")
-  })
-
-  test("every shelf counts what it holds, Done its history too, and Done tells a screen reader how many are unread", () => {
-    const html = renderToStaticMarkup(
-      createElement(ShelfLabel, { count: 4, icon: () => null, label: "Done", unread: 0 }),
-    )
-    expect(html).toMatch(/data-slot="badge"[^>]*>4<\/span>/)
-    expect(html).toMatch(/<span class="sr-only">, (<!-- -->)?0(<!-- -->)? unread<\/span>/)
-  })
-
-  test("each row ends in its ShelfMark, the open row and every shelf", () => {
-    expect(source).toContain("<ShelfMark empty={shown.length === 0} />")
-    expect(source).toContain("<ShelfMark empty={shelf.length === 0} />")
-  })
-
-  test("the open row reads Inbox and its own count as the shelves do, zero included, the summary kept for a screen reader", () => {
-    expect(source).toMatch(
-      />\n\s+Inbox\n\s+<\/span>\n\s+<span className="sr-only">\{summary \?\? "All caught up"\}<\/span>/,
-    )
-    expect(source).toMatch(
-      /<\/span>\n\s+\{\/\*[^\n]*\*\/\}\n\s+<Badge variant="outline" className="text-2xs h-4 px-1\.5 font-mono tabular-nums">\n\s+\{shown\.length\}/,
+  test("every panel stays mounted while another tab shows, so what a card holds (a draft typed) is still there when its tab shows again", () => {
+    expect(source).toContain('<TabsContent value="inbox" keepMounted className={SHELF_PANEL}>')
+    expect(source).toContain(
+      "<TabsContent key={place} value={place} keepMounted className={SHELF_PANEL}>",
     )
   })
 
-  test("a fold keeps the open cards mounted, so what a card holds (a draft typed) is still there when the list opens again", () => {
-    expect(source).toContain("<AccordionContent keepMounted className={SHELF_PANEL}>")
-  })
-
-  test("a shut shelf keeps its cards mounted too, so a card opened there is still opened when its row opens again (PG-644)", () => {
-    const shelves = source.slice(source.indexOf("<ShelfMark empty={shelf.length === 0} />"))
-    expect(shelves).toMatch(
-      /<AccordionContent keepMounted className=\{SHELF_PANEL\}>\n\s+<div role="list"/,
+  test("the Inbox tab's tick is a single ✓ while anything is unread, and a muted ✓✓ All read once all is, the shelves' ✓ too", () => {
+    const actions = source.slice(
+      source.indexOf("const listActions ="),
+      source.indexOf("const shelfActions ="),
     )
-  })
-
-  test("the open row's tick is a single ✓ while anything is unread, and a muted ✓✓ All read once all is, the shelves' ✓ too", () => {
-    const actions = source.slice(source.indexOf("const actions ="), source.indexOf("const bulk ="))
-    expect(actions).toContain("const actions = (pill || rows.length > 0) && (")
+    expect(actions).toContain("const listActions = (pill || rows.length > 0) && (")
     expect(actions).toMatch(
       /\{config\.hosted \? null : clearing === 0 \? \(\n\s+<span[^>]*>\n\s+<RiCheckDoubleLine className="size-3" aria-label="All read" \/>/,
     )
@@ -1268,8 +1227,11 @@ describe("the Inbox as one accordion: the open items, then Later, Archive and Do
     expect(shelf).toContain("<RiCheckLine />")
   })
 
-  test("Mark all as read is a bare icon button laid over the open row, named and hinted, outside the trigger: it marks every unread item seen and answers and dismisses none", () => {
-    const actions = source.slice(source.indexOf("const actions ="), source.indexOf("const bulk ="))
+  test("Mark all as read is a bare icon button at the tab row's right end, named and hinted, outside every tab: it marks every unread item seen and answers and dismisses none", () => {
+    const actions = source.slice(
+      source.indexOf("const listActions ="),
+      source.indexOf("const shelfActions ="),
+    )
     expect(actions).toContain('aria-label="Mark all as read"')
     expect(actions).toContain('size="icon-xs"')
     expect(actions).toContain('variant="ghost"')
@@ -1282,13 +1244,15 @@ describe("the Inbox as one accordion: the open items, then Later, Archive and Do
     expect(source).toContain(
       '.filter((item) => item.readAt === null && (item.kind === "update" || item.status === "open"))',
     )
-    expect(source).toContain('pill ? "pr-40" : rows.length > 0 && "pr-10",')
-    // the header holds it beside the trigger, never inside it, so pressing it never folds the row
-    expect(source).toMatch(/\{props\.children\}\n\s+\{actions\}\n\s+<\/h3>/)
+    // the row holds it after the tab list, never inside a tab, so pressing it never picks a tab
+    expect(source).toMatch(
+      /<\/TabsList>\n\s+\{actions && <div className="ml-auto flex shrink-0 items-center gap-2">\{actions\}<\/div>\}/,
+    )
+    expect(source).toContain('const actions = tab === "inbox" ? listActions')
   })
 
   // 1 new update follows the Dismiss all pattern, in white
-  test("the new-update pill is an xs Button at its own radius, white, the open row's one call to act", () => {
+  test("the new-update pill is an xs Button at its own radius, white, the Inbox tab's one call to act", () => {
     type Element = { props: Record<string, unknown> }
     const pill = (
       [NewPill({ count: 2, leaving: false, onTake: () => {} })] as unknown as Element[]
@@ -1308,48 +1272,29 @@ describe("the Inbox as one accordion: the open items, then Later, Archive and Do
     expect(note).toContain('className={cn("min-h-14 py-2", BOX)}')
   })
 
-  test("inbox.tsx draws no Marker of its own and no second fold: the accordion is its one, the first load's disabled row aside", () => {
-    const loading = source.slice(
-      source.indexOf("function InboxLoading"),
-      source.indexOf("export function Inbox("),
-    )
-    expect(loading.match(/<Accordion\b/g)?.length).toBe(1)
-    expect(loading).toContain('<AccordionItem value="open" disabled')
+  test("inbox.tsx draws no Marker, no fold and no accordion: the tabs are the pane's one way between shelves", () => {
     expect(source).not.toContain("<Marker")
     expect(source).not.toContain("<Collapsible")
-    expect(source.replace(loading, "").match(/<Accordion\b/g)?.length).toBe(1)
+    expect(source).not.toContain("<Accordion")
+    expect(source.match(/<Tabs\b/g)?.length).toBe(2)
   })
 })
 
-// The space below Done holds a preview tab for active development.
-describe("the Preview row under Done", () => {
+// The space below Done held a preview row for active development; it is More's last entry now.
+describe("Preview, in More's menu after Done", () => {
   const source = readFileSync(join(web, "src/components/dashboard/inbox.tsx"), "utf8")
-  const row = source.slice(source.indexOf('<AccordionItem value="Preview"'))
 
-  test("reads Preview with no count, as a shelf row reads its name", () => {
-    const html = renderToStaticMarkup(
-      createElement(ShelfLabel, { icon: () => null, label: "Preview" }),
-    )
-    expect(html).toContain("Preview")
-    expect(html).not.toContain('data-slot="badge"')
+  test("comes after Done in the menu, with its slot kept and no count, and its tab holds the preview pane", () => {
+    const row = source.slice(source.indexOf("function TabRow"), source.indexOf("const SHELF_ICONS"))
+    expect(row.indexOf("{MORE.map(")).toBeLessThan(row.indexOf('onPick("preview")'))
+    expect(row.slice(row.indexOf('onPick("preview")'))).toMatch(/Preview<\/span>\n\s+<TabCount \/>/)
+    const panel = source.slice(source.indexOf('<TabsContent value="preview"'))
+    expect(panel.slice(0, panel.indexOf("</TabsContent>"))).toContain("<PreviewPane />")
   })
 
-  test("is the accordion's last row, after Done, and holds the preview pane", () => {
-    expect(source.indexOf('["done", RiCheckDoubleLine, done]')).toBeGreaterThan(-1)
-    expect(source.indexOf('["done", RiCheckDoubleLine, done]')).toBeLessThan(
-      source.indexOf('<AccordionItem value="Preview"'),
-    )
-    expect(row.slice(0, row.indexOf("</AccordionItem>"))).toContain("<PreviewPane />")
-    expect(row.indexOf("</AccordionItem>")).toBeLessThan(row.indexOf("</Accordion>"))
-  })
-
-  test("is always there, even with an empty Inbox, and starts shut but opens whatever the shelves hold", () => {
-    expect(row.slice(0, row.indexOf(">"))).not.toContain("disabled")
+  test("is always there, even with an empty Inbox, and the brand's click shows it", () => {
     expect(source).not.toContain("if (items.length === 0)")
-    expect(source).toContain(
-      '...shelvesOpen.filter((key) => key === "Preview" || (shelfSizes[key] ?? 0) > 0)',
-    )
-    expect(source).toContain("const [shelvesOpen, setShelvesOpen] = useState<string[]>([])")
+    expect(source).toContain('if (takePreview()) setTab("preview")')
   })
 })
 
@@ -1528,7 +1473,8 @@ describe("every kind of card on the Questionnaire", () => {
     expect(buttons[0]).toContain('data-slot="questionnaire-submit"')
     expect(buttons[1]).toContain('aria-label="Pin"')
     expect(buttons[2]).toContain('aria-label="Later"')
-    expect(buttons[3]).toContain('aria-label="Archive"')
+    expect(buttons[3]).toContain('aria-label="Plan"')
+    expect(buttons[4]).toContain('aria-label="Archive"')
     expect(/data-slot="questionnaire-actions" class="([^"]*)"/.exec(html)?.[1]).toMatch(
       /\bflex flex-wrap\b/,
     )
@@ -1852,8 +1798,8 @@ describe("a held Yard post's card", () => {
   })
 })
 
-// PG-1074: each shelf's row does what its place says, so renaming a row's words changes those words alone.
-describe("the shelves under the list, by place", () => {
+// PG-1074: each shelf's tab does what its place says, so renaming a tab's words changes those words alone.
+describe("the shelves beside the list, by place", () => {
   const at = "2026-10-12T10:05:00.000Z"
   const card = (ref: number, over: object) =>
     ({ ...decision, id: `id-${ref}`, ref, title: `Fake card ${ref}`, ...over }) as InboxItem
@@ -1890,15 +1836,13 @@ describe("the shelves under the list, by place", () => {
       ),
     )
   }
-  // each shelf's header, by the words its row shows
-  const header = (html: string, label: string) =>
-    html
-      .split("<h3")
-      .find((row) => row.split("</h3>")[0]!.includes(`>${label}<`))
-      ?.split("</h3>")[0] ?? ""
-  // the count badge a shelf's header shows
-  const count = (row: string) => /data-slot="badge"[^>]*>(\d+)<\/span>/.exec(row)?.[1]
-  const renamed = { archived: "Bench", done: "Tally", progress: "Forge", snoozed: "Drift" }
+  const renamed = {
+    archived: "Bench",
+    done: "Tally",
+    planned: "Slate",
+    progress: "Forge",
+    snoozed: "Drift",
+  }
   const withLabels = (labels: typeof SHELF_LABELS, render: () => string) => {
     const kept = { ...SHELF_LABELS }
     Object.assign(SHELF_LABELS, labels)
@@ -1909,38 +1853,25 @@ describe("the shelves under the list, by place", () => {
     }
   }
 
-  test("each shelf counts what it holds; Archive's ✓ dismisses each card, Done's marks what is unread as read, and In progress and Later have none", () => {
+  test("every shelf's cards are mounted in its own panel, each card on the shelf it sits on", () => {
     const html = inbox([settled])
-    expect(header(html, "Archive")).toContain('aria-label="Dismiss all in Archive"')
-    expect(header(html, "Done")).toContain('aria-label="Mark all in Done as read"')
-    expect(header(html, "Done")).toMatch(
-      /<span class="sr-only">, (<!-- -->)?1(<!-- -->)? unread<\/span>/,
+    for (const ref of [60, 61, 63, 64]) expect(html).toContain(`Fake card ${ref}`)
+    // Preview's frame mounts only while it shows, as its row's did
+    expect(html.match(/data-slot="tabs-content"/g)).toHaveLength(6)
+  })
+
+  test("Archive's one click dismisses each card, Done's marks what is unread as read, and In progress, Planned and Later have none", () => {
+    const source = readFileSync(join(web, "src/components/dashboard/inbox.tsx"), "utf8")
+    expect(source).toContain(
+      "label={sweep.each ? `Dismiss all in ${label}` : `Mark all in ${label} as read`}",
     )
-    expect(header(html, "Done")).not.toContain("opacity-50 hover:opacity-100")
-    for (const label of ["In progress", "Later", "Archive", "Done"])
-      expect(count(header(html, label))).toBe("1")
-    for (const label of ["In progress", "Later"]) {
-      expect(header(html, label)).not.toBe("")
-      expect(header(html, label)).not.toContain("aria-label=")
-    }
+    expect(source).toContain("const { bulk: sweep } = shelfRow(place, [...shelf])")
   })
 
-  test("Done with nothing left to read reads muted as an empty shelf, its ✓ gone, its count its history", () => {
-    const row = header(inbox([read]), "Done")
-    expect(row).toContain("opacity-50 hover:opacity-100 aria-expanded:opacity-100")
-    // its count is its history too, the read card included
-    expect(count(row)).toBe("1")
-    expect(row).toMatch(/<span class="sr-only">, (<!-- -->)?0(<!-- -->)? unread<\/span>/)
-    expect(row).not.toContain("Mark all in Done as read")
-  })
-
-  test("renaming every row's words leaves what each row does unchanged", () => {
+  test("renaming every shelf's words leaves what each tab does unchanged", () => {
     for (const done of [[settled], [read]]) {
       const kept = inbox(done)
       const html = withLabels(renamed, () => inbox(done))
-      expect(header(html, "Bench")).toContain('aria-label="Dismiss all in Bench"')
-      if (done[0] === settled)
-        expect(header(html, "Tally")).toContain('aria-label="Mark all in Tally as read"')
       const back = Object.entries(renamed).reduce(
         (text, [place, label]) =>
           text.replaceAll(label, SHELF_LABELS[place as keyof typeof renamed]),
@@ -1965,14 +1896,18 @@ describe("the Inbox before its first read lands", () => {
       ),
     ),
   )
-  test("draws its open row where it will sit with the Mark all as read room kept, and no count bubble until the read lands (PG-1686)", () => {
+  const counts = (markup: string) =>
+    markup
+      .split('role="tab"')
+      .slice(1, 4)
+      .map((tab) => /data-slot="tab-count"[^>]*>([^<]*)<\/span>/.exec(tab)?.[1])
+  test("draws its tab row where it will sit, each count's slot kept empty until the read lands (PG-1686)", () => {
     expect(html).toMatch(/<section aria-busy="true" aria-label="Inbox"/)
-    const row = html.split("<h3")[1]!.split("</h3>")[0]!
-    expect(row).toContain(">Inbox</span>")
-    expect(row).toContain("pr-10")
+    expect(html).toContain(">Inbox<")
+    expect(counts(html)).toEqual(["", "", ""])
     expect(html).not.toContain('data-slot="badge"')
   })
-  test("once the read lands, the open row and every shelf show their count, 0 included (PG-1686)", () => {
+  test("once the read lands, each of the three tabs shows its count, 0 included (PG-1686)", () => {
     const client = new QueryClient() as { setQueryData: (key: unknown, data: unknown) => void }
     client.setQueryData(INBOX_QUERY_KEY, { archived: [], items: [], snoozed: [] })
     const loaded = renderToStaticMarkup(
@@ -1987,16 +1922,11 @@ describe("the Inbox before its first read lands", () => {
       ),
     )
     expect(loaded).not.toContain("aria-busy")
-    const counts = loaded
-      .split("<h3")
-      .slice(1)
-      .map((row) => /data-slot="badge"[^>]*>(\d+)<\/span>/.exec(row.split("</h3>")[0]!)?.[1])
-    // the open row and In progress, Later, Archive and Done each read 0; Preview carries no count
-    expect(counts).toEqual(["0", "0", "0", "0", "0", undefined])
+    expect(counts(loaded)).toEqual(["0", "0", "0"])
   })
-  test("shows the Spinner under the row and no shelf until the read lands", () => {
-    expect(html.indexOf('data-slot="spinner"')).toBeGreaterThan(html.indexOf("</h3>"))
-    expect(html.match(/<h3/g)).toHaveLength(1)
+  test("shows the Spinner under the tab row and no panel until the read lands", () => {
+    expect(html.indexOf('data-slot="spinner"')).toBeGreaterThan(html.indexOf('role="tablist"'))
+    expect(html).not.toContain('data-slot="tabs-content"')
     expect(html).not.toContain("absolute inset-0")
   })
 })
@@ -2542,5 +2472,130 @@ describe("a multiSelect ask's card (PG-3177)", () => {
       sig: choicesKey(choicesOf({ options: OPTIONS, type: "ask" })),
     })
     expect(checked(opened(ticking))).toEqual([])
+  })
+})
+
+// PG-2736: the pane's shelves are tabs, Inbox, In progress and Planned, then More holding Later, Archive, Done and Preview, each tab its icon and count, each count one soft pill
+describe("the Inbox's tabs (PG-2736)", () => {
+  const at = "2026-10-12T10:05:00.000Z"
+  const source = readFileSync(join(web, "src/components/dashboard/inbox.tsx"), "utf8")
+  const card = (ref: number, over: object = {}) =>
+    ({ ...decision, id: `id-${ref}`, ref, title: `Fake card ${ref}`, ...over }) as InboxItem
+  const pane = (items: InboxItem[]) => {
+    const client = new QueryClient() as { setQueryData: (key: unknown, data: unknown) => void }
+    client.setQueryData(INBOX_QUERY_KEY, { archived: [], items, snoozed: [] })
+    return renderToStaticMarkup(
+      createElement(
+        QueryClientProvider,
+        { client },
+        createElement(
+          DashboardContext,
+          { value: { allowed: true, workers: [] } as unknown as DashboardContext },
+          createElement(Inbox, { viewing: true }),
+        ),
+      ),
+    )
+  }
+  // each tab's opening tag and words, in the row's order
+  const tabs = (html: string) =>
+    html
+      .split('role="tab"')
+      .slice(1)
+      .map((tab) => tab.split("</button>")[0]!)
+  const circle = (html: string) =>
+    /<span [^>]*data-slot="tab-count"[^>]*>([^<]*)<\/span>/.exec(html)
+
+  test("a count is one soft pill of one size for 0, 1, 9, 10 and 99+, and a hidden count keeps its slot", () => {
+    const shapes = new Set<string>()
+    for (const [count, label] of [
+      [0, "0"],
+      [1, "1"],
+      [9, "9"],
+      [10, "10"],
+      [100, "99+"],
+    ] as const) {
+      const html = renderToStaticMarkup(createElement(TabCount, { count }))
+      const found = circle(html)
+      expect(found?.[1]).toBe(label)
+      shapes.add(found![0].replace(/>[^<]*<\/span>$/, ""))
+    }
+    expect(shapes.size).toBe(1)
+    const [shape] = [...shapes]
+    expect(shape).toContain("h-4 w-6")
+    expect(shape).toContain("rounded-full")
+    expect(shape).toContain("bg-foreground/5")
+    expect(shape).toContain("group-data-active/tab:bg-foreground/10")
+    expect(shape).not.toMatch(/\bborder\b/)
+    const hidden = renderToStaticMarkup(createElement(TabCount, {}))
+    expect(hidden).toContain("h-4 w-6")
+    // an empty slot carries no fill at all, so the open tab (Preview, or the Inbox before its first read) draws no empty pill
+    expect(hidden).not.toContain("bg-")
+    expect(hidden).toContain('aria-hidden="true"')
+    expect(circle(hidden)?.[1]).toBe("")
+  })
+
+  test("the row reads Inbox, In progress, Planned, then More, each of the three with its count", () => {
+    const working = card(60, {
+      answer: { at, choice: "approve" },
+      delivery: { at, status: "delivered", via: "session" },
+      status: "approved",
+    })
+    const planned = card(61, { preview: { planned: true, text: "Port it.", type: "ask" } })
+    const row = tabs(pane([card(59), working, planned]))
+    expect(row.map((tab) => tab.slice(tab.indexOf(">") + 1).replace(/<[^>]+>/g, ""))).toEqual([
+      "Inbox1",
+      "In progress1",
+      "Planned1",
+      "More",
+    ])
+    expect(row[0]).toContain('aria-selected="true"')
+    for (const tab of row.slice(0, 3)) expect(circle(tab)).not.toBeNull()
+  })
+
+  test("each tab is its icon and count, its name shown on the open tab alone and a hover and a screen reader's for the rest, More three dots, and no tab casts a shadow", () => {
+    const [inbox, progress, planned, more] = tabs(pane([card(59)]))
+    expect(inbox).toContain("<svg")
+    expect(inbox).toMatch(/<span>Inbox<\/span>/)
+    for (const [tab, name] of [
+      [progress, "In progress"],
+      [planned, "Planned"],
+      [more, "More"],
+    ] as const) {
+      expect(tab).toContain("<svg")
+      expect(tab).toContain(`<span class="sr-only">${name}</span>`)
+    }
+    expect(source).toContain(
+      "<Hint key={place} content={tab === place ? null : tabLabel(place)} description={null}>",
+    )
+    expect(source).toContain('<Hint content={more ? null : "More"} description={null}>')
+    expect(source).toContain("<RiMoreLine />")
+    expect(source).toContain("group-data-[variant=default]/tabs-list:data-active:shadow-none")
+  })
+
+  test("the row starts at the left, so a row wider than a phone's pane scrolls and never cuts the Inbox tab", () => {
+    expect(source).toContain('<TabsList className="min-w-0 justify-start overflow-x-auto">')
+  })
+
+  test("Move back on a planned card set aside in Archive says it goes back to Planned", () => {
+    expect(source).toContain('? "back to Planned, where it was"')
+  })
+
+  test("Done reads muted in More's menu, and on More while it shows, once none of it is unread, and tells a screen reader how many are", () => {
+    expect(source).toContain('const doneRow = shelfRow("done", done)')
+    expect(source).toContain("doneMuted={doneRow.muted}")
+    expect(source).toContain("doneUnread={doneRow.unread}")
+    expect(source).toContain('<span className="sr-only">, {doneUnread} unread</span>')
+    expect(source).toContain('className={cn("text-xs", place === "done" && doneMuted && dim)}')
+    expect(source).toContain('className={cn(TAB, tab === "done" && doneMuted && dim)}')
+    expect(source).toContain('const dim = "opacity-50 hover:opacity-100 focus-visible:opacity-100"')
+  })
+
+  test("Planned with nothing on it reads Nothing planned, and a planned card is on Planned, never the Inbox tab", () => {
+    const html = pane([])
+    expect(html).toContain("Nothing planned")
+    const planned = card(61, { preview: { planned: true, text: "Port it.", type: "ask" } })
+    const [inbox, , shelf] = tabs(pane([planned]))
+    expect(circle(inbox!)?.[1]).toBe("0")
+    expect(circle(shelf!)?.[1]).toBe("1")
   })
 })

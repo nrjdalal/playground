@@ -17,6 +17,7 @@ import {
   listItems,
   markRead,
   pinItem,
+  planItem,
   provideSecret,
   replyInputSchema,
   replyItem,
@@ -85,6 +86,7 @@ const invalidSecret = (result: { success: boolean }) => {
 // a card's own Done sets tell, so its update's poster is told done; a shelf's bulk leaves it out and types nothing
 const dismissInputSchema = idsInputSchema.extend({ tell: z.literal(true).optional() })
 
+const planInputSchema = z.strictObject({ planned: z.boolean() })
 const scheduleInputSchema = z.strictObject({ at: z.iso.datetime() })
 const pinInputSchema = z.strictObject({ pinned: z.boolean() })
 
@@ -268,6 +270,28 @@ export const inboxRouter = new Hono<{ Variables: Session }>()
         dispatcher: DISPATCHER,
         upload: slackUpload(),
       })
+      if (!result.ok) throw new ApiError(STATUS[result.code], result.code, result.message)
+      return c.json({ data: result.item })
+    },
+  )
+  .post(
+    "/:id/plan",
+    describeRoute({
+      tags: ["Inbox"],
+      description:
+        "Plan: hold an open decision or draft, or an update in the list, on the Planned shelf, out of the list and its count, until it is answered, moved back or its poster starts it; with planned false, Move back returns it to the list",
+      responses: {
+        200: { description: "OK" },
+        ...validationErrorResponses,
+        ...authErrorResponses,
+        ...forbiddenErrorResponses,
+        ...notFoundErrorResponses,
+        ...conflictErrorResponses,
+      },
+    }),
+    sValidator("json", planInputSchema, invalid),
+    async (c) => {
+      const result = await planItem(db, c.req.param("id"), c.req.valid("json").planned)
       if (!result.ok) throw new ApiError(STATUS[result.code], result.code, result.message)
       return c.json({ data: result.item })
     },

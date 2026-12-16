@@ -25,6 +25,7 @@ import {
   RiArrowDownSLine,
   RiArrowGoBackLine,
   RiArrowUpLine,
+  RiCalendarTodoLine,
   RiChat3Line,
   RiCheckDoubleLine,
   RiCheckLine,
@@ -42,6 +43,7 @@ import {
   RiKey2Line,
   RiLockPasswordLine,
   RiMoneyDollarCircleLine,
+  RiMoreLine,
   RiProgress4Line,
   RiPushpinFill,
   RiPushpinLine,
@@ -81,20 +83,14 @@ import {
 import { flushSync } from "react-dom"
 
 import { COMPOSER_ID } from "@/components/dashboard/composer"
+import { countLabel } from "@/components/dashboard/count-badge"
 import { useDashboard } from "@/components/dashboard/dashboard"
 import { PreviewPane } from "@/components/dashboard/preview-pane"
 import { ReadOnlyLine } from "@/components/dashboard/read-only-line"
 import { Attachments } from "@/components/dashboard/viewer/thumbnails"
 import { Hint, OFF_FOCUSABLE } from "@/components/hint"
-import { OPEN_HEADER, SHELF_ITEM, SHELF_ROW, STICKY_HEADER } from "@/components/shelf"
-import { ShelfMark } from "@/components/shelf-mark"
+import { OPEN_HEADER, STICKY_HEADER } from "@/components/shelf"
 import { InboxRefsContext, TranscriptMarkdown } from "@/components/transcript-markdown"
-import {
-  Accordion,
-  AccordionContent,
-  AccordionItem,
-  AccordionTrigger,
-} from "@/components/ui/accordion"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Calendar } from "@/components/ui/calendar"
@@ -116,6 +112,7 @@ import {
   DropdownMenuShortcut,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
+import { Empty, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty"
 import { Input } from "@/components/ui/input"
 import { Kbd } from "@/components/ui/kbd"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
@@ -135,6 +132,7 @@ import {
   QuestionnaireTitle,
 } from "@/components/ui/questionnaire"
 import { Spinner } from "@/components/ui/spinner"
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { Textarea } from "@/components/ui/textarea"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import { useYardWrites } from "@/hooks/use-yard-writes"
@@ -187,6 +185,8 @@ import {
   pillTarget,
   pinItem,
   pinnedView,
+  planItem,
+  plannedFlag,
   provideSecret,
   questionComments,
   reopenable,
@@ -1703,6 +1703,15 @@ export function InboxCard({
           setPicking={setPicking}
         />
       )}
+      {/* the relay carries no Plan, so the hosted build offers neither it nor Planned's Move back */}
+      {buttons.includes("plan") &&
+        !config.hosted &&
+        verb(
+          "Plan",
+          "onto the Planned shelf, held for a later start; its poster is told nothing, and it waits as before",
+          <RiCalendarTodoLine />,
+          () => void settle(() => planItem(item.id, true)),
+        )}
       {buttons.includes("archive") &&
         verb(
           "Archive",
@@ -1711,10 +1720,20 @@ export function InboxCard({
           () => void onAnswer("archive"),
         )}
       {buttons.includes("moveBack") &&
-        verb("Move back", "back to your list, to answer it again", <RiInboxUnarchiveLine />, () => {
-          onBack?.()
-          void onAnswer("unarchive")
-        })}
+        !(config.hosted && shelf === "planned") &&
+        verb(
+          "Move back",
+          shelf !== "planned" && plannedFlag(item)
+            ? "back to Planned, where it was"
+            : "back to your list, to answer it again",
+          <RiInboxUnarchiveLine />,
+          () => {
+            onBack?.()
+            void (shelf === "planned"
+              ? settle(() => planItem(item.id, false))
+              : onAnswer("unarchive"))
+          },
+        )}
       {buttons.includes("dismiss") &&
         verb(
           "Dismiss",
@@ -2163,11 +2182,7 @@ function NoteBox(
 const GLIDE_MS = 300
 
 // at is where the taken ones sit (takenSpan), under the pinned rows, which stay still
-function glide(
-  list: HTMLElement | null,
-  at: { count: number; first: number },
-  below: HTMLElement | null,
-) {
+function glide(list: HTMLElement | null, at: { count: number; first: number }) {
   if (!list || window.matchMedia("(prefers-reduced-motion: reduce)").matches) return
   const rows = [...list.children] as HTMLElement[]
   const end = at.first + at.count
@@ -2176,18 +2191,16 @@ function glide(
   if (!first || !kept) return
   const by = kept.offsetTop - first.offsetTop
   const timing = { duration: GLIDE_MS, easing: "ease-out" }
-  for (const row of [...rows.slice(end), ...(below ? [below] : [])])
+  for (const row of rows.slice(end))
     row.animate([{ transform: `translateY(-${by}px)` }, { transform: "none" }], timing)
   for (const row of rows.slice(at.first, end)) row.animate([{ opacity: 0 }, { opacity: 1 }], timing)
 }
 
 const nextFrame = () => new Promise((done) => requestAnimationFrame(done))
 
-// Scrolls the list to a card and marks it, once a list or shelf that just opened has grown to its full height: its panel starts growing on the next frame and holds its measured height one frame past its animation.
+// Scrolls the list to a card and marks it two frames on, once a tab that just showed and a card that just unfolded are laid out at their full height.
 async function scrollToCard(row: HTMLElement) {
   await nextFrame()
-  const growing = row.closest("[data-slot=accordion-content]")?.getAnimations() ?? []
-  await Promise.allSettled(growing.map((animation) => animation.finished))
   await nextFrame()
   row.scrollIntoView({ block: "start" })
   markCard(row)
@@ -2254,42 +2267,27 @@ function useMovedPause(key: string | null): ReadonlySet<string> {
   return new Set(paused.keys())
 }
 
-// Whether the open items start open; the shelves under them start shut.
-export const FOLDS_OPEN = { open: true } as const
-
-// A panel clips for its fold, so it reaches over the pane's side padding and pads back, and a card's band and round ends show whole; links in a card keep their own look
-const SHELVES =
-  "[&_[data-slot=accordion-content]]:-mx-(--pane-x) [&_[data-slot=accordion-content]]:px-(--pane-x)"
+// Links in a card keep their own look.
 const SHELF_PANEL = "[&_a]:no-underline [&_p:not(:last-child)]:mb-0"
 
-// A shelf's row: its icon, its name and how many it holds, the count a mono outline label; an empty shelf's row is grayed and shut by its disabled item.
-export function ShelfLabel({
-  count,
-  icon: Icon,
-  label,
-  unread,
-}: {
-  count?: number
-  icon: RemixiconComponentType
-  label: string
-  unread?: number
-}) {
+// A tab's count, one soft pill of one size whatever it holds: h-4 by w-6, fitting 1 or 2 digits, 99+ past 99 by countLabel, the corner mark's rule; with no count its slot stays, empty, so no label moves as a count comes, changes or goes (PG-2736).
+export function TabCount({ count }: { count?: number }) {
   return (
-    <span className="text-muted-foreground flex items-center gap-2">
-      <Icon className="size-3.5" aria-hidden />
-      {label}
-      {/* small, beside the row's words */}
-      {count !== undefined && (
-        <Badge variant="outline" className="text-2xs h-4 px-1.5 font-mono tabular-nums">
-          {count}
-        </Badge>
+    <span
+      aria-hidden={count === undefined || undefined}
+      data-slot="tab-count"
+      className={cn(
+        "text-2xs text-muted-foreground grid h-4 w-6 shrink-0 place-items-center rounded-full font-mono leading-none tabular-nums",
+        count !== undefined &&
+          "bg-foreground/5 group-data-active/tab:bg-foreground/10 group-data-active/tab:text-foreground",
       )}
-      {unread !== undefined && <span className="sr-only">, {unread} unread</span>}
+    >
+      {count === undefined ? null : countLabel(count)}
     </span>
   )
 }
 
-// A shelf header's ✓, an icon alone as the open row's Mark all as read is, gone once nothing on the shelf is left to dismiss
+// A shelf's one click in the tab row: an icon alone as the Inbox's Mark all as read is, gone once nothing on the shelf is left to dismiss
 export function ShelfDismiss({
   disabled,
   ids,
@@ -2303,20 +2301,18 @@ export function ShelfDismiss({
 }) {
   if (ids.length === 0) return null
   return (
-    <div className="absolute top-1.5 right-[calc(var(--pane-x,0px)+1.75rem)]">
-      <Hint content={label}>
-        <Button
-          aria-label={label}
-          size="icon-xs"
-          variant="ghost"
-          className="text-muted-foreground hover:text-foreground hover:bg-transparent dark:hover:bg-transparent"
-          disabled={disabled}
-          onClick={() => onDismiss(ids)}
-        >
-          <RiCheckLine />
-        </Button>
-      </Hint>
-    </div>
+    <Hint content={label}>
+      <Button
+        aria-label={label}
+        size="icon-xs"
+        variant="ghost"
+        className="text-muted-foreground hover:text-foreground hover:bg-transparent dark:hover:bg-transparent"
+        disabled={disabled}
+        onClick={() => onDismiss(ids)}
+      >
+        <RiCheckLine />
+      </Button>
+    </Hint>
   )
 }
 
@@ -2333,7 +2329,7 @@ export function NewPill({
   ref?: Ref<HTMLButtonElement>
 }) {
   return (
-    // white, the one call to act on the open row
+    // white, the one call to act on the Inbox tab
     <Button
       ref={ref}
       size="xs"
@@ -2357,26 +2353,159 @@ export function NewPill({
   )
 }
 
-// The Inbox's first load: its open row where it will sit with no count until there is one to show, the Mark all as read room kept, the Spinner under it, so the data lands below without moving the row
+// The pane's three tabs, in the row's order, then More's shelves and Preview (PG-2736).
+const TABS = ["inbox", "progress", "planned"] as const
+const MORE = ["snoozed", "archived", "done"] as const
+type Tab = Shelf | "preview"
+
+// What a tab with nothing on it reads, in the Empty primitive.
+const EMPTY_WORDS: Record<Shelf, string> = {
+  archived: "Nothing archived",
+  done: "Nothing done yet",
+  inbox: "All caught up",
+  planned: "Nothing planned",
+  progress: "Nothing in progress",
+  snoozed: "Nothing for later",
+}
+
+// A tab's words: the list's own name, a shelf's from SHELF_LABELS, and Preview's.
+const tabLabel = (tab: Tab): string =>
+  tab === "inbox" ? "Inbox" : tab === "preview" ? "Preview" : SHELF_LABELS[tab]
+
+// The tab row: a compact segmented list at the pane's top, so it reads as a filter and never as a second row of window tabs, sticking under the pane's top edge with a full-width line under it; its last tab, More, opens the menu of Later, Archive, Done and Preview, and reads the one picked while it shows. The row's right end holds the shown tab's one click.
+function TabRow({
+  actions,
+  counts,
+  doneMuted = false,
+  doneUnread,
+  onPick,
+  tab,
+}: {
+  actions?: ReactNode
+  counts: Partial<Record<Shelf, number>>
+  doneMuted?: boolean
+  doneUnread?: number
+  onPick: (tab: Tab) => void
+  tab: Tab
+}) {
+  const more = (MORE as readonly Tab[]).includes(tab) || tab === "preview"
+  // Done reads muted once none of it is unread (shelfRow), in More's menu and on More while it shows
+  const dim = "opacity-50 hover:opacity-100 focus-visible:opacity-100"
+  const Picked = tab === "preview" ? RiWindowLine : SHELF_ICONS[tab as Shelf]
+  return (
+    // the row is the Tabs' first child, never a last row, so its line always shows, over STICKY_HEADER's rule for a shut last row
+    <div className={cn(STICKY_HEADER, OPEN_HEADER, "flex items-center gap-2 py-1.5 after:block!")}>
+      {/* justify-start, so a row wider than the pane overflows to the right, where it scrolls, never off the left edge */}
+      <TabsList className="min-w-0 justify-start overflow-x-auto">
+        {TABS.map((place) => {
+          const Icon = SHELF_ICONS[place]
+          // each tab is its icon and count, its name shown on the open tab alone and on hover for the rest
+          return (
+            <Hint key={place} content={tab === place ? null : tabLabel(place)} description={null}>
+              <TabsTrigger value={place} className={TAB}>
+                <Icon />
+                <span className={tab === place ? undefined : "sr-only"}>{tabLabel(place)}</span>
+                <TabCount count={counts[place]} />
+              </TabsTrigger>
+            </Hint>
+          )
+        })}
+        <DropdownMenu>
+          <Hint content={more ? null : "More"} description={null}>
+            {/* a tab that opens the menu, taking the picked shelf's value so it lights while that shows */}
+            <DropdownMenuTrigger
+              render={
+                <TabsTrigger
+                  value={more ? tab : "more"}
+                  className={cn(TAB, tab === "done" && doneMuted && dim)}
+                />
+              }
+            >
+              {more ? (
+                <>
+                  <Picked />
+                  {tabLabel(tab)}
+                  <TabCount count={tab === "preview" ? undefined : counts[tab as Shelf]} />
+                </>
+              ) : (
+                <>
+                  <RiMoreLine />
+                  <span className="sr-only">More</span>
+                </>
+              )}
+            </DropdownMenuTrigger>
+          </Hint>
+          <DropdownMenuContent align="end" className="w-auto">
+            {MORE.map((place) => {
+              const Icon = SHELF_ICONS[place]
+              return (
+                <DropdownMenuItem
+                  key={place}
+                  className={cn("text-xs", place === "done" && doneMuted && dim)}
+                  onClick={() => onPick(place)}
+                >
+                  <Icon />
+                  <span className="flex-1">
+                    {tabLabel(place)}
+                    {place === "done" && doneUnread !== undefined && (
+                      <span className="sr-only">, {doneUnread} unread</span>
+                    )}
+                  </span>
+                  <TabCount count={counts[place]} />
+                </DropdownMenuItem>
+              )
+            })}
+            <DropdownMenuItem className="text-xs" onClick={() => onPick("preview")}>
+              <RiWindowLine />
+              <span className="flex-1">Preview</span>
+              <TabCount />
+            </DropdownMenuItem>
+          </DropdownMenuContent>
+        </DropdownMenu>
+      </TabsList>
+      {actions && <div className="ml-auto flex shrink-0 items-center gap-2">{actions}</div>}
+    </div>
+  )
+}
+
+// One tab in the row: its words small, and the open one lit by its fill alone, with the stock shadow off
+const TAB =
+  "group/tab flex-none text-xs group-data-[variant=default]/tabs-list:data-active:shadow-none"
+
+// Each shelf's icon, on its tab, in More's menu and on a tab with nothing on it.
+const SHELF_ICONS: Record<Shelf, RemixiconComponentType> = {
+  archived: RiArchive2Line,
+  done: RiCheckDoubleLine,
+  inbox: RiInboxLine,
+  planned: RiCalendarTodoLine,
+  progress: RiProgress4Line,
+  snoozed: RiZzzLine,
+}
+
+// A tab with nothing on it: its icon and words, muted, in the Empty primitive.
+function ShelfEmpty({ place }: { place: Shelf }) {
+  const Icon = SHELF_ICONS[place]
+  return (
+    <Empty className="pt-8">
+      <EmptyHeader>
+        <EmptyMedia variant="icon">
+          <Icon />
+        </EmptyMedia>
+        <EmptyTitle className="text-muted-foreground text-xs font-normal">
+          {EMPTY_WORDS[place]}
+        </EmptyTitle>
+      </EmptyHeader>
+    </Empty>
+  )
+}
+
+// The Inbox's first load: its tab row where it will sit, each count's slot kept empty until there is one to show, the Spinner under it, so the data lands below without moving the row
 function InboxLoading() {
   return (
     <section aria-busy aria-label="Inbox" className="@container flex flex-col gap-3">
-      <Accordion className={SHELVES}>
-        <AccordionItem value="open" disabled className={SHELF_ITEM}>
-          <AccordionTrigger
-            className={SHELF_ROW}
-            header={(props) => (
-              <h3 {...props} className={cn(props.className, STICKY_HEADER, OPEN_HEADER)} />
-            )}
-          >
-            <span className="flex min-w-0 flex-1 items-center gap-2 pr-10">
-              <RiInboxLine className="size-3.5 shrink-0" aria-hidden />
-              <span className="text-muted-foreground truncate">Inbox</span>
-            </span>
-            <ShelfMark empty />
-          </AccordionTrigger>
-        </AccordionItem>
-      </Accordion>
+      <Tabs className="gap-0" value="inbox">
+        <TabRow counts={{}} onPick={() => {}} tab="inbox" />
+      </Tabs>
       <div className="text-muted-foreground grid place-items-center pt-8">
         <Spinner />
       </div>
@@ -2384,7 +2513,7 @@ function InboxLoading() {
   )
 }
 
-// Playground's Inbox: one list of cards, each keeping its place while he looks, what arrived since waiting behind a pill until he takes it, then In progress, Later, Archive and Done as rows that open and shut.
+// Playground's Inbox: tabs for the list, In progress and Planned, and More for Later, Archive, Done and Preview; the list's cards keep their places while he looks, what arrived since waiting behind a pill until he takes it.
 export function Inbox({ viewing }: { viewing: boolean }) {
   const { allowed } = useDashboard()
   const { data, error, isPending } = useInbox(allowed)
@@ -2396,8 +2525,8 @@ export function Inbox({ viewing }: { viewing: boolean }) {
   // the ids in the order he sees them, set on the first read and when he takes what waits behind the pill
   const [order, setOrder] = useState<string[] | null>(null)
   const items = data?.items ?? []
-  // a card moves by a verb alone: an answer its poster carries out goes to In progress, and one he dismissed or its poster closed to Done
-  const { archived: setAside, done, progress, shown } = inboxView(items)
+  // a card moves by a verb alone: an answer its poster carries out goes to In progress, one he or its poster planned to Planned, and one he dismissed or its poster closed to Done
+  const { archived: setAside, done, planned, progress, shown } = inboxView(items)
   // Archive holds what he archived, kept out of items, and what was set aside before Archive kept items open
   const archived = orderInboxItems(
     [...(data?.archived ?? []), ...setAside].sort((a, b) => b.ref - a.ref),
@@ -2409,12 +2538,13 @@ export function Inbox({ viewing }: { viewing: boolean }) {
     const cards = new Map(all.map((item) => [item.ref, { id: item.id, title: item.title }]))
     return (ref: number) => cards.get(ref) ?? null
   }, [data])
-  // the shelves under the open items, each row's place, icon and cards, the place its key in the accordion and for a link to a shelved card
+  // the shelves beside the list, each tab's place and cards, in the row's order, More's after the three
   const shelves = [
-    ["progress", RiProgress4Line, progress],
-    ["snoozed", RiZzzLine, snoozed],
-    ["archived", RiArchive2Line, archived],
-    ["done", RiCheckDoubleLine, done],
+    ["progress", progress],
+    ["planned", planned],
+    ["snoozed", snoozed],
+    ["archived", archived],
+    ["done", done],
   ] as const
   const { held, kept, rows } = pinnedView(shown, order)
   const pill = usePill(held.length)
@@ -2430,7 +2560,7 @@ export function Inbox({ viewing }: { viewing: boolean }) {
   const quiet = new Set(data?.quiet ?? [])
   const rowIds = rows.map((item) => item.id)
   if (data && order?.join(" ") !== kept.join(" ")) setOrder(kept)
-  // a card he moved back from Archive takes the list's top once it arrives, his own click, never behind the pill
+  // a card he moved back from Archive or Planned takes the list's top once it arrives, his own click, never behind the pill
   const [back, setBack] = useState<string | null>(null)
   if (back !== null && held.some((item) => item.id === back)) {
     setBack(null)
@@ -2438,14 +2568,11 @@ export function Inbox({ viewing }: { viewing: boolean }) {
   }
   const paused = useMovedPause(data ? [...rowIds, ...done.map((item) => item.id)].join(" ") : null)
   const list = useRef<HTMLDivElement>(null)
-  const below = useRef<HTMLDivElement>(null)
-  const [listOpen, setListOpen] = useState<boolean>(FOLDS_OPEN.open)
-  const [shelvesOpen, setShelvesOpen] = useState<string[]>([])
-  // the brand's click opens the Preview row, whether it came before this mounted or after
+  const [tab, setTab] = useState<Tab>("inbox")
+  // the brand's click opens Preview, whether it came before this mounted or after
   useEffect(() => {
     const open = () => {
-      if (takePreview())
-        setShelvesOpen((keys) => (keys.includes("Preview") ? keys : [...keys, "Preview"]))
+      if (takePreview()) setTab("preview")
     }
     open()
     window.addEventListener(OPEN_PREVIEW, open)
@@ -2454,7 +2581,7 @@ export function Inbox({ viewing }: { viewing: boolean }) {
   const taken = useRef<string[]>([])
   const pillButton = useRef<HTMLButtonElement>(null)
   const take = () => {
-    setListOpen(true)
+    setTab("inbox")
     taken.current = held.map((item) => item.id)
     setOrder([...taken.current, ...kept])
   }
@@ -2467,7 +2594,7 @@ export function Inbox({ viewing }: { viewing: boolean }) {
   useLayoutEffect(() => {
     const at = takenSpan(rowIds, taken.current)
     if (at === null) return
-    glide(list.current, at, below.current)
+    glide(list.current, at)
     focusAfterTake(
       pillButton.current,
       document.activeElement,
@@ -2480,17 +2607,14 @@ export function Inbox({ viewing }: { viewing: boolean }) {
   // a link to an item (its #iN, a Waiting on your inbox badge, Playground's row, the Inbox square, the pill) scrolls the list to it once it is read, past any pinned card, each step but the scroll tried again on the next render
   useNeedsYouTarget(data !== undefined, (anchor, source) => {
     const step = targetStep(anchor, source, {
+      active: tab === "preview" ? null : tab,
       held,
-      listOpen,
-      rows,
-      shelves,
-      shelvesOpen,
+      shelves: [["inbox", rows], ...shelves],
       unfolded,
     })
     if (step === "take") take()
-    else if (step === "list") setListOpen(true)
     else if (step === "unfold") setUnfolded(anchor)
-    else if (step !== "scroll") setShelvesOpen((keys) => [...keys, step.shelf])
+    else if (step !== "scroll") setTab(step.shelf)
     if (step !== "scroll") return false
     const row = document.getElementById(anchor)
     // a row in a hidden tab cannot scroll yet, so it is tried again once its tab shows
@@ -2508,15 +2632,30 @@ export function Inbox({ viewing }: { viewing: boolean }) {
     .filter((item) => item.readAt === null && (item.kind === "update" || item.status === "open"))
     .map((item) => item.id)
   const clearing = unreadIds.length
-  const shelfSizes: Record<string, number> = Object.fromEntries(
-    shelves.map(([place, , shelf]) => [place, shelf.length]),
-  )
-  const actions = (pill || rows.length > 0) && (
-    <div className="absolute top-1.5 right-[calc(var(--pane-x,0px)+1.75rem)] flex items-center gap-2">
+  // Done reads muted once none of it is unread, and tells a screen reader how many are
+  const doneRow = shelfRow("done", done)
+  const counts: Partial<Record<Shelf, number>> = {
+    inbox: shown.length,
+    ...Object.fromEntries(shelves.map(([place, shelf]) => [place, shelf.length])),
+  }
+  const bulk = async (write: () => Promise<unknown>) => {
+    setBulkPending(true)
+    setBulkError(null)
+    try {
+      await write()
+    } catch (failure) {
+      setBulkError((failure as Error).message)
+    } finally {
+      await queryClient.invalidateQueries({ queryKey: INBOX_QUERY_KEY })
+      setBulkPending(false)
+    }
+  }
+  // the Inbox tab's own clicks: the new pill, then Mark all as read, an icon alone: the card's ✓ while anything is unread, its muted ✓✓ once all is read
+  const listActions = (pill || rows.length > 0) && (
+    <>
       {pill && (
         <NewPill ref={pillButton} count={pill.count} leaving={pill.leaving} onTake={takeToCard} />
       )}
-      {/* an icon alone, bare like the chevron beside it: the card's ✓ while anything is unread, its muted ✓✓ once all is read */}
       {config.hosted ? null : clearing === 0 ? (
         <span className="text-muted-foreground grid size-6 place-items-center">
           <RiCheckDoubleLine className="size-3" aria-label="All read" />
@@ -2535,76 +2674,58 @@ export function Inbox({ viewing }: { viewing: boolean }) {
           </Button>
         </Hint>
       )}
-    </div>
+    </>
   )
-  const bulk = async (write: () => Promise<unknown>) => {
-    setBulkPending(true)
-    setBulkError(null)
-    try {
-      await write()
-    } catch (failure) {
-      setBulkError((failure as Error).message)
-    } finally {
-      await queryClient.invalidateQueries({ queryKey: INBOX_QUERY_KEY })
-      setBulkPending(false)
-    }
+  // Archive's one click dismisses each card in turn, as each card's own Dismiss; Done's marks what settled on its own read, typing nothing into any session
+  const shelfActions = (place: Exclude<Shelf, "inbox">, shelf: readonly InboxItem[]) => {
+    const { bulk: sweep } = shelfRow(place, [...shelf])
+    if (!sweep || config.hosted) return null
+    const label = SHELF_LABELS[place]
+    return (
+      <ShelfDismiss
+        disabled={bulkPending}
+        ids={sweep.ids}
+        label={sweep.each ? `Dismiss all in ${label}` : `Mark all in ${label} as read`}
+        onDismiss={(ids) =>
+          void bulk(() =>
+            sweep.each
+              ? dismissEach(shelf.filter((item) => ids.includes(item.id)))
+              : dismissItems(ids),
+          )
+        }
+      />
+    )
   }
+  const onShelf = shelves.find(([place]) => place === tab)
+  const actions = tab === "inbox" ? listActions : onShelf && shelfActions(onShelf[0], onShelf[1])
   return (
     <InboxRefsContext value={cardOf}>
       <section aria-label="Inbox" className="@container flex flex-col gap-3">
         {!writes.send && <ReadOnlyLine />}
-        {/* one accordion, each row an icon, its words and a count: the open items first, then the shelves, an empty row grayed and shut */}
-        <Accordion
-          multiple
-          className={SHELVES}
-          // an empty row is always shut, so an Inbox with nothing in a row never shows it open on a blank panel; the open list keeps his choice while it is empty, so it shows again when items come
-          value={[
-            ...(listOpen && rows.length > 0 ? ["open"] : []),
-            ...shelvesOpen.filter((key) => key === "Preview" || (shelfSizes[key] ?? 0) > 0),
-          ]}
-          onValueChange={(value: string[]) => {
-            if (rows.length > 0) setListOpen(value.includes("open"))
-            setShelvesOpen(value.filter((key) => key !== "open"))
+        {/* no gap under the tab row, so each panel's pt-8 alone sets where its cards start */}
+        <Tabs
+          className="gap-0"
+          value={tab}
+          // the three tabs pick themselves; More's shelves come from its menu alone
+          onValueChange={(value: string) => {
+            if ((TABS as readonly string[]).includes(value)) setTab(value as Tab)
           }}
         >
-          {/* the new pill and Mark all as read sit on the open row's right, before its chevron, laid over the row since a button cannot sit inside its trigger */}
-          <AccordionItem value="open" disabled={rows.length === 0} className={SHELF_ITEM}>
-            <AccordionTrigger
-              className={SHELF_ROW}
-              header={(props) => (
-                <h3 {...props} className={cn(props.className, STICKY_HEADER, OPEN_HEADER)}>
-                  {props.children}
-                  {actions}
-                </h3>
-              )}
-            >
-              {/* room on the right for the pill and Mark all as read, so the chevron stays rightmost */}
-              <span
-                className={cn(
-                  "flex min-w-0 flex-1 items-center gap-2",
-                  pill ? "pr-40" : rows.length > 0 && "pr-10",
-                )}
-              >
-                <RiInboxLine className="size-3.5 shrink-0" aria-hidden />
-                <span
-                  className={cn(
-                    "truncate",
-                    summary === null ? "text-muted-foreground" : "text-foreground",
-                  )}
-                >
-                  Inbox
-                </span>
-                <span className="sr-only">{summary ?? "All caught up"}</span>
-                {/* the row reads Inbox and its count, zero included, as each shelf does, the summary for a screen reader */}
-                <Badge variant="outline" className="text-2xs h-4 px-1.5 font-mono tabular-nums">
-                  {shown.length}
-                </Badge>
-              </span>
-              <ShelfMark empty={shown.length === 0} />
-            </AccordionTrigger>
-            {/* kept mounted while folded, so a fold keeps what a card holds: a draft typed, a picked option, a half-set Later, a reopened card */}
-            <AccordionContent keepMounted className={SHELF_PANEL}>
-              {bulkError && <p className="text-destructive pt-4 text-xs">{bulkError}</p>}
+          <TabRow
+            actions={actions || null}
+            counts={counts}
+            doneMuted={doneRow.muted}
+            doneUnread={doneRow.unread}
+            onPick={setTab}
+            tab={tab}
+          />
+          {bulkError && <p className="text-destructive pt-4 text-xs">{bulkError}</p>}
+          {/* every panel stays mounted while another shows, so a card keeps what it holds: a draft typed, a picked option, a half-set Later, a reopened card */}
+          <TabsContent value="inbox" keepMounted className={SHELF_PANEL}>
+            <span className="sr-only">{summary ?? "All caught up"}</span>
+            {rows.length === 0 ? (
+              <ShelfEmpty place="inbox" />
+            ) : (
               <div ref={list} role="list" className="flex flex-col gap-6 pt-8 pb-3">
                 {rows.map((item) => (
                   <InboxCard
@@ -2619,92 +2740,38 @@ export function Inbox({ viewing }: { viewing: boolean }) {
                   />
                 ))}
               </div>
-            </AccordionContent>
-          </AccordionItem>
-          <div ref={below}>
-            {shelves.map(([place, Icon, shelf]) => {
-              const label = SHELF_LABELS[place]
-              const { bulk: sweep, muted, unread } = shelfRow(place, shelf)
-              return (
-                <AccordionItem
-                  key={place}
-                  value={place}
-                  disabled={shelf.length === 0}
-                  className={SHELF_ITEM}
-                >
-                  <AccordionTrigger
-                    // Done at 0 unread reads as muted as an empty shelf, yet still opens to its history
-                    className={cn(
-                      SHELF_ROW,
-                      muted && "opacity-50 hover:opacity-100 aria-expanded:opacity-100",
-                    )}
-                    header={(props) => (
-                      <h3 {...props} className={cn(props.className, STICKY_HEADER)}>
-                        {props.children}
-                        {/* the Archive shelf empties in one click, each card's own Dismiss in turn; Done marks what settled on its own read, typing nothing into any session, greyed once all are */}
-                        {sweep && !config.hosted && (
-                          <ShelfDismiss
-                            disabled={bulkPending}
-                            ids={sweep.ids}
-                            label={
-                              sweep.each
-                                ? `Dismiss all in ${label}`
-                                : `Mark all in ${label} as read`
-                            }
-                            onDismiss={(ids) =>
-                              void bulk(() =>
-                                sweep.each
-                                  ? dismissEach(shelf.filter((item) => ids.includes(item.id)))
-                                  : dismissItems(ids),
-                              )
-                            }
-                          />
-                        )}
-                      </h3>
-                    )}
-                  >
-                    {/* every shelf counts what it holds, Done its history too, its ✓ and its muting saying whether any is unread */}
-                    <ShelfLabel count={shelf.length} icon={Icon} label={label} unread={unread} />
-                    <ShelfMark empty={shelf.length === 0} />
-                  </AccordionTrigger>
-                  {/* kept mounted while shut, as the open row is, so a card opened on its shelf stays opened */}
-                  <AccordionContent keepMounted className={SHELF_PANEL}>
-                    <div role="list" className="flex flex-col gap-3 pt-8 pb-3">
-                      {shelf.map((item) => (
-                        <InboxCard
-                          key={item.id}
-                          item={item}
-                          marked={item.ref === reply?.ref}
-                          now={now}
-                          paused={paused.has(item.id)}
-                          onBack={() => setBack(item.id)}
-                          shelf={place}
-                          unfold={unfolded === needsYouAnchor(item.id)}
-                          updated={updated(item)}
-                        />
-                      ))}
-                    </div>
-                  </AccordionContent>
-                </AccordionItem>
-              )
-            })}
-            {/* the Preview row under Done, there whether or not the Inbox holds anything: a live page from a dev stack or Previews, the pane's room below it as a browser */}
-            <AccordionItem value="Preview" className={SHELF_ITEM}>
-              <AccordionTrigger
-                className={SHELF_ROW}
-                header={(props) => <h3 {...props} className={cn(props.className, STICKY_HEADER)} />}
-              >
-                <ShelfLabel icon={RiWindowLine} label="Preview" />
-                <ShelfMark />
-              </AccordionTrigger>
-              <AccordionContent className={SHELF_PANEL}>
-                <div className="pt-3">
-                  <PreviewPane />
+            )}
+          </TabsContent>
+          {shelves.map(([place, shelf]) => (
+            <TabsContent key={place} value={place} keepMounted className={SHELF_PANEL}>
+              {shelf.length === 0 ? (
+                <ShelfEmpty place={place} />
+              ) : (
+                <div role="list" className="flex flex-col gap-3 pt-8 pb-3">
+                  {shelf.map((item) => (
+                    <InboxCard
+                      key={item.id}
+                      item={item}
+                      marked={item.ref === reply?.ref}
+                      now={now}
+                      paused={paused.has(item.id)}
+                      onBack={() => setBack(item.id)}
+                      shelf={place}
+                      unfold={unfolded === needsYouAnchor(item.id)}
+                      updated={updated(item)}
+                    />
+                  ))}
                 </div>
-              </AccordionContent>
-            </AccordionItem>
-          </div>
-        </Accordion>
+              )}
+            </TabsContent>
+          ))}
+          {/* Preview, from More's menu, there whether or not the Inbox holds anything: a live page from a dev stack or Previews, the pane's room below it as a browser */}
+          <TabsContent value="preview" className={SHELF_PANEL}>
+            <div className="pt-3">
+              <PreviewPane />
+            </div>
+          </TabsContent>
+        </Tabs>
       </section>
     </InboxRefsContext>
   )

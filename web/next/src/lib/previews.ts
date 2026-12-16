@@ -105,7 +105,7 @@ export const stoppedIn = <T extends { path: string | null; url: string | null; v
 ): T[] =>
   stacks.map((stack) => (stack.path === path ? { ...stack, url: null, vibe: false } : stack))
 
-// The brand's click opens the Inbox's Preview row: the aside turns to the Inbox, and the Inbox, now or once it mounts, opens the row; a click that moves the page also asks the aside, once, for the Inbox at the first address past the one it left, after the move resets its tab.
+// The brand's click opens the Inbox's Preview tab: the aside turns to the Inbox, and the Inbox, now or once it mounts, shows the tab; a click that moves the page also asks the aside, once, for the Inbox at the first address past the one it left, after the move resets its tab.
 export const OPEN_PREVIEW = "dashboard:open-preview"
 let previewWanted = false
 let previewFrom: string | null = null

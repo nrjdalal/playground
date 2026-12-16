@@ -91,6 +91,9 @@ const oneLine = (max: number) =>
 
 const words = z.string().trim().min(1)
 
+// A card can be marked planned, held for the Planned shelf, kept in the preview (no schema change, PG-2736 half 1): ask new/edit set it or clear it, ask start clears it.
+const planned = { planned: z.boolean().optional() }
+
 // A Slack link reaches the owner in the app form they open, never the archives form; slack.linkConverter names the command that rewrites one, and slack.sendServer the MCP server a send goes through, each read from the extensions' policy when a message is made, "" when unset or unreadable.
 const ARCHIVES = /\b(?:[a-z0-9-]+\.)?slack\.com\/archives\//i
 const slack = (key: "slack.linkConverter" | "slack.sendServer"): string => {
@@ -290,6 +293,7 @@ const acceptSchema = z.strictObject({
   key: proposalSchema.shape.key,
   kind: proposalSchema.shape.kind,
   more: z.array(proposalSchema).min(1).max(20).optional(),
+  ...planned,
   rev: proposalSchema.shape.rev,
   scope: proposalSchema.shape.scope,
   type: z.literal("accept"),
@@ -360,6 +364,7 @@ export const GRANT_PANES = {
 // A macOS permission agent-desktop needs, which the owner grants in System Settings: Approve opens its pane on this Mac, and the poster rechecks the grant itself, since macOS grants the app that launches agent-desktop, which only the poster's own run reads.
 const grantSchema = z.strictObject({
   permission: z.enum(Object.keys(GRANT_PANES) as [keyof typeof GRANT_PANES]),
+  ...planned,
   type: z.literal("grant"),
   why: words,
 })
@@ -379,6 +384,7 @@ const rootSchema = z.strictObject({
     .optional(),
   // a machine org.cluster names, whose steps run over ssh (system/peer-root.ts); none for this one
   machine: peerSchema.shape.name.optional(),
+  ...planned,
   scripts: z
     .array(
       z.strictObject({
@@ -408,6 +414,7 @@ const APP_NAME = /^[\p{L}\p{N}][\p{L}\p{N} ._&'()+-]*$/u
 const appsSchema = z.strictObject({
   app: z.string().trim().min(1).max(LIMITS.name).regex(APP_NAME, "Must be an app's name"),
   change: z.enum(["add", "remove"]),
+  ...planned,
   type: z.literal("apps"),
   why: words,
 })
@@ -471,6 +478,7 @@ const orgJobKeySchema = z
 const guardSchema = z
   .strictObject({
     key: z.union([z.enum(GUARD_SETTING_KEYS), z.enum(JOB_KEYS), orgJobKeySchema]),
+    ...planned,
     scope: extScopeSchema,
     type: z.literal("guard"),
     value: z.unknown().optional(),
@@ -504,6 +512,7 @@ export type InboxGuard = z.infer<typeof guardSchema>
 const ownSchema = z.strictObject({
   key: z.email().max(LIMITS.name),
   own: z.boolean(),
+  ...planned,
   scope: extScopeSchema,
   type: z.literal("own"),
   why: words,
@@ -523,6 +532,7 @@ const cloneRepoSchema = z.strictObject({
 
 // The extensions' first clone on a new machine, which only the owner may write: the login's repo first, through ext init, then each further one through ext add, in order. Each scope once.
 const cloneSchema = z.strictObject({
+  ...planned,
   repos: z
     .array(cloneRepoSchema)
     .min(1)
@@ -685,6 +695,7 @@ export const previewSchema = z.discriminatedUnion("type", [
       .min(1, OPTIONS_MESSAGE)
       .max(MAX_OPTIONS, OPTIONS_MESSAGE)
       .optional(),
+    ...planned,
     questions: z
       .array(askQuestion)
       .min(MIN_QUESTIONS, QUESTIONS_MESSAGE)
@@ -697,6 +708,7 @@ export const previewSchema = z.discriminatedUnion("type", [
   z.strictObject({
     attachments,
     ...place,
+    ...planned,
     text: words,
     thread: soFar,
     to: oneLine(LIMITS.name),
@@ -704,6 +716,7 @@ export const previewSchema = z.discriminatedUnion("type", [
   }),
   z.strictObject({
     ...place,
+    ...planned,
     prs: z
       .array(
         z.strictObject({
@@ -723,23 +736,30 @@ export const previewSchema = z.discriminatedUnion("type", [
   z.strictObject({
     body: words,
     ...place,
+    ...planned,
     team: oneLine(LIMITS.name),
     title: oneLine(LIMITS.line),
     type: z.literal("ticket"),
   }),
-  z.strictObject({ type: z.literal("delete"), what: words, why: words }),
-  z.strictObject({ shape: words, type: z.literal("schema") }),
-  z.strictObject({ amount: oneLine(LIMITS.name), type: z.literal("budget"), why: words }),
+  z.strictObject({ ...planned, type: z.literal("delete"), what: words, why: words }),
+  z.strictObject({ ...planned, shape: words, type: z.literal("schema") }),
+  z.strictObject({
+    amount: oneLine(LIMITS.name),
+    ...planned,
+    type: z.literal("budget"),
+    why: words,
+  }),
   z.strictObject({
     key: z
       .string()
       .max(LIMITS.name)
       .regex(/^[A-Za-z_][A-Za-z0-9_]*$/, "Must be an environment variable's name"),
+    ...planned,
     sink: secretSinkSchema,
     type: z.literal("secret"),
   }),
   // shows a Keychain item's value on the owner's click, in that one response alone (revealSecret); it names the item by its full service, so the card shows which one
-  z.strictObject({ service: playgroundService, type: z.literal("reveal"), why: words }),
+  z.strictObject({ ...planned, service: playgroundService, type: z.literal("reveal"), why: words }),
   acceptSchema,
   appsSchema,
   cloneSchema,
@@ -758,6 +778,7 @@ const link = z
 export const draftSchema = z.strictObject({
   attachments,
   ...place,
+  ...planned,
   text: words,
   thread: soFar,
   to: oneLine(LIMITS.name),
@@ -775,6 +796,7 @@ export const updateSchema = z.strictObject({
   outcome: z.enum(OUTCOMES),
   // stays under Needs you, read or not, until its poster resolves it or the owner sends it to Done or dismisses it
   pinned: z.boolean().optional(),
+  ...planned,
   scope,
   text: words.optional(),
 })
@@ -1904,6 +1926,12 @@ const ownerDone = (item: InboxItem): boolean => {
 // Pure: an update a poster may still edit, its twin postOrEdit takes, a closed one except the owner's Done (PG-2720).
 const stillEditable = (item: InboxItem): boolean => !closed(item) || ownerDone(item)
 
+// An edit that leaves planned out keeps the owner's Plan; true or false sets or clears it.
+const keepPlanned = <P extends object>(stored: unknown, next: P): P =>
+  (stored as { planned?: boolean }).planned === true && !("planned" in next)
+    ? { ...next, planned: true }
+    : next
+
 // Pure: what a card says, its files by name alone, since bun run ask copies a file under a new id on every edit.
 const wordsOf = ({ preview, title }: { preview: unknown; title: string }): unknown =>
   JSON.parse(
@@ -1941,7 +1969,9 @@ export async function editItem(
   if (parsed.data.kind !== item.kind) {
     return { code: "VALIDATION_ERROR", message: `This item is a ${item.kind}`, ok: false }
   }
-  const reopens = ownerDone(item) && !isDeepStrictEqual(wordsOf(data), wordsOf(item))
+  const preview = keepPlanned(item.preview, data.preview)
+  const reopens =
+    ownerDone(item) && !isDeepStrictEqual(wordsOf({ ...data, preview }), wordsOf(item))
   if (closed(item) && !reopens) {
     return {
       code: "CONFLICT",
@@ -1958,7 +1988,7 @@ export async function editItem(
         answer: sql`nullif(${inboxItem.answer} - 'dismissedAt', '{}'::jsonb)`,
         readAt: null,
       }),
-      preview: data.preview,
+      preview,
       title: data.title,
       // past the stamp he read, even inside its millisecond, so an answer whose seen names the old words is refused (answerItem)
       updatedAt: sql`greatest(${now.toISOString()}::timestamptz, ${inboxItem.updatedAt} + interval '1 millisecond')`,
@@ -1999,7 +2029,8 @@ export async function postOrEdit(
     .orderBy(desc(inboxItem.createdAt))
   const twin = rows.map(toItem).find((item) => !closed(item) || ownerDone(item))
   if (!twin) return postItem(db, input, threadId, now, settingsData)
-  if (isDeepStrictEqual(wordsOf(parsed.data), wordsOf(twin)))
+  const preview = keepPlanned(twin.preview, parsed.data.preview)
+  if (isDeepStrictEqual(wordsOf({ ...parsed.data, preview }), wordsOf(twin)))
     return { item: twin, ok: true, unchanged: true }
   const edited = await editItem(db, twin.id, input, now, settingsData)
   return edited.ok ? { ...edited, edited: true } : edited
@@ -3676,6 +3707,53 @@ async function recordLink(
     .where(and(eq(inboxItem.id, id), isNotNull(inboxItem.answer)))
     .returning()
   return row ? toItem(row) : null
+}
+
+// The owner's Plan holds an open decision or draft, or an update not dismissed, on the Planned shelf, kept in its preview's planned as ask new sets it (PG-2736); Move back clears it, as ask start does, from any card. Both move the version, in one write that holds only while the card is as read; an answered card or a dismissed one is refused a Plan.
+export async function planItem(
+  db: Database,
+  id: string,
+  planned: boolean,
+  { now = new Date() }: { now?: Date } = {},
+): Promise<{ item: InboxItem; ok: true } | Refused> {
+  const current = await getItem(db, id)
+  if (!current || current.id !== id) return NOT_FOUND
+  const answer = current.answer
+  const unplannable =
+    (current.kind !== "update" && current.status !== "open") ||
+    (answer !== null && "dismissedAt" in answer) ||
+    (current.kind !== "update" &&
+      answer !== null &&
+      "choice" in answer &&
+      answer.choice !== "replied")
+  if (planned && unplannable) {
+    return {
+      code: "CONFLICT",
+      message: "Only an open decision or draft, or an update in your list, can be planned",
+      ok: false,
+    }
+  }
+  const preview = { ...(current.preview as unknown as Record<string, unknown>) }
+  if (planned) preview.planned = true
+  else delete preview.planned
+  const [row] = await db
+    .update(inboxItem)
+    .set({ preview, updatedAt: now, version: sql`${inboxItem.version} + 1` })
+    .where(unchanged(current))
+    .returning()
+  return row ? { item: toItem(row), ok: true } : CHANGED
+}
+
+// The poster begins a card it marked planned (`bun run ask start <id|#iN>`, PG-2736 half 1): planItem's Move back by id or tag, so the card leaves the Planned shelf and stays open and answerable; a card not planned is returned as it is, and an unknown key is refused.
+export async function startItem(
+  db: Database,
+  key: string,
+  now = new Date(),
+): Promise<{ item: InboxItem; ok: true } | Refused> {
+  const item = await getItem(db, key)
+  if (!item) return NOT_FOUND
+  if ((item.preview as { planned?: boolean }).planned !== true) return { item, ok: true }
+  return planItem(db, item.id, false, { now })
 }
 
 // The poster closes its own open decision or draft (`bun run ask settle`), when it was decided another way: it reads Decided by the poster, with the note, and goes to Done at once, as a closed answer does. One the owner has answered is refused, as is a reply its poster has acked (a settle would replace its answer) and an update, which asks nothing.
