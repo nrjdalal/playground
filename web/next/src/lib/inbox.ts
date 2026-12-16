@@ -156,13 +156,16 @@ export function dropOrder(rows: InboxItem[], active: string, over: string): stri
   return next
 }
 
-// Pure: what a screen reader hears as a dragged card is dropped.
+// Pure: what a screen reader hears as a dragged card is dropped, where it really is: in the place it took, or in its own when the drop moves none (dropOrder), across the pinned line included.
 export function dropWords(rows: InboxItem[], active: string, over: string | null): string {
   const tag = (id: string) => {
     const item = rows.find((row) => row.id === id)
     return item ? itemTag(item) : "the card"
   }
-  return over ? `${tag(active)} was dropped in ${tag(over)}'s place` : `${tag(active)} was dropped`
+  if (over === null || over === active) return `${tag(active)} stays in its place`
+  return dropOrder(rows, active, over)
+    ? `${tag(active)} was dropped in ${tag(over)}'s place`
+    : `${tag(active)} stays in its place: pinned and unpinned cards move apart`
 }
 
 // Pure: the ranks a drop writes (rankMoves) laid on the list the dashboard holds, so the card lands at once, before the API's answer reads it back.

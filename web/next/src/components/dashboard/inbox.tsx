@@ -182,6 +182,7 @@ import {
   dismissEach,
   dismissItems,
   dropOrder,
+  dropWords,
   fetchInbox,
   filesCount,
   focusAfterTake,
@@ -1055,6 +1056,7 @@ function Reopen({ open, setOpen }: { open: boolean; setOpen: (open: boolean) => 
             aria-expanded={open}
             aria-keyshortcuts="E"
             className={BAND_BUTTON}
+            data-chevron
             onClick={() => setOpen(!open)}
           >
             <RiArrowDownSLine
@@ -2001,6 +2003,8 @@ export function InboxCard({
       onKeyDown={(event) => {
         if (!reopenKey(keyOf(event))) return
         event.preventDefault()
+        // a collapse can hide the focused footer button, so focus goes first to the band's chevron, which stays
+        if (open) event.currentTarget.querySelector<HTMLElement>("[data-chevron]")?.focus()
         setToggled(!open)
       }}
     >
@@ -2610,9 +2614,7 @@ function SortableCards({ children, rows }: { children: ReactNode; rows: InboxIte
   const announcements = {
     onDragCancel: ({ active }: Drag) => `Moving ${tag(active.id)} was cancelled`,
     onDragEnd: ({ active, over }: Drag) =>
-      over
-        ? `${tag(active.id)} was dropped in ${tag(over.id)}'s place`
-        : `${tag(active.id)} was dropped`,
+      dropWords(rows, String(active.id), over ? String(over.id) : null),
     onDragOver: ({ active, over }: Drag) =>
       over ? `${tag(active.id)} is over ${tag(over.id)}` : `${tag(active.id)} is over no card`,
     onDragStart: ({ active }: Pick<Drag, "active">) => `Picked up ${tag(active.id)}`,
