@@ -119,6 +119,47 @@ describe("drain", () => {
     await expect(drain(dir)).rejects.toThrow("relay.py")
     expect(existsSync(join(dir, "cursor.json"))).toBe(false)
   })
+
+  test("drops NUL padding between good lines, sends both and moves its cursor to the end", async () => {
+    const dir = scratch()
+    const file = join(dir, "ops-dashboard.jsonl")
+    writeFileSync(file, rec("2026-10-19T05:33:19Z", "dashboard", "seed"))
+    await drain(dir)
+    appendFileSync(file, "\u0000\u0000\u0000" + rec("2026-10-23T07:02:00Z", "dashboard", "first"))
+    appendFileSync(file, rec("2026-10-23T07:03:00Z", "dashboard", "second"))
+    expect((await drain(dir)).map((r) => r.text)).toEqual([
+      "[ops-dashboard] first",
+      "[ops-dashboard] second",
+    ])
+    expect(JSON.parse(readFileSync(join(dir, "cursor.json"), "utf8"))).toEqual({
+      "ops-dashboard.jsonl": statSync(file).size,
+    })
+  })
+
+  test("a padding-only queue sends nothing and moves its cursor, another queue still drains", async () => {
+    const dir = scratch()
+    const dashboard = join(dir, "ops-dashboard.jsonl")
+    const channel = join(dir, "ops-channel.jsonl")
+    // Seed both so the first run records a cursor and the padding is read on the next drain, not skipped.
+    writeFileSync(dashboard, rec("2026-10-23T07:00:00Z", "dashboard", "seed"))
+    writeFileSync(channel, rec("2026-10-23T07:00:00Z", "channel", "seed"))
+    await drain(dir)
+    appendFileSync(dashboard, "\u0000\u0000\u0000\u0000\n")
+    appendFileSync(channel, rec("2026-10-23T07:01:00Z", "channel", "second"))
+    expect((await drain(dir)).map((r) => r.text)).toEqual(["[ops-channel] second"])
+    const cursor = JSON.parse(readFileSync(join(dir, "cursor.json"), "utf8"))
+    expect(cursor["ops-dashboard.jsonl"]).toBe(statSync(dashboard).size)
+    expect(cursor["ops-channel.jsonl"]).toBe(statSync(channel).size)
+  })
+
+  test("a line still broken after NULs are gone throws, naming its queue", async () => {
+    const dir = scratch()
+    const file = join(dir, "ops-dashboard.jsonl")
+    writeFileSync(file, rec("2026-10-23T07:00:00Z", "dashboard", "ok"))
+    await drain(dir)
+    appendFileSync(file, "\u0000bad\u0000line\n")
+    await expect(drain(dir)).rejects.toThrow("ops-dashboard.jsonl")
+  })
 })
 
 describe("drain's ops-peer lines (PG-2444)", () => {
@@ -250,5 +291,12 @@ describe("pending", () => {
     writeFileSync(join(dir, Q), rec("2026-10-23T07:00:00Z", "dashboard", "new"))
     expect(await pending(dir)).toEqual([Q])
     expect((await drain(dir)).map((r) => r.text)).toEqual(["[ops-dashboard] new"])
+  })
+
+  test("a padding-only line is counted as no waiting line by newerLine", async () => {
+    const dir = scratch()
+    writeFileSync(join(dir, Q), "\u0000\u0000\u0000\u0000")
+    expect(await pending(dir, "2026-10-19T05:00:00.000Z")).toEqual([])
+    expect(existsSync(join(dir, "cursor.json"))).toBe(false)
   })
 })
