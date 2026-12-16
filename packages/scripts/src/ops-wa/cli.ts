@@ -277,6 +277,7 @@ const main = async () => {
     escalate: (body) => send(body, "escalate"),
     inbox: inboxOf(),
     log: (line) => console.log(line),
+    mark: send.mark,
     media: {
       dir: mediaDir(data),
       download: (m) => downloadMediaMessage(m as WAMessage, "buffer", {}),
@@ -316,6 +317,7 @@ const main = async () => {
     stuck: () => stuckOf("dispatcher", data, config, seconds()),
     votes: votedOptions,
     waiter: (name, since) => waiterSince(join(data, "ops", "outbox"), name, since),
+    waiting: send.waiting,
   })
   const passes = setInterval(() => watched.pass(), 30_000)
   const reminder = setInterval(

@@ -47,11 +47,15 @@ export type Card = {
 export type Sent = {
   at: number
   id: string
+  // set once the settled card's text has its ✅
+  marked?: true
   // the card's poll, when one went: its message id and its secret in base64, so the owner's vote reads back as a row
   poll?: { id: string; secret: string }
   rows: { go: boolean; label: string }[]
   // a multiSelect poll's newest vote, by its rows and when it came, which answers the card once no newer vote comes for VOTE_SETTLE_MS
   ticked?: { at: number; rows: number[] }
+  // its text's message id, which the ✅ goes on once it settles
+  text?: string
   // a multiSelect ask's card, whose poll takes several answers and whose reply takes several numbers
   ticking?: true
 }
@@ -134,7 +138,27 @@ export const redact = (text: string, terms: Terms): string =>
 
 const tag = (ref: number) => `#i${ref}`
 
-// Pure: a card as WhatsApp shows it, redacted: its text of title, words and a line for its files; its replies, one numbered line per choice or for an update that it asks nothing, which the text holds unless a poll goes, since the poll shows the choices; and the rows a reply picks from.
+// Pure: text in the owner's chat casing: a word that opens a line, a list item, an emoji's line or a sentence is lowercased, unless it is I or holds a capital past its first letter (PR, GitHub); a word inside a sentence keeps its casing, as a name or a product name does, and code and links stay as written.
+export const ownerCase = (text: string): string =>
+  text.replace(
+    /(```[\s\S]*?```|`[^`\n]*`|https?:\/\/\S+)|(^[ \t]*(?:[-*>][ \t]+|\d+\.[ \t]+)?(?:\p{Extended_Pictographic}\uFE0F?[ \t]+)?(?:\*{1,2}|_)?|[.!?:][ \t]+(?:\*{1,2}|_)?)([A-Z][a-z']*)(?![A-Za-z])/gmu,
+    (all, code: string | undefined, lead: string, word: string) =>
+      code !== undefined || word === "I" || word.startsWith("I'") ? all : lead + word.toLowerCase(),
+  )
+
+const EMOJI =
+  /[ \t]?\p{Extended_Pictographic}(?:\uFE0F|\u200D\p{Extended_Pictographic}|[\u{1F3FB}-\u{1F3FF}])*/gu
+
+// Pure: text with its first emoji alone kept, the owner's one emoji at most.
+export const oneEmoji = (text: string): string => {
+  let seen = false
+  return text.replace(EMOJI, (emoji) => (seen ? "" : ((seen = true), emoji)))
+}
+
+// Pure: text as the owner's chat writes it, cased and with one emoji at most.
+export const ownerStyle = (text: string): string => oneEmoji(ownerCase(text))
+
+// Pure: a card as WhatsApp shows it, redacted, then in the owner's chat style: its text of title, words and a line for its files; its replies, one numbered line per choice or for an update that it asks nothing, which the text holds unless a poll goes, since the poll shows the choices; and the rows a reply picks from.
 export function cardOf(
   card: Card,
   terms: Terms,
@@ -145,50 +169,51 @@ export function cardOf(
   text: string
   ticking?: true
 } {
+  // redacted again once cased, since lowercasing can turn a word into a token's shape
+  const said = (text: string) => redact(ownerStyle(redact(text, terms)), terms)
   const ticking = card.kind === "decision" && multiSelect(card.preview as ChoicePreview)
   const files = card.preview.attachments?.length ?? 0
-  const lines = [`*${card.title}*`, card.preview.text ?? ""]
+  const lines = [card.title, card.preview.text ?? ""]
   if (files > 0)
-    lines.push(`It holds ${files === 1 ? "a file" : `${files} files`}: open it in the Inbox.`)
+    lines.push(`it holds ${files === 1 ? "a file" : `${files} files`}: open it in the Inbox.`)
   const rows =
     card.kind === "decision"
       ? (choicesOf(card.preview as ChoicePreview)?.rows ?? []).map((row) => ({
           go: row.go,
-          label: redact(row.label, terms),
+          label: said(row.label),
         }))
       : []
   const answers = rows.length
-    ? rows.map((row, i) => `Reply ${i + 1} ${tag(card.ref)} to ${row.label}`)
+    ? rows.map((row, i) => `reply ${i + 1} ${tag(card.ref)} to ${row.label}`)
     : [`${tag(card.ref)} is an update: it asks nothing.`]
   if (ticking)
-    answers.push(`Reply several numbers, as 1 2 ${tag(card.ref)}, to pick more than one.`)
-  const poll = pollOf(card.ref, redact(card.title, terms), rows)
+    answers.push(`reply several numbers, as 1 2 ${tag(card.ref)}, to pick more than one.`)
+  const poll = pollOf(card.ref, said(card.title), rows)
   if (!poll) lines.push(...answers)
   return {
     ...(ticking && { ticking: true as const }),
     poll,
-    replies: redact(answers.join("\n"), terms),
+    replies: said(answers.join("\n")),
     rows,
-    text: redact(lines.filter(Boolean).join("\n"), terms),
+    text: said(lines.filter(Boolean).join("\n")),
   }
 }
 
 export const WAITING_SHOWN = 5
 
-// Pure: the lines that stand for the cards kept in the Inbox: one 📥 line per card by its title alone, redacted, never its text or files, at most WAITING_SHOWN, then one line counting the rest and every card whose title holds a term goesOut() keeps back; while the terms cannot be read, that count alone.
+// Pure: the live status's waiting part, the cards kept in the Inbox as one line with no emoji: their count, then each card's title alone, redacted and in the owner's casing, never its text or files, at most WAITING_SHOWN, then +N for the rest and every card whose title holds a term goesOut() keeps back; while the terms cannot be read, the count alone; empty with no card kept.
 export const waitingLine = (cards: Pick<Card, "title">[], terms: Terms | undefined): string => {
+  if (cards.length === 0) return ""
   const shown = terms
     ? cards
         .filter((card) => !holds(card.title, terms.org))
         .slice(0, WAITING_SHOWN)
-        .map((card) => `📥 ${redact(card.title, terms)}`)
+        .map((card) => redact(ownerCase(redact(card.title, terms)), terms))
     : []
   const rest = cards.length - shown.length
-  if (rest === 0) return shown.join("\n")
-  const count = shown.length
-    ? `📥 +${rest} more in the Inbox`
-    : `📥 ${rest} ${rest === 1 ? "card" : "cards"} in the Inbox`
-  return [...shown, count].join("\n")
+  const count = `${cards.length} in the Inbox`
+  if (shown.length === 0) return count
+  return `${count}: ${[...shown, ...(rest > 0 ? [`+${rest}`] : [])].join(", ")}`
 }
 
 // What a message is, read as an answer to a card: a number and a card's id in either order, a number alone, or an id alone; null for any other message, which goes to the dispatcher.
@@ -215,22 +240,29 @@ export const replyOf = (text: string): Reply | null => {
   return null
 }
 
+// Pure: the row a quoted yes or no picks, on a card of one go row and one no-go row; undefined for any other words or card.
+export const yesNoOf = (text: string, rows: Sent["rows"]): number | undefined => {
+  const word = /^(yes|no)[.!]?$/i.exec(text.trim())?.[1]?.toLowerCase()
+  if (!word || rows.length !== 2 || rows.filter((row) => row.go).length !== 1) return undefined
+  return rows.findIndex((row) => row.go === (word === "yes"))
+}
+
 // The lines a reply gets back when it answers nothing, and when it answers.
 export const NO_ID =
-  "That reply names no card, so it answers nothing: reply with the number and the card's id, as 1 #i12."
+  "that reply names no card, so it answers nothing: reply with the number and the card's id, as 1 #i12."
 export const notSent = (ref: number) =>
   `${tag(ref)} is no card I sent here, so this answers nothing: answer it in the Inbox.`
 export const noRow = (ref: number, rows: number) =>
   rows === 0
     ? `${tag(ref)} asks nothing, so this answers nothing.`
     : `${tag(ref)} has no choice like that, so this answers nothing: reply with 1 to ${rows} and its id.`
-export const answered = (ref: number, label: string) => `Answered ${tag(ref)}: ${label}.`
+export const answered = (ref: number, label: string) => `answered ${tag(ref)}: ${label}.`
 export const oneRow = (ref: number) =>
   `${tag(ref)} takes one choice, so this answers nothing: reply with one number and its id.`
 export const noneAlone = (ref: number, label: string) =>
   `${tag(ref)} takes ${label} on its own, so this answers nothing: reply with it alone, or with the rows you pick.`
 export const notAnswered = (ref: number, why: string) =>
-  `${tag(ref)} was not answered: ${why}. Answer it in the Inbox.`
+  ownerCase(`${tag(ref)} was not answered: ${why}. Answer it in the Inbox.`)
 
 // Pure: the Inbox answer a row picks: a go row approves, the first of several go rows by its place, a no-go row denies.
 export const answerOf = (
