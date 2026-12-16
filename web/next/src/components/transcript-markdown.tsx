@@ -260,13 +260,17 @@ const diffLine = (line: string) =>
     ? null
     : { text: line.slice(1), variant: line[0] === "+" ? ("added" as const) : ("removed" as const) }
 
-// Measures a drawing's widest line in em, in its own font with pretext once the fonts load, and returns the cleanup that drops the result.
+// Measures a drawing's widest line in em, in its own font with pretext once the fonts load, and returns the cleanup that drops the measure; an unmounted drawing, or one whose family reads empty, is not measured, since pretext throws on a font with no family.
 export function measureWidestEm(el: Element, code: string, setEm: (em: number) => void) {
   let live = true
   void document.fonts.ready.then(() => {
-    const font = `${MEASURE_PX}px ${getComputedStyle(el).fontFamily}`
-    const width = measureNaturalWidth(prepare(code, font, { whiteSpace: "pre-wrap" }))
-    if (live) setEm(width / MEASURE_PX)
+    if (!live) return
+    const family = getComputedStyle(el).fontFamily
+    if (!family) return
+    const width = measureNaturalWidth(
+      prepare(code, `${MEASURE_PX}px ${family}`, { whiteSpace: "pre-wrap" }),
+    )
+    setEm(width / MEASURE_PX)
   })
   return () => {
     live = false
