@@ -181,6 +181,7 @@ How ops-unstick runs its part of the factory's **unstick** rule (`extensions/cor
 
 - A pass reads every live session's screen in its herdr pane (`herdr pane read --source visible`), then sleeps 120s, and reads a screen only once its transcript has been quiet 60s (`QUIET_READ`), so a block lands 2 to 5 minutes after it appears.
 - An API-error stop no hook recorded gets one resume line after 2 minutes idle and a line to its lead, and the lead again 10 minutes on; a stop on autocompact thrashing names small reads, and a fresh start from the brief if it thrashes again.
+  A login error there is a login stop instead: no resume line, and its lead alone hears once, until a turn ends with no login error.
 - A block no hook recorded goes to the session's manager at first sight and every 10 minutes after, with the session, the dialog and its wait.
   A permission prompt's alert also says how to answer it (`prompt_answer()`, through `packages/scripts/src/playground/prompt.ts answer`, which loads with no build): `playground picker`'s lines by the key of the waiting call the prompt shows, a subagent's included, judged by picker's own check (`refusalOf()`), else that picker cannot answer it, since no waiting call is surely its own, with the route left: a close and a resume under the session's name (`herdrRoute()`).
   This is the path a subagent's prompt takes once a later Stop or prompt of its session replaces the hook's stuck record.

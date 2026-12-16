@@ -874,7 +874,7 @@ def api_stop_alerts(state, found, now_t):
         eid, text, idle, kind = stop
         if kind == "login":
             if sid not in state.get("login_stops", []):
-                notify(f"{name}'s Claude login expired ({text}); a resume line fails on it, so none was sent. Sign it in from the \"{name}'s Claude login expired\" card on its Dashboard page (login stop).", to=lead_of(name))
+                notify(f"{name}'s Claude login expired ({text}); a resume line fails on it, so none was sent. Sign it in from the \"Claude login expired\" card on its Dashboard page (login stop).", to=lead_of(name))
                 log(f"{name}: login stop: {text}; {lead_of(name)} told")
             told.add(sid)
             continue
