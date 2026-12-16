@@ -420,48 +420,79 @@ describe("the runner host", () => {
     expect(r.log).toContain("end worker-x rc=3")
   })
 
-  // PG-3838: the box takes a run only while this machine is loaded past the floor (0.75 a core) and the box's load a core is lower by the margin (0.25)
+  // PG-3838: a run the route already took goes to the box unless the box's load a core is higher than this machine's, one load read a run
   describe("by load", () => {
-    test("over the floor, with the box lower by the margin, the run goes to the box on one load read", async () => {
-      const r = await box(0, undefined, { here: [30, 20], there: "3.00 20" })(["bun", "test"])
+    test("an idle box takes a test from an idle machine, as before, on one load read", async () => {
+      const r = await box(0, undefined, { here: [1, 20], there: "0.00 20" })(["bun", "test"])
       expect(r.box).toBe(`exec ${r.root} -- bun test\n`)
       expect(r.mac).toBe("")
       expect(r.loads).toBe(1)
-      expect(r.log).toContain(`start worker-x ${r.root} box=3.00/20 here=30.00/20 bun test`)
+      expect(r.log).toContain(`start worker-x ${r.root} box=0.00/20 here=1.00/20 bun test`)
     })
 
-    test("under the floor the run stays here, with no read of the box, and runs.log says why", async () => {
-      const r = await box(0, undefined, { here: [2, 15], there: "0.00 20" })(["bun", "test"])
-      expect(r.box).toBe("")
-      expect(r.mac).toBe("test\n")
-      expect(r.loads).toBe(0)
-      expect(r.log).toContain(`here worker-x ${r.root} box=unread here=2.00/15 bun test`)
-      expect(r.err).toContain("worker-x holds run-slot")
-    })
-
-    test("over the floor with a box as busy, or within the margin, the run stays here", async () => {
-      for (const there of ["38.00 20", "14.00 20"]) {
-        const r = await box(0, undefined, { here: [16, 20], there })(["bun", "test"])
-        expect(r.box).toBe("")
-        expect(r.mac).toBe("test\n")
-        expect(r.loads).toBe(1)
+    test("a box as loaded a core as this machine, or unread, still takes the run", async () => {
+      for (const there of ["10.00 20", null]) {
+        const r = await box(0, undefined, { here: [10, 20], there })(["bun", "test"])
+        expect(r.box).toBe(`exec ${r.root} -- bun test\n`)
         expect(r.log).toContain(
-          `here worker-x ${r.root} box=${there.replace(" ", "/")} here=16.00/20 bun test`,
+          `start worker-x ${r.root} box=${there ? there.replace(" ", "/") : "unread"} here=10.00/20 bun test`,
         )
       }
     })
 
-    test("an unread box load keeps the run here", async () => {
-      const r = await box(0, undefined, { here: [30, 20], there: null })(["bun", "test"])
+    test("a box more loaded a core than this machine keeps the run here, and runs.log says why", async () => {
+      const r = await box(0, undefined, { here: [2, 15], there: "38.00 20" })(["bun", "test"])
       expect(r.box).toBe("")
       expect(r.mac).toBe("test\n")
-      expect(r.log).toContain(`here worker-x ${r.root} box=unread here=30.00/20 bun test`)
+      expect(r.loads).toBe(1)
+      expect(r.log).toContain(`here worker-x ${r.root} box=38.00/20 here=2.00/15 bun test`)
+      expect(r.err).toContain("worker-x holds run-slot")
     })
 
     test("a run the box would never take reads no load", async () => {
       const r = await box(0)(["bun", "install"])
       expect(r.loads).toBe(0)
       expect(r.log).toBe("")
+    })
+  })
+
+  // PG-3838: check-types:tests runs in seconds here while the box pays an install, build and migration first, so it goes only while this machine is loaded past the floor (0.75 a core) and the box's load a core is lower by the margin (0.25)
+  describe("check-types:tests by the floor and margin", () => {
+    const tests = (here: number[], there: string | null) => {
+      const run = box(0, undefined, { here, there })
+      writeFileSync(join(run.root, ".git"), "gitdir: x\n")
+      return run(["bun", "run", "check-types:tests"])
+    }
+
+    test("over the floor, with the box lower by the margin, it goes to the box", async () => {
+      const r = await tests([30, 20], "3.00 20")
+      expect(r.box).toBe(`exec ${r.root} -- bun run check-types:tests\n`)
+      expect(r.mac).toBe("")
+      expect(r.log).toContain(
+        `start worker-x ${r.root} box=3.00/20 here=30.00/20 bun run check-types:tests`,
+      )
+    })
+
+    test("under the floor it stays here, with no read of the box", async () => {
+      const r = await tests([2, 15], "0.00 20")
+      expect(r.box).toBe("")
+      expect(r.mac).toBe("run check-types:tests\n")
+      expect(r.loads).toBe(0)
+      expect(r.log).toContain(
+        `here worker-x ${r.root} box=unread here=2.00/15 bun run check-types:tests`,
+      )
+    })
+
+    test("over the floor with a box within the margin, or unread, it stays here", async () => {
+      for (const there of ["14.00 20", null]) {
+        const r = await tests([16, 20], there)
+        expect(r.box).toBe("")
+        expect(r.mac).toBe("run check-types:tests\n")
+        expect(r.loads).toBe(1)
+        expect(r.log).toContain(
+          `here worker-x ${r.root} box=${there ? there.replace(" ", "/") : "unread"} here=16.00/20 bun run check-types:tests`,
+        )
+      }
     })
   })
 
