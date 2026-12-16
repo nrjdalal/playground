@@ -5,6 +5,7 @@ import {
   exceptionPath,
   exceptionProblem,
   liveDecision,
+  plainLine,
   type ReadDecision,
 } from "./hooks-off"
 import { input } from "./input"
@@ -50,10 +51,11 @@ const EXCEPTION = (path: string) =>
 const AGAIN =
   "Run it again without --no-verify (or a commit's -n), so git runs the hooks of the commit it makes. A reviewer's local merge of canary drops --no-verify too: git -C <clone> merge --no-edit origin/canary runs the clone's own hooks."
 
-// What the hooks-off exception reads beside the call: the command visited and the line's one command (none when it holds more), the line, the call's own assignments (GIT_DIR=x git commit -n), the clock, the Inbox reader and its budget.
+// What the hooks-off exception reads beside the call: the command visited, whether its program is git itself, the line's one command (none when it holds more), the line, the call's own assignments (GIT_DIR=x git commit -n), the clock, the Inbox reader and its budget.
 type Context = {
   budget: number
   cmd?: Command
+  git?: boolean
   line: string
   local?: Map<string, Text>
   now: Date
@@ -61,15 +63,13 @@ type Context = {
   read: ReadDecision
 }
 
-// A substitution runs its own command before the commit does: $(…), a backtick, <(…) or >(…).
-const SUBSTITUTION = /\$\(|`|[<>]\(/
+const PLAIN =
+  "it is not a plain git commit, and the hook reads the branch and origin before the line runs, so anything else on it could move either first; run it as a plain git commit"
 
-// Why a commit with its hooks off is not let through by today's exception (hooks-off.ts), else undefined: it is its line's one command, holding no substitution, since the hook reads the branch and origin before the line runs and a command beside it could move either first; it runs in a folder the reader proved, with no GIT_DIR or GIT_WORK_TREE naming another tree.
+// Why a commit with its hooks off is not let through by today's exception (hooks-off.ts), else undefined: git itself is its line's one command, every word a plain literal (plainLine), in a folder the reader proved, with no GIT_DIR or GIT_WORK_TREE naming another tree.
 async function excepted(args: Word[], env: Env, ctx: Context): Promise<string | undefined> {
-  if (!ctx.only || (ctx.cmd !== ctx.only && ctx.cmd?.bareOf !== ctx.only))
-    return "it is not the one command on its line, and a command beside it could move the branch or origin first; run the commit as a call of its own"
-  if (SUBSTITUTION.test(ctx.line))
-    return "its line holds a substitution, which runs before the commit; run the commit as a call of its own"
+  const alone = ctx.only && (ctx.cmd === ctx.only || ctx.cmd?.bareOf === ctx.only)
+  if (!ctx.git || !alone || !plainLine(ctx.line)) return PLAIN
   const { also, cwd } = gitCall(args, env, ctx.local)
   const sure =
     env.cwdSure !== undefined &&
@@ -329,7 +329,7 @@ const visitor =
   async (cmd, { args: typed, first, local, name }, env) => {
     const args = expanded(typed)
     const ctx = { ...base, cmd, local }
-    if (name === "git") return judgeGit(args, env, depth, ctx)
+    if (name === "git") return judgeGit(args, env, depth, { ...ctx, git: true })
     if (
       first &&
       (first.unknown || marked(first.value)) &&

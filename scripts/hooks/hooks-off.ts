@@ -50,6 +50,13 @@ export const repoOf = (url: string): string | undefined =>
 export const branchMatches = (branch: string, prefix: string): boolean =>
   branch === prefix || branch.startsWith(`${prefix}-`) || branch.startsWith(`${prefix}/`)
 
+// One word the shell takes as written: unquoted letters, digits and _@%+=:,./- (never opening with =, which zsh expands to a program's path), single quotes, or double quotes with no $, backtick, \ or !.
+const PLAIN_WORD = String.raw`(?!=)(?:[\w@%+=:,./-]|'[^'\n]*'|"[^"$${"`"}\\!\n]*")+`
+const PLAIN_LINE = new RegExp(String.raw`^[ \t]*${PLAIN_WORD}(?:[ \t]+${PLAIN_WORD})*[ \t]*$`)
+
+// Pure: whether every word of the line is a plain literal, so nothing on it runs code or names a path the hook cannot read before git starts (a substitution, a glob or its qualifier, a brace, a tilde, a variable, history, an operator).
+export const plainLine = (line: string): boolean => PLAIN_LINE.test(line)
+
 // Pure: whether the owner answered the decision with a go: approved, by a plain approve or a pick of a go row.
 export function isGo(decision: Decision): boolean {
   const { answer, preview, status } = decision

@@ -19058,6 +19058,9 @@ var git3 = (folder, ...args) => {
 };
 var repoOf2 = (url) => /[:/]([^/:]+\/[^/]+?)(?:\.git)?\/?$/.exec(url)?.[1]?.toLowerCase();
 var branchMatches = (branch, prefix) => branch === prefix || branch.startsWith(`${prefix}-`) || branch.startsWith(`${prefix}/`);
+var PLAIN_WORD = String.raw`(?!=)(?:[\w@%+=:,./-]|'[^'\n]*'|"[^"$${"`"}\\!\n]*")+`;
+var PLAIN_LINE = new RegExp(String.raw`^[ \t]*${PLAIN_WORD}(?:[ \t]+${PLAIN_WORD})*[ \t]*$`);
+var plainLine = (line) => PLAIN_LINE.test(line);
 function isGo(decision) {
   const { answer, preview, status } = decision;
   if (status !== "approved" || answer?.choice !== "approve")
@@ -19179,12 +19182,11 @@ var SEQUENCE2 = /\{[^{}]*\.\.[^{}]*\}/;
 var INSTEAD3 = "Merge canary in plainly instead: git merge origin/canary, and resolve each conflict keeping both sides' meaning. With ours, the PR's squash onto canary deletes whatever canary added that the merge ignored, while every gate still reads green.";
 var EXCEPTION = (path) => `A commit with its hooks off passes only once the owner answers an Inbox decision with a go and the dispatcher records it in ${path} as {"exceptions": [{"ask": "#i<n>", "branch": "<branch prefix>", "repo": "<owner>/<name>"}]} for that UTC day; ask up the chain for one.`;
 var AGAIN = "Run it again without --no-verify (or a commit's -n), so git runs the hooks of the commit it makes. A reviewer's local merge of canary drops --no-verify too: git -C <clone> merge --no-edit origin/canary runs the clone's own hooks.";
-var SUBSTITUTION2 = /\$\(|`|[<>]\(/;
+var PLAIN3 = "it is not a plain git commit, and the hook reads the branch and origin before the line runs, so anything else on it could move either first; run it as a plain git commit";
 async function excepted(args, env, ctx) {
-  if (!ctx.only || ctx.cmd !== ctx.only && ctx.cmd?.bareOf !== ctx.only)
-    return "it is not the one command on its line, and a command beside it could move the branch or origin first; run the commit as a call of its own";
-  if (SUBSTITUTION2.test(ctx.line))
-    return "its line holds a substitution, which runs before the commit; run the commit as a call of its own";
+  const alone = ctx.only && (ctx.cmd === ctx.only || ctx.cmd?.bareOf === ctx.only);
+  if (!ctx.git || !alone || !plainLine(ctx.line))
+    return PLAIN3;
   const { also, cwd } = gitCall(args, env, ctx.local);
   const sure = env.cwdSure !== undefined && !env.cwdAnywhere && !env.cwdUnread && !env.cwdMaybe?.length && also.length === 0 && !env.process.GIT_DIR && !env.process.GIT_WORK_TREE;
   return exceptionProblem(sure ? cwd : undefined, env.process, ctx.now, ctx.read, ctx.budget);
@@ -19421,7 +19423,7 @@ var visitor2 = (depth, base) => async (cmd, { args: typed, first, local, name },
   const args = expanded(typed);
   const ctx = { ...base, cmd, local };
   if (name === "git")
-    return judgeGit2(args, env, depth, ctx);
+    return judgeGit2(args, env, depth, { ...ctx, git: true });
   if (first && (first.unknown || marked(first.value)) && (verified(args) || aliasDefined(args, false)))
     return judgeGit2(args, env, depth, ctx, false);
   if (PRINTERS.has(name))

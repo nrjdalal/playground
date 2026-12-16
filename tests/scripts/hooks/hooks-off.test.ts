@@ -97,11 +97,8 @@ describe("an owner's exception passes a commit with its hooks off", () => {
     ],
     ["a second prefix on an ssh origin", () => hotfix, "git commit --no-verify -m x"],
     ["behind env", () => develop, "env NODE_ENV=production git commit --no-verify -m x"],
-    [
-      "behind run-slot",
-      () => scratch,
-      `~/.playground/ops/run-slot.sh w -- git -C ${join(scratch, "develop")} commit -n -m x`,
-    ],
+    ["a quoted message", () => develop, 'git commit -n -m "fix: a message"'],
+    ["a single-quoted message", () => develop, "git commit -n -m 'costs $5, `as is`'"],
   ])("%s", async (_, cwd, command) => {
     expect(await commit(cwd(), command)).toBeUndefined()
   })
@@ -129,6 +126,30 @@ describe("a commit with its hooks off is still refused", () => {
     ["inside a function", "f() { git commit -n -m x; }; f"],
   ])("%s", async (_, command) => {
     expect(await commit(develop, command)).toContain("no-ours-merge hook refuses")
+  })
+
+  // every word outside the plain literals is refused, since the shell may run code or read a path while it expands it, before git starts
+  test.each([
+    ["a glob", "git commit -n -m x -- *"],
+    ["a ? glob", "git commit -n -m x -- a?"],
+    ["a [ glob", "git commit -n -m x -- [a]"],
+    ["a glob qualifier that runs code", "git commit -n -m x -- *(e:'git checkout main':)"],
+    ["a glob qualifier that calls a function", "git commit -n -m x -- *(+f)"],
+    ["a tilde", "git commit -n -F ~/msg.txt"],
+    ["history", "git commit -n -m x !!"],
+    ["a brace list", "git commit -n -m {a,b}"],
+    ["an EQUALS word", "git commit -n -m x =ls"],
+    ["a variable", "git commit -n -m $X"],
+    ["a $ in double quotes", 'git commit -n -m "$X"'],
+    ["a backtick in double quotes", 'git commit -n -m "`git checkout main`"'],
+    ["a backslash in double quotes", 'git commit -n -m "a\\$X"'],
+    ["a ! in double quotes", 'git commit -n -m "a!"'],
+    ["a redirect", "git commit -n -m x > /dev/null"],
+    ["a newline", "git commit -n -m x\ngit checkout main"],
+    ["behind run-slot", `/opt/run-slot.sh w -- git -C ${join("..", "develop")} commit -n -m x`],
+    ["behind a wrapper the hook cannot read", "uv run git commit -n -m x"],
+  ])("%s", async (_, command) => {
+    expect(await commit(develop, command)).toContain("run it as a plain git commit")
   })
 
   test("on another repository, whose prefix fix-12 does not cover fix-123", async () => {
@@ -179,10 +200,10 @@ describe("a commit with its hooks off is still refused", () => {
 
   test("beside another command, from a folder it cannot prove, or with GIT_DIR naming another tree", async () => {
     expect(await commit(develop, 'cd "$X"; git commit --no-verify -m x')).toContain(
-      "it is not the one command on its line",
+      "run it as a plain git commit",
     )
-    expect(await commit(develop, 'git -C "$X" commit --no-verify -m x')).toContain(
-      "cannot prove which folder",
+    expect(await commit(develop, "git -C ../other commit --no-verify -m x")).toContain(
+      "no prefix of fix-123-develop in acme/gadgets",
     )
     expect(
       await commit(develop, `GIT_DIR=${join(other, ".git")} git commit --no-verify -m x`),
