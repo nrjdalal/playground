@@ -289,7 +289,7 @@ test("verify reads a prefixed worktree's own hosts there, and keeps the bare nam
     const own = Bun.spawnSync(["bun", CLI, "health"], { cwd: linked, env, stdin: "ignore" })
     expect([existsSync(log), own.stdout.toString() + own.stderr.toString()]).toEqual([
       false,
-      expect.stringContaining("pg-1-made-up-hosts.api.playground.localhost"),
+      expect.stringContaining("pg-1-made-up-hosts.playground.localhost"),
     ])
     Bun.spawnSync(["bun", CLI, "health"], { cwd: main, env, stdin: "ignore" })
     expect(readFileSync(log, "utf8")).toBe("portless get api.playground\nportless get playground\n")
