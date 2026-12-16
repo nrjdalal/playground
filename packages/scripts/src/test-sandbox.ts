@@ -9,7 +9,7 @@ import {
   writeFileSync,
 } from "node:fs"
 import { availableParallelism, constants, loadavg } from "node:os"
-import { basename, isAbsolute, join, relative } from "node:path"
+import { basename, isAbsolute, join, relative, resolve } from "node:path"
 
 import { removeScratch } from "@packages/safe-delete"
 
@@ -299,11 +299,12 @@ if (await skipValidation())
 const serial = SERIAL.filter((file) =>
   bunTargets.map(bare).some((path) => path === "." || file === path || file.startsWith(`${path}/`)),
 )
-// a shard names its files, which no ignore pattern drops, so the clock-ahead pass drops its exempt ones here
-const left = ahead ? bunTargets.filter((path) => clockExempt(bare(path))) : []
+// a shard names its files, which no ignore pattern drops, so the clock-ahead pass drops its exempt ones here, each read from the root whatever form it was named in, absolute or through another folder (PG-3836)
+const fromRoot = (path: string) => relative(process.cwd(), resolve(path))
+const left = ahead ? bunTargets.filter((path) => clockExempt(fromRoot(path))) : []
 const rest = bunTargets.filter((path) => !SERIAL.includes(bare(path)) && !left.includes(path))
 if (left.length > 0)
-  console.error(`test-sandbox: the clock-ahead pass leaves out ${left.join(", ")}`)
+  console.error(`test-sandbox: the clock-ahead pass leaves out ${left.map(fromRoot).join(", ")}`)
 
 console.error(
   `test-sandbox: ${workers} workers with a ${Math.round(DEADLINE_MS / 1000)}s deadline, then ${serial.length} serial files`,
