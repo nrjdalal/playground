@@ -33,7 +33,7 @@ import "./scratch-config"
 import { withGhDown } from "../../../../gh-down"
 import { storeWith } from "../../../../scripts/hooks/render-set"
 import { PR_TEMPLATE, SKILL_BODY } from "./bodies"
-import { greenChecks } from "./suite"
+import { greenChecks, reviewedAnswer } from "./suite"
 
 const HEAD = "69a6a4c5e6caf46c4abda6a89de4ce6f3b309e88"
 const CANARY = "6f3db1ea4cb7ea4072e0d5454da0026c89635cab"
@@ -141,6 +141,7 @@ function stub({
   merges = [ok("")],
   parents = {},
   stateAfter = ["MERGED"],
+  threads = 0,
   title = "feat(PG-112): x",
   viewBody,
 }: {
@@ -156,6 +157,7 @@ function stub({
   merges?: RunResult[]
   parents?: Record<number, RunResult>
   stateAfter?: string[]
+  threads?: number
   title?: string
   viewBody?: string
 } = {}) {
@@ -187,6 +189,7 @@ function stub({
     if (joined.includes("/files")) return ok(files.map((file) => `${file}\n`).join(""))
     if (joined.includes("/comments")) return ok(comments)
     if (joined.includes("/compare/") && joined.includes("...canary")) return ok(aheadBy)
+    if (joined.startsWith("api graphql")) return ok(reviewedAnswer(HEAD, threads))
     if (joined.startsWith("pr comment")) return ok("")
     if (joined.startsWith("pr ready")) return ready
     if (joined.startsWith("pr view") && joined.includes("--json body")) return ok(body)
@@ -209,6 +212,16 @@ const readies = (calls: string[][]) =>
   calls.filter((args) => args[0] === "pr" && args[1] === "ready")
 
 describe("prMerge", () => {
+  // pr:merge had no thread gate, so merge-on-ready marked a draft ready and merged it with a thread open (#3604).
+  test("an open review thread refuses at the threads gate: no ready mark, no merge", async () => {
+    const { calls, run } = stub({ draft: true, threads: 1 })
+    const outcome = await prMerge(112, { repo: REPO }, run, local())
+    expect(outcome.kind).toBe("refused")
+    expect(outcome.gates.find((gate) => gate.name === "threads")).toMatchObject({ ok: false })
+    expect(readies(calls)).toEqual([])
+    expect(merges(calls)).toEqual([])
+  })
+
   test("merges a PR that passed every gate, at exactly its head, and returns the merge SHA", async () => {
     const { calls, run } = stub()
     const outcome = await prMerge(112, { repo: REPO }, run, local())

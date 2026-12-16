@@ -7,7 +7,7 @@ import { onStop } from "../../../../../packages/scripts/src/pr-merge/stop"
 import { typesGate } from "../../../../../packages/scripts/src/pr-merge/types"
 import { storeWith } from "../../../../scripts/hooks/render-set"
 import { PR_TEMPLATE } from "./bodies"
-import { greenChecks } from "./suite"
+import { greenChecks, reviewedAnswer } from "./suite"
 
 const [mode, root = "", phase = ""] = process.argv.slice(2)
 const HEAD = "69a6a4c5e6caf46c4abda6a89de4ce6f3b309e88"
@@ -52,6 +52,7 @@ const gh: Run = async (args) => {
     return ok(JSON.stringify({ author: "acme", body, createdAt: "2026-11-02T00:00:00Z" }))
   }
   if (joined.includes("/compare/")) return ok("0")
+  if (joined.startsWith("api graphql")) return ok(reviewedAnswer(HEAD))
   if (joined.includes("--json body")) return ok("Closes #112")
   if (joined.startsWith("pr merge")) {
     console.log("ready")

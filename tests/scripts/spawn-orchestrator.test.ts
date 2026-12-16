@@ -36,7 +36,7 @@ const failing: [string, Record<string, string>, string][] = [
   [
     "load",
     { FAKE_LOAD5: "15.00" },
-    "max(load1, load5) is 15.00 and 0 started in the last 5 minutes",
+    "max(load1, load5) is 15.00 (load1 1.00, load5 15.00) and 0 started in the last 5 minutes",
   ],
   [
     "memory",
