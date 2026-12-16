@@ -663,7 +663,7 @@ describe("an eval night's reservation and the local-start log", () => {
     expect(pinOf(r, "t4n7vx-worker")).toBe("claude-code local\n")
     expect(r.err.match(/reserves eval-peer until/g)?.length).toBe(1)
     expect(r.err).toContain(
-      `model-night.json reserves eval-peer until ${until}, so --server ${TUNNEL} falls back to this machine's own model on port 8000`,
+      `model-night.json reserves eval-peer until ${until}, so the tunnel's port ${TUNNEL} falls back to this machine's own model on port 8000`,
     )
   })
 

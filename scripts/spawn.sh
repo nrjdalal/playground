@@ -2110,10 +2110,12 @@ fi
 LOCAL_URL=http://127.0.0.1:8000
 # --server names another model the factory reaches on loopback, the peer's through ops-model-tunnel; local-cap.ts takes only the ports it lists, and this machine's own pins as before.
 [ "$SERVER" = "${LOCAL_URL##*:}" ] && SERVER=
-# an eval night Ops reserves the peer for in model-night.json stops the peer's model, so a start through the tunnel falls back to this machine's own; a resume keeps its pin (packages/scripts/src/model-night/flag.ts, PG-3921)
-if [ -n "$SERVER" ] && [ "$MODE" != resume ] && [ -e "$DATA/ops/model-night.json" ] && night=$( (cd / && env $UNSET "$BUN" --no-env-file "$REPO/packages/scripts/src/model-night/flag.ts" "$DATA/ops/model-night.json") < /dev/null); then
+# an eval night Ops reserves the peer for in model-night.json stops the peer's model, so a start or a resume through the tunnel falls back to this machine's own, a resume keeping its pin for after the night in NIGHT_PIN (packages/scripts/src/model-night/flag.ts, PG-3921)
+NIGHT_PIN=
+if [ -n "$SERVER" ] && [ -e "$DATA/ops/model-night.json" ] && night=$( (cd / && env $UNSET "$BUN" --no-env-file "$REPO/packages/scripts/src/model-night/flag.ts" "$DATA/ops/model-night.json") < /dev/null); then
   read -r night_machine night_until night_file <<< "$night"
-  echo "spawn.sh: $night_file reserves $night_machine until $night_until, so --server $SERVER falls back to this machine's own model on port ${LOCAL_URL##*:}" >&2
+  echo "spawn.sh: $night_file reserves $night_machine until $night_until, so the tunnel's port $SERVER falls back to this machine's own model on port ${LOCAL_URL##*:}" >&2
+  [ "$MODE" = resume ] && NIGHT_PIN=$SERVER
   SERVER=
 fi
 [ -z "$SERVER" ] || LOCAL_URL=http://127.0.0.1:$SERVER
@@ -2950,7 +2952,7 @@ fi
 
 # The pin lands only once herdr has the session; a healed resume records the backend it was given.
 if [ "$MODE" != resume ] || [ -n "$PIN_GIVEN" ]; then
-  pin="claude-code ${BACKEND:-claude}${SERVER:+ $SERVER}"
+  pin="claude-code ${BACKEND:-claude}${SERVER:+ $SERVER}${NIGHT_PIN:+ $NIGHT_PIN}"
   [ "$HARNESS" = codex ] && pin="codex openai"
   if ! { mkdir -p "$PINS" && printf '%s\n' "$pin" > "$PINS/$NAME"; }; then
     echo "spawn.sh: $NAME started, but its backend pin write failed; its next resume refuses until the pin reads $pin" >&2
