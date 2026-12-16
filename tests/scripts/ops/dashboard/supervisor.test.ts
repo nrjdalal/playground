@@ -888,7 +888,8 @@ describe("the supervisor's roll target", () => {
   test("is empty within the limit when git never answers, the line logged and the hung git stopped by its own process group", async () => {
     const dir = join(scratch, "hung-git")
     const stub = join(dir, "bin", "git")
-    await Bun.write(stub, `#!/bin/sh\nsleep 600 &\nwait\n`)
+    // the child takes the stub's path as its $0, so the ps read below sees it too, and "; :" keeps macOS's sh from exec-ing sleep in its place, which drops that tag
+    await Bun.write(stub, `#!/bin/sh\nsh -c "sleep 15; :" "$0" &\nwait\n`)
     chmodSync(stub, 0o755)
     const log = join(dir, "supervisor.log")
     const started = Date.now()
