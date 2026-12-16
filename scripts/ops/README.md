@@ -280,6 +280,23 @@ The dispatcher hears "#<n> is still open an hour after Ops was told it is due to
 
 Tests: `tests/packages/scripts/src/ops-tick/tick.test.ts`'s "a due ship PR, in the tick".
 
+## The model watch
+
+ops-tick's `model-watch` beat (`packages/scripts/src/ops-tick/model-watch.ts`) starts every 5 minutes and runs once a day, on the first beat after 03:30 UTC, a gate it reads in UTC itself, since the tick's crons read machine wall time.
+It reads each Hugging Face account in `HF_AUTHORS` and each Spark recipe source in `GH_SOURCES`, both A to Z ignoring case, with no token, no model call and 1.1 s before every read; a change to either list is a one-line PR.
+
+- A new model counts when its `pipeline_tag` is `text-generation` or `image-text-to-text`, or it has none and its `config.architectures` ends in `ForCausalLM` or `ForConditionalGeneration`.
+- Its size is its smallest build of `QUANT_FLOOR` (4) bits or more: a build is its weight files with the shard suffix dropped, so a GGUF repo of many quants reads as one quant, `mmproj` left out. A GGUF build's bits come from its quant name (Q4_K_M, IQ4_XS, MXFP4, BF16); a safetensors repo's from a format in its id or `quantization_config` (FP8, MXFP4, NVFP4), an EXL build's bpw, AWQ's or GPTQ's bits, else its widest dtype. A repo whose bits read from none of these is marked seen and logged, never guessed.
+- Builds of one `cardData.base_model` make one row, the smallest that fits; a build whose base model the seen file already held makes none.
+- It fits one Spark at 40 GiB or less (`ONE_SPARK_GIB`) and both at 200 GiB or less (`BOTH_SPARKS_GIB`); a bigger one is only marked seen.
+- A recipe moved when its repo, or a repo its owner pushed since the last run, has a commit since then; the card names its newest commit.
+
+One Inbox update under the ops manager's name, `scope: "factory"`, titled "New local models that fit", carries a table of each fitting model's build, size and fit, a table of the moved recipes, and each model's release time in the owner's zone; `bun run ask new` edits that open card in place, and the beat posts nothing when nothing fits and no recipe moved.
+The seen file, `model-watch.json` in the data folder, keeps each model's first-seen time, the labs read once (`labs`) and the last run (`at`): a lab's first read, every lab's on the first run, marks its models seen and posts nothing, so a lab added to the list never floods the card.
+A failed read skips that lab or source for the day, its models left unseen, with one line in `ops/log/model-watch.log`; a failed post leaves the seen file as it was, so the next beat tries the same card again.
+
+Tests: `tests/packages/scripts/src/ops-tick/model-watch.test.ts`.
+
 ## runner-host
 
 The runner host is a peer machine that runs heavy runs for run-slot through `ci.sh`, so they leave this machine's run slots; GitHub's workflows run on hosted runners alone ([README's CI](../../README.md#ci)).
