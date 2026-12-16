@@ -11,6 +11,7 @@ import {
   handedWords,
   knownVariables,
   lex,
+  lowerGlob,
   marked,
   outputOf,
   places,
@@ -178,7 +179,7 @@ const targetsOf = (environment: Environment, file: string): string[] => {
   return [...new Set([data, real].map((d) => resolve(d, file).toLowerCase()))]
 }
 
-const segments = (path: string) => resolve(path).toLowerCase().split("/").filter(Boolean)
+const segments = (path: string) => lowerGlob(resolve(path)).split("/").filter(Boolean)
 
 // Whether a path, a glob's pattern when glob is set, may be the roster itself.
 const isRoster = (path: string, targets: string[], glob = false) =>
@@ -293,7 +294,7 @@ const afterUnread = (value: string): string[] => {
   const kept = value.replace(new RegExp(`[${UNKNOWN}${READ}]+$`), "")
   const at = Math.max(kept.lastIndexOf(UNKNOWN), kept.lastIndexOf(READ))
   if (at < 0) return []
-  const after = kept.slice(at + 1).toLowerCase()
+  const after = lowerGlob(kept.slice(at + 1))
   return (braceWords(after) ?? [after]).map((text) => (text ? posix.normalize(text) : text))
 }
 
@@ -514,7 +515,7 @@ async function judgeBash(
     return names.some(({ insensitive, word }) => {
       const read = readOf(word, at)
       if (!read || read.value.includes("\\")) return true
-      return shellGlob(insensitive ? read.value.toLowerCase() : read.value).match(base)
+      return shellGlob(insensitive ? lowerGlob(read.value) : read.value).match(base)
     })
   }
   const isFind = (cmd: Command | undefined) => !!cmd && FINDS.has(toolOf(cmd.words[0]?.value ?? ""))

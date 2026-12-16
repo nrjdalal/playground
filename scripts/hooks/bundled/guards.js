@@ -2686,6 +2686,7 @@ function heldGlob(cmd, first, env) {
 var GLOB_PATTERN = /[*?]|\[[^\]]*\]/;
 var shellGlob = (part) => new Bun.Glob(part.replace(/^!/, "\\!").replace(BRACKET, (bracket) => [...bracket.matchAll(/\[:(\w+):\]/g)].some(([, name]) => !POSIX_CLASSES[name]) || /\[([=.])[^\]]{2,}?\1\]/.test(bracket) ? "?" : bracket.slice(1, -1).replace(/\[:(\w+):\]/g, (_, name) => POSIX_CLASSES[name]).replace(/\[([=.])(.)\1\]/g, "$2").replace(/^/, "[").concat("]")));
 var BRACKET = /\[[!^]?\]?(?:\[:\w+:\]|\[([=.])(?:.|[^\]]+?)\1\]|[^\]])*\]/g;
+var lowerGlob = (pattern) => pattern.replace(BRACKET, (bracket) => bracket === bracket.toLowerCase() ? bracket : "?").toLowerCase();
 var POSIX_CLASSES = {
   alnum: "0-9A-Za-z",
   alpha: "A-Za-z",
@@ -21552,7 +21553,7 @@ var targetsOf = (environment, file) => {
   } catch {}
   return [...new Set([data, real].map((d) => resolve14(d, file).toLowerCase()))];
 };
-var segments = (path) => resolve14(path).toLowerCase().split("/").filter(Boolean);
+var segments = (path) => lowerGlob(resolve14(path)).split("/").filter(Boolean);
 var isRoster = (path, targets, glob = false) => targets.some((target) => {
   const p = segments(path);
   const t = segments(target);
@@ -21635,7 +21636,7 @@ var afterUnread = (value) => {
   const at = Math.max(kept.lastIndexOf(UNKNOWN), kept.lastIndexOf(READ));
   if (at < 0)
     return [];
-  const after = kept.slice(at + 1).toLowerCase();
+  const after = lowerGlob(kept.slice(at + 1));
   return (braceWords(after) ?? [after]).map((text) => text ? posix2.normalize(text) : text);
 };
 var unreadExpansionOf = (source, at) => {
@@ -21809,7 +21810,7 @@ async function judgeBash(command, cwd, environment, { file, noun, refuse }) {
       const read = readOf(word, at);
       if (!read || read.value.includes("\\"))
         return true;
-      return shellGlob(insensitive ? read.value.toLowerCase() : read.value).match(base);
+      return shellGlob(insensitive ? lowerGlob(read.value) : read.value).match(base);
     });
   };
   const isFind = (cmd) => !!cmd && FINDS.has(toolOf(cmd.words[0]?.value ?? ""));

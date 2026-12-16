@@ -3016,6 +3016,12 @@ export const shellGlob = (part: string) =>
 // A bracket expression, its classes and symbols inside it whole, so `[[:alpha:]]` is one set while a lone `[:k:]` is a set of `:` and `k`
 const BRACKET = /\[[!^]?\]?(?:\[:\w+:\]|\[([=.])(?:.|[^\]]+?)\1\]|[^\]])*\]/g
 
+// A pattern in lower case for a match that ignores case: a bracket lowering would change (an upper-case letter, or a class name the shell reads only as written) matches any one character, since its lowered set may leave out a letter the typed one takes
+export const lowerGlob = (pattern: string) =>
+  pattern
+    .replace(BRACKET, (bracket: string) => (bracket === bracket.toLowerCase() ? bracket : "?"))
+    .toLowerCase()
+
 // The POSIX bracket classes as Bun.Glob's ranges, in the C locale
 const POSIX_CLASSES: Record<string, string> = {
   alnum: "0-9A-Za-z",
