@@ -476,7 +476,7 @@ const doneAt = (item: InboxItem): number => {
 }
 
 // Pure: whether a card its poster or he marked planned is held for later (PG-2736): the flag in its preview, which an answer reads past, since an answered card leaves the list.
-const plannedFlag = (item: InboxItem): boolean =>
+export const plannedFlag = (item: InboxItem): boolean =>
   (item.preview as { planned?: boolean } | undefined)?.planned === true
 
 // Pure: the list as shown, moved by a verb alone, never a clock: the items that ask something of him, the cards he only commented on and the updates he has not dismissed, in the API's order, but those marked planned, which wait on Planned in the same order; In progress, the answers their posters are carrying out, newest first; Archive, what he set aside to talk about later (Archive's `cleared`) and has not dismissed, newest first; and Done, the rest, the newest first. Nothing is deleted.

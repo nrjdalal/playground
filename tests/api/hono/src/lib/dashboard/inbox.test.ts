@@ -3246,6 +3246,16 @@ describe.skipIf(!dockerUp())("the inbox store", () => {
       item: { updatedAt: started.item.updatedAt, version: started.item.version },
       ok: true,
     })
+    // a card whose planned is false is not planned either, so it stays as it is too
+    const unplanned = await post({
+      from: "ops",
+      preview: { planned: false, text: "Port the fix to prod.", type: "ask" },
+      title: "Port to prod",
+    })
+    expect(await store.startItem(db, unplanned.id)).toMatchObject({
+      item: { updatedAt: unplanned.updatedAt, version: unplanned.version },
+      ok: true,
+    })
     expect(await store.startItem(db, `#i999999`)).toMatchObject({
       code: "NOT_FOUND",
       ok: false,

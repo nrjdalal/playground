@@ -2505,7 +2505,7 @@ describe("the Inbox's tabs (PG-2736)", () => {
   const circle = (html: string) =>
     /<span [^>]*data-slot="tab-count"[^>]*>([^<]*)<\/span>/.exec(html)
 
-  test("a count is one soft pill of one height for 0, 1, 9, 10 and 99+, and a hidden count keeps its slot", () => {
+  test("a count is one soft pill of one size for 0, 1, 9, 10 and 99+, and a hidden count keeps its slot", () => {
     const shapes = new Set<string>()
     for (const [count, label] of [
       [0, "0"],
@@ -2521,13 +2521,13 @@ describe("the Inbox's tabs (PG-2736)", () => {
     }
     expect(shapes.size).toBe(1)
     const [shape] = [...shapes]
-    expect(shape).toContain("h-4 min-w-4")
+    expect(shape).toContain("h-4 w-6")
     expect(shape).toContain("rounded-full")
     expect(shape).toContain("bg-foreground/5")
     expect(shape).toContain("group-data-active/tab:bg-foreground/10")
     expect(shape).not.toMatch(/\bborder\b/)
     const hidden = renderToStaticMarkup(createElement(TabCount, {}))
-    expect(hidden).toContain("h-4 min-w-4")
+    expect(hidden).toContain("h-4 w-6")
     expect(hidden).toContain("bg-transparent")
     expect(hidden).toContain('aria-hidden="true"')
     expect(circle(hidden)?.[1]).toBe("")

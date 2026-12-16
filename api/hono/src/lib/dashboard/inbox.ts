@@ -3752,7 +3752,7 @@ export async function startItem(
 ): Promise<{ item: InboxItem; ok: true } | Refused> {
   const item = await getItem(db, key)
   if (!item) return NOT_FOUND
-  if ((item.preview as { planned?: boolean }).planned === undefined) return { item, ok: true }
+  if ((item.preview as { planned?: boolean }).planned !== true) return { item, ok: true }
   return planItem(db, item.id, false, { now })
 }
 

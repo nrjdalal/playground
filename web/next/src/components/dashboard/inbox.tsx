@@ -186,6 +186,7 @@ import {
   pinItem,
   pinnedView,
   planItem,
+  plannedFlag,
   provideSecret,
   questionComments,
   reopenable,
@@ -1722,7 +1723,7 @@ export function InboxCard({
         !(config.hosted && shelf === "planned") &&
         verb(
           "Move back",
-          shelf !== "planned" && (item.preview as { planned?: boolean }).planned
+          shelf !== "planned" && plannedFlag(item)
             ? "back to Planned, where it was"
             : "back to your list, to answer it again",
           <RiInboxUnarchiveLine />,
@@ -2276,7 +2277,7 @@ export function TabCount({ count }: { count?: number }) {
       aria-hidden={count === undefined || undefined}
       data-slot="tab-count"
       className={cn(
-        "text-2xs text-muted-foreground group-data-active/tab:bg-foreground/10 group-data-active/tab:text-foreground grid h-4 min-w-4 shrink-0 place-items-center rounded-full bg-foreground/5 px-1 font-mono leading-none tabular-nums",
+        "text-2xs text-muted-foreground group-data-active/tab:bg-foreground/10 group-data-active/tab:text-foreground grid h-4 w-6 shrink-0 place-items-center rounded-full bg-foreground/5 font-mono leading-none tabular-nums",
         count === undefined && "bg-transparent",
       )}
     >
