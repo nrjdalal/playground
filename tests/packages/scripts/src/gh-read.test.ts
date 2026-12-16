@@ -127,6 +127,29 @@ test("a missing, passing or stale result leaves the read to gh", () => {
   expect(existsSync(called)).toBe(true)
 })
 
+// the nightly clean stalls ops-tick 5 to 10 minutes, so a failed result counts as down for 15 (#3777)
+const agedDown = (minutes: number) => {
+  const path = join(dir, "aged.json")
+  const now = Date.now()
+  writeFileSync(
+    path,
+    JSON.stringify({
+      at: new Date(now - minutes * 60_000).toISOString(),
+      ok: false,
+      reason: "gh token invalid",
+    }),
+  )
+  return ghDown(path, now)
+}
+
+test("a failed result 10 minutes old reads down", () => {
+  expect(agedDown(10)).toBe("gh token invalid")
+})
+
+test("a failed result 16 minutes old reads unknown", () => {
+  expect(agedDown(16)).toBeNull()
+})
+
 test("ghDown reads no result, an unreadable one and a passing one as up", () => {
   const path = join(dir, "none.json")
   expect(ghDown(path)).toBeNull()
