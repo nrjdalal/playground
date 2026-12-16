@@ -10917,9 +10917,11 @@ var READERS = new Set([
   "df",
   "diff",
   "grep",
+  "findmnt",
   "head",
   "jq",
   "ls",
+  "mountpoint",
   "readlink",
   "realpath",
   "shasum",
@@ -11952,7 +11954,7 @@ function programLines({ args, first }, rooted) {
 var SEDS = new Set(["gsed", "sed"]);
 var literal2 = (w) => !w.glob && !marked(w.value);
 var SED_FLAG = /^-[Enrsuz]+$|^--(?:null-data|posix|quiet|regexp-extended|separate|silent|unbuffered)$/;
-var SED_DELIMITERS = ["/", "\\|"];
+var SED_DELIMITERS = ["/", "\\|", "#", ",", ":", "@", "%"];
 var sedBracket = (d) => String.raw`\[\^?\]?[^\]${d}[\n]*\]`;
 var sedBody = (d) => String.raw`(?:[^${d}\\\n[]|\\.|${sedBracket(d)})*${d}`;
 var sedSub = (d) => String.raw`s${d}${sedBody(d)}((?:[^${d}\\\n]|\\.)*${d})`;

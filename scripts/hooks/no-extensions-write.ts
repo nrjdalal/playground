@@ -153,9 +153,11 @@ const READERS = new Set([
   "df",
   "diff",
   "grep",
+  "findmnt",
   "head",
   "jq",
   "ls",
+  "mountpoint",
   "readlink",
   "realpath",
   "shasum",
@@ -1326,8 +1328,8 @@ const literal = (w: Word) => !w.glob && !marked(w.value)
 // sed's options that write nothing and read no script from elsewhere: -E, -n, -r, -s, -u and -z, alone or clustered, and their long names
 const SED_FLAG =
   /^-[Enrsuz]+$|^--(?:null-data|posix|quiet|regexp-extended|separate|silent|unbuffered)$/
-// an s command's delimiters as a regex spells them: / and |, which a script whose text holds a path takes so its own / need no escape; one script keeps one, and an address's regex keeps its /
-const SED_DELIMITERS = ["/", "\\|"]
+// an s command's delimiters as a regex spells them: /, and |, #, ,, :, @ and %, which a script whose text holds a path takes so its own / need no escape, each read by the same closed grammar; one script keeps one, and an address's regex keeps its /
+const SED_DELIMITERS = ["/", "\\|", "#", ",", ":", "@", "%"]
 // a bracket expression holding no delimiter and no [, which BSD sed reads whole and GNU sed reads to the same end, so both end its regex at one delimiter
 const sedBracket = (d: string) => String.raw`\[\^?\]?[^\]${d}[\n]*\]`
 // a regex's body up to its closing delimiter, one inside a bracket expression held by sedBracket alone

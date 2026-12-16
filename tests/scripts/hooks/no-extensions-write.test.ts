@@ -4475,4 +4475,24 @@ describe("a read-only mount lookup and a sed script with another delimiter (PG-3
   ])("on Linux, %s is refused", async (_, command) => {
     expect(await as("linux", () => bash(command))).toContain("no-extensions-write hook refuses")
   })
+
+  // each delimiter the sed grammar takes beside / opens nothing its / twin closes: a w, W, e or r that reaches the root, and an edit of a file in it, stay refused
+  const forms = (d: string) => [
+    `sed -i 's${d}a${d}b${d}w ${LIST}' ${WORK}/f`,
+    `sed -i 's${d}a${d}b${d};w ${LIST}' ${WORK}/f`,
+    `sed -i 's${d}a${d}b${d};W ${LIST}' ${WORK}/f`,
+    `sed -i 's${d}a${d}touch ${ROOT}/x${d}e' ${WORK}/f`,
+    `sed -i 's${d}a${d}b${d};r ${LIST}' ${WORK}/f`,
+    `sed -i 's${d}a${d}b${d}' ${LIST}`,
+  ]
+  test.each(["#", ",", ":", "@", "%"])(
+    "on Linux, an in-place sed with a %s delimiter that writes into, runs on or reads the root is refused, as its / twin is",
+    async (d) => {
+      for (const [k, command] of forms(d).entries()) {
+        const twin = forms("/")[k]
+        expect(await as("linux", () => bash(twin))).toContain("no-extensions-write hook refuses")
+        expect(await as("linux", () => bash(command))).toContain("no-extensions-write hook refuses")
+      }
+    },
+  )
 })
