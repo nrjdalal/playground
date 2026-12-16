@@ -9,6 +9,7 @@ describe("orgOf", () => {
       ledger: { title: "Firefighting" },
       local: { models: [], url: "http://127.0.0.1:18000" },
       owner: { name: "Owner" },
+      sessions: { names: undefined, products: undefined },
       work: { label: "Work", org: undefined },
     })
   })
@@ -19,6 +20,8 @@ describe("orgOf", () => {
         PLAYGROUND_LEDGER_TITLE: "Ledger",
         PLAYGROUND_LOCAL_MODEL_URL: "http://127.0.0.1:18001",
         PLAYGROUND_LOCAL_MODELS: "M=ornith-1.5-122b-nvfp4",
+        PLAYGROUND_ORG_NAMES: "zephyrco|zephyr-labs",
+        PLAYGROUND_ORG_PRODUCTS: "^grade the quokka tickets",
         PLAYGROUND_OWNER_NAME: "Merritt",
         PLAYGROUND_PEER_KEY: "/home/you/.ssh/cluster",
         PLAYGROUND_PEERS: "machine-b=you@10.0.0.2",
@@ -36,6 +39,7 @@ describe("orgOf", () => {
         url: "http://127.0.0.1:18001",
       },
       owner: { name: "Merritt" },
+      sessions: { names: "zephyrco|zephyr-labs", products: "^grade the quokka tickets" },
       work: { label: "Day job", org: "example" },
     })
   })
@@ -50,6 +54,11 @@ describe("orgOf", () => {
       owner: { name: "Owner" },
       work: { org: undefined },
     })
+  })
+
+  test("an org pattern that is no regex is refused", () => {
+    expect(() => orgOf({ PLAYGROUND_ORG_NAMES: "zephyr(" })).toThrow()
+    expect(() => orgOf({ PLAYGROUND_ORG_PRODUCTS: "[quokka" })).toThrow()
   })
 
   test("peers are a comma list of name=user@host, each read in its order, spaces around an entry dropped", () => {

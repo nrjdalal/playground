@@ -35,6 +35,15 @@ export const cloneOf = (repo: string, home: string): string | null => {
     : null
 }
 
+// One regex, its alternatives joined with |, refused when JavaScript cannot compile it.
+const pattern = z.string().refine((value) => {
+  try {
+    return Boolean(new RegExp(value))
+  } catch {
+    return false
+  }
+}, "a regex")
+
 // The one place an organisation's own values come from: who owns the dashboard and whose work queue it reads, each read from env with a generic default, so a copy for anyone else names no person, team or workspace. Pure: it reads only the env it is given. The data folder is data-dir.ts's, in packages/env, since it reads the disk.
 export const orgSchema = z.object({
   // The other machines the System panel sums with this one (none by default, so one machine shows alone) and the ssh key it reaches them with (none, ssh's own default).
@@ -57,6 +66,8 @@ export const orgSchema = z.object({
     url: z.url({ protocol: /^https?$/ }).default(LOCAL_MODEL_URL),
   }),
   owner: z.object({ name: z.string().default("Owner") }),
+  // The org's own work among stored sessions, which a pass that sends them to a model drops (org-sessions.ts): a regex of the org's names and one of its headless product prompts, each matched without case; unset, nothing matches.
+  sessions: z.object({ names: pattern.optional(), products: pattern.optional() }),
   // The owner's day-job pull requests, which the Pull requests tab shows beside the dashboard's own queue: the GitHub org they are read from (unset, no work queue) and what the queue is called.
   work: z.object({
     label: z.string().default("Work"),
@@ -105,5 +116,9 @@ export const orgOf = (env: Env): Org =>
       url: envValue(env, "PLAYGROUND_LOCAL_MODEL_URL"),
     },
     owner: { name: envValue(env, "PLAYGROUND_OWNER_NAME") },
+    sessions: {
+      names: envValue(env, "PLAYGROUND_ORG_NAMES"),
+      products: envValue(env, "PLAYGROUND_ORG_PRODUCTS"),
+    },
     work: { label: envValue(env, "WORK_LABEL"), org: envValue(env, "WORK_GITHUB_ORG") },
   })
