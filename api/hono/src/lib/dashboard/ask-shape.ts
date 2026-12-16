@@ -5,7 +5,7 @@ import {
   progressItems,
 } from "@packages/config/inbox"
 import { placedKindOf } from "@packages/config/kinds"
-import { uiSpec } from "@packages/config/ui-spec"
+import { UI_LANGUAGE, uiSpec } from "@packages/config/ui-spec"
 
 // An Inbox ask reads the way chat talks to the owner: a picture of the point first, with a one-sentence note under it (the plain-words skill), then short bullets, then its options, in its `options` and `deny` labels.
 
@@ -24,9 +24,6 @@ export type ShapeHint =
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value)
-
-// The fenced block's language a card draws from the ui catalog (@packages/config/ui-spec).
-const UI_LANGUAGE = "ui"
 
 // Pure: the characters in the longest line inside a text's code blocks, counted by code point, so a box-drawing character counts as one; a diff block is skipped, since the card wraps it, and a progress or a ui block, which the card draws at its own width.
 const longestCodeLine = (text: string): number => {

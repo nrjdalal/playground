@@ -2,6 +2,7 @@
 
 import { measureNaturalWidth, prepare } from "@chenglou/pretext"
 import { PROGRESS_LANGUAGE, progressItems } from "@packages/config/inbox"
+import { UI_LANGUAGE } from "@packages/config/ui-spec"
 import {
   RiAlertLine,
   RiErrorWarningLine,
@@ -32,7 +33,7 @@ import {
 import { SessionsContext } from "@/components/dashboard/dashboard"
 import { Hint } from "@/components/hint"
 import { ProgressBlock } from "@/components/progress-block"
-import { progressReason, ShownAsCode, UI_LANGUAGE, UiBlock } from "@/components/ui-block"
+import { progressReason, ShownAsCode, UiBlock } from "@/components/ui-block"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import {
   CodeBlock,

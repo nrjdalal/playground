@@ -1,20 +1,12 @@
 "use client"
 
-import {
-  PROGRESS_STATES,
-  type ProgressFault,
-  type ProgressItem,
-  type ProgressState,
-} from "@packages/config/inbox"
+import { PROGRESS_STATES, type ProgressFault, type ProgressItem } from "@packages/config/inbox"
 import { uiSpec, type UiObject } from "@packages/config/ui-spec"
 import { Component, type ReactNode } from "react"
 
 import { StatusIcon } from "@/components/dashboard/worker-light"
 import { ProgressBlock } from "@/components/progress-block"
 import { statusIcon } from "@/lib/status-icons"
-
-// The fenced block's language an Inbox card draws from the fixed catalog in @packages/config/ui-spec.
-export const UI_LANGUAGE = "ui"
 
 // The reason a block that parsed but threw while drawing gives, the error's own words staying out of the card.
 export const DRAW_FAILED = "the block failed to draw"
@@ -54,12 +46,9 @@ export class UiBoundary extends Component<
   }
 }
 
-const isProgressState = (state: string | undefined): state is ProgressState =>
-  PROGRESS_STATES.some((known) => known === state)
-
-// A ui progress line as the shorthand reads it: what's going on is its words, an unknown state is none, and a line at 100 with none reads as done.
+// A ui progress line as the shorthand reads it: what's going on is its words, and a line at 100 with no state reads as done.
 const progressItem = (item: Extract<UiObject, { type: "progress" }>["items"][number]) => {
-  const state = isProgressState(item.state) ? item.state : item.percent === 100 ? "done" : null
+  const state = item.state ?? (item.percent === 100 ? "done" : null)
   return {
     eta: item.eta ?? "",
     name: item.name,
@@ -91,12 +80,12 @@ function UiSpecView({ spec }: { spec: UiObject }) {
   return <StepsBlock steps={spec.steps} />
 }
 
-// A ui fenced block drawn from the catalog, or its fallback, the code as written, with the reason it failed uiSpec or threw while drawing.
+// A ui fenced block drawn from the catalog, or its fallback, the code as written, with the reason it failed uiSpec or threw while drawing; the boundary is keyed on the text, so an edit that fixes a block that threw draws it again.
 export function UiBlock({ fallback, text }: { fallback: ReactNode; text: string }) {
   const parsed = uiSpec(text)
   if ("reason" in parsed) return <ShownAsCode reason={parsed.reason}>{fallback}</ShownAsCode>
   return (
-    <UiBoundary fallback={fallback}>
+    <UiBoundary fallback={fallback} key={text}>
       <UiSpecView spec={parsed.spec} />
     </UiBoundary>
   )
