@@ -10,7 +10,7 @@ import {
   rmSync,
   statSync,
 } from "node:fs"
-import { homedir, tmpdir } from "node:os"
+import { constants, homedir, tmpdir } from "node:os"
 import { join, relative, dirname, basename, isAbsolute } from "node:path"
 
 export const VERDICT =
@@ -214,14 +214,15 @@ export const io = {
     files: string[],
     report: string,
     runner: Runner,
+    signal?: AbortSignal,
   ): Promise<{ code: number; out: string }> => {
     const argv = testsArgv(session, clone, files, report, runner)
     if (runner !== "pytest") {
-      const run = Bun.spawn(argv, { stdout: "inherit", stderr: "inherit" })
+      const run = Bun.spawn(argv, { signal, stdout: "inherit", stderr: "inherit" })
       await run.exited
       return { code: run.exitCode ?? 1, out: "" }
     }
-    const run = Bun.spawn(argv, { stdout: "pipe", stderr: "pipe" })
+    const run = Bun.spawn(argv, { signal, stdout: "pipe", stderr: "pipe" })
     const [stdout, stderr] = await Promise.all([
       new Response(run.stdout).text(),
       new Response(run.stderr).text(),
@@ -1468,6 +1469,8 @@ export const cmdMerge = async (...args: string[]): Promise<void> => {
   }
   // A run's red files, read from its report; a red one-file run is its file, and a file the report leaves out runs alone, red when that run is red or its report lists the file (it threw as it loaded beside the others), and not red when that green run wrote no report (it defines no test, or runs in the test sandbox's serial pass, which writes none); a red run whose report names none counts every file it ran as red, and says where.
   const report = join(tmpdir(), `merge-check-${process.pid}.xml`)
+  // ends the test run in flight when a signal stops the merge
+  const stop = new AbortController()
   const unnamed: string[] = []
   const cases = new Map<string, Set<string>>()
   const readReport = (files: string[]): string | undefined => {
@@ -1499,7 +1502,7 @@ export const cmdMerge = async (...args: string[]): Promise<void> => {
   }
   const redAlone = async (f: string, label: string): Promise<boolean> => {
     rmSync(report, { force: true })
-    const run = await io.tests(session, clone, [f], report, runner!)
+    const run = await io.tests(session, clone, [f], report, runner!, stop.signal)
     const by = cutOf(run, runner!)
     if (by) return timeout([f], readReport([f]), `${label}, a lone run of ${f}`, by).length > 0
     if (run.code !== 0) return true
@@ -1508,7 +1511,7 @@ export const cmdMerge = async (...args: string[]): Promise<void> => {
   }
   const chunkRed = async (files: string[], stage: string, label: string): Promise<string[]> => {
     rmSync(report, { force: true })
-    const run = await io.tests(session, clone, files, report, runner!)
+    const run = await io.tests(session, clone, files, report, runner!, stop.signal)
     if (run.code === 0) return []
     const xml = readReport(files)
     const by = cutOf(run, runner!)
@@ -1559,6 +1562,18 @@ export const cmdMerge = async (...args: string[]): Promise<void> => {
   let atHead: string[]
   let atBase: string[]
   const headCases = new Map<string, Set<string>>()
+  const restore = (): void => {
+    rmSync(report, { force: true })
+    io.run("git", "-C", clone, "checkout", "-q", ...back)
+  }
+  // A signal (a TaskStop, a Ctrl-C), as a slot's wait or a run goes on, ends that run and puts the clone back at the head before it exits, as finally does on every other end; SIGKILL alone skips it (PG-3920).
+  const onSignal = (signal: NodeJS.Signals): void => {
+    stop.abort()
+    restore()
+    process.exit(128 + constants.signals[signal])
+  }
+  const SIGNALS = ["SIGHUP", "SIGINT", "SIGTERM"] as const
+  for (const signal of SIGNALS) process.on(signal, onSignal)
   try {
     first = await at(merge, tests, "on the merge")
     onMerge = await red(first, "on the merge's second run")
@@ -1571,8 +1586,8 @@ export const cmdMerge = async (...args: string[]): Promise<void> => {
     atHead = atHead.filter((f) => !atBase.includes(f) && !cut.has(f))
     atBase = atBase.filter((f) => !cut.has(f))
   } finally {
-    rmSync(report, { force: true })
-    io.run("git", "-C", clone, "checkout", "-q", ...back)
+    for (const signal of SIGNALS) process.off(signal, onSignal)
+    restore()
   }
   const together = first.filter((f) => !onMerge.includes(f) && !cut.has(f))
   const canaryOnly = onMerge.filter(
