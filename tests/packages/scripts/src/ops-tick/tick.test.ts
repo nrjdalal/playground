@@ -2813,6 +2813,14 @@ describe("gh-auth", () => {
   const failingWith = (store: string, error: string) =>
     `echo "  X Failed to log in to github.com account ${ME} (${store})" >&2; echo "  - The token in ${store} is invalid." >&2; echo '  - Error: ${error}' >&2; exit 1`
   const HANGING = "exec sleep 30"
+  // loginctl's sessions: the owner signed in at the desktop, or only the greeter on the seat
+  const SEATED = { loginctl: JSON.stringify([{ seat: "seat0", user: ME }]) }
+  const GREETER = {
+    loginctl: JSON.stringify([
+      { seat: "seat0", user: "gdm" },
+      { seat: null, user: ME },
+    ]),
+  }
 
   const kernAt = (date: Date) =>
     `{ sec = ${Math.floor(date.getTime() / 1000)}, usec = 0 } Sat Nov 14 05:25:54 2026\n`
@@ -2880,7 +2888,7 @@ describe("gh-auth", () => {
     expect(hung.inputs).toEqual([])
     expect(result(ops)).toMatchObject({ id: ID, ok: false, reason: GH_HANGS })
 
-    const passed = await probe(ops, at(10, 2), PASSING)
+    const passed = await probe(ops, at(10, 2), PASSING, SEATED)
     expect(waiter(ops)).toEqual([
       `gh cannot read GitHub: ${TOKEN_INVALID}`,
       "gh reads GitHub again",
@@ -2932,6 +2940,66 @@ describe("gh-auth", () => {
     }
   })
 
+  // gh-auth keyring leak: each gh start against a locked keyring with no desktop leaks fds in the keyring daemon, so the beat waits for a desktop, a boot or 6 hours
+
+  test("a locked keyring with no desktop starts no gh, and keeps gh-auth.json fresh with its alert", async () => {
+    const ops = scratch()
+    await probe(ops, at(10, 0), failing("default"), GREETER)
+    expect(result(ops)).toMatchObject({ id: ID, ok: false, reason: KEYRING_LOCKED })
+    const skipped = await probe(ops, at(10, 1), failing("default"), GREETER)
+    expect(skipped.calls).toBe(0)
+    expect(result(ops)).toMatchObject({
+      at: at(10, 1).toISOString(),
+      by: OLD.ops,
+      id: ID,
+      ok: false,
+    })
+    expect(result(ops).reason).toContain(KEYRING_LOCKED)
+    expect(result(ops).reason).toContain("no desktop")
+    expect(skipped.inputs).toEqual([])
+    expect(waiter(ops)).toHaveLength(1)
+    const hung = scratch()
+    mkdirSync(join(hung, "tick"), { recursive: true })
+    writeFileSync(
+      join(hung, "tick", "gh-auth.json"),
+      JSON.stringify({ at: at(10, 0).toISOString(), ok: false, reason: GH_HANGS }),
+    )
+    expect((await probe(hung, at(10, 1), HANGING, GREETER)).calls).toBe(0)
+  })
+
+  test("a locked keyring is probed at once when the desktop comes up", async () => {
+    const ops = scratch()
+    await probe(ops, at(10, 0), failing("default"), GREETER)
+    expect((await probe(ops, at(10, 1), PASSING, SEATED)).calls).toBe(1)
+    expect(result(ops)).toEqual({ at: at(10, 1).toISOString(), ok: true })
+  })
+
+  test("with no desktop, a locked keyring is probed again 6 hours after its last probe", async () => {
+    const ops = scratch()
+    await probe(ops, at(10, 0), failing("default"), GREETER)
+    await probe(ops, at(10, 1), failing("default"), GREETER)
+    expect((await probe(ops, at(15, 59), failing("default"), GREETER)).calls).toBe(0)
+    expect((await probe(ops, at(16, 0), failing("default"), GREETER)).calls).toBe(1)
+  })
+
+  test("a locked keyring is probed on the first beat after a boot", async () => {
+    const ops = scratch()
+    await probe(ops, at(10, 0), failing("default"), GREETER)
+    const boot = new Date(2026, 9, 19, 10, 30)
+    expect((await probe(ops, at(10, 31), failing("default"), GREETER, boot)).calls).toBe(1)
+  })
+
+  test("a gh that keeps its token outside the keyring is probed every beat while it fails", async () => {
+    const ops = scratch()
+    const calls: number[] = []
+    for (const minute of [0, 1, 2])
+      calls.push(
+        (await probe(ops, at(10, minute), failing("/home/me/.config/gh/hosts.yml"), GREETER)).calls,
+      )
+    expect(calls).toEqual([1, 1, 1])
+    expect(result(ops).reason).toBe(TOKEN_INVALID)
+  })
+
   test("a gh that cannot reach GitHub names the network, desktop or none, and a refused token still names the token (#3344)", async () => {
     const seated = JSON.stringify([{ seat: "seat0", user: ME }])
     const cases: [string, string, Answers, string][] = [
@@ -2959,6 +3027,32 @@ describe("gh-auth", () => {
       await probe(ops, at(10, 0), failingWith(store, error), answers)
       expect([error, result(ops).reason]).toEqual([error, reason])
     }
+  })
+
+  // the network check stays off the REST API, whose 60 token-free calls an hour every other token-free read on the machine shares (#3777)
+  test("a gh that hangs for 30 beats with the desktop up names no api.github.com in any argv", async () => {
+    const ops = scratch()
+    const named: string[][] = []
+    for (let beat = 0; beat < 30; beat++) {
+      const made = fake(ops, new Date(at(10, 0).getTime() + beat * 60_000), {
+        ...ASKED,
+        "kern.boottime": kernAt(DAY_AGO),
+        ...SEATED,
+        curl: { code: 0 },
+      })
+      const others = made.ctx.run
+      made.ctx.run = async (argv, timeoutMs, stdin) => {
+        if (argv[0] !== "gh") return others(argv, timeoutMs, stdin)
+        await Bun.sleep((timeoutMs ?? 0) + 5)
+        return { code: 1, out: "" }
+      }
+      await ghAuth(20)(made.ctx)
+      named.push(
+        ...made.runs.filter((argv) => argv.some((word) => word.includes("api.github.com"))),
+      )
+    }
+    expect(result(ops).reason).toBe(GH_HANGS)
+    expect(named).toEqual([])
   })
 
   test("a gh that hangs names the network when GitHub gives no answer, and the keyring when it answers or no curl runs (#3349)", async () => {
