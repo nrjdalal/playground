@@ -2475,7 +2475,7 @@ describe("a multiSelect ask's card (PG-3177)", () => {
   })
 })
 
-// PG-2736: the pane's shelves are tabs, Inbox, In progress and Planned, then More holding Later, Archive, Done and Preview, each count one circle of one size
+// PG-2736: the pane's shelves are tabs, Inbox, In progress and Planned, then More holding Later, Archive, Done and Preview, each tab its icon and count, each count one soft pill
 describe("the Inbox's tabs (PG-2736)", () => {
   const at = "2026-10-12T10:05:00.000Z"
   const source = readFileSync(join(web, "src/components/dashboard/inbox.tsx"), "utf8")
@@ -2505,7 +2505,7 @@ describe("the Inbox's tabs (PG-2736)", () => {
   const circle = (html: string) =>
     /<span [^>]*data-slot="tab-count"[^>]*>([^<]*)<\/span>/.exec(html)
 
-  test("a count is one circle of one size for 0, 1, 9, 10 and 99+, and a hidden count keeps its slot", () => {
+  test("a count is one soft pill of one height for 0, 1, 9, 10 and 99+, and a hidden count keeps its slot", () => {
     const shapes = new Set<string>()
     for (const [count, label] of [
       [0, "0"],
@@ -2521,10 +2521,14 @@ describe("the Inbox's tabs (PG-2736)", () => {
     }
     expect(shapes.size).toBe(1)
     const [shape] = [...shapes]
-    expect(shape).toContain("size-5")
+    expect(shape).toContain("h-4 min-w-4")
     expect(shape).toContain("rounded-full")
+    expect(shape).toContain("bg-foreground/5")
+    expect(shape).toContain("group-data-active/tab:bg-foreground/10")
+    expect(shape).not.toMatch(/\bborder\b/)
     const hidden = renderToStaticMarkup(createElement(TabCount, {}))
-    expect(hidden).toContain("size-5")
+    expect(hidden).toContain("h-4 min-w-4")
+    expect(hidden).toContain("bg-transparent")
     expect(hidden).toContain('aria-hidden="true"')
     expect(circle(hidden)?.[1]).toBe("")
   })
@@ -2547,6 +2551,26 @@ describe("the Inbox's tabs (PG-2736)", () => {
     for (const tab of row.slice(0, 3)) expect(circle(tab)).not.toBeNull()
   })
 
+  test("each tab is its icon and count, its name shown on the open tab alone and a hover and a screen reader's for the rest, More three dots, and no tab casts a shadow", () => {
+    const [inbox, progress, planned, more] = tabs(pane([card(59)]))
+    expect(inbox).toContain("<svg")
+    expect(inbox).toMatch(/<span>Inbox<\/span>/)
+    for (const [tab, name] of [
+      [progress, "In progress"],
+      [planned, "Planned"],
+      [more, "More"],
+    ] as const) {
+      expect(tab).toContain("<svg")
+      expect(tab).toContain(`<span class="sr-only">${name}</span>`)
+    }
+    expect(source).toContain(
+      "<Hint key={place} content={tab === place ? null : tabLabel(place)} description={null}>",
+    )
+    expect(source).toContain('<Hint content={more ? null : "More"} description={null}>')
+    expect(source).toContain("<RiMoreLine />")
+    expect(source).toContain("group-data-[variant=default]/tabs-list:data-active:shadow-none")
+  })
+
   test("the row starts at the left, so a row wider than a phone's pane scrolls and never cuts the Inbox tab", () => {
     expect(source).toContain('<TabsList className="min-w-0 justify-start overflow-x-auto">')
   })
@@ -2561,9 +2585,7 @@ describe("the Inbox's tabs (PG-2736)", () => {
     expect(source).toContain("doneUnread={doneRow.unread}")
     expect(source).toContain('<span className="sr-only">, {doneUnread} unread</span>')
     expect(source).toContain('className={cn("text-xs", place === "done" && doneMuted && dim)}')
-    expect(source).toContain(
-      'className={cn("flex-none text-xs", tab === "done" && doneMuted && dim)}',
-    )
+    expect(source).toContain('className={cn(TAB, tab === "done" && doneMuted && dim)}')
     expect(source).toContain('const dim = "opacity-50 hover:opacity-100 focus-visible:opacity-100"')
   })
 

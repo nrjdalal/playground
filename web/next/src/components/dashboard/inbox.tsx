@@ -43,6 +43,7 @@ import {
   RiKey2Line,
   RiLockPasswordLine,
   RiMoneyDollarCircleLine,
+  RiMoreLine,
   RiProgress4Line,
   RiPushpinFill,
   RiPushpinLine,
@@ -2275,8 +2276,8 @@ export function TabCount({ count }: { count?: number }) {
       aria-hidden={count === undefined || undefined}
       data-slot="tab-count"
       className={cn(
-        "text-2xs grid size-5 shrink-0 place-items-center rounded-full border font-mono leading-none tabular-nums",
-        count === undefined && "border-transparent",
+        "text-2xs text-muted-foreground group-data-active/tab:bg-foreground/10 group-data-active/tab:text-foreground grid h-4 min-w-4 shrink-0 place-items-center rounded-full bg-foreground/5 px-1 font-mono leading-none tabular-nums",
+        count === undefined && "bg-transparent",
       )}
     >
       {count === undefined ? null : countLabel(count)}
@@ -2388,31 +2389,50 @@ function TabRow({
   const more = (MORE as readonly Tab[]).includes(tab) || tab === "preview"
   // Done reads muted once none of it is unread (shelfRow), in More's menu and on More while it shows
   const dim = "opacity-50 hover:opacity-100 focus-visible:opacity-100"
+  const Picked = tab === "preview" ? RiWindowLine : SHELF_ICONS[tab as Shelf]
   return (
     // the row is the Tabs' first child, never a last row, so its line always shows, over STICKY_HEADER's rule for a shut last row
     <div className={cn(STICKY_HEADER, OPEN_HEADER, "flex items-center gap-2 py-1.5 after:block!")}>
       {/* justify-start, so a row wider than the pane overflows to the right, where it scrolls, never off the left edge */}
       <TabsList className="min-w-0 justify-start overflow-x-auto">
-        {TABS.map((place) => (
-          <TabsTrigger key={place} value={place} className="flex-none text-xs">
-            {tabLabel(place)}
-            <TabCount count={counts[place]} />
-          </TabsTrigger>
-        ))}
+        {TABS.map((place) => {
+          const Icon = SHELF_ICONS[place]
+          // each tab is its icon and count, its name shown on the open tab alone and on hover for the rest
+          return (
+            <Hint key={place} content={tab === place ? null : tabLabel(place)} description={null}>
+              <TabsTrigger value={place} className={TAB}>
+                <Icon />
+                <span className={tab === place ? undefined : "sr-only"}>{tabLabel(place)}</span>
+                <TabCount count={counts[place]} />
+              </TabsTrigger>
+            </Hint>
+          )
+        })}
         <DropdownMenu>
-          {/* a tab that opens the menu, taking the picked shelf's value so it lights while that shows */}
-          <DropdownMenuTrigger
-            render={
-              <TabsTrigger
-                value={more ? tab : "more"}
-                className={cn("flex-none text-xs", tab === "done" && doneMuted && dim)}
-              />
-            }
-          >
-            {more ? tabLabel(tab) : "More"}
-            {more && <TabCount count={tab === "preview" ? undefined : counts[tab as Shelf]} />}
-            <RiArrowDownSLine data-icon="inline-end" />
-          </DropdownMenuTrigger>
+          <Hint content={more ? null : "More"} description={null}>
+            {/* a tab that opens the menu, taking the picked shelf's value so it lights while that shows */}
+            <DropdownMenuTrigger
+              render={
+                <TabsTrigger
+                  value={more ? tab : "more"}
+                  className={cn(TAB, tab === "done" && doneMuted && dim)}
+                />
+              }
+            >
+              {more ? (
+                <>
+                  <Picked />
+                  {tabLabel(tab)}
+                  <TabCount count={tab === "preview" ? undefined : counts[tab as Shelf]} />
+                </>
+              ) : (
+                <>
+                  <RiMoreLine />
+                  <span className="sr-only">More</span>
+                </>
+              )}
+            </DropdownMenuTrigger>
+          </Hint>
           <DropdownMenuContent align="end" className="w-auto">
             {MORE.map((place) => {
               const Icon = SHELF_ICONS[place]
@@ -2446,7 +2466,11 @@ function TabRow({
   )
 }
 
-// Each shelf's icon, in More's menu and on a tab with nothing on it.
+// One tab in the row: its words small, and the open one lit by its fill alone, with the stock shadow off
+const TAB =
+  "group/tab flex-none text-xs group-data-[variant=default]/tabs-list:data-active:shadow-none"
+
+// Each shelf's icon, on its tab, in More's menu and on a tab with nothing on it.
 const SHELF_ICONS: Record<Shelf, RemixiconComponentType> = {
   archived: RiArchive2Line,
   done: RiCheckDoubleLine,
