@@ -1,4 +1,4 @@
-// PreToolUse hook, acting for a factory session alone (role.ts): refuses a Bash command that signals processes chosen by name, pattern or port (pkill, killall, fuser -k, or kill in a call that searches with pgrep, pidof, lsof, ps or fuser, the words after run-slot.sh's -- read as the command), since a pattern matches the live dashboard and every worker's stack (31 Oct: a session ran pkill -f on its own watcher). It refuses a portless proxy stop with no port and a portless clean too, run by any launcher and behind portless's global flags, since each stops whichever proxy answers on 443, 80 or 1355. It refuses a kill of every process, a process group or its own group too (a pid operand of -1, a negative number or 0, as kill reads its words, xargs' input included), since one such call ends every session this user runs. A kill given a literal pid, $! or a pid file's contents passes, as does every search alone, `ps -p <pid>` and a proxy stop given `-p <port>`.
+// PreToolUse hook, acting for a factory session alone (role.ts): refuses a Bash command that signals processes chosen by name, pattern or port (pkill, killall, fuser -k, or kill in a call that searches with pgrep, pidof, lsof, ps or fuser, the words after run-slot.sh's -- and an ssh call's remote line each read as the command), since a pattern matches the live dashboard and every worker's stack (31 Oct: a session ran pkill -f on its own watcher). It refuses a portless proxy stop with no port and a portless clean too, run by any launcher and behind portless's global flags, since each stops whichever proxy answers on 443, 80 or 1355. It refuses a kill of every process, a process group or its own group too (a pid operand of -1, a negative number or 0, as kill reads its words, xargs' input included), since one such call ends every session this user runs. A kill given a literal pid, $! or a pid file's contents passes, as does every search alone, `ps -p <pid>` and a proxy stop given `-p <port>`.
 
 import { basename } from "node:path"
 
@@ -17,6 +17,7 @@ import {
   slotFilled,
   slotWords,
   spelledText,
+  sshCall,
   stdinOf,
   stdinPath,
   UNKNOWN,
@@ -164,6 +165,12 @@ const xargsWords = async (cmd: Command, args: Word[], xargs: Xargs, env: Env) =>
     : [...words, ...items]
 }
 
+// The line an ssh call runs on the other machine, lexed as its shell reads the words ssh joins with blanks; undefined for any other program or an ssh with no remote command
+const remoteLine = (parsed: Parameters<typeof sshCall>[0]) => {
+  const call = sshCall(parsed)
+  return call?.remote.length ? lex(call.remote.map((w) => w.value).join(" ")) : undefined
+}
+
 async function inspect(raw: string, readProcs: () => Table) {
   let table: Table | undefined
   const { tool_input: toolInput, tool_name: tool } = JSON.parse(raw) as {
@@ -203,6 +210,8 @@ async function inspect(raw: string, readProcs: () => Table) {
   const find: Visit = async (cmd, parsed, env) => {
     const slot = slotWords(parsed)
     if (slot?.length) return examine({ ...cmd, words: slot }, env, find, false)
+    const far = remoteLine(parsed)
+    if (far) return run(far, fresh(), find)
     if (isSearch(parsed.name, parsed.args)) search ??= parsed.name
     return undefined
   }
@@ -232,6 +241,9 @@ async function inspect(raw: string, readProcs: () => Table) {
       }
       return
     }
+    // ssh runs its remote line on the peer, whose own dashboard and stacks a name, pattern or port matches as here, so that line is read as a call of its own
+    const far = remoteLine(parsed)
+    if (far) return run(far, { ...fresh(), visitShells: true }, visit)
     const { args, first, name, xargs } = parsed
     // a command the shell builds from a value the reader cannot read may be any kill, in a call whose text names one
     if (parsed.unread && namesKill)
