@@ -845,6 +845,50 @@ describe("toWhatsApp", () => {
     expect(toWhatsApp("> [!NOTE] All green.")).toBe("Note: All green.")
   })
 
+  const ui = (spec: unknown) => `\`\`\`ui\n${JSON.stringify(spec)}\n\`\`\``
+
+  test("a ui block of 6 steps or fewer goes as one plain line per step", () => {
+    const steps = [
+      { label: "Red rows", status: "done" },
+      { label: "Fix", status: "working" },
+      { label: "Review", status: "waiting" },
+    ]
+    expect(toWhatsApp(`Plan:\n${ui({ steps, type: "steps" })}\nNext.`)).toBe(
+      "Plan:\nRed rows: done\nFix: working\nReview: waiting\nNext.",
+    )
+  })
+
+  test("a ui block of more than 6 steps goes as one line, its done count and the next step", () => {
+    const steps = ["A", "B", "C", "D", "E", "F", "G"].map((label, i) => ({
+      label,
+      status: i < 2 ? "done" : "waiting",
+    }))
+    expect(toWhatsApp(ui({ steps, type: "steps" }))).toBe("steps: 2 of 7 done, next: C")
+  })
+
+  test("a progress ui block goes as one line per entry, its eta when it has one", () => {
+    const items = [
+      { eta: "10 min", name: "Build", on: "compiling", percent: 40 },
+      { name: "Docs", on: "waiting on review", percent: 90 },
+    ]
+    expect(toWhatsApp(ui({ items, type: "progress" }))).toBe(
+      "Build 40%, compiling, eta 10 min\nDocs 90%, waiting on review",
+    )
+  })
+
+  test("a ui block that fails the schema goes as one line, never as its raw JSON", () => {
+    expect(toWhatsApp(`Status:\n${ui({ type: "chart" })}`)).toBe(
+      "Status:\nprogress is in the Inbox",
+    )
+    expect(toWhatsApp("```ui\nnot json\n```")).toBe("progress is in the Inbox")
+  })
+
+  test("every other fenced block goes as it is", () => {
+    const fenced =
+      '```ts\nconst a = **1**\n```\n```json\n{"type":"steps"}\n```\n```\n| a | b |\n```'
+    expect(toWhatsApp(fenced)).toBe(fenced)
+  })
+
   test("a card holding a table and a callout reaches the owner with neither as raw marks (#i910's shape)", async () => {
     const h = await withCards([
       card(
