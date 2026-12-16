@@ -12,7 +12,7 @@ Sessions run in bypass-permissions mode, yet some commands still prompt (`rm`, a
    Give a worker its title with `--title "<title>"`: plain words of up to 40 characters saying what it does, which the sidebar shows in place of its first ask; spawn.sh refuses a worker without one.
    Keep it to 32 characters, so `Review: ` before it still fits the roster's 40.
    A checker takes `Review: <worker's title>` or `Test: <worker's title>` from its worker's roster row by itself, so a checker's start needs no `--title` while its worker has one.
-   A runner's title is its own name: a new one whose roster row holds none takes it, as a probe takes `Probe: <name>`, so neither row shows its first ask, and it takes no `--title`.
+   A runner's title is its own name: a new one whose roster row holds none takes it, as a probe takes `Probe: <word>` for a `probe-<word>` name and `Probe of <its manager>` for an `<id>-probe`, so neither row shows its first ask, and it takes no `--title`.
    A lead or manager also starts under its `sessions.names` name (`builder`, `dispatcher`, `ops`, `planner` by default, the second dispatcher the dispatcher's with `-2`), an old name `sessions.aliases` maps to its kind, `optimizer`, or one the roster gives its kind, and a resume keeps whatever name the session has.
    A session started under an old name (`worker-brave-otter`, `reviewer-brave-otter`, `probe-sdk`) keeps it, and a checker spawned again for a PR takes the name it had (**rounds**).
    A session respawned after a restore takes the name of the session it replaces, since it starts fresh from a handoff rather than resumed.
@@ -286,11 +286,11 @@ A Monitor or watch script runs under zsh, which does not word-split `$list`: loo
 Run each measurement as its own background task, since a chained task signals only when the whole chain ends, and a stall in its first stage once stayed hidden for 41 minutes.
 A wait on an owner step starts with two checks: the step's card is open in the Inbox as an ask the owner can answer, and its precondition can come true (whatever writes the file or state it waits on is running).
 When either check fails, report it to your lead at once, since a dead waiter, one whose condition can never come true, waits for good: one sat about 3 hours on a file only a job that was off could write.
-Wait on CI with `playground ci-wait <pr>` as a background task, which polls the PR's head over REST every 5 minutes (the **github** rule's cap) until each check pr:merge needs whose workflow the repo has exists there and has concluded, then exits 0 when all passed and 1 when any failed,
+Wait on CI with `playground ci-wait <pr>` as a background task (`--repo <owner/name>` for a PR on another repo, such as a ZeroStarter PR, since it reads this repo by default), which polls the PR's head over REST every 5 minutes (the **github** rule's cap) until each check pr:merge needs whose workflow the repo has exists there and has concluded, then exits 0 when all passed and 1 when any failed,
 waiting afresh on a head that moves, since a hand-written loop once read a check GitHub had not yet created as done.
 A repo with no `auto-test` workflow waits on `Audit, Lint, and Build` alone, and one with neither exits 1.
 It exits 1 at once on a PR that conflicts with its base, naming the merge it needs, since GitHub starts no CI run on one and a reopen starts none either; merge the base into the branch and push.
-Before you report CI green, read the check-runs at the head sha once in the foreground (`gh api repos/<repo>/commits/<head sha>/check-runs`).
+Before you report CI green, read the check-runs at the head sha once in the foreground (`gh api --paginate 'repos/<repo>/commits/<head sha>/check-runs?per_page=100'`, matched by `.app.slug`, since a head with the full suite has more than the 30 runs one page holds).
 A background or Monitor event alone is not a green.
 Done when every wait ends on a signal, each background task holds one measurement, every wait on an owner step has its open card and a precondition that can come true, every CI green you report was read in the foreground at the head, and every gap you name is checked against the sleep log.
 

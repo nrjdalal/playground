@@ -114,7 +114,7 @@ A held run is no failure: an audit of canary's runs over 25 hours on 31 Oct and 
   ```bash
   sha=$(gh api "repos/<owner>/<repo>/pulls?head=<owner>:canary&base=main&state=open" --jq '.[0].head.sha // empty')
   [ -n "$sha" ] || sha=$(gh api "repos/<owner>/<repo>/pulls?head=<owner>:canary&base=main&state=closed&per_page=100" --jq 'map(select(.merged_at)) | max_by(.merged_at) | .head.sha')
-  gh api "repos/<owner>/<repo>/commits/$sha/check-runs" --jq '.check_runs[] | [.name, .conclusion] | @tsv'
+  gh api --paginate "repos/<owner>/<repo>/commits/$sha/check-runs?per_page=100" --jq '.check_runs[] | [.app.slug, .name, .conclusion] | @tsv'
   ```
 
 - **A past window**: keep each red run with at least one job, then read its failing step with `gh run view <id> --log-failed`; `gh api --allow-escape-sequences repos/<owner>/<repo>/actions/jobs/<job id>/logs` reads a job's whole log, where `--log-failed` cuts it.

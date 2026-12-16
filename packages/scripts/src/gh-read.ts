@@ -8,15 +8,22 @@ export const GH_TIMEOUT_MS = 10_000
 export const GH_HANGS = "gh hangs: keyring locked"
 export const KEYRING_LOCKED = "sign in at the desktop to unlock the keyring"
 export const ghTimedOut = (ms: number): string => `gh timed out after ${ms / 1000} s`
-// The gh-auth beat probes each minute while gh fails, its result at most about 95 s old with a probe of up to 15 s (10 s gh, 5 s curl) and a cycle's 20 s lag, so an older one means the beat has stopped, and reads go back to gh rather than freeze while gh may be fine.
-export const GH_STALE_MS = 2 * 60_000
+// The gh-auth beat rewrites its result each minute while gh fails, so a failed one older than this means ops-tick has stopped, and reads go back to gh rather than freeze while gh may be fine: 15 minutes, since the nightly clean stalls ops-tick 5 to 10.
+export const GH_STALE_MS = 15 * 60_000
 
-// The gh-auth beat's last probe: when, whether gh read, why not, and the Inbox alert it posted while it failed.
-export type GhAuth = { at: string; by?: string; id?: string; ok: boolean; reason?: string }
+// The gh-auth beat's last result: when, whether gh read, why not, the Inbox alert it posted while it failed, and when it last ran gh while it failed (a beat that waits on a locked keyring writes at, not probed).
+export type GhAuth = {
+  at: string
+  by?: string
+  id?: string
+  ok: boolean
+  probed?: string
+  reason?: string
+}
 
 export const ghAuthPath = (data = dataDir()): string => join(data, "ops", "tick", "gh-auth.json")
 
-// Why gh fails, from the beat's last result while it reads failed and is fresh, else null, so no caller floods a broken gh.
+// Why gh fails, from the beat's last result while it reads failed and is fresh, else null, so no caller floods a broken gh; it stays fresh on a locked keyring with no desktop, where the beat starts no gh and rewrites its result each minute, probing again once a desktop session is up, after a boot, or 6 hours on.
 export const ghDown = (path = ghAuthPath(), now = Date.now()): string | null => {
   try {
     const last = JSON.parse(readFileSync(path, "utf8")) as Partial<GhAuth>
