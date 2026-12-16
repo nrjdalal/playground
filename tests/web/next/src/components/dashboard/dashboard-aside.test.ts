@@ -44,14 +44,14 @@ describe("the aside window on every dashboard page", () => {
   })
 
   // the Inbox, Changelog and Documents alone: the bar as DashboardAside builds it, from the default app squares
-  test("holds the Inbox, Playground's chat, Changelog, Pages and Apps, and no parked app or Pull requests", () => {
+  test("holds the Inbox, Playground's chat, Changelog, WhatsApp, Pages and Apps, and no parked app or Pull requests", () => {
     const bar = (selected: typeof dispatcher | typeof worker) =>
       asideTabs(
         asideView("/dashboard", selected, "dispatcher"),
         shownApps(dashboardApps(), { hidden: [], order: [] }).map((app) => app.id),
       )
-    expect(bar(worker)).toEqual(["inbox", "chat", "changelog", "pages", "apps"])
-    expect(bar(dispatcher)).toEqual(["inbox", "changelog", "pages", "apps"])
+    expect(bar(worker)).toEqual(["inbox", "chat", "changelog", "whatsapp", "pages", "apps"])
+    expect(bar(dispatcher)).toEqual(["inbox", "changelog", "whatsapp", "pages", "apps"])
   })
 
   test("holds the Inbox and Pages on your chat, which is Playground's chat itself, Pull requests off the bar", () => {

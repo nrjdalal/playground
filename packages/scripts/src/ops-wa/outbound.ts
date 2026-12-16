@@ -1,10 +1,9 @@
 import { lstat, realpath } from "node:fs/promises"
-import { basename, extname, join, sep } from "node:path"
+import { basename, extname, sep } from "node:path"
 
 import type { AnyMessageContent, proto } from "baileys"
 
-// The one folder wa send takes a file from, beside the media folder and outside whatsapp/, so a file goes over WhatsApp only once a session has put it there (ADR 0036).
-export const outboxDir = (data: string) => join(data, "wa", "outbox")
+export { outboxDir } from "./folders"
 
 type Kind = "audio" | "document" | "image" | "video"
 // Each file type wa send takes, by its extension, and the mime WhatsApp is told; a text document is read for a token shape as a body is, and any other type is refused.
