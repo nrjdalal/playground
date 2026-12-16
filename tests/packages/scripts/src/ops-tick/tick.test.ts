@@ -364,6 +364,19 @@ describe("tick", () => {
     expect(JSON.parse(inputs[0]!).preview.text).toContain("[System page](/dashboard/system)")
   })
 
+  test("a young process and the scan's own ps stay off the load line", async () => {
+    const { ctx, sent } = fake(scratch(), at(13, 18), {
+      "vm.loadavg": "{ 2.10 16.50 4.00 }",
+      "pcpu=": [
+        "    2  600.0  9999 cargo",
+        "    1  200.0  8888 ps",
+        "  1500  300.0  4242 bun",
+      ].join("\n"),
+    })
+    await beat("tick").run(ctx)
+    expect(sent).toEqual([{ text: "load5 16.5: bun pid 4242: 300% CPU", to: "builder" }])
+  })
+
   test("an Inbox alert that fails to post is named to the builder, and its line still goes", async () => {
     const { ctx, sent } = fake(scratch(), at(13, 3), {
       ...QUIET_LOAD,
