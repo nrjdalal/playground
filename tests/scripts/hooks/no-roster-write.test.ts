@@ -196,6 +196,14 @@ describe("a glob's character class and an unread tail after a guarded name", () 
     "mv a ~/.playground/roster[[:punct:]]json",
     "rm ~/.playground/[[:lower:]]oster.json",
     "tee ~/.playground/ops/tick/[[:lower:]]nused-approvals.jsonl",
+    "tee ~/.playground/[![:punct:]]oster.json",
+    "tee ~/.playground/[^[:punct:]]oster.json",
+    "tee ~/.playground/[![:cntrl:]]oster.json",
+    "tee ~/.playground/[![:foo:]]oster.json",
+    "tee ~/.playground/[![.space.]]oster.json",
+    "tee ~/.playground/roster.jso[![:punct:]]",
+    "tee ~/.play[![:punct:]]round/roster.json",
+    "find ~/.playground -name '[![:punct:]]oster.json' -delete",
   ])("refuses %s", async (command) => {
     expect(await bash(command)).toContain("no-roster-write hook refuses")
   })
@@ -203,6 +211,7 @@ describe("a glob's character class and an unread tail after a guarded name", () 
   test.each([
     'tee "$UNSET"/[[:lower:]]oster.json',
     'tee "$UNSET"/roster.jso[[:alpha:]]',
+    'tee "$UNSET"/[![:punct:]]oster.json',
     'tee "$UNSET"/roster.json"$EMPTY"',
     'echo x > "$UNSET/roster.json$EMPTY"',
     'echo x >> "$UNSET/roster.json${EMPTY}"',
@@ -219,6 +228,7 @@ describe("a glob's character class and an unread tail after a guarded name", () 
 
   test.each([
     "tee ~/.playground/[[:digit:]]oster.json",
+    "tee ~/.playground/[![:lower:]]oster.json",
     'tee "$UNSET"/[[:digit:]]oster.json',
     "tee ~/.playground/roster.json.bak",
     'echo x > "$UNSET/roster.json.bak"',

@@ -105,6 +105,20 @@ describe("a command built from a value the reader cannot read, in a call that na
   })
 })
 
+describe("a program word whose bracket class the glob reader cannot spell", () => {
+  // such a bracket matches any one character, negated or not, so the word may spell a kill
+  test.each(["/usr/bin/[![:punct:]]kill -f watcher", "/usr/bin/[![:foo:]]kill -f watcher"])(
+    "%s is refused",
+    async (command) => {
+      expect(await bash(command)).toContain("no-kill-by-name hook refuses")
+    },
+  )
+
+  test("a class that cannot spell one runs", async () => {
+    expect(await bash("/usr/bin/[[:digit:]]kill -f watcher")).toBeUndefined()
+  })
+})
+
 // A made-up process table: the hook (100) under its shell (90) under the session's claude (80), which runs in the pane's group (70); a Bash call's shell (4000) under that claude leads its own group, and its child 4567 leads another; another session's claude (81) has a child group 5000; group 6000's leader has exited, leaving 6001
 const TABLE = new Map<number, Proc>([
   [70, { comm: "-zsh", pgid: 70, ppid: 1 }],

@@ -405,15 +405,15 @@ async function judgeBash(
       inOwnFolder(at)
     )
   }
-  // A word unread in a write position (a redirect's target, a placer's destination, a writer's operand, sort's -o) may write the roster when it may be built toward it (builtToward) and the text after its last expansion may end its path; an unread operand of any other program runs.
   // The fix a refusal of an unread folder before the guarded file's name carries, set by the writes call that refuses
   let fix = ""
-  // Whether the path after a word's last unread part, as the shell makes it, ends in the guarded file's own name, so the unread folder before it may hold the data folder at run time
+  // Whether the path after a word's last unread part but those that end it, as the shell makes it, ends in the guarded file's own name, so the unread folder before it may hold the data folder at run time
   const endsInFile = (typed: Word) =>
     afterUnread(typed.value).some((after) => {
       const name = after.slice(after.lastIndexOf("/") + 1)
       return typed.glob ? shellGlob(name).match(base) : name === base
     })
+  // A word unread in a write position (a redirect's target, a placer's destination, a writer's operand, sort's -o) may write the roster when it may be built toward it (builtToward) and the text after its last expansion may end its path; an unread operand of any other program runs.
   const writes = (typed: Word, at: Env, position = false) => {
     fix = ""
     const paths = pathsOf(typed, at)
