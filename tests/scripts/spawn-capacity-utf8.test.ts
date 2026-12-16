@@ -26,7 +26,9 @@ test("a line in this machine's capacity.jsonl that is not UTF-8 is skipped, and 
   const r = await spawn(worker, [], {}, undefined, undefined, (home) =>
     writeFileSync(join(home, ".playground", "ops", "capacity.jsonl"), withBadLine()),
   )
-  expect(r.err).toContain(`the load gate holds it: max(load1, load5) is 2.00 ${counted}`)
+  expect(r.err).toContain(
+    `the load gate holds it: max(load1, load5) is 2.00 (load1 1.00, load5 2.00) ${counted}`,
+  )
 })
 
 test("a line in a peer's capacity.jsonl that is not UTF-8 is skipped, and every good row still counts", async () => {
@@ -34,7 +36,9 @@ test("a line in a peer's capacity.jsonl that is not UTF-8 is skipped, and every 
   writeFileSync(join(peer, "capacity.jsonl"), withBadLine())
   try {
     const r = await spawn(worker, [], { SETTINGS_JSON: JSON.stringify({ "slots.peers": [peer] }) })
-    expect(r.err).toContain(`the load gate holds it: max(load1, load5) is 2.00 ${counted}`)
+    expect(r.err).toContain(
+      `the load gate holds it: max(load1, load5) is 2.00 (load1 1.00, load5 2.00) ${counted}`,
+    )
   } finally {
     rmSync(peer, { force: true, recursive: true })
   }

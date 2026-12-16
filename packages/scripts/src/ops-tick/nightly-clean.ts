@@ -1,7 +1,7 @@
-import { existsSync, lstatSync, readdirSync, readFileSync, statfsSync } from "node:fs"
+import { existsSync, lstatSync, readdirSync, readFileSync, realpathSync, statfsSync } from "node:fs"
 import { appendFile, lstat, mkdir, readdir, realpath, unlink } from "node:fs/promises"
 import { homedir } from "node:os"
-import { basename, dirname, join } from "node:path"
+import { basename, dirname, join, resolve } from "node:path"
 
 import { configDirOf } from "@packages/env/data-dir"
 import {
@@ -30,7 +30,7 @@ import type { Context } from "./tick"
 import { aged, linesOf, livePlaces, type Machine, unusedEverywhere } from "./unused"
 import { APPROVALS, approvalsOf, cardNight, type CardState, type Kept } from "./unused-card"
 
-// ops-tick's nightly-clean beat: what no merge's cleanup reaches, in order: stale worktrees (trashed, each restorable), the orphans of factory scripts whose worktree is gone and of test runs whose sandbox is gone (ended by their own pid, orphans.ts), every other repo's stale worktrees (git worktree remove, its branch kept, a tree with no PR once its commits no remote holds are archived), the scratch and scratchpad folders and loose scratch files of sessions that are gone or closed over 7 days ago (trashed, each restorable), branches (each not useful kept in a git bundle in the trash first, each other unmerged head archived as a tag first), worktree containers and Docker's dangling images and build cache, the turbo cache over 2 days old, each invitee rehearsal's marked folder over a day old (ship:rehearsal's backstop for a rehearsal that died before its clear), then each machine's unused space, listed (unused.ts) and removed only as an approval from Ops or a dispatcher on that night's list names it, the list sent to ops as one outbox line and never to the owner's Inbox (unused-card.ts); then one log line with the free disk before and after and each machine's unused total, which the System page also shows, and one outbox line to ops naming each removal and each machine's unused items. The list is its one decision: each container or volume no rule removes is kept and named as kept.
+// ops-tick's nightly-clean beat: what no merge's cleanup reaches, in order: stale worktrees (trashed, each restorable), the orphans of factory scripts whose worktree is gone and of test runs whose sandbox is gone (ended by their own pid, orphans.ts), every other repo's stale worktrees (git worktree remove, its branch kept, a tree with no PR once its commits no remote holds are archived), the scratch and scratchpad folders and loose scratch files of sessions that are gone or closed over 7 days ago (trashed, each restorable), branches (each not useful kept in a git bundle in the trash first, each other unmerged head archived as a tag first), worktree containers and Docker's dangling images and build cache, the turbo cache over 2 days old, each invitee rehearsal's marked folder over a day old (ship:rehearsal's backstop for a rehearsal that died before its clear), then each machine's unused space, listed (unused.ts) and removed only as an approval from Ops or a dispatcher on that night's list names it, the list sent to ops as one outbox line and never to the owner's Inbox (unused-card.ts); then one log line with the free disk before and after and each machine's unused total, which the System page also shows, and one outbox line to ops naming each keep first, then each removal and each machine's unused items. The list is its one decision: each container or volume no rule removes is kept and named as kept.
 
 const GB = 1024 ** 3
 // How long an ended row keeps its scratch/ and scratchpad/ folders after its newest closes/<name> record, whatever its endReason, since a resume can bring it back.
@@ -98,6 +98,24 @@ export const worktreesIn = (porcelain: string, main: string): Worktree[] =>
     if (!path || dirname(path) !== join(main, ".claude", "worktrees")) return []
     return [{ branch: /^branch refs\/heads\/(.+)$/m.exec(block)?.[1] ?? null, path }]
   })
+
+// The checkouts of other repos directly in <main>/.claude/worktrees, which git worktree list never names: a clone (its own .git folder) or a linked worktree whose .git file names a gitdir outside <main>/.git; linked ones first, so each goes before the clone it uses.
+export const foreignWorktrees = (main: string): string[] => {
+  const dir = join(main, ".claude", "worktrees")
+  if (!existsSync(dir)) return []
+  const own = [join(main, ".git"), join(realpathSync(main), ".git")]
+  const found = readdirSync(dir, { withFileTypes: true }).flatMap((e) => {
+    if (!e.isDirectory()) return []
+    const path = join(dir, e.name)
+    const git = lstatSync(join(path, ".git"), { throwIfNoEntry: false })
+    if (git?.isDirectory()) return [{ linked: false, path }]
+    if (!git?.isFile()) return []
+    const gitdir = /^gitdir: (.+)$/m.exec(readFileSync(join(path, ".git"), "utf8"))?.[1]?.trim()
+    const at = gitdir && resolve(path, gitdir)
+    return at && !own.some((o) => at.startsWith(`${o}/`)) ? [{ linked: true, path }] : []
+  })
+  return [...found.filter((f) => f.linked), ...found.filter((f) => !f.linked)].map((f) => f.path)
+}
 
 // Pure: the PR number a review-<n>, test-<n> or test-<n>-before clone's folder names, else undefined.
 const cloneOf = (path: string): number | undefined => {
@@ -368,8 +386,8 @@ export const discardable = (line: string): boolean =>
 const cliOf = (ctx: Context): string =>
   join(ctx.repo, "packages", "scripts", "src", "playground", "cli.ts")
 
-// A worktree's trash move under the owner's standing approval, the nightly cleanup acting on its own: playground rm --worktree --discard with the fixed reason nightly-clean, no delete decision asked, the id it prints the one playground rm --restore brings back.
-const trashWorktree = (ctx: Context, path: string) =>
+// A worktree's trash move, the nightly cleanup acting on its own: playground rm --worktree with the fixed reason nightly-clean, and --discard under the owner's standing approval only where discard says so, no delete decision asked, the id it prints the one playground rm --restore brings back.
+const trashWorktree = (ctx: Context, path: string, discard: boolean) =>
   ctx.run([
     "bun",
     "--no-env-file",
@@ -377,7 +395,7 @@ const trashWorktree = (ctx: Context, path: string) =>
     "rm",
     "--worktree",
     path,
-    "--discard",
+    ...(discard ? ["--discard"] : []),
     "--reason",
     "nightly-clean",
   ])
@@ -471,6 +489,20 @@ export const nightlyClean =
         }
         return true
       }
+      // One rm trash move, retried past rm's cap within the wait bound, each move that lands counted for the pace.
+      const capMove = async (path: string, discard: boolean) => {
+        let moved = await trashWorktree(ctx, path, discard)
+        if (moved.code === 0) moves.push(deps.now())
+        let capped = moved.code !== 0 && RM_CAP.test(moved.out)
+        while (capped && waited + CAP_WAIT_MS <= CAP_WAIT_BOUND_MS) {
+          await deps.sleep(CAP_WAIT_MS)
+          waited += CAP_WAIT_MS
+          moved = await trashWorktree(ctx, path, discard)
+          if (moved.code === 0) moves.push(deps.now())
+          capped = moved.code !== 0 && RM_CAP.test(moved.out)
+        }
+        return { capped, moved }
+      }
       for (const w of staleWorktrees(worktrees, prs)) {
         if (!(await paced())) {
           left(w.path)
@@ -484,16 +516,7 @@ export const nightlyClean =
         if (line.startsWith("removed ")) moves.push(deps.now())
         if (!discardable(line)) continue
         // The owner's standing approval: trashed with no decision, the 7-day trash holds it and playground rm --restore brings it back. The pace above this loop covers the rm this iteration reaches: no move lands between the two calls, since a removed line is not discardable, so one paced verdict per iteration is the whole contract.
-        let moved = await trashWorktree(ctx, w.path)
-        if (moved.code === 0) moves.push(deps.now())
-        let capped = moved.code !== 0 && RM_CAP.test(moved.out)
-        while (capped && waited + CAP_WAIT_MS <= CAP_WAIT_BOUND_MS) {
-          await deps.sleep(CAP_WAIT_MS)
-          waited += CAP_WAIT_MS
-          moved = await trashWorktree(ctx, w.path)
-          if (moved.code === 0) moves.push(deps.now())
-          capped = moved.code !== 0 && RM_CAP.test(moved.out)
-        }
+        const { capped, moved } = await capMove(w.path, true)
         const id = trashIdOf(moved.out)
         if (moved.code === 0 && id) {
           out.push(`trashed ${w.path} as ${id}, restorable with playground rm --restore ${id}`)
@@ -502,6 +525,83 @@ export const nightlyClean =
         else {
           out.push(`kept ${w.path}: its trash move failed: ${lines(moved.out).at(-1) ?? ""}`)
           kept.push(`worktree ${w.path} kept: its trash move failed`)
+        }
+      }
+      // Other repos' checkouts in Playground's own .claude/worktrees, which git worktree list never names: one a live roster row's text names, one on no branch, on its repo's default branch or with no origin, or one with no PR, an open PR, PRs gh could not read or a HEAD not at or behind its PR's head (merge-base exits 1 past it, 128 when the PR's head is not in the checkout) stays, named, and every one stays while the roster cannot be read; the rest go through plain playground rm --worktree, never --discard, so rm's own holds (a clone its linked worktrees use, work not landed, a dirty tree) keep each, named.
+      const foreign = foreignWorktrees(main)
+      const roster = foreign.length
+        ? await readRoster(data, (row) => row?.status !== "ended")
+        : null
+      const byOrigin = new Map<string, { branch: string; path: string }[]>()
+      const keep = new Map<string, string>()
+      const read = async (path: string, args: string[]) => {
+        const ran = await ctx.run(["git", "-C", path, ...args])
+        return ran.code === 0 ? ran.out.trim() : ""
+      }
+      for (const path of foreign) {
+        if (roster === null) keep.set(path, "the roster could not be read")
+        else if (roster.texts.some((t) => t.includes(path))) keep.set(path, "the roster names it")
+        if (keep.has(path)) continue
+        const branch = await read(path, ["symbolic-ref", "--quiet", "--short", "HEAD"])
+        const origin = await read(path, ["remote", "get-url", "origin"])
+        const trunk = await read(path, [
+          "symbolic-ref",
+          "--quiet",
+          "--short",
+          "refs/remotes/origin/HEAD",
+        ])
+        if (!branch) keep.set(path, "it is on no branch")
+        else if (!origin) keep.set(path, "it has no origin")
+        else if (trunk === `origin/${branch}`) keep.set(path, "it is on its repo's default branch")
+        else byOrigin.set(origin, [...(byOrigin.get(origin) ?? []), { branch, path }])
+      }
+      for (const trees of byOrigin.values()) {
+        const prs = await deps.prs(
+          ctx,
+          trees.map((t) => t.branch),
+          [],
+          trees[0]!.path,
+        )
+        for (const t of trees) {
+          const pr = prs?.byBranch.get(t.branch)
+          if (!prs) keep.set(t.path, "its PRs could not be read")
+          else if (!pr) keep.set(t.path, "it has no PR")
+          else if (pr.state === "OPEN") keep.set(t.path, "its PR is open")
+          else if (
+            (
+              await ctx.run([
+                "git",
+                "-C",
+                t.path,
+                "merge-base",
+                "--is-ancestor",
+                "HEAD",
+                pr.headRefOid,
+              ])
+            ).code !== 0
+          )
+            keep.set(t.path, "its HEAD is not at or behind its PR's head")
+        }
+      }
+      for (const path of foreign) {
+        const why = keep.get(path)
+        if (why) {
+          kept.push(`worktree ${path} kept: ${why}`)
+          continue
+        }
+        if (!(await paced())) {
+          left(path)
+          continue
+        }
+        const { capped, moved } = await capMove(path, false)
+        const id = trashIdOf(moved.out)
+        if (moved.code === 0 && id) {
+          out.push(`trashed ${path} as ${id}, restorable with playground rm --restore ${id}`)
+          removed.push(`worktree ${path} as trash ${id} (playground rm --restore ${id})`)
+        } else if (capped) left(path)
+        else {
+          out.push(`kept ${path}: ${lines(moved.out).at(-1) ?? ""}`)
+          kept.push(`worktree ${path} kept: ${lines(moved.out).at(-1) ?? ""}`)
         }
       }
       return out.length ? out.join("; ") : "none stale"
@@ -608,7 +708,7 @@ export const nightlyClean =
       }
       return out.join("; ")
     })
-    // Each folder, and each loose <id>-* file, in the data folder's scratch/, and each folder in its scratchpad/ but archive/ (the worktree step's), whose session is gone: no live session, no roster row whose status is not ended and no ended row closed under CLOSE_KEEP_MS ago (closedLately, whatever its endReason) shares its leading id, and a file with no <id>- lead stays. It goes to the trash whole through quarantine, a scratch/ entry by its gone option, past the 5,000-file tripwire and the 2 GB cap, and a scratchpad/ folder by its ended option, past the tripwire alone, so the rest of the data folder stays protected and playground rm --restore brings it back. A kept closed session's scratchpad loses its clones' node_modules and web/next/.next, which an install or a build rebuilds, and keeps their source for the resume.
+    // Each folder, and each loose <id>-* file, in the data folder's scratch/, and each folder in its scratchpad/ but archive/ (the worktree step's), whose session is gone: no live session, no roster row whose status is not ended and no ended row closed under CLOSE_KEEP_MS ago (closedLately, whatever its endReason) shares its leading id, and a file with no <id>- lead stays. It goes to the trash whole through quarantine, a scratch/ entry by its gone option, past the 5,000-file tripwire and the 2 GB cap, and a scratchpad/ folder by its ended option, past the tripwire alone, so the rest of the data folder stays protected and playground rm --restore brings it back. A kept closed session's scratchpad loses its clones' node_modules and web/next/.next, which an install or a build rebuilds, and keeps their source for the resume; each kept entry is counted in the step's log line, and one whose strip removed something or failed is named too.
     await step("gone sessions", async () => {
       const now = ctx.now.getTime()
       // a row whose status is ended holds no folder, but one closed lately, which a resume can bring back
@@ -622,6 +722,7 @@ export const nightlyClean =
       const live = new Set((await deps.live()).map(idOf))
       let gone = 0
       let read = 0
+      let recent = 0
       for (const folder of ["scratch", "scratchpad"] as const) {
         const dir = join(data, folder)
         const entries = await readdir(dir, { withFileTypes: true }).catch(() => null)
@@ -656,6 +757,8 @@ export const nightlyClean =
               } catch (error) {
                 why(clone, error)
               }
+            recent++
+            if (!stripped.length && !unstripped.length) continue
             kept.push(
               `${folder} ${path} kept: a roster row closed under 7 days ago names it, so a resume finds it${stripped.length ? `; removed what an install or a build rebuilds: ${stripped.join(", ")}` : ""}${unstripped.length ? `; could not strip ${unstripped.join(", ")}` : ""}`,
             )
@@ -681,7 +784,9 @@ export const nightlyClean =
           }
         }
       }
-      return read ? `trashed ${gone}` : "none: the data folder holds no folder of theirs"
+      return read
+        ? `trashed ${gone}, kept ${recent} closed under 7 days ago`
+        : "none: the data folder holds no folder of theirs"
     })
     await step("branches", async () => {
       if (!prs) return "GitHub unreadable, none read"
@@ -951,7 +1056,7 @@ export const nightlyClean =
       Date.parse(state.at ?? "") || ctx.now.getTime() - 86_400_000,
     )
     said.push(`trash: ${purged} batches purged since the last run`)
-    const named = [...removed, ...kept]
+    const named = [...kept, ...removed]
     if (named.length || unused.length)
       await ctx.send(
         "ops",

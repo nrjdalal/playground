@@ -12,7 +12,7 @@ Sessions run in bypass-permissions mode, yet some commands still prompt (`rm`, a
    Give a worker its title with `--title "<title>"`: plain words of up to 40 characters saying what it does, which the sidebar shows in place of its first ask; spawn.sh refuses a worker without one.
    Keep it to 32 characters, so `Review: ` before it still fits the roster's 40.
    A checker takes `Review: <worker's title>` or `Test: <worker's title>` from its worker's roster row by itself, so a checker's start needs no `--title` while its worker has one.
-   A runner's title is its own name: a new one whose roster row holds none takes it, as a probe takes `Probe: <name>`, so neither row shows its first ask, and it takes no `--title`.
+   A runner's title is its own name: a new one whose roster row holds none takes it, as a probe takes `Probe: <word>` for a `probe-<word>` name and `Probe of <its manager>` for an `<id>-probe`, so neither row shows its first ask, and it takes no `--title`.
    A lead or manager also starts under its `sessions.names` name (`builder`, `dispatcher`, `ops`, `planner` by default, the second dispatcher the dispatcher's with `-2`), an old name `sessions.aliases` maps to its kind, `optimizer`, or one the roster gives its kind, and a resume keeps whatever name the session has.
    A session started under an old name (`worker-brave-otter`, `reviewer-brave-otter`, `probe-sdk`) keeps it, and a checker spawned again for a PR takes the name it had (**rounds**).
    A session respawned after a restore takes the name of the session it replaces, since it starts fresh from a handoff rather than resumed.
@@ -32,15 +32,17 @@ Sessions run in bypass-permissions mode, yet some commands still prompt (`rm`, a
    Read [SPAWN.md](SPAWN.md) for the command of the mode you start (a worker, a runner, a checker's or probe's column, a manager) and for each flag you pass,
    and before you act on a refusal: it holds the capacity gate, the launch line with its model and effort, the resume, `--account`, `--backend glm`, `--backend local`, `--runtime herdr` with `spawn.sh restore`, `--check`, `--sandbox`, and the role and settings every launch carries.
    Before a building worker's start, its lead makes its worktree, `<main checkout>/.claude/worktrees/<branch>` on a new branch from `origin/canary`, gives it an `.env` by the `dev` skill's Start, a no-stack chore's included, and starts the worker with `--in` that worktree.
-   spawn.sh refuses a building worker whose folder is the main checkout, or a worktree there with no `.env`, and its refusal prints the commands that make both; a worker that only reads starts with `--reads-only` wherever it is.
+   spawn.sh refuses a building worker whose folder is the main checkout, or any folder under its `.claude/worktrees/` with no `.env`, another repo's clone included, and its refusal prints the commands that make both;
+   a worker on another repo's clone starts `--in` a Playground worktree beside the clone ([SPAWN.md](SPAWN.md#modes)), and a worker that only reads starts with `--reads-only` wherever it is.
    Done when the worktree is on its branch and holds an `.env`.
-   A worker moved to another worktree is paused, closed, then started again under its name with `spawn.sh worker <name> <brief> --in <worktree>`, since a message leaves its next resume in its old folder; spawn.sh refuses a building worker's resume in a worktree of the main checkout whose branch is not the one its roster row names, naming the fresh start.
+   A worker moved to another worktree is paused, closed, then started again under its name with `spawn.sh worker <name> <brief> --in <worktree>`, since a message leaves its next resume in its old folder, and its own `claude` process keeps working in the folder it started in, so `playground rm` refuses that worktree as held by its pid until the fresh start;
+   spawn.sh refuses a building worker's resume in a worktree of the main checkout whose branch is not the one its roster row names, naming the fresh start.
    A background loop around spawn.sh retries only a gate's refusal (load, memory, slots, capacity), which time clears, and stops on any other, such as a `--title` over 40 characters.
    Done when spawn.sh has printed herdr's `herdr pane <id> workspace <id>` line for the session, or a refusal you have acted on by its gate's section in SPAWN.md.
 
 3. Brief it with `SendMessage` once `ListAgents` lists the name, writing the brief with writing-for-agents loaded (SKILL.md's **writing** rule).
    The brief carries its name and role, who it reports to, the task (for a bundle, its items and its test area, the pages and files it touches, and each `.agents/dashboard/<topic>.md` its item touches, since AGENTS.md holds only their pointers and ALWAYS lines),
-   the words the task came from quoted verbatim, the done criterion (the **gate** for a PR; a worker marks its PR ready at 5/5, and the merge path marks a green draft ready itself), "load the playbook skill",
+   the words the task came from quoted verbatim, the done criterion (the **gate** for a PR; a worker marks its PR ready at 5/5 through `bun run pr:ready <n>`, and the merge path marks a green draft ready itself), "load the playbook skill",
    an ETA with its first reply (**eta**) that counts the touched-green run (below) in each push's time: about 6 to 14 min for a code head and 3 to 7 min for a docs-only one (measured),
    for a GLM worker's brief that it paste the raw `date -u +%FT%TZ` output into every report, beside the ETA it computes from it, since brief-rush never reaches the GLM lane,
    and that it runs only commands that need no approval: one plain command per call, no `sh -c` or `bash -c` wrapper, no `rm`, no `cd` (absolute paths, `git -C` and `bun run --cwd` instead: inscope's zsh hook runs 1Password's `op` on every `cd` and new shell, prompting the owner's fingerprint)
@@ -284,9 +286,11 @@ A Monitor or watch script runs under zsh, which does not word-split `$list`: loo
 Run each measurement as its own background task, since a chained task signals only when the whole chain ends, and a stall in its first stage once stayed hidden for 41 minutes.
 A wait on an owner step starts with two checks: the step's card is open in the Inbox as an ask the owner can answer, and its precondition can come true (whatever writes the file or state it waits on is running).
 When either check fails, report it to your lead at once, since a dead waiter, one whose condition can never come true, waits for good: one sat about 3 hours on a file only a job that was off could write.
-Wait on CI with `playground ci-wait <pr>` as a background task, which polls the PR's head over REST every 5 minutes (the **github** rule's cap) until each check pr:merge needs exists there and has concluded, then exits 0 when all passed and 1 when any failed, waiting afresh on a head that moves, since a hand-written loop once read a check GitHub had not yet created as done.
+Wait on CI with `playground ci-wait <pr>` as a background task (`--repo <owner/name>` for a PR on another repo, such as a ZeroStarter PR, since it reads this repo by default), which polls the PR's head over REST every 5 minutes (the **github** rule's cap) until each check pr:merge needs whose workflow the repo has exists there and has concluded, then exits 0 when all passed and 1 when any failed,
+waiting afresh on a head that moves, since a hand-written loop once read a check GitHub had not yet created as done.
+A repo with no `auto-test` workflow waits on `Audit, Lint, and Build` alone, and one with neither exits 1.
 It exits 1 at once on a PR that conflicts with its base, naming the merge it needs, since GitHub starts no CI run on one and a reopen starts none either; merge the base into the branch and push.
-Before you report CI green, read the check-runs at the head sha once in the foreground (`gh api repos/<repo>/commits/<head sha>/check-runs`).
+Before you report CI green, read the check-runs at the head sha once in the foreground (`gh api --paginate 'repos/<repo>/commits/<head sha>/check-runs?per_page=100'`, matched by `.app.slug`, since a head with the full suite has more than the 30 runs one page holds).
 A background or Monitor event alone is not a green.
 Done when every wait ends on a signal, each background task holds one measurement, every wait on an owner step has its open card and a precondition that can come true, every CI green you report was read in the foreground at the head, and every gap you name is checked against the sleep log.
 
@@ -328,6 +332,7 @@ A finished worker, reviewer or tester ends automatically (`scripts/ops/optimizer
   A worktree in a `.claude/worktrees` folder, a Playground one or another repo's, that a live session or a clone holds stays, where a hold by the merged PR's number alone, from the worker still merging it, does not count while the worktree sits at or behind that PR's head, or clean at a commit its base holds, as a `test-<pr>-before` clone made before the PR's last head does,
   nor does a row naming it by its branch or its own PR's number once that PR has merged or closed and the worktree sits at that PR's head (`playground rm`'s `freed by` line;
   commits past that head keep the hold, named with them), nor does any live row on a worktree sitting clean, detached, at a commit its base holds (`origin/canary`, or another repo's default branch).
+  So a checker clears a clean clone of its own while its PR is open, which its worker's row holds till then, with `git -C <clone> checkout --detach origin/canary` (another repo's `origin/<default branch>`), then `playground rm --worktree <clone>`.
   A before-shot worktree's branch is named `before-PG-<n>-<slug>`, a tester's `test-<pr>-before` (`scripts/briefs/new-tester.md`), each with no worker id, since safe-delete's byId rule (`packages/safe-delete/src/index.ts`) keeps a worktree whose folder or branch holds a live session's id until that session's row ends.
   So does one a symlink outside it points into (another worktree's, a marked scratch folder's or a session scratchpad's, at its top level or one level into its `node_modules`), and its line names the first three links.
   So does a clone whose `git worktree list` still names a linked worktree, and its line names each.

@@ -5,6 +5,7 @@ import { atHead, verdictsOf, type GateName, type Verdict } from "@packages/confi
 import { newUserFiles } from "../new-user-gate/paths"
 import { bodyRefusal } from "./body"
 import type { Lost } from "./lost"
+import { type Reviewed, reviewedRefusal } from "./reviewed"
 
 export { atHead, verdictOf, verdictsOf } from "@packages/config/verdicts"
 export type { GateName, Verdict } from "@packages/config/verdicts"
@@ -72,6 +73,8 @@ export type PrFacts = {
   renamed?: Record<string, string>
   // The pr template's own placeholders, read at the head, which the body gate refuses in the body's prose; left out in a test, which skips that check.
   placeholders?: string[]
+  // The review threads and CodeRabbit's status at the head (reviewedOf), which the threads gate reads; left out in a test, which skips that gate.
+  reviewed?: Reviewed
   state: string
   // The PR's title, whose fix( opening ships a ship-now PR (shipNowLine); absent only in a test.
   title?: string
@@ -451,7 +454,9 @@ export function gatesOf(facts: PrFacts, { gitGuardian, outsideAuthor }: GateOpti
       ok: facts.held === null,
     },
     {
-      detail: facts.draft ? "the PR is a draft; mark it ready first" : "ready for review",
+      detail: facts.draft
+        ? `the PR is a draft; mark it ready first with bun run pr:ready ${facts.n}`
+        : "ready for review",
       name: "ready",
       ok: !facts.draft,
     },
@@ -479,6 +484,14 @@ export function gatesOf(facts: PrFacts, { gitGuardian, outsideAuthor }: GateOpti
       why
         ? { detail: `${why}; fix the body (no push)`, name: "body", ok: false }
         : { detail: "the PR template", name: "body", ok: true },
+    )
+  }
+  if (facts.reviewed) {
+    const why = reviewedRefusal(facts.reviewed)
+    gates.push(
+      why
+        ? { detail: why, name: "threads", ok: false }
+        : { detail: "every review thread resolved", name: "threads", ok: true },
     )
   }
   gates.push(reviewGate(facts))

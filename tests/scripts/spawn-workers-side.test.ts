@@ -1,7 +1,8 @@
 import { describe, expect, setDefaultTimeout, test } from "bun:test"
-import { mkdirSync, writeFileSync } from "node:fs"
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 
+import { policyPass } from "../packages/scripts/src/ops-session-resume/policy-pass"
 import { launchOf, minutesAgo, spawn, weekAt } from "./spawn-fake"
 
 // Every case runs spawn.sh, which starts fake processes and waits on them; one took 19.9s on the loaded runner box, so each gets twice that.
@@ -97,6 +98,32 @@ describe("a start with no --account takes the workers' side", () => {
 
   test("an explicit --account wins over a fresh sides.json", async () => {
     const r = await start([...worker, "--account", "blue@example.com"], 2)
+    expect(r.code, r.err).toBe(0)
+    expect(launchOf(r)).toContain("-a blue@example.com -w")
+  })
+
+  // PG-3652: a pass under a start policy for blue, over a kept side on co, writes blue as the workers' side, so a bare start lands on blue
+  test("a worker's bare start after a pass under a start policy for the first login starts on it", async () => {
+    const { dir } = await policyPass(
+      ["blue@example.com", "co@example.com"],
+      "blue@example.com",
+      "co@example.com",
+    )
+    const sides = readFileSync(join(dir, "ops", "session-resume", "sides.json"), "utf8")
+    rmSync(dir, { force: true, recursive: true })
+    const r = await spawn(
+      worker,
+      [],
+      { SETTINGS_JSON: settings(), USAGE_JSON: weekAt(100) },
+      undefined,
+      undefined,
+      (home) => {
+        files(null)(home)
+        const at = join(home, ".playground", "ops", "session-resume")
+        mkdirSync(at, { recursive: true })
+        writeFileSync(join(at, "sides.json"), sides)
+      },
+    )
     expect(r.code, r.err).toBe(0)
     expect(launchOf(r)).toContain("-a blue@example.com -w")
   })

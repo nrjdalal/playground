@@ -68,6 +68,8 @@ export type MarkIo = {
   dirty: () => boolean
   gitDir: () => string
   head: () => string
+  // true inside a run-slot lane (`RUN_SLOT_HELD`), where a chunk that queues for a second lane leaves this one idle
+  held: () => boolean
   // `set` is the whole touched set's file count, which run-slot reads as RUN_SLOT_FILES to keep two big sets apart on a loaded machine; a lone retry names none
   tests: (files: string[], set?: number) => Run | Promise<Run>
   text: (test: string) => string
@@ -173,8 +175,14 @@ const retried = async (io: MarkIo, chunk: string[], first: Run): Promise<number>
   return python.length > 0 ? (await io.tests(python)).code : 0
 }
 
-// Runs the head's touched tests in chunks cut by expected time (state.ts's chunksOf over its timings), so each fits the test sandbox's 1200 s deadline, stopping at the first red one after a red chunk of timeouts alone has had its one retry (retried), and marks the head once every chunk is green, its exit code; a docs-only head runs only those that can read a doc (readsDocs), since no other test reads its text; a tree with uncommitted edits or an untracked file runs nothing, since its run would not be the head's.
+// Runs the head's touched tests in chunks cut by expected time (state.ts's chunksOf over its timings), so each fits the test sandbox's 1200 s deadline, stopping at the first red one after a red chunk of timeouts alone has had its one retry (retried), and marks the head once every chunk is green, its exit code; a docs-only head runs only those that can read a doc (readsDocs), since no other test reads its text; a run inside a run-slot lane runs nothing and exits 2, naming the bare command; a tree with uncommitted edits or an untracked file runs nothing, since its run would not be the head's.
 export const markGreen = async (io: MarkIo): Promise<number> => {
+  if (io.held()) {
+    console.error(
+      `touched-green: runs bare, since it takes run-slot itself for each chunk; a wrap holds a lane idle while a chunk queues. Run: ${COMMAND}`,
+    )
+    return 2
+  }
   if (io.dirty()) {
     console.error("touched-green: commit your edits first, so the run is the head's")
     return 1
@@ -231,6 +239,7 @@ if (import.meta.main) {
       dirty: () => git("-C", top, "status", "--porcelain") !== "",
       gitDir,
       head: () => git("-C", top, "rev-parse", "HEAD"),
+      held: () => process.env.RUN_SLOT_HELD !== undefined,
       tests: async (files, set) => {
         const child = Bun.spawn(
           [

@@ -584,7 +584,7 @@ if backend in ("glm", "local") and not host:
         loads = loadavg()
         if loads is None:
             refuse("load", "it cannot read the load average (sysctl vm.loadavg or uptime), nor Linux's /proc/loadavg")
-        readings["load5"] = loads[1]
+        readings["load1"], readings["load5"] = loads
         if readings["load5"] >= gates["glmLoad5Max"]:
             refuse("load", f"load5 is {readings['load5']:.2f} ({source['load5']}), and {starts} starts under {fmt(gates['glmLoad5Max'])}")
         readings["pressure"] = pressure_level()
@@ -603,7 +603,7 @@ if backend in ("glm", "local") and not host:
         pass
 else:
     try:
-        # 1 load: max(load1, load5) plus the starts the log holds from the last gates.startsWindow seconds, on the --ssh target for a start there and on this machine otherwise
+        # 1 load: max(load1, load5), its row's load_gate beside the real load1 and load5, plus the starts the log holds from the last gates.startsWindow seconds, on the --ssh target for a start there and on this machine otherwise
         if host:
             if "problem" in target or not all(isinstance(target.get(k), (int, float)) for k in ("cores", "load1", "load5")):
                 refuse("load", f"it cannot read {host}'s load and memory over ssh ({target.get('problem', 'no reading')})")
@@ -617,6 +617,7 @@ else:
             cores = cores_count()
             if cores is None:
                 refuse("load", "it cannot read the core count (sysctl hw.ncpu), nor Linux's /proc/stat")
+        readings["load1"], readings["load5"], readings["load_gate"] = load1, load5, max(load1, load5)
         readings["cores"] = cores
         # a small start adds tokens rather than CPU, since every heavy run queues in run-slot, so it takes its own line (gates.smallLoadMult); PLAYGROUND_LOAD_MULT wins for the call that sets it
         mult, mult_name = (gates["smallLoadMult"], "gates.smallLoadMult") if size == "small" else (1.0, None)
@@ -630,7 +631,6 @@ else:
             if not (math.isfinite(mult) and mult > 0):
                 readings["load_mult"] = raw_mult
                 refuse("load", f"PLAYGROUND_LOAD_MULT is {raw_mult}; set a number above 0, or unset it for the gate's own line")
-        readings["load5"] = max(load1, load5)
         readings["size"] = size
         readings["units"] = units
         readings["load_mult"] = mult
@@ -668,7 +668,7 @@ else:
             readings["priority"] = priority
         elif just_closed:
             readings["just_closed"] = just_closed
-        elif readings["load5"] + starts >= cap - keep and not manager_room():
+        elif readings["load_gate"] + starts >= cap - keep and not manager_room():
             at = (
                 f"{cap:g}, the {cores} cores at {mult_name} {mult:g}"
                 if mult != 1
@@ -677,7 +677,7 @@ else:
             at = f"{at} on {host}" if host else at
             at = f"at or over {at}" if not keep else f"at or over {cap - keep:g}: {at}, less the {keep:g} kept for {'checkers (gates.reviewReserve; this start is a small worker)' if size == 'small' else f'small items (this start is {size})'}"
             idle = "" if role not in MANAGER_ROLES else f", and the CPU's idle share, which passes a manager at {MANAGER_IDLE_MIN}% or more, does not read (top -l 2 -n 0), nor Linux's /proc/stat" if readings["cpu_idle"] is None else f", and the CPU reads {readings['cpu_idle']:g}% idle ({source['cpu_idle']}), under the {MANAGER_IDLE_MIN}% a manager needs to pass it"
-            refuse("load", f"max(load1, load5) is {readings['load5']:.2f} and {starts:g} started in the last {fmt(gates['startsWindow'] / 60)} minutes, {at}{idle}. Wait for it to fall, or close a session that is done, and run it again.")
+            refuse("load", f"max(load1, load5) is {readings['load_gate']:.2f} (load1 {load1:.2f}, load5 {load5:.2f}) and {starts:g} started in the last {fmt(gates['startsWindow'] / 60)} minutes, {at}{idle}. Wait for it to fall, or close a session that is done, and run it again.")
     except Skip:
         pass
 
@@ -2702,10 +2702,10 @@ write_row() {
   fi
   # set keeps an entry's work for a respawned session, and creates a new one.
   roster() { said=$(env $UNSET "$BUN" "$ROSTER" "$@" 2>&1 >/dev/null); }
-  # An entry with no title shows its first ask as its sidebar row, so a new probe takes a words-only default, a new runner its name, and a respawned one keeps the title its entry already holds; a worker's or checker's title is TITLE_ARG, above.
+  # An entry with no title shows its first ask as its sidebar row, so a new probe takes a words-only default, a new runner its name, and a respawned one keeps the title its entry already holds, a resumed <id>-probe setting none since only a start sets TO; a worker's or checker's title is TITLE_ARG, above.
   TITLE=
   if [ "$ROLE" = probe ]; then
-    [[ $NAME == probe-* ]] && TITLE="Probe: ${NAME#probe-}" || TITLE="Probe of $TO"
+    [[ $NAME == probe-* ]] && TITLE="Probe: ${NAME#probe-}" || [ -z "${TO:-}" ] || TITLE="Probe of $TO"
   elif [ "$ROLE" = runner ]; then
     TITLE=$NAME
   fi

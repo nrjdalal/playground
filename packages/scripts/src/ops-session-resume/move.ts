@@ -1,7 +1,14 @@
 import { appendFile, mkdir, readdir, stat, unlink } from "node:fs/promises"
 import { join } from "node:path"
 
-import { factoryRoleOf, managerOf, placedKindOf } from "@packages/config/kinds"
+import {
+  factoryRoleOf,
+  type HostedMove,
+  hostedMovePath,
+  managerOf,
+  placedKindOf,
+  SDK_PROBE,
+} from "@packages/config/kinds"
 import { sessionStateDir } from "@packages/config/session-state"
 import { dataDirOf } from "@packages/env/data-dir"
 import { accountSettings, accountsOf, readPin, readPolicy, ruleSettings } from "@packages/settings"
@@ -12,7 +19,7 @@ import { writeAtomic } from "../write-atomic"
 import { type LiveSession, opsDirOf, records, rosterAgents } from "./resume"
 import { readSides, sidesPath } from "./sides"
 
-// The account move (issue 3468): when a usage limit holds an account, every factory session on it moves to the next account in usage.accounts' order with room, by spawn.sh close and its resume record's resume on that account, so no session waits for a reset another account could spare. A pinned kind (usage.pinnedKinds, the dispatcher by default) sits on the account the other sessions do not use while that one has room and answers a call, and the Assistant, run on the owner's own pick, gets one Inbox decision instead.
+// The account move (issue 3468): when a usage limit holds an account, every factory session on it moves to the next account in usage.accounts' order with room, by spawn.sh close and its resume record's resume on that account, so no session waits for a reset another account could spare. A pinned kind (usage.pinnedKinds, the dispatcher by default) sits on the account the other sessions do not use while that one has room and answers a call, or on the start policy's account (usage.startPolicy) while one stands, moving there only off a held account, and the Assistant, run on the owner's own pick, gets one Inbox decision instead.
 
 // A hold that lifts sooner than this moves nothing: the carry-on line at its reset costs less than a close and a resume.
 export const MOVE_MIN_MS = 10 * 60_000
@@ -38,13 +45,14 @@ export type MovePlan = {
 }
 export type Run = (argv: string[], stdin?: string) => Promise<{ code: number; out: string }>
 
-// Pure: what a pass does. An account is held while a hold on it, or its reading's full window, lifts MOVE_MIN_MS or more from now, or names no time; free while it has room and is not held. The workers' side is the one the last pass wrote (prior) while it is listed and not held, so one start more on another account flips nothing; else the account most other sessions sit on once each session on a held account moves, a composer session by an ask, to the free workers' side, else the first free account in order; and the pinned side the first free account but that, else the workers' side: a pinned session moves to it, after a live check, when its own account is held or is the workers' side. With no free account, one wait names every session a held account keeps. Accounts compare in any case.
+// Pure: what a pass does. An account is held while a hold on it, or its reading's full window, lifts MOVE_MIN_MS or more from now, or names no time; free while it has room and is not held. The workers' side is the start policy's account (startPolicy) while its until is ahead and it is listed and not held; else the one the last pass wrote (prior) while it is listed and not held, so one start more on another account flips nothing; else the account most other sessions sit on once each session on a held account moves, a composer session by an ask, to the free workers' side, else the first free account in order; and the pinned side the start policy's account, else the first free account but the workers' side, else the workers' side: a pinned session moves to it, after a live check, when its own account is held or is the workers' side. With no free account, one wait names every session a held account keeps. Accounts compare in any case.
 export function movePlan(
   sessions: Mover[],
   accounts: Room[],
   holds: Hold[],
   now: Date,
   prior?: string,
+  startPolicy?: { account: string; until: string } | "",
 ): MovePlan {
   const lc = (account?: string) => account?.toLowerCase()
   const line = now.getTime() + MOVE_MIN_MS
@@ -56,6 +64,11 @@ export function movePlan(
   for (const h of holds) hold(h.account, h.until === null ? Infinity : Date.parse(h.until))
   const free = accounts.filter((a) => a.room && !held.has(lc(a.email)!)).map((a) => a.email)
   const kept = accounts.find((a) => lc(a.email) === lc(prior) && !held.has(lc(a.email)!))?.email
+  const named =
+    startPolicy && now.getTime() < Date.parse(startPolicy.until)
+      ? accounts.find((a) => lc(a.email) === lc(startPolicy.account) && !held.has(lc(a.email)!))
+          ?.email
+      : undefined
   const plan: MovePlan = { asks: [], checks: [], moves: [], sides: {}, waits: [] }
   const waiting = new Map<string, string[]>()
   const wait = (session: Mover) =>
@@ -64,7 +77,7 @@ export function movePlan(
   for (const session of sessions.filter((s) => !s.pinned)) {
     let where = session.account
     if (held.has(lc(session.account)!)) {
-      const to = free.find((a) => lc(a) === lc(kept)) ?? free[0]
+      const to = free.find((a) => lc(a) === lc(named ?? kept)) ?? free[0]
       if (!to) wait(session)
       else {
         const move = { from: lc(session.account)!, name: session.name, to }
@@ -76,9 +89,11 @@ export function movePlan(
   }
   const most = Math.max(0, ...accounts.map((a) => count.get(lc(a.email)!) ?? 0))
   const workers =
-    kept ?? (most ? accounts.find((a) => count.get(lc(a.email)!) === most)?.email : undefined)
+    named ??
+    kept ??
+    (most ? accounts.find((a) => count.get(lc(a.email)!) === most)?.email : undefined)
   const dispatcher =
-    free.find((a) => lc(a) !== lc(workers)) ?? free.find((a) => lc(a) === lc(workers))
+    named ?? free.find((a) => lc(a) !== lc(workers)) ?? free.find((a) => lc(a) === lc(workers))
   plan.sides = { ...(dispatcher ? { dispatcher } : {}), ...(workers ? { workers } : {}) }
   for (const session of sessions.filter((s) => s.pinned)) {
     const isHeld = held.has(lc(session.account)!)
@@ -116,7 +131,7 @@ export async function checked(
   return got
 }
 
-// Each ask posted minutes or more ago whose card is still open moves anyway, by the same close and resume Approve runs, so a session never waits on an owner who is away; a card answered any way, Deny included, keeps its own path, its status kept so a later pass reads it no more, and a session with no resume record keeps waiting on its card, since a move would start it with no conversation.
+// Each ask posted minutes or more ago whose card is still open moves anyway, by the same close and resume Approve runs, so a session never waits on an owner who is away; the hosted session (SDK_PROBE) moves on an Approve too, at once, since only the API restarts it; a card answered any other way, Deny included, keeps its own path, its status kept so a later pass reads it no more, and a session with no resume record keeps waiting on its card, since a move would start it with no conversation.
 export async function askedMoves(
   asks: Move[],
   asked: Asked,
@@ -130,15 +145,82 @@ export async function askedMoves(
     const key = askKey(ask)
     const posted = got.asked[key]
     if (!posted || posted.answered || !resumable(ask.name)) continue
-    if (now.getTime() - Date.parse(posted.at) < minutes * 60_000) continue
+    const young = now.getTime() - Date.parse(posted.at) < minutes * 60_000
+    // the hosted session's card is read before its line, since its Approve moves it at once: only the API can restart it
+    if (young && ask.name !== SDK_PROBE) continue
     const state = await status(posted.id)
-    if (state === "open") got.moves.push(ask)
-    else if (state) got.asked[key] = { ...posted, answered: state }
+    if ((state === "open" && !young) || (ask.name === SDK_PROBE && state === "approved"))
+      got.moves.push(ask)
+    else if (state && state !== "open") got.asked[key] = { ...posted, answered: state }
   }
   return got
 }
 
 const askKey = (ask: Move): string => `${ask.name} ask ${ask.from}`
+
+// Pure: whether a pass plans a live session, by its name and roster kind: every factory session but a probe, and the hosted session (SDK_PROBE), which reads as a probe but moves through the API.
+export const plannedName = (name: string, kind: unknown): boolean =>
+  name === SDK_PROBE || !["", "probe"].includes(factoryRoleOf(name, kind))
+
+// Pure: the due moves a pass runs by spawn.sh, and the request its hosted session's move writes in place of a close and a resume, since that session has no resume record: the API restarts it on `to` (moveHosted in sdk.ts). A card the move file already names gets no second request, whether it is open, done or failed, so a failed move is told once and waits on the owner.
+export function hostedRequest(
+  due: Move[],
+  asked: Asked,
+  file: HostedMove | null,
+  now: Date,
+): { moves: Move[]; request: HostedMove | null } {
+  const moves = due.filter((move) => move.name !== SDK_PROBE)
+  const move = due.find((m) => m.name === SDK_PROBE)
+  const id = move && asked[askKey(move)]?.id
+  if (!move || !id || file?.id === id) return { moves, request: null }
+  const request: HostedMove = { at: now.toISOString(), from: move.from, id, to: move.to }
+  return { moves, request: file?.account ? { account: file.account, ...request } : request }
+}
+
+// Pure: the ask call that closes a done move's card: an open one is settled, its note saying whether the API moved the session (the file's account is then `to`) or found it no longer on `from`; an Approve, a go, is acked with --no-link and that note, and a card answered any other way, a Deny after the request included, with a bare ack, since settle takes an open card alone.
+export const hostedSettle = (
+  move: HostedMove & { id: string },
+  state: string | undefined,
+  minutes: number,
+): string[] => {
+  const moved = move.to !== undefined && move.account?.toLowerCase() === move.to.toLowerCase()
+  const notMoved = `Not moved: ${SDK_PROBE} no longer ran on ${move.from} when its move came due.`
+  // an Approve is a go, which ack closes only with where it landed, here no link and the move's note
+  if (state === "approved")
+    return [
+      "ack",
+      move.id,
+      "--no-link",
+      moved ? `Moved to ${move.to} on the Approve, conversation kept.` : notMoved,
+    ]
+  if (state !== undefined && state !== "open") return ["ack", move.id]
+  const note = moved
+    ? `No answer in ${minutes} minutes: moved to ${move.to}, conversation kept.`
+    : notMoved
+  return ["settle", move.id, "--note", note]
+}
+
+// A done move's card closed once, whatever the call gives: the file loses its id and the ask is marked answered, so no later pass requests the move again or closes the card twice; failed is the line for Ops when the call failed.
+export async function closeHosted(
+  move: HostedMove & { id: string },
+  asked: Asked,
+  minutes: number,
+  ask: (...words: string[]) => Promise<{ code: number; out: string }>,
+): Promise<{ asked: Asked; failed?: string; file: HostedMove }> {
+  const state = askState((await ask("get", move.id)).out)
+  const closed = await ask(...hostedSettle(move, state, minutes))
+  const key = askKey({ from: move.from ?? "", name: SDK_PROBE, to: move.to ?? "" })
+  const next =
+    asked[key]?.id === move.id ? { ...asked, [key]: { ...asked[key]!, answered: "closed" } } : asked
+  const file: HostedMove = { ...move }
+  delete file.id
+  if (closed.code === 0) return { asked: next, file }
+  return {
+    asked: next,
+    failed: `Inbox ${move.id} for ${SDK_PROBE}'s move not closed after the move: ${lastLine(closed.out)}`,
+    file,
+  }
+}
 
 // Pure: a card's state from `ask get`'s output, the item's JSON and then any line on stderr: its status, but the answer's choice on a card still open that holds one, since a reply in chat (`re #iN`) leaves it open with choice "replied" and is the owner's answer; undefined when it holds no item.
 export const askState = (out: string): string | undefined => {
@@ -399,24 +481,35 @@ export async function moveCycle(options: {
   } catch {}
   const sessions: Mover[] = []
   const resumable = new Set<string>()
+  // the hosted session's move file: the account a move put it on, and the request a pass wrote
+  const hostedPath = hostedMovePath(data)
+  let hosted: HostedMove | null = null
+  try {
+    hosted = JSON.parse(await read(hostedPath)) as HostedMove
+  } catch {}
   const accountOf = new Map<string, { account: string; resumedAt: number }>()
   const limits: { at: string; name: string; resetsAt: string }[] = []
   for (const [sessionId, session] of await options.live()) {
     const { name } = session
     const kind = agents.find((a) => a?.name === name)?.kind
-    if (["", "probe"].includes(factoryRoleOf(name, kind))) continue
+    if (!plannedName(name, kind)) continue
     const pin = readPin(await read(join(data, "backends", name)))
     if (pin && (pin.harness !== "claude-code" || pin.backend !== "claude")) continue
     const path = join(data, "resume", `${name}.sh`)
     const record = await read(path)
-    const account = RECORD_ACCOUNT.map((r) => r.exec(record)?.[1]).find(Boolean) ?? fallback ?? ""
+    const account =
+      (name === SDK_PROBE
+        ? hosted?.account
+        : RECORD_ACCOUNT.map((r) => r.exec(record)?.[1]).find(Boolean)) ??
+      fallback ??
+      ""
     if (!account) continue
     accountOf.set(name, { account, resumedAt: (await stat(path).catch(() => null))?.mtimeMs ?? 0 })
     for (const r of limited)
       if (r.sessionId === sessionId) limits.push({ at: r.at, name, resetsAt: r.resetsAt! })
     const placed = placedKindOf(name, kind) ?? ""
     const pinned = pinnedKinds.includes(placed)
-    if (/^exec /m.test(record)) resumable.add(name)
+    if (name === SDK_PROBE || /^exec /m.test(record)) resumable.add(name)
     sessions.push({
       account,
       composer: !pinned && (COMPOSER_KINDS.has(placed) || !/^exec /m.test(record)),
@@ -430,6 +523,7 @@ export async function moveCycle(options: {
     holdsOf(limits, screens, accountOf),
     now,
     (await readSides(ops, now))?.workers,
+    accountSettings.get(policy.settings, "usage.startPolicy"),
   )
   // a dry run makes no call, so it prints each pinned move with the check it waits on
   const got = options.dryRun
@@ -463,7 +557,9 @@ export async function moveCycle(options: {
         async (id) => askState((await askCli("get", id)).out),
       )
   asked = due.asked
-  const lines = await runMoves([...plan.moves, ...got.moves, ...due.moves], {
+  const split = hostedRequest(due.moves, asked, hosted, now)
+  if (split.request) await writeAtomic(hostedPath, `${JSON.stringify(split.request)}\n`)
+  const lines = await runMoves([...plan.moves, ...got.moves, ...split.moves], {
     data,
     dryRun: options.dryRun ?? false,
     marked: (name) => agents.find((a) => a?.name === name)?.priority === "1",
@@ -513,6 +609,20 @@ export async function moveCycle(options: {
         managerOf(agents, "ops"),
         `Inbox ${id} for ${move.name}'s move not settled after the move: ${lastLine(settled.out)}`,
       )
+  }
+  // the hosted session's move: a done one closes its card once, and a failed one is told to Ops once a card
+  if (hosted?.id && hosted.done && !options.dryRun) {
+    const closed = await closeHosted({ ...hosted, id: hosted.id }, asked, askMinutes, askCli)
+    asked = closed.asked
+    // a pass that wrote a new request keeps it, so the closed copy of the old file never replaces it
+    if (!split.request) await writeAtomic(hostedPath, `${JSON.stringify(closed.file)}\n`)
+    if (closed.failed) await queue(managerOf(agents, "ops"), closed.failed)
+  }
+  if (hosted?.id && hosted.error) {
+    const key = `${SDK_PROBE} move ${hosted.id}`
+    keep.add(key)
+    if (!told.has(key))
+      await queue(managerOf(agents, "ops"), `${SDK_PROBE}'s move failed: ${hosted.error}`)
   }
   const missed = movesToTell(lines, told)
   for (const key of missed.keys) keep.add(key)
@@ -564,7 +674,7 @@ export async function moveCycle(options: {
   return lines
 }
 
-// The one Inbox decision for a composer session: Approve goes to Ops, which runs the same close and resume on the account with room, and no answer by moveAt runs it anyway, a session with no resume record given no moveAt since it waits on its card; checked names what depends on the session.
+// The one Inbox decision for a composer session: Approve goes to Ops, which runs the same close and resume on the account with room, and no answer by moveAt runs it anyway, while the hosted session's Approve and no answer both go to the API's restart, a session with no resume record given no moveAt since it waits on its card; checked names what depends on the session.
 export const askCard = (
   ops: string,
   ask: Move,
@@ -578,7 +688,7 @@ export const askCard = (
     checked: `${ask.name}'s conversation and its background tasks; the resume keeps the conversation`,
     deny: "Leave it on its reset",
     options: [{ label: `Move ${ask.name} to ${ask.to}` }],
-    text: `${line}.${moveAt ? ` No answer by ${ownerTime(moveAt, zone)} moves it anyway, conversation kept.` : ""}\n\n- 🔁 Approve: Ops closes ${ask.name} and resumes it on ${ask.to}, its conversation kept.\n- ⏳ Deny: it waits for its reset.`,
+    text: `${line}.${moveAt ? ` No answer by ${ownerTime(moveAt, zone)} moves it anyway, conversation kept.` : ""}\n\n- 🔁 Approve: ${ask.name === SDK_PROBE ? `the Dashboard restarts ${ask.name} on ${ask.to} at once` : `Ops closes ${ask.name} and resumes it on ${ask.to}`}, its conversation kept.\n- ⏳ Deny: it waits for its reset.`,
     type: "ask",
   },
   title: `Move ${ask.name} to ${ask.to}?`,

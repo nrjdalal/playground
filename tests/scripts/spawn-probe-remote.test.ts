@@ -322,7 +322,9 @@ describe("an --ssh probe's load and memory gates read its target, through the Sy
       cores: 20,
       free: 80,
       host: target,
+      load1: 0.5,
       load5: 0.6,
+      load_gate: 0.6,
       starts: 0,
     })
   })
@@ -337,7 +339,9 @@ describe("an --ssh probe's load and memory gates read its target, through the Sy
       far(),
     )
     expect(r.code).toBe(1)
-    expect(r.err).toContain("the load gate holds it: max(load1, load5) is 30.00 and 0 started")
+    expect(r.err).toContain(
+      "the load gate holds it: max(load1, load5) is 30.00 (load1 30.00, load5 30.00) and 0 started",
+    )
     expect(r.err).toContain(`the 20 cores on ${target}`)
     expect(placing(r)).toEqual([])
   })
@@ -352,7 +356,7 @@ describe("an --ssh probe's load and memory gates read its target, through the Sy
       far(),
     )
     expect(r.code).toBe(1)
-    expect(r.err).toContain("max(load1, load5) is 0.60 and 25 started")
+    expect(r.err).toContain("max(load1, load5) is 0.60 (load1 0.50, load5 0.60) and 25 started")
     const here = await spawn(probe, [], { CAPACITY_JSONL: recent(25, { host: target }) })
     expect(here.code).toBe(0)
     expect(capacityLog(here).at(-1).readings).toMatchObject({ starts: 0 })

@@ -293,6 +293,12 @@ esac
     writeFileSync(join(bin, "sleep"), FAKE_SLEEP)
     chmodSync(join(bin, "sleep"), 0o755)
   }
+  // a ps that answers the queue's start-time read, `-o pid=,etime= -p <pids>`, from the root's ps-etime file ("<pid> <etime>" lines) and lists no other pid, so a ticket a row writes for this test's own pid keeps its place unless the row gives that pid an age; every other ps form goes to the real one
+  writeFileSync(
+    join(bin, "ps"),
+    `#!/bin/bash\nif [ "$1 $2 $3" = "-o pid=,etime= -p" ]; then\n  r=1\n  [ -e ${join(root, "ps-etime")} ] && while read -r p e; do case ",$4," in *",$p,"*) echo "$p $e"; r=0 ;; esac; done < ${join(root, "ps-etime")}\n  exit $r\nfi\nPATH=${process.env.PATH} exec ps "$@"\n`,
+  )
+  chmodSync(join(bin, "ps"), 0o755)
   if (sandboxed) {
     writeFileSync(
       join(bin, "ps"),

@@ -1216,12 +1216,14 @@ function pythonModule(name, args) {
   const module = at === -1 ? undefined : args[at + 1];
   return module && { module: module.value, rest: args.slice(at + 2) };
 }
-function decode(raw) {
+function decode(raw, ansi = false) {
   return raw.replace(/\\(?:x([\da-fA-F]{1,2})|u([\da-fA-F]{1,4})|U([\da-fA-F]{1,8})|0?([0-7]{1,3})|([\s\S]))/g, (whole, hex, u4, u8, octal, other) => {
     tick();
     const point = hex || u4 || u8 ? Number.parseInt(hex ?? u4 ?? u8 ?? "", 16) : Number.parseInt(octal ?? "", 8);
     if (!Number.isNaN(point))
       return point <= 1114111 ? String.fromCodePoint(point) : whole;
+    if (!ansi && other && `"'?`.includes(other))
+      return whole;
     return ESCAPES[other ?? ""] ?? whole;
   });
 }
@@ -1761,7 +1763,7 @@ function ansi(lx) {
     i += src[i] === "\\" ? 2 : 1;
   const raw = src.slice(lx.i + 2, Math.min(i, src.length));
   lx.i = i + 1;
-  return { value: decode(raw) };
+  return { value: decode(raw, true) };
 }
 function dollar(lx, plain = false) {
   tick();
@@ -3778,8 +3780,12 @@ async function outputOf(cmd, env) {
   const hidden = values.find((v) => v.unknown);
   if (hidden)
     return hidden;
-  if (name === "printf")
-    return { value: printf(values.slice(values[0]?.value === "--" ? 1 : 0).map((v) => v.value)) };
+  if (name === "printf") {
+    const words = values.slice(values[0]?.value === "--" ? 1 : 0).map((v) => v.value);
+    if (/(?<!\\)(?:\\\\)*\\["'?]/.test(words[0] ?? ""))
+      return unknown("a printf format zsh and bash read apart");
+    return { value: printf(words) };
+  }
   let k = 0;
   while (k < values.length && /^-[neE]+$/.test(values[k].value))
     k++;
@@ -4379,6 +4385,7 @@ async function check(raw, environment = process.env) {
 if (false) {}
 
 // scripts/hooks/role.ts
+import { readFileSync as readFileSync3 } from "fs";
 import { homedir as homedir3 } from "os";
 import { join as join6 } from "path";
 
@@ -4489,9 +4496,12 @@ function loadNames(environment = process.env) {
 }
 async function registryName(sessionId, environment = process.env) {
   const dir = join6(environment.CLAUDE_CONFIG_DIR || join6(homedir3(), ".claude"), "sessions");
-  for await (const file of new Bun.Glob("*.json").scan(dir)) {
+  for (const file of new Bun.Glob("*.json").scanSync(dir)) {
     try {
-      const entry = await Bun.file(join6(dir, file)).json();
+      const text = readFileSync3(join6(dir, file), "utf8");
+      if (!text.includes(sessionId) && !text.includes("\\"))
+        continue;
+      const entry = JSON.parse(text.replace(/^\uFEFF/, ""));
       if (entry.sessionId === sessionId && typeof entry.name === "string")
         return entry.name;
     } catch {}
@@ -4617,7 +4627,7 @@ import {
   existsSync as existsSync4,
   mkdirSync,
   readdirSync as readdirSync2,
-  readFileSync as readFileSync3,
+  readFileSync as readFileSync4,
   renameSync,
   rmdirSync,
   rmSync,
@@ -4705,7 +4715,7 @@ function remotes(cwd) {
 
 // scripts/hooks/no-playground-leak.ts
 import { AsyncLocalStorage as AsyncLocalStorage3 } from "async_hooks";
-import { existsSync as existsSync5, readdirSync as readdirSync3, readFileSync as readFileSync4, statSync as statSync3 } from "fs";
+import { existsSync as existsSync5, readdirSync as readdirSync3, readFileSync as readFileSync5, statSync as statSync3 } from "fs";
 import { basename as basename3, join as join11 } from "path";
 
 // node_modules/.bun/zod@4.6.7/node_modules/zod/v4/core/util.js
@@ -10943,8 +10953,16 @@ var accountSettings = defineSettings({
   },
   "usage.pinnedKinds": {
     default: ["dispatcher"],
-    description: "The session kinds ops-session-resume keeps on the account the other sessions do not use, while that account has room and answers a 1-token call.",
+    description: "The session kinds ops-session-resume keeps on the account the other sessions do not use, while that account has room and answers a 1-token call; while usage.startPolicy stands, its account is that side too, and a pinned session moves to it only off a held account.",
     schema: array(string2().min(1))
+  },
+  "usage.startPolicy": {
+    default: "",
+    description: "The account ops-session-resume writes as the workers' and the dispatcher's side at each pass until its end (until), over the side it kept, while no usage limit holds the account, so a bare start and an ended checker's resume line take it; empty for none.",
+    schema: union([
+      strictObject({ account: email2, until: string2().datetime({ offset: true }) }),
+      literal("")
+    ])
   },
   "usage.switchAccount": {
     default: "",
@@ -11968,6 +11986,15 @@ var MERGE_TAKES = new Set([
   "--subject"
 ]);
 var MERGE_FIX = "Land it with bun run pr:merge <n>, or let merge-on-ready land it.";
+var READY_FIX = 'Mark it ready with bun run --cwd "$PLAYGROUND_REPO" pr:ready <n> -R <owner/repo>, which marks it only once every review thread is resolved and, where the base branch holds .coderabbit.yaml, CodeRabbit has reviewed the head.';
+var READY_PASSES = new Set(["--help", "--undo", "-h"]);
+var readyPasses = (rest) => {
+  const end = rest.findIndex((w) => w.value === "--");
+  const flags = end === -1 ? rest : rest.slice(0, end);
+  if (flags.some((w) => unreadable(w) || /^(?:--undo|--help|-h)=/.test(w.value)))
+    return false;
+  return flags.some((w) => READY_PASSES.has(w.value));
+};
 var BUILDER_FORM = "The Builder alone merges by hand, as gh pr merge <n> --squash --body-file <file> --match-head-commit <head> in a call that names no role variable and sources no file, the body passed by file since its text counts as the call's.";
 var UNREAD_FIX = "Spell the query file's path or the endpoint out literally, with no shell variable or substitution, or put the query inline in single quotes, and a read, a thread reply or a resolve runs.";
 var XARGS_API_FIX = "Spell each write's endpoint out, one gh api call per item, as gh api repos/<owner>/<repo>/issues/5/comments -f body=x; gh api repos/<owner>/<repo>/issues/6/comments -f body=x, since a loop's variable in a write's endpoint is refused too; a read runs with -I's string inside its typed endpoint, as xargs -I{} gh api repos/<owner>/<repo>/pulls/{}. Merge through bun run pr:merge <n>, and move a branch with git push.";
@@ -12002,7 +12029,6 @@ var MUTATIONS = new Set([
   "addDiscussionComment",
   "addPullRequestReviewThreadReply",
   "dequeuePullRequest",
-  "markPullRequestReadyForReview",
   "minimizeComment",
   "resolveReviewThread"
 ]);
@@ -12064,6 +12090,8 @@ function judgeTool(tool, input, factory) {
   const [, server, name] = MCP_TOOL2.exec(tool) ?? [];
   if (!server || !name || !/github/i.test(server))
     return;
+  if (name === "update_pull_request" && input.draft === false)
+    return `no-protected-push hook refuses ${tool}: it marks a pull request ready for review. ${READY_FIX}`;
   if (name !== "merge_pull_request" && !FILE_TOOLS.has(name))
     return;
   const { branch, owner, repo } = input;
@@ -12397,6 +12425,8 @@ async function judgeApi(rest, cmd, parsed, env, factory, settled, fed, inputsJud
     const readable = (t) => !unreadable(t);
     const documents = documentsOf(queries.filter(readable), request.inputs.filter(readable));
     const runs = documents?.map(mutationsOf);
+    if (runs?.some((names) => names?.includes("markPullRequestReadyForReview")))
+      return `no-protected-push hook refuses this gh api graphql call: it runs markPullRequestReadyForReview, which marks a pull request ready for review. ${READY_FIX}`;
     const off = runs?.flatMap((names) => names ?? []).find((n) => !MUTATIONS.has(n));
     if (off && REF_MOVE.test(off))
       return `no-protected-push hook refuses this gh api graphql call: it runs ${off}, which merges a pull request or moves a branch, and a node id names no repository, so the hook cannot tell it from a write to main or canary. Merge through gh pr merge's own route, bun run pr:merge <n>, and move a branch with git push.`;
@@ -12519,6 +12549,8 @@ async function inspect3(raw, environment, checkout) {
       for (const [k, reading] of readings.entries()) {
         const { head, repos, rest } = ghCommand(reading.args);
         const merge = head[0] === "pr" && head[1] === "merge";
+        if (head[0] === "pr" && head[1] === "ready" && !readyPasses(rest))
+          return `no-protected-push hook refuses gh pr ready: it marks a pull request ready for review, on any repository. ${READY_FIX}`;
         const api = head[0] === "api" && (k === 0 || runs);
         if (k > 0 && !merge && !api && !reading.open)
           continue;
@@ -12559,7 +12591,7 @@ async function check5(raw, environment = process.env, checkout) {
   try {
     verdict = await inspect3(raw, environment, checkout);
   } catch (error) {
-    if (!/push|merge|refs|contents|graphql|_file|\bgh\b[\s\S]*?\bapi\b/i.test(raw))
+    if (!/push|merge|\bready\b|refs|contents|graphql|_file|\bgh\b[\s\S]*?\bapi\b/i.test(raw))
       return;
     return `no-protected-push hook could not read this call (${error}), which names a route onto main or canary, so it refuses it. ${FIX}`;
   }
@@ -13421,7 +13453,7 @@ function rosterNames(environment) {
   try {
     if (statSync3(path).size > MAX_ROSTER_BYTES)
       return [];
-    const agents = JSON.parse(readFileSync4(path, "utf8"))?.agents;
+    const agents = JSON.parse(readFileSync5(path, "utf8"))?.agents;
     if (!Array.isArray(agents))
       return [];
     return agents.flatMap((a) => {
@@ -14591,6 +14623,19 @@ async function factoryTerms(environment = process.env, checkout = CHECKOUT2, lis
   return { pattern: pattern(environment, checkout) };
 }
 async function check6(raw, environment = process.env, checkout = CHECKOUT2, lists = join11(coreDir(), "lists")) {
+  return unrefusable(raw) ? undefined : await fullCheck(raw, environment, checkout, lists);
+}
+function unrefusable(raw) {
+  let payload;
+  try {
+    payload = JSON.parse(raw);
+  } catch {
+    return false;
+  }
+  const command = payload?.tool_name === "Bash" ? payload.tool_input?.command : undefined;
+  return typeof command === "string" && !command.includes("$'") && !MAYBE_ANY.test(command.replace(/[\\'"]/g, "")) && !WRITE_CALL.test(command);
+}
+async function fullCheck(raw, environment = process.env, checkout = CHECKOUT2, lists = join11(coreDir(), "lists")) {
   const loadedTerms = await factoryTerms(environment, checkout, lists);
   if (loadedTerms.refusal !== undefined)
     return refusedList(raw, loadedTerms.refusal);
@@ -14820,11 +14865,11 @@ async function eachInput(raw, guard, judge) {
 }
 
 // scripts/hooks/no-main-checkout.ts
-import { existsSync as existsSync7, readdirSync as readdirSync4, readFileSync as readFileSync5, realpathSync as realpathSync3 } from "fs";
+import { existsSync as existsSync7, readdirSync as readdirSync4, readFileSync as readFileSync6, realpathSync as realpathSync3 } from "fs";
 import { basename as basename4, dirname as dirname4, isAbsolute as isAbsolute4, join as join13, normalize, resolve as resolve6, sep } from "path";
 function mainCheckout2(dir) {
   try {
-    const gitdir = /^gitdir: (.+)$/m.exec(readFileSync5(join13(dir, ".git"), "utf8"))?.[1];
+    const gitdir = /^gitdir: (.+)$/m.exec(readFileSync6(join13(dir, ".git"), "utf8"))?.[1];
     const main = gitdir && /^(.+)\/\.git\/worktrees\/[^/]+$/.exec(resolve6(dir, gitdir.trim()))?.[1];
     if (main)
       return main;
@@ -14846,9 +14891,9 @@ function liveCheckout(main, environment) {
   }
   for (const name of names) {
     try {
-      if (readFileSync5(join13(worktrees, name, "HEAD"), "utf8").trim() !== head)
+      if (readFileSync6(join13(worktrees, name, "HEAD"), "utf8").trim() !== head)
         continue;
-      return dirname4(resolve6(join13(worktrees, name), readFileSync5(join13(worktrees, name, "gitdir"), "utf8").trim()));
+      return dirname4(resolve6(join13(worktrees, name), readFileSync6(join13(worktrees, name, "gitdir"), "utf8").trim()));
     } catch {}
   }
 }
@@ -15530,6 +15575,7 @@ var LINE_TEXT = "which the hook reads as the hook's own text";
 var LINE_ROUTE = "a line that writes a hook file has every text on it read as the hook's, since text can reach a hook by many paths. Run the hook's write as a call of its own, apart from the command that holds that text.";
 var refuse7 = (what) => `no-extensions-write hook refuses ${what}: ${what.endsWith(PRIVACY) ? PRIVACY_ROUTE : what.endsWith(HOOK_TEXT) ? HOOK_ROUTE : what.endsWith(LINE_TEXT) ? LINE_ROUTE : ROUTE2}`;
 var TOO_LONG = "a command too long or nested too deep to read inside the hook's time: split it into shorter calls";
+var NO_WORKER = "no-extensions-write hook refuses this call: its check's Worker did not start or failed, so the hook has no verdict for it. Rebuild the bundles (bun run hooks:bundle) or tell your lead.";
 var READERS2 = new Set([
   "[",
   "cat",
@@ -15712,7 +15758,7 @@ async function guarded(raw, environment = process.env, wait = 12000, url = new U
     return await Promise.race([
       new Promise((done) => {
         worker.onmessage = (event) => done(event.data);
-        worker.onerror = () => done(undefined);
+        worker.onerror = () => done(NO_WORKER);
         worker.postMessage({ environment, raw });
       }),
       new Promise((done) => {
@@ -15897,7 +15943,7 @@ if (false) {}
 import {
   existsSync as existsSync8,
   readdirSync as readdirSync5,
-  readFileSync as readFileSync6,
+  readFileSync as readFileSync7,
   readlinkSync,
   realpathSync as realpathSync4,
   statSync as statSync5
@@ -16385,7 +16431,7 @@ function packageScripts2(dir) {
   const found = new Map;
   for (let at = dir;; at = dirname6(at)) {
     try {
-      const { scripts } = JSON.parse(readFileSync6(join16(at, "package.json"), "utf8"));
+      const { scripts } = JSON.parse(readFileSync7(join16(at, "package.json"), "utf8"));
       for (const [name, command] of Object.entries(scripts ?? {}))
         if (!found.has(name) && typeof command === "string")
           found.set(name, { at, command });
@@ -18083,12 +18129,12 @@ if (false) {}
 import { join as join19 } from "path";
 
 // api/hono/src/lib/dev/proxy.ts
-import { existsSync as existsSync9, mkdirSync as mkdirSync3, readFileSync as readFileSync7, rmSync as rmSync2, writeFileSync as writeFileSync2 } from "fs";
+import { existsSync as existsSync9, mkdirSync as mkdirSync3, readFileSync as readFileSync8, rmSync as rmSync2, writeFileSync as writeFileSync2 } from "fs";
 import { homedir as homedir4 } from "os";
 import { basename as basename8, dirname as dirname8, join as join18 } from "path";
 var serving = (dir) => {
   try {
-    const pid = Number(readFileSync7(join18(dir, "proxy.pid"), "utf8").trim());
+    const pid = Number(readFileSync8(join18(dir, "proxy.pid"), "utf8").trim());
     if (!(pid > 0))
       return false;
     process.kill(pid, 0);
@@ -19015,7 +19061,7 @@ async function check19(raw, environment = process.env) {
 if (false) {}
 
 // scripts/hooks/no-outside-pr-code.ts
-import { existsSync as existsSync10, lstatSync as lstatSync2, mkdirSync as mkdirSync4, readFileSync as readFileSync8, realpathSync as realpathSync5 } from "fs";
+import { existsSync as existsSync10, lstatSync as lstatSync2, mkdirSync as mkdirSync4, readFileSync as readFileSync9, realpathSync as realpathSync5 } from "fs";
 import { basename as basename9, dirname as dirname9, isAbsolute as isAbsolute8, join as join21, resolve as resolve10 } from "path";
 var CHECKERS = new Set(["reviewer", "tester"]);
 var TOOLS3 = new Set(["Bash", "Monitor"]);
@@ -19495,7 +19541,7 @@ var areCommits = (read) => Array.isArray(read) && read.every((row) => typeof row
 var isAccount = (read) => typeof read === "object" && read !== null && typeof read.login === "string" && typeof read.push === "boolean";
 var firstLine = (script) => {
   try {
-    return readFileSync8(script, "utf8").split(`
+    return readFileSync9(script, "utf8").split(`
 `, 1)[0];
   } catch {
     return;
