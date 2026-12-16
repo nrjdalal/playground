@@ -4,15 +4,20 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 
 import { inboxInputSchema } from "../../../../../api/hono/src/lib/dashboard/inbox"
+import { SDK_PROBE } from "../../../../../packages/config/src/kinds"
 import {
   askCard,
   askedMoves,
   askState,
+  closeHosted,
   checked,
   holdsOf,
+  hostedRequest,
+  hostedSettle,
   moveCycle,
   movePlan,
   movesToTell,
+  plannedName,
   PRIORITY_MOVE,
   resumeCommand,
   roomOf,
@@ -467,6 +472,195 @@ describe("askState", () => {
 
   test("output with no item reads nothing", () => {
     expect(askState("ask: no inbox item i1\n")).toBeUndefined()
+  })
+})
+
+describe("the hosted session's move", () => {
+  const KEY = `${SDK_PROBE} ask ${FIRST}`
+  const full = [room(FIRST, false, at(120)), room(SECOND, true)]
+  const hosted = { account: FIRST, composer: true, name: SDK_PROBE }
+
+  test("the pass plans the hosted session, and every other probe stays dropped", () => {
+    expect(plannedName(SDK_PROBE, undefined)).toBe(true)
+    expect(plannedName("k3m9px-probe", "probe")).toBe(false)
+    expect(plannedName("probe-old-style", undefined)).toBe(false)
+  })
+
+  test("on a full account, its ask unanswered 15 minutes, it gets a request to restart on the account with room, and no spawn.sh move", async () => {
+    const plan = movePlan([hosted], full, [], NOW)
+    expect(plan.asks).toEqual([{ from: FIRST, name: SDK_PROBE, to: SECOND }])
+    const due = await askedMoves(
+      plan.asks,
+      { [KEY]: { at: at(-15), id: "i7" } },
+      NOW,
+      15,
+      () => true,
+      async () => "open",
+    )
+    expect(hostedRequest(due.moves, due.asked, null, NOW)).toEqual({
+      moves: [],
+      request: { at: NOW.toISOString(), from: FIRST, id: "i7", to: SECOND },
+    })
+  })
+
+  test("a denied ask writes no request", async () => {
+    const plan = movePlan([hosted], full, [], NOW)
+    const due = await askedMoves(
+      plan.asks,
+      { [KEY]: { at: at(-15), id: "i7" } },
+      NOW,
+      15,
+      () => true,
+      async () => "denied",
+    )
+    expect(hostedRequest(due.moves, due.asked, null, NOW)).toEqual({ moves: [], request: null })
+  })
+
+  test("a request the file already holds for the same card is not written again, and a session's own move still runs by spawn.sh", () => {
+    const worker = { from: FIRST, name: "b7k2mq-worker", to: SECOND }
+    const asked = { [KEY]: { at: at(-15), id: "i7" } }
+    const open = { at: at(-1), from: FIRST, id: "i7", to: SECOND }
+    expect(
+      hostedRequest([{ from: FIRST, name: SDK_PROBE, to: SECOND }, worker], asked, open, NOW),
+    ).toEqual({ moves: [worker], request: null })
+  })
+
+  test("an Approve moves it as no answer does, since only the API can restart it", async () => {
+    const move = { from: FIRST, name: SDK_PROBE, to: SECOND }
+    const due = await askedMoves(
+      [move],
+      { [KEY]: { at: at(-15), id: "i7" } },
+      NOW,
+      15,
+      () => true,
+      async () => "approved",
+    )
+    expect(due.moves).toEqual([move])
+  })
+
+  test("its card says the Dashboard restarts it, never that Ops closes it", () => {
+    const card = askCard(
+      "ops",
+      { from: FIRST, name: SDK_PROBE, to: SECOND },
+      "a line",
+      new Date(at(15)),
+      "UTC",
+    )
+    expect(card.preview.text).toContain(`the Dashboard restarts ${SDK_PROBE} on ${SECOND}`)
+    expect(card.preview.text).not.toContain("Ops closes")
+  })
+
+  test("under a standing usage.startPolicy, its ask and then its request go to the policy's account, over the kept side and the first free one (PG-3652)", async () => {
+    const THIRD = "third@example.com"
+    const plan = movePlan(
+      [hosted],
+      [room(FIRST, false, at(120)), room(SECOND, true), room(THIRD, true)],
+      [],
+      NOW,
+      SECOND,
+      { account: THIRD, until: at(60) },
+    )
+    expect(plan.asks).toEqual([{ from: FIRST, name: SDK_PROBE, to: THIRD }])
+    const due = await askedMoves(
+      plan.asks,
+      { [KEY]: { at: at(-15), id: "i7" } },
+      NOW,
+      15,
+      () => true,
+      async () => "open",
+    )
+    expect(hostedRequest(due.moves, due.asked, null, NOW).request).toEqual({
+      at: NOW.toISOString(),
+      from: FIRST,
+      id: "i7",
+      to: THIRD,
+    })
+  })
+
+  test("an Approve on a card posted 2 minutes ago moves it at once, while no answer still waits for the line", async () => {
+    const move = { from: FIRST, name: SDK_PROBE, to: SECOND }
+    const asked = { [KEY]: { at: at(-2), id: "i7" } }
+    const run = (state: string) =>
+      askedMoves(
+        [move],
+        asked,
+        NOW,
+        15,
+        () => true,
+        async () => state,
+      )
+    expect((await run("approved")).moves).toEqual([move])
+    const open = await run("open")
+    expect(open.moves).toEqual([])
+    expect(open.asked[KEY]!.answered).toBeUndefined()
+  })
+
+  test("a second move's request keeps the account the first one put it on, so a start while it is open stays there", () => {
+    const done = { account: SECOND, done: at(-30), from: FIRST, to: SECOND }
+    const asked = { [`${SDK_PROBE} ask ${SECOND}`]: { at: at(-15), id: "i9" } }
+    expect(
+      hostedRequest([{ from: SECOND, name: SDK_PROBE, to: FIRST }], asked, done, NOW).request,
+    ).toEqual({ account: SECOND, at: NOW.toISOString(), from: SECOND, id: "i9", to: FIRST })
+  })
+
+  test("a done move settles an open card, its note saying whether it moved, acks an Approve with --no-link and that note, since a go needs one, and acks any other answer bare", () => {
+    const move = { account: SECOND, done: at(-1), from: FIRST, id: "i7", to: SECOND }
+    expect(hostedSettle(move, "open", 15)).toEqual([
+      "settle",
+      "i7",
+      "--note",
+      `No answer in 15 minutes: moved to ${SECOND}, conversation kept.`,
+    ])
+    expect(hostedSettle({ ...move, account: FIRST }, "open", 15)).toEqual([
+      "settle",
+      "i7",
+      "--note",
+      `Not moved: ${SDK_PROBE} no longer ran on ${FIRST} when its move came due.`,
+    ])
+    expect(hostedSettle(move, "approved", 15)).toEqual([
+      "ack",
+      "i7",
+      "--no-link",
+      `Moved to ${SECOND} on the Approve, conversation kept.`,
+    ])
+    expect(hostedSettle({ ...move, account: FIRST }, "approved", 15)).toEqual([
+      "ack",
+      "i7",
+      "--no-link",
+      `Not moved: ${SDK_PROBE} no longer ran on ${FIRST} when its move came due.`,
+    ])
+    expect(hostedSettle(move, "denied", 15)).toEqual(["ack", "i7"])
+  })
+
+  test("a card denied after the move is closed once: the file loses its id and the ask reads answered even when the call fails, and Ops gets one line", async () => {
+    const move = { account: SECOND, done: at(-1), from: FIRST, id: "i7", to: SECOND }
+    const calls: string[][] = []
+    const ask = async (...words: string[]) => {
+      calls.push(words)
+      return words[0] === "get"
+        ? { code: 0, out: JSON.stringify({ status: "denied" }, null, 2) }
+        : { code: 1, out: "This item is already answered" }
+    }
+    const got = await closeHosted(move, { [KEY]: { at: at(-15), id: "i7" } }, 15, ask)
+    expect(calls).toEqual([
+      ["get", "i7"],
+      ["ack", "i7"],
+    ])
+    expect(got.file).toEqual({ account: SECOND, done: move.done, from: FIRST, to: SECOND })
+    expect(got.asked[KEY]!.answered).toBe("closed")
+    expect(got.failed).toContain("i7")
+    expect(
+      (
+        await askedMoves(
+          [{ from: FIRST, name: SDK_PROBE, to: SECOND }],
+          got.asked,
+          NOW,
+          15,
+          () => true,
+          async () => "approved",
+        )
+      ).moves,
+    ).toEqual([])
   })
 })
 

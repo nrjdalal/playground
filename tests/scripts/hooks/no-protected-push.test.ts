@@ -1609,10 +1609,6 @@ describe("a gh api graphql mutation off the hook's list is refused on any reposi
       `gh api graphql -f query='mutation { dequeuePullRequest(input: {id: "x"}) { clientMutationId } }'`,
     ],
     [
-      "a draft marked ready",
-      `gh api graphql -f query='mutation { markPullRequestReadyForReview(input: {pullRequestId: "x"}) { clientMutationId } }'`,
-    ],
-    [
       "a discussion's comment",
       `gh api graphql -f query='mutation($id: ID!, $body: String!) { addDiscussionComment(input: {discussionId: $id, body: $body}) { comment { id } } }' -f id=x -f body=Approved`,
     ],
@@ -1804,4 +1800,81 @@ test("no-playground-leak's process refuses a GitHub tool's merge on the factory'
   )
   expect(await proc.exited).toBe(2)
   expect(await new Response(proc.stderr).text()).toContain("no-protected-push hook refuses")
+})
+
+// A ready mark hands a PR on to the owner or to merge-on-ready, so it goes through pr:ready, which first reads its threads and CodeRabbit's review of the head (#3604).
+describe("a ready mark outside pr:ready is refused, on every repository and for every role", () => {
+  const READY = "no-protected-push hook refuses"
+  test.each([
+    ["by number", "gh pr ready 5", () => dirs.app],
+    ["the current branch's", "gh pr ready", () => dirs.app],
+    ["by URL", "gh pr ready https://github.com/made-up/other/pull/5", () => dirs.app],
+    ["with -R", "gh pr ready 5 -R made-up/other", () => dirs.app],
+    ["with --repo=", "gh pr ready --repo=made-up/other 5", () => dirs.app],
+    ["in another repository's checkout", "gh pr ready 5", () => dirs.other],
+    ["through run-slot", "~/.playground/ops/run-slot.sh w -- gh pr ready 5", () => dirs.app],
+    ["through bash -c", "bash -c 'gh pr ready 5'", () => dirs.app],
+    ["through xargs", "echo 5 | xargs gh pr ready", () => dirs.app],
+    // gh reads a bool flag's last value, so a later false turns the pass flag off and the call marks the PR ready
+    ["--undo turned off again", "gh pr ready 5 --undo --undo=false", () => dirs.app],
+    ["-h turned off by --help=false", "gh pr ready 5 -h --help=false", () => dirs.app],
+    ["--help turned off again", "gh pr ready 5 --help --help=false", () => dirs.app],
+    ["--undo beside a word built at run time", 'gh pr ready 5 --undo "$FLAG"', () => dirs.app],
+    ["--undo after --, where it is no flag", "gh pr ready 5 -- --undo", () => dirs.app],
+    [
+      "the GraphQL mutation",
+      `gh api graphql -f query='mutation { markPullRequestReadyForReview(input: {pullRequestId: "x"}) { clientMutationId } }'`,
+      () => dirs.app,
+    ],
+  ])("%s", async (_, command, dir) => {
+    for (const session of ["builder", "worker"] as const) {
+      const reason = await as(session, command, dir())
+      expect(reason).toContain(READY)
+      expect(reason).toContain("bun run --cwd")
+      expect(reason).toContain("pr:ready")
+    }
+  })
+
+  test("the GraphQL mutation tells the dispatcher nothing, since it has its own route", async () => {
+    const reason = await as(
+      "worker",
+      `gh api graphql -f query='mutation { markPullRequestReadyForReview(input: {pullRequestId: "x"}) { clientMutationId } }'`,
+    )
+    expect(reason).not.toContain("The dispatcher has a line")
+  })
+
+  test.each([
+    ["back to draft", "gh pr ready 5 --undo"],
+    ["its help", "gh pr ready --help"],
+    ["pr:merge, whose ready runs as its own child", "bun run pr:merge 5"],
+    ["pr:ready", "bun run pr:ready 5 -R made-up/other"],
+  ])("runs: %s", async (_, command) => {
+    expect(await as("worker", command)).toBeUndefined()
+  })
+
+  test("the GitHub tool's update_pull_request with draft false is refused, on any repository", async () => {
+    for (const repo of ["app", "other"])
+      expect(
+        await tool("mcp__github-shared__update_pull_request", {
+          draft: false,
+          owner: "made-up",
+          pullNumber: 5,
+          repo,
+        }),
+      ).toContain("pr:ready")
+  })
+
+  test.each([
+    ["draft true", { draft: true }],
+    ["no draft field", { title: "x" }],
+  ])("runs: update_pull_request with %s", async (_, patch) => {
+    expect(
+      await tool("mcp__github-shared__update_pull_request", {
+        owner: "made-up",
+        pullNumber: 5,
+        repo: "other",
+        ...patch,
+      }),
+    ).toBeUndefined()
+  })
 })
