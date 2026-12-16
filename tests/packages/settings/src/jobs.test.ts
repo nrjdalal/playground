@@ -84,7 +84,7 @@ describe("the job registry", () => {
     })
   })
 
-  test("the peer relay runs its script from the main checkout, like the other ops jobs, never the Dashboard's checkout a roll resets (PG-2897)", () => {
+  test("the peer relay runs its script from the main checkout, never the Dashboard's checkout a roll resets (PG-2897)", () => {
     const { jobs } = renderJobs({}, [], { ...fill, dashboard: "/c/.claude/worktrees/desk" })
     expect(jobs.find((job) => job.name === "ops-peer-relay")).toMatchObject({
       command: "/b/bun --no-env-file /c/packages/scripts/src/ops-peer-relay/cli.ts --data /d",

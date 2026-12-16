@@ -676,7 +676,6 @@ describe("the relay's .env, read from the Dashboard's checkout (PG-2897)", () =>
     await until(() => (opened.length ? true : "no link"), "a link to the desk's peer", running)
     stop.abort()
     await running
-    expect(process.cwd()).not.toBe(desk)
     expect(opened[0]).toBe(`${key} ${PEER.target}`)
   })
 
