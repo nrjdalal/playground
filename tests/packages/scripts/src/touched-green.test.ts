@@ -246,6 +246,72 @@ describe("markGreen", () => {
   })
 })
 
+// a run stopped after its first chunk, as a TaskStop or a load pause stops one: chunk 2 of 401 untimed files reads red, and nothing after it runs
+describe("a rerun at the same head", () => {
+  const scratch = () => mkdtempSync(join(tmpdir(), "touched-green-resume-"))
+  const files = Array.from({ length: 401 }, (_, i) => `tests/f${i}.test.ts`)
+  const stopped = async (dir: string, head: string) => {
+    let calls = 0
+    const stub = io(dir, {
+      head: () => head,
+      tests: () => (++calls === 2 ? { code: 143, output: "" } : GREEN),
+      touched: () => files,
+    })
+    expect(await markGreen(stub)).toBe(143)
+    expect(stub.ran.map((c) => c.length)).toEqual([200, 200])
+  }
+  const mark = (dir: string) => {
+    try {
+      return readFileSync(join(dir, MARK), "utf8")
+    } catch {
+      return null
+    }
+  }
+
+  test("starts at chunk 2 once chunk 1 passed, and marks the head when the rest pass", async () => {
+    const dir = scratch()
+    try {
+      await stopped(dir, HEAD)
+      expect(mark(dir)).toBeNull()
+      const rerun = io(dir, { touched: () => files })
+      expect(await markGreen(rerun)).toBe(0)
+      expect(rerun.ran.flat()).toEqual(files.slice(200))
+      expect(mark(dir)).toBe(`${HEAD}\n`)
+    } finally {
+      rmSync(dir, { force: true, recursive: true })
+    }
+  })
+
+  test("at a new head runs every chunk again", async () => {
+    const dir = scratch()
+    try {
+      await stopped(dir, OLD)
+      const rerun = io(dir, { touched: () => files })
+      expect(await markGreen(rerun)).toBe(0)
+      expect(rerun.ran.map((c) => c.length)).toEqual([200, 200, 1])
+      expect(rerun.ran.flat()).toEqual(files)
+    } finally {
+      rmSync(dir, { force: true, recursive: true })
+    }
+  })
+
+  test("with a dirty tree runs nothing and skips nothing once the tree is clean", async () => {
+    const dir = scratch()
+    try {
+      await stopped(dir, HEAD)
+      const dirty = io(dir, { dirty: () => true, touched: () => files })
+      expect(await markGreen(dirty)).toBe(1)
+      expect(dirty.ran).toEqual([])
+      expect(mark(dir)).toBeNull()
+      const clean = io(dir, { touched: () => files })
+      expect(await markGreen(clean)).toBe(0)
+      expect(clean.ran.flat()).toEqual(files.slice(200))
+    } finally {
+      rmSync(dir, { force: true, recursive: true })
+    }
+  })
+})
+
 // real bun test runs of fixture files in a scratch folder, so the retry reads bun's own report; a file "once" runs slow only on its first run
 describe("a timed-out row", () => {
   const firstRunOnly = `import { existsSync, writeFileSync } from "node:fs"
