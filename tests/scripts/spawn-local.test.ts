@@ -595,6 +595,20 @@ describe("--server picks the local model a local session runs on", () => {
     expect(placing(r)).toEqual([])
   })
 
+  test("a port written with a leading zero is usage, so no pin can hide from its port's count (#3904)", async () => {
+    const r = await local([...start, "--server", `0${TUNNEL}`])
+    expect(r.code).toBe(2)
+    expect(r.err).toContain("--server takes a port, once")
+    expect(r.curl).toBeUndefined()
+  })
+
+  test("--server 8000 is this machine's own model, pinned as a start with no --server is (#3904)", async () => {
+    const r = await local([...start, "--server", "8000"])
+    expect(r.code, r.err).toBe(0)
+    expect(r.curl).toEqual([`-sS --max-time 5 ${at(8000)}/v1/models`])
+    expect(pinOf(r, "t4n7vx-worker")).toBe("claude-code local\n")
+  })
+
   test("--server without --backend local is refused", async () => {
     const r = await local(["worker", "t4n7vx-worker", "b.md", "--server", String(TUNNEL)])
     expect(r.code).toBe(1)

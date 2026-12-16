@@ -1180,7 +1180,7 @@ PY
 ACCOUNT=
 PICKED=
 BACKEND=
-SERVER=
+LOCAL_PORT=
 HARNESS=
 GLM_ACCOUNT=
 GLM_GIVEN=
@@ -1237,8 +1237,8 @@ while [ $# -gt 0 ]; do
     BACKEND=$2
     shift 2
   elif [ "$1" = --server ]; then
-    [ $# -ge 2 ] && [ -z "$SERVER" ] && [[ $2 =~ ^[0-9]+$ ]] || usage "--server takes a port, once"
-    SERVER=$2
+    [ $# -ge 2 ] && [ -z "$LOCAL_PORT" ] && [[ $2 =~ ^[1-9][0-9]*$ ]] || usage "--server takes a port, once"
+    LOCAL_PORT=$2
     shift 2
   elif [ "$1" = --harness ]; then
     [ $# -ge 2 ] && [ -z "$HARNESS" ] || usage "--harness takes claude-code or codex, once"
@@ -1422,7 +1422,7 @@ done
 # herdr 0.9.5 keeps a resume command only from a source that holds the pane through report-agent, and then shows that source's state in place of its own (measured: a 14s turn read idle throughout), so restore reruns the sessions spawn.sh itself listed, with ops-herdr's resume_agents_on_restore off. Each goes through resume, so the gate and the live-name check judge it, and a live one is left as it is.
 if [ "$MODE" = restore ]; then
   NAME=restore
-  [ $# -eq 0 ] && [ -z "$CHECK$ACCOUNT$BACKEND$CLAUDE_MODEL$EFFORT$HARNESS$MEMORY_DIR$MEMORY_OFF$PRIORITY$RESUME_BRIEF$RUNTIME$SIZE" ] || usage "restore takes no other words"
+  [ $# -eq 0 ] && [ -z "$CHECK$ACCOUNT$BACKEND$CLAUDE_MODEL$EFFORT$HARNESS$LOCAL_PORT$MEMORY_DIR$MEMORY_OFF$PRIORITY$RESUME_BRIEF$RUNTIME$SIZE" ] || usage "restore takes no other words"
   # One restore at a time: ops-herdr's start and its job's next cycle can both run one, and two resumes of a name both pass the live-name check until its claude writes its registry file, so it would start twice. The lock is a symlink naming its holder's pid and start time, so a holder that died, or a pid macOS handed on, frees it.
   LOCK="$RESUME_DIR/.restore.lock"
   ME=$(started $$)
@@ -1610,7 +1610,7 @@ peer_call() { ssh "${PEER_SSH[@]}" "$SSH_HOST" "$PEER_ENV $(printf '%q ' "$MAIN/
 # A factory session reads a pane on a herdr server other than the default only here, since no-raw-spawn refuses a herdr call carrying HERDR_SOCKET_PATH: it finds the pane as close does and runs herdr's read alone there, on that server's own socket, writing nothing.
 if [ "$MODE" = read ]; then
   NAME=${1:-read} WANT_SID=${2:-} unpinned=
-  [ $# -ge 1 ] && [ $# -le 2 ] && [ -z "$CHECK$ACCOUNT$BACKEND$CLAUDE_MODEL$EFFORT$HARNESS$MEMORY_DIR$MEMORY_OFF$PRIORITY$RESUME_BRIEF$RUNTIME$SIZE" ] || usage "read takes a session's name, and its session id to pick one of two panes under the name"
+  [ $# -ge 1 ] && [ $# -le 2 ] && [ -z "$CHECK$ACCOUNT$BACKEND$CLAUDE_MODEL$EFFORT$HARNESS$LOCAL_PORT$MEMORY_DIR$MEMORY_OFF$PRIORITY$RESUME_BRIEF$RUNTIME$SIZE" ] || usage "read takes a session's name, and its session id to pick one of two panes under the name"
   word "$NAME" || refuse "a name is lowercase words joined by hyphens"
   [ -z "$WANT_SID" ] || [[ $WANT_SID =~ ^[0-9a-f-]{36}$ ]] || refuse "$WANT_SID is not a session id"
   if peer_handle; then
@@ -1624,7 +1624,7 @@ fi
 # A factory session closes a herdr session's pane only here, since the no-raw-spawn hook refuses herdr's own pane close: herdr's socket has no access control. It closes only a pane spawn.sh opened, by the label it set, on the server the session's resume record names, and ends the session's roster row just before the pane closes (putting its status back when herdr refuses the close), so a restore that finds the session gone reads ended, keeping its time and the row's status in $DATA/closes/<name> for the load gate (JUST_CLOSED) and leaving the pins and the record as they are, so a resume, which sets the row back to starting, can reopen it; a pin a stopped start left unwritten, it writes before the close.
 if [ "$MODE" = close ]; then
   NAME=${1:-close} WANT_SID=${2:-}
-  [ $# -ge 1 ] && [ $# -le 2 ] && [ -z "$CHECK$ACCOUNT$BACKEND$CLAUDE_MODEL$EFFORT$HARNESS$MEMORY_DIR$MEMORY_OFF$PRIORITY$RESUME_BRIEF$RUNTIME$SIZE" ] || usage "close takes a session's name, and its session id to pick one of two panes under the name"
+  [ $# -ge 1 ] && [ $# -le 2 ] && [ -z "$CHECK$ACCOUNT$BACKEND$CLAUDE_MODEL$EFFORT$HARNESS$LOCAL_PORT$MEMORY_DIR$MEMORY_OFF$PRIORITY$RESUME_BRIEF$RUNTIME$SIZE" ] || usage "close takes a session's name, and its session id to pick one of two panes under the name"
   word "$NAME" || refuse "a name is lowercase words joined by hyphens"
   [ -z "$WANT_SID" ] || [[ $WANT_SID =~ ^[0-9a-f-]{36}$ ]] || refuse "$WANT_SID is not a session id"
   # A peer's worker: its row here ends, and its handle goes, once the peer's spawn.sh has closed its pane by the label it set there, or finds none under it, as when the session ended there first; a close by session id leaves both, as one here does.
@@ -1973,7 +1973,7 @@ fi
 PIN_GIVEN=
 if [ "$MODE" = resume ]; then
   if [ -e "$PINS/$NAME" ]; then
-    [ -z "$BACKEND$HARNESS$SERVER" ] || refuse "the pin decides how $NAME runs; --backend, --harness or --server would change it mid-life. Close it and start it again instead."
+    [ -z "$BACKEND$HARNESS$LOCAL_PORT" ] || refuse "the pin decides how $NAME runs; --backend, --harness or --server would change it mid-life. Close it and start it again instead."
     pin=$(cat "$PINS/$NAME") || refuse "it cannot read the backend pin for $NAME"
     # Its words, one space apart, as readPin() reads them, so a hand edit's spacing changes nothing.
     read -ra pin_words <<<"$pin" || true
@@ -1983,8 +1983,8 @@ if [ "$MODE" = resume ]; then
       glm | "claude-code glm") BACKEND=glm ;;
       "claude-code local") BACKEND=local ;;
       "claude-code local "*)
-        [[ ${pin#claude-code local } =~ ^[0-9]+$ ]] || refuse "the backend pin for $NAME reads $pin, whose port is no number: it cannot know which local model $NAME ran on. Fix or remove $SHOWN/backends/$NAME, then resume."
-        BACKEND=local SERVER=${pin#claude-code local } ;;
+        [[ ${pin#claude-code local } =~ ^[1-9][0-9]*$ ]] || refuse "the backend pin for $NAME reads $pin, whose port is no number: it cannot know which local model $NAME ran on. Fix or remove $SHOWN/backends/$NAME, then resume."
+        BACKEND=local LOCAL_PORT=${pin#claude-code local } ;;
       claude | "claude-code claude") ;;
       "codex openai") HARNESS=codex ;;
       *) refuse "the backend pin for $NAME reads none of claude-code claude, claude-code glm, claude-code local (with or without a port), codex openai, glm or claude: it cannot know how $NAME ran. Fix or remove $SHOWN/backends/$NAME, then resume." ;;
@@ -2071,7 +2071,7 @@ if [ "$BACKEND" = local ]; then
   esac
   [ -z "$SSH_HOST" ] || refuse "the local model listens on this machine's loopback alone, so an --ssh probe takes no --backend local"
 fi
-[ -z "$SERVER" ] || [ "$BACKEND" = local ] || refuse "--server picks a local model, so it takes --backend local"
+[ -z "$LOCAL_PORT" ] || [ "$BACKEND" = local ] || refuse "--server picks a local model, so it takes --backend local"
 # Inbox #i520: the second dispatcher (a manager start, a dispatcher's name with -2, or a roster slot of 2) never shares the first's login, so it keeps answering when the first runs out.
 if [ "$KIND" = dispatcher ] && { { [ "$MODE" = manager ] && [ -z "$FIRST" ]; } || second_dispatcher "$NAME" || [ "$(roster_field "$NAME" slot)" = 2 ]; } && [ "$BACKEND" != glm ] && [ -z "$ACCOUNT" ]; then
   refuse "$NAME, the second dispatcher, runs on --backend glm, or on Claude with --account <email>, a second account: on this machine's own login it would run out with the first, and --backend local takes no dispatcher, since a dispatcher plans"
@@ -2109,8 +2109,8 @@ fi
 # The local model answers on this machine's one model server port; a start checks it lists the served name, which also tells the model is up. A test holds it to packages/config/src/console.ts's LOCAL_URL.
 LOCAL_URL=http://127.0.0.1:8000
 # --server names another model the factory reaches on loopback, the peer's through ops-model-tunnel; local-cap.ts takes only the ports it lists, and this machine's own pins as before.
-[ "$SERVER" = "${LOCAL_URL##*:}" ] && SERVER=
-[ -z "$SERVER" ] || LOCAL_URL=http://127.0.0.1:$SERVER
+[ "$LOCAL_PORT" = "${LOCAL_URL##*:}" ] && LOCAL_PORT=
+[ -z "$LOCAL_PORT" ] || LOCAL_URL=http://127.0.0.1:$LOCAL_PORT
 # The name serve.sh gives every local model (--served-model-name local), so a swap changes no launch. A test holds it to packages/config/src/console.ts's LOCAL_SERVED.
 LOCAL_SERVED=local
 if [ "$BACKEND" = local ]; then
@@ -2944,7 +2944,7 @@ fi
 
 # The pin lands only once herdr has the session; a healed resume records the backend it was given.
 if [ "$MODE" != resume ] || [ -n "$PIN_GIVEN" ]; then
-  pin="claude-code ${BACKEND:-claude}${SERVER:+ $SERVER}"
+  pin="claude-code ${BACKEND:-claude}${LOCAL_PORT:+ $LOCAL_PORT}"
   [ "$HARNESS" = codex ] && pin="codex openai"
   if ! { mkdir -p "$PINS" && printf '%s\n' "$pin" > "$PINS/$NAME"; }; then
     echo "spawn.sh: $NAME started, but its backend pin write failed; its next resume refuses until the pin reads $pin" >&2
