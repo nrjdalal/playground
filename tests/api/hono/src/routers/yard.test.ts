@@ -16,6 +16,13 @@ const GITHUB = join(import.meta.dir, "yard-github.ts")
 const BOT = join(import.meta.dir, "yard-bot-scenario.ts")
 const BOT_LOG = join(import.meta.dir, "yard-bot-log-scenario.ts")
 const SWAP = join(import.meta.dir, "yard-swap-scenario.ts")
+// the made-up public key yard-relay-scenario.ts pairs, and sends again as its box key
+const PAIR_KEY = {
+  crv: "P-256",
+  kty: "EC",
+  x: "f83OJ3D2xF1Bg8vub9tLe1gHMzV76e8Tus9uPHvRVEU",
+  y: "x_FEzRu9m36HLN_tue659LNpXW6pCyStikYjKIWI5a0",
+}
 const WEB = "http://127.0.0.1:3000"
 const PASSWORD = crypto.randomUUID()
 
@@ -186,19 +193,12 @@ describe.skipIf(!dockerUp())("Yard's routes on the hosted build", () => {
       onboard: 403,
       pair: [202, { fingerprint: "a0a2 32c2 f194 a535" }],
       pairMember: 403,
+      pairNoBox: [202, { fingerprint: "a0a2 32c2 f194 a535" }],
       pairNoOrigin: 403,
       pairNotAKey: 400,
       pairs: [
-        {
-          key: {
-            crv: "P-256",
-            kty: "EC",
-            x: "f83OJ3D2xF1Bg8vub9tLe1gHMzV76e8Tus9uPHvRVEU",
-            y: "x_FEzRu9m36HLN_tue659LNpXW6pCyStikYjKIWI5a0",
-          },
-          login: "ow",
-          type: "pair",
-        },
+        { box: PAIR_KEY, boxSig: "made-up-sig", key: PAIR_KEY, login: "ow", type: "pair" },
+        { key: PAIR_KEY, login: "ow", type: "pair" },
       ],
       read: [200, { data: ["w1"] }, "no-store", "inline", "default-src 'none'; sandbox", "nosniff"],
       readOnlyMe: 200,

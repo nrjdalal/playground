@@ -1,4 +1,4 @@
-import { afterAll, expect, test } from "bun:test"
+import { afterAll, beforeAll, describe, expect, test } from "bun:test"
 import {
   chmodSync,
   cpSync,
@@ -17,9 +17,9 @@ import {
 import { tmpdir } from "node:os"
 import { basename, dirname, join } from "node:path"
 
-import { CARVE_OUTS, listTrash } from "../../../../../packages/safe-delete/src"
+import { CARVE_OUTS, LIMITS, listTrash } from "../../../../../packages/safe-delete/src"
 import { GH_HANGS } from "../../../../../packages/scripts/src/gh-read"
-import { cardOf, type CardItem } from "../../../../../packages/scripts/src/ops-tick/unused-card"
+import { APPROVALS, type CardItem } from "../../../../../packages/scripts/src/ops-tick/unused-card"
 import {
   clonesOf,
   processesOf,
@@ -80,6 +80,28 @@ test("rm takes a path with --card <id>, the card that approved its removal, and 
   })
 })
 
+test("rm takes --approve <id> <path> with an optional --peer <machine> and --keep", () => {
+  expect(rmArgs(["--approve", "c1", "/m/x.gguf"])).toEqual({
+    approve: "c1",
+    keep: false,
+    path: "/m/x.gguf",
+  })
+  expect(rmArgs(["--approve", "c1", "/m/x.gguf", "--peer", "spark-b", "--keep"])).toEqual({
+    approve: "c1",
+    keep: true,
+    path: "/m/x.gguf",
+    peer: "spark-b",
+  })
+  for (const words of [
+    ["--approve", "c1"],
+    ["--approve", "c1", "--keep"],
+    ["--approve", "c1", "/m/x.gguf", "--keep", "--keep"],
+    ["--approve", "c1", "/m/x.gguf", "--peer"],
+    ["--approve", "c1", "/m/x.gguf", "--reason", "x"],
+  ])
+    expect(rmArgs(words)).toEqual({ error: RM_USAGE })
+})
+
 test("rm takes --list or --restore <id> alone", () => {
   expect(rmArgs(["--list"])).toEqual({ list: true })
   expect(rmArgs(["--restore", "20261102T120000Z-s/1"])).toEqual({ restore: "20261102T120000Z-s/1" })
@@ -116,10 +138,8 @@ test("rm refuses a --reason alongside a --peer, since a far-end removal is the p
   ).toEqual({ error: RM_USAGE })
 })
 
-const dirs: string[] = []
-afterAll(() => {
-  for (const dir of dirs) rmSync(dir, { force: true, recursive: true })
-})
+// Each machine's mkdtemp folder lies in the sandbox's TMPDIR, which goes whole when the run ends, so no hook of this file removes it under a test timeout a loaded Mac stretches (#3471).
+const FILES = LIMITS.files
 
 const git = (cwd: string, ...args: string[]) => {
   const run = Bun.spawnSync(["git", "-c", "user.email=t@t", "-c", "user.name=t", ...args], { cwd })
@@ -135,7 +155,6 @@ const file = (path: string, text = "x"): void => {
 // A mkdtemp machine: HOME with its main checkout and data folder, and deps that record each notify line.
 const machine = () => {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "rm-")))
-  dirs.push(root)
   const home = join(root, "home")
   const main = join(home, "playground")
   const data = join(home, ".playground")
@@ -161,10 +180,9 @@ const machine = () => {
   return { deps, home, main, root, told }
 }
 
-// A mkdtemp machine for a card: a main whose ask prints one approved card to stdout, a data folder with the ops manager's roster and the saved card, and the card id with its one pick.
-const cardMachine = () => {
+// A mkdtemp machine for a list: a data folder with the ops manager's roster, the saved list holding one image, and the approvals file; the list id with its one item.
+const listMachine = (session = "ops") => {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "rm-card-")))
-  dirs.push(root)
   const home = join(root, "home")
   const main = join(home, "playground")
   const data = join(home, ".playground")
@@ -187,48 +205,172 @@ const cardMachine = () => {
     join(data, "ops", "tick", "nightly-clean.json"),
     JSON.stringify({ card: { at: "2026-11-18T00:00:00.000Z", id: cardId, items: [item] } }),
   )
-  const card = {
-    answer: { at: "2026-11-18T01:00:00.000Z", choice: "approve", options: [0] },
-    from: "ops",
-    kind: "decision",
-    preview: cardOf([item]).preview,
-    status: "approved",
-    updatedAt: "2026-11-18T00:00:00.000Z",
+  const told: string[] = []
+  const deps: RmDeps = {
+    clones: () => [],
+    data,
+    defaultBranch: () => null,
+    home,
+    liveBranch: () => "live/dashboard",
+    machine: "here",
+    main,
+    merged: () => false,
+    mergedHead: () => null,
+    notify: (text) => void told.push(text),
+    places: () => [],
+    prState: async () => null,
+    procs: () => [],
+    session: async () => session,
   }
-  writeFileSync(join(main, "card.json"), `${JSON.stringify(card)}\n`)
-  writeFileSync(
-    join(main, "ask.sh"),
-    `#!/bin/sh\nif [ "$1" = "get" ] && [ "$#" -eq 2 ]; then cat card.json; printf '%s\\n' 'ask: picked A: Remove' >&2; exit 0; fi\nexit 1\n`,
-  )
-  writeFileSync(
-    join(main, "package.json"),
-    JSON.stringify({ name: "fake", private: true, scripts: { ask: "sh ask.sh" } }),
-  )
+  const approvals = () =>
+    readFileSync(join(data, "ops", "tick", APPROVALS), "utf8")
+      .trim()
+      .split("\n")
+      .map((line) => JSON.parse(line))
+  return { cardId, data, deps, item, main, pick, approvals }
+}
+
+test("rm --approve writes one approval line naming who approved, at the list's size, and rm --card then reads it from the approvals file", async () => {
+  const { approvals, cardId, data, deps, item, main, pick } = listMachine()
+  const { code, out } = await rmTold(["--approve", cardId, pick.path], deps)
+  expect(code).toBe(0)
+  expect(out.join("\n")).toContain(`on list ${cardId}, as ops`)
+  const [line] = approvals()
+  expect(line).toMatchObject({ ...pick, by: "ops", choice: "remove", list: cardId })
+  expect(Date.parse(line.at)).toBeGreaterThan(Date.parse("2026-11-18T00:00:00.000Z"))
   const repo0 = process.env.PLAYGROUND_REPO
   const data0 = process.env.PLAYGROUND_DATA_DIR
   process.env.PLAYGROUND_REPO = main
   process.env.PLAYGROUND_DATA_DIR = data
-  return {
-    cardId,
-    deps: rmDeps(main),
-    pick,
-    restore: () => {
-      if (repo0 === undefined) delete process.env.PLAYGROUND_REPO
-      else process.env.PLAYGROUND_REPO = repo0
-      if (data0 === undefined) delete process.env.PLAYGROUND_DATA_DIR
-      else process.env.PLAYGROUND_DATA_DIR = data0
-    },
+  try {
+    expect(await rmDeps(main).approvals!(cardId)).toEqual([item])
+  } finally {
+    if (repo0 === undefined) delete process.env.PLAYGROUND_REPO
+    else process.env.PLAYGROUND_REPO = repo0
+    if (data0 === undefined) delete process.env.PLAYGROUND_DATA_DIR
+    else process.env.PLAYGROUND_DATA_DIR = data0
+  }
+  expect(await rmTold(["--approve", cardId, pick.path, "--keep"], deps)).toMatchObject({ code: 0 })
+  expect(approvals().map((a) => a.choice)).toEqual(["remove", "keep"])
+})
+
+test.each<[string, string, string[], string]>([
+  ["a worker", "j6rjgy-worker", [], "--approve is for ops, "],
+  [
+    "another list's id",
+    "ops",
+    ["66666666-7777-8888-9999-000000000000"],
+    "is not the list nightly-clean saved",
+  ],
+  [
+    "a path the list does not name",
+    "ops",
+    ["", "docker image other:1"],
+    "names no docker image other:1 on here",
+  ],
+  [
+    "the item on another machine",
+    "ops",
+    ["", "", "--peer", "spark-b"],
+    "names no docker image img:1 on spark-b",
+  ],
+])("rm --approve refuses %s and writes no line", async (_, session, words, said) => {
+  const { cardId, data, deps, pick } = listMachine(session)
+  const [id = "", path = "", ...rest] = words
+  const { code, err } = await rmTold(["--approve", id || cardId, path || pick.path, ...rest], deps)
+  expect(code).toBe(1)
+  expect(err.join("\n")).toContain(said)
+  expect(existsSync(join(data, "ops", "tick", APPROVALS))).toBe(false)
+})
+
+// rm's own reader of the approvals (rmDeps's), run against a list machine's data folder.
+const readerOf = async <T>(main: string, data: string, run: (deps: RmDeps) => Promise<T>) => {
+  const repo0 = process.env.PLAYGROUND_REPO
+  const data0 = process.env.PLAYGROUND_DATA_DIR
+  process.env.PLAYGROUND_REPO = main
+  process.env.PLAYGROUND_DATA_DIR = data
+  try {
+    return await run(rmDeps(main))
+  } finally {
+    if (repo0 === undefined) delete process.env.PLAYGROUND_REPO
+    else process.env.PLAYGROUND_REPO = repo0
+    if (data0 === undefined) delete process.env.PLAYGROUND_DATA_DIR
+    else process.env.PLAYGROUND_DATA_DIR = data0
   }
 }
 
-test("rm --card reads ask's card from its stdout alone, so a picked line on stderr no longer breaks it", async () => {
-  const { cardId, deps, pick, restore } = cardMachine()
-  try {
-    const picks = await deps.approvals!(cardId)
-    expect(picks).toEqual([pick])
-  } finally {
-    restore()
+// A list machine after the night that sent Ops a peer's approved weights on list A and saved list B (or, with no B, no new list): the approval line at `bytes`, and the --card A --peer run with a stub ssh.
+const afterSave = async (opts: { bytes?: number; next?: boolean } = {}) => {
+  const { cardId, data, deps, main } = listMachine()
+  const weights = {
+    bytes: 7,
+    kind: "weights",
+    machine: "spark-b",
+    path: "/home/me/models/hf/hub/models--nvidia--Qwen-27B",
+  } satisfies CardItem
+  const sent = { at: "2026-11-17T03:00:00.000Z", id: cardId, items: [weights] }
+  const next = {
+    at: "2026-11-18T03:00:00.000Z",
+    id: "66666666-7777-8888-9999-000000000000",
+    items: [],
   }
+  writeFileSync(
+    join(data, "ops", "tick", "nightly-clean.json"),
+    JSON.stringify({ ...(opts.next === false ? {} : { card: next }), sent }),
+  )
+  writeFileSync(
+    join(data, "ops", "tick", APPROVALS),
+    JSON.stringify({
+      at: "2026-11-17T09:00:00.000Z",
+      by: "ops",
+      bytes: opts.bytes ?? weights.bytes,
+      choice: "remove",
+      list: cardId,
+      machine: weights.machine,
+      path: weights.path,
+    }),
+  )
+  const { seen, peer } = peerRun({ code: 0, out: "Deleted the weights on the peer" })
+  const ran = await readerOf(main, data, (real) =>
+    rmTold([weights.path, "--card", cardId, "--peer", "spark-b"], {
+      ...deps,
+      approvals: real.approvals,
+      peer,
+    }),
+  )
+  return { cardId, deps, ran, seen, weights }
+}
+
+test.each([
+  ["the next list's save", {}],
+  ["a night that saved no new list", { next: false }],
+])(
+  "rm --card <id> --peer removes a peer's approved Remove after %s, at the size it was approved at (#3161)",
+  async (_, opts) => {
+    const { cardId, ran, seen, weights } = await afterSave(opts)
+    expect(ran.code).toBe(0)
+    expect(seen).toEqual([
+      { machine: "spark-b", command: rmPeerCommand(weights.path, weights.bytes, cardId) },
+    ])
+  },
+)
+
+test("rm --card <id> --peer still refuses after the next save an approval at another size, and sends no ssh (#3161)", async () => {
+  const { ran, seen } = await afterSave({ bytes: 8 })
+  expect(ran.code).toBe(1)
+  expect(ran.err.join("\n")).toContain("holds no approved Remove")
+  expect(seen).toEqual([])
+})
+
+test("rm --approve refuses the list a peer's Remove was sent from once the next list is saved, and --card refuses an id neither list holds (#3161)", async () => {
+  const { cardId, deps, weights } = await afterSave()
+  const { code, err } = await rmTold(["--approve", cardId, weights.path, "--peer", "spark-b"], deps)
+  expect(code).toBe(1)
+  expect(err.join("\n")).toContain(`list ${cardId} is not the list nightly-clean saved`)
+  const other = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
+  expect(await readerOf(deps.main, deps.data, (real) => real.approvals!(other))).toBe(
+    `list ${other} is not the list nightly-clean saved`,
+  )
 })
 
 test("runRm moves a path, lists it and restores it, telling no one", async () => {
@@ -459,161 +601,190 @@ test.each(["scratchpad", "scratch"])(
   },
 )
 
-// A folder of one file more than the tripwire's count, spread over subfolders.
-const overCount = (dir: string) => {
-  for (let i = 0; i <= 5000; i++) {
-    const sub = join(dir, "clone", String(i % 50))
-    if (i < 50) mkdirSync(sub, { recursive: true })
-    writeFileSync(join(sub, String(i)), "x")
-  }
-}
-
-test.each(["scratchpad", "scratch"])(
-  "runRm clears an ended session's whole %s folder over the tripwire's file count, and --restore brings back every file",
-  async (dir) => {
-    const { deps, pad } = pads([{ name: "a4b5c6-worker", status: "ended" }], dir)
-    const folder = join(pad, "a4b5c6-worker")
-    overCount(folder)
-    expect(await runRm([folder], deps)).toBe(0)
-    expect(existsSync(folder)).toBe(false)
-    const moved = listTrash(join(deps.data, "trash")).find((entry) => entry.path === folder)!
-    expect(moved.files).toBe(5001)
-    expect(await runRm(["--restore", moved.id], deps)).toBe(0)
-    expect(
-      readdirSync(folder, { recursive: true, withFileTypes: true }).filter((e) => e.isFile()),
-    ).toHaveLength(5001)
-  },
-)
-
-// the file count does not apply to an ended session's whole folder, so its refusal names the byte cap alone
-test.each(["scratchpad", "scratch"])(
-  "runRm refuses an ended session's whole %s folder over 2 GB, naming the 2 GB cap alone",
-  async (dir) => {
-    const { deps, pad, told } = pads([{ name: "a4b5c6-worker", status: "ended" }], dir)
-    const folder = join(pad, "a4b5c6-worker")
-    mkdirSync(folder, { recursive: true })
-    writeFileSync(join(folder, "big.bin"), "")
-    truncateSync(join(folder, "big.bin"), 2 * 1024 ** 3 + 1)
-    expect(await runRm([folder], deps)).toBe(1)
-    expect(existsSync(join(folder, "big.bin"))).toBe(true)
-    expect(told.filter((line) => line.includes("past the tripwire"))).toEqual([
-      expect.stringContaining(" holds over 2 GB, past the tripwire"),
-    ])
-  },
-)
-
-test("runRm keeps the tripwire's file count and its alert for a path inside an ended folder and any other path", async () => {
-  for (const at of [
-    (pad: string) => join(pad, "a4b5c6-worker", "1938"),
-    (pad: string) => join(pad, "..", "..", "big"),
-  ]) {
-    const { deps, pad, told } = pads([
-      { name: "j6rjgy-worker", status: "working" },
-      { name: "a4b5c6-worker", status: "ended" },
-    ])
-    const path = at(pad)
-    overCount(path)
-    expect(await runRm([path], deps)).toBe(1)
-    expect(existsSync(join(path, "clone", "0", "0"))).toBe(true)
-    expect(told.some((line) => line.includes("past the tripwire"))).toBe(true)
-  }
+test("the tripwire's file count is 5,000 outside the rows that lower it", () => {
+  expect(FILES).toBe(5000)
 })
 
-// a ship rehearsal in the caller's own scratchpad folder holds two clones, past 5,000 files under 2 GB
-test("runRm clears a folder inside the caller's own scratchpad folder past the tripwire's file count, refuses it past 2 GB, and refuses one inside another session's", async () => {
-  const { deps, pad } = pads([
-    { name: "j6rjgy-worker", status: "working" },
-    { name: "a4b5c6-worker", status: "working" },
-  ])
-  const rehearsal = join(pad, "j6rjgy-worker", "ship-rehearsal")
-  overCount(rehearsal)
-  expect(await runRm([rehearsal], deps)).toBe(0)
-  expect(existsSync(rehearsal)).toBe(false)
-  expect(existsSync(join(pad, "j6rjgy-worker"))).toBe(true)
-  expect(listTrash(join(deps.data, "trash")).find((entry) => entry.path === rehearsal)?.files).toBe(
-    5001,
-  )
-  const huge = join(pad, "j6rjgy-worker", "huge")
-  mkdirSync(huge, { recursive: true })
-  writeFileSync(join(huge, "big.bin"), "")
-  truncateSync(join(huge, "big.bin"), 2 * 1024 ** 3 + 1)
-  expect(await runRm([huge], deps)).toBe(1)
-  expect(existsSync(join(huge, "big.bin"))).toBe(true)
-  const theirs = join(pad, "a4b5c6-worker", "ship-rehearsal")
-  overCount(theirs)
-  expect(await runRm([theirs], deps)).toBe(1)
-  expect(existsSync(join(theirs, "clone", "0", "0"))).toBe(true)
-})
+// The tripwire's file count, lowered for these rows alone, so a folder past it holds 51 files rather than 5,001, whose writes and walks took one row past its 30 s at load5 21 to 35 (#3471); the rows outside keep 5,000 in the --worktree refusal's text
+describe("past the tripwire's file count", () => {
+  beforeAll(() => void (LIMITS.files = 50))
+  afterAll(() => void (LIMITS.files = FILES))
 
-test("an end leaves its own scratch or scratchpad folder over the tripwire in place, with no move and no alert, its refusal naming who clears it", async () => {
-  for (const dir of ["scratch", "scratchpad"]) {
-    const { deps, told } = pads([{ name: "j6rjgy-worker", status: "working" }])
-    const folder = join(deps.data, dir, "j6rjgy-worker")
-    overCount(folder)
-    const errors: string[] = []
-    const error = console.error
-    console.error = (line: string) => void errors.push(line)
-    try {
-      expect(await runRm([folder], deps)).toBe(1)
-    } finally {
-      console.error = error
+  // A folder of one file more than the tripwire's count, spread over subfolders.
+  const overCount = (dir: string) => {
+    for (let i = 0; i <= LIMITS.files; i++) {
+      const sub = join(dir, "clone", String(i % 50))
+      if (i < 50) mkdirSync(sub, { recursive: true })
+      writeFileSync(join(sub, String(i)), "x")
     }
-    expect(existsSync(join(folder, "clone", "0", "0"))).toBe(true)
-    expect(listTrash(join(deps.data, "trash"))).toEqual([])
-    expect(told).toEqual([])
-    expect(errors.join("\n")).toContain("leave it in place whole, never split")
   }
-})
 
-// The own folder's plain refusal reaches nothing else: each path here, over the tripwire, keeps its alert.
-test("over the tripwire, another session's folder, a folder above the own one, the own folder as a symlink and that symlink's target still alert", async () => {
-  const own = (data: string, dir: string) => join(data, dir, "j6rjgy-worker")
-  const filled = (path: string, at = path) => {
-    overCount(path)
-    return at
-  }
-  const linked = (data: string, home: string, at: string) => {
-    overCount(join(home, "big"))
-    mkdirSync(join(data, "scratchpad"), { recursive: true })
-    symlinkSync(join(home, "big"), own(data, "scratchpad"))
-    return at
-  }
-  const cases: [string, (data: string, home: string) => string][] = [
-    ["another session's scratch", (data) => filled(join(data, "scratch", "a4b5c6-worker"))],
-    ["another session's scratchpad", (data) => filled(join(data, "scratchpad", "a4b5c6-worker"))],
-    ["scratch/ itself", (data) => filled(own(data, "scratch"), join(data, "scratch"))],
-    ["scratchpad/ itself", (data) => filled(own(data, "scratchpad"), join(data, "scratchpad"))],
-    ["the own folder as a symlink", (data, home) => linked(data, home, own(data, "scratchpad"))],
-    ["the own folder's symlink target", (data, home) => linked(data, home, join(home, "big"))],
-  ]
-  for (const [name, at] of cases) {
-    const { deps, home, told } = pads([
+  test.each(["scratchpad", "scratch"])(
+    "runRm clears an ended session's whole %s folder over the tripwire's file count, and --restore brings back every file",
+    async (dir) => {
+      const { deps, pad } = pads([{ name: "a4b5c6-worker", status: "ended" }], dir)
+      const folder = join(pad, "a4b5c6-worker")
+      overCount(folder)
+      expect(await runRm([folder], deps)).toBe(0)
+      expect(existsSync(folder)).toBe(false)
+      const moved = listTrash(join(deps.data, "trash")).find((entry) => entry.path === folder)!
+      expect(moved.files).toBe(LIMITS.files + 1)
+      expect(await runRm(["--restore", moved.id], deps)).toBe(0)
+      expect(
+        readdirSync(folder, { recursive: true, withFileTypes: true }).filter((e) => e.isFile()),
+      ).toHaveLength(LIMITS.files + 1)
+    },
+  )
+
+  // the file count does not apply to an ended session's whole folder, so its refusal names the byte cap alone
+  test.each(["scratchpad", "scratch"])(
+    "runRm refuses an ended session's whole %s folder over 2 GB, naming the 2 GB cap alone",
+    async (dir) => {
+      const { deps, pad, told } = pads([{ name: "a4b5c6-worker", status: "ended" }], dir)
+      const folder = join(pad, "a4b5c6-worker")
+      mkdirSync(folder, { recursive: true })
+      writeFileSync(join(folder, "big.bin"), "")
+      truncateSync(join(folder, "big.bin"), 2 * 1024 ** 3 + 1)
+      expect(await runRm([folder], deps)).toBe(1)
+      expect(existsSync(join(folder, "big.bin"))).toBe(true)
+      expect(told.filter((line) => line.includes("past the tripwire"))).toEqual([
+        expect.stringContaining(" holds over 2 GB, past the tripwire"),
+      ])
+    },
+  )
+
+  test("runRm keeps the tripwire's file count and its alert for a path inside an ended folder and any other path", async () => {
+    for (const at of [
+      (pad: string) => join(pad, "a4b5c6-worker", "1938"),
+      (pad: string) => join(pad, "..", "..", "big"),
+    ]) {
+      const { deps, pad, told } = pads([
+        { name: "j6rjgy-worker", status: "working" },
+        { name: "a4b5c6-worker", status: "ended" },
+      ])
+      const path = at(pad)
+      overCount(path)
+      expect(await runRm([path], deps)).toBe(1)
+      expect(existsSync(join(path, "clone", "0", "0"))).toBe(true)
+      expect(told.some((line) => line.includes("past the tripwire"))).toBe(true)
+    }
+  })
+
+  // a ship rehearsal in the caller's own scratchpad folder holds two clones, past the tripwire's file count under 2 GB
+  test("runRm clears a folder inside the caller's own scratchpad folder past the tripwire's file count, refuses it past 2 GB, and refuses one inside another session's", async () => {
+    const { deps, pad } = pads([
       { name: "j6rjgy-worker", status: "working" },
       { name: "a4b5c6-worker", status: "working" },
     ])
-    const path = at(deps.data, home)
-    const error = console.error
-    console.error = () => {}
-    try {
-      expect([name, await runRm([path], deps)]).toEqual([name, 1])
-    } finally {
-      console.error = error
-    }
-    expect([name, listTrash(join(deps.data, "trash"))]).toEqual([name, []])
-    expect([name, told.length]).toEqual([name, 1])
-  }
-})
+    const rehearsal = join(pad, "j6rjgy-worker", "ship-rehearsal")
+    overCount(rehearsal)
+    expect(await runRm([rehearsal], deps)).toBe(0)
+    expect(existsSync(rehearsal)).toBe(false)
+    expect(existsSync(join(pad, "j6rjgy-worker"))).toBe(true)
+    expect(
+      listTrash(join(deps.data, "trash")).find((entry) => entry.path === rehearsal)?.files,
+    ).toBe(LIMITS.files + 1)
+    const huge = join(pad, "j6rjgy-worker", "huge")
+    mkdirSync(huge, { recursive: true })
+    writeFileSync(join(huge, "big.bin"), "")
+    truncateSync(join(huge, "big.bin"), 2 * 1024 ** 3 + 1)
+    expect(await runRm([huge], deps)).toBe(1)
+    expect(existsSync(join(huge, "big.bin"))).toBe(true)
+    const theirs = join(pad, "a4b5c6-worker", "ship-rehearsal")
+    overCount(theirs)
+    expect(await runRm([theirs], deps)).toBe(1)
+    expect(existsSync(join(theirs, "clone", "0", "0"))).toBe(true)
+  })
 
-test("a symlink inside the own scratch folder to a folder over the tripwire moves alone, its target whole, with no alert", async () => {
-  const { deps, home, told } = machine()
-  const link = join(deps.data, "scratch", "j6rjgy-worker", "out")
-  overCount(join(home, "big"))
-  mkdirSync(dirname(link), { recursive: true })
-  symlinkSync(join(home, "big"), link)
-  expect(await runRm([link], deps)).toBe(0)
-  expect(listTrash(join(deps.data, "trash")).map((entry) => entry.path)).toEqual([link])
-  expect(existsSync(join(home, "big", "clone", "0", "0"))).toBe(true)
-  expect(told).toEqual([])
+  // #3412: an absolute PLAYGROUND_DATA_DIR away from HOME/.playground holds the session's own scratchpad
+  test("runRm moves a folder in the caller's own scratchpad whole past the tripwire's file count, under a data folder away from HOME", async () => {
+    const m = machine()
+    const data = join(m.root, "data")
+    mkdirSync(data, { recursive: true })
+    writeFileSync(
+      join(data, "roster.json"),
+      JSON.stringify({ agents: [{ name: "j6rjgy-worker", status: "working" }] }),
+    )
+    const deps = { ...m.deps, data }
+    const rehearsal = join(data, "scratchpad", "j6rjgy-worker", "ship-rehearsal")
+    overCount(rehearsal)
+    expect(await runRm([rehearsal], deps)).toBe(0)
+    expect(existsSync(rehearsal)).toBe(false)
+    expect(listTrash(join(data, "trash")).find((entry) => entry.path === rehearsal)?.files).toBe(
+      LIMITS.files + 1,
+    )
+  })
+
+  test("an end leaves its own scratch or scratchpad folder over the tripwire in place, with no move and no alert, its refusal naming who clears it", async () => {
+    for (const dir of ["scratch", "scratchpad"]) {
+      const { deps, told } = pads([{ name: "j6rjgy-worker", status: "working" }])
+      const folder = join(deps.data, dir, "j6rjgy-worker")
+      overCount(folder)
+      const errors: string[] = []
+      const error = console.error
+      console.error = (line: string) => void errors.push(line)
+      try {
+        expect(await runRm([folder], deps)).toBe(1)
+      } finally {
+        console.error = error
+      }
+      expect(existsSync(join(folder, "clone", "0", "0"))).toBe(true)
+      expect(listTrash(join(deps.data, "trash"))).toEqual([])
+      expect(told).toEqual([])
+      expect(errors.join("\n")).toContain("leave it in place whole, never split")
+    }
+  })
+
+  // The own folder's plain refusal reaches nothing else: each path here, over the tripwire, keeps its alert.
+  test("over the tripwire, another session's folder, a folder above the own one, the own folder as a symlink and that symlink's target still alert", async () => {
+    const own = (data: string, dir: string) => join(data, dir, "j6rjgy-worker")
+    const filled = (path: string, at = path) => {
+      overCount(path)
+      return at
+    }
+    const linked = (data: string, home: string, at: string) => {
+      overCount(join(home, "big"))
+      mkdirSync(join(data, "scratchpad"), { recursive: true })
+      symlinkSync(join(home, "big"), own(data, "scratchpad"))
+      return at
+    }
+    const cases: [string, (data: string, home: string) => string][] = [
+      ["another session's scratch", (data) => filled(join(data, "scratch", "a4b5c6-worker"))],
+      ["another session's scratchpad", (data) => filled(join(data, "scratchpad", "a4b5c6-worker"))],
+      ["scratch/ itself", (data) => filled(own(data, "scratch"), join(data, "scratch"))],
+      ["scratchpad/ itself", (data) => filled(own(data, "scratchpad"), join(data, "scratchpad"))],
+      ["the own folder as a symlink", (data, home) => linked(data, home, own(data, "scratchpad"))],
+      ["the own folder's symlink target", (data, home) => linked(data, home, join(home, "big"))],
+    ]
+    for (const [name, at] of cases) {
+      const { deps, home, told } = pads([
+        { name: "j6rjgy-worker", status: "working" },
+        { name: "a4b5c6-worker", status: "working" },
+      ])
+      const path = at(deps.data, home)
+      const error = console.error
+      console.error = () => {}
+      try {
+        expect([name, await runRm([path], deps)]).toEqual([name, 1])
+      } finally {
+        console.error = error
+      }
+      expect([name, listTrash(join(deps.data, "trash"))]).toEqual([name, []])
+      expect([name, told.length]).toEqual([name, 1])
+    }
+  })
+
+  test("a symlink inside the own scratch folder to a folder over the tripwire moves alone, its target whole, with no alert", async () => {
+    const { deps, home, told } = machine()
+    const link = join(deps.data, "scratch", "j6rjgy-worker", "out")
+    overCount(join(home, "big"))
+    mkdirSync(dirname(link), { recursive: true })
+    symlinkSync(join(home, "big"), link)
+    expect(await runRm([link], deps)).toBe(0)
+    expect(listTrash(join(deps.data, "trash")).map((entry) => entry.path)).toEqual([link])
+    expect(existsSync(join(home, "big", "clone", "0", "0"))).toBe(true)
+    expect(told).toEqual([])
+  })
 })
 
 test.each(["scratchpad", "scratch"])(
@@ -2173,11 +2344,11 @@ test("rmDeps' gh reads make no gh call while the gh-auth beat's fresh result rea
 
 const CARD = "11111111-2222-3333-4444-555555555555"
 
-test("runRm --card takes only an Inbox card id, so no flag reaches ask get", async () => {
+test("runRm --card takes only a nightly-clean card id, so no flag reads as one", async () => {
   const { deps, repo } = approvedMachine((path) => [{ bytes: 7, machine: "spark-a", path }])
   const { code, err } = await rmTold([repo, "--card", "--ack"], deps)
   expect(code).toBe(2)
-  expect(err.join("\n")).toContain("--ack is not an Inbox card id")
+  expect(err.join("\n")).toContain("--ack is not a nightly-clean card id")
   expect(existsSync(repo)).toBe(true)
 })
 
@@ -2204,7 +2375,7 @@ const approvedMachine = (picks: Picks | null) => {
   return { ...m, deps, repo }
 }
 
-test("runRm --card deletes weights the owner approved on this machine at their size, and drops their record entry", async () => {
+test("runRm --card deletes weights approved on this machine at their size, and drops their record entry", async () => {
   const { deps, repo } = approvedMachine((path) => [{ bytes: 7, machine: "spark-a", path }])
   const { code, out } = await rmTold([repo, "--card", CARD, "--reason", "nightly-clean"], deps)
   expect(code).toBe(0)
@@ -2217,11 +2388,11 @@ test("runRm --card deletes weights the owner approved on this machine at their s
 })
 
 test.each<[string, Picks | null, string]>([
-  ["no Remove answer on the card", () => [], "holds no Remove answer from the owner"],
+  ["no approved Remove on the list", () => [], "holds no approved Remove"],
   [
     "a Remove for another machine",
     (path) => [{ bytes: 7, machine: "spark-b", path }],
-    "holds no Remove answer",
+    "holds no approved Remove",
   ],
   [
     "a size other than the card's",
@@ -2229,7 +2400,7 @@ test.each<[string, Picks | null, string]>([
     "its size changed",
   ],
   ["a card that does not read", () => "ERR_POSTGRES_CONNECTION_REFUSED", "did not read"],
-  ["no Inbox here", null, "no Inbox is read here"],
+  ["no approvals read here", null, "no approvals are read here"],
 ])("runRm --card refuses with %s, and the path stays", async (_, picks, said) => {
   const { deps, repo } = approvedMachine(picks)
   const { code, err } = await rmTold([repo, "--card", CARD], deps)
@@ -2449,7 +2620,7 @@ test("runRm --peer refuses a pick the card does not name on that peer, and sends
     peer,
   })
   expect(code).toBe(1)
-  expect(err.join("\n")).toContain("holds no Remove answer")
+  expect(err.join("\n")).toContain("holds no approved Remove")
   expect(seen).toEqual([])
   expect(existsSync(repo)).toBe(true)
 })
@@ -2546,3 +2717,183 @@ test("runRm --worktree removes a replay worktree under ~/models/kit/runs through
   expect(existsSync(wt)).toBe(false)
   expect(readFileSync(`${wt}.diff`, "utf8")).toContain("+export const a = 1")
 })
+
+// PG-3294: a clone in the main checkout's .claude/worktrees, detached at its origin/canary, with a linked worktree beside it, as a review clone keeps its base checkout.
+const cloneWithLinked = () => {
+  const { deps, home, main, root } = machine()
+  const remote = join(root, "zs.git")
+  git(root, "init", "--bare", "-q", "-b", "canary", remote)
+  const seed = join(root, "seed")
+  git(root, "init", "-q", "-b", "canary", seed)
+  file(join(seed, "README.md"))
+  git(seed, "add", ".")
+  git(seed, "commit", "-qm", "init")
+  git(seed, "push", "-q", remote, "canary")
+  const worktrees = join(main, ".claude", "worktrees")
+  const clone = join(worktrees, "review-zs-1")
+  git(root, "clone", "-q", remote, clone)
+  git(clone, "checkout", "-q", "--detach", "origin/canary")
+  const linked = join(worktrees, "review-zs-1-base")
+  git(clone, "worktree", "add", "-q", "--detach", linked, "origin/canary")
+  return { clone, deps: { ...deps, merged: () => true }, home, linked, main, root, worktrees }
+}
+
+test("--worktree refuses a clone whose git worktree list names a linked worktree, naming it, and moves nothing", async () => {
+  const { clone, deps, linked } = cloneWithLinked()
+  const { code, said } = await rmSaid(["--worktree", clone], deps)
+  expect(code).toBe(1)
+  expect(said.join("\n")).toContain(linked)
+  expect(existsSync(clone)).toBe(true)
+  expect(existsSync(join(deps.data, "trash"))).toBe(false)
+})
+
+test.each([
+  ["by its own path", (_root: string, worktrees: string) => worktrees],
+  [
+    "through a symlinked path",
+    (root: string, worktrees: string) => (
+      symlinkSync(worktrees, join(root, "link")),
+      join(root, "link")
+    ),
+  ],
+])(
+  "--worktree takes a clone once its linked worktree has gone first, and --restore brings the clone back as git reads it, %s",
+  async (_how, spell) => {
+    const { clone, deps, linked, root, worktrees } = cloneWithLinked()
+    const head = git(clone, "rev-parse", "HEAD")
+    const at = spell(root, worktrees)
+    expect(await rmSaid(["--worktree", join(at, basename(linked))], deps)).toEqual({
+      code: 0,
+      said: [],
+    })
+    expect(await rmSaid(["--worktree", join(at, basename(clone))], deps)).toEqual({
+      code: 0,
+      said: [],
+    })
+    expect(existsSync(clone)).toBe(false)
+    const id = listTrash(join(deps.data, "trash")).find(
+      (entry) => basename(entry.path) === basename(clone),
+    )!.id
+    expect(await rmSaid(["--restore", id], deps)).toEqual({ code: 0, said: [] })
+    expect(git(clone, "rev-parse", "HEAD")).toBe(head)
+    expect(git(clone, "status", "--porcelain")).toBe("")
+  },
+)
+
+// A folder whose .git file names a gitdir that no longer exists, as a clone trashed before its linked worktree leaves it.
+const orphan = (at: string, gitdir: string) => {
+  mkdirSync(at, { recursive: true })
+  file(join(at, "README.md"))
+  writeFileSync(join(at, ".git"), `gitdir: ${gitdir}\n`)
+}
+
+test.each([
+  [
+    "the main checkout's .claude/worktrees",
+    (root: string, _home: string, worktrees: string) => join(worktrees, "orphan"),
+  ],
+  [
+    "another repo's .claude/worktrees",
+    (root: string, home: string) => join(otherRepo(root, home).worktrees, "orphan"),
+  ],
+])(
+  "an orphan in %s, its .git naming a gone gitdir, goes to the trash by plain rm, and --worktree names plain rm",
+  async (_where, place) => {
+    const { deps, home, root, worktrees } = cloneWithLinked()
+    const at = place(root, home, worktrees)
+    orphan(at, join(root, "gone", ".git", "worktrees", "orphan"))
+    const refused = await rmSaid(["--worktree", at], deps)
+    expect(refused.code).toBe(1)
+    expect(refused.said.join("\n")).toContain(`playground rm ${at}`)
+    expect(refused.said.join("\n")).toContain("which is gone")
+    expect(await rmSaid([at], deps)).toEqual({ code: 0, said: [] })
+    expect(existsSync(at)).toBe(false)
+    expect(listTrash(join(deps.data, "trash")).map((entry) => entry.path)).toContain(at)
+  },
+)
+
+// #3539: a loose file a redirect wrote directly in the main checkout's .claude/worktrees is no worktree, so plain rm moves it
+test("a loose file in the main checkout's .claude/worktrees goes to the trash by plain rm, and --worktree names plain rm", async () => {
+  const { deps, worktrees } = cloneWithLinked()
+  const at = join(worktrees, "stray.log")
+  file(at)
+  expect(await rmSaid(["--worktree", at], deps)).toEqual({
+    code: 1,
+    said: [
+      `playground: ${at} is no worktree, since it is not a folder: playground rm ${at} moves it to the trash`,
+    ],
+  })
+  expect(existsSync(at)).toBe(true)
+  expect(await rmSaid([at], deps)).toEqual({ code: 0, said: [] })
+  expect(existsSync(at)).toBe(false)
+  expect(listTrash(join(deps.data, "trash")).map((entry) => entry.path)).toContain(at)
+})
+
+test("a symlink in the main checkout's .claude/worktrees to a folder outside it goes to the trash by plain rm as the link alone, its target's files and node_modules kept, and --worktree names plain rm (#3539)", async () => {
+  const { deps, root, worktrees } = cloneWithLinked()
+  const target = join(root, "outside")
+  file(join(target, "keep.txt"))
+  file(join(target, "nested", "also.txt"))
+  file(join(target, "node_modules", "pkg", "index.js"))
+  const at = join(worktrees, "link")
+  symlinkSync(target, at)
+  expect(await rmSaid(["--worktree", at], deps)).toEqual({
+    code: 1,
+    said: [
+      `playground: ${at} is no worktree, since it is not a folder: playground rm ${at} moves it to the trash`,
+    ],
+  })
+  expect(await rmSaid([at], deps)).toEqual({ code: 0, said: [] })
+  expect(lstatSync(at, { throwIfNoEntry: false })).toBeUndefined()
+  expect(existsSync(join(target, "keep.txt"))).toBe(true)
+  expect(existsSync(join(target, "nested", "also.txt"))).toBe(true)
+  expect(existsSync(join(target, "node_modules", "pkg", "index.js"))).toBe(true)
+  expect(listTrash(join(deps.data, "trash")).map((entry) => entry.path)).toContain(at)
+})
+
+test("plain rm of a symlink to a folder trashes the link alone and strips no node_modules in its target (#3539)", async () => {
+  const { deps, home, root } = machine()
+  const target = join(root, "outside")
+  file(join(target, "node_modules", "pkg", "index.js"))
+  file(join(target, "src", "index.ts"))
+  const scratch = join(home, ".playground", "scratch", "j6rjgy-worker")
+  mkdirSync(scratch, { recursive: true })
+  const at = join(scratch, "link")
+  symlinkSync(target, at)
+  expect(await rmSaid([at], deps)).toEqual({ code: 0, said: [] })
+  expect(lstatSync(at, { throwIfNoEntry: false })).toBeUndefined()
+  expect(existsSync(join(target, "node_modules", "pkg", "index.js"))).toBe(true)
+  expect(existsSync(join(target, "src", "index.ts"))).toBe(true)
+})
+
+test.each([
+  ["a live linked worktree", (o: ReturnType<typeof cloneWithLinked>) => o.linked],
+  ["a clone", (o: ReturnType<typeof cloneWithLinked>) => o.clone],
+  [
+    "a .git file naming a gitdir that still exists",
+    (o: ReturnType<typeof cloneWithLinked>) => {
+      const at = join(o.worktrees, "pointer")
+      orphan(at, join(o.clone, ".git", "worktrees", "review-zs-1-base"))
+      return at
+    },
+  ],
+  [
+    "a folder with no .git",
+    (o: ReturnType<typeof cloneWithLinked>) => {
+      const at = join(o.worktrees, "plain")
+      file(join(at, "README.md"))
+      return at
+    },
+  ],
+])(
+  "plain rm still refuses %s in the main checkout's .claude/worktrees as a worktree",
+  async (_what, place) => {
+    const o = cloneWithLinked()
+    const at = place(o)
+    expect(await rmSaid([at], o.deps)).toEqual({
+      code: 1,
+      said: [`playground: ${at} is a worktree: playground rm --worktree removes it`],
+    })
+    expect(existsSync(at)).toBe(true)
+  },
+)

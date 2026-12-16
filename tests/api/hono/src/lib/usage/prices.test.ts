@@ -27,6 +27,12 @@ describe("costOf", () => {
     expect(costOf("claude-haiku-5-5", { ...none, cacheWrite: 1e6, cacheWrite1h: 1e6 })).toBe(0.2)
   })
 
+  test("prices Fable 5.2 below Fable 5.1, with cache reads at 0.025x input", () => {
+    expect(costOf("claude-fable-5-2", { ...none, input: 1e6, output: 1e6 })).toBe(48)
+    expect(costOf("claude-fable-5-2", { ...none, cacheRead: 1e6 })).toBeCloseTo(0.2)
+    expect(costOf("claude-fable-5-2", { ...none, cacheWrite: 1e6, cacheWrite1h: 1e6 })).toBe(16)
+  })
+
   test("charges a 5-minute write at 1.25x input and an hour-long one at 2x", () => {
     expect(costOf("claude-sonnet-5-5", { ...none, cacheWrite: 1e6 })).toBe(2.5)
     expect(costOf("claude-sonnet-5-5", { ...none, cacheWrite: 1e6, cacheWrite1h: 1e6 })).toBe(4)

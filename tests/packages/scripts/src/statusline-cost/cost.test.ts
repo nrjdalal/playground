@@ -125,6 +125,25 @@ describe("the status line's retail $", () => {
     expect(run(root).weekly).toBeCloseTo(8 + 40 + 0.4, 6)
   })
 
+  test("Fable 5.2 takes its own row, fast mode at $16 input and $80 output", () => {
+    const root = projects()
+    writeFileSync(
+      join(root, "fable.jsonl"),
+      line({ at: "2026-11-05T10:00:00Z", id: "msg_f52", model: "claude-fable-5-2", output: M }) +
+        line({
+          at: "2026-11-05T10:00:00Z",
+          fast: true,
+          id: "msg_f52_fast",
+          input: M,
+          model: "claude-fable-5-2",
+          output: M,
+          read: M,
+        }),
+    )
+    // $40 output at standard speed; fast: $16 input, $80 output, cache reads at 0.025x of $16
+    expect(run(root).weekly).toBeCloseTo(40 + 16 + 80 + 0.4, 6)
+  })
+
   test("a replaced or shortened file is read again from 0, adding only what is new", () => {
     const root = projects()
     const file = join(root, "swap.jsonl")

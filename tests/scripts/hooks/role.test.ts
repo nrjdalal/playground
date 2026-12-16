@@ -1,10 +1,10 @@
-import { afterAll, beforeAll, describe, expect, test } from "bun:test"
+import { afterAll, beforeAll, describe, expect, spyOn, test } from "bun:test"
 import { mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
 import { mainCheckout } from "../../../scripts/hooks/no-main-checkout"
-import { roleOfName, sessionRole } from "../../../scripts/hooks/role"
+import { registryName, roleOfName, sessionRole } from "../../../scripts/hooks/role"
 import { OLD_NAMES } from "../../session-names"
 import { storeWith } from "./render-set"
 
@@ -56,6 +56,74 @@ beforeAll(async () => {
 
 afterAll(async () => {
   await rm(config, { force: true, recursive: true })
+})
+
+describe("a session's name in the registry", () => {
+  test("a file that escapes its sessionId, or opens with a byte-order mark, still names its session", async () => {
+    const own = await mkdtemp(join(tmpdir(), "role-registry-"))
+    try {
+      await Bun.write(
+        join(own, "sessions", "1.json"),
+        JSON.stringify({ name: "other", sessionId: "s-other" }),
+      )
+      await Bun.write(
+        join(own, "sessions", "2.json"),
+        '{"name":"escaped","sessionId":"s-\\u0065sc"}',
+      )
+      await Bun.write(
+        join(own, "sessions", "3.json"),
+        '\uFEFF{"name":"marked","sessionId":"s-bom"}',
+      )
+      const environment = { CLAUDE_CONFIG_DIR: own }
+      expect(await registryName("s-esc", environment)).toBe("escaped")
+      expect(await registryName("s-bom", environment)).toBe("marked")
+      expect(await registryName("s-other", environment)).toBe("other")
+      expect(await registryName("s-none", environment)).toBeUndefined()
+    } finally {
+      await rm(own, { force: true, recursive: true })
+    }
+  })
+
+  test("a registry whose files never name the id is read without parsing any of them", async () => {
+    const own = await mkdtemp(join(tmpdir(), "role-registry-"))
+    const file = spyOn(Bun, "file")
+    const parse = spyOn(JSON, "parse")
+    try {
+      for (let i = 0; i < 20; i++)
+        await Bun.write(
+          join(own, "sessions", `${i}.json`),
+          JSON.stringify({ name: `n-${i}`, sessionId: `s-${i}` }),
+        )
+      file.mockClear()
+      parse.mockClear()
+      expect(await registryName("s-none", { CLAUDE_CONFIG_DIR: own })).toBeUndefined()
+      expect(file).not.toHaveBeenCalled()
+      expect(parse).not.toHaveBeenCalled()
+    } finally {
+      file.mockRestore()
+      parse.mockRestore()
+      await rm(own, { force: true, recursive: true })
+    }
+  })
+
+  test("a file that holds the id only in another field is parsed and passed over", async () => {
+    const own = await mkdtemp(join(tmpdir(), "role-registry-"))
+    try {
+      await Bun.write(
+        join(own, "sessions", "1.json"),
+        JSON.stringify({ cwd: "/work/s-target", name: "decoy", sessionId: "s-decoy" }),
+      )
+      await Bun.write(
+        join(own, "sessions", "2.json"),
+        JSON.stringify({ name: "target", sessionId: "s-target" }),
+      )
+      const environment = { CLAUDE_CONFIG_DIR: own }
+      expect(await registryName("s-target", environment)).toBe("target")
+      expect(await registryName("s-decoy", environment)).toBe("decoy")
+    } finally {
+      await rm(own, { force: true, recursive: true })
+    }
+  })
 })
 
 describe("a session's factory role", () => {

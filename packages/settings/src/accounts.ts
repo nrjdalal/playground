@@ -12,7 +12,7 @@ const label = z
     "a label of lowercase letters, digits, dots, dashes and underscores",
   )
 
-// One Claude account the factory spends, keyed by its email (provider unset reads as claude): an ending one names its plan's end (null until known) and may lead the ending ones; a renewing one its billing day (null until known); the near-limit marks count it when nearLimit is set; an own one (the owner's personal account) takes a fifth of its share of new sessions unless its deadline is within a day; a parked one takes none until its parkedUntil; its week's reset day and hour (UTC) stand in for a reading that gives none.
+// One Claude account the factory spends, keyed by its email (provider unset reads as claude): an ending one names its plan's end (null until known) and may lead the ending ones; a renewing one its billing day (null until known); the near-limit marks count it when nearLimit is set; an own one (the owner's personal account) is a bare start's last pick and takes a fifth of its share of the login flip's split unless its deadline is within a day; a parked one takes none until its parkedUntil; its week's reset day and hour (UTC) stand in for a reading that gives none.
 const claudeAccount = z.strictObject({
   email,
   ends: z.string().datetime({ offset: true }).nullable().optional(),
@@ -70,11 +70,38 @@ export const accountSettings = defineSettings({
         "each account is listed once",
       ),
   },
+  "usage.askMoveMinutes": {
+    default: 15,
+    description:
+      "The minutes ops-session-resume waits on the owner's answer to its ask to move a composer session off a full account, before it moves the session anyway, its conversation kept; a Deny holds it on its reset.",
+    schema: z.number().int().min(1),
+  },
   "usage.keychainService": {
     default: "playground-claude-oauth",
     description:
       "The macOS Keychain service each account's long-lived token is kept under, one item an account by its email: spawn.sh's --account and the usage probes read it.",
     schema: z.string().regex(/^[A-Za-z0-9._-]+$/, "a Keychain service name"),
+  },
+  "usage.moveAtPercent": {
+    default: 99,
+    description:
+      "The use, in percent of a 5-hour or week window, at which ops-session-resume counts an account full and moves the sessions on it to the account with room.",
+    schema: z.number().int().min(1).max(100),
+  },
+  "usage.pinnedKinds": {
+    default: ["dispatcher"],
+    description:
+      "The session kinds ops-session-resume keeps on the account the other sessions do not use, while that account has room and answers a 1-token call; while usage.startPolicy stands, its account is that side too, and a pinned session moves to it only off a held account.",
+    schema: z.array(z.string().min(1)),
+  },
+  "usage.startPolicy": {
+    default: "",
+    description:
+      "The account ops-session-resume writes as the workers' and the dispatcher's side at each pass until its end (until), over the side it kept, while no usage limit holds the account, so a bare start and an ended checker's resume line take it; empty for none.",
+    schema: z.union([
+      z.strictObject({ account: email, until: z.string().datetime({ offset: true }) }),
+      z.literal(""),
+    ]),
   },
   "usage.switchAccount": {
     default: "",

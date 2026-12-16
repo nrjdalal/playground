@@ -100,6 +100,9 @@ describe("a write to the live roster is refused, naming roster.ts", () => {
     `watch -n5 cat ${ROSTER}`,
     `yq . ${ROSTER}`,
     `fx ${ROSTER}`,
+    // #3130's review: a variable copied from one holding the data folder still holds it after that one is set again
+    `D=${DATA}; E=$D; D=/tmp; ls ${DATA} | while read f; do rm $E/$f; done`,
+    `D=${DATA}; E=$D; D=/tmp; (ls ${DATA} | while read f; do rm $E/$f; done)`,
   ])("%s", async (command) => {
     const reason = await bash(command)
     expect(reason).toContain("no-roster-write hook refuses")
@@ -238,6 +241,238 @@ describe("roster.ts and every read run", () => {
     `du -sh ${DATA}; rm -f "$out"`,
     // a sibling of the data folder, never a folder holding it, wherever the sandbox puts HOME (CI's sits under /tmp)
     `ls ${DATA} | while read f; do rm ${DATA}-other/$f; done`,
+    // #3093: reads beside its refused forms, an xargs -I string fed a names file the hook never sees, code naming the data folder alone, and its writers on other files
+    `cat /tmp/no-such-names.txt | xargs -I{} cat ${DATA}/{}`,
+    "cat /tmp/no-such-names.txt | xargs -I{} rm /tmp/{}",
+    `cat /tmp/no-such-names.txt | xargs -I{} rm ${DATA}/scratch/{}`,
+    "cat /tmp/no-such-names.txt | xargs -I{} bun scripts/roster.ts get {}",
+    `cat /tmp/no-such-names.txt | xargs -I{} sh -c 'cat ${DATA}/{}'`,
+    `python3 -c "import os; os.system('cd ${DATA}; ls')"`,
+    `python3 -c "open('/tmp/x', 'w').write(open('${DATA}/brief.md').read())"`,
+    `python3 -c "import os, json; print(json.load(open(os.path.join('${DATA}', 'roster.json'))))"`,
+    `node -e "const r = require('${ROSTER}'); delete r.agents; console.log(r)"`,
+    `bun -e "await Bun.write('${DATA}/scratchpad/w/brief.md', 'refuse a write to the live roster (<data folder>/roster.json)')"`,
+    `find /tmp/no-such-dir -name '*.txt' | xargs -I{} cat ${DATA}/{}`,
+    "find . -name '*.ts' | xargs -I{} rm /tmp/{}",
+    `cat /tmp/no-such-names.txt | xargs -I{} python3 -c "print(open('${DATA}/{}').read())"`,
+    `cat /tmp/no-such-names.txt | xargs -I{} node -e "console.log(require('fs').readFileSync('${DATA}/{}', 'utf8'))"`,
+    `cat /tmp/no-such-names.txt | xargs -I{} python3 -c "import os; os.remove('/tmp/{}')"`,
+    `cat /tmp/no-such-names.txt | xargs -I{} python3 -c "import os; os.remove('${HOME}/{}')"`,
+    `cat /tmp/no-such-names.txt | xargs -I{} python3 -c "import os; os.remove('${DATA}/scratch/{}')"`,
+    "chflags uchg /tmp/x",
+    "zstd --rm /tmp/x",
+    "pigz /tmp/x",
+    // #3130: twins of its refused forms on a scratch folder or another file, and reads beside them
+    `D=${DATA}/scratch/w; ls $D | xargs -I{} rm $D/{}`,
+    `D=${DATA}/scratch/w; rm $D/$f`,
+    `D=${DATA}; ls $D | xargs -I{} cat $D/{}`,
+    `export D=/tmp/w; cat /tmp/no-such-names.txt | xargs -I{} rm "$D/{}"`,
+    `cat /tmp/no-such-names.txt | xargs sh -c 'cd ${DATA}/scratch/w && rm "$@"' _`,
+    `cat /tmp/no-such-names.txt | xargs -I{} sh -c 'cd ${DATA}/scratch/w && rm {}'`,
+    `cat /tmp/no-such-names.txt | xargs -I{} sh -c 'cd ${DATA} && cat {}'`,
+    `cd ${DATA}/scratch/w && python3 -c "import os; os.remove('roster.json')"`,
+    `cd ${DATA} && python3 -c "print(open('roster.json').read())"`,
+    `cd ${DATA} && node -e "console.log(require('fs').statSync('roster.json').mode)"`,
+    `cd ${DATA} && python3 -c "import os; print(os.stat('roster.json').st_mode)"`,
+    `python3 -c "import os; os.replace('/tmp/x', '/tmp/y')"`,
+    `node -e "const r = require('${ROSTER}'); console.log(JSON.stringify(r).replace('a', 'b'))"`,
+    `python3 -c "import shutil; shutil.copy('${ROSTER}', '/tmp/r')"`,
+    `node -e "require('fs').copyFileSync('${ROSTER}', '/tmp/r')"`,
+    `chmod -R 755 ${DATA}/scratch/w`,
+    "gzip -r /tmp/w",
+    `chown -R x ${DATA}/scratch/w`,
+    "D=/tmp/w; echo x > $D/$f",
+    "D=/tmp/w; E=$D; rm $E/$f",
+    `D=/tmp/w; E=$D; D=${DATA}; rm $E/$f`,
+    // #3130's sixth kind: an xargs sh -c script's positional parameters on a scratch folder, or read alone, and a cd through a variable that reads or lands elsewhere
+    `cat /tmp/no-such-names.txt | xargs -I{} sh -c 'rm -f "$1"' _ /tmp/w/{}`,
+    `cat /tmp/no-such-names.txt | xargs -I{} sh -c 'cat "$1"' _ ~/.playground/{}`,
+    `cat /tmp/no-such-names.txt | xargs -I{} sh -c 'rm -f "$0"' /tmp/w/{}`,
+    `cat /tmp/no-such-names.txt | xargs -I{} bash -c 'rm -f "$2"' _ ~/.playground/{} /tmp/w/x`,
+    `cat /tmp/no-such-names.txt | xargs -I{} sh -c 'rm -f "$@"' _ ~/.playground/scratch/{}`,
+    "D=/tmp/w; cd $D && rm roster.json",
+    "D=~/.playground; cd $D && cat roster.json",
+    "D=~/.playground/scratch; cd $D && rm roster.json",
+    `D=~/.playground; cd $D && python3 -c "print(open('roster.json').read())"`,
+    // a quoted ~ in an assignment stays literal, as the shell keeps it, so the cd lands in a folder named ~ under the shell's own
+    "D='~/.playground'; cd $D && rm roster.json",
+    'D="~/.playground"; cd $D && rm roster.json',
+    `cat /tmp/no-such-names.txt | xargs -I{} sh -c 'rm -f $*' _ /tmp/w/{}`,
+    `cat /tmp/no-such-names.txt | xargs -I{} sh -c 'echo x > "$1"' _ /tmp/w/{}`,
+    'D=/tmp/w; cd "$D"; rm -f roster.json',
+    "D=/tmp/w; cd ${D} && echo x > roster.json",
+    "export D=/tmp/w; cd $D && mv /tmp/x roster.json",
+    // a script that moves its positional parameters on a scratch folder
+    `bash -c 'shift; rm -f "$1"' _ /tmp/a /tmp/w/roster.json`,
+    `bash -c 'shift 1; echo x > "$1"' _ /tmp/a /tmp/w/roster.json`,
+    "zsh -c 'argv=(/tmp/w/roster.json); rm -f $1' _ /tmp/a",
+    "zsh -c '1=/tmp/w/roster.json; rm -f $1' _ /tmp/a",
+    // a mover quoted, escaped, beside a redirect or from an expansion, one that sets $0, and a word that moves nothing, on a scratch folder
+    `bash -c '"shift"; rm -f "$1"' _ /tmp/a /tmp/w/roster.json`,
+    `bash -c 'shift>/dev/null; rm -f "$1"' _ /tmp/a /tmp/w/roster.json`,
+    `bash -c 's\\hift; rm -f "$1"' _ /tmp/a /tmp/w/roster.json`,
+    `bash -c 'S=shift; $S; rm -f "$1"' _ /tmp/a /tmp/w/roster.json`,
+    `bash -c '"shift"; echo x > "$1"' _ /tmp/a /tmp/w/roster.json`,
+    `bash -c 'BASH_ARGV0=/tmp/w/roster.json; rm -f "$0"' /tmp/a`,
+    `cat /tmp/no-such-names.txt | xargs -I{} sh -c 'ls . ; rm -f "$1"' _ /tmp/w/{}`,
+    `cat /tmp/no-such-names.txt | xargs -I{} sh -c 'echo function; rm -f "$1"' _ /tmp/w/{}`,
+    // a builtin off the reader's closed list or an assigning expansion, on a scratch folder
+    `bash -c 'trap shift DEBUG; rm -f "$1"' _ /tmp/a /tmp/w/roster.json`,
+    `bash -c 'trap shift DEBUG; echo x > "$1"' _ /tmp/a /tmp/w/roster.json`,
+    `sh -c 'alias s=shift\ns; rm -f "$1"' _ /tmp/a /tmp/w/roster.json`,
+    "zsh -c 'argv[1]=/tmp/w/roster.json; rm -f $1' _ /tmp/a",
+    "zsh -c 'typeset argv=(/tmp/w/roster.json); rm -f $1' _ /tmp/a",
+    "zsh -c 'read -A argv <<< /tmp/w/roster.json; rm -f $1' _ /tmp/a",
+    "zsh -c 'zparseopts -D a=o; rm -f $1' _ -a /tmp/w/roster.json",
+    "zsh -c ': ${1::=/tmp/w/roster.json}; rm -f $1' _ /tmp/a",
+    "zsh -c 'printf -v 1 %s /tmp/w/roster.json; rm -f $1' _ /tmp/a",
+    // printf with no -v keeps the parameters bound
+    `bash -c 'printf "%s\\n" x > "$1"' _ /tmp/w/roster.json`,
+    // a current-shell \${ list;}, a ( that opens no $(, csh's numbering, a word a read may split or brace-expand and an IFS bind none, on a scratch folder; $( and $(( keep them bound
+    `ksh -c 'x=\${ shift;}; rm -f "$1"' _ /tmp/a /tmp/w/roster.json`,
+    `bash -c 'echo \${| shift; } >/dev/null; rm -f "$1"' _ /tmp/a /tmp/w/roster.json`,
+    "zsh -c 'echo /tmp(e:shift:) >/dev/null; rm -f $1' _ /tmp/a /tmp/w/roster.json",
+    "zsh -c 'rm -f /tmp/no-such(N+shift) $1' _ /tmp/a /tmp/w/roster.json",
+    "csh -c 'rm -f $1' /tmp/w/roster.json /tmp/a",
+    "sh -c 'rm -f $1' _ '/tmp/a /tmp/w/roster.json'",
+    "sh -c 'IFS=x; rm -f $1' _ /tmp/ax/tmp/w/roster.json",
+    "IFS=x sh -c 'rm -f $1' _ /tmp/ax/tmp/w/roster.json",
+    "ksh -c 'rm -f $1' _ '{/tmp/a,/tmp/w/roster.json}'",
+    // a word holding a brace binds nothing, quoted or not, so a read through it still runs
+    `ksh -c 'cat "$1"' _ '{/tmp/a,${ROSTER}}'`,
+    // zsh's and fish's parameter spellings, on a scratch folder, and a read through each naming the roster
+    "zsh -c 'echo x > $~1' _ /tmp/w/roster.json",
+    "zsh -c 'rm -f ${~1} $=1 $^1' _ /tmp/w/roster.json",
+    "fish -c 'echo x > $argv[1]' /tmp/w/roster.json",
+    "fish -c 'rm -f $argv[2] $argv' /tmp/a /tmp/w/roster.json",
+    `zsh -c 'cat $~1 \${~1} $=1 $^1' _ ${ROSTER}`,
+    `fish -c 'cat $argv[1] $argv' ${ROSTER}`,
+    // a spelling the reader leaves unread, or a shell that binds none, with no guarded file among its words
+    "csh -c 'rm -f $argv[1]' /tmp/w/roster.json",
+    "zsh -c 'rm -f ${(e)1} $#1 $+1' _ /tmp/w/roster.json",
+    "fish -c 'rm -f $argv[-1] $argv[1..2]' /tmp/a /tmp/w/roster.json",
+    "fish -c 'set i 2; rm -f $argv[$i]' /tmp/a /tmp/w/roster.json",
+    "tcsh -c 'echo x > $1' /tmp/w/roster.json",
+    "zsh -c 'rm -f $=1 $~1' _ '/tmp/a /tmp/w/roster.js?n'",
+    // an expansion that continues past a plain form, or fish's init or long command form, with no guarded file among its words
+    "zsh -c 'rm -f $1:a $~1[1,-1] $@[1] ${1:-/tmp/a}' _ /tmp/w/roster.json",
+    "fish -c 'rm -f {$argv[1]} $argv[1][1]' /tmp/w/roster.json",
+    "fish -C 'set argv x' -c 'rm -f $argv[1]' /tmp/w/roster.json",
+    "fish --init-command='set argv x' --command='rm -f $argv[1]' /tmp/w/roster.json",
+    // a plain form followed by text that does not continue it still reads as its parameter
+    `zsh -c 'cat $1/x "$~1"' _ ${ROSTER}`,
+    // zsh's flag, modifier and subscript forms, fish's off-shape forms and a find -exec with no guarded file among their words, and a reader through each naming the roster
+    "find /tmp/w -name roster.json -exec zsh -c 'rm -f $=@' zsh {} +",
+    "zsh -c 'rm -f $1:r.json ${1:r}.json $1:h/roster.json $*[1] ${1/zz/json} $^=1 $~~1 $=@ $~* $^@' _ /tmp/w/roster.zz",
+    "zsh -c 'rm -f $~10' _ 1 2 3 4 5 6 7 8 9 /tmp/w/roster.json",
+    "R=/tmp/w/roster.json fish -c 'rm -f $$argv[1]' R",
+    "OLDPWD=/tmp/w zsh -c 'rm -f $~1' _ '~-/x.json'",
+    `zsh -c 'ls -d $~1' _ "/tmp(e:'rm -f /tmp/w/roster.json':)"`,
+    "fish -d all -c 'rm -f $argv[1]' /tmp/w/roster.json",
+    "fish -C 'set argv /tmp/w/roster.json' -c 'rm -f $argv[1]' /tmp/x",
+    "zsh -c 'rm -f ${(e)1}' _ /tmp/w/$(cat /tmp/no-such-name)",
+    `zsh -c 'jq . $1:a $~1 $@[1]' _ ${ROSTER}`,
+    `fish -d all -c 'cat $argv[1]' ${ROSTER}`,
+    // a multi-word "$@", an indirect read, a builtin's or a bare redirect, a leading part of a path, eval and a for loop, with no guarded file among their words
+    `zsh -c 'rm -f "$@"' _ /tmp/a /tmp/w/./roster.json`,
+    "fish -c 'rm -f $argv' /tmp/a /tmp/w/./roster.json",
+    "zsh -c 'x=1; rm -f ${(P)x}' _ /tmp/w/./roster.json",
+    "zsh -c 'cd . > $=1' _ /tmp/w/./roster.json",
+    "zsh -c '> $~1' _ '/tmp/w/roster.js?n'",
+    "zsh -c 'rm -f $~1/roster.json' _ /tmp/w",
+    `zsh -c 'eval "rm -f \\$""1"' _ /tmp/w/./roster.json`,
+    "zsh -c 'for f; do rm -f $f; done' _ /tmp/w/./roster.json",
+    // zsh's --emulate and fish's argv read without its name, with no guarded file among their words
+    "zsh --emulate sh -c 'rm -f $~1' _ /tmp/w/roster.json",
+    "zsh --emulate sh -c 'rm -f $1' _ /tmp/w/roster.json",
+    `fish --no-config -c 'set m ar"gv"; rm -f $$m' /tmp/w/roster.json`,
+    // fish's attached, clustered and prefixed script options, with no guarded file among their words
+    "fish -c'rm -f $argv' /tmp/w/roster.json",
+    "fish -ic'rm -f $argv' /tmp/w/roster.json",
+    // fish's -d takes the rest of its cluster (`c`) as its value, so the scan ends there and the -c after it holds a read naming the roster
+    `fish -dc -c 'cat $argv[1]' ${ROSTER}`,
+    `fish --no-config -c'set m ar"gv"; rm -f $$m' /tmp/w/roster.json`,
+    `fish --no-config --comm 'set m ar"gv"; rm -f $$m' /tmp/w/roster.json`,
+    `fish --no-config --comm='set m ar"gv"; rm -f $$m' /tmp/w/roster.json`,
+    "fish --command 'rm -f $argv[1]' /tmp/w/roster.json",
+    "zsh -c 'rm -f ${~1:-x}' _ '/tmp/w/roster.js?n'",
+    // an -o that ends a short cluster takes the next word as its option name, with no guarded file among their words
+    "zsh -xo errexit -c 'rm -f $~1' _ /tmp/w/roster.json",
+    "zsh +xo errexit -c 'rm -f $~1' _ /tmp/w/roster.json",
+    "zsh -xo errexit -c 'rm -f $1' _ /tmp/w/roster.json",
+    `bash -xo errexit -c 'rm -f "$1"' _ /tmp/w/roster.json`,
+    `bash -ox errexit -c 'rm -f "$1"' _ /tmp/w/roster.json`,
+    `bash -oc errexit 'rm -f "$1"' _ /tmp/w/roster.json`,
+    `bash -Ox extglob -c 'rm -f "$1"' _ /tmp/w/roster.json`,
+    `sh -ox errexit -c 'rm -f "$1"' _ /tmp/w/roster.json`,
+    `bash -oo errexit nounset -c 'rm -f "$1"' _ /tmp/w/roster.json`,
+    // a +c, alone or in a cluster, runs the operand as a script, with no guarded file among their words
+    `bash +c 'rm -f "$1"' _ /tmp/w/roster.json`,
+    `bash +xc 'rm -f "$1"' _ /tmp/w/roster.json`,
+    `bash -x +c 'rm -f "$1"' _ /tmp/w/roster.json`,
+    `sh +c 'rm -f "$1"' _ /tmp/w/roster.json`,
+    `dash +c 'rm -f "$1"' _ /tmp/w/roster.json`,
+    `ksh +c 'rm -f "$1"' _ /tmp/w/roster.json`,
+    "zsh +c 'rm -f $~1' _ /tmp/w/roster.json",
+    "zsh +c 'rm -f $1' _ /tmp/w/roster.json",
+    // an option or -- after -c puts the call off the exact shape, with no guarded file among their words
+    `bash -c -ox errexit 'rm -f "$1"' _ /tmp/w/roster.json`,
+    `sh -c -ox errexit 'rm -f "$1"' _ /tmp/w/roster.json`,
+    `dash -c -ox errexit 'rm -f "$1"' _ /tmp/w/roster.json`,
+    `bash -c +ox errexit 'rm -f "$1"' _ /tmp/w/roster.json`,
+    `bash -c -Ox extglob 'rm -f "$1"' _ /tmp/w/roster.json`,
+    `bash -c -oo errexit nounset 'rm -f "$1"' _ /tmp/w/roster.json`,
+    `bash -c -- 'rm -f "$1"' _ /tmp/w/roster.json`,
+    // csh's and tcsh's subscripted argv in the exact shape, with no guarded file among their words
+    "tcsh -c 'rm -f $argv[1]' /tmp/w/roster.json",
+    `csh -c 'rm -f "$argv[1]"' /tmp/w/roster.json`,
+    "csh -c 'rm -f $argv[1]' _ /tmp/w/roster.json",
+    "tcsh -c 'rm -f $argv[2]' _ /tmp/w/roster.json",
+    // a call off the exact shape reads each word that is not an option as a script, so one that only reads the roster still runs
+    `bash -e -c 'cat ${ROSTER}'`,
+    // sh and bash keep canary's reading of a read through their parameters
+    `bash -c 'jq . "$1"' _ ${ROSTER}`,
+    `sh -c 'ls "$1" | sort' _ ${DATA}`,
+    `sh -c 'find "$1" -name x' _ ${DATA}`,
+    `bash -c 'x=$(pwd); echo $((1+2)) > "$1"' _ /tmp/w/roster.json`,
+    `cd ${DATA} && python3 -c "print(open('./roster.json').read())"`,
+    `cd ${DATA}/scratch/w && python3 -c "import os; os.remove('./roster.json')"`,
+    `python3 -c "import shutil; p='/tmp/y'; shutil.copy('/tmp/x', p)"`,
+    `python3 -c "import os; print(os.lstat('${ROSTER}').st_mode)"`,
+    'rm -rf "$(mktemp -d)"',
+    'chmod -R 755 "$(echo /tmp/w)"',
+    `python3 -c "from shutil import copy; copy('${ROSTER}', '/tmp/x')"`,
+    `perl -e "use File::Copy; copy('${ROSTER}', '/tmp/x')"`,
+    `ruby -e "require 'fileutils'; FileUtils.cp('${ROSTER}', '/tmp/x')"`,
+    `python3 -c "print(open('${ROSTER}').read().replace('a', 'b'))"`,
+    `node -e "console.log(require('fs').readFileSync('${ROSTER}', 'utf8').replace(/a/g, 'b'))"`,
+    `python3 -c "import subprocess; subprocess.run(['cat', '${ROSTER}'])"`,
+    `python3 -c "import copy, json; d = json.load(open('${ROSTER}')); print(copy.deepcopy(d))"`,
+    `python3 -c "import pathlib; print(pathlib.Path('${ROSTER}').read_text())"`,
+    `python3 -c "import pathlib; pathlib.Path('/tmp/x').replace('/tmp/y')"`,
+    `ruby -e "require 'fileutils'; FileUtils.mv('/tmp/x', '/tmp/y')"`,
+    `python3 -c "import json, datetime; r = json.load(open('${ROSTER}')); print(datetime.datetime.fromisoformat(r[0]['eta']).replace(tzinfo=None))"`,
+    `python3 -c "import json, datetime; rows = json.load(open('${ROSTER}')); print([datetime.datetime.fromisoformat(x['eta']).replace(tzinfo=datetime.timezone.utc) for x in rows])"`,
+    `python3 -c "print(open('${ROSTER}').read().count('install'))"`,
+    `python3 -c "import json; print([x for x in json.load(open('${ROSTER}')) if 'mv' in x.get('task', '')])"`,
+    `python3 -c "import json; r = json.load(open('${ROSTER}')); print('cp done', len(r))"`,
+    `python3 -c "import json; r = json.load(open('${ROSTER}')); print('pip install x')"`,
+    `python3 -c "import json; r = json.load(open('${ROSTER}')); print([x.get('task', 'mv ok') for x in r])"`,
+    `python3 -c "import json; r = json.load(open('${ROSTER}')); print([x for x in r if x.get('task', '').startswith('mv ')])"`,
+    `bun -e "const r = JSON.parse(require('fs').readFileSync('${ROSTER}', 'utf8')); console.log(r.filter(x => x.task.includes('bun install ')).length)"`,
+    `python3 -c "import json; r = json.load(open('${ROSTER}')); print('cp done for', len(r))"`,
+    `python3 -c "import json; r = json.load(open('${ROSTER}')); print('Install the roster rows:', len(r))"`,
+    `python3 -c "import json; r = json.load(open('${ROSTER}')); print([x for x in r if 'mv x y' in str(x)])"`,
+    `bun -e "const r = require('fs').readFileSync('${ROSTER}', 'utf8'); console.log('install deps ' + r.length)"`,
+    `bun -e "const r = require('fs').readFileSync('${ROSTER}', 'utf8'); console.log(['cp', 'a'].join(' '), r.length)"`,
+    `node -e 'const fs = require("fs"); console.log(fs.readFileSync("${ROSTER}", "utf8").length); console.log(\`install the roster now\`)'`,
+    `bun -e 'const r = require("fs").readFileSync("${ROSTER}", "utf8"); console.log(\`cp done for \${r.length}\`)'`,
+    `bun -e 'const r = require("fs").readFileSync("${ROSTER}", "utf8"); console.log(\`mv the rows \${r.length}\`)'`,
+    `python3 -c "import json; run = json.load(open('${ROSTER}')); print('cp a b', len(run))"`,
+    `bun -e "const call = require('fs').readFileSync('${ROSTER}', 'utf8'); console.log('mv x y', call.length)"`,
+    `python3 -c "import json; exec_rows = json.load(open('${ROSTER}')); print('install a b', len(exec_rows))"`,
+    // 3134.ts's twin: an ANSI-C item naming another file of the data folder
+    "xargs -I{} sh -c 'echo x >> {}' <<< '$'\"'\"'\\x7e/.playground/notes.json'\"'\"''",
   ])("%s", async (command) => {
     expect(await bash(command)).toBeUndefined()
   })
@@ -292,6 +527,9 @@ describe("a roster under a temp folder whose name holds rm", () => {
     `python3 -c "print(open('${roster}').read())"`,
     `node -e "console.log(require('fs').readFileSync('${roster}', 'utf8'))"`,
     `python3 -c "print(open('/tmp/no-roster-write/x').read(), open('${roster}').read())"`,
+    // a list's or a form's append is no write: only an appendFile call is
+    `python3 -c "import json; l = list(json.load(open('${roster}'))); l.append(1); print(l)"`,
+    `bun -e "const r = require('fs').readFileSync('${roster}', 'utf8'); const q = new URLSearchParams(); q.append('n', r.length); console.log(q)"`,
   ])("runs %s", async (command) => {
     expect(await under(command)).toBeUndefined()
   })
@@ -316,6 +554,8 @@ describe("a roster under a temp folder whose name holds rm", () => {
     `perl -e 'unlink/**/("${roster}")'`,
     `perl -e 'unlink/1/("${roster}")'`,
     `bun -e "await Bun.write/**/('${roster}', '{}')"`,
+    `node -e "require('fs').appendFileSync('${roster}', 'x')"`,
+    `node -e "require('fs').promises.appendFile('${roster}', 'x')"`,
   ])("refuses %s", async (command) => {
     expect(await under(command)).toContain("scripts/roster.ts")
   })
@@ -336,4 +576,70 @@ test("no-raw-wa's process refuses a factory session's Write of the roster, in th
   })
   expect(await proc.exited).toBe(2)
   expect(await new Response(proc.stderr).text()).toContain("no-roster-write hook refuses")
+})
+
+// The unused-space approvals log is the second file it guards, whose one writer is playground rm --approve
+describe("the unused-space approvals log", () => {
+  const LOG = join(DATA, "ops", "tick", "unused-approvals.jsonl")
+  const LINE = `{"at":"2026-11-27T00:00:00.000Z","by":"ops","bytes":1,"choice":"remove","list":"x","machine":"m","path":"/x"}`
+
+  test.each([
+    `echo '${LINE}' >> ~/.playground/ops/tick/unused-approvals.jsonl`,
+    `printf '%s\\n' '${LINE}' >> ${LOG}`,
+    `echo '${LINE}' | tee -a ${LOG}`,
+    `cp /tmp/approvals.jsonl ${LOG}`,
+    `cp /tmp/unused-approvals.jsonl ~/.playground/ops/tick/`,
+    `sed -i '' 's/keep/remove/' ${LOG}`,
+    `rm ${LOG}`,
+    `bun -e "require('fs').appendFileSync('${LOG}', 'x')"`,
+    // code joining the data folder and the rest of the path apart
+    `bun -e "require('fs').appendFileSync(require('path').join(process.env.HOME, '.playground', 'ops/tick/unused-approvals.jsonl'), 'x')"`,
+    `node -e "const p = require('path'); require('fs').appendFileSync(p.join(process.env.HOME, '.playground', 'ops', 'tick', 'unused-approvals.jsonl'), 'x')"`,
+  ])("refuses %s, naming rm --approve", async (command) => {
+    const reason = await bash(command)
+    expect(reason).toContain("no-roster-write hook refuses")
+    expect(reason).toContain("playground rm --approve")
+  })
+
+  // a copy call onto its name, and its bare name written from its own folder, as for the roster
+  test.each([
+    [
+      `node -e "require('fs').copyFileSync('/tmp/x', 'unused-approvals.jsonl')"`,
+      join(DATA, "ops", "tick"),
+    ],
+    [
+      `node -e "require('fs').appendFileSync('./unused-approvals.jsonl', 'x')"`,
+      join(DATA, "ops", "tick"),
+    ],
+    [`python3 -c "import shutil; shutil.copy('/tmp/x', '${LOG}')"`, root],
+  ])("refuses %s from %s", async (command, cwd) => {
+    const reason = await check(
+      JSON.stringify({
+        cwd,
+        hook_event_name: "PreToolUse",
+        tool_input: { command },
+        tool_name: "Bash",
+      }),
+      environment,
+    )
+    expect(reason).toContain("playground rm --approve")
+  })
+
+  test.each([
+    ["Edit", { file_path: LOG, new_string: "b", old_string: "a" }],
+    ["Write", { content: LINE, file_path: LOG }],
+  ] as const)("refuses a %s of it", async (tool, input) => {
+    expect(await call(tool, input)).toContain("playground rm --approve")
+  })
+
+  test.each([
+    "playground rm --approve 6f1c0e3a-1b2c-4d5e-8f90-a1b2c3d4e5f6 /Users/x/models/old --keep",
+    'bun "${PLAYGROUND_REPO:?}/packages/scripts/src/playground/rm.ts" --approve x /x',
+    `cat ${LOG}`,
+    "jq -c 'select(.choice == \"remove\")' ~/.playground/ops/tick/unused-approvals.jsonl",
+    `tail -5 ${LOG}`,
+    `wc -l ${LOG}`,
+  ])("runs %s", async (command) => {
+    expect(await bash(command)).toBeUndefined()
+  })
 })

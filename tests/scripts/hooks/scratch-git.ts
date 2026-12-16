@@ -1,4 +1,4 @@
-// git in a test's scratch folder, kept apart from refused-forms.test.ts so a file that imports the fixture names no way to run a command (fixtures-are-data.test.ts).
+// git in a test's scratch folder, kept apart from the refused-forms harness so a file that imports the fixture names no way to run a command (fixtures-are-data.test.ts).
 export const git = (dir: string, ...args: string[]) =>
   Bun.spawnSync([
     "git",

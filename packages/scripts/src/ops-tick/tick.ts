@@ -1,4 +1,4 @@
-import { realpathSync, statfsSync } from "node:fs"
+import { readFileSync, realpathSync, statfsSync } from "node:fs"
 import { appendFile, mkdir, readdir, stat, unlink } from "node:fs/promises"
 import { userInfo } from "node:os"
 import { basename, dirname, join } from "node:path"
@@ -7,7 +7,9 @@ import {
   dispatcherOf,
   dispatcherSeatOf,
   kindOf,
+  isManagerKind,
   managerKindOfName,
+  type ManagerKind,
   managerOf,
 } from "@packages/config/kinds"
 import { purgeTrash, stripTrash } from "@packages/safe-delete"
@@ -26,12 +28,13 @@ import {
 } from "../../../../scripts/ops/optimizer/auto_end"
 import { liveInput } from "../../../../scripts/ops/optimizer/idle_sessions"
 import STATUSES from "../../../../scripts/roster-statuses.json"
-import { GH_HANGS, GH_TIMEOUT_MS, type GhAuth, KEYRING_LOCKED } from "../gh-read"
+import { GH_HANGS, GH_TIMEOUT_MS, type GhAuth, ghDown, KEYRING_LOCKED } from "../gh-read"
 import { procSource, readBootTime, readSysctl, readUpSince } from "../ops-machine/readings"
 import { pending } from "../ops-outbox/drain"
-import { focusCard } from "../playground/focus"
+import { focusCard, ownersFocus } from "../playground/focus"
 import { lapse } from "../playground/priority"
 import { dashboardCheckout, NO_CHECKOUT } from "../playground/probe"
+import { REQUIRED_CHECKS } from "../pr-merge/gates"
 import { lockRootOf } from "../pr-merge/merge"
 import { ALERT_JOB, waiterLive } from "../stuck-alert"
 import { swapBundles, unswapBundles } from "../swap-bundles"
@@ -196,7 +199,7 @@ const resolveOwn = async (ctx: Context, id: string, by: string, note: string) =>
 
 type FocusCardKept = { by: string; id: string; since: string; until: string }
 
-// Once focus has ended, by off or at its end, one Inbox update under the ops manager's name names what queued while it stood (focusCard), kept in tick/focus-cards.json; a card kept at an earlier beat resolves once no ask posted while its focus stood is open, since what it pointed at is answered; a card that fails stays for the next beat, and the first failure throws once the rest are tried and the new card posted.
+// Once focus has ended, by off or at its end, one card names what queued while it stood (focusCard): a line to the dispatcher, or for a focus the owner turned on himself (ownersFocus) an Inbox update under the ops manager's name, kept in tick/focus-cards.json; a card kept at an earlier beat resolves once no ask posted while its focus stood is open and awake, since what it pointed at is answered or put away; a card that fails stays for the next beat, and the first failure throws once the rest are tried and the new card posted.
 const focusCardBeat = async (ctx: Context) => {
   const keptPath = join(ctx.ops, "tick", "focus-cards.json")
   const kept = ((await readJson(keptPath).catch(() => [])) ?? []) as FocusCardKept[]
@@ -212,6 +215,11 @@ const focusCardBeat = async (ctx: Context) => {
   }
   if (kept.length > 0) await writeAtomic(keptPath, JSON.stringify(left))
   await focusCard(join(ctx.ops, ".."), ctx.now, async (card, focus) => {
+    if (!ownersFocus(focus)) {
+      if (!(await ctx.send("dispatcher", `${card.title}\n${card.preview.text}`)))
+        throw new Error("the focus card did not reach the dispatcher")
+      return
+    }
     const roster = (await readJson(join(ctx.ops, "..", "roster.json")).catch(() => null)) as {
       agents?: unknown
     } | null
@@ -299,7 +307,7 @@ export const runSlotHold = async (ctx: Context) => {
   if (JSON.stringify(told) !== before) await writeAtomic(toldPath, JSON.stringify(told))
 }
 
-// One kept focus card resolved, true, once no ask posted in its window is open; false while one is
+// One kept focus card resolved, true, once no ask posted in its window is open and awake (ask open --awake leaves out what the owner archived or put off with Later); false while one is
 const settleFocusCard = async (ctx: Context, card: FocusCardKept): Promise<boolean> => {
   const open = await ctx.run([
     "bun",
@@ -309,6 +317,7 @@ const settleFocusCard = async (ctx: Context, card: FocusCardKept): Promise<boole
     ctx.repo,
     "ask",
     "open",
+    "--awake",
     "--since",
     card.since,
     "--until",
@@ -316,7 +325,12 @@ const settleFocusCard = async (ctx: Context, card: FocusCardKept): Promise<boole
   ])
   if (open.code !== 0) throw new Error(`bun run ask open: ${lines(open.out).at(-1)}`)
   if (lines(open.out).some((line) => /^#i\d+ /.test(line.trim()))) return false
-  await resolveOwn(ctx, card.id, card.by, "Everything that came in while focus stood is answered")
+  await resolveOwn(
+    ctx,
+    card.id,
+    card.by,
+    "Everything that came in while focus stood is answered or put away",
+  )
   return true
 }
 
@@ -407,6 +421,8 @@ const tick = async (ctx: Context) => {
     await ctx.send(line.includes("ALERT") ? "builder" : "dispatcher", line)
   await switchWatch(ctx)
   await settleWeekAlerts(ctx)
+  await staleSweeps(ctx)
+  await shipDue(ctx)
 }
 
 // The account the switch watch reads, the one the factory moves off at a full week: usage.switchAccount in the data folder's policy, none while it is unset or the policy cannot be read.
@@ -415,7 +431,7 @@ export const switchAccount = async (ops: string): Promise<string> => {
   return read.refusal === undefined ? accountSettings.get(read.settings, "usage.switchAccount") : ""
 }
 
-// While usage.json reads that account: its week at 98% told to ops, and at 100% ops-unstick's move file written for 4 hours with its text sent to both dispatchers and both leads, each once a week, marked in usage/switch-watch.json once sent (told100 once all are); with no second dispatcher seated, which the move hands the factory to, no move file is written and the first and both leads are told so, so a failed send goes again on the next tick. The move itself is the account rotation's.
+// While usage.json reads that account: its week at 98% told to ops, and at 100% ops-unstick's move file written for 4 hours with its text sent to both dispatchers and both leads, each once a week, marked in usage/switch-watch.json once sent (told100 once all are); with no second dispatcher seated, which the move file hands the factory to, no move file is written and the first and both leads are told that ops-session-resume moves each session (its account move), so a failed send goes again on the next tick.
 const switchWatch = async (ctx: Context) => {
   const usage = (await readJson(join(ctx.ops, "..", "usage.json")).catch(() => null)) as {
     account?: string
@@ -463,7 +479,7 @@ const switchWatch = async (ctx: Context) => {
     }
     const line = second
       ? `${handle} week at 100%: wrote ${move}: ${(await Bun.file(move).text()).trim()}`
-      : `${handle} week at 100%: no second dispatcher is seated, so no move`
+      : `${handle} week at 100%: ops-session-resume moves each session on it once an account has room`
     let all = true
     for (const to of [...(second ? [second] : []), first, "builder", "ops"]) {
       if (told(`told100 ${to}`)) continue
@@ -472,67 +488,6 @@ const switchWatch = async (ctx: Context) => {
     }
     if (all) await mark("told100")
   }
-}
-
-// The sessions ops-unstick reads on the usage-limit screen, each named to the builder once with the account ops-unstick read from its resume record, past the ones already told, and the account with the lowest week, by its newest usage file read in the last hour, whose 5-hour window is under spawn.sh's 90% cap, never a stuck session's own.
-const limitWatch = async (ctx: Context) => {
-  const state = (await readJson(join(ctx.ops, "unstick", "state.json")).catch(() => null)) as {
-    blocked?: Record<string, { account?: string; kind?: string; name?: string }>
-    writtenAt?: string
-  } | null
-  if (!state || !fresh(state.writtenAt, ctx.now, 3 * 60_000)) return
-  const told = new Set(
-    lines(
-      await Bun.file(join(ctx.ops, "usage", "limit-told.txt"))
-        .text()
-        .catch(() => ""),
-    ).map((l) => l.trim()),
-  )
-  const accounts = new Map<string, string | undefined>()
-  for (const b of Object.values(state.blocked ?? {}))
-    if (b.kind?.startsWith("usage-limit") && b.name && !told.has(b.name))
-      accounts.set(b.name, b.account)
-  if (!accounts.size) return
-  const stuck = new Set(accounts.values())
-  type Reading = {
-    account: string
-    rate_limits?: {
-      five_hour?: { used_percentage?: number }
-      seven_day?: { used_percentage?: number }
-    }
-    writtenAt: string
-  }
-  const newest = new Map<string, Reading>()
-  for await (const path of new Bun.Glob("usage*.json").scan(join(ctx.ops, ".."))) {
-    const u = (await readJson(join(ctx.ops, "..", path)).catch(() => null)) as Reading | null
-    if (!u?.account || typeof u.writtenAt !== "string") continue
-    if (!fresh(u.writtenAt, ctx.now, 60 * 60_000)) continue
-    if ((newest.get(u.account)?.writtenAt ?? "") < u.writtenAt) newest.set(u.account, u)
-  }
-  let best: { account: string; week: number } | undefined
-  for (const u of newest.values()) {
-    const week = u.rate_limits?.seven_day?.used_percentage
-    if (typeof week !== "number" || week >= 100) continue
-    if ((u.rate_limits?.five_hour?.used_percentage ?? 0) >= 90) continue
-    if (stuck.has(u.account)) continue
-    if (!best || week < best.week) best = { account: u.account, week }
-  }
-  const names = [...accounts.keys()].sort()
-  const sessions = names
-    .map((name) => (accounts.get(name) ? `${name} (${accounts.get(name)})` : name))
-    .join(" ")
-  const sent = await ctx.send(
-    "builder",
-    `${sessions} show the usage-limit screen. ${
-      best
-        ? `Move each to ${best.account}, the account with the most room (week ${Math.round(best.week)}%), from its handoff.`
-        : "No account has room: each waits for its reset."
-    }`,
-    true,
-  )
-  if (!sent) return
-  await mkdir(join(ctx.ops, "usage"), { recursive: true })
-  await appendFile(join(ctx.ops, "usage", "limit-told.txt"), `${names.join("\n")}\n`)
 }
 
 // The lead a felled session goes back to, by its kind as ops' sweep reads it: a reviewer or tester of ops' own to ops, a worker, reviewer or tester to the builder, a runner to ops, anyone else to the dispatcher.
@@ -816,6 +771,193 @@ export const idleCompact = async (ctx: Context, checkout = dashboardCheckout(ctx
 
 const words = (text: string) => async (ctx: Context) => void (await ctx.send("optimizer", text))
 
+// The roster's agents, none while it cannot be read.
+const agentsOf = async (ctx: Context): Promise<unknown> =>
+  (
+    (await readJson(join(ctx.ops, "..", "roster.json")).catch(() => null)) as {
+      agents?: unknown
+    } | null
+  )?.agents
+
+// Pure: the session holding a manager kind's seat (managerOf, as roster.ts who reads it) while its roster row reads a live status, else undefined.
+export const liveSeat = (agents: unknown, kind: ManagerKind): string | undefined => {
+  const name = managerOf(agents, kind)
+  const row = (Array.isArray(agents) ? agents : []).findLast(
+    (a: { name?: unknown } | null) => a?.name === name,
+  ) as { status?: unknown } | undefined
+  return row && STATUSES.live.includes(String(row.status)) ? name : undefined
+}
+
+// A beat's send with every line to a manager seat (builder, ops, optimizer, planner) checked first: while the seat has no live session the line goes nowhere, and the dispatcher hears once per outage; tick/seat-down.json keeps each down seat's first beat and its count of beats missed, a beat run counting once a seat, until the seat reads live again (a roster that does not read sends every line as before and leaves the outage as it stands), each read and write chained after the last so beats running at once never lose a count.
+let seatChain: Promise<unknown> = Promise.resolve()
+export const seated = (ctx: Context): Context => {
+  const counted = new Set<string>()
+  const check = async (kind: ManagerKind): Promise<boolean> => {
+    const path = join(ctx.ops, "tick", "seat-down.json")
+    const down = ((await readJson(path).catch(() => null)) ?? {}) as Record<
+      string,
+      { missed: number; since: string; told?: boolean }
+    >
+    const agents = await agentsOf(ctx)
+    if (agents === undefined) return true
+    if (liveSeat(agents, kind)) {
+      if (down[kind]) {
+        delete down[kind]
+        await writeAtomic(path, JSON.stringify(down))
+      }
+      return true
+    }
+    const gap = (down[kind] ??= { missed: 0, since: isoSeconds(ctx.now) })
+    if (!counted.has(kind)) gap.missed += 1
+    counted.add(kind)
+    if (!gap.told)
+      gap.told = await ctx
+        .send(
+          "dispatcher",
+          `the ${kind} seat has no live session since ${gap.since}; ${gap.missed} beats missed; start it with playground ${kind}`,
+          true,
+        )
+        .catch(() => false)
+    await writeAtomic(path, JSON.stringify(down))
+    return false
+  }
+  return {
+    ...ctx,
+    send: async (to, text, again) => {
+      if (!isManagerKind(to)) return ctx.send(to, text, again)
+      const live = seatChain.then(() => check(to))
+      seatChain = live.catch(() => undefined)
+      return (await live) ? ctx.send(to, text, again) : true
+    },
+  }
+}
+
+// A live lead's sweep cursor (sweep/<lead>.json in the data folder) untouched past 45 minutes tells that lead, but Ops while its sweep hold stands (sweepHold), and 30 minutes after that line, with the file still unwritten, the dispatcher, once each per outage; tick/sweep-stale.json keeps each told lead's file time and when the lead heard, dropped once the file is written again.
+const SWEEP_STALE_MS = 45 * 60_000
+const SWEEP_ESCALATE_MS = 30 * 60_000
+const staleSweeps = async (ctx: Context) => {
+  const agents = await agentsOf(ctx)
+  const path = join(ctx.ops, "tick", "sweep-stale.json")
+  const before = JSON.stringify((await readJson(path).catch(() => null)) ?? {})
+  const told = JSON.parse(before) as Record<
+    string,
+    { dispatcher?: boolean; leadAt?: string; mtime: number }
+  >
+  const held = await sweepHold(ctx)
+  for (const kind of ["builder", "ops"] as const) {
+    const lead = liveSeat(agents, kind)
+    if (!lead) continue
+    if (kind === "ops" && held) {
+      delete told[lead]
+      continue
+    }
+    const file = await stat(join(ctx.ops, "..", "sweep", `${lead}.json`)).catch(() => null)
+    if (!file || told[lead]?.mtime !== file.mtimeMs) delete told[lead]
+    if (!file || ctx.now.getTime() - file.mtimeMs <= SWEEP_STALE_MS) continue
+    const text = `your sweep has not run since ${isoSeconds(file.mtime)}; re-create it by SESSIONS.md Keep the sweep running`
+    const mark = (told[lead] ??= { mtime: file.mtimeMs })
+    if (!mark.leadAt) {
+      if (await ctx.send(lead, text, true)) mark.leadAt = isoSeconds(ctx.now)
+    } else if (!mark.dispatcher && ctx.now.getTime() - Date.parse(mark.leadAt) >= SWEEP_ESCALATE_MS)
+      mark.dispatcher = await ctx.send("dispatcher", text, true)
+  }
+  if (JSON.stringify(told) !== before) await writeAtomic(path, JSON.stringify(told))
+}
+
+const SHIP_ESCALATE_MS = 60 * 60_000
+
+// A squashed subject the changelog reads as user-facing: a feat( or fix( with its PG scope; a revert counts as none.
+const USER_FACING = /^(feat|fix)\(/
+
+type ShipMark = { dispatcher?: boolean; opsAt?: string; pr: number }
+
+const ghJson = async (ctx: Context, path: string): Promise<unknown> => {
+  const read = await ctx.run(["gh", "api", path], GH_TIMEOUT_MS)
+  if (read.code !== 0) throw new Error(`gh api ${path.split("?")[0]}: ${lines(read.out).at(-1)}`)
+  return JSON.parse(read.out)
+}
+
+// What makes the open ship PR due by the release rule, or undefined while it is not: its required checks green, no merge lock held, and release.merges user-facing merges or release.hours since the first merge after the last ship.
+const dueBy = async (
+  ctx: Context,
+  slug: string,
+  head: string,
+  lockRoot: string,
+): Promise<string | undefined> => {
+  if (await stat(join(lockRoot, "merge.lock")).catch(() => null)) return
+  const runs =
+    (
+      (await ghJson(ctx, `repos/${slug}/commits/${head}/check-runs?per_page=100`)) as {
+        check_runs?: { conclusion?: string | null; id: number; name: string }[]
+      }
+    ).check_runs ?? []
+  const newest = (name: string) =>
+    runs.filter((r) => r.name === name).sort((a, b) => b.id - a.id)[0]
+  if (!REQUIRED_CHECKS.every((name) => newest(name)?.conclusion === "success")) return
+  const shipped = (
+    (await ghJson(
+      ctx,
+      `repos/${slug}/pulls?base=main&state=closed&sort=updated&direction=desc&per_page=10`,
+    )) as { merged_at?: string | null; number: number }[]
+  )
+    .filter((p) => p.merged_at)
+    .sort((a, b) => Date.parse(b.merged_at!) - Date.parse(a.merged_at!))[0]
+  const since = shipped ? Date.parse(shipped.merged_at!) : 0
+  const merges = (
+    (await ghJson(
+      ctx,
+      `repos/${slug}/commits?sha=canary&per_page=100${shipped ? `&since=${shipped.merged_at}` : ""}`,
+    )) as { commit: { committer?: { date?: string }; message: string } }[]
+  )
+    .map((c) => ({
+      at: Date.parse(c.commit.committer?.date ?? ""),
+      subject: c.commit.message.split("\n")[0]!,
+    }))
+    .filter((c) => c.at > since)
+  const read = await readPolicy(dirname(ctx.ops))
+  const settings = read.settings ?? { schemaVersion: 1 as const, values: {} }
+  const wanted = ruleSettings.get(settings, "release.merges")
+  const hours = ruleSettings.get(settings, "release.hours")
+  const after = shipped ? ` since the last ship (#${shipped.number})` : ""
+  const facing = merges.filter((c) => USER_FACING.test(c.subject)).length
+  if (facing >= wanted) return `${facing} user-facing merges have landed${after}`
+  const first = Math.min(...merges.map((c) => c.at))
+  if (merges.length && ctx.now.getTime() - first >= hours * 3_600_000)
+    return `${hours} hours of merging have passed${after}`
+}
+
+// The open ship PR from canary into main, once the release rule makes it due: one line to ops, then the same line to the dispatcher an hour later while it is still open, once per ship PR, marked in tick/ship-due.json.
+export const shipDue = async (ctx: Context, lockRoot = lockRootOf()) => {
+  const path = join(ctx.ops, "tick", "ship-due.json")
+  const before = JSON.stringify((await readJson(path).catch(() => null)) ?? null)
+  let mark = JSON.parse(before) as ShipMark | null
+  const origin = await ctx.run(["git", "-C", ctx.repo, "remote", "get-url", "origin"])
+  const slug = /github\.com[:/]([^/]+\/[^/]+?)(?:\.git)?\s*$/.exec(origin.out)?.[1]
+  // while the sign-in probe reads gh failed, every repeated gh read skips gh, as LIFECYCLE.md's ops-tick list says
+  if (!slug || ghDown(join(ctx.ops, "tick", "gh-auth.json"), ctx.now.getTime())) return
+  const open = (
+    (await ghJson(ctx, `repos/${slug}/pulls?base=main&state=open&per_page=10`)) as {
+      head: { ref: string; sha: string }
+      number: number
+    }[]
+  ).find((p) => p.head.ref === "canary")
+  if (!open) mark = null
+  else {
+    if (!mark || mark.pr !== open.number) mark = { pr: open.number }
+    if (!mark.opsAt) {
+      const why = await dueBy(ctx, slug, open.head.sha, lockRoot)
+      const text = `#${open.number} is due to ship: ${why}; ship it by the release skill`
+      if (why && (await ctx.send("ops", text, true))) mark.opsAt = isoSeconds(ctx.now)
+    } else if (!mark.dispatcher && ctx.now.getTime() - Date.parse(mark.opsAt) >= SHIP_ESCALATE_MS)
+      mark.dispatcher = await ctx.send(
+        "dispatcher",
+        `#${open.number} is still open an hour after Ops was told it is due to ship (${mark.opsAt})`,
+        true,
+      )
+  }
+  if (JSON.stringify(mark) !== before) await writeAtomic(path, JSON.stringify(mark))
+}
+
 // The local models' keep beat (playground model use): each machine whose localModels.hereModel or localModels.peerModel is set gets that model back once another sits idle, or once it is down; loaded only here, since it reads the settings package.
 const modelKeep = async (ctx: Context) => {
   const { keepBeat } = await import("../local-model/live")
@@ -1067,6 +1209,7 @@ const relayWatch = async (ctx: Context) => {
 }
 
 export const TOKEN_INVALID = "gh token invalid"
+export const GH_OFFLINE = "GitHub unreachable (network)"
 const BOOT_MS = 10 * 60_000
 const HOUR_MS = 60 * 60_000
 
@@ -1089,14 +1232,20 @@ const desktopUp = async (ctx: Context): Promise<boolean> => {
   })
 }
 
-// One probe of gh's sign-in, null when it reads, else why not: past timeoutMs gh hangs, and a failure whose account line names the keyring as its store ("default" when the keyring gave no token, as a locked one gives none) with no desktop session up is the locked keyring's. ctx.run is async, so a hang holds no other beat.
+// One probe of gh's sign-in, null when it reads, else why not: past timeoutMs gh hangs, the network's when a token-free curl of GitHub then fails too within 5 s (a proxy or route that never answers holds gh past the cap), else the keyring's, a curl that cannot run (126, 127 or a throw) included; a failure whose Error line names a dial is the network's (gh calls the token invalid for any failed read), and a failure whose account line names the keyring as its store ("default" when the keyring gave no token, as a locked one gives none) with no desktop session up is the locked keyring's. ctx.run is async, so a hang holds no other beat.
 const ghProbe = async (ctx: Context, timeoutMs: number): Promise<string | null> => {
   const start = performance.now()
   const probe = await ctx
     .run(["gh", "auth", "status", "-h", "github.com"], timeoutMs)
     .catch(() => ({ code: 1, out: "" }))
-  if (performance.now() - start >= timeoutMs) return GH_HANGS
+  if (performance.now() - start >= timeoutMs) {
+    const reach = await ctx
+      .run(["curl", "-sS", "-o", "/dev/null", "--max-time", "5", "https://api.github.com"], 6000)
+      .catch(() => null)
+    return reach && ![0, 126, 127].includes(reach.code) ? GH_OFFLINE : GH_HANGS
+  }
   if (probe.code === 0) return null
+  if (/- Error: .*\bdial tcp\b/.test(probe.out)) return GH_OFFLINE
   return /account \S+ \((?:default|keyring)\)/.test(probe.out) && !(await desktopUp(ctx))
     ? KEYRING_LOCKED
     : TOKEN_INVALID
@@ -1159,7 +1308,6 @@ export const BEATS: Beat[] = [
   { cron: "*/5 * * * *", name: "roll-gate", run: rollGate, to: "ops" },
   { cron: "*/5 * * * *", name: "up", run: up, to: "ops" },
   { cron: "3,18,33,48 * * * *", name: "tick", run: tick, to: "builder, dispatcher, ops" },
-  { cron: "5,15,25,35,45,55 * * * *", name: "usage-limit-watch", run: limitWatch, to: "builder" },
   { cron: "7,37 * * * *", name: "sweep", run: sweep, to: "the session's lead, ops, dispatcher" },
   { cron: "*/5 * * * *", name: "auto-end", run: autoEnd(), to: "the session's lead" },
   { cron: "43 * * * *", name: "glm-credits", run: glmCredits, to: "ops/log/glm-credits.log" },
@@ -1190,7 +1338,12 @@ export const BEATS: Beat[] = [
   },
   { cron: "*/10 * * * *", name: "guard-probe", run: guardProbe, to: "dispatcher" },
   { cron: "*/5 * * * *", name: "ext-lock", run: extLock(), to: "ops/log/ext-lock.log" },
-  { cron: "* * * * *", name: "focus-card", run: focusCardBeat, to: "the Inbox, by bun run ask" },
+  {
+    cron: "* * * * *",
+    name: "focus-card",
+    run: focusCardBeat,
+    to: "the dispatcher, or the Inbox by bun run ask for the owner's own focus",
+  },
   { cron: "*/5 * * * *", name: "priority-lapse", run: priorityLapse, to: "ops" },
   { cron: "*/5 * * * *", name: "run-slot-hold", run: runSlotHold, to: "ops" },
   { cron: "* * * * *", name: "gh-auth", run: ghAuth(), to: "ops and the Inbox, once a failure" },
@@ -1211,18 +1364,62 @@ export const BEATS: Beat[] = [
 // The minute a beat last started, so a cycle that lands twice in one minute starts it once, and a beat still running is not started again.
 const minuteOf = (at: Date): string => `${at.toDateString()} ${at.getHours()}:${at.getMinutes()}`
 
+const isoMinute = (at: Date): string => `${at.toISOString().slice(0, 16)}:00Z`
+
+// Where a job keeps each daily beat's last start, beside its heartbeat but in a folder of its own, since `<ops>/<job>.json` is the heartbeat every reader looks up.
+export const lastRunPath = (ops: string, job: string) => join(ops, "last-run", `${job}.json`)
+
+// The minute a daily cron (one minute and one hour, every day) last named at or before now, in machine wall time as cronMatches reads it; null for every other cron, which never catches up.
+export const lastDue = (cron: string, now: Date): Date | null => {
+  const m = /^(\d+) (\d+) \* \* \*$/.exec(cron.trim())
+  if (!m) return null
+  const due = new Date(now)
+  due.setHours(Number(m[2]), Number(m[1]), 0, 0)
+  if (due > now) due.setDate(due.getDate() - 1)
+  return due
+}
+
+const readLast = (path?: string): Map<string, string> => {
+  if (!path) return new Map()
+  try {
+    return new Map(Object.entries(JSON.parse(readFileSync(path, "utf8")) as Record<string, string>))
+  } catch {
+    return new Map()
+  }
+}
+
+// last holds each daily beat's last start as an ISO minute, read from path at the start and written there once a cycle that starts one, each write chained after the last on kept, so a daily beat whose minute passed while the job was down or the Mac slept runs once at the next tick; with no path it lives in memory alone.
 export type Runner = {
   failures: Map<string, string>
+  kept: Promise<void>
+  last: Map<string, string>
+  log: (line: string) => void
+  path?: string
   running: Set<string>
   started: Map<string, string>
   unsent: Map<string, Unsent[]>
 }
-export const runner = (): Runner => ({
+export const runner = ({
+  log = console.log,
+  path,
+}: { log?: (line: string) => void; path?: string } = {}): Runner => ({
   failures: new Map(),
+  kept: Promise.resolve(),
+  last: readLast(path),
+  log,
+  path,
   running: new Set(),
   started: new Map(),
   unsent: new Map(),
 })
+
+// A daily beat's missed minute: its last due minute, when its kept last start is older and that minute is not now; never for a beat with no kept start, so a first start runs nothing.
+const missedOf = (b: Beat, state: Runner, now: Date): Date | null => {
+  const kept = state.last.get(b.name)
+  const due = lastDue(b.cron, now)
+  if (!kept || !due || cronMatches(b.cron, now)) return null
+  return Date.parse(kept) < due.getTime() ? due : null
+}
 
 export type Unsent = { text: string; to: string }
 
@@ -1251,34 +1448,51 @@ export const guard = (ctx: Context, failed: string[], unsent: Unsent[] = []): Co
   }
 }
 
-// Starts every beat due this minute, each on its own so a slow one holds no other; a beat that throws or fails a send is kept by name until it next runs clean.
+// Starts every beat due this minute, and each daily beat whose minute passed unseen (missedOf), each on its own so a slow one holds no other; a beat that throws or fails a send is kept by name until it next runs clean.
 export function cycle(ctx: Context, state: Runner, beats: Beat[] = BEATS): Promise<void>[] {
   const minute = minuteOf(ctx.now)
-  return beats
-    .filter(
-      (b) =>
-        cronMatches(b.cron, ctx.now) &&
-        state.started.get(b.name) !== minute &&
-        !state.running.has(b.name),
-    )
-    .map(async (b) => {
-      state.started.set(b.name, minute)
-      state.running.add(b.name)
-      const failed: string[] = []
-      const unsent: Unsent[] = []
-      const guarded = guard(ctx, failed, unsent)
-      try {
-        for (const line of state.unsent.get(b.name) ?? []) await guarded.send(line.to, line.text)
-        await b.run(guarded)
-        if (failed.length) state.failures.set(b.name, failed.join("; "))
-        else state.failures.delete(b.name)
-      } catch (err) {
-        state.failures.set(b.name, err instanceof Error ? err.message : String(err))
-      } finally {
-        state.unsent.set(b.name, unsent)
-        state.running.delete(b.name)
-      }
-    })
+  const starting = beats.flatMap((b) => {
+    const missed = missedOf(b, state, ctx.now)
+    const due = cronMatches(b.cron, ctx.now) || missed
+    return due && state.started.get(b.name) !== minute && !state.running.has(b.name)
+      ? [{ b, missed }]
+      : []
+  })
+  // every starting beat's minute is set before the one write, and each write waits for the last and reads last as it then stands, so a later write never loses to an earlier one
+  let keeps = false
+  for (const { b } of starting) {
+    state.started.set(b.name, minute)
+    state.running.add(b.name)
+    if (lastDue(b.cron, ctx.now)) {
+      state.last.set(b.name, isoMinute(ctx.now))
+      keeps = true
+    }
+  }
+  const path = state.path
+  if (keeps && path)
+    state.kept = state.kept
+      .then(() => writeAtomic(path, JSON.stringify(Object.fromEntries(state.last))))
+      .catch((err) => state.log(`last-run not kept: ${err instanceof Error ? err.message : err}`))
+  const kept = state.kept
+  return starting.map(async ({ b, missed }) => {
+    await kept
+    if (missed)
+      state.log(`${b.name} catches up the run it missed at ${missed.toISOString().slice(0, 16)}Z`)
+    const failed: string[] = []
+    const unsent: Unsent[] = []
+    const guarded = guard(seated(ctx), failed, unsent)
+    try {
+      for (const line of state.unsent.get(b.name) ?? []) await guarded.send(line.to, line.text)
+      await b.run(guarded)
+      if (failed.length) state.failures.set(b.name, failed.join("; "))
+      else state.failures.delete(b.name)
+    } catch (err) {
+      state.failures.set(b.name, err instanceof Error ? err.message : String(err))
+    } finally {
+      state.unsent.set(b.name, unsent)
+      state.running.delete(b.name)
+    }
+  })
 }
 
 // The beat's result: ok, or each beat that failed and why.

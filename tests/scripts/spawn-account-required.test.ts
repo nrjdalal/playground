@@ -5,7 +5,7 @@ import { spawn } from "./spawn-fake"
 // Every case runs spawn.sh, which starts fake processes and waits on them; one took 19.9s on the loaded runner box, so each gets twice that.
 setDefaultTimeout(40_000)
 
-// A worker or checker names its login with --account while usage.accounts lists a Claude row, since the account split ranks logins by week left per hour and cannot follow which login takes which work.
+// A worker or checker names its login with --account while usage.accounts lists a Claude row, since a bare start takes the first listed login with room and cannot follow which login takes which work.
 describe("a worker or checker start names its login with --account", () => {
   const parkedUntil = new Date(Date.now() + 86_400_000).toISOString().replace(/\.\d+Z$/, "Z")
   const rows = {
@@ -30,7 +30,7 @@ describe("a worker or checker start names its login with --account", () => {
       const r = await spawn(args, [], rows)
       expect(r.code).toBe(1)
       expect(r.err).toContain(
-        `names its login with --account <email>, since the account split cannot follow which login takes which work: usage.accounts lists blue@example.com, pride@example.com (parked until ${parkedUntil}), co@example.com`,
+        `names its login with --account <email>, since a bare start's pick cannot follow which login takes which work: usage.accounts lists blue@example.com, pride@example.com (parked until ${parkedUntil}), co@example.com`,
       )
       expect(r.roster).toBeUndefined()
     },

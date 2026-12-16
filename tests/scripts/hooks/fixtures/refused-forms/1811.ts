@@ -2,7 +2,7 @@ import { join } from "node:path"
 
 import { type Group } from "./_shared"
 
-// #1811: each guard that judges a file tool's write refuses one, so every edit guard has an edit row, which refused-forms.test.ts also feeds in both of Codex's edit shapes; rows are data, as refused-forms.ts says.
+// #1811: each guard that judges a file tool's write refuses one, so every edit guard has an edit row, which the refused-forms harness also feeds in both of Codex's edit shapes; rows are data, as refused-forms.ts says.
 export const groups: Group[] = [
   {
     folders: ["checkout"],

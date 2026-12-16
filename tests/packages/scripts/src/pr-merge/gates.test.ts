@@ -360,6 +360,14 @@ describe("the tester gate holds a web/next diff for its tester's PASS at the hea
     })
   })
 
+  test("a plain Review 5/5 and Tester PASS at the head pass both gates", () => {
+    const comments = [
+      said("## Review · round 2: 5/5 at 69a6a4c · 0 blocking"),
+      said("## Tester · PASS at 69a6a4c · both shots attached"),
+    ]
+    expect(failing({ comments, files: ui })).toEqual([])
+  })
+
   test.each([
     ["no verdict", [review()]],
     ["a FAIL at the head", [review(), tester("FAIL")]],
@@ -534,7 +542,8 @@ describe("the checks gate holds a PR that changes a check judging it for its 5/5
     "packages/scripts/src/new-user-gate/paths.ts",
     ".github/actions/install-zsh/action.yml",
     "tests/scripts/hooks/fixtures/refused-forms.ts",
-    "tests/scripts/hooks/refused-forms.test.ts",
+    "tests/scripts/hooks/refused-forms/harness.ts",
+    "tests/scripts/hooks/refused-forms/1.test.ts",
   ])("%s, a check judging the PR, needs the checks gate", (path) => {
     expect(failing({ files: [path], removed: [] })).toContain("checks")
     expect(gate({ comments: [named(path)], files: [path] })?.ok).toBe(true)
@@ -595,7 +604,61 @@ describe("the checks gate holds a PR that changes a check judging it for its 5/5
     expect(gate({ comments: [review(), comment()], files: [WORKFLOW] })?.ok).toBe(false)
   })
 
+  // a PR that renamed a gated path met a ✗ until its 5/5 named the old path too, and the ✗ did not say so (PG-3423).
+  test("a renamed check passes when its 5/5 names the new path alone, and its ✗ names both paths", () => {
+    const old = "tests/scripts/hooks/refused-forms/harness.ts"
+    const moved = "tests/scripts/hooks/refused-forms/run.ts"
+    const renamed = { files: [moved, old], removed: [old], renamed: { [old]: moved } }
+    expect(gate({ ...renamed, comments: [named(moved)] })).toEqual({
+      detail: `its 5/5 names each check change: ${old}, ${moved}`,
+      name: "checks",
+      ok: true,
+    })
+    expect(gate(renamed)?.detail).toBe(
+      `the PR changes a check that judges it (${old}, ${moved}): its 5/5 at 69a6a4c does not name ${old} (renamed to ${moved}, which names it), ${moved} in a \`Reviewed check change: <path>\` line`,
+    )
+    expect(gate({ ...renamed, comments: [named(old)] })?.detail).toBe(
+      `the PR changes a check that judges it (${old}, ${moved}): its 5/5 at 69a6a4c does not name ${moved} in a \`Reviewed check change: <path>\` line`,
+    )
+  })
+
   test("facts read with no removed list, as a test's, meet no checks gate", () => {
     expect(gatesOf(facts({ files: [WORKFLOW] })).find((g) => g.name === "checks")).toBe(undefined)
+  })
+})
+
+// pr:merge had no thread gate, so merge-on-ready marked a draft ready and merged it with a review thread open (#3604).
+describe("the threads gate", () => {
+  const threads = (patch: Partial<PrFacts>) =>
+    gatesOf(facts(patch)).find((g) => g.name === "threads")
+  const read = {
+    coderabbit: false,
+    head: HEAD,
+    more: false,
+    n: 7,
+    open: 0,
+    rabbit: null,
+    repo: "acme/app",
+  }
+
+  test("an open thread refuses, naming the count", () => {
+    expect(threads({ reviewed: { ...read, open: 2 } })).toMatchObject({ ok: false })
+    expect(threads({ reviewed: { ...read, open: 2 } })?.detail).toContain(
+      "2 review threads are open",
+    )
+  })
+
+  test("CodeRabbit's skipped review refuses where the base holds .coderabbit.yaml", () => {
+    expect(
+      threads({ reviewed: { ...read, coderabbit: true, rabbit: "Review skipped" } }),
+    ).toMatchObject({ ok: false })
+  })
+
+  test("every thread resolved passes, with no CodeRabbit set up", () => {
+    expect(threads({ reviewed: read })).toMatchObject({ ok: true })
+  })
+
+  test("facts read with no review read, as a test's, meet no threads gate", () => {
+    expect(threads({})).toBe(undefined)
   })
 })

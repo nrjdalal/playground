@@ -8,7 +8,7 @@ export const GH_TIMEOUT_MS = 10_000
 export const GH_HANGS = "gh hangs: keyring locked"
 export const KEYRING_LOCKED = "sign in at the desktop to unlock the keyring"
 export const ghTimedOut = (ms: number): string => `gh timed out after ${ms / 1000} s`
-// The gh-auth beat probes each minute while gh fails, its result at most about 90 s old with a 10 s probe and a cycle's 20 s lag, so an older one means the beat has stopped, and reads go back to gh rather than freeze while gh may be fine.
+// The gh-auth beat probes each minute while gh fails, its result at most about 95 s old with a probe of up to 15 s (10 s gh, 5 s curl) and a cycle's 20 s lag, so an older one means the beat has stopped, and reads go back to gh rather than freeze while gh may be fine.
 export const GH_STALE_MS = 2 * 60_000
 
 // The gh-auth beat's last probe: when, whether gh read, why not, and the Inbox alert it posted while it failed.

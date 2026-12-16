@@ -25,15 +25,18 @@ const holder = (lock: string): number | null => {
   }
 }
 
-// Takes the lock in the data folder it is given, or names the pid holding it; a lock whose holder has gone is moved aside and removed, so it is taken over. The lock appears with its pid already inside (a scratch folder of this process's own, renamed into place, which fails while a lock holds its pid), so a start never reads a lock taken a moment ago as abandoned.
-export const takeLock = (dir: string): { release: () => void } | { held: number | null } => {
-  const lock = join(dir, SPAWN_LOCK)
+// Takes the lock named name (spawn.lock unless given) in the data folder it is given, or names the pid holding it; a lock whose holder has gone is moved aside and removed, so it is taken over. The lock appears with its pid already inside (a scratch folder of this process's own, renamed into place, which fails while a lock holds its pid), so a start never reads a lock taken a moment ago as abandoned.
+export const takeLock = (
+  dir: string,
+  name = SPAWN_LOCK,
+): { release: () => void } | { held: number | null } => {
+  const lock = join(dir, name)
   mkdirSync(dir, { recursive: true })
   const drop = (path: string) => {
     const refused = removeScratch(path, dir)
     if (refused) console.error(`spawn lock: ${refused}`)
   }
-  const mine = makeScratch(`${SPAWN_LOCK}.`, dir)
+  const mine = makeScratch(`${name}.`, dir)
   writeFileSync(join(mine, "pid"), String(process.pid))
   for (let attempt = 0; attempt < 2; attempt++) {
     try {
@@ -65,13 +68,23 @@ export const takeLock = (dir: string): { release: () => void } | { held: number 
   return { held: null }
 }
 
-// Runs spawn.sh with the argv addCommand built, under the lock; on a refusal it hands back spawn.sh's own refusal line (else its last stderr line, never a traceback's first) and its exit code.
+// Runs spawn.sh with the argv addCommand built, under the lock, trying again every everyMs for up to waitMs while another start holds it (a start holds it until spawn.sh exits, after the session it launched is up and may already run its own add); on a refusal it hands back spawn.sh's own refusal line (else its last stderr line, never a traceback's first) and its exit code.
 export const runSpawn = async (
   spawn: string,
   argv: string[],
   dir: string,
+  {
+    everyMs = 1000,
+    sleep = Bun.sleep,
+    waitMs = 60_000,
+  }: { everyMs?: number; sleep?: (ms: number) => Promise<void>; waitMs?: number } = {},
 ): Promise<{ code: number; message: string }> => {
-  const lock = takeLock(dir)
+  const until = Date.now() + waitMs
+  let lock = takeLock(dir)
+  while ("held" in lock && lock.held !== null && Date.now() < until) {
+    await sleep(everyMs)
+    lock = takeLock(dir)
+  }
   if ("held" in lock)
     return {
       code: 1,
