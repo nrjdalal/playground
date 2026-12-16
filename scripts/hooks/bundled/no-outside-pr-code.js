@@ -44,7 +44,7 @@ var applyEnvAliases = (env = process.env) => {
 applyEnvAliases();
 
 // scripts/hooks/no-outside-pr-code.ts
-import { existsSync as existsSync3, lstatSync as lstatSync2, mkdirSync, readFileSync as readFileSync4, realpathSync as realpathSync3 } from "fs";
+import { existsSync as existsSync3, lstatSync as lstatSync2, mkdirSync, readFileSync as readFileSync5, realpathSync as realpathSync3 } from "fs";
 import { basename as basename3, dirname as dirname3, isAbsolute as isAbsolute4, join as join6, resolve as resolve4 } from "path";
 
 // packages/env/src/data-dir.ts
@@ -5100,7 +5100,7 @@ async function input(name, kind, deadline = DEADLINE) {
 }
 
 // scripts/hooks/no-main-checkout.ts
-import { existsSync as existsSync2, readdirSync as readdirSync2, readFileSync as readFileSync3, realpathSync as realpathSync2 } from "fs";
+import { existsSync as existsSync2, readdirSync as readdirSync2, readFileSync as readFileSync4, realpathSync as realpathSync2 } from "fs";
 import { basename as basename2, dirname as dirname2, isAbsolute as isAbsolute3, join as join5, normalize, resolve as resolve3, sep } from "path";
 
 // packages/settings/src/live.ts
@@ -5118,6 +5118,7 @@ var liveSettings = defineSettings({
 });
 
 // scripts/hooks/role.ts
+import { readFileSync as readFileSync2 } from "fs";
 import { homedir as homedir2 } from "os";
 import { join as join3 } from "path";
 
@@ -5206,9 +5207,12 @@ function loadNames(environment = process.env) {
 }
 async function registryName(sessionId, environment = process.env) {
   const dir = join3(environment.CLAUDE_CONFIG_DIR || join3(homedir2(), ".claude"), "sessions");
-  for await (const file of new Bun.Glob("*.json").scan(dir)) {
+  for (const file of new Bun.Glob("*.json").scanSync(dir)) {
     try {
-      const entry = await Bun.file(join3(dir, file)).json();
+      const text = readFileSync2(join3(dir, file), "utf8");
+      if (!text.includes(sessionId) && !text.includes("\\"))
+        continue;
+      const entry = JSON.parse(text.replace(/^\uFEFF/, ""));
       if (entry.sessionId === sessionId && typeof entry.name === "string")
         return entry.name;
     } catch {}
@@ -5264,7 +5268,7 @@ async function sessionRole(environment, sessionId) {
 
 // scripts/hooks/shell.ts
 import { AsyncLocalStorage } from "async_hooks";
-import { lstatSync, readdirSync, readFileSync as readFileSync2, realpathSync, statSync } from "fs";
+import { lstatSync, readdirSync, readFileSync as readFileSync3, realpathSync, statSync } from "fs";
 import { homedir as homedir3 } from "os";
 import { basename, dirname, isAbsolute as isAbsolute2, resolve as resolve2 } from "path";
 var UNKNOWN = "\x00";
@@ -7230,7 +7234,7 @@ function runsScript({ first, via }, env) {
 function packageScripts(path) {
   let text;
   try {
-    text = readFileSync2(path, "utf8");
+    text = readFileSync3(path, "utf8");
   } catch {
     return;
   }
@@ -8962,7 +8966,7 @@ var LEADS = new Set(["!", "coproc", "do", "elif", "else", "then", "time"]);
 // scripts/hooks/no-main-checkout.ts
 function mainCheckout(dir) {
   try {
-    const gitdir = /^gitdir: (.+)$/m.exec(readFileSync3(join5(dir, ".git"), "utf8"))?.[1];
+    const gitdir = /^gitdir: (.+)$/m.exec(readFileSync4(join5(dir, ".git"), "utf8"))?.[1];
     const main = gitdir && /^(.+)\/\.git\/worktrees\/[^/]+$/.exec(resolve3(dir, gitdir.trim()))?.[1];
     if (main)
       return main;
@@ -9635,7 +9639,7 @@ var areCommits = (read) => Array.isArray(read) && read.every((row) => typeof row
 var isAccount = (read) => typeof read === "object" && read !== null && typeof read.login === "string" && typeof read.push === "boolean";
 var firstLine = (script) => {
   try {
-    return readFileSync4(script, "utf8").split(`
+    return readFileSync5(script, "utf8").split(`
 `, 1)[0];
   } catch {
     return;
