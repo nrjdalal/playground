@@ -56,6 +56,7 @@ describe("defineSettings", () => {
       "factory.deployDomains",
       "factory.publicRepo",
       "factory.repo",
+      "factory.shipper",
       "fixture.limit",
       "fixture.name",
       "gates.glmLoad5Max",

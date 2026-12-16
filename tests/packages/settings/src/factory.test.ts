@@ -8,6 +8,7 @@ import {
   factorySettings,
   extensionsDir,
   readPolicy,
+  settingValue,
   writeRoot,
 } from "../../../../packages/settings/src"
 
@@ -53,4 +54,15 @@ test("a repo key takes owner/name, or empty for unset", () => {
   expect(checkSetting("factory.repo", "").ok).toBe(true)
   expect(checkSetting("factory.repo", "factory").ok).toBe(false)
   expect(checkSetting("factory.archiveRepo", "acme/a b").ok).toBe(false)
+})
+
+// one install ships and the other only merges, so the shipping install is a setting, empty for any install (#2765)
+test("factory.shipper reads empty by default and takes one machine's short name", async () => {
+  const read = await readPolicy(join(scratch, "none"))
+  if (!read.settings) throw new Error(read.refusal)
+  expect(settingValue(read.settings, "factory.shipper")).toEqual({ value: "" })
+  expect(checkSetting("factory.shipper", "build-box-2").ok).toBe(true)
+  expect(checkSetting("factory.shipper", "").ok).toBe(true)
+  expect(checkSetting("factory.shipper", "build box").ok).toBe(false)
+  expect(checkSetting("factory.shipper", "build-box.local").ok).toBe(false)
 })
