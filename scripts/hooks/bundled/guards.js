@@ -19485,7 +19485,7 @@ var visitor2 = (depth, base) => async (cmd, { args: typed, first, local, name },
   if (PRINTERS.has(name))
     return;
   const nested = args.findIndex((a, j) => program(a.value) === "git" && (judged(args.slice(j + 1)) || aliasDefined(args.slice(j + 1), false)));
-  const own = switchIn(local);
+  const own = switchIn(local) ?? switchIn(env.vars);
   if (nested === -1)
     return own && HOOKED_LINE.test(BARE4(base.line)) ? `no-ours-merge hook refuses ${name} with ${own} in its environment on a line that runs a git commit, merge, pull or push, which it may run with its hooks skipped. ${WITHOUT}` : undefined;
   const before = args.slice(0, nested);
@@ -19494,7 +19494,9 @@ var visitor2 = (depth, base) => async (cmd, { args: typed, first, local, name },
   return judgeGit2(args.slice(nested + 1), env, depth, ctx, false, false, skip ?? assigned ?? unread(hidden));
 };
 var BARE4 = (command) => command.replace(/[\\'"]/g, "");
-var HOOKED_LINE = /\bgit\b[\s\S]*\b(?:commit|merge|pull|push)\b/;
+var HOOKED_LINE = /\b(?:commit|merge|pull|push)\b/;
+var ALLEXPORT = /\bset\s+(?:-\w*a\w*\b|-o\s*allexport\b)|\b(?:bash|dash|ksh|sh|zsh)\b(?:\s+-\w+)*\s+-\w*a/;
+var exported = (bare) => ALLEXPORT.test(bare) ? SWITCHES.find((key) => new RegExp(`(?<!\\w)${key}(?!\\w)`).test(bare)) : undefined;
 var candidate5 = (command) => command.includes("$'") || /ours|veri|alias|config-env|lefthook|(?:^|\s)-c\s|(?:^|[\s{,])-[^\s-]*n|\{[^}]*(?:,|\.\.)/i.test(BARE4(command)) || /[$`]/.test(command) && /\b(?:commit|merge|pull|push)\b/.test(command);
 var mergeCall = (command) => {
   const bare = BARE4(command);
@@ -19536,7 +19538,8 @@ async function inspect13(raw, environment, now, read, budget) {
   };
   const lexed = lex(command, env.known);
   const only = lexed.commands.length === 1 ? lexed.commands[0] : undefined;
-  return run2(lexed, env, visitor2(0, { budget, line: command, now, only, read, seen: {} }), true);
+  const seen = { named: exported(BARE4(command)) };
+  return run2(lexed, env, visitor2(0, { budget, line: command, now, only, read, seen }), true);
 }
 async function check19(raw, environment = process.env, now = new Date, read = liveDecision(environment), budget = BUDGET_MS) {
   try {

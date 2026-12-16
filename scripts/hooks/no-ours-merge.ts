@@ -399,8 +399,8 @@ const visitor =
         program(a.value) === "git" &&
         (judged(args.slice(j + 1)) || aliasDefined(args.slice(j + 1), false)),
     )
-    // a switch on any other command, a function the line defines among them, reaches a hooked git call the command may run, so it is refused on a line that holds one
-    const own = switchIn(local)
+    // a switch on any other command, or held where it runs, reaches a hooked git call the command may run (a function the line defines, a child shell running one), so it is refused on a line that names a hooked verb, in any word
+    const own = switchIn(local) ?? switchIn(env.vars)
     if (nested === -1)
       return own && HOOKED_LINE.test(BARE(base.line))
         ? `no-ours-merge hook refuses ${name} with ${own} in its environment on a line that runs a git commit, merge, pull or push, which it may run with its hooks skipped. ${WITHOUT}`
@@ -426,8 +426,16 @@ const visitor =
   }
 
 const BARE = (command: string) => command.replace(/[\\'"]/g, "")
-// A line that names git and a hooked verb
-const HOOKED_LINE = /\bgit\b[\s\S]*\b(?:commit|merge|pull|push)\b/
+// A line that names a hooked verb, which a word the hook cannot read may run as git
+const HOOKED_LINE = /\b(?:commit|merge|pull|push)\b/
+// A shell mode that exports every variable it sets, whatever sets it: set -a, set -o allexport, or a shell started with -a
+const ALLEXPORT =
+  /\bset\s+(?:-\w*a\w*\b|-o\s*allexport\b)|\b(?:bash|dash|ksh|sh|zsh)\b(?:\s+-\w+)*\s+-\w*a/
+// The switch a line names as a word under a mode that exports every variable, which any builtin may then set
+const exported = (bare: string): string | undefined =>
+  ALLEXPORT.test(bare)
+    ? SWITCHES.find((key) => new RegExp(`(?<!\\w)${key}(?!\\w)`).test(bare))
+    : undefined
 
 // The cheap first look: ours, veri (--no-verify and its abbreviations), a short option holding n, a brace list or sequence, alias, a -c or --config-env named anywhere, a hook manager switch, quotes gone so o'u'rs still counts; $'...' can spell any word, so it always counts, and so does a $ or backtick anywhere on a line that names a hooked verb, since it can set a switch.
 const candidate = (command: string): boolean =>
@@ -480,7 +488,8 @@ async function inspect(
   }
   const lexed = lex(command, env.known)
   const only = lexed.commands.length === 1 ? lexed.commands[0] : undefined
-  return run(lexed, env, visitor(0, { budget, line: command, now, only, read, seen: {} }), true)
+  const seen: Seen = { named: exported(BARE(command)) }
+  return run(lexed, env, visitor(0, { budget, line: command, now, only, read, seen }), true)
 }
 
 // Fails closed only on a call that reads as a merge with ours, a git call with its hooks off or one that defines an alias: an error on any other call lets it run, so a parser bug cannot block every Bash command.
