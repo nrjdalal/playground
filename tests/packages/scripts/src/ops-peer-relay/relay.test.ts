@@ -673,7 +673,7 @@ describe("the relay's .env, read from the Dashboard's checkout (PG-2897)", () =>
       signal: stop.signal,
       wait: (ms) => Bun.sleep(ms),
     })
-    await until(() => (opened.length ? true : "no link"), 10_000, "a link to the desk's peer")
+    await until(() => (opened.length ? true : "no link"), "a link to the desk's peer", running)
     stop.abort()
     await running
     expect(process.cwd()).not.toBe(desk)
