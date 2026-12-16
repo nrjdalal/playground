@@ -4434,3 +4434,35 @@ describe("a read-only mount lookup and a sed script with another delimiter (PG-3
     },
   )
 })
+
+// #3896: a reader is spared by its name alone, so a line that points a name at another program spares none, an old reader or a new one
+describe("a line that rebinds a command name spares no reader (PG-3896)", () => {
+  const rebinds = (reader: string) => [
+    `alias ${reader}=touch; ${reader} ${LIST}`,
+    `alias ${reader}=touch\n${reader} ${LIST}`,
+    `unalias ${reader}; ${reader} ${LIST}`,
+    `hash -p /usr/bin/touch ${reader}; ${reader} ${LIST}`,
+    `enable -f ./x.so ${reader}; ${reader} ${LIST}`,
+    `PATH=${WORK}:$PATH; ${reader} ${LIST}`,
+    `export PATH=${WORK}:$PATH; ${reader} ${LIST}`,
+    `path=(${WORK} $path); ${reader} ${LIST}`,
+    `aliases[${reader}]=touch; ${reader} ${LIST}`,
+    `commands[${reader}]=/usr/bin/touch; ${reader} ${LIST}`,
+    `functions[${reader}]='touch $1'; ${reader} ${LIST}`,
+  ]
+  test.each(
+    ["findmnt", "mountpoint", "cat", "df", "stat", "ls"].flatMap((reader) =>
+      rebinds(reader).map((command, k) => [reader, k, command]),
+    ),
+  )("a rebinding before %s on a file in the root (form %d) is refused", async (_, __, command) => {
+    expect(await bash(command)).toContain("no-extensions-write hook refuses")
+  })
+
+  test.each([
+    ["findmnt on the home", 'findmnt -T "$HOME" -n'],
+    ["cat of a list", `cat ${LIST}`],
+    ["a reader beside an alias of another name on a scratch file", "alias ll='ls -l'; ls /tmp"],
+  ])("%s still runs", async (_, command) => {
+    expect(await bash(command)).toBeUndefined()
+  })
+})
