@@ -139,7 +139,7 @@ The HTML moves first and the record drops second, so a refused move leaves the p
 It reads GitHub every 5 minutes, waits out a rate limit, and starts over when a push moves the head.
 When a check's workflow run ends without creating the check, it exits 1 and names the `gh run rerun` that brings it.
 When the repo has no workflow for a check (`auto-check-build` runs `Audit, Lint, and Build`, `auto-test` runs `test`), it skips that check and prints a line naming it; a repo with neither exits 1.
-A workflow counts only when it is active and its file is on the PR's base branch, so it also skips a check whose workflow is disabled or was only run by another branch; when it cannot read the workflows or the base, it skips nothing and waits, printing the read that failed.
+A workflow counts only when it is active and its file is on the PR's base branch, so it also skips a check whose workflow is disabled or was only run by another branch, unless that check already has a run at the PR's head; when it cannot read the workflows or the base, it skips nothing and waits, printing the read that failed.
 When the PR conflicts with its base, it exits 1 at once with `#<n> conflicts with <base>: no CI runs until <base> is merged in`, since GitHub starts no CI on such a PR; while GitHub has not yet worked out whether an open PR merges, it waits, and a merged or closed PR, whose answer stays unknown, has its checks read as they stand.
 When GitHub does not know the PR or repo, or refuses your login, it exits 2 at once.
 `--repo <owner/name>` points it at another repo; it reads the factory's own by default.

@@ -1,4 +1,4 @@
-// playground ci-wait <pr> [--repo <owner/name>]: one wait on a PR's CI for every session, so none writes its own loop, which once read a required check GitHub had not yet created as done. It waits until each of pr:merge's REQUIRED_CHECKS whose workflow the repo has (active, its file on the PR's base) exists at the PR's current head and has concluded, naming each check it skips (1 when the repo has none of them), then prints each conclusion and exits 0 when all passed, 1 when any did not, 1 at once on a PR GitHub reads as conflicting with its base (it starts no pull_request run on one), and 2 on a PR or repo GitHub does not know; it reads over REST every POLL_SECONDS (the github rule), waits out a rate limit's reset, and waits afresh on a head that moves.
+// playground ci-wait <pr> [--repo <owner/name>]: one wait on a PR's CI for every session, so none writes its own loop, which once read a required check GitHub had not yet created as done. It waits until each of pr:merge's REQUIRED_CHECKS whose workflow the repo has (active with its file on the PR's base, or a run at the head) exists at the PR's current head and has concluded, naming each check it skips (1 when the repo has none of them), then prints each conclusion and exits 0 when all passed, 1 when any did not, 1 at once on a PR GitHub reads as conflicting with its base (it starts no pull_request run on one), and 2 on a PR or repo GitHub does not know; it reads over REST every POLL_SECONDS (the github rule), waits out a rate limit's reset, and waits afresh on a head that moves.
 import { ghSkipped } from "../gh-read"
 import { PASSED, REQUIRED_CHECKS, REQUIRED_WORKFLOWS } from "../pr-merge/gates"
 
@@ -108,7 +108,7 @@ export async function ciWait(repo: string, n: string, deps: CiWaitDeps): Promise
       "[.check_runs[] | {conclusion, id, name, status}]",
     )
     if (!runs) continue
-    // a required check whose workflow the repo cannot run never comes (ZeroStarter has no auto-test), so the first missing check reads the repo's workflows once, which lists disabled ones and every one any branch ran, then the base's workflow files, and drops each check with no active workflow there; a failed or partial read skips nothing
+    // a required check whose workflow the repo cannot run never comes (ZeroStarter has no auto-test), so the first missing check reads the repo's workflows once, which lists disabled ones and every one any branch ran, then the base's workflow files, and drops each check with no run at the head and no active workflow there; a failed or partial read skips nothing
     if (!listed && newestRequired(runs, required).some((run) => !run)) {
       const path = `repos/${repo}/actions/workflows?per_page=100`
       const pages = await read<{ total: number; workflows: Workflow[] }[]>(
@@ -140,7 +140,10 @@ export async function ciWait(repo: string, n: string, deps: CiWaitDeps): Promise
         : []
       if (!files) continue
       listed = true
-      const runnable = (check: string) => active(check).some((flow) => files.includes(flow.path))
+      // a check with a run at the head always counts, since a PR that adds its workflow's file runs it from the merge ref though the base has no such file
+      const runnable = (check: string) =>
+        !!newestRequired(runs, [check])[0] ||
+        active(check).some((flow) => files.includes(flow.path))
       for (const name of required.filter((check) => !runnable(check))) {
         const workflow = REQUIRED_WORKFLOWS[name]
         const states = flows.filter((flow) => flow.name === workflow).map((flow) => flow.state)
