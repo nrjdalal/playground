@@ -70,7 +70,7 @@ export const TITLE = "New local models that fit"
 const CHAT_TAGS = new Set(["image-text-to-text", "text-generation"])
 const TEXT_ARCH = /For(CausalLM|ConditionalGeneration)$/
 const WEIGHTS = /\.(safetensors|gguf)$/
-const SHARD = /-\d{5}-of-\d{5}(?=\.)/
+const SHARD = /-\d+-of-\d+(?=\.)/
 const GIB = 2 ** 30
 
 // One JSON read; the network's own error or a non-2xx throws.
@@ -78,7 +78,7 @@ export type Get = (url: string) => Promise<unknown>
 
 export type Watch = { authors?: string[]; get?: Get; sources?: string[] }
 
-type Kept = { at: string; labs: string[]; seen: Record<string, string> }
+type Kept = { at: string; labs: string[]; seen: Record<string, string>; shown?: string[] }
 
 type Listed = { createdAt?: string; id: string; pipeline_tag?: string }
 
@@ -88,6 +88,7 @@ type Detail = {
     architectures?: string[]
     quantization_config?: {
       bits?: number
+      config_groups?: Record<string, { weights?: { num_bits?: number; type?: string } }>
       format?: string
       quant_algo?: string
       quant_method?: string
@@ -97,7 +98,7 @@ type Detail = {
   siblings?: { rfilename: string; size?: number }[]
 }
 
-type Build = { base: string; build: string; createdAt: string; gib: number; id: string }
+type Build = { base: string; build: string; createdAt?: string; gib: number; id: string }
 
 type Recipe = { date: string; repo: string; subject: string }
 
@@ -143,7 +144,7 @@ const ggufQuant = (name: string): Quant | null => {
   return m ? { bits: Number(m[1] ?? m[2] ?? m[3]), name: m[0] } : null
 }
 
-// A safetensors repo's quant: a named format in its id or config, an EXL build's bpw, AWQ's or GPTQ's int bits, else an unquantized repo's widest dtype; null when none of them says.
+// A safetensors repo's quant: a named format in its id or config, an EXL build's bpw, AWQ's or GPTQ's int bits, compressed-tensors' fewest group bits, else an unquantized repo's dtype holding the most parameters; null when none of them says.
 const safetensorsQuant = (id: string, detail: Detail): Quant | null => {
   const q = detail.config?.quantization_config
   const words = [id, q?.quant_method, q?.quant_algo, q?.format].filter(Boolean).join(" ")
@@ -156,9 +157,20 @@ const safetensorsQuant = (id: string, detail: Detail): Quant | null => {
       bits: q.bits,
       name: /AWQ|GPTQ/.test(method) ? `${method} int${q.bits}` : `${method} ${q.bits} bpw`,
     }
+  const groups = Object.values(q?.config_groups ?? {}).flatMap(({ weights }) =>
+    weights?.num_bits ? [weights] : [],
+  )
+  const [fewest] = groups.sort((a, b) => a.num_bits! - b.num_bits!)
+  if (fewest)
+    return {
+      bits: fewest.num_bits!,
+      name: `${fewest.type === "float" ? "FP" : "int"}${fewest.num_bits}`,
+    }
   if (q) return null
-  const dtype = ["F32", "BF16", "F16"].find((t) => detail.safetensors?.parameters?.[t])
-  return dtype ? { bits: Number(dtype.replace(/\D/g, "")), name: dtype } : null
+  const [dtype] = Object.entries(detail.safetensors?.parameters ?? {}).sort((a, b) => b[1] - a[1])
+  return dtype && /^(BF16|F16|F32)$/.test(dtype[0])
+    ? { bits: Number(dtype[0].replace(/\D/g, "")), name: dtype[0] }
+    : null
 }
 
 // A repo's smallest build of QUANT_FLOOR bits or more, named by its quant: a build is its weight files with the shard suffix dropped, so a GGUF repo of ten quants reads as its smallest quant at the floor; mmproj files are left out. Unread when a weight file's quant cannot be read and no build counts; null when it has no build at the floor.
@@ -181,8 +193,12 @@ const buildOf = (id: string, detail: Detail): { gib: number; name: string } | "u
   return unread ? "unread" : null
 }
 
+// The model a quant build stands for, its cardData.base_model; a repo with no GGUF file and no quantization_config, a fine-tune included, stands for itself.
 const baseOf = (model: Listed, detail: Detail): string => {
-  const base = detail.cardData?.base_model
+  const quant =
+    detail.config?.quantization_config !== undefined ||
+    (detail.siblings ?? []).some((file) => file.rfilename.endsWith(".gguf"))
+  const base = quant ? detail.cardData?.base_model : undefined
   return (Array.isArray(base) ? base[0] : base) ?? model.id
 }
 
@@ -206,7 +222,7 @@ const readLab = async (get: Get, author: string, seen: Kept["seen"], primed: boo
         builds.push({
           base: baseOf(model, detail),
           build: build.name,
-          createdAt: model.createdAt ?? "",
+          createdAt: model.createdAt,
           gib: build.gib,
           id: model.id,
         })
@@ -287,13 +303,15 @@ const cardText = (rows: Build[], recipes: Recipe[], zone: string): string => {
       ]
     : []
   const notes = [
-    ...rows.map((r) => `- 🕐 ${r.id} came out ${ownerTime(r.createdAt, zone)}.`),
+    ...rows.flatMap((r) =>
+      r.createdAt ? [`- 🕐 ${r.id} came out ${ownerTime(r.createdAt, zone)}.`] : [],
+    ),
     "- 📨 The Planner weighs each one before any bench.",
   ]
   return [head, ...models, ...moved, "", ...notes].join("\n")
 }
 
-// model-watch: once a day, on the first beat after 03:30 UTC, reads each watched lab's newest models on Hugging Face and each Spark recipe source on GitHub, with no token and no model call, and posts one Inbox update, edited in place by its title, when a new model fits one Spark or both or a recipe moved. The seen file (model-watch.json in the data folder) keeps each model's first-seen time, the labs read once and the last run; a lab's first read marks its models seen and posts nothing; a failed read skips that lab or source for the day with one line in ops/log/model-watch.log; a failed post leaves the seen file, so the next beat tries again.
+// model-watch: once a day, on the first beat after 03:30 UTC, reads each watched lab's newest models on Hugging Face and each Spark recipe source on GitHub, with no token and no model call, and posts one Inbox update, edited in place by its title, when a new model fits one Spark or both or a recipe moved. The seen file (model-watch.json in the data folder) keeps each model's first-seen time, the labs read once, the base models a card has shown and the last run; a lab's first read marks its models seen and posts nothing; a failed read skips that lab or source for the day with one line in ops/log/model-watch.log once the card is out; a failed post leaves the seen file, so the next beat tries again.
 export const modelWatch =
   ({ authors = HF_AUTHORS, get = httpGet, sources = GH_SOURCES }: Watch = {}) =>
   async (ctx: Context): Promise<void> => {
@@ -306,6 +324,7 @@ export const modelWatch =
     const now = iso(ctx.now)
     const seen = { ...kept?.seen }
     const labs = new Set(kept?.labs)
+    const shown = new Set(kept?.shown)
     const skipped: string[] = []
     const builds: Build[] = []
     for (const author of authors) {
@@ -329,16 +348,9 @@ export const modelWatch =
           skipped.push(`${source}: skipped today, ${(error as Error).message}`)
         }
       }
-    if (skipped.length) {
-      await mkdir(join(ctx.ops, "log"), { recursive: true })
-      await appendFile(
-        join(ctx.ops, "log", "model-watch.log"),
-        skipped.map((line) => `${now} ${line}\n`).join(""),
-      )
-    }
     const smallest = new Map<string, Build>()
     for (const build of builds) {
-      if (build.base in (kept?.seen ?? {}) || build.gib > BOTH_SPARKS_GIB) continue
+      if (shown.has(build.base) || build.gib > BOTH_SPARKS_GIB) continue
       const best = smallest.get(build.base)
       if (!best || build.gib < best.gib) smallest.set(build.base, build)
     }
@@ -365,6 +377,17 @@ export const modelWatch =
       )
       if (posted.code !== 0)
         throw new Error(`bun run ask new: ${posted.out.trim().split("\n").at(-1)}`)
+      for (const row of rows) shown.add(row.base)
     }
-    await writeAtomic(path, JSON.stringify({ at: now, labs: [...labs].sort(), seen }))
+    if (skipped.length) {
+      await mkdir(join(ctx.ops, "log"), { recursive: true })
+      await appendFile(
+        join(ctx.ops, "log", "model-watch.log"),
+        skipped.map((line) => `${now} ${line}\n`).join(""),
+      )
+    }
+    await writeAtomic(
+      path,
+      JSON.stringify({ at: now, labs: [...labs].sort(), seen, shown: [...shown].sort() }),
+    )
   }

@@ -56,9 +56,14 @@ const fakeGet = (answers: Record<string, unknown>) => {
   return { calls, get }
 }
 
-type Kept = { at: string; labs: string[]; seen: Record<string, string> }
+type Kept = { at: string; labs: string[]; seen: Record<string, string>; shown: string[] }
 
-const SEEN: Kept = { at: LAST, labs: ["acme", "quantco"], seen: { "acme/Old-7B": LAST } }
+const SEEN: Kept = {
+  at: LAST,
+  labs: ["acme", "quantco"],
+  seen: { "acme/Huge-400B": LAST, "acme/Old-7B": LAST },
+  shown: ["acme/Old-7B"],
+}
 
 const ASKED = "f167b6b9-f570-4f15-a4b4-eb15b8c4876f\n#i601\n"
 
@@ -136,6 +141,7 @@ describe("model-watch", () => {
       at: "2026-12-17T03:35:00Z",
       labs: ["acme"],
       seen: { "acme/Small-20B": "2026-12-17T03:35:00Z" },
+      shown: [],
     })
   })
 
@@ -145,14 +151,14 @@ describe("model-watch", () => {
         [list("acme")]: [
           listed("acme/Small-20B", "text-generation"),
           listed("acme/Big-120B", "image-text-to-text"),
-          listed("acme/Huge-400B", "text-generation"),
+          listed("acme/Huge-500B", "text-generation"),
         ],
         [about("acme/Small-20B")]: detail([["model.safetensors", 20]]),
         [about("acme/Big-120B")]: detail([
           ["model-00001-of-00002.safetensors", 60],
           ["model-00002-of-00002.safetensors", 60],
         ]),
-        [about("acme/Huge-400B")]: detail([["model.safetensors", 400]]),
+        [about("acme/Huge-500B")]: detail([["model.safetensors", 500]]),
       },
     })
     expect(run.error).toBeUndefined()
@@ -164,13 +170,15 @@ describe("model-watch", () => {
     expect(text).toContain(
       "| [acme/Big-120B](https://huggingface.co/acme/Big-120B) | BF16 | 120.0 GiB | both |",
     )
-    expect(text).not.toContain("Huge-400B")
+    expect(text).not.toContain("Huge-500B")
     expect(Object.keys(run.kept!.seen).sort()).toEqual([
       "acme/Big-120B",
       "acme/Huge-400B",
+      "acme/Huge-500B",
       "acme/Old-7B",
       "acme/Small-20B",
     ])
+    expect(run.kept!.shown).toEqual(["acme/Big-120B", "acme/Old-7B", "acme/Small-20B"])
   })
 
   test("two quant builds of one base model make one row, its smallest build, a GGUF repo sized by its smallest quant", async () => {
@@ -183,7 +191,10 @@ describe("model-watch", () => {
           listed("quantco/Fresh-30B-GGUF", "text-generation"),
         ],
         [about("acme/Fresh-30B")]: detail([["model.safetensors", 60]]),
-        [about("quantco/Fresh-30B-FP8")]: detail([["model.safetensors", 30]], base),
+        [about("quantco/Fresh-30B-FP8")]: detail([["model.safetensors", 30]], {
+          ...base,
+          config: { quantization_config: { quant_method: "fp8" } },
+        }),
         [about("quantco/Fresh-30B-GGUF")]: detail(
           [
             ["Fresh-30B-UD-Q2_K_XL.gguf", 9],
@@ -208,19 +219,76 @@ describe("model-watch", () => {
     expect(text.match(/huggingface\.co/g)).toHaveLength(1)
   })
 
-  test("a quant of a base model the seen file already has makes no row", async () => {
+  test("a quant of a base model a card has shown makes no row, while a later quant of a base seen but never shown and a fine-tune of a seen base each make one", async () => {
     const run = await watch({
       answers: {
-        [list("quantco")]: [listed("quantco/Old-7B-GGUF", "text-generation")],
+        [list("acme")]: [listed("acme/Tuned-7B", "text-generation")],
+        [list("quantco")]: [
+          listed("quantco/Huge-400B-GGUF", "text-generation"),
+          listed("quantco/Old-7B-GGUF", "text-generation"),
+        ],
+        [about("acme/Tuned-7B")]: detail([["model.safetensors", 14]], {
+          cardData: { base_model: "acme/Old-7B" },
+        }),
+        [about("quantco/Huge-400B-GGUF")]: detail([["Huge-400B-Q4_K_M.gguf", 150]], {
+          cardData: { base_model: "acme/Huge-400B" },
+        }),
         [about("quantco/Old-7B-GGUF")]: detail([["Old-7B-Q4_K_M.gguf", 4]], {
           cardData: { base_model: "acme/Old-7B" },
         }),
       },
-      authors: ["quantco"],
+      authors: ["acme", "quantco"],
     })
     expect(run.error).toBeUndefined()
-    expect(run.cards).toEqual([])
+    const rows = textOf(run.cards[0])
+      .split("\n")
+      .filter((line) => line.startsWith("| ["))
+    expect(rows).toEqual([
+      "| [acme/Tuned-7B](https://huggingface.co/acme/Tuned-7B) | BF16 | 14.0 GiB | one Spark |",
+      "| [quantco/Huge-400B-GGUF](https://huggingface.co/quantco/Huge-400B-GGUF) | Q4_K_M | 150.0 GiB | both |",
+    ])
     expect(run.kept!.seen["quantco/Old-7B-GGUF"]).toBe("2026-12-17T03:35:00Z")
+    expect(run.kept!.shown).toEqual(["acme/Huge-400B", "acme/Old-7B", "acme/Tuned-7B"])
+  })
+
+  test("a build's shards make one build whatever their digit count", async () => {
+    const run = await watch({
+      answers: {
+        [list("acme")]: [
+          listed("acme/Wide-60B", "text-generation"),
+          listed("acme/Bare-50B", "text-generation"),
+        ],
+        [about("acme/Wide-60B")]: detail([
+          ["model-00001-of-000002.safetensors", 30],
+          ["model-00002-of-000002.safetensors", 30],
+        ]),
+        [about("acme/Bare-50B")]: detail([
+          ["model-1-of-2.safetensors", 25],
+          ["model-2-of-2.safetensors", 25],
+        ]),
+      },
+    })
+    expect(run.error).toBeUndefined()
+    const text = textOf(run.cards[0])
+    expect(text).toContain(
+      "| [acme/Wide-60B](https://huggingface.co/acme/Wide-60B) | BF16 | 60.0 GiB | both |",
+    )
+    expect(text).toContain(
+      "| [acme/Bare-50B](https://huggingface.co/acme/Bare-50B) | BF16 | 50.0 GiB | both |",
+    )
+  })
+
+  test("a model whose list row has no release time makes its row with no release line", async () => {
+    const run = await watch({
+      answers: {
+        [list("acme")]: [{ id: "acme/Undated-9B", pipeline_tag: "text-generation" }],
+        [about("acme/Undated-9B")]: detail([["model.safetensors", 9]]),
+      },
+    })
+    expect(run.error).toBeUndefined()
+    const text = textOf(run.cards[0])
+    expect(text).toContain("acme/Undated-9B")
+    expect(text).not.toContain("🕐")
   })
 
   test("a build under 4 bits is left out, each format names its build, and a repo whose bits cannot be read is skipped with a log line", async () => {
@@ -232,6 +300,8 @@ describe("model-watch", () => {
       answers: {
         [list("acme")]: [
           listed("acme/Awq-20B", "text-generation"),
+          listed("acme/Ct-8B-w4a16", "text-generation"),
+          listed("acme/Mixed-9B", "text-generation"),
           listed("acme/Exl-20B-3.0bpw", "text-generation"),
           listed("acme/Exl-20B-6.0bpw", "text-generation"),
           listed("acme/Low-20B-GGUF", "text-generation"),
@@ -242,6 +312,17 @@ describe("model-watch", () => {
           [["model.safetensors", 11]],
           quantized({ bits: 4, quant_method: "awq" }),
         ),
+        [about("acme/Ct-8B-w4a16")]: detail(
+          [["model.safetensors", 5]],
+          quantized({
+            config_groups: { group_0: { weights: { num_bits: 4, type: "int" } } },
+            format: "pack-quantized",
+            quant_method: "compressed-tensors",
+          }),
+        ),
+        [about("acme/Mixed-9B")]: detail([["model.safetensors", 9]], {
+          safetensors: { parameters: { BF16: 9_000_000_000, F32: 5888 } },
+        }),
         [about("acme/Exl-20B-3.0bpw")]: detail([["model.safetensors", 8]], quantized({})),
         [about("acme/Exl-20B-6.0bpw")]: detail([["model.safetensors", 15]], quantized({})),
         [about("acme/Low-20B-GGUF")]: detail([
@@ -264,7 +345,9 @@ describe("model-watch", () => {
       .filter((line) => line.startsWith("| ["))
     expect(rows).toEqual([
       "| [acme/Awq-20B](https://huggingface.co/acme/Awq-20B) | AWQ int4 | 11.0 GiB | one Spark |",
+      "| [acme/Ct-8B-w4a16](https://huggingface.co/acme/Ct-8B-w4a16) | int4 | 5.0 GiB | one Spark |",
       "| [acme/Exl-20B-6.0bpw](https://huggingface.co/acme/Exl-20B-6.0bpw) | 6.0 bpw | 15.0 GiB | one Spark |",
+      "| [acme/Mixed-9B](https://huggingface.co/acme/Mixed-9B) | BF16 | 9.0 GiB | one Spark |",
       "| [acme/Nv-30B-NVFP4](https://huggingface.co/acme/Nv-30B-NVFP4) | NVFP4 | 17.0 GiB | one Spark |",
     ])
     expect(run.log).toBe(
@@ -428,16 +511,24 @@ describe("model-watch", () => {
     ])
   })
 
-  test("a failed post keeps the seen file, so the next run sends the same card and the card is left unchanged", async () => {
+  test("a failed post keeps the seen file and logs nothing, so the next run sends the same card and the card is left unchanged", async () => {
     const answers = {
       [list("acme")]: [listed("acme/Small-20B", "text-generation")],
       [about("acme/Small-20B")]: detail([["model.safetensors", 20]]),
+      [list("quantco")]: new Error("429 Too Many Requests"),
     }
-    const failed = await watch({ answers, asked: { code: 1, out: "ask: the database is down" } })
+    const authors = ["acme", "quantco"]
+    const failed = await watch({
+      answers,
+      asked: { code: 1, out: "ask: the database is down" },
+      authors,
+    })
     expect(failed.error).toBeInstanceOf(Error)
     expect(failed.kept).toEqual(SEEN)
-    const again = await watch({ answers, now: new Date("2026-12-17T03:40:00Z") })
+    expect(failed.log).toBe("")
+    const again = await watch({ answers, authors, now: new Date("2026-12-17T03:40:00Z") })
     expect(again.error).toBeUndefined()
     expect(again.cards).toEqual(failed.cards)
+    expect(again.log).toBe("2026-12-17T03:40:00Z quantco: skipped today, 429 Too Many Requests\n")
   })
 })
