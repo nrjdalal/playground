@@ -32,13 +32,27 @@ const workflows = (sha: string, ...list: [string, string, number][]): Reply => (
   body: list.map(([name, status, id]) => ({ id, name, status })),
   path: `repos/${REPO}/actions/runs?head_sha=${sha}&per_page=100`,
 })
-// the repo's workflows by name, read once at the first missing check, a page per list, each page holding the total GitHub counts
+// the repo's workflows, read once at the first missing check, a page per list, each page holding the total GitHub counts; a name alone is an active workflow whose file is <name>.yml
+type Flow = string | { name: string; state: string }
 const LIST = `repos/${REPO}/actions/workflows?per_page=100`
-const paged = (total: number, ...pages: string[][]): Reply => ({
-  pages: pages.map((names) => ({ names, total })),
+const paged = (total: number, ...pages: Flow[][]): Reply => ({
+  pages: pages.map((flows) => ({
+    total,
+    workflows: flows.map((flow) => ({
+      name: typeof flow === "string" ? flow : flow.name,
+      path: `.github/workflows/${typeof flow === "string" ? flow : flow.name}.yml`,
+      state: typeof flow === "string" ? "active" : flow.state,
+    })),
+  })),
   path: LIST,
 })
-const listed = (...names: string[]): Reply => paged(names.length, names)
+const listed = (...flows: Flow[]): Reply => paged(flows.length, flows)
+// the workflow files on the PR's base, read after the list when a required check's workflow is listed active
+const BASE = `repos/${REPO}/contents/.github/workflows?ref=canary`
+const atBase = (...names: string[]): Reply => ({
+  body: names.map((name) => `.github/workflows/${name}.yml`),
+  path: BASE,
+})
 const BOTH = ["auto-check-build", "auto-test"]
 const limited = (path: string, reset: number): Reply => ({
   headers: { "x-ratelimit-remaining": "0", "x-ratelimit-reset": String(reset) },
@@ -89,6 +103,7 @@ describe("playground ci-wait (PG-2113)", () => {
       pr(A),
       runs(A, [BUILD, "completed", "success", 3]),
       listed(...BOTH),
+      atBase(...BOTH),
       workflows(A, ["auto-check-build", "completed", 10], ["auto-test", "queued", 11]),
       pr(A),
       runs(A, [BUILD, "completed", "success", 3], ["test", "completed", "success", 4]),
@@ -146,6 +161,7 @@ describe("playground ci-wait (PG-2113)", () => {
       pr(B),
       runs(B),
       listed(...BOTH),
+      atBase(...BOTH),
       workflows(B),
       pr(B),
       runs(B, [BUILD, "completed", "failure", 7], ["test", "completed", "success", 8]),
@@ -160,6 +176,7 @@ describe("playground ci-wait (PG-2113)", () => {
       pr(A),
       runs(A, ["Lint and Build", "completed", "success", 3], ["test", "completed", "success", 4]),
       listed(...BOTH),
+      atBase(...BOTH),
       workflows(A, ["auto-check-build", "in_progress", 10], ["auto-test", "completed", 11]),
       pr(A),
       runs(
@@ -178,6 +195,7 @@ describe("playground ci-wait (PG-2113)", () => {
       pr(A),
       runs(A, ["Lint and Build", "completed", "success", 3], ["test", "completed", "success", 4]),
       listed(...BOTH),
+      atBase(...BOTH),
       workflows(A, ["auto-check-build", "completed", 10], ["auto-test", "completed", 11]),
     ])
     expect(code).toBe(1)
@@ -192,6 +210,7 @@ describe("playground ci-wait (PG-2113)", () => {
       pr(A),
       runs(A, [BUILD, "completed", "success", 3]),
       listed("auto-check-build", "auto-labeler"),
+      atBase("auto-check-build", "auto-labeler"),
     ])
     expect(code).toBe(0)
     expect(sleeps).toEqual([])
@@ -204,6 +223,7 @@ describe("playground ci-wait (PG-2113)", () => {
       pr(A),
       runs(A, [BUILD, "completed", "success", 3]),
       listed(...BOTH),
+      atBase(...BOTH),
       workflows(A, ["auto-check-build", "completed", 10], ["auto-test", "in_progress", 11]),
       pr(A),
       runs(A, [BUILD, "completed", "success", 3]),
@@ -244,6 +264,7 @@ describe("playground ci-wait (PG-2113)", () => {
       pr(A),
       runs(A, [BUILD, "completed", "success", 3]),
       paged(2, ["auto-check-build"], ["auto-test"]),
+      atBase(...BOTH),
       workflows(A, ["auto-check-build", "completed", 10], ["auto-test", "in_progress", 11]),
       pr(A),
       runs(A, [BUILD, "completed", "success", 3], ["test", "completed", "success", 4]),
@@ -261,6 +282,7 @@ describe("playground ci-wait (PG-2113)", () => {
       pr(A),
       runs(A, [BUILD, "completed", "success", 3]),
       listed(...BOTH),
+      atBase(...BOTH),
       workflows(A, ["auto-check-build", "completed", 10], ["auto-test", "in_progress", 11]),
       pr(A),
       runs(A, [BUILD, "completed", "success", 3], ["test", "completed", "success", 4]),
@@ -276,6 +298,83 @@ describe("playground ci-wait (PG-2113)", () => {
     expect(code).toBe(1)
     expect(lines).toContain(`not waiting on ${BUILD}: ${REPO} has no auto-check-build workflow`)
     expect(lines).toContain(`not waiting on test: ${REPO} has no auto-test workflow`)
+  })
+
+  // PG-3768: GitHub's workflows list keeps a disabled workflow and every workflow any branch ran, so a wait on a check only those would run never ended
+  test("a required workflow listed as disabled_manually is skipped, naming its state", async () => {
+    const { code, lines, sleeps } = await wait([
+      pr(A),
+      runs(A, [BUILD, "completed", "success", 3]),
+      listed("auto-check-build", { name: "auto-test", state: "disabled_manually" }),
+      atBase(...BOTH),
+    ])
+    expect(code).toBe(0)
+    expect(sleeps).toEqual([])
+    expect(lines).toContain(
+      `not waiting on test: ${REPO}'s auto-test workflow is disabled_manually`,
+    )
+    expect(lines.at(-1)).toBe(`success ${BUILD}`)
+  })
+
+  test("a required workflow listed active but with no file on the PR's base is skipped, naming the base", async () => {
+    const { code, lines, sleeps } = await wait([
+      pr(A),
+      runs(A, [BUILD, "completed", "success", 3]),
+      listed(...BOTH),
+      atBase("auto-check-build"),
+    ])
+    expect(code).toBe(0)
+    expect(sleeps).toEqual([])
+    expect(lines).toContain(
+      `not waiting on test: ${REPO}'s auto-test workflow has no file on canary`,
+    )
+    expect(lines.at(-1)).toBe(`success ${BUILD}`)
+  })
+
+  test("a base read that fails skips nothing: it waits a poll naming the read, and reads again", async () => {
+    const { code, lines, sleeps } = await wait([
+      pr(A),
+      runs(A, [BUILD, "completed", "success", 3]),
+      listed(...BOTH),
+      { path: BASE, status: "500 Internal Server Error" },
+      pr(A),
+      runs(A, [BUILD, "completed", "success", 3]),
+      listed(...BOTH),
+      atBase(...BOTH),
+      workflows(A, ["auto-check-build", "completed", 10], ["auto-test", "in_progress", 11]),
+      pr(A),
+      runs(A, [BUILD, "completed", "success", 3], ["test", "completed", "success", 4]),
+    ])
+    expect(code).toBe(0)
+    expect(sleeps).toEqual([POLL_SECONDS, POLL_SECONDS])
+    expect(lines).toContain(
+      `err: gh api ${BASE} failed, reading again in ${POLL_SECONDS}s: gh: API rate limit exceeded`,
+    )
+    expect(lines.join("\n")).not.toContain("not waiting on")
+  })
+
+  // a 404 counts no workflow, so it ends as a repo with neither does, at 1, never at a green from a check it skipped
+  test("a base with no workflows folder (a 404 after the PR read) exits 1 naming both checks, though one passed, and a 401 exits 2", async () => {
+    const absent = await wait([
+      pr(A),
+      runs(A, [BUILD, "completed", "success", 3]),
+      listed(...BOTH),
+      { path: BASE, status: "404 Not Found" },
+    ])
+    expect(absent.code).toBe(1)
+    expect(absent.sleeps).toEqual([])
+    expect(absent.lines.slice(-2)).toEqual([
+      `not waiting on ${BUILD}: ${REPO}'s auto-check-build workflow has no file on canary`,
+      `not waiting on test: ${REPO}'s auto-test workflow has no file on canary`,
+    ])
+    const refused = await wait([
+      pr(A),
+      runs(A),
+      listed(...BOTH),
+      { path: BASE, status: "401 Unauthorized" },
+    ])
+    expect(refused.code).toBe(2)
+    expect(refused.lines.join("\n")).not.toContain("not waiting on")
   })
 
   test("a PR or repo GitHub does not know, or a login it refuses, exits 2 at once rather than waiting for good", async () => {
