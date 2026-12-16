@@ -24,6 +24,6 @@ describe("the sidebar's brand", () => {
     expect(aside).toMatch(/const at = `\$\{pathname\}\$\{search \? `\?\$\{search\}` : ""\}`/)
     expect(aside).toMatch(/setSide\("inbox"\)\s+\}, \[at\]\)/)
     const inbox = await read("components/dashboard/inbox.tsx")
-    expect(inbox).toMatch(/if \(takePreview\(\)\)\s+setShelvesOpen\(/)
+    expect(inbox).toContain('if (takePreview()) setTab("preview")')
   })
 })
