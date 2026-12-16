@@ -1,7 +1,7 @@
 import { parsePeer } from "../../../../api/hono/src/lib/system/parse"
 import { peerArgv } from "../../../../api/hono/src/lib/system/peer"
 
-// spawn.sh's gate for an --ssh start reads the target through the System view's peer read: `bun peer-gate.ts <user@host> <key>` prints the target's cores, load1, load5 and free share (MemAvailable's whole share of MemTotal) as JSON, or the problem when it does not read.
+// spawn.sh's gate for an --ssh probe's start reads the target through the System view's peer read: `bun peer-gate.ts <user@host> <key>` prints the target's cores, load1, load5 and free share (MemAvailable's whole share of MemTotal) as JSON, or the problem when it does not read.
 const [target, key] = process.argv.slice(2)
 if (!target || !key) {
   console.error("usage: peer-gate.ts <user@host> <key>")
