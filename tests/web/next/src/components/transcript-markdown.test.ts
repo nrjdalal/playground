@@ -741,6 +741,14 @@ describe("links in a card's code block", () => {
     expect(ts).not.toContain("<a ")
   })
 
+  test("a linked word shows in the link colour at rest and underlines on hover, its line's text and width as written (PG-3816)", () => {
+    const [drawing = ""] = blocks(card(TEXT))
+    const classes = [...drawing.matchAll(/<a class="([^"]*)"/g)].map((match) => match[1])
+    expect(classes).toEqual(["text-info hover:underline", "text-info hover:underline"])
+    // the class sets a colour alone, no font, size or weight, so the line keeps its text and its width
+    expect(drawing.replace(/<[^>]+>/g, "")).toBe(TEXT.split("\n").slice(1, 4).join(""))
+  })
+
   test("a card's own links map links a code block's word with no link in its text, and wins over the text's link on a clash", () => {
     const map = (text: string, links: Record<string, string>) =>
       decode(renderToStaticMarkup(createElement(TranscriptMarkdown, { card: true, links }, text)))
