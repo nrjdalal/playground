@@ -2698,21 +2698,26 @@ describe("the stall line while gh fails", () => {
     mkdirSync(bin)
     mkdirSync(join(config, "playground", "ops", "unstick"), { recursive: true })
     mkdirSync(join(config, "playground", "ops", "tick"), { recursive: true })
-    writeFileSync(
-      join(config, "playground", "ops", "tick", "gh-auth.json"),
-      JSON.stringify({
-        at: new Date(Date.now() - 30_000).toISOString(),
-        ok,
-        ...(ok ? {} : { reason: "sign in at the desktop to unlock the keyring" }),
-      }),
-    )
+    // the beat's result, gh down or up, and the merge queue's PRs, either rewritten between runs
+    const ghAuth = (ok: boolean) =>
+      writeFileSync(
+        join(config, "playground", "ops", "tick", "gh-auth.json"),
+        JSON.stringify({
+          at: new Date(Date.now() - 30_000).toISOString(),
+          ok,
+          ...(ok ? {} : { reason: "sign in at the desktop to unlock the keyring" }),
+        }),
+      )
+    const queue = (prs: number[]) =>
+      writeFileSync(
+        join(config, "playground", "merge-queue.json"),
+        JSON.stringify({ queue: prs.map((pr) => ({ pr })) }),
+      )
+    ghAuth(ok)
+    queue([3])
     const started = join(config, "gh-started")
     writeFileSync(join(bin, "gh"), `#!/bin/sh\necho gh >> '${started}'\necho 3\n`)
     chmodSync(join(bin, "gh"), 0o755)
-    writeFileSync(
-      join(config, "playground", "merge-queue.json"),
-      JSON.stringify({ queue: [{ pr: 3 }] }),
-    )
     const heldFile = join(config, "held-prs.json")
     writeFileSync(heldFile, JSON.stringify({ held: {} }))
     const transcript = join(config, "t.jsonl")
@@ -2737,7 +2742,7 @@ describe("the stall line while gh fails", () => {
             .filter((line) => line.includes("gh unreachable"))
         : []
     }
-    return { logged, stall, starts }
+    return { ghAuth, logged, queue, stall, starts }
   }
 
   test("starts no gh while gh-auth.json reads failed and fresh, logging it once per outage", async () => {
@@ -2748,6 +2753,19 @@ describe("the stall line while gh fails", () => {
     expect(starts()).toEqual([])
     expect(logged()).toHaveLength(1)
     expect(logged()[0]).toContain("sign in at the desktop to unlock the keyring")
+  })
+
+  // round 1 of #3794: the queue emptying while gh is down must not swallow the next outage's line
+  test("logs a second outage after the queue empties and gh reads again in between", async () => {
+    const { ghAuth, logged, queue, stall } = machine(false)
+    const first = await stall({})
+    queue([])
+    ghAuth(true)
+    const between = await stall(first.state)
+    queue([3])
+    ghAuth(false)
+    await stall(between.state)
+    expect(logged()).toHaveLength(2)
   })
 
   test("runs its gh once gh-auth.json reads ok", async () => {
