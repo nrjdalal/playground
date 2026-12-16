@@ -4385,6 +4385,7 @@ async function check(raw, environment = process.env) {
 if (false) {}
 
 // scripts/hooks/role.ts
+import { readFileSync as readFileSync3 } from "fs";
 import { homedir as homedir3 } from "os";
 import { join as join6 } from "path";
 
@@ -4495,9 +4496,12 @@ function loadNames(environment = process.env) {
 }
 async function registryName(sessionId, environment = process.env) {
   const dir = join6(environment.CLAUDE_CONFIG_DIR || join6(homedir3(), ".claude"), "sessions");
-  for await (const file of new Bun.Glob("*.json").scan(dir)) {
+  for (const file of new Bun.Glob("*.json").scanSync(dir)) {
     try {
-      const entry = await Bun.file(join6(dir, file)).json();
+      const text = readFileSync3(join6(dir, file), "utf8");
+      if (!text.includes(sessionId) && !text.includes("\\"))
+        continue;
+      const entry = JSON.parse(text.replace(/^\uFEFF/, ""));
       if (entry.sessionId === sessionId && typeof entry.name === "string")
         return entry.name;
     } catch {}
@@ -4623,7 +4627,7 @@ import {
   existsSync as existsSync4,
   mkdirSync,
   readdirSync as readdirSync2,
-  readFileSync as readFileSync3,
+  readFileSync as readFileSync4,
   renameSync,
   rmdirSync,
   rmSync,
@@ -4711,7 +4715,7 @@ function remotes(cwd) {
 
 // scripts/hooks/no-playground-leak.ts
 import { AsyncLocalStorage as AsyncLocalStorage3 } from "async_hooks";
-import { existsSync as existsSync5, readdirSync as readdirSync3, readFileSync as readFileSync4, statSync as statSync3 } from "fs";
+import { existsSync as existsSync5, readdirSync as readdirSync3, readFileSync as readFileSync5, statSync as statSync3 } from "fs";
 import { basename as basename3, join as join11 } from "path";
 
 // node_modules/.bun/zod@4.6.7/node_modules/zod/v4/core/util.js
@@ -13449,7 +13453,7 @@ function rosterNames(environment) {
   try {
     if (statSync3(path).size > MAX_ROSTER_BYTES)
       return [];
-    const agents = JSON.parse(readFileSync4(path, "utf8"))?.agents;
+    const agents = JSON.parse(readFileSync5(path, "utf8"))?.agents;
     if (!Array.isArray(agents))
       return [];
     return agents.flatMap((a) => {
@@ -14848,11 +14852,11 @@ async function eachInput(raw, guard, judge) {
 }
 
 // scripts/hooks/no-main-checkout.ts
-import { existsSync as existsSync7, readdirSync as readdirSync4, readFileSync as readFileSync5, realpathSync as realpathSync3 } from "fs";
+import { existsSync as existsSync7, readdirSync as readdirSync4, readFileSync as readFileSync6, realpathSync as realpathSync3 } from "fs";
 import { basename as basename4, dirname as dirname4, isAbsolute as isAbsolute4, join as join13, normalize, resolve as resolve6, sep } from "path";
 function mainCheckout2(dir) {
   try {
-    const gitdir = /^gitdir: (.+)$/m.exec(readFileSync5(join13(dir, ".git"), "utf8"))?.[1];
+    const gitdir = /^gitdir: (.+)$/m.exec(readFileSync6(join13(dir, ".git"), "utf8"))?.[1];
     const main = gitdir && /^(.+)\/\.git\/worktrees\/[^/]+$/.exec(resolve6(dir, gitdir.trim()))?.[1];
     if (main)
       return main;
@@ -14874,9 +14878,9 @@ function liveCheckout(main, environment) {
   }
   for (const name of names) {
     try {
-      if (readFileSync5(join13(worktrees, name, "HEAD"), "utf8").trim() !== head)
+      if (readFileSync6(join13(worktrees, name, "HEAD"), "utf8").trim() !== head)
         continue;
-      return dirname4(resolve6(join13(worktrees, name), readFileSync5(join13(worktrees, name, "gitdir"), "utf8").trim()));
+      return dirname4(resolve6(join13(worktrees, name), readFileSync6(join13(worktrees, name, "gitdir"), "utf8").trim()));
     } catch {}
   }
 }
@@ -15926,7 +15930,7 @@ if (false) {}
 import {
   existsSync as existsSync8,
   readdirSync as readdirSync5,
-  readFileSync as readFileSync6,
+  readFileSync as readFileSync7,
   readlinkSync,
   realpathSync as realpathSync4,
   statSync as statSync5
@@ -16414,7 +16418,7 @@ function packageScripts2(dir) {
   const found = new Map;
   for (let at = dir;; at = dirname6(at)) {
     try {
-      const { scripts } = JSON.parse(readFileSync6(join16(at, "package.json"), "utf8"));
+      const { scripts } = JSON.parse(readFileSync7(join16(at, "package.json"), "utf8"));
       for (const [name, command] of Object.entries(scripts ?? {}))
         if (!found.has(name) && typeof command === "string")
           found.set(name, { at, command });
@@ -18112,12 +18116,12 @@ if (false) {}
 import { join as join19 } from "path";
 
 // api/hono/src/lib/dev/proxy.ts
-import { existsSync as existsSync9, mkdirSync as mkdirSync3, readFileSync as readFileSync7, rmSync as rmSync2, writeFileSync as writeFileSync2 } from "fs";
+import { existsSync as existsSync9, mkdirSync as mkdirSync3, readFileSync as readFileSync8, rmSync as rmSync2, writeFileSync as writeFileSync2 } from "fs";
 import { homedir as homedir4 } from "os";
 import { basename as basename8, dirname as dirname8, join as join18 } from "path";
 var serving = (dir) => {
   try {
-    const pid = Number(readFileSync7(join18(dir, "proxy.pid"), "utf8").trim());
+    const pid = Number(readFileSync8(join18(dir, "proxy.pid"), "utf8").trim());
     if (!(pid > 0))
       return false;
     process.kill(pid, 0);
@@ -19044,7 +19048,7 @@ async function check19(raw, environment = process.env) {
 if (false) {}
 
 // scripts/hooks/no-outside-pr-code.ts
-import { existsSync as existsSync10, lstatSync as lstatSync2, mkdirSync as mkdirSync4, readFileSync as readFileSync8, realpathSync as realpathSync5 } from "fs";
+import { existsSync as existsSync10, lstatSync as lstatSync2, mkdirSync as mkdirSync4, readFileSync as readFileSync9, realpathSync as realpathSync5 } from "fs";
 import { basename as basename9, dirname as dirname9, isAbsolute as isAbsolute8, join as join21, resolve as resolve10 } from "path";
 var CHECKERS = new Set(["reviewer", "tester"]);
 var TOOLS3 = new Set(["Bash", "Monitor"]);
@@ -19524,7 +19528,7 @@ var areCommits = (read) => Array.isArray(read) && read.every((row) => typeof row
 var isAccount = (read) => typeof read === "object" && read !== null && typeof read.login === "string" && typeof read.push === "boolean";
 var firstLine = (script) => {
   try {
-    return readFileSync8(script, "utf8").split(`
+    return readFileSync9(script, "utf8").split(`
 `, 1)[0];
   } catch {
     return;
