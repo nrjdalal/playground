@@ -750,7 +750,7 @@ describe("links in a card's code block", () => {
       "underline! decoration-muted-foreground/40 hover:decoration-current",
       "underline! decoration-muted-foreground/40 hover:decoration-current",
     ])
-    // the class sets a colour alone, no font, size or weight, so the line keeps its text and its width
+    // the class sets the underline alone, no colour, font, size or weight, so the line keeps its text, its colour and its width
     expect(drawing.replace(/<[^>]+>/g, "")).toBe(TEXT.split("\n").slice(1, 4).join(""))
   })
 
