@@ -60,7 +60,7 @@ const scrollerOf = (el: HTMLElement | null): HTMLElement | null => {
   return null
 }
 
-// The Inbox's Preview row: a picker of every project's worktrees on this machine, by project, and the pages agents leave in Previews, an address, reload and open in a new tab, and the page live in a frame that fills the pane below; a stopped worktree picked offers Start, which runs it as a Vibeground on a copy of the live data, and a running Vibeground wears its badge and offers Stop, and Done, which asks the dispatcher to have the work in its worktree pushed for review.
+// The Inbox's Preview tab: a picker of every project's worktrees on this machine, by project, and the pages agents leave in Previews, an address, reload and open in a new tab, and the page live in a frame that fills the pane below; a stopped worktree picked offers Start, which runs it as a Vibeground on a copy of the live data, and a running Vibeground wears its badge and offers Stop, and Done, which asks the dispatcher to have the work in its worktree pushed for review.
 export function PreviewPane() {
   const [address, setAddress] = useState("")
   const [typed, setTyped] = useState("")
@@ -126,7 +126,7 @@ export function PreviewPane() {
     if (next) show(next)
   }, [address, stopped, stacks.data])
 
-  // the frame takes the pane's height left under the rows above, down to the pane's very bottom, reaching over the padding below it, so the pane does not scroll and the Inbox row stays on screen; with an open list above, it keeps its least height and the pane scrolls; inside the Inbox's Preview row, whose accordion panel clips anything pulled past it, the pane drops its bottom padding instead (data-preview-frame), so nothing of the page is cut off
+  // the frame takes the pane's height left under the tab row, down to the pane's very bottom, reaching over the padding below it, so the pane does not scroll and the tab row stays on screen, never under its least height; inside the Inbox's Preview tab the pane drops its bottom padding instead (data-preview-frame), so nothing of the page is cut off
   useLayoutEffect(() => {
     const el = box.current
     const pane = scrollerOf(el)
@@ -181,7 +181,7 @@ export function PreviewPane() {
 
   return (
     <div className="flex flex-col pb-3">
-      {/* the bar is one accordion row tall, 34px, its controls 28px */}
+      {/* the bar is 34px tall, its controls 28px */}
       <form onSubmit={submit} className="flex h-[34px] items-center gap-1.5">
         {/* shadcn's Select, the stacks then the newest pages, each cut to one line */}
         <Select

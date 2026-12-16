@@ -134,7 +134,7 @@ describe("Yard's pages, hosted alone", () => {
     }
   })
 
-  test("the hosted web renders no Inbox aside, so no Preview row", () => {
+  test("the hosted web renders no Inbox aside, so no Preview tab", () => {
     const reached = reach(filesUnder(YARD))
     expect(reached).toContain("components/yard/yard-groups.tsx")
     expect(reached.filter((file) => /dashboard-aside|preview-pane/.test(file))).toEqual([])
