@@ -998,11 +998,12 @@ def session_account(name):
 
 def is_local(name):
     """Whether the named session runs on the machine's local model, the same ~/.playground/backends/<name> account file session_account reads for "glm":
-    it is local when that file is "claude-code local", else the session is not (a local model cannot be told apart from a healthy compaction by time alone,
+    it is local when that file is "claude-code local", with or without the port spawn.sh's --server names after it, else the session is not (a local model cannot be told apart from a healthy compaction by time alone,
     so only it is held to a frozen token count, see the compaction branch in the pass loop)."""
     try:
         with open(os.path.join(LW, "backends", name)) as f:
-            return f.read().split() == ["claude-code", "local"]
+            words = f.read().split()
+        return words[:2] == ["claude-code", "local"] and len(words) <= 3
     except OSError:
         return False
 

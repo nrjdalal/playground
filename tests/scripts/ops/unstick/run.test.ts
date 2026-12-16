@@ -295,6 +295,20 @@ describe("a session's account, for the capped account line and the dialog's room
     expect(result).toEqual([])
   })
 
+  test("#3894 reads a local pin, with its port or without, as local, and any other pin as not", async () => {
+    const config = scratch()
+    for (const [name, pin] of [
+      ["here", "claude-code local"],
+      ["tunnel", "claude-code local 18001"],
+      ["on-glm", "claude-code glm"],
+    ])
+      write(join(config, "playground", "backends", name!), `${pin}\n`)
+    expect(await call(config, "is_local", "here")).toBe(true)
+    expect(await call(config, "is_local", "tunnel")).toBe(true)
+    expect(await call(config, "is_local", "on-glm")).toBe(false)
+    expect(await call(config, "is_local", "unpinned")).toBe(false)
+  })
+
   test("reads a pin that names its harness, claude-code glm, as GLM, off the own login at 100%", async () => {
     const config = machine(100, 22)
     write(join(config, "playground", "backends", "dispatcher-2"), "claude-code glm\n")
