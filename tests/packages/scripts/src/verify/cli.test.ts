@@ -256,6 +256,62 @@ for (const words of READS) {
   })
 }
 
+// The fixture checks, named here as literals so a check dropped from FIXTURE_CHECKS fails its row: each refuses a stack that reads live data at the expected head, while a read-only check passes its stack line there (PG-2810).
+const FIXTURE_READS = [
+  ["cls"],
+  ["reply-focus"],
+  ["screenshots", "--label", "after"],
+  ["send-focus"],
+  ["send-top"],
+  ["slash-menu"],
+  ["stream-renders"],
+  ["typing-lag"],
+  ["upload-keep"],
+]
+
+for (const words of FIXTURE_READS) {
+  test(`verify ${words[0]} refuses a stack that reads live data before it reads (PG-2810)`, async () => {
+    const { dir, env, log } = fakeBrowser("fail")
+    const served = stack("0.0.0-test", "live")
+    try {
+      const run = Bun.spawn(
+        ["bun", CLI, ...words, "--web", served.url, "--api", served.url, "--expect", "0.0.0-test"],
+        { env, stderr: "pipe", stdin: "ignore", stdout: "pipe" },
+      )
+      const out = (await new Response(run.stdout).text()) + (await new Response(run.stderr).text())
+      expect(await run.exited).toBe(1)
+      expect(out).toContain(`${served.url} reports dashboard: live, not fixture`)
+      expect(new Set(served.paths)).toEqual(new Set(["/api/health"]))
+      expect(existsSync(log)).toBe(false)
+    } finally {
+      await served.server.stop(true)
+      rmSync(dir, { force: true, recursive: true })
+    }
+  })
+}
+
+test("verify rows passes its stack line on a stack that reads live data at the expected head (PG-2810)", async () => {
+  const { dir, env, log } = fakeBrowser("fail")
+  const served = stack("0.0.0-test", "live")
+  try {
+    const run = Bun.spawn(ROWS(served.url), {
+      env,
+      stderr: "pipe",
+      stdin: "ignore",
+      stdout: "pipe",
+    })
+    const out = (await new Response(run.stdout).text()) + (await new Response(run.stderr).text())
+    await run.exited
+    expect(out).toContain(
+      `✓ stack  ${served.url} runs 0.0.0-test (dashboard: live), as 0.0.0-test expects`,
+    )
+    expect(existsSync(log)).toBe(true)
+  } finally {
+    await served.server.stop(true)
+    rmSync(dir, { force: true, recursive: true })
+  }
+})
+
 test("verify health refuses a web at another head than its API's, naming both (PG-2810)", async () => {
   const older = stack("0.0.0-older")
   const newer = stack()
