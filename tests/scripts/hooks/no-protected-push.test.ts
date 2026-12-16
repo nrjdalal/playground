@@ -1878,3 +1878,114 @@ describe("a ready mark outside pr:ready is refused, on every repository and for 
     ).toBeUndefined()
   })
 })
+
+describe("a contents-API write to another repository is refused (PG-3898)", () => {
+  // GitHub writes a contents-API commit under the token account's email and signs it with no key of the owner's
+  test.each([
+    ["a PUT by -X", "gh api -X PUT repos/made-up/other/contents/x -f message=m -f content=Zg=="],
+    [
+      "a PUT by -X joined",
+      "gh api -XPUT repos/made-up/other/contents/x -f message=m -f content=Zg==",
+    ],
+    [
+      "a PUT by --method",
+      "gh api --method PUT repos/made-up/other/contents/x -f message=m -f content=Zg==",
+    ],
+    [
+      "a PUT by --method=",
+      "gh api --method=PUT repos/made-up/other/contents/x -f message=m -f content=Zg==",
+    ],
+    ["a DELETE by -X", "gh api -X DELETE repos/made-up/other/contents/x -f message=m -f sha=abc"],
+    [
+      "a DELETE by --method",
+      "gh api --method DELETE repos/made-up/other/contents/x -f message=m -f sha=abc",
+    ],
+    ["a method -f implies", "gh api repos/made-up/other/contents/x -f message=m -f content=Zg=="],
+    ["a method -F implies", "gh api repos/made-up/other/contents/x -F message=m -F content=@f"],
+    ["a method --input implies", `gh api repos/made-up/other/contents/x --input ${"$S"}/body.json`],
+    ["a method --input - implies", "gh api repos/made-up/other/contents/x --input - < body.json"],
+    [
+      "a lowercase method",
+      "gh api -X put repos/made-up/other/contents/x -f message=m -f content=Zg==",
+    ],
+    [
+      "a leading slash",
+      "gh api -X PUT /repos/made-up/other/contents/x -f message=m -f content=Zg==",
+    ],
+    [
+      "a full URL",
+      "gh api -X PUT https://api.github.com/repos/made-up/other/contents/x -f message=m",
+    ],
+    ["a nested path", "gh api -X PUT repos/made-up/other/contents/a/b/c.md -f message=m"],
+    ["a path in another case", "gh api -X PUT repos/made-up/other/Contents/x -f message=m"],
+    [
+      "a dot segment into it",
+      "gh api -X PUT repos/made-up/other/issues/../contents/x -f message=m",
+    ],
+    ["a repository of another owner", "gh api -X PUT repos/someone/notes/contents/x -f message=m"],
+    ["under op run", "op run -- gh api -X PUT repos/made-up/other/contents/x -f message=m"],
+    ["after a cd", "cd /tmp && gh api -X PUT repos/made-up/other/contents/x -f message=m"],
+  ])("%s", async (_, command) => {
+    const reason = await as("worker", command.replace("$S", scratch))
+    expect(reason).toContain("no-protected-push hook refuses this gh api")
+    expect(reason).toContain("contents API")
+    expect(reason).toContain("local clone")
+  })
+
+  test("a PUT by {owner}/{repo} from another repository's folder", async () => {
+    const reason = await as(
+      "worker",
+      "gh api -X PUT repos/{owner}/{repo}/contents/x -f message=m -f content=Zg==",
+      dirs.other,
+    )
+    expect(reason).toContain("contents API")
+  })
+
+  test("a builder's PUT is refused too", async () => {
+    const reason = await as("builder", "gh api -X PUT repos/made-up/other/contents/x -f message=m")
+    expect(reason).toContain("contents API")
+  })
+
+  test("a method the hook cannot read", async () => {
+    const reason = await as(
+      "worker",
+      'gh api -X "$M" repos/made-up/other/contents/x -f message=m -f content=Zg==',
+    )
+    expect(reason).toContain("no-protected-push hook refuses this gh api")
+    expect(reason).toContain("contents API")
+  })
+
+  test.each([
+    ["a GET", "gh api repos/made-up/other/contents/README.md"],
+    ["a GET by -X", "gh api -X GET repos/made-up/other/contents/README.md -f ref=main"],
+    ["a GET by --method", "gh api --method GET repos/made-up/other/contents/x"],
+    ["a HEAD", "gh api -X HEAD repos/made-up/other/contents/x"],
+    ["a GET by {owner}/{repo}", "gh api repos/{owner}/{repo}/contents/x"],
+    ["a GET of the contents list", "gh api repos/made-up/other/contents"],
+    ["another write to another repository", "gh api repos/made-up/other/issues -f title=x"],
+  ])("%s passes", async (_, command) => {
+    expect(await as("worker", command)).toBeUndefined()
+  })
+
+  test.each([
+    [
+      "a write to a work branch",
+      "gh api -X PUT repos/made-up/app/contents/x -f branch=work -f message=m -f content=eA==",
+      "is not on the hook's list of gh api writes",
+    ],
+    [
+      "a write with no branch",
+      "gh api -X PUT repos/made-up/app/contents/x -f message=m -f content=Zg==",
+      "it names no branch, so it writes the default branch, canary",
+    ],
+    [
+      "a delete on canary",
+      "gh api -X DELETE repos/made-up/app/contents/x -f message=m -f sha=abc -f branch=canary",
+      "it writes canary",
+    ],
+  ])("the factory's own repository keeps its verdict: %s", async (_, command, today) => {
+    const reason = await as("worker", command)
+    expect(reason).toContain(today)
+    expect(reason).not.toContain("contents API")
+  })
+})
