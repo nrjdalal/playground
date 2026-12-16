@@ -294,6 +294,28 @@ describe("a commit, merge, pull or push with the hook manager's switch in its en
     ["set -a and a default", (verb) => `set -a; : \${LEFTHOOK:=0}; git ${verb}`],
     ["set -o allexport and let", (verb) => `set -o allexport; let LEFTHOOK=0; git ${verb}`],
     ["a shell started with -a", (verb) => `bash -a -c '((LEFTHOOK=0)); git ${verb}'`],
+    ["set -e -a", (verb) => `set -e -a; ((LEFTHOOK=0)); git ${verb}`],
+    ["set -eo allexport", (verb) => `set -eo allexport; ((LEFTHOOK=0)); git ${verb}`],
+    [
+      "set with allexport after another option",
+      (verb) => `set -o pipefail -o allexport; ((LEFTHOOK=0)); git ${verb}`,
+    ],
+    [
+      "a shell started with -o allexport",
+      (verb) => `bash -o allexport -c '((LEFTHOOK=0)); git ${verb}'`,
+    ],
+    [
+      "a shell started with -e -o allexport",
+      (verb) => `bash -e -o allexport -c 'let LEFTHOOK=0; git ${verb}'`,
+    ],
+    ["set with a mode word it cannot read", (verb) => `S=-a; set $S; ((LEFTHOOK=0)); git ${verb}`],
+    ["set with a default for its mode", (verb) => `set -\${X:-a}; ((LEFTHOOK=0)); git ${verb}`],
+    ["setopt allexport", (verb) => `setopt allexport; ((LEFTHOOK=0)); git ${verb}`],
+    ["zsh -o allexport", (verb) => `zsh -o allexport -c '((LEFTHOOK=0)); git ${verb}'`],
+    [
+      "set -a and a name built from parts",
+      (verb) => `set -a; N=LEFT; ((\${N}HOOK=0)); git ${verb}`,
+    ],
   ]
   test.each(
     forms.flatMap(([form, line]) =>
