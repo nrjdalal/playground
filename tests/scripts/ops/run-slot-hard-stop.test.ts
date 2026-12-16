@@ -52,6 +52,34 @@ describe("run-slot holds its heavy lanes itself once load5 reads 20 or more for 
     expect(await run.waits()).toBe(true)
   })
 
+  // review round 1: the 3 minutes count, so readings at 20 or more for less than that hold nothing
+  test("readings at 20 or more for under 3 minutes write no hold, and the run starts", async () => {
+    const m = at(21, false)
+    mark(m, OVER, 100)
+    expect(await heavy(m).ran()).toBe(true)
+    expect(existsSync(join(m.ops, HARD))).toBe(false)
+  })
+
+  // review round 1: a gap over 90 s between readings under 12 may have hidden one at 12 or more, so the 10 minutes start again
+  test("an under-12 mark whose last reading is over 90 s old starts again, so the head waits", async () => {
+    const m = at(5, true)
+    writeFileSync(join(m.ops, UNDER), `${now() - 700} ${now() - 200}\n`)
+    const run = heavy(m)
+    expect(await run.saw(WAITING_HOLD)).toBe(true)
+    expect(await run.waits()).toBe(true)
+    expect(existsSync(join(m.ops, HARD))).toBe(true)
+  })
+
+  // review round 1: a reading at 12 or more starts the 10 minutes again, however long the mark had run
+  test("a reading at 12 or more removes the under-12 mark, so the head waits", async () => {
+    const m = at(13, true)
+    mark(m, UNDER, 601)
+    const run = heavy(m)
+    expect(await run.saw(WAITING_HOLD)).toBe(true)
+    expect(await run.waits()).toBe(true)
+    expect(existsSync(join(m.ops, UNDER))).toBe(false)
+  })
+
   test("a slot freed during the hold stays empty", async () => {
     const m = at(15, true)
     m.hold("run-slot", 1, "small")

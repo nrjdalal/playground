@@ -16,8 +16,8 @@ PDATA=${PLAYGROUND_DATA_DIR:-$HOME/.playground}
 # this copy's path and arguments, so a waiter can run a newer copy in its place (reread, below)
 SELF=$0
 ARGS=("$@")
-# LANES is capacity()'s one lanes verdict for a count (lanes_now), and HELD5 its one load5 verdict (load5_held), so a value from the caller's env would steer every slot check outside a count
-unset LANES HELD5
+# LANES is capacity()'s one lanes verdict for a count (lanes_now), HELD5 its one load5 verdict (load5_held) and HARD5 the hard stop's (hard_held), so a value from the caller's env would steer every slot check outside a count
+unset LANES HELD5 HARD5
 # a waiter that runs a newer copy hands it its first ask's time, so the runs log has one ask and the whole wait; the command never sees it
 # the clock this call reads once, then `clock` moves it by SECONDS: its seconds feed ASKED and every age the read path, its ISO form the switch lines (issue 2852: the read loop ran a `date` per switch and per slot field, so a head at load took a second or more)
 now=$(date -u +%s' '%FT%TZ); NOW=${now%% *}; NOW_ISO=${now#* }
@@ -2622,7 +2622,7 @@ org_lane() {
   [ $(($2 / 2 - n)) -ge 2 ] && return 0
   [ "$3" = small ] && [ $(($2 / 2 - n)) -ge 1 ] && ! org_waits
 }
-# whether a live waiter's ticket in the queue is an org's run (rank 1x), by its rank and whether its pid is alive; a reused pid's ticket is gone by then, since the look's ordered_waiters walk removes it first
+# whether a live waiter's ticket in the queue is an org's run (rank 1x), by its rank and whether its pid is alive; a reused pid's ticket counts here until an ordered_waiters walk removes it, since reused needs that walk's AGES
 org_waits() {
   local t r pid
   for t in "$QUEUE"/*; do
