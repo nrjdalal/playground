@@ -66,11 +66,42 @@ type Context = {
 const PLAIN =
   "it is not a plain git commit, and the hook reads the branch and origin before the line runs, so anything else on it could move either first; run it as a plain git commit"
 
-// Why a commit with its hooks off is not let through by today's exception (hooks-off.ts), else undefined: git itself is its line's one command, every word a plain literal (plainLine), with no GIT_* variable set on the line (GIT_INDEX_FILE, GIT_COMMON_DIR, GIT_CONFIG_COUNT move what git reads), in a folder the reader proved.
+// env's options that take the next word as their value
+const ENV_TAKES = new Set([
+  "-C",
+  "-S",
+  "-a",
+  "-u",
+  "--argv0",
+  "--chdir",
+  "--split-string",
+  "--unset",
+])
+
+// Whether the words run git alone or behind env, past the line's assignments and env's own options and assignments, so no other runner in front of git can move its folder or its program.
+const runByGit = (words: Word[]): boolean => {
+  let k = 0
+  while (k < words.length && /^[A-Za-z_]\w*=/.test(words[k].value)) k++
+  if (words[k]?.value === "env")
+    for (k++; k < words.length && words[k].value !== "git"; k++) {
+      const v = words[k].value
+      if (ENV_TAKES.has(v)) k++
+      else if (!v.startsWith("-") && !/^[A-Za-z_]\w*=/.test(v)) return false
+    }
+  return words[k]?.value === "git"
+}
+
+// Why a commit with its hooks off is not let through by today's exception (hooks-off.ts), else undefined: git itself, alone or behind env, is its line's one command, every word a plain literal (plainLine), with no GIT_* variable set on the line (GIT_INDEX_FILE, GIT_COMMON_DIR, GIT_CONFIG_COUNT move what git reads), in a folder the reader proved.
 async function excepted(args: Word[], env: Env, ctx: Context): Promise<string | undefined> {
   const alone = ctx.only && (ctx.cmd === ctx.only || ctx.cmd?.bareOf === ctx.only)
   const assigned = [...(ctx.local?.keys() ?? []), ...env.vars.keys()]
-  if (!ctx.git || !alone || !plainLine(ctx.line) || assigned.some((k) => k.startsWith("GIT_")))
+  if (
+    !ctx.git ||
+    !alone ||
+    !runByGit(ctx.cmd?.words ?? []) ||
+    !plainLine(ctx.line) ||
+    assigned.some((k) => k.startsWith("GIT_"))
+  )
     return PLAIN
   const { cwd } = gitCall(args, env, ctx.local)
   const sure =

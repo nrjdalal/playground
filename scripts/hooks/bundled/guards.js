@@ -19184,10 +19184,34 @@ var INSTEAD3 = "Merge canary in plainly instead: git merge origin/canary, and re
 var EXCEPTION = (path) => `A commit with its hooks off passes only once the owner answers an Inbox decision with a go and the dispatcher records it in ${path} as {"exceptions": [{"ask": "#i<n>", "branch": "<branch prefix>", "repo": "<owner>/<name>"}]} for that UTC day; ask up the chain for one.`;
 var AGAIN = "Run it again without --no-verify (or a commit's -n), so git runs the hooks of the commit it makes. A reviewer's local merge of canary drops --no-verify too: git -C <clone> merge --no-edit origin/canary runs the clone's own hooks.";
 var PLAIN3 = "it is not a plain git commit, and the hook reads the branch and origin before the line runs, so anything else on it could move either first; run it as a plain git commit";
+var ENV_TAKES = new Set([
+  "-C",
+  "-S",
+  "-a",
+  "-u",
+  "--argv0",
+  "--chdir",
+  "--split-string",
+  "--unset"
+]);
+var runByGit = (words) => {
+  let k = 0;
+  while (k < words.length && /^[A-Za-z_]\w*=/.test(words[k].value))
+    k++;
+  if (words[k]?.value === "env")
+    for (k++;k < words.length && words[k].value !== "git"; k++) {
+      const v = words[k].value;
+      if (ENV_TAKES.has(v))
+        k++;
+      else if (!v.startsWith("-") && !/^[A-Za-z_]\w*=/.test(v))
+        return false;
+    }
+  return words[k]?.value === "git";
+};
 async function excepted(args, env, ctx) {
   const alone = ctx.only && (ctx.cmd === ctx.only || ctx.cmd?.bareOf === ctx.only);
   const assigned = [...ctx.local?.keys() ?? [], ...env.vars.keys()];
-  if (!ctx.git || !alone || !plainLine(ctx.line) || assigned.some((k) => k.startsWith("GIT_")))
+  if (!ctx.git || !alone || !runByGit(ctx.cmd?.words ?? []) || !plainLine(ctx.line) || assigned.some((k) => k.startsWith("GIT_")))
     return PLAIN3;
   const { cwd } = gitCall(args, env, ctx.local);
   const sure = env.cwdSure !== undefined && !env.cwdAnywhere && !env.cwdUnread && !env.cwdMaybe?.length && !env.process.GIT_DIR && !env.process.GIT_WORK_TREE;
