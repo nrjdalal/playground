@@ -74,6 +74,31 @@ describe("a signal sent by name or pattern is refused, with the way out", () => 
   })
 })
 
+describe("a signal by name sent over ssh is refused as it is on this machine, since a peer runs its own dashboard and stacks", () => {
+  test.each([
+    "ssh pride@spark-bravo pkill -f claude",
+    "ssh -i /k -o BatchMode=yes pride@spark-bravo 'pkill -f claude'",
+    "ssh pride@spark-bravo killall claude",
+    "ssh pride@spark-bravo 'fuser -k 3000/tcp'",
+    "ssh pride@spark-bravo 'kill $(pgrep -f claude)'",
+    "ssh pride@spark-bravo 'pgrep -f x | xargs kill'",
+    "ssh pride@spark-bravo -- pkill node",
+    "ssh -tt pride@spark-bravo 'bash -c \"pkill node\"'",
+    "ssh pride@spark-bravo '~/.playground/ops/run-slot.sh w -- pkill -f watch'",
+  ])("%s", async (command) => {
+    expect(await bash(command)).toContain("no-kill-by-name hook refuses")
+  })
+
+  test.each([
+    "ssh pride@spark-bravo kill 1234",
+    "ssh -i /k -o BatchMode=yes pride@spark-bravo '/home/x/playground/scripts/spawn.sh close k7pq2m-worker'",
+    "ssh pride@spark-bravo 'pgrep -f watch'",
+    "ssh pride@spark-bravo echo pkill node",
+  ])("%s passes", async (command) => {
+    expect(await bash(command)).toBeUndefined()
+  })
+})
+
 describe("a kill beside a search", () => {
   test("is told to run the stop in a call of its own", async () => {
     expect(await bash("pid=$(pgrep -f watch); kill $pid")).toContain("in a Bash call of its own")
@@ -102,6 +127,20 @@ describe("a command built from a value the reader cannot read, in a call that na
     'cd "$X" && pk?ll -f watch',
   ])("%s is refused", async (command) => {
     expect(await bash(command)).toContain("a command built from a value it cannot read")
+  })
+})
+
+describe("a program word whose bracket class the glob reader cannot spell", () => {
+  // such a bracket matches any one character, negated or not, so the word may spell a kill
+  test.each(["/usr/bin/[![:punct:]]kill -f watcher", "/usr/bin/[![:foo:]]kill -f watcher"])(
+    "%s is refused",
+    async (command) => {
+      expect(await bash(command)).toContain("no-kill-by-name hook refuses")
+    },
+  )
+
+  test("a class that cannot spell one runs", async () => {
+    expect(await bash("/usr/bin/[[:digit:]]kill -f watcher")).toBeUndefined()
   })
 })
 

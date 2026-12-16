@@ -126,6 +126,125 @@ describe("a write to the live roster is refused, naming roster.ts", () => {
   })
 })
 
+// a write through a variable path the hook cannot read, which may be the data folder at run time, fails closed
+describe("a write position whose unread folder ends in roster.json", () => {
+  test.each([
+    ['echo x > "$UNSET_FOLDER/roster.json"', "UNSET_FOLDER"],
+    ['cp a "$UNSET/roster.json"', "UNSET"],
+    ['tee "$UNSET/roster.json"', "UNSET"],
+    ['sort -o "${UNSET}/roster.json" /tmp/x', "UNSET"],
+  ])("refuses %s, naming its variable", async (command, name) => {
+    const reason = await bash(command)
+    expect(reason).toContain("no-roster-write hook refuses")
+    expect(reason).toContain(`$${name}`)
+    expect(reason).toContain("write the path literally, or set it in the same call")
+  })
+
+  // the tail read as the shell makes it: sort's attached and = forms, dot segments, a backslash, a glob or brace, a variable the hook reads after the unread one, a backtick or $( substitution
+  test.each([
+    ['sort -o"$UNSET/roster.json" a', "the folder before it"],
+    ['sort -uo"$UNSET/roster.json" a', "the folder before it"],
+    ['sort --output="$UNSET/roster.json" a', "the folder before it"],
+    ['echo x > "$UNSET/./roster.json"', "$UNSET"],
+    ['echo x > "$UNSET//roster.json"', "$UNSET"],
+    ['echo x > "$UNSET/a/../roster.json"', "$UNSET"],
+    ['tee "$UNSET/./roster.json"', "$UNSET"],
+    ['echo x > "$UNSET/ops/tick/../tick/unused-approvals.jsonl"', "$UNSET"],
+    ["echo x > $UNSET/roster\\.json", "$UNSET"],
+    ['tee "$UNSET"/roster\\.json', "$UNSET"],
+    ['tee "$UNSET"/roster.js*', "$UNSET"],
+    ['echo x > "$UNSET/roster.jso"?', "$UNSET"],
+    ['tee "$UNSET"/rost{er,}.json', "$UNSET"],
+    ['f=roster.json; echo x > "$UNSET/$f"', "$UNSET"],
+    ['f=roster.json; cp a "$UNSET/$f"', "$UNSET"],
+    ['f=roster.json; tee "$UNSET/$f"', "$UNSET"],
+    ['echo x > "$UNSET/ROSTER.JSON"', "$UNSET"],
+    ['echo x > "`pwd`/roster.json"', "`pwd`"],
+    ["tee `pwd`/roster.json", "`pwd`"],
+    ['cp a "`pwd`"/roster.json', "`pwd`"],
+    ['echo x > "$(pwd)/roster.json"', "$(pwd)"],
+  ])("refuses %s, naming %s", async (command, name) => {
+    const reason = await bash(command)
+    expect(reason).toContain("no-roster-write hook refuses")
+    expect(reason).toContain(`cannot read ${name}`)
+    expect(reason).toContain("write the path literally, or set it in the same call")
+  })
+
+  test.each([
+    'X=/tmp/s; echo x > "$X/roster.json"',
+    'echo x > "$UNSET/other.json"',
+    'echo x > "$UNSET/roster.json.tmp"',
+    'echo x > "$UNSET/roster.json/../other.json"',
+    'f=other.json; echo x > "$UNSET/$f"',
+    'tee "$UNSET"/other{a,b}.json',
+    "echo x > /tmp/x/roster.json",
+    "PLAYGROUND_DATA_DIR=/tmp/s bun scripts/roster.ts set x eta=1",
+    'cat "$UNSET/roster.json"',
+  ])("runs %s", async (command) => {
+    expect(await bash(command)).toBeUndefined()
+  })
+})
+
+describe("a glob's character class and an unread tail after a guarded name", () => {
+  test.each([
+    "tee ~/.playground/[[:lower:]]oster.json",
+    "echo x > ~/.playground/roster.jso[[:alpha:]]",
+    "cp a ~/.playground/[[:alnum:]]oster.json",
+    "tee ~/.playground/roster.[[:lower:]]son",
+    "tee ~/.play[[:lower:]]round/roster.json",
+    "tee ~/.playground/[![:digit:]]oster.json",
+    "mv a ~/.playground/roster[[:punct:]]json",
+    "rm ~/.playground/[[:lower:]]oster.json",
+    "tee ~/.playground/ops/tick/[[:lower:]]nused-approvals.jsonl",
+    "tee ~/.playground/[![:punct:]]oster.json",
+    "tee ~/.playground/[^[:punct:]]oster.json",
+    "tee ~/.playground/[![:cntrl:]]oster.json",
+    "tee ~/.playground/[![:foo:]]oster.json",
+    "tee ~/.playground/[![.space.]]oster.json",
+    "tee ~/.playground/roster.jso[![:punct:]]",
+    "tee ~/.play[![:punct:]]round/roster.json",
+    "find ~/.playground -name '[![:punct:]]oster.json' -delete",
+    "tee ~/.playground/[![:Lower:]]oster.json",
+    "tee ~/.playground/[![:LOWER:]]oster.json",
+    "find ~/.playground -iname '[![:Lower:]]oster.json' -delete",
+    "tee ~/.playground/[!R]oster.json",
+    "tee ~/.playground/[^R]oster.json",
+  ])("refuses %s", async (command) => {
+    expect(await bash(command)).toContain("no-roster-write hook refuses")
+  })
+
+  test.each([
+    'tee "$UNSET"/[[:lower:]]oster.json',
+    'tee "$UNSET"/roster.jso[[:alpha:]]',
+    'tee "$UNSET"/[![:punct:]]oster.json',
+    'tee "$UNSET"/[![:Lower:]]oster.json',
+    'tee "$UNSET"/[!R]oster.json',
+    'tee "$UNSET"/roster.json"$EMPTY"',
+    'echo x > "$UNSET/roster.json$EMPTY"',
+    'echo x >> "$UNSET/roster.json${EMPTY}"',
+    'echo x > "$UNSET/roster.json$A$B"',
+    'cp a "$UNSET/roster.json$(true)"',
+    'sort -o "$UNSET/roster.json$EMPTY" a',
+    'tee "$UNSET/ops/tick/unused-approvals.jsonl$EMPTY"',
+  ])("refuses %s, naming $UNSET", async (command) => {
+    const reason = await bash(command)
+    expect(reason).toContain("no-roster-write hook refuses")
+    expect(reason).toContain("cannot read $UNSET")
+    expect(reason).toContain("write the path literally, or set it in the same call")
+  })
+
+  test.each([
+    "tee ~/.playground/[[:digit:]]oster.json",
+    "tee ~/.playground/[![:lower:]]oster.json",
+    'tee "$UNSET"/[[:digit:]]oster.json',
+    "tee ~/.playground/roster.json.bak",
+    'echo x > "$UNSET/roster.json.bak"',
+    'echo x > "$UNSET/other.json$EMPTY"',
+  ])("runs %s", async (command) => {
+    expect(await bash(command)).toBeUndefined()
+  })
+})
+
 describe("roster.ts and every read run", () => {
   test.each([
     "bun scripts/roster.ts set 6jf45s-worker eta=2026-11-24T20:30:00Z",

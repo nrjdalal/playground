@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test"
+import { describe, expect, mock, test } from "bun:test"
 import { join } from "node:path"
 
 import { ASK_CODE_COLUMNS } from "../../../../../packages/config/src/inbox"
@@ -10,6 +10,7 @@ import {
   InboxRefsContext,
   TranscriptMarkdown,
   fitWidth,
+  measureWidestEm,
   overlaysIn,
   untitle,
 } from "../../../../../web/next/src/components/transcript-markdown"
@@ -465,6 +466,72 @@ describe("a drawing on a card", () => {
   })
 })
 
+// bun keeps a module mock for every test file after this one, so pretext stays real and only lists each font it is asked to measure in; its prepare is held first, since the mock replaces the imported namespace's own
+const pretextPath = Bun.resolveSync("@chenglou/pretext", web)
+const pretext = (await import(pretextPath)) as { prepare: (text: string, font: string) => unknown }
+const { prepare } = pretext
+const measured: string[] = []
+mock.module(pretextPath, () => ({
+  ...pretext,
+  prepare: (...args: Parameters<typeof prepare>) => (measured.push(args[1]), prepare(...args)),
+}))
+
+describe("a drawing's measure (PG-3934)", () => {
+  // Holds the fonts' promise open until the test loads them, and lists each style read, since the test runs with no DOM; a load returns what it threw.
+  const stubFonts = (fontFamily: string) => {
+    const g = globalThis as Record<string, unknown>
+    const saved = { document: g.document, getComputedStyle: g.getComputedStyle }
+    let load = () => {}
+    const reads: unknown[] = []
+    g.document = { fonts: { ready: { then: (fn: () => void) => void (load = fn) } } }
+    g.getComputedStyle = (el: unknown) => (reads.push(el), { fontFamily })
+    const restore = () => {
+      for (const [key, value] of Object.entries(saved))
+        if (value === undefined) delete g[key]
+        else g[key] = value
+    }
+    const thrown = () => {
+      try {
+        load()
+      } catch (error) {
+        return error
+      }
+    }
+    measured.length = 0
+    return { reads, restore, thrown }
+  }
+
+  test("a drawing unmounted before the fonts load reads no style, measures nothing, sets no width and throws nothing", () => {
+    const fonts = stubFonts("ui-monospace")
+    try {
+      const set: number[] = []
+      const unmount = measureWidestEm({} as Element, "┌──┐", (em) => set.push(em))
+      unmount()
+      const thrown = fonts.thrown()
+      expect(fonts.reads).toEqual([])
+      expect(measured).toEqual([])
+      expect(set).toEqual([])
+      expect(thrown).toBeUndefined()
+    } finally {
+      fonts.restore()
+    }
+  })
+
+  test("a drawing whose font family reads empty measures nothing, sets no width and throws nothing", () => {
+    const fonts = stubFonts("")
+    try {
+      const set: number[] = []
+      measureWidestEm({} as Element, "┌──┐", (em) => set.push(em))
+      const thrown = fonts.thrown()
+      expect(measured).toEqual([])
+      expect(set).toEqual([])
+      expect(thrown).toBeUndefined()
+    } finally {
+      fonts.restore()
+    }
+  })
+})
+
 describe("the highlighter", () => {
   test("a ts block's tokens take the theme's light and dark colours", async () => {
     const { highlightCode } = await import("../../../../../web/next/src/lib/highlighter")
@@ -727,7 +794,7 @@ describe("links in a card's code block", () => {
     const [drawing = "", diff = "", ts = ""] = blocks(card(TEXT))
     // each link keeps the line's text as written, and its tooltip names where it goes: a page by its URL, a card by its title
     const link = (href: string, hint: string, text: string) =>
-      `<a class="hover:underline" href="${href}"[^>]*data-slot="tooltip-trigger" aria-description="${hint}">${text}</a>`
+      `<a class="underline! decoration-muted-foreground/40 hover:decoration-current" href="${href}"[^>]*data-slot="tooltip-trigger" aria-description="${hint}">${text}</a>`
     expect(drawing).toMatch(
       new RegExp(
         `${link(PR, PR, "#1074")}   merged   ${link("#needs-you-item-42", "Ship it\\?", "#i42")}`,
@@ -737,8 +804,21 @@ describe("links in a card's code block", () => {
     expect(drawing).toContain(
       '<span aria-hidden="true" class="invisible">\u2B1B</span> PR      state',
     )
-    expect(diff).toContain(`<a class="hover:underline" href="${PR}"`)
+    expect(diff).toContain(
+      `<a class="underline! decoration-muted-foreground/40 hover:decoration-current" href="${PR}"`,
+    )
     expect(ts).not.toContain("<a ")
+  })
+
+  test("a linked word keeps the text's colour with a faint underline at rest, solid on hover, its line's text and width as written (PG-3924)", () => {
+    const [drawing = ""] = blocks(card(TEXT))
+    const classes = [...drawing.matchAll(/<a class="([^"]*)"/g)].map((match) => match[1])
+    expect(classes).toEqual([
+      "underline! decoration-muted-foreground/40 hover:decoration-current",
+      "underline! decoration-muted-foreground/40 hover:decoration-current",
+    ])
+    // the class sets the underline alone, no colour, font, size or weight, so the line keeps its text, its colour and its width
+    expect(drawing.replace(/<[^>]+>/g, "")).toBe(TEXT.split("\n").slice(1, 4).join(""))
   })
 
   test("a card's own links map links a code block's word with no link in its text, and wins over the text's link on a clash", () => {

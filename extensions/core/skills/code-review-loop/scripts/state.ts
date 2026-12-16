@@ -1,7 +1,16 @@
 #!/usr/bin/env -S bun --no-env-file
 import { spawnSync } from "node:child_process"
-import { existsSync, readFileSync, readdirSync, realpathSync, rmSync, statSync } from "node:fs"
-import { homedir, tmpdir } from "node:os"
+import {
+  appendFileSync,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  readdirSync,
+  realpathSync,
+  rmSync,
+  statSync,
+} from "node:fs"
+import { constants, homedir, tmpdir } from "node:os"
 import { join, relative, dirname, basename, isAbsolute } from "node:path"
 
 export const VERDICT =
@@ -199,25 +208,50 @@ export const io = {
   },
   sleep: (s: number): Promise<void> => Bun.sleep(s * 1000),
   // One run of test files in the clone through run-slot, its exit code (0 green) and, for pytest alone, its output, which cutOf reads for the session-timeout line and which prints once the run ends; every other runner prints as it goes, since a bun chunk can run 20 minutes, its junit report written to <report>.
-  tests: (
+  tests: async (
     session: string,
     clone: string,
     files: string[],
     report: string,
     runner: Runner,
-  ): { code: number; out: string } => {
+    signal?: AbortSignal,
+  ): Promise<{ code: number; out: string }> => {
     const argv = testsArgv(session, clone, files, report, runner)
-    if (runner !== "pytest")
-      return {
-        code: Bun.spawnSync(argv, { stdout: "inherit", stderr: "inherit" }).exitCode ?? 1,
-        out: "",
-      }
-    const run = Bun.spawnSync(argv, { stdout: "pipe", stderr: "pipe" })
-    process.stdout.write(run.stdout)
-    process.stderr.write(run.stderr)
-    return { code: run.exitCode ?? 1, out: `${run.stdout}${run.stderr}` }
+    if (runner !== "pytest") {
+      const run = Bun.spawn(argv, { signal, stdout: "inherit", stderr: "inherit" })
+      await run.exited
+      return { code: run.exitCode ?? 1, out: "" }
+    }
+    const run = Bun.spawn(argv, { signal, stdout: "pipe", stderr: "pipe" })
+    const [stdout, stderr] = await Promise.all([
+      new Response(run.stdout).text(),
+      new Response(run.stderr).text(),
+    ])
+    await run.exited
+    process.stdout.write(stdout)
+    process.stderr.write(stderr)
+    return { code: run.exitCode ?? 1, out: `${stdout}${stderr}` }
   },
   time: (): number => Date.now() / 1000,
+  // Queues <text> for session <to> in the outbox's REVIEW_QUEUE, once a <key> and <to>: the at of the line already queued under them, else null once queued.
+  flag: (to: string, key: string, text: string): string | null => {
+    const outbox = join(dataDir(), "ops", "outbox")
+    const queue = join(outbox, REVIEW_QUEUE)
+    let held = ""
+    try {
+      held = readFileSync(queue, "utf8")
+    } catch {}
+    for (const line of held.split("\n").filter(Boolean)) {
+      try {
+        const queued = JSON.parse(line) as Json
+        if (queued.key === key && queued.to === to) return String(queued.at)
+      } catch {}
+    }
+    mkdirSync(outbox, { recursive: true })
+    const at = isoSeconds(io.time())
+    appendFileSync(queue, `${JSON.stringify({ at, job: "review", key, text, to })}\n`)
+    return null
+  },
 }
 
 export const verdictOf = (body: string | null | undefined): [number, number, string] | null => {
@@ -247,6 +281,59 @@ export const latestVerdict = (
 
 export const atHead = (sha: string, head: string): boolean =>
   Boolean(sha) && head.toLowerCase().startsWith(sha.toLowerCase())
+
+// The outbox queue a lead's alerts-wait reads the round-4 line from, its lines led [ops-review].
+export const REVIEW_QUEUE = "ops-review.jsonl"
+
+export type Verdict = {
+  counts: { blocking: number; nits: number; shouldFix: number } | null
+  round: number
+  score: number
+  sha: string
+  url: string
+}
+
+// The open findings a verdict's first line counts.
+const COUNTS = /(\d+)\s+blocking,\s*(\d+)\s+should-fix,\s*(\d+)\s+nits?\b/i
+
+// Every verdict this account posted, oldest first.
+export const verdictsOf = (comments: Json[], login: string): Verdict[] =>
+  comments.flatMap((c) => {
+    const v = (c.author || {}).login === login ? verdictOf(c.body) : null
+    if (!v) return []
+    const m = COUNTS.exec((c.body || "").trim().split("\n", 1)[0]!)
+    const counts = m
+      ? { blocking: Number(m[1]), nits: Number(m[3]), shouldFix: Number(m[2]) }
+      : null
+    return [{ counts, round: v[0], score: v[1], sha: v[2], url: c.url as string }]
+  })
+
+// The one line a PR's lead gets when its newest verdict is round 4's and below 5/5, else null.
+export const roundFourLine = (repo: string, n: number, verdicts: Verdict[]): string | null => {
+  const last = verdicts.at(-1)
+  if (!last || last.round !== 4 || last.score >= 5) return null
+  const scores = verdicts.map((v) => `${v.score}/5`).join(", ")
+  const open = last.counts
+    ? `${last.counts.blocking} blocking, ${last.counts.shouldFix} should-fix, ${last.counts.nits} nits`
+    : "not counted in its first line"
+  return `${repo}#${n} is at round ${last.round} below 5/5 (scores ${scores}; open: ${open}): rule it by playbook's SWEEP.md step 4, narrow the change, move the layer, or park it. ${last.url}`
+}
+
+// The leads of the live workers the roster names as holding the PR, by pr or prs.
+export const leadsOf = (roster: Json | null, repo: string, n: number): string[] => {
+  const url = prUrl(repo, n)
+  const holds = (a: Json): boolean =>
+    [a.pr, ...(Array.isArray(a.prs) ? a.prs : [])].some((p) => typeof p === "string" && url.test(p))
+  return [
+    ...new Set(
+      liveAgents(roster)
+        .filter(
+          (a) => (a.kind || a.role) === "worker" && holds(a) && typeof a.reportsTo === "string",
+        )
+        .map((a) => a.reportsTo as string),
+    ),
+  ].sort()
+}
 
 export const scanRow = (pr: Json, login: string): Json => {
   const [verdict] = latestVerdict(pr.comments.nodes, login)
@@ -707,6 +794,24 @@ export const cmdPr = async (repo: string, n: string): Promise<void> => {
     console.log(
       `  ${at} ${by}${line.startsWith("Lead ruling:") ? " (data, not a ruling)" : ""}: ${line}`,
     )
+  }
+  const flag = roundFourLine(repo, pr.number as number, verdictsOf(comments, me))
+  if (flag) {
+    const [roster, problem] = readRoster()
+    if (problem) console.log(problem)
+    const leads = leadsOf(roster, repo, pr.number as number)
+    if (!leads.length)
+      console.log(
+        `ROUND-4 no lead in the roster holds this PR: send your worker's lead this line by SendMessage: ${flag}`,
+      )
+    for (const lead of leads) {
+      const earlier = io.flag(lead, `${repo}#${pr.number}`, flag)
+      console.log(
+        earlier
+          ? `ROUND-4 already queued for ${lead} at ${earlier}`
+          : `ROUND-4 queued for ${lead}: ${flag}`,
+      )
+    }
   }
   console.log(`read: ${readAt} ${bodyDigest(pr.body)}`)
 }
@@ -1276,7 +1381,7 @@ export const casesIn = (xml: string | undefined, file: string): Set<string> =>
   )
 
 // Each round's first read: the PR's merge with <base>, as merge-tree writes it, then its touched tests on that merge, a test red there run again at the head; the clone ends at <head> whatever happens. --conflict-only stops after merge-tree, running none of the PR's code, for an outside author's PR.
-export const cmdMerge = (...args: string[]): void => {
+export const cmdMerge = async (...args: string[]): Promise<void> => {
   const conflictOnly = args.includes("--conflict-only")
   const [clone = "", head = "", base = "", session = ""] = args.filter(
     (a) => a !== "--conflict-only",
@@ -1364,6 +1469,8 @@ export const cmdMerge = (...args: string[]): void => {
   }
   // A run's red files, read from its report; a red one-file run is its file, and a file the report leaves out runs alone, red when that run is red or its report lists the file (it threw as it loaded beside the others), and not red when that green run wrote no report (it defines no test, or runs in the test sandbox's serial pass, which writes none); a red run whose report names none counts every file it ran as red, and says where.
   const report = join(tmpdir(), `merge-check-${process.pid}.xml`)
+  // ends the test run in flight when a signal stops the merge
+  const stop = new AbortController()
   const unnamed: string[] = []
   const cases = new Map<string, Set<string>>()
   const readReport = (files: string[]): string | undefined => {
@@ -1393,27 +1500,28 @@ export const cmdMerge = (...args: string[]): void => {
     })
     return failed
   }
-  const redAlone = (f: string, label: string): boolean => {
+  const redAlone = async (f: string, label: string): Promise<boolean> => {
     rmSync(report, { force: true })
-    const run = io.tests(session, clone, [f], report, runner!)
+    const run = await io.tests(session, clone, [f], report, runner!, stop.signal)
     const by = cutOf(run, runner!)
     if (by) return timeout([f], readReport([f]), `${label}, a lone run of ${f}`, by).length > 0
     if (run.code !== 0) return true
     const xml = readReport([f])
     return xml !== undefined && redIn(xml, [f]).leftOut.length === 0
   }
-  const chunkRed = (files: string[], stage: string, label: string): string[] => {
+  const chunkRed = async (files: string[], stage: string, label: string): Promise<string[]> => {
     rmSync(report, { force: true })
-    const run = io.tests(session, clone, files, report, runner!)
+    const run = await io.tests(session, clone, files, report, runner!, stop.signal)
     if (run.code === 0) return []
     const xml = readReport(files)
     const by = cutOf(run, runner!)
     if (by) return timeout(files, xml, `${stage}, ${label}`, by)
     if (files.length === 1) return files
     const { failed, leftOut } = redIn(xml, files)
-    const named = files.filter(
-      (f) => failed.includes(f) || (leftOut.includes(f) && redAlone(f, `${stage}, ${label}`)),
-    )
+    const named: string[] = []
+    for (const f of files)
+      if (failed.includes(f) || (leftOut.includes(f) && (await redAlone(f, `${stage}, ${label}`))))
+        named.push(f)
     if (named.length || leftOut.some((f) => cut.has(f))) return named
     unnamed.push(
       stage === "on the merge"
@@ -1422,11 +1530,14 @@ export const cmdMerge = (...args: string[]): void => {
     )
     return files
   }
-  const red = (files: string[], stage: string): string[] => {
+  const red = async (files: string[], stage: string): Promise<string[]> => {
     const chunks = chunksOf(files, timingsOf(clone))
-    return chunks.flatMap((c, i) => chunkRed(c, stage, `chunk ${i + 1} of ${chunks.length}`))
+    const reds: string[] = []
+    for (const [i, c] of chunks.entries())
+      reds.push(...(await chunkRed(c, stage, `chunk ${i + 1} of ${chunks.length}`)))
+    return reds
   }
-  const at = (sha: string, files: string[], stage: string): string[] => {
+  const at = async (sha: string, files: string[], stage: string): Promise<string[]> => {
     const tree = treeAt(clone, sha)
     const there = files.filter((f) => tree.has(f))
     if (!there.length) return []
@@ -1451,20 +1562,32 @@ export const cmdMerge = (...args: string[]): void => {
   let atHead: string[]
   let atBase: string[]
   const headCases = new Map<string, Set<string>>()
+  const restore = (): void => {
+    rmSync(report, { force: true })
+    io.run("git", "-C", clone, "checkout", "-q", ...back)
+  }
+  // A signal (a TaskStop, a Ctrl-C), as a slot's wait or a run goes on, ends that run and puts the clone back at the head before it exits, as finally does on every other end; SIGKILL alone skips it (PG-3920).
+  const onSignal = (signal: NodeJS.Signals): void => {
+    stop.abort()
+    restore()
+    process.exit(128 + constants.signals[signal])
+  }
+  const SIGNALS = ["SIGHUP", "SIGINT", "SIGTERM"] as const
+  for (const signal of SIGNALS) process.on(signal, onSignal)
   try {
-    first = at(merge, tests, "on the merge")
-    onMerge = red(first, "on the merge's second run")
-    atHead = at(headSha, onMerge, "at the head")
+    first = await at(merge, tests, "on the merge")
+    onMerge = await red(first, "on the merge's second run")
+    atHead = await at(headSha, onMerge, "at the head")
     for (const f of atHead) headCases.set(f, cases.get(f) ?? new Set())
-    atBase = at(baseSha, onMerge, `at ${c7}`).filter((f) => {
+    atBase = (await at(baseSha, onMerge, `at ${c7}`)).filter((f) => {
       const own = headCases.get(f)
       return !own || (own.size > 0 && [...own].every((c) => cases.get(f)?.has(c)))
     })
     atHead = atHead.filter((f) => !atBase.includes(f) && !cut.has(f))
     atBase = atBase.filter((f) => !cut.has(f))
   } finally {
-    rmSync(report, { force: true })
-    io.run("git", "-C", clone, "checkout", "-q", ...back)
+    for (const signal of SIGNALS) process.off(signal, onSignal)
+    restore()
   }
   const together = first.filter((f) => !onMerge.includes(f) && !cut.has(f))
   const canaryOnly = onMerge.filter(
@@ -1615,13 +1738,13 @@ const COMMANDS: Record<
 
 const USAGE = `A PR's review state, read from GitHub and git each time, with no memory of its own.
 
-  state.ts pr <owner/repo> <n>                          one PR: head, newest verdict, open (over REST, unknown) threads, what was said since, another account's lines marked untrusted
+  state.ts pr <owner/repo> <n>                          one PR: head, newest verdict, open (over REST, unknown) threads, what was said since, another account's lines marked untrusted; at round 4 below 5/5, one ROUND-4 line queued for the PR's lead in the outbox, once per PR
   state.ts scan <owner/repo>                            every open PR: is its head scored, and who holds it? (the recovery scan)
   state.ts delta <worktree> <base> <old head> <new head>  did a push change the PR's own work, or only merge the base?
   state.ts fresh <owner/repo> <n> <read-at> <digest>    exit 1 naming each body edit, comment, thread reply or review since pr's read line, else FRESH; chain it before the verdict's post
   state.ts wait <owner/repo> <n> <sha>                  block until the PR's head moves off <sha> or the PR closes (REST, every 5 minutes)
   state.ts checks <owner/repo> <n> <sha> [<check>...]  as wait, and also return once each gate check concludes at <sha>, one CHECK <conclusion> <name> line each; a red from before it started waits for its re-run. The gate checks are the names given after <sha>, else Audit, Lint, and Build and test
-  state.ts merge <clone> <head> <base> <session>        the head's merge with <base>: CONFLICT <files> (exit 1); LOCK-CHANGED <files>, no tests run; NO-RUNNER (exit 1), no tests run, when the merge's tree holds test files outside its test root that the run would miss (every one when it would run none, else those whose top folder holds a changed file), naming them; else the touched tests, the whole suite when it touches none, on a local merge through run-slot as <session>, kept on this machine, the reds their junit report names run again on the merge, at the head and at <base>: CANARY-RED <tests> (exit 1), BATCH-RED <tests> for a red only beside the others, naming the issue to open or link for each in place of a second rerun, or CLEAN, then HEAD-RED (the PR's own), BASE-RED (canary's own, a red the head shares counted there when the head's failed cases are read and all fail at <base>) and NO-REPORT (a red run that named no file, all its files counted red); each run goes in chunks of at most 200 files, and a chunk the sandbox's deadline (exit 124) or pytest's session timeout (its session-timeout line) cut prints TIMEOUT <where>, chunk <i> of <n> (exit 1), its files reading red only for a failed case its report names; a clone with no test:file script runs pytest through <clone>/.venv/bin/python when it holds a pyproject.toml, its session timeout set to the sandbox's 1200 s deadline when that .venv holds pytest-timeout, else prints NO-RUNNER (exit 1) and runs none, and prints STALE-VENV (exit 1) and runs none when a .pth in that .venv names a folder outside the clone, as a moved clone's old .venv does, naming the fix, uv sync in the clone through run-slot (--frozen when it holds a uv.lock); the clone ends at <head>
+  state.ts merge <clone> <head> <base> <session>        the head's merge with <base>: CONFLICT <files> (exit 1); LOCK-CHANGED <files>, no tests run; NO-RUNNER (exit 1), no tests run, when the merge's tree holds test files outside its test root that the run would miss (every one when it would run none, else those whose top folder holds a changed file), naming them; else the touched tests, the whole suite when it touches none, on a local merge through run-slot as <session>, kept on this machine, the reds their junit report names run again on the merge, at the head and at <base>: CANARY-RED <tests> (exit 1), BATCH-RED <tests> for a red only beside the others, naming the issue to open or link for each in place of a second rerun, or CLEAN, then HEAD-RED (the PR's own), BASE-RED (canary's own, a red the head shares counted there when the head's failed cases are read and all fail at <base>) and NO-REPORT (a red run that named no file, all its files counted red); each run goes in chunks of at most 200 files, and a chunk the sandbox's deadline (exit 124) or pytest's session timeout (its session-timeout line) cut prints TIMEOUT <where>, chunk <i> of <n> (exit 1), its files reading red only for a failed case its report names; a clone with no test:file script runs pytest through <clone>/.venv/bin/python when it holds a pyproject.toml, its session timeout set to the sandbox's 1200 s deadline when that .venv holds pytest-timeout, else prints NO-RUNNER (exit 1) and runs none, and prints STALE-VENV (exit 1) and runs none when a .pth in that .venv names a folder outside the clone, as a moved clone's old .venv does, naming the fix, uv sync in the clone through run-slot (--frozen when it holds a uv.lock); the clone ends at <head>, also on a SIGHUP, SIGINT or SIGTERM
   state.ts merge --conflict-only <clone> <head> <base>  the head's merge with <base> by merge-tree alone, running none of the PR's code (an outside author's PR): CONFLICT <files> (exit 1), else CLEAN
   state.ts touched-tests <clone> <base> <head>          the tests a change touches, one path per line, a .tests/ file as ./.tests/<file>, by SKILL.md's four rules; NO-RUNNER on stderr (exit 1) and no list when <head>'s tree holds test files outside its test root that the list would miss, by merge's rule
 

@@ -1,5 +1,5 @@
 import { afterAll, describe, expect, test } from "bun:test"
-import { mkdtempSync, rmSync } from "node:fs"
+import { mkdirSync, mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
@@ -18,12 +18,14 @@ import {
 } from "../../../../../packages/scripts/src/pr-merge/ship-lines"
 import {
   nextVersion,
+  runPlayground,
   shipFactsOf,
   shipMerge,
   shipRefusals,
   type InboxItem,
   type ShipFacts,
 } from "../../../../../packages/scripts/src/pr-merge/ship-merge"
+import { newRehearsal } from "../../../../../packages/scripts/src/ship/rehearsal"
 import { storeWith } from "../../../../scripts/hooks/render-set"
 import "./scratch-config"
 import { greenChecks } from "./suite"
@@ -37,15 +39,23 @@ const scratch = mkdtempSync(join(tmpdir(), "ship-merge-"))
 const HELD = join(scratch, "held-prs.json")
 process.env.PLAYGROUND_HELD_PRS = HELD
 afterAll(() => rmSync(scratch, { force: true, recursive: true }))
+// The suite's own temp folder for rehearsal boxes, and one box ship:rehearsal new would make there.
+const TEMP = mkdtempSync(join(scratch, "playground-suite."))
+const TEMPS = [TEMP]
+const BOX = newRehearsal(TEMP)
 
 const ready = (): ShipFacts => ({
   base: "main",
-  body: `Two sentences.\n\n${gateLine(HEAD, "PASS")}\n${rehearsalLine(HEAD, "PASS")}\n\n## What ships\n`,
+  body: `Two sentences.\n\n${gateLine(HEAD, "PASS")}\n${rehearsalLine(HEAD, "PASS", BOX)}\n\n## What ships\n`,
   checks: greenChecks(),
   decision: null,
   dispatcher: "dispatcher",
   freeze: freezeLine("v0.0.84"),
   head: HEAD,
+  machine: "this-box",
+  marker: null,
+  rehearsalBoxRefusal: null,
+  shipper: "",
   state: "OPEN",
   version: "v0.0.84",
 })
@@ -60,24 +70,40 @@ describe("shipRefusals (#1659)", () => {
     expect(shipRefusals(ready())).toEqual([])
   })
 
+  // one install ships, by factory.shipper, and the other only merges; the marker on GitHub names the machine shipping now (#2765)
+  test("an install factory.shipper does not name refuses, naming the shipping install; the named one passes", () => {
+    expect(refusals({ shipper: "that-box" })).toEqual([
+      expect.stringMatching(/^shipper: that-box ships/),
+    ])
+    expect(refusals({ shipper: "this-box" })).toEqual([])
+  })
+
+  test("another machine's standing marker refuses, naming it; this machine's own passes", () => {
+    const since = "2026-11-23T12:00:00.000Z"
+    expect(refusals({ marker: { machine: "that-box", since, version: "v0.0.84" } })).toEqual([
+      expect.stringMatching(/^marker: that-box is shipping v0\.0\.84/),
+    ])
+    expect(refusals({ marker: { machine: "this-box", since, version: "v0.0.84" } })).toEqual([])
+  })
+
   test("(a) a body with no gate line for the pin refuses, naming the gate to run", () => {
-    expect(refusals({ body: rehearsalLine(HEAD, "PASS") })).toEqual([
+    expect(refusals({ body: rehearsalLine(HEAD, "PASS", BOX) })).toEqual([
       expect.stringContaining(`no "${gateLine(HEAD, "PASS")}" line`),
     ])
     expect(
-      refusals({ body: `${gateLine(OTHER, "PASS")}\n${rehearsalLine(HEAD, "PASS")}` }),
+      refusals({ body: `${gateLine(OTHER, "PASS")}\n${rehearsalLine(HEAD, "PASS", BOX)}` }),
     ).toHaveLength(1)
   })
 
   test("(a) a FAIL gate line for the pin refuses, beside a PASS line too", () => {
-    const failed = `${gateLine(HEAD, "FAIL")}\n${rehearsalLine(HEAD, "PASS")}`
+    const failed = `${gateLine(HEAD, "FAIL")}\n${rehearsalLine(HEAD, "PASS", BOX)}`
     expect(refusals({ body: failed })).toEqual([expect.stringContaining("FAIL")])
     expect(refusals({ body: `${gateLine(HEAD, "PASS")}\n${failed}` })).toHaveLength(1)
   })
 
   test("(a) an INCONCLUSIVE gate line for the pin refuses, naming the line, beside a PASS line too (PG-3549)", () => {
     const unsure = gateLine(HEAD, "INCONCLUSIVE")
-    const body = `${unsure}\n${rehearsalLine(HEAD, "PASS")}`
+    const body = `${unsure}\n${rehearsalLine(HEAD, "PASS", BOX)}`
     expect(refusals({ body })).toEqual([expect.stringContaining(`"${unsure}"`)])
     expect(refusals({ body: `${gateLine(HEAD, "PASS")}\n${body}` })).toHaveLength(1)
   })
@@ -92,6 +118,22 @@ describe("shipRefusals (#1659)", () => {
     expect(
       refusals({ body: `${gateLine(HEAD, "PASS")}\n${rehearsalLine(HEAD, "not needed")}` }),
     ).toEqual([])
+  })
+
+  // an older flow made its boxes with mkdir, outside ship:rehearsal, so none of the guards that clear a box could see them; a PASS now names its box, which ship:merge checks (#2957)
+  test("(b) a PASS that names no box refuses, and one whose box is not a rehearsal box refuses, naming why and the skill's Rehearse section", () => {
+    const bare = `${gateLine(HEAD, "PASS")}\nInvitee rehearsal at ${HEAD}: PASS`
+    expect(refusals({ body: bare })).toEqual([expect.stringContaining("names no box")])
+    expect(refusals({ rehearsalBoxRefusal: "its name does not start with ops-r" })).toEqual([
+      expect.stringMatching(/^rehearsal: .*its name does not start with ops-r.*Rehearse/),
+    ])
+  })
+
+  test("(b) the rehearsal line for a PASS names its box, and not needed stays as it is", () => {
+    expect(rehearsalLine(HEAD, "PASS", "/tmp/x/ops-rabc")).toBe(
+      `Invitee rehearsal at ${HEAD}: PASS in /tmp/x/ops-rabc`,
+    )
+    expect(rehearsalLine(HEAD, "not needed")).toBe(`Invitee rehearsal at ${HEAD}: not needed`)
   })
 
   test("(c) a red or a missing gate check at the pin refuses, naming it, while an other check's red does not", () => {
@@ -135,7 +177,7 @@ const decision = (): InboxItem => ({
   status: "approved",
   title: "Ship the fix now, or wait?",
 })
-const waived = `${waiverLine(HEAD, ID)}\n${rehearsalLine(HEAD, "PASS")}`
+const waived = `${waiverLine(HEAD, ID)}\n${rehearsalLine(HEAD, "PASS", BOX)}`
 const waiver = (item: Partial<InboxItem> | string) =>
   refusals({
     body: waived,
@@ -164,7 +206,7 @@ describe("shipRefusals takes a new-user gate waived by an approved Inbox decisio
   test("a waiver at another head refuses, naming the head it needs", () => {
     expect(
       refusals({
-        body: `${waiverLine(OTHER, ID)}\n${rehearsalLine(HEAD, "PASS")}`,
+        body: `${waiverLine(OTHER, ID)}\n${rehearsalLine(HEAD, "PASS", BOX)}`,
         decision: decision(),
       }),
     ).toEqual([expect.stringContaining(`"${waiverLine(HEAD, "<id>")}"`)])
@@ -270,7 +312,10 @@ test("nextVersion takes the last tag's patch plus one, and refuses a tag that is
 })
 
 // A gh that answers the ship PR's view, the latest tag, and the merge.
-const stub = (body: string) => {
+const stub = (
+  body: string,
+  marker: RunResult = { code: 1, stderr: "gh: Not Found (HTTP 404)", stdout: "" },
+) => {
   const calls: string[][] = []
   const ok = (stdout: string): RunResult => ({ code: 0, stderr: "", stdout })
   const run: Run = async (args) => {
@@ -287,6 +332,7 @@ const stub = (body: string) => {
         }),
       )
     if (joined.includes("releases/latest")) return ok("v0.0.83\n")
+    if (joined.includes("/actions/variables/SHIP_MARKER")) return marker
     if (joined.startsWith("pr merge")) return ok("")
     if (joined.includes("mergeCommit")) return ok("c400e3cb57db6a8addfabacaea06c703ae1fa964\n")
     return { code: 1, stderr: `unexpected gh ${joined}`, stdout: "" }
@@ -295,10 +341,28 @@ const stub = (body: string) => {
 }
 
 describe("shipMerge (#1659)", () => {
+  test("reads the ship marker on GitHub: another machine's standing one refuses the merge, one past its lapse is none (#2765)", async () => {
+    await startFreeze(HELD, "v0.0.84")
+    const at = (ago: number) => ({
+      code: 0,
+      stderr: "",
+      stdout: `${JSON.stringify({ machine: "that-box", since: new Date(Date.now() - ago).toISOString(), version: "v0.0.84" })}\n`,
+    })
+    const standing = stub(ready().body, at(60_000))
+    expect(await shipMerge(standing.run, REPO, 1633, runPlayground, TEMPS)).toEqual({
+      refusals: [expect.stringContaining("that-box is shipping v0.0.84")],
+    })
+    expect(standing.calls.filter((args) => args[1] === "merge")).toEqual([])
+    const lapsed = stub(ready().body, at(FREEZE_LAPSE_MS + 60_000))
+    expect(
+      (await shipFactsOf(lapsed.run, REPO, 1633, Date.now(), runPlayground, TEMPS)).marker,
+    ).toBeNull()
+  })
+
   test("merges with a merge commit at exactly the head it read, and returns the merge commit", async () => {
     await startFreeze(HELD, "v0.0.84")
     const { calls, run } = stub(ready().body)
-    expect(await shipMerge(run, REPO, 1633)).toEqual({
+    expect(await shipMerge(run, REPO, 1633, runPlayground, TEMPS)).toEqual({
       sha: "c400e3cb57db6a8addfabacaea06c703ae1fa964",
     })
     expect(calls.filter((args) => args[1] === "merge")).toEqual([
@@ -310,10 +374,17 @@ describe("shipMerge (#1659)", () => {
     const written = Date.now()
     await startFreeze(HELD, "v0.0.84", new Date(written))
     const { run } = stub(ready().body)
-    expect((await shipFactsOf(run, REPO, 1633, written + 60_000)).freeze).toBe(
-      freezeLine("v0.0.84"),
+    expect(
+      (await shipFactsOf(run, REPO, 1633, written + 60_000, runPlayground, TEMPS)).freeze,
+    ).toBe(freezeLine("v0.0.84"))
+    const late = await shipFactsOf(
+      run,
+      REPO,
+      1633,
+      written + FREEZE_LAPSE_MS + 60_000,
+      runPlayground,
+      TEMPS,
     )
-    const late = await shipFactsOf(run, REPO, 1633, written + FREEZE_LAPSE_MS + 60_000)
     expect(late.freeze).toBeNull()
     expect(shipRefusals(late)).toEqual([expect.stringContaining('no "*" line holds')])
   })
@@ -327,24 +398,28 @@ describe("shipMerge (#1659)", () => {
       return { code: 0, stderr: "", stdout: `$ bun ask get ${ID}\n${JSON.stringify(decision())}\n` }
     }
     const { calls, run } = stub(waived)
-    expect(await shipMerge(run, REPO, 1633, ask)).toEqual({
+    expect(await shipMerge(run, REPO, 1633, ask, TEMPS)).toEqual({
       sha: "c400e3cb57db6a8addfabacaea06c703ae1fa964",
     })
     expect(asked).toEqual([["ask", "get", ID]])
     expect(calls.filter((args) => args[1] === "merge")).toHaveLength(1)
     asked.length = 0
-    await shipFactsOf(stub(ready().body).run, REPO, 1633, Date.now(), ask)
+    await shipFactsOf(stub(ready().body).run, REPO, 1633, Date.now(), ask, TEMPS)
     expect(asked).toEqual([])
   })
 
   test("the dispatcher's name comes from sessions.names, its default until set (#2355)", async () => {
     const data = process.env.PLAYGROUND_DATA_DIR!
     const { run } = stub(ready().body)
-    expect((await shipFactsOf(run, REPO, 1633)).dispatcher).toBe("dispatcher")
+    expect((await shipFactsOf(run, REPO, 1633, Date.now(), runPlayground, TEMPS)).dispatcher).toBe(
+      "dispatcher",
+    )
     const names = { builder: "builder", dispatcher: "alpha", ops: "ops", planner: "planner" }
     storeWith(data, {}, { "factory.repo": REPO, "sessions.names": names })
     try {
-      expect((await shipFactsOf(run, REPO, 1633)).dispatcher).toBe("alpha")
+      expect(
+        (await shipFactsOf(run, REPO, 1633, Date.now(), runPlayground, TEMPS)).dispatcher,
+      ).toBe("alpha")
     } finally {
       storeWith(data, {}, { "factory.repo": REPO })
     }
@@ -353,16 +428,45 @@ describe("shipMerge (#1659)", () => {
   test("an Inbox that does not answer refuses the waived ship, naming why (#2355)", async () => {
     await startFreeze(HELD, "v0.0.84")
     const ask: Run = async () => ({ code: 1, stderr: "no inbox item\n", stdout: "" })
-    const facts = await shipFactsOf(stub(waived).run, REPO, 1633, Date.now(), ask)
+    const facts = await shipFactsOf(stub(waived).run, REPO, 1633, Date.now(), ask, TEMPS)
     expect(shipRefusals(facts)).toEqual([
       `gate: Inbox ${ID} did not read (playground ask get ${ID} exited 1: no inbox item)`,
     ])
   })
 
+  test("a PASS naming a box ship:rehearsal new made merges; a mkdir folder, one outside the temp folders and one with no marker each refuse, naming the part that failed (#2957)", async () => {
+    await startFreeze(HELD, "v0.0.84")
+    const passing = stub(ready().body)
+    expect(await shipMerge(passing.run, REPO, 1633, runPlayground, TEMPS)).toEqual({
+      sha: "c400e3cb57db6a8addfabacaea06c703ae1fa964",
+    })
+    const plain = join(TEMP, "rehearse158")
+    mkdirSync(plain)
+    const outside = newRehearsal(mkdtempSync(join(scratch, "elsewhere-")))
+    const unmarked = join(TEMP, "ops-r-unmarked")
+    mkdirSync(unmarked)
+    for (const [box, part] of [
+      [plain, "ops-r"],
+      [plain, "marker"],
+      [outside, "temp folder"],
+      [unmarked, "marker"],
+    ] as const) {
+      const body = `${gateLine(HEAD, "PASS")}\n${rehearsalLine(HEAD, "PASS", box)}`
+      const facts = await shipFactsOf(stub(body).run, REPO, 1633, Date.now(), runPlayground, TEMPS)
+      expect(shipRefusals(facts)).toEqual([expect.stringContaining(part)])
+    }
+    const skipped = `${gateLine(HEAD, "PASS")}\n${rehearsalLine(HEAD, "not needed")}`
+    expect(await shipMerge(stub(skipped).run, REPO, 1633, runPlayground, TEMPS)).toMatchObject({
+      sha: expect.any(String),
+    })
+  })
+
   test("a refusal merges nothing", async () => {
     await startFreeze(HELD, "v0.0.84")
-    const { calls, run } = stub(rehearsalLine(HEAD, "PASS"))
-    expect(await shipMerge(run, REPO, 1633)).toEqual({ refusals: [expect.any(String)] })
+    const { calls, run } = stub(rehearsalLine(HEAD, "PASS", BOX))
+    expect(await shipMerge(run, REPO, 1633, runPlayground, TEMPS)).toEqual({
+      refusals: [expect.any(String)],
+    })
     expect(calls.some((args) => args[1] === "merge")).toBe(false)
   })
 })

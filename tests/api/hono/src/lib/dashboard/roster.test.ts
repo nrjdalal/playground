@@ -227,6 +227,19 @@ describe("parseRoster", () => {
     expect(bad.problem).toContain("agents.0.surface")
   })
 
+  test("a machine names the peer a worker runs on (user@host); anything else is ignored and named", () => {
+    const good = parseRoster(
+      JSON.stringify({ ...ROSTER, agents: [{ ...AGENTS[1], machine: "pride@spark-bravo" }] }),
+    )
+    expect(good.roster?.agents[0]).toMatchObject({ machine: "pride@spark-bravo" })
+    const bad = parseRoster(
+      JSON.stringify({ ...ROSTER, agents: [{ ...AGENTS[1], machine: "-oProxyCommand=x" }] }),
+    )
+    expect(bad.roster?.agents).toHaveLength(1)
+    expect(bad.roster?.agents[0]).not.toHaveProperty("machine")
+    expect(bad.problem).toContain("agents.0.machine")
+  })
+
   test("a required key off its schema still drops the agent, whatever else is wrong", () => {
     const read = parseRoster(
       JSON.stringify({

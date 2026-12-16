@@ -28,6 +28,9 @@ Hand-authored, keep each in step with the code:
 | `scripts/README.md`, `scripts/hooks/README.md` | spawn.sh's and ops-herdr's full rules, each reached from its one line in `AGENTS.md`, and the factory hooks', one section per hook, each named in `AGENTS.md`'s hooks pointer | a hook, spawn.sh or ops-herdr changes: edit its section, and spawn.sh's or ops-herdr's line in `AGENTS.md` when its meaning moves; a new hook gets a section and its name in that pointer |
 | `packages/config/src/site.ts` | the brand, the feature flags, and the hand-written preamble served at the top of `/llms-full.txt` | the layout, the route groups, the packages, or the API surface it describes changes |
 
+A README you write or rework, in any repo, takes the shape of ZeroStarter's README (the source repo above) and gitpick's (its npm page links it); read both first.
+That shape is `# Name`, a one-line `>` tagline, badges, one hero visual near the top, then emoji H2 sections (Features, Quick Start, Examples with a `# comment` line above each command, Documentation, Contributing, Contributors, License), with depth behind `> [!NOTE]` pointers to the docs, so it stays short and scannable.
+
 Generated, never hand-edit (they regenerate from the surfaces above): `content/docs/meta.json` (git-ignored), the `/llms.txt` and `/llms-full.txt` routes, and the fumadocs search index. The one hand-written part of those routes is the `/llms-full.txt` preamble, which lives in `site.ts` above.
 
 ## 1. Scope the change

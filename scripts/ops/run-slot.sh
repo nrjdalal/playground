@@ -1404,6 +1404,22 @@ light_run() {
   [ -n "$turbo" ] && [ -n "$filter" ] && return
   [ -n "$types" ] && types_cached "$@"
 }
+# PROC is the folder that text comes from: PLAYGROUND_PROC under the test sandbox's marker alone (TEST_SANDBOX_HOME), where a test points it at recorded text, so a session that sets it cannot feed the lanes a reading; else /proc. SYS stands for /sys beside it: that folder's sys folder, else /sys.
+PROC=/proc SYS=/sys
+[ -n "${TEST_SANDBOX_HOME:-}" ] && [ -n "${PLAYGROUND_PROC:-}" ] && PROC=$PLAYGROUND_PROC SYS=$PLAYGROUND_PROC/sys
+# /proc/loadavg's three loads in sysctl's `{ <1m> <5m> <15m> }`
+proc_loadavg() { local a b c; read -r a b c _ 2>/dev/null < "$PROC/loadavg" && [ -n "$c" ] && echo "{ $a $b $c }"; }
+# /proc/stat's cpu<n> lines, one per core
+proc_cores() { local k n=0; while read -r k _; do case $k in cpu[0-9]*) n=$((n + 1)) ;; esac; done 2>/dev/null < "$PROC/stat"; [ "$n" -gt 0 ] && echo "$n"; }
+# the load averages as `{ <1m> <5m> <15m> }`: from sysctl, else Linux's /proc/loadavg, else from uptime, since Claude Code's sandbox refuses the sysctl command's name lookup
+loadavg() { sysctl -n vm.loadavg 2>/dev/null || proc_loadavg || LC_ALL=C uptime 2>/dev/null | sed -nE 's/.*load averages?: *([^ ,]+),? +([^ ,]+),? +([^ ,]+).*/{ \1 \2 \3 }/p'; }
+# the clones' brake, the owner's load rule of 5 Nov (load5 under 15, the owner's Mac's core count), one per core: sysctl's hw.ncpu, the count spawn.sh's load gate starts from, else the cpu<n> lines of Linux's /proc/stat, else 15; never load_line, whose cap shuts run-slot-2 (6 Nov, 06:52Z to 07:03Z: a cap of 1 held every clone)
+clone_brake() {
+  local n
+  n=$(sysctl -n hw.ncpu 2>/dev/null | tr -cd 0-9)
+  [ -n "$n" ] || n=$(proc_cores)
+  if [ "${n:-0}" -gt 0 ]; then echo "$n"; else echo 15; fi
+}
 # dispatcher, 18 Oct: a test, type check (from the checkout's root), lint or format check runs on the runner host, taking no slot here, once the quick
 # lane has passed on it: a run quick_kind sends to the quick, commit or clone lane stays on this machine. ci.sh exec
 # sends the working tree, tracked edits and untracked source alike, and gives back the command's output and exit code; anything else (a browser,
@@ -1424,6 +1440,8 @@ box_fits() {
   # RUN_SLOT_HERE=1, in run-slot's environment or as an env word of the command, keeps the run on this Mac (builder, 19 Oct: a Mac rerun of a red seen only on the box)
   [ -n "${RUN_SLOT_HERE:-}" ] && return 1
   for a in "$@"; do case "$a" in RUN_SLOT_HERE=?*) return 1 ;; esac; done
+  # the merge train holds the merge lock on a 10-minute budget, which the box's install, build and migration per run would put at risk (builder, PG-3838)
+  [ "$WHO" = ops-merge-train ] && return 1
   # the box gets no PLAYGROUND_REPO, so a run from the factory's main checkout stays here, where test:file's refusal of a relative path there reads it (PG-2368)
   if [ -n "${PLAYGROUND_REPO:-}" ]; then
     local repo dir
@@ -1437,9 +1455,9 @@ box_fits() {
     break
   done
   case "$first" in bun|bunx) ;; *) return 1 ;; esac
-  # a build's output is this Mac's dist, so a build stays here (worker-firm-keel, 19 Oct)
-  printf '%s' "$line" | grep -qE ' (test|run test|test:file|check-types|run check-types|lint|run lint|test:skills|run test:skills|format:check|run format:check)( |$)' || return 1
-  if printf '%s' "$line" | grep -qE ' (check-types|run check-types)( |$)'; then
+  # a build's output is this Mac's dist, so a build stays here (worker-firm-keel, 19 Oct); the tests' type check gives back only its output and exit code (PG-3838)
+  printf '%s' "$line" | grep -qE ' (test|run test|test:file|check-types|run check-types|check-types:tests|run check-types:tests|lint|run lint|test:skills|run test:skills|format:check|run format:check)( |$)' || return 1
+  if printf '%s' "$line" | grep -qE ' (check-types|run check-types)(:tests)?( |$)'; then
     local d p
     d=$(box_dir "$@")
     # a type check goes only from a checkout's root: one from a subfolder (--cwd=<wt>/web/next) reads the other workspaces' dist, which the box lacks (worker-firm-keel, 19 Oct: 332 false errors)
@@ -1456,6 +1474,29 @@ box_fits() {
       *verify*|*e2e*|*install*|*shadcn*|*playwright*|agent-browser|--watch|dev|dev:*|*docker*) return 1 ;;
     esac
   done
+}
+# a run box_fits takes goes to the box unless the box's 1-minute load a core is higher than this machine's (an unread box still goes, and ci.sh's 255 brings it back); check-types:tests, which runs in seconds here while the box pays an install, a build and a migration first, goes only while this machine's load a core is BOX_FLOOR or more and the box's is lower by BOX_MARGIN or more (builder, 16 Dec, PG-3838)
+BOX_FLOOR=0.75 BOX_MARGIN=0.25
+# whether the box takes the run by the rule above, putting both readings in BOX_WHY (`box=<load1>/<cores> here=<load1>/<cores>`, the box unread when it does not answer or check-types:tests is under the floor); one ssh call, ci.sh load
+box_wins() {
+  local here there="" n floor="" night night_machine night_until
+  # an eval night Ops reserves the box for in model-night.json keeps every run here (packages/scripts/src/model-night/flag.ts, PG-3921)
+  if [ -e "$OPS/model-night.json" ] && night=$("$BUN" --no-env-file "$(checkout_root)/packages/scripts/src/model-night/flag.ts" "$OPS/model-night.json" "${RUNNER_HOST:-$(cat "$OPS/runner-host/ip" 2> /dev/null)}" < /dev/null); then
+    read -r night_machine night_until _ <<< "$night"
+    BOX_WHY="reserved=$night_machine until=$night_until"
+    return 1
+  fi
+  case " $* " in *" check-types:tests "*) floor=1 ;; esac
+  n=$(clone_brake)
+  here=$(loadavg | awk '{print $2}')
+  if [ -z "$floor" ] || awk -v h="$here" -v n="$n" -v f="$BOX_FLOOR" 'BEGIN { exit !(h / n >= f) }'; then
+    there=$(bash "$OPS/runner-host/ci.sh" load 2>/dev/null)
+    [[ "$there" =~ ^[0-9.]+\ [1-9][0-9]*$ ]] || there=""
+  fi
+  BOX_WHY="box=unread here=$here/$n"
+  [ -n "$there" ] || { [ -z "$floor" ]; return; }
+  BOX_WHY="box=${there% *}/${there#* } here=$here/$n"
+  awk -v b="${there% *}" -v c="${there#* }" -v h="$here" -v n="$n" -v m="${floor:+$BOX_MARGIN}" 'BEGIN { exit !(m == "" ? b / c <= h / n : b / c + m <= h / n) }'
 }
 BIG_SET=100
 # whether $1 names a set of BIG_SET files or more
@@ -1475,7 +1516,7 @@ if [ -z "$KIND_ONLY$CAN_TAKE$MODEL_BOUND" ] && [ -n "${RUN_SLOT_HELD:-}" ] && ne
   exec "$@" 3<&-
 fi
 # runner-host/slot-off keeps run-slot's runs here and leaves the box to Checks (ops, 20 Oct: 19 one-file runs queued ahead of 3 gate suites on its 2 slots)
-if [ -z "$KIND_ONLY" ] && [ -z "$CAN_TAKE" ] && [ -z "$MODEL_BOUND" ] && [ -x "$OPS/runner-host/ci.sh" ] && ! switch_on runner-host/off && ! switch_on runner-host/slot-off && box_fits "$@" && [ -z "$(quick_kind "$@")" ]; then
+if [ -z "$KIND_ONLY" ] && [ -z "$CAN_TAKE" ] && [ -z "$MODEL_BOUND" ] && [ -x "$OPS/runner-host/ci.sh" ] && ! switch_on runner-host/off && ! switch_on runner-host/slot-off && box_fits "$@" && [ -z "$(quick_kind "$@")" ] && { box_wins "$@" || { echo "$(date -u +%FT%TZ) here $WHO $(box_dir "$@") $BOX_WHY $*" >> "$OPS/runner-host/runs.log"; false; }; }; then
   BOXDIR=$(box_dir "$@")
   # the box runs BOXDIR's checkout, so a path in another one would run in the wrong tree there and go red as "Script not found" (9jhtsd, 24 Oct)
   checkout_of() {
@@ -1494,7 +1535,7 @@ if [ -z "$KIND_ONLY" ] && [ -z "$CAN_TAKE" ] && [ -z "$MODEL_BOUND" ] && [ -x "$
     fi
   done
   echo "run-slot.sh: $WHO runs this on the runner host, with no slot here" >&2
-  echo "$(date -u +%FT%TZ) start $WHO $BOXDIR $*" >> "$OPS/runner-host/runs.log"
+  echo "$(date -u +%FT%TZ) start $WHO $BOXDIR $BOX_WHY $*" >> "$OPS/runner-host/runs.log"
   bash "$OPS/runner-host/ci.sh" exec "$BOXDIR" -- "$@"
   rc=$?
   echo "$(date -u +%FT%TZ) end $WHO rc=$rc" >> "$OPS/runner-host/runs.log"
@@ -1632,13 +1673,6 @@ CLONE_GAP=180
 CLONE_MARGIN=4
 # a clone that has waited this long passes the big-run hold, so back-to-back big runs cannot starve the lane (issue 1317, 7 Nov 10:24 to 11:55Z: about 11 clones asked and none started while a big run held a slot); 10 minutes is past a cold install's 353 s (issue 1344)
 CLONE_WAIT_MAX=${RUN_SLOT_CLONE_WAIT_MAX:-600}
-# the clones' brake, the owner's load rule of 5 Nov (load5 under 15, the owner's Mac's core count), one per core: sysctl's hw.ncpu, the count spawn.sh's load gate starts from, else the cpu<n> lines of Linux's /proc/stat, else 15; never load_line, whose cap shuts run-slot-2 (6 Nov, 06:52Z to 07:03Z: a cap of 1 held every clone)
-clone_brake() {
-  local n
-  n=$(sysctl -n hw.ncpu 2>/dev/null | tr -cd 0-9)
-  [ -n "$n" ] || n=$(proc_cores)
-  if [ "${n:-0}" -gt 0 ]; then echo "$n"; else echo 15; fi
-}
 
 # Waiters take slots oldest first (builder, 12 Oct: a request queued at 13:28Z lost three slots in a row to later ones): each waiter leaves a
 # ticket, run-slot.waiters/<ns>-<pid>-<who>, and only the oldest ticket whose pid is alive, with no newer process on it (reused), may take a slot; a ticket goes once its slot is taken
@@ -1803,6 +1837,10 @@ reread() {
 REF="$OPS/.run-slot-ref-$$"
 # whether this script was written since the last look, a replaced copy included, by its mtime; a copy that kept an older mtime waits for the next look's reread
 self_changed() { ! [ "$SELF" -ot "$REF" ]; }
+# the extensions' policy.json, which holds slots.playgroundRuns, and whether it was written since pg_cap's own mark, taken right before each read, so a write the read missed is no older than the mark and the next look reads the cap again (issue 3653: a cap read once as a run joined missed every waiter already queued)
+POLICY="$PDATA/extensions/policy.json"
+CAP_REF="$OPS/.run-slot-cap-$$"
+policy_changed() { [ -e "$POLICY" ] && ! [ "$POLICY" -ot "$CAP_REF" ]; }
 # SIG: each run-slot entry of the ops folder and the queue by name, with the line of each holder and of the switches whose line counts, each peer's holder
 # lines, and a mark for each holder's or ticket's pid that has ended, since a killed run leaves its line; the runs log, the lanes' and gauges' caches,
 # run-slot.next (the oldest waiter's own write), this script and the switches' history stay out
@@ -1827,7 +1865,7 @@ cheap_sig() {
   windows_sig
   SIG="$SIG$WSIG"
   # a look mark whose pid has ended is swept here, since the waiter it belonged to was killed past its trap and free() never ran
-  for f in "$OPS"/.run-slot-ref-*; do [ -e "$f" ] || continue; p=${f##*-}; case "$p" in '' | *[!0-9]*) continue ;; esac; [ "$p" = "$$" ] && continue; alive "$p" || rm -f "$f"; done
+  for f in "$OPS"/.run-slot-ref-* "$OPS"/.run-slot-cap-*; do [ -e "$f" ] || continue; p=${f##*-}; case "$p" in '' | *[!0-9]*) continue ;; esac; [ "$p" = "$$" ] && continue; alive "$p" || rm -f "$f"; done
 }
 # the load's line, its 1- and 5-minute loads in whole numbers, which a waiter at the head looks again on (two processes, so only the head's polls read it)
 cheap_load() { local l; l=$(loadavg); set -- $l; LOAD="${2%%.*} ${3%%.*}"; }
@@ -1895,6 +1933,7 @@ gate_sig() { G=shut; lanes_open && G=open; switch_on run-slot.single && ! lifted
 cheap_idle() {
   local a pid l=
   self_changed && return 1
+  policy_changed && return 1
   a=("$QUEUE"/*)
   if [ -e "${a[0]}" ]; then pid=${a[0]##*/}; pid=${pid#*-}; pid=${pid%%-*}; alive "$pid" || return 1; fi
   cheap_sig $PEERS
@@ -2038,6 +2077,7 @@ free() {
   [ -n "$TICKET" ] && rm -f "$TICKET"
   [ -n "$CLONE_TICKET" ] && rm -f "$CLONE_TICKET"
   [ -e "$REF" ] && rm -f "$REF"
+  [ -e "$CAP_REF" ] && rm -f "$CAP_REF"
   [ -n "${MEM_TOLD:-}" ] && rm -f "$MEM_TOLD-suite" "$MEM_TOLD-clone" "$MEM_TOLD-idle" "$MEM_TOLD-swap" "$MEM_TOLD-busy"
 }
 trap 'free' EXIT
@@ -2482,6 +2522,13 @@ unit_fits() {
   held_for "$m" "${6:-}" "${7:-0}" h "${8:-}"
   fits "$h" "$2" $((c - m)) && org_lane "$1" "$c" "$3" && pg_lane "$4"
 }
+# sets PG_CAP to slots.playgroundRuns, keeping the cap it holds, else 2, when the reader cannot answer; a run that can wait marks first, so policy_changed finds a write that lands after the read, and a read subcommand (CAN_TAKE), which never waits, leaves no mark for free() to remove (issue 2852's head cost)
+pg_cap() {
+  local n
+  [ -n "$CAN_TAKE" ] || : > "$CAP_REF" 2>/dev/null
+  n=$(setting slots.playgroundRuns 2>/dev/null)
+  case "$n" in [1-4]) PG_CAP=$n ;; *) case "${PG_CAP-}" in [1-4]) ;; *) PG_CAP=2 ;; esac ;; esac
+}
 # whether a run for $1 stays within the Playground cap, slots.playgroundRuns (PG_CAP): a run outside it (OUTSIDE, a waiter's from its ticket), room's count, which spawn.sh's slots gate reads for any session's start, and the dashboard's build and the merge train pass, and a Playground run only while fewer than PG_CAP Playground runs hold run-slot to run-slot-4 (issue 3621: checkers' runs outside their lead's turn took load5 to 13.4)
 pg_lane() {
   [ -z "$OUTSIDE$ROOM_ONLY" ] || return 0
@@ -2555,13 +2602,6 @@ may_reserve() {
 }
 
 # Linux's readings, from /proc's text where macOS's commands do not read (spawn.sh's and packages/scripts/src/ops-machine/readings.ts's sources), each nothing when it does not read, never 0; builtins alone but proc_idle's and proc_swapins' one sleep, the second also proc_disk_rate's window.
-# PROC is the folder that text comes from: PLAYGROUND_PROC under the test sandbox's marker alone (TEST_SANDBOX_HOME), where a test points it at recorded text, so a session that sets it cannot feed the lanes a reading; else /proc. SYS stands for /sys beside it: that folder's sys folder, else /sys.
-PROC=/proc SYS=/sys
-[ -n "${TEST_SANDBOX_HOME:-}" ] && [ -n "${PLAYGROUND_PROC:-}" ] && PROC=$PLAYGROUND_PROC SYS=$PLAYGROUND_PROC/sys
-# /proc/loadavg's three loads in sysctl's `{ <1m> <5m> <15m> }`
-proc_loadavg() { local a b c; read -r a b c _ 2>/dev/null < "$PROC/loadavg" && [ -n "$c" ] && echo "{ $a $b $c }"; }
-# /proc/stat's cpu<n> lines, one per core
-proc_cores() { local k n=0; while read -r k _; do case $k in cpu[0-9]*) n=$((n + 1)) ;; esac; done 2>/dev/null < "$PROC/stat"; [ "$n" -gt 0 ] && echo "$n"; }
 # /proc/stat's cpu line as `<idle and iowait> <all eight busy and idle fields>` (guest time is counted in user already)
 proc_cpu() {
   local k u n s i w q sq st
@@ -2593,8 +2633,6 @@ proc_mem() {
   case "$full" in '' | *[!0-9.]* | .*) return 0 ;; esac
   if [ "${full%%.*}" -ge 10 ]; then LEVEL=4; elif [ "${some%%.*}" -ge 10 ]; then LEVEL=2; else LEVEL=1; fi
 }
-# the load averages as `{ <1m> <5m> <15m> }`: from sysctl, else Linux's /proc/loadavg, else from uptime, since Claude Code's sandbox refuses the sysctl command's name lookup
-loadavg() { sysctl -n vm.loadavg 2>/dev/null || proc_loadavg || LC_ALL=C uptime 2>/dev/null | sed -nE 's/.*load averages?: *([^ ,]+),? +([^ ,]+),? +([^ ,]+).*/{ \1 \2 \3 }/p'; }
 load1() { loadavg | awk '{print int($2)}'; }
 load5() { loadavg | awk '{print int($3)}'; }
 # the swap-ins over vm_stat -c 2 1's one second: its second row under the header, never the first, which counts since boot; nothing when either row is missing
@@ -2924,9 +2962,8 @@ fi
 
 # slots.peers, one folder a line, read once here since held_units runs in a subshell; a reader that cannot answer counts no peer
 PEERS=$(setting slots.peers 2>/dev/null | python3 -I -c 'import json, sys; [print(p) for p in json.load(sys.stdin) if isinstance(p, str)]' 2>/dev/null)
-# slots.playgroundRuns, read once here as PEERS is, and 2 when the reader cannot answer
-PG_CAP=$(setting slots.playgroundRuns 2>/dev/null)
-case "$PG_CAP" in [1-4]) ;; *) PG_CAP=2 ;; esac
+# slots.playgroundRuns, read here as PEERS is, and again on a waiter's look once policy.json changes
+pg_cap
 # read here, in the main shell, so every walk's subshell inherits the window and reads it again only at its turn
 org_window || :
 [ -n "$HEAD_ONLY" ] && { first_waiter; exit 0; }
@@ -3002,6 +3039,7 @@ while :; do
   look_mark
   # the script's stamp is read after the mark, so a copy put in place once it is read is no older than the mark, and the next poll finds it (issue 1414)
   reread
+  ! policy_changed || pg_cap
   # HEAD: first in the queue (any slot); S2: first among waiters that can take run-slot-2, so an older copy at the head cannot idle it
   HEAD=1; S2=1; fw= fw2=
   if [ -n "$TICKET" ] && prio_for "$WHO"; then

@@ -1,6 +1,6 @@
 - ALWAYS: Start it (`bun run dev`) as a process of a herdr pane, or as a background task of an agent session running in one (Bash `run_in_background`), never detached with `( … &)` or `nohup`.
   A detached stack outlives the session that started it with no one watching it, and `bun run dev:stop` is then the one way to end it.
-  A Vibeground's stack is the one a session never starts: the Preview row's Start (`startVibe()` in `api/hono/src/lib/dashboard/vibe.ts`) runs `bun run dev` as the API's own child in a process group of its own, as the same user (so it reads the same Keychain) with the API's environment cut to `HOME`, `PATH` and the user's own, since it reads herdr alone,
+  A Vibeground's stack is the one a session never starts: the Preview tab's Start (`startVibe()` in `api/hono/src/lib/dashboard/vibe.ts`) runs `bun run dev` as the API's own child in a process group of its own, as the same user (so it reads the same Keychain) with the API's environment cut to `HOME`, `PATH` and the user's own, since it reads herdr alone,
   and `PLAYGROUND_DATA_DIR` naming its own data folder, `.turbo/vibe-data`, a clone of the live one's folders, files and symlinks but its archive, bin, debug, dumps and trash, so its settings and store edits stay in the copy.
   The clone is taken once, at Start, so a Vibeground shows the roster and each session's state as they were then.
   Its `.env` starts from the worktree's own `.env.example` with `PLAYGROUND_LIVE_READS=true` and its copy's URL (an `.env` already there waits in `.env.vibe-saved`), its copy is `playground-vibe-<folder>-<hash of its path>-db` on loopback, seeded as the live database's `postgres` user and database,
@@ -10,7 +10,7 @@
   Stop first marks the record as its own and stopping, so a second Stop, from another tab, is refused rather than putting the `.env` back twice and removing the worktree's own; a Stop that fails takes the mark off, so the next can try, and a mark 10 minutes old is a Stop the API never finished (a restart mid-Stop), which the next Stop takes over.
   Stop removes the copy and puts the `.env` back only while the record is still its own, and marks the `.env` put back, so it never goes back twice and a later Start's copy under the same name stays.
   While that record is there, its `/api/health` names its branch (`vibe`, `ownVibe()`), and its pages wear a Vibeground badge with it beside the brand and in the tab's title where Test data's sits, a fixture stack keeping Test data's (`vibeBadge()` in `web/next/src/lib/test-data.ts`), so its real rows never read as the live dashboard's;
-  a branch older than the badge shows it only in the Preview row.
+  a branch older than the badge shows it only in the Preview tab.
   `bun run dev` refuses while this checkout's stack runs (`api/hono/src/bin/dev-running.ts start`, which also writes a fresh checkout's `.env`),
   then builds the workspace packages the API imports when one resolves to nothing, its `dist` lacks a name the API imports from it, or a file under its package's `src` is newer than its `dist` (`packages/scripts/src/verify/prebuild.ts api`), then runs the launcher `api/hono/src/bin/dev.ts` (see the `dev` skill),
   which lives in `api/hono/src/bin` beside the API's other CLIs (`dashboard-ask`, `dashboard-ingest`) rather than in `packages/scripts`, so it can import the API's own modules.
@@ -37,6 +37,7 @@
   Its only database code comes in through `container.ts`: Bun's `SQL` and drizzle's `bun-sql` driver and migrator for the migration, and `provenLocal()` (`api/hono/src/lib/sessions/guard.ts`) for the proof before it.
   Its database is first run's own, by the owner's override: on loopback alone, on a random port, with user and database `postgres` and a random password, read back from `docker inspect` when it reuses the container, and `install.mdx` and `troubleshooting.mdx` say so in plain words.
   A reused container the guard refuses as exposed fails with `exposed: true` in setup's state, so the Database row's button reads Move the database onto this Mac alone, and that click moves it onto loopback (`moveToLoopback()`, `api/hono/src/lib/setup/move.ts`, the roll's move in live.md), dumping the database into the data folder before the proof.
+  A move that fails (`MoveError`) keeps `exposed: true`, so the button stays for the next click.
   How it runs: the launcher skips its database checks (`SETUP_MODE` in `api/hono/src/lib/dev/launch.ts`), but on the live dashboard's checkout it refuses while `docker ps -a` lists its database where startLocal cannot reuse it, naming it so `POSTGRES_URL` points back at it.
   That is `unreusedLiveDatabase()`: the unsuffixed `live.container`, or a suffixed one not running, since startLocal reuses only a running one it named, which is how Try again finds its own; `startLocal()` repeats the check, refusing a failed list too, since Docker may come up between the two.
   `GET /api/setup` reads where setup stands (`idle`, `starting` with its step, or `failed` with its words), `GET /api/v1/onboard/checks` serves first run's checks, `{ checks, done }`, with its Database row read from that state and `done` false while there is no database,
@@ -114,7 +115,7 @@
   The invite page sits outside the app's sidebar and its footer menu, so it carries its own Log out (`InviteGate`), the way out of a wrong account.
   A pending message's approve page and an invite request's, which a member makes on Account and Account lists for the owner, take their paths from `approvePath()` and `invitePath()` in `packages/message`.
   Yard's own pages draw in the dashboard's page box (`PAGE_PANE` in `web/next/src/components/shell/page-pane.ts`), one screen tall, so a member's channel there looks as the owner's does in the dashboard.
-  They draw no Inbox aside, so no Preview row, since the pane reads machine stacks whose routes the hosted API never mounts; `tests/web/next/src/lib/local-pages.test.ts` holds `/yard`'s import graph clear of the aside, while the owner's relayed `/dashboard` draws it with its reads through the relay, but for its Preview row's frame and the badge's `/api/health`,
+  They draw no Inbox aside, so no Preview tab, since the pane reads machine stacks whose routes the hosted API never mounts; `tests/web/next/src/lib/local-pages.test.ts` holds `/yard`'s import graph clear of the aside, while the owner's relayed `/dashboard` draws it with its reads through the relay, but for its Preview tab's frame and the badge's `/api/health`,
   which read the hosted API, so no preview shows there and the badge names the hosted build.
   `tests/api/hono/src/hosted.test.ts` holds the mounted routes to the allowlist and the hosted import graph to no local-only package or machine-reading folder.
   Yard's router (`api/hono/src/routers/yard.ts`, its logic in `api/hono/src/lib/yard/`) takes a session or a `yard_` bearer token, on the `member` rung (`yardCaller`), but on the owner rung to make, approve or deny an invite and to make, list or revoke a bot, and on the user rung, which an invitee holds before it joins, to redeem one.
@@ -209,7 +210,8 @@
 - ALWAYS: Read an organisation's own values from `packages/config/src/org.ts`, one zod schema over env with generic defaults: the cluster, none by default (`PLAYGROUND_PEERS`, a comma list of `name=user@host`, each name once in any case, since a peer's password item takes its name lowercased,
   and `PLAYGROUND_PEER_KEY`, an absolute ssh key path or ssh's own default; dashboard.md's System report reads them, and `playground update` moves each peer's clone over them, `peer-sync.ts`),
   the local models the hosted session can switch to, none by default (`PLAYGROUND_LOCAL_MODELS`, a comma list of `label=model-id`, served at `PLAYGROUND_LOCAL_MODEL_URL`, messages.md),
-  the daily ledger card's title prefix (`PLAYGROUND_LEDGER_TITLE`, Firefighting, asks.md), the owner (`PLAYGROUND_OWNER_NAME`, Owner) and the work queue,
+  the daily ledger card's title prefix (`PLAYGROUND_LEDGER_TITLE`, Firefighting, asks.md), the owner (`PLAYGROUND_OWNER_NAME`, Owner), the org's own work among stored sessions, none by default (`PLAYGROUND_ORG_NAMES` and `PLAYGROUND_ORG_PRODUCTS`, each one JavaScript regex with `\b` for a word boundary,
+  which `orgSession()` in `packages/config/src/org-sessions.ts` matches for a pass that sends stored sessions to a model or a file) and the work queue,
   off by default (`WORK_GITHUB_ORG`, a GitHub login or none, and `WORK_LABEL`, Work; dashboard.md).
   The owner's name is the prefix Next up ranks second (roster.md).
   The API reads the config once as it starts (`api/hono/src/lib/org.ts`).

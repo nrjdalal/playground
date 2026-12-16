@@ -149,6 +149,9 @@ function heldBy(at, remote, timeout = 5000) {
   ];
 }
 
+// packages/scripts/src/local-model/state.ts
+var PORTS = [8000, 8001];
+
 // node_modules/.bun/zod@4.6.7/node_modules/zod/v4/core/util.js
 function getEnumValues(entries) {
   const numericValues = Object.values(entries).filter((v) => typeof v === "number");
@@ -5235,12 +5238,13 @@ var HARNESSES = [
 ];
 var readPin = (text) => {
   const words = text.trim().split(/\s+/);
+  const port = words.length === 3 && words[1] === "local" && /^\d+$/.test(words[2]) ? Number(words.pop()) : undefined;
   const [harnessId, backend] = words.length === 1 ? ["claude-code", words[0]] : words;
   if (words.length > 2)
     return null;
   const harness = HARNESSES.find((h) => h.id === harnessId);
   const found = harness?.backends.find((b) => b === backend);
-  return harness && found ? { backend: found, harness: harness.id } : null;
+  return harness && found ? { backend: found, harness: harness.id, ...port !== undefined && { port } } : null;
 };
 
 // packages/settings/src/rules.ts
@@ -7870,8 +7874,8 @@ function heldGlob(cmd, first, env) {
   return globRun({ ...cmd, words: cmd.words.map((w) => w === first ? word : w) }, word, env, true);
 }
 var GLOB_PATTERN = /[*?]|\[[^\]]*\]/;
-var shellGlob = (part) => new Bun.Glob(part.replace(/^!/, "\\!").replace(BRACKET, (bracket) => bracket.slice(1, -1).replace(/\[:([a-z]+):\]/g, (_, name) => POSIX_CLASSES[name] ?? " -~").replace(/\[([=.])(.)\1\]/g, "$2").replace(/^/, "[").concat("]")));
-var BRACKET = /\[[!^]?\]?(?:\[:[a-z]+:\]|\[([=.]).\1\]|[^\]])*\]/g;
+var shellGlob = (part) => new Bun.Glob(part.replace(/^!/, "\\!").replace(BRACKET, (bracket) => [...bracket.matchAll(/\[:(\w+):\]/g)].some(([, name]) => !POSIX_CLASSES[name]) || /\[([=.])[^\]]{2,}?\1\]/.test(bracket) ? "?" : bracket.slice(1, -1).replace(/\[:(\w+):\]/g, (_, name) => POSIX_CLASSES[name]).replace(/\[([=.])(.)\1\]/g, "$2").replace(/^/, "[").concat("]")));
+var BRACKET = /\[[!^]?\]?(?:\[:\w+:\]|\[([=.])(?:.|[^\]]+?)\1\]|[^\]])*\]/g;
 var POSIX_CLASSES = {
   alnum: "0-9A-Za-z",
   alpha: "A-Za-z",
@@ -9737,7 +9741,8 @@ async function onGlm(raw, environment = process.env) {
   const base = environment.ANTHROPIC_BASE_URL ?? "";
   if (/(?:^|\/\/|\.)api\.z\.ai(?:[:/]|$)/.test(base))
     return true;
-  if (/^https?:\/\/(?:127\.0\.0\.1|localhost):8000(?:\/|$)/.test(base))
+  const local = /^https?:\/\/(?:127\.0\.0\.1|localhost):(\d+)(?:\/|$)/.exec(base)?.[1];
+  if (local && [PORTS[0], ...PORTS.map((port) => port + 1e4)].includes(Number(local)))
     return true;
   const id = sessionOf(raw);
   if (typeof id !== "string")

@@ -20,6 +20,7 @@ import {
   GRACE_MS,
   interruptedAfter,
   leadName,
+  localBusyOn,
   liveSessions,
   lostTurn,
   opsDirOf,
@@ -913,5 +914,55 @@ describe("a stuck or quiet session (PG-2184)", () => {
       if (before === undefined) delete process.env.PLAYGROUND_DATA_DIR
       else process.env.PLAYGROUND_DATA_DIR = before
     }
+  })
+})
+
+// #3904: a session on the peer's model through the tunnel reads busy on its own port's /metrics, never this machine's
+describe("localBusyOn", () => {
+  const BUSY = "vllm:num_requests_running 1\n"
+  const asked = (busyAt: string | undefined) => {
+    const urls: (string | undefined)[] = []
+    const metrics = async (url?: string) => (urls.push(url), url === busyAt ? BUSY : null)
+    return { metrics, urls }
+  }
+
+  test("a pin on a tunnel port reads that port's /metrics", async () => {
+    const { metrics, urls } = asked("http://127.0.0.1:18001")
+    expect(await localBusyOn("claude-code local 18001\n", metrics)).toBe(true)
+    expect(urls).toEqual(["http://127.0.0.1:18001"])
+  })
+
+  test("a pin with no port reads this machine's server, the reader's default", async () => {
+    const { metrics, urls } = asked(undefined)
+    expect(await localBusyOn("claude-code local\n", metrics)).toBe(true)
+    expect(urls).toEqual([undefined])
+  })
+
+  test("a pin that is not local, or none, reads no /metrics and is not busy", async () => {
+    const { metrics, urls } = asked(undefined)
+    expect(await localBusyOn("claude-code glm\n", metrics)).toBe(false)
+    expect(await localBusyOn("", metrics)).toBe(false)
+    expect(urls).toEqual([])
+  })
+
+  // PG-3921: while Ops' model-night.json holds the peer, spawn.sh resumes a tunnel-pinned session on this machine's 8000, so its busy read follows it there
+  test("a pin on a tunnel port reads this machine's server while an eval night holds the peer, and its own port outside one", async () => {
+    const night = asked(undefined)
+    expect(await localBusyOn("claude-code local 18001\n", night.metrics, async () => true)).toBe(
+      true,
+    )
+    expect(night.urls).toEqual([undefined])
+    const day = asked("http://127.0.0.1:18001")
+    expect(await localBusyOn("claude-code local 18001\n", day.metrics, async () => false)).toBe(
+      true,
+    )
+    expect(day.urls).toEqual(["http://127.0.0.1:18001"])
+  })
+
+  test("a pin with no port reads the flag not at all", async () => {
+    let read = 0
+    const { metrics } = asked(undefined)
+    expect(await localBusyOn("claude-code local\n", metrics, async () => (read++, true))).toBe(true)
+    expect(read).toBe(0)
   })
 })

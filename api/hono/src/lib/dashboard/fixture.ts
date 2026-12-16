@@ -306,7 +306,7 @@ export const fixtureSchema = z.object({
     .optional(),
   // The owner's made-up open pull requests in the work org, as the work queue's search answers them (lib/dashboard/work-queue.ts); a stack shows them once WORK_GITHUB_ORG is set.
   work: z.array(json).optional(),
-  // The made-up worktrees the Inbox's Preview row lists (lib/dashboard/stacks.ts), each its stack's URL while it runs, `$WEB` naming this stack's own web URL so its link opens in a tab, else null.
+  // The made-up worktrees the Inbox's Preview tab lists (lib/dashboard/stacks.ts), each its stack's URL while it runs, `$WEB` naming this stack's own web URL so its link opens in a tab, else null.
   worktrees: z
     .array(
       z.object({

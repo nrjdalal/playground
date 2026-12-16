@@ -116,7 +116,7 @@ const CodeLinksContext = createContext<{
   scoped: ReadonlyMap<string, ReadonlyMap<string, string>>
 } | null>(null)
 
-// A link to an Inbox card opens it the way a sidebar row's does, its shelf first when it waits on a shut one.
+// A link to an Inbox card opens it the way a sidebar row's does, showing its tab first when another tab shows.
 const openCard = (anchor: string) => (event: MouseEvent) => {
   event.preventDefault()
   targetNeedsYou(anchor.slice(needsYouAnchor("").length))
@@ -260,21 +260,30 @@ const diffLine = (line: string) =>
     ? null
     : { text: line.slice(1), variant: line[0] === "+" ? ("added" as const) : ("removed" as const) }
 
-// A drawing's widest line in em, measured in its own font with pretext once the fonts load; null until then, and off the card.
+// Measures a drawing's widest line in em, in its own font with pretext once the fonts load, and returns the cleanup that drops the measure; an unmounted drawing, or one whose family reads empty, is not measured, since pretext throws on a font with no family.
+export function measureWidestEm(el: Element, code: string, setEm: (em: number) => void) {
+  let live = true
+  void document.fonts.ready.then(() => {
+    if (!live) return
+    const family = getComputedStyle(el).fontFamily
+    if (!family) return
+    const width = measureNaturalWidth(
+      prepare(code, `${MEASURE_PX}px ${family}`, { whiteSpace: "pre-wrap" }),
+    )
+    setEm(width / MEASURE_PX)
+  })
+  return () => {
+    live = false
+  }
+}
+
+// A drawing's widest line in em; null until the fonts load, and off the card.
 function useWidestEm(code: string, drawing: boolean, pre: RefObject<HTMLPreElement | null>) {
   const [em, setEm] = useState<number | null>(null)
   useEffect(() => {
     const el = pre.current
     if (!drawing || !el) return
-    let live = true
-    void document.fonts.ready.then(() => {
-      const font = `${MEASURE_PX}px ${getComputedStyle(el).fontFamily}`
-      const width = measureNaturalWidth(prepare(code, font, { whiteSpace: "pre-wrap" }))
-      if (live) setEm(width / MEASURE_PX)
-    })
-    return () => {
-      live = false
-    }
+    return measureWidestEm(el, code, setEm)
   }, [code, drawing, pre])
   return em
 }
@@ -348,8 +357,8 @@ function FencedCode({
   )
 }
 
-// A linked word in code keeps the block's own colour and font, so a drawing still reads as one, and shows an underline on hover alone; its Hint names where it goes, a card by its title and a page by its URL, on hover and on focus alike.
-const CODE_LINK = "hover:underline"
+// A linked word in code keeps the text's own colour and font with a faint underline at rest, solid on hover, so a drawing's columns stay as written and its links show with no colour, the underline important over the Inbox shelf's no-underline; its Hint names where it goes, a card by its title and a page by its URL, on hover and on focus alike.
+const CODE_LINK = "underline! decoration-muted-foreground/40 hover:decoration-current"
 
 function CodeLinks({ parts }: { parts: ReturnType<typeof codeLinkParts> }) {
   const cardOf = use(InboxRefsContext)

@@ -22,7 +22,8 @@ In chat the picture is a fenced block, since a table or a list of three or more 
 | A UI change in motion                                                      | its before and after video as a gif pair in one group                   |
 | A UI not yet built, or a demo                                              | an HTML page                                                            |
 | A PDF                                                                      | the PDF itself, attached                                                |
-| A job of several steps                                                     | a `progress` block of bars at the card's width, edited as steps land    |
+| One job of several steps                                                   | a `progress` block of bars at the card's width, edited as steps land    |
+| A live status of many items                                                | the PR board's code block: group rows, a row per item, notes, a legend  |
 | A few steps and where each stands                                          | a `ui` block's steps list, drawn from a fixed catalog                   |
 | Something to look at, with no answer                                       | an update with text and files, read-only                                |
 | A plain update, or a ship or schema decision                               | its fields alone, under a plain title                                   |
@@ -41,6 +42,7 @@ An edit that changes an update you marked Done brings it back to your list unrea
 A card that offers to start a new Claude session, or to resume one, first checks that start with `spawn.sh --check` and states the result, a pass or the gate's refusal line, so the card shows whether that start would pass when the card was written.
 
 An ask or an update about the factory's own work carries `scope: "factory"`, so it can reach you on WhatsApp too; any other card stays in the Inbox.
+A card held for a later start carries `planned: true`, so it waits on the Planned shelf; its poster clears it with `playground ask start <id|#iN>` when it is due, leaving the shelf and staying open (the field is in asks.md's ask shape).
 
 ## The card it writes for
 
@@ -66,6 +68,8 @@ A whole patch can ride along as a file: a `.diff` or `.patch` attachment (`git d
 - No drawing on a card runs past 72 columns, and several items read as one compact table.
 - An item from any session reads like one from any other.
 - Every clock time on a card reads in your own time zone, the `clock.ownerZone` setting, and names it ("9:30 pm UTC").
+- A card reaches you only for what you decide, send or come back to, and its first choice is the recommended one, with a tip on why.
+- A reply in chat holds one emoji or none, its picture included.
 
 ## Where it fits
 

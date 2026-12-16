@@ -130,7 +130,7 @@ async function input(name, kind, deadline = DEADLINE) {
 // scripts/hooks/no-roster-write.ts
 import { realpathSync as realpathSync2 } from "fs";
 import { homedir as homedir3 } from "os";
-import { basename as basename2, dirname as dirname2, resolve as resolve4 } from "path";
+import { basename as basename2, dirname as dirname2, posix, resolve as resolve4 } from "path";
 
 // scripts/hooks/shell.ts
 import { AsyncLocalStorage } from "async_hooks";
@@ -2487,8 +2487,9 @@ function heldGlob(cmd, first, env) {
   return globRun({ ...cmd, words: cmd.words.map((w) => w === first ? word : w) }, word, env, true);
 }
 var GLOB_PATTERN = /[*?]|\[[^\]]*\]/;
-var shellGlob = (part) => new Bun.Glob(part.replace(/^!/, "\\!").replace(BRACKET, (bracket) => bracket.slice(1, -1).replace(/\[:([a-z]+):\]/g, (_, name) => POSIX_CLASSES[name] ?? " -~").replace(/\[([=.])(.)\1\]/g, "$2").replace(/^/, "[").concat("]")));
-var BRACKET = /\[[!^]?\]?(?:\[:[a-z]+:\]|\[([=.]).\1\]|[^\]])*\]/g;
+var shellGlob = (part) => new Bun.Glob(part.replace(/^!/, "\\!").replace(BRACKET, (bracket) => [...bracket.matchAll(/\[:(\w+):\]/g)].some(([, name]) => !POSIX_CLASSES[name]) || /\[([=.])[^\]]{2,}?\1\]/.test(bracket) ? "?" : bracket.slice(1, -1).replace(/\[:(\w+):\]/g, (_, name) => POSIX_CLASSES[name]).replace(/\[([=.])(.)\1\]/g, "$2").replace(/^/, "[").concat("]")));
+var BRACKET = /\[[!^]?\]?(?:\[:\w+:\]|\[([=.])(?:.|[^\]]+?)\1\]|[^\]])*\]/g;
+var lowerGlob = (pattern) => pattern.replace(BRACKET, (bracket) => bracket === bracket.toLowerCase() ? bracket : "?").toLowerCase();
 var POSIX_CLASSES = {
   alnum: "0-9A-Za-z",
   alpha: "A-Za-z",
@@ -4259,12 +4260,12 @@ var GUARDED = [
   {
     file: "roster.json",
     noun: "the roster",
-    refuse: (what) => `no-roster-write hook refuses ${what}: the live roster changes only through scripts/roster.ts (the roster rule), so every reader sees it whole. Write it with bun scripts/roster.ts set <name> <key>=<value>, and read it with cat, jq or grep.`
+    refuse: (what, fix = "") => `no-roster-write hook refuses ${what}: the live roster changes only through scripts/roster.ts (the roster rule), so every reader sees it whole.${fix} Write it with bun scripts/roster.ts set <name> <key>=<value>, and read it with cat, jq or grep.`
   },
   {
     file: "ops/tick/unused-approvals.jsonl",
     noun: "the approvals log",
-    refuse: (what) => `no-roster-write hook refuses ${what}: the unused-space approvals log changes only through playground rm --approve, run by the Ops lead or a dispatcher, so each line names who approved it and nightly-clean removes only what they approved. Approve with playground rm --approve <id> <path> [--peer <machine>] [--keep], and read it with cat, jq or grep.`
+    refuse: (what, fix = "") => `no-roster-write hook refuses ${what}: the unused-space approvals log changes only through playground rm --approve, run by the Ops lead or a dispatcher, so each line names who approved it and nightly-clean removes only what they approved.${fix} Approve with playground rm --approve <id> <path> [--peer <machine>] [--keep], and read it with cat, jq or grep.`
   }
 ];
 var escape = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -4371,13 +4372,13 @@ var targetsOf = (environment, file) => {
   } catch {}
   return [...new Set([data, real].map((d) => resolve4(d, file).toLowerCase()))];
 };
-var segments = (path) => resolve4(path).toLowerCase().split("/").filter(Boolean);
+var segments = (path) => lowerGlob(resolve4(path)).split("/").filter(Boolean);
 var isRoster = (path, targets, glob = false) => targets.some((target) => {
   const p = segments(path);
   const t = segments(target);
   if (p.length !== t.length)
     return glob && p.some((s) => s.includes("**"));
-  return p.every((s, i) => glob ? new Bun.Glob(s).match(t[i]) : s === t[i]);
+  return p.every((s, i) => glob ? shellGlob(s).match(t[i]) : s === t[i]);
 });
 var namesRoster = (text, targets, file) => {
   const plain = text.replace(/["'\\]/g, "").toLowerCase();
@@ -4449,6 +4450,37 @@ var tailOf = (source) => {
     return rest.slice(rest.lastIndexOf(")") + 1);
   return rest.replace(/^(?:\w+|[-@*#?$!])/, "");
 };
+var afterUnread = (value) => {
+  const kept = value.replace(new RegExp(`[${UNKNOWN}${READ}]+$`), "");
+  const at = Math.max(kept.lastIndexOf(UNKNOWN), kept.lastIndexOf(READ));
+  if (at < 0)
+    return [];
+  const after = lowerGlob(kept.slice(at + 1));
+  return (braceWords(after) ?? [after]).map((text) => text ? posix.normalize(text) : text);
+};
+var unreadExpansionOf = (source, at) => {
+  const text = source.replace(/["'\\]/g, "");
+  const found = [
+    ...text.matchAll(/\$(?:\{#?(\w+)[^}]*\}|\((?:[^()]|\([^()]*\))*\)|(\w+)|[-@*#?$!])|`[^`]*`/g)
+  ];
+  let end = text.length;
+  for (const m of [...found].reverse())
+    if (m.index + m[0].length === end)
+      end = m.index;
+    else
+      break;
+  if (end === 0)
+    end = text.length;
+  for (const m of found.reverse()) {
+    if (m.index >= end)
+      continue;
+    const name = m[1] ?? m[2];
+    const held = name ? at.vars.get(name) : undefined;
+    if (held && !marked(held.value))
+      continue;
+    return name ? `$${name}` : m[0];
+  }
+};
 var SEDS = new Set(["sed"]);
 var FINDS = new Set(["find"]);
 var FIND_EXECS = new Set(["-exec", "-execdir", "-ok", "-okdir"]);
@@ -4514,9 +4546,20 @@ async function judgeBash(command, cwd, environment, { file, noun, refuse }) {
     }
     return lexed.commands.some((c) => c.words.some((w) => w.value === "read")) && unseenHolds(at) || inOwnFolder(at);
   };
+  let fix = "";
+  const endsInFile = (typed) => afterUnread(typed.value).some((after) => {
+    const name = after.slice(after.lastIndexOf("/") + 1);
+    return typed.glob ? shellGlob(name).match(base) : name === base;
+  });
   const writes = (typed, at, position = false) => {
+    fix = "";
     const paths = pathsOf(typed, at);
     if (!paths) {
+      if (position && endsInFile(typed)) {
+        const name = unreadExpansionOf(typed.source ?? typed.raw ?? "", at) ?? "the folder before it";
+        fix = ` The hook cannot read ${name}, which may hold the data folder: write the path literally, or set it in the same call.`;
+        return true;
+      }
       const tail = tailOf(typed.source ?? typed.raw ?? "").toLowerCase();
       return position && targets.some((t) => t.endsWith(tail)) && builtToward(typed, at);
     }
@@ -4536,7 +4579,7 @@ async function judgeBash(command, cwd, environment, { file, noun, refuse }) {
     const t = segments(target);
     if (glob && p.some((s) => s.includes("**")))
       return true;
-    return p.length <= t.length && p.every((s, i) => glob ? new Bun.Glob(s).match(t[i]) : s === t[i]);
+    return p.length <= t.length && p.every((s, i) => glob ? shellGlob(s).match(t[i]) : s === t[i]);
   });
   const holdsWord = (word, at) => pathsOf(word, at)?.some(({ glob, path }) => holds(path, glob)) ?? false;
   const ownFolder = (word, at) => pathsOf(word, at)?.some(({ path }) => targets.some((target) => segments(path).length === segments(target).length - 1 && holds(path, false))) ?? false;
@@ -4586,7 +4629,7 @@ async function judgeBash(command, cwd, environment, { file, noun, refuse }) {
       const read = readOf(word, at);
       if (!read || read.value.includes("\\"))
         return true;
-      return new Bun.Glob(insensitive ? read.value.toLowerCase() : read.value).match(base);
+      return shellGlob(insensitive ? lowerGlob(read.value) : read.value).match(base);
     });
   };
   const isFind = (cmd) => !!cmd && FINDS.has(toolOf(cmd.words[0]?.value ?? ""));
@@ -4680,7 +4723,7 @@ async function judgeBash(command, cwd, environment, { file, noun, refuse }) {
     const args = parsed.args.map((a) => sharpened(a, at));
     for (const r of cmd.redirects)
       if (r.target && r.op.includes(">") && writes(sharpened(r.target, at), at, true))
-        return refuse(`a redirect onto ${shown(r.target)}`);
+        return refuse(`a redirect onto ${shown(r.target)}`, fix);
     if (!program(name))
       return;
     const tool = toolOf(name);
@@ -4702,7 +4745,7 @@ async function judgeBash(command, cwd, environment, { file, noun, refuse }) {
     if (FINDS.has(tool)) {
       for (const [i, a] of args.entries())
         if (FIND_FILES.has(a.value) && args[i + 1] && writes(args[i + 1], at, true))
-          return refuse(`${tool} ${a.value} onto ${shown(args[i + 1])}`);
+          return refuse(`${tool} ${a.value} onto ${shown(args[i + 1])}`, fix);
       const reached = reaches(args, at);
       if (reached && args.some((a) => a.value === "-delete"))
         return refuse(`${tool} -delete reaching ${noun}`);
@@ -4737,7 +4780,7 @@ async function judgeBash(command, cwd, environment, { file, noun, refuse }) {
     if (PLACERS.has(tool)) {
       const dest = destinationOf(tool, args);
       if (dest && writes(dest, at, true))
-        return refuse(`${tool} onto ${shown(dest)}`);
+        return refuse(`${tool} onto ${shown(dest)}`, fix);
       const into = dest ? pathsOf(dest, at) ?? [] : [];
       const sources = args.filter((a) => a !== dest && !a.value.startsWith("-"));
       if (sources.some((s) => basename2(s.value).toLowerCase() === base) && into.some(({ path }) => isRoster(resolve4(path, base), targets)))
@@ -4755,7 +4798,7 @@ async function judgeBash(command, cwd, environment, { file, noun, refuse }) {
     if (tool === "sort") {
       for (const out of sortOutputs(args))
         if (writes(out, at, true))
-          return refuse(`sort -o onto ${shown(out)}`);
+          return refuse(`sort -o onto ${shown(out)}`, fix);
     }
     if (READERS.has(tool))
       return;
@@ -4768,7 +4811,7 @@ async function judgeBash(command, cwd, environment, { file, noun, refuse }) {
     }
     for (const word of args)
       if ((writer || marked(name) || !unseen.has(word)) && writes(word, at, writer))
-        return refuse(`${tool} on ${shown(word)}`);
+        return refuse(`${tool} on ${shown(word)}`, fix);
   };
   return run(lexed, env, visit, true);
 }

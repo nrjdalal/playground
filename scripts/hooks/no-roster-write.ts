@@ -1,21 +1,25 @@
 // A check for a factory session: refuses an Edit, a Write or a shell write to each file of the data folder's GUARDED, the live roster (roster.json, whose one writer is scripts/roster.ts by the roster rule) and the unused-space approvals log (ops/tick/unused-approvals.jsonl, whose one writer is playground rm --approve), and lets their readers (READERS) run. guards.ts runs it on Bash and no-raw-wa's process on the file tools, so it has no main block of its own. A write position it cannot read, where the call may build it toward the file (builtToward), is refused, failing closed.
 import { realpathSync } from "node:fs"
 import { homedir } from "node:os"
-import { basename, dirname, resolve } from "node:path"
+import { basename, dirname, posix, resolve } from "node:path"
 
 import { dataDirOf } from "../../packages/env/src/data-dir"
 import { eachInput } from "./codex"
 import {
+  braceWords,
   type Command,
   handedWords,
   knownVariables,
   lex,
+  lowerGlob,
   marked,
   outputOf,
   places,
   program,
+  READ,
   run,
   SHELLS,
+  shellGlob,
   stdinOf,
   type Env,
   type Parsed,
@@ -30,21 +34,21 @@ import { heldWord, namings, steadyNames } from "./steady"
 
 type Environment = Record<string, string | undefined>
 
-type Guarded = { file: string; noun: string; refuse: (what: string) => string }
+type Guarded = { file: string; noun: string; refuse: (what: string, fix?: string) => string }
 
 // Each file the hook guards, its path under the data folder, the name a refusal gives it and its refusal, which names its one writer.
 const GUARDED: Guarded[] = [
   {
     file: "roster.json",
     noun: "the roster",
-    refuse: (what) =>
-      `no-roster-write hook refuses ${what}: the live roster changes only through scripts/roster.ts (the roster rule), so every reader sees it whole. Write it with bun scripts/roster.ts set <name> <key>=<value>, and read it with cat, jq or grep.`,
+    refuse: (what, fix = "") =>
+      `no-roster-write hook refuses ${what}: the live roster changes only through scripts/roster.ts (the roster rule), so every reader sees it whole.${fix} Write it with bun scripts/roster.ts set <name> <key>=<value>, and read it with cat, jq or grep.`,
   },
   {
     file: "ops/tick/unused-approvals.jsonl",
     noun: "the approvals log",
-    refuse: (what) =>
-      `no-roster-write hook refuses ${what}: the unused-space approvals log changes only through playground rm --approve, run by the Ops lead or a dispatcher, so each line names who approved it and nightly-clean removes only what they approved. Approve with playground rm --approve <id> <path> [--peer <machine>] [--keep], and read it with cat, jq or grep.`,
+    refuse: (what, fix = "") =>
+      `no-roster-write hook refuses ${what}: the unused-space approvals log changes only through playground rm --approve, run by the Ops lead or a dispatcher, so each line names who approved it and nightly-clean removes only what they approved.${fix} Approve with playground rm --approve <id> <path> [--peer <machine>] [--keep], and read it with cat, jq or grep.`,
   },
 ]
 
@@ -175,7 +179,7 @@ const targetsOf = (environment: Environment, file: string): string[] => {
   return [...new Set([data, real].map((d) => resolve(d, file).toLowerCase()))]
 }
 
-const segments = (path: string) => resolve(path).toLowerCase().split("/").filter(Boolean)
+const segments = (path: string) => lowerGlob(resolve(path)).split("/").filter(Boolean)
 
 // Whether a path, a glob's pattern when glob is set, may be the roster itself.
 const isRoster = (path: string, targets: string[], glob = false) =>
@@ -183,7 +187,7 @@ const isRoster = (path: string, targets: string[], glob = false) =>
     const p = segments(path)
     const t = segments(target)
     if (p.length !== t.length) return glob && p.some((s) => s.includes("**"))
-    return p.every((s, i) => (glob ? new Bun.Glob(s).match(t[i]!) : s === t[i]))
+    return p.every((s, i) => (glob ? shellGlob(s).match(t[i]!) : s === t[i]))
   })
 
 // Whether a call's text names the file, as its path or under .playground or $PLAYGROUND_DATA_DIR, whatever reads it.
@@ -285,6 +289,35 @@ const tailOf = (source: string): string => {
   return rest.replace(/^(?:\w+|[-@*#?$!])/, "")
 }
 
+// The text after a word's last unread part as the shell makes it, in lower case: quotes and escapes gone, a variable the hook reads put in, each brace list's words, and dot segments and doubled slashes resolved; none when the word has no unread part. Unread parts that end the word are passed over, since each may be empty.
+const afterUnread = (value: string): string[] => {
+  const kept = value.replace(new RegExp(`[${UNKNOWN}${READ}]+$`), "")
+  const at = Math.max(kept.lastIndexOf(UNKNOWN), kept.lastIndexOf(READ))
+  if (at < 0) return []
+  const after = lowerGlob(kept.slice(at + 1))
+  return (braceWords(after) ?? [after]).map((text) => (text ? posix.normalize(text) : text))
+}
+
+// The last expansion in a word's source the hook cannot read, as typed: a variable by its name, else the substitution (a backtick one too) or special parameter itself, so a refusal can name it; a variable the line set to text the hook reads is passed over, and so are the expansions that end the word after other text, as afterUnread passes them.
+const unreadExpansionOf = (source: string, at: Env): string | undefined => {
+  const text = source.replace(/["'\\]/g, "")
+  const found = [
+    ...text.matchAll(/\$(?:\{#?(\w+)[^}]*\}|\((?:[^()]|\([^()]*\))*\)|(\w+)|[-@*#?$!])|`[^`]*`/g),
+  ]
+  let end = text.length
+  for (const m of [...found].reverse())
+    if (m.index + m[0].length === end) end = m.index
+    else break
+  if (end === 0) end = text.length
+  for (const m of found.reverse()) {
+    if (m.index >= end) continue
+    const name = m[1] ?? m[2]
+    const held = name ? at.vars.get(name) : undefined
+    if (held && !marked(held.value)) continue
+    return name ? `$${name}` : m[0]
+  }
+}
+
 const SEDS = new Set(["sed"])
 const FINDS = new Set(["find"])
 // find's actions that run a program on each path it reaches, up to a ; or a +, its {} standing for the path
@@ -373,10 +406,25 @@ async function judgeBash(
       inOwnFolder(at)
     )
   }
+  // The fix a refusal of an unread folder before the guarded file's name carries, set by the writes call that refuses
+  let fix = ""
+  // Whether the path after a word's last unread part but those that end it, as the shell makes it, ends in the guarded file's own name, so the unread folder before it may hold the data folder at run time
+  const endsInFile = (typed: Word) =>
+    afterUnread(typed.value).some((after) => {
+      const name = after.slice(after.lastIndexOf("/") + 1)
+      return typed.glob ? shellGlob(name).match(base) : name === base
+    })
   // A word unread in a write position (a redirect's target, a placer's destination, a writer's operand, sort's -o) may write the roster when it may be built toward it (builtToward) and the text after its last expansion may end its path; an unread operand of any other program runs.
   const writes = (typed: Word, at: Env, position = false) => {
+    fix = ""
     const paths = pathsOf(typed, at)
     if (!paths) {
+      if (position && endsInFile(typed)) {
+        const name =
+          unreadExpansionOf(typed.source ?? typed.raw ?? "", at) ?? "the folder before it"
+        fix = ` The hook cannot read ${name}, which may hold the data folder: write the path literally, or set it in the same call.`
+        return true
+      }
       const tail = tailOf(typed.source ?? typed.raw ?? "").toLowerCase()
       return position && targets.some((t) => t.endsWith(tail)) && builtToward(typed, at)
     }
@@ -402,8 +450,7 @@ async function judgeBash(
       const t = segments(target)
       if (glob && p.some((s) => s.includes("**"))) return true
       return (
-        p.length <= t.length &&
-        p.every((s, i) => (glob ? new Bun.Glob(s).match(t[i]!) : s === t[i]))
+        p.length <= t.length && p.every((s, i) => (glob ? shellGlob(s).match(t[i]!) : s === t[i]))
       )
     })
   const holdsWord = (word: Word, at: Env) =>
@@ -468,7 +515,7 @@ async function judgeBash(
     return names.some(({ insensitive, word }) => {
       const read = readOf(word, at)
       if (!read || read.value.includes("\\")) return true
-      return new Bun.Glob(insensitive ? read.value.toLowerCase() : read.value).match(base)
+      return shellGlob(insensitive ? lowerGlob(read.value) : read.value).match(base)
     })
   }
   const isFind = (cmd: Command | undefined) => !!cmd && FINDS.has(toolOf(cmd.words[0]?.value ?? ""))
@@ -608,7 +655,7 @@ async function judgeBash(
     const args = parsed.args.map((a) => sharpened(a, at))
     for (const r of cmd.redirects)
       if (r.target && r.op.includes(">") && writes(sharpened(r.target, at), at, true))
-        return refuse(`a redirect onto ${shown(r.target)}`)
+        return refuse(`a redirect onto ${shown(r.target)}`, fix)
     if (!program(name)) return
     const tool = toolOf(name)
     // a program a pipe feeds as code (`| xargs sh -c 'rm "$0"'`) runs on this one's output, read past the script's own words; unseen output counts only when xargs hands it on
@@ -631,7 +678,7 @@ async function judgeBash(
     if (FINDS.has(tool)) {
       for (const [i, a] of args.entries())
         if (FIND_FILES.has(a.value) && args[i + 1] && writes(args[i + 1]!, at, true))
-          return refuse(`${tool} ${a.value} onto ${shown(args[i + 1]!)}`)
+          return refuse(`${tool} ${a.value} onto ${shown(args[i + 1]!)}`, fix)
       const reached = reaches(args, at)
       if (reached && args.some((a) => a.value === "-delete"))
         return refuse(`${tool} -delete reaching ${noun}`)
@@ -677,7 +724,7 @@ async function judgeBash(
       return refuse(`${tool} code that names ${noun} and holds a write word`)
     if (PLACERS.has(tool)) {
       const dest = destinationOf(tool, args)
-      if (dest && writes(dest, at, true)) return refuse(`${tool} onto ${shown(dest)}`)
+      if (dest && writes(dest, at, true)) return refuse(`${tool} onto ${shown(dest)}`, fix)
       // a file of the guarded file's name placed into its folder lands on it
       const into = dest ? (pathsOf(dest, at) ?? []) : []
       const sources = args.filter((a) => a !== dest && !a.value.startsWith("-"))
@@ -699,7 +746,7 @@ async function judgeBash(
     // sort writes the file its -o names, attached or next, in a cluster (-uo) too, or its --output
     if (tool === "sort")
       for (const out of sortOutputs(args))
-        if (writes(out, at, true)) return refuse(`sort -o onto ${shown(out)}`)
+        if (writes(out, at, true)) return refuse(`sort -o onto ${shown(out)}`, fix)
     if (READERS.has(tool)) return
     const writer = WRITERS.has(tool) || SEDS.has(tool)
     const flag = RECURSIVE.get(tool)
@@ -710,7 +757,7 @@ async function judgeBash(
     // the unseen roster reaches a writer, and a program the hook cannot name, which may be one
     for (const word of args)
       if ((writer || marked(name) || !unseen.has(word)) && writes(word, at, writer))
-        return refuse(`${tool} on ${shown(word)}`)
+        return refuse(`${tool} on ${shown(word)}`, fix)
   }
   return run(lexed, env, visit, true)
 }

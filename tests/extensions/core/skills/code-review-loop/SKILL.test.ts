@@ -401,7 +401,7 @@ describe("code-review-loop's round 1 greps each changed term", () => {
   test("step 4 runs the changed-term grep in round 1, names its finding's shape and its Done when, with its measured case", async () => {
     const step = await stepFour()
     expect(step).toContain(
-      "the changed-term grep (`git grep -lE <term>` over the whole repo, code and command help text included) for each term whose meaning the diff changes",
+      "the changed-term grep (`git grep -liE <term>` over the whole repo, code and command help text included) for each term whose meaning the diff changes",
     )
     expect(step).toContain(
       "file every list or doc either leaves behind as one such finding, each as `file:line`",
@@ -417,7 +417,7 @@ describe("code-review-loop's round 1 greps each changed term", () => {
   test("the pre-review pass in .agents/shipping.md runs the same grep before round 1", async () => {
     const agents = await Bun.file(join(root, ".agents/shipping.md")).text()
     const line = agents.split("\n").find((l) => l.includes("changed-term grep")) ?? ""
-    expect(line).toContain("`git grep -lE <term>` over the whole repo, code and help text too")
+    expect(line).toContain("`git grep -liE <term>` over the whole repo, code and help text too")
     expect(line).toContain("each term whose meaning the diff changes")
     expect(agents).toContain("each list grep and changed-term grep with its hits")
   })
@@ -698,6 +698,21 @@ describe("code-review-loop runs the touched tests as the sandbox and the repo al
     expect(text).toContain("`jq -r '.content.files[\"<path>\"]'`")
     expect(text).not.toContain("playground ext export")
   })
+})
+
+// PG-2575: the round-4 line, one rule in the skill, its docs page and SWEEP.md step 4
+test("SKILL.md, the docs page and SWEEP.md step 4 say the round-4 rule", async () => {
+  const read = (path: string) => Bun.file(join(root, path)).text()
+  const sweep = (await read("extensions/core/skills/playbook/SWEEP.md"))
+    .split("## 4.")[1]!
+    .split("## 5.")[0]!
+  for (const [name, text] of [
+    ["SKILL.md", await read("extensions/core/skills/code-review-loop/SKILL.md")],
+    ["docs page", await read("docs/playground/code-review-loop.md")],
+    ["SWEEP.md step 4", sweep],
+  ] as const)
+    for (const phrase of ["round 4 below 5/5", "`[ops-review]`"])
+      expect(text, `${name}: ${phrase}`).toContain(phrase)
 })
 
 // #3069: a round whose head brought in a dependency runs the clone's install again, else the merge check reads the missing package as the PR's red
