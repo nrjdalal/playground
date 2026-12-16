@@ -69,14 +69,15 @@ Only a run from a branch of this repo counts, since a fork's run could upload an
 No workflow commits the merged times, since a change reaches `canary` only through `pr:merge`, so the committed file stays a seed that `bun run test:timings`, committed in any PR, refreshes.
 `tests/` is fork-excluded, so the root script no-ops where the directory is absent.
 
+Pre-commit runs the tests that read every tracked file, since a commit anywhere can break them: `trace-count` runs the trace ratchet's test, `text-tests` runs the two tests that scan the tracked tree's text (`TREE_TEXT_TESTS` in `tests/lefthook.test.ts`, which holds both in that one job), and `no-raw-delete` runs `tests/no-raw-delete.test.ts`,
+each on every commit but one of images and fonts alone.
+
 ### Time a perf change
 
-Two reads of the same measure read differently on a loaded Mac, so one before and one after run can say anything.
+Two reads of the same measure read differently on a loaded machine, so one before and one after run can say anything.
 Time the work before and after in turns, call by call, over one fixed list of calls, and compare each call on both sides: each must agree, or the gap is load, not the change, so rerun once load5 (uptime's middle figure) is quiet.
 The guard-cost measure once read 4.214 ms and 0.519 ms across two runs with no code change, an 8x range that said nothing about the change.
 Label each figure measured, since a time read under load is a sample.
-Pre-commit runs the tests that read every tracked file, since a commit anywhere can break them: `trace-count` runs the trace ratchet's test, `text-tests` runs the two tests that scan the tracked tree's text (`TREE_TEXT_TESTS` in `tests/lefthook.test.ts`, which holds both in that one job), and `no-raw-delete` runs `tests/no-raw-delete.test.ts`,
-each on every commit but one of images and fonts alone.
 
 ## The clock-ahead pass
 
