@@ -12,6 +12,7 @@ import {
   readsDocs,
   type MarkIo,
 } from "../../../../packages/scripts/src/touched-green"
+import { scratchEnv } from "../../../scratch-env"
 
 const ZERO = "0".repeat(40)
 const OLD = "a".repeat(40)
@@ -52,6 +53,7 @@ const io = (dir: string, over: Partial<MarkIo> = {}): MarkIo & { ran: string[][]
     dirty: () => false,
     gitDir: () => dir,
     head: () => HEAD,
+    held: () => false,
     text: () => "",
     timings: () => ({}),
     touched: () => ["tests/a.test.ts", "tests/b.test.ts"],
@@ -86,6 +88,60 @@ describe("markGreen", () => {
       rmSync(dir, { force: true, recursive: true })
     }
   })
+
+  test("a run inside a run-slot lane refuses before any test run, naming the bare command", async () => {
+    const dir = scratch()
+    const error = spyOn(console, "error").mockImplementation(() => {})
+    try {
+      const stub = io(dir, { held: () => true })
+      expect(await markGreen(stub)).toBe(2)
+      expect(stub.ran).toEqual([])
+      expect(mark(dir)).toBeNull()
+      expect(error.mock.calls.flat().join("\n")).toContain(
+        "bun packages/scripts/src/touched-green.ts <your session name>",
+      )
+    } finally {
+      error.mockRestore()
+      rmSync(dir, { force: true, recursive: true })
+    }
+  })
+
+  test("a run outside a run-slot lane goes ahead", async () => {
+    const dir = scratch()
+    try {
+      const stub = io(dir, { held: () => false })
+      expect(await markGreen(stub)).toBe(0)
+      expect(stub.ran).toHaveLength(1)
+    } finally {
+      rmSync(dir, { force: true, recursive: true })
+    }
+  })
+
+  // the real script in a scratch repo with an untracked file, so a run that misses RUN_SLOT_HELD stops at dirty() (exit 1), under scratchEnv's HOME with no run-slot.sh and none of this machine's git settings
+  test("the script reads RUN_SLOT_HELD: set refuses with exit 2, unset goes on to the next check", () => {
+    const dir = scratch()
+    const script = join(import.meta.dir, "../../../../packages/scripts/src/touched-green.ts")
+    const env = scratchEnv(dir, { GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1" })
+    const run = (held?: string) => {
+      const out = Bun.spawnSync(["bun", "--no-env-file", script, "worker-x"], {
+        cwd: dir,
+        env: held === undefined ? env : { ...env, RUN_SLOT_HELD: held },
+        stdin: "ignore",
+        timeout: 30_000,
+      })
+      return { code: out.exitCode, err: out.stderr.toString() }
+    }
+    try {
+      expect(Bun.spawnSync(["git", "init", "-q"], { cwd: dir, env }).exitCode).toBe(0)
+      writeFileSync(join(dir, "untracked"), "")
+      const held = run("/nowhere/run-slot-1 1")
+      expect(held.code).toBe(2)
+      expect(held.err).toContain("bun packages/scripts/src/touched-green.ts <your session name>")
+      expect(run()).toMatchObject({ code: 1 })
+    } finally {
+      rmSync(dir, { force: true, recursive: true })
+    }
+  }, 60_000)
 
   test("a red run marks nothing and keeps an older head's mark from counting", async () => {
     const dir = scratch()
@@ -698,6 +754,7 @@ describe("a docs-only head", () => {
       dirty: () => false,
       gitDir: () => dir,
       head: () => HEAD,
+      held: () => false,
       tests: (files) => {
         ran.push(files)
         return GREEN
