@@ -17,6 +17,7 @@ import {
   clearRehearsal,
   newRehearsal,
   REHEARSAL_PREFIX,
+  rehearsalBoxRefusal,
 } from "../../../../../packages/scripts/src/ship/rehearsal"
 
 const dirs: string[] = []
@@ -81,5 +82,40 @@ describe("ship:rehearsal", () => {
     expect(kept.exitCode).toBe(1)
     expect(kept.stderr.toString()).toContain("kept")
     expect(run("remove").exitCode).toBe(1)
+  })
+})
+
+// an older flow made its boxes with mkdir, outside ship:rehearsal, so none of the guards that clear a box could see them; ship:merge now checks the box a PASS names (#2957)
+describe("rehearsalBoxRefusal", () => {
+  test("a box newRehearsal made directly in a temp folder passes", () => {
+    const t = tmp()
+    expect(rehearsalBoxRefusal(newRehearsal(t), [t])).toBeNull()
+  })
+
+  test("a plain mkdir folder fails its name and its marker, each named", () => {
+    const t = tmp()
+    const plain = join(t, "rehearse158")
+    mkdirSync(plain)
+    const why = rehearsalBoxRefusal(plain, [t])
+    expect(why).toContain(`does not start with ${REHEARSAL_PREFIX}`)
+    expect(why).toContain(MARKER)
+    expect(why).not.toContain("temp folder")
+  })
+
+  test("a marked box outside every temp folder, or one level too deep, fails its place", () => {
+    const t = tmp()
+    for (const box of [newRehearsal(tmp()), newRehearsal(newRehearsal(t))]) {
+      const why = rehearsalBoxRefusal(box, [t])
+      expect(why).toContain("temp folder")
+      expect(why).not.toContain(MARKER)
+    }
+  })
+
+  test("a box with the name but no marker fails its marker alone, and a path that is no folder says so", () => {
+    const t = tmp()
+    const unmarked = join(t, `${REHEARSAL_PREFIX}130b`)
+    mkdirSync(unmarked)
+    expect(rehearsalBoxRefusal(unmarked, [t])).toBe(`it holds no ${MARKER} marker`)
+    expect(rehearsalBoxRefusal(join(t, `${REHEARSAL_PREFIX}gone`), [t])).toBe("it is not a folder")
   })
 })
