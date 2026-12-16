@@ -1593,8 +1593,9 @@ describe("one night's run against a fixture data folder", () => {
     expect(log).not.toContain(`trashed ${wt("pg-2")}`)
     expect(inputs).toEqual([])
     const line = sent.find((s) => s.to === "ops")
-    expect(line?.text).toContain(`worktree ${wt("pg-2")} kept: its trash move failed`)
-    expect(line?.text).toContain("removed 1, kept 1: container playground-gone-db; ")
+    expect(line?.text).toContain(
+      `removed 1, kept 1: worktree ${wt("pg-2")} kept: its trash move failed; container playground-gone-db`,
+    )
   })
 
   // PG-1165
