@@ -3,6 +3,7 @@ import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
+import { PORTS } from "../../../packages/scripts/src/local-model/state"
 import { writeRoot } from "../../../packages/settings/src/folder"
 import { extensionsDir } from "../../../packages/settings/src/rendered"
 import { check, heavy, onGlm, refusal } from "../../../scripts/hooks/no-glm-heavy-path"
@@ -860,6 +861,18 @@ describe("which sessions it acts for", () => {
       env: { ...env, ANTHROPIC_BASE_URL: "http://localhost:8000/" },
       session: "s-none",
       want: true,
+    },
+    ...PORTS.map((port) => ({
+      label: `the peer's model's base URL through the tunnel, on ${port + 10000} (#3894), before any pin exists`,
+      env: { ...env, ANTHROPIC_BASE_URL: `http://127.0.0.1:${port + 10000}` },
+      session: "s-none",
+      want: true,
+    })),
+    {
+      label: "a base URL on a port past the tunnel's",
+      env: { ...env, ANTHROPIC_BASE_URL: `http://127.0.0.1:${PORTS.at(-1)! + 10001}` },
+      session: "s-none",
+      want: false,
     },
     {
       label: "a base URL on another local port",
