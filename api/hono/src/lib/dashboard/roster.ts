@@ -39,6 +39,11 @@ export const rosterAgentSchema = z.object({
   kind: z.enum(ROSTER_KINDS).optional(),
   lastReport: z.string().min(1).optional(),
   lastReportAt: isoTime.optional(),
+  // the peer a worker started with spawn.sh --ssh runs on, its plain user@host
+  machine: z
+    .string()
+    .regex(/^[a-z_][a-z0-9_-]*@[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?$/, "user@host")
+    .optional(),
   name: z.string().min(1),
   pr: z.string().regex(PR_URL_RE, "a GitHub pull request URL").optional(),
   prs: z.array(z.string().min(1)).optional(),

@@ -17803,6 +17803,10 @@ var xargsWords = async (cmd, args, xargs, env) => {
   const replace = xargs.replace;
   return replace && words.some((w) => w.includes(replace)) ? words.flatMap((w) => w.includes(replace) ? items.map((item) => w.replaceAll(replace, () => item)) : [w]) : [...words, ...items];
 };
+var remoteLine = (parsed) => {
+  const call = sshCall(parsed);
+  return call?.remote.length ? lex(call.remote.map((w) => w.value).join(" ")) : undefined;
+};
 async function inspect9(raw, readProcs) {
   let table;
   const { tool_input: toolInput, tool_name: tool } = JSON.parse(raw);
@@ -17826,6 +17830,9 @@ async function inspect9(raw, readProcs) {
     const slot = slotWords(parsed);
     if (slot?.length)
       return examine({ ...cmd, words: slot }, env, find, false);
+    const far = remoteLine(parsed);
+    if (far)
+      return run2(far, fresh(), find);
     if (isSearch(parsed.name, parsed.args))
       search ??= parsed.name;
     return;
@@ -17845,6 +17852,9 @@ async function inspect9(raw, readProcs) {
       }
       return;
     }
+    const far = remoteLine(parsed);
+    if (far)
+      return run2(far, { ...fresh(), visitShells: true }, visit);
     const { args, first, name, xargs } = parsed;
     if (parsed.unread && namesKill)
       return refuse9("a command built from a value it cannot read, in a call that names a kill", " Write the program and its words out in the call.");

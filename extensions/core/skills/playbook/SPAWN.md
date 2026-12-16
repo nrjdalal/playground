@@ -67,6 +67,7 @@ A **just-closed resume** below is a resume within 15 minutes of `spawn.sh close`
    refusing while no lane is free and a run waits in the queue, or when room gives no reading, so a new worker never joins a queue it has no room in.
    A priority start passes a full queue, and a `--reads-only` worker start passes it with its row's `readings.reads_only` true, since a worker that only reads runs nothing through run-slot, while the other four gates still hold it; a reviewer, tester or resume skips it, so work already admitted finishes.
 4. **sessions**, while `gates.sessionCap` is set (0, the default, caps nothing): a worker, reviewer or tester start under that many live workers and checkers in the roster, rows reading `starting`, `waiting` or `working` named `<id>-worker`, `-reviewer` or `-tester`, or with that word first, the starting name's own row left out, so a checker `roster.ts assign` wrote first counts once,
+   and a row naming a `machine` left out too, since a worker on a peer counts at the peer's gate,
    refusing at or over the cap, naming the count, the rows and the cap, its row's `readings.sessions` and `readings.session_cap` naming the count and the cap, and failing closed on a roster file that does not read, while no roster file at all counts none.
    A priority start passes it and marks its row `priority=1`, which the count leaves out, so a job's own priority starts sit outside the cap (a start without the flag clears the mark, as for `sandbox=on`); a resume of a row reading live passes it, and so does a just-closed resume, its row's `readings.counted` true, since the count held that session.
 5. **usage**, the launching backend's own window, which a priority start still meets.
@@ -104,7 +105,7 @@ On Linux each reading macOS's command does not give comes from `/proc`'s text, a
 A test points `PLAYGROUND_PROC` at recorded `/proc` text (`tests/scripts/fixtures/proc.ts`), which the readings take under the test sandbox's marker (`TEST_SANDBOX_HOME`) alone, so a session that sets it reads the real machine.
 Every pass and refusal is one line in `~/.playground/ops/capacity.jsonl` naming its session (`session`), which the load gate counts its starts from, a refusal's carrying the words it printed as `detail`.
 Every row's readings, whichever gate decided it, carry `cpu_idle` (top's 1 s sample above, on Linux two `/proc/stat` reads a second apart), `cpu_idle5`, `free` and `reads_only`, logged for the Planner's read of the load gate and read by no gate.
-`cpu_idle5` is the idle share since the CPU ticks sample nearest 5 minutes back, one 4 to 6 minutes back in `~/.playground/ops/cpu-ticks.jsonl`, which each row appends its ticks to and keeps 15 minutes of, null with none; an `--ssh` start's row carries its target's `free` and no CPU reading.
+`cpu_idle5` is the idle share since the CPU ticks sample nearest 5 minutes back, one 4 to 6 minutes back in `~/.playground/ops/cpu-ticks.jsonl`, which each row appends its ticks to and keeps 15 minutes of, null with none; an `--ssh` probe's row carries its target's `free` and no CPU reading.
 A row the load gate or GLM's gate read carries `load1` and `load5`, each the real reading, and the load gate's row adds `load_gate`, the higher of the two it compares with the line, so a reader of the log tells them apart.
 Every manager start takes the gate, an orchestrator's included, but the first dispatcher's, by `manager` or by `resume` (`first_dispatcher`), which starts past a failing gate so the owner always has one:
 every gate still reads past a failing one and the login pick runs, a failing usage gate leaving it on the config's own login, and its one row reads `skipped`, naming each gate it went past with a refusal's words, and counts as a start.
@@ -322,7 +323,7 @@ A start from inside it leaves the `--account` and GLM key check to the new pane'
 
 ## --remote-control and --ssh
 
-Both take a probe's own start alone, `spawn.sh probe <name> <reports-to> <brief>`, anywhere among its words; spawn.sh refuses each in every other mode, a probe's column and a resume included, naming the flag and the mode, since a session that does real work stays where its gate, guards and restore read it.
+Both take a probe's own start, `spawn.sh probe <name> <reports-to> <brief>`, anywhere among its words, and `--ssh` a worker's start too ([A worker on a peer](#a-worker-on-a-peer)); spawn.sh refuses each in every other mode, a probe's column and a resume included, naming the flag and the mode, since every other session stays where its gate, guards and restore read it.
 
 - `--remote-control <name>` starts the probe's claude with Claude Code's `--remote-control <name>`, "Start an interactive session with Remote Control enabled (optionally named)" (`claude --help`, 2.1.325); the name is lowercase words joined by hyphens.
   Remote Control forms no link for a start on a token (`CLAUDE_CODE_OAUTH_TOKEN`), measured on 16 Nov 2026: its session record's `bridgeSessionId` stays null, while a start on this machine's claude.ai sign-in forms one within 7 s.
@@ -346,3 +347,26 @@ Both take a probe's own start alone, `spawn.sh probe <name> <reports-to> <brief>
   The live-name check reads this machine's sessions alone, so it misses a name live on the other one.
   Ops' sweep counts it live while any pane labelled with its name, on its resume record's server, still runs `ssh` (`sshLive` in `packages/scripts/src/ops-sweep/sweep.ts`): past 15 minutes it raises `probe-over-15m`, and once no such pane runs `ssh`, `probe-gone-unended`.
   The Dashboard's live list counts it live by the same rule (`packages/config/src/ssh-probe.ts`), as a remote row with no transcript, which it neither types into nor restarts.
+
+### A worker on a peer
+
+`spawn.sh worker <name> <brief> --title "<t>" --in <peer folder> --ssh <user@host> --key <file>` starts the worker on that machine through the peer's own spawn.sh, so the peer's capacity gate, run-slot and pinned herdr hold it, as they hold one its own lead starts there.
+
+1. Cut its worktree on the peer first, by AGENTS.md's worktree rule run there over `ssh -i <key> -o IdentitiesOnly=yes -o BatchMode=yes <user@host>`:
+   `git -C <main checkout> fetch origin canary`, `git -C <main checkout> worktree add --no-track <main checkout>/.claude/worktrees/<branch> -b <branch> origin/canary`, its `.env` by the dev skill's Start,
+   and `bun install` through the peer's `~/.playground/ops/run-slot.sh`.
+   The peer holds the checkout at this one's path, as an `--ssh` probe's does.
+   Done when the worktree there holds `node_modules` and an `.env`.
+2. Run the start here.
+   It copies the brief into the peer's data folder under the same name, then runs `<main checkout>/scripts/spawn.sh worker <name> <brief> <the same words less --ssh and --key>` there over ssh, adding `--reports-to <the session here>` when the start names none.
+   The peer checks the `--in` folder, the login and every gate; a refusal stops the start with the peer's words, and this machine writes nothing.
+   The worker runs on the peer's own stored login, which the peer's account check reads; an `--account` names a login in the peer's store, and no token crosses from this machine.
+   Done when spawn.sh exits 0 and this machine's roster row reads `machine=<user@host>`.
+3. Talk to it through the outbox: its prompt names `playground send <reports-to> <text>` and a background `playground alerts-wait <name>`, since SendMessage reaches no other machine ([SESSIONS.md](SESSIONS.md#message-a-session)).
+   Its reviewer and tester start on the peer and talk to it by SendMessage there.
+   Done when its first report reaches your `playground alerts-wait` as an `[ops-peer] <at> <name>: <text>` line.
+4. Read and close it from here by name: `spawn.sh read <name>` and `spawn.sh close <name>` run the peer's own read or close over ssh by the handle the start kept in `peers/<name>` in the data folder,
+   so the pane goes by the label the peer's spawn.sh set, and close ends this machine's row and drops the handle once the peer's close passes or the peer finds no pane under the label, as when the session ended there first.
+   Its lead closes it that way once it reports its merge, since auto-end here reads none of its transcript or PRs.
+   That is the **signal** rule across machines: a peer session stops by that handle or a pid you started, and `no-kill-by-name` refuses a kill by name, pattern or port inside an ssh call's remote line as it does here.
+   Done when this machine's row reads `ended`.

@@ -1,12 +1,12 @@
 ## What it does
 
-`app-install` carries a routine for a session that installs, moves, or updates an app on a factory machine, so the app starts the way the owner starts it, and tells the session to call an app ready only with launch proof.
+`app-install` carries a routine for a session that installs, moves, updates, or removes an app on a factory machine, so the app starts the way the owner starts it, and tells the session to call an app ready only with launch proof.
 On Ubuntu, `kernel.apparmor_restrict_unprivileged_userns` lets an app make an unprivileged user namespace only at a path an AppArmor profile grants `userns` to, so a Chromium- or Electron-based app quits at its first real start when no profile covers its installed path, printing "No usable sandbox!".
 The skill carries the repo's own `bwrap-userns` lesson for Claude Code's sandbox into a general install, and adds the menu entry and the launch proof an owner's start needs.
 
 ## When to reach for it
 
-A session loads it on its own before it installs, moves, or updates an app, a browser, or any build the owner opens, when the owner asks for a default in one, and before it reports one ready, installed, or live.
+A session loads it on its own before it installs, moves, updates, or removes an app, a browser, or any build the owner opens, when the owner asks for a default in one, and before it reports one ready, installed, or live.
 
 | Case                                                   | What the skill does                                                                                                                                                                      |
 | ------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -14,6 +14,7 @@ A session loads it on its own before it installs, moves, or updates an app, a br
 | The app is at its installed path                       | Launches it with its sandbox on and its real settings, in a profile folder of its own, keeping the exit status or a screenshot, and never with `--no-sandbox`                            |
 | The install writes a `.desktop` entry                  | Keeps its 644 mode, runs `update-desktop-database`, and gives an app the owner expects to see a spot on page 1 of Show Apps through `app-picker-layout`                                  |
 | The owner asks for a default in a build                | Carries it as a patch in the build's series behind its own dry-run gate, writes the profile preferences as the fallback while the browser is closed after dated backups, and checks both |
+| A removal on a DGX OS machine                          | Saves the package state, reads `apt-get -s autoremove`'s list, and stops on a hit for `nvidia`, `cuda`, `linux-`, `dgx`, `gdm`, `gnome`, `ssh` or `network` before anything runs         |
 | The skill has finished                                 | Reports the app ready or installed only with the launch and its evidence, otherwise built or staged                                                                                      |
 
 ## The launch proof
