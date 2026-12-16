@@ -1,4 +1,5 @@
 import { afterAll, describe, expect, setDefaultTimeout, test } from "bun:test"
+import { randomUUID } from "node:crypto"
 import {
   chmodSync,
   cpSync,
@@ -290,6 +291,7 @@ const boxExec = (
     home = BOX_HOME,
     key = "",
     more = (_: string): string[] => [],
+    secrets = {} as Record<string, string>,
     unit = "inactive",
     untracked = [] as string[],
   } = {},
@@ -327,6 +329,7 @@ esac`,
     RUNNER_HOST: "203.0.113.7",
     RUNNER_HOST_CLONE: "~/code/playground",
     RUNNER_HOST_POLL: "0",
+    ...secrets,
   }
   writeFileSync(join(repo, "web", "kept.ts"), "committed")
   for (const args of [
@@ -335,6 +338,16 @@ esac`,
     ["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "x"],
   ])
     Bun.spawnSync(["git", ...args], { cwd: repo, env })
+  // the caller's .env, which the checkout's .gitignore names, as this repo's does
+  if (Object.keys(secrets).length > 0) {
+    writeFileSync(join(repo, ".git", "info", "exclude"), ".env\n")
+    writeFileSync(
+      join(repo, ".env"),
+      Object.entries(secrets)
+        .map(([k, v]) => `${k}=${v}\n`)
+        .join(""),
+    )
+  }
   if (dirty) {
     writeFileSync(join(repo, "web", "draft.ts"), "untracked")
     writeFileSync(join(repo, "web", "kept.ts"), "edited")
@@ -1107,6 +1120,49 @@ describe("what a run puts on the box goes into the box's machine record (PG-2538
   })
 })
 
+// PG-3838: run-slot reads the box's load before it sends a run, one ssh call that reads and changes nothing there
+describe("ci.sh load", () => {
+  // ci.sh load against an ssh that logs each call's remote words and answers `answer`, exiting `rc`
+  const load = (answer: string, rc = 0) => {
+    const root = mkdtempSync(join(tmpdir(), "runner-load-"))
+    dirs.push(root)
+    const b = join(root, "bin")
+    mkdirSync(b)
+    bin(b, "ssh", `printf '%s\\n' "\${@: -1}" >> "${root}/argv"; printf '${answer}'; exit ${rc}`)
+    const p = Bun.spawnSync(["bash", join(DIR, "ci.sh"), "load"], {
+      env: { HOME: root, PATH: `${b}:/usr/bin:/bin`, RUNNER_HOST: "203.0.113.7" },
+    })
+    const argv = existsSync(join(root, "argv")) ? readFileSync(join(root, "argv"), "utf8") : ""
+    return {
+      argv: argv.trim().split("\n").filter(Boolean),
+      code: p.exitCode,
+      out: p.stdout.toString(),
+    }
+  }
+
+  test("prints the box's load1 and core count from one ssh call that only reads", () => {
+    const r = load("3.42 20\\n")
+    expect(r.code).toBe(0)
+    expect(r.out).toBe("3.42 20\n")
+    expect(r.argv).toHaveLength(1)
+    expect(r.argv[0]).toContain("/proc/loadavg")
+    expect(r.argv[0]).toContain("nproc")
+    expect(r.argv[0]).not.toMatch(/>|\brm\b|mkdir|install|systemd|touch/)
+  })
+
+  test("a box that does not answer, or answers something else, exits 255 with nothing printed", () => {
+    for (const [answer, rc] of [
+      ["", 255],
+      ["oops\\n", 0],
+      ["3.42\\n", 0],
+    ] as const) {
+      const r = load(answer, rc)
+      expect(r.code).toBe(255)
+      expect(r.out).toBe("")
+    }
+  })
+})
+
 describe("ci.sh exec", () => {
   test("a command whose output has no final newline still ends green, its output whole", () => {
     const r = fakeBox("done-no-newline")
@@ -1266,6 +1322,27 @@ describe("ci.sh exec", () => {
   ])("%s passes suite.sh the floor past its own peak as its need", (_, argv, need) => {
     expect(fakeBox("ok\n", { argv }).need).toBe(String(need))
   })
+
+  // PG-3838: each kind run-slot newly sends to the box carries the code alone: no .env, login, token or keyring word of the caller's reaches it
+  test.each([[["bun", "run", "check-types:tests"]]])(
+    "%p sends no .env, token or keyring word of the caller's, and the command as given",
+    (argv) => {
+      const secrets = {
+        ANTHROPIC_API_KEY: randomUUID(),
+        CLAUDE_CODE_OAUTH_TOKEN: randomUUID(),
+        DBUS_SESSION_BUS_ADDRESS: "unix:path=/run/user/1000/bus",
+        GH_TOKEN: randomUUID(),
+        GITHUB_TOKEN: randomUUID(),
+      }
+      const r = boxExec("exit 0\n", { cmd: () => argv, secrets })
+      expect(r.code).toBe(0)
+      expect(r.sent(".env")).toBe("")
+      const sent = [r.read("full"), r.read("argv"), r.read("cmd"), r.read("tar")].join("\n")
+      for (const value of Object.values(secrets)) expect(sent).not.toContain(value)
+      expect(sent).not.toMatch(/\bgh auth\b|credential|docker login|secret-tool|keyring/i)
+      expect(r.read("cmd").split("\n")[1].split("\0").filter(Boolean)).toEqual(argv)
+    },
+  )
 
   // dispatcher, 17 Nov: on spark-a566, linger kept a locked keyring daemon alive, and the factory's calls jammed on it
   test("nothing ci.sh sends or suite.sh runs reaches the keyring: no gh, credential helper or docker login, and the steps' env drops the bus", () => {

@@ -89,13 +89,13 @@ An outside author's PR goes to the Builder, who gives its go only after a read-o
 
 ## ship:merge
 
-`bun run ship:merge <n>` is the ship skill's step 3, the one merge into `main` (`ship-merge.ts`): it merges ship PR `<n>` with a merge commit, `--match-head-commit` at the head it read, and refuses, naming each reason (`shipRefusals`), unless:
+`bun run ship:merge <n>` is the ship skill's step 3, the one merge into `main` (`ship-merge.ts`): it merges ship PR `<n>` on `factory.repo`, the repository `ship:freeze` sets the marker on, with a merge commit, `--match-head-commit` at the head it read, and refuses, naming each reason (`shipRefusals`), unless:
 
 - `pr`: the PR is open, into `main`;
 - `gate`: the body holds the new-user gate's PASS line for the head on a line of its own, and no FAIL or INCONCLUSIVE line for it; the gate prints that line last (`resultLine` in `new-user-gate/cli.ts`, its words from `gateLine` in `ship-lines.ts`), PASS only for a run whose every step passed, and INCONCLUSIVE for a run that reached every step with none reading FAIL and one or more reading INCONCLUSIVE, since a step that never ran is no pass.
   In the PASS line's place the body may hold its waiver, `New-user gate at <sha>: waived by Inbox <id>` (`waiverLine`, the id a uuid or `#iN`), which `ship:merge` reads through `playground ask get`, the live Dashboard's Inbox, and passes only for a decision from the dispatcher (its `sessions.names` name) reading `approved`, which only the owner's own answer sets (the agent sign-in's is refused off a fixture, `refuseAgentOffFixture`), approved by Approve on a single-question decision, and whose title or text names the next version (`waiverRefusals`).
   The row that Approve picked, read by `rowOfAnswer` (`@packages/config/inbox`), must read `Ship everything now, skip the new-user check this once` word for word once trimmed (`WAIVER_LABEL` in `ship-lines.ts`), so the dispatcher offers that label verbatim as a waiver decision's row, since a pattern over the words let a negation through; a decision with no row its poster wrote (the default `Approve`, or a typed preview) refuses. A FAIL or INCONCLUSIVE line refuses beside a waiver too;
-- `rehearsal`: the body holds the invitee rehearsal's line for the head (`rehearsalLine`), PASS or `not needed`;
+- `rehearsal`: the body holds the invitee rehearsal's line for the head (`rehearsalLine`), `PASS in <box>` or `not needed`, and a PASS's box is one `ship:rehearsal new` made: its name starts `ops-r`, it holds safe-delete's marker and it sits directly in a temp folder `tempFolders()` reads (`rehearsalBoxRefusal` in `packages/scripts/src/ship/rehearsal.ts`), so a box made with `mkdir`, which no clear or nightly-clean removes, refuses, naming each part that fails;
 - `ci`: `Audit, Lint, and Build` and `test` (`REQUIRED_CHECKS`) are each green at the head by their newest run (`ciGate`), so a suite still running or red refuses;
 - `shipper`: this machine is the install `factory.shipper` names, or the setting is empty (`notShipper` in `ship-marker.ts`);
 - `marker`: no other machine's ship marker stands on GitHub (`markerRefusal`), so this machine's own passes;
