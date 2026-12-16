@@ -67,6 +67,8 @@ export const ROOT_READS: Record<string, string> = {
     "pinned: no-protected-push's factoryRepo reads its checkout's origin when factory.repo is unset, and canary's tree takes the head main checkout's origin",
   "packages/settings/src/rendered.ts":
     "its own tree: coreDir() is extensions/core, whose lists ship with each version",
+  "scripts/hooks/hooks-off.ts":
+    "unreached: it lists worktrees from its own folder only for a hooks-off commit whose origin and branch today's hooks-off file names, and no form the differential passes is one",
   "scripts/hooks/no-chat-question.ts":
     "unreached: its dashboard read runs on a Stop input's last_assistant_message, which no Bash call the differential passes carries, and its PreToolUse path judges AskUserQuestion alone",
   "scripts/hooks/no-extensions-write.ts":

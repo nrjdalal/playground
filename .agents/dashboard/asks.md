@@ -620,7 +620,7 @@
      Draw several items or events as a compact table, one row per item, over a tall chain of one event per line.
      A wider drawing still posts: the card shrinks its font until the widest line fits, down to 10px, and scrolls sideways only when that line is still wider at 10px, so the limit is a writing guide.
      A note of one sentence on the point follows the picture, by the `plain-words` skill's owner style (`extensions/core/skills/plain-words/SKILL.md`).
-  2. Short bullets, one fact each, an emoji as each one's marker.
+  2. Short bullets, one fact each, led by to-inbox's legend emoji where one fits.
   3. The options: for a true yes or no, one `options` row saying what Approve does, with `deny` beside it; for real alternatives, 2 to 5 rows, A to E, each a `label` and an optional `description`.
      The card shows them as its choices under the text, in place of its On Approve line.
      For several calls at once, a `questions` list in place of `options`: 2 to 20 questions, each its own 1 to 5 `options` and an optional `recommended` index, which the card asks one at a time and sends together.

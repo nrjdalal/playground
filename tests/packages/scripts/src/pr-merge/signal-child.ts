@@ -46,6 +46,8 @@ const gh: Run = async (args) => {
       JSON.stringify({ ...view, isDraft: false, state: "OPEN", statusCheckRollup: greenChecks() }),
     )
   }
+  if (joined.includes("/actions/variables/SHIP_MARKER"))
+    return { code: 1, stderr: "gh: Not Found (HTTP 404)", stdout: "" }
   if (joined.includes("/files")) return ok("README.md\n")
   if (joined.includes("/comments")) {
     const body = `## ReviewBot · round 1: 5/5 at ${HEAD.slice(0, 7)} · 0 blocking`

@@ -30,6 +30,7 @@ A child's voice talks down to its reader, and the ELI5 forum itself turns such a
 - You can say what a card or a reply is about from its picture and note.
 - An issue comment or a review reads as clearly as a card does.
 - A newcomer to a topic can follow a PR's TL;DR with no other context.
+- A size reads in KB or MB, and work that is live reads as done, with where it landed.
 
 ## Where it fits
 
