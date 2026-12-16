@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test"
+import { describe, expect, mock, test } from "bun:test"
 import { join } from "node:path"
 
 import { ASK_CODE_COLUMNS } from "../../../../../packages/config/src/inbox"
@@ -466,8 +466,20 @@ describe("a drawing on a card", () => {
   })
 })
 
+// bun keeps a module mock for every test file after this one, so pretext stays real and only lists each font it is asked to measure in
+const pretextPath = Bun.resolveSync("@chenglou/pretext", web)
+const pretext = (await import(pretextPath)) as { prepare: (text: string, font: string) => unknown }
+const measured: string[] = []
+mock.module(pretextPath, () => ({
+  ...pretext,
+  prepare: (...args: Parameters<typeof pretext.prepare>) => (
+    measured.push(args[1]),
+    pretext.prepare(...args)
+  ),
+}))
+
 describe("a drawing's measure (PG-3934)", () => {
-  // Holds the fonts' promise open until the test loads them, and lists each style read, since the test runs with no DOM.
+  // Holds the fonts' promise open until the test loads them, and lists each style read, since the test runs with no DOM; a load returns what it threw.
   const stubFonts = (fontFamily: string) => {
     const g = globalThis as Record<string, unknown>
     const saved = { document: g.document, getComputedStyle: g.getComputedStyle }
@@ -480,30 +492,42 @@ describe("a drawing's measure (PG-3934)", () => {
         if (value === undefined) delete g[key]
         else g[key] = value
     }
-    return { load: () => load(), reads, restore }
+    const thrown = () => {
+      try {
+        load()
+      } catch (error) {
+        return error
+      }
+    }
+    measured.length = 0
+    return { reads, restore, thrown }
   }
 
-  test("a drawing unmounted before the fonts load reads no style, throws nothing and sets no width", () => {
+  test("a drawing unmounted before the fonts load reads no style, measures nothing, sets no width and throws nothing", () => {
     const fonts = stubFonts("ui-monospace")
     try {
       const set: number[] = []
       const unmount = measureWidestEm({} as Element, "┌──┐", (em) => set.push(em))
       unmount()
-      expect(() => fonts.load()).not.toThrow()
+      const thrown = fonts.thrown()
       expect(fonts.reads).toEqual([])
+      expect(measured).toEqual([])
       expect(set).toEqual([])
+      expect(thrown).toBeUndefined()
     } finally {
       fonts.restore()
     }
   })
 
-  test("a drawing whose font family reads empty measures nothing and sets no width", () => {
+  test("a drawing whose font family reads empty measures nothing, sets no width and throws nothing", () => {
     const fonts = stubFonts("")
     try {
       const set: number[] = []
       measureWidestEm({} as Element, "┌──┐", (em) => set.push(em))
-      expect(() => fonts.load()).not.toThrow()
+      const thrown = fonts.thrown()
+      expect(measured).toEqual([])
       expect(set).toEqual([])
+      expect(thrown).toBeUndefined()
     } finally {
       fonts.restore()
     }
