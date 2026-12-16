@@ -2270,7 +2270,7 @@ function useMovedPause(key: string | null): ReadonlySet<string> {
 // Links in a card keep their own look.
 const SHELF_PANEL = "[&_a]:no-underline [&_p:not(:last-child)]:mb-0"
 
-// A tab's count, one circle of one size whatever it holds: an outline ring fitting 1 or 2 digits, 99+ past 99 by countLabel, the corner mark's rule; with no count its slot stays, empty, so no label moves as a count comes, changes or goes (PG-2736).
+// A tab's count, one soft pill of one size whatever it holds: h-4 by w-6, fitting 1 or 2 digits, 99+ past 99 by countLabel, the corner mark's rule; with no count its slot stays, empty, so no label moves as a count comes, changes or goes (PG-2736).
 export function TabCount({ count }: { count?: number }) {
   return (
     <span
