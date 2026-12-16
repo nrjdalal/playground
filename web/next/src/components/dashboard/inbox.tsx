@@ -2189,11 +2189,9 @@ function glide(list: HTMLElement | null, at: { count: number; first: number }) {
 
 const nextFrame = () => new Promise((done) => requestAnimationFrame(done))
 
-// Scrolls the list to a card and marks it, once a list or shelf that just opened has grown to its full height: its panel starts growing on the next frame and holds its measured height one frame past its animation.
+// Scrolls the list to a card and marks it two frames on, once a tab that just showed and a card that just unfolded are laid out at their full height.
 async function scrollToCard(row: HTMLElement) {
   await nextFrame()
-  const growing = row.closest("[data-slot=accordion-content]")?.getAnimations() ?? []
-  await Promise.allSettled(growing.map((animation) => animation.finished))
   await nextFrame()
   row.scrollIntoView({ block: "start" })
   markCard(row)
@@ -2321,7 +2319,7 @@ export function NewPill({
   ref?: Ref<HTMLButtonElement>
 }) {
   return (
-    // white, the one call to act on the open row
+    // white, the one call to act on the Inbox tab
     <Button
       ref={ref}
       size="xs"

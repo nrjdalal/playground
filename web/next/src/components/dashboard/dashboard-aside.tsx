@@ -282,7 +282,7 @@ export function DashboardAside({ children, split }: { children: ReactNode; split
     setTab("inbox")
     setSide("inbox")
   }, [at])
-  // a link to an inbox item (a Waiting on your inbox badge, Playground's row, an answer's chip) opens the Inbox tab, where the list scrolls to it, a click opening a shut shelf's first
+  // a link to an inbox item (a Waiting on your inbox badge, Playground's row, an answer's chip) opens the Inbox tab, where the list scrolls to it, a click showing a shelf's tab first
   useNeedsYouTarget(Boolean(inbox.data), (anchor) => {
     const { archived = [], items = [], snoozed = [] } = inbox.data ?? {}
     if (inboxTarget(anchor, [...items, ...archived, ...snoozed])) {
