@@ -2978,7 +2978,7 @@ describe("gh-auth", () => {
     const ops = scratch()
     await probe(ops, at(10, 0), failing("default"), GREETER)
     await probe(ops, at(10, 1), failing("default"), GREETER)
-    await probe(ops, at(15, 59), failing("default"), GREETER)
+    expect((await probe(ops, at(15, 59), failing("default"), GREETER)).calls).toBe(0)
     expect((await probe(ops, at(16, 0), failing("default"), GREETER)).calls).toBe(1)
   })
 
