@@ -466,16 +466,14 @@ describe("a drawing on a card", () => {
   })
 })
 
-// bun keeps a module mock for every test file after this one, so pretext stays real and only lists each font it is asked to measure in
+// bun keeps a module mock for every test file after this one, so pretext stays real and only lists each font it is asked to measure in; its prepare is held first, since the mock replaces the imported namespace's own
 const pretextPath = Bun.resolveSync("@chenglou/pretext", web)
 const pretext = (await import(pretextPath)) as { prepare: (text: string, font: string) => unknown }
+const { prepare } = pretext
 const measured: string[] = []
 mock.module(pretextPath, () => ({
   ...pretext,
-  prepare: (...args: Parameters<typeof pretext.prepare>) => (
-    measured.push(args[1]),
-    pretext.prepare(...args)
-  ),
+  prepare: (...args: Parameters<typeof prepare>) => (measured.push(args[1]), prepare(...args)),
 }))
 
 describe("a drawing's measure (PG-3934)", () => {
