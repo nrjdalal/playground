@@ -29,7 +29,9 @@ test("the dispatcher reads the Dashboard and the Inbox by first-read.ts at its s
   const step = text.match(/^2\. .*$/m)?.[0] ?? ""
   expect(step).toContain("`bun --no-env-file packages/scripts/src/playground/first-read.ts`")
   expect(step).toContain("`dashboardCheckout()`")
-  expect(step).toContain("(`setup`, `db ok`, `db unreachable`, or `down:` with its answer quoted)")
+  expect(step).toContain(
+    "(`setup`, `db ok` or `db unreachable` with the source it names, such as `db ok (live)` or `db ok (fixture)`, or `down:` with its answer quoted)",
+  )
   expect(step).not.toContain('R="${PLAYGROUND_REPO')
   expect(step).toContain("it has run neither read")
   expect(step).toContain("Report each by its output alone")
