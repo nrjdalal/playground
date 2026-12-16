@@ -362,6 +362,9 @@ describe("a commit, merge, pull or push with the hook manager's switch in its en
     ["an echo of the call", "echo LEFTHOOK=0 git commit -m x"],
     ["an export whose name it cannot read beside a status", 'export "$N=0"; git status'],
     ["a search for the name", "git log --grep LEFTHOOK"],
+    ["a commit's -a inside a shell's script", "bash -c 'git commit -am x'"],
+    ["a commit's -a after a shell's -lc", "bash -lc 'git add -A && git commit -am x'"],
+    ["a set with -a among its positionals", "set -- x -a; git commit -m x"],
   ])("%s runs", async (_, command) => {
     expect(await bash(command)).toBeUndefined()
   })

@@ -19500,11 +19500,13 @@ var visitor2 = (depth, base) => async (cmd, { args: typed, first, local, name },
 };
 var BARE4 = (command) => command.replace(/[\\'"]/g, "");
 var HOOKED_LINE = /\b(?:commit|merge|pull|push)\b/;
+var SHELL_WORDS = ["set", ...SHELLS].join("|");
+var OPTIONS = String.raw`(?:\s+(?!-[^\s-]*c|--(?:\s|$))[^\s;&|()]+)*?`;
 var ALLEXPORT = [
   /\ballexport\b/i,
-  /\bset\b(?:\s+(?:-o\s+\w+|[-+]\w+))*\s+-\w*a/,
-  /\b(?:bash|dash|ksh|sh|zsh)\b(?:\s+(?:-o\s+\w+|[-+]\w+))*\s+-\w*a/,
-  /\b(?:set|setopt|bash|dash|ksh|sh|zsh)\b(?:\s+(?:-o\s+\w+|[-+]\w+))*\s+-?[$`]/
+  new RegExp(`\\b(?:${SHELL_WORDS})\\b${OPTIONS}\\s+-[^\\s-]*a`),
+  new RegExp(`\\b(?:setopt|${SHELL_WORDS})\\b${OPTIONS}\\s+[-+]\\S*[$\`]`),
+  new RegExp(`\\b(?:setopt|${SHELL_WORDS})\\s+[$\`]`)
 ];
 var exported = (bare) => ALLEXPORT.some((mode) => mode.test(bare)) ? SWITCHES.find((key) => new RegExp(`(?<!\\w)${key}(?!\\w)`).test(bare)) ?? "a mode that exports every variable the line sets" : undefined;
 var candidate5 = (command) => command.includes("$'") || /ours|veri|alias|config-env|lefthook|(?:^|\s)-c\s|(?:^|[\s{,])-[^\s-]*n|\{[^}]*(?:,|\.\.)/i.test(BARE4(command)) || /[$`]/.test(command) && /\b(?:commit|merge|pull|push)\b/.test(command);
@@ -21600,14 +21602,14 @@ var CODE_RUNNERS = new Set([
 ]);
 var WRITE_WORDS = /write|open\s*\((?:[^()]|\([^()]*\))*,\s*["'][^"']*[wa]|rename|unlink|\brm|(?:remove|delete|move)\s*\(|truncate|appendFile|os\.replace\s*\(|\.replace\s*\((?:[^,()=]|\([^()]*\))*\)|\b[fl]?ch(?:mod|own|flags)|(?:\bcopy\w*|\bcp(?:Sync)?|\bmv|\binstall)\s*\((?:[^,()]|\([^()]*\))*,(?:[^,)]*(?:roster\.json|unused-approvals\.jsonl)|\s*(?![\s"'`]))|(?<![=-])>(?!=)/i;
 var PATHS = /(?:\/[^\s"'`/()<>|&;=,]*)+/g;
-var SHELL_WORDS = /(?<![\w.$-])(?:cp|mv|install)["']\s*,|(?:["'`]|\bqx\s*[{(\[<|/!]|%x[{(\[<|!])(?:cp|mv|install)\s+[^\s"'`)]+\s+(?:[^\s"'`)]|["'`]\s*[+%.])/i;
+var SHELL_WORDS2 = /(?<![\w.$-])(?:cp|mv|install)["']\s*,|(?:["'`]|\bqx\s*[{(\[<|/!]|%x[{(\[<|!])(?:cp|mv|install)\s+[^\s"'`)]+\s+(?:[^\s"'`)]|["'`]\s*[+%.])/i;
 var RUNS3 = /(?<![a-z0-9])(?:system|exec\w*|spawn\w*|popen\w*|check_output|check_call|call|run|capture\w*|get(?:status)?output|passthru|proc_open|command)\s*\(|\b(?:system|exec)\s+["']|\bOpen3\b|\bqx\s*[{(\[<|/!]|%x[{(\[<|!]|\$`|["']\|-["']/i;
 var BACKTICK_RUNNERS = new Set(["perl", "php", "ruby"]);
 var BACKTICK_RUN = /`(?:cp|mv|install)\s/i;
 var writesCode = (code, tool) => {
   const cut = code.replace(PATHS, (path) => path.slice(path.lastIndexOf("/") + 1));
   const runs = RUNS3.test(cut) || BACKTICK_RUNNERS.has(tool) && BACKTICK_RUN.test(cut);
-  return WRITE_WORDS.test(cut) || runs && SHELL_WORDS.test(cut);
+  return WRITE_WORDS.test(cut) || runs && SHELL_WORDS2.test(cut);
 };
 var targetsOf = (environment, file) => {
   const data = dataDirOf(environment);

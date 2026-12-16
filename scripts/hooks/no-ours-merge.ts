@@ -25,6 +25,7 @@ import {
   PRINTERS,
   program,
   run,
+  SHELLS,
   type Text,
   visible,
   type Visit,
@@ -428,12 +429,16 @@ const visitor =
 const BARE = (command: string) => command.replace(/[\\'"]/g, "")
 // A line that names a hooked verb, which a word the hook cannot read may run as git
 const HOOKED_LINE = /\b(?:commit|merge|pull|push)\b/
-// A line that may turn on a mode exporting every variable it sets, in any spelling: the word allexport (set -o, setopt, a shell's -o), an option cluster holding a among set's or a shell's options, or an option word there the hook cannot read
+// The names that take the mode's letter as an option: set and every shell the reader follows
+const SHELL_WORDS = ["set", ...SHELLS].join("|")
+// The option words after such a name, up to a shell's script (a cluster holding c) or set's positionals (--), each word inside its own command
+const OPTIONS = String.raw`(?:\s+(?!-[^\s-]*c|--(?:\s|$))[^\s;&|()]+)*?`
+// A line that may turn on a mode exporting every variable it sets, in any spelling: the word allexport (set -o, setopt, a shell's -o), a short option word holding a among set's or a shell's options, an option word there holding a part the hook cannot read, or such a part as the first word
 const ALLEXPORT = [
   /\ballexport\b/i,
-  /\bset\b(?:\s+(?:-o\s+\w+|[-+]\w+))*\s+-\w*a/,
-  /\b(?:bash|dash|ksh|sh|zsh)\b(?:\s+(?:-o\s+\w+|[-+]\w+))*\s+-\w*a/,
-  /\b(?:set|setopt|bash|dash|ksh|sh|zsh)\b(?:\s+(?:-o\s+\w+|[-+]\w+))*\s+-?[$`]/,
+  new RegExp(`\\b(?:${SHELL_WORDS})\\b${OPTIONS}\\s+-[^\\s-]*a`),
+  new RegExp(`\\b(?:setopt|${SHELL_WORDS})\\b${OPTIONS}\\s+[-+]\\S*[$\`]`),
+  new RegExp(`\\b(?:setopt|${SHELL_WORDS})\\s+[$\`]`),
 ]
 // Under such a mode any builtin may set a switch, its name built from parts too, so every hooked git call on the line counts as run with one: the switch the line names, else the mode itself
 const exported = (bare: string): string | undefined =>
