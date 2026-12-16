@@ -367,15 +367,19 @@ describe("can-take", () => {
 describe("the runner host", () => {
   // four test files, past the quick lane's three, so the run is the box's to take
   const FOUR = ["tests/a.test.ts", "tests/b.test.ts", "tests/c.test.ts", "tests/d.test.ts"]
-  // A stub ci.sh that logs its arguments and exits with `rc`, and a stub bun that logs what the Mac ran, answering the settings reader and a check-types dry run with nothing.
-  const box = (rc: number, off?: string) => {
-    const m = machine()
+  // A stub ci.sh that logs its arguments and exits with `rc`, answering `load` with `there` (the box's "<load1> <cores>", or exit 255 when null) and logging each such read apart, and a stub bun that logs what the Mac ran, answering the settings reader and a check-types dry run with nothing; this machine reads load1 `here[0]` on `here[1]` cores, 1 a core by default, over the floor, against an idle box.
+  const box = (
+    rc: number,
+    off?: string,
+    { here = [4, 4], there = "0.00 20" as string | null } = {},
+  ) => {
+    const m = machine({ cores: here[1], load1: here[0] })
     const host = join(m.ops, "runner-host")
     mkdirSync(host)
     if (off) writeFileSync(join(host, off), "")
     writeFileSync(
       join(host, "ci.sh"),
-      `#!/bin/bash\necho "$*" >> ${join(host, "calls")}\nexit ${rc}\n`,
+      `#!/bin/bash\nif [ "$1" = load ]; then echo load >> ${join(host, "loads")}; ${there === null ? "exit 255" : `echo "${there}"; exit 0`}; fi\necho "$*" >> ${join(host, "calls")}\nexit ${rc}\n`,
     )
     chmodSync(join(host, "ci.sh"), 0o755)
     writeFileSync(
@@ -384,8 +388,8 @@ describe("the runner host", () => {
     )
     chmodSync(join(m.bin, "bun"), 0o755)
     const read = (path: string) => (existsSync(path) ? readFileSync(path, "utf8") : "")
-    const run = async (argv: string[], extra: Record<string, string> = {}) => {
-      const p = runSlot(["bash", SCRIPT, "worker-x", "--", ...argv], {
+    const run = async (argv: string[], extra: Record<string, string> = {}, who = "worker-x") => {
+      const p = runSlot(["bash", SCRIPT, who, "--", ...argv], {
         cwd: m.root,
         env: m.env(extra),
         stderr: "pipe",
@@ -396,6 +400,7 @@ describe("the runner host", () => {
         box: read(join(host, "calls")),
         code,
         err,
+        loads: read(join(host, "loads")).split("\n").filter(Boolean).length,
         log: read(join(host, "runs.log")),
         mac: read(join(m.root, "mac")),
         root: realpathSync(m.root),
@@ -409,8 +414,115 @@ describe("the runner host", () => {
     expect(r.code).toBe(3)
     expect(r.box).toBe(`exec ${r.root} -- bun test ${FOUR.join(" ")}\n`)
     expect(r.mac).toBe("")
-    expect(r.log).toContain(`start worker-x ${r.root} bun test ${FOUR.join(" ")}`)
+    expect(r.log).toContain(
+      `start worker-x ${r.root} box=0.00/20 here=4.00/4 bun test ${FOUR.join(" ")}`,
+    )
     expect(r.log).toContain("end worker-x rc=3")
+  })
+
+  // PG-3838: a run the route already took goes to the box unless the box's load a core is higher than this machine's, one load read a run
+  describe("by load", () => {
+    test("an idle box takes a test from an idle machine, as before, on one load read", async () => {
+      const r = await box(0, undefined, { here: [1, 20], there: "0.00 20" })(["bun", "test"])
+      expect(r.box).toBe(`exec ${r.root} -- bun test\n`)
+      expect(r.mac).toBe("")
+      expect(r.loads).toBe(1)
+      expect(r.log).toContain(`start worker-x ${r.root} box=0.00/20 here=1.00/20 bun test`)
+    })
+
+    test("a box as loaded a core as this machine, or unread, still takes the run", async () => {
+      for (const there of ["10.00 20", null]) {
+        const r = await box(0, undefined, { here: [10, 20], there })(["bun", "test"])
+        expect(r.box).toBe(`exec ${r.root} -- bun test\n`)
+        expect(r.log).toContain(
+          `start worker-x ${r.root} box=${there ? there.replace(" ", "/") : "unread"} here=10.00/20 bun test`,
+        )
+      }
+    })
+
+    test("a box more loaded a core than this machine keeps the run here, and runs.log says why", async () => {
+      const r = await box(0, undefined, { here: [2, 15], there: "38.00 20" })(["bun", "test"])
+      expect(r.box).toBe("")
+      expect(r.mac).toBe("test\n")
+      expect(r.loads).toBe(1)
+      expect(r.log).toContain(`here worker-x ${r.root} box=38.00/20 here=2.00/15 bun test`)
+      expect(r.err).toContain("worker-x holds run-slot")
+    })
+
+    test("a run the box would never take reads no load", async () => {
+      const r = await box(0)(["bun", "install"])
+      expect(r.loads).toBe(0)
+      expect(r.log).toBe("")
+    })
+  })
+
+  // PG-3838: check-types:tests runs in seconds here while the box pays an install, build and migration first, so it goes only while this machine is loaded past the floor (0.75 a core) and the box's load a core is lower by the margin (0.25)
+  describe("check-types:tests by the floor and margin", () => {
+    const tests = (here: number[], there: string | null) => {
+      const run = box(0, undefined, { here, there })
+      writeFileSync(join(run.root, ".git"), "gitdir: x\n")
+      return run(["bun", "run", "check-types:tests"])
+    }
+
+    test("over the floor, with the box lower by the margin, it goes to the box", async () => {
+      const r = await tests([30, 20], "3.00 20")
+      expect(r.box).toBe(`exec ${r.root} -- bun run check-types:tests\n`)
+      expect(r.mac).toBe("")
+      expect(r.log).toContain(
+        `start worker-x ${r.root} box=3.00/20 here=30.00/20 bun run check-types:tests`,
+      )
+    })
+
+    test("under the floor it stays here, with no read of the box", async () => {
+      const r = await tests([2, 15], "0.00 20")
+      expect(r.box).toBe("")
+      expect(r.mac).toBe("run check-types:tests\n")
+      expect(r.loads).toBe(0)
+      expect(r.log).toContain(
+        `here worker-x ${r.root} box=unread here=2.00/15 bun run check-types:tests`,
+      )
+    })
+
+    test("over the floor with a box within the margin, or unread, it stays here", async () => {
+      for (const there of ["14.00 20", null]) {
+        const r = await tests([16, 20], there)
+        expect(r.box).toBe("")
+        expect(r.mac).toBe("run check-types:tests\n")
+        expect(r.loads).toBe(1)
+        expect(r.log).toContain(
+          `here worker-x ${r.root} box=${there ? there.replace(" ", "/") : "unread"} here=16.00/20 bun run check-types:tests`,
+        )
+      }
+    })
+  })
+
+  // PG-3838: the types gate's check of the tests' types gives back only its output and exit code, so it takes the route as check-types does
+  test("check-types:tests from a checkout's root goes to the box, and stays here while a package's dist is missing", async () => {
+    const run = box(0)
+    writeFileSync(join(run.root, ".git"), "gitdir: x\n")
+    const r = await run(["bun", "run", "check-types:tests"])
+    expect(r.box).toBe(`exec ${r.root} -- bun run check-types:tests\n`)
+    expect(r.mac).toBe("")
+    expect((await run(["bun", "run", "--cwd", r.root, "check-types:tests"])).box).toContain(
+      `-- bun run --cwd ${r.root} check-types:tests`,
+    )
+    mkdirSync(join(run.root, "packages", "a"), { recursive: true })
+    writeFileSync(
+      join(run.root, "packages", "a", "package.json"),
+      JSON.stringify({ scripts: { build: "tsdown" } }),
+    )
+    const missing = await run(["bun", "run", "check-types:tests"])
+    expect(missing.mac).toBe("run check-types:tests\n")
+  })
+
+  // PG-3838: the merge train holds the merge lock on a 10-minute budget, which the box's install, build and migration per run would put at risk
+  test("ops-merge-train's runs stay here", async () => {
+    const run = box(0)
+    writeFileSync(join(run.root, ".git"), "gitdir: x\n")
+    const r = await run(["bun", "run", "check-types:tests"], {}, "ops-merge-train")
+    expect(r.box).toBe("")
+    expect(r.loads).toBe(0)
+    expect(r.mac).toBe("run check-types:tests\n")
   })
 
   // #2529: the box route comes after the quick lane, so a short run stays in its quick slot here and the box takes the heavy ones
