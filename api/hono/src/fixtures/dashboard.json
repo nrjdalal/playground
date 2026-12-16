@@ -4940,7 +4940,7 @@
     "playground/backends/c4dx7n-worker": "codex openai\n",
     "playground/resume/c4dx7n-worker.sh": "#!/bin/bash\nexec /fixture/playground/scripts/spawn.sh resume c4dx7n-worker /fixture/playground/.claude/worktrees/codex-light 0f9a1c2e-3b4d-4e5f-8a6b-7c8d9e0f1a2c\n",
     "playground/resume/s8hk2v-probe.sh": "#!/bin/bash\n# server: playground\nexec /fixture/playground/scripts/spawn.sh resume s8hk2v-probe /fixture/playground 11111111-1111-4111-8111-000000000056 --ssh fixture@10.0.0.2 --key /fixture/.ssh/spark\n",
-    "playground/wa/chat.jsonl": [
+    "playground/whatsapp/chat.jsonl": [
       {
         "at": "2026-01-01T10:40:00.000Z",
         "from": "playground",

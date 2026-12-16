@@ -86,6 +86,6 @@ export async function readChat(
   dir: () => string = dataDir,
 ): Promise<Chat> {
   if (source.kind !== "fixture") return { lines: [] }
-  const text = await readFile(join(dir(), "wa", "chat.jsonl"), "utf8").catch(() => "")
+  const text = await readFile(join(dir(), "whatsapp", "chat.jsonl"), "utf8").catch(() => "")
   return { lines: chatOf(text, since) }
 }

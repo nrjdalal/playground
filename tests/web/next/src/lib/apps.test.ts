@@ -99,7 +99,13 @@ describe("your apps' order and which show", () => {
 
   test("a stored order leads, and an app it does not name follows in apps.ts order", () => {
     const prefs = parseAppPrefs(JSON.stringify({ hidden: [], order: ["usage", "plan"] }))
-    expect(ids(arrangeApps(all, prefs))).toEqual(["usage", "plan", "changelog", "previews"])
+    expect(ids(arrangeApps(all, prefs))).toEqual([
+      "usage",
+      "plan",
+      "changelog",
+      "previews",
+      "whatsapp",
+    ])
   })
 
   test("a hidden app leaves the squares and stays in the manager's list", () => {
@@ -117,7 +123,7 @@ describe("your apps' order and which show", () => {
 
   test("a move writes the whole order, as the list shows it", () => {
     const prefs = moveApp(parseAppPrefs(null), ids(all), 3, 0)
-    expect(prefs.order).toEqual(["usage", "changelog", "plan", "previews"])
+    expect(prefs.order).toEqual(["usage", "changelog", "plan", "previews", "whatsapp"])
     expect(ids(arrangeApps(all, prefs))).toEqual(prefs.order)
   })
 

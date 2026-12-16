@@ -47,8 +47,8 @@ describe("chatOf", () => {
 })
 
 describe("readChat", () => {
-  mkdirSync(join(dir, "wa"), { recursive: true })
-  writeFileSync(join(dir, "wa", "chat.jsonl"), record)
+  mkdirSync(join(dir, "whatsapp"), { recursive: true })
+  writeFileSync(join(dir, "whatsapp", "chat.jsonl"), record)
   const fixture = { file: null, kind: "fixture", rule: "test" } as const
 
   test("a fixture stack reads its fixture's record", async () => {
