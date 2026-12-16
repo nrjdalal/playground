@@ -451,8 +451,14 @@ function runsVariable(vars: Map<string, Text>): boolean {
 }
 
 // Whether a command only reads what it names: a reader with no option or variable that makes it run a program.
+// A line that rebinds a command name, read from its text so a script inside a quoted -c string counts too: an alias, unalias, hash or enable call in a command's place, or an assignment or export of PATH or of zsh's path, aliases, galiases, saliases, commands, functions or builtins, any subscript included; a reader is spared by its name alone, so on such a line the name may run a writer
+const REBINDS_LINE =
+  /(?:^|[\s;&|(){}`'"!])(?:(?:alias|unalias|hash|enable)(?=[\s;&|)}`'"]|$)|(?:PATH|path|aliases|galiases|saliases|commands|functions|builtins)(?:\[[^\]]*\])?\+?=)/
+// whether the line inspect reads now rebinds a command name (REBINDS_LINE), set once a line before its walk, so no reader on it is spared
+let lineRebinds = false
 function reads(parsed: Parsed, env: Env): boolean {
   const { args, local, name } = parsed
+  if (lineRebinds) return false
   if ([...local.keys()].some((key) => RUNS.test(key)) || runsVariable(env.vars)) return false
   if (READERS.has(name) || PRINTERS.has(name)) return true
   if (name === "rg") return !args.some((a) => /^--(?:hostname-bin|pre)(?:=|$)/.test(a.value))
@@ -3744,6 +3750,7 @@ async function inspect(
   const steered = Object.keys(known).filter((key) => named.counts.has(key))
   if (unknown) for (const key of steered) delete known[key]
   const lexed = lex(command, known)
+  lineRebinds = REBINDS_LINE.test(command)
   if (!loneCall(lexed.commands)) tuning = NO_TUNING
   // a writer's file a cd's && chain sets to a literal is held past the chain too, never a folder, since a failed cd leaves it empty and a cd to it then stays put
   steadyAt = steadyNames(named, lexed.commands, true)

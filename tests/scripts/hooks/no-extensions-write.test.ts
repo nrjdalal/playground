@@ -4461,7 +4461,7 @@ describe("a line that rebinds a command name spares no reader (PG-3896)", () => 
   test.each([
     ["findmnt on the home", 'findmnt -T "$HOME" -n'],
     ["cat of a list", `cat ${LIST}`],
-    ["a reader beside an alias of another name on a scratch file", "alias ll='ls -l'; ls /tmp"],
+    ["a reader beside an alias of another name on a system folder", "alias ll='ls -l'; ls /usr"],
   ])("%s still runs", async (_, command) => {
     expect(await bash(command)).toBeUndefined()
   })
