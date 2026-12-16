@@ -202,7 +202,7 @@ test("the notes hold the ready line, each ETA, the last ship, today's merges and
   )
   expect(notes).toContain("- ✅ Merged today: [#40](https://github.com/acme/app/pull/40)")
   expect(notes).toMatch(
-    /\n_🟢 ready · 📝 draft · 🟠 in work · 💤 later · 🚫 do not merge · code 🟩 to 125 · 🟨 to 250 · 🟧 to 500 · 🟥 over 500 lines_\n?$/,
+    /\n_🟢 ready · 📝 draft · 🔔 waits on you · 🟠 in work · 💤 later · 🚫 do not merge · code 🟩 to 125 · 🟨 to 250 · 🟧 to 500 · 🟥 over 500 lines_\n?$/,
   )
 })
 
@@ -539,4 +539,93 @@ test.each([
   "",
 ])("the board reads %p as pr:ready does", (text) => {
   expect(rabbitDone(text)).toBe(readyReads(text))
+})
+
+// An open Inbox card names the PR it waits on, so that row shows 🔔 "waits on you" in place of its own mark, where the map keys it by its repo#n.
+test("a row an open card names shows 🔔", () => {
+  const card = build(
+    {
+      merged: [],
+      rows: [
+        row({ n: 1, last: "review 5/5", title: "feat: on the owner" }),
+        row({ n: 2, last: "review 5/5", title: "feat: running fine" }),
+      ],
+      ship: null,
+    },
+    CONFIG,
+    {},
+    NOW,
+    { "acme/app#1": 17 },
+  )
+  expect(table(card).find((l) => l.includes("#1  "))).toMatch(/^🔔 +#1  on the owner.*#i17$/)
+  expect(table(card).find((l) => l.includes("#2  "))).toMatch(/^🟢 +#2  running fine.*review 5\/5$/)
+})
+
+// 🔔 replaces the row's own mark and its last event names the card's #iN, so the next step reads as the owner's.
+test("a waiting row's last event names the card", () => {
+  const card = build(
+    {
+      merged: [],
+      rows: [row({ n: 1, last: "review 5/5", title: "feat: on the owner" })],
+      ship: null,
+    },
+    CONFIG,
+    {},
+    NOW,
+    { "acme/app#1": 17 },
+  )
+  expect(table(card).find((l) => l.includes("#1  "))).toMatch(/#i17\s*$/)
+})
+
+// A row no open card names keeps its own mark, so a card that is no longer open changes nothing.
+test("the same row shows its own state when no card names it", () => {
+  const card = build(
+    {
+      merged: [],
+      rows: [row({ n: 1, last: "review 5/5", title: "feat: on the owner" })],
+      ship: null,
+    },
+    CONFIG,
+    {},
+    NOW,
+  )
+  expect(table(card).find((l) => l.includes("#1  "))).toMatch(/^🟢 +#1  on the owner.*review 5\/5$/)
+})
+
+// A 💤 row an open card names keeps 💤, since the later list is chosen for it and wins over 🔔.
+test("a later row an open card names keeps 💤", () => {
+  const card = build(
+    {
+      merged: [],
+      rows: [
+        row({ n: 1, last: "review 5/5", title: "feat: later one" }),
+        row({ n: 2, last: "review 5/5", title: "feat: free one" }),
+      ],
+      ship: null,
+    },
+    { ...CONFIG, later: ["acme/app#1"], order: ["acme/app#1", "acme/app#2"] },
+    {},
+    NOW,
+    { "acme/app#1": 17 },
+  )
+  expect(table(card).find((l) => l.includes("#1  "))).toMatch(/^💤 +#1  later one.*review 5\/5$/)
+  expect(table(card).find((l) => l.includes("#1  "))).not.toMatch(/#i17/)
+})
+
+// A draft row an open card names stays 📝, since the draft check is first.
+test("a draft row an open card names stays draft", () => {
+  const card = build(
+    {
+      merged: [],
+      rows: [row({ draft: true, n: 1, title: "feat: draft on the owner" })],
+      ship: null,
+    },
+    CONFIG,
+    {},
+    NOW,
+    { "acme/app#1": 17 },
+  )
+  expect(table(card).find((l) => l.includes("#1  "))).toMatch(
+    /^📝 +#1  draft on the owner.*review 5\/5$/,
+  )
 })
