@@ -15544,6 +15544,7 @@ var LINE_TEXT = "which the hook reads as the hook's own text";
 var LINE_ROUTE = "a line that writes a hook file has every text on it read as the hook's, since text can reach a hook by many paths. Run the hook's write as a call of its own, apart from the command that holds that text.";
 var refuse7 = (what) => `no-extensions-write hook refuses ${what}: ${what.endsWith(PRIVACY) ? PRIVACY_ROUTE : what.endsWith(HOOK_TEXT) ? HOOK_ROUTE : what.endsWith(LINE_TEXT) ? LINE_ROUTE : ROUTE2}`;
 var TOO_LONG = "a command too long or nested too deep to read inside the hook's time: split it into shorter calls";
+var NO_WORKER = "no-extensions-write hook refuses this call: its check's Worker did not start or failed, so the hook has no verdict for it. Rebuild the bundles (bun run hooks:bundle) or tell your lead.";
 var READERS2 = new Set([
   "[",
   "cat",
@@ -15726,7 +15727,7 @@ async function guarded(raw, environment = process.env, wait = 12000, url = new U
     return await Promise.race([
       new Promise((done) => {
         worker.onmessage = (event) => done(event.data);
-        worker.onerror = () => done(undefined);
+        worker.onerror = () => done(NO_WORKER);
         worker.postMessage({ environment, raw });
       }),
       new Promise((done) => {
