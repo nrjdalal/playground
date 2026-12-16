@@ -4,6 +4,7 @@ import type { Fetch } from "../../../../../../api/hono/src/lib/setup/app"
 
 const { firstRun, setupApp } = await import("../../../../../../api/hono/src/lib/setup/app")
 const { GuardError } = await import("../../../../../../api/hono/src/lib/sessions/guard")
+const { MoveError } = await import("../../../../../../api/hono/src/lib/setup/move")
 const { env } = await import("../../../../../../packages/env/dist/api-hono.mjs")
 const { site } = await import("../../../../../../packages/config/src/site")
 
@@ -150,6 +151,29 @@ describe("setup mode", () => {
     expect((await start(app)).status).toBe(202)
     await Bun.sleep(0)
     expect(moves).toEqual([false, true])
+  })
+
+  test("a failed move keeps the failure exposed, so the next click moves again", async () => {
+    const moves: boolean[] = []
+    const app = setupApp(async (_onStep, move) => {
+      moves.push(move)
+      if (moves.length === 1)
+        throw new GuardError("exposed", "playground-db-Ab12 publishes beyond loopback")
+      if (moves.length === 2)
+        throw new MoveError("the move failed (no); playground-db-Ab12 is started again as it was")
+    })
+    for (let i = 0; i < 2; i++) {
+      expect((await start(app)).status).toBe(202)
+      await Bun.sleep(0)
+    }
+    expect(await read(app)).toEqual({
+      exposed: true,
+      reason: "the move failed (no); playground-db-Ab12 is started again as it was",
+      status: "failed",
+    })
+    expect((await start(app)).status).toBe(202)
+    await Bun.sleep(0)
+    expect(moves).toEqual([false, true, true])
   })
 
   test("takes 5 starts a minute", async () => {
