@@ -52,6 +52,7 @@ const fakeGh = (replies: Reply[]) => {
     const next = left.shift()
     if (!next) throw new Error(`no reply left for ${args.join(" ")}`)
     expect(args.slice(0, 3)).toEqual(["api", "-i", next.path])
+    expect(args.includes("--paginate")).toBe(next.path === LIST)
     const headers = Object.entries(next.headers ?? {}).map(([k, v]) => `${k}: ${v}`)
     const head = [`HTTP/2.0 ${next.status ?? "200 OK"}`, ...headers].join("\n")
     if (next.pages)
