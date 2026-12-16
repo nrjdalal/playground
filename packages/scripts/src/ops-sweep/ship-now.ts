@@ -22,8 +22,6 @@ type Pr = {
 
 // On the install factory.shipper names alone: the PRs merged into canary since main's tip that carry ship-now, whichever install merged them, read in one GraphQL query (20 PRs, 1 point a pass); each one no pass and no pr:merge here has sent yet goes to Ops as the release rule's line (shipNowLine), as ops-ship, and is kept by number in the seen file, so it is never sent twice. A pass that cannot read GitHub sends nothing and logs why in sweep.log, its finding `ship-now-unreadable`.
 export async function shipNowSweep(ctx: Context): Promise<string[]> {
-  const shipper = shipperOf({ PLAYGROUND_DATA_DIR: ctx.data })
-  if (!shipper || shipper !== thisMachine()) return []
   const unreadable = async (why: string) => {
     await appendFile(
       join(ctx.ops, "sweep", "sweep.log"),
@@ -31,6 +29,13 @@ export async function shipNowSweep(ctx: Context): Promise<string[]> {
     )
     return ["ship-now-unreadable"]
   }
+  let shipper: string
+  try {
+    shipper = shipperOf({ PLAYGROUND_DATA_DIR: ctx.data })
+  } catch (err) {
+    return unreadable((err as Error).message)
+  }
+  if (!shipper || shipper !== thisMachine()) return []
   let repo: string
   try {
     repo = await (ctx.factory ?? (() => factoryRepoOf()))()
@@ -66,6 +71,12 @@ export async function shipNowSweep(ctx: Context): Promise<string[]> {
     )
     if (notified.code === 0) sent.push(pr.number!)
   }
-  if (sent.length) await markShipNowSeen(path, sent)
+  try {
+    if (sent.length) await markShipNowSeen(path, sent)
+  } catch (err) {
+    return unreadable(
+      `sent ${sent.map((n) => `#${n}`).join(", ")} but the seen file does not write: ${(err as Error).message}`,
+    )
+  }
   return []
 }

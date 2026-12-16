@@ -1,5 +1,5 @@
 import { afterAll, describe, expect, test } from "bun:test"
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs"
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
@@ -125,6 +125,25 @@ describe("shipNowSweep: the shipping install's read of ship-now PRs any install 
     expect(w.sent()).toEqual([])
     expect(await readShipNowSeen(w.seen)).toEqual([])
     expect(readFileSync(join(w.ctx.ops, "sweep", "sweep.log"), "utf8")).toContain("HTTP 401")
+  })
+
+  test("a policy.json that does not read sends nothing and names why, with no gh call, so the pass keeps its other findings", async () => {
+    const w = setup()
+    writeFileSync(join(w.ctx.data, "extensions", "policy.json"), "{ not json")
+    expect(await shipNowSweep(w.ctx)).toEqual(["ship-now-unreadable"])
+    expect(w.calls).toEqual([])
+    expect(readFileSync(join(w.ctx.ops, "sweep", "sweep.log"), "utf8")).toContain(
+      "ship-now-unreadable",
+    )
+  })
+
+  test("a seen file that cannot be written names why", async () => {
+    const w = setup()
+    mkdirSync(w.seen, { recursive: true })
+    expect(await shipNowSweep(w.ctx)).toEqual(["ship-now-unreadable"])
+    expect(readFileSync(join(w.ctx.ops, "sweep", "sweep.log"), "utf8")).toContain(
+      "ship-now-unreadable",
+    )
   })
 
   test("an install factory.shipper does not name, or an empty setting, reads nothing", async () => {
