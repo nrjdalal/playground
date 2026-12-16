@@ -10,11 +10,15 @@ export type StoredSession = {
   parentId: string | null
 }
 
-// Pure: the terms every pass that sends stored sessions to a model or a file reads, refused while the config names a work org but neither pattern, since such a pass would drop none of that org's work and look the same as one with none to drop.
-export const orgTerms = (org: Pick<Org, "sessions" | "work">): Org["sessions"] => {
-  if (org.work.org && !org.sessions.names && !org.sessions.products) {
+// Pure: the terms every pass that sends stored sessions to a model or a file reads, refused while an org is linked (an org scope in the data folder beside core and the login, which the pass reads with scopesIn(), or a work org in config) but neither pattern is set, since such a pass would drop none of that org's work and look the same as one with none to drop.
+export const orgSessionTerms = (
+  org: Pick<Org, "sessions" | "work">,
+  linkedOrgs: string[],
+): Org["sessions"] => {
+  const linked = linkedOrgs.length > 0 || Boolean(org.work.org)
+  if (linked && !org.sessions.names && !org.sessions.products) {
     throw new Error(
-      "WORK_GITHUB_ORG names a work org, but PLAYGROUND_ORG_NAMES and PLAYGROUND_ORG_PRODUCTS are both empty: set them before a pass sends stored sessions to a model",
+      "an org is linked, but PLAYGROUND_ORG_NAMES and PLAYGROUND_ORG_PRODUCTS are both empty: set them before a pass sends stored sessions to a model",
     )
   }
   return org.sessions

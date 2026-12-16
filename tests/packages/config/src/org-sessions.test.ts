@@ -4,7 +4,7 @@ import { orgOf } from "../../../../packages/config/src/org"
 import {
   orgSession,
   orgSessions,
-  orgTerms,
+  orgSessionTerms,
   type StoredSession,
 } from "../../../../packages/config/src/org-sessions"
 
@@ -86,22 +86,29 @@ describe("orgSession", () => {
   })
 })
 
-describe("orgTerms", () => {
-  test("a config naming a work org with both patterns empty is refused, so a pass never runs with no filter", () => {
-    expect(() => orgTerms(orgOf({ WORK_GITHUB_ORG: "example" }))).toThrow(/PLAYGROUND_ORG_NAMES/)
+describe("orgSessionTerms", () => {
+  test("a linked org scope with both patterns empty is refused, so a pass never runs with no filter", () => {
+    expect(() => orgSessionTerms(orgOf({}), ["acme"])).toThrow(/PLAYGROUND_ORG_NAMES/)
   })
 
-  test("a work org with either pattern set reads, and a config with no work org reads empty", () => {
+  test("a work org in config with both patterns empty is refused too", () => {
+    expect(() => orgSessionTerms(orgOf({ WORK_GITHUB_ORG: "example" }), [])).toThrow(
+      /PLAYGROUND_ORG_PRODUCTS/,
+    )
+  })
+
+  test("a linked org with either pattern set reads, and with no org linked the empty terms read", () => {
+    const both = { WORK_GITHUB_ORG: "example" }
+    expect(orgSessionTerms(orgOf({ ...both, PLAYGROUND_ORG_NAMES: "zephyrco" }), ["acme"])).toEqual(
+      {
+        names: "zephyrco",
+        products: undefined,
+      },
+    )
     expect(
-      orgTerms(orgOf({ PLAYGROUND_ORG_NAMES: "zephyrco", WORK_GITHUB_ORG: "example" })),
-    ).toEqual({
-      names: "zephyrco",
-      products: undefined,
-    })
-    expect(
-      orgTerms(orgOf({ PLAYGROUND_ORG_PRODUCTS: "^grade", WORK_GITHUB_ORG: "example" })).products,
+      orgSessionTerms(orgOf({ ...both, PLAYGROUND_ORG_PRODUCTS: "^grade" }), ["acme"]).products,
     ).toBe("^grade")
-    expect(orgTerms(orgOf({}))).toEqual({ names: undefined, products: undefined })
+    expect(orgSessionTerms(orgOf({}), [])).toEqual({ names: undefined, products: undefined })
   })
 })
 
