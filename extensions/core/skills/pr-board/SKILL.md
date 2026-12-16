@@ -21,6 +21,15 @@ Each is a `playground settings` key, set with `playground settings set <key> '<j
 | `prBoard.repos`   | `[]`    | Repos listed first, in this order, with every author's open PR; their rows wait on a review and a tester, and their merges and ships fill the notes. |
 | `clock.ownerZone` | `UTC`   | The zone every time on the board reads in.                                                                                                           |
 
+### The first card
+
+With `prBoard.card` empty, make the card once, as the session that will keep the board:
+
+1. Write the card as a read-only update to a file in your scratchpad: `{"from":"<your name>","kind":"update","title":"Open PRs this week, all repos","preview":{"outcome":"finding","text":"..."}}`, its `preview.outcome` required (`.agents/dashboard/asks.md` holds the update's shape). Done when the file holds that JSON.
+2. Run `playground ask new < <file>`, feeding the file by a redirect, since `no-main-checkout` refuses a pipe into `bun run ask` in the main checkout. Done when it prints the new item's id.
+3. Run `playground settings set prBoard.card '"<that id>"' --reason "<why>"`. Done when `render.ts` prints `card <id> ...` in place of `prBoard.card is unset`.
+4. Run `render.ts --edit`. Done when it prints `card <id> edited`, the board in the card.
+
 ## The board rules
 
 `render.ts` and its test, `tests/extensions/core/skills/pr-board/scripts/render.test.ts`, hold these rules; a change to one changes both.
