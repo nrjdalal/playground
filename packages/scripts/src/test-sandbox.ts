@@ -8,13 +8,13 @@ import {
   statSync,
   writeFileSync,
 } from "node:fs"
-import { availableParallelism, constants, loadavg } from "node:os"
-import { basename, isAbsolute, join, relative } from "node:path"
+import { availableParallelism, constants, homedir, loadavg, userInfo } from "node:os"
+import { basename, isAbsolute, join, relative, resolve } from "node:path"
 
 import { removeScratch } from "@packages/safe-delete"
 
 import { CLOCK_EXEMPT, clockExempt } from "./clock-exempt"
-import { loadScaled, sandbox, TEST_DEADLINE_MS } from "./sandbox"
+import { hidden, loadScaled, sandbox, TEST_DEADLINE_MS } from "./sandbox"
 import { py } from "./test-skills"
 import { isMainCheckout, prebuildTests } from "./verify/prebuild"
 
@@ -26,6 +26,22 @@ const SERIAL = [
   "tests/api/hono/src/lib/dev/launch.test.ts",
   "tests/check-types-env.test.ts",
 ]
+
+// on Linux the sandbox empties each folder hidden() lists, so a checkout inside one holds no test there and bun says only "did not match": refuse it first, naming the folder and the fix (PG-3836)
+if (process.platform === "linux") {
+  const here = process.cwd()
+  const over = hidden(homedir(), userInfo().uid, process.env).find((dir) => {
+    if (!existsSync(dir)) return false
+    const real = realpathSync(dir)
+    return here === real || here.startsWith(`${real}/`)
+  })
+  if (over) {
+    console.error(
+      `test-sandbox: this checkout is under ${over}, which the sandbox empties on Linux (hidden() in packages/scripts/src/sandbox.ts), so no test here can run; clone it under .claude/worktrees/ in your Playground checkout and run it there`,
+    )
+    process.exit(2)
+  }
+}
 
 const { env, scratch, wrap } = sandbox()
 // a worktree .env set for a hosted stack would turn the hosted build's gates on in every test, and bun test fills only a key its env leaves unset, so both flags go in empty, which the env schemas read as unset; a test that wants the hosted build sets the flag itself
@@ -296,14 +312,19 @@ const skipValidation = async (): Promise<boolean> => {
 }
 if (await skipValidation())
   Object.assign(env, { SKIP_ENV_VALIDATION: process.env.SKIP_ENV_VALIDATION ?? "true" })
+// a target's path from the root whatever form it was named in, absolute, through another folder or through a link (an existing one by its real path), so the serial and clock-ahead lists match it (PG-3836)
+const fromRoot = (path: string) =>
+  relative(process.cwd(), existsSync(path) ? realpathSync(path) : resolve(path)) || "."
 const serial = SERIAL.filter((file) =>
-  bunTargets.map(bare).some((path) => path === "." || file === path || file.startsWith(`${path}/`)),
+  bunTargets
+    .map(fromRoot)
+    .some((path) => path === "." || file === path || file.startsWith(`${path}/`)),
 )
 // a shard names its files, which no ignore pattern drops, so the clock-ahead pass drops its exempt ones here
-const left = ahead ? bunTargets.filter((path) => clockExempt(bare(path))) : []
-const rest = bunTargets.filter((path) => !SERIAL.includes(bare(path)) && !left.includes(path))
+const left = ahead ? bunTargets.filter((path) => clockExempt(fromRoot(path))) : []
+const rest = bunTargets.filter((path) => !SERIAL.includes(fromRoot(path)) && !left.includes(path))
 if (left.length > 0)
-  console.error(`test-sandbox: the clock-ahead pass leaves out ${left.join(", ")}`)
+  console.error(`test-sandbox: the clock-ahead pass leaves out ${left.map(fromRoot).join(", ")}`)
 
 console.error(
   `test-sandbox: ${workers} workers with a ${Math.round(DEADLINE_MS / 1000)}s deadline, then ${serial.length} serial files`,
