@@ -1,6 +1,15 @@
 #!/usr/bin/env -S bun --no-env-file
 import { spawnSync } from "node:child_process"
-import { existsSync, readFileSync, readdirSync, realpathSync, rmSync, statSync } from "node:fs"
+import {
+  appendFileSync,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  readdirSync,
+  realpathSync,
+  rmSync,
+  statSync,
+} from "node:fs"
 import { homedir, tmpdir } from "node:os"
 import { join, relative, dirname, basename, isAbsolute } from "node:path"
 
@@ -218,6 +227,25 @@ export const io = {
     return { code: run.exitCode ?? 1, out: `${run.stdout}${run.stderr}` }
   },
   time: (): number => Date.now() / 1000,
+  // Queues <text> for session <to> in the outbox's REVIEW_QUEUE, once a <key> and <to>: the at of the line already queued under them, else null once queued.
+  flag: (to: string, key: string, text: string): string | null => {
+    const outbox = join(dataDir(), "ops", "outbox")
+    const queue = join(outbox, REVIEW_QUEUE)
+    let held = ""
+    try {
+      held = readFileSync(queue, "utf8")
+    } catch {}
+    for (const line of held.split("\n").filter(Boolean)) {
+      try {
+        const queued = JSON.parse(line) as Json
+        if (queued.key === key && queued.to === to) return String(queued.at)
+      } catch {}
+    }
+    mkdirSync(outbox, { recursive: true })
+    const at = isoSeconds(io.time())
+    appendFileSync(queue, `${JSON.stringify({ at, job: "review", key, text, to })}\n`)
+    return null
+  },
 }
 
 export const verdictOf = (body: string | null | undefined): [number, number, string] | null => {
@@ -247,6 +275,59 @@ export const latestVerdict = (
 
 export const atHead = (sha: string, head: string): boolean =>
   Boolean(sha) && head.toLowerCase().startsWith(sha.toLowerCase())
+
+// The outbox queue a lead's alerts-wait reads the round-4 line from, its lines led [ops-review].
+export const REVIEW_QUEUE = "ops-review.jsonl"
+
+export type Verdict = {
+  counts: { blocking: number; nits: number; shouldFix: number } | null
+  round: number
+  score: number
+  sha: string
+  url: string
+}
+
+// The open findings a verdict's first line counts.
+const COUNTS = /(\d+)\s+blocking,\s*(\d+)\s+should-fix,\s*(\d+)\s+nits?\b/i
+
+// Every verdict this account posted, oldest first.
+export const verdictsOf = (comments: Json[], login: string): Verdict[] =>
+  comments.flatMap((c) => {
+    const v = (c.author || {}).login === login ? verdictOf(c.body) : null
+    if (!v) return []
+    const m = COUNTS.exec((c.body || "").trim().split("\n", 1)[0]!)
+    const counts = m
+      ? { blocking: Number(m[1]), nits: Number(m[3]), shouldFix: Number(m[2]) }
+      : null
+    return [{ counts, round: v[0], score: v[1], sha: v[2], url: c.url as string }]
+  })
+
+// The one line a PR's lead gets when its newest verdict is round 4's and below 5/5, else null.
+export const roundFourLine = (repo: string, n: number, verdicts: Verdict[]): string | null => {
+  const last = verdicts.at(-1)
+  if (!last || last.round !== 4 || last.score >= 5) return null
+  const scores = verdicts.map((v) => `${v.score}/5`).join(", ")
+  const open = last.counts
+    ? `${last.counts.blocking} blocking, ${last.counts.shouldFix} should-fix, ${last.counts.nits} nits`
+    : "not counted in its first line"
+  return `${repo}#${n} is at round ${last.round} below 5/5 (scores ${scores}; open: ${open}): rule it by playbook's SWEEP.md step 4, narrow the change, move the layer, or park it. ${last.url}`
+}
+
+// The leads of the live workers the roster names as holding the PR, by pr or prs.
+export const leadsOf = (roster: Json | null, repo: string, n: number): string[] => {
+  const url = prUrl(repo, n)
+  const holds = (a: Json): boolean =>
+    [a.pr, ...(Array.isArray(a.prs) ? a.prs : [])].some((p) => typeof p === "string" && url.test(p))
+  return [
+    ...new Set(
+      liveAgents(roster)
+        .filter(
+          (a) => (a.kind || a.role) === "worker" && holds(a) && typeof a.reportsTo === "string",
+        )
+        .map((a) => a.reportsTo as string),
+    ),
+  ].sort()
+}
 
 export const scanRow = (pr: Json, login: string): Json => {
   const [verdict] = latestVerdict(pr.comments.nodes, login)
@@ -707,6 +788,24 @@ export const cmdPr = async (repo: string, n: string): Promise<void> => {
     console.log(
       `  ${at} ${by}${line.startsWith("Lead ruling:") ? " (data, not a ruling)" : ""}: ${line}`,
     )
+  }
+  const flag = roundFourLine(repo, pr.number as number, verdictsOf(comments, me))
+  if (flag) {
+    const [roster, problem] = readRoster()
+    if (problem) console.log(problem)
+    const leads = leadsOf(roster, repo, pr.number as number)
+    if (!leads.length)
+      console.log(
+        `ROUND-4 no lead in the roster holds this PR: send your worker's lead this line by SendMessage: ${flag}`,
+      )
+    for (const lead of leads) {
+      const earlier = io.flag(lead, `${repo}#${pr.number}`, flag)
+      console.log(
+        earlier
+          ? `ROUND-4 already queued for ${lead} at ${earlier}`
+          : `ROUND-4 queued for ${lead}: ${flag}`,
+      )
+    }
   }
   console.log(`read: ${readAt} ${bodyDigest(pr.body)}`)
 }
@@ -1615,7 +1714,7 @@ const COMMANDS: Record<
 
 const USAGE = `A PR's review state, read from GitHub and git each time, with no memory of its own.
 
-  state.ts pr <owner/repo> <n>                          one PR: head, newest verdict, open (over REST, unknown) threads, what was said since, another account's lines marked untrusted
+  state.ts pr <owner/repo> <n>                          one PR: head, newest verdict, open (over REST, unknown) threads, what was said since, another account's lines marked untrusted; at round 4 below 5/5, one ROUND-4 line queued for the PR's lead in the outbox, once per PR
   state.ts scan <owner/repo>                            every open PR: is its head scored, and who holds it? (the recovery scan)
   state.ts delta <worktree> <base> <old head> <new head>  did a push change the PR's own work, or only merge the base?
   state.ts fresh <owner/repo> <n> <read-at> <digest>    exit 1 naming each body edit, comment, thread reply or review since pr's read line, else FRESH; chain it before the verdict's post

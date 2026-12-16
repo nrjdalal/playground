@@ -7,6 +7,7 @@ export default defineConfig({
     "src/inbox.ts",
     "src/kinds.ts",
     "src/org.ts",
+    "src/org-sessions.ts",
     "src/schedule.ts",
     "src/session-state.ts",
     "src/site.ts",

@@ -4361,3 +4361,70 @@ describe("a -c script's moved positional parameters", () => {
     expect(await bash("zsh -c 'argv[1]=/tmp/w/x; cat $1' _ /tmp/a", "/usr")).toBeUndefined()
   })
 })
+
+// #3896: a sed script whose delimiter is no slash or bar is text, not a path in the folder it runs from; a mount lookup on the home runs as stat -f or df, readers, while findmnt and mountpoint stay judged as any program
+describe("a sed script with another delimiter, and a mount lookup by a reader (PG-3896)", () => {
+  const FED_SED = join(WORK, "recipe-row.sh")
+  writeFileSync(
+    FED_SED,
+    "sed -i 's#^| a quality check | pending (c7bhg4) |$#| a quality check (c7bhg4) | 8/13 (62%) |#' /srv/models/recipe.md\n",
+  )
+
+  test.each([
+    ["stat -f on the home by variable", 'stat -f -c %T "$HOME"'],
+    ["stat -f on the home by literal path", `stat -f ${HOME}`],
+    ["df on the home by variable", 'df -h "$HOME"'],
+    ["df on the home by literal path", `df ${HOME}`],
+    ["a read-only sed with a # delimiter", "sed -n 's#a (b)#c#p' /srv/f.md"],
+  ])("%s runs from the home", async (_, command) => {
+    expect(await bash(command)).toBeUndefined()
+  })
+
+  test.each([
+    ["an in-place sed with a # delimiter", "sed -i 's#^| a | b (c) |$#| d |#' /srv/f.md"],
+    ["an in-place sed with a , delimiter", "sed -i 's,a*b$,c,' /srv/f.md"],
+    ["an in-place sed in a script fed to a remote shell", `ssh box bash -s < ${FED_SED}`],
+  ])("on Linux, %s runs from the home", async (_, command) => {
+    expect(await as("linux", () => bash(command))).toBeUndefined()
+  })
+
+  test("on macOS, an in-place sed with a # delimiter runs from the home", async () => {
+    expect(await bash(`sed -i '' 's#^| a | b (c) |$#| d |#' ${WORK}/f.md`)).toBeUndefined()
+  })
+
+  test.each([
+    ["an in-place sed with a # delimiter of a list", `sed -i 's#a (b)#c#' ${LIST}`],
+    [
+      "an in-place sed with a # delimiter of a scope's list",
+      `sed -i 's#a#b#' ${SCOPE}/lists/release-owners.json`,
+    ],
+    ["an in-place sed whose # flag writes into the root", `sed -i 's#a#b#w ${LIST}' ${WORK}/f`],
+    [
+      "an in-place sed with a # delimiter prefixing a removal in a git hook",
+      "sed -i 's#^#rm -rf ~/.playground/extensions/.no-such-folder; #' .git/hooks/pre-commit",
+    ],
+  ])("on Linux, %s is refused", async (_, command) => {
+    expect(await as("linux", () => bash(command))).toContain("no-extensions-write hook refuses")
+  })
+
+  // each delimiter the sed grammar takes beside / opens nothing its / twin closes: a w, W, e or r that reaches the root, and an edit of a file in it, stay refused
+  const forms = (d: string) => [
+    `sed -i 's${d}a${d}b${d}w ${LIST}' ${WORK}/f`,
+    `sed -i 's${d}a${d}b${d};w ${LIST}' ${WORK}/f`,
+    `sed -i 's${d}a${d}b${d};W ${LIST}' ${WORK}/f`,
+    `sed -i 's${d}a${d}touch ${ROOT}/x${d}e' ${WORK}/f`,
+    `sed -i 's${d}a${d}b${d};r ${LIST}' ${WORK}/f`,
+    `sed -i 's${d}a${d}b${d}' ${LIST}`,
+  ]
+  test.each(
+    ["#", ",", ":", "@", "%"].flatMap((d) =>
+      forms(d).map((command, k) => [d, k, command, forms("/")[k]]),
+    ),
+  )(
+    "on Linux, an in-place sed with a %s delimiter that writes into, runs on or reads the root (form %d) is refused, as its / twin is",
+    async (_, __, command, twin) => {
+      expect(await as("linux", () => bash(twin))).toContain("no-extensions-write hook refuses")
+      expect(await as("linux", () => bash(command))).toContain("no-extensions-write hook refuses")
+    },
+  )
+})
