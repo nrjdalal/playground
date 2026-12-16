@@ -5325,6 +5325,9 @@ var ZodUUID = /* @__PURE__ */ $constructor("ZodUUID", (inst, def) => {
   $ZodUUID.init(inst, def);
   ZodStringFormat.init(inst, def);
 });
+function uuid2(params) {
+  return _uuid(ZodUUID, params);
+}
 var ZodURL = /* @__PURE__ */ $constructor("ZodURL", (inst, def) => {
   $ZodURL.init(inst, def);
   ZodStringFormat.init(inst, def);
@@ -5969,10 +5972,33 @@ var accountSettings = defineSettings({
     description: "The accounts the factory spends, any number of each provider: a Claude row by its email, in the order the login flip reads them, with its plan's end or billing day, whether the near-limit marks count it, whether it is the owner's own (own, spent at a fifth of its share unless it resets within a day), the time until which no new session starts on it (parkedUntil), and its week's reset; a GLM row (provider glm) by its label, the Keychain item its key is kept under.",
     schema: array(account).refine((rows) => new Set(rows.map((row) => `${providerOf(row)}:${accountKey(row)}`)).size === rows.length, "each account is listed once")
   },
+  "usage.askMoveMinutes": {
+    default: 15,
+    description: "The minutes ops-session-resume waits on the owner's answer to its ask to move a composer session off a full account, before it moves the session anyway, its conversation kept; a Deny holds it on its reset.",
+    schema: number2().int().min(1)
+  },
   "usage.keychainService": {
     default: "playground-claude-oauth",
     description: "The macOS Keychain service each account's long-lived token is kept under, one item an account by its email: spawn.sh's --account and the usage probes read it.",
     schema: string2().regex(/^[A-Za-z0-9._-]+$/, "a Keychain service name")
+  },
+  "usage.moveAtPercent": {
+    default: 99,
+    description: "The use, in percent of a 5-hour or week window, at which ops-session-resume counts an account full and moves the sessions on it to the account with room.",
+    schema: number2().int().min(1).max(100)
+  },
+  "usage.pinnedKinds": {
+    default: ["dispatcher"],
+    description: "The session kinds ops-session-resume keeps on the account the other sessions do not use, while that account has room and answers a 1-token call; while usage.startPolicy stands, its account is that side too, and a pinned session moves to it only off a held account.",
+    schema: array(string2().min(1))
+  },
+  "usage.startPolicy": {
+    default: "",
+    description: "The account ops-session-resume writes as the workers' and the dispatcher's side at each pass until its end (until), over the side it kept, while no usage limit holds the account, so a bare start and an ended checker's resume line take it; empty for none.",
+    schema: union([
+      strictObject({ account: email2, until: string2().datetime({ offset: true }) }),
+      literal("")
+    ])
   },
   "usage.switchAccount": {
     default: "",
@@ -6091,7 +6117,7 @@ var SEATLESS = new Set(["ended", "parked"]);
 import { AsyncLocalStorage } from "async_hooks";
 var budget = new AsyncLocalStorage;
 function withLiveBudget(body, ms = 6000) {
-  return budget.getStore() ? body() : budget.run({ reads: new Map, until: performance.now() + ms }, body);
+  return budget.getStore() ? body() : budget.run({ heads: new Map, reads: new Map, until: performance.now() + ms }, body);
 }
 var run = (at, args, env, timeout) => {
   const proc = Bun.spawnSync(["git", "-C", at, ...args], {
@@ -6104,11 +6130,7 @@ var run = (at, args, env, timeout) => {
   return { ok: proc.exitCode === 0, out: proc.stdout.toString() };
 };
 function liveHeads(at, remote, timeout) {
-  const command = process.env.GIT_SSH_COMMAND || run(at, ["config", "--get", "core.sshCommand"]).out.trim() || (process.env.GIT_SSH ? "" : "ssh");
-  const env = { GIT_TERMINAL_PROMPT: "0" };
-  if (command)
-    env.GIT_SSH_COMMAND = `${command} -o BatchMode=yes -o ConnectTimeout=10`;
-  const live = run(at, ["ls-remote", "--heads", "--", remote], env, timeout);
+  const live = run(at, ["ls-remote", "--heads", "--", remote], quiet(at), timeout);
   if (!live.ok)
     return null;
   const tips = [];
@@ -6119,6 +6141,27 @@ function liveHeads(at, remote, timeout) {
       tips.push({ ref: `${remote}/${name.slice("refs/heads/".length)}`, sha });
   }
   return tips;
+}
+function quiet(at) {
+  const command = process.env.GIT_SSH_COMMAND || run(at, ["config", "--get", "core.sshCommand"]).out.trim() || (process.env.GIT_SSH ? "" : "ssh");
+  const env = { GIT_TERMINAL_PROMPT: "0" };
+  if (command)
+    env.GIT_SSH_COMMAND = `${command} -o BatchMode=yes -o ConnectTimeout=10`;
+  return env;
+}
+function liveDefault(at, remote, timeout = 5000) {
+  const call = budget.getStore();
+  const key = `${at}\x00${remote}`;
+  const had = call?.heads.get(key);
+  if (had !== undefined)
+    return had;
+  if (call)
+    call.headsUntil ??= Math.min(call.until, performance.now() + timeout);
+  const left = call ? Math.floor(call.headsUntil - performance.now()) : timeout;
+  const live = left > 0 ? run(at, ["ls-remote", "--symref", "--", remote, "HEAD"], quiet(at), left) : undefined;
+  const head = live?.ok && /^ref: refs\/heads\/(\S+)\tHEAD$/m.exec(live.out)?.[1] || null;
+  call?.heads.set(key, head);
+  return head;
 }
 function present(at, tips) {
   if (!tips.length)
@@ -6320,7 +6363,7 @@ var JOBS = {
     ]
   },
   "ops-session-resume": launchd("ops-session-resume", {
-    description: "Queues a carry-on line for each factory session once its usage limit resets.",
+    description: "Moves each factory session off an account a usage limit holds to the next account with room, and queues a carry-on line for each one whose limit resets.",
     schedule: { every: 60 }
   }),
   "ops-sweep": terminal("ops-sweep", bunJob("ops-sweep"), {
@@ -6328,7 +6371,7 @@ var JOBS = {
     schedule: { every: 300 }
   }),
   "ops-tick": launchd("ops-tick", {
-    description: "The factory's timed beats: the roll gate, the tick, the usage-limit watch and the sweeps.",
+    description: "The factory's timed beats: the roll gate, the tick and the sweeps.",
     schedule: { every: 60 }
   }),
   "ops-tunnel": terminal("ops-tunnel", `${bunJob("ops-tunnel")} --data {data}`, {
@@ -6383,6 +6426,11 @@ var factorySettings = defineSettings({
     description: "The archive repository: a link to it is private history, so the trace ratchet counts it and no-public-leak refuses it in a public write.",
     schema: repo
   },
+  "factory.deployDomains": {
+    default: [],
+    description: "The domains the factory's Vercel projects serve from: no-raw-vercel passes a deploy's app setting that names a host in one of them or a subdomain, beside PostHog's, and refuses every other host.",
+    schema: array(string2().regex(/^[a-z0-9-]+(?:\.[a-z0-9-]+)+$/, "a domain, lowercase"))
+  },
   "factory.publicRepo": {
     default: "",
     description: "The public repository, or a list of them, the checkout's origin when unset: no-public-leak refuses a write to one that holds private text, and the trace ratchet reads past each one's own name.",
@@ -6413,13 +6461,18 @@ var gateSettings = defineSettings({
   },
   "gates.reviewReserve": {
     default: 0.125,
-    description: "The share of the load gate's line a small worker keeps back for reviewers and testers, so a held review starts first; set it under gates.smallReserve, or a small worker's line falls below a medium one's.",
+    description: "The share of the load gate's line a small worker keeps back for reviewers and testers, so a held review starts first; keep gates.smallLoadMult times one less it over one less gates.smallReserve, or a small worker's line falls below a medium one's.",
     schema: number2().min(0).lt(1)
   },
   "gates.sessionCap": {
     default: 0,
     description: "The live workers, reviewers and testers in the roster a new one starts under, so the floor keeps to the cap the factory runs to; 0 caps nothing.",
     schema: number2().int().min(0)
+  },
+  "gates.smallLoadMult": {
+    default: 2.2,
+    description: "The multiple of the cores a small start's load line sits at, since a small start adds tokens rather than CPU while every heavy run queues in run-slot; medium and big starts keep the cores' own line.",
+    schema: number2().positive()
   },
   "gates.smallReserve": {
     default: 0.25,
@@ -6458,7 +6511,13 @@ var modelSettings = defineSettings({
     schema: id
   },
   "models.claude": {
-    default: ["claude-opus-5-5", "claude-fable-5-1", "claude-sonnet-5-5", "claude-haiku-5-5"],
+    default: [
+      "claude-opus-5-5",
+      "claude-fable-5-2",
+      "claude-fable-5-1",
+      "claude-sonnet-5-5",
+      "claude-haiku-5-5"
+    ],
     description: "The Claude models spawn.sh and playground add take with --model.",
     schema: array(id).min(1)
   },
@@ -6591,6 +6650,36 @@ var pathsSettings = defineSettings({
     default: ["{data}", "{checkout}", "~/models"],
     description: "The folders the factory may put things in, each an absolute path, a ~/ path, {data} (the data folder) or {checkout} (the Playground clone): the machine record's daily check names a new path outside them as misplaced.",
     schema: array(string2().regex(/^(?:\/.+|~\/.+|\{data\}|\{checkout\})$/, "a path, {data} or {checkout}")).min(1)
+  }
+});
+// packages/settings/src/pr-board.ts
+var repo2 = string2().regex(/^[A-Za-z0-9-]+\/[A-Za-z0-9._-]+$/, "a repo as owner/name");
+var pr = string2().regex(/^[A-Za-z0-9-]+\/[A-Za-z0-9._-]+#\d+$/, "a PR as owner/name#number");
+var prBoardSettings = defineSettings({
+  "prBoard.card": {
+    default: "",
+    description: "The Inbox card the pr-board skill edits in place with the board; empty, its render prints the board and edits nothing.",
+    schema: union([literal(""), uuid2()])
+  },
+  "prBoard.later": {
+    default: [],
+    description: "PRs the board lists under later with \uD83D\uDCA4, as owner/name#number, out of the ready line and the ETA lines.",
+    schema: array(pr)
+  },
+  "prBoard.never": {
+    default: [],
+    description: "PRs the board lists under do not merge with \uD83D\uDEAB, as owner/name#number, out of the ready line and the ETA lines.",
+    schema: array(pr)
+  },
+  "prBoard.order": {
+    default: [],
+    description: "PRs in the order they should merge, as owner/name#number; the board lists the live ones together as a tree in that order, each after the first under it with a tree line (\u251C or \u2514), closing up once one merges or closes.",
+    schema: array(pr)
+  },
+  "prBoard.repos": {
+    default: [],
+    description: "The repos the board lists first, in this order, with every author's open PR, whose rows wait on a review and a tester and whose merges and ships the notes name; the gh account's own PRs in other repos follow.",
+    schema: array(repo2)
   }
 });
 // packages/settings/src/rules.ts
@@ -6795,6 +6884,11 @@ var slotSettings = defineSettings({
     description: "The ops folders of other factories on this machine, each an absolute path: run-slot counts each live holder of their run slots against this factory's load units, and spawn.sh's load gate counts their starts beside its own, both reading only.",
     schema: array(string2().regex(/^\/.+/, "an absolute path"))
   },
+  "slots.playgroundRuns": {
+    default: 2,
+    description: "How many heavy Playground runs (a run for this repo's own work, by its session's roster entry and the folder it names) hold one of run-slot's CPU slots at once: a run past it waits in the queue, while an org's or ZeroStarter's run starts beside them.",
+    schema: number2().int().min(1).max(4)
+  },
   "slots.windowJob": {
     default: "",
     description: "The jobs.json row whose config.hours and daysOff hold an org's window, empty for none: while it stands, run-slot keeps an org's runs a free lane and spawn.sh gives a start in an org's checkout the priority path, though not focus.",
@@ -6865,7 +6959,7 @@ var yardSettings = defineSettings({
   }
 });
 // packages/scripts/src/playground/setting.ts
-import { resolve as resolve2 } from "path";
+import { join as join3, resolve as resolve2 } from "path";
 var CHECKOUT = resolve2(__CHECKOUT + "/packages/scripts/src/playground", "../../../..");
 var origins = new Map;
 var originRepo = (checkout = CHECKOUT) => {
@@ -6998,7 +7092,7 @@ async function loadList(guard, path, valid, empty, environment = process.env) {
 
 // scripts/hooks/no-playground-leak.ts
 import { AsyncLocalStorage as AsyncLocalStorage3 } from "async_hooks";
-import { basename as basename2, join as join5 } from "path";
+import { basename as basename2, join as join6 } from "path";
 
 // scripts/hooks/github.ts
 function repoOf(text) {
@@ -7036,14 +7130,15 @@ function remotes(cwd) {
 }
 
 // scripts/hooks/role.ts
+import { readFileSync as readFileSync2 } from "fs";
 import { homedir as homedir2 } from "os";
-import { join as join3 } from "path";
+import { join as join4 } from "path";
 var MANAGER_ROLES = new Set(["dispatcher", "lead", "manager"]);
 var names;
 function loadNames(environment = process.env) {
   names ??= (async () => {
     try {
-      const setting = join3(__CHECKOUT + "/scripts/hooks", "../../packages/scripts/src/playground/setting.ts");
+      const setting = join4(__CHECKOUT + "/scripts/hooks", "../../packages/scripts/src/playground/setting.ts");
       const read = Bun.spawn(["bun", setting, "sessions.names", "sessions.aliases"], {
         env: { ...process.env, ...environment },
         stderr: "ignore",
@@ -7058,10 +7153,13 @@ function loadNames(environment = process.env) {
   return names;
 }
 async function registryName(sessionId, environment = process.env) {
-  const dir = join3(environment.CLAUDE_CONFIG_DIR || join3(homedir2(), ".claude"), "sessions");
-  for await (const file of new Bun.Glob("*.json").scan(dir)) {
+  const dir = join4(environment.CLAUDE_CONFIG_DIR || join4(homedir2(), ".claude"), "sessions");
+  for (const file of new Bun.Glob("*.json").scanSync(dir)) {
     try {
-      const entry = await Bun.file(join3(dir, file)).json();
+      const text = readFileSync2(join4(dir, file), "utf8");
+      if (!text.includes(sessionId) && !text.includes("\\"))
+        continue;
+      const entry = JSON.parse(text.replace(/^\uFEFF/, ""));
       if (entry.sessionId === sessionId && typeof entry.name === "string")
         return entry.name;
     } catch {}
@@ -7072,7 +7170,7 @@ async function codexName(sessionId, environment = process.env) {
     return;
   let name;
   try {
-    const index = await Bun.file(join3(environment.CODEX_HOME, "session_index.jsonl")).text();
+    const index = await Bun.file(join4(environment.CODEX_HOME, "session_index.jsonl")).text();
     for (const line of index.split(`
 `)) {
       try {
@@ -7085,7 +7183,7 @@ async function codexName(sessionId, environment = process.env) {
   return name;
 }
 async function rosterKind(name, environment = process.env) {
-  const path = join3(dataDirOf(environment), "roster.json");
+  const path = join4(dataDirOf(environment), "roster.json");
   try {
     const roster = await Bun.file(path).json();
     const kind = roster.agents?.find((agent) => agent?.name === name)?.kind;
@@ -7127,7 +7225,7 @@ function sessionOf(raw) {
 
 // scripts/hooks/shell.ts
 import { AsyncLocalStorage as AsyncLocalStorage2 } from "async_hooks";
-import { lstatSync, readdirSync, readFileSync as readFileSync2, realpathSync, statSync } from "fs";
+import { lstatSync, readdirSync, readFileSync as readFileSync3, realpathSync, statSync } from "fs";
 import { homedir as homedir3 } from "os";
 import { basename, dirname, isAbsolute as isAbsolute2, resolve as resolve3 } from "path";
 var UNKNOWN = "\x00";
@@ -7940,7 +8038,7 @@ var merge2 = (out, part) => {
   if (part.reads?.length)
     (out.reads ??= []).push(...part.reads);
 };
-var join4 = (parts, separator = "") => {
+var join5 = (parts, separator = "") => {
   const out = { value: "" };
   parts.forEach((part, k) => {
     if (k > 0)
@@ -8042,12 +8140,14 @@ var UV_TAKES = new Set([
   "--with-editable",
   "--with-requirements"
 ]);
-function decode2(raw) {
+function decode2(raw, ansi = false) {
   return raw.replace(/\\(?:x([\da-fA-F]{1,2})|u([\da-fA-F]{1,4})|U([\da-fA-F]{1,8})|0?([0-7]{1,3})|([\s\S]))/g, (whole, hex, u4, u8, octal, other) => {
     tick();
     const point = hex || u4 || u8 ? Number.parseInt(hex ?? u4 ?? u8 ?? "", 16) : Number.parseInt(octal ?? "", 8);
     if (!Number.isNaN(point))
       return point <= 1114111 ? String.fromCodePoint(point) : whole;
+    if (!ansi && other && `"'?`.includes(other))
+      return whole;
     return ESCAPES[other ?? ""] ?? whole;
   });
 }
@@ -8587,7 +8687,7 @@ function ansi(lx) {
     i += src[i] === "\\" ? 2 : 1;
   const raw = src.slice(lx.i + 2, Math.min(i, src.length));
   lx.i = i + 1;
-  return { value: decode2(raw) };
+  return { value: decode2(raw, true) };
 }
 function dollar(lx, plain = false) {
   tick();
@@ -8630,7 +8730,7 @@ function dollar(lx, plain = false) {
   }
   if (/[\d@*#?$!-]/.test(next)) {
     lx.i += 2;
-    return /\d/.test(next) ? variable(next) : unknown2("a shell variable");
+    return /\d/.test(next) || (next === "@" || next === "*") && lx.known[next] !== undefined ? variable(next) : unknown2("a shell variable");
   }
   lx.i++;
   return { value: "$" };
@@ -9095,7 +9195,7 @@ function runsScript({ first, via }, env) {
 function packageScripts(path) {
   let text;
   try {
-    text = readFileSync2(path, "utf8");
+    text = readFileSync3(path, "utf8");
   } catch {
     return;
   }
@@ -9702,13 +9802,7 @@ var itemsOf = (fed, split) => {
 `), ...fed.value.split(/\s+/)];
   return [fed.value, ...fed.value.split(split)];
 };
-async function xargsFilled(cmd, xargs, env) {
-  const filled = new Map;
-  for (const [word, replace] of xargs.flatMap((x) => x?.filled ?? []))
-    filled.set(word, [...new Set([...filled.get(word) ?? [], replace])]);
-  const wrapped = xargs.some((x) => x?.wrapped);
-  if (filled.size === 0 && !wrapped)
-    return [];
+async function xargsTexts(cmd, xargs, env) {
   const files = xargs.flatMap((x) => x?.files ?? []).filter((f) => !stdinPath(f.file.value));
   const splits = [null, ...new Set(xargs.flatMap((x) => x?.delimiters ?? []))];
   const inputs = [
@@ -9726,6 +9820,16 @@ async function xargsFilled(cmd, xargs, env) {
     if (raw?.some((text) => /["'\\]/.test(text)))
       texts.add(undefined);
   }
+  return texts;
+}
+async function xargsFilled(cmd, xargs, env) {
+  const filled = new Map;
+  for (const [word, replace] of xargs.flatMap((x) => x?.filled ?? []))
+    filled.set(word, [...new Set([...filled.get(word) ?? [], replace])]);
+  const wrapped = xargs.some((x) => x?.wrapped);
+  if (filled.size === 0 && !wrapped)
+    return [];
+  const texts = await xargsTexts(cmd, xargs, env);
   const wordsOf = (value) => value.split(/\s+/).filter(Boolean).map((value) => ({ quoted: false, value }));
   const fill = (text) => ({
     ...cmd,
@@ -10256,8 +10360,10 @@ function isFolder(path) {
 }
 var SHELL_TAKES = new Set(["-o", "+o", "--init-file", "--rcfile"]);
 var BASH_TAKES = new Set([...SHELL_TAKES, "-O", "+O"]);
+var ZSH_TAKES = new Set([...SHELL_TAKES, "--emulate"]);
+var takesOf = (shell) => shell === "bash" || shell === "sh" ? BASH_TAKES : shell === "zsh" ? ZSH_TAKES : SHELL_TAKES;
 function noExec(args, shell) {
-  const takes = shell === "bash" || shell === "sh" ? BASH_TAKES : SHELL_TAKES;
+  const takes = takesOf(shell);
   let set = false;
   for (const { value } of args) {
     if (/^[-+][A-Za-z]*[oO]/.test(value) || value.startsWith("--") && value !== "--")
@@ -10270,15 +10376,20 @@ function noExec(args, shell) {
   return set;
 }
 function shellOperand(args, shell) {
-  const takes = shell === "bash" || shell === "sh" ? BASH_TAKES : SHELL_TAKES;
+  const takes = takesOf(shell);
+  const valued = [...takes].filter((t) => t.length === 2).map((t) => t[1]);
   let inline = false;
   for (let k = 0;k < args.length; k++) {
     const v = args[k].value;
     if (takes.has(v))
       k++;
-    else if (/^[-+][A-Za-z0-9]+$/.test(v))
-      inline ||= v.startsWith("-") && v.includes("c");
-    else if (!v.startsWith("--"))
+    else if (/^[-+][A-Za-z0-9]+$/.test(v)) {
+      const at = [...v.slice(1)].findIndex((ch) => valued.includes(ch));
+      const flags = at < 0 ? v : v.slice(0, at + 1);
+      inline ||= v.startsWith("-") && flags.includes("c");
+      if (at === v.length - 2)
+        k++;
+    } else if (!v.startsWith("--"))
       return { inline, operand: args[k] };
   }
   return { inline };
@@ -10291,23 +10402,22 @@ async function shell(name, args, cmd, env, visit, builtins, xargs) {
     return;
   const { inline, operand } = shellOperand(args, name);
   if (operand && inline) {
-    const script = operand.value;
-    if (!xargs?.replace || !script.includes(xargs.replace))
-      return run2(lexScript(script, env), subshell(env), visit, builtins);
-    const fed = await stdinOf(cmd, env);
-    const texts = new Set;
-    for (const split of [null, ...xargs.delimiters ?? []]) {
-      const items = itemsOf(fed, split);
-      if (!items || items.length > READINGS)
-        texts.add(UNKNOWN);
-      else
-        for (const text of items)
-          if (text.trim())
-            texts.add(text.trim());
+    const binds = binder(name, args);
+    const script = spelled(binds, operand.value);
+    const after = args.slice(args.indexOf(operand) + 1);
+    const { appends, replace } = xargs ?? {};
+    if (!replace || ![operand, ...after].some((w) => w.value.includes(replace))) {
+      const added = !!xargs && (!replace || !!appends);
+      const inner = withPositionals(binds, cmd, env, script, after, (value) => value, added);
+      return run2(lexScript(script, inner), inner, visit, builtins);
     }
+    const bound = !appends ? after.length : operand.value.includes(replace) ? 0 : after.findIndex((w) => w.value.includes(replace));
+    const texts = new Set([...await xargsTexts(cmd, [xargs], env)].map((text) => text ?? UNKNOWN));
     for (const text of texts.size > 0 ? texts : [""]) {
-      const lexed = lexScript(filled(script, xargs.replace, text), env);
-      const verdict = await run2(lexed, subshell(env), visit, builtins);
+      const body = filled(script, replace, text);
+      const inner = withPositionals(binds, cmd, env, body, after, (value) => filled(value, replace, text), !!appends, bound);
+      const lexed = lexScript(body, inner);
+      const verdict = await run2(lexed, inner, visit, builtins);
       if (verdict)
         return verdict;
     }
@@ -10320,6 +10430,76 @@ async function shell(name, args, cmd, env, visit, builtins, xargs) {
       return verdict;
   }
 }
+var DIGIT_PARAMETERS = ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9"];
+var KEEPS_POSITIONALS = new Set([
+  "[",
+  "cat",
+  "cd",
+  "cp",
+  "echo",
+  "false",
+  "git",
+  "grep",
+  "head",
+  "ls",
+  "mkdir",
+  "mv",
+  "printf",
+  "pwd",
+  "rm",
+  "tail",
+  "tee",
+  "test",
+  "touch",
+  "true",
+  "wc"
+]);
+var NUMBERS_FROM_ZERO = new Set(["bash", "dash", "ksh", "sh", "zsh"]);
+var FISH_SPELLINGS = [
+  [/\$argv\[([1-9])\]/g, (_, n) => `\${${n}}`],
+  [/\$argv(?![\w[])/g, () => "$@"]
+];
+var binder = (name, args) => name !== "fish" || args[0]?.value === "-c" && !args.slice(2).some((w) => w.value.startsWith("-")) ? name : "";
+var spelled = (name, script) => name === "fish" ? FISH_SPELLINGS.reduce((text, [from, to]) => text.replace(from, (...m) => to(...m)), script) : script;
+function bindable(name, cmd, env, script, values) {
+  const known = { ...env.known };
+  for (const key of [...DIGIT_PARAMETERS, "@", "*"])
+    delete known[key];
+  const setsIFS = env.vars.has("IFS") || cmd.words.some((w) => /^IFS\+?=/.test(w.value));
+  return (NUMBERS_FROM_ZERO.has(name) || name === "fish") && !setsIFS && !script.includes(UNKNOWN) && !values.some((v) => SPLITS.test(v)) && !movesPositionals(script, { ...env, known });
+}
+var MOVING_ASSIGNMENT = /^(?:argv|BASH_ARGV0|\d+)(?:\[[^\]]*\])?\+?=/;
+var MAY_SET_POSITIONALS = /\$\{[\s|~=^]|\$\{[^}]*=|\bargv\b|BASH_ARGV|\bIFS\b|(?<!\$)(?<!\$\()\(/;
+var SPLITS = /[\s*?[{]/;
+function movesPositionals(script, env) {
+  if (MAY_SET_POSITIONALS.test(script.replace(/["'\\]/g, "")))
+    return true;
+  const all = (list) => list.flatMap((c) => [c, ...all(c.inner?.() ?? [])]);
+  return all(lexScript(script, env).commands).some((c) => {
+    const lead = c.words.find((w) => w.quoted || !RESERVED.has(w.value));
+    if (lead && !lead.quoted && lead.value === "function")
+      return true;
+    if (c.words.some((w) => MOVING_ASSIGNMENT.test(w.value)))
+      return true;
+    const setsVariable = (args) => args.some((a) => /^-[^-]*v/.test(a.value));
+    return readings(parse3(c)).some(({ args, name }) => name !== "" && (!KEEPS_POSITIONALS.has(name) || name === "printf" && setsVariable(args)));
+  });
+}
+function withPositionals(name, cmd, env, script, after, fill, appended, bound = after.length) {
+  const known = { ...env.known };
+  for (const key of [...DIGIT_PARAMETERS, "@", "*"])
+    delete known[key];
+  const first = name === "fish" ? 1 : 0;
+  const values = after.slice(0, Math.min(bound, DIGIT_PARAMETERS.length - first)).map((w) => fill(w.value));
+  if (bindable(name, cmd, env, script, values)) {
+    for (const [k, v] of values.entries())
+      known[DIGIT_PARAMETERS[k + first]] = v;
+    const oneWord = after.length === 2 - first;
+    if (oneWord && !appended)
+      known["@"] = known["*"] = known["1"];
+  }
+  return { ...subshell(env), known };
+}
 var known = (script) => script.value.replaceAll(UNKNOWN, `
 `);
 async function scriptOf(operand, cmd, env) {
@@ -10329,27 +10509,27 @@ async function scriptOf(operand, cmd, env) {
   return scripts;
 }
 async function outputs(cmds, env) {
-  return join4(await Promise.all(cmds.map((c) => outputOf(c, env))));
+  return join5(await Promise.all(cmds.map((c) => outputOf(c, env))));
 }
 async function record2(cmd, name, args, env) {
   for (const r of cmd.redirects) {
     if (r.op !== ">" && r.op !== ">>" && r.op !== ">|")
       continue;
-    const path = r.target && pathOf(r.target, env);
+    const path = r.target && pathOf(env.hold?.(r.target, cmd, env) ?? r.target, env);
     if (!path)
       continue;
     const stdout = r.fd === "" || r.fd === "1" || r.fd === "&";
     const out = stdout ? await outputOf(cmd, env) : unknown2(`what ${name || "a command"} writes to stderr`);
-    env.files.set(path, held2(r.op === ">>" ? join4([await existing(path, env), out]) : out));
+    env.files.set(path, held2(r.op === ">>" ? join5([await existing(path, env), out]) : out));
   }
   if (name !== "tee")
     return;
   const input = await stdinOf(cmd, env);
   const append = args.some((a) => a.value === "-a" || a.value === "--append");
   for (const a of args) {
-    const path = a.value.startsWith("-") ? undefined : pathOf(a, env);
+    const path = a.value.startsWith("-") ? undefined : pathOf(env.hold?.(a, cmd, env) ?? a, env);
     if (path)
-      env.files.set(path, held2(append ? join4([await existing(path, env), input]) : input));
+      env.files.set(path, held2(append ? join5([await existing(path, env), input]) : input));
   }
 }
 async function existing(path, env) {
@@ -10380,7 +10560,7 @@ async function outputOf(cmd, env) {
         return unknown2(LARGE);
       parts.push(part);
     }
-    return join4(parts);
+    return join5(parts);
   }
   if (name === "tee")
     return stdinOf(cmd, env);
@@ -10390,8 +10570,12 @@ async function outputOf(cmd, env) {
   const hidden = values.find((v) => v.unknown);
   if (hidden)
     return hidden;
-  if (name === "printf")
-    return { value: printf(values.slice(values[0]?.value === "--" ? 1 : 0).map((v) => v.value)) };
+  if (name === "printf") {
+    const words = values.slice(values[0]?.value === "--" ? 1 : 0).map((v) => v.value);
+    if (/(?<!\\)(?:\\\\)*\\["'?]/.test(words[0] ?? ""))
+      return unknown2("a printf format zsh and bash read apart");
+    return { value: printf(words) };
+  }
   let k = 0;
   while (k < values.length && /^-[neE]+$/.test(values[k].value))
     k++;
@@ -10716,6 +10900,13 @@ var WRITES2 = [
 var REF_MOVE = /\b(?:createCommitOnBranch|createRef|deleteRef|mergeBranch|mergePullRequest|updatePullRequestBranch|updateRef|updateRefs)\b/;
 var REF_MUTATION = new RegExp(`${REF_MOVE.source}|\\bcreatePullRequest\\b`);
 
+// packages/scripts/src/stuck-alert.ts
+var HEAD_BYTES = 64 * 1024;
+var TAIL_BYTES = 256 * 1024;
+var META = new Set(["description", "run_in_background", "timeout"]);
+var WAITER_GRACE_MS = 5 * 60000;
+if (false) {}
+
 // scripts/hooks/no-protected-push.ts
 var PROTECTED = new Set(["canary", "main"]);
 var PUSH_TAKES = new Set([
@@ -10792,6 +10983,44 @@ var MERGE_TAKES = new Set([
   "-t",
   "--subject"
 ]);
+var READY_PASSES = new Set(["--help", "--undo", "-h"]);
+var PINNED_FLAGS = new Set([
+  "--body-file",
+  "--match-head-commit",
+  "--repo",
+  "--squash",
+  "-F",
+  "-R",
+  "-s"
+]);
+var MUTATIONS = new Set([
+  "addDiscussionComment",
+  "addPullRequestReviewThreadReply",
+  "dequeuePullRequest",
+  "minimizeComment",
+  "resolveReviewThread"
+]);
+var RUNNERS2 = new Set(["op", "uv"]);
+var NAMERS = new Set(["egrep", "fgrep", "grep", "wc"]);
+var pager = (word) => word.startsWith("--pag");
+var SEARCHERS = new Map([
+  ["ack", pager],
+  ["ag", pager],
+  ["rg", (word) => word === "--pre" || word.startsWith("--pre=")]
+]);
+var READ_FLAGS = new Map([
+  ["--cache", true],
+  ["--include", false],
+  ["--jq", true],
+  ["--paginate", false],
+  ["--silent", false],
+  ["--slurp", false],
+  ["--template", true],
+  ["-i", false],
+  ["-q", true],
+  ["-t", true]
+]);
+var FIELD_FLAGS = new Set(["--field", "--raw-field", "-F", "-f"]);
 
 // scripts/hooks/read-only.ts
 var READ_FILE = { count: true, operands: true, values: ["-c", "-n"] };
@@ -11463,7 +11692,7 @@ function chipsSigned(blocks, signature) {
   return opensLine && text.split(`
 `).at(-1)?.trim() === signature.replace(/^_(.*)_$/, "$1");
 }
-var CHECKOUT2 = join5(__CHECKOUT + "/scripts/hooks", "..", "..");
+var CHECKOUT2 = join6(__CHECKOUT + "/scripts/hooks", "..", "..");
 var REPHRASE = "Say it without the term: name the work, not who did it or how it is run.";
 var READABLE = `Put the text in the command itself, or write the text to a file with the Write tool first, then run the command again in a call of its own that names that file by its literal absolute path (--body-file /abs/body.md, or -F /abs/msg.md for a commit). ${NOT_RUN}`;
 var MCP_READABLE = "Pass the input as an object whose fields are strings.";
@@ -12390,9 +12619,9 @@ function branchOnly(flags, positionals, dir) {
     if (config.unknown || config.value.split(`
 `).some((line) => line.startsWith(`remote.${remote.value}.push=`)))
       return false;
-    const head = gitText(dir, ["symbolic-ref", "--short", `refs/remotes/${remote.value}/HEAD`], "the remote's default branch");
-    if (!head.unknown)
-      defaults.add(head.value.trim().slice(remote.value.length + 1).toLowerCase());
+    const head = remoteDefault(dir, remote.value);
+    if (head)
+      defaults.add(head);
   }
   return specs.every((spec) => {
     if (unreadable(spec) || /[*?[\\\s]/.test(spec.value))
@@ -12420,11 +12649,22 @@ function branchHead(dir) {
   const defaults = new Set(["main", "master"]);
   for (const remote of remotes.value.split(`
 `).filter(Boolean)) {
-    const ref = gitText(dir, ["symbolic-ref", "--short", "-q", `refs/remotes/${remote}/HEAD`], "the remote's default branch");
-    if (!ref.unknown)
-      defaults.add(ref.value.trim().slice(remote.length + 1).toLowerCase());
+    const ref = remoteDefault(dir, remote);
+    if (ref)
+      defaults.add(ref);
   }
   return !defaults.has(name);
+}
+function remoteDefault(dir, remote) {
+  const local = gitText(dir, ["symbolic-ref", "--short", "-q", `refs/remotes/${remote}/HEAD`], "the remote's default branch");
+  if (local.unknown)
+    return;
+  const name = local.value.trim().slice(remote.length + 1).toLowerCase();
+  if (name === "main" || name === "master")
+    return name;
+  const url = gitText(dir, ["config", "--get", `remote.${remote}.url`], "the remote's URL");
+  const remoteHead = url.unknown ? null : liveDefault(dir, remote);
+  return remoteHead ? remoteHead.toLowerCase() : name;
 }
 async function push(rest, env, checkout, takes = PUSH_TAKES2, plain = false) {
   const { flags, positionals } = parseFlags(rest, takes);

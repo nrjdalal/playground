@@ -7,6 +7,7 @@ import {
   sessionsOf,
 } from "../../../../../web/next/src/components/dashboard/dashboard"
 import {
+  InboxRefsContext,
   TranscriptMarkdown,
   fitWidth,
   overlaysIn,
@@ -634,5 +635,92 @@ describe("overlaysIn", () => {
     watched.strip?.()
     expect(Object.fromEntries(titled.attrs)).toEqual({ "aria-label": "Copy table" })
     expect(overlaysIn(doc, Observer as unknown as typeof MutationObserver)).toBe(made)
+  })
+})
+
+describe("links in a card's code block", () => {
+  const PR = "https://github.com/acme/app/pull/1074"
+  const TEXT = [
+    "```",
+    "\u2B1B PR      state    item",
+    "#1074   merged   #i42",
+    "#10740  open     #i7",
+    "```",
+    "```diff",
+    "+ #1074",
+    "```",
+    "```ts",
+    "const pr = '#1074'",
+    "```",
+    `See #i42 and [#1074](${PR}).`,
+  ].join("\n")
+  const card = (text: string) =>
+    decode(
+      renderToStaticMarkup(
+        createElement(
+          InboxRefsContext.Provider,
+          { value: (ref: number) => (ref === 42 ? { id: "item-42", title: "Ship it?" } : null) },
+          createElement(TranscriptMarkdown, { card: true }, text),
+        ),
+      ),
+    )
+  const blocks = (html: string) => html.match(/<pre[\s\S]*?<\/pre>/g) ?? []
+
+  test("a word the card links, and an Inbox ref it holds, link in a drawing and a diff, with their text as written", () => {
+    const [drawing = "", diff = "", ts = ""] = blocks(card(TEXT))
+    // each link keeps the line's text as written, and its tooltip names where it goes: a page by its URL, a card by its title
+    const link = (href: string, hint: string, text: string) =>
+      `<a class="hover:underline" href="${href}"[^>]*data-slot="tooltip-trigger" aria-description="${hint}">${text}</a>`
+    expect(drawing).toMatch(
+      new RegExp(
+        `${link(PR, PR, "#1074")}   merged   ${link("#needs-you-item-42", "Ship it\\?", "#i42")}`,
+      ),
+    )
+    expect(drawing).toContain("#10740  open     #i7")
+    expect(drawing).toContain(
+      '<span aria-hidden="true" class="invisible">\u2B1B</span> PR      state',
+    )
+    expect(diff).toContain(`<a class="hover:underline" href="${PR}"`)
+    expect(ts).not.toContain("<a ")
+  })
+
+  test("a card's own links map links a code block's word with no link in its text, and wins over the text's link on a clash", () => {
+    const map = (text: string, links: Record<string, string>) =>
+      decode(renderToStaticMarkup(createElement(TranscriptMarkdown, { card: true, links }, text)))
+    const own = "https://github.com/acme/app/pull/2"
+    const [onlyMap = ""] = blocks(map("```\n#2 open\n```", { "#2": own }))
+    expect(onlyMap).toContain(`href="${own}"`)
+    const [clash = ""] = blocks(map(TEXT, { "#1074": own }))
+    expect(clash).toMatch(new RegExp(`href="${own}"[^>]*>#1074</a>`))
+    expect(clash).not.toContain(`href="${PR}"`)
+  })
+
+  test("a links value scoped to a row's anchor links that row's title and emoji, each row to its own page", () => {
+    const pr = (n: number) => `https://github.com/acme/app/pull/${n}`
+    const diffs = (n: number) => `https://diffshub.com/acme/app/pull/${n}`
+    const table = "```\n#101  fix the export  \u{1F7E8}\n#102  add a flag      \u{1F7E8}\n```"
+    const links = {
+      "#101": { "fix the export": pr(101), "\u{1F7E8}": diffs(101) },
+      "#102": { "add a flag": pr(102), "\u{1F7E8}": diffs(102) },
+    }
+    const [block = ""] = blocks(
+      decode(renderToStaticMarkup(createElement(TranscriptMarkdown, { card: true, links }, table))),
+    )
+    for (const n of [101, 102]) {
+      expect(block).toMatch(new RegExp(`href="${diffs(n)}"[^>]*>\u{1F7E8}</a>`, "u"))
+      expect(block).toContain(`aria-description="${pr(n)}"`)
+    }
+  })
+
+  test("an Inbox ref in the card's words opens its card", () => {
+    expect(card(TEXT)).toMatch(/<a [^>]*href="#needs-you-item-42"[^>]*>#i42<\/a> and/)
+  })
+
+  test("off a card, in a transcript, a code block draws as it did, linking nothing", () => {
+    const transcript = (text: string) => decode(render(text))
+    expect(blocks(transcript(TEXT))).toEqual(blocks(transcript(TEXT.split("\nSee")[0] ?? "")))
+    expect(blocks(transcript(TEXT)).join("")).not.toContain("<a ")
+    expect(transcript(TEXT)).not.toContain("needs-you")
+    expect(transcript(TEXT)).not.toContain("invisible")
   })
 })

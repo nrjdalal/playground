@@ -8,6 +8,14 @@ const sonnet4 = { cacheRead: 0.3, input: 3, output: 15, write1h: 6, write5m: 3.7
 export const PRICES: Record<string, Price> = {
   "claude-fable-5": { cacheRead: 1, input: 10, output: 50, write1h: 20, write5m: 12.5 },
   "claude-fable-5-1": { cacheRead: 0.25, input: 10, output: 50, write1h: 20, write5m: 12.5 },
+  "claude-fable-5-2": {
+    cacheRead: 0.2,
+    fast: { input: 16, output: 80 },
+    input: 8,
+    output: 40,
+    write1h: 16,
+    write5m: 10,
+  },
   "claude-haiku-4-5": { cacheRead: 0.1, input: 1, output: 5, write1h: 2, write5m: 1.25 },
   "claude-haiku-5-5": {
     cacheRead: 0.01,

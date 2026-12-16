@@ -141,6 +141,9 @@ const GLOB_SWITCH = (found: string) =>
   `no-extensions-write hook refuses a glob-option switch (${found.slice(0, 80)}) on a line a remote shell runs, which the hook refuses rather than reads, wider than the risk on purpose, since a switch can let a glob in the remote home match the data folder: drop the option, or run the line locally; a shell's options run there only as a cluster with no O or 4, and a -o or a long option (--login) naming ${[...NO_GLOB].join(", ")}, as in set -euo pipefail`
 const TOO_LONG =
   "a command too long or nested too deep to read inside the hook's time: split it into shorter calls"
+// a check's Worker that cannot load, or that throws outside its check(), gives no verdict, so the call is refused rather than let through (issue 3753)
+const NO_WORKER =
+  "no-extensions-write hook refuses this call: its check's Worker did not start or failed, so the hook has no verdict for it. Rebuild the bundles (bun run hooks:bundle) or tell your lead."
 
 // Programs that only read what they name; rg, find and git read only without the options below that run a program.
 const READERS = new Set([
@@ -902,12 +905,13 @@ function writeTargets(name: string, args: Word[], gnu: boolean, posix = false): 
   return [...new Set([...targets, ...maybe, ...logs, ...moved])]
 }
 
-// The settings keys a guard reads to allow or deny a call, A to Z: the hooks' (no-chat-question, no-glm-heavy-path, no-headless-login, no-outside-pr-code, no-playground-leak, no-public-leak, and role.ts, which places a session in the factory), spawn.sh's code root, ext.repos, which names the repository each scope syncs from, yard.logReaders, the bots this Mac answers a read of the dispatcher's log for, wa.alert, whose Approve stands in for that number's first WhatsApp message (ADR 0028), and wa.device and wa.owner, which choose the number ops-wa links as and the one it takes orders from; every jobs.<name> is refused beside them (JOB_PREFIX).
+// The settings keys a guard reads to allow or deny a call, A to Z: the hooks' (no-chat-question, no-glm-heavy-path, no-headless-login, no-outside-pr-code, no-playground-leak, no-public-leak, no-raw-vercel, and role.ts, which places a session in the factory), spawn.sh's code root, ext.repos, which names the repository each scope syncs from, yard.logReaders, the bots this Mac answers a read of the dispatcher's log for, wa.alert, whose Approve stands in for that number's first WhatsApp message (ADR 0028), and wa.device and wa.owner, which choose the number ops-wa links as and the one it takes orders from; every jobs.<name> is refused beside them (JOB_PREFIX).
 export const GUARD_KEYS = new Set([
   "ext.links",
   "ext.order",
   "ext.repos",
   "factory.archiveRepo",
+  "factory.deployDomains",
   "factory.publicRepo",
   "github.pollMinutes",
   "glm.readOnlyLoad5",
@@ -1172,14 +1176,13 @@ function awkRedirects(program: string): boolean {
   return false
 }
 
-// The literals a | may sit in without piping: a regex that is the program's whole leading pattern (`/a|b/`, `/a|b/ {…}`), and a regex or a string right after ~ (`$1 ~ /a|b/`, `$1 ~ "a|b"`), each holding no quote, no [ and no newline
-const AWK_LEAD = /^\s*\/(?:[^\\/"[\n]|\\.)*\/(?=\s*(?:\{|$))/
+// The literals a | may sit in without piping: a regex where awk reads only a pattern (AWK_PATTERN: `/a|b/ {…}`, `/x/{…} /(a|b)/{…}`), and a regex or a string right after ~ (`$1 ~ /a|b/`, `$1 ~ "a|b"`), each holding no quote, no [ and no newline
 const AWK_MATCH = /~\s*(?:\/(?:[^\\/"[\n]|\\.)*\/|"[^"\\\n]*")/g
 
 // Whether a program holding a | may pipe: once the allowed literals are cut out, any /, # or backslash left counts as one, as canary counted every |, and else a | outside its whole strings does (`print "x" | "sh"`), so one inside a string (`print "a|b"`) prints
 function awkPipe(program: string): boolean {
   if (!program.includes("|")) return false
-  const rest = program.replace(AWK_LEAD, " ").replace(AWK_MATCH, " ")
+  const rest = program.replace(AWK_PATTERN, "$1$2RE").replace(AWK_MATCH, " ")
   return /[/#\\]/.test(rest) || /["|]/.test(rest.replace(/"[^"\n]*"/g, "S"))
 }
 
@@ -1332,9 +1335,14 @@ const sedBody = (d: string) => String.raw`(?:[^${d}\\\n[]|\\.|${sedBracket(d)})*
 // an s command up to its replacement's closing delimiter, the replacement captured
 const sedSub = (d: string) => String.raw`s${d}${sedBody(d)}((?:[^${d}\\\n]|\\.)*${d})`
 const SED_ADDRESS = String.raw`(?:\d+|\$|/${sedBody("/")})`
+const SED_RANGE = String.raw`(?:${SED_ADDRESS}(?:[ \t]*,[ \t]*(?:${SED_ADDRESS}|[+~]\d+))?[ \t]*!?[ \t]*)?`
+// the commands that only print or move text between the pattern and hold spaces
+const SED_COMMAND = "[=dlnNpPqQgGhHx]"
+// one level of a { } block, its items those commands alone, each with its own addresses, so no s/// replacement sits where SED_STEPS cannot read it
+const SED_BLOCK = String.raw`\{(?:[ \t]*${SED_RANGE}${SED_COMMAND}[ \t]*;?)+[ \t]*\}`
 const sedItem = (d: string) =>
-  String.raw`[ \t]*(?:${SED_ADDRESS}(?:[ \t]*,[ \t]*(?:${SED_ADDRESS}|[+~]\d+))?[ \t]*!?[ \t]*)?(?:[=dlnNpPqQ]|${sedSub(d)}[giImMp0-9]*)[ \t]*`
-// a sed script read whole by a closed grammar: addresses, then =, d, l, n, N, p, P, q, Q or s/// with flags from g, i, I, m, M, p and digits, so it holds no w or W write, no e run and no r read of another file
+  String.raw`[ \t]*${SED_RANGE}(?:${SED_COMMAND}|${SED_BLOCK}|${sedSub(d)}[giImMp0-9]*)[ \t]*`
+// a sed script read whole by a closed grammar: addresses, then =, d, l, n, N, p, P, q, Q, the hold space's g, G, h, H and x, one { } block of those, or s/// with flags from g, i, I, m, M, p and digits, so it holds no w or W write, no e run and no r read of another file
 const SED_SCRIPT = SED_DELIMITERS.map(
   (d) => new RegExp(String.raw`^${sedItem(d)}(?:[;\n]${sedItem(d)})*;?$`),
 )
@@ -3832,7 +3840,7 @@ export async function check(
   }
 }
 
-// The check run in a Worker and refused when it has not answered by the main thread's timer, so no synchronous step (a regex, a copy) can hold the hook past its timeout; the bundle in bundled/ starts the worker's bundle beside it.
+// The check run in a Worker and refused when it has not answered by the main thread's timer, so no synchronous step (a regex, a copy) can hold the hook past its timeout, and refused when the Worker cannot load or throws outside its check(); the bundle in bundled/ starts the worker's bundle beside it.
 export async function guarded(
   raw: string,
   environment: Environment = process.env,
@@ -3848,7 +3856,7 @@ export async function guarded(
     return await Promise.race([
       new Promise<string | undefined>((done) => {
         worker.onmessage = (event) => done(event.data)
-        worker.onerror = () => done(undefined)
+        worker.onerror = () => done(NO_WORKER)
         worker.postMessage({ environment, raw })
       }),
       new Promise<string>((done) => {

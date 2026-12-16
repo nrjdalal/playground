@@ -5,7 +5,7 @@ import { join, relative } from "node:path"
 
 import { GUARD_SETTING_KEYS } from "../../../packages/settings/src/guard-keys"
 import { check, GUARD_KEYS, guarded } from "../../../scripts/hooks/no-extensions-write"
-import { overBaseline, stepsOf } from "./pace"
+import { overBaseline, overLength, stepsOf } from "./pace"
 import { as, pinPlatform } from "./platform"
 
 // A home whose data folder holds an extensions root, with a list, policy.json and a scope's sources, as a machine with extensions has.
@@ -358,17 +358,18 @@ describe("a direct write into the extensions root is refused, naming the owner's
     expect(reason).toContain("split it into shorter calls")
   })
 
-  // with a scan back for each brace's open this ran past the test's 60 s, where the stack of opens stays under x60 the baseline's CPU time
+  // at 16 times the braces the stack of opens took x13 to x19 the CPU time on a Mac and x15 to x21 on CI's Linux, and a stub adding four scans back for each brace's open x35 (at load5 past 30) to x79 and x76 to x82, estimated as the old reader's cost of past 10 s a read at 21,000; CPU time and a ratio, so load decides neither
   test("a long run of closing braces ahead of the CLI is read in a time linear in its length", async () => {
-    const command = `${"ls; }\n".repeat(21_000)}playground ext sync`
-    expect(await bash(command, "/tmp")).toContain("no-extensions-write hook refuses")
-    expect(await overBaseline((c) => bash(c, "/tmp"), command)).toBeLessThan(300)
-  }, 60_000)
+    const braces = (count: number) => `${"ls; }\n".repeat(count)}playground ext sync`
+    const read = (command: string) => bash(command, "/tmp", 120_000)
+    expect(await read(braces(20_000))).toContain("no-extensions-write hook refuses")
+    expect(await overLength(read, braces(1_250), braces(20_000))).toBeLessThan(30)
+  }, 0)
 
-  // a variable set once, then a program after each, at the cap
-  const variables = (each: string) => {
+  // a variable set once, then `each` after it, to `length` characters
+  const variables = (each: string, length: number) => {
     let script = ""
-    for (let i = 0; script.length < 130_000; i++) script += `V${i}=x${i}; ${each}`
+    for (let i = 0; script.length < length; i++) script += `V${i}=x${i}; ${each}`
     return `${script}true`
   }
   const fill = (head: string, unit: string, tail: string) =>
@@ -386,32 +387,36 @@ describe("a direct write into the extensions root is refused, naming the owner's
   ])(
     "%s at the command cap is read in a time linear in its length",
     async (_, command, refused, ratio) => {
-      const reason = await bash(command, "/tmp")
+      const reason = await bash(command, "/tmp", 120_000)
       if (refused) expect(reason).toContain("split it into shorter calls")
       else expect(reason).toBeUndefined()
-      expect(await overBaseline((c) => bash(c, "/tmp"), command)).toBeLessThan(ratio)
+      expect(await overBaseline((c) => bash(c, "/tmp", 120_000), command)).toBeLessThan(ratio)
     },
-    60_000,
+    0,
   )
 
-  // each variable read once and each printf escape decoded once: canary's reread every variable before each command and decoded the format each round, past 40 million steps
+  // each variable read once: canary's reread every variable before each command, past 40 million steps at the cap; at 4 times the length this takes x3.9 the steps, a quadratic stub x13, so no load or wall-clock limit decides it
   test.each([
-    ["distinct variables", variables(""), 400_000],
-    ["distinct variables, each with a program", variables("true; "), 400_000],
-    [
-      "a printf escape format over many arguments",
-      `printf '%s${"\\\\x41".repeat(16_000)}' ${"x ".repeat(3_000)}> /tmp/nxw-p`,
-      100_000,
-    ],
+    ["nothing", ""],
+    ["a program", "true; "],
   ])(
-    "%s at the command cap is read in a bounded count of steps",
-    async (_, command, cap) => {
-      const [reason, steps] = await stepsOf(() => bash(command, "/tmp", 120_000))
+    "distinct variables, each followed by %s, are read in a count of steps linear in their length",
+    async (_, each) => {
+      const [, short] = await stepsOf(() => bash(variables(each, 16_000), "/tmp", 120_000))
+      const [reason, long] = await stepsOf(() => bash(variables(each, 64_000), "/tmp", 120_000))
       expect(reason).toBeUndefined()
-      expect(steps).toBeLessThan(cap)
+      expect(long / short).toBeLessThan(8)
     },
-    60_000,
+    0,
   )
+
+  // each printf escape decoded once: canary's decoded the format each round
+  test("a printf escape format over many arguments at the command cap is read in a bounded count of steps", async () => {
+    const command = `printf '%s${"\\\\x41".repeat(16_000)}' ${"x ".repeat(3_000)}> /tmp/nxw-p`
+    const [reason, steps] = await stepsOf(() => bash(command, "/tmp", 120_000))
+    expect(reason).toBeUndefined()
+    expect(steps).toBeLessThan(100_000)
+  }, 0)
 
   // under the cap on shells a call runs, 300 levels took 753,387 steps and each level about 3000; without it, 300 took 1,148,304 and 8000 took 303M
   test.each([
@@ -426,7 +431,7 @@ describe("a direct write into the extensions root is refused, naming the owner's
       expect(reason).toContain("no-extensions-write hook refuses")
       expect(steps).toBeLessThan(cap)
     },
-    60_000,
+    0,
   )
 
   // doubling text, held at 1 MB and a script at 128 KB, is bounded by its steps; a native step (a backtracking width match, a copy per read, a walk up a long path) by its CPU time over a same-length echo, which ran x440 and past with the guard reverted
@@ -459,13 +464,13 @@ describe("a direct write into the extensions root is refused, naming the owner's
   ])(
     "%s ahead of a write are read in bounded work",
     async (_, command, cap, ratio) => {
-      const [reason, steps] = await stepsOf(() => bash(command, "/tmp"))
+      const [reason, steps] = await stepsOf(() => bash(command, "/tmp", 120_000))
       expect(reason).toContain("no-extensions-write hook refuses")
       if (cap !== undefined) expect(steps).toBeLessThan(cap)
       if (ratio !== undefined)
-        expect(await overBaseline((c) => bash(c, "/tmp"), command)).toBeLessThan(ratio)
+        expect(await overBaseline((c) => bash(c, "/tmp", 120_000), command)).toBeLessThan(ratio)
     },
-    60_000,
+    0,
   )
 
   test.each([
@@ -721,6 +726,22 @@ describe("a quoted argument is read as a command line only where a program runs 
     ["cut at a quoted brace", "cut -d'{' -f1 /dev/null"],
     ["sort keyed at a quoted bracket", "sort -t'[' -k2 /dev/null"],
     ["awk matching a regex that starts at / and holds a glob", "awk '/^a*b/' /dev/null"],
+    [
+      "awk printing a line held by a later pattern's grouped alternation",
+      "awk '/a/{f=$0} /(b|c)/{print f}' /tmp/x.log",
+    ],
+    [
+      "awk counting a later pattern's grouped alternation",
+      "awk '/a/ {n++} /(b|c)/ {print n}' /tmp/x.log",
+    ],
+    [
+      "sed printing a block of each of two -e scripts",
+      "sed -n -e '/a/{p}' -e '/(b|c)/{p}' /tmp/x.log",
+    ],
+    [
+      "sed printing a held line by a grouped alternation",
+      "sed -E -n '/x$/h; /\\((b|c)\\)/{x;p}' /tmp/x.log",
+    ],
     ["sed printing a bold list item's lines", "sed -n '/^- \\*\\*/p' ~/.playground/x.md"],
     [
       "sed printing a bold list item's text",
@@ -1131,7 +1152,7 @@ describe("a quoted argument is read as a command line only where a program runs 
     expect(await check(raw, env)).toBeDefined()
   })
 
-  test("the dispatcher brief's call that finds the Dashboard's checkout runs from a worktree", async () => {
+  test("the dispatcher brief's first read, which finds the Dashboard's checkout, runs from a worktree", async () => {
     const step = readFileSync(
       join(import.meta.dir, "../../../scripts/briefs/dispatcher.md"),
       "utf8",
@@ -1139,11 +1160,11 @@ describe("a quoted argument is read as a command line only where a program runs 
       .split("\n")
       .find((line) => line.startsWith("2. "))
     const spans = [...(step ?? "").matchAll(/`([^`]+)`/g)].map((m) => m[1])
-    const call = ['R="', "curl ", "bun run --cwd "]
-      .map((start) => spans.find((span) => span.startsWith(start)))
-      .join("; ")
-    expect(call).toContain("worktree list")
-    expect(await at(call, join(homedir(), "x", ".claude", "worktrees", "y"))).toBeUndefined()
+    const call = spans.find((span) =>
+      span?.endsWith("packages/scripts/src/playground/first-read.ts"),
+    )
+    expect(call).toBe("bun --no-env-file packages/scripts/src/playground/first-read.ts")
+    expect(await at(call!, join(homedir(), "x", ".claude", "worktrees", "y"))).toBeUndefined()
   })
 
   test.each([
@@ -1867,6 +1888,19 @@ describe("text no program runs as a shell line stays text on a line read whole",
       `bun x.ts; sed -n '/(a)/p' ${ROOT}/*/x.md`,
     ],
     ["a reason that names the root", `playground ext score login x 5 --reason "see ${LIST}"`],
+    [
+      "an awk of a file in the root whose later pattern holds a grouped alternation",
+      `awk '/a/{f=$0} /(b|c)/{print f}' ${LIST}`,
+    ],
+    [
+      "an awk whose later pattern holds a grouped alternation and that runs a command",
+      `awk '/a/{system("touch ${LIST}")} /(b|c)/{print f}' /tmp/x.log`,
+    ],
+    ["a sed block of a file in the root", `sed -n -e '/a/{p}' -e '/(b|c)/{p}' ${LIST}`],
+    [
+      "a sed with a block beside a script that writes into the root",
+      `sed -n -e '/(b|c)/{h;p}' -e 'w ${LIST}' /tmp/x.log`,
+    ],
   ])("%s is still refused", async (_, command) => {
     expect(await bash(command)).toContain("no-extensions-write hook ")
   })
@@ -2515,14 +2549,15 @@ describe("a tool an array holds, run with an argument the reader cannot read, ch
 })
 
 describe("a call the reader parses whole keeps its verdict beside the unread-folder rule (PG-2106)", () => {
+  // the chain takes 153,693 steps, the same count on every run, and a stub lifting the readings' cap from 16 to 64 takes 365,590; its 3000 ms bound went red at 3456.9 ms and 4838 ms under load (#2908)
   test("a runner chain nested 10 deep, three options each, is judged within a bound", async () => {
     const chain = Array.from({ length: 10 }, (_, i) => `npx --a${i} a --b${i} b --c${i} c`).join(
       " ",
     )
-    const started = performance.now()
-    expect(await bash(`${chain} cowsay hi`, WORK)).toBeUndefined()
-    expect(performance.now() - started).toBeLessThan(3000)
-  })
+    const [reason, steps] = await stepsOf(() => bash(`${chain} cowsay hi`, WORK, 120_000))
+    expect(reason).toBeUndefined()
+    expect(steps).toBeLessThan(200_000)
+  }, 0)
 
   test.each([
     ["a relative cd after a held absolute one", `W=/opt/w; cd "$W" && cd sub && ex -sc wq f`],
@@ -2958,6 +2993,17 @@ describe("the hook's run", () => {
   test("a check that never answers is refused when the main thread's timer fires", async () => {
     const busy = new URL("./fixtures/busy-worker.ts", import.meta.url).href
     expect(await guarded("{}", ENV, 300, busy)).toContain("split it into shorter calls")
+  })
+
+  test.each([
+    ["a Worker whose file is missing", "./fixtures/no-such-worker.ts"],
+    ["a Worker that throws outside its check()", "./fixtures/throwing-worker.ts"],
+  ])("%s refuses the call", async (_, file) => {
+    const url = new URL(file, import.meta.url).href
+    const raw = JSON.stringify({ cwd: HOME, tool_input: { command: "echo hi" }, tool_name: "Bash" })
+    expect(await guarded(raw, ENV, 5_000, url)).toContain(
+      "its check's Worker did not start or failed",
+    )
   })
 
   test("it fails open on input it cannot read", async () => {
@@ -4265,5 +4311,53 @@ describe("a write target is read as the shell expands it", () => {
     "uniq -s 2 payload out.log",
   ])("%s runs", async (command) => {
     expect(await bash(command)).toBeUndefined()
+  })
+})
+
+// #3130: a -c script that moves its positional parameters, reads them in a function of its own, or runs under xargs with no -I binds none of them, so a read through one on a scratch folder runs
+describe("a -c script's moved positional parameters", () => {
+  test.each([
+    `bash -c 'shift; cat "$1"' _ /tmp/a /tmp/w/x`,
+    "zsh -c 'argv=(/tmp/w/x); cat $1' _ /tmp/a",
+    "zsh -c '1=/tmp/w/x; cat $1' _ /tmp/a",
+    `bash -c 'shift; cat "$1"' _ /tmp/a /tmp/w`,
+    `bash -c 'set -- /tmp/w/x; cat "$1"' _ /tmp/a`,
+    `bash -c 'set /tmp/w/x; cat "$1"' _ /tmp/a`,
+    `sh -c 'f() { cat "$1"; }; f /tmp/w/x' _ /tmp/a`,
+    `bash -c 'shift; cd "$1" && cat x' _ /tmp /tmp/w`,
+    `cat /tmp/no-such-names.txt | xargs -I{} sh -c 'shift; cat "$1"' _ /tmp/a /tmp/w/{}`,
+    `bash -c 'shift; cd "$1" && git status' _ /tmp /tmp/w`,
+    `sh -c 'set -- /tmp/w; cd "$1" && git status' sh /tmp`,
+    `cat /tmp/no-such-names.txt | xargs sh -c 'cat "$@"' sh /tmp/w`,
+    "cat /tmp/no-such-names.txt | xargs sh -c 'cat $*' sh /tmp/a",
+    `echo /tmp/w/x | xargs sh -c 'cat "$@"' sh /tmp/a`,
+    `bash -c '"shift"; cat "$1"' _ /tmp/a /tmp/w/x`,
+    `bash -c 'shift>/dev/null; cat "$1"' _ /tmp/a /tmp/w/x`,
+    `bash -c '\${1+shift}; cat "$1"' _ /tmp/a /tmp/w/x`,
+    `bash -c '"set" -- /tmp/w/x; cat "$1"' _ /tmp/a`,
+    `bash -c 'BASH_ARGV0=/tmp/w/x; cat "$0"' /tmp/a`,
+    // BSD xargs -J: the words before its string's word bind, and the ones from it on are unread
+    `cat /tmp/no-such-names.txt | xargs -J % sh -c 'cat "$2"' sh % /tmp/a`,
+    `cat /tmp/no-such-names.txt | xargs -J % sh -c 'rm -f "$0"' /tmp/w/x %`,
+    // a builtin off the reader's closed list or an assigning expansion binds none, so a read through one runs; a script of listed programs binds them
+    `bash -c 'trap shift DEBUG; cat "$1"' _ /tmp/a /tmp/w/x`,
+    `sh -c 'alias s=shift\ns; cat "$1"' _ /tmp/a /tmp/w/x`,
+    "zsh -c 'zparseopts -D a=o; cat $1' _ -a /tmp/w/x",
+    "zsh -c ': ${1::=/tmp/w/x}; cat $1' _ /tmp/a",
+    "zsh -c 'printf -v 1 %s /tmp/w/x; cat $1' _ /tmp/a",
+    `bash -c 'mkdir -p "$1" && touch "$1/x"' _ /tmp/w`,
+    // a current-shell \${ list;}, a ( that opens no $(, csh's numbering, a word a read may split and an IFS bind none, so a read through one runs
+    `ksh -c 'echo \${ shift;} >/dev/null; cat "$1"' _ /tmp/a /tmp/w/x`,
+    `bash -c 'echo \${ shift; } >/dev/null; cat "$1"' _ /tmp/a /tmp/w/x`,
+    "zsh -c 'echo /tmp(e:shift:) >/dev/null; cat $1' _ /tmp/a /tmp/w/x",
+    "csh -c 'cat $1' /tmp/w/x /tmp/a",
+    "sh -c 'cat $1' _ '/tmp/a /tmp/w/x'",
+    "sh -c 'IFS=x; cat $1' _ /tmp/ax/tmp/w/x",
+  ])("%s runs", async (command) => {
+    expect(await bash(command)).toBeUndefined()
+  })
+  // a glob word run from a folder that holds the guarded one may name it, so zsh's argv[1]= runs from /usr, which holds none
+  test("zsh -c 'argv[1]=/tmp/w/x; cat $1' _ /tmp/a runs", async () => {
+    expect(await bash("zsh -c 'argv[1]=/tmp/w/x; cat $1' _ /tmp/a", "/usr")).toBeUndefined()
   })
 })

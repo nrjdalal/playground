@@ -6,6 +6,7 @@ export const NEW_USER_PATHS = [
   "install.sh",
   "packages/scripts/src/new-user-gate/",
   "packages/scripts/src/playground/claude-trust.ts",
+  "packages/scripts/src/playground/herdr-pin.ts",
   "packages/scripts/src/playground/uninstall.ts",
   "scripts/spawn.sh",
   "web/next/src/components/first-run/",

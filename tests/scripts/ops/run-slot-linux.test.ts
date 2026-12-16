@@ -3,21 +3,34 @@ import { existsSync, mkdirSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 
 import { procDir, type Proc } from "../fixtures/proc"
-import { SCRIPT, machine, stop } from "./run-slot-fake"
+import { NOW, SCRIPT, machine, stop } from "./run-slot-fake"
 
 // a check waits on its run's exit, so the timeout only catches a hang
 setDefaultTimeout(60_000)
 
-// how many of run-slot to run-slot-4 are held or open now, on a machine that answers as Ubuntu does, every reading from /proc's recorded text; the gauges take the CPU's two /proc/stat reads, then the two /proc/vmstat reads (#2201)
+// how many of run-slot to run-slot-4 are held or open now, on a machine that answers as Ubuntu does, every reading from /proc's recorded text; the gauges take the CPU's two /proc/stat reads, then the two /proc/vmstat reads (#2201), once, since the clock is pinned (NOW) and mem_ok's look then keeps the cache lanes_open's look wrote however slow the runner (#3624)
 const look = (proc: Proc, omit: string[] = [], setup: Parameters<typeof machine>[0] = {}) => {
   const m = machine({
     load1: 2,
     load5: 2,
+    now: NOW,
     ...setup,
     proc: procDir(proc, omit, [["stat"], ["vmstat"]]),
   })
   const run = Bun.spawnSync(["bash", SCRIPT, "slots"], { cwd: m.root, env: m.env() })
   return { err: run.stderr.toString(), m, slots: run.stdout.toString() }
+}
+
+// A slow runner (#3624): mem_ok's first memory read, a sysctl Ubuntu refuses, sleeps 11 s by the real sleep (the fake one moves /proc text in), so mem_ok's gauges look comes past the 10 s cache lanes_open's look wrote
+const slowSecondLook = (bin: string) => {
+  writeFileSync(
+    join(bin, "sysctl"),
+    `#!/bin/bash
+if [ "$2" = kern.memorystatus_level ] && ! [ -e "$HOME/slowed" ]; then : > "$HOME/slowed"; /bin/sleep 11; fi
+echo "sysctl: cannot stat /proc/sys/\${2//.//}: No such file or directory" >&2
+exit 255
+`,
+  )
 }
 
 describe("on Linux the lanes read /proc", () => {
@@ -34,7 +47,7 @@ describe("on Linux the lanes read /proc", () => {
     [80, 4],
     [39, 1],
   ])("/proc/stat's 39%% idle after a reading of %d%% leaves %d slots open", (before, slots) => {
-    const m = machine({ load1: 2, load5: 2, proc: procDir({ idle: 39 }, [], [["stat"]]) })
+    const m = machine({ load1: 2, load5: 2, now: NOW, proc: procDir({ idle: 39 }, [], [["stat"]]) })
     writeFileSync(join(m.ops, "run-slot.gauges"), `0 ${before} 0 120 3.50 0 -\n`)
     const run = Bun.spawnSync(["bash", SCRIPT, "slots"], { cwd: m.root, env: m.env() })
     expect(run.stdout.toString()).toBe(`${slots}\n`)
@@ -57,12 +70,17 @@ describe("on Linux the lanes read /proc", () => {
     expect(look({ idle: 80, some: 10 }).slots).toBe("1\n")
   })
 
-  test("pswpin's rise of 100 a second two readings in a row shuts them", () => {
+  test.each([
+    ["a quick runner", false],
+    ["a slow one, 11 s between lanes_open's look and mem_ok's", true],
+  ])("pswpin's rise of 100 a second two readings in a row shuts them, on %s", (_, slow) => {
     const m = machine({
       load1: 2,
       load5: 2,
+      now: NOW,
       proc: procDir({ idle: 80, swapins: 100 }, [], [["stat"], ["vmstat"]]),
     })
+    if (slow) slowSecondLook(m.bin)
     writeFileSync(join(m.ops, "run-slot.gauges"), "0 80 100 120 3.50 -\n")
     const run = Bun.spawnSync(["bash", SCRIPT, "slots"], { cwd: m.root, env: m.env() })
     expect(run.stdout.toString()).toBe("1\n")
@@ -112,7 +130,7 @@ describe("on Linux a reading /proc does not give shuts slots 2 to 4, never readi
 
   // an unread idle share opens under the load1 stop and memory (issue 1818), so with load1 unread too the load1 stop shuts them
   test("with no /proc/stat and no load1 from /proc/loadavg or uptime", () => {
-    const m = machine({ load1: 2, load5: 2, proc: procDir({}, ["stat", "loadavg"]) })
+    const m = machine({ load1: 2, load5: 2, now: NOW, proc: procDir({}, ["stat", "loadavg"]) })
     writeFileSync(join(m.root, "bin", "uptime"), "#!/bin/bash\nexit 1\n")
     const run = Bun.spawnSync(["bash", SCRIPT, "slots"], { cwd: m.root, env: m.env() })
     expect(run.stdout.toString()).toBe("1\n")

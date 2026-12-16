@@ -111,9 +111,13 @@ describe("the aside window on every dashboard page", () => {
   test("counts on the Inbox square what needs you and came since your last look, so a look clears it", async () => {
     const aside = await source("components/dashboard/dashboard-aside.tsx")
     expect(aside).toContain('const inboxSeenAt = useMark("inbox")')
-    expect(aside).toContain("newInInboxCount(inboxView(loudItems(inbox.data)).shown, inboxSeenAt)")
+    expect(aside).toContain("const loud = inbox.data ? inboxView(loudItems(inbox.data)).shown : []")
+    expect(aside).toContain("const count = newInInboxCount(loud, inboxSeenAt)")
     expect(aside).toContain('count > 0 ? `${count} new` : fresh.inbox && "new"')
     expect(aside).not.toContain("inbox.data?.count")
+    // PG-3370: its click opens the first new card, past any pinned one
+    expect(aside).toContain("const opensFirst = firstNew(loud, inboxSeenAt)")
+    expect(aside).toContain("onClick: opensFirst ? () => targetNeedsYou(opensFirst) : undefined")
   })
 
   test("names a phone's page tab for its page", () => {

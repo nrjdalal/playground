@@ -33,12 +33,12 @@ describe("the ship's merge step is ship:merge, which reads its gates at the head
     expect(text).not.toContain("`gh pr close <n>`")
   })
 
-  test("a red reruns once, a cancelled run whole, and a second red or a FAIL gate line holds the ship by step 1", async () => {
+  test("a red reruns once, a cancelled run whole, and a second red or a FAIL or INCONCLUSIVE gate line holds the ship by step 1", async () => {
     const text = await step3()
     expect(text).toContain("`gh run rerun <run id> --failed`")
     expect(text).toContain("`gh run rerun <run id>`")
     expect(text).toMatch(
-      /second red, or a FAIL gate line, holds the ship.*step 1's line for a ship that stops/s,
+      /second red, or a FAIL or INCONCLUSIVE gate line, holds the ship.*step 1's line for a ship that stops/s,
     )
   })
 
@@ -51,8 +51,9 @@ describe("the ship's merge step is ship:merge, which reads its gates at the head
 describe("step 1 and the rehearsal write the lines ship:merge reads, in its own words (#1659)", () => {
   test("step 1 names the gate's last line as gateLine prints it", async () => {
     const text = await step1()
-    expect(text).toContain(`\`${gateLine("<sha>", false)}\``)
-    expect(text).toContain(`\`${gateLine("<sha>", true)}\``)
+    expect(text).toContain(`\`${gateLine("<sha>", "PASS")}\``)
+    expect(text).toContain(`\`${gateLine("<sha>", "FAIL")}\``)
+    expect(text).toContain(`\`${gateLine("<sha>", "INCONCLUSIVE")}\``)
   })
 
   test("step 1 names a waived gate's line as waiverLine reads it (#2355)", async () => {

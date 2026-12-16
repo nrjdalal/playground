@@ -44,7 +44,7 @@ export type Holders = {
   // The live Dashboard's branch (the live.branch setting): the main checkout's worktree on it is never removed, --discard included.
   liveBranch?: string
   merged: (sha: string, at: string) => boolean | null
-  // The head of the PR at a URL a live row names once it reads MERGED, else null (open, closed or unreadable), asked only for a URL whose number matches the worktree and is the row's one hold: a merged PR's hold no longer counts while HEAD holds no commit past that head, as SESSIONS.md's End says, since its worker or checker is only finishing up.
+  // The head of the PR at a URL a live row names once it reads MERGED, else null (open, closed or unreadable), asked only for a URL whose number matches the worktree and is the row's one hold: a merged PR's hold no longer counts while HEAD holds no commit past that head or sits clean on its base, as SESSIONS.md's End says, since its worker or checker is only finishing up.
   mergedHead?: (url: string) => string | null
   note?: (line: string) => void
   // The number of the worktree's own pull request, as GitHub names it by the worktree's branch, in any state: a live row listing it holds the worktree whatever the worktree's folder and branch are named.
@@ -152,7 +152,8 @@ export const CARVE_OUTS: Record<string, CarveOut> = {
 const HOME_DIRS = [".claude", ".config", ".gnupg", ".playground", ".ssh", "Library", "Music"]
 const BATCH = /^(\d{8}T\d{6}Z)-([A-Za-z0-9][A-Za-z0-9-]*)$/
 const ID = /^(\d{8}T\d{6}Z-[A-Za-z0-9][A-Za-z0-9-]*)\/(\d+)$/
-const SESSION = /^[A-Za-z0-9][A-Za-z0-9-]*$/
+// A name a session may hold: letters, digits and hyphens, a letter or digit first, so no name reads as a path step such as ..
+export const SESSION = /^[A-Za-z0-9][A-Za-z0-9-]*$/
 
 const lstat = (path: string): Stats | null => {
   try {
@@ -178,21 +179,37 @@ const inside = (path: string, root: string): boolean =>
 
 const worktreesOf = (roots: Roots): string => join(real(roots.main), ".claude", "worktrees")
 
-// The repo whose .claude/worktrees directly holds a path playground rm --worktree takes: the main checkout for any folder in its own, or another repo when git proves the folder its worktree (its .git file points into that repo's .git/worktrees, and that repo's worktree list names it); else null.
-export const worktreeRepo = (path: string, roots: Roots): string | null => {
-  const abs = resolve(path)
-  const at = join(real(dirname(abs)), basename(abs))
-  const folder = dirname(at)
-  if (folder === worktreesOf(roots)) return real(roots.main)
-  const repo = dirname(dirname(folder))
-  if (basename(folder) !== "worktrees" || basename(dirname(folder)) !== ".claude") return null
-  if (!lstat(at)?.isDirectory() || !lstat(join(repo, ".git"))?.isDirectory()) return null
+// The data folder, real: the trash's parent, as every caller's roots build the trash from dataDirOf's folder, so an absolute PLAYGROUND_DATA_DIR away from HOME/.playground is read where it is (issue 3412).
+export const dataOf = (roots: Roots): string => real(dirname(resolve(roots.trash)))
+
+// The gitdir a folder's .git file names, resolved from the folder, or null when .git is no such file.
+const gitdirOf = (at: string): string | null => {
   let pointer = ""
   try {
     if (lstat(join(at, ".git"))?.isFile()) pointer = readFileSync(join(at, ".git"), "utf8")
   } catch {}
   const gitdir = /^gitdir: (.+)$/m.exec(pointer)?.[1]
-  if (!gitdir || dirname(real(resolve(at, gitdir))) !== join(repo, ".git", "worktrees")) return null
+  return gitdir ? resolve(at, gitdir) : null
+}
+
+// The gitdir a folder's .git file names when that gitdir is gone, as a clone trashed before its linked worktree leaves it; else null.
+const goneGitdir = (at: string): string | null => {
+  const gitdir = gitdirOf(at)
+  return gitdir && !lstat(gitdir) ? gitdir : null
+}
+
+// The repo whose .claude/worktrees directly holds a path playground rm --worktree takes: the main checkout for any folder in its own but one whose .git names a gone gitdir (goneGitdir), never a file or a symlink there, which plain rm moves (issue 3539), or another repo when git proves the folder its worktree (its .git file points into that repo's .git/worktrees, and that repo's worktree list names it); else null.
+export const worktreeRepo = (path: string, roots: Roots): string | null => {
+  const abs = resolve(path)
+  const at = join(real(dirname(abs)), basename(abs))
+  const folder = dirname(at)
+  if (folder === worktreesOf(roots))
+    return !lstat(at)?.isDirectory() || goneGitdir(at) ? null : real(roots.main)
+  const repo = dirname(dirname(folder))
+  if (basename(folder) !== "worktrees" || basename(dirname(folder)) !== ".claude") return null
+  if (!lstat(at)?.isDirectory() || !lstat(join(repo, ".git"))?.isDirectory()) return null
+  const gitdir = gitdirOf(at)
+  if (!gitdir || dirname(real(gitdir)) !== join(repo, ".git", "worktrees")) return null
   const list = Bun.spawnSync(["git", "-C", repo, "worktree", "list", "--porcelain"], {
     stderr: "ignore",
     stdout: "pipe",
@@ -239,7 +256,7 @@ const MEMORY_FOLDERS: Partial<Record<RosterKind, string>> = {
 }
 
 // The memory folder a session's own settings file names as its autoMemoryDirectory, its parent resolved: when the file is a regular file and the folder an absolute path to a real folder (not a symlink) directly in the data folder's memory/, itself a real folder, under the name spawn.sh picks for the session's kind (MEMORY_FOLDERS); else undefined.
-const memoryFolderOf = (home: string, session: string, settings: string): string | undefined => {
+const memoryFolderOf = (data: string, session: string, settings: string): string | undefined => {
   const kind = placedKindOf(session, undefined)
   const role = kind ? MEMORY_FOLDERS[kind] : undefined
   if (!role || !lstat(settings)?.isFile()) return undefined
@@ -251,34 +268,67 @@ const memoryFolderOf = (home: string, session: string, settings: string): string
   }
   if (typeof folder !== "string" || !isAbsolute(folder)) return undefined
   const own = join(real(dirname(folder)), basename(folder))
-  return own === join(real(join(home, ".playground")), "memory", role) && lstat(own)?.isDirectory()
-    ? own
-    : undefined
+  return own === join(real(data), "memory", role) && lstat(own)?.isDirectory() ? own : undefined
 }
 
-// The caller's own scratch in the data folder: scratch/<session> and scratchpad/<session>, symlinks resolved, path when it is the memory trial's settings file spawn.sh wrote for the session, and path, its parent resolved, when it is a regular file or nothing (a restore checks a gone path) and either a loose file directly in scratch/ named <session>- or <session>., while scratch/ is a real folder reached through no symlink from the real HOME, or a note other than MEMORY.md, in any case, directly in the session's own memory folder (memoryFolderOf); none for a name no session may hold.
-const ownScratchOf = (home: string, session: string, path: string): string[] => {
+// Each settings file spawn.sh builds for one session alone, as its BUILT lines spell it (a test holds the two equal): the closed sandbox's, the memory trial's and a sandboxed start's on Linux, each named for the session, under any backend tag, sandbox tag and window.
+export const SESSION_SETTINGS = [
+  { sandboxed: true, spawn: "factory-settings-$TAG$SANDBOX$((WINDOW / 1000))k-$NAME.json" },
+  { sandboxed: false, spawn: "factory-settings-$TAG$SANDBOX$((WINDOW / 1000))k-memory-$NAME.json" },
+  { sandboxed: true, spawn: "factory-settings-$TAG$MANAGER$SANDBOX$((WINDOW / 1000))k-$NAME.json" },
+] as const
+
+// What each shell word in those names takes: TAG a backend's "<backend>-", MANAGER "manager-", SANDBOX "sandbox-" or "sandbox-closed-", never empty in a sandboxed form (spawn.sh builds those only under --sandbox), so session memory-foo never reads foo's untagged memory file as its own; the window its thousands.
+const SETTINGS_WORDS: Record<string, string> = {
+  "$((WINDOW / 1000))": "\\d+",
+  $MANAGER: "(?:manager-)?",
+  $SANDBOX: "sandbox-(?:closed-)?",
+  $TAG: "(?:[a-z]+-)?",
+}
+
+// Whether name is one of session's own settings files (SESSION_SETTINGS), for a session holding a SESSION name alone.
+export const ownSettings = (name: string, session: string): boolean =>
+  SESSION.test(session) &&
+  SESSION_SETTINGS.some(({ sandboxed, spawn }) =>
+    new RegExp(
+      `^${spawn
+        .split(/(\$[A-Z]+|\$\(\([^)]*\)\))/)
+        .map((part) =>
+          part === "$NAME"
+            ? session
+            : part === "$SANDBOX" && !sandboxed
+              ? `(?:${SETTINGS_WORDS[part]})?`
+              : (SETTINGS_WORDS[part] ?? part.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")),
+        )
+        .join("")}$`,
+    ).test(name),
+  )
+
+// The caller's own scratch in the data folder: scratch/<session> and scratchpad/<session>, symlinks resolved, path when it is one of the session's own settings files directly in the data folder (ownSettings), and path, its parent resolved, when it is a regular file or nothing (a restore checks a gone path) and either a loose file directly in scratch/ named <session>- or <session>., while scratch/ is a real folder reached through no symlink from the real data folder, or a note other than MEMORY.md, in any case, directly in the session's own memory folder (memoryFolderOf); none for a name no session may hold.
+const ownScratchOf = (data: string, session: string, path: string): string[] => {
   if (!SESSION.test(session)) return []
   const name = basename(path)
   const stat = lstat(path)
-  const scratch = join(home, ".playground", "scratch")
+  const scratch = join(data, "scratch")
   const loose =
     real(scratch) === scratch &&
     dirname(path) === scratch &&
     (name.startsWith(`${session}-`) || name.startsWith(`${session}.`)) &&
     (!stat || stat.isFile())
-  const settings = join(
-    real(join(home, ".playground")),
-    `factory-settings-400k-memory-${session}.json`,
-  )
+  const top = real(data)
+  const settings = entriesOf(top)
+    .filter((entry) => ownSettings(entry.name, session))
+    .map((entry) => join(top, entry.name))
   const note =
-    dirname(path) === memoryFolderOf(home, session, settings) &&
+    settings.some((file) => dirname(path) === memoryFolderOf(data, session, file)) &&
     name.toLowerCase() !== "memory.md" &&
     (!stat || stat.isFile())
   return [
-    ...SCRATCH_DIRS.map((dir) => real(join(home, ".playground", dir, session))),
+    ...SCRATCH_DIRS.map((dir) => real(join(data, dir, session))),
     ...(loose || note ? [path] : []),
-    ...(path === settings && (!stat || stat.isFile()) ? [path] : []),
+    ...(dirname(path) === top && ownSettings(name, session) && (!stat || stat.isFile())
+      ? [path]
+      : []),
   ]
 }
 
@@ -288,11 +338,11 @@ export type Ended = { live: string[]; roster: string }
 // The folder directly in dir (scratchpad/ or scratch/) that path is or sits in, when it is a real folder (not a symlink) no live roster row names, as its own name or as `<folder>-<role>` (a bare id's folder while any of that id's sessions runs); none while the roster cannot be read.
 const endedPadOf = (
   path: string,
-  home: string,
+  data: string,
   ended: Ended,
   dir: ScratchDir,
 ): string | undefined => {
-  const pad = real(join(home, ".playground", dir))
+  const pad = real(join(data, dir))
   const abs = resolve(path)
   const own = join(real(dirname(abs)), basename(abs))
   if (own === pad || !inside(own, pad)) return undefined
@@ -316,12 +366,11 @@ const endedPadOf = (
 }
 
 // The entry directly in scratch/ that path is, a real file or folder (not a symlink), for the nightly clean, which has found its session gone.
-const goneScratchOf = (path: string, home: string): string | undefined => {
+const goneScratchOf = (path: string, data: string): string | undefined => {
   const abs = resolve(path)
   const own = join(real(dirname(abs)), basename(abs))
   const stat = lstat(own)
-  return dirname(own) === real(join(home, ".playground", "scratch")) &&
-    (stat?.isFile() || stat?.isDirectory())
+  return dirname(own) === real(join(data, "scratch")) && (stat?.isFile() || stat?.isDirectory())
     ? own
     : undefined
 }
@@ -332,17 +381,17 @@ const RETIRED: Record<string, string> = {
 }
 
 // A retired folder's own place: directly in the data folder, under a name RETIRED lists; removal and restore both read it.
-const retiredPlace = (own: string, home: string): boolean =>
-  dirname(own) === real(join(home, ".playground")) && Object.hasOwn(RETIRED, basename(own))
+const retiredPlace = (own: string, data: string): boolean =>
+  dirname(own) === real(data) && Object.hasOwn(RETIRED, basename(own))
 
 // The retired folder path is, when it is that real folder (not a symlink) at its own place.
-const retiredOf = (path: string, home: string): string | undefined => {
+const retiredOf = (path: string, data: string): string | undefined => {
   const abs = resolve(path)
   const own = join(real(dirname(abs)), basename(abs))
-  return retiredPlace(own, home) && lstat(own)?.isDirectory() ? own : undefined
+  return retiredPlace(own, data) && lstat(own)?.isDirectory() ? own : undefined
 }
 
-// The owner's Remove on an Inbox card for one exact path: the card's id and the bytes it showed, which the path must still hold.
+// An approved Remove on the nightly-clean list for one exact path: the list's id (its card) and the bytes it listed, which the path must still hold.
 export type Approved = { bytes: number; card: string }
 
 // The bytes a tree holds as the unused list shows them and an approved removal checks them: each real file once, a hard link counted once, a symlink and a folder adding nothing; 0 for a path that is gone.
@@ -355,18 +404,18 @@ export const bytesOf = (path: string, seen = new Set<string>()): number => {
 }
 
 // A ship rehearsal's own place: a real rehearse<N> folder in a session's scratchpad folder, scratchpad/<session>/rehearse<N>, which only an approved card removes from outside that session, and a restore puts back.
-const rehearsalPlace = (own: string, home: string): boolean =>
-  dirname(dirname(own)) === real(join(home, ".playground", "scratchpad")) &&
+const rehearsalPlace = (own: string, data: string): boolean =>
+  dirname(dirname(own)) === real(join(data, "scratchpad")) &&
   SESSION.test(basename(dirname(own))) &&
   /^rehearse\d+$/.test(basename(own))
 
-const rehearsalOf = (path: string, home: string): string | undefined => {
+const rehearsalOf = (path: string, data: string): string | undefined => {
   const abs = resolve(path)
   const own = join(real(dirname(abs)), basename(abs))
-  return own === abs && rehearsalPlace(own, home) && lstat(own)?.isDirectory() ? own : undefined
+  return own === abs && rehearsalPlace(own, data) && lstat(own)?.isDirectory() ? own : undefined
 }
 
-// Why an approved path is not the one its card names as the owner saw it, or null: a path written relative or with a `..`, a symlink at it or on its way, or a size other than the card's.
+// Why an approved path is not the one its card names as the list showed it, or null: a path written relative or with a `..`, a symlink at it or on its way, or a size other than the card's.
 const approvedRefusal = (path: string, approved: Approved): string | null => {
   if (!isAbsolute(path) || path.split(sep).includes(".."))
     return `${path} is not written as one absolute path with no ..; card ${approved.card} names its path whole`
@@ -404,7 +453,7 @@ const whyProtected = (
   return null
 }
 
-// Why a path may not be deleted, or null: checked at the path's own place and at its symlink's target. A session's name exempts its own two scratch folders, its own loose scratch file, its own memory settings file and a note directly in its own memory folder, MEMORY.md aside (ownScratchOf), and the paths in `ended`, ended sessions' scratch and scratchpad folders (endedPadOf), gone sessions' entries directly in scratch/ (goneScratchOf) and the retired data folders (retiredOf), and nothing else; with stray, the path itself is exempt from the main checkout's refusal alone, as playground rm --stray checked it untracked (issue 3083).
+// Why a path may not be deleted, or null: checked at the path's own place and at its symlink's target. A session's name exempts its own two scratch folders, its own loose scratch file, its own settings files (SESSION_SETTINGS) and a note directly in its own memory folder, MEMORY.md aside (ownScratchOf), and the paths in `ended`, ended sessions' scratch and scratchpad folders (endedPadOf), gone sessions' entries directly in scratch/ (goneScratchOf) and the retired data folders (retiredOf), and nothing else; with stray, the path itself is exempt from the main checkout's refusal alone, as playground rm --stray checked it untracked (issue 3083).
 export function isProtected(
   path: string,
   roots: Roots,
@@ -415,7 +464,7 @@ export function isProtected(
   const abs = resolve(path)
   const own = join(real(dirname(abs)), basename(abs))
   const scratch = [
-    ...(session === undefined ? [] : ownScratchOf(real(roots.home), session, own)),
+    ...(session === undefined ? [] : ownScratchOf(dataOf(roots), session, own)),
     ...ended,
   ]
   const exempt = stray ? own : undefined
@@ -625,12 +674,14 @@ export function quarantine(
   if (!lstat(abs)) return refused(`no such path ${abs}`)
   const wrong = opts.approved && approvedRefusal(path, opts.approved)
   if (wrong) return refused(wrong)
-  const rehearsal = opts.approved && rehearsalOf(abs, roots.home)
+  const data = dataOf(roots)
+  const rehearsal = opts.approved && rehearsalOf(abs, data)
   const live = opts.ended
+  const goneEntry = opts.gone && goneScratchOf(abs, data)
   const ended =
-    (live && SCRATCH_DIRS.map((dir) => endedPadOf(abs, roots.home, live, dir)).find(Boolean)) ||
-    (opts.gone && goneScratchOf(abs, roots.home)) ||
-    retiredOf(abs, roots.home)
+    (live && SCRATCH_DIRS.map((dir) => endedPadOf(abs, data, live, dir)).find(Boolean)) ||
+    goneEntry ||
+    retiredOf(abs, data)
   const carve = carveOutOf(
     abs,
     opts.carveOut,
@@ -644,6 +695,20 @@ export function quarantine(
   const isWorktree = inWorktrees(abs, roots)
   if (isWorktree && !opts.worktree)
     return refused(`${abs} is a worktree: playground rm --worktree removes it`)
+  const gone = !isWorktree && opts.worktree && goneGitdir(abs)
+  if (gone)
+    return refused(
+      `${abs} is no git worktree, since its .git names ${gone}, which is gone: playground rm ${abs} moves it to the trash`,
+    )
+  if (
+    !isWorktree &&
+    opts.worktree &&
+    real(dirname(abs)) === worktreesOf(roots) &&
+    !lstat(abs)?.isDirectory()
+  )
+    return refused(
+      `${abs} is no worktree, since it is not a folder: playground rm ${abs} moves it to the trash`,
+    )
   if (!isWorktree && opts.worktree)
     return refused(
       `--worktree takes a folder in ${worktreesOf(roots)} or a git worktree in another repo's .claude/worktrees, not ${abs}: playground rm ${abs} moves a folder outside it to the trash, with no --worktree or --discard, up to ${LIMITS.files.toLocaleString("en-US")} files or ${LIMITS.bytes / 1024 ** 3} GB; leave a bigger tree in place for your lead's cleanup`,
@@ -658,15 +723,15 @@ export function quarantine(
       `refused a ${recent.length + 1}th removal: ${opts.session} moved ${recent.length} paths in the last minute, the most one session may`,
       firstOfBurst(trash, opts.session, recent) ? "tripwire" : "refused",
     )
-  // The measure skips the tree's rebuildable folders, so the tripwire judges what the trash will hold and a refused rm keeps its tree whole; the strip runs on the moved tree, once every refusal is past. A carve-out's move keeps its tree whole, and an ended session's whole scratch or scratchpad folder, the session's own temp folder, a path inside the session's own scratchpad folder (a ship rehearsal's two clones), a retired data folder, or with gone a gone session's entry directly in scratch/, skips the file count, keeping the byte cap.
+  // The measure skips the tree's rebuildable folders, so the tripwire judges what the trash will hold and a refused rm keeps its tree whole; the strip runs on the moved tree, once every refusal is past. A carve-out's move keeps its tree whole, and an ended session's whole scratch or scratchpad folder, the session's own temp folder, a path inside the session's own scratchpad folder (a ship rehearsal's two clones), or a retired data folder skips the file count, keeping the byte cap; with gone, a gone session's entry directly in scratch/ skips both, since a bench run's copies pass 2 GB and nothing else clears them (issue 3142).
   const own = join(real(dirname(abs)), basename(abs))
   const temp = ownTempOf(own, opts.session, io.tmp ?? "/tmp")
-  const ownPad = join(real(join(roots.home, ".playground", "scratchpad")), opts.session)
+  const ownPad = join(real(join(data, "scratchpad")), opts.session)
   const whole = (ended && own === ended) || temp || (own !== ownPad && inside(own, ownPad))
   // an approved path moves whole, its size already checked against the card's
   const cap =
     carve ??
-    (opts.approved
+    (opts.approved || goneEntry
       ? { ...LIMITS, bytes: Infinity, files: Infinity }
       : whole
         ? { ...LIMITS, files: Infinity }
@@ -681,9 +746,7 @@ export function quarantine(
       ? refused(
           `${abs} holds over ${LIMITS.bytes / 1024 ** 3} GB, past the tripwire: it stays in place`,
         )
-      : SCRATCH_DIRS.some(
-            (dir) => own === join(real(join(roots.home, ".playground", dir)), opts.session),
-          )
+      : SCRATCH_DIRS.some((dir) => own === join(real(join(data, dir)), opts.session))
         ? refused(
             `${abs} holds over ${LIMITS.files} files or ${LIMITS.bytes / 1024 ** 3} GB, past the tripwire: leave it in place whole, never split, for the nightly clean (scratch/) or your lead's cleanup (scratchpad/)`,
           )
@@ -780,14 +843,14 @@ export function restore(
   // an ended session's item comes back only into its folder directly in scratchpad/ or scratch/, a gone session's entry directly in scratch/ or a retired data folder back to its own place, reached through no symlink (at the folder or between), and is refused anywhere else
   let back: string[] = []
   if (entry.ended) {
-    const pads = SCRATCH_DIRS.map((dir) => real(join(roots.home, ".playground", dir)))
+    const pads = SCRATCH_DIRS.map((dir) => real(join(dataOf(roots), dir)))
     const parent = dirname(entry.path)
     const at = existsSync(parent) ? join(real(parent), basename(entry.path)) : entry.path
     const stands = lstat(entry.ended)
-    if (retiredPlace(entry.ended, roots.home)) {
+    if (retiredPlace(entry.ended, dataOf(roots))) {
       if (at !== entry.ended)
         return refused(
-          `${entry.path} came from ${entry.ended}, a retired data folder, which no longer reaches it as that real folder directly in ${real(join(roots.home, ".playground"))}`,
+          `${entry.path} came from ${entry.ended}, a retired data folder, which no longer reaches it as that real folder directly in ${dataOf(roots)}`,
         )
     } else if (
       !pads.includes(dirname(entry.ended)) ||
@@ -798,7 +861,7 @@ export function restore(
         `${entry.path} came from ${entry.ended}, an ended session's folder or a gone session's entry, which no longer reaches it as a real entry directly in ${pads.join(" or ")}`,
       )
     back = [entry.ended]
-  } else if (entry.approved && rehearsalPlace(entry.path, roots.home)) {
+  } else if (entry.approved && rehearsalPlace(entry.path, dataOf(roots))) {
     // an approved rehearsal comes back only to its own place, reached through no symlink
     if (!existsSync(dirname(entry.path)) || real(dirname(entry.path)) !== dirname(entry.path))
       return refused(
@@ -832,7 +895,7 @@ export function restore(
 
 const WEIGHT_FILE = /\.(gguf|safetensors)$/
 
-// Whether path is model weights an approved card deletes outright (rm.ts reads it to pick deleteWeights, which checks it again as its own guard), since they download again: a .gguf or .safetensors file under ~/models or a recorded weights folder, or a repo folder directly in ~/models/hf/hub; ~/models and each folder itself never.
+// Whether path is model weights an approved card deletes outright (rm.ts reads it to pick deleteWeights, which checks it again as its own guard), since they download again: a .gguf or .safetensors file under ~/models or a recorded weights folder, an unfinished download's .incomplete file at any depth in one's .cache/huggingface/download, or a repo folder directly in ~/models/hf/hub; ~/models and each folder itself never.
 export const isWeights = (path: string, home: string, folders: string[]): boolean => {
   const abs = resolve(path)
   const models = join(home, "models")
@@ -840,11 +903,11 @@ export const isWeights = (path: string, home: string, folders: string[]): boolea
   if (!st) return false
   if (st.isDirectory())
     return dirname(abs) === join(models, "hf", "hub") && basename(abs).startsWith("models--")
-  return (
-    st.isFile() &&
-    WEIGHT_FILE.test(abs) &&
-    [models, ...folders].some((root) => abs !== root && inside(abs, root))
-  )
+  if (!st.isFile()) return false
+  const roots = [models, ...folders]
+  if (abs.endsWith(".incomplete"))
+    return roots.some((root) => inside(abs, join(root, ".cache", "huggingface", "download")))
+  return WEIGHT_FILE.test(abs) && roots.some((root) => abs !== root && inside(abs, root))
 }
 
 // Deletes approved weights outright, never through the trash (a model's weights download again, and one repo can outgrow the trash's disk), after approvedRefusal, the protected list and isWeights, with one line in <trash>/deleted.jsonl naming the card.
@@ -861,7 +924,7 @@ export function deleteWeights(
   if (why) return refused(why, "protected")
   if (!isWeights(path, roots.home, opts.folders))
     return refused(
-      `${path} is not model weights: a .gguf or .safetensors file under ${join(roots.home, "models")} or a recorded folder, or a repo folder directly in its hf/hub; a card's other items move to the trash`,
+      `${path} is not model weights: a .gguf or .safetensors file under ${join(roots.home, "models")} or a recorded folder, a .incomplete file in one's .cache/huggingface/download, or a repo folder directly in its hf/hub; a card's other items move to the trash`,
     )
   try {
     rmSync(path, { recursive: true })
@@ -1064,6 +1127,17 @@ export function worktreeRefusal(path: string, roots: Roots, holders: Holders): s
   }
   const top = git("rev-parse", "--show-toplevel")
   if (!top.ok || real(top.out) !== at) return `${at} is not a git worktree`
+  // a clone's linked worktrees each keep their own holds, so each goes first by its own --worktree; a prunable one is gone already
+  const worktrees = lstat(join(at, ".git"))?.isDirectory()
+    ? git("worktree", "list", "--porcelain")
+        .out.split("\n\n")
+        .flatMap((block) => {
+          const path = /^worktree (.+)$/m.exec(block)?.[1]
+          return path && real(path) !== at && !/^prunable/m.test(block) ? [path] : []
+        })
+    : []
+  if (worktrees.length)
+    return `${at} is a clone whose linked worktrees ${worktrees.join(", ")} still use it: playground rm --worktree removes each of them first`
   const branch = git("symbolic-ref", "--quiet", "--short", "HEAD").out
   const head = git("rev-parse", "HEAD").out
   const own = repo === real(roots.main)
@@ -1072,14 +1146,41 @@ export function worktreeRefusal(path: string, roots: Roots, holders: Holders): s
   const baseOf = () => (own ? "origin/canary" : defaultBase(git, holders, at))
   const folder = basename(at).toLowerCase()
   const where = `${folder} ${branch.toLowerCase()}`
+  // The numbers a PR holds the worktree by: its folder's or branch's PG-<n> key, a checker clone's review-<n> or test-<n> number (review-<repo>-<n>, test-<n>-before), and its own PR, so a lone digit in a slug matches none
+  const keys = new Set(
+    [folder, branch.toLowerCase()]
+      .flatMap((n) => [
+        /^pg-(\d+)(?:-|$)/.exec(n)?.[1],
+        /^(?:review|test)-(?:.+-)?(\d+)(?:-[a-z]+)?$/.exec(n)?.[1],
+      ])
+      .concat(holders.ownPr === undefined ? [] : [String(holders.ownPr)])
+      .filter((n): n is string => n !== undefined),
+  )
+  // The worktree's GitHub repos, one per remote (a fork's clone reviews its upstream's PRs), lowercased; none when no remote names GitHub, so the number alone decides
+  const repos = new Set(
+    git("remote", "-v")
+      .out.split("\n")
+      .flatMap(
+        (l) => /github\.com[/:]([^/\s]+\/[^/\s]+?)(?:\.git)?\s/i.exec(l)?.[1]?.toLowerCase() ?? [],
+      ),
+  )
   // Each name's slug, after its PG-<n>- prefix: lint holds PG-12-lint-job, not PG-5-splint.
   const slugs = [folder, branch.toLowerCase()].map((n) => n.replace(/^pg-\d+-/, ""))
   const heads = new Map<string, string | null>()
-  // Whether the merged PR at url holds all of HEAD, read once per URL: HEAD is its head or behind it, so no commit past it goes; an unreadable or open PR, or a head this clone lacks, reads false
+  // Whether a clean HEAD sits on its base, read once from the clone's own refs: such a checkout holds no PR's work, as a tester's before-clone made ahead of its PR's last head does
+  let onBase: boolean | undefined
+  const cleanOnBase = () => {
+    if (onBase === undefined) {
+      const base = !git("status", "--porcelain", "--untracked-files=all").out && baseOf()
+      onBase = !!base && git("merge-base", "--is-ancestor", "HEAD", base).ok
+    }
+    return onBase
+  }
+  // Whether the merged PR at url holds all of HEAD, read once per URL: HEAD is its head or behind it, so no commit past it goes, or HEAD sits clean on its base, which a clone that lacks the PR's head can still tell; an unreadable or open PR reads false
   const atMergedHead = (url: string) => {
     if (!heads.has(url)) heads.set(url, holders.mergedHead?.(url) ?? null)
     const merged = heads.get(url)
-    return !!merged && git("merge-base", "--is-ancestor", "HEAD", merged).ok
+    return !!merged && (git("merge-base", "--is-ancestor", "HEAD", merged).ok || cleanOnBase())
   }
   for (const agent of agents) {
     if (!agent || !holders.live.includes(String(agent.status)) || typeof agent.name !== "string")
@@ -1093,17 +1194,15 @@ export function worktreeRefusal(path: string, roots: Roots, holders: Holders): s
     const byId = /\d/.test(id) && where.includes(id)
     const byBranch =
       typeof agent.branch === "string" && agent.branch.toLowerCase() === branch.toLowerCase()
-    // a row holds by its pr and every PR in its prs, each matched by its number in the folder or branch name or as the worktree's own PR (ownPr), but, where those PRs are its one hold, not by another PR that reads merged with HEAD at or behind its head (mergedHead), so commits past it keep the hold, the worktree's own freed PR left to the freed check below; --pr lifts its own PR's hold, but under --discard only once that PR reads MERGED or CLOSED, so a live checker's clone of an open PR stays
+    // a row holds by its pr and every PR in its prs, each matched on the worktree's repo by its number as the worktree's key (keys), but, where those PRs are its one hold, not by another PR that reads merged with HEAD at or behind its head (mergedHead) or clean on its base, so commits past it keep the hold, the worktree's own freed PR left to the freed check below; --pr lifts its own PR's hold, but under --discard only once that PR reads MERGED or CLOSED, so a live checker's clone of an open PR stays
     const liftable = !holders.discard || holders.freed !== undefined
     const matched = rowPullRequests(agent)
       .filter((u) => !(liftable && u === holders.pr))
       .flatMap((u) => {
-        const n = /\/pull\/(\d+)$/.exec(u)?.[1]
-        return n ? [{ n, u }] : []
+        const m = /([^/]+\/[^/]+)\/pull\/(\d+)$/.exec(u)
+        return m ? [{ n: m[2]!, repo: m[1]!.toLowerCase(), u }] : []
       })
-      .filter(
-        ({ n }) => n === String(holders.ownPr) || new RegExp(`(^|\\D)${n}(\\D|$)`).test(where),
-      )
+      .filter(({ n, repo }) => keys.has(n) && (repos.size === 0 || repos.has(repo)))
     const byPrAlone = !byBranch && !byName && !byId
     const prs = (
       byPrAlone
@@ -1477,9 +1576,10 @@ const STRIP_PACE_MS = 250
 const isRebuildable = (rel: string, name: string): boolean =>
   name === "node_modules" || rel === join("web", "next", ".next")
 
-// Removes a tree's node_modules folders, at any depth, and its web/next/.next, the folders an install or a build rebuilds, and returns the removed paths relative to the tree; a symlink is not followed, so a link named node_modules stays.
-const stripRebuildable = (tree: string): string[] => {
+// Removes a tree's node_modules folders, at any depth, and its web/next/.next, the folders an install or a build rebuilds, and returns the removed paths relative to the tree; a symlink is not followed, the tree itself included, so a link named node_modules stays and a trashed link strips nothing in its target (issue 3539).
+export const stripRebuildable = (tree: string): string[] => {
   const removed: string[] = []
+  if (!lstat(tree)?.isDirectory()) return removed
   const walk = (dir: string, base: string): void => {
     for (const entry of entriesOf(dir)) {
       if (!entry.isDirectory()) continue

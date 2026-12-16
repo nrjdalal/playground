@@ -2,7 +2,7 @@
 
 AGENTS.md's Shipping a Playground PR, step 1, points here: read this before you write a Playground PR's body, and again before the review's round 1.
 
-The body is written with the [pr](../extensions/core/skills/pr/SKILL.md) skill, called through the Skill tool: a `## TL;DR` of two sentences or more on top, then its Summary, Evidence and Merge Danger, then `## Links` last.
+The body is written with the [pr](../extensions/core/skills/pr/SKILL.md) skill, called through the Skill tool: a `## TL;DR` of two sentences or more on top, then its Summary, What Matters on a PR that changes code, Evidence and Merge Danger, then `## Links` last.
 Its TL;DR is in plain words: what the owner sees or can do now, in words a person uses, with no factory or code jargon such as pane, slot or jsonb.
 The body gate (`packages/scripts/src/pr-merge/body.ts`, read by Checks, `pr:merge`, merge-on-ready and the train) takes the template, a TL;DR with no `Outcome:` label, and Evidence with an `A/B:` line, no `TBD`.
 That line opens with `A/B:` exactly, colon included (`abLine()` in `body.ts`), so `- A/B, red at canary` fails the gate; `bun run pr:merge <n> --explain` before round 1 prints the body gate's verdict.

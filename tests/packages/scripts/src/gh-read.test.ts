@@ -127,6 +127,29 @@ test("a missing, passing or stale result leaves the read to gh", () => {
   expect(existsSync(called)).toBe(true)
 })
 
+// the nightly clean stalls ops-tick 5 to 10 minutes, so a failed result counts as down for 15 (#3777)
+const agedDown = (minutes: number) => {
+  const path = join(dir, "aged.json")
+  const now = Date.now()
+  writeFileSync(
+    path,
+    JSON.stringify({
+      at: new Date(now - minutes * 60_000).toISOString(),
+      ok: false,
+      reason: "gh token invalid",
+    }),
+  )
+  return ghDown(path, now)
+}
+
+test("a failed result 10 minutes old reads down", () => {
+  expect(agedDown(10)).toBe("gh token invalid")
+})
+
+test("a failed result 16 minutes old reads unknown", () => {
+  expect(agedDown(16)).toBeNull()
+})
+
 test("ghDown reads no result, an unreadable one and a passing one as up", () => {
   const path = join(dir, "none.json")
   expect(ghDown(path)).toBeNull()
@@ -144,6 +167,7 @@ test("every recurring gh caller checks the probe's result before gh", () => {
   const callers: [string, string, string][] = [
     ["api/hono/src/lib/dashboard/agents.ts", "ghSkipped()", 'run(["gh", "api", "graphql"'],
     ["extensions/core/skills/code-review-loop/scripts/state.ts", "ghDown()", "Bun.spawnSync(args"],
+    ["packages/scripts/src/ops-changelog/cli.ts", "ghDown(", "return sync(ctx)"],
     ["packages/scripts/src/ops-sweep/cli.ts", "ghSkipped()", "Bun.spawn("],
     ["packages/scripts/src/playground/ci-wait.ts", "ghSkipped()", 'Bun.spawnSync(["gh"'],
     ["packages/scripts/src/pr-merge/merge.ts", "ghSkipped()", 'Bun.spawn(["gh"'],

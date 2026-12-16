@@ -1,6 +1,6 @@
 #!/usr/bin/env bun
 // The new-user gate: a fresh scratch HOME installs Playground at a given sha the way `curl | bash` does, then each step a new user meets is checked in turn, printed PASS, FAIL or INCONCLUSIVE and screenshotted; it exits 1 when any step does not pass.
-// Usage: bun run gate:new-user <tag|sha> [--box <parent dir>] [--keep] [--pr <n>], or --clean <box> for a box a --keep run left; --pr posts the run's verdict on PR n, which pr-merge's new-user gate reads. The box (makeBox's /tmp/pg-gate-<sha7>-<random> unless --box names its folder, short since herdr's socket path must fit 104 bytes) holds the HOME, the stand-ins, a bare source repo and the screenshots.
+// Usage: bun run gate:new-user <tag|sha> [--box <parent dir>] [--keep] [--pr <n>], or --clean <box> for the files a --keep run left, its processes stopped; one run holds the box port at a time (lock.ts), a second waiting for it; --pr posts the run's verdict on PR n, which pr-merge's new-user gate reads. The box (makeBox's /tmp/pg-gate-<sha7>-<random> unless --box names its folder, short since herdr's socket path must fit 104 bytes) holds the HOME, the stand-ins, a bare source repo and the screenshots.
 import {
   chmodSync,
   existsSync,
@@ -13,14 +13,16 @@ import {
 import { homedir } from "node:os"
 import { basename, dirname, join, resolve } from "node:path"
 
+import { dataDir } from "@packages/env/data-dir"
 import { makeScratch, removeScratch } from "@packages/safe-delete"
 import { gateSettings, SCHEMA_VERSION } from "@packages/settings"
 
 import { networkChangedWait } from "../agent-browser-retry"
 import { boxEnv } from "../box-env"
 import { procSource, type SysctlName, sysctlOf } from "../ops-machine/readings"
-import { gateLine } from "../pr-merge/ship-lines"
+import { gateLine, type GateWord } from "../pr-merge/ship-lines"
 import { BOX_LABEL } from "./docker"
+import { withGateLock } from "./lock"
 import { stubs, usageReading } from "./stubs"
 
 const REPO = resolve(import.meta.dir, "../../../..")
@@ -46,18 +48,24 @@ export type Step = {
 // The steps main checks, in order, so a run that stopped short of its last one is no pass.
 export const STEP_COUNT = 7
 
-// Pure: the gate's last line, which ship:merge reads in the ship PR's body: PASS only for a run that reached every step with none reading FAIL.
-export const resultLine = (sha: string, steps: Step[]): string =>
-  gateLine(sha, steps.length < STEP_COUNT || steps.some((s) => !s.ok && !s.inconclusive))
+// Pure: a run's word, FAIL for a step reading FAIL or a run that stopped short, else INCONCLUSIVE when a step was, else PASS.
+const gateWord = (steps: Step[]): GateWord =>
+  steps.length < STEP_COUNT || steps.some((s) => !s.ok && !s.inconclusive)
+    ? "FAIL"
+    : steps.some((s) => s.inconclusive)
+      ? "INCONCLUSIVE"
+      : "PASS"
 
-// Pure: the verdict --pr posts on a PR, which pr-merge's new-user gate reads at the head: FAIL as resultLine reads it, else INCONCLUSIVE when a step was, else PASS, then the count, each step that did not pass, and each step that passed with a `no shot:` shot named by its reason.
+// Pure: the gate's last line, which ship:merge reads in the ship PR's body: PASS only for a run whose every step passed.
+export const resultLine = (sha: string, steps: Step[]): string => gateLine(sha, gateWord(steps))
+
+// Pure: the verdict --pr posts on a PR, which pr-merge's new-user gate reads at the head: the word resultLine reads, then the count, each step that did not pass, and each step that passed with a `no shot:` shot named by its reason.
 // A run whose spawn could not start (spawnOrFault) reads INCONCLUSIVE with that fault, since it reads this machine, not the build.
 export const verdictLine = (sha: string, steps: Step[], fault?: string): string => {
   if (fault) return `## NewUserGate · INCONCLUSIVE at ${sha.slice(0, 7)} · ${fault}`
   const short = steps.length < STEP_COUNT
   const unsure = steps.filter((s) => s.inconclusive).length
-  const word =
-    short || steps.some((s) => !s.ok && !s.inconclusive) ? "FAIL" : unsure ? "INCONCLUSIVE" : "PASS"
+  const word = gateWord(steps)
   const why = [
     `${steps.filter((s) => s.ok).length} of ${STEP_COUNT} passed${unsure ? `, ${unsure} inconclusive` : ""}`,
     ...steps.flatMap((s, i) =>
@@ -243,6 +251,8 @@ const prep = (box: string, sha: string) => {
   const path = boxPath(box, hostTools(box, Bun.which("uv")))
   run(["git", "fetch", "-q", "origin"], { cwd: REPO })
   run(["git", "init", "-q", "--bare", join(box, "source.git")])
+  // a push into the box runs its receive side's maintenance --auto --detach, whose commit-graph write races the clone's hardlinks below; the repo's own config turns it off, since the receive side drops the pusher's -c
+  run(["git", "-C", join(box, "source.git"), "config", "maintenance.auto", "false"])
   const pushed = run(
     [
       "git",
@@ -258,7 +268,16 @@ const prep = (box: string, sha: string) => {
   )
   if (pushed.code !== 0) throw new Error(`could not push ${sha} into the box: ${pushed.err.trim()}`)
   run(["git", "-C", join(box, "source.git"), "symbolic-ref", "HEAD", "refs/heads/main"])
-  run(["git", "clone", "-q", "-b", "pinned", join(box, "source.git"), join(home, "playground")])
+  const cloned = run([
+    "git",
+    "clone",
+    "-q",
+    "-b",
+    "pinned",
+    join(box, "source.git"),
+    join(home, "playground"),
+  ])
+  if (cloned.code !== 0) throw new Error(`could not clone ${sha} in the box: ${cloned.err.trim()}`)
   // the made-up stored login goes in only where ops-usage reads PLAYGROUND_USAGE_API, since an older run.py would send it to Claude's usage read
   const usageJob = join(home, "playground", "scripts", "ops", "usage", "run.py")
   if (existsSync(usageJob) && readFileSync(usageJob, "utf8").includes("PLAYGROUND_USAGE_API")) {
@@ -691,7 +710,8 @@ const waitForRoom = async () => {
 }
 
 // Stops what the box started, each by its own handle: herdr's servers (whose panes run the ops jobs) through ops-herdr's own stop, the supervisor by the pid its job wrote, the dashboard's stack by the process groups procs.sh recorded, the box's proxy through portless on its own port, since a bare stop probes 443, 80 and 1355 and stops the machine's proxy there, and the gate's containers by the names its label lists.
-export const clean = (box: string, home: string, portless = PORTLESS, docker = "docker") => {
+// A --keep run stops them too and keeps the box's files, so the port is free once its lock is let go.
+export const stopBox = (box: string, home: string, portless = PORTLESS, docker = "docker") => {
   const env = boxEnv(home)
   const desk = join(home, "playground", ".claude", "worktrees", "desk")
   const checkout = existsSync(desk) ? desk : join(home, "playground")
@@ -724,6 +744,11 @@ export const clean = (box: string, home: string, portless = PORTLESS, docker = "
     boxContainer(box),
   )
   for (const name of [...names, ...own]) run([docker, "rm", "-fv", name])
+}
+
+// Stops what the box started, then removes the box.
+export const clean = (box: string, home: string, portless = PORTLESS, docker = "docker") => {
+  stopBox(box, home, portless, docker)
   dropBox(box)
 }
 
@@ -984,8 +1009,12 @@ const main = async (args: string[]) => {
   } finally {
     browser.close()
     console.log(report(steps))
-    if (keep) console.log(`gate: kept ${box}; bun run gate:new-user --clean ${box} removes it`)
-    else {
+    if (keep) {
+      stopBox(box, home)
+      console.log(
+        `gate: kept ${box}, its processes stopped; bun run gate:new-user --clean ${box} removes it`,
+      )
+    } else {
       const shots = join(dirname(box), `${box.split("/").at(-1)}-shots`)
       if (existsSync(join(box, "shots"))) run(["cp", "-R", join(box, "shots"), shots])
       mkdirSync(shots, { recursive: true })
@@ -1018,4 +1047,4 @@ const main = async (args: string[]) => {
   return steps.every((s) => s.ok) && !postFailed ? 0 : 1
 }
 
-if (import.meta.main) process.exit(await main(process.argv.slice(2)))
+if (import.meta.main) process.exit(await withGateLock(dataDir(), () => main(process.argv.slice(2))))

@@ -77,18 +77,18 @@ describe("topResult", () => {
 // on a phone the Menu joins the bar
 describe("menuResult", () => {
   test("passes while Menu is a square in the phone's bar, and fails without it", () => {
-    expect(menuResult("aside-bar 390 menu", true)).toEqual({
-      check: "aside-bar 390 menu",
+    expect(menuResult("aside-bar 414 menu", true)).toEqual({
+      check: "aside-bar 414 menu",
       detail: "Menu sits in the bar",
       ok: true,
     })
-    expect(menuResult("aside-bar 390 menu", false).ok).toBe(false)
+    expect(menuResult("aside-bar 414 menu", false).ok).toBe(false)
   })
 })
 
 describe("clearResult", () => {
   test("passes when the bar touches neither box", () => {
-    const result = clearResult("aside-bar 390 chat", bar, {
+    const result = clearResult("aside-bar 414 chat", bar, {
       composer: { bottom: 780, left: 16, right: 374, top: 680 },
       "send button": { bottom: 820, left: 280, right: 360, top: 788 },
     })
@@ -96,9 +96,9 @@ describe("clearResult", () => {
   })
 
   test("fails on a box it cannot find, rather than calling it cleared", () => {
-    expect(clearResult("aside-bar 390 chat", bar, { composer: null, "send button": null })).toEqual(
+    expect(clearResult("aside-bar 414 chat", bar, { composer: null, "send button": null })).toEqual(
       {
-        check: "aside-bar 390 chat",
+        check: "aside-bar 414 chat",
         detail: "no composer and send button shows",
         ok: false,
       },
@@ -106,12 +106,12 @@ describe("clearResult", () => {
   })
 
   test("names each box the bar covers", () => {
-    const result = clearResult("aside-bar 390 chat", bar, {
+    const result = clearResult("aside-bar 414 chat", bar, {
       composer: { bottom: 870, left: 1000, right: 1300, top: 800 },
       "send button": { bottom: 860, left: 1150, right: 1250, top: 840 },
     })
     expect(result).toEqual({
-      check: "aside-bar 390 chat",
+      check: "aside-bar 414 chat",
       detail: "the bar covers the composer and send button",
       ok: false,
     })

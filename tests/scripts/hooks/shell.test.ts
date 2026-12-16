@@ -7,6 +7,7 @@ import {
   type Env,
   GIT_TAKES,
   lex,
+  outputOf,
   parse,
   type Parsed,
   pastDeadline,
@@ -528,5 +529,35 @@ describe("a package runner's program reads beside the runner", () => {
     expect(runsScript(reading("pnpm del"), at(root))).toBe(true)
     expect(runsScript(reading("bun run rmx"), at(root))).toBe(false)
     expect(runsScript(reading("bun run del"), { ...at(root), cwdUnread: true })).toBe(false)
+  })
+})
+
+describe("echo and printf keep the escapes only $'...' reads (issue 3654)", () => {
+  const output = async (line: string) => {
+    const env: Env = { files: new Map(), known: {}, process: {}, vars: new Map() }
+    const [cmd] = lex(line).commands
+    return outputOf(cmd, env)
+  }
+
+  test.each([
+    ["echo keeps an escaped double quote", String.raw`echo 'a\"b'`, String.raw`a\"b` + "\n"],
+    ["echo -e keeps an escaped double quote", String.raw`echo -e 'a\"b'`, String.raw`a\"b` + "\n"],
+    ["echo keeps an escaped single quote", String.raw`echo 'a\'"'"'b'`, String.raw`a\'b` + "\n"],
+    ["echo keeps an escaped question mark", String.raw`echo 'a\?b'`, String.raw`a\?b` + "\n"],
+    [
+      "printf's %b argument keeps an escaped double quote",
+      String.raw`printf '%b' 'a\"b'`,
+      String.raw`a\"b`,
+    ],
+    ["printf's %s argument stays as typed", String.raw`printf '%s' 'a\"b'`, String.raw`a\"b`],
+    ["a $'...' here-string still reads its escapes", String.raw`cat <<< $'a\"b'`, 'a"b\n'],
+  ])("%s", async (_, line, value) => {
+    const text = await output(line)
+    expect(text.unknown).toBeUndefined()
+    expect(text.value).toBe(value)
+  })
+
+  test("a printf format holding an escaped quote reads as unknown, since zsh and bash print it apart", async () => {
+    expect((await output(String.raw`printf 'a\"b'`)).unknown).toBeTruthy()
   })
 })
