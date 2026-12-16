@@ -8,12 +8,16 @@ import * as settings from "../../../packages/settings/src/rendered"
 import * as guardLists from "../../../scripts/hooks/lists"
 import {
   check,
+  fullCheck,
   inspectAs,
   type Policy,
   skillNames,
+  unrefusable,
 } from "../../../scripts/hooks/no-playground-leak"
 import { withDeadline } from "../../../scripts/hooks/shell"
 import { OLD } from "../../session-names"
+import { type Paths, REFUSED_FORMS } from "./fixtures/refused-forms"
+import { OWN_NAMES, programWord, REWRITE_NAMES, spell, spellOwn } from "./refused-spellings"
 import { storeWith } from "./render-set"
 
 const root = join(import.meta.dir, "..", "..", "..")
@@ -1781,5 +1785,76 @@ describe("a Bash call no list can refuse passes before any list is read (PG-3260
       list.mockRestore()
       policy.mockRestore()
     }
+  })
+})
+
+describe("the pre-gate passes no call the full check refuses (PG-3260)", () => {
+  const environment = () => ({
+    CLAUDE_CONFIG_DIR: config,
+    PLAYGROUND_DATA_DIR: join(config, "playground"),
+  })
+  const input = (command: string) =>
+    JSON.stringify({
+      cwd: dirs.lw,
+      hook_event_name: "PreToolUse",
+      tool_input: { command },
+      tool_name: "Bash",
+    })
+  // each row is data fed to check() alone, so every path it names is a folder that is never made
+  const PATHS = new Proxy(
+    {},
+    { get: (_, key) => join(scratch, "never-made", String(key)) },
+  ) as Paths
+  const rows = (leak: boolean) =>
+    REFUSED_FORMS.filter((g) => g.guards.includes("no-playground-leak") === leak)
+      .flatMap((g) => g.rows(PATHS).map(([, call]) => call))
+      .filter((call): call is string => typeof call === "string")
+  const spellings = (call: string) => [
+    call,
+    ...(programWord(call) ? REWRITE_NAMES.map((s) => spell(call, s)) : []),
+    ...OWN_NAMES.flatMap((s) => spellOwn(call, s) ?? []),
+  ]
+  // the gated calls among those given, and those of them the full check refuses, which must be none
+  const differential = async (calls: string[]) => {
+    const gated = calls.filter((call) => unrefusable(input(call)))
+    const refused: string[] = []
+    for (const call of gated)
+      if (await fullCheck(input(call), environment(), undefined, lists)) refused.push(call)
+    console.log(
+      `pre-gate differential: ${calls.length} calls, ${gated.length} gated, ${refused.length} of those refused by the full check`,
+    )
+    return { gated, refused }
+  }
+
+  test("of every no-playground-leak refused form, plain and in each spelling, the full check refuses none the pre-gate passes", async () => {
+    const calls = [...new Set(rows(true).flatMap(spellings))]
+    expect(calls.length).toBeGreaterThan(36)
+    expect((await differential(calls)).refused).toEqual([])
+  })
+
+  test("of every other guard's refused forms, the full check refuses none the pre-gate passes", async () => {
+    const { gated, refused } = await differential([...new Set(rows(false))])
+    expect(gated.length).toBeGreaterThan(0)
+    expect(refused).toEqual([])
+  }, 300_000)
+
+  // writes whose program word is built at run time, so no word the pre-gate reads stands in their text
+  const gh = String.raw`$(printf '\147\150')`
+  const write = `issue comment 1 -R acme-blue/app --body "from ${OLD.dispatcher}"`
+  test.each([
+    ["a program from a variable", `p=${gh}; $p ${write}`],
+    ["a program joined from variables", `p=g; q=h; "$p$q" ${write}`],
+    ["a program from $(…)", `${gh} ${write}`],
+    ["a script file the call runs", `bash ./post.sh "from ${OLD.dispatcher}"`],
+    ["an alias set in the call", `alias p="${gh}"; p ${write}`],
+    ["an alias set before the call", `p ${write}`],
+    ["eval of a joined string", `a=g; b=h; eval "$a$b ${write}"`],
+    ["eval of a quoted join", `eval "g""h ${write}"`],
+    ["eval of a decoded word", `eval "$(echo Z2g= | base64 -d) ${write}"`],
+  ])("%s gets the full check's verdict", async (_, call) => {
+    expect(await check(input(call), environment(), undefined, lists)).toEqual(
+      await fullCheck(input(call), environment(), undefined, lists),
+    )
+    expect((await differential([call])).refused).toEqual([])
   })
 })
