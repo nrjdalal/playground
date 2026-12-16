@@ -324,7 +324,7 @@ const posterTone = (from: string): string | undefined => {
 const BAND_BUTTON =
   "hover:text-foreground text-muted-foreground -m-1 rounded-sm p-1 outline-none disabled:opacity-50"
 
-// The item's kind as an icon and a word, its id, who posted it, and Updated when it changed since his last look, in one muted band across the pane at the card's start, ending in one time, a tick, its drag handle and its chevron: the only place an item says what it is, and all a card collapsed by hand shows. A click on the band's own space opens or folds the card; one on the poster, the time, a link or a button does only its own job.
+// The item's kind as an icon and a word, its id, who posted it, and Updated when it changed since his last look, in one muted band across the pane at the card's start, ending in its pin while it is pinned and collapsed by hand, one time, a tick, its drag handle and its chevron: the only place an item says what it is, and all a card collapsed by hand shows. A click on the band's own space opens or folds the card; one on the poster, the time, a link or a button does only its own job.
 function KindBand({
   busy,
   chevron,
@@ -334,6 +334,7 @@ function KindBand({
   now,
   onRead,
   onToggle,
+  pin,
   replying,
   unread,
   updated,
@@ -346,6 +347,7 @@ function KindBand({
   now: number
   onRead: () => void
   onToggle: () => void
+  pin: ReactNode
   replying: boolean
   unread: boolean
   updated: boolean
@@ -401,6 +403,7 @@ function KindBand({
         )}
         {/* at the right end one time, the last change, then a tick: one to mark it read, two once read, muted */}
         <span className="ml-auto flex items-center gap-1.5">
+          {pin}
           {/* plain text on the default cursor, reading when it was read on hover once it is */}
           <time
             dateTime={changed ?? item.createdAt}
@@ -2051,6 +2054,12 @@ export function InboxCard({
         now={now}
         onRead={() => read()}
         onToggle={() => setToggled(!open)}
+        // a pinned card collapsed by hand keeps its pin in the band, since its title is gone
+        pin={
+          fold === "collapsed" && pinned ? (
+            <RiPushpinFill aria-label="Pinned" className="text-muted-foreground size-3.5" />
+          ) : null
+        }
         replying={marked}
         unread={unread}
         updated={updated}
