@@ -153,6 +153,18 @@ describe("a commit with its hooks off is still refused", () => {
     ["a newline", "git commit -n -m x\ngit checkout main"],
     ["behind run-slot", `/opt/run-slot.sh w -- git -C ${join("..", "develop")} commit -n -m x`],
     ["behind a wrapper the hook cannot read", "uv run git commit -n -m x"],
+    [
+      "behind a wrapper whose folder option the hook does not follow",
+      "sudo -D ../other git commit -n -m x",
+    ],
+    ["behind env and another wrapper", "env sudo -D ../other git commit -n -m x"],
+    ["behind command", "command git commit -n -m x"],
+    ["behind exec", "exec git commit -n -m x"],
+    ["behind nice", "nice git commit -n -m x"],
+    ["behind nohup", "nohup git commit -n -m x"],
+    ["behind timeout", "timeout 5 git commit -n -m x"],
+    ["behind xargs", "xargs git commit -n -m x"],
+    ["by its path", "/usr/bin/git commit -n -m x"],
     ["a GIT_ variable", "GIT_COMMON_DIR=x git commit -n -m x"],
     ["a GIT_ variable behind env", "env GIT_INDEX_FILE=x git commit -n -m x"],
     [
