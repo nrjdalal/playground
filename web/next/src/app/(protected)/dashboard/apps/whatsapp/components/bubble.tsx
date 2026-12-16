@@ -1,4 +1,4 @@
-import { RiCheckDoubleLine, RiCheckLine, RiForbidLine } from "@remixicon/react"
+import { RiCheckDoubleLine, RiForbidLine } from "@remixicon/react"
 import { cn } from "cn"
 
 import { FileTile, LocationTile } from "@/app/(protected)/dashboard/apps/whatsapp/components/media"
@@ -10,13 +10,12 @@ const clock = (at: string) =>
   new Date(at).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" })
 
 function Meta({ bubble }: { bubble: BubbleData }) {
-  const Tick = bubble.receipt === "sent" ? RiCheckLine : RiCheckDoubleLine
   return (
     <span className="text-2xs text-muted-foreground mt-0.5 flex items-center justify-end gap-1">
       {bubble.edited ? <span>Edited</span> : null}
       <time dateTime={bubble.at}>{clock(bubble.at)}</time>
       {bubble.receipt ? (
-        <Tick
+        <RiCheckDoubleLine
           aria-label={bubble.receipt}
           className={cn("size-3", bubble.receipt === "read" && "text-info")}
         />
@@ -60,7 +59,7 @@ function Body({ bubble }: { bubble: BubbleData }) {
   }
 }
 
-// One message as your phone draws it: Playground's on the left, yours on the right, with its time, an edit, its ticks and the reactions on it.
+// One message as your phone draws it: Playground's on the left with whether you got and read it, yours on the right, with its time, an edit and the reactions on it.
 export function Bubble({ bubble }: { bubble: BubbleData }) {
   const mine = bubble.from === "owner"
   return (
