@@ -3378,6 +3378,14 @@ export async function pinItem(
   return { item: toItem(kept), ok: true }
 }
 
+export async function moveItem(
+  _db: Database,
+  _id: string,
+  _order: string[],
+): Promise<{ item: InboxItem; ok: true } | Refused> {
+  return NOT_FOUND
+}
+
 // A reply he sent naming the item (`re #iN`, recorded once it is out, by routers/dashboard.ts for a chat message and by replyItem for a card's Reply): the time and his words (saidOf). Nothing else changes: the item waits on its poster closing it, which the sweep keeps chasing.
 export async function recordReply(
   db: Database,

@@ -401,6 +401,13 @@ export function rankBetween(prev: string | null, next: string | null): string {
   return rankMidpoint(prev ?? "", next)
 }
 
+export function rankMoves(
+  _order: readonly { id: string; rank: string | null }[],
+  _moved: string,
+): { id: string; rank: string }[] {
+  return []
+}
+
 function rankMidpoint(low: string, high: string | null): string {
   if (high !== null) {
     let n = 0
