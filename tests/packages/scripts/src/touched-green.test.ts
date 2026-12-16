@@ -8,6 +8,7 @@ import {
   failedRows,
   MARK,
   markGreen,
+  PASSED,
   pushRefusal,
   readsDocs,
   type MarkIo,
@@ -295,7 +296,35 @@ describe("a rerun at the same head", () => {
     }
   })
 
-  test("with a dirty tree runs nothing and skips nothing once the tree is clean", async () => {
+  test("records no chunk and marks nothing when the tree turns dirty during the run", async () => {
+    const dir = scratch()
+    try {
+      let reads = 0
+      const stub = io(dir, { dirty: () => ++reads > 1, touched: () => files })
+      expect(await markGreen(stub)).toBe(1)
+      expect(stub.ran.map((c) => c.length)).toEqual([200])
+      expect(() => readFileSync(join(dir, PASSED), "utf8")).toThrow()
+      expect(mark(dir)).toBeNull()
+    } finally {
+      rmSync(dir, { force: true, recursive: true })
+    }
+  })
+
+  test("records no chunk and marks nothing when the head moves during the run", async () => {
+    const dir = scratch()
+    try {
+      let reads = 0
+      const stub = io(dir, { head: () => (++reads > 1 ? OLD : HEAD), touched: () => files })
+      expect(await markGreen(stub)).toBe(1)
+      expect(stub.ran.map((c) => c.length)).toEqual([200])
+      expect(() => readFileSync(join(dir, PASSED), "utf8")).toThrow()
+      expect(mark(dir)).toBeNull()
+    } finally {
+      rmSync(dir, { force: true, recursive: true })
+    }
+  })
+
+  test("with a dirty tree runs nothing and marks nothing, and keeps the record for the clean rerun", async () => {
     const dir = scratch()
     try {
       await stopped(dir, HEAD)
