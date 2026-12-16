@@ -30,6 +30,15 @@ import {
 import { heldPath, readHeld } from "./held"
 import { lostLines } from "./lost"
 import { reviewedOf } from "./reviewed"
+import {
+  markShipNowSeen,
+  notShipper,
+  shipHold,
+  shipNowSeenPath,
+  shipperOf,
+  shipsElsewhere,
+  thisMachine,
+} from "./ship-marker"
 import { onStop, settleFirst, stopping } from "./stop"
 import { ciSteps, typesExplained, typesGate, type TypeSteps } from "./types"
 
@@ -67,6 +76,8 @@ export type Local = {
   git?: Run
   lockRoot?: string
   shipNow?: ShipNow
+  // factory.shipper, the install that ships, empty for any: a test hands in its own, else the store's
+  shipper?: string
   store?: LockStore | null
   types?: TypeSteps
   typesBudgetMs?: number
@@ -290,6 +301,19 @@ async function filesOf(
   return { files, removed, renamed }
 }
 
+// Why the PR is held: its own line or the `"*"` line in held-prs.json, else a ship marker standing on GitHub, which holds every merge on every install; the freeze sets it on factory.repo alone, so another repo reads none, and a factory.repo that does not read reads it anyway.
+const holdOf = async (run: Run, repo: string, n: number): Promise<string | null> => {
+  const now = Date.now()
+  const factory = await factoryRepoOf().catch(() => null)
+  const [local, marker] = await Promise.all([
+    readHeld(heldPath(), repo, n, now),
+    factory === null || repo.toLowerCase() === factory.toLowerCase()
+      ? shipHold(run, repo, now)
+      : null,
+  ])
+  return local ?? marker
+}
+
 // Everything the gates read about one PR, from gh: its state, head and base, the files its diff touches, every comment with its author, how far canary is ahead of its head, the state of each PR its body says it is stacked on, and its merge with canary now.
 export async function factsOf(
   run: Run,
@@ -323,7 +347,7 @@ export async function factsOf(
     filesOf(run, repo, n),
     commentsOf(run, repo, n),
     gh(run, ["api", `repos/${repo}/compare/${view.headRefOid}...${BASE}`, "--jq", ".ahead_by"]),
-    readHeld(heldPath(), repo, n, Date.now()),
+    holdOf(run, repo, n),
     reviewedOf(run, repo, n),
   ])
   const owner = repo.split("/")[0] ?? ""
@@ -617,18 +641,31 @@ export async function prMerge(
       outcome.sha,
       local.ended ?? (cli ? liveEnded : undefined),
     )
-    const shipNow = local.shipNow ?? (cli ? liveShipNow : undefined)
-    const ship = labels.includes("ship-now") ? shipNowLine(n, outcome.sha, pr) : null
-    if (ship && !ship.ship) console.error(ship.line)
-    if (shipNow && ship?.ship) {
-      await shipNow(ship.line).catch((err: unknown) =>
-        console.error(
-          `telling ops to ship #${n} failed: ${err instanceof Error ? err.message : err}`,
-        ),
-      )
-    }
+    if (labels.includes("ship-now")) await shipNowAfter(n, outcome.sha, pr, local, cli)
   }
   return outcome
+}
+
+// After a ship-now PR's merge: on an install factory.shipper does not name, the line that the shipping install ships it, and no send; else the release rule's line, sent to Ops when shipNowLine ships it and recorded as seen, so the shipping install's sweep never sends it again. A failed send or read is printed and never undoes the merge.
+async function shipNowAfter(
+  n: number,
+  sha: string,
+  pr: { body?: string; title?: string },
+  local: Local,
+  cli: boolean,
+): Promise<void> {
+  try {
+    const shipper = local.shipper ?? shipperOf()
+    if (notShipper(shipper, thisMachine())) return console.error(shipsElsewhere(n, sha, shipper))
+    const ship = shipNowLine(n, sha, pr)
+    const shipNow = local.shipNow ?? (cli ? liveShipNow : undefined)
+    if (!ship.ship) return console.error(ship.line)
+    if (!shipNow) return
+    await shipNow(ship.line)
+    await markShipNowSeen(shipNowSeenPath(), [n])
+  } catch (err) {
+    console.error(`telling ops to ship #${n} failed: ${err instanceof Error ? err.message : err}`)
+  }
 }
 
 async function mergeAt(
@@ -646,7 +683,7 @@ async function mergeAt(
   gates.push(await typesGate({ ...types, facts }))
   if (gates.some((gate) => !gate.ok)) return { gates, kind: "refused" }
   // read again inside the lock, since a hold written while the types gate ran would otherwise not stop the merge
-  const heldNow = await readHeld(heldPath(), name, n, Date.now())
+  const heldNow = await holdOf(run, name, n)
   if (heldNow !== null) {
     const detail = `read again before the merge: ${heldNow}`
     return {

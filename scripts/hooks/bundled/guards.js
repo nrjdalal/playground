@@ -11241,6 +11241,11 @@ var factorySettings = defineSettings({
     default: "",
     description: "The repository the factory's pull requests land in, the checkout's origin when unset: pr:merge needs GitGuardian's check there, Checks reads its PRs, and the roster links a bare PR number into it.",
     schema: repo
+  },
+  "factory.shipper": {
+    default: "",
+    description: "The one install that ships, by its machine's short hostname, the name the ship marker carries: ship:freeze and ship:merge refuse on any other install, whose ship-now merges this install's sweep ships; empty, any install ships, one at a time by the marker.",
+    schema: string2().regex(/^[A-Za-z0-9-]*$/, "a machine's short hostname, or empty for any install")
   }
 });
 // packages/settings/src/gates.ts
@@ -17813,6 +17818,10 @@ var xargsWords = async (cmd, args, xargs, env) => {
   const replace = xargs.replace;
   return replace && words.some((w) => w.includes(replace)) ? words.flatMap((w) => w.includes(replace) ? items.map((item) => w.replaceAll(replace, () => item)) : [w]) : [...words, ...items];
 };
+var remoteLine = (parsed) => {
+  const call = sshCall(parsed);
+  return call?.remote.length ? lex(call.remote.map((w) => w.value).join(" ")) : undefined;
+};
 async function inspect9(raw, readProcs) {
   let table;
   const { tool_input: toolInput, tool_name: tool } = JSON.parse(raw);
@@ -17836,6 +17845,9 @@ async function inspect9(raw, readProcs) {
     const slot = slotWords(parsed);
     if (slot?.length)
       return examine({ ...cmd, words: slot }, env, find, false);
+    const far = remoteLine(parsed);
+    if (far)
+      return run2(far, fresh(), find);
     if (isSearch(parsed.name, parsed.args))
       search ??= parsed.name;
     return;
@@ -17855,6 +17867,9 @@ async function inspect9(raw, readProcs) {
       }
       return;
     }
+    const far = remoteLine(parsed);
+    if (far)
+      return run2(far, { ...fresh(), visitShells: true }, visit);
     const { args, first, name, xargs } = parsed;
     if (parsed.unread && namesKill)
       return refuse9("a command built from a value it cannot read, in a call that names a kill", " Write the program and its words out in the call.");
