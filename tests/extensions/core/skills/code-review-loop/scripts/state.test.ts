@@ -3183,6 +3183,31 @@ test("io.run skips gh while the gh sign-in probe's fresh result reads failed, an
   expect(state.GH_STALE_SECONDS * 1000).toBe(GH_STALE_MS)
 })
 
+// the nightly clean stalls ops-tick 5 to 10 minutes, so a failed result counts as down for 15 (#3777)
+const agedDown = (minutes: number) => {
+  const data = mkdtempSync(join(tmpdir(), "state-gh-stale-"))
+  dirs.push(data)
+  mkdirSync(join(data, "ops", "tick"), { recursive: true })
+  const now = Date.now()
+  writeFileSync(
+    join(data, "ops", "tick", "gh-auth.json"),
+    JSON.stringify({
+      at: new Date(now - minutes * 60_000).toISOString(),
+      ok: false,
+      reason: "gh token invalid",
+    }),
+  )
+  return state.ghDown(data, now)
+}
+
+test("ghDown reads a failed result 10 minutes old as down", () => {
+  expect(agedDown(10)).toBe("gh token invalid")
+})
+
+test("ghDown reads a failed result 16 minutes old as unknown", () => {
+  expect(agedDown(16)).toBeNull()
+})
+
 // A repo whose suite lives in .tests/ (#3341): its root is read from the tree, and a run names each file as ./.tests/<file>, since bun test skips a dot folder when it scans
 test("10v touched-tests: a repo whose tests live in .tests/ lists them by mirror, spelling and scan, each as ./.tests/<file> (#3341)", () => {
   const repo = scratch()
