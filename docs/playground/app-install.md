@@ -21,6 +21,8 @@ A session loads it on its own before it installs, moves, updates, or removes an 
 
 A version print, a `--help`, or a run from the build folder proves the build, not the install, since a build can print its version and still fail at its first real start.
 Ready is claimed only after the app launches at its installed path, as the owner's user, with its sandbox on and its real settings, in a profile folder of its own.
+Before a feature is called missing from a build, the build's own tree and binary are grepped for it and the check runs on what turns it on, since a fresh profile proves only the defaults.
+A protected video counts as playing only with a non-black frame and a moving currentTime, not a page shot alone.
 
 ## A default the owner asked for
 
