@@ -2998,7 +2998,7 @@ function heldGlob(cmd: Command, first: Word | undefined, env: Env): Command[] | 
 const GLOB_PATTERN = /[*?]|\[[^\]]*\]/
 
 // One path part's pattern as the shell reads it, where a leading `!` is a plain character rather than Bun.Glob's negation, and a POSIX class (`[:alpha:]`), equivalence class (`[=a=]`) or collating symbol (`[.a.]`) inside a bracket is the set it names, which Bun.Glob does not read; a class it cannot spell as ranges takes every printable character, so it errs toward a match
-const shellGlob = (part: string) =>
+export const shellGlob = (part: string) =>
   new Bun.Glob(
     part.replace(/^!/, "\\!").replace(BRACKET, (bracket: string) =>
       bracket
