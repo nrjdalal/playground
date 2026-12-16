@@ -5,6 +5,7 @@ import {
   RiImageLine,
   RiLineChartLine,
   RiRoadMapLine,
+  RiWhatsappLine,
   type RemixiconComponentType,
 } from "@remixicon/react"
 import { useSyncExternalStore } from "react"
@@ -47,6 +48,14 @@ const ENTRIES = [
     id: "usage",
     segment: "usage",
     title: "Usage",
+  },
+  {
+    description:
+      "Your chat with Playground on WhatsApp, live and read-only, as your phone shows it.",
+    icon: RiWhatsappLine,
+    id: "whatsapp",
+    segment: "whatsapp",
+    title: "WhatsApp",
   },
 ] as const satisfies readonly AppEntry[]
 
