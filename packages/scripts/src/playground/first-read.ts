@@ -9,12 +9,18 @@ export const HEALTH =
 
 export const INBOX = 'bun run --cwd "$D" ask open'
 
+// The sources /api/health names in `dashboard` (api/hono/src/local.ts), printed beside the verdict, since a bare `db ok` let a fixture stack's Inbox read as the live one.
+const SOURCES = ["fixture", "hosted", "live", "refused"]
+
 export const healthOf = (answer: string): string => {
   try {
-    const read = (JSON.parse(answer) as { data?: { db?: unknown; setup?: unknown } }).data ?? {}
+    const read =
+      (JSON.parse(answer) as { data?: { dashboard?: unknown; db?: unknown; setup?: unknown } })
+        .data ?? {}
+    const source = SOURCES.includes(read.dashboard as string) ? ` (${read.dashboard})` : ""
     if (read.setup === true) return "setup"
-    if (read.db === "ok") return "db ok"
-    if (read.db === "unreachable") return "db unreachable"
+    if (read.db === "ok") return `db ok${source}`
+    if (read.db === "unreachable") return `db unreachable${source}`
   } catch {}
   return `down: ${JSON.stringify(answer.trim())}`
 }

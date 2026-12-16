@@ -91,7 +91,7 @@ Restart the same way after changing `@packages/*` exports the API consumes: they
 
 To roll a stack onto a PR's head, stop it, run `git fetch origin <PR branch>` and `git checkout -B <the stack's own branch> <sha>` (`git branch --show-current` names it), then start it again: the stack's own branch keeps its portless names, while the PR's branch is refused (its worker's worktree holds it) and a checkout of the bare SHA leaves a detached HEAD, which the launcher refuses.
 
-`/api/health` reports the sha HEAD had when the stack started: the launcher passes it as `GIT_SHA` (turbo.json's `passThroughEnv` on `dev`, so a commit costs no cache), and `getBuildVersion()` reads it ahead of the sha baked into `@packages/env`, which turbo replays from cache when only the commit moved. A stack started before a checkout keeps reporting the older commit until it restarts, which is what `bun run verify health` catches.
+`/api/health` reports the sha HEAD had when the stack started: the launcher passes it as `GIT_SHA` (turbo.json's `passThroughEnv` on `dev`, so a commit costs no cache), and `getBuildVersion()` reads it ahead of the sha baked into `@packages/env`, which turbo replays from cache when only the commit moved. A stack started before a checkout keeps reporting the older commit until it restarts, which every `bun run verify` check but `map` and `memory` refuses before it reads (its `stack` line).
 
 ## Docker hung
 
