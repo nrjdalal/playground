@@ -388,6 +388,20 @@ describe("prMerge", () => {
     })
   })
 
+  test("a PR on a repo other than factory.repo reads no ship marker, which the freeze sets on the factory's repository alone", async () => {
+    const other = stub({
+      marker: {
+        code: 1,
+        stderr: "gh: You must have repository read permissions (HTTP 403)",
+        stdout: "",
+      },
+    })
+    expect(await prMerge(112, { repo: "acme/other" }, other.run, local())).toMatchObject({
+      kind: "merged",
+    })
+    expect(other.calls.filter((args) => args.join(" ").includes("/actions/variables/"))).toEqual([])
+  })
+
   test("a ship marker read that fails for any reason but a 404 holds the merge, naming why", async () => {
     const failing = stub({
       marker: {
