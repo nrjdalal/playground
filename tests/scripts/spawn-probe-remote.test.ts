@@ -593,8 +593,7 @@ describe("restore and resume leave a remote probe down", () => {
       }
       transcript(home, sid)
     })
-    const reason =
-      "it started with --ssh or --remote-control, a probe's start alone, so restore leaves it down"
+    const reason = "it started as a probe with --ssh or --remote-control, so restore leaves it down"
     expect(r.out).toBe(`skipped probe-far: ${reason}\nskipped probe-rc: ${reason}\n`)
     expect(placing(r)).toEqual([])
   })

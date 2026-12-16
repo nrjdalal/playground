@@ -354,7 +354,7 @@ Both take a probe's own start, `spawn.sh probe <name> <reports-to> <brief>`, any
    The peer holds the checkout at this one's path, as an `--ssh` probe's does.
    Done when the worktree there holds `node_modules` and an `.env`.
 2. Run the start here.
-   It copies the brief into the peer's `~/.playground` under the same name, then runs `<main checkout>/scripts/spawn.sh worker <name> <brief> <the same words less --ssh and --key>` there over ssh, adding `--reports-to <the session here>` when the start names none.
+   It copies the brief into the peer's data folder under the same name, then runs `<main checkout>/scripts/spawn.sh worker <name> <brief> <the same words less --ssh and --key>` there over ssh, adding `--reports-to <the session here>` when the start names none.
    The peer checks the `--in` folder, the login and every gate; a refusal stops the start with the peer's words, and this machine writes nothing.
    The worker runs on the peer's own stored login, which the peer's account check reads; an `--account` names a login in the peer's store, and no token crosses from this machine.
    Done when spawn.sh exits 0 and this machine's roster row reads `machine=<user@host>`.

@@ -75,9 +75,10 @@ describe("a worker start with --ssh runs on the peer through the peer's own spaw
     expect(r.code).toBe(0)
     const calls = sshCalls(r.home)
     expect(calls).toHaveLength(2)
-    // the brief's copy, into the peer's own ~/.playground under the same name
+    // the brief's copy, into the peer's own data folder under the same name
     expect(calls[0]?.slice(0, -1)).toEqual(opts(r.home))
-    expect(calls[0]?.at(-1)).toContain('"$HOME/.playground/b.md"')
+    expect(calls[0]?.at(-1)).toContain('d="${PLAYGROUND_DATA_DIR:-$HOME/.playground}"')
+    expect(calls[0]?.at(-1)).toContain('cat > "$d/b.md"')
     expect(readFileSync(join(r.home, "ssh.stdin"), "utf8")).toBe(`${BRIEF_TEXT}\n`)
     // the start, by the peer's spawn.sh at the main checkout's path, with every word but --ssh and --key
     expect(calls[1]?.slice(0, -1)).toEqual(opts(r.home))
