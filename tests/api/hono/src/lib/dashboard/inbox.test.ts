@@ -3221,9 +3221,13 @@ describe.skipIf(!dockerUp())("the inbox store", () => {
       edited: true,
       item: { id: filed.item.id, preview: { planned: true, text: "80%" } },
     })
+    expect(await store.postOrEdit(db, step("80%"))).toMatchObject({
+      item: { version: repeat.ok ? repeat.item.version : -1 },
+      unchanged: true,
+    })
   })
 
-  test("start clears planned, leaves the card open and answerable, and moves its version (PG-2736 half 1)", async () => {
+  test("start clears planned, leaves the card open and answerable, and moves its version; a card not planned stays as it is (PG-2736 half 1)", async () => {
     const posted = await post({
       from: "ops",
       preview: { planned: true, text: "Port the fix to staging.", type: "ask" },
@@ -3237,6 +3241,11 @@ describe.skipIf(!dockerUp())("the inbox store", () => {
     expect(started.item.status).toBe("open")
     expect(started.item.answer).toBeNull()
     expect(started.item.version).toBe(posted.version + 1)
+    // a card not planned is returned as it is, so it never reads Updated for nothing
+    expect(await store.startItem(db, posted.id)).toMatchObject({
+      item: { updatedAt: started.item.updatedAt, version: started.item.version },
+      ok: true,
+    })
     expect(await store.startItem(db, `#i999999`)).toMatchObject({
       code: "NOT_FOUND",
       ok: false,
