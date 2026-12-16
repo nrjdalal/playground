@@ -125,7 +125,7 @@ gh pr create --base main --head canary \
   --title "ci(release): 🚀 merge canary into main" --body-file <file>
 ```
 
-When a dispatch of `auto-canary-into-main` already opened it as a draft, `gh pr create` refuses: edit that PR's body instead and mark it ready (`gh pr ready <n>`). Done when `gh pr list --head canary --base main --state open` shows it, ready.
+When a dispatch of `auto-canary-into-main` already opened it as a draft, `gh pr create` refuses: edit that PR's body instead and mark it ready (`bun run pr:ready <n>`, which refuses while a review thread is open). Done when `gh pr list --head canary --base main --state open` shows it, ready.
 
 ## 3. Merge into `main`
 

@@ -58,8 +58,8 @@ jobs:
 
       # audit.ts tries again when npm's advisories endpoint hangs or answers 5xx, and fails only on an advisory this PR adds over its base
       - name: Audit
-        # GHSA-67mh-4wv8-2f99 (esbuild) and GHSA-g3hv-75wg-m249 (minimatch): only dev tooling reaches them, and each parent's latest still pins the old range
-        run: bun packages/scripts/src/audit.ts --audit-level moderate --ignore GHSA-67mh-4wv8-2f99 --ignore GHSA-g3hv-75wg-m249 --new-over origin/${{ github.base_ref }}
+        # GHSA-67mh-4wv8-2f99 (esbuild): only dev tooling reaches it, and its parent's latest still pins the old range
+        run: bun packages/scripts/src/audit.ts --audit-level moderate --ignore GHSA-67mh-4wv8-2f99 --new-over origin/${{ github.base_ref }}
 
       - name: Format, Lint, Check-types, and Build
         run: |

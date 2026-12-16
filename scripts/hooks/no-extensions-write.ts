@@ -141,6 +141,9 @@ const GLOB_SWITCH = (found: string) =>
   `no-extensions-write hook refuses a glob-option switch (${found.slice(0, 80)}) on a line a remote shell runs, which the hook refuses rather than reads, wider than the risk on purpose, since a switch can let a glob in the remote home match the data folder: drop the option, or run the line locally; a shell's options run there only as a cluster with no O or 4, and a -o or a long option (--login) naming ${[...NO_GLOB].join(", ")}, as in set -euo pipefail`
 const TOO_LONG =
   "a command too long or nested too deep to read inside the hook's time: split it into shorter calls"
+// a check's Worker that cannot load, or that throws outside its check(), gives no verdict, so the call is refused rather than let through (issue 3753)
+const NO_WORKER =
+  "no-extensions-write hook refuses this call: its check's Worker did not start or failed, so the hook has no verdict for it. Rebuild the bundles (bun run hooks:bundle) or tell your lead."
 
 // Programs that only read what they name; rg, find and git read only without the options below that run a program.
 const READERS = new Set([
@@ -3837,7 +3840,7 @@ export async function check(
   }
 }
 
-// The check run in a Worker and refused when it has not answered by the main thread's timer, so no synchronous step (a regex, a copy) can hold the hook past its timeout; the bundle in bundled/ starts the worker's bundle beside it.
+// The check run in a Worker and refused when it has not answered by the main thread's timer, so no synchronous step (a regex, a copy) can hold the hook past its timeout, and refused when the Worker cannot load or throws outside its check(); the bundle in bundled/ starts the worker's bundle beside it.
 export async function guarded(
   raw: string,
   environment: Environment = process.env,
@@ -3853,7 +3856,7 @@ export async function guarded(
     return await Promise.race([
       new Promise<string | undefined>((done) => {
         worker.onmessage = (event) => done(event.data)
-        worker.onerror = () => done(undefined)
+        worker.onerror = () => done(NO_WORKER)
         worker.postMessage({ environment, raw })
       }),
       new Promise<string>((done) => {

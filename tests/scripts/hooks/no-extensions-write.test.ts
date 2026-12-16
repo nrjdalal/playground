@@ -1152,7 +1152,7 @@ describe("a quoted argument is read as a command line only where a program runs 
     expect(await check(raw, env)).toBeDefined()
   })
 
-  test("the dispatcher brief's call that finds the Dashboard's checkout runs from a worktree", async () => {
+  test("the dispatcher brief's first read, which finds the Dashboard's checkout, runs from a worktree", async () => {
     const step = readFileSync(
       join(import.meta.dir, "../../../scripts/briefs/dispatcher.md"),
       "utf8",
@@ -1160,11 +1160,11 @@ describe("a quoted argument is read as a command line only where a program runs 
       .split("\n")
       .find((line) => line.startsWith("2. "))
     const spans = [...(step ?? "").matchAll(/`([^`]+)`/g)].map((m) => m[1])
-    const call = ['R="', "curl ", "bun run --cwd "]
-      .map((start) => spans.find((span) => span.startsWith(start)))
-      .join("; ")
-    expect(call).toContain("worktree list")
-    expect(await at(call, join(homedir(), "x", ".claude", "worktrees", "y"))).toBeUndefined()
+    const call = spans.find((span) =>
+      span?.endsWith("packages/scripts/src/playground/first-read.ts"),
+    )
+    expect(call).toBe("bun --no-env-file packages/scripts/src/playground/first-read.ts")
+    expect(await at(call!, join(homedir(), "x", ".claude", "worktrees", "y"))).toBeUndefined()
   })
 
   test.each([
@@ -2993,6 +2993,17 @@ describe("the hook's run", () => {
   test("a check that never answers is refused when the main thread's timer fires", async () => {
     const busy = new URL("./fixtures/busy-worker.ts", import.meta.url).href
     expect(await guarded("{}", ENV, 300, busy)).toContain("split it into shorter calls")
+  })
+
+  test.each([
+    ["a Worker whose file is missing", "./fixtures/no-such-worker.ts"],
+    ["a Worker that throws outside its check()", "./fixtures/throwing-worker.ts"],
+  ])("%s refuses the call", async (_, file) => {
+    const url = new URL(file, import.meta.url).href
+    const raw = JSON.stringify({ cwd: HOME, tool_input: { command: "echo hi" }, tool_name: "Bash" })
+    expect(await guarded(raw, ENV, 5_000, url)).toContain(
+      "its check's Worker did not start or failed",
+    )
   })
 
   test("it fails open on input it cannot read", async () => {
