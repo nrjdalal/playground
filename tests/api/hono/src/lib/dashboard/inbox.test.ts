@@ -3196,6 +3196,33 @@ describe.skipIf(!dockerUp())("the inbox store", () => {
     expect((clear.item.preview as { planned?: boolean }).planned).toBe(false)
   })
 
+  test("an edit that leaves planned out keeps the owner's Plan, a progress repeat included", async () => {
+    const posted = await post(decision(PREVIEWS.ask))
+    expect((await store.planItem(db, posted.id, true)).ok).toBe(true)
+    const at = new Date(Date.parse(posted.updatedAt) + 60_000)
+    const edited = await store.editItem(
+      db,
+      posted.id,
+      { from: "ops", preview: { text: "New words.", type: "ask" }, title: "Plan the port" },
+      at,
+    )
+    expect(edited).toMatchObject({ item: { preview: { planned: true, text: "New words." } } })
+    const step = (text: string) => ({
+      from: "ops",
+      kind: "update",
+      preview: { outcome: "finding", text },
+      title: "PG-2736 planned progress",
+    })
+    const filed = await store.postOrEdit(db, step("40%"))
+    if (!filed.ok) throw new Error(filed.message)
+    expect((await store.planItem(db, filed.item.id, true)).ok).toBe(true)
+    const repeat = await store.postOrEdit(db, step("80%"))
+    expect(repeat).toMatchObject({
+      edited: true,
+      item: { id: filed.item.id, preview: { planned: true, text: "80%" } },
+    })
+  })
+
   test("start clears planned, leaves the card open and answerable, and moves its version (PG-2736 half 1)", async () => {
     const posted = await post({
       from: "ops",
