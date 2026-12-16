@@ -10,7 +10,7 @@ The dispatcher or the lead that starts a session, dispatches to it, hears its re
 spawn.sh writes a checker start's `--pr <url>` ([SPAWN.md](SPAWN.md#modes)), the PR it serves now, to the row before the pane opens.
 On an ended or done row it sets the row back to starting with `prs` of that PR alone and `pr` of the first pull request named, since auto-end reads the PRs an ended row still lists as done.
 On any other row, a parked one included, or none, `--pr` joins `prs` and gives a row with no `pr` the first pull request named.
-A new probe's `title` defaults to `Probe: <name>` and a new runner's to its own name while its entry holds none, so neither row reads its first ask.
+A new probe's `title` defaults to `Probe: <word>` for a `probe-<word>` name and `Probe of <its manager>` for an `<id>-probe`, and a new runner's to its own name while its entry holds none, so neither row reads its first ask.
 Each lead's sweep ends its own down agents, and Ops keeps the rest of the file in order.
 
 Run each row as `bun <main checkout>/scripts/roster.ts <row>` (`$PLAYGROUND_REPO` names the main checkout in a session spawn.sh started):
