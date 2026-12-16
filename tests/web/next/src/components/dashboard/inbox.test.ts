@@ -340,7 +340,7 @@ describe("a card's change and colour: its updated time, and colour for its kind 
   })
 
   // #882: a folded row keeps its choices
-  test("an answered card folds to its result, keeping Done, Dismiss and its chevron, and opened, they sit in the footer row left of Reply, its result above the row", () => {
+  test("an answered card folds to its result, keeping Done, Dismiss and its chevron, and opened, Dismiss sits in the footer row left of Reply, its result above the row", () => {
     const folded = render(false, sending)
     expect(folded).toContain("Approve · Ship 3f9a2c1 to main")
     for (const label of ["Done", "Dismiss", "Expand"]) expect(named(folded, label)).not.toBe("")
