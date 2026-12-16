@@ -33,8 +33,9 @@ const listed = (id: string, tag?: string) => ({
   ...(tag && { pipeline_tag: tag }),
 })
 
-// HF's ?blobs=true detail as measured: each file a sibling with its size in bytes, the base model in cardData, the architectures in config.
+// HF's ?blobs=true detail as measured: each file a sibling with its size in bytes, the base model in cardData, the architectures and any quantization_config in config, an unquantized repo's dtypes in safetensors.parameters.
 const detail = (files: [string, number][], extra: Record<string, unknown> = {}) => ({
+  safetensors: { parameters: { BF16: 1 } },
   siblings: files.map(([rfilename, gib]) => ({ rfilename, size: Math.round(gib * GIB) })),
   ...extra,
 })
@@ -158,10 +159,10 @@ describe("model-watch", () => {
     expect(run.cards).toHaveLength(1)
     const text = textOf(run.cards[0])
     expect(text).toContain(
-      "| [acme/Small-20B](https://huggingface.co/acme/Small-20B) | 20.0 GiB | one Spark |",
+      "| [acme/Small-20B](https://huggingface.co/acme/Small-20B) | BF16 | 20.0 GiB | one Spark |",
     )
     expect(text).toContain(
-      "| [acme/Big-120B](https://huggingface.co/acme/Big-120B) | 120.0 GiB | both |",
+      "| [acme/Big-120B](https://huggingface.co/acme/Big-120B) | BF16 | 120.0 GiB | both |",
     )
     expect(text).not.toContain("Huge-400B")
     expect(Object.keys(run.kept!.seen).sort()).toEqual([
@@ -185,6 +186,9 @@ describe("model-watch", () => {
         [about("quantco/Fresh-30B-FP8")]: detail([["model.safetensors", 30]], base),
         [about("quantco/Fresh-30B-GGUF")]: detail(
           [
+            ["Fresh-30B-UD-Q2_K_XL.gguf", 9],
+            ["IQ1_M/Fresh-30B-IQ1_M-00001-of-00002.gguf", 4],
+            ["IQ1_M/Fresh-30B-IQ1_M-00002-of-00002.gguf", 4],
             ["Q4_K_M/Fresh-30B-Q4_K_M-00001-of-00002.gguf", 9],
             ["Q4_K_M/Fresh-30B-Q4_K_M-00002-of-00002.gguf", 9],
             ["Q8_0/Fresh-30B-Q8_0-00001-of-00002.gguf", 16],
@@ -199,7 +203,7 @@ describe("model-watch", () => {
     expect(run.error).toBeUndefined()
     const text = textOf(run.cards[0])
     expect(text).toContain(
-      "| [quantco/Fresh-30B-GGUF](https://huggingface.co/quantco/Fresh-30B-GGUF) | 18.0 GiB | one Spark |",
+      "| [quantco/Fresh-30B-GGUF](https://huggingface.co/quantco/Fresh-30B-GGUF) | Q4_K_M | 18.0 GiB | one Spark |",
     )
     expect(text.match(/huggingface\.co/g)).toHaveLength(1)
   })
@@ -217,6 +221,56 @@ describe("model-watch", () => {
     expect(run.error).toBeUndefined()
     expect(run.cards).toEqual([])
     expect(run.kept!.seen["quantco/Old-7B-GGUF"]).toBe("2026-12-17T03:35:00Z")
+  })
+
+  test("a build under 4 bits is left out, each format names its build, and a repo whose bits cannot be read is skipped with a log line", async () => {
+    const quantized = (config: Record<string, unknown>) => ({
+      config: { quantization_config: config },
+      safetensors: {},
+    })
+    const run = await watch({
+      answers: {
+        [list("acme")]: [
+          listed("acme/Awq-20B", "text-generation"),
+          listed("acme/Exl-20B-3.0bpw", "text-generation"),
+          listed("acme/Exl-20B-6.0bpw", "text-generation"),
+          listed("acme/Low-20B-GGUF", "text-generation"),
+          listed("acme/Mystery-20B", "text-generation"),
+          listed("acme/Nv-30B-NVFP4", "text-generation"),
+        ],
+        [about("acme/Awq-20B")]: detail(
+          [["model.safetensors", 11]],
+          quantized({ bits: 4, quant_method: "awq" }),
+        ),
+        [about("acme/Exl-20B-3.0bpw")]: detail([["model.safetensors", 8]], quantized({})),
+        [about("acme/Exl-20B-6.0bpw")]: detail([["model.safetensors", 15]], quantized({})),
+        [about("acme/Low-20B-GGUF")]: detail([
+          ["Low-20B-IQ1_M.gguf", 5],
+          ["Low-20B-Q3_K_M.gguf", 9],
+        ]),
+        [about("acme/Mystery-20B")]: detail(
+          [["model.safetensors", 10]],
+          quantized({ quant_method: "custom" }),
+        ),
+        [about("acme/Nv-30B-NVFP4")]: detail(
+          [["model.safetensors", 17]],
+          quantized({ quant_method: "modelopt" }),
+        ),
+      },
+    })
+    expect(run.error).toBeUndefined()
+    const rows = textOf(run.cards[0])
+      .split("\n")
+      .filter((line) => line.startsWith("| ["))
+    expect(rows).toEqual([
+      "| [acme/Awq-20B](https://huggingface.co/acme/Awq-20B) | AWQ int4 | 11.0 GiB | one Spark |",
+      "| [acme/Exl-20B-6.0bpw](https://huggingface.co/acme/Exl-20B-6.0bpw) | 6.0 bpw | 15.0 GiB | one Spark |",
+      "| [acme/Nv-30B-NVFP4](https://huggingface.co/acme/Nv-30B-NVFP4) | NVFP4 | 17.0 GiB | one Spark |",
+    ])
+    expect(run.log).toBe(
+      "2026-12-17T03:35:00Z acme/Mystery-20B: skipped, no bit count in its name or config\n",
+    )
+    expect(run.kept!.seen["acme/Mystery-20B"]).toBe("2026-12-17T03:35:00Z")
   })
 
   test("a model already seen is not read again, and a run with nothing new posts nothing", async () => {
@@ -355,9 +409,9 @@ describe("model-watch", () => {
           text: [
             "1 new model fits our Sparks, and 1 recipe changed.",
             "",
-            "| Model | Size | Fit |",
-            "| --- | --- | --- |",
-            "| [acme/Small-20B](https://huggingface.co/acme/Small-20B) | 20.0 GiB | one Spark |",
+            "| Model | Build | Size | Fit |",
+            "| --- | --- | --- | --- |",
+            "| [acme/Small-20B](https://huggingface.co/acme/Small-20B) | BF16 | 20.0 GiB | one Spark |",
             "",
             "**New Spark recipes**",
             "",
