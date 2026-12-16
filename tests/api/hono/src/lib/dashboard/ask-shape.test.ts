@@ -449,6 +449,21 @@ describe("uiRefusal", () => {
       ),
     ).toContain('line 1 has the state "actve", not active, done, held or waiting')
   })
+
+  test("names the bad block by its place among the card's ui blocks (PG-2722)", () => {
+    const good = JSON.stringify({ type: "steps", steps: [{ label: "a", status: "done" }] })
+    expect(uiRefusal(ask(block(JSON.stringify({ type: "bogus" }))))).toBe(
+      'ui block 1 holds an unknown type "bogus", one of progress or steps',
+    )
+    expect(uiRefusal(ask([block(good), block('{"type":"progress"}')].join("\n")))).toBe(
+      "ui block 2's items is missing or not a list",
+    )
+    expect(
+      uiRefusal(update(block('{"type":"steps","steps":[{"label":"a","status":"nope"}]}'))),
+    ).toBe(
+      'ui block 1, step 1 has an unknown status "nope", one of approval, done, fixing, gated, parked, ready, waiting or working',
+    )
+  })
 })
 
 describe("isDispatcher", () => {

@@ -83,6 +83,28 @@ describe("uiSpec", () => {
     expect(blockKey).toEqual({ reason: 'the ui block has an unknown prop "x"' })
   })
 
+  test("names a missing or non-list steps or items, and a missing type or status, as they are (PG-2722)", () => {
+    expect(uiSpec('```ui\n{"type":"steps"}\n```')).toEqual({
+      reason: "the ui block's steps is missing or not a list",
+    })
+    expect(uiSpec('```ui\n{"type":"steps","steps":"no"}\n```')).toEqual({
+      reason: "the ui block's steps is missing or not a list",
+    })
+    expect(uiSpec('```ui\n{"type":"progress"}\n```')).toEqual({
+      reason: "the ui block's items is missing or not a list",
+    })
+    expect(uiSpec('```ui\n{"type":"steps","steps":[1]}\n```')).toEqual({
+      reason: "step 1 has a field of the wrong shape",
+    })
+    expect(uiSpec('```ui\n{"steps":[]}\n```')).toEqual({
+      reason: "the ui block has no type, one of progress or steps",
+    })
+    expect(uiSpec('```ui\n{"type":"steps","steps":[{"label":"a"}]}\n```')).toEqual({
+      reason:
+        "step 1 has no status, one of approval, done, fixing, gated, parked, ready, waiting or working",
+    })
+  })
+
   test("returns a one-line reason for a block that does not parse, and for one with no ui block", () => {
     const badJson = uiSpec("```ui\n{ not json\n```")
     expect(badJson).toEqual({
