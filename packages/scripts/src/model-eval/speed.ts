@@ -1,0 +1,165 @@
+import { relative } from "node:path"
+
+import type { RunnerConfig } from "./versions"
+
+// What one speed call needs: the endpoint, the evals folder and the paths in it, the model's repo for its tokenizer and the host's HF cache.
+export type SpeedPlan = {
+  config: RunnerConfig
+  endpoint: string
+  hfHome: string
+  repo: string
+  root: string
+  runDir: string
+  setDir: string
+  user: string
+}
+
+export type CellA = { outputTps: number; tpotMs: number; ttftP50: number; ttftP99: number }
+export type DepthB = { depth: number; pp: number; tg: number; ttftMs: number }
+
+// The folder the bench image sees the evals folder at.
+const EVALS = "/evals"
+const inImage = (plan: SpeedPlan, path: string) => `${EVALS}/${relative(plan.root, path)}`
+
+// Pure: the argv of one cell A call: the pinned image's `vllm bench serve` on repeat r's real-text prompts, its result saved under the run folder.
+export const cellAArgv = (
+  plan: SpeedPlan,
+  c: number,
+  n: number,
+  r: number,
+  file: string,
+): string[] => [
+  "docker",
+  "run",
+  "--rm",
+  "--network",
+  "host",
+  "--user",
+  plan.user,
+  "--entrypoint",
+  "vllm",
+  "-v",
+  `${plan.root}:${EVALS}`,
+  "-v",
+  `${plan.hfHome}:/models/hf`,
+  "-e",
+  "HF_HOME=/models/hf",
+  "-e",
+  "HF_HUB_OFFLINE=1",
+  plan.config.engine.image,
+  "bench",
+  "serve",
+  "--backend",
+  "openai-chat",
+  "--base-url",
+  plan.endpoint,
+  "--endpoint",
+  "/v1/chat/completions",
+  "--model",
+  "local",
+  "--tokenizer",
+  plan.repo,
+  "--dataset-name",
+  "custom",
+  "--dataset-path",
+  inImage(plan, `${plan.setDir}/decode-2k-r${r}.jsonl`),
+  "--custom-output-len",
+  String(plan.config.speed.outputLen),
+  "--ignore-eos",
+  "--max-concurrency",
+  String(c),
+  "--num-prompts",
+  String(n),
+  "--request-rate",
+  "inf",
+  "--seed",
+  String(r),
+  "--num-warmups",
+  String(c),
+  "--ready-check-timeout-sec",
+  "600",
+  "--percentile-metrics",
+  "ttft,tpot,itl,e2el",
+  "--metric-percentiles",
+  "50,90,99",
+  "--save-result",
+  "--result-dir",
+  inImage(plan, plan.runDir),
+  "--result-filename",
+  file,
+]
+
+// Pure: the argv of one cell B call: llama-benchy at every depth, one run, cold or on the cached context, its book served on loopback.
+export const cellBArgv = (
+  plan: SpeedPlan,
+  cached: boolean,
+  bookUrl: string,
+  path: string,
+): string[] => {
+  const { depths, pp, tg } = plan.config.speed
+  return [
+    plan.config.llamaBenchy.bin,
+    "--base-url",
+    `${plan.endpoint}/v1`,
+    "--model",
+    plan.repo,
+    "--served-model-name",
+    "local",
+    "--tokenizer",
+    plan.repo,
+    "--pp",
+    String(pp),
+    "--tg",
+    String(tg),
+    "--exact-tg",
+    "--depth",
+    ...depths.map(String),
+    "--concurrency",
+    "1",
+    "--runs",
+    "1",
+    "--warmup-runs",
+    "1",
+    "--latency-mode",
+    "generation",
+    cached ? "--enable-prefix-caching" : "--no-cache",
+    "--book-url",
+    bookUrl,
+    "--exit-on-first-fail",
+    "--format",
+    "json",
+    "--save-result",
+    path,
+  ]
+}
+
+// Pure: a `vllm bench serve` result's failed count and figures; single-stream decode is 1000 / median TPOT.
+export const parseCellA = (json: Record<string, number>): { failed: number; figures: CellA } => ({
+  failed: (json.failed ?? 0) + Math.max(0, (json.num_prompts ?? 0) - (json.completed ?? 0)),
+  figures: {
+    outputTps: json.output_throughput ?? NaN,
+    tpotMs: json.median_tpot_ms ?? NaN,
+    ttftP50: json.median_ttft_ms ?? NaN,
+    ttftP99: json.p99_ttft_ms ?? NaN,
+  },
+})
+
+type BenchyStat = { mean: number }
+type BenchyRow = {
+  context_size: number
+  e2e_ttft: BenchyStat
+  is_context_prefill_phase?: boolean
+  pp_throughput: BenchyStat
+  tg_throughput: BenchyStat
+}
+
+// Pure: each depth's prefill and decode tok/s and its time to first token, from one llama-benchy JSON; a cached run's context-load rows are left out.
+export const parseCellB = (json: { benchmarks: BenchyRow[] }): DepthB[] =>
+  json.benchmarks
+    .filter((row) => !row.is_context_prefill_phase)
+    .map((row) => ({
+      depth: row.context_size,
+      pp: row.pp_throughput.mean,
+      tg: row.tg_throughput.mean,
+      ttftMs: row.e2e_ttft.mean,
+    }))

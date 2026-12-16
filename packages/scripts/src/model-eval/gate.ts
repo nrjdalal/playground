@@ -51,7 +51,7 @@ export type Ran = { code: number; out: string }
 export type Box = {
   metrics: () => Promise<string | null>
   read: (path: string) => Promise<string>
-  run: (argv: string[]) => Promise<Ran>
+  run: (argv: string[], timeoutMs?: number) => Promise<Ran>
 }
 
 // Pure: why the box is not idle enough to run on, empty when it is.
