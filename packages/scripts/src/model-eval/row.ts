@@ -61,11 +61,15 @@ export const argOf = (args: string[], flag: string): string | true | undefined =
   return next === undefined || next.startsWith("--") ? true : next
 }
 
+// Pure: a JSON object's text with its keys sorted, so two spellings of one object compare equal; any other text as it is.
 const canonicalJson = (text: string) => {
   try {
-    return JSON.stringify(
-      Object.fromEntries(Object.entries(JSON.parse(text)).sort(([a], [b]) => a.localeCompare(b))),
-    )
+    const parsed: unknown = JSON.parse(text)
+    return typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)
+      ? JSON.stringify(
+          Object.fromEntries(Object.entries(parsed).sort(([a], [b]) => a.localeCompare(b))),
+        )
+      : text
   } catch {
     return text
   }
@@ -98,8 +102,9 @@ export const engineOf = async (
   readHost: (path: string) => Promise<string | null>,
 ): Promise<Engine> => {
   const args = inspect.Args
-  const repo =
-    args[0] && !args[0].startsWith("-") ? args[0] : String(argOf(args, "--model") ?? "unknown")
+  // the image's entrypoint is vllm, so its args open on the serve subcommand, then the model
+  const model = args[0] === "serve" ? args[1] : args[0]
+  const repo = model && !model.startsWith("-") ? model : String(argOf(args, "--model") ?? "unknown")
   const env = Object.fromEntries(
     inspect.Config.Env.map((line) => [
       line.slice(0, line.indexOf("=")),

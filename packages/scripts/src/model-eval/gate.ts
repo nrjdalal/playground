@@ -63,7 +63,7 @@ export const checkGate = (
   const reasons: string[] = []
   if (!(reading.load5 <= gate.load5Max))
     reasons.push(`load5 ${reading.load5} is over ${gate.load5Max}`)
-  if (reading.ciUnits.length) reasons.push(`${reading.ciUnits.join(", ")} running`)
+  if (reading.ciUnits.length) reasons.push(`ci units: ${reading.ciUnits.join(", ")}`)
   if (!(reading.running === 0)) reasons.push(`the engine has ${reading.running} requests running`)
   if (!(reading.waiting === 0)) reasons.push(`the engine has ${reading.waiting} requests waiting`)
   const foreign = reading.gpuPids.filter((pid) => !reading.serverPids.includes(pid))
@@ -154,7 +154,7 @@ export const readGate = async (box: Box, container: string): Promise<GateReading
     ciUnits:
       units.code === 0
         ? units.out.split("\n").flatMap((line) => line.trim().split(/\s+/)[0] || [])
-        : [`systemctl did not read (${units.out.trim().slice(0, 100)})`],
+        : [`unread, systemctl --user failed (${units.out.trim().slice(0, 100)})`],
     gpuPids: apps.code === 0 ? numbersOf(apps.out) : [-1],
     load5: Number(loadavg.split(" ")[1] ?? NaN),
     memAvailableGiB: memOf(meminfo)?.available ?? NaN,

@@ -1,5 +1,6 @@
 import { relative } from "node:path"
 
+import { sumOf } from "../local-model/speed"
 import type { RunnerConfig } from "./versions"
 
 // What one speed call needs: the endpoint, the evals folder and the paths in it, the model's repo for its tokenizer and the host's HF cache.
@@ -163,3 +164,15 @@ export const parseCellB = (json: { benchmarks: BenchyRow[] }): DepthB[] =>
       tg: row.tg_throughput.mean,
       ttftMs: row.e2e_ttft.mean,
     }))
+
+const counter = (text: string, name: string) => sumOf(text, `${name}_total`) ?? sumOf(text, name)
+
+// Pure: the draft model's acceptance rate between two /metrics reads, accepted over drafted tokens; null with no draft or an unread side.
+export const acceptOf = (before: string | null, after: string | null): number | null => {
+  if (before === null || after === null) return null
+  const drafted = (text: string) => counter(text, "vllm:spec_decode_num_draft_tokens")
+  const accepted = (text: string) => counter(text, "vllm:spec_decode_num_accepted_tokens")
+  const [d0, d1, a0, a1] = [drafted(before), drafted(after), accepted(before), accepted(after)]
+  if (d0 === null || d1 === null || a0 === null || a1 === null || d1 - d0 <= 0) return null
+  return (a1 - a0) / (d1 - d0)
+}

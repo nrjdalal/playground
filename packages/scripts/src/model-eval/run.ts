@@ -13,7 +13,7 @@ import {
   waitForGate,
 } from "./gate"
 import { engineOf, type Row, serverDrift, type ToolsRow, withRow } from "./row"
-import { cellAArgv, cellBArgv, parseCellA, parseCellB, type SpeedPlan } from "./speed"
+import { acceptOf, cellAArgv, cellBArgv, parseCellA, parseCellB, type SpeedPlan } from "./speed"
 import { passAll, type Summary, summary, wilson } from "./stats"
 import {
   type AssistantTurn,
@@ -278,26 +278,36 @@ export async function modelEval(options: EvalOptions, deps: EvalDeps): Promise<E
         user: deps.user,
       }
       row.speed = {}
+      // a speed call with the draft model's acceptance rate over it added, read from /metrics before and after
+      const drafted = async (call: () => Promise<{ failed: number; figures: Figures }>) => {
+        const before = await box.metrics()
+        const out = await call()
+        const rate = acceptOf(before, await box.metrics())
+        return rate === null
+          ? out
+          : { ...out, figures: { ...out.figures, "draft accept %": rate * 100 } }
+      }
       for (const { c, n } of config.speed.cells) {
         const runs = await measure<Figures>(
           `A c${c}`,
           c,
-          async (r, tries) => {
-            const file = `A-c${c}-r${r}-t${tries}.json`
-            const ran = await box.run(cellAArgv(plan, c, n, r, file), SPEED_CALL_MS)
-            const text = await deps.readHost(join(runDir, file))
-            if (text === null) return { failed: n, figures: {} as Figures }
-            const { failed, figures } = parseCellA(JSON.parse(text))
-            return {
-              failed: ran.code === 0 ? failed : Math.max(1, failed),
-              figures: {
-                "1-stream tok/s": 1000 / figures.tpotMs,
-                "out tok/s": figures.outputTps,
-                "ttft p50 ms": figures.ttftP50,
-                "ttft p99 ms": figures.ttftP99,
-              },
-            }
-          },
+          async (r, tries) =>
+            drafted(async () => {
+              const file = `A-c${c}-r${r}-t${tries}.json`
+              const ran = await box.run(cellAArgv(plan, c, n, r, file), SPEED_CALL_MS)
+              const text = await deps.readHost(join(runDir, file))
+              if (text === null) return { failed: n, figures: {} as Figures }
+              const { failed, figures } = parseCellA(JSON.parse(text))
+              return {
+                failed: ran.code === 0 ? failed : Math.max(1, failed),
+                figures: {
+                  "1-stream tok/s": 1000 / figures.tpotMs,
+                  "out tok/s": figures.outputTps,
+                  "ttft p50 ms": figures.ttftP50,
+                  "ttft p99 ms": figures.ttftP99,
+                },
+              }
+            }),
           true,
           config.speed.runs,
         )
@@ -316,22 +326,23 @@ export async function modelEval(options: EvalOptions, deps: EvalDeps): Promise<E
           const runs = await measure<Figures>(
             cell,
             1,
-            async (r, tries) => {
-              const path = join(runDir, `B-${cached ? "cached" : "cold"}-r${r}-t${tries}.json`)
-              const ran = await box.run(cellBArgv(plan, cached, bookUrl, path), SPEED_CALL_MS)
-              const text = await deps.readHost(path)
-              if (ran.code !== 0 || text === null) return { failed: 1, figures: {} }
-              return {
-                failed: 0,
-                figures: Object.fromEntries(
-                  parseCellB(JSON.parse(text)).flatMap(({ depth, pp, tg, ttftMs }) => [
-                    [`d${depth} pp tok/s`, pp],
-                    [`d${depth} tg tok/s`, tg],
-                    [`d${depth} ttft ms`, ttftMs],
-                  ]),
-                ),
-              }
-            },
+            async (r, tries) =>
+              drafted(async () => {
+                const path = join(runDir, `B-${cached ? "cached" : "cold"}-r${r}-t${tries}.json`)
+                const ran = await box.run(cellBArgv(plan, cached, bookUrl, path), SPEED_CALL_MS)
+                const text = await deps.readHost(path)
+                if (ran.code !== 0 || text === null) return { failed: 1, figures: {} as Figures }
+                return {
+                  failed: 0,
+                  figures: Object.fromEntries(
+                    parseCellB(JSON.parse(text)).flatMap(({ depth, pp, tg, ttftMs }) => [
+                      [`d${depth} pp tok/s`, pp],
+                      [`d${depth} tg tok/s`, tg],
+                      [`d${depth} ttft ms`, ttftMs],
+                    ]),
+                  ),
+                }
+              }),
             false,
             config.speed.runs,
           )
