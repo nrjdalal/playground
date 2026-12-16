@@ -1,0 +1,110 @@
+import { describe, expect, setDefaultTimeout, test } from "bun:test"
+import { chmodSync, existsSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { join } from "node:path"
+
+import { SCRIPT, machine } from "./run-slot-fake"
+
+// a check waits on its run's exit or a line it prints, so the timeout only catches a hang
+setDefaultTimeout(60_000)
+
+type Machine = ReturnType<typeof machine>
+
+// issue 3675, 12 Dec 23:51Z: a hand hard stop freed a slot, and run-slot gave it to the next waiter 3 s later
+const HARD = "run-slot.hard-stop"
+const OVER = "run-slot.over20"
+const UNDER = "run-slot.under12"
+const WAITING_HOLD =
+  /^run-slot\.sh: waiting for the hard stop to lift: load5 read 20 or more for 3 min from \d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ; it lifts once load5 reads under 12 for 10 min /gm
+const HELD = "run-slot.sh: held by the hard stop: load5 read 20 or more for 3 min from "
+const now = () => Math.floor(Date.now() / 1000)
+
+// a machine at the fake load5 given, its CPU idle, with the hold standing since 5 minutes back when `held`, and a fake git and bun that touch their last word, so a commit or a quick run can start
+const at = (load5: number, held: boolean) => {
+  const m = machine({ load1: 2, load5 })
+  if (held) writeFileSync(join(m.ops, HARD), `${now() - 300}\n`)
+  for (const bin of ["bun", "git"]) {
+    writeFileSync(
+      join(m.bin, bin),
+      '#!/bin/bash\ncase " $* " in *" rev-parse "*) exit 0 ;; esac\ntouch "${@: -1}"\n',
+    )
+    chmodSync(join(m.bin, bin), 0o755)
+  }
+  return m
+}
+// a mark of readings from `ago` seconds back to 10 s back, the shape run-slot.under takes
+const mark = (m: Machine, file: string, ago: number) =>
+  writeFileSync(join(m.ops, file), `${now() - ago} ${now() - 10}\n`)
+const heavy = (m: Machine, who = "worker-h") => m.start(who, { RUN_SLOT_SIZE: "small" })
+const lane = (m: Machine, who: string) =>
+  readFileSync(join(m.ops, "run-slot.runs.log"), "utf8")
+    .split("\n")
+    .find((l) => l.split(" ")[1] === "start" && l.split(" ")[2] === who)
+    ?.split(" ")[4]
+
+describe("run-slot holds its heavy lanes itself once load5 reads 20 or more for 3 minutes", () => {
+  test("3 minutes of readings at 20 or more turn the hold on, and the waiter's line names it and when it lifts", async () => {
+    const m = at(21, false)
+    mark(m, OVER, 200)
+    const run = heavy(m)
+    expect(await run.saw(WAITING_HOLD)).toBe(true)
+    expect(existsSync(join(m.ops, HARD))).toBe(true)
+    expect(run.stderr()).toContain("(load5 reads 21 now)")
+    expect(await run.waits()).toBe(true)
+  })
+
+  test("a slot freed during the hold stays empty", async () => {
+    const m = at(15, true)
+    m.hold("run-slot", 1, "small")
+    const run = heavy(m)
+    expect(await run.saw(WAITING_HOLD)).toBe(true)
+    m.release("run-slot")
+    expect(await run.waits()).toBe(true)
+  })
+
+  test("the head waits through 5 minutes under 12, and its line says when the 10 end", async () => {
+    const m = at(5, true)
+    mark(m, UNDER, 300)
+    const run = heavy(m)
+    expect(await run.saw(WAITING_HOLD)).toBe(true)
+    expect(run.stderr()).toMatch(/\(under 12 since \S+Z, so it lifts at \S+Z\)$/m)
+    expect(await run.waits()).toBe(true)
+  })
+
+  test("the head starts once load5 has read under 12 for 10 minutes, and the hold is gone", async () => {
+    const m = at(5, true)
+    mark(m, UNDER, 601)
+    expect(await heavy(m).ran()).toBe(true)
+    expect(existsSync(join(m.ops, HARD))).toBe(false)
+  })
+
+  test("Ops removing run-slot.hard-stop by hand lifts it, so the next pass runs the head", async () => {
+    const m = at(15, true)
+    const run = heavy(m)
+    expect(await run.saw(WAITING_HOLD)).toBe(true)
+    rmSync(join(m.ops, HARD))
+    expect(await run.ran()).toBe(true)
+  })
+
+  test("a commit and a quick run keep their own gate and start during the hold", async () => {
+    const m = at(15, true)
+    expect(await m.start("worker-c", {}, undefined, ["git", "merge", "--no-edit"]).ran()).toBe(true)
+    expect(lane(m, "worker-c")).toBe("run-slot-commit")
+    expect(await m.start("worker-q", {}, undefined, ["bun", "run", "docs:wrap"]).ran()).toBe(true)
+    expect(lane(m, "worker-q")).toBe("run-slot-quick")
+  })
+
+  for (const who of ["ops-merge-train", "ops-dashboard"])
+    test(`${who} passes the hold, as it passes every load hold`, async () => {
+      expect(await heavy(at(15, true), who).ran()).toBe(true)
+    })
+
+  test("can-take exits 1 and names the hold", () => {
+    const m = at(15, true)
+    const r = Bun.spawnSync(["bash", SCRIPT, "can-take", "run-slot", "worker-x"], {
+      cwd: m.root,
+      env: m.env(),
+    })
+    expect(r.exitCode).toBe(1)
+    expect(r.stderr.toString()).toContain(HELD)
+  })
+})
