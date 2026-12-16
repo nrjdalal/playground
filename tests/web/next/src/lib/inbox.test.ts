@@ -2537,3 +2537,33 @@ describe("a comment on each question of a multi-question ask (#3388)", () => {
     expect(API_answerInputSchema.safeParse({ action: "deny", comments }).success).toBe(true)
   })
 })
+
+describe("a card's fold and its place by a drop (PG-2737)", () => {
+  // read off the module until the web side exports them, so these red rows type-check; a static import replaces it then
+  const web = async () =>
+    (await import("../../../../../web/next/src/lib/inbox")) as unknown as {
+      dropOrder: (rows: InboxItem[], active: string, over: string) => string[] | null
+      foldOf: (toggled: boolean | null, folds: boolean) => string
+    }
+
+  test("a card is open, folded by default, or collapsed by hand, the last only after the owner's own fold", async () => {
+    const { foldOf } = await web()
+    expect(foldOf(null, false)).toBe("open")
+    expect(foldOf(null, true)).toBe("folded")
+    expect(foldOf(true, true)).toBe("open")
+    expect(foldOf(false, false)).toBe("collapsed")
+    expect(foldOf(false, true)).toBe("collapsed")
+  })
+
+  test("a drop moves a card within its own group, pinned or not, and a drop across the pinned line or on itself moves none", async () => {
+    const { dropOrder } = await web()
+    const pin = item({ kind: "update", pinnedAt: "2026-10-07T11:00:00.000Z", ref: 9 })
+    const pin2 = item({ kind: "update", pinnedAt: "2026-10-07T10:00:00.000Z", ref: 8 })
+    const [a, b, c] = [3, 2, 1].map((ref) => item({ kind: "update", ref }))
+    expect(dropOrder([pin, pin2, a, b, c], c.id, a.id)).toEqual([c.id, a.id, b.id])
+    expect(dropOrder([pin, pin2, a, b, c], a.id, c.id)).toEqual([b.id, c.id, a.id])
+    expect(dropOrder([pin, pin2, a, b, c], pin2.id, pin.id)).toEqual([pin2.id, pin.id])
+    expect(dropOrder([pin, pin2, a, b, c], a.id, pin.id)).toBeNull()
+    expect(dropOrder([pin, pin2, a, b, c], a.id, a.id)).toBeNull()
+  })
+})

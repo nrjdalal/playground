@@ -966,7 +966,7 @@ describe("a settled card's right-hand group", () => {
     status: "done",
   } as InboxItem
 
-  test("Dismiss stands inside Reply's own group, before it, the fold's toggle alone between them", () => {
+  test("Dismiss stands inside Reply's own group, right before it, the fold's toggle in the band (PG-2737)", () => {
     const html = opened(settled)
     const groupAt = html.indexOf("ml-auto")
     const dismissAt = html.indexOf(named(html, "Dismiss"))
@@ -977,8 +977,8 @@ describe("a settled card's right-hand group", () => {
     expect(dismissAt, "Dismiss sits after the group opens, inside it").toBeGreaterThan(groupAt)
     expect(dismissAt, "Dismiss stands left of Reply").toBeLessThan(replyAt)
     const between = html.slice(dismissAt, replyAt)
-    expect(between.split("<button").length - 1, "Collapse, then Reply's own").toBe(2)
-    expect(between).toContain('aria-label="Collapse"')
+    expect(between.split("<button").length - 1, "Reply's own alone").toBe(1)
+    expect(between).not.toContain('aria-label="Collapse"')
   })
 })
 
@@ -2556,5 +2556,47 @@ describe("the Inbox's tabs (PG-2736)", () => {
     const [inbox, , shelf] = tabs(pane([planned]))
     expect(circle(inbox!)?.[1]).toBe("0")
     expect(circle(shelf!)?.[1]).toBe("1")
+  })
+})
+
+describe("a card's chevron and drag handle in its band (PG-2737)", () => {
+  const read = {
+    ...decision,
+    kind: "update",
+    preview: { outcome: "merged", text: "The changelog now reads as text." },
+    readAt: "2026-10-12T10:05:00.000Z",
+    status: "done",
+    title: "Merged: changelog entries read as text",
+  } as InboxItem
+  // the card's markup up to its title: the band, with its chevron and handle
+  const band = (html: string, item: InboxItem) => html.slice(0, html.indexOf(item.title))
+  const chevrons = (html: string) =>
+    html
+      .split("<button")
+      .filter((button) => /aria-label="(Collapse|Expand)"/.test(button.split(">")[0]!)).length
+
+  test("an open card's chevron sits in its band, and its footer holds none", () => {
+    const html = render(false)
+    expect(named(band(html, decision), "Collapse")).not.toBe("")
+    expect(chevrons(html)).toBe(1)
+  })
+
+  test("a card folded by default keeps its title and verbs, its chevron in its band", () => {
+    const html = render(false, read)
+    expect(named(band(html, read), "Expand")).not.toBe("")
+    expect(chevrons(html)).toBe(1)
+    expect(html).toContain(read.title)
+    for (const label of ["Done", "Dismiss"]) expect(named(html, label)).not.toBe("")
+  })
+
+  test("a card's band holds its drag handle, named by its #iN", () => {
+    expect(named(band(render(false), decision), `Move #i${decision.ref}`)).not.toBe("")
+  })
+
+  test("a card that just moved keeps its handle focusable, dimmed, so a keyboard move keeps its place", () => {
+    const handle = (html: string) => named(html, `Move #i${decision.ref}`).split(">")[0]!
+    expect(handle(render(false))).not.toBe("")
+    expect(handle(render(true))).toContain('aria-disabled="true"')
+    expect(handle(render(true))).not.toContain('disabled=""')
   })
 })
