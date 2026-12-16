@@ -737,6 +737,20 @@ exit 0`)
     expect(out).not.toContain("ok test")
   })
 
+  test("a green run with no serial files still reads green, and its exit line is read by suite.sh (#3812)", () => {
+    const out =
+      testStep(`printf ' 10 pass\\n 0 fail\\ntest-sandbox: parallel pass passed, serial pass: no serial files\\n'
+exit 0`)
+    expect(out).toContain("ok test")
+  })
+
+  test("a run with no serial files and a failed parallel pass never reads green (#3812)", () => {
+    const out =
+      testStep(`printf ' 9 pass\\n 1 fail\\ntest-sandbox: parallel pass failed (exit 1), serial pass: no serial files\\n'
+exit 1`)
+    expect(out).not.toContain("ok test")
+  })
+
   test("the counts sum across both passes", () => {
     expect(readOut("summary", " 9 pass\n 1 fail\n 2 errors\n 3 pass\n 1 fail\n")).toBe(
       "12 pass, 2 fail, 2 errors\n",

@@ -11,7 +11,7 @@ A session loads it on its own while it keeps the board, and before any merge you
 | Case                                     | What the skill does                                                                                            |
 | ---------------------------------------- | -------------------------------------------------------------------------------------------------------------- |
 | A cron tick, a merge or a PR going ready | Reads every open PR again, renders the card and edits it only when the table or the notes changed              |
-| No card set yet                          | Prints the board and edits nothing                                                                             |
+| No card set yet                          | Prints the board and edits nothing, until the keeper makes the card once and sets `prBoard.card` to its id     |
 | A merge on your word                     | Reads the PR fresh at its head, writes each fact with its value, and merges only that head, or reports why not |
 
 ## How the board reads

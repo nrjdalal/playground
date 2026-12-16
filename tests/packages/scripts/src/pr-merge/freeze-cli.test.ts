@@ -1,13 +1,37 @@
 import { expect, test } from "bun:test"
-import { mkdtempSync, readFileSync, writeFileSync } from "node:fs"
+import { chmodSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
+import "./scratch-config"
+
 const CLI = join(import.meta.dir, "../../../../../packages/scripts/src/pr-merge/freeze-cli.ts")
+
+// A gh of the test's own, first on PATH, so the CLI makes no real GitHub call: it logs each call's words, one call a line, and answers the ship marker's read with a 404.
+const fakeGh = (): { bin: string; log: string } => {
+  const bin = mkdtempSync(join(tmpdir(), "freeze-gh-"))
+  const log = join(bin, "calls.log")
+  const gh = join(bin, "gh")
+  writeFileSync(
+    gh,
+    `#!/usr/bin/env bun
+import { appendFileSync } from "node:fs"
+const args = process.argv.slice(2)
+appendFileSync(${JSON.stringify(log)}, args.join(" ") + "\\n")
+if (args[0] === "api" && args[1] !== "-X") {
+  console.error("gh: Not Found (HTTP 404)")
+  process.exit(1)
+}
+`,
+  )
+  chmodSync(gh, 0o755)
+  return { bin, log }
+}
+const GH = fakeGh()
 
 const run = async (path: string, ...args: string[]) => {
   const child = Bun.spawn(["bun", "--no-env-file", CLI, ...args], {
-    env: { ...process.env, PLAYGROUND_HELD_PRS: path },
+    env: { ...process.env, PATH: `${GH.bin}:${process.env.PATH}`, PLAYGROUND_HELD_PRS: path },
     stderr: "pipe",
     stdout: "pipe",
   })
@@ -36,6 +60,10 @@ test('ship:freeze <version> writes the "*" line beside the PRs\' own, and --end 
     out: expect.stringContaining("removed"),
   })
   expect(JSON.parse(readFileSync(path, "utf8"))).toEqual({ held: { "acme/archive#9": "own" } })
+  // the freeze sets the ship marker on GitHub, through the gh first on PATH, before it writes its line (#2765)
+  expect(readFileSync(GH.log, "utf8")).toContain(
+    "api -X POST repos/acme/factory/actions/variables -f name=SHIP_MARKER",
+  )
 })
 
 test("ship:freeze with no version, a version beside --end, or a mistyped flag prints its usage and changes nothing", async () => {

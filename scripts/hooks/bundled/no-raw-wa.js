@@ -130,7 +130,7 @@ async function input(name, kind, deadline = DEADLINE) {
 // scripts/hooks/no-roster-write.ts
 import { realpathSync as realpathSync2 } from "fs";
 import { homedir as homedir3 } from "os";
-import { basename as basename2, dirname as dirname2, resolve as resolve4 } from "path";
+import { basename as basename2, dirname as dirname2, posix, resolve as resolve4 } from "path";
 
 // scripts/hooks/shell.ts
 import { AsyncLocalStorage } from "async_hooks";
@@ -4259,12 +4259,12 @@ var GUARDED = [
   {
     file: "roster.json",
     noun: "the roster",
-    refuse: (what) => `no-roster-write hook refuses ${what}: the live roster changes only through scripts/roster.ts (the roster rule), so every reader sees it whole. Write it with bun scripts/roster.ts set <name> <key>=<value>, and read it with cat, jq or grep.`
+    refuse: (what, fix = "") => `no-roster-write hook refuses ${what}: the live roster changes only through scripts/roster.ts (the roster rule), so every reader sees it whole.${fix} Write it with bun scripts/roster.ts set <name> <key>=<value>, and read it with cat, jq or grep.`
   },
   {
     file: "ops/tick/unused-approvals.jsonl",
     noun: "the approvals log",
-    refuse: (what) => `no-roster-write hook refuses ${what}: the unused-space approvals log changes only through playground rm --approve, run by the Ops lead or a dispatcher, so each line names who approved it and nightly-clean removes only what they approved. Approve with playground rm --approve <id> <path> [--peer <machine>] [--keep], and read it with cat, jq or grep.`
+    refuse: (what, fix = "") => `no-roster-write hook refuses ${what}: the unused-space approvals log changes only through playground rm --approve, run by the Ops lead or a dispatcher, so each line names who approved it and nightly-clean removes only what they approved.${fix} Approve with playground rm --approve <id> <path> [--peer <machine>] [--keep], and read it with cat, jq or grep.`
   }
 ];
 var escape = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -4449,6 +4449,26 @@ var tailOf = (source) => {
     return rest.slice(rest.lastIndexOf(")") + 1);
   return rest.replace(/^(?:\w+|[-@*#?$!])/, "");
 };
+var afterUnread = (value) => {
+  const at = Math.max(value.lastIndexOf(UNKNOWN), value.lastIndexOf(READ));
+  if (at < 0)
+    return [];
+  const after = value.slice(at + 1).toLowerCase();
+  return (braceWords(after) ?? [after]).map((text) => text ? posix.normalize(text) : text);
+};
+var unreadExpansionOf = (source, at) => {
+  const text = source.replace(/["'\\]/g, "");
+  const found = [
+    ...text.matchAll(/\$(?:\{#?(\w+)[^}]*\}|\((?:[^()]|\([^()]*\))*\)|(\w+)|[-@*#?$!])|`[^`]*`/g)
+  ];
+  for (const m of found.reverse()) {
+    const name = m[1] ?? m[2];
+    const held = name ? at.vars.get(name) : undefined;
+    if (held && !marked(held.value))
+      continue;
+    return name ? `$${name}` : m[0];
+  }
+};
 var SEDS = new Set(["sed"]);
 var FINDS = new Set(["find"]);
 var FIND_EXECS = new Set(["-exec", "-execdir", "-ok", "-okdir"]);
@@ -4514,9 +4534,20 @@ async function judgeBash(command, cwd, environment, { file, noun, refuse }) {
     }
     return lexed.commands.some((c) => c.words.some((w) => w.value === "read")) && unseenHolds(at) || inOwnFolder(at);
   };
+  let fix = "";
+  const endsInFile = (typed) => afterUnread(typed.value).some((after) => {
+    const name = after.slice(after.lastIndexOf("/") + 1);
+    return typed.glob ? new Bun.Glob(name).match(base) : name === base;
+  });
   const writes = (typed, at, position = false) => {
+    fix = "";
     const paths = pathsOf(typed, at);
     if (!paths) {
+      if (position && endsInFile(typed)) {
+        const name = unreadExpansionOf(typed.source ?? typed.raw ?? "", at) ?? "the folder before it";
+        fix = ` The hook cannot read ${name}, which may hold the data folder: write the path literally, or set it in the same call.`;
+        return true;
+      }
       const tail = tailOf(typed.source ?? typed.raw ?? "").toLowerCase();
       return position && targets.some((t) => t.endsWith(tail)) && builtToward(typed, at);
     }
@@ -4680,7 +4711,7 @@ async function judgeBash(command, cwd, environment, { file, noun, refuse }) {
     const args = parsed.args.map((a) => sharpened(a, at));
     for (const r of cmd.redirects)
       if (r.target && r.op.includes(">") && writes(sharpened(r.target, at), at, true))
-        return refuse(`a redirect onto ${shown(r.target)}`);
+        return refuse(`a redirect onto ${shown(r.target)}`, fix);
     if (!program(name))
       return;
     const tool = toolOf(name);
@@ -4702,7 +4733,7 @@ async function judgeBash(command, cwd, environment, { file, noun, refuse }) {
     if (FINDS.has(tool)) {
       for (const [i, a] of args.entries())
         if (FIND_FILES.has(a.value) && args[i + 1] && writes(args[i + 1], at, true))
-          return refuse(`${tool} ${a.value} onto ${shown(args[i + 1])}`);
+          return refuse(`${tool} ${a.value} onto ${shown(args[i + 1])}`, fix);
       const reached = reaches(args, at);
       if (reached && args.some((a) => a.value === "-delete"))
         return refuse(`${tool} -delete reaching ${noun}`);
@@ -4737,7 +4768,7 @@ async function judgeBash(command, cwd, environment, { file, noun, refuse }) {
     if (PLACERS.has(tool)) {
       const dest = destinationOf(tool, args);
       if (dest && writes(dest, at, true))
-        return refuse(`${tool} onto ${shown(dest)}`);
+        return refuse(`${tool} onto ${shown(dest)}`, fix);
       const into = dest ? pathsOf(dest, at) ?? [] : [];
       const sources = args.filter((a) => a !== dest && !a.value.startsWith("-"));
       if (sources.some((s) => basename2(s.value).toLowerCase() === base) && into.some(({ path }) => isRoster(resolve4(path, base), targets)))
@@ -4755,7 +4786,7 @@ async function judgeBash(command, cwd, environment, { file, noun, refuse }) {
     if (tool === "sort") {
       for (const out of sortOutputs(args))
         if (writes(out, at, true))
-          return refuse(`sort -o onto ${shown(out)}`);
+          return refuse(`sort -o onto ${shown(out)}`, fix);
     }
     if (READERS.has(tool))
       return;
@@ -4768,7 +4799,7 @@ async function judgeBash(command, cwd, environment, { file, noun, refuse }) {
     }
     for (const word of args)
       if ((writer || marked(name) || !unseen.has(word)) && writes(word, at, writer))
-        return refuse(`${tool} on ${shown(word)}`);
+        return refuse(`${tool} on ${shown(word)}`, fix);
   };
   return run(lexed, env, visit, true);
 }
