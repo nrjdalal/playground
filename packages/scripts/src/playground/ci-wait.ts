@@ -1,4 +1,4 @@
-// playground ci-wait <pr> [--repo <owner/name>]: one wait on a PR's CI for every session, so none writes its own loop, which once read a required check GitHub had not yet created as done. It waits until each of pr:merge's REQUIRED_CHECKS whose workflow the repo has exists at the PR's current head and has concluded, naming each check it skips (1 when the repo has none of them), then prints each conclusion and exits 0 when all passed, 1 when any did not, 1 at once on a PR GitHub reads as conflicting with its base (it starts no pull_request run on one), and 2 on a PR or repo GitHub does not know; it reads over REST every POLL_SECONDS (the github rule), waits out a rate limit's reset, and waits afresh on a head that moves.
+// playground ci-wait <pr> [--repo <owner/name>]: one wait on a PR's CI for every session, so none writes its own loop, which once read a required check GitHub had not yet created as done. It waits until each of pr:merge's REQUIRED_CHECKS whose workflow the repo has (active, its file on the PR's base) exists at the PR's current head and has concluded, naming each check it skips (1 when the repo has none of them), then prints each conclusion and exits 0 when all passed, 1 when any did not, 1 at once on a PR GitHub reads as conflicting with its base (it starts no pull_request run on one), and 2 on a PR or repo GitHub does not know; it reads over REST every POLL_SECONDS (the github rule), waits out a rate limit's reset, and waits afresh on a head that moves.
 import { ghSkipped } from "../gh-read"
 import { PASSED, REQUIRED_CHECKS, REQUIRED_WORKFLOWS } from "../pr-merge/gates"
 
@@ -24,6 +24,7 @@ export const machineGh: CiWaitDeps["gh"] = (args) => {
 }
 
 type Run = { conclusion: string | null; id: number; name: string; status: string }
+type Workflow = { name: string; path: string; state: string }
 
 // gh api -i's answer: its headers, then its body after the first blank line.
 const split = (text: string): [Record<string, string>, string] => {
@@ -39,12 +40,12 @@ const split = (text: string): [Record<string, string>, string] => {
 // A read that no wait can mend: a PR or repo GitHub does not know (404), or a login it refuses (401).
 class Unreadable extends Error {}
 
-// One REST read, or null once a failed read has waited out its pause: a spent rate limit until its reset, any other failure a poll; a 404 or 401 throws Unreadable, since reading again would wait for good. A paginated read answers one body per page, each after its own headers.
+// One REST read, or null once a failed read has waited out its pause: a spent rate limit until its reset, any other failure a poll; a 404 answers `absent` when given, else it or a 401 throws Unreadable, since reading again would wait for good. A paginated read answers one body per page, each after its own headers.
 const read = async <T>(
   deps: CiWaitDeps,
   path: string,
   jq: string,
-  paginate = false,
+  { absent, paginate = false }: { absent?: T; paginate?: boolean } = {},
 ): Promise<T | null> => {
   const answer = deps.gh(["api", "-i", path, ...(paginate ? ["--paginate"] : []), "--jq", jq])
   if (answer.code === 0 && paginate)
@@ -54,6 +55,7 @@ const read = async <T>(
       .map((page) => JSON.parse(split(page)[1])) as T
   if (answer.code === 0) return JSON.parse(split(answer.stdout)[1]) as T
   const status = answer.stdout.split("\n", 1)[0]!.trim()
+  if (absent !== undefined && /^HTTP\/\S+ 404\b/.test(status)) return absent
   if (/^HTTP\/\S+ 40[14]\b/.test(status)) throw new Unreadable(`gh api ${path}: ${status}`)
   const [headers] = split(answer.stdout)
   const reset = headers["x-ratelimit-reset"] ?? ""
@@ -106,29 +108,53 @@ export async function ciWait(repo: string, n: string, deps: CiWaitDeps): Promise
       "[.check_runs[] | {conclusion, id, name, status}]",
     )
     if (!runs) continue
-    // a repo with no workflow for a required check (ZeroStarter has no auto-test) never creates it, so the first missing check reads the repo's workflows once and drops each check it cannot run; a failed or partial read skips nothing
+    // a required check whose workflow the repo cannot run never comes (ZeroStarter has no auto-test), so the first missing check reads the repo's workflows once, which lists disabled ones and every one any branch ran, then the base's workflow files, and drops each check with no active workflow there; a failed or partial read skips nothing
     if (!listed && newestRequired(runs, required).some((run) => !run)) {
       const path = `repos/${repo}/actions/workflows?per_page=100`
-      const pages = await read<{ names: string[]; total: number }[]>(
+      const pages = await read<{ total: number; workflows: Workflow[] }[]>(
         deps,
         path,
-        "{names: [.workflows[].name], total: .total_count}",
-        true,
+        "{total: .total_count, workflows: [.workflows[] | {name, path, state}]}",
+        { paginate: true },
       )
       if (!pages) continue
-      const names = pages.flatMap((page) => page.names)
+      const flows = pages.flatMap((page) => page.workflows)
       const total = Math.max(...pages.map((page) => page.total))
-      if (names.length < total) {
+      if (flows.length < total) {
         deps.err(
-          `gh api ${path} read ${names.length} of ${total} workflows, reading again in ${POLL_SECONDS}s`,
+          `gh api ${path} read ${flows.length} of ${total} workflows, reading again in ${POLL_SECONDS}s`,
         )
         await deps.sleep(POLL_SECONDS)
         continue
       }
+      const active = (check: string) =>
+        flows.filter((flow) => flow.name === REQUIRED_WORKFLOWS[check] && flow.state === "active")
+      // a 404 here, after the PR's own read, is a base with no workflows folder, so no workflow counts
+      const files = required.some((check) => active(check).length)
+        ? await read<string[]>(
+            deps,
+            `repos/${repo}/contents/.github/workflows?ref=${encodeURIComponent(pr.base)}`,
+            "[.[].path]",
+            { absent: [] },
+          )
+        : []
+      if (!files) continue
       listed = true
-      for (const name of required.filter((check) => !names.includes(REQUIRED_WORKFLOWS[check]!)))
-        deps.out(`not waiting on ${name}: ${repo} has no ${REQUIRED_WORKFLOWS[name]} workflow`)
-      required = required.filter((check) => names.includes(REQUIRED_WORKFLOWS[check]!))
+      const runnable = (check: string) => active(check).some((flow) => files.includes(flow.path))
+      for (const name of required.filter((check) => !runnable(check))) {
+        const workflow = REQUIRED_WORKFLOWS[name]
+        const states = flows.filter((flow) => flow.name === workflow).map((flow) => flow.state)
+        deps.out(
+          `not waiting on ${name}: ${
+            !states.length
+              ? `${repo} has no ${workflow} workflow`
+              : !active(name).length
+                ? `${repo}'s ${workflow} workflow is ${states.join(", ")}`
+                : `${repo}'s ${workflow} workflow has no file on ${pr.base}`
+          }`,
+        )
+      }
+      required = required.filter(runnable)
       if (!required.length) return 1
     }
     const newest = newestRequired(runs, required)
