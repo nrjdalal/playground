@@ -1,5 +1,4 @@
-import { existsSync } from "node:fs"
-import { appendFile, mkdir, rm, writeFile } from "node:fs/promises"
+import { appendFile, mkdir, rm } from "node:fs/promises"
 import { dirname, join } from "node:path"
 
 import { dataDirOf } from "@packages/env/data-dir"
@@ -26,11 +25,10 @@ const changelog = async (ctx: Context) => {
     await rm(marker, { force: true })
     return sync(ctx)
   }
-  if (existsSync(marker)) return
+  if (await Bun.file(marker).exists()) return
   await mkdir(dirname(LOG), { recursive: true })
   await appendFile(LOG, `${ctx.now.toISOString()} sync waits: gh unreachable: ${down}\n`)
-  await mkdir(dirname(marker), { recursive: true })
-  await writeFile(marker, `${ctx.now.toISOString()}\n`)
+  await Bun.write(marker, `${ctx.now.toISOString()}\n`)
 }
 
 export const BEATS: Beat[] = [
