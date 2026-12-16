@@ -434,6 +434,21 @@ describe("uiRefusal", () => {
       ),
     ).toContain('step 1 has an unknown status "nope"')
   })
+
+  test("refuses a progress line's state the shorthand refuses, naming it, before the card posts (PG-2722)", () => {
+    expect(
+      uiRefusal(
+        ask(
+          block(
+            JSON.stringify({
+              type: "progress",
+              items: [{ name: "a", on: "b", percent: 50, state: "actve" }],
+            }),
+          ),
+        ),
+      ),
+    ).toContain('line 1 has the state "actve", not active, done, held or waiting')
+  })
 })
 
 describe("isDispatcher", () => {

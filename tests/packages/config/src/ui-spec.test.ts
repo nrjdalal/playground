@@ -52,6 +52,37 @@ describe("uiSpec", () => {
     })
   })
 
+  test("refuses what the progress shorthand refuses, each with its own reason (PG-2722)", () => {
+    const state = uiSpec(
+      '```ui\n{"type":"progress","items":[{"name":"a","on":"b","percent":50,"state":"actve"}]}\n```',
+    )
+    expect(state).toEqual({
+      reason: 'line 1 has the state "actve", not active, done, held or waiting',
+    })
+
+    expect(uiSpec('```ui\n{"type":"progress","items":[]}\n```')).toEqual({
+      reason: "the ui block holds no line",
+    })
+    expect(uiSpec('```ui\n{"type":"steps","steps":[]}\n```')).toEqual({
+      reason: "the ui block holds no step",
+    })
+  })
+
+  test("names a percent of the wrong shape and a block's own extra key as they are (PG-2722)", () => {
+    const text = uiSpec(
+      '```ui\n{"type":"progress","items":[{"name":"a","on":"b","percent":"50"}]}\n```',
+    )
+    expect(text).toEqual({ reason: "line 1 has a field of the wrong shape" })
+
+    const missing = uiSpec('```ui\n{"type":"progress","items":[{"name":"a","on":"b"}]}\n```')
+    expect(missing).toEqual({ reason: "line 1 has a field of the wrong shape" })
+
+    const blockKey = uiSpec(
+      '```ui\n{"type":"steps","steps":[{"label":"a","status":"done"}],"x":1}\n```',
+    )
+    expect(blockKey).toEqual({ reason: 'the ui block has an unknown prop "x"' })
+  })
+
   test("returns a one-line reason for a block that does not parse, and for one with no ui block", () => {
     const badJson = uiSpec("```ui\n{ not json\n```")
     expect(badJson).toEqual({
