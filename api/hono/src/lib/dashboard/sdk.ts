@@ -1,6 +1,13 @@
 import "@packages/env/aliases"
 import { randomUUID } from "node:crypto"
-import { existsSync, readFileSync, realpathSync, writeFileSync } from "node:fs"
+import {
+  existsSync,
+  readFileSync,
+  realpathSync,
+  renameSync,
+  statSync,
+  writeFileSync,
+} from "node:fs"
 import { homedir } from "node:os"
 import { join } from "node:path"
 
@@ -12,7 +19,7 @@ import {
   type SDKUserMessage,
 } from "@anthropic-ai/claude-agent-sdk"
 import { PERMISSION_MODE_LABELS } from "@packages/config/console"
-import { SDK_PROBE } from "@packages/config/kinds"
+import { type HostedMove, hostedMovePath, SDK_PROBE } from "@packages/config/kinds"
 import type { LocalModel } from "@packages/config/org"
 import type { ActivityActor, ActivityEvent } from "@packages/db"
 import { env } from "@packages/env/api-hono"
@@ -36,8 +43,15 @@ import {
   type FeedReply,
   type FeedResult,
 } from "@/lib/dashboard/feed"
+import { readsLive } from "@/lib/dashboard/fixture"
 import { keptLocalModel, startModel, type Started } from "@/lib/dashboard/local-load"
-import { type HostedLogin, machineHostedLogin } from "@/lib/dashboard/seat-login"
+import {
+  accountLogin,
+  type HostedLogin,
+  machineHostedLogin,
+  seatIo,
+  storedAccount,
+} from "@/lib/dashboard/seat-login"
 import {
   settingSummary,
   type HostedSetting,
@@ -252,6 +266,10 @@ export type HostDeps = {
   login?: () => HostedLogin
   // The local models the composer's menu offers and their server (org.ts).
   local: { models: LocalModel[]; url: string }
+  // The login a moved session starts on: the seat token kept for that account.
+  loginFor?: (email: string) => HostedLogin
+  // The account an earlier move put the session on, which a start keeps.
+  movedTo?: () => string | null
   now: () => Date
   query: typeof query
   timeoutMs: number
@@ -261,6 +279,8 @@ const hostDeps: HostDeps = {
   exists: existsSync,
   login: () => machineHostedLogin(),
   local: org.local,
+  loginFor: (email) => accountLogin(seatIo, email),
+  movedTo: () => (readsLive() ? (readMove(hostedMovePath(dataDir()))?.account ?? null) : null),
   now: () => new Date(),
   query,
   timeoutMs: PROMPT_TIMEOUT_MS,
@@ -292,6 +312,8 @@ export class SdkHost {
   private effort: SessionEffort | null = null
   sessionId: string | null = null
   transcript: string | null = null
+  // The account a move put the session on, or null while it runs on the stored login.
+  account: string | null = null
 
   constructor(private readonly deps: HostDeps = hostDeps) {}
 
@@ -317,11 +339,18 @@ export class SdkHost {
     this.mode = mode
     this.model = model
     this.effort = null
-    const login = local ? {} : (this.deps.login?.() ?? {})
+    this.account ??= this.deps.movedTo?.() ?? null
+    const login = local
+      ? {}
+      : this.account
+        ? this.loginFor(this.account)
+        : (this.deps.login?.() ?? {})
     this.loginCause = login.token ? null : (login.cause ?? null)
     if (login.token)
       console.error(
-        `${SDK_PROBE} starts on ${login.email}'s seat token: the stored login has no live reading`,
+        this.account
+          ? `${SDK_PROBE} starts on ${login.email}'s seat token, where an account move put it`
+          : `${SDK_PROBE} starts on ${login.email}'s seat token: the stored login has no live reading`,
       )
     if (this.loginCause) console.error(`${SDK_PROBE}: ${this.loginCause}`)
     const stream = this.deps.query({
@@ -352,7 +381,7 @@ export class SdkHost {
   }
 
   // Starts the session again on another endpoint, its conversation resumed in the same mode and effort: on a local model's server, or with local null on the default one with a cloud model. Only between turns (busy()), since a close mid-turn cuts its answer off, and one at a time.
-  async restart(local: LocalEndpoint | null, model: string): Promise<void> {
+  async restart(local: LocalEndpoint | null, model: string | null): Promise<void> {
     if (!this.restarting) throw new Error(`${SDK_PROBE} switches its model only under claim()`)
     if (!this.session) throw new Error(`${SDK_PROBE} is not running`)
     const effort = this.effort
@@ -361,6 +390,17 @@ export class SdkHost {
     this.start(this.cwd, this.claude, this.mode, local, model)
     if (effort) await this.keepEffort(effort)
     this.changed()
+  }
+
+  // Starts the session again on account's seat token, its conversation resumed on the same endpoint, model, mode and effort; under claim(), as restart() is.
+  async moveTo(account: string): Promise<void> {
+    this.account = account
+    await this.restart(this.local, this.model)
+  }
+
+  // The login a start on email runs on: that account's kept seat token, or the cause there is none.
+  loginFor(email: string): HostedLogin {
+    return this.deps.loginFor?.(email) ?? {}
   }
 
   // Puts the effort picked before a restart back on its successor; one it refuses leaves the row on none, as a fresh start has.
@@ -614,6 +654,22 @@ const held = globalThis as { [HOST]?: SdkHost }
 // One host for the process: a reload under bun --hot keeps the running session rather than starting a second one.
 export const sdkHost = (held[HOST] ??= new SdkHost())
 
+const moveDeps: MoveDeps = {
+  host: sdkHost,
+  live: readsLive,
+  now: () => new Date(),
+  get path() {
+    return hostedMovePath(dataDir())
+  },
+  record: (event, run) => answerDeps.record(event, run),
+  stored: () => storedAccount(seatIo),
+}
+
+// How often the host reads its move file, one stat a tick while no request is open: a timer of its own, armed with the host, so a move runs while no tab holds the hub open.
+export const MOVE_TICK_MS = 10_000
+const TICK = Symbol.for("playground.dashboard.sdk.move-tick")
+const ticking = globalThis as { [TICK]?: ReturnType<typeof setInterval> }
+
 // Starts the probe when PLAYGROUND_SDK_PROBE_DIR names its folder, in the mode PLAYGROUND_SDK_PERMISSION_MODE names, and only on the installed claude (the SDK would otherwise run a copy of its own); a reload under bun --hot runs this again with the session still running, so the session is listed again and the host kept. A restart that picks up the session an earlier run started puts it back in that mode, whatever was picked before, so the console's activity says so (the pick itself comes back later).
 export function startSdkProbe(
   dir = env.PLAYGROUND_SDK_PROBE_DIR,
@@ -624,6 +680,19 @@ export function startSdkProbe(
     answerDeps.record(event, async () => {}),
 ): void {
   if (!dir) return
+  // re-armed on each start, so a reload under bun --hot ticks the new module's moveHosted
+  if (ticking[TICK]) clearInterval(ticking[TICK])
+  ticking[TICK] = setInterval(
+    () =>
+      void moveHosted().catch((error) =>
+        console.error(
+          `${SDK_PROBE}: its account move failed:`,
+          error instanceof Error ? error.message : error,
+        ),
+      ),
+    MOVE_TICK_MS,
+  )
+  ticking[TICK].unref?.()
   hostSessions(() => {
     const worker = host.worker()
     return worker ? [{ transcript: host.transcript, worker }] : []
@@ -645,6 +714,87 @@ export function startSdkProbe(
       error instanceof Error ? error.message : error,
     ),
   )
+}
+
+export type MoveDeps = {
+  host: SdkHost
+  live: () => boolean
+  now: () => Date
+  path: string
+  record: (event: ActivityEvent, run: () => Promise<void>) => Promise<void>
+  stored: () => string | null
+}
+
+// The move file's last change a tick has read and found no open request in, so a tick with nothing new is one stat.
+const movesSeen = new Map<string, number>()
+
+const readMove = (path: string): HostedMove | null => {
+  try {
+    return JSON.parse(readFileSync(path, "utf8")) as HostedMove
+  } catch {
+    return null
+  }
+}
+
+// Written to a temp file beside it, then renamed, at 0600 as ops-session-resume writes it, so neither side reads half a file.
+const writeMove = (path: string, move: HostedMove) => {
+  const temp = `${path}.${process.pid}.${randomUUID()}.tmp`
+  writeFileSync(temp, `${JSON.stringify(move)}\n`, { mode: 0o600 })
+  renameSync(temp, path)
+}
+
+// One tick of the hosted session's account move (issue 3522): on the live machine or the person's own alone, an open request in the move file (hostedMovePath) restarts the session on `to`'s seat token between turns, under the one claim a restart takes, its conversation resumed, and the file then says done and the account it runs on, which its next start keeps; a request whose `from` is no longer its account is marked done with no restart, and one with no seat token kept for `to` says why in `error`, the session left where it is. No token reaches the file, the activity row or a log line. True only when it restarted.
+export async function moveHosted(deps: MoveDeps = moveDeps): Promise<boolean> {
+  const { host } = deps
+  if (!deps.live() || !host.sessionId || host.busy()) return false
+  let changed: number
+  try {
+    changed = statSync(deps.path).mtimeMs
+  } catch {
+    return false
+  }
+  if (movesSeen.get(deps.path) === changed) return false
+  const move = readMove(deps.path)
+  const { from, to } = move ?? {}
+  if (!move || !from || !to || move.done || move.error) {
+    movesSeen.set(deps.path, changed)
+    return false
+  }
+  const now = deps.now().toISOString()
+  if (from.toLowerCase() !== (host.account ?? deps.stored())?.toLowerCase()) {
+    writeMove(deps.path, { ...move, done: now })
+    return false
+  }
+  const login = host.loginFor(to)
+  if (!login.token) {
+    writeMove(deps.path, {
+      ...move,
+      error: `${to}: ${login.cause ?? "no seat token is kept for it"}`,
+    })
+    return false
+  }
+  if (!host.claim()) return false
+  const before = host.account
+  const event: ActivityEvent = {
+    action: "dashboard.setting",
+    actor: { label: "Dashboard" },
+    summary: `Moved ${SDK_PROBE} from ${from} to ${to}, a usage limit holding ${from}: its conversation kept`,
+  }
+  try {
+    await deps.record(event, () => host.moveTo(to))
+    writeMove(deps.path, { ...move, account: to, done: now })
+    return true
+  } catch (error) {
+    host.account = before
+    const reason = (error instanceof Error ? error.message : String(error)).replaceAll(
+      login.token,
+      "[seat token]",
+    )
+    writeMove(deps.path, { ...move, error: `${to}: ${reason}` })
+    return false
+  } finally {
+    host.release()
+  }
 }
 
 // Whether the dashboard hosts this session itself, so its messages and answers go through here rather than herdr.

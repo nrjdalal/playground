@@ -8140,12 +8140,14 @@ var UV_TAKES = new Set([
   "--with-editable",
   "--with-requirements"
 ]);
-function decode2(raw) {
+function decode2(raw, ansi = false) {
   return raw.replace(/\\(?:x([\da-fA-F]{1,2})|u([\da-fA-F]{1,4})|U([\da-fA-F]{1,8})|0?([0-7]{1,3})|([\s\S]))/g, (whole, hex, u4, u8, octal, other) => {
     tick();
     const point = hex || u4 || u8 ? Number.parseInt(hex ?? u4 ?? u8 ?? "", 16) : Number.parseInt(octal ?? "", 8);
     if (!Number.isNaN(point))
       return point <= 1114111 ? String.fromCodePoint(point) : whole;
+    if (!ansi && other && `"'?`.includes(other))
+      return whole;
     return ESCAPES[other ?? ""] ?? whole;
   });
 }
@@ -8685,7 +8687,7 @@ function ansi(lx) {
     i += src[i] === "\\" ? 2 : 1;
   const raw = src.slice(lx.i + 2, Math.min(i, src.length));
   lx.i = i + 1;
-  return { value: decode2(raw) };
+  return { value: decode2(raw, true) };
 }
 function dollar(lx, plain = false) {
   tick();
@@ -10568,8 +10570,12 @@ async function outputOf(cmd, env) {
   const hidden = values.find((v) => v.unknown);
   if (hidden)
     return hidden;
-  if (name === "printf")
-    return { value: printf(values.slice(values[0]?.value === "--" ? 1 : 0).map((v) => v.value)) };
+  if (name === "printf") {
+    const words = values.slice(values[0]?.value === "--" ? 1 : 0).map((v) => v.value);
+    if (/(?<!\\)(?:\\\\)*\\["'?]/.test(words[0] ?? ""))
+      return unknown2("a printf format zsh and bash read apart");
+    return { value: printf(words) };
+  }
   let k = 0;
   while (k < values.length && /^-[neE]+$/.test(values[k].value))
     k++;
@@ -10977,6 +10983,7 @@ var MERGE_TAKES = new Set([
   "-t",
   "--subject"
 ]);
+var READY_PASSES = new Set(["--help", "--undo", "-h"]);
 var PINNED_FLAGS = new Set([
   "--body-file",
   "--match-head-commit",
@@ -10990,7 +10997,6 @@ var MUTATIONS = new Set([
   "addDiscussionComment",
   "addPullRequestReviewThreadReply",
   "dequeuePullRequest",
-  "markPullRequestReadyForReview",
   "minimizeComment",
   "resolveReviewThread"
 ]);
