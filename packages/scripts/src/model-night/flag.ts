@@ -46,14 +46,18 @@ export const holds = (
   return peer.target.split("@")[1] === host
 }
 
-// The reservation in <path> that holds the machine at <host> now (the tunnel's peer when no host is given), else null, with one warning on stderr for a file that does not read; PLAYGROUND_PEERS comes from the environment when set, else from the .env peerEnvText reads, and only when a host is given.
-export const standing = async (path: string, host = ""): Promise<Reservation | null> => {
+// The reservation in <path> that holds the machine at <host> now (the tunnel's peer when no host is given), else null, with one warning through <warn>, stderr by default, for a file that does not read; PLAYGROUND_PEERS comes from the environment when set, else from the .env peerEnvText reads, and only when a host is given.
+export const standing = async (
+  path: string,
+  host = "",
+  warn: (line: string) => void = (line) => console.error(line),
+): Promise<Reservation | null> => {
   const text = await Bun.file(path)
     .text()
     .catch(() => null)
   const reservation = reservationOf(text, new Date())
   if (reservation && "warning" in reservation) {
-    console.error(`model-night: ${path} ${reservation.warning}, so it counts as no reservation`)
+    warn(`model-night: ${path} ${reservation.warning}, so it counts as no reservation`)
     return null
   }
   if (!reservation) return null
