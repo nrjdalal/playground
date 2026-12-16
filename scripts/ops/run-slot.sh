@@ -2521,7 +2521,7 @@ org_lane() {
   [ $(($2 / 2 - n)) -ge 2 ] && return 0
   [ "$3" = small ] && [ $(($2 / 2 - n)) -ge 1 ] && ! org_waits
 }
-# whether a live waiter's ticket in the queue is an org's run (rank 1x), by its rank and whether its pid is alive alone
+# whether a live waiter's ticket in the queue is an org's run (rank 1x), read as ordered_waiters reads a ticket's rank and its pid's life
 org_waits() {
   local t r pid
   for t in "$QUEUE"/*; do
