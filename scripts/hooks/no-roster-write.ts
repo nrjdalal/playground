@@ -1,11 +1,12 @@
 // A check for a factory session: refuses an Edit, a Write or a shell write to each file of the data folder's GUARDED, the live roster (roster.json, whose one writer is scripts/roster.ts by the roster rule) and the unused-space approvals log (ops/tick/unused-approvals.jsonl, whose one writer is playground rm --approve), and lets their readers (READERS) run. guards.ts runs it on Bash and no-raw-wa's process on the file tools, so it has no main block of its own. A write position it cannot read, where the call may build it toward the file (builtToward), is refused, failing closed.
 import { realpathSync } from "node:fs"
 import { homedir } from "node:os"
-import { basename, dirname, resolve } from "node:path"
+import { basename, dirname, posix, resolve } from "node:path"
 
 import { dataDirOf } from "../../packages/env/src/data-dir"
 import { eachInput } from "./codex"
 import {
+  braceWords,
   type Command,
   handedWords,
   knownVariables,
@@ -14,6 +15,7 @@ import {
   outputOf,
   places,
   program,
+  READ,
   run,
   SHELLS,
   stdinOf,
@@ -285,14 +287,26 @@ const tailOf = (source: string): string => {
   return rest.replace(/^(?:\w+|[-@*#?$!])/, "")
 }
 
-// The expansion a word's tail follows, as typed: a variable by its name, else the substitution or special parameter itself, so a refusal can name it.
-const lastExpansionOf = (source: string): string => {
-  const text = source.replace(/["']/g, "")
-  const rest = text.slice(text.lastIndexOf("$") + 1)
-  if (rest[0] === "{")
-    return `$${/^\{#?(\w+)/.exec(rest)?.[1] ?? rest.slice(0, rest.indexOf("}") + 1)}`
-  if (rest[0] === "(") return `$${rest.slice(0, rest.lastIndexOf(")") + 1)}`
-  return `$${/^(?:\w+|[-@*#?$!])/.exec(rest)?.[0] ?? ""}`
+// The text after a word's last unread part as the shell makes it, in lower case: quotes and escapes gone, a variable the hook reads put in, each brace list's words, and dot segments and doubled slashes resolved; none when the word has no unread part.
+const afterUnread = (value: string): string[] => {
+  const at = Math.max(value.lastIndexOf(UNKNOWN), value.lastIndexOf(READ))
+  if (at < 0) return []
+  const after = value.slice(at + 1).toLowerCase()
+  return (braceWords(after) ?? [after]).map((text) => (text ? posix.normalize(text) : text))
+}
+
+// The last expansion in a word's source the hook cannot read, as typed: a variable by its name, else the substitution or special parameter itself, so a refusal can name it; a variable the line set to text the hook reads is passed over.
+const unreadExpansionOf = (source: string, at: Env): string | undefined => {
+  const text = source.replace(/["'\\]/g, "")
+  const found = [
+    ...text.matchAll(/\$(?:\{#?(\w+)[^}]*\}|\((?:[^()]|\([^()]*\))*\)|(\w+)|[-@*#?$!])/g),
+  ]
+  for (const m of found.reverse()) {
+    const name = m[1] ?? m[2]
+    const held = name ? at.vars.get(name) : undefined
+    if (held && !marked(held.value)) continue
+    return name ? `$${name}` : m[0]
+  }
 }
 
 const SEDS = new Set(["sed"])
@@ -370,16 +384,9 @@ async function judgeBash(
       }
     return out
   }
-  // The fix a refusal of an unread folder before the guarded file's name carries, set by builtToward for the writes call that refuses
-  let fix = ""
-  // Whether an unread word may be built toward the roster: the call names it, the text after its last expansion is the guarded file's own name (a variable folder before that name, which may hold the data folder at run time), the word's text before its first expansion is in a folder holding it (`<data folder>/$f`), or the word starts with an expansion and the shell may be in the roster's own folder (inOwnFolder), or it starts with one, the line holds a read, and the roster is near or the shell's folder holds it (unseenHolds), as for input the hook cannot see.
-  const builtToward = (typed: Word, at: Env, tail = "") => {
+  // Whether an unread word may be built toward the roster: the call names it, the word's text before its first expansion is in a folder holding it (`<data folder>/$f`), or the word starts with an expansion and the shell may be in the roster's own folder (inOwnFolder), or it starts with one, the line holds a read, and the roster is near or the shell's folder holds it (unseenHolds), as for input the hook cannot see.
+  const builtToward = (typed: Word, at: Env) => {
     if (named) return true
-    if (tail === base || tail.endsWith(`/${base}`)) {
-      const name = lastExpansionOf(typed.source ?? typed.raw ?? "")
-      fix = ` The hook cannot read ${name}, which may hold the data folder: write the path literally, or set it in the same call.`
-      return true
-    }
     const prefix = typed.value.slice(0, typed.value.search(/[\u0000\u0001]/))
     if (prefix) {
       const folder = prefix.slice(0, prefix.lastIndexOf("/") + 1)
@@ -391,12 +398,26 @@ async function judgeBash(
     )
   }
   // A word unread in a write position (a redirect's target, a placer's destination, a writer's operand, sort's -o) may write the roster when it may be built toward it (builtToward) and the text after its last expansion may end its path; an unread operand of any other program runs.
+  // The fix a refusal of an unread folder before the guarded file's name carries, set by the writes call that refuses
+  let fix = ""
+  // Whether the path after a word's last unread part, as the shell makes it, ends in the guarded file's own name, so the unread folder before it may hold the data folder at run time
+  const endsInFile = (typed: Word) =>
+    afterUnread(typed.value).some((after) => {
+      const name = after.slice(after.lastIndexOf("/") + 1)
+      return typed.glob ? new Bun.Glob(name).match(base) : name === base
+    })
   const writes = (typed: Word, at: Env, position = false) => {
     fix = ""
     const paths = pathsOf(typed, at)
     if (!paths) {
+      if (position && endsInFile(typed)) {
+        const name =
+          unreadExpansionOf(typed.source ?? typed.raw ?? "", at) ?? "the folder before it"
+        fix = ` The hook cannot read ${name}, which may hold the data folder: write the path literally, or set it in the same call.`
+        return true
+      }
       const tail = tailOf(typed.source ?? typed.raw ?? "").toLowerCase()
-      return position && targets.some((t) => t.endsWith(tail)) && builtToward(typed, at, tail)
+      return position && targets.some((t) => t.endsWith(tail)) && builtToward(typed, at)
     }
     return paths.some(({ glob, path }) => isRoster(path, targets, glob))
   }

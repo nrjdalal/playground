@@ -20992,7 +20992,7 @@ import { resolve as resolve15 } from "path";
 // scripts/hooks/no-roster-write.ts
 import { realpathSync as realpathSync7 } from "fs";
 import { homedir as homedir5 } from "os";
-import { basename as basename12, dirname as dirname11, resolve as resolve14 } from "path";
+import { basename as basename12, dirname as dirname11, posix as posix2, resolve as resolve14 } from "path";
 var GUARDED2 = [
   {
     file: "roster.json",
@@ -21187,14 +21187,25 @@ var tailOf = (source) => {
     return rest.slice(rest.lastIndexOf(")") + 1);
   return rest.replace(/^(?:\w+|[-@*#?$!])/, "");
 };
-var lastExpansionOf = (source) => {
-  const text = source.replace(/["']/g, "");
-  const rest = text.slice(text.lastIndexOf("$") + 1);
-  if (rest[0] === "{")
-    return `$${/^\{#?(\w+)/.exec(rest)?.[1] ?? rest.slice(0, rest.indexOf("}") + 1)}`;
-  if (rest[0] === "(")
-    return `$${rest.slice(0, rest.lastIndexOf(")") + 1)}`;
-  return `$${/^(?:\w+|[-@*#?$!])/.exec(rest)?.[0] ?? ""}`;
+var afterUnread = (value) => {
+  const at = Math.max(value.lastIndexOf(UNKNOWN), value.lastIndexOf(READ));
+  if (at < 0)
+    return [];
+  const after = value.slice(at + 1).toLowerCase();
+  return (braceWords(after) ?? [after]).map((text) => text ? posix2.normalize(text) : text);
+};
+var unreadExpansionOf = (source, at) => {
+  const text = source.replace(/["'\\]/g, "");
+  const found = [
+    ...text.matchAll(/\$(?:\{#?(\w+)[^}]*\}|\((?:[^()]|\([^()]*\))*\)|(\w+)|[-@*#?$!])/g)
+  ];
+  for (const m of found.reverse()) {
+    const name = m[1] ?? m[2];
+    const held = name ? at.vars.get(name) : undefined;
+    if (held && !marked(held.value))
+      continue;
+    return name ? `$${name}` : m[0];
+  }
 };
 var SEDS3 = new Set(["sed"]);
 var FINDS = new Set(["find"]);
@@ -21251,15 +21262,9 @@ async function judgeBash(command, cwd, environment, { file, noun, refuse }) {
       }
     return out;
   };
-  let fix = "";
-  const builtToward = (typed, at, tail = "") => {
+  const builtToward = (typed, at) => {
     if (named)
       return true;
-    if (tail === base || tail.endsWith(`/${base}`)) {
-      const name = lastExpansionOf(typed.source ?? typed.raw ?? "");
-      fix = ` The hook cannot read ${name}, which may hold the data folder: write the path literally, or set it in the same call.`;
-      return true;
-    }
     const prefix = typed.value.slice(0, typed.value.search(/[\u0000\u0001]/));
     if (prefix) {
       const folder = prefix.slice(0, prefix.lastIndexOf("/") + 1);
@@ -21267,12 +21272,22 @@ async function judgeBash(command, cwd, environment, { file, noun, refuse }) {
     }
     return lexed.commands.some((c) => c.words.some((w) => w.value === "read")) && unseenHolds(at) || inOwnFolder(at);
   };
+  let fix = "";
+  const endsInFile = (typed) => afterUnread(typed.value).some((after) => {
+    const name = after.slice(after.lastIndexOf("/") + 1);
+    return typed.glob ? new Bun.Glob(name).match(base) : name === base;
+  });
   const writes = (typed, at, position = false) => {
     fix = "";
     const paths = pathsOf(typed, at);
     if (!paths) {
+      if (position && endsInFile(typed)) {
+        const name = unreadExpansionOf(typed.source ?? typed.raw ?? "", at) ?? "the folder before it";
+        fix = ` The hook cannot read ${name}, which may hold the data folder: write the path literally, or set it in the same call.`;
+        return true;
+      }
       const tail = tailOf(typed.source ?? typed.raw ?? "").toLowerCase();
-      return position && targets.some((t) => t.endsWith(tail)) && builtToward(typed, at, tail);
+      return position && targets.some((t) => t.endsWith(tail)) && builtToward(typed, at);
     }
     return paths.some(({ glob, path }) => isRoster(path, targets, glob));
   };

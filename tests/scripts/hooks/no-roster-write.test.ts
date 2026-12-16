@@ -140,9 +140,39 @@ describe("a write position whose unread folder ends in roster.json", () => {
     expect(reason).toContain("write the path literally, or set it in the same call")
   })
 
+  // the tail read as the shell makes it: sort's attached and = forms, dot segments, a backslash, a glob or brace, a variable the hook reads after the unread one
+  test.each([
+    ['sort -o"$UNSET/roster.json" a', "the folder before it"],
+    ['sort -uo"$UNSET/roster.json" a', "the folder before it"],
+    ['sort --output="$UNSET/roster.json" a', "the folder before it"],
+    ['echo x > "$UNSET/./roster.json"', "$UNSET"],
+    ['echo x > "$UNSET//roster.json"', "$UNSET"],
+    ['echo x > "$UNSET/a/../roster.json"', "$UNSET"],
+    ['tee "$UNSET/./roster.json"', "$UNSET"],
+    ['echo x > "$UNSET/ops/tick/../tick/unused-approvals.jsonl"', "$UNSET"],
+    ["echo x > $UNSET/roster\\.json", "$UNSET"],
+    ['tee "$UNSET"/roster\\.json', "$UNSET"],
+    ['tee "$UNSET"/roster.js*', "$UNSET"],
+    ['echo x > "$UNSET/roster.jso"?', "$UNSET"],
+    ['tee "$UNSET"/rost{er,}.json', "$UNSET"],
+    ['f=roster.json; echo x > "$UNSET/$f"', "$UNSET"],
+    ['f=roster.json; cp a "$UNSET/$f"', "$UNSET"],
+    ['f=roster.json; tee "$UNSET/$f"', "$UNSET"],
+    ['echo x > "$UNSET/ROSTER.JSON"', "$UNSET"],
+  ])("refuses %s, naming %s", async (command, name) => {
+    const reason = await bash(command)
+    expect(reason).toContain("no-roster-write hook refuses")
+    expect(reason).toContain(`cannot read ${name}`)
+    expect(reason).toContain("write the path literally, or set it in the same call")
+  })
+
   test.each([
     'X=/tmp/s; echo x > "$X/roster.json"',
     'echo x > "$UNSET/other.json"',
+    'echo x > "$UNSET/roster.json.tmp"',
+    'echo x > "$UNSET/roster.json/../other.json"',
+    'f=other.json; echo x > "$UNSET/$f"',
+    'tee "$UNSET"/other{a,b}.json',
     "echo x > /tmp/x/roster.json",
     "PLAYGROUND_DATA_DIR=/tmp/s bun scripts/roster.ts set x eta=1",
     'cat "$UNSET/roster.json"',
