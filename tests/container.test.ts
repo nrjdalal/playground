@@ -13,6 +13,29 @@ test("a test container's name reads playground-test-<suite>-<pid>, the sandbox r
   expect(testContainerName("dashboard-ingest")).toMatch(/^playground-test-[a-z0-9-]+-\d+$/)
 })
 
+test("a run with no sandbox runner's pid names its container by its own pid (#2608)", () => {
+  const outer = process.env.TEST_SANDBOX_OUTER_PID
+  delete process.env.TEST_SANDBOX_OUTER_PID
+  try {
+    expect(testContainerName("ask")).toBe(`playground-test-ask-${process.pid}`)
+  } finally {
+    if (outer !== undefined) process.env.TEST_SANDBOX_OUTER_PID = outer
+  }
+})
+
+// One run names every file's container by the same runner pid, so two files sharing a suite would start the same name; this file names suites only to test the helper and starts none
+test("each suite a container name is built from belongs to one test file (#2608)", () => {
+  const CALL = new RegExp(`${"testContainerName"}\\("([a-z0-9-]+)"\\)`, "g")
+  const owners = new Map<string, Set<string>>()
+  for (const file of walk(join(ROOT, "tests"))) {
+    if (file === join(import.meta.dir, "container.test.ts")) continue
+    for (const m of readFileSync(file, "utf8").matchAll(CALL))
+      owners.set(m[1]!, (owners.get(m[1]!) ?? new Set()).add(relative(ROOT, file)))
+  }
+  expect(owners.size).toBeGreaterThan(0)
+  expect([...owners].filter(([, files]) => files.size > 1).map(([suite]) => suite)).toEqual([])
+})
+
 // The matcher reads docker and run from parts, so this file's own text never holds the argv start the scan below looks for.
 const START = new RegExp(`"${"docker"}"\\s*,\\s*"${"run"}",`, "g")
 // A start is an argv handed to a spawn call; a bare array in a fixture table holds no opener and starts nothing.

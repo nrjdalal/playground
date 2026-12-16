@@ -33,6 +33,7 @@ import {
   stalledPrs,
 } from "../../../../../packages/scripts/src/ops-sweep/sweep"
 import { RETIRED } from "../../../../../packages/settings/src/jobs"
+import { testContainerName } from "../../../../container"
 import { storeWith } from "../../../../scripts/hooks/render-set"
 
 const dirs: string[] = []
@@ -204,6 +205,13 @@ describe("leakedTests", () => {
     expect(calls.some((c) => c.argv.join(" ") === "docker rm -fv playground-test-ask-4242")).toBe(
       true,
     )
+  })
+
+  test("reads the sandbox runner's host pid from a test container's name, not the pid a box's own view gives its test (#2608)", async () => {
+    const { ctx } = setup({ [TEST_PS]: { out: `${testContainerName("sweep-row")}\n` } })
+    const asked: number[] = []
+    await leakedTests(ctx, (pid) => (asked.push(pid), true))
+    expect(asked).toEqual([Number(process.env.TEST_SANDBOX_OUTER_PID)])
   })
 
   test("leaves a playground-test- container whose pid still runs alone", async () => {
