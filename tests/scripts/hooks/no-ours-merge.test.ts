@@ -341,6 +341,13 @@ describe("a commit, merge, pull or push with the hook manager's switch in its en
       "set with a cluster whose part is set before it",
       (verb) => `X=a; set -e$X; ((LEFTHOOK=0)); git ${verb}`,
     ],
+    ["a shell's -a after its -c", (verb) => `bash -c -a '((LEFTHOOK=0)); git ${verb}'`],
+    ["sh's -a after its -c", (verb) => `sh -c -a 'let LEFTHOOK=0; git ${verb}'`],
+    ["a shell's -a after -e and -c", (verb) => `bash -e -c -a '((LEFTHOOK=0)); git ${verb}'`],
+    [
+      "a shell's unread cluster after its -c",
+      (verb) => `bash -c -e$X '((LEFTHOOK=0)); git ${verb}'`,
+    ],
   ]
   test.each(
     forms.flatMap(([form, line]) =>
