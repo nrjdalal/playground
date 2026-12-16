@@ -108,9 +108,12 @@ describe("bubblesOf", () => {
     expect(only([sent]).receipt).toBeNull()
     expect(only([sent, receipt("delivered")]).receipt).toBe("delivered")
     expect(only([sent, receipt("read"), receipt("delivered")]).receipt).toBe("read")
+    expect(only([sent, update({ kind: "receipt", of: "a", status: "read" })]).receipt).toBeNull()
     const mine = text("b", "mine", "owner")
     expect(only([mine]).receipt).toBeNull()
-    expect(only([mine, update({ kind: "receipt", of: "b", status: "read" })]).receipt).toBeNull()
+    expect(
+      only([mine, update({ from: "owner", kind: "receipt", of: "b", status: "read" })]).receipt,
+    ).toBeNull()
   })
 
   test("the pinned bubble is the latest pin still on", () => {
@@ -122,6 +125,8 @@ describe("bubblesOf", () => {
     expect(bubblesOf([...lines, pin("a", true), pin("b", true), pin("b", false)]).pinned?.id).toBe(
       "a",
     )
+    const gone = update({ kind: "delete", of: "b" })
+    expect(bubblesOf([...lines, pin("a", true), pin("b", true), gone]).pinned?.id).toBe("a")
   })
 
   test("a quote names who sent the message it quotes, when the chat still holds it", () => {

@@ -65,7 +65,7 @@ function bodyOf(line: Message): Bubble["body"] {
 const isMessage = (line: ChatLine): line is Message =>
   line.kind === "file" || line.kind === "location" || line.kind === "poll" || line.kind === "text"
 
-// Pure: the chat's bubbles, oldest first, each with every update to it folded in (an edit or delete by its sender, each sender's latest reaction and vote, the owner's best receipt on Playground's, the one receipt ops-wa records), and the pinned bubble, the latest pin still on; an update for a message the chat does not hold is left out.
+// Pure: the chat's bubbles, oldest first, each with every update to it folded in (an edit or delete by its sender, each sender's latest reaction and vote, the owner's best receipt on Playground's, the one receipt ops-wa records), and the pinned bubble, the latest pin still on a message not deleted; an update for a message the chat does not hold is left out.
 export function bubblesOf(lines: ChatLine[]): { bubbles: Bubble[]; pinned: Bubble | null } {
   const byId = new Map<string, Bubble>()
   const reactions = new Map<string, Map<Sender, string>>()
@@ -92,6 +92,7 @@ export function bubblesOf(lines: ChatLine[]): { bubbles: Bubble[]; pinned: Bubbl
         target.body = { kind: "deleted" }
         target.edited = false
         reactions.delete(target.id)
+        pins = pins.filter((id) => id !== target.id)
         break
       case "edit":
         if (line.from !== target.from || target.body.kind !== "text") break

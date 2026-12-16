@@ -13,14 +13,8 @@ const base = { at, from: z.enum(["owner", "playground"]), id }
 
 // One line of ops-wa's chat record, chat.jsonl in its folder: a message or an update between ops-wa and the owner's number, by its WhatsApp id, time and sender, its content kept as WhatsApp's shape without bytes, a file by its kind, name and size alone.
 export const chatLineSchema = z.discriminatedUnion("kind", [
-  z.object({
-    ...base,
-    kind: z.literal("text"),
-    quote: z.object({ id, text: z.string() }).optional(),
-    text: z.string(),
-  }),
-  z.object({ ...base, kind: z.literal("edit"), of: id, text: z.string() }),
   z.object({ ...base, kind: z.literal("delete"), of: id }),
+  z.object({ ...base, kind: z.literal("edit"), of: id, text: z.string() }),
   z.object({
     ...base,
     caption: z.string().optional(),
@@ -38,6 +32,7 @@ export const chatLineSchema = z.discriminatedUnion("kind", [
     longitude: z.number().min(-180).max(180),
     name: z.string().optional(),
   }),
+  z.object({ ...base, kind: z.literal("pin"), of: id, on: z.boolean() }),
   z.object({
     ...base,
     kind: z.literal("poll"),
@@ -45,15 +40,20 @@ export const chatLineSchema = z.discriminatedUnion("kind", [
     selectableCount: z.union([z.literal(0), z.literal(1)]),
     values: z.array(z.string()).min(1),
   }),
-  z.object({ ...base, kind: z.literal("vote"), of: id, values: z.array(z.string()) }),
   z.object({ ...base, kind: z.literal("react"), of: id, text: z.string() }),
-  z.object({ ...base, kind: z.literal("pin"), of: id, on: z.boolean() }),
   z.object({
     ...base,
     kind: z.literal("receipt"),
     of: id,
     status: z.enum(["delivered", "read"]),
   }),
+  z.object({
+    ...base,
+    kind: z.literal("text"),
+    quote: z.object({ id, text: z.string() }).optional(),
+    text: z.string(),
+  }),
+  z.object({ ...base, kind: z.literal("vote"), of: id, values: z.array(z.string()) }),
 ])
 
 export type ChatLine = z.infer<typeof chatLineSchema>
