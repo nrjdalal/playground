@@ -116,6 +116,42 @@ describe("markGreen", () => {
     }
   })
 
+  // the real script in a scratch repo with an untracked file, so a run that misses RUN_SLOT_HELD stops at dirty() (exit 1), under a HOME with no run-slot.sh and none of this machine's git settings
+  test("the script reads RUN_SLOT_HELD: set refuses with exit 2, unset goes on to the next check", () => {
+    const dir = scratch()
+    const script = join(import.meta.dir, "../../../../packages/scripts/src/touched-green.ts")
+    const env: Record<string, string> = {
+      ...Object.fromEntries(
+        Object.entries(process.env).filter(
+          (entry): entry is [string, string] =>
+            entry[1] !== undefined && !/^(GIT_|RUN_SLOT_HELD$)/.test(entry[0]),
+        ),
+      ),
+      GIT_CONFIG_GLOBAL: "/dev/null",
+      GIT_CONFIG_NOSYSTEM: "1",
+      HOME: dir,
+    }
+    const run = (held?: string) => {
+      const out = Bun.spawnSync(["bun", "--no-env-file", script, "worker-x"], {
+        cwd: dir,
+        env: held === undefined ? env : { ...env, RUN_SLOT_HELD: held },
+        stdin: "ignore",
+        timeout: 30_000,
+      })
+      return { code: out.exitCode, err: out.stderr.toString() }
+    }
+    try {
+      expect(Bun.spawnSync(["git", "init", "-q"], { cwd: dir, env }).exitCode).toBe(0)
+      writeFileSync(join(dir, "untracked"), "")
+      const held = run("/nowhere/run-slot-1 1")
+      expect(held.code).toBe(2)
+      expect(held.err).toContain("bun packages/scripts/src/touched-green.ts <your session name>")
+      expect(run()).toMatchObject({ code: 1 })
+    } finally {
+      rmSync(dir, { force: true, recursive: true })
+    }
+  }, 60_000)
+
   test("a red run marks nothing and keeps an older head's mark from counting", async () => {
     const dir = scratch()
     try {
