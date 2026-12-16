@@ -32,14 +32,14 @@ export const fixtureDirOf = (
   )
 }
 
-// 1280 is the narrowest desktop the dashboard promises; 1782×972 is the ui-verify skill's default, so these screenshots pair with the ones a PR already carries.
+// 1280 is the narrowest desktop the dashboard promises; 1366×768 is the ui-verify skill's default, so these screenshots pair with the ones a PR already carries.
 export const VIEWPORTS: Viewport[] = [
   { height: 800, width: 1280 },
-  { height: 972, width: 1782 },
+  { height: 768, width: 1366 },
 ]
 
 // A PR's shots cover a phone too, and each viewport in both themes, so a reviewer sees every surface the change draws.
-export const SHOT_VIEWPORTS: Viewport[] = [...VIEWPORTS, { height: 844, width: 390 }]
+export const SHOT_VIEWPORTS: Viewport[] = [...VIEWPORTS, { height: 896, width: 414 }]
 export const THEMES = ["light", "dark"] as const
 export type Theme = (typeof THEMES)[number]
 
@@ -353,8 +353,12 @@ export class Browser {
     return (await this.run("eval", script)).result as T
   }
 
-  // Signs the browser in through a form posted from the web origin, so its cookie lands as a person's would; it posts from robots.txt, since / goes on to /dashboard, whose first-run pane signs the owner in by itself.
-  async signIn({ api, web }: Target): Promise<void> {
+  // Signs the browser in through a form posted from the web origin, so its cookie lands as a person's would; it posts from robots.txt, since / goes on to /dashboard, whose first-run pane signs the owner in by itself. It warms both pages first (warmSignIn), since a cold /dashboard compile took as long as the whole wait and wedged a cold stack's first check.
+  async signIn(
+    { api, web }: Target,
+    warm: Warm = { done: new Set(), fetch: warmFetch },
+  ): Promise<void> {
+    await warmSignIn(warm, web)
     await this.run("open", `${web}/robots.txt`)
     await this.eval(
       `(() => { const form = Object.assign(document.createElement("form"), { method: "POST", action: ${JSON.stringify(`${api}/api/agents/sign-in-as`)} }); document.body.append(form); form.submit(); return true })()`,
@@ -750,6 +754,12 @@ export const warmUp = async (warm: Warm, web: string, route: string): Promise<vo
   if (warm.done.has(route)) return
   warm.done.add(route)
   await warm.fetch(`${web}${route}`).catch(() => undefined)
+}
+
+// Warms the page a sign-in posts from and /dashboard, where its wait lands, so a cold compile of either never falls inside the sign-in
+export const warmSignIn = async (warm: Warm, web: string): Promise<void> => {
+  await warmUp(warm, web, "/robots.txt")
+  await warmUp(warm, web, "/dashboard")
 }
 
 // Each shot loads its page fresh through a blank page, since an open that changes only the hash keeps the page an earlier shot loaded; a route READY does not name (a session's own page) waits on its data alone; a wait that runs out still takes the shot, and the result names each wait that ran out.

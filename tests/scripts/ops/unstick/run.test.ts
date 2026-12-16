@@ -36,7 +36,7 @@ notified = []
 run.notify = lambda text, to="dispatcher": notified.append([to, text])
 paths = [run.CODE, run.LW, run.OPS, run.HERE]
 out = paths if call["fn"] == "paths" else getattr(run, call["fn"])(*call["args"])
-print(json.dumps({"notified": notified, "result": out} if call.get("notified") else {"result": out, "state": call["args"][0]} if call.get("state") else out))
+print(json.dumps({"notified": notified, "result": out} if call.get("notified") else {"result": out, "state": call["args"][call.get("stateArg", 0)]} if call.get("state") else out))
 `
 
 const dirs: string[] = []
@@ -51,11 +51,18 @@ const scratch = (): string => {
   return dir
 }
 
-// Every run swaps notify for a recorder, so no test sends a line; `notified` returns what it would have sent beside the result, and `state` the first argument as the call left it.
+// Every run swaps notify for a recorder, so no test sends a line; `notified` returns what it would have sent beside the result, and `state` the argument at `stateArg` (the first by default) as the call left it.
 const drive = async (
   env: Record<string, string>,
   config: string,
-  body: { args: unknown[]; at?: number; fn: string; notified?: true; state?: true },
+  body: {
+    args: unknown[]
+    at?: number
+    fn: string
+    notified?: true
+    state?: true
+    stateArg?: number
+  },
 ): Promise<unknown> => {
   const proc = Bun.spawn([...PYTHON, "-I", "-c", DRIVER, RUN_PY], {
     env: {
@@ -691,8 +698,86 @@ print(json.dumps({"alerts": [a for a in alerts if a["kind"] == "slot-stuck"], "s
     expect(alerts[0].line).not.toContain("could take")
   })
 
+  // PG-3482: a head the big-set rule holds, a set of 120 files asked an hour ago beside a held set of 150 at load5 18 on 15 cores, reads as that hold
+  test("names the big-set hold and sends no stall line", async () => {
+    const { alerts, sent } = await cycled(
+      (ops) => {
+        mkdirSync(join(ops, "run-slot-2"))
+        writeFileSync(
+          join(ops, "run-slot-2.holder"),
+          `worker-s ${process.pid} 2026-12-10T14:09:00Z 2 medium 150\n`,
+        )
+        const ticket = join(ops, "run-slot.waiters", `2-${process.pid}-worker-m`)
+        const asked = Math.floor(Date.now() / 1000) - 3600
+        writeFileSync(ticket, `s2 22 2 medium - ${asked} 120\n`)
+        utimesSync(ticket, asked, asked)
+      },
+      machine({ cores: 15, load1: 2, load5: 18 }).bin,
+    )
+    expect(sent).toEqual([])
+    expect(alerts).toHaveLength(1)
+    expect(alerts[0].case).toBe("hold")
+    expect(alerts[0].line).toContain("held by the big-set rule")
+    expect(alerts[0].line).not.toContain("could take")
+  })
+
+  // PG-3621: a Playground head beside two Playground runs on run-slot-2 and run-slot-3, at the cap of 2, reads as the cap's hold while run-slot stands free
+  test("names the Playground cap's hold and sends no stall line", async () => {
+    const { alerts, sent } = await cycled(
+      (ops) => {
+        for (const slot of ["run-slot-2", "run-slot-3"]) {
+          mkdirSync(join(ops, slot))
+          writeFileSync(
+            join(ops, `${slot}.holder`),
+            `worker-s ${process.pid} 2026-12-12T15:00:00Z 1 small\n`,
+          )
+        }
+        const ticket = join(ops, "run-slot.waiters", `2-${process.pid}-worker-m`)
+        const asked = Math.floor(Date.now() / 1000) - 3600
+        writeFileSync(ticket, `s2 21 1 small - ${asked}\n`)
+        utimesSync(ticket, asked, asked)
+      },
+      machine({ playgroundRuns: 2 }).bin,
+    )
+    expect(sent).toEqual([])
+    expect(alerts).toHaveLength(1)
+    expect(alerts[0].case).toBe("hold")
+    expect(alerts[0].line).toContain("held by the Playground cap")
+    expect(alerts[0].line).not.toContain("could take")
+  })
+
   test("stays quiet while the waiter's units are not free", async () => {
     expect(await queue(true)).toBeNull()
+  })
+
+  // issue 3553: can-take took the lanes verdict another waiter wrote 14 s before (open), so it counted slots 3 and 4 open and said could-take, while the head's own look read the lanes shut and its 2 units fit no slot
+  test("names no-fit for a head whose 2 units fit no slot while another waiter's fresh verdict reads the lanes open", async () => {
+    const config = scratch()
+    const ops = join(config, "playground", "ops")
+    const { bin } = machine({ pressure: 4 })
+    mkdirSync(join(ops, "run-slot.waiters"), { recursive: true })
+    mkdirSync(join(ops, "run-slot-2"))
+    writeFileSync(
+      join(ops, "run-slot-2.holder"),
+      `worker-s ${process.pid} 2026-12-11T13:14:00Z 2 medium\n`,
+    )
+    writeFileSync(join(ops, "run-slot.lanes"), "open\n")
+    const head = join(ops, "run-slot.waiters", `1-${process.pid}-worker-m`)
+    writeFileSync(head, "s2 22 2 medium\n")
+    const pinned = Date.now() / 1000 - 1300
+    utimesSync(head, pinned, pinned)
+    const now = Date.now() / 1000
+    const state = { slot_free: { since: now - 200, ticket: `1${process.pid}` } }
+    const alert = (await callWith(
+      { PATH: `${bin}:${process.env.PATH}`, RUN_SLOT_SIZE: "medium" },
+      config,
+      "slot_stuck",
+      state,
+      now,
+    )) as { case: string; line: string }
+    expect(alert.case).toBe("no-fit")
+    expect(alert.line).toContain("its 2 units fit no open slot")
+    expect(alert.line).not.toContain("could take")
   })
 
   // issue 1216: can-take read the session's size, so a pinned big head read as a medium paged while its own 3 units could not fit;
@@ -1347,13 +1432,43 @@ describe("ops-unstick's slot alerts", () => {
     const jobs = [
       { inside: false, kind: "dev stack", pid: "101", where: "pg-2088-usage-bars" },
       { inside: false, kind: "dev stack", pid: "102", where: "pg-2090-question-red-flash" },
-      { inside: true, kind: "suite", pid: "103", where: "review-2112" },
+      { inside: false, kind: "dev stack", pid: "103", where: "pg-2112-review-stack" },
+      { inside: true, kind: "suite", pid: "107", where: "review-2112" },
     ]
     expect(await call(scratch(), "slot_alerts", jobs, 2, at)).toEqual([
       {
         at,
         kind: "heavy-jobs",
-        line: "3 heavy jobs at once (cap 2): pg-2088-usage-bars dev stack, pg-2090-question-red-flash dev stack, review-2112 suite",
+        line: "3 heavy jobs outside run-slot at once (cap 2): pg-2088-usage-bars dev stack, pg-2090-question-red-flash dev stack, pg-2112-review-stack dev stack",
+        name: "machine",
+        since: at,
+      },
+    ])
+  })
+
+  // issue 3556: run-slot admits its own runs by load units, so a drain of suites it holds is its own load, never past the cap; the cap counts the heavy jobs outside it
+  test("six suites run-slot holds raise no heavy-jobs alert", async () => {
+    const jobs = Array.from({ length: 6 }, (_, i) => ({
+      inside: true,
+      kind: "suite",
+      pid: `${110 + i}`,
+      where: `pg-35${50 + i}-drain`,
+    }))
+    expect(await call(scratch(), "slot_alerts", jobs, 2, at)).toEqual([])
+  })
+
+  test("heavy jobs outside run-slot past the cap still raise heavy-jobs", async () => {
+    const jobs = [
+      { inside: false, kind: "dev stack", pid: "121", where: "pg-3551-signin-warm" },
+      { inside: false, kind: "dev stack", pid: "122", where: "pg-3524-cold-wedge" },
+      { inside: false, kind: "ci job", pid: "123", where: "mac-runner" },
+      { inside: true, kind: "suite", pid: "124", where: "review-3551" },
+    ]
+    expect(await call(scratch(), "slot_alerts", jobs, 2, at)).toEqual([
+      {
+        at,
+        kind: "heavy-jobs",
+        line: "3 heavy jobs outside run-slot at once (cap 2): pg-3551-signin-warm dev stack, pg-3524-cold-wedge dev stack, mac-runner ci job",
         name: "machine",
         since: at,
       },
@@ -1391,14 +1506,15 @@ describe("ops-unstick's slot alerts", () => {
     expect(await call(scratch(), "slot_alerts", jobs, 2, at)).toEqual([])
     const more = [
       ...jobs,
-      { inside: true, kind: "suite", pid: "105", where: "review-2112" },
-      { inside: true, kind: "suite", pid: "106", where: "review-2113" },
+      { inside: false, kind: "dev stack", pid: "105", where: "pg-2112-review-stack" },
+      { inside: false, kind: "dev stack", pid: "106", where: "pg-2113-review-stack" },
+      { inside: true, kind: "suite", pid: "108", where: "review-2113" },
     ]
     expect(await call(scratch(), "slot_alerts", more, 2, at)).toEqual([
       {
         at,
         kind: "heavy-jobs",
-        line: "3 heavy jobs at once (cap 2): mac-runner ci job, review-2112 suite, review-2113 suite",
+        line: "3 heavy jobs outside run-slot at once (cap 2): mac-runner ci job, pg-2112-review-stack dev stack, pg-2113-review-stack dev stack",
         name: "machine",
         since: at,
       },
@@ -2179,7 +2295,7 @@ describe("the capped and ending account lines (#1457)", () => {
     expect(line).toContain("worker-two-c")
     expect(line).not.toContain("worker-plain")
     expect(line).toContain("own@example.net")
-    expect(line).toContain("spawn.sh close")
+    expect(line).toContain("ops-session-resume moves them to the account with room on its own")
     const again = (
       await notified(config, "capped_alert", [
         "worker-on-two",
@@ -2490,5 +2606,171 @@ print(json.dumps({"blocked": blocked, "sent": sent}))
     ]
     const { sent } = await compact([quoted, quoted], 2, 1200, false)
     expect(sent, "nothing").toEqual([])
+  })
+})
+
+// issue 3306: the stall line counts only the queued PRs a session could move, so a queue of drafts and held PRs sends nothing
+describe("the stall line", () => {
+  const REPO = "acme/factory"
+  // PRs 1 and 2 open drafts, 3 and 4 open and ready; a fake gh answers the list as gh does, through jq when --jq is given
+  const machine = (queue: number[], held: Record<string, string> = {}, since = {}) => {
+    const config = scratch()
+    storeWith(
+      join(config, "playground"),
+      {},
+      { "factory.repo": REPO, "sessions.aliases": OLD_NAMES },
+    )
+    const bin = join(config, "bin")
+    mkdirSync(bin)
+    mkdirSync(join(config, "playground", "ops", "unstick"), { recursive: true })
+    const prs = JSON.stringify([1, 2, 3, 4].map((number) => ({ isDraft: number < 3, number })))
+    writeFileSync(
+      join(bin, "gh"),
+      `#!/bin/sh\nwhile [ $# -gt 0 ]; do if [ "$1" = --jq ]; then printf '%s' '${prs}' | jq -r "$2"; exit; fi; shift; done\necho '${prs}'\n`,
+    )
+    chmodSync(join(bin, "gh"), 0o755)
+    writeFileSync(
+      join(config, "playground", "merge-queue.json"),
+      JSON.stringify({ queue: queue.map((pr) => ({ pr })) }),
+    )
+    const heldFile = join(config, "held-prs.json")
+    writeFileSync(heldFile, JSON.stringify({ held, since }))
+    const transcript = join(config, "t.jsonl")
+    writeFileSync(transcript, "")
+    const hourAgo = Date.now() / 1000 - 3600
+    utimesSync(transcript, hourAgo, hourAgo)
+    const env = { PATH: `${bin}:${process.env.PATH}`, PLAYGROUND_HELD_PRS: heldFile }
+    return drive(env, config, {
+      args: [[{ transcript_path: transcript }], {}],
+      fn: "stall",
+      notified: true,
+    }) as Promise<{ notified: [string, string][]; result: string | null }>
+  }
+
+  test("a queue of only drafts sends nothing", async () => {
+    expect(await machine([1, 2])).toEqual({ notified: [], result: null })
+  })
+
+  test("a queue of only held PRs sends nothing", async () => {
+    const held = { [`${REPO}#3`]: "the owner's call", [`${REPO}#4`]: "the owner's call" }
+    expect(await machine([3, 4], held)).toEqual({ notified: [], result: null })
+  })
+
+  test("a PR's own line or the repo's #* line in another case holds as pr:merge reads it, so sends nothing", async () => {
+    const own = { "Acme/Factory#3": "the owner's call", "ACME/factory#4": "the owner's call" }
+    expect(await machine([3, 4], own)).toEqual({ notified: [], result: null })
+    expect(await machine([3, 4], { "Acme/Factory#*": "by hand" })).toEqual({
+      notified: [],
+      result: null,
+    })
+  })
+
+  test("a floor-wide hold sends nothing", async () => {
+    expect(await machine([3, 4], { "*": "hand hold" })).toEqual({ notified: [], result: null })
+  })
+
+  test("one movable PR beside drafts and a held one sends the line naming only it", async () => {
+    const { notified, result } = await machine([1, 2, 3, 4], { [`${REPO}#3`]: "the owner's call" })
+    expect(result).toBe("stall 1h00m")
+    expect(notified).toHaveLength(1)
+    expect(notified[0][0]).toBe("builder")
+    expect(notified[0][1]).toEndWith("neither drafts nor held (#4)")
+  })
+
+  test("a ship's freeze past its lapse holds nothing, as pr:merge reads it", async () => {
+    const held = { "*": "v1.2.3 ships: canary is frozen until its tag lands" }
+    const since = { "*": new Date(Date.now() - 5 * 3_600_000).toISOString() }
+    const { notified } = await machine([3, 4], held, since)
+    expect(notified.map(([, line]) => line.slice(line.indexOf("(")))).toEqual(["(#3, #4)"])
+  })
+})
+
+// gh-auth keyring leak: the stall line's gh call waits while ops-tick's gh-auth beat reads failed and fresh, as ghDown reads it, logging one line per outage
+describe("the stall line while gh fails", () => {
+  const machine = (ok: boolean) => {
+    const config = scratch()
+    storeWith(
+      join(config, "playground"),
+      {},
+      { "factory.repo": "acme/factory", "sessions.aliases": OLD_NAMES },
+    )
+    const bin = join(config, "bin")
+    mkdirSync(bin)
+    mkdirSync(join(config, "playground", "ops", "unstick"), { recursive: true })
+    mkdirSync(join(config, "playground", "ops", "tick"), { recursive: true })
+    // the beat's result, gh down or up, and the merge queue's PRs, either rewritten between runs
+    const ghAuth = (ok: boolean) =>
+      writeFileSync(
+        join(config, "playground", "ops", "tick", "gh-auth.json"),
+        JSON.stringify({
+          at: new Date(Date.now() - 30_000).toISOString(),
+          ok,
+          ...(ok ? {} : { reason: "sign in at the desktop to unlock the keyring" }),
+        }),
+      )
+    const queue = (prs: number[]) =>
+      writeFileSync(
+        join(config, "playground", "merge-queue.json"),
+        JSON.stringify({ queue: prs.map((pr) => ({ pr })) }),
+      )
+    ghAuth(ok)
+    queue([3])
+    const started = join(config, "gh-started")
+    writeFileSync(join(bin, "gh"), `#!/bin/sh\necho gh >> '${started}'\necho 3\n`)
+    chmodSync(join(bin, "gh"), 0o755)
+    const heldFile = join(config, "held-prs.json")
+    writeFileSync(heldFile, JSON.stringify({ held: {} }))
+    const transcript = join(config, "t.jsonl")
+    writeFileSync(transcript, "")
+    const hourAgo = Date.now() / 1000 - 3600
+    utimesSync(transcript, hourAgo, hourAgo)
+    const env = { PATH: `${bin}:${process.env.PATH}`, PLAYGROUND_HELD_PRS: heldFile }
+    const stall = async (state: Record<string, unknown>) =>
+      (await drive(env, config, {
+        args: [[{ transcript_path: transcript }], state],
+        fn: "stall",
+        state: true,
+        stateArg: 1,
+      })) as { result: string | null; state: Record<string, unknown> }
+    const starts = () =>
+      existsSync(started) ? readFileSync(started, "utf8").trim().split("\n") : []
+    const logged = () => {
+      const log = join(config, "playground", "ops", "unstick", "unstick.log")
+      return existsSync(log)
+        ? readFileSync(log, "utf8")
+            .split("\n")
+            .filter((line) => line.includes("gh unreachable"))
+        : []
+    }
+    return { ghAuth, logged, queue, stall, starts }
+  }
+
+  test("starts no gh while gh-auth.json reads failed and fresh, logging it once per outage", async () => {
+    const { logged, stall, starts } = machine(false)
+    const first = await stall({})
+    expect(first.result).toBeNull()
+    await stall(first.state)
+    expect(starts()).toEqual([])
+    expect(logged()).toHaveLength(1)
+    expect(logged()[0]).toContain("sign in at the desktop to unlock the keyring")
+  })
+
+  // round 1 of #3794: the queue emptying while gh is down must not swallow the next outage's line
+  test("logs a second outage after the queue empties and gh reads again in between", async () => {
+    const { ghAuth, logged, queue, stall } = machine(false)
+    const first = await stall({})
+    queue([])
+    ghAuth(true)
+    const between = await stall(first.state)
+    queue([3])
+    ghAuth(false)
+    await stall(between.state)
+    expect(logged()).toHaveLength(2)
+  })
+
+  test("runs its gh once gh-auth.json reads ok", async () => {
+    const { stall, starts } = machine(true)
+    expect((await stall({})).result).toBe("stall 1h00m")
+    expect(starts()).toEqual(["gh"])
   })
 })

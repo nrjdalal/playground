@@ -161,6 +161,14 @@ describe("a worker's prompt names brief-rush.md only while that file exists (#14
     expect(launchOf(r)).not.toContain("brief-rush.md")
   })
 
+  test("a read-only worker is never told brief-rush.md binds it", async () => {
+    const r = await spawn(["worker", "worker-brave-otter", "b.md", "--reads-only"], [], {
+      RUSH: "1",
+    })
+    expect(launchOf(r)).toContain("read it in full and follow it.")
+    expect(launchOf(r)).not.toContain("brief-rush.md")
+  })
+
   test("a checker is never told, file or not", async () => {
     const r = await spawn(
       ["column", "reviewer", "reviewer-x", "worker-x", "w1:p2", "b.md", "--pr", "1"],

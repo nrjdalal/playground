@@ -82,6 +82,15 @@ describe("gh_down", () => {
     expect(ghDownOf("{", at)).toBe("None")
   })
 
+  // the nightly clean stalls ops-tick 5 to 10 minutes, so a failed result counts as down for 15 (#3777)
+  test("a failed result 10 minutes old reads down", () => {
+    expect(ghDownOf({ at: AT, ok: false, reason: "x" }, at + 10 * 60_000)).toBe("x")
+  })
+
+  test("a failed result 16 minutes old reads None", () => {
+    expect(ghDownOf({ at: AT, ok: false, reason: "x" }, at + 16 * 60_000)).toBe("None")
+  })
+
   test("holds gh-read.ts's stale age", () => {
     const beat = readFileSync(join(ops, "beat.py"), "utf8")
     expect(Number(beat.match(/^GH_STALE = (\d+)/m)?.[1]) * 1000).toBe(GH_STALE_MS)

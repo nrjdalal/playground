@@ -27,6 +27,7 @@ import {
   type Context,
   cronMatches,
   cycle,
+  GH_OFFLINE,
   ghAuth,
   idleCompact,
   leadOf,
@@ -529,136 +530,6 @@ describe("tick", () => {
   })
 })
 
-describe("usage-limit watch", () => {
-  const state = (ops: string, writtenAt: Date) => {
-    mkdirSync(join(ops, "unstick"), { recursive: true })
-    mkdirSync(join(ops, "usage"), { recursive: true })
-    writeFileSync(
-      join(ops, "unstick", "state.json"),
-      JSON.stringify({
-        blocked: {
-          a: { account: "own@example.org", kind: "usage-limit", name: "worker-b" },
-          b: { account: "own@example.org", kind: "usage-limit-stuck", name: "worker-a" },
-          c: { kind: "permission", name: "worker-c" },
-          d: { account: "own@example.org", kind: "usage-limit", name: "worker-told" },
-          e: { account: "pride@example.com", kind: "usage-limit", name: "worker-other" },
-        },
-        writtenAt: writtenAt.toISOString(),
-      }),
-    )
-    writeFileSync(join(ops, "usage", "limit-told.txt"), "worker-told\n")
-    usage(ops, "usage.json", "own@example.org", 97, writtenAt)
-    usage(ops, "usage-pride.json", "pride@example.com", 100, writtenAt)
-    usage(ops, "usage-spare.json", "spare@example.com", 40, writtenAt)
-    usage(ops, "usage-burst.json", "burst@example.com", 5, writtenAt, 90)
-    usage(
-      ops,
-      "usage-spare-old.json",
-      "spare@example.com",
-      10,
-      new Date(writtenAt.getTime() - 30 * 60_000),
-    )
-    usage(
-      ops,
-      "usage-stale.json",
-      "stale@example.com",
-      10,
-      new Date(writtenAt.getTime() - 2 * 3_600_000),
-    )
-  }
-  const usage = (
-    ops: string,
-    file: string,
-    account: string,
-    week: number,
-    writtenAt: Date,
-    fiveHour = 0,
-  ) =>
-    writeFileSync(
-      join(ops, "..", file),
-      JSON.stringify({
-        account,
-        rate_limits: {
-          five_hour: { used_percentage: fiveHour },
-          seven_day: { used_percentage: week },
-        },
-        writtenAt: writtenAt.toISOString(),
-      }),
-    )
-  const LINE =
-    "worker-a (own@example.org) worker-b (own@example.org) worker-other (pride@example.com) show the usage-limit screen. Move each to spare@example.com, the account with the most room (week 40%), from its handoff."
-
-  test("names each new session on the usage-limit screen to the builder once", async () => {
-    const ops = scratch()
-    const now = at(13, 5)
-    state(ops, now)
-    const first = fake(ops, now)
-    await beat("usage-limit-watch").run(first.ctx)
-    expect(first.sent).toEqual([{ text: LINE, to: "builder" }])
-    const again = fake(ops, now)
-    await beat("usage-limit-watch").run(again.ctx)
-    expect(again.sent).toEqual([])
-  })
-
-  test("a line the relay fails twice is tried once a run, never kept to resend since the watch finds it again, and marked told only once it goes", async () => {
-    const ops = scratch()
-    state(ops, at(13, 5))
-    const jobs = runner()
-    const tries: number[] = []
-    const lines: string[][] = []
-    for (const [minute, failing] of [
-      [5, true],
-      [15, true],
-      [25, false],
-      [35, false],
-    ] as const) {
-      const path = join(ops, "unstick", "state.json")
-      const written = JSON.parse(readFileSync(path, "utf8"))
-      writeFileSync(path, JSON.stringify({ ...written, writtenAt: at(13, minute).toISOString() }))
-      const { ctx, sent } = fake(ops, at(13, minute), {}, failing ? ["usage-limit"] : [])
-      const send = ctx.send
-      let n = 0
-      ctx.send = async (to, text) => {
-        n++
-        return send(to, text)
-      }
-      await Promise.all(cycle(ctx, jobs, [beat("usage-limit-watch")]))
-      tries.push(n)
-      lines.push(sent.map((line) => line.text))
-      expect(jobs.unsent.get("usage-limit-watch")).toEqual([])
-      expect(resultOf(jobs)).toBe(
-        failing ? "usage-limit-watch: send to builder failed: notify.sh exited 1" : "ok",
-      )
-      expect(readFileSync(join(ops, "usage", "limit-told.txt"), "utf8")).toBe(
-        failing ? "worker-told\n" : "worker-told\nworker-a\nworker-b\nworker-other\n",
-      )
-    }
-    expect(tries).toEqual([1, 1, 1, 0])
-    expect(lines).toEqual([[], [], [LINE], []])
-  })
-
-  test("names no account to move to when every fresh reading is spent or a stuck session's own", async () => {
-    const ops = scratch()
-    const now = at(13, 5)
-    state(ops, now)
-    usage(ops, "usage.json", "own@example.org", 30, now)
-    usage(ops, "usage-spare.json", "spare@example.com", 100, now)
-    const { ctx, sent } = fake(ops, now)
-    await beat("usage-limit-watch").run(ctx)
-    expect(sent.map((line) => line.text)).toEqual([
-      "worker-a (own@example.org) worker-b (own@example.org) worker-other (pride@example.com) show the usage-limit screen. No account has room: each waits for its reset.",
-    ])
-  })
-
-  test("a state file over 3 minutes old sends nothing", async () => {
-    const ops = scratch()
-    state(ops, new Date(at(13, 5).getTime() - 4 * 60_000))
-    const { ctx, sent } = fake(ops, at(13, 5))
-    await beat("usage-limit-watch").run(ctx)
-    expect(sent).toEqual([])
-  })
-})
-
 describe("sweep", () => {
   const UP = [
     "/m/scripts/spawn.sh resume worker-x /m 1111 --backend claude",
@@ -677,6 +548,8 @@ describe("sweep", () => {
       join(ops, "..", "roster.json"),
       JSON.stringify({
         agents: [
+          { name: OLD.builder, status: "working" },
+          { name: OLD.ops, status: "working" },
           { name: "worker-x", status: "working" },
           { name: OLD.planner },
           { name: "reviewer-q", worker: OLD.ops },
@@ -839,12 +712,14 @@ describe("sweep", () => {
 })
 
 describe("switch watch, in the tick", () => {
-  // usage.json reading that account, in a data folder whose policy sets usage.switchAccount to switch@, and a roster seating both dispatchers unless `second` is false.
+  // usage.json reading that account, in a data folder whose policy sets usage.switchAccount to switch@, and a roster seating both dispatchers unless `second` is false, and both leads.
   const usage = (ops: string, account: string, used: number, second = true) => {
     storeWith(join(ops, ".."), {}, { "usage.switchAccount": "switch@example.test" })
     const agents = [
       { kind: "dispatcher", name: OLD.dispatcher, status: "working" },
       { kind: "dispatcher", name: `${OLD.dispatcher}-2`, status: second ? "working" : "ended" },
+      { kind: "builder", name: OLD.builder, status: "working" },
+      { kind: "ops", name: OLD.ops, status: "working" },
     ]
     writeFileSync(join(ops, "..", "roster.json"), JSON.stringify({ agents }))
     writeFileSync(
@@ -881,14 +756,16 @@ describe("switch watch, in the tick", () => {
   })
 
   // the move hands the factory to the second dispatcher, which resumes every stopped session; with none running, ops-unstick's own alerts carry on
-  test("at 100% with no second dispatcher seated, writes no move file and tells the first and both leads", async () => {
+  test("at 100% with no second dispatcher seated, writes no move file and tells the first and both leads that the account move moves each session", async () => {
     const ops = scratch()
     usage(ops, "switch@example.test", 100, false)
     const { ctx, sent } = fake(ops, at(13, 18), QUIET_LOAD)
     await beat("tick").run(ctx)
     expect(existsSync(join(ops, "unstick", "move.json"))).toBe(false)
     expect(sent.slice(1).map((m) => m.to)).toEqual([OLD.dispatcher, "builder", "ops"])
-    expect(sent[1]!.text).toBe("switch@ week at 100%: no second dispatcher is seated, so no move")
+    expect(sent[1]!.text).toBe(
+      "switch@ week at 100%: ops-session-resume moves each session on it once an account has room",
+    )
     const again = fake(ops, at(13, 33), QUIET_LOAD)
     await beat("tick").run(again.ctx)
     expect(again.sent).toEqual([])
@@ -1147,14 +1024,324 @@ describe("the beats that send no line", () => {
   })
 })
 
+// The roster beside a scratch ops folder, holding these rows.
+const rosterAt = (ops: string, agents: Record<string, unknown>[]) =>
+  writeFileSync(join(ops, "..", "roster.json"), JSON.stringify({ agents }))
+
+// A time as the beats write one, in UTC to the second.
+const isoAt = (when: Date) => when.toISOString().replace(/\.\d{3}Z$/, "Z")
+
 describe("the optimizer's beats", () => {
+  const OPTIMIZER = { kind: "optimizer", name: "k3v9q2-optimizer", status: "working" }
+
   test.each([
     ["optimizer-tick", "optimizer tick"],
     ["optimizer-daily", "optimizer daily"],
-  ])("%s sends its words to the optimizer", async (name, words) => {
-    const { ctx, sent } = fake(scratch(), at(14, 7))
-    await beat(name).run(ctx)
-    expect(sent).toEqual([{ text: words, to: "optimizer" }])
+  ])(
+    "%s sends its words to a live optimizer, and no line to the dispatcher",
+    async (name, words) => {
+      const ops = scratch()
+      rosterAt(ops, [OPTIMIZER])
+      const { ctx, sent } = fake(ops, at(14, 7))
+      await beat(name).run(ctx)
+      expect(sent).toEqual([{ text: words, to: "optimizer" }])
+    },
+  )
+
+  // the Optimizer had no session for about 12 days, and every beat to it reached no one (#3199)
+  const run = (ctx: Context, beats = [beat("optimizer-tick")]) =>
+    Promise.all(cycle(ctx, runner({ log: () => {} }), beats))
+  const downLine = (kind: string, since: Date, missed: number) => ({
+    text: `the ${kind} seat has no live session since ${isoAt(since)}; ${missed} beats missed; start it with playground ${kind}`,
+    to: "dispatcher",
+  })
+
+  test("with no live optimizer row, the first beat tells the dispatcher once and the next tells no one; after the seat is live and down again, the next beat tells it again", async () => {
+    const ops = scratch()
+    rosterAt(ops, [{ ...OPTIMIZER, status: "ended" }])
+    const first = fake(ops, at(14, 7))
+    await run(first.ctx)
+    expect(first.sent).toEqual([downLine("optimizer", at(14, 7), 1)])
+    const second = fake(ops, at(16, 7))
+    await run(second.ctx)
+    expect(second.sent).toEqual([])
+    rosterAt(ops, [OPTIMIZER])
+    const live = fake(ops, at(18, 7))
+    await run(live.ctx)
+    expect(live.sent).toEqual([{ text: "optimizer tick", to: "optimizer" }])
+    rosterAt(ops, [{ ...OPTIMIZER, status: "ended" }])
+    const again = fake(ops, at(20, 7))
+    await run(again.ctx)
+    expect(again.sent).toEqual([downLine("optimizer", at(20, 7), 1)])
+  })
+
+  test("a roster that does not read mid-outage sends the line as before and keeps the outage, so the dispatcher is not told again", async () => {
+    const ops = scratch()
+    rosterAt(ops, [{ ...OPTIMIZER, status: "ended" }])
+    await run(fake(ops, at(14, 7)).ctx)
+    writeFileSync(join(ops, "..", "roster.json"), "{ not json")
+    const unread = fake(ops, at(16, 7))
+    await run(unread.ctx)
+    expect(unread.sent).toEqual([{ text: "optimizer tick", to: "optimizer" }])
+    rosterAt(ops, [{ ...OPTIMIZER, status: "ended" }])
+    const after = fake(ops, at(18, 7))
+    await run(after.ctx)
+    expect(after.sent).toEqual([])
+  })
+
+  test("a dispatcher line that fails goes at the next beat, counting each beat missed", async () => {
+    const ops = scratch()
+    rosterAt(ops, [])
+    await run(fake(ops, at(14, 7), {}, ["no live session"]).ctx)
+    const next = fake(ops, at(16, 7))
+    await run(next.ctx)
+    expect(next.sent).toEqual([downLine("optimizer", at(14, 7), 2)])
+  })
+
+  test("a beat's line to any other seat takes the same check: a down planner's goes nowhere and tells the dispatcher once, a live one's goes", async () => {
+    const ops = scratch()
+    const PLANNER = { kind: "planner", name: "k3v9q2-planner", status: "ended" }
+    rosterAt(ops, [PLANNER])
+    const toPlanner = {
+      cron: "* * * * *",
+      name: "to-planner",
+      run: async (ctx: Context) => {
+        await ctx.send("planner", "first")
+        await ctx.send("planner", "second")
+      },
+      to: "planner",
+    }
+    const down = fake(ops, at(14, 7))
+    await run(down.ctx, [toPlanner])
+    expect(down.sent).toEqual([downLine("planner", at(14, 7), 1)])
+    rosterAt(ops, [{ ...PLANNER, status: "working" }])
+    const live = fake(ops, at(14, 8))
+    await run(live.ctx, [toPlanner])
+    expect(live.sent).toEqual([
+      { text: "first", to: "planner" },
+      { text: "second", to: "planner" },
+    ])
+  })
+})
+
+// a lead's sweep stopped and went unseen for about 11 days (#3199)
+describe("a lead's stale sweep, in the tick", () => {
+  const BUILDER = { kind: "builder", name: "k3v9q2-builder", status: "working" }
+  const quiet = { ...QUIET_LOAD, "week-marks.py": "acme@example.com: week 40%" }
+  // the lead's sweep cursor, last written minutes before now
+  const sweptAt = (ops: string, lead: string, now: Date, minutes: number) => {
+    const file = join(ops, "..", "sweep", `${lead}.json`)
+    mkdirSync(dirname(file), { recursive: true })
+    writeFileSync(file, "{}")
+    const when = new Date(now.getTime() - minutes * 60_000)
+    utimesSync(file, when, when)
+    return when
+  }
+  const line = (when: Date) =>
+    `your sweep has not run since ${isoAt(when)}; re-create it by SESSIONS.md Keep the sweep running`
+
+  test("46 minutes old tells the lead, 76 the dispatcher, later ticks no one, and a fresh write then a new gap tells the lead again", async () => {
+    const ops = scratch()
+    rosterAt(ops, [BUILDER])
+    const now = at(13, 18)
+    const when = sweptAt(ops, BUILDER.name, now, 46)
+    const first = fake(ops, now, quiet)
+    await beat("tick").run(first.ctx)
+    expect(first.sent).toEqual([{ text: line(when), to: BUILDER.name }])
+    const later = new Date(now.getTime() + 30 * 60_000)
+    const second = fake(ops, later, quiet)
+    await beat("tick").run(second.ctx)
+    expect(second.sent).toEqual([{ text: line(when), to: "dispatcher" }])
+    const third = fake(ops, new Date(later.getTime() + 14 * 60_000), quiet)
+    await beat("tick").run(third.ctx)
+    expect(third.sent).toEqual([])
+    const fresh = new Date(later.getTime() + 30 * 60_000)
+    sweptAt(ops, BUILDER.name, fresh, 0)
+    const written = fake(ops, fresh, quiet)
+    await beat("tick").run(written.ctx)
+    expect(written.sent).toEqual([])
+    const gap = new Date(fresh.getTime() + 46 * 60_000)
+    const fourth = fake(ops, gap, quiet)
+    await beat("tick").run(fourth.ctx)
+    expect(fourth.sent).toEqual([{ text: line(fresh), to: BUILDER.name }])
+  })
+
+  test("Ops' stale sweep says nothing while its sweep hold stands, since Ops paused it on purpose", async () => {
+    const ops = scratch()
+    const OPS = { kind: "ops", name: "k3v9q2-ops", status: "working" }
+    rosterAt(ops, [OPS])
+    const now = at(13, 18)
+    writeFileSync(join(ops, "sweep-hold-until"), isoAt(new Date(now.getTime() + 3 * 3_600_000)))
+    sweptAt(ops, OPS.name, now, 46)
+    const first = fake(ops, now, quiet)
+    await beat("tick").run(first.ctx)
+    expect(first.sent).toEqual([])
+    const later = fake(ops, new Date(now.getTime() + 30 * 60_000), quiet)
+    await beat("tick").run(later.ctx)
+    expect(later.sent).toEqual([])
+  })
+
+  test("a lead whose file is fresh, or whose row is not live, hears nothing", async () => {
+    const ops = scratch()
+    const now = at(13, 18)
+    rosterAt(ops, [BUILDER, { kind: "ops", name: "k3v9q2-ops", status: "ended" }])
+    sweptAt(ops, BUILDER.name, now, 10)
+    sweptAt(ops, "k3v9q2-ops", now, 120)
+    const { ctx, sent } = fake(ops, now, quiet)
+    await beat("tick").run(ctx)
+    expect(sent).toEqual([])
+  })
+})
+
+// the ship PR from canary into main sat about 22 hours green as a draft, and nothing told Ops it was due (#3203)
+describe("a due ship PR, in the tick", () => {
+  const lockRoot = mkdtempSync(join(tmpdir(), "ops-tick-lock-"))
+  const was = process.env.PLAYGROUND_MERGE_LOCK_DIR
+  beforeAll(() => {
+    process.env.PLAYGROUND_MERGE_LOCK_DIR = lockRoot
+  })
+  afterAll(() => {
+    if (was === undefined) delete process.env.PLAYGROUND_MERGE_LOCK_DIR
+    else process.env.PLAYGROUND_MERGE_LOCK_DIR = was
+    rmSync(lockRoot, { force: true, recursive: true })
+  })
+  const quiet = { ...QUIET_LOAD, "week-marks.py": "acme@example.com: week 40%" }
+  const hoursBefore = (now: Date, hours: number) =>
+    isoAt(new Date(now.getTime() - hours * 3_600_000))
+  // the GitHub reads the tick makes: the ship PR, its head's checks, the last ship into main and canary's commits since it
+  const github = (
+    now: Date,
+    {
+      pr = 3131,
+      subjects = ["feat(PG-1): a", "fix(PG-2): b", "fix(PG-3): c"] as readonly string[],
+      firstHoursAgo = 1,
+      test = "success" as string | null,
+    } = {},
+  ) => ({
+    ...quiet,
+    "remote get-url": "git@github.com:acme/playground.git\n",
+    "state=open": JSON.stringify([
+      { head: { ref: "feature", sha: "f00" }, number: 7 },
+      { head: { ref: "canary", sha: "c0ffee" }, number: pr },
+    ]),
+    "commits/c0ffee/check-runs": JSON.stringify({
+      check_runs: [
+        { conclusion: "failure", id: 1, name: "test" },
+        { conclusion: "success", id: 2, name: "Audit, Lint, and Build" },
+        { conclusion: test, id: 3, name: "test" },
+      ],
+    }),
+    "state=closed": JSON.stringify([
+      { merged_at: null, number: 3120 },
+      { merged_at: hoursBefore(now, 30), number: 3090 },
+      { merged_at: hoursBefore(now, 20), number: 3100 },
+    ]),
+    "commits?sha=canary": JSON.stringify(
+      subjects.map((subject, i) => ({
+        commit: {
+          committer: { date: hoursBefore(now, firstHoursAgo - i * 0.1) },
+          message: `${subject} (#${4000 + i})\n\nbody`,
+        },
+      })),
+    ),
+  })
+  const ops3 = (pr = 3131) =>
+    `#${pr} is due to ship: 3 user-facing merges have landed since the last ship (#3100); ship it by the release skill`
+
+  test("a green ship PR with release.merges user-facing merges since the last ship tells Ops once", async () => {
+    const ops = scratch()
+    const now = at(13, 18)
+    const first = fake(ops, now, github(now))
+    await beat("tick").run(first.ctx)
+    expect(first.sent).toEqual([{ text: ops3(), to: "ops" }])
+    const second = fake(ops, new Date(now.getTime() + 15 * 60_000), github(now))
+    await beat("tick").run(second.ctx)
+    expect(second.sent).toEqual([])
+  })
+
+  test("a green ship PR with release.hours of merging since the first merge after the last ship tells Ops", async () => {
+    const ops = scratch()
+    const now = at(13, 18)
+    const subjects = ["fix(PG-1): a", "chore(PG-2): b", 'revert: "feat(PG-3): c"', "docs(PG-4): d"]
+    const run = fake(ops, now, github(now, { firstHoursAgo: 4.5, subjects }))
+    await beat("tick").run(run.ctx)
+    expect(run.sent).toEqual([
+      {
+        text: "#3131 is due to ship: 4 hours of merging have passed since the last ship (#3100); ship it by the release skill",
+        to: "ops",
+      },
+    ])
+  })
+
+  test.each([
+    ["a red required check", { test: "failure" }],
+    ["a required check still running", { test: null }],
+    [
+      "two user-facing merges and a revert of a third in under release.hours",
+      { subjects: ["feat(PG-1): a", "fix(PG-2): b", 'revert: "feat(PG-3): c"'] },
+    ],
+    ["no merge since the last ship", { subjects: [] }],
+  ] as const)("%s tells no one", async (_case, options) => {
+    const ops = scratch()
+    const now = at(13, 18)
+    const run = fake(ops, now, github(now, options))
+    await beat("tick").run(run.ctx)
+    expect(run.sent).toEqual([])
+  })
+
+  test("while the gh sign-in probe reads failed, the tick reads no gh for the ship PR and tells no one", async () => {
+    const ops = scratch()
+    const now = at(13, 18)
+    mkdirSync(join(ops, "tick"), { recursive: true })
+    writeFileSync(
+      join(ops, "tick", "gh-auth.json"),
+      JSON.stringify({
+        at: isoAt(new Date(now.getTime() - 60_000)),
+        ok: false,
+        reason: "gh token invalid",
+      }),
+    )
+    const run = fake(ops, now, github(now))
+    await beat("tick").run(run.ctx)
+    expect(run.sent).toEqual([])
+    expect(run.runs.filter((argv) => argv[0] === "gh")).toEqual([])
+  })
+
+  test("a held merge lock tells no one until it goes", async () => {
+    const ops = scratch()
+    const now = at(13, 18)
+    mkdirSync(join(lockRoot, "merge.lock"))
+    try {
+      const held = fake(ops, now, github(now))
+      await beat("tick").run(held.ctx)
+      expect(held.sent).toEqual([])
+    } finally {
+      rmSync(join(lockRoot, "merge.lock"), { force: true, recursive: true })
+    }
+    const freed = fake(ops, new Date(now.getTime() + 15 * 60_000), github(now))
+    await beat("tick").run(freed.ctx)
+    expect(freed.sent).toEqual([{ text: ops3(), to: "ops" }])
+  })
+
+  test("still open an hour after the Ops line tells the dispatcher once, and a new ship PR starts fresh", async () => {
+    const ops = scratch()
+    const now = at(13, 18)
+    const tick = async (minutes: number, pr = 3131) => {
+      const run = fake(ops, new Date(now.getTime() + minutes * 60_000), github(now, { pr }))
+      await beat("tick").run(run.ctx)
+      return run.sent
+    }
+    expect(await tick(0)).toEqual([{ text: ops3(), to: "ops" }])
+    expect(await tick(30)).toEqual([])
+    expect(await tick(60)).toEqual([
+      {
+        text: `#3131 is still open an hour after Ops was told it is due to ship (${isoAt(now)})`,
+        to: "dispatcher",
+      },
+    ])
+    expect(await tick(75)).toEqual([])
+    expect(await tick(180)).toEqual([])
+    expect(await tick(195, 3140)).toEqual([{ text: ops3(3140), to: "ops" }])
   })
 })
 
@@ -1179,6 +1366,110 @@ describe("cycle", () => {
     await Promise.all(cycle({ ...ctx, now: new Date(at(13, 5).getTime() + 20_000) }, state, beats))
     expect(ran).toEqual(["five"])
     expect(resultOf(state)).toBe("broken: no file")
+  })
+})
+
+describe("a daily beat missed while the job was down or the Mac slept (#3119)", () => {
+  const minuteIso = (at: Date) => `${at.toISOString().slice(0, 16)}:00Z`
+  const yesterday = (hour: number, minute: number) => new Date(2026, 9, 18, hour, minute, 0)
+  const setup = (kept?: Record<string, string>) => {
+    const path = join(scratch(), "last-run", "ops-tick.json")
+    if (kept) {
+      mkdirSync(dirname(path), { recursive: true })
+      writeFileSync(path, JSON.stringify(kept))
+    }
+    const ran: string[] = []
+    const logged: string[] = []
+    const beats = [
+      { cron: "0 3 * * *", name: "daily", run: async () => void ran.push("daily"), to: "x" },
+      { cron: "4-59/10 * * * *", name: "often", run: async () => void ran.push("often"), to: "x" },
+    ]
+    const tick = async (state: ReturnType<typeof runner>, now: Date) => {
+      const { ctx } = fake(dirname(dirname(path)), now)
+      await Promise.all(cycle(ctx, state, beats))
+    }
+    const fresh = () => runner({ log: (line: string) => void logged.push(line), path })
+    return { fresh, logged, path, ran, tick }
+  }
+
+  test("a beat whose last run is older than its last due minute runs on the first tick, once, with one line naming the minute it missed", async () => {
+    const { fresh, logged, path, ran, tick } = setup({ daily: minuteIso(yesterday(3, 0)) })
+    const state = fresh()
+    await tick(state, at(9, 31))
+    await tick(state, new Date(at(9, 31).getTime() + 20_000))
+    await tick(state, at(9, 32))
+    expect(ran).toEqual(["daily"])
+    expect(logged).toEqual([
+      `daily catches up the run it missed at ${minuteIso(at(3, 0)).slice(0, 16)}Z`,
+    ])
+    expect(JSON.parse(readFileSync(path, "utf8"))).toEqual({ daily: minuteIso(at(9, 31)) })
+  })
+
+  test("a beat that ran in its own minute does not run again", async () => {
+    const { fresh, logged, ran, tick } = setup()
+    const state = fresh()
+    await tick(state, at(3, 0))
+    await tick(state, new Date(at(3, 0).getTime() + 20_000))
+    await tick(state, at(3, 1))
+    await tick(state, at(9, 31))
+    expect(ran).toEqual(["daily"])
+    expect(logged).toEqual([])
+  })
+
+  test("the kept last run survives a new Runner, so a restart after a clean run catches nothing up", async () => {
+    const { fresh, logged, path, ran, tick } = setup()
+    await tick(fresh(), at(3, 0))
+    expect(JSON.parse(readFileSync(path, "utf8"))).toEqual({ daily: minuteIso(at(3, 0)) })
+    await tick(fresh(), at(9, 31))
+    expect(ran).toEqual(["daily"])
+    expect(logged).toEqual([])
+  })
+
+  test("three daily beats starting in one tick are all kept, so a restart runs none of them again", async () => {
+    const names = ["first", "second", "third"]
+    for (let round = 0; round < 20; round++) {
+      const path = join(scratch(), "last-run", "ops-tick.json")
+      const ran: string[] = []
+      const beats = names.map((name) => ({
+        cron: "0 3 * * *",
+        name,
+        run: async () => void ran.push(name),
+        to: "x",
+      }))
+      const { ctx } = fake(dirname(dirname(path)), at(3, 0))
+      await Promise.all(cycle(ctx, runner({ log: () => {}, path }), beats))
+      const again = fake(dirname(dirname(path)), at(9, 31))
+      await Promise.all(cycle(again.ctx, runner({ log: () => {}, path }), beats))
+      expect(JSON.parse(readFileSync(path, "utf8"))).toEqual(
+        Object.fromEntries(names.map((name) => [name, minuteIso(at(3, 0))])),
+      )
+      expect(ran).toEqual(names)
+    }
+  })
+
+  test("a beat due more often than daily never catches up, however old its kept run", async () => {
+    const { fresh, ran, tick } = setup({ often: minuteIso(yesterday(3, 0)) })
+    await tick(fresh(), at(9, 31))
+    expect(ran).toEqual([])
+  })
+
+  test("with no kept run, a start runs nothing and writes nothing", async () => {
+    const { fresh, path, ran, tick } = setup()
+    await tick(fresh(), at(9, 31))
+    expect(ran).toEqual([])
+    expect(existsSync(path)).toBe(false)
+  })
+
+  test("a caught-up optimizer-daily runs the beat's own run, so it sends the due run's line to the same place, through the same outbox", async () => {
+    const path = join(scratch(), "last-run", "ops-tick.json")
+    mkdirSync(dirname(path), { recursive: true })
+    writeFileSync(
+      path,
+      JSON.stringify({ "optimizer-daily": minuteIso(new Date(2026, 9, 17, 21, 13, 0)) }),
+    )
+    const { ctx, sent } = fake(dirname(dirname(path)), at(9, 31))
+    await Promise.all(cycle(ctx, runner({ log: () => {}, path }), [beat("optimizer-daily")]))
+    expect(sent).toEqual([{ text: "optimizer daily", to: "optimizer" }])
   })
 })
 
@@ -2118,6 +2409,7 @@ describe("the focus card", () => {
       writeFileSync(
         join(ops, "..", "focus.json"),
         JSON.stringify({
+          by: "shell",
           reason: "a timed demo",
           session: "worker-f",
           since: "2026-10-19T08:00:00.000Z",
@@ -2151,6 +2443,7 @@ describe("the focus card", () => {
     writeFileSync(
       join(ops, "..", "focus.json"),
       JSON.stringify({
+        by: "shell",
         reason: "a timed demo",
         session: "worker-f",
         since: "2026-10-19T08:00:00.000Z",
@@ -2168,6 +2461,7 @@ describe("the focus card", () => {
       "/repo",
       "ask",
       "open",
+      "--awake",
       "--since",
       "2026-10-19T08:00:00.000Z",
       "--until",
@@ -2194,12 +2488,53 @@ describe("the focus card", () => {
         "--by",
         OLD.ops,
         "--note",
-        "Everything that came in while focus stood is answered",
+        "Everything that came in while focus stood is answered or put away",
       ],
     ])
     const after = fake(ops, new Date("2026-10-19T09:15:00.000Z"))
     await beat("focus-card").run(after.ctx)
     expect(after.runs).toEqual([])
+  })
+
+  // PG-3174: an item the owner archived or put off with Later still printed in ask open, so the card never resolved while one stood in its window
+  test("resolves once the only items left in its window are archived or put off, and stays while one there is awake (PG-3174)", async () => {
+    const ops = scratch()
+    writeFileSync(
+      join(ops, "..", "roster.json"),
+      JSON.stringify({ agents: [{ kind: "ops", name: OLD.ops, role: "manager" }] }),
+    )
+    writeFileSync(
+      join(ops, "..", "focus.json"),
+      JSON.stringify({
+        by: "shell",
+        reason: "a timed demo",
+        session: "worker-f",
+        since: "2026-10-19T08:00:00.000Z",
+        until: "2026-10-19T09:00:00.000Z",
+      }),
+    )
+    await beat("focus-card").run(fake(ops, new Date("2026-10-19T09:00:30.000Z"), ASKED).ctx)
+    // plain ask open still prints the put-away items, with their view; --awake prints only an awake one
+    const putAway =
+      "#i602 decision from worker-q · Archive the made-up note? · archived 2026-10-19T08:30:00.000Z\n#i603 decision from worker-q · Snooze the made-up check? · later until 2026-10-20T08:00:00.000Z\n"
+    const awake = fake(ops, new Date("2026-10-19T09:05:00.000Z"), {
+      "ask open --awake": "#i604 decision from worker-q · Ship the made-up fix?\n",
+      "ask open": `${putAway}#i604 decision from worker-q · Ship the made-up fix?\n`,
+    })
+    await beat("focus-card").run(awake.ctx)
+    expect(awake.runs.map((argv) => argv.slice(5, 8))).toEqual([["ask", "open", "--awake"]])
+    const putAwayOnly = fake(ops, new Date("2026-10-19T09:10:00.000Z"), {
+      "ask open --awake": "",
+      "ask open": putAway,
+    })
+    await beat("focus-card").run(putAwayOnly.ctx)
+    expect(putAwayOnly.runs.map((argv) => argv.slice(5, 7))).toEqual([
+      ["ask", "open"],
+      ["ask", "resolve"],
+    ])
+    expect(putAwayOnly.runs[1]!.at(-1)).toBe(
+      "Everything that came in while focus stood is answered or put away",
+    )
   })
 
   // PG-1349 round 1: a kept card that had resolved stayed after a later card failed, and every beat after threw on it, so no new card posted
@@ -2213,6 +2548,7 @@ describe("the focus card", () => {
     writeFileSync(
       join(ops, "..", "focus.json"),
       JSON.stringify({
+        by: "shell",
         reason: "a timed demo",
         session: "worker-f",
         since: "2026-10-19T08:00:00.000Z",
@@ -2241,6 +2577,7 @@ describe("the focus card", () => {
     writeFileSync(
       join(ops, "..", "focus.json"),
       JSON.stringify({
+        by: "shell",
         reason: "r",
         session: "worker-f",
         since: "2026-10-19T08:00:00.000Z",
@@ -2253,6 +2590,55 @@ describe("the focus card", () => {
     await expect(beat("focus-card").run(failing.ctx)).rejects.toThrow(
       "bun run ask new: ask: refused",
     )
+    expect(existsSync(join(ops, "..", "focus.json"))).toBe(true)
+  })
+
+  // PG-3483: a focus a lead turned on is an infra notice, so its card goes to the dispatcher and the owner's Inbox gets none
+  test.each([
+    { by: "ops", record: "a lead's" },
+    { by: undefined, record: "an older record's, with no by," },
+  ])("$record card goes to the dispatcher, with no Inbox item and none kept", async ({ by }) => {
+    const ops = scratch()
+    writeFileSync(
+      join(ops, "..", "focus.json"),
+      JSON.stringify({
+        by,
+        reason: "a timed demo",
+        session: "worker-f",
+        since: "2026-10-19T08:00:00.000Z",
+        until: "2026-10-19T09:00:00.000Z",
+      }),
+    )
+    const ended = fake(ops, new Date("2026-10-19T09:00:30.000Z"), ASKED)
+    await beat("focus-card").run(ended.ctx)
+    expect(ended.runs).toEqual([])
+    expect(ended.sent).toEqual([
+      {
+        text: "Focus for worker-f ended: 0 runs queued while it stood, 0m0s in all\nFocus was for: a timed demo\nMeasured from run-slot.runs.log.\nWhat came into the Inbox while it stood counts again.",
+        to: "dispatcher",
+      },
+    ])
+    expect(existsSync(join(ops, "tick", "focus-cards.json"))).toBe(false)
+    await beat("focus-card").run(ended.ctx)
+    expect(ended.sent).toHaveLength(1)
+  })
+
+  test("a lead's card that does not reach the dispatcher throws and leaves focus.json for the next beat", async () => {
+    const ops = scratch()
+    writeFileSync(
+      join(ops, "..", "focus.json"),
+      JSON.stringify({
+        by: "ops",
+        reason: "r",
+        session: "worker-f",
+        since: "2026-10-19T08:00:00.000Z",
+        until: "2026-10-19T09:00:00.000Z",
+      }),
+    )
+    const failing = fake(ops, new Date("2026-10-19T09:01:00.000Z"))
+    await expect(
+      beat("focus-card").run({ ...failing.ctx, send: async () => false }),
+    ).rejects.toThrow("the focus card did not reach the dispatcher")
     expect(existsSync(join(ops, "..", "focus.json"))).toBe(true)
   })
 })
@@ -2423,18 +2809,30 @@ describe("gh-auth", () => {
   const failing = (store: string) =>
     `echo "github.com" >&2; echo "  X Failed to log in to github.com account ${ME} (${store})" >&2; echo "  - The token in ${store} is invalid." >&2; exit 1`
   const PASSING = `echo "  ✓ Logged in to github.com account ${ME} (keyring)"; exit 0`
+  // gh auth status's lines when its read of GitHub fails, as measured: gh says the token is invalid for any failure, and its Error line names why
+  const failingWith = (store: string, error: string) =>
+    `echo "  X Failed to log in to github.com account ${ME} (${store})" >&2; echo "  - The token in ${store} is invalid." >&2; echo '  - Error: ${error}' >&2; exit 1`
   const HANGING = "exec sleep 30"
+  // loginctl's sessions: the owner signed in at the desktop, or only the greeter on the seat
+  const SEATED = { loginctl: JSON.stringify([{ seat: "seat0", user: ME }]) }
+  const GREETER = {
+    loginctl: JSON.stringify([
+      { seat: "seat0", user: "gdm" },
+      { seat: null, user: ME },
+    ]),
+  }
 
   const kernAt = (date: Date) =>
     `{ sec = ${Math.floor(date.getTime() / 1000)}, usec = 0 } Sat Nov 14 05:25:54 2026\n`
 
-  // One beat run against a gh whose script is body, the machine up since boot; gh's calls are counted, and every other run answers by answers.
+  // One beat run against a gh whose script is body, the machine up since boot; gh's calls are counted, a command in missing throws as Bun.spawn does for a binary not on PATH, and every other run answers by answers.
   const probe = async (
     ops: string,
     now: Date,
     body: string,
     answers: Answers = {},
     boot = DAY_AGO,
+    missing: string[] = [],
   ) => {
     writeFileSync(join(bin, "gh"), `#!/bin/sh\n${body}\n`)
     chmodSync(join(bin, "gh"), 0o755)
@@ -2442,6 +2840,7 @@ describe("gh-auth", () => {
     const others = made.ctx.run
     let calls = 0
     made.ctx.run = async (argv, timeoutMs, stdin) => {
+      if (missing.includes(argv[0]!)) throw new Error(`Executable not found in $PATH: "${argv[0]}"`)
       if (argv[0] !== "gh") return others(argv, timeoutMs, stdin)
       calls++
       const proc = Bun.spawn(argv, {
@@ -2489,7 +2888,7 @@ describe("gh-auth", () => {
     expect(hung.inputs).toEqual([])
     expect(result(ops)).toMatchObject({ id: ID, ok: false, reason: GH_HANGS })
 
-    const passed = await probe(ops, at(10, 2), PASSING)
+    const passed = await probe(ops, at(10, 2), PASSING, SEATED)
     expect(waiter(ops)).toEqual([
       `gh cannot read GitHub: ${TOKEN_INVALID}`,
       "gh reads GitHub again",
@@ -2539,5 +2938,151 @@ describe("gh-auth", () => {
       await probe(ops, at(10, 0), failing(store), answers)
       expect([store, result(ops).reason]).toEqual([store, reason])
     }
+  })
+
+  // gh-auth keyring leak: each gh start against a locked keyring with no desktop leaks fds in the keyring daemon, so the beat waits for a desktop, a boot or 6 hours
+
+  test("a locked keyring with no desktop starts no gh, and keeps gh-auth.json fresh with its alert", async () => {
+    const ops = scratch()
+    await probe(ops, at(10, 0), failing("default"), GREETER)
+    expect(result(ops)).toMatchObject({ id: ID, ok: false, reason: KEYRING_LOCKED })
+    const skipped = await probe(ops, at(10, 1), failing("default"), GREETER)
+    expect(skipped.calls).toBe(0)
+    expect(result(ops)).toMatchObject({
+      at: at(10, 1).toISOString(),
+      by: OLD.ops,
+      id: ID,
+      ok: false,
+    })
+    expect(result(ops).reason).toContain(KEYRING_LOCKED)
+    expect(result(ops).reason).toContain("no desktop")
+    expect(skipped.inputs).toEqual([])
+    expect(waiter(ops)).toHaveLength(1)
+    const hung = scratch()
+    mkdirSync(join(hung, "tick"), { recursive: true })
+    writeFileSync(
+      join(hung, "tick", "gh-auth.json"),
+      JSON.stringify({ at: at(10, 0).toISOString(), ok: false, reason: GH_HANGS }),
+    )
+    expect((await probe(hung, at(10, 1), HANGING, GREETER)).calls).toBe(0)
+  })
+
+  test("a locked keyring is probed at once when the desktop comes up", async () => {
+    const ops = scratch()
+    await probe(ops, at(10, 0), failing("default"), GREETER)
+    expect((await probe(ops, at(10, 1), PASSING, SEATED)).calls).toBe(1)
+    expect(result(ops)).toEqual({ at: at(10, 1).toISOString(), ok: true })
+  })
+
+  test("with no desktop, a locked keyring is probed again 6 hours after its last probe", async () => {
+    const ops = scratch()
+    await probe(ops, at(10, 0), failing("default"), GREETER)
+    await probe(ops, at(10, 1), failing("default"), GREETER)
+    expect((await probe(ops, at(15, 59), failing("default"), GREETER)).calls).toBe(0)
+    expect((await probe(ops, at(16, 0), failing("default"), GREETER)).calls).toBe(1)
+  })
+
+  test("a locked keyring is probed on the first beat after a boot", async () => {
+    const ops = scratch()
+    await probe(ops, at(10, 0), failing("default"), GREETER)
+    const boot = new Date(2026, 9, 19, 10, 30)
+    expect((await probe(ops, at(10, 31), failing("default"), GREETER, boot)).calls).toBe(1)
+  })
+
+  test("a gh that keeps its token outside the keyring is probed every beat while it fails", async () => {
+    const ops = scratch()
+    const calls: number[] = []
+    for (const minute of [0, 1, 2])
+      calls.push(
+        (await probe(ops, at(10, minute), failing("/home/me/.config/gh/hosts.yml"), GREETER)).calls,
+      )
+    expect(calls).toEqual([1, 1, 1])
+    expect(result(ops).reason).toBe(TOKEN_INVALID)
+  })
+
+  test("a gh that cannot reach GitHub names the network, desktop or none, and a refused token still names the token (#3344)", async () => {
+    const seated = JSON.stringify([{ seat: "seat0", user: ME }])
+    const cases: [string, string, Answers, string][] = [
+      [
+        "keyring",
+        `Get "https://api.github.com/": proxyconnect tcp: dial tcp 127.0.0.1:9: connect: connection refused`,
+        {},
+        GH_OFFLINE,
+      ],
+      [
+        "keyring",
+        `Get "https://api.github.com/": dial tcp: lookup api.github.com: no such host`,
+        { loginctl: seated },
+        GH_OFFLINE,
+      ],
+      [
+        "GH_TOKEN",
+        `non-200 OK status code: 401 Unauthorized body: "Bad credentials"`,
+        {},
+        TOKEN_INVALID,
+      ],
+    ]
+    for (const [store, error, answers, reason] of cases) {
+      const ops = scratch()
+      await probe(ops, at(10, 0), failingWith(store, error), answers)
+      expect([error, result(ops).reason]).toEqual([error, reason])
+    }
+  })
+
+  // the network check stays off the REST API, whose 60 token-free calls an hour every other token-free read on the machine shares (#3777)
+  test("a gh that hangs for 30 beats with the desktop up names no api.github.com in any argv", async () => {
+    const ops = scratch()
+    const named: string[][] = []
+    for (let beat = 0; beat < 30; beat++) {
+      const made = fake(ops, new Date(at(10, 0).getTime() + beat * 60_000), {
+        ...ASKED,
+        "kern.boottime": kernAt(DAY_AGO),
+        ...SEATED,
+        curl: { code: 0 },
+      })
+      const others = made.ctx.run
+      made.ctx.run = async (argv, timeoutMs, stdin) => {
+        if (argv[0] !== "gh") return others(argv, timeoutMs, stdin)
+        await Bun.sleep((timeoutMs ?? 0) + 5)
+        return { code: 1, out: "" }
+      }
+      await ghAuth(20)(made.ctx)
+      named.push(
+        ...made.runs.filter((argv) => argv.some((word) => word.includes("api.github.com"))),
+      )
+    }
+    expect(result(ops).reason).toBe(GH_HANGS)
+    expect(named).toEqual([])
+  })
+
+  test("a gh that hangs names the network when GitHub gives no answer, and the keyring when it answers or no curl runs (#3349)", async () => {
+    // curl's exits as measured: a proxy that never replies, a refused one, and one that reads; then 127, a shell's exit for a command it cannot find
+    const cases: [string, Answers, string][] = [
+      [
+        "no answer",
+        { curl: { code: 28, err: "curl: (28) Connection timed out after 5058 milliseconds\n" } },
+        GH_OFFLINE,
+      ],
+      [
+        "refused",
+        { curl: { code: 7, err: "curl: (7) Failed to connect to 127.0.0.1 port 9\n" } },
+        GH_OFFLINE,
+      ],
+      ["answers", { curl: { code: 0 } }, GH_HANGS],
+      ["exit 127", { curl: { code: 127, err: "sh: curl: command not found\n" } }, GH_HANGS],
+    ]
+    for (const [label, answers, reason] of cases) {
+      const ops = scratch()
+      const hung = await probe(ops, at(10, 0), HANGING, answers)
+      expect([label, result(ops).reason]).toEqual([label, reason])
+      expect(hung.runs.filter((argv) => argv[0] === "curl")).toHaveLength(1)
+    }
+    // no curl on PATH: ctx.run spawns with no shell, so the spawn throws (measured) rather than exit 127
+    const bare = scratch()
+    await probe(bare, at(10, 0), HANGING, {}, DAY_AGO, ["curl"])
+    expect(result(bare).reason).toBe(GH_HANGS)
+    const ops = scratch()
+    const failed = await probe(ops, at(10, 0), failing("keyring"), { loginctl: "[]" })
+    expect(failed.runs.filter((argv) => argv[0] === "curl")).toEqual([])
   })
 })

@@ -22,6 +22,8 @@ const LEFTHOOK_BIN = "node_modules/.bin/lefthook"
 const OWN_LEFTHOOK = `bun ${LEFTHOOK_BIN}`
 // what a hook prints in a worktree with no lefthook installed, as AGENTS.md quotes it
 const NO_LEFTHOOK = `error: Script not found "${LEFTHOOK_BIN}"`
+// how every pre-commit test job runs its tests: through commit-slot.ts, so a commit in a worktree runs them under the commit slot
+const SLOTTED_TEST = "bun --no-env-file packages/scripts/src/commit-slot.ts bun run test:file "
 
 // Of the hooks a checkout runs, git writes to stdin only for these. Anywhere else use_stdin reads nothing under git, but a hand-run `lefthook run <hook>` reads the caller's stdin to its end, so from an agent's shell, whose stdin never closes, it hangs.
 const FED_BY_GIT = new Set(["post-rewrite", "pre-push", "reference-transaction"])
@@ -385,6 +387,7 @@ const PUSH_SCRIPTS = {
   "commit-trailer.sh": 'bun --no-env-file packages/scripts/src/commit-trailer.ts --push "$1"',
   "conflict-markers.sh": "bun --no-env-file packages/scripts/src/conflict-markers.ts --push",
   "keeps-canary.sh": "bun --no-env-file packages/scripts/src/pr-merge/prepush.ts",
+  "touched-green.sh": "bun --no-env-file packages/scripts/src/touched-green.ts --push",
 }
 
 type PrePush = {
@@ -891,7 +894,7 @@ test("one pre-commit job runs both whole-tree text tests, beside trace-count", a
   )
   expect(running.map(([name]) => name)).toEqual(["text-tests"])
   const job = running[0]![1]
-  expect(job.run).toStartWith("bun run test:file ")
+  expect(job.run).toStartWith(SLOTTED_TEST)
   for (const file of TREE_TEXT_TESTS) expect(job.run.split(/\s+/)).toContain(file)
   expect(job.priority).toBe(commands["trace-count"]!.priority)
 })
@@ -1149,12 +1152,19 @@ test("the pre-commit rule test runs when the rules change, and a broken pin refu
         },
       }),
     )
-    // JSON is YAML, so the steps go in as lefthook read them
+    // JSON is YAML, so the steps go in as lefthook read them, the rule test's commit-slot.ts pointed at this repo's, which runs it at once outside a worktree
+    const slotted = String(rules!.run).replace(
+      "packages/scripts/src/commit-slot.ts",
+      join(ROOT, "packages/scripts/src/commit-slot.ts"),
+    )
     await Bun.write(
       join(dir, "lefthook.yml"),
       JSON.stringify({
         "pre-commit": {
-          commands: { "agents-rules": rules, build: { ...build, run: "echo build-ran" } },
+          commands: {
+            "agents-rules": { ...rules, run: slotted },
+            build: { ...build, run: "echo build-ran" },
+          },
           piped: config["pre-commit"].piped,
         },
       }),
@@ -1196,14 +1206,10 @@ test("the pre-commit rule test runs when the rules change, and a broken pin refu
 }, 60_000)
 
 // The trace ratchet's test counts the whole tree against counts.json, so it runs in a clone of this repo at its head, with this checkout's installs, and lefthook gets the step as lefthook.yml has it.
-test("the pre-commit trace count refuses a commit that raises a count or holds a key on this machine's list, and a commit of images alone skips it", async () => {
-  const config = Bun.YAML.parse(await Bun.file(join(ROOT, "lefthook.yml")).text()) as {
-    "pre-commit": { commands: Record<string, Record<string, unknown>>; piped?: boolean }
-  }
-  const step = config["pre-commit"].commands["trace-count"]
-  expect(step).toBeDefined()
+// Each full run of the step runs count.test.ts, 15.5 s alone at load5 25 (measured), so each test holds one under its own limit, where four in one test ran past 120 s at load5 55 (#3396).
+describe("the pre-commit trace count", () => {
   const dir = mkdtempSync(join(tmpdir(), "lefthook-trace-"))
-  // a made-up list in a data folder of its own, which the sandbox's scratch home lacks, so only the rows that name it read one
+  // a made-up list in a data folder of its own, which the sandbox's scratch home lacks, so only the test that names it reads one
   const data = mkdtempSync(join(tmpdir(), "lefthook-trace-data-"))
   const run = (argv: string[], env = SCRATCH_ENV) => {
     const result = Bun.spawnSync(argv, { cwd: dir, env, stdin: "ignore" })
@@ -1219,7 +1225,13 @@ test("the pre-commit trace count refuses a commit that raises a count or holds a
     expect(git("clean", "-q", "-fd")).toMatchObject({ code: 0 })
     return { ...hook, skipped: hook.out.includes("trace-count (skip)") }
   }
-  try {
+
+  beforeAll(async () => {
+    const config = Bun.YAML.parse(await Bun.file(join(ROOT, "lefthook.yml")).text()) as {
+      "pre-commit": { commands: Record<string, Record<string, unknown>>; piped?: boolean }
+    }
+    const step = config["pre-commit"].commands["trace-count"]
+    expect(step).toBeDefined()
     const head = Bun.spawnSync(["git", "-C", ROOT, "rev-parse", "HEAD"]).stdout.toString().trim()
     expect(run(["git", "clone", "-q", "--shared", "--no-checkout", ROOT, "."])).toMatchObject({
       code: 0,
@@ -1242,21 +1254,31 @@ test("the pre-commit trace count refuses a commit that raises a count or holds a
       }),
     )
     expect(git("commit", "-q", "--no-verify", "-am", "the step alone")).toMatchObject({ code: 0 })
+  }, 60_000)
+  afterAll(() => {
+    rmSync(dir, { force: true, recursive: true })
+    rmSync(data, { force: true, recursive: true })
+  })
 
-    const fine = await hookWith({ "docs/trace-scratch.md": "A line in plain words.\n" })
-    expect(fine).toMatchObject({ code: 0, skipped: false })
-
-    const raised = await hookWith({ "docs/trace-scratch.md": "Fixed in #4242.\n" })
-    expect(raised.code).not.toBe(0)
-    expect(raised.out).toContain("issueRefs")
-
+  test("passes a commit that raises no count, and a commit of images alone skips it", async () => {
+    expect(await hookWith({ "docs/trace-scratch.md": "A line in plain words.\n" })).toMatchObject({
+      code: 0,
+      skipped: false,
+    })
     expect(await hookWith({ "docs/trace-scratch.png": "not text" })).toMatchObject({
       code: 0,
       skipped: true,
     })
+  }, 120_000)
 
-    // the list step reads the data folder's list: a staged file holding a listed key fails, and another made-up key passes
-    const listed = { ...SCRATCH_ENV, PLAYGROUND_DATA_DIR: data }
+  test("refuses a commit that raises a count", async () => {
+    const raised = await hookWith({ "docs/trace-scratch.md": "Fixed in #4242.\n" })
+    expect(raised.code).not.toBe(0)
+    expect(raised.out).toContain("issueRefs")
+  }, 120_000)
+
+  // the list step reads the data folder's list; that another made-up key passes is count.test.ts's list gate row
+  test("refuses a commit that holds a key on this machine's list", async () => {
     mkdirSync(join(data, "extensions", "hooks"), { recursive: true })
     await Bun.write(
       join(data, "extensions", "hooks", "no-public-leak.json"),
@@ -1264,21 +1286,12 @@ test("the pre-commit trace count refuses a commit that raises a count or holds a
     )
     const held = await hookWith(
       { "docs/trace-scratch.md": `Filed as ${["QZX", "12"].join("-")}.\n` },
-      listed,
+      { ...SCRATCH_ENV, PLAYGROUND_DATA_DIR: data },
     )
     expect(held.code).not.toBe(0)
     expect(held.out).toContain("linearKeys: 1 in the tree")
-    expect(
-      await hookWith(
-        { "docs/trace-scratch.md": `Filed as ${["MADE", "12"].join("-")}.\n` },
-        listed,
-      ),
-    ).toMatchObject({ code: 0, skipped: false })
-  } finally {
-    rmSync(dir, { force: true, recursive: true })
-    rmSync(data, { force: true, recursive: true })
-  }
-}, 120_000)
+  }, 120_000)
+})
 
 // lefthook on this repo's own commit-msg steps, commitlint and its config included, in a scratch repo: a ticket scope in either case passes, a Co-authored-by trailer in any case is dropped from the message with one line saying so, and a body that only mentions it passes as written
 test("commit-msg takes a ticket scope in either case and drops a Co-authored-by trailer in any case", async () => {
@@ -1364,8 +1377,8 @@ test("the pre-commit docs-wrap step covers every docs:wrap file and runs after l
   expect(wrap!.priority as number).toBeGreaterThan(lint!.priority as number)
 })
 
-// the pre-commit build, next build included, goes through commit-slot.ts, which takes the commit slot in a worktree when turbo finds a build task with work to do; env-keys' build of @packages/env stays bare, since it ran 8s after a 829s queue wait (measured); both share one turbo cache outside every checkout
-test("the pre-commit build goes through commit-slot, which slots a build with work to do, env-keys' small build does not, and both share the turbo cache", async () => {
+// the pre-commit build, next build included, and env-keys' build of @packages/env go through commit-slot.ts, which takes the commit slot in a worktree when turbo finds a build task with work to do (PG-3188: on 27 Nov a fresh worktree's bare env build ran outside every slot); both share one turbo cache outside every checkout
+test("the pre-commit build and env-keys' build go through commit-slot, which slots a build with work to do, and both share the turbo cache", async () => {
   const config = Bun.YAML.parse(await Bun.file(join(ROOT, "lefthook.yml")).text()) as {
     "pre-commit": { commands: Record<string, Record<string, unknown>> }
   }
@@ -1373,7 +1386,35 @@ test("the pre-commit build goes through commit-slot, which slots a build with wo
   const CACHE = 'TURBO_CACHE_DIR="${TURBO_CACHE_DIR:-$HOME/.cache/turbo/playground}" '
   const SLOT = "bun --no-env-file packages/scripts/src/commit-slot.ts "
   expect(String(build!.run)).toBe(`${CACHE}${SLOT}bun run build`)
-  expect(String(envKeys!.run)).toStartWith(`${CACHE}bunx turbo run build `)
+  expect(String(envKeys!.run)).toBe(
+    `${CACHE}${SLOT}bunx turbo run build --filter=@packages/env --output-logs=errors-only && bun packages/scripts/src/env-keys.ts POSTGRES_URL`,
+  )
+})
+
+// every pre-commit test run goes through commit-slot.ts as the build does, so a commit in a worktree runs its tests under the commit slot (PG-3433: on 9 Dec the sweep flagged a suite git commit itself had started outside every slot)
+test("every pre-commit job that runs test:file runs it through commit-slot", async () => {
+  const config = Bun.YAML.parse(await Bun.file(join(ROOT, "lefthook.yml")).text()) as {
+    "pre-commit": { commands: Record<string, { run: string }> }
+  }
+  const runs = Object.entries(config["pre-commit"].commands).flatMap(([name, job]) =>
+    job.run
+      .split("&&")
+      .map((part) => part.trim())
+      .filter((part) => part.includes("test:file"))
+      .map((part) => [name, part.startsWith(SLOTTED_TEST) ? "slotted" : part]),
+  )
+  expect(runs.map(([name]) => name)).toEqual(
+    expect.arrayContaining([
+      "agents-rules",
+      "dashboard-map",
+      "native-title",
+      "no-raw-delete",
+      "text-tests",
+      "trace-count",
+      "workflow-runners",
+    ]),
+  )
+  expect(runs.filter(([, state]) => state !== "slotted")).toEqual([])
 })
 
 // lefthook on this repo's own main-checkout step, in scratch repos under a scratch HOME: a commit in the factory's main checkout (where link-skills.sh's run-slot.sh link points) is refused whatever command made it, while one in its worktree, a plain clone of a person's own or a clone beside it goes through
@@ -1525,8 +1566,8 @@ test("pre-commit runs the native-title and dashboard-map tests when a file they 
     "pre-commit": { commands: Record<string, { glob?: string[]; run?: string }>; piped?: boolean }
   }
   const { "dashboard-map": map, "native-title": title } = config["pre-commit"].commands
-  expect(title?.run).toBe("bun run test:file tests/web/next/src/native-title.test.ts")
-  expect(map?.run).toBe("bun run test:file tests/packages/scripts/src/verify/dashboard-map.test.ts")
+  expect(title?.run).toBe(`${SLOTTED_TEST}tests/web/next/src/native-title.test.ts`)
+  expect(map?.run).toBe(`${SLOTTED_TEST}tests/packages/scripts/src/verify/dashboard-map.test.ts`)
   const dir = mkdtempSync(join(tmpdir(), "lefthook-fast-tests-"))
   const run = (argv: string[]) => {
     const result = Bun.spawnSync(argv, { cwd: dir, env: SCRATCH_ENV, stdin: "ignore" })
@@ -1602,12 +1643,10 @@ test("pre-commit runs the no-raw-delete test on any text commit and the workflow
     "text-tests": text,
     "workflow-runners": workflows,
   } = config["pre-commit"].commands
-  expect(del?.run).toBe("bun run test:file tests/no-raw-delete.test.ts")
+  expect(del?.run).toBe(`${SLOTTED_TEST}tests/no-raw-delete.test.ts`)
   expect(del?.glob).toBeUndefined()
   expect(del?.exclude).toEqual(text!.exclude)
-  expect(workflows?.run).toBe(
-    "bun run test:file tests/packages/scripts/src/workflow-runners.test.ts",
-  )
+  expect(workflows?.run).toBe(`${SLOTTED_TEST}tests/packages/scripts/src/workflow-runners.test.ts`)
   expect(workflows?.glob).toEqual([
     ".github/workflows/*",
     "packages/scripts/src/workflow-runners.ts",

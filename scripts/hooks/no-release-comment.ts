@@ -37,6 +37,7 @@ import {
   type Word,
   type Xargs,
 } from "./shell"
+import { heldWord, namings, steadyNames } from "./steady"
 
 type Target = { guarded: boolean; label: string }
 type Spec = { files: string[]; takes: Set<string>; texts: string[] }
@@ -115,7 +116,7 @@ async function gh(
       bodies.push(
         value.value === "-" && !value.unknown
           ? await stdinOf(cmd, env)
-          : await readPath(value, env),
+          : await readPath(env.hold?.(value, cmd, env) ?? value, env),
       )
     } else if (name === "-R" || name === "--repo") repos.push(value)
   }
@@ -258,7 +259,7 @@ const INLINE_QUERY =
   "Write the query and each of its fields in the command itself, not in a variable: gh api graphql -f query='query { viewer { login } }'. For a long one, write it to a file with the Write tool first and pass it by its literal absolute path (-F query=@/abs/query.graphql, -F body=@/abs/body.md)."
 
 const REWORD =
-  'Write "ship" or "publish step" instead, or leave the comment out. For a file or rule whose name holds the word, name it by what it is, such as "the ship rule" or "the comment hook", with its line number; for a patch that holds it, write the patch to a file in your scratchpad, send the PR\'s worker one SendMessage holding its absolute path and, under it, its whole text, since an auto-end moves your scratch folder to the trash, and say in the comment that a patch went to the author, since gh\'s `--attach` uploads only images and video.'
+  'Write "ship" or "publish step" instead, and "latest version" for a package\'s newest version, or leave the comment out. For a file or rule whose name holds the word, name it by what it is, such as "the ship rule" or "the comment hook", with its line number; for a patch that holds it, write the patch to a file in your scratchpad, send the PR\'s worker one SendMessage holding its absolute path and, under it, its whole text, since an auto-end moves your scratch folder to the trash, and say in the comment that a patch went to the author, since gh\'s `--attach` uploads only images and video.'
 
 async function judge(
   what: string,
@@ -369,14 +370,19 @@ async function inspect(
     const command = input?.command
     if (typeof command !== "string" || !candidate(command)) return
     const directory = typeof cwd === "string" ? cwd : undefined
+    const known = knownVariables(command, environment, directory)
+    const lexed = lex(command, known)
+    // a body file named through a variable the line sets to a literal is read as that path
+    const steadyAt = steadyNames(namings(command), lexed.commands)
     const env: Env = {
       cwd: directory,
       files: new Map(),
-      known: knownVariables(command, environment, directory),
+      hold: (word, cmd, here) => heldWord(word, here, steadyAt(cmd)),
+      known,
       process: environment,
       vars: new Map(),
     }
-    return run(lex(command, env.known), env, comment)
+    return run(lexed, env, comment)
   }
   if (typeof tool === "string" && MCP_COMMENT.test(tool)) return mcp(tool, input)
 }

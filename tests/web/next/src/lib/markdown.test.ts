@@ -7,7 +7,11 @@ import {
 } from "../../../../../api/hono/src/lib/apps/previews"
 import { IMAGE_EXTENSIONS } from "../../../../../api/hono/src/lib/dashboard/attachments"
 import {
+  cardLinks,
+  codeLinkParts,
   ownImageSrc,
+  refHrefs,
+  remarkInboxRefs,
   transcriptLink,
   transcriptUrls,
 } from "../../../../../web/next/src/lib/markdown"
@@ -207,5 +211,129 @@ describe("transcriptUrls", () => {
     for (const href of ["javascript:alert(1)", "data:text/html,x", "file:///etc/passwd"]) {
       expect(transform(href, "href", node("a"))).toBeNull()
     }
+  })
+})
+
+describe("cardLinks", () => {
+  test("each one-word label the card links maps to its first href; an image, a label with a space and a code span's ticks do not count", () => {
+    const links = cardLinks(
+      [
+        "```",
+        "#1074  done",
+        "#10740 open",
+        "```",
+        "[#1074](https://github.com/acme/app/pull/1074) [#1074](https://example.com/second)",
+        "[`ABC-12`](https://linear.app/acme/issue/ABC-12) [two words](https://example.com/two)",
+        "![pic](https://example.com/pic.png)",
+      ].join("\n"),
+    )
+    expect([...links]).toEqual([
+      ["#1074", "https://github.com/acme/app/pull/1074"],
+      ["ABC-12", "https://linear.app/acme/issue/ABC-12"],
+    ])
+  })
+})
+
+describe("codeLinkParts", () => {
+  const links = new Map([["#1074", "https://github.com/acme/app/pull/1074"]])
+
+  test("a word the card links becomes a link, and the text around it stays as written", () => {
+    expect(codeLinkParts("| #1074 | merged |", links)).toEqual([
+      "| ",
+      { href: "https://github.com/acme/app/pull/1074", text: "#1074" },
+      " | merged |",
+    ])
+  })
+
+  test("an Inbox ref #iN links to that item", () => {
+    expect(codeLinkParts("see #i42.", links)).toEqual(["see ", { ref: 42, text: "#i42" }, "."])
+  })
+
+  test("a word the card does not link stays plain", () => {
+    expect(codeLinkParts("#1073 open", links)).toEqual(["#1073 open"])
+  })
+
+  test("a line holding an anchor word links that anchor's own texts, multi-word and emoji alike, each row to its own page, over a card-wide link", () => {
+    const pr = (n: number) => `https://github.com/acme/app/pull/${n}`
+    const diffs = (n: number) => `https://diffshub.com/acme/app/pull/${n}`
+    const scoped = new Map([
+      [
+        "#101",
+        new Map([
+          ["fix the export", pr(101)],
+          ["\u{1F7E8}", diffs(101)],
+        ]),
+      ],
+      [
+        "#102",
+        new Map([
+          ["add a flag", pr(102)],
+          ["\u{1F7E8}", diffs(102)],
+          ["#102", pr(102)],
+        ]),
+      ],
+    ])
+    const flat = new Map([["add a flag", "https://example.com/flat"]])
+    expect(codeLinkParts("#101  fix the export  \u{1F7E8}  136", flat, scoped)).toEqual([
+      "#101  ",
+      { href: pr(101), text: "fix the export" },
+      "  ",
+      { href: diffs(101), text: "\u{1F7E8}" },
+      "  136",
+    ])
+    expect(codeLinkParts("#102  add a flag      \u{1F7E8}  12", flat, scoped)).toEqual([
+      { href: pr(102), text: "#102" },
+      "  ",
+      { href: pr(102), text: "add a flag" },
+      "      ",
+      { href: diffs(102), text: "\u{1F7E8}" },
+      "  12",
+    ])
+    // a line with no anchor, or one that only starts like an anchor, links none of the anchors' texts
+    expect(codeLinkParts("#1010 fix the export \u{1F7E8}", new Map(), scoped)).toEqual([
+      "#1010 fix the export \u{1F7E8}",
+    ])
+  })
+
+  test("a black square is a blank, kept as written, with its emoji presentation mark", () => {
+    expect(codeLinkParts("\u2B1B Name  \u2B1B\uFE0F", new Map())).toEqual([
+      { blank: "\u2B1B" },
+      " Name  ",
+      { blank: "\u2B1B\uFE0F" },
+    ])
+  })
+
+  test("a word that only partly matches stays plain", () => {
+    expect(codeLinkParts("#10740 x#1074 #i42a", links)).toEqual(["#10740 x#1074 #i42a"])
+  })
+})
+
+describe("remarkInboxRefs", () => {
+  test("an Inbox ref in a card's text links to its card, while a link's, a code span's, an unknown ref's and a partial match's text stay", () => {
+    const tree = {
+      children: [
+        {
+          children: [
+            { type: "text", value: "see #i42, #i7 and #i420x." },
+            { children: [{ type: "text", value: "#i42" }], type: "link", url: "https://a.test" },
+            { type: "inlineCode", value: "#i42" },
+          ],
+          type: "paragraph",
+        },
+      ],
+      type: "root",
+    }
+    const hrefs = refHrefs(tree.children[0]?.children[0]?.value ?? "", (ref) =>
+      ref === 42 ? "#needs-you-a" : null,
+    )
+    expect(hrefs).toEqual({ "42": "#needs-you-a" })
+    remarkInboxRefs({ hrefs })(tree)
+    expect(tree.children[0]?.children).toEqual([
+      { type: "text", value: "see " },
+      { children: [{ type: "text", value: "#i42" }], type: "link", url: "#needs-you-a" },
+      { type: "text", value: ", #i7 and #i420x." },
+      { children: [{ type: "text", value: "#i42" }], type: "link", url: "https://a.test" },
+      { type: "inlineCode", value: "#i42" },
+    ])
   })
 })

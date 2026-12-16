@@ -156,6 +156,22 @@ describe("no-playground-leak fails closed on its lists", () => {
     ).toBeUndefined()
   })
 
+  test("a broken list still refuses a call naming Linear or Slack with no git, gh or curl", async () => {
+    const dir = await lists("leak-word", {})
+    const data = store("leak-word", { "playground-terms.json": "{}" })
+    const bash = (command: string) =>
+      JSON.stringify({
+        cwd: scratch,
+        hook_event_name: "PreToolUse",
+        tool_input: { command },
+        tool_name: "Bash",
+      })
+    expect(await run(bash("linear issue create --title x"), dir, data)).toContain(
+      "hooks/playground-terms.json",
+    )
+    expect(await run(bash("slack-notify done"), dir, data)).toContain("hooks/playground-terms.json")
+  })
+
   test("a missing list lets a git or gh read run and still refuses a push", async () => {
     const dir = await lists("leak-git-read", {})
     const data = store("leak-git-read", { "slack-cleared.json": JSON.stringify(CLEARED) })

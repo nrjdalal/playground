@@ -84,14 +84,14 @@ test("screenshotName names a route at a viewport, led by the side of the change 
   expect(screenshotName("/dashboard?worker=s-1", at, "after")).toBe(
     "after-dashboard-worker-s-1-1280x800.png",
   )
-  expect(screenshotName("/", { height: 972, width: 1782 }, "after")).toBe("after-home-1782x972.png")
-  expect(screenshotName("/dashboard", { height: 844, width: 390 }, "after", "dark")).toBe(
-    "after-dashboard-390x844-dark.png",
+  expect(screenshotName("/", { height: 768, width: 1366 }, "after")).toBe("after-home-1366x768.png")
+  expect(screenshotName("/dashboard", { height: 896, width: 414 }, "after", "dark")).toBe(
+    "after-dashboard-414x896-dark.png",
   )
 })
 
 test("screenshots cover a phone and both themes", () => {
-  expect(SHOT_VIEWPORTS).toContainEqual({ height: 844, width: 390 })
+  expect(SHOT_VIEWPORTS).toContainEqual({ height: 896, width: 414 })
   expect(SHOT_VIEWPORTS).toContainEqual({ height: 800, width: 1280 })
   expect([...THEMES]).toEqual(["light", "dark"])
 })
@@ -443,6 +443,44 @@ describe("screenshot", () => {
     ])
   })
 
+  // the sign-in wait lands on /dashboard, so a cold compile there fell inside the wait and wedged a cold stack's first run of every check that signs in (#3516, #3526)
+  test("a sign-in warms the page it posts from and the page its wait lands on before it opens either, and the first shot of /dashboard fetches neither again", async () => {
+    const order: string[] = []
+    class Recording extends FakeBrowser {
+      override async run(...args: string[]): Promise<Record<string, unknown>> {
+        if (args[0] === "open") order.push(`open ${args[1]}`)
+        return super.run(...args)
+      }
+    }
+    const browser = new Recording("late")
+    const warm = {
+      done: new Set<string>(),
+      fetch: async (url: string) => {
+        order.push(`fetch ${url}`)
+      },
+    }
+    await browser.signIn(at, warm)
+    expect(order).toEqual([
+      "fetch http://web/robots.txt",
+      "fetch http://web/dashboard",
+      "open http://web/robots.txt",
+    ])
+    await screenshot(
+      browser,
+      at,
+      "/dashboard",
+      SHOT_VIEWPORTS[0]!,
+      "/tmp/shots",
+      "after",
+      "light",
+      warm,
+    )
+    expect(order.filter((line) => line.startsWith("fetch"))).toEqual([
+      "fetch http://web/robots.txt",
+      "fetch http://web/dashboard",
+    ])
+  })
+
   test("a warm-up that fails or hangs still lets the shot go on", async () => {
     const browser = new FakeBrowser("late")
     const warm = {
@@ -613,14 +651,14 @@ describe("screenshot", () => {
 
   test("the sidebar counts as drawn only once a menu of the nav reads ready and none reads loading", () => {
     expect(SIDEBAR_READY[0]).toBe("--fn")
-    expect(sidebarDrawn(1782, [])).toBe(false)
-    expect(sidebarDrawn(1782, ["nav ready", "nav loading"])).toBe(false)
-    expect(sidebarDrawn(1782, ["nav ready"])).toBe(true)
+    expect(sidebarDrawn(1366, [])).toBe(false)
+    expect(sidebarDrawn(1366, ["nav ready", "nav loading"])).toBe(false)
+    expect(sidebarDrawn(1366, ["nav ready"])).toBe(true)
     // the header's dispatcher rows read ready while the nav has not drawn yet
-    expect(sidebarDrawn(1782, ["header ready"])).toBe(false)
-    expect(sidebarDrawn(1782, ["header ready", "nav ready"])).toBe(true)
-    expect(sidebarDrawn(1782, ["header loading", "nav ready"])).toBe(false)
-    expect(sidebarDrawn(390, [])).toBe(true)
+    expect(sidebarDrawn(1366, ["header ready"])).toBe(false)
+    expect(sidebarDrawn(1366, ["header ready", "nav ready"])).toBe(true)
+    expect(sidebarDrawn(1366, ["header loading", "nav ready"])).toBe(false)
+    expect(sidebarDrawn(414, [])).toBe(true)
   })
 })
 
