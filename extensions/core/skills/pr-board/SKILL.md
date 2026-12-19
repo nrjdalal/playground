@@ -15,6 +15,7 @@ Each is a `playground settings` key, set with `playground settings set <key> '<j
 | Key               | Default | Holds                                                                                                                                                |
 | ----------------- | ------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `prBoard.card`    | `""`    | The card's id. Empty, `render.ts` prints the board and edits nothing.                                                                                |
+| `prBoard.hide`    | `[]`    | Repos left off the card, as `owner/name`: their group, rows and merges; `fetch.ts` still reads their PRs.                                            |
 | `prBoard.later`   | `[]`    | PRs listed under 💤 later, as `owner/name#number`.                                                                                                   |
 | `prBoard.never`   | `[]`    | PRs listed under 🚫 do not merge, as `owner/name#number`.                                                                                            |
 | `prBoard.order`   | `[]`    | PRs in the order they should merge, as `owner/name#number`; the live ones sit together as a tree in that order.                                      |
@@ -40,7 +41,7 @@ With `prBoard.card` empty, make the card once, as the session that will keep the
 - Order: the live rows in `prBoard.order` sit together, in that order, at the place of the first of them in the date order. Each repo's group draws its own chain, and an ordered row sits in the chain, not under its stack parent. The first shows its state and what; each later one sits under it as its stacked child, by the Stack line's tree glyphs, ahead of the first's own stack children, and keeps its own state. A later one's own stack children follow it a level deeper, a `│` carrying the line past them to the next. A key listed twice counts once, and once one merges or closes the chain closes up. A 💤 or 🚫 row keeps its group and leaves the order.
 - Size square: 🟩 to 125 · 🟨 to 250 · 🟧 to 500 · 🟥 over 500 code lines, tests and docs left out.
 - The code and updated columns are only as wide as their widest value. Every table line is at most 72 columns, an emoji counting as 2 and a tree glyph as 1; the what column shrinks from 28, to 8 at the least, until every table line fits.
-- Only repos with a PR updated in the last 7 days.
+- Only repos with a PR updated in the last 7 days, and none in `prBoard.hide`.
 - Every author's PR in `prBoard.repos` is listed, and only the gh account's own PRs elsewhere; the canary→main ship PR is hidden.
 - Lean notes: a "Ready on your word" line, its ordered rows first in that order, one short line for each live PR that is not 🟢 and has an ETA in the roster, with that ETA, the last ship, today's merges as links, and a one-line italic legend. No history, hashes or measurements.
 

@@ -10738,6 +10738,11 @@ var prBoardSettings = defineSettings({
     description: "The Inbox card the pr-board skill edits in place with the board; empty, its render prints the board and edits nothing.",
     schema: union([literal(""), uuid2()])
   },
+  "prBoard.hide": {
+    default: [],
+    description: "Repos as owner/name whose group, rows and merges the board's card leaves out; the fetch still reads and tracks their PRs.",
+    schema: array(repo2)
+  },
   "prBoard.later": {
     default: [],
     description: "PRs the board lists under later with \uD83D\uDCA4, as owner/name#number, out of the ready line and the ETA lines.",

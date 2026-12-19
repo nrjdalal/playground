@@ -46,8 +46,8 @@ When the owner asks for a default in a browser build (a setting on from its firs
    Back up the profile's state files to dated copies first.
    Done when the dated backups exist and the preferences are written while the browser is closed.
 3. **Check each.** After the next start, read the preference values back.
-   Then test the feature in a throwaway profile, first seeding any consent the feature waits on, and restarting that profile's browser once where a part it needs loads only at the next start; note each in the report.
-   Done when the values read back as written and the feature works in the throwaway profile, each with its evidence.
+   Then test the feature in a throwaway profile, first seeding the consent the feature's own code reads, found in its source, and restarting that profile's browser once where a part it needs loads only at the next start; note each in the report, the seed with the file and function that read it.
+   Done when the values read back as written, and the feature works in the throwaway profile with its blocking message cleared, which confirms the seed, each with its evidence.
 
 ## Keep the skills learning
 

@@ -2,7 +2,7 @@
 
 `pr-board` keeps one Inbox card, the open-PR board, up to date: a table with one row per open PR, then a few lean notes on what is ready, what lands when, the last ship and today's merges.
 Its defining constraint is that the card changes only when its words do: a refresh that finds the same table and notes edits nothing, so the card shows as updated in the Inbox only when something on it moved.
-The card, the repos it puts first, the later and do-not-merge lists and the merge order come from `prBoard.*` settings, empty by default, so a machine with no card set gets the board printed and no card touched.
+The card, the repos it puts first, the repos it leaves off, the later and do-not-merge lists and the merge order come from `prBoard.*` settings, empty by default, so a machine with no card set gets the board printed and no card touched.
 
 ## When to reach for it
 
@@ -22,7 +22,7 @@ The states are 🟢 ready, 📝 draft, 🟠 in work, 💤 later and 🚫 do not 
 The PRs in the merge order you set sit together in that order, each after the first under it with a tree line, as a stacked PR is, and the chain closes up as each one merges or closes.
 Each repo draws its own chain, and a PR in the merge order sits in the chain, not under the PR it is stacked on.
 The squares are 🟩 to 125 code lines, 🟨 to 250, 🟧 to 500 and 🟥 over 500, with tests and docs left out.
-Only repos with a PR updated in the last 7 days show; in the repos you list first every author's PR is listed, elsewhere your own, and the canary-to-main ship PR stays hidden.
+Only repos with a PR updated in the last 7 days show, and none you hide, whose PRs are still read; in the repos you list first every author's PR is listed, elsewhere your own, and the canary-to-main ship PR stays hidden.
 Each line of the table fits in 72 columns, an emoji counted as two, so the table never wraps on the card.
 The notes keep to one line each: what is ready on your word, the merge order's PRs first in that order, the roster's ETA for each live PR not yet ready, the last ship, today's merges as links, and the legend.
 

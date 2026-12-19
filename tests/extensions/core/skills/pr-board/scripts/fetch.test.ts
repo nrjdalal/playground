@@ -137,3 +137,11 @@ test("rowOf takes a web diff's tester word at the head: a PASS passes, a FAIL ho
   expect(at("PASS")).toMatchObject({ last: "tester PASS", tested: true })
   expect(at("FAIL")).toMatchObject({ last: "tester FAIL", tested: false })
 })
+
+test("fetch reads no prBoard.hide, so a hidden repo's PRs still land in board.json", async () => {
+  const fetch = new URL(
+    "../../../../../../extensions/core/skills/pr-board/scripts/fetch.ts",
+    import.meta.url,
+  )
+  expect(await Bun.file(fetch).text()).not.toContain("prBoard.hide")
+})
