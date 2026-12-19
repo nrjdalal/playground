@@ -20,7 +20,7 @@ export const MIN_LIST_BYTES = 100 * 1024 ** 2
 export const RUN_WORKTREE_AGE_MS = 24 * 3_600_000
 // Ops' cleanup list, Thresholds: the image a live job names stays, such as the merge lock's.
 export const KEEP_IMAGES = ["redis:alpine"]
-// Ops' cleanup list, Thresholds: a skill snapshot no running session and no marketplace entry loads is unused 7 days after it was written.
+// A skill snapshot no running session and no marketplace entry loads is unused 7 days after it was written.
 export const SNAPSHOT_UNUSED_DAYS = 7
 
 export const UNUSED_CLI = "packages/scripts/src/ops-tick/unused.ts"
