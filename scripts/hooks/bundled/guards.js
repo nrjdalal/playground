@@ -3286,21 +3286,37 @@ async function examineReading(cmd, parsed, env, visit, builtins) {
     if (builtins)
       verdict = await visit(cmd, parsed, here);
   } else if (SHELLS.has(name))
-    verdict = (here.visitShells ? await visit(cmd, parsed, here) : undefined) ?? await nested(cmd, env, () => shell(name, args, cmd, here, visit, builtins, parsed.xargs));
+    verdict = (here.visitShells ? await visit(cmd, parsed, here) : undefined) ?? await nested(cmd, env, () => withOwn(local, here, () => shell(name, args, cmd, here, visit, builtins, parsed.xargs)));
   else if ((name === "source" || name === ".") && (args[0]?.procs || stdinPath(args[0]?.value ?? "", here))) {
     const scripts = await scriptOf(args[0], cmd, here);
     verdict = scripts[0].unknown ? await visit(cmd, parsed, here) : undefined;
     for (const script of verdict ? [] : scripts) {
-      verdict = await nested(cmd, env, () => run2(again(lexScript(known(script), env), cmd, parsed), here, visit, builtins));
+      verdict = await nested(cmd, env, () => withOwn(local, here, () => run2(again(lexScript(known(script), env), cmd, parsed), here, visit, builtins)));
       if (verdict)
         break;
     }
   } else if (name === "eval") {
-    verdict = (args.some(unreadWord) ? await visit(cmd, parsed, here) : undefined) ?? await nested(cmd, env, () => run2(again(lexScript(evalText(args), env), cmd, parsed), here, visit, builtins));
+    verdict = (args.some(unreadWord) ? await visit(cmd, parsed, here) : undefined) ?? await nested(cmd, env, () => withOwn(local, here, () => run2(again(lexScript(evalText(args), env), cmd, parsed), here, visit, builtins)));
   } else
     verdict = await visit(cmd, parsed, here);
   await record(cmd, name, args, here);
   return verdict;
+}
+async function withOwn(own, env, body) {
+  if (!own.size)
+    return body();
+  const before = new Map([...own.keys()].map((key) => [key, env.vars.get(key)]));
+  for (const [key, value] of own)
+    setVar(env.vars, key, value);
+  try {
+    return await body();
+  } finally {
+    for (const [key, value] of before)
+      if (value === undefined)
+        env.vars.delete(key);
+      else
+        env.vars.set(key, value);
+  }
 }
 var evalText = (args) => (args[0]?.value === "--" ? args.slice(1) : args).map((a) => a.value).join(" ");
 function again(lexed, cmd, parsed) {
@@ -19206,6 +19222,9 @@ var SEQUENCE2 = /\{[^{}]*\.\.[^{}]*\}/;
 var INSTEAD3 = "Merge canary in plainly instead: git merge origin/canary, and resolve each conflict keeping both sides' meaning. With ours, the PR's squash onto canary deletes whatever canary added that the merge ignored, while every gate still reads green.";
 var EXCEPTION = (path) => `A commit with its hooks off passes only once the owner answers an Inbox decision with a go and the dispatcher records it in ${path} as {"exceptions": [{"ask": "#i<n>", "branch": "<branch prefix>", "repo": "<owner>/<name>"}]} for that UTC day; ask up the chain for one.`;
 var AGAIN = "Run it again without --no-verify (or a commit's -n), so git runs the hooks of the commit it makes. A reviewer's local merge of canary drops --no-verify too: git -C <clone> merge --no-edit origin/canary runs the clone's own hooks.";
+var SWITCHES = ["LEFTHOOK", "LEFTHOOK_BIN", "LEFTHOOK_CONFIG", "LEFTHOOK_EXCLUDE"];
+var HOOKED = new Set(["commit", "merge", "pull", "push"]);
+var WITHOUT = "Run the same git call without the variable, so git runs its hooks.";
 var PLAIN3 = "it is not a plain git commit, and the hook reads the branch and origin before the line runs, so anything else on it could move either first; run it as a plain git commit";
 var plainGit = (words) => {
   if (words[0]?.value !== "git")
@@ -19370,19 +19389,21 @@ function aliasDefined(args, git = true) {
     }
   }
 }
-async function judgeGit2(args, env, depth, ctx, git = true, cluster = true) {
-  const found = await readGit(args, env, depth, ctx, cluster);
+async function judgeGit2(args, env, depth, ctx, git = true, cluster = true, skip) {
+  const found = await readGit(args, env, depth, ctx, cluster, skip);
   if (found)
     return found;
   const alias = aliasDefined(args, git);
   if (alias)
     return `no-ours-merge hook refuses this git call: it defines a git alias on its own line (${visible(alias.source ?? alias.value)}), which can run a merge, pull or commit with its hooks off or with ours under a name the hook may not read. Run the git command directly, its words written out in place of the alias.`;
 }
-async function readGit(args, env, depth, ctx, cluster) {
+async function readGit(args, env, depth, ctx, cluster, skip) {
   const { aliases, rest, sub } = gitCommand(args);
   if (!sub)
     return;
   if (marked(sub.value)) {
+    if (skip)
+      return `no-ours-merge hook refuses this git call: it cannot read which git command runs (${visible(sub.value)}) with ${skip} in its environment, which can skip a commit's or a push's hooks. ${WITHOUT}`;
     if (rest.some((a) => a.value === "ours"))
       return `no-ours-merge hook refuses this git call: it cannot read which git command runs (${visible(sub.value)}) beside ours. ${INSTEAD3}`;
     const off = rest.find((a) => a.value.startsWith("--no-veri") || cluster && /^-[^-]*n/.test(a.value));
@@ -19401,7 +19422,7 @@ async function readGit(args, env, depth, ctx, cluster) {
       return `no-ours-merge hook refuses git ${sub.value}: it is an alias chain deeper than the ${ALIAS_DEPTH} aliases the hook follows, so it cannot read what runs. Call the git command the chain ends in. ${AGAIN}`;
     if (text.startsWith("!")) {
       const line = `${text.slice(1)} ${rest.map((w) => quote(w.value)).join(" ")}`;
-      return run2(lex(line, env.known), env, visitor2(depth + 1, ctx));
+      return run2(lex(line, env.known), env, visitor2(depth + 1, ctx), true);
     }
     const words = aliasWords(text);
     if (!words)
@@ -19413,10 +19434,11 @@ async function readGit(args, env, depth, ctx, cluster) {
       unknown: undefined,
       value
     }));
-    return judgeGit2([...args.slice(0, args.indexOf(sub)), ...own, ...rest], env, depth + 1, ctx);
+    return judgeGit2([...args.slice(0, args.indexOf(sub)), ...own, ...rest], env, depth + 1, ctx, true, true, skip);
   }
+  const switched = `no-ours-merge hook refuses git ${sub.value} with ${skip} in its environment, which can skip its hooks. ${WITHOUT}`;
   if (!VERIFIED.has(sub.value))
-    return;
+    return skip && HOOKED.has(sub.value) ? switched : undefined;
   const { off, unread } = walk2(sub.value, rest);
   if (unread)
     return `no-ours-merge hook refuses git ${sub.value} with a brace list it cannot expand (${visible(unread.source ?? unread.value)}), which may spell --no-verify${SUBS.has(sub.value) ? " or ours" : ""}: write the words out. ${SUBS.has(sub.value) ? `${INSTEAD3} ` : ""}${AGAIN}`;
@@ -19424,8 +19446,10 @@ async function readGit(args, env, depth, ctx, cluster) {
     const problem = await excepted(args, env, ctx);
     if (problem === undefined)
       return;
-    return `no-ours-merge hook refuses git commit ${off}, which turns its hooks off, and no exception of the owner's passes it here: ${problem}. ${AGAIN} ${EXCEPTION(exceptionPath(env.process, ctx.now))}`;
+    return `no-ours-merge hook refuses git commit ${off}, which turns its hooks off, and no exception of the owner's passes it here: ${problem}. ${AGAIN}${skip ? ` It also runs with ${skip} in its environment. ${WITHOUT}` : ""} ${EXCEPTION(exceptionPath(env.process, ctx.now))}`;
   }
+  if (skip)
+    return switched;
   if (off)
     return `no-ours-merge hook refuses git ${sub.value} ${off}, which turns its hooks off. ${AGAIN}`;
   if (!SUBS.has(sub.value))
@@ -19440,8 +19464,9 @@ async function readGit(args, env, depth, ctx, cluster) {
 var verified = (args) => VERIFIED.has(gitCommand(args).sub?.value ?? "");
 var judged = (args) => {
   const sub = gitCommand(args).sub?.value;
-  return sub !== undefined && (VERIFIED.has(sub) || marked(sub));
+  return sub !== undefined && (HOOKED.has(sub) || marked(sub));
 };
+var switchIn = (vars) => SWITCHES.find((key) => vars.has(key));
 var expanded = (args) => args.flatMap((w) => {
   if (w.unknown !== BRACE)
     return [w];
@@ -19451,20 +19476,46 @@ var expanded = (args) => args.flatMap((w) => {
   return words.map((value) => ({ ...w, unknown: undefined, value }));
 });
 var visitor2 = (depth, base) => async (cmd, { args: typed, first, local, name }, env) => {
+  if (cmd.bareOf || !name)
+    return;
+  if (EXPORTS.has(name)) {
+    base.seen.named ??= SWITCHES.find((key) => typed.some((a) => a.value.split("=")[0] === key));
+    base.seen.unread ??= typed.find((a) => !a.value.startsWith("-") && marked(a.value.split("=")[0]));
+    return;
+  }
   const args = expanded(typed);
   const ctx = { ...base, cmd, local };
+  const unread = (word) => word && `a variable whose name it cannot read (${visible(word.source ?? word.value)})`;
+  const skip = switchIn(local) ?? switchIn(env.vars) ?? base.seen.named ?? unread(base.seen.unread);
   if (name === "git")
-    return judgeGit2(args, env, depth, { ...ctx, git: true });
+    return judgeGit2(args, env, depth, { ...ctx, git: true }, true, true, skip);
   if (first && (first.unknown || marked(first.value)) && (verified(args) || aliasDefined(args, false)))
-    return judgeGit2(args, env, depth, ctx, false);
+    return judgeGit2(args, env, depth, ctx, false, true, skip);
   if (PRINTERS.has(name))
     return;
   const nested = args.findIndex((a, j) => program(a.value) === "git" && (judged(args.slice(j + 1)) || aliasDefined(args.slice(j + 1), false)));
-  if (nested !== -1)
-    return judgeGit2(args.slice(nested + 1), env, depth, ctx, false, false);
+  const own = switchIn(local) ?? switchIn(env.vars) ?? unread(base.seen.unread);
+  if (nested === -1)
+    return own && HOOKED_LINE.test(BARE4(base.line)) ? `no-ours-merge hook refuses ${visible(name)} with ${own} in its environment on a line that runs a git commit, merge, pull or push, which it may run with its hooks skipped. ${WITHOUT}` : undefined;
+  const before = args.slice(0, nested);
+  const assigned = SWITCHES.find((key) => before.some((a) => a.value.startsWith(`${key}=`)));
+  const hidden = first && marked(first.value) ? first : before.find((a, j) => marked(a.value) && before.slice(0, j).some((w) => program(w.value) === "env"));
+  return judgeGit2(args.slice(nested + 1), env, depth, ctx, false, false, skip ?? assigned ?? unread(hidden));
 };
 var BARE4 = (command) => command.replace(/[\\'"]/g, "");
-var candidate5 = (command) => command.includes("$'") || /ours|veri|alias|config-env|(?:^|\s)-c\s|(?:^|[\s{,])-[^\s-]*n|\{[^}]*(?:,|\.\.)/i.test(BARE4(command));
+var HOOKED_LINE = /\b(?:commit|merge|pull|push)\b/;
+var GIT_LINE = /\bgit\b[\s\S]*\b(?:commit|merge|pull|push)\b/;
+var SHELL_WORDS = ["set", ...SHELLS].join("|");
+var OPTIONS = String.raw`(?:\s+(?!-[^\s-]*c|--(?:\s|$))[^\s;&|()]+)*?`;
+var AFTER_C = String.raw`(?:\s+-[^\s-]*c[^\s;&|()]*(?:\s+[-+][^\s;&|()]*)*?)?`;
+var ALLEXPORT = [
+  /\ballexport\b/i,
+  new RegExp(`\\b(?:${SHELL_WORDS})\\b${OPTIONS}${AFTER_C}\\s+-[^\\s-]*a`),
+  new RegExp(`\\b(?:setopt|${SHELL_WORDS})\\b${OPTIONS}${AFTER_C}\\s+[-+]\\S*[$\`]`),
+  new RegExp(`\\b(?:setopt|${SHELL_WORDS})\\s+[$\`]`)
+];
+var exported = (bare) => ALLEXPORT.some((mode) => mode.test(bare)) ? SWITCHES.find((key) => new RegExp(`(?<!\\w)${key}(?!\\w)`).test(bare)) ?? "a mode that exports every variable the line sets" : undefined;
+var candidate5 = (command) => command.includes("$'") || /ours|veri|alias|config-env|lefthook|(?:^|\s)-c\s|(?:^|[\s{,])-[^\s-]*n|\{[^}]*(?:,|\.\.)/i.test(BARE4(command)) || /[$`]/.test(command) && /\b(?:commit|merge|pull|push)\b/.test(command);
 var mergeCall = (command) => {
   const bare = BARE4(command);
   if (!/\bgit\b/i.test(bare))
@@ -19474,6 +19525,8 @@ var mergeCall = (command) => {
   if (/\b(?:merge|pull)\b/.test(bare) && /ours/.test(bare))
     return true;
   if (/\b(?:commit|merge|pull)\b/.test(bare) && /--no-veri/.test(bare))
+    return true;
+  if (/\b(?:commit|merge|pull|push)\b/.test(bare) && /lefthook/i.test(bare))
     return true;
   return /\bcommit\b/.test(bare) && /(?:^|[\s{,])-[^\s-]*n/.test(bare);
 };
@@ -19503,7 +19556,11 @@ async function inspect13(raw, environment, now, read, budget) {
   };
   const lexed = lex(command, env.known);
   const only = lexed.commands.length === 1 ? lexed.commands[0] : undefined;
-  return run2(lexed, env, visitor2(0, { budget, line: command, now, only, read }));
+  const seen = { named: exported(BARE4(command)) };
+  const verdict = await run2(lexed, env, visitor2(0, { budget, line: command, now, only, read, seen }), true);
+  if (verdict || !seen.named || !GIT_LINE.test(BARE4(command)))
+    return verdict;
+  return `no-ours-merge hook refuses this call: the line sets ${seen.named} and names a git commit, merge, pull or push it may run with that variable in its environment through a command it cannot read. ${WITHOUT}`;
 }
 async function check19(raw, environment = process.env, now = new Date, read = liveDecision(environment), budget = BUDGET_MS) {
   try {
@@ -21554,14 +21611,14 @@ var CODE_RUNNERS = new Set([
 ]);
 var WRITE_WORDS = /write|open\s*\((?:[^()]|\([^()]*\))*,\s*["'][^"']*[wa]|rename|unlink|\brm|(?:remove|delete|move)\s*\(|truncate|appendFile|os\.replace\s*\(|\.replace\s*\((?:[^,()=]|\([^()]*\))*\)|\b[fl]?ch(?:mod|own|flags)|(?:\bcopy\w*|\bcp(?:Sync)?|\bmv|\binstall)\s*\((?:[^,()]|\([^()]*\))*,(?:[^,)]*(?:roster\.json|unused-approvals\.jsonl)|\s*(?![\s"'`]))|(?<![=-])>(?!=)/i;
 var PATHS = /(?:\/[^\s"'`/()<>|&;=,]*)+/g;
-var SHELL_WORDS = /(?<![\w.$-])(?:cp|mv|install)["']\s*,|(?:["'`]|\bqx\s*[{(\[<|/!]|%x[{(\[<|!])(?:cp|mv|install)\s+[^\s"'`)]+\s+(?:[^\s"'`)]|["'`]\s*[+%.])/i;
+var SHELL_WORDS2 = /(?<![\w.$-])(?:cp|mv|install)["']\s*,|(?:["'`]|\bqx\s*[{(\[<|/!]|%x[{(\[<|!])(?:cp|mv|install)\s+[^\s"'`)]+\s+(?:[^\s"'`)]|["'`]\s*[+%.])/i;
 var RUNS3 = /(?<![a-z0-9])(?:system|exec\w*|spawn\w*|popen\w*|check_output|check_call|call|run|capture\w*|get(?:status)?output|passthru|proc_open|command)\s*\(|\b(?:system|exec)\s+["']|\bOpen3\b|\bqx\s*[{(\[<|/!]|%x[{(\[<|!]|\$`|["']\|-["']/i;
 var BACKTICK_RUNNERS = new Set(["perl", "php", "ruby"]);
 var BACKTICK_RUN = /`(?:cp|mv|install)\s/i;
 var writesCode = (code, tool) => {
   const cut = code.replace(PATHS, (path) => path.slice(path.lastIndexOf("/") + 1));
   const runs = RUNS3.test(cut) || BACKTICK_RUNNERS.has(tool) && BACKTICK_RUN.test(cut);
-  return WRITE_WORDS.test(cut) || runs && SHELL_WORDS.test(cut);
+  return WRITE_WORDS.test(cut) || runs && SHELL_WORDS2.test(cut);
 };
 var targetsOf = (environment, file) => {
   const data = dataDirOf(environment);
