@@ -77,7 +77,7 @@ const stamped = (zones: string) =>
 const dayNumber = (y: number, m: number, d: number): number =>
   new Date(Date.UTC(y, m - 1, d)).getTime() / 86_400_000
 
-// The calendar day the clock now reads in the time's zone, so a weekday or a day-and-month is compared to the owner's today, not to a zone-less one.
+// The calendar day the clock now reads in the time's zone, so a weekday or a day-and-month is compared to that zone's today (UTC for a UTC or Z time, else the owner's).
 const zoneDate = (at: Date, zone: string): { d: number; m: number; y: number } => {
   const parts = new Intl.DateTimeFormat("en-US", {
     day: "2-digit",
