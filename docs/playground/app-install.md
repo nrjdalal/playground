@@ -27,7 +27,7 @@ Ready is claimed only after the app launches at its installed path, as the owner
 A default the owner asks for in a browser build is kept in two places.
 The build carries it as a patch in its patch series, each patch behind its own dry-run gate, so every rebuild keeps it and a patch that stops applying stops the build.
 The profile carries the matching preferences, the fallback that needs no rebuild, written only while the browser is closed and after dated backups of the profile's state files: the session waits for the owner to close it and sends it no signal unless the owner asks for the restart, then one clean quit of the browser's own process, found from its profile lock and never by name.
-Each is checked: the preferences read back after the next start, and the feature is tested in a throwaway profile, seeding any consent it waits on and restarting that profile's browser once where a part it needs loads only at the next start.
+Each is checked: the preferences read back after the next start, and the feature is tested in a throwaway profile, seeding the consent the feature's own code reads, found in its source and named by file and function, and restarting that profile's browser once where a part it needs loads only at the next start; the seed is right once the feature's blocking message clears.
 
 ## It's working if
 
