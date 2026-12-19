@@ -15,7 +15,7 @@ Reference for a tester driving a ZeroStarter PR: how its stack starts on 127.0.0
 
 ## Check
 
-- Run `bun <main checkout>/packages/scripts/src/loopback-check.ts --state-dir <state-dir>` before every drive and after every restart, adding `--pid <n>` for an app started outside portless; on Linux it reads `ss -ltnp` when `lsof` prints nothing for the stack's pids.
+- Run `bun <main checkout>/packages/scripts/src/loopback-check.ts --state-dir <state-dir>` before every drive and after every restart, adding `--pid <n>` for an app started outside portless; on Linux it also reads `ss -ltnp` for each of the stack's pids `lsof` prints nothing for.
 - It prints the state folder it read and each listener of the stack's own processes, and signals none of them.
 - Exit 0: drive. Exit 1: stop the drive, and restart the named app on 127.0.0.1 until the check passes. Exit 2: the stack is not up.
 
