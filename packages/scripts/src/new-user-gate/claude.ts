@@ -209,8 +209,8 @@ const main = async () => {
     draw()
   })
   await act(false)
-  // the session runs until its pane closes or it is signalled, as an idle Claude Code does
-  await new Promise(() => {})
+  // the session runs until its pane closes or it is signalled, as an idle Claude Code does, on a timer, since Bun exits 13 on an await nothing else can settle
+  await new Promise<never>(() => setInterval(() => {}, 60_000))
 }
 
 if (import.meta.main) await main()

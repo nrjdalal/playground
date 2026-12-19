@@ -204,7 +204,7 @@ function stub({
     if (joined.includes("/files")) return ok(files.map((file) => `${file}\n`).join(""))
     if (joined.includes("/comments")) return ok(comments)
     if (joined.includes("/compare/") && joined.includes("...canary")) return ok(aheadBy)
-    if (joined.startsWith("api graphql")) return ok(reviewedAnswer(HEAD, threads))
+    if (joined.startsWith("api graphql")) return ok(reviewedAnswer(threads))
     if (joined.startsWith("pr comment")) return ok("")
     if (joined.startsWith("pr ready")) return ready
     if (joined.startsWith("pr view") && joined.includes("--json body")) return ok(body)
@@ -1296,7 +1296,11 @@ describe("the body gate's token grep at the head", () => {
     inRepo("-c", "user.name=t", "-c", "user.email=t@example.test", "commit", "-q", "-m", "a")
     const git: Run = async (args) => {
       const proc = Bun.spawnSync(["git", "-C", repo, ...args])
-      return { code: proc.exitCode, stderr: proc.stderr.toString(), stdout: proc.stdout.toString() }
+      return {
+        code: proc.exitCode ?? 1,
+        stderr: proc.stderr.toString(),
+        stdout: proc.stdout.toString(),
+      }
     }
     expect(await unfoundTokens(git, "HEAD", ["CLOCK_EXEMPT", "SUITE_LINE"])).toEqual(["SUITE_LINE"])
     expect(await unfoundTokens(git, "HEAD", [])).toEqual([])
@@ -1309,7 +1313,11 @@ describe("the body gate's token grep at the head", () => {
     const root = join(import.meta.dir, "..", "..", "..", "..", "..")
     const git: Run = async (args) => {
       const proc = Bun.spawnSync(["git", "-C", root, ...args])
-      return { code: proc.exitCode, stderr: proc.stderr.toString(), stdout: proc.stdout.toString() }
+      return {
+        code: proc.exitCode ?? 1,
+        stderr: proc.stderr.toString(),
+        stdout: proc.stdout.toString(),
+      }
     }
     expect(await unfoundTokens(git, "HEAD", ["CLOCK_EXEMPT", "SKILLS_LINE", "SUITE_LINE"])).toEqual(
       ["SKILLS_LINE", "SUITE_LINE"],
@@ -1331,7 +1339,11 @@ describe("the code gate's diff, in a real scratch checkout", () => {
   afterAll(() => rmSync(repo, { force: true, recursive: true }))
   const git: Run = async (args) => {
     const proc = Bun.spawnSync(["git", "-C", repo, ...args])
-    return { code: proc.exitCode, stderr: proc.stderr.toString(), stdout: proc.stdout.toString() }
+    return {
+      code: proc.exitCode ?? 1,
+      stderr: proc.stderr.toString(),
+      stdout: proc.stdout.toString(),
+    }
   }
   const at = (...args: string[]) =>
     Bun.spawnSync(["git", "-C", repo, "-c", "user.name=t", "-c", "user.email=t@t", ...args])

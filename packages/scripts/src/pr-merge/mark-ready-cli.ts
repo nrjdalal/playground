@@ -5,12 +5,9 @@ import { readyOf } from "./reviewed"
 
 const USAGE = `Usage: bun run pr:ready <n> [-R <owner/repo>]
 
-Marks PR <n> ready for review (gh pr ready) once its review is finished at its head, and
-refuses, naming what is open and the command that lists it, unless:
-
-  threads    every review thread is resolved
-  CodeRabbit where the base branch holds .coderabbit.yaml, CodeRabbit's newest status at
-             the head reads "Review completed", or a "Path filters excluded" note
+Marks PR <n> ready for review (gh pr ready) once every review thread is resolved,
+CodeRabbit's included, whose review is optional, and refuses, naming the open count and
+the command that lists them, while one is open.
 
 A read that fails refuses too, naming it. It runs from any Playground checkout, the main one
 included, on any repository: bun run --cwd "$PLAYGROUND_REPO" pr:ready <n> -R <owner/repo>.

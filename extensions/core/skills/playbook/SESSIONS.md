@@ -7,6 +7,7 @@ Sessions run in bypass-permissions mode, yet some commands still prompt (`rm`, a
 ## Spawn
 
 1. Pick the name: `bun run name <kind>` in the Playground checkout prints a new one, `<id>-<kind>`, a 6-letter id that no roster entry, ended ones included, no registry file and no backend pin holds, then the session's kind, as `k3m9px-worker` (a reused name would bring back an old session's history, a bloated context).
+   In a worktree with no `node_modules` yet (a fresh `--in` one before its `bun install`), run it from the main checkout as `bun run --cwd "$PLAYGROUND_REPO" name <kind>`, since the script imports `@packages/config/kinds` through `node_modules`.
    Every new session takes one, a checker with an id of its own: spawn.sh writes its worker into the roster's `worker` key, which nests it under that worker.
    spawn.sh takes lowercase words joined by hyphens that give the kind its mode names, as `<id>-<kind>` or an old `<kind>-<words>` (the Dashboard capitalises each word it can see, so `probe-anne-liaison`, never `probe-anneliaison`), and refuses a name that gives no kind or another (`k3m9px-reviewer` started as a worker).
    Give a worker its title with `--title "<title>"`: plain words of up to 40 characters saying what it does, which the sidebar shows in place of its first ask; spawn.sh refuses a worker without one.

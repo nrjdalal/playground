@@ -87,7 +87,7 @@ const installScripts = async (
 export const installOrgScripts = (data: string, err: (line: string) => void): Promise<string[]> =>
   installScripts(data, orgScripts(data, loginOf(data)), err)
 
-type Run = (args: string[]) => Promise<{ code: number; out: string }>
+type Run = (args: string[]) => Promise<{ code: number | null; out: string }>
 
 // On macOS the folder launchd loads each agent from at login (HOME's LaunchAgents), its gui domain's uid and the launchctl that loads into it; on Linux the folder systemd reads user units from (HOME's .config/systemd/user), systemctl --user, and loginctl with the user's uid, which keeps the user's units running with no one logged in. A test fakes each.
 export type Install =
@@ -160,7 +160,7 @@ const installUnits = async (
   err: (line: string) => void,
 ): Promise<number> => {
   let code = 0
-  const refused = (verb: string, unit: string, done: { code: number; out: string }) => {
+  const refused = (verb: string, unit: string, done: { code: number | null; out: string }) => {
     err(`jobs: refused ${verb} of ${unit}, exit ${done.code}: ${done.out.trim()}`)
     code = 1
   }
