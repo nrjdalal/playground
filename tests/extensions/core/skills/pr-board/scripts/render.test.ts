@@ -8,6 +8,7 @@ import {
   type Config,
   rabbitDone,
   refresh,
+  settingOr,
   square,
   width,
 } from "../../../../../../extensions/core/skills/pr-board/scripts/render"
@@ -160,6 +161,30 @@ test("a repo in prBoard.hide leaves the card, its rows and merges gone, and ever
   expect(card.text).not.toContain("acme/factory")
   expect(card.text).not.toContain("hidden")
   expect(card).toEqual(build({ merged, rows: shown, ship: null }, config, {}, NOW))
+})
+
+test("settingOr reads a key the dashboard does not know yet as its default, and throws every other error", () => {
+  const fails = (message: string) => () => {
+    throw new Error(message)
+  }
+  expect(settingOr("prBoard.hide", [], () => ["acme/factory"])).toEqual(["acme/factory"])
+  expect(
+    settingOr(
+      "prBoard.hide",
+      [],
+      fails("playground settings get: playground settings: 404 no setting prBoard.hide"),
+    ),
+  ).toEqual([])
+  expect(() =>
+    settingOr(
+      "prBoard.hide",
+      [],
+      fails("playground settings get: playground settings: 404 no setting prBoard.hidden"),
+    ),
+  ).toThrow("prBoard.hidden")
+  expect(() =>
+    settingOr("prBoard.hide", [], fails("playground settings get: connection refused")),
+  ).toThrow("connection refused")
 })
 
 test("each row takes its state, and later and never PRs move to their own groups", () => {

@@ -264,6 +264,9 @@ const run = (argv: string[], stdin?: string): string => {
 
 const setting = (key: string): any => JSON.parse(run(["playground", "settings", "get", key])).value
 
+// A dashboard that predates a key answers "404 no setting <key>", read as the key's default, so the skill can ship before the dashboard rolls.
+export const settingOr = <T>(key: string, fallback: T, read: (key: string) => T): T => read(key)
+
 // Each live roster row's ETA by every PR it holds, through pr or prs, as owner/name#number.
 export const etasOf = (roster: Record<string, any>): Record<string, string> => {
   const etas: Record<string, string> = {}
@@ -280,7 +283,7 @@ export const etasOf = (roster: Record<string, any>): Record<string, string> => {
 const main = async (args: string[]) => {
   const data = join(boardPath(), "..", "..")
   const config: Config = {
-    hide: setting("prBoard.hide"),
+    hide: settingOr("prBoard.hide", [], setting),
     later: setting("prBoard.later"),
     never: setting("prBoard.never"),
     order: setting("prBoard.order"),
