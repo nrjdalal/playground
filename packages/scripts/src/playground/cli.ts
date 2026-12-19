@@ -378,6 +378,13 @@ const update = (to?: string): Promise<number> =>
         join(dashboardCheckout(REPO) ?? REPO, ".env"),
         sha,
         cloneOf(mainCheckout(REPO), homedir()),
+        undefined,
+        undefined,
+        {
+          at: new Date().toISOString().replace(/\.\d{3}Z$/, "Z"),
+          file: join(dataDir(), "ops", "peer-sync.json"),
+          send: async (text) => (await import("../ops-job/job")).sendAs("peer-sync")("ops", text),
+        },
       )
     },
   )

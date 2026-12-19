@@ -341,3 +341,72 @@ describe("syncPeers", () => {
     expect(calls).toEqual([])
   })
 })
+
+describe("the peer record", () => {
+  const SHA2 = "fedcba9876543210fedcba9876543210fedcba98"
+  const LEFT = {
+    worktree: {
+      out: "worktree /home/you/code/playground\n\nworktree /home/you/models/kit/runs/r1\n\nworktree /home/you/models/kit/runs/r2\n\n",
+    },
+  }
+  const keep = (file: string, sent: string[], at = "2026-12-20T00:00:00Z") => ({
+    at,
+    file,
+    send: async (text: string) => {
+      sent.push(text)
+    },
+  })
+  const record = (file: string) => Bun.file(file).json()
+
+  test("a peer left behind is recorded with peer-sync's reason and the ship it missed; a second ship missed alerts Ops once, and a move clears it", async () => {
+    const file = join(dir, `${crypto.randomUUID()}.json`)
+    const sent: string[] = []
+    await syncPeers(ONE, SHA, CLONE, stubSsh(LEFT).run, () => {}, keep(file, sent))
+    expect(await record(file)).toEqual({
+      "spark-b": {
+        at: "2026-12-20T00:00:00Z",
+        line: "2 worktrees use the clone, left as it is",
+        missed: [SHA],
+      },
+    })
+    expect(sent).toEqual([])
+    // the same ship's update run again is no second ship
+    await syncPeers(ONE, SHA, CLONE, stubSsh(LEFT).run, () => {}, keep(file, sent))
+    expect((await record(file))["spark-b"].missed).toEqual([SHA])
+    expect(sent).toEqual([])
+    await syncPeers(ONE, SHA2, CLONE, stubSsh(LEFT).run, () => {}, keep(file, sent))
+    expect(await record(file)).toEqual({
+      "spark-b": {
+        alerted: true,
+        at: "2026-12-20T00:00:00Z",
+        line: "2 worktrees use the clone, left as it is",
+        missed: [SHA, SHA2],
+      },
+    })
+    expect(sent).toEqual([
+      "peer spark-b's Playground clone has stayed behind main for 2 ships (main is at fedcba9): 2 worktrees use the clone, left as it is",
+    ])
+    await syncPeers(ONE, SHA, CLONE, stubSsh(LEFT).run, () => {}, keep(file, sent))
+    expect(sent).toHaveLength(1)
+    await syncPeers(ONE, SHA2, CLONE, stubSsh().run, () => {}, keep(file, sent))
+    expect(await record(file)).toEqual({
+      "spark-b": { at: "2026-12-20T00:00:00Z", line: "at fedcba9", missed: [] },
+    })
+  })
+
+  test("a record that does not parse starts over, and a send that fails leaves the alert to the next ship", async () => {
+    const file = join(dir, `${crypto.randomUUID()}.json`)
+    writeFileSync(file, "not json")
+    await syncPeers(ONE, SHA, CLONE, stubSsh(LEFT).run, () => {}, keep(file, []))
+    expect((await record(file))["spark-b"].missed).toEqual([SHA])
+    const lines: string[] = []
+    await syncPeers(ONE, SHA2, CLONE, stubSsh(LEFT).run, (l) => lines.push(l), {
+      ...keep(file, []),
+      send: async () => {
+        throw new Error("notify.sh failed")
+      },
+    })
+    expect((await record(file))["spark-b"].alerted).toBeUndefined()
+    expect(lines).toContain("peer sync: the alert to Ops did not send: notify.sh failed")
+  })
+})
