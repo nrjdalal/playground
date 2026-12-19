@@ -21,6 +21,7 @@ const BASH_GUARDS = [
   "no-headed-browser",
   "no-headless-login",
   "no-hidden-program",
+  "no-keepalive-watcher",
   "no-kill-by-name",
   "no-linear-ticket",
   "no-live-sign-in",

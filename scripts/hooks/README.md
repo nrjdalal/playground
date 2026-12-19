@@ -1055,6 +1055,16 @@ Done when your plan names the hook script, whether it is on `origin/main`, and t
   A call it cannot parse is refused.
   Its rows are `tests/scripts/hooks/fixtures/refused-forms/2375.ts` and `2397.ts`, and its tests are `bun run test:file tests/scripts/hooks/no-hidden-program.test.ts tests/scripts/hooks/refused-forms/`.
 
+## no-keepalive-watcher
+
+- A factory session runs its reachability watcher, `playground alerts-wait <name>`, as a one-shot: it blocks until the next line addressed to its name, prints it and exits, and the harness wakes the session on that exit.
+  In a loop or detached it never exits, so the session never wakes and the owner's message waits (a dispatcher's watcher in a `while true` loop held the owner's WhatsApp about an hour).
+  `scripts/hooks/no-keepalive-watcher.ts`, run on Bash by [guards](#guards) and acting for a factory session alone, every role alike, refuses a call whose text holds the word `alerts-wait` with a loop word (`while`, `until`) or a detach word (`nohup`, `setsid`, `disown`, `tmux`, `screen`, `cron`, `crontab`, `systemd-run`) anywhere in the same call.
+- It matches the call's text, word-bounded, with no shell parse, so a call that only names both words (a `git commit -m` message, a `gh pr create --body`, a `grep alerts-wait | while read`) is refused too; its reason names the working form, the text in a file (`git commit -F <file>`, `--body-file <file>`).
+  The plain one-shot runs, typed or as the harness's background task, and so does any call with no watcher.
+  A same-user bypass sits outside the list: a trailing `&`, or the word spelled apart (`alerts-"wait"`, a variable), since the rule guards an accident, not evasion.
+  It fails closed on a hook input it cannot read, and its tests are `bun run test:file tests/scripts/hooks/no-keepalive-watcher.test.ts`.
+
 ## no-kill-by-name
 
 - A factory session signals only processes it started, by their own handle (the **signal** rule): `scripts/hooks/no-kill-by-name.ts`, run on Bash by [guards](#guards), refuses `pkill`, `killall`, `fuser -k` and a `kill` of every process, <!-- kill-check: names only -->
