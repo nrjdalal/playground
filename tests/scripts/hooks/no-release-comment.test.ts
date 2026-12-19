@@ -321,6 +321,18 @@ describe("a pull request body on a guarded owner's repo opens with ## TL;DR", ()
     ["gh pr create --body-file", "gh pr create --title x --body-file tldr.md", "guarded"],
     ["gh pr edit -F", "gh pr edit 12 -F tldr.md", "guarded"],
     ["an edit with no body", "gh pr edit 12 --add-label bug", "guarded"],
+    ["a title edit", 'gh pr edit 12 --title "fix: a title"', "guarded"],
+    [
+      "a draft with its flags",
+      "gh pr create --draft --base canary --head PG-1-x --title x -F tldr.md",
+      "guarded",
+    ],
+    ["a TLDR heading", "gh pr edit 12 -b '## TLDR\n\n- Faster.'", "guarded"],
+    [
+      "gh api PATCH with no body",
+      "gh api -X PATCH repos/qmarsh/demo/pulls/12 -f state=closed",
+      "other",
+    ],
     ["a create filled from its commits", "gh pr create --fill", "guarded"],
     ["another owner by checkout", "gh pr edit 12 -F table-first.md", "other"],
     ["another owner by -R", "gh pr edit 12 -R acme-labs/demo -F table-first.md", "guarded"],
