@@ -5,6 +5,8 @@ Every model gets the same box, the same config file and the same sets, and a noi
 
 ```
 bun run model-eval http://127.0.0.1:<port> --as <name> [--suite speed,tools] [--config v<N>] [--set <suite>@v<N>]...
+bun run model-eval serve <name> --repo <repo> --revision <rev> [--image <@sha256>] [--port <n>] [--need-gib <n>] [-- <vllm flags>]
+bun run model-eval serve --stop <name>
 ```
 
 - `<endpoint>`: the model's vLLM server on loopback, on the box the config names (`box`, its hostname); any other box is refused.
@@ -13,6 +15,8 @@ bun run model-eval http://127.0.0.1:<port> --as <name> [--suite speed,tools] [--
 - `--config` and `--set`: pin a version; without one, the latest is used (ADR 0015).
 
 It is done when it prints `<name>'s row is in .../results.md`; a busy box or a refused server prints why, writes no row and exits 1.
+
+`serve` starts the model to serve against. `<name>` is the model's folder under `~/models`; `--repo` and `--revision` are the Hugging Face repo and revision; `--image` (a `@sha256` digest) and `--port` (default 8000) override the config's `engine.image` and the port, which the runner checks on first run; `--need-gib` refuses to start when the box's MemAvailable is below it, and any flags after `--` go straight to `vllm serve`. It names the container `model-eval-<name>` on 127.0.0.1, and reports running only when its `/v1/models` answers; the `serve --stop <name>` command removes that container.
 
 ## The data folder
 
@@ -34,6 +38,8 @@ The sets' files:
 - `tools`: `tools.json`, the tool schemas in the chat completions shape (`{name, description, parameters}`), and `items.jsonl`, one `ToolItem` (`tools.ts`) a line.
 
 ## Before it runs
+
+`serve` starts the model on the box the config names, the container `model-eval-<name>` on 127.0.0.1, before the runner checks it.
 
 The runner reads the server's container, the one publishing the endpoint's port, with `docker inspect`, and refuses it when a flag in the config's `server` differs from the container's args, naming each, or when its image is not the `@sha256` digest `engine.image` pins.
 The speed suite also refuses a `llamaBenchy.bin` whose `--version` does not name `llamaBenchy.commit`.
