@@ -252,6 +252,7 @@ const cycle = async (
     noSeat?: boolean
     probeUrl?: string
     seat?: { account?: string; age: number; via?: null }
+    seen?: Record<string, object>
     storedAge?: number
   },
 ) => {
@@ -290,22 +291,23 @@ const cycle = async (
     writeFileSync(mark, "")
     return statSync(mark).mtimeMs / 1000 - opts.seat!.age * 60
   }
-  if (opts.accounts || opts.factory || opts.seat)
+  if (opts.accounts || opts.factory || opts.seat || opts.seen)
     writeFileSync(
       join(ops, "usage", "login-flip.json"),
       JSON.stringify({
         ...(opts.accounts && { accounts: opts.accounts }),
         ...(opts.factory && { factory: opts.factory }),
-        ...(opts.seat && {
-          seen: {
+        seen: {
+          ...opts.seen,
+          ...(opts.seat && {
             [opts.seat.account ?? "stored@example.org"]: {
               at: seatAt(),
               ...(opts.seat.via !== null && { via: "token" }),
               week: 30,
               weekReset: 4_000_000_000,
             },
-          },
-        }),
+          }),
+        },
       }),
     )
   const login = JSON.stringify({
@@ -360,6 +362,26 @@ test("on a fresh install whose only account came through the Dashboard, usage.js
   expect(beat.calls).toEqual(["http://127.0.0.1:9/v1/messages"])
   expect(usage.account).toBe("added@example.org")
   expect(usage.rate_limits.seven_day).toEqual({ used_percentage: 30, resets_at: 4_000_000_000 })
+})
+
+// PG-3980: an account usage.accounts no longer lists, which login-flip.json still names, is read no more, and its last reading leaves usage.json's accounts map, which spawn.sh's usage gate reads
+test("an account removed from usage.accounts is probed no more, and its last reading leaves usage.json's accounts", async () => {
+  const { beat, usage } = await cycle("removed", {
+    accounts: ["held@example.org", "gone@example.org"],
+    added: ["held@example.org"],
+    login: false,
+    seen: {
+      "gone@example.org": {
+        at: 0,
+        limitedUntil: 4_000_000_000,
+        week: 94,
+        weekReset: 4_000_000_000,
+      },
+    },
+  })
+  expect(beat.result).toBe("ok")
+  expect(beat.calls).toEqual(["http://127.0.0.1:9/v1/messages"])
+  expect(Object.keys(usage.accounts)).toEqual(["held@example.org"])
 })
 
 test("with both a Dashboard account and Claude Code's own login, usage.json holds the Dashboard account's, the login named beside it", async () => {

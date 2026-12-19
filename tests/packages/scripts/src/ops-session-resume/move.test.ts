@@ -1,5 +1,13 @@
 import { afterAll, describe, expect, test } from "bun:test"
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  utimesSync,
+  writeFileSync,
+} from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
@@ -24,6 +32,7 @@ import {
   runMoves,
 } from "../../../../../packages/scripts/src/ops-session-resume/move"
 import { readSides } from "../../../../../packages/scripts/src/ops-session-resume/sides"
+import { storeWith } from "../../../../scripts/hooks/render-set"
 import { policyPass } from "./policy-pass"
 
 const dirs: string[] = []
@@ -1019,5 +1028,126 @@ describe("moveCycle", () => {
     const { dir, now } = await policyPass([FIRST, SECOND], FIRST, SECOND)
     dirs.push(dir)
     expect((await readSides(join(dir, "ops"), now))?.workers).toBe(FIRST)
+  })
+})
+
+// PG-3980: an account the factory no longer holds (usage.accounts no longer lists it) or one whose org refuses its subscription (`oauth_org_not_allowed`) never resets, so a session on it moves at once, and no resume record keeps naming a gone one.
+describe("a gone or refused account", () => {
+  const GONE = "gone@example.com"
+  const SID = "aaaaaaaa-0000-4000-8000-0000000000a1"
+  const fresh = (account: string, now: Date) =>
+    JSON.stringify({
+      account,
+      rate_limits: {
+        five_hour: { resets_at: Math.floor(now.getTime() / 1000) + 3600, used_percentage: 10 },
+        seven_day: { resets_at: Math.floor(now.getTime() / 1000) + 86_400, used_percentage: 20 },
+      },
+      writtenAt: now.toISOString(),
+    })
+  const record = (name: string, account: string) =>
+    `#!/bin/bash\n# server: playground\n# account: ${account}\nexec /x/scripts/spawn.sh resume ${name} /x/tree ${SID} --account ${account} --model claude-sonnet-5-5\n`
+  // a data folder holding usage.accounts, a fresh reading of each, and the resume records named
+  const pass = async (
+    accounts: string[],
+    records: Record<string, string>,
+    live: string,
+    failure?: { at: Date; reason: string },
+  ) => {
+    const dir = mkdtempSync(join(tmpdir(), "ops-move-gone-"))
+    dirs.push(dir)
+    const now = new Date()
+    storeWith(dir, {}, { "usage.accounts": accounts.map((email) => ({ email })) })
+    for (const email of accounts)
+      writeFileSync(join(dir, `usage-${email.split("@")[0]}.json`), fresh(email, now))
+    mkdirSync(join(dir, "resume"), { recursive: true })
+    for (const [name, account] of Object.entries(records))
+      writeFileSync(join(dir, "resume", `${name}.sh`), record(name, account))
+    utimesSync(
+      join(dir, "resume", `${live}.sh`),
+      new Date(now.getTime() - 600_000),
+      new Date(now.getTime() - 600_000),
+    )
+    if (failure) {
+      mkdirSync(join(dir, "session-state"), { recursive: true })
+      writeFileSync(
+        join(dir, "session-state", `${SID}.json`),
+        JSON.stringify({
+          at: failure.at.toISOString(),
+          event: "StopFailure",
+          reason: failure.reason,
+          sessionId: SID,
+          state: "failed",
+        }),
+      )
+    }
+    const calls: string[][] = []
+    const before = process.env.PLAYGROUND_DATA_DIR
+    process.env.PLAYGROUND_DATA_DIR = dir
+    try {
+      const lines = await moveCycle({
+        live: async () => new Map([[SID, { name: live }]]),
+        now,
+        repo: "/repo",
+        run: async (argv) => (calls.push(argv), { code: 0, out: "" }),
+      })
+      return { calls, dir, lines, now }
+    } finally {
+      if (before === undefined) delete process.env.PLAYGROUND_DATA_DIR
+      else process.env.PLAYGROUND_DATA_DIR = before
+    }
+  }
+
+  test("an oauth_org_not_allowed failure moves the session to the next held account with room in the same pass", async () => {
+    const { calls, lines } = await pass(
+      [FIRST, SECOND],
+      { "worker-brave-otter": FIRST },
+      "worker-brave-otter",
+      { at: new Date(), reason: "oauth_org_not_allowed" },
+    )
+    expect(calls[0]).toEqual(["/repo/scripts/spawn.sh", "close", "worker-brave-otter"])
+    expect(calls[1]?.[2]).toContain(`--account '${SECOND}' --priority`)
+    expect(lines).toContain(`moved worker-brave-otter to ${SECOND}`)
+  })
+
+  test("any other API error moves nothing, since the account still serves", async () => {
+    const { calls } = await pass(
+      [FIRST, SECOND],
+      { "worker-brave-otter": FIRST },
+      "worker-brave-otter",
+      {
+        at: new Date(),
+        reason: "server_error",
+      },
+    )
+    expect(calls).toEqual([])
+  })
+
+  test("a live session on an account usage.accounts no longer lists moves to a held one, even with one account left", async () => {
+    const { calls, lines } = await pass(
+      [FIRST],
+      { "worker-brave-otter": GONE },
+      "worker-brave-otter",
+    )
+    expect(calls[0]).toEqual(["/repo/scripts/spawn.sh", "close", "worker-brave-otter"])
+    expect(calls[1]?.[2]).toContain(`--account '${FIRST}' --priority`)
+    expect(lines).toContain(`moved worker-brave-otter to ${FIRST}`)
+  })
+
+  test("once an account leaves the list, no resume record names it, and each keeps its other words", async () => {
+    const { dir } = await pass(
+      [FIRST],
+      { "worker-brave-otter": GONE, "worker-calm-heron": GONE, "worker-quiet-lynx": FIRST },
+      "worker-brave-otter",
+    )
+    for (const name of ["worker-brave-otter", "worker-calm-heron"]) {
+      const text = readFileSync(join(dir, "resume", `${name}.sh`), "utf8")
+      expect(text).not.toContain(GONE)
+      expect(text).toContain(
+        `exec /x/scripts/spawn.sh resume ${name} /x/tree ${SID} --model claude-sonnet-5-5\n`,
+      )
+    }
+    expect(readFileSync(join(dir, "resume", "worker-quiet-lynx.sh"), "utf8")).toBe(
+      record("worker-quiet-lynx", FIRST),
+    )
   })
 })
