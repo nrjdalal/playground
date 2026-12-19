@@ -50,7 +50,9 @@ The dispatcher keeps the owner's conversation and the Inbox, and routes each tas
 then to the Builder, whose workers build, review and merge it; then to Ops, which ships it, rolls the dashboard and watches the machine.
 The Optimizer runs retros over everything the factory did and routes each lesson to the dispatcher as a fix, parking later ideas in its icebox, and never builds.
 The Assistant runs the owner's personal errands and the dispatcher's tracker, and reports to the dispatcher.
-The Builder and Ops send merges, ETA moves, new PRs, staffing and plan updates to the Planner directly, and the dispatcher only what the owner must see or decide: the status of the owner's own asks, any org work, a blocker or slip on something the owner waits for, a decision only the owner can make, and a finding for the playbook.
+The Builder and Ops send merges, staffing and plan updates to the Planner directly, put PR numbers and ETAs on the roster row for the Planner and the dispatcher to read there, send no ack-only message,
+and send the dispatcher only what the owner must see or decide:
+the status of the owner's own asks, any org work, a blocker or slip on something the owner waits for, a decision only the owner can make, and a finding for the playbook.
 While a card on a PR's merge is open, its lead has Ops list the PR in the held list, and lifts it once the owner's answer arrives, since a draft or ready PR at its gates merges on its own and races his reply.
 Each manager is found by what it does, its kind (the builder, ops, the planner and the optimizer), not by a fixed name, so a manager started again under a new name gets its reports, its alerts and the Dashboard's place for it at once:
 `roster.ts who builder` prints whoever holds the builder's seat, and every script, hook and Dashboard read that looks for a manager follows the same rule, falling back to today's names.
@@ -203,6 +205,7 @@ Like the ticket guard, a hook that cannot start refuses the call, and one that t
 - Every working worker's ETA shows on its sidebar row's hover, and few have passed it.
 - No agent sits on a prompt or a picker for longer than one sweep, unless the picker waits on the owner in its own pane.
 - No session waits on a prompt for a delete Claude Code stops on: an `rm` or `rmdir` whose target has two or more parts that start with an unguarded variable, or a name directly in `/`, is turned back with a fix (the `no-prompt-stop` hook), and the session runs it again as a literal path (`playground rm <literal path>` for anything outside its worktree and scratchpad),
+- No session spends a turn sleeping and then reading status: the `no-sleep-poll` hook turns it back and names the wait to use.
   an `rmdir` with each variable guarded too,
   or in its own scratchpad.
 - A manager starts no hidden helper: its settings deny it the Agent and Workflow tools, so every build, read or research it hands off shows as a worker in the sidebar.

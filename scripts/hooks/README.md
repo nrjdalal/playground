@@ -349,7 +349,7 @@ Done when your plan names the hook script, whether it is on `origin/main`, and t
 
 - Every Bash guard runs in one bun process per Bash call: `scripts/hooks/guards.ts` runs each guard `GUARDS` names, all at once.
   Each runs as its own main block runs it: behind `fromFactory` when that block reads it, and through the entry that block calls, `check` for most, `guarded` for no-extensions-write and `refusal` for no-glm-heavy-path.
-  no-hidden-program, no-prepare-write, no-protected-push, no-raw-vercel and no-roster-write, checks with no process of their own, run behind `fromFactory` through their `check`, [no-playground-leak](#no-playground-leak)'s process runs no-prepare-write and no-protected-push on the GitHub tools, and [no-raw-wa](#no-raw-wa)'s runs no-roster-write on the file tools.
+  no-hidden-program, no-prepare-write, no-protected-push, no-raw-vercel, no-roster-write and no-sleep-poll, checks with no process of their own, run behind `fromFactory` through their `check`, [no-playground-leak](#no-playground-leak)'s process runs no-prepare-write and no-protected-push on the GitHub tools, and [no-raw-wa](#no-raw-wa)'s runs no-roster-write on the file tools.
   It refuses with every refusal they give, one paragraph each, in `GUARDS`' order, and reads `fromFactory` once a call for the gated ones.
   A guard that throws refuses the call, naming the guard and the fix, so one broken guard fails closed and the others still judge the call.
   Each guard keeps the state a check holds per call in its own async context, `inspectAs`'s policy and `withDeadline`'s deadline, so guards judging one call at once never read each other's.
@@ -1694,6 +1694,16 @@ Done when your plan names the hook script, whether it is on `origin/main`, and t
   The file tools it sees are Edit, MultiEdit, NotebookEdit and Write, and a Codex session's `apply_patch`, which Codex matches under Edit and Write and `eachInput()` reads as one Write per file its patch names ([A Codex session's calls](#a-codex-sessions-calls)).
   A change to no-raw-wa's registration or its `fromFactory` gate moves this guard with it.
   Its tests are `bun run test:file tests/scripts/hooks/no-roster-write.test.ts`.
+
+## no-sleep-poll
+
+- A factory session never polls status in a turn of its own: `scripts/hooks/no-sleep-poll.ts`, run on Bash by [guards](#guards), refuses a foreground call that sleeps 30 s or more and then reads status (`gh pr view`, `gh pr checks`, `gh run view`, `tail`, or `cat` of a `.log`, `.out`, `.output` or `tasks/` file), the sleep and the read in a `for`, `until` or `while` loop in either order,
+  and `gh pr checks --watch`.
+  The class is a sleep-then-status poll: each such turn re-reads the session's whole context.
+  Its reason names the waits that cost no turn: `playground ci-wait <pr>`, a background `playground alerts-wait` and the task notification.
+  A `run_in_background` call runs, since it takes a turn only when it exits.
+  It saves usage and guards nothing, so it reads the plain call alone and fails open on one it cannot read.
+  Its tests are `bun run test:file tests/scripts/hooks/no-sleep-poll.test.ts`.
 
 ## no-stash
 
