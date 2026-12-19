@@ -19,6 +19,12 @@ describe("a reachability watcher in a loop or detached is refused, naming the on
     'echo "@reboot playground alerts-wait ops" > /etc/cron.d/watch',
     "systemd-run --user playground alerts-wait ops",
     "bun packages/scripts/src/playground/cli.ts alerts-wait ops & disown",
+    "for i in 1 2 3; do playground alerts-wait ops; done",
+    "watch -n 5 playground alerts-wait ops",
+    "playground alerts-wait ops &",
+    "playground alerts-wait ops & echo started",
+    "playground alerts-wait ops > /tmp/ops.log 2>&1 &",
+    "playground alerts-wait ops &!",
   ])("%s", async (command) => {
     const reason = await check(input(command))
     expect(reason).toContain("no-keepalive-watcher hook refuses")
@@ -42,6 +48,11 @@ describe("passes the one-shot and every call with no persistent watcher", () => 
     "playground alerts-waiting ops; while true; do :; done",
     "playground alerts-wait ops # screenshots go in the scratchpad",
     "git commit -F /tmp/msg.txt",
+    "playground alerts-wait ops && echo done",
+    "playground alerts-wait ops > /tmp/ops.log 2>&1",
+    "playground alerts-wait ops &> /tmp/ops.log",
+    "playground alerts-wait ops |& tee /tmp/ops.log",
+    "playground alerts-wait ops >&2",
   ])("%s", async (command) => {
     expect(await check(input(command))).toBe(undefined)
   })
