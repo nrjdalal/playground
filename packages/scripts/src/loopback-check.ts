@@ -4,7 +4,7 @@ import { parseArgs } from "node:util"
 import { readRoutes } from "./health-beat/running"
 import { rowsOf } from "./orphan-reapers"
 
-// A ZeroStarter tester's stack listens on 127.0.0.1 alone, read before every drive: lsof on the stack's own pids, with no process signalled.
+// A ZeroStarter tester's stack listens on 127.0.0.1 alone, read before every drive: lsof on the stack's own pids, or on Linux ss when lsof prints nothing, with no process signalled.
 
 const USAGE = `Usage: bun packages/scripts/src/loopback-check.ts --state-dir <portless state dir> [--pid <n>]...
 
@@ -27,14 +27,35 @@ export const listenersOf = (out: string): Listener[] => {
   return listeners
 }
 
+// Pure: `ss -Hltnp` output, a line per listening socket with its local address fourth and each process holding it as pid=<n>, kept for the given pids alone.
+const ssListenersOf = (out: string, pids: number[]): Listener[] => {
+  const ours = new Set(pids)
+  return out.split("\n").flatMap((line) => {
+    const name = line.trim().split(/\s+/)[3] ?? ""
+    return [...line.matchAll(/pid=(\d+)/g)]
+      .map((match) => Number(match[1]))
+      .filter((pid) => ours.has(pid))
+      .map((pid) => ({ name, pid }))
+  })
+}
+
+// lsof's listeners, else on Linux, where lsof can print nothing for a pid that listens, ss's for the same pids.
 export const listenersFrom = ({
   lsof,
+  pids,
+  platform,
+  ss,
 }: {
   lsof: string
   pids: number[]
   platform: NodeJS.Platform
   ss: () => string
-}): Listener[] => listenersOf(lsof)
+}): Listener[] => {
+  const listeners = listenersOf(lsof)
+  return listeners.length > 0 || platform !== "linux" || pids.length === 0
+    ? listeners
+    : ssListenersOf(ss(), pids)
+}
 
 const LOOPBACK = /^(127\.0\.0\.1|\[::1\]):/
 
@@ -131,7 +152,14 @@ const main = async (argv: string[]): Promise<number> => {
           pids.join(","),
           "-Fpn",
         ]).stdout.toString()
-  const { code, lines } = verdictOf(listenersOf(lsof))
+  const { code, lines } = verdictOf(
+    listenersFrom({
+      lsof,
+      pids,
+      platform: process.platform,
+      ss: () => (Bun.which("ss") ? Bun.spawnSync(["ss", "-Hltnp"]).stdout.toString() : ""),
+    }),
+  )
   for (const line of lines) console.log(line)
   return code
 }
