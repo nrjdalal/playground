@@ -1,6 +1,6 @@
 import { lstatSync, readdirSync } from "node:fs"
 import { homedir, hostname } from "node:os"
-import { basename, join, sep } from "node:path"
+import { basename, join, resolve, sep } from "node:path"
 
 import { cloneOf } from "@packages/config/org"
 import { dataDir } from "@packages/env/data-dir"
@@ -10,7 +10,7 @@ import { type Entry, peerArgv, readRecord, type Run } from "../machine-record/re
 import { mainCheckout } from "../main-checkout"
 import { peersOf } from "./peers"
 
-// The unused space nightly-clean lists on each machine, its list removing only what an approval from Ops or a dispatcher names (unused-card.ts): model weights no model folder names, Docker images no container uses, model-test replay worktrees past their row's end, and ship rehearsals in a scratchpad. It only reads, here and on a peer over one fixed ssh, and an item the machine record holds is marked recorded.
+// The unused space nightly-clean lists on each machine, its list removing only what an approval from Ops or a dispatcher names (unused-card.ts): model weights no model folder names, Docker images no container uses, model-test replay worktrees past their row's end, ship rehearsals in a scratchpad, and skill snapshots nothing loads. It only reads, here and on a peer over one fixed ssh, and an item the machine record holds is marked recorded.
 
 // Ops' cleanup list, Thresholds (bundles/cleanup-list.md): an image no container uses and not pulled or run in 7 days is unused.
 export const IMAGE_UNUSED_DAYS = 7
@@ -20,14 +20,18 @@ export const MIN_LIST_BYTES = 100 * 1024 ** 2
 export const RUN_WORKTREE_AGE_MS = 24 * 3_600_000
 // Ops' cleanup list, Thresholds: the image a live job names stays, such as the merge lock's.
 export const KEEP_IMAGES = ["redis:alpine"]
+// Ops' cleanup list, Thresholds: a skill snapshot no running session and no marketplace entry loads is unused 7 days after it was written.
+export const SNAPSHOT_UNUSED_DAYS = 7
 
 export const UNUSED_CLI = "packages/scripts/src/ops-tick/unused.ts"
 const WEIGHTS = /\.(gguf|safetensors)$/
 // A sharded weights file: its stem, shard index and total (5-digit, so a lexicographic order is a numeric one) and extension.
 export const SHARD = /^(.+)-(\d{5})-of-(\d{5})\.(gguf|safetensors)$/
 const REHEARSAL = /^rehearse\d+$/
+// A skill snapshot's folder name, the 16 hex orgs.ts's writePlugin names it by.
+const SNAPSHOT = /^[0-9a-f]{16}$/
 
-export const KINDS = ["image", "rehearsal", "run", "weights"] as const
+export const KINDS = ["image", "rehearsal", "run", "snapshot", "weights"] as const
 export type UnusedKind = (typeof KINDS)[number]
 // unknownAge: an image with no last tag time, listed by nightly-clean only once its own first-seen date is IMAGE_UNUSED_DAYS old.
 export type Unused = {
@@ -202,6 +206,35 @@ const rehearsals = (data: string): string[] => {
   )
 }
 
+// Each skill snapshot, <data>/orgs/<set>/<16 hex>, written over SNAPSHOT_UNUSED_DAYS ago that no running process's command line names (a session's --plugin-dir) and no plugin in the marketplace (orgs/.claude-plugin/marketplace.json, ws-home's entry) names; none when ps does not answer, since a loaded one could not be told apart.
+const snapshots = async (places: Places): Promise<string[]> => {
+  const orgs = join(places.data, "orgs")
+  const ps = await places.run(["ps", "-axww", "-o", "args="])
+  if (ps.code !== 0) return []
+  const marketplace = (await Bun.file(join(orgs, ".claude-plugin", "marketplace.json"))
+    .json()
+    .catch(() => ({}))) as { plugins?: { source?: unknown }[] }
+  const sources = (marketplace.plugins ?? []).flatMap((p) =>
+    typeof p.source === "string" ? [resolve(orgs, p.source)] : [],
+  )
+  const cutoff = places.now - SNAPSHOT_UNUSED_DAYS * 86_400_000
+  return list(orgs).flatMap((set) =>
+    list(join(orgs, set))
+      .filter((id) => SNAPSHOT.test(id))
+      .map((id) => ({ dir: join(orgs, set, id), loaded: `orgs/${set}/${id}` }))
+      .filter(({ dir, loaded }) => {
+        const st = stat(dir)
+        return (
+          st?.isDirectory() &&
+          st.mtimeMs < cutoff &&
+          !sources.includes(dir) &&
+          !ps.out.includes(loaded)
+        )
+      })
+      .map(({ dir }) => dir),
+  )
+}
+
 // Pure: whether the record holds a path, as its own entry or a folder (or glob) it sits under.
 export const recordedBy = (entries: Entry[], path: string): boolean =>
   entries.some(
@@ -269,6 +302,7 @@ export async function measureUnused(places: Places): Promise<Measured> {
         ...(found ?? []).map((i) => ({ ...i, kind: "image" as const })),
         ...listed("rehearsal", rehearsals(places.data)),
         ...listed("run", runs(places.home, places.now)),
+        ...listed("snapshot", await snapshots(places)),
         ...listed("weights", weights(places.home, folders, places.data, named)),
       ],
       entries,
