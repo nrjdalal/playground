@@ -49,14 +49,14 @@ export const listenersFrom = ({
   lsof: string
   pids: number[]
   platform: NodeJS.Platform
-  ss: () => string
+  ss: () => string | null
 }): Listener[] => {
   const listeners = listenersOf(lsof)
   const seen = new Set(listeners.map(({ pid }) => pid))
   const missed = pids.filter((pid) => !seen.has(pid))
   return platform !== "linux" || missed.length === 0
     ? listeners
-    : [...listeners, ...ssListenersOf(ss(), missed)]
+    : [...listeners, ...ssListenersOf(ss() ?? "", missed)]
 }
 
 const LOOPBACK = /^(127\.0\.0\.1|\[::1\]):/
