@@ -42,7 +42,7 @@ bun run model-eval:sets --sha <commit> --tools <source.json>
 It writes both sets under `MODEL_EVALS_DIR` (or `~/models/evals`), each as the next version beside the last, and prints each manifest's sha256, the hash a row records beside the set's version.
 Files the latest version already holds write nothing, and two builds at one commit write the same bytes.
 
-- `speed`: the repo's tracked `.md`, `.mdx`, `.ts` and `.tsx` files as they were at `--sha`, cut into 7,000-character pieces (about 2K tokens, estimated). Six prompt files of 64 pieces each, at least the largest cell's n, picked evenly across the tree, each under a header naming its file and offset, so no two prompts share a cached prefix. `book.txt` is the first 640,000 characters of the tree.
+- `speed`: the repo's tracked `.md`, `.mdx`, `.ts` and `.tsx` files as they were at `--sha`, cut into 7,000-character pieces (about 2K tokens: 1,775 to 2,080 on the served tokenizer, measured on four). Six prompt files of 64 pieces each, at least the largest cell's n, picked evenly across the tree, each under a header naming its file and offset, so two prompts part within their first line, sharing at most that line's opening. `book.txt` is the first 640,000 characters of the tree's files, each after its path.
 - `tools`: `<source.json>`, `{"items": ToolItem[], "tools": ToolSchema[]}`, kept on the box and never in git. Each item's expected path runs through the grader first, and an item that does not grade `pass` refuses the set. Its manifest's `source` names the commit and the source file's sha256.
 
 ## Before it runs
@@ -73,7 +73,7 @@ Neither speed call sends a sampling field, so the server's pin (`--generation-co
 Each figure prints its median, min, max and spread, (max - min) / median.
 
 **tools**: every item runs `tools.passes` times, `tools.concurrency` at once, through `/v1/chat/completions` with no sampling field, so the server's pinned sampling applies.
-An expected argument lists its allowed values: `null` among them when it may be left out, and `{"$any": true}` when any value passes, for free text such as a Bash description.
+An expected argument lists its allowed values: `null` among them when it may be left out, and `{"$any": true}` when any value passes, for free text such as a Bash description. A required free-text argument lists one concrete value before `{"$any": true}`, since the builder's check sends each argument's first concrete value.
 Each is graded by BFCL's AST rules in `tools.ts`:
 
 | Outcome                    | When                                                                                                                                                       |

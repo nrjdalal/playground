@@ -7,7 +7,7 @@ import { resolveVersion } from "./versions"
 
 export type Source = { path: string; text: string }
 
-// prompts a file, prompt files (r0 the warm-up), characters a prompt (about 2K tokens, estimated) and the long text's characters
+// the long text's characters, characters a prompt (about 2K tokens, measured), output tokens a prompt, prompts a file, and prompt files (r0 the warm-up)
 export type SpeedShape = {
   bookChars: number
   chars: number
@@ -82,7 +82,7 @@ export const speedFiles = (sources: Source[], shape = SPEED_SHAPE): Record<strin
   const lines: string[][] = Array.from({ length: shape.runs }, () => [])
   for (let k = 0; k < need; k++) {
     const piece = pieces[Math.floor((k * pieces.length) / need)]!
-    // the header differs for every piece, so no two prompts share a cached prefix
+    // the header names each piece's file and offset, so two prompts part within their first line, sharing at most that line's opening
     const prompt = `Explain what this excerpt of ${piece.path} (from character ${piece.start}) does, part by part.\n\n${piece.text}`
     lines[k % shape.runs]!.push(JSON.stringify({ output_tokens: shape.outputTokens, prompt }))
   }
