@@ -1,4 +1,4 @@
-// Stop hook, the inbox gate, and PreToolUse guard on AskUserQuestion: a session with a manager (PLAYGROUND_ROLE probe, reviewer, runner, tester or worker, else the roster's kind or the registry name, the hosted session aside) is refused the picker, since no one can answer one in its pane, and asks its manager by SendMessage. The gate: refuses a manager's stop while its final reply asks the owner for a decision or for their own action in chat, or keeps steps or a table the owner comes back to (keepsForOwner), until it is an item in the owner's Inbox (playbook's ask rule), so nothing the owner needs scrolls away in chat; steps or a table refuse the dispatcher's stop alone, since every other manager's reply is its report up the chain, which the dispatcher folds into the owner's card. It acts for the dispatcher and the leads (PLAYGROUND_ROLE lead, dispatcher or manager, else the roster's kind for the session's registry name, else that name), judges the hook input's `last_assistant_message` (the transcript can lag the turn's last message, ADR 0001), and refuses every stop that still asks, a lead's with the route up to the dispatcher, who posts it, `stop_hook_active` included, Claude Code's own cap on continuations in a row with no tool call between them bounding it. The waiter gate: refuses a manager's stop once while no playground alerts-wait of its own runs, passing on `stop_hook_active`. A reply naming an #iN passes once one of them reads open (or, for steps, is listed in the Inbox, as a progress card is) through bun run ask in the live dashboard's checkout; when none does, one it cannot read included, it fails closed for that reply. Anything else it cannot read lets the stop through.
+// Stop hook, the inbox gate, and PreToolUse guard on AskUserQuestion: a session with a manager (PLAYGROUND_ROLE probe, reviewer, runner, tester or worker, else the roster's kind or the registry name, the hosted session aside) is refused the picker, since no one can answer one in its pane, and asks its manager by SendMessage; so is the dispatcher, which posts its decision to the Inbox instead. The gate: refuses a manager's stop while its final reply asks the owner for a decision or for their own action in chat, or keeps steps or a table the owner comes back to (keepsForOwner), until it is an item in the owner's Inbox (playbook's ask rule), so nothing the owner needs scrolls away in chat; steps or a table refuse the dispatcher's stop alone, since every other manager's reply is its report up the chain, which the dispatcher folds into the owner's card. It acts for the dispatcher and the leads (PLAYGROUND_ROLE lead, dispatcher or manager, else the roster's kind for the session's registry name, else that name), judges the hook input's `last_assistant_message` (the transcript can lag the turn's last message, ADR 0001), and refuses every stop that still asks, a lead's with the route up to the dispatcher, who posts it, `stop_hook_active` included, Claude Code's own cap on continuations in a row with no tool call between them bounding it. The waiter gate: refuses a manager's stop once while no playground alerts-wait of its own runs, passing on `stop_hook_active`. A reply naming an #iN passes once one of them reads open (or, for steps, is listed in the Inbox, as a progress card is) through bun run ask in the live dashboard's checkout; when none does, one it cannot read included, it fails closed for that reply. Anything else it cannot read lets the stop through.
 
 import "../../packages/env/src/aliases"
 import { join } from "node:path"
@@ -354,6 +354,7 @@ const REPORTING_ROLES = new Set(["probe", "reviewer", "runner", "tester", "worke
 
 export const PICKER_REASON =
   "no-chat-question hook refuses AskUserQuestion to a session with a manager: no one can answer a picker in its pane. Send the question to your manager (your brief names it) with SendMessage."
+export const DISPATCHER_PICKER_REASON = `no-chat-question hook refuses AskUserQuestion to the dispatcher: no one may be at its pane to answer a picker. Instead, ${REASON}.`
 
 // The hosted session runs as a probe (PLAYGROUND_ROLE=probe, sdk.ts) and its pickers reach the owner as the Dashboard's cards; the Agent SDK it runs on sets this entrypoint.
 const HOSTED_ENTRYPOINT = "sdk-ts"
@@ -365,7 +366,9 @@ async function picker(
 ): Promise<string | undefined> {
   if (input.tool_name !== "AskUserQuestion") return
   if (env.CLAUDE_CODE_ENTRYPOINT === HOSTED_ENTRYPOINT) return
-  if (REPORTING_ROLES.has(await factoryRole(env, input.session_id, deps))) return PICKER_REASON
+  const role = await factoryRole(env, input.session_id, deps)
+  if (REPORTING_ROLES.has(role)) return PICKER_REASON
+  if (role === "dispatcher") return DISPATCHER_PICKER_REASON
 }
 
 // An ask of the owner waits on an open item alone, one the owner archived included, as it waited before the listed rule, so the session is never sent to post a copy of a decision it already posted; steps take any card the Inbox lists, a progress card (an update) the owner has not sent to Done, dismissed or seen resolved, and no archived card, which the Inbox no longer lists.
@@ -482,7 +485,7 @@ export async function check(
 if (import.meta.main) {
   const reason = await check(await input("no-chat-question", "recorder"))
   // PreToolUse blocks a call on exit 2 alone, with the reason on stderr
-  if (reason === PICKER_REASON) {
+  if (reason === PICKER_REASON || reason === DISPATCHER_PICKER_REASON) {
     console.error(reason)
     process.exit(2)
   }
