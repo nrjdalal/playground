@@ -112,6 +112,17 @@ describe("on Linux, ss reads the listeners lsof misses", () => {
       expect(verdict.lines[0]).toBe(`pid 999 listens on ${address}`)
     })
 
+  test("lsof lists the proxy on loopback and nothing for the web, and ss shows the web on *, which stops the drive", () => {
+    const { listeners, ran } = read(lsof([30, "127.0.0.1:1355"]), ssLine("*:4000", 12), [30, 12])
+    expect(ran).toBe(true)
+    const verdict = verdictOf(listeners)
+    expect(verdict.code).toBe(1)
+    expect(verdict.lines.slice(0, 2)).toEqual([
+      "pid 30 listens on 127.0.0.1:1355",
+      "pid 12 listens on *:4000",
+    ])
+  })
+
   test("ss's lines for other processes, and its lines with no process, are left out", () => {
     expect(verdictOf(read("", ss, [555]).listeners).code).toBe(2)
   })
