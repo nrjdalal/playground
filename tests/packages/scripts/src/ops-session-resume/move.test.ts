@@ -1035,30 +1035,39 @@ describe("moveCycle", () => {
 describe("a gone or refused account", () => {
   const GONE = "gone@example.com"
   const SID = "aaaaaaaa-0000-4000-8000-0000000000a1"
-  const fresh = (account: string, now: Date) =>
+  const fresh = (account: string, now: Date, week = 20) =>
     JSON.stringify({
       account,
       rate_limits: {
         five_hour: { resets_at: Math.floor(now.getTime() / 1000) + 3600, used_percentage: 10 },
-        seven_day: { resets_at: Math.floor(now.getTime() / 1000) + 86_400, used_percentage: 20 },
+        seven_day: { resets_at: Math.floor(now.getTime() / 1000) + 86_400, used_percentage: week },
       },
       writtenAt: now.toISOString(),
     })
+  // a record naming no account (""), as a bare start writes it, runs on this machine's own login
   const record = (name: string, account: string) =>
-    `#!/bin/bash\n# server: playground\n# account: ${account}\nexec /x/scripts/spawn.sh resume ${name} /x/tree ${SID} --account ${account} --model claude-sonnet-5-5\n`
+    account
+      ? `#!/bin/bash\n# server: playground\n# account: ${account}\nexec /x/scripts/spawn.sh resume ${name} /x/tree ${SID} --account ${account} --model claude-sonnet-5-5\n`
+      : `#!/bin/bash\n# server: playground\nexec /x/scripts/spawn.sh resume ${name} /x/tree ${SID} --model claude-sonnet-5-5\n`
   // a data folder holding usage.accounts, a fresh reading of each, and the resume records named
   const pass = async (
     accounts: string[],
     records: Record<string, string>,
     live: string,
     failure?: { at: Date; reason: string },
+    // own: the login usage.json reads, this machine's own; full: every listed account's week at 100%
+    extra: { dryRun?: boolean; full?: boolean; own?: string } = {},
   ) => {
     const dir = mkdtempSync(join(tmpdir(), "ops-move-gone-"))
     dirs.push(dir)
     const now = new Date()
     storeWith(dir, {}, { "usage.accounts": accounts.map((email) => ({ email })) })
     for (const email of accounts)
-      writeFileSync(join(dir, `usage-${email.split("@")[0]}.json`), fresh(email, now))
+      writeFileSync(
+        join(dir, `usage-${email.split("@")[0]}.json`),
+        fresh(email, now, extra.full ? 100 : 20),
+      )
+    if (extra.own) writeFileSync(join(dir, "usage.json"), fresh(extra.own, now))
     mkdirSync(join(dir, "resume"), { recursive: true })
     for (const [name, account] of Object.entries(records))
       writeFileSync(join(dir, "resume", `${name}.sh`), record(name, account))
@@ -1085,6 +1094,7 @@ describe("a gone or refused account", () => {
     process.env.PLAYGROUND_DATA_DIR = dir
     try {
       const lines = await moveCycle({
+        dryRun: extra.dryRun,
         live: async () => new Map([[SID, { name: live }]]),
         now,
         repo: "/repo",
@@ -1148,6 +1158,36 @@ describe("a gone or refused account", () => {
     }
     expect(readFileSync(join(dir, "resume", "worker-quiet-lynx.sh"), "utf8")).toBe(
       record("worker-quiet-lynx", FIRST),
+    )
+  })
+
+  test("a bare session on this machine's own login, which usage.accounts does not list, stays where it is", async () => {
+    const { calls, lines } = await pass(
+      [FIRST],
+      { "worker-brave-otter": "" },
+      "worker-brave-otter",
+      undefined,
+      {
+        own: "own@example.com",
+      },
+    )
+    expect(calls).toEqual([])
+    expect(lines).toEqual([])
+  })
+
+  test("with no held account free, the wait names the gone account as gone, never a limit or a reset", async () => {
+    const { lines } = await pass(
+      [FIRST],
+      { "worker-brave-otter": GONE },
+      "worker-brave-otter",
+      undefined,
+      {
+        dryRun: true,
+        full: true,
+      },
+    )
+    expect(lines).toContain(
+      `wait: ${GONE}, which usage.accounts no longer lists, has worker-brave-otter on it, and no account in usage.accounts has room: each waits for one to have room.`,
     )
   })
 })

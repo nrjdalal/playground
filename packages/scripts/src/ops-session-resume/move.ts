@@ -535,6 +535,8 @@ export async function moveCycle(options: {
     hosted = JSON.parse(await read(hostedPath)) as HostedMove
   } catch {}
   const accountOf = new Map<string, { account: string; resumedAt: number }>()
+  // the sessions whose record (or the hosted move file) names their account, the only ones a gone account can hold, since a bare one runs on this machine's own login
+  const namedAccount = new Set<string>()
   const limits: { at: string; name: string; resetsAt: string }[] = []
   const refusedLimits: { at: string; name: string; resetsAt: null }[] = []
   const refusals = (await records(sessionStateDir(data))).filter(
@@ -548,13 +550,13 @@ export async function moveCycle(options: {
     if (pin && (pin.harness !== "claude-code" || pin.backend !== "claude")) continue
     const path = join(data, "resume", `${name}.sh`)
     const record = await read(path)
-    const account =
-      (name === SDK_PROBE
+    const named =
+      name === SDK_PROBE
         ? hosted?.account
-        : RECORD_ACCOUNT.map((r) => r.exec(record)?.[1]).find(Boolean)) ??
-      fallback ??
-      ""
+        : RECORD_ACCOUNT.map((r) => r.exec(record)?.[1]).find(Boolean)
+    const account = named ?? fallback ?? ""
     if (!account) continue
+    if (named) namedAccount.add(name)
     accountOf.set(name, { account, resumedAt: (await stat(path).catch(() => null))?.mtimeMs ?? 0 })
     for (const r of limited)
       if (r.sessionId === sessionId) limits.push({ at: r.at, name, resetsAt: r.resetsAt! })
@@ -572,7 +574,9 @@ export async function moveCycle(options: {
   }
   // an account usage.accounts no longer lists is gone, so a session on it is held there with no end, and a refused account stays held REFUSED_MS past its refusal (refused.json)
   const listed = new Set(rows.map((row) => row.email.toLowerCase()))
-  const gone = sessions.filter((s) => !listed.has(s.account.toLowerCase()))
+  const gone = sessions.filter(
+    (s) => namedAccount.has(s.name) && !listed.has(s.account.toLowerCase()),
+  )
   const holds = holdsOf(limits, screens, accountOf)
   const refusedPath = join(ops, "session-resume", "refused.json")
   let refused: Record<string, string> = {}
@@ -643,13 +647,29 @@ export async function moveCycle(options: {
     repo,
     run,
   })
-  const asks = plan.asks.map(
-    (a) => `${a.name} is on ${a.from}, which a usage limit holds; ${a.to} has room`,
-  )
-  const waits = plan.waits.map(
-    (w) =>
-      `${w.account} is held ${w.until ? `until ${w.until.replace(/\.\d{3}Z$/, "Z")}` : "by a limit screen"} with ${w.names.join(", ")} on it, and no account in usage.accounts has room: each waits for its reset.`,
-  )
+  // what holds an account, in the words its ask and its wait say: gone and refused ones never reset
+  const goneAccounts = new Set(gone.map((s) => s.account.toLowerCase()))
+  const cause = (account: string): "gone" | "refused" | undefined =>
+    goneAccounts.has(account.toLowerCase())
+      ? "gone"
+      : refused[account.toLowerCase()]
+        ? "refused"
+        : undefined
+  const holdWords = {
+    gone: "which usage.accounts no longer lists",
+    refused: `whose organisation refused its subscription (${REFUSED})`,
+  }
+  const asks = plan.asks.map((a) => {
+    const why = cause(a.from)
+    return `${a.name} is on ${a.from}, ${why ? holdWords[why] : "which a usage limit holds"}; ${a.to} has room`
+  })
+  const waits = plan.waits.map((w) => {
+    const why = cause(w.account)
+    const head = why
+      ? `${w.account}, ${holdWords[why]},`
+      : `${w.account} is held ${w.until ? `until ${w.until.replace(/\.\d{3}Z$/, "Z")}` : "by a limit screen"}`
+    return `${head} ${why ? "has" : "with"} ${w.names.join(", ")} on it, and no account in usage.accounts has room: ${why ? "each waits for one to have room" : "each waits for its reset"}.`
+  })
   if (options.dryRun)
     return [
       ...plan.checks.map((c) => `check: ${c.name} moves to ${c.to} once it answers a 1-token call`),
