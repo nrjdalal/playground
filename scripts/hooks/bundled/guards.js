@@ -12507,7 +12507,8 @@ async function judgeApi(rest, cmd, parsed, env, factory, settled, fed, inputsJud
   }).branch;
   const owned = [endpoint, ...request.fields.map((f) => f.text)].some((t) => OWNED.test(t.value));
   const repos = owned ? GH_DEFAULT(env, parsed.local) : [];
-  const factoryMay = mayBe(repos, factory) && repos.length > 0;
+  const spelled = REPO_PATH.exec(routed(apiPath(endpoint.value)).path);
+  const factoryMay = !!spelled && OWNED.test(`${spelled[1]}/${spelled[2]}`) && mayBe(repos, factory) && repos.length > 0;
   for (const repo of repos.length > 0 ? repos : [undefined]) {
     const typed = apiPath(filled2(endpoint, repo, branch).value);
     const { dotted, path: at } = routed(typed);
@@ -12547,38 +12548,21 @@ function judgeCurl(args, factory) {
   if (method === "GET" || method === "HEAD")
     return;
   const call = unread ? "curl call, whose method it cannot read," : `curl ${method} call`;
-  const unknown = (where) => `no-protected-push hook refuses this ${call}: ${where} is built at run time, so it may write a repository other than the factory's through the contents or git-data API, whose commits GitHub writes under the token account's email and signs with no key of the owner's. ${CONTENTS_FIX}`;
+  const globs = !has("-g", "--globoff");
   for (const url of curlUrls(flags, positionals)) {
-    const host = /^(?:https?:\/\/)?api\.github\.com(?::\d+)?(\/.*)?$/i.exec(url.value);
+    const host = /^(?:https?:\/\/)?(?:[^/@]*@)?api\.github\.com\.?(?::\d+)?(\/.*)?$/i.exec(url.value);
     if (!host)
       continue;
-    const { path } = routed(apiPath(host[1] ?? ""));
-    const rest = /^repos\/(.*)$/i.exec(path)?.[1];
-    if (rest === undefined) {
-      if (marked(path))
-        return unknown("its path on GitHub's API");
+    const raw = host[1] ?? "";
+    const glob = globs && /[{}[\]]/.test(raw);
+    if (marked(raw) || glob)
+      return `no-protected-push hook refuses this ${call}: its path on GitHub's API ${glob ? "holds a glob curl expands" : "is built at run time"}, so it may write a repository other than the factory's through the contents or git-data API, whose commits GitHub writes under the token account's email and signs with no key of the owner's. ${CONTENTS_FIX}`;
+    const m = REPO_PATH.exec(routed(apiPath(raw)).path);
+    if (!m || named({ owner: m[1], repo: m[2] }, factory))
       continue;
-    }
-    const m = REPO_PATH.exec(path);
-    if (!m || marked(m[1] + m[2])) {
-      if (/(?:^|\/)(?:contents\/.|git\/(?:blobs|commits|trees|refs))/i.test(rest) || marked(rest.slice(-1)))
-        return unknown("its repository on GitHub's API");
-      continue;
-    }
-    if (named({ owner: m[1], repo: m[2] }, factory))
-      continue;
-    const tail = m[3] ?? "";
-    const place = `${m[1]}/${m[2]}`;
-    if (marked(tail)) {
-      const pre = tail.slice(0, [...tail].findIndex((c) => marked(c))).toLowerCase();
-      const starts = ["contents/", "git/blobs", "git/commits", "git/trees", "git/refs"];
-      if (starts.some((p) => p.startsWith(pre) || pre.startsWith(p)))
-        return unknown(`its path on ${place}`);
-      continue;
-    }
-    const api = unsignedApi(tail, method);
+    const api = unsignedApi(m[3] ?? "", method);
     if (api)
-      return `no-protected-push hook refuses this ${call}: ${unsignedWhy(api, place, unread)}`;
+      return `no-protected-push hook refuses this ${call}: ${unsignedWhy(api, `${m[1]}/${m[2]}`, unread)}`;
   }
 }
 var isPush = (args) => gitCommand(args).sub?.value === "push";

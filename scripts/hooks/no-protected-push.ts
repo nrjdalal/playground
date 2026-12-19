@@ -962,8 +962,13 @@ async function judgeApi(
   const owned = [endpoint, ...request.fields.map((f) => f.text)].some((t) => OWNED.test(t.value))
   // a folder with no remote gives no repository to fill from, so the call is judged once with it unplaced
   const repos = owned ? GH_DEFAULT(env, parsed.local) : []
-  // a placeholder gh may fill with the factory's repository keeps the factory's judging alone, as gh fills it with one repository
-  const factoryMay = mayBe(repos, factory) && repos.length > 0
+  // a placeholder in the endpoint's own repository that gh may fill with the factory's keeps the factory's judging alone, as gh fills it with one repository; one in a field leaves a repository the endpoint names to the unsigned check
+  const spelled = REPO_PATH.exec(routed(apiPath(endpoint.value)).path)
+  const factoryMay =
+    !!spelled &&
+    OWNED.test(`${spelled[1]}/${spelled[2]}`) &&
+    mayBe(repos, factory) &&
+    repos.length > 0
   for (const repo of repos.length > 0 ? repos : [undefined]) {
     const typed = apiPath(filled(endpoint, repo, branch).value)
     const { dotted, path: at } = routed(typed)
@@ -998,7 +1003,7 @@ async function judgeApi(
   }
 }
 
-// A curl write to the contents or git-data API of any repository but the factory's, its method curl's own (-X, else an upload's PUT, -I's HEAD, or POST for data -G does not turn into a query), its URL read as gh api's endpoint is; a URL on GitHub's API whose repository, or whose path where one of those may start, is built at run time may be one
+// A curl write to the contents or git-data API of any repository but the factory's, its method curl's own (-X, else an upload's PUT, -I's HEAD, or POST for data -G does not turn into a query), its URL on GitHub's API read past any userinfo and a trailing dot, its path as gh api's endpoint is; a path on that API built at run time, or holding a glob curl expands, may route to any of those, a dot segment included, so it is refused on every repository
 function judgeCurl(args: Word[], factory: string): string | undefined {
   if (!factory) return
   const { flags, positionals } = parseFlags(args, CURL_TAKES)
@@ -1021,45 +1026,21 @@ function judgeCurl(args: Word[], factory: string): string | undefined {
             : "GET"
   if (method === "GET" || method === "HEAD") return
   const call = unread ? "curl call, whose method it cannot read," : `curl ${method} call`
-  const unknown = (where: string) =>
-    `no-protected-push hook refuses this ${call}: ${where} is built at run time, so it may write a repository other than the factory's through the contents or git-data API, whose commits GitHub writes under the token account's email and signs with no key of the owner's. ${CONTENTS_FIX}`
+  const globs = !has("-g", "--globoff")
   for (const url of curlUrls(flags, positionals)) {
-    const host = /^(?:https?:\/\/)?api\.github\.com(?::\d+)?(\/.*)?$/i.exec(url.value)
+    const host = /^(?:https?:\/\/)?(?:[^/@]*@)?api\.github\.com\.?(?::\d+)?(\/.*)?$/i.exec(
+      url.value,
+    )
     if (!host) continue
-    const { path } = routed(apiPath(host[1] ?? ""))
-    const rest = /^repos\/(.*)$/i.exec(path)?.[1]
-    if (rest === undefined) {
-      if (marked(path)) return unknown("its path on GitHub's API")
-      continue
-    }
-    const m = REPO_PATH.exec(path)
-    // a repository built at run time leaves its split from the path unknown, so the path is read anywhere past it
-    if (!m || marked(m[1]! + m[2]!)) {
-      if (
-        /(?:^|\/)(?:contents\/.|git\/(?:blobs|commits|trees|refs))/i.test(rest) ||
-        marked(rest.slice(-1))
-      )
-        return unknown("its repository on GitHub's API")
-      continue
-    }
-    if (named({ owner: m[1]!, repo: m[2]! }, factory)) continue
-    const tail = m[3] ?? ""
-    const place = `${m[1]}/${m[2]}`
-    if (marked(tail)) {
-      const pre = tail
-        .slice(
-          0,
-          [...tail].findIndex((c) => marked(c)),
-        )
-        .toLowerCase()
-      const starts = ["contents/", "git/blobs", "git/commits", "git/trees", "git/refs"]
-      if (starts.some((p) => p.startsWith(pre) || pre.startsWith(p)))
-        return unknown(`its path on ${place}`)
-      continue
-    }
-    const api = unsignedApi(tail, method)
+    const raw = host[1] ?? ""
+    const glob = globs && /[{}[\]]/.test(raw)
+    if (marked(raw) || glob)
+      return `no-protected-push hook refuses this ${call}: its path on GitHub's API ${glob ? "holds a glob curl expands" : "is built at run time"}, so it may write a repository other than the factory's through the contents or git-data API, whose commits GitHub writes under the token account's email and signs with no key of the owner's. ${CONTENTS_FIX}`
+    const m = REPO_PATH.exec(routed(apiPath(raw)).path)
+    if (!m || named({ owner: m[1]!, repo: m[2]! }, factory)) continue
+    const api = unsignedApi(m[3] ?? "", method)
     if (api)
-      return `no-protected-push hook refuses this ${call}: ${unsignedWhy(api, place, unread)}`
+      return `no-protected-push hook refuses this ${call}: ${unsignedWhy(api, `${m[1]}/${m[2]}`, unread)}`
   }
 }
 
