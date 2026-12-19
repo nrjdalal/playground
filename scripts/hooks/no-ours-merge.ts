@@ -401,10 +401,10 @@ const visitor =
         (judged(args.slice(j + 1)) || aliasDefined(args.slice(j + 1), false)),
     )
     // a switch on any other command, or held where it runs, reaches a hooked git call the command may run (a function the line defines, a child shell running one), so it is refused on a line that names a hooked verb, in any word
-    const own = switchIn(local) ?? switchIn(env.vars)
+    const own = switchIn(local) ?? switchIn(env.vars) ?? unread(base.seen.unread)
     if (nested === -1)
       return own && HOOKED_LINE.test(BARE(base.line))
-        ? `no-ours-merge hook refuses ${name} with ${own} in its environment on a line that runs a git commit, merge, pull or push, which it may run with its hooks skipped. ${WITHOUT}`
+        ? `no-ours-merge hook refuses ${visible(name)} with ${own} in its environment on a line that runs a git commit, merge, pull or push, which it may run with its hooks skipped. ${WITHOUT}`
         : undefined
     // a wrapper's words before the git it runs: an env assignment of a switch, or a word it cannot read where env may take it as an assignment (the program word itself, or a word after an env)
     const before = args.slice(0, nested)
@@ -510,7 +510,7 @@ async function inspect(
     true,
   )
   if (verdict || !seen.named || !GIT_LINE.test(BARE(command))) return verdict
-  return `no-ours-merge hook refuses this call: it may run git with ${seen.named} in its environment, which turns its hooks off, through a script it cannot read. ${WITHOUT}`
+  return `no-ours-merge hook refuses this call: the line sets ${seen.named} and names a git commit, merge, pull or push it may run with that variable in its environment through a command it cannot read. ${WITHOUT}`
 }
 
 // Fails closed only on a call that reads as a merge with ours, a git call with its hooks off or one that defines an alias: an error on any other call lets it run, so a parser bug cannot block every Bash command.

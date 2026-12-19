@@ -19490,9 +19490,9 @@ var visitor2 = (depth, base) => async (cmd, { args: typed, first, local, name },
   if (PRINTERS.has(name))
     return;
   const nested = args.findIndex((a, j) => program(a.value) === "git" && (judged(args.slice(j + 1)) || aliasDefined(args.slice(j + 1), false)));
-  const own = switchIn(local) ?? switchIn(env.vars);
+  const own = switchIn(local) ?? switchIn(env.vars) ?? unread(base.seen.unread);
   if (nested === -1)
-    return own && HOOKED_LINE.test(BARE4(base.line)) ? `no-ours-merge hook refuses ${name} with ${own} in its environment on a line that runs a git commit, merge, pull or push, which it may run with its hooks skipped. ${WITHOUT}` : undefined;
+    return own && HOOKED_LINE.test(BARE4(base.line)) ? `no-ours-merge hook refuses ${visible(name)} with ${own} in its environment on a line that runs a git commit, merge, pull or push, which it may run with its hooks skipped. ${WITHOUT}` : undefined;
   const before = args.slice(0, nested);
   const assigned = SWITCHES.find((key) => before.some((a) => a.value.startsWith(`${key}=`)));
   const hidden = first && marked(first.value) ? first : before.find((a, j) => marked(a.value) && before.slice(0, j).some((w) => program(w.value) === "env"));
@@ -19556,7 +19556,7 @@ async function inspect13(raw, environment, now, read, budget) {
   const verdict = await run2(lexed, env, visitor2(0, { budget, line: command, now, only, read, seen }), true);
   if (verdict || !seen.named || !GIT_LINE.test(BARE4(command)))
     return verdict;
-  return `no-ours-merge hook refuses this call: it may run git with ${seen.named} in its environment, which turns its hooks off, through a script it cannot read. ${WITHOUT}`;
+  return `no-ours-merge hook refuses this call: the line sets ${seen.named} and names a git commit, merge, pull or push it may run with that variable in its environment through a command it cannot read. ${WITHOUT}`;
 }
 async function check19(raw, environment = process.env, now = new Date, read = liveDecision(environment), budget = BUDGET_MS) {
   try {
