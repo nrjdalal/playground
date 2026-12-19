@@ -265,7 +265,14 @@ const run = (argv: string[], stdin?: string): string => {
 const setting = (key: string): any => JSON.parse(run(["playground", "settings", "get", key])).value
 
 // A dashboard that predates a key answers "404 no setting <key>", read as the key's default, so the skill can ship before the dashboard rolls.
-export const settingOr = <T>(key: string, fallback: T, read: (key: string) => T): T => read(key)
+export const settingOr = <T>(key: string, fallback: T, read: (key: string) => T): T => {
+  try {
+    return read(key)
+  } catch (error) {
+    if (error instanceof Error && error.message.endsWith(`404 no setting ${key}`)) return fallback
+    throw error
+  }
+}
 
 // Each live roster row's ETA by every PR it holds, through pr or prs, as owner/name#number.
 export const etasOf = (roster: Record<string, any>): Record<string, string> => {
