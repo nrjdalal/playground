@@ -89,15 +89,15 @@ export const build = (
     (r) => !(r.head === "canary" && r.base === "main") && !hide.includes(r.repo),
   )
   const by = new Map<string, Row[]>()
-  for (const r of rows) by.set(r.repo, [...(by.get(r.repo) ?? []), r])
+  for (const r of rows)
+    if (Date.parse(r.updated) >= now.getTime() - WEEK)
+      by.set(r.repo, [...(by.get(r.repo) ?? []), r])
   const newest = (repo: string) => Math.max(...by.get(repo)!.map((r) => Date.parse(r.updated)))
   const pin = (repo: string) => {
     const at = config.repos.indexOf(repo)
     return at < 0 ? config.repos.length : at
   }
-  const recent = [...by.keys()]
-    .filter((repo) => newest(repo) >= now.getTime() - WEEK)
-    .sort((a, b) => pin(a) - pin(b) || newest(b) - newest(a))
+  const recent = [...by.keys()].sort((a, b) => pin(a) - pin(b) || newest(b) - newest(a))
   for (const repo of recent) by.get(repo)!.sort((a, b) => b.updated.localeCompare(a.updated))
   const listed = recent.flatMap((repo) => by.get(repo)!)
   const later = listed.filter((r) => config.later.includes(keyOf(r)))
