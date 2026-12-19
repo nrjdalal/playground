@@ -8738,8 +8738,8 @@ function heldGlob(cmd, first, env) {
   return globRun({ ...cmd, words: cmd.words.map((w) => w === first ? word : w) }, word, env, true);
 }
 var GLOB_PATTERN = /[*?]|\[[^\]]*\]/;
-var shellGlob = (part) => new Bun.Glob(part.replace(/^!/, "\\!").replace(BRACKET, (bracket) => bracket.slice(1, -1).replace(/\[:([a-z]+):\]/g, (_, name) => POSIX_CLASSES[name] ?? " -~").replace(/\[([=.])(.)\1\]/g, "$2").replace(/^/, "[").concat("]")));
-var BRACKET = /\[[!^]?\]?(?:\[:[a-z]+:\]|\[([=.]).\1\]|[^\]])*\]/g;
+var shellGlob = (part) => new Bun.Glob(part.replace(/^!/, "\\!").replace(BRACKET, (bracket) => [...bracket.matchAll(/\[:(\w+):\]/g)].some(([, name]) => !POSIX_CLASSES[name]) || /\[([=.])[^\]]{2,}?\1\]/.test(bracket) ? "?" : bracket.slice(1, -1).replace(/\[:(\w+):\]/g, (_, name) => POSIX_CLASSES[name]).replace(/\[([=.])(.)\1\]/g, "$2").replace(/^/, "[").concat("]")));
+var BRACKET = /\[[!^]?\]?(?:\[:\w+:\]|\[([=.])(?:.|[^\]]+?)\1\]|[^\]])*\]/g;
 var POSIX_CLASSES = {
   alnum: "0-9A-Za-z",
   alpha: "A-Za-z",
@@ -11340,6 +11340,7 @@ var MUTATIONS = new Set([
 ]);
 var ADD_ROUTE = "To allow it, a PR adds its line to that list, and the line goes to your lead as a gated line for the dispatcher's ruling.";
 var XARGS_WORD_FIX = "xargs may add words past the call, such as -X DELETE with fields, so its method is one the hook cannot read. Put the replace string inside the endpoint, as xargs -I{} gh api repos/<owner>/<repo>/pulls/{}, where it adds no word, or call gh api once per line in a shell loop, as while read n; do gh api repos/<owner>/<repo>/pulls/$n; done < list.";
+var CONTENTS_FIX = "Commit to that repository only from a local clone, committed and signed as the owner there, and push it with git push.";
 var METHOD_FIX = "Type the method as a word of its own, as -X POST, and the list judges it.";
 var RUNNERS2 = new Set(["op", "uv"]);
 var NAMERS = new Set(["egrep", "fgrep", "grep", "wc"]);
@@ -11770,6 +11771,8 @@ async function judgeApi(rest, cmd, parsed, env, factory, settled, fed, inputsJud
     if (/^repositories\//i.test(at))
       return `no-protected-push hook refuses this gh api ${call}: repositories/<id>/ names a repository by its id, which the hook cannot place, so it may write main or canary of ${place}. Spell it as repos/<owner>/<repo>/.`;
     const m = REPO_PATH.exec(at);
+    if (m && !mayHit(m) && /^contents\/./i.test(m[3] ?? ""))
+      return `no-protected-push hook refuses this gh api ${methodUnread ? "call, whose method it cannot read," : call}: it commits to ${m[1]}/${m[2]} through GitHub's contents API, which writes the commit under the token account's email and signs it with no key of the owner's. ${CONTENTS_FIX}`;
     if (!mayHit(m))
       continue;
     const tail = m[3] ?? "";
