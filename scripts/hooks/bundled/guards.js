@@ -19336,7 +19336,7 @@ function hooksPathSave(rest, line) {
       return;
     return `no-ours-merge hook refuses git config ${rename} ${visible(unread?.source ?? unread?.value ?? to?.value ?? "")}: it may rename a section to core, which moves each key the section holds into core, a hooksPath among them, and ${HOOKS_PATH_WHY}`;
   }
-  if (unread && /hookspath/i.test(BARE4(line)))
+  if (unread && (/hookspath/i.test(BARE4(line)) || rest.some((w) => /hookspath/i.test(w.value))))
     return `no-ours-merge hook refuses this git config call: it cannot read ${visible(unread.source ?? unread.value)} on a line that names core.hooksPath, so it may save core.hooksPath; write the words out. Saved, ${HOOKS_PATH_WHY}`;
   if (read || CONFIG_READS.has(words[0]?.value ?? ""))
     return;

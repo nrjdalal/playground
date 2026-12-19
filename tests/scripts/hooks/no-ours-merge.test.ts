@@ -441,6 +441,14 @@ describe("a git config call that saves core.hooksPath is refused", () => {
       "an unread word that may take --unset as its value",
       'git config "$(echo --comment)" --unset core.hooksPath /tmp/p',
     ],
+    [
+      "an unread word before --unset and a key spelled with a hex escape",
+      "git config \"$(echo --comment)\" --unset $'core.hooks\\x50ath' /tmp/p",
+    ],
+    [
+      "an unread word before --unset and a key spelled with an octal escape",
+      "git config \"$(echo --comment)\" --unset $'core.hooks\\120ath' /tmp/p",
+    ],
   ])("%s", async (_, command) => {
     const reason = await bash(command)
     expect(reason).toContain("no-ours-merge hook refuses")
@@ -479,6 +487,10 @@ describe("a git config call that saves core.hooksPath is refused", () => {
     ["another key's value opening with a dash", "git config user.name -x"],
     ["a --comment save of another key", "git config --comment note user.name x"],
     ["an abbreviated --comment save of another key", "git config --comm note user.name x"],
+    [
+      "an unread word before --unset of another key",
+      'git config "$(echo --comment)" --unset user.name',
+    ],
     ["a section renamed to another name", "git config --rename-section zz other"],
     ["a section renamed to a core subsection", "git config rename-section zz core.x"],
     ["a brace list in another key", "git config core.{editor,pager} vim"],

@@ -42,6 +42,14 @@ export const groups: Group[] = [
         "a save past an unread word that may take --unset as its value",
         'git config "$(echo --comment)" --unset core.hooksPath /tmp/p',
       ],
+      [
+        "a save past an unread word with the key spelled by a hex escape",
+        "git config \"$(echo --comment)\" --unset $'core.hooks\\x50ath' /tmp/p",
+      ],
+      [
+        "a save past an unread word with the key spelled by an octal escape",
+        "git config \"$(echo --comment)\" --unset $'core.hooks\\120ath' /tmp/p",
+      ],
     ],
   },
 ]
