@@ -2985,7 +2985,83 @@ describe("rm --worktree --peer", () => {
     expect(leftovers(far.deps)).toEqual([])
   })
 
-  test("the far end refuses, its worktree kept, when no roster reaches it or the one that does will not parse, never reading the peer's own", async () => {
+  test("a live row in the peer's own roster, a checker the peer started, holds the worktree too", async () => {
+    const near = machine()
+    const far = canaryRepo()
+    const { peer } = farEnd(far.deps)
+    rosterOf(near.deps, "ended")
+    writeFileSync(
+      join(far.deps.data, "roster.json"),
+      JSON.stringify({
+        agents: [{ branch: "PG-1-thing", name: "x7y8z9-reviewer", status: "working" }],
+      }),
+    )
+    const held = await rmTold(["--worktree", far.wt, "--peer", "spark-b"], { ...near.deps, peer })
+    expect(held.code).toBe(1)
+    expect(held.err).toEqual([
+      `playground: spark-b: ${far.wt} is held by x7y8z9-reviewer, which the roster lists as working`,
+    ])
+    expect(existsSync(far.wt)).toBe(true)
+    expect(leftovers(far.deps)).toEqual([])
+  })
+
+  test("with no roster of the peer's own, the sent roster stands alone and the worktree moves", async () => {
+    const near = machine()
+    const far = canaryRepo()
+    const { peer } = farEnd(far.deps)
+    rosterOf(near.deps, "ended")
+    rmSync(join(far.deps.data, "roster.json"))
+    const moved = await rmTold(["--worktree", far.wt, "--peer", "spark-b"], { ...near.deps, peer })
+    expect(moved.code).toBe(0)
+    expect(existsSync(far.wt)).toBe(false)
+    expect(leftovers(far.deps)).toEqual([])
+  })
+
+  test("a roster of the peer's own that will not parse refuses, its worktree kept", async () => {
+    const near = machine()
+    const far = canaryRepo()
+    const { peer } = farEnd(far.deps)
+    rosterOf(near.deps, "ended")
+    writeFileSync(join(far.deps.data, "roster.json"), "not json")
+    const held = await rmTold(["--worktree", far.wt, "--peer", "spark-b"], { ...near.deps, peer })
+    expect(held.code).toBe(1)
+    expect(held.err).toEqual([
+      `playground: spark-b: the peer's own roster ${join(far.deps.data, "roster.json")} does not parse, so no worktree is removed`,
+    ])
+    expect(existsSync(far.wt)).toBe(true)
+    expect(leftovers(far.deps)).toEqual([])
+  })
+
+  test("a tripwire refusal at the far end exits 3, so the dispatcher here hears of it", async () => {
+    const near = machine()
+    const far = canaryRepo()
+    const { peer } = farEnd(far.deps)
+    const codes: number[] = []
+    const counted: RmDeps["peer"] = async (machine, command, stdin) => {
+      const ran = await peer!(machine, command, stdin)
+      codes.push(ran.code)
+      return ran
+    }
+    rosterOf(near.deps, "ended")
+    for (const i of [1, 2, 3]) {
+      const path = join(far.deps.home, `old-${i}.txt`)
+      writeFileSync(path, "x")
+      expect(await rmTold([path], far.deps).then(({ code }) => code)).toBe(0)
+    }
+    const capped = await rmTold(["--worktree", far.wt, "--peer", "spark-b"], {
+      ...near.deps,
+      peer: counted,
+    })
+    expect(codes).toEqual([3])
+    expect(capped.code).toBe(1)
+    expect(near.told).toEqual([
+      "j6rjgy-worker: refused a 4th removal: j6rjgy-worker moved 3 paths in the last minute, the most one session may",
+    ])
+    expect(existsSync(far.wt)).toBe(true)
+    expect(leftovers(far.deps)).toEqual([])
+  })
+
+  test("the far end refuses, its worktree kept, when no roster reaches it or the one that does will not parse, the peer's own never standing in alone", async () => {
     const far = canaryRepo()
     for (const roster of ["", "not json", JSON.stringify({ rows: [] })]) {
       const { code, err } = await (async () => {
