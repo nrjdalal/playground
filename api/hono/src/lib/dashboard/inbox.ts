@@ -2036,7 +2036,7 @@ export async function postOrEdit(
   return edited.ok ? { ...edited, edited: true } : edited
 }
 
-// Pure: the dispatcher's one open in-flight card among items newest first: its newest open item that holds a progress block, or null on none; a card in Done is not in flight, though a same-title post still edits and reopens it (postOrEdit). Another poster's card, one posted before the rule, is never it, so it neither blocks the dispatcher's card nor is named in a refusal (PG-2720); nor is the daily ledger card, which posts beside it.
+// Pure: the dispatcher's one open in-flight card among items newest first: its newest open item that holds a progress block, or null on none; a card in Done is not in flight, though a same-title post still edits and reopens one the owner sent to Done (postOrEdit). Another poster's card, one posted before the rule, is never it, so it neither blocks the dispatcher's card nor is named in a refusal (PG-2720); nor is the daily ledger card, which posts beside it.
 export function inflightOf(items: InboxItem[], ledger: string): InflightCard {
   const card = items.find(
     (item) =>
