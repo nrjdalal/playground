@@ -1989,3 +1989,121 @@ describe("a contents-API write to another repository is refused (PG-3898)", () =
     expect(reason).not.toContain("contents API")
   })
 })
+
+describe("every other route to an unsigned commit on another repository (PG-3958)", () => {
+  const other = { owner: "made-up", repo: "other" }
+  const API = "https://api.github.com/repos/made-up/other"
+  test.each([
+    [
+      "a GitHub tool's file write",
+      "mcp__github-shared__create_or_update_file",
+      { ...other, branch: "work", content: "x", message: "m", path: "x" },
+    ],
+    [
+      "a GitHub tool's file delete",
+      "mcp__github-shared__delete_file",
+      { ...other, branch: "work", message: "m", path: "x", sha: "abc" },
+    ],
+    [
+      "a GitHub tool's files pushed",
+      "mcp__github-shared__push_files",
+      { ...other, branch: "work", files: [], message: "m" },
+    ],
+  ])("refused: %s", async (_, name, input) => {
+    const reason = await tool(name, input)
+    expect(reason).toContain(`no-protected-push hook refuses ${name}`)
+    expect(reason).toContain("made-up/other")
+    expect(reason).toContain("local clone")
+  })
+
+  test("a GitHub tool's file write whose repository it cannot read names that", async () => {
+    const reason = await tool("mcp__github-shared__create_or_update_file", {
+      branch: "work",
+      content: "x",
+      message: "m",
+      path: "x",
+    })
+    expect(reason).toContain("a repository the hook cannot read")
+    expect(reason).toContain("local clone")
+  })
+
+  test.each([
+    ["a commit made", "gh api -X POST repos/made-up/other/git/commits -f message=m -f tree=t"],
+    ["a ref moved", "gh api -X PATCH repos/made-up/other/git/refs/heads/main -f sha=s"],
+    ["a blob made by its implied method", "gh api repos/made-up/other/git/blobs -f content=x"],
+  ])("refused: %s", async (_, command) => {
+    const reason = await as("worker", command)
+    expect(reason).toContain("no-protected-push hook refuses this gh api")
+    expect(reason).toContain("git-data API")
+    expect(reason).toContain("local clone")
+  })
+
+  test.each([
+    ["a file write", `curl -X PUT ${API}/contents/x -d @body.json`],
+    ["a commit made", `curl -X POST ${API}/git/commits -d @commit.json`],
+    [
+      "a repository built at run time",
+      'curl -X PUT "https://api.github.com/repos/$R/contents/x" -d @b',
+    ],
+  ])("refused: a curl %s", async (_, command) => {
+    const reason = await as("worker", command)
+    expect(reason).toContain("no-protected-push hook refuses this curl")
+    expect(reason).toContain("local clone")
+  })
+
+  test("a method the hook cannot read says the call may commit", async () => {
+    const reason = await as(
+      "worker",
+      'gh api -X "$M" repos/made-up/other/contents/x -f message=m -f content=Zg==',
+    )
+    expect(reason).toContain("it may commit to made-up/other")
+  })
+
+  test.each([
+    ["a GitHub tool's read", "mcp__github-shared__get_file_contents", { ...other, path: "x" }],
+    [
+      "a GitHub tool's branch made",
+      "mcp__github-shared__create_branch",
+      { ...other, branch: "x", from_branch: "main" },
+    ],
+    [
+      "a GitHub tool's file write to the factory's work branch",
+      "mcp__github-shared__create_or_update_file",
+      { branch: "work", content: "x", message: "m", owner: "made-up", path: "x", repo: "app" },
+    ],
+  ])("runs: %s", async (_, name, input) => {
+    expect(await tool(name, input)).toBeUndefined()
+  })
+
+  test.each([
+    ["a commit read", "gh api repos/made-up/other/git/commits/abc"],
+    ["a ref read", "gh api repos/made-up/other/git/refs/heads/main"],
+    ["a ref deleted", "gh api -X DELETE repos/made-up/other/git/refs/heads/x"],
+    ["a tag object made", "gh api repos/made-up/other/git/tags -f tag=v1 -f object=s"],
+    ["a curl read", `curl ${API}/contents/x`],
+    [
+      "a curl read with headers",
+      `curl -H 'Accept: application/vnd.github.raw' -sL ${API}/contents/x`,
+    ],
+    ["a curl HEAD", `curl -I ${API}/contents/x`],
+    ["a curl query", `curl -G ${API}/contents/x -d ref=main`],
+    ["a curl ref deleted", `curl -X DELETE ${API}/git/refs/heads/x`],
+    ["a curl comment", `curl -X POST ${API}/issues/5/comments -d '{"body":"x"}'`],
+    [
+      "a curl write elsewhere",
+      "curl -X PUT https://example.com/repos/made-up/other/contents/x -d x",
+    ],
+    [
+      "a curl write to the factory's own contents",
+      "curl -X PUT https://api.github.com/repos/made-up/app/contents/x -d @body.json",
+    ],
+  ])("runs: %s", async (_, command) => {
+    expect(await as("worker", command)).toBeUndefined()
+  })
+
+  test("the factory's own git-data write keeps its verdict", async () => {
+    const reason = await as("worker", "gh api -X POST repos/made-up/app/git/commits -f message=m")
+    expect(reason).toContain("is not on the hook's list of gh api writes")
+    expect(reason).not.toContain("git-data API")
+  })
+})
