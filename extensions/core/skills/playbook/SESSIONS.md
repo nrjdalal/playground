@@ -301,8 +301,8 @@ Done when every wait ends on a signal, each background task holds one measuremen
 
 ## Answer a picker
 
-Sessions in the chain ask by `SendMessage`, and `no-chat-question` refuses `AskUserQuestion` to a worker, checker, runner or probe.
-A picker that shows anyway (a session the hook cannot place, or a manager's) sits in a herdr pane, which takes no key from your hand, as Answer a permission prompt says:
+Sessions in the chain ask by `SendMessage`, and `no-chat-question` refuses `AskUserQuestion` to a worker, checker, runner or probe, and to the dispatcher, whose decision goes to the Inbox.
+A picker that shows anyway (a session the hook cannot place, or a lead's) sits in a herdr pane, which takes no key from your hand, as Answer a permission prompt says:
 
 - When a rule or a sound default decides it, end it by that section's close and resume, with a brief that gives the answer.
 - When only the owner decides it, give the resume brief the choice to post as an Inbox decision (**ask**), so the session carries on.

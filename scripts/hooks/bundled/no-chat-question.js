@@ -6498,14 +6498,18 @@ async function managerRole(env, sessionId, deps) {
 }
 var REPORTING_ROLES = new Set(["probe", "reviewer", "runner", "tester", "worker"]);
 var PICKER_REASON = "no-chat-question hook refuses AskUserQuestion to a session with a manager: no one can answer a picker in its pane. Send the question to your manager (your brief names it) with SendMessage.";
+var DISPATCHER_PICKER_REASON = `no-chat-question hook refuses AskUserQuestion to the dispatcher: no one may be at its pane to answer a picker. Instead, ${REASON}.`;
 var HOSTED_ENTRYPOINT = "sdk-ts";
 async function picker(input, env, deps) {
   if (input.tool_name !== "AskUserQuestion")
     return;
   if (env.CLAUDE_CODE_ENTRYPOINT === HOSTED_ENTRYPOINT)
     return;
-  if (REPORTING_ROLES.has(await factoryRole(env, input.session_id, deps)))
+  const role = await factoryRole(env, input.session_id, deps);
+  if (REPORTING_ROLES.has(role))
     return PICKER_REASON;
+  if (role === "dispatcher")
+    return DISPATCHER_PICKER_REASON;
 }
 var ASK_COUNTS = ["open", "archived while open"];
 var STEPS_COUNTS = ["open", "listed"];
@@ -6585,7 +6589,7 @@ async function check(raw, env = process.env, deps = live) {
 }
 if (import.meta.main) {
   const reason = await check(await input("no-chat-question", "recorder"));
-  if (reason === PICKER_REASON) {
+  if (reason === PICKER_REASON || reason === DISPATCHER_PICKER_REASON) {
     console.error(reason);
     process.exit(2);
   }
@@ -6595,6 +6599,7 @@ if (import.meta.main) {
 }
 export {
   DASHBOARD_DEADLINE_MS,
+  DISPATCHER_PICKER_REASON,
   LEAD_REASON,
   PICKER_REASON,
   REASON,

@@ -47,7 +47,7 @@ test("the download, PDF and site-write lines live in the template, not in planne
   const planner = await Bun.file(join(import.meta.dir, "../../../scripts/briefs/planner.md")).text()
   for (const line of [
     "counts as a write",
-    "Save every download inside one of your own folders",
+    "Save every download inside `~/.playground/scratch/<your name>/`, never as a loose file in `scratch/`",
     "Read tool's `pages` parameter",
   ]) {
     expect(template).toContain(line)
