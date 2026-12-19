@@ -883,7 +883,7 @@ describe("which sessions it acts for", () => {
     },
     {
       label: "a base URL on another local port",
-      env: { ...env, ANTHROPIC_BASE_URL: "http://127.0.0.1:8001" },
+      env: { ...env, ANTHROPIC_BASE_URL: "http://127.0.0.1:8002" },
       session: "s-none",
       want: false,
     },
