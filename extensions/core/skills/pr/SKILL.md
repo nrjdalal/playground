@@ -50,6 +50,8 @@ Use this template for writing the PR body:
 
 ## Sections
 
+The body keeps this order, `## TL;DR` first and every measurement, table or before/after under Evidence, whatever a brief says; a brief names what Evidence shows, never the order.
+
 Skip all preambles and keep prose brief. Use the user's domain language from `GLOSSARY.md`.
 
 ### Summary
