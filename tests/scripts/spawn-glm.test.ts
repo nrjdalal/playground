@@ -56,7 +56,14 @@ describe("--backend glm runs the session on Z.ai's GLM through Claude Code", () 
     ["column", ["column", "probe", "probe-x", OLD.ops, "w1:p2", "r.md", "--backend", "glm"]],
     [
       "resume",
-      ["resume", OLD.dispatcher, root, "a7e37f18-1fa1-4cb2-a26e-4ff414fd4b27", "--backend", "glm"],
+      [
+        "resume",
+        "worker-brave-otter",
+        root,
+        "a7e37f18-1fa1-4cb2-a26e-4ff414fd4b27",
+        "--backend",
+        "glm",
+      ],
     ],
     ["a flag before the mode", ["--backend", "glm", "runner", "runner-calm-heron", "b.md"]],
   ])("%s: the pane's shell reads the key, and the model is glm-5.3-flash", async (_, args) => {
@@ -111,7 +118,7 @@ describe("--backend glm runs the session on Z.ai's GLM through Claude Code", () 
       "resume",
       [
         "resume",
-        OLD.dispatcher,
+        "worker-brave-otter",
         root,
         "a7e37f18-1fa1-4cb2-a26e-4ff414fd4b27",
         "--backend",
