@@ -1,6 +1,6 @@
 ---
 name: app-install
-description: Install, move, update or remove an app on a factory machine so it starts the way the owner starts it, keep a default the owner asked for in its build, and call it ready only with proof. Use before you install, move, update or remove an app, a browser or any build the owner opens, when the owner asks for a default in one, and before you report one ready, installed or live.
+description: Install, move, update or remove an app on a factory machine so it starts the way the owner starts it, keep a default the owner asked for in its build, and call it ready only with proof. Use before you install, move, update or remove an app, a browser or any build the owner opens, when the owner asks for a default in one, before you propose a change to trust or a setting, and before you report one ready, installed or live.
 ---
 
 # App install
@@ -10,22 +10,27 @@ A version print, a `--help` or a run from the build folder proves the build, not
 
 ## Steps
 
-1. **AppArmor first.** On an Ubuntu machine, read `sysctl kernel.apparmor_restrict_unprivileged_userns` and list `/etc/apparmor.d/`.
+1. **Prove before you propose.** Before you propose a change to trust or a setting, read the code that judges it first: for portless's CA that is `api/hono/src/lib/dev/ca-trust.ts`, whose notes record what each browser counts.
+   Then read every store the change touches: `certutil -L -d sql:$HOME/.pki/nssdb`, the browser's policy folders and the system store.
+   Then make the change in a throwaway profile and load the real page (`https://playground.localhost`, or `https://playground.localhost:1355` while portless serves on its fallback port).
+   Propose only what that test showed, and name the test in the proposal.
+   Done when the proposal cites the code's note, each store's measured state and the profile test's result.
+2. **AppArmor first.** On an Ubuntu machine, read `sysctl kernel.apparmor_restrict_unprivileged_userns` and list `/etc/apparmor.d/`.
    While the setting is 1, an app with a sandbox (Chromium or Electron based, or any app that makes an unprivileged user namespace) starts only at a path an AppArmor profile grants `userns` to; anywhere else it stops with "No usable sandbox!".
    Done when you know the setting's value and which profile, if any, attaches to the app's installed path.
-2. **Profile in the install.** When no profile covers the installed path, add one, or extend the profile that covered the old path, granting `userns` to the new path, and load it with `apparmor_parser -r`.
+3. **Profile in the install.** When no profile covers the installed path, add one, or extend the profile that covered the old path, granting `userns` to the new path, and load it with `apparmor_parser -r`.
    A file under `/etc` needs root, so it reaches the owner as one Inbox root step, the way the `bwrap-userns` step does for Claude Code's sandbox (`api/hono/src/lib/system/root/bwrap-userns`).
    A script that installs to a path keeps that path and the profile's attach path in one variable, or checks that they match before it switches.
    Done when a loaded profile's attach path covers the installed path.
-3. **Launch proof.** Start the app from its installed path, as the owner's user, with its sandbox on and its real settings (permissions, config), in a profile folder of its own so the owner's open session stays untouched.
+4. **Launch proof.** Start the app from its installed path, as the owner's user, with its sandbox on and its real settings (permissions, config), in a profile folder of its own so the owner's open session stays untouched.
    Keep the exit status and stderr, or for an app with a window, a screenshot of it.
    Done when it exited 0 or its window shows, and stderr holds no sandbox or permission error.
    A run with `--no-sandbox` skips the very check that fails at the owner's start, so it proves nothing here.
-4. **Menu entry.** A `.desktop` file the install writes or rewrites under `~/.local/share/applications` keeps the mode its siblings have (644), and the install then runs `update-desktop-database ~/.local/share/applications` and touches that folder, so GNOME keeps it in Show Apps.
+5. **Menu entry.** A `.desktop` file the install writes or rewrites under `~/.local/share/applications` keeps the mode its siblings have (644), and the install then runs `update-desktop-database ~/.local/share/applications` and touches that folder, so GNOME keeps it in Show Apps.
    GNOME adds a new app at the end of the app grid, often on page 2, since `org.gnome.shell app-picker-layout` lists only the system's defaults; an app the owner expects to see gets a spot on page 1 through `gsettings set org.gnome.shell app-picker-layout`, after the old value is saved with `gsettings get`.
    When an app is reported missing from Show Apps, check the entry's mode and the app grid's layout first.
    Done when the entry is 644 and the app shows in Show Apps where the owner expects it.
-5. **Report.** Say ready, installed or live only with steps 3 and 4's evidence cited; before that, say built or staged.
+6. **Report.** Say ready, installed or live only with steps 4 and 5's evidence cited; before that, say built or staged.
    Done when the report names the launch and its evidence.
 
 Sources: https://discourse.ubuntu.com/t/ubuntu-24-04-lts-noble-numbat-release-notes/39890, https://discourse.ubuntu.com/t/understanding-apparmor-user-namespace-restriction/58007
@@ -43,8 +48,8 @@ When the owner asks for a default in a browser build (a setting on from its firs
 1. **Patch in the series.** Carry the default as a patch in the build's patch series, each patch behind its own dry-run gate, so every rebuild keeps it and a patch that stops applying stops the build.
    Done when the series' dry run applies the patch and the next build holds it.
 2. **Profile fallback.** Write the matching profile preferences, the fallback that needs no rebuild, only while the browser is closed: wait for the owner to close it, and send it no signal unless the owner asks for the restart, then one clean quit of the browser's own process, found from its profile lock and never by name.
-   Back up the profile's state files to dated copies first.
-   Done when the dated backups exist and the preferences are written while the browser is closed.
+   Prove each preference first by [Steps](#steps)' step 1, **Prove before you propose**, then back up the profile's state files to dated copies.
+   Done when step 1's proof is cited, the dated backups exist and the preferences are written while the browser is closed.
 3. **Check each.** After the next start, read the preference values back.
    Then test the feature in a throwaway profile, first seeding the consent the feature's own code reads, found in its source, and restarting that profile's browser once where a part it needs loads only at the next start; note each in the report, the seed with the file and function that read it.
    Done when the values read back as written, and the feature works in the throwaway profile with its blocking message cleared, which confirms the seed, each with its evidence.

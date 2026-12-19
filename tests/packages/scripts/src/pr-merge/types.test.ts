@@ -186,7 +186,7 @@ const gh = (head: string, aheadBy: string) => {
         }),
       )
     if (joined.includes("/compare/")) return ok(aheadBy)
-    if (joined.startsWith("api graphql")) return ok(reviewedAnswer(head))
+    if (joined.startsWith("api graphql")) return ok(reviewedAnswer())
     if (joined.startsWith("pr view") && joined.includes("--json body")) return ok("Closes #360")
     if (joined.startsWith("pr merge")) return ok("")
     if (joined.startsWith("pr view") && joined.includes("mergeCommit"))

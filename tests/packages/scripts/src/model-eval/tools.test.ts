@@ -114,6 +114,28 @@ describe("runItem grades one tool item by BFCL's AST rules", () => {
     expect((await runItem(item, TOOLS, ask, 20)).outcome).toBe("pass")
   })
 
+  test('an allowed value of {"$any": true} takes any value the call gives, and null still says whether it may be left out', async () => {
+    const item: ToolItem = {
+      ...simple,
+      expect: [
+        {
+          args: {
+            file_path: ["/repo/a.ts"],
+            limit: [{ $any: true }],
+            offset: [null, { $any: true }],
+          },
+          name: "Read",
+        },
+      ],
+    }
+    const given = scripted([call("Read", { file_path: "/repo/a.ts", limit: 7, offset: 3 })])
+    expect((await runItem(item, TOOLS, given.ask, 20)).outcome).toBe("pass")
+    const left = scripted([call("Read", { file_path: "/repo/a.ts", limit: 7 })])
+    expect((await runItem(item, TOOLS, left.ask, 20)).outcome).toBe("pass")
+    const missing = scripted([call("Read", { file_path: "/repo/a.ts" })])
+    expect((await runItem(item, TOOLS, missing.ask, 20)).outcome).toBe("wrong_args")
+  })
+
   test("parallel calls pass in any order, and all or nothing", async () => {
     const item: ToolItem = {
       bucket: "parallel",
@@ -210,6 +232,19 @@ describe("runItem runs a multi-turn item on recorded state", () => {
       call("Grep", { pattern: " const a " }),
     ])
     expect((await runItem(item, TOOLS, ask, 20)).outcome).toBe("loop")
+  })
+
+  test("a recorded output answers a call that adds arguments the recording leaves out", async () => {
+    const recorded: ToolItem = {
+      ...item,
+      outputs: [{ args: { pattern: "const a" }, name: "Grep", output: "/repo/a.ts:1:const a = 1" }],
+    }
+    const { ask, sent } = scripted([
+      call("Grep", { glob: "*.ts", pattern: "const a" }),
+      say("Done."),
+    ])
+    await runItem(recorded, TOOLS, ask, 20)
+    expect(sent[1]!.at(-1)).toMatchObject({ content: "/repo/a.ts:1:const a = 1", role: "tool" })
   })
 
   test("a model still calling after maxSteps turns is force-stopped", async () => {
