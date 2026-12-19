@@ -52,6 +52,38 @@ test("codeOf counts code lines alone, leaving out tests and docs", () => {
   ).toBe(15)
 })
 
+test("codeOf leaves out lockfiles and generated files, a .gitattributes linguist-generated pattern included", () => {
+  expect(
+    codeOf(
+      [
+        { lines: 10, path: "src/a.ts" },
+        { lines: 100, path: "bun.lock" },
+        { lines: 100, path: "web/yarn.lock" },
+        { lines: 100, path: "package-lock.json" },
+        { lines: 100, path: "pkg/pnpm-lock.yaml" },
+        { lines: 817, path: "web/public/r/registry.json" },
+        { lines: 100, path: "src/__snapshots__/a.test.ts.snap" },
+        { lines: 100, path: "src/gen/api.ts" },
+        { lines: 100, path: "deep/dir/schema.generated.ts" },
+        { lines: 5, path: "src/e.tsx" },
+      ],
+      ["src/gen/**", "*.generated.ts"],
+    ),
+  ).toBe(15)
+})
+
+test("rowOf counts no file the repo's .gitattributes marks linguist-generated", () => {
+  const gitattributes = { text: "*.lock -diff\napi/openapi.json linguist-generated=true\n" }
+  const files = {
+    nodes: [
+      { additions: 4, deletions: 1, path: "src/a.ts" },
+      { additions: 500, deletions: 0, path: "api/openapi.json" },
+    ],
+  }
+  const row = rowOf(node({ files, repository: { gitattributes, nameWithOwner: "acme/app" } }), "me")
+  expect(row.code).toBe(5)
+})
+
 const withComments = (...nodes: ReturnType<typeof comment>[]) => node({ comments: { nodes } })
 const web = { files: { nodes: [{ additions: 1, deletions: 0, path: "web/next/src/page.tsx" }] } }
 
