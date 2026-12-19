@@ -17721,7 +17721,7 @@ var WATCHER = /(?<![\w-])alerts-wait(?![\w-])/;
 var LOOP = /(?<![\w-])(for|while|until)(?![\w-])/;
 var PERSIST = /(?<![\w-])(nohup|setsid|disown|tmux|screen|cron|crontab|systemd-run|watch)(?![\w-])/;
 var BACKGROUND = /(?<![&<>|])&(?![&>])/;
-async function check14(raw, _environment = process.env) {
+async function check14(raw) {
   try {
     const { tool_input: toolInput, tool_name: tool } = JSON.parse(raw);
     if (tool !== "Bash" || typeof toolInput?.command !== "string")
@@ -17731,7 +17731,7 @@ async function check14(raw, _environment = process.env) {
       return;
     if (!(LOOP.test(text) || PERSIST.test(text) || BACKGROUND.test(text)))
       return;
-    return `no-keepalive-watcher hook refuses to launch a reachability watcher (playground alerts-wait) as a persistent process: a for, while or until loop, a background &, or a nohup, setsid, disown, tmux, screen, crontab, systemd-run or watch wrapper makes the watcher never exit, so the harness never wakes the session and the owner's message waits instead of reaching you. It is a one-shot: it blocks until the next line addressed to its name, prints it and exits, and the harness wakes the session on exit. Run it plain, or let the harness run it in the background, and start a fresh one each time it fires. A call that only names both words in its text, such as a commit message or a PR body, passes written through a file: git commit -F <file>, gh pr create --body-file <file>.`;
+    return `no-keepalive-watcher hook refuses to launch a reachability watcher (playground alerts-wait) as a persistent process: a for, while or until loop, a background &, or a nohup, setsid, disown, tmux, screen, cron, crontab, systemd-run or watch wrapper makes the watcher never exit, so the harness never wakes the session and the owner's message waits instead of reaching you. It is a one-shot: it blocks until the next line addressed to its name, prints it and exits, and the harness wakes the session on exit. Run it plain, or let the harness run it in the background, and start a fresh one each time it fires. A call that only names both words in its text, such as a commit message or a PR body, passes written through a file: git commit -F <file>, gh pr create --body-file <file>.`;
   } catch {
     return "no-keepalive-watcher hook cannot read this call's hook input, so it refuses it rather than let a looped or detached playground alerts-wait through; run the call again, and tell your lead if the refusal repeats.";
   }
@@ -22900,7 +22900,7 @@ var GUARDS = [
   { factory: false, name: "no-headed-browser", run: (raw, env) => check12(raw, env) },
   { factory: false, name: "no-headless-login", run: (raw, env) => check10(raw, env) },
   { factory: true, name: "no-hidden-program", run: (raw, env) => check13(raw, env) },
-  { factory: true, name: "no-keepalive-watcher", run: (raw, env) => check14(raw, env) },
+  { factory: true, name: "no-keepalive-watcher", run: (raw) => check14(raw) },
   { factory: true, name: "no-kill-by-name", run: (raw) => check15(raw) },
   { factory: false, name: "no-linear-ticket", run: (raw, env) => check16(raw, env) },
   { factory: true, name: "no-live-sign-in", run: (raw, env) => check17(raw, env) },
