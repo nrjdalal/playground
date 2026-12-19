@@ -209,6 +209,7 @@ export const build = (
   const today = board.merged
     .filter((m) => !hide.includes(m.repo) && day(m.mergedAt, zone) === day(now, zone))
     .sort((a, b) => b.mergedAt.localeCompare(a.mergedAt))
+  const ship = [...board.ships].sort((a, b) => b.at.localeCompare(a.at))[0]
   const notes = [
     ready.length &&
       `- 🟢 Ready on your word: ${ready.map((r) => `${link(r)} ${short(r)}`).join(" · ")}`,
@@ -218,8 +219,7 @@ export const build = (
         (r) =>
           `- ${state(r, config.repos)} ${link(r)} ${short(r)}: about ${when(etas[keyOf(r)]!, now, zone)}`,
       ),
-    board.ship &&
-      `- 🚀 Last ship: [${board.ship.name}](${board.ship.url}), ${when(board.ship.at, now, zone)}`,
+    ship && `- 🚀 Last ship: [${ship.name}](${ship.url}), ${when(ship.at, now, zone)}`,
     today.length &&
       `- ✅ Merged today: ${today.map((m) => `[#${m.n}](https://github.com/${m.repo}/pull/${m.n})`).join(", ")}`,
   ].filter(Boolean)
