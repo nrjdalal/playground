@@ -425,6 +425,22 @@ describe("a git config call that saves core.hooksPath is refused", () => {
     ["a section renamed to core in capitals by an abbreviation", "git config --ren zz CORE"],
     ["a section renamed to a name it cannot read", 'git config --rename-section zz "$S"'],
     ["a key spelled with a brace sequence", "git config core.hooks{P..P}ath /dev/null"],
+    [
+      "a rename to core behind an unread scope word",
+      'git config "$(echo --local)" --rename-section zz core',
+    ],
+    [
+      "a brace-spelled key behind a substitution",
+      'git config "$(echo --local)" core.hooks{P..P}ath /dev/null',
+    ],
+    [
+      "a brace-spelled key behind an unread variable",
+      "git config $X core.hooks{P..P}ath /dev/null",
+    ],
+    [
+      "an unread word that may take --unset as its value",
+      'git config "$(echo --comment)" --unset core.hooksPath /tmp/p',
+    ],
   ])("%s", async (_, command) => {
     const reason = await bash(command)
     expect(reason).toContain("no-ours-merge hook refuses")
@@ -466,6 +482,8 @@ describe("a git config call that saves core.hooksPath is refused", () => {
     ["a section renamed to another name", "git config --rename-section zz other"],
     ["a section renamed to a core subsection", "git config rename-section zz core.x"],
     ["a brace list in another key", "git config core.{editor,pager} vim"],
+    ["a rename to another name after a scope", "git config --local --rename-section zz other"],
+    ["a brace list in another key after a scope", "git config --local core.{editor,pager} vim"],
     ["echo", "echo git config core.hooksPath /dev/null"],
     ["a log search", "git log --grep core.hooksPath"],
     ["a grep", "grep -rn core.hooksPath scripts"],

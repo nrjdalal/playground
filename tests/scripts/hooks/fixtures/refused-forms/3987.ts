@@ -26,6 +26,22 @@ export const groups: Group[] = [
       ["a section renamed to core by the subcommand", "git config rename-section zz core"],
       ["a section renamed to core by an abbreviation", "git config --ren zz CORE"],
       ["a key spelled with a brace sequence", "git config core.hooks{P..P}ath /dev/null"],
+      [
+        "a section renamed to core behind an unread scope word",
+        'git config "$(echo --local)" --rename-section zz core',
+      ],
+      [
+        "a key spelled with a brace sequence behind a substitution",
+        'git config "$(echo --local)" core.hooks{P..P}ath /dev/null',
+      ],
+      [
+        "a key spelled with a brace sequence behind an unread variable",
+        "git config $X core.hooks{P..P}ath /dev/null",
+      ],
+      [
+        "a save past an unread word that may take --unset as its value",
+        'git config "$(echo --comment)" --unset core.hooksPath /tmp/p',
+      ],
     ],
   },
 ]

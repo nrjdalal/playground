@@ -19264,6 +19264,7 @@ var HOOKS_PATH_WHY = "every worktree shares the repository's git config, so a sa
 function hooksPathSave(rest, line) {
   const words = [];
   let options = true;
+  let read = false;
   let rename;
   for (let k = 0;k < rest.length; k++) {
     const v = rest[k].value;
@@ -19273,30 +19274,33 @@ function hooksPathSave(rest, line) {
       if (renames(v))
         rename = v;
       else if (CONFIG_READS.has(v))
-        return;
+        read = true;
       else if (takesValue(v))
         k++;
     } else
       words.push(rest[k]);
   }
+  const brace = rest.find((w) => w.unknown === BRACE);
+  if (brace)
+    return `no-ours-merge hook refuses this git config call: it cannot read ${visible(brace.source ?? brace.value)}, a brace sequence it does not expand, so it may save core.hooksPath; write the words out. Saved, ${HOOKS_PATH_WHY}`;
+  const unread = rest.find((w) => w.unknown !== undefined || marked(w.value));
   if (words[0]?.value === "rename-section")
     rename = words.shift()?.value;
   if (rename) {
-    const to = words[1];
-    if (to && !marked(to.value) && to.unknown === undefined && to.value.toLowerCase() !== "core")
+    const to = words.at(-1);
+    if (!unread && to && to.value.toLowerCase() !== "core")
       return;
-    return `no-ours-merge hook refuses git config ${rename} ${visible(to?.source ?? to?.value ?? "")}: it may rename a section to core, which moves each key the section holds into core, a hooksPath among them, and ${HOOKS_PATH_WHY}`;
+    return `no-ours-merge hook refuses git config ${rename} ${visible(unread?.source ?? unread?.value ?? to?.value ?? "")}: it may rename a section to core, which moves each key the section holds into core, a hooksPath among them, and ${HOOKS_PATH_WHY}`;
   }
-  if (CONFIG_READS.has(words[0]?.value ?? ""))
+  if (unread && /hookspath/i.test(BARE4(line)))
+    return `no-ours-merge hook refuses this git config call: it cannot read ${visible(unread.source ?? unread.value)} on a line that names core.hooksPath, so it may save core.hooksPath; write the words out. Saved, ${HOOKS_PATH_WHY}`;
+  if (read || CONFIG_READS.has(words[0]?.value ?? ""))
     return;
   const set = words[0]?.value === "set";
   const names = set ? words.slice(1) : words;
   const at = names.findIndex((w) => HOOKS_PATH.test(w.value));
   if (at !== -1 && (set || at < names.length - 1))
     return `no-ours-merge hook refuses git config ${visible(names[at].source ?? names[at].value)}: it saves core.hooksPath in a git config file, and ${HOOKS_PATH_WHY}`;
-  const unread = rest.find((w) => w.unknown !== undefined || marked(w.value));
-  if (unread && (unread.unknown === BRACE || /hookspath/i.test(BARE4(line))))
-    return `no-ours-merge hook refuses this git config call: it cannot read ${visible(unread.source ?? unread.value)}${unread.unknown === BRACE ? ", a brace sequence it does not expand" : " on a line that names core.hooksPath"}, so it may save core.hooksPath; write the words out. Saved, ${HOOKS_PATH_WHY}`;
 }
 var AGAIN = "Run it again without --no-verify (or a commit's -n), so git runs the hooks of the commit it makes. A reviewer's local merge of canary drops --no-verify too: git -C <clone> merge --no-edit origin/canary runs the clone's own hooks.";
 var SWITCHES = ["LEFTHOOK", "LEFTHOOK_BIN", "LEFTHOOK_CONFIG", "LEFTHOOK_EXCLUDE"];

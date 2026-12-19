@@ -97,36 +97,39 @@ const renames = (v: string): boolean => v.length >= 5 && "--rename-section".star
 const HOOKS_PATH_WHY =
   "every worktree shares the repository's git config, so a saved core.hooksPath stops every worktree's git hooks, pre-commit and pre-push included, with no word. A factory script that needs it sets it for one call alone (git -c core.hooksPath=<path> <command>); to remove a saved one: git config --unset-all core.hooksPath, then tell Ops."
 
-// Why a git config call is refused: it saves core.hooksPath (the set subcommand, or the key with a value after it, a lone - included, which --add and --replace-all take too), in any scope; it renames a section to core, which moves a hooksPath the section holds into core; or it holds a brace sequence the hook cannot expand, or, on a line naming core.hooksPath, another word it cannot read, and no read or unset
+// Why a git config call is refused: it holds a brace sequence the hook cannot expand; it renames a section to core, which moves a hooksPath the section holds into core, or renames one beside a word it cannot read, which may be an option that shifts the names; on a line naming core.hooksPath, it holds another word it cannot read, which may be an option taking a read's name as its value; or it saves core.hooksPath (the set subcommand, or the key with a value after it, a lone - included, which --add and --replace-all take too), in any scope, with no read or unset
 function hooksPathSave(rest: Word[], line: string): string | undefined {
   const words: Word[] = []
   let options = true
+  let read = false
   let rename: string | undefined
   for (let k = 0; k < rest.length; k++) {
     const v = rest[k].value
     if (options && v === "--") options = false
     else if (options && v.startsWith("-") && v !== "-" && !marked(v)) {
       if (renames(v)) rename = v
-      else if (CONFIG_READS.has(v)) return
+      else if (CONFIG_READS.has(v)) read = true
       else if (takesValue(v)) k++
     } else words.push(rest[k])
   }
+  const brace = rest.find((w) => w.unknown === BRACE)
+  if (brace)
+    return `no-ours-merge hook refuses this git config call: it cannot read ${visible(brace.source ?? brace.value)}, a brace sequence it does not expand, so it may save core.hooksPath; write the words out. Saved, ${HOOKS_PATH_WHY}`
+  const unread = rest.find((w) => w.unknown !== undefined || marked(w.value))
   if (words[0]?.value === "rename-section") rename = words.shift()?.value
   if (rename) {
-    const to = words[1]
-    if (to && !marked(to.value) && to.unknown === undefined && to.value.toLowerCase() !== "core")
-      return
-    return `no-ours-merge hook refuses git config ${rename} ${visible(to?.source ?? to?.value ?? "")}: it may rename a section to core, which moves each key the section holds into core, a hooksPath among them, and ${HOOKS_PATH_WHY}`
+    const to = words.at(-1)
+    if (!unread && to && to.value.toLowerCase() !== "core") return
+    return `no-ours-merge hook refuses git config ${rename} ${visible(unread?.source ?? unread?.value ?? to?.value ?? "")}: it may rename a section to core, which moves each key the section holds into core, a hooksPath among them, and ${HOOKS_PATH_WHY}`
   }
-  if (CONFIG_READS.has(words[0]?.value ?? "")) return
+  if (unread && /hookspath/i.test(BARE(line)))
+    return `no-ours-merge hook refuses this git config call: it cannot read ${visible(unread.source ?? unread.value)} on a line that names core.hooksPath, so it may save core.hooksPath; write the words out. Saved, ${HOOKS_PATH_WHY}`
+  if (read || CONFIG_READS.has(words[0]?.value ?? "")) return
   const set = words[0]?.value === "set"
   const names = set ? words.slice(1) : words
   const at = names.findIndex((w) => HOOKS_PATH.test(w.value))
   if (at !== -1 && (set || at < names.length - 1))
     return `no-ours-merge hook refuses git config ${visible(names[at].source ?? names[at].value)}: it saves core.hooksPath in a git config file, and ${HOOKS_PATH_WHY}`
-  const unread = rest.find((w) => w.unknown !== undefined || marked(w.value))
-  if (unread && (unread.unknown === BRACE || /hookspath/i.test(BARE(line))))
-    return `no-ours-merge hook refuses this git config call: it cannot read ${visible(unread.source ?? unread.value)}${unread.unknown === BRACE ? ", a brace sequence it does not expand" : " on a line that names core.hooksPath"}, so it may save core.hooksPath; write the words out. Saved, ${HOOKS_PATH_WHY}`
 }
 
 const AGAIN =
