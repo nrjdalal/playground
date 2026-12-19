@@ -606,7 +606,7 @@ const clone = (
           },
         },
       )
-      return { exitCode, stderr: stderr.toString() }
+      return { exitCode: exitCode ?? 1, stderr: stderr.toString() }
     },
   }
 }
