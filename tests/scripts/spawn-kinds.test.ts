@@ -116,12 +116,12 @@ describe("every session compacts in one 400k window (#1805)", () => {
     ["a worker", ["worker", "worker-brave-otter", "b.md", "--backend", "glm"], undefined],
     ["the second dispatcher", ["manager", "dispatcher-2", "b.md", "--backend", "glm"], undefined],
     ["a resumed worker", ["resume", "worker-brave-otter", root, id], "worker-brave-otter"],
-    ["a resumed lead", ["resume", "builder", root, id], "builder"],
+    ["a resumed second dispatcher", ["resume", "dispatcher-2", root, id], "dispatcher-2"],
   ])("%s on GLM takes the 400k window", async (_, args, pinned) => {
     const pin = pinned ? { name: pinned, backend: "glm" } : undefined
     const r = await spawn(args, [], {}, undefined, pin)
     expect(r.code).toBe(0)
-    const manager = args[0] === "manager" || pinned === "builder"
+    const manager = args[0] === "manager" || pinned === "dispatcher-2"
     const file = `factory-settings-glm-${manager ? "manager-" : ""}400k.json`
     expect(launchAfterRm(r)).toContain(` --settings ${settingsOf(r, file)} `)
     expect(builtOf(r, file).autoCompactWindow).toBe(400000)
