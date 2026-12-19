@@ -288,6 +288,7 @@ describe("a hook that guards the factory passes a session with no factory role",
     ["no-extension-repo-write", bash("gh repo delete quillco/acme-skills --yes")],
     ["no-extensions-write", bash("playground ext put login list x /tmp/l.json --reason y")],
     ["no-false-green", bash("bun test x | tail")],
+    ["no-keepalive-watcher", bash("while true; do playground alerts-wait ops; done")],
     // split, since tests/test_kill_by_name.py reads the repo's text for the whole name
     ["no-kill-by-name", bash("p" + "kill node")],
     ["no-playground-leak", leaky],
