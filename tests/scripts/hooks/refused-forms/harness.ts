@@ -29,6 +29,7 @@ import { check as hiddenProgram } from "../../../../scripts/hooks/no-hidden-prog
 import { check as killByName } from "../../../../scripts/hooks/no-kill-by-name"
 import { check as linearTicket } from "../../../../scripts/hooks/no-linear-ticket"
 import { check as mainCheckout } from "../../../../scripts/hooks/no-main-checkout"
+import { check as oursMerge } from "../../../../scripts/hooks/no-ours-merge"
 import { check as outsidePrCode, live } from "../../../../scripts/hooks/no-outside-pr-code"
 import { check as playgroundLeak } from "../../../../scripts/hooks/no-playground-leak"
 import { check as protectedPush } from "../../../../scripts/hooks/no-protected-push"
@@ -284,6 +285,7 @@ const CHECK_NAMES = [
   "killByName",
   "linearTicket",
   "mainCheckout",
+  "oursMerge",
   "outsidePrCode",
   "playgroundLeak",
   "protectedPush",
@@ -306,6 +308,7 @@ const SOURCE: Checks = {
   killByName,
   linearTicket,
   mainCheckout,
+  oursMerge,
   outsidePrCode,
   playgroundLeak,
   protectedPush,
@@ -328,6 +331,7 @@ const GUARD_OF: Record<(typeof CHECK_NAMES)[number], Guard> = {
   killByName: "no-kill-by-name",
   linearTicket: "no-linear-ticket",
   mainCheckout: "no-main-checkout",
+  oursMerge: "no-ours-merge",
   outsidePrCode: "no-outside-pr-code",
   playgroundLeak: "no-playground-leak",
   protectedPush: "no-protected-push",
@@ -531,6 +535,10 @@ const guardsOf = (
       "main checkout": [PATHS.MAIN, HOME],
     },
     run: (raw, home) => c.mainCheckout(raw, { HOME: home }, PATHS.MAIN),
+  },
+  "no-ours-merge": {
+    folders: { checkout: [CHECKOUT, HOME] },
+    run: (raw) => c.oursMerge(raw, {}),
   },
   "no-outside-pr-code": {
     folders: {

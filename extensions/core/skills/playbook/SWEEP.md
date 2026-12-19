@@ -72,11 +72,11 @@ ops-sweep writes them to `ops/alerts-prs.json` every 5 minutes (`stalledPrs` in 
 - an idle PR: no opening, new commit, verdict or comment for 30 minutes (after one sat two hours unnoticed), unless it waits on its checks or merge-on-ready;
 - a repeated score: its last 4 ReviewBot verdicts hold one score below 5, its line reading like `last 4 verdicts 3/5, round 12`, since each fresh round resets the idle clock (one PR parked after 12 rounds, all 3/5).
 
-A PR still at round 4 below 5/5 reaches the Builder before either, as one `[ops-review]` line its reviewer's `state.ts pr` queues for the PR's lead (code-review-loop's step 8), naming the PR, its round, its scores and the newest verdict's open findings by kind.
+A PR still at round 4 below 5/5 reaches its lead, the Builder or Ops, before either, as one `[ops-review]` line its reviewer's `state.ts pr` queues for that lead (code-review-loop's step 8), naming the PR, its round, its scores and the newest verdict's open findings by kind.
 
 A PR held on purpose is left out: one with a park or hold label, or whose body or newest comment has a line opening with `Held:` or `Parked:`.
 
-For a round-4 line or a repeated score, the Builder picks one of three with the PR's worker, since another round of the same fix scores the same:
+For a round-4 line or a repeated score, the PR's lead picks one of three with the PR's worker, since another round of the same fix scores the same:
 
 - narrow the change to a literal list of the cases it handles;
 - move the guard to a layer that parses no shell;

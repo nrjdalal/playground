@@ -186,7 +186,7 @@ describe("--backend local runs the session on the local model through Claude Cod
     [
       "planner",
       ["manager", OLD.planner, "b.md"],
-      "a planner plans on Claude, so it takes no --backend local",
+      `${OLD.planner}, a manager of the planner kind, plans and routes on Claude (the glm rule), so it takes no --backend local`,
     ],
     [
       "researcher",
