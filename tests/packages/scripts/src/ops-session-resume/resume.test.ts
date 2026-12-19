@@ -407,7 +407,7 @@ describe("one cycle", () => {
       )
     const exe = join(config, "bun-copy")
     cpSync(process.execPath, exe)
-    const proc = Bun.spawn([exe, "-e", "console.log('up'); await new Promise(() => {})"], {
+    const proc = Bun.spawn([exe, "-e", "console.log('up'); setInterval(() => {}, 60_000)"], {
       stdout: "pipe",
     })
     await proc.stdout.getReader().read()

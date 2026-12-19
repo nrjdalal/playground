@@ -20,7 +20,7 @@ const MAX_LINKS = 200
 const WHAT = 28
 const WEEK = 7 * 24 * 3600_000
 const LEGEND =
-  "_🟢 ready · 📝 draft · 🟠 in work · 💤 later · 🚫 do not merge · code 🟩 to 125 · 🟨 to 250 · 🟧 to 500 · 🟥 over 500 lines_"
+  "_🟢 ready · 📝 draft · 🟠 in work · 💤 later · 🚫 do not merge · code 🟩 to 125 · 🟨 to 250 · 🟧 to 500 · 🟥 over 500 lines, no tests, docs, lockfiles or generated files_"
 
 // A line's width in a monospace card: an emoji takes 2 columns, its variation selector none, an ellipsis or a box-drawing glyph 1.
 export const width = (line: string): number => {
@@ -69,13 +69,14 @@ const when = (iso: string, now: Date, zone: string): string =>
         .toLowerCase()
     : new Date(iso).toLocaleDateString("en-GB", { day: "numeric", month: "short", timeZone: zone })
 
-// A row with a merge conflict is in work; a configured repo's row is ready only at its 5/5 at its head, its tester's PASS there where it needs one, no open thread, CodeRabbit's included, and green checks.
+// A row is ready only on a CLEAN merge state, or an UNSTABLE one that CodeRabbit alone holds, so an UNKNOWN one, which GitHub reads while it recomputes, waits; a configured repo's row also needs its 5/5 at its head, its tester's PASS there where it needs one, no open thread, CodeRabbit's included, and green checks.
 const state = (r: Row, repos: string[]): string => {
   if (r.draft) return "📝"
-  if (r.merge === "DIRTY") return "🟠"
+  const rabbit = r.merge === "UNSTABLE" && r.red.length && r.red.every((c) => c === "CodeRabbit")
+  if (r.merge !== "CLEAN" && !rabbit) return "🟠"
   if (!repos.includes(r.repo)) return "🟢"
   if (!r.scored || !r.tested || r.threads) return "🟠"
-  return r.rollup && r.rollup !== "SUCCESS" ? "🟠" : "🟢"
+  return !rabbit && r.rollup && r.rollup !== "SUCCESS" ? "🟠" : "🟢"
 }
 
 export const build = (
@@ -89,15 +90,15 @@ export const build = (
     (r) => !(r.head === "canary" && r.base === "main") && !hide.includes(r.repo),
   )
   const by = new Map<string, Row[]>()
-  for (const r of rows) by.set(r.repo, [...(by.get(r.repo) ?? []), r])
+  for (const r of rows)
+    if (Date.parse(r.updated) >= now.getTime() - WEEK)
+      by.set(r.repo, [...(by.get(r.repo) ?? []), r])
   const newest = (repo: string) => Math.max(...by.get(repo)!.map((r) => Date.parse(r.updated)))
   const pin = (repo: string) => {
     const at = config.repos.indexOf(repo)
     return at < 0 ? config.repos.length : at
   }
-  const recent = [...by.keys()]
-    .filter((repo) => newest(repo) >= now.getTime() - WEEK)
-    .sort((a, b) => pin(a) - pin(b) || newest(b) - newest(a))
+  const recent = [...by.keys()].sort((a, b) => pin(a) - pin(b) || newest(b) - newest(a))
   for (const repo of recent) by.get(repo)!.sort((a, b) => b.updated.localeCompare(a.updated))
   const listed = recent.flatMap((repo) => by.get(repo)!)
   const later = listed.filter((r) => config.later.includes(keyOf(r)))
