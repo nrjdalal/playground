@@ -862,6 +862,13 @@ describe("which sessions it acts for", () => {
       session: "s-none",
       want: true,
     },
+    {
+      label:
+        "this machine's model's base URL on 8001, where its models/state.json names its server",
+      env: { ...env, ANTHROPIC_BASE_URL: "http://127.0.0.1:8001" },
+      session: "s-none",
+      want: true,
+    },
     ...PORTS.map((port) => ({
       label: `the peer's model's base URL through the tunnel, on ${port + 10000} (#3894), before any pin exists`,
       env: { ...env, ANTHROPIC_BASE_URL: `http://127.0.0.1:${port + 10000}` },
