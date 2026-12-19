@@ -27,6 +27,15 @@ export const listenersOf = (out: string): Listener[] => {
   return listeners
 }
 
+export const listenersFrom = ({
+  lsof,
+}: {
+  lsof: string
+  pids: number[]
+  platform: NodeJS.Platform
+  ss: () => string
+}): Listener[] => listenersOf(lsof)
+
 const LOOPBACK = /^(127\.0\.0\.1|\[::1\]):/
 
 // Pure: 1 on any listener off loopback, 2 when nothing listens, 0 otherwise, each listener named.
