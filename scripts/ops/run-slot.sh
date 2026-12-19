@@ -528,6 +528,10 @@ case "$WHO" in -*) echo "run-slot.sh: <who> is a session name, which never start
 for a in "$@"; do
   case "$a" in dev|dev:*) [ -z "$KIND_ONLY" ] || { echo refuse; exit 0; }; echo "run-slot.sh: a dev stack runs as a background task under the load gate, not through run-slot" >&2; exit 2 ;; esac
 done
+# issue 3945: touched-green takes run-slot itself for each chunk, so a wrapped run waited its whole queue turn only to print its own refusal; read by the script's file name in each word
+for a in "$@"; do
+  case "${a##*/}" in touched-green.ts) [ -z "$KIND_ONLY" ] || { echo refuse; exit 0; }; echo "run-slot.sh: touched-green takes run-slot itself for each chunk, so run it bare: bun packages/scripts/src/touched-green.ts <your session name>" >&2; exit 2 ;; esac
+done
 # dispatcher, 18 Oct: a command that never exits holds its slot until it is stopped (keen-ledger's dev stack held one from 21:13Z to 21:58Z)
 if printf ' %s' "$@" | grep -qE ' (bun|npm|pnpm|yarn) run dev( |$)| next dev( |$)| ingest .*--follow| --watch(=| |$)'; then
   [ -z "$KIND_ONLY" ] || { echo refuse; exit 0; }
