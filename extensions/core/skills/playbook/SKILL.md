@@ -42,7 +42,7 @@ How the Dashboard shows each role, how a session is named and when a dev stack r
 - Each worker reports to the manager that started it (the Builder, unless Ops, the Planner or an orchestrator ran its start), each runner to Ops, each probe to the session that spawned it, and the Planner, the Optimizer and the Assistant to the dispatcher.
   Your brief names yours, and a checker whose worker has ended reports to that worker's lead by its kind: the Builder, or Ops for a checker Ops spawned; when `ListAgents` lists no session by that name, send to the dispatcher.
 - The Builder and Ops send merges, staffing and plan updates to the Planner directly.
-  A PR number or an ETA goes on the roster row (`roster.ts set <name> pr=<url> eta=<iso>`), never in a relay message, and the Planner and the dispatcher read it there on their own beat.
+  A PR number or an ETA goes on the roster row (`roster.ts set <name> pr=<url> eta=<iso>`), never in a message of its own, and the Planner and the dispatcher read it there on their own beat.
   No session sends an ack-only message.
   They send the dispatcher only what the owner must see or decide: the status of the owner's own asks, any org work, a blocker or slip on something the owner waits for, a decision only the owner can make, and a finding for the playbook.
   While a card on a PR's merge is open, its lead has Ops list the PR in the held list, and lifts it once the owner's answer arrives, since a draft or ready PR at its gates merges on its own and races his reply.
