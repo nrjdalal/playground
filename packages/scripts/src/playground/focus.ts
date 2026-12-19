@@ -18,7 +18,7 @@ export type FocusDeps = {
   data: string
   heldPath: string
   now: () => Date
-  runSlot: (args: string[]) => { code: number; err: string }
+  runSlot: (args: string[]) => { code: number | null; err: string }
   started?: (pid: number) => number | undefined
 }
 
