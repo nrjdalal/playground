@@ -54,9 +54,11 @@ A failed `docker inspect` or an unreadable `/version` refuses with its reason, a
 
 The box needs the pinned vLLM image (`engine.image`) pulled, llama-benchy at `llamaBenchy.commit` on `PATH` as `llamaBenchy.bin`, `nvidia-smi`, and `systemctl --user` for the `ci-*` units.
 
+A server that mounts `HF_HOME` read-only and serves a model with `--trust-remote-code` sets `-e HF_MODULES_CACHE=<a writable path>`, since vLLM writes the model's code under `$HF_HOME/modules` and stops on `Read-only file system: /models/hf/modules`.
+
 ## Gates and throw-outs
 
-- **Gate**, before every run and after it: load5 at most `gate.load5Max`, no `ci-*` unit active, the engine's running and waiting both 0, no GPU compute process but the server container's, and MemAvailable within `gate.memSlackPct`% of the last clean run. A shut gate rechecks every `gate.recheckMinutes` for up to `gate.waitMinutes`, then the run stops.
+- **Gate**, before every run and after it: load5 at most `gate.load5Max`, no `ci-*` unit active, the engine's running and waiting both 0, no GPU compute process but the server container's, and MemAvailable (from /proc/meminfo, what `free -m` shows as available; on the GB10's shared memory, nvidia-smi's per-process memory reads low, so it is no gauge) within `gate.memSlackPct`% of the last clean run. A shut gate rechecks every `gate.recheckMinutes` for up to `gate.waitMinutes`, then the run stops.
 - **Sampler**: every 1 s during a run, load1, MemAvailable, the engine's running and waiting, and the GPU's clock, temperature and clocks event reasons.
 - **Throw-out**: a failed or timed-out request, a figure the bench result lacks, more running than the run's own concurrency (a foreign request), load1 over `throwOut.loadBench` + `throwOut.loadOver` for `throwOut.loadSeconds` samples in a row (skipped while `loadBench` is null), a clocks event reason inside `throwOut.throttleMask` (an unreadable one counts as every reason), or a failed post-run gate.
 - **Retries**: a thrown-out run reruns; a cell thrown out more than `retries` times is flagged `unstable` and has no figures, and a row with more than `noisyAbove` throw-outs is flagged `noisy`.
