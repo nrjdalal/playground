@@ -119,6 +119,25 @@ test("only repos with a PR updated in the last 7 days are listed", () => {
   expect(card.text).not.toContain("outside/lib")
 })
 
+test("a PR not updated in the last 7 days is left out of a listed repo, open, later and never rows alike", () => {
+  const at = (n: number, days: number) =>
+    row({ n, updated: new Date(NOW.getTime() - days * 24 * 3600_000).toISOString() })
+  const card = build(
+    { merged: [], rows: [at(1, 6), at(2, 8), at(3, 6), at(4, 8), at(5, 6), at(6, 8)], ship: null },
+    { ...CONFIG, later: ["acme/app#3", "acme/app#4"], never: ["acme/app#5", "acme/app#6"] },
+    {},
+    NOW,
+  )
+  expect(
+    [
+      ...table(card)
+        .join("\n")
+        .matchAll(/#(\d+) /g),
+    ].map((m) => m[1]),
+  ).toEqual(["1", "3", "5"])
+  expect(card.text).not.toMatch(/pull\/[246]\)/)
+})
+
 test("the canary to main ship PR is hidden and every other author's PR is listed", () => {
   const card = build(
     {
