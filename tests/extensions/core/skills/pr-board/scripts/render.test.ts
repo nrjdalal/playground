@@ -32,6 +32,7 @@ const row = (over: Partial<Row>): Row => ({
   lastUrl: "https://github.com/acme/app/pull/1#issuecomment-1",
   merge: "CLEAN",
   n: 1,
+  red: [],
   repo: "acme/app",
   rollup: "SUCCESS",
   scored: true,
@@ -136,6 +137,26 @@ test("a PR not updated in the last 7 days is left out of a listed repo, open, la
     ].map((m) => m[1]),
   ).toEqual(["1", "3", "5"])
   expect(card.text).not.toMatch(/pull\/[246]\)/)
+})
+
+test("a row is ready only on CLEAN, or on UNSTABLE with CodeRabbit the only check not green", () => {
+  const pending = { merge: "UNSTABLE", rollup: "PENDING" }
+  const rows = [
+    row({ merge: "UNKNOWN", n: 1 }),
+    row({ n: 2 }),
+    row({ ...pending, n: 3, red: ["CodeRabbit"] }),
+    row({ ...pending, n: 4, red: ["CodeRabbit", "test"] }),
+    row({ merge: "UNKNOWN", n: 5, repo: "outside/lib" }),
+    row({ merge: "BLOCKED", n: 6 }),
+  ]
+  const card = build({ merged: [], rows, ship: null }, CONFIG, {}, NOW)
+  const ready = card.text.split("\n").find((l) => l.includes("Ready on your word"))!
+  expect([...ready.matchAll(/\[#(\d+)\]/g)].map((m) => m[1])).toEqual(["2", "3"])
+  const state = (n: number) =>
+    table(card)
+      .find((l) => l.includes(`#${n} `))!
+      .slice(0, 2)
+  expect([1, 2, 3, 4, 5, 6].map(state)).toEqual(["🟠", "🟢", "🟢", "🟠", "🟠", "🟠"])
 })
 
 test("the canary to main ship PR is hidden and every other author's PR is listed", () => {
