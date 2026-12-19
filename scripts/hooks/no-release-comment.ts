@@ -1,6 +1,7 @@
-// PreToolUse hook: refuses a GitHub comment or review on a repo of an owner release-owners.json names whose text contains "release" (any case), since there an owner comment with that word publishes to npm, and gh and the GitHub MCP post as that owner.
+// PreToolUse hook: refuses a GitHub comment or review on a repo of an owner release-owners.json names whose text contains "release" (any case), since there an owner comment with that word publishes to npm, and gh and the GitHub MCP post as that owner; on those repos it also refuses a pull request body that does not open with ## TL;DR.
 import { join } from "node:path"
 
+import { tldrFirst } from "../../packages/scripts/src/pr-merge/body"
 import { coreDir } from "../../packages/settings/src/rendered"
 import { implicitRepos, type Repo, repoOf } from "./github"
 import { input } from "./input"
@@ -65,6 +66,42 @@ const SPECS = new Map<string, Spec>([
   ["pr reopen", CLOSING],
   ["pr review", spec(["-b", "--body"], ["-F", "--body-file"])],
 ])
+// gh pr create's and gh pr edit's body flags, and every other flag of theirs that takes a value
+const PR_BODY = spec(
+  ["-b", "--body"],
+  ["-F", "--body-file"],
+  [
+    "--add-assignee",
+    "--add-label",
+    "--add-project",
+    "--add-reviewer",
+    "--assignee",
+    "--base",
+    "--head",
+    "--label",
+    "--milestone",
+    "--project",
+    "--recover",
+    "--remove-assignee",
+    "--remove-label",
+    "--remove-project",
+    "--remove-reviewer",
+    "--reviewer",
+    "--template",
+    "--title",
+    "-a",
+    "-B",
+    "-H",
+    "-l",
+    "-m",
+    "-p",
+    "-r",
+    "-T",
+    "-t",
+  ],
+)
+const PR_BODIES = new Set(["pr create", "pr edit"])
+const PULL_PATH = /^pulls(?:\/\d+)?\/?$/
 const PR_URL = /^https?:\/\/[^/]+\/[^/]+\/[^/]+\/(?:issues|pull)\/\d+/i
 const API_URL = /api\.github\.com\/repos\/([^/\s]+)\/([^/\s]+)\/([^\s?#]+)/i
 const COMMENT_PATH = /(?:^|\/)(?:comments|replies|reviews)(?:\/|$)/
@@ -75,7 +112,7 @@ const MCP_COMMENT =
 const BODY_KEY = /body/i
 const GH = /\bgh\b|github/i
 // A comment verb or an API call: a Bash command naming neither is left alone before any parsing.
-const MAYBE_COMMENT = /\b(?:api|close|comment|reopen|review)/i
+const MAYBE_COMMENT = /\b(?:api|close|comment|create|edit|reopen|review)/i
 // What an internal error still refuses: a call that reads as a comment, a review or a comment endpoint.
 const COMMENT_CALL =
   /(?:\b|_)(?:close|comment|reopen|review)(?:\b|_)|\bapi\b[\s\S]*(?:comments|graphql|replies|reviews)/i
@@ -102,7 +139,7 @@ async function gh(
   const { head, repos, rest } = ghCommand(args)
   if (head[0] === "api") return api(rest, cmd, env, local, xargs)
   const key = head.join(" ")
-  const found = SPECS.get(key)
+  const found = SPECS.get(key) ?? (PR_BODIES.has(key) ? PR_BODY : undefined)
   if (!found) return
   const { flags, positionals } = parseFlags(rest, found.takes)
   const bodies: Text[] = []
@@ -136,7 +173,7 @@ async function gh(
     ...(xargs && !xargs.replace ? [undefined] : []),
   ]
   const target = decide(named.length > 0 ? named : implicitRepos(env, local))
-  return judge(
+  return (PR_BODIES.has(key) ? order : judge)(
     `gh ${key}`,
     target,
     bodies.map((b) => viaXargs(b, xargs)),
@@ -183,7 +220,8 @@ async function api(
   const match = /^repos\/([^/]+)\/([^/]+)\/(.+)$/.exec(path)
   const rest = match?.[3] ?? /^repositories\/[^/]+\/(.+)$/.exec(path)?.[1]
   const open = marked(path) || fromXargs(endpoint, xargs)
-  if (rest !== undefined ? !COMMENT_PATH.test(rest) && !open : !open) return
+  const pull = rest !== undefined && PULL_PATH.test(rest)
+  if (rest !== undefined ? !COMMENT_PATH.test(rest) && !pull && !open : !open) return
   let candidates: (Repo | undefined)[] = [undefined]
   if (match?.[1] === "{owner}") candidates = implicitRepos(env, local)
   else if (match && !marked(match[1]) && !fromXargs({ value: `${match[1]}/${match[2]}` }, xargs)) {
@@ -193,7 +231,7 @@ async function api(
     ...fields.filter((f) => marked(f.key) || BODY_KEY.test(f.key)).map((f) => f.text),
     ...(await Promise.all(inputs.map((i) => bodyOf(i, env)))),
   ]
-  return judge(
+  return (pull ? order : judge)(
     `gh api ${path.replaceAll(UNKNOWN, "*").replaceAll(READ, "*")}`,
     decide(candidates),
     bodies,
@@ -281,6 +319,33 @@ async function judge(
       fix,
     )
   }
+}
+
+const ORDER =
+  "Start the body with `## TL;DR`, move every measurement, table and before/after under `## Evidence`, then run the command again."
+
+// A pull request body on a guarded owner's repo opens with ## TL;DR, whatever a brief asks to put first; an empty body is left to the body gate.
+async function order(
+  what: string,
+  target: Target,
+  bodies: Text[],
+  env: Env,
+): Promise<string | undefined> {
+  if (!target.guarded) return
+  const texts = (await Promise.all(bodies.map((b) => resolveText(b, env)))).filter(
+    (t) => t.unknown || t.value.trim(),
+  )
+  const why = (detail: string, fix: string) =>
+    `no-release-comment hook refused ${what} on ${target.label}: ${detail}. On a guarded owner's repos a pull request body opens with \`## TL;DR\` and keeps the pr skill's template order, with every measurement under \`## Evidence\`, whatever a brief says. ${fix}`
+  const hidden = texts.find((t) => t.unknown)
+  if (hidden) {
+    return why(
+      `the hook cannot read its body before the command runs (it comes from ${hidden.unknown})`,
+      READABLE,
+    )
+  }
+  if (texts.some((t) => !tldrFirst(t.value)))
+    return why("its body does not open with `## TL;DR`", ORDER)
 }
 
 function mcp(tool: string, input: Record<string, unknown> | undefined): string | undefined {
