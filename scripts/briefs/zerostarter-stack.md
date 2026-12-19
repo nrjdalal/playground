@@ -5,7 +5,7 @@ Reference for a tester driving a ZeroStarter PR: how its stack starts on 127.0.0
 
 ## Start
 
-- Start each app as a background task of its own, through portless with a state folder of your own: `PORTLESS_HTTPS=0 PORTLESS_PORT=<port> PORTLESS_SYNC_HOSTS=0 PORTLESS_STATE_DIR=<state-dir>` on both lines, `<state-dir>` a folder in your scratch.
+- Start each app as a background task of its own, through portless with a state folder of your own: `PORTLESS_HTTPS=0 PORTLESS_PORT=<port> PORTLESS_SYNC_HOSTS=0 PORTLESS_STATE_DIR=<state-dir>` on both lines, `<state-dir>` a mode-700 folder under your session's `$TMPDIR` (`mkdir -m 700 <state-dir>`), since portless refuses a group-writable state folder and your scratch folder is group-writable (775 under umask 002).
 - Pick `<port>` free by `lsof -nP -iTCP:<port> -sTCP:LISTEN`, never 3000 or 4000, since those are the apps' default ports, which another stack may hold.
 - Start the API and the web by `new-tester.md`'s lines, since the root `bun run dev` binds both apps on `*`: turbo's strict env mode drops `BUN_OPTIONS`, and `next dev` ignores portless's `HOST`.
 - Write `BUN_OPTIONS=--preload=<path>` in the `=` form, since the spaced form makes `bun run` print its usage and exit; `bun test` takes `--preload <path>` as its own flag.
