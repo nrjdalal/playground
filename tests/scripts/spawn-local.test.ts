@@ -387,10 +387,17 @@ describe("the local gate: at most the sessions this machine's model server takes
     expect(r.err).toContain("serves 2 at once (models/state.json)")
   })
 
+  test("a machine whose state names its server on 8001 caps at that server's maxSessions", async () => {
+    const two = six.slice(0, 2)
+    const r = await local(start, roster(two.map((n) => row(n))), pinned(two, sized(2, HERE, 8001)))
+    expect(r.code).toBe(1)
+    expect(r.err).toContain("serves 2 at once (models/state.json)")
+  })
+
   test.each([
     ["no state file", null],
     ["no entry for this machine", sized(2, "another-machine")],
-    ["no server on the local port", sized(2, HERE, 8001)],
+    ["no server on a port a local start takes", sized(2, HERE, 9000)],
   ])("with %s the cap falls back to K's 6", async (_, state) => {
     const five = six.slice(0, 5)
     const passes = await local(start, roster(five.map((n) => row(n))), pinned(five, state))
@@ -568,6 +575,14 @@ describe("--server picks the local model a local session runs on", () => {
     expect(pinOf(r, "t4n7vx-worker")).toBe("claude-code local\n")
   })
 
+  test("a machine whose state names its server on 8001 checks and launches on 8001, pinned as its own", async () => {
+    const r = await local(start, {}, modelState(sized(6, HERE, 8001)))
+    expect(r.code, r.err).toBe(0)
+    expect(r.curl).toEqual([`-sS --max-time 5 ${at(8001)}/v1/models`])
+    expect(command(r)).toContain(`ANTHROPIC_BASE_URL=${at(8001)} `)
+    expect(pinOf(r, "t4n7vx-worker")).toBe("claude-code local\n")
+  })
+
   test("a resume pinned on the tunnel's port runs there again and keeps its pin", async () => {
     const r = await local(["resume", "t4n7vx-worker", root, ID], {}, modelState(), {
       backend: `claude-code local ${TUNNEL}`,
@@ -677,7 +692,7 @@ describe("an eval night's reservation and the local-start log", () => {
     expect(pinOf(r, "t4n7vx-worker")).toBe("claude-code local\n")
     expect(r.err.match(/reserves eval-peer until/g)?.length).toBe(1)
     expect(r.err).toContain(
-      `model-night.json reserves eval-peer until ${until}, so the tunnel's port ${TUNNEL} falls back to this machine's own model on port 8000`,
+      `model-night.json reserves eval-peer until ${until}, so the tunnel's port ${TUNNEL} falls back to this machine's own model`,
     )
   })
 
