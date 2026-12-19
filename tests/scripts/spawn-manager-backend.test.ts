@@ -1,0 +1,77 @@
+import { describe, expect, setDefaultTimeout, test } from "bun:test"
+
+import { launchAfterRm, others, placing, root, spawn } from "./spawn-fake"
+
+// Every case runs spawn.sh, which starts fake processes and waits on them; one took 19.9s on the loaded runner box, so each gets twice that.
+setDefaultTimeout(40_000)
+
+// The two manager kinds no sessions.names name holds, seated by their roster rows as roster.ts set writes them.
+const ROSTER_JSON = JSON.stringify({
+  agents: ["assistant", "orchestrator"].map((kind) => ({
+    kind,
+    name: `x7mh4d-${kind}`,
+    reportsTo: "dispatcher",
+    role: "manager",
+    status: "ended",
+    task: "t",
+  })),
+  updatedAt: "2026-11-03T00:00:00Z",
+})
+
+const MANAGERS: [string, string][] = [
+  ["assistant", "x7mh4d-assistant"],
+  ["builder", "builder"],
+  ["dispatcher", "dispatcher"],
+  ["ops", "ops"],
+  ["optimizer", "optimizer"],
+  ["orchestrator", "x7mh4d-orchestrator"],
+  ["planner", "planner"],
+]
+const starts = MANAGERS.flatMap(([kind, name]) =>
+  ["glm", "local"].map((backend) => [kind, backend, name] as const),
+)
+
+describe("a manager plans and routes, so it starts on Claude alone (the glm rule)", () => {
+  test.each(starts)(
+    "the %s kind on --backend %s is refused before herdr runs",
+    async (kind, backend, name) => {
+      const r = await spawn(["manager", name, "b.md", "--backend", backend], [], { ROSTER_JSON })
+      expect(r.code).toBe(1)
+      expect(r.err).toContain(
+        `${name}, a manager of the ${kind} kind, plans and routes on Claude (the glm rule), so it takes no --backend ${backend}`,
+      )
+      expect(placing(r)).toEqual([])
+      expect(r.roster).toBeUndefined()
+    },
+  )
+
+  test.each(["glm", "local"])(
+    "a builder's resume pinned on %s is refused before herdr runs",
+    async (backend) => {
+      const r = await spawn(["resume", "builder", root], [], { ROSTER_JSON }, undefined, {
+        name: "builder",
+        backend: `claude-code ${backend}`,
+      })
+      expect(r.code).toBe(1)
+      expect(r.err).toContain(
+        `builder, a manager of the builder kind, plans and routes on Claude (the glm rule), so it takes no --backend ${backend}`,
+      )
+      expect(placing(r)).toEqual([])
+    },
+  )
+
+  test("the second dispatcher keeps its --backend glm start", async () => {
+    const r = await spawn(["manager", "dispatcher-2", "b.md", "--backend", "glm"], others(3))
+    expect(r.code, r.err).toBe(0)
+    expect(launchAfterRm(r)).toContain("api.z.ai")
+  })
+
+  test("the second dispatcher's resume pinned on glm passes", async () => {
+    const r = await spawn(["resume", "dispatcher-2", root], [], {}, undefined, {
+      name: "dispatcher-2",
+      backend: "claude-code glm",
+    })
+    expect(r.code, r.err).toBe(0)
+    expect(launchAfterRm(r)).toContain("api.z.ai")
+  })
+})
