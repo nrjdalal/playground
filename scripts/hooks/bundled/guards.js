@@ -19225,6 +19225,8 @@ var AGAIN = "Run it again without --no-verify (or a commit's -n), so git runs th
 var SWITCHES = ["LEFTHOOK", "LEFTHOOK_BIN", "LEFTHOOK_CONFIG", "LEFTHOOK_EXCLUDE"];
 var HOOKED = new Set(["commit", "merge", "pull", "push"]);
 var WITHOUT = "Run the same git call without the variable, so git runs its hooks.";
+var MODE = "a mode that exports every variable the line sets";
+var without = (skip) => skip === MODE ? "Run the same git call without the variable, and without turning that mode on, so git runs its hooks." : WITHOUT;
 var PLAIN3 = "it is not a plain git commit, and the hook reads the branch and origin before the line runs, so anything else on it could move either first; run it as a plain git commit";
 var plainGit = (words) => {
   if (words[0]?.value !== "git")
@@ -19389,21 +19391,21 @@ function aliasDefined(args, git = true) {
     }
   }
 }
-async function judgeGit2(args, env, depth, ctx, git = true, cluster = true, skip) {
-  const found = await readGit(args, env, depth, ctx, cluster, skip);
+async function judgeGit2(args, env, depth, ctx, { cluster = true, git = true, skip } = {}) {
+  const found = await readGit(args, env, depth, ctx, { cluster, skip });
   if (found)
     return found;
   const alias = aliasDefined(args, git);
   if (alias)
     return `no-ours-merge hook refuses this git call: it defines a git alias on its own line (${visible(alias.source ?? alias.value)}), which can run a merge, pull or commit with its hooks off or with ours under a name the hook may not read. Run the git command directly, its words written out in place of the alias.`;
 }
-async function readGit(args, env, depth, ctx, cluster, skip) {
+async function readGit(args, env, depth, ctx, { cluster = true, skip }) {
   const { aliases, rest, sub } = gitCommand(args);
   if (!sub)
     return;
   if (marked(sub.value)) {
     if (skip)
-      return `no-ours-merge hook refuses this git call: it cannot read which git command runs (${visible(sub.value)}) with ${skip} in its environment, which can skip a commit's or a push's hooks. ${WITHOUT}`;
+      return `no-ours-merge hook refuses this git call: it cannot read which git command runs (${visible(sub.value)}) with ${skip} in its environment, which can skip a commit's or a push's hooks. ${without(skip)}`;
     if (rest.some((a) => a.value === "ours"))
       return `no-ours-merge hook refuses this git call: it cannot read which git command runs (${visible(sub.value)}) beside ours. ${INSTEAD3}`;
     const off = rest.find((a) => a.value.startsWith("--no-veri") || cluster && /^-[^-]*n/.test(a.value));
@@ -19434,9 +19436,11 @@ async function readGit(args, env, depth, ctx, cluster, skip) {
       unknown: undefined,
       value
     }));
-    return judgeGit2([...args.slice(0, args.indexOf(sub)), ...own, ...rest], env, depth + 1, ctx, true, true, skip);
+    return judgeGit2([...args.slice(0, args.indexOf(sub)), ...own, ...rest], env, depth + 1, ctx, {
+      skip
+    });
   }
-  const switched = `no-ours-merge hook refuses git ${sub.value} with ${skip} in its environment, which can skip its hooks. ${WITHOUT}`;
+  const switched = `no-ours-merge hook refuses git ${sub.value} with ${skip} in its environment, which can skip its hooks. ${without(skip)}`;
   if (!VERIFIED.has(sub.value))
     return skip && HOOKED.has(sub.value) ? switched : undefined;
   const { off, unread } = walk2(sub.value, rest);
@@ -19446,7 +19450,7 @@ async function readGit(args, env, depth, ctx, cluster, skip) {
     const problem = await excepted(args, env, ctx);
     if (problem === undefined)
       return;
-    return `no-ours-merge hook refuses git commit ${off}, which turns its hooks off, and no exception of the owner's passes it here: ${problem}. ${AGAIN}${skip ? ` It also runs with ${skip} in its environment. ${WITHOUT}` : ""} ${EXCEPTION(exceptionPath(env.process, ctx.now))}`;
+    return `no-ours-merge hook refuses git commit ${off}, which turns its hooks off, and no exception of the owner's passes it here: ${problem}. ${AGAIN}${skip ? ` It also runs with ${skip} in its environment. ${without(skip)}` : ""} ${EXCEPTION(exceptionPath(env.process, ctx.now))}`;
   }
   if (skip)
     return switched;
@@ -19488,9 +19492,9 @@ var visitor2 = (depth, base) => async (cmd, { args: typed, first, local, name },
   const unread = (word) => word && `a variable whose name it cannot read (${visible(word.source ?? word.value)})`;
   const skip = switchIn(local) ?? switchIn(env.vars) ?? base.seen.named ?? unread(base.seen.unread);
   if (name === "git")
-    return judgeGit2(args, env, depth, { ...ctx, git: true }, true, true, skip);
+    return judgeGit2(args, env, depth, { ...ctx, git: true }, { skip });
   if (first && (first.unknown || marked(first.value)) && (verified(args) || aliasDefined(args, false)))
-    return judgeGit2(args, env, depth, ctx, false, true, skip);
+    return judgeGit2(args, env, depth, ctx, { git: false, skip });
   if (PRINTERS.has(name))
     return;
   const nested = args.findIndex((a, j) => program(a.value) === "git" && (judged(args.slice(j + 1)) || aliasDefined(args.slice(j + 1), false)));
@@ -19500,11 +19504,15 @@ var visitor2 = (depth, base) => async (cmd, { args: typed, first, local, name },
   const before = args.slice(0, nested);
   const assigned = SWITCHES.find((key) => before.some((a) => a.value.startsWith(`${key}=`)));
   const hidden = first && marked(first.value) ? first : before.find((a, j) => marked(a.value) && before.slice(0, j).some((w) => program(w.value) === "env"));
-  return judgeGit2(args.slice(nested + 1), env, depth, ctx, false, false, skip ?? assigned ?? unread(hidden));
+  return judgeGit2(args.slice(nested + 1), env, depth, ctx, {
+    cluster: false,
+    git: false,
+    skip: skip ?? assigned ?? unread(hidden)
+  });
 };
 var BARE4 = (command) => command.replace(/[\\'"]/g, "");
-var HOOKED_LINE = /\b(?:commit|merge|pull|push)\b/;
-var GIT_LINE = /\bgit\b[\s\S]*\b(?:commit|merge|pull|push)\b/;
+var HOOKED_LINE = new RegExp(`\\b(?:${[...HOOKED].join("|")})\\b`);
+var GIT_LINE = new RegExp(`\\bgit\\b[\\s\\S]*${HOOKED_LINE.source}`);
 var SHELL_WORDS = ["set", ...SHELLS].join("|");
 var OPTIONS = String.raw`(?:\s+(?!-[^\s-]*c|--(?:\s|$))[^\s;&|()]+)*?`;
 var AFTER_C = String.raw`(?:\s+-[^\s-]*c[^\s;&|()]*(?:\s+[-+][^\s;&|()]*)*?)?`;
@@ -19514,8 +19522,8 @@ var ALLEXPORT = [
   new RegExp(`\\b(?:setopt|${SHELL_WORDS})\\b${OPTIONS}${AFTER_C}\\s+[-+]\\S*[$\`]`),
   new RegExp(`\\b(?:setopt|${SHELL_WORDS})\\s+[$\`]`)
 ];
-var exported = (bare) => ALLEXPORT.some((mode) => mode.test(bare)) ? SWITCHES.find((key) => new RegExp(`(?<!\\w)${key}(?!\\w)`).test(bare)) ?? "a mode that exports every variable the line sets" : undefined;
-var candidate5 = (command) => command.includes("$'") || /ours|veri|alias|config-env|lefthook|(?:^|\s)-c\s|(?:^|[\s{,])-[^\s-]*n|\{[^}]*(?:,|\.\.)/i.test(BARE4(command)) || /[$`]/.test(command) && /\b(?:commit|merge|pull|push)\b/.test(command);
+var exported = (bare) => ALLEXPORT.some((mode) => mode.test(bare)) ? SWITCHES.find((key) => new RegExp(`(?<!\\w)${key}(?!\\w)`).test(bare)) ?? MODE : undefined;
+var candidate5 = (command) => command.includes("$'") || /ours|veri|alias|config-env|lefthook|(?:^|\s)-c\s|(?:^|[\s{,])-[^\s-]*n|\{[^}]*(?:,|\.\.)/i.test(BARE4(command)) || /[$`]/.test(command) && HOOKED_LINE.test(command);
 var mergeCall = (command) => {
   const bare = BARE4(command);
   if (!/\bgit\b/i.test(bare))
@@ -19526,7 +19534,7 @@ var mergeCall = (command) => {
     return true;
   if (/\b(?:commit|merge|pull)\b/.test(bare) && /--no-veri/.test(bare))
     return true;
-  if (/\b(?:commit|merge|pull|push)\b/.test(bare) && /lefthook/i.test(bare))
+  if (HOOKED_LINE.test(bare) && /lefthook/i.test(bare))
     return true;
   return /\bcommit\b/.test(bare) && /(?:^|[\s{,])-[^\s-]*n/.test(bare);
 };
@@ -19560,7 +19568,7 @@ async function inspect13(raw, environment, now, read, budget) {
   const verdict = await run2(lexed, env, visitor2(0, { budget, line: command, now, only, read, seen }), true);
   if (verdict || !seen.named || !GIT_LINE.test(BARE4(command)))
     return verdict;
-  return `no-ours-merge hook refuses this call: the line sets ${seen.named} and names a git commit, merge, pull or push it may run with that variable in its environment through a command it cannot read. ${WITHOUT}`;
+  return `no-ours-merge hook refuses this call: the line sets ${seen.named} and names a git commit, merge, pull or push it may run with that variable in its environment through a command it cannot read. ${without(seen.named)}`;
 }
 async function check19(raw, environment = process.env, now = new Date, read = liveDecision(environment), budget = BUDGET_MS) {
   try {
