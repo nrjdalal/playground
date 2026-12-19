@@ -114,7 +114,6 @@
     ]
   },
   "packageManager": "bun@1.5.0",
-  "bun": "1.5.0",
   "catalog": {
     "@ai-sdk/react": "^4.0.131",
     "@anthropic-ai/claude-agent-sdk": "^0.3.293",
