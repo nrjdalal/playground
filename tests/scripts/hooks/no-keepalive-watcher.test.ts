@@ -32,7 +32,7 @@ describe("a reachability watcher the shell runs in a loop or detached is refused
     "bash -c 'playground alerts-wait ops' &",
     "bash -c 'while true; do playground alerts-wait ops; done'",
     // the three launches a day's replay found, each from a lead's session
-    "setsid bash -c 'cd ~/Desktop/playground && exec playground alerts-wait builder' < /dev/null >> /tmp/builder-alerts-wait.log 2>&1 & disown; sleep 1",
+    "setsid bash -c 'cd ~/src/playground && exec playground alerts-wait builder' < /dev/null >> /tmp/builder-alerts-wait.log 2>&1 & disown; sleep 1",
     "playground alerts-wait builder >/dev/null 2>&1 & disown 2>/dev/null; jq -c . /tmp/roster.json",
     "playground alerts-wait builder > /dev/null 2>&1 < /dev/null & echo started-no; true",
   ])("%s", async (command) => {
