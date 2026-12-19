@@ -2091,6 +2091,7 @@ describe("every other route to an unsigned commit on another repository (PG-3958
     ["a curl query", `curl -G ${API}/contents/x -d ref=main`],
     ["a curl ref deleted", `curl -X DELETE ${API}/git/refs/heads/x`],
     ["a curl comment", `curl -X POST ${API}/issues/5/comments -d '{"body":"x"}'`],
+    ["a curl comment with -g", `curl -g -X POST ${API}/issues/5/comments -d '{"body":"x"}'`],
     [
       "a curl write elsewhere",
       "curl -X PUT https://example.com/repos/made-up/other/contents/x -d x",

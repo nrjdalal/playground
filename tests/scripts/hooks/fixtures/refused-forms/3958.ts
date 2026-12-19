@@ -124,6 +124,51 @@ export const groups: Group[] = [
       ["a curl commit made", `curl -X POST ${API}/git/commits -d @commit.json`],
       ["a curl blob made", `curl ${API}/git/blobs -d '{"content":"x"}'`],
       ["a curl ref moved", `curl -X PATCH ${API}/git/refs/heads/main -d '{"sha":"s"}'`],
+      // round 1: a placeholder in a field leaves the endpoint's repository judged, a run-time part or a curl glob anywhere in a path on GitHub's API may route to a listed path, and a URL with userinfo or a trailing dot still names that API
+      [
+        "a file write with an owner placeholder in a field",
+        "gh api -X PUT repos/acme-labs/other/contents/x -f message={owner} -f content=eA==",
+      ],
+      [
+        "a commit made with a repo placeholder in a field",
+        "gh api -X POST repos/acme-labs/other/git/commits -f message={repo} -f tree=t",
+      ],
+      [
+        "a ref moved with an :owner field",
+        "gh api -X PATCH repos/acme-labs/other/git/refs/heads/main -f sha=s -f note=:owner",
+      ],
+      [
+        "a curl write whose path past another repository's issues is built at run time",
+        'curl -X PUT "https://api.github.com/repos/acme-labs/other/issues/$X" -d @b.json',
+      ],
+      [
+        "a curl comment past a repository built at run time",
+        'curl -X POST "https://api.github.com/repos/$X/issues/5/comments" -d @b.json',
+      ],
+      [
+        "a curl write whose path past this repository is built at run time",
+        'curl -X PUT "https://api.github.com/repos/acme-labs/demo/$X" -d @b.json',
+      ],
+      [
+        "a curl file write with a literal user before the host",
+        "curl -X PUT https://x-access-token:@api.github.com/repos/acme-labs/other/contents/x -d @b.json",
+      ],
+      [
+        "a curl file write with a run-time token before the host",
+        'curl -X PUT "https://${TOKEN}@api.github.com/repos/acme-labs/other/contents/x" -d @b.json',
+      ],
+      [
+        "a curl file write to the host with a trailing dot",
+        "curl -X PUT https://api.github.com./repos/acme-labs/other/contents/x -d @b.json",
+      ],
+      [
+        "a curl file write by a brace glob",
+        "curl -X PUT 'https://api.github.com/repos/acme-labs/other/{contents,issues}/x' -d @b.json",
+      ],
+      [
+        "a curl file write by a bracket glob",
+        "curl -X PUT 'https://api.github.com/repos/acme-labs/other/[c-c]ontents/x' -d @b.json",
+      ],
     ],
   },
 ]
