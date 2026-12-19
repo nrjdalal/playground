@@ -20,7 +20,7 @@ const MAX_LINKS = 200
 const WHAT = 28
 const WEEK = 7 * 24 * 3600_000
 const LEGEND =
-  "_🟢 ready · 📝 draft · 🟠 in work · 💤 later · 🚫 do not merge · code 🟩 to 125 · 🟨 to 250 · 🟧 to 500 · 🟥 over 500 lines_"
+  "_🟢 ready · 📝 draft · 🟠 in work · 💤 later · 🚫 do not merge · code 🟩 to 125 · 🟨 to 250 · 🟧 to 500 · 🟥 over 500 lines, no tests, docs, lockfiles or generated files_"
 
 // A line's width in a monospace card: an emoji takes 2 columns, its variation selector none, an ellipsis or a box-drawing glyph 1.
 export const width = (line: string): number => {
@@ -69,17 +69,12 @@ const when = (iso: string, now: Date, zone: string): string =>
         .toLowerCase()
     : new Date(iso).toLocaleDateString("en-GB", { day: "numeric", month: "short", timeZone: zone })
 
-// CodeRabbit's status text as pr:ready reads it (rabbitDone in packages/scripts/src/pr-merge/reviewed.ts), copied since a skill's script imports nothing outside its folder: its status is a success whatever it did.
-export const rabbitDone = (text: string | null): boolean =>
-  text === "Review completed" || (text?.startsWith("Path filters excluded") ?? false)
-
-// A row with a merge conflict is in work; a configured repo's row is ready only at its 5/5 at its head, its tester's PASS there where it needs one, no open thread, CodeRabbit's finished review where it posted a status, and green checks.
+// A row with a merge conflict is in work; a configured repo's row is ready only at its 5/5 at its head, its tester's PASS there where it needs one, no open thread, CodeRabbit's included, and green checks.
 const state = (r: Row, repos: string[]): string => {
   if (r.draft) return "📝"
   if (r.merge === "DIRTY") return "🟠"
   if (!repos.includes(r.repo)) return "🟢"
   if (!r.scored || !r.tested || r.threads) return "🟠"
-  if (r.rabbit !== null && !rabbitDone(r.rabbit)) return "🟠"
   return r.rollup && r.rollup !== "SUCCESS" ? "🟠" : "🟢"
 }
 

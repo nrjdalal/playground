@@ -6,13 +6,11 @@ import {
   etasOf,
   type Card,
   type Config,
-  rabbitDone,
   refresh,
   settingOr,
   square,
   width,
 } from "../../../../../../extensions/core/skills/pr-board/scripts/render"
-import { rabbitDone as readyReads } from "../../../../../../packages/scripts/src/pr-merge/reviewed"
 
 const NOW = new Date("2026-12-12T00:00:00Z")
 const CONFIG: Config = {
@@ -34,7 +32,6 @@ const row = (over: Partial<Row>): Row => ({
   lastUrl: "https://github.com/acme/app/pull/1#issuecomment-1",
   merge: "CLEAN",
   n: 1,
-  rabbit: null,
   repo: "acme/app",
   rollup: "SUCCESS",
   scored: true,
@@ -254,7 +251,7 @@ test("the notes hold the ready line, each ETA, the last ship, today's merges and
   )
   expect(notes).toContain("- ✅ Merged today: [#40](https://github.com/acme/app/pull/40)")
   expect(notes).toMatch(
-    /\n_🟢 ready · 📝 draft · 🟠 in work · 💤 later · 🚫 do not merge · code 🟩 to 125 · 🟨 to 250 · 🟧 to 500 · 🟥 over 500 lines_\n?$/,
+    /\n_🟢 ready · 📝 draft · 🟠 in work · 💤 later · 🚫 do not merge · code 🟩 to 125 · 🟨 to 250 · 🟧 to 500 · 🟥 over 500 lines, no tests, docs, lockfiles or generated files_\n?$/,
   )
 })
 
@@ -557,38 +554,17 @@ test("a later PR in prBoard.order keeps 💤 and leaves the order, so the next l
   )
 })
 
-// CodeRabbit's status is a success whatever its text says, so a skipped or rate-limited review read as green (#3604).
-test("a row whose CodeRabbit text is no finished review is in work", () => {
+// CodeRabbit's review is optional: a row reads no CodeRabbit status, and CodeRabbit's open thread holds it as any thread does.
+test("a row is green with no CodeRabbit review, and in work with an open thread", () => {
+  // Row 3 carries CodeRabbit's text as a board.json the earlier fetch wrote still does
+  const limited = { ...row({ n: 3 }), rabbit: "Review rate limited" } as Row
   const card = build(
-    {
-      merged: [],
-      rows: [
-        row({ n: 1, rabbit: "Review completed" }),
-        row({ n: 2, rabbit: "Review skipped" }),
-        row({ n: 3, rabbit: "Review rate limited" }),
-        row({ n: 4, rabbit: "Path filters excluded 3 files from this review" }),
-        row({ n: 5, rabbit: null }),
-      ],
-      ship: null,
-    },
+    { merged: [], rows: [row({ n: 1 }), row({ n: 2, threads: 1 }), limited], ship: null },
     CONFIG,
     {},
     NOW,
   )
   const lines = table(card)
   const state = (n: number) => lines.find((line) => line.includes(`#${n} `))!.slice(0, 2)
-  expect([1, 2, 3, 4, 5].map(state)).toEqual(["🟢", "🟠", "🟠", "🟢", "🟢"])
-})
-
-// A skill's script imports nothing outside its folder, so the board keeps its own copy of pr:ready's reading.
-test.each([
-  "Review completed",
-  "Path filters excluded 1 file from this review",
-  "Review skipped",
-  "Review skipped: bot user not eligible for review",
-  "Review rate limited",
-  "Review in progress",
-  "",
-])("the board reads %p as pr:ready does", (text) => {
-  expect(rabbitDone(text)).toBe(readyReads(text))
+  expect([1, 2, 3].map(state)).toEqual(["🟢", "🟠", "🟢"])
 })

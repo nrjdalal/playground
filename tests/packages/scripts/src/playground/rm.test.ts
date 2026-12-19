@@ -33,6 +33,7 @@ import {
   rmPeerCommand,
   runRm,
 } from "../../../../../packages/scripts/src/playground/rm"
+import { runRmPeerWorktree } from "../../../../../packages/scripts/src/playground/rm-peer"
 
 test("rm takes one path, or --worktree's with an optional --discard and --pr, with an optional reason", () => {
   expect(rmArgs(["old"])).toEqual({
@@ -58,6 +59,25 @@ test("rm takes one path, or --worktree's with an optional --discard and --pr, wi
     path: "wt",
     pr: "https://github.com/o/r/pull/1",
     reason: "playground rm",
+    worktree: true,
+  })
+})
+
+test("rm takes --worktree <path> with --peer <machine>, a peer's worktree removed from the roster's machine", () => {
+  expect(rmArgs(["--worktree", "wt", "--peer", "spark-b"])).toEqual({
+    discard: false,
+    path: "wt",
+    peer: "spark-b",
+    reason: "playground rm",
+    worktree: true,
+  })
+  expect(
+    rmArgs(["--worktree", "wt", "--peer", "spark-b", "--discard", "--reason", "merged"]),
+  ).toEqual({
+    discard: true,
+    path: "wt",
+    peer: "spark-b",
+    reason: "merged",
     worktree: true,
   })
 })
@@ -2897,3 +2917,176 @@ test.each([
     expect(existsSync(at)).toBe(true)
   },
 )
+
+// PG-4022: a peer worker's worktree goes from the roster's machine: rm --worktree --peer sends this machine's roster on the ssh's stdin, and the peer's far end holds the worktree by it, then moves it into the peer's own trash.
+describe("rm --worktree --peer", () => {
+  // The words a far end gets from the command the near end sends, each single-quoted word unquoted as the peer's shell does.
+  const wordsOf = (command: string) =>
+    [...command.matchAll(/'((?:[^']|'\\'')*)'|(\S+)/g)].map((m) =>
+      m[1] !== undefined ? m[1].replaceAll("'\\''", "'") : m[2]!,
+    )
+  // The far end in-process on the peer machine, in place of the ssh, with what it printed as the ssh's output.
+  const farEnd = (far: RmDeps) => {
+    const seen: { command: string; machine: string; stdin?: string }[] = []
+    const peer: RmDeps["peer"] = async (machine, command, stdin) => {
+      seen.push({ command, machine, ...(stdin === undefined ? {} : { stdin }) })
+      const [script, ...words] = wordsOf(command)
+      const out: string[] = []
+      const { error, log } = console
+      console.error = (line: string) => void out.push(line)
+      console.log = (line: string) => void out.push(line)
+      try {
+        if (script !== "packages/scripts/src/playground/rm-peer.ts")
+          return { code: 2, out: script! }
+        return { code: await runRmPeerWorktree(words, stdin ?? "", far), out: out.join("\n") }
+      } finally {
+        console.error = error
+        console.log = log
+      }
+    }
+    return { peer, seen }
+  }
+  const rosterOf = (deps: RmDeps, status: string) =>
+    writeFileSync(
+      join(deps.data, "roster.json"),
+      JSON.stringify({ agents: [{ branch: "PG-1-thing", name: "abc123-worker", status }] }),
+    )
+  const leftovers = (deps: RmDeps) =>
+    readdirSync(deps.data).filter((name) => name.startsWith("rm-peer-roster-"))
+
+  test("refuses while a live row in this machine's roster holds the peer's branch, then moves it into the peer's trash once the row has ended", async () => {
+    const near = machine()
+    const far = canaryRepo()
+    const { peer, seen } = farEnd(far.deps)
+    rosterOf(near.deps, "working")
+    const held = await rmTold(["--worktree", far.wt, "--peer", "spark-b"], { ...near.deps, peer })
+    expect(held.code).toBe(1)
+    expect(held.err).toEqual([
+      `playground: spark-b: ${far.wt} is held by abc123-worker, which the roster lists as working`,
+    ])
+    expect(seen).toEqual([
+      {
+        command: `packages/scripts/src/playground/rm-peer.ts '--session' 'j6rjgy-worker' '--worktree' '${far.wt}' '--reason' 'playground rm'`,
+        machine: "spark-b",
+        stdin: readFileSync(join(near.deps.data, "roster.json"), "utf8"),
+      },
+    ])
+    expect(existsSync(far.wt)).toBe(true)
+    expect(leftovers(far.deps)).toEqual([])
+
+    rosterOf(near.deps, "ended")
+    const moved = await rmTold(["--worktree", far.wt, "--peer", "spark-b"], { ...near.deps, peer })
+    expect(moved.code).toBe(0)
+    expect(moved.out.join("\n")).toContain("Moved to the trash as ")
+    expect(existsSync(far.wt)).toBe(false)
+    expect(git(far.main, "worktree", "list")).not.toContain("pg-1")
+    expect(listTrash(join(far.deps.data, "trash")).map((entry) => entry.path)).toEqual([far.wt])
+    expect(listTrash(join(near.deps.data, "trash"))).toEqual([])
+    expect(leftovers(far.deps)).toEqual([])
+  })
+
+  test("a live row in the peer's own roster, a checker the peer started, holds the worktree too", async () => {
+    const near = machine()
+    const far = canaryRepo()
+    const { peer } = farEnd(far.deps)
+    rosterOf(near.deps, "ended")
+    writeFileSync(
+      join(far.deps.data, "roster.json"),
+      JSON.stringify({
+        agents: [{ branch: "PG-1-thing", name: "x7y8z9-reviewer", status: "working" }],
+      }),
+    )
+    const held = await rmTold(["--worktree", far.wt, "--peer", "spark-b"], { ...near.deps, peer })
+    expect(held.code).toBe(1)
+    expect(held.err).toEqual([
+      `playground: spark-b: ${far.wt} is held by x7y8z9-reviewer, which the roster lists as working`,
+    ])
+    expect(existsSync(far.wt)).toBe(true)
+    expect(leftovers(far.deps)).toEqual([])
+  })
+
+  test("with no roster of the peer's own, the sent roster stands alone and the worktree moves", async () => {
+    const near = machine()
+    const far = canaryRepo()
+    const { peer } = farEnd(far.deps)
+    rosterOf(near.deps, "ended")
+    rmSync(join(far.deps.data, "roster.json"))
+    const moved = await rmTold(["--worktree", far.wt, "--peer", "spark-b"], { ...near.deps, peer })
+    expect(moved.code).toBe(0)
+    expect(existsSync(far.wt)).toBe(false)
+    expect(leftovers(far.deps)).toEqual([])
+  })
+
+  test("a roster of the peer's own that will not parse refuses, its worktree kept", async () => {
+    const near = machine()
+    const far = canaryRepo()
+    const { peer } = farEnd(far.deps)
+    rosterOf(near.deps, "ended")
+    writeFileSync(join(far.deps.data, "roster.json"), "not json")
+    const held = await rmTold(["--worktree", far.wt, "--peer", "spark-b"], { ...near.deps, peer })
+    expect(held.code).toBe(1)
+    expect(held.err).toEqual([
+      `playground: spark-b: the peer's own roster ${join(far.deps.data, "roster.json")} does not parse, so no worktree is removed`,
+    ])
+    expect(existsSync(far.wt)).toBe(true)
+    expect(leftovers(far.deps)).toEqual([])
+  })
+
+  test("a tripwire refusal at the far end exits 3, so the dispatcher here hears of it", async () => {
+    const near = machine()
+    const far = canaryRepo()
+    const { peer } = farEnd(far.deps)
+    const codes: number[] = []
+    const counted: RmDeps["peer"] = async (machine, command, stdin) => {
+      const ran = await peer!(machine, command, stdin)
+      codes.push(ran.code)
+      return ran
+    }
+    rosterOf(near.deps, "ended")
+    for (const i of [1, 2, 3]) {
+      const path = join(far.deps.home, `old-${i}.txt`)
+      writeFileSync(path, "x")
+      expect(await rmTold([path], far.deps).then(({ code }) => code)).toBe(0)
+    }
+    const capped = await rmTold(["--worktree", far.wt, "--peer", "spark-b"], {
+      ...near.deps,
+      peer: counted,
+    })
+    expect(codes).toEqual([3])
+    expect(capped.code).toBe(1)
+    expect(near.told).toEqual([
+      "j6rjgy-worker: refused a 4th removal: j6rjgy-worker moved 3 paths in the last minute, the most one session may",
+    ])
+    expect(existsSync(far.wt)).toBe(true)
+    expect(leftovers(far.deps)).toEqual([])
+  })
+
+  test("the far end refuses, its worktree kept, when no roster reaches it or the one that does will not parse, the peer's own never standing in alone", async () => {
+    const far = canaryRepo()
+    for (const roster of ["", "not json", JSON.stringify({ rows: [] })]) {
+      const { code, err } = await (async () => {
+        const said: string[] = []
+        const { error } = console
+        console.error = (line: string) => void said.push(line)
+        try {
+          return {
+            code: await runRmPeerWorktree(
+              ["--session", "j6rjgy-worker", "--worktree", far.wt],
+              roster,
+              far.deps,
+            ),
+            err: said,
+          }
+        } finally {
+          console.error = error
+        }
+      })()
+      expect(code).toBe(1)
+      expect(err).toEqual([
+        "playground: no roster reached the peer from the roster's machine, so no worktree is removed",
+      ])
+      expect(existsSync(far.wt)).toBe(true)
+      expect(leftovers(far.deps)).toEqual([])
+    }
+  })
+})
