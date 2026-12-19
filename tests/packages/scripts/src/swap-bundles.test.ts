@@ -28,7 +28,7 @@ const spawn = (cwd: string, ...args: string[]) => {
     cwd,
     env,
   })
-  return { code: run.exitCode, out: run.stdout.toString() + run.stderr.toString() }
+  return { code: run.exitCode ?? 1, out: run.stdout.toString() + run.stderr.toString() }
 }
 
 // A clone at origin's first commit, with origin's second changing no-raw-delete.js and adding zz-new.js.
