@@ -296,6 +296,11 @@ describe("a pull request body on a guarded owner's repo opens with ## TL;DR", ()
     ["an inline --body", 'gh pr create --title x --body "| Before | After |"', "guarded"],
     ["an inline -b", 'gh pr edit 12 -b "Faster now."', "guarded"],
     [
+      "gh pr new, gh's alias of gh pr create",
+      'gh pr new --title x --body "| Before | After |"',
+      "guarded",
+    ],
+    [
       "a pull request URL",
       "gh pr edit https://github.com/qmarsh/gitpick/pull/3 -F table-first.md",
       "other",

@@ -4450,7 +4450,7 @@ var PR_BODY = spec(["-b", "--body"], ["-F", "--body-file"], [
   "-T",
   "-t"
 ]);
-var PR_BODIES = new Set(["pr create", "pr edit"]);
+var PR_BODIES = new Set(["pr create", "pr edit", "pr new"]);
 var PULL_PATH = /^pulls(?:\/\d+)?\/?$/;
 var PR_URL = /^https?:\/\/[^/]+\/[^/]+\/[^/]+\/(?:issues|pull)\/\d+/i;
 var API_URL = /api\.github\.com\/repos\/([^/\s]+)\/([^/\s]+)\/([^\s?#]+)/i;
@@ -4459,7 +4459,7 @@ var COMMENT_MUTATION = /\b(?:addComment|addPullRequestReview(?:Comment|Thread|Th
 var MCP_COMMENT = /^mcp__.+__(?:add_comment_to_pending_review|add_issue_comment|add_reply_to_pull_request_comment|pull_request_review_write|update_issue_comment)$/;
 var BODY_KEY = /body/i;
 var GH = /\bgh\b|github/i;
-var MAYBE_COMMENT = /\b(?:api|close|comment|create|edit|reopen|review)/i;
+var MAYBE_COMMENT = /\b(?:api|close|comment|create|edit|new|reopen|review)/i;
 var COMMENT_CALL = /(?:\b|_)(?:close|comment|reopen|review)(?:\b|_)|\bapi\b[\s\S]*(?:comments|graphql|replies|reviews)/i;
 var comment = async (cmd, { args, first, local, name, xargs }, env) => {
   if (name === "gh")

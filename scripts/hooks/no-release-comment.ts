@@ -66,7 +66,7 @@ const SPECS = new Map<string, Spec>([
   ["pr reopen", CLOSING],
   ["pr review", spec(["-b", "--body"], ["-F", "--body-file"])],
 ])
-// gh pr create's and gh pr edit's body flags, and every other flag of theirs that takes a value
+// gh pr create's and gh pr edit's body flags, and every other flag of theirs that takes a value but --attach, left out since its alt text is no body
 const PR_BODY = spec(
   ["-b", "--body"],
   ["-F", "--body-file"],
@@ -100,7 +100,8 @@ const PR_BODY = spec(
     "-t",
   ],
 )
-const PR_BODIES = new Set(["pr create", "pr edit"])
+// gh pr new is gh's own alias of gh pr create
+const PR_BODIES = new Set(["pr create", "pr edit", "pr new"])
 const PULL_PATH = /^pulls(?:\/\d+)?\/?$/
 const PR_URL = /^https?:\/\/[^/]+\/[^/]+\/[^/]+\/(?:issues|pull)\/\d+/i
 const API_URL = /api\.github\.com\/repos\/([^/\s]+)\/([^/\s]+)\/([^\s?#]+)/i
@@ -112,7 +113,7 @@ const MCP_COMMENT =
 const BODY_KEY = /body/i
 const GH = /\bgh\b|github/i
 // A comment verb or an API call: a Bash command naming neither is left alone before any parsing.
-const MAYBE_COMMENT = /\b(?:api|close|comment|create|edit|reopen|review)/i
+const MAYBE_COMMENT = /\b(?:api|close|comment|create|edit|new|reopen|review)/i
 // What an internal error still refuses: a call that reads as a comment, a review or a comment endpoint.
 const COMMENT_CALL =
   /(?:\b|_)(?:close|comment|reopen|review)(?:\b|_)|\bapi\b[\s\S]*(?:comments|graphql|replies|reviews)/i
