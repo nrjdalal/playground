@@ -40,6 +40,7 @@ An update its session has settled is resolved by that session: an alert that fix
 Until then an update stays editable, unless you dismiss it, so a card the session will replace, such as a mock's first version, is edited in place before then.
 An edit that changes an update you marked Done brings it back to your list unread, so one job keeps one card.
 A card that offers to start a new Claude session, or to resume one, first checks that start with `spawn.sh --check` and states the result, a pass or the gate's refusal line, so the card shows whether that start would pass when the card was written.
+A card that offers a change to a setting, trust included, names that setting's current state, measured by app-install's first step, so the owner never approves a change that changes nothing.
 
 An ask or an update about the factory's own work carries `scope: "factory"`, so it can reach you on WhatsApp too; any other card stays in the Inbox.
 A card held for a later start carries `planned: true`, so it waits on the Planned shelf; its poster clears it with `playground ask start <id|#iN>` when it is due, leaving the shelf and staying open (the field is in asks.md's ask shape).

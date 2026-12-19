@@ -19,7 +19,7 @@ export type JsonSchema = {
 // One tool in the chat completions shape: name, description and its JSON schema.
 export type ToolSchema = { description?: string; name: string; parameters: JsonSchema }
 
-// An expected call: each argument's allowed values, null among them when it may be left out.
+// An expected call: each argument's allowed values, null among them when it may be left out, and {"$any": true} among them when any value it is given passes, for free text such as a Bash description.
 export type ExpectedCall = { args: Record<string, unknown[]>; name: string }
 
 export type ChatMessage = {
@@ -66,6 +66,8 @@ const LOOP = 3
 
 const isObject = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value)
+
+export const isAny = (value: unknown) => isObject(value) && value.$any === true
 
 // Pure: JSON with each object's keys sorted, so two equal values read the same.
 const canonical = (value: unknown): string =>
@@ -155,7 +157,10 @@ const matches = (call: Call, expected: ExpectedCall) =>
   Object.keys(call.args).every((key) => key in expected.args) &&
   Object.entries(expected.args).every(([key, allowed]) =>
     key in call.args
-      ? allowed.some((value) => value !== null && canonical(value) === canonical(call.args[key]))
+      ? allowed.some(
+          (value) =>
+            value !== null && (isAny(value) || canonical(value) === canonical(call.args[key])),
+        )
       : allowed.includes(null),
   )
 
@@ -203,7 +208,7 @@ const numbered = (text: string, offset = 1, limit = Infinity) => {
     .join("")
 }
 
-// Runs one call on the item's files, as Claude Code's Read, Edit and Write answer, and any other tool from its recorded outputs.
+// Runs one call on the item's files, as Claude Code's Read, Edit and Write answer, and any other tool from a recorded output whose every argument the call gives the same value, whatever else it adds.
 const execute = (
   call: Call,
   files: Record<string, string>,
@@ -242,7 +247,11 @@ const execute = (
     default:
       return (
         outputs.find(
-          (one) => one.name === call.name && canonical(one.args) === canonical(call.args),
+          (one) =>
+            one.name === call.name &&
+            Object.entries(one.args).every(
+              ([key, value]) => canonical(value) === canonical(call.args[key]),
+            ),
         )?.output ?? "Error: no recorded output for this call"
       )
   }

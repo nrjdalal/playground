@@ -11,8 +11,6 @@ export type Row = {
   lastUrl: string
   merge: string
   n: number
-  // CodeRabbit's newest status text at the head, null with none
-  rabbit: string | null
   repo: string
   rollup: string | null
   scored: boolean
@@ -41,7 +39,7 @@ const PRS = `query($q: String!, $endCursor: String) {
       repository { nameWithOwner }
       files(first: 100) { pageInfo { hasNextPage } nodes { path additions deletions } }
       comments(last: 50) { nodes { author { login } body createdAt url } }
-      commits(last: 1) { nodes { commit { oid committedDate messageHeadline status { context(name: "CodeRabbit") { description } } statusCheckRollup { state } } } }
+      commits(last: 1) { nodes { commit { oid committedDate messageHeadline statusCheckRollup { state } } } }
       reviewThreads(first: 100) { nodes { isResolved } }
     } }
   }
@@ -125,7 +123,6 @@ export const rowOf = (node: Json, me: string, files?: { lines: number; path: str
     lastUrl,
     merge: node.mergeStateStatus ?? "",
     n: node.number,
-    rabbit: commit?.status?.context?.description ?? null,
     repo,
     rollup: commit?.statusCheckRollup?.state ?? null,
     scored: atHead(review) && review.pass,
