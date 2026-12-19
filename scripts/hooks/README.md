@@ -80,7 +80,7 @@ and each word read again cut before each `$(` or `=(` and at a `|` or `||` befor
 so a program word glued to a subshell's, a substitution's or a zsh process substitution's opening paren, `(pk(i|x)ll`, `x=$(pk(i|x)ll`, `true|(pk(i|x)ll`, `=(pk(i|x)ll`, `x==(pk(i|x)ll`, or to a `-c` script's opening quote, `'pk(i|x)ll`, is spelled too),
 or a glob whose last path part may match it (`globSpells`: `pk?ll`, `/bin/r?`, `[p][k]ill`, but not a part of `*` and `?` alone).
 `globSpells` matches through `shellGlob` in `scripts/hooks/shell.ts`, which reads a glob as the shell does: a bracket's POSIX class as its characters, and a leading `!` as a plain character.
-A bracket holding a class or a collating symbol it cannot spell, negated or not, it reads as any one character, so such a glob reads as matching.
+A bracket holding a class or a collating symbol it cannot spell, negated or not, it reads as any one character, so that bracket errs toward a match.
 The line splits at blanks, and at the characters a line set `IFS` to a literal (`IFS=:; C="a:b"; $C`); three cases stay as residual risk, each its own follow-up: an `IFS` the reader cannot read; a copy whose source is set again afterwards, read inside a subshell, whose scope copy carries no capture of the value at the copy;
 and that same reassigned copy in no-false-green's own tracker, which resolves a copy where it is read.
 Every hook also judges a command with its program word dropped where that word may expand to no word (`emptyProgram` in `scripts/hooks/shell.ts`): a word made only of parts that may each expand to nothing (`VANISHING_PART`), each variable it names one the line never set, set to nothing or to blanks alone (which bash's default `IFS` splits to no word),
