@@ -11837,7 +11837,8 @@ function judgeCurl(args, factory) {
     if (!host)
       continue;
     const raw = host[1] ?? "";
-    if (raw && !raw.startsWith("/") && !marked(raw))
+    const rest = /^[^/?#]*/.exec(raw)[0];
+    if (rest && !marked(rest))
       continue;
     const glob = globs && /[{}[\]]/.test(raw);
     if (marked(raw) || glob)

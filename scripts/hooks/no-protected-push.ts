@@ -1031,8 +1031,9 @@ function judgeCurl(args: Word[], factory: string): string | undefined {
     const host = /^(?:https?:\/\/)?(?:[^/@]*@)?api\.github\.com\.?(?::\d+)?(.*)$/i.exec(url.value)
     if (!host) continue
     const raw = host[1] ?? ""
-    // a rest that is neither a path nor built at run time names another host, such as api.github.com.example.com
-    if (raw && !raw.startsWith("/") && !marked(raw)) continue
+    // a rest before the path that is not built at run time names another host, such as api.github.com.example.com
+    const rest = /^[^/?#]*/.exec(raw)![0]
+    if (rest && !marked(rest)) continue
     const glob = globs && /[{}[\]]/.test(raw)
     if (marked(raw) || glob)
       return `no-protected-push hook refuses this ${call}: its path on GitHub's API ${glob ? "holds a glob curl expands" : "is built at run time"}, so it may write a repository other than the factory's through the contents or git-data API, whose commits GitHub writes under the token account's email and signs with no key of the owner's. ${CONTENTS_FIX}`
