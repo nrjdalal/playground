@@ -184,7 +184,7 @@ const notesOf = (repos: string[], now: Date): Pick<Board, "merged" | "ships"> =>
   const releases = repos
     .map((r, i) => {
       const [owner, name] = r.split("/")
-      return `r${i}: repository(owner: "${owner}", name: "${name}") { latestRelease { tagName url publishedAt } }`
+      return `r${i}: repository(owner: "${owner}", name: "${name}") { nameWithOwner latestRelease { tagName url publishedAt } }`
     })
     .join("\n")
   const query = `query($q: String!) {
@@ -200,9 +200,18 @@ const notesOf = (repos: string[], now: Date): Pick<Board, "merged" | "ships"> =>
       n: m.number,
       repo: m.repository.nameWithOwner,
     })),
-    ships: repos.flatMap((repo, i) => {
+    ships: repos.flatMap((_, i) => {
       const ship = data[`r${i}`]?.latestRelease
-      return ship ? [{ at: ship.publishedAt, name: ship.tagName, repo, url: ship.url }] : []
+      return ship
+        ? [
+            {
+              at: ship.publishedAt,
+              name: ship.tagName,
+              repo: data[`r${i}`].nameWithOwner,
+              url: ship.url,
+            },
+          ]
+        : []
     }),
   }
 }
