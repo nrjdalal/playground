@@ -271,13 +271,12 @@ describe("a peer clone left behind", () => {
     writeFileSync(
       join(ops, "peer-sync.json"),
       JSON.stringify({
-        "spark-a": { at: "2026-12-20T00:00:00Z", line: "at 0123456", missed: [] },
+        "spark-a": { line: "at 0123456", missed: [] },
         "spark-b": {
-          at: "2026-12-20T00:00:00Z",
           line: "117 worktrees use the clone, left as it is",
           missed: [A, B],
         },
-        "spark-c": { at: "2026-12-20T00:00:00Z", line: "not reached: timeout", missed: [B] },
+        "spark-c": { line: "not reached: timeout", missed: [B] },
       }),
     )
     const run = async (argv: string[]) =>

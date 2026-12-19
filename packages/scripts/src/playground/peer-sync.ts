@@ -135,22 +135,17 @@ const syncPeer = async (
 }
 
 // Each peer's last sync, as ops/peer-sync.json keeps it: when, its line less the peer's name, the sha of each ship in a row it was left behind on, and whether Ops was told; the health beat reads it.
-export type PeerEntry = { alerted?: true; at: string; line: string; missed: string[] }
+type PeerEntry = { alerted?: true; line: string; missed: string[] }
 export type PeerRecord = Record<string, PeerEntry>
-// Where the record goes, the sync's time, and the one line to Ops once a peer has stayed behind past one ship.
-export type Keep = { at: string; file: string; send: (text: string) => Promise<unknown> }
+// Where the record goes, and the one line to Ops once a peer has stayed behind past one ship.
+type Keep = { file: string; send: (text: string) => Promise<unknown> }
 
 // Pure: a peer's entry after a sync to sha: a move clears it; any other line adds sha to its missed ships, once, so the same ship's update run again is no second ship.
-export const nextEntry = (
-  prev: PeerEntry | undefined,
-  line: string,
-  sha: string,
-  at: string,
-): PeerEntry => {
-  if (line.startsWith("at ")) return { at, line, missed: [] }
+const nextEntry = (prev: PeerEntry | undefined, line: string, sha: string): PeerEntry => {
+  if (line.startsWith("at ")) return { line, missed: [] }
   const old = Array.isArray(prev?.missed) ? prev.missed : []
   const missed = old.includes(sha) ? old : [...old, sha]
-  return { ...(prev?.alerted ? { alerted: true as const } : {}), at, line, missed }
+  return { ...(prev?.alerted ? { alerted: true as const } : {}), line, missed }
 }
 
 // Writes each peer's entry, a record that does not parse starting over, and tells Ops once for each peer that has missed 2 ships or more; a send that fails is logged and tried again at the next ship.
@@ -166,7 +161,7 @@ const keepRecord = async (
   const prev = (read !== null && typeof read === "object" ? read : {}) as PeerRecord
   const next: PeerRecord = {}
   for (const { line, name } of lines) {
-    const entry = nextEntry(prev[name], line, sha, keep.at)
+    const entry = nextEntry(prev[name], line, sha)
     if (entry.missed.length >= 2 && !entry.alerted)
       try {
         await keep.send(
@@ -181,14 +176,16 @@ const keepRecord = async (
   await writeAtomic(keep.file, `${JSON.stringify(next, null, 2)}\n`)
 }
 
-// Every peer the .env at envPath names, all at once, each clone at `clone` (cloneOf), one line each in their order, then each peer's entry in keep's record; it never throws, so the update's own result stands.
+// Every peer the .env at envPath names, all at once, each clone at `clone` (cloneOf), one line each in their order, then each peer's entry in keep's record, which a .env with no peer left empties; it never throws, so the update's own result stands.
 export const syncPeers = async (
   envPath: string,
   sha: string,
   clone: string | null,
-  run: PeerRun = spawnPeerRun,
-  log: (line: string) => void = console.log,
-  keep?: Keep,
+  {
+    keep,
+    log = console.log,
+    run = spawnPeerRun,
+  }: { keep?: Keep; log?: (line: string) => void; run?: PeerRun } = {},
 ): Promise<void> => {
   const file = Bun.file(envPath)
   let cluster
@@ -200,7 +197,13 @@ export const syncPeers = async (
     )
     return
   }
-  if (!cluster.peers.length) return
+  if (!cluster.peers.length) {
+    if (keep && (await Bun.file(keep.file).exists()))
+      await keepRecord(keep, sha, [], log).catch((error: Error) =>
+        log(`peer sync: the record did not write: ${error.message}`),
+      )
+    return
+  }
   if (!SHA.test(sha)) {
     log(`peer sync: ${sha} is not a commit sha, so no peer moved`)
     return
