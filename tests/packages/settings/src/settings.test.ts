@@ -93,6 +93,7 @@ describe("defineSettings", () => {
       "paths.codeRoot",
       "paths.factoryHomes",
       "prBoard.card",
+      "prBoard.hide",
       "prBoard.later",
       "prBoard.never",
       "prBoard.order",
