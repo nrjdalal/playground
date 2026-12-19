@@ -138,10 +138,10 @@ export const redact = (text: string, terms: Terms): string =>
 
 const tag = (ref: number) => `#i${ref}`
 
-// Pure: text in the owner's chat casing: a word that opens a line, a list item, an emoji's line or a sentence is lowercased, unless it is I or holds a capital past its first letter (PR, GitHub); a word inside a sentence keeps its casing, as a name or a product name does, and code and links stay as written.
+// Pure: text in the owner's chat casing: a word that opens a line, a list item, an emoji's line or a sentence, after an emoji too, is lowercased, unless it is I or holds a capital past its first letter (PR, GitHub); a word inside a sentence keeps its casing, as a name or a product name does, and code and links stay as written.
 export const ownerCase = (text: string): string =>
   text.replace(
-    /(```[\s\S]*?```|`[^`\n]*`|https?:\/\/\S+)|(^[ \t]*(?:[-*>][ \t]+|\d+\.[ \t]+)?(?:\p{Extended_Pictographic}\uFE0F?[ \t]+)?(?:\*{1,2}|_)?|[.!?:][ \t]+(?:\*{1,2}|_)?)([A-Z][a-z']*)(?![A-Za-z])/gmu,
+    /(```[\s\S]*?```|`[^`\n]*`|https?:\/\/\S+)|(^[ \t]*(?:[-*>][ \t]+|\d+\.[ \t]+)?(?:\p{Extended_Pictographic}\uFE0F?[ \t]+)?(?:\*{1,2}|_)?|[.!?:][ \t]+(?:\p{Extended_Pictographic}\uFE0F?[ \t]+)?(?:\*{1,2}|_)?)([A-Z][a-z']*)(?![A-Za-z])/gmu,
     (all, code: string | undefined, lead: string, word: string) =>
       code !== undefined || word === "I" || word.startsWith("I'") ? all : lead + word.toLowerCase(),
   )

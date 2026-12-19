@@ -292,6 +292,7 @@ describe("the owner's chat style (PG-3888)", () => {
     ["- Ship it\n- Hold\n1. Tonight", "- ship it\n- hold\n1. tonight"],
     ["Ask Ana about WhatsApp: Done", "ask Ana about WhatsApp: done"],
     ["✅ Merged", "✅ merged"],
+    ["Merge it tonight? 🚀 It needs a restart.", "merge it tonight? 🚀 it needs a restart."],
     [
       "Run `Make` now. See https://example.com/Path",
       "run `Make` now. see https://example.com/Path",
