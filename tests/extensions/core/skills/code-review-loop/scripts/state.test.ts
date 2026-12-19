@@ -1190,7 +1190,8 @@ test("09f pr reads over REST when GraphQL is spent, and says so", async () => {
   expect(text).toContain("round 1 3/5")
   expect(text).toContain("comment 1 a.py:3 (ours, author replied, resolution unknown): Off by one.")
   expect(calls.filter((c) => c.includes("graphql")).length).toBe(1)
-  expect(calls.length).toBe(6)
+  // one of them reads the reviewer settings
+  expect(calls.length).toBe(7)
 })
 
 // pr's printed lines over REST for these issue comments, no threads or reviews.
@@ -1344,7 +1345,8 @@ test("09i scan reads over REST when GraphQL is spent, and any other failure stil
   expect(lines.some((l) => l.startsWith("#161 abcdef0 UNREVIEWED"))).toBe(true)
   expect(lines.at(-1)!.startsWith("RESULT: 2 open, 1 with an unscored head")).toBe(true)
   expect(scanCalls.filter((c) => c.includes("graphql")).length).toBe(1)
-  expect(scanCalls.length).toBe(5)
+  // one of them reads the reviewer settings
+  expect(scanCalls.length).toBe(6)
   expect(raised).toBe(true)
 })
 

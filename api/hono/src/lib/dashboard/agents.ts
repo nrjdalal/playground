@@ -6,6 +6,7 @@ import { dirname, join } from "node:path"
 import { getSessionNames, managerOf, type RosterKind } from "@packages/config/kinds"
 import { atHead, verdictsOf } from "@packages/config/verdicts"
 import { ghSkipped } from "@packages/scripts/gh-read"
+import { readReviewers } from "@packages/settings"
 
 import { readFixtureMachine, readsLive } from "@/lib/dashboard/fixture"
 import { gatesAt, readGates } from "@/lib/dashboard/gates"
@@ -487,26 +488,28 @@ const PR_STATES = { CLOSED: "closed", MERGED: "merged", OPEN: "open" } as const
 export const nodes = (connection: unknown): Json[] =>
   isRecord(connection) && Array.isArray(connection.nodes) ? connection.nodes.filter(isRecord) : []
 
-// Pure: a PullRequest node's comment bodies as the gate reads them: the poster's comments only when one is given (every gate comment is posted by that one account, so nobody else can post a marker), oldest first so the newest verdict is the last.
-const commentBodies = (connection: unknown, poster?: string): string[] =>
+// Pure: a PullRequest node's comment bodies as the gate reads them: the poster's and the reviewer logins' comments only when a poster is given (every gate comment is posted by one of those, so nobody else can post a marker), oldest first so the newest verdict is the last.
+const commentBodies = (connection: unknown, poster?: string, reviewers: string[] = []): string[] =>
   nodes(connection)
     .filter(
       (c) =>
         !poster ||
-        str(isRecord(c.author) ? c.author.login : "").toLowerCase() === poster.toLowerCase(),
+        [poster, ...reviewers]
+          .map((login) => login.toLowerCase())
+          .includes(str(isRecord(c.author) ? c.author.login : "").toLowerCase()),
     )
     .sort((a, b) => str(a.createdAt).localeCompare(str(b.createdAt)))
     .map((c) => str(c.body))
 
 // Pure: one PullRequest node of the query below as a Pull, or null when it is not one.
-export function pullOf(node: unknown, poster?: string, _reviewers: string[] = []): Pull | null {
+export function pullOf(node: unknown, poster?: string, reviewers: string[] = []): Pull | null {
   if (!isRecord(node) || typeof node.number !== "number" || !str(node.url)) return null
   const state = PR_STATES[str(node.state) as keyof typeof PR_STATES]
   if (!state) return null
   const commit = nodes(node.commits)[0]?.commit
   const rollup =
     isRecord(commit) && isRecord(commit.statusCheckRollup) ? commit.statusCheckRollup : {}
-  const bodies = commentBodies(node.comments, poster)
+  const bodies = commentBodies(node.comments, poster, reviewers)
   return {
     approvals: state === "open" ? approvalsOf(node) : 0,
     ci: ciOf(str(rollup.state)),
@@ -616,14 +619,15 @@ export function ghFailure(
   }
 }
 
-// Pure: a `gh api graphql` answer as the PR it names, null when the repository holds none, its verdicts counted from the viewer's comments alone: gh reads as the account that posts every gate comment, which on an org-owned repo is not its owner. An answer without a repository (an error, a rate limit) throws, so the cache keeps what it had.
-export function pullFromAnswer(out: string): Pull | null {
+// Pure: a `gh api graphql` answer as the PR it names, null when the repository holds none, its verdicts counted from the viewer's and the reviewer logins' comments alone: gh reads as the account that posts every gate comment, which on an org-owned repo is not its owner. An answer without a repository (an error, a rate limit) throws, so the cache keeps what it had.
+export function pullFromAnswer(out: string, reviewers: string[] = []): Pull | null {
   const answer: unknown = JSON.parse(out)
   const data = isRecord(answer) ? answer.data : null
   const repository = isRecord(data) ? data.repository : null
   if (!isRecord(repository)) throw new Error("GitHub answered without the repository")
   const viewer = isRecord(data) && isRecord(data.viewer) ? str(data.viewer.login) : ""
-  return pullOf(repository.pullRequest ?? nodes(repository.pullRequests)[0], viewer || undefined)
+  const node = repository.pullRequest ?? nodes(repository.pullRequests)[0]
+  return pullOf(node, viewer || undefined, reviewers)
 }
 
 // One `gh api graphql` read, skipped with ghSkipped's line while the gh sign-in probe reads failed: its answer's body, `notFound` when GitHub answered that it holds no such repository or pull request, which reads as none, as an empty branch does. Any other failure throws, naming why, when GitHub's budget opens again and whether only a setup fixes it.
@@ -747,7 +751,8 @@ const pullFor = mergedOnce(
     const query = pullQuery(lookup)
     if (!query) return null
     const { body, notFound } = await ghGraphql(query)
-    return notFound ? null : pullFromAnswer(body)
+    const [, owner, name] = PR_URL_RE.exec(lookup) ?? BRANCH_LOOKUP_RE.exec(lookup) ?? []
+    return notFound ? null : pullFromAnswer(body, readReviewers(dataDir(), `${owner}/${name}`))
   }),
   // A fixture stack asks GitHub nothing, so its made-up pulls never reach the live dashboard's file.
   readsLive() ? mergedPullsPath() : null,

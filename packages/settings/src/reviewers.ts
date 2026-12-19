@@ -1,7 +1,8 @@
 import { z } from "zod"
 
 // By relative path, as settings.ts imports, so a test outside the package type-checks it.
-import { defineSettings, type Settings } from "./settings"
+import { readPolicyOrDefaults } from "./rendered"
+import { defineSettings, type Settings, settingValue } from "./settings"
 
 // The logins besides the gh account that reviewer and tester sessions post verdicts from, and the repos they count on; both empty, only the gh account's count.
 export const reviewerSettings = defineSettings({
@@ -20,4 +21,15 @@ export const reviewerSettings = defineSettings({
 })
 
 // Pure: the reviewer logins trusted on a repo, none unless github.reviewerRepos names it in any case.
-export const reviewersFor = (_settings: Settings, _repo: string): string[] => []
+export const reviewersFor = (settings: Settings, repo: string): string[] => {
+  const repos = (settingValue(settings, "github.reviewerRepos")?.value ?? []) as string[]
+  return repos.some((listed) => listed.toLowerCase() === repo.toLowerCase())
+    ? ((settingValue(settings, "github.reviewers")?.value ?? []) as string[])
+    : []
+}
+
+// The repo's reviewer logins from a data folder's settings, none when they cannot be read.
+export const readReviewers = (data: string, repo: string): string[] => {
+  const read = readPolicyOrDefaults(data)
+  return read.refusal === undefined ? reviewersFor(read.settings, repo) : []
+}

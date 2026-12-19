@@ -6,7 +6,7 @@ import { join } from "node:path"
 import { envValue } from "@packages/config/org"
 import { dataDir } from "@packages/env/data-dir"
 import type { LockStore } from "@packages/redis"
-import { readPolicyOrDefaults, settingValue } from "@packages/settings"
+import { readPolicyOrDefaults, readReviewers, settingValue } from "@packages/settings"
 
 import { endMergedLive } from "../../../../scripts/ops/optimizer/auto_end"
 import { ghSkipped } from "../gh-read"
@@ -397,6 +397,7 @@ export async function factsOf(
     n,
     owner,
     parents,
+    reviewers: readReviewers(dataDir(process.env), repo),
     placeholders,
     removed,
     renamed,

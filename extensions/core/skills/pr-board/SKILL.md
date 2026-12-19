@@ -33,11 +33,13 @@ With `prBoard.card` empty, make the card once, as the session that will keep the
 
 ## The board rules
 
+A **trusted login** is the gh account's own, and, on a repo `github.reviewerRepos` lists, each login in `github.reviewers` (both `playground settings` keys, `[]` by default).
+
 `render.ts` and its test, `tests/extensions/core/skills/pr-board/scripts/render.test.ts`, hold these rules; a change to one changes both.
 
 - One row per PR: its state, number, what, size square with its code lines, updated time and last event.
 - Stack: a PR whose base is the head branch of another PR in the same group sits right under that parent, unless the Order line places it, its what led by a tree glyph (`├` for a middle child, `└` for the last), one level deeper per link, and takes no place of its own in the date order. The parent keeps its place; a child keeps its own state, size, updated time and last event. A fork's head branch, `canary` and `main` parent nothing. Rows in a loop of parents still print once each.
-- State: 🟢 ready · 📝 draft · 🟠 in work · 💤 later · 🚫 do not merge. A row with a merge conflict is 🟠. A row in `prBoard.repos` is 🟢 only when the newest review header from the gh account's own login reads 5/5 at its head commit, the newest tester header from that login reads PASS there for a diff under `web/next/`, no thread is unresolved, CodeRabbit's included, whose review is optional, and its checks are green; a row in another repo is 🟢 while it is open, no draft and has no merge conflict.
+- State: 🟢 ready · 📝 draft · 🟠 in work · 💤 later · 🚫 do not merge. A row with a merge conflict is 🟠. A row in `prBoard.repos` is 🟢 only when the newest review header from a **trusted login** reads 5/5 at its head commit, the newest tester header from a trusted login reads PASS there for a diff under `web/next/`, no thread is unresolved, CodeRabbit's included, whose review is optional, and its checks are green; a row in another repo is 🟢 while it is open, no draft and has no merge conflict.
 - Order: the live rows in `prBoard.order` sit together, in that order, at the place of the first of them in the date order. Each repo's group draws its own chain, and an ordered row sits in the chain, not under its stack parent. The first shows its state and what; each later one sits under it as its stacked child, by the Stack line's tree glyphs, ahead of the first's own stack children, and keeps its own state. A later one's own stack children follow it a level deeper, a `│` carrying the line past them to the next. A key listed twice counts once, and once one merges or closes the chain closes up. A 💤 or 🚫 row keeps its group and leaves the order.
 - Size square: 🟩 to 125 · 🟨 to 250 · 🟧 to 500 · 🟥 over 500 code lines, leaving out tests, docs, lockfiles (`*.lock`, `*.lockb`, `package-lock.json`, `pnpm-lock.yaml`), `registry.json`, `*.snap`, and each file the repo's `.gitattributes` marks `linguist-generated`.
 - The code and updated columns are only as wide as their widest value. Every table line is at most 72 columns, an emoji counting as 2 and a tree glyph as 1; the what column shrinks from 28, to 8 at the least, until every table line fits.
@@ -57,7 +59,7 @@ Done when `render.ts` last printed `card <id> unchanged: no edit` or `card <id> 
 
 ## 2. Fresh head check
 
-Run it before any merge on the owner's word, reading the PR fresh, never from the board. With `<repo>` as `owner/name`, `<n>` its number, `<login>` the gh account's own login, which the `gh api user` line prints, and `<yes time>` the owner's message time, the Inbox answer's time or the owner's chat or Slack line's time:
+Run it before any merge on the owner's word, reading the PR fresh, never from the board. With `<repo>` as `owner/name`, `<n>` its number, `<login>` the gh account's own login, which the `gh api user` line prints, `<logins>` each trusted login quoted and comma-separated (the board rules; `playground settings get github.reviewers` and `github.reviewerRepos` print the lists), and `<yes time>` the owner's message time, the Inbox answer's time or the owner's chat or Slack line's time:
 
 ```bash
 gh api repos/<repo>/pulls/<n> --jq '{sha: .head.sha, draft: .draft, state: .state}'
@@ -66,10 +68,10 @@ gh api 'repos/<repo>/commits/<sha>/check-runs?per_page=100' --paginate --jq '.ch
 gh api graphql -f query='query { repository(owner: "<owner>", name: "<name>") { pullRequest(number: <n>) { reviewThreads(first: 100) { nodes { isResolved } } } } }' --jq '[.data.repository.pullRequest.reviewThreads.nodes[] | select(.isResolved | not)] | length'
 gh api 'repos/<repo>/commits/<sha>/check-suites?per_page=100' --jq '[.check_suites[].created_at] | min'
 gh api user --jq .login
-gh api 'repos/<repo>/issues/<n>/comments?per_page=100' --paginate --jq '.[] | select(.user.login == "<login>") | .body | split("\n")[0] | select(test("^## (ReviewBot|Review|TesterBot|Tester) "))'
+gh api 'repos/<repo>/issues/<n>/comments?per_page=100' --paginate --jq '.[] | select(.user.login | IN(<logins>)) | .body | split("\n")[0] | select(test("^## (ReviewBot|Review|TesterBot|Tester) "))'
 ```
 
-Write the check with each value inline, as `head 1a2b3c4 · draft false · CLEAN · checks 3/3 success · 0 unresolved threads · ReviewBot 5/5 at 1a2b3c4 · TesterBot PASS at 1a2b3c4`. It is a go when the head's first check suite was created before `<yes time>`, since a push opens its check suites, the PR is open and no draft, `mergeStateStatus` reads `CLEAN`, every check run is completed as success, neutral or skipped, no thread is unresolved, and the newest review header from your own `<login>` reads 5/5 at that sha, with that login's tester PASS at it where the repo's gate asks for one; a header from any other account counts for nothing.
+Write the check with each value inline, as `head 1a2b3c4 · draft false · CLEAN · checks 3/3 success · 0 unresolved threads · ReviewBot 5/5 at 1a2b3c4 · TesterBot PASS at 1a2b3c4`. It is a go when the head's first check suite was created before `<yes time>`, since a push opens its check suites, the PR is open and no draft, `mergeStateStatus` reads `CLEAN`, every check run is completed as success, neutral or skipped, no thread is unresolved, and the newest review header from a trusted login reads 5/5 at that sha, with a trusted login's tester PASS at it where the repo's gate asks for one; a header from any other account counts for nothing.
 
 On a go, merge at that head alone: `gh pr merge <n> --repo <repo> --squash --match-head-commit <sha>`. A PR on the factory's own repo merges through `bun run pr:merge <n>` instead (the **gate** rule). A head first seen after `<yes time>` is a push that landed after the yes: merge nothing and take the new head back to the owner. On any other value, merge nothing and report the check line up the chain.
 
