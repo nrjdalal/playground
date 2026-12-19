@@ -2027,7 +2027,7 @@ export async function postOrEdit(
       ),
     )
     .orderBy(desc(inboxItem.createdAt))
-  const twin = rows.map(toItem).find((item) => !closed(item) || ownerDone(item))
+  const twin = rows.map(toItem).find(stillEditable)
   if (!twin) return postItem(db, input, threadId, now, settingsData)
   const preview = keepPlanned(twin.preview, parsed.data.preview)
   if (isDeepStrictEqual(wordsOf({ ...parsed.data, preview }), wordsOf(twin)))
@@ -2036,12 +2036,12 @@ export async function postOrEdit(
   return edited.ok ? { ...edited, edited: true } : edited
 }
 
-// Pure: the dispatcher's one open in-flight card among items newest first: its newest item it may still edit that holds a progress block, or null on none. Another poster's card, one posted before the rule, is never it, so it neither blocks the dispatcher's card nor is named in a refusal (PG-2720); nor is the daily ledger card, which posts beside it.
+// Pure: the dispatcher's one open in-flight card among items newest first: its newest open item that holds a progress block, or null on none; a card in Done is not in flight, though a same-title post still edits and reopens one the owner sent to Done (postOrEdit). Another poster's card, one posted before the rule, is never it, so it neither blocks the dispatcher's card nor is named in a refusal (PG-2720); nor is the daily ledger card, which posts beside it.
 export function inflightOf(items: InboxItem[], ledger: string): InflightCard {
   const card = items.find(
     (item) =>
       isDispatcher(item.from) &&
-      stillEditable(item) &&
+      !closed(item) &&
       holdsProgressBlock(item.preview) &&
       !isLedgerTitle(item.title, ledger),
   )
