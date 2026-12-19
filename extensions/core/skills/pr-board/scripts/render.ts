@@ -4,7 +4,7 @@ import { join } from "node:path"
 import { type Board, boardPath, type Row } from "./fetch"
 
 export type Config = {
-  hide?: string[]
+  hide: string[]
   later: string[]
   never: string[]
   order: string[]
@@ -89,8 +89,10 @@ export const build = (
   etas: Record<string, string>,
   now: Date,
 ): Card => {
-  const { zone } = config
-  const rows = board.rows.filter((r) => !(r.head === "canary" && r.base === "main"))
+  const { hide, zone } = config
+  const rows = board.rows.filter(
+    (r) => !(r.head === "canary" && r.base === "main") && !hide.includes(r.repo),
+  )
   const by = new Map<string, Row[]>()
   for (const r of rows) by.set(r.repo, [...(by.get(r.repo) ?? []), r])
   const newest = (repo: string) => Math.max(...by.get(repo)!.map((r) => Date.parse(r.updated)))
@@ -205,7 +207,7 @@ export const build = (
     .filter((r) => live(r) && config.repos.includes(r.repo) && state(r, config.repos) === "🟢")
     .sort((a, b) => rank(a) - rank(b))
   const today = board.merged
-    .filter((m) => day(m.mergedAt, zone) === day(now, zone))
+    .filter((m) => !hide.includes(m.repo) && day(m.mergedAt, zone) === day(now, zone))
     .sort((a, b) => b.mergedAt.localeCompare(a.mergedAt))
   const notes = [
     ready.length &&
@@ -278,6 +280,7 @@ export const etasOf = (roster: Record<string, any>): Record<string, string> => {
 const main = async (args: string[]) => {
   const data = join(boardPath(), "..", "..")
   const config: Config = {
+    hide: setting("prBoard.hide"),
     later: setting("prBoard.later"),
     never: setting("prBoard.never"),
     order: setting("prBoard.order"),
