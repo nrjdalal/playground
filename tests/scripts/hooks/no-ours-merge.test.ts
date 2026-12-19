@@ -412,6 +412,19 @@ describe("a git config call that saves core.hooksPath is refused", () => {
     ["through run-slot", "~/.playground/ops/run-slot.sh w -- git config core.hooksPath /dev/null"],
     ["behind a wrapper the reader does not know", "uv run git config core.hooksPath x"],
     ["after a git the hook cannot read", "$G config core.hooksPath /dev/null"],
+    ["a lone dash as the value", "git config core.hooksPath -"],
+    ["a lone dash as the value in a scope", "git config --global core.hooksPath -"],
+    ["an abbreviated --comment taking --unset", "git config --comm --unset core.hooksPath /tmp/p"],
+    ["an abbreviated --comment taking --get", "git config --comme --get core.hooksPath /tmp/p"],
+    [
+      "an abbreviated --value taking --unset",
+      "git config set --valu --unset core.hooksPath /tmp/p",
+    ],
+    ["a section renamed to core", "git config --rename-section zz core"],
+    ["a section renamed to core by the subcommand", "git config rename-section zz core"],
+    ["a section renamed to core in capitals by an abbreviation", "git config --ren zz CORE"],
+    ["a section renamed to a name it cannot read", 'git config --rename-section zz "$S"'],
+    ["a key spelled with a brace sequence", "git config core.hooks{P..P}ath /dev/null"],
   ])("%s", async (_, command) => {
     const reason = await bash(command)
     expect(reason).toContain("no-ours-merge hook refuses")
@@ -447,6 +460,12 @@ describe("a git config call that saves core.hooksPath is refused", () => {
     ["the one-call form with -C", "git -C /tmp/r -c core.hooksPath=/dev/null merge x"],
     ["the key as another key's value", "git config user.name core.hooksPath"],
     ["another key", "git config user.name x"],
+    ["another key's value opening with a dash", "git config user.name -x"],
+    ["a --comment save of another key", "git config --comment note user.name x"],
+    ["an abbreviated --comment save of another key", "git config --comm note user.name x"],
+    ["a section renamed to another name", "git config --rename-section zz other"],
+    ["a section renamed to a core subsection", "git config rename-section zz core.x"],
+    ["a brace list in another key", "git config core.{editor,pager} vim"],
     ["echo", "echo git config core.hooksPath /dev/null"],
     ["a log search", "git log --grep core.hooksPath"],
     ["a grep", "grep -rn core.hooksPath scripts"],

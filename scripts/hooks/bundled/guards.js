@@ -19243,7 +19243,6 @@ var CONFIG_READS = new Set([
   "--get-urlmatch",
   "--list",
   "--remove-section",
-  "--rename-section",
   "--unset",
   "--unset-all",
   "-e",
@@ -19252,24 +19251,36 @@ var CONFIG_READS = new Set([
   "get",
   "list",
   "remove-section",
-  "rename-section",
   "unset"
 ]);
-var HOOKS_PATH_WHY = "every worktree shares the repository's git config, so a saved core.hooksPath stops every worktree's git hooks, pre-commit and pre-push included, with no word. A factory script that needs it sets it for one call alone (git -c core.hooksPath=<path> <command>); to remove a saved one: git config --unset core.hooksPath, then tell Ops.";
+var takesValue = (v) => CONFIG_TAKES2.has(v) || v.startsWith("--") && v.length > 2 && !v.includes("=") && [...CONFIG_TAKES2].some((t) => t.startsWith(v));
+var renames = (v) => v.length >= 5 && "--rename-section".startsWith(v);
+var HOOKS_PATH_WHY = "every worktree shares the repository's git config, so a saved core.hooksPath stops every worktree's git hooks, pre-commit and pre-push included, with no word. A factory script that needs it sets it for one call alone (git -c core.hooksPath=<path> <command>); to remove a saved one: git config --unset-all core.hooksPath, then tell Ops.";
 function hooksPathSave(rest, line) {
   const words = [];
   let options = true;
+  let rename;
   for (let k = 0;k < rest.length; k++) {
     const v = rest[k].value;
     if (options && v === "--")
       options = false;
-    else if (options && v.startsWith("-") && !marked(v)) {
-      if (CONFIG_READS.has(v))
+    else if (options && v.startsWith("-") && v !== "-" && !marked(v)) {
+      if (renames(v))
+        rename = v;
+      else if (CONFIG_READS.has(v))
         return;
-      if (CONFIG_TAKES2.has(v))
+      else if (takesValue(v))
         k++;
     } else
       words.push(rest[k]);
+  }
+  if (words[0]?.value === "rename-section")
+    rename = words.shift()?.value;
+  if (rename) {
+    const to = words[1];
+    if (to && !marked(to.value) && to.unknown === undefined && to.value.toLowerCase() !== "core")
+      return;
+    return `no-ours-merge hook refuses git config ${rename} ${visible(to?.source ?? to?.value ?? "")}: it may rename a section to core, which moves each key the section holds into core, a hooksPath among them, and ${HOOKS_PATH_WHY}`;
   }
   if (CONFIG_READS.has(words[0]?.value ?? ""))
     return;
@@ -19279,8 +19290,8 @@ function hooksPathSave(rest, line) {
   if (at !== -1 && (set || at < names.length - 1))
     return `no-ours-merge hook refuses git config ${visible(names[at].source ?? names[at].value)}: it saves core.hooksPath in a git config file, and ${HOOKS_PATH_WHY}`;
   const unread = rest.find((w) => w.unknown !== undefined || marked(w.value));
-  if (unread && /hookspath/i.test(BARE4(line)))
-    return `no-ours-merge hook refuses this git config call: it cannot read ${visible(unread.source ?? unread.value)} on a line that names core.hooksPath, so it may save core.hooksPath; write the words out. Saved, ${HOOKS_PATH_WHY}`;
+  if (unread && (unread.unknown === BRACE || /hookspath/i.test(BARE4(line))))
+    return `no-ours-merge hook refuses this git config call: it cannot read ${visible(unread.source ?? unread.value)}${unread.unknown === BRACE ? ", a brace sequence it does not expand" : " on a line that names core.hooksPath"}, so it may save core.hooksPath; write the words out. Saved, ${HOOKS_PATH_WHY}`;
 }
 var AGAIN = "Run it again without --no-verify (or a commit's -n), so git runs the hooks of the commit it makes. A reviewer's local merge of canary drops --no-verify too: git -C <clone> merge --no-edit origin/canary runs the clone's own hooks.";
 var SWITCHES = ["LEFTHOOK", "LEFTHOOK_BIN", "LEFTHOOK_CONFIG", "LEFTHOOK_EXCLUDE"];
@@ -19583,14 +19594,14 @@ var ALLEXPORT = [
   new RegExp(`\\b(?:setopt|${SHELL_WORDS})\\s+[$\`]`)
 ];
 var exported = (bare) => ALLEXPORT.some((mode) => mode.test(bare)) ? SWITCHES.find((key) => new RegExp(`(?<!\\w)${key}(?!\\w)`).test(bare)) ?? "a mode that exports every variable the line sets" : undefined;
-var candidate5 = (command) => command.includes("$'") || /ours|veri|alias|config-env|hookspath|lefthook|(?:^|\s)-c\s|(?:^|[\s{,])-[^\s-]*n|\{[^}]*(?:,|\.\.)/i.test(BARE4(command)) || /[$`]/.test(command) && /\b(?:commit|merge|pull|push)\b/.test(command);
+var candidate5 = (command) => command.includes("$'") || /ours|veri|alias|config-env|hookspath|--ren|rename-section|lefthook|(?:^|\s)-c\s|(?:^|[\s{,])-[^\s-]*n|\{[^}]*(?:,|\.\.)/i.test(BARE4(command)) || /[$`]/.test(command) && /\b(?:commit|merge|pull|push)\b/.test(command);
 var mergeCall = (command) => {
   const bare = BARE4(command);
   if (!/\bgit\b/i.test(bare))
     return false;
   if (/alias\./i.test(bare))
     return true;
-  if (/\bconfig\b/.test(bare) && /hookspath/i.test(bare))
+  if (/\bconfig\b/.test(bare) && /hookspath|--ren|rename-section/i.test(bare))
     return true;
   if (/\b(?:merge|pull)\b/.test(bare) && /ours/.test(bare))
     return true;

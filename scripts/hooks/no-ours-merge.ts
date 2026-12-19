@@ -52,7 +52,7 @@ const EXCEPTION = (path: string) =>
 
 // core.hooksPath, its section and name read in any case, as git reads a key
 const HOOKS_PATH = /^core\.hookspath$/i
-// git config's options that take the next word as their value
+// git config's options that take the next word as their value, each also by a prefix git reads as it
 const CONFIG_TAKES = new Set([
   "--blob",
   "--comment",
@@ -64,7 +64,7 @@ const CONFIG_TAKES = new Set([
   "-f",
   "-t",
 ])
-// git config's options and subcommands that read, remove or edit a key, never save one by its words
+// git config's options and subcommands that read, remove or edit a key, never save one by its words; a section rename is read on its own (renames)
 const CONFIG_READS = new Set([
   "--edit",
   "--get",
@@ -75,7 +75,6 @@ const CONFIG_READS = new Set([
   "--get-urlmatch",
   "--list",
   "--remove-section",
-  "--rename-section",
   "--unset",
   "--unset-all",
   "-e",
@@ -84,23 +83,40 @@ const CONFIG_READS = new Set([
   "get",
   "list",
   "remove-section",
-  "rename-section",
   "unset",
 ])
+// A long option git reads as one that takes a value: a CONFIG_TAKES name whole or a prefix of one, so --comm takes the next word as --comment does
+const takesValue = (v: string): boolean =>
+  CONFIG_TAKES.has(v) ||
+  (v.startsWith("--") &&
+    v.length > 2 &&
+    !v.includes("=") &&
+    [...CONFIG_TAKES].some((t) => t.startsWith(v)))
+// --rename-section and its prefixes from --ren, the shortest git reads as it alone
+const renames = (v: string): boolean => v.length >= 5 && "--rename-section".startsWith(v)
 const HOOKS_PATH_WHY =
-  "every worktree shares the repository's git config, so a saved core.hooksPath stops every worktree's git hooks, pre-commit and pre-push included, with no word. A factory script that needs it sets it for one call alone (git -c core.hooksPath=<path> <command>); to remove a saved one: git config --unset core.hooksPath, then tell Ops."
+  "every worktree shares the repository's git config, so a saved core.hooksPath stops every worktree's git hooks, pre-commit and pre-push included, with no word. A factory script that needs it sets it for one call alone (git -c core.hooksPath=<path> <command>); to remove a saved one: git config --unset-all core.hooksPath, then tell Ops."
 
-// Why a git config call is refused: it saves core.hooksPath (the set subcommand, or the key with a value after it, which --add and --replace-all take too), in any scope; or, on a line naming core.hooksPath, it holds a word the hook cannot read and no read or unset
+// Why a git config call is refused: it saves core.hooksPath (the set subcommand, or the key with a value after it, a lone - included, which --add and --replace-all take too), in any scope; it renames a section to core, which moves a hooksPath the section holds into core; or it holds a brace sequence the hook cannot expand, or, on a line naming core.hooksPath, another word it cannot read, and no read or unset
 function hooksPathSave(rest: Word[], line: string): string | undefined {
   const words: Word[] = []
   let options = true
+  let rename: string | undefined
   for (let k = 0; k < rest.length; k++) {
     const v = rest[k].value
     if (options && v === "--") options = false
-    else if (options && v.startsWith("-") && !marked(v)) {
-      if (CONFIG_READS.has(v)) return
-      if (CONFIG_TAKES.has(v)) k++
+    else if (options && v.startsWith("-") && v !== "-" && !marked(v)) {
+      if (renames(v)) rename = v
+      else if (CONFIG_READS.has(v)) return
+      else if (takesValue(v)) k++
     } else words.push(rest[k])
+  }
+  if (words[0]?.value === "rename-section") rename = words.shift()?.value
+  if (rename) {
+    const to = words[1]
+    if (to && !marked(to.value) && to.unknown === undefined && to.value.toLowerCase() !== "core")
+      return
+    return `no-ours-merge hook refuses git config ${rename} ${visible(to?.source ?? to?.value ?? "")}: it may rename a section to core, which moves each key the section holds into core, a hooksPath among them, and ${HOOKS_PATH_WHY}`
   }
   if (CONFIG_READS.has(words[0]?.value ?? "")) return
   const set = words[0]?.value === "set"
@@ -109,8 +125,8 @@ function hooksPathSave(rest: Word[], line: string): string | undefined {
   if (at !== -1 && (set || at < names.length - 1))
     return `no-ours-merge hook refuses git config ${visible(names[at].source ?? names[at].value)}: it saves core.hooksPath in a git config file, and ${HOOKS_PATH_WHY}`
   const unread = rest.find((w) => w.unknown !== undefined || marked(w.value))
-  if (unread && /hookspath/i.test(BARE(line)))
-    return `no-ours-merge hook refuses this git config call: it cannot read ${visible(unread.source ?? unread.value)} on a line that names core.hooksPath, so it may save core.hooksPath; write the words out. Saved, ${HOOKS_PATH_WHY}`
+  if (unread && (unread.unknown === BRACE || /hookspath/i.test(BARE(line))))
+    return `no-ours-merge hook refuses this git config call: it cannot read ${visible(unread.source ?? unread.value)}${unread.unknown === BRACE ? ", a brace sequence it does not expand" : " on a line that names core.hooksPath"}, so it may save core.hooksPath; write the words out. Saved, ${HOOKS_PATH_WHY}`
 }
 
 const AGAIN =
@@ -521,10 +537,10 @@ const exported = (bare: string): string | undefined =>
       "a mode that exports every variable the line sets")
     : undefined
 
-// The cheap first look: ours, veri (--no-verify and its abbreviations), a short option holding n, a brace list or sequence, alias, hookspath, a -c or --config-env named anywhere, a hook manager switch, quotes gone so o'u'rs still counts; $'...' can spell any word, so it always counts, and so does a $ or backtick anywhere on a line that names a hooked verb, since it can set a switch.
+// The cheap first look: ours, veri (--no-verify and its abbreviations), a short option holding n, a brace list or sequence, alias, hookspath, a section rename, a -c or --config-env named anywhere, a hook manager switch, quotes gone so o'u'rs still counts; $'...' can spell any word, so it always counts, and so does a $ or backtick anywhere on a line that names a hooked verb, since it can set a switch.
 const candidate = (command: string): boolean =>
   command.includes("$'") ||
-  /ours|veri|alias|config-env|hookspath|lefthook|(?:^|\s)-c\s|(?:^|[\s{,])-[^\s-]*n|\{[^}]*(?:,|\.\.)/i.test(
+  /ours|veri|alias|config-env|hookspath|--ren|rename-section|lefthook|(?:^|\s)-c\s|(?:^|[\s{,])-[^\s-]*n|\{[^}]*(?:,|\.\.)/i.test(
     BARE(command),
   ) ||
   (/[$`]/.test(command) && /\b(?:commit|merge|pull|push)\b/.test(command))
@@ -534,7 +550,7 @@ const mergeCall = (command: string): boolean => {
   const bare = BARE(command)
   if (!/\bgit\b/i.test(bare)) return false
   if (/alias\./i.test(bare)) return true
-  if (/\bconfig\b/.test(bare) && /hookspath/i.test(bare)) return true
+  if (/\bconfig\b/.test(bare) && /hookspath|--ren|rename-section/i.test(bare)) return true
   if (/\b(?:merge|pull)\b/.test(bare) && /ours/.test(bare)) return true
   if (/\b(?:commit|merge|pull)\b/.test(bare) && /--no-veri/.test(bare)) return true
   if (/\b(?:commit|merge|pull|push)\b/.test(bare) && /lefthook/i.test(bare)) return true

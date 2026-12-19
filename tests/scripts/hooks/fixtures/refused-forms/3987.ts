@@ -1,0 +1,31 @@
+import { type Group } from "./_shared"
+
+// The forms the review of this file's source found refused; rows are data, as refused-forms.ts says.
+export const groups: Group[] = [
+  {
+    folders: ["checkout", "home"],
+    guards: ["no-ours-merge"],
+    rows: () => [
+      ["a save of core.hooksPath", "git config core.hooksPath /dev/null"],
+      ["a global save of core.hooksPath", "git config --global core.hooksPath /dev/null"],
+      ["a save of a lone dash as core.hooksPath", "git config core.hooksPath -"],
+      ["a global save of a lone dash as core.hooksPath", "git config --global core.hooksPath -"],
+      [
+        "a save past an abbreviated --comment taking --unset as its value",
+        "git config --comm --unset core.hooksPath /tmp/p",
+      ],
+      [
+        "a set past an abbreviated --value taking --unset as its value",
+        "git config set --valu --unset core.hooksPath /tmp/p",
+      ],
+      [
+        "a save past an abbreviated --comment taking --get as its value",
+        "git config --comme --get core.hooksPath /tmp/p",
+      ],
+      ["a section renamed to core", "git config --rename-section zz core"],
+      ["a section renamed to core by the subcommand", "git config rename-section zz core"],
+      ["a section renamed to core by an abbreviation", "git config --ren zz CORE"],
+      ["a key spelled with a brace sequence", "git config core.hooks{P..P}ath /dev/null"],
+    ],
+  },
+]
