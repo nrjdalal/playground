@@ -4,6 +4,7 @@ import { join } from "node:path"
 import { type Board, boardPath, type Row } from "./fetch"
 
 export type Config = {
+  hide?: string[]
   later: string[]
   never: string[]
   order: string[]

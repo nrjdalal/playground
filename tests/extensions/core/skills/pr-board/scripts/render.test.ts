@@ -15,6 +15,7 @@ import { rabbitDone as readyReads } from "../../../../../../packages/scripts/src
 
 const NOW = new Date("2026-12-12T00:00:00Z")
 const CONFIG: Config = {
+  hide: [],
   later: [],
   never: [],
   order: [],
@@ -133,6 +134,32 @@ test("the canary to main ship PR is hidden and every other author's PR is listed
   )
   expect(card.text).not.toContain("#7")
   expect(card.text).toContain("#8")
+})
+
+test("a repo in prBoard.hide leaves the card, its rows and merges gone, and every other repo's group is unchanged", () => {
+  const shown = [
+    row({ n: 1, title: "feat: shown one" }),
+    row({ n: 2, repo: "outside/lib", title: "fix: elsewhere" }),
+  ]
+  const hidden = [
+    row({ n: 12345, repo: "acme/factory", title: "feat: hidden one" }),
+    row({ draft: true, n: 6, repo: "acme/factory", title: "fix: hidden draft" }),
+  ]
+  const merged = [{ mergedAt: "2026-12-11T20:00:00Z", n: 40, repo: "acme/app" }]
+  const config = { ...CONFIG, repos: ["acme/factory", "acme/app"] }
+  const card = build(
+    {
+      merged: [...merged, { mergedAt: "2026-12-11T20:30:00Z", n: 41, repo: "acme/factory" }],
+      rows: [...shown, ...hidden],
+      ship: null,
+    },
+    { ...config, hide: ["acme/factory"] },
+    { "acme/factory#6": "2026-12-12T02:00:00Z" },
+    NOW,
+  )
+  expect(card.text).not.toContain("acme/factory")
+  expect(card.text).not.toContain("hidden")
+  expect(card).toEqual(build({ merged, rows: shown, ship: null }, config, {}, NOW))
 })
 
 test("each row takes its state, and later and never PRs move to their own groups", () => {
