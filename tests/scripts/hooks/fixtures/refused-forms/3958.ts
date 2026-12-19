@@ -169,6 +169,15 @@ export const groups: Group[] = [
         "a curl file write by a bracket glob",
         "curl -X PUT 'https://api.github.com/repos/acme-labs/other/[c-c]ontents/x' -d @b.json",
       ],
+      // round 2: a placeholder for only one of owner and repository fills to another repository whatever the folder's
+      [
+        "a file write with an owner placeholder in the endpoint",
+        "gh api -X PUT repos/{owner}/acme-other/contents/x -f message=m -f content=eA==",
+      ],
+      [
+        "a file write with a repo placeholder in the endpoint",
+        "gh api -X PUT repos/someone/{repo}/contents/x -f message=m -f content=eA==",
+      ],
     ],
   },
 ]
