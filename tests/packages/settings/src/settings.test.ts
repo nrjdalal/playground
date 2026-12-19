@@ -68,6 +68,8 @@ describe("defineSettings", () => {
       "gates.smallReserve",
       "gates.startsWindow",
       "github.pollMinutes",
+      "github.reviewerRepos",
+      "github.reviewers",
       "glm.readOnlyLoad5",
       "harness.alpha",
       "live.branch",

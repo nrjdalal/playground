@@ -499,7 +499,7 @@ const commentBodies = (connection: unknown, poster?: string): string[] =>
     .map((c) => str(c.body))
 
 // Pure: one PullRequest node of the query below as a Pull, or null when it is not one.
-export function pullOf(node: unknown, poster?: string): Pull | null {
+export function pullOf(node: unknown, poster?: string, _reviewers: string[] = []): Pull | null {
   if (!isRecord(node) || typeof node.number !== "number" || !str(node.url)) return null
   const state = PR_STATES[str(node.state) as keyof typeof PR_STATES]
   if (!state) return null

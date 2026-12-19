@@ -3612,3 +3612,45 @@ test("PG-3920 merge run to its end through run-slot reads clean and leaves the c
   expect((await new Response(run.stdout).text()).trim()).toBe(`CLEAN on ${canary}: 1 touched tests`)
   expect(git(repo, "rev-parse", "HEAD")).toBe(head)
 })
+
+const reviewerIo =
+  (repos: string[], calls: string[][] = []) =>
+  (...args: string[]): string => {
+    calls.push(args)
+    if (args.includes("github.reviewerRepos")) return JSON.stringify({ value: repos })
+    if (args.includes("github.reviewers")) return JSON.stringify({ value: ["acme-checker"] })
+    if (args[0] === "env") return "acme-owner\n"
+    throw new Error(args.join(" "))
+  }
+
+test("on a listed repo, the reviewer session trusts itself, the main login and the listed logins", () =>
+  withIo(reviewerIo(["Acme/App"]), () => {
+    expect(state.trustedLogins("acme/app", "acme-checker")).toEqual(["acme-checker", "acme-owner"])
+  }))
+
+test("on an unlisted repo, or with the settings unread, only the gh account counts", async () => {
+  const calls: string[][] = []
+  await withIo(reviewerIo(["acme/app"], calls), () => {
+    expect(state.trustedLogins("acme/other", "acme-owner")).toEqual(["acme-owner"])
+  })
+  expect(calls.some((c) => c[0] === "env")).toBe(false)
+  await withIo(
+    () => {
+      throw new Error("no playground command")
+    },
+    () => {
+      expect(state.trustedLogins("acme/app", "acme-owner")).toEqual(["acme-owner"])
+    },
+  )
+})
+
+test("a verdict counts from any trusted login, and from no other", () => {
+  const comments = [comment("## ReviewBot · round 1: 5/5 at 69a6a4c", "acme-checker")]
+  expect(state.latestVerdict(comments, "acme-owner")[0]).toBeNull()
+  expect(state.latestVerdict(comments, ["acme-owner", "acme-checker"])[0]).toEqual([
+    1,
+    5,
+    "69a6a4c",
+  ])
+  expect(state.verdictsOf(comments, ["acme-owner", "acme-checker"])).toHaveLength(1)
+})

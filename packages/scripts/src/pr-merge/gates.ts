@@ -65,6 +65,7 @@ export type PrFacts = {
   // The PR's number.
   n: number
   owner: string
+  reviewers?: string[]
   // Each PR the body says it is stacked on (parentsOf) with its GitHub state, or why the state did not read; set wherever the body is read, [] for none.
   parents?: { n: number; state: string }[]
   // Each path the diff deletes a line from, and each renamed file's old path, from the same files read; left out in a test, which skips the checks gate.

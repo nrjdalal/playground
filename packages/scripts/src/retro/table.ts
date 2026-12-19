@@ -92,7 +92,12 @@ export const readAll = async (read: (after: string | null) => Promise<Page>): Pr
 const clock = (iso: string | null | undefined) => iso?.slice(11, 16) ?? "-"
 
 // Pure: the table's header, one row per PR by number, then a line for each PR whose comments ran past one read, since its later verdicts are missing from its row. Only the owner's comments count, as the merge gate counts them.
-export const rowsOf = (prs: Pr[], owner: string, now: Date): string[] => {
+export const rowsOf = (
+  prs: Pr[],
+  owner: string,
+  now: Date,
+  _reviewers: string[] = [],
+): string[] => {
   const sorted = [...prs].sort((a, b) => a.number - b.number)
   return [
     "pr\tstate\tfirst\tmerged\ttook\tcommits\tfp\trounds\tscores\ttests\ttitle",

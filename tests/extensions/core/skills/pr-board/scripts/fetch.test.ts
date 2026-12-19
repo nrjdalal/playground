@@ -218,3 +218,13 @@ test("fetch reads no prBoard.hide, so a hidden repo's PRs still land in board.js
   )
   expect(await Bun.file(fetch).text()).not.toContain("prBoard.hide")
 })
+
+test("rowOf counts a listed reviewer login's verdict beside the gh account's, and no other's", () => {
+  const scored = withComments({
+    ...comment("## ReviewBot · round 1: 5/5 at abc1234"),
+    author: { login: "acme-checker" },
+  })
+  expect(rowOf(scored, "me").scored).toBe(false)
+  expect(rowOf(scored, "me", undefined, ["someone"]).scored).toBe(false)
+  expect(rowOf(scored, "me", undefined, ["acme-checker"]).scored).toBe(true)
+})
