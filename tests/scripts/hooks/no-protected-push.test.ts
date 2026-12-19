@@ -774,13 +774,13 @@ describe("a gh api write that moves main or canary of the factory's repository i
     ],
     ["a comment", "gh api repos/made-up/app/issues/5/comments -f body=x", "app"],
     [
-      "a ref update of another repository's main",
-      "gh api -X PATCH repos/made-up/other/git/refs/heads/main -f sha=abc1234",
+      "a ref delete of another repository's main",
+      "gh api -X DELETE repos/made-up/other/git/refs/heads/main",
       "app",
     ],
     [
-      "a ref update by {owner}/{repo} in another checkout",
-      "gh api -X PATCH repos/{owner}/{repo}/git/refs/heads/main -f sha=abc1234",
+      "a ref delete by {owner}/{repo} in another checkout",
+      "gh api -X DELETE repos/{owner}/{repo}/git/refs/heads/main",
       "other",
     ],
   ])("runs: %s", async (_, command, dir) => {
@@ -871,7 +871,9 @@ describe("a gh api write whose placeholder gh fills with main or canary is refus
   test("a ref update of main by :owner/:repo is placed in the folder's repository", async () => {
     const command = "gh api -X PATCH repos/:owner/:repo/git/refs/heads/main -f sha=x"
     expect(await as("worker", command, dirs.app)).toContain("it writes main of made-up/app")
-    expect(await as("worker", command, dirs.other)).toBeUndefined()
+    const other = await as("worker", command, dirs.other)
+    expect(other).toContain("writes git data to made-up/other")
+    expect(other).not.toContain("made-up/app")
   })
 
   test.each([
@@ -1764,9 +1766,9 @@ describe("a GitHub tool's write to main or canary of the factory's repository is
       { owner: "made-up", pullNumber: 5, repo: "other" },
     ],
     [
-      "a file written to another repository's main",
-      "mcp__github-shared__create_or_update_file",
-      { branch: "main", content: "x", message: "m", owner: "made-up", path: "x", repo: "other" },
+      "a branch made in another repository",
+      "mcp__github-shared__create_branch",
+      { branch: "x", from_branch: "main", owner: "made-up", repo: "other" },
     ],
     ["a read", "mcp__github-shared__get_file_contents", { ...app, path: "x" }],
     ["another server's write", "mcp__linear-shared__save_issue", { title: "x" }],
