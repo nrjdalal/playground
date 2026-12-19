@@ -251,7 +251,7 @@ test("the notes hold the ready line, each ETA, the last ship, today's merges and
   )
   expect(notes).toContain("- ✅ Merged today: [#40](https://github.com/acme/app/pull/40)")
   expect(notes).toMatch(
-    /\n_🟢 ready · 📝 draft · 🟠 in work · 💤 later · 🚫 do not merge · code 🟩 to 125 · 🟨 to 250 · 🟧 to 500 · 🟥 over 500 lines_\n?$/,
+    /\n_🟢 ready · 📝 draft · 🟠 in work · 💤 later · 🚫 do not merge · code 🟩 to 125 · 🟨 to 250 · 🟧 to 500 · 🟥 over 500 lines, no tests, docs, lockfiles or generated files_\n?$/,
   )
 })
 

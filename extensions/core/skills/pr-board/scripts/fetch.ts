@@ -36,7 +36,7 @@ const PRS = `query($q: String!, $endCursor: String) {
     pageInfo { hasNextPage endCursor }
     nodes { ... on PullRequest {
       number title isDraft isCrossRepository updatedAt headRefName baseRefName mergeStateStatus url
-      repository { nameWithOwner }
+      repository { nameWithOwner gitattributes: object(expression: "HEAD:.gitattributes") { ... on Blob { text } } }
       files(first: 100) { pageInfo { hasNextPage } nodes { path additions deletions } }
       comments(last: 50) { nodes { author { login } body createdAt url } }
       commits(last: 1) { nodes { commit { oid committedDate messageHeadline statusCheckRollup { state } } } }
@@ -74,17 +74,42 @@ const verdictOf = (body: string): Verdict | null => {
   return null
 }
 
-// Code lines alone: a test or a doc file's lines leave the size square as they are.
-export const codeOf = (files: { lines: number; path: string }[]): number =>
-  files
+// A lockfile, a shadcn registry.json or a test snapshot, which a tool writes rather than a person.
+const MADE = /(^|\/)([^/]*\.(lock|lockb|snap)|package-lock\.json|pnpm-lock\.yaml|registry\.json)$/
+
+// The patterns a .gitattributes marks linguist-generated, bare or =true.
+export const generatedOf = (gitattributes: string | null): string[] =>
+  (gitattributes ?? "")
+    .split("\n")
+    .map((line) => line.trim().split(/\s+/))
+    .filter(
+      ([pattern, ...attrs]) =>
+        pattern &&
+        !pattern.startsWith("#") &&
+        attrs.some((a) => /^linguist-generated(=true)?$/.test(a)),
+    )
+    .map(([pattern]) => pattern!)
+
+// Code lines alone: a test, a doc, a lockfile or a generated file's lines leave the size square as they are; a generated pattern matches as git's does, one with no slash on any file's name, one with a slash from the repo's root.
+export const codeOf = (
+  files: { lines: number; path: string }[],
+  generated: string[] = [],
+): number => {
+  const globs = generated.map(
+    (p) => new Bun.Glob(p.includes("/") ? p.replace(/^\//, "") : `**/${p}`),
+  )
+  return files
     .filter(
       ({ path }) =>
         !/^\.?tests?\//.test(path) &&
         !/\.(md|mdx)$/.test(path) &&
         !path.includes("/test/") &&
-        !/\.test\.[jt]sx?$/.test(path),
+        !/\.test\.[jt]sx?$/.test(path) &&
+        !MADE.test(path) &&
+        !globs.some((glob) => glob.match(path)),
     )
     .reduce((sum, { lines }) => sum + lines, 0)
+}
 
 // One search node as a board row: its last event since its last commit, and, as pr:merge reads them, whether the newest review by the gh account's own login (me) reads 5/5 at the head commit, and the newest tester's word there a PASS, which a web diff needs.
 export const rowOf = (node: Json, me: string, files?: { lines: number; path: string }[]): Row => {
@@ -115,7 +140,7 @@ export const rowOf = (node: Json, me: string, files?: { lines: number; path: str
   const web = paths.some(({ path }: { path: string }) => path.startsWith("web/next/"))
   return {
     base: node.baseRefName,
-    code: codeOf(paths),
+    code: codeOf(paths, generatedOf(node.repository.gitattributes?.text ?? null)),
     draft: node.isDraft,
     fork: Boolean(node.isCrossRepository),
     head: node.headRefName,

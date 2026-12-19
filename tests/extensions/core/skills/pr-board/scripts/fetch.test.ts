@@ -73,15 +73,18 @@ test("codeOf leaves out lockfiles and generated files, a .gitattributes linguist
 })
 
 test("rowOf counts no file the repo's .gitattributes marks linguist-generated", () => {
-  const gitattributes = { text: "*.lock -diff\napi/openapi.json linguist-generated=true\n" }
+  const gitattributes = {
+    text: "*.lock -diff\napi/openapi.json linguist-generated=true\nsrc/b.ts -linguist-generated\n",
+  }
   const files = {
     nodes: [
       { additions: 4, deletions: 1, path: "src/a.ts" },
       { additions: 500, deletions: 0, path: "api/openapi.json" },
+      { additions: 2, deletions: 0, path: "src/b.ts" },
     ],
   }
   const row = rowOf(node({ files, repository: { gitattributes, nameWithOwner: "acme/app" } }), "me")
-  expect(row.code).toBe(5)
+  expect(row.code).toBe(7)
 })
 
 const withComments = (...nodes: ReturnType<typeof comment>[]) => node({ comments: { nodes } })
