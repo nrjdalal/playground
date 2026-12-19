@@ -8,7 +8,7 @@ set -euo pipefail
 [[ "${1:-}" =~ ^[A-Za-z0-9-]+/[A-Za-z0-9._-]+$ ]] || { echo "setup.sh: give the repository as owner/name" >&2; exit 2; }
 REPO_URL=https://github.com/$1
 LABELS=playground
-BUN_VERSION=1.4.5
+BUN_VERSION=1.5.0
 UV_VERSION=0.13.8
 RUNNER_VERSION=2.338.2
 HOME_DIR=/home/runner
@@ -34,13 +34,13 @@ fetch() {
 case "$(uname -m)" in
   x86_64)
     ARCH=x64 BUN_ASSET=bun-linux-x64 UV_ASSET=uv-x86_64-unknown-linux-gnu
-    BUN_SHA256=94559b3b528995a49452f9f2404cec74f2efd7d06e0a000a8cd214b02c3666eb
+    BUN_SHA256=a88270d43012c3dd0bf41f1977af753851c383b179c889ae1dba822c43533b8e
     UV_SHA256=5acfd9177cfecf0bf87578f059728215ccc884388988f55f7a65041b57387d91
     RUNNER_SHA256=baebf204307bac6193480852732f0aba2ae97b6c5597c244f4d5558390147c40
     ;;
   aarch64 | arm64)
     ARCH=arm64 BUN_ASSET=bun-linux-aarch64 UV_ASSET=uv-aarch64-unknown-linux-gnu
-    BUN_SHA256=18656a3bf0ea5641f5796ae4213b75255579a70a0fded2f337933785568cdf84
+    BUN_SHA256=24f0230bcb70747cf48920197a22ba4e057d67636381a3a764b6a77f7062f159
     UV_SHA256=74f2f5c6024d397481db228db8fc25eed420db192243f88438c118e7e013e585
     RUNNER_SHA256=670adb2f268fe21dcbb58b3db0e0aa9d5b3bddfe2c651481336e561ff86de945
     ;;

@@ -8,7 +8,7 @@ const USAGE = "usage: playground ci-wait <pr> [--repo <owner/name>]"
 
 export type CiWaitDeps = {
   err: (line: string) => void
-  gh: (args: string[]) => { code: number; stderr: string; stdout: string }
+  gh: (args: string[]) => { code: number | null; stderr: string; stdout: string }
   now: () => number
   out: (line: string) => void
   repo: () => Promise<string>
