@@ -8436,21 +8436,37 @@ async function examineReading(cmd, parsed, env, visit, builtins) {
     if (builtins)
       verdict = await visit(cmd, parsed, here);
   } else if (SHELLS.has(name))
-    verdict = (here.visitShells ? await visit(cmd, parsed, here) : undefined) ?? await nested(cmd, env, () => shell(name, args, cmd, here, visit, builtins, parsed.xargs));
+    verdict = (here.visitShells ? await visit(cmd, parsed, here) : undefined) ?? await nested(cmd, env, () => withOwn(local, here, () => shell(name, args, cmd, here, visit, builtins, parsed.xargs)));
   else if ((name === "source" || name === ".") && (args[0]?.procs || stdinPath(args[0]?.value ?? "", here))) {
     const scripts = await scriptOf(args[0], cmd, here);
     verdict = scripts[0].unknown ? await visit(cmd, parsed, here) : undefined;
     for (const script of verdict ? [] : scripts) {
-      verdict = await nested(cmd, env, () => run2(again(lexScript(known(script), env), cmd, parsed), here, visit, builtins));
+      verdict = await nested(cmd, env, () => withOwn(local, here, () => run2(again(lexScript(known(script), env), cmd, parsed), here, visit, builtins)));
       if (verdict)
         break;
     }
   } else if (name === "eval") {
-    verdict = (args.some(unreadWord) ? await visit(cmd, parsed, here) : undefined) ?? await nested(cmd, env, () => run2(again(lexScript(evalText(args), env), cmd, parsed), here, visit, builtins));
+    verdict = (args.some(unreadWord) ? await visit(cmd, parsed, here) : undefined) ?? await nested(cmd, env, () => withOwn(local, here, () => run2(again(lexScript(evalText(args), env), cmd, parsed), here, visit, builtins)));
   } else
     verdict = await visit(cmd, parsed, here);
   await record2(cmd, name, args, here);
   return verdict;
+}
+async function withOwn(own, env, body) {
+  if (!own.size)
+    return body();
+  const before = new Map([...own.keys()].map((key) => [key, env.vars.get(key)]));
+  for (const [key, value] of own)
+    setVar(env.vars, key, value);
+  try {
+    return await body();
+  } finally {
+    for (const [key, value] of before)
+      if (value === undefined)
+        env.vars.delete(key);
+      else
+        env.vars.set(key, value);
+  }
 }
 var evalText = (args) => (args[0]?.value === "--" ? args.slice(1) : args).map((a) => a.value).join(" ");
 function again(lexed, cmd, parsed) {

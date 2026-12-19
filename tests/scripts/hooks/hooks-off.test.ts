@@ -286,6 +286,35 @@ describe("a commit with its hooks off is still refused", () => {
   })
 })
 
+describe("a hook manager switch while an exception is live", () => {
+  // the exception covers a commit's --no-verify and -n alone, so a switch keeps its own refusal on every verb
+  test.each(
+    ["commit -m x", "merge origin/canary", "pull", "push"].flatMap((verb) => [
+      `LEFTHOOK=0 git ${verb}`,
+      `env LEFTHOOK_EXCLUDE=pre-commit git ${verb}`,
+      `export LEFTHOOK=0; git ${verb}`,
+    ]),
+  )("refuses %s, without the variable", async (command) => {
+    const reason = await commit(develop, command)
+    expect(reason).toContain("no-ours-merge hook refuses")
+    expect(reason).toContain("without the variable")
+  })
+
+  // a commit with its hooks off keeps the exception's own reason
+  test.each(["LEFTHOOK=0 git commit -n -m x", "env LEFTHOOK=0 git commit --no-verify -m x"])(
+    "refuses %s as not a plain git commit",
+    async (command) => {
+      const reason = await commit(develop, command)
+      expect(reason).toContain("run it as a plain git commit")
+      expect(reason).toContain("without the variable")
+    },
+  )
+
+  test("passes a commit with hooks on and another variable set", async () => {
+    expect(await commit(develop, "NODE_ENV=production git commit -m x")).toBeUndefined()
+  })
+})
+
 describe("the exception's pure readers", () => {
   test("repoOf reads owner/name from https, ssh and scp-like URLs", () => {
     expect(repoOf("https://github.com/acme/widgets.git")).toBe("acme/widgets")
