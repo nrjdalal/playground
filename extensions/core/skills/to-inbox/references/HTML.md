@@ -12,5 +12,5 @@ A UI not yet built goes to the owner as a page to click, never a paragraph about
 
 A PDF goes to the owner as the item's own attachment with `kind: "pdf"`, which the card opens in the browser's PDF viewer in an unsandboxed frame (`.agents/dashboard/asks.md`).
 An HTML page that embeds a PDF draws nothing in the Inbox, since the viewer's frame is sandboxed and refuses to load one.
-To make the PDF from a page, print it through CDP: `agent-browser get cdp-url`, then `Page.printToPDF` with `preferCSSPageSize: true`, which keeps the page's own `@page` size, since `agent-browser pdf` prints US Letter (an A4 page came out 612 by 792 points from `agent-browser pdf`, and 595 by 842 from `Page.printToPDF`, measured 12 Nov).
+To make the PDF from a page, print it with the `pdf.ts` script (`bun pdf.ts <in.html> <out.pdf>`), a plain CDP `Page.printToPDF` call with `preferCSSPageSize: true`, which keeps the page's own `@page` size, since `agent-browser pdf` prints US Letter (an A4 page came out 612 by 792 points from `agent-browser pdf`, and 595 by 842 from `Page.printToPDF`, measured 12 Nov).
 Done when the item holds the PDF as its one `pdf` attachment, at the page size its `@page` rule sets.
