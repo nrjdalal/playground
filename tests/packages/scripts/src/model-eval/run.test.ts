@@ -5,6 +5,11 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 
 import { modelEval } from "../../../../../packages/scripts/src/model-eval/run"
+import {
+  speedFiles,
+  toolsFiles,
+  writeSet,
+} from "../../../../../packages/scripts/src/model-eval/sets"
 
 const root = mkdtempSync(join(tmpdir(), "model-eval-run-"))
 afterAll(() => rmSync(root, { force: true, recursive: true }))
@@ -190,7 +195,69 @@ describe("modelEval", () => {
     })
     expect(result.row?.gateBefore?.load5).toBe(0.3)
     expect(written[join(root, "results.md")]).toContain("| model-1 |")
+    expect(written[join(root, "results.md")]).toContain("pass^2")
   }, 30_000)
+
+  test("an endpoint that keeps failing ends each tools item as infra, apart from the model's own outcomes", async () => {
+    const down = (async (url: string | URL | Request) =>
+      String(url).endsWith("/version")
+        ? Response.json({ version: "0.35.0" })
+        : new Response("", { status: 503 })) as typeof fetch
+    const result = await modelEval(options(["tools"]), {
+      ...quietDeps(fakeBox()),
+      fetch: down,
+      readHost: async (path) => {
+        try {
+          return readFileSync(path, "utf8")
+        } catch {
+          return null
+        }
+      },
+    })
+    expect(result.code).toBe(0)
+    expect(result.row?.tools?.counts).toEqual({ infra: 2 })
+  }, 30_000)
+
+  test("a failed docker inspect and an unreadable /version each refuse with a line", async () => {
+    const box = fakeBox()
+    const noInspect = {
+      ...box,
+      run: async (argv: string[]) =>
+        argv.join(" ").startsWith("docker inspect")
+          ? { code: 1, out: "Error: No such object: fake-vllm" }
+          : box.run(argv),
+    }
+    const inspectRefused = await modelEval(options(["tools"]), quietDeps(noInspect))
+    expect(inspectRefused.code).toBe(1)
+    expect(inspectRefused.line).toContain("docker inspect")
+    const noVersion = (async () => {
+      throw new Error("connection refused")
+    }) as unknown as typeof fetch
+    const versionRefused = await modelEval(options(["tools"]), {
+      ...quietDeps(fakeBox()),
+      fetch: noVersion,
+    })
+    expect(versionRefused.code).toBe(1)
+    expect(versionRefused.line).toContain("/version")
+  })
+
+  test("a refused run makes no run folder", async () => {
+    const box = fakeBox()
+    const benchy = {
+      ...box,
+      run: async (argv: string[]) =>
+        argv.join(" ") === "llama-benchy --version"
+          ? { code: 0, out: "llama-benchy 0.4.1.dev3+ge9be344\n" }
+          : box.run(argv),
+    }
+    const made: string[] = []
+    const result = await modelEval(options(["speed"]), {
+      ...quietDeps(benchy),
+      mkdir: async (path) => void made.push(path),
+    })
+    expect(result.line).toContain("HF_HOME")
+    expect(made).toEqual([])
+  })
 
   test("a box that stays busy stops the run with no row", async () => {
     const box = fakeBox()
@@ -269,4 +336,100 @@ describe("modelEval", () => {
     expect(result.line).toContain("e9be344")
     expect(result.line).toContain("deadbee")
   })
+})
+
+describe("modelEval on sets the builder writes", () => {
+  test("reads both built sets, counts a cell's missing figure as failed, and marks the cell unstable", async () => {
+    const built = mkdtempSync(join(tmpdir(), "model-eval-built-"))
+    try {
+      mkdirSync(join(built, "config/runner"), { recursive: true })
+      writeFileSync(
+        join(built, "config/runner/v1.json"),
+        JSON.stringify({
+          ...config,
+          retries: 1,
+          speed: { ...config.speed, cells: [{ c: 1, n: 2 }], runs: 1 },
+        }),
+      )
+      const sources = [{ path: "made-up.ts", text: "export const madeUp = 1\n".repeat(20) }]
+      const shape = { bookChars: 100, chars: 40, outputTokens: 8, prompts: 2, runs: 2 }
+      await writeSet(built, "speed", speedFiles(sources, shape), { sha: "0".repeat(40) })
+      await writeSet(
+        built,
+        "tools",
+        await toolsFiles({
+          items: [JSON.parse(files["items.jsonl"])],
+          tools: JSON.parse(files["tools.json"]),
+        }),
+        { sha: "0".repeat(40) },
+      )
+      const box = fakeBox()
+      const ran: string[][] = []
+      const served = {
+        ...box,
+        run: async (argv: string[]) => {
+          ran.push(argv)
+          const line = argv.join(" ")
+          if (line.startsWith("docker inspect"))
+            return {
+              code: 0,
+              out: JSON.stringify([
+                {
+                  ...INSPECT[0],
+                  Config: { Env: ["HF_HOME=/models/hf"], Image: "made-up-image" },
+                  Mounts: [{ Destination: "/models/hf", Source: join(built, "hf") }],
+                },
+              ]),
+            }
+          if (line === "llama-benchy --version")
+            return { code: 0, out: "llama-benchy 0.4.1.dev3+ge9be344\n" }
+          return box.run(argv)
+        },
+      }
+      const written: Record<string, string> = {}
+      const result = await modelEval(
+        {
+          endpoint: "http://127.0.0.1:18001",
+          name: "model-1",
+          root: built,
+          setPins: {},
+          suites: ["speed", "tools"],
+        },
+        {
+          ...quietDeps(served),
+          readHost: async (path) => {
+            // the bench's result with its figures missing, as a bench that changed its keys writes it
+            if (/\/A-c1-r\d-t\d\.json$/.test(path))
+              return JSON.stringify({ completed: 2, failed: 0, num_prompts: 2 })
+            if (/\/B-(cold|cached)-r\d-t\d\.json$/.test(path))
+              return JSON.stringify({ benchmarks: [] })
+            try {
+              return readFileSync(path, "utf8")
+            } catch {
+              return null
+            }
+          },
+          write: async (path, text) => {
+            written[path] = text
+          },
+        },
+      )
+      expect(result.code).toBe(0)
+      expect(result.row?.sets).toEqual({
+        speed: expect.stringMatching(/^v1@/),
+        tools: expect.stringMatching(/^v1@/),
+      })
+      expect(result.row?.flags).toContain("A c1 unstable")
+      expect(result.row?.speed?.["A c1"]).toBeUndefined()
+      expect(result.row?.tools?.items).toBe(1)
+      const bench = ran.find((argv) => argv.includes("bench"))!
+      const dataset = bench[bench.indexOf("--dataset-path") + 1]!
+      expect(dataset).toBe("/evals/sets/speed/v1/decode-2k-r1.jsonl")
+      expect(Object.keys(written).some((path) => path.endsWith("/samples-A-c1-r1-t0.json"))).toBe(
+        true,
+      )
+    } finally {
+      rmSync(built, { force: true, recursive: true })
+    }
+  }, 30_000)
 })
