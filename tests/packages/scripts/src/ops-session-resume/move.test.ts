@@ -1190,4 +1190,21 @@ describe("a gone or refused account", () => {
       `wait: ${GONE}, which usage.accounts no longer lists, has worker-brave-otter on it, and no account in usage.accounts has room: each waits for one to have room.`,
     )
   })
+
+  test("a session whose record names this machine's own login, which usage.accounts does not list, stays, and its record keeps the account", async () => {
+    const OWN = "own@example.com"
+    const { calls, dir } = await pass(
+      [FIRST],
+      { "worker-brave-otter": OWN },
+      "worker-brave-otter",
+      undefined,
+      {
+        own: OWN,
+      },
+    )
+    expect(calls).toEqual([])
+    expect(readFileSync(join(dir, "resume", "worker-brave-otter.sh"), "utf8")).toBe(
+      record("worker-brave-otter", OWN),
+    )
+  })
 })

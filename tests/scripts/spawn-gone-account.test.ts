@@ -71,4 +71,32 @@ describe("an --account usage.accounts no longer lists", () => {
     expect(launch).not.toContain("gone@example.com")
     expect(execLine(r, "worker-a")).not.toContain("gone@example.com")
   })
+
+  // a lead names this machine's own login to steer a start onto it (playbook's SPAWN.md, --account), listed or not
+  const own = {
+    ...env,
+    CLAUDE_JSON: JSON.stringify({ oauthAccount: { emailAddress: "own@example.com" } }),
+    USAGE_JSON: JSON.stringify(usage({ account: "own@example.com" })),
+  }
+
+  test("a start naming this machine's own login, which usage.accounts does not list, still starts", async () => {
+    const r = await spawn(
+      ["worker", "worker-brave-otter", "b.md", "--account", "own@example.com"],
+      [],
+      own,
+    )
+    expect(r.code, r.err).toBe(0)
+  })
+
+  test("restore keeps a record's --account naming this machine's own login", async () => {
+    const r = await spawn(["restore"], [], own, undefined, undefined, (home) => {
+      recorded(home)
+      writeFileSync(
+        lw(home, "resume", "worker-a.sh"),
+        `#!/bin/bash\nexec /x/scripts/spawn.sh resume worker-a ${root} ${sid} --account own@example.com\n`,
+      )
+    })
+    expect(r.out).toBe("restored worker-a\n")
+    expect(execLine(r, "worker-a")).toContain("--account own@example.com")
+  })
 })

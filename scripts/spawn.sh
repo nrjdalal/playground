@@ -31,7 +31,7 @@ set -euo pipefail
 #                      with worker, the start runs on that machine through its own spawn.sh, at this main checkout's path, its brief copied into its data folder under the same name, the same words less --ssh and --key plus --reports-to: its gate, run-slot, herdr, --in and login are the peer's, a peer refusal stops the start, this machine's roster row names machine=<user@host>, ~/.playground/peers/<name> keeps the handle, and close and read of the name run the peer's own over ssh
 #   --force            with resume alone, anywhere among its words: brings back a session whose roster row reads done, or ended with an endReason (an auto-end's), which a resume refuses without it, naming the reason; a row a plain close ended carries none, so a close then a resume needs no --force
 #   --brief <file>     with resume alone, anywhere among its words: the resumed session's first prompt has it read ~/.playground/<file>; without it, a resume's first prompt has it act on the after-resume hook's instruction
-#   --account <email>  with any mode but restore, close or read, anywhere among its words, refused while usage.accounts lists a Claude row and not this one, and on a worker's, reviewer's or tester's Claude start while usage.accounts lists a Claude row, which the refusal lists in order, and no ops/session-resume/sides.json under 10 minutes old names the workers' side, which a start with no --account takes first but for a usage.pinnedKinds kind: the session logs in as that Claude account, its token read from the Keychain (the service usage.keychainService names) by the new pane's own shell, which stops on an empty one before claude runs; this machine's own login starts on its config with no token, past the account split, its usage judged as a bare start's; with --backend glm it takes a GLM row's label instead
+#   --account <email>  with any mode but restore, close or read, anywhere among its words, refused while usage.accounts lists a Claude row and not this one, but this machine's own login, and on a worker's, reviewer's or tester's Claude start while usage.accounts lists a Claude row, which the refusal lists in order, and no ops/session-resume/sides.json under 10 minutes old names the workers' side, which a start with no --account takes first but for a usage.pinnedKinds kind: the session logs in as that Claude account, its token read from the Keychain (the service usage.keychainService names) by the new pane's own shell, which stops on an empty one before claude runs; this machine's own login starts on its config with no token, past the account split, its usage judged as a bare start's; with --backend glm it takes a GLM row's label instead
 #   --backend glm      with any mode but restore, close, read, a reviewer's, a tester's or a manager's but the second dispatcher's (a manager plans and routes, so every MANAGER_KINDS kind runs on Claude: the glm rule), outside a checkout of an org ext.links guards and on a brief naming no word of the glm-refused-sources list, anywhere among its words: the session runs on Z.ai's GLM (models.glm, glm-5.3-flash by default) through Claude Code, its key read from the Keychain (the service models.glmKeychainService names, the account its usage.accounts row's label names: --account's, else the first GLM row's) by the new pane's own shell, which stops on an empty one before claude runs
 #   --backend local    the places glm takes but the second dispatcher's or a researcher's, and with no --account, --model or --ssh: the session runs on this machine's local model (K) through Claude Code, at http://127.0.0.1:8000, or with --server <port> on the peer's through ops-model-tunnel's loopback port (local-cap.ts's TUNNEL_PORTS), which falls back to 8000 while Ops' model-night.json reserves the peer for an eval night (a resume keeping its pin), under the served name local with a placeholder token, in the window its server card declares (max_model_len less 8192, else 120000), its --effort set as thinking and named on the launch line, since the model's chat template reads no effort: low turns thinking off, medium caps it at 8192 tokens, and high, xhigh and max leave it uncapped; refused while that port lists no served name local, and while this machine's maxSessions local sessions are live (models/state.json, else 6)
 #   --backend claude   the same places: the session runs on Claude (the default; named to set its pin on a fresh start)
@@ -1443,13 +1443,18 @@ if [ "$MODE" = restore ]; then
   SERVER=${PLAYGROUND_HERDR_SESSION:-${DESK_HERDR_SESSION:-playground}}
   word "$SERVER" || refuse "PLAYGROUND_HERDR_SESSION is a word, not $SERVER"
   restore_list() {
-    env $UNSET python3 -I - "$DATA" "$SERVER" "${USAGE_ACCOUNTS:-[]}" <<'PY'
+    env $UNSET python3 -I - "$DATA" "$SERVER" "${USAGE_ACCOUNTS:-[]}" "$(own_config)" <<'PY'
 import json, os, shlex, sys
 
 lw, server = sys.argv[1], sys.argv[2]
-# the accounts the factory holds, each usage.accounts row's email or GLM label: a record's --account naming none of them, while a Claude row is listed, is dropped, so its resume picks a held login as a bare start does
+# the accounts the factory holds, each usage.accounts row's email or GLM label and this machine's own login: a record's --account naming none of them, while a Claude row is listed, is dropped, so its resume picks a held login as a bare start does
 rows = [r for r in json.loads(sys.argv[3]) if isinstance(r, dict)]
 held = {str(r.get("email") or r.get("label") or "").lower() for r in rows}
+# this machine's own login is held whether or not a row lists it, as a start's --account check holds it
+try:
+    held.add(str((json.load(open(sys.argv[4])).get("oauthAccount") or {}).get("emailAddress") or "").lower())
+except (OSError, ValueError, AttributeError):
+    pass
 claude_listed = any(r.get("provider", "claude") == "claude" and isinstance(r.get("email"), str) for r in rows)
 roster = os.path.join(lw, "roster.json")
 try:
@@ -2053,16 +2058,16 @@ check_account() {
 OWN_LOGIN=
 # A local session runs on a placeholder token, so no login of either kind reaches it.
 [ "$BACKEND" != local ] || [ -z "$ACCOUNT" ] || refuse "a session on a local model takes no --account: it runs on a placeholder token"
-# An account usage.accounts (playground accounts list) no longer lists is one the factory no longer holds, so a session on it fails at sign-in: refused by name while the list holds a Claude row.
+if [ -n "$ACCOUNT" ] && [ "$BACKEND" != glm ] && own_login; then
+  OWN_LOGIN=$ACCOUNT
+  ACCOUNT=
+fi
+# An account usage.accounts (playground accounts list) no longer lists is one the factory no longer holds, so a session on it fails at sign-in: refused by name while the list holds a Claude row, but this machine's own login, moved to OWN_LOGIN above.
 if [ -n "$ACCOUNT" ] && [ "$BACKEND" != glm ]; then
   HELD=$(python3 -I -c 'import json, sys
 rows = [r["email"] for r in json.loads(sys.argv[1]) if isinstance(r, dict) and r.get("provider", "claude") == "claude" and isinstance(r.get("email"), str)]
 print("" if not rows or sys.argv[2].lower() in (r.lower() for r in rows) else ", ".join(rows))' "${USAGE_ACCOUNTS:-[]}" "$ACCOUNT") || refuse "it cannot read usage.accounts to check that the factory holds --account $ACCOUNT"
   [ -z "$HELD" ] || refuse "--account $ACCOUNT is not an account the factory holds: playground accounts list lists $HELD"
-fi
-if [ -n "$ACCOUNT" ] && [ "$BACKEND" != glm ] && own_login; then
-  OWN_LOGIN=$ACCOUNT
-  ACCOUNT=
 fi
 # --account names a GLM row's label on a GLM start, checked in its block below.
 [ -z "$ACCOUNT" ] || [ "$BACKEND" = glm ] || check_account

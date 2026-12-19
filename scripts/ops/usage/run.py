@@ -178,7 +178,7 @@ def seats(flip, held=None):
     if not accounts:
         rot = rotation(flip)
         accounts = [e["account"] for e in rot["pool"]] if rot else []
-    return accounts if held is None else [a for a in accounts if a in held]
+    return accounts if held is None else [a for a in accounts if a.lower() in {h.lower() for h in held}]
 
 
 def accounts_reading(held=None):

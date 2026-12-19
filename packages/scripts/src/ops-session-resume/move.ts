@@ -449,11 +449,17 @@ export function withoutGone(record: string, held: Set<string>): string | null {
   return text
 }
 
-// Each resume record naming an account usage.accounts no longer lists, rewritten by withoutGone, but the names in `keep`; nothing while the list holds no Claude row, since a fresh install has nothing to hold against.
-async function dropGone(dir: string, settings: Settings, keep: Set<string>): Promise<void> {
+// Each resume record naming an account usage.accounts no longer lists, nor this machine's own login (`own`), rewritten by withoutGone, but the names in `keep`; nothing while the list holds no Claude row, since a fresh install has nothing to hold against.
+async function dropGone(
+  dir: string,
+  settings: Settings,
+  keep: Set<string>,
+  own: string | undefined,
+): Promise<void> {
   const rows = accountSettings.get(settings, "usage.accounts")
   if (!accountsOf(rows, "claude").length) return
   const held = new Set(rows.map((row) => accountKey(row).toLowerCase()))
+  if (own) held.add(own.toLowerCase())
   for (const file of await readdir(dir).catch(() => [] as string[])) {
     if (!file.endsWith(".sh") || keep.has(file.slice(0, -3))) continue
     const path = join(dir, file)
@@ -574,6 +580,8 @@ export async function moveCycle(options: {
   }
   // an account usage.accounts no longer lists is gone, so a session on it is held there with no end, and a refused account stays held REFUSED_MS past its refusal (refused.json)
   const listed = new Set(rows.map((row) => row.email.toLowerCase()))
+  // this machine's own login (the fallback) is held whether or not a row lists it, as spawn.sh's --account check holds it
+  if (fallback) listed.add(fallback.toLowerCase())
   const gone = sessions.filter(
     (s) => namedAccount.has(s.name) && !listed.has(s.account.toLowerCase()),
   )
@@ -594,7 +602,7 @@ export async function moveCycle(options: {
   )
   // one account and nothing on a gone or refused one: there is nowhere to move, as before
   if (rows.length < 2 && !gone.length && !Object.keys(refused).length) {
-    if (!options.dryRun) await dropGone(join(data, "resume"), policy.settings, new Set())
+    if (!options.dryRun) await dropGone(join(data, "resume"), policy.settings, new Set(), fallback)
     return []
   }
   const plan = movePlan(
@@ -770,6 +778,7 @@ export async function moveCycle(options: {
     join(data, "resume"),
     policy.settings,
     new Set(gone.filter((s) => !moved.has(s.name)).map((s) => s.name)),
+    fallback,
   )
   await writeAtomic(
     asksPath,
