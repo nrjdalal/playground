@@ -11767,8 +11767,10 @@ async function judgeApi(rest, cmd, parsed, env, factory, settled, fed, inputsJud
   }).branch;
   const owned = [endpoint, ...request.fields.map((f) => f.text)].some((t) => OWNED.test(t.value));
   const repos = owned ? GH_DEFAULT(env, parsed.local) : [];
-  const spelled = REPO_PATH.exec(routed(apiPath(endpoint.value)).path);
-  const factoryMay = !!spelled && OWNED.test(`${spelled[1]}/${spelled[2]}`) && mayBe(repos, factory) && repos.length > 0;
+  const factoryMay = repos.some((repo) => {
+    const at = REPO_PATH.exec(routed(apiPath(filled2(endpoint, repo, branch).value)).path);
+    return !at || mayBe([marked(at[1] + at[2]) ? undefined : { owner: at[1], repo: at[2] }], factory);
+  });
   for (const repo of repos.length > 0 ? repos : [undefined]) {
     const typed = apiPath(filled2(endpoint, repo, branch).value);
     const { dotted, path: at } = routed(typed);

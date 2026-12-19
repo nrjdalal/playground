@@ -962,13 +962,13 @@ async function judgeApi(
   const owned = [endpoint, ...request.fields.map((f) => f.text)].some((t) => OWNED.test(t.value))
   // a folder with no remote gives no repository to fill from, so the call is judged once with it unplaced
   const repos = owned ? GH_DEFAULT(env, parsed.local) : []
-  // a placeholder in the endpoint's own repository that gh may fill with the factory's keeps the factory's judging alone, as gh fills it with one repository; one in a field leaves a repository the endpoint names to the unsigned check
-  const spelled = REPO_PATH.exec(routed(apiPath(endpoint.value)).path)
-  const factoryMay =
-    !!spelled &&
-    OWNED.test(`${spelled[1]}/${spelled[2]}`) &&
-    mayBe(repos, factory) &&
-    repos.length > 0
+  // an endpoint whose repository gh may fill as the factory's keeps the factory's judging alone, as gh fills it with one repository; a placeholder in a field, or one that fills to another repository whatever the folder's, leaves the endpoint's repository to the unsigned check
+  const factoryMay = repos.some((repo) => {
+    const at = REPO_PATH.exec(routed(apiPath(filled(endpoint, repo, branch).value)).path)
+    return (
+      !at || mayBe([marked(at[1]! + at[2]!) ? undefined : { owner: at[1]!, repo: at[2]! }], factory)
+    )
+  })
   for (const repo of repos.length > 0 ? repos : [undefined]) {
     const typed = apiPath(filled(endpoint, repo, branch).value)
     const { dotted, path: at } = routed(typed)
