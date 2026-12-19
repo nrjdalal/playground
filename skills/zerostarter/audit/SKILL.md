@@ -56,6 +56,8 @@ Fix each advisory on the highest rung that lifts the whole tree; drop a rung onl
 
 Then `bun i` and prove nothing broke. Done when `bun run check-types && bun run build` pass and `bun audit --audit-level moderate` reports no advisory but the ignored ones.
 
+If a consumer's type vanished after a TypeScript bump, it may be a declaration error tsdown wrote as `any` (TS 7.1+), a package that references another's types without listing it, so grep each workspace package's `dist/**/*.d.ts` for `: any` and diff it against the base branch's build before blaming the consumer.
+
 ## 3. Record every override and ignore
 
 Every entry in root `overrides` needs a matching block in `docs/dependencies.md`, in the file's existing shape: one `### <package> → <version>` under `## Active overrides`, carrying **Advisory** (link, severity, affected range), **Why an override** (why an update or parent bump can't lift the tree), **Risk**, and **Exit criteria** (when to remove it). Delete a block when its override goes. Every `--ignore` needs a block under `## Ignored advisories` in the same shape, its **Why an ignore** in place of **Why an override**. Done when every override and ignore has a block and no block outlives its entry.
