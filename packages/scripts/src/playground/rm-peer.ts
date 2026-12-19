@@ -1,3 +1,4 @@
+import { mkdtempSync, rmdirSync, rmSync, writeFileSync } from "node:fs"
 import { homedir } from "node:os"
 import { join } from "node:path"
 
@@ -8,12 +9,12 @@ import { dropPaths, readRecord } from "../machine-record/record"
 import { mainCheckout } from "../main-checkout"
 import { CARD_ID } from "../ops-tick/unused-card"
 import { sessionName } from "../trash"
-import type { RmDeps } from "./rm"
+import { removePath, rmArgs, type RmDeps, rmDeps } from "./rm"
 import { removeSet, shardSet } from "./shards"
 
 // The far end of an approved removal on a peer's own machine, run from there by the ssh `peerArgv` shapes: <path> <bytes> <card>, a path on the record or under a recorded folder at the card's exact size, re-checked here before the same deleteWeights drops it.
 export const RM_PEER_USAGE =
-  "usage: playground rm --card <id> --peer <machine> <path> (a far end takes <path> <bytes> <card>)"
+  "usage: playground rm --card <id> --peer <machine> <path> (a far end takes <path> <bytes> <card>) | --worktree <path> --peer <machine> (a far end takes --session <name> then rm's --worktree words, the roster on stdin)"
 
 export type RmPeerDeps = {
   data: string
@@ -81,24 +82,72 @@ export async function runRmPeer(words: string[], deps: RmPeerDeps): Promise<numb
   return 0
 }
 
+// Whether the roster text sent on stdin parses with its agents list, so a missing or broken one refuses rather than read as no holder.
+const rosterReads = (text: string): boolean => {
+  try {
+    return Array.isArray((JSON.parse(text) as { agents?: unknown } | null)?.agents)
+  } catch {
+    return false
+  }
+}
+
+// The peer's far end of rm --worktree --peer: --session <name>, then rm's own --worktree words, its hold check read against the roster the roster's machine sent on stdin, written 0600 in a mkdtemp folder of this one removal's own, which goes on every way out; no roster, or one that will not parse, refuses, so the peer's own never stands in.
 export async function runRmPeerWorktree(
   words: string[],
   roster: string,
   deps: RmDeps,
 ): Promise<number> {
-  console.error(`playground: ${RM_PEER_USAGE} ${words.length} ${roster.length} ${deps.data}`)
-  return 2
+  const [flag, session, ...rest] = words
+  const args =
+    flag === "--session" && session && !session.startsWith("--")
+      ? rmArgs(rest)
+      : { error: RM_PEER_USAGE }
+  if ("error" in args || !("worktree" in args) || !args.worktree || args.peer !== undefined) {
+    console.error(`playground: ${RM_PEER_USAGE}`)
+    return 2
+  }
+  if (!rosterReads(roster)) {
+    console.error(
+      "playground: no roster reached the peer from the roster's machine, so no worktree is removed",
+    )
+    return 1
+  }
+  const dir = mkdtempSync(join(deps.data, "rm-peer-roster-"))
+  const file = join(dir, "roster.json")
+  try {
+    writeFileSync(file, roster, { mode: 0o600 })
+    const moved = await removePath(args, session!, { ...deps, roster: file }, (line) =>
+      console.log(`playground: ${line}`),
+    )
+    if (!moved.ok) {
+      console.error(`playground: ${moved.line}`)
+      return 1
+    }
+    console.log(moved.line)
+    return 0
+  } finally {
+    rmSync(file, { force: true })
+    rmdirSync(dir)
+  }
 }
 
 if (import.meta.main) {
   void (async () => {
     const home = process.env.HOME || homedir()
-    const code = await runRmPeer(process.argv.slice(2), {
-      data: dataDir(),
-      home,
-      main: mainCheckout(),
-      session: sessionName,
-    })
+    const words = process.argv.slice(2)
+    const code =
+      words[0] === "--session"
+        ? await runRmPeerWorktree(
+            words,
+            await Bun.stdin.text(),
+            rmDeps(join(import.meta.dir, "..", "..", "..", "..")),
+          )
+        : await runRmPeer(words, {
+            data: dataDir(),
+            home,
+            main: mainCheckout(),
+            session: sessionName,
+          })
     process.exit(code)
   })()
 }
