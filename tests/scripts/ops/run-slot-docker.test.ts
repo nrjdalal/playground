@@ -1,8 +1,18 @@
 import { describe, expect, setDefaultTimeout, test } from "bun:test"
-import { existsSync, writeFileSync } from "node:fs"
+import {
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  symlinkSync,
+  utimesSync,
+  writeFileSync,
+} from "node:fs"
 import { join } from "node:path"
 
-import { dockerMachine, runSlot, SCRIPT, spawn } from "./run-slot-fake"
+import { dockerMachine, runSlot, SCRIPT, spawn, stop, within } from "./run-slot-fake"
 
 // a check waits on its run's exit or a line it prints, so the timeout only catches a hang
 setDefaultTimeout(60_000)
@@ -828,5 +838,68 @@ describe("run-slot runs one docker build at a time on the machine (#1083)", () =
       expect(r.err).toContain("refuses a chain that builds a docker image")
       expect(r.ran).toBe(false)
     })
+  })
+})
+
+// #4044: a docker build waits in the queue holding run-slot-docker, and a reread runs the new copy under the same pid, which met its own holder line at the gate and waited on it forever
+describe("a docker build that rereads a new copy of run-slot.sh (#4044)", () => {
+  // a copy of run-slot.sh the run starts from, in a checkout that links this one's packages, where it finds the docker build reader; and a new copy written over it, as a pull's write lands
+  const copied = (m: ReturnType<typeof dockerMachine>) => {
+    const checkout = join(m.root, "checkout")
+    mkdirSync(join(checkout, "scripts", "ops"), { recursive: true })
+    symlinkSync(join(SCRIPT, "../../../packages"), join(checkout, "packages"))
+    const copy = join(checkout, "scripts", "ops", "run-slot.sh")
+    copyFileSync(SCRIPT, copy)
+    const replace = () => {
+      copyFileSync(SCRIPT, `${copy}.new`)
+      // copyFileSync keeps the source's mtime on macOS, so the copy takes the moment it lands
+      utimesSync(`${copy}.new`, new Date(), new Date())
+      renameSync(`${copy}.new`, copy)
+    }
+    return { copy, replace }
+  }
+  const DOCKER_WAIT = /waiting for run-slot-docker/g
+
+  test("passes the gate it holds itself, and its exit gives run-slot-docker back", async () => {
+    const m = dockerMachine()
+    const { copy, replace } = copied(m)
+    const slot = join(m.ops, "run-slot-docker")
+    // an older live waiter at the queue's head keeps the build waiting in the queue, past the docker gate
+    m.ticket(1, "worker-ahead", "s2 21 1 small")
+    const ahead = join(m.ops, "run-slot.waiters", `1-${process.pid}-worker-ahead`)
+    const run = m.start("worker-d", {}, copy, ["docker", "build", "."])
+    const mine = () => m.tickets().filter((t) => t.endsWith("-worker-d"))
+    await within(() => mine().length === 1, "the build queued", m)
+    const first = mine()[0]
+    expect(readFileSync(`${slot}.holder`, "utf8")).toStartWith(`worker-d ${run.p.pid} `)
+    replace()
+    expect(await run.saw(/running the new copy/g)).toBe(true)
+    // the new copy either queues again past the gate or waits at the gate on its own holder line
+    await within(
+      () => run.stderr().includes("waiting for run-slot-docker") || mine().some((t) => t !== first),
+      "the new copy queued or waited at the docker gate",
+      m,
+    )
+    const stuck = (run.stderr().match(DOCKER_WAIT) ?? []).length > 0
+    if (stuck) await stop(run.p)
+    expect(stuck).toBe(false)
+    rmSync(ahead)
+    expect(await run.ran()).toBe(true)
+    expect(existsSync(slot)).toBe(false)
+    expect(existsSync(`${slot}.holder`)).toBe(false)
+  })
+
+  test("still waits on a holder line naming another live pid", async () => {
+    const m = dockerMachine()
+    const { copy, replace } = copied(m)
+    m.holdDocker()
+    const run = m.start("worker-d", {}, copy, ["docker", "build", "."])
+    expect(await run.saw(DOCKER_WAIT)).toBe(true)
+    replace()
+    expect(await run.saw(/running the new copy/g)).toBe(true)
+    expect(await run.saw(DOCKER_WAIT, 2)).toBe(true)
+    expect(existsSync(run.marker)).toBe(false)
+    m.release("run-slot-docker")
+    expect(await run.ran()).toBe(true)
   })
 })
