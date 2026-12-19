@@ -1695,6 +1695,13 @@ Done when your plan names the hook script, whether it is on `origin/main`, and t
   A change to no-raw-wa's registration or its `fromFactory` gate moves this guard with it.
   Its tests are `bun run test:file tests/scripts/hooks/no-roster-write.test.ts`.
 
+## no-snapshot-cron
+
+- A session loads its skills from one snapshot, `<data>/orgs/<set>/<16 hex>/`, which never changes, so a job that outlives the turn runs a skill's scripts through `$(playground ext which <skill>)`, the folder that follows each ship.
+  `scripts/hooks/no-snapshot-cron.ts` refuses, for every session, a `CronCreate` or `ScheduleWakeup` (the two calls a `/loop` makes) whose `prompt` names a snapshot path, and its reason gives that path rewritten as `$(playground ext which <skill>)/<rest>`.
+  Arriving: the script lands first, and its registration in both settings files and its bundle follow in the next ship, by [Registered in both settings files](#registered-in-both-settings-files).
+  Its tests are `bun run test:file tests/scripts/hooks/no-snapshot-cron.test.ts`.
+
 ## no-stash
 
 - Every worktree of a checkout shares one `git stash` list, so a pop can take another worker's entry (the pre-commit's lint-staged runs with `--no-stash`, so a commit adds none): take a before-shot from a separate worktree on `origin/canary`, or commit first.
