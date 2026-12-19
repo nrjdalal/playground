@@ -24,6 +24,7 @@ export type ToolsRow = {
   items: number
   passAll: number
   passAt1: Interval
+  passes: number
 }
 
 export type Row = {
@@ -188,7 +189,7 @@ export const renderRow = (row: Row): string => {
     )
     .join("<br>")
   const tools = row.tools
-    ? `pass@1 ${pct(row.tools.passAt1.mean)} [${pct(row.tools.passAt1.low)}, ${pct(row.tools.passAt1.high)}], pass^3 ${pct(row.tools.passAll)}, ${row.tools.items} items; ${Object.entries(
+    ? `pass@1 ${pct(row.tools.passAt1.mean)} [${pct(row.tools.passAt1.low)}, ${pct(row.tools.passAt1.high)}], pass^${row.tools.passes} ${pct(row.tools.passAll)}, ${row.tools.items} items; ${Object.entries(
         row.tools.counts,
       )
         .map(([outcome, count]) => `${outcome} ${count}`)

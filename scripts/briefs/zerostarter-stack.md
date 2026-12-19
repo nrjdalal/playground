@@ -5,17 +5,18 @@ Reference for a tester driving a ZeroStarter PR: how its stack starts on 127.0.0
 
 ## Start
 
-- Start each app as a background task of its own, through portless with a state folder of your own: `PORTLESS_HTTPS=0 PORTLESS_PORT=<port> PORTLESS_SYNC_HOSTS=0 PORTLESS_STATE_DIR=<state-dir>` on both lines, `<state-dir>` a folder in your scratch.
+- Start each app as a background task of its own, through portless with a state folder of your own: `PORTLESS_HTTPS=0 PORTLESS_PORT=<port> PORTLESS_SYNC_HOSTS=0 PORTLESS_STATE_DIR=<state-dir>` on both lines, `<state-dir>` the 700 folder `mktemp -d` makes under `$TMPDIR`, since portless refuses a state folder under `~/.playground`, whose 775 folders other users can replace.
 - Pick `<port>` free by `lsof -nP -iTCP:<port> -sTCP:LISTEN`, never 3000 or 4000, since those are the apps' default ports, which another stack may hold.
 - Start the API and the web by `new-tester.md`'s lines, since the root `bun run dev` binds both apps on `*`: turbo's strict env mode drops `BUN_OPTIONS`, and `next dev` ignores portless's `HOST`.
 - Write `BUN_OPTIONS=--preload=<path>` in the `=` form, since the spaced form makes `bun run` print its usage and exit; `bun test` takes `--preload <path>` as its own flag.
-- Run a docs-only drive's web as `bun --cwd=<clone>/web/next run dev:app -H 127.0.0.1 -p <port>`, with no proxy, after one run of `~/.playground/ops/run-slot.sh <your name> -- env NODE_ENV=production SKIP_ENV_VALIDATION=true bun --cwd=<clone> x turbo run build --filter='./packages/*'` in a fresh clone, since `dev:app` fails with "Cannot find module '@packages/config/site'" until the shared packages are built.
+- In a fresh clone, run `~/.playground/ops/run-slot.sh <your name> -- env NODE_ENV=production SKIP_ENV_VALIDATION=true bun --cwd=<clone> x turbo run build --filter='./packages/*'` once before any app starts, since until the shared packages are built the API's `tsdown --watch` cannot resolve `@packages/auth` and the web's `dev:app` fails with "Cannot find module '@packages/config/site'".
+- Run a docs-only drive's web as `bun --cwd=<clone>/web/next run dev:app -H 127.0.0.1 -p <port>`, with no proxy.
 - Bind a compose stack to loopback through an override file outside the clone: `ports: !override ["127.0.0.1:<port>:4000"]`, and the same for 3000.
 - Give the stack a Postgres container of its own on loopback, `docker run -d --name <name>-db -e POSTGRES_PASSWORD=<pw> -p 127.0.0.1::5432 postgres:alpine`, and read `docker port <name>-db 5432` after every start into `.env`'s `POSTGRES_URL`, since `docker start` gives a stopped container a new host port.
 
 ## Check
 
-- Run `bun <main checkout>/packages/scripts/src/loopback-check.ts --state-dir <state-dir>` before every drive and after every restart, adding `--pid <n>` for an app started outside portless.
+- Run `bun <main checkout>/packages/scripts/src/loopback-check.ts --state-dir <state-dir>` before every drive and after every restart, adding `--pid <n>` for an app started outside portless; on Linux it also reads `ss -ltnp` for every one of the stack's pids, and refuses, naming `ss`, when `ss` is missing and `lsof` printed nothing for one.
 - It prints the state folder it read and each listener of the stack's own processes, and signals none of them.
 - Exit 0: drive. Exit 1: stop the drive, and restart the named app on 127.0.0.1 until the check passes. Exit 2: the stack is not up.
 
