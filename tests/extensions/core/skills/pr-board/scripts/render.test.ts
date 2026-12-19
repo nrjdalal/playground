@@ -556,13 +556,15 @@ test("a later PR in prBoard.order keeps 💤 and leaves the order, so the next l
 
 // CodeRabbit's review is optional: a row reads no CodeRabbit status, and CodeRabbit's open thread holds it as any thread does.
 test("a row is green with no CodeRabbit review, and in work with an open thread", () => {
+  // Row 3 carries CodeRabbit's text as a board.json the earlier fetch wrote still does
+  const limited = { ...row({ n: 3 }), rabbit: "Review rate limited" } as Row
   const card = build(
-    { merged: [], rows: [row({ n: 1 }), row({ n: 2, threads: 1 })], ship: null },
+    { merged: [], rows: [row({ n: 1 }), row({ n: 2, threads: 1 }), limited], ship: null },
     CONFIG,
     {},
     NOW,
   )
   const lines = table(card)
   const state = (n: number) => lines.find((line) => line.includes(`#${n} `))!.slice(0, 2)
-  expect([1, 2].map(state)).toEqual(["🟢", "🟠"])
+  expect([1, 2, 3].map(state)).toEqual(["🟢", "🟠", "🟢"])
 })
