@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test"
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
@@ -10,63 +10,25 @@ const HERE = dirname(fileURLToPath(import.meta.url))
 const ROOT = join(HERE, "..", "..", "..", "..", "..", "..")
 const SCRIPT = join(ROOT, "extensions", "core", "skills", "to-inbox", "scripts", "pdf.ts")
 
-// pdf.ts prints through CDP's Page.printToPDF, so the browser must expose that domain. Launch the browser once at load, probe Page, and when it will not start or Page is missing, register a skip that names the reason, so the checked run (browser and Page available) shows the page size.
+// pdf.ts prints through CDP's Page.printToPDF, so the browser must launch. Launch it once at load, and when it will not, register a skip that names the reason, so the checked run (Chrome available) shows the page size and a browser-less run stays green.
 const browserReason = async () => {
+  if (!Bun.which("agent-browser")) {
+    return "agent-browser is not on this machine, so pdf.ts cannot print here"
+  }
   const open = Bun.spawnSync(
     ["agent-browser", "open", "--headless", "--session", "pdf-probe-4023", "about:blank"],
     { cwd: ROOT, timeout: 45_000, stderr: "pipe", stdout: "pipe" },
   )
-  const cdp = Bun.spawnSync(["agent-browser", "get", "cdp-url", "--session", "pdf-probe-4023"], {
-    cwd: ROOT,
-    timeout: 15_000,
-    stderr: "pipe",
-    stdout: "pipe",
-  })
-  const cdpUrl = cdp.exitCode === 0 ? cdp.stdout.toString().trim() : ""
-  const pageMissing = await pageOk(cdpUrl)
   Bun.spawnSync(["agent-browser", "close", "--session", "pdf-probe-4023"], {
     cwd: ROOT,
     timeout: 15_000,
-    stderr: "pipe",
-    stdout: "pipe",
+    stderr: "ignore",
+    stdout: "ignore",
   })
   if (open.exitCode !== 0) {
     return `agent-browser could not launch a browser: ${(open.stderr?.toString() || "").replace(/\s+/g, " ").trim().slice(0, 100)}`
   }
-  return pageMissing
-}
-
-// pageOk connects a browser's CDP url and asks for a print; a browser that exposes only Target returns an error, so it cannot print even though it launches.
-const pageOk = async (cdpUrl: string): Promise<string | undefined> => {
-  if (!cdpUrl.startsWith("ws://") && !cdpUrl.startsWith("wss://")) {
-    return `agent-browser did not return a CDP url: ${(cdpUrl || "empty").replace(/\s+/g, " ").trim().slice(0, 100)}`
-  }
-  const ws = new WebSocket(cdpUrl)
-  const reply = await new Promise<{ ok: boolean; error?: string }>((res) => {
-    const timer = setTimeout(() => res({ ok: false, error: "no reply" }), 5_000)
-    ws.addEventListener("open", () =>
-      ws.send(
-        JSON.stringify({
-          id: 1,
-          method: "Page.printToPDF",
-          params: { preferCSSPageSize: true, printBackground: true },
-        }),
-      ),
-    )
-    ws.addEventListener("message", (ev: MessageEvent) => {
-      clearTimeout(timer)
-      const msg = JSON.parse(typeof ev.data === "string" ? ev.data : "{}")
-      res(
-        msg.error
-          ? { ok: false, error: String(msg.error.message || JSON.stringify(msg.error)) }
-          : { ok: true },
-      )
-    })
-  })
-  ws.close()
-  return reply.ok
-    ? undefined
-    : `browser does not expose the CDP Page domain, so pdf.ts cannot print here: ${reply.error}`
+  return undefined
 }
 
 const NAME = "pdf prints a 13.333in x 7.5in page at 960 by 540 points"
@@ -95,15 +57,11 @@ const mediaBoxDimensions = (pdf: Uint8Array): { width: number; height: number } 
 }
 
 const run = async () => {
-  // Red first: pdf.ts is not built until the worker ships it, so the run fails here.
-  if (!existsSync(SCRIPT)) {
-    throw new Error(`pdf.ts not built: ${SCRIPT}`)
-  }
   const dir = mkdtempSync(join(tmpdir(), "pdf-4023-"))
   try {
     const html = join(dir, "page.html")
     const out = join(dir, "out.pdf")
-    writeFileSync(
+    await Bun.write(
       html,
       `<!doctype html><html><head><meta charset="utf-8"><style>@page { size: 13.333in 7.5in }</style></head><body><h1>PG-4023</h1></body></html>`,
     )
@@ -130,11 +88,11 @@ const run = async () => {
   }
 }
 
-// Skip with its reason when the browser will not launch, or Page is missing, so the suite stays green and the checked run shows the page size.
+// Skip with its reason when the browser will not launch, so the suite stays green and the checked run shows the page size.
 browserReason().then((reason) => {
   if (reason) {
     test.skip(`${NAME} (${reason})`)
   } else {
-    test(NAME, run)
+    test(NAME, run, { timeout: 120_000 })
   }
 })

@@ -1,5 +1,5 @@
 // Prints an HTML page to PDF at the page's own @page size, through a plain CDP print, since agent-browser's pdf command prints US Letter whatever @page says (see references/HTML.md).
-import { existsSync, writeFileSync } from "node:fs"
+import { existsSync } from "node:fs"
 import { resolve } from "node:path"
 import { pathToFileURL } from "node:url"
 
@@ -17,15 +17,10 @@ if (!existsSync(inFile)) {
   process.exit(1)
 }
 
-const session = "pdf"
+const session = `pdf-${process.pid}`
 const target = pathToFileURL(inFile).href
 
 const run = async () => {
-  // A stale session blocks a new open, so clear the one this script owns, then open the page.
-  Bun.spawnSync(["agent-browser", "close", "--session", session], {
-    stderr: "ignore",
-    stdout: "ignore",
-  })
   const opened = Bun.spawnSync(
     ["agent-browser", "open", target, "--session", session, "--headless"],
     { stderr: "pipe", stdout: "pipe", timeout: 60_000 },
@@ -48,27 +43,15 @@ const run = async () => {
   const ws = new WebSocket(normalizeWs(cdp.stdout.toString()))
   const pending = new Map<number, { resolve: (v: unknown) => void; reject: (e: Error) => void }>()
   let nextId = 1
-  const request = (method: string, params?: Record<string, unknown>) =>
+  const request = (method: string, params?: Record<string, unknown>, sessionId?: string) =>
     new Promise((res, rej) => {
       const id = nextId++
       pending.set(id, { resolve: res, reject: rej })
-      ws.send(JSON.stringify(params ? { id, method, params } : { id, method }))
-    })
-  const wait = (method: string, timeoutMs: number) =>
-    new Promise<void>((res) => {
-      const waitFor = (ev: WebSocketMessageEvent) => {
-        const msg = JSON.parse(typeof ev.data === "string" ? ev.data : "")
-        if (msg.method === method) {
-          ws.removeEventListener("message", waitFor)
-          clearTimeout(timer)
-          res()
-        }
+      const msg = params ? { id, method, params } : { id, method }
+      if (sessionId) {
+        ;(msg as Record<string, unknown>).sessionId = sessionId
       }
-      const timer = setTimeout(() => {
-        ws.removeEventListener("message", waitFor)
-        res()
-      }, timeoutMs)
-      ws.addEventListener("message", waitFor)
+      ws.send(JSON.stringify(msg))
     })
   const onmessage = (ev: WebSocketMessageEvent) => {
     const msg = JSON.parse(typeof ev.data === "string" ? ev.data : "")
@@ -84,31 +67,30 @@ const run = async () => {
       ws.addEventListener("error", () => rej(new Error("CDP socket error")))
     })
     ws.addEventListener("message", onmessage)
-    // Let the page settle before printing, with a short fallback so a silent page still prints.
-    await wait("Page.loadFired", 3_000)
     const targets = (await request("Target.getTargets")).targetInfos as {
       targetId: string
       url: string
     }[]
-    const base = target.split("/").pop()
-    const page =
-      targets.find((t) => t.targetId && t.url === target) ??
-      targets.find((t) => t.targetId && t.url && t.url.split("/").pop() === base)
+    const page = targets.find((t) => t.targetId && t.url === target)
     if (!page) {
       throw new Error(`page not found: ${target}`)
     }
-    await request("Target.attachToTarget", {
+    const { sessionId } = await request("Target.attachToTarget", {
       targetId: page.targetId,
       flatten: true,
     })
-    const result = (await request("Page.printToPDF", {
-      preferCSSPageSize: true,
-      printBackground: true,
-    })) as { data: string }
+    const result = (await request(
+      "Page.printToPDF",
+      {
+        preferCSSPageSize: true,
+        printBackground: true,
+      },
+      sessionId,
+    )) as { data: string }
     if (!result.data) {
       throw new Error("CDP returned no PDF data")
     }
-    writeFileSync(resolve(outPdf), Buffer.from(result.data, "base64"))
+    Bun.write(resolve(outPdf), Buffer.from(result.data, "base64"))
   } finally {
     ws.close()
     for (const waiter of pending.values()) {
@@ -121,12 +103,7 @@ const run = async () => {
   }
 }
 
-const normalizeWs = (raw: string) => {
-  const url = raw.trim().replace(/\s+$/, "")
-  if (url.startsWith("ws://") || url.startsWith("wss://")) return url
-  const ws = url.replace(/^https?/, "ws")
-  return ws.endsWith("/") ? ws : `${ws}/`
-}
+const normalizeWs = (raw: string) => raw.trim()
 
 run().catch((err) => {
   console.error(err instanceof Error ? err.message : String(err))
