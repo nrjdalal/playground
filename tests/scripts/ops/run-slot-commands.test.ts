@@ -263,6 +263,45 @@ describe("a dev stack is refused", () => {
   })
 })
 
+// issue 3945: touched-green takes run-slot itself for each chunk, so a wrapped run waited its whole queue turn only to print its refusal (about 40 minutes for one PR)
+describe("touched-green is refused before it queues", () => {
+  const BARE = "bun packages/scripts/src/touched-green.ts <your session name>"
+  for (const argv of [
+    ["bun", "packages/scripts/src/touched-green.ts", "worker-x"],
+    ["bun", "run", "packages/scripts/src/touched-green.ts", "worker-x"],
+    ["bun", "--cwd=/fixture/wt", "/fixture/wt/packages/scripts/src/touched-green.ts", "worker-x"],
+  ])
+    test(argv.join(" "), async () => {
+      const m = machine()
+      const p = runSlot(["bash", SCRIPT, "worker-x", "--", ...argv], {
+        cwd: tmpdir(),
+        env: m.env(),
+        stderr: "pipe",
+        ops: m.ops,
+      })
+      const [code, err] = await Promise.all([p.exited, new Response(p.stderr).text()])
+      expect(code).toBe(2)
+      expect(err).toContain(`run it bare: ${BARE}`)
+      expect(m.tickets()).toEqual([])
+      expect(existsSync(join(m.ops, "run-slot"))).toBe(false)
+    })
+
+  test("a command that names touched-green's own test file still runs", async () => {
+    const r = await refused(["echo", "tests/packages/scripts/src/touched-green.test.ts"])
+    expect(r.code).toBe(0)
+  })
+
+  test("kind reads a touched-green run as refused", async () => {
+    const m = machine()
+    const p = runSlot(
+      ["bash", SCRIPT, "kind", "--", "bun", "packages/scripts/src/touched-green.ts", "worker-x"],
+      { cwd: tmpdir(), env: m.env(), stdout: "pipe", ops: m.ops },
+    )
+    expect((await new Response(p.stdout).text()).trim()).toBe("refuse")
+    expect(await p.exited).toBe(0)
+  })
+})
+
 describe("a command that never exits is refused", () => {
   for (const argv of [
     ["bun", "run", "ingest", "--follow"],

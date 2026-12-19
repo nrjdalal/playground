@@ -775,6 +775,25 @@ print(json.dumps({"alerts": [a for a in alerts if a["kind"] == "slot-stuck"], "s
     expect(alerts[0].line).not.toContain("could take")
   })
 
+  // PG-3675: the hard stop closes can-take on purpose, so its free slot is a hold, not a stall
+  test("names the hard stop's hold and sends no stall line", async () => {
+    const { alerts, sent } = await cycled(
+      (ops) => {
+        writeFileSync(join(ops, "run-slot.hard-stop"), `${Math.floor(Date.now() / 1000) - 300}\n`)
+        const ticket = join(ops, "run-slot.waiters", `2-${process.pid}-worker-m`)
+        const asked = Math.floor(Date.now() / 1000) - 3600
+        writeFileSync(ticket, `s2 21 1 small - ${asked}\n`)
+        utimesSync(ticket, asked, asked)
+      },
+      machine({ cores: 15, load1: 2, load5: 15 }).bin,
+    )
+    expect(sent).toEqual([])
+    expect(alerts).toHaveLength(1)
+    expect(alerts[0].case).toBe("hold")
+    expect(alerts[0].line).toContain("held by the hard stop")
+    expect(alerts[0].line).not.toContain("fit no open slot")
+  })
+
   test("stays quiet while the waiter's units are not free", async () => {
     expect(await queue(true)).toBeNull()
   })
