@@ -422,9 +422,15 @@ describe("modelEval on sets the builder writes", () => {
       expect(result.row?.flags).toContain("A c1 unstable")
       expect(result.row?.speed?.["A c1"]).toBeUndefined()
       expect(result.row?.tools?.items).toBe(1)
-      const bench = ran.find((argv) => argv.includes("bench"))!
-      const dataset = bench[bench.indexOf("--dataset-path") + 1]!
-      expect(dataset).toBe("/evals/sets/speed/v1/decode-2k-r1.jsonl")
+      const datasets = ran
+        .filter((argv) => argv.includes("bench"))
+        .map((argv) => argv[argv.indexOf("--dataset-path") + 1])
+      expect(new Set(datasets)).toEqual(
+        new Set([
+          "/evals/sets/speed/v1/decode-2k-r0.jsonl",
+          "/evals/sets/speed/v1/decode-2k-r1.jsonl",
+        ]),
+      )
       expect(Object.keys(written).some((path) => path.endsWith("/samples-A-c1-r1-t0.json"))).toBe(
         true,
       )

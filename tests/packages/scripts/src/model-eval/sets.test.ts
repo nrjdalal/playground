@@ -81,7 +81,11 @@ const multi: ToolItem = {
   expect: [
     { args: { file_path: ["/repo/a.ts"] }, name: "Read" },
     {
-      args: { file_path: ["/repo/a.ts"], new_string: ["const b = 2"], old_string: ["const a = 1"] },
+      args: {
+        file_path: ["/repo/a.ts"],
+        new_string: ["const b = 2"],
+        old_string: [{ $any: true }, "const a = 1"],
+      },
       name: "Edit",
     },
   ],
