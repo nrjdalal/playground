@@ -209,7 +209,9 @@ export const build = (
   const today = board.merged
     .filter((m) => !hide.includes(m.repo) && day(m.mergedAt, zone) === day(now, zone))
     .sort((a, b) => b.mergedAt.localeCompare(a.mergedAt))
-  const ship = [...board.ships].sort((a, b) => b.at.localeCompare(a.at))[0]
+  const ship = board.ships
+    .filter((s) => !hide.includes(s.repo))
+    .sort((a, b) => b.at.localeCompare(a.at))[0]
   const notes = [
     ready.length &&
       `- 🟢 Ready on your word: ${ready.map((r) => `${link(r)} ${short(r)}`).join(" · ")}`,

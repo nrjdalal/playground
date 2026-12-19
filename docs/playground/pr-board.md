@@ -24,7 +24,7 @@ Each repo draws its own chain, and a PR in the merge order sits in the chain, no
 The squares are 🟩 to 125 code lines, 🟨 to 250, 🟧 to 500 and 🟥 over 500, with tests and docs left out.
 Only repos with a PR updated in the last 7 days show, and none you hide, whose PRs are still read; in the repos you list first every author's PR is listed, elsewhere your own, and the canary-to-main ship PR stays hidden.
 Each line of the table fits in 72 columns, an emoji counted as two, so the table never wraps on the card.
-The notes keep to one line each: what is ready on your word, the merge order's PRs first in that order, the roster's ETA for each live PR not yet ready, the last ship, today's merges as links, and the legend.
+The notes keep to one line each: what is ready on your word, the merge order's PRs first in that order, the roster's ETA for each live PR not yet ready, the last ship of a repo you have not hidden, today's merges as links, and the legend.
 
 ## The fresh head check
 

@@ -15,7 +15,7 @@ Each is a `playground settings` key, set with `playground settings set <key> '<j
 | Key               | Default | Holds                                                                                                                                                |
 | ----------------- | ------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `prBoard.card`    | `""`    | The card's id. Empty, `render.ts` prints the board and edits nothing.                                                                                |
-| `prBoard.hide`    | `[]`    | Repos left off the card, as `owner/name`: their group, rows and merges; `fetch.ts` still reads their PRs.                                            |
+| `prBoard.hide`    | `[]`    | Repos left off the card, as `owner/name`: their group, rows, merges and ships; `fetch.ts` still reads their PRs.                                     |
 | `prBoard.later`   | `[]`    | PRs listed under 💤 later, as `owner/name#number`.                                                                                                   |
 | `prBoard.never`   | `[]`    | PRs listed under 🚫 do not merge, as `owner/name#number`.                                                                                            |
 | `prBoard.order`   | `[]`    | PRs in the order they should merge, as `owner/name#number`; the live ones sit together as a tree in that order.                                      |
@@ -43,7 +43,7 @@ With `prBoard.card` empty, make the card once, as the session that will keep the
 - The code and updated columns are only as wide as their widest value. Every table line is at most 72 columns, an emoji counting as 2 and a tree glyph as 1; the what column shrinks from 28, to 8 at the least, until every table line fits.
 - Only repos with a PR updated in the last 7 days, and none in `prBoard.hide`.
 - Every author's PR in `prBoard.repos` is listed, and only the gh account's own PRs elsewhere; the canary→main ship PR is hidden.
-- Lean notes: a "Ready on your word" line, its ordered rows first in that order, one short line for each live PR that is not 🟢 and has an ETA in the roster, with that ETA, the last ship, today's merges as links, and a one-line italic legend. No history, hashes or measurements.
+- Lean notes: a "Ready on your word" line, its ordered rows first in that order, one short line for each live PR that is not 🟢 and has an ETA in the roster, with that ETA, the newest ship of a repo not in `prBoard.hide`, today's merges as links, and a one-line italic legend. No history, hashes or measurements.
 
 ## 1. Refresh
 
