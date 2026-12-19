@@ -61,7 +61,7 @@ What Matters, on a PR that changes code, opens with the link to the commit that 
 ## Common questions
 
 **Why is this skill someone else's?**
-It is upstream's `pr` skill with a TL;DR, a Summary pointer and rule, a Before | After table, a What Matters block and section, an Evidence note and a Links block added; core's NOTICE and the skill's CREDITS.md name its source and its credits, and a drift test holds the file to upstream plus those blocks, so an edit beyond them fails `bun run test`.
+It is upstream's `pr` skill with a TL;DR, an order rule, a Summary pointer and rule, a Before | After table, a What Matters block and section, an Evidence note and a Links block added; core's NOTICE and the skill's CREDITS.md name its source and its credits, and a drift test holds the file to upstream plus those blocks, so an edit beyond them fails `bun run test`.
 
 **What may a review change about a body or the template?**
 Nothing in the template: it is settled by the owner, and [code-review-loop](./code-review-loop.md) scores only that a body fills it and speaks in what the owner sees.
