@@ -210,6 +210,19 @@ describe("readyOf marks the PR ready only after the read passes", () => {
     expect(readies(calls)).toEqual([])
   })
 
+  // CodeRabbit's review is optional: a rate-limited one no longer holds a PR whose threads are all resolved
+  test("every thread resolved marks it ready while CodeRabbit reads Review rate limited", async () => {
+    const { calls, run } = stub(ok(answer({ rabbit: "Review rate limited" })))
+    expect(await readyOf(run, REPO, 5)).toBeNull()
+    expect(readies(calls)).toEqual([["pr", "ready", "5", "-R", REPO]])
+  })
+
+  test("an open CodeRabbit thread still refuses after its review completed", async () => {
+    const { calls, run } = stub(ok(answer({ resolved: [true, false] })))
+    expect(await readyOf(run, REPO, 5)).toContain("1 review thread is open")
+    expect(readies(calls)).toEqual([])
+  })
+
   test("every thread resolved and Review completed marks it ready", async () => {
     const { calls, run } = stub(ok(answer()))
     expect(await readyOf(run, REPO, 5)).toBeNull()
