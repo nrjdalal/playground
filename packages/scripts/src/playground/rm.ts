@@ -176,7 +176,11 @@ export type RmDeps = {
   mergedHead: (path: string, url: string) => string | null
   notify: (text: string) => void
   // The one ssh to a peer: one command it runs on the named peer, or why the peer cannot be reached.
-  peer?: (machine: string, command: string) => Promise<{ code: number; out: string }>
+  peer?: (
+    machine: string,
+    command: string,
+    stdin?: string,
+  ) => Promise<{ code: number; out: string }>
   places: () => string[]
   prState: (path: string, pr?: string) => Promise<PrRead>
   procs: () => Proc[] | null

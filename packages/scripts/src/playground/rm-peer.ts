@@ -8,6 +8,7 @@ import { dropPaths, readRecord } from "../machine-record/record"
 import { mainCheckout } from "../main-checkout"
 import { CARD_ID } from "../ops-tick/unused-card"
 import { sessionName } from "../trash"
+import type { RmDeps } from "./rm"
 import { removeSet, shardSet } from "./shards"
 
 // The far end of an approved removal on a peer's own machine, run from there by the ssh `peerArgv` shapes: <path> <bytes> <card>, a path on the record or under a recorded folder at the card's exact size, re-checked here before the same deleteWeights drops it.
@@ -78,6 +79,15 @@ export async function runRmPeer(words: string[], deps: RmPeerDeps): Promise<numb
   const dropped = await dropPaths(deps.data, set).catch(() => [])
   console.log(dropped.length ? `${logged}; its machine record entries are dropped` : logged)
   return 0
+}
+
+export async function runRmPeerWorktree(
+  words: string[],
+  roster: string,
+  deps: RmDeps,
+): Promise<number> {
+  console.error(`playground: ${RM_PEER_USAGE} ${words.length} ${roster.length} ${deps.data}`)
+  return 2
 }
 
 if (import.meta.main) {
