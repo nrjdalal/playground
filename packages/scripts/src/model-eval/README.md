@@ -1,0 +1,76 @@
+# model-eval
+
+`bun run model-eval` runs the standing eval suites against one served local model and adds its row to a private results table.
+Every model gets the same box, the same config file and the same sets, and a noisy run is thrown out and rerun, so two rows compare.
+
+```
+bun run model-eval http://127.0.0.1:<port> --as <name> [--suite speed,tools] [--config v<N>] [--set <suite>@v<N>]...
+```
+
+- `<endpoint>`: the model's vLLM server on loopback, on the box the config names (`box`, its hostname); any other box is refused.
+- `--as`: the model's folder name under `~/models`, which names its runs.
+- `--suite`: `speed`, `tools` or both (the default). Lessons and replay come in later slices.
+- `--config` and `--set`: pin a version; without one, the latest is used (ADR 0015).
+
+It is done when it prints `<name>'s row is in .../results.md`; a busy box or a refused server prints why, writes no row and exits 1.
+
+## The data folder
+
+Everything the runner reads and writes lives in `~/models/evals/` on the box (`MODEL_EVALS_DIR` moves it), never in git:
+
+| Path                       | Holds                                                                                                                                                               |
+| -------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `config/runner/v<N>.json`  | every run condition, the `RunnerConfig` type in `versions.ts`                                                                                                       |
+| `sets/<suite>/v<N>/`       | the set's files and a `manifest.json`, `{"files": {"<name>": "<sha256>"}}`; a file that differs from its sha256, or one the manifest does not list, refuses the set |
+| `runs/<name>/<UTC stamp>/` | each call's raw result and the run's `row.json`                                                                                                                     |
+| `runs/<name>/gate.json`    | MemAvailable after the model's last clean run, which the next gate compares to                                                                                      |
+| `results.md`               | the table, one row per run                                                                                                                                          |
+
+A change to a set, its grader or the config is a new version folder beside the old one, and Ornith-35B reruns on it before any row compares.
+
+The sets' files:
+
+- `speed`: `decode-2k-r0.jsonl` to `decode-2k-r<runs>.jsonl` (`vllm bench serve`'s custom dataset, `{"prompt", "output_tokens"}` lines; r0 is the warm-up), and `book.txt`, the long-context cells' text, served to llama-benchy on loopback.
+- `tools`: `tools.json`, the tool schemas in the chat completions shape (`{name, description, parameters}`), and `items.jsonl`, one `ToolItem` (`tools.ts`) a line.
+
+## Before it runs
+
+The runner reads the server's container, the one publishing the endpoint's port, with `docker inspect`, and refuses it when a flag in the config's `server` differs from the container's args, naming each, or when its image is not the `@sha256` digest `engine.image` pins.
+The speed suite also refuses a `llamaBenchy.bin` whose `--version` does not name `llamaBenchy.commit`.
+The row's engine record comes from the same read: vLLM's `/version`, the image digest, the chat template's sha256 (from `--chat-template` through its mount), the tool and reasoning parsers, the draft method and its token count, and the model's repo and revision (from the HF cache's `refs/main`).
+
+The box needs the pinned vLLM image (`engine.image`) pulled, llama-benchy at `llamaBenchy.commit` on `PATH` as `llamaBenchy.bin`, `nvidia-smi`, and `systemctl --user` for the `ci-*` units.
+
+## Gates and throw-outs
+
+- **Gate**, before every run and after it: load5 at most `gate.load5Max`, no `ci-*` unit active, the engine's running and waiting both 0, no GPU compute process but the server container's, and MemAvailable within `gate.memSlackPct`% of the last clean run. A shut gate rechecks every `gate.recheckMinutes` for up to `gate.waitMinutes`, then the run stops.
+- **Sampler**: every 1 s during a run, load1, MemAvailable, the engine's running and waiting, and the GPU's clock, temperature and clocks event reasons.
+- **Throw-out**: a failed or timed-out request, more running than the run's own concurrency (a foreign request), load1 over `throwOut.loadBench` + `throwOut.loadOver` for `throwOut.loadSeconds` samples in a row (skipped while `loadBench` is null), a clocks event reason inside `throwOut.throttleMask`, or a failed post-run gate.
+- **Retries**: a thrown-out run reruns; a cell thrown out more than `retries` times is flagged `unstable` and has no figures, and a row with more than `noisyAbove` throw-outs is flagged `noisy`.
+
+## The suites
+
+**speed**: each `speed.cells` cell `(c, n)` runs the pinned image's `vllm bench serve` on real-text prompts, one warm-up (r0) and `speed.runs` measured runs, repeat r on `decode-2k-r<r>.jsonl`.
+The cells share those files, so each call sends a `cache_salt` of its own (the run, cell, repeat and attempt), and no request meets a prefix an earlier call cached.
+It passes `--no-oversample`, so a file shorter than the cell's n sends fewer prompts, which count as failed and throw the run out, in place of repeats that would hit the cache.
+Figures: 1-stream tok/s (1000 / median TPOT), output tok/s, TTFT p50 and p99.
+Then llama-benchy, cold (`--no-cache`) and cached (`--enable-prefix-caching`), `speed.runs` calls of one run each at every `speed.depths` depth, with `speed.pp` new tokens and `speed.tg` out. Figures per depth: prefill tok/s, decode tok/s and TTFT.
+Each speed call also prints `draft accept %`, the draft model's accepted over drafted tokens from `/metrics` before and after it, when the server runs a draft.
+Neither speed call sends a sampling field, so the server's pin (`--generation-config vllm --override-generation-config`, in the config's `server`) sets sampling for every model, as it does for Claude Code, which sends none either.
+Each figure prints its median, min, max and spread, (max - min) / median.
+
+**tools**: every item runs `tools.passes` times, `tools.concurrency` at once, through `/v1/chat/completions` with no sampling field, so the server's pinned sampling applies. Each is graded by BFCL's AST rules in `tools.ts`:
+
+| Outcome                    | When                                                                                                                                                       |
+| -------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `pass`                     | the expected calls, in any order, all or nothing; or no call for `irrelevance` and `missing_param`                                                         |
+| `malformed`                | arguments that are not a JSON object, a call left as markup in the text, an unknown tool, a missing required argument, an unknown argument or a wrong type |
+| `wrong_tool`, `wrong_args` | a schema-valid call to another tool, or with values outside the expected ones                                                                              |
+| `no_call`, `called`        | no call where one was expected; a call where the model should have answered or asked                                                                       |
+| `loop`                     | the same or a similar call (strings trimmed, lowercased, spaces collapsed) 3 times in a row                                                                |
+| `force_stop`               | a `multi_turn` item still calling after `tools.maxSteps` turns                                                                                             |
+| `wrong_state`              | a `multi_turn` item whose files differ from its `final`                                                                                                    |
+
+A `multi_turn` item runs on its own `files`: Read, Edit and Write answer as Claude Code's do (an Edit before a Read is refused), and any other tool answers from the item's recorded `outputs`. It passes when its files match `final` and the expected calls appear in order on its path.
+An endpoint failure reruns the item up to `retries` times and then counts as `infra`, apart from the model's own outcomes.
+The row prints each outcome's count, pass@1 with its Wilson 95% interval, and pass^3, the share of items that passed every pass.
