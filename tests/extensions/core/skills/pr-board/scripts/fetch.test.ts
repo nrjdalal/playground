@@ -159,3 +159,11 @@ test("rowOf reads CodeRabbit's newest status text at the head, or null with none
   expect(rowOf(node(commit({ context: null })), "me").rabbit).toBeNull()
   expect(rowOf(node(commit(null)), "me").rabbit).toBeNull()
 })
+
+test("fetch reads no prBoard.hide, so a hidden repo's PRs still land in board.json", async () => {
+  const fetch = new URL(
+    "../../../../../../extensions/core/skills/pr-board/scripts/fetch.ts",
+    import.meta.url,
+  )
+  expect(await Bun.file(fetch).text()).not.toContain("prBoard.hide")
+})

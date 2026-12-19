@@ -9245,21 +9245,37 @@ async function examineReading(cmd, parsed, env, visit, builtins) {
     if (builtins)
       verdict = await visit(cmd, parsed, here);
   } else if (SHELLS.has(name))
-    verdict = (here.visitShells ? await visit(cmd, parsed, here) : undefined) ?? await nested(cmd, env, () => shell(name, args, cmd, here, visit, builtins, parsed.xargs));
+    verdict = (here.visitShells ? await visit(cmd, parsed, here) : undefined) ?? await nested(cmd, env, () => withOwn(local, here, () => shell(name, args, cmd, here, visit, builtins, parsed.xargs)));
   else if ((name === "source" || name === ".") && (args[0]?.procs || stdinPath(args[0]?.value ?? "", here))) {
     const scripts = await scriptOf(args[0], cmd, here);
     verdict = scripts[0].unknown ? await visit(cmd, parsed, here) : undefined;
     for (const script of verdict ? [] : scripts) {
-      verdict = await nested(cmd, env, () => run2(again(lexScript(known(script), env), cmd, parsed), here, visit, builtins));
+      verdict = await nested(cmd, env, () => withOwn(local, here, () => run2(again(lexScript(known(script), env), cmd, parsed), here, visit, builtins)));
       if (verdict)
         break;
     }
   } else if (name === "eval") {
-    verdict = (args.some(unreadWord) ? await visit(cmd, parsed, here) : undefined) ?? await nested(cmd, env, () => run2(again(lexScript(evalText(args), env), cmd, parsed), here, visit, builtins));
+    verdict = (args.some(unreadWord) ? await visit(cmd, parsed, here) : undefined) ?? await nested(cmd, env, () => withOwn(local, here, () => run2(again(lexScript(evalText(args), env), cmd, parsed), here, visit, builtins)));
   } else
     verdict = await visit(cmd, parsed, here);
   await record2(cmd, name, args, here);
   return verdict;
+}
+async function withOwn(own, env, body) {
+  if (!own.size)
+    return body();
+  const before = new Map([...own.keys()].map((key) => [key, env.vars.get(key)]));
+  for (const [key, value] of own)
+    setVar(env.vars, key, value);
+  try {
+    return await body();
+  } finally {
+    for (const [key, value] of before)
+      if (value === undefined)
+        env.vars.delete(key);
+      else
+        env.vars.set(key, value);
+  }
 }
 var evalText = (args) => (args[0]?.value === "--" ? args.slice(1) : args).map((a) => a.value).join(" ");
 function again(lexed, cmd, parsed) {
@@ -10722,6 +10738,11 @@ var prBoardSettings = defineSettings({
     description: "The Inbox card the pr-board skill edits in place with the board; empty, its render prints the board and edits nothing.",
     schema: union([literal(""), uuid2()])
   },
+  "prBoard.hide": {
+    default: [],
+    description: "Repos as owner/name whose group, rows and merges the board's card leaves out; the fetch still reads and tracks their PRs.",
+    schema: array(repo2)
+  },
   "prBoard.later": {
     default: [],
     description: "PRs the board lists under later with \uD83D\uDCA4, as owner/name#number, out of the ready line and the ETA lines.",
@@ -11340,6 +11361,7 @@ var MUTATIONS = new Set([
 ]);
 var ADD_ROUTE = "To allow it, a PR adds its line to that list, and the line goes to your lead as a gated line for the dispatcher's ruling.";
 var XARGS_WORD_FIX = "xargs may add words past the call, such as -X DELETE with fields, so its method is one the hook cannot read. Put the replace string inside the endpoint, as xargs -I{} gh api repos/<owner>/<repo>/pulls/{}, where it adds no word, or call gh api once per line in a shell loop, as while read n; do gh api repos/<owner>/<repo>/pulls/$n; done < list.";
+var CONTENTS_FIX = "Commit to that repository only from a local clone, committed and signed as the owner there, and push it with git push.";
 var METHOD_FIX = "Type the method as a word of its own, as -X POST, and the list judges it.";
 var RUNNERS2 = new Set(["op", "uv"]);
 var NAMERS = new Set(["egrep", "fgrep", "grep", "wc"]);
@@ -11770,6 +11792,8 @@ async function judgeApi(rest, cmd, parsed, env, factory, settled, fed, inputsJud
     if (/^repositories\//i.test(at))
       return `no-protected-push hook refuses this gh api ${call}: repositories/<id>/ names a repository by its id, which the hook cannot place, so it may write main or canary of ${place}. Spell it as repos/<owner>/<repo>/.`;
     const m = REPO_PATH.exec(at);
+    if (m && !mayHit(m) && /^contents\/./i.test(m[3] ?? ""))
+      return `no-protected-push hook refuses this gh api ${methodUnread ? "call, whose method it cannot read," : call}: it commits to ${m[1]}/${m[2]} through GitHub's contents API, which writes the commit under the token account's email and signs it with no key of the owner's. ${CONTENTS_FIX}`;
     if (!mayHit(m))
       continue;
     const tail = m[3] ?? "";

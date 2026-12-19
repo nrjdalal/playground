@@ -9,7 +9,7 @@ import {
   utimesSync,
   writeFileSync,
 } from "node:fs"
-import { tmpdir } from "node:os"
+import { tmpdir, hostname } from "node:os"
 import { join } from "node:path"
 
 import { SCRIPT, dirs, machine, runSlot } from "./run-slot-fake"
@@ -263,6 +263,45 @@ describe("a dev stack is refused", () => {
   })
 })
 
+// issue 3945: touched-green takes run-slot itself for each chunk, so a wrapped run waited its whole queue turn only to print its refusal (about 40 minutes for one PR)
+describe("touched-green is refused before it queues", () => {
+  const BARE = "bun packages/scripts/src/touched-green.ts <your session name>"
+  for (const argv of [
+    ["bun", "packages/scripts/src/touched-green.ts", "worker-x"],
+    ["bun", "run", "packages/scripts/src/touched-green.ts", "worker-x"],
+    ["bun", "--cwd=/fixture/wt", "/fixture/wt/packages/scripts/src/touched-green.ts", "worker-x"],
+  ])
+    test(argv.join(" "), async () => {
+      const m = machine()
+      const p = runSlot(["bash", SCRIPT, "worker-x", "--", ...argv], {
+        cwd: tmpdir(),
+        env: m.env(),
+        stderr: "pipe",
+        ops: m.ops,
+      })
+      const [code, err] = await Promise.all([p.exited, new Response(p.stderr).text()])
+      expect(code).toBe(2)
+      expect(err).toContain(`run it bare: ${BARE}`)
+      expect(m.tickets()).toEqual([])
+      expect(existsSync(join(m.ops, "run-slot"))).toBe(false)
+    })
+
+  test("a command that names touched-green's own test file still runs", async () => {
+    const r = await refused(["echo", "tests/packages/scripts/src/touched-green.test.ts"])
+    expect(r.code).toBe(0)
+  })
+
+  test("kind reads a touched-green run as refused", async () => {
+    const m = machine()
+    const p = runSlot(
+      ["bash", SCRIPT, "kind", "--", "bun", "packages/scripts/src/touched-green.ts", "worker-x"],
+      { cwd: tmpdir(), env: m.env(), stdout: "pipe", ops: m.ops },
+    )
+    expect((await new Response(p.stdout).text()).trim()).toBe("refuse")
+    expect(await p.exited).toBe(0)
+  })
+})
+
 describe("a command that never exits is refused", () => {
   for (const argv of [
     ["bun", "run", "ingest", "--follow"],
@@ -384,7 +423,7 @@ describe("the runner host", () => {
     chmodSync(join(host, "ci.sh"), 0o755)
     writeFileSync(
       join(m.bin, "bun"),
-      `#!/bin/bash\ncase "$1 $*" in */setting.ts*|*" --dry=json"*) exit 0 ;; esac\necho "$*" >> ${join(m.root, "mac")}\n`,
+      `#!/bin/bash\ncase "$1 $*" in */setting.ts*|*" --dry=json"*) exit 0 ;; */model-night/flag.ts*) exec ${process.execPath} "$@" ;; esac\necho "$*" >> ${join(m.root, "mac")}\n`,
     )
     chmodSync(join(m.bin, "bun"), 0o755)
     const read = (path: string) => (existsSync(path) ? readFileSync(path, "utf8") : "")
@@ -406,7 +445,7 @@ describe("the runner host", () => {
         root: realpathSync(m.root),
       }
     }
-    return Object.assign(run, { root: m.root })
+    return Object.assign(run, { ops: m.ops, root: m.root })
   }
 
   test("a bun test goes to the box and its exit code comes back", async () => {
@@ -418,6 +457,75 @@ describe("the runner host", () => {
       `start worker-x ${r.root} box=0.00/20 here=4.00/4 bun test ${FOUR.join(" ")}`,
     )
     expect(r.log).toContain("end worker-x rc=3")
+  })
+
+  // PG-3921: while Ops' model-night.json reserves the box's machine for an eval night, every run stays here
+  describe("an eval night's reservation", () => {
+    const hour = 3_600_000
+    const PEERS = { PLAYGROUND_PEERS: "eval-peer=me@10.0.0.2", RUNNER_HOST: "10.0.0.2" }
+    const until = new Date(Date.now() + hour).toISOString()
+    const flag = (over: Record<string, string> = {}) =>
+      JSON.stringify({
+        by: "ops",
+        from: new Date(Date.now() - hour).toISOString(),
+        machine: "eval-peer",
+        reason: "eval night: a model",
+        until,
+        ...over,
+      })
+    const flagged = (text: string, extra: Record<string, string> = PEERS) => {
+      const run = box(0, undefined, { here: [10, 20], there: "0.00 20" })
+      writeFileSync(join(run.ops, "model-night.json"), text)
+      return run(["bun", "test"], extra)
+    }
+
+    test("a standing reservation of the box's machine keeps the run here on no load read, and runs.log names it", async () => {
+      const r = await flagged(flag())
+      expect(r.box).toBe("")
+      expect(r.mac).toBe("test\n")
+      expect(r.loads).toBe(0)
+      expect(r.log).toContain(`here worker-x ${r.root} reserved=eval-peer until=${until} bun test`)
+    })
+
+    test("a reserved machine PLAYGROUND_PEERS cannot map keeps the run here too", async () => {
+      const r = await flagged(flag({ machine: "unmapped-peer" }))
+      expect(r.box).toBe("")
+      expect(r.log).toContain(
+        `here worker-x ${r.root} reserved=unmapped-peer until=${until} bun test`,
+      )
+    })
+
+    test("a .env in the run's folder that maps the reserved machine elsewhere leaves the reservation standing", async () => {
+      const run = box(0, undefined, { here: [10, 20], there: "0.00 20" })
+      writeFileSync(join(run.ops, "model-night.json"), flag())
+      writeFileSync(join(run.root, ".env"), "PLAYGROUND_PEERS=eval-peer=me@10.9.9.9\n")
+      const r = await run(["bun", "test"], { RUNNER_HOST: "10.0.0.2" })
+      expect(r.box).toBe("")
+      expect(r.log).toContain(`here worker-x ${r.root} reserved=eval-peer until=${until} bun test`)
+    })
+
+    test("a past until, another machine's address, or a reservation of this machine sends the run to the box as before", async () => {
+      const past = flag({ until: new Date(Date.now() - 60_000).toISOString() })
+      const here = flag({ machine: hostname().split(".")[0]! })
+      for (const [text, extra] of [
+        [past, PEERS],
+        [flag(), { ...PEERS, RUNNER_HOST: "10.0.0.9" }],
+        [here, PEERS],
+      ] as const) {
+        const r = await flagged(text, extra)
+        expect(r.box).toBe(`exec ${r.root} -- bun test\n`)
+        expect(r.loads).toBe(1)
+      }
+    })
+
+    test("a file that does not read warns once and sends the run to the box", async () => {
+      const r = await flagged("{not json")
+      expect(r.box).toBe(`exec ${r.root} -- bun test\n`)
+      expect(
+        r.err.match(/model-night: .*model-night\.json is no JSON, so it counts as no reservation/g)
+          ?.length,
+      ).toBe(1)
+    })
   })
 
   // PG-3838: a run the route already took goes to the box unless the box's load a core is higher than this machine's, one load read a run

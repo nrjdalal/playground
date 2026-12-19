@@ -1037,14 +1037,28 @@ describe("a session with a manager asks it by SendMessage, never by an AskUserQu
     async (name) => refused(await picker({}, name)),
   )
 
-  test.each(["dispatcher", "lead", "manager"])(
-    "allowed: a %s by its PLAYGROUND_ROLE",
-    async (role) => expect(await picker({ PLAYGROUND_ROLE: role })).toBeUndefined(),
+  // The dispatcher has no manager, but no one may be at its pane either, so its picker stalls it until a key is pressed.
+  const sentToInbox = (reason: string | undefined) => {
+    expect(reason).toContain("AskUserQuestion")
+    expect(reason).toContain("dispatcher")
+    expect(reason).toContain("playground ask new")
+    expect(reason).toContain("#iN")
+  }
+
+  test("refused: the dispatcher by its PLAYGROUND_ROLE, sent to the Inbox", async () =>
+    sentToInbox(await picker({ PLAYGROUND_ROLE: "dispatcher" })))
+
+  test("refused: the dispatcher and the second dispatcher by their session names, and by the roster's dispatcher kind", async () => {
+    for (const name of [OLD.dispatcher, `${OLD.dispatcher}-2`, "seat-k8w2rd"])
+      sentToInbox(await picker({}, name))
+  })
+
+  test.each(["lead", "manager"])("allowed: a %s by its PLAYGROUND_ROLE", async (role) =>
+    expect(await picker({ PLAYGROUND_ROLE: role })).toBeUndefined(),
   )
 
-  test("allowed: the dispatcher and a lead by their session names", async () => {
-    for (const name of [OLD.dispatcher, "x7mh4d-builder"])
-      expect(await picker({}, name)).toBeUndefined()
+  test("allowed: a lead by its session name", async () => {
+    expect(await picker({}, "x7mh4d-builder")).toBeUndefined()
   })
 
   test("allowed: a session with no role and no roster name, as the owner's own", async () => {
@@ -1055,6 +1069,12 @@ describe("a session with a manager asks it by SendMessage, never by an AskUserQu
   test("allowed: the hosted session, a probe by role the Agent SDK starts", async () => {
     expect(
       await picker({ CLAUDE_CODE_ENTRYPOINT: "sdk-ts", PLAYGROUND_ROLE: "probe" }),
+    ).toBeUndefined()
+  })
+
+  test("allowed: the hosted session's pass comes before the dispatcher's refusal", async () => {
+    expect(
+      await picker({ CLAUDE_CODE_ENTRYPOINT: "sdk-ts", PLAYGROUND_ROLE: "dispatcher" }),
     ).toBeUndefined()
   })
 
@@ -1071,6 +1091,17 @@ describe("a session with a manager asks it by SendMessage, never by an AskUserQu
     })
     expect(await run.exited).toBe(2)
     refused(await new Response(run.stderr).text())
+  })
+
+  test("run as Claude Code runs it, the dispatcher's picker is refused with exit 2 and the reason", async () => {
+    const run = Bun.spawn(["bun", "--no-env-file", script], {
+      env: { ...process.env, CLAUDE_CODE_ENTRYPOINT: "cli", PLAYGROUND_ROLE: "dispatcher" },
+      stderr: "pipe",
+      stdin: new Blob([call()]),
+      stdout: "pipe",
+    })
+    expect(await run.exited).toBe(2)
+    sentToInbox(await new Response(run.stderr).text())
   })
 })
 

@@ -13,6 +13,7 @@ export type Guard =
   | "no-kill-by-name"
   | "no-linear-ticket"
   | "no-main-checkout"
+  | "no-ours-merge"
   | "no-outside-pr-code"
   | "no-playground-leak"
   | "no-protected-push"
