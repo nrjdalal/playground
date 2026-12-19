@@ -17733,23 +17733,85 @@ async function check13(raw, environment = process.env) {
 }
 
 // scripts/hooks/no-keepalive-watcher.ts
-var WATCHER = /(?<![\w-])alerts-wait(?![\w-])/;
-var LOOP = /(?<![\w-])(for|while|until)(?![\w-])/;
-var PERSIST = /(?<![\w-])(nohup|setsid|disown|tmux|screen|cron|crontab|systemd-run|watch)(?![\w-])/;
-var BACKGROUND = /(?<![&<>|])&(?![&>])/;
-async function check14(raw) {
+var DETACHERS = new Set(["crontab", "screen", "systemd-run", "tmux", "watch"]);
+var SHELLS2 = new Set(["bash", "dash", "ksh", "sh", "zsh"]);
+var WRAPPERS2 = new Set(["nohup", "setsid"]);
+var CRON_TIME = /^\s*(?:@\w+|(?:\S+\s+){5})/;
+var DEPTH = 4;
+var REASON = `no-keepalive-watcher hook refuses to launch a reachability watcher (playground alerts-wait) as a persistent process: a for, while or until loop, a background &, nohup or setsid, or a crontab, screen, systemd-run, tmux or watch detach makes the watcher never exit, so the harness never wakes the session and the owner's message waits instead of reaching you. It is a one-shot: it blocks until the next line addressed to its name, prints it and exits, and the harness wakes the session on exit. Run it plain, or let the harness run it in the background, and start a fresh one each time it fires.`;
+var base = (word) => word.slice(word.lastIndexOf("/") + 1);
+var direct = (name, args) => base(name) === "playground" && args[0]?.value === "alerts-wait" || args.some((a, k) => /(?:^|\/)playground\/cli\.ts$/.test(a.value) && args[k + 1]?.value === "alerts-wait");
+async function walk2(command, environment, cwd) {
+  const env = {
+    cwd,
+    files: new Map,
+    known: knownVariables(command, environment, cwd),
+    process: environment,
+    vars: new Map,
+    visitShells: true
+  };
+  const seen = [];
+  await run2(lex(command, env.known), env, async (cmd, parsed) => {
+    seen.push({ cmd, parsed });
+    return;
+  });
+  return seen;
+}
+async function runsWatcher({ cmd, parsed }, environment, depth) {
+  if (direct(parsed.name, parsed.args))
+    return true;
+  if (depth >= DEPTH)
+    return false;
+  const { args, name } = parsed;
+  const texts = [];
+  if (SHELLS2.has(base(name))) {
+    const flag = args.findIndex((a) => /^-[a-z]*c[a-z]*$/.test(a.value));
+    if (flag !== -1 && args[flag + 1])
+      texts.push(args[flag + 1].value);
+  }
+  if (DETACHERS.has(base(name))) {
+    if (args.some((a, k) => direct(a.value, args.slice(k + 1))))
+      return true;
+    texts.push(args.map((a) => a.value).join(" "), ...args.map((a) => a.value));
+    if (cmd.stdin)
+      texts.push(...cmd.stdin.words.slice(1).map((w) => w.value.replace(CRON_TIME, "")));
+  }
+  for (const text of texts)
+    for (const inner of await walk2(text, environment))
+      if (await runsWatcher(inner, environment, depth + 1))
+        return true;
+  return false;
+}
+function persistent({ cmd, parsed }, next, piped) {
+  if (cmd.repeated || DETACHERS.has(base(parsed.name)))
+    return true;
+  const program = cmd.words.findIndex((w) => w === parsed.first);
+  if (cmd.words.slice(0, Math.max(program, 0)).some((w) => WRAPPERS2.has(base(w.value))))
+    return true;
+  return cmd.detached === true && !cmd.stdin && !piped.has(cmd) || next?.cmd.follows === "&";
+}
+async function check14(raw, environment = process.env) {
+  let command;
+  let cwd;
   try {
-    const { tool_input: toolInput, tool_name: tool } = JSON.parse(raw);
-    if (tool !== "Bash" || typeof toolInput?.command !== "string")
+    const payload = JSON.parse(raw);
+    if (payload.tool_name !== "Bash" || typeof payload.tool_input?.command !== "string")
       return;
-    const text = toolInput.command;
-    if (!WATCHER.test(text))
-      return;
-    if (!(LOOP.test(text) || PERSIST.test(text) || BACKGROUND.test(text)))
-      return;
-    return `no-keepalive-watcher hook refuses to launch a reachability watcher (playground alerts-wait) as a persistent process: a for, while or until loop, a background &, or a nohup, setsid, disown, tmux, screen, cron, crontab, systemd-run or watch wrapper makes the watcher never exit, so the harness never wakes the session and the owner's message waits instead of reaching you. It is a one-shot: it blocks until the next line addressed to its name, prints it and exits, and the harness wakes the session on exit. Run it plain, or let the harness run it in the background, and start a fresh one each time it fires. A call that only names both words in its text, such as a commit message or a PR body, passes written through a file: git commit -F <file>, gh pr create --body-file <file>.`;
+    command = payload.tool_input.command;
+    cwd = typeof payload.cwd === "string" ? payload.cwd : undefined;
   } catch {
     return "no-keepalive-watcher hook cannot read this call's hook input, so it refuses it rather than let a looped or detached playground alerts-wait through; run the call again, and tell your lead if the refusal repeats.";
+  }
+  if (!command.includes("alerts-wait"))
+    return;
+  try {
+    const seen = await walk2(command, environment, cwd);
+    const piped = new Set(seen.flatMap(({ cmd }) => cmd.stdin ? [cmd.stdin] : []));
+    for (const [k, s] of seen.entries())
+      if (persistent(s, seen[k + 1], piped) && await runsWatcher(s, environment, 0))
+        return REASON;
+  } catch (error) {
+    return `no-keepalive-watcher hook could not read this call (${error}), which names playground alerts-wait, so it refuses it. Split it into plain commands and run them again.`;
   }
 }
 if (false) {}
@@ -19289,7 +19351,7 @@ var TAKES3 = {
   pull: new Set(["--cleanup", "--file", "--strategy", "--strategy-option", "--upload-pack"])
 };
 var COMMIT_SHORT = new Set(["C", "F", "c", "m", "t"]);
-function walk2(sub, args) {
+function walk3(sub, args) {
   let off;
   let unread;
   const commit = sub === "commit";
@@ -19461,7 +19523,7 @@ async function readGit(args, env, depth, ctx, cluster, skip) {
   const switched = `no-ours-merge hook refuses git ${sub.value} with ${skip} in its environment, which can skip its hooks. ${WITHOUT}`;
   if (!VERIFIED.has(sub.value))
     return skip && HOOKED.has(sub.value) ? switched : undefined;
-  const { off, unread } = walk2(sub.value, rest);
+  const { off, unread } = walk3(sub.value, rest);
   if (unread)
     return `no-ours-merge hook refuses git ${sub.value} with a brace list it cannot expand (${visible(unread.source ?? unread.value)}), which may spell --no-verify${SUBS.has(sub.value) ? " or ours" : ""}: write the words out. ${SUBS.has(sub.value) ? `${INSTEAD3} ` : ""}${AGAIN}`;
   if (off && sub.value === "commit" && depth === 0) {
@@ -22957,7 +23019,7 @@ var GUARDS = [
   { factory: false, name: "no-headed-browser", run: (raw, env) => check12(raw, env) },
   { factory: false, name: "no-headless-login", run: (raw, env) => check10(raw, env) },
   { factory: true, name: "no-hidden-program", run: (raw, env) => check13(raw, env) },
-  { factory: true, name: "no-keepalive-watcher", run: (raw) => check14(raw) },
+  { factory: true, name: "no-keepalive-watcher", run: (raw, env) => check14(raw, env) },
   { factory: true, name: "no-kill-by-name", run: (raw) => check15(raw) },
   { factory: false, name: "no-linear-ticket", run: (raw, env) => check16(raw, env) },
   { factory: true, name: "no-live-sign-in", run: (raw, env) => check17(raw, env) },
