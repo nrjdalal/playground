@@ -5,7 +5,7 @@ Reference for a tester driving a ZeroStarter PR: how its stack starts on 127.0.0
 
 ## Start
 
-- Start each app as a background task of its own, through portless with a state folder of your own: `PORTLESS_HTTPS=0 PORTLESS_PORT=<port> PORTLESS_SYNC_HOSTS=0 PORTLESS_STATE_DIR=<state-dir>` on both lines, `<state-dir>` a folder in your scratch.
+- Start each app as a background task of its own, through portless with a state folder of your own: `PORTLESS_HTTPS=0 PORTLESS_PORT=<port> PORTLESS_SYNC_HOSTS=0 PORTLESS_STATE_DIR=<state-dir>` on both lines, `<state-dir>` the 700 folder `mktemp -d` makes under `$TMPDIR`, since portless refuses a state folder under `~/.playground`, whose 775 folders other users can replace.
 - Pick `<port>` free by `lsof -nP -iTCP:<port> -sTCP:LISTEN`, never 3000 or 4000, since those are the apps' default ports, which another stack may hold.
 - Start the API and the web by `new-tester.md`'s lines, since the root `bun run dev` binds both apps on `*`: turbo's strict env mode drops `BUN_OPTIONS`, and `next dev` ignores portless's `HOST`.
 - Write `BUN_OPTIONS=--preload=<path>` in the `=` form, since the spaced form makes `bun run` print its usage and exit; `bun test` takes `--preload <path>` as its own flag.
@@ -15,7 +15,7 @@ Reference for a tester driving a ZeroStarter PR: how its stack starts on 127.0.0
 
 ## Check
 
-- Run `bun <main checkout>/packages/scripts/src/loopback-check.ts --state-dir <state-dir>` before every drive and after every restart, adding `--pid <n>` for an app started outside portless.
+- Run `bun <main checkout>/packages/scripts/src/loopback-check.ts --state-dir <state-dir>` before every drive and after every restart, adding `--pid <n>` for an app started outside portless; on Linux it reads `ss -ltnp` when `lsof` prints nothing for the stack's pids.
 - It prints the state folder it read and each listener of the stack's own processes, and signals none of them.
 - Exit 0: drive. Exit 1: stop the drive, and restart the named app on 127.0.0.1 until the check passes. Exit 2: the stack is not up.
 
