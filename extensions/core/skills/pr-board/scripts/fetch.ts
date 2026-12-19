@@ -11,6 +11,7 @@ export type Row = {
   lastUrl: string
   merge: string
   n: number
+  red: string[]
   repo: string
   rollup: string | null
   scored: boolean
@@ -39,7 +40,7 @@ const PRS = `query($q: String!, $endCursor: String) {
       repository { nameWithOwner gitattributes: object(expression: "HEAD:.gitattributes") { ... on Blob { text } } }
       files(first: 100) { pageInfo { hasNextPage } nodes { path additions deletions } }
       comments(last: 50) { nodes { author { login } body createdAt url } }
-      commits(last: 1) { nodes { commit { oid committedDate messageHeadline statusCheckRollup { state } } } }
+      commits(last: 1) { nodes { commit { oid committedDate messageHeadline statusCheckRollup { state contexts(first: 100) { nodes { ... on CheckRun { name conclusion } ... on StatusContext { context state } } } } } } }
       reviewThreads(first: 100) { nodes { isResolved } }
     } }
   }
@@ -155,6 +156,9 @@ export const rowOf = (
     lastUrl,
     merge: node.mergeStateStatus ?? "",
     n: node.number,
+    red: (commit?.statusCheckRollup?.contexts?.nodes ?? [])
+      .filter((c: Json) => !["NEUTRAL", "SKIPPED", "SUCCESS"].includes(c.state ?? c.conclusion))
+      .map((c: Json) => c.name ?? c.context),
     repo,
     rollup: commit?.statusCheckRollup?.state ?? null,
     scored: atHead(review) && review.pass,
