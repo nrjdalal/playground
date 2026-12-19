@@ -12,7 +12,7 @@ A version print, a `--help` or a run from the build folder proves the build, not
 
 1. **Prove before you propose.** Before you propose a change to trust or a setting, read the code that judges it first: for portless's CA that is `api/hono/src/lib/dev/ca-trust.ts`, whose notes record what each browser counts.
    Then read every store the change touches: `certutil -L -d sql:$HOME/.pki/nssdb`, the browser's policy folders and the system store.
-   Then make the change in a throwaway profile and load the real page (`https://playground.localhost:1355`).
+   Then make the change in a throwaway profile and load the real page (`https://playground.localhost`, or `https://playground.localhost:1355` while portless serves on its fallback port).
    Propose only what that test showed, and name the test in the proposal.
    Done when the proposal cites the code's note, each store's measured state and the profile test's result.
 2. **AppArmor first.** On an Ubuntu machine, read `sysctl kernel.apparmor_restrict_unprivileged_userns` and list `/etc/apparmor.d/`.
