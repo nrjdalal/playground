@@ -381,6 +381,80 @@ describe("a commit, merge, pull or push with the hook manager's switch in its en
   })
 })
 
+describe("a git config call that saves core.hooksPath is refused", () => {
+  test.each([
+    ["the plain form", "git config core.hooksPath /dev/null"],
+    ["--local", "git config --local core.hooksPath /dev/null"],
+    ["--global", "git config --global core.hooksPath /dev/null"],
+    ["--system", "git config --system core.hooksPath /dev/null"],
+    ["--worktree, which writes the shared config", "git config --worktree core.hooksPath x"],
+    ["--file", "git config --file .git/config core.hooksPath /dev/null"],
+    ["-f", "git config -f .git/config core.hooksPath /dev/null"],
+    ["--file=", "git config --file=.git/config core.hooksPath /dev/null"],
+    ["an abbreviated --file", "git config --fil .git/config core.hooksPath /dev/null"],
+    ["--add", "git config --add core.hooksPath /dev/null"],
+    ["--replace-all", "git config --replace-all core.hooksPath /dev/null"],
+    ["the set subcommand", "git config set core.hooksPath /dev/null"],
+    ["the set subcommand with a scope", "git config set --local core.hooksPath /dev/null"],
+    ["the key in lower case", "git config core.hookspath /dev/null"],
+    ["the key in capitals", "git config CORE.HOOKSPATH /dev/null"],
+    ["a quoted key", "git config 'core.hooks'\"Path\" /dev/null"],
+    ["a value it cannot read", 'git config core.hooksPath "$DIR"'],
+    ["a key set before it", "K=core.hooksPath; git config $K /dev/null"],
+    ["a key in a brace list", "git config core.{hooksPath,x} /dev/null"],
+    ["after --", "git config -- core.hooksPath /dev/null"],
+    ["git -C <dir>", "git -C /tmp/other config core.hooksPath /dev/null"],
+    ["after cd &&", "cd /tmp && git config core.hooksPath /dev/null"],
+    ["through env", "env GIT_EDITOR=true git config core.hooksPath /dev/null"],
+    ["through timeout", "timeout 5 git config core.hooksPath /dev/null"],
+    ["through nohup", "nohup git config core.hooksPath /dev/null"],
+    ["through bash -c", "bash -c 'git config core.hooksPath /dev/null'"],
+    ["through run-slot", "~/.playground/ops/run-slot.sh w -- git config core.hooksPath /dev/null"],
+    ["behind a wrapper the reader does not know", "uv run git config core.hooksPath x"],
+    ["after a git the hook cannot read", "$G config core.hooksPath /dev/null"],
+  ])("%s", async (_, command) => {
+    const reason = await bash(command)
+    expect(reason).toContain("no-ours-merge hook refuses")
+    expect(reason).toContain("core.hooksPath")
+  })
+
+  test.each([
+    ["an option word it cannot read", "git config $SCOPE core.hooksPath /dev/null"],
+    ["a subcommand it cannot read", "git $(echo config) core.hooksPath /dev/null"],
+    ["a key word it cannot read", "git config $K core.hooksPath"],
+  ])("%s beside core.hooksPath is refused", async (_, command) => {
+    const reason = await bash(command)
+    expect(reason).toContain("no-ours-merge hook refuses")
+    expect(reason).toContain("core.hooksPath")
+  })
+
+  test("input it cannot parse that reads as a core.hooksPath save is refused", async () => {
+    expect(await check("git config core.hooksPath /dev/null {", {})).toContain("could not parse")
+  })
+
+  test.each([
+    ["a read", "git config core.hooksPath"],
+    ["a read with --get", "git config --get core.hooksPath"],
+    ["a read with --get-all", "git config --show-origin --get-all core.hooksPath"],
+    ["a read with a type", "git config --type=path core.hooksPath"],
+    ["a read from a file", "git config -f .git/config core.hooksPath"],
+    ["the get subcommand", "git config get core.hooksPath"],
+    ["a list", "git config --list"],
+    ["--unset", "git config --unset core.hooksPath"],
+    ["--unset-all in a scope", "git config --global --unset-all core.hooksPath"],
+    ["the unset subcommand", "git config unset core.hooksPath"],
+    ["the one-call form", "git -c core.hooksPath=/dev/null commit -m x"],
+    ["the one-call form with -C", "git -C /tmp/r -c core.hooksPath=/dev/null merge x"],
+    ["the key as another key's value", "git config user.name core.hooksPath"],
+    ["another key", "git config user.name x"],
+    ["echo", "echo git config core.hooksPath /dev/null"],
+    ["a log search", "git log --grep core.hooksPath"],
+    ["a grep", "grep -rn core.hooksPath scripts"],
+  ])("%s runs", async (_, command) => {
+    expect(await bash(command)).toBeUndefined()
+  })
+})
+
 describe("every other call runs", () => {
   test.each([
     [
@@ -483,6 +557,18 @@ describe("the hook as Claude Code runs it", () => {
     const proc = runHook("git merge --no-edit --no-verify origin/canary", "worker")
     expect(proc.exitCode).toBe(2)
     expect(proc.stderr.toString()).toContain("without --no-verify")
+  })
+
+  test("a factory session's core.hooksPath save is refused with exit 2", () => {
+    const proc = runHook("git config core.hooksPath /dev/null", "worker")
+    expect(proc.exitCode).toBe(2)
+    expect(proc.stderr.toString()).toContain("core.hooksPath")
+  })
+
+  test("a session outside the factory saves core.hooksPath", () => {
+    const proc = runHook("git config core.hooksPath /dev/null")
+    expect(proc.exitCode).toBe(0)
+    expect(proc.stderr.toString()).toBe("")
   })
 
   test.each([
