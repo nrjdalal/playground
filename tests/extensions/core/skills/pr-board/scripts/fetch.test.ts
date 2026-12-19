@@ -1,6 +1,10 @@
 import { expect, test } from "bun:test"
 
-import { codeOf, rowOf } from "../../../../../../extensions/core/skills/pr-board/scripts/fetch"
+import {
+  codeOf,
+  generatedOf,
+  rowOf,
+} from "../../../../../../extensions/core/skills/pr-board/scripts/fetch"
 
 const node = (over: Record<string, any> = {}): Record<string, any> => ({
   baseRefName: "canary",
@@ -67,9 +71,43 @@ test("codeOf leaves out lockfiles and generated files, a .gitattributes linguist
         { lines: 100, path: "deep/dir/schema.generated.ts" },
         { lines: 5, path: "src/e.tsx" },
       ],
-      ["src/gen/**", "*.generated.ts"],
+      [
+        { generated: true, pattern: "src/gen/**" },
+        { generated: true, pattern: "*.generated.ts" },
+      ],
     ),
   ).toBe(15)
+})
+
+// git's last matching line wins, so a later -, ! or =false line unmarks a file an earlier line marked (git check-attr)
+test("generatedOf and codeOf let the last .gitattributes line that matches a file decide it", () => {
+  const generated = generatedOf(
+    [
+      "# generated code",
+      "api/** linguist-generated",
+      "api/keep.ts -linguist-generated",
+      "api/also.ts !linguist-generated",
+      "api/false.ts linguist-generated=false",
+      "*.lock -diff",
+    ].join("\n"),
+  )
+  expect(generated).toEqual([
+    { generated: true, pattern: "api/**" },
+    { generated: false, pattern: "api/keep.ts" },
+    { generated: false, pattern: "api/also.ts" },
+    { generated: false, pattern: "api/false.ts" },
+  ])
+  expect(
+    codeOf(
+      [
+        { lines: 100, path: "api/gen.ts" },
+        { lines: 1, path: "api/keep.ts" },
+        { lines: 2, path: "api/also.ts" },
+        { lines: 4, path: "api/false.ts" },
+      ],
+      generated,
+    ),
+  ).toBe(7)
 })
 
 test("rowOf counts no file the repo's .gitattributes marks linguist-generated", () => {

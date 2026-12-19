@@ -77,27 +77,27 @@ const verdictOf = (body: string): Verdict | null => {
 // A lockfile, a shadcn registry.json or a test snapshot, which a tool writes rather than a person.
 const MADE = /(^|\/)([^/]*\.(lock|lockb|snap)|package-lock\.json|pnpm-lock\.yaml|registry\.json)$/
 
-// The patterns a .gitattributes marks linguist-generated, bare or =true.
-export const generatedOf = (gitattributes: string | null): string[] =>
-  (gitattributes ?? "")
-    .split("\n")
-    .map((line) => line.trim().split(/\s+/))
-    .filter(
-      ([pattern, ...attrs]) =>
-        pattern &&
-        !pattern.startsWith("#") &&
-        attrs.some((a) => /^linguist-generated(=true)?$/.test(a)),
-    )
-    .map(([pattern]) => pattern!)
+export type Generated = { generated: boolean; pattern: string }
 
-// Code lines alone: a test, a doc, a lockfile or a generated file's lines leave the size square as they are; a generated pattern matches as git's does, one with no slash on any file's name, one with a slash from the repo's root.
+// Each .gitattributes line that sets linguist-generated, in order: bare or =true marks a file, and -, ! or =false unmarks it.
+export const generatedOf = (gitattributes: string | null): Generated[] =>
+  (gitattributes ?? "").split("\n").flatMap((line) => {
+    const [pattern, ...attrs] = line.trim().split(/\s+/)
+    if (!pattern || pattern.startsWith("#")) return []
+    const attr = attrs.findLast((a) => /^[-!]?linguist-generated(=|$)/.test(a))
+    return attr ? [{ generated: /^linguist-generated(=true)?$/.test(attr), pattern }] : []
+  })
+
+// Code lines alone: a test, a doc, a lockfile or a generated file's lines leave the size square as they are; a generated pattern matches as git's does, one with no slash on any file's name, one with a slash from the repo's root, and the last line that matches a file decides it.
 export const codeOf = (
   files: { lines: number; path: string }[],
-  generated: string[] = [],
+  generated: Generated[] = [],
 ): number => {
-  const globs = generated.map(
-    (p) => new Bun.Glob(p.includes("/") ? p.replace(/^\//, "") : `**/${p}`),
-  )
+  const globs = generated.map(({ generated, pattern }) => ({
+    generated,
+    glob: new Bun.Glob(pattern.includes("/") ? pattern.replace(/^\//, "") : `**/${pattern}`),
+  }))
+  const made = (path: string) => globs.findLast(({ glob }) => glob.match(path))?.generated ?? false
   return files
     .filter(
       ({ path }) =>
@@ -106,7 +106,7 @@ export const codeOf = (
         !path.includes("/test/") &&
         !/\.test\.[jt]sx?$/.test(path) &&
         !MADE.test(path) &&
-        !globs.some((glob) => glob.match(path)),
+        !made(path),
     )
     .reduce((sum, { lines }) => sum + lines, 0)
 }
