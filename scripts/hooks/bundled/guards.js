@@ -19221,6 +19221,67 @@ var ALIAS_DEPTH = 8;
 var SEQUENCE2 = /\{[^{}]*\.\.[^{}]*\}/;
 var INSTEAD3 = "Merge canary in plainly instead: git merge origin/canary, and resolve each conflict keeping both sides' meaning. With ours, the PR's squash onto canary deletes whatever canary added that the merge ignored, while every gate still reads green.";
 var EXCEPTION = (path) => `A commit with its hooks off passes only once the owner answers an Inbox decision with a go and the dispatcher records it in ${path} as {"exceptions": [{"ask": "#i<n>", "branch": "<branch prefix>", "repo": "<owner>/<name>"}]} for that UTC day; ask up the chain for one.`;
+var HOOKS_PATH = /^core\.hookspath$/i;
+var CONFIG_TAKES2 = new Set([
+  "--blob",
+  "--comment",
+  "--default",
+  "--file",
+  "--type",
+  "--url",
+  "--value",
+  "-f",
+  "-t"
+]);
+var CONFIG_READS = new Set([
+  "--edit",
+  "--get",
+  "--get-all",
+  "--get-color",
+  "--get-colorbool",
+  "--get-regexp",
+  "--get-urlmatch",
+  "--list",
+  "--remove-section",
+  "--rename-section",
+  "--unset",
+  "--unset-all",
+  "-e",
+  "-l",
+  "edit",
+  "get",
+  "list",
+  "remove-section",
+  "rename-section",
+  "unset"
+]);
+var HOOKS_PATH_WHY = "every worktree shares the repository's git config, so a saved core.hooksPath stops every worktree's git hooks, pre-commit and pre-push included, with no word. A factory script that needs it sets it for one call alone (git -c core.hooksPath=<path> <command>); to remove a saved one: git config --unset core.hooksPath, then tell Ops.";
+function hooksPathSave(rest, line) {
+  const words = [];
+  let options = true;
+  for (let k = 0;k < rest.length; k++) {
+    const v = rest[k].value;
+    if (options && v === "--")
+      options = false;
+    else if (options && v.startsWith("-") && !marked(v)) {
+      if (CONFIG_READS.has(v))
+        return;
+      if (CONFIG_TAKES2.has(v))
+        k++;
+    } else
+      words.push(rest[k]);
+  }
+  if (CONFIG_READS.has(words[0]?.value ?? ""))
+    return;
+  const set = words[0]?.value === "set";
+  const names = set ? words.slice(1) : words;
+  const at = names.findIndex((w) => HOOKS_PATH.test(w.value));
+  if (at !== -1 && (set || at < names.length - 1))
+    return `no-ours-merge hook refuses git config ${visible(names[at].source ?? names[at].value)}: it saves core.hooksPath in a git config file, and ${HOOKS_PATH_WHY}`;
+  const unread = rest.find((w) => w.unknown !== undefined || marked(w.value));
+  if (unread && /hookspath/i.test(BARE4(line)))
+    return `no-ours-merge hook refuses this git config call: it cannot read ${visible(unread.source ?? unread.value)} on a line that names core.hooksPath, so it may save core.hooksPath; write the words out. Saved, ${HOOKS_PATH_WHY}`;
+}
 var AGAIN = "Run it again without --no-verify (or a commit's -n), so git runs the hooks of the commit it makes. A reviewer's local merge of canary drops --no-verify too: git -C <clone> merge --no-edit origin/canary runs the clone's own hooks.";
 var SWITCHES = ["LEFTHOOK", "LEFTHOOK_BIN", "LEFTHOOK_CONFIG", "LEFTHOOK_EXCLUDE"];
 var HOOKED = new Set(["commit", "merge", "pull", "push"]);
@@ -19409,6 +19470,8 @@ async function readGit(args, env, depth, ctx, cluster, skip) {
     const off = rest.find((a) => a.value.startsWith("--no-veri") || cluster && /^-[^-]*n/.test(a.value));
     if (off)
       return `no-ours-merge hook refuses this git call: it cannot read which git command runs (${visible(sub.value)}) beside ${visible(off.value)}, which may turn a commit's hooks off. ${AGAIN}`;
+    if (rest.some((a) => HOOKS_PATH.test(a.value)))
+      return `no-ours-merge hook refuses this git call: it cannot read which git command runs (${visible(sub.value)}) beside core.hooksPath, which may save it in a git config file. Saved, ${HOOKS_PATH_WHY}`;
     const alias = rest.find((a) => /^(?:--config-env=)?alias\./i.test(a.value));
     if (alias)
       return `no-ours-merge hook refuses this git call: it cannot read which git command runs (${visible(sub.value)}) beside ${visible(alias.value)}, which may define a git alias. Run the git command directly, its words written out in place of the alias.`;
@@ -19436,6 +19499,8 @@ async function readGit(args, env, depth, ctx, cluster, skip) {
     }));
     return judgeGit2([...args.slice(0, args.indexOf(sub)), ...own, ...rest], env, depth + 1, ctx, true, true, skip);
   }
+  if (sub.value === "config")
+    return hooksPathSave(rest, ctx.line);
   const switched = `no-ours-merge hook refuses git ${sub.value} with ${skip} in its environment, which can skip its hooks. ${WITHOUT}`;
   if (!VERIFIED.has(sub.value))
     return skip && HOOKED.has(sub.value) ? switched : undefined;
@@ -19461,10 +19526,13 @@ async function readGit(args, env, depth, ctx, cluster, skip) {
       return `no-ours-merge hook refuses git ${sub.value} ${flag} ours. ${INSTEAD3}`;
   }
 }
-var verified = (args) => VERIFIED.has(gitCommand(args).sub?.value ?? "");
+var verified = (args) => {
+  const sub = gitCommand(args).sub?.value ?? "";
+  return VERIFIED.has(sub) || sub === "config";
+};
 var judged = (args) => {
   const sub = gitCommand(args).sub?.value;
-  return sub !== undefined && (HOOKED.has(sub) || marked(sub));
+  return sub !== undefined && (HOOKED.has(sub) || sub === "config" || marked(sub));
 };
 var switchIn = (vars) => SWITCHES.find((key) => vars.has(key));
 var expanded = (args) => args.flatMap((w) => {
@@ -19515,12 +19583,14 @@ var ALLEXPORT = [
   new RegExp(`\\b(?:setopt|${SHELL_WORDS})\\s+[$\`]`)
 ];
 var exported = (bare) => ALLEXPORT.some((mode) => mode.test(bare)) ? SWITCHES.find((key) => new RegExp(`(?<!\\w)${key}(?!\\w)`).test(bare)) ?? "a mode that exports every variable the line sets" : undefined;
-var candidate5 = (command) => command.includes("$'") || /ours|veri|alias|config-env|lefthook|(?:^|\s)-c\s|(?:^|[\s{,])-[^\s-]*n|\{[^}]*(?:,|\.\.)/i.test(BARE4(command)) || /[$`]/.test(command) && /\b(?:commit|merge|pull|push)\b/.test(command);
+var candidate5 = (command) => command.includes("$'") || /ours|veri|alias|config-env|hookspath|lefthook|(?:^|\s)-c\s|(?:^|[\s{,])-[^\s-]*n|\{[^}]*(?:,|\.\.)/i.test(BARE4(command)) || /[$`]/.test(command) && /\b(?:commit|merge|pull|push)\b/.test(command);
 var mergeCall = (command) => {
   const bare = BARE4(command);
   if (!/\bgit\b/i.test(bare))
     return false;
   if (/alias\./i.test(bare))
+    return true;
+  if (/\bconfig\b/.test(bare) && /hookspath/i.test(bare))
     return true;
   if (/\b(?:merge|pull)\b/.test(bare) && /ours/.test(bare))
     return true;
@@ -19538,7 +19608,7 @@ async function inspect13(raw, environment, now, read, budget) {
     payload = undefined;
   }
   if (typeof payload !== "object" || payload === null)
-    return mergeCall(raw) ? "no-ours-merge hook could not parse its input, which reads as a merge with ours, a git call with its hooks off or one that defines an alias, so it refuses the call." : undefined;
+    return mergeCall(raw) ? "no-ours-merge hook could not parse its input, which reads as a merge with ours, a git call with its hooks off, one that defines an alias or one that saves core.hooksPath, so it refuses the call." : undefined;
   const { cwd, tool_input: toolInput, tool_name: tool } = payload;
   if (tool !== "Bash")
     return;
@@ -19574,7 +19644,7 @@ async function check19(raw, environment = process.env, now = new Date, read = li
     } catch {}
     if (!mergeCall(command))
       return;
-    return `no-ours-merge hook could not read this call (${error}), which reads as a merge with ours, a git call with its hooks off or one that defines an alias, so it refuses it. Split it into plain commands and run them again.`;
+    return `no-ours-merge hook could not read this call (${error}), which reads as a merge with ours, a git call with its hooks off, one that defines an alias or one that saves core.hooksPath, so it refuses it. Split it into plain commands and run them again.`;
   }
 }
 if (false) {}
