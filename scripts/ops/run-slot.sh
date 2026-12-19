@@ -2845,7 +2845,8 @@ fi
 if [ -n "$DOCKER" ]; then
   [ -n "$TICKET" ] && rm -f "$TICKET" && TICKET=""
   WAIT_FROM=$SECONDS DAT=0
-  until mkdir "$OPS/run-slot-docker" 2>/dev/null; do
+  # a holder line naming this pid is this run's own, taken before a reread's exec ran this copy under the same pid (issue 4044: the build waited on itself)
+  until mkdir "$OPS/run-slot-docker" 2>/dev/null || [ "$(cut -d' ' -f2 "$OPS/run-slot-docker.holder" 2>/dev/null)" = "$$" ]; do
     reclaim "$OPS/run-slot-docker"
     reread
     waited=$((SECONDS - WAIT_FROM))
