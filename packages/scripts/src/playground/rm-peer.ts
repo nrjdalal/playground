@@ -1,4 +1,4 @@
-import { mkdtempSync, rmdirSync, rmSync, writeFileSync } from "node:fs"
+import { existsSync, mkdtempSync, readFileSync, rmdirSync, rmSync, writeFileSync } from "node:fs"
 import { homedir } from "node:os"
 import { join } from "node:path"
 
@@ -82,16 +82,26 @@ export async function runRmPeer(words: string[], deps: RmPeerDeps): Promise<numb
   return 0
 }
 
-// Whether the roster text sent on stdin parses with its agents list, so a missing or broken one refuses rather than read as no holder.
-const rosterReads = (text: string): boolean => {
+// A file's text, or none when it cannot be read, which agentsOf then refuses.
+const textOf = (path: string): string => {
   try {
-    return Array.isArray((JSON.parse(text) as { agents?: unknown } | null)?.agents)
+    return readFileSync(path, "utf8")
   } catch {
-    return false
+    return ""
   }
 }
 
-// The peer's far end of rm --worktree --peer: --session <name>, then rm's own --worktree words, its hold check read against the roster the roster's machine sent on stdin, written 0600 in a mkdtemp folder of this one removal's own, which goes on every way out; no roster, or one that will not parse, refuses, so the peer's own never stands in.
+// A roster's agents list, or null when its text does not parse with one, so a missing or broken roster refuses rather than read as no holder.
+const agentsOf = (text: string): unknown[] | null => {
+  try {
+    const agents = (JSON.parse(text) as { agents?: unknown } | null)?.agents
+    return Array.isArray(agents) ? agents : null
+  } catch {
+    return null
+  }
+}
+
+// The peer's far end of rm --worktree --peer: --session <name>, then rm's own --worktree words, its hold check read against the roster the roster's machine sent on stdin and the peer's own (its checkers' rows), merged and written 0600 in a mkdtemp folder of this one removal's own, which goes on every way out; no sent roster, or one that will not parse, refuses, so the peer's own never stands in alone, and a peer's own that will not parse refuses too, while an absent one leaves the sent one alone; a protected or tripwire refusal exits 3, so the roster's machine tells its dispatcher.
 export async function runRmPeerWorktree(
   words: string[],
   roster: string,
@@ -106,22 +116,31 @@ export async function runRmPeerWorktree(
     console.error(`playground: ${RM_PEER_USAGE}`)
     return 2
   }
-  if (!rosterReads(roster)) {
+  const sent = agentsOf(roster)
+  if (!sent) {
     console.error(
       "playground: no roster reached the peer from the roster's machine, so no worktree is removed",
+    )
+    return 1
+  }
+  const ownPath = join(deps.data, "roster.json")
+  const own = existsSync(ownPath) ? agentsOf(textOf(ownPath)) : []
+  if (!own) {
+    console.error(
+      `playground: the peer's own roster ${ownPath} does not parse, so no worktree is removed`,
     )
     return 1
   }
   const dir = mkdtempSync(join(deps.data, "rm-peer-roster-"))
   const file = join(dir, "roster.json")
   try {
-    writeFileSync(file, roster, { mode: 0o600 })
+    writeFileSync(file, JSON.stringify({ agents: [...sent, ...own] }), { mode: 0o600 })
     const moved = await removePath(args, session!, { ...deps, roster: file }, (line) =>
       console.log(`playground: ${line}`),
     )
     if (!moved.ok) {
       console.error(`playground: ${moved.line}`)
-      return 1
+      return moved.protected ? 3 : 1
     }
     console.log(moved.line)
     return 0

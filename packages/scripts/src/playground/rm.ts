@@ -862,7 +862,7 @@ export async function removePath(
   session: string,
   deps: RmDeps,
   note: (line: string) => void,
-): Promise<{ line: string; ok: boolean }> {
+): Promise<{ line: string; ok: boolean; protected?: true }> {
   const roots: Roots = { home: deps.home, main: deps.main, trash: join(deps.data, "trash") }
   const roster = deps.roster ?? join(deps.data, "roster.json")
   const git = args.worktree ? worktreeGit(args.path) : undefined
@@ -915,8 +915,9 @@ export async function removePath(
     roots,
   )
   if ("refused" in done) {
-    if (done.kind !== "refused") deps.notify(`${session}: ${done.refused}`)
-    return { line: done.refused, ok: false }
+    if (done.kind === "refused") return { line: done.refused, ok: false }
+    deps.notify(`${session}: ${done.refused}`)
+    return { line: done.refused, ok: false, protected: true }
   }
   if (repo) Bun.spawnSync(["git", "-C", repo, "worktree", "prune"])
   return {
