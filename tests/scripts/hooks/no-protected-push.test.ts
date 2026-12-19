@@ -1802,7 +1802,7 @@ test("no-playground-leak's process refuses a GitHub tool's merge on the factory'
   expect(await new Response(proc.stderr).text()).toContain("no-protected-push hook refuses")
 })
 
-// A ready mark hands a PR on to the owner or to merge-on-ready, so it goes through pr:ready, which first reads its threads and CodeRabbit's review of the head (#3604).
+// A ready mark hands a PR on to the owner or to merge-on-ready, so it goes through pr:ready, which first reads its threads (#3604).
 describe("a ready mark outside pr:ready is refused, on every repository and for every role", () => {
   const READY = "no-protected-push hook refuses"
   test.each([

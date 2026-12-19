@@ -10,15 +10,12 @@ export const greenChecks = (): Check[] =>
     workflowName: name,
   }))
 
-// reviewedOf's one GraphQL answer for a PR at head: its threads resolved but open, and a base with no .coderabbit.yaml, so CodeRabbit is not set up.
-export const reviewedAnswer = (head: string, open = 0): string =>
+// reviewedOf's one GraphQL answer for a PR: its threads resolved but open.
+export const reviewedAnswer = (open = 0): string =>
   JSON.stringify({
     data: {
       repository: {
         pullRequest: {
-          baseRef: { target: { tree: { entries: [{ name: "README.md" }] } } },
-          commits: { nodes: [{ commit: { oid: head, status: null } }] },
-          headRefOid: head,
           reviewThreads: {
             nodes: [
               { isResolved: true },
