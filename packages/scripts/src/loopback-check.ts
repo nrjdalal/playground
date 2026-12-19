@@ -4,7 +4,7 @@ import { parseArgs } from "node:util"
 import { readRoutes } from "./health-beat/running"
 import { rowsOf } from "./orphan-reapers"
 
-// A ZeroStarter tester's stack listens on 127.0.0.1 alone, read before every drive: lsof on the stack's own pids, or on Linux ss when lsof prints nothing, with no process signalled.
+// A ZeroStarter tester's stack listens on 127.0.0.1 alone, read before every drive: lsof on the stack's own pids, and on Linux ss for each pid lsof prints nothing for, with no process signalled.
 
 const USAGE = `Usage: bun packages/scripts/src/loopback-check.ts --state-dir <portless state dir> [--pid <n>]...
 
@@ -39,7 +39,7 @@ const ssListenersOf = (out: string, pids: number[]): Listener[] => {
   })
 }
 
-// lsof's listeners, else on Linux, where lsof can print nothing for a pid that listens, ss's for the same pids.
+// lsof's listeners, and on Linux, where lsof can print nothing for a pid that listens, ss's for each pid lsof printed nothing for.
 export const listenersFrom = ({
   lsof,
   pids,
@@ -52,9 +52,11 @@ export const listenersFrom = ({
   ss: () => string
 }): Listener[] => {
   const listeners = listenersOf(lsof)
-  return listeners.length > 0 || platform !== "linux" || pids.length === 0
+  const seen = new Set(listeners.map(({ pid }) => pid))
+  const missed = pids.filter((pid) => !seen.has(pid))
+  return platform !== "linux" || missed.length === 0
     ? listeners
-    : ssListenersOf(ss(), pids)
+    : [...listeners, ...ssListenersOf(ss(), missed)]
 }
 
 const LOOPBACK = /^(127\.0\.0\.1|\[::1\]):/
