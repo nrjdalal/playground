@@ -21,7 +21,7 @@ A stacked PR, one built on another open PR's branch, sits right under that PR, u
 The states are 🟢 ready, 📝 draft, 🟠 in work, 💤 later and 🚫 do not merge.
 The PRs in the merge order you set sit together in that order, each after the first under it with a tree line, as a stacked PR is, and the chain closes up as each one merges or closes.
 Each repo draws its own chain, and a PR in the merge order sits in the chain, not under the PR it is stacked on.
-The squares are 🟩 to 125 code lines, 🟨 to 250, 🟧 to 500 and 🟥 over 500, with tests and docs left out.
+The squares are 🟩 to 125 code lines, 🟨 to 250, 🟧 to 500 and 🟥 over 500, leaving out tests, docs, lockfiles, `registry.json`, `*.snap` and each file the repo's `.gitattributes` marks `linguist-generated`.
 Only repos with a PR updated in the last 7 days show, and none you hide, whose PRs are still read; in the repos you list first every author's PR is listed, elsewhere your own, and the canary-to-main ship PR stays hidden.
 Each line of the table fits in 72 columns, an emoji counted as two, so the table never wraps on the card.
 The notes keep to one line each: what is ready on your word, the merge order's PRs first in that order, the roster's ETA for each live PR not yet ready, the last ship, today's merges as links, and the legend.
