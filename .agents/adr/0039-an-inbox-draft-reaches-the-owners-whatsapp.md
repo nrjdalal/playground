@@ -1,5 +1,7 @@
 # An org-scoped draft reaches the owner's own WhatsApp
 
+> Superseded in part by [ADR 0046](./0046-a-decision-ops-wa-sends-is-one-whatsapp-message.md): a draft goes as a one-line intro, then its words alone, and a reply quoting either answers it.
+
 [ADR 0024](0024-the-owners-whatsapp-answers-an-inbox-card.md) kept every Inbox draft in the Inbox: only a `factory`-scoped `ask` decision goes out, and `bun run ask whatsapp` answers nothing else.
 The owner then asked for the drafts to come to WhatsApp too.
 By [ADR 0015](0015-versions-the-old-one-stays-the-latest-is-used.md) this ADR stands beside 0024: its draft lines give way to the ones below, and every other line of it still holds.
