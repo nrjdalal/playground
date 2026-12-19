@@ -17,7 +17,7 @@ export type Speed = {
 }
 
 // A metric's value summed over its label sets, or null when the text has none.
-const sumOf = (text: string, name: string): number | null => {
+export const sumOf = (text: string, name: string): number | null => {
   const found = [...text.matchAll(new RegExp(`^${name}(?:\\{[^}]*\\})? ([0-9.eE+-]+)$`, "gm"))].map(
     (line) => Number(line[1]),
   )
