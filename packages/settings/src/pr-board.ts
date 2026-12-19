@@ -14,6 +14,12 @@ export const prBoardSettings = defineSettings({
       "The Inbox card the pr-board skill edits in place with the board; empty, its render prints the board and edits nothing.",
     schema: z.union([z.literal(""), z.uuid()]),
   },
+  "prBoard.hide": {
+    default: [],
+    description:
+      "Repos as owner/name whose group, rows and merges the board's card leaves out; the fetch still reads and tracks their PRs.",
+    schema: z.array(repo),
+  },
   "prBoard.later": {
     default: [],
     description:
