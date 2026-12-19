@@ -295,6 +295,20 @@ describe("a session's account, for the capped account line and the dialog's room
     expect(result).toEqual([])
   })
 
+  test("#3894 reads a local pin, with its port or without, as local, and any other pin as not", async () => {
+    const config = scratch()
+    for (const [name, pin] of [
+      ["here", "claude-code local"],
+      ["tunnel", "claude-code local 18001"],
+      ["on-glm", "claude-code glm"],
+    ])
+      write(join(config, "playground", "backends", name!), `${pin}\n`)
+    expect(await call(config, "is_local", "here")).toBe(true)
+    expect(await call(config, "is_local", "tunnel")).toBe(true)
+    expect(await call(config, "is_local", "on-glm")).toBe(false)
+    expect(await call(config, "is_local", "unpinned")).toBe(false)
+  })
+
   test("reads a pin that names its harness, claude-code glm, as GLM, off the own login at 100%", async () => {
     const config = machine(100, 22)
     write(join(config, "playground", "backends", "dispatcher-2"), "claude-code glm\n")
@@ -759,6 +773,25 @@ print(json.dumps({"alerts": [a for a in alerts if a["kind"] == "slot-stuck"], "s
     expect(alerts[0].case).toBe("hold")
     expect(alerts[0].line).toContain("held by the Playground cap")
     expect(alerts[0].line).not.toContain("could take")
+  })
+
+  // PG-3675: the hard stop closes can-take on purpose, so its free slot is a hold, not a stall
+  test("names the hard stop's hold and sends no stall line", async () => {
+    const { alerts, sent } = await cycled(
+      (ops) => {
+        writeFileSync(join(ops, "run-slot.hard-stop"), `${Math.floor(Date.now() / 1000) - 300}\n`)
+        const ticket = join(ops, "run-slot.waiters", `2-${process.pid}-worker-m`)
+        const asked = Math.floor(Date.now() / 1000) - 3600
+        writeFileSync(ticket, `s2 21 1 small - ${asked}\n`)
+        utimesSync(ticket, asked, asked)
+      },
+      machine({ cores: 15, load1: 2, load5: 15 }).bin,
+    )
+    expect(sent).toEqual([])
+    expect(alerts).toHaveLength(1)
+    expect(alerts[0].case).toBe("hold")
+    expect(alerts[0].line).toContain("held by the hard stop")
+    expect(alerts[0].line).not.toContain("fit no open slot")
   })
 
   test("stays quiet while the waiter's units are not free", async () => {

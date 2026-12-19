@@ -149,6 +149,9 @@ function heldBy(at, remote, timeout = 5000) {
   ];
 }
 
+// packages/scripts/src/local-model/state.ts
+var PORTS = [8000, 8001];
+
 // node_modules/.bun/zod@4.6.7/node_modules/zod/v4/core/util.js
 function getEnumValues(entries) {
   const numericValues = Object.values(entries).filter((v) => typeof v === "number");
@@ -5235,12 +5238,13 @@ var HARNESSES = [
 ];
 var readPin = (text) => {
   const words = text.trim().split(/\s+/);
+  const port = words.length === 3 && words[1] === "local" && /^\d+$/.test(words[2]) ? Number(words.pop()) : undefined;
   const [harnessId, backend] = words.length === 1 ? ["claude-code", words[0]] : words;
   if (words.length > 2)
     return null;
   const harness = HARNESSES.find((h) => h.id === harnessId);
   const found = harness?.backends.find((b) => b === backend);
-  return harness && found ? { backend: found, harness: harness.id } : null;
+  return harness && found ? { backend: found, harness: harness.id, ...port !== undefined && { port } } : null;
 };
 
 // packages/settings/src/rules.ts
@@ -7870,8 +7874,8 @@ function heldGlob(cmd, first, env) {
   return globRun({ ...cmd, words: cmd.words.map((w) => w === first ? word : w) }, word, env, true);
 }
 var GLOB_PATTERN = /[*?]|\[[^\]]*\]/;
-var shellGlob = (part) => new Bun.Glob(part.replace(/^!/, "\\!").replace(BRACKET, (bracket) => bracket.slice(1, -1).replace(/\[:([a-z]+):\]/g, (_, name) => POSIX_CLASSES[name] ?? " -~").replace(/\[([=.])(.)\1\]/g, "$2").replace(/^/, "[").concat("]")));
-var BRACKET = /\[[!^]?\]?(?:\[:[a-z]+:\]|\[([=.]).\1\]|[^\]])*\]/g;
+var shellGlob = (part) => new Bun.Glob(part.replace(/^!/, "\\!").replace(BRACKET, (bracket) => [...bracket.matchAll(/\[:(\w+):\]/g)].some(([, name]) => !POSIX_CLASSES[name]) || /\[([=.])[^\]]{2,}?\1\]/.test(bracket) ? "?" : bracket.slice(1, -1).replace(/\[:(\w+):\]/g, (_, name) => POSIX_CLASSES[name]).replace(/\[([=.])(.)\1\]/g, "$2").replace(/^/, "[").concat("]")));
+var BRACKET = /\[[!^]?\]?(?:\[:\w+:\]|\[([=.])(?:.|[^\]]+?)\1\]|[^\]])*\]/g;
 var POSIX_CLASSES = {
   alnum: "0-9A-Za-z",
   alpha: "A-Za-z",
@@ -8377,21 +8381,37 @@ async function examineReading(cmd, parsed, env, visit, builtins) {
     if (builtins)
       verdict = await visit(cmd, parsed, here);
   } else if (SHELLS.has(name))
-    verdict = (here.visitShells ? await visit(cmd, parsed, here) : undefined) ?? await nested(cmd, env, () => shell(name, args, cmd, here, visit, builtins, parsed.xargs));
+    verdict = (here.visitShells ? await visit(cmd, parsed, here) : undefined) ?? await nested(cmd, env, () => withOwn(local, here, () => shell(name, args, cmd, here, visit, builtins, parsed.xargs)));
   else if ((name === "source" || name === ".") && (args[0]?.procs || stdinPath(args[0]?.value ?? "", here))) {
     const scripts = await scriptOf(args[0], cmd, here);
     verdict = scripts[0].unknown ? await visit(cmd, parsed, here) : undefined;
     for (const script of verdict ? [] : scripts) {
-      verdict = await nested(cmd, env, () => run2(again(lexScript(known(script), env), cmd, parsed), here, visit, builtins));
+      verdict = await nested(cmd, env, () => withOwn(local, here, () => run2(again(lexScript(known(script), env), cmd, parsed), here, visit, builtins)));
       if (verdict)
         break;
     }
   } else if (name === "eval") {
-    verdict = (args.some(unreadWord) ? await visit(cmd, parsed, here) : undefined) ?? await nested(cmd, env, () => run2(again(lexScript(evalText(args), env), cmd, parsed), here, visit, builtins));
+    verdict = (args.some(unreadWord) ? await visit(cmd, parsed, here) : undefined) ?? await nested(cmd, env, () => withOwn(local, here, () => run2(again(lexScript(evalText(args), env), cmd, parsed), here, visit, builtins)));
   } else
     verdict = await visit(cmd, parsed, here);
   await record2(cmd, name, args, here);
   return verdict;
+}
+async function withOwn(own, env, body) {
+  if (!own.size)
+    return body();
+  const before = new Map([...own.keys()].map((key) => [key, env.vars.get(key)]));
+  for (const [key, value] of own)
+    setVar(env.vars, key, value);
+  try {
+    return await body();
+  } finally {
+    for (const [key, value] of before)
+      if (value === undefined)
+        env.vars.delete(key);
+      else
+        env.vars.set(key, value);
+  }
 }
 var evalText = (args) => (args[0]?.value === "--" ? args.slice(1) : args).map((a) => a.value).join(" ");
 function again(lexed, cmd, parsed) {
@@ -9737,7 +9757,8 @@ async function onGlm(raw, environment = process.env) {
   const base = environment.ANTHROPIC_BASE_URL ?? "";
   if (/(?:^|\/\/|\.)api\.z\.ai(?:[:/]|$)/.test(base))
     return true;
-  if (/^https?:\/\/(?:127\.0\.0\.1|localhost):8000(?:\/|$)/.test(base))
+  const local = /^https?:\/\/(?:127\.0\.0\.1|localhost):(\d+)(?:\/|$)/.exec(base)?.[1];
+  if (local && [PORTS[0], ...PORTS.map((port) => port + 1e4)].includes(Number(local)))
     return true;
   const id = sessionOf(raw);
   if (typeof id !== "string")

@@ -5,9 +5,9 @@ const source = await Bun.file(
   join(import.meta.dir, "../../../../../../web/next/src/components/dashboard/preview-pane.tsx"),
 ).text()
 
-// the Inbox's Preview row, its shape as the owner asked for it in the preview
+// the Inbox's Preview tab, its shape as the owner asked for it in the preview
 describe("the Preview pane", () => {
-  test("its bar is one accordion row tall, its icons 14px and muted until hovered", () => {
+  test("its bar is 34px tall, its icons 14px and muted until hovered", () => {
     expect(source).toContain('className="flex h-[34px] items-center gap-1.5"')
     expect(source).toContain(
       'const PANE_BUTTON = "text-muted-foreground hover:text-foreground size-7 [&_svg]:size-3.5!"',

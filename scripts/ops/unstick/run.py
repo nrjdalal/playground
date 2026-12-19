@@ -998,11 +998,12 @@ def session_account(name):
 
 def is_local(name):
     """Whether the named session runs on the machine's local model, the same ~/.playground/backends/<name> account file session_account reads for "glm":
-    it is local when that file is "claude-code local", else the session is not (a local model cannot be told apart from a healthy compaction by time alone,
+    it is local when that file is "claude-code local", with or without the port spawn.sh's --server names after it, else the session is not (a local model cannot be told apart from a healthy compaction by time alone,
     so only it is held to a frozen token count, see the compaction branch in the pass loop)."""
     try:
         with open(os.path.join(LW, "backends", name)) as f:
-            return f.read().split() == ["claude-code", "local"]
+            words = f.read().split()
+        return words[:2] == ["claude-code", "local"] and len(words) <= 3
     except OSError:
         return False
 
@@ -1400,6 +1401,11 @@ def slot_stuck(state, now_t):
     cap = re.search(r"^run-slot\.sh: held by the Playground cap: (.+)$", can.stderr, re.M)
     if can.returncode != 0 and cap:
         line = f"run-slot free for {int(now_t - sf['since'])}s while {first[2]} (pid {first[1]}) heads the queue, held by the Playground cap ({cap.group(1)}), a hold, not a stall"
+        return {"at": now(), "kind": "slot-stuck", "case": "hold", "line": line, "name": first[2], "since": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(sf["since"]))}
+    # PG-3675: the hard stop closes can-take on purpose too, so the line names that hold
+    hard = re.search(r"^run-slot\.sh: held by the hard stop: (.+)$", can.stderr, re.M)
+    if can.returncode != 0 and hard:
+        line = f"run-slot free for {int(now_t - sf['since'])}s while {first[2]} (pid {first[1]}) heads the queue, held by the hard stop ({hard.group(1)}), a hold, not a stall"
         return {"at": now(), "kind": "slot-stuck", "case": "hold", "line": line, "name": first[2], "since": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(sf["since"]))}
     if can.returncode != 0:
         # issue 1416: the units rule beside a free slot is as designed, so the alert only names it: the slot, the head's units, each holder's

@@ -16,8 +16,8 @@ PDATA=${PLAYGROUND_DATA_DIR:-$HOME/.playground}
 # this copy's path and arguments, so a waiter can run a newer copy in its place (reread, below)
 SELF=$0
 ARGS=("$@")
-# LANES is capacity()'s one lanes verdict for a count (lanes_now), and HELD5 its one load5 verdict (load5_held), so a value from the caller's env would steer every slot check outside a count
-unset LANES HELD5
+# LANES is capacity()'s one lanes verdict for a count (lanes_now), HELD5 its one load5 verdict (load5_held) and HARD5 the hard stop's (hard_held), so a value from the caller's env would steer every slot check outside a count
+unset LANES HELD5 HARD5
 # a waiter that runs a newer copy hands it its first ask's time, so the runs log has one ask and the whole wait; the command never sees it
 # the clock this call reads once, then `clock` moves it by SECONDS: its seconds feed ASKED and every age the read path, its ISO form the switch lines (issue 2852: the read loop ran a `date` per switch and per slot field, so a head at load took a second or more)
 now=$(date -u +%s' '%FT%TZ); NOW=${now%% *}; NOW_ISO=${now#* }
@@ -1479,7 +1479,13 @@ box_fits() {
 BOX_FLOOR=0.75 BOX_MARGIN=0.25
 # whether the box takes the run by the rule above, putting both readings in BOX_WHY (`box=<load1>/<cores> here=<load1>/<cores>`, the box unread when it does not answer or check-types:tests is under the floor); one ssh call, ci.sh load
 box_wins() {
-  local here there="" n floor=""
+  local here there="" n floor="" night night_machine night_until
+  # an eval night Ops reserves the box for in model-night.json keeps every run here (packages/scripts/src/model-night/flag.ts, PG-3921)
+  if [ -e "$OPS/model-night.json" ] && night=$("$BUN" --no-env-file "$(checkout_root)/packages/scripts/src/model-night/flag.ts" "$OPS/model-night.json" "${RUNNER_HOST:-$(cat "$OPS/runner-host/ip" 2> /dev/null)}" < /dev/null); then
+    read -r night_machine night_until _ <<< "$night"
+    BOX_WHY="reserved=$night_machine until=$night_until"
+    return 1
+  fi
   case " $* " in *" check-types:tests "*) floor=1 ;; esac
   n=$(clone_brake)
   here=$(loadavg | awk '{print $2}')
@@ -1659,6 +1665,9 @@ LOAD_WAIT=${RUN_SLOT_LOAD_WAIT:-300}
 LIFT_HOLD=300
 LIFT_GAP=90
 UNDER="$OPS/run-slot.under"
+# the hard stop (issue 3675, 12 Dec 23:51Z: a slot a hand stop freed went to the next waiter 3 s later): load5 at HARD_OVER or more for HARD_HOLD s writes HARD, which holds run-slot to run-slot-4 until load5 reads under HARD_UNDER for HARD_LIFT s; each count is a "<first> <last>" mark of readings LIFT_GAP s apart at most, as UNDER is, and Ops lifts it early by removing HARD
+HARD_OVER=20 HARD_HOLD=180 HARD_UNDER=12 HARD_LIFT=600
+HARD="$OPS/run-slot.hard-stop" OVER20="$OPS/run-slot.over20" UNDER12="$OPS/run-slot.under12"
 # the wait past which a waiter counts as a backlog the burst hold keeps spaced, small runs included (issue 1417): a queue that releases starts its small runs all at once, and load5 reads them only about a minute later (7 Nov 13:10 to 13:15Z: 12 queued runs started on run-slot and run-slot-2, and load5 crossed 15 at 13:16:08Z), so a small run that has waited this long also waits for burst_held to clear; a fresh small run starts at once (the tests shorten it; a waiter's waited count is the real seconds since its wait began, so the line reads in seconds whatever RUN_SLOT_POLL is)
 BACKLOG_WAIT=${RUN_SLOT_BACKLOG_WAIT:-300}
 CLONE_POLL=${RUN_SLOT_POLL:-5}
@@ -1899,6 +1908,12 @@ due_at() {
   # an org job's window opening or closing (org_window)
   e=${ORG_WIN_AT:-0}
   [ "$e" -gt "$now" ] && { [ -z "$d" ] || [ "$e" -lt "$d" ]; } && d=$e
+  # while a hard-stop mark counts, its end and a reading within the minute, so its readings stay LIFT_GAP s apart (hard_held)
+  for f in "$OVER20:$HARD_HOLD" "$UNDER12:$HARD_LIFT"; do
+    l=; read -r l _ 2>/dev/null < "${f%:*}" || continue
+    case "$l" in '' | *[!0-9]*) continue ;; esac
+    for e in $((l + ${f##*:})) $((now + 60)); do [ "$e" -gt "$now" ] && { [ -z "$d" ] || [ "$e" -lt "$d" ]; } && d=$e; done
+  done
   for f in $SWITCHES; do
     [ -e "$OPS/$f" ] || continue
     switch_ends "$f"
@@ -1958,6 +1973,9 @@ cheap_idle() {
 # takes them all, since one can come to the head within a look, and a mark taken after the look's reads lost the change between the two (issue 1414)
 look_mark() {
   local d
+  # the hard stop's reading first, so the mark's signature and the clock's next turn hold what this look counts by
+  HARD5=unread
+  hard_held || :
   : > "$REF" 2>/dev/null
   cheap_sig $PEERS
   SIG0=$SIG
@@ -2304,6 +2322,64 @@ load5_held() {
   [ "${HELD5-}" = unread ] && HELD5=$h
   [ "$h" = 1 ]
 }
+# sets $2 to the first second of the "<first> <last>" mark in file $1 with a reading at $3 added, a gap over LIFT_GAP s starting it again, and writes it whole as under_write does
+# its locals take names no caller passes as $2, since printf -v sets the innermost variable of that name
+hard_mark() {
+  local mf= ml= f=$1 t=$3
+  read -r mf ml 2>/dev/null < "$f"
+  case "$mf $ml" in *[!0-9\ ]* | ' ' | *' ') mf=$t ;; *) [ $((t - ml)) -le "$LIFT_GAP" ] || mf=$t ;; esac
+  echo "$mf $t" > "$OPS/.${f##*/}.$$" && mv -f "$OPS/.${f##*/}.$$" "$f"
+  printf -v "$2" %s "$mf"
+}
+# whether the hard stop holds run-slot to run-slot-4 (HARD), counting this reading of load5 into its marks: 3 minutes at HARD_OVER or more turn it on, and 10 under HARD_UNDER take it off; one verdict for a look, as HELD5 is, and a load that does not read leaves HARD as it stands
+hard_held() {
+  case "${HARD5-}" in 1) return 0 ;; 0) return 1 ;; esac
+  local h=0 l5= now first
+  read -r _ _ l5 _ <<< "$(loadavg)"; l5=${l5%%.*}
+  now=$(date +%s)
+  HARD_L5=$l5
+  case "$l5" in
+    '' | *[!0-9]*) [ -e "$HARD" ] && h=1 ;;
+    *)
+      if [ -e "$HARD" ]; then
+        h=1
+        if [ "$l5" -ge "$HARD_UNDER" ]; then
+          rm -f "$UNDER12"
+        else
+          hard_mark "$UNDER12" first "$now"
+          [ $((now - first)) -lt "$HARD_LIFT" ] || { rm -f "$HARD" "$UNDER12"; rlog lift "hard-stop load5=$l5"; h=0; }
+        fi
+      elif [ "$l5" -ge "$HARD_OVER" ]; then
+        hard_mark "$OVER20" first "$now"
+        if [ $((now - first)) -ge "$HARD_HOLD" ]; then
+          echo "$first" > "$OPS/.run-slot.hard-stop.$$" && mv -f "$OPS/.run-slot.hard-stop.$$" "$HARD" && rm -f "$OVER20" "$UNDER12" && rlog hold "hard-stop load5=$l5"
+          h=1
+        fi
+      else
+        rm -f "$OVER20"
+      fi
+      ;;
+  esac
+  [ "${HARD5-}" = unread ] && HARD5=$h
+  [ "$h" = 1 ]
+}
+# whether the hard stop holds this run: the dashboard's build and the merge train pass it, as they pass every load hold
+hard_holds() {
+  hard_held || return 1
+  case "$WHO" in ops-dashboard | ops-merge-train) return 1 ;; esac
+}
+# the hold's words after "the hard stop": when it began and when it lifts, from HARD and UNDER12 with builtins but for the dates
+hard_why() {
+  local since= first= on
+  read -r since 2>/dev/null < "$HARD"
+  read -r first _ 2>/dev/null < "$UNDER12"
+  on=$(epoch_iso "${since:-$(date +%s)}")
+  case "$first" in
+    '' | *[!0-9]*) echo "load5 read $HARD_OVER or more for $((HARD_HOLD / 60)) min from $on; it lifts once load5 reads under $HARD_UNDER for $((HARD_LIFT / 60)) min (load5 reads ${HARD_L5:-?} now)" ;;
+    *) echo "load5 read $HARD_OVER or more for $((HARD_HOLD / 60)) min from $on; it lifts once load5 reads under $HARD_UNDER for $((HARD_LIFT / 60)) min (under $HARD_UNDER since $(epoch_iso "$first"), so it lifts at $(epoch_iso $((first + HARD_LIFT))))" ;;
+  esac
+}
+epoch_iso() { date -u -r "$1" +%FT%TZ 2>/dev/null || date -u -d "@$1" +%FT%TZ 2>/dev/null; }
 # whether single, 3-off and 4-off stand lifted: load5 has read under load_line's cap for LIFT_HOLD s, from the first of readings UNDER holds no more than LIFT_GAP s apart (issue 1737, 11 Nov: single and a cap of 14 stood by timer at load5 5.6, and eight runs queued behind one lane); a reading at or over the cap removes UNDER, so the throttle holds again until its end time, and a reading under after a longer gap, which may have hidden one over, starts the hold again
 lifted() {
   local l5= since= last= now s0
@@ -2552,7 +2628,7 @@ org_lane() {
   [ $(($2 / 2 - n)) -ge 2 ] && return 0
   [ "$3" = small ] && [ $(($2 / 2 - n)) -ge 1 ] && ! org_waits
 }
-# whether a live waiter's ticket in the queue is an org's run (rank 1x), read as ordered_waiters reads a ticket's rank and its pid's life
+# whether a live waiter's ticket in the queue is an org's run (rank 1x), by its rank and whether its pid is alive; a reused pid's ticket counts here until an ordered_waiters walk removes it, since reused needs that walk's AGES
 org_waits() {
   local t r pid
   for t in "$QUEUE"/*; do
@@ -3006,6 +3082,10 @@ if [ -n "$CAN_TAKE" ]; then
     echo "run-slot.sh: held by run-slot.focus for $FOCUS_HOLDER" >&2
     exit 1
   fi
+  if hard_holds; then
+    echo "run-slot.sh: held by the hard stop: $(hard_why)" >&2
+    exit 1
+  fi
   # the big-set hold the wait loop obeys answers here too, named for slot_stuck as the focus hold is
   if big_set_held "$FILES"; then
     echo "run-slot.sh: held by the big-set rule: a set of $BIG_SET or more test files holds a slot while load5 is over the $(clone_brake) cores" >&2
@@ -3020,7 +3100,7 @@ if [ -n "$CAN_TAKE" ]; then
   exit "$rc"
 fi
 
-WAIT_FROM=$SECONDS FAT=0 HAT=0 QAT=0 UAT=0 BAT=0 SAT=0
+WAIT_FROM=$SECONDS FAT=0 HAT=0 KAT=0 QAT=0 UAT=0 BAT=0 SAT=0
 # a waiter that is not at the head and has waited past the backlog line polls at twice POLL (issue 1338)
 case "$POLL" in *[!0-9]*) SLOW_POLL=$POLL ;; *) SLOW_POLL=$((2 * POLL)) ;; esac
 nap() { if [ "$LOOKER" = 0 ] && [ "$waited" -ge "$BACKLOG_WAIT" ]; then sleep "$SLOW_POLL"; else sleep "$POLL"; fi; }
@@ -3057,6 +3137,12 @@ while :; do
   # a waiter that comes to the head keeps its look's marks, which look_mark took before the look's reads
   LOOKER=0
   { [ -z "$TICKET" ] || [ "$HEAD" = 1 ] || [ "$S2" = 1 ] || oldest_is_me; } && LOOKER=1
+  # the hard stop holds every waiter in its place, the queue's head included, so a slot freed under it stays empty
+  if hard_holds; then
+    if [ "$waited" -ge "$KAT" ]; then echo "run-slot.sh: waiting for the hard stop to lift: $(hard_why)" >&2; KAT=$(((waited / 300 + 1) * 300)); fi
+    nap
+    continue
+  fi
   if [ "$HEAD" = 0 ] && [ "$S2" = 0 ]; then
     if [ "$waited" -ge "$QAT" ]; then
       pos=$(ordered_waiters | cut -d' ' -f2 | grep -nxF "${TICKET##*/}" | cut -d: -f1)

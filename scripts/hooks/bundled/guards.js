@@ -2684,8 +2684,9 @@ function heldGlob(cmd, first, env) {
   return globRun({ ...cmd, words: cmd.words.map((w) => w === first ? word : w) }, word, env, true);
 }
 var GLOB_PATTERN = /[*?]|\[[^\]]*\]/;
-var shellGlob = (part) => new Bun.Glob(part.replace(/^!/, "\\!").replace(BRACKET, (bracket) => bracket.slice(1, -1).replace(/\[:([a-z]+):\]/g, (_, name) => POSIX_CLASSES[name] ?? " -~").replace(/\[([=.])(.)\1\]/g, "$2").replace(/^/, "[").concat("]")));
-var BRACKET = /\[[!^]?\]?(?:\[:[a-z]+:\]|\[([=.]).\1\]|[^\]])*\]/g;
+var shellGlob = (part) => new Bun.Glob(part.replace(/^!/, "\\!").replace(BRACKET, (bracket) => [...bracket.matchAll(/\[:(\w+):\]/g)].some(([, name]) => !POSIX_CLASSES[name]) || /\[([=.])[^\]]{2,}?\1\]/.test(bracket) ? "?" : bracket.slice(1, -1).replace(/\[:(\w+):\]/g, (_, name) => POSIX_CLASSES[name]).replace(/\[([=.])(.)\1\]/g, "$2").replace(/^/, "[").concat("]")));
+var BRACKET = /\[[!^]?\]?(?:\[:\w+:\]|\[([=.])(?:.|[^\]]+?)\1\]|[^\]])*\]/g;
+var lowerGlob = (pattern) => pattern.replace(BRACKET, (bracket) => bracket === bracket.toLowerCase() ? bracket : "?").toLowerCase();
 var POSIX_CLASSES = {
   alnum: "0-9A-Za-z",
   alpha: "A-Za-z",
@@ -3285,21 +3286,37 @@ async function examineReading(cmd, parsed, env, visit, builtins) {
     if (builtins)
       verdict = await visit(cmd, parsed, here);
   } else if (SHELLS.has(name))
-    verdict = (here.visitShells ? await visit(cmd, parsed, here) : undefined) ?? await nested(cmd, env, () => shell(name, args, cmd, here, visit, builtins, parsed.xargs));
+    verdict = (here.visitShells ? await visit(cmd, parsed, here) : undefined) ?? await nested(cmd, env, () => withOwn(local, here, () => shell(name, args, cmd, here, visit, builtins, parsed.xargs)));
   else if ((name === "source" || name === ".") && (args[0]?.procs || stdinPath(args[0]?.value ?? "", here))) {
     const scripts = await scriptOf(args[0], cmd, here);
     verdict = scripts[0].unknown ? await visit(cmd, parsed, here) : undefined;
     for (const script of verdict ? [] : scripts) {
-      verdict = await nested(cmd, env, () => run2(again(lexScript(known(script), env), cmd, parsed), here, visit, builtins));
+      verdict = await nested(cmd, env, () => withOwn(local, here, () => run2(again(lexScript(known(script), env), cmd, parsed), here, visit, builtins)));
       if (verdict)
         break;
     }
   } else if (name === "eval") {
-    verdict = (args.some(unreadWord) ? await visit(cmd, parsed, here) : undefined) ?? await nested(cmd, env, () => run2(again(lexScript(evalText(args), env), cmd, parsed), here, visit, builtins));
+    verdict = (args.some(unreadWord) ? await visit(cmd, parsed, here) : undefined) ?? await nested(cmd, env, () => withOwn(local, here, () => run2(again(lexScript(evalText(args), env), cmd, parsed), here, visit, builtins)));
   } else
     verdict = await visit(cmd, parsed, here);
   await record(cmd, name, args, here);
   return verdict;
+}
+async function withOwn(own, env, body) {
+  if (!own.size)
+    return body();
+  const before = new Map([...own.keys()].map((key) => [key, env.vars.get(key)]));
+  for (const [key, value] of own)
+    setVar(env.vars, key, value);
+  try {
+    return await body();
+  } finally {
+    for (const [key, value] of before)
+      if (value === undefined)
+        env.vars.delete(key);
+      else
+        env.vars.set(key, value);
+  }
 }
 var evalText = (args) => (args[0]?.value === "--" ? args.slice(1) : args).map((a) => a.value).join(" ");
 function again(lexed, cmd, parsed) {
@@ -11284,12 +11301,13 @@ var GLM_MODEL = "glm";
 var LOCAL_MODEL = "local";
 var readPin = (text) => {
   const words = text.trim().split(/\s+/);
+  const port = words.length === 3 && words[1] === "local" && /^\d+$/.test(words[2]) ? Number(words.pop()) : undefined;
   const [harnessId, backend] = words.length === 1 ? ["claude-code", words[0]] : words;
   if (words.length > 2)
     return null;
   const harness = HARNESSES.find((h) => h.id === harnessId);
   const found = harness?.backends.find((b) => b === backend);
-  return harness && found ? { backend: found, harness: harness.id } : null;
+  return harness && found ? { backend: found, harness: harness.id, ...port !== undefined && { port } } : null;
 };
 
 // packages/settings/src/harness-alpha.ts
@@ -12078,6 +12096,7 @@ var MUTATIONS = new Set([
 ]);
 var ADD_ROUTE = "To allow it, a PR adds its line to that list, and the line goes to your lead as a gated line for the dispatcher's ruling.";
 var XARGS_WORD_FIX = "xargs may add words past the call, such as -X DELETE with fields, so its method is one the hook cannot read. Put the replace string inside the endpoint, as xargs -I{} gh api repos/<owner>/<repo>/pulls/{}, where it adds no word, or call gh api once per line in a shell loop, as while read n; do gh api repos/<owner>/<repo>/pulls/$n; done < list.";
+var CONTENTS_FIX = "Commit to that repository only from a local clone, committed and signed as the owner there, and push it with git push.";
 var METHOD_FIX = "Type the method as a word of its own, as -X POST, and the list judges it.";
 var RUNNERS3 = new Set(["op", "uv"]);
 var NAMERS = new Set(["egrep", "fgrep", "grep", "wc"]);
@@ -12508,6 +12527,8 @@ async function judgeApi(rest, cmd, parsed, env, factory, settled, fed, inputsJud
     if (/^repositories\//i.test(at))
       return `no-protected-push hook refuses this gh api ${call}: repositories/<id>/ names a repository by its id, which the hook cannot place, so it may write main or canary of ${place}. Spell it as repos/<owner>/<repo>/.`;
     const m = REPO_PATH.exec(at);
+    if (m && !mayHit(m) && /^contents\/./i.test(m[3] ?? ""))
+      return `no-protected-push hook refuses this gh api ${methodUnread ? "call, whose method it cannot read," : call}: it commits to ${m[1]}/${m[2]} through GitHub's contents API, which writes the commit under the token account's email and signs it with no key of the owner's. ${CONTENTS_FIX}`;
     if (!mayHit(m))
       continue;
     const tail = m[3] ?? "";
@@ -15759,7 +15780,7 @@ var SCORE_AS_OTHER = `playground ext score on a line that clears or sets ${IDENT
 var AWKS = new Set(["awk", "gawk", "mawk", "nawk"]);
 var EVALUATES2 = new Set(["-e", "-ep", "--eval", "-p", "-pe", "--print"]);
 var SEDS = new Set(["gsed", "sed"]);
-var SED_DELIMITERS = ["/", "\\|"];
+var SED_DELIMITERS = ["/", "\\|", "#", ",", ":", "@", "%"];
 var sedBracket = (d) => String.raw`\[\^?\]?[^\]${d}[\n]*\]`;
 var sedBody = (d) => String.raw`(?:[^${d}\\\n[]|\\.|${sedBracket(d)})*${d}`;
 var sedSub = (d) => String.raw`s${d}${sedBody(d)}((?:[^${d}\\\n]|\\.)*${d})`;
@@ -15995,6 +16016,9 @@ import {
 import { loadavg } from "os";
 import { basename as basename5, dirname as dirname6, isAbsolute as isAbsolute6, join as join16, relative as relative2, resolve as resolve8 } from "path";
 
+// packages/scripts/src/local-model/state.ts
+var PORTS = [8000, 8001];
+
 // scripts/hooks/no-headless-login.ts
 import { join as join15 } from "path";
 var TOKEN = "CLAUDE_CODE_OAUTH_TOKEN";
@@ -16133,7 +16157,8 @@ async function onGlm(raw, environment = process.env) {
   const base = environment.ANTHROPIC_BASE_URL ?? "";
   if (/(?:^|\/\/|\.)api\.z\.ai(?:[:/]|$)/.test(base))
     return true;
-  if (/^https?:\/\/(?:127\.0\.0\.1|localhost):8000(?:\/|$)/.test(base))
+  const local = /^https?:\/\/(?:127\.0\.0\.1|localhost):(\d+)(?:\/|$)/.exec(base)?.[1];
+  if (local && [PORTS[0], ...PORTS.map((port) => port + 1e4)].includes(Number(local)))
     return true;
   const id = sessionOf(raw);
   if (typeof id !== "string")
@@ -19197,6 +19222,9 @@ var SEQUENCE2 = /\{[^{}]*\.\.[^{}]*\}/;
 var INSTEAD3 = "Merge canary in plainly instead: git merge origin/canary, and resolve each conflict keeping both sides' meaning. With ours, the PR's squash onto canary deletes whatever canary added that the merge ignored, while every gate still reads green.";
 var EXCEPTION = (path) => `A commit with its hooks off passes only once the owner answers an Inbox decision with a go and the dispatcher records it in ${path} as {"exceptions": [{"ask": "#i<n>", "branch": "<branch prefix>", "repo": "<owner>/<name>"}]} for that UTC day; ask up the chain for one.`;
 var AGAIN = "Run it again without --no-verify (or a commit's -n), so git runs the hooks of the commit it makes. A reviewer's local merge of canary drops --no-verify too: git -C <clone> merge --no-edit origin/canary runs the clone's own hooks.";
+var SWITCHES = ["LEFTHOOK", "LEFTHOOK_BIN", "LEFTHOOK_CONFIG", "LEFTHOOK_EXCLUDE"];
+var HOOKED = new Set(["commit", "merge", "pull", "push"]);
+var WITHOUT = "Run the same git call without the variable, so git runs its hooks.";
 var PLAIN3 = "it is not a plain git commit, and the hook reads the branch and origin before the line runs, so anything else on it could move either first; run it as a plain git commit";
 var plainGit = (words) => {
   if (words[0]?.value !== "git")
@@ -19361,19 +19389,21 @@ function aliasDefined(args, git = true) {
     }
   }
 }
-async function judgeGit2(args, env, depth, ctx, git = true, cluster = true) {
-  const found = await readGit(args, env, depth, ctx, cluster);
+async function judgeGit2(args, env, depth, ctx, git = true, cluster = true, skip) {
+  const found = await readGit(args, env, depth, ctx, cluster, skip);
   if (found)
     return found;
   const alias = aliasDefined(args, git);
   if (alias)
     return `no-ours-merge hook refuses this git call: it defines a git alias on its own line (${visible(alias.source ?? alias.value)}), which can run a merge, pull or commit with its hooks off or with ours under a name the hook may not read. Run the git command directly, its words written out in place of the alias.`;
 }
-async function readGit(args, env, depth, ctx, cluster) {
+async function readGit(args, env, depth, ctx, cluster, skip) {
   const { aliases, rest, sub } = gitCommand(args);
   if (!sub)
     return;
   if (marked(sub.value)) {
+    if (skip)
+      return `no-ours-merge hook refuses this git call: it cannot read which git command runs (${visible(sub.value)}) with ${skip} in its environment, which can skip a commit's or a push's hooks. ${WITHOUT}`;
     if (rest.some((a) => a.value === "ours"))
       return `no-ours-merge hook refuses this git call: it cannot read which git command runs (${visible(sub.value)}) beside ours. ${INSTEAD3}`;
     const off = rest.find((a) => a.value.startsWith("--no-veri") || cluster && /^-[^-]*n/.test(a.value));
@@ -19392,7 +19422,7 @@ async function readGit(args, env, depth, ctx, cluster) {
       return `no-ours-merge hook refuses git ${sub.value}: it is an alias chain deeper than the ${ALIAS_DEPTH} aliases the hook follows, so it cannot read what runs. Call the git command the chain ends in. ${AGAIN}`;
     if (text.startsWith("!")) {
       const line = `${text.slice(1)} ${rest.map((w) => quote(w.value)).join(" ")}`;
-      return run2(lex(line, env.known), env, visitor2(depth + 1, ctx));
+      return run2(lex(line, env.known), env, visitor2(depth + 1, ctx), true);
     }
     const words = aliasWords(text);
     if (!words)
@@ -19404,10 +19434,11 @@ async function readGit(args, env, depth, ctx, cluster) {
       unknown: undefined,
       value
     }));
-    return judgeGit2([...args.slice(0, args.indexOf(sub)), ...own, ...rest], env, depth + 1, ctx);
+    return judgeGit2([...args.slice(0, args.indexOf(sub)), ...own, ...rest], env, depth + 1, ctx, true, true, skip);
   }
+  const switched = `no-ours-merge hook refuses git ${sub.value} with ${skip} in its environment, which can skip its hooks. ${WITHOUT}`;
   if (!VERIFIED.has(sub.value))
-    return;
+    return skip && HOOKED.has(sub.value) ? switched : undefined;
   const { off, unread } = walk2(sub.value, rest);
   if (unread)
     return `no-ours-merge hook refuses git ${sub.value} with a brace list it cannot expand (${visible(unread.source ?? unread.value)}), which may spell --no-verify${SUBS.has(sub.value) ? " or ours" : ""}: write the words out. ${SUBS.has(sub.value) ? `${INSTEAD3} ` : ""}${AGAIN}`;
@@ -19415,8 +19446,10 @@ async function readGit(args, env, depth, ctx, cluster) {
     const problem = await excepted(args, env, ctx);
     if (problem === undefined)
       return;
-    return `no-ours-merge hook refuses git commit ${off}, which turns its hooks off, and no exception of the owner's passes it here: ${problem}. ${AGAIN} ${EXCEPTION(exceptionPath(env.process, ctx.now))}`;
+    return `no-ours-merge hook refuses git commit ${off}, which turns its hooks off, and no exception of the owner's passes it here: ${problem}. ${AGAIN}${skip ? ` It also runs with ${skip} in its environment. ${WITHOUT}` : ""} ${EXCEPTION(exceptionPath(env.process, ctx.now))}`;
   }
+  if (skip)
+    return switched;
   if (off)
     return `no-ours-merge hook refuses git ${sub.value} ${off}, which turns its hooks off. ${AGAIN}`;
   if (!SUBS.has(sub.value))
@@ -19431,8 +19464,9 @@ async function readGit(args, env, depth, ctx, cluster) {
 var verified = (args) => VERIFIED.has(gitCommand(args).sub?.value ?? "");
 var judged = (args) => {
   const sub = gitCommand(args).sub?.value;
-  return sub !== undefined && (VERIFIED.has(sub) || marked(sub));
+  return sub !== undefined && (HOOKED.has(sub) || marked(sub));
 };
+var switchIn = (vars) => SWITCHES.find((key) => vars.has(key));
 var expanded = (args) => args.flatMap((w) => {
   if (w.unknown !== BRACE)
     return [w];
@@ -19442,20 +19476,46 @@ var expanded = (args) => args.flatMap((w) => {
   return words.map((value) => ({ ...w, unknown: undefined, value }));
 });
 var visitor2 = (depth, base) => async (cmd, { args: typed, first, local, name }, env) => {
+  if (cmd.bareOf || !name)
+    return;
+  if (EXPORTS.has(name)) {
+    base.seen.named ??= SWITCHES.find((key) => typed.some((a) => a.value.split("=")[0] === key));
+    base.seen.unread ??= typed.find((a) => !a.value.startsWith("-") && marked(a.value.split("=")[0]));
+    return;
+  }
   const args = expanded(typed);
   const ctx = { ...base, cmd, local };
+  const unread = (word) => word && `a variable whose name it cannot read (${visible(word.source ?? word.value)})`;
+  const skip = switchIn(local) ?? switchIn(env.vars) ?? base.seen.named ?? unread(base.seen.unread);
   if (name === "git")
-    return judgeGit2(args, env, depth, { ...ctx, git: true });
+    return judgeGit2(args, env, depth, { ...ctx, git: true }, true, true, skip);
   if (first && (first.unknown || marked(first.value)) && (verified(args) || aliasDefined(args, false)))
-    return judgeGit2(args, env, depth, ctx, false);
+    return judgeGit2(args, env, depth, ctx, false, true, skip);
   if (PRINTERS.has(name))
     return;
   const nested = args.findIndex((a, j) => program(a.value) === "git" && (judged(args.slice(j + 1)) || aliasDefined(args.slice(j + 1), false)));
-  if (nested !== -1)
-    return judgeGit2(args.slice(nested + 1), env, depth, ctx, false, false);
+  const own = switchIn(local) ?? switchIn(env.vars) ?? unread(base.seen.unread);
+  if (nested === -1)
+    return own && HOOKED_LINE.test(BARE4(base.line)) ? `no-ours-merge hook refuses ${visible(name)} with ${own} in its environment on a line that runs a git commit, merge, pull or push, which it may run with its hooks skipped. ${WITHOUT}` : undefined;
+  const before = args.slice(0, nested);
+  const assigned = SWITCHES.find((key) => before.some((a) => a.value.startsWith(`${key}=`)));
+  const hidden = first && marked(first.value) ? first : before.find((a, j) => marked(a.value) && before.slice(0, j).some((w) => program(w.value) === "env"));
+  return judgeGit2(args.slice(nested + 1), env, depth, ctx, false, false, skip ?? assigned ?? unread(hidden));
 };
 var BARE4 = (command) => command.replace(/[\\'"]/g, "");
-var candidate5 = (command) => command.includes("$'") || /ours|veri|alias|config-env|(?:^|\s)-c\s|(?:^|[\s{,])-[^\s-]*n|\{[^}]*(?:,|\.\.)/i.test(BARE4(command));
+var HOOKED_LINE = /\b(?:commit|merge|pull|push)\b/;
+var GIT_LINE = /\bgit\b[\s\S]*\b(?:commit|merge|pull|push)\b/;
+var SHELL_WORDS = ["set", ...SHELLS].join("|");
+var OPTIONS = String.raw`(?:\s+(?!-[^\s-]*c|--(?:\s|$))[^\s;&|()]+)*?`;
+var AFTER_C = String.raw`(?:\s+-[^\s-]*c[^\s;&|()]*(?:\s+[-+][^\s;&|()]*)*?)?`;
+var ALLEXPORT = [
+  /\ballexport\b/i,
+  new RegExp(`\\b(?:${SHELL_WORDS})\\b${OPTIONS}${AFTER_C}\\s+-[^\\s-]*a`),
+  new RegExp(`\\b(?:setopt|${SHELL_WORDS})\\b${OPTIONS}${AFTER_C}\\s+[-+]\\S*[$\`]`),
+  new RegExp(`\\b(?:setopt|${SHELL_WORDS})\\s+[$\`]`)
+];
+var exported = (bare) => ALLEXPORT.some((mode) => mode.test(bare)) ? SWITCHES.find((key) => new RegExp(`(?<!\\w)${key}(?!\\w)`).test(bare)) ?? "a mode that exports every variable the line sets" : undefined;
+var candidate5 = (command) => command.includes("$'") || /ours|veri|alias|config-env|lefthook|(?:^|\s)-c\s|(?:^|[\s{,])-[^\s-]*n|\{[^}]*(?:,|\.\.)/i.test(BARE4(command)) || /[$`]/.test(command) && /\b(?:commit|merge|pull|push)\b/.test(command);
 var mergeCall = (command) => {
   const bare = BARE4(command);
   if (!/\bgit\b/i.test(bare))
@@ -19465,6 +19525,8 @@ var mergeCall = (command) => {
   if (/\b(?:merge|pull)\b/.test(bare) && /ours/.test(bare))
     return true;
   if (/\b(?:commit|merge|pull)\b/.test(bare) && /--no-veri/.test(bare))
+    return true;
+  if (/\b(?:commit|merge|pull|push)\b/.test(bare) && /lefthook/i.test(bare))
     return true;
   return /\bcommit\b/.test(bare) && /(?:^|[\s{,])-[^\s-]*n/.test(bare);
 };
@@ -19494,7 +19556,11 @@ async function inspect13(raw, environment, now, read, budget) {
   };
   const lexed = lex(command, env.known);
   const only = lexed.commands.length === 1 ? lexed.commands[0] : undefined;
-  return run2(lexed, env, visitor2(0, { budget, line: command, now, only, read }));
+  const seen = { named: exported(BARE4(command)) };
+  const verdict = await run2(lexed, env, visitor2(0, { budget, line: command, now, only, read, seen }), true);
+  if (verdict || !seen.named || !GIT_LINE.test(BARE4(command)))
+    return verdict;
+  return `no-ours-merge hook refuses this call: the line sets ${seen.named} and names a git commit, merge, pull or push it may run with that variable in its environment through a command it cannot read. ${WITHOUT}`;
 }
 async function check19(raw, environment = process.env, now = new Date, read = liveDecision(environment), budget = BUDGET_MS) {
   try {
@@ -21545,14 +21611,14 @@ var CODE_RUNNERS = new Set([
 ]);
 var WRITE_WORDS = /write|open\s*\((?:[^()]|\([^()]*\))*,\s*["'][^"']*[wa]|rename|unlink|\brm|(?:remove|delete|move)\s*\(|truncate|appendFile|os\.replace\s*\(|\.replace\s*\((?:[^,()=]|\([^()]*\))*\)|\b[fl]?ch(?:mod|own|flags)|(?:\bcopy\w*|\bcp(?:Sync)?|\bmv|\binstall)\s*\((?:[^,()]|\([^()]*\))*,(?:[^,)]*(?:roster\.json|unused-approvals\.jsonl)|\s*(?![\s"'`]))|(?<![=-])>(?!=)/i;
 var PATHS = /(?:\/[^\s"'`/()<>|&;=,]*)+/g;
-var SHELL_WORDS = /(?<![\w.$-])(?:cp|mv|install)["']\s*,|(?:["'`]|\bqx\s*[{(\[<|/!]|%x[{(\[<|!])(?:cp|mv|install)\s+[^\s"'`)]+\s+(?:[^\s"'`)]|["'`]\s*[+%.])/i;
+var SHELL_WORDS2 = /(?<![\w.$-])(?:cp|mv|install)["']\s*,|(?:["'`]|\bqx\s*[{(\[<|/!]|%x[{(\[<|!])(?:cp|mv|install)\s+[^\s"'`)]+\s+(?:[^\s"'`)]|["'`]\s*[+%.])/i;
 var RUNS3 = /(?<![a-z0-9])(?:system|exec\w*|spawn\w*|popen\w*|check_output|check_call|call|run|capture\w*|get(?:status)?output|passthru|proc_open|command)\s*\(|\b(?:system|exec)\s+["']|\bOpen3\b|\bqx\s*[{(\[<|/!]|%x[{(\[<|!]|\$`|["']\|-["']/i;
 var BACKTICK_RUNNERS = new Set(["perl", "php", "ruby"]);
 var BACKTICK_RUN = /`(?:cp|mv|install)\s/i;
 var writesCode = (code, tool) => {
   const cut = code.replace(PATHS, (path) => path.slice(path.lastIndexOf("/") + 1));
   const runs = RUNS3.test(cut) || BACKTICK_RUNNERS.has(tool) && BACKTICK_RUN.test(cut);
-  return WRITE_WORDS.test(cut) || runs && SHELL_WORDS.test(cut);
+  return WRITE_WORDS.test(cut) || runs && SHELL_WORDS2.test(cut);
 };
 var targetsOf = (environment, file) => {
   const data = dataDirOf(environment);
@@ -21562,13 +21628,13 @@ var targetsOf = (environment, file) => {
   } catch {}
   return [...new Set([data, real].map((d) => resolve14(d, file).toLowerCase()))];
 };
-var segments = (path) => resolve14(path).toLowerCase().split("/").filter(Boolean);
+var segments = (path) => lowerGlob(resolve14(path)).split("/").filter(Boolean);
 var isRoster = (path, targets, glob = false) => targets.some((target) => {
   const p = segments(path);
   const t = segments(target);
   if (p.length !== t.length)
     return glob && p.some((s) => s.includes("**"));
-  return p.every((s, i) => glob ? new Bun.Glob(s).match(t[i]) : s === t[i]);
+  return p.every((s, i) => glob ? shellGlob(s).match(t[i]) : s === t[i]);
 });
 var namesRoster = (text, targets, file) => {
   const plain = text.replace(/["'\\]/g, "").toLowerCase();
@@ -21641,10 +21707,11 @@ var tailOf = (source) => {
   return rest.replace(/^(?:\w+|[-@*#?$!])/, "");
 };
 var afterUnread = (value) => {
-  const at = Math.max(value.lastIndexOf(UNKNOWN), value.lastIndexOf(READ));
+  const kept = value.replace(new RegExp(`[${UNKNOWN}${READ}]+$`), "");
+  const at = Math.max(kept.lastIndexOf(UNKNOWN), kept.lastIndexOf(READ));
   if (at < 0)
     return [];
-  const after = value.slice(at + 1).toLowerCase();
+  const after = lowerGlob(kept.slice(at + 1));
   return (braceWords(after) ?? [after]).map((text) => text ? posix2.normalize(text) : text);
 };
 var unreadExpansionOf = (source, at) => {
@@ -21652,7 +21719,17 @@ var unreadExpansionOf = (source, at) => {
   const found = [
     ...text.matchAll(/\$(?:\{#?(\w+)[^}]*\}|\((?:[^()]|\([^()]*\))*\)|(\w+)|[-@*#?$!])|`[^`]*`/g)
   ];
+  let end = text.length;
+  for (const m of [...found].reverse())
+    if (m.index + m[0].length === end)
+      end = m.index;
+    else
+      break;
+  if (end === 0)
+    end = text.length;
   for (const m of found.reverse()) {
+    if (m.index >= end)
+      continue;
     const name = m[1] ?? m[2];
     const held = name ? at.vars.get(name) : undefined;
     if (held && !marked(held.value))
@@ -21728,7 +21805,7 @@ async function judgeBash(command, cwd, environment, { file, noun, refuse }) {
   let fix = "";
   const endsInFile = (typed) => afterUnread(typed.value).some((after) => {
     const name = after.slice(after.lastIndexOf("/") + 1);
-    return typed.glob ? new Bun.Glob(name).match(base) : name === base;
+    return typed.glob ? shellGlob(name).match(base) : name === base;
   });
   const writes = (typed, at, position = false) => {
     fix = "";
@@ -21758,7 +21835,7 @@ async function judgeBash(command, cwd, environment, { file, noun, refuse }) {
     const t = segments(target);
     if (glob && p.some((s) => s.includes("**")))
       return true;
-    return p.length <= t.length && p.every((s, i) => glob ? new Bun.Glob(s).match(t[i]) : s === t[i]);
+    return p.length <= t.length && p.every((s, i) => glob ? shellGlob(s).match(t[i]) : s === t[i]);
   });
   const holdsWord = (word, at) => pathsOf(word, at)?.some(({ glob, path }) => holds(path, glob)) ?? false;
   const ownFolder = (word, at) => pathsOf(word, at)?.some(({ path }) => targets.some((target) => segments(path).length === segments(target).length - 1 && holds(path, false))) ?? false;
@@ -21808,7 +21885,7 @@ async function judgeBash(command, cwd, environment, { file, noun, refuse }) {
       const read = readOf(word, at);
       if (!read || read.value.includes("\\"))
         return true;
-      return new Bun.Glob(insensitive ? read.value.toLowerCase() : read.value).match(base);
+      return shellGlob(insensitive ? lowerGlob(read.value) : read.value).match(base);
     });
   };
   const isFind = (cmd) => !!cmd && FINDS.has(toolOf(cmd.words[0]?.value ?? ""));

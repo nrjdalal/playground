@@ -2487,8 +2487,9 @@ function heldGlob(cmd, first, env) {
   return globRun({ ...cmd, words: cmd.words.map((w) => w === first ? word : w) }, word, env, true);
 }
 var GLOB_PATTERN = /[*?]|\[[^\]]*\]/;
-var shellGlob = (part) => new Bun.Glob(part.replace(/^!/, "\\!").replace(BRACKET, (bracket) => bracket.slice(1, -1).replace(/\[:([a-z]+):\]/g, (_, name) => POSIX_CLASSES[name] ?? " -~").replace(/\[([=.])(.)\1\]/g, "$2").replace(/^/, "[").concat("]")));
-var BRACKET = /\[[!^]?\]?(?:\[:[a-z]+:\]|\[([=.]).\1\]|[^\]])*\]/g;
+var shellGlob = (part) => new Bun.Glob(part.replace(/^!/, "\\!").replace(BRACKET, (bracket) => [...bracket.matchAll(/\[:(\w+):\]/g)].some(([, name]) => !POSIX_CLASSES[name]) || /\[([=.])[^\]]{2,}?\1\]/.test(bracket) ? "?" : bracket.slice(1, -1).replace(/\[:(\w+):\]/g, (_, name) => POSIX_CLASSES[name]).replace(/\[([=.])(.)\1\]/g, "$2").replace(/^/, "[").concat("]")));
+var BRACKET = /\[[!^]?\]?(?:\[:\w+:\]|\[([=.])(?:.|[^\]]+?)\1\]|[^\]])*\]/g;
+var lowerGlob = (pattern) => pattern.replace(BRACKET, (bracket) => bracket === bracket.toLowerCase() ? bracket : "?").toLowerCase();
 var POSIX_CLASSES = {
   alnum: "0-9A-Za-z",
   alpha: "A-Za-z",
@@ -2994,21 +2995,37 @@ async function examineReading(cmd, parsed, env, visit, builtins) {
     if (builtins)
       verdict = await visit(cmd, parsed, here);
   } else if (SHELLS.has(name))
-    verdict = (here.visitShells ? await visit(cmd, parsed, here) : undefined) ?? await nested(cmd, env, () => shell(name, args, cmd, here, visit, builtins, parsed.xargs));
+    verdict = (here.visitShells ? await visit(cmd, parsed, here) : undefined) ?? await nested(cmd, env, () => withOwn(local, here, () => shell(name, args, cmd, here, visit, builtins, parsed.xargs)));
   else if ((name === "source" || name === ".") && (args[0]?.procs || stdinPath(args[0]?.value ?? "", here))) {
     const scripts = await scriptOf(args[0], cmd, here);
     verdict = scripts[0].unknown ? await visit(cmd, parsed, here) : undefined;
     for (const script of verdict ? [] : scripts) {
-      verdict = await nested(cmd, env, () => run(again(lexScript(known(script), env), cmd, parsed), here, visit, builtins));
+      verdict = await nested(cmd, env, () => withOwn(local, here, () => run(again(lexScript(known(script), env), cmd, parsed), here, visit, builtins)));
       if (verdict)
         break;
     }
   } else if (name === "eval") {
-    verdict = (args.some(unreadWord) ? await visit(cmd, parsed, here) : undefined) ?? await nested(cmd, env, () => run(again(lexScript(evalText(args), env), cmd, parsed), here, visit, builtins));
+    verdict = (args.some(unreadWord) ? await visit(cmd, parsed, here) : undefined) ?? await nested(cmd, env, () => withOwn(local, here, () => run(again(lexScript(evalText(args), env), cmd, parsed), here, visit, builtins)));
   } else
     verdict = await visit(cmd, parsed, here);
   await record(cmd, name, args, here);
   return verdict;
+}
+async function withOwn(own, env, body) {
+  if (!own.size)
+    return body();
+  const before = new Map([...own.keys()].map((key) => [key, env.vars.get(key)]));
+  for (const [key, value] of own)
+    setVar(env.vars, key, value);
+  try {
+    return await body();
+  } finally {
+    for (const [key, value] of before)
+      if (value === undefined)
+        env.vars.delete(key);
+      else
+        env.vars.set(key, value);
+  }
 }
 var evalText = (args) => (args[0]?.value === "--" ? args.slice(1) : args).map((a) => a.value).join(" ");
 function again(lexed, cmd, parsed) {
@@ -4371,13 +4388,13 @@ var targetsOf = (environment, file) => {
   } catch {}
   return [...new Set([data, real].map((d) => resolve4(d, file).toLowerCase()))];
 };
-var segments = (path) => resolve4(path).toLowerCase().split("/").filter(Boolean);
+var segments = (path) => lowerGlob(resolve4(path)).split("/").filter(Boolean);
 var isRoster = (path, targets, glob = false) => targets.some((target) => {
   const p = segments(path);
   const t = segments(target);
   if (p.length !== t.length)
     return glob && p.some((s) => s.includes("**"));
-  return p.every((s, i) => glob ? new Bun.Glob(s).match(t[i]) : s === t[i]);
+  return p.every((s, i) => glob ? shellGlob(s).match(t[i]) : s === t[i]);
 });
 var namesRoster = (text, targets, file) => {
   const plain = text.replace(/["'\\]/g, "").toLowerCase();
@@ -4450,10 +4467,11 @@ var tailOf = (source) => {
   return rest.replace(/^(?:\w+|[-@*#?$!])/, "");
 };
 var afterUnread = (value) => {
-  const at = Math.max(value.lastIndexOf(UNKNOWN), value.lastIndexOf(READ));
+  const kept = value.replace(new RegExp(`[${UNKNOWN}${READ}]+$`), "");
+  const at = Math.max(kept.lastIndexOf(UNKNOWN), kept.lastIndexOf(READ));
   if (at < 0)
     return [];
-  const after = value.slice(at + 1).toLowerCase();
+  const after = lowerGlob(kept.slice(at + 1));
   return (braceWords(after) ?? [after]).map((text) => text ? posix.normalize(text) : text);
 };
 var unreadExpansionOf = (source, at) => {
@@ -4461,7 +4479,17 @@ var unreadExpansionOf = (source, at) => {
   const found = [
     ...text.matchAll(/\$(?:\{#?(\w+)[^}]*\}|\((?:[^()]|\([^()]*\))*\)|(\w+)|[-@*#?$!])|`[^`]*`/g)
   ];
+  let end = text.length;
+  for (const m of [...found].reverse())
+    if (m.index + m[0].length === end)
+      end = m.index;
+    else
+      break;
+  if (end === 0)
+    end = text.length;
   for (const m of found.reverse()) {
+    if (m.index >= end)
+      continue;
     const name = m[1] ?? m[2];
     const held = name ? at.vars.get(name) : undefined;
     if (held && !marked(held.value))
@@ -4537,7 +4565,7 @@ async function judgeBash(command, cwd, environment, { file, noun, refuse }) {
   let fix = "";
   const endsInFile = (typed) => afterUnread(typed.value).some((after) => {
     const name = after.slice(after.lastIndexOf("/") + 1);
-    return typed.glob ? new Bun.Glob(name).match(base) : name === base;
+    return typed.glob ? shellGlob(name).match(base) : name === base;
   });
   const writes = (typed, at, position = false) => {
     fix = "";
@@ -4567,7 +4595,7 @@ async function judgeBash(command, cwd, environment, { file, noun, refuse }) {
     const t = segments(target);
     if (glob && p.some((s) => s.includes("**")))
       return true;
-    return p.length <= t.length && p.every((s, i) => glob ? new Bun.Glob(s).match(t[i]) : s === t[i]);
+    return p.length <= t.length && p.every((s, i) => glob ? shellGlob(s).match(t[i]) : s === t[i]);
   });
   const holdsWord = (word, at) => pathsOf(word, at)?.some(({ glob, path }) => holds(path, glob)) ?? false;
   const ownFolder = (word, at) => pathsOf(word, at)?.some(({ path }) => targets.some((target) => segments(path).length === segments(target).length - 1 && holds(path, false))) ?? false;
@@ -4617,7 +4645,7 @@ async function judgeBash(command, cwd, environment, { file, noun, refuse }) {
       const read = readOf(word, at);
       if (!read || read.value.includes("\\"))
         return true;
-      return new Bun.Glob(insensitive ? read.value.toLowerCase() : read.value).match(base);
+      return shellGlob(insensitive ? lowerGlob(read.value) : read.value).match(base);
     });
   };
   const isFind = (cmd) => !!cmd && FINDS.has(toolOf(cmd.words[0]?.value ?? ""));

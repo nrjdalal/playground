@@ -34,6 +34,11 @@
       "bun": "./src/org.ts",
       "default": "./dist/org.mjs"
     },
+    "./org-sessions": {
+      "types": "./dist/org-sessions.d.mts",
+      "bun": "./src/org-sessions.ts",
+      "default": "./dist/org-sessions.mjs"
+    },
     "./schedule": {
       "types": "./dist/schedule.d.mts",
       "bun": "./src/schedule.ts",

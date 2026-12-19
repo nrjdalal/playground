@@ -17,12 +17,20 @@ export const LOCAL_MODEL = "local"
 // A session's backend pin as spawn.sh writes it under backends/<name>: its harness, then its backend.
 export const pinText = (harness: HarnessId, backend: Backend) => `${harness} ${backend}`
 
-// Pure: the harness and backend a pin names, in the old shape (a backend alone, which ran on Claude Code) or the new; null for any other text.
-export const readPin = (text: string): { backend: Backend; harness: HarnessId } | null => {
+// Pure: the harness and backend a pin names, in the old shape (a backend alone, which ran on Claude Code) or the new, and the port a local pin names after its backend (spawn.sh's --server), none for this machine's own; null for any other text.
+export const readPin = (
+  text: string,
+): { backend: Backend; harness: HarnessId; port?: number } | null => {
   const words = text.trim().split(/\s+/)
+  const port =
+    words.length === 3 && words[1] === "local" && /^\d+$/.test(words[2]!)
+      ? Number(words.pop())
+      : undefined
   const [harnessId, backend] = words.length === 1 ? ["claude-code", words[0]] : words
   if (words.length > 2) return null
   const harness = HARNESSES.find((h) => h.id === harnessId)
   const found = harness?.backends.find((b) => b === backend)
-  return harness && found ? { backend: found, harness: harness.id } : null
+  return harness && found
+    ? { backend: found, harness: harness.id, ...(port !== undefined && { port }) }
+    : null
 }
