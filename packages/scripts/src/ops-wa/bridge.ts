@@ -1270,12 +1270,12 @@ export const inQuiet = (at: number, q: Quiet): boolean => {
   )
   return q.start < q.end ? hour >= q.start && hour < q.end : hour >= q.start || hour < q.end
 }
-// Pure: when a window's reminder is due: at 22 hours, or, when the 24 hours end inside quiet hours, in the last minute before those quiet hours start, once REMIND_EARLY_MS has passed since the owner's message.
+// Pure: when a window's reminder is due: at 22 hours, or, when the 24 hours end inside quiet hours, in the last minute before those quiet hours start, read on the clock's own minutes so any pass in that minute finds it, once REMIND_EARLY_MS has passed since the owner's message.
 export const remindAt = (ownerAt: number, q: Quiet | undefined): number => {
   const late = ownerAt + REMIND_MS
   const end = ownerAt + OWNER_WINDOW_MS
   if (!q || !inQuiet(end - 60_000, q)) return late
-  let start = end - 60_000
+  let start = Math.floor((end - 60_000) / 60_000) * 60_000
   while (start > ownerAt && inQuiet(start - 60_000, q)) start -= 60_000
   const due = start - 60_000
   return due - ownerAt >= REMIND_EARLY_MS && due < late ? due : late
@@ -1692,8 +1692,9 @@ export function sender(
   // the waiting part as it stands, kept for the next status and edited into the live one while it can be; a change to it alone never sends a new message
   const waitingNow = async (waiting: string) => {
     const live = await readOwn<Live>(statusFile(io.dir), {})
-    if ((live.waiting ?? "") === waiting) return
-    await writeOwn(statusFile(io.dir), { ...live, waiting: waiting || undefined })
+    if ((live.waiting ?? "") !== waiting)
+      await writeOwn(statusFile(io.dir), { ...live, waiting: waiting || undefined })
+    // an edit that failed, or one not yet made, is tried again each pass while the edit window lasts
     if (live.text !== undefined && (live.shown ?? "") !== shownOf(live.text, waiting))
       await liveEdit({ ...live, waiting }, live.text, false)
   }

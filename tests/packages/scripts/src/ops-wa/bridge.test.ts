@@ -1247,6 +1247,27 @@ describe("Inbox cards on WhatsApp", () => {
     expect(await liveStatus(h, "#12 merged")).toBe("#12 merged\n\n1 in the Inbox: card 40")
   })
 
+  test("a waiting edit that fails is tried again on the next pass while the edit window lasts (PG-3888)", async () => {
+    const open = [card(40, {}, { scope: undefined })]
+    const h = await withCards(open)
+    await liveStatus(h)
+    const real = h.fake.sock.sendMessage
+    h.fake.sock.sendMessage = async () => {
+      throw new Error("the socket dropped")
+    }
+    open.push(card(41, {}, { scope: undefined }))
+    await h.pass()
+    h.fake.sock.sendMessage = real
+    const sent = h.fake.sent.length
+    await h.pass()
+    expect(h.fake.sent).toHaveLength(sent + 1)
+    expect(h.fake.sent.at(-1)!.content).toMatchObject({
+      text: "2 PRs in review\n\n2 in the Inbox: card 40, card 41",
+    })
+    await h.pass()
+    expect(h.fake.sent).toHaveLength(sent + 1)
+  })
+
   test("a ✅ is refused once the owner's 24 hours are shut, and no reaction goes (PG-3888)", async () => {
     const h = await withCards([card(12)])
     const sent = h.fake.sent.length
@@ -3041,6 +3062,20 @@ describe("the reminder before the owner's 24 hours close (#2905)", () => {
     expect(reminders(h)).toHaveLength(1)
     h.advance(3 * HOUR)
     await h.pass()
+    expect(reminders(h)).toHaveLength(1)
+  })
+
+  test("a message 50 seconds into its minute still gets its line from passes 30 seconds apart, the last minute read on the clock's own minutes (#3874)", async () => {
+    const h = harness()
+    h.mode.quiet = quiet("Etc/GMT+1")
+    h.advance(50_000)
+    h.fake.upsert([h.fake.message(jid(OWNER), "away for a while")])
+    await h.settle()
+    h.advance(21 * HOUR + 58 * 60_000 - 50_000)
+    for (let i = 0; i < 14; i++) {
+      h.advance(30_000)
+      await h.pass()
+    }
     expect(reminders(h)).toHaveLength(1)
   })
 
