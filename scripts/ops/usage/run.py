@@ -172,19 +172,19 @@ def seen(flip, email, now):
     return s
 
 
-def seats(flip):
-    """login-flip.json's `accounts` (every account the factory's sessions spend into), or `rotation.pool`'s when that list is missing."""
+def seats(flip, held=None):
+    """login-flip.json's `accounts` (every account the factory's sessions spend into), or `rotation.pool`'s when that list is missing, kept to the accounts usage.accounts holds (`held`) when that list reads, so an account the factory no longer holds is probed no more and its last reading leaves usage.json (PG-3980)."""
     accounts = flip.get("accounts")
     if not accounts:
         rot = rotation(flip)
         accounts = [e["account"] for e in rot["pool"]] if rot else []
-    return accounts
+    return accounts if held is None else [a for a in accounts if a in held]
 
 
-def accounts_reading():
+def accounts_reading(held=None):
     """Each account seats() names, each with a fresh week reading."""
     flip, now, out = flip_file() or {}, time.time(), {}
-    for email in seats(flip):
+    for email in seats(flip, held):
         s = seen(flip, email, now)
         if fresh(s, now) and s.get("weekReset"):
             row = {"readAt": iso(s["at"]), "week": s["week"], "weekReset": int(s["weekReset"])}
@@ -194,10 +194,10 @@ def accounts_reading():
     return out
 
 
-def failing_seats(flip, now):
+def failing_seats(flip, now, held=None):
     """Each seat with no fresh reading, as (its 1-based position in seats(), its account, its last reading's time or None): seen() probes a seat again each cycle once its reading is PROBE_EVERY old and past its limitedUntil, so a stale one is a seat whose probe has failed on every cycle since its reading went PROBE_EVERY old or its limitedUntil passed."""
     entries = flip.get("seen") or {}
-    return [(n, email, (entries.get(email) or {}).get("at")) for n, email in enumerate(seats(flip), 1) if not fresh(entries.get(email) or {}, now)]
+    return [(n, email, (entries.get(email) or {}).get("at")) for n, email in enumerate(seats(flip, held), 1) if not fresh(entries.get(email) or {}, now)]
 
 
 def week_alerts(data, factory):
@@ -321,10 +321,10 @@ while True:
     if data:
         failing = []
         try:
-            accounts = accounts_reading()
+            accounts = accounts_reading(FACTORY)
             if accounts:
                 data["accounts"] = accounts
-            failing = failing_seats(flip_file() or {}, time.time())
+            failing = failing_seats(flip_file() or {}, time.time(), FACTORY)
         except Exception as e:
             problems.append(f"accounts: {type(e).__name__}: {e}")
         last_read = lambda at: iso(at) if at else "none"

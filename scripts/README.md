@@ -46,7 +46,7 @@ The factory's hooks are in [hooks/README.md](./hooks/README.md).
   and it pushes with `git push origin HEAD:<branch>`, since `-u` writes the shut `.git/config`.
   A start from inside the sandbox (`SANDBOX_RUNTIME=1`), where the Keychain reads as empty, leaves the `--account` and GLM key check to the new pane's shell, which runs outside it and stops on a missing item before claude runs.
   `--account <email>` logs the session in as that Claude account, and a worker's, reviewer's or tester's Claude start needs one while `usage.accounts` lists a Claude row, refused with those rows in order, and no `ops/session-resume/sides.json` under 10 minutes old names the workers' side,
-  which a start with no `--account` takes first but for a `usage.pinnedKinds` kind (playbook's SPAWN.md, --account): spawn.sh refuses an email that is not a plain `local@domain`,
+  which a start with no `--account` takes first but for a `usage.pinnedKinds` kind (playbook's SPAWN.md, --account): spawn.sh refuses an email that is not a plain `local@domain`, and one `usage.accounts` no longer lists while it lists a Claude row,
   starts one naming this machine's own login (Claude Code's `oauthAccount.emailAddress` in `.claude.json`, matched in any case) on that login with no token, the account split skipped and its usage judged as a bare start's, or on its seat token while ops-usage's fresh status reads its Claude Code login ended, whichever account `usage.json` reads,
   as a start or resume with no `--account` that lands on that login does (playbook's SPAWN.md, --account),
   and for any other checks only that the Keychain holds an item for it under the `usage.keychainService` setting's service (`playground-claude-oauth` by default),
@@ -128,7 +128,7 @@ The factory's hooks are in [hooks/README.md](./hooks/README.md).
   a `# server: <name>` line naming the server it runs on, a `# account: <email>` line naming the account it runs on, a usage-gate pick included, which ops-unstick reads,
   and one `exec <main checkout>/scripts/spawn.sh resume <name> <dir> <session id>` line with the `--account` its start was given (never a usage-gate pick), the `--model` it started with, an `--effort` other than high and, for a reviewer or tester, the `--pr` its start named, never a token.
   `spawn.sh restore` reads both, taking no other option, and resumes each session on the server `PLAYGROUND_HERDR_SESSION` names (`playground` by default; a record with no server line is playground's) not done, ended, parked or paused in the roster, each row read again once its resume finds the session gone, so a session `spawn.sh close` ends while a run goes on stays down, through the gate,
-  a reviewer's or tester's with `--pr` naming the PRs its roster row serves in place of its record's while the row serves any,
+  a reviewer's or tester's with `--pr` naming the PRs its roster row serves in place of its record's while the row serves any, and with no `--account` for an account `usage.accounts` no longer lists while it lists a Claude row,
   in the restored pane holding its label;
   a live one is skipped (the live-name refusal exits 3), and each resume of a herdr session stamps its run in `<name>.ran`.
   Each of those resumes runs with `SPAWN_RESTORING=1`: it reads the row again once the live-name check finds the session gone and again just before the launch, exiting 4 on a down row, which restore prints as `skipped <name>: its roster row reads <status>`, and its roster write leaves an ended row ended, so a close landing at any point of the resume keeps the session down;

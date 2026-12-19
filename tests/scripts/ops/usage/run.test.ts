@@ -684,7 +684,7 @@ const READ_AT = "\\d{4}-\\d\\d-\\d\\dT\\d\\d:\\d\\d:\\d\\dZ"
 const failingSeat = (name: string, age: number) =>
   cycle(name, {
     accounts: ["added@example.org", "spare@example.org"],
-    added: ["added@example.org"],
+    added: ["added@example.org", "spare@example.org"],
     failing: "spare@example.org",
     login: false,
     seat: { account: "spare@example.org", age },
