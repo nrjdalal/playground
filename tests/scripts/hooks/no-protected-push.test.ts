@@ -2120,6 +2120,7 @@ describe("a curl write past the API host's own spelling (PG-4012)", () => {
     expect(
       await as("worker", `curl -X PUT https://${host}/repos/made-up/other/contents/x -d x`),
     ).toBeUndefined()
+    expect(await as("worker", `curl -X PUT "https://${host}/$P" -d x`)).toBeUndefined()
   })
 
   test.each([
