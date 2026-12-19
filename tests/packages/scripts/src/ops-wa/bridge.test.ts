@@ -1217,6 +1217,45 @@ describe("Inbox cards on WhatsApp", () => {
     expect(h.fake.sent).toHaveLength(sent + 1)
   })
 
+  test("the dispatcher's status edit counts as its answer in sends.json, and ops-wa's own waiting edit does not (PG-3888)", async () => {
+    const open = [card(40, {}, { scope: undefined })]
+    const h = await withCards(open)
+    const sends = async () =>
+      ((await Bun.file(join(h.dir, "sends.json")).json()) as { sends: number[] }).sends.length
+    await liveStatus(h)
+    const first = await sends()
+    h.advance(60_000)
+    expect(await liveStatus(h, "#12 merged")).toBe("#12 merged\n\n1 in the Inbox: card 40")
+    expect(h.fake.sent.at(-1)!.content).toHaveProperty("edit")
+    expect(await sends()).toBe(first + 1)
+    h.advance(60_000)
+    open.push(card(41, {}, { scope: undefined }))
+    await h.pass()
+    expect(h.fake.sent.at(-1)!.content).toMatchObject({
+      text: "#12 merged\n\n2 in the Inbox: card 40, card 41",
+    })
+    expect(await sends()).toBe(first + 1)
+  })
+
+  test("a status that fits one message alone but not with its waiting part goes without it, one message, and the next status shows it again (PG-3888)", async () => {
+    const h = await withCards([card(40, {}, { scope: undefined })])
+    await liveStatus(h)
+    const sent = h.fake.sent.length
+    const long = "x".repeat(SEND.partChars - 5)
+    expect(await liveStatus(h, long)).toBe(long)
+    expect(h.fake.sent).toHaveLength(sent + 1)
+    expect(await liveStatus(h, "#12 merged")).toBe("#12 merged\n\n1 in the Inbox: card 40")
+  })
+
+  test("a ✅ is refused once the owner's 24 hours are shut, and no reaction goes (PG-3888)", async () => {
+    const h = await withCards([card(12)])
+    const sent = h.fake.sent.length
+    h.advance(25 * HOUR)
+    await expect(h.send.mark("m1")).rejects.toThrow("has not written in the last 24 hours")
+    await h.settle()
+    expect(h.fake.sent).toHaveLength(sent)
+  })
+
   test("a status that only repeats its words and waiting part sends nothing (PG-3888)", async () => {
     const h = await withCards([card(40, {}, { scope: undefined })])
     await liveStatus(h)

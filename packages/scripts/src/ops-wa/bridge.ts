@@ -136,7 +136,7 @@ export type Mode = {
   policy?: () => Promise<Policy | undefined>
   // sends a card's choices as a poll to the owner, taking one answer, or any number at selectableCount 0; a bridge with none sends text alone
   poll?: (name: string, values: string[], selectableCount?: 0 | 1) => Promise<PollSent>
-  // sends the owner one line at 22 hours of the owner's 24 asking for any reply, once a window; a bridge with none sends none
+  // sends the owner one line asking for any reply before the owner's 24 hours end, once a window (remindAt); a bridge with none sends none
   remind?: () => Promise<void>
   // keeps the cards' waiting part in the live status, edited in while it can be; a bridge with none shows no waiting part
   waiting?: (line: string) => Promise<void>
@@ -1227,6 +1227,9 @@ const EDIT_MS = 15 * 60_000
 type Live = { at?: number; id?: string; shown?: string; text?: string; waiting?: string }
 // Pure: a status's words with the waiting part under them, when one stands.
 const withWaiting = (text: string, waiting: string) => (waiting ? `${text}\n\n${waiting}` : text)
+// Pure: the waiting part a status shows: all of it when the two fit one message, else none, since the status's own words come first.
+const shownOf = (text: string, waiting: string) =>
+  split(toWhatsApp(withWaiting(text, waiting))).length > 1 ? "" : waiting
 const statusFile = (dir: string) => join(dir, "status.json")
 // The owner's chat messages after the live status, the owner's and ours, at which it has scrolled away.
 const STATUS_SCROLL = 5
@@ -1635,11 +1638,11 @@ export function sender(
     if (split(toWhatsApp(text)).length > 1)
       throw new Error(`a status fits one message, ${SEND.partChars} characters`)
     const live = await readOwn<Live>(statusFile(io.dir), {})
-    if (live.id && live.text === text && (live.shown ?? "") === (live.waiting ?? ""))
+    const waiting = shownOf(text, live.waiting ?? "")
+    if (live.id && live.text === text && (live.shown ?? "") === waiting)
       return { ids: [], said: "unchanged: the live status already reads this" }
-    const failed = await liveEdit(live, text)
+    const failed = await liveEdit(live, text, true)
     if (failed === undefined) return { ids: [live.id!], said: "edited the live status" }
-    const waiting = live.waiting ?? ""
     const out = await sendNow(withWaiting(text, waiting), "reply", undefined, { status: true })
     if (out.ids[0])
       await writeOwn(statusFile(io.dir), {
@@ -1656,8 +1659,12 @@ export function sender(
         }
       : out
   }
-  // the live status edited to its words and the waiting part, while WhatsApp takes an edit and it has not scrolled away: undefined once edited, else why not, empty when no edit was tried; only the edit's own failure is a reason, and the state's write after a good edit throws as it is
-  const liveEdit = async (live: Live, text: string): Promise<string | undefined> => {
+  // the live status edited to its words and the waiting part, while WhatsApp takes an edit and it has not scrolled away: undefined once edited, else why not, empty when no edit was tried; only the edit's own failure is a reason, and the state's write after a good edit throws as it is; answers marks the dispatcher's own edit, which counts in sends.json, where ops-wa's waiting edit does not
+  const liveEdit = async (
+    live: Live,
+    text: string,
+    answers: boolean,
+  ): Promise<string | undefined> => {
     const { at, id } = live
     const now = io.now()
     if (!id || at === undefined || now - at >= EDIT_MS) return ""
@@ -1668,13 +1675,13 @@ export function sender(
       kept.filter((k) => k.who === "owner" && k.at > at).length +
       own.filter((o) => o.jid === owner && o.id !== id && o.at > at).length
     if (after >= STATUS_SCROLL) return ""
-    const waiting = live.waiting ?? ""
+    const waiting = shownOf(text, live.waiting ?? "")
     const failed = await sendNow(
       withWaiting(text, waiting),
       "reply",
       undefined,
       { edit: id },
-      false,
+      answers,
     )
       .then(() => undefined)
       .catch((error: Error) => error.message)
@@ -1687,8 +1694,8 @@ export function sender(
     const live = await readOwn<Live>(statusFile(io.dir), {})
     if ((live.waiting ?? "") === waiting) return
     await writeOwn(statusFile(io.dir), { ...live, waiting: waiting || undefined })
-    if (live.text !== undefined && (live.shown ?? "") !== waiting)
-      await liveEdit({ ...live, waiting }, live.text)
+    if (live.text !== undefined && (live.shown ?? "") !== shownOf(live.text, waiting))
+      await liveEdit({ ...live, waiting }, live.text, false)
   }
   // a send, or the live status when its extra marks it
   const anySend = (body: string, kind: Kind, source: string | undefined, extra: Extra) =>
@@ -1698,8 +1705,10 @@ export function sender(
     chain = run.catch(() => {})
     return run
   }
-  // a ✅ on one of our own messages in the owner's chat, one send with the gap and no typing time; a reaction on our own message pings no one
+  // a ✅ on one of our own messages in the owner's chat, inside the owner's 24 hours alone, one send with the gap and no typing time; a reaction on our own message pings no one
   const markNow = async (id: string) => {
+    if (windowLeft((await readOwn<Wrote>(ownerFile(io.dir), {})).ownerAt, io.now()) === 0)
+      throw new Error(NO_CHAT)
     const owner = jidOf(io.owner)
     await paced(null, SEND.gapMs, owner, {
       react: { key: { fromMe: true, id, remoteJid: owner }, text: "✅" },
