@@ -76,7 +76,7 @@ describe("on Linux, ss reads the listeners lsof misses", () => {
     ssLine("*:4323", 999),
     `LISTEN 0      4096       127.0.0.1:32790 0.0.0.0:*`,
   ].join("\n")
-  const read = (lsofOut: string, ssOut: string, pids: number[]) => {
+  const read = (lsofOut: string, ssOut: string | null, pids: number[]) => {
     let ran = false
     const listeners = listenersFrom({
       lsof: lsofOut,
@@ -90,10 +90,39 @@ describe("on Linux, ss reads the listeners lsof misses", () => {
     return { listeners, ran }
   }
 
-  test("lsof finds the listener, so ss is never run", () => {
+  test("lsof and ss each find the same listener, which is named once", () => {
     const { listeners, ran } = read(lsof([102, "127.0.0.1:4321"]), ss, [102])
-    expect(ran).toBe(false)
+    expect(ran).toBe(true)
     expect(verdictOf(listeners)).toEqual({ code: 0, lines: ["pid 102 listens on 127.0.0.1:4321"] })
+  })
+
+  // #4024: lsof can list one socket of a process and miss a second one of the same process.
+  test("lsof lists the web on loopback and misses its second socket on *, which ss shows, so the drive stops", () => {
+    const ssOut = [ssLine("127.0.0.1:4000", 12), ssLine("*:4001", 12)].join("\n")
+    const verdict = verdictOf(read(lsof([12, "127.0.0.1:4000"]), ssOut, [12]).listeners)
+    expect(verdict.code).toBe(1)
+    expect(verdict.lines.slice(0, 2)).toEqual([
+      "pid 12 listens on 127.0.0.1:4000",
+      "pid 12 listens on *:4001",
+    ])
+  })
+
+  // #4024: a Linux machine with no ss cannot read a process lsof missed, so the check fails closed.
+  test("with no ss, a stack process lsof printed nothing for stops the drive, naming ss", () => {
+    const verdict = verdictOf(read(lsof([30, "127.0.0.1:1355"]), null, [30, 12]).listeners)
+    expect(verdict).toEqual({
+      code: 1,
+      lines: [
+        "ss is not on this machine, so the listeners lsof printed nothing for go unread (pid 12): install ss (iproute2), then run the check again",
+      ],
+    })
+  })
+
+  test("with no ss, a stack whose every process lsof read still passes on lsof alone", () => {
+    const verdict = verdictOf(
+      read(lsof([30, "127.0.0.1:1355"], [12, "127.0.0.1:4000"]), null, [30, 12]).listeners,
+    )
+    expect(verdict.code).toBe(0)
   })
 
   test("lsof prints nothing and ss finds the stack's own listeners on loopback, each one named", () => {

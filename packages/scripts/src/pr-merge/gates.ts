@@ -73,7 +73,7 @@ export type PrFacts = {
   renamed?: Record<string, string>
   // The pr template's own placeholders, read at the head, which the body gate refuses in the body's prose; left out in a test, which skips that check.
   placeholders?: string[]
-  // The review threads and CodeRabbit's status at the head (reviewedOf), which the threads gate reads; left out in a test, which skips that gate.
+  // The review threads (reviewedOf), which the threads gate reads; left out in a test, which skips that gate.
   reviewed?: Reviewed
   state: string
   // The PR's title, whose fix( opening ships a ship-now PR (shipNowLine); absent only in a test.

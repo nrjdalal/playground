@@ -11313,7 +11313,7 @@ var MERGE_TAKES = new Set([
   "--subject"
 ]);
 var MERGE_FIX = "Land it with bun run pr:merge <n>, or let merge-on-ready land it.";
-var READY_FIX = 'Mark it ready with bun run --cwd "$PLAYGROUND_REPO" pr:ready <n> -R <owner/repo>, which marks it only once every review thread is resolved and, where the base branch holds .coderabbit.yaml, CodeRabbit has reviewed the head.';
+var READY_FIX = 'Mark it ready with bun run --cwd "$PLAYGROUND_REPO" pr:ready <n> -R <owner/repo>, which marks it only once every review thread is resolved.';
 var READY_PASSES = new Set(["--help", "--undo", "-h"]);
 var readyPasses = (rest) => {
   const end = rest.findIndex((w) => w.value === "--");

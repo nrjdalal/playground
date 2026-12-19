@@ -204,7 +204,7 @@ function stub({
     if (joined.includes("/files")) return ok(files.map((file) => `${file}\n`).join(""))
     if (joined.includes("/comments")) return ok(comments)
     if (joined.includes("/compare/") && joined.includes("...canary")) return ok(aheadBy)
-    if (joined.startsWith("api graphql")) return ok(reviewedAnswer(HEAD, threads))
+    if (joined.startsWith("api graphql")) return ok(reviewedAnswer(threads))
     if (joined.startsWith("pr comment")) return ok("")
     if (joined.startsWith("pr ready")) return ready
     if (joined.startsWith("pr view") && joined.includes("--json body")) return ok(body)

@@ -150,6 +150,10 @@ export async function modelEval(options: EvalOptions, deps: EvalDeps): Promise<E
   const container = await containerOf(box, port)
   if (!container) return refuse(`no container publishes port ${port} on this box, so nothing ran`)
   const inspected = await box.run(["docker", "inspect", container])
+  if (inspected.code !== 0)
+    return refuse(
+      `docker inspect ${container} failed (${inspected.out.trim().slice(0, 100)}), so nothing ran`,
+    )
   const inspect = JSON.parse(inspected.out)[0]
   const digests = await box.run([
     "docker",
@@ -159,7 +163,12 @@ export async function modelEval(options: EvalOptions, deps: EvalDeps): Promise<E
     "{{json .RepoDigests}}",
     inspect.Image,
   ])
-  const version = (await (await deps.fetch(`${endpoint}/version`)).json()) as { version?: string }
+  const version = await deps
+    .fetch(`${endpoint}/version`, { signal: AbortSignal.timeout(5000) })
+    .then((response) => response.json() as Promise<{ version?: string }>)
+    .catch((error: unknown) => (error instanceof Error ? error : new Error(String(error))))
+  if (version instanceof Error)
+    return refuse(`${endpoint}/version is not readable (${version.message}), so nothing ran`)
   const drift = serverDrift(inspect.Args, config.server)
   if (drift.length)
     return refuse(
@@ -185,6 +194,8 @@ export async function modelEval(options: EvalOptions, deps: EvalDeps): Promise<E
       )
   }
   const engine = await engineOf(inspect, repoDigests, version.version ?? "unknown", deps.readHost)
+  if (options.suites.includes("speed") && !engine.hfHome)
+    return refuse(`${container} mounts no HF_HOME, so the tokenizer is not readable`)
   const at = now().toISOString()
   const modelDir = join(options.root, "runs", options.name)
   const runDir = join(modelDir, at.replaceAll(":", "-"))
@@ -209,7 +220,7 @@ export async function modelEval(options: EvalOptions, deps: EvalDeps): Promise<E
     gateBefore ??= result.reading
   }
 
-  // A cell's measured runs: each gated, sampled every second, judged by the throw-out rule and rerun up to config.retries times; null when it stays unstable.
+  // A cell's measured runs: each gated, sampled every second into the run folder, judged by the throw-out rule and rerun up to config.retries times; null when it stays unstable.
   const measure = async <T>(
     cell: string,
     concurrency: number,
@@ -235,6 +246,10 @@ export async function modelEval(options: EvalOptions, deps: EvalDeps): Promise<E
         } finally {
           samples = await sampler.stop()
         }
+        await deps.write(
+          join(runDir, `samples-${cell.replaceAll(" ", "-")}-r${r}-t${tries}.json`),
+          `${JSON.stringify(samples)}\n`,
+        )
         const post = await readGateNow()
         gateAfter = post
         const reason = throwOutReason(
@@ -287,12 +302,10 @@ export async function modelEval(options: EvalOptions, deps: EvalDeps): Promise<E
 
   try {
     if (options.suites.includes("speed")) {
-      if (!engine.hfHome)
-        return refuse(`${container} mounts no HF_HOME, so the tokenizer is not readable`)
       const plan: SpeedPlan = {
         config,
         endpoint,
-        hfHome: engine.hfHome,
+        hfHome: engine.hfHome!,
         repo: engine.repo,
         root: options.root,
         runDir,
@@ -300,14 +313,18 @@ export async function modelEval(options: EvalOptions, deps: EvalDeps): Promise<E
         user: deps.user,
       }
       row.speed = {}
-      // a speed call with the draft model's acceptance rate over it added, read from /metrics before and after
+      // a speed call with the draft model's acceptance rate over it added, read from /metrics before and after; a figure the result lacks counts as a failed request
       const drafted = async (call: () => Promise<{ failed: number; figures: Figures }>) => {
         const before = await box.metrics()
         const out = await call()
         const rate = acceptOf(before, await box.metrics())
-        return rate === null
-          ? out
-          : { ...out, figures: { ...out.figures, "draft accept %": rate * 100 } }
+        const failed = Object.values(out.figures).every(Number.isFinite)
+          ? out.failed
+          : Math.max(1, out.failed)
+        return {
+          failed,
+          figures: rate === null ? out.figures : { ...out.figures, "draft accept %": rate * 100 },
+        }
       }
       for (const { c, n } of config.speed.cells) {
         const runs = await measure<Figures>(
@@ -423,6 +440,7 @@ export async function modelEval(options: EvalOptions, deps: EvalDeps): Promise<E
               .map((runs) => runs.map((run) => (run as ItemRun).outcome === "pass")),
           ),
           passAt1: wilson(graded.filter((run) => run.outcome === "pass").length, graded.length),
+          passes: config.tools.passes,
         }
       }
     }
