@@ -2532,7 +2532,7 @@ function bind(commands, k, env, unbind) {
     return;
   const value = close ? loopWord(cmd) : undefined;
   const held = close ? heldKnown(env) : {};
-  const prior = names.flatMap((name) => (name in held) ? [[name, held[name]]] : []);
+  const prior = names.flatMap((name) => name in held ? [[name, held[name]]] : []);
   for (const name of names)
     setVar(env.vars, name, value ?? unknown("a value a builtin gives"));
   if (!close)

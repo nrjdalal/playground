@@ -49,7 +49,11 @@ function world() {
       cwd: repo,
       env,
     })
-    return { code: proc.exitCode, stderr: proc.stderr.toString(), stdout: proc.stdout.toString() }
+    return {
+      code: proc.exitCode ?? 1,
+      stderr: proc.stderr.toString(),
+      stdout: proc.stdout.toString(),
+    }
   }
   const write = (repo: string, path: string, text: string) => writeFileSync(join(repo, path), text)
   // A change committed with the bundles hooks:bundle rebuilds from it, as a hook PR and canary each hold one.
@@ -76,7 +80,11 @@ function world() {
   git(work, "checkout", "-q", "-b", "PG-1-hook")
   const run: Run = async (args) => {
     const proc = Bun.spawnSync(["git", "-C", work, ...args], { env })
-    return { code: proc.exitCode, stderr: proc.stderr.toString(), stdout: proc.stdout.toString() }
+    return {
+      code: proc.exitCode ?? 1,
+      stderr: proc.stderr.toString(),
+      stdout: proc.stdout.toString(),
+    }
   }
   const mergeCanary = () => script(work, "hooks-merge-canary.ts")
   const added = (before: string) =>
