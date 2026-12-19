@@ -98,6 +98,7 @@ The steps to spawn and brief a session are in [SESSIONS.md](SESSIONS.md#spawn), 
   Room is the machine's, not usage's: count every membership, and trim no work for usage while any account has room.
   GLM's room is its own: pull the next eligible GLM item forward while its credits last before the reset ([rules/glm.md](../../rules/glm.md)).
   Claude plans, the local model builds: a smaller build task goes to the local model by default, else GLM (**glm**), with a Claude-written brief that names its file surface, and the lead checks that surface against `no-glm-heavy-path`'s paths before the dispatch ([rules/glm.md](../../rules/glm.md)).
+  A manager on GLM or a local model hands work the **glm** rule keeps from it to the session that owns it in the same turn (research and a plan to the Planner), so the work always reaches a session, since an ask a local dispatcher turned away on those grounds once reached none (16 Dec).
   An `idle` line names worker stacks to stop: tell those workers.
   A `problems` line naming the sampler's lost timer goes to Ops, since only the dashboard's runner restarts the live dashboard's API (**dashboard**).
 - When the gate refuses, queue the task (`roster.ts backlog`) and say so, unless the owner calls it priority (below); only a task ready to dispatch goes in the backlog, though one can come to wait on something there.
