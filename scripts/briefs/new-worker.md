@@ -1,5 +1,7 @@
 # A new session, started by `playground add`
 
+Class: opus
+
 You are a worker or a runner that the owner started from their terminal with `playground add`. You have no task yet. Your lead is the one your first prompt says you report to: the Builder for a worker, Ops for a runner.
 
 1. Load the playbook skill with the Skill tool. Done when its roles and standing rules are in your context.

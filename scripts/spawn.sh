@@ -50,7 +50,7 @@ set -euo pipefail
 #     The runtime is recorded at every start and resume in ~/.playground/runtimes/<name>, a resume rewriting whatever word the pin held.
 #
 # <name> is lowercase words joined by hyphens that give its kind: a new one from `bun run name <kind>` (<id>-<kind>), an old `<kind>-<words>` one, or a manager's own; the mode gives the kind, and a name that gives none or another is refused, but on a resume.
-# <brief> is a file under ~/.playground. Every session runs at high effort unless --effort names another,
+# <brief> is a file under ~/.playground, a worker's holding one line "Class: opus|sonnet|haiku|local [effort]": opus (models.default) at high, sonnet and haiku at medium, local as --backend local; --model, --effort and --backend win. Every other session runs at high effort unless --effort names another,
 # on models.default unless --model names another of models.claude, on models.glm with --backend glm, or on the local model with --backend local. The first dispatcher reports to no one: its <reports-to> is the lead that briefs it.
 # Each start lands in the roster.
 
@@ -1904,6 +1904,31 @@ case "$MODE" in
   *) NAME=${MODE:-session}; usage ;;
 esac
 [ -z "$SANDBOX_ARG" ] || [[ $ROLE =~ ^(worker|reviewer|probe)$ ]] || usage "$SANDBOX_ONLY, not a $ROLE's"
+# A worker's brief carries one Class: line, which picks its model and effort, read before the login pick since local takes none; --model and --effort win, as --backend does over local, and GLM and the local model keep their own. A brief that is no file is refused below, and an --ssh worker's class is applied by the peer's spawn.sh.
+if [ "$MODE" = worker ]; then
+  brief=${BRIEF#"$DATA/"}
+  brief=$DATA/${brief#"$SHOWN/"}
+  if [ -f "$brief" ]; then
+    line=$(grep -E '^Class: (opus|sonnet|haiku|local)( (low|medium|high|xhigh|max))? *$' "$brief" || true)
+    [ -n "$line" ] && [[ $line != *$'\n'* ]] || refuse "$BRIEF needs one Class: line: opus, sonnet, haiku or local, as \"Class: sonnet\", with an effort after it for another than the class's own"
+    read -r _ class level <<<"$line"
+    # opus names no model, so it runs on models.default, Opus unless configured.
+    case "$class" in
+      opus) model= level=${level:-high} ;;
+      sonnet) model=claude-sonnet-5-5 level=${level:-medium} ;;
+      haiku) model=claude-haiku-5-5 level=${level:-medium} ;;
+      local) model= level=${level:-} ;;
+    esac
+    if [ -z "$SSH_HOST" ]; then
+      [ "$class" != local ] || [ -n "$BACKEND$CLAUDE_MODEL" ] || BACKEND=local
+      # An explicit GLM or local backend keeps its own model and effort over a Claude class.
+      if [ "$class" = local ] || [[ ! $BACKEND =~ ^(glm|local)$ ]]; then
+        [ -z "$model" ] || CLAUDE_MODEL=${CLAUDE_MODEL:-$model}
+        EFFORT=${EFFORT:-$level}
+      fi
+    fi
+  fi
+fi
 # The workers' side ops-session-resume last wrote to sides.json, under 10 minutes old (SIDES_MAX_MS in its sides.ts), which the usage gate's pick takes first for a Claude start with no --account whose kind usage.pinnedKinds does not name.
 WORKERS_SIDE=
 if [ -z "$ACCOUNT" ] && [[ ! $BACKEND =~ ^(glm|local)$ ]] && [[ " $PINNED_KINDS " != *" $KIND "* ]]; then
