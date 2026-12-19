@@ -69,13 +69,14 @@ const when = (iso: string, now: Date, zone: string): string =>
         .toLowerCase()
     : new Date(iso).toLocaleDateString("en-GB", { day: "numeric", month: "short", timeZone: zone })
 
-// A row with a merge conflict is in work; a configured repo's row is ready only at its 5/5 at its head, its tester's PASS there where it needs one, no open thread, CodeRabbit's included, and green checks.
+// A row is ready only on a CLEAN merge state, or an UNSTABLE one that CodeRabbit alone holds, so an UNKNOWN one, which GitHub reads while it recomputes, waits; a configured repo's row also needs its 5/5 at its head, its tester's PASS there where it needs one, no open thread, CodeRabbit's included, and green checks.
 const state = (r: Row, repos: string[]): string => {
   if (r.draft) return "📝"
-  if (r.merge === "DIRTY") return "🟠"
+  const rabbit = r.merge === "UNSTABLE" && r.red.length && r.red.every((c) => c === "CodeRabbit")
+  if (r.merge !== "CLEAN" && !rabbit) return "🟠"
   if (!repos.includes(r.repo)) return "🟢"
   if (!r.scored || !r.tested || r.threads) return "🟠"
-  return r.rollup && r.rollup !== "SUCCESS" ? "🟠" : "🟢"
+  return !rabbit && r.rollup && r.rollup !== "SUCCESS" ? "🟠" : "🟢"
 }
 
 export const build = (

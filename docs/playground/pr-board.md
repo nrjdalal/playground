@@ -19,6 +19,7 @@ A session loads it on its own while it keeps the board, and before any merge you
 Each row is one PR: its state, its number, what it does, a square for its size with its code lines, when it was last updated in your zone, and its last event, such as `review 5/5`, `tester PASS` or `pushed`.
 A stacked PR, one built on another open PR's branch, sits right under that PR, unless your merge order places it, with a tree line (`├` or `└`), a level deeper for each PR in the chain, and keeps its own state, size, time and last event.
 The states are 🟢 ready, 📝 draft, 🟠 in work, 💤 later and 🚫 do not merge.
+A row is 🟢 only when GitHub reads its merge state as clean, or as unstable with CodeRabbit the only check not green, so one GitHub is still working out waits.
 The PRs in the merge order you set sit together in that order, each after the first under it with a tree line, as a stacked PR is, and the chain closes up as each one merges or closes.
 Each repo draws its own chain, and a PR in the merge order sits in the chain, not under the PR it is stacked on.
 The squares are 🟩 to 125 code lines, 🟨 to 250, 🟧 to 500 and 🟥 over 500, leaving out tests, docs, lockfiles, `registry.json`, `*.snap` and each file the repo's `.gitattributes` marks `linguist-generated`.
