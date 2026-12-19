@@ -348,6 +348,10 @@ describe("a commit, merge, pull or push with the hook manager's switch in its en
       "a shell's unread cluster after its -c",
       (verb) => `bash -c -e$X '((LEFTHOOK=0)); git ${verb}'`,
     ],
+    [
+      "an export whose name it cannot read before a shell it cannot name",
+      (verb) => `export "$N=0"; "$SH" -c 'git ${verb}'`,
+    ],
   ]
   test.each(
     forms.flatMap(([form, line]) =>
