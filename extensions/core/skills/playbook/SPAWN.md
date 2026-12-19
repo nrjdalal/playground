@@ -239,7 +239,7 @@ The 98% switch to GLM is retired by his decision on Inbox #i827: the account rot
 
 ## --backend local
 
-`--backend local` runs the session on this machine's local model (K) through Claude Code, on its loopback port 8000, under GLM's limits: a lead picks it for the same small, bounded build tasks **glm** gives GLM.
+`--backend local` runs the session on this machine's local model (K) through Claude Code, on its loopback port 8000, under GLM's limits: a lead picks it for the small, bounded build tasks **glm** makes it the default for.
 `--server <port>` runs it on the peer's model instead, through `ops-model-tunnel`'s loopback port, 18000 or 18001 (`TUNNEL_PORTS` in `packages/scripts/src/spawn/local-cap.ts`, each of `PORTS` at 10000 more); spawn.sh refuses any other port before any read, and `--server` without `--backend local`.
 While Ops' `model-night.json` reserves the peer for an eval night, a start on a tunnel port falls back to this machine's 8000 with one line naming the file and its `until`, and a resume falls back the same way while keeping its pin for after the night ([scripts/README.md](../../../../scripts/README.md#spawnsh)).
 The `no-glm-heavy-path` hook fences it as a GLM session, its pin or its base URL on port 8000, or on a tunnel port before its pin lands, telling it, so the fenced paths, the load line and the org fence hold alike.
