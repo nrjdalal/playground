@@ -2372,7 +2372,7 @@ const EMPTY_WORDS: Record<Shelf, string> = {
 const tabLabel = (tab: Tab): string =>
   tab === "inbox" ? "Inbox" : tab === "preview" ? "Preview" : SHELF_LABELS[tab]
 
-// The tab row: a compact segmented list at the pane's top, so it reads as a filter and never as a second row of window tabs, sticking under the pane's top edge with a full-width line under it; its last tab, More, opens the menu of Later, Archive, Done and Preview, and reads the one picked while it shows. The row's right end holds the shown tab's one click.
+// The tab row: a compact list at the pane's top, with no bar behind it, so it reads as a filter and never as a second row of window tabs, sticking under the pane's top edge with a full-width line under it; its last tab, More, opens the menu of Later, Archive, Done and Preview, and reads the one picked while it shows. The row's right end holds the shown tab's one click.
 function TabRow({
   actions,
   counts,
@@ -2395,8 +2395,8 @@ function TabRow({
   return (
     // the row is the Tabs' first child, never a last row, so its line always shows, over STICKY_HEADER's rule for a shut last row
     <div className={cn(STICKY_HEADER, OPEN_HEADER, "flex items-center gap-2 py-1.5 after:block!")}>
-      {/* justify-start, so a row wider than the pane overflows to the right, where it scrolls, never off the left edge */}
-      <TabsList className="min-w-0 justify-start overflow-x-auto">
+      {/* justify-start, so a row wider than the pane overflows to the right, where it scrolls, never off the left edge; no bar behind the row, so only the open tab is marked */}
+      <TabsList className="min-w-0 justify-start overflow-x-auto bg-transparent">
         {TABS.map((place) => {
           const Icon = SHELF_ICONS[place]
           // each tab is its icon and count, its name shown on the open tab alone and on hover for the rest
@@ -2468,9 +2468,9 @@ function TabRow({
   )
 }
 
-// One tab in the row: its words small, and the open one lit by its fill alone, with the stock shadow off
+// One tab in the row: its words small, and the open one lit by its fill alone, muted in light since the row has no bar, with the stock shadow off
 const TAB =
-  "group/tab flex-none text-xs group-data-[variant=default]/tabs-list:data-active:shadow-none"
+  "group/tab flex-none text-xs data-active:bg-muted group-data-[variant=default]/tabs-list:data-active:shadow-none"
 
 // Each shelf's icon, on its tab, in More's menu and on a tab with nothing on it.
 const SHELF_ICONS: Record<Shelf, RemixiconComponentType> = {

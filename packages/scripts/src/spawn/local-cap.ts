@@ -1,8 +1,11 @@
+import { join } from "node:path"
+
 import { localModelSettings, readPolicyOrDefaults } from "@packages/settings"
 
 import { dataDir } from "../../../env/src/data-dir"
 import type { Speed } from "../local-model/speed"
 import { type ModelServer, modelServers, PORTS, statePath, thisMachine } from "../local-model/state"
+import { FLAG, standing } from "../model-night/flag"
 
 // K's measured limit, 6 sessions at once (the 2026-11-17 test's row K with MTP), for a machine the model switch has not sized.
 export const LOCAL_SESSION_CAP = 6
@@ -54,7 +57,7 @@ export const gateOf = (
   }
 }
 
-// spawn.sh's local gate: `bun local-cap.ts <port>` prints gateOf's reading as one JSON line, with the pin a session on that port takes and the words that name its server, or exits 1 naming a port no local start takes, or a state file or settings that do not read.
+// spawn.sh's local gate: `bun local-cap.ts <port>` prints gateOf's reading as one JSON line, with the pins whose live sessions its cap counts and the words that name its server, or exits 1 naming a port no local start takes, or a state file or settings that do not read.
 if (import.meta.main) {
   const port = Number(process.argv[2])
   if (!Number.isInteger(port)) {
@@ -87,10 +90,14 @@ if (import.meta.main) {
     minTps: localModelSettings.get(read.settings, "localModels.minTps"),
   }
   const here = port === HERE_PORT
+  // the pins whose live sessions this port's cap counts: its own, and on this machine's port the tunnel's too while an eval night holds the peer, since spawn.sh resumes those here then (PG-3921)
+  const pins = [here ? "claude-code local" : `claude-code local ${port}`]
+  if (here && (await standing(join(data, "ops", FLAG), "", () => {})))
+    pins.push(...TUNNEL_PORTS.map((each) => `claude-code local ${each}`))
   console.log(
     JSON.stringify({
       ...gateOf(servers, port, floors, new Date()),
-      pin: here ? "claude-code local" : `claude-code local ${port}`,
+      pins,
       where: here ? "here" : `at http://127.0.0.1:${port}`,
     }),
   )
