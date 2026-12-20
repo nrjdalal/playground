@@ -1,4 +1,4 @@
-// The verdicts a Playground PR's gates and the Dashboard read, in one module both import, so a format change or a stricter reading cannot leave one reader behind. Every verdict comment is posted as the repo's owner. Three kinds, each a comment's first line: the reviewer's score, which pr:merge gates on, the tester's word on its drive, which pr:merge gates a web/next diff on and the Dashboard shows, and the new-user gate's word, which pr:merge gates an installer or first-run diff on.
+// The verdicts a Playground PR's gates and the Dashboard read, in one module both import, so a format change or a stricter reading cannot leave one reader behind. Every verdict comment is posted as the repo's owner, or from a reviewer login on a repo github.reviewerRepos lists. Three kinds, each a comment's first line: the reviewer's score, which pr:merge gates on, the tester's word on its drive, which pr:merge gates a web/next diff on and the Dashboard shows, and the new-user gate's word, which pr:merge gates an installer or first-run diff on.
 
 export type GateName = "new-user" | "review" | "tester"
 

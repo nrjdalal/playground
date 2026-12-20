@@ -296,3 +296,12 @@ test("a comment and a PR that GraphQL nulled beside their errors are skipped, an
   expect(run.out).not.toContain("give a later --since")
   expect(run.err).toContain(JSON.stringify(errors))
 }, 30_000)
+
+test("a listed reviewer login's rounds count beside the owner's", () => {
+  const comments = {
+    nodes: [by("acme-checker", "## ReviewBot · round 1: 5/5 at 0f4d307 · 0 blocking")],
+    totalCount: 1,
+  }
+  expect(rowsOf([pr({ comments })], "acme", NOW)[1]).toContain("\tr0\t")
+  expect(rowsOf([pr({ comments })], "acme", NOW, ["acme-checker"])[1]).toContain("\tr1\t[1:5]\t")
+})
