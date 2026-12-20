@@ -216,7 +216,8 @@
   the daily ledger card's title prefix (`PLAYGROUND_LEDGER_TITLE`, Firefighting, asks.md), the owner (`PLAYGROUND_OWNER_NAME`, Owner), the org's own work among stored sessions, none by default (`PLAYGROUND_ORG_NAMES` and `PLAYGROUND_ORG_PRODUCTS`, each one JavaScript regex with `\b` for a word boundary,
   which `orgSession()` in `packages/config/src/org-sessions.ts` matches for a pass that sends stored sessions to a model or a file) and the work queue,
   off by default (`WORK_GITHUB_ORG`, a GitHub login or none, and `WORK_LABEL`, Work; dashboard.md).
-  The tunnel's name is `PLAYGROUND_TUNNEL_HOST`, none by default, and the machine it ends on `PLAYGROUND_TUNNEL_TARGET`, `mac` (the rule on loopback above).
+  The tunnel's name is `PLAYGROUND_TUNNEL_HOST`, none by default, and the machine it ends on `PLAYGROUND_TUNNEL_TARGET`, a `user@host` or ssh alias, `mac` (the rule on loopback above),
+  on which `ops-mac-tunnel` opens the loopback ports `PLAYGROUND_TUNNEL_API_PORT`, 14000, and `PLAYGROUND_TUNNEL_WEB_PORT`, 13000: its forwards bind 127.0.0.1 at both ends.
   The owner's name is the prefix Next up ranks second (roster.md).
   The API reads the config once as it starts (`api/hono/src/lib/org.ts`).
   Slack is opted into in each machine's own job settings: ops-dm-watch by the `jobs.opsDmWatch` setting, off by default, which runs the bundled `slack` extension's script only while `ext.bundled` lists it, and ops-channel-watch by a row listed by hand in `jobs.json` (playbook's LIFECYCLE.md);
