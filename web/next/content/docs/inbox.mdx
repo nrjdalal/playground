@@ -202,6 +202,8 @@ Every card has the buttons its state takes, beside its own answers:
 
 **Pin**, the pin button, keeps a card at the top of its tab and marks it with a pin by its title.
 A session can pin a card too (`playground ask pin`), but once you unpin a card no session can pin it again; your own Pin always works.
+A pinned card is kept from being cleared: it shows no tick to mark it seen and no **Done**, **Later**, **Plan**, **Archive**, **Move back** or **Dismiss**, and the checks in the tab row skip it.
+Your answers and **Reply** still work; press **Unpin** first to clear the card.
 
 **Later**, the zzz button, offers times, each shown with its day and time in your time zone (`clock.ownerZone`), or Pick a time… for a day and time of your own.
 The item moves to Later and leaves the count until then, then comes back as new.

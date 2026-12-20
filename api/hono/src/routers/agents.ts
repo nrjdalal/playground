@@ -7,13 +7,15 @@ import { Hono } from "hono"
 
 import { agentSignInEnabled } from "@/lib/agent-signin"
 import { ApiError } from "@/lib/error"
+import { org } from "@/lib/org"
 import { signInAs } from "@/lib/sign-in"
 
 const AGENT_EMAIL = site.agent.email
 const AGENT_NAME = site.agent.name
 
 export const agentsRouter = new Hono()
-  .use(async (c, next) => (agentSignInEnabled() ? next() : c.notFound()))
+  // off while a tunnel is set: its Origin check is no proof against a process on the tunnel's far end, and its account holds the owner rung
+  .use(async (c, next) => (agentSignInEnabled() && !org.tunnel.host ? next() : c.notFound()))
   .post("/sign-in-as", async (c) => {
     const fail = (message: string): never => {
       throw new ApiError(500, "AGENT_LOGIN_FAILED", message)

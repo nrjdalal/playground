@@ -468,7 +468,7 @@ export const dockerRefusal = (calls: string): string | null => {
 }
 
 // Pure: why the gate refuses to run from a checkout whose gate code is not the sha's, or null when it is: an older gate's box once reached the live dashboard's database.
-export const gateDrift = (diffCode: number, sha: string): string | null =>
+export const gateDrift = (diffCode: number | null, sha: string): string | null =>
   diffCode === 0
     ? null
     : `this checkout's packages/scripts/src/new-user-gate/ differs from ${sha.slice(0, 7)}'s, so its box is not the one that sha ships; run the gate from a checkout at that sha: git worktree add --detach <dir> ${sha.slice(0, 7)}, bun install there, then bun run --cwd <dir> gate:new-user ${sha.slice(0, 7)}`
