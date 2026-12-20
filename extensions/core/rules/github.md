@@ -1,4 +1,4 @@
-One GitHub account serves every session: poll a PR at most every {github.pollMinutes} minutes, read through REST, a sweep over many PRs through one batched GraphQL query, and on a rate limit wait for its reset.
+One GitHub account serves every session's reads (a checker may post from a second, `github.reviewers`): poll a PR at most every {github.pollMinutes} minutes, read through REST, a sweep over many PRs through one batched GraphQL query, and on a rate limit wait for its reset.
 Every session shares that account's quotas, so one session's waste stalls them all.
 REST has a quota of its own, so a read or a comment post goes through `gh api repos/<owner>/<repo>/...` wherever REST serves it, since `gh pr` commands spend GraphQL.
 A sweep over many PRs inverts that, since one batched GraphQL query carrying 50 PRs costs one point where paced REST spends thousands of calls.

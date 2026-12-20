@@ -3065,6 +3065,16 @@ describe("the gated keys are every key the guards read", () => {
     expect(GUARD_KEYS.has("paths.codeRoot")).toBe(true)
   })
 
+  test.each(["github.reviewerRepos", "github.reviewers"])(
+    "%s, which decides who passes the merge gate, is gated",
+    async (key) => {
+      expect(GUARD_KEYS.has(key)).toBe(true)
+      expect(await bash(`playground settings set ${key} '["acme-checker"]' --reason r`)).toContain(
+        "no-extensions-write hook refuses",
+      )
+    },
+  )
+
   test("yard.logReaders, the bots this Mac answers a read of the dispatcher's log for, is gated (#2032)", async () => {
     expect(GUARD_KEYS.has("yard.logReaders")).toBe(true)
     expect(
