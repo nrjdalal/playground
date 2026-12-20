@@ -53,6 +53,13 @@ export const portsOf = (text: string | null, branch: string): Ports | null => {
 // what -v prints around the cause: its debug lines, and the counts after a closed link
 const CHATTER = /^(debug\d:|Authenticated to |Transferred: |Bytes per second: )/
 
+// Pure: an error in one line, a refused config value by its key
+const whyOf = (error: unknown): string => {
+  const issue = (error as { issues?: { message: string; path: unknown[] }[] }).issues?.[0]
+  if (issue) return `${issue.path.join(".")}: ${issue.message}`
+  return (error instanceof Error ? error.message : String(error)).slice(0, 200)
+}
+
 export type Child = { exited: Promise<number>; kill: () => void }
 
 export type KeepOptions = {
@@ -65,6 +72,7 @@ export type KeepOptions = {
   // starts ssh, handing each stderr line to line
   spawn: (argv: string[], line: (text: string) => void) => Child
   ssh: string | null
+  now?: () => number
   // how often the loop looks for a moved port
   tickMs?: number
   wait: (ms: number) => Promise<void>
@@ -74,6 +82,7 @@ export type KeepOptions = {
 export const keep = async ({
   config,
   data,
+  now = Date.now,
   routes,
   signal,
   spawn,
@@ -88,23 +97,26 @@ export const keep = async ({
   let writes = Promise.resolve()
   const say = (next: string) => {
     state = next
-    saidAt = Date.now()
+    saidAt = now()
     writes = writes.then(() => beat(path, startedAt, new Date(), next, JOB)).catch(console.error)
     return writes
   }
   // a state that holds beats again each cycle, so the sweep never reads it stale
-  const hold = () => Date.now() - saidAt >= CYCLE_SECONDS * 1000 && say(state)
+  const hold = () => now() - saidAt >= CYCLE_SECONDS * 1000 && say(state)
   await say("starting")
   let next = MIN_WAIT_MS
+  const retry = async (why: string) => {
+    await say(`down: ${why}`)
+    await wait(next)
+    next = nextWait(next)
+  }
   while (!signal.aborted) {
     // a throw here would end the job with no down line, so it is said and tried again
     let read: { config: Config; local: Ports | null }
     try {
       read = { config: await config(), local: await routes() }
     } catch (error) {
-      await say(`down: ${(error as Error).message.slice(0, 200)}`)
-      await wait(next)
-      next = nextWait(next)
+      await retry(whyOf(error))
       continue
     }
     const { local } = read
@@ -115,23 +127,28 @@ export const keep = async ({
         ? "the live Dashboard has no route in portless yet"
         : null
     if (missing || !local) {
-      await say(`down: ${missing}`)
-      await wait(next)
-      next = nextWait(next)
+      await retry(missing!)
       continue
     }
     await say("starting")
     let taken = 0
     let upAt = 0
     let last = ""
-    const child = spawn([ssh!, ...tunnelArgv({ api, target, web }, local)], (text) => {
+    const onLine = (text: string) => {
       if (text.includes("remote forward success")) {
         if (++taken === 2) {
-          upAt = Date.now()
+          upAt = now()
           void say(`up: ${target} holds 127.0.0.1:${web} and 127.0.0.1:${api}`)
         }
       } else if (text.trim() && !CHATTER.test(text)) last = text.trim().slice(0, 200)
-    })
+    }
+    let child: Child
+    try {
+      child = spawn([ssh!, ...tunnelArgv({ api, target, web }, local)], onLine)
+    } catch (error) {
+      await retry(whyOf(error))
+      continue
+    }
     const stop = () => child.kill()
     signal.addEventListener("abort", stop, { once: true })
     if (signal.aborted) stop()
@@ -142,15 +159,15 @@ export const keep = async ({
       await Promise.race([child.exited, Bun.sleep(tickMs)])
       await hold()
       // a throw would leave ssh running with no owner, so it reads as no news
-      const now = await routes().catch(() => null)
-      if (!moved && now && (now.api !== local.api || now.web !== local.web)) {
+      const ports = await routes().catch(() => null)
+      if (!moved && ports && (ports.api !== local.api || ports.web !== local.web)) {
         moved = true
         child.kill()
       }
     }
     signal.removeEventListener("abort", stop)
     if (signal.aborted) break
-    if (upAt && Date.now() - upAt >= 60_000) next = MIN_WAIT_MS
+    if (upAt && now() - upAt >= 60_000) next = MIN_WAIT_MS
     if (moved) continue
     await say(
       `down: ssh to ${target} ended ${code}${last ? `: ${last}` : ""}; ssh starts again in ${next / 1000}s`,

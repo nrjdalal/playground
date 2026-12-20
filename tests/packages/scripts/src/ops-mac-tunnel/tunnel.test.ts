@@ -64,7 +64,11 @@ describe("ops-mac-tunnel: the live Dashboard's ports", () => {
 
 // a fake ssh: each start is recorded, and the test ends it
 const fake = () => {
-  const starts: { argv: string[]; exit: (code: number, stderr?: string[]) => void }[] = []
+  const starts: {
+    argv: string[]
+    exit: (code: number, stderr?: string[]) => void
+    line: (text: string) => void
+  }[] = []
   const spawn = (argv: string[], line: (text: string) => void): Child => {
     let done: (code: number) => void = () => {}
     const exited = new Promise<number>((resolve) => (done = resolve))
@@ -74,6 +78,7 @@ const fake = () => {
         stderr.forEach(line)
         done(code)
       },
+      line,
     })
     return { exited, kill: () => done(143) }
   }
@@ -102,14 +107,16 @@ const run = (over: Partial<KeepOptions> = {}) => {
     wait: async (ms) => void waits.push(ms),
     ...over,
   })
-  const result = (): string => {
+  const beat = (): { lastBeatAt?: string; lastResult?: string } => {
     try {
-      return JSON.parse(readFileSync(join(data, "ops", "ops-mac-tunnel.json"), "utf8")).lastResult
+      return JSON.parse(readFileSync(join(data, "ops", "ops-mac-tunnel.json"), "utf8"))
     } catch {
-      return ""
+      return {}
     }
   }
+  const result = (): string => beat().lastResult ?? ""
   return {
+    beatAt: () => beat().lastBeatAt,
     end: () => (stop.abort(), done),
     result,
     routes: (next: string | null) => (text = next),
@@ -233,6 +240,63 @@ describe("ops-mac-tunnel: the health line", () => {
     await until(() => job.result() === "down: bad PLAYGROUND_TUNNEL_WEB_PORT")
     expect(job.ssh.starts).toEqual([])
     await job.end()
+  })
+
+  test("a link held a minute waits 2 s again after it drops, as after a sleep", async () => {
+    let time = 1
+    const job = run({ now: () => time })
+    await until(() => job.ssh.starts.length === 1)
+    job.ssh.starts[0]!.exit(255)
+    await until(() => job.ssh.starts.length === 2)
+    job.ssh.starts[1]!.exit(255)
+    await until(() => job.ssh.starts.length === 3)
+    job.ssh.starts[2]!.exit(255)
+    await until(() => job.ssh.starts.length === 4)
+    expect(job.waits).toEqual([2_000, 4_000, 8_000])
+    job.ssh.starts[3]!.line(OK(13000))
+    job.ssh.starts[3]!.line(OK(14000))
+    time += 61_000
+    job.ssh.starts[3]!.exit(255)
+    await until(() => job.ssh.starts.length === 5)
+    expect(job.waits).toEqual([2_000, 4_000, 8_000, 2_000])
+    await job.end()
+  })
+
+  test("a line that holds beats again each cycle, so it never reads stale", async () => {
+    let time = 1
+    const job = run({ now: () => time })
+    await until(() => job.ssh.starts.length === 1)
+    job.ssh.starts[0]!.line(OK(13000))
+    job.ssh.starts[0]!.line(OK(14000))
+    await until(() => job.result().startsWith("up: "))
+    const first = job.beatAt()
+    await Bun.sleep(10)
+    expect(job.beatAt()).toBe(first)
+    time += 61_000
+    await until(() => job.beatAt() !== first)
+    expect(job.result()).toStartWith("up: ")
+    await job.end()
+  })
+
+  test("a refused value is named by its key, and an ssh that will not start is said", async () => {
+    const refused = run({
+      config: async () => {
+        throw Object.assign(new Error("[\n {} ]"), {
+          issues: [{ message: "Too small", path: ["tunnel", "web"] }],
+        })
+      },
+      wait: () => Bun.sleep(5),
+    })
+    await until(() => refused.result() === "down: tunnel.web: Too small")
+    await refused.end()
+    const gone = run({
+      spawn: () => {
+        throw new Error("spawn ssh ENOENT")
+      },
+      wait: () => Bun.sleep(5),
+    })
+    await until(() => gone.result() === "down: spawn ssh ENOENT")
+    await gone.end()
   })
 
   test("a route file that stops reading leaves the running ssh alone", async () => {
