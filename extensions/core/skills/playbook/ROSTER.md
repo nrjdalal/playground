@@ -58,7 +58,7 @@ Run each row as `bun <main checkout>/scripts/roster.ts <row>` (`$PLAYGROUND_REPO
 - `prs` lists every PR a checker serves, its `pr` among them: each a PR URL, a bare number expanded as `pr`'s is, an issue's URL for a PR not yet opened, or an extension item as `<scope>/<kind>/<key>`; `prs=<url>,<url>` sets it, and the last `prs-=` drops the key, and a `prs-=` of the row's own `pr` clears `pr` too, so holders stops naming it and an assign has nothing to re-add.
 - `eta` is the UTC time a worker last set for its chore to be done (the **eta** rule).
   `set`, `report` and `assign` refuse any `eta=` that is not a future `YYYY-MM-DDTHH:MM:SSZ` time, naming the recipe (`date -u` plus the estimate), and an empty `eta=` clears it.
-  The worker writes its own time, and the lead clears it at the merge, since the dashboard counts down to it and shows nothing once it passes; a worker that has sent none has none.
+  The worker writes its own time, and the lead clears it at the merge, since the dashboard counts down to it and shows nothing once it passes; a worker that has set none has none.
   A runner carries none.
 - `lead` names the lead above a session, set with `set <name> lead=<lead>`: ops-tick's auto-end sends a session's end line there, else to its worker's lead (`leadOf` in `scripts/ops/optimizer/auto_end.ts`), and a resume reads it by [spawn.sh's order](../../../../scripts/README.md#spawnsh).
 - `kind` says what a session is, whatever its name: `worker`, `researcher`, `reviewer`, `tester`, `runner` or `probe`, or a manager's `builder` (`builder`), `ops` (`ops`), `planner` (`planner`), `optimizer` or `dispatcher` (the dispatcher, dispatcher-2), or the Assistant's `assistant`.

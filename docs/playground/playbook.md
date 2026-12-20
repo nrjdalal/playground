@@ -51,7 +51,7 @@ then to the Builder, whose workers build, review and merge it; then to Ops, whic
 The Optimizer runs retros over everything the factory did and routes each lesson to the dispatcher as a fix, parking later ideas in its icebox, and never builds.
 The Assistant runs the owner's personal errands and the dispatcher's tracker, and reports to the dispatcher.
 The Builder and Ops send merges, staffing and plan updates to the Planner directly.
-Workers put their PR numbers and ETAs on their own roster rows, where the Planner and the dispatcher read them, and a message goes out only when it carries news: a result, a blocker, a question or a decision.
+Workers put their PR numbers and ETAs on their own roster rows, where the Planner and the dispatcher read them, and a message goes out only when it carries news: a result, a status, a blocker, a question or a decision.
 The Builder and Ops send the dispatcher only what the owner must see or decide:
 the status of the owner's own asks, any org work, a blocker or slip on something the owner waits for, a decision only the owner can make, and a finding for the playbook.
 While a card on a PR's merge is open, its lead has Ops list the PR in the held list, and lifts it once the owner's answer arrives, since a draft or ready PR at its gates merges on its own and races his reply.
