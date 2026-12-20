@@ -664,15 +664,27 @@ export const rest = (path: string): Json[] =>
 
 export const login = (): string => io.run("gh", "api", "user", "--jq", ".login").trim()
 
-// The logins whose verdicts and threads count on a repo: the gh account's own, and where github.reviewerRepos lists the repo, the github.reviewers logins and the default config's login, which a reviewer session's GH_CONFIG_DIR hides. Settings that do not read leave the gh account's alone.
+// packages/settings/src/reviewers.ts's countsOn, copied since a skill's script imports nothing outside its folder.
+export const countsOn = (listed: string[], me: string, repo: string): boolean => {
+  const name = repo.toLowerCase()
+  return (
+    name.startsWith(`${me.toLowerCase()}/`) || listed.some((entry) => entry.toLowerCase() === name)
+  )
+}
+
+// The logins whose verdicts and threads count on a repo: the gh account's own, and where that account owns the repo or github.reviewerRepos lists it, the github.reviewers logins and the default config's login, which a reviewer session's GH_CONFIG_DIR hides. A read that fails leaves the gh account's alone.
+const mains = new WeakMap<typeof io.run, string>()
 export const trustedLogins = (repo: string, me: string): string[] => {
   const setting = (key: string): string[] =>
     JSON.parse(io.run("playground", "settings", "get", key)).value
   try {
-    const listed = setting("github.reviewerRepos").map((r) => r.toLowerCase())
     const reviewers = setting("github.reviewers")
-    if (!listed.includes(repo.toLowerCase()) || !reviewers.length) return [me]
-    const main = io.run("env", "-u", "GH_CONFIG_DIR", "gh", "api", "user", "--jq", ".login").trim()
+    if (!reviewers.length) return [me]
+    const main =
+      mains.get(io.run) ??
+      io.run("env", "-u", "GH_CONFIG_DIR", "gh", "api", "user", "--jq", ".login").trim()
+    mains.set(io.run, main)
+    if (!countsOn(setting("github.reviewerRepos"), main, repo)) return [me]
     return [...new Set([me, main, ...reviewers])]
   } catch {
     return [me]
@@ -1769,7 +1781,7 @@ const USAGE = `A PR's review state, read from GitHub and git each time, with no 
   state.ts merge --conflict-only <clone> <head> <base>  the head's merge with <base> by merge-tree alone, running none of the PR's code (an outside author's PR): CONFLICT <files> (exit 1), else CLEAN
   state.ts touched-tests <clone> <base> <head>          the tests a change touches, one path per line, a .tests/ file as ./.tests/<file>, by SKILL.md's four rules; NO-RUNNER on stderr (exit 1) and no list when <head>'s tree holds test files outside its test root that the list would miss, by merge's rule
 
-A verdict is a comment by this gh account, or on a repo github.reviewerRepos lists by a github.reviewers login, whose first line is
+A verdict is a comment by this gh account, or by a github.reviewers login on a repo it owns or github.reviewerRepos lists, whose first line is
 \`## ReviewBot · round <r>: <s>/5 at <sha7>\`, the line \`bun run pr:merge\` reads; it reads
 ZeroStarter's plain \`## Review · round <r>\` the same way. A header with no score on that line
 is no verdict: pr prints it as MALFORMED <url>, asking for a repost in the one-line form.`
