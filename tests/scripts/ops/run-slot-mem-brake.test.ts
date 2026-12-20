@@ -79,6 +79,15 @@ describe("run-slot's memory brake", () => {
     )
   })
 
+  test("a run that starts under the free line and drops little raises no alert", () => {
+    const b = brake()
+    writeFileSync(b.free, "15\n")
+    const run = b.run("aaaaaa-worker", `${b.started}; ${b.looked(3)}; echo done`)
+    expect(run.exitCode).toBe(0)
+    expect(run.stdout.toString()).toContain("done")
+    expect(b.lines()).toEqual([])
+  })
+
   test("swap used 10 GB past its start sends one line, naming both swap figures", () => {
     const b = brake()
     const run = b.run("aaaaaa-worker", `${b.started}; echo 15300.00 > ${b.swap}; ${b.sent}`)
