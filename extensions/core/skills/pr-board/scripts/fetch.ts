@@ -251,6 +251,14 @@ export const boardPath = (): string =>
     "board.json",
   )
 
+// packages/settings/src/reviewers.ts's countsOn, copied since a skill's script imports nothing outside its folder.
+export const countsOn = (listed: string[], me: string, repo: string): boolean => {
+  const name = repo.toLowerCase()
+  return (
+    name.startsWith(`${me.toLowerCase()}/`) || listed.some((entry) => entry.toLowerCase() === name)
+  )
+}
+
 const main = async () => {
   const repos: string[] = setting("prBoard.repos")
   const nodes = [
@@ -260,8 +268,8 @@ const main = async () => {
       : []),
   ]
   const reviewers: string[] = setting("github.reviewers")
-  const listed: string[] = setting("github.reviewerRepos").map((r: string) => r.toLowerCase())
-  const reviewersOf = (repo: string) => (listed.includes(repo.toLowerCase()) ? reviewers : [])
+  const listed: string[] = setting("github.reviewerRepos")
+  const reviewersOf = (repo: string) => (countsOn(listed, me, repo) ? reviewers : [])
   const seen = new Set<string>()
   const rows = nodes
     .filter((node) => {
