@@ -1,5 +1,5 @@
 import { afterAll, describe, expect, test } from "bun:test"
-import { mkdtempSync, readFileSync, rmSync, statSync } from "node:fs"
+import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
@@ -8,7 +8,9 @@ import {
   LINK_TTL_MS,
   linkUrl,
   mintLink,
-  openArgv,
+  openLink,
+  redirectPage,
+  REMOTE_OPEN,
   takeLink,
 } from "../../../../../api/hono/src/lib/tunnel-link"
 
@@ -50,8 +52,36 @@ describe("the one-time sign-in link", () => {
     expect(new URL(url).hash).toBe(`#token=${"a".repeat(43)}`)
   })
 
-  test("opens over ssh on the tunnel's far end, the URL quoted, else on this machine", () => {
-    expect(openArgv(url, "mac", "linux")).toEqual([
+  const opened = async (target: string | null, platform = "linux", heldMs = 60_000) => {
+    const calls: { argv: string[]; page: string; file?: { mode: number; path: string } }[] = []
+    const code = await openLink(url, target, {
+      heldMs,
+      platform,
+      spawn: async (argv, stdin) => {
+        const path = stdin === null ? argv.at(-1)! : undefined
+        calls.push({
+          argv,
+          page: stdin ?? readFileSync(path!, "utf8"),
+          ...(path && { file: { mode: statSync(path).mode & 0o777, path } }),
+        })
+        return 0
+      },
+    })
+    expect(code).toBe(0)
+    return calls[0]!
+  }
+
+  test("never puts the token in a process's arguments, on either machine", async () => {
+    for (const call of [await opened("mac"), await opened(null)]) {
+      expect(call.argv.join(" ")).not.toContain("a".repeat(43))
+      expect(call.argv.join(" ")).not.toContain("token")
+      expect(call.page).toContain(`location.replace("${url}")`)
+    }
+  })
+
+  test("sends the page over ssh on stdin, into an owner-only file it then removes", async () => {
+    const { argv } = await opened("mac")
+    expect(argv.slice(0, -1)).toEqual([
       "ssh",
       "-o",
       "BatchMode=yes",
@@ -59,15 +89,38 @@ describe("the one-time sign-in link", () => {
       "ConnectTimeout=10",
       "--",
       "mac",
-      `open '${url}'`,
     ])
-    expect(openArgv(url, null, "linux")).toEqual(["xdg-open", url])
-    expect(openArgv(url, null, "darwin")).toEqual(["open", url])
+    expect(argv.at(-1)).toBe(
+      'd=$(mktemp -d) && f="$d/sign-in.html" && (set -C; umask 077; cat > "$f") && open "$f"; s=$?; (sleep 30; rm -f "$f"; rmdir "$d") >/dev/null 2>&1 & exit $s',
+    )
+  })
+
+  test("the far machine's command writes the page from stdin to an owner-only file and opens it", () => {
+    const bin = mkdtempSync(join(dir, "bin-"))
+    const seen = join(bin, "seen")
+    writeFileSync(join(bin, "open"), `#!/bin/sh\nls -l "$1" > "${seen}"\ncat "$1" >> "${seen}"\n`, {
+      mode: 0o755,
+    })
+    const ran = Bun.spawnSync(["sh", "-c", REMOTE_OPEN.replace("sleep 30", "sleep 0")], {
+      env: { PATH: `${bin}:${process.env.PATH}`, TMPDIR: dir },
+      stdin: new TextEncoder().encode(redirectPage(url)),
+    })
+    expect(ran.exitCode).toBe(0)
+    expect(readFileSync(seen, "utf8")).toStartWith("-rw-------")
+    expect(readFileSync(seen, "utf8")).toEndWith(redirectPage(url))
+  })
+
+  test("opens an owner-only file on this machine and removes it", async () => {
+    const { argv, file } = await opened(null, "darwin", 0)
+    expect(argv[0]).toBe("open")
+    expect(file!.mode).toBe(0o600)
+    await Bun.sleep(20)
+    expect(existsSync(file!.path)).toBe(false)
   })
 
   test("opens nothing that is not a sign-in link", () => {
-    for (const bad of [`${url}'; reboot; '`, "https://evil.example/", url.replace("#", "?")]) {
-      expect(() => openArgv(bad, "mac", "linux")).toThrow("not a sign-in link")
+    for (const bad of [`${url}"</script>`, "https://evil.example/", url.replace("#", "?")]) {
+      expect(() => redirectPage(bad)).toThrow("not a sign-in link")
     }
   })
 })

@@ -31,13 +31,13 @@ const peer = {
 }
 
 const world = (enabled = true) => {
-  const opened: string[][] = []
+  const opened: [string, string | null][] = []
   const signedIn: string[] = []
   const app = tunnelRoutes({
     dir: () => dir,
     enabled: () => enabled,
-    open: async (argv) => {
-      opened.push(argv)
+    open: async (url, target) => {
+      opened.push([url, target])
       return 0
     },
     owners: async () => ["owner-1"],
@@ -62,8 +62,8 @@ describe("POST /send-link", () => {
   test("opens a link on this machine for its own web origin, once a minute", async () => {
     const { app, opened } = world()
     expect((await post(app, "/send-link", LOCAL)).status).toBe(200)
-    expect(opened[0]!.join(" ")).toContain(`${LOCAL}/api/v1/tunnel/sign-in#token=`)
-    expect(opened[0]![0]).not.toBe("ssh")
+    expect(opened[0]![0]).toStartWith(`${LOCAL}/api/v1/tunnel/sign-in#token=`)
+    expect(opened[0]![1]).toBeNull()
     expect((await post(app, "/send-link", LOCAL)).status).toBe(429)
     expect(opened).toHaveLength(1)
   })

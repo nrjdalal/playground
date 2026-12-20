@@ -31,7 +31,8 @@
   So while the tunnel is set, no request signs the owner in by itself (`/sign-in` and `/finish` answer 403 `SIGN_IN_LINK_ONLY` once an owner exists, on every browser, this machine's included), and the agent sign-in answers 404, since its account holds the owner rung.
   The one way in is a one-time link (`api/hono/src/lib/tunnel-link.ts`): single use, 5 minutes, one live at a time, its hash in the data folder at mode 600, its token in the URL's fragment so no server log holds it.
   `POST /api/v1/tunnel/send-link`, the signed-out pane's Send me a sign-in link, takes no session and at most one a minute: it opens a new link in the default browser of the machine that asked, over `ssh <tunnel.target> open` for the tunnel's origin, else on this machine, so only someone at that screen gets it.
-  The link sits in the opener's arguments for a moment, where a hostile program running as the same user could read it, as it could the browser's own data.
+  Every local account can read a process's arguments, so the link is never one: the browser opens a mode 600 file, in a new folder of its own, that sends it on and is removed 30 seconds later, sent to the far machine on ssh's stdin.
+  A program running as the owner's own user there could still read that file, as it could the browser's own data.
   `bun run tunnel:link` prints one for agents.
 - ALWAYS: Test a dashboard write on a fixture stack, where it lands in the fixture's scratch copy.
   Only a test that must reach a real session uses a live-reads stack (`PLAYGROUND_LIVE_READS=true` in the worktree's `.env`), never for a screenshot, and against a throwaway session, never a real one:

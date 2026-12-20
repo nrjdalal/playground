@@ -9,7 +9,7 @@ import { ApiError, errorHandler, forbiddenErrorResponses, jsonError } from "@/li
 import { org } from "@/lib/org"
 import { dataDir } from "@/lib/sessions/paths"
 import { signInAs } from "@/lib/sign-in"
-import { linkUrl, mintLink, openArgv, runOpener, takeLink } from "@/lib/tunnel-link"
+import { linkUrl, mintLink, openLink, takeLink } from "@/lib/tunnel-link"
 import { guardWrites } from "@/middlewares/dashboard"
 import { owners, theOwner } from "@/routers/onboard"
 
@@ -20,7 +20,7 @@ const PAGE = `<!doctype html><meta charset="utf-8"><meta name="color-scheme" con
 export type TunnelDeps = {
   dir: () => string
   enabled: () => boolean
-  open: (argv: string[]) => Promise<number>
+  open: (url: string, target: string | null) => Promise<number>
   owners: () => Promise<string[]>
   signIn: (c: Context, userId: string) => Promise<void>
 }
@@ -51,8 +51,7 @@ export const tunnelRoutes = (deps: TunnelDeps) =>
         // guardWrites has judged the Origin trusted, so it is one of this dashboard's own web origins
         const origin = c.req.header("origin")!
         const target = origin === `https://${org.tunnel.host}` ? org.tunnel.target : null
-        const argv = openArgv(linkUrl(origin, mintLink(deps.dir())), target, process.platform)
-        if ((await deps.open(argv)) !== 0) {
+        if ((await deps.open(linkUrl(origin, mintLink(deps.dir())), target)) !== 0) {
           throw new ApiError(
             500,
             "INTERNAL_SERVER_ERROR",
@@ -94,7 +93,7 @@ export const tunnelRoutes = (deps: TunnelDeps) =>
 export const tunnelRouter = tunnelRoutes({
   dir: dataDir,
   enabled: () => isLocal(env.NODE_ENV) && Boolean(org.tunnel.host),
-  open: runOpener,
+  open: openLink,
   owners,
   signIn: signInAs,
 })

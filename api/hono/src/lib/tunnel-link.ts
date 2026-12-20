@@ -1,5 +1,6 @@
 import { createHash, randomBytes } from "node:crypto"
-import { mkdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs"
+import { mkdirSync, mkdtempSync, readFileSync, rmdirSync, unlinkSync, writeFileSync } from "node:fs"
+import { tmpdir } from "node:os"
 import { join } from "node:path"
 
 // The one-time sign-in link's token, the only way an owner signs in while a tunnel is set: one live at a time, kept as its hash in the data folder, good once and for a few minutes.
@@ -27,16 +28,49 @@ export const linkUrl = (origin: string, token: string): string =>
 const URL_RE =
   /^https?:\/\/[A-Za-z0-9.-]+(:\d+)?\/api\/v1\/tunnel\/sign-in#token=[A-Za-z0-9_-]{43}$/
 
-// Pure: opens the link in a browser, on the tunnel's far end over ssh when a target is named, else on this machine; a URL of another shape is refused, since ssh hands its words to the far shell.
-export const openArgv = (url: string, target: string | null, platform: string): string[] => {
+// Every local account can read a process's arguments, so the link is never one: the browser opens an owner-only file that sends it on, removed once read.
+export const redirectPage = (url: string): string => {
   if (!URL_RE.test(url)) throw new Error("not a sign-in link")
-  if (!target) return [platform === "darwin" ? "open" : "xdg-open", url]
-  return ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", "--", target, `open '${url}'`]
+  return `<!doctype html><meta charset="utf-8"><title>Sign in</title><script>location.replace("${url}")</script>`
 }
 
-// Runs the opener and answers its exit code, its output dropped so the link reaches no log.
-export const runOpener = async (argv: string[]): Promise<number> =>
-  Bun.spawn(argv, { stderr: "ignore", stdin: "ignore", stdout: "ignore", timeout: 20_000 }).exited
+export const FILE_HELD_MS = 30_000
+
+// Run by the far machine's shell, which reads the page on stdin: mktemp makes a new owner-only folder (in the user's own temp folder on macOS), and noclobber creates the file exclusively, so nothing planted at its path is written or followed.
+export const REMOTE_OPEN = `d=$(mktemp -d) && f="$d/sign-in.html" && (set -C; umask 077; cat > "$f") && open "$f"; s=$?; (sleep ${FILE_HELD_MS / 1000}; rm -f "$f"; rmdir "$d") >/dev/null 2>&1 & exit $s`
+
+export type Run = (argv: string[], stdin: string | null) => Promise<number>
+
+const run: Run = async (argv, stdin) =>
+  Bun.spawn(argv, {
+    stderr: "ignore",
+    stdin: stdin === null ? "ignore" : new TextEncoder().encode(stdin),
+    stdout: "ignore",
+    timeout: 20_000,
+  }).exited
+
+// Opens the link in a browser, on the tunnel's far end over ssh when a target is named, else on this machine, and answers the opener's exit code.
+export async function openLink(
+  url: string,
+  target: string | null,
+  { heldMs = FILE_HELD_MS, platform = process.platform as string, spawn = run } = {},
+): Promise<number> {
+  const page = redirectPage(url)
+  if (target) {
+    const ssh = ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", "--", target]
+    return spawn([...ssh, REMOTE_OPEN], page)
+  }
+  const dir = mkdtempSync(join(tmpdir(), "playground-link-"))
+  const file = join(dir, "sign-in.html")
+  writeFileSync(file, page, { flag: "wx", mode: 0o600 })
+  setTimeout(() => {
+    try {
+      unlinkSync(file)
+      rmdirSync(dir)
+    } catch {}
+  }, heldMs).unref()
+  return spawn([platform === "darwin" ? "open" : "xdg-open", file], null)
+}
 
 // A wrong token leaves the live link as it is; the right one is removed before it is judged, so it never signs in twice.
 export function takeLink(dir: string, token: string, now = Date.now()): boolean {
