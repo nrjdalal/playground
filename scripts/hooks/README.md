@@ -1700,7 +1700,7 @@ Done when your plan names the hook script, whether it is on `origin/main`, and t
 - A factory session never polls status in a turn of its own: `scripts/hooks/no-sleep-poll.ts`, run on Bash by [guards](#guards), refuses a foreground call that sleeps 30 s or more and then reads status (`gh pr view`, `gh pr checks`, `gh run view`, `tail`, or `cat` of a `.log`, `.out`, `.output` or `tasks/` file), the sleep and the read in a `for`, `until` or `while` loop in either order,
   and `gh pr checks --watch`.
   The class is a sleep-then-status poll: each such turn re-reads the session's whole context.
-  Its reason names the waits that cost no turn: `playground ci-wait <pr>`, a background `playground alerts-wait` and the task notification.
+  Its reason names the waits that cost no turn: `playground ci-wait <pr>`, a background `playground alerts-wait <your name>` and the task notification.
   A `run_in_background` call runs, since it takes a turn only when it exits.
   It saves usage and guards nothing, so it reads the plain call alone and fails open on one it cannot read.
   Its tests are `bun run test:file tests/scripts/hooks/no-sleep-poll.test.ts`.

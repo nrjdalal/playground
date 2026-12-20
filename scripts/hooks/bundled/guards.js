@@ -22647,7 +22647,7 @@ var LOOPS = new Set(["for", "until", "while"]);
 var UNITS = { "": 1, d: 86400, h: 3600, m: 60, s: 1 };
 var OUTPUT_FILE = /\.(?:log|out|output)$|\/tasks\//;
 var MIN_SLEEP = 30;
-var refuse18 = (what) => `no-sleep-poll hook refuses ${what}: every turn that only reads status re-reads the whole context. Wait with playground ci-wait <pr> (checks), a background playground alerts-wait, or the task notification of a run_in_background command.`;
+var refuse18 = (what) => `no-sleep-poll hook refuses ${what}: every turn that only reads status re-reads the whole context. Wait with playground ci-wait <pr> (checks), a background playground alerts-wait <your name>, or the task notification of a run_in_background command.`;
 var seconds = (words) => words.reduce((total, word) => {
   if (/^inf(?:inity)?$/.test(word))
     return Infinity;

@@ -8,7 +8,7 @@ const OUTPUT_FILE = /\.(?:log|out|output)$|\/tasks\//
 const MIN_SLEEP = 30
 
 const refuse = (what: string) =>
-  `no-sleep-poll hook refuses ${what}: every turn that only reads status re-reads the whole context. Wait with playground ci-wait <pr> (checks), a background playground alerts-wait, or the task notification of a run_in_background command.`
+  `no-sleep-poll hook refuses ${what}: every turn that only reads status re-reads the whole context. Wait with playground ci-wait <pr> (checks), a background playground alerts-wait <your name>, or the task notification of a run_in_background command.`
 
 const seconds = (words: string[]): number =>
   words.reduce((total, word) => {

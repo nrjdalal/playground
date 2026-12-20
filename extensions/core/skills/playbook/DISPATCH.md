@@ -106,7 +106,7 @@ The steps to spawn and brief a session are in [SESSIONS.md](SESSIONS.md#spawn), 
   The owner's own asks go ahead of the chores the factory proposed, and a fix for live breakage or security goes ahead of both: the Planner folds his asks and the other entries into the lanes, his asks first, and a slot that opens takes what ROSTER.md's step 1 names ([ROSTER.md](ROSTER.md)).
 - A task the owner calls priority starts now: in the same turn, when the slots are full or `verify system` reads No room, close the lowest-priority worker at a safe point (a WIP commit, a handoff ([SESSIONS.md](SESSIONS.md#write-a-handoff)), closed as [SESSIONS.md](SESSIONS.md#end) End says),
   which frees its room so spawn.sh passes (at the load cap, wait for the load to fall), and spawn the task's worker, whose start takes the gate as any other (above).
-  Then send the Planner the worker's name and ETA, and the dispatcher too, since a priority task is the owner's own ask.
+  Then the worker's roster row holds its name and ETA for the Planner and the dispatcher to read, since a priority task is the owner's own ask.
   It never waits in the backlog.
 - A small task going out alone (one concern, a small diff, under about 30 minutes) runs as an A/B pair: two workers on the same brief and base, differing in one variable (such as brief style; model and effort stay as the Chain's model rule sets them, [SKILL.md](SKILL.md#chain)), one reviewer scoring both PRs blind as X and Y. The winner merges,
   the loser closes with a link to it, the pair holds two slots, and one pair runs at a time.

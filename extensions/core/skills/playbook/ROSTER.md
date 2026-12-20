@@ -5,7 +5,8 @@ The dashboard reads it through `api/hono/src/lib/dashboard/roster.ts`: the sideb
 and the backlog entries still waiting (from `backlogNext` on, less those `backlogTaken` lists) as its Next up list, `Fix: ` entries first, then `<owner>: ` entries, then the rest, each oldest first.
 `scripts/roster.ts` in the main checkout is its only writer: atomic writes, `updatedAt` and `lastReportAt` stamped from the UTC clock, titles cut to 40 characters with any trailing `(#N)` dropped, since the PR is linked on its own.
 
-The dispatcher or the lead that starts a session, dispatches to it, hears its report or ends it writes that change, at that moment; workers and runners report and leave the writing to their lead, except a worker's branch, which the worker writes itself at its first push (It pushes its branch, below), since no report carries it before its PR opens.
+The dispatcher or the lead that starts a session, dispatches to it, hears its report or ends it writes that change, at that moment; workers and runners report and leave the writing to their lead, except a worker's own branch, PR and ETA:
+the worker writes `branch=` at its first push (It pushes its branch, below), since no report carries it before its PR opens, then `pr=<url>` as the PR opens and `eta=<iso>` when it starts and each time it moves.
 `scripts/spawn.sh` writes what it knows as it starts a session, whoever runs it: its `kind`, a worker's or checker's `title`, a checker's `worker=` and, for an entry that holds neither a task nor a pr, a `task`: its brief's path in the data folder (`~/.playground/<brief>`), else its role and name (`probe probe-api`).
 spawn.sh writes a checker start's `--pr <url>` ([SPAWN.md](SPAWN.md#modes)), the PR it serves now, to the row before the pane opens.
 On an ended or done row it sets the row back to starting with `prs` of that PR alone and `pr` of the first pull request named, since auto-end reads the PRs an ended row still lists as done.
@@ -57,7 +58,7 @@ Run each row as `bun <main checkout>/scripts/roster.ts <row>` (`$PLAYGROUND_REPO
 - `prs` lists every PR a checker serves, its `pr` among them: each a PR URL, a bare number expanded as `pr`'s is, an issue's URL for a PR not yet opened, or an extension item as `<scope>/<kind>/<key>`; `prs=<url>,<url>` sets it, and the last `prs-=` drops the key, and a `prs-=` of the row's own `pr` clears `pr` too, so holders stops naming it and an assign has nothing to re-add.
 - `eta` is the UTC time a worker last told its lead it expects its chore done (the **eta** rule).
   `set`, `report` and `assign` refuse any `eta=` that is not a future `YYYY-MM-DDTHH:MM:SSZ` time, naming the recipe (`date -u` plus the estimate), and an empty `eta=` clears it.
-  The lead writes the worker's own time, since the dashboard counts down to it and shows nothing once it passes; a worker that has sent none has none.
+  The worker writes its own time, and the lead clears it at the merge, since the dashboard counts down to it and shows nothing once it passes; a worker that has sent none has none.
   A runner carries none.
 - `lead` names the lead above a session, set with `set <name> lead=<lead>`: ops-tick's auto-end sends a session's end line there, else to its worker's lead (`leadOf` in `scripts/ops/optimizer/auto_end.ts`), and a resume reads it by [spawn.sh's order](../../../../scripts/README.md#spawnsh).
 - `kind` says what a session is, whatever its name: `worker`, `researcher`, `reviewer`, `tester`, `runner` or `probe`, or a manager's `builder` (`builder`), `ops` (`ops`), `planner` (`planner`), `optimizer` or `dispatcher` (the dispatcher, dispatcher-2), or the Assistant's `assistant`.
