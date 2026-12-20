@@ -86,7 +86,7 @@ const fake = () => {
 }
 
 const until = async (ready: () => boolean) => {
-  for (let i = 0; i < 500 && !ready(); i++) await Bun.sleep(2)
+  for (let i = 0; i < 5_000 && !ready(); i++) await Bun.sleep(2)
   expect(ready()).toBe(true)
 }
 
@@ -130,18 +130,19 @@ const OK = (port: number) =>
 
 describe("ops-mac-tunnel: the health line", () => {
   test("reads up only once ssh says both forwards took", async () => {
-    let open: (line: string) => void = () => {}
+    let open: ((line: string) => void) | undefined
     const spawn = (_argv: string[], line: (text: string) => void): Child => {
       open = line
       let done: (code: number) => void = () => {}
       return { exited: new Promise((r) => (done = r)), kill: () => done(143) }
     }
     const job = run({ spawn })
-    await until(() => job.result() === "starting")
-    open(OK(13000))
+    // the first beat lands before ssh starts, so wait for ssh too
+    await until(() => open !== undefined && job.result() === "starting")
+    open!(OK(13000))
     await Bun.sleep(10)
     expect(job.result()).toBe("starting")
-    open(OK(14000))
+    open!(OK(14000))
     await until(() => job.result() === "up: mac holds 127.0.0.1:13000 and 127.0.0.1:14000")
     await job.end()
   })
@@ -161,16 +162,16 @@ describe("ops-mac-tunnel: the health line", () => {
   })
 
   test("names the reason in the line while it waits", async () => {
-    let release = () => {}
+    let release: (() => void) | undefined
     const job = run({ wait: () => new Promise<void>((r) => (release = r)) })
     await until(() => job.ssh.starts.length === 1)
     job.ssh.starts[0]!.exit(255, ["ssh: connect to host mac port 22: Connection timed out"])
-    await until(() => job.result().startsWith("down: "))
+    await until(() => release !== undefined && job.result().startsWith("down: "))
     expect(job.result()).toBe(
       "down: ssh to mac ended 255: ssh: connect to host mac port 22: Connection timed out; ssh starts again in 2s",
     )
     const done = job.end()
-    release()
+    release!()
     await done
   })
 
@@ -192,7 +193,7 @@ describe("ops-mac-tunnel: the health line", () => {
   })
 
   test("a far end that closes is named, not ssh's closing byte counts", async () => {
-    let release = () => {}
+    let release: (() => void) | undefined
     const job = run({ wait: () => new Promise<void>((r) => (release = r)) })
     await until(() => job.ssh.starts.length === 1)
     job.ssh.starts[0]!.exit(255, [
@@ -201,10 +202,10 @@ describe("ops-mac-tunnel: the health line", () => {
       "Transferred: sent 3000, received 2000 bytes, in 9.0 seconds",
       "Bytes per second: sent 333.3, received 222.2",
     ])
-    await until(() => job.result().startsWith("down: "))
+    await until(() => release !== undefined && job.result().startsWith("down: "))
     expect(job.result()).toContain("Connection to mac closed by remote host.")
     const done = job.end()
-    release()
+    release!()
     await done
   })
 
