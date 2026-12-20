@@ -1548,7 +1548,8 @@ box_exec() {
   bash "$OPS/runner-host/ci.sh" exec "$BOXDIR" -- "$@"
   rc=$?
   echo "$(date -u +%FT%TZ) end $WHO rc=$rc" >> "$OPS/runner-host/runs.log"
-  [ "$rc" -ne 255 ] && exit "$rc"
+  # a run the hold sent to the peer gives --after and the focus count their end line here, since it never reaches the slot code that writes one
+  [ "$rc" -ne 255 ] && { [ -z "${BOX_SOFT:-}" ] || rlog end "rc=$rc"; exit "$rc"; }
   echo "run-slot.sh: the runner host could not take it, so it waits for a slot here" >&2
 }
 if [ -z "$KIND_ONLY" ] && [ -z "$CAN_TAKE" ] && [ -z "$MODEL_BOUND" ] && [ -x "$OPS/runner-host/ci.sh" ] && ! switch_on runner-host/off && ! switch_on runner-host/slot-off && box_fits "$@" && [ -z "$(quick_kind "$@")" ] && { box_wins "$@" || { echo "$(date -u +%FT%TZ) here $WHO $(box_dir "$@") $BOX_WHY $*" >> "$OPS/runner-host/runs.log"; false; }; }; then

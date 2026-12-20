@@ -2,7 +2,7 @@ import { describe, expect, setDefaultTimeout, test } from "bun:test"
 import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 
-import { SCRIPT, machine } from "./run-slot-fake"
+import { SCRIPT, machine, runSlot } from "./run-slot-fake"
 
 // a check waits on its run's exit or a line it prints, so the timeout only catches a hang
 setDefaultTimeout(60_000)
@@ -275,9 +275,10 @@ exit ${rc}
 
   // the reviewer's round 1: an exec the box could not take (255) is not tried again by the same run
   test("an exec the peer cannot take is tried once, and the run keeps waiting with its place", async () => {
-    const p = peer("4.00 20", undefined, false, { rc: 255, gap: "1" })
+    const p = peer("4.00 20", undefined, false, { rc: 255, gap: "0" })
     while (!p.calls().includes("exec ") && p.run.p.exitCode === null) await Bun.sleep(50)
-    await Bun.sleep(3000)
+    // every look past the gap would try again, so the counts follow the looks waits() makes, never the clock
+    expect(await p.run.waits()).toBe(true)
     expect(
       p
         .calls()
@@ -290,7 +291,18 @@ exit ${rc}
         .split("\n")
         .filter((l) => l.includes(" peer worker-h ")),
     ).toHaveLength(1)
-    expect(await p.run.waits()).toBe(true)
+  })
+
+  // the reviewer's round 2: a run the peer took wrote no end line, so a run asked with --after on it exited 2
+  test("a run asked with --after on a run the peer took runs once it ends", async () => {
+    const p = peer("4.00 20")
+    await p.run.p.exited
+    expect(p.calls()).toContain("exec ")
+    const marker = join(p.m.root, "after-peer")
+    const argv = ["bash", SCRIPT, "worker-b", "--after", String(p.run.p.pid), "--", "touch", marker]
+    const b = runSlot(argv, { cwd: p.m.root, env: p.m.env(), stderr: "pipe", ops: p.m.ops })
+    expect(await b.exited).toBe(0)
+    expect(existsSync(marker)).toBe(true)
   })
 
   test("a peer at 10 of 20 leaves the run waiting here", async () => {
