@@ -10525,7 +10525,7 @@ var liveSettings = defineSettings({
   }
 });
 // packages/settings/src/local-models.ts
-var folder2 = string2().regex(/^[a-z0-9][a-z0-9.-]*$/, "a model folder under ~/models, such as ornith-1.5-35b-a3b-nvfp4");
+var folder2 = string2().regex(/^[a-z0-9][a-z0-9.-]*$/, "a model folder under ~/models, such as qwen4-35b-a3b-nvfp4-redhat");
 var figures = strictObject({
   cap: number2().gt(0).max(0.95),
   kvKiBPerToken: number2().positive(),
@@ -10589,6 +10589,12 @@ var localModelSettings = defineSettings({
         kvKiBPerToken: 12.77,
         overheadGiB: 6.65,
         weightsGiB: 21.86
+      },
+      "qwen4-35b-a3b-nvfp4-redhat": {
+        cap: 0.7,
+        kvKiBPerToken: 15.9,
+        overheadGiB: 26.2,
+        weightsGiB: 22.68
       }
     },
     description: "Each model folder's sizing figures: cap (its measured working share), weightsGiB, overheadGiB and kvKiBPerToken; a model with no row here is refused.",
@@ -10659,6 +10665,19 @@ var prBoardSettings = defineSettings({
     default: [],
     description: "The repos the board lists first, in this order, with every author's open PR, whose rows wait on a review and a tester and whose merges and ships the notes name; the gh account's own PRs in other repos follow.",
     schema: array(repo2)
+  }
+});
+// packages/settings/src/reviewers.ts
+var reviewerSettings = defineSettings({
+  "github.reviewerRepos": {
+    default: [],
+    description: "Repos as owner/name on which a login in github.reviewers counts: its verdict headers are trusted, and a reviewer's or tester's start posts as it. A guard key, set by the owner alone.",
+    schema: array(string2().regex(/^[A-Za-z0-9-]+\/[A-Za-z0-9._-]+$/, "a repo as owner/name"))
+  },
+  "github.reviewers": {
+    default: [],
+    description: "GitHub logins, besides the gh account's own, whose verdict headers count on the repos in github.reviewerRepos. A guard key, set by the owner alone.",
+    schema: array(string2().regex(/^[A-Za-z0-9-]+$/, "a GitHub login"))
   }
 });
 // packages/settings/src/rules.ts

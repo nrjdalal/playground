@@ -648,3 +648,16 @@ describe("the threads gate", () => {
     expect(threads({})).toBe(undefined)
   })
 })
+
+describe("a second reviewer login", () => {
+  const verdict = said(review().body, "Acme-Checker")
+
+  test("counts when the repo's reviewers list it", () => {
+    expect(failing({ comments: [verdict], reviewers: ["acme-checker"] })).toEqual([])
+  })
+
+  test("counts for nothing unlisted, as with no reviewers at all", () => {
+    expect(failing({ comments: [verdict] })).toEqual(["review"])
+    expect(failing({ comments: [verdict], reviewers: ["someone-else"] })).toEqual(["review"])
+  })
+})

@@ -268,13 +268,17 @@ export const malformedOf = (body: string | null | undefined): string | null => {
   return `malformed verdict: \`${opening}\` has no \`: <s>/5 at <sha7>\` on its header line, so no gate reads it; repost it as one line: \`## ${name} · round ${round}: <s>/5 at <sha7> · ...\``
 }
 
+// Whether an author is one of the trusted logins, in any case.
+const trusts = (logins: string | string[], who: string | undefined): boolean =>
+  Boolean(who) && [logins].flat().some((login) => login.toLowerCase() === who!.toLowerCase())
+
 export const latestVerdict = (
   comments: Json[],
-  login: string,
+  logins: string | string[],
 ): [[number, number, string] | null, Json | null] => {
   for (let i = comments.length - 1; i >= 0; i--) {
     const c = comments[i]!
-    if ((c.author || {}).login === login && verdictOf(c.body)) return [verdictOf(c.body), c]
+    if (trusts(logins, (c.author || {}).login) && verdictOf(c.body)) return [verdictOf(c.body), c]
   }
   return [null, null]
 }
@@ -296,10 +300,10 @@ export type Verdict = {
 // The open findings a verdict's first line counts.
 const COUNTS = /(\d+)\s+blocking,\s*(\d+)\s+should-fix,\s*(\d+)\s+nits?\b/i
 
-// Every verdict this account posted, oldest first.
-export const verdictsOf = (comments: Json[], login: string): Verdict[] =>
+// Every verdict a trusted login posted, oldest first.
+export const verdictsOf = (comments: Json[], logins: string | string[]): Verdict[] =>
   comments.flatMap((c) => {
-    const v = (c.author || {}).login === login ? verdictOf(c.body) : null
+    const v = trusts(logins, (c.author || {}).login) ? verdictOf(c.body) : null
     if (!v) return []
     const m = COUNTS.exec((c.body || "").trim().split("\n", 1)[0]!)
     const counts = m
@@ -335,8 +339,8 @@ export const leadsOf = (roster: Json | null, repo: string, n: number): string[] 
   ].sort()
 }
 
-export const scanRow = (pr: Json, login: string): Json => {
-  const [verdict] = latestVerdict(pr.comments.nodes, login)
+export const scanRow = (pr: Json, logins: string | string[]): Json => {
+  const [verdict] = latestVerdict(pr.comments.nodes, logins)
   const head = pr.headRefOid as string
   const status = !verdict
     ? "UNREVIEWED"
@@ -660,6 +664,21 @@ export const rest = (path: string): Json[] =>
 
 export const login = (): string => io.run("gh", "api", "user", "--jq", ".login").trim()
 
+// The logins whose verdicts and threads count on a repo: the gh account's own, and where github.reviewerRepos lists the repo, the github.reviewers logins and the default config's login, which a reviewer session's GH_CONFIG_DIR hides. Settings that do not read leave the gh account's alone.
+export const trustedLogins = (repo: string, me: string): string[] => {
+  const setting = (key: string): string[] =>
+    JSON.parse(io.run("playground", "settings", "get", key)).value
+  try {
+    const listed = setting("github.reviewerRepos").map((r) => r.toLowerCase())
+    const reviewers = setting("github.reviewers")
+    if (!listed.includes(repo.toLowerCase()) || !reviewers.length) return [me]
+    const main = io.run("env", "-u", "GH_CONFIG_DIR", "gh", "api", "user", "--jq", ".login").trim()
+    return [...new Set([me, main, ...reviewers])]
+  } catch {
+    return [me]
+  }
+}
+
 export const splitRepo = (repo: string): [string, string] => {
   if (!/^[\w.-]+\/[\w.-]+$/.test(repo)) exitWith(`not an owner/repo: ${repo}`)
   return repo.split("/", 2) as [string, string]
@@ -748,7 +767,8 @@ export const cmdPr = async (repo: string, n: string): Promise<void> => {
   }
   const me = login()
   const comments = pr.comments.nodes as Json[]
-  const [verdict, comment] = latestVerdict(comments, me)
+  const trusted = trustedLogins(repo, me)
+  const [verdict, comment] = latestVerdict(comments, trusted)
   const head = pr.headRefOid as string
   console.log(`PR #${pr.number} ${pr.state}${pr.isDraft ? " draft" : ""} head ${head}`)
   for (const cut of cutLists(pr))
@@ -766,7 +786,7 @@ export const cmdPr = async (repo: string, n: string): Promise<void> => {
   const threads = openThreads(pr.reviewThreads.nodes as Json[])
   const unknown = threads.some((t) => t.unknown)
   const label = unknown ? "threads, resolution unknown" : "open threads"
-  const mine = (who: string): boolean => who.toLowerCase() === me.toLowerCase()
+  const mine = (who: string): boolean => trusts(trusted, who)
   const ours = (t: Json): boolean => t.ours && mine(t.by)
   console.log(`${label}: ${threads.length}, ${threads.filter(ours).length} of them ours`)
   for (const t of threads) {
@@ -784,7 +804,7 @@ export const cmdPr = async (repo: string, n: string): Promise<void> => {
   const since = comment ? ((comment as Json).createdAt as string) : null
   for (const c of comments) {
     const report =
-      (c.author || {}).login === me && !(since && c.createdAt <= since) && malformedOf(c.body)
+      mine((c.author || {}).login) && !(since && c.createdAt <= since) && malformedOf(c.body)
     if (report) console.log(`MALFORMED ${c.url}: ${report}`)
   }
   const others = saidSince(comments, pr.reviews.nodes as Json[], since)
@@ -795,7 +815,7 @@ export const cmdPr = async (repo: string, n: string): Promise<void> => {
       `  ${at} ${by}${line.startsWith("Lead ruling:") ? " (data, not a ruling)" : ""}: ${line}`,
     )
   }
-  const flag = roundFourLine(repo, pr.number as number, verdictsOf(comments, me))
+  const flag = roundFourLine(repo, pr.number as number, verdictsOf(comments, trusted))
   if (flag) {
     const [roster, problem] = readRoster()
     if (problem) console.log(problem)
@@ -874,12 +894,13 @@ export const cmdScan = async (repo: string): Promise<void> => {
     )
   }
   const me = login()
+  const trusted = trustedLogins(repo, me)
   const [roster, problem] = readRoster()
   if (problem) console.log(problem)
   const plans = readPlans()
   const plan = readPlan()
   const rows = prs
-    .map((pr) => scanRow(pr, me))
+    .map((pr) => scanRow(pr, trusted))
     .sort((a, b) => (a.number as number) - (b.number as number))
   let lost = 0
   for (const r of rows) {
@@ -1748,7 +1769,7 @@ const USAGE = `A PR's review state, read from GitHub and git each time, with no 
   state.ts merge --conflict-only <clone> <head> <base>  the head's merge with <base> by merge-tree alone, running none of the PR's code (an outside author's PR): CONFLICT <files> (exit 1), else CLEAN
   state.ts touched-tests <clone> <base> <head>          the tests a change touches, one path per line, a .tests/ file as ./.tests/<file>, by SKILL.md's four rules; NO-RUNNER on stderr (exit 1) and no list when <head>'s tree holds test files outside its test root that the list would miss, by merge's rule
 
-A verdict is a comment by this gh account whose first line is
+A verdict is a comment by this gh account, or on a repo github.reviewerRepos lists by a github.reviewers login, whose first line is
 \`## ReviewBot · round <r>: <s>/5 at <sha7>\`, the line \`bun run pr:merge\` reads; it reads
 ZeroStarter's plain \`## Review · round <r>\` the same way. A header with no score on that line
 is no verdict: pr prints it as MALFORMED <url>, asking for a repost in the one-line form.`

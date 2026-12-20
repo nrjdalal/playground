@@ -1,5 +1,8 @@
+import { dataDir } from "@packages/env/data-dir"
+import { readReviewers } from "@packages/settings"
+
 import { type Check, type Gate } from "../pr-merge/gates"
-import { commentsOf, gh, runGh, squashAt, type Run } from "../pr-merge/merge"
+import { commentsOf, gh, runGh, runGhMain, squashAt, type Run } from "../pr-merge/merge"
 import { gatesOf, reviewersOf, type Agent, type ExtFacts } from "./gates"
 
 export type Outcome =
@@ -29,6 +32,7 @@ export async function factsOf(
   n: number,
   repos: Set<string>,
   agents: Agent[],
+  main: Run,
 ): Promise<ExtFacts> {
   const view = JSON.parse(
     await gh(run, [
@@ -53,7 +57,7 @@ export async function factsOf(
   }
   const [defaultBranch, viewer, comments] = await Promise.all([
     gh(run, ["repo", "view", repo, "--json", "defaultBranchRef", "--jq", ".defaultBranchRef.name"]),
-    gh(run, ["api", "user", "--jq", ".login"]),
+    gh(main, ["api", "user", "--jq", ".login"]),
     commentsOf(run, repo, n),
   ])
   const [atHead, onDefault] = await Promise.all([
@@ -70,6 +74,7 @@ export async function factsOf(
     draft: view.isDraft,
     guarded: repos.has(repo.toLowerCase()),
     head: view.headRefOid,
+    logins: readReviewers(dataDir(process.env), repo),
     mergeable: view.mergeable,
     repo,
     reviewers: reviewersOf(agents, view.url),
@@ -88,9 +93,10 @@ export async function extMerge(
     explain = false,
     repos,
     run = runGh,
-  }: { agents: Agent[]; explain?: boolean; repos: Set<string>; run?: Run },
+    main = run === runGh ? runGhMain : run,
+  }: { agents: Agent[]; explain?: boolean; main?: Run; repos: Set<string>; run?: Run },
 ): Promise<Outcome> {
-  const facts = await factsOf(run, repo, n, repos, agents)
+  const facts = await factsOf(run, repo, n, repos, agents, main)
   const gates = gatesOf(facts)
   if (explain) return { gates, kind: "explained" }
   if (gates.some((gate) => !gate.ok)) return { gates, kind: "refused" }
