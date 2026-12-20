@@ -4,6 +4,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 
 import {
+  configOf,
   keep,
   nextWait,
   portsOf,
@@ -31,6 +32,14 @@ describe("ops-mac-tunnel: argv", () => {
         " -o ExitOnForwardFailure=yes -o ServerAliveCountMax=3 -o ServerAliveInterval=15" +
         " -R 127.0.0.1:13000:127.0.0.1:33065 -R 127.0.0.1:14000:127.0.0.1:4086 mac",
     )
+  })
+})
+
+describe("ops-mac-tunnel: config", () => {
+  test("the tunnel's name is the Dashboard's .env's alone, since its sign-in follows that", () => {
+    const env = { PLAYGROUND_TUNNEL_HOST: "shell.example", PLAYGROUND_TUNNEL_TARGET: "you@b" }
+    expect(configOf("", env)).toEqual({ api: 14000, host: undefined, target: "you@b", web: 13000 })
+    expect(configOf("PLAYGROUND_TUNNEL_HOST=far.localhost", env).host).toBe("far.localhost")
   })
 })
 

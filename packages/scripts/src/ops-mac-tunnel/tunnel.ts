@@ -1,6 +1,7 @@
 import { join } from "node:path"
+import { parseEnv } from "node:util"
 
-import type { Org } from "@packages/config/org"
+import { orgOf, type Org } from "@packages/config/org"
 
 import { prefixOf } from "../../../../api/hono/src/lib/dev/proxy"
 import { beat, CYCLE_SECONDS } from "../ops-tick/tick"
@@ -10,6 +11,12 @@ export const JOB = "ops-mac-tunnel"
 
 export type Config = Org["tunnel"]
 export type Ports = { api: number; web: number }
+
+// Pure: the tunnel's config from the live Dashboard checkout's .env text, under this process's own env but for the name: the Dashboard closes its passwordless sign-in from its .env, so a name from anywhere else would open the tunnel while that sign-in is open.
+export const configOf = (dashboardEnv: string, env: Record<string, string | undefined>): Config => {
+  const file = parseEnv(dashboardEnv)
+  return orgOf({ ...file, ...env, PLAYGROUND_TUNNEL_HOST: file.PLAYGROUND_TUNNEL_HOST }).tunnel
+}
 
 // Pure: ssh's argv: no remote command and no prompt, both forwards on loopback at both ends, a forward that cannot bind ending ssh, and -v for the line that says each forward took. The user's ssh config applies, so target may be one of its host aliases.
 export const tunnelArgv = ({ api, target, web }: Config, local: Ports): string[] => [
