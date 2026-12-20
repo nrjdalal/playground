@@ -9,13 +9,13 @@ export const reviewerSettings = defineSettings({
   "github.reviewerRepos": {
     default: [],
     description:
-      "Repos as owner/name on which a login in github.reviewers counts: its verdict headers are trusted, and a reviewer's or tester's start posts as it.",
+      "Repos as owner/name on which a login in github.reviewers counts: its verdict headers are trusted, and a reviewer's or tester's start posts as it. A guard key, set by the owner alone.",
     schema: z.array(z.string().regex(/^[A-Za-z0-9-]+\/[A-Za-z0-9._-]+$/, "a repo as owner/name")),
   },
   "github.reviewers": {
     default: [],
     description:
-      "GitHub logins, besides the gh account's own, whose verdict headers count on the repos in github.reviewerRepos.",
+      "GitHub logins, besides the gh account's own, whose verdict headers count on the repos in github.reviewerRepos. A guard key, set by the owner alone.",
     schema: z.array(z.string().regex(/^[A-Za-z0-9-]+$/, "a GitHub login")),
   },
 })
