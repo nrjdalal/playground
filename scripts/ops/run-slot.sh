@@ -1670,7 +1670,9 @@ LIFT_HOLD=300
 LIFT_GAP=90
 UNDER="$OPS/run-slot.under"
 # the hard stop (issue 3675, 12 Dec 23:51Z: a slot a hand stop freed went to the next waiter 3 s later): load5 at HARD_OVER or more for HARD_HOLD s writes HARD, which holds run-slot to run-slot-4 until load5 reads under HARD_UNDER for HARD_LIFT s; each count is a "<first> <last>" mark of readings LIFT_GAP s apart at most, as UNDER is, and Ops lifts it early by removing HARD
-HARD_OVER=20 HARD_HOLD=180 HARD_UNDER=12 HARD_LIFT=600
+HARD_OVER= HARD_HOLD=180 HARD_UNDER= HARD_LIFT=600
+# HARD_OVER and HARD_UNDER scale with the cores (clone_brake's) at the 15-core Mac's 20 and 12, over cores x 4/3 and under cores x 4/5 rounded, read once a run (issue 4057, 19 Dec: 20 and 12 held a 20-core machine at its resting load for 46 minutes)
+hard_lines() { [ -n "$HARD_OVER" ] && return; local c; c=$(clone_brake); HARD_OVER=$(((8 * c + 3) / 6)) HARD_UNDER=$(((8 * c + 5) / 10)); }
 HARD="$OPS/run-slot.hard-stop" OVER20="$OPS/run-slot.over20" UNDER12="$OPS/run-slot.under12"
 # the wait past which a waiter counts as a backlog the burst hold keeps spaced, small runs included (issue 1417): a queue that releases starts its small runs all at once, and load5 reads them only about a minute later (7 Nov 13:10 to 13:15Z: 12 queued runs started on run-slot and run-slot-2, and load5 crossed 15 at 13:16:08Z), so a small run that has waited this long also waits for burst_held to clear; a fresh small run starts at once (the tests shorten it; a waiter's waited count is the real seconds since its wait began, so the line reads in seconds whatever RUN_SLOT_POLL is)
 BACKLOG_WAIT=${RUN_SLOT_BACKLOG_WAIT:-300}
@@ -2338,6 +2340,7 @@ hard_mark() {
 # whether the hard stop holds run-slot to run-slot-4 (HARD), counting this reading of load5 into its marks: 3 minutes at HARD_OVER or more turn it on, and 10 under HARD_UNDER take it off; one verdict for a look, as HELD5 is, and a load that does not read leaves HARD as it stands
 hard_held() {
   case "${HARD5-}" in 1) return 0 ;; 0) return 1 ;; esac
+  hard_lines
   local h=0 l5= now first
   read -r _ _ l5 _ <<< "$(loadavg)"; l5=${l5%%.*}
   now=$(date +%s)
@@ -2374,6 +2377,7 @@ hard_holds() {
 }
 # the hold's words after "the hard stop": when it began and when it lifts, from HARD and UNDER12 with builtins but for the dates
 hard_why() {
+  hard_lines
   local since= first= on
   read -r since 2>/dev/null < "$HARD"
   read -r first _ 2>/dev/null < "$UNDER12"

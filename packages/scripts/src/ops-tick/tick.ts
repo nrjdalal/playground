@@ -43,6 +43,7 @@ import { bootCheckPass } from "./boot-check"
 import { dashboardWatch } from "./dashboard-watch"
 import { extLock } from "./ext-lock"
 import { guardProbe } from "./guard-probe"
+import { hooksPath } from "./hooks-path"
 import { machineRecord } from "./machine-record"
 import { modelWatch } from "./model-watch"
 import { nightlyClean } from "./nightly-clean"
@@ -1361,6 +1362,7 @@ export const BEATS: Beat[] = [
   },
   { cron: "*/10 * * * *", name: "guard-probe", run: guardProbe, to: "dispatcher" },
   { cron: "*/5 * * * *", name: "ext-lock", run: extLock(), to: "ops/log/ext-lock.log" },
+  { cron: "*/5 * * * *", name: "hooks-path", run: hooksPath, to: "ops" },
   {
     cron: "* * * * *",
     name: "focus-card",

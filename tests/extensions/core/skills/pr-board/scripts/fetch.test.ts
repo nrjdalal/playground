@@ -218,3 +218,17 @@ test("fetch reads no prBoard.hide, so a hidden repo's PRs still land in board.js
   )
   expect(await Bun.file(fetch).text()).not.toContain("prBoard.hide")
 })
+
+test("rowOf names each check that is not green, a check run and a commit status alike", () => {
+  const nodes = [
+    { conclusion: "SUCCESS", name: "lint", status: "COMPLETED" },
+    { conclusion: "SKIPPED", name: "deploy", status: "COMPLETED" },
+    { conclusion: null, name: "test", status: "IN_PROGRESS" },
+    { context: "CodeRabbit", state: "PENDING" },
+    { context: "preview", state: "SUCCESS" },
+  ]
+  const { commit } = node().commits.nodes[0]
+  const statusCheckRollup = { contexts: { nodes }, state: "PENDING" }
+  const commits = { nodes: [{ commit: { ...commit, statusCheckRollup } }] }
+  expect(rowOf(node({ commits }), "me").red).toEqual(["test", "CodeRabbit"])
+})
