@@ -120,12 +120,15 @@ export const keep = async ({
       continue
     }
     const { local } = read
-    const { api, target, web } = read.config
-    const missing = !ssh
-      ? "no ssh on PATH"
-      : !local
-        ? "the live Dashboard has no route in portless yet"
-        : null
+    const { api, host, target, web } = read.config
+    // the Dashboard keeps its passwordless sign-in open until it has the tunnel's name, and the far machine would reach it
+    const missing = !host
+      ? "set PLAYGROUND_TUNNEL_HOST and restart the Dashboard, so it signs in by a one-time link alone"
+      : !ssh
+        ? "no ssh on PATH"
+        : !local
+          ? "the live Dashboard has no route in portless yet"
+          : null
     if (missing || !local) {
       await retry(missing!)
       continue
@@ -144,7 +147,7 @@ export const keep = async ({
     }
     let child: Child
     try {
-      child = spawn([ssh!, ...tunnelArgv({ api, target, web }, local)], onLine)
+      child = spawn([ssh!, ...tunnelArgv(read.config, local)], onLine)
     } catch (error) {
       await retry(whyOf(error))
       continue

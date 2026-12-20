@@ -15,7 +15,7 @@ import {
 const scratch = mkdtempSync(join(tmpdir(), "ops-mac-tunnel-"))
 afterAll(() => rmSync(scratch, { force: true, recursive: true }))
 
-const CONFIG = { api: 14000, target: "mac", web: 13000 }
+const CONFIG = { api: 14000, host: "spark.playground.localhost", target: "mac", web: 13000 }
 
 const routes = (web: number, api: number) =>
   JSON.stringify([
@@ -297,6 +297,16 @@ describe("ops-mac-tunnel: the health line", () => {
     })
     await until(() => gone.result() === "down: spawn ssh ENOENT")
     await gone.end()
+  })
+
+  test("starts no ssh while the Dashboard has no tunnel name, so its open sign-in never crosses", async () => {
+    const job = run({
+      config: async () => ({ ...CONFIG, host: undefined }),
+      wait: () => Bun.sleep(5),
+    })
+    await until(() => job.result().startsWith("down: set PLAYGROUND_TUNNEL_HOST"))
+    expect(job.ssh.starts).toEqual([])
+    await job.end()
   })
 
   test("a route file that stops reading leaves the running ssh alone", async () => {

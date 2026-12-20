@@ -56,7 +56,7 @@ The `ops-mac-tunnel` job works the other way round from `ops-tunnel`: it runs on
 It holds one `ssh -N -R` connection, so the other machine's `127.0.0.1:13000` reaches the live web app here and its `127.0.0.1:14000` reaches the live API, with nothing listening off loopback at either end.
 The other machine needs ssh turned on and a key from this one, and its ssh server keeps `GatewayPorts no`, the default.
 Name it with `PLAYGROUND_TUNNEL_TARGET`, a `user@host` or an alias from this machine's ssh config (`mac` by default), and move the two ports with `PLAYGROUND_TUNNEL_WEB_PORT` and `PLAYGROUND_TUNNEL_API_PORT`, in the Dashboard's `.env`.
-While the tunnel is up, the Dashboard's passwordless sign-in is reachable from the other machine's loopback, so leave the job off unless you trust everyone on that machine.
+Set `PLAYGROUND_TUNNEL_HOST` too, the name the Dashboard serves under there, and restart the Dashboard: you then sign in by a one-time link alone ([Dashboard](/docs/dashboard)), and the job starts no ssh until it is set.
 It is off by default: turn it on with the `jobs.opsMacTunnel` setting, `{"enabled": true}` ([above](#turn-a-job-on)).
 On the other machine, `curl -s 127.0.0.1:14000/api/health` answers while the tunnel is up.
 The job reads which ports the live Dashboard is on from portless's route file and starts ssh again when they move.
