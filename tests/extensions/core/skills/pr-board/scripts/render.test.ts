@@ -8,6 +8,7 @@ import {
 import {
   build,
   etasOf,
+  readTasks,
   type Card,
   type Config,
   refresh,
@@ -20,6 +21,7 @@ const NOW = new Date("2026-12-12T00:00:00Z")
 const CONFIG: Config = {
   hide: [],
   later: [],
+  manual: [],
   never: [],
   order: [],
   repos: ["acme/app"],
@@ -611,6 +613,128 @@ test("a row is green with no CodeRabbit review, and in work with an open thread"
   const lines = table(card)
   const state = (n: number) => lines.find((line) => line.includes(`#${n} `))!.slice(0, 2)
   expect([1, 2, 3].map(state)).toEqual(["🟢", "🟠", "🟢"])
+})
+
+const blocks = (card: Card): string[] => card.text.split("```").filter((_, i) => i % 2)
+
+const taskRows = (tasks: string): string[] =>
+  blocks(build({ merged: [], rows: [row({})], ship: null }, CONFIG, {}, NOW, tasks))[1]!
+    .trim()
+    .split("\n")
+
+test("no tasks file, or one with no rows, adds no block under the table", async () => {
+  const tasks = await readTasks("/nonexistent/pr-board/tasks.txt")
+  expect(tasks).toBe("")
+  for (const text of [tasks, "\n  \n"])
+    expect(
+      blocks(build({ merged: [], rows: [row({})], ship: null }, CONFIG, {}, NOW, text)),
+    ).toHaveLength(1)
+})
+
+test("task rows sit in their own block, active first then the rest in file order, ETAs in the owner's zone", () => {
+  const rows = taskRows(
+    [
+      "review | 90% | round 2 | 2026-12-12T03:00:00Z | waiting",
+      "build | 40% | tests next | 2026-12-12T02:00:00Z | active",
+      "docs | 0% |  |  | waiting",
+      "ship | 10% | on canary | soon | active",
+    ].join("\n"),
+  )
+  expect(rows.map((l) => l.split(" ")[0])).toEqual(["build", "ship", "review", "docs"])
+  expect(rows[0]).toMatch(/^build +40% +7:30 am +active +tests next$/)
+  expect(rows[1]).toMatch(/soon +active/)
+  expect(rows[3]).toMatch(/^docs +0% +waiting$/)
+})
+
+test("a long task row is cut to 72 columns and keeps its progress, ETA and state", () => {
+  const long = "a task name long enough to fill every column the row has and then more 🚀🚀"
+  const rows = taskRows(`${long} | 100% | ${long} | 2026-12-12T02:00:00Z | active`)
+  expect(width(rows[0]!)).toBeLessThanOrEqual(72)
+  expect(rows[0]).toMatch(/… +100% +7:30 am +active +a task.*…$/)
+})
+
+test("a long ETA or state in one row costs no row its state or note", () => {
+  const rows = taskRows(
+    [
+      "a task name that is quite long here | 50% | note | after the CI migration lands | waiting on review",
+      "b | 10% | tests next | 2026-12-12T02:00:00Z | active",
+    ].join("\n"),
+  )
+  expect(rows[0]).toMatch(/^b +10% +7:30 am +active +tests next$/)
+  expect(rows[1]).toMatch(/50% +after the CI m… +waiting… +note$/)
+})
+
+test("an ETA is a time only as ISO with a zone, and another day's keeps its time", () => {
+  const rows = taskRows(
+    [
+      "a | 5% | n | 5 | active",
+      "b | 5% | n | 2026-12-13T09:30:00Z | active",
+      "c | 5% | n | 2026-12-13T09:30 | active",
+      "d | 5% | n | 2026-11-30T05:00:00Z | active",
+    ].join("\n"),
+  )
+  expect(rows[0]).toMatch(/^a +5% +5 +active +n$/)
+  expect(rows[1]).toMatch(/13 Dec 3:00 pm +active/)
+  expect(rows[2]).toMatch(/2026-12-13T09:… +active/)
+  expect(rows[3]).toMatch(/30 Nov 10:30 am +active/)
+})
+
+test("each repo header reads (manual) or (agentic), and a manual repo's draft that passes every gate is ready", () => {
+  const draft = (over: Partial<Row>) => row({ draft: true, ...over })
+  const card = build(
+    {
+      merged: [],
+      rows: [
+        draft({ n: 1 }),
+        draft({ n: 2, scored: false }),
+        draft({ n: 3, tested: false }),
+        draft({ n: 4, threads: 1 }),
+        draft({ n: 5, rollup: "FAILURE" }),
+        draft({ n: 6, merge: "DIRTY" }),
+        draft({ n: 7, repo: "acme/site" }),
+      ],
+      ship: null,
+    },
+    { ...CONFIG, manual: ["acme/app"], repos: ["acme/app", "acme/site"] },
+    {},
+    NOW,
+  )
+  expect(card.text).toContain("acme/app (manual)")
+  expect(card.text).toContain("acme/site (agentic)")
+  const lines = table(card)
+  const state = (n: number) => lines.find((line) => line.includes(`#${n} `))!.slice(0, 2)
+  expect([1, 2, 3, 4, 5, 6, 7].map(state)).toEqual(["🟢", "📝", "📝", "📝", "📝", "📝", "📝"])
+  expect(lines.filter((l) => l.includes("(manual)"))).toHaveLength(1)
+  const ready = card.text.split("\n").find((l) => l.includes("Ready on your word"))!
+  expect([...ready.matchAll(/\[#(\d+)\]/g)].map((m) => m[1])).toEqual(["1"])
+  for (const line of lines) expect(width(line)).toBeLessThanOrEqual(72)
+})
+
+test("a PR listed alone is marked on its row and ready at its gates, its repo still (agentic)", () => {
+  const long = "feat: a title long enough to fill the what column and then some more"
+  const card = build(
+    {
+      merged: [],
+      rows: [
+        row({ code: 1234567, draft: true, n: 1, repo: "outside/lib", title: long }),
+        row({ draft: true, n: 2, repo: "outside/lib" }),
+        row({ n: 3, repo: "outside/lib", scored: false }),
+      ],
+      ship: null,
+    },
+    { ...CONFIG, manual: ["outside/lib#1", "outside/lib#3"] },
+    {},
+    NOW,
+  )
+  expect(card.text).toContain("outside/lib (agentic)")
+  const lines = table(card)
+  const line = (n: number) => lines.find((l) => l.includes(`#${n} `))!
+  expect(line(1)).toMatch(/^🟢 .*… \(manual\) +🟥/)
+  expect(line(2)).toMatch(/^📝 /)
+  expect(line(2)).not.toContain("(manual)")
+  expect(line(3)).toMatch(/^🟠 .*a change \(manual\)/)
+  expect(card.text).toContain("Ready on your word: [#1](https://github.com/outside/lib/pull/1)")
+  for (const l of lines) expect(width(l)).toBeLessThanOrEqual(72)
 })
 
 test("a reviewer login's 5/5 and PASS at the head on an owned repo render ready", () => {
