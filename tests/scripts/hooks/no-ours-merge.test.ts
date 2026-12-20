@@ -381,6 +381,23 @@ describe("a commit, merge, pull or push with the hook manager's switch in its en
   })
 })
 
+describe("a refusal under the export-everything mode alone names the mode in its fix", () => {
+  test.each([
+    ["an assignment whose name it cannot read", 'set -o allexport; "$N"=0; git commit -m x'],
+    ["a read into a name it cannot read", 'set -a; read "LEF$X" <<< 0; git commit -m x'],
+    ["a shell started with the mode and a script it cannot read", 'bash -ac "$S"; git commit -m x'],
+  ])("%s", async (_, command) => {
+    const reason = await bash(command)
+    expect(reason).toContain("no-ours-merge hook refuses")
+    expect(reason).toContain("without turning that mode on")
+  })
+
+  test("a switch the line names keeps the plain fix", async () => {
+    const reason = await bash("set -a; ((LEFTHOOK=0)); git commit -m x")
+    expect(reason).toContain("Run the same git call without the variable, so git runs its hooks.")
+  })
+})
+
 describe("a git config call that saves core.hooksPath is refused", () => {
   test.each([
     ["the plain form", "git config core.hooksPath /dev/null"],
