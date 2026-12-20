@@ -647,3 +647,27 @@ test("a long task row is cut to 72 columns and keeps its progress, ETA and state
   expect(width(rows[0]!)).toBeLessThanOrEqual(72)
   expect(rows[0]).toMatch(/… +100% +7:30 am +active +a task.*…$/)
 })
+
+test("a long ETA or state in one row costs no row its state or note", () => {
+  const rows = taskRows(
+    [
+      "a task name that is quite long here | 50% | note | after the CI migration lands | waiting on review",
+      "b | 10% | tests next | 2026-12-12T02:00:00Z | active",
+    ].join("\n"),
+  )
+  expect(rows[0]).toMatch(/^b +10% +7:30 am +active +tests next$/)
+  expect(rows[1]).toMatch(/50% +after the CI…? *… +waiting… +note$/)
+})
+
+test("an ETA is a time only as ISO with a zone, and another day's keeps its time", () => {
+  const rows = taskRows(
+    [
+      "a | 5% | n | 5 | active",
+      "b | 5% | n | 2026-12-13T09:30:00Z | active",
+      "c | 5% | n | 2026-12-13T09:30 | active",
+    ].join("\n"),
+  )
+  expect(rows[0]).toMatch(/^a +5% +5 +active +n$/)
+  expect(rows[1]).toMatch(/13 Dec 3:00 pm +active/)
+  expect(rows[2]).toMatch(/2026-12-13T09… +active/)
+})

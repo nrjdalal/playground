@@ -48,25 +48,26 @@ const what = (r: Row): string =>
     .join("")
     .trim()
 
-const cut = (s: string, w: number): string => (s.length <= w ? s : `${s.slice(0, w - 1)}…`)
-
 // A note names a PR by the what column's widest label, so each note stays one short line.
-const short = (r: Row): string => cut(what(r), WHAT)
+const short = (r: Row): string => fit(what(r), WHAT)
 
 const day = (iso: string | Date, zone: string): string =>
   new Date(iso).toLocaleDateString("en-CA", { timeZone: zone })
 
+const clock = (iso: string, zone: string): string =>
+  new Date(iso)
+    .toLocaleTimeString("en-US", {
+      hour: "numeric",
+      hour12: true,
+      minute: "2-digit",
+      timeZone: zone,
+    })
+    .toLowerCase()
+
 // Today's time ("5:13 am") or another day's date ("11 Dec"), in the owner's zone.
 const when = (iso: string, now: Date, zone: string): string =>
   day(iso, zone) === day(now, zone)
-    ? new Date(iso)
-        .toLocaleTimeString("en-US", {
-          hour: "numeric",
-          hour12: true,
-          minute: "2-digit",
-          timeZone: zone,
-        })
-        .toLowerCase()
+    ? clock(iso, zone)
     : new Date(iso).toLocaleDateString("en-GB", { day: "numeric", month: "short", timeZone: zone })
 
 // A line cut to a width, its ellipsis included.
@@ -77,18 +78,26 @@ const fit = (s: string, w: number): string => {
   return `${chars.join("")}…`
 }
 
-// One line per `what | % | note | eta | state` row, active first; note goes last, so the 72-column cut takes it first.
+// Only an ISO time with its zone is a time, since Date.parse reads a word like "5" as a date; a task's ETA on another day keeps its time.
+const ISO = /^\d{4}-\d{2}-\d{2}T[\d:.]+(Z|[+-]\d{2}:?\d{2})$/
+const due = (eta: string, now: Date, zone: string): string => {
+  if (!ISO.test(eta)) return eta
+  const at = when(eta, now, zone)
+  return day(eta, zone) === day(now, zone) ? at : `${at} ${clock(eta, zone)}`
+}
+
+// One line per `what | % | note | eta | state` row, active first; every column before the note is capped, so the 72-column cut takes the note alone.
 const taskLines = (tasks: string, now: Date, zone: string): string[] => {
   const rows = tasks
     .split("\n")
     .map((line) => line.split("|").map((f) => f.trim()))
     .filter(([name]) => name)
     .map(([name = "", pct = "", note = "", eta = "", state = ""]) => ({
-      eta: Number.isNaN(Date.parse(eta)) ? eta : when(eta, now, zone),
+      eta: fit(due(eta, now, zone), 14),
       name: fit(name, WHAT),
       note,
-      pct,
-      state,
+      pct: fit(pct, 4),
+      state: fit(state, 8),
     }))
     .sort((a, b) => Number(b.state === "active") - Number(a.state === "active"))
   const widest = (key: "eta" | "name" | "pct" | "state") =>
@@ -207,7 +216,7 @@ export const build = (
     const keyed: [string, string][] = []
     // A row's links sit under its number and label together, words its line alone holds, so one number in two repos keeps each row's own; its label links nothing, the number already opening the PR.
     const line = ([r, glyph]: [Row, string], st: string) => {
-      const label = glyph + cut(what(r), Math.max(2, whatWidth - glyph.length))
+      const label = glyph + fit(what(r), Math.max(2, whatWidth - glyph.length))
       const key = `#${r.n}  ${label.padEnd(whatWidth)}`
       links[key] = {
         [`#${r.n}`]: urlOf(r),
