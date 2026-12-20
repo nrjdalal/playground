@@ -86,6 +86,7 @@ Write a compaction's summary as a handoff to the session that carries on under y
 ## Logging in (agents)
 
 Sign in as `LocalAgent` by the `dev` skill's Agent login, which holds the curl: local-only (`NODE_ENV=local`), gated on `AGENT_SIGNIN_ENABLED=true` in `.env`, which is off by default, and a trusted `Origin` header.
+It is off while `PLAYGROUND_TUNNEL_HOST` is set.
 On a worktree's stack the dashboard then shows the fixture's made-up sessions under its Test data badge, never the live ones (the dashboard section's source rule).
 
 ## Skills
@@ -195,6 +196,7 @@ When a dashboard rule's meaning changes, its ALWAYS line here changes with it.
 - Writes: read `.agents/dashboard/writes.md` before you change a dashboard write or a `bun run verify` check, and before you add, move or remove a dashboard page, a sidebar group or an owner-rung API route.
   - ALWAYS: Guard every dashboard write with `requireTrustedOrigin` and `requireLoopback` (`api/hono/src/middlewares/dashboard.ts`) before the session is read, then the owner rung; first run's writes, with no session yet, take `requireThisMachine` in place of the rung.
     Under `PLAYGROUND_HOSTED=1` Yard's writes take the `member` rung or the one their route names, no `requireLoopback`, and a browser's write `requireTrustedOrigin`.
+  - ALWAYS: While a tunnel is set (`PLAYGROUND_TUNNEL_HOST`), trust its origin alone beside this machine's, and sign the owner in by a one-time link alone, never by the passwordless or the agent route.
   - ALWAYS: Test a dashboard write on a fixture stack, and reach a real session only from a live-reads stack, against a throwaway probe.
   - ALWAYS: Verify dashboard work with `bun run verify` (`--help` lists its checks) rather than a script of your own.
   - ALWAYS: Keep the dashboard map current.

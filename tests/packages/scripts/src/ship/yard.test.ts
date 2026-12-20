@@ -510,6 +510,15 @@ describe("ship:yard's schema source parsers", () => {
     },
   )
 
+  test("prSource counts a shape review from a reviewer login of the PR's repo", () => {
+    const read = pr([by("Acme-Checker", "## ReviewBot · shape review at 80cc2c2")], {
+      url: "https://github.com/quillco/acme/pull/3",
+    })
+    const logins = (repo: string) => (repo === "quillco/acme" ? ["acme-checker"] : [])
+    expect(prSource(read, logins)).toEqual(cleared)
+    expect(prSource(read)).toEqual({ ...cleared, shapeReview: false })
+  })
+
   test("prSource, a merged PR naming only a packages/db migration, names no dump", () => {
     const read = pr([by("owner", "## ReviewBot · shape review at 80cc2c2")], {
       body: "additive\n\npackages/db/drizzle/0017_x.sql",
@@ -564,7 +573,7 @@ describe("ship:yard's schema source parsers", () => {
   test("--schema-cleared a readable PR missing a part refuses, naming that part", async () => {
     for (const [over, part] of [
       [{ state: "OPEN" }, "it is not merged"],
-      [{ comments: [] }, "no comment of its author's names a shape review"],
+      [{ comments: [] }, "no comment of its author's or a reviewer login's names a shape review"],
       [{ body: "additive" }, "its body names no dump path from `~/`"],
     ] as const) {
       const read = pr([by("owner", "## ReviewBot · shape review at 80cc2c2")], over)

@@ -12,7 +12,7 @@ import { homedir, tmpdir } from "node:os"
 import { join } from "node:path"
 
 import type { LockStore } from "../../../../../packages/redis/src/index"
-import { codeGate } from "../../../../../packages/scripts/src/pr-merge/gates"
+import { checkChangesOf, codeGate } from "../../../../../packages/scripts/src/pr-merge/gates"
 import { FREEZE_LAPSE_MS } from "../../../../../packages/scripts/src/pr-merge/held"
 import {
   gateCodeOf,
@@ -1436,5 +1436,12 @@ describe("the code gate's way on (#3086)", () => {
     mkdirSync(join(scratch, "train-on", "ops", "merge-train"), { recursive: true })
     writeFileSync(join(scratch, "train-on", "ops", "merge-train", "no-ready"), "")
     expect(mergeOnReadyRuns({ PLAYGROUND_DATA_DIR: join(scratch, "train-on") })).toBe(false)
+  })
+})
+
+describe("the reviewer logins' file", () => {
+  test("it is gate code, since it decides whose verdict counts", () => {
+    const path = "packages/settings/src/reviewers.ts"
+    expect(checkChangesOf([path], [])).toEqual([path])
   })
 })

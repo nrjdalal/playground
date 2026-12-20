@@ -33,8 +33,11 @@ const EXT: Record<IconType, string> = {
 }
 
 const MODELS_DEV = "https://models.dev/logos"
-// A maker models.dev lists under another id, whose logo there is taken as it is, its placeholder included, and cached under that id, so a real logo comes from the same place once models.dev draws one: Ornith's models are listed under DeepReinforce, the team that makes them (models.dev's models/deepreinforce), whose logo there is models.dev's placeholder for now.
-export const MODELS_DEV_IDS: Record<string, string> = { "ornith-ai": "deepreinforce" }
+// A maker models.dev lists under another id, whose logo there is taken as it is, its placeholder included, and cached under that id, so a real logo comes from the same place once models.dev draws one: Ornith's models are listed under DeepReinforce, the team that makes them (models.dev's models/deepreinforce), whose logo there is models.dev's placeholder for now. RedHatAI serves the local Qwen4, which models.dev lists under alibaba.
+export const MODELS_DEV_IDS: Record<string, string> = {
+  "ornith-ai": "deepreinforce",
+  RedHatAI: "alibaba",
+}
 // A provider id models.dev cannot hold: it answers any unknown id with one fallback SVG (1421 bytes, measured) and 200, so this one's body is that fallback, whatever its size.
 const SENTINEL = "playground-no-such-maker"
 const MAX_BYTES = 1024 * 1024

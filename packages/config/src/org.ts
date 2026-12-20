@@ -74,6 +74,22 @@ export const orgSchema = z.object({
   owner: z.object({ name: z.string().default("Owner") }),
   // The org's own work among stored sessions, which a pass that sends them to a model drops (org-sessions.ts): a JavaScript regex of the org's names and one of its headless product prompts, each matched without case; unset, nothing matches.
   sessions: z.object({ names: pattern.optional(), products: pattern.optional() }),
+  // The ssh tunnel to the other machine: the name it serves this dashboard under there (none by default), whose https origin is trusted and which makes the owner sign in by a one-time link alone, that machine (a user@host or an ssh config alias, neither able to become a flag), and the loopback ports ops-mac-tunnel opens there.
+  tunnel: z.object({
+    api: z.coerce.number().int().min(1024).max(65535).default(14000),
+    host: z
+      .string()
+      .regex(
+        /^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*$/,
+        "a lowercase hostname",
+      )
+      .optional(),
+    target: z
+      .string()
+      .regex(/^([A-Za-z0-9._][A-Za-z0-9._-]*@)?[A-Za-z0-9][A-Za-z0-9._-]*$/)
+      .default("mac"),
+    web: z.coerce.number().int().min(1024).max(65535).default(13000),
+  }),
   // The owner's day-job pull requests, which the Pull requests tab shows beside the dashboard's own queue: the GitHub org they are read from (unset, no work queue) and what the queue is called.
   work: z.object({
     label: z.string().default("Work"),
@@ -125,6 +141,12 @@ export const orgOf = (env: Env): Org =>
     sessions: {
       names: envValue(env, "PLAYGROUND_ORG_NAMES"),
       products: envValue(env, "PLAYGROUND_ORG_PRODUCTS"),
+    },
+    tunnel: {
+      api: envValue(env, "PLAYGROUND_TUNNEL_API_PORT"),
+      host: envValue(env, "PLAYGROUND_TUNNEL_HOST"),
+      target: envValue(env, "PLAYGROUND_TUNNEL_TARGET"),
+      web: envValue(env, "PLAYGROUND_TUNNEL_WEB_PORT"),
     },
     work: { label: envValue(env, "WORK_LABEL"), org: envValue(env, "WORK_GITHUB_ORG") },
   })

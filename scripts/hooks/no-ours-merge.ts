@@ -1,4 +1,4 @@
-// PreToolUse hook: refuses a git merge or git pull with the ours strategy or the ours strategy option, since the PR's squash onto canary then deletes whatever canary added that the merge ignored, while canary reads as merged in and every gate stays green; a git merge, pull or commit with its hooks off (--no-verify, a commit's -n), since its commit then skips commit-msg and a commit's pre-commit; a git commit, merge, pull or push with a hook manager switch in its environment, which turns its hooks off the same way; and a git call that defines an alias on its own line, which can carry any of them.
+// PreToolUse hook: refuses a git merge or git pull with the ours strategy or the ours strategy option, since the PR's squash onto canary then deletes whatever canary added that the merge ignored, while canary reads as merged in and every gate stays green; a git merge, pull or commit with its hooks off (--no-verify, a commit's -n), since its commit then skips commit-msg and a commit's pre-commit; a git commit, merge, pull or push with a hook manager switch in its environment, which turns its hooks off the same way; a git call that defines an alias on its own line, which can carry any of them; and a git config call that saves core.hooksPath, since every worktree shares the repository's config, so every worktree's hooks stop unseen.
 
 import {
   BUDGET_MS,
@@ -49,6 +49,88 @@ const INSTEAD =
 // Where the owner's dated exception for a commit lives (hooks-off.ts).
 const EXCEPTION = (path: string) =>
   `A commit with its hooks off passes only once the owner answers an Inbox decision with a go and the dispatcher records it in ${path} as {"exceptions": [{"ask": "#i<n>", "branch": "<branch prefix>", "repo": "<owner>/<name>"}]} for that UTC day; ask up the chain for one.`
+
+// core.hooksPath, its section and name read in any case, as git reads a key
+const HOOKS_PATH = /^core\.hookspath$/i
+// git config's options that take the next word as their value, each also by a prefix git reads as it
+const CONFIG_TAKES = new Set([
+  "--blob",
+  "--comment",
+  "--default",
+  "--file",
+  "--type",
+  "--url",
+  "--value",
+  "-f",
+  "-t",
+])
+// git config's options and subcommands that read, remove or edit a key, never save one by its words; a section rename is read on its own (renames)
+const CONFIG_READS = new Set([
+  "--edit",
+  "--get",
+  "--get-all",
+  "--get-color",
+  "--get-colorbool",
+  "--get-regexp",
+  "--get-urlmatch",
+  "--list",
+  "--remove-section",
+  "--unset",
+  "--unset-all",
+  "-e",
+  "-l",
+  "edit",
+  "get",
+  "list",
+  "remove-section",
+  "unset",
+])
+// A long option git reads as one that takes a value: a CONFIG_TAKES name whole or a prefix of one, so --comm takes the next word as --comment does
+const takesValue = (v: string): boolean =>
+  CONFIG_TAKES.has(v) ||
+  (v.startsWith("--") &&
+    v.length > 2 &&
+    !v.includes("=") &&
+    [...CONFIG_TAKES].some((t) => t.startsWith(v)))
+// --rename-section and its prefixes from --ren, the shortest git reads as it alone
+const renames = (v: string): boolean => v.length >= 5 && "--rename-section".startsWith(v)
+const HOOKS_PATH_WHY =
+  "every worktree shares the repository's git config, so a saved core.hooksPath stops every worktree's git hooks, pre-commit and pre-push included, with no word. A factory script that needs it sets it for one call alone (git -c core.hooksPath=<path> <command>); to remove a saved one: git config --unset-all core.hooksPath, then tell Ops."
+
+// Why a git config call is refused: it holds a brace sequence the hook cannot expand; it renames a section to core, which moves a hooksPath the section holds into core, or renames one beside a word it cannot read, which may be an option that shifts the names; on a line naming core.hooksPath, it holds another word it cannot read, which may be an option taking a read's name as its value; or it saves core.hooksPath (the set subcommand, or the key with a value after it, a lone - included, which --add and --replace-all take too), in any scope, with no read or unset
+function hooksPathSave(rest: Word[], line: string): string | undefined {
+  const words: Word[] = []
+  let options = true
+  let read = false
+  let rename: string | undefined
+  for (let k = 0; k < rest.length; k++) {
+    const v = rest[k].value
+    if (options && v === "--") options = false
+    else if (options && v.startsWith("-") && v !== "-" && !marked(v)) {
+      if (renames(v)) rename = v
+      else if (CONFIG_READS.has(v)) read = true
+      else if (takesValue(v)) k++
+    } else words.push(rest[k])
+  }
+  const brace = rest.find((w) => w.unknown === BRACE)
+  if (brace)
+    return `no-ours-merge hook refuses this git config call: it cannot read ${visible(brace.source ?? brace.value)}, a brace sequence it does not expand, so it may save core.hooksPath; write the words out. Saved, ${HOOKS_PATH_WHY}`
+  const unread = rest.find((w) => w.unknown !== undefined || marked(w.value))
+  if (words[0]?.value === "rename-section") rename = words.shift()?.value
+  if (rename) {
+    const to = words.find((w) => w.value.toLowerCase() === "core") ?? words.at(-1)
+    if (!unread && to && to.value.toLowerCase() !== "core") return
+    return `no-ours-merge hook refuses git config ${rename} ${visible(unread?.source ?? unread?.value ?? to?.value ?? "")}: it may rename a section to core, which moves each key the section holds into core, a hooksPath among them, and ${HOOKS_PATH_WHY}`
+  }
+  if (unread && (/hookspath/i.test(BARE(line)) || rest.some((w) => /hookspath/i.test(w.value))))
+    return `no-ours-merge hook refuses this git config call: it cannot read ${visible(unread.source ?? unread.value)} on a line that names core.hooksPath, so it may save core.hooksPath; write the words out. Saved, ${HOOKS_PATH_WHY}`
+  if (read || CONFIG_READS.has(words[0]?.value ?? "")) return
+  const set = words[0]?.value === "set"
+  const names = set ? words.slice(1) : words
+  const at = names.findIndex((w) => HOOKS_PATH.test(w.value))
+  if (at !== -1 && (set || at < names.length - 1))
+    return `no-ours-merge hook refuses git config ${visible(names[at].source ?? names[at].value)}: it saves core.hooksPath in a git config file, and ${HOOKS_PATH_WHY}`
+}
 
 const AGAIN =
   "Run it again without --no-verify (or a commit's -n), so git runs the hooks of the commit it makes. A reviewer's local merge of canary drops --no-verify too: git -C <clone> merge --no-edit origin/canary runs the clone's own hooks."
@@ -283,6 +365,8 @@ async function readGit(
     )
     if (off)
       return `no-ours-merge hook refuses this git call: it cannot read which git command runs (${visible(sub.value)}) beside ${visible(off.value)}, which may turn a commit's hooks off. ${AGAIN}`
+    if (rest.some((a) => HOOKS_PATH.test(a.value)))
+      return `no-ours-merge hook refuses this git call: it cannot read which git command runs (${visible(sub.value)}) beside core.hooksPath, which may save it in a git config file. Saved, ${HOOKS_PATH_WHY}`
     const alias = rest.find((a) => /^(?:--config-env=)?alias\./i.test(a.value))
     if (alias)
       return `no-ours-merge hook refuses this git call: it cannot read which git command runs (${visible(sub.value)}) beside ${visible(alias.value)}, which may define a git alias. Run the git command directly, its words written out in place of the alias.`
@@ -321,6 +405,7 @@ async function readGit(
       skip,
     )
   }
+  if (sub.value === "config") return hooksPathSave(rest, ctx.line)
   const switched = `no-ours-merge hook refuses git ${sub.value} with ${skip} in its environment, which can skip its hooks. ${WITHOUT}`
   if (!VERIFIED.has(sub.value)) return skip && HOOKED.has(sub.value) ? switched : undefined
   // a -h or --help lets no refused call through, since the walk may read a word as help that git takes as an option's value
@@ -345,12 +430,16 @@ async function readGit(
   }
 }
 
-const verified = (args: Word[]) => VERIFIED.has(gitCommand(args).sub?.value ?? "")
+// The subcommand the hook judges after a git it cannot read: commit, merge, pull or config
+const verified = (args: Word[]) => {
+  const sub = gitCommand(args).sub?.value ?? ""
+  return VERIFIED.has(sub) || sub === "config"
+}
 
-// A nested git's subcommand the hook judges: commit, merge, pull, push, or one it cannot read
+// A nested git's subcommand the hook judges: commit, merge, pull, push, config, or one it cannot read
 const judged = (args: Word[]) => {
   const sub = gitCommand(args).sub?.value
-  return sub !== undefined && (HOOKED.has(sub) || marked(sub))
+  return sub !== undefined && (HOOKED.has(sub) || sub === "config" || marked(sub))
 }
 
 // The switch a command's own assignments or the line's earlier ones set (SWITCHES)
@@ -451,19 +540,20 @@ const exported = (bare: string): string | undefined =>
       "a mode that exports every variable the line sets")
     : undefined
 
-// The cheap first look: ours, veri (--no-verify and its abbreviations), a short option holding n, a brace list or sequence, alias, a -c or --config-env named anywhere, a hook manager switch, quotes gone so o'u'rs still counts; $'...' can spell any word, so it always counts, and so does a $ or backtick anywhere on a line that names a hooked verb, since it can set a switch.
+// The cheap first look: ours, veri (--no-verify and its abbreviations), a short option holding n, a brace list or sequence, alias, hookspath, a section rename, a -c or --config-env named anywhere, a hook manager switch, quotes gone so o'u'rs still counts; $'...' can spell any word, so it always counts, and so does a $ or backtick anywhere on a line that names a hooked verb, since it can set a switch.
 const candidate = (command: string): boolean =>
   command.includes("$'") ||
-  /ours|veri|alias|config-env|lefthook|(?:^|\s)-c\s|(?:^|[\s{,])-[^\s-]*n|\{[^}]*(?:,|\.\.)/i.test(
+  /ours|veri|alias|config-env|hookspath|--ren|rename-section|lefthook|(?:^|\s)-c\s|(?:^|[\s{,])-[^\s-]*n|\{[^}]*(?:,|\.\.)/i.test(
     BARE(command),
   ) ||
   (/[$`]/.test(command) && /\b(?:commit|merge|pull|push)\b/.test(command))
 
-// A call that reads as a merge or pull with ours, a merge, pull or commit with its hooks off, a hooked verb beside a hook manager switch, or a git call that defines an alias, which the hook refuses when it cannot read it
+// A call that reads as a merge or pull with ours, a merge, pull or commit with its hooks off, a hooked verb beside a hook manager switch, a git call that defines an alias, or a git config call naming core.hooksPath, which the hook refuses when it cannot read it
 const mergeCall = (command: string): boolean => {
   const bare = BARE(command)
   if (!/\bgit\b/i.test(bare)) return false
   if (/alias\./i.test(bare)) return true
+  if (/\bconfig\b/.test(bare) && /hookspath|--ren|rename-section/i.test(bare)) return true
   if (/\b(?:merge|pull)\b/.test(bare) && /ours/.test(bare)) return true
   if (/\b(?:commit|merge|pull)\b/.test(bare) && /--no-veri/.test(bare)) return true
   if (/\b(?:commit|merge|pull|push)\b/.test(bare) && /lefthook/i.test(bare)) return true
@@ -485,7 +575,7 @@ async function inspect(
   }
   if (typeof payload !== "object" || payload === null)
     return mergeCall(raw)
-      ? "no-ours-merge hook could not parse its input, which reads as a merge with ours, a git call with its hooks off or one that defines an alias, so it refuses the call."
+      ? "no-ours-merge hook could not parse its input, which reads as a merge with ours, a git call with its hooks off, one that defines an alias or one that saves core.hooksPath, so it refuses the call."
       : undefined
   const { cwd, tool_input: toolInput, tool_name: tool } = payload as Record<string, unknown>
   if (tool !== "Bash") return
@@ -513,7 +603,7 @@ async function inspect(
   return `no-ours-merge hook refuses this call: the line sets ${seen.named} and names a git commit, merge, pull or push it may run with that variable in its environment through a command it cannot read. ${WITHOUT}`
 }
 
-// Fails closed only on a call that reads as a merge with ours, a git call with its hooks off or one that defines an alias: an error on any other call lets it run, so a parser bug cannot block every Bash command.
+// Fails closed only on a call that reads as a merge with ours, a git call with its hooks off, one that defines an alias or a git config call naming core.hooksPath: an error on any other call lets it run, so a parser bug cannot block every Bash command.
 export async function check(
   raw: string,
   environment: Record<string, string | undefined> = process.env,
@@ -530,7 +620,7 @@ export async function check(
       if (typeof parsed.tool_input?.command === "string") command = parsed.tool_input.command
     } catch {}
     if (!mergeCall(command)) return
-    return `no-ours-merge hook could not read this call (${error}), which reads as a merge with ours, a git call with its hooks off or one that defines an alias, so it refuses it. Split it into plain commands and run them again.`
+    return `no-ours-merge hook could not read this call (${error}), which reads as a merge with ours, a git call with its hooks off, one that defines an alias or one that saves core.hooksPath, so it refuses it. Split it into plain commands and run them again.`
   }
 }
 
