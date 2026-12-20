@@ -1,17 +1,12 @@
 // @bun
 const __CHECKOUT = import.meta.dir.slice(0, import.meta.dir.lastIndexOf("/scripts/hooks/bundled"));
 var __defProp = Object.defineProperty;
-var __returnValue = (v) => v;
-function __exportSetter(name, newValue) {
-  this[name] = __returnValue.bind(null, newValue);
-}
 var __export = (target, all) => {
   for (var name in all)
     __defProp(target, name, {
       get: all[name],
       enumerable: true,
-      configurable: true,
-      set: __exportSetter.bind(all, name)
+      configurable: true
     });
 };
 
@@ -2775,7 +2770,7 @@ function bind(commands, k, env, unbind) {
     return;
   const value = close ? loopWord(cmd) : undefined;
   const held = close ? heldKnown(env) : {};
-  const prior = names.flatMap((name) => (name in held) ? [[name, held[name]]] : []);
+  const prior = names.flatMap((name) => name in held ? [[name, held[name]]] : []);
   for (const name of names)
     setVar(env.vars, name, value ?? unknown("a value a builtin gives"));
   if (!close)
@@ -4970,7 +4965,7 @@ var NUMBER_FORMAT_RANGES = /* @__PURE__ */ (() => ({
   safeint: [Number.MIN_SAFE_INTEGER, Number.MAX_SAFE_INTEGER],
   int32: [-2147483648, 2147483647],
   uint32: [0, 4294967295],
-  float32: [-340282346638528860000000000000000000000, 340282346638528860000000000000000000000],
+  float32: [-3.4028234663852886e38, 3.4028234663852886e38],
   float64: [-Number.MAX_VALUE, Number.MAX_VALUE]
 }))();
 var BIGINT_FORMAT_RANGES = {
@@ -5220,6 +5215,7 @@ function own(inst, key, value, enumerable = true) {
 function hide2(inst, key, value) {
   return own(inst, key, value, false);
 }
+// @__NO_SIDE_EFFECTS__
 function derived(computes, table) {
   for (const key in computes) {
     const compute = computes[key];
@@ -5341,6 +5337,7 @@ function newError(Definition) {
   }
   return new Definition;
 }
+// @__NO_SIDE_EFFECTS__
 function $constructor(name, initializer, proto, params) {
   const zodProto = {};
   function Internals(def) {
@@ -8117,9 +8114,11 @@ function snapshotChecks(def) {
     def.checks = [...def.checks];
   return def;
 }
+// @__NO_SIDE_EFFECTS__
 function _string(Class, params) {
   return new Class(snapshotChecks({ type: "string", ...normalizeParams(params) }));
 }
+// @__NO_SIDE_EFFECTS__
 function _email(Class, params) {
   return new Class({
     type: "string",
@@ -8129,6 +8128,7 @@ function _email(Class, params) {
     ...normalizeParams(params)
   });
 }
+// @__NO_SIDE_EFFECTS__
 function _guid(Class, params) {
   return new Class({
     type: "string",
@@ -8138,6 +8138,7 @@ function _guid(Class, params) {
     ...normalizeParams(params)
   });
 }
+// @__NO_SIDE_EFFECTS__
 function _uuid(Class, params) {
   return new Class({
     type: "string",
@@ -8147,6 +8148,7 @@ function _uuid(Class, params) {
     ...normalizeParams(params)
   });
 }
+// @__NO_SIDE_EFFECTS__
 function _uuidv4(Class, params) {
   return new Class({
     type: "string",
@@ -8157,6 +8159,7 @@ function _uuidv4(Class, params) {
     ...normalizeParams(params)
   });
 }
+// @__NO_SIDE_EFFECTS__
 function _uuidv6(Class, params) {
   return new Class({
     type: "string",
@@ -8167,6 +8170,7 @@ function _uuidv6(Class, params) {
     ...normalizeParams(params)
   });
 }
+// @__NO_SIDE_EFFECTS__
 function _uuidv7(Class, params) {
   return new Class({
     type: "string",
@@ -8177,6 +8181,7 @@ function _uuidv7(Class, params) {
     ...normalizeParams(params)
   });
 }
+// @__NO_SIDE_EFFECTS__
 function _url(Class, params) {
   return new Class({
     type: "string",
@@ -8186,6 +8191,7 @@ function _url(Class, params) {
     ...normalizeParams(params)
   });
 }
+// @__NO_SIDE_EFFECTS__
 function _emoji2(Class, params) {
   return new Class({
     type: "string",
@@ -8195,6 +8201,7 @@ function _emoji2(Class, params) {
     ...normalizeParams(params)
   });
 }
+// @__NO_SIDE_EFFECTS__
 function _nanoid(Class, params) {
   return new Class({
     type: "string",
@@ -8204,6 +8211,7 @@ function _nanoid(Class, params) {
     ...normalizeParams(params)
   });
 }
+// @__NO_SIDE_EFFECTS__
 function _cuid(Class, params) {
   return new Class({
     type: "string",
@@ -8213,6 +8221,7 @@ function _cuid(Class, params) {
     ...normalizeParams(params)
   });
 }
+// @__NO_SIDE_EFFECTS__
 function _cuid2(Class, params) {
   return new Class({
     type: "string",
@@ -8222,6 +8231,7 @@ function _cuid2(Class, params) {
     ...normalizeParams(params)
   });
 }
+// @__NO_SIDE_EFFECTS__
 function _ulid(Class, params) {
   return new Class({
     type: "string",
@@ -8231,6 +8241,7 @@ function _ulid(Class, params) {
     ...normalizeParams(params)
   });
 }
+// @__NO_SIDE_EFFECTS__
 function _xid(Class, params) {
   return new Class({
     type: "string",
@@ -8240,6 +8251,7 @@ function _xid(Class, params) {
     ...normalizeParams(params)
   });
 }
+// @__NO_SIDE_EFFECTS__
 function _ksuid(Class, params) {
   return new Class({
     type: "string",
@@ -8249,6 +8261,7 @@ function _ksuid(Class, params) {
     ...normalizeParams(params)
   });
 }
+// @__NO_SIDE_EFFECTS__
 function _ipv4(Class, params) {
   return new Class({
     type: "string",
@@ -8258,6 +8271,7 @@ function _ipv4(Class, params) {
     ...normalizeParams(params)
   });
 }
+// @__NO_SIDE_EFFECTS__
 function _ipv6(Class, params) {
   return new Class({
     type: "string",
@@ -8267,6 +8281,7 @@ function _ipv6(Class, params) {
     ...normalizeParams(params)
   });
 }
+// @__NO_SIDE_EFFECTS__
 function _cidrv4(Class, params) {
   return new Class({
     type: "string",
@@ -8276,6 +8291,7 @@ function _cidrv4(Class, params) {
     ...normalizeParams(params)
   });
 }
+// @__NO_SIDE_EFFECTS__
 function _cidrv6(Class, params) {
   return new Class({
     type: "string",
@@ -8285,6 +8301,7 @@ function _cidrv6(Class, params) {
     ...normalizeParams(params)
   });
 }
+// @__NO_SIDE_EFFECTS__
 function _base64(Class, params) {
   return new Class({
     type: "string",
@@ -8294,6 +8311,7 @@ function _base64(Class, params) {
     ...normalizeParams(params)
   });
 }
+// @__NO_SIDE_EFFECTS__
 function _base64url(Class, params) {
   return new Class({
     type: "string",
@@ -8303,6 +8321,7 @@ function _base64url(Class, params) {
     ...normalizeParams(params)
   });
 }
+// @__NO_SIDE_EFFECTS__
 function _e164(Class, params) {
   return new Class({
     type: "string",
@@ -8312,6 +8331,7 @@ function _e164(Class, params) {
     ...normalizeParams(params)
   });
 }
+// @__NO_SIDE_EFFECTS__
 function _jwt(Class, params) {
   return new Class({
     type: "string",
@@ -8321,6 +8341,7 @@ function _jwt(Class, params) {
     ...normalizeParams(params)
   });
 }
+// @__NO_SIDE_EFFECTS__
 function _isoDateTime(Class, params) {
   return new Class({
     type: "string",
@@ -8332,6 +8353,7 @@ function _isoDateTime(Class, params) {
     ...normalizeParams(params)
   });
 }
+// @__NO_SIDE_EFFECTS__
 function _isoDate(Class, params) {
   return new Class({
     type: "string",
@@ -8340,6 +8362,7 @@ function _isoDate(Class, params) {
     ...normalizeParams(params)
   });
 }
+// @__NO_SIDE_EFFECTS__
 function _isoTime(Class, params) {
   return new Class({
     type: "string",
@@ -8349,6 +8372,7 @@ function _isoTime(Class, params) {
     ...normalizeParams(params)
   });
 }
+// @__NO_SIDE_EFFECTS__
 function _isoDuration(Class, params) {
   return new Class({
     type: "string",
@@ -8357,9 +8381,11 @@ function _isoDuration(Class, params) {
     ...normalizeParams(params)
   });
 }
+// @__NO_SIDE_EFFECTS__
 function _number(Class, params) {
   return new Class(snapshotChecks({ type: "number", checks: [], ...normalizeParams(params) }));
 }
+// @__NO_SIDE_EFFECTS__
 function _int(Class, params) {
   return new Class({
     type: "number",
@@ -8369,23 +8395,27 @@ function _int(Class, params) {
     ...normalizeParams(params)
   });
 }
+// @__NO_SIDE_EFFECTS__
 function _boolean(Class, params) {
   return new Class({
     type: "boolean",
     ...normalizeParams(params)
   });
 }
+// @__NO_SIDE_EFFECTS__
 function _unknown(Class) {
   return new Class({
     type: "unknown"
   });
 }
+// @__NO_SIDE_EFFECTS__
 function _never(Class, params) {
   return new Class({
     type: "never",
     ...normalizeParams(params)
   });
 }
+// @__NO_SIDE_EFFECTS__
 function _lt(value, params) {
   return new $ZodCheckLessThan({
     check: "less_than",
@@ -8394,6 +8424,7 @@ function _lt(value, params) {
     inclusive: false
   });
 }
+// @__NO_SIDE_EFFECTS__
 function _lte(value, params) {
   return new $ZodCheckLessThan({
     check: "less_than",
@@ -8402,6 +8433,7 @@ function _lte(value, params) {
     inclusive: true
   });
 }
+// @__NO_SIDE_EFFECTS__
 function _gt(value, params) {
   return new $ZodCheckGreaterThan({
     check: "greater_than",
@@ -8410,6 +8442,7 @@ function _gt(value, params) {
     inclusive: false
   });
 }
+// @__NO_SIDE_EFFECTS__
 function _gte(value, params) {
   return new $ZodCheckGreaterThan({
     check: "greater_than",
@@ -8418,6 +8451,7 @@ function _gte(value, params) {
     inclusive: true
   });
 }
+// @__NO_SIDE_EFFECTS__
 function _multipleOf(value, params) {
   return new $ZodCheckMultipleOf({
     check: "multiple_of",
@@ -8425,6 +8459,7 @@ function _multipleOf(value, params) {
     value
   });
 }
+// @__NO_SIDE_EFFECTS__
 function _maxLength(maximum, params) {
   const ch = new $ZodCheckMaxLength({
     check: "max_length",
@@ -8433,6 +8468,7 @@ function _maxLength(maximum, params) {
   });
   return ch;
 }
+// @__NO_SIDE_EFFECTS__
 function _minLength(minimum, params) {
   return new $ZodCheckMinLength({
     check: "min_length",
@@ -8440,6 +8476,7 @@ function _minLength(minimum, params) {
     minimum
   });
 }
+// @__NO_SIDE_EFFECTS__
 function _length(length, params) {
   return new $ZodCheckLengthEquals({
     check: "length_equals",
@@ -8447,6 +8484,7 @@ function _length(length, params) {
     length
   });
 }
+// @__NO_SIDE_EFFECTS__
 function _regex(pattern, params) {
   return new $ZodCheckRegex({
     check: "string_format",
@@ -8455,6 +8493,7 @@ function _regex(pattern, params) {
     pattern
   });
 }
+// @__NO_SIDE_EFFECTS__
 function _lowercase(params) {
   return new $ZodCheckLowerCase({
     check: "string_format",
@@ -8462,6 +8501,7 @@ function _lowercase(params) {
     ...normalizeParams(params)
   });
 }
+// @__NO_SIDE_EFFECTS__
 function _uppercase(params) {
   return new $ZodCheckUpperCase({
     check: "string_format",
@@ -8469,6 +8509,7 @@ function _uppercase(params) {
     ...normalizeParams(params)
   });
 }
+// @__NO_SIDE_EFFECTS__
 function _includes(includes, params) {
   return new $ZodCheckIncludes({
     check: "string_format",
@@ -8477,6 +8518,7 @@ function _includes(includes, params) {
     includes
   });
 }
+// @__NO_SIDE_EFFECTS__
 function _startsWith(prefix, params) {
   return new $ZodCheckStartsWith({
     check: "string_format",
@@ -8485,6 +8527,7 @@ function _startsWith(prefix, params) {
     prefix
   });
 }
+// @__NO_SIDE_EFFECTS__
 function _endsWith(suffix, params) {
   return new $ZodCheckEndsWith({
     check: "string_format",
@@ -8493,27 +8536,34 @@ function _endsWith(suffix, params) {
     suffix
   });
 }
+// @__NO_SIDE_EFFECTS__
 function _overwrite(tx) {
   return new $ZodCheckOverwrite({
     check: "overwrite",
     tx
   });
 }
+// @__NO_SIDE_EFFECTS__
 function _normalize(form) {
   return _overwrite((input) => input.normalize(form));
 }
+// @__NO_SIDE_EFFECTS__
 function _trim() {
   return _overwrite((input) => input.trim());
 }
+// @__NO_SIDE_EFFECTS__
 function _toLowerCase() {
   return _overwrite((input) => input.toLowerCase());
 }
+// @__NO_SIDE_EFFECTS__
 function _toUpperCase() {
   return _overwrite((input) => input.toUpperCase());
 }
+// @__NO_SIDE_EFFECTS__
 function _slugify() {
   return _overwrite((input) => slugify(input));
 }
+// @__NO_SIDE_EFFECTS__
 function _array(Class, element, params) {
   return new Class({
     type: "array",
@@ -8521,6 +8571,7 @@ function _array(Class, element, params) {
     ...normalizeParams(params)
   });
 }
+// @__NO_SIDE_EFFECTS__
 function _refine(Class, fn, _params) {
   const schema = new Class({
     type: "custom",
@@ -8530,6 +8581,7 @@ function _refine(Class, fn, _params) {
   });
   return schema;
 }
+// @__NO_SIDE_EFFECTS__
 function _superRefine(fn, params) {
   const ch = _check((payload) => {
     payload.addIssue = (issue2) => {
@@ -8551,6 +8603,7 @@ function _superRefine(fn, params) {
   }, params);
   return ch;
 }
+// @__NO_SIDE_EFFECTS__
 function _check(fn, params) {
   const ch = new $ZodCheck({
     check: "custom",
@@ -9407,7 +9460,7 @@ var intersectionProcessor = (schema, ctx, json, params) => {
     ...params,
     path: [...params.path, "allOf", 1]
   });
-  const isSimpleIntersection = (val) => ("allOf" in val) && Object.keys(val).length === 1;
+  const isSimpleIntersection = (val) => "allOf" in val && Object.keys(val).length === 1;
   const allOf = [
     ...isSimpleIntersection(a) ? a.allOf : [a],
     ...isSimpleIntersection(b) ? b.allOf : [b]
@@ -9538,7 +9591,7 @@ var nonoptionalProcessor = (schema, ctx, _json, params) => {
   const seen = ctx.seen.get(schema);
   seen.ref = def.innerType;
 };
-var UNREPRESENTABLE_DEFAULT = Symbol();
+var UNREPRESENTABLE_DEFAULT = /* @__PURE__ */ Symbol();
 function serializeDefaultValue(value, schema, ctx, json, params) {
   let unrepresentable = false;
   const serialized = JSON.stringify(value, (_, val) => {
@@ -10593,7 +10646,7 @@ var defineSettings = (defined) => {
       aliases.set(alias, key);
   }
   return {
-    get: (settings, key) => (key in settings.values) ? settings.values[key] : defined[key].default
+    get: (settings, key) => key in settings.values ? settings.values[key] : defined[key].default
   };
 };
 var extLinkSchema = string2().regex(/^(?:\*|[a-z0-9](?:[a-z0-9]|-(?=[a-z0-9])){0,38})$/, "a link is a GitHub org, lowercase, or * for every repo");
@@ -11133,6 +11186,10 @@ var JOBS = {
     enabled: true,
     schedule: { always: true }
   }),
+  "ops-mac-tunnel": terminal("ops-mac-tunnel", `${bunJob("ops-mac-tunnel")} --data {data}`, {
+    description: "Holds a reverse ssh tunnel that brings the Dashboard's web and API to another machine's loopback, loopback at both ends.",
+    schedule: { always: true }
+  }),
   "ops-machine": terminal("ops-machine", `${bunJob("ops-machine")} --data {data}`, {
     description: "Writes one line a minute of the machine's load, memory and live sessions to machine.jsonl.",
     schedule: { every: 60 }
@@ -11368,7 +11425,7 @@ var liveSettings = defineSettings({
   }
 });
 // packages/settings/src/local-models.ts
-var folder2 = string2().regex(/^[a-z0-9][a-z0-9.-]*$/, "a model folder under ~/models, such as ornith-1.5-35b-a3b-nvfp4");
+var folder2 = string2().regex(/^[a-z0-9][a-z0-9.-]*$/, "a model folder under ~/models, such as qwen4-35b-a3b-nvfp4-redhat");
 var figures = strictObject({
   cap: number2().gt(0).max(0.95),
   kvKiBPerToken: number2().positive(),
@@ -11432,6 +11489,12 @@ var localModelSettings = defineSettings({
         kvKiBPerToken: 12.77,
         overheadGiB: 6.65,
         weightsGiB: 21.86
+      },
+      "qwen4-35b-a3b-nvfp4-redhat": {
+        cap: 0.7,
+        kvKiBPerToken: 15.9,
+        overheadGiB: 26.2,
+        weightsGiB: 22.68
       }
     },
     description: "Each model folder's sizing figures: cap (its measured working share), weightsGiB, overheadGiB and kvKiBPerToken; a model with no row here is refused.",
@@ -11472,6 +11535,7 @@ var pathsSettings = defineSettings({
 // packages/settings/src/pr-board.ts
 var repo2 = string2().regex(/^[A-Za-z0-9-]+\/[A-Za-z0-9._-]+$/, "a repo as owner/name");
 var pr = string2().regex(/^[A-Za-z0-9-]+\/[A-Za-z0-9._-]+#\d+$/, "a PR as owner/name#number");
+var repoOrPr = string2().regex(/^[A-Za-z0-9-]+\/[A-Za-z0-9._-]+(#\d+)?$/, "a repo as owner/name, or a PR as owner/name#number");
 var prBoardSettings = defineSettings({
   "prBoard.card": {
     default: "",
@@ -11488,6 +11552,11 @@ var prBoardSettings = defineSettings({
     description: "PRs the board lists under later with \uD83D\uDCA4, as owner/name#number, out of the ready line and the ETA lines.",
     schema: array(pr)
   },
+  "prBoard.manual": {
+    default: [],
+    description: "Repos as owner/name whose merges wait on the owner's word, tagged (manual) on the board while every other repo reads (agentic), and single PRs as owner/name#number marked (manual) in an agentic repo; a listed draft whose gates all pass shows as ready.",
+    schema: array(repoOrPr)
+  },
   "prBoard.never": {
     default: [],
     description: "PRs the board lists under do not merge with \uD83D\uDEAB, as owner/name#number, out of the ready line and the ETA lines.",
@@ -11502,6 +11571,19 @@ var prBoardSettings = defineSettings({
     default: [],
     description: "The repos the board lists first, in this order, with every author's open PR, whose rows wait on a review and a tester and whose merges and ships the notes name; the gh account's own PRs in other repos follow.",
     schema: array(repo2)
+  }
+});
+// packages/settings/src/reviewers.ts
+var reviewerSettings = defineSettings({
+  "github.reviewerRepos": {
+    default: [],
+    description: "Repos of other owners, as owner/name, on which a login in github.reviewers counts as it does on every repo the gh account owns. A guard key, set by the owner alone.",
+    schema: array(string2().regex(/^[A-Za-z0-9-]+\/[A-Za-z0-9._-]+$/, "a repo as owner/name"))
+  },
+  "github.reviewers": {
+    default: [],
+    description: "GitHub logins, besides the gh account's own, whose verdict headers count on every repo the gh account owns and the repos in github.reviewerRepos, where a reviewer's or tester's start posts as one. A guard key, set by the owner alone.",
+    schema: array(string2().regex(/^[A-Za-z0-9-]+$/, "a GitHub login"))
   }
 });
 // packages/settings/src/rules.ts
@@ -12053,7 +12135,7 @@ var MERGE_TAKES = new Set([
   "--subject"
 ]);
 var MERGE_FIX = "Land it with bun run pr:merge <n>, or let merge-on-ready land it.";
-var READY_FIX = 'Mark it ready with bun run --cwd "$PLAYGROUND_REPO" pr:ready <n> -R <owner/repo>, which marks it only once every review thread is resolved and, where the base branch holds .coderabbit.yaml, CodeRabbit has reviewed the head.';
+var READY_FIX = 'Mark it ready with bun run --cwd "$PLAYGROUND_REPO" pr:ready <n> -R <owner/repo>, which marks it only once every review thread is resolved.';
 var READY_PASSES = new Set(["--help", "--undo", "-h"]);
 var readyPasses = (rest) => {
   const end = rest.findIndex((w) => w.value === "--");
@@ -14669,10 +14751,10 @@ function gatedCurl(urls) {
   });
   if (!writes)
     return;
-  const broken = gates.find((g) => ("broken" in g));
+  const broken = gates.find((g) => "broken" in g);
   if (broken && "broken" in broken)
     return brokenGate("curl", broken);
-  const paths = gates.flatMap((g) => ("path" in g) ? [`${g.org}'s ${g.path}`] : []);
+  const paths = gates.flatMap((g) => "path" in g ? [`${g.org}'s ${g.path}`] : []);
   return `no-playground-leak hook refused curl to Slack's API: an org gates its Slack sends (slack.gatedSends), so a Slack write goes through ${paths.join(" or ")}, and curl passes only a read method on /api/. Send it through that path.`;
 }
 function strings(node) {
@@ -15806,6 +15888,8 @@ var GUARD_KEYS = new Set([
   "factory.deployDomains",
   "factory.publicRepo",
   "github.pollMinutes",
+  "github.reviewerRepos",
+  "github.reviewers",
   "glm.readOnlyLoad5",
   "live.branch",
   "owner.names",
@@ -18281,7 +18365,7 @@ var UNPREFIXED = new Set(["main", "master"]);
 var fallbackDir = (dir) => join18(dir, "fallback");
 
 // scripts/hooks/no-live-sign-in.ts
-var SIGN_IN = /\/api\/(?:v1\/onboard\/(?:sign-in|finish)|agents\/sign-in-as)\b/;
+var SIGN_IN = /\/api\/(?:v1\/(?:onboard\/(?:sign-in|finish)|tunnel\/sign-in)|agents\/sign-in-as)\b/;
 var BARE2 = ["api.playground.localhost", "playground.localhost"];
 var LOOPBACK = /(?<![\w.-])(?:127(?:\.\d{1,3}){3}|localhost|\[::1\]|0\.0\.0\.0):(\d+)/g;
 async function liveOf(environment) {
@@ -18312,7 +18396,7 @@ async function check16(raw, environment = process.env) {
     const port = [...text.matchAll(LOOPBACK)].map((m) => Number(m[1])).find((p) => live.ports.has(p));
     if (!host && port === undefined)
       return;
-    return `no-live-sign-in hook refuses a sign-in call to the live dashboard (${host ?? `loopback port ${port}`}): the owner sign-in, first run's finish and the agent sign-in each mint a session holding the owner rung there. Sign in on your own worktree's stack instead, by the dev skill's Agent login, whose names \`playground hosts <your worktree> api\` prints from any folder.`;
+    return `no-live-sign-in hook refuses a sign-in call to the live dashboard (${host ?? `loopback port ${port}`}): the owner sign-in, first run's finish, the tunnel's link sign-in and the agent sign-in each mint a session holding the owner rung there. Sign in on your own worktree's stack instead, by the dev skill's Agent login, whose names \`playground hosts <your worktree> api\` prints from any folder.`;
   } catch {
     return;
   }
@@ -19270,6 +19354,82 @@ var ALIAS_DEPTH = 8;
 var SEQUENCE2 = /\{[^{}]*\.\.[^{}]*\}/;
 var INSTEAD3 = "Merge canary in plainly instead: git merge origin/canary, and resolve each conflict keeping both sides' meaning. With ours, the PR's squash onto canary deletes whatever canary added that the merge ignored, while every gate still reads green.";
 var EXCEPTION = (path) => `A commit with its hooks off passes only once the owner answers an Inbox decision with a go and the dispatcher records it in ${path} as {"exceptions": [{"ask": "#i<n>", "branch": "<branch prefix>", "repo": "<owner>/<name>"}]} for that UTC day; ask up the chain for one.`;
+var HOOKS_PATH = /^core\.hookspath$/i;
+var CONFIG_TAKES2 = new Set([
+  "--blob",
+  "--comment",
+  "--default",
+  "--file",
+  "--type",
+  "--url",
+  "--value",
+  "-f",
+  "-t"
+]);
+var CONFIG_READS = new Set([
+  "--edit",
+  "--get",
+  "--get-all",
+  "--get-color",
+  "--get-colorbool",
+  "--get-regexp",
+  "--get-urlmatch",
+  "--list",
+  "--remove-section",
+  "--unset",
+  "--unset-all",
+  "-e",
+  "-l",
+  "edit",
+  "get",
+  "list",
+  "remove-section",
+  "unset"
+]);
+var takesValue = (v) => CONFIG_TAKES2.has(v) || v.startsWith("--") && v.length > 2 && !v.includes("=") && [...CONFIG_TAKES2].some((t) => t.startsWith(v));
+var renames = (v) => v.length >= 5 && "--rename-section".startsWith(v);
+var HOOKS_PATH_WHY = "every worktree shares the repository's git config, so a saved core.hooksPath stops every worktree's git hooks, pre-commit and pre-push included, with no word. A factory script that needs it sets it for one call alone (git -c core.hooksPath=<path> <command>); to remove a saved one: git config --unset-all core.hooksPath, then tell Ops.";
+function hooksPathSave(rest, line) {
+  const words = [];
+  let options = true;
+  let read = false;
+  let rename;
+  for (let k = 0;k < rest.length; k++) {
+    const v = rest[k].value;
+    if (options && v === "--")
+      options = false;
+    else if (options && v.startsWith("-") && v !== "-" && !marked(v)) {
+      if (renames(v))
+        rename = v;
+      else if (CONFIG_READS.has(v))
+        read = true;
+      else if (takesValue(v))
+        k++;
+    } else
+      words.push(rest[k]);
+  }
+  const brace = rest.find((w) => w.unknown === BRACE);
+  if (brace)
+    return `no-ours-merge hook refuses this git config call: it cannot read ${visible(brace.source ?? brace.value)}, a brace sequence it does not expand, so it may save core.hooksPath; write the words out. Saved, ${HOOKS_PATH_WHY}`;
+  const unread = rest.find((w) => w.unknown !== undefined || marked(w.value));
+  if (words[0]?.value === "rename-section")
+    rename = words.shift()?.value;
+  if (rename) {
+    const to = words.find((w) => w.value.toLowerCase() === "core") ?? words.at(-1);
+    if (!unread && to && to.value.toLowerCase() !== "core")
+      return;
+    return `no-ours-merge hook refuses git config ${rename} ${visible(unread?.source ?? unread?.value ?? to?.value ?? "")}: it may rename a section to core, which moves each key the section holds into core, a hooksPath among them, and ${HOOKS_PATH_WHY}`;
+  }
+  if (unread && (/hookspath/i.test(BARE4(line)) || rest.some((w) => /hookspath/i.test(w.value))))
+    return `no-ours-merge hook refuses this git config call: it cannot read ${visible(unread.source ?? unread.value)} on a line that names core.hooksPath, so it may save core.hooksPath; write the words out. Saved, ${HOOKS_PATH_WHY}`;
+  if (read || CONFIG_READS.has(words[0]?.value ?? ""))
+    return;
+  const set = words[0]?.value === "set";
+  const names = set ? words.slice(1) : words;
+  const at = names.findIndex((w) => HOOKS_PATH.test(w.value));
+  if (at !== -1 && (set || at < names.length - 1))
+    return `no-ours-merge hook refuses git config ${visible(names[at].source ?? names[at].value)}: it saves core.hooksPath in a git config file, and ${HOOKS_PATH_WHY}`;
+}
 var AGAIN = "Run it again without --no-verify (or a commit's -n), so git runs the hooks of the commit it makes. A reviewer's local merge of canary drops --no-verify too: git -C <clone> merge --no-edit origin/canary runs the clone's own hooks.";
 var SWITCHES = ["LEFTHOOK", "LEFTHOOK_BIN", "LEFTHOOK_CONFIG", "LEFTHOOK_EXCLUDE"];
 var HOOKED = new Set(["commit", "merge", "pull", "push"]);
@@ -19458,6 +19618,8 @@ async function readGit(args, env, depth, ctx, cluster, skip) {
     const off = rest.find((a) => a.value.startsWith("--no-veri") || cluster && /^-[^-]*n/.test(a.value));
     if (off)
       return `no-ours-merge hook refuses this git call: it cannot read which git command runs (${visible(sub.value)}) beside ${visible(off.value)}, which may turn a commit's hooks off. ${AGAIN}`;
+    if (rest.some((a) => HOOKS_PATH.test(a.value)))
+      return `no-ours-merge hook refuses this git call: it cannot read which git command runs (${visible(sub.value)}) beside core.hooksPath, which may save it in a git config file. Saved, ${HOOKS_PATH_WHY}`;
     const alias = rest.find((a) => /^(?:--config-env=)?alias\./i.test(a.value));
     if (alias)
       return `no-ours-merge hook refuses this git call: it cannot read which git command runs (${visible(sub.value)}) beside ${visible(alias.value)}, which may define a git alias. Run the git command directly, its words written out in place of the alias.`;
@@ -19485,6 +19647,8 @@ async function readGit(args, env, depth, ctx, cluster, skip) {
     }));
     return judgeGit2([...args.slice(0, args.indexOf(sub)), ...own, ...rest], env, depth + 1, ctx, true, true, skip);
   }
+  if (sub.value === "config")
+    return hooksPathSave(rest, ctx.line);
   const switched = `no-ours-merge hook refuses git ${sub.value} with ${skip} in its environment, which can skip its hooks. ${WITHOUT}`;
   if (!VERIFIED.has(sub.value))
     return skip && HOOKED.has(sub.value) ? switched : undefined;
@@ -19510,10 +19674,13 @@ async function readGit(args, env, depth, ctx, cluster, skip) {
       return `no-ours-merge hook refuses git ${sub.value} ${flag} ours. ${INSTEAD3}`;
   }
 }
-var verified = (args) => VERIFIED.has(gitCommand(args).sub?.value ?? "");
+var verified = (args) => {
+  const sub = gitCommand(args).sub?.value ?? "";
+  return VERIFIED.has(sub) || sub === "config";
+};
 var judged = (args) => {
   const sub = gitCommand(args).sub?.value;
-  return sub !== undefined && (HOOKED.has(sub) || marked(sub));
+  return sub !== undefined && (HOOKED.has(sub) || sub === "config" || marked(sub));
 };
 var switchIn = (vars) => SWITCHES.find((key) => vars.has(key));
 var expanded = (args) => args.flatMap((w) => {
@@ -19564,12 +19731,14 @@ var ALLEXPORT = [
   new RegExp(`\\b(?:setopt|${SHELL_WORDS})\\s+[$\`]`)
 ];
 var exported = (bare) => ALLEXPORT.some((mode) => mode.test(bare)) ? SWITCHES.find((key) => new RegExp(`(?<!\\w)${key}(?!\\w)`).test(bare)) ?? "a mode that exports every variable the line sets" : undefined;
-var candidate5 = (command) => command.includes("$'") || /ours|veri|alias|config-env|lefthook|(?:^|\s)-c\s|(?:^|[\s{,])-[^\s-]*n|\{[^}]*(?:,|\.\.)/i.test(BARE4(command)) || /[$`]/.test(command) && /\b(?:commit|merge|pull|push)\b/.test(command);
+var candidate5 = (command) => command.includes("$'") || /ours|veri|alias|config-env|hookspath|--ren|rename-section|lefthook|(?:^|\s)-c\s|(?:^|[\s{,])-[^\s-]*n|\{[^}]*(?:,|\.\.)/i.test(BARE4(command)) || /[$`]/.test(command) && /\b(?:commit|merge|pull|push)\b/.test(command);
 var mergeCall = (command) => {
   const bare = BARE4(command);
   if (!/\bgit\b/i.test(bare))
     return false;
   if (/alias\./i.test(bare))
+    return true;
+  if (/\bconfig\b/.test(bare) && /hookspath|--ren|rename-section/i.test(bare))
     return true;
   if (/\b(?:merge|pull)\b/.test(bare) && /ours/.test(bare))
     return true;
@@ -19587,7 +19756,7 @@ async function inspect13(raw, environment, now, read, budget) {
     payload = undefined;
   }
   if (typeof payload !== "object" || payload === null)
-    return mergeCall(raw) ? "no-ours-merge hook could not parse its input, which reads as a merge with ours, a git call with its hooks off or one that defines an alias, so it refuses the call." : undefined;
+    return mergeCall(raw) ? "no-ours-merge hook could not parse its input, which reads as a merge with ours, a git call with its hooks off, one that defines an alias or one that saves core.hooksPath, so it refuses the call." : undefined;
   const { cwd, tool_input: toolInput, tool_name: tool } = payload;
   if (tool !== "Bash")
     return;
@@ -19623,7 +19792,7 @@ async function check19(raw, environment = process.env, now = new Date, read = li
     } catch {}
     if (!mergeCall(command))
       return;
-    return `no-ours-merge hook could not read this call (${error}), which reads as a merge with ours, a git call with its hooks off or one that defines an alias, so it refuses it. Split it into plain commands and run them again.`;
+    return `no-ours-merge hook could not read this call (${error}), which reads as a merge with ours, a git call with its hooks off, one that defines an alias or one that saves core.hooksPath, so it refuses it. Split it into plain commands and run them again.`;
   }
 }
 if (false) {}

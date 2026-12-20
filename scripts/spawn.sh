@@ -41,7 +41,7 @@ set -euo pipefail
 #   --model <id>       with any mode but restore, close or read, anywhere among its words: the Claude model, one of models.claude (claude-opus-5-5, claude-fable-5-2, claude-fable-5-1, claude-sonnet-5-5 and claude-haiku-5-5 by default), else models.default (claude-opus-5-5); never on GLM or the local model, which map every model themselves, and a reviewer or a tester runs on models.checker (claude-opus-5-5) alone. Nothing records it: a resume takes it afresh, so a resume with no --model runs on models.default.
 #   --effort <level>   with any mode but restore, close or read, anywhere among its words: the session's effort, one of low, medium, high, xhigh or max, high by default; the resume record keeps one other than high, so a restore runs at the same effort, and a resume with none runs at high.
 #   --title "<title>"  with worker or a reviewer's or tester's column, anywhere among its words: the plain title the sidebar reads the session by, up to 40 characters; a worker needs one, and a checker with none takes "Review: " or "Test: " before its worker's roster title
-#   --pr <url>[,<url>]  with resume or a reviewer's or tester's column, anywhere among its words: the PRs the checker serves, each by its URL or its number alone, with an issue's URL beside a pull request for a PR not yet opened, or an extension item it scores as <scope>/<kind>/<key>; a reviewer's or tester's start is refused unless it names a pull request or an extension item, and its roster row records it before the pane opens; on an ended roster row it replaces the row's prs, and its pr with the first pull request named; on any other row, a parked one included, or none, it joins them and gives a row with no pr the first pull request named
+#   --pr <url>[,<url>]  with resume or a reviewer's or tester's column, anywhere among its words: the PRs the checker serves, each by its URL or its number alone, with an issue's URL beside a pull request for a PR not yet opened, or an extension item it scores as <scope>/<kind>/<key>; a reviewer's or tester's start is refused unless it names a pull request or an extension item, and its roster row records it before the pane opens; on an ended roster row it replaces the row's prs, and its pr with the first pull request named; on any other row, a parked one included, or none, it joins them and gives a row with no pr the first pull request named; on repos the gh account owns or github.reviewerRepos lists, the session posts as the reviewer login whose gh config is the data folder's gh-reviewer
 #   --reports-to <session>  with worker alone, anywhere among its words: the session it reports to, named in its first prompt in place of the manager that ran the start or the builder
 #   --in <dir>         with worker alone, anywhere among its words: the folder the worker runs in, in place of this checkout: an existing folder under the code root (paths.codeRoot) or under ~/<org> for an org ext.links guards, any other refused; a worker without --reads-only is refused in the main checkout, and in a worktree of it with no .env
 #   --memory <dir>     with any mode but restore, close or read, anywhere among its words: the launch runs with Claude Code's auto-memory on, writing to <dir>, an absolute folder: its built settings file, one of its own (factory-settings-...-memory-<name>.json), sets autoMemoryEnabled and autoMemoryDirectory, while every other launch's file stays as it is, for the auto-memory trial; --memory off launches with memory off on the shared file, whatever arm the role or the row would take
@@ -2335,6 +2335,26 @@ fi
 
 # A data folder PLAYGROUND_DATA_DIR named goes into the session's environment, so its hooks read the folder this launch wrote.
 CARRY=; [ -n "${PLAYGROUND_DATA_DIR:-}" ] && CARRY="PLAYGROUND_DATA_DIR=$(printf %q "$DATA") "
+# A reviewer or tester whose every pull request is on a repo the default gh login owns or github.reviewerRepos lists posts as a github.reviewers login, gh reading its config in the data folder's gh-reviewer; every other start keeps the default login.
+if [[ $ROLE =~ ^(reviewer|tester)$ ]]; then
+  factory=$(setting_text factory.repo)
+  [ -n "$factory" ] || factory=$(git -C "$MAIN" remote get-url origin 2>/dev/null | sed -nE 's#^.*github\.com[:/]([^/]+/[^/]+)/?$#\1#p' | sed 's/\.git$//') || factory=
+  reviewers=$(setting github.reviewers) owner=
+  case "$reviewers" in *'"'*) owner=$(env -u GH_CONFIG_DIR gh api user --jq .login 2>/dev/null) || owner= ;; esac
+  if python3 -I - "$reviewers" "$(setting github.reviewerRepos)" "$factory" "${PR_ARG:-$(roster_field "$NAME" pr)}" "$owner" <<'PY'
+import json, re, sys
+reviewers, repos = (json.loads(v or "[]") for v in sys.argv[1:3])
+pull = r"#?\d+|https://github\.com/([^/]+/[^/]+)/pull/\d+"
+named = [m.group(1) or sys.argv[3] for word in sys.argv[4].split(",") if (m := re.fullmatch(pull, word))]
+listed = {repo.lower() for repo in repos}
+own = sys.argv[5].lower() + "/"
+sys.exit(0 if reviewers and named and all(repo.lower().startswith(own) or repo.lower() in listed for repo in named) else 1)
+PY
+  then
+    [ -f "$DATA/gh-reviewer/hosts.yml" ] || refuse "this $ROLE's repo takes a github.reviewers login, and $DATA/gh-reviewer holds no hosts.yml: sign the reviewer login in there with GH_CONFIG_DIR=$DATA/gh-reviewer gh auth login, or empty github.reviewers"
+    CARRY="${CARRY}GH_CONFIG_DIR=$(printf %q "$DATA/gh-reviewer") "
+  fi
+fi
 LAUNCH="env ${UNSET}${CARRY}PLAYGROUND_ROLE=$ROLE claude"
 # Single quotes keep the lookup as text, so the pane's own shell reads the token, never into an argv, this script's output or the roster; the pane stops on an empty one before claude runs.
 [ -n "$ACCOUNT" ] && LAUNCH='tk="$(security find-generic-password -s '"$KEYCHAIN"' -a '"$ACCOUNT"' -w)" || exit 1; [ -n "$tk" ] || { echo "The '"$KEYCHAIN"' item for '"$ACCOUNT"' holds an empty token; save it again with security add-generic-password -s '"$KEYCHAIN"' -a '"$ACCOUNT"' -w, then respawn." >&2; exit 1; }; CLAUDE_CODE_OAUTH_TOKEN="$tk" '"$LAUNCH"

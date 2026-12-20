@@ -25,6 +25,7 @@ Read the section for the mode you start and for each flag you pass, and the sect
   ```
 
   A reviewer or tester adds `--pr <pull url>`, the pull request it serves, or `--pr <scope>/<kind>/<key>`, the extension item it scores, which its resume record keeps, so open the PR as a draft before its checkers ([scripts/README.md](../../../../scripts/README.md#spawnsh) holds the refusal and the row it writes).
+  With `github.reviewers` set, on a repo the gh account owns or `github.reviewerRepos` lists, it posts as the reviewer login signed in at the data folder's `gh-reviewer`, and the start is refused while that folder holds no `hosts.yml`.
 
 - **A manager** opens the same way as a column in the `Managers` workspace, to the right of the newest manager, named once: `column <name> <pane> <brief>`.
   A name whose roster kind, else its name (an `<id>-<kind>`, a `sessions.names` name or a `sessions.aliases` one), is builder, ops or planner opens as a lead reporting to the first dispatcher (a new name gets its kind first, `scripts/roster.ts set <name> kind=builder task=<what it does>`, which writes a `starting` entry that `managerOf` keeps behind the live one until it answers);
@@ -237,7 +238,7 @@ The 98% switch to GLM is retired by his decision on Inbox #i827: the account rot
 
 ## --backend local
 
-`--backend local` runs the session on this machine's local model (K) through Claude Code, on its loopback port 8000, under GLM's limits: a lead picks it for the same small, bounded build tasks **glm** gives GLM.
+`--backend local` runs the session on this machine's local model (K) through Claude Code, on its loopback port 8000, under GLM's limits: a lead picks it for the small, bounded build tasks **glm** makes it the default for.
 `--server <port>` runs it on the peer's model instead, through `ops-model-tunnel`'s loopback port, 18000 or 18001 (`TUNNEL_PORTS` in `packages/scripts/src/spawn/local-cap.ts`, each of `PORTS` at 10000 more); spawn.sh refuses any other port before any read, and `--server` without `--backend local`.
 While Ops' `model-night.json` reserves the peer for an eval night, a start on a tunnel port falls back to this machine's 8000 with one line naming the file and its `until`, and a resume falls back the same way while keeping its pin for after the night ([scripts/README.md](../../../../scripts/README.md#spawnsh)).
 The `no-glm-heavy-path` hook fences it as a GLM session, its pin or its base URL on port 8000, or on a tunnel port before its pin lands, telling it, so the fenced paths, the load line and the org fence hold alike.
@@ -378,3 +379,6 @@ Both take a probe's own start, `spawn.sh probe <name> <reports-to> <brief>`, any
    Its lead closes it that way once it reports its merge, since auto-end here reads none of its transcript or PRs.
    That is the **signal** rule across machines: a peer session stops by that handle or a pid you started, and `no-kill-by-name` refuses a kill by name, pattern or port inside an ssh call's remote line as it does here.
    Done when this machine's row reads `ended`.
+5. Remove its worktree from here: `playground rm --worktree <path> --peer <machine>`, `<machine>` the peer's name in `PLAYGROUND_PEERS`, sends this machine's roster on `rm`'s one ssh to the peer,
+   whose far end runs the hold check against that roster and the peer's own roster (its checkers' rows), git and processes, then moves the worktree into the peer's trash, where `playground rm --restore` run on the peer brings it back.
+   Done when the peer's `git -C <main checkout> worktree list` no longer shows it.
