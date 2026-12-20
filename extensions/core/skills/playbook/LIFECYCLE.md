@@ -51,10 +51,10 @@ Sessions that work together share a workspace as full-height columns ([SPAWN.md]
   A long-running job joins an open runner; Ops spawns a runner when none is open, or another one for isolation or load.
   Each job runs as its own background task with its own log and health check, all listed in that runner's roster task.
   Ops closes a runner once it holds no job that is still needed.
-- **Ops jobs** Ops runs as scripts with no session (ops-changelog, ops-dashboard, ops-dm-watch, ops-ext-sync, ops-flow, ops-herdr, ops-keep-awake, ops-machine, ops-merge-train, ops-model-tunnel, ops-peer-relay, ops-restore, ops-session-resume, ops-sweep, ops-tick, ops-tunnel, ops-unstick, ops-usage, ops-wa, ops-zai-usage) beat a heartbeat, `~/.playground/ops/<job>.json`,
+- **Ops jobs** Ops runs as scripts with no session (ops-changelog, ops-dashboard, ops-dm-watch, ops-ext-sync, ops-flow, ops-herdr, ops-keep-awake, ops-mac-tunnel, ops-machine, ops-merge-train, ops-model-tunnel, ops-peer-relay, ops-restore, ops-session-resume, ops-sweep, ops-tick, ops-tunnel, ops-unstick, ops-usage, ops-wa, ops-zai-usage) beat a heartbeat, `~/.playground/ops/<job>.json`,
   named `ops-*.json` so the Dashboard finds a new job by its file alone,
   in the shape `heartbeatSchema` in `api/hono/src/lib/dashboard/ops.ts` reads (`job`, `pid`, `startedAt`, `lastBeatAt`, `lastResult`, `cycleSeconds`), written atomically each beat by a loop that does not wait on the work.
-  The Dashboard lists each under Scripts, by its plain name and its `jobs.json` `schedule`: Running while `lastResult` is `ok`, or a steady healthy beat ops-sweep keeps too (`up: ` for the two tunnels, `idle: ` for the peer relay), and the beat is within three cycles,
+  The Dashboard lists each under Scripts, by its plain name and its `jobs.json` `schedule`: Running while `lastResult` is `ok`, or a steady healthy beat ops-sweep keeps too (`up: ` for the tunnels, `idle: ` for the peer relay), and the beat is within three cycles,
   Waiting while it starts `waiting: ` (a job with nothing to read yet, muted and not broken), Failing on any other result, Down once the beat goes stale, the pid goes or the loop writes `loop exited <code>` or `supervisor exited`.
   Each ops-up pass's render installs and removes the launchd jobs whose label is `com.playground.*`, and leaves any other label alone.
   A launchd job turned on in Settings > Jobs is bootstrapped while `launchctl print` finds it unloaded, so a refused bootstrap is tried again on the next pass.
@@ -80,6 +80,9 @@ Sessions that work together share a workspace as full-height columns ([SPAWN.md]
   A port another program already answers on starts no ssh.
   It beats `up: <link> through <host>` once the port answers and macOS trusts the certificate served there (checked each minute), else `down: <why>`.
   It posts the link once as an Inbox update whose title opens it, and `playground doctor`'s `tunnel` line reads its beat.
+  ops-mac-tunnel (`packages/scripts/src/ops-mac-tunnel/`, off by default) runs where the Dashboard runs, for a machine with no key into this one: `ssh -N -R` opens that machine's loopback 13000 and 14000 onto the live web and API, to org.ts's `tunnel` (`PLAYGROUND_TUNNEL_*`).
+  It reads the live ports from portless's route file and starts ssh again when they move, and on a drop waits 2 s, doubling to 30 s.
+  It beats `up:` once ssh reports both forwards, else `down: <why>`.
   ops-model-tunnel (`packages/scripts/src/ops-model-tunnel/`, off by default) holds `ssh -N -L 127.0.0.1:18000:127.0.0.1:8000 -L 127.0.0.1:18001:127.0.0.1:8001` to the peer `localModels.machine` names, where `playground model use` starts its model servers, beats its `up:` line each cycle while ssh holds, and starts ssh again on ops-tunnel's waits.
   ops-tick's `model-keep` beat keeps each machine's kept model (`localModels.hereModel`, `localModels.peerModel`) up.
   ops-peer-relay (`packages/scripts/src/ops-peer-relay/`, off by default) runs on one machine of a pair, from the main checkout, since a start in the Dashboard's checkout during its roll's reset is lost.
