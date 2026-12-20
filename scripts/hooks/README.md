@@ -1331,7 +1331,7 @@ Done when your plan names the hook script, whether it is on `origin/main`, and t
   It reads the call's own assignments and an `env` before git, an assignment or export earlier on the line, and a shell, `eval` or `source` run with the switch set on it, whose script the shared reader reads with that switch set (`withOwn` in `scripts/hooks/shell.ts`).
   It fails closed on a setter whose name it cannot read, on a switch set on any other command (a function, a child shell) on a line that names a hooked verb, since that command may run git, and on a line that may turn on a mode that exports every variable the line sets (`ALLEXPORT`), whose listed spellings are its long name,
   a short option word holding `a` among `set`'s or a shell's options up to its script, and an option word there it cannot read; the remaining spellings are not read yet.
-  Its reason names the fix: run the same git call without the variable, so git runs its hooks.
+  Its reason names the fix: run the same git call without the variable, so git runs its hooks, and, when the line names no switch and only that mode may set one, without turning the mode on.
   A commit with `--no-verify` or `-n` and a switch keeps the owner's exception's reason below, with the variable's line added, since the exception passes a call with no variable set on its line.
   A switch set on another program on a line that names no hooked verb, any other variable before git and a search for a switch's name run.
 - The owner's exception passes one kind of hooks-off call: `git [-C <folder>] commit` with `--no-verify` or `-n`, typed with no alias, as the one command of its Bash call, with no runner such as `env` in front of git, no variable set on the line and no git option before `commit` but `-C`,
