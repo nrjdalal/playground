@@ -24,7 +24,12 @@ import { harnessCards } from "@/lib/onboard/harness"
 import { org } from "@/lib/org"
 import { signInAs } from "@/lib/sign-in"
 import { requireConsoleRole } from "@/middlewares/console"
-import { guardWrites, requireThisMachine } from "@/middlewares/dashboard"
+import {
+  guardWrites,
+  NO_TUNNEL_YET,
+  refuseTunnel,
+  requireThisMachine,
+} from "@/middlewares/dashboard"
 
 // Onboarding in place of a login: the list of what Playground runs on, then the owner made and signed in with no password, and signed in again the same way when the cookie is lost. Same machine is the owner, as first run's setup already holds, so each route takes this machine's requests alone, and every write a trusted origin over loopback first (guardWrites, as every owner-rung router mounts it); finish makes the owner only while none exists, and sign-in signs in the one owner alone. The first run's fixes (lib/onboard/fix.ts) take this machine alone before an owner exists, and the owner's session after. The agent route's LocalAgent is never that owner. Local stacks only.
 
@@ -88,7 +93,6 @@ const checkSchema = z.object({
 const owner = requireConsoleRole("owner")
 
 const LINK_ONLY = "With a tunnel set, you sign in with a one-time link"
-const NO_TUNNEL_YET = "Finish first run with no tunnel set, then set the tunnel"
 
 const harnessCard = z.object({
   checks: z.array(checkSchema),
@@ -128,6 +132,9 @@ export const onboardRoutes = (deps: OnboardDeps) => {
   const runner = deps.fixes ?? shared
   const ownerOnceMade = createMiddleware(async (c, next) =>
     (await deps.owners()).length === 0 ? next() : owner(c, next),
+  )
+  const ownerOnceMadeWrite = createMiddleware(async (c, next) =>
+    (await deps.owners()).length === 0 ? refuseTunnel(c, next) : owner(c, next),
   )
   // while a tunnel is set, no request makes or signs in an owner by itself, since a process on the tunnel's far end can send any Host and Origin
   const linkOnly = createMiddleware(async (c, next) => {
@@ -242,7 +249,7 @@ export const onboardRoutes = (deps: OnboardDeps) => {
         responses: { ...fixAnswer(202), ...forbiddenErrorResponses, ...conflictErrorResponses },
       }),
       requireThisMachine,
-      ownerOnceMade,
+      ownerOnceMadeWrite,
       startFix(runner),
     )
 }

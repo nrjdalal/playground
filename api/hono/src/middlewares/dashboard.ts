@@ -64,6 +64,14 @@ export const requireThisMachine = createMiddleware(async (c, next) => {
   await next()
 })
 
+export const NO_TUNNEL_YET = "Finish first run with no tunnel set, then set the tunnel"
+
+// First run has no session yet, and a process on a tunnel's far end can send any Host and Origin, so no first-run write is taken while a tunnel is set.
+export const refuseTunnel = createMiddleware(async (_c, next) => {
+  if (org.tunnel.host) throw new ApiError(403, "FORBIDDEN", NO_TUNNEL_YET)
+  await next()
+})
+
 // The agent sign-in (routers/agents.ts) holds the owner rung, so a route that moves a secret refuses its account after the rung, and a session's curl reads or writes no Keychain item: only the owner's own click does.
 export const refuseAgent = createMiddleware<{ Variables: Session }>(async (c, next) => {
   if (c.get("user")?.email === site.agent.email) {
