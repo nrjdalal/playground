@@ -79,6 +79,7 @@
     "test:timings": "TEST_TIMINGS_UPDATE=1 bun run test",
     "thread": "bun --no-env-file packages/scripts/src/verify/prebuild.ts api && bun api/hono/src/bin/dashboard-thread.ts",
     "trace-count": "bun packages/scripts/src/trace-count/cli.ts",
+    "tunnel:link": "bun --no-env-file packages/scripts/src/verify/prebuild.ts api && bun api/hono/src/bin/tunnel-link.ts",
     "vendor:upstream": "bun packages/scripts/src/vendor-upstream/cli.ts",
     "verify": "bun packages/scripts/src/verify/prebuild.ts && bun packages/scripts/src/verify/cli.ts",
     "wa": "bun --no-env-file packages/scripts/src/wa/cli.ts"
