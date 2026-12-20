@@ -187,14 +187,14 @@ export async function shipYard(args: YardArgs, hosts: YardHosts, io: YardIo): Pr
     const values = args.schemaCleared ?? []
     if (!values.length) {
       io.err(
-        `ship:yard: ${args.tag} changes the schema since ${since} (${schema.join(", ")}), which the API's build migrates: take it through the db-migration skill's step 0, then run again with --schema-cleared, once per source, naming sources that together cover each migration this ship carries: '#iN' (quoted, since a bare # starts a shell comment), the owner's approved step 0 schema decision, named in the body of each PR that carries a migration it covers (the breaking path), or PR#N, a PR merged between the recorded tag and this one, whose author posted a shape review (a comment whose first line names one), whose body names a dump path from \x60~/\x60, and whose diff holds the migrations it covers (the additive path)`,
+        `ship:yard: ${args.tag} changes the schema since ${since} (${schema.join(", ")}), which the API's build migrates: take it through the db-migration skill's step 0, then run again with --schema-cleared, once per source, naming sources that together cover each migration this ship carries: '#iN' (quoted, since a bare # starts a shell comment), the owner's approved step 0 schema decision, named in the body of each PR that carries a migration it covers (the breaking path), or PR#N, a PR merged between the recorded tag and this one, whose author or a reviewer login posted a shape review (a comment whose first line names one), whose body names a dump path from \x60~/\x60, and whose diff holds the migrations it covers (the additive path)`,
       )
       return 1
     }
     const bad = values.find((value) => !/^#i\d+$/.test(value) && !/^PR#\d+$/.test(value))
     if (bad) {
       io.err(
-        `ship:yard: --schema-cleared <${bad}> takes one of two forms: '#iN', the owner's approved step 0 schema decision, named in the body of each PR that carries a migration it covers (the breaking path), or PR#N, a PR merged between the recorded tag and this one, whose author posted a shape review (a comment whose first line names one), whose body names a dump path from \x60~/\x60, and whose diff holds the migrations it covers (the additive path); run it again naming one`,
+        `ship:yard: --schema-cleared <${bad}> takes one of two forms: '#iN', the owner's approved step 0 schema decision, named in the body of each PR that carries a migration it covers (the breaking path), or PR#N, a PR merged between the recorded tag and this one, whose author or a reviewer login posted a shape review (a comment whose first line names one), whose body names a dump path from \x60~/\x60, and whose diff holds the migrations it covers (the additive path); run it again naming one`,
       )
       return 1
     }
@@ -239,7 +239,7 @@ export async function shipYard(args: YardArgs, hosts: YardHosts, io: YardIo): Pr
       ].filter(Boolean)
       if (missing.length) {
         io.err(
-          `ship:yard: ${value} does not clear the schema ${args.tag} changes: ${missing.join("; ")}; it must be a PR merged between the recorded tag and this one, whose author posted a shape review (a comment whose first line names one), whose body names a dump path from \x60~/\x60, and whose diff holds the migrations it covers`,
+          `ship:yard: ${value} does not clear the schema ${args.tag} changes: ${missing.join("; ")}; it must be a PR merged between the recorded tag and this one, whose author or a reviewer login posted a shape review (a comment whose first line names one), whose body names a dump path from \x60~/\x60, and whose diff holds the migrations it covers`,
         )
         return 1
       }
@@ -261,7 +261,7 @@ export async function shipYard(args: YardArgs, hosts: YardHosts, io: YardIo): Pr
     const uncovered = cover.filter((file) => !covered.has(file))
     if (uncovered.length) {
       io.err(
-        `ship:yard: --schema-cleared ${values.join(" ")} does not cover the migrations ${args.tag} ships, still uncovered: ${uncovered.join(", ")}; add a source for each, once per --schema-cleared: '#iN', the owner's approved step 0 schema decision, named in the body of each PR that carries a migration it covers, or PR#N, a PR merged between the recorded tag and this one, whose author posted a shape review (a comment whose first line names one), whose body names a dump path from \x60~/\x60, and whose diff holds the migrations it covers`,
+        `ship:yard: --schema-cleared ${values.join(" ")} does not cover the migrations ${args.tag} ships, still uncovered: ${uncovered.join(", ")}; add a source for each, once per --schema-cleared: '#iN', the owner's approved step 0 schema decision, named in the body of each PR that carries a migration it covers, or PR#N, a PR merged between the recorded tag and this one, whose author or a reviewer login posted a shape review (a comment whose first line names one), whose body names a dump path from \x60~/\x60, and whose diff holds the migrations it covers`,
       )
       return 1
     }
@@ -306,7 +306,7 @@ token), then records the tag in the data folder's ops/yard-tag and removes the w
 It runs under the Ops lead's claude process alone (its PLAYGROUND_ROLE lead, the roster's
 ops kind), read from that process and never this call's environment. It stops
 when the tag changes packages/db's schema or migrations since the recorded tag, until
---schema-cleared, once per source, names sources that together cover each migration the ship carries (each schema file when it carries none): '#iN' (quoted), the owner's approved step 0 schema decision, named in the body of each PR that carries a migration it covers (the breaking path), or PR#N, a PR merged between the recorded tag and this one, whose author posted a shape review (a comment whose first line names one), whose body names a dump path from \x60~/\x60, and whose diff holds the migrations it covers (the additive path), and with no record until --since names the tag live now.
+--schema-cleared, once per source, names sources that together cover each migration the ship carries (each schema file when it carries none): '#iN' (quoted), the owner's approved step 0 schema decision, named in the body of each PR that carries a migration it covers (the breaking path), or PR#N, a PR merged between the recorded tag and this one, whose author or a reviewer login posted a shape review (a comment whose first line names one), whose body names a dump path from \x60~/\x60, and whose diff holds the migrations it covers (the additive path), and with no record until --since names the tag live now.
 The ids and hosts come from the environment, else the live dashboard checkout's .env:
 ${KEYS.join(", ")}.`
 
