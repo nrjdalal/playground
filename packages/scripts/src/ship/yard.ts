@@ -26,7 +26,7 @@ export type YardIo = {
   writeRecord: (tag: string) => Promise<void>
 }
 
-// A --schema-cleared value's source: #iN an Inbox decision the owner approved and whether it is a schema one, PR#N a merged PR with its author's shape review, a dump path and its merge commit. A null read, one that failed or that no source shape fits, fails the step closed.
+// A --schema-cleared value's source: #iN an Inbox decision the owner approved and whether it is a schema one, PR#N a merged PR with a shape review by its author or a reviewer login, a dump path and its merge commit. A null read, one that failed or that no source shape fits, fails the step closed.
 export type SchemaSource =
   | { approved: boolean; kind: "decision"; schema: boolean }
   | { dumpPath?: string; kind: "pr"; merged: boolean; mergeSha?: string; shapeReview: boolean }
@@ -234,7 +234,8 @@ export async function shipYard(args: YardArgs, hosts: YardHosts, io: YardIo): Pr
       }
       const missing = [
         !source.merged && "it is not merged",
-        !source.shapeReview && "no comment of its author's names a shape review in its first line",
+        !source.shapeReview &&
+          "no comment of its author's or a reviewer login's names a shape review in its first line",
         !source.dumpPath && "its body names no dump path from \x60~/\x60",
       ].filter(Boolean)
       if (missing.length) {
