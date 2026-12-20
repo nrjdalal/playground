@@ -19384,7 +19384,7 @@ function hooksPathSave(rest, line) {
   if (words[0]?.value === "rename-section")
     rename = words.shift()?.value;
   if (rename) {
-    const to = words.at(-1);
+    const to = words.find((w) => w.value.toLowerCase() === "core") ?? words.at(-1);
     if (!unread && to && to.value.toLowerCase() !== "core")
       return;
     return `no-ours-merge hook refuses git config ${rename} ${visible(unread?.source ?? unread?.value ?? to?.value ?? "")}: it may rename a section to core, which moves each key the section holds into core, a hooksPath among them, and ${HOOKS_PATH_WHY}`;

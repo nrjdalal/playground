@@ -30,7 +30,7 @@ const gitEnv = scratchEnv(home, {
 })
 const run: Context["run"] = async (argv) => {
   const proc = Bun.spawnSync(argv, { env: gitEnv, stderr: "pipe", stdout: "pipe" })
-  return { code: proc.exitCode, out: proc.stdout.toString() + proc.stderr.toString() }
+  return { code: proc.exitCode ?? 1, out: proc.stdout.toString() + proc.stderr.toString() }
 }
 expect((await run(["git", "init", "-q", repo])).code).toBe(0)
 const clean = readFileSync(config, "utf8")

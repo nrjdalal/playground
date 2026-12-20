@@ -25,6 +25,10 @@ export const groups: Group[] = [
       ["a section renamed to core", "git config --rename-section zz core"],
       ["a section renamed to core by the subcommand", "git config rename-section zz core"],
       ["a section renamed to core by an abbreviation", "git config --ren zz CORE"],
+      [
+        "a section renamed to core by a brace list with an empty member",
+        "bash -c 'git config --rename-section zz {core,}'",
+      ],
       ["a key spelled with a brace sequence", "git config core.hooks{P..P}ath /dev/null"],
       [
         "a section renamed to core behind an unread scope word",

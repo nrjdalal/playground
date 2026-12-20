@@ -424,6 +424,14 @@ describe("a git config call that saves core.hooksPath is refused", () => {
     ["a section renamed to core by the subcommand", "git config rename-section zz core"],
     ["a section renamed to core in capitals by an abbreviation", "git config --ren zz CORE"],
     ["a section renamed to a name it cannot read", 'git config --rename-section zz "$S"'],
+    [
+      "a section renamed to core by a brace list with an empty member",
+      "bash -c 'git config --rename-section zz {core,}'",
+    ],
+    [
+      "a section renamed to core by a brace list typed bare",
+      "git config --rename-section zz {core,}",
+    ],
     ["a key spelled with a brace sequence", "git config core.hooks{P..P}ath /dev/null"],
     [
       "a rename to core behind an unread scope word",
@@ -495,6 +503,7 @@ describe("a git config call that saves core.hooksPath is refused", () => {
     ["a section renamed to a core subsection", "git config rename-section zz core.x"],
     ["a brace list in another key", "git config core.{editor,pager} vim"],
     ["a rename to another name after a scope", "git config --local --rename-section zz other"],
+    ["a rename to another name through bash -c", "bash -c 'git config --rename-section zz other'"],
     ["a brace list in another key after a scope", "git config --local core.{editor,pager} vim"],
     ["echo", "echo git config core.hooksPath /dev/null"],
     ["a log search", "git log --grep core.hooksPath"],
