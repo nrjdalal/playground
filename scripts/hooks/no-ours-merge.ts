@@ -525,7 +525,7 @@ const OPTIONS = String.raw`(?:\s+(?!-[^\s-]*c|--(?:\s|$))[^\s;&|()]+)*?`
 const AFTER_C = String.raw`(?:\s+-[^\s-]*c[^\s;&|()]*(?:\s+[-+][^\s;&|()]*)*?)?`
 // A line that may turn on a mode exporting every variable it sets, in any spelling: the word allexport (set -o, setopt, a shell's -o) standing apart from a name's characters, since inside a branch, folder or message it is a name, a short option word holding a among set's or a shell's options, an option word there holding a part the hook cannot read, or such a part as the first word
 const ALLEXPORT = [
-  /(?<![\w./-])allexport(?![\w./-])/i,
+  /(?<![\w./-])_*a_*l_*l_*e_*x_*p_*o_*r_*t_*(?![\w./-])/i,
   new RegExp(`\\b(?:${SHELL_WORDS})\\b${OPTIONS}${AFTER_C}\\s+-[^\\s-]*a`),
   new RegExp(`\\b(?:setopt|${SHELL_WORDS})\\b${OPTIONS}${AFTER_C}\\s+[-+]\\S*[$\`]`),
   new RegExp(`\\b(?:setopt|${SHELL_WORDS})\\s+[$\`]`),
