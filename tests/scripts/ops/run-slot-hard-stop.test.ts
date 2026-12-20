@@ -1,5 +1,5 @@
 import { describe, expect, setDefaultTimeout, test } from "bun:test"
-import { chmodSync, existsSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 
 import { SCRIPT, machine } from "./run-slot-fake"
@@ -161,5 +161,88 @@ describe("the hard stop's lines scale with the core count", () => {
     mark(m, OVER, 200)
     expect(await heavy(m).ran()).toBe(true)
     expect(existsSync(join(m.ops, HARD))).toBe(false)
+  })
+})
+
+// issue 4045, 19 Dec: load5 stayed over 20 for half an hour while the peer's load1 read under 4, so a run the hard stop holds goes to the peer through the runner-host route when the peer reads low
+describe("a run the hard stop holds goes to the peer when the peer's load is low", () => {
+  const FOUR = ["tests/a.test.ts", "tests/b.test.ts", "tests/c.test.ts", "tests/d.test.ts"]
+  const HOST = "10.0.0.2"
+  // a stub ci.sh that answers `load` with `there` (exit 255 when null) and logs each read, and logs every other call; the hold stands, and this machine reads 2 a 15 cores, so a peer at 4 of 20 loses the start's own box rule and waits here
+  const peer = (there: string | null, off?: string) => {
+    const m = at(21, true)
+    const host = join(m.ops, "runner-host")
+    mkdirSync(host)
+    if (off) writeFileSync(join(host, off), "")
+    writeFileSync(
+      join(host, "ci.sh"),
+      `#!/bin/bash\nif [ "$1" = load ]; then echo load >> ${join(host, "loads")}; ${there === null ? "exit 255" : `echo "${there}"; exit 0`}; fi\necho "$*" >> ${join(host, "calls")}\nexit 0\n`,
+    )
+    chmodSync(join(host, "ci.sh"), 0o755)
+    const read = (f: string) => (existsSync(f) ? readFileSync(f, "utf8") : "")
+    const run = m.start("worker-h", { RUN_SLOT_SIZE: "small", RUNNER_HOST: HOST }, SCRIPT, [
+      "bun",
+      "test",
+      ...FOUR,
+    ])
+    return {
+      calls: () => read(join(host, "calls")),
+      log: () => read(join(m.ops, "run-slot.runs.log")),
+      m,
+      run,
+    }
+  }
+
+  test("a peer at 4 of 20 takes the run, with no slot here, and this machine logs one line naming it", async () => {
+    const p = peer("4.00 20")
+    await p.run.p.exited
+    expect(p.calls()).toContain("exec ")
+    expect(p.calls()).toContain(`-- bun test ${FOUR.join(" ")}`)
+    expect(p.run.stderr()).toContain("the hard stop holds this run")
+    expect(existsSync(p.run.marker)).toBe(false)
+    expect(
+      p
+        .log()
+        .split("\n")
+        .filter((l) => l.includes(" peer worker-h ")),
+    ).toHaveLength(1)
+    expect(p.log()).toContain(`host=${HOST}`)
+  })
+
+  test("a peer at 10 of 20 leaves the run waiting here", async () => {
+    const p = peer("10.00 20")
+    expect(await p.run.waits()).toBe(true)
+    expect(p.calls()).toBe("")
+  })
+
+  test("a peer that does not answer leaves the run waiting here", async () => {
+    const p = peer(null)
+    expect(await p.run.waits()).toBe(true)
+    expect(p.calls()).toBe("")
+  })
+
+  for (const off of ["off", "slot-off"])
+    test(`runner-host/${off} leaves the run waiting here`, async () => {
+      const p = peer("4.00 20", off)
+      expect(await p.run.waits()).toBe(true)
+      expect(p.calls()).toBe("")
+    })
+
+  test("a run the box cannot take, a build, waits here", async () => {
+    const m = at(21, true)
+    const host = join(m.ops, "runner-host")
+    mkdirSync(host)
+    writeFileSync(
+      join(host, "ci.sh"),
+      `#!/bin/bash\necho "$*" >> ${join(host, "calls")}\necho "4.00 20"\n`,
+    )
+    chmodSync(join(host, "ci.sh"), 0o755)
+    const run = m.start("worker-h", { RUN_SLOT_SIZE: "small", RUNNER_HOST: HOST }, SCRIPT, [
+      "bun",
+      "run",
+      "build",
+    ])
+    expect(await run.waits()).toBe(true)
+    expect(existsSync(join(host, "calls"))).toBe(false)
   })
 })
