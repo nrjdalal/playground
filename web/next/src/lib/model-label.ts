@@ -50,7 +50,7 @@ export const providerOf = (model: string | null): Provider | null =>
 // A row's model, for a session on the local model the repo its server serves (the API's localModel), and the local models the hosted session's row lists.
 type RowModel = { localModel?: string; localModels?: { id: string }[]; model: string | null }
 
-// Pure: a local model's name as people say it, from its repo id: its family and size (ornith-ai/Ornith-1.5-122B-NVFP4 reads Ornith 122B), else its family alone.
+// Pure: a local model's name as people say it, from its repo id: its family and size (RedHatAI/Qwen4-35B-A3B-NVFP4 reads Qwen4 35B), else its family alone.
 export const localName = (repo: string): string => {
   const name = repo.split("/").at(-1) ?? repo
   const [family = name, ...rest] = name.split(/[-_]/)
@@ -58,7 +58,7 @@ export const localName = (repo: string): string => {
   return size ? `${family} ${size.toUpperCase()}` : family
 }
 
-// Pure: a row's model name with no level, which levelName and the initials chip read: a local session's served repo and local (Ornith 122B, local), local alone while its server names none, else modelName's.
+// Pure: a row's model name with no level, which levelName and the initials chip read: a local session's served repo and local (Qwen4 35B, local), local alone while its server names none, else modelName's.
 export const rowModelName = ({ localModel, model }: RowModel): string | null =>
   model === LOCAL_SERVED
     ? localModel
@@ -69,7 +69,7 @@ export const rowModelName = ({ localModel, model }: RowModel): string | null =>
 // What a local session's effort does to its thinking, as spawn.sh's local launch sets it: low turns it off, medium caps it, and high and above leave it uncapped.
 const LOCAL_THINKING: Record<string, string> = { low: "no thinking", medium: "thinking capped" }
 
-// Pure: the words a row's model hint and its picker give: a local session's effort, name and thinking (high: Ornith 122B, thinking), else rowModelName's, as for a local session whose effort is unknown.
+// Pure: the words a row's model hint and its picker give: a local session's effort, name and thinking (high: Qwen4 35B, thinking), else rowModelName's, as for a local session whose effort is unknown.
 export const levelName = ({
   effort,
   ...row
@@ -90,7 +90,7 @@ export const rowEffort = ({ effort, localModels, model }: RowModel & { effort: s
 export const showsEffort = ({ localModels, model }: RowModel): boolean =>
   model !== LOCAL_SERVED && !localModels?.some((local) => local.id === model)
 
-// Pure: the two letters a maker with no icon draws in its chip, the first two of its model's name as people say it, the first capitalised (Or for Ornith 122B, local); none with no name.
+// Pure: the two letters a maker with no icon draws in its chip, the first two of its model's name as people say it, the first capitalised (Qw for Qwen4 35B, local); none with no name.
 export const initialsOf = (name: string | null): string => {
   const letters = (name ?? "").replace(/[^A-Za-z0-9]/g, "").slice(0, 2)
   return `${letters.charAt(0).toUpperCase()}${letters.slice(1)}`

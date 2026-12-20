@@ -11672,6 +11672,8 @@ var GUARD_KEYS = new Set([
   "factory.deployDomains",
   "factory.publicRepo",
   "github.pollMinutes",
+  "github.reviewerRepos",
+  "github.reviewers",
   "glm.readOnlyLoad5",
   "live.branch",
   "owner.names",
