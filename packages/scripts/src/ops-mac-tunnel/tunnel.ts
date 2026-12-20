@@ -47,6 +47,25 @@ export const tunnelArgv = ({ api, target, web }: Config, local: Ports): string[]
   target,
 ]
 
+// Pure: each portless alias the far machine needs, as ssh's argv without the ssh path: the tunnel's name to the web forward and api.<name> to the API's, none without a name. Host and target are validated words, so the remote command holds no shell syntax.
+export const aliasArgvs = ({ api, host, target, web }: Config): string[][] =>
+  host
+    ? [
+        [host, web],
+        [`api.${host}`, api],
+      ].map(([name, port]) => [
+        ...["BatchMode=yes", "ConnectTimeout=10", "ControlMaster=no", "ControlPath=none"].flatMap(
+          (option) => ["-o", option],
+        ),
+        target,
+        "portless",
+        "alias",
+        String(name),
+        String(port),
+        "--force",
+      ])
+    : []
+
 const MIN_WAIT_MS = 2_000
 // short of a minute even with ssh's 10 s connect timeout added, so a machine that wakes is reached within 60 s
 const MAX_WAIT_MS = 30_000
@@ -85,6 +104,8 @@ const whyOf = (error: unknown): string => {
 export type Child = { exited: Promise<number>; kill: () => void }
 
 export type KeepOptions = {
+  // runs ssh with an alias argv, and says why it failed, null when it took
+  alias: (argv: string[]) => Promise<string | null>
   // the config, read again on each start
   config: () => Promise<Config>
   data: string
@@ -102,6 +123,7 @@ export type KeepOptions = {
 
 // The job's loop until signal: starts ssh once the live Dashboard has routes, beats up once both forwards took and each cycle after, starts ssh again at once when a port moves, and on a drop beats down with ssh's last word and waits from 2 s doubling to 30 s, from 2 s again once a link held a minute. Its ssh is ended by its own handle.
 export const keep = async ({
+  alias,
   config,
   data,
   now = Date.now,
@@ -163,7 +185,14 @@ export const keep = async ({
       if (text.includes("remote forward success")) {
         if (++taken === 2) {
           upAt = now()
-          void say(`up: ${target} holds 127.0.0.1:${web} and 127.0.0.1:${api}`)
+          void (async () => {
+            const up = `up: ${target} holds 127.0.0.1:${web} and 127.0.0.1:${api}`
+            await say(up)
+            for (const argv of aliasArgvs(read.config)) {
+              const why = await alias([ssh!, ...argv]).catch(whyOf)
+              if (why) return void say(`${up}; aliases: ${why}`)
+            }
+          })()
         }
       } else if (text.trim() && !CHATTER.test(text)) last = text.trim().slice(0, 200)
     }

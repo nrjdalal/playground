@@ -57,6 +57,8 @@ It holds one `ssh -N -R` connection, so the other machine's `127.0.0.1:13000` re
 The other machine needs ssh turned on and a key from this one, and its ssh server keeps `GatewayPorts no`, the default.
 Name it with `PLAYGROUND_TUNNEL_TARGET`, a `user@host` or an alias from this machine's ssh config (`mac` by default), and move the two ports with `PLAYGROUND_TUNNEL_WEB_PORT` and `PLAYGROUND_TUNNEL_API_PORT`, in the Dashboard's `.env`, where the job's own environment wins for those three.
 Set `PLAYGROUND_TUNNEL_HOST` in the Dashboard's `.env` alone, the name the Dashboard serves under there, and restart the Dashboard: you then sign in by a one-time link alone ([Dashboard](/docs/dashboard)), and the job starts no ssh until it is set.
+Once both forwards are up, the job runs `portless alias` on the other machine over ssh, so that machine serves `https://<name>` for the web port and `https://api.<name>` for the API port, and the web app there calls `https://api.<name>` only when its address is that name exactly.
+A refused alias shows in the status line after `up:` and leaves the tunnel up, and with no name the job registers none.
 It is off by default: turn it on with the `jobs.opsMacTunnel` setting, `{"enabled": true}` ([above](#turn-a-job-on)).
 On the other machine, `curl -s 127.0.0.1:14000/api/health` answers while the tunnel is up.
 The job reads which ports the live Dashboard is on from portless's route file and starts ssh again when they move.

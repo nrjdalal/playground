@@ -218,6 +218,8 @@
   off by default (`WORK_GITHUB_ORG`, a GitHub login or none, and `WORK_LABEL`, Work; dashboard.md).
   The tunnel's name is `PLAYGROUND_TUNNEL_HOST`, none by default, and the machine it ends on `PLAYGROUND_TUNNEL_TARGET`, a `user@host` or ssh alias, `mac` (the rule on loopback above),
   on which `ops-mac-tunnel` opens the loopback ports `PLAYGROUND_TUNNEL_API_PORT`, 14000, and `PLAYGROUND_TUNNEL_WEB_PORT`, 13000: its forwards bind 127.0.0.1 at both ends.
+  Once both forwards are up it runs `portless alias <name> <web port>` and `portless alias api.<name> <api port>` there over ssh, with fixed argv and none without a name, and a refusal is one status line that leaves the tunnel up.
+  The web build bakes the name as `NEXT_PUBLIC_PLAYGROUND_TUNNEL_HOST`, filled from `PLAYGROUND_TUNNEL_HOST`, and `getClientApiUrl` (`web/next/src/lib/config.ts`) returns `https://api.<name>` only when the browser's hostname equals it exactly; the dashboard's WebSocket follows the same URL.
   The owner's name is the prefix Next up ranks second (roster.md).
   The API reads the config once as it starts (`api/hono/src/lib/org.ts`).
   Slack is opted into in each machine's own job settings: ops-dm-watch by the `jobs.opsDmWatch` setting, off by default, which runs the bundled `slack` extension's script only while `ext.bundled` lists it, and ops-channel-watch by a row listed by hand in `jobs.json` (playbook's LIFECYCLE.md);

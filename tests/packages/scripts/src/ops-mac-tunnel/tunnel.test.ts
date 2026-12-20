@@ -4,6 +4,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 
 import {
+  aliasArgvs,
   configOf,
   dashboardEnvText,
   keep,
@@ -33,6 +34,21 @@ describe("ops-mac-tunnel: argv", () => {
         " -o ExitOnForwardFailure=yes -o ServerAliveCountMax=3 -o ServerAliveInterval=15" +
         " -R 127.0.0.1:13000:127.0.0.1:33065 -R 127.0.0.1:14000:127.0.0.1:4086 mac",
     )
+  })
+})
+
+describe("ops-mac-tunnel: aliases", () => {
+  test("two portless aliases on the target, fixed argv with the tunnel's ports", () => {
+    expect(aliasArgvs(CONFIG).map((argv) => argv.join(" "))).toEqual([
+      "-o BatchMode=yes -o ConnectTimeout=10 -o ControlMaster=no -o ControlPath=none mac" +
+        " portless alias spark.playground.localhost 13000 --force",
+      "-o BatchMode=yes -o ConnectTimeout=10 -o ControlMaster=no -o ControlPath=none mac" +
+        " portless alias api.spark.playground.localhost 14000 --force",
+    ])
+  })
+
+  test("none without a tunnel name", () => {
+    expect(aliasArgvs({ ...CONFIG, host: undefined })).toEqual([])
   })
 })
 
@@ -138,6 +154,7 @@ const run = (over: Partial<KeepOptions> = {}) => {
   const waits: number[] = []
   let text: string | null = routes(33065, 4086)
   const done = keep({
+    alias: async () => null,
     config: async () => CONFIG,
     data,
     routes: async () => portsOf(text, "live/dashboard"),
@@ -168,6 +185,46 @@ const run = (over: Partial<KeepOptions> = {}) => {
 
 const OK = (port: number) =>
   `debug1: remote forward success for: listen 127.0.0.1:${port}, connect x`
+
+describe("ops-mac-tunnel: the aliases once up", () => {
+  const upWith = async (alias: KeepOptions["alias"]) => {
+    const job = run({ alias })
+    await until(() => job.ssh.starts.length === 1)
+    job.ssh.starts[0]!.line(OK(13000))
+    job.ssh.starts[0]!.line(OK(14000))
+    return job
+  }
+
+  test("registers both once both forwards took, then reads up", async () => {
+    const calls: string[][] = []
+    const job = await upWith(async (argv) => (calls.push(argv), null))
+    await until(() => job.result().startsWith("up:"))
+    expect(calls.map((argv) => argv.join(" "))).toEqual(
+      aliasArgvs(CONFIG).map((argv) => ["/usr/bin/ssh", ...argv].join(" ")),
+    )
+    await job.end()
+  })
+
+  test("a refused alias is one status line and the tunnel stays up", async () => {
+    const job = await upWith(async () => "portless: not found")
+    await until(() => job.result().includes("aliases"))
+    expect(job.result()).toContain("up: mac holds 127.0.0.1:13000 and 127.0.0.1:14000")
+    expect(job.result()).toContain("portless: not found")
+    expect(job.ssh.starts).toHaveLength(1)
+    await job.end()
+  })
+
+  test("none are registered without a tunnel name", async () => {
+    const calls: string[][] = []
+    const job = run({
+      alias: async (argv) => (calls.push(argv), null),
+      config: async () => ({ ...CONFIG, host: undefined }),
+    })
+    await until(() => job.result().startsWith("down:"))
+    expect(calls).toEqual([])
+    await job.end()
+  })
+})
 
 describe("ops-mac-tunnel: the health line", () => {
   test("reads up only once ssh says both forwards took", async () => {
