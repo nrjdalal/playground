@@ -29,7 +29,8 @@
   A tunnel's TCP peer is loopback, so `requireThisMachine` also refuses a request whose Host or `x-forwarded-host` is the tunnel's name or its API's.
   That Host check stops browsers alone: a process on the far machine can open the forwarded port and send any Host and Origin, so no header can prove a request is this machine's.
   So while the tunnel is set, no request signs the owner in by itself (`/sign-in` and `/finish` answer 403 `SIGN_IN_LINK_ONLY` once an owner exists, on every browser, this machine's included), and the agent sign-in answers 404, since its account holds the owner rung.
-  The one way in is a one-time link (`api/hono/src/lib/tunnel-link.ts`): single use, 5 minutes, one live at a time, its hash in the data folder at mode 600, its token in the URL's fragment so no server log holds it.
+  First run and a tunnel don't mix: while one is set and no owner exists, `/finish`, `/sign-in`, the fix route's `POST` and setup mode's two writes answer 403, saying to finish first run with no tunnel set.
+  With an owner, the one way in is a one-time link (`api/hono/src/lib/tunnel-link.ts`): single use, 5 minutes, one live at a time, its hash in the data folder at mode 600, its token in the URL's fragment so no server log holds it.
   `POST /api/v1/tunnel/send-link`, the signed-out pane's Send me a sign-in link, takes no session and at most one a minute: it opens a new link in the default browser of the machine that asked, over `ssh <tunnel.target> open` for the tunnel's origin, else on this machine, so only someone at that screen gets it.
   Every local account can read a process's arguments, so the link is never one: the browser opens a mode 600 file, in a new folder of its own, that sends it on and is removed 30 seconds later, sent to the far machine on ssh's stdin.
   A program running as the owner's own user there could still read that file, as it could the browser's own data.
