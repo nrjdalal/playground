@@ -51,10 +51,10 @@ Sessions that work together share a workspace as full-height columns ([SPAWN.md]
   A long-running job joins an open runner; Ops spawns a runner when none is open, or another one for isolation or load.
   Each job runs as its own background task with its own log and health check, all listed in that runner's roster task.
   Ops closes a runner once it holds no job that is still needed.
-- **Ops jobs** Ops runs as scripts with no session (ops-changelog, ops-dashboard, ops-dm-watch, ops-ext-sync, ops-flow, ops-herdr, ops-keep-awake, ops-machine, ops-merge-train, ops-model-tunnel, ops-peer-relay, ops-restore, ops-session-resume, ops-sweep, ops-tick, ops-tunnel, ops-unstick, ops-usage, ops-wa, ops-zai-usage) beat a heartbeat, `~/.playground/ops/<job>.json`,
+- **Ops jobs** Ops runs as scripts with no session (ops-changelog, ops-dashboard, ops-dm-watch, ops-ext-sync, ops-flow, ops-herdr, ops-keep-awake, ops-mac-tunnel, ops-machine, ops-merge-train, ops-model-tunnel, ops-peer-relay, ops-restore, ops-session-resume, ops-sweep, ops-tick, ops-tunnel, ops-unstick, ops-usage, ops-wa, ops-zai-usage) beat a heartbeat, `~/.playground/ops/<job>.json`,
   named `ops-*.json` so the Dashboard finds a new job by its file alone,
   in the shape `heartbeatSchema` in `api/hono/src/lib/dashboard/ops.ts` reads (`job`, `pid`, `startedAt`, `lastBeatAt`, `lastResult`, `cycleSeconds`), written atomically each beat by a loop that does not wait on the work.
-  The Dashboard lists each under Scripts, by its plain name and its `jobs.json` `schedule`: Running while `lastResult` is `ok`, or a steady healthy beat ops-sweep keeps too (`up: ` for the two tunnels, `idle: ` for the peer relay), and the beat is within three cycles,
+  The Dashboard lists each under Scripts, by its plain name and its `jobs.json` `schedule`: Running while `lastResult` is `ok`, or a steady healthy beat ops-sweep keeps too (`up: ` for the tunnels, `idle: ` for the peer relay), and the beat is within three cycles,
   Waiting while it starts `waiting: ` (a job with nothing to read yet, muted and not broken), Failing on any other result, Down once the beat goes stale, the pid goes or the loop writes `loop exited <code>` or `supervisor exited`.
   Each ops-up pass's render installs and removes the launchd jobs whose label is `com.playground.*`, and leaves any other label alone.
   A launchd job turned on in Settings > Jobs is bootstrapped while `launchctl print` finds it unloaded, so a refused bootstrap is tried again on the next pass.
@@ -80,6 +80,9 @@ Sessions that work together share a workspace as full-height columns ([SPAWN.md]
   A port another program already answers on starts no ssh.
   It beats `up: <link> through <host>` once the port answers and macOS trusts the certificate served there (checked each minute), else `down: <why>`.
   It posts the link once as an Inbox update whose title opens it, and `playground doctor`'s `tunnel` line reads its beat.
+  ops-mac-tunnel (`packages/scripts/src/ops-mac-tunnel/`, off by default) runs where the Dashboard runs, for a machine with no key into this one: `ssh -N -R` opens that machine's loopback 13000 and 14000 onto the live web and API, to org.ts's `tunnel` (`PLAYGROUND_TUNNEL_*`), and starts no ssh until `PLAYGROUND_TUNNEL_HOST` is set, which turns off the Dashboard's passwordless sign-in.
+  It reads the live ports from portless's route file and starts ssh again when they move, and on a drop waits 2 s, doubling to 30 s.
+  It beats `up:` once ssh reports both forwards, else `down: <why>`.
   ops-model-tunnel (`packages/scripts/src/ops-model-tunnel/`, off by default) holds `ssh -N -L 127.0.0.1:18000:127.0.0.1:8000 -L 127.0.0.1:18001:127.0.0.1:8001` to the peer `localModels.machine` names, where `playground model use` starts its model servers, beats its `up:` line each cycle while ssh holds, and starts ssh again on ops-tunnel's waits.
   ops-tick's `model-keep` beat keeps each machine's kept model (`localModels.hereModel`, `localModels.peerModel`) up.
   ops-peer-relay (`packages/scripts/src/ops-peer-relay/`, off by default) runs on one machine of a pair, from the main checkout, since a start in the Dashboard's checkout during its roll's reset is lost.
@@ -211,6 +214,7 @@ Sessions that work together share a workspace as full-height columns ([SPAWN.md]
   then `git fsck` on the shared store through run-slot, a gate-owned worktree's torn object repaired, any other break or a check left unfinished past the window alerted, `bootCheckPass` in `packages/scripts/src/ops-tick/boot-check.ts`, [scripts/README.md](../../../../scripts/README.md#after-a-power-cut)),
   the extensions lock (every 5 minutes: an extensions root that stands unlocked, at its top or at a scope folder a write killed mid-way left lifted, locked again, the whole tree, one line to `ops/log/ext-lock.log`, `relockRoot` in `packages/settings/src/folder.ts`,
   where each lift `withLock` makes for a write logs its own line too, naming the folders it lifted (`logLift`), [scripts/hooks/README.md](../../../../scripts/hooks/README.md#no-extensions-write)),
+  the hooks-path read (every 5 minutes: a `core.hooksPath` in any git config the checkout reads, shared, global or system, which stops every worktree's git hooks, told to Ops with each file's unset, once a change, `hooksPath` in `packages/scripts/src/ops-tick/hooks-path.ts`, [scripts/hooks/README.md](../../../../scripts/hooks/README.md#no-ours-merge)),
   and the guard probe (every 10 minutes: each PreToolUse guard the factory settings register run on `{}` from its bundle, else its source, without its wrapper's tail, and each that exits other than 0 or 2 named to the dispatcher with the fix, once a change of what is broken, [Restoring the main checkout](#restoring-the-main-checkout));
   `--dry` prints each beat's next due time and target, and `--once <beat>` runs one beat now.
   The gh sign-in probe runs `gh auth status -h github.com` under a 10 s cap and keeps its last result in `tick/gh-auth.json`.

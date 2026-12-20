@@ -112,13 +112,20 @@ export const codeOf = (
     .reduce((sum, { lines }) => sum + lines, 0)
 }
 
-// One search node as a board row: its last event since its last commit, and, as pr:merge reads them, whether the newest review by the gh account's own login (me) reads 5/5 at the head commit, and the newest tester's word there a PASS, which a web diff needs.
-export const rowOf = (node: Json, me: string, files?: { lines: number; path: string }[]): Row => {
+// One search node as a board row: its last event since its last commit, and, as pr:merge reads them, whether the newest review by the gh account's own login (me) or one of the repo's reviewer logins reads 5/5 at the head commit, and the newest tester's word there a PASS, which a web diff needs.
+export const rowOf = (
+  node: Json,
+  me: string,
+  files?: { lines: number; path: string }[],
+  reviewers: string[] = [],
+): Row => {
   const repo: string = node.repository.nameWithOwner
   const commit: Json | undefined = node.commits.nodes.at(-1)?.commit
   const since: string = commit?.committedDate ?? ""
   const comments: Json[] = node.comments.nodes
-  const mine = (c: Json) => (c.author?.login === me ? verdictOf(c.body) : null)
+  const trusted = [me, ...reviewers].map((login) => login.toLowerCase())
+  const mine = (c: Json) =>
+    trusted.includes(c.author?.login.toLowerCase()) ? verdictOf(c.body) : null
   const newest = (gate: Verdict["gate"]) =>
     comments
       .map(mine)
@@ -174,7 +181,7 @@ const setting = (key: string): any => {
   return JSON.parse(run.stdout.toString()).value
 }
 
-// The GraphQL points a run spends, summed from each page's rateLimit, which the run prints, and the gh account's own login, whose verdicts alone count.
+// The GraphQL points a run spends, summed from each page's rateLimit, which the run prints, and the gh account's own login, whose verdicts count beside the reviewer logins'.
 let spent = 0
 let me = ""
 
@@ -244,6 +251,14 @@ export const boardPath = (): string =>
     "board.json",
   )
 
+// packages/settings/src/reviewers.ts's countsOn, copied since a skill's script imports nothing outside its folder.
+export const countsOn = (listed: string[], me: string, repo: string): boolean => {
+  const name = repo.toLowerCase()
+  return (
+    name.startsWith(`${me.toLowerCase()}/`) || listed.some((entry) => entry.toLowerCase() === name)
+  )
+}
+
 const main = async () => {
   const repos: string[] = setting("prBoard.repos")
   const nodes = [
@@ -252,6 +267,9 @@ const main = async () => {
       ? search(`is:pr is:open archived:false ${repos.map((r) => `repo:${r}`).join(" ")}`)
       : []),
   ]
+  const reviewers: string[] = setting("github.reviewers")
+  const listed: string[] = setting("github.reviewerRepos")
+  const reviewersOf = (repo: string) => (countsOn(listed, me, repo) ? reviewers : [])
   const seen = new Set<string>()
   const rows = nodes
     .filter((node) => {
@@ -265,6 +283,7 @@ const main = async () => {
         node.files.pageInfo.hasNextPage
           ? allFiles(node.repository.nameWithOwner, node.number)
           : undefined,
+        reviewersOf(node.repository.nameWithOwner),
       ),
     )
   const board: Board = { rows, ...notesOf(repos, new Date()) }

@@ -44,6 +44,7 @@
     "ops:ext-sync": "bun packages/scripts/src/ops-ext-sync/cli.ts",
     "ops:flow": "bun packages/scripts/src/ops-flow/cli.ts",
     "ops:herdr": "bun --no-env-file packages/scripts/src/ops-herdr/cli.ts",
+    "ops:mac-tunnel": "bun packages/scripts/src/ops-mac-tunnel/cli.ts",
     "ops:machine": "bun packages/scripts/src/ops-machine/cli.ts",
     "ops:outbox": "bun packages/scripts/src/ops-outbox/drain.ts",
     "ops:restore": "bun packages/scripts/src/ops-restore/cli.ts",
@@ -78,6 +79,7 @@
     "test:timings": "TEST_TIMINGS_UPDATE=1 bun run test",
     "thread": "bun --no-env-file packages/scripts/src/verify/prebuild.ts api && bun api/hono/src/bin/dashboard-thread.ts",
     "trace-count": "bun packages/scripts/src/trace-count/cli.ts",
+    "tunnel:link": "bun --no-env-file packages/scripts/src/verify/prebuild.ts api && bun api/hono/src/bin/tunnel-link.ts",
     "vendor:upstream": "bun packages/scripts/src/vendor-upstream/cli.ts",
     "verify": "bun packages/scripts/src/verify/prebuild.ts && bun packages/scripts/src/verify/cli.ts",
     "wa": "bun --no-env-file packages/scripts/src/wa/cli.ts"

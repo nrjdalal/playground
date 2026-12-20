@@ -537,7 +537,7 @@ const guardsOf = (
     run: (raw, home) => c.mainCheckout(raw, { HOME: home }, PATHS.MAIN),
   },
   "no-ours-merge": {
-    folders: { checkout: [CHECKOUT, HOME] },
+    folders: { checkout: [CHECKOUT, HOME], home: [HOME, HOME] },
     run: (raw) => c.oursMerge(raw, {}),
   },
   "no-outside-pr-code": {

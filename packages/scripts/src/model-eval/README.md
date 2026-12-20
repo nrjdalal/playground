@@ -30,7 +30,7 @@ Everything the runner reads and writes lives in `~/models/evals/` on the box (`M
 | `runs/<name>/gate.json`    | MemAvailable after the model's last clean run, which the next gate compares to                                                                                                       |
 | `results.md`               | the table, one row per run                                                                                                                                                           |
 
-A change to a set, its grader or the config is a new version folder beside the old one, and Ornith-35B reruns on it before any row compares.
+A change to a set, its grader or the config is a new version folder beside the old one, and Qwen4-35B-A3B reruns on it before any row compares.
 
 The sets' files:
 

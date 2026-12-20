@@ -1,10 +1,12 @@
 import type { Session } from "@packages/auth"
 import { site } from "@packages/config/site"
 import { env } from "@packages/env/api-hono"
+import type { Context } from "hono"
 import { getConnInfo } from "hono/bun"
 import { createMiddleware } from "hono/factory"
 
 import { ApiError } from "@/lib/error"
+import { org } from "@/lib/org"
 import { isRelayed } from "@/lib/relay/relayed"
 
 // A WebSocket handshake or a form post is not subject to CORS, so a page on another localhost port could send one with the session cookie; only the dashboard's own web origin may, and a write from Yard that answerRelay marked in process once the paired key's signature checked out.
@@ -34,15 +36,39 @@ export const requireLoopback = createMiddleware(async (c, next) => {
   await next()
 })
 
-// Behind portless or tailscale serve the peer is a proxy on loopback, so the client a proxy names counts too: a tailnet identity header, or any hop it forwarded from off loopback, is refused.
+// Whether a request names the ssh tunnel: its Host, or the host a proxy forwarded it for, is the tunnel's name or its API's (portless's `api` label), since a tunnel's peer is loopback like this machine's own.
+const namesTunnel = (c: Context): boolean => {
+  const tunnel = org.tunnel.host
+  if (!tunnel) return false
+  return [c.req.header("host"), ...(c.req.header("x-forwarded-host") ?? "").split(",")].some(
+    (value) => {
+      const host = (value ?? "").trim().toLowerCase().replace(/:\d+$/, "").replace(/\.$/, "")
+      return host === tunnel || host === `api.${tunnel}` || host.replace(".api.", ".") === tunnel
+    },
+  )
+}
+
+// Behind portless or tailscale serve the peer is a proxy on loopback, so the client a proxy names counts too: a tailnet identity header, any hop it forwarded from off loopback, or the tunnel's name is refused.
 export const requireThisMachine = createMiddleware(async (c, next) => {
   const hops = (c.req.header("x-forwarded-for") ?? "")
     .split(",")
     .map((hop) => hop.trim())
     .filter(Boolean)
-  if (c.req.header("tailscale-user-login") || hops.some((hop) => !LOOPBACK_RE.test(hop))) {
+  if (
+    c.req.header("tailscale-user-login") ||
+    hops.some((hop) => !LOOPBACK_RE.test(hop)) ||
+    namesTunnel(c)
+  ) {
     throw new ApiError(403, "FORBIDDEN", "Writes are taken from this machine only")
   }
+  await next()
+})
+
+export const NO_TUNNEL_YET = "Finish first run with no tunnel set, then set the tunnel"
+
+// First run has no session yet, and a process on a tunnel's far end can send any Host and Origin, so no first-run write is taken while a tunnel is set.
+export const refuseTunnel = createMiddleware(async (_c, next) => {
+  if (org.tunnel.host) throw new ApiError(403, "FORBIDDEN", NO_TUNNEL_YET)
   await next()
 })
 
