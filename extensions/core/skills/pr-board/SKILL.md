@@ -45,6 +45,7 @@ A **trusted login** is the gh account's own, and, on a repo `github.reviewerRepo
 - The code and updated columns are only as wide as their widest value. Every table line is at most 72 columns, an emoji counting as 2 and a tree glyph as 1; the what column shrinks from 28, to 8 at the least, until every table line fits.
 - Only PRs updated in the last 7 days, 💤 and 🚫 rows included, and no repo in `prBoard.hide`; a repo with no such PR has no rows.
 - Every author's PR in `prBoard.repos` is listed, and only the gh account's own PRs elsewhere; the canary→main ship PR is hidden.
+- Tasks block: a second code block right under the table, from the data folder's `pr-board/tasks.txt`, one `what | % | note | eta | state` row per line, `eta` an ISO UTC time or plain words. Rows in state `active` come first, the rest follow in file order, each line cut to 72 columns, its note first. No file, or no rows, means no block.
 - Lean notes: a "Ready on your word" line, its ordered rows first in that order, one short line for each live PR that is not 🟢 and has an ETA in the roster, with that ETA, the last ship, today's merges as links, and a one-line italic legend. No history, hashes or measurements.
 
 ## 1. Refresh

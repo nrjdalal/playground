@@ -4,6 +4,7 @@ import type { Row } from "../../../../../../extensions/core/skills/pr-board/scri
 import {
   build,
   etasOf,
+  readTasks,
   type Card,
   type Config,
   refresh,
@@ -607,4 +608,42 @@ test("a row is green with no CodeRabbit review, and in work with an open thread"
   const lines = table(card)
   const state = (n: number) => lines.find((line) => line.includes(`#${n} `))!.slice(0, 2)
   expect([1, 2, 3].map(state)).toEqual(["🟢", "🟠", "🟢"])
+})
+
+const blocks = (card: Card): string[] => card.text.split("```").filter((_, i) => i % 2)
+
+const taskRows = (tasks: string): string[] =>
+  blocks(build({ merged: [], rows: [row({})], ship: null }, CONFIG, {}, NOW, tasks))[1]!
+    .trim()
+    .split("\n")
+
+test("no tasks file, or one with no rows, adds no block under the table", async () => {
+  const tasks = await readTasks("/nonexistent/pr-board/tasks.txt")
+  expect(tasks).toBe("")
+  for (const text of [tasks, "\n  \n"])
+    expect(
+      blocks(build({ merged: [], rows: [row({})], ship: null }, CONFIG, {}, NOW, text)),
+    ).toHaveLength(1)
+})
+
+test("task rows sit in their own block, active first then the rest in file order, ETAs in the owner's zone", () => {
+  const rows = taskRows(
+    [
+      "review | 90% | round 2 | 2026-12-12T03:00:00Z | waiting",
+      "build | 40% | tests next | 2026-12-12T02:00:00Z | active",
+      "docs | 0% |  |  | waiting",
+      "ship | 10% | on canary | soon | active",
+    ].join("\n"),
+  )
+  expect(rows.map((l) => l.split(" ")[0])).toEqual(["build", "ship", "review", "docs"])
+  expect(rows[0]).toMatch(/^build +40% +7:30 am +active +tests next$/)
+  expect(rows[1]).toMatch(/soon +active/)
+  expect(rows[3]).toMatch(/^docs +0% +waiting$/)
+})
+
+test("a long task row is cut to 72 columns and keeps its progress, ETA and state", () => {
+  const long = "a task name long enough to fill every column the row has and then more 🚀🚀"
+  const rows = taskRows(`${long} | 100% | ${long} | 2026-12-12T02:00:00Z | active`)
+  expect(width(rows[0]!)).toBeLessThanOrEqual(72)
+  expect(rows[0]).toMatch(/… +100% +7:30 am +active +a task.*…$/)
 })

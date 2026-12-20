@@ -69,6 +69,47 @@ const when = (iso: string, now: Date, zone: string): string =>
         .toLowerCase()
     : new Date(iso).toLocaleDateString("en-GB", { day: "numeric", month: "short", timeZone: zone })
 
+// A line cut to a width, its ellipsis included.
+const fit = (s: string, w: number): string => {
+  if (width(s) <= w) return s
+  const chars = Array.from(s)
+  while (chars.length && width(chars.join("")) > w - 1) chars.pop()
+  return `${chars.join("")}…`
+}
+
+// One line per `what | % | note | eta | state` row, active first; note goes last, so the 72-column cut takes it first.
+const taskLines = (tasks: string, now: Date, zone: string): string[] => {
+  const rows = tasks
+    .split("\n")
+    .map((line) => line.split("|").map((f) => f.trim()))
+    .filter(([name]) => name)
+    .map(([name = "", pct = "", note = "", eta = "", state = ""]) => ({
+      eta: Number.isNaN(Date.parse(eta)) ? eta : when(eta, now, zone),
+      name: fit(name, WHAT),
+      note,
+      pct,
+      state,
+    }))
+    .sort((a, b) => Number(b.state === "active") - Number(a.state === "active"))
+  const widest = (key: "eta" | "name" | "pct" | "state") =>
+    Math.max(...rows.map((r) => width(r[key])))
+  const pad = (s: string, w: number) => s + " ".repeat(w - width(s))
+  return rows.map((r) =>
+    fit(
+      [
+        pad(r.name, widest("name")),
+        r.pct.padStart(widest("pct")),
+        r.eta.padStart(widest("eta")),
+        pad(r.state, widest("state")),
+        r.note,
+      ]
+        .join("  ")
+        .trimEnd(),
+      MAX,
+    ),
+  )
+}
+
 // A row is ready only on a CLEAN merge state, or an UNSTABLE one that CodeRabbit alone holds, so an UNKNOWN one, which GitHub reads while it recomputes, waits; a configured repo's row also needs its 5/5 at its head, its tester's PASS there where it needs one, no open thread, CodeRabbit's included, and green checks.
 const state = (r: Row, repos: string[]): string => {
   if (r.draft) return "📝"
@@ -84,6 +125,7 @@ export const build = (
   config: Config,
   etas: Record<string, string>,
   now: Date,
+  tasks = "",
 ): Card => {
   const { hide, zone } = config
   const rows = board.rows.filter(
@@ -219,11 +261,13 @@ export const build = (
     today.length &&
       `- ✅ Merged today: ${today.map((m) => `[#${m.n}](https://github.com/${m.repo}/pull/${m.n})`).join(", ")}`,
   ].filter(Boolean)
+  const active = taskLines(tasks, now, zone)
   const text = [
     "```",
     ...table.lines,
     "```",
     "",
+    ...(active.length ? ["```", ...active, "```", ""] : []),
     "**Notes** (checked at {now})",
     "",
     ...notes,
@@ -270,6 +314,11 @@ export const settingOr = <T>(key: string, fallback: T, read: (key: string) => T)
   }
 }
 
+export const readTasks = async (path: string): Promise<string> => {
+  const file = Bun.file(path)
+  return (await file.exists()) ? file.text() : ""
+}
+
 // Each live roster row's ETA by every PR it holds, through pr or prs, as owner/name#number.
 export const etasOf = (roster: Record<string, any>): Record<string, string> => {
   const etas: Record<string, string> = {}
@@ -300,6 +349,7 @@ const main = async (args: string[]) => {
     config,
     etasOf((await roster.exists()) ? await roster.json() : {}),
     new Date(),
+    await readTasks(join(data, "pr-board", "tasks.txt")),
   )
   console.log(next.text)
   const id: string = setting("prBoard.card")
