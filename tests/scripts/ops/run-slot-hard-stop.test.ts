@@ -168,23 +168,45 @@ describe("the hard stop's lines scale with the core count", () => {
 describe("a run the hard stop holds goes to the peer when the peer's load is low", () => {
   const FOUR = ["tests/a.test.ts", "tests/b.test.ts", "tests/c.test.ts", "tests/d.test.ts"]
   const HOST = "10.0.0.2"
-  // a stub ci.sh that answers `load` with `there` (exit 255 when null) and logs each read, and logs every other call; the hold stands, and this machine reads 2 a 15 cores, so a peer at 4 of 20 loses the start's own box rule and waits here
-  const peer = (there: string | null, off?: string) => {
+  // a stub ci.sh that answers its first `load` with 6 of 20, which loses the start's own box rule against this machine's 2 of 15, then each later one with `there` (exit 255 when null), logging each read and every other call; the hold stands
+  const peer = (there: string | null, off?: string, night = false) => {
     const m = at(21, true)
     const host = join(m.ops, "runner-host")
     mkdirSync(host)
     if (off) writeFileSync(join(host, off), "")
     writeFileSync(
       join(host, "ci.sh"),
-      `#!/bin/bash\nif [ "$1" = load ]; then echo load >> ${join(host, "loads")}; ${there === null ? "exit 255" : `echo "${there}"; exit 0`}; fi\necho "$*" >> ${join(host, "calls")}\nexit 0\n`,
+      `#!/bin/bash\nif [ "$1" = load ]; then n=$(cat ${join(host, "loads")} 2>/dev/null | wc -l); echo load >> ${join(host, "loads")}; [ "$n" = 0 ] && { echo "6.00 20"; exit 0; }; ${there === null ? "exit 255" : `echo "${there}"; exit 0`}; fi\necho "$*" >> ${join(host, "calls")}\nexit 0\n`,
     )
     chmodSync(join(host, "ci.sh"), 0o755)
+    if (night) {
+      const hour = 3_600_000
+      writeFileSync(
+        join(m.ops, "model-night.json"),
+        JSON.stringify({
+          by: "ops",
+          from: new Date(Date.now() - hour).toISOString(),
+          machine: "eval-peer",
+          reason: "eval night: a model",
+          until: new Date(Date.now() + hour).toISOString(),
+        }),
+      )
+      writeFileSync(
+        join(m.bin, "bun"),
+        `#!/bin/bash\ncase "$*" in */model-night/flag.ts*) exec ${process.execPath} "$@" ;; esac\ntouch "\${@: -1}"\n`,
+      )
+    }
     const read = (f: string) => (existsSync(f) ? readFileSync(f, "utf8") : "")
-    const run = m.start("worker-h", { RUN_SLOT_SIZE: "small", RUNNER_HOST: HOST }, SCRIPT, [
-      "bun",
-      "test",
-      ...FOUR,
-    ])
+    const run = m.start(
+      "worker-h",
+      {
+        RUN_SLOT_SIZE: "small",
+        RUNNER_HOST: HOST,
+        ...(night ? { PLAYGROUND_PEERS: "eval-peer=me@10.0.0.2" } : {}),
+      },
+      SCRIPT,
+      ["bun", "test", ...FOUR],
+    )
     return {
       calls: () => read(join(host, "calls")),
       log: () => read(join(m.ops, "run-slot.runs.log")),
@@ -227,6 +249,12 @@ describe("a run the hard stop holds goes to the peer when the peer's load is low
       expect(await p.run.waits()).toBe(true)
       expect(p.calls()).toBe("")
     })
+
+  test("a peer an eval night reserves leaves the run waiting here, and is not read", async () => {
+    const p = peer("4.00 20", undefined, true)
+    expect(await p.run.waits()).toBe(true)
+    expect(p.calls()).toBe("")
+  })
 
   test("a run the box cannot take, a build, waits here", async () => {
     const m = at(21, true)
