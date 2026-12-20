@@ -8,27 +8,27 @@ export const groups: Group[] = [
     rows: () => [
       [
         "a shell started with the mode's long option",
-        "zsh --allexport -c '((LEFTHOOK=0)); git -C /w push'",
+        "zsh --allexport -c '((LEFTHOOK=0)); git commit -m x'",
       ],
       [
         "a shell started with the mode's long option in capitals",
-        "zsh --ALLEXPORT -c '((LEFTHOOK=0)); git -C /w push'",
+        "zsh --ALLEXPORT -c '((LEFTHOOK=0)); git commit -m x'",
       ],
       [
         "a shell started with an option, then the mode's long option",
-        "zsh -x --allexport -c '((LEFTHOOK=0)); git -C /w push'",
+        "zsh -x --allexport -c '((LEFTHOOK=0)); git commit -m x'",
       ],
       [
         "a shell started with another option, then the mode's long option",
-        "zsh -f --allexport -c '((LEFTHOOK=0)); git -C /w push'",
+        "zsh -f --allexport -c '((LEFTHOOK=0)); git commit -m x'",
       ],
       [
         "setopt with the name attached by underscores",
-        "setopt all_export; ((LEFTHOOK=0)); git -C /w push",
+        "setopt all_export; ((LEFTHOOK=0)); git commit -m x",
       ],
       [
         "set -o with the name in single quotes",
-        "set -o 'allexport'; ((LEFTHOOK=0)); git -C /w push",
+        "set -o 'allexport'; ((LEFTHOOK=0)); git commit -m x",
       ],
     ],
   },
