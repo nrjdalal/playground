@@ -38,8 +38,8 @@ set -euo pipefail
 #   --harness codex    with the first dispatcher's manager start or its resume alone, on a scratch data folder (PLAYGROUND_DATA_DIR naming one) until phase 3 lifts that, and no --backend, --account, --model or --effort: the session runs in Codex (the codex on PATH), its CODEX_HOME the data folder's codex/, whose config.toml, hooks.json (the factory's guards and the beat) and app-server-daemon/settings.json each launch writes; its hooks always run trusted (--dangerously-bypass-hook-trust), and it fails closed: a session whose SessionStart hook writes no beat within 60 seconds has its pane closed and the start refused, with no new pin, record or roster row (a resume keeps its earlier ones), and a pane herdr will not close is named for you to close; a Codex start also stops when PowerShell is installed (a pwsh or powershell on PATH, or /usr/local/bin/pwsh), which the beat names. The beat names its thread, which takes the session's name through codex app-server's thread/name/set.
 #   --harness claude-code  the default: the session runs in Claude Code.
 #     The harness and backend are recorded at the start in ~/.playground/backends/<name> (claude-code glm, claude-code local, codex openai), and carried on its resume, which also reads a pin of the backend alone: a resume takes no --backend or --harness while a pin stands, and refuses with no pin and none given, or with a pin that reads as none of those.
-#   --model <id>       with any mode but restore, close or read, anywhere among its words: the Claude model, one of models.claude (claude-opus-5-5, claude-fable-5-2, claude-fable-5-1, claude-sonnet-5-5 and claude-haiku-5-5 by default), else models.default (claude-opus-5-5); never on GLM or the local model, which map every model themselves, and a reviewer or a tester runs on models.checker (claude-opus-5-5) alone. Nothing records it: a resume takes it afresh, so a resume with no --model runs on models.default.
-#   --effort <level>   with any mode but restore, close or read, anywhere among its words: the session's effort, one of low, medium, high, xhigh or max, high by default; the resume record keeps one other than high, so a restore runs at the same effort, and a resume with none runs at high.
+#   --model <id>       with any mode but restore, close or read, anywhere among its words: the Claude model, one of models.claude (claude-opus-5-5, claude-fable-5-2, claude-fable-5-1, claude-sonnet-5-5 and claude-haiku-5-5 by default), else the one a worker brief's Class: line names, else models.default (claude-opus-5-5); never on GLM or the local model, which map every model themselves, and a reviewer or a tester runs on models.checker (claude-opus-5-5) alone. No backend pin records it: a resume by hand takes it afresh, so one with no --model runs on models.default.
+#   --effort <level>   with any mode but restore, close or read, anywhere among its words: the session's effort, one of low, medium, high, xhigh or max, by default the one a worker brief's Class: line gives, else high; the resume record keeps one other than high, so a restore runs at the same effort, and a resume with none runs at high.
 #   --title "<title>"  with worker or a reviewer's or tester's column, anywhere among its words: the plain title the sidebar reads the session by, up to 40 characters; a worker needs one, and a checker with none takes "Review: " or "Test: " before its worker's roster title
 #   --pr <url>[,<url>]  with resume or a reviewer's or tester's column, anywhere among its words: the PRs the checker serves, each by its URL or its number alone, with an issue's URL beside a pull request for a PR not yet opened, or an extension item it scores as <scope>/<kind>/<key>; a reviewer's or tester's start is refused unless it names a pull request or an extension item, and its roster row records it before the pane opens; on an ended roster row it replaces the row's prs, and its pr with the first pull request named; on any other row, a parked one included, or none, it joins them and gives a row with no pr the first pull request named; on repos the gh account owns or github.reviewerRepos lists, the session posts as the reviewer login whose gh config is the data folder's gh-reviewer
 #   --reports-to <session>  with worker alone, anywhere among its words: the session it reports to, named in its first prompt in place of the manager that ran the start or the builder
@@ -50,7 +50,7 @@ set -euo pipefail
 #     The runtime is recorded at every start and resume in ~/.playground/runtimes/<name>, a resume rewriting whatever word the pin held.
 #
 # <name> is lowercase words joined by hyphens that give its kind: a new one from `bun run name <kind>` (<id>-<kind>), an old `<kind>-<words>` one, or a manager's own; the mode gives the kind, and a name that gives none or another is refused, but on a resume.
-# <brief> is a file under ~/.playground. Every session runs at high effort unless --effort names another,
+# <brief> is a file under ~/.playground, a worker's holding one line "Class: opus|sonnet|haiku|local [effort]": opus (models.default) at high, sonnet and haiku at medium, local as --backend local; --model, --effort and --backend win. Every other session runs at high effort unless --effort names another,
 # on models.default unless --model names another of models.claude, on models.glm with --backend glm, or on the local model with --backend local. The first dispatcher reports to no one: its <reports-to> is the lead that briefs it.
 # Each start lands in the roster.
 
@@ -1904,6 +1904,34 @@ case "$MODE" in
   *) NAME=${MODE:-session}; usage ;;
 esac
 [ -z "$SANDBOX_ARG" ] || [[ $ROLE =~ ^(worker|reviewer|probe)$ ]] || usage "$SANDBOX_ONLY, not a $ROLE's"
+# A worker's brief carries one Class: line, which picks its model and effort, read before the login pick since local takes none; --model and --effort win, as --backend does over local, and GLM and the local model keep their own. A brief that is no file is refused below, and an --ssh worker's class is applied by the peer's spawn.sh.
+if [ "$MODE" = worker ]; then
+  brief=${BRIEF#"$DATA/"}
+  brief=$DATA/${brief#"$SHOWN/"}
+  if [ -f "$brief" ]; then
+    line=$(grep -E '^Class: (local|(opus|sonnet|haiku)( (low|medium|high|xhigh|max))?) *$' "$brief" || true)
+    [ -n "$line" ] && [[ $line != *$'\n'* ]] || refuse "$BRIEF needs one Class: line: opus, sonnet, haiku or local, as \"Class: sonnet\", with an effort after opus, sonnet or haiku for another than the class's own"
+    read -r _ class level <<<"$line"
+    # opus names no model, so it runs on models.default, Opus unless configured; sonnet and haiku take the first claude-<class> model models.claude lists.
+    model=
+    case "$class" in
+      opus) level=${level:-high} ;;
+      sonnet | haiku)
+        level=${level:-medium}
+        model=$(printf '%s\n' $CLAUDE_MODELS | grep -m1 "^claude-$class-" || true)
+        [ -n "$model" ] || refuse "$BRIEF names Class: $class, and models.claude lists no claude-$class model: list one, or name another class"
+        ;;
+    esac
+    if [ -z "$SSH_HOST" ]; then
+      [ "$class" != local ] || [ -n "$BACKEND$CLAUDE_MODEL" ] || BACKEND=local
+      # An explicit GLM or local backend keeps its own model and effort over a Claude class.
+      if [ "$class" = local ] || [[ ! $BACKEND =~ ^(glm|local)$ ]]; then
+        [ -z "$model" ] || CLAUDE_MODEL=${CLAUDE_MODEL:-$model}
+        EFFORT=${EFFORT:-$level}
+      fi
+    fi
+  fi
+fi
 # The workers' side ops-session-resume last wrote to sides.json, under 10 minutes old (SIDES_MAX_MS in its sides.ts), which the usage gate's pick takes first for a Claude start with no --account whose kind usage.pinnedKinds does not name.
 WORKERS_SIDE=
 if [ -z "$ACCOUNT" ] && [[ ! $BACKEND =~ ^(glm|local)$ ]] && [[ " $PINNED_KINDS " != *" $KIND "* ]]; then

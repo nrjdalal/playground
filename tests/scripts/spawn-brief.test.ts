@@ -362,7 +362,7 @@ describe("a brief still holding its role's template slot is refused before herdr
       {},
       undefined,
       undefined,
-      holding("Give the PR to your reviewer with the `__SPEC__` slot filled.\n"),
+      holding("Class: opus\nGive the PR to your reviewer with the `__SPEC__` slot filled.\n"),
     )
     expect(r.code).toBe(0)
     expect(placing(r)).not.toEqual([])

@@ -79,7 +79,7 @@ describe("a worker start with --ssh runs on the peer through the peer's own spaw
     expect(calls[0]?.slice(0, -1)).toEqual(opts(r.home))
     expect(calls[0]?.at(-1)).toContain('d="${PLAYGROUND_DATA_DIR:-$HOME/.playground}"')
     expect(calls[0]?.at(-1)).toContain('cat > "$d/b.md"')
-    expect(readFileSync(join(r.home, "ssh.stdin"), "utf8")).toBe(`${BRIEF_TEXT}\n`)
+    expect(readFileSync(join(r.home, "ssh.stdin"), "utf8")).toBe(`${BRIEF_TEXT}\nClass: opus\n`)
     // the start, by the peer's spawn.sh at the main checkout's path, with every word but --ssh and --key
     expect(calls[1]?.slice(0, -1)).toEqual(opts(r.home))
     const line = calls[1]?.at(-1) ?? ""

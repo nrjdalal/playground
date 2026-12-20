@@ -54,7 +54,7 @@ How the Dashboard shows each role, how a session is named and when a dev stack r
   Read [rules/voice.md](../../rules/voice.md) before you name a session or list PR status for the owner.
 - A running session's model and effort change by a start or a resume, its permission mode and settings by a PR (below), and any of them by the owner's own act, never by the session asked to change its own.
   The model and effort of a dispatcher, the Assistant and the hosted session (the one the Dashboard runs on the Agent SDK) are the owner's pick in the menu left of Send in that session's Dashboard composer.
-  A lead picks any other session's model and effort by brief-rush's model rule (`scripts/briefs/brief-rush.md`), as it starts or resumes it, through spawn.sh's `--model` and `--effort` ([SPAWN.md](SPAWN.md#launch-model-and-effort)); the owner's word, relayed in the **override** shape, outranks both.
+  A lead picks any other session's model and effort by brief-rush's model rule (`scripts/briefs/brief-rush.md`), through a worker brief's `Class:` line, or spawn.sh's `--model` and `--effort` as it starts or resumes the session ([SPAWN.md](SPAWN.md#launch-model-and-effort)); the owner's word, relayed in the **override** shape, outranks both.
   The hosted session's permission mode is the owner's pick in its composer's mode menu, while approvals are on.
   Any other session's permission mode and settings stay as spawn.sh's launch flags and the factory's settings set them, and a change to them is a PR to those, until the Dashboard control on a session's row lands (the issue "every step that needs the owner is one GUI action").
 
