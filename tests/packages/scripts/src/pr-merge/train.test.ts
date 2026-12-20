@@ -68,7 +68,11 @@ function world(edits: Record<number, Record<string, string>>, branchOnly: number
   sh(work, "checkout", "--quiet", "--detach", "canary")
   const git: Run = async (args) => {
     const proc = Bun.spawnSync(["git", "-C", work, ...args], { env: ENV })
-    return { code: proc.exitCode, stderr: proc.stderr.toString(), stdout: proc.stdout.toString() }
+    return {
+      code: proc.exitCode ?? 1,
+      stderr: proc.stderr.toString(),
+      stdout: proc.stdout.toString(),
+    }
   }
   return { git, heads, origin, root, sh, work }
 }

@@ -309,6 +309,7 @@
   An `ask`'s `attachments`, a draft's, a `slack` decision's and a read-only update's, are up to 20 files on this Mac, each `{src, kind?, label?, group?}`: `src` an absolute path, never a URL; `kind` one of `code`, `doc`, `html`, `image` or `pdf`,
   read from the extension when left out (`KIND_OF_EXTENSION` in `api/hono/src/lib/dashboard/inbox-attachments.ts`); `label` `before` or `after`; `group` a one-line section heading.
   `bun run ask new` and `edit` fill each `{now}` in the item's text with the time they post at in the owner's zone (`clock.ownerZone`, `fillNow` in `api/hono/src/lib/dashboard/ask-clock.ts`), and refuse a `measured` or `now` time more than 2 minutes ahead of the clock (`futureNowTimes`), naming it;
+  a weekday or a day and month written beside that time (`Mon 10:10 pm`, `10:10 pm on 23 Nov`) sets its day, read in the time's zone (`dayOffset`);
   an ETA or a finish carries neither word and posts, and plan.json's reader refuses its own now-stamps the same way (`.agents/dashboard/apps.md`).
   `bun run ask edit <id|#iN>` (`editItem()`) takes the same JSON as `new` and replaces the item's `title` and `preview`, its files copied the same way, bumping `updatedAt` and `version`, so one card carries a progress to its end;
   an update edits until the owner presses Dismiss or its poster resolves it, and an ask until it closes, answered, archived, put away with Later or replied to alike, an edit to one he replied to taking the reply off so it waits on him again, so a progress card is edited in place to its end;
@@ -639,6 +640,7 @@
   `bun run ask new` and `ask edit` refuse an ask's or a read-only update's `ui` block whose type, a step's or line's prop, percent, status or state, is missing or not one of the catalog, or whose list is missing or holds no step or line, naming the block by its place, its step or line and the reason,
   and post nothing (`uiRefusal` in `api/hono/src/lib/dashboard/ask-shape.ts`, the catalog in `packages/config/src/ui-spec.ts`).
   a `progress` block is the dispatcher's one in-flight card, so `ask new` refuses a second of it: a non-dispatcher's card, or the dispatcher's own card a second time, a different title, naming the open one, while `ask edit` carries the dispatcher's card to its end, so a job keeps one card (`progressCardRefusal`, PG-2720).
+  a card in Done is out of flight, so the dispatcher's next card under another title posts, while a post under the title of one the owner sent to Done still edits it and brings it back unread (`inflightOf`, `postOrEdit`, PG-3989).
   the daily ledger card posts beside it: a dispatcher card whose title is the ledger prefix (`PLAYGROUND_LEDGER_TITLE`, Firefighting, stack.md's org rule) alone or followed by `: ` and a day passes, and is never the in-flight card (`isLedgerTitle`, `inflightOf` in `api/hono/src/lib/dashboard/inbox.ts`).
   The four, as their card shows the text (`tests/api/hono/src/lib/dashboard/ask-shape.test.ts` holds this file to the templates):
 

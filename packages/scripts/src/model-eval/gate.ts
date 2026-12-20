@@ -164,7 +164,7 @@ export const readGate = async (box: Box, container: string): Promise<GateReading
   }
 }
 
-// One 1 s sample; a GPU read that fails reads its throttle as every bit, which throws the run out.
+// One 1 s sample; a GPU read that fails, or a throttle field that reads [N/A], reads as every bit, which throws the run out.
 export const readSample = async (box: Box): Promise<Sample> => {
   const [loadavg, meminfo, gpu, metrics] = await Promise.all([
     box.read("/proc/loadavg").catch(() => ""),
@@ -177,6 +177,7 @@ export const readSample = async (box: Box): Promise<Sample> => {
     box.metrics(),
   ])
   const [clock, temp, reasons] = gpu.out.split(",").map((field) => field.trim())
+  const throttle = gpu.code === 0 ? Number(reasons || NaN) : NaN
   return {
     at: Date.now(),
     gpuClockMHz: Number(clock),
@@ -184,7 +185,7 @@ export const readSample = async (box: Box): Promise<Sample> => {
     load1: Number(loadavg.split(" ")[0] ?? NaN),
     memAvailableGiB: memOf(meminfo)?.available ?? NaN,
     running: metricOf(metrics, "vllm:num_requests_running"),
-    throttle: gpu.code === 0 && reasons ? Number(reasons) : 0xffff,
+    throttle: Number.isFinite(throttle) ? throttle : 0xffff,
     waiting: metricOf(metrics, "vllm:num_requests_waiting"),
   }
 }
