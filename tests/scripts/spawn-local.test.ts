@@ -254,7 +254,7 @@ describe("--backend local runs the session on the local model through Claude Cod
       (home) => {
         modelState()(home)
         mkdirSync(join(home, "code", "acme", "app"), { recursive: true })
-        writeFileSync(join(home, ".playground", "b.md"), "A made-up task.\n")
+        writeFileSync(join(home, ".playground", "b.md"), "A made-up task.\nClass: opus\n")
       },
     )
     expect(r.code).toBe(1)
@@ -274,7 +274,10 @@ describe("--backend local runs the session on the local model through Claude Cod
         JSON.stringify({ orgs: {}, schemaVersion: 1, values: {} }),
       )
       writeFileSync(join(ext, "hooks", "glm-refused-sources.json"), JSON.stringify(SOURCES))
-      writeFileSync(join(home, ".playground", "b.md"), "Read the Example team's Linear board.\n")
+      writeFileSync(
+        join(home, ".playground", "b.md"),
+        "Read the Example team's Linear board.\nClass: opus\n",
+      )
     })
     expect(r.code).toBe(1)
     expect(r.err).toContain(
