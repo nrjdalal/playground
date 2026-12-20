@@ -6,7 +6,7 @@ license: Complete terms in the repository's NOTICE
 
 # pr-board
 
-The **board** is one Inbox card: a table of the open PRs updated in the last 7 days, then lean notes. Two scripts in this skill's `scripts/` build it, each run as `bun --no-env-file <this skill's folder>/scripts/<name>.ts`: `fetch.ts` reads GitHub into the data folder's `pr-board/board.json`, and `render.ts` turns that file into the card.
+The **board** is one Inbox card: a table of the open PRs updated in the last 7 days, then the active tasks when any are listed, then lean notes. Two scripts in this skill's `scripts/` build it, each run as `bun --no-env-file <this skill's folder>/scripts/<name>.ts`: `fetch.ts` reads GitHub into the data folder's `pr-board/board.json`, and `render.ts` turns that file into the card.
 
 ## Settings
 
@@ -54,7 +54,7 @@ Refresh on your cron tick and right after each merge or PR going ready, while yo
 
 1. Run `fetch.ts`. It prints the open PRs it read and the GraphQL points it spent, about 5 a run.
 2. Run `render.ts`. It prints the card, then one last line: `card <id> unchanged: no edit`, `card <id> changed: a dry run, --edit writes it`, or `prBoard.card is unset: printed only, no card edited`.
-3. On `changed`, while you keep the board (the session the card was handed to), run `render.ts --edit`. It edits the card with `playground ask edit` as the card's poster, so the Inbox shows it updated only when the table or the notes changed.
+3. On `changed`, while you keep the board (the session the card was handed to), run `render.ts --edit`. It edits the card with `playground ask edit` as the card's poster, so the Inbox shows it updated only when the table, the tasks or the notes changed.
 
 Done when `render.ts` last printed `card <id> unchanged: no edit` or `card <id> edited`, or, with no card set, the printed board.
 

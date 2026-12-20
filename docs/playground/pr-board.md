@@ -1,7 +1,7 @@
 ## What it does
 
-`pr-board` keeps one Inbox card, the open-PR board, up to date: a table with one row per open PR, then a few lean notes on what is ready, what lands when, the last ship and today's merges.
-Its defining constraint is that the card changes only when its words do: a refresh that finds the same table and notes edits nothing, so the card shows as updated in the Inbox only when something on it moved.
+`pr-board` keeps one Inbox card, the open-PR board, up to date: a table with one row per open PR, the active tasks when any are listed, then a few lean notes on what is ready, what lands when, the last ship and today's merges.
+Its defining constraint is that the card changes only when its words do: a refresh that finds the same table, tasks and notes edits nothing, so the card shows as updated in the Inbox only when something on it moved.
 The card, the repos it puts first, the repos it leaves off, the later and do-not-merge lists and the merge order come from `prBoard.*` settings, empty by default, so a machine with no card set gets the board printed and no card touched.
 
 ## When to reach for it
@@ -10,7 +10,7 @@ A session loads it on its own while it keeps the board, and before any merge you
 
 | Case                                     | What the skill does                                                                                            |
 | ---------------------------------------- | -------------------------------------------------------------------------------------------------------------- |
-| A cron tick, a merge or a PR going ready | Reads every open PR again, renders the card and edits it only when the table or the notes changed              |
+| A cron tick, a merge or a PR going ready | Reads every open PR again, renders the card and edits it only when the table, the tasks or the notes changed   |
 | No card set yet                          | Prints the board and edits nothing, until the keeper makes the card once and sets `prBoard.card` to its id     |
 | A merge on your word                     | Reads the PR fresh at its head, writes each fact with its value, and merges only that head, or reports why not |
 
@@ -25,6 +25,9 @@ Each repo draws its own chain, and a PR in the merge order sits in the chain, no
 The squares are 🟩 to 125 code lines, 🟨 to 250, 🟧 to 500 and 🟥 over 500, leaving out tests, docs, lockfiles, `registry.json`, `*.snap` and each file the repo's `.gitattributes` marks `linguist-generated`.
 Only PRs updated in the last 7 days show, sleeping and do-not-merge ones included, and no repo you hide, whose PRs are still read; in the repos you list first every author's PR is listed, elsewhere your own, and the canary-to-main ship PR stays hidden.
 Each line of the table fits in 72 columns, an emoji counted as two, so the table never wraps on the card.
+Right under the table, a second code block lists the tasks in the data folder's `pr-board/tasks.txt`, one `what | % | note | eta | state` row per line.
+Each row shows what, progress, ETA in your zone, state and note, the active ones first, cut to 72 columns from the note's end.
+With no file or no rows there is no block.
 The notes keep to one line each: what is ready on your word, the merge order's PRs first in that order, the roster's ETA for each live PR not yet ready, the last ship, today's merges as links, and the legend.
 
 ## The fresh head check
