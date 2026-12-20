@@ -17,6 +17,7 @@ const NOW = new Date("2026-12-12T00:00:00Z")
 const CONFIG: Config = {
   hide: [],
   later: [],
+  manual: [],
   never: [],
   order: [],
   repos: ["acme/app"],
@@ -670,4 +671,62 @@ test("an ETA is a time only as ISO with a zone, and another day's keeps its time
   expect(rows[0]).toMatch(/^a +5% +5 +active +n$/)
   expect(rows[1]).toMatch(/13 Dec 3:00 pm +active/)
   expect(rows[2]).toMatch(/2026-12-13T09… +active/)
+})
+
+test("each repo header reads (manual) or (agentic), and a manual repo's draft that passes every gate is ready", () => {
+  const draft = (over: Partial<Row>) => row({ draft: true, ...over })
+  const card = build(
+    {
+      merged: [],
+      rows: [
+        draft({ n: 1 }),
+        draft({ n: 2, scored: false }),
+        draft({ n: 3, tested: false }),
+        draft({ n: 4, threads: 1 }),
+        draft({ n: 5, rollup: "FAILURE" }),
+        draft({ n: 6, merge: "DIRTY" }),
+        draft({ n: 7, repo: "acme/site" }),
+      ],
+      ship: null,
+    },
+    { ...CONFIG, manual: ["acme/app"], repos: ["acme/app", "acme/site"] },
+    {},
+    NOW,
+  )
+  expect(card.text).toContain("acme/app (manual)")
+  expect(card.text).toContain("acme/site (agentic)")
+  const lines = table(card)
+  const state = (n: number) => lines.find((line) => line.includes(`#${n} `))!.slice(0, 2)
+  expect([1, 2, 3, 4, 5, 6, 7].map(state)).toEqual(["🟢", "📝", "📝", "📝", "📝", "📝", "📝"])
+  expect(lines.filter((l) => l.includes("(manual)"))).toHaveLength(1)
+  const ready = card.text.split("\n").find((l) => l.includes("Ready on your word"))!
+  expect([...ready.matchAll(/\[#(\d+)\]/g)].map((m) => m[1])).toEqual(["1"])
+  for (const line of lines) expect(width(line)).toBeLessThanOrEqual(72)
+})
+
+test("a PR listed alone is marked on its row and ready at its gates, its repo still (agentic)", () => {
+  const long = "feat: a title long enough to fill the what column and then some more"
+  const card = build(
+    {
+      merged: [],
+      rows: [
+        row({ code: 1234567, draft: true, n: 1, repo: "outside/lib", title: long }),
+        row({ draft: true, n: 2, repo: "outside/lib" }),
+        row({ n: 3, repo: "outside/lib", scored: false }),
+      ],
+      ship: null,
+    },
+    { ...CONFIG, manual: ["outside/lib#1", "outside/lib#3"] },
+    {},
+    NOW,
+  )
+  expect(card.text).toContain("outside/lib (agentic)")
+  const lines = table(card)
+  const line = (n: number) => lines.find((l) => l.includes(`#${n} `))!
+  expect(line(1)).toMatch(/^🟢 .*… \(manual\) +🟥/)
+  expect(line(2)).toMatch(/^📝 /)
+  expect(line(2)).not.toContain("(manual)")
+  expect(line(3)).toMatch(/^🟠 .*a change \(manual\)/)
+  expect(card.text).toContain("Ready on your word: [#1](https://github.com/outside/lib/pull/1)")
+  for (const l of lines) expect(width(l)).toBeLessThanOrEqual(72)
 })

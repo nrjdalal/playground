@@ -10796,6 +10796,7 @@ var pathsSettings = defineSettings({
 // packages/settings/src/pr-board.ts
 var repo2 = string2().regex(/^[A-Za-z0-9-]+\/[A-Za-z0-9._-]+$/, "a repo as owner/name");
 var pr = string2().regex(/^[A-Za-z0-9-]+\/[A-Za-z0-9._-]+#\d+$/, "a PR as owner/name#number");
+var repoOrPr = string2().regex(/^[A-Za-z0-9-]+\/[A-Za-z0-9._-]+(#\d+)?$/, "a repo as owner/name, or a PR as owner/name#number");
 var prBoardSettings = defineSettings({
   "prBoard.card": {
     default: "",
@@ -10811,6 +10812,11 @@ var prBoardSettings = defineSettings({
     default: [],
     description: "PRs the board lists under later with \uD83D\uDCA4, as owner/name#number, out of the ready line and the ETA lines.",
     schema: array(pr)
+  },
+  "prBoard.manual": {
+    default: [],
+    description: "Repos as owner/name whose merges wait on the owner's word, tagged (manual) on the board while every other repo reads (agentic), and single PRs as owner/name#number marked (manual) in an agentic repo; a listed draft whose gates all pass shows as ready.",
+    schema: array(repoOrPr)
   },
   "prBoard.never": {
     default: [],

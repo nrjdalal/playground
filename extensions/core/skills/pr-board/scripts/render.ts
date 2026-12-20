@@ -6,6 +6,7 @@ import { type Board, boardPath, type Row } from "./fetch"
 export type Config = {
   hide: string[]
   later: string[]
+  manual: string[]
   never: string[]
   order: string[]
   repos: string[]
@@ -119,14 +120,20 @@ const taskLines = (tasks: string, now: Date, zone: string): string[] => {
   )
 }
 
-// A row is ready only on a CLEAN merge state, or an UNSTABLE one that CodeRabbit alone holds, so an UNKNOWN one, which GitHub reads while it recomputes, waits; a configured repo's row also needs its 5/5 at its head, its tester's PASS there where it needs one, no open thread, CodeRabbit's included, and green checks.
-const state = (r: Row, repos: string[]): string => {
-  if (r.draft) return "📝"
+// Merges wait on the owner's word for a repo, or a single PR, in prBoard.manual.
+const isManual = (r: Row, manual: string[]): boolean =>
+  manual.includes(r.repo) || manual.includes(keyOf(r))
+
+// A row is ready only on a CLEAN merge state, or an UNSTABLE one that CodeRabbit alone holds, so an UNKNOWN one, which GitHub reads while it recomputes, waits; a configured repo's row, and a manual one, also needs its 5/5 at its head, its tester's PASS there where it needs one, no open thread, CodeRabbit's included, and green checks. A draft reads 📝, but a manual one that passes all of that reads 🟢, since the owner merges it.
+const state = (r: Row, { manual, repos }: Config): string => {
+  const own = isManual(r, manual)
+  const held = r.draft ? "📝" : "🟠"
+  if (r.draft && !own) return held
   const rabbit = r.merge === "UNSTABLE" && r.red.length && r.red.every((c) => c === "CodeRabbit")
-  if (r.merge !== "CLEAN" && !rabbit) return "🟠"
-  if (!repos.includes(r.repo)) return "🟢"
-  if (!r.scored || !r.tested || r.threads) return "🟠"
-  return !rabbit && r.rollup && r.rollup !== "SUCCESS" ? "🟠" : "🟢"
+  if (r.merge !== "CLEAN" && !rabbit) return held
+  if (!own && !repos.includes(r.repo)) return "🟢"
+  if (!r.scored || !r.tested || r.threads) return held
+  return !rabbit && r.rollup && r.rollup !== "SUCCESS" ? held : "🟢"
 }
 
 export const build = (
@@ -205,7 +212,8 @@ export const build = (
     const head = `⬛️ ${"PR".padStart(W)}  ${"what".padEnd(whatWidth)}  ⬛️ ${"code".padStart(CW)}  ${"updated".padStart(UW)}  last`
     const lastCol = width(head.slice(0, head.indexOf("last")))
     const group = (name: string, count: number, to?: string) => {
-      const start = `⬛️${" ".repeat(W + 3)}${name}`
+      const tag = to ? (config.manual.includes(to) ? " (manual)" : " (agentic)") : ""
+      const start = `⬛️${" ".repeat(W + 3)}${name}${tag}`
       if (to)
         links[name] = {
           [name]: `https://github.com/${to}`,
@@ -216,7 +224,10 @@ export const build = (
     const keyed: [string, string][] = []
     // A row's links sit under its number and label together, words its line alone holds, so one number in two repos keeps each row's own; its label links nothing, the number already opening the PR.
     const line = ([r, glyph]: [Row, string], st: string) => {
-      const label = glyph + fit(what(r), Math.max(2, whatWidth - glyph.length))
+      // A PR marked alone says so on its row; a manual repo's header already does.
+      const mark =
+        config.manual.includes(keyOf(r)) && !config.manual.includes(r.repo) ? " (manual)" : ""
+      const label = glyph + fit(what(r), Math.max(2, whatWidth - glyph.length - mark.length)) + mark
       const key = `#${r.n}  ${label.padEnd(whatWidth)}`
       links[key] = {
         [`#${r.n}`]: urlOf(r),
@@ -230,7 +241,7 @@ export const build = (
     for (const repo of recent) {
       lines.push("", group(repo, by.get(repo)!.length, repo))
       for (const [r, glyph] of stacked(by.get(repo)!.filter(live)))
-        lines.push(line([r, glyph], state(r, config.repos)))
+        lines.push(line([r, glyph], state(r, config)))
     }
     for (const [name, set, st] of [
       ["later", later, "💤"],
@@ -251,7 +262,12 @@ export const build = (
   while (whatWidth > 8 && Math.max(...table.lines.map(width)) > MAX) table = render(--whatWidth)
 
   const ready = listed
-    .filter((r) => live(r) && config.repos.includes(r.repo) && state(r, config.repos) === "🟢")
+    .filter(
+      (r) =>
+        live(r) &&
+        (config.repos.includes(r.repo) || isManual(r, config.manual)) &&
+        state(r, config) === "🟢",
+    )
     .sort((a, b) => rank(a) - rank(b))
   const today = board.merged
     .filter((m) => !hide.includes(m.repo) && day(m.mergedAt, zone) === day(now, zone))
@@ -260,10 +276,10 @@ export const build = (
     ready.length &&
       `- 🟢 Ready on your word: ${ready.map((r) => `${link(r)} ${short(r)}`).join(" · ")}`,
     ...listed
-      .filter((r) => live(r) && etas[keyOf(r)] && state(r, config.repos) !== "🟢")
+      .filter((r) => live(r) && etas[keyOf(r)] && state(r, config) !== "🟢")
       .map(
         (r) =>
-          `- ${state(r, config.repos)} ${link(r)} ${short(r)}: about ${when(etas[keyOf(r)]!, now, zone)}`,
+          `- ${state(r, config)} ${link(r)} ${short(r)}: about ${when(etas[keyOf(r)]!, now, zone)}`,
       ),
     board.ship &&
       `- 🚀 Last ship: [${board.ship.name}](${board.ship.url}), ${when(board.ship.at, now, zone)}`,
@@ -346,6 +362,7 @@ const main = async (args: string[]) => {
   const config: Config = {
     hide: settingOr("prBoard.hide", [], setting),
     later: setting("prBoard.later"),
+    manual: settingOr("prBoard.manual", [], setting),
     never: setting("prBoard.never"),
     order: setting("prBoard.order"),
     repos: setting("prBoard.repos"),

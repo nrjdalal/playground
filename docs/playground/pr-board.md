@@ -2,7 +2,7 @@
 
 `pr-board` keeps one Inbox card, the open-PR board, up to date: a table with one row per open PR, the tasks, active first, when any are listed, then a few lean notes on what is ready, what lands when, the last ship and today's merges.
 Its defining constraint is that the card changes only when its words do: a refresh that finds the same table, tasks and notes edits nothing, so the card shows as updated in the Inbox only when something on it moved.
-The card, the repos it puts first, the repos it leaves off, the later and do-not-merge lists and the merge order come from `prBoard.*` settings, empty by default, so a machine with no card set gets the board printed and no card touched.
+The card, the repos it puts first, the repos it leaves off, the manual, later and do-not-merge lists and the merge order come from `prBoard.*` settings, empty by default, so a machine with no card set gets the board printed and no card touched.
 
 ## When to reach for it
 
@@ -19,6 +19,8 @@ A session loads it on its own while it keeps the board, and before any merge you
 Each row is one PR: its state, its number, what it does, a square for its size with its code lines, when it was last updated in your zone, and its last event, such as `review 5/5`, `tester PASS` or `pushed`.
 A stacked PR, one built on another open PR's branch, sits right under that PR, unless your merge order places it, with a tree line (`├` or `└`), a level deeper for each PR in the chain, and keeps its own state, size, time and last event.
 The states are 🟢 ready, 📝 draft, 🟠 in work, 💤 later and 🚫 do not merge.
+Each repo's header reads (manual), when its merges wait on your word, or (agentic), when they merge at their gates; `prBoard.manual` lists the manual repos, and single PRs, whose rows carry (manual).
+A manual PR that passes every gate reads 🟢 and joins the ready line, a draft included.
 A row is 🟢 only when GitHub reads its merge state as clean, or as unstable with CodeRabbit the only check not green, so one GitHub is still working out waits.
 The PRs in the merge order you set sit together in that order, each after the first under it with a tree line, as a stacked PR is, and the chain closes up as each one merges or closes.
 Each repo draws its own chain, and a PR in the merge order sits in the chain, not under the PR it is stacked on.
