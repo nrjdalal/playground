@@ -2249,22 +2249,32 @@ PY
 # MB as GB to one decimal
 gb() { awk -v m="$1" 'BEGIN { printf "%.1f", m / 1024 }'; }
 # The memory brake (issue 3353): the lanes gate reads memory only as a run starts, so a run that grows past the Mac's room goes unheard (8 Dec, 06:28 to 06:48Z: three builds took swap from 5 to 49 GB and free memory to 15%).
-# While child $1 runs, it reads free memory and swap used every RUN_SLOT_BRAKE_POLL s, and at the first look past a line (free under BRAKE_FREE %, or swap BRAKE_SWAP MB past its start) it queues one line to the holder's lead through notify.sh, logs a brake line and ends; it signals nothing, since the lead decides.
-BRAKE_FREE=20 BRAKE_SWAP=10240
+# While child $1 runs, it reads free memory and swap used every RUN_SLOT_BRAKE_POLL s, and at the first look past a line (free under BRAKE_FREE %, or, for a run that starts under it, a BRAKE_DROP point drop since the start, or free under 5% and lower than at the start, or swap BRAKE_SWAP MB past its start) it queues one line to the holder's lead through notify.sh, logs a brake line and ends; it signals nothing, since the lead decides.
+BRAKE_DROP=10 BRAKE_FREE=20 BRAKE_SWAP=10240
 mem_brake() {
-  local child=$1 command=$2 start now free lead slot=${SLOT##*/}
+  local child=$1 command=$2 start now free free0 low0 trip lead slot=${SLOT##*/}
   # the platform swap_used reads, from the free share alone, so the start adds no pressure read (clone-off's gate counts those)
-  MEM_OS=macos; [ -n "$(memstat level)" ] || MEM_OS=linux
+  MEM_OS=macos; free0=$(memstat level); [ -n "$free0" ] || { MEM_OS=linux; free0=$(proc_free); }
   start=$(swap_used)
+  # a run that starts under the free line is judged by its own drop, as the swap line judges the run's own growth (issue 4104), with a 5% floor since a start under 10% can never drop 10 points
+  low0=0; [ -n "$free0" ] && [ "$free0" -lt "$BRAKE_FREE" ] && low0=1
   while sleep "${RUN_SLOT_BRAKE_POLL:-15}" && kill -0 "$child" 2>/dev/null; do
     mem_read
     free=$FREE now=$(swap_used)
     # a start that read nothing (one empty free-share read takes macOS for Linux) takes its first reading here
     [ -n "$start" ] || start=$now
-    if { [ -n "$free" ] && [ "$free" -lt "$BRAKE_FREE" ]; } || { [ -n "$start" ] && [ -n "$now" ] && [ $((now - start)) -ge "$BRAKE_SWAP" ]; }; then
+    trip=0
+    if [ "$low0" = 1 ]; then
+      [ -n "$free" ] && [ $((free0 - free)) -ge "$BRAKE_DROP" ] && trip=1
+      [ -n "$free" ] && [ "$free" -lt 5 ] && [ "$free" -lt "$free0" ] && trip=1
+    else
+      [ -n "$free" ] && [ "$free" -lt "$BRAKE_FREE" ] && trip=1
+    fi
+    [ -n "$start" ] && [ -n "$now" ] && [ $((now - start)) -ge "$BRAKE_SWAP" ] && trip=1
+    if [ "$trip" = 1 ]; then
       lead=$(lead_of "$WHO")
       rlog brake "free=${free:--}% swap=${now:--}MB start=${start:--}MB lead=$lead"
-      NOTIFY_TO=$lead "$(checkout_root)/scripts/ops/notify.sh" mem-brake "run-slot memory brake: $WHO's run (pid $child) on ${slot:-no slot} has outgrown the Mac: free memory ${free:-unread}% (line ${BRAKE_FREE}%), swap used $([ -n "$now" ] && gb "$now" || echo unread) GB, up $([ -n "$now" ] && [ -n "$start" ] && gb $((now - start)) || echo unread) GB since the run started at $([ -n "$start" ] && gb "$start" || echo unread) GB (line $(gb "$BRAKE_SWAP") GB). The run goes on; the brake stops nothing. Command: ${command:0:120}"
+      NOTIFY_TO=$lead "$(checkout_root)/scripts/ops/notify.sh" mem-brake "run-slot memory brake: $WHO's run (pid $child) on ${slot:-no slot} has outgrown the Mac: free memory ${free:-unread}% (line $([ "$low0" = 1 ] && echo "a $BRAKE_DROP point drop from ${free0}% at the start, or free under 5%" || echo "${BRAKE_FREE}%")), swap used $([ -n "$now" ] && gb "$now" || echo unread) GB, up $([ -n "$now" ] && [ -n "$start" ] && gb $((now - start)) || echo unread) GB since the run started at $([ -n "$start" ] && gb "$start" || echo unread) GB (line $(gb "$BRAKE_SWAP") GB). The run goes on; the brake stops nothing. Command: ${command:0:120}"
       return 0
     fi
   done
@@ -2727,6 +2737,8 @@ proc_idle() {
 proc_pswpin() { local k v; while read -r k v; do [ "$k" = pswpin ] && case $v in '' | *[!0-9]*) return 1 ;; *) echo "$v"; return ;; esac; done 2>/dev/null < "$PROC/vmstat"; return 1; }
 # the swap-ins over a second, pswpin's rise between two reads
 proc_swapins() { local a b; a=$(proc_pswpin) || return; sleep 1; b=$(proc_pswpin) || return; [ "$b" -ge "$a" ] && echo $((b - a)); }
+# Linux's free share alone, MemAvailable's whole share of MemTotal in /proc/meminfo, with no PSI read (clone-off's gate counts those)
+proc_free() { local k v total= avail=; while read -r k v _; do case $k in MemTotal:) total=$v ;; MemAvailable:) avail=$v ;; esac; done 2>/dev/null < "$PROC/meminfo"; case "$total$avail" in *[!0-9]*) ;; *) [ -n "$avail" ] && [ "${total:-0}" -gt 0 ] && echo $((avail * 100 / total)) ;; esac; }
 # Linux's free share and pressure level into FREE and LEVEL: MemAvailable's whole share of MemTotal in /proc/meminfo, and PSI's /proc/pressure/memory on macOS's scale, 4 once full avg10 is 10% or more, 2 once some avg10 is, else 1 (spawn.sh's pressure_level, whose 10% lines are estimated)
 proc_mem() {
   local k v total= avail= some= full=
