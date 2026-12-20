@@ -15,8 +15,8 @@ import { proxyDown } from "../../../../../api/hono/src/lib/dev/proxy"
 import {
   agentBrowserConfig,
   browserCheck,
-  chromeDir,
   certificateCheck,
+  chromeDir,
   dataCheck,
   herdrCheck,
   jobChecks,
@@ -463,26 +463,25 @@ describe("browserCheck", () => {
     })
   })
 
-  test("a Chrome that is missing or does not run, is MISSING with its install", () => {
+  test("a Chrome that is missing, or that does not run, is MISSING with its install", () => {
     mkdirSync(join(chrome, ".."), { recursive: true })
     mkdirSync(join(config, ".."), { recursive: true })
     writeFileSync(config, JSON.stringify({ args: "--no-sandbox", executablePath: chrome }))
     expect(browserCheck(home, () => true, runs).detail).toBe(`fix: ${installChromium} (${why})`)
-    writeFileSync(chrome, "#!/bin/sh\necho 'Google Chrome for Testing 159.0.8154.112'\n")
-    chmodSync(chrome, 0o755)
     writeFileSync(chrome, "#!/bin/sh\nexit 1\n")
+    chmodSync(chrome, 0o755)
     expect(browserCheck(home, () => true, runs).detail).toBe(`fix: ${installChromium} (${why})`)
   })
 
   test("a config that keeps the sandbox, or names another browser, is MISSING with the config to write", () => {
-    writeFileSync(chrome, "#!/bin/sh\necho 'Google Chrome for Testing 159.0.8154.6'\n")
+    writeFileSync(chrome, "#!/bin/sh\necho 'Google Chrome for Testing 159.0.8154.112'\n")
     writeFileSync(config, JSON.stringify({ executablePath: chrome }))
     expect(browserCheck(home, () => true, runs).detail).toBe(`fix: ${writeConfig} (${why})`)
     writeFileSync(config, JSON.stringify({ args: "--no-sandbox", executablePath: "/usr/bin/x" }))
     expect(browserCheck(home, () => true, runs).detail).toBe(`fix: ${writeConfig} (${why})`)
   })
 
-  test("the pinned Chromium, run from agent-browser's config without the sandbox, reads ok", () => {
+  test("the pinned Chrome for Testing, run from agent-browser's config without the sandbox, reads ok", () => {
     writeFileSync(
       config,
       JSON.stringify({ args: "--mute-audio,--no-sandbox", executablePath: chrome }),
