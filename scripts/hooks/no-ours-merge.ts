@@ -140,6 +140,13 @@ const SWITCHES = ["LEFTHOOK", "LEFTHOOK_BIN", "LEFTHOOK_CONFIG", "LEFTHOOK_EXCLU
 // The subcommands whose hooks a switch can skip
 const HOOKED = new Set(["commit", "merge", "pull", "push"])
 const WITHOUT = "Run the same git call without the variable, so git runs its hooks."
+// The switch a line holds when only a mode that exports every variable it sets may set one
+const MODE = "a mode that exports every variable the line sets"
+// The fix for a call run with a switch, naming the mode when the mode alone may set it
+const without = (skip?: string) =>
+  skip === MODE
+    ? "Run the same git call without the variable, and without turning that mode on, so git runs its hooks."
+    : WITHOUT
 
 // What the hooks-off exception reads beside the call: the command visited, whether its program is git itself, the line's one command (none when it holds more), the line, the call's own assignments (GIT_DIR=x git commit -n), the clock, the Inbox reader and its budget, and the setters seen earlier on the line.
 type Context = {
@@ -328,17 +335,18 @@ function aliasDefined(args: Word[], git = true): Word | undefined {
   }
 }
 
+// How a git call is read: cluster, a short option holding n beside an unread subcommand; git, the program is surely git; skip, the switch it runs with
+type GitFlags = { cluster?: boolean; git?: boolean; skip?: string }
+
 // A factory session's git call that defines an alias on its own line is refused, whatever it runs, once the reading below finds nothing more precise; git (the program is surely git) counts an unread -c value, and cluster a short option holding n beside an unread subcommand, both of which a git nested in another program's words (grep git -c "$f") leaves out
 async function judgeGit(
   args: Word[],
   env: Env,
   depth: number,
   ctx: Context,
-  git = true,
-  cluster = true,
-  skip?: string,
+  { cluster = true, git = true, skip }: GitFlags = {},
 ): Promise<string | undefined> {
-  const found = await readGit(args, env, depth, ctx, cluster, skip)
+  const found = await readGit(args, env, depth, ctx, { cluster, skip })
   if (found) return found
   const alias = aliasDefined(args, git)
   if (alias)
@@ -350,14 +358,13 @@ async function readGit(
   env: Env,
   depth: number,
   ctx: Context,
-  cluster: boolean,
-  skip?: string,
+  { cluster = true, skip }: GitFlags,
 ): Promise<string | undefined> {
   const { aliases, rest, sub } = gitCommand(args)
   if (!sub) return
   if (marked(sub.value)) {
     if (skip)
-      return `no-ours-merge hook refuses this git call: it cannot read which git command runs (${visible(sub.value)}) with ${skip} in its environment, which can skip a commit's or a push's hooks. ${WITHOUT}`
+      return `no-ours-merge hook refuses this git call: it cannot read which git command runs (${visible(sub.value)}) with ${skip} in its environment, which can skip a commit's or a push's hooks. ${without(skip)}`
     if (rest.some((a) => a.value === "ours"))
       return `no-ours-merge hook refuses this git call: it cannot read which git command runs (${visible(sub.value)}) beside ours. ${INSTEAD}`
     const off = rest.find(
@@ -395,18 +402,12 @@ async function readGit(
       unknown: undefined,
       value,
     }))
-    return judgeGit(
-      [...args.slice(0, args.indexOf(sub)), ...own, ...rest],
-      env,
-      depth + 1,
-      ctx,
-      true,
-      true,
+    return judgeGit([...args.slice(0, args.indexOf(sub)), ...own, ...rest], env, depth + 1, ctx, {
       skip,
-    )
+    })
   }
   if (sub.value === "config") return hooksPathSave(rest, ctx.line)
-  const switched = `no-ours-merge hook refuses git ${sub.value} with ${skip} in its environment, which can skip its hooks. ${WITHOUT}`
+  const switched = `no-ours-merge hook refuses git ${sub.value} with ${skip} in its environment, which can skip its hooks. ${without(skip)}`
   if (!VERIFIED.has(sub.value)) return skip && HOOKED.has(sub.value) ? switched : undefined
   // a -h or --help lets no refused call through, since the walk may read a word as help that git takes as an option's value
   const { off, unread } = walk(sub.value, rest)
@@ -415,7 +416,7 @@ async function readGit(
   if (off && sub.value === "commit" && depth === 0) {
     const problem = await excepted(args, env, ctx)
     if (problem === undefined) return
-    return `no-ours-merge hook refuses git commit ${off}, which turns its hooks off, and no exception of the owner's passes it here: ${problem}. ${AGAIN}${skip ? ` It also runs with ${skip} in its environment. ${WITHOUT}` : ""} ${EXCEPTION(exceptionPath(env.process, ctx.now))}`
+    return `no-ours-merge hook refuses git commit ${off}, which turns its hooks off, and no exception of the owner's passes it here: ${problem}. ${AGAIN}${skip ? ` It also runs with ${skip} in its environment. ${without(skip)}` : ""} ${EXCEPTION(exceptionPath(env.process, ctx.now))}`
   }
   // a commit with its hooks off keeps the exception's reason above; a switch is refused on every other hooked call
   if (skip) return switched
@@ -476,13 +477,13 @@ const visitor =
       word && `a variable whose name it cannot read (${visible(word.source ?? word.value)})`
     const skip =
       switchIn(local) ?? switchIn(env.vars) ?? base.seen.named ?? unread(base.seen.unread)
-    if (name === "git") return judgeGit(args, env, depth, { ...ctx, git: true }, true, true, skip)
+    if (name === "git") return judgeGit(args, env, depth, { ...ctx, git: true }, { skip })
     if (
       first &&
       (first.unknown || marked(first.value)) &&
       (verified(args) || aliasDefined(args, false))
     )
-      return judgeGit(args, env, depth, ctx, false, true, skip)
+      return judgeGit(args, env, depth, ctx, { git: false, skip })
     if (PRINTERS.has(name)) return
     const nested = args.findIndex(
       (a, j) =>
@@ -504,22 +505,18 @@ const visitor =
         : before.find(
             (a, j) => marked(a.value) && before.slice(0, j).some((w) => program(w.value) === "env"),
           )
-    return judgeGit(
-      args.slice(nested + 1),
-      env,
-      depth,
-      ctx,
-      false,
-      false,
-      skip ?? assigned ?? unread(hidden),
-    )
+    return judgeGit(args.slice(nested + 1), env, depth, ctx, {
+      cluster: false,
+      git: false,
+      skip: skip ?? assigned ?? unread(hidden),
+    })
   }
 
 const BARE = (command: string) => command.replace(/[\\'"]/g, "")
 // A line that names a hooked verb, which a word the hook cannot read may run as git
-const HOOKED_LINE = /\b(?:commit|merge|pull|push)\b/
+const HOOKED_LINE = new RegExp(`\\b(?:${[...HOOKED].join("|")})\\b`)
 // A line that names git and a hooked verb, which a script the hook cannot read may run under a mode that exports every variable
-const GIT_LINE = /\bgit\b[\s\S]*\b(?:commit|merge|pull|push)\b/
+const GIT_LINE = new RegExp(`\\bgit\\b[\\s\\S]*${HOOKED_LINE.source}`)
 // The names that take the mode's letter as an option: set and every shell the reader follows
 const SHELL_WORDS = ["set", ...SHELLS].join("|")
 // The option words after such a name, up to a shell's -c cluster or set's positionals (--), each word inside its own command
@@ -536,8 +533,7 @@ const ALLEXPORT = [
 // Under such a mode any builtin may set a switch, its name built from parts too, so every hooked git call on the line counts as run with one: the switch the line names, else the mode itself
 const exported = (bare: string): string | undefined =>
   ALLEXPORT.some((mode) => mode.test(bare))
-    ? (SWITCHES.find((key) => new RegExp(`(?<!\\w)${key}(?!\\w)`).test(bare)) ??
-      "a mode that exports every variable the line sets")
+    ? (SWITCHES.find((key) => new RegExp(`(?<!\\w)${key}(?!\\w)`).test(bare)) ?? MODE)
     : undefined
 
 // The cheap first look: ours, veri (--no-verify and its abbreviations), a short option holding n, a brace list or sequence, alias, hookspath, a section rename, a -c or --config-env named anywhere, a hook manager switch, quotes gone so o'u'rs still counts; $'...' can spell any word, so it always counts, and so does a $ or backtick anywhere on a line that names a hooked verb, since it can set a switch.
@@ -546,7 +542,7 @@ const candidate = (command: string): boolean =>
   /ours|veri|alias|config-env|hookspath|--ren|rename-section|lefthook|(?:^|\s)-c\s|(?:^|[\s{,])-[^\s-]*n|\{[^}]*(?:,|\.\.)/i.test(
     BARE(command),
   ) ||
-  (/[$`]/.test(command) && /\b(?:commit|merge|pull|push)\b/.test(command))
+  (/[$`]/.test(command) && HOOKED_LINE.test(command))
 
 // A call that reads as a merge or pull with ours, a merge, pull or commit with its hooks off, a hooked verb beside a hook manager switch, a git call that defines an alias, or a git config call naming core.hooksPath, which the hook refuses when it cannot read it
 const mergeCall = (command: string): boolean => {
@@ -556,7 +552,7 @@ const mergeCall = (command: string): boolean => {
   if (/\bconfig\b/.test(bare) && /hookspath|--ren|rename-section/i.test(bare)) return true
   if (/\b(?:merge|pull)\b/.test(bare) && /ours/.test(bare)) return true
   if (/\b(?:commit|merge|pull)\b/.test(bare) && /--no-veri/.test(bare)) return true
-  if (/\b(?:commit|merge|pull|push)\b/.test(bare) && /lefthook/i.test(bare)) return true
+  if (HOOKED_LINE.test(bare) && /lefthook/i.test(bare)) return true
   return /\bcommit\b/.test(bare) && /(?:^|[\s{,])-[^\s-]*n/.test(bare)
 }
 
@@ -600,7 +596,7 @@ async function inspect(
     true,
   )
   if (verdict || !seen.named || !GIT_LINE.test(BARE(command))) return verdict
-  return `no-ours-merge hook refuses this call: the line sets ${seen.named} and names a git commit, merge, pull or push it may run with that variable in its environment through a command it cannot read. ${WITHOUT}`
+  return `no-ours-merge hook refuses this call: the line sets ${seen.named} and names a git commit, merge, pull or push it may run with that variable in its environment through a command it cannot read. ${without(seen.named)}`
 }
 
 // Fails closed only on a call that reads as a merge with ours, a git call with its hooks off, one that defines an alias or a git config call naming core.hooksPath: an error on any other call lets it run, so a parser bug cannot block every Bash command.
