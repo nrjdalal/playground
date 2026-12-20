@@ -206,8 +206,39 @@ describe("serveModelIcon", () => {
   })
 })
 
-// models.dev has no logo for RedHatAI, which serves the local Qwen4, so it takes alibaba's, where models.dev lists Qwen.
+// Ornith's models are listed on models.dev under DeepReinforce, the team that makes them, whose logo there is models.dev's placeholder for now: the owner takes it, drawn as the other makers' logos are (PG-2662).
 describe("a maker models.dev lists under another id", () => {
+  test("Ornith takes deepreinforce's models.dev logo as it is, its placeholder included, and never its Hugging Face avatar", async () => {
+    expect(MODELS_DEV_IDS["ornith-ai"]).toBe("deepreinforce")
+    const { asked, fetch } = stub()
+    const icon = await iconFor("ornith-ai", { dir: scratch(), fetch })
+    expect(icon).toEqual({ bytes: new TextEncoder().encode(FALLBACK), type: "image/svg+xml" })
+    expect(asked).toEqual(["https://models.dev/logos/deepreinforce.svg"])
+  })
+
+  test("it is cached under that id, so an avatar cached for ornith-ai before is never served again", async () => {
+    const dir = scratch()
+    writeFileSync(join(dir, "ornith-ai.webp"), PNG)
+    const { fetch } = stub({
+      "https://models.dev/logos/deepreinforce.svg": () => new Response(LOGO),
+    })
+    expect((await iconFor("ornith-ai", { dir, fetch }))?.type).toBe("image/svg+xml")
+    expect(readdirSync(dir).sort()).toEqual(["deepreinforce.svg", "ornith-ai.webp"])
+    expect(await iconFor("ornith-ai", { dir, fetch: offline })).toEqual({
+      bytes: new TextEncoder().encode(LOGO),
+      type: "image/svg+xml",
+    })
+  })
+
+  test("offline, with nothing cached, gives no icon and caches nothing", async () => {
+    const dir = scratch()
+    expect(await iconFor("ornith-ai", { dir, fetch: offline })).toBeNull()
+    expect(readdirSync(dir)).toEqual([])
+  })
+})
+
+// models.dev has no logo for RedHatAI, which serves the local Qwen4, so it takes alibaba's, where models.dev lists Qwen.
+describe("a maker models.dev has no logo for", () => {
   test("RedHatAI takes alibaba's models.dev logo as it is, and never its Hugging Face avatar", async () => {
     expect(MODELS_DEV_IDS["RedHatAI"]).toBe("alibaba")
     const { asked, fetch } = stub()
