@@ -44,6 +44,7 @@
     "ops:ext-sync": "bun packages/scripts/src/ops-ext-sync/cli.ts",
     "ops:flow": "bun packages/scripts/src/ops-flow/cli.ts",
     "ops:herdr": "bun --no-env-file packages/scripts/src/ops-herdr/cli.ts",
+    "ops:mac-tunnel": "bun packages/scripts/src/ops-mac-tunnel/cli.ts",
     "ops:machine": "bun packages/scripts/src/ops-machine/cli.ts",
     "ops:outbox": "bun packages/scripts/src/ops-outbox/drain.ts",
     "ops:restore": "bun packages/scripts/src/ops-restore/cli.ts",
