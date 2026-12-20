@@ -43,7 +43,7 @@ const sized = (maxSessions: number, machine = HERE, port = 8000) => ({
   machines: {
     [machine]: {
       servers: {
-        "ornith-1.5-35b-a3b-nvfp4": {
+        "qwen4-35b-a3b-nvfp4": {
           busyAt: null,
           container: "local-vllm",
           maxSessions,

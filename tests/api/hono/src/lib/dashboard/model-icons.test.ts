@@ -45,24 +45,24 @@ describe("makersOf", () => {
   test("each backend's maker, then the Hugging Face org of each local model's repo id; a bare id has none", () => {
     expect(
       makersOf([
-        { id: "ornith-ai/Ornith-1.5-122B-NVFP4" },
+        { id: "RedHatAI/Qwen4-35B-A3B-NVFP4" },
         { id: "RecursiveSI/Thing-7B" },
-        { id: "ornith-1.5-122b-nvfp4" },
+        { id: "qwen4-35b-a3b-nvfp4-redhat" },
       ]),
-    ).toEqual(new Set(["anthropic", "zai", "ornith-ai", "RecursiveSI"]))
+    ).toEqual(new Set(["anthropic", "zai", "RedHatAI", "RecursiveSI"]))
     expect(makersOf([])).toEqual(new Set(["anthropic", "zai"]))
   })
 
   test("the local models PLAYGROUND_LOCAL_MODELS names, as the route reads them through orgOf, give each org/repo id's org", () => {
     const { local } = orgOf({
-      PLAYGROUND_LOCAL_MODELS: "M=ornith-ai/Ornith-1.5-122B-NVFP4,K=ornith-1.5-35b-a3b-nvfp4",
+      PLAYGROUND_LOCAL_MODELS: "M=RedHatAI/Qwen4-35B-A3B-NVFP4,K=qwen4-35b-a3b-nvfp4",
     })
-    expect(makersOf(local.models)).toEqual(new Set(["anthropic", "zai", "ornith-ai"]))
+    expect(makersOf(local.models)).toEqual(new Set(["anthropic", "zai", "RedHatAI"]))
     expect(makersOf(orgOf({}).local.models)).toEqual(new Set(["anthropic", "zai"]))
   })
 
   test("a maker is a plain name, never a path or a URL", () => {
-    for (const ok of ["anthropic", "ornith-ai", "RecursiveSI", "a.b_c"])
+    for (const ok of ["anthropic", "RedHatAI", "RecursiveSI", "a.b_c"])
       expect(isMaker(ok)).toBe(true)
     for (const bad of ["", "../x", "a/b", "-x", "x?y", "a b", "x".repeat(97)])
       expect(isMaker(bad)).toBe(false)
@@ -206,25 +206,25 @@ describe("serveModelIcon", () => {
   })
 })
 
-// Ornith's models are listed on models.dev under DeepReinforce, the team that makes them, whose logo there is models.dev's placeholder for now: the owner takes it, drawn as the other makers' logos are (PG-2662).
+// models.dev has no logo for RedHatAI, which serves the local Qwen4, so it takes alibaba's, where models.dev lists Qwen.
 describe("a maker models.dev lists under another id", () => {
-  test("Ornith takes deepreinforce's models.dev logo as it is, its placeholder included, and never its Hugging Face avatar", async () => {
-    expect(MODELS_DEV_IDS["ornith-ai"]).toBe("deepreinforce")
+  test("RedHatAI takes alibaba's models.dev logo as it is, and never its Hugging Face avatar", async () => {
+    expect(MODELS_DEV_IDS["RedHatAI"]).toBe("alibaba")
     const { asked, fetch } = stub()
-    const icon = await iconFor("ornith-ai", { dir: scratch(), fetch })
+    const icon = await iconFor("RedHatAI", { dir: scratch(), fetch })
     expect(icon).toEqual({ bytes: new TextEncoder().encode(FALLBACK), type: "image/svg+xml" })
-    expect(asked).toEqual(["https://models.dev/logos/deepreinforce.svg"])
+    expect(asked).toEqual(["https://models.dev/logos/alibaba.svg"])
   })
 
-  test("it is cached under that id, so an avatar cached for ornith-ai before is never served again", async () => {
+  test("it is cached under that id, so an avatar cached for RedHatAI before is never served again", async () => {
     const dir = scratch()
-    writeFileSync(join(dir, "ornith-ai.webp"), PNG)
+    writeFileSync(join(dir, "RedHatAI.webp"), PNG)
     const { fetch } = stub({
-      "https://models.dev/logos/deepreinforce.svg": () => new Response(LOGO),
+      "https://models.dev/logos/alibaba.svg": () => new Response(LOGO),
     })
-    expect((await iconFor("ornith-ai", { dir, fetch }))?.type).toBe("image/svg+xml")
-    expect(readdirSync(dir).sort()).toEqual(["deepreinforce.svg", "ornith-ai.webp"])
-    expect(await iconFor("ornith-ai", { dir, fetch: offline })).toEqual({
+    expect((await iconFor("RedHatAI", { dir, fetch }))?.type).toBe("image/svg+xml")
+    expect(readdirSync(dir).sort()).toEqual(["RedHatAI.webp", "alibaba.svg"])
+    expect(await iconFor("RedHatAI", { dir, fetch: offline })).toEqual({
       bytes: new TextEncoder().encode(LOGO),
       type: "image/svg+xml",
     })
@@ -232,7 +232,7 @@ describe("a maker models.dev lists under another id", () => {
 
   test("offline, with nothing cached, gives no icon and caches nothing", async () => {
     const dir = scratch()
-    expect(await iconFor("ornith-ai", { dir, fetch: offline })).toBeNull()
+    expect(await iconFor("RedHatAI", { dir, fetch: offline })).toBeNull()
     expect(readdirSync(dir)).toEqual([])
   })
 })

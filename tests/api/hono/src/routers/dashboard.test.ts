@@ -1213,7 +1213,7 @@ describe("the setting route", () => {
       { assistant: true, name: "errands", sessionId: "s-a" },
       { hosted: true, name: SDK_PROBE, sessionId: "s-h" },
     ])
-    const setting = { local: "ornith-1.5-122b-nvfp4" }
+    const setting = { local: "qwen4-35b-a3b-nvfp4-redhat" }
     for (const sessionId of ["s-d", "s-a"]) {
       const refused = await changeSetting(
         { sessionId, setting },
