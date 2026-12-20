@@ -99,6 +99,7 @@ type PrJson = {
   comments?: { author?: { login?: string }; body: string }[]
   mergeCommit?: { oid?: string } | null
   state?: string
+  url?: string
 }
 
 // A JSON parse that returns undefined on bad input, so a source treats a read it cannot trust as unreadable.
@@ -113,18 +114,24 @@ const safeParse = (json: string): unknown => {
 // A dump's path from `~/`: a home path, never a packages/db migration, so a schema PR's migration .sql never clears as its dump.
 const DUMP_RE = /~\/[\w./-]+\.(?:sql|dump)\b/
 
-// A shape review, a comment whose first line names it in any case (db-migration's step 0), counted only from the PR's own author, the account every session posts as, since anyone can comment on a public repo's PR.
+// A shape review, a comment whose first line names it in any case (db-migration's step 0), counted only from the PR's own author or a reviewer login of its repo, since anyone can comment on a public repo's PR.
 const SHAPE_RE = /shape review/i
 
 // A PR's JSON from `gh pr view --json author,body,comments,mergeCommit,state`, parsed into what it holds: null when the JSON is not that shape, so the step fails closed on a read it cannot trust.
-export const prSource = (json: string): SchemaSource | null => {
+export const prSource = (
+  json: string,
+  loginsOf: (repo: string) => string[] = () => [],
+): SchemaSource | null => {
   const read = safeParse(json) as PrJson | undefined
   const author = read?.author?.login
   if (!read || typeof read.state !== "string" || !Array.isArray(read.comments) || !author)
     return null
+  const repo = /github\.com\/([^/]+\/[^/]+)\/pull\//.exec(String(read.url))?.[1]
+  const trusted = [author, ...(repo ? loginsOf(repo) : [])].map((login) => login.toLowerCase())
   const shapeReview = read.comments.some(
     (comment) =>
-      comment.author?.login === author && SHAPE_RE.test(String(comment.body).split("\n")[0]!),
+      trusted.includes(String(comment.author?.login).toLowerCase()) &&
+      SHAPE_RE.test(String(comment.body).split("\n")[0]!),
   )
   const dumpPath = DUMP_RE.exec(String(read.body))?.[0]
   const mergeSha = read.mergeCommit?.oid
@@ -308,6 +315,7 @@ if (import.meta.main) {
   const { dirname, join } = await import("node:path")
   const { mkdirSync } = await import("node:fs")
   const { dataDir } = await import("../../../env/src/data-dir")
+  const { readReviewers } = await import("../../../settings/src/reviewers")
   const { dashboardCheckout } = await import("../playground/probe")
   const { setting } = await import("../playground/yard")
   const { positionals, values } = parseArgs({
@@ -419,11 +427,11 @@ if (import.meta.main) {
       const pr = /^PR#(\d+)$/.exec(value)
       if (pr) {
         const ran = Bun.spawnSync(
-          ["gh", "pr", "view", pr[1]!, "--json", "author,body,comments,mergeCommit,state"],
+          ["gh", "pr", "view", pr[1]!, "--json", "author,body,comments,mergeCommit,state,url"],
           { cwd: repo, stderr: "pipe", stdout: "pipe" },
         )
         if (ran.exitCode !== 0) return null
-        return prSource(ran.stdout.toString())
+        return prSource(ran.stdout.toString(), (name) => readReviewers(dataDir(), name))
       }
       // the decision's status comes through the Inbox reader the live dashboard checkout runs; no checkout, no read, so the step fails closed
       if (!live) return null

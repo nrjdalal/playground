@@ -378,6 +378,7 @@ export const GATE_CODE = [
   "packages/config/src/verdicts.ts",
   "packages/scripts/src/new-user-gate/paths.ts",
   "packages/scripts/src/pr-merge",
+  "packages/settings/src/reviewers.ts",
 ]
 
 // Pure: the code gate, which passes only when the checkout pr:merge runs from holds canary's own gate code, uncommitted edits included; its ✗ names merge-on-ready only where it runs (way.trainRuns), else the commands for pr:merge from a detached worktree on origin/canary.

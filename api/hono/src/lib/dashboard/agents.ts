@@ -427,7 +427,7 @@ const CI_STATES: Record<string, CiState> = {
 
 export const ciOf = (rollup: string): CiState => CI_STATES[rollup] ?? "none"
 
-// The Dashboard reads the gate's markers (packages/config/src/verdicts.ts) rather than its own regexes, so both readers answer a thread the same way: a marker counts only from the account that posts the gates (the repo's owner, whom pr:merge trusts), and a score off a comment's first line is nobody's verdict.
+// The Dashboard reads the gate's markers (packages/config/src/verdicts.ts) rather than its own regexes, so both readers answer a thread the same way: a marker counts only from the account that posts the gates (the repo's owner or a reviewer login, whom pr:merge trusts), and a score off a comment's first line is nobody's verdict.
 const verdicts = (bodies: string[]) => bodies.flatMap((b) => verdictsOf(b))
 const reviews = (bodies: string[]) => verdicts(bodies).filter((v) => v.gate === "review")
 
