@@ -33,7 +33,7 @@ With `prBoard.card` empty, make the card once, as the session that will keep the
 
 ## The board rules
 
-A **trusted login** is the gh account's own, and, on a repo `github.reviewerRepos` lists, each login in `github.reviewers` (both `playground settings` keys, `[]` by default).
+A **trusted login** is the gh account's own, and, on a repo the gh account owns or `github.reviewerRepos` lists, each login in `github.reviewers` (both `playground settings` keys, `[]` by default).
 
 `render.ts` and its test, `tests/extensions/core/skills/pr-board/scripts/render.test.ts`, hold these rules; a change to one changes both.
 
