@@ -60,7 +60,9 @@ Set `PLAYGROUND_TUNNEL_HOST` in the Dashboard's `.env` alone, the name the Dashb
 It is off by default: turn it on with the `jobs.opsMacTunnel` setting, `{"enabled": true}` ([above](#turn-a-job-on)).
 On the other machine, `curl -s 127.0.0.1:14000/api/health` answers while the tunnel is up.
 The job reads which ports the live Dashboard is on from portless's route file and starts ssh again when they move.
-After a drop, such as the other machine going to sleep, it starts ssh again within 2 seconds, waiting up to 30 seconds between tries while it keeps failing.
+After a drop it starts ssh again after a wait of 2 seconds that doubles up to 30 seconds while it keeps failing, and goes back to 2 seconds once a link has held a minute.
+When the link goes silent instead, as when the other machine sleeps, ssh takes up to 45 seconds to notice before it ends.
+It also ends ssh when the Dashboard's `.env` loses the name, and starts none until the name is set again.
 The Dashboard's Scripts list shows it as Reverse tunnel: running while its line reads `up:` with both ports open there, and failing with a `down:` line that says why otherwise.
 
 ## Carry messages to another machine
