@@ -8,7 +8,7 @@ import {
 } from "../../../../../../api/hono/src/lib/dashboard/local-model"
 import { makersOf } from "../../../../../../api/hono/src/lib/dashboard/model-icons"
 
-// vLLM's answer for the one model it serves as local, its root the repo the weights came from (measured on this machine's server, 2026-11-17).
+// vLLM's answer for the one model it serves as local, its root the repo the weights came from (the shape measured on this machine's server, 2026-11-17).
 const VLLM = {
   data: [{ id: "local", object: "model", owned_by: "vllm", root: "RedHatAI/Qwen4-35B-A3B-NVFP4" }],
   object: "list",
