@@ -1,10 +1,11 @@
 import { afterAll, describe, expect, test } from "bun:test"
-import { mkdtempSync, readFileSync, rmSync } from "node:fs"
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
 import {
   configOf,
+  dashboardEnvText,
   keep,
   nextWait,
   portsOf,
@@ -40,6 +41,37 @@ describe("ops-mac-tunnel: config", () => {
     const env = { PLAYGROUND_TUNNEL_HOST: "shell.example", PLAYGROUND_TUNNEL_TARGET: "you@b" }
     expect(configOf("", env)).toEqual({ api: 14000, host: undefined, target: "you@b", web: 13000 })
     expect(configOf("PLAYGROUND_TUNNEL_HOST=far.localhost", env).host).toBe("far.localhost")
+  })
+})
+
+describe("ops-mac-tunnel: the Dashboard's .env", () => {
+  const checkoutWith = (name: string, env: string) => {
+    const dir = join(scratch, name)
+    mkdirSync(dir)
+    writeFileSync(join(dir, ".env"), env)
+    return dir
+  }
+
+  test("reads the Dashboard checkout's .env", async () => {
+    const dashboard = checkoutWith("dashboard", "PLAYGROUND_TUNNEL_HOST=far.localhost\n")
+    expect(await dashboardEnvText("/repo", () => dashboard)).toContain("far.localhost")
+  })
+
+  test("finds no checkout or throws: no text, so the job's own .env names no tunnel and no ssh starts", async () => {
+    const own = checkoutWith("own", "PLAYGROUND_TUNNEL_HOST=own.localhost\n")
+    for (const lookup of [
+      () => null,
+      () => {
+        throw new Error("git failed")
+      },
+    ]) {
+      const text = await dashboardEnvText(own, lookup)
+      expect(text).toBe("")
+      const job = run({ config: async () => configOf(text, {}) })
+      await until(() => job.result().startsWith("down: set PLAYGROUND_TUNNEL_HOST"))
+      expect(job.ssh.starts).toEqual([])
+      await job.end()
+    }
   })
 })
 

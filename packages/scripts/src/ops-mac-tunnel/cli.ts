@@ -2,11 +2,10 @@ import { constants } from "node:os"
 import { join } from "node:path"
 
 import { portlessDir } from "../../../../api/hono/src/lib/dev/proxy"
-import { peerEnvText } from "../local-model/live"
-import { engineData } from "../ops-job/job"
+import { engineData, REPO } from "../ops-job/job"
 import { beat } from "../ops-tick/tick"
-import { liveBranch } from "../playground/probe"
-import { configOf, JOB, keep, portsOf } from "./tunnel"
+import { dashboardCheckout, liveBranch } from "../playground/probe"
+import { configOf, dashboardEnvText, JOB, keep, portsOf } from "./tunnel"
 
 const data = engineData(JOB)
 
@@ -19,7 +18,7 @@ for (const name of ["SIGHUP", "SIGINT", "SIGTERM"] as const)
   })
 const startedAt = new Date()
 await keep({
-  config: async () => configOf(await peerEnvText(), process.env),
+  config: async () => configOf(await dashboardEnvText(REPO, dashboardCheckout), process.env),
   data,
   routes: async () =>
     portsOf(

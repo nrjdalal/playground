@@ -12,6 +12,21 @@ export const JOB = "ops-mac-tunnel"
 export type Config = Org["tunnel"]
 export type Ports = { api: number; web: number }
 
+// The Dashboard checkout's .env text alone, and none when no checkout is found or the lookup throws, so the job's own .env never names the tunnel.
+export const dashboardEnvText = async (
+  repo: string,
+  dashboard: (repo: string) => string | null,
+): Promise<string> => {
+  let checkout: string | null = null
+  try {
+    checkout = dashboard(repo)
+  } catch {}
+  if (!checkout) return ""
+  return Bun.file(join(checkout, ".env"))
+    .text()
+    .catch(() => "")
+}
+
 // Pure: the tunnel's config from the live Dashboard checkout's .env text, under this process's own env but for the name: the Dashboard closes its passwordless sign-in from its .env, so a name from anywhere else would open the tunnel while that sign-in is open.
 export const configOf = (dashboardEnv: string, env: Record<string, string | undefined>): Config => {
   const file = parseEnv(dashboardEnv)
