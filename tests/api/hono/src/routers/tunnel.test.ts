@@ -139,6 +139,12 @@ describe("passwordless sign-in while a tunnel is set", () => {
     expect(signedIn).toEqual([])
   })
 
+  test("makes no first owner either", async () => {
+    const { call, signedIn } = onboard([])
+    for (const path of ["/sign-in", "/finish"]) expect((await call(path)).status).toBe(403)
+    expect(signedIn).toEqual([])
+  })
+
   test("is as before with no tunnel set", async () => {
     org.tunnel.host = undefined
     const { call, signedIn } = onboard(["owner-1"])

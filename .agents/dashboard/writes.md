@@ -33,7 +33,7 @@
   `POST /api/v1/tunnel/send-link`, the signed-out pane's Send me a sign-in link, takes no session and at most one a minute: it opens a new link in the default browser of the machine that asked, over `ssh <tunnel.target> open` for the tunnel's origin, else on this machine, so only someone at that screen gets it.
   Every local account can read a process's arguments, so the link is never one: the browser opens a mode 600 file, in a new folder of its own, that sends it on and is removed 30 seconds later, sent to the far machine on ssh's stdin.
   A program running as the owner's own user there could still read that file, as it could the browser's own data.
-  `bun run tunnel:link` prints one for agents.
+  `bun run tunnel:link` prints a link for this machine's browser when the opener cannot open one.
 - ALWAYS: Test a dashboard write on a fixture stack, where it lands in the fixture's scratch copy.
   Only a test that must reach a real session uses a live-reads stack (`PLAYGROUND_LIVE_READS=true` in the worktree's `.env`), never for a screenshot, and against a throwaway session, never a real one:
   spawn a probe named `probe-<what>` (spawn.sh takes it as a probe's name, and the `-2` one below as well) as a column beside its spawner (playbook's SPAWN.md,

@@ -86,6 +86,7 @@ Write a compaction's summary as a handoff to the session that carries on under y
 ## Logging in (agents)
 
 Sign in as `LocalAgent` by the `dev` skill's Agent login, which holds the curl: local-only (`NODE_ENV=local`), gated on `AGENT_SIGNIN_ENABLED=true` in `.env`, which is off by default, and a trusted `Origin` header.
+It is off while `PLAYGROUND_TUNNEL_HOST` is set.
 On a worktree's stack the dashboard then shows the fixture's made-up sessions under its Test data badge, never the live ones (the dashboard section's source rule).
 
 ## Skills

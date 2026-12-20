@@ -131,7 +131,7 @@ export const signIn = async ({ api, web }: Target): Promise<{ cookie: string; re
       cookie: "",
       result: fail(
         "signin",
-        "agent sign-in is off on that stack: it needs NODE_ENV=local and AGENT_SIGNIN_ENABLED=true",
+        "agent sign-in is off on that stack: it needs NODE_ENV=local and AGENT_SIGNIN_ENABLED=true, with no PLAYGROUND_TUNNEL_HOST set",
       ),
     }
   }

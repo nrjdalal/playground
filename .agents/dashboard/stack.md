@@ -98,7 +98,7 @@
 - ALWAYS: Keep it on loopback: the API binds `HONO_HOSTNAME` (127.0.0.1), `next dev` and the live dashboard's built next server (`HOSTNAME=127.0.0.1` in `web/next`'s `serve:app`) bind 127.0.0.1, and the dashboard is never deployed, since it reads every session's transcript.
   The hosted build is the one exception, since the owner chose Yard to be Playground deployed as a server: under `PLAYGROUND_HOSTED=1` it deploys, mounting only sign-in, health and Yard's routes (the hosted rule below).
   The owner reads this Mac's dashboard from the hosted Yard through the relay (the relay rule below), which this Mac dials out to, so nothing here listens off loopback and the hosted side keeps nothing a Mac answers.
-  A reverse ssh tunnel is the one way another machine reaches it: the tunnel ends on this machine's loopback, so nothing listens off loopback, and `PLAYGROUND_TUNNEL_HOST` names the hostname it serves there, whose `https` origin is trusted.
+  A reverse ssh tunnel is the one way another machine opens it directly: the tunnel ends on this machine's loopback, so nothing listens off loopback, and `PLAYGROUND_TUNNEL_HOST` names the hostname it serves there, whose `https` origin is trusted.
   While it is set the owner signs in by a one-time link alone, since a process on the far machine can forge any header the passwordless sign-in could check (writes.md).
 - ALWAYS: Keep the hosted build to its allowlist, decided once at boot: `api/hono/src/index.ts` imports `hosted.ts` (sign-in, health and Yard's router) under `PLAYGROUND_HOSTED=1` and `local.ts` (every other route) otherwise, so a local route never exists there, and `build:vercel` bundles `hosted.ts` alone.
   `index.ts` gives the local routes' RPC type as `AppType` and the hosted ones' as `HostedAppType`.
@@ -215,6 +215,7 @@
   the daily ledger card's title prefix (`PLAYGROUND_LEDGER_TITLE`, Firefighting, asks.md), the owner (`PLAYGROUND_OWNER_NAME`, Owner), the org's own work among stored sessions, none by default (`PLAYGROUND_ORG_NAMES` and `PLAYGROUND_ORG_PRODUCTS`, each one JavaScript regex with `\b` for a word boundary,
   which `orgSession()` in `packages/config/src/org-sessions.ts` matches for a pass that sends stored sessions to a model or a file) and the work queue,
   off by default (`WORK_GITHUB_ORG`, a GitHub login or none, and `WORK_LABEL`, Work; dashboard.md).
+  The tunnel's name is `PLAYGROUND_TUNNEL_HOST`, none by default, and the machine it ends on `PLAYGROUND_TUNNEL_TARGET`, `mac` (the rule on loopback above).
   The owner's name is the prefix Next up ranks second (roster.md).
   The API reads the config once as it starts (`api/hono/src/lib/org.ts`).
   Slack is opted into in each machine's own job settings: ops-dm-watch by the `jobs.opsDmWatch` setting, off by default, which runs the bundled `slack` extension's script only while `ext.bundled` lists it, and ops-channel-watch by a row listed by hand in `jobs.json` (playbook's LIFECYCLE.md);

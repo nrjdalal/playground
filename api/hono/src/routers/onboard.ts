@@ -88,6 +88,7 @@ const checkSchema = z.object({
 const owner = requireConsoleRole("owner")
 
 const LINK_ONLY = "With a tunnel set, you sign in with a one-time link"
+const NO_TUNNEL_YET = "Finish first run with no tunnel set, then set the tunnel"
 
 const harnessCard = z.object({
   checks: z.array(checkSchema),
@@ -128,12 +129,11 @@ export const onboardRoutes = (deps: OnboardDeps) => {
   const ownerOnceMade = createMiddleware(async (c, next) =>
     (await deps.owners()).length === 0 ? next() : owner(c, next),
   )
-  // while a tunnel is set, no request signs an existing owner in by itself, since a process on the tunnel's far end can send any Host and Origin
+  // while a tunnel is set, no request makes or signs in an owner by itself, since a process on the tunnel's far end can send any Host and Origin
   const linkOnly = createMiddleware(async (c, next) => {
-    if (org.tunnel.host && (await deps.owners()).length > 0) {
-      throw new ApiError(403, "SIGN_IN_LINK_ONLY", LINK_ONLY)
-    }
-    await next()
+    if (!org.tunnel.host) return next()
+    if ((await deps.owners()).length === 0) throw new ApiError(403, "FORBIDDEN", NO_TUNNEL_YET)
+    throw new ApiError(403, "SIGN_IN_LINK_ONLY", LINK_ONLY)
   })
   return new Hono()
     .onError(errorHandler)

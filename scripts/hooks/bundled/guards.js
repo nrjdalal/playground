@@ -18361,7 +18361,7 @@ var UNPREFIXED = new Set(["main", "master"]);
 var fallbackDir = (dir) => join18(dir, "fallback");
 
 // scripts/hooks/no-live-sign-in.ts
-var SIGN_IN = /\/api\/(?:v1\/onboard\/(?:sign-in|finish)|agents\/sign-in-as)\b/;
+var SIGN_IN = /\/api\/(?:v1\/(?:onboard\/(?:sign-in|finish)|tunnel\/sign-in)|agents\/sign-in-as)\b/;
 var BARE2 = ["api.playground.localhost", "playground.localhost"];
 var LOOPBACK = /(?<![\w.-])(?:127(?:\.\d{1,3}){3}|localhost|\[::1\]|0\.0\.0\.0):(\d+)/g;
 async function liveOf(environment) {
@@ -18392,7 +18392,7 @@ async function check16(raw, environment = process.env) {
     const port = [...text.matchAll(LOOPBACK)].map((m) => Number(m[1])).find((p) => live.ports.has(p));
     if (!host && port === undefined)
       return;
-    return `no-live-sign-in hook refuses a sign-in call to the live dashboard (${host ?? `loopback port ${port}`}): the owner sign-in, first run's finish and the agent sign-in each mint a session holding the owner rung there. Sign in on your own worktree's stack instead, by the dev skill's Agent login, whose names \`playground hosts <your worktree> api\` prints from any folder.`;
+    return `no-live-sign-in hook refuses a sign-in call to the live dashboard (${host ?? `loopback port ${port}`}): the owner sign-in, first run's finish, the tunnel's link sign-in and the agent sign-in each mint a session holding the owner rung there. Sign in on your own worktree's stack instead, by the dev skill's Agent login, whose names \`playground hosts <your worktree> api\` prints from any folder.`;
   } catch {
     return;
   }
