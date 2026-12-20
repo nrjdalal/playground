@@ -106,13 +106,23 @@ describe("run-slot's memory brake", () => {
 
   test("a run that starts under 10% free and takes free near zero alerts, though the drop is under 10 points", () => {
     const b = brake()
-    writeFileSync(b.free, "11\n")
+    writeFileSync(b.free, "9\n")
     const run = b.run("aaaaaa-worker", `${b.started}; echo 2 > ${b.free}; ${b.sent}; echo done`)
     expect(run.exitCode).toBe(0)
     expect(run.stdout.toString()).toContain("done")
     const sent = b.lines()
     expect(sent).toHaveLength(1)
     expect(sent[0]!.text).toContain("free memory 2%")
+    expect(sent[0]!.text).toContain("from 9% at the start, or free under 5%")
+  })
+
+  test("a run that starts under 5% free and stays there sends nothing", () => {
+    const b = brake()
+    writeFileSync(b.free, "3\n")
+    const run = b.run("aaaaaa-worker", `${b.started}; ${b.looked(3)}; echo done`)
+    expect(run.exitCode).toBe(0)
+    expect(run.stdout.toString()).toContain("done")
+    expect(b.lines()).toEqual([])
   })
 
   test("a Linux run reads its free share from /proc, and stays silent while it drops little", () => {

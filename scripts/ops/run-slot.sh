@@ -2249,14 +2249,14 @@ PY
 # MB as GB to one decimal
 gb() { awk -v m="$1" 'BEGIN { printf "%.1f", m / 1024 }'; }
 # The memory brake (issue 3353): the lanes gate reads memory only as a run starts, so a run that grows past the Mac's room goes unheard (8 Dec, 06:28 to 06:48Z: three builds took swap from 5 to 49 GB and free memory to 15%).
-# While child $1 runs, it reads free memory and swap used every RUN_SLOT_BRAKE_POLL s, and at the first look past a line (free under BRAKE_FREE %, or, for a run that starts under it, a BRAKE_DROP point drop since the start, or free under 5% below that start, or swap BRAKE_SWAP MB past its start) it queues one line to the holder's lead through notify.sh, logs a brake line and ends; it signals nothing, since the lead decides.
+# While child $1 runs, it reads free memory and swap used every RUN_SLOT_BRAKE_POLL s, and at the first look past a line (free under BRAKE_FREE %, or, for a run that starts under it, a BRAKE_DROP point drop since the start, or free under 5% and lower than at the start, or swap BRAKE_SWAP MB past its start) it queues one line to the holder's lead through notify.sh, logs a brake line and ends; it signals nothing, since the lead decides.
 BRAKE_DROP=10 BRAKE_FREE=20 BRAKE_SWAP=10240
 mem_brake() {
   local child=$1 command=$2 start now free free0 low0 trip lead slot=${SLOT##*/}
   # the platform swap_used reads, from the free share alone, so the start adds no pressure read (clone-off's gate counts those)
   MEM_OS=macos; free0=$(memstat level); [ -n "$free0" ] || { MEM_OS=linux; free0=$(proc_free); }
   start=$(swap_used)
-  # a run that starts under the free line is judged by its own drop, with a floor under 5% a start below 10% can never drop to, as the swap line judges the run's own growth (issue 4104)
+  # a run that starts under the free line is judged by its own drop, as the swap line judges the run's own growth (issue 4104), with a 5% floor since a start under 10% can never drop 10 points
   low0=0; [ -n "$free0" ] && [ "$free0" -lt "$BRAKE_FREE" ] && low0=1
   while sleep "${RUN_SLOT_BRAKE_POLL:-15}" && kill -0 "$child" 2>/dev/null; do
     mem_read
@@ -2274,7 +2274,7 @@ mem_brake() {
     if [ "$trip" = 1 ]; then
       lead=$(lead_of "$WHO")
       rlog brake "free=${free:--}% swap=${now:--}MB start=${start:--}MB lead=$lead"
-      NOTIFY_TO=$lead "$(checkout_root)/scripts/ops/notify.sh" mem-brake "run-slot memory brake: $WHO's run (pid $child) on ${slot:-no slot} has outgrown the Mac: free memory ${free:-unread}% (line $([ "$low0" = 1 ] && echo "a $BRAKE_DROP point drop from ${free0}% at the start" || echo "${BRAKE_FREE}%")), swap used $([ -n "$now" ] && gb "$now" || echo unread) GB, up $([ -n "$now" ] && [ -n "$start" ] && gb $((now - start)) || echo unread) GB since the run started at $([ -n "$start" ] && gb "$start" || echo unread) GB (line $(gb "$BRAKE_SWAP") GB). The run goes on; the brake stops nothing. Command: ${command:0:120}"
+      NOTIFY_TO=$lead "$(checkout_root)/scripts/ops/notify.sh" mem-brake "run-slot memory brake: $WHO's run (pid $child) on ${slot:-no slot} has outgrown the Mac: free memory ${free:-unread}% (line $([ "$low0" = 1 ] && echo "a $BRAKE_DROP point drop from ${free0}% at the start, or free under 5%" || echo "${BRAKE_FREE}%")), swap used $([ -n "$now" ] && gb "$now" || echo unread) GB, up $([ -n "$now" ] && [ -n "$start" ] && gb $((now - start)) || echo unread) GB since the run started at $([ -n "$start" ] && gb "$start" || echo unread) GB (line $(gb "$BRAKE_SWAP") GB). The run goes on; the brake stops nothing. Command: ${command:0:120}"
       return 0
     fi
   done
