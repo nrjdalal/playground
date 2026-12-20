@@ -547,6 +547,7 @@ describe("the export-everything mode's word inside a name is no mode", () => {
     ],
     ["a merge naming a remote branch", "git -C /w merge origin/allexport-fix"],
     ["a pull naming a branch with a slash", "git -C /w pull origin fix/allexport"],
+    ["a push naming a branch with underscores", "git -C /w push origin fix_all_export_x"],
   ])("%s runs", async (_, command) => {
     expect(await bash(command)).toBeUndefined()
   })
@@ -568,6 +569,13 @@ describe("the export-everything mode's word inside a name is no mode", () => {
     ["set -o with the name in double quotes", 'set -o "allexport"; ((LEFTHOOK=0)); git -C /w push'],
     ["set -o with the name in single quotes", "set -o 'allexport'; ((LEFTHOOK=0)); git -C /w push"],
     ["setopt with the name in capitals", "setopt ALLEXPORT; ((LEFTHOOK=0)); git -C /w push"],
+    ["setopt with a spelling zsh accepts", "setopt ALL_EXPORT; ((LEFTHOOK=0)); git -C /w push"],
+    [
+      "setopt with another spelling zsh accepts",
+      "setopt all_export; ((LEFTHOOK=0)); git -C /w push",
+    ],
+    ["setopt with underscores at both ends", "setopt _all_export_; ((LEFTHOOK=0)); git -C /w push"],
+    ["set -o with a spelling zsh accepts", "set -o all_export; ((LEFTHOOK=0)); git -C /w push"],
   ])("%s is refused", async (_, command) => {
     expect(await bash(command)).toContain("no-ours-merge hook refuses")
   })
