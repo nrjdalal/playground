@@ -375,8 +375,30 @@ describe("a worker brief's Class: line picks its model and effort", () => {
     expect(record(r.home)).toContain("--model claude-sonnet-5-5 --effort medium")
   })
 
+  test("Class: sonnet takes the claude-sonnet model models.claude lists, not an id typed into spawn.sh", async () => {
+    const env = {
+      BRIEF_CLASS: "Class: sonnet",
+      SETTINGS_JSON: JSON.stringify({ "models.claude": ["claude-opus-5-5", "claude-sonnet-6"] }),
+    }
+    const r = await spawn([...start], [], env)
+    expect(r.code, r.err).toBe(0)
+    expect(launchAfterRm(r)).toContain(" --model claude-sonnet-6 --effort medium ")
+  })
+
+  test("Class: haiku with no claude-haiku model in models.claude is refused, naming the class and the setting", async () => {
+    const env = {
+      BRIEF_CLASS: "Class: haiku",
+      SETTINGS_JSON: JSON.stringify({ "models.claude": ["claude-opus-5-5", "claude-sonnet-5-5"] }),
+    }
+    const r = await spawn([...start], [], env)
+    expect(r.code).toBe(1)
+    expect(placing(r)).toEqual([])
+    expect(r.err).toContain("Class: haiku, and models.claude lists no claude-haiku model")
+  })
+
   test.each([
     { label: "no Class: line", line: "" },
+    { label: "an effort word after local", line: "Class: local medium" },
     { label: "prose that starts Class:", line: "Class: a curl write to GitHub" },
     { label: "an unknown class", line: "Class: fable" },
     { label: "two Class: lines", line: "Class: sonnet\nClass: opus" },
