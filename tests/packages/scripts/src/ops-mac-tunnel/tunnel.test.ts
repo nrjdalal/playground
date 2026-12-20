@@ -218,6 +218,18 @@ describe("ops-mac-tunnel: the health line", () => {
     await done
   })
 
+  test("an ssh ended by a signal says no reason, not its version banner", async () => {
+    let release: (() => void) | undefined
+    const job = run({ wait: () => new Promise<void>((r) => (release = r)) })
+    await until(() => job.ssh.starts.length === 1)
+    job.ssh.starts[0]!.exit(0, ["OpenSSH_9.6p1 Ubuntu-3ubuntu13.20, OpenSSL 3.0.13 30 Jan 2024"])
+    await until(() => release !== undefined && job.result().startsWith("down: "))
+    expect(job.result()).toBe("down: ssh to mac ended 0; ssh starts again in 2s")
+    const done = job.end()
+    release!()
+    await done
+  })
+
   test("a port read that throws while ssh runs leaves it held, and the end kills it", async () => {
     let calls = 0
     let killed = false

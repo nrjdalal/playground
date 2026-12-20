@@ -58,7 +58,7 @@ export const portsOf = (text: string | null, branch: string): Ports | null => {
 }
 
 // what -v prints around the cause: its debug lines, and the counts after a closed link
-const CHATTER = /^(debug\d:|Authenticated to |Transferred: |Bytes per second: )/
+const CHATTER = /^(debug\d:|OpenSSH_|Authenticated to |Transferred: |Bytes per second: )/
 
 // Pure: an error in one line, a refused config value by its key
 const whyOf = (error: unknown): string => {
