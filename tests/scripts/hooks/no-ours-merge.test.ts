@@ -530,6 +530,41 @@ describe("a git config call that saves core.hooksPath is refused", () => {
   })
 })
 
+describe("the export-everything mode's word inside a name is no mode", () => {
+  test.each([
+    ["a push naming a branch", "git -C /w push origin PG-1-allexport-x"],
+    [
+      "a push from a folder named by -C",
+      "git -C /w/.claude/worktrees/PG-1-allexport-x push origin HEAD",
+    ],
+    [
+      "a push from a folder entered first",
+      "cd /w/.claude/worktrees/PG-1-allexport-x && git -C . push origin HEAD",
+    ],
+    [
+      "a commit whose message names the branch",
+      "git -C /w commit -m \"Merge remote-tracking branch 'origin/canary' into PG-1-allexport-x\"",
+    ],
+    ["a merge naming a remote branch", "git -C /w merge origin/allexport-fix"],
+    ["a pull naming a branch with a slash", "git -C /w pull origin fix/allexport"],
+  ])("%s runs", async (_, command) => {
+    expect(await bash(command)).toBeUndefined()
+  })
+
+  test.each([
+    [
+      "set -o before a branch's name",
+      "set -o allexport; ((LEFTHOOK=0)); git push origin PG-1-allexport-x",
+    ],
+    [
+      "setopt with the word last",
+      "setopt allexport; ((LEFTHOOK=0)); git commit -m into-PG-1-allexport-x",
+    ],
+  ])("%s is refused", async (_, command) => {
+    expect(await bash(command)).toContain("no-ours-merge hook refuses")
+  })
+})
+
 describe("every other call runs", () => {
   test.each([
     [
