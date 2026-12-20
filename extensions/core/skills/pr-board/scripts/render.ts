@@ -94,7 +94,7 @@ const taskLines = (tasks: string, now: Date, zone: string): string[] => {
     .map((line) => line.split("|").map((f) => f.trim()))
     .filter(([name]) => name)
     .map(([name = "", pct = "", note = "", eta = "", state = ""]) => ({
-      eta: fit(due(eta, now, zone), 14),
+      eta: fit(due(eta, now, zone), 15),
       name: fit(name, WHAT),
       note,
       pct: fit(pct, 4),

@@ -666,11 +666,13 @@ test("an ETA is a time only as ISO with a zone, and another day's keeps its time
       "a | 5% | n | 5 | active",
       "b | 5% | n | 2026-12-13T09:30:00Z | active",
       "c | 5% | n | 2026-12-13T09:30 | active",
+      "d | 5% | n | 2026-11-30T05:00:00Z | active",
     ].join("\n"),
   )
   expect(rows[0]).toMatch(/^a +5% +5 +active +n$/)
   expect(rows[1]).toMatch(/13 Dec 3:00 pm +active/)
-  expect(rows[2]).toMatch(/2026-12-13T09… +active/)
+  expect(rows[2]).toMatch(/2026-12-13T09:… +active/)
+  expect(rows[3]).toMatch(/30 Nov 10:30 am +active/)
 })
 
 test("each repo header reads (manual) or (agentic), and a manual repo's draft that passes every gate is ready", () => {
