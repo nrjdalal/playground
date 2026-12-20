@@ -169,14 +169,33 @@ describe("a run the hard stop holds goes to the peer when the peer's load is low
   const FOUR = ["tests/a.test.ts", "tests/b.test.ts", "tests/c.test.ts", "tests/d.test.ts"]
   const HOST = "10.0.0.2"
   // a stub ci.sh that answers its first `load` with 6 of 20, which loses the start's own box rule against this machine's 2 of 15, then each later one with `there` (exit 255 when null), logging each read and every other call; the hold stands
-  const peer = (there: string | null, off?: string, night = false) => {
+  // `busy` more reads of 10 of 20 follow the first before `there`, `rc` is the exec's exit code, and `block` makes an exec wait until the file `block` in the host's folder is removed
+  const peer = (
+    there: string | null,
+    off?: string,
+    night = false,
+    { busy = 0, rc = 0, block = false, gap = "30" } = {},
+  ) => {
     const m = at(21, true)
     const host = join(m.ops, "runner-host")
     mkdirSync(host)
     if (off) writeFileSync(join(host, off), "")
+    if (block) writeFileSync(join(host, "block"), "")
+    const answer = there === null ? "exit 255" : `echo "${there}"; exit 0`
     writeFileSync(
       join(host, "ci.sh"),
-      `#!/bin/bash\nif [ "$1" = load ]; then n=$(cat ${join(host, "loads")} 2>/dev/null | wc -l); echo load >> ${join(host, "loads")}; [ "$n" = 0 ] && { echo "6.00 20"; exit 0; }; ${there === null ? "exit 255" : `echo "${there}"; exit 0`}; fi\necho "$*" >> ${join(host, "calls")}\nexit 0\n`,
+      `#!/bin/bash
+if [ "$1" = load ]; then
+  n=$(cat ${join(host, "loads")} 2>/dev/null | wc -l)
+  echo load >> ${join(host, "loads")}
+  [ "$n" = 0 ] && { echo "6.00 20"; exit 0; }
+  [ "$n" -le ${busy} ] && { echo "10.00 20"; exit 0; }
+  ${answer}
+fi
+echo "$*" >> ${join(host, "calls")}
+while [ -e ${join(host, "block")} ]; do sleep 0.1; done
+exit ${rc}
+`,
     )
     chmodSync(join(host, "ci.sh"), 0o755)
     if (night) {
@@ -200,6 +219,7 @@ describe("a run the hard stop holds goes to the peer when the peer's load is low
     const run = m.start(
       "worker-h",
       {
+        RUN_SLOT_PEER_GAP: gap,
         RUN_SLOT_SIZE: "small",
         RUNNER_HOST: HOST,
         ...(night ? { PLAYGROUND_PEERS: "eval-peer=me@10.0.0.2" } : {}),
@@ -209,6 +229,8 @@ describe("a run the hard stop holds goes to the peer when the peer's load is low
     )
     return {
       calls: () => read(join(host, "calls")),
+      host,
+      loads: () => read(join(host, "loads")).split("\n").filter(Boolean).length,
       log: () => read(join(m.ops, "run-slot.runs.log")),
       m,
       run,
@@ -229,6 +251,46 @@ describe("a run the hard stop holds goes to the peer when the peer's load is low
         .filter((l) => l.includes(" peer worker-h ")),
     ).toHaveLength(1)
     expect(p.log()).toContain(`host=${HOST}`)
+  })
+
+  // the reviewer's round 1: the waiter's ticket stayed queued while its run was on the peer, so the queue stalled after the hold lifted
+  test("while the peer has a run, the next waiter starts once the hold lifts", async () => {
+    const p = peer("4.00 20", undefined, false, { block: true })
+    while (!p.calls().includes("exec ") && p.run.p.exitCode === null) await Bun.sleep(50)
+    expect(p.calls()).toContain("exec ")
+    rmSync(join(p.m.ops, HARD))
+    const next = p.m.start("worker-n", { RUN_SLOT_SIZE: "small" })
+    expect(await next.ran()).toBe(true)
+    rmSync(join(p.host, "block"))
+    await p.run.p.exited
+  })
+
+  // the reviewer's round 1: a peer that reads busy and then idle took no run, since nothing woke an idle waiter for its next read
+  test("a peer that reads busy once and then idle takes the run on a later read", async () => {
+    const p = peer("4.00 20", undefined, false, { busy: 1, gap: "2" })
+    await p.run.p.exited
+    expect(p.calls()).toContain("exec ")
+    expect(p.loads()).toBeGreaterThanOrEqual(3)
+  })
+
+  // the reviewer's round 1: an exec the box could not take (255) is not tried again by the same run
+  test("an exec the peer cannot take is tried once, and the run keeps waiting with its place", async () => {
+    const p = peer("4.00 20", undefined, false, { rc: 255, gap: "1" })
+    while (!p.calls().includes("exec ") && p.run.p.exitCode === null) await Bun.sleep(50)
+    await Bun.sleep(3000)
+    expect(
+      p
+        .calls()
+        .split("\n")
+        .filter((l) => l.startsWith("exec ")),
+    ).toHaveLength(1)
+    expect(
+      p
+        .log()
+        .split("\n")
+        .filter((l) => l.includes(" peer worker-h ")),
+    ).toHaveLength(1)
+    expect(await p.run.waits()).toBe(true)
   })
 
   test("a peer at 10 of 20 leaves the run waiting here", async () => {

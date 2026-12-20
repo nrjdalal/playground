@@ -1522,7 +1522,7 @@ if [ -z "$KIND_ONLY$CAN_TAKE$MODEL_BOUND" ] && [ -n "${RUN_SLOT_HELD:-}" ] && ne
   exec "$@" 3<&-
 fi
 # runner-host/slot-off keeps run-slot's runs here and leaves the box to Checks (ops, 20 Oct: 19 one-file runs queued ahead of 3 gate suites on its 2 slots)
-# sends the run to the box through ci.sh exec and exits with its code, or returns once the box could not take it (255); BOX_SAYS, when set, ends the line that names the route
+# sends the run to the box through ci.sh exec and exits with its code, or returns once the box could not take it (255); BOX_SAYS, when set, ends the line that names the route, and BOX_SOFT, when set, returns for a path in another checkout in place of refusing the run
 box_exec() {
   local BOXDIR here there a
   BOXDIR=$(box_dir "$@")
@@ -1538,6 +1538,7 @@ box_exec() {
   for a in "$@"; do
     case "$a" in /*) there=$(checkout_of "$a") ;; *) continue ;; esac
     if [ -n "$there" ] && [ "$there" != "$here" ]; then
+      [ -n "${BOX_SOFT:-}" ] && return 1
       echo "run-slot.sh: $a is in the checkout $there, but the runner host runs ${here:-$BOXDIR}'s: run from inside $there, or pass --cwd $there" >&2
       exit 2
     fi
@@ -1956,6 +1957,7 @@ cheap_idle() {
   local a pid l=
   self_changed && return 1
   policy_changed && return 1
+  [ -z "$PEER_DUE" ] || [ "$SECONDS" -lt "$PEER_DUE" ] || return 1
   a=("$QUEUE"/*)
   if [ -e "${a[0]}" ]; then pid=${a[0]##*/}; pid=${pid#*-}; pid=${pid%%-*}; alive "$pid" || return 1; fi
   cheap_sig $PEERS
@@ -1994,7 +1996,7 @@ look_mark() {
   SIG0=$SIG
   next_sig
   NSIG0=$NSIG
-  LOOKED=1 DUE= BURST= LIFT_AT=
+  LOOKED=1 DUE= BURST= LIFT_AT= PEER_DUE=
   cheap_load
   LOAD0=$LOAD
   d=$(due_at)
@@ -2092,6 +2094,7 @@ free() {
     drop "$SLOT"
   fi
   SLOT=""
+  rm -f "$OPS/.run-slot.peer.$$"
   if [ -n "$DOCKER_SLOT" ] && [ "$(cut -d' ' -f2 "$DOCKER_SLOT.holder" 2>/dev/null)" = "$$" ]; then
     # however the build ended, a TERM included, its builder stops before the next build may start, so its idle memory goes back to the VM
     env -u BUILDX_BUILDER docker buildx stop "$DOCKER_BUILDER" >/dev/null 2>&1
@@ -2378,13 +2381,14 @@ hard_held() {
   [ "$h" = 1 ]
 }
 # a run the hard stop holds goes to the box, the peer, when its load a core reads under PEER_LOW, read at most every PEER_GAP s through the one ci.sh load call; the same rules as the box route keep it here otherwise (a run box_fits refuses, an eval night's reservation, runner-host/off and runner-host/slot-off) (issue 4045, 19 Dec: the hold stood half an hour while the peer's load1 read under 4)
-PEER_LOW=0.25 PEER_GAP=30 PEER_AT=0
+PEER_LOW=0.25 PEER_GAP=${RUN_SLOT_PEER_GAP:-30} PEER_AT=0 PEER_DUE= PEER_OFF=
 hard_peer() {
   local there
-  [ -x "$OPS/runner-host/ci.sh" ] && ! switch_on runner-host/off && ! switch_on runner-host/slot-off && box_fits "$@" || return 1
+  [ -z "$PEER_OFF" ] && [ -x "$OPS/runner-host/ci.sh" ] && ! switch_on runner-host/off && ! switch_on runner-host/slot-off && box_fits "$@" || return 1
   clock
-  [ $((NOW - PEER_AT)) -ge "$PEER_GAP" ] || return 1
-  PEER_AT=$NOW
+  # PEER_DUE wakes an idle waiter for the next read (cheap_idle), in SECONDS as DUE is
+  if [ $((NOW - PEER_AT)) -lt "$PEER_GAP" ]; then PEER_DUE=$((SECONDS + PEER_GAP - NOW + PEER_AT)); return 1; fi
+  PEER_AT=$NOW PEER_DUE=$((SECONDS + PEER_GAP))
   box_reserved && return 1
   there=$(bash "$OPS/runner-host/ci.sh" load 2>/dev/null)
   [[ "$there" =~ ^[0-9.]+\ [1-9][0-9]*$ ]] || return 1
@@ -3168,10 +3172,15 @@ while :; do
   # a waiter that comes to the head keeps its look's marks, which look_mark took before the look's reads
   LOOKER=0
   { [ -z "$TICKET" ] || [ "$HEAD" = 1 ] || [ "$S2" = 1 ] || oldest_is_me; } && LOOKER=1
-  # the hard stop holds every waiter in its place, the queue's head included, so a slot freed under it stays empty
+  # the hard stop holds every waiter in its place but one the peer takes (hard_peer), the queue's head included, so a slot freed under it stays empty
   if hard_holds; then
     if [ "$waited" -ge "$KAT" ]; then echo "run-slot.sh: waiting for the hard stop to lift: $(hard_why)" >&2; KAT=$(((waited / 300 + 1) * 300)); fi
-    hard_peer "$@" && BOX_SAYS=", since the hard stop holds this run and the peer's load reads low" box_exec "$@"
+    # the run leaves the queue while the peer has it, since its live pid would otherwise stay the head and keep every waiter behind it from a slot after the hold lifts, and takes its place back when the peer could not take it, which also ends the tries for this run (255)
+    if [ -n "$TICKET" ] && hard_peer "$@" && mv "$TICKET" "$OPS/.run-slot.peer.$$" 2>/dev/null; then
+      BOX_SAYS=", since the hard stop holds this run and the peer's load reads low" BOX_SOFT=1 box_exec "$@"
+      mv "$OPS/.run-slot.peer.$$" "$TICKET" 2>/dev/null
+      PEER_OFF=1
+    fi
     nap
     continue
   fi
