@@ -87,6 +87,8 @@ const checkSchema = z.object({
 
 const owner = requireConsoleRole("owner")
 
+const LINK_ONLY = "With a tunnel set, you sign in with a one-time link"
+
 const harnessCard = z.object({
   checks: z.array(checkSchema),
   id: z.enum(HARNESS_IDS),
@@ -110,7 +112,7 @@ const fixAnswer = (status: 200 | 202) => ({
 })
 
 // The one owner a browser is signed in as, or the refusal in plain words: none yet, or more than one, which no request can tell apart.
-const theOwner = (found: string[]): string => {
+export const theOwner = (found: string[]): string => {
   if (found.length === 1) return found[0]!
   throw new ApiError(
     409,
@@ -126,6 +128,13 @@ export const onboardRoutes = (deps: OnboardDeps) => {
   const ownerOnceMade = createMiddleware(async (c, next) =>
     (await deps.owners()).length === 0 ? next() : owner(c, next),
   )
+  // while a tunnel is set, no request signs an existing owner in by itself, since a process on the tunnel's far end can send any Host and Origin
+  const linkOnly = createMiddleware(async (c, next) => {
+    if (org.tunnel.host && (await deps.owners()).length > 0) {
+      throw new ApiError(403, "SIGN_IN_LINK_ONLY", LINK_ONLY)
+    }
+    await next()
+  })
   return new Hono()
     .onError(errorHandler)
     .use("/*", guardWrites)
@@ -168,6 +177,7 @@ export const onboardRoutes = (deps: OnboardDeps) => {
           "Makes the owner and signs this browser in; once the owner is made, signs this browser in as it, so Continue goes on to the board; refused with two owners.",
         responses: { ...ok, ...forbiddenErrorResponses, ...conflictErrorResponses },
       }),
+      linkOnly,
       requireThisMachine,
       async (c) => {
         const found = await deps.owners()
@@ -182,6 +192,7 @@ export const onboardRoutes = (deps: OnboardDeps) => {
         description: "Signs this browser in again as the one owner; refused with no owner or two.",
         responses: { ...ok, ...forbiddenErrorResponses, ...conflictErrorResponses },
       }),
+      linkOnly,
       requireThisMachine,
       async (c) => {
         await deps.signIn(c, theOwner(await deps.owners()))
