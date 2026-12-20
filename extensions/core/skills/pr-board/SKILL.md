@@ -6,7 +6,7 @@ license: Complete terms in the repository's NOTICE
 
 # pr-board
 
-The **board** is one Inbox card: a table of the open PRs updated in the last 7 days, then lean notes. Two scripts in this skill's `scripts/` build it, each run as `bun --no-env-file <this skill's folder>/scripts/<name>.ts`: `fetch.ts` reads GitHub into the data folder's `pr-board/board.json`, and `render.ts` turns that file into the card.
+The **board** is one Inbox card: a table of the open PRs updated in the last 7 days, then lean notes. Two scripts in this skill's `scripts/` build it, each run from the main checkout as `bun --no-env-file "$PLAYGROUND_REPO/extensions/core/skills/pr-board/scripts/<name>.ts"`, since a long-lived keeper's skill folder is the copy its session started with and keeps running old rules: `fetch.ts` reads GitHub into the data folder's `pr-board/board.json`, and `render.ts` turns that file into the card.
 
 ## Settings
 
