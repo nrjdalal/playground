@@ -421,8 +421,9 @@ export const waiting = (item: InboxItem): boolean =>
 const dismissedMark = (item: InboxItem): boolean =>
   item.answer !== null && "dismissed" in item.answer && item.answer.dismissed === true
 
-// Pure: the verbs a card offers on its shelf, by its state: Seen while unread; what waits takes Later, Archive and Dismiss, with Plan in the list and Move back on Planned; an update in the list takes Done too; an answered, working or failed one takes Done and Dismiss, with Move back on Planned; an archived one Later, Move back and Dismiss, with no Later on one answered; and one on Done its Archive and Dismiss until dismissed, with Move back and no Archive on one set aside while it waited, and no Archive on one whose send failed.
+// Pure: the verbs a card offers on its shelf, by its state: Seen while unread; what waits takes Later, Archive and Dismiss, with Plan in the list and Move back on Planned; an update in the list takes Done too; an answered, working or failed one takes Done and Dismiss, with Move back on Planned; an archived one Later, Move back and Dismiss, with no Later on one answered; and one on Done its Archive and Dismiss until dismissed, with Move back and no Archive on one set aside while it waited, and no Archive on one whose send failed. A pinned card offers none, since Unpin comes first.
 export function verbs(item: InboxItem, shelf: Shelf): Verb[] {
+  if (item.pinnedAt) return []
   if (shelf === "done") {
     const archives = item.status !== "cleared" && item.delivery?.status !== "failed"
     return [
@@ -611,18 +612,26 @@ export const dismissable = (item: InboxItem): boolean =>
   (item.kind === "update" || item.status !== "open" || chosen(item)?.choice === "replied") &&
   !answeredDismissedAt(item)
 
-// Pure: what a shelf's tab does, by its place: Archive's one click dismisses each card in turn, Done's marks what is unread on it as read and its menu entry reads muted once none is, and In progress and Later have no one click.
+// Pure: what Mark all as read marks: every unread update and open ask on screen, a pinned card aside.
+export const unreadIds = (items: InboxItem[]): string[] =>
+  items
+    .filter((item) => !item.pinnedAt && item.readAt === null)
+    .filter((item) => item.kind === "update" || item.status === "open")
+    .map((item) => item.id)
+
+// Pure: what a shelf's tab does, a pinned card aside, by its place: Archive's one click dismisses each card in turn, Done's marks what is unread on it as read and its menu entry reads muted once none is, and In progress and Later have no one click.
 export function shelfRow(
   place: Exclude<Shelf, "inbox">,
   shelf: InboxItem[],
 ): { bulk: { each: boolean; ids: string[] } | null; muted: boolean; unread?: number } {
+  const loose = shelf.filter((item) => !item.pinnedAt)
   if (place === "archived")
     return {
-      bulk: shelf.length > 0 ? { each: true, ids: shelf.map((item) => item.id) } : null,
+      bulk: loose.length > 0 ? { each: true, ids: loose.map((item) => item.id) } : null,
       muted: false,
     }
   if (place !== "done") return { bulk: null, muted: false }
-  const unread = shelf.filter(dismissable)
+  const unread = loose.filter(dismissable)
   return {
     bulk: shelf.length > 0 ? { each: false, ids: unread.map((item) => item.id) } : null,
     muted: unread.length === 0,
