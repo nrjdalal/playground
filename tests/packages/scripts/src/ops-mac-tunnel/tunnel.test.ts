@@ -233,6 +233,18 @@ describe("ops-mac-tunnel: the health line", () => {
     await job.end()
   })
 
+  test("a tunnel name cleared while ssh runs ends it, starts none, and says why", async () => {
+    let host: string | undefined = CONFIG.host
+    const job = run({ config: async () => ({ ...CONFIG, host }) })
+    await until(() => job.ssh.starts.length === 1)
+    host = undefined
+    await until(() => job.result().startsWith("down: set PLAYGROUND_TUNNEL_HOST"))
+    expect(job.ssh.starts).toHaveLength(1)
+    await Bun.sleep(30)
+    expect(job.ssh.starts).toHaveLength(1)
+    await job.end()
+  })
+
   test("a far end that closes is named, not ssh's closing byte counts", async () => {
     let release: (() => void) | undefined
     const job = run({ wait: () => new Promise<void>((r) => (release = r)) })

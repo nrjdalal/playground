@@ -185,7 +185,10 @@ export const keep = async ({
       await hold()
       // a throw would leave ssh running with no owner, so it reads as no news
       const ports = await routes().catch(() => null)
-      if (!moved && ports && (ports.api !== local.api || ports.web !== local.web)) {
+      // a Dashboard that restarts on the same ports without the name has its passwordless sign-in open again
+      const fresh = await config().catch(() => null)
+      const gone = fresh !== null && !fresh.host
+      if (!moved && (gone || (ports && (ports.api !== local.api || ports.web !== local.web)))) {
         moved = true
         child.kill()
       }
