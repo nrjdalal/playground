@@ -34,7 +34,7 @@ How:
 - The PR body is written with the `pr` skill, called through the Skill tool, and states the ask it came from in neutral words: it names no person and quotes no one.
 - Evidence: fixture data only, before and after at the same viewport, PNGs also saved under ~/.playground/previews/<slice-id>-*.png. Docs go in the same PR (AGENTS.md: docs never drift): update AGENTS.md, dashboard.mdx, dashboard-map.json, the design skill or GLOSSARY.md where your change touches them, and run merge-tree against every PR ahead of you, since these files are hot spots.
 - Merge, check that it reads MERGED, and send your lead the SHA.
-- Messages to your lead: plan, ready, merged, blocked, and a one-line status at least every 60 minutes while a round is open. Each is short and carries an ETA. The PR number and ETA also go on your roster row (`bun scripts/roster.ts set <your name> pr=<url> eta=<iso>`), which the dispatcher reads on its own beat. Send a message only when it carries news: a result, a blocker, a question or a decision.
+- Messages to your lead: plan, ready, merged, blocked, and a one-line status at least every 60 minutes while a round is open. Each is short and carries an ETA. The PR number and ETA also go on your roster row (`bun "${PLAYGROUND_REPO:?}/scripts/roster.ts" set <your name> pr=<url> eta=<iso>`), which the dispatcher reads on its own beat. Send a message only when it carries news: a result, a blocker, a question or a decision.
 
 Standing lines:
 
