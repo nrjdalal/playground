@@ -19733,7 +19733,7 @@ var SHELL_WORDS = ["set", ...SHELLS].join("|");
 var OPTIONS = String.raw`(?:\s+(?!-[^\s-]*c|--(?:\s|$))[^\s;&|()]+)*?`;
 var AFTER_C = String.raw`(?:\s+-[^\s-]*c[^\s;&|()]*(?:\s+[-+][^\s;&|()]*)*?)?`;
 var ALLEXPORT = [
-  /\ballexport\b/i,
+  /(?<![\w./-])allexport(?![\w./-])/i,
   new RegExp(`\\b(?:${SHELL_WORDS})\\b${OPTIONS}${AFTER_C}\\s+-[^\\s-]*a`),
   new RegExp(`\\b(?:setopt|${SHELL_WORDS})\\b${OPTIONS}${AFTER_C}\\s+[-+]\\S*[$\`]`),
   new RegExp(`\\b(?:setopt|${SHELL_WORDS})\\s+[$\`]`)

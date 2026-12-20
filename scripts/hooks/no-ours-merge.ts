@@ -523,9 +523,9 @@ const SHELL_WORDS = ["set", ...SHELLS].join("|")
 const OPTIONS = String.raw`(?:\s+(?!-[^\s-]*c|--(?:\s|$))[^\s;&|()]+)*?`
 // A shell's -c cluster and the option words after it, since a shell reads options up to its script, the first word that is not one
 const AFTER_C = String.raw`(?:\s+-[^\s-]*c[^\s;&|()]*(?:\s+[-+][^\s;&|()]*)*?)?`
-// A line that may turn on a mode exporting every variable it sets, in any spelling: the word allexport (set -o, setopt, a shell's -o), a short option word holding a among set's or a shell's options, an option word there holding a part the hook cannot read, or such a part as the first word
+// A line that may turn on a mode exporting every variable it sets, in any spelling: the word allexport (set -o, setopt, a shell's -o) standing apart from a name's characters, since inside a branch, folder or message it is a name, a short option word holding a among set's or a shell's options, an option word there holding a part the hook cannot read, or such a part as the first word
 const ALLEXPORT = [
-  /\ballexport\b/i,
+  /(?<![\w./-])allexport(?![\w./-])/i,
   new RegExp(`\\b(?:${SHELL_WORDS})\\b${OPTIONS}${AFTER_C}\\s+-[^\\s-]*a`),
   new RegExp(`\\b(?:setopt|${SHELL_WORDS})\\b${OPTIONS}${AFTER_C}\\s+[-+]\\S*[$\`]`),
   new RegExp(`\\b(?:setopt|${SHELL_WORDS})\\s+[$\`]`),
