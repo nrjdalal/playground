@@ -89,6 +89,7 @@ The reviewer leaves every other check on the head, `GitGuardian` on `factory.rep
   and a red run whose report names no file runs the whole list once more and says so.
   The check runs exactly the touched tests, whose repo scanners put about 155 files in every list, a one-line docs change's included (measured: 38,004 tests, 167 s of tests, 18 minutes' wall time mostly spent queueing for a slot).
   On an outside author's PR it runs `--conflict-only`, merge-tree alone, since the reviewer never runs that PR's code, and no-outside-pr-code refuses the check without it in read mode.
+  On a large test list, run the merge with `--conflict-only`, run `test:file` in small batches through run-slot, and let the PR's CI be the full run, since a full merge and a 451-test run together tripped the memory brake once (swap +13.5 GB).
   When canary changed `bun.lock`, a `package.json` or a `pnpm-lock.yaml`, the check runs no test, since the clone's install is the head's, so a canary-only red there waits for the last 5/5's merge.
   A clone whose head changed `bun.lock`, a `package.json` or a `pnpm-lock.yaml` since its last install runs that install again before the check, so a dependency a canary merge brought in is there when the tests run.
 - `state.ts merge` runs the touched tests in chunks of 200 files or fewer; a chunk the sandbox's deadline or pytest's session timeout cuts prints `TIMEOUT`, naming the chunk and the files it left unreported, and reads those files as neither red nor clean, while a failed case its report names still reads red.
