@@ -171,6 +171,18 @@ describe("the writes' guards", () => {
     expect(started).toEqual(["proxy"])
   })
 
+  test("with a tunnel set and an owner, the fix asks for the owner's session rather than refusing, as Settings' fixes need", async () => {
+    const { app, started } = world(["owner-1"])
+    org.tunnel.host = "spark.playground.localhost"
+    try {
+      const res = await post(app, "/fix/proxy")
+      expect(res.status).toBe(401)
+      expect(started).toEqual([])
+    } finally {
+      org.tunnel.host = undefined
+    }
+  })
+
   test("off a local stack every route is 404", async () => {
     const { app, created, signedIn } = world([], false)
     expect((await app.request("http://127.0.0.1/checks")).status).toBe(404)
