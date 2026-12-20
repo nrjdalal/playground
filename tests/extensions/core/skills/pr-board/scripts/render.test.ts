@@ -657,7 +657,7 @@ test("a long ETA or state in one row costs no row its state or note", () => {
     ].join("\n"),
   )
   expect(rows[0]).toMatch(/^b +10% +7:30 am +active +tests next$/)
-  expect(rows[1]).toMatch(/50% +after the CI…? *… +waiting… +note$/)
+  expect(rows[1]).toMatch(/50% +after the CI m… +waiting… +note$/)
 })
 
 test("an ETA is a time only as ISO with a zone, and another day's keeps its time", () => {
