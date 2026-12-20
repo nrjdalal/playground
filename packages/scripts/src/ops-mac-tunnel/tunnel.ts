@@ -191,7 +191,12 @@ export const keep = async ({
             for (const argv of aliasArgvs(read.config)) {
               const why = await alias([ssh!, ...argv]).catch(whyOf)
               if (why)
-                return void (code === undefined && !signal.aborted && say(`${up}; aliases: ${why}`))
+                return void (
+                  code === undefined &&
+                  !moved &&
+                  !signal.aborted &&
+                  say(`${up}; aliases: ${why}`)
+                )
             }
           })()
         }

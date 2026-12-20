@@ -198,7 +198,8 @@ describe("ops-mac-tunnel: the aliases once up", () => {
   test("registers both once both forwards took, then reads up", async () => {
     const calls: string[][] = []
     const job = await upWith(async (argv) => (calls.push(argv), null))
-    await until(() => job.result().startsWith("up:"))
+    await until(() => calls.length === 2)
+    expect(job.result()).toStartWith("up:")
     expect(calls.map((argv) => argv.join(" "))).toEqual(
       aliasArgvs(CONFIG).map((argv) => ["/usr/bin/ssh", ...argv].join(" ")),
     )
