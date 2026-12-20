@@ -6,8 +6,8 @@ import { parseArgs } from "node:util"
 import { MODEL_NAME } from "../local-model/model"
 import type { Ran } from "./gate"
 import { modelEval, SUITES, type Suite } from "./run"
-import { serve as runServe, type ServeOptions } from "./serve"
-import { loadConfig, parsePins, type RunnerConfig } from "./versions"
+import { parseServe, serve as runServe } from "./serve"
+import { loadConfig, parsePins } from "./versions"
 
 // bun run model-eval <endpoint> --as <name> [--suite speed,tools] [--config v<N>] [--set <suite>@v<N>]: run on the box the config names, against its own loopback endpoint.
 // bun run model-eval serve <name> --repo <repo> --revision <rev> [--image <@sha256>] [--port <n>] [--need-gib <n>] [-- <vllm flags>]: start the container named model-eval-<name> on 127.0.0.1 and wait for /v1/models.
@@ -39,7 +39,7 @@ const { positionals, values } = parseArgs({
     as: { type: "string" },
     config: { type: "string" },
     image: { type: "string" },
-    needGib: { type: "string" },
+    "need-gib": { type: "string" },
     port: { type: "string" },
     repo: { type: "string" },
     revision: { type: "string" },
@@ -51,53 +51,28 @@ const { positionals, values } = parseArgs({
 
 // serve: `serve <name> --repo ... --revision ... [-- <flags>]` or `serve --stop <name>`
 if (positionals[0] === "serve") {
-  const name = positionals[1]
-  const extra = positionals.slice(2)
-  const stop = values.stop === true
-
-  if (!name) fail(USAGE)
-  if (!MODEL_NAME.test(name)) fail(`--name ${name} is not a model folder name`)
-  if (!stop && (!values.repo || !values.revision)) fail(USAGE)
-
-  const port = values.port ? Number(values.port) : 8000
-  const needGib = values.needGib ? Number(values.needGib) : 0
-  if (!Number.isInteger(port) || port < 1 || port > 65535)
-    fail(`--port ${values.port} is not a port`)
-  if (!Number.isInteger(needGib) || needGib < 0)
-    fail(`--need-gib ${values.needGib} is not a number`)
-
+  const raw = process.argv.slice(2)
   const root = process.env.MODEL_EVALS_DIR || join(homedir(), "models", "evals")
-  const options: ServeOptions = {
-    extra,
-    image: "",
-    name: name!,
-    needGib,
-    port,
-    repo: "",
-    revision: "",
-    server: {},
-    stop,
+  const config = values.stop === true ? null : (await loadConfig(root, values.config)).config
+  const parsed = parseServe(raw.slice(raw.indexOf("serve") + 1), config)
+  if ("error" in parsed) {
+    fail(parsed.error)
+  } else {
+    const result = await runServe(parsed.options, {
+      box: {
+        metrics: async () => null,
+        read: (path) => Bun.file(path).text(),
+        run,
+      },
+      fetch,
+      hostname: hostname(),
+      now: () => new Date(),
+      say: (line) => console.log(`model-eval: ${line}`),
+      sleep: (ms) => Bun.sleep(ms),
+    })
+    console.log(`model-eval: ${result.line}`)
+    process.exit(result.code)
   }
-  if (!stop) {
-    const config: RunnerConfig = (await loadConfig(root, values.config)).config
-    options.image = values.image ?? config.engine.image
-    options.repo = values.repo!
-    options.revision = values.revision!
-    options.server = config.server
-  }
-  const result = await runServe(options, {
-    box: {
-      metrics: async () => null,
-      read: (path) => Bun.file(path).text(),
-      run,
-    },
-    fetch,
-    now: () => new Date(),
-    say: (line) => console.log(`model-eval: ${line}`),
-    sleep: (ms) => Bun.sleep(ms),
-  })
-  console.log(`model-eval: ${result.line}`)
-  process.exit(result.code)
 }
 
 const [endpoint] = positionals

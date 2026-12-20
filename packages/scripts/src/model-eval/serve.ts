@@ -1,8 +1,18 @@
-import { memOf } from "../local-model/model"
+import { homedir } from "node:os"
+import { join } from "node:path"
+import { parseArgs } from "node:util"
+
+import { MODEL_NAME, memOf } from "../local-model/model"
 import { Box, type GateDeps } from "./gate"
 
-// Where vLLM writes its module cache when the HF_HOME mount is read-only: /tmp is always writable inside the container.
+// Where vLLM writes its module cache inside the container: /tmp is always writable there, and the HF_HOME mount is read-only.
 const HF_MODULES_CACHE_PATH = "/tmp/hf_modules_cache"
+
+// Where the container mounts the box's HF cache read-only, as HF_HOME, so the runner reads the tokenizer and the revision from the same cache.
+const HF_HOME_CONTAINER = "/models/hf"
+
+// How long the first `docker pull` of the pinned image may take: a pull of gigabytes rides on no docker run's 120 s.
+const PULL_MS = 30 * 60_000
 
 // A trial's served flags, each flag or `--flag value`, as config v<N> pins them.
 export type ServerFlags = Record<string, string | true>
@@ -12,6 +22,8 @@ export type ServeResult = { code: number; line: string }
 
 // A single trial: what to serve, where, and the room it needs.
 export type ServeOptions = {
+  // the box the config names, whose hostname the container must start on
+  box: string
   // flags after `--`, passed straight to `vllm serve`
   extra: string[]
   // the pinned vLLM image, defaulting to the config's engine.image
@@ -28,28 +40,94 @@ export type ServeOptions = {
   stop: boolean
 }
 
-export type ServeDeps = GateDeps & { box: Box; fetch: typeof fetch }
+export type ServeDeps = GateDeps & { box: Box; fetch: typeof fetch; hostname: string }
 
-// Pure: whether path, or something inside it, sits under a mount whose options list ro, as /proc/mounts gives it (device mountpoint fstype options).
-export const mountsReadOnly = (mountsText: string, path: string): boolean => {
-  const norm = path.replace(/\/+$/, "")
-  return mountsText
-    .split("\n")
-    .map((line) => line.trim().split(/\s+/))
-    .some(([_device, mountpoint, _fstype, options]) => {
-      const covers = mountpoint && (mountpoint === norm || norm.startsWith(`${mountpoint}/`))
-      return covers && /(^|,)ro(,|$)/.test(options ?? "")
+// The config fields a start reads: the box's hostname, the pinned image and the server flags.
+export type ServeConfig = { box: string; engine: { image: string }; server: ServerFlags }
+
+// One serve call's parse: the options to serve with, or the line it refuses with.
+export type ServeParse = { error: string } | { options: ServeOptions }
+
+// Pure: one serve call's argv and the config to ServeOptions: the name, --stop, each flag's value and default, and the extras after --.
+export const parseServe = (args: string[], config: ServeConfig | null): ServeParse => {
+  const dash = args.indexOf("--")
+  const head = dash === -1 ? args : args.slice(0, dash)
+  const extra = dash === -1 ? [] : args.slice(dash + 1)
+  try {
+    const { positionals, values } = parseArgs({
+      allowPositionals: true,
+      args: head,
+      options: {
+        image: { type: "string" },
+        "need-gib": { type: "string" },
+        port: { type: "string" },
+        repo: { type: "string" },
+        revision: { type: "string" },
+        stop: { type: "boolean" },
+      },
     })
+    const name = positionals[0]
+    if (!name || positionals.length > 1)
+      return {
+        error: positionals.length
+          ? `serve takes one name, not ${positionals.length}`
+          : "serve takes one name",
+      }
+    if (!MODEL_NAME.test(name)) return { error: `name ${name} is not a model folder name` }
+
+    const port = values.port ? Number(values.port) : 8000
+    if (!Number.isInteger(port) || port < 1 || port > 65535)
+      return { error: `--port ${values.port} is not a port` }
+    const needGib = values["need-gib"] ? Number(values["need-gib"]) : 0
+    if (!Number.isInteger(needGib) || needGib < 0)
+      return { error: `--need-gib ${values["need-gib"]} is not a number` }
+
+    if (values.stop === true)
+      return {
+        options: {
+          box: "",
+          extra,
+          image: "",
+          name,
+          needGib,
+          port,
+          repo: "",
+          revision: "",
+          server: {},
+          stop: true,
+        },
+      }
+    if (!values.repo || !values.revision)
+      return { error: "serve needs --repo <repo> and --revision <rev>, or serve --stop <name>" }
+    if (!config) return { error: "serve needs the config's box, engine.image and server" }
+
+    return {
+      options: {
+        box: config.box,
+        extra,
+        image: values.image ?? config.engine.image,
+        name,
+        needGib,
+        port,
+        repo: values.repo,
+        revision: values.revision,
+        server: config.server,
+        stop: false,
+      },
+    }
+  } catch (error) {
+    return { error: error instanceof Error ? error.message : String(error) }
+  }
 }
 
 // Pure: the config's server flags, each flag or `--flag value`, in config order.
 const serverArgs = (server: ServerFlags): string[] =>
   Object.entries(server).flatMap(([flag, value]) => (value === true ? [flag] : [flag, value]))
 
-// Pure: the argv that starts one trial's vLLM on loopback, or null's place where the cache is writable.
+// Pure: the argv that starts one trial's vLLM on loopback, with the GPU and the box's HF cache read-only.
 export type BuildOpts = {
   extra: string[]
-  hfModulesCache: string | null
+  hfHost: string
   image: string
   name: string
   port: number
@@ -58,33 +136,37 @@ export type BuildOpts = {
   server: ServerFlags
 }
 
-export const buildArgv = (opts: BuildOpts): string[] => {
-  const flags = [
-    "docker",
-    "run",
-    "-d",
-    "-p",
-    `127.0.0.1:${opts.port}:${opts.port}`,
-    "--name",
-    `model-eval-${opts.name}`,
-    "--entrypoint",
-    "vllm",
-  ]
-  if (opts.hfModulesCache) flags.push("-e", `HF_MODULES_CACHE=${opts.hfModulesCache}`)
-  return [
-    ...flags,
-    opts.image,
-    "serve",
-    "--model",
-    opts.repo,
-    "--revision",
-    opts.revision,
-    ...serverArgs(opts.server),
-    "--port",
-    `${opts.port}`,
-    ...opts.extra,
-  ]
-}
+export const buildArgv = (opts: BuildOpts): string[] => [
+  "docker",
+  "run",
+  "-d",
+  "-p",
+  `127.0.0.1:${opts.port}:${opts.port}`,
+  "--name",
+  `model-eval-${opts.name}`,
+  "--gpus",
+  "all",
+  "--ipc",
+  "host",
+  "-v",
+  `${opts.hfHost}:${HF_HOME_CONTAINER}:ro`,
+  "-e",
+  `HF_HOME=${HF_HOME_CONTAINER}`,
+  "-e",
+  `HF_MODULES_CACHE=${HF_MODULES_CACHE_PATH}`,
+  "--entrypoint",
+  "vllm",
+  opts.image,
+  "serve",
+  "--model",
+  opts.repo,
+  "--revision",
+  opts.revision,
+  ...serverArgs(opts.server),
+  "--port",
+  `${opts.port}`,
+  ...opts.extra,
+]
 
 // Pure: the argv that removes one trial's container by its name alone, never by image or port.
 export const stopArgv = (name: string): string[] => [
@@ -95,27 +177,47 @@ export const stopArgv = (name: string): string[] => [
   `model-eval-${name}`,
 ]
 
-// The start: the container, the memory gate, the /v1/models wait, one line to report.
+// One line of a docker error, trimmed, for the refusal message.
+const oneLine = (out: string): string => out.trim().split("\n").slice(0, 1).join(" ") || "no output"
+
+// The start: the box and memory checks, the pull, the container, the /v1/models wait, one line to report.
 const start = async (options: ServeOptions, deps: ServeDeps): Promise<ServeResult> => {
-  // refuse to start when the box has no room for the trial
-  const memory = memOf((await deps.box.read("/proc/meminfo").catch(() => "")).trim())
-  if (memory && memory.available < options.needGib)
+  // refuse to start on any box but the config's, as the runner refuses
+  if (deps.hostname !== options.box)
     return {
       code: 1,
-      line: `MemAvailable ${memory.available.toFixed(1)} GiB is below the --need-gib of ${
-        options.needGib
-      }, so model-eval-${options.name} is not started`,
+      line: `config names ${options.box} as its box, not ${deps.hostname}, so model-eval-${options.name} is not started`,
     }
 
-  // write modules to /tmp when the HF_HOME mount is read-only, so the image can cache them
-  const home = process.env.HF_HOME
-  const hfModulesCache =
-    home && mountsReadOnly(await deps.box.read("/proc/mounts"), home) ? HF_MODULES_CACHE_PATH : null
+  // refuse to start when the box has no room for the trial, or no reading to weigh it
+  if (options.needGib > 0) {
+    const memory = memOf((await deps.box.read("/proc/meminfo").catch(() => "")).trim())
+    if (!memory)
+      return {
+        code: 1,
+        line: `MemAvailable could not be read from /proc/meminfo, so model-eval-${options.name} is not started`,
+      }
+    if (memory.available < options.needGib)
+      return {
+        code: 1,
+        line: `MemAvailable ${memory.available.toFixed(1)} GiB is below the --need-gib of ${
+          options.needGib
+        }, so model-eval-${options.name} is not started`,
+      }
+  }
+
+  // pull the pinned image first, so its gigabytes ride on no docker run's 120 s
+  const pulled = await deps.box.run(["docker", "pull", options.image], PULL_MS)
+  if (pulled.code !== 0)
+    return {
+      code: 1,
+      line: `docker pull ${options.image} failed: ${oneLine(pulled.out)}`,
+    }
 
   const ran = await deps.box.run(
     buildArgv({
       extra: options.extra,
-      hfModulesCache,
+      hfHost: join(homedir(), "models", "hf"),
       image: options.image,
       name: options.name,
       port: options.port,
@@ -131,27 +233,32 @@ const start = async (options: ServeOptions, deps: ServeDeps): Promise<ServeResul
       line: `docker run failed: ${oneLine(ran.out)}`,
     }
 
-  // wait for the server's /v1/models to answer, then report it running
+  // wait for the server's /v1/models to answer; a refused connection is not ready yet, so the poll goes on
   const deadline = deps.now().getTime() + 10 * 60_000
   while (deps.now().getTime() < deadline) {
-    const res = await deps.fetch(`http://127.0.0.1:${options.port}/v1/models`, {
-      signal: AbortSignal.timeout(5000),
-    })
-    if (res.ok)
+    const res = await deps
+      .fetch(`http://127.0.0.1:${options.port}/v1/models`, {
+        signal: AbortSignal.timeout(5000),
+      })
+      .catch(() => null)
+    if (res?.ok)
       return {
         code: 0,
         line: `${options.name} is serving model-eval-${options.name} on 127.0.0.1:${options.port}`,
       }
     await deps.sleep(2000)
   }
+
+  // the wait ran out: remove the container by its name, so the next serve meets no name conflict
+  const removed = await deps.box.run(stopArgv(options.name), 60_000)
   return {
     code: 1,
-    line: `model-eval-${options.name} did not answer http://127.0.0.1:${options.port}/v1/models within 10 min, so it is not started`,
+    line:
+      removed.code === 0
+        ? `model-eval-${options.name} did not answer http://127.0.0.1:${options.port}/v1/models within 10 min, so it was removed`
+        : `model-eval-${options.name} did not answer http://127.0.0.1:${options.port}/v1/models within 10 min and is still there: serve --stop ${options.name} removes it`,
   }
 }
-
-// One line of a docker error, trimmed, for the refusal message.
-const oneLine = (out: string): string => out.trim().split("\n").slice(0, 1).join(" ") || "no output"
 
 // Stop the trial's container, or start it and wait for /v1/models: one line to report.
 export const serve = async (options: ServeOptions, deps: ServeDeps): Promise<ServeResult> => {

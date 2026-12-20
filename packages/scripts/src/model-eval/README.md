@@ -16,7 +16,7 @@ bun run model-eval serve --stop <name>
 
 It is done when it prints `<name>'s row is in .../results.md`; a busy box or a refused server prints why, writes no row and exits 1.
 
-`serve` starts the model to serve against. `<name>` is the model's folder under `~/models`; `--repo` and `--revision` are the Hugging Face repo and revision; `--image` (a `@sha256` digest) and `--port` (default 8000) override the config's `engine.image` and the port, which the runner checks on first run; `--need-gib` refuses to start when the box's MemAvailable is below it, and any flags after `--` go straight to `vllm serve`. It names the container `model-eval-<name>` on 127.0.0.1, and reports running only when its `/v1/models` answers; the `serve --stop <name>` command removes that container.
+`serve` starts the model to serve against, on the box the config names, as the runner refuses any other. `<name>` names the container `model-eval-<name>`; the box's HF cache (`~/models/hf`) mounts read-only in the container as `HF_HOME`, so the container serves the weights and the runner reads the tokenizer and the revision from the same cache. `--repo` and `--revision` are the Hugging Face repo and revision; `--image` (a `@sha256` digest) and `--port` (default 8000) override the config's `engine.image` and the port, which the runner checks on first run; `--need-gib` refuses to start when the box's MemAvailable is below it or could not be read, and any flags after `--` go straight to `vllm serve`. It pulls the pinned image first and reports running only when the container's `/v1/models` answers on 127.0.0.1; when the wait runs out it removes the container, and `serve --stop <name>` removes it by name.
 
 ## The data folder
 
@@ -51,14 +51,14 @@ Files the latest version already holds write nothing, and two builds at one comm
 
 ## Before it runs
 
-`serve` starts the model on the box the config names, the container `model-eval-<name>` on 127.0.0.1, before the runner checks it.
+`serve` starts the model on the box the config names (any other box is refused), the container `model-eval-<name>` on 127.0.0.1, before the runner checks it.
 
 The runner reads the server's container, the one publishing the endpoint's port, with `docker inspect`, and refuses it when a flag in the config's `server` differs from the container's args, naming each, or when its image is not the `@sha256` digest `engine.image` pins.
 The speed suite also refuses a `llamaBenchy.bin` whose `--version` does not name `llamaBenchy.commit`.
 The row's engine record comes from the same read: vLLM's `/version`, the image digest, the chat template's sha256 (from `--chat-template` through its mount), the tool and reasoning parsers, the draft method and its token count, and the model's repo and revision (from the HF cache's `refs/main`).
 A failed `docker inspect` or an unreadable `/version` refuses with its reason, and a refused run makes no run folder.
 
-The box needs the pinned vLLM image (`engine.image`) pulled, llama-benchy at `llamaBenchy.commit` on `PATH` as `llamaBenchy.bin`, `nvidia-smi`, and `systemctl --user` for the `ci-*` units.
+The box needs the pinned vLLM image (`engine.image`) pulled (serve pulls it), llama-benchy at `llamaBenchy.commit` on `PATH` as `llamaBenchy.bin`, `nvidia-smi`, and `systemctl --user` for the `ci-*` units.
 
 ## Gates and throw-outs
 

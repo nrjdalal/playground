@@ -1,11 +1,11 @@
-import { afterEach, beforeEach, describe, expect, test } from "bun:test"
+import { describe, expect, test } from "bun:test"
 
-import { memOf } from "../../../../../packages/scripts/src/local-model/model"
 import {
   buildArgv,
-  mountsReadOnly,
+  parseServe,
   serve,
   stopArgv,
+  type ServeConfig,
   type ServeDeps,
 } from "../../../../../packages/scripts/src/model-eval/serve"
 
@@ -18,17 +18,14 @@ const deps = (): { deps: Deps; ran: string[][] } => {
       box: {
         metrics: async () => null,
         read: async (path: string) =>
-          path === "/proc/meminfo"
-            ? "MemAvailable:  8000000 kB\nMemTotal:  16000000 kB\n"
-            : path === "/proc/mounts"
-              ? "/dev/sda1 /tmp ext4 rw,relatime\n"
-              : "",
+          path === "/proc/meminfo" ? "MemAvailable:  8000000 kB\nMemTotal:  16000000 kB\n" : "",
         run: async (argv: string[], _timeoutMs?: number) => {
           ran.push(argv)
           return { code: 0, out: "abcdef0123456789" }
         },
       },
       fetch: async () => ({ ok: true, status: 200 }),
+      hostname: "testbox",
       now: () => new Date("2026-12-19T18:00:00Z"),
       say: () => {},
       sleep: async () => {},
@@ -37,22 +34,70 @@ const deps = (): { deps: Deps; ran: string[][] } => {
   }
 }
 
-let hadHfHome = false
-let hfHome: string | undefined
-
-beforeEach(() => {
-  hadHfHome = process.env.HF_HOME !== undefined
-  hfHome = process.env.HF_HOME
-  delete process.env.HF_HOME
-})
-
-afterEach(() => {
-  if (hadHfHome) process.env.HF_HOME = hfHome
-})
-
 describe("stopArgv", () => {
   test("removes the container by its name alone, no image or port", () => {
     expect(stopArgv("trial")).toEqual(["docker", "rm", "-f", "-v", "model-eval-trial"])
+  })
+})
+
+describe("parseServe", () => {
+  const config: ServeConfig = {
+    box: "testbox",
+    engine: { image: "my/hf:vllm@sha256:abc" },
+    server: { "--kv-cache-dtype": "fp8" },
+  }
+  const options = (args: string[], cfg: ServeConfig | null) => {
+    const parsed = parseServe(args, cfg)
+    if ("error" in parsed) throw new Error(parsed.error)
+    return parsed.options
+  }
+
+  test("--need-gib parses, and the config's box, image and server land in the options", () => {
+    expect(
+      options(["trial", "--repo", "me/gpt", "--revision", "abc", "--need-gib", "8"], config),
+    ).toMatchObject({
+      box: "testbox",
+      image: "my/hf:vllm@sha256:abc",
+      name: "trial",
+      needGib: 8,
+      port: 8000,
+      repo: "me/gpt",
+      revision: "abc",
+      server: { "--kv-cache-dtype": "fp8" },
+      stop: false,
+    })
+  })
+
+  test("--image overrides the config's image", () => {
+    expect(
+      options(["trial", "--repo", "r", "--revision", "v", "--image", "img:1"], config).image,
+    ).toBe("img:1")
+  })
+
+  test("a stray positional before -- is refused", () => {
+    expect(parseServe(["trial", "oops", "--repo", "r", "--revision", "v"], config)).toMatchObject({
+      error: "serve takes one name, not 2",
+    })
+  })
+
+  test("a bad name is refused by its own word", () => {
+    expect(parseServe(["Bad Name", "--repo", "r", "--revision", "v"], config)).toMatchObject({
+      error: "name Bad Name is not a model folder name",
+    })
+  })
+
+  test("the stop form needs no config", () => {
+    expect(options(["--stop", "trial"], null)).toMatchObject({ name: "trial", stop: true })
+  })
+
+  test("extras after -- ride in extra, and a missing --repo is refused", () => {
+    expect(
+      options(["trial", "--repo", "r", "--revision", "v", "--", "--quantization", "fp8"], config)
+        .extra,
+    ).toEqual(["--quantization", "fp8"])
+    expect(parseServe(["trial", "--revision", "v"], config)).toMatchObject({
+      error: expect.stringContaining("--repo"),
+    })
   })
 })
 
@@ -60,7 +105,7 @@ describe("buildArgv", () => {
   const opts = (over: Partial<Parameters<typeof buildArgv>[0]>) =>
     buildArgv({
       extra: [],
-      hfModulesCache: null,
+      hfHost: "/home/box/models/hf",
       image: "my/hf:vllm-0.6.6",
       name: "trial",
       port: 8000,
@@ -79,6 +124,16 @@ describe("buildArgv", () => {
       "127.0.0.1:8000:8000",
       "--name",
       "model-eval-trial",
+      "--gpus",
+      "all",
+      "--ipc",
+      "host",
+      "-v",
+      "/home/box/models/hf:/models/hf:ro",
+      "-e",
+      "HF_HOME=/models/hf",
+      "-e",
+      "HF_MODULES_CACHE=/tmp/hf_modules_cache",
       "--entrypoint",
       "vllm",
       "my/hf:vllm-0.6.6",
@@ -98,7 +153,7 @@ describe("buildArgv", () => {
   test("a bare flag stays bare and a value flag keeps its value", () => {
     const argv = opts({ server: { "--kv-cache-dtype": true } })
     expect(argv).toContain("--kv-cache-dtype")
-    expect(argv.slice(argv.indexOf("--kv-cache-dtype") + 1, 2).join(" ")).not.toContain("dtype")
+    expect(argv[argv.indexOf("--kv-cache-dtype") + 1]).toBe("--port")
   })
 
   test("extra flags after -- ride on the end, straight to vllm serve", () => {
@@ -107,51 +162,13 @@ describe("buildArgv", () => {
     expect(argv.indexOf("--quantization") > argv.indexOf("--port")).toBe(true)
   })
 
-  test("the cache flag is injected ahead of the image", () => {
-    const argv = buildArgv({
-      extra: [],
-      hfModulesCache: "/tmp/hf_modules_cache",
-      image: "img",
-      name: "n",
-      port: 1,
-      revision: "r",
-      repo: "repo",
-      server: {},
-    })
-    expect(argv).toEqual([
-      "docker",
-      "run",
-      "-d",
-      "-p",
-      "127.0.0.1:1:1",
-      "--name",
-      "model-eval-n",
-      "--entrypoint",
-      "vllm",
-      "-e",
-      "HF_MODULES_CACHE=/tmp/hf_modules_cache",
-      "img",
-      "serve",
-      "--model",
-      "repo",
-      "--revision",
-      "r",
-      "--port",
-      "1",
-    ])
-  })
-})
-
-describe("mountsReadOnly", () => {
-  test("a read-only mount under the path returns true", () => {
-    expect(
-      mountsReadOnly("/dev/sda1 /opt hfs rw,atime\n/dev/sda1 /opt/hf hfs ro,atime\n", "/opt/hf"),
-    ).toBe(true)
-  })
-
-  test("a writable mount, or a path it does not cover, returns false", () => {
-    expect(mountsReadOnly("/dev/sda1 /opt hfs rw,atime\n", "/opt/hf")).toBe(false)
-    expect(mountsReadOnly("/dev/sda1 /opt hfs ro,atime\n", "/other/hf")).toBe(false)
+  test("the GPU, the read-only HF cache and the writable module cache go into the argv", () => {
+    const argv = opts({})
+    expect(argv[argv.indexOf("--gpus") + 1]).toBe("all")
+    expect(argv[argv.indexOf("--ipc") + 1]).toBe("host")
+    expect(argv[argv.indexOf("-v") + 1]).toBe("/home/box/models/hf:/models/hf:ro")
+    expect(argv).toContain("HF_HOME=/models/hf")
+    expect(argv).toContain("HF_MODULES_CACHE=/tmp/hf_modules_cache")
   })
 })
 
@@ -160,6 +177,7 @@ describe("serve stop", () => {
     const { deps: d, ran } = deps()
     const result = await serve(
       {
+        box: "",
         extra: [],
         image: "i",
         name: "trial",
@@ -187,6 +205,7 @@ describe("serve stop", () => {
     }
     const result = await serve(
       {
+        box: "",
         extra: [],
         image: "i",
         name: "trial",
@@ -208,24 +227,25 @@ describe("serve start", () => {
   const memory = (available: number) =>
     `MemAvailable: ${Math.round(available * 1024 * 1024)} kB\nMemTotal: 16000000 kB\n`
 
+  const startOptions = {
+    box: "testbox",
+    extra: [],
+    image: "i",
+    name: "trial",
+    needGib: 0,
+    port: 8000,
+    repo: "me/gpt",
+    revision: "rev",
+    server: {},
+    stop: false,
+  }
+
   test("starts the container and reports it running once /v1/models answers", async () => {
     const { deps: d, ran } = deps()
-    const result = await serve(
-      {
-        extra: [],
-        image: "i",
-        name: "trial",
-        needGib: 0,
-        port: 8000,
-        repo: "me/gpt",
-        revision: "rev",
-        server: {},
-        stop: false,
-      },
-      d,
-    )
-    expect(ran[0]![0]).toBe("docker")
-    expect(ran[0]).toContain("model-eval-trial")
+    const result = await serve(startOptions, d)
+    expect(ran[0]).toEqual(["docker", "pull", "i"])
+    expect(ran[1]![0]).toBe("docker")
+    expect(ran[1]).toContain("model-eval-trial")
     expect(result).toEqual({
       code: 0,
       line: "trial is serving model-eval-trial on 127.0.0.1:8000",
@@ -236,61 +256,68 @@ describe("serve start", () => {
     const { deps: d, ran } = deps()
     const box = {
       ...d.box,
-      read: async (path: string) =>
-        path === "/proc/meminfo" ? memory(1.5) : "/dev/sda1 /tmp hfs rw\n",
+      read: async (path: string) => (path === "/proc/meminfo" ? memory(1.5) : ""),
     }
-    const result = await serve(
-      {
-        extra: [],
-        image: "i",
-        name: "trial",
-        needGib: 8,
-        port: 8000,
-        repo: "r",
-        revision: "rev",
-        server: {},
-        stop: false,
-      },
-      { ...d, box },
-    )
+    const result = await serve({ ...startOptions, needGib: 8 }, { ...d, box })
     expect(result.code).toBe(1)
     expect(result.line).toContain("below the --need-gib of 8")
     expect(ran.length).toBe(0)
   })
 
-  test("writes modules to /tmp when the HF_HOME mount is read-only", async () => {
+  test("refuses to start when MemAvailable could not be read and --need-gib is set", async () => {
     const { deps: d, ran } = deps()
-    process.env.HF_HOME = "/opt/hf"
+    const box = { ...d.box, read: async () => "" }
+    const result = await serve({ ...startOptions, needGib: 8 }, { ...d, box })
+    expect(result.code).toBe(1)
+    expect(result.line).toContain("could not be read")
+    expect(ran.length).toBe(0)
+  })
+
+  test("refuses a box other than the config's", async () => {
+    const { deps: d, ran } = deps()
+    const result = await serve(startOptions, { ...d, hostname: "otherbox" })
+    expect(result.code).toBe(1)
+    expect(result.line).toContain("config names testbox as its box, not otherbox")
+    expect(ran.length).toBe(0)
+  })
+
+  test("refuses when the image will not pull, and runs nothing else", async () => {
+    const { deps: d, ran } = deps()
     const box = {
       ...d.box,
-      read: async (path: string) =>
-        path === "/proc/meminfo" ? memory(64) : "/dev/sda1 /opt hfs rw\n/dev/sda1 /opt/hf hfs ro\n",
-    }
-    const result = await serve(
-      {
-        extra: [],
-        image: "i",
-        name: "trial",
-        needGib: 0,
-        port: 8000,
-        repo: "r",
-        revision: "rev",
-        server: {},
-        stop: false,
+      run: async (argv: string[]) => {
+        ran.push(argv)
+        return { code: 1, out: "manifest unknown\n" }
       },
-      { ...d, box },
-    )
-    expect(result.code).toBe(0)
-    expect(ran[0]).toContain("-e")
-    expect(ran[0]).toContain("HF_MODULES_CACHE=/tmp/hf_modules_cache")
+    }
+    const result = await serve(startOptions, { ...d, box })
+    expect(result.code).toBe(1)
+    expect(result.line).toContain("docker pull i failed")
+    expect(ran.length).toBe(1)
   })
-})
 
-describe("memOf", () => {
-  test("parses MemAvailable and MemTotal in GiB", () => {
-    expect(memOf("MemAvailable:  8000000 kB\nMemTotal:  16000000 kB\n")).toEqual({
-      available: 7.62939453125,
-      total: 15.2587890625,
-    })
+  test("a refused connection is not ready yet, so the poll goes on", async () => {
+    const { deps: d } = deps()
+    let calls = 0
+    const fetchStub = (async (): Promise<Response> => {
+      if (calls++ < 2) throw new Error("ECONNREFUSED")
+      return { ok: true, status: 200 } as Response
+    }) as unknown as typeof fetch
+    const result = await serve(startOptions, { ...d, fetch: fetchStub })
+    expect(result.code).toBe(0)
+    expect(result.line).toBe("trial is serving model-eval-trial on 127.0.0.1:8000")
+  })
+
+  test("the wait runs out, the container is removed, and the line says so", async () => {
+    const { deps: d, ran } = deps()
+    let ticks = 0
+    const now = () => new Date(Date.parse("2026-12-19T18:00:00Z") + ticks++ * 6 * 60_000)
+    const fetchStub = (async (): Promise<Response> => {
+      throw new Error("ECONNREFUSED")
+    }) as unknown as typeof fetch
+    const result = await serve(startOptions, { ...d, fetch: fetchStub, now })
+    expect(result.code).toBe(1)
+    expect(result.line).toContain("within 10 min, so it was removed")
+    expect(ran.at(-1)).toEqual(["docker", "rm", "-f", "-v", "model-eval-trial"])
   })
 })
