@@ -19,7 +19,7 @@ describe("orgOf", () => {
       orgOf({
         PLAYGROUND_LEDGER_TITLE: "Ledger",
         PLAYGROUND_LOCAL_MODEL_URL: "http://127.0.0.1:18001",
-        PLAYGROUND_LOCAL_MODELS: "M=ornith-1.5-122b-nvfp4",
+        PLAYGROUND_LOCAL_MODELS: "M=qwen4-35b-a3b-nvfp4-redhat",
         PLAYGROUND_ORG_NAMES: "zephyrco|zephyr-labs",
         PLAYGROUND_ORG_PRODUCTS: "^grade the quokka tickets",
         PLAYGROUND_OWNER_NAME: "Merritt",
@@ -35,7 +35,7 @@ describe("orgOf", () => {
       },
       ledger: { title: "Ledger" },
       local: {
-        models: [{ id: "ornith-1.5-122b-nvfp4", label: "M" }],
+        models: [{ id: "qwen4-35b-a3b-nvfp4-redhat", label: "M" }],
         url: "http://127.0.0.1:18001",
       },
       owner: { name: "Merritt" },
@@ -94,11 +94,11 @@ describe("orgOf", () => {
 
   test("local models are a comma list of label=model-id, each read in its order", () => {
     expect(
-      orgOf({ PLAYGROUND_LOCAL_MODELS: "M=ornith-1.5-122b-nvfp4, K=ornith-1.5-35b-a3b-nvfp4" })
+      orgOf({ PLAYGROUND_LOCAL_MODELS: "M=qwen4-35b-a3b-nvfp4-redhat, K=qwen4-35b-a3b-nvfp4" })
         .local.models,
     ).toEqual([
-      { id: "ornith-1.5-122b-nvfp4", label: "M" },
-      { id: "ornith-1.5-35b-a3b-nvfp4", label: "K" },
+      { id: "qwen4-35b-a3b-nvfp4-redhat", label: "M" },
+      { id: "qwen4-35b-a3b-nvfp4", label: "K" },
     ])
   })
 
@@ -106,8 +106,8 @@ describe("orgOf", () => {
     for (const env of [
       { PLAYGROUND_LOCAL_MODELS: "M=-x" },
       { PLAYGROUND_LOCAL_MODELS: "M=a b" },
-      { PLAYGROUND_LOCAL_MODELS: "ornith" },
-      { PLAYGROUND_LOCAL_MODELS: "-M=ornith" },
+      { PLAYGROUND_LOCAL_MODELS: "qwen4" },
+      { PLAYGROUND_LOCAL_MODELS: "-M=qwen4" },
       { PLAYGROUND_LOCAL_MODEL_URL: "file:///etc/passwd" },
     ])
       expect(() => orgOf(env)).toThrow()

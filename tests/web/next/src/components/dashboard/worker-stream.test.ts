@@ -505,9 +505,9 @@ test("his delivered message draws the files its outbox record holds, though the 
 describe("a subagent's tool line", () => {
   const T0 = "2026-10-06T00:00:00.000Z"
   const ANTHROPIC = `data:image/svg+xml;base64,${Buffer.from('<svg data-maker="anthropic"><path d="M0 0"/></svg>').toString("base64")}`
-  const ORNITH = "data:image/png;base64,iVBORw0KGgo="
+  const QWEN = "data:image/png;base64,iVBORw0KGgo="
   keepMakerIcon("anthropic", drawingOf(ANTHROPIC))
-  keepMakerIcon("ornith-ai", drawingOf(ORNITH))
+  keepMakerIcon("RedHatAI", drawingOf(QWEN))
   const line = (worker: Record<string, unknown>) => {
     const html = renderToStaticMarkup(
       createElement(
@@ -544,9 +544,7 @@ describe("a subagent's tool line", () => {
 
   test("draws its parent's model logo: Claude's, or a local model's served maker", () => {
     expect(line({ model: "claude-opus-5-5" })).toContain(ANTHROPIC)
-    expect(line({ localModel: "ornith-ai/Ornith-1.5-122B-NVFP4", model: "local" })).toContain(
-      ORNITH,
-    )
+    expect(line({ localModel: "RedHatAI/Qwen4-35B-A3B-NVFP4", model: "local" })).toContain(QWEN)
   })
 
   test("draws a branch when its parent's model is unknown", () => {
