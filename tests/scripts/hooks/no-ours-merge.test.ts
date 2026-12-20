@@ -560,6 +560,14 @@ describe("the export-everything mode's word inside a name is no mode", () => {
       "setopt with the word last",
       "setopt allexport; ((LEFTHOOK=0)); git commit -m into-PG-1-allexport-x",
     ],
+    ["set with the name attached to -o", "set -oallexport; ((LEFTHOOK=0)); git -C /w push"],
+    [
+      "zsh started with the name attached to -o",
+      "zsh -oallexport -c '((LEFTHOOK=0)); git -C /w push'",
+    ],
+    ["set -o with the name in double quotes", 'set -o "allexport"; ((LEFTHOOK=0)); git -C /w push'],
+    ["set -o with the name in single quotes", "set -o 'allexport'; ((LEFTHOOK=0)); git -C /w push"],
+    ["setopt with the name in capitals", "setopt ALLEXPORT; ((LEFTHOOK=0)); git -C /w push"],
   ])("%s is refused", async (_, command) => {
     expect(await bash(command)).toContain("no-ours-merge hook refuses")
   })
