@@ -2094,7 +2094,7 @@ free() {
     drop "$SLOT"
   fi
   SLOT=""
-  rm -f "$OPS/.run-slot.peer.$$"
+  [ ! -e "$OPS/.run-slot.peer.$$" ] || rm -f "$OPS/.run-slot.peer.$$"
   if [ -n "$DOCKER_SLOT" ] && [ "$(cut -d' ' -f2 "$DOCKER_SLOT.holder" 2>/dev/null)" = "$$" ]; then
     # however the build ended, a TERM included, its builder stops before the next build may start, so its idle memory goes back to the VM
     env -u BUILDX_BUILDER docker buildx stop "$DOCKER_BUILDER" >/dev/null 2>&1
