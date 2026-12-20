@@ -1,6 +1,10 @@
 import { expect, test } from "bun:test"
 
-import type { Row } from "../../../../../../extensions/core/skills/pr-board/scripts/fetch"
+import {
+  countsOn,
+  type Row,
+  rowOf,
+} from "../../../../../../extensions/core/skills/pr-board/scripts/fetch"
 import {
   build,
   etasOf,
@@ -607,4 +611,36 @@ test("a row is green with no CodeRabbit review, and in work with an open thread"
   const lines = table(card)
   const state = (n: number) => lines.find((line) => line.includes(`#${n} `))!.slice(0, 2)
   expect([1, 2, 3].map(state)).toEqual(["🟢", "🟠", "🟢"])
+})
+
+test("a reviewer login's 5/5 and PASS at the head on an owned repo render ready", () => {
+  const said = (body: string) => ({
+    author: { login: "dalonic-ai" },
+    body,
+    createdAt: "2026-12-11T12:00:00Z",
+    url: "https://github.com/acme/app/pull/1#issuecomment-1",
+  })
+  const node = {
+    comments: {
+      nodes: [said("## Review · round 2: 5/5 at abc1234"), said("## Tester · PASS at abc1234")],
+    },
+    commits: { nodes: [{ commit: { committedDate: "2026-12-11T10:00:00Z", oid: "abc1234" } }] },
+    files: { nodes: [{ additions: 1, deletions: 0, path: "web/next/src/a.ts" }] },
+    mergeStateStatus: "CLEAN",
+    number: 1,
+    repository: { nameWithOwner: "acme/app" },
+    reviewThreads: { nodes: [] },
+    title: "feat: a change",
+    updatedAt: "2026-12-11T23:00:00Z",
+  }
+  const logins = countsOn([], "acme", "acme/app") ? ["dalonic-ai"] : []
+  const card = (reviewers: string[]) =>
+    build(
+      { merged: [], rows: [rowOf(node, "acme", undefined, reviewers)], ship: null },
+      CONFIG,
+      {},
+      NOW,
+    ).text
+  expect(card(logins)).toContain("Ready on your word")
+  expect(card([])).not.toContain("Ready on your word")
 })

@@ -10832,12 +10832,12 @@ var prBoardSettings = defineSettings({
 var reviewerSettings = defineSettings({
   "github.reviewerRepos": {
     default: [],
-    description: "Repos as owner/name on which a login in github.reviewers counts: its verdict headers are trusted, and a reviewer's or tester's start posts as it. A guard key, set by the owner alone.",
+    description: "Repos of other owners, as owner/name, on which a login in github.reviewers counts as it does on every repo the gh account owns. A guard key, set by the owner alone.",
     schema: array(string2().regex(/^[A-Za-z0-9-]+\/[A-Za-z0-9._-]+$/, "a repo as owner/name"))
   },
   "github.reviewers": {
     default: [],
-    description: "GitHub logins, besides the gh account's own, whose verdict headers count on the repos in github.reviewerRepos. A guard key, set by the owner alone.",
+    description: "GitHub logins, besides the gh account's own, whose verdict headers count on every repo the gh account owns and the repos in github.reviewerRepos, where a reviewer's or tester's start posts as one. A guard key, set by the owner alone.",
     schema: array(string2().regex(/^[A-Za-z0-9-]+$/, "a GitHub login"))
   }
 });
