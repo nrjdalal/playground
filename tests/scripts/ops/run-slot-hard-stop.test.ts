@@ -298,8 +298,10 @@ exit ${rc}
     const p = peer("4.00 20")
     await p.run.p.exited
     expect(p.calls()).toContain("exec ")
+    // the hold still stands, and the run asked after holds under it too, so it is lifted once A has ended
+    rmSync(join(p.m.ops, HARD))
     const marker = join(p.m.root, "after-peer")
-    const argv = ["bash", SCRIPT, "worker-b", "--after", String(p.run.p.pid), "--", "touch", marker]
+    const argv = ["bash", SCRIPT, "worker-h", "--after", String(p.run.p.pid), "--", "touch", marker]
     const b = runSlot(argv, { cwd: p.m.root, env: p.m.env(), stderr: "pipe", ops: p.m.ops })
     expect(await b.exited).toBe(0)
     expect(existsSync(marker)).toBe(true)
