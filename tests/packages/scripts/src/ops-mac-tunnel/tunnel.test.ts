@@ -214,6 +214,27 @@ describe("ops-mac-tunnel: the aliases once up", () => {
     await job.end()
   })
 
+  test("a refusal that lands after the tunnel dropped leaves the down line as it is", async () => {
+    let refuse: (why: string | null) => void = () => {}
+    let release: () => void = () => {}
+    const job = run({
+      alias: () => new Promise((resolve) => (refuse = resolve)),
+      wait: () => new Promise<void>((resolve) => (release = resolve)),
+    })
+    await until(() => job.ssh.starts.length === 1)
+    job.ssh.starts[0]!.line(OK(13000))
+    job.ssh.starts[0]!.line(OK(14000))
+    await until(() => job.result().startsWith("up:"))
+    job.ssh.starts[0]!.exit(255, ["Connection reset"])
+    await until(() => job.result().startsWith("down:"))
+    refuse("portless: not found")
+    await Bun.sleep(30)
+    expect(job.result()).toStartWith("down:")
+    const ended = job.end()
+    release()
+    await ended
+  })
+
   test("none are registered without a tunnel name", async () => {
     const calls: string[][] = []
     const job = run({

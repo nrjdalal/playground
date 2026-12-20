@@ -6,7 +6,7 @@ import { orgOf, type Org } from "@packages/config/org"
 import { prefixOf } from "../../../../api/hono/src/lib/dev/proxy"
 import { beat, CYCLE_SECONDS } from "../ops-tick/tick"
 
-// ops-mac-tunnel: holds one reverse ssh from this machine, which runs the Dashboard, to another, so that machine's loopback ports reach the live web and API on this one's loopback. Both ends bind 127.0.0.1, and nothing of it runs on the far machine.
+// ops-mac-tunnel: holds one reverse ssh from this machine, which runs the Dashboard, to another, so that machine's loopback ports reach the live web and API on this one's loopback. Both ends bind 127.0.0.1, and on the far machine it runs only the two portless aliases once both forwards are up.
 export const JOB = "ops-mac-tunnel"
 
 export type Config = Org["tunnel"]
@@ -190,7 +190,8 @@ export const keep = async ({
             await say(up)
             for (const argv of aliasArgvs(read.config)) {
               const why = await alias([ssh!, ...argv]).catch(whyOf)
-              if (why) return void say(`${up}; aliases: ${why}`)
+              if (why)
+                return void (code === undefined && !signal.aborted && say(`${up}; aliases: ${why}`))
             }
           })()
         }
