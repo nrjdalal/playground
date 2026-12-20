@@ -81,10 +81,11 @@ export const fake = (name: string, body: string) => {
   chmodSync(join(bin, name), 0o755)
 }
 fake("cmux", `printf '%s\\n' "$@" > "$HOME/cmux.args"`)
-// gh answers `pr view` with FAKE_GH_PR ("<branch> <sha>", the headRefName and headRefOid spawn.sh asks for) and fails every other call, so no case reaches GitHub.
+// gh answers `pr view` with FAKE_GH_PR ("<branch> <sha>", the headRefName and headRefOid spawn.sh asks for) and `api user` with FAKE_GH_USER, and fails every other call, so no case reaches GitHub.
 fake(
   "gh",
   `[ "$1 $2" = "pr view" ] && [ -n "$FAKE_GH_PR" ] && { echo "$FAKE_GH_PR"; exit 0; }
+[ "$1 $2" = "api user" ] && [ -n "$FAKE_GH_USER" ] && { echo "$FAKE_GH_USER"; exit 0; }
 exit 1`,
 )
 // macOS's getconf naming the user's temp folder, a folder of the suite's own, so no checkout a test makes sits under the temp folder a sandbox may write; under LINUX_GETCONF or FAKE_LINUX it is Linux's, which has no such name.

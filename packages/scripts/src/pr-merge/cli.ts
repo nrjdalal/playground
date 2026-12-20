@@ -34,9 +34,8 @@ at that head and the head is up to date with canary:
                 GitGuardian check, since a head it never started on ran no secret scan
   body          the PR body is the PR template the Changelog reads, and its Evidence names
                 each changed *.md path by its full path
-  threads       every review thread is resolved, and where the base holds .coderabbit.yaml,
-                CodeRabbit's newest status at the head reads "Review completed" or a
-                "Path filters excluded" note; bun run pr:ready runs the same read
+  threads       every review thread is resolved, CodeRabbit's included, whose review is
+                optional; bun run pr:ready runs the same read
   review        ## ReviewBot (or ## Review) · round <n>: 5/5 at <sha7>, at the head
   checks        a PR changing a check (CI's workflows or actions, the gate code, the
                 refused-forms harness) or deleting a refused-forms line has that 5/5 name
@@ -50,7 +49,7 @@ at that head and the head is up to date with canary:
                 when the head already holds canary's tip, and a type error refuses with the
                 first errors
 
-A gate reads only comments the repo's owner wrote; the newest review at the head wins, so a
+A gate reads only comments the repo's owner or a listed reviewer login wrote; the newest review at the head wins, so a
 lower score after a 5/5 refuses.
 
 Merge-on-ready (bun run pr:train ready) merges the first gated PR in queue order.

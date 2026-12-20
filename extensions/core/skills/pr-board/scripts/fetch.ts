@@ -11,8 +11,7 @@ export type Row = {
   lastUrl: string
   merge: string
   n: number
-  // CodeRabbit's newest status text at the head, null with none
-  rabbit: string | null
+  red: string[]
   repo: string
   rollup: string | null
   scored: boolean
@@ -38,10 +37,10 @@ const PRS = `query($q: String!, $endCursor: String) {
     pageInfo { hasNextPage endCursor }
     nodes { ... on PullRequest {
       number title isDraft isCrossRepository updatedAt headRefName baseRefName mergeStateStatus url
-      repository { nameWithOwner }
+      repository { nameWithOwner gitattributes: object(expression: "HEAD:.gitattributes") { ... on Blob { text } } }
       files(first: 100) { pageInfo { hasNextPage } nodes { path additions deletions } }
       comments(last: 50) { nodes { author { login } body createdAt url } }
-      commits(last: 1) { nodes { commit { oid committedDate messageHeadline status { context(name: "CodeRabbit") { description } } statusCheckRollup { state } } } }
+      commits(last: 1) { nodes { commit { oid committedDate messageHeadline statusCheckRollup { state contexts(first: 100) { nodes { ... on CheckRun { name conclusion } ... on StatusContext { context state } } } } } } }
       reviewThreads(first: 100) { nodes { isResolved } }
     } }
   }
@@ -76,25 +75,57 @@ const verdictOf = (body: string): Verdict | null => {
   return null
 }
 
-// Code lines alone: a test or a doc file's lines leave the size square as they are.
-export const codeOf = (files: { lines: number; path: string }[]): number =>
-  files
+// A lockfile, a shadcn registry.json or a test snapshot, which a tool writes rather than a person.
+const MADE = /(^|\/)([^/]*\.(lock|lockb|snap)|package-lock\.json|pnpm-lock\.yaml|registry\.json)$/
+
+export type Generated = { generated: boolean; pattern: string }
+
+// Each .gitattributes line that sets linguist-generated, in order: bare or =true marks a file, and -, ! or =false unmarks it.
+export const generatedOf = (gitattributes: string | null): Generated[] =>
+  (gitattributes ?? "").split("\n").flatMap((line) => {
+    const [pattern, ...attrs] = line.trim().split(/\s+/)
+    if (!pattern || pattern.startsWith("#")) return []
+    const attr = attrs.findLast((a) => /^[-!]?linguist-generated(=|$)/.test(a))
+    return attr ? [{ generated: /^linguist-generated(=true)?$/.test(attr), pattern }] : []
+  })
+
+// Code lines alone: a test, a doc, a lockfile or a generated file's lines leave the size square as they are; a generated pattern matches as git's does, one with no slash on any file's name, one with a slash from the repo's root, and the last line that matches a file decides it.
+export const codeOf = (
+  files: { lines: number; path: string }[],
+  generated: Generated[] = [],
+): number => {
+  const globs = generated.map(({ generated, pattern }) => ({
+    generated,
+    glob: new Bun.Glob(pattern.includes("/") ? pattern.replace(/^\//, "") : `**/${pattern}`),
+  }))
+  const made = (path: string) => globs.findLast(({ glob }) => glob.match(path))?.generated ?? false
+  return files
     .filter(
       ({ path }) =>
         !/^\.?tests?\//.test(path) &&
         !/\.(md|mdx)$/.test(path) &&
         !path.includes("/test/") &&
-        !/\.test\.[jt]sx?$/.test(path),
+        !/\.test\.[jt]sx?$/.test(path) &&
+        !MADE.test(path) &&
+        !made(path),
     )
     .reduce((sum, { lines }) => sum + lines, 0)
+}
 
-// One search node as a board row: its last event since its last commit, and, as pr:merge reads them, whether the newest review by the gh account's own login (me) reads 5/5 at the head commit, and the newest tester's word there a PASS, which a web diff needs.
-export const rowOf = (node: Json, me: string, files?: { lines: number; path: string }[]): Row => {
+// One search node as a board row: its last event since its last commit, and, as pr:merge reads them, whether the newest review by the gh account's own login (me) or one of the repo's reviewer logins reads 5/5 at the head commit, and the newest tester's word there a PASS, which a web diff needs.
+export const rowOf = (
+  node: Json,
+  me: string,
+  files?: { lines: number; path: string }[],
+  reviewers: string[] = [],
+): Row => {
   const repo: string = node.repository.nameWithOwner
   const commit: Json | undefined = node.commits.nodes.at(-1)?.commit
   const since: string = commit?.committedDate ?? ""
   const comments: Json[] = node.comments.nodes
-  const mine = (c: Json) => (c.author?.login === me ? verdictOf(c.body) : null)
+  const trusted = [me, ...reviewers].map((login) => login.toLowerCase())
+  const mine = (c: Json) =>
+    trusted.includes(c.author?.login.toLowerCase()) ? verdictOf(c.body) : null
   const newest = (gate: Verdict["gate"]) =>
     comments
       .map(mine)
@@ -117,7 +148,7 @@ export const rowOf = (node: Json, me: string, files?: { lines: number; path: str
   const web = paths.some(({ path }: { path: string }) => path.startsWith("web/next/"))
   return {
     base: node.baseRefName,
-    code: codeOf(paths),
+    code: codeOf(paths, generatedOf(node.repository.gitattributes?.text ?? null)),
     draft: node.isDraft,
     fork: Boolean(node.isCrossRepository),
     head: node.headRefName,
@@ -125,7 +156,9 @@ export const rowOf = (node: Json, me: string, files?: { lines: number; path: str
     lastUrl,
     merge: node.mergeStateStatus ?? "",
     n: node.number,
-    rabbit: commit?.status?.context?.description ?? null,
+    red: (commit?.statusCheckRollup?.contexts?.nodes ?? [])
+      .filter((c: Json) => !["NEUTRAL", "SKIPPED", "SUCCESS"].includes(c.state ?? c.conclusion))
+      .map((c: Json) => c.name ?? c.context),
     repo,
     rollup: commit?.statusCheckRollup?.state ?? null,
     scored: atHead(review) && review.pass,
@@ -148,7 +181,7 @@ const setting = (key: string): any => {
   return JSON.parse(run.stdout.toString()).value
 }
 
-// The GraphQL points a run spends, summed from each page's rateLimit, which the run prints, and the gh account's own login, whose verdicts alone count.
+// The GraphQL points a run spends, summed from each page's rateLimit, which the run prints, and the gh account's own login, whose verdicts count beside the reviewer logins'.
 let spent = 0
 let me = ""
 
@@ -218,6 +251,14 @@ export const boardPath = (): string =>
     "board.json",
   )
 
+// packages/settings/src/reviewers.ts's countsOn, copied since a skill's script imports nothing outside its folder.
+export const countsOn = (listed: string[], me: string, repo: string): boolean => {
+  const name = repo.toLowerCase()
+  return (
+    name.startsWith(`${me.toLowerCase()}/`) || listed.some((entry) => entry.toLowerCase() === name)
+  )
+}
+
 const main = async () => {
   const repos: string[] = setting("prBoard.repos")
   const nodes = [
@@ -226,6 +267,9 @@ const main = async () => {
       ? search(`is:pr is:open archived:false ${repos.map((r) => `repo:${r}`).join(" ")}`)
       : []),
   ]
+  const reviewers: string[] = setting("github.reviewers")
+  const listed: string[] = setting("github.reviewerRepos")
+  const reviewersOf = (repo: string) => (countsOn(listed, me, repo) ? reviewers : [])
   const seen = new Set<string>()
   const rows = nodes
     .filter((node) => {
@@ -239,6 +283,7 @@ const main = async () => {
         node.files.pageInfo.hasNextPage
           ? allFiles(node.repository.nameWithOwner, node.number)
           : undefined,
+        reviewersOf(node.repository.nameWithOwner),
       ),
     )
   const board: Board = { rows, ...notesOf(repos, new Date()) }

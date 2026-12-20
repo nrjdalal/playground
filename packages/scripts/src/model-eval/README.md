@@ -18,26 +18,39 @@ It is done when it prints `<name>'s row is in .../results.md`; a busy box or a r
 
 Everything the runner reads and writes lives in `~/models/evals/` on the box (`MODEL_EVALS_DIR` moves it), never in git:
 
-| Path                       | Holds                                                                                                                                                               |
-| -------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `config/runner/v<N>.json`  | every run condition, the `RunnerConfig` type in `versions.ts`                                                                                                       |
-| `sets/<suite>/v<N>/`       | the set's files and a `manifest.json`, `{"files": {"<name>": "<sha256>"}}`; a file that differs from its sha256, or one the manifest does not list, refuses the set |
-| `runs/<name>/<UTC stamp>/` | each call's raw result and the run's `row.json`                                                                                                                     |
-| `runs/<name>/gate.json`    | MemAvailable after the model's last clean run, which the next gate compares to                                                                                      |
-| `results.md`               | the table, one row per run                                                                                                                                          |
+| Path                       | Holds                                                                                                                                                                                |
+| -------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `config/runner/v<N>.json`  | every run condition, the `RunnerConfig` type in `versions.ts`                                                                                                                        |
+| `sets/<suite>/v<N>/`       | the set's files and a `manifest.json`, `{"files": {"<name>": "<sha256>"}, "source": {...}}`; a file that differs from its sha256, or one the manifest does not list, refuses the set |
+| `runs/<name>/<UTC stamp>/` | each call's raw result, its 1 s samples (`samples-<cell>-r<r>-t<try>.json`) and the run's `row.json`                                                                                 |
+| `runs/<name>/gate.json`    | MemAvailable after the model's last clean run, which the next gate compares to                                                                                                       |
+| `results.md`               | the table, one row per run                                                                                                                                                           |
 
-A change to a set, its grader or the config is a new version folder beside the old one, and Ornith-35B reruns on it before any row compares.
+A change to a set, its grader or the config is a new version folder beside the old one, and Qwen4-35B-A3B reruns on it before any row compares.
 
 The sets' files:
 
 - `speed`: `decode-2k-r0.jsonl` to `decode-2k-r<runs>.jsonl` (`vllm bench serve`'s custom dataset, `{"prompt", "output_tokens"}` lines; r0 is the warm-up), and `book.txt`, the long-context cells' text, served to llama-benchy on loopback.
 - `tools`: `tools.json`, the tool schemas in the chat completions shape (`{name, description, parameters}`), and `items.jsonl`, one `ToolItem` (`tools.ts`) a line.
 
+## Building the sets
+
+```
+bun run model-eval:sets --sha <commit> --tools <source.json>
+```
+
+It writes both sets under `MODEL_EVALS_DIR` (or `~/models/evals`), each as the next version beside the last, and prints each manifest's sha256, the hash a row records beside the set's version.
+Files the latest version already holds write nothing, and two builds at one commit write the same bytes.
+
+- `speed`: the repo's tracked `.md`, `.mdx`, `.ts` and `.tsx` files as they were at `--sha`, cut into 7,000-character pieces (about 2K tokens, estimated). Six prompt files of 64 pieces each, at least the largest cell's n, picked evenly across the tree, each under a header naming its file and offset, so no two prompts share a cached prefix. `book.txt` is the first 640,000 characters of the tree.
+- `tools`: `<source.json>`, `{"items": ToolItem[], "tools": ToolSchema[]}`, kept on the box and never in git. Each item's expected path runs through the grader first, and an item that does not grade `pass` refuses the set. Its manifest's `source` names the commit and the source file's sha256.
+
 ## Before it runs
 
 The runner reads the server's container, the one publishing the endpoint's port, with `docker inspect`, and refuses it when a flag in the config's `server` differs from the container's args, naming each, or when its image is not the `@sha256` digest `engine.image` pins.
 The speed suite also refuses a `llamaBenchy.bin` whose `--version` does not name `llamaBenchy.commit`.
 The row's engine record comes from the same read: vLLM's `/version`, the image digest, the chat template's sha256 (from `--chat-template` through its mount), the tool and reasoning parsers, the draft method and its token count, and the model's repo and revision (from the HF cache's `refs/main`).
+A failed `docker inspect` or an unreadable `/version` refuses with its reason, and a refused run makes no run folder.
 
 The box needs the pinned vLLM image (`engine.image`) pulled, llama-benchy at `llamaBenchy.commit` on `PATH` as `llamaBenchy.bin`, `nvidia-smi`, and `systemctl --user` for the `ci-*` units.
 
@@ -45,7 +58,7 @@ The box needs the pinned vLLM image (`engine.image`) pulled, llama-benchy at `ll
 
 - **Gate**, before every run and after it: load5 at most `gate.load5Max`, no `ci-*` unit active, the engine's running and waiting both 0, no GPU compute process but the server container's, and MemAvailable within `gate.memSlackPct`% of the last clean run. A shut gate rechecks every `gate.recheckMinutes` for up to `gate.waitMinutes`, then the run stops.
 - **Sampler**: every 1 s during a run, load1, MemAvailable, the engine's running and waiting, and the GPU's clock, temperature and clocks event reasons.
-- **Throw-out**: a failed or timed-out request, more running than the run's own concurrency (a foreign request), load1 over `throwOut.loadBench` + `throwOut.loadOver` for `throwOut.loadSeconds` samples in a row (skipped while `loadBench` is null), a clocks event reason inside `throwOut.throttleMask`, or a failed post-run gate.
+- **Throw-out**: a failed or timed-out request, a figure the bench result lacks, more running than the run's own concurrency (a foreign request), load1 over `throwOut.loadBench` + `throwOut.loadOver` for `throwOut.loadSeconds` samples in a row (skipped while `loadBench` is null), a clocks event reason inside `throwOut.throttleMask` (an unreadable one counts as every reason), or a failed post-run gate.
 - **Retries**: a thrown-out run reruns; a cell thrown out more than `retries` times is flagged `unstable` and has no figures, and a row with more than `noisyAbove` throw-outs is flagged `noisy`.
 
 ## The suites
@@ -59,7 +72,9 @@ Each speed call also prints `draft accept %`, the draft model's accepted over dr
 Neither speed call sends a sampling field, so the server's pin (`--generation-config vllm --override-generation-config`, in the config's `server`) sets sampling for every model, as it does for Claude Code, which sends none either.
 Each figure prints its median, min, max and spread, (max - min) / median.
 
-**tools**: every item runs `tools.passes` times, `tools.concurrency` at once, through `/v1/chat/completions` with no sampling field, so the server's pinned sampling applies. Each is graded by BFCL's AST rules in `tools.ts`:
+**tools**: every item runs `tools.passes` times, `tools.concurrency` at once, through `/v1/chat/completions` with no sampling field, so the server's pinned sampling applies.
+An expected argument lists its allowed values: `null` among them when it may be left out, and `{"$any": true}` when any value passes, for free text such as a Bash description.
+Each is graded by BFCL's AST rules in `tools.ts`:
 
 | Outcome                    | When                                                                                                                                                       |
 | -------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -71,6 +86,6 @@ Each figure prints its median, min, max and spread, (max - min) / median.
 | `force_stop`               | a `multi_turn` item still calling after `tools.maxSteps` turns                                                                                             |
 | `wrong_state`              | a `multi_turn` item whose files differ from its `final`                                                                                                    |
 
-A `multi_turn` item runs on its own `files`: Read, Edit and Write answer as Claude Code's do (an Edit before a Read is refused), and any other tool answers from the item's recorded `outputs`. It passes when its files match `final` and the expected calls appear in order on its path.
+A `multi_turn` item runs on its own `files`: Read, Edit and Write answer as Claude Code's do (an Edit before a Read is refused), and any other tool answers from the item's recorded `outputs`. A recorded output answers a call that gives each of its arguments, whatever else the call adds. It passes when its files match `final` and the expected calls appear in order on its path.
 An endpoint failure reruns the item up to `retries` times and then counts as `infra`, apart from the model's own outcomes.
-The row prints each outcome's count, pass@1 with its Wilson 95% interval, and pass^3, the share of items that passed every pass.
+The row prints each outcome's count, pass@1 with its Wilson 95% interval, and pass^N for N `tools.passes`, the share of items that passed every pass.

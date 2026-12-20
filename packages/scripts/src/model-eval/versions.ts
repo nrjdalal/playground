@@ -23,7 +23,7 @@ export type RunnerConfig = {
     tg: number
   }
   throwOut: {
-    // L_bench, load1 during Ornith-35B's first idle run; null until it is measured, which skips the load rule
+    // L_bench, load1 during Qwen4-35B-A3B's first idle run; null until it is measured, which skips the load rule
     loadBench: number | null
     loadOver: number
     loadSeconds: number
