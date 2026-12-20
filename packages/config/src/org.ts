@@ -79,7 +79,7 @@ export const orgSchema = z.object({
     api: z.coerce.number().int().min(1024).max(65535).default(14000),
     target: z
       .string()
-      .regex(/^([A-Za-z0-9._][A-Za-z0-9._-]*@)?[A-Za-z0-9][A-Za-z0-9.-]*$/)
+      .regex(/^([A-Za-z0-9._][A-Za-z0-9._-]*@)?[A-Za-z0-9][A-Za-z0-9._-]*$/)
       .default("mac"),
     web: z.coerce.number().int().min(1024).max(65535).default(13000),
   }),

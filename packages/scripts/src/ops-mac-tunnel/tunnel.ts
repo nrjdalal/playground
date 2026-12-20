@@ -50,6 +50,9 @@ export const portsOf = (text: string | null, branch: string): Ports | null => {
   }
 }
 
+// what -v prints around the cause: its debug lines, and the counts after a closed link
+const CHATTER = /^(debug\d:|Authenticated to |Transferred: |Bytes per second: )/
+
 export type Child = { exited: Promise<number>; kill: () => void }
 
 export type KeepOptions = {
@@ -94,8 +97,18 @@ export const keep = async ({
   await say("starting")
   let next = MIN_WAIT_MS
   while (!signal.aborted) {
-    const { api, target, web } = await config()
-    const local = await routes()
+    // a throw here would end the job with no down line, so it is said and tried again
+    let read: { config: Config; local: Ports | null }
+    try {
+      read = { config: await config(), local: await routes() }
+    } catch (error) {
+      await say(`down: ${(error as Error).message.slice(0, 200)}`)
+      await wait(next)
+      next = nextWait(next)
+      continue
+    }
+    const { local } = read
+    const { api, target, web } = read.config
     const missing = !ssh
       ? "no ssh on PATH"
       : !local
@@ -117,7 +130,7 @@ export const keep = async ({
           upAt = Date.now()
           void say(`up: ${target} holds 127.0.0.1:${web} and 127.0.0.1:${api}`)
         }
-      } else if (text.trim() && !/^debug\d:/.test(text)) last = text.trim().slice(0, 200)
+      } else if (text.trim() && !CHATTER.test(text)) last = text.trim().slice(0, 200)
     })
     const stop = () => child.kill()
     signal.addEventListener("abort", stop, { once: true })
@@ -128,7 +141,8 @@ export const keep = async ({
     while (code === undefined) {
       await Promise.race([child.exited, Bun.sleep(tickMs)])
       await hold()
-      const now = await routes()
+      // a throw would leave ssh running with no owner, so it reads as no news
+      const now = await routes().catch(() => null)
       if (!moved && now && (now.api !== local.api || now.web !== local.web)) {
         moved = true
         child.kill()

@@ -184,6 +184,57 @@ describe("ops-mac-tunnel: the health line", () => {
     await job.end()
   })
 
+  test("a far end that closes is named, not ssh's closing byte counts", async () => {
+    let release = () => {}
+    const job = run({ wait: () => new Promise<void>((r) => (release = r)) })
+    await until(() => job.ssh.starts.length === 1)
+    job.ssh.starts[0]!.exit(255, [
+      'Authenticated to mac ([10.0.0.2]:22) using "publickey".',
+      "Connection to mac closed by remote host.",
+      "Transferred: sent 3000, received 2000 bytes, in 9.0 seconds",
+      "Bytes per second: sent 333.3, received 222.2",
+    ])
+    await until(() => job.result().startsWith("down: "))
+    expect(job.result()).toContain("Connection to mac closed by remote host.")
+    const done = job.end()
+    release()
+    await done
+  })
+
+  test("a port read that throws while ssh runs leaves it held, and the end kills it", async () => {
+    let calls = 0
+    let killed = false
+    const job = run({
+      routes: async () => {
+        if (++calls > 1) throw new Error("policy.json does not parse")
+        return { api: 1, web: 2 }
+      },
+      spawn: () => {
+        let done: (code: number) => void = () => {}
+        return {
+          exited: new Promise((r) => (done = r)),
+          kill: () => ((killed = true), done(143)),
+        }
+      },
+    })
+    await until(() => calls > 3)
+    expect(killed).toBe(false)
+    await job.end()
+    expect(killed).toBe(true)
+  })
+
+  test("a config that does not read is the down line, and starts no ssh", async () => {
+    const job = run({
+      config: async () => {
+        throw new Error("bad PLAYGROUND_TUNNEL_WEB_PORT")
+      },
+      wait: () => Bun.sleep(5),
+    })
+    await until(() => job.result() === "down: bad PLAYGROUND_TUNNEL_WEB_PORT")
+    expect(job.ssh.starts).toEqual([])
+    await job.end()
+  })
+
   test("a route file that stops reading leaves the running ssh alone", async () => {
     const job = run()
     await until(() => job.ssh.starts.length === 1)

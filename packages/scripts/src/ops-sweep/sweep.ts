@@ -306,7 +306,7 @@ const weekOf = (factory: Sample[], others: Sample[], account: string, t: number)
   }
 }
 
-// A steady beat that is not `ok` but is not a failure: up: for the tunnel, idle: for the relay, while waiting: (nothing to read yet) stays healthy for every job. The Dashboard reads this same list, its copy kept in step by a test.
+// A steady beat that is not `ok` but is not a failure: up: for the tunnels, idle: for the relay, while waiting: (nothing to read yet) stays healthy for every job. The Dashboard reads this same list, its copy kept in step by a test.
 export const HEALTHY_PREFIXES: Record<string, string[]> = {
   "ops-mac-tunnel": ["up: "],
   "ops-model-tunnel": ["up: "],
