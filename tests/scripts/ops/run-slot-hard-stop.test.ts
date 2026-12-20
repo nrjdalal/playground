@@ -19,8 +19,8 @@ const HELD = "run-slot.sh: held by the hard stop: load5 read 20 or more for 3 mi
 const now = () => Math.floor(Date.now() / 1000)
 
 // a machine at the fake load5 given, its CPU idle, with the hold standing since 5 minutes back when `held`, and a fake git and bun that touch their last word, so a commit or a quick run can start
-const at = (load5: number, held: boolean) => {
-  const m = machine({ load1: 2, load5 })
+const at = (load5: number, held: boolean, cores = 15) => {
+  const m = machine({ cores, load1: 2, load5 })
   if (held) writeFileSync(join(m.ops, HARD), `${now() - 300}\n`)
   for (const bin of ["bun", "git"]) {
     writeFileSync(
@@ -134,5 +134,32 @@ describe("run-slot holds its heavy lanes itself once load5 reads 20 or more for 
     })
     expect(r.exitCode).toBe(1)
     expect(r.stderr.toString()).toContain(HELD)
+  })
+})
+
+// issue 4057, 19 Dec: lines of 20 and 12 set for a 15-core Mac held a 20-core machine at its resting load for 46 minutes, so they scale with the cores at that Mac's ratios, over cores x 4/3 and under cores x 4/5, rounded
+describe("the hard stop's lines scale with the core count", () => {
+  for (const [cores, over, under] of [
+    [15, 20, 12],
+    [20, 27, 16],
+  ])
+    test(`${cores} cores hold at ${over} and lift under ${under}`, () => {
+      const m = at(over, true, cores)
+      const r = Bun.spawnSync(["bash", SCRIPT, "can-take", "run-slot", "worker-x"], {
+        cwd: m.root,
+        env: m.env(),
+      })
+      expect(r.exitCode).toBe(1)
+      expect(r.stderr.toString()).toContain(
+        `held by the hard stop: load5 read ${over} or more for 3 min from `,
+      )
+      expect(r.stderr.toString()).toContain(`it lifts once load5 reads under ${under} for 10 min`)
+    })
+
+  test("20 cores at load5 21 for 3 minutes write no hold, and the run starts", async () => {
+    const m = at(21, false, 20)
+    mark(m, OVER, 200)
+    expect(await heavy(m).ran()).toBe(true)
+    expect(existsSync(join(m.ops, HARD))).toBe(false)
   })
 })
