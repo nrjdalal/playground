@@ -218,3 +218,39 @@ test("fetch reads no prBoard.hide, so a hidden repo's PRs still land in board.js
   )
   expect(await Bun.file(fetch).text()).not.toContain("prBoard.hide")
 })
+
+test("rowOf counts a listed reviewer login's verdict beside the gh account's, and no other's", () => {
+  const scored = withComments({
+    ...comment("## ReviewBot · round 1: 5/5 at abc1234"),
+    author: { login: "acme-checker" },
+  })
+  expect(rowOf(scored, "me").scored).toBe(false)
+  expect(rowOf(scored, "me", undefined, ["someone"]).scored).toBe(false)
+  expect(rowOf(scored, "me", undefined, ["acme-checker"]).scored).toBe(true)
+})
+
+test("rowOf names each check that is not green, a check run and a commit status alike", () => {
+  const nodes = [
+    { conclusion: "SUCCESS", name: "lint", status: "COMPLETED" },
+    { conclusion: "SKIPPED", name: "deploy", status: "COMPLETED" },
+    { conclusion: null, name: "test", status: "IN_PROGRESS" },
+    { context: "CodeRabbit", state: "PENDING" },
+    { context: "preview", state: "SUCCESS" },
+  ]
+  const { commit } = node().commits.nodes[0]
+  const statusCheckRollup = { contexts: { nodes }, state: "PENDING" }
+  const commits = { nodes: [{ commit: { ...commit, statusCheckRollup } }] }
+  expect(rowOf(node({ commits }), "me").red).toEqual(["test", "CodeRabbit"])
+})
+
+test("rowOf reads a draft's gates as any PR's, which a manual repo's draft is ready on", () => {
+  const row = rowOf(
+    node({
+      comments: { nodes: [comment("## ReviewBot · round 2: 5/5 at abc1234")] },
+      isDraft: true,
+      reviewThreads: { nodes: [{ isResolved: true }] },
+    }),
+    "me",
+  )
+  expect(row).toMatchObject({ draft: true, scored: true, tested: true, threads: 0 })
+})

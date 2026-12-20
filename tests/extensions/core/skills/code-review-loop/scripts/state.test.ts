@@ -1190,7 +1190,8 @@ test("09f pr reads over REST when GraphQL is spent, and says so", async () => {
   expect(text).toContain("round 1 3/5")
   expect(text).toContain("comment 1 a.py:3 (ours, author replied, resolution unknown): Off by one.")
   expect(calls.filter((c) => c.includes("graphql")).length).toBe(1)
-  expect(calls.length).toBe(6)
+  // one of them reads the reviewer settings
+  expect(calls.length).toBe(7)
 })
 
 // pr's printed lines over REST for these issue comments, no threads or reviews.
@@ -1344,7 +1345,8 @@ test("09i scan reads over REST when GraphQL is spent, and any other failure stil
   expect(lines.some((l) => l.startsWith("#161 abcdef0 UNREVIEWED"))).toBe(true)
   expect(lines.at(-1)!.startsWith("RESULT: 2 open, 1 with an unscored head")).toBe(true)
   expect(scanCalls.filter((c) => c.includes("graphql")).length).toBe(1)
-  expect(scanCalls.length).toBe(5)
+  // one of them reads the reviewer settings
+  expect(scanCalls.length).toBe(6)
   expect(raised).toBe(true)
 })
 
@@ -3611,4 +3613,48 @@ test("PG-3920 merge run to its end through run-slot reads clean and leaves the c
   expect(await run.exited).toBe(0)
   expect((await new Response(run.stdout).text()).trim()).toBe(`CLEAN on ${canary}: 1 touched tests`)
   expect(git(repo, "rev-parse", "HEAD")).toBe(head)
+})
+
+const reviewerIo =
+  (repos: string[], calls: string[][] = []) =>
+  (...args: string[]): string => {
+    calls.push(args)
+    if (args.includes("github.reviewerRepos")) return JSON.stringify({ value: repos })
+    if (args.includes("github.reviewers")) return JSON.stringify({ value: ["acme-checker"] })
+    if (args[0] === "env") return "acme-owner\n"
+    throw new Error(args.join(" "))
+  }
+
+test("on a listed or owned repo, the reviewer session trusts itself, the main login and the listed logins", () =>
+  withIo(reviewerIo(["Org/App"]), () => {
+    for (const repo of ["org/app", "Acme-Owner/any"])
+      expect(state.trustedLogins(repo, "acme-checker")).toEqual(["acme-checker", "acme-owner"])
+  }))
+
+test("on another owner's unlisted repo, or with the settings unread, only the gh account counts", async () => {
+  const calls: string[][] = []
+  await withIo(reviewerIo(["org/app"], calls), () => {
+    expect(state.trustedLogins("org/other", "acme-owner")).toEqual(["acme-owner"])
+    expect(state.trustedLogins("acme-owner-x/app", "acme-owner")).toEqual(["acme-owner"])
+  })
+  expect(calls.filter((c) => c[0] === "env")).toHaveLength(1)
+  await withIo(
+    () => {
+      throw new Error("no playground command")
+    },
+    () => {
+      expect(state.trustedLogins("org/app", "acme-owner")).toEqual(["acme-owner"])
+    },
+  )
+})
+
+test("a verdict counts from any trusted login, and from no other", () => {
+  const comments = [comment("## ReviewBot · round 1: 5/5 at 69a6a4c", "acme-checker")]
+  expect(state.latestVerdict(comments, "acme-owner")[0]).toBeNull()
+  expect(state.latestVerdict(comments, ["acme-owner", "acme-checker"])[0]).toEqual([
+    1,
+    5,
+    "69a6a4c",
+  ])
+  expect(state.verdictsOf(comments, ["acme-owner", "acme-checker"])).toHaveLength(1)
 })

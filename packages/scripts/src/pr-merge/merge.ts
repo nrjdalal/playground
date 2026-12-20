@@ -6,7 +6,7 @@ import { join } from "node:path"
 import { envValue } from "@packages/config/org"
 import { dataDir } from "@packages/env/data-dir"
 import type { LockStore } from "@packages/redis"
-import { readPolicyOrDefaults, settingValue } from "@packages/settings"
+import { readPolicyOrDefaults, readReviewers, settingValue } from "@packages/settings"
 
 import { endMergedLive } from "../../../../scripts/ops/optimizer/auto_end"
 import { ghSkipped } from "../gh-read"
@@ -48,10 +48,10 @@ export type RunResult = { code: number; stderr: string; stdout: string }
 export type Run = (args: string[]) => Promise<RunResult>
 
 // gh, skipped while the gh-auth beat's fresh result reads failed (ghSkipped), so the train never floods a broken gh.
-export const runGh: Run = async (args) => {
+const ghIn = async (args: string[], env: NodeJS.ProcessEnv) => {
   const skipped = ghSkipped()
   if (skipped) return { code: 1, stderr: skipped, stdout: "" }
-  const proc = Bun.spawn(["gh", ...args], { stderr: "pipe", stdin: "ignore", stdout: "pipe" })
+  const proc = Bun.spawn(["gh", ...args], { env, stderr: "pipe", stdin: "ignore", stdout: "pipe" })
   const [stdout, stderr, code] = await Promise.all([
     new Response(proc.stdout).text(),
     new Response(proc.stderr).text(),
@@ -59,6 +59,11 @@ export const runGh: Run = async (args) => {
   ])
   return { code, stderr, stdout }
 }
+
+export const runGh: Run = (args) => ghIn(args, process.env)
+
+// gh as the main login, past the GH_CONFIG_DIR a checker's start sets.
+export const runGhMain: Run = (args) => ghIn(args, { ...process.env, GH_CONFIG_DIR: undefined })
 
 export const runGit: Run = async (args) => {
   const proc = Bun.spawn(["git", ...args], { stderr: "pipe", stdin: "ignore", stdout: "pipe" })
@@ -397,6 +402,7 @@ export async function factsOf(
     n,
     owner,
     parents,
+    reviewers: readReviewers(dataDir(process.env), repo),
     placeholders,
     removed,
     renamed,

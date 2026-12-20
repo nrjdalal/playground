@@ -47,7 +47,7 @@ import {
   settingRows,
   slackSettings,
 } from "@packages/settings"
-import { and, desc, eq, gt, gte, inArray, isNotNull, isNull, lt, or, sql } from "drizzle-orm"
+import { and, desc, eq, gt, gte, inArray, isNotNull, isNull, lt, lte, or, sql } from "drizzle-orm"
 import { z } from "zod"
 
 import { fileNameOf } from "../download"
@@ -2226,6 +2226,9 @@ export async function answerItem(
       ok: false,
     }
   }
+  // a pinned card is cleared by no click, batch or CLI call until it is unpinned
+  if (current.pinnedAt && ["archive", "clear", "dismiss"].includes(input.action))
+    return { code: "CONFLICT", message: "This item is pinned; unpin it first", ok: false }
   const words = [input.note, input.text, ...Object.values(input.comments ?? {})]
   if (await holdsRevealed(current, words, reveal)) return REVEALED
   if (input.action === "archive") return archive(db, current, now)
@@ -3606,7 +3609,7 @@ export async function openItems(
   return rows.map(toItem)
 }
 
-// Done: moves the answered decisions and drafts, those he replied to included, and the updates named to Done at once, recording when inside their answer, so no column is added, waking any he put off or archived, and marks an update read, keeping when it was read; an open decision or draft asks something of him and is left.
+// Done: moves the answered decisions and drafts, those he replied to included, and the updates named to Done at once, recording when inside their answer, so no column is added, waking any he put off or archived, and marks an update read, keeping when it was read; an open decision or draft asks something of him and is left, as is a pinned item.
 export async function dismissItems(
   db: Database,
   ids: string[],
@@ -3637,6 +3640,7 @@ export async function dismissItems(
         ),
         sql`${inboxItem.answer} ->> 'dismissedAt' is null`,
         inArray(inboxItem.id, ids),
+        or(isNull(inboxItem.pinnedAt), lte(inboxItem.pinnedAt, OWNER_UNPINNED)),
       ),
     )
     .returning()
