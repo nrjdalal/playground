@@ -22766,11 +22766,75 @@ async function inspect20(raw, environment) {
 }
 if (false) {}
 
+// scripts/hooks/no-sleep-poll.ts
+var LOOPS = new Set(["for", "until", "while"]);
+var UNITS = { "": 1, d: 86400, h: 3600, m: 60, s: 1 };
+var OUTPUT_FILE = /\.(?:log|out|output)$|\/tasks\//;
+var MIN_SLEEP = 30;
+var refuse18 = (what) => `no-sleep-poll hook refuses ${what}: every turn that only reads status re-reads the whole context. Wait with playground ci-wait <pr> (checks), a background playground alerts-wait <your name>, or the task notification of a run_in_background command.`;
+var seconds = (words) => words.reduce((total, word) => {
+  if (/^inf(?:inity)?$/.test(word))
+    return Infinity;
+  const [, count, unit] = /^(\d*\.?\d+)([smhd]?)$/.exec(word) ?? [];
+  return total + (count ? Number(count) * UNITS[unit] : 0);
+}, 0);
+var after = (words, first, ...second) => words.some((word, k) => word === first && second.includes(words[k + 1]));
+var reads = (name, words) => {
+  if (name === "tail")
+    return true;
+  if (name === "cat")
+    return words.some((word) => OUTPUT_FILE.test(word));
+  return name === "gh" && (after(words, "pr", "checks", "view") || after(words, "run", "view"));
+};
+async function inspect21(raw, environment) {
+  const { cwd, tool_input: input, tool_name: tool } = JSON.parse(raw);
+  const command = input?.command;
+  if (tool !== "Bash" || typeof command !== "string" || input.run_in_background === true)
+    return;
+  if (!/sleep|--watch/.test(command))
+    return;
+  const env = {
+    cwd,
+    files: new Map,
+    known: knownVariables(command, environment, cwd),
+    process: environment,
+    vars: new Map
+  };
+  const lexed = lex(command, env.known);
+  const loops = lexed.commands.some((cmd) => LOOPS.has(cmd.words[0]?.value));
+  let slept = false;
+  let read = false;
+  let readAfter = false;
+  let watched = false;
+  await run2(lexed, env, async (_cmd, { args, name }) => {
+    const words = args.map((word) => word.value);
+    if (name === "sleep")
+      slept ||= seconds(words) >= MIN_SLEEP;
+    if (reads(name, words)) {
+      read = true;
+      readAfter ||= slept;
+    }
+    watched ||= name === "gh" && after(words, "pr", "checks") && words.some((w) => /^--watch(=true)?$/.test(w));
+    return;
+  });
+  if (watched)
+    return refuse18("gh pr checks --watch in the foreground");
+  if (readAfter || loops && slept && read)
+    return refuse18("a sleep-then-status poll");
+}
+async function check29(raw, environment = process.env) {
+  try {
+    return await inspect21(raw, environment);
+  } catch {
+    return;
+  }
+}
+
 // scripts/hooks/no-unslotted-run.ts
 import { existsSync as existsSync11, mkdtempSync, rmdirSync as rmdirSync2, rmSync as rmSync3 } from "fs";
 import { tmpdir } from "os";
 import { join as join26, resolve as resolve16, sep as sep6 } from "path";
-var refuse18 = (what, cd, command) => `no-unslotted-run hook refuses ${what} in a worktree outside run-slot: every heavy run goes through it (playbook's **slots**), so the machine runs a few at a time. Run it as ${cd}~/.playground/ops/run-slot.sh <your name> -- ${command}`;
+var refuse19 = (what, cd, command) => `no-unslotted-run hook refuses ${what} in a worktree outside run-slot: every heavy run goes through it (playbook's **slots**), so the machine runs a few at a time. Run it as ${cd}~/.playground/ops/run-slot.sh <your name> -- ${command}`;
 var refuseDocker = (what, cd, command, fix) => fix ? `no-unslotted-run hook refuses ${what} from any folder, which run-slot refuses too: ${fix}` : `no-unslotted-run hook refuses ${what} outside run-slot, from any folder: a build fills the Docker VM the live dashboard's Postgres shares (6 Nov: a parallel compose build got it killed), so run-slot runs one docker build at a time, a compose build one service at a time. Run it as ${cd}~/.playground/ops/run-slot.sh <your name> -- ${command}`;
 var COMMIT_TAKES3 = new Set([
   "--author",
@@ -23058,7 +23122,7 @@ var shown5 = (word) => {
   return word.quoted ? `'${value.replaceAll("'", "'\\''")}'` : value;
 };
 var quotedDir = (dir) => /^[\w@%+=:,./~-]+$/.test(dir) ? dir : `'${dir.replaceAll("'", "'\\''")}'`;
-function inspect21(raw, environment, main) {
+function inspect22(raw, environment, main) {
   const { cwd, tool_input: toolInput, tool_name: tool } = JSON.parse(raw);
   if (tool !== "Bash")
     return;
@@ -23122,7 +23186,7 @@ function inspect21(raw, environment, main) {
         return;
       const moved = here.cwd !== undefined && (directory === undefined || resolve16(here.cwd) !== resolve16(directory));
       const cd = moved ? `cd ${quotedDir(here.cwd)} && ` : "";
-      return found.anywhere ? refuseDocker(found.what, cd, line, found.fix) : refuse18(found.what, cd, line);
+      return found.anywhere ? refuseDocker(found.what, cd, line, found.fix) : refuse19(found.what, cd, line);
     }
   };
   const env = {
@@ -23137,9 +23201,9 @@ function inspect21(raw, environment, main) {
   line = lexed.commands;
   return run2(lexed, env, visit);
 }
-async function check29(raw, environment = process.env, main = mainCheckout2(resolve16(__CHECKOUT + "/scripts/hooks", "..", ".."))) {
+async function check30(raw, environment = process.env, main = mainCheckout2(resolve16(__CHECKOUT + "/scripts/hooks", "..", ".."))) {
   try {
-    return await inspect21(raw, environment, main);
+    return await inspect22(raw, environment, main);
   } catch {
     return;
   }
@@ -23180,12 +23244,13 @@ var GUARDS = [
   { factory: true, name: "no-raw-wa", run: (raw, env) => check27(raw, env) },
   { factory: false, name: "no-release-comment", run: (raw, env) => check28(raw, env) },
   { factory: true, name: "no-roster-write", run: (raw, env) => check26(raw, env) },
+  { factory: true, name: "no-sleep-poll", run: (raw, env) => check29(raw, env) },
   { factory: true, name: "no-stash", run: (raw, env) => check3(raw, env) },
-  { factory: true, name: "no-unslotted-run", run: (raw, env) => check29(raw, env) }
+  { factory: true, name: "no-unslotted-run", run: (raw, env) => check30(raw, env) }
 ];
 var threw = (name, error) => `guards hook: ${name} threw (${error instanceof Error ? error.message : String(error)}), so the call is refused until it runs; report it to your lead.`;
 var late = (names) => `guards hook: ${names.join(", ")} did not answer by its deadline, about ${DEADLINE / 1000} s, inside the runner's 15 s timeout, so the call is refused; split it into smaller calls, or report it to your lead.`;
-async function check30(raw, environment = process.env, guards = GUARDS, wait = DEADLINE) {
+async function check31(raw, environment = process.env, guards = GUARDS, wait = DEADLINE) {
   let factory;
   const verdicts = [];
   const answered = new Set;
@@ -23212,7 +23277,7 @@ async function check30(raw, environment = process.env, guards = GUARDS, wait = D
 }
 async function hook(guards = GUARDS, deadline = DEADLINE) {
   const raw = await input("guards", "guard", deadline);
-  const reason = await check30(raw, process.env, guards, deadline - performance.now());
+  const reason = await check31(raw, process.env, guards, deadline - performance.now());
   if (!reason)
     return 0;
   console.error(reason);
@@ -23222,6 +23287,6 @@ if (import.meta.main)
   process.exit(await hook());
 export {
   GUARDS,
-  check30 as check,
+  check31 as check,
   hook
 };
