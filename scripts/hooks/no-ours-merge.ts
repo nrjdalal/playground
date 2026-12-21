@@ -523,16 +523,45 @@ const SHELL_WORDS = ["set", ...SHELLS].join("|")
 const OPTIONS = String.raw`(?:\s+(?!-[^\s-]*c|--(?:\s|$))[^\s;&|()]+)*?`
 // A shell's -c cluster and the option words after it, since a shell reads options up to its script, the first word that is not one
 const AFTER_C = String.raw`(?:\s+-[^\s-]*c[^\s;&|()]*(?:\s+[-+][^\s;&|()]*)*?)?`
-// A line that may turn on a mode exporting every variable it sets, in any spelling: the word allexport (set -o, setopt, a shell's -o) standing apart from a name's characters, since inside a branch, folder or message it is a name, a short option word holding a among set's or a shell's options, an option word there holding a part the hook cannot read, or such a part as the first word
+// An option's name as zsh reads it: without case, underscores or hyphens
+const optionName = (word: string): string => word.toLowerCase().replace(/[_-]/g, "")
+// Whether setting a name turns the mode on, or unsetting it when inverted, since a leading no turns an option off
+const turnsOn = (name: string, inverted: boolean): boolean =>
+  optionName(name) === (inverted ? "noallexport" : "allexport")
+// Whether a word names the mode where a shell reads an option's name: after setopt or unsetopt, after a -o or +o option word, as a long option, or in SHELLOPTS; the same word inside a branch, folder or message is a name
+const namesMode = (bare: string): boolean => {
+  let verb: string | undefined
+  let sign: string | undefined
+  for (const word of bare.match(/[^\s;&|()]+|[;&|()]/g) ?? []) {
+    if (/^[;&|()]$/.test(word)) verb = sign = undefined
+    else if (sign) {
+      if (turnsOn(word, sign === "+")) return true
+      sign = undefined
+    } else if (verb) {
+      if (turnsOn(word, verb === "unsetopt")) return true
+    } else if (word === "setopt" || word === "unsetopt") verb = word
+    else if (/^[-+][A-Za-z]*o$/.test(word)) sign = word[0]
+    else if (word.startsWith("--") && turnsOn(word.slice(2), false)) return true
+    else if (
+      /^SHELLOPTS=/i.test(word) &&
+      word
+        .slice(10)
+        .split(/[:,]/)
+        .some((name) => turnsOn(name, false))
+    )
+      return true
+  }
+  return false
+}
+// A line that may turn on a mode exporting every variable it sets, in any spelling: the mode's name read by namesMode, a short option word holding a among set's or a shell's options, an option word there holding a part the hook cannot read, or such a part as the first word
 const ALLEXPORT = [
-  /(?<![\w./]|[\w./]-)_*a_*l_*l_*e_*x_*p_*o_*r_*t_*(?![\w./-])/i,
   new RegExp(`\\b(?:${SHELL_WORDS})\\b${OPTIONS}${AFTER_C}\\s+-[^\\s-]*a`),
   new RegExp(`\\b(?:setopt|${SHELL_WORDS})\\b${OPTIONS}${AFTER_C}\\s+[-+]\\S*[$\`]`),
   new RegExp(`\\b(?:setopt|${SHELL_WORDS})\\s+[$\`]`),
 ]
 // Under such a mode any builtin may set a switch, its name built from parts too, so every hooked git call on the line counts as run with one: the switch the line names, else the mode itself
 const exported = (bare: string): string | undefined =>
-  ALLEXPORT.some((mode) => mode.test(bare))
+  namesMode(bare) || ALLEXPORT.some((mode) => mode.test(bare))
     ? (SWITCHES.find((key) => new RegExp(`(?<!\\w)${key}(?!\\w)`).test(bare)) ?? MODE)
     : undefined
 

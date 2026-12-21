@@ -19732,13 +19732,38 @@ var GIT_LINE = new RegExp(`\\bgit\\b[\\s\\S]*${HOOKED_LINE.source}`);
 var SHELL_WORDS = ["set", ...SHELLS].join("|");
 var OPTIONS = String.raw`(?:\s+(?!-[^\s-]*c|--(?:\s|$))[^\s;&|()]+)*?`;
 var AFTER_C = String.raw`(?:\s+-[^\s-]*c[^\s;&|()]*(?:\s+[-+][^\s;&|()]*)*?)?`;
+var optionName = (word) => word.toLowerCase().replace(/[_-]/g, "");
+var turnsOn = (name, inverted) => optionName(name) === (inverted ? "noallexport" : "allexport");
+var namesMode = (bare) => {
+  let verb;
+  let sign;
+  for (const word of bare.match(/[^\s;&|()]+|[;&|()]/g) ?? []) {
+    if (/^[;&|()]$/.test(word))
+      verb = sign = undefined;
+    else if (sign) {
+      if (turnsOn(word, sign === "+"))
+        return true;
+      sign = undefined;
+    } else if (verb) {
+      if (turnsOn(word, verb === "unsetopt"))
+        return true;
+    } else if (word === "setopt" || word === "unsetopt")
+      verb = word;
+    else if (/^[-+][A-Za-z]*o$/.test(word))
+      sign = word[0];
+    else if (word.startsWith("--") && turnsOn(word.slice(2), false))
+      return true;
+    else if (/^SHELLOPTS=/i.test(word) && word.slice(10).split(/[:,]/).some((name) => turnsOn(name, false)))
+      return true;
+  }
+  return false;
+};
 var ALLEXPORT = [
-  /(?<![\w./]|[\w./]-)_*a_*l_*l_*e_*x_*p_*o_*r_*t_*(?![\w./-])/i,
   new RegExp(`\\b(?:${SHELL_WORDS})\\b${OPTIONS}${AFTER_C}\\s+-[^\\s-]*a`),
   new RegExp(`\\b(?:setopt|${SHELL_WORDS})\\b${OPTIONS}${AFTER_C}\\s+[-+]\\S*[$\`]`),
   new RegExp(`\\b(?:setopt|${SHELL_WORDS})\\s+[$\`]`)
 ];
-var exported = (bare) => ALLEXPORT.some((mode) => mode.test(bare)) ? SWITCHES.find((key) => new RegExp(`(?<!\\w)${key}(?!\\w)`).test(bare)) ?? MODE : undefined;
+var exported = (bare) => namesMode(bare) || ALLEXPORT.some((mode) => mode.test(bare)) ? SWITCHES.find((key) => new RegExp(`(?<!\\w)${key}(?!\\w)`).test(bare)) ?? MODE : undefined;
 var candidate5 = (command) => command.includes("$'") || /ours|veri|alias|config-env|hookspath|--ren|rename-section|lefthook|(?:^|\s)-c\s|(?:^|[\s{,])-[^\s-]*n|\{[^}]*(?:,|\.\.)/i.test(BARE4(command)) || /[$`]/.test(command) && HOOKED_LINE.test(command);
 var mergeCall = (command) => {
   const bare = BARE4(command);
