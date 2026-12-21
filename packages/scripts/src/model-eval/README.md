@@ -12,7 +12,7 @@ bun run model-eval http://127.0.0.1:<port> --as <name> [--suite speed,tools] [--
 - `--suite`: `speed`, `tools` or both (the default). Lessons and replay come in later slices.
 - `--config` and `--set`: pin a version; without one, the latest is used (ADR 0015).
 
-While it runs it holds an exclusive `gpu:<box>` and `model:<box>:<port>` lease in the lease table (`bun run leases`, PG-4095), and it refuses a clash naming the holder.
+While it runs it holds an exclusive `cpu:<box>`, `gpu:<box>` and `model:<box>:<port>` lease in the lease table (`bun run leases`, PG-4095), and it refuses a clash naming the holder.
 A run on the peer reaches the table on the main machine by ssh when `MODEL_EVAL_LEASES_SSH` is `<user@host>:<repo path>`, and otherwise holds them in its own machine's table.
 
 It is done when it prints `<name>'s row is in .../results.md`; a busy box or a refused server prints why, writes no row and exits 1.

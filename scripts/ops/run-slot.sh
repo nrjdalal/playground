@@ -1485,7 +1485,7 @@ BOX_FLOOR=0.75 BOX_MARGIN=0.25
 box_lease() {
   "$BUN" --no-env-file "$(checkout_root)/packages/scripts/src/leases/cli.ts" --file "$OPS/leases.json" "$@" --holder "run-slot:$WHO:$$" --reason "run-slot box run" --host "${RUNNER_HOST:-$(cat "$OPS/runner-host/ip" 2> /dev/null)}" < /dev/null > /dev/null 2>&1 || :
 }
-# whether a cpu lease an eval night or a quiet run holds on the box's machine stands in the lease table (packages/scripts/src/leases/cli.ts, PG-4095), naming it in BOX_WHY; one keeps every run here, while an eval night's gpu and model leases keep nothing
+# whether a cpu lease a model-eval run or a quiet run holds on the box's machine stands in the lease table (packages/scripts/src/leases/cli.ts, PG-4095), naming it in BOX_WHY; one keeps every run here, while an eval night's gpu and model leases keep nothing
 box_reserved() {
   local held held_machine held_until
   [ -e "$OPS/leases.json" ] && held=$("$BUN" --no-env-file "$(checkout_root)/packages/scripts/src/leases/cli.ts" --file "$OPS/leases.json" holds cpu "${RUNNER_HOST:-$(cat "$OPS/runner-host/ip" 2> /dev/null)}" < /dev/null) || return 1

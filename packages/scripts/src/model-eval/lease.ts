@@ -1,6 +1,6 @@
 import type { Ran } from "./gate"
 
-// model-eval holds an exclusive gpu and model lease on its box while it runs (PG-4095): the main machine's lease table is where they live, so a run on the peer reaches it by ssh when MODEL_EVAL_LEASES_SSH names "<user@host>:<repo path>", and otherwise takes them in the local table, which holds no other machine's lease.
+// model-eval holds an exclusive cpu, gpu and model lease on its box while it runs (PG-4095): the main machine's lease table is where they live, so a run on the peer reaches it by ssh when MODEL_EVAL_LEASES_SSH names "<user@host>:<repo path>", and otherwise takes them in the local table, which holds no other machine's lease.
 export const leaseArgv = (via: string | undefined, args: string[]): string[] => {
   if (!via) return ["bun", "--no-env-file", `${import.meta.dir}/../leases/cli.ts`, ...args]
   const [target = "", repo = ""] = [via.slice(0, via.indexOf(":")), via.slice(via.indexOf(":") + 1)]
@@ -18,8 +18,9 @@ export type LeaseDeps = {
   via?: string
 }
 
-// The resources an eval of the server on <port> of <machine> holds: the box's gpu and that server's sessions.
+// The resources an eval of the server on <port> of <machine> holds: the box's cpu, so no run or start goes to it, its gpu and that server's sessions; a night job's own leases leave the cpu out.
 export const resourcesOf = (machine: string, port: string): string[] => [
+  `cpu:${machine}`,
   `gpu:${machine}`,
   `model:${machine}:${port}`,
 ]
