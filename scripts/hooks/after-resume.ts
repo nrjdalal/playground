@@ -28,7 +28,7 @@ export function rearm(stopped: Date | undefined, now: Date, skills?: string): st
   const before = stopped
     ? `${minute(stopped)}, your last entry before the restart`
     : `${minute(now)}, the resume`
-  return `This session was restarted and resumed at ${minute(now)}, and the restart ended every background task, loop and watch it was running. Before you act: 1. Re-arm every background loop and watch you had running, and each cron CronList no longer shows, started again the way you started it. 2. Re-send each message to another session that got no reply in the 10 minutes before ${before}, marked as a re-send. ${skills ? ` 3. The skill folders your earlier turns name predate the restart and may hold older scripts: run a skill's script from ${skills}/<skill>/, never from a folder of an earlier turn.` : ""} Then carry on. Done when each one runs again and each re-send has gone, or you have found none.`
+  return `This session was restarted and resumed at ${minute(now)}, and the restart ended every background task, loop and watch it was running. Before you act: 1. Re-arm every background loop and watch you had running, and each cron CronList no longer shows, started again the way you started it. 2. Re-send each message to another session that got no reply in the 10 minutes before ${before}, marked as a re-send.${skills ? ` 3. The skill folders your earlier turns name predate the restart and may hold older scripts: run a skill's script from the folder its skill names, else from ${skills}/<skill>/, never from a folder an earlier turn names.` : ""} Then carry on. Done when each one runs again and each re-send has gone, or you have found none.`
 }
 
 async function tail(path: unknown): Promise<string> {

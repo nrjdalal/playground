@@ -24,13 +24,17 @@ const launch = (r: Spawned, name: string) => {
     `launch:\n${launchOf(r)}`,
     `resume:\n${existsSync(resume) ? readFileSync(resume, "utf8") : "(none)\n"}`,
   ].join("\n")
+  const plugin = text.match(/ --plugin-dir (\S+)/)?.[1] ?? ""
   return text
+    .replaceAll(
+      `export PLAYGROUND_SKILLS=${plugin}/skills`,
+      "export PLAYGROUND_SKILLS={plugin}/skills",
+    )
     .replaceAll(r.home, "{home}")
     .replaceAll(scratch, "{scratch}")
     .replaceAll(root, "{checkout}")
     .replaceAll(main, "{checkout}")
     .replace(/ --plugin-dir \S+/g, " --plugin-dir {plugin}")
-    .replace(/^export PLAYGROUND_SKILLS=.*\n/m, "")
     .replace(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/g, "{id}")
 }
 
