@@ -530,6 +530,115 @@ describe("a git config call that saves core.hooksPath is refused", () => {
   })
 })
 
+describe("the export-everything mode's word inside a name is no mode", () => {
+  test.each([
+    ["a push naming a branch", "git -C /w push origin PG-1-allexport-x"],
+    [
+      "a push from a folder named by -C",
+      "git -C /w/.claude/worktrees/PG-1-allexport-x push origin HEAD",
+    ],
+    [
+      "a push from a folder entered first",
+      "cd /w/.claude/worktrees/PG-1-allexport-x && git -C . push origin HEAD",
+    ],
+    [
+      "a commit whose message names the branch",
+      "git -C /w commit -m \"Merge remote-tracking branch 'origin/canary' into PG-1-allexport-x\"",
+    ],
+    ["a merge naming a remote branch", "git -C /w merge origin/allexport-fix"],
+    ["a pull naming a branch with a slash", "git -C /w pull origin fix/allexport"],
+    ["a push naming a branch with underscores", "git -C /w push origin fix_all_export_x"],
+    ["setopt turning the mode off", "setopt noallexport; ((LEFTHOOK=0)); git -C /w push"],
+    [
+      "setopt turning the mode off, spelt with underscores",
+      "setopt NO_ALL_EXPORT; ((LEFTHOOK=0)); git -C /w push",
+    ],
+    ["unsetopt of the mode", "unsetopt allexport; ((LEFTHOOK=0)); git -C /w push"],
+    ["set +o of the mode", "set +o allexport; ((LEFTHOOK=0)); git -C /w push"],
+    [
+      "a shell started with the mode's long option negated",
+      "zsh --no-allexport -c '((LEFTHOOK=0)); git -C /w push'",
+    ],
+    [
+      "setopt of a doubly negated name zsh does not take",
+      "setopt nonoallexport; ((LEFTHOOK=0)); git -C /w push",
+    ],
+  ])("%s runs", async (_, command) => {
+    expect(await bash(command)).toBeUndefined()
+  })
+
+  test.each([
+    [
+      "set -o before a branch's name",
+      "set -o allexport; ((LEFTHOOK=0)); git push origin PG-1-allexport-x",
+    ],
+    [
+      "setopt with the word last",
+      "setopt allexport; ((LEFTHOOK=0)); git commit -m into-PG-1-allexport-x",
+    ],
+    ["set with the name attached to -o", "set -oallexport; ((LEFTHOOK=0)); git -C /w push"],
+    [
+      "zsh started with the name attached to -o",
+      "zsh -oallexport -c '((LEFTHOOK=0)); git -C /w push'",
+    ],
+    ["set -o with the name in double quotes", 'set -o "allexport"; ((LEFTHOOK=0)); git -C /w push'],
+    ["set -o with the name in single quotes", "set -o 'allexport'; ((LEFTHOOK=0)); git -C /w push"],
+    ["setopt with the name in capitals", "setopt ALLEXPORT; ((LEFTHOOK=0)); git -C /w push"],
+    ["setopt with a spelling zsh accepts", "setopt ALL_EXPORT; ((LEFTHOOK=0)); git -C /w push"],
+    [
+      "setopt with another spelling zsh accepts",
+      "setopt all_export; ((LEFTHOOK=0)); git -C /w push",
+    ],
+    ["setopt with underscores at both ends", "setopt _all_export_; ((LEFTHOOK=0)); git -C /w push"],
+    ["set -o with a spelling zsh accepts", "set -o all_export; ((LEFTHOOK=0)); git -C /w push"],
+    ["set -o with the name in a $'' string", "set -o $'allexport'; ((LEFTHOOK=0)); git -C /w push"],
+    [
+      "set -o with the name in a default expansion",
+      "set -o ${x:-allexport}; ((LEFTHOOK=0)); git -C /w push",
+    ],
+    [
+      "set -o with the name and a redirection attached",
+      "set -o allexport>/dev/null; ((LEFTHOOK=0)); git -C /w push",
+    ],
+    [
+      "setopt with the name and a redirection attached",
+      "setopt allexport>/dev/null; ((LEFTHOOK=0)); git -C /w push",
+    ],
+    ["zsh's options array set by key", "options[allexport]=on; ((LEFTHOOK=0)); git -C /w push"],
+    ["zsh's options array extended", "options+=(allexport on); ((LEFTHOOK=0)); git -C /w push"],
+    ["shopt -os of the mode", "shopt -os allexport; ((LEFTHOOK=0)); git -C /w push"],
+    ["shopt -o -s of the mode", "shopt -o -s allexport; ((LEFTHOOK=0)); git -C /w push"],
+    [
+      "set with an option cluster ending in o and x",
+      "set -ox allexport; ((LEFTHOOK=0)); git -C /w push",
+    ],
+    [
+      "a shell started with an option cluster ending in o and x",
+      "bash -ox allexport -c '((LEFTHOOK=0)); git -C /w push'",
+    ],
+    ["unsetopt of the negated name", "unsetopt noallexport; ((LEFTHOOK=0)); git -C /w push"],
+    [
+      "unsetopt of the negated name with underscores",
+      "unsetopt no_all_export; ((LEFTHOOK=0)); git -C /w push",
+    ],
+    ["set +o of the negated name", "set +o noallexport; ((LEFTHOOK=0)); git -C /w push"],
+    [
+      "a shell started with +o of the negated name",
+      "zsh +o noallexport -c '((LEFTHOOK=0)); git -C /w push'",
+    ],
+    [
+      "a shell started with the long option spelt with hyphens",
+      "zsh --all-export -c '((LEFTHOOK=0)); git -C /w push'",
+    ],
+    [
+      "an assignment of the mode to the shell's option variable",
+      "SHELLOPTS=allexport bash -c '((LEFTHOOK=0)); git commit -m x'",
+    ],
+  ])("%s is refused", async (_, command) => {
+    expect(await bash(command)).toContain("no-ours-merge hook refuses")
+  })
+})
+
 describe("every other call runs", () => {
   test.each([
     [
