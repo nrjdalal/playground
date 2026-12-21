@@ -10,7 +10,7 @@ Reference for a tester driving a ZeroStarter PR: how its stack starts on 127.0.0
 - Start the API and the web by `new-tester.md`'s lines, since the root `bun run dev` binds both apps on `*`: turbo's strict env mode drops `BUN_OPTIONS`, and `next dev` ignores portless's `HOST`.
 - Write `BUN_OPTIONS=--preload=<path>` in the `=` form, since the spaced form makes `bun run` print its usage and exit; `bun test` takes `--preload <path>` as its own flag.
 - In a fresh clone, run `~/.playground/ops/run-slot.sh <your name> -- env NODE_ENV=production SKIP_ENV_VALIDATION=true bun --cwd=<clone> x turbo run build --filter='./packages/*'` once before any app starts, since until the shared packages are built the API's `tsdown --watch` cannot resolve `@packages/auth` and the web's `dev:app` fails with "Cannot find module '@packages/config/site'".
-- Run a docs-only drive's web as `bun --cwd=<clone>/web/next run dev:app -H 127.0.0.1 -p <port>`, with no proxy.
+- Run a docs-only drive's web as `bun --cwd=<clone>/web/next run dev:app -H 127.0.0.1 -p <port>`, with no proxy. It needs no API, database or container, and in a fresh clone it first copies `.env.example` to `.env` with `NEXT_PUBLIC_APP_URL` set to `http://127.0.0.1:<port>`.
 - Bind a compose stack to loopback through an override file outside the clone: `ports: !override ["127.0.0.1:<port>:4000"]`, and the same for 3000.
 - Give the stack a Postgres container of its own on loopback, `docker run -d --name <name>-db -e POSTGRES_PASSWORD=<pw> -p 127.0.0.1::5432 postgres:alpine`, and read `docker port <name>-db 5432` after every start into `.env`'s `POSTGRES_URL`, since `docker start` gives a stopped container a new host port.
 
