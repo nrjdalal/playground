@@ -81,7 +81,7 @@ export const parseServe = (args: string[], config: ServeConfig | null): ServePar
       return { error: `--port ${values.port} is not a port` }
     const needGib = values["need-gib"] ? Number(values["need-gib"]) : 0
     if (!Number.isInteger(needGib) || needGib < 0)
-      return { error: `--need-gib ${values["need-gib"]} is not a number` }
+      return { error: `--need-gib ${values["need-gib"]} is not a whole number, 0 or more` }
 
     if (values.stop === true)
       return {
@@ -135,18 +135,19 @@ export const parseServe = (args: string[], config: ServeConfig | null): ServePar
 const serverArgs = (server: ServerFlags): string[] =>
   Object.entries(server).flatMap(([flag, value]) => (value === true ? [flag] : [flag, value]))
 
-// Pure: the argv that starts one trial's vLLM on loopback, with the GPU and the box's HF cache read-only.
+// One start's inputs to the argv: the image, the model, the port and the flags.
 export type BuildOpts = {
   extra: string[]
   hfHost: string
   image: string
   name: string
   port: number
-  revision: string
   repo: string
+  revision: string
   server: ServerFlags
 }
 
+// Pure: the argv that starts one trial's vLLM on loopback, with the GPU and the box's HF cache read-only.
 export const buildArgv = (opts: BuildOpts): string[] => [
   "docker",
   "run",
@@ -232,8 +233,8 @@ const start = async (options: ServeOptions, deps: ServeDeps): Promise<ServeResul
       image: options.image,
       name: options.name,
       port: options.port,
-      revision: options.revision,
       repo: options.repo,
+      revision: options.revision,
       server: options.server,
     }),
     120_000,

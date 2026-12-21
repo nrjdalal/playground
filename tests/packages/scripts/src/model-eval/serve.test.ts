@@ -68,6 +68,14 @@ describe("parseServe", () => {
     })
   })
 
+  test("a --need-gib that is not a whole number is refused", () => {
+    expect(
+      parseServe(["trial", "--need-gib", "24.5", "--repo", "r", "--revision", "v"], config),
+    ).toMatchObject({
+      error: "--need-gib 24.5 is not a whole number, 0 or more",
+    })
+  })
+
   test("--image overrides the config's image", () => {
     expect(
       options(["trial", "--repo", "r", "--revision", "v", "--image", "img:1"], config).image,
@@ -154,8 +162,8 @@ describe("buildArgv", () => {
       image: "my/hf:vllm-0.6.6",
       name: "trial",
       port: 8000,
-      revision: "abc123",
       repo: "me/gpt",
+      revision: "abc123",
       server: { "--gpu-memory-utilization": "0.7", "--enable-prefix-caching": true },
       ...over,
     })
@@ -246,8 +254,8 @@ describe("serve stop", () => {
     const { deps: d, ran } = deps()
     const b = {
       ...d.box,
-      run: async () => {
-        ran.push(["docker", "rm", "-f", "-v", "x"])
+      run: async (argv: string[]) => {
+        ran.push(argv)
         return { code: 1, out: "no such container: model-eval-trial\n" }
       },
     }
@@ -268,6 +276,7 @@ describe("serve stop", () => {
     )
     expect(result.code).toBe(1)
     expect(result.line).toContain("no such container")
+    expect(ran[0]).toEqual(["docker", "rm", "-f", "-v", "model-eval-trial"])
   })
 })
 
