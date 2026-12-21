@@ -23,5 +23,5 @@ Reference for a tester driving a ZeroStarter PR: how its stack starts on 127.0.0
 ## Stop
 
 - End each app with `TaskStop` on its background task; the proxy outlives it.
-- Stop a proxy by the pid in `<state-dir>/proxy.pid` only when your own `PORTLESS_STATE_DIR` started it, since the shared proxy routes every worktree and the live dashboard.
+- After both stacks stop, stop a proxy by the pid in `<state-dir>/proxy.pid`, only when your own `PORTLESS_STATE_DIR` started it, since the shared proxy routes every worktree and the live dashboard, and on one PR's run the proxy outlived both stacks.
 - Remove your container with `docker rm -fv <name>-db`.
