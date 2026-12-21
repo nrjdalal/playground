@@ -1,9 +1,9 @@
 import { afterAll, describe, expect, test } from "bun:test"
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs"
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
-import { line } from "../../../../../packages/scripts/src/playground/doctor"
+import { line, peerOf } from "../../../../../packages/scripts/src/playground/doctor"
 import { peerChecks, peerLines } from "../../../../../packages/scripts/src/playground/peer-check"
 import type { PeerRun } from "../../../../../packages/scripts/src/playground/peer-sync"
 
@@ -132,7 +132,7 @@ describe("peerLines", () => {
   }
   const ok: PeerRun = async () => ({ code: 0, out: "" })
 
-  test("reads the peers from the folder it is given, which is the Dashboard's checkout and not the main one", async () => {
+  test("reads the peers from the folder it is given", async () => {
     const desk = folder("PLAYGROUND_PEERS=spark-b=you@10.0.0.2\n")
     const main = folder()
     const data = folder()
@@ -150,11 +150,20 @@ describe("peerLines", () => {
 
   test("a policy.json the settings refuse is one MISSING line naming why", async () => {
     const data = folder()
-    Bun.spawnSync(["mkdir", "-p", join(data, "extensions")])
+    mkdirSync(join(data, "extensions"), { recursive: true })
     writeFileSync(join(data, "extensions", "policy.json"), "{ not json")
     const got = await peerLines(folder("PLAYGROUND_PEERS=spark-b=you@10.0.0.2\n"), data, ok)
     expect(got).toHaveLength(1)
     expect(got[0]).toMatchObject({ name: "peer check", status: "MISSING" })
     expect(got[0]?.detail).toContain("policy.json")
+  })
+
+  test("doctor's peer read takes the peers from the Dashboard checkout the lookup names, when the repo it was given holds no .env", async () => {
+    const desk = folder("PLAYGROUND_PEERS=spark-b=you@10.0.0.2\n")
+    const main = folder()
+    const data = folder()
+    const got = await peerOf(main, data, () => desk, ok)
+    expect(got.map((c) => c.name)).toContain("peer spark-b github login")
+    expect(await peerOf(main, data, () => null, ok)).toEqual([])
   })
 })

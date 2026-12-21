@@ -16,6 +16,7 @@ import { userSystemctl } from "../user-systemctl"
 import { probe } from "./ca-trust"
 import { checkHerdr } from "./herdr-pin"
 import { type Link, linksInto } from "./links"
+import type { PeerRun } from "./peer-sync"
 
 export type Check = { detail: string; name: string; status: "MISSING" | "ok" | "optional" }
 
@@ -426,13 +427,18 @@ export const launchdChecks = async (
 }
 
 // The peer lines, read from the .env of the Dashboard's checkout as update reads it, loaded here since it imports workspace packages that `--tools` runs before bun install.
-const peerOf = async (repo: string, data: string): Promise<Check[]> => {
+export const peerOf = async (
+  repo: string,
+  data: string,
+  lookup?: (repo: string) => string | null,
+  run?: PeerRun,
+): Promise<Check[]> => {
   try {
     const [{ peerLines }, { dashboardCheckout }] = await Promise.all([
       import("./peer-check"),
       import("./probe"),
     ])
-    return await peerLines(dashboardCheckout(repo) ?? repo, data)
+    return await peerLines((lookup ?? dashboardCheckout)(repo) ?? repo, data, run)
   } catch (error) {
     return [{ detail: `fix: ${(error as Error).message}`, name: "peer check", status: "MISSING" }]
   }
