@@ -182,15 +182,18 @@ export const herdrCheck = (path: string, want: string, version: string, own: str
         existsSync(path) ? `${path} is not the pinned ${version}` : `${path} is missing`,
       )
 
-// The test browser on Linux arm64, where Chrome for Testing has no build: Playwright's pinned Chromium, named in agent-browser's own user config (`agent-browser --help`: "~/.agent-browser/config.json  User-level defaults"), which every agent-browser call reads first; `--no-sandbox` since AppArmor blocks Chromium's sandbox.
+// The test browser on Linux arm64, where agent-browser's own install refuses: Chrome for Testing stable, fetched from Google's feed at a versioned path, named in agent-browser's own user config (`agent-browser --help`: "~/.agent-browser/config.json  User-level defaults"), which every agent-browser call reads first; `--no-sandbox` since AppArmor blocks Chromium's sandbox.
 export const AGENT_BROWSER_PIN = "0.43.0"
-export const PLAYWRIGHT_PIN = "1.65.1"
+export const CHROME_STABLE = "159.0.8154.112"
+export const chromeDir = (home: string): string =>
+  join(home, ".cache", "chrome-for-testing", CHROME_STABLE)
+export const chromeZip = `https://storage.googleapis.com/chrome-for-testing-public/${CHROME_STABLE}/linux-arm64/chrome-linux-arm64.zip`
 export const linuxChromium = (home: string): string =>
-  join(home, ".cache", "ms-playwright", "chromium-1255", "chrome-linux-arm64", "chrome")
+  join(chromeDir(home), "chrome-linux-arm64", "chrome")
 export const agentBrowserConfig = (home: string): string =>
   join(home, ".agent-browser", "config.json")
 
-// ok while agent-browser is on PATH, the pinned Chromium is installed whole and runs, and agent-browser's config launches it without the sandbox; else MISSING with each step still to do.
+// ok while agent-browser is on PATH, the pinned Chrome for Testing is installed and runs, and agent-browser's config launches it without the sandbox; else MISSING with each step still to do.
 export const browserCheck = (
   home: string,
   has: (cmd: string) => boolean,
@@ -206,9 +209,8 @@ export const browserCheck = (
   }
   const fixes = [
     !has("agent-browser") && `bun add -g agent-browser@${AGENT_BROWSER_PIN}`,
-    !(
-      existsSync(join(chrome, "..", "..", "INSTALLATION_COMPLETE")) && runs([chrome, "--version"])
-    ) && `npx -y playwright@${PLAYWRIGHT_PIN} install chromium`,
+    !(existsSync(chrome) && runs([chrome, "--version"])) &&
+      `mkdir -p ${chromeDir(home)} && curl -fsSL ${chromeZip} -o ${chromeDir(home)}/chrome.zip && unzip -qo ${chromeDir(home)}/chrome.zip -d ${chromeDir(home)}`,
     !(
       read.executablePath === chrome &&
       typeof read.args === "string" &&
@@ -220,7 +222,7 @@ export const browserCheck = (
     true,
     fixes.length === 0,
     fixes.join(", then "),
-    `agent-browser ${AGENT_BROWSER_PIN} on Playwright ${PLAYWRIGHT_PIN}'s Chromium, from ${config}`,
+    `agent-browser ${AGENT_BROWSER_PIN} on Chrome for Testing ${CHROME_STABLE}, from ${config}`,
   )
 }
 

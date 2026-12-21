@@ -6,7 +6,7 @@ import { z } from "zod"
 import { dataDir } from "@/lib/sessions/paths"
 import { TICKET_ID_RE } from "@/lib/ticket-id"
 
-// The roster the dispatcher keeps of the agents it dispatched: each one's role and kind (what it does), the task it was given, a short triaged title, when it expects to be done (the ETA it last sent its lead), and where its work stands, plus a backlog of what is queued for the next free agent. The dispatcher and its leads write it, only through scripts/roster.ts, as they dispatch and as reports come in; the dashboard only reads it.
+// The roster the dispatcher keeps of the agents it dispatched: each one's role and kind (what it does), the task it was given, a short triaged title, when it expects to be done (the ETA its worker last set), and where its work stands, plus a backlog of what is queued for the next free agent. The dispatcher and its leads write it, only through scripts/roster.ts, as they dispatch and as reports come in; the dashboard only reads it.
 const isoTime = z.iso.datetime({ offset: true })
 
 const PR_URL_RE = /^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/\d+$/
