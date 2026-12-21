@@ -155,6 +155,15 @@ describe("every session compacts in one 400k window (#1805)", () => {
     expect(builtOf(r, "factory-settings-400k.json").enabledPlugins).toEqual({ "ws-home@ws": false })
   })
 
+  // A resumed transcript still names the skill folder of its first start, so the launch names the current one.
+  test("a launch exports the skill folder its plugin holds", async () => {
+    const r = await spawn(["worker", "worker-brave-otter", "b.md"], [], { ROSTER_JSON: roster })
+    expect(r.code).toBe(0)
+    const launch = launchAfterRm(r)
+    const plugin = launch.match(/ --plugin-dir (\S+)/)?.[1] ?? ""
+    expect(launch.split("\n")).toContain(`export PLAYGROUND_SKILLS=${join(plugin, "skills")}`)
+  })
+
   test("--check builds no settings file", async () => {
     const r = await spawn(["worker", "worker-brave-otter", "b.md", "--check"], [])
     expect(r.code).toBe(0)

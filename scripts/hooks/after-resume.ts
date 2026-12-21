@@ -24,11 +24,11 @@ export async function lastEntry(path: unknown, now = new Date()): Promise<Date |
 const minute = (at: Date) => `${at.toISOString().slice(0, 16)}Z`
 
 // The time goes into the text, since the session may read it hours later and sees no time on its own messages: its last entry before the restart, else the resume itself.
-export function rearm(stopped: Date | undefined, now: Date): string {
+export function rearm(stopped: Date | undefined, now: Date, skills?: string): string {
   const before = stopped
     ? `${minute(stopped)}, your last entry before the restart`
     : `${minute(now)}, the resume`
-  return `This session was restarted and resumed at ${minute(now)}, and the restart ended every background task, loop and watch it was running. Before you act: 1. Re-arm every background loop and watch you had running, and each cron CronList no longer shows, started again the way you started it. 2. Re-send each message to another session that got no reply in the 10 minutes before ${before}, marked as a re-send. Then carry on. Done when each one runs again and each re-send has gone, or you have found none.`
+  return `This session was restarted and resumed at ${minute(now)}, and the restart ended every background task, loop and watch it was running. Before you act: 1. Re-arm every background loop and watch you had running, and each cron CronList no longer shows, started again the way you started it. 2. Re-send each message to another session that got no reply in the 10 minutes before ${before}, marked as a re-send. ${skills ? ` 3. The skill folders your earlier turns name predate the restart and may hold older scripts: run a skill's script from ${skills}/<skill>/, never from a folder of an earlier turn.` : ""} Then carry on. Done when each one runs again and each re-send has gone, or you have found none.`
 }
 
 async function tail(path: unknown): Promise<string> {
@@ -121,7 +121,10 @@ export async function check(
     const manager = MANAGER_ROLES.has(await sessionRole(environment, sessionOf(raw)))
     const transcript = await tail(input.transcript_path).catch(() => "")
     const patches = await leftPatches(input.cwd, transcript).catch(() => [])
-    const text = [rearm(stopped, now), ...patches.map(restore)].join(" ")
+    const text = [
+      rearm(stopped, now, environment.PLAYGROUND_SKILLS || undefined),
+      ...patches.map(restore),
+    ].join(" ")
     return JSON.stringify({
       hookSpecificOutput: {
         additionalContext: manager ? `${text} ${WAITER}` : text,

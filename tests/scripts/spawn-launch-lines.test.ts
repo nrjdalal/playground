@@ -30,6 +30,7 @@ const launch = (r: Spawned, name: string) => {
     .replaceAll(root, "{checkout}")
     .replaceAll(main, "{checkout}")
     .replace(/ --plugin-dir \S+/g, " --plugin-dir {plugin}")
+    .replace(/^export PLAYGROUND_SKILLS=.*\n/m, "")
     .replace(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/g, "{id}")
 }
 

@@ -2694,7 +2694,7 @@ if [ "$RUNTIME" = herdr ]; then
   fi
   [ "$MODE" = resume ] && HEAD_LINES+="date -u +%FT%TZ >> $(printf %q "$RESUME_DIR/$NAME.ran")"$'\n'
 fi
-(umask 077 && printf 'rm -f -- "$0"\n%sexport PLAYGROUND_REPO=%q\n%s' "$HEAD_LINES" "$MAIN" "$COMMAND" > "$LAUNCH_FILE" && chmod 700 "$LAUNCH_FILE") ||
+(umask 077 && printf 'rm -f -- "$0"\n%sexport PLAYGROUND_REPO=%q\nexport PLAYGROUND_SKILLS=%q\n%s' "$HEAD_LINES" "$MAIN" "$PLUGIN_AT/skills" "$COMMAND" > "$LAUNCH_FILE" && chmod 700 "$LAUNCH_FILE") ||
   refuse "it cannot write $LAUNCH_FILE"
 
 # Claude's folder trust and MCP picker approve a folder in the owner's name, so spawn.sh answers them only under the two roots the owner trusts (#i502, #i503); anywhere else the prompt stays for the owner.
