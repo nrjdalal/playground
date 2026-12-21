@@ -896,12 +896,14 @@ describe("stalledPrs", () => {
     comments?: { age: number; body: string }[]
     commitAge?: number
     createdAge?: number
+    draft?: boolean
+    head?: string
     labels?: string[]
     number?: number
     repo?: string
     suiteAges?: number[]
   }
-  // open PRs as GitHub's GraphQL search answers them: each opened `createdAge` minutes ago (by default when its head was committed) with its head committed `commitAge` minutes ago, its checks in the rollup state given, and its comments oldest first
+  // open PRs as GitHub's GraphQL search answers them: each opened `createdAge` minutes ago (by default when its head was committed) with its head committed `commitAge` minutes ago, its head sha `head` (default one no verdict names), in draft when `draft` says so, its checks in the rollup state given, and its comments oldest first
   const answer = (prs: Pr[]) =>
     JSON.stringify({
       data: {
@@ -928,6 +930,8 @@ describe("stalledPrs", () => {
               ],
             },
             createdAt: minutesAgo(p.createdAge ?? p.commitAge ?? 5),
+            headRefOid: p.head ?? "9999999ffffffffffffffffffffffffffffff",
+            isDraft: p.draft ?? false,
             labels: { nodes: (p.labels ?? []).map((name) => ({ name })) },
             number: p.number ?? 9,
             repository: { nameWithOwner: p.repo ?? "acme/app" },
@@ -1047,6 +1051,35 @@ describe("stalledPrs", () => {
     expect(
       await lines([{ checks: "PENDING", comments: verdicts(3, 3, 3, 3), commitAge: 40 }]),
     ).toEqual(["last 4 verdicts 3/5, round 12"])
+  })
+
+  // PG-4180: a PR outside the factory repo has no merge-queue entry, so one ready, scored 5/5 at its head and green idles past STALL_AFTER on the owner's merge word alone
+  test("leaves out a PR out of draft whose newest 5/5 verdict names its head and whose checks are SUCCESS (#4180)", async () => {
+    expect(
+      await lines([
+        {
+          checks: "SUCCESS",
+          comments: [{ age: 35, body: "## ReviewBot · round 3: 5/5 at abc1234 · 0 blocking" }],
+          commitAge: 40,
+          draft: false,
+          head: "abc1234ffffffffffffffffffffffffffffffff",
+        },
+      ]),
+    ).toEqual([])
+  })
+
+  test("still alerts on that PR once a push after the 5/5 leaves the head past the verdict's sha (#4180)", async () => {
+    expect(
+      await lines([
+        {
+          checks: "SUCCESS",
+          comments: [{ age: 35, body: "## ReviewBot · round 3: 5/5 at abc1234 · 0 blocking" }],
+          commitAge: 40,
+          draft: false,
+          head: "9f8e7d6fffffffffffffffffffffffffffffffff",
+        },
+      ]),
+    ).toEqual(["no new commit, verdict or comment for 35m"])
   })
 
   test("leaves out a PR held or parked by its body, a label or its newest comment (#454)", async () => {
