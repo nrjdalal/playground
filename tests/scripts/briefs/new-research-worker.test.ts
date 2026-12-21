@@ -9,7 +9,7 @@ test("the research worker template holds the planner's seven standing lines and 
   const text = await read()
   for (const line of [
     "Load the playbook skill with the Skill tool, and report to the planner by `SendMessage`.",
-    "Send the planner your ETA to your answer: `date -u +%FT%TZ` plus your estimate.",
+    'Set your ETA to your answer on your roster row: `bun "${PLAYGROUND_REPO:?}/scripts/roster.ts" set <your name> eta=<iso>`, the time `date -u +%FT%TZ` plus your estimate.',
     "Read only. Sign up for nothing, add nothing to a cart, and enter no pincode or address.",
     "Run no build, suite, install or other run-slot command, since a `--reads-only` start took no slot room.",
     "Keep the environment and every secret out of every output.",
