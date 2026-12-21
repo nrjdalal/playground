@@ -4,7 +4,10 @@ import { defineSettings } from "./settings"
 
 const folder = z
   .string()
-  .regex(/^[a-z0-9][a-z0-9.-]*$/, "a model folder under ~/models, such as ornith-1.5-35b-a3b-nvfp4")
+  .regex(
+    /^[a-z0-9][a-z0-9.-]*$/,
+    "a model folder under ~/models, such as qwen4-35b-a3b-nvfp4-redhat",
+  )
 
 // What sizes one model's server: its working share cap, its weights, what vLLM takes beside weights and KV cache at that share, and its KV cache a token.
 const figures = z.strictObject({
@@ -84,6 +87,13 @@ export const localModelSettings = defineSettings({
         kvKiBPerToken: 12.77,
         overheadGiB: 6.65,
         weightsGiB: 21.86,
+      },
+      // Measured at util 0.7 by the local-model eval: RedHatAI/Qwen4-35B-A3B-NVFP4 at 151b6076, which reads images.
+      "qwen4-35b-a3b-nvfp4-redhat": {
+        cap: 0.7,
+        kvKiBPerToken: 15.9,
+        overheadGiB: 26.2,
+        weightsGiB: 22.68,
       },
     },
     description:
