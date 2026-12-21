@@ -6,7 +6,7 @@ import { parseArgs } from "node:util"
 import { MODEL_NAME } from "../local-model/model"
 import type { Ran } from "./gate"
 import { modelEval, SUITES, type Suite } from "./run"
-import { parseServe, serve as runServe } from "./serve"
+import { parseServe, serve as runServe, type ServeConfig } from "./serve"
 import { loadConfig, parsePins } from "./versions"
 
 // bun run model-eval <endpoint> --as <name> [--suite speed,tools] [--config v<N>] [--set <suite>@v<N>]: run on the box the config names, against its own loopback endpoint.
@@ -53,7 +53,14 @@ const { positionals, values } = parseArgs({
 if (positionals[0] === "serve") {
   const raw = process.argv.slice(2)
   const root = process.env.MODEL_EVALS_DIR || join(homedir(), "models", "evals")
-  const config = values.stop === true ? null : (await loadConfig(root, values.config)).config
+  let config: ServeConfig | null = null
+  if (values.stop !== true) {
+    try {
+      config = (await loadConfig(root, values.config)).config
+    } catch (error) {
+      fail(error instanceof Error ? error.message : String(error))
+    }
+  }
   const parsed = parseServe(raw.slice(raw.indexOf("serve") + 1), config)
   if ("error" in parsed) {
     fail(parsed.error)
