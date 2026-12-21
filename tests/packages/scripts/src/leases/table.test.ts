@@ -132,3 +132,21 @@ describe("holding: which exclusive lease keeps a machine's work away", () => {
     expect(holding(night, "model", null, peers, "here", NOW)?.resource).toBe("model:peer:8000")
   })
 })
+
+test("a folder the lock cannot be made in fails the take promptly instead of waiting on it", async () => {
+  if (process.getuid?.() === 0) return
+  const { chmodSync } = await import("node:fs")
+  const dir = mkdtempSync(join(tmpdir(), "leases-ro-"))
+  chmodSync(dir, 0o555)
+  const started = Date.now()
+  const want = {
+    holder: "a",
+    minutes: 5,
+    mode: "exclusive" as const,
+    reason: "x",
+    resource: "gpu:peer",
+  }
+  await expect(take(join(dir, "leases.json"), want, NOW)).rejects.toThrow()
+  expect(Date.now() - started).toBeLessThan(2000)
+  chmodSync(dir, 0o755)
+})

@@ -60,7 +60,8 @@ const locked = async <T>(path: string, fn: () => Promise<T>): Promise<T> => {
     try {
       await mkdir(lock)
       break
-    } catch {
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "EEXIST" || tries > 700) throw error
       const made = (await stat(lock).catch(() => null))?.mtimeMs
       if (made !== undefined && (Date.now() - made > 30_000 || tries > 600))
         await rmdir(lock).catch(() => {})
