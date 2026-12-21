@@ -226,7 +226,9 @@ describe("an exclusive cpu lease on the --ssh machine keeps a start off it (PG-4
       lease("cpu:spark-bravo"),
     )
     expect(r.code).not.toBe(0)
-    expect(r.err).toContain("model-eval:a-model holds spark-bravo's cpu until")
+    expect(r.err).toContain(
+      `spawn.sh refuses ${NAME}: model-eval:a-model holds spark-bravo's cpu until`,
+    )
     expect(sshCalls(r.home)).toEqual([])
     expect(machineRows(r)).toEqual([])
   })

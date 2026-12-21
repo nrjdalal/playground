@@ -13,6 +13,7 @@ bun run model-eval http://127.0.0.1:<port> --as <name> [--suite speed,tools] [--
 - `--config` and `--set`: pin a version; without one, the latest is used (ADR 0015).
 
 While it runs it holds an exclusive `cpu:<box>`, `gpu:<box>` and `model:<box>:<port>` lease in the lease table (`bun run leases`, PG-4095), and it refuses a clash naming the holder.
+The cpu take clashes with the shared lease of a run-slot box run on that box, so an eval refuses while one is in flight, naming that run's holder (`run-slot:<name>:<pid>`); an unreturned one ends by itself within 90 minutes, or `bun run leases release --holder <holder>` gives it back at once.
 A run on the peer reaches the table on the main machine by ssh when `MODEL_EVAL_LEASES_SSH` is `<user@host>:<repo path>`, and otherwise holds them in its own machine's table.
 
 It is done when it prints `<name>'s row is in .../results.md`; a busy box or a refused server prints why, writes no row and exits 1.

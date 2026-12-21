@@ -1422,7 +1422,7 @@ done
 # an exclusive cpu lease on the --ssh machine in the lease table (leases.json) keeps every start there off it, an eval run's included (PG-4075)
 if [ -n "$SSH_HOST" ] && [ -e "$DATA/ops/leases.json" ] && held=$( (cd / && env $UNSET "$BUN" --no-env-file "$REPO/packages/scripts/src/leases/cli.ts" --file "$DATA/ops/leases.json" holds cpu "${SSH_HOST#*@}") < /dev/null); then
   read -r held_machine held_until held_holder <<< "$held"
-  NAME=${2:-$MODE}
+  NAME=${1:-$MODE}
   refuse "$held_holder holds $held_machine's cpu until $held_until, so no session starts on $SSH_HOST: start it here, or after that lease ends (bun run leases list)"
 fi
 # herdr 0.9.5 keeps a resume command only from a source that holds the pane through report-agent, and then shows that source's state in place of its own (measured: a 14s turn read idle throughout), so restore reruns the sessions spawn.sh itself listed, with ops-herdr's resume_agents_on_restore off. Each goes through resume, so the gate and the live-name check judge it, and a live one is left as it is.
