@@ -105,6 +105,45 @@ describe("parseServe", () => {
       error: expect.stringContaining("--repo"),
     })
   })
+
+  test("an extra naming a flag the config pins is refused, in both spellings", () => {
+    expect(
+      parseServe(
+        ["trial", "--repo", "r", "--revision", "v", "--", "--kv-cache-dtype", "fp8"],
+        config,
+      ),
+    ).toMatchObject({ error: "the config pins --kv-cache-dtype, so serve refuses it after --" })
+    expect(
+      parseServe(["trial", "--repo", "r", "--revision", "v", "--", "--kv-cache-dtype=fp8"], config),
+    ).toMatchObject({ error: "the config pins --kv-cache-dtype, so serve refuses it after --" })
+  })
+
+  test("an extra naming --model is refused, in both spellings", () => {
+    expect(
+      parseServe(["trial", "--repo", "r", "--revision", "v", "--", "--model", "x"], config),
+    ).toMatchObject({ error: "serve sets --model itself, so serve refuses it after --" })
+    expect(
+      parseServe(["trial", "--repo", "r", "--revision", "v", "--", "--model=x"], config),
+    ).toMatchObject({ error: "serve sets --model itself, so serve refuses it after --" })
+  })
+
+  test("an extra naming --port is refused, in both spellings", () => {
+    expect(
+      parseServe(["trial", "--repo", "r", "--revision", "v", "--", "--port", "9999"], config),
+    ).toMatchObject({ error: "serve sets --port itself, so serve refuses it after --" })
+    expect(
+      parseServe(["trial", "--repo", "r", "--revision", "v", "--", "--port=9999"], config),
+    ).toMatchObject({ error: "serve sets --port itself, so serve refuses it after --" })
+  })
+
+  test("an extra naming --revision is refused, in both spellings", () => {
+    expect(
+      parseServe(["trial", "--repo", "r", "--revision", "v", "--", "--revision", "w"], config),
+    ).toMatchObject({ error: "serve sets --revision itself, so serve refuses it after --" })
+    expect(
+      parseServe(["trial", "--repo", "r", "--revision", "v", "--", "--revision=w"], config),
+    ).toMatchObject({ error: "serve sets --revision itself, so serve refuses it after --" })
+  })
 })
 
 describe("buildArgv", () => {

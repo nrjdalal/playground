@@ -102,6 +102,16 @@ export const parseServe = (args: string[], config: ServeConfig | null): ServePar
       return { error: "serve needs --repo <repo> and --revision <rev>, or serve --stop <name>" }
     if (!config) return { error: "serve needs the config's box, engine.image and server" }
 
+    // vLLM takes a flag's last occurrence and the runner reads the first, so an extra repeating a set flag would silently win
+    for (const token of extra) {
+      if (!token.startsWith("--")) continue
+      const flag = token.split("=")[0]
+      if (flag in config.server)
+        return { error: `the config pins ${flag}, so serve refuses it after --` }
+      if (flag === "--model" || flag === "--port" || flag === "--revision")
+        return { error: `serve sets ${flag} itself, so serve refuses it after --` }
+    }
+
     return {
       options: {
         box: config.box,
