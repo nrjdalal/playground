@@ -2398,7 +2398,7 @@ hard_held() {
   [ "${HARD5-}" = unread ] && HARD5=$h
   [ "$h" = 1 ]
 }
-# a run the hard stop holds goes to the box, the peer, when its load a core reads under PEER_LOW, read at most every PEER_GAP s through the one ci.sh load call; the same rules as the box route keep it here otherwise (a run box_fits refuses, an eval night's reservation, runner-host/off and runner-host/slot-off) (issue 4045, 19 Dec: the hold stood half an hour while the peer's load1 read under 4)
+# a run the hard stop holds goes to the box, the peer, when its load a core reads under PEER_LOW, read at most every PEER_GAP s through the one ci.sh load call; the same rules as the box route keep it here otherwise (a run box_fits refuses, an exclusive cpu lease on the box, runner-host/off and runner-host/slot-off) (issue 4045, 19 Dec: the hold stood half an hour while the peer's load1 read under 4)
 PEER_LOW=0.25 PEER_GAP=${RUN_SLOT_PEER_GAP:-30} PEER_AT=0 PEER_DUE= PEER_OFF=
 hard_peer() {
   local there
