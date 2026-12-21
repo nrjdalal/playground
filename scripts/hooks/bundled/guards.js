@@ -19755,6 +19755,8 @@ var namesMode = (bare) => {
       return true;
     else if (/^SHELLOPTS=/i.test(word) && word.slice(10).split(/[:,]/).some((name) => turnsOn(name, false)))
       return true;
+    else if (/(?<![\w./]|[\w./]-)allexport(?![\w./-])/i.test(word))
+      return true;
   }
   return false;
 };

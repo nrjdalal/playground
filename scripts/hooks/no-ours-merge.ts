@@ -528,7 +528,7 @@ const optionName = (word: string): string => word.toLowerCase().replace(/[_-]/g,
 // Whether setting a name turns the mode on, or unsetting it when inverted, since a leading no turns an option off
 const turnsOn = (name: string, inverted: boolean): boolean =>
   optionName(name) === (inverted ? "noallexport" : "allexport")
-// Whether a word names the mode where a shell reads an option's name: after setopt or unsetopt, after a -o or +o option word, as a long option, or in SHELLOPTS; the same word inside a branch, folder or message is a name
+// Whether a word names the mode where a shell reads an option's name: after setopt or unsetopt, after a -o or +o option word, as a long option, or in SHELLOPTS, and any other word holding the name by itself counts too, since a setter this reading does not know may be the one; inside a branch, folder or message it is a name
 const namesMode = (bare: string): boolean => {
   let verb: string | undefined
   let sign: string | undefined
@@ -550,6 +550,7 @@ const namesMode = (bare: string): boolean => {
         .some((name) => turnsOn(name, false))
     )
       return true
+    else if (/(?<![\w./]|[\w./]-)allexport(?![\w./-])/i.test(word)) return true
   }
   return false
 }

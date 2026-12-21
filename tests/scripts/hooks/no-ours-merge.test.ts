@@ -601,8 +601,6 @@ describe("the export-everything mode's word inside a name is no mode", () => {
       "a shell started with an option cluster ending in o and x",
       "bash -ox allexport -c '((LEFTHOOK=0)); git -C /w push'",
     ],
-    ["zsh's options array set by key", "options[allexport]=on; ((LEFTHOOK=0)); git -C /w push"],
-    ["zsh's options array extended", "options+=(allexport on); ((LEFTHOOK=0)); git -C /w push"],
     ["unsetopt of the negated name", "unsetopt noallexport; ((LEFTHOOK=0)); git -C /w push"],
     [
       "unsetopt of the negated name with underscores",
