@@ -369,6 +369,7 @@ Both take a probe's own start, `spawn.sh probe <name> <reports-to> <brief>`, any
    and `bun install` through the peer's `~/.playground/ops/run-slot.sh`.
    The peer holds the checkout at this one's path, as an `--ssh` probe's does.
    Done when the worktree there holds `node_modules` and an `.env`.
+   Before the first worker goes there, `playground doctor` prints one `peer <name> <need>` line for each need of the peer (token, GitHub logins, login extension, git identity), and `playground update` leaves the peer's clone where it is while its extensions hold no `policy.json`.
 2. Run the start here.
    It copies the brief into the peer's data folder under the same name, then runs `<main checkout>/scripts/spawn.sh worker <name> <brief> <the same words less --ssh and --key>` there over ssh, adding `--reports-to <the session here>` when the start names none.
    The peer checks the `--in` folder, the login and every gate; a refusal stops the start with the peer's words, and this machine writes nothing.

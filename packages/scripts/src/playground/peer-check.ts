@@ -1,0 +1,116 @@
+// playground doctor's peer lines: what a machine that runs workers needs, read over ssh, one line per need, ok or MISSING with its fix.
+import { join } from "node:path"
+
+import { orgOf } from "@packages/config/org"
+import {
+  accountKey,
+  accountSettings,
+  accountsOf,
+  readPolicyOrDefaults,
+  settingValue,
+} from "@packages/settings"
+import { parse } from "dotenv"
+
+import type { Check } from "./doctor"
+import { EXTENSIONS_ROOT, type PeerRun, spawnPeerRun, ssh } from "./peer-sync"
+
+const READ_MS = 30_000
+
+export type PeerNeeds = {
+  claudeEmails: string[]
+  keychainService: string
+  reviewers: boolean
+}
+
+// The secret store's own program on the peer, which spawn.sh's launch line calls by name (scripts/spawn.sh:2388) and link-skills.sh links on Linux (scripts/link-skills.sh:88), so a non-login ssh shell finds it by path.
+const SECURITY = "~/.bun/bin/security"
+const REVIEWER_GH = "~/.playground/gh-reviewer"
+
+// Each need as its remote words and its fix.
+const needs = ({ claudeEmails, keychainService, reviewers }: PeerNeeds) => {
+  const list: { fix: string; name: string; words: string[][] }[] = claudeEmails.map((email) => ({
+    fix: `playground accounts add on that machine, which keeps ${email}'s token under ${keychainService}`,
+    name: `claude token ${email}`,
+    words: [[SECURITY, "find-generic-password", "-s", keychainService, "-a", email]],
+  }))
+  list.push(
+    {
+      fix: "gh auth login, then gh auth setup-git, on that machine",
+      name: "github login",
+      words: [
+        ["gh", "auth", "status", "-h", "github.com"],
+        ["git", "config", "--get-all", "credential.https://github.com.helper"],
+      ],
+    },
+    {
+      fix: "git config --global user.name and user.email on that machine",
+      name: "git identity",
+      words: [
+        ["git", "config", "user.name"],
+        ["git", "config", "user.email"],
+      ],
+    },
+    {
+      fix: "playground ext init on that machine",
+      name: "login extension",
+      words: [["test", "-s", `${EXTENSIONS_ROOT}/login`]],
+    },
+  )
+  if (reviewers)
+    list.push({
+      fix: `GH_CONFIG_DIR=${REVIEWER_GH} gh auth login on that machine, as the reviewer login`,
+      name: "reviewer github login",
+      words: [["env", `GH_CONFIG_DIR=${REVIEWER_GH}`, "gh", "auth", "status", "-h", "github.com"]],
+    })
+  return list
+}
+
+// One line per need for each peer, in the order the peers and needs are listed; a peer ssh cannot reach gets one MISSING line.
+export const peerChecks = async (
+  peers: { name: string; target: string }[],
+  key: string | undefined,
+  wanted: PeerNeeds,
+  run: PeerRun = spawnPeerRun,
+): Promise<Check[]> =>
+  (
+    await Promise.all(
+      peers.map(async ({ name, target }): Promise<Check[]> => {
+        const reached = await run(ssh(key, target, ["true"]), READ_MS)
+        if (reached.code !== 0)
+          return [
+            {
+              detail: `fix: reach it by ssh as ${target} (${reached.out.trim().split("\n")[0] || `exit ${reached.code}`})`,
+              name: `peer ${name}`,
+              status: "MISSING",
+            },
+          ]
+        return Promise.all(
+          needs(wanted).map(async ({ fix, name: need, words }): Promise<Check> => {
+            for (const word of words) {
+              const read = await run(ssh(key, target, word), READ_MS)
+              if (read.code !== 0)
+                return { detail: `fix: ${fix}`, name: `peer ${name} ${need}`, status: "MISSING" }
+            }
+            return { detail: "found", name: `peer ${name} ${need}`, status: "ok" }
+          }),
+        )
+      }),
+    )
+  ).flat()
+
+// The peer lines for this checkout: the peers its .env names (none: no line), against the Claude accounts, the Keychain service and the reviewer logins this machine's settings name.
+export const peerLines = async (repo: string, data: string): Promise<Check[]> => {
+  const file = Bun.file(join(repo, ".env"))
+  const { cluster } = orgOf((await file.exists()) ? parse(await file.text()) : {})
+  if (!cluster.peers.length) return []
+  const read = readPolicyOrDefaults(data)
+  if (read.refusal !== undefined) return []
+  const settings = read.settings
+  return peerChecks(cluster.peers, cluster.key, {
+    claudeEmails: accountsOf(accountSettings.get(settings, "usage.accounts"), "claude").map(
+      accountKey,
+    ),
+    keychainService: accountSettings.get(settings, "usage.keychainService"),
+    reviewers: ((settingValue(settings, "github.reviewers")?.value ?? []) as string[]).length > 0,
+  })
+}

@@ -425,7 +425,7 @@ export const launchdChecks = async (
   return jobChecks(existsSync(jobs) ? readFileSync(jobs, "utf8") : null, loaded, platform)
 }
 
-// The whole doctor: the tools, the data folder, the pinned herdr, the links into the checkout, the release it is at, on macOS portless's proxy service, on Linux arm64 the test browser, on Linux the browsers' trust of portless's CA, the jobs launchd, or on Linux systemd, should hold, on Linux linger, and the tunnel's state while its job is on.
+// The whole doctor: the tools, the data folder, the pinned herdr, the links into the checkout, the release it is at, on macOS portless's proxy service, on Linux arm64 the test browser, on Linux the browsers' trust of portless's CA, the jobs launchd, or on Linux systemd, should hold, on Linux linger, the tunnel's state while its job is on, and each peer's needs (peer-check.ts).
 export const doctor = async (repo: string, home: string, data: string): Promise<Check[]> => [
   ...tools(),
   dataCheck(data, existsSync),
@@ -450,6 +450,7 @@ export const doctor = async (repo: string, home: string, data: string): Promise<
     ? [lingerCheck(readLinger(process.getuid!()), process.getuid!())]
     : []),
   ...tunnelOfData(data),
+  ...(await (await import("./peer-check")).peerLines(repo, data).catch(() => [])),
 ]
 
 export const report = (checks: Check[]): number => {
