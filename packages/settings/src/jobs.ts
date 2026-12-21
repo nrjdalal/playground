@@ -120,6 +120,12 @@ export const JOBS: Record<string, Job> = {
     enabled: true,
     schedule: { always: true },
   }),
+  // On the machine that runs the Dashboard, the reverse of ops-tunnel: the far machine and its ports are org.ts's tunnel.
+  "ops-mac-tunnel": terminal("ops-mac-tunnel", `${bunJob("ops-mac-tunnel")} --data {data}`, {
+    description:
+      "Holds a reverse ssh tunnel that brings the Dashboard's web and API to another machine's loopback, loopback at both ends.",
+    schedule: { always: true },
+  }),
   "ops-machine": terminal("ops-machine", `${bunJob("ops-machine")} --data {data}`, {
     description:
       "Writes one line a minute of the machine's load, memory and live sessions to machine.jsonl.",

@@ -203,7 +203,7 @@ const main = async () => {
       entry("user", text)
       if (role === "dispatcher" && !routed) {
         routed = true
-        void Bun.write(join(data, TASK), `${text}\n`).then(() => act(true))
+        void Bun.write(join(data, TASK), `${text}\nClass: opus\n`).then(() => act(true))
       }
     }
     draw()

@@ -80,7 +80,7 @@ and each word read again cut before each `$(` or `=(` and at a `|` or `||` befor
 so a program word glued to a subshell's, a substitution's or a zsh process substitution's opening paren, `(pk(i|x)ll`, `x=$(pk(i|x)ll`, `true|(pk(i|x)ll`, `=(pk(i|x)ll`, `x==(pk(i|x)ll`, or to a `-c` script's opening quote, `'pk(i|x)ll`, is spelled too),
 or a glob whose last path part may match it (`globSpells`: `pk?ll`, `/bin/r?`, `[p][k]ill`, but not a part of `*` and `?` alone).
 `globSpells` matches through `shellGlob` in `scripts/hooks/shell.ts`, which reads a glob as the shell does: a bracket's POSIX class as its characters, and a leading `!` as a plain character.
-A bracket holding a class or a collating symbol it cannot spell, negated or not, it reads as any one character, so such a glob reads as matching.
+A bracket holding a class or a collating symbol it cannot spell, negated or not, it reads as any one character, so that bracket errs toward a match.
 The line splits at blanks, and at the characters a line set `IFS` to a literal (`IFS=:; C="a:b"; $C`); three cases stay as residual risk, each its own follow-up: an `IFS` the reader cannot read; a copy whose source is set again afterwards, read inside a subshell, whose scope copy carries no capture of the value at the copy;
 and that same reassigned copy in no-false-green's own tracker, which resolves a copy where it is read.
 Every hook also judges a command with its program word dropped where that word may expand to no word (`emptyProgram` in `scripts/hooks/shell.ts`): a word made only of parts that may each expand to nothing (`VANISHING_PART`), each variable it names one the line never set, set to nothing or to blanks alone (which bash's default `IFS` splits to no word),
@@ -349,7 +349,7 @@ Done when your plan names the hook script, whether it is on `origin/main`, and t
 
 - Every Bash guard runs in one bun process per Bash call: `scripts/hooks/guards.ts` runs each guard `GUARDS` names, all at once.
   Each runs as its own main block runs it: behind `fromFactory` when that block reads it, and through the entry that block calls, `check` for most, `guarded` for no-extensions-write and `refusal` for no-glm-heavy-path.
-  no-hidden-program, no-prepare-write, no-protected-push, no-raw-vercel and no-roster-write, checks with no process of their own, run behind `fromFactory` through their `check`, [no-playground-leak](#no-playground-leak)'s process runs no-prepare-write and no-protected-push on the GitHub tools, and [no-raw-wa](#no-raw-wa)'s runs no-roster-write on the file tools.
+  no-hidden-program, no-prepare-write, no-protected-push, no-raw-vercel, no-roster-write and no-sleep-poll, checks with no process of their own, run behind `fromFactory` through their `check`, [no-playground-leak](#no-playground-leak)'s process runs no-prepare-write and no-protected-push on the GitHub tools, and [no-raw-wa](#no-raw-wa)'s runs no-roster-write on the file tools.
   It refuses with every refusal they give, one paragraph each, in `GUARDS`' order, and reads `fromFactory` once a call for the gated ones.
   A guard that throws refuses the call, naming the guard and the fix, so one broken guard fails closed and the others still judge the call.
   Each guard keeps the state a check holds per call in its own async context, `inspectAs`'s policy and `withDeadline`'s deadline, so guards judging one call at once never read each other's.
@@ -1329,9 +1329,9 @@ Done when your plan names the hook script, whether it is on `origin/main`, and t
   Its reason names the fix: the same call without `--no-verify`, and for a reviewer's local merge of canary `git -C <clone> merge --no-edit origin/canary` (code-review-loop's The last 5/5), which runs the clone's own commit-msg; this repo installs no pre-merge-commit hook, so a clean merge runs commit-msg alone.
 - The same hook refuses a factory session's `git commit`, `merge`, `pull` or `push` run with a switch of the hook manager in its environment (`LEFTHOOK`, `LEFTHOOK_BIN`, `LEFTHOOK_CONFIG` or `LEFTHOOK_EXCLUDE`: `SWITCHES`), whatever its value, since lefthook then skips or moves the hooks that call runs, read through the same wrappers and aliases.
   It reads the call's own assignments and an `env` before git, an assignment or export earlier on the line, and a shell, `eval` or `source` run with the switch set on it, whose script the shared reader reads with that switch set (`withOwn` in `scripts/hooks/shell.ts`).
-  It fails closed on a setter whose name or value it cannot read, on a switch set on any other command (a function, a child shell) on a line that names a hooked verb, since that command may run git, and on a line that may turn on a mode that exports every variable the line sets (`ALLEXPORT`), whose listed spellings are its long name,
+  It fails closed on a setter whose name it cannot read, on a switch set on any other command (a function, a child shell) on a line that names a hooked verb, since that command may run git, and on a line that may turn on a mode that exports every variable the line sets (`ALLEXPORT`), whose listed spellings are its long name,
   a short option word holding `a` among `set`'s or a shell's options up to its script, and an option word there it cannot read; the remaining spellings are not read yet.
-  Its reason names the fix: run the same git call without the variable, so git runs its hooks.
+  Its reason names the fix: run the same git call without the variable, so git runs its hooks, and, when the line names no switch and only that mode may set one, without turning the mode on.
   A commit with `--no-verify` or `-n` and a switch keeps the owner's exception's reason below, with the variable's line added, since the exception passes a call with no variable set on its line.
   A switch set on another program on a line that names no hooked verb, any other variable before git and a search for a switch's name run.
 - The owner's exception passes one kind of hooks-off call: `git [-C <folder>] commit` with `--no-verify` or `-n`, typed with no alias, as the one command of its Bash call, with no runner such as `env` in front of git, no variable set on the line and no git option before `commit` but `-C`,
@@ -1703,6 +1703,16 @@ Done when your plan names the hook script, whether it is on `origin/main`, and t
   The file tools it sees are Edit, MultiEdit, NotebookEdit and Write, and a Codex session's `apply_patch`, which Codex matches under Edit and Write and `eachInput()` reads as one Write per file its patch names ([A Codex session's calls](#a-codex-sessions-calls)).
   A change to no-raw-wa's registration or its `fromFactory` gate moves this guard with it.
   Its tests are `bun run test:file tests/scripts/hooks/no-roster-write.test.ts`.
+
+## no-sleep-poll
+
+- A factory session never polls status in a turn of its own: `scripts/hooks/no-sleep-poll.ts`, run on Bash by [guards](#guards), refuses a foreground call that sleeps 30 s or more and then reads status (`gh pr view`, `gh pr checks`, `gh run view`, `tail`, or `cat` of a `.log`, `.out`, `.output` or `tasks/` file), the sleep and the read in a `for`, `until` or `while` loop in either order,
+  and `gh pr checks --watch`.
+  The class is a sleep-then-status poll: each such turn re-reads the session's whole context.
+  Its reason names the waits that cost no turn: `playground ci-wait <pr>`, a background `playground alerts-wait <your name>` and the task notification.
+  A `run_in_background` call runs, since it takes a turn only when it exits.
+  It saves usage and guards nothing, so it reads the plain call alone and fails open on one it cannot read.
+  Its tests are `bun run test:file tests/scripts/hooks/no-sleep-poll.test.ts`.
 
 ## no-stash
 
