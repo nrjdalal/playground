@@ -34,8 +34,14 @@ export const holding = (
   }) ?? null
 
 // Whether an eval night's exclusive model lease holds the peer's model now, which sends a tunnel start back to this machine's own.
-export const modelHeld = async (path: string): Promise<boolean> =>
-  holding(await list(path), "model", null, null, thisMachine(), new Date()) !== null
+export const modelHeld = async (path: string): Promise<boolean> => {
+  try {
+    return holding(await list(path), "model", null, null, thisMachine(), new Date()) !== null
+  } catch {
+    console.error(`leases: ${path} does not read, so it counts as no lease`)
+    return false
+  }
+}
 
 const peersOf = async (): Promise<Peer[] | null> => {
   const keys =

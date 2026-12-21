@@ -34,3 +34,10 @@ test("a command it does not know, and a resource that names no kind, print the u
   expect(cli("nope").code).toBe(2)
   expect(cli("take", "disk:peer", "--holder", "a", "--reason", "x").code).toBe(2)
 })
+
+test("modelHeld counts a table that does not parse as no lease, with one warning", async () => {
+  const bad = join(mkdtempSync(join(tmpdir(), "leases-bad-")), "leases.json")
+  await Bun.write(bad, "{not json")
+  const { modelHeld } = await import("../../../../../packages/scripts/src/leases/cli")
+  expect(await modelHeld(bad)).toBe(false)
+})

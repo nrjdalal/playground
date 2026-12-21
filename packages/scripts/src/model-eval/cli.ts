@@ -58,40 +58,47 @@ const leases = {
 }
 const clash = await takeAll(leases, resourcesOf(thisMachine(), new URL(endpoint!).port))
 if (clash) fail(`${clash}`)
-const result = await modelEval(
-  {
-    configPin: values.config,
-    endpoint: endpoint!,
-    name: values.as!,
-    root: process.env.MODEL_EVALS_DIR || join(homedir(), "models", "evals"),
-    setPins: parsePins(values.set ?? []),
-    suites,
-  },
-  {
-    box: {
-      metrics: () =>
-        fetch(`${endpoint!.replace(/\/+$/, "")}/metrics`, { signal: AbortSignal.timeout(5000) })
-          .then((response) => (response.ok ? response.text() : null))
-          .catch(() => null),
-      read: (path) => Bun.file(path).text(),
-      run,
+const stop = (code: number) => () => void giveBack(leases).finally(() => process.exit(code))
+process.on("SIGINT", stop(130))
+process.on("SIGTERM", stop(143))
+let result: Awaited<ReturnType<typeof modelEval>>
+try {
+  result = await modelEval(
+    {
+      configPin: values.config,
+      endpoint: endpoint!,
+      name: values.as!,
+      root: process.env.MODEL_EVALS_DIR || join(homedir(), "models", "evals"),
+      setPins: parsePins(values.set ?? []),
+      suites,
     },
-    bun: Bun.version,
-    fetch,
-    hostname: hostname(),
-    mkdir: async (path) => void (await mkdir(path, { recursive: true })),
-    now: () => new Date(),
-    readHost: async (path) => {
-      const file = Bun.file(path)
-      return (await file.exists()) ? file.text() : null
+    {
+      box: {
+        metrics: () =>
+          fetch(`${endpoint!.replace(/\/+$/, "")}/metrics`, { signal: AbortSignal.timeout(5000) })
+            .then((response) => (response.ok ? response.text() : null))
+            .catch(() => null),
+        read: (path) => Bun.file(path).text(),
+        run,
+      },
+      bun: Bun.version,
+      fetch,
+      hostname: hostname(),
+      mkdir: async (path) => void (await mkdir(path, { recursive: true })),
+      now: () => new Date(),
+      readHost: async (path) => {
+        const file = Bun.file(path)
+        return (await file.exists()) ? file.text() : null
+      },
+      repoSha: sha.code === 0 ? sha.out.trim() : "unknown",
+      say: (line) => console.log(`model-eval: ${line}`),
+      sleep: (ms) => Bun.sleep(ms),
+      user: `${process.getuid?.() ?? 0}:${process.getgid?.() ?? 0}`,
+      write: async (path, text) => void (await Bun.write(path, text)),
     },
-    repoSha: sha.code === 0 ? sha.out.trim() : "unknown",
-    say: (line) => console.log(`model-eval: ${line}`),
-    sleep: (ms) => Bun.sleep(ms),
-    user: `${process.getuid?.() ?? 0}:${process.getgid?.() ?? 0}`,
-    write: async (path, text) => void (await Bun.write(path, text)),
-  },
-)
-await giveBack(leases)
+  )
+} finally {
+  await giveBack(leases)
+}
 console.log(`model-eval: ${result.line}`)
 process.exit(result.code)
