@@ -93,7 +93,7 @@ if (import.meta.main) {
   const here = port === HERE_PORT
   // the pins whose live sessions this port's cap counts: its own, and on this machine's port the tunnel's too while an eval night's model lease holds the peer, since spawn.sh resumes those here then (PG-3921, PG-4095)
   const pins = [here ? "claude-code local" : `claude-code local ${port}`]
-  if (here && (await modelHeld(join(data, "ops", FILE))))
+  if (here && (await modelHeld(join(data, "ops", FILE), () => {})))
     pins.push(...TUNNEL_PORTS.map((each) => `claude-code local ${each}`))
   console.log(
     JSON.stringify({
