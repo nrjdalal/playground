@@ -21,64 +21,65 @@ const session = `pdf-${process.pid}`
 const target = pathToFileURL(inFile).href
 
 const run = async () => {
-  const opened = Bun.spawnSync(
-    ["agent-browser", "open", target, "--session", session, "--headless"],
-    { stderr: "pipe", stdout: "pipe", timeout: 60_000 },
-  )
-  if (opened.exitCode !== 0) {
-    throw new Error(
-      `agent-browser could not open the page: ${(opened.stderr?.toString() || "").replace(/\s+/g, " ").trim().slice(0, 200)}`,
-    )
-  }
-  const cdp = Bun.spawnSync(["agent-browser", "get", "cdp-url", "--session", session], {
-    stderr: "pipe",
-    stdout: "pipe",
-    timeout: 15_000,
-  })
-  if (cdp.exitCode !== 0) {
-    throw new Error(
-      `could not read the CDP url: ${(cdp.stderr?.toString() || "").replace(/\s+/g, " ").trim().slice(0, 200)}`,
-    )
-  }
-  const ws = new WebSocket(normalizeWs(cdp.stdout.toString()))
   const pending = new Map<number, { resolve: (v: unknown) => void; reject: (e: Error) => void }>()
   let nextId = 1
-  const request = (method: string, params?: Record<string, unknown>, sessionId?: string) =>
-    new Promise((res, rej) => {
-      const id = nextId++
-      pending.set(id, { resolve: res, reject: rej })
-      const msg = params ? { id, method, params } : { id, method }
-      if (sessionId) {
-        ;(msg as Record<string, unknown>).sessionId = sessionId
-      }
-      ws.send(JSON.stringify(msg))
-    })
-  const onmessage = (ev: WebSocketMessageEvent) => {
-    const msg = JSON.parse(typeof ev.data === "string" ? ev.data : "")
-    const waiter = pending.get(msg.id as number)
-    if (!waiter) return
-    pending.delete(msg.id as number)
-    if (msg.error) waiter.reject(new Error(JSON.stringify(msg.error)))
-    else waiter.resolve(msg.result)
-  }
+  let ws: WebSocket | undefined
   try {
-    await new Promise<void>((res, rej) => {
-      ws.addEventListener("open", () => res())
-      ws.addEventListener("error", () => rej(new Error("CDP socket error")))
+    const opened = Bun.spawnSync(
+      ["agent-browser", "open", target, "--session", session, "--headless"],
+      { stderr: "pipe", stdout: "pipe", timeout: 60_000 },
+    )
+    if (opened.exitCode !== 0) {
+      throw new Error(
+        `agent-browser could not open the page: ${(opened.stderr?.toString() || "").replace(/\s+/g, " ").trim().slice(0, 200)}`,
+      )
+    }
+    const cdp = Bun.spawnSync(["agent-browser", "get", "cdp-url", "--session", session], {
+      stderr: "pipe",
+      stdout: "pipe",
+      timeout: 15_000,
     })
-    ws.addEventListener("message", onmessage)
-    const targets = (await request("Target.getTargets")).targetInfos as {
-      targetId: string
-      url: string
-    }[]
-    const page = targets.find((t) => t.targetId && t.url === target)
+    if (cdp.exitCode !== 0) {
+      throw new Error(
+        `could not read the CDP url: ${(cdp.stderr?.toString() || "").replace(/\s+/g, " ").trim().slice(0, 200)}`,
+      )
+    }
+    const socket = new WebSocket(cdp.stdout.toString().trim())
+    ws = socket
+    const request = (method: string, params?: Record<string, unknown>, sessionId?: string) =>
+      new Promise((res, rej) => {
+        const id = nextId++
+        pending.set(id, { resolve: res, reject: rej })
+        const msg = params ? { id, method, params } : { id, method }
+        if (sessionId) {
+          ;(msg as Record<string, unknown>).sessionId = sessionId
+        }
+        socket.send(JSON.stringify(msg))
+      })
+    const onmessage = (ev: MessageEvent) => {
+      const msg = JSON.parse(typeof ev.data === "string" ? ev.data : "")
+      const waiter = pending.get(msg.id as number)
+      if (!waiter) return
+      pending.delete(msg.id as number)
+      if (msg.error) waiter.reject(new Error(JSON.stringify(msg.error)))
+      else waiter.resolve(msg.result)
+    }
+    await new Promise<void>((res, rej) => {
+      socket.addEventListener("open", () => res())
+      socket.addEventListener("error", () => rej(new Error("CDP socket error")))
+    })
+    socket.addEventListener("message", onmessage)
+    const { targetInfos } = (await request("Target.getTargets")) as {
+      targetInfos: { targetId: string; url: string }[]
+    }
+    const page = targetInfos.find((t) => t.targetId && t.url === target)
     if (!page) {
       throw new Error(`page not found: ${target}`)
     }
-    const { sessionId } = await request("Target.attachToTarget", {
+    const { sessionId } = (await request("Target.attachToTarget", {
       targetId: page.targetId,
       flatten: true,
-    })
+    })) as { sessionId: string }
     const result = (await request(
       "Page.printToPDF",
       {
@@ -90,9 +91,9 @@ const run = async () => {
     if (!result.data) {
       throw new Error("CDP returned no PDF data")
     }
-    Bun.write(resolve(outPdf), Buffer.from(result.data, "base64"))
+    await Bun.write(resolve(outPdf), Buffer.from(result.data, "base64"))
   } finally {
-    ws.close()
+    ws?.close()
     for (const waiter of pending.values()) {
       waiter.reject(new Error("aborted"))
     }
@@ -102,8 +103,6 @@ const run = async () => {
     })
   }
 }
-
-const normalizeWs = (raw: string) => raw.trim()
 
 run().catch((err) => {
   console.error(err instanceof Error ? err.message : String(err))
