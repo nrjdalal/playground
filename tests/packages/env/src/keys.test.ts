@@ -57,3 +57,28 @@ test("a tunnel host adds its https origin to the trusted ones, and none adds not
     "https://spark.playground.localhost",
   ])
 })
+
+test("the web's client reads the tunnel's name from PLAYGROUND_TUNNEL_HOST, and none without it", () => {
+  const read = (extra: Record<string, string>) => {
+    const script = [
+      `const { env } = await import(${JSON.stringify(join(DIST, "web-next.mjs"))})`,
+      `process.stdout.write(JSON.stringify(env.NEXT_PUBLIC_PLAYGROUND_TUNNEL_HOST ?? null))`,
+    ].join("; ")
+    const run = Bun.spawnSync([process.execPath, "--no-env-file", "-e", script], {
+      cwd: tmpdir(),
+      env: {
+        HOME: process.env.HOME ?? "",
+        NEXT_PUBLIC_API_URL: "http://127.0.0.1:4000",
+        NEXT_PUBLIC_APP_URL: "http://127.0.0.1:3000",
+        NODE_ENV: "local",
+        PATH: process.env.PATH ?? "",
+        ...extra,
+      },
+    })
+    return JSON.parse(run.stdout.toString())
+  }
+  expect(read({})).toBeNull()
+  expect(read({ PLAYGROUND_TUNNEL_HOST: "spark.playground.localhost" })).toBe(
+    "spark.playground.localhost",
+  )
+})
