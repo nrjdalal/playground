@@ -19734,6 +19734,8 @@ var OPTIONS = String.raw`(?:\s+(?!-[^\s-]*c|--(?:\s|$))[^\s;&|()]+)*?`;
 var AFTER_C = String.raw`(?:\s+-[^\s-]*c[^\s;&|()]*(?:\s+[-+][^\s;&|()]*)*?)?`;
 var optionName = (word) => word.toLowerCase().replace(/[_-]/g, "");
 var turnsOn = (name, inverted) => optionName(name) === (inverted ? "noallexport" : "allexport");
+var holdsName = (word) => /(?<![\w./]|[\w./]-)allexport(?![\w./-])/i.test(word);
+var attached = (word) => !/^[\w-]+$/.test(word) && holdsName(word);
 var namesMode = (bare) => {
   let verb;
   let sign;
@@ -19741,11 +19743,11 @@ var namesMode = (bare) => {
     if (/^[;&|()]$/.test(word))
       verb = sign = undefined;
     else if (sign) {
-      if (turnsOn(word, sign === "+"))
+      if (turnsOn(word, sign === "+") || attached(word))
         return true;
       sign = undefined;
     } else if (verb) {
-      if (turnsOn(word, verb === "unsetopt"))
+      if (turnsOn(word, verb === "unsetopt") || attached(word))
         return true;
     } else if (word === "setopt" || word === "unsetopt")
       verb = word;
@@ -19755,7 +19757,7 @@ var namesMode = (bare) => {
       return true;
     else if (/^SHELLOPTS=/i.test(word) && word.slice(10).split(/[:,]/).some((name) => turnsOn(name, false)))
       return true;
-    else if (/(?<![\w./]|[\w./]-)allexport(?![\w./-])/i.test(word))
+    else if (holdsName(word))
       return true;
   }
   return false;

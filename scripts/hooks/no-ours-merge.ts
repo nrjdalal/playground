@@ -528,6 +528,10 @@ const optionName = (word: string): string => word.toLowerCase().replace(/[_-]/g,
 // Whether setting a name turns the mode on, or unsetting it when inverted, since a leading no turns an option off
 const turnsOn = (name: string, inverted: boolean): boolean =>
   optionName(name) === (inverted ? "noallexport" : "allexport")
+// Whether a word holds the mode's name standing apart from a name's characters, which a branch, folder or message does not
+const holdsName = (word: string): boolean => /(?<![\w./]|[\w./]-)allexport(?![\w./-])/i.test(word)
+// Whether a word read as an option's name holds the mode's name with other characters attached, a quote, an expansion or a redirection, that the reading does not unwrap
+const attached = (word: string): boolean => !/^[\w-]+$/.test(word) && holdsName(word)
 // Whether a word names the mode where a shell reads an option's name: after setopt or unsetopt, after a -o or +o option word, as a long option, or in SHELLOPTS, and any other word holding the name by itself counts too, since a setter this reading does not know may be the one; inside a branch, folder or message it is a name
 const namesMode = (bare: string): boolean => {
   let verb: string | undefined
@@ -535,10 +539,10 @@ const namesMode = (bare: string): boolean => {
   for (const word of bare.match(/[^\s;&|()]+|[;&|()]/g) ?? []) {
     if (/^[;&|()]$/.test(word)) verb = sign = undefined
     else if (sign) {
-      if (turnsOn(word, sign === "+")) return true
+      if (turnsOn(word, sign === "+") || attached(word)) return true
       sign = undefined
     } else if (verb) {
-      if (turnsOn(word, verb === "unsetopt")) return true
+      if (turnsOn(word, verb === "unsetopt") || attached(word)) return true
     } else if (word === "setopt" || word === "unsetopt") verb = word
     else if (/^[-+][A-Za-z]*o$/.test(word)) sign = word[0]
     else if (word.startsWith("--") && turnsOn(word.slice(2), false)) return true
@@ -550,7 +554,7 @@ const namesMode = (bare: string): boolean => {
         .some((name) => turnsOn(name, false))
     )
       return true
-    else if (/(?<![\w./]|[\w./]-)allexport(?![\w./-])/i.test(word)) return true
+    else if (holdsName(word)) return true
   }
   return false
 }
