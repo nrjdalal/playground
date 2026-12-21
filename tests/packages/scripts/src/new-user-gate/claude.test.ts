@@ -191,7 +191,7 @@ describe("the scripted session", () => {
     expect(await until(() => existsSync(join(home, "cli.log")))).toBe(true)
     expect(readFileSync(join(home, "cli.log"), "utf8")).toBe("builder")
     expect(readFileSync(join(home, ".playground", "handoffs", "gate-task.md"), "utf8")).toBe(
-      "Add a line to the README saying hello\n",
+      "Add a line to the README saying hello\nClass: opus\n",
     )
     const said = readFileSync(transcript, "utf8")
       .trim()
