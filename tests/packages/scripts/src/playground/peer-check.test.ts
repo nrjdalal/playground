@@ -1,17 +1,25 @@
-import { describe, expect, test } from "bun:test"
+import { afterAll, describe, expect, test } from "bun:test"
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
 
 import { line } from "../../../../../packages/scripts/src/playground/doctor"
-import { peerChecks } from "../../../../../packages/scripts/src/playground/peer-check"
+import { peerChecks, peerLines } from "../../../../../packages/scripts/src/playground/peer-check"
 import type { PeerRun } from "../../../../../packages/scripts/src/playground/peer-sync"
 
 const PEERS = [{ name: "spark-b", target: "you@10.0.0.2" }]
 const NEEDS = { claudeEmails: ["acct-one"], keychainService: "claude-seat", reviewers: true }
 
+const LAUNCH = 'env PATH="$HOME/.bun/bin:$PATH" '
+
 // Every remote call passes but the ones whose remote words, after the ssh target, start with the given words.
 const failing =
   (start: string): PeerRun =>
   async (argv) => {
-    const remote = argv.slice(argv.findIndex((word) => word.includes("@")) + 1).join(" ")
+    const remote = argv
+      .slice(argv.findIndex((word) => word.includes("@")) + 1)
+      .join(" ")
+      .replace(LAUNCH, "")
     return { code: remote.startsWith(start) ? 1 : 0, out: "" }
   }
 
@@ -34,7 +42,7 @@ describe("peerChecks", () => {
   })
 
   test.each([
-    ["~/.bun/bin/security", "peer spark-b claude token acct-one", "playground accounts add"],
+    ["security", "peer spark-b claude token acct-one", "playground accounts add"],
     ["gh auth status", "peer spark-b github login", "gh auth login"],
     ["git config --get-all", "peer spark-b github login", "gh auth setup-git"],
     ["git config user.name", "peer spark-b git identity", "user.email"],
@@ -58,9 +66,22 @@ describe("peerChecks", () => {
       seen.push(argv)
       return { code: 0, out: "" }
     })
-    const read = seen.find((argv) => argv.includes("~/.bun/bin/security"))!
+    const read = seen.find((argv) => argv.includes("security"))!
     expect(read.slice(-5)).toEqual(["find-generic-password", "-s", "claude-seat", "-a", "acct-one"])
     expect(read).not.toContain("-w")
+  })
+
+  test("every remote read runs under the launch PATH, and the reviewer's config folder is spelled with $HOME, since only bash expands a ~ after =", async () => {
+    const seen: string[][] = []
+    await peerChecks(PEERS, undefined, NEEDS, async (argv) => {
+      seen.push(argv.slice(argv.indexOf("you@10.0.0.2") + 1))
+      return { code: 0, out: "" }
+    })
+    const reads = seen.filter((words) => words[0] !== "true")
+    expect(reads.length).toBeGreaterThan(5)
+    for (const words of reads)
+      expect(words.slice(0, 2)).toEqual(["env", 'PATH="$HOME/.bun/bin:$PATH"'])
+    expect(reads.map((words) => words[3])).toContain("GH_CONFIG_DIR=$HOME/.playground/gh-reviewer")
   })
 
   test("a machine with no reviewer login set has no reviewer line, and one with no Claude account no token line", async () => {
@@ -95,5 +116,43 @@ describe("peerChecks", () => {
       status: "MISSING",
     })
     expect(got).toHaveLength(6)
+  })
+})
+
+describe("peerLines", () => {
+  const dirs: string[] = []
+  afterAll(() => dirs.forEach((dir) => rmSync(dir, { force: true, recursive: true })))
+  const folder = (env?: string) => {
+    const dir = mkdtempSync(join(tmpdir(), "peer-lines-"))
+    dirs.push(dir)
+    if (env !== undefined) writeFileSync(join(dir, ".env"), env)
+    return dir
+  }
+  const ok: PeerRun = async () => ({ code: 0, out: "" })
+
+  test("reads the peers from the folder it is given, which is the Dashboard's checkout and not the main one", async () => {
+    const desk = folder("PLAYGROUND_PEERS=spark-b=you@10.0.0.2\n")
+    const main = folder()
+    const data = folder()
+    const names = (await peerLines(desk, data, ok)).map((c) => c.name)
+    expect(names).toContain("peer spark-b github login")
+    expect(await peerLines(main, data, ok)).toEqual([])
+  })
+
+  test("a PLAYGROUND_PEERS that does not read is one MISSING line, never no line", async () => {
+    const got = await peerLines(folder("PLAYGROUND_PEERS=spark-b\n"), folder(), ok)
+    expect(got).toHaveLength(1)
+    expect(got[0]).toMatchObject({ name: "peer check", status: "MISSING" })
+    expect(got[0]?.detail).toContain("PLAYGROUND_PEERS does not read")
+  })
+
+  test("a policy.json the settings refuse is one MISSING line naming why", async () => {
+    const data = folder()
+    Bun.spawnSync(["mkdir", "-p", join(data, "extensions")])
+    writeFileSync(join(data, "extensions", "policy.json"), "{ not json")
+    const got = await peerLines(folder("PLAYGROUND_PEERS=spark-b=you@10.0.0.2\n"), data, ok)
+    expect(got).toHaveLength(1)
+    expect(got[0]).toMatchObject({ name: "peer check", status: "MISSING" })
+    expect(got[0]?.detail).toContain("policy.json")
   })
 })

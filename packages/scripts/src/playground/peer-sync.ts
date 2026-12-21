@@ -17,7 +17,7 @@ export const spawnPeerRun: PeerRun = async (argv, timeout) => {
 }
 
 const SHA = /^[0-9a-f]{40}$/
-const READ_MS = 30_000
+export const READ_MS = 30_000
 const STEP_MS = 15 * 60_000
 
 // where a peer's clone sits, kept beside the peer's config, since the machine record's peer add reads it too
@@ -91,7 +91,7 @@ export const cloneState = (out: string) => {
   }
 }
 
-// The peer's extensions root and its policy.json, the two files readRenderedSync reads (packages/settings/src/rendered.ts:75-76): no root is the default path, a root with no policy.json is the refusal every guard gives; either way the clone stays until ext init has run there.
+// The peer's extensions root and its policy.json, the two files readRenderedSync reads (readRenderedSync in packages/settings/src/rendered.ts): no root is the default path, a root with no policy.json is the refusal every guard gives; either way the clone stays until ext init has run there.
 export const EXTENSIONS_ROOT = "~/.playground/extensions"
 export const missingExtensions = async (
   run: PeerRun,

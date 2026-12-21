@@ -12,9 +12,10 @@ import {
 import { parse } from "dotenv"
 
 import type { Check } from "./doctor"
-import { EXTENSIONS_ROOT, type PeerRun, spawnPeerRun, ssh } from "./peer-sync"
+import { EXTENSIONS_ROOT, type PeerRun, READ_MS, spawnPeerRun, ssh } from "./peer-sync"
 
-const READ_MS = 30_000
+// The launch PATH spawn.sh puts before a peer call (PEER_ENV in scripts/spawn.sh), since ssh hands a command the system PATH alone, and the peer shell expands $HOME.
+const LAUNCH_PATH = 'PATH="$HOME/.bun/bin:$PATH"'
 
 export type PeerNeeds = {
   claudeEmails: string[]
@@ -22,9 +23,9 @@ export type PeerNeeds = {
   reviewers: boolean
 }
 
-// The secret store's own program on the peer, which spawn.sh's launch line calls by name (scripts/spawn.sh:2388) and link-skills.sh links on Linux (scripts/link-skills.sh:88), so a non-login ssh shell finds it by path.
-const SECURITY = "~/.bun/bin/security"
-const REVIEWER_GH = "~/.playground/gh-reviewer"
+// The secret store's own program, called by name as spawn.sh's launch line calls it: the Mac's, or on Linux the stand-in link-skills.sh links into ~/.bun/bin.
+const SECURITY = "security"
+const REVIEWER_GH = "$HOME/.playground/gh-reviewer"
 
 // Each need as its remote words and its fix.
 const needs = ({ claudeEmails, keychainService, reviewers }: PeerNeeds) => {
@@ -58,7 +59,7 @@ const needs = ({ claudeEmails, keychainService, reviewers }: PeerNeeds) => {
   )
   if (reviewers)
     list.push({
-      fix: `GH_CONFIG_DIR=${REVIEWER_GH} gh auth login on that machine, as the reviewer login`,
+      fix: `GH_CONFIG_DIR=~/.playground/gh-reviewer gh auth login on that machine, as the reviewer login`,
       name: "reviewer github login",
       words: [["env", `GH_CONFIG_DIR=${REVIEWER_GH}`, "gh", "auth", "status", "-h", "github.com"]],
     })
@@ -87,7 +88,7 @@ export const peerChecks = async (
         return Promise.all(
           needs(wanted).map(async ({ fix, name: need, words }): Promise<Check> => {
             for (const word of words) {
-              const read = await run(ssh(key, target, word), READ_MS)
+              const read = await run(ssh(key, target, ["env", LAUNCH_PATH, ...word]), READ_MS)
               if (read.code !== 0)
                 return { detail: `fix: ${fix}`, name: `peer ${name} ${need}`, status: "MISSING" }
             }
@@ -98,19 +99,36 @@ export const peerChecks = async (
     )
   ).flat()
 
-// The peer lines for this checkout: the peers its .env names (none: no line), against the Claude accounts, the Keychain service and the reviewer logins this machine's settings name.
-export const peerLines = async (repo: string, data: string): Promise<Check[]> => {
-  const file = Bun.file(join(repo, ".env"))
-  const { cluster } = orgOf((await file.exists()) ? parse(await file.text()) : {})
+// The peer lines for the folder whose .env names the peers (the Dashboard's checkout, as update reads them), against the Claude accounts, the Keychain service and the reviewer logins this machine's settings name; none while no peers are named, and one MISSING line when the peers or the settings do not read.
+export const peerLines = async (
+  envDir: string,
+  data: string,
+  run: PeerRun = spawnPeerRun,
+): Promise<Check[]> => {
+  const unread = (why: string): Check[] => [
+    { detail: `fix: ${why}`, name: "peer check", status: "MISSING" },
+  ]
+  const file = Bun.file(join(envDir, ".env"))
+  let cluster
+  try {
+    cluster = orgOf((await file.exists()) ? parse(await file.text()) : {}).cluster
+  } catch (error) {
+    return unread(`${envDir}/.env's PLAYGROUND_PEERS does not read: ${(error as Error).message}`)
+  }
   if (!cluster.peers.length) return []
   const read = readPolicyOrDefaults(data)
-  if (read.refusal !== undefined) return []
+  if (read.refusal !== undefined) return unread(read.refusal)
   const settings = read.settings
-  return peerChecks(cluster.peers, cluster.key, {
-    claudeEmails: accountsOf(accountSettings.get(settings, "usage.accounts"), "claude").map(
-      accountKey,
-    ),
-    keychainService: accountSettings.get(settings, "usage.keychainService"),
-    reviewers: ((settingValue(settings, "github.reviewers")?.value ?? []) as string[]).length > 0,
-  })
+  return peerChecks(
+    cluster.peers,
+    cluster.key,
+    {
+      claudeEmails: accountsOf(accountSettings.get(settings, "usage.accounts"), "claude").map(
+        accountKey,
+      ),
+      keychainService: accountSettings.get(settings, "usage.keychainService"),
+      reviewers: ((settingValue(settings, "github.reviewers")?.value ?? []) as string[]).length > 0,
+    },
+    run,
+  )
 }
