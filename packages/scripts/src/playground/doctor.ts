@@ -16,6 +16,7 @@ import { userSystemctl } from "../user-systemctl"
 import { probe } from "./ca-trust"
 import { checkHerdr } from "./herdr-pin"
 import { type Link, linksInto } from "./links"
+import type { PeerRun } from "./peer-sync"
 
 export type Check = { detail: string; name: string; status: "MISSING" | "ok" | "optional" }
 
@@ -425,7 +426,25 @@ export const launchdChecks = async (
   return jobChecks(existsSync(jobs) ? readFileSync(jobs, "utf8") : null, loaded, platform)
 }
 
-// The whole doctor: the tools, the data folder, the pinned herdr, the links into the checkout, the release it is at, on macOS portless's proxy service, on Linux arm64 the test browser, on Linux the browsers' trust of portless's CA, the jobs launchd, or on Linux systemd, should hold, on Linux linger, and the tunnel's state while its job is on.
+// The peer lines, read from the .env of the Dashboard's checkout as update reads it, loaded here since it imports workspace packages that `--tools` runs before bun install.
+export const peerOf = async (
+  repo: string,
+  data: string,
+  lookup?: (repo: string) => string | null,
+  run?: PeerRun,
+): Promise<Check[]> => {
+  try {
+    const [{ peerLines }, { dashboardCheckout }] = await Promise.all([
+      import("./peer-check"),
+      import("./probe"),
+    ])
+    return await peerLines((lookup ?? dashboardCheckout)(repo) ?? repo, data, run)
+  } catch (error) {
+    return [{ detail: `fix: ${(error as Error).message}`, name: "peer check", status: "MISSING" }]
+  }
+}
+
+// The whole doctor: the tools, the data folder, the pinned herdr, the links into the checkout, the release it is at, on macOS portless's proxy service, on Linux arm64 the test browser, on Linux the browsers' trust of portless's CA, the jobs launchd, or on Linux systemd, should hold, on Linux linger, each peer's needs (peer-check.ts), and the tunnel's state while its job is on.
 export const doctor = async (repo: string, home: string, data: string): Promise<Check[]> => [
   ...tools(),
   dataCheck(data, existsSync),
@@ -449,6 +468,7 @@ export const doctor = async (repo: string, home: string, data: string): Promise<
   ...(process.platform === "linux"
     ? [lingerCheck(readLinger(process.getuid!()), process.getuid!())]
     : []),
+  ...(await peerOf(repo, data)),
   ...tunnelOfData(data),
 ]
 
