@@ -54,7 +54,7 @@ Fix each advisory on the highest rung that lifts the whole tree; drop a rung onl
 
 `bun audit fix` applies the first two rungs mechanically when a patched version exists within the ranges parents allow; `--dry-run` previews and `--latest` also crosses majors, so review what it picks before accepting. Read the advisory's affected ranges before reaching for a lower rung: the audit header lists every installed version of the package, not only the vulnerable ones. Follow with `bun dedupe` to collapse duplicate versions the tree accumulated.
 
-Then `bun i` and prove nothing broke. Done when `bun run check-types && bun run build` pass and `bun audit --audit-level moderate` reports no advisory but the ignored ones.
+Then `bun i` and prove nothing broke. If a consumer's type vanished after a TypeScript bump, it may be a declaration error tsdown wrote as `any` (TS 7.1+), from a package that references another's types without listing it, so grep each workspace package's `dist/**/*.d.mts` for `: any` and diff it against the base branch's build before blaming the consumer. Done when `bun run check-types && bun run build` pass and `bun audit --audit-level moderate` reports no advisory but the ignored ones.
 
 ## 3. Record every override and ignore
 
