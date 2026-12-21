@@ -17,14 +17,14 @@ export const spawnPeerRun: PeerRun = async (argv, timeout) => {
 }
 
 const SHA = /^[0-9a-f]{40}$/
-const READ_MS = 30_000
+export const READ_MS = 30_000
 const STEP_MS = 15 * 60_000
 
 // where a peer's clone sits, kept beside the peer's config, since the machine record's peer add reads it too
 export { cloneOf } from "@packages/config/org"
 
 // ssh's argv to one peer as the System panel's peer read builds it (peerArgv, api/hono/src/lib/system/peer.ts): no prompt, a short connect, and remote words fixed here but the clone's path and the sha, each checked before it gets here
-const ssh = (key: string | undefined, target: string, words: string[]) => [
+export const ssh = (key: string | undefined, target: string, words: string[]) => [
   "ssh",
   // a key is the only identity tried, as peerArgv tries it, so an agent holding many keys never spends the server's MaxAuthTries
   ...(key ? ["-i", key, "-o", "IdentitiesOnly=yes"] : []),
@@ -91,6 +91,21 @@ export const cloneState = (out: string) => {
   }
 }
 
+// The peer's extensions root and its policy.json, the two files readRenderedSync reads (readRenderedSync in packages/settings/src/rendered.ts): no root is the default path, a root with no policy.json is the refusal every guard gives; either way the clone stays until ext init has run there.
+export const EXTENSIONS_ROOT = "~/.playground/extensions"
+export const missingExtensions = async (
+  run: PeerRun,
+  key: string | undefined,
+  target: string,
+): Promise<string | null> => {
+  if ((await run(ssh(key, target, ["test", "-d", EXTENSIONS_ROOT]), READ_MS)).code !== 0)
+    return `no extensions root (${EXTENSIONS_ROOT})`
+  const policy = `${EXTENSIONS_ROOT}/policy.json`
+  if ((await run(ssh(key, target, ["test", "-f", policy]), READ_MS)).code !== 0)
+    return `the extensions root holds no policy.json (${policy})`
+  return null
+}
+
 // One peer to the sha, as one line: at <sha7>, left as it is and why, or the step that failed.
 const syncPeer = async (
   run: PeerRun,
@@ -115,6 +130,9 @@ const syncPeer = async (
       .filter((block) => /^worktree /m.test(block) && !/^prunable/m.test(block)).length - 1
   if (others > 0)
     return `${others} ${others === 1 ? "worktree uses" : "worktrees use"} the clone, left as it is`
+  const noExtensions = await missingExtensions(run, key, target)
+  if (noExtensions)
+    return `${noExtensions}, so every guard there would refuse a call once the clone moves: run playground ext init there first, clone left as it is`
   const fetched = await run(ssh(key, target, fetch(clone)), STEP_MS)
   if (fetched.code !== 0) return `fetch failed: ${firstLine(fetched.out, fetched.code)}`
   const own = await run(ssh(key, target, ownCommit(clone)), READ_MS)

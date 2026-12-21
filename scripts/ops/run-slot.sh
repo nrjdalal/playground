@@ -1481,12 +1481,16 @@ box_fits() {
 }
 # a run box_fits takes goes to the box unless the box's 1-minute load a core is higher than this machine's (an unread box still goes, and ci.sh's 255 brings it back); check-types:tests, which runs in seconds here while the box pays an install, a build and a migration first, goes only while this machine's load a core is BOX_FLOOR or more and the box's is lower by BOX_MARGIN or more (builder, 16 Dec, PG-3838)
 BOX_FLOOR=0.75 BOX_MARGIN=0.25
-# whether an eval night Ops reserves the box for in model-night.json stands (packages/scripts/src/model-night/flag.ts, PG-3921), naming it in BOX_WHY; one keeps every run here
+# the lease table's CLI as this run's holder, for the box's host, quiet: `box_lease take --shared --for 90m cpu` or `box_lease release`
+box_lease() {
+  "$BUN" --no-env-file "$(checkout_root)/packages/scripts/src/leases/cli.ts" --file "$OPS/leases.json" "$@" --holder "run-slot:$WHO:$$" --reason "run-slot box run" --host "${RUNNER_HOST:-$(cat "$OPS/runner-host/ip" 2> /dev/null)}" < /dev/null > /dev/null 2>&1 || :
+}
+# whether a cpu lease an eval night or a quiet run holds on the box's machine stands in the lease table (packages/scripts/src/leases/cli.ts, PG-4095), naming it in BOX_WHY; one keeps every run here, while an eval night's gpu and model leases keep nothing
 box_reserved() {
-  local night night_machine night_until
-  [ -e "$OPS/model-night.json" ] && night=$("$BUN" --no-env-file "$(checkout_root)/packages/scripts/src/model-night/flag.ts" "$OPS/model-night.json" "${RUNNER_HOST:-$(cat "$OPS/runner-host/ip" 2> /dev/null)}" < /dev/null) || return 1
-  read -r night_machine night_until _ <<< "$night"
-  BOX_WHY="reserved=$night_machine until=$night_until"
+  local held held_machine held_until
+  [ -e "$OPS/leases.json" ] && held=$("$BUN" --no-env-file "$(checkout_root)/packages/scripts/src/leases/cli.ts" --file "$OPS/leases.json" holds cpu "${RUNNER_HOST:-$(cat "$OPS/runner-host/ip" 2> /dev/null)}" < /dev/null) || return 1
+  read -r held_machine held_until _ <<< "$held"
+  BOX_WHY="reserved=$held_machine until=$held_until"
 }
 # whether the box takes the run by the rule above, putting both readings in BOX_WHY (`box=<load1>/<cores> here=<load1>/<cores>`, the box unread when it does not answer or check-types:tests is under the floor); one ssh call, ci.sh load
 box_wins() {
@@ -1545,8 +1549,11 @@ box_exec() {
   done
   echo "run-slot.sh: $WHO runs this on the runner host${BOX_SAYS:-, with no slot here}" >&2
   echo "$(date -u +%FT%TZ) start $WHO $BOXDIR $BOX_WHY $*" >> "$OPS/runner-host/runs.log"
+  # the run holds a shared cpu lease on the box's machine while it runs, which an eval night's quiet lease on it refuses (PG-4095); a lease that cannot be taken or given back never stops the run, and an unreturned one expires
+  box_lease take --shared --for 90m cpu
   bash "$OPS/runner-host/ci.sh" exec "$BOXDIR" -- "$@"
   rc=$?
+  box_lease release
   echo "$(date -u +%FT%TZ) end $WHO rc=$rc" >> "$OPS/runner-host/runs.log"
   # a run the hold sent to the peer gives --after and the focus count their end line here, since it never reaches the slot code that writes one
   [ "$rc" -ne 255 ] && { [ -z "${BOX_SOFT:-}" ] || rlog end "rc=$rc"; exit "$rc"; }
@@ -2391,7 +2398,7 @@ hard_held() {
   [ "${HARD5-}" = unread ] && HARD5=$h
   [ "$h" = 1 ]
 }
-# a run the hard stop holds goes to the box, the peer, when its load a core reads under PEER_LOW, read at most every PEER_GAP s through the one ci.sh load call; the same rules as the box route keep it here otherwise (a run box_fits refuses, an eval night's reservation, runner-host/off and runner-host/slot-off) (issue 4045, 19 Dec: the hold stood half an hour while the peer's load1 read under 4)
+# a run the hard stop holds goes to the box, the peer, when its load a core reads under PEER_LOW, read at most every PEER_GAP s through the one ci.sh load call; the same rules as the box route keep it here otherwise (a run box_fits refuses, an exclusive cpu lease on the box, runner-host/off and runner-host/slot-off) (issue 4045, 19 Dec: the hold stood half an hour while the peer's load1 read under 4)
 PEER_LOW=0.25 PEER_GAP=${RUN_SLOT_PEER_GAP:-30} PEER_AT=0 PEER_DUE= PEER_OFF=
 hard_peer() {
   local there

@@ -35,6 +35,7 @@
     "hooks:merge-canary": "bun packages/scripts/src/hooks-merge-canary.ts",
     "idle-compact": "bun --no-env-file packages/scripts/src/verify/prebuild.ts api && bun api/hono/src/bin/idle-compact.ts",
     "ingest": "bun api/hono/src/bin/dashboard-ingest.ts",
+    "leases": "bun --no-env-file packages/scripts/src/leases/cli.ts",
     "linear:read": "bun --no-env-file packages/scripts/src/linear-read/cli.ts",
     "lint": "oxlint",
     "lock": "bun packages/scripts/src/lock/cli.ts",
