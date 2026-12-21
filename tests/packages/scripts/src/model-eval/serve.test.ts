@@ -90,6 +90,12 @@ describe("parseServe", () => {
     expect(options(["--stop", "trial"], null)).toMatchObject({ name: "trial", stop: true })
   })
 
+  test("--config after the name parses, in any position", () => {
+    expect(
+      options(["trial", "--repo", "r", "--revision", "v", "--config", "v1"], config).name,
+    ).toBe("trial")
+  })
+
   test("extras after -- ride in extra, and a missing --repo is refused", () => {
     expect(
       options(["trial", "--repo", "r", "--revision", "v", "--", "--quantization", "fp8"], config)
@@ -308,7 +314,7 @@ describe("serve start", () => {
     expect(result.line).toBe("trial is serving model-eval-trial on 127.0.0.1:8000")
   })
 
-  test("the wait runs out, the container is removed, and the line says so", async () => {
+  test("the wait runs out, the logs are read first, and the line says the last one", async () => {
     const { deps: d, ran } = deps()
     let ticks = 0
     const now = () => new Date(Date.parse("2026-12-19T18:00:00Z") + ticks++ * 6 * 60_000)
@@ -317,7 +323,23 @@ describe("serve start", () => {
     }) as unknown as typeof fetch
     const result = await serve(startOptions, { ...d, fetch: fetchStub, now })
     expect(result.code).toBe(1)
-    expect(result.line).toContain("within 10 min, so it was removed")
+    expect(result.line).toContain(
+      "within 10 min, and its last log line was abcdef0123456789, so it was removed",
+    )
+    expect(ran.at(-2)).toEqual(["sh", "-c", "docker logs --tail 5 model-eval-trial 2>&1"])
     expect(ran.at(-1)).toEqual(["docker", "rm", "-f", "-v", "model-eval-trial"])
+  })
+
+  test("a container with no logs leaves the line without a reason", async () => {
+    const { deps: d } = deps()
+    let ticks = 0
+    const now = () => new Date(Date.parse("2026-12-19T18:00:00Z") + ticks++ * 6 * 60_000)
+    const fetchStub = (async (): Promise<Response> => {
+      throw new Error("ECONNREFUSED")
+    }) as unknown as typeof fetch
+    const box = { ...d.box, run: async () => ({ code: 0, out: "" }) }
+    const result = await serve(startOptions, { ...d, box, fetch: fetchStub, now })
+    expect(result.code).toBe(1)
+    expect(result.line).toContain("within 10 min, so it was removed")
   })
 })

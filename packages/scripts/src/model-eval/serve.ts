@@ -58,6 +58,7 @@ export const parseServe = (args: string[], config: ServeConfig | null): ServePar
       allowPositionals: true,
       args: head,
       options: {
+        config: { type: "string" },
         image: { type: "string" },
         "need-gib": { type: "string" },
         port: { type: "string" },
@@ -249,14 +250,29 @@ const start = async (options: ServeOptions, deps: ServeDeps): Promise<ServeResul
     await deps.sleep(2000)
   }
 
-  // the wait ran out: remove the container by its name, so the next serve meets no name conflict
+  // the wait ran out: read the container's last lines first, since the removal takes its logs with it, and the 2>&1 rides a crash's traceback, which Python writes to stderr, into the tail
+  const logs = await deps.box.run(
+    ["sh", "-c", `docker logs --tail 5 model-eval-${options.name} 2>&1`],
+    60_000,
+  )
+  const lines =
+    logs.code === 0
+      ? logs.out
+          .trim()
+          .split("\n")
+          .map((line) => line.trim())
+          .filter((line) => line !== "")
+      : []
+  const why = lines.length ? `, and its last log line was ${lines[lines.length - 1]}` : ""
+
+  // remove the container by its name, so the next serve meets no name conflict
   const removed = await deps.box.run(stopArgv(options.name), 60_000)
   return {
     code: 1,
     line:
       removed.code === 0
-        ? `model-eval-${options.name} did not answer http://127.0.0.1:${options.port}/v1/models within 10 min, so it was removed`
-        : `model-eval-${options.name} did not answer http://127.0.0.1:${options.port}/v1/models within 10 min and is still there: serve --stop ${options.name} removes it`,
+        ? `model-eval-${options.name} did not answer http://127.0.0.1:${options.port}/v1/models within 10 min${why}, so it was removed`
+        : `model-eval-${options.name} did not answer http://127.0.0.1:${options.port}/v1/models within 10 min${why} and is still there: serve --stop ${options.name} removes it`,
   }
 }
 

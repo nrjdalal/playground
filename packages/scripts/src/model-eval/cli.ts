@@ -10,10 +10,10 @@ import { parseServe, serve as runServe } from "./serve"
 import { loadConfig, parsePins } from "./versions"
 
 // bun run model-eval <endpoint> --as <name> [--suite speed,tools] [--config v<N>] [--set <suite>@v<N>]: run on the box the config names, against its own loopback endpoint.
-// bun run model-eval serve <name> --repo <repo> --revision <rev> [--image <@sha256>] [--port <n>] [--need-gib <n>] [-- <vllm flags>]: start the container named model-eval-<name> on 127.0.0.1 and wait for /v1/models.
+// bun run model-eval serve <name> --repo <repo> --revision <rev> [--image <@sha256>] [--port <n>] [--need-gib <n>] [--config v<N>] [-- <vllm flags>]: start the container named model-eval-<name> on 127.0.0.1 and wait for /v1/models.
 // bun run model-eval serve --stop <name>: remove model-eval-<name> by its name alone.
 const USAGE =
-  "usage: bun run model-eval <endpoint> --as <name> [--suite speed,tools] [--config v<N>] [--set <suite>@v<N>] | bun run model-eval serve <name> --repo <repo> --revision <rev> [--image <@sha256>] [--port <n>] [--need-gib <n>] [-- <vllm flags>] | bun run model-eval serve --stop <name>"
+  "usage: bun run model-eval <endpoint> --as <name> [--suite speed,tools] [--config v<N>] [--set <suite>@v<N>] | bun run model-eval serve <name> --repo <repo> --revision <rev> [--image <@sha256>] [--port <n>] [--need-gib <n>] [--config v<N>] [-- <vllm flags>] | bun run model-eval serve --stop <name>"
 
 const fail = (line: string): never => {
   console.error(`model-eval: ${line}`)

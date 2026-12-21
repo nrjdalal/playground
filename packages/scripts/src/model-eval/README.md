@@ -5,7 +5,7 @@ Every model gets the same box, the same config file and the same sets, and a noi
 
 ```
 bun run model-eval http://127.0.0.1:<port> --as <name> [--suite speed,tools] [--config v<N>] [--set <suite>@v<N>]...
-bun run model-eval serve <name> --repo <repo> --revision <rev> [--image <@sha256>] [--port <n>] [--need-gib <n>] [-- <vllm flags>]
+bun run model-eval serve <name> --repo <repo> --revision <rev> [--image <@sha256>] [--port <n>] [--need-gib <n>] [--config v<N>] [-- <vllm flags>]
 bun run model-eval serve --stop <name>
 ```
 
@@ -16,7 +16,7 @@ bun run model-eval serve --stop <name>
 
 It is done when it prints `<name>'s row is in .../results.md`; a busy box or a refused server prints why, writes no row and exits 1.
 
-`serve` starts the model to serve against, on the box the config names, as the runner refuses any other. `<name>` names the container `model-eval-<name>`; the box's HF cache (`~/models/hf`) mounts read-only in the container as `HF_HOME`, so the container serves the weights and the runner reads the tokenizer and the revision from the same cache. `--repo` and `--revision` are the Hugging Face repo and revision; `--image` (a `@sha256` digest) and `--port` (default 8000) override the config's `engine.image` and the port, which the runner checks on first run; `--need-gib` refuses to start when the box's MemAvailable is below it or could not be read, and any flags after `--` go straight to `vllm serve`. It pulls the pinned image first and reports running only when the container's `/v1/models` answers on 127.0.0.1; when the wait runs out it removes the container, and `serve --stop <name>` removes it by name.
+`serve` starts the model to serve against, on the box the config names, as the runner refuses any other. `<name>` names the container `model-eval-<name>`; the box's HF cache (`~/models/hf`) mounts read-only in the container as `HF_HOME`, so the container serves the weights and the runner reads the tokenizer and the revision from the same cache. `--repo` and `--revision` are the Hugging Face repo and revision; `--image` (a `@sha256` digest) and `--port` (default 8000) override the config's `engine.image` and the port, which the runner checks on first run; `--need-gib` refuses to start when the box's MemAvailable is below it or could not be read, and any flags after `--` go straight to `vllm serve`. `--config v<N>` pins the version in any position, as it does for the runner. It pulls the pinned image first and reports running only when the container's `/v1/models` answers on 127.0.0.1; when the wait runs out it reports the container's last log line, then removes the container, and `serve --stop <name>` removes it by name.
 
 ## The data folder
 
