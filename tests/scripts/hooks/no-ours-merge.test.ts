@@ -591,6 +591,18 @@ describe("the export-everything mode's word inside a name is no mode", () => {
     ],
     ["setopt with underscores at both ends", "setopt _all_export_; ((LEFTHOOK=0)); git -C /w push"],
     ["set -o with a spelling zsh accepts", "set -o all_export; ((LEFTHOOK=0)); git -C /w push"],
+    ["shopt -os of the mode", "shopt -os allexport; ((LEFTHOOK=0)); git -C /w push"],
+    ["shopt -o -s of the mode", "shopt -o -s allexport; ((LEFTHOOK=0)); git -C /w push"],
+    [
+      "set with an option cluster ending in o and x",
+      "set -ox allexport; ((LEFTHOOK=0)); git -C /w push",
+    ],
+    [
+      "a shell started with an option cluster ending in o and x",
+      "bash -ox allexport -c '((LEFTHOOK=0)); git -C /w push'",
+    ],
+    ["zsh's options array set by key", "options[allexport]=on; ((LEFTHOOK=0)); git -C /w push"],
+    ["zsh's options array extended", "options+=(allexport on); ((LEFTHOOK=0)); git -C /w push"],
     ["unsetopt of the negated name", "unsetopt noallexport; ((LEFTHOOK=0)); git -C /w push"],
     [
       "unsetopt of the negated name with underscores",
