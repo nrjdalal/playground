@@ -25,7 +25,8 @@ export type PeerNeeds = {
 
 // The secret store's own program, called by name as spawn.sh's launch line calls it: the Mac's, or on Linux the stand-in link-skills.sh links into ~/.bun/bin.
 const SECURITY = "security"
-const REVIEWER_GH = "$HOME/.playground/gh-reviewer"
+// the peer's own home, which its shell expands inside the quotes (a ~ after = stays unexpanded in zsh and dash)
+const REVIEWER_GH = '"$HOME"/.playground/gh-reviewer'
 
 // Each need as its remote words and its fix.
 const needs = ({ claudeEmails, keychainService, reviewers }: PeerNeeds) => {

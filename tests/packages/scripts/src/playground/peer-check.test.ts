@@ -81,7 +81,9 @@ describe("peerChecks", () => {
     expect(reads.length).toBeGreaterThan(5)
     for (const words of reads)
       expect(words.slice(0, 2)).toEqual(["env", 'PATH="$HOME/.bun/bin:$PATH"'])
-    expect(reads.map((words) => words[3])).toContain("GH_CONFIG_DIR=$HOME/.playground/gh-reviewer")
+    expect(reads.map((words) => words[3])).toContain(
+      'GH_CONFIG_DIR="$HOME"/.playground/gh-reviewer',
+    )
   })
 
   test("a machine with no reviewer login set has no reviewer line, and one with no Claude account no token line", async () => {
