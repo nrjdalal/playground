@@ -30,6 +30,24 @@ export const groups: Group[] = [
         "set -o with the name in single quotes",
         "set -o 'allexport'; ((LEFTHOOK=0)); git commit -m x",
       ],
+      [
+        "set -o with the name in a $'' string",
+        "set -o $'allexport'; ((LEFTHOOK=0)); git commit -m x",
+      ],
+      [
+        "set -o with the name in a default expansion",
+        "set -o ${x:-allexport}; ((LEFTHOOK=0)); git commit -m x",
+      ],
+      [
+        "set -o with the name and a redirection attached",
+        "set -o allexport>/dev/null; ((LEFTHOOK=0)); git commit -m x",
+      ],
+      [
+        "setopt with the name and a redirection attached",
+        "setopt allexport>/dev/null; ((LEFTHOOK=0)); git commit -m x",
+      ],
+      ["zsh's options array set by key", "options[allexport]=on; ((LEFTHOOK=0)); git commit -m x"],
+      ["zsh's options array extended", "options+=(allexport on); ((LEFTHOOK=0)); git commit -m x"],
       ["shopt -os of the mode", "shopt -os allexport; ((LEFTHOOK=0)); git commit -m x"],
       ["shopt -o -s of the mode", "shopt -o -s allexport; ((LEFTHOOK=0)); git commit -m x"],
       [
