@@ -102,7 +102,7 @@ export const parseServe = (args: string[], config: ServeConfig | null): ServePar
       return { error: "serve needs --repo <repo> and --revision <rev>, or serve --stop <name>" }
     if (!config) return { error: "serve needs the config's box, engine.image and server" }
 
-    // vLLM takes a flag's last occurrence and the runner reads the first, so an extra repeating a set flag would silently win
+    // the pinned values come last and win, so an extra repeating one would be silently ignored
     for (const token of extra) {
       if (!token.startsWith("--")) continue
       const flag = token.split("=")[0]
@@ -171,12 +171,12 @@ export const buildArgv = (opts: BuildOpts): string[] => [
   "serve",
   "--model",
   opts.repo,
+  ...opts.extra,
   "--revision",
   opts.revision,
   ...serverArgs(opts.server),
   "--port",
   `${opts.port}`,
-  ...opts.extra,
 ]
 
 // Pure: the argv that removes one trial's container by its name alone, never by image or port.

@@ -161,7 +161,7 @@ describe("buildArgv", () => {
     })
 
   test("pins the image, names the container and the model, and serves on loopback", () => {
-    expect(opts({})).toEqual([
+    expect(opts({ extra: ["--quantization", "fp8"] })).toEqual([
       "docker",
       "run",
       "-d",
@@ -185,6 +185,8 @@ describe("buildArgv", () => {
       "serve",
       "--model",
       "me/gpt",
+      "--quantization",
+      "fp8",
       "--revision",
       "abc123",
       "--gpu-memory-utilization",
@@ -201,10 +203,11 @@ describe("buildArgv", () => {
     expect(argv[argv.indexOf("--kv-cache-dtype") + 1]).toBe("--port")
   })
 
-  test("extra flags after -- ride on the end, straight to vllm serve", () => {
+  test("extra flags after -- ride after --model, ahead of the pinned values", () => {
     const argv = opts({ extra: ["--quantization", "fp8"] })
-    expect(argv.slice(-2)).toEqual(["--quantization", "fp8"])
-    expect(argv.indexOf("--quantization") > argv.indexOf("--port")).toBe(true)
+    expect(argv.slice(-2)).toEqual(["--port", "8000"])
+    expect(argv.indexOf("--quantization")).toBeGreaterThan(argv.indexOf("--model"))
+    expect(argv.indexOf("--quantization")).toBeLessThan(argv.indexOf("--revision"))
   })
 
   test("the GPU, the read-only HF cache and the writable module cache go into the argv", () => {
