@@ -548,6 +548,21 @@ describe("the export-everything mode's word inside a name is no mode", () => {
     ["a merge naming a remote branch", "git -C /w merge origin/allexport-fix"],
     ["a pull naming a branch with a slash", "git -C /w pull origin fix/allexport"],
     ["a push naming a branch with underscores", "git -C /w push origin fix_all_export_x"],
+    ["setopt turning the mode off", "setopt noallexport; ((LEFTHOOK=0)); git -C /w push"],
+    [
+      "setopt turning the mode off, spelt with underscores",
+      "setopt NO_ALL_EXPORT; ((LEFTHOOK=0)); git -C /w push",
+    ],
+    ["unsetopt of the mode", "unsetopt allexport; ((LEFTHOOK=0)); git -C /w push"],
+    ["set +o of the mode", "set +o allexport; ((LEFTHOOK=0)); git -C /w push"],
+    [
+      "a shell started with the mode's long option negated",
+      "zsh --no-allexport -c '((LEFTHOOK=0)); git -C /w push'",
+    ],
+    [
+      "setopt of a doubly negated name zsh does not take",
+      "setopt nonoallexport; ((LEFTHOOK=0)); git -C /w push",
+    ],
   ])("%s runs", async (_, command) => {
     expect(await bash(command)).toBeUndefined()
   })
@@ -576,6 +591,24 @@ describe("the export-everything mode's word inside a name is no mode", () => {
     ],
     ["setopt with underscores at both ends", "setopt _all_export_; ((LEFTHOOK=0)); git -C /w push"],
     ["set -o with a spelling zsh accepts", "set -o all_export; ((LEFTHOOK=0)); git -C /w push"],
+    ["unsetopt of the negated name", "unsetopt noallexport; ((LEFTHOOK=0)); git -C /w push"],
+    [
+      "unsetopt of the negated name with underscores",
+      "unsetopt no_all_export; ((LEFTHOOK=0)); git -C /w push",
+    ],
+    ["set +o of the negated name", "set +o noallexport; ((LEFTHOOK=0)); git -C /w push"],
+    [
+      "a shell started with +o of the negated name",
+      "zsh +o noallexport -c '((LEFTHOOK=0)); git -C /w push'",
+    ],
+    [
+      "a shell started with the long option spelt with hyphens",
+      "zsh --all-export -c '((LEFTHOOK=0)); git -C /w push'",
+    ],
+    [
+      "an assignment of the mode to the shell's option variable",
+      "SHELLOPTS=allexport bash -c '((LEFTHOOK=0)); git commit -m x'",
+    ],
   ])("%s is refused", async (_, command) => {
     expect(await bash(command)).toContain("no-ours-merge hook refuses")
   })

@@ -30,6 +30,20 @@ export const groups: Group[] = [
         "set -o with the name in single quotes",
         "set -o 'allexport'; ((LEFTHOOK=0)); git commit -m x",
       ],
+      ["unsetopt of the negated name", "unsetopt noallexport; ((LEFTHOOK=0)); git commit -m x"],
+      [
+        "unsetopt of the negated name with underscores",
+        "unsetopt no_all_export; ((LEFTHOOK=0)); git commit -m x",
+      ],
+      ["set +o of the negated name", "set +o noallexport; ((LEFTHOOK=0)); git commit -m x"],
+      [
+        "a shell started with +o of the negated name",
+        "zsh +o noallexport -c '((LEFTHOOK=0)); git commit -m x'",
+      ],
+      [
+        "a shell started with the long option spelt with hyphens",
+        "zsh --all-export -c '((LEFTHOOK=0)); git commit -m x'",
+      ],
     ],
   },
 ]
