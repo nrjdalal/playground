@@ -25,7 +25,7 @@ const at = (load5: number, held: boolean, cores = 15) => {
   for (const bin of ["bun", "git"]) {
     writeFileSync(
       join(m.bin, bin),
-      '#!/bin/bash\ncase " $* " in *" rev-parse "*) exit 0 ;; esac\ntouch "${@: -1}"\n',
+      `#!/bin/bash\ncase " $* " in *" rev-parse "*) exit 0 ;; esac\ncase "$*" in */leases/cli.ts*) exec ${process.execPath} "$@" ;; esac\ntouch "\${@: -1}"\n`,
     )
     chmodSync(join(m.bin, bin), 0o755)
   }
@@ -201,18 +201,21 @@ exit ${rc}
     if (night) {
       const hour = 3_600_000
       writeFileSync(
-        join(m.ops, "model-night.json"),
-        JSON.stringify({
-          by: "ops",
-          from: new Date(Date.now() - hour).toISOString(),
-          machine: "eval-peer",
-          reason: "eval night: a model",
-          until: new Date(Date.now() + hour).toISOString(),
-        }),
+        join(m.ops, "leases.json"),
+        JSON.stringify([
+          {
+            from: new Date(Date.now() - hour).toISOString(),
+            holder: "model-eval:a-model",
+            mode: "exclusive",
+            reason: "a quiet eval",
+            resource: "cpu:eval-peer",
+            until: new Date(Date.now() + hour).toISOString(),
+          },
+        ]),
       )
       writeFileSync(
         join(m.bin, "bun"),
-        `#!/bin/bash\ncase "$*" in */model-night/flag.ts*) exec ${process.execPath} "$@" ;; esac\ntouch "\${@: -1}"\n`,
+        `#!/bin/bash\ncase "$*" in */leases/cli.ts*) exec ${process.execPath} "$@" ;; esac\ntouch "\${@: -1}"\n`,
       )
     }
     const read = (f: string) => (existsSync(f) ? readFileSync(f, "utf8") : "")
@@ -326,7 +329,7 @@ exit ${rc}
       expect(p.calls()).toBe("")
     })
 
-  test("a peer an eval night reserves leaves the run waiting here, and is not read", async () => {
+  test("a peer an exclusive cpu lease holds leaves the run waiting here, and is not read", async () => {
     const p = peer("4.00 20", undefined, true)
     expect(await p.run.waits()).toBe(true)
     expect(p.calls()).toBe("")

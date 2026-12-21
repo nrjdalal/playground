@@ -4,7 +4,9 @@ import { join } from "node:path"
 import { parseArgs } from "node:util"
 
 import { MODEL_NAME } from "../local-model/model"
+import { thisMachine } from "../local-model/state"
 import type { Ran } from "./gate"
+import { giveBack, resourcesOf, takeAll } from "./lease"
 import { modelEval, SUITES, type Suite } from "./run"
 import { parsePins } from "./versions"
 
@@ -48,6 +50,14 @@ const run = async (argv: string[], timeoutMs = 60_000): Promise<Ran> => {
 }
 
 const sha = await run(["git", "-C", import.meta.dir, "rev-parse", "HEAD"])
+const leases = {
+  holder: `model-eval:${values.as}`,
+  minutes: 240,
+  run,
+  via: process.env.MODEL_EVAL_LEASES_SSH,
+}
+const clash = await takeAll(leases, resourcesOf(thisMachine(), new URL(endpoint!).port))
+if (clash) fail(`${clash}`)
 const result = await modelEval(
   {
     configPin: values.config,
@@ -82,5 +92,6 @@ const result = await modelEval(
     write: async (path, text) => void (await Bun.write(path, text)),
   },
 )
+await giveBack(leases)
 console.log(`model-eval: ${result.line}`)
 process.exit(result.code)

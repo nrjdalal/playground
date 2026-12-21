@@ -945,7 +945,7 @@ describe("localBusyOn", () => {
     expect(urls).toEqual([])
   })
 
-  // PG-3921: while Ops' model-night.json holds the peer, spawn.sh resumes a tunnel-pinned session on this machine's 8000, so its busy read follows it there
+  // PG-3921: while an eval night's model lease holds the peer, spawn.sh resumes a tunnel-pinned session on this machine's 8000, so its busy read follows it there
   test("a pin on a tunnel port reads this machine's server while an eval night holds the peer, and its own port outside one", async () => {
     const night = asked(undefined)
     expect(await localBusyOn("claude-code local 18001\n", night.metrics, async () => true)).toBe(
