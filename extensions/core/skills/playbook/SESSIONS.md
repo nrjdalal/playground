@@ -33,6 +33,7 @@ Sessions run in bypass-permissions mode, yet some commands still prompt (`rm`, a
    Read [SPAWN.md](SPAWN.md) for the command of the mode you start (a worker, a runner, a checker's or probe's column, a manager) and for each flag you pass,
    and before you act on a refusal: it holds the capacity gate, the launch line with its model and effort, the resume, `--account`, `--backend glm`, `--backend local`, `--runtime herdr` with `spawn.sh restore`, `--check`, `--sandbox`, and the role and settings every launch carries.
    Before a building worker's start, its lead makes its worktree, `<main checkout>/.claude/worktrees/<branch>` on a new branch from `origin/canary`, gives it an `.env` by the `dev` skill's Start, a no-stack chore's included, and starts the worker with `--in` that worktree.
+   A worker's brief carries one `Class:` line, `opus`, `sonnet`, `haiku` or `local`, picked by brief-rush's model rule (`scripts/briefs/brief-rush.md`); spawn.sh sets the model and effort from it and refuses a brief without one.
    spawn.sh refuses a building worker whose folder is the main checkout, or any folder under its `.claude/worktrees/` with no `.env`, another repo's clone included, and its refusal prints the commands that make both;
    a worker on another repo's clone starts `--in` a Playground worktree beside the clone ([SPAWN.md](SPAWN.md#modes)), and a worker that only reads starts with `--reads-only` wherever it is.
    Done when the worktree is on its branch and holds an `.env`.

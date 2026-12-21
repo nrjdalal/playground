@@ -97,6 +97,7 @@ describe("defineSettings", () => {
       "prBoard.card",
       "prBoard.hide",
       "prBoard.later",
+      "prBoard.manual",
       "prBoard.never",
       "prBoard.order",
       "prBoard.repos",

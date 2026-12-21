@@ -3625,23 +3625,25 @@ const reviewerIo =
     throw new Error(args.join(" "))
   }
 
-test("on a listed repo, the reviewer session trusts itself, the main login and the listed logins", () =>
-  withIo(reviewerIo(["Acme/App"]), () => {
-    expect(state.trustedLogins("acme/app", "acme-checker")).toEqual(["acme-checker", "acme-owner"])
+test("on a listed or owned repo, the reviewer session trusts itself, the main login and the listed logins", () =>
+  withIo(reviewerIo(["Org/App"]), () => {
+    for (const repo of ["org/app", "Acme-Owner/any"])
+      expect(state.trustedLogins(repo, "acme-checker")).toEqual(["acme-checker", "acme-owner"])
   }))
 
-test("on an unlisted repo, or with the settings unread, only the gh account counts", async () => {
+test("on another owner's unlisted repo, or with the settings unread, only the gh account counts", async () => {
   const calls: string[][] = []
-  await withIo(reviewerIo(["acme/app"], calls), () => {
-    expect(state.trustedLogins("acme/other", "acme-owner")).toEqual(["acme-owner"])
+  await withIo(reviewerIo(["org/app"], calls), () => {
+    expect(state.trustedLogins("org/other", "acme-owner")).toEqual(["acme-owner"])
+    expect(state.trustedLogins("acme-owner-x/app", "acme-owner")).toEqual(["acme-owner"])
   })
-  expect(calls.some((c) => c[0] === "env")).toBe(false)
+  expect(calls.filter((c) => c[0] === "env")).toHaveLength(1)
   await withIo(
     () => {
       throw new Error("no playground command")
     },
     () => {
-      expect(state.trustedLogins("acme/app", "acme-owner")).toEqual(["acme-owner"])
+      expect(state.trustedLogins("org/app", "acme-owner")).toEqual(["acme-owner"])
     },
   )
 })

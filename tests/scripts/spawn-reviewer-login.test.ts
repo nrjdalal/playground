@@ -20,11 +20,16 @@ const signedIn = (home: string) => {
   writeFileSync(join(dir, "hosts.yml"), "github.com:\n")
 }
 
-const review = (pr: string, settings?: string, setup: (home: string) => void = signedIn) =>
+const review = (
+  pr: string,
+  settings?: string,
+  setup: (home: string) => void = signedIn,
+  env: Record<string, string> = {},
+) =>
   spawn(
     ["column", "reviewer", "reviewer-changelog-700", OLD.builder, "w1:p2", "b.md", "--pr", pr],
     [],
-    settings ? { SETTINGS_JSON: settings } : {},
+    { ...env, ...(settings ? { SETTINGS_JSON: settings } : {}) },
     undefined,
     undefined,
     setup,
@@ -39,6 +44,19 @@ describe("a checker's gh login", () => {
 
   test("on an unlisted repo, or with the settings empty, it keeps the default login", async () => {
     for (const r of [await review(pull("acme/other"), SETTINGS), await review(pull("acme/app"))]) {
+      expect(r.code).toBe(0)
+      expect(launchAfterRm(r)).not.toContain("GH_CONFIG_DIR")
+    }
+  })
+
+  test("on any repo the default gh login owns it starts on the reviewer login's config", async () => {
+    const settings = JSON.stringify({ "github.reviewers": ["acme-checker"] })
+    const env = { FAKE_GH_USER: "acme" }
+    const mine = await review(pull("Acme/any-repo"), settings, signedIn, env)
+    expect(mine.code).toBe(0)
+    expect(launchAfterRm(mine)).toContain("GH_CONFIG_DIR")
+    for (const repo of ["other/any-repo", "acme-x/any-repo"]) {
+      const r = await review(pull(repo), settings, signedIn, env)
       expect(r.code).toBe(0)
       expect(launchAfterRm(r)).not.toContain("GH_CONFIG_DIR")
     }

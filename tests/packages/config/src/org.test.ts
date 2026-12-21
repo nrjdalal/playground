@@ -10,8 +10,14 @@ describe("orgOf", () => {
       local: { models: [], url: "http://127.0.0.1:18000" },
       owner: { name: "Owner" },
       sessions: { names: undefined, products: undefined },
+      tunnel: { api: 14000, host: undefined, target: "mac", web: 13000 },
       work: { label: "Work", org: undefined },
     })
+  })
+
+  test("refuses a tunnel target that reads as a flag and a port out of range", () => {
+    expect(() => orgOf({ PLAYGROUND_TUNNEL_TARGET: "-oProxyCommand=x" })).toThrow()
+    expect(() => orgOf({ PLAYGROUND_TUNNEL_WEB_PORT: "80" })).toThrow()
   })
 
   test("a full config reads every key", () => {
@@ -25,6 +31,9 @@ describe("orgOf", () => {
         PLAYGROUND_OWNER_NAME: "Merritt",
         PLAYGROUND_PEER_KEY: "/home/you/.ssh/cluster",
         PLAYGROUND_PEERS: "machine-b=you@10.0.0.2",
+        PLAYGROUND_TUNNEL_API_PORT: "14001",
+        PLAYGROUND_TUNNEL_TARGET: "you@machine-c",
+        PLAYGROUND_TUNNEL_WEB_PORT: "13001",
         WORK_GITHUB_ORG: "example",
         WORK_LABEL: "Day job",
       }),
@@ -40,6 +49,7 @@ describe("orgOf", () => {
       },
       owner: { name: "Merritt" },
       sessions: { names: "zephyrco|zephyr-labs", products: "^grade the quokka tickets" },
+      tunnel: { api: 14001, host: undefined, target: "you@machine-c", web: 13001 },
       work: { label: "Day job", org: "example" },
     })
   })
@@ -128,5 +138,18 @@ describe("orgOf", () => {
 
   test("a work org that is not a GitHub login is refused, so it adds nothing to the search", () => {
     expect(() => orgOf({ WORK_GITHUB_ORG: "example is:closed" })).toThrow()
+  })
+
+  test("the tunnel names no host by default and its far machine mac, and refuses values that could become a flag or an origin", () => {
+    expect(orgOf({}).tunnel).toEqual({ api: 14000, host: undefined, target: "mac", web: 13000 })
+    expect(orgOf({ PLAYGROUND_TUNNEL_HOST: "spark.playground.localhost" }).tunnel.host).toBe(
+      "spark.playground.localhost",
+    )
+    for (const env of [
+      { PLAYGROUND_TUNNEL_HOST: "https://spark.playground.localhost" },
+      { PLAYGROUND_TUNNEL_HOST: "a,b" },
+      { PLAYGROUND_TUNNEL_TARGET: "-oProxyCommand=x" },
+    ])
+      expect(() => orgOf(env)).toThrow()
   })
 })

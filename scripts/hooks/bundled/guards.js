@@ -11186,6 +11186,10 @@ var JOBS = {
     enabled: true,
     schedule: { always: true }
   }),
+  "ops-mac-tunnel": terminal("ops-mac-tunnel", `${bunJob("ops-mac-tunnel")} --data {data}`, {
+    description: "Holds a reverse ssh tunnel that brings the Dashboard's web and API to another machine's loopback, loopback at both ends.",
+    schedule: { always: true }
+  }),
   "ops-machine": terminal("ops-machine", `${bunJob("ops-machine")} --data {data}`, {
     description: "Writes one line a minute of the machine's load, memory and live sessions to machine.jsonl.",
     schedule: { every: 60 }
@@ -11531,6 +11535,7 @@ var pathsSettings = defineSettings({
 // packages/settings/src/pr-board.ts
 var repo2 = string2().regex(/^[A-Za-z0-9-]+\/[A-Za-z0-9._-]+$/, "a repo as owner/name");
 var pr = string2().regex(/^[A-Za-z0-9-]+\/[A-Za-z0-9._-]+#\d+$/, "a PR as owner/name#number");
+var repoOrPr = string2().regex(/^[A-Za-z0-9-]+\/[A-Za-z0-9._-]+(#\d+)?$/, "a repo as owner/name, or a PR as owner/name#number");
 var prBoardSettings = defineSettings({
   "prBoard.card": {
     default: "",
@@ -11546,6 +11551,11 @@ var prBoardSettings = defineSettings({
     default: [],
     description: "PRs the board lists under later with \uD83D\uDCA4, as owner/name#number, out of the ready line and the ETA lines.",
     schema: array(pr)
+  },
+  "prBoard.manual": {
+    default: [],
+    description: "Repos as owner/name whose merges wait on the owner's word, tagged (manual) on the board while every other repo reads (agentic), and single PRs as owner/name#number marked (manual) in an agentic repo; a listed draft whose gates all pass shows as ready.",
+    schema: array(repoOrPr)
   },
   "prBoard.never": {
     default: [],
@@ -11567,12 +11577,12 @@ var prBoardSettings = defineSettings({
 var reviewerSettings = defineSettings({
   "github.reviewerRepos": {
     default: [],
-    description: "Repos as owner/name on which a login in github.reviewers counts: its verdict headers are trusted, and a reviewer's or tester's start posts as it. A guard key, set by the owner alone.",
+    description: "Repos of other owners, as owner/name, on which a login in github.reviewers counts as it does on every repo the gh account owns. A guard key, set by the owner alone.",
     schema: array(string2().regex(/^[A-Za-z0-9-]+\/[A-Za-z0-9._-]+$/, "a repo as owner/name"))
   },
   "github.reviewers": {
     default: [],
-    description: "GitHub logins, besides the gh account's own, whose verdict headers count on the repos in github.reviewerRepos. A guard key, set by the owner alone.",
+    description: "GitHub logins, besides the gh account's own, whose verdict headers count on every repo the gh account owns and the repos in github.reviewerRepos, where a reviewer's or tester's start posts as one. A guard key, set by the owner alone.",
     schema: array(string2().regex(/^[A-Za-z0-9-]+$/, "a GitHub login"))
   }
 });
@@ -18355,7 +18365,7 @@ var UNPREFIXED = new Set(["main", "master"]);
 var fallbackDir = (dir) => join18(dir, "fallback");
 
 // scripts/hooks/no-live-sign-in.ts
-var SIGN_IN = /\/api\/(?:v1\/onboard\/(?:sign-in|finish)|agents\/sign-in-as)\b/;
+var SIGN_IN = /\/api\/(?:v1\/(?:onboard\/(?:sign-in|finish)|tunnel\/sign-in)|agents\/sign-in-as)\b/;
 var BARE2 = ["api.playground.localhost", "playground.localhost"];
 var LOOPBACK = /(?<![\w.-])(?:127(?:\.\d{1,3}){3}|localhost|\[::1\]|0\.0\.0\.0):(\d+)/g;
 async function liveOf(environment) {
@@ -18386,7 +18396,7 @@ async function check16(raw, environment = process.env) {
     const port = [...text.matchAll(LOOPBACK)].map((m) => Number(m[1])).find((p) => live.ports.has(p));
     if (!host && port === undefined)
       return;
-    return `no-live-sign-in hook refuses a sign-in call to the live dashboard (${host ?? `loopback port ${port}`}): the owner sign-in, first run's finish and the agent sign-in each mint a session holding the owner rung there. Sign in on your own worktree's stack instead, by the dev skill's Agent login, whose names \`playground hosts <your worktree> api\` prints from any folder.`;
+    return `no-live-sign-in hook refuses a sign-in call to the live dashboard (${host ?? `loopback port ${port}`}): the owner sign-in, first run's finish, the tunnel's link sign-in and the agent sign-in each mint a session holding the owner rung there. Sign in on your own worktree's stack instead, by the dev skill's Agent login, whose names \`playground hosts <your worktree> api\` prints from any folder.`;
   } catch {
     return;
   }
@@ -19424,6 +19434,8 @@ var AGAIN = "Run it again without --no-verify (or a commit's -n), so git runs th
 var SWITCHES = ["LEFTHOOK", "LEFTHOOK_BIN", "LEFTHOOK_CONFIG", "LEFTHOOK_EXCLUDE"];
 var HOOKED = new Set(["commit", "merge", "pull", "push"]);
 var WITHOUT = "Run the same git call without the variable, so git runs its hooks.";
+var MODE = "a mode that exports every variable the line sets";
+var without = (skip) => skip === MODE ? "Run the same git call without the variable, and without turning that mode on, so git runs its hooks." : WITHOUT;
 var PLAIN3 = "it is not a plain git commit, and the hook reads the branch and origin before the line runs, so anything else on it could move either first; run it as a plain git commit";
 var plainGit = (words) => {
   if (words[0]?.value !== "git")
@@ -19588,21 +19600,21 @@ function aliasDefined(args, git = true) {
     }
   }
 }
-async function judgeGit2(args, env, depth, ctx, git = true, cluster = true, skip) {
-  const found = await readGit(args, env, depth, ctx, cluster, skip);
+async function judgeGit2(args, env, depth, ctx, { cluster = true, git = true, skip } = {}) {
+  const found = await readGit(args, env, depth, ctx, { cluster, skip });
   if (found)
     return found;
   const alias = aliasDefined(args, git);
   if (alias)
     return `no-ours-merge hook refuses this git call: it defines a git alias on its own line (${visible(alias.source ?? alias.value)}), which can run a merge, pull or commit with its hooks off or with ours under a name the hook may not read. Run the git command directly, its words written out in place of the alias.`;
 }
-async function readGit(args, env, depth, ctx, cluster, skip) {
+async function readGit(args, env, depth, ctx, { cluster = true, skip }) {
   const { aliases, rest, sub } = gitCommand(args);
   if (!sub)
     return;
   if (marked(sub.value)) {
     if (skip)
-      return `no-ours-merge hook refuses this git call: it cannot read which git command runs (${visible(sub.value)}) with ${skip} in its environment, which can skip a commit's or a push's hooks. ${WITHOUT}`;
+      return `no-ours-merge hook refuses this git call: it cannot read which git command runs (${visible(sub.value)}) with ${skip} in its environment, which can skip a commit's or a push's hooks. ${without(skip)}`;
     if (rest.some((a) => a.value === "ours"))
       return `no-ours-merge hook refuses this git call: it cannot read which git command runs (${visible(sub.value)}) beside ours. ${INSTEAD3}`;
     const off = rest.find((a) => a.value.startsWith("--no-veri") || cluster && /^-[^-]*n/.test(a.value));
@@ -19635,11 +19647,13 @@ async function readGit(args, env, depth, ctx, cluster, skip) {
       unknown: undefined,
       value
     }));
-    return judgeGit2([...args.slice(0, args.indexOf(sub)), ...own, ...rest], env, depth + 1, ctx, true, true, skip);
+    return judgeGit2([...args.slice(0, args.indexOf(sub)), ...own, ...rest], env, depth + 1, ctx, {
+      skip
+    });
   }
   if (sub.value === "config")
     return hooksPathSave(rest, ctx.line);
-  const switched = `no-ours-merge hook refuses git ${sub.value} with ${skip} in its environment, which can skip its hooks. ${WITHOUT}`;
+  const switched = `no-ours-merge hook refuses git ${sub.value} with ${skip} in its environment, which can skip its hooks. ${without(skip)}`;
   if (!VERIFIED.has(sub.value))
     return skip && HOOKED.has(sub.value) ? switched : undefined;
   const { off, unread } = walk2(sub.value, rest);
@@ -19649,7 +19663,7 @@ async function readGit(args, env, depth, ctx, cluster, skip) {
     const problem = await excepted(args, env, ctx);
     if (problem === undefined)
       return;
-    return `no-ours-merge hook refuses git commit ${off}, which turns its hooks off, and no exception of the owner's passes it here: ${problem}. ${AGAIN}${skip ? ` It also runs with ${skip} in its environment. ${WITHOUT}` : ""} ${EXCEPTION(exceptionPath(env.process, ctx.now))}`;
+    return `no-ours-merge hook refuses git commit ${off}, which turns its hooks off, and no exception of the owner's passes it here: ${problem}. ${AGAIN}${skip ? ` It also runs with ${skip} in its environment. ${without(skip)}` : ""} ${EXCEPTION(exceptionPath(env.process, ctx.now))}`;
   }
   if (skip)
     return switched;
@@ -19694,9 +19708,9 @@ var visitor2 = (depth, base) => async (cmd, { args: typed, first, local, name },
   const unread = (word) => word && `a variable whose name it cannot read (${visible(word.source ?? word.value)})`;
   const skip = switchIn(local) ?? switchIn(env.vars) ?? base.seen.named ?? unread(base.seen.unread);
   if (name === "git")
-    return judgeGit2(args, env, depth, { ...ctx, git: true }, true, true, skip);
+    return judgeGit2(args, env, depth, { ...ctx, git: true }, { skip });
   if (first && (first.unknown || marked(first.value)) && (verified(args) || aliasDefined(args, false)))
-    return judgeGit2(args, env, depth, ctx, false, true, skip);
+    return judgeGit2(args, env, depth, ctx, { git: false, skip });
   if (PRINTERS.has(name))
     return;
   const nested = args.findIndex((a, j) => program(a.value) === "git" && (judged(args.slice(j + 1)) || aliasDefined(args.slice(j + 1), false)));
@@ -19706,11 +19720,15 @@ var visitor2 = (depth, base) => async (cmd, { args: typed, first, local, name },
   const before = args.slice(0, nested);
   const assigned = SWITCHES.find((key) => before.some((a) => a.value.startsWith(`${key}=`)));
   const hidden = first && marked(first.value) ? first : before.find((a, j) => marked(a.value) && before.slice(0, j).some((w) => program(w.value) === "env"));
-  return judgeGit2(args.slice(nested + 1), env, depth, ctx, false, false, skip ?? assigned ?? unread(hidden));
+  return judgeGit2(args.slice(nested + 1), env, depth, ctx, {
+    cluster: false,
+    git: false,
+    skip: skip ?? assigned ?? unread(hidden)
+  });
 };
 var BARE4 = (command) => command.replace(/[\\'"]/g, "");
-var HOOKED_LINE = /\b(?:commit|merge|pull|push)\b/;
-var GIT_LINE = /\bgit\b[\s\S]*\b(?:commit|merge|pull|push)\b/;
+var HOOKED_LINE = new RegExp(`\\b(?:${[...HOOKED].join("|")})\\b`);
+var GIT_LINE = new RegExp(`\\bgit\\b[\\s\\S]*${HOOKED_LINE.source}`);
 var SHELL_WORDS = ["set", ...SHELLS].join("|");
 var OPTIONS = String.raw`(?:\s+(?!-[^\s-]*c|--(?:\s|$))[^\s;&|()]+)*?`;
 var AFTER_C = String.raw`(?:\s+-[^\s-]*c[^\s;&|()]*(?:\s+[-+][^\s;&|()]*)*?)?`;
@@ -19720,8 +19738,8 @@ var ALLEXPORT = [
   new RegExp(`\\b(?:setopt|${SHELL_WORDS})\\b${OPTIONS}${AFTER_C}\\s+[-+]\\S*[$\`]`),
   new RegExp(`\\b(?:setopt|${SHELL_WORDS})\\s+[$\`]`)
 ];
-var exported = (bare) => ALLEXPORT.some((mode) => mode.test(bare)) ? SWITCHES.find((key) => new RegExp(`(?<!\\w)${key}(?!\\w)`).test(bare)) ?? "a mode that exports every variable the line sets" : undefined;
-var candidate5 = (command) => command.includes("$'") || /ours|veri|alias|config-env|hookspath|--ren|rename-section|lefthook|(?:^|\s)-c\s|(?:^|[\s{,])-[^\s-]*n|\{[^}]*(?:,|\.\.)/i.test(BARE4(command)) || /[$`]/.test(command) && /\b(?:commit|merge|pull|push)\b/.test(command);
+var exported = (bare) => ALLEXPORT.some((mode) => mode.test(bare)) ? SWITCHES.find((key) => new RegExp(`(?<!\\w)${key}(?!\\w)`).test(bare)) ?? MODE : undefined;
+var candidate5 = (command) => command.includes("$'") || /ours|veri|alias|config-env|hookspath|--ren|rename-section|lefthook|(?:^|\s)-c\s|(?:^|[\s{,])-[^\s-]*n|\{[^}]*(?:,|\.\.)/i.test(BARE4(command)) || /[$`]/.test(command) && HOOKED_LINE.test(command);
 var mergeCall = (command) => {
   const bare = BARE4(command);
   if (!/\bgit\b/i.test(bare))
@@ -19734,7 +19752,7 @@ var mergeCall = (command) => {
     return true;
   if (/\b(?:commit|merge|pull)\b/.test(bare) && /--no-veri/.test(bare))
     return true;
-  if (/\b(?:commit|merge|pull|push)\b/.test(bare) && /lefthook/i.test(bare))
+  if (HOOKED_LINE.test(bare) && /lefthook/i.test(bare))
     return true;
   return /\bcommit\b/.test(bare) && /(?:^|[\s{,])-[^\s-]*n/.test(bare);
 };
@@ -19768,7 +19786,7 @@ async function inspect13(raw, environment, now, read, budget) {
   const verdict = await run2(lexed, env, visitor2(0, { budget, line: command, now, only, read, seen }), true);
   if (verdict || !seen.named || !GIT_LINE.test(BARE4(command)))
     return verdict;
-  return `no-ours-merge hook refuses this call: the line sets ${seen.named} and names a git commit, merge, pull or push it may run with that variable in its environment through a command it cannot read. ${WITHOUT}`;
+  return `no-ours-merge hook refuses this call: the line sets ${seen.named} and names a git commit, merge, pull or push it may run with that variable in its environment through a command it cannot read. ${without(seen.named)}`;
 }
 async function check19(raw, environment = process.env, now = new Date, read = liveDecision(environment), budget = BUDGET_MS) {
   try {

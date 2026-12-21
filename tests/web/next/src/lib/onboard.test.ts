@@ -10,6 +10,7 @@ import {
   fixJobOf,
   fixTitle,
   linesOf,
+  linkOnly,
   markOf,
   needOf,
   refusalOf,
@@ -202,5 +203,13 @@ describe("checksPath", () => {
   test("Settings reads every probe live, so it lists what is missing after the done mark; first run reads the mark", () => {
     expect(checksPath({ live: true })).toBe("checks?live=1")
     expect(checksPath({ live: false })).toBe("checks")
+  })
+})
+
+describe("linkOnly", () => {
+  test("reads the API's link-only refusal by its code alone", () => {
+    expect(linkOnly({ error: { code: "SIGN_IN_LINK_ONLY", message: "x" } })).toBe(true)
+    expect(linkOnly({ error: { code: "FORBIDDEN" } })).toBe(false)
+    expect(linkOnly(null)).toBe(false)
   })
 })

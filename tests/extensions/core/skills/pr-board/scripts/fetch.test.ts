@@ -242,3 +242,15 @@ test("rowOf names each check that is not green, a check run and a commit status 
   const commits = { nodes: [{ commit: { ...commit, statusCheckRollup } }] }
   expect(rowOf(node({ commits }), "me").red).toEqual(["test", "CodeRabbit"])
 })
+
+test("rowOf reads a draft's gates as any PR's, which a manual repo's draft is ready on", () => {
+  const row = rowOf(
+    node({
+      comments: { nodes: [comment("## ReviewBot · round 2: 5/5 at abc1234")] },
+      isDraft: true,
+      reviewThreads: { nodes: [{ isResolved: true }] },
+    }),
+    "me",
+  )
+  expect(row).toMatchObject({ draft: true, scored: true, tested: true, threads: 0 })
+})

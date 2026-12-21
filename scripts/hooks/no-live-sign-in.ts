@@ -7,7 +7,8 @@ import { fromFactory } from "./role"
 
 type Environment = Record<string, string | undefined>
 
-const SIGN_IN = /\/api\/(?:v1\/onboard\/(?:sign-in|finish)|agents\/sign-in-as)\b/
+const SIGN_IN =
+  /\/api\/(?:v1\/(?:onboard\/(?:sign-in|finish)|tunnel\/sign-in)|agents\/sign-in-as)\b/
 const BARE = ["api.playground.localhost", "playground.localhost"]
 const LOOPBACK = /(?<![\w.-])(?:127(?:\.\d{1,3}){3}|localhost|\[::1\]|0\.0\.0\.0):(\d+)/g
 
@@ -53,7 +54,7 @@ export async function check(
       .map((m) => Number(m[1]))
       .find((p) => live.ports.has(p))
     if (!host && port === undefined) return
-    return `no-live-sign-in hook refuses a sign-in call to the live dashboard (${host ?? `loopback port ${port}`}): the owner sign-in, first run's finish and the agent sign-in each mint a session holding the owner rung there. Sign in on your own worktree's stack instead, by the dev skill's Agent login, whose names \`playground hosts <your worktree> api\` prints from any folder.`
+    return `no-live-sign-in hook refuses a sign-in call to the live dashboard (${host ?? `loopback port ${port}`}): the owner sign-in, first run's finish, the tunnel's link sign-in and the agent sign-in each mint a session holding the owner rung there. Sign in on your own worktree's stack instead, by the dev skill's Agent login, whose names \`playground hosts <your worktree> api\` prints from any folder.`
   } catch {
     // Fails open: a call the hook cannot read runs, so a parser bug never blocks a Bash command.
     return undefined
