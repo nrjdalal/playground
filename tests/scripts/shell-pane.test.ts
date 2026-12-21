@@ -88,6 +88,7 @@ const OWN_ROWS: Record<string, string[]> = {
   "no-raw-vercel": ["vercel env pull"],
   "no-raw-wa": [`cat ${join(dataDir(), "whatsapp", "made-up.json")}`],
   "no-roster-write": [`touch ${join(dataDir(), "roster.json")}`],
+  "no-sleep-poll": ["sleep 60; gh pr view 1"],
   "no-unslotted-run": ["bun run test"],
 }
 
