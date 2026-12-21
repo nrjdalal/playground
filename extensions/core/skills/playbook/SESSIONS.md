@@ -68,6 +68,7 @@ Sessions run in bypass-permissions mode, yet some commands still prompt (`rm`, a
    the lead's plan review checks that line before the worker builds,
    since two guard PRs that reserved a command for one role each took 6 rounds, 4 to 5 of their 12 spent on lists of refused spellings that the final allow list or launch check made moot.
    A worker starts its checkers in one step, once its PR's head is ready (its checks green at it): its reviewer always, and its tester (`bun run name tester`) with it when a tester's drive is due, since a reviewer started later left heads waiting over an hour; ops-sweep tells the worker's lead of a head ready 20 minutes with no review round and no live reviewer.
+   A re-test after a merge or a new head reuses the ended tester's clones under the same name, rolled onto the new head, a 0.6 s install measured, against the full install a fresh clone needs.
    Done when both are briefed, or the reviewer alone for a PR with no `web/next/` change.
    A worker's brief says that before a push it runs check-types through run-slot, marks its head green with `bun packages/scripts/src/touched-green.ts <its name>` (which runs the whole list `extensions/core/skills/code-review-loop/scripts/state.ts touched-tests <worktree> origin/canary HEAD` prints through run-slot, a docs-only head only the tests on it that can read a doc,
    `readsDocs` in `packages/scripts/src/touched-green.ts`), and leaves the full suite to GitHub Actions,
