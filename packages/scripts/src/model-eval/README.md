@@ -54,6 +54,7 @@ The runner reads the server's container, the one publishing the endpoint's port,
 The speed suite also refuses a `llamaBenchy.bin` whose `--version` does not name `llamaBenchy.commit`.
 The row's engine record comes from the same read: vLLM's `/version`, the image digest, the chat template's sha256 (from `--chat-template` through its mount), the tool and reasoning parsers, the draft method and its token count, and the model's repo and revision (from the HF cache's `refs/main`).
 A failed `docker inspect` or an unreadable `/version` refuses with its reason, and a refused run makes no run folder.
+When parallel sessions share a per-run resource (a clone, a run folder, a served model's warmup), create it once behind a promise, one promise per run key in a `Map` that every session awaits, since a check-then-create (`existsSync`, then create) from several sessions at once races, and one such race lost a whole eval run.
 
 The box needs the pinned vLLM image (`engine.image`) pulled, llama-benchy at `llamaBenchy.commit` on `PATH` as `llamaBenchy.bin`, `nvidia-smi`, and `systemctl --user` for the `ci-*` units.
 
