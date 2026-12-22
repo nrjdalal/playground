@@ -10,6 +10,7 @@ import {
   answersDir,
   whatsappAnswer,
 } from "../../../../../../api/hono/src/lib/dashboard/whatsapp-answer"
+import { cardRefusals } from "../../../../../../packages/scripts/src/pr-merge/inbox-card"
 import { testContainerName } from "../../../../../container"
 
 type Database = Parameters<typeof whatsappAnswer>[0]
@@ -184,6 +185,54 @@ describe.skipIf(!dockerUp())("an answer from WhatsApp, on the inbox store", () =
     expect(typed.at(-1)?.to).toBe("builder")
     expect(existsSync(path)).toBe(false)
     expect(await whatsappAnswer(db, path, { data, deliver })).toMatchObject({ ok: false })
+  })
+
+  // pr:merge's preview gate and ship:merge's waiver (unproven) both read a merge card through cardRefusals (PG-3949)
+  describe("a merge card's yes from WhatsApp", () => {
+    const ROW = "Merge #12 as shown"
+    const card = (label: string) => ({
+      from: "dispatcher",
+      preview: { options: [{ label }], scope: "factory", text: "Merge it?", type: "ask" },
+      title: "Merge the new page?",
+    })
+    const posted = async (label: string) => {
+      const item = await store.postItem(db, card(label))
+      if (!item.ok) throw new Error(item.message)
+      return item.item
+    }
+    // the refusals of the gate, then of the waiver, once the owner answers yes on WhatsApp
+    const refusals = async (id: string) => {
+      const { data, write } = scratch()
+      const path = write({ action: "approve", id, option: 0 })
+      expect(await whatsappAnswer(db, path, { data, deliver })).toMatchObject({ ok: true })
+      const item = await store.getItem(db, id)
+      return [false, true].map((unproven) =>
+        cardRefusals("the card", item as never, {
+          dispatcher: "dispatcher",
+          row: ROW,
+          takes: (label) => label === ROW,
+          unnamed: () => [],
+          unproven,
+          use: "a test",
+        }),
+      )
+    }
+
+    test("passes both on a card as posted, which ops-wa's own read of the open cards leaves alone", async () => {
+      const item = await posted(ROW)
+      await Bun.sleep(5)
+      const open = await store.openItems(db)
+      expect(open.find((o) => o.id === item.id)?.updatedAt).toBe(item.createdAt)
+      expect(await refusals(item.id)).toEqual([[], []])
+    })
+
+    test("is refused by both on a card changed since its post, saying where to approve it", async () => {
+      const item = await posted("Merge #13 as shown")
+      await Bun.sleep(5)
+      expect((await store.editItem(db, item.id, { ...card(ROW), kind: "decision" })).ok).toBe(true)
+      const why = [expect.stringContaining("post a new card and have it approved in the Inbox")]
+      expect(await refusals(item.id)).toEqual([why, why])
+    })
   })
 
   test("a deny denies it", async () => {

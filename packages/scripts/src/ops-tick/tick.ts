@@ -429,6 +429,7 @@ const tick = async (ctx: Context) => {
   await settleWeekAlerts(ctx)
   await staleSweeps(ctx)
   await shipDue(ctx)
+  await clockAheadRed(ctx)
 }
 
 // The account the switch watch reads, the one the factory moves off at a full week: usage.switchAccount in the data folder's policy, none while it is unset or the policy cannot be read.
@@ -883,6 +884,31 @@ const ghJson = async (ctx: Context, path: string): Promise<unknown> => {
   return JSON.parse(read.out)
 }
 
+// The checkout's own GitHub repo, or undefined with no such origin and while the sign-in probe reads gh failed, when every repeated gh read skips gh, as LIFECYCLE.md's ops-tick list says.
+const readableRepo = async (ctx: Context) => {
+  const origin = await ctx.run(["git", "-C", ctx.repo, "remote", "get-url", "origin"])
+  const slug = /github\.com[:/]([^/]+\/[^/]+?)(?:\.git)?\s*$/.exec(origin.out)?.[1]
+  return ghDown(join(ctx.ops, "tick", "gh-auth.json"), ctx.now.getTime()) ? undefined : slug
+}
+
+// The newest finished clock-ahead run on canary, read by the one tick in an hour's first quarter, once it did not pass: one line to the builder a run, marked in tick/clock-ahead-red.json.
+const clockAheadRed = async (ctx: Context) => {
+  if (ctx.now.getMinutes() >= 15) return
+  const slug = await readableRepo(ctx)
+  if (!slug) return
+  const { workflow_runs: [newest] = [] } = (await ghJson(
+    ctx,
+    `repos/${slug}/actions/workflows/clock-ahead.yml/runs?branch=canary&status=completed&per_page=1`,
+  )) as { workflow_runs?: { conclusion: string; html_url: string; id: number }[] }
+  if (!newest || newest.conclusion === "success") return
+  const path = join(ctx.ops, "tick", "clock-ahead-red.json")
+  const told = (await readJson(path).catch(() => null)) as { run?: number } | null
+  if (told?.run === newest.id) return
+  const text = `the daily clock-ahead run on canary ended ${newest.conclusion}: ${newest.html_url}; its fix comes before other test work`
+  if (await ctx.send("builder", text, true))
+    await writeAtomic(path, JSON.stringify({ run: newest.id }))
+}
+
 // What makes the open ship PR due by the release rule, or undefined while it is not: its required checks green, no merge lock held, and release.merges user-facing merges or release.hours since the first merge after the last ship.
 const dueBy = async (
   ctx: Context,
@@ -937,10 +963,8 @@ export const shipDue = async (ctx: Context, lockRoot = lockRootOf()) => {
   const path = join(ctx.ops, "tick", "ship-due.json")
   const before = JSON.stringify((await readJson(path).catch(() => null)) ?? null)
   let mark = JSON.parse(before) as ShipMark | null
-  const origin = await ctx.run(["git", "-C", ctx.repo, "remote", "get-url", "origin"])
-  const slug = /github\.com[:/]([^/]+\/[^/]+?)(?:\.git)?\s*$/.exec(origin.out)?.[1]
-  // while the sign-in probe reads gh failed, every repeated gh read skips gh, as LIFECYCLE.md's ops-tick list says
-  if (!slug || ghDown(join(ctx.ops, "tick", "gh-auth.json"), ctx.now.getTime())) return
+  const slug = await readableRepo(ctx)
+  if (!slug) return
   const open = (
     (await ghJson(ctx, `repos/${slug}/pulls?base=main&state=open&per_page=10`)) as {
       head: { ref: string; sha: string }
