@@ -399,13 +399,15 @@ async function drop(io: Io, kind: string, from: string) {
   )
 }
 
+// Whether a chat is that number's, by its own id or the phone number Baileys gives beside a LID.
+const isFrom = ({ remoteJid, remoteJidAlt }: Key, e164: string | undefined) =>
+  !!e164 && (remoteJid === jidOf(e164) || remoteJidAlt === jidOf(e164))
+
 // late: it waited on WhatsApp's side while ops-wa was not connected, so it is handed on as words alone and settles no question, card or draft
 async function inbound(io: Io & Mode, m: Incoming, me?: Sock["user"], late = false) {
-  const { fromMe, participant, remoteJid, remoteJidAlt } = m.key
+  const { fromMe, participant, remoteJid } = m.key
   if (fromMe || !remoteJid) return
-  const from = (e164: string | undefined) =>
-    !!e164 && (remoteJid === jidOf(e164) || remoteJidAlt === jidOf(e164))
-  if (late && !from(io.owner))
+  if (late && !isFrom(m.key, io.owner))
     return io.log("ops-wa: a late message from another chat than the owner's stops here")
   if (late && !(await unhandled(io, m)))
     return io.log(
@@ -413,9 +415,9 @@ async function inbound(io: Io & Mode, m: Incoming, me?: Sock["user"], late = fal
     )
   const kind = chatKind(remoteJid)
   if (kind) return drop(io, kind, participant ?? remoteJid)
-  if (!from(io.owner)) {
+  if (!isFrom(m.key, io.owner)) {
     const alert = (await io.alert?.()) ?? ""
-    if (from(alert)) return fromAlert(io, alert, m)
+    if (isFrom(m.key, alert)) return fromAlert(io, alert, m)
     return drop(io, "stranger", remoteJid)
   }
   const message = unwrap(m.message ?? {})
@@ -433,8 +435,8 @@ async function inbound(io: Io & Mode, m: Incoming, me?: Sock["user"], late = fal
     (await reacted(io.dir, reaction.key.id, io.now(), io.log))
   ) {
     io.log("ops-wa: the owner's reaction handled a pending alert, so it stays with the owner")
-    // its id alone, so the same late reaction again is not handed on
-    if (late && id)
+    // its id alone, so the same reaction coming again late is not handed on
+    if (id)
       await wrote(ownerFile(io.dir), "ownerAt", owner.ownerAt ?? sent, jidOf(io.owner), undefined, {
         at: sent,
         id,
@@ -1121,7 +1123,7 @@ async function pass(io: Io & Mode) {
 export function bridge(io: Io & Mode) {
   let chain = Promise.resolve()
   let passing = false
-  // the ids whose late copy came with no words yet, since the words can follow under the same id as a live message
+  // the ids of the owner's messages whose late copy came with no words yet, since the words can follow under the same id as a live message
   const wordless = new Set<string>()
   const queue = (job: () => Promise<unknown>) => {
     chain = chain.then(job).then(
@@ -1136,7 +1138,7 @@ export function bridge(io: Io & Mode) {
         // "append" holds the messages that waited while ops-wa was not connected, beside its own sends
         for (const m of messages) {
           const id = m.key.id ?? ""
-          if (type !== "notify" && id && !m.message) wordless.add(id)
+          if (type !== "notify" && id && !m.message && isFrom(m.key, io.owner)) wordless.add(id)
           const late = type !== "notify" || wordless.has(id)
           queue(() => inbound(io, m, sock.user, late))
         }

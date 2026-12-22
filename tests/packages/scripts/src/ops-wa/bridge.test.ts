@@ -2989,16 +2989,28 @@ describe("a message the owner sends while ops-wa is not connected (#4293)", () =
     expect(h.relayed.at(-1)).toContain(LATE)
   })
 
-  test("a late reaction on a pending alert handles it, and the same one again is not handed on", async () => {
-    const { append, h, waited } = await gap()
-    await keepPending(h.dir, { at: START, body: "a made-up alert", due: START, ids: ["a1"] })
-    const reaction = {
-      ...waited,
-      message: { reactionMessage: { key: { id: "a1" }, text: "👍" } },
+  test("the alert number's words that follow its late placeholder as a live message still reach the dispatcher as data", async () => {
+    const { append, h } = await gap(harness(undefined, undefined, ALERT))
+    const guest = h.fake.message(jid(ALERT), "a guest's words")
+    await append({ ...guest, message: undefined })
+    h.fake.upsert([guest])
+    await h.settle()
+    expect(h.data).toHaveLength(1)
+  })
+
+  test("a reaction on a pending alert handles it, late or live, and the same one again late is not handed on", async () => {
+    for (const type of ["append", "notify"]) {
+      const { append, h, waited } = await gap()
+      await keepPending(h.dir, { at: START, body: "a made-up alert", due: START, ids: ["a1"] })
+      const reaction = {
+        ...waited,
+        message: { reactionMessage: { key: { id: "a1" }, text: "👍" } },
+      }
+      h.fake.upsert([reaction], type)
+      await h.settle()
+      expect(await pendingOf(h.dir)).toEqual([])
+      expect(await append(reaction)).toEqual([])
     }
-    expect(await append(reaction)).toEqual([])
-    expect(await pendingOf(h.dir)).toEqual([])
-    expect(await append(reaction)).toEqual([])
   })
 
   test("the owner's 24 hours count from when it was sent", async () => {
