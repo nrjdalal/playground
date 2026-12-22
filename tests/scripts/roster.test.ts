@@ -1837,7 +1837,7 @@ describe("the write lock (#2966)", () => {
       { kind: "worker", name: "lock-r1", role: "worker", status: "working", task: "t" },
     ])
     const ended = lockRowsEnded
-    let losing = 0
+    const lost: string[] = []
     for (let round = 0; round < 50; round++) {
       const a = inMinutes(60 + round)
       const b = inMinutes(61 + round)
@@ -1846,14 +1846,27 @@ describe("the write lock (#2966)", () => {
         lockSet(config, "lock-r1", b),
       ])
       if (lockRowsEnded !== ended) return
-      expect(r0.code).toBe(0)
-      expect(r1.code).toBe(0)
+      expect(
+        r0,
+        `round ${round}: lock-r0's write was refused, threw or took the lock over`,
+      ).toEqual({
+        code: 0,
+        err: "",
+      })
+      expect(
+        r1,
+        `round ${round}: lock-r1's write was refused, threw or took the lock over`,
+      ).toEqual({
+        code: 0,
+        err: "",
+      })
       const roster = JSON.parse(
         readFileSync(join(config, "playground", "roster.json"), "utf8"),
       ) as RosterFile
-      if (agentOf(roster, "lock-r0")?.eta !== a || agentOf(roster, "lock-r1")?.eta !== b) losing++
+      if (agentOf(roster, "lock-r0")?.eta !== a) lost.push(`round ${round}: lock-r0`)
+      if (agentOf(roster, "lock-r1")?.eta !== b) lost.push(`round ${round}: lock-r1`)
     }
-    expect(losing).toBe(0)
+    expect(lost, "updates lost by a write that exited 0").toEqual([])
   }, 250_000)
 
   // A lock whose pid is gone is stale, so the next write takes it over, says so on stderr and leaves none behind; the pid is above every system's pid limit, so no process can hold it (.agents/testing.md's Traps).
