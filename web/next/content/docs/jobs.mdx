@@ -44,6 +44,9 @@ Its config names the machine: `{"host": "<name or address>", "port": 1355}`, wit
 That machine serves its names under the certificate authority your Mac already trusts, since its setup copies your Mac's portless folder there, so there is no trust step.
 Two Approves set the job up, in this order: a session posts the host as an Inbox guard decision, `{"config": {"host": ...}}`, then the switch, `{"enabled": true}`, and you click Approve on each.
 If your Mac does not trust the certificate that machine serves, `playground doctor` says so and the job posts no link.
+The other machine's Dashboard needs `PLAYGROUND_TUNNEL_HOST` set in its `.env` too: the job reads the Dashboard's health answer through the tunnel, and ends the tunnel, with no link, unless that answer says its tunnel protections are on.
+Set it to a name other than the Dashboard's own, such as `spark.playground.localhost`, since the web app calls `https://api.<name>` with no port, which nothing serves on your Mac for the Dashboard's own name.
+The Dashboard then signs you in by a one-time link alone: run `bun run tunnel:link` on the Dashboard's machine, and open `https://dashboard.playground.localhost:1355` on your Mac followed by the path it prints last.
 
 Once the tunnel is up and your Mac trusts the certificate the other machine serves, the job posts the link to your Inbox once: click the card's title and the Dashboard opens in a new tab.
 That Dashboard keeps a sign-in of its own, apart from your Mac's, since a stack on a port other than 443 names its sign-in cookie by its port.
@@ -59,6 +62,7 @@ Nothing is installed on it, and the job runs no command there.
 Name it with `PLAYGROUND_TUNNEL_TARGET`, a `user@host` or an alias from this machine's ssh config (`mac` by default), in the Dashboard's `.env`, where the job's own environment wins.
 Move the two ports with `PLAYGROUND_TUNNEL_WEB_PORT` and `PLAYGROUND_TUNNEL_API_PORT` in the Dashboard's `.env` alone, since the Dashboard trusts the web port it reads there, and restart the Dashboard.
 Set `PLAYGROUND_TUNNEL_HOST` in the Dashboard's `.env` alone, the name the Dashboard serves under there, and restart the Dashboard: you then sign in by a one-time link alone ([Dashboard](/docs/dashboard)), and the job starts no ssh until it is set.
+Both tunnel jobs need that name set on the machine that runs the Dashboard.
 Once both forwards are up, open `http://<name>:13000` in the other machine's browser, with your own web port when you moved it: the Dashboard trusts that one address, name and port, and the web app there calls `http://api.<name>:14000` only when its address is that name exactly.
 Name it under `playground.localhost` (such as `spark.playground.localhost`), since a browser opens such a name on its own machine.
 It is off by default: turn it on with the `jobs.opsMacTunnel` setting, `{"enabled": true}` ([above](#turn-a-job-on)).

@@ -102,6 +102,7 @@
   The owner reads this Mac's dashboard from the hosted Yard through the relay (the relay rule below), which this Mac dials out to, so nothing here listens off loopback and the hosted side keeps nothing a Mac answers.
   A reverse ssh tunnel is the one way another machine opens it directly: the tunnel ends on this machine's loopback, so nothing listens off loopback, and `PLAYGROUND_TUNNEL_HOST` names the hostname it serves there, whose one origin, `http://<name>:<PLAYGROUND_TUNNEL_WEB_PORT>`, is trusted while the name is set.
   While it is set the owner signs in by a one-time link alone, since a process on the far machine can forge any header the passwordless sign-in could check (writes.md).
+  `/api/health` carries a boolean `tunnel`, true while it is set and giving no name, which `ops-tunnel` reads to stand its forward.
 - ALWAYS: Keep the hosted build to its allowlist, decided once at boot: `api/hono/src/index.ts` imports `hosted.ts` (sign-in, health and Yard's router) under `PLAYGROUND_HOSTED=1` and `local.ts` (every other route) otherwise, so a local route never exists there, and `build:vercel` bundles `hosted.ts` alone.
   `index.ts` gives the local routes' RPC type as `AppType` and the hosted ones' as `HostedAppType`.
   It fails closed: `hosted.ts` refuses to start without the flag, a local build refuses to serve on Vercel (`VERCEL=1`), and a hosted build without `GITHUB_CLIENT_ID` and `GITHUB_CLIENT_SECRET` refuses to start, since its sign-in is GitHub's alone (a local stack offers no provider).
