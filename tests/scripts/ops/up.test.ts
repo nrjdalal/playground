@@ -1385,8 +1385,8 @@ test("a resume keeps the model and the effort its record names, a checker its ef
   expect(line("f5-worker")).toEndWith(" s-f5-worker --effort low")
 })
 
-// spawn.sh resume refuses a done row without --force, so up.py prints no line that the resume would refuse, as it prints none for an ended or a paused row.
-test("a done, ended or paused row prints no resume line", () => {
+// spawn.sh resume refuses a done row without --force, so up.py prints no line that the resume would refuse, and none for an ended, a parked or a paused row, the four a spawn.sh restore leaves down.
+test("a done, ended, parked or paused row prints no resume line", () => {
   const config = join(scratch, "config-down")
   const data = join(scratch, "data-down")
   mkdirSync(data, { recursive: true })
@@ -1395,6 +1395,7 @@ test("a done, ended or paused row prints no resume line", () => {
     "d2-worker": "ended",
     "d3-worker": "paused",
     "d4-worker": "working",
+    "d5-worker": "parked",
   }
   writeFileSync(
     join(data, "roster.json"),
