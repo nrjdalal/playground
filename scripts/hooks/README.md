@@ -332,6 +332,7 @@ Done when your plan names the hook script, whether it is on `origin/main`, and t
 
 - A factory session resumed after a restart is told what the restart took (playbook's **context** rule): `scripts/hooks/after-resume.ts`, a SessionStart hook with the `resume` matcher in both `scripts/factory-settings.json` and `.claude/settings.json`, adds its instruction to the session's context:
   re-arm every background loop and watch it had running and each cron CronList no longer shows, and re-send each message to another session that got no reply in the 10 minutes before its last entry before the restart; a manager's adds after-compact's `WAITER` line.
+  A launch exports `PLAYGROUND_SKILLS`, the `skills` folder of the plugin that start or resume resolved, and the hook adds a third step naming it, since the resumed transcript still names the skill folder of the first start, whose scripts may be older; a session started by hand has none and gets no such step.
   When the restart killed a `git commit` mid pre-commit, lefthook has left the unstaged half of a partly staged file in the shared git folder (`git rev-parse --git-common-dir`), and nothing puts it back.
   It sits in `info/lefthook-unstaged.<worktree folder>.patch`, or `info/lefthook-unstaged.patch` in a main checkout, named by the folder `--git-dir` ends in, whatever the branch (measured on lefthook 2.2.2).
   A resume's `cwd` is the folder the session started in, the main checkout for a worker, so `leftPatches` takes a worktree's patch as the session's when `cwd` is that worktree or the transcript's tail shows it at work there: an entry's own `cwd` inside it, or a commit it ran through `git -C <worktree>`.
@@ -1621,7 +1622,7 @@ Done when your plan names the hook script, whether it is on `origin/main`, and t
 
 ## no-raw-wa
 
-- A factory session reaches ops-wa's folder only through `playground wa send <absolute file>` and its siblings (`wa alert`, `wa alert-set`, `wa react`, `wa status`): `scripts/hooks/no-raw-wa.ts` refuses a call that reaches the data folder's `whatsapp/`, which holds the linked device's auth state, its socket, the owner's messages and the owner's answers to cards,
+- A factory session reaches ops-wa's folder only through `playground wa send <absolute file>` and its siblings (`wa alert`, `wa alert-set`, `wa photo`, `wa react`, `wa status`): `scripts/hooks/no-raw-wa.ts` refuses a call that reaches the data folder's `whatsapp/`, which holds the linked device's auth state, its socket, the owner's messages and the owner's answers to cards,
   so no session can copy the device, write past the allowlist of one or answer a card as the owner ([ADR 0023](../../.agents/adr/0023-the-owners-whatsapp-chat-is-the-owners-words.md), [ADR 0024](../../.agents/adr/0024-the-owners-whatsapp-answers-an-inbox-card.md)).
   It reads the folder as typed and through its links, in any case, as macOS opens it.
   On Bash it refuses a call whose text names that folder under `.playground`, `$PLAYGROUND_DATA_DIR` or the data folder's own path, whatever reads it (a script's string, a variable it cannot expand), then walks the call through `shell.ts`'s reader:

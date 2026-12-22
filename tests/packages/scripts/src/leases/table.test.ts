@@ -133,6 +133,16 @@ describe("holding: which exclusive lease keeps a machine's work away", () => {
   })
 })
 
+test("an eval run's leases keep cpu work off its box, and a night job's own gpu and model leases do not", async () => {
+  const { resourcesOf } = await import("../../../../../packages/scripts/src/model-eval/lease")
+  const rowsOf = (resources: string[]) => resources.map((resource) => row({ resource }))
+  const peers = [{ name: "peer", target: "me@10.0.0.2" }] as never
+  const run = rowsOf(resourcesOf("peer", "8000"))
+  expect(holding(run, "cpu", "10.0.0.2", peers, "alpha", NOW)?.resource).toBe("cpu:peer")
+  const night = rowsOf(resourcesOf("peer", "8000").filter((each) => !each.startsWith("cpu:")))
+  expect(holding(night, "cpu", "10.0.0.2", peers, "alpha", NOW)).toBeNull()
+})
+
 test("a folder the lock cannot be made in fails the take promptly instead of waiting on it", async () => {
   if (process.getuid?.() === 0) return
   const { chmodSync } = await import("node:fs")
