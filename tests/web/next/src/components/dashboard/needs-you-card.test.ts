@@ -201,6 +201,53 @@ describe("NeedsYouCard", () => {
   })
 })
 
+describe("a choice's preview (PG-1247)", () => {
+  const onAnswer = async () => ({ ok: true as const, summary: "" })
+  const previewing = (...previews: (string | undefined)[]): NeedsYou => ({
+    ...item,
+    questions: [
+      {
+        ...item.questions[0]!,
+        options: previews.map((preview, i) => ({
+          description: null,
+          id: `Choice ${i + 1}`,
+          label: `Choice ${i + 1}`,
+          recommended: false,
+          ...(preview !== undefined && { preview }),
+        })),
+      },
+    ],
+  })
+
+  test("shows under the choices, named by its choice, with its line breaks", () => {
+    const html = render({ item: previewing("+--+\n|  |\n+--+", "+-+\n+-+"), onAnswer })
+    expect(html.match(/data-slot="code-block"/g)).toHaveLength(1)
+    const [choices, preview = ""] = html.split('data-slot="code-block"')
+    expect(choices).toContain(">Choice 2<")
+    expect(preview).toContain('aria-label="Preview of Choice 1"')
+    expect(preview).toContain("+--+\n|  |\n+--+")
+  })
+
+  // The preview is text a session wrote, so nothing in it is drawn as markdown or HTML.
+  test("is plain text, its markdown and HTML shown as written", () => {
+    const html = render({
+      item: previewing("**bold** <img src=x>\n[a](https://b.example)"),
+      onAnswer,
+    })
+    expect(html).toContain("**bold** &lt;img src=x&gt;\n[a](https://b.example)")
+  })
+
+  test("keeps one height whatever it holds, so moving between choices shifts nothing", () => {
+    const html = render({ item: previewing("one line"), onAnswer })
+    const content = /data-slot="code-block-content"[^>]*class="([^"]*)"/.exec(html)?.[1] ?? ""
+    expect(content.split(" ")).toEqual(expect.arrayContaining(["h-32", "sm:h-48"]))
+  })
+
+  test("a card whose choices have none draws no preview box", () => {
+    expect(render({ onAnswer })).not.toContain('data-slot="code-block"')
+  })
+})
+
 describe("a Feed card's body", () => {
   const permission: NeedsYou = {
     at: null,
