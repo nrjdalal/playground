@@ -435,12 +435,16 @@ export const diffItem = (data: string, ref: Ref, from: string, to: string): stri
   return diff.code === 0 ? diff.out.split("\n").filter(Boolean) : null
 }
 
-// The words in each scope's accepted items, by line, at most 50.
+// The words in each scope's items, by line and by key, accepted before proposed within a scope, at most 50.
 export const searchItems = (data: string, words: string, kind?: Kind) => {
-  const found: { key: string; kind: Kind; line: string; scope: string }[] = []
+  type Found = { key: string; kind: Kind; line: string; scope: string; state: State }
+  type State = "accepted" | "proposed"
+  const found: Found[] = []
+  const kinds = kind ? [kind] : KINDS
+  const needle = words.toLowerCase()
   for (const scope of scopes(data)) {
-    const dirs = (kind ? [kind] : KINDS).map((k) => `${k}s`)
-    const grep = extGit(scopeDir(data, scope), [
+    const dir = scopeDir(data, scope)
+    const grep = extGit(dir, [
       "grep",
       "-n",
       "-I",
@@ -449,20 +453,45 @@ export const searchItems = (data: string, words: string, kind?: Kind) => {
       "-e",
       words,
       "--",
-      ...dirs,
+      ...kinds.flatMap((k) => [`${k}s`, join(PROPOSED, `${k}s`)]),
     ])
+    const rows: Found[] = []
     for (const line of grep.code === 0 ? grep.out.split("\n") : []) {
       const [file, number, ...text] = line.split(":")
-      const [folder, name] = file!.split("/")
+      const state = file!.startsWith(`${PROPOSED}/`) ? "proposed" : "accepted"
+      const [folder, name] = (
+        state === "proposed" ? file!.slice(PROPOSED.length + 1) : file!
+      ).split("/")
       const k = folder!.slice(0, -1) as Kind
-      found.push({
+      rows.push({
         key: keyOf(name!, k),
         kind: k,
         line: `${file}:${number}: ${text.join(":").trim()}`,
         scope,
+        state,
       })
-      if (found.length === 50) return found
     }
+    for (const item of listItems(data, { kind, scope }))
+      for (const state of ["accepted", "proposed"] as const) {
+        const hit = rows.some(
+          (r) => r.kind === item.kind && r.key === item.key && r.state === state,
+        )
+        if (item[state] && !hit && item.key.toLowerCase().includes(needle)) {
+          const [path] = candidates(item.kind, item.key)
+          rows.push({
+            key: item.key,
+            kind: item.kind,
+            line: state === "proposed" ? join(PROPOSED, path!) : path!,
+            scope,
+            state,
+          })
+        }
+      }
+    found.push(
+      ...rows.filter((r) => r.state === "accepted"),
+      ...rows.filter((r) => r.state === "proposed"),
+    )
+    if (found.length >= 50) return found.slice(0, 50)
   }
   return found
 }
