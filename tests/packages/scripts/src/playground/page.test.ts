@@ -464,6 +464,37 @@ describe("playground page --replace", () => {
     )
   })
 
+  test("a refusal where nothing moved (the minute's cap on a second revision) is returned as it is", () => {
+    const { data, root, roots } = fakeMachine()
+    keep(data, root, "a.html")
+    const deps = { now: NOW, roots, session: "tester" }
+    expect("path" in replacePage(args(source(root, "<p>v2</p>")), data, deps)).toBe(true)
+    const refused = replacePage(args(source(root, "<p>v3</p>")), data, deps)
+    expect(refused).toMatchObject({ error: expect.stringContaining("a minute") })
+    expect((refused as { error: string }).error).not.toContain("put back")
+  })
+
+  test("a removal that throws after the HTML moved puts the HTML back and lists the page", () => {
+    const { data, previews, root, roots } = fakeMachine()
+    keep(data, root, "a.html")
+    const before = snapshot(previews)
+    const refused = replacePage(args(source(root, "<p>new</p>")), data, {
+      move: (path, ...rest) => {
+        if (path.endsWith(".txt")) throw new Error("no space")
+        return quarantine(path, ...rest)
+      },
+      now: NOW,
+      roots,
+      session: "tester",
+    })
+    expect(refused).toMatchObject({ error: expect.stringContaining("no space") })
+    expect(readdirSync(previews).sort()).toEqual(before.files)
+    expect(readFileSync(join(previews, "a.html"), "utf8")).toBe("<p>a.html</p>")
+    expect(readFileSync(join(previews, "pages.jsonl"), "utf8").trim().split("\n").at(-1)).toBe(
+      before.index.trim().split("\n").at(-1),
+    )
+  })
+
   test("a source inside the previews folder is refused before the first move", () => {
     const { data, previews, root, roots } = fakeMachine()
     const kept = keep(data, root, "a.html")

@@ -327,15 +327,21 @@ export const replacePage = (
     })
   const trashed: { file: string; id: string }[] = []
   const move = deps.move ?? quarantine
-  const removed = removePage(name, data, {
-    ...deps,
-    move: (path, ...rest) => {
-      const done = move(path, ...rest)
-      if ("id" in done) trashed.push({ file: basename(path), id: done.id })
-      return done
-    },
-  })
-  let failure = "error" in removed ? removed.error : ""
+  let failure = ""
+  try {
+    const removed = removePage(name, data, {
+      ...deps,
+      move: (path, ...rest) => {
+        const done = move(path, ...rest)
+        if ("id" in done) trashed.push({ file: basename(path), id: done.id })
+        return done
+      },
+    })
+    if ("error" in removed) failure = removed.error
+  } catch (error) {
+    failure = (error as Error).message
+  }
+  if (failure && !trashed.length) return { error: failure }
   if (!failure) {
     try {
       const kept = keep(args, data, deps.now)
