@@ -1,6 +1,6 @@
 import type { Group } from "./_shared"
 
-// #2894: a settings set passes with --propose as its one option alone, beside the key and value, since ops-wa then asks the owner and writes on his yes, and a CLI from before the flag reads it as an option that needs a value; rows are data, as refused-forms.ts says.
+// #2894: a settings set passes with --propose as its one option alone, beside the key and value, since ops-wa then asks the owner and writes on his yes, and a CLI from before the flag reads it as an option that needs a value; a reset passes the same way since #4208, whose file holds the reset forms that stay refused; rows are data, as refused-forms.ts says.
 export const groups: Group[] = [
   {
     folders: ["checkout", "data folder", "home"],
@@ -61,3 +61,6 @@ export const groups: Group[] = [
     ],
   },
 ]
+
+// The reset #4208 lets run on purpose: --propose is its one option beside the key alone, so the CLI only asks ops-wa, which resets on the owner's yes.
+export const allowed: string[] = ["a guard key's reset with the propose flag"]
