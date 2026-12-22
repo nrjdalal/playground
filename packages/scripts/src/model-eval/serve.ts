@@ -49,6 +49,8 @@ export type ServeOptions = {
 // The leases a start takes and a stop releases, held out of this module so its tests run on fakes; the holder is the name this serve call is for.
 export type ServeLeases = {
   giveBack: (resources?: string[]) => Promise<unknown>
+  // marks the point past which the container may exist, so its rows stand
+  keep: () => void
   take: (resources: string[]) => Promise<Took>
 }
 
@@ -231,7 +233,7 @@ const start = async (options: ServeOptions, deps: ServeDeps): Promise<ServeResul
       line: `config names ${options.box} as its box, not ${deps.hostname}, so model-eval-${options.name} is not started`,
     }
 
-  // hold this machine's gpu and this server's sessions for the container's window, so nothing else loads the box while it runs
+  // hold this machine's gpu and this server's sessions for the container's window
   const leases = await deps.leases.take(servedOf(deps.machine, String(options.port)))
   if (leases.clash)
     return {
@@ -245,25 +247,34 @@ const start = async (options: ServeOptions, deps: ServeDeps): Promise<ServeResul
     return { code: 1, line }
   }
 
-  // refuse to start when the box has no room for the trial, or no reading to weigh it
-  if (options.needGib > 0) {
-    const memory = memOf((await deps.box.read("/proc/meminfo").catch(() => "")).trim())
-    if (!memory)
-      return refuse(
-        `MemAvailable could not be read from /proc/meminfo, so model-eval-${options.name} is not started`,
-      )
-    if (memory.available < options.needGib)
-      return refuse(
-        `MemAvailable ${memory.available.toFixed(1)} GiB is below the --need-gib of ${
-          options.needGib
-        }, so model-eval-${options.name} is not started`,
-      )
+  // a throw before the container can exist holds the box for a window nothing runs, so its rows go back and the throw stands
+  try {
+    // refuse to start when the box has no room for the trial, or no reading to weigh it
+    if (options.needGib > 0) {
+      const memory = memOf((await deps.box.read("/proc/meminfo").catch(() => "")).trim())
+      if (!memory)
+        return refuse(
+          `MemAvailable could not be read from /proc/meminfo, so model-eval-${options.name} is not started`,
+        )
+      if (memory.available < options.needGib)
+        return refuse(
+          `MemAvailable ${memory.available.toFixed(1)} GiB is below the --need-gib of ${
+            options.needGib
+          }, so model-eval-${options.name} is not started`,
+        )
+    }
+
+    // pull the pinned image first, so its gigabytes ride on no docker run's 120 s
+    const pulled = await deps.box.run(["docker", "pull", options.image], PULL_MS)
+    if (pulled.code !== 0)
+      return refuse(`docker pull ${options.image} failed: ${oneLine(pulled.out)}`)
+  } catch (error) {
+    await deps.leases.giveBack(leases.taken)
+    throw error
   }
 
-  // pull the pinned image first, so its gigabytes ride on no docker run's 120 s
-  const pulled = await deps.box.run(["docker", "pull", options.image], PULL_MS)
-  if (pulled.code !== 0)
-    return refuse(`docker pull ${options.image} failed: ${oneLine(pulled.out)}`)
+  // past here the container may exist, so its rows stand until a stop releases them
+  deps.leases.keep()
 
   const ran = await deps.box.run(
     buildArgv({

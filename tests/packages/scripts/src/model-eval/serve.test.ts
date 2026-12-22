@@ -1,15 +1,6 @@
 import { describe, expect, test } from "bun:test"
-import { mkdtempSync } from "node:fs"
-import { tmpdir } from "node:os"
-import { join } from "node:path"
 
-import {
-  type Lease,
-  list,
-  release,
-  RESOURCE,
-  take,
-} from "../../../../../packages/scripts/src/leases/table"
+import type { Lease } from "../../../../../packages/scripts/src/leases/table"
 import {
   giveBack,
   takeAll,
@@ -24,6 +15,7 @@ import {
   type ServeDeps,
   type ServeLeases,
 } from "../../../../../packages/scripts/src/model-eval/serve"
+import { tableLeases } from "./lease-table"
 
 type Deps = ServeDeps
 
@@ -32,6 +24,7 @@ const leaseCalls = () => {
   const said: string[][] = []
   const calls: ServeLeases = {
     giveBack: async (resources) => void said.push(["giveBack", ...(resources ?? ["all"])]),
+    keep: () => {},
     take: async (resources) => {
       said.push(["take", ...resources])
       return { clash: null, taken: resources }
@@ -39,6 +32,13 @@ const leaseCalls = () => {
   }
   return { calls, said }
 }
+
+// The table fake as the serve's own leases, so its take, its give back and its keep are the real table's.
+const serveLeases = (deps: LeaseDeps): ServeLeases => ({
+  giveBack: (resources) => giveBack(deps, resources),
+  keep: () => {},
+  take: (resources) => takeAll(deps, resources),
+})
 
 const deps = (): { deps: Deps; ran: string[][]; said: string[][] } => {
   const ran: string[][] = []
@@ -94,68 +94,6 @@ const row = (over: Partial<Lease>): Lease => ({
   until: "2027-01-01T00:00:00.000Z",
   ...over,
 })
-
-// A lease fake over the real table at <path>, so a clash and its end time are the real take's own.
-const tableLeases = async (
-  rows: Lease[],
-): Promise<{ calls: ServeLeases; deps: LeaseDeps; path: string }> => {
-  const dir = mkdtempSync(join(tmpdir(), "model-eval-serve-lease-"))
-  const path = join(dir, "leases.json")
-  await Bun.write(path, JSON.stringify(rows, null, 2))
-  const deps: LeaseDeps = {
-    holder: "model-eval:trial",
-    minutes: 720,
-    run: async (argv) => {
-      const command = argv.find((each) => ["list", "release", "take"].includes(each)) ?? ""
-      if (command === "list") {
-        const listed = await list(path, NOW)
-        return {
-          code: 0,
-          out: listed
-            .map(
-              (each) =>
-                `${each.resource} ${each.holder} ${each.mode} until ${each.until} ${each.reason}`,
-            )
-            .join("\n"),
-        }
-      }
-      const holder = argv[argv.indexOf("--holder") + 1]!
-      if (command === "release") {
-        const [resource] = argv.slice(argv.indexOf("--holder") + 2)
-        return {
-          code: 0,
-          out: `${await release(path, holder, resource && RESOURCE.test(resource) ? resource : undefined, NOW)} released`,
-        }
-      }
-      const resource = argv[argv.indexOf(command) + 1]!
-      const minutes = Number(argv[argv.indexOf("--for") + 1]!.replace("m", ""))
-      const got = await take(
-        path,
-        { holder, minutes, mode: "exclusive", reason: "a model-eval run", resource },
-        NOW,
-      )
-      if (!got.ok)
-        return {
-          code: 1,
-          out: got.held
-            .map(
-              (each) =>
-                `${resource} is held: ${each.holder} (${each.mode}, until ${each.until}, ${each.reason})`,
-            )
-            .join("; "),
-        }
-      return { code: 0, out: `${got.lease.resource} ${got.lease.holder} ${got.lease.until}` }
-    },
-  }
-  return {
-    calls: {
-      giveBack: (resources) => giveBack(deps, resources),
-      take: (resources) => takeAll(deps, resources),
-    },
-    deps,
-    path,
-  }
-}
 
 describe("stopArgv", () => {
   test("removes the container by its name alone, no image or port", () => {
@@ -419,8 +357,8 @@ describe("serve start", () => {
 
   test("a refused lease names the holder and its end time, and runs no docker command", async () => {
     const { deps: d, ran } = deps()
-    const { calls } = await tableLeases([row({})])
-    const result = await serve(startOptions, { ...d, leases: calls })
+    const { deps: lease } = await tableLeases([row({})])
+    const result = await serve(startOptions, { ...d, leases: serveLeases(lease) })
     expect(result.code).toBe(1)
     expect(result.line).toContain("gpu:testbox is held: model-eval:old")
     expect(result.line).toContain("until 2027-01-01T00:00:00.000Z")
@@ -429,8 +367,8 @@ describe("serve start", () => {
 
   test("a row a forgotten start left ends at its end time, so a second start takes the gpu", async () => {
     const { deps: d, ran } = deps()
-    const { calls } = await tableLeases([row({ until: "2026-12-22T07:00:00.000Z" })])
-    const result = await serve(startOptions, { ...d, leases: calls })
+    const { deps: lease } = await tableLeases([row({ until: "2026-12-22T07:00:00.000Z" })])
+    const result = await serve(startOptions, { ...d, leases: serveLeases(lease) })
     expect(result.code).toBe(0)
     expect(ran[0]).toEqual(["docker", "pull", "i"])
   })
@@ -482,6 +420,22 @@ describe("serve start", () => {
     expect(result.code).toBe(1)
     expect(result.line).toContain("docker pull i failed")
     expect(ran.length).toBe(1)
+    expect(said).toEqual([
+      ["take", "gpu:testbox", "model:testbox:8000"],
+      ["giveBack", "gpu:testbox", "model:testbox:8000"],
+    ])
+  })
+
+  test("a throw before the container can exist gives its leases back and stands", async () => {
+    const { deps: d, ran, said } = deps()
+    const box = {
+      ...d.box,
+      run: async (): Promise<{ code: number; out: string }> => {
+        throw new Error("docker is not running")
+      },
+    }
+    await expect(serve(startOptions, { ...d, box })).rejects.toThrow("docker is not running")
+    expect(ran.length).toBe(0)
     expect(said).toEqual([
       ["take", "gpu:testbox", "model:testbox:8000"],
       ["giveBack", "gpu:testbox", "model:testbox:8000"],

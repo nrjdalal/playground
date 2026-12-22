@@ -6,7 +6,7 @@ import { parseArgs } from "node:util"
 import { MODEL_NAME } from "../local-model/model"
 import { thisMachine } from "../local-model/state"
 import type { Ran } from "./gate"
-import { giveBack, resourcesOf, takeAll } from "./lease"
+import { giveBack, resourcesOf, servedOf, takeAll } from "./lease"
 import { modelEval, SUITES, type Suite } from "./run"
 import { parseServe, serve as runServe, type ServeConfig } from "./serve"
 import { loadConfig, parsePins } from "./versions"
@@ -69,12 +69,24 @@ if (positionals[0] === "serve") {
     fail(parsed.error)
   } else {
     // the container holds its own leases, under the holder an eval run of the same name would take
+    const machine = thisMachine()
     const leases = {
       holder: `model-eval:${parsed.options.name}`,
+      kept: servedOf(machine, String(parsed.options.port)),
       minutes: parsed.options.minutes,
+      reason: "a served model-eval container",
       run,
       via: process.env.MODEL_EVAL_LEASES_SSH,
     }
+    // a start stopped before its container can exist holds the box for a window nothing runs, so its rows go back
+    const taken: string[] = []
+    let container = false
+    const stop = async (code: number) => {
+      if (!container) await giveBack(leases, taken)
+      process.exit(code)
+    }
+    process.on("SIGINT", () => void stop(130))
+    process.on("SIGTERM", () => void stop(143))
     const result = await runServe(parsed.options, {
       box: {
         metrics: async () => null,
@@ -85,9 +97,14 @@ if (positionals[0] === "serve") {
       hostname: hostname(),
       leases: {
         giveBack: (resources) => giveBack(leases, resources),
-        take: (resources) => takeAll(leases, resources),
+        keep: () => void (container = true),
+        take: async (resources) => {
+          const got = await takeAll(leases, resources)
+          taken.push(...got.taken)
+          return got
+        },
       },
-      machine: thisMachine(),
+      machine,
       now: () => new Date(),
       say: (line) => console.log(`model-eval: ${line}`),
       sleep: (ms) => Bun.sleep(ms),
@@ -108,14 +125,18 @@ const unknown = suites.filter((suite) => !SUITES.includes(suite))
 if (unknown.length) fail(`--suite ${unknown.join(",")} is not one of ${SUITES.join(", ")}`)
 
 const sha = await run(["git", "-C", import.meta.dir, "rev-parse", "HEAD"])
+const machine = thisMachine()
+const port = new URL(endpoint!).port
 const leases = {
   holder: `model-eval:${values.as}`,
+  kept: servedOf(machine, port),
   minutes: 240,
+  reason: "a model-eval run",
   run,
   via: process.env.MODEL_EVAL_LEASES_SSH,
 }
-// the run takes only what a served container does not already hold, so its end leaves the container's leases standing
-const leasesHeld = await takeAll(leases, resourcesOf(thisMachine(), new URL(endpoint!).port))
+// the run takes the cpu always, and a served container's gpu and model rows only when they end before this window
+const leasesHeld = await takeAll(leases, resourcesOf(machine, port))
 if (leasesHeld.clash) fail(`${leasesHeld.clash}`)
 const stop = (code: number) => () =>
   void giveBack(leases, leasesHeld.taken).finally(() => process.exit(code))
