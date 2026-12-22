@@ -359,6 +359,7 @@ describe("boot-check", () => {
     for (const path of [join(cut, "reclaim", "reclaim"), join(cut, "reclaim"), cut]) old(path)
     const live = laneAt(s.ops, "run-slot-quick", before, "")
     mkdirSync(join(live, "reclaim"))
+    utimesSync(join(live, "reclaim"), boot / 1000 + 30, boot / 1000 + 30)
     old(live)
     const c = context(s, boot, now)
     await bootCheck(s.data, noWait)(c.ctx)
