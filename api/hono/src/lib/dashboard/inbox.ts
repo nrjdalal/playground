@@ -14,6 +14,7 @@ import {
   MAX_OPTIONS,
   multiSelect,
   picksOf,
+  rankMoves,
   ROOT_NAMES,
   rowOfAnswer,
   ticksAnswer,
@@ -47,7 +48,21 @@ import {
   settingRows,
   slackSettings,
 } from "@packages/settings"
-import { and, desc, eq, gt, gte, inArray, isNotNull, isNull, lt, lte, or, sql } from "drizzle-orm"
+import {
+  and,
+  desc,
+  eq,
+  gt,
+  gte,
+  inArray,
+  isNotNull,
+  isNull,
+  lt,
+  lte,
+  or,
+  sql,
+  TransactionRollbackError,
+} from "drizzle-orm"
 import { z } from "zod"
 
 import { fileNameOf } from "../download"
@@ -1986,6 +2001,7 @@ export async function editItem(
       ...(choiceOf(item) === "replied" && { answer: null }),
       ...(reopens && {
         answer: sql`nullif(${inboxItem.answer} - 'dismissedAt', '{}'::jsonb)`,
+        rank: null,
         readAt: null,
       }),
       preview,
@@ -2268,6 +2284,7 @@ export async function answerItem(
     .set({
       answer,
       delivery: { status: "pending" },
+      rank: null,
       readAt: sql`coalesce(${inboxItem.readAt}, ${now})`,
       status: checked.status,
       updatedAt: now,
@@ -2388,6 +2405,7 @@ async function archive(
     .update(inboxItem)
     .set({
       answer: sql`(coalesce(${inboxItem.answer}, '{}'::jsonb) - 'snoozedUntil' - 'dismissedAt') || jsonb_build_object('archivedAt', ${now.toISOString()}::text)`,
+      rank: null,
       updatedAt: now,
       version: sql`${inboxItem.version} + 1`,
     })
@@ -2877,6 +2895,7 @@ async function unarchive(
       .update(inboxItem)
       .set({
         answer: sql`nullif(${inboxItem.answer} - 'archivedAt', '{}'::jsonb)`,
+        rank: null,
         updatedAt: now,
         version: sql`${inboxItem.version} + 1`,
       })
@@ -2896,6 +2915,7 @@ async function unarchive(
     .set({
       answer: null,
       delivery: null,
+      rank: null,
       status: "open",
       updatedAt: now,
       version: sql`${inboxItem.version} + 1`,
@@ -2919,6 +2939,7 @@ async function dismissAnswered(
     .update(inboxItem)
     .set({
       answer: sql`(coalesce(${inboxItem.answer}, '{}'::jsonb) - 'archivedAt' - 'snoozedUntil') || jsonb_build_object('dismissed', true, 'dismissedAt', coalesce(${inboxItem.answer} ->> 'dismissedAt', ${now.toISOString()}::text))`,
+      rank: null,
       readAt: sql`coalesce(${inboxItem.readAt}, ${now})`,
       updatedAt: now,
       version: sql`${inboxItem.version} + 1`,
@@ -3189,6 +3210,7 @@ export async function provideSecret(
     .set({
       answer: { at, choice: "provided" } satisfies InboxProvided,
       delivery: { status: "pending" },
+      rank: null,
       readAt: sql`coalesce(${inboxItem.readAt}, ${now})`,
       status: "provided",
       updatedAt: now,
@@ -3349,6 +3371,7 @@ export async function scheduleItem(
       answer: replied
         ? { snoozedUntil: at }
         : sql`(coalesce(${inboxItem.answer}, '{}'::jsonb) - 'archivedAt') || jsonb_build_object('snoozedUntil', ${at}::text)`,
+      rank: null,
       updatedAt: now,
       version: sql`${inboxItem.version} + 1`,
     })
@@ -3375,7 +3398,10 @@ export async function pinItem(
         : and(eq(inboxItem.id, current.id), gt(inboxItem.pinnedAt, OWNER_UNPINNED))
   const [row] = await db
     .update(inboxItem)
-    .set({ pinnedAt: pinned ? now : by === "owner" ? OWNER_UNPINNED : null })
+    .set({
+      pinnedAt: pinned ? now : by === "owner" ? OWNER_UNPINNED : null,
+      ...(by === "owner" && { rank: null }),
+    })
     .where(where)
     .returning()
   if (row) return { item: toItem(row), ok: true }
@@ -3388,6 +3414,49 @@ export async function pinItem(
       ok: false,
     }
   return { item: toItem(kept), ok: true }
+}
+
+// A drag or a keyboard move within a tab: order is the card's group there (its pinned or its unpinned cards) in the new order, and rankMoves writes the fewest ranks that hold it, each row at the rank read, so a write that raced it is refused whole. The owner's own view, as a pin is, so it writes no updatedAt or version and never stales an answer in flight.
+export async function moveItem(
+  db: Database,
+  key: string,
+  order: string[],
+): Promise<{ item: InboxItem; ok: true } | Refused> {
+  const current = await getItem(db, key)
+  if (!current) return NOT_FOUND
+  if (!order.includes(current.id)) {
+    return { code: "VALIDATION_ERROR", message: "The order must name the card it moves", ok: false }
+  }
+  const rows = await db
+    .select({ id: inboxItem.id, rank: inboxItem.rank })
+    .from(inboxItem)
+    .where(inArray(inboxItem.id, order))
+  const byId = new Map(rows.map((row) => [row.id, row]))
+  const known = [...new Set(order)].flatMap((id) => byId.get(id) ?? [])
+  let moved: InboxItem = current
+  try {
+    await db.transaction(async (tx) => {
+      for (const write of rankMoves(known, current.id)) {
+        const read = byId.get(write.id)!.rank
+        const [row] = await tx
+          .update(inboxItem)
+          .set({ rank: write.rank })
+          .where(
+            and(
+              eq(inboxItem.id, write.id),
+              read === null ? isNull(inboxItem.rank) : eq(inboxItem.rank, read),
+            ),
+          )
+          .returning()
+        if (!row) tx.rollback()
+        else if (row.id === current.id) moved = toItem(row)
+      }
+    })
+  } catch (error) {
+    if (error instanceof TransactionRollbackError) return CHANGED
+    throw error
+  }
+  return { item: moved, ok: true }
 }
 
 // A reply he sent naming the item (`re #iN`, recorded once it is out, by routers/dashboard.ts for a chat message and by replyItem for a card's Reply): the time and his words (saidOf). Nothing else changes: the item waits on its poster closing it, which the sweep keeps chasing.
@@ -3555,6 +3624,7 @@ async function stamp(db: Database, id: string, now: Date, noLink?: string): Prom
     .update(inboxItem)
     .set({
       answer: sql`${inboxItem.answer} || jsonb_build_object('ackedAt', coalesce(${inboxItem.answer} ->> 'ackedAt', ${at})) || ${dismissal} || ${noLink === undefined ? sql`'{}'::jsonb` : sql`jsonb_build_object('noLink', ${noLink}::text)`}`,
+      rank: null,
       updatedAt: now,
       version: sql`${inboxItem.version} + 1`,
     })
@@ -3627,6 +3697,7 @@ export async function dismissItems(
     .update(inboxItem)
     .set({
       answer: sql`(coalesce(${inboxItem.answer}, '{}'::jsonb) - 'archivedAt' - 'snoozedUntil') || jsonb_build_object('dismissedAt', ${now.toISOString()}::text)`,
+      rank: null,
       readAt: sql`coalesce(${inboxItem.readAt}, ${now})`,
       updatedAt: now,
       version: sql`${inboxItem.version} + 1`,
@@ -3742,7 +3813,7 @@ export async function planItem(
   else delete preview.planned
   const [row] = await db
     .update(inboxItem)
-    .set({ preview, updatedAt: now, version: sql`${inboxItem.version} + 1` })
+    .set({ preview, rank: null, updatedAt: now, version: sql`${inboxItem.version} + 1` })
     .where(unchanged(current))
     .returning()
   return row ? { item: toItem(row), ok: true } : CHANGED
@@ -3807,6 +3878,7 @@ export async function settleItem(
     .update(inboxItem)
     .set({
       answer,
+      rank: null,
       readAt: sql`coalesce(${inboxItem.readAt}, ${now})`,
       status: "done",
       updatedAt: now,
@@ -3872,6 +3944,7 @@ export async function resolveItem(
     .set({
       // merged key by key, as dismissItems writes, so a dismissed alert keeps its dismissedAt and stays in Done
       answer: sql`coalesce(${inboxItem.answer}, '{}'::jsonb) || jsonb_build_object('at', ${answer.at}::text, 'by', ${answer.by}::text, 'choice', 'resolved'${checked?.success ? sql`, 'note', ${answer.note}::text` : sql``})`,
+      rank: null,
       readAt: sql`coalesce(${inboxItem.readAt}, ${now})`,
       updatedAt: now,
       version: sql`${inboxItem.version} + 1`,

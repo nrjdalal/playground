@@ -340,7 +340,7 @@ describe("a card's change and colour: its updated time, and colour for its kind 
   })
 
   // #882: a folded row keeps its choices
-  test("an answered card folds to its result, keeping Done, Dismiss and its chevron, and opened, they sit in the footer row left of Reply, its result above the row", () => {
+  test("an answered card folds to its result, keeping Done, Dismiss and its chevron, and opened, Dismiss sits in the footer row left of Reply, its result above the row", () => {
     const folded = render(false, sending)
     expect(folded).toContain("Approve · Ship 3f9a2c1 to main")
     for (const label of ["Done", "Dismiss", "Expand"]) expect(named(folded, label)).not.toBe("")
@@ -602,19 +602,19 @@ describe("a card's verbs", () => {
     )
   })
 
-  test("every card offers Pin, and a pinned one Unpin and a pin mark at its title's end (PG-3362)", () => {
+  test("every card offers Pin, and a pinned one Unpin, in its band, with no second pin mark at its title's end (PG-3362, PG-2737)", () => {
+    const tag = `#i${decision.ref}`
     const html = opened(decision, "inbox")
-    expect(named(html, "Pin")).toContain('aria-label="Pin"')
-    expect(html).not.toContain("(pinned)")
+    expect(named(html, `Pin ${tag}`)).toContain(`aria-label="Pin ${tag}"`)
     const pinned = opened(
       { ...decision, pinnedAt: "2026-12-08T10:00:00.000Z" } as InboxItem,
       "inbox",
     )
-    expect(named(pinned, "Unpin")).toContain('aria-label="Unpin"')
-    expect(pinned).toContain("(pinned)")
+    expect(named(pinned, `Unpin ${tag}`)).toContain(`aria-label="Unpin ${tag}"`)
+    expect(pinned).not.toContain("(pinned)")
   })
 
-  test("a pinned card's footer keeps Unpin and no verb that clears it, and an unread one keeps its dot with no Mark as read", () => {
+  test("a pinned card keeps its band's Unpin and no verb that clears it, and an unread one keeps its dot with no Mark as read", () => {
     const html = render(false, {
       ...decision,
       kind: "update",
@@ -622,7 +622,7 @@ describe("a card's verbs", () => {
       preview: { outcome: "merged" },
       status: "done",
     } as InboxItem)
-    expect(named(html, "Unpin")).not.toBe("")
+    expect(named(html, `Unpin #i${decision.ref}`)).not.toBe("")
     for (const label of ["Mark as read", "Done", "Later", "Plan", "Archive", "Dismiss"])
       expect(named(html, label)).toBe("")
     expect(html).toContain("(unread)")
@@ -981,7 +981,7 @@ describe("a settled card's right-hand group", () => {
     status: "done",
   } as InboxItem
 
-  test("Dismiss stands inside Reply's own group, before it, the fold's toggle alone between them", () => {
+  test("Dismiss stands inside Reply's own group, right before it, the fold's toggle in the band (PG-2737)", () => {
     const html = opened(settled)
     const groupAt = html.indexOf("ml-auto")
     const dismissAt = html.indexOf(named(html, "Dismiss"))
@@ -992,8 +992,8 @@ describe("a settled card's right-hand group", () => {
     expect(dismissAt, "Dismiss sits after the group opens, inside it").toBeGreaterThan(groupAt)
     expect(dismissAt, "Dismiss stands left of Reply").toBeLessThan(replyAt)
     const between = html.slice(dismissAt, replyAt)
-    expect(between.split("<button").length - 1, "Collapse, then Reply's own").toBe(2)
-    expect(between).toContain('aria-label="Collapse"')
+    expect(between.split("<button").length - 1, "Reply's own alone").toBe(1)
+    expect(between).not.toContain('aria-label="Collapse"')
   })
 })
 
@@ -1484,10 +1484,9 @@ describe("every kind of card on the Questionnaire", () => {
     const actions = html.split('data-slot="questionnaire-actions"')[1] ?? ""
     const buttons = [...actions.matchAll(/<button[^>]*>[\s\S]*?<\/button>/g)].map(([b]) => b)
     expect(buttons[0]).toContain('data-slot="questionnaire-submit"')
-    expect(buttons[1]).toContain('aria-label="Pin"')
-    expect(buttons[2]).toContain('aria-label="Later"')
-    expect(buttons[3]).toContain('aria-label="Plan"')
-    expect(buttons[4]).toContain('aria-label="Archive"')
+    expect(buttons[1]).toContain('aria-label="Later"')
+    expect(buttons[2]).toContain('aria-label="Plan"')
+    expect(buttons[3]).toContain('aria-label="Archive"')
     expect(/data-slot="questionnaire-actions" class="([^"]*)"/.exec(html)?.[1]).toMatch(
       /\bflex flex-wrap\b/,
     )
@@ -2621,5 +2620,98 @@ describe("the Inbox's tabs (PG-2736)", () => {
     const [inbox, , shelf] = tabs(pane([planned]))
     expect(circle(inbox!)?.[1]).toBe("0")
     expect(circle(shelf!)?.[1]).toBe("1")
+  })
+})
+
+describe("a card's chevron and drag handle in its band (PG-2737)", () => {
+  const read = {
+    ...decision,
+    kind: "update",
+    preview: { outcome: "merged", text: "The changelog now reads as text." },
+    readAt: "2026-10-12T10:05:00.000Z",
+    status: "done",
+    title: "Merged: changelog entries read as text",
+  } as InboxItem
+  // the card's markup up to its title: the band, with its chevron and handle
+  const band = (html: string, item: InboxItem) => html.slice(0, html.indexOf(item.title))
+  const chevrons = (html: string) =>
+    html
+      .split("<button")
+      .filter((button) => /aria-label="(Collapse|Expand)"/.test(button.split(">")[0]!)).length
+
+  test("an open card's chevron sits in its band, and its footer holds none", () => {
+    const html = render(false)
+    expect(named(band(html, decision), "Collapse")).not.toBe("")
+    expect(chevrons(html)).toBe(1)
+  })
+
+  test("a card folded by default keeps its title and verbs, its chevron in its band", () => {
+    const html = render(false, read)
+    expect(named(band(html, read), "Expand")).not.toBe("")
+    expect(chevrons(html)).toBe(1)
+    expect(html).toContain(read.title)
+    for (const label of ["Done", "Dismiss"]) expect(named(html, label)).not.toBe("")
+  })
+
+  test("a card's band holds its drag handle, named by its #iN", () => {
+    expect(named(band(render(false), decision), `Move #i${decision.ref}`)).not.toBe("")
+  })
+
+  test("a card's band holds its pin right beside its handle, the tick before it and the chevron after, named Pin #iN, then Unpin #iN once pinned, with no tick", () => {
+    const tag = `#i${decision.ref}`
+    const order = (html: string, pin: string) => {
+      const strip = band(html, decision)
+      return ["Mark as read", `${pin} ${tag}`, `Move ${tag}`, "Collapse"].map((label) =>
+        strip.indexOf(named(strip, label)),
+      )
+    }
+    const unpinned = order(render(false), "Pin")
+    expect(unpinned.every((at) => at > 0)).toBe(true)
+    expect([...unpinned].sort((a, b) => a - b)).toEqual(unpinned)
+    const pinned = { ...decision, pinnedAt: "2026-12-08T10:00:00.000Z" } as InboxItem
+    const html = render(false, pinned)
+    expect(named(band(html, decision), `Unpin ${tag}`)).not.toBe("")
+    expect(named(html, `Pin ${tag}`)).toBe("")
+    const [, ...at] = order(html, "Unpin")
+    expect(named(band(html, decision), "Mark as read")).toBe("")
+    expect(at.every((i) => i > 0)).toBe(true)
+    expect([...at].sort((a, b) => a - b)).toEqual(at)
+  })
+
+  test("a folded card keeps its pin in its band, and no footer offers Pin or Unpin", () => {
+    const tag = `#i${read.ref}`
+    expect(named(band(render(false, read), read), `Pin ${tag}`)).not.toBe("")
+    const pinned = { ...read, pinnedAt: "2026-12-08T10:00:00.000Z" } as InboxItem
+    expect(named(band(render(false, pinned), pinned), `Unpin ${tag}`)).not.toBe("")
+    for (const html of [opened(decision, "inbox"), opened(pinned, "inbox")]) {
+      expect(named(html, "Pin")).toBe("")
+      expect(named(html, "Unpin")).toBe("")
+    }
+  })
+
+  test("a card that just moved keeps its pin focusable, dimmed, as its handle does", () => {
+    const pin = (html: string) => named(html, `Pin #i${decision.ref}`).split(">")[0]!
+    expect(pin(render(true))).toContain('aria-disabled="true"')
+    expect(pin(render(true))).not.toContain('disabled=""')
+  })
+
+  test("E that collapses a card moves focus to its band's chevron first, so focus on a footer button it hides stays in the card", () => {
+    expect(named(band(render(false), decision), "Collapse")).toContain("data-chevron")
+    const source = readFileSync(join(web, "src/components/dashboard/inbox.tsx"), "utf8")
+    const keys = source.slice(
+      source.indexOf("onKeyDown={(event) => {"),
+      source.indexOf("// the layer markCard tints"),
+    )
+    expect(keys).toContain(
+      'if (open) event.currentTarget.querySelector<HTMLElement>("[data-chevron]")?.focus()',
+    )
+    expect(keys.indexOf("[data-chevron]")).toBeLessThan(keys.indexOf("setToggled(!open)"))
+  })
+
+  test("a card that just moved keeps its handle focusable, dimmed, so a keyboard move keeps its place", () => {
+    const handle = (html: string) => named(html, `Move #i${decision.ref}`).split(">")[0]!
+    expect(handle(render(false))).not.toBe("")
+    expect(handle(render(true))).toContain('aria-disabled="true"')
+    expect(handle(render(true))).not.toContain('disabled=""')
   })
 })
