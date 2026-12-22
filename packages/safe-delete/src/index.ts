@@ -1259,6 +1259,7 @@ export function worktreeRefusal(path: string, roots: Roots, holders: Holders): s
   }
   // Whether the merged PR at url holds all of HEAD, read once per URL: HEAD is its head or behind it, so no commit past it goes, or HEAD sits clean on its base, which a clone that lacks the PR's head can still tell; an unreadable or open PR reads false
   const atMergedHead = (url: string) => {
+    if (bare) return false
     if (!heads.has(url)) heads.set(url, holders.mergedHead?.(url) ?? null)
     const merged = heads.get(url)
     return !!merged && (git("merge-base", "--is-ancestor", "HEAD", merged).ok || cleanOnBase())

@@ -35,6 +35,7 @@ import {
   WAIT_MAX_MS,
 } from "../../../../../packages/scripts/src/playground/rm"
 import { runRmPeerMove } from "../../../../../packages/scripts/src/playground/rm-peer"
+import { takeLock } from "../../../../../packages/scripts/src/playground/spawn"
 
 test("rm takes one path, or --worktree's with an optional --discard and --pr, with an optional reason", () => {
   expect(rmArgs(["old"])).toEqual({
@@ -625,6 +626,43 @@ describe("rm --wait", () => {
     expect(told).toEqual([])
   })
 
+  test("a waiting call tries only once the session's other one has let its lock go, and is refused past the bound while that one keeps it", async () => {
+    const { deps, home } = machine()
+    const path = join(home, "one")
+    writeFileSync(path, "x")
+    const hold = () => {
+      const lock = takeLock(join(deps.data, "trash"), ".wait-j6rjgy-worker.lock")
+      if ("held" in lock) throw new Error("the lock was not free")
+      return lock
+    }
+    const first = hold()
+    const stood: boolean[] = []
+    const sleep = async () => {
+      stood.push(existsSync(path))
+      first.release()
+    }
+    expect((await rmTold([path, "--wait"], { ...deps, sleep })).code).toBe(0)
+    expect(stood).toEqual([true])
+    writeFileSync(path, "x")
+    const second = hold()
+    let at = Date.parse("2026-11-02T12:00:00Z")
+    const started = at
+    const { code, err } = await rmTold([path, "--wait"], {
+      ...deps,
+      now: () => new Date(at),
+      sleep: async (ms) => void (at += ms),
+    })
+    second.release()
+    expect({ code, err: err.join("\n") }).toEqual({
+      code: 1,
+      err: expect.stringContaining(
+        "another playground rm --wait of j6rjgy-worker is still running",
+      ),
+    })
+    expect(at - started).toBeLessThanOrEqual(WAIT_MAX_MS)
+    expect(existsSync(path)).toBe(true)
+  })
+
   test("the wait is bounded: past it the call is refused and the path stays", async () => {
     const { deps, path } = await spent()
     const fourth = path("fourth")
@@ -675,9 +713,10 @@ test("--worktree takes a folder with no .git in .claude/worktrees, asking neithe
   const prState = async () => expect.unreachable("it read a PR")
   const plain = await rmTold([bare], deps)
   expect(plain.err.join("\n")).toContain("playground rm --worktree removes it")
-  expect((await rmTold(["--worktree", bare], { ...deps, prState })).code).toBe(0)
+  expect((await rmTold(["--worktree", bare, "--discard"], { ...deps, prState })).code).toBe(0)
   expect(existsSync(bare)).toBe(false)
   const [entry] = listTrash(join(deps.data, "trash"))
+  expect(entry).not.toHaveProperty("bundle")
   expect(entry).not.toHaveProperty("git")
   expect((await rmTold(["--restore", entry!.id], deps)).code).toBe(0)
   expect(existsSync(join(bare, "web", "page.tsx"))).toBe(true)

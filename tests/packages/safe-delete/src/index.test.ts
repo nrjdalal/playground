@@ -1827,12 +1827,8 @@ describe("a folder with no .git directly in .claude/worktrees", () => {
     rosterOf(row)
     const freed = { head: "", number: 7, state: "MERGED" as const }
     const held = expect.stringContaining("is held by x9y8z7-reviewer")
-    for (const more of [
-      {},
-      { pr },
-      { discard: true, freed, pr },
-      { mergedHead: () => "1".repeat(40) },
-    ])
+    const mergedHead = () => expect.unreachable("it asked GitHub for the PR's head")
+    for (const more of [{}, { pr }, { discard: true, freed, pr }, { mergedHead }])
       expect(move(bare, more)).toMatchObject({ refused: held })
     expect(existsSync(bare)).toBe(true)
     rosterOf({ ...row, status: "ended" })
@@ -1974,9 +1970,13 @@ describe("a listed one-off folder in ops/", () => {
     expect(existsSync(join(moved, "searxng", "settings.yml"))).toBe(true)
   })
 
-  test("keeps the tripwire", () => {
+  test("keeps the tripwire, by its size and by its file count", () => {
     const { as, searxng } = withOps()
-    truncateSync(file(join(searxng, "big.bin")), LIMITS.bytes + 1)
+    const big = file(join(searxng, "big.bin"))
+    truncateSync(big, LIMITS.bytes + 1)
+    expect(as("ops", searxng)).toMatchObject({ kind: "tripwire" })
+    truncateSync(big, 0)
+    for (let i = 0; i < LIMITS.files; i++) writeFileSync(join(searxng, `f${i}`), "")
     expect(as("ops", searxng)).toMatchObject({ kind: "tripwire" })
     expect(existsSync(searxng)).toBe(true)
   })
