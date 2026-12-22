@@ -24,6 +24,8 @@ A version print, a `--help` or a run from the build folder proves the build, not
    Done when a loaded profile's attach path covers the installed path.
 4. **Launch proof.** Start the app from its installed path, as the owner's user, with its sandbox on and its real settings (permissions, config), in a profile folder of its own so the owner's open session stays untouched.
    Keep the exit status and stderr, or for an app with a window, a screenshot of it.
+   Before you say a feature is missing from a build, grep that build's own tree and binary for it and run the check on what turns it on (a consent pref, a flag, a playing video); a fresh profile proves only the defaults.
+   A protected video counts as playing only with a non-black frame and currentTime moving; a page shot alone is not enough.
    Done when it exited 0 or its window shows, and stderr holds no sandbox or permission error.
    A run with `--no-sandbox` skips the very check that fails at the owner's start, so it proves nothing here.
 5. **Menu entry.** A `.desktop` file the install writes or rewrites under `~/.local/share/applications` keeps the mode its siblings have (644), and the install then runs `update-desktop-database ~/.local/share/applications` and touches that folder, so GNOME keeps it in Show Apps.

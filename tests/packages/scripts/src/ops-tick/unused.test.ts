@@ -249,7 +249,7 @@ test("the record guards and lists nothing itself: ~/.bun and the clone, both rec
   expect(paths.filter((p) => p.startsWith(at(".bun")) || p.startsWith(repo))).toEqual([])
 })
 
-test("a dry run removes nothing: every file stays, and docker is only read", async () => {
+test("a dry run removes nothing: every file stays, and docker and ps are only read", async () => {
   const { at, models, places, runs } = setUp()
   await measureUnused(places)
   for (const path of [
@@ -262,6 +262,7 @@ test("a dry run removes nothing: every file stays, and docker is only read", asy
     "docker image ls",
     "docker ps -a",
     "docker image inspect",
+    "ps -axww -o",
   ])
 })
 
@@ -510,4 +511,52 @@ test("a sharded model's four loose shards under models/ are one item end to end:
     recorded: false,
     shards,
   })
+})
+
+// A data folder with four skill snapshots under orgs/home, each a small file and dated by its folder: one old that nothing loads, one old the marketplace's ws-home entry names, one old a running session's --plugin-dir names, and one written yesterday.
+const snapshotsSetUp = () => {
+  const home = mkdtempSync(join(tmpdir(), "unused-"))
+  homes.push(home)
+  const data = join(home, ".playground")
+  const snap = (id: string, at: number) => {
+    const dir = join(data, "orgs", "home", id)
+    sized(join(dir, "skills", "pr-board", "SKILL.md"), 2 * MB)
+    utimesSync(dir, at / 1000, at / 1000)
+    return dir
+  }
+  const unused = snap("aaaaaaaaaaaaaaaa", NOW - 30 * DAY)
+  snap("bbbbbbbbbbbbbbbb", NOW - 30 * DAY)
+  snap("cccccccccccccccc", NOW - 30 * DAY)
+  snap("dddddddddddddddd", NOW - DAY)
+  mkdirSync(join(data, "orgs", ".claude-plugin"), { recursive: true })
+  writeFileSync(
+    join(data, "orgs", ".claude-plugin", "marketplace.json"),
+    JSON.stringify({
+      name: "ws",
+      plugins: [{ name: "ws-home", source: "./home/bbbbbbbbbbbbbbbb" }],
+    }),
+  )
+  const ps = `claude --plugin-dir /elsewhere/.playground/orgs/home/cccccccccccccccc --model opus\n`
+  return { data, home, ps, unused }
+}
+
+test("a skill snapshot over 7 days old that no running session and no marketplace entry loads is listed; the marketplace's, a loaded one and a new one stay", async () => {
+  const { data, home, ps, unused } = snapshotsSetUp()
+  const run = async (argv: string[]) =>
+    argv[0] === "ps" ? { code: 0, out: ps } : { code: 127, out: "" }
+  const { items } = await measureUnused({ data, home, now: NOW, run })
+  expect(items.map(({ bytes: _, ...rest }) => rest)).toEqual([
+    { kind: "snapshot", path: unused, recorded: false },
+  ])
+})
+
+test("no snapshot is listed when ps does not answer, since a live session's snapshot cannot be told apart", async () => {
+  const { data, home } = snapshotsSetUp()
+  const { items } = await measureUnused({
+    data,
+    home,
+    now: NOW,
+    run: async () => ({ code: 1, out: "" }),
+  })
+  expect(items).toEqual([])
 })

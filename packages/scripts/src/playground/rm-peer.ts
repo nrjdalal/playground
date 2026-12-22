@@ -1,10 +1,20 @@
-import { existsSync, mkdtempSync, readFileSync, rmdirSync, rmSync, writeFileSync } from "node:fs"
+import {
+  existsSync,
+  lstatSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmdirSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs"
 import { homedir } from "node:os"
-import { join } from "node:path"
+import { basename, dirname, join, resolve } from "node:path"
 
 import { dataDir } from "@packages/env/data-dir"
 import { deleteWeights, isWeights, type Roots } from "@packages/safe-delete"
 
+import STATUSES from "../../../../scripts/roster-statuses.json"
 import { dropPaths, readRecord } from "../machine-record/record"
 import { mainCheckout } from "../main-checkout"
 import { CARD_ID } from "../ops-tick/unused-card"
@@ -14,7 +24,7 @@ import { removeSet, shardSet } from "./shards"
 
 // The far end of an approved removal on a peer's own machine, run from there by the ssh `peerArgv` shapes: <path> <bytes> <card>, a path on the record or under a recorded folder at the card's exact size, re-checked here before the same deleteWeights drops it.
 export const RM_PEER_USAGE =
-  "usage: playground rm --card <id> --peer <machine> <path> (a far end takes <path> <bytes> <card>) | --worktree <path> --peer <machine> (a far end takes --session <name> then rm's --worktree words, the roster on stdin)"
+  "usage: playground rm --card <id> --peer <machine> <path> (a far end takes <path> <bytes> <card>) | [--worktree] <path> --peer <machine> (a far end takes --session <name> then rm's words, the roster on stdin)"
 
 export type RmPeerDeps = {
   data: string
@@ -101,8 +111,34 @@ const agentsOf = (text: string): unknown[] | null => {
   }
 }
 
-// The peer's far end of rm --worktree --peer: --session <name>, then rm's own --worktree words, its hold check read against the roster the roster's machine sent on stdin and the peer's own (its checkers' rows), merged and written 0600 in a mkdtemp folder of this one removal's own, which goes on every way out; no sent roster, or one that will not parse, refuses, so the peer's own never stands in alone, and a peer's own that will not parse refuses too, while an absent one leaves the sent one alone; a protected or tripwire refusal exits 3, so the roster's machine tells its dispatcher.
-export async function runRmPeerWorktree(
+type Row = { machine?: unknown; name?: unknown; status?: unknown } | null
+
+// Why a session's scratch folder on this peer stays, or null: its path is not written whole as a real folder directly in this data folder's scratch/ or scratchpad/, reached through no symlink; a live row in either roster names it, as itself or as `<folder>-<role>`; or no row says it ended, in the sent roster or the peer's own (a row there with a machine tells of another one), since a session started after the roster was read has no row yet.
+const scratchRefusal = (path: string, data: string, sent: Row[], own: Row[]): string | null => {
+  const at = resolve(path)
+  const folders = ["scratch", "scratchpad"].map((dir) => join(realpathSync(data), dir))
+  if (
+    at !== path ||
+    !folders.includes(dirname(at)) ||
+    !lstatSync(at, { throwIfNoEntry: false })?.isDirectory() ||
+    realpathSync(at) !== at
+  )
+    return `${path} is not a real folder directly in ${folders.join(" or ")}, so it stays`
+  const name = basename(at)
+  const live = [...sent, ...own].find(
+    (row) =>
+      STATUSES.live.includes(String(row?.status)) &&
+      (row?.name === name || String(row?.name).startsWith(`${name}-`)),
+  )
+  if (live) return `${path} is held by ${live.name}, which the roster lists as ${live.status}`
+  const ended = [...sent, ...own.filter((row) => !row?.machine)].some(
+    (row) => row?.name === name && row.status === "ended",
+  )
+  return ended ? null : `no roster row says ${name} has ended, so ${path} stays`
+}
+
+// The peer's far end of rm --peer without a card: --session <name>, then rm's own --worktree words or an ended session's scratch folder (scratchRefusal), its hold check read against the roster the roster's machine sent on stdin and the peer's own (its checkers' rows), merged and written 0600 in a mkdtemp folder of this one removal's own, which goes on every way out; no sent roster, or one that will not parse, refuses, so the peer's own never stands in alone, and a peer's own that will not parse refuses too, while an absent one leaves the sent one alone; a protected or tripwire refusal exits 3, so the roster's machine tells its dispatcher.
+export async function runRmPeerMove(
   words: string[],
   roster: string,
   deps: RmDeps,
@@ -112,14 +148,21 @@ export async function runRmPeerWorktree(
     flag === "--session" && session && !session.startsWith("--")
       ? rmArgs(rest)
       : { error: RM_PEER_USAGE }
-  if ("error" in args || !("worktree" in args) || !args.worktree || args.peer !== undefined) {
+  if (
+    "error" in args ||
+    !("worktree" in args) ||
+    args.peer !== undefined ||
+    args.card !== undefined ||
+    args.stray
+  ) {
     console.error(`playground: ${RM_PEER_USAGE}`)
     return 2
   }
+  const what = args.worktree ? "no worktree" : "no folder"
   const sent = agentsOf(roster)
   if (!sent) {
     console.error(
-      "playground: no roster reached the peer from the roster's machine, so no worktree is removed",
+      `playground: no roster reached the peer from the roster's machine, so ${what} is removed`,
     )
     return 1
   }
@@ -127,8 +170,15 @@ export async function runRmPeerWorktree(
   const own = existsSync(ownPath) ? agentsOf(textOf(ownPath)) : []
   if (!own) {
     console.error(
-      `playground: the peer's own roster ${ownPath} does not parse, so no worktree is removed`,
+      `playground: the peer's own roster ${ownPath} does not parse, so ${what} is removed`,
     )
+    return 1
+  }
+  const kept = args.worktree
+    ? null
+    : scratchRefusal(args.path, deps.data, sent as Row[], own as Row[])
+  if (kept) {
+    console.error(`playground: ${kept}`)
     return 1
   }
   const dir = mkdtempSync(join(deps.data, "rm-peer-roster-"))
@@ -156,7 +206,7 @@ if (import.meta.main) {
     const words = process.argv.slice(2)
     const code =
       words[0] === "--session"
-        ? await runRmPeerWorktree(
+        ? await runRmPeerMove(
             words,
             await Bun.stdin.text(),
             rmDeps(join(import.meta.dir, "..", "..", "..", "..")),

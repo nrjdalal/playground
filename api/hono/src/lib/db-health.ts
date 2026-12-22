@@ -47,6 +47,9 @@ export const probeDb = async (
   }
 }
 
+// Whether the tunnel's protections are on: they are while PLAYGROUND_TUNNEL_HOST is set, and the answer carries no name.
+export const tunnelProtected = (host: string | undefined): boolean => Boolean(host)
+
 // What the body says about the machine the stack reads: its source, the sidebar's dispatcher rows, and the branch while the checkout runs as a Vibeground.
 export type HealthMachine = {
   dashboard: DashboardSource["kind"]
@@ -54,7 +57,7 @@ export type HealthMachine = {
   vibe: string | null
 }
 
-// The /api/health body: the fields it always carried, plus the database's state and an overall message that degrades when it cannot be reached, and the machine's word, which the web's server render reads with it. It reads no machine itself, so the hosted build serves it too.
+// The /api/health body: the fields it always carried, whether the tunnel's protections are on, plus the database's state and an overall message that degrades when it cannot be reached, and the machine's word, which the web's server render reads with it. It reads no machine itself, so the hosted build serves it too.
 export const healthBody = async (
   machine: HealthMachine | Promise<HealthMachine>,
   database: Database = db,
@@ -63,6 +66,7 @@ export const healthBody = async (
   { db: DbCheck["state"]; dbError?: string } & HealthMachine & {
       environment: (typeof env)["NODE_ENV"]
       message: "ok" | "degraded"
+      tunnel: boolean
       version: string
     }
 > => {
@@ -77,6 +81,7 @@ export const healthBody = async (
     dispatcherSlots,
     environment: env.NODE_ENV,
     message: checked.state === "ok" ? "ok" : "degraded",
+    tunnel: tunnelProtected(env.PLAYGROUND_TUNNEL_HOST),
     version: getBuildVersion(),
     vibe,
   }

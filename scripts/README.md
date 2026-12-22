@@ -59,19 +59,22 @@ The factory's hooks are in [hooks/README.md](./hooks/README.md).
   It is also refused in a checkout of an org `ext.links` guards (a folder on the session's path named for one), and on a brief naming a word of the `glm-refused-sources` guard list (`packages/scripts/src/playground/guard-list.ts` reads it, empty in the checkout), since no guarded org's data reaches GLM.
   A machine with extensions whose `ext.links` or list cannot be read refuses every GLM start, naming the fix.
   A GLM start's prompt, and a resume's given `--brief`, adds that Skill, Read, Bash, Edit and Write are already loaded and ToolSearch lists only deferred tools, since two GLM workers read ToolSearch's list as their whole toolset and stopped.
-  `--backend local` runs the session on this machine's local model (K) through Claude Code under GLM's limits, the launch and its checks in `LOCAL_URL` and `LOCAL_SERVED`: `ANTHROPIC_BASE_URL=http://127.0.0.1:8000`, `ANTHROPIC_AUTH_TOKEN=local` (a placeholder, with no Keychain read), every model mapped to the served name `local`, `--model local`, `ENABLE_TOOL_SEARCH=true`,
+  `--backend local` runs the session on this machine's local model (K) through Claude Code under GLM's limits, the launch and its checks in `LOCAL_URL` and `LOCAL_SERVED`: `ANTHROPIC_BASE_URL=http://127.0.0.1:8000` (the port the state names, or the `--server` port, in its place), `ANTHROPIC_AUTH_TOKEN=local` (a placeholder, with no Keychain read), every model mapped to the served name `local`,
+  `--model local`, `ENABLE_TOOL_SEARCH=true`,
   `CLAUDE_CODE_MAX_CONTEXT_TOKENS` at the `local` card's `max_model_len` less 8192 (120000 for a card with no number above 16384), since Claude Code assumes 1M for a name it does not know,
   and `factory-settings-local-120k.json`, GLM's file with the telemetry off in a 120k window, capped at that declared one.
   The model's chat template reads no effort, so each `--effort` sets Claude Code's thinking, named in the launch line's no-op label (`: effort low, thinking off;`):
   `low` off (`CLAUDE_CODE_EXTRA_BODY='{"thinking":{"type":"disabled"}}'`, since Claude Code sends no `thinking` field at `MAX_THINKING_TOKENS=0` off Anthropic's API), `medium` capped at 8192 tokens (`MAX_THINKING_TOKENS=8192` with `CLAUDE_CODE_MODEL_CAPABILITIES=local=-adaptive_thinking`, since adaptive thinking ignores the cap), and `high` and above uncapped.
   `packages/scripts/src/local-thinking-check.ts` prints what each level sends to a loopback stub.
   It is refused where GLM is (a reviewer or tester, an org's checkout, a brief naming a `glm-refused-sources` word), for a manager (the second dispatcher included) or a researcher, and beside `--account`, `--model` or `--ssh`; it is refused too when a GET of `/v1/models` on that port, 5 s at most, lists no `local`.
+  With no `--server` it runs on this machine's own server, on the port this machine's `models/state.json` names (`herePort`, `packages/scripts/src/spawn/local-cap.ts`): 8001 when the state names a server there alone, else 8000; the GET and the launch take that port.
+  `playground model record <name> --port <port> --max-sessions <n>` writes that row for a server started by hand, its container left blank so the keep beat and a swap never stop it.
   `--server <port>` runs it on the peer's model through `ops-model-tunnel`'s loopback port, 18000 or 18001 (`TUNNEL_PORTS`, `packages/scripts/src/spawn/local-cap.ts`), refusing any other port and `--server` without `--backend local`; the GET and the launch then take that port.
-  While an eval night's or a started `model-eval serve`'s exclusive `model:<peer>:<port>` lease in the data folder's `ops/leases.json` holds the peer's model, a start on a tunnel port falls back to this machine's 8000 with one stderr line naming the holder and its `until`,
+  While an eval night's or a started `model-eval serve`'s exclusive `model:<peer>:<port>` lease in the data folder's `ops/leases.json` holds the peer's model, a start on a tunnel port falls back to this machine's own model with one stderr line naming the holder and its `until`,
   and a resume falls back the same way while keeping its pin for after the night (`packages/scripts/src/leases/cli.ts`), and a tunnel session holds a shared lease on that server until `spawn.sh close`;
   a past `until` or a lease of this machine changes nothing, and a table that does not read warns once and counts as no lease.
   Every local start, a resume aside, appends `{"at","name","port"}` to the data folder's `ops/local-starts.jsonl`, so the night's demand for local workers can be measured.
-  Its gate counts the live roster rows pinned on its port (`claude-code local`, or `claude-code local <port>` on a tunnel port, whose cap is 2, `TUNNEL_SESSION_CAP`), and on 8000 the tunnel's too while an eval night's or a started `model-eval serve`'s model lease holds the peer, since those resume there then,
+  Its gate counts the live roster rows pinned on its port (`claude-code local`, or `claude-code local <port>` on a tunnel port, whose cap is 2, `TUNNEL_SESSION_CAP`), and on this machine's port the tunnel's too while an eval night's or a started `model-eval serve`'s model lease holds the peer, since those resume there then,
   against the `maxSessions` the model switch's `models/state.json` gives this machine's server on that port (`packages/scripts/src/spawn/local-cap.ts`), else 6, K's measured limit (`LOCAL_SESSION_CAP`),
   and that server's speed from the keep beat, under 15 minutes old,
   against the speed and first-token floors (`localModels.minTps`, `localModels.maxFirstTokenSeconds`), refusing while a request waits, in place of the Claude usage gate, and it takes GLM's load and memory gate; `no-glm-heavy-path` fences it as a GLM session.
@@ -87,7 +90,8 @@ The factory's hooks are in [hooks/README.md](./hooks/README.md).
   A worker's brief carries one `Class:` line, which sets its model and effort: `opus` (`models.default`) at high, `sonnet` and `haiku` at medium, `local` as `--backend local`, with an effort after the class (`Class: sonnet high`) overriding its own.
   `--model`, `--effort` and `--backend` win over it, a worker start whose brief holds no such line or two is refused, and every other start reads no class; the resume record keeps the model and effort the class gave.
   `--model <id>` picks the Claude model for a start or a resume, one of the `models.claude` setting, else the one a worker brief's class names, else `models.default` (the docs list each key and its default).
-  It is refused for any other id, an empty or missing value, on GLM, which maps every model itself, and for a reviewer or tester (a column of either, or a resume of a `reviewer-` or `tester-` session) on anything but `models.checker`, which a checker runs on with no `--model`,
+  It is refused for any other id (but a resume's own record naming one the setting no longer lists, which runs on `models.default` and prints one line naming both), an empty or missing value, on GLM, which maps every model itself, and for a reviewer or tester (a column of either, or a resume of a `reviewer-` or `tester-` session) on anything but `models.checker`,
+  which a checker runs on with no `--model`,
   since its verdict gates a merge; no backend pin records it, so a resume by hand takes it afresh and one with no `--model` runs on `models.default`.
   `--effort <level>` sets a start's or a resume's effort, one of low, medium, high, xhigh or max, with none the one a worker brief's class gives, else high; it is refused for any other value, an empty or missing value, given twice, and with restore, close or read.
   The resume record keeps an effort other than high on its exec line, so a restore runs at the same effort, and a resume with no `--effort` runs at high.
@@ -139,7 +143,7 @@ The factory's hooks are in [hooks/README.md](./hooks/README.md).
   Each of those resumes runs with `SPAWN_RESTORING=1`: it reads the row again once the live-name check finds the session gone and again just before the launch, exiting 4 on a down row, which restore prints as `skipped <name>: its roster row reads <status>`, and its roster write leaves an ended row ended, so a close landing at any point of the resume keeps the session down;
   a resume by hand sets an ended, done or parked row back to starting, a parked row's hold dropped with it, and refuses a row that reads done, or ended with an `endReason` (auto-end's, ROSTER.md), naming its status and reason, unless `--force`, anywhere among its words, brings it back on purpose;
   a plain `spawn.sh close` writes no reason, so a close then a resume, as an account move runs, needs no `--force`.
-  It prints one line a record on its server, `restored <name>`, `skipped <name>: <reason>`, `waiting <name>: <reason>` or `not restored <name>: <reason>`, so a session it passed over, held or could not bring back is named with the reason.
+  It prints one line a record on its server, `restored <name>` (then `: <spawn.sh's line>` for one whose model `models.claude` no longer lists), `skipped <name>: <reason>`, `waiting <name>: <reason>` or `not restored <name>: <reason>`, so a session it passed over, held or could not bring back is named with the reason.
   A resume waits (`restore_waits`) when a gate holds it over a reading that falls (`the <gate> gate holds it:`) or focus stands for another session; a gate that cannot read its input or reads a bad setting is no wait, since waiting never ends it.
   It runs the first dispatcher's record first, which its resume takes past every gate, then every other manager's (role dispatcher or lead), then the rest, so the managers are back before the workers, and exits 0 when its only misses wait, 1 for a `not restored` line or a run that tried no session.
   `spawn.sh close <name> [session id]` ends a herdr session for the one it reports to: it closes the one pane labelled with the name on the server its resume record names, refuses a runtime pin that reads a word other than herdr, a missing record, no pane or two carrying the label (two with no session id, naming the id to give), and the caller's own pane;
@@ -345,16 +349,27 @@ The factory's hooks are in [hooks/README.md](./hooks/README.md).
 
 ## After a power cut
 
-- A boot with no clean shutdown can leave a torn loose object in the shared git store, which breaks every `git fetch`, and a merge lock its dead pr:merge run held.
-  ops-tick's `boot-check` beat takes both on, once per boot, on a minute inside gh-auth's first 10 minutes (`BOOT_MS` in `packages/scripts/src/ops-tick/tick.ts`), keeping the boot it finished in `ops/tick/boot-check.json`.
+- A boot with no clean shutdown can leave a torn loose object in the shared git store, which breaks every `git fetch`, a worktree caught mid-commit, and a merge lock or a run-slot lane its dead run held.
+  ops-tick's `boot-check` beat takes them on, once per boot, on a minute inside gh-auth's first 10 minutes (`BOOT_MS` in `packages/scripts/src/ops-tick/tick.ts`), keeping the boot it finished in `ops/tick/boot-check.json`.
   It reads the boot alone (`readBootTime` in `packages/scripts/src/ops-machine/readings.ts`: macOS's `kern.boottime`, Linux's `/proc/stat` btime), never a wake, since every process from before a sleep lives on.
 - First it lets go of a merge lock whose `pr` file is older than the boot, into `merge-locks/<pr>-<epoch ms>-boot`, with one line to Ops: every process of the old boot is dead, and a pid from then can name a live process now.
+- Next it clears each run-slot lane whose folder and holder file are both older than the boot, by their mtimes, with one line to Ops for each: run-slot itself waits 2 hours on a holder line the cut left with no pid.
+  It clears a lane as run-slot's `reclaim` does, under the same claim, the holder line first and then the folder.
+  A claim the cut left in the lane is taken over when it too is older than the boot.
+  A lane with either time after the boot, or one that does not read, stays, and so does one a live reclaim holds.
 - Then it runs `git fsck --no-dangling` on the shared store through run-slot (3 s measured on the main checkout's store), which stops at the first torn loose object, so it runs again after each repair, 10 passes at most.
   A torn object that only a gate-owned worktree's HEAD or HEAD reflog names (`GATE_WORKTREES`, `merge-types` today) is repaired under the merge lock: the object moved into `ops/git-torn/<sha>-<epoch ms>`, the worktree's HEAD re-pointed with `git update-ref --no-deref` to the newest commit its reflog holds that reads whole, and one line to Ops.
   While a live merge holds the lock the repair waits for the next minute.
   The `invalid reflog entry` fsck then names for a moved object counts as repaired.
   fsck names a torn object two ways, both read: a `fatal: loose object <sha> ... is corrupt` stop for one a HEAD reaches, and an `error: <sha>: object corrupt or missing` line for one only a reflog names.
-- Every other break gets one line to Ops' waiter queue and one Inbox alert naming the path, and the beat changes nothing there.
+- Every other break is reported only once two fsck runs in a row, 30 seconds apart, both name it, since a tree a session is still writing can read as missing in one.
+  It gets one line to Ops' waiter queue and one Inbox alert naming the path, and the beat changes nothing there.
+- The same line and alert name each worktree the cut caught mid-commit: its branch ref is an empty file, the last line of its reflog is torn, or its index names an empty object.
+  They give the four hand steps too, and the beat runs none of them, since a reset is a hand's call:
+  1. Move the empty ref file aside, so packed-refs supplies the branch.
+  2. Copy the reflog, then drop its torn last line.
+  3. Save `git status` and `git diff`, then run a mixed `git reset`.
+  4. Run `git fsck`; the repair is done when it exits 0.
 - A check that a live merge's lock or a failure kept unfinished through the window gets the same line and alert once the window ends, naming why, so a dropped check is never silent.
   The logic lives in `packages/scripts/src/ops-tick/boot-check.ts`; tests: `bun run test:file tests/packages/scripts/src/ops-tick/boot-check.test.ts`.
 
@@ -414,7 +429,7 @@ The factory's hooks are in [hooks/README.md](./hooks/README.md).
   macOS's daily temp cleaner (03:35 local) empties an installed package by its files' age and leaves `.installed`, so before the run each measured hook and each `scripts/hooks/*-worker.ts` in the tree loads in a fresh `bun` process (`unloaded`; the runtime-apis skill's `## Bun traps` says why),
   and a tree where one fails moves aside as `<sha>.pruned-<ms>` and builds again; one that still fails ends the run.
   After the run they load once more, and a tree emptied mid-run exits 1 and stores nothing, since a hook's Worker resolves its packages again at each call and its `onerror` allows the call, so canary's side would read every later call as allowed.
-- A replay of a hook that reads the network (the push scans' live read, `heldBy` in `packages/safe-delete/src/live-refs.ts`) runs that read for real, with this Mac's own git credentials, against each remote a replayed push names.
+- A replay of a hook that reads the network (the push scans' live read, `readHeld` in `packages/safe-delete/src/live-refs.ts`) runs that read for real, with this Mac's own git credentials, against each remote a replayed push names.
   Replay it only where the run is allowed to read every such remote, and write in the Evidence that the replay read them with this Mac's credentials, printing no token and no remote URL.
 - It prints one line of counts per hook, the figures a hook PR's Evidence quotes: forms, cases, the same, newly allowed and newly refused, split by the form's class; calls, the same, newly allowed and newly refused.
   The first 20 changed cases of each hook go to stderr, so read them there, and past 20 one more line says how many it cut, `<hook>: <n> more changed lines not shown (--all prints them)`.
