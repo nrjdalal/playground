@@ -15,6 +15,7 @@ const RELAY = join(import.meta.dir, "yard-relay-scenario.ts")
 const GITHUB = join(import.meta.dir, "yard-github.ts")
 const BOT = join(import.meta.dir, "yard-bot-scenario.ts")
 const BOT_LOG = join(import.meta.dir, "yard-bot-log-scenario.ts")
+const INVITE = join(import.meta.dir, "yard-invite-scenario.ts")
 const SWAP = join(import.meta.dir, "yard-swap-scenario.ts")
 // the made-up public key yard-relay-scenario.ts pairs, and sends again as its box key
 const PAIR_KEY = {
@@ -234,6 +235,49 @@ describe.skipIf(!dockerUp())("Yard's routes on the hosted build", () => {
     await sql`insert into yard_token (id, hash, name, user_id) values (${crypto.randomUUID()}, ${createHash("sha256").update(relayOn(id)).digest("hex")}, ${"studio"}, ${id})`
     return relayOn(id)
   }
+
+  test("GET /me gives the owner's own token the ids of the pending invite requests and nothing on who asked, no one else the key, and no token lists, opens or denies one (#153)", async () => {
+    await sql`insert into "user" (id, name, email, login, role) values ('iv', 'iv', ${["iv", "example.com"].join("@")}, 'iv', 'owner')`
+    await sql`insert into "user" (id, name, email, login, role) values ('ib', 'ib', ${["ib", "example.com"].join("@")}, 'inviter[bot]', 'member')`
+    await sql`insert into yard_bot (user_id, made_by) values ('ib', 'iv')`
+    for (const [secret, name, userId] of [
+      [relayOn("iv"), "mac", "iv"],
+      ["yard_iv", "studio", "iv"],
+      ["yard_ib", "bot", "ib"],
+    ])
+      await sql`insert into yard_token (id, hash, name, user_id) values (${crypto.randomUUID()}, ${createHash("sha256").update(secret!).digest("hex")}, ${name}, ${userId})`
+    const asker = await tokenFor("asker")
+    const [first, second] = [crypto.randomUUID(), crypto.randomUUID()]
+    await sql`insert into yard_invite (id, created_at, for_login, requested_by, status) values
+      (${second}, now(), 'newcomer-two', 'asker', 'requested'),
+      (${first}, now() - interval '1 hour', 'newcomer-one', 'asker', 'requested'),
+      (${crypto.randomUUID()}, now(), 'newcomer-open', 'asker', 'open'),
+      (${crypto.randomUUID()}, now(), 'newcomer-gone', 'asker', 'revoked')`
+    const run = child(await Bun.file(INVITE).text(), {
+      BOT_TOKEN: "yard_ib",
+      MEMBER_TOKEN: asker,
+      OWNER_ID: "iv",
+      OWNER_READ_ONLY: "yard_iv",
+      OWNER_TOKEN: relayOn("iv"),
+      PENDING: `${first},${second}`,
+      POSTGRES_URL: url,
+    })
+    await sql`delete from "user" where id = 'ib'`
+    expect(run.err).not.toContain("error:")
+    expect(JSON.parse(last(run.out))).toEqual({
+      afterAnswers: [],
+      answered: [200, 200],
+      bot: 403,
+      browser: { login: "iv", owner: true },
+      member: { login: "asker", owner: false },
+      readOnlyToken: { login: "iv", owner: true, pendingInvites: [first, second] },
+      stillPending: [first, second],
+      token: { login: "iv", owner: true, pendingInvites: [first, second] },
+      tokensOnInvites: { calls: 20, statuses: [403] },
+    })
+    // neither an answer above nor a log line of the hosted side names who asked, by login or email, or whom they asked for
+    expect(`${run.out}${run.err}`.replace('"login":"asker"', "")).not.toMatch(/asker|newcomer/)
+  })
 
   // a fan-out runs after the write has committed, so one that fails must not turn the answer into a 500
   test("a post and a read answer what they wrote while KV_URL's Redis refuses every command", async () => {

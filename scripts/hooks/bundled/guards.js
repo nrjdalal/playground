@@ -11100,6 +11100,81 @@ var contentFields = {
   meta: record2(string2(), unknown2()).nullable(),
   value: union([array(unknown2()), record2(string2(), unknown2())]).nullable()
 };
+// packages/settings/src/guard-keys.ts
+var GUARD_SETTING_KEYS = [
+  "ext.links",
+  "ext.order",
+  "ext.repos",
+  "factory.archiveRepo",
+  "factory.deployDomains",
+  "factory.publicRepo",
+  "github.pollMinutes",
+  "github.reviewerRepos",
+  "github.reviewers",
+  "glm.readOnlyLoad5",
+  "live.branch",
+  "owner.names",
+  "paths.codeRoot",
+  "sessions.aliases",
+  "sessions.names",
+  "slack.gatedSends",
+  "usage.keychainService",
+  "wa.alert",
+  "wa.alertCheck",
+  "wa.device",
+  "wa.guestPolicy",
+  "wa.owner",
+  "wa.replyPolicy",
+  "yard.logReaders"
+];
+var GUARD_HOOKS = [
+  "after-compact",
+  "after-resume",
+  "guards",
+  "no-bare-slack-link",
+  "no-chat-question",
+  "no-desktop-owner-app",
+  "no-env-dump",
+  "no-extension-repo-write",
+  "no-extensions-write",
+  "no-false-green",
+  "no-glm-heavy-path",
+  "no-headed-browser",
+  "no-headless-login",
+  "no-hidden-program",
+  "no-kill-by-name",
+  "no-linear-ticket",
+  "no-live-sign-in",
+  "no-mac-web-build",
+  "no-main-checkout",
+  "no-off-palette-label",
+  "no-ours-merge",
+  "no-outside-pr-code",
+  "no-playground-leak",
+  "no-prepare-write",
+  "no-prompt-stop",
+  "no-protected-push",
+  "no-public-leak",
+  "no-raw-delete",
+  "no-raw-spawn",
+  "no-raw-vercel",
+  "no-raw-wa",
+  "no-release-comment",
+  "no-roster-write",
+  "no-sleep-poll",
+  "no-stash",
+  "no-unslotted-run",
+  "rules",
+  "session-state",
+  "writing-first"
+];
+var READ_GRANTS = ["BOT_GETS", "RELAY_GETS", "yard bot add"];
+var GUARD_WORDS = [
+  ...GUARD_HOOKS.flatMap((name) => name.includes("-") ? [name] : [`${name}.ts`, `\`${name}\``]),
+  ...GUARD_SETTING_KEYS,
+  ...READ_GRANTS
+].map((word) => word.toLowerCase());
+
 // packages/settings/src/items.ts
 var ATTACHMENT_LIMIT = 50 * 1024 * 1024;
 
@@ -15931,7 +16006,17 @@ var GUARD_KEYS = new Set([
   "wa.replyPolicy",
   "yard.logReaders"
 ]);
-var EXT_WRITES = new Set(["add", "import", "init", "link", "order", "remove", "sync", "unlink"]);
+var EXT_WRITES = new Set([
+  "add",
+  "import",
+  "import-scripts",
+  "init",
+  "link",
+  "order",
+  "remove",
+  "sync",
+  "unlink"
+]);
 var EXT_DRY = new Set(["add", "import", "init"]);
 var IDENTITY = ["CLAUDE_CODE_SESSION_ID", "CLAUDE_CONFIG_DIR", "PLAYGROUND_ROLE"];
 var SCORE_AS_OTHER = `playground ext score on a line that clears or sets ${IDENTITY.join(", ")}, which reads as another author than the calling session`;
@@ -16353,7 +16438,7 @@ async function onGlm(raw, environment = process.env) {
   if (/(?:^|\/\/|\.)api\.z\.ai(?:[:/]|$)/.test(base))
     return true;
   const local = /^https?:\/\/(?:127\.0\.0\.1|localhost):(\d+)(?:\/|$)/.exec(base)?.[1];
-  if (local && [PORTS[0], ...PORTS.map((port) => port + 1e4)].includes(Number(local)))
+  if (local && [...PORTS, ...PORTS.map((port) => port + 1e4)].includes(Number(local)))
     return true;
   const id = sessionOf(raw);
   if (typeof id !== "string")
@@ -19798,23 +19883,10 @@ var optionName = (word) => word.toLowerCase().replace(/[_-]/g, "");
 var turnsOn = (name, inverted) => optionName(name) === (inverted ? "noallexport" : "allexport");
 var holdsName = (word) => /(?<![\w./]|[\w./]-)allexport(?![\w./-])/i.test(word);
 var attached = (word) => !/^[\w-]+$/.test(word) && holdsName(word);
-var keyTurnsOn = (name, value) => value !== "off" && turnsOn(name, false) || value !== "on" && turnsOn(name, true);
 var namesMode = (bare) => {
   let verb;
   let sign;
-  let list = false;
-  const words = bare.match(/[^\s;&|()]+|[;&|()]/g) ?? [];
-  for (const [k, word] of words.entries()) {
-    if (/^[;&|]$/.test(word))
-      list = false;
-    const keys = word.matchAll(/([\w-]+)\]\+?:{0,2}=(\w*)/g);
-    if ([...keys].some(([, key, value]) => keyTurnsOn(key, value)))
-      return true;
-    if (list && keyTurnsOn(word, words[k + 1]))
-      return true;
-    if (/^options\+?=$/.test(word) || word === "options" && words[k - 1] === "-A")
-      list = true;
-    const cluster = /^[-+][A-Za-z0-9]*?o(?=.)/.test(word) ? word : "";
+  for (const word of bare.match(/[^\s;&|()]+|[;&|()]/g) ?? []) {
     if (/^[;&|()]$/.test(word))
       verb = sign = undefined;
     else if (sign) {
@@ -19826,14 +19898,9 @@ var namesMode = (bare) => {
         return true;
     } else if (word === "setopt" || word === "unsetopt")
       verb = word;
-    else if (/^[-+][A-Za-z0-9]*o$/.test(word))
+    else if (/^[-+][A-Za-z]*o$/.test(word))
       sign = word[0];
     else if (word.startsWith("--") && turnsOn(word.slice(2), false))
-      return true;
-    else if ([...cluster.matchAll(/o/g)].some(({ index }) => {
-      const name = cluster.slice(index + 1);
-      return turnsOn(name, cluster[0] === "+") || attached(name);
-    }))
       return true;
     else if (/^SHELLOPTS=/i.test(word) && word.slice(10).split(/[:,]/).some((name) => turnsOn(name, false)))
       return true;

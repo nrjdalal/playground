@@ -1,6 +1,7 @@
 // The gates a Playground PR passes before it merges. Every verdict comment is posted as the repo's owner (the reviewer posts through gh under the owner's account), or under a login github.reviewers lists for the repo, so a gate reads only comments posted under those, and nobody else can post a verdict and merge. CI is GitHub's own check runs on the head, REQUIRED_CHECKS among them.
 
 import { atHead, verdictsOf, type GateName, type Verdict } from "@packages/config/verdicts"
+import { trustedAuthor } from "@packages/settings"
 
 import { newUserFiles } from "../new-user-gate/paths"
 import { bodyRefusal } from "./body"
@@ -89,11 +90,11 @@ export const BASE = "canary"
 
 // Pure: the newest verdict per gate at the head, from the comments of the owner and the repo's reviewer logins only, oldest comment first so a later one replaces an earlier.
 export function verdictsAt(facts: Pick<PrFacts, "comments" | "head" | "owner" | "reviewers">) {
-  const trusted = [facts.owner, ...(facts.reviewers ?? [])].map((login) => login.toLowerCase())
+  const trusted = [facts.owner, ...(facts.reviewers ?? [])]
   const newest = new Map<GateName, Verdict & { body: string }>()
   const sorted = [...facts.comments].sort((a, b) => a.createdAt.localeCompare(b.createdAt))
   for (const comment of sorted) {
-    if (!trusted.includes(comment.author.toLowerCase())) continue
+    if (!trustedAuthor(trusted, comment.author)) continue
     for (const verdict of verdictsOf(comment.body))
       if (atHead(verdict.at, facts.head))
         newest.set(verdict.gate, {
