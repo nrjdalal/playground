@@ -1,7 +1,9 @@
 import { verdictsOf } from "@packages/config/verdicts"
+import { trustedAuthor, verdictLogins } from "@packages/settings"
 
 import { cachedBy, ghFailure, run } from "@/lib/dashboard/agents"
 import { readFixtureMachine, readsLive } from "@/lib/dashboard/fixture"
+import { dataDir } from "@/lib/sessions/paths"
 
 // The PRs merged in each repo a worker opened one in, from a cached `gh api graphql` read per repo: what each cost is joined in report.ts, and here each gets its review rounds and any fix PR that followed it.
 
@@ -16,7 +18,7 @@ const MERGED_QUERY = `query($owner: String!, $name: String!, $after: String) {
   repository(owner: $owner, name: $name) {
     pullRequests(states: MERGED, first: ${PAGE_SIZE}, after: $after, orderBy: {field: UPDATED_AT, direction: DESC}) {
       nodes {
-        comments(last: 100) { nodes { body } }
+        comments(last: 100) { nodes { author { login } body } }
         createdAt
         files(first: 100) { nodes { path } }
         headRefName
@@ -29,6 +31,7 @@ const MERGED_QUERY = `query($owner: String!, $name: String!, $after: String) {
       pageInfo { endCursor hasNextPage }
     }
   }
+  viewer { login }
 }`
 
 export type MergedPr = {
@@ -96,8 +99,8 @@ export function fixesOf(pr: Listed, all: Listed[]): number[] {
 
 export type Page = { listed: Listed[]; next: string | null; oldest: number | null }
 
-// Pure: one page of the `gh api graphql` answer as the PRs it lists (anything off their shape dropped), the cursor to the next page and the oldest update on this one. An answer without the repository (an error, a rate limit) throws, so the cache keeps what it had.
-export function pageOf(out: string): Page {
+// Pure: one page of the `gh api graphql` answer as the PRs it lists (anything off their shape dropped), each with the comments of the logins `trustedBy` gives for the account gh reads as, the cursor to the next page and the oldest update on this one. An answer without the repository (an error, a rate limit) throws, so the cache keeps what it had.
+export function pageOf(out: string, trustedBy: (me: string) => string[]): Page {
   const answer: unknown = JSON.parse(out)
   const data = isRecord(answer) ? answer.data : null
   const repository = isRecord(data) ? data.repository : null
@@ -107,6 +110,9 @@ export function pageOf(out: string): Page {
     isRecord(value) && Array.isArray(value.nodes) ? value.nodes.filter(isRecord) : []
   const strings = (value: unknown, key: string): string[] =>
     nodes(value).flatMap((item) => (typeof item[key] === "string" ? [item[key]] : []))
+  const loginOf = (value: unknown): string =>
+    isRecord(value) && typeof value.login === "string" ? value.login : ""
+  const trusted = trustedBy(loginOf(isRecord(data) ? data.viewer : null))
   let oldest: number | null = null
   const listed = nodes(pulls).flatMap((pr) => {
     const updated = Date.parse(String(pr.updatedAt))
@@ -120,7 +126,9 @@ export function pageOf(out: string): Page {
     }
     return [
       {
-        comments: strings(pr.comments, "body"),
+        comments: nodes(pr.comments).flatMap((c) =>
+          typeof c.body === "string" && trustedAuthor(trusted, loginOf(c.author)) ? [c.body] : [],
+        ),
         createdAt: typeof pr.createdAt === "string" ? pr.createdAt : pr.mergedAt,
         files: strings(pr.files, "path"),
         headRefName: typeof pr.headRefName === "string" ? pr.headRefName : "",
@@ -139,9 +147,11 @@ export function pageOf(out: string): Page {
 
 // Every PR merged in a repo that was updated inside the list window (a merge is an update, so every PR merged inside it is here), a page at a time until a page reaches past the window. A fixture stack asks GitHub nothing: its fixture holds each repo's merged PRs as the query would return them.
 const listRepo = cachedBy(10 * 60 * 1000, async (repo: string): Promise<Listed[]> => {
+  const trustedBy = (me: string) => verdictLogins(dataDir(), repo, () => me)
   if (!readsLive()) {
     const nodes = readFixtureMachine().merged?.[repo] ?? []
-    return pageOf(JSON.stringify({ data: { repository: { pullRequests: { nodes } } } })).listed
+    return pageOf(JSON.stringify({ data: { repository: { pullRequests: { nodes } } } }), trustedBy)
+      .listed
   }
   const [owner, name] = repo.split("/")
   const edge = Date.now() - LIST_WINDOW_MS
@@ -169,7 +179,7 @@ const listRepo = cachedBy(10 * 60 * 1000, async (repo: string): Promise<Listed[]
       if (notFound) break
       throw new Error(reason)
     }
-    const { listed: more, next, oldest } = pageOf(out)
+    const { listed: more, next, oldest } = pageOf(out, trustedBy)
     listed.push(...more)
     if (!next || (oldest !== null && oldest < edge)) break
     after = next

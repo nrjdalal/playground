@@ -1,4 +1,4 @@
-import { afterAll, describe, expect, test } from "bun:test"
+import { afterAll, describe, expect, setDefaultTimeout, test } from "bun:test"
 import {
   chmodSync,
   existsSync,
@@ -49,6 +49,9 @@ import {
 } from "../../../../../packages/scripts/src/ops-tick/unused-card"
 import type { CleanupDeps } from "../../../../../scripts/ops/optimizer/auto_end"
 import { type Answers, fakeRun, ghErrors } from "./fake-run"
+
+// The heaviest row, one of other repos' checkouts, starts real git 137 times one after another, the clean's own starts included (counted), so each gets 1 s a start: one of 132 that met 30 s in a loaded CI batch had run at 0.23 s a start or slower.
+setDefaultTimeout(137_000)
 
 const CARD = "11111111-2222-3333-4444-555555555555"
 
@@ -1965,16 +1968,19 @@ describe("other repos' worktrees", () => {
   })
 
   // #1962
-  test("a worktree whose archive fails to write, or holds patches other than its commits no remote holds, is kept, the outbox line naming why", async () => {
-    const failed = night()
-    mkdirSync(join(failed.data, "scratchpad"), { recursive: true })
-    writeFileSync(join(failed.data, "scratchpad", "archive"), "")
-    await nightlyClean(failed.deps)(failed.ctx)
-    expect(existsSync(failed.w.unpushed)).toBe(true)
-    expect(outbox(failed.sent)).toContain(
-      `worktree ${failed.w.unpushed} kept: it has no PR and a commit no remote holds, and its archive at ${archiveOf(failed.data, failed.w.unpushed)} failed to write`,
+  test("a worktree whose archive fails to write is kept, the outbox line naming why", async () => {
+    const { ctx, data, deps, sent, w } = night()
+    mkdirSync(join(data, "scratchpad"), { recursive: true })
+    writeFileSync(join(data, "scratchpad", "archive"), "")
+    await nightlyClean(deps)(ctx)
+    expect(existsSync(w.unpushed)).toBe(true)
+    expect(outbox(sent)).toContain(
+      `worktree ${w.unpushed} kept: it has no PR and a commit no remote holds, and its archive at ${archiveOf(data, w.unpushed)} failed to write`,
     )
+  })
 
+  // #1962
+  test("a worktree whose archive holds patches other than its commits no remote holds is kept, the outbox line naming why", async () => {
     const { ctx, data, deps, sent, site, w } = night()
     // a merge commit, which git format-patch writes no patch for
     const side = git(site, "commit-tree", "-p", "main", "-m", "side", "main^{tree}").trim()
