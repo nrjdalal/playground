@@ -338,15 +338,9 @@ describe("ops-model-tunnel keeps its ssh across a restart (PG-4225)", () => {
     expect(stays.calls).toEqual([])
   })
 
-  test("a stop stays with the ssh when the stop leaves it up, even with no peer named", async () => {
-    const { calls } = await run({
-      alive: { ...OURS },
-      held: HELD,
-      leave: true,
-      env: "",
-      stopFirst: true,
-    })
-    expect(calls).toEqual([])
+  test("with no peer named, the recorded ssh is ended even while the job stays on", async () => {
+    const { calls } = await run({ alive: { ...OURS }, held: HELD, leave: true, env: "" })
+    expect(calls).toEqual(["end 4242", "clear"])
   })
 
   test("a stop the job leaves up keeps the ssh and its record", async () => {

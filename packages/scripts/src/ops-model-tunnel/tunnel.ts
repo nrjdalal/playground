@@ -60,11 +60,11 @@ export const leaves = async (data: string, signal: string | undefined): Promise<
 }
 
 // The held ssh the new job may take over: it must be the job's own record and ps must still show that pid with the same start stamp and the same argv, so a name, a pattern or a reused pid proves nothing.
-export const proven = async (link: Link, held: Held | null): Promise<Held | null> => {
-  if (!held) return null
-  const seen = await link.look(held.pid)
-  return seen && seen.started === held.started && seen.command === held.argv.join(" ") ? held : null
-}
+export const proves = (seen: Awaited<ReturnType<Link["look"]>>, held: Held): boolean =>
+  seen !== null && seen.started === held.started && seen.command === held.argv.join(" ")
+
+export const proven = async (link: Link, held: Held | null): Promise<Held | null> =>
+  held && proves(await link.look(held.pid), held) ? held : null
 
 export type KeepOptions = {
   data: string

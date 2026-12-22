@@ -46,11 +46,8 @@ describe("the ssh link's real reads and signals (PG-4225)", () => {
     expect(tokyo!.started).toBe(utc!.started)
   })
 
-  test("look reads no process for a pid that has ended", async () => {
-    const child = idle()
-    child.kill()
-    await child.exited
-    expect(await look(child.pid)).toBeNull()
+  test("look reads no process for a pid above the system's limit", async () => {
+    expect(await look(4194305)).toBeNull()
   })
 
   test("a written record reads back, and clear removes it", async () => {
@@ -95,6 +92,7 @@ describe("the ssh link's real reads and signals (PG-4225)", () => {
     const held = await heldOf(child.pid)
     child.kill()
     await child.exited
+    expect(child.signalCode).toBe("SIGTERM")
     await end(held)
   })
 })

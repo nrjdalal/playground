@@ -1,7 +1,7 @@
 import { rm } from "node:fs/promises"
 
 import { writeAtomic } from "../write-atomic"
-import type { Held, Link } from "./tunnel"
+import { type Held, type Link, proves } from "./tunnel"
 
 // ps's lstart is 24 characters wide, as "Wed Dec 23 00:51:59 2026"
 const STAMP_WIDTH = 24
@@ -10,7 +10,7 @@ const GONE_WAIT_MS = 3000
 
 // A pid's start stamp and command line from one ps call, read in UTC and the C locale so a changed zone or language never reads a healthy process as another; null when no process runs.
 export const look: Link["look"] = async (pid) => {
-  const proc = Bun.spawn(["ps", "-o", "lstart=", "-o", "args=", "-p", String(pid)], {
+  const proc = Bun.spawn(["ps", "-ww", "-o", "lstart=", "-o", "args=", "-p", String(pid)], {
     env: { ...process.env, LC_ALL: "C", TZ: "UTC" },
     stderr: "ignore",
     stdin: "ignore",
@@ -24,10 +24,7 @@ export const look: Link["look"] = async (pid) => {
   return started && command ? { command, started } : null
 }
 
-const owns = async (held: Held) => {
-  const seen = await look(held.pid)
-  return seen !== null && seen.started === held.started && seen.command === held.argv.join(" ")
-}
+const owns = async (held: Held) => proves(await look(held.pid), held)
 
 // TERM to the pid once ps still shows the record's start stamp and command, then waits for it to go; a pid that is gone, or now another process, is left alone.
 export const end = async (held: Held): Promise<void> => {
