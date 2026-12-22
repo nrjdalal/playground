@@ -3,7 +3,7 @@ import { join } from "node:path"
 
 import { kindOf, placedKindOf, SDK_PROBE } from "@packages/config/kinds"
 import { type SshLaunch, sshLaunchOf, sshProcessOf } from "@packages/config/ssh-probe"
-import { verdictOf } from "@packages/config/verdicts"
+import { atHead, verdictOf } from "@packages/config/verdicts"
 import { accountKey, accountSettings, accountsOf, readPolicy, RETIRED } from "@packages/settings"
 
 import STATUSES from "../../../../scripts/roster-statuses.json"
@@ -563,7 +563,7 @@ export async function prlessBranches(ctx: Context, agents: Json[]): Promise<stri
   return []
 }
 
-// Each open PR of ours in the factory repo, and each PR a live roster row names (pr or prs) in any other repo, read in one GraphQL search into ops/alerts-prs.json, which ops-unstick folds into alerts-pending.json: one whose last REPEATS review verdicts hold one score below 5 (a fresh round resets the idle clock, so a 3/5 every 20 minutes never idles), and one with no opening, new commit, verdict or comment for STALL_AFTER seconds that waits on neither its checks nor merge-on-ready. A PR held on purpose is left out: a park or hold label, or a line of its body or newest comment opening with Held: or Parked:.
+// Each open PR of ours in the factory repo, and each PR a live roster row names (pr or prs) in any other repo, read in one GraphQL search into ops/alerts-prs.json, which ops-unstick folds into alerts-pending.json: one whose last REPEATS review verdicts hold one score below 5 (a fresh round resets the idle clock, so a 3/5 every 20 minutes never idles), and one with no opening, new commit, verdict or comment for STALL_AFTER seconds that waits on neither its checks, merge-on-ready nor, in another repo, the owner's merge word (out of draft, green, its newest verdict 5/5 at the head). A PR held on purpose is left out: a park or hold label, or a line of its body or newest comment opening with Held: or Parked:.
 export async function stalledPrs(ctx: Context, agents: Json[]): Promise<string[]> {
   let factory: string
   try {
@@ -587,7 +587,7 @@ export async function stalledPrs(ctx: Context, agents: Json[]): Promise<string[]
     .map((r) => `repo:${r}`)
     .join(" ")}`
   const fields =
-    "number body createdAt repository { nameWithOwner } labels(first: 20) { nodes { name } } comments(last: 100) { nodes { body createdAt } } reviews(last: 1) { nodes { submittedAt } } commits(last: 1) { nodes { commit { checkSuites(first: 10) { nodes { createdAt } } committedDate statusCheckRollup { state } } } }"
+    "number body createdAt headRefOid isDraft repository { nameWithOwner } labels(first: 20) { nodes { name } } comments(last: 100) { nodes { body createdAt } } reviews(last: 1) { nodes { submittedAt } } commits(last: 1) { nodes { commit { checkSuites(first: 10) { nodes { createdAt } } committedDate statusCheckRollup { state } } } }"
   const query = `{ search(query: ${JSON.stringify(search)}, type: ISSUE, first: 50) { nodes { ... on PullRequest { ${fields} } } } }`
   const r = await ctx.run(["gh", "api", "graphql", "-f", `query=${query}`], { timeoutMs: 60_000 })
   let prs: {
@@ -603,6 +603,8 @@ export async function stalledPrs(ctx: Context, agents: Json[]): Promise<string[]
       }[]
     }
     createdAt?: string
+    headRefOid?: string
+    isDraft?: boolean
     labels?: { nodes?: { name?: string }[] }
     number?: number
     repository?: { nameWithOwner?: string }
@@ -665,9 +667,16 @@ export async function stalledPrs(ctx: Context, agents: Json[]): Promise<string[]
     )
       reasons.push(`last ${REPEATS} verdicts ${score}/5, round ${tail.at(-1)!.round}`)
     const idle = Math.floor((ctx.now() - last) / 60_000)
+    const verdict = scores.at(-1)
     const waiting =
       ["EXPECTED", "PENDING"].includes(commit?.statusCheckRollup?.state ?? "") ||
-      (repo === factory && ready.has(pr.number))
+      (repo === factory && ready.has(pr.number)) ||
+      // PG-4180: a PR in another repo has no merge-queue entry, so one out of draft, green and scored 5/5 at its head waits on the owner's merge word alone
+      (repo !== factory &&
+        pr.isDraft === false &&
+        commit?.statusCheckRollup?.state === "SUCCESS" &&
+        verdict?.score === 5 &&
+        atHead(verdict.at, pr.headRefOid ?? ""))
     if (idle * 60 >= STALL_AFTER && !waiting)
       reasons.push(`no new commit, verdict or comment for ${idle}m`)
     if (reasons.length)
