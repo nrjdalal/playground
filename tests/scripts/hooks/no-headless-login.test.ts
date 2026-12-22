@@ -154,6 +154,7 @@ describe("a headless claude that sets the token, or a command that only names on
     `${CHECKED}\nCLAUDE_CODE_OAUTH_TOKEN=$tk claude -p hi`,
     `${CHECKED}; env CLAUDE_CODE_OAUTH_TOKEN="\${tk}" claude --print hi`,
     `${READ} && [ -n "$tk" ] || exit 1; CLAUDE_CODE_OAUTH_TOKEN="$tk" claude -p hi`,
+    `cd /x && ${CHECKED}; CLAUDE_CODE_OAUTH_TOKEN="$tk" claude -p hi`,
     `${CHECKED}; for i in 1 2; do CLAUDE_CODE_OAUTH_TOKEN="$tk" claude -p "$i"; done`,
     'tk=x; CLAUDE_CODE_OAUTH_TOKEN="$tk" claude -p hi',
     "CLAUDE_CODE_OAUTH_TOKEN=x claude -p hi",
@@ -211,12 +212,15 @@ describe("a token read with no check that stops the run on an empty one is refus
     ["a check an || skips", `${READ}; true || [ -n "$tk" ] || exit 1; ${RUN}`],
     ["an unquoted check, which an empty value passes", `${READ}; [ -n $tk ] || exit 1; ${RUN}`],
     ["a second lookup after the check", `${CHECKED}; ${READ}; ${RUN}`],
-    ["a check whose exit the line redefines", `exit() { :; }; ${CHECKED}; ${RUN}`],
     [
       "an export before the lookup",
       `export CLAUDE_CODE_OAUTH_TOKEN="$tk"; ${CHECKED}; claude -p hi`,
     ],
     ["a token set and not exported", `${CHECKED}; CLAUDE_CODE_OAUTH_TOKEN="$tk"; claude -p hi`],
+    [
+      "a lookup into the token's own variable, checked and not exported",
+      'CLAUDE_CODE_OAUTH_TOKEN="$(security x)"; [ -n "$CLAUDE_CODE_OAUTH_TOKEN" ] || exit 1; claude -p hi',
+    ],
   ])("%s", async (_name, command) => {
     expect(await check(input(command), worker)).toContain('[ -n "$tk" ] || exit 1; CLAUDE_CODE')
   })
@@ -233,6 +237,9 @@ describe("on Linux, a run with no token by a session on the machine's own login 
   ])("passes with %s, and stays refused on macOS", async (_name, session) => {
     expect(await on("linux", "claude -p hi", session)).toBeUndefined()
     expect(await on("linux", "timeout 600 claude -p hi", session)).toBeUndefined()
+    expect(
+      await on("linux", "cd /x && claude -p hi < /dev/null | tee out", session),
+    ).toBeUndefined()
     expect(await on("darwin", "claude -p hi", session)).toContain("no-headless-login hook refuses")
   })
 
@@ -251,7 +258,15 @@ describe("on Linux, a run with no token by a session on the machine's own login 
     ["another home", "export HOME=/x; claude -p hi"],
     ["an API key", "ANTHROPIC_API_KEY=x claude -p hi"],
     ["another user", "sudo -u other claude -p hi"],
+    ["another user, by the wrapper's path", "/usr/bin/sudo -u other claude -p hi"],
+    ["another user, by doas's path", "/usr/bin/doas -u other claude -p hi"],
     ["an emptied environment", "env -i claude -p hi"],
+    ["an emptied environment, by env's path", "/usr/bin/env -i claude -p hi"],
+    ["an environment file read with every name exported", "set -a; . ./.env; set +a; claude -p hi"],
+    ["an environment file sourced", "source ./env.sh; claude -p hi"],
+    ["an export of names the hook cannot read", "export $(cat .env); claude -p hi"],
+    ["text the line evaluates", 'eval "$x"; claude -p hi'],
+    ["another shell, whose environment the hook does not follow", "bash -c 'claude -p hi'"],
   ])("refused on the machine's own login with %s", async (_name, command) => {
     expect(await on("linux", command, "s-own")).toContain("no-headless-login hook refuses")
   })

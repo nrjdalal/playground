@@ -1,13 +1,13 @@
 // PreToolUse hook, acting for a factory session alone (role.ts): refuses a headless `claude -p` or `claude --print` unless the same command sets CLAUDE_CODE_OAUTH_TOKEN for it, to a value it can read or one it checked is not empty, since the session's Bash shell lacks the token spawn.sh gave its claude and the run falls back to this machine's own login (21 eval runs billed an account paused at 98%), a session on Linux whose own account is that login aside, and unless it sets PLAYGROUND_ROLE when the session's role is not in its environment, so every role-gated hook acts on the run too.
 import "../../packages/env/src/aliases"
-import { join } from "node:path"
+import { basename, join } from "node:path"
 
 import { dataDir } from "../../packages/env/src/data-dir"
 import { readPolicy } from "../../packages/settings/src/rendered"
 import { input } from "./input"
 import { registryName, sessionOf, sessionRole } from "./role"
 import { type Command, lex, marked, run, type Env, type Parsed, type Visit } from "./shell"
-import { namings, type Steady, steadyNames } from "./steady"
+import { namings, NONE, type Steady, steadyNames } from "./steady"
 
 const TOKEN = "CLAUDE_CODE_OAUTH_TOKEN"
 const ROLE = "PLAYGROUND_ROLE"
@@ -69,7 +69,8 @@ function setsToken(
 ): boolean {
   const steady = steadyAt(cmd)
   const own = parsed.local.get(TOKEN)
-  if (!own && steady.checked?.(TOKEN)) return true
+  // a plain assignment holds the token in the shell alone, so claude never gets it
+  if (!own && !steady.has(TOKEN) && steady.checked?.(TOKEN)) return true
   const token = own ?? (steady.exported?.(TOKEN) ? env.vars.get(TOKEN) : undefined)
   if (!token) return false
   if (!marked(token.value)) return token.value !== ""
@@ -110,11 +111,11 @@ export async function check(
     const steadyAt = steadyNames(named, lexed.commands)
     const visit: Visit = async (cmd, parsed, shell) => {
       if (parsed.name !== "claude" || !headless(parsed)) return
-      // on Linux a session on the machine's own login bills its own account with no token, on a line that runs claude itself and names no other login
+      // on Linux a session on the machine's own login bills its own account with no token, on a line that runs claude itself, names no other login and loads no environment the hook does not read, which leaves steadyNames nothing to hold
       const ownLogin =
         platform === "linux" &&
-        lexed.commands.includes(cmd) &&
-        !cmd.words.some((w) => SWITCHES.has(w.value)) &&
+        steadyAt(cmd) !== NONE &&
+        !cmd.words.some((w) => SWITCHES.has(basename(w.value))) &&
         ![...named.counts.keys()].some((key) => PICKS_LOGIN.test(key)) &&
         (await onStoredLogin(id, environment))
       if (!ownLogin && !setsToken(cmd, parsed, shell, steadyAt)) missing.push(TOKEN)

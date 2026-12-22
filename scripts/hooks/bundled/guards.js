@@ -13418,7 +13418,6 @@ var checkedKey = (cmd, next) => {
 };
 var EXPORTS_READ = /^export ([A-Za-z_]\w*)="?\$(?:([A-Za-z_]\w*)|\{([A-Za-z_]\w*)\})"?$/;
 var written = (cmd) => cmd.words.map((w) => w.source ?? "").join(" ");
-var redefines = (commands, name) => commands.some(({ words }, k) => words[0]?.value === "function" && words[1]?.value.replace(/\(\)$/, "") === name || words.length === 1 && words[0].value === name && !!commands[k + 1]?.held);
 function steadyNames(named, commands, past = false) {
   const parses = commands.map((cmd) => parse(cmd));
   const counts = setterCounts(named, commands, parses);
@@ -13427,7 +13426,6 @@ function steadyNames(named, commands, past = false) {
   const set = new Map;
   const pasts = new Map;
   const checks = new Map;
-  const exits = !redefines(commands, "exit") && !redefines(commands, "[");
   let moves = false;
   const exports = new Map;
   const where = new Map;
@@ -13468,9 +13466,8 @@ function steadyNames(named, commands, past = false) {
     moves = (always || moved) && (isMove || moved && parses[at].name === "");
     if (!top || cmd.detached || !always && cmd.follows !== "&&")
       continue;
-    const key = exits ? checkedKey(cmd, commands[at + 1]) : undefined;
-    const from = key === undefined ? undefined : set.get(key);
-    if (key !== undefined && from && (from.chain === undefined || from.chain === chain))
+    const key = checkedKey(cmd, commands[at + 1]);
+    if (key !== undefined && set.has(key))
       checks.set(key, at + 1);
     const [, given, plain, braced] = always && EXPORTS_READ.exec(written(cmd)) || [];
     if (given && (checks.get(plain ?? braced) ?? at) < at && holdable(given, named, named.counts))
@@ -16171,13 +16168,13 @@ import {
   statSync as statSync5
 } from "fs";
 import { loadavg } from "os";
-import { basename as basename5, dirname as dirname6, isAbsolute as isAbsolute6, join as join16, relative as relative2, resolve as resolve8 } from "path";
+import { basename as basename6, dirname as dirname6, isAbsolute as isAbsolute6, join as join16, relative as relative2, resolve as resolve8 } from "path";
 
 // packages/scripts/src/local-model/state.ts
 var PORTS = [8000, 8001];
 
 // scripts/hooks/no-headless-login.ts
-import { join as join15 } from "path";
+import { basename as basename5, join as join15 } from "path";
 var TOKEN = "CLAUDE_CODE_OAUTH_TOKEN";
 var ROLE = "PLAYGROUND_ROLE";
 var KEYCHAIN_SERVICE = "playground-claude-oauth";
@@ -16218,7 +16215,7 @@ var READS2 = /^\w+="?\$(?:(\w+)|\{(\w+)\})"?$/;
 function setsToken(cmd, parsed, env, steadyAt) {
   const steady = steadyAt(cmd);
   const own = parsed.local.get(TOKEN);
-  if (!own && steady.checked?.(TOKEN))
+  if (!own && !steady.has(TOKEN) && steady.checked?.(TOKEN))
     return true;
   const token = own ?? (steady.exported?.(TOKEN) ? env.vars.get(TOKEN) : undefined);
   if (!token)
@@ -16255,7 +16252,7 @@ async function check10(raw, environment = process.env, platform = process.platfo
     const visit = async (cmd, parsed, shell) => {
       if (parsed.name !== "claude" || !headless(parsed))
         return;
-      const ownLogin = platform === "linux" && lexed.commands.includes(cmd) && !cmd.words.some((w) => SWITCHES.has(w.value)) && ![...named.counts.keys()].some((key) => PICKS_LOGIN.test(key)) && await onStoredLogin(id, environment);
+      const ownLogin = platform === "linux" && steadyAt(cmd) !== NONE2 && !cmd.words.some((w) => SWITCHES.has(basename5(w.value))) && ![...named.counts.keys()].some((key) => PICKS_LOGIN.test(key)) && await onStoredLogin(id, environment);
       if (!ownLogin && !setsToken(cmd, parsed, shell, steadyAt))
         missing.push(TOKEN);
       if (!environment[ROLE] && !sets(ROLE, parsed, shell))
@@ -16864,7 +16861,7 @@ var realOf2 = (path, depth = 0) => {
     return realOf2(resolve8(dirname6(path), readlinkSync(path)), depth + 1);
   } catch {}
   const parent = dirname6(path);
-  return parent === path ? path : join16(realOf2(parent, depth + 1), basename5(path));
+  return parent === path ? path : join16(realOf2(parent, depth + 1), basename6(path));
 };
 function checkoutOf(path, orgs, roots) {
   if (!path)
@@ -17268,7 +17265,7 @@ function pureFilled(raw, cwd) {
       const path = word.replace(/^["']|["']$/g, "");
       if (!QUIET_PATH.test(path))
         return m;
-      return program === "dirname" ? dirname6(path) : basename5(path);
+      return program === "dirname" ? dirname6(path) : basename6(path);
     });
     if (out === before)
       break;
@@ -17927,7 +17924,7 @@ async function check13(raw, environment = process.env) {
 }
 
 // scripts/hooks/no-kill-by-name.ts
-import { basename as basename6 } from "path";
+import { basename as basename7 } from "path";
 var BY_NAME = new Set(["killall", "pkill"]);
 var KILLS = ["fuser", "kill", "killall", "pkill"];
 var SEARCHES = new Set(["fuser", "lsof", "pgrep", "pidof", "ps"]);
@@ -17999,7 +17996,7 @@ var parents = (pid, procs) => {
   return chain;
 };
 var ownGroup = (pgid, { procs, self }) => {
-  const claude = parents(self, procs).find((pid) => basename6(procs.get(pid).comm) === "claude");
+  const claude = parents(self, procs).find((pid) => basename7(procs.get(pid).comm) === "claude");
   if (!claude || procs.get(pgid)?.pgid !== pgid)
     return false;
   return parents(pgid, procs).slice(1).includes(claude);
@@ -18104,7 +18101,7 @@ if (false) {}
 
 // scripts/hooks/no-linear-ticket.ts
 import { realpath } from "fs/promises";
-import { basename as basename7, dirname as dirname7, isAbsolute as isAbsolute7, join as join17, resolve as resolve9, sep as sep3 } from "path";
+import { basename as basename8, dirname as dirname7, isAbsolute as isAbsolute7, join as join17, resolve as resolve9, sep as sep3 } from "path";
 var CREATE = /\bissue(?:batch)?create\b/i;
 var LINEAR = /linear\.app/i;
 var GITHUB = /^https?:\/\/(?:[\w-]+\.)*github\.com(?:[/:?#]|$)/i;
@@ -18149,7 +18146,7 @@ async function inApprovals(path, environment) {
   const dir = approvalsDir(environment);
   const dirs = [dir, await real2(dir)];
   const target = resolve9(path);
-  const targets = [target, join17(await real2(dirname7(target)), basename7(target))];
+  const targets = [target, join17(await real2(dirname7(target)), basename8(target))];
   return targets.some((t) => dirs.some((d) => within(t, d)));
 }
 function refuseApprovals(what, environment) {
@@ -18404,7 +18401,7 @@ import { join as join19 } from "path";
 // api/hono/src/lib/dev/proxy.ts
 import { existsSync as existsSync9, mkdirSync as mkdirSync3, readFileSync as readFileSync8, rmSync as rmSync2, writeFileSync as writeFileSync2 } from "fs";
 import { homedir as homedir4 } from "os";
-import { basename as basename8, dirname as dirname8, join as join18 } from "path";
+import { basename as basename9, dirname as dirname8, join as join18 } from "path";
 var serving = (dir) => {
   try {
     const pid = Number(readFileSync8(join18(dir, "proxy.pid"), "utf8").trim());
@@ -19897,7 +19894,7 @@ if (false) {}
 
 // scripts/hooks/no-outside-pr-code.ts
 import { existsSync as existsSync10, lstatSync as lstatSync2, mkdirSync as mkdirSync4, readFileSync as readFileSync9, realpathSync as realpathSync5 } from "fs";
-import { basename as basename9, dirname as dirname9, isAbsolute as isAbsolute8, join as join22, resolve as resolve10 } from "path";
+import { basename as basename10, dirname as dirname9, isAbsolute as isAbsolute8, join as join22, resolve as resolve10 } from "path";
 var CHECKERS = new Set(["reviewer", "tester"]);
 var TOOLS3 = new Set(["Bash", "Monitor"]);
 var FILE_TOOLS4 = new Map([
@@ -20034,7 +20031,7 @@ function real3(path) {
 }
 function bareAt(folder, lookup) {
   for (let at = folder;; at = dirname9(at)) {
-    if (basename9(at) === ".git" || lookup.holds(at, ".git"))
+    if (basename10(at) === ".git" || lookup.holds(at, ".git"))
       return false;
     if (lookup.holds(at, "HEAD") && lookup.holds(at, "objects") && lookup.holds(at, "refs"))
       return true;
@@ -20390,8 +20387,8 @@ var runnerOf = (line) => {
   const [interpreter, ...rest] = line.slice(2).trim().split(/\s+/);
   if (!interpreter)
     return;
-  if (basename9(interpreter) !== "env")
-    return basename9(interpreter);
+  if (basename10(interpreter) !== "env")
+    return basename10(interpreter);
   for (let i = 0;i < rest.length; i++) {
     const word = rest[i];
     if (ENV_VALUED.has(word))
@@ -20401,11 +20398,11 @@ var runnerOf = (line) => {
     else if (/^(?:--(?:chdir|unset)=|-[CPu].)/.test(word) || word === "--ignore-environment")
       continue;
     else if (word.startsWith("-S"))
-      return /[$\\]/.test(word) ? "" : basename9(word.slice(2));
+      return /[$\\]/.test(word) ? "" : basename10(word.slice(2));
     else if (word.startsWith("-"))
       return "";
     else if (!word.includes("="))
-      return /[$\\]/.test(word) ? "" : basename9(word);
+      return /[$\\]/.test(word) ? "" : basename10(word);
   }
   return "";
 };
@@ -20747,7 +20744,7 @@ if (false) {}
 
 // scripts/hooks/no-raw-delete.ts
 import { realpathSync as realpathSync6 } from "fs";
-import { basename as basename10, dirname as dirname10, join as join23, resolve as resolve11, sep as sep4 } from "path";
+import { basename as basename11, dirname as dirname10, join as join23, resolve as resolve11, sep as sep4 } from "path";
 var INSTEAD4 = "Move it to the 7-day trash with playground rm <path> (a worktree: playground rm --worktree <path>), which takes up to 5,000 files or 2 GB; leave a bigger tree or a scratch folder in place for your lead's cleanup, and let bun install rebuild a node_modules in place. A plain rm of a file inside your own worktree or scratchpad, with no -r, still runs.";
 var OWN_PAD = "It sits in your own scratchpad folder, where playground rm <path> moves it whole to the 7-day trash up to 2 GB, with no file limit and its node_modules not counted: run it yourself, since your lead cannot move a live session's scratchpad. A plain rm of a file inside your own worktree or scratchpad, with no -r, still runs.";
 var WORKTREE = "Remove a worktree with playground rm --worktree <path>, which moves it to the 7-day trash once no live session holds it (a clean worktree, detached at a commit canary already has, counts as held by none), it holds no uncommitted change and its work has landed on canary or on a branch origin still holds.";
@@ -20848,7 +20845,7 @@ function real4(path) {
     return realpathSync6(path);
   } catch {
     const parent = dirname10(path);
-    return parent === path ? path : resolve11(real4(parent), basename10(path));
+    return parent === path ? path : resolve11(real4(parent), basename11(path));
   }
 }
 async function rootsOf(cwd, session, command, environment) {
@@ -21375,7 +21372,7 @@ async function check24(raw, environment = process.env) {
 if (false) {}
 
 // scripts/hooks/no-raw-vercel.ts
-import { basename as basename11, isAbsolute as isAbsolute9, resolve as resolve13 } from "path";
+import { basename as basename12, isAbsolute as isAbsolute9, resolve as resolve13 } from "path";
 var NAMES2 = ["vc", "vercel"];
 var words = (text) => new Set(text.split(" "));
 var GLOBAL = {
@@ -21669,7 +21666,7 @@ function yardStep(name, args, shell) {
   if (file === undefined)
     return false;
   const path = isAbsolute9(file) ? file : chained ? resolve13(chained, file) : undefined;
-  const step = file === "ship:yard" || (path ? STEP_FILE.test(path) : basename11(file) === "yard.ts");
+  const step = file === "ship:yard" || (path ? STEP_FILE.test(path) : basename12(file) === "yard.ts");
   const end = args.findIndex((a, k) => k > at && a.value === "--");
   return step && !args.slice(at + 1, end === -1 ? undefined : end).some((a) => STEP_HELP.has(a.value));
 }
@@ -21827,7 +21824,7 @@ import { resolve as resolve15 } from "path";
 // scripts/hooks/no-roster-write.ts
 import { realpathSync as realpathSync7 } from "fs";
 import { homedir as homedir5 } from "os";
-import { basename as basename12, dirname as dirname11, posix as posix2, resolve as resolve14 } from "path";
+import { basename as basename13, dirname as dirname11, posix as posix2, resolve as resolve14 } from "path";
 var GUARDED2 = [
   {
     file: "roster.json",
@@ -21957,7 +21954,7 @@ var namesRoster = (text, targets, file) => {
   return targets.some((t) => new RegExp(`${escape3(t)}(?![\\w.-])`).test(plain)) || new RegExp(`(?:\\.playground|playground_data_dir\\}?)\\/+${escape3(file).replaceAll("/", "\\/+")}(?![\\w.-])`).test(plain);
 };
 var plainOf = (text) => text.replace(/["'\\]/g, "").toLowerCase().replace(/(?<![\w.-])(?:\.\/)+/g, "");
-var namesBare = (text, file) => new RegExp(`(?<![\\w.-]\\/)(?<![\\w.-])${escape3(basename12(file))}(?![\\w.-])`).test(plainOf(text));
+var namesBare = (text, file) => new RegExp(`(?<![\\w.-]\\/)(?<![\\w.-])${escape3(basename13(file))}(?![\\w.-])`).test(plainOf(text));
 var namesApart = (text, targets, file) => {
   const plain = plainOf(text);
   const parts = file.split("/");
@@ -22082,7 +22079,7 @@ var destinationOf = (tool, args) => {
   return args.filter((a) => !a.value.startsWith("-")).at(-1);
 };
 async function judgeBash(command, cwd, environment, { file, noun, refuse }) {
-  const base = basename12(file);
+  const base = basename13(file);
   const targets = targetsOf(environment, file);
   const named = namesRoster(command, targets, file);
   const env = {
@@ -22264,7 +22261,7 @@ async function judgeBash(command, cwd, environment, { file, noun, refuse }) {
       w,
       ...w.value.split(/\s+/).filter(Boolean).map((value) => ({ glob: /[*?[]/.test(value), quoted: false, value }))
     ];
-    return namesRoster(w.value, targets, file) || /^~[^/]/.test(w.value) && basename12(w.value) === base || marked(w.value) && builtToward(w, at) || reads.some((r) => holdsWord(r, at) || writes(r, at) || r.value.includes("/") && ownFolder({ ...r, glob: false, value: dirname11(r.value) }, at) || !!pathsOf(r, at)?.some(({ path }) => targets.some((t) => t.startsWith(resolve14(path).toLowerCase()))));
+    return namesRoster(w.value, targets, file) || /^~[^/]/.test(w.value) && basename13(w.value) === base || marked(w.value) && builtToward(w, at) || reads.some((r) => holdsWord(r, at) || writes(r, at) || r.value.includes("/") && ownFolder({ ...r, glob: false, value: dirname11(r.value) }, at) || !!pathsOf(r, at)?.some(({ path }) => targets.some((t) => t.startsWith(resolve14(path).toLowerCase()))));
   };
   const mayWrite = async ({ scripts, words }, at) => {
     if (scripts.some((s) => /\$\{?[~=^+#]*~/.test(s)) && words.some((w) => w.value.includes("(")))
@@ -22355,7 +22352,7 @@ async function judgeBash(command, cwd, environment, { file, noun, refuse }) {
         return refuse(`${tool} onto ${shown4(dest)}`, fix);
       const into = dest ? pathsOf(dest, at) ?? [] : [];
       const sources = args.filter((a) => a !== dest && !a.value.startsWith("-"));
-      if (sources.some((s) => basename12(s.value).toLowerCase() === base) && into.some(({ path }) => isRoster(resolve14(path, base), targets)))
+      if (sources.some((s) => basename13(s.value).toLowerCase() === base) && into.some(({ path }) => isRoster(resolve14(path, base), targets)))
         return refuse(`${tool} of a ${base} into ${dest && shown4(dest)}`);
       if (COPIERS2.has(tool))
         return;

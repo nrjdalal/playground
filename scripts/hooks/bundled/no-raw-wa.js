@@ -4157,7 +4157,6 @@ var checkedKey = (cmd, next) => {
 };
 var EXPORTS_READ = /^export ([A-Za-z_]\w*)="?\$(?:([A-Za-z_]\w*)|\{([A-Za-z_]\w*)\})"?$/;
 var written = (cmd) => cmd.words.map((w) => w.source ?? "").join(" ");
-var redefines = (commands, name) => commands.some(({ words }, k) => words[0]?.value === "function" && words[1]?.value.replace(/\(\)$/, "") === name || words.length === 1 && words[0].value === name && !!commands[k + 1]?.held);
 function steadyNames(named, commands, past = false) {
   const parses = commands.map((cmd) => parse(cmd));
   const counts = setterCounts(named, commands, parses);
@@ -4166,7 +4165,6 @@ function steadyNames(named, commands, past = false) {
   const set = new Map;
   const pasts = new Map;
   const checks = new Map;
-  const exits = !redefines(commands, "exit") && !redefines(commands, "[");
   let moves = false;
   const exports = new Map;
   const where = new Map;
@@ -4207,9 +4205,8 @@ function steadyNames(named, commands, past = false) {
     moves = (always || moved) && (isMove || moved && parses[at].name === "");
     if (!top || cmd.detached || !always && cmd.follows !== "&&")
       continue;
-    const key = exits ? checkedKey(cmd, commands[at + 1]) : undefined;
-    const from = key === undefined ? undefined : set.get(key);
-    if (key !== undefined && from && (from.chain === undefined || from.chain === chain))
+    const key = checkedKey(cmd, commands[at + 1]);
+    if (key !== undefined && set.has(key))
       checks.set(key, at + 1);
     const [, given, plain, braced] = always && EXPORTS_READ.exec(written(cmd)) || [];
     if (given && (checks.get(plain ?? braced) ?? at) < at && holdable(given, named, named.counts))

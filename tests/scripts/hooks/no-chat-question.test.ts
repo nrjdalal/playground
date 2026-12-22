@@ -749,6 +749,15 @@ describe("a manager's reply that keeps steps for Quilla goes in one Inbox card",
   test.each([
     ["3 numbered steps", STEPS],
     ["3 steps numbered with a paren", "1) Pull canary\n2) Build it\n3) Restart it"],
+    [
+      "steps in an app",
+      "1. Quit the app.\n2. Leave it closed for a minute.\n3. Reopen it from the dock.",
+    ],
+    [
+      "one step that opens on ask",
+      "1. The build is done.\n2. Ask the team for the code.\n3. The rest follows.",
+    ],
+    ["steps with a bold lead", "1. **Open Settings:** the General tab.\n2. A key shows.\n3. Done."],
     ["bold steps", "1. **Rotate the key.**\n2. **Restart the API.**\n3. **Check it.**"],
     ["one step left among finished ones", "1. Rotated the key.\n2. Built it.\n3. Restart the API."],
     ["a numbered list with an unticked box", "1. [x] The key\n2. [x] The build\n3. [ ] The API"],
@@ -789,6 +798,10 @@ describe("a manager's reply that keeps steps for Quilla goes in one Inbox card",
       "Done:\n1. Rotated the key.\n2. Restarted the API.\n3. Health reads ok.",
     ],
     ["a list whose lines open on a label", "1. Review: 5/5\n2. Merge: done\n3. Check: green"],
+    [
+      "a list whose lines open on a bold label",
+      "1. **Review**: 5/5\n2. **Merge:** done\n3. **Check** : green",
+    ],
     ["a list whose boxes are all ticked", "1. [x] The key\n2. [x] The build\n3. [x] The API"],
   ])("passed: the dispatcher's reply, %s", async (_name, last) => {
     expect(await stop(last)).toBeUndefined()

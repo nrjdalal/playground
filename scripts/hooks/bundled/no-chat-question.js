@@ -6401,6 +6401,7 @@ var shownNames = (names) => names.flatMap((name) => {
   return shown && !ROLE_LABELS.has(shown.toLowerCase()) ? [shown.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")] : [];
 });
 var ACT = String.raw`(?:accept|add|allow|answer|approve|check|click|close|confirm|connect|copy|create|decide|delete|deny|enable|generate|give|grant|install|log|look|merge|move|open|pass|paste|pick|plug|press|pull|put|reload|remove|reply|restart|review|rotate|run|send|share|sign|start|switch|tap|try|turn|type|unplug|upgrade|visit)\b(?!')`;
+var STEP_ACT = String.raw`(?:${ACT}|(?:ask|build|choose|download|go|leave|quit|reopen|save|select|set|stop|unlock|update|use|wait)\b(?!'))`;
 var toOwner = (owner) => owner.length ? new RegExp(String.raw`^\s*(?:(?:[-*]|\d+[.)])\s+@?(?:${ownerOf(owner)})\s*,|@?(?:${ownerOf(owner)})\s*[,:])\s*${ACT}`, "i") : undefined;
 var toAgent = (names, owner) => {
   const agent = [agentOf(owner), ...shownNames(names)].join("|");
@@ -6430,7 +6431,7 @@ function asksDecision(reply, names = [], owner = []) {
   });
 }
 var STEP = /^\s*\d+[.)]\s/;
-var TO_DO = new RegExp(String.raw`^\s*\d+[.)]\s+(?:\*\*|__)?${ACT}(?!\s*:)|(?:^\s*\d+[.)]\s+|\|\s*)\[ \]`, "i");
+var TO_DO = new RegExp(String.raw`^\s*\d+[.)]\s+(?:\*\*|__)?${STEP_ACT}(?!(?:\*\*|__)?\s*:)|(?:^\s*\d+[.)]\s+|\|\s*)\[ \]`, "i");
 var TABLE_ROW = /^\s*\|.*\|\s*$/;
 var TABLE_RULE = /^\s*\|\s*:?-{3,}/;
 function answeredRow(line, next) {
