@@ -1826,8 +1826,9 @@ const lockSet = async (
   return { code, err: await new Response(proc.stderr).text() }
 }
 
-// Waits for a held call to reach its gate, or for `ms` when the lock may keep it from there.
+// Waits for a held call to reach its gate, or for `ms` from its start when the lock may keep it from there.
 const reached = async (gate: string, ms = 30_000): Promise<void> => {
+  while (!existsSync(`${gate}.up`)) await Bun.sleep(5)
   const end = Date.now() + ms
   while (!existsSync(`${gate}.at`) && Date.now() < end) await Bun.sleep(5)
 }
@@ -2051,14 +2052,17 @@ describe("the write lock (#2966)", () => {
   }, 60_000)
 
   // SQLite opens a file it cannot write read-only, where its exclusive transaction locks nothing.
-  test("a system lock file it cannot write stops a write, leaving the roster as it was", async () => {
-    const config = lockConfig()
-    writeFileSync(`${lockPathFor(config)}.db`, "", { mode: 0o444 })
-    const { code, err } = await lockSet(config, "lock-r0", inMinutes(60))
-    expect(code).toBe(1)
-    expect(err).toContain("roster.json.lock.db")
-    expect(lockEtas(config)).toEqual([undefined, undefined, undefined])
-  })
+  test.skipIf(process.getuid?.() === 0)(
+    "a system lock file it cannot write stops a write, leaving the roster as it was",
+    async () => {
+      const config = lockConfig()
+      writeFileSync(`${lockPathFor(config)}.db`, "", { mode: 0o444 })
+      const { code, err } = await lockSet(config, "lock-r0", inMinutes(60))
+      expect(code).toBe(1)
+      expect(err).toContain("roster.json.lock.db")
+      expect(lockEtas(config)).toEqual([undefined, undefined, undefined])
+    },
+  )
 
   // An empty lock from a write killed between open and writeFile, its mtime over 30 s old, is still taken over, says so on stderr, and the next write lands.
   test("an empty lock over 30 s old is taken over, saying so on stderr, so the next write lands", async () => {
