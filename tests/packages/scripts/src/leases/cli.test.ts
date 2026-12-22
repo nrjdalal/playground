@@ -42,31 +42,28 @@ test("modelHeld counts a table that does not parse as no lease, with one warning
   expect(await modelHeld(bad)).toBe(false)
 })
 
-test("modelHeldSince reads the earliest start of the leases that hold the peer's model, else null", async () => {
-  const { modelHeldSince } = await import("../../../../../packages/scripts/src/leases/cli")
-  const file = join(mkdtempSync(join(tmpdir(), "leases-since-")), "leases.json")
-  expect(await modelHeldSince(file)).toBeNull()
-  const hour = 3_600_000
-  const lease = (over: Record<string, unknown>) => ({
-    from: new Date(Date.now() - hour).toISOString(),
+test("modelHeldPorts names the ports of the exclusive leases that hold the peer's model now", async () => {
+  const { modelHeldPorts } = await import("../../../../../packages/scripts/src/leases/cli")
+  const file = join(mkdtempSync(join(tmpdir(), "leases-ports-")), "leases.json")
+  expect(await modelHeldPorts(file)).toEqual([])
+  const at = (hours: number) => new Date(Date.now() + hours * 3_600_000).toISOString()
+  const lease = (resource: string, over: Record<string, unknown> = {}) => ({
+    from: at(-2),
     holder: "night",
     mode: "exclusive",
     reason: "eval night",
-    resource: "model:a-peer:8000",
-    until: new Date(Date.now() + hour).toISOString(),
+    resource,
+    until: at(1),
     ...over,
   })
-  const first = new Date(Date.now() - 2 * hour).toISOString()
-  const gone = new Date(Date.now() - 3 * hour).toISOString()
   await Bun.write(
     file,
     JSON.stringify([
-      lease({ from: gone, mode: "shared" }),
-      lease({ from: gone, resource: "gpu:a-peer" }),
-      lease({ from: gone, until: first }),
-      lease({}),
-      lease({ from: first, resource: "model:a-peer:8001" }),
+      lease("model:a-peer:8000"),
+      lease("model:a-peer:8001", { mode: "shared" }),
+      lease("model:a-peer:8001", { until: at(-1) }),
+      lease("gpu:a-peer"),
     ]),
   )
-  expect(await modelHeldSince(file)).toBe(Date.parse(first))
+  expect(await modelHeldPorts(file)).toEqual([8000])
 })

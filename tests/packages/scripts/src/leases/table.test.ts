@@ -55,14 +55,13 @@ describe("a lease clash", () => {
     expect(await list(file, later(5))).toHaveLength(1)
   })
 
-  test("the holder's own take renews its row, which keeps its start", async () => {
+  test("the holder's own take renews its row", async () => {
     const file = path()
     await take(file, want({ holder: "a", minutes: 10 }), NOW)
     await take(file, want({ holder: "a", minutes: 60 }), later(5))
     const rows = await list(file, later(5))
     expect(rows).toHaveLength(1)
     expect(rows[0]!.until).toBe(later(65).toISOString())
-    expect(rows[0]!.from).toBe(NOW.toISOString())
   })
 })
 

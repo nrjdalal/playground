@@ -53,11 +53,9 @@ export const modelHeld = async (
   warn: (line: string) => void = console.error,
 ): Promise<boolean> => (await modelLeases(path, warn)).length > 0
 
-// When the peer's model went down for the leases that hold it now, the earliest one's start in epoch ms, else null.
-export const modelHeldSince = async (path: string): Promise<number | null> => {
-  const starts = (await modelLeases(path, console.error)).map((row) => Date.parse(row.from))
-  return starts.length ? Math.min(...starts) : null
-}
+// The ports of the peer's model servers those leases hold now.
+export const modelHeldPorts = async (path: string): Promise<number[]> =>
+  (await modelLeases(path, console.error)).map((row) => Number(row.resource.split(":")[2]))
 
 const peersOf = async (): Promise<Peer[] | null> => {
   const keys =

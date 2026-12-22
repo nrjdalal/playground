@@ -77,7 +77,7 @@ const locked = async <T>(path: string, fn: () => Promise<T>): Promise<T> => {
 
 export type Take = { ok: true; lease: Lease } | { held: Lease[]; ok: false }
 
-// Takes <resource> for <holder> until <minutes> from <now>, or names the rows it clashes with and takes nothing; the holder's own row on the resource is renewed and keeps its start.
+// Takes <resource> for <holder> until <minutes> from <now>, or names the rows it clashes with and takes nothing; the holder's own row on the resource is renewed.
 export const take = (
   path: string,
   want: { holder: string; minutes: number; mode: Lease["mode"]; reason: string; resource: string },
@@ -88,9 +88,7 @@ export const take = (
     const held = clashes(rows, want, now)
     if (held.length) return { held, ok: false }
     const lease: Lease = {
-      from:
-        rows.find((row) => row.holder === want.holder && row.resource === want.resource)?.from ??
-        now.toISOString(),
+      from: now.toISOString(),
       holder: want.holder,
       mode: want.mode,
       reason: want.reason,

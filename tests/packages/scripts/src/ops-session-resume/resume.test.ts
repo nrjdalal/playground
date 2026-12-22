@@ -9,6 +9,8 @@ import {
   type SessionState,
   sessionStateDir,
 } from "../../../../../packages/config/src/session-state"
+import { modelHeldPorts } from "../../../../../packages/scripts/src/leases/cli"
+import { release, take } from "../../../../../packages/scripts/src/leases/table"
 import {
   continuesItself,
   CYCLE_SECONDS,
@@ -1041,26 +1043,51 @@ describe("localBusyOn", () => {
   })
 })
 
-// PG-4141: a tunnel session's model is down from the moment a lease holds the peer; one started since runs on this machine's model, where spawn.sh resumes it
+// PG-4141: the server a session really runs on says whether a lease takes its model down
 describe("modelDownOn", () => {
-  const SINCE = Date.parse("2026-12-19T22:00:00Z")
-  const down = (pin: string, startedAt?: number, since: number | null = SINCE) =>
-    modelDownOn(pin, startedAt, async () => since)
-  const TUNNEL = "claude-code local 18001\n"
+  const HERE = "http://127.0.0.1:8000"
+  const TUNNEL = "http://127.0.0.1:18001"
+  const down = (url: string | undefined, held: number[], answers = false) =>
+    modelDownOn(
+      url,
+      async () => held,
+      async () => (answers ? "vllm:num_requests_running 0\n" : null),
+    )
 
-  test("a tunnel session started before the lease reads down", async () => {
-    expect(await down(TUNNEL, SINCE - 1)).toBe(true)
+  test("a session on the peer's server is down while a lease holds that server, whoever answers there", async () => {
+    expect(await down(TUNNEL, [8001])).toBe(true)
+    expect(await down(TUNNEL, [8000, 8001], true)).toBe(true)
   })
 
-  test("one started since, with no start time, with no lease or a lease whose start does not read, does not", async () => {
-    expect(await down(TUNNEL, SINCE)).toBe(false)
-    expect(await down(TUNNEL)).toBe(false)
-    expect(await down(TUNNEL, SINCE - 1, null)).toBe(false)
-    expect(await down(TUNNEL, SINCE - 1, Number.NaN)).toBe(false)
+  test("a lease on the peer's other server takes it down only while its own does not answer", async () => {
+    expect(await down(TUNNEL, [8000])).toBe(true)
+    expect(await down(TUNNEL, [8000], true)).toBe(false)
   })
 
-  test("a session on this machine's model, on another backend or with no pin does not", async () => {
-    for (const pin of ["claude-code local\n", "claude-code claude\n", "claude-code glm\n", ""])
-      expect(await down(pin, SINCE - 1)).toBe(false)
+  test("with no lease it is up, silent or not", async () => {
+    expect(await down(TUNNEL, [])).toBe(false)
+  })
+
+  test("a session resumed on this machine's model in one lease is up in that lease and in the next", async () => {
+    const file = join(scratch(), "leases.json")
+    const night = { minutes: 60, mode: "exclusive" as const, reason: "eval night" }
+    const resource = "model:a-peer:8001"
+    const read = (url: string) =>
+      modelDownOn(
+        url,
+        () => modelHeldPorts(file),
+        async () => null,
+      )
+    for (const holder of ["first-night", "next-night"]) {
+      expect((await take(file, { ...night, holder, resource })).ok).toBe(true)
+      expect(await read(HERE)).toBe(false)
+      expect(await read(TUNNEL)).toBe(true)
+      await release(file, holder)
+    }
+  })
+
+  test("a session with another base URL, or none that reads, is up", async () => {
+    for (const url of [undefined, "https://api.example.com", "http://127.0.0.1:18009"])
+      expect(await down(url, [8000, 8001])).toBe(false)
   })
 })
