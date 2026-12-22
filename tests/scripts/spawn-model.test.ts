@@ -254,15 +254,15 @@ describe("--model picks the Claude model a session runs on", () => {
   test.each([
     {
       label: "a reviewer column",
-      args: [...checkerColumn("reviewer", "reviewer-x"), "--model", "claude-opus-5-5"],
+      args: [...checkerColumn("reviewer", "reviewer-x"), "--model", "claude-opus-5-6"],
       pin: undefined,
     },
     {
       label: "a tester's resume",
-      args: ["resume", "tester-x", root, "--model", "claude-opus-5-5", "--pr", "1"],
+      args: ["resume", "tester-x", root, "--model", "claude-opus-5-6", "--pr", "1"],
       pin: { name: "tester-x", backend: "claude" },
     },
-  ])("$label takes --model claude-opus-5-5", async ({ args, pin }) => {
+  ])("$label takes --model claude-opus-5-6", async ({ args, pin }) => {
     const r = await spawn([...args], [], {}, undefined, pin)
     expect(r.code).toBe(0)
     expect(command(r)).toContain(" --model claude-opus-5-6 --effort high ")
