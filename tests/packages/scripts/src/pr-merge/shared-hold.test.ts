@@ -3,6 +3,7 @@ import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from "node:os"
 import { delimiter, join } from "node:path"
 
+import { heldOf, readHeld } from "../../../../../packages/scripts/src/pr-merge/held"
 import type { Run, RunResult } from "../../../../../packages/scripts/src/pr-merge/merge"
 import {
   hold,
@@ -118,6 +119,22 @@ describe("a hold on a factory.repo PR (#4314)", () => {
     }
   })
 
+  test("a hold set again while GitHub does not answer, over a line lifted elsewhere, holds here once GitHub says 404", async () => {
+    let down = false
+    const { run } = github((joined) => down && joined.includes("--jq .value"))
+    const path = heldFile()
+    await hold(run, of(5), WHY, { now: NOW, path })
+    await lift(run, of(5), heldFile())
+    expect(await readHeld(path, REPO, 5, NOW, true)).toBeNull()
+    down = true
+    expect(await hold(run, of(5), "second", { now: NOW, path })).toMatchObject({ kind: "failed" })
+    down = false
+    expect(await sharedHold(run, REPO, 5)).toBeNull()
+    expect(await readHeld(path, REPO, 5, NOW, true)).toBe(WHY)
+    expect(await hold(run, of(5), "third", { now: NOW, path })).toMatchObject({ kind: "kept" })
+    expect(fileAt(path).shared).toEqual({ "acme/factory#5": WHY })
+  })
+
   test("a lift GitHub refuses changes nothing", async () => {
     const { run, vars } = github((joined) => joined.includes("-X DELETE"))
     const path = heldFile()
@@ -136,6 +153,16 @@ describe("a hold on a factory.repo PR (#4314)", () => {
     expect(readFileSync(path, "utf8")).toBe("{")
     expect(calls).toEqual([])
   })
+})
+
+test("a line written by hand in another case, beside a shared one, holds through a 404 (#4314)", () => {
+  const file = (reason: string) =>
+    JSON.stringify({
+      held: { "acme/factory#5": WHY, "Acme/Factory#5": reason },
+      shared: { "acme/factory#5": WHY },
+    })
+  expect(heldOf(file("by hand"), REPO, 5, NOW, true)).toBe("by hand")
+  expect(heldOf(file(WHY), REPO, 5, NOW, true)).toBeNull()
 })
 
 test("a hold on another repo's PR stays in the local file and calls GitHub for nothing (#4314)", async () => {

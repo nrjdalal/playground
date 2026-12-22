@@ -81,6 +81,7 @@ A hold lives in two places:
 pr:merge and merge-on-ready refuse a held PR, naming the reason, or on a machine that has none the time and the variable.
 Each reads both places at the gates and again inside the merge lock, after the types gate and just before the merge call, so a hold set while the type check runs still stops the merge.
 Only GitHub's 404 for that one variable means no shared hold: any other failed read holds the PR, naming why, and a line that `shared` holds word for word stops counting on that 404 alone.
+After a lift from another machine the line stays in the setting machine's file, where the Dashboard and the unstick job still read it as held until `--lift` runs there too, and names its old reason if the PR is held anew elsewhere.
 A line written by hand holds on its own machine until it is removed there; `pr:hold <n> "<reason>"` shares it, keeping its reason.
 A PR held already keeps its first hold and reason, and the command ends with the lift for the PRs it newly held, so lifting a batch leaves a PR that was held before it.
 A hold never lapses.
