@@ -563,6 +563,17 @@ describe("the export-everything mode's word inside a name is no mode", () => {
       "setopt of a doubly negated name zsh does not take",
       "setopt nonoallexport; ((LEFTHOOK=0)); git -C /w push",
     ],
+    ["an options key set off", 'options[all_export]=off; echo "$x"; git commit -m x'],
+    ["an options list with the mode off", 'options+=(all_export off); echo "$x"; git commit -m x'],
+    ["an everyday cluster ending in o", 'set -euo pipefail; echo "$x"; git commit -m x'],
+    [
+      "a commit whose message says options ahead of the mode's name",
+      'git commit -m "fix: options keys such as all_export read the same, lefthook too"',
+    ],
+    [
+      "a commit after a search for the word options and the mode's name",
+      'grep -n "options all_export" "$F"; git commit -m x',
+    ],
   ])("%s runs", async (_, command) => {
     expect(await bash(command)).toBeUndefined()
   })

@@ -44,6 +44,10 @@ export const groups: Group[] = [
         ": ${options[all_export]::=on}; ((LEFTHOOK=0)); git commit -m x",
       ],
       ["an options key in quotes", "options['all_export']=on; ((LEFTHOOK=0)); git commit -m x"],
+      [
+        "an options key an expansion assigns inside another key's",
+        ": ${options[beep]::=${options[all_export]::=on}}; ((LEFTHOOK=0)); git commit -m x",
+      ],
     ],
   },
 ]

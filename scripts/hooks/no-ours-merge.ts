@@ -544,11 +544,11 @@ const namesMode = (bare: string): boolean => {
   const words = bare.match(/[^\s;&|()]+|[;&|()]/g) ?? []
   for (const [k, word] of words.entries()) {
     if (/^[;&|]$/.test(word)) list = false
-    const [, key, value] = /([\w-]+)\]\+?:{0,2}=(\w*)/.exec(word) ?? []
-    if (key && keyTurnsOn(key, value)) return true
+    const keys = word.matchAll(/([\w-]+)\]\+?:{0,2}=(\w*)/g)
+    if ([...keys].some(([, key, value]) => keyTurnsOn(key, value))) return true
     if (list && keyTurnsOn(word, words[k + 1])) return true
-    if (/^options(?:\+?=)?$/.test(word)) list = true
-    const cluster = /^[-+][A-Za-z]*?o(?=.)/.test(word) ? word : ""
+    if (/^options\+?=$/.test(word) || (word === "options" && words[k - 1] === "-A")) list = true
+    const cluster = /^[-+][A-Za-z0-9]*?o(?=.)/.test(word) ? word : ""
     if (/^[;&|()]$/.test(word)) verb = sign = undefined
     else if (sign) {
       if (turnsOn(word, sign === "+") || attached(word)) return true
@@ -556,7 +556,7 @@ const namesMode = (bare: string): boolean => {
     } else if (verb) {
       if (turnsOn(word, verb === "unsetopt") || attached(word)) return true
     } else if (word === "setopt" || word === "unsetopt") verb = word
-    else if (/^[-+][A-Za-z]*o$/.test(word)) sign = word[0]
+    else if (/^[-+][A-Za-z0-9]*o$/.test(word)) sign = word[0]
     else if (word.startsWith("--") && turnsOn(word.slice(2), false)) return true
     else if (
       [...cluster.matchAll(/o/g)].some(({ index }) => {
