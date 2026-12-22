@@ -11,6 +11,7 @@ import {
   GUEST,
   guestLine,
   type Inbox,
+  LATE,
   type Media,
   NOTICE,
   ownerReadAt,
@@ -2870,6 +2871,119 @@ describe("Inbox drafts on WhatsApp (#2873)", () => {
     await h.settle()
     expect(h.answers).toEqual([])
     expect(h.open[0]!.status).toBe("open")
+  })
+})
+
+// Baileys gives a message that waited on WhatsApp's side while ops-wa was not connected in an "append" batch, by its code and not yet by a real one.
+describe("a message the owner sends while ops-wa is not connected (#4293)", () => {
+  // one message from the owner before the gap, then what waited, handled a minute after it was sent
+  const gap = async (h: ReturnType<typeof harness> = harness()) => {
+    const before = h.fake.message(jid(OWNER), "before the gap")
+    h.fake.upsert([before])
+    await h.settle()
+    const old = h.fake.message(jid(OWNER), "an old one", { id: "old1" })
+    old.messageTimestamp -= 60
+    h.advance(MINUTE)
+    const waited = h.fake.message(jid(OWNER), "a made-up ask", { id: "late1" })
+    const sentAt = h.advance(0)
+    h.advance(MINUTE)
+    const relayed = h.relayed.length
+    const append = async (...messages: unknown[]) => {
+      h.fake.upsert(messages, "append")
+      await h.settle()
+      return h.relayed.slice(relayed)
+    }
+    return { append, before, h, old, sentAt, waited }
+  }
+
+  test("it reaches the dispatcher once, marked late with the time it was sent", async () => {
+    const { append, sentAt, waited } = await gap()
+    const lines = await append(waited)
+    expect(lines).toHaveLength(1)
+    expect(lines[0]).toStartWith(
+      `The owner's WhatsApp at ${new Date(sentAt).toISOString()}, id late1 reads: a made-up ask\n${LATE}\n`,
+    )
+    expect(lines[0]).toEndWith(REPLY)
+    expect(await append(waited)).toEqual(lines)
+  })
+
+  test("one handled live before, an old one, ops-wa's own, a stranger's, the alert number's and one with no time are not handed on", async () => {
+    const { append, before, h, old, waited } = await gap(harness(undefined, undefined, ALERT))
+    const from = (who: string) => ({ ...waited, key: { ...waited.key, remoteJid: jid(who) } })
+    expect(
+      await append(
+        before,
+        old,
+        { ...waited, key: { ...waited.key, fromMe: true } },
+        from(STRANGER),
+        from(ALERT),
+        { ...waited, messageTimestamp: undefined },
+      ),
+    ).toEqual([])
+    expect(h.data).toEqual([])
+    expect(await h.dropped()).toEqual([])
+  })
+
+  test("two that waited both arrive, in order, and so does one an earlier live message overtook", async () => {
+    const { append, h, waited } = await gap()
+    const second = h.fake.message(jid(OWNER), "a second ask", { id: "late2" })
+    h.fake.upsert([h.fake.message(jid(OWNER), "a live one")])
+    await h.settle()
+    const lines = await append(waited, second)
+    expect(lines.map((line) => /reads: (.*)/.exec(line)![1])).toEqual([
+      "a live one",
+      "a made-up ask",
+      "a second ask",
+    ])
+  })
+
+  test("a placeholder with no words yet does not stop the message that follows it under the same id", async () => {
+    const { append, waited } = await gap()
+    expect(await append({ ...waited, message: undefined })).toEqual([])
+    expect(await append(waited)).toHaveLength(1)
+  })
+
+  test("the owner's 24 hours count from when it was sent", async () => {
+    const { append, h, sentAt, waited } = await gap()
+    await append(waited)
+    const owner = await Bun.file(join(h.dir, "owner.json")).json()
+    expect(owner.ownerAt).toBe(sentAt)
+  })
+
+  test("it answers no card, by its row, a quoted yes or a vote, and no draft: each arrives as text and the card stays open", async () => {
+    const h = await withCards([card(12), draftCard(20)])
+    const poll = h.polls()[0]!
+    const pollId = `m${h.fake.sent.indexOf(poll) + 1}`
+    const draftId = `m${h.fake.sent.findIndex((s) => s.content.text === DRAFT_TEXT) + 1}`
+    const { append } = await gap(h)
+    const sent = h.fake.sent.length
+    const quoting = (stanzaId: string, text: string) => ({
+      ...h.fake.message(jid(OWNER), ""),
+      message: { extendedTextMessage: { contextInfo: { stanzaId }, text } },
+    })
+    const secret = poll.content.poll!.messageSecret
+    const lines = await append(
+      h.fake.message(jid(OWNER), "1 #i12"),
+      quoting(pollId, "yes"),
+      quoting(draftId, "send"),
+      {
+        ...h.fake.message(jid(OWNER), ""),
+        message: {
+          pollUpdateMessage: {
+            pollCreationMessageKey: { id: pollId },
+            vote: encryptVote(pollId, secret, jid(OWNER), ["1. merge it"]),
+          },
+        },
+      },
+    )
+    expect(lines.map((line) => line.split("\n")[0]!.replace(/^.*?, id [^ ]+ /, ""))).toEqual([
+      "reads: 1 #i12",
+      "reads: yes",
+      "reads: send",
+      "holds a poll vote, which ops-wa does not read late: say so to the owner.",
+    ])
+    expect(h.answers).toEqual([])
+    expect(h.fake.sent).toHaveLength(sent)
   })
 })
 
