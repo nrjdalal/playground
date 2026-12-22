@@ -24,11 +24,14 @@ afterAll(() => {
 })
 
 type Answer = { code: number; out: string }
-const lineOf = (scope: string) => `${scope} synced with ${ME}/playground-${scope} at 1111111\n`
-const SYNCED: Answer = { code: 0, out: lineOf("acme") + lineOf(ME) }
+const slugOf = (scope: string) => `${ME}/playground-${scope}`
+const SYNCED = (scope: string): Answer => ({
+  code: 0,
+  out: `${scope} synced with ${slugOf(scope)} at 1111111\n`,
+})
 
-// A data folder with the login's scope and acme's, each with a scratch bare repository that gh answers as private unless visibility says otherwise, and a checkout whose .env names the peers; ssh answers what peers holds for its machine, in place of any real call.
-const setUp = (peers: Record<string, Answer>) => {
+// A data folder with the login's scope and acme's, each with a scratch bare repository that gh answers as private unless visibility says otherwise, and a checkout whose .env names the peers; ssh answers what peers gives for its machine and scope, in place of any real call.
+const setUp = (peers: Record<string, (scope: string) => Answer>) => {
   const root = mkdtempSync(join(scratch, "case-"))
   const data = join(root, "data")
   const note = (scope: string, text: string) =>
@@ -50,7 +53,7 @@ const setUp = (peers: Record<string, Answer>) => {
   const visibility: Record<string, string> = {}
   const bare = (slug: string) => join(root, `${slug.replace("/", "-")}.git`)
   for (const scope of ["acme", ME])
-    Bun.spawnSync(["git", "init", "-q", "--bare", "-b", "main", bare(`${ME}/playground-${scope}`)])
+    Bun.spawnSync(["git", "init", "-q", "--bare", "-b", "main", bare(slugOf(scope))])
   const calls: string[][] = []
   const sent: string[] = []
   const ctx: Context = {
@@ -59,7 +62,8 @@ const setUp = (peers: Record<string, Answer>) => {
     repo: root,
     run: async (argv) => {
       calls.push(argv)
-      if (argv[0] === "ssh") return peers[argv.find((word) => word.startsWith("me@"))!.slice(3)]!
+      if (argv[0] === "ssh")
+        return peers[argv.find((word) => word.startsWith("me@"))!.slice(3)]!(argv.at(-1)!)
       if (argv[0] !== "gh") return { code: 0, out: "" }
       const slug = argv[3]!
       return { code: 0, out: `${visibility[slug] ?? "PRIVATE"} ${bare(slug)}\n` }
@@ -70,33 +74,150 @@ const setUp = (peers: Record<string, Answer>) => {
     },
   }
   const all = beats()
-  // one run of a beat, as what it threw, what it sent, and the peers it reached
+  // one run of a beat: whether it threw, what it sent, every program it ran, and each peer and scope it reached
   const beat = (name: string) => async () => {
     calls.length = 0
     sent.length = 0
-    const error = await all
+    const threw = await all
       .find((b) => b.name === name)!
       .run(ctx)
       .then(
-        () => null,
-        (thrown: Error) => thrown.message,
+        () => false,
+        () => true,
       )
-    return { error, sent: [...sent], ssh: calls.filter(([program]) => program === "ssh") }
+    const ssh = calls.filter(([program]) => program === "ssh")
+    return {
+      peers: ssh.map((argv) => `${argv.find((w) => w.startsWith("me@"))!.slice(3)} ${argv.at(-1)}`),
+      ran: calls.length,
+      sent: [...sent],
+      ssh,
+      threw,
+    }
   }
-  const pushed = (scope: string) =>
-    extGit(bare(`${ME}/playground-${scope}`), ["rev-parse", "main"]).out.trim() ===
-    extGit(scopeDir(data, scope), ["rev-parse", "HEAD"]).out.trim()
-  return { calls, nightly: beat("ext-sync"), note, pushed, soon: beat("ext-sync-soon"), visibility }
+  const head = (dir: string, ref: string) => extGit(dir, ["rev-parse", ref]).out.trim()
+  return {
+    all,
+    ctx,
+    nightly: beat("ext-sync"),
+    note,
+    pushed: (scope: string) =>
+      head(bare(slugOf(scope)), "main") === head(scopeDir(data, scope), "HEAD"),
+    soon: beat("ext-sync-soon"),
+    visibility,
+  }
 }
 
-const sshTo = (name: string) => [
-  ...["ssh", "-i", "/k/made-up", "-o", "IdentitiesOnly=yes", "-o", "BatchMode=yes"],
-  ...["-o", "ConnectTimeout=5", `me@${name}`],
-  ...["env", 'PATH="$HOME/.bun/bin:$PATH"', "playground", "ext", "sync"],
-]
+const REFUSED = `acme: refused: ${slugOf("acme")} is public, and a scope syncs only with a private repository`
 
-test("after a good push each peer runs its own ext sync once, and a level peer sends nothing", async () => {
+test("after a good push each peer runs its own ext sync of each scope, and a level peer sends nothing", async () => {
   const { nightly, pushed } = setUp({ "spark-test": SYNCED })
-  expect(await nightly()).toEqual({ error: null, sent: [], ssh: [sshTo("spark-test")] })
+  const { sent, ssh, threw } = await nightly()
+  const argvOf = (scope: string) =>
+    "ssh -i /k/made-up -o IdentitiesOnly=yes -o BatchMode=yes -o ConnectTimeout=5 me@spark-test env"
+      .split(" ")
+      .concat('PATH="$HOME/.bun/bin:$PATH"', "playground", "ext", "sync", scope)
+  expect(ssh).toEqual([argvOf("acme"), argvOf(ME)])
+  expect({ sent, threw }).toEqual({ sent: [], threw: false })
   expect([pushed("acme"), pushed(ME)]).toEqual([true, true])
+})
+
+test("a scope that fails here goes to ops once, and each peer syncs the other scopes alone", async () => {
+  const { nightly, visibility } = setUp({ "spark-test": SYNCED })
+  visibility[slugOf("acme")] = "PUBLIC"
+  const { peers, sent, threw } = await nightly()
+  expect(peers).toEqual([`spark-test ${ME}`])
+  expect(sent).toEqual([expect.stringContaining(REFUSED)])
+  expect(threw).toBe(true)
+})
+
+test("with every scope failed here no peer runs", async () => {
+  const { nightly, visibility } = setUp({ "spark-test": SYNCED })
+  visibility[slugOf("acme")] = visibility[slugOf(ME)] = "PUBLIC"
+  const { peers, sent } = await nightly()
+  expect(peers).toEqual([])
+  expect(sent).toHaveLength(1)
+})
+
+test("a peer ssh cannot reach is one line naming it, and the next peer still syncs", async () => {
+  const { nightly } = setUp({
+    "spark-down": () => ({ code: 255, out: "ssh: connect to host spark-down: timed out\n" }),
+    "spark-test": SYNCED,
+  })
+  const { peers, sent, threw } = await nightly()
+  expect(peers.toSorted()).toEqual(["spark-down acme", "spark-test acme", `spark-test ${ME}`])
+  expect(sent).toEqual([
+    "ops: ext sync: peer spark-down not reached: ssh: connect to host spark-down: timed out",
+  ])
+  expect(threw).toBe(true)
+})
+
+test("a peer whose sync exits 0 with a scope left on its machine, or fails one, is one line with each reason", async () => {
+  const stays = `stays on this machine: there is no ${slugOf("acme")}`
+  const { nightly } = setUp({
+    "spark-test": (scope) =>
+      scope === "acme"
+        ? { code: 0, out: `acme ${stays}\ninstalled under ops: watch/run.sh\n` }
+        : { code: 1, out: `playground: ext sync: ${scope}: its commits do not rebase\n` },
+  })
+  expect((await nightly()).sent).toEqual([
+    `ops: ext sync: peer spark-test did not sync: acme ${stays}; playground: ext sync: ${ME}: its commits do not rebase`,
+  ])
+})
+
+test("a peer list that does not read is one line, and no peer runs", async () => {
+  const { ctx, nightly } = setUp({ "spark-test": SYNCED })
+  writeFileSync(join(ctx.repo, ".env"), "PLAYGROUND_PEERS=no-target\n")
+  const { peers, sent } = await nightly()
+  expect(peers).toEqual([])
+  expect(sent).toEqual([expect.stringContaining("no peer synced: PLAYGROUND_PEERS")])
+})
+
+test("the 5-minute beat does nothing while no scope is ahead, and syncs here and on the peer once one is", async () => {
+  const { all, nightly, note, pushed, soon } = setUp({ "spark-test": SYNCED })
+  expect(all.map(({ cron, name }) => [name, cron])).toEqual([
+    ["ext-sync", "30 2 * * *"],
+    ["ext-sync-soon", "*/5 * * * *"],
+  ])
+  await nightly()
+  log.mockClear()
+  expect(await soon()).toMatchObject({ ran: 0, sent: [], threw: false })
+  expect(log).not.toHaveBeenCalled()
+  note("acme", "a second acme note")
+  expect(await soon()).toMatchObject({ peers: ["spark-test acme", `spark-test ${ME}`], sent: [] })
+  expect(pushed("acme")).toBe(true)
+  expect(await soon()).toMatchObject({ ran: 0 })
+})
+
+test("after a failure the 5-minute beat waits for a new commit, and the nightly beat tries again", async () => {
+  const { nightly, note, soon, visibility } = setUp({ "spark-test": SYNCED })
+  await nightly()
+  visibility[slugOf("acme")] = "PUBLIC"
+  note("acme", "a note that stays")
+  expect((await soon()).sent).toHaveLength(1)
+  expect(await soon()).toMatchObject({ ran: 0, sent: [] })
+  expect((await nightly()).sent).toHaveLength(1)
+  expect(await soon()).toMatchObject({ ran: 0, sent: [] })
+  note(ME, "a new note")
+  expect(await soon()).toMatchObject({ peers: [`spark-test ${ME}`] })
+})
+
+test("a peer that failed is tried again by the nightly beat, not by the 5-minute one", async () => {
+  const { nightly, soon } = setUp({ "spark-test": () => ({ code: 255, out: "timed out\n" }) })
+  expect((await nightly()).sent).toHaveLength(1)
+  expect(await soon()).toMatchObject({ ran: 0, sent: [] })
+  expect((await nightly()).sent).toHaveLength(1)
+})
+
+test("the two beats due in one minute sync once, one after the other", async () => {
+  const { all, ctx, nightly, note } = setUp({ "spark-test": SYNCED })
+  await nightly()
+  note("acme", "a second acme note")
+  let ssh = 0
+  const { run } = ctx
+  ctx.run = async (argv, ...rest) => {
+    if (argv[0] === "ssh") ssh++
+    return run(argv, ...rest)
+  }
+  await Promise.all(all.map((b) => b.run(ctx)))
+  expect(ssh).toBe(2)
 })
