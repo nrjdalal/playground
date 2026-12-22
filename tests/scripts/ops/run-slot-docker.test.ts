@@ -869,8 +869,7 @@ describe("a docker build that rereads a new copy of run-slot.sh (#4044)", () => 
     const ahead = join(m.ops, "run-slot.waiters", `1-${process.pid}-worker-ahead`)
     const run = m.start("worker-d", {}, copy, ["docker", "build", "."])
     const mine = () => m.tickets().filter((t) => t.endsWith("-worker-d"))
-    // a build writes a ticket where every run starts, drops it for run-slot-docker's own, and writes the one that counts beside its
-    // holder line, so the ticket it holds is the one that follows the holder, not the first
+    // a build writes a ticket where every run starts, drops it for run-slot-docker's own, then writes the counting one beside its holder line, so the ticket it holds follows the holder, not the first
     const holds = () => {
       try {
         return readFileSync(`${slot}.holder`, "utf8").startsWith(`worker-d ${run.p.pid} `)
@@ -882,7 +881,6 @@ describe("a docker build that rereads a new copy of run-slot.sh (#4044)", () => 
     await within(holds, "the build holds run-slot-docker", m, chain)
     await within(() => mine().length === 1, "the build queued", m, chain)
     const first = mine()[0]
-    expect(readFileSync(`${slot}.holder`, "utf8")).toStartWith(`worker-d ${run.p.pid} `)
     replace()
     expect(await run.saw(/running the new copy/g)).toBe(true)
     // the new copy either queues again past the gate or waits at the gate on its own holder line
