@@ -29,6 +29,7 @@ import {
   waits,
   yesNoOf,
 } from "./cards"
+import { type ChatLine } from "./chat"
 import {
   DRAFT_FILES,
   draftAlready,
@@ -63,6 +64,7 @@ import {
   readOutbound,
   readPhoto,
 } from "./outbound"
+import { incomingLines, receiptLine, recordLines, sentLines, voteLine } from "./record"
 import { alertSeedFile } from "./seed"
 import { type Answered, type NewMessage, sentFile } from "./setting-set"
 import type { Vote, votedOptions } from "./votes"
@@ -79,6 +81,7 @@ export type Incoming = {
   key: Key
   message?: Record<string, unknown> | null
   messageStubParameters?: string[] | null
+  messageTimestamp?: number | null
   status?: number | null
 }
 export type Upsert = { messages: Incoming[]; type: string }
@@ -122,6 +125,8 @@ export const liveSock = (current: () => Sock | undefined): Sock => ({
 export type Io = {
   // the second number in E.164, wa.alert, read afresh for each send and each message, empty for none: it gets alerts and chats as a guest, and its messages are data
   alert?: () => Promise<string>
+  // writes one line of the chat record the dashboard's WhatsApp app reads, writeChat on dir unless a test hands in another; nothing waits for it
+  chat?: (line: ChatLine) => Promise<void>
   // <data>/whatsapp
   dir: string
   now: () => number
@@ -410,6 +415,11 @@ async function inbound(io: Io & Mode, m: Incoming, me?: Sock["user"]) {
     return drop(io, "stranger", remoteJid)
   }
   const message = unwrap(m.message ?? {})
+  if (m.key.id)
+    recordLines(
+      io,
+      incomingLines(message, m.key.id, m.messageTimestamp ? m.messageTimestamp * 1000 : io.now()),
+    )
   // the owner's reaction on a pending alert handles it, so it stays with the owner (ADR 0034); any other reaction reaches the dispatcher as such
   const reaction = message.reactionMessage as
     | { key?: { id?: string | null }; text?: string }
@@ -673,6 +683,16 @@ async function vote(io: Io & Mode, inbox: Inbox, m: Incoming, me?: Sock["user"])
     pollOf(Number(ref), "", card.rows)?.values ?? [],
   )
   if (picked === undefined) return io.log(`ops-wa: a vote on #i${ref}'s poll could not be read`)
+  const values = pollOf(Number(ref), "", card.rows)?.values ?? []
+  if (m.key.id && update.pollCreationMessageKey?.id)
+    recordLines(io, [
+      voteLine(
+        m.key.id,
+        update.pollCreationMessageKey.id,
+        picked.flatMap((i) => (values[i] === undefined ? [] : [values[i]!])),
+        io.now(),
+      ),
+    ])
   // a multiSelect poll's vote is kept as its ticks, the newest standing, and a vote taken back clears them; the card pass answers them once they settle
   if (card.ticking) {
     const cards = await readOwn<Cards>(cardsFile(io.dir), {})
@@ -1080,7 +1100,12 @@ export function bridge(io: Io & Mode) {
       })
       sock.ev.on("messages.update", (updates) => {
         const seen = updates.flatMap(receiptsOf(io.now()))
-        if (seen.length > 0) queue(() => keepReceipts(io.dir, seen))
+        if (seen.length > 0) {
+          queue(() => keepReceipts(io.dir, seen))
+          void recordReceipts(io, seen).catch((error: { code?: string }) =>
+            io.log(`ops-wa: the chat record missed a receipt (${error?.code ?? "error"})`),
+          )
+        }
         queue(() => pinSignals(io, updates.map(fromUpdate)))
       })
       sock.ev.on("call", (calls) => {
@@ -1304,6 +1329,15 @@ const receiptsOf =
     const at = update.messageTimestamp ? update.messageTimestamp * 1000 : now
     return [{ delivered: at, id: key.id, ...(status >= READ && { read: at }) }]
   }
+// the owner's receipts for the messages ops-wa sent to the owner's chat, into the chat record, never waited for
+async function recordReceipts(io: Io & Mode, seen: Receipt[]) {
+  const own = (await readOwn<{ messages?: Own[] }>(ownFile(io.dir), {})).messages ?? []
+  for (const s of seen) {
+    if (!own.some((o) => o.id === s.id && o.jid === jidOf(io.owner))) continue
+    const status = s.read === undefined ? "delivered" : "read"
+    recordLines(io, [receiptLine(s.id, status, s.read ?? s.delivered ?? io.now())])
+  }
+}
 // each receipt for a message ops-wa sent, matched by its id alone, since a chat's id can come as its LID; the first delivered and the first read time stay
 async function keepReceipts(dir: string, seen: Receipt[]) {
   const own = (await readOwn<{ messages?: Own[] }>(ownFile(dir), {})).messages ?? []
@@ -1442,6 +1476,8 @@ export function sender(
     // wa.alertDelayMinutes, read afresh for each alert
     delay?: () => Promise<number>
     device: string
+    // where a failed write to the chat record is logged, by kind and code
+    log?: (line: string) => void
     // the quiet window, read afresh for each send; a sender with none, or one that reads none, has no quiet hours
     quiet?: () => Promise<Quiet | undefined>
     sock: Sock
@@ -1466,6 +1502,7 @@ export function sender(
     } | null
     last = io.now()
     const id = sent?.key?.id
+    if (id && jid === jidOf(io.owner)) recordLines(io, sentLines(content, id, last))
     // a new message in the owner's chat, which a plain answer to a proposal counts (ADR 0041); an edit, a delete, a reaction and a pin add none
     if (
       id &&
