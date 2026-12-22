@@ -1,4 +1,4 @@
-import { tunnelOrigin } from "@packages/config/tunnel"
+import { namesTunnel, tunnelOrigin } from "@packages/config/tunnel"
 import {
   account,
   db,
@@ -166,11 +166,20 @@ const tunnelAuth =
 export const authFor = (origin: string | undefined) =>
   tunnelAuth && origin === tunnel ? tunnelAuth : ownAuth
 
-// A request's session is read by the cookie it carries, not its Host, since the web's server render sends the tunnel's cookie to the API's own address.
-const authOf = (headers?: ConstructorParameters<typeof Headers>[0]) =>
-  tunnelAuth && /(^|;\s*)tunnel\.session_token=/.test(new Headers(headers).get("cookie") ?? "")
+// A request on the tunnel's address reads the tunnel's cookie alone, whatever other one the browser sends: by its Origin, or, where it names none, by its Host or the one the web forwarded it for. Any other request is read by the cookie it carries.
+const authOf = (init?: ConstructorParameters<typeof Headers>[0]) => {
+  const headers = new Headers(init)
+  return tunnelAuth &&
+    (headers.get("origin") === tunnel ||
+      namesTunnel(
+        env.PLAYGROUND_TUNNEL_HOST,
+        headers.get("host"),
+        headers.get("x-forwarded-host"),
+      ) ||
+      /(^|;\s*)tunnel\.session_token=/.test(headers.get("cookie") ?? ""))
     ? tunnelAuth
     : ownAuth
+}
 
 const getSession = (input: Parameters<typeof ownAuth.api.getSession>[0]) =>
   authOf(input?.headers).api.getSession(input)
