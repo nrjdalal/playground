@@ -109,7 +109,7 @@ Two workflows run every check on GitHub's hosted runners, on every pull request 
 The type check runs on the packages a pull request changes, those that depend on them, and `@packages/scripts` every time, since it imports files from outside its own folder; turbo.json lists those files as that check's inputs and says why, so the check replays from the cache until one of them or a script changes.
 Both run on `pull_request`, never `pull_request_target`, with a read-only token, so a fork's pull request reaches no secret and waits for approval before it runs.
 `clock-ahead.yml` runs those clock-ahead jobs alone once a day on `canary`.
-`auto-review-label.yml` takes a pull request's `Review • 5/5` label off on every push, unless a verdict already names the new head, and keeps every lower score; it runs on `pull_request` too, so a fork's pull request keeps its label, its token being read-only.
+`auto-review-label.yml` takes a pull request's `Review • 5/5` label off on every push, unless a verdict from the repo's owner or a collaborator already names the new head, and keeps every lower score; it runs on `pull_request` too, so a fork's pull request keeps its label, its token being read-only.
 
 Playground registers no self-hosted runner, since a fork's pull request could then run its code on that machine. `runnerProblems` (`packages/scripts/src/workflow-runners.ts`) holds every workflow to hosted images, and its test fails on a self-hosted one.
 
