@@ -81,7 +81,7 @@ The dispatcher posts the card, one for a PR or one for a batch: the PR's worker 
 - Each go row reads `Merge #<n> as shown`, a batch's `Merge #<n>, #<n> as shown`; a batch may offer a second row for part of it.
 
 A PR passes when the owner approved a row that names its number, and the text holds its link beside the sha its body's line names.
-A yes given on WhatsApp lands on the card as the same pick (`via: "whatsapp"`, ADR 0024), and counts only on a card unchanged since its post, since WhatsApp does not say which version it showed.
+A yes given on WhatsApp lands on the card as the same pick (`via: "whatsapp"`, ADR 0024), and counts when it names the card's own version (ADR 0052); one that names none, on a card ops-wa never sent, counts only while that card is unchanged since its post.
 The owner's typed `<number> lgtm` there is that pick too, on the one open preview card with a row for that number alone.
 The gate refuses:
 
@@ -89,7 +89,7 @@ The gate refuses:
 - one approved by Edit, whose words name no row, and one a session other than the dispatcher posted;
 - one that no longer matches the fingerprint its Approve kept (`answer.words`, `approvedWords` in `api/hono/src/lib/dashboard/approved-words.ts`), its title, text, rows and files alike, so leave an approved card unedited until its PRs merge;
 - one whose answer kept no fingerprint, given on a Dashboard older than that key, since an edit there would not show: update the Dashboard and post the card again (`ship:merge`'s waiver takes one, `unproven`, since the ship that updates the Dashboard may need it);
-- one given on WhatsApp that kept no fingerprint, its card edited, planned or put off since its post, in the waiver too: post a new card and have it approved in the Inbox;
+- one given on WhatsApp that kept no fingerprint, since it named no version and its card was edited, planned or put off since its post, in the waiver too: post a new card and have it approved in the Inbox;
 - an Inbox that does not answer, or does not hold the card.
 
 The yes covers what the card showed: `git patch-id --verbatim` of the visible files' change from `canary` reads the same at the card's sha and at the head (`sameAt`), so an edit of spaces alone needs a new yes and lines a merge moved do not.

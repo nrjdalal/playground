@@ -995,6 +995,8 @@ const withCards = async (open: Card[], terms?: typeof TERMS | null, alert?: stri
   h.fake.upsert([h.fake.message(jid(OWNER), "hello")])
   await h.settle()
   await h.pass()
+  // a message sent after this is typed after the cards went
+  h.advance(1000)
   const texts = () => h.fake.sent.flatMap((s) => s.content.text ?? [])
   const polls = () => h.fake.sent.flatMap((s) => (s.content.poll ? [s] : []))
   return { ...h, ...ib, polls, texts }
@@ -1679,6 +1681,22 @@ describe("a typed <number> lgtm approves that pull request's preview card (#4243
     expect(h.answers).toHaveLength(1)
   })
 
+  test("a line typed before the card was posted, and one with no time, record nothing", async () => {
+    const h = await withCards([])
+    const early = h.fake.message(jid(OWNER), "39 lgtm")
+    h.advance(5000)
+    const after = new Date(early.messageTimestamp * 1000 + 5000).toISOString()
+    h.open.push(preview(12, [link(39)], [[39]], { createdAt: after, updatedAt: after }))
+    h.advance(20_000)
+    const none = { ...h.fake.message(jid(OWNER), "39 lgtm"), messageTimestamp: undefined }
+    h.fake.upsert([early, none])
+    await h.settle()
+    expect(h.answers).toEqual([])
+    expect(h.relayed.filter((line) => line.includes("reads: 39 lgtm"))).toHaveLength(2)
+    await say(h, "39 lgtm")
+    expect(h.answers).toHaveLength(1)
+  })
+
   test("a card changed after its post, that ops-wa never sent, says that it must be posted again", async () => {
     const h = await withCards([])
     h.open.push(preview(12, [link(39)], [[39]], { updatedAt: "2026-11-11T02:30:00.000Z" }))
@@ -1730,7 +1748,8 @@ describe("an answer names the version of the card that went (#4280)", () => {
     const ticked = await withCards([card(12, {}, several)])
     await say(ticked, "1 2 #i12")
     const merge = { approve: "Merge #39 as shown", text: "https://github.com/a/b/pull/39" }
-    const lgtm = await withCards([card(12, { from: "dispatcher" }, merge)])
+    const posted = { createdAt: "2026-11-11T02:00:00.000Z", from: "dispatcher" }
+    const lgtm = await withCards([card(12, posted, merge)])
     await say(lgtm, "39 lgtm")
     for (const h of [typed, voted, quoted, ticked, lgtm]) {
       expect(h.versions).toEqual([shownWords(h.open[0]!)])
@@ -1790,7 +1809,50 @@ describe("an answer names the version of the card that went (#4280)", () => {
     expect(h.fake.sent.slice(before).map((s) => s.content.text)).toEqual([olderCopy(12)])
     await h.pass()
     expect(h.polls()).toHaveLength(2)
+    // the first copy is still known as an old one after a third went
+    edit(h.open[0]!, "Merge on Monday?")
+    await say(h, "1 #i12")
+    await h.pass()
+    expect(h.polls()).toHaveLength(3)
+    expect(await vote(h, ["1. merge it"])).toEqual([olderCopy(12)])
     expect(h.answers).toEqual([])
+  })
+
+  test("a number and an lgtm typed before the newest copy went answer the older one, so nothing", async () => {
+    const merge = { approve: "Merge #39 as shown", text: "https://github.com/a/b/pull/39" }
+    const h = await withCards([
+      card(12, { createdAt: "2026-11-11T02:00:00.000Z", from: "dispatcher" }, merge),
+    ])
+    edit(h.open[0]!, "https://github.com/a/b/pull/39 with new shots")
+    await say(h, "1 #i12")
+    const early = ["1 #i12", "39 lgtm"].map((words) => h.fake.message(jid(OWNER), words))
+    h.advance(5000)
+    await h.pass()
+    h.advance(5000)
+    const before = h.fake.sent.length
+    h.fake.upsert(early)
+    await h.settle()
+    expect(h.fake.sent.slice(before).map((s) => s.content.text)).toEqual([
+      olderCopy(12),
+      olderCopy(12),
+    ])
+    await h.pass()
+    expect(h.polls()).toHaveLength(2)
+    expect(h.answers).toEqual([])
+    await say(h, "39 lgtm")
+    expect(h.answers).toHaveLength(1)
+  })
+
+  test("a number typed before the first copy went names no version", async () => {
+    const h = await withCards([])
+    const early = h.fake.message(jid(OWNER), "1 #i12")
+    h.advance(5000)
+    h.open.push(card(12))
+    await h.pass()
+    h.fake.upsert([early])
+    await h.settle()
+    expect(h.versions).toEqual([undefined])
+    expect(h.answers).toHaveLength(1)
   })
 
   test("a progress row that moves sends nothing again and loses no answer", async () => {

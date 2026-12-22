@@ -515,13 +515,14 @@ async function inbound(io: Io & Mode, m: Incoming, me?: Sock["user"], late = fal
   )
     return
   if (message.pollUpdateMessage && !late) return io.inbox && vote(io, io.inbox, m, me)
-  if (toCard) return answerCard(io, io.inbox!, reply!)
+  const typed = m.messageTimestamp ? sent : 0
+  if (toCard) return answerCard(io, io.inbox!, reply!, typed)
   // a forwarded line may be another person's words, so it approves nothing
   const forwarded = (
     (message.extendedTextMessage as Part)?.contextInfo as { isForwarded?: boolean } | undefined
   )?.isForwarded
   const pr = !late && !forwarded && io.inbox && text ? lgtmOf(text) : undefined
-  if (pr !== undefined && (await approvePr(io, io.inbox!, pr))) return
+  if (pr !== undefined && (await approvePr(io, io.inbox!, pr, typed))) return
   // a line about another message names only that one's id, the one wa react --id takes
   const when = `${new Date(late ? sent : at).toISOString()}${idOf(said?.about ? undefined : m.key.id)}`
   const phrase =
@@ -764,16 +765,19 @@ async function vote(io: Io & Mode, inbox: Inbox, m: Incoming, me?: Sock["user"])
 const cardLine = (io: Io & Mode, line: string) =>
   io.reply(line).catch((error: Error) => io.log(`ops-wa: a card reply's line: ${error.message}`))
 
-// Records an answer on the version of the card that went out, or why not; a card changed since then takes none, and its newest text goes out at the next pass.
+// Records an answer on the version of the card that went out, or why not; a card changed since then takes none, and its newest text goes out at the next pass. typed is when the owner typed it, none for a vote or a yes that quotes its copy: words typed before the newest copy went answer an older one, or name no version when it was the first.
 async function answerVersion(
   io: Io & Mode,
   inbox: Inbox,
   { id, ref }: { id: string; ref: number },
   answer: { action: "approve" | "deny"; option?: number; options?: number[] },
+  typed = Infinity,
 ): Promise<{ shown?: string; why?: string }> {
   const cards = await readOwn<Cards>(cardsFile(io.dir), {})
   const went = cards.sent?.[ref]
-  const shown = went?.id === id ? went.shown : undefined
+  const early = !!went && typed <= went.at
+  if (early && went.past) return { why: CARD_CHANGED }
+  const shown = early ? undefined : went?.shown
   const why = await inbox
     .answer(id, { ...answer, ...(shown !== undefined && { shown }) })
     .catch((error: Error) => error.message)
@@ -784,7 +788,7 @@ async function answerVersion(
 }
 
 // An owner's reply naming a card: it answers the card only when the card went out here and the number is one of its rows, else one line back says why it answers nothing.
-async function answerCard(io: Io & Mode, inbox: Inbox, reply: Reply) {
+async function answerCard(io: Io & Mode, inbox: Inbox, reply: Reply, typed?: number) {
   const say = (line: string) => cardLine(io, line)
   if (reply.ref === undefined) return say(NO_ID)
   const card = (await readOwn<Cards>(cardsFile(io.dir), {})).sent?.[reply.ref]
@@ -797,18 +801,18 @@ async function answerCard(io: Io & Mode, inbox: Inbox, reply: Reply) {
   if (at.some((i) => i < 0 || i >= card.rows.length)) return say(noRow(reply.ref, card.rows.length))
   const answer = card.ticking ? ticksAnswer(card.rows, at) : answerOf(card.rows, at[0]!)
   if (!answer) return say(noneAlone(reply.ref, card.rows.find((row) => !row.go)!.label))
-  const { why } = await answerVersion(io, inbox, { id: card.id, ref: reply.ref }, answer)
+  const { why } = await answerVersion(io, inbox, { id: card.id, ref: reply.ref }, answer, typed)
   if (why === CARD_CHANGED) return say(olderCopy(reply.ref))
   const label = at.map((i) => card.rows[i]!.label).join(" · ")
   return say(why === undefined ? answered(reply.ref, label) : notAnswered(reply.ref, why))
 }
 
-// The owner's typed `<number> lgtm`: it approves the one preview card with a row for that pull request alone, through the Inbox's own answer, and one line back names it; false when no card or more than one could be meant, so the words go to the dispatcher.
-async function approvePr(io: Io & Mode, inbox: Inbox, n: number): Promise<boolean> {
+// The owner's typed `<number> lgtm`: it approves the one preview card with a row for that pull request alone, through the Inbox's own answer, and one line back names it; false when no card or more than one could be meant, or when the line was typed before the card was posted (typed is 0 for one with no time), so the words go to the dispatcher.
+async function approvePr(io: Io & Mode, inbox: Inbox, n: number, typed: number): Promise<boolean> {
   const hit = lgtmRow(await inbox.open().catch(() => []), n)
-  if (!hit) return false
+  if (!hit || !(typed > Date.parse(hit.card.createdAt ?? ""))) return false
   const { card, repo, row, rows } = hit
-  const { shown, why } = await answerVersion(io, inbox, card, answerOf(rows, row))
+  const { shown, why } = await answerVersion(io, inbox, card, answerOf(rows, row), typed)
   const terms = await inbox.terms().catch(() => undefined)
   await cardLine(
     io,
