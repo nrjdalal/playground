@@ -957,14 +957,15 @@ const fromUpdate = ({ key, update }: Update): Signal => ({
   status: update.status,
 })
 
-// What each signal says of a pin's own two messages, of which WhatsApp sends nothing at all when it takes one: a refusal on the unpin marks it failed, for a later pass to send again, a refusal on the pin drops the record, since nothing is pinned, and a delivery of either is a receipt of it. A signal arrives as an update, or on the message itself, which is where Baileys' event buffer puts one that lands within its window of the send. The code rides in messageStubParameters, and the key can carry a chat id of another form, so each is matched by its message id alone; any other id changes nothing, and a signal with no status says neither a refusal nor a receipt, so it changes nothing either.
+// What each signal says of a pin's own two messages, of which WhatsApp sends nothing at all when it takes one: a refusal on the unpin marks it failed, for a later pass to send again, a refusal on the pin drops the record, since nothing is pinned, and a delivery of either is a receipt of it. A signal arrives as an update, or on the message itself, which is where Baileys' event buffer puts one that lands within its window of the send. The code rides in messageStubParameters, and the key can carry a chat id of another form, so each signal that is ours and carries an id is matched by its message id alone; any other signal changes nothing, one of another sender, one with no id, and one with no status saying neither a refusal nor a receipt.
 async function pinSignals(io: Io & Mode, signals: Signal[]) {
-  if (signals.every((s) => !s.fromMe || !s.id)) return
+  const ours = signals.filter((s) => s.fromMe && s.id)
+  if (ours.length === 0) return
   const pins = await pinsOf(io.dir, io.now())
   if (pins.length === 0) return
   const kept = [...pins]
   let changed = false
-  for (const { code, id, status } of signals) {
+  for (const { code, id, status } of ours) {
     if (status === undefined || status === null) continue
     const p = kept.find((q) => q.off?.id === id) ?? kept.find((q) => q.sent === id)
     if (!p) continue

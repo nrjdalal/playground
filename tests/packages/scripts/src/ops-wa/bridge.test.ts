@@ -1757,6 +1757,24 @@ describe("an open decision stays pinned (#2847)", () => {
     expect(h.logs).toContain("ops-wa: #i12 pin refused, code 403")
   })
 
+  test("a refusal with no id in a batch one of our own is in changes nothing", async () => {
+    const h = await withPins([card(12)])
+    // one batch carries both: a read of our own pin, and a refusal whose key holds no id
+    h.fake.emit("messages.update", [
+      {
+        key: { fromMe: true, id: idOf(h, lastPin(h)), remoteJid: jid(OWNER) },
+        update: { status: 3 },
+      },
+      {
+        key: { fromMe: true, remoteJid: jid(OWNER) },
+        update: { messageStubParameters: ["403"], status: 0 },
+      },
+    ])
+    await h.settle()
+    expect((await h.kept()).map((p) => p.ref)).toEqual([12])
+    expect(h.pinLines.filter((line) => line.includes("refused"))).toEqual([])
+  })
+
   test("a refusal for a message no record names changes nothing", async () => {
     const h = await withPins([card(12)])
     // the card's own text, which no record names
