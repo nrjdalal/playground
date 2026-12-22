@@ -392,3 +392,6 @@ Both take a probe's own start, `spawn.sh probe <name> <reports-to> <brief>`, any
 5. Remove its worktree from here: `playground rm --worktree <path> --peer <machine>`, `<machine>` the peer's name in `PLAYGROUND_PEERS`, sends this machine's roster on `rm`'s one ssh to the peer,
    whose far end runs the hold check against that roster and the peer's own roster (its checkers' rows), git and processes, then moves the worktree into the peer's trash, where `playground rm --restore` run on the peer brings it back.
    Done when the peer's `git -C <main checkout> worktree list` no longer shows it.
+6. Remove its scratch from here, and its checkers', one folder a call: `playground rm <path> --peer <machine>`, `<path>` the peer's whole `~/.playground/scratch/<name>/` or `scratchpad/<name>/`, takes the same route into the peer's trash.
+   It goes only on a row that reads `ended`: the worker's here, whose `machine` is that peer, or a checker's in the peer's own roster; a live row in either roster, or no row, keeps it.
+   Done when each call prints `Moved to the trash as`, or `is not a real folder` for one the session never made.

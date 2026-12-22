@@ -3,8 +3,7 @@ import { join } from "node:path"
 
 import { ownFolder } from "./habits"
 
-// The owner's photos, voice notes, videos and documents: outside the whatsapp/ folder no-raw-wa keeps every session out of, so the dispatcher opens the path its line names, and never the attachments folder (ADR 0023).
-export const mediaDir = (data: string) => join(data, "wa", "media")
+export { mediaDir } from "./folders"
 // whisper.cpp's model, which the owner puts here to have voice notes read as text
 export const modelPath = (data: string) => join(data, "wa", "whisper-model.bin")
 
