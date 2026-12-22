@@ -12,17 +12,26 @@ import {
 import { tmpdir } from "node:os"
 import { basename, join } from "node:path"
 
+import { verdictOf } from "../../../../../packages/config/src/verdicts"
 import { MARKER } from "../../../../../packages/safe-delete/src"
 import {
   accountKept,
+  afterRoom,
+  alphaClick,
+  alphaReading,
   BOX_LOAD_MULT,
   boxContainer,
   boxContainers,
+  boxExit,
+  boxJobPid,
   boxPath,
   Browser,
   capacityRefusals,
   clean,
+  clickInViewScript,
+  databaseChange,
   databaseCheck,
+  type DatabaseReading,
   dockerRefusal,
   dropBox,
   groupLimit,
@@ -30,33 +39,47 @@ import {
   hostPorts,
   hostTools,
   INSTALL_LIMIT_S,
-  installCheck,
+  followsReading,
+  installReading,
   installSpawn,
   installEnv,
+  judgeStep,
   leftForYou,
+  LOAD_EXIT,
   makeBox,
+  overLine,
   ownDatabaseVerdict,
   plantLogin,
   postgresUrl,
+  pushHeads,
   readAfter,
   report,
   resultLine,
   roomReadings,
   scriptsGroup,
+  scriptsReading,
   seedArgv,
   shotAfter,
   spawnOrFault,
   STEP_COUNT,
   type Step,
   stopBox,
+  stopJob,
   strayStandIns,
   urlPort,
   usageWords,
   verdictLine,
   verdictPost,
+  waitForRoom,
   zshStartup,
 } from "../../../../../packages/scripts/src/new-user-gate/cli"
 import { GATE_LOCK, withGateLock } from "../../../../../packages/scripts/src/new-user-gate/lock"
+import {
+  CouldNotAct,
+  installChange,
+  type Proof,
+  prove,
+} from "../../../../../packages/scripts/src/new-user-gate/proof"
 import { stubs, usageReading } from "../../../../../packages/scripts/src/new-user-gate/stubs"
 import { liveSettings } from "../../../../../packages/settings/src/live"
 import { checkSetting } from "../../../../../packages/settings/src/settings"
@@ -126,9 +149,31 @@ describe("a step's screenshot settle", () => {
     throw new Error("agent-browser wait: timed out after 25000ms")
   }
 
-  test("a settle wait that throws leaves a passing install step passing, and names itself in the shot's place", () => {
+  const capacity = { busy: () => null, log: "/no/capacity.jsonl", since: "" }
+  // the install step as main judges it: no log before it, then log
+  const judged = async (log: string, shot: () => string) => {
+    const steps: Step[] = []
+    let ran: string | null = null
+    await judgeStep(
+      steps,
+      "the install",
+      {
+        act: () => {
+          ran = log
+        },
+        after: () => installReading(ran),
+        before: () => installReading(ran),
+        change: installChange,
+      },
+      capacity,
+      shot,
+    )
+    return steps[0]!
+  }
+
+  test("a settle wait that throws leaves a passing install step passing, and names itself in the shot's place", async () => {
     const taken: string[] = []
-    const got = installCheck("Playground is ready.\ninstall.sh exit 0", () =>
+    const got = await judged("Playground is ready.\ninstall.sh exit 0", () =>
       shotAfter(() => {
         taken.push("1-install")
         return "/box/shots/1-install.png"
@@ -136,15 +181,16 @@ describe("a step's screenshot settle", () => {
     )
     expect(got).toEqual({
       detail: "",
+      name: "the install",
       ok: true,
       shot: "no shot: agent-browser wait: timed out after 25000ms",
     })
     expect(taken).toEqual([])
   })
 
-  test("a failing install still fails, its shot taken once", () => {
+  test("a failing install still fails, its shot taken once", async () => {
     const order: string[] = []
-    const got = installCheck(
+    const got = await judged(
       "Left for you:\n  - node: brew install node\ninstall.sh exit 1",
       () => {
         order.push("shot")
@@ -752,6 +798,198 @@ describe("the gate's room readings", () => {
   })
 })
 
+// A run that went ahead over the line after its wait read the host's load as a code FAIL, and held a ship twice (#3528).
+describe("a run whose machine stays over the load line", () => {
+  const SHA = "a11fb8850c8304a91ab714b2ff46ad89fe7411a7"
+  // each read takes the next load, the last one standing
+  const loads = (...left: number[]) => {
+    return () => ({ cores: 10, load: left.length > 1 ? left.shift()! : left[0]! })
+  }
+  // a step that goes from 0 to 1, its change taken or refused
+  const counted = (ok: boolean): Proof<number> => {
+    let n = 0
+    return {
+      act: () => {
+        n++
+      },
+      after: () => n,
+      before: () => n,
+      change: () => (ok ? null : "it failed"),
+    }
+  }
+  const ended = async (room: () => Promise<string | null>, box = async () => 0) => {
+    const said: string[] = []
+    const posted: string[] = []
+    let boxes = 0
+    const log = spyOn(console, "log").mockImplementation((line) => void said.push(line))
+    const err = spyOn(console, "error").mockImplementation((line) => void said.push(line))
+    try {
+      const start = async () => {
+        boxes++
+        return box()
+      }
+      const code = await afterRoom(SHA, room, start, (line) => void posted.push(line))
+      return { boxes, code, posted, said }
+    } finally {
+      log.mockRestore()
+      err.mockRestore()
+    }
+  }
+
+  test("over the line past its wait, it ends INCONCLUSIVE on an exit code of its own, naming the load and the line, and makes no box", async () => {
+    const { boxes, code, posted, said } = await ended(() => waitForRoom(loads(99), 0))
+    expect(boxes).toBe(0)
+    expect(code).toBe(LOAD_EXIT)
+    expect([0, 1, 2]).not.toContain(LOAD_EXIT)
+    expect(said.at(-1)).toBe(`New-user gate at ${SHA}: INCONCLUSIVE`)
+    expect(posted).toHaveLength(1)
+    expect(posted[0]).toMatch(
+      /^## NewUserGate · INCONCLUSIVE at a11fb88 · load 99\.00 is still at or over the line [\d.]+ after 0s, so no box ran; run it again once the load falls$/,
+    )
+    expect(verdictOf(posted[0]!)).toMatchObject({ gate: "new-user", pass: false })
+  })
+
+  test.each([
+    ["under the line at once", loads(0)],
+    ["back under the line within its wait", loads(99, 0)],
+  ])("%s, it runs its box and returns the box's own exit", async (_, read) => {
+    const { boxes, code, posted } = await ended(() => waitForRoom(read, 5_000))
+    expect({ boxes, code, posted }).toEqual({ boxes: 1, code: 0, posted: [] })
+  })
+
+  // once the box is made, only a refusal by spawn.sh's capacity gate reads INCONCLUSIVE, and either word exits 1, never LOAD_EXIT
+  test.each([
+    ["a step spawn.sh's capacity gate refused a start in", true, "INCONCLUSIVE"],
+    ["any other failed step", false, "FAIL"],
+  ])("a load that rises once the box is made: %s exits 1", async (_, refused, word) => {
+    const dir = mkdtempSync(join(tmpdir(), "gate-late-load-"))
+    const capacity = {
+      busy: () => null,
+      log: join(dir, "capacity.jsonl"),
+      since: "2026-10-31T01:31:00Z",
+    }
+    const refusal = {
+      at: "2026-10-31T01:31:05Z",
+      detail: "26.90",
+      gate: "load",
+      verdict: "refused",
+    }
+    if (refused) writeFileSync(capacity.log, `${JSON.stringify(refusal)}\n`)
+    const steps: Step[] = []
+    const { code } = await ended(
+      () => waitForRoom(loads(0, 99), 0),
+      async () => {
+        for (let i = 0; i < STEP_COUNT; i++)
+          await judgeStep(steps, "step", counted(i !== 3), capacity)
+        return boxExit(steps, false)
+      },
+    )
+    rmSync(dir, { force: true, recursive: true })
+    expect(code).toBe(1)
+    expect(resultLine(SHA, steps)).toBe(`New-user gate at ${SHA}: ${word}`)
+  })
+
+  test.each([
+    [
+      "the gate's own action could not run, over the line",
+      new CouldNotAct("the job stayed"),
+      99,
+      "INCONCLUSIVE",
+    ],
+    [
+      "the gate's own action could not run, under the line",
+      new CouldNotAct("the job stayed"),
+      0,
+      "FAIL",
+    ],
+    ["the build failed, over the line", new Error("no Alpha link"), 99, "FAIL"],
+  ])("a step reads by its cause and the load: %s", async (_, error, load, word) => {
+    const steps: Step[] = []
+    const proof = { ...counted(true), act: () => Promise.reject(error) }
+    const busy = () => overLine(loads(load))
+    await judgeStep(steps, "step", proof, { busy, log: "/no/capacity.jsonl", since: "" })
+    expect(report(steps)).toStartWith(`${word} 1. step: ${error.message}`)
+    expect(steps[0]!.detail.includes("load 99.00 is at or over the line")).toBe(
+      word === "INCONCLUSIVE",
+    )
+  })
+
+  test("a box whose every step passed exits 0, and 1 when its verdict did not post", () => {
+    const passed: Step[] = [{ detail: "", name: "step", ok: true }]
+    expect(boxExit(passed, false)).toBe(0)
+    expect(boxExit(passed, true)).toBe(1)
+  })
+
+  test("a load that does not read stops the run, since it is never 0", async () => {
+    await expect(waitForRoom(() => ({ cores: 10, load: null }), 0)).rejects.toThrow("vm.loadavg")
+  })
+})
+
+// Step 4's find took the first Alpha on the page and refused it when it sat outside the viewport (#3528).
+describe("step 4's click on Alpha", () => {
+  // a made-up page 100 tall: each control sits at its top until a scroll brings it to 0, which one off the page's side (stuck) never answers
+  const page = (controls: { stuck?: boolean; text: string; top: number }[]) => {
+    const clicked: string[] = []
+    const els = controls.map(({ stuck, text, top }) => ({
+      box: { height: 20, width: 20, x: 0, y: top },
+      click() {
+        clicked.push(`${text} at ${this.box.y}`)
+      },
+      contains(other: unknown) {
+        return other === this
+      },
+      getBoundingClientRect() {
+        return this.box
+      },
+      scrollIntoView() {
+        if (!stuck) this.box.y = 0
+      },
+      textContent: text,
+    }))
+    const document = {
+      elementFromPoint: (_: number, y: number) =>
+        y < 0 || y > 100 ? null : (els.find((el) => y >= el.box.y && y <= el.box.y + 20) ?? null),
+      querySelectorAll: () => els,
+    }
+    const landed = new Function("document", `return ${clickInViewScript("Alpha")}`)(document)
+    return { clicked, landed }
+  }
+
+  test("one that starts below the viewport is scrolled in, then clicked", () => {
+    expect(page([{ text: "Alpha", top: 900 }])).toEqual({ clicked: ["Alpha at 0"], landed: true })
+  })
+
+  test("a match no scroll brings into view is passed over for the next one", () => {
+    const got = page([
+      { stuck: true, text: "Alpha in a closed drawer", top: -400 },
+      { text: "Alpha", top: 900 },
+    ])
+    expect(got).toEqual({ clicked: ["Alpha at 0"], landed: true })
+  })
+
+  test("none in view, or none by that name, clicks nothing", () => {
+    expect(page([{ stuck: true, text: "Alpha", top: 900 }])).toEqual({ clicked: [], landed: false })
+    expect(page([{ text: "Bravo", top: 0 }])).toEqual({ clicked: [], landed: false })
+  })
+
+  test("a page whose every match stays out of reach reads FAIL, never INCONCLUSIVE, since a new user cannot click it either", async () => {
+    const got = await alphaClick(() => page([{ stuck: true, text: "Alpha", top: 900 }]).landed, 0)
+    expect(got.ok).toBe(false)
+    expect(report([{ name: "Alpha routes one small task", ...got }])).toStartWith(
+      "FAIL 1. Alpha routes one small task: no Alpha link a click would reach",
+    )
+    expect((await alphaClick(() => page([{ text: "Alpha", top: 900 }]).landed, 0)).ok).toBe(true)
+  })
+
+  test("step 4 clicks through it, never agent-browser's own find", async () => {
+    const source = await Bun.file(
+      join(import.meta.dir, "../../../../../packages/scripts/src/new-user-gate/cli.ts"),
+    ).text()
+    expect(source).toContain('browser.clickInView("Alpha")')
+    expect(source).not.toContain('"find", "text"')
+  })
+})
+
 // The box shares this Mac's Docker, so a run once reused the live dashboard's running database as first run's own (#2787).
 describe("the box's own database", () => {
   const box = "/tmp/pg-gate-5d358fd-Vlv9UN"
@@ -886,6 +1124,138 @@ describe("the box's own database", () => {
       detail: `the box did not make its own database: the box's docker refused inspect ${own}; a container or call the box did not make`,
       ok: false,
     })
+  })
+})
+
+// Each reading is taken the same way before and after its step's action (#2811).
+describe("what each step reads", () => {
+  test("the install reads no exit before install.sh has run", () => {
+    expect(installReading(null)).toEqual({ exit: null, left: [] })
+    expect(installReading("ready\ninstall.sh exit 0")).toEqual({ exit: 0, left: [] })
+    expect(installReading("cut short")).toEqual({ exit: -1, left: [] })
+  })
+
+  test("the database step passes on a container and URL it made, and fails when both were there before it", async () => {
+    const own = "pg-gate-a11fb88-x-db"
+    const none: DatabaseReading = {
+      made: [],
+      port: NaN,
+      ports: [],
+      refused: null,
+      saved: { detail: "", ok: false },
+    }
+    const good = {
+      ...none,
+      made: [`${own}-Ab12`],
+      port: 33210,
+      ports: [33210],
+      saved: { detail: "", ok: true },
+    }
+    const change = databaseChange(own)
+    const proof = (was: DatabaseReading) => {
+      let now = was
+      return {
+        act: () => {
+          now = good
+        },
+        after: () => now,
+        before: () => now,
+        change,
+      }
+    }
+    expect(await prove(proof(none))).toEqual({ detail: "", ok: true })
+    expect((await prove(proof(good))).ok).toBe(false)
+  })
+
+  test("the page reads Alpha and first run's checks apart", () => {
+    expect(alphaReading("Let's check this Mac\nContinue")).toEqual({ alpha: false, firstRun: true })
+    expect(alphaReading("Alpha\nScripts 2")).toEqual({ alpha: true, firstRun: false })
+  })
+
+  test("the Scripts group names each Down or Failing row by the line above its state", () => {
+    const page =
+      "Scripts\n4\nClaude usage readings\nScript\u00a0· Down\u00a0· every 5 min\nSweep\nScript\u00a0· Failing\nTick\nScript\u00a0· Running"
+    expect(scriptsReading(page)).toEqual({
+      broken: ["Claude usage readings", "Sweep"],
+      failing: ["Script\u00a0· Failing"],
+      listed: true,
+    })
+    expect(scriptsReading("Alpha is not running")).toEqual({
+      broken: [],
+      failing: [],
+      listed: false,
+    })
+  })
+
+  test("the supervisor's log gives the last head main moved to, and any roll on canary", () => {
+    const log = "armed at a1a1a1a\nmain moved: a1a1a1a -> b2b2b2b\nmain moved: b2b2b2b -> c3c3c3c\n"
+    expect(followsReading(log, "main")).toEqual({
+      canary: false,
+      moved: "c3c3c3c",
+      upstream: "main",
+    })
+    expect(followsReading("canary moved: a1 -> b2", "canary")).toMatchObject({
+      canary: true,
+      moved: null,
+    })
+  })
+})
+
+describe("the actions steps 5 to 7 take in the box", () => {
+  const box = realpathSync(mkdtempSync(join(tmpdir(), "pg-gate-act-")))
+  const home = join(box, "h")
+  const ops = join(home, ".playground", "ops")
+  mkdirSync(ops, { recursive: true })
+  afterAll(() => rmSync(box, { force: true, recursive: true }))
+  const beat = (pid: unknown) => writeFileSync(join(ops, "ops-usage.json"), JSON.stringify({ pid }))
+
+  test("stops the job the box's heartbeat records, by that pid", async () => {
+    const job = join(home, "run.sh")
+    writeFileSync(job, "while :; do sleep 1; done\n")
+    const child = Bun.spawn(["bash", job], { stderr: "ignore", stdout: "ignore" })
+    beat(child.pid)
+    expect(boxJobPid(home, "ops-usage")).toBe(child.pid)
+    await stopJob(home, "ops-usage", 5_000)
+    expect(await child.exited).not.toBe(0)
+    expect(boxJobPid(home, "ops-usage")).toBeNull()
+  })
+
+  test("never signals a pid whose command runs outside the box, a missing beat or one that names no pid", async () => {
+    beat(process.pid)
+    expect(boxJobPid(home, "ops-usage")).toBeNull()
+    await expect(stopJob(home, "ops-usage", 0)).rejects.toBeInstanceOf(CouldNotAct)
+    for (const pid of [0, 1, -1, "x", null]) {
+      beat(pid)
+      expect(boxJobPid(home, "ops-usage")).toBeNull()
+    }
+    expect(boxJobPid(home, "ops-none")).toBeNull()
+  })
+
+  test("moves main and canary by one commit each, and says when a branch is missing", () => {
+    const source = join(box, "source.git")
+    const git = (...args: string[]) =>
+      Bun.spawnSync([
+        "git",
+        "-C",
+        source,
+        "-c",
+        "user.name=t",
+        "-c",
+        "user.email=t@example.com",
+        ...args,
+      ])
+        .stdout.toString()
+        .trim()
+    Bun.spawnSync(["git", "init", "-q", "--bare", source])
+    const tree = git("hash-object", "-t", "tree", "-w", "/dev/null")
+    const first = git("commit-tree", tree, "-m", "first")
+    for (const branch of ["canary", "main"]) git("update-ref", `refs/heads/${branch}`, first)
+    pushHeads(source, ["canary", "main"])
+    for (const branch of ["canary", "main"]) {
+      expect(git("rev-parse", branch)).not.toBe(first)
+      expect(git("rev-parse", `${branch}^`)).toBe(first)
+    }
+    expect(() => pushHeads(source, ["gone"])).toThrow(CouldNotAct)
   })
 })
 
