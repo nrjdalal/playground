@@ -712,6 +712,10 @@ describe("a turn that ended on an API error (#1637)", () => {
 
     test.each([
       ["a clean turn", { event: "Stop", reason: undefined, state: "idle" }],
+      [
+        "a clean turn whose idle notice replaced its Stop",
+        { event: "Notification", reason: undefined, state: "idle" },
+      ],
       ["a turn that ended on another error", { reason: "server_error" }],
       ["a turn that ended at a usage limit", { reason: "rate_limit", state: "usage-limit" }],
     ] as const)("after %s, a new refusal is told again", async (_, over) => {

@@ -517,7 +517,7 @@ export async function cycle(options: {
       if (!record) return false
       // a turn that ended, clean or on another error, ends the refusal; a turn still running does not
       if (step === "refused")
-        return isRefused(record) || !["Stop", "StopFailure"].includes(record.event)
+        return isRefused(record) || (record.state !== "idle" && record.event !== "StopFailure")
       if (step === "quiet") return quiet.has(key)
       if (step === "stuck-escalate") return at === record.at
       if (!step?.startsWith("failed-") || at === record.at) return true
