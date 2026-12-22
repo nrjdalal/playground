@@ -68,6 +68,13 @@ describe("passes the one-shot, and text that only names the watcher", () => {
     'for base in /a /b; do f="$base/alerts-wait/dispatcher.pid"; test -f "$f" && cat "$f"; done',
     'for q in "alerts-wait nohup" "glm"; do gh issue list --search "$q"; done',
     "git grep -nE \"alerts-wait[^\\n]*(&[^&]|\\bfor\\b|watch )\" -- ':!scripts' | head",
+    "crontab -l | grep alerts-wait",
+    "tmux ls && playground alerts-wait ops",
+    "screen -ls; playground alerts-wait ops",
+    "watch -n 5 date; playground alerts-wait ops",
+    "systemd-run --user --unit=backup tar -cf /tmp/a.tar /tmp/b; playground alerts-wait ops",
+    "setsid true; playground alerts-wait ops",
+    "tmux list-sessions 2>&1 | grep alerts-wait",
   ])("%s", async (command) => {
     expect(await check(input(command))).toBe(undefined)
   })
