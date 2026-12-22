@@ -1,5 +1,10 @@
 // `bun audit <args>` that tries again, up to 3 tries of 90s, when npm's advisories endpoint hangs or answers 5xx, and fails at once on any other exit, an advisory found among them
-// With `--new-over <ref>` it audits the head alone and fails only on an advisory that affects no version in <ref>'s lockfile, at the head's merge base with <ref> or in the file <ref> names, so a PR never fails on an advisory canary already carries, one published during the run included
+// With `--new-over <ref>` it fails only on an advisory the head adds over <ref>'s lockfile, at the head's merge base with <ref> or in the file <ref> names, so a PR never fails on an advisory canary already carries
+// The two answers can differ for one lockfile while npm serves a new advisory, so the lockfiles have the last word
+
+import { join } from "node:path"
+
+import { makeScratch, removeScratch } from "@packages/safe-delete"
 
 const TRIES = 3
 // AUDIT_TRY_MS shortens a try for the tests alone
@@ -124,31 +129,39 @@ const versionsIn = (lock: string, pkg: string) => {
 const newOver = async (args: string[], ref: string) => {
   const lock = await baseLock(ref)
   if (lock === null) return 1
-  const found = await advisories(process.cwd(), args)
-  if (!found) return 1
-  const head = await Bun.file("bun.lock").text()
-  const isAdded = (a: Advisory) => {
-    const base = versionsIn(lock, a.package)
-    // a package whose versions stay adds nothing, which holds for a prerelease too, one Bun.semver leaves out of a plain range
-    return (
-      versionsIn(head, a.package).some((version) => !base.includes(version)) &&
-      !base.some((version) => Bun.semver.satisfies(version, a.range))
+  // bun audit reads the lockfile alone, beside any package.json
+  const dir = makeScratch("audit-base-")
+  try {
+    await Bun.write(join(dir, "bun.lock"), lock)
+    await Bun.write(join(dir, "package.json"), "{}\n")
+    const [head, base] = await Promise.all([advisories(process.cwd(), args), advisories(dir, args)])
+    if (!head || !base) return 1
+    if (base.length)
+      console.log(
+        `audit: ${ref} already carries ${base.length}, which fail its own audit, not this one:\n${base.map((a) => `  ${advisoryLine(a)}`).join("\n")}`,
+      )
+    const headLock = await Bun.file("bun.lock").text()
+    const added = head.filter((a) => {
+      const held = versionsIn(lock, a.package)
+      return (
+        versionsIn(headLock, a.package).some((version) => !held.includes(version)) &&
+        !held.some((version) => Bun.semver.satisfies(version, a.range)) &&
+        // npm serves an advisory as one row per range and only the rows a lockfile hits, so the base's own answer names a range the head's lacks
+        !base.some((b) => b.id === a.id && b.package === a.package)
+      )
+    })
+    if (!added.length) {
+      console.log(`audit: this head adds no advisory over ${ref}`)
+      return 0
+    }
+    console.error(
+      `audit: this head adds ${added.length} over ${ref}:\n${added.map((a) => `  ${advisoryLine(a)}`).join("\n")}`,
     )
+    return 1
+  } finally {
+    const refused = removeScratch(dir)
+    if (refused) console.error(`audit: ${refused}`)
   }
-  const added = found.filter(isAdded)
-  const carried = found.filter((a) => !isAdded(a))
-  if (carried.length)
-    console.log(
-      `audit: ${ref} already carries ${carried.length}, which fail its own audit, not this one:\n${carried.map((a) => `  ${advisoryLine(a)}`).join("\n")}`,
-    )
-  if (!added.length) {
-    console.log(`audit: this head adds no advisory over ${ref}`)
-    return 0
-  }
-  console.error(
-    `audit: this head adds ${added.length} over ${ref}:\n${added.map((a) => `  ${advisoryLine(a)}`).join("\n")}`,
-  )
-  return 1
 }
 
 const main = async (args: string[]) => {

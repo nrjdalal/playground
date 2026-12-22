@@ -1,5 +1,14 @@
 import { afterAll, describe, expect, test } from "bun:test"
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
@@ -108,6 +117,7 @@ const over = (head: string, base: string, env: Record<string, string> = {}) => {
     code: proc.exitCode,
     err: proc.stderr.toString(),
     out: proc.stdout.toString(),
+    dir,
     tries: readFileSync(join(dir, "tries"), "utf8").trim().split("\n"),
   }
 }
@@ -119,6 +129,15 @@ const CANARY: Row[] = [
 ]
 
 describe("audit --new-over (#1704)", () => {
+  test("the base lockfile's folder is a marked scratch folder, gone once the run ends (#545)", () => {
+    const tmp = mkdtempSync(join(tmpdir(), "audit-tmp-"))
+    dirs.push(tmp)
+    const { code, dir } = over(lockOf(...CANARY), lockOf(...CANARY), { TMPDIR: tmp })
+    expect(code).toBe(0)
+    expect(existsSync(join(dir, "marked"))).toBe(true)
+    expect(readdirSync(tmp)).toEqual([])
+  })
+
   test("a head that adds nothing passes while canary carries dompurify and toml, and names them as canary's", () => {
     const { code, out } = over(lockOf(...CANARY), lockOf(...CANARY))
     expect(code).toBe(0)
@@ -142,16 +161,21 @@ describe("audit --new-over (#1704)", () => {
     const base = lockWith({ dompurify: ["1.0.0"], toml: ["1.0.0"] })
     const { code, err, out } = over(lockOf(...CANARY), base)
     expect(err).toBe("")
-    expect(out).toContain("already carries 2")
+    expect(out).toContain("this head adds no advisory")
     expect(code).toBe(0)
   })
 
-  test("a head that moves a package adds an advisory only when the advisory affects no version at the base", () => {
-    const added = (base: string[], head: string[], baseRows = [LODASH]) =>
+  test("a head that moves a package adds an advisory only when it affects no version at the base", () => {
+    const added = (base: string[], head: string[], ...baseRows: Row[]) =>
       over(lockWith({ lodash: head }, LODASH), lockWith({ lodash: base }, ...baseRows)).code
-    expect(added(["2.0.0"], ["1.0.0"], [])).toBe(1)
-    expect(added(["2.0.0"], ["2.0.0", "1.0.0"], [])).toBe(1)
+    expect(added(["2.0.0"], ["1.0.0"])).toBe(1)
+    expect(added(["2.0.0"], ["2.0.0", "1.0.0"])).toBe(1)
+    // from one affected version to another, on one range, then on two that npm serves as two rows of one id
     expect(added(["1.0.0"], ["1.1.0"])).toBe(0)
+    expect(added(["3.0.0"], ["1.0.0"], ["lodash", "GHSA-new-one", "high", ">=3.0.0 <3.1.0"])).toBe(
+      0,
+    )
+    // a prerelease, which Bun.semver leaves out of a plain range, stays as it is
     expect(added(["1.0.0-beta.1"], ["1.0.0-beta.1"])).toBe(0)
   })
 
@@ -160,12 +184,12 @@ describe("audit --new-over (#1704)", () => {
     expect(over(head, lockOf()).code).toBe(0)
   })
 
-  test("a 5xx goes again, and the retry's answer is the run's", () => {
+  test("a 5xx on either audit goes again, and the retry's answer is the run's", () => {
     const { code, err, tries } = over(lockOf(...CANARY), lockOf(...CANARY), {
       FAKE_503: "1",
     })
     expect(code).toBe(0)
-    expect(tries).toHaveLength(2)
+    expect(tries).toHaveLength(4)
     expect(err).toContain("npm's advisories endpoint answered 5xx, trying again")
   })
 
