@@ -192,6 +192,24 @@ async function patchTooltip() {
   log(`patched: ${TOOLTIP}, ${KBD}`)
 }
 
+// questionnaire.tsx: a choice's input is `absolute z-10` inside a `relative` label that makes no layer of its own, so it paints over a sticky z-10 header that comes earlier in the page, and a click on that header picks the choice; `isolate` keeps the input's layer inside the choice; idempotent, and it throws when the choice changes shape.
+export const QUESTIONNAIRE = `${UI}/questionnaire.tsx`
+const CHOICE = '"group/questionnaire-choice relative flex '
+
+export function isolateChoice(source: string): string {
+  if (source.includes('"group/questionnaire-choice relative isolate flex ')) return source
+  if (!source.includes(CHOICE))
+    throw new Error(
+      `shadcn-customize: QuestionnaireChoice in ${QUESTIONNAIRE} not found; shape changed`,
+    )
+  return source.replace(CHOICE, '"group/questionnaire-choice relative isolate flex ')
+}
+
+async function patchQuestionnaire() {
+  await Bun.write(QUESTIONNAIRE, isolateChoice(await Bun.file(QUESTIONNAIRE).text()))
+  log(`patched: ${QUESTIONNAIRE}`)
+}
+
 // accordion.tsx: AccordionTrigger's header is Base UI's h3 alone, so it takes a `header` render (`header={<h4 />}`) where the outline puts its title a level down, as the Pull requests tab's sections under the dashboard's own queue; idempotent, and it throws when the trigger changes shape.
 export const ACCORDION = `${UI}/accordion.tsx`
 const TRIGGER_PARAMS =
@@ -443,6 +461,7 @@ if (import.meta.main) {
   patchButton()
   patchCheckbox()
   patchSidebar()
+  await patchQuestionnaire()
   await patchSmallText()
   await patchPointerItems()
   await patchToast()
