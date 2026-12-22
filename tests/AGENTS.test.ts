@@ -3,8 +3,8 @@ import { dirname, join } from "node:path"
 
 const ROOT = join(import.meta.dir, "..")
 
-// AGENTS.md plus every file it imports, in chars: what every session loads before its first turn, set at 32,935 plus 5% after #1473's trim, the skills tables moved out.
-const BUDGET = 34_600
+// AGENTS.md plus every file it imports, in chars: what every session loads before its first turn, set at 27,733 plus 5% once the Playground section's detail moved to the files its lines point to.
+const BUDGET = 29_100
 
 // The test goes red at this share of BUDGET, which keeps 3% of it free for PRs that pass alone and merge together.
 const MARGIN = 0.97
@@ -136,6 +136,16 @@ describe("AGENTS.md", () => {
       size < limit
         ? ""
         : `AGENTS.md and its imports load ${size} chars, at or over ${limit}, ${MARGIN * 100}% of BUDGET ${BUDGET}: move reference out of AGENTS.md into the topic file it belongs to (${topics.join(", ")}), leaving a pointer`,
+    ).toBe("")
+  })
+
+  // Claude Code's guide asks for a CLAUDE.md under 200 lines, since a longer one is followed less well.
+  test("AGENTS.md stays under 200 lines", async () => {
+    const lines = (await Bun.file(join(ROOT, "AGENTS.md")).text()).trimEnd().split("\n").length
+    expect(
+      lines < 200
+        ? ""
+        : `AGENTS.md holds ${lines} lines: move detail into the file its line points to, leaving the line and its pointer`,
     ).toBe("")
   })
 

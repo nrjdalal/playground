@@ -14,7 +14,7 @@ import { type Docker, ensureDatabase } from "./database"
 import { doctor, report } from "./doctor"
 import { pinHere } from "./herdr-pin"
 import { orgsCommand, orgsIo } from "./orgs"
-import { keepPage, pageArgs, removePage } from "./page"
+import { keepPage, pageArgs, removePage, replacePage } from "./page"
 import {
   addCommand,
   aliasFailure,
@@ -434,7 +434,7 @@ const add = async (args: string[]): Promise<number> => {
   return 0
 }
 
-// playground page: the page kept in the data folder the dashboard reads (PLAYGROUND_DATA_DIR's when set, so a test stack's fixture folder can be named), and never opened: it reaches the owner as an Inbox card's html attachment. With --remove, one kept page leaves the Pages tab and its files go to the trash, each by the id it prints.
+// playground page: the page kept in the data folder the dashboard reads (PLAYGROUND_DATA_DIR's when set, so a test stack's fixture folder can be named), and never opened: it reaches the owner as an Inbox card's html attachment. With --replace, a revised page keeps its name, the old copy going to the trash. With --remove, one kept page leaves the Pages tab and its files go to the trash, each by the id it prints.
 const page = async (args: string[]): Promise<number> => {
   const parsed = pageArgs(args)
   if ("error" in parsed) return fail(parsed.error)
@@ -450,7 +450,11 @@ const page = async (args: string[]): Promise<number> => {
     console.log("playground rm --restore <id> brings one back")
     return 0
   }
-  const kept = keepPage(parsed, dataDir())
+  let kept
+  if (parsed.replace) {
+    const { machineRoots, sessionName } = await import("../trash")
+    kept = replacePage(parsed, dataDir(), { roots: machineRoots(), session: await sessionName() })
+  } else kept = keepPage(parsed, dataDir())
   if ("error" in kept) return fail(kept.error)
   console.log(`Kept ${kept.path}`)
   return 0
