@@ -5,7 +5,7 @@ Every model gets the same box, the same config file and the same sets, and a noi
 
 ```
 bun run model-eval http://127.0.0.1:<port> --as <name> [--suite speed,tools] [--config v<N>] [--set <suite>@v<N>]...
-bun run model-eval serve <name> --repo <repo> --revision <rev> [--image <@sha256>] [--port <n>] [--need-gib <n>] [--config v<N>] [-- <vllm flags>]
+bun run model-eval serve <name> --repo <repo> --revision <rev> [--image <@sha256>] [--port <n>] [--need-gib <n>] [--for <n>m|<n>h] [--config v<N>] [-- <vllm flags>]
 bun run model-eval serve --stop <name>
 ```
 
@@ -14,13 +14,14 @@ bun run model-eval serve --stop <name>
 - `--suite`: `speed`, `tools` or both (the default). Lessons and replay come in later slices.
 - `--config` and `--set`: pin a version; without one, the latest is used (ADR 0015).
 
-While it runs it holds an exclusive `cpu:<box>`, `gpu:<box>` and `model:<box>:<port>` lease in the lease table (`bun run leases`, PG-4095), and it refuses a clash naming the holder.
+While it runs it holds an exclusive `cpu:<box>`, `gpu:<box>` and `model:<box>:<port>` lease in the lease table (`bun run leases`, PG-4095), taking each one it does not already hold under its own holder, so a second run renews its rows instead of clashing with them, and refusing a clash naming the holder.
 The cpu take clashes with the shared lease of a run-slot box run on that box, so an eval refuses while one is in flight, naming that run's holder (`run-slot:<name>:<pid>`); an unreturned one ends by itself within 90 minutes, or `bun run leases release --holder <holder>` gives it back at once.
 A run on the peer reaches the table on the main machine by ssh when `MODEL_EVAL_LEASES_SSH` is `<user@host>:<repo path>`, and otherwise holds them in its own machine's table.
 
 It is done when it prints `<name>'s row is in .../results.md`; a busy box or a refused server prints why, writes no row and exits 1.
 
-`serve` starts the model to serve against, on the box the config names, as the runner refuses any other. `<name>` names the container `model-eval-<name>`; the box's HF cache (`~/models/hf`) mounts read-only in the container as `HF_HOME`, so the container serves the weights and the runner reads the tokenizer and the revision from the same cache. `--repo` and `--revision` are the Hugging Face repo and revision; `--image` (a `@sha256` digest) and `--port` (default 8000) override the config's `engine.image` and the port, which the runner checks on first run; `--need-gib` refuses to start when the box's MemAvailable is below it or could not be read, and any flags after `--` go straight to `vllm serve`, except one naming a flag the config's `server` pins or serve sets itself (`--model`, `--port`, `--revision`), which serve refuses before it starts. `--config v<N>` pins the version in any position, as it does for the runner. It pulls the pinned image first and reports running only when the container's `/v1/models` answers on 127.0.0.1; when the wait runs out it reports the container's last log line, then removes the container, and `serve --stop <name>` removes it by name.
+`serve` starts the model to serve against, on the box the config names, as the runner refuses any other. `<name>` names the container `model-eval-<name>`; the box's HF cache (`~/models/hf`) mounts read-only in the container as `HF_HOME`, so the container serves the weights and the runner reads the tokenizer and the revision from the same cache. `--repo` and `--revision` are the Hugging Face repo and revision; `--image` (a `@sha256` digest) and `--port` (default 8000) override the config's `engine.image` and the port, which the runner checks on first run; `--need-gib` refuses to start when the box's MemAvailable is below it or could not be read, and any flags after `--` go straight to `vllm serve`, except one naming a flag the config's `server` pins or serve sets itself (`--model`, `--port`, `--revision`), which serve refuses before it starts. `--config v<N>` pins the version in any position, as it does for the runner.
+After the box check it holds the box's `gpu:<box>` and `model:<box>:<port>`, never the cpu, under the holder `model-eval:<name>`, for `--for <n>m|<n>h` (12 hours by default), and refuses a clash naming the holder before it runs any docker command; a refused start, a failed pull and a failed run give those back, save the one whose line says the container is still there, which holds them until a stop releases them. It pulls the pinned image first and reports running only when the container's `/v1/models` answers on 127.0.0.1; when the wait runs out it reports the container's last log line, then removes the container, and `serve --stop <name>` removes it by name and releases every row its holder holds.
 
 ## The data folder
 

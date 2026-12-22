@@ -12,10 +12,10 @@ import { parseServe, serve as runServe, type ServeConfig } from "./serve"
 import { loadConfig, parsePins } from "./versions"
 
 // bun run model-eval <endpoint> --as <name> [--suite speed,tools] [--config v<N>] [--set <suite>@v<N>]: run on the box the config names, against its own loopback endpoint.
-// bun run model-eval serve <name> --repo <repo> --revision <rev> [--image <@sha256>] [--port <n>] [--need-gib <n>] [--config v<N>] [-- <vllm flags>]: start the container named model-eval-<name> on 127.0.0.1 and wait for /v1/models.
-// bun run model-eval serve --stop <name>: remove model-eval-<name> by its name alone.
+// bun run model-eval serve <name> --repo <repo> --revision <rev> [--image <@sha256>] [--port <n>] [--need-gib <n>] [--for <n>m|<n>h] [--config v<N>] [-- <vllm flags>]: start the container named model-eval-<name> on 127.0.0.1 and wait for /v1/models.
+// bun run model-eval serve --stop <name>: remove model-eval-<name> by its name alone, and release its leases.
 const USAGE =
-  "usage: bun run model-eval <endpoint> --as <name> [--suite speed,tools] [--config v<N>] [--set <suite>@v<N>] | bun run model-eval serve <name> --repo <repo> --revision <rev> [--image <@sha256>] [--port <n>] [--need-gib <n>] [--config v<N>] [-- <vllm flags>] | bun run model-eval serve --stop <name>"
+  "usage: bun run model-eval <endpoint> --as <name> [--suite speed,tools] [--config v<N>] [--set <suite>@v<N>] | bun run model-eval serve <name> --repo <repo> --revision <rev> [--image <@sha256>] [--port <n>] [--need-gib <n>] [--for <n>m|<n>h] [--config v<N>] [-- <vllm flags>] | bun run model-eval serve --stop <name>"
 
 const fail = (line: string): never => {
   console.error(`model-eval: ${line}`)
@@ -40,6 +40,7 @@ const { positionals, values } = parseArgs({
   options: {
     as: { type: "string" },
     config: { type: "string" },
+    for: { type: "string" },
     image: { type: "string" },
     "need-gib": { type: "string" },
     port: { type: "string" },
@@ -67,6 +68,13 @@ if (positionals[0] === "serve") {
   if ("error" in parsed) {
     fail(parsed.error)
   } else {
+    // the container holds its own leases, under the holder an eval run of the same name would take
+    const leases = {
+      holder: `model-eval:${parsed.options.name}`,
+      minutes: parsed.options.minutes,
+      run,
+      via: process.env.MODEL_EVAL_LEASES_SSH,
+    }
     const result = await runServe(parsed.options, {
       box: {
         metrics: async () => null,
@@ -75,6 +83,10 @@ if (positionals[0] === "serve") {
       },
       fetch,
       hostname: hostname(),
+      leases: {
+        giveBack: (resources) => giveBack(leases, resources),
+        take: (resources) => takeAll(leases, resources),
+      },
       now: () => new Date(),
       say: (line) => console.log(`model-eval: ${line}`),
       sleep: (ms) => Bun.sleep(ms),
@@ -86,6 +98,7 @@ if (positionals[0] === "serve") {
 
 const [endpoint] = positionals
 if (!endpoint || positionals.length > 1 || !values.as) fail(USAGE)
+if (values.for) fail("--for is a serve flag, and an eval run's leases last 240 m")
 if (!MODEL_NAME.test(values.as!)) fail(`--as ${values.as} is not a model folder name`)
 if (!/^http:\/\/127\.0\.0\.1:\d+\/?$/.test(endpoint!))
   fail(`${endpoint} is not a loopback endpoint, http://127.0.0.1:<port>`)
@@ -100,9 +113,11 @@ const leases = {
   run,
   via: process.env.MODEL_EVAL_LEASES_SSH,
 }
-const clash = await takeAll(leases, resourcesOf(thisMachine(), new URL(endpoint!).port))
-if (clash) fail(`${clash}`)
-const stop = (code: number) => () => void giveBack(leases).finally(() => process.exit(code))
+// the run takes only what a served container does not already hold, so its end leaves the container's leases standing
+const leasesHeld = await takeAll(leases, resourcesOf(thisMachine(), new URL(endpoint!).port))
+if (leasesHeld.clash) fail(`${leasesHeld.clash}`)
+const stop = (code: number) => () =>
+  void giveBack(leases, leasesHeld.taken).finally(() => process.exit(code))
 process.on("SIGINT", stop(130))
 process.on("SIGTERM", stop(143))
 let result: Awaited<ReturnType<typeof modelEval>>
@@ -142,7 +157,7 @@ try {
     },
   )
 } finally {
-  await giveBack(leases)
+  await giveBack(leases, leasesHeld.taken)
 }
 console.log(`model-eval: ${result.line}`)
 process.exit(result.code)

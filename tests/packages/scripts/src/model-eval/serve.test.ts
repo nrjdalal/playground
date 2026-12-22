@@ -1,5 +1,20 @@
 import { describe, expect, test } from "bun:test"
+import { mkdtempSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
 
+import {
+  type Lease,
+  list,
+  release,
+  RESOURCE,
+  take,
+} from "../../../../../packages/scripts/src/leases/table"
+import {
+  giveBack,
+  takeAll,
+  type LeaseDeps,
+} from "../../../../../packages/scripts/src/model-eval/lease"
 import {
   buildArgv,
   parseServe,
@@ -7,12 +22,27 @@ import {
   stopArgv,
   type ServeConfig,
   type ServeDeps,
+  type ServeLeases,
 } from "../../../../../packages/scripts/src/model-eval/serve"
 
 type Deps = ServeDeps
 
-const deps = (): { deps: Deps; ran: string[][] } => {
+// The lease calls a serve test records, each one the words it was called with.
+const leaseCalls = () => {
+  const said: string[][] = []
+  const calls: ServeLeases = {
+    giveBack: async (resources) => void said.push(["giveBack", ...(resources ?? ["all"])]),
+    take: async (resources) => {
+      said.push(["take", ...resources])
+      return { clash: null, taken: resources }
+    },
+  }
+  return { calls, said }
+}
+
+const deps = (): { deps: Deps; ran: string[][]; said: string[][] } => {
   const ran: string[][] = []
+  const { calls, said } = leaseCalls()
   return {
     deps: {
       box: {
@@ -26,11 +56,103 @@ const deps = (): { deps: Deps; ran: string[][] } => {
       },
       fetch: async () => ({ ok: true, status: 200 }),
       hostname: "testbox",
+      leases: calls,
       now: () => new Date("2026-12-19T18:00:00Z"),
       say: () => {},
       sleep: async () => {},
     } as unknown as Deps,
     ran,
+    said,
+  }
+}
+
+const startOptions = {
+  box: "testbox",
+  extra: [],
+  image: "i",
+  minutes: 720,
+  name: "trial",
+  needGib: 0,
+  port: 8000,
+  repo: "me/gpt",
+  revision: "rev",
+  server: {},
+  stop: false,
+}
+
+const stopOptions = { ...startOptions, box: "", minutes: 720, repo: "", stop: true }
+
+const NOW = new Date("2026-12-22T08:00:00Z")
+
+const row = (over: Partial<Lease>): Lease => ({
+  from: NOW.toISOString(),
+  holder: "model-eval:old",
+  mode: "exclusive",
+  reason: "a served model-eval container",
+  resource: "gpu:testbox",
+  until: "2027-01-01T00:00:00.000Z",
+  ...over,
+})
+
+// A lease fake over the real table at <path>, so a clash and its end time are the real take's own.
+const tableLeases = async (
+  rows: Lease[],
+): Promise<{ calls: ServeLeases; deps: LeaseDeps; path: string }> => {
+  const dir = mkdtempSync(join(tmpdir(), "model-eval-serve-lease-"))
+  const path = join(dir, "leases.json")
+  await Bun.write(path, JSON.stringify(rows, null, 2))
+  const deps: LeaseDeps = {
+    holder: "model-eval:trial",
+    minutes: 720,
+    run: async (argv) => {
+      const command = argv.find((each) => ["list", "release", "take"].includes(each)) ?? ""
+      if (command === "list") {
+        const listed = await list(path, NOW)
+        return {
+          code: 0,
+          out: listed
+            .map(
+              (each) =>
+                `${each.resource} ${each.holder} ${each.mode} until ${each.until} ${each.reason}`,
+            )
+            .join("\n"),
+        }
+      }
+      const holder = argv[argv.indexOf("--holder") + 1]!
+      if (command === "release") {
+        const [resource] = argv.slice(argv.indexOf("--holder") + 2)
+        return {
+          code: 0,
+          out: `${await release(path, holder, resource && RESOURCE.test(resource) ? resource : undefined, NOW)} released`,
+        }
+      }
+      const resource = argv[argv.indexOf(command) + 1]!
+      const minutes = Number(argv[argv.indexOf("--for") + 1]!.replace("m", ""))
+      const got = await take(
+        path,
+        { holder, minutes, mode: "exclusive", reason: "a model-eval run", resource },
+        NOW,
+      )
+      if (!got.ok)
+        return {
+          code: 1,
+          out: got.held
+            .map(
+              (each) =>
+                `${resource} is held: ${each.holder} (${each.mode}, until ${each.until}, ${each.reason})`,
+            )
+            .join("; "),
+        }
+      return { code: 0, out: `${got.lease.resource} ${got.lease.holder} ${got.lease.until}` }
+    },
+  }
+  return {
+    calls: {
+      giveBack: (resources) => giveBack(deps, resources),
+      take: (resources) => takeAll(deps, resources),
+    },
+    deps,
+    path,
   }
 }
 
@@ -152,6 +274,24 @@ describe("parseServe", () => {
       parseServe(["trial", "--repo", "r", "--revision", "v", "--", "--revision=w"], config),
     ).toMatchObject({ error: "serve sets --revision itself, so serve refuses it after --" })
   })
+
+  test("--for sets the lease window in the form leases take --for takes, 12 hours by default", () => {
+    expect(options(["trial", "--repo", "r", "--revision", "v"], config).minutes).toBe(720)
+    expect(
+      options(["trial", "--repo", "r", "--revision", "v", "--for", "4h"], config).minutes,
+    ).toBe(240)
+    expect(
+      options(["trial", "--repo", "r", "--revision", "v", "--for", "90m"], config).minutes,
+    ).toBe(90)
+  })
+
+  test("a --for that is no window is refused", () => {
+    expect(
+      parseServe(["trial", "--repo", "r", "--revision", "v", "--for", "2d"], config),
+    ).toMatchObject({
+      error: "--for 2d takes a count of minutes or hours above 0, such as 90m or 4h",
+    })
+  })
 })
 
 describe("buildArgv", () => {
@@ -230,28 +370,15 @@ describe("buildArgv", () => {
 
 describe("serve stop", () => {
   test("removes the container by its name alone and reports it", async () => {
-    const { deps: d, ran } = deps()
-    const result = await serve(
-      {
-        box: "",
-        extra: [],
-        image: "i",
-        name: "trial",
-        needGib: 0,
-        port: 8000,
-        repo: "r",
-        revision: "rev",
-        server: {},
-        stop: true,
-      },
-      d,
-    )
+    const { deps: d, ran, said } = deps()
+    const result = await serve(stopOptions, d)
     expect(ran[0]).toEqual(["docker", "rm", "-f", "-v", "model-eval-trial"])
+    expect(said).toEqual([["giveBack", "all"]])
     expect(result).toEqual({ code: 0, line: "trial is stopped: model-eval-trial removed" })
   })
 
-  test("a failed removal is refused with its line", async () => {
-    const { deps: d, ran } = deps()
+  test("a failed removal is refused with its line and leaves the leases standing", async () => {
+    const { deps: d, ran, said } = deps()
     const b = {
       ...d.box,
       run: async (argv: string[]) => {
@@ -259,24 +386,11 @@ describe("serve stop", () => {
         return { code: 1, out: "no such container: model-eval-trial\n" }
       },
     }
-    const result = await serve(
-      {
-        box: "",
-        extra: [],
-        image: "i",
-        name: "trial",
-        needGib: 0,
-        port: 8000,
-        repo: "r",
-        revision: "rev",
-        server: {},
-        stop: true,
-      },
-      { ...d, box: b },
-    )
+    const result = await serve(stopOptions, { ...d, box: b })
     expect(result.code).toBe(1)
     expect(result.line).toContain("no such container")
     expect(ran[0]).toEqual(["docker", "rm", "-f", "-v", "model-eval-trial"])
+    expect(said).toEqual([])
   })
 })
 
@@ -284,33 +398,34 @@ describe("serve start", () => {
   const memory = (available: number) =>
     `MemAvailable: ${Math.round(available * 1024 * 1024)} kB\nMemTotal: 16000000 kB\n`
 
-  const startOptions = {
-    box: "testbox",
-    extra: [],
-    image: "i",
-    name: "trial",
-    needGib: 0,
-    port: 8000,
-    repo: "me/gpt",
-    revision: "rev",
-    server: {},
-    stop: false,
-  }
-
-  test("starts the container and reports it running once /v1/models answers", async () => {
-    const { deps: d, ran } = deps()
+  test("takes the box's gpu and the server's sessions, and no cpu, before it runs docker", async () => {
+    const { deps: d, ran, said } = deps()
     const result = await serve(startOptions, d)
+    expect(said).toEqual([["take", "gpu:testbox", "model:testbox:8000"]])
     expect(ran[0]).toEqual(["docker", "pull", "i"])
-    expect(ran[1]![0]).toBe("docker")
-    expect(ran[1]).toContain("model-eval-trial")
-    expect(result).toEqual({
-      code: 0,
-      line: "trial is serving model-eval-trial on 127.0.0.1:8000",
-    })
+    expect(result.code).toBe(0)
+  })
+
+  test("a refused lease names the holder and its end time, and runs no docker command", async () => {
+    const { deps: d, ran } = deps()
+    const { calls } = await tableLeases([row({})])
+    const result = await serve(startOptions, { ...d, leases: calls })
+    expect(result.code).toBe(1)
+    expect(result.line).toContain("gpu:testbox is held: model-eval:old")
+    expect(result.line).toContain("until 2027-01-01T00:00:00.000Z")
+    expect(ran.length).toBe(0)
+  })
+
+  test("a row a forgotten start left ends at its end time, so a second start takes the gpu", async () => {
+    const { deps: d, ran } = deps()
+    const { calls } = await tableLeases([row({ until: "2026-12-22T07:00:00.000Z" })])
+    const result = await serve(startOptions, { ...d, leases: calls })
+    expect(result.code).toBe(0)
+    expect(ran[0]).toEqual(["docker", "pull", "i"])
   })
 
   test("refuses to start when MemAvailable is below --need-gib", async () => {
-    const { deps: d, ran } = deps()
+    const { deps: d, ran, said } = deps()
     const box = {
       ...d.box,
       read: async (path: string) => (path === "/proc/meminfo" ? memory(1.5) : ""),
@@ -319,6 +434,10 @@ describe("serve start", () => {
     expect(result.code).toBe(1)
     expect(result.line).toContain("below the --need-gib of 8")
     expect(ran.length).toBe(0)
+    expect(said).toEqual([
+      ["take", "gpu:testbox", "model:testbox:8000"],
+      ["giveBack", "gpu:testbox", "model:testbox:8000"],
+    ])
   })
 
   test("refuses to start when MemAvailable could not be read and --need-gib is set", async () => {
@@ -331,15 +450,16 @@ describe("serve start", () => {
   })
 
   test("refuses a box other than the config's", async () => {
-    const { deps: d, ran } = deps()
+    const { deps: d, ran, said } = deps()
     const result = await serve(startOptions, { ...d, hostname: "otherbox" })
     expect(result.code).toBe(1)
     expect(result.line).toContain("config names testbox as its box, not otherbox")
     expect(ran.length).toBe(0)
+    expect(said).toEqual([])
   })
 
-  test("refuses when the image will not pull, and runs nothing else", async () => {
-    const { deps: d, ran } = deps()
+  test("refuses when the image will not pull, runs nothing else, and gives its leases back", async () => {
+    const { deps: d, ran, said } = deps()
     const box = {
       ...d.box,
       run: async (argv: string[]) => {
@@ -351,6 +471,28 @@ describe("serve start", () => {
     expect(result.code).toBe(1)
     expect(result.line).toContain("docker pull i failed")
     expect(ran.length).toBe(1)
+    expect(said).toEqual([
+      ["take", "gpu:testbox", "model:testbox:8000"],
+      ["giveBack", "gpu:testbox", "model:testbox:8000"],
+    ])
+  })
+
+  test("a failed docker run gives back what it took", async () => {
+    const { deps: d, said } = deps()
+    const box = {
+      ...d.box,
+      run: async (argv: string[]) => {
+        if (argv[1] === "run") return { code: 1, out: "no such image\n" }
+        return { code: 0, out: "" }
+      },
+    }
+    const result = await serve(startOptions, { ...d, box })
+    expect(result.code).toBe(1)
+    expect(result.line).toContain("docker run failed")
+    expect(said).toEqual([
+      ["take", "gpu:testbox", "model:testbox:8000"],
+      ["giveBack", "gpu:testbox", "model:testbox:8000"],
+    ])
   })
 
   test("a refused connection is not ready yet, so the poll goes on", async () => {
@@ -366,7 +508,7 @@ describe("serve start", () => {
   })
 
   test("the wait runs out, the logs are read first, and the line says the last one", async () => {
-    const { deps: d, ran } = deps()
+    const { deps: d, ran, said } = deps()
     let ticks = 0
     const now = () => new Date(Date.parse("2026-12-19T18:00:00Z") + ticks++ * 6 * 60_000)
     const fetchStub = (async (): Promise<Response> => {
@@ -379,6 +521,7 @@ describe("serve start", () => {
     )
     expect(ran.at(-2)).toEqual(["sh", "-c", "docker logs --tail 5 model-eval-trial 2>&1"])
     expect(ran.at(-1)).toEqual(["docker", "rm", "-f", "-v", "model-eval-trial"])
+    expect(said.at(-1)).toEqual(["giveBack", "gpu:testbox", "model:testbox:8000"])
   })
 
   test("a container with no logs leaves the line without a reason", async () => {
@@ -392,5 +535,23 @@ describe("serve start", () => {
     const result = await serve(startOptions, { ...d, box, fetch: fetchStub, now })
     expect(result.code).toBe(1)
     expect(result.line).toContain("within 10 min, so it was removed")
+  })
+
+  test("a container the removal could not take keeps its leases, so the box stays held", async () => {
+    const { deps: d, said } = deps()
+    let ticks = 0
+    const now = () => new Date(Date.parse("2026-12-19T18:00:00Z") + ticks++ * 6 * 60_000)
+    const fetchStub = (async (): Promise<Response> => {
+      throw new Error("ECONNREFUSED")
+    }) as unknown as typeof fetch
+    const box = {
+      ...d.box,
+      run: async (argv: string[]) =>
+        argv[1] === "rm" ? { code: 1, out: "no such container\n" } : { code: 0, out: "" },
+    }
+    const result = await serve(startOptions, { ...d, box, fetch: fetchStub, now })
+    expect(result.code).toBe(1)
+    expect(result.line).toContain("and is still there")
+    expect(said).toEqual([["take", "gpu:testbox", "model:testbox:8000"]])
   })
 })

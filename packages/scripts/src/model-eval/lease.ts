@@ -25,9 +25,31 @@ export const resourcesOf = (machine: string, port: string): string[] => [
   `model:${machine}:${port}`,
 ]
 
-// Takes each resource in turn; the first clash gives back what was taken and returns the clash's words, else null.
-export const takeAll = async (deps: LeaseDeps, resources: string[]): Promise<string | null> => {
+// The resources the container a serve starts on <port> of <machine> holds: the box's gpu and that server's sessions, and never the cpu, which is an eval run's own.
+export const servedOf = (machine: string, port: string): string[] => [
+  `gpu:${machine}`,
+  `model:${machine}:${port}`,
+]
+
+// What a takeAll left the holder with: the resources it took this time, and the clash's words when it took none of the rest.
+export type Took = { clash: string | null; taken: string[] }
+
+// The resources the holder already holds, read from the table's own list, so a second run renews its rows instead of clashing with them.
+const heldOf = async (deps: LeaseDeps): Promise<string[]> => {
+  const got = await deps.run(leaseArgv(deps.via, ["list"]))
+  if (got.code !== 0) return []
+  return got.out
+    .split("\n")
+    .filter((line) => line.trim().split(" ")[1] === deps.holder)
+    .map((line) => line.trim().split(" ")[0]!)
+}
+
+// Takes each resource its holder does not already hold, in turn; the first clash gives back what was taken and returns the clash's words, else a null clash.
+export const takeAll = async (deps: LeaseDeps, resources: string[]): Promise<Took> => {
+  const held = await heldOf(deps)
+  const taken: string[] = []
   for (const resource of resources) {
+    if (held.includes(resource)) continue
     const got = await deps.run(
       leaseArgv(deps.via, [
         "take",
@@ -41,12 +63,20 @@ export const takeAll = async (deps: LeaseDeps, resources: string[]): Promise<str
       ]),
     )
     if (got.code !== 0) {
-      await giveBack(deps)
-      return got.out.trim()
+      await giveBack(deps, taken)
+      return { clash: got.out.trim(), taken: [] }
     }
+    taken.push(resource)
   }
-  return null
+  return { clash: null, taken }
 }
 
-export const giveBack = (deps: LeaseDeps) =>
-  deps.run(leaseArgv(deps.via, ["release", "--holder", deps.holder]))
+// Gives back what this call took, one release each, so a run that ends leaves the container's own rows standing; with no resource named, every row of the holder goes, which is what a stop does.
+export const giveBack = async (deps: LeaseDeps, resources?: string[]): Promise<void> => {
+  if (!resources) {
+    await deps.run(leaseArgv(deps.via, ["release", "--holder", deps.holder]))
+    return
+  }
+  for (const resource of resources)
+    await deps.run(leaseArgv(deps.via, ["release", "--holder", deps.holder, resource]))
+}
