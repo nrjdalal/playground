@@ -107,4 +107,13 @@ When a session needs a guarded key changed and the owner's message holds no valu
 ops-wa asks the owner its own question with the whole value and sets the key on his yes within 10 minutes, so leave the question out of your reply.
 A yes that quotes the question, or the line a reaction on it gets, settles it, and so does a plain yes while the question, and the line a reaction on it gets, are all he got since his last typed message; a yes that quotes another message, or a plain yes after something else went out, reaches you as usual while the question still waits, so answer it as the reply to your own message it is.
 It refuses a key no guard reads (set that one plainly), a masked key (post an Inbox `secret` ask), `wa.owner` and `wa.device`, and any ask while another confirm waits, naming the open one: propose again once that one is settled.
-Done when it prints `asked the owner on WhatsApp to confirm`, or its refusal is acted on as it says.
+To take a guarded key back to its default, run `playground settings reset <key> --propose`, under the same rules ([ADR 0049](../../../../.agents/adr/0049-the-owners-yes-resets-a-proposed-setting.md)); it also refuses a key your login's scope sets no value for, which has nothing to reset.
+When the owner asks to undo a change ops-wa told them of, run its undo line as printed: with `--propose`, ops-wa asks the owner once more, and with `--reason`, it writes at once.
+Post an undo of `wa.alert` to the owner as an Inbox `guard` card instead.
+Done when it prints `asked the owner on WhatsApp to confirm`, or the key as JSON for a `--reason` undo, the `wa.alert` card has its id, or its refusal is acted on as it says.
+
+## A command the owner says to run
+
+When the owner says to run `playground ext init` or `playground ext sync`, or gives you the go-ahead for one, run `playground owner-run ext-init` or `playground owner-run ext-sync`, with `--on <peer>` for another machine ([ADR 0048](../../../../.agents/adr/0048-the-owners-yes-runs-a-listed-step.md)), and send the owner no line to type.
+ops-wa asks the owner its own question, naming the command and the machine, runs the step on a yes, settled as a proposed setting's is, and sends the result itself, so leave both out of your reply.
+Done when it prints `asked the owner on WhatsApp to run`, or its refusal is acted on as it says.

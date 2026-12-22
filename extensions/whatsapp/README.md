@@ -74,9 +74,15 @@ What the dispatcher may answer each chat with is a policy line you set on this M
 ## Settings from your own message
 
 Ask for a setting in your own WhatsApp message and write its value, and the dispatcher sets it from that message ([ADR 0035](../../.agents/adr/0035-the-owners-own-whatsapp-message-sets-a-setting.md)): ops-wa checks your message holds the value, and keeps a keyed hash of each word of your messages for 24 hours, never their text.
-A key a guard reads, such as a policy line or a job, asks you on WhatsApp first, as "set <key> to <value>? yes or no": `yes`, `y`, `yes do it` or `1` within 10 minutes applies it (a bare number answers a card waiting on its rows first), a reaction, a 👍 too, leaves it waiting and asks you to reply yes, and `no`, any other reply or silence drops it; any other key applies at once, but `wa.owner` and `wa.device`, which you set on this Mac alone. Each change comes back with a one-line undo to run in your own terminal.
+A key a guard reads, such as a policy line or a job, asks you on WhatsApp first, as "set <key> to <value>? yes or no": `yes`, `y`, `yes do it` or `1` within 10 minutes applies it (a bare number answers a card waiting on its rows first), a reaction, a 👍 too, leaves it waiting and asks you to reply yes, and `no`, any other reply or silence drops it; any other key applies at once, but `wa.owner` and `wa.device`, which you set on this Mac alone. Each change comes back with a one-line undo: ask the dispatcher to run it, and for a key a guard reads ops-wa asks you yes or no once more. For a masked key, the dispatcher posts you an Inbox card to approve instead.
 
 ## Settings a session proposes
 
 A session that needs a guarded setting changed asks you "set <key> to <value>? Reply yes or no", with the whole value, and your `yes` within 10 minutes sets it as your own act ([ADR 0041](../../.agents/adr/0041-a-sessions-proposed-setting-is-set-by-the-owners-yes.md)).
 Reply to the question itself or to its "not set" line, or send a plain `yes` while it is the last message you got (the "not set" line a reaction on it gets counts as part of it); when something else came after your last typed message, a plain `yes` goes to the dispatcher instead and the question still waits. `no`, any other typed message from you, or 10 minutes passing clears it and leaves the key as it was. Only one question waits at a time, and a masked key, such as a phone number, comes to you as an Inbox card instead, since the question would show its last 4 alone.
+A session can ask for a reset the same way: "reset <key> to its default, <value>? Reply yes or no" ([ADR 0049](../../.agents/adr/0049-the-owners-yes-resets-a-proposed-setting.md)).
+
+## Commands a session asks to run
+
+A session may not run `playground ext init` or `playground ext sync` itself, so it asks you: "run ext sync on <this machine>, then on <peer>? it syncs your settings on both with your private repo. Reply yes or no" ([ADR 0048](../../.agents/adr/0048-the-owners-yes-runs-a-listed-step.md)).
+Your `yes` within 10 minutes runs it once, by the same rules as a proposed setting, and one line tells you how it ended on each machine. No other command can be asked for this way.

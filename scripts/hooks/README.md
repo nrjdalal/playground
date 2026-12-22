@@ -726,7 +726,7 @@ Done when your plan names the hook script, whether it is on `origin/main`, and t
   A runner option but bun's own `--cwd`, `--filter` and `-F` (`runnerReadings`) is read both ways, as below.
   A runner started straight by a runner is read from the outer runner's readings, which hold its own, and one behind a wrapper is read again only to `RUNNER_DEPTH` runners deep, past which its folder is unread, so a deep chain is judged in linear time and fails closed.
   A word is the CLI when any one folder reads it so (`playground` by a path that is no folder in one of them), and in a folder the hook cannot read a relative word is the CLI by its last part alone (`playground`, `cli` or `cli.ts`).
-  Its words split as that command's own parse splits them (`--dry-run` and `--yes` are bare for `ext`, `--dry-run` alone for `settings`):
+  Its words split as that command's own parse splits them (`--dry-run` and `--yes` are bare for `ext`, `--dry-run` and `--propose` for `settings`):
   `ext accept`, the owner's own call, whatever its words (the role cleared in the same call included);
   `ext score` on a line where any command clears or sets `CLAUDE_CODE_SESSION_ID`, `CLAUDE_CONFIG_DIR` or `PLAYGROUND_ROLE` (an assignment or `+=` to one, one exported earlier, or env with `-u` or `--unset` naming one, `-i` alone or in a cluster, `--ignore-environment` or `-`), a shell the line runs or pipes into included,
   and `ext score` spelled with quotes or backslashes that shell removes (`s""core`, `'score'`), since a score's author is read from them;
@@ -741,7 +741,8 @@ Done when your plan names the hook script, whether it is on `origin/main`, and t
   ops-wa proves the owner's own WhatsApp message holds the value and writes the key itself, a guarded one on the owner's yes ([ADR 0035](../../.agents/adr/0035-the-owners-own-whatsapp-message-sets-a-setting.md));
   the flag inside a quoted word, with no id or an id it cannot read, beside any other option or a third word, and on a `reset` frees nothing.
   A `settings set <key> <value>` whose one option is `--propose` runs too, since ops-wa asks the owner and writes on his yes, and a CLI from before the flag stops at it needing a value ([ADR 0041](../../.agents/adr/0041-a-sessions-proposed-setting-is-set-by-the-owners-yes.md));
-  the flag inside a quoted word, beside any other option or a third word, and on a `reset` frees nothing.
+  a `settings reset <key>` whose one option is `--propose` runs the same way, a CLI from before that form stopping at its missing `--reason` ([ADR 0049](../../.agents/adr/0049-the-owners-yes-resets-a-proposed-setting.md));
+  the flag inside a quoted word, twice, or beside any other option or a further word frees nothing.
   A test holds that list to every key a hook names, to `ext.order`, which orders the extensions every guard reads, to spawn.sh's `paths.codeRoot` and to `yard.logReaders`; spawn.sh's `gates.*` stay open, as capacity tuning Ops adjusts in normal upkeep.
   Two of them only tune a number, so the Ops lead sets them as it sets spawn.sh's `gates.*`, on a line that holds the `playground` call alone.
   The Ops lead is `opsLead` in `role.ts`: the lead role, whose name in Claude Code's registry has the roster's `ops` kind.
@@ -756,8 +757,13 @@ Done when your plan names the hook script, whether it is on `origin/main`, and t
   A line holding more than the call (an assignment, `export`, `env`, wrapper, group, substitution or second command) tunes nothing, since `PLAYGROUND_LOGIN` or the data folder set there would move the write to another scope than the one the hook reads.
   A command, verb, kind or key word it cannot read, or any such word among the words of `ext put` or `settings set` or `reset`, counts as the write.
   `ext put` of a doc, a rule or any other reviewed kind, every read, `ext score` and `reject`, a score of 5 included, which accepts the proposal itself (`judgeItem` in `packages/settings/src/items.ts`) with no `accept` card after it, `settings set` of any other key, `settings import-jobs --dry-run` and writes elsewhere in the data folder (handoffs, the roster) run.
-  Its refusal names the one route: the owner types the command as a `!` command in the dispatcher's terminal window, which runs without hooks and which the dispatcher hands the owner when a session tells its lead; no flag, environment variable, role or note in a session's own call frees it, the Ops lead's two tuning sets above and a `settings set` from the owner's message alone running.
+  Its refusal names three routes.
+  A guard's setting changes through `playground settings set` or `reset <key> --propose`, which any session runs, since ops-wa asks the owner and writes on their yes.
+  A key ops-wa refuses to propose, a masked one included, goes to the owner as an Inbox guard decision, whose Approve sets or resets it.
+  A guard's list changes only by the owner typing the command as a `!` command in the dispatcher's terminal window, which runs without hooks and which the dispatcher hands the owner when a session tells its lead;
+  no flag, environment variable, role or note in a session's own call frees it, the Ops lead's two tuning sets above, a `settings set` from the owner's message and a proposed `set` or `reset` alone running.
   A `settings set` or `reset` of `owner.names` or `factory.archiveRepo` with no `--scope` names Privacy on the Dashboard's Settings page instead, which saves both at your login's scope: the dispatcher asks the owner to save it there.
+  An `ext init`'s or `ext sync`'s refusal names its own route: `playground owner-run ext-init` or `ext-sync`, with `--on <peer>` for another machine, runs in any session, since it only asks ops-wa, which runs the step on the owner's yes on WhatsApp ([ADR 0048](../../.agents/adr/0048-the-owners-yes-runs-a-listed-step.md)); no role runs either command itself.
   An accept's refusal names its own route: the session posts an `accept` decision with `playground ask new` (`.agents/dashboard/asks.md`), and the owner's Approve has the Dashboard run the accept with no role.
   The CLI refuses an accept with a role set too, for a caller no hook reads (a script run by its path, an ops job), naming the same decision.
   It reads every command `scripts/hooks/shell.ts` finds: one inside a `$(…)`, a `${…}`, a `$((…))` or an array assignment's `(…)`, and the script a shell, `source` or `.` reads from a process substitution, a group's output, stdin's name or a pipe into it, every command that prints part of it included, and the parts it can read of a script it reads only in part (a group holding a `curl`).

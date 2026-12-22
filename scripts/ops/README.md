@@ -278,6 +278,15 @@ A daily beat, one whose cron names one minute and one hour and leaves the other 
 
 Tests: `tests/packages/scripts/src/ops-tick/tick.test.ts`'s "a daily beat missed while the job was down or the Mac slept".
 
+## A held beat
+
+A beat pauses on a file of its own: `ops/<beat name>-hold-until` holds a future ISO time with its zone, and while one stands `cycle()` in `packages/scripts/src/ops-tick/tick.ts` skips that beat, marking its minute as started, and a daily beat's last start too, so a lift never runs it late.
+A missing, empty, past or unreadable time runs the beat as today.
+The skip logs one line per hold, `<beat> held by <file> until <iso>; skipped`, and a new time in the file logs again.
+The `sweep` beat reads no such file, since `ops/sweep-hold-until` already holds the sweep watch's quiet (the section below).
+
+Tests: `tests/packages/scripts/src/ops-tick/tick.test.ts`'s "a beat's hold-until file".
+
 ## A seat or a sweep with no one behind it
 
 Every ops-tick line to a manager seat (`builder`, `ops`, `optimizer`, `planner`) goes there only while `roster.ts who <kind>` names a row at a live status (`scripts/roster-statuses.json`); while it names none, the line goes nowhere, and the dispatcher hears once per outage: "the <kind> seat has no live session since <iso>; <n> beats missed; start it with playground <kind>".
@@ -342,7 +351,7 @@ A box run stops with its caller.
 As the unit starts, `ci.sh` prints `ci.sh: ci-<run> started on the box; ci.sh cancel <run> stops it` on stderr, and a TERM, INT or HUP to `ci.sh` stops the unit too.
 To stop a run of your own whose `ci.sh` has gone, or one queued by mistake, run `~/.playground/ops/runner-host/ci.sh cancel <run>` with the id from that line; it takes only a run id and prints the unit's state after, done when that reads `inactive`.
 A run whose `ci.sh` died past any trap (a SIGKILL, a restart) stops itself: every poll touches `<ci>/<run>.beat`, and suite.sh stops the unit, queued or running, once that heartbeat is 11 minutes old, just past the 10 minutes `ci.sh` waits on a box that does not answer.
-Every ssh of every `ci.sh` rides one connection per user (`ControlMaster=auto`, `ControlPersist=60`, its socket `~/.ssh/pg-%C`), so a poll costs the box no new handshake.
+Every ssh of every `ci.sh` rides one connection per user (`ControlMaster=auto`, `ControlPersist=60`, its socket `~/.ssh/pg-%C`), so a poll costs the box no new handshake, and each starts from `/` and execs ssh in its own place, since that connection's master holds the folder of the call that opened it and no caller's worktree stays pinned past its merge; a key path that is relative is made absolute against the caller's folder first, since `/` would not resolve it.
 ssh refuses a socket path past 86 bytes, so on a `$HOME` over 37 characters every `ci.sh` call exits 255 and the run falls back to the Mac.
 
 A web image build goes there alone through `ci.sh web <rev>`, the route `no-mac-web-build` names while a runner host is set ([why](../hooks/README.md#no-mac-web-build)).
