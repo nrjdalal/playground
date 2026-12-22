@@ -18,7 +18,7 @@
     "./orphan-reapers": "./src/orphan-reapers.ts"
   },
   "scripts": {
-    "check-types": "bun check"
+    "check-types": "bun check --no-pretty"
   },
   "devDependencies": {
     "@packages/config": "workspace:*",

@@ -84,7 +84,7 @@
   },
   "scripts": {
     "build": "tsdown",
-    "check-types": "bun check"
+    "check-types": "bun check --no-pretty"
   },
   "dependencies": {
     "zod": "catalog:"

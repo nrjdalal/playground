@@ -35,7 +35,7 @@ packages/<name>/
   "private": true,
   "type": "module",
   "scripts": {
-    "check-types": "bun check"
+    "check-types": "bun check --no-pretty"
   },
   "devDependencies": {
     "@packages/config": "workspace:*",
@@ -74,7 +74,7 @@ packages/<name>/
   },
   "scripts": {
     "build": "tsdown",
-    "check-types": "bun check"
+    "check-types": "bun check --no-pretty"
   },
   "dependencies": { /* runtime deps */ },
   "devDependencies": {

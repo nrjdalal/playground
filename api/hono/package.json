@@ -11,7 +11,7 @@
   "scripts": {
     "build": "tsdown && bun build dist/index.mjs --outfile bundle/index.mjs --target bun --minify --env disable && cp dist/scalar.js bundle/scalar.js",
     "build:vercel": "tsdown && bun build dist/hosted.mjs --outfile vercel-bundle/index.mjs --target bun --minify --env disable --external hono",
-    "check-types": "bun check",
+    "check-types": "bun check --no-pretty",
     "dev": "portless",
     "dev:app": "concurrently \"tsdown --watch\" \"bun ../../packages/scripts/src/portless.ts bun --hot src/main.ts\"",
     "serve": "portless --script serve:app",

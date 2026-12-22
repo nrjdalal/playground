@@ -10,7 +10,7 @@
   "exports": "./dist/index.mjs",
   "scripts": {
     "build": "tsdown",
-    "check-types": "bun check"
+    "check-types": "bun check --no-pretty"
   },
   "dependencies": {
     "@packages/env": "workspace:*"

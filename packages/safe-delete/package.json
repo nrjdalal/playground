@@ -15,7 +15,7 @@
   },
   "scripts": {
     "build": "tsdown",
-    "check-types": "bun check"
+    "check-types": "bun check --no-pretty"
   },
   "devDependencies": {
     "@packages/config": "workspace:*",
