@@ -7,7 +7,7 @@ export type Proof<R> = {
   change: (before: R, after: R) => string | null
 }
 
-// The gate's own action could not run (a job that would not stop, a push that failed), so the step says nothing of the build; the step it stops reads INCONCLUSIVE while this machine is over the load line, else FAIL.
+// The gate's own action could not run (a job that would not stop, a push that failed), so the step says nothing of the build; the step it stops reads INCONCLUSIVE while this machine's load is over the gate's refuse line, else FAIL.
 export class CouldNotAct extends Error {}
 
 // Runs a proof and judges it: a step whose two readings are equal fails whatever its own change says.

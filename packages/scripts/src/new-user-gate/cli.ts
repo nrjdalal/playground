@@ -1,5 +1,5 @@
 #!/usr/bin/env bun
-// The new-user gate: a fresh scratch HOME installs Playground at a given sha the way `curl | bash` does, then each step a new user meets is checked in turn, printed PASS, FAIL or INCONCLUSIVE and screenshotted; it exits 1 when any step does not pass, and 3 with no box made when this machine's load stays over the line (afterRoom).
+// The new-user gate: a fresh scratch HOME installs Playground at a given sha the way `curl | bash` does, then each step a new user meets is checked in turn, printed PASS, FAIL or INCONCLUSIVE and screenshotted; it exits 1 when any step does not pass, and 3 with no box made when this machine's load stays over the refuse line (afterRoom).
 // Usage: bun run gate:new-user <tag|sha> [--box <parent dir>] [--keep] [--pr <n>], or --clean <box> for the files a --keep run left, its processes stopped; one run holds the box port at a time (lock.ts), a second waiting for it; --pr posts the run's verdict on PR n, which pr-merge's new-user gate reads. The box (makeBox's /tmp/pg-gate-<sha7>-<random> unless --box names its folder, short since herdr's socket path must fit 104 bytes) holds the HOME, the stand-ins, a bare source repo and the screenshots.
 import {
   chmodSync,
@@ -48,6 +48,8 @@ const ROUTE_WAIT_MS = 180_000
 const SCRIPTS_WAIT_MS = 150_000
 const USAGE_WAIT_MS = 60_000
 const ROOM_WAIT_MS = 600_000
+// The refuse line, as a share of the cores: runs that started past the wait line and under this one passed every step, so only a load over it means the run would measure this machine.
+const REFUSE_SHARE = 1.25
 // The waits steps 5 to 7 add for their own actions: a job to stop, one to beat again, its red row to show, and the supervisor's 30s look at main.
 const STOP_WAIT_MS = 10_000
 const BEAT_WAIT_MS = 45_000
@@ -729,7 +731,7 @@ export const alphaClick = async (
   return { detail: ok ? "" : `no Alpha link a click would reach in ${waitMs / 1000}s`, ok }
 }
 
-// A failed step whose time saw spawn.sh's capacity gate refuse a start in the box (capacity, its log) is inconclusive, and names the refusal; so is one whose own action could not run while busy names a load over the line. shot is taken once the step is judged, whatever its word.
+// A failed step whose time saw spawn.sh's capacity gate refuse a start in the box (capacity, its log) is inconclusive, and names the refusal; so is one whose own action could not run while busy names a load over the refuse line. shot is taken once the step is judged, whatever its word.
 export const judgeStep = async <R>(
   steps: Step[],
   name: string,
@@ -782,8 +784,8 @@ const sysctlRun = (name: SysctlName) => {
   return { code: code ?? 1, out }
 }
 
-// This machine's max(load1, load5) and the line spawn.sh's load gate holds a dispatcher's start to; an unread one fails the gate, since a load is never 0.
-const loadAndLine = (read: () => ReturnType<typeof roomReadings>) => {
+// This machine's max(load1, load5), the wait line, the one spawn.sh's load gate holds a dispatcher's start to, and the refuse line; an unread load fails the gate, since a load is never 0.
+const loadAndLines = (read: () => ReturnType<typeof roomReadings>) => {
   const { cores, load } = read()
   if (cores === null)
     throw new Error(`gate: neither sysctl hw.ncpu nor ${procSource("hw.ncpu")} reads`)
@@ -794,34 +796,38 @@ const loadAndLine = (read: () => ReturnType<typeof roomReadings>) => {
     { schemaVersion: SCHEMA_VERSION, values: {} },
     "gates.smallReserve",
   )
-  return { line: cores * mult * (1 - reserve), load }
+  return { line: cores * mult * (1 - reserve), load, refuse: cores * mult * REFUSE_SHARE }
 }
 
-// The load over the line in words, or null while it is under.
+// The load over the refuse line in words, or null while it is not, since a run started under that line is judged.
 export const overLine = (read = () => roomReadings(sysctlRun)): string | null => {
-  const { line, load } = loadAndLine(read)
-  return load < line ? null : `load ${load.toFixed(2)} is at or over the line ${line}`
+  const { load, refuse } = loadAndLines(read)
+  return load > refuse ? `load ${load.toFixed(2)} is over the refuse line ${refuse}` : null
 }
 
-// Waits up to waitMs for this machine's load to fall under the line spawn.sh's load gate holds a dispatcher's start to, and says how long it waited; null once it is under, else why no box may run, naming the load and the line.
+// Waits up to waitMs for this machine's load to fall under the wait line, the one spawn.sh's load gate holds a dispatcher's start to, and says how long it waited; null once a box may run, else why none may, the load still over the refuse line.
 export const waitForRoom = async (
   read = () => roomReadings(sysctlRun),
   waitMs = ROOM_WAIT_MS,
 ): Promise<string | null> => {
-  let { line, load: last } = loadAndLine(read)
+  let { line, load: last, refuse } = loadAndLines(read)
   if (last < line) return null
   const started = Date.now()
   console.log(
-    `gate: load ${last.toFixed(2)} is at or over the box's line ${line}; waiting up to ${waitMs / 60_000} minutes`,
+    `gate: load ${last.toFixed(2)} is at or over the wait line ${line}; waiting up to ${waitMs / 60_000} minutes`,
   )
   const fell = await waitFor(() => {
-    last = loadAndLine(read).load
+    last = loadAndLines(read).load
     return last < line
   }, waitMs)
   const waited = `${Math.round((Date.now() - started) / 1000)}s`
-  if (!fell)
-    return `load ${last.toFixed(2)} is still at or over the line ${line} after ${waited}, so no box ran; run it again once the load falls`
-  console.log(`gate: waited ${waited}; load ${last.toFixed(2)} is under ${line}`)
+  if (last > refuse)
+    return `load ${last.toFixed(2)} is still over the refuse line ${refuse} after ${waited}, so no box ran; run it again once the load falls`
+  console.log(
+    fell
+      ? `gate: waited ${waited}; load ${last.toFixed(2)} is under the wait line ${line}`
+      : `gate: waited ${waited}; load ${last.toFixed(2)} is at or over the wait line ${line} and not over the refuse line ${refuse}, so the box runs; read a step that fails with that load in mind`,
+  )
   return null
 }
 
