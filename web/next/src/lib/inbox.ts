@@ -956,18 +956,18 @@ const linkName = (url: URL): string => {
   return compare ? `${compare[1]}/${compare[2]} compare` : host
 }
 
-// Pure: a link the dashboard opens, https alone; null for anything else.
-const httpsUrl = (link?: string): URL | null => {
+// Pure: a link the dashboard opens, https alone unless told otherwise; null for anything else.
+const httpsUrl = (link?: string, protocols = ["https:"]): URL | null => {
   if (!link) return null
   try {
     const url = new URL(link)
-    return url.protocol === "https:" ? url : null
+    return protocols.includes(url.protocol) ? url : null
   } catch {
     return null
   }
 }
 
-// Pure: where an item will land, given upfront, for its place line: a draft's thread as Open thread, a slack, ship or ticket decision's place by its link's name, or why there is none yet; null once its poster's ack links where it landed, which the result line shows instead.
+// Pure: where an item will land, given upfront, for its place line: a draft's thread as Open thread, a slack, ship or ticket decision's place by its link's name, or why there is none yet; null once its poster's ack links where it landed, which cardLink shows instead.
 export function upfrontLink(
   item: InboxItem,
 ): { href: string; label: string } | { reason: string } | null {
@@ -985,7 +985,7 @@ export function cardLink(
   item: InboxItem,
 ): { href: string; label: string } | { reason: string } | null {
   if (item.kind === "update") {
-    const url = httpsUrl(item.preview.link)
+    const url = httpsUrl(item.preview.link, ["http:", "https:"])
     return url ? { href: url.href, label: linkName(url) } : null
   }
   return resultLink(item) ?? upfrontLink(item)

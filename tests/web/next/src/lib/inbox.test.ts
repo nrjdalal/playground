@@ -1244,6 +1244,9 @@ describe("a draft's thread", () => {
     const update = item({ kind: "update", preview: { link: PR, text: "x" } } as never)
     expect(cardLink(update)).toEqual({ href: PR, label: "acme/app#12" })
     expect(cardLink(item({ kind: "update", preview: { text: "x" } } as never))).toBeNull()
+    const plain = "http://box.example/report"
+    const http = item({ kind: "update", preview: { link: plain, text: "x" } } as never)
+    expect(cardLink(http)).toEqual({ href: plain, label: "box.example" })
     const acked = item({
       answer: { at: "x", choice: "send", link: LINEAR, linkLabel: "Filed" },
       kind: "draft",

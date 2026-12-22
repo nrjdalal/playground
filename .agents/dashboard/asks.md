@@ -88,7 +88,7 @@
   Colour says what an item is and where it stands, as the sidebar's lights do: its kind's on its icon alone (a decision `warning`, a draft `info`, an update `success`, an alert `destructive`), the card's own edges plain, no thick coloured border,
   and its state as the sidebar's Worker Lights draw the state that means the same, beside its title and in its result line's colour (`itemState`, `inboxLight` in `web/next/src/lib/inbox.ts`, its icon and tone read from `statusIcon` in `web/next/src/lib/status-icons.ts`, the one table),
   the kind icon sitting in the band and that light in a leading column centred on the title's first line (`LEAD` in `components/dashboard/inbox.tsx`):
-  the orange eye while a decision or draft waits on the owner, the blue spinner while a go is being carried out (turning only where motion is allowed), the green check once its poster closed it, the result link green too, or once every environment took a secret, whether or not its poster was told,
+  the orange eye while a decision or draft waits on the owner, the blue spinner while a go is being carried out (turning only where motion is allowed), the green check once its poster closed it, or once every environment took a secret, whether or not its poster was told,
   the red error when any other answer failed to send, until the owner dismisses it, or when a secret's sink refused it, which stays as its record,
   and the gray circle once denied,
   discarded, set aside (`cleared`), settled or read,
@@ -179,7 +179,7 @@
   Once focus ends, by `playground focus off` or at its end, each held item counts again, and ops-tick's focus card beat names the runs that queued while it stood and their wait:
   to the dispatcher, as an infra notice, for a focus a session turned on, and as one Inbox update for a focus the owner turned on at a terminal of his own (`ownersFocus` in `packages/scripts/src/playground/focus.ts`, its record's `by`);
   the beat resolves that Inbox card once `bun run ask open --awake --since <focus start> --until <focus end>` lists no ask, since everything it pointed at is answered or put away with Archive or Later.
-  An update is an outcome, bold with a dot until a click on its title, its tick, its Done or its Dismiss marks it read; Done and Dismiss also move it to Done, and Mark all as read on the Inbox tab marks every update read.
+  An update is an outcome, bold with a dot until a click on its title, its place line's link, its tick, its Done or its Dismiss marks it read; Done and Dismiss also move it to Done, and Mark all as read on the Inbox tab marks every update read.
   A `pinned` update stays under Needs you and in the count, read or not, until its poster resolves it or the owner presses its Done or Dismiss (`needsYou` in `web/next/src/lib/inbox.ts`, `inboxCount`), for a card meant to stay in view for a whole window, such as the day's firefighting card.
   Any card pins to the top of its tab, the list or a shelf, by the pin in its band, right beside its drag handle: one toggle, `RiPushpinLine` named Pin #iN, then `RiPushpinFill` named Unpin #iN once pinned, which marks it, on a folded or collapsed card too (PG-3362, PG-2737).
   Pinned cards lead their tab, and in each group the cards never placed come first, the pinned ones newest pin first and the rest in today's order, then the placed ones by their rank (`orderInboxItems` in `@packages/config/inbox`, which `inboxView` and `pinnedView` apply, so a card the owner pins rises at once and a drop among the pinned holds);
