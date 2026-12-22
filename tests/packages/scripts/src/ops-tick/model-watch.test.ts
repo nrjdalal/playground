@@ -14,6 +14,11 @@ afterAll(() => {
 })
 
 const GIB = 2 ** 30
+// A saved copy of Anthropic's models page, fetched once from https://platform.claude.com/docs/en/models/overview.md.
+const PAGE = readFileSync(join(import.meta.dir, "fixtures", "anthropic-models.md"), "utf8")
+// The newest ids the default models.claude runs, so the watch has nothing to tell.
+const SAME =
+  "| Claude API ID | `claude-opus-5-6` | `claude-sonnet-5-5` | `claude-haiku-5-5` | `claude-fable-5-2` |"
 const NOW = new Date("2026-12-17T03:35:00Z")
 const LAST = "2026-12-16T03:31:00Z"
 const OUT = "2026-12-16T20:00:00.000Z"
@@ -56,7 +61,13 @@ const fakeGet = (answers: Record<string, unknown>) => {
   return { calls, get }
 }
 
-type Kept = { at: string; labs: string[]; seen: Record<string, string>; shown: string[] }
+type Kept = {
+  at: string
+  labs: string[]
+  seen: Record<string, string>
+  shown: string[]
+  told?: string[]
+}
 
 const SEEN: Kept = {
   at: LAST,
@@ -73,6 +84,8 @@ const watch = async ({
   asked = { out: ASKED } as { code?: number; out: string },
   authors = ["acme"],
   now = NOW,
+  page = SAME,
+  sent = true,
   sources = [] as string[],
   state = SEEN as Kept | null,
   zone,
@@ -81,6 +94,8 @@ const watch = async ({
   asked?: { code?: number; out: string }
   authors?: string[]
   now?: Date
+  page?: Error | string
+  sent?: boolean
   sources?: string[]
   state?: Kept | null
   zone?: string
@@ -99,10 +114,19 @@ const watch = async ({
   }
   const { calls, get } = fakeGet(answers)
   const { inputs, run } = fakeRun({ "ask new": asked })
-  const ctx: Context = { now, ops: join(data, "ops"), repo: "/repo", run, send: async () => true }
+  const lines: [string, string][] = []
+  const send = async (to: string, text: string) => {
+    lines.push([to, text])
+    return sent
+  }
+  const ctx: Context = { now, ops: join(data, "ops"), repo: "/repo", run, send }
+  const readPage = async () => {
+    if (page instanceof Error) throw page
+    return page
+  }
   let error: unknown
   try {
-    await modelWatch({ authors, get, sources })(ctx)
+    await modelWatch({ authors, get, readPage, sources })(ctx)
   } catch (thrown) {
     error = thrown
   }
@@ -112,6 +136,7 @@ const watch = async ({
     cards: inputs.map((input) => JSON.parse(input)),
     error,
     kept: existsSync(path) ? (JSON.parse(readFileSync(path, "utf8")) as Kept) : null,
+    lines,
     log: existsSync(logPath) ? readFileSync(logPath, "utf8") : "",
   }
 }
@@ -551,5 +576,80 @@ describe("model-watch", () => {
     expect(again.error).toBeUndefined()
     expect(again.cards).toEqual(failed.cards)
     expect(again.log).toBe("2026-12-17T03:40:00Z quantco: skipped today, 429 Too Many Requests\n")
+  })
+
+  const acme = { [list("acme")]: [] }
+
+  test("a newer class on Anthropic's page tells the dispatcher once, with its prices, and changes no setting", async () => {
+    const run = await watch({ answers: acme, page: PAGE })
+    expect(run.error).toBeUndefined()
+    expect(run.lines).toEqual([
+      [
+        "dispatcher",
+        "model-watch: Anthropic lists claude-sonnet-5-6, newer than the sonnet we run (claude-sonnet-5-5): input $2 / MTok, output $10 / MTok. No setting changed.",
+      ],
+    ])
+    expect(run.cards).toEqual([])
+    expect(run.kept!.told).toEqual(["claude-sonnet-5-6"])
+    const reordered = PAGE.split("\n").reverse().join("\n")
+    for (const page of [PAGE, reordered]) {
+      const next = await watch({
+        answers: acme,
+        now: new Date("2026-12-18T03:35:00Z"),
+        page,
+        state: run.kept,
+      })
+      expect(next.lines).toEqual([])
+      expect(next.kept!.told).toEqual(["claude-sonnet-5-6"])
+    }
+  })
+
+  test("the first run tells a newer class too", async () => {
+    const run = await watch({ answers: acme, page: PAGE, state: null })
+    expect(run.lines).toHaveLength(1)
+  })
+
+  test("a line that did not reach the dispatcher is told again the next day", async () => {
+    const run = await watch({ answers: acme, page: PAGE, sent: false })
+    expect(run.kept!.told).toBeUndefined()
+    const next = await watch({
+      answers: acme,
+      now: new Date("2026-12-18T03:35:00Z"),
+      page: PAGE,
+      state: run.kept,
+    })
+    expect(next.lines).toHaveLength(1)
+  })
+
+  test("newest is by version number, so 5-10 beats 5-9 whatever the page's order", async () => {
+    const run = await watch({
+      answers: acme,
+      page: "`claude-sonnet-5-10` `claude-sonnet-5-9` `claude-opus-4-8`",
+    })
+    expect(run.lines.map(([, text]) => text.split(",")[0])).toEqual([
+      "model-watch: Anthropic lists claude-sonnet-5-10",
+    ])
+  })
+
+  test("another class, a dated copy of an id we run and an older version send nothing", async () => {
+    const run = await watch({
+      answers: acme,
+      page: "`claude-mythos-9-0` `claude-haiku-5-5-20261001` `claude-opus-4-9` `claude-sonnet-4-20250514`",
+    })
+    expect(run.error).toBeUndefined()
+    expect(run.lines).toEqual([])
+  })
+
+  test("a page that does not answer, or lists no model, sends nothing and logs one line", async () => {
+    const down = await watch({ answers: acme, page: new Error("503 Service Unavailable") })
+    expect(down.lines).toEqual([])
+    expect(down.log).toBe(
+      "2026-12-17T03:35:00Z Anthropic's models page: skipped today, 503 Service Unavailable\n",
+    )
+    const empty = await watch({ answers: acme, page: "<html>moved</html>" })
+    expect(empty.lines).toEqual([])
+    expect(empty.log).toBe(
+      "2026-12-17T03:35:00Z Anthropic's models page: skipped today, no model listed\n",
+    )
   })
 })

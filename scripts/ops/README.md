@@ -326,7 +326,11 @@ One Inbox update under the ops manager's name, `scope: "factory"`, titled "New l
 The seen file, `model-watch.json` in the data folder, keeps each model's first-seen time, the labs read once (`labs`), the base models a card has shown (`shown`) and the last run (`at`): a lab's first read, every lab's on the first run, marks its models seen and posts nothing, so a lab added to the list never floods the card.
 A failed read skips that lab or source for the day, its models left unseen, with one line in `ops/log/model-watch.log` once the card is out; a failed post leaves the seen file and the log as they were, so the next beat tries the same card again.
 
-Tests: `tests/packages/scripts/src/ops-tick/model-watch.test.ts`.
+It then reads Anthropic's public models page (`MODELS_PAGE`, markdown, no key) and compares, for each class of `models.claude`, the newest id there with the newest id in the setting, by version number, a dated copy counting as the same id.
+A newer one sends the dispatcher one line with the class, the id we run, the new id and the page's prices, once ever (`told` in `model-watch.json`); it changes no setting, and a line that did not reach the dispatcher goes again the next day.
+A page that does not answer, or lists no model, sends nothing and writes one line to the log.
+
+Tests: `tests/packages/scripts/src/ops-tick/model-watch.test.ts`, on a saved copy of the page in its `fixtures/`.
 
 ## runner-host
 
