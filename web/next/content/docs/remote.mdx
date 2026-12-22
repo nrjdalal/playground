@@ -34,7 +34,7 @@ Turn either job on as any job ([Turn a job on](/docs/jobs#turn-a-job-on)).
 While a tunnel is set, the Dashboard signs you in by a one-time link alone ([Dashboard](/docs/dashboard#your-chat)).
 On the machine that runs the Dashboard, run `bun run tunnel:link`: it prints one link through the tunnel and one for the machine itself, each good for one use and a few minutes, and a new one replaces any unused one.
 For `ops-mac-tunnel`, open the tunnel's link in the browser on the other machine; for `ops-tunnel`, follow [Reach a Dashboard on another machine](/docs/jobs#reach-a-dashboard-on-another-machine).
-Without a link, a signed-out browser shows **Send me a sign-in link**, which opens a one-time link in the default browser of the machine named by `PLAYGROUND_TUNNEL_TARGET`.
+Without a link, a signed-out browser shows **Send me a sign-in link**, which opens a one-time link in the default browser of the machine named by `PLAYGROUND_TUNNEL_TARGET` for `ops-mac-tunnel`, and on the Dashboard's own machine for `ops-tunnel`.
 
 ## When you are away from both
 

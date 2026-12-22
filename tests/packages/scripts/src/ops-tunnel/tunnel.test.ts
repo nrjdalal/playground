@@ -448,9 +448,15 @@ describe("the forward stands only while the far Dashboard's tunnel protections a
       port: 0,
     })
     const started = Date.now()
-    const why = await guardedWhy(server.port!, "spark-a", "dashboard.playground.localhost", false)
+    const why = await guardedWhy(
+      server.port!,
+      "spark-a",
+      "dashboard.playground.localhost",
+      false,
+      300,
+    )
     server.stop(true)
     expect(why).toContain("too slow")
-    expect(Date.now() - started).toBeLessThan(15_000)
-  }, 20_000)
+    expect(Date.now() - started).toBeLessThan(3_000)
+  })
 })

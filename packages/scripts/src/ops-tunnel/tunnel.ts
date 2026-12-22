@@ -181,6 +181,7 @@ export const guardedWhy = (
   host: string,
   webHost: string,
   tls = true,
+  withinMs = 10_000,
 ): Promise<string | null> =>
   new Promise((done) => {
     const refuse = (why: string) =>
@@ -207,7 +208,7 @@ export const guardedWhy = (
     )
     const deadline = setTimeout(
       () => (req.destroy(), refuse("its health answer is too slow")),
-      10_000,
+      withinMs,
     )
     req.on("close", () => clearTimeout(deadline))
     req.on("error", () => refuse("its health answer cannot be read"))

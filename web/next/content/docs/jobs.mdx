@@ -46,7 +46,7 @@ Two Approves set the job up, in this order: a session posts the host as an Inbox
 If your Mac does not trust the certificate that machine serves, `playground doctor` says so and the job posts no link.
 The other machine's Dashboard needs `PLAYGROUND_TUNNEL_HOST` set in its `.env` too: the job reads the Dashboard's health answer through the tunnel, and ends the tunnel, with no link, unless that answer says its tunnel protections are on.
 Set it to a name other than the Dashboard's own, such as `spark.playground.localhost`, since the web app calls `https://api.<name>` with no port, which nothing serves on your Mac for the Dashboard's own name.
-The Dashboard then signs you in by a one-time link alone: run `bun run tunnel:link` on the Dashboard's machine, and open `https://dashboard.playground.localhost:1355` on your Mac followed by the path its second line prints, after the words "its own web address followed by".
+The Dashboard then signs you in by a one-time link alone: run `bun run tunnel:link` on the Dashboard's machine, and open `https://dashboard.playground.localhost:1355` on your Mac followed by the path it prints last.
 
 Once the tunnel is up and your Mac trusts the certificate the other machine serves, the job posts the link to your Inbox once: click the card's title and the Dashboard opens in a new tab.
 That Dashboard keeps a sign-in of its own, apart from your Mac's, since a stack on a port other than 443 names its sign-in cookie by its port.
