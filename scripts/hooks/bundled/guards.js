@@ -22540,6 +22540,28 @@ if (false) {}
 
 // scripts/hooks/no-release-comment.ts
 import { join as join25 } from "path";
+
+// packages/scripts/src/pr-merge/body.ts
+function fencedLines(lines) {
+  let open = "";
+  return lines.map((line) => {
+    if (!open) {
+      open = /^\s*(`{3,}|~{3,})/.exec(line)?.[1] ?? "";
+      return open !== "";
+    }
+    const close = /^\s*(`{3,}|~{3,})\s*$/.exec(line)?.[1] ?? "";
+    if (close[0] === open[0] && close.length >= open.length)
+      open = "";
+    return true;
+  });
+}
+function headingsOf(lines) {
+  const fenced = fencedLines(lines);
+  return lines.map((line, i) => fenced[i] ? "" : /^##\s+(.+?)\s*$/.exec(line)?.[1]?.toLowerCase().replace(/^tldr$/, "tl;dr") ?? "");
+}
+var tldrFirst = (body) => headingsOf(body.split(/\r?\n/).filter((line) => line.trim()))[0] === "tl;dr";
+
+// scripts/hooks/no-release-comment.ts
 var guardedOwners = new Set;
 var WORD2 = /release/i;
 var UNRESOLVED = "a repository the hook cannot resolve";
@@ -22560,6 +22582,37 @@ var SPECS2 = new Map([
   ["pr reopen", CLOSING2],
   ["pr review", spec2(["-b", "--body"], ["-F", "--body-file"])]
 ]);
+var PR_BODY = spec2(["-b", "--body"], ["-F", "--body-file"], [
+  "--add-assignee",
+  "--add-label",
+  "--add-project",
+  "--add-reviewer",
+  "--assignee",
+  "--base",
+  "--head",
+  "--label",
+  "--milestone",
+  "--project",
+  "--recover",
+  "--remove-assignee",
+  "--remove-label",
+  "--remove-project",
+  "--remove-reviewer",
+  "--reviewer",
+  "--template",
+  "--title",
+  "-a",
+  "-B",
+  "-H",
+  "-l",
+  "-m",
+  "-p",
+  "-r",
+  "-T",
+  "-t"
+]);
+var PR_BODIES = new Set(["pr create", "pr edit", "pr new"]);
+var PULL_PATH = /^pulls(?:\/\d+)?\/?$/;
 var PR_URL2 = /^https?:\/\/[^/]+\/[^/]+\/[^/]+\/(?:issues|pull)\/\d+/i;
 var API_URL = /api\.github\.com\/repos\/([^/\s]+)\/([^/\s]+)\/([^\s?#]+)/i;
 var COMMENT_PATH = /(?:^|\/)(?:comments|replies|reviews)(?:\/|$)/;
@@ -22567,7 +22620,7 @@ var COMMENT_MUTATION = /\b(?:addComment|addPullRequestReview(?:Comment|Thread|Th
 var MCP_COMMENT = /^mcp__.+__(?:add_comment_to_pending_review|add_issue_comment|add_reply_to_pull_request_comment|pull_request_review_write|update_issue_comment)$/;
 var BODY_KEY = /body/i;
 var GH3 = /\bgh\b|github/i;
-var MAYBE_COMMENT = /\b(?:api|close|comment|reopen|review)/i;
+var MAYBE_COMMENT = /\b(?:api|close|comment|create|edit|new|reopen|review)/i;
 var COMMENT_CALL = /(?:\b|_)(?:close|comment|reopen|review)(?:\b|_)|\bapi\b[\s\S]*(?:comments|graphql|replies|reviews)/i;
 var comment = async (cmd, { args, first, local, name, xargs }, env) => {
   if (name === "gh")
@@ -22586,7 +22639,7 @@ async function gh4(args, cmd, env, local, xargs) {
   if (head[0] === "api")
     return api4(rest, cmd, env, local, xargs);
   const key = head.join(" ");
-  const found = SPECS2.get(key);
+  const found = SPECS2.get(key) ?? (PR_BODIES.has(key) ? PR_BODY : undefined);
   if (!found)
     return;
   const { flags, positionals } = parseFlags(rest, found.takes);
@@ -22622,7 +22675,7 @@ async function gh4(args, cmd, env, local, xargs) {
     ...xargs && !xargs.replace ? [undefined] : []
   ];
   const target = decide2(named.length > 0 ? named : implicitRepos(env, local));
-  return judge9(`gh ${key}`, target, bodies.map((b) => viaXargs(b, xargs)), env);
+  return (PR_BODIES.has(key) ? order : judge9)(`gh ${key}`, target, bodies.map((b) => viaXargs(b, xargs)), env);
 }
 function altText(value) {
   const tail = Math.max(value.value.lastIndexOf(UNKNOWN), value.value.lastIndexOf(READ)) + 1;
@@ -22647,7 +22700,8 @@ async function api4(args, cmd, env, local, xargs) {
   const match = /^repos\/([^/]+)\/([^/]+)\/(.+)$/.exec(path);
   const rest = match?.[3] ?? /^repositories\/[^/]+\/(.+)$/.exec(path)?.[1];
   const open = marked(path) || fromXargs(endpoint, xargs);
-  if (rest !== undefined ? !COMMENT_PATH.test(rest) && !open : !open)
+  const pull = rest !== undefined && PULL_PATH.test(rest);
+  if (rest !== undefined ? !COMMENT_PATH.test(rest) && !pull && !open : !open)
     return;
   let candidates = [undefined];
   if (match?.[1] === "{owner}")
@@ -22659,7 +22713,7 @@ async function api4(args, cmd, env, local, xargs) {
     ...fields.filter((f) => marked(f.key) || BODY_KEY.test(f.key)).map((f) => f.text),
     ...await Promise.all(inputs.map((i) => bodyOf2(i, env)))
   ];
-  return judge9(`gh api ${path.replaceAll(UNKNOWN, "*").replaceAll(READ, "*")}`, decide2(candidates), bodies, env);
+  return (pull ? order : judge9)(`gh api ${path.replaceAll(UNKNOWN, "*").replaceAll(READ, "*")}`, decide2(candidates), bodies, env);
 }
 async function bodyOf2(payload, env) {
   const text = await resolveText(payload, env);
@@ -22723,6 +22777,19 @@ async function judge9(what, target, bodies, env, fix = READABLE2) {
   if (hidden) {
     return refuse17(what, target, `the hook cannot read its text before the command runs (it comes from ${hidden.unknown})`, fix);
   }
+}
+var ORDER = "Start the body with `## TL;DR`, move every measurement, table and before/after under `## Evidence`, then run the command again.";
+async function order(what, target, bodies, env) {
+  if (!target.guarded)
+    return;
+  const texts = (await Promise.all(bodies.map((b) => resolveText(b, env)))).filter((t) => t.unknown || t.value.trim());
+  const why = (detail, fix) => `no-release-comment hook refused ${what} on ${target.label}: ${detail}. On a guarded owner's repos a pull request body opens with \`## TL;DR\` and keeps the pr skill's template order, with every measurement under \`## Evidence\`, whatever a brief says. ${fix}`;
+  const hidden = texts.find((t) => t.unknown);
+  if (hidden) {
+    return why(`the hook cannot read its body before the command runs (it comes from ${hidden.unknown})`, READABLE2);
+  }
+  if (texts.some((t) => !tldrFirst(t.value)))
+    return why("its body does not open with `## TL;DR`", ORDER);
 }
 function mcp4(tool, input) {
   const what = tool.replace(/^mcp__/, "");
