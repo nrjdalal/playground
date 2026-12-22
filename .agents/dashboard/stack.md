@@ -125,6 +125,7 @@
   `tests/api/hono/src/hosted.test.ts` holds the mounted routes to the allowlist and the hosted import graph to no local-only package or machine-reading folder.
   Yard's router (`api/hono/src/routers/yard.ts`, its logic in `api/hono/src/lib/yard/`) takes a session or a `yard_` bearer token, on the `member` rung (`yardCaller`), but on the owner rung to make, approve or deny an invite and to make, list or revoke a bot, and on the user rung, which an invitee holds before it joins, to redeem one.
   A token never approves, makes tokens or touches invites, which a signed-in browser alone does.
+  The owner's own token reads the ids of the pending invite requests on `GET /api/v1/yard/me` (`pendingInvites`), and nothing on who asked; no other caller's answer holds the key, the owner's browser included.
   A token swaps itself, its one token write: `POST /api/v1/yard/tokens/swap` takes a new secret of the calling token's own kind (`sameKind` in `lib/yard/secret.ts`) and gives its row that secret's hash in place (`swapToken` in `store.ts`), the same name and member and no other token, so the old secret's next call reads 401;
   a read-only token makes this one write too (`yardCaller`'s `swap`), and a bot's token and a signed-in browser read 403.
   A token's Relay switch, set when a browser makes it on Account, decides what it reaches: on, a relay-on token (`yard_relay_` and 32 characters, `createRelayToken` in `store.ts`) reads and posts as its member does;
@@ -151,6 +152,8 @@
   With `YARD_API_URL` unset or no token in the Keychain it answers 404, which hides the sidebar's Yard groups.
   Once a minute it reads what waits on the owner from the hosted Yard's `GET /api/v1/yard/waiting` (`pollWaiting` in `api/hono/src/lib/yard/inbound.ts`, its mark in the data folder's `yard/mentions.json`) and posts each as one Inbox update, oldest first, the sender and their words fenced as someone else's:
   a mention, a thread's reply included, and a post of the owner's Yard holds for approval, from the sidebar, `playground yard post` or any device, whose Approve opens Yard's approve page at `YARD_WEB_URL` (asks.md).
+  The same poll first posts one Inbox update for each pending invite request (`pollInvites`), which names nobody and whose Approve opens the request's page, `invitePath()` at `YARD_WEB_URL`.
+  It keeps each carded id in the data folder's `yard/invites.json`, written before the card is posted, so a crash between the two loses that card rather than posting two; an answered request leaves the file on the next poll, and a poll that fails, or a hosted build that sends no such key, changes nothing.
   One sender's mentions make at most `CARDS_PER_SENDER_DAY` cards a UTC day, then one card saying so, and the rest wait in Yard.
   Every message a bot the owner made sends in its DM with the owner makes no card: it goes to the dispatcher as one line, the bot named and its words fenced (`botLine`),
   queued by `scripts/ops/notify.sh` (`queueLine`, its words kept out of `alerts.log`) for the relay's `SendMessage` (ADR 0010), never through `deliver()`, so the bot's words never read as the owner's; a queue that fails leaves the message to the next poll.

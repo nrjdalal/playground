@@ -88,9 +88,9 @@ const beat = (name: string) => BEATS.find((b) => b.name === name)!
 
 const QUIET_LOAD = { "vm.loadavg": "{ 2.10 3.40 4.00 }" }
 
-// ps's lines as the load report reads them: CPU, pid, command
+// ps's lines as the load report reads them: etime, CPU, pid, command
 const PS =
-  "  300.0  4242 /Users/me/.bun/bin/bun\n   90.0   311 /Applications/cmux.app/Contents/MacOS/cmux\n   10.0   12 launchd\n    0.0  1 kernel_task\n    0.0  2 idle"
+  "  25:00  300.0  4242 /Users/me/.bun/bin/bun\n  20:00  90.0   311 /Applications/cmux.app/Contents/MacOS/cmux\n  13:20  10.0   12 launchd\n  08:20  0.0  1 kernel_task\n  05:00  0.0  2 idle"
 
 // bun run ask new's stdout, the posted item's id on a line of its own
 const ASKED = { "ask new": "f167b6b9-f570-4f15-a4b4-eb15b8c4876f\n#i601\n" }
@@ -364,6 +364,19 @@ describe("tick", () => {
     expect(JSON.parse(inputs[0]!).preview.text).toContain("[System page](/dashboard/system)")
   })
 
+  test("a young process and the scan's own ps stay off the load line", async () => {
+    const { ctx, sent } = fake(scratch(), at(13, 18), {
+      "vm.loadavg": "{ 2.10 16.50 4.00 }",
+      "pcpu=": [
+        "  00:02  600.0  9999 cargo",
+        "  00:06  200.0  8888 ps",
+        "  25:00  300.0  4242 bun",
+      ].join("\n"),
+    })
+    await beat("tick").run(ctx)
+    expect(sent).toEqual([{ text: "load5 16.5: bun pid 4242: 300% CPU", to: "builder" }])
+  })
+
   test("an Inbox alert that fails to post is named to the builder, and its line still goes", async () => {
     const { ctx, sent } = fake(scratch(), at(13, 3), {
       ...QUIET_LOAD,
@@ -415,7 +428,7 @@ describe("tick", () => {
     const ops = scratch()
     const jobs = runner()
     const busy = (load5: number) => ({
-      "pcpu=": "  300.0  4242 bun",
+      "pcpu=": " 25:00  300.0  4242 bun",
       "vm.loadavg": `{ 12.00 ${load5}.00 9.00 }`,
     })
     for (const [i, hour] of [13, 14, 15, 16, 17].entries()) {
@@ -887,6 +900,23 @@ describe("the beats that send no line", () => {
     )
   })
 
+  test("the trash purge's line names the scratchpads it kept while the disk stays short", async () => {
+    const ops = scratch()
+    const data = join(ops, "..")
+    const batch = "20261102T110000Z-a"
+    mkdirSync(join(data, "trash", batch, "1", "a"), { recursive: true })
+    writeFileSync(
+      join(data, "trash", batch, "manifest.jsonl"),
+      `${JSON.stringify({ id: `${batch}/1`, path: join(data, "scratchpad", "a") })}\n`,
+    )
+    const { ctx } = fake(ops, new Date("2026-11-02T12:17:00Z"))
+    await trashPurge(undefined, () => 40e9)(ctx)
+    expect(existsSync(join(data, "trash", batch, "1", "a"))).toBe(true)
+    expect(await Bun.file(join(ops, "log", "trash-purge.log")).text()).toContain(
+      `removed 0, still under 50 GB free with first-day scratchpads kept (${batch})`,
+    )
+  })
+
   test("the trash purge removes its batch at any load", async () => {
     const ops = scratch()
     const trash = join(ops, "..", "trash")
@@ -1216,9 +1246,11 @@ describe("a due ship PR, in the tick", () => {
       subjects = ["feat(PG-1): a", "fix(PG-2): b", "fix(PG-3): c"] as readonly string[],
       firstHoursAgo = 1,
       test = "success" as string | null,
+      clock = { conclusion: "success", html_url: "https://github.com/run/1", id: 1 },
     } = {},
   ) => ({
     ...quiet,
+    "workflows/clock-ahead.yml/runs": JSON.stringify({ workflow_runs: [clock] }),
     "remote get-url": "git@github.com:acme/playground.git\n",
     "state=open": JSON.stringify([
       { head: { ref: "feature", sha: "f00" }, number: 7 },
@@ -1305,6 +1337,32 @@ describe("a due ship PR, in the tick", () => {
     await beat("tick").run(run.ctx)
     expect(run.sent).toEqual([])
     expect(run.runs.filter((argv) => argv[0] === "gh")).toEqual([])
+  })
+
+  test("a red daily clock-ahead run on canary, read once an hour, tells the builder once, and the next red one again", async () => {
+    const ops = scratch()
+    const now = at(13, 5)
+    const red = (id: number) =>
+      github(now, {
+        clock: { conclusion: "failure", html_url: `https://github.com/run/${id}`, id },
+        subjects: [],
+      })
+    const told = async (answers: Answers, when = now) => {
+      const run = fake(ops, when, answers)
+      await beat("tick").run(run.ctx)
+      const reads = run.runs.filter((argv) => argv.join(" ").includes("clock-ahead.yml"))
+      expect(reads).toHaveLength(when === now ? 1 : 0)
+      return run.sent
+    }
+    const line = (id: number) => ({
+      text: `the daily clock-ahead run on canary ended failure: https://github.com/run/${id}; its fix comes before other test work`,
+      to: "builder",
+    })
+    for (const minute of [20, 35, 50]) expect(await told(red(41), at(13, minute))).toEqual([])
+    expect(await told(red(41))).toEqual([line(41)])
+    expect(await told(red(41))).toEqual([])
+    expect(await told(github(now, { subjects: [] }))).toEqual([])
+    expect(await told(red(42))).toEqual([line(42)])
   })
 
   test("a held merge lock tells no one until it goes", async () => {
