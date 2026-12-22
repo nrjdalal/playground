@@ -33,7 +33,7 @@ import {
   rmPeerCommand,
   runRm,
 } from "../../../../../packages/scripts/src/playground/rm"
-import { runRmPeerWorktree } from "../../../../../packages/scripts/src/playground/rm-peer"
+import { runRmPeerMove } from "../../../../../packages/scripts/src/playground/rm-peer"
 
 test("rm takes one path, or --worktree's with an optional --discard and --pr, with an optional reason", () => {
   expect(rmArgs(["old"])).toEqual({
@@ -79,6 +79,16 @@ test("rm takes --worktree <path> with --peer <machine>, a peer's worktree remove
     peer: "spark-b",
     reason: "merged",
     worktree: true,
+  })
+})
+
+test("rm takes <path> with --peer <machine>, a peer session's scratch folder removed from the roster's machine", () => {
+  expect(rmArgs(["/d/scratch/a", "--peer", "spark-b", "--reason", "merged"])).toEqual({
+    discard: false,
+    path: "/d/scratch/a",
+    peer: "spark-b",
+    reason: "merged",
+    worktree: false,
   })
 })
 
@@ -143,7 +153,6 @@ test.each([
   [["--worktree", "wt", "--pr"]],
   [["--worktree", "wt", "--card", "c1"]],
   [["a", "--card"]],
-  [["a", "--peer", "spark-b"]],
   [["--worktree", "wt", "--card", "c1", "--peer", "spark-b"]],
 ])("rm refuses %j with its usage", (words) => {
   expect(rmArgs(words)).toEqual({ error: RM_USAGE })
@@ -2938,7 +2947,7 @@ describe("rm --worktree --peer", () => {
       try {
         if (script !== "packages/scripts/src/playground/rm-peer.ts")
           return { code: 2, out: script! }
-        return { code: await runRmPeerWorktree(words, stdin ?? "", far), out: out.join("\n") }
+        return { code: await runRmPeerMove(words, stdin ?? "", far), out: out.join("\n") }
       } finally {
         console.error = error
         console.log = log
@@ -3070,7 +3079,7 @@ describe("rm --worktree --peer", () => {
         console.error = (line: string) => void said.push(line)
         try {
           return {
-            code: await runRmPeerWorktree(
+            code: await runRmPeerMove(
               ["--session", "j6rjgy-worker", "--worktree", far.wt],
               roster,
               far.deps,
@@ -3088,5 +3097,178 @@ describe("rm --worktree --peer", () => {
       expect(existsSync(far.wt)).toBe(true)
       expect(leftovers(far.deps)).toEqual([])
     }
+  })
+})
+
+// PG-4051: an ended peer session's scratch goes from the roster's machine too, since this machine's roster is the one that names the peer a worker ran on, and it is read at the call.
+describe("rm <path> --peer", () => {
+  const TARGET = "owner@peer"
+  const AT = { machine: TARGET, name: "abc123-worker", status: "ended" }
+  // Two made-up machines: the one that holds the roster, and a peer whose far end runs in this process in place of the ssh, with its scratch folder for abc123-worker.
+  const pair = (rows: object[], own?: object[]) => {
+    const near = machine()
+    const far = machine()
+    writeFileSync(join(near.deps.data, "roster.json"), JSON.stringify({ agents: rows }))
+    const farRoster = join(far.deps.data, "roster.json")
+    if (own) writeFileSync(farRoster, JSON.stringify({ agents: own }))
+    else rmSync(farRoster, { force: true })
+    let calls = 0
+    const peer: RmDeps["peer"] = async (_machine, command, stdin) => {
+      calls++
+      const words = [...command.matchAll(/'((?:[^']|'\\'')*)'/g)].map((m) => m[1]!)
+      const out: string[] = []
+      const { error, log } = console
+      console.error = (line: string) => void out.push(line)
+      console.log = (line: string) => void out.push(line)
+      try {
+        return { code: await runRmPeerMove(words, stdin ?? "", far.deps), out: out.join("\n") }
+      } finally {
+        console.error = error
+        console.log = log
+      }
+    }
+    const pad = (dir: string, name = "abc123-worker") => {
+      const at = join(far.deps.data, dir, name)
+      mkdirSync(join(at, "clone"), { recursive: true })
+      writeFileSync(join(at, "clone", "file"), "x")
+      return at
+    }
+    const run = (path: string, target: string | undefined = TARGET) =>
+      rmTold([path, "--peer", "spark-b"], { ...near.deps, peer, peerTarget: async () => target })
+    return { calls: () => calls, far, near, pad, peer, run }
+  }
+
+  test.each(["scratch", "scratchpad"])(
+    "keeps a live session's %s folder on the peer, and moves it to the peer's trash once its row has ended",
+    async (dir) => {
+      const { far, near, pad, run } = pair([{ ...AT, status: "working" }])
+      const at = pad(dir)
+      const held = await run(at)
+      expect(held.code).toBe(1)
+      expect(held.err).toEqual([
+        `playground: spark-b: ${at} is held by abc123-worker, which the roster lists as working`,
+      ])
+      expect(existsSync(at)).toBe(true)
+      expect(near.told).toEqual([])
+
+      writeFileSync(join(near.deps.data, "roster.json"), JSON.stringify({ agents: [AT] }))
+      const moved = await run(at)
+      expect(moved.code).toBe(0)
+      expect(moved.out.join("\n")).toContain("Moved to the trash as ")
+      expect(existsSync(at)).toBe(false)
+      expect(listTrash(join(far.deps.data, "trash")).map((entry) => entry.path)).toEqual([at])
+      expect(listTrash(join(near.deps.data, "trash"))).toEqual([])
+      expect(readdirSync(far.deps.data).filter((n) => n.startsWith("rm-peer-roster-"))).toEqual([])
+    },
+  )
+
+  test("takes the folder written with a trailing slash, as the docs write it", async () => {
+    const { pad, run } = pair([AT])
+    const at = pad("scratch")
+    expect((await run(`${at}/`)).code).toBe(0)
+    expect(existsSync(at)).toBe(false)
+  })
+
+  test("a checker the peer started goes by its ended row in the peer's own roster", async () => {
+    const { pad, run } = pair([], [{ name: "x7y8z9-reviewer", status: "ended" }])
+    const at = pad("scratchpad", "x7y8z9-reviewer")
+    expect((await run(at)).code).toBe(0)
+    expect(existsSync(at)).toBe(false)
+  })
+
+  test.each([
+    ["no row in either roster, as one started since", [], []],
+    [
+      "a live row in the peer's own roster beside the ended one here",
+      [AT],
+      [{ ...AT, machine: undefined, status: "starting" }],
+    ],
+    [
+      "a live row of the same id",
+      [AT, { machine: TARGET, name: "abc123-worker-2", status: "working" }],
+      [],
+    ],
+    ["a parked row", [{ ...AT, status: "parked" }], []],
+    ["a peer's own row that names another machine", [], [{ ...AT, machine: "owner@third" }]],
+  ])("keeps a session's folder with %s", async (_why, rows, own) => {
+    const { near, pad, run } = pair(rows, own)
+    const at = pad("scratch")
+    const { code, err } = await run(at)
+    expect(code).toBe(1)
+    expect(err.join("\n")).toContain("spark-b: ")
+    expect(existsSync(at)).toBe(true)
+    expect(near.told).toEqual([])
+  })
+
+  test.each([
+    ["on another machine", { ...AT, machine: "owner@third" }],
+    ["on this machine", { name: AT.name, status: "ended" }],
+  ])(
+    "keeps the folder of a session whose row says it ran %s, and sends no ssh",
+    async (_w, row) => {
+      const { calls, pad, run } = pair([row])
+      const at = pad("scratch")
+      const { code, err } = await run(at)
+      expect(code).toBe(1)
+      expect(err.join("\n")).toContain("not on spark-b")
+      expect(calls()).toBe(0)
+      expect(existsSync(at)).toBe(true)
+    },
+  )
+
+  test("sends no ssh for a peer the cluster does not name", async () => {
+    const { calls, near, pad, peer } = pair([AT])
+    const at = pad("scratch")
+    const { code } = await rmTold([at, "--peer", "spark-z"], {
+      ...near.deps,
+      peer,
+      peerTarget: async () => undefined,
+    })
+    expect(code).toBe(1)
+    expect(calls()).toBe(0)
+    expect(existsSync(at)).toBe(true)
+  })
+
+  test("the far end refuses every path but a real folder directly in its scratch/ or scratchpad/", async () => {
+    const { far, near, pad, run } = pair([AT])
+    const { data, home } = far.deps
+    const at = pad("scratch")
+    const elsewhere = join(home, "abc123-worker")
+    mkdirSync(elsewhere)
+    const beside = join(data, "previews", "abc123-worker")
+    mkdirSync(beside, { recursive: true })
+    const linked = join(data, "scratchpad", "abc123-worker")
+    mkdirSync(join(data, "scratchpad"), { recursive: true })
+    symlinkSync(elsewhere, linked)
+    const paths = [
+      elsewhere,
+      beside,
+      linked,
+      join(at, "clone"),
+      `${data}/scratch/../scratch/abc123-worker`,
+      `${data}/scratch/abc123-worker/../abc123-worker`,
+      "scratch/abc123-worker",
+      join(data, "scratch"),
+      join(data, "scratch", "abc123-gone"),
+    ]
+    for (const path of paths) {
+      const { code, err } = await run(path)
+      expect([path, code]).toEqual([path, 1])
+      expect(err.join("\n")).toContain("so it stays")
+    }
+    expect(existsSync(join(at, "clone", "file"))).toBe(true)
+    expect(existsSync(elsewhere)).toBe(true)
+    expect(existsSync(beside)).toBe(true)
+    expect(near.told).toEqual([])
+  })
+
+  test("the far end refuses a scratch/ that is itself a symlink", async () => {
+    const { far, run } = pair([AT])
+    const real = join(far.deps.home, "elsewhere", "abc123-worker")
+    mkdirSync(real, { recursive: true })
+    symlinkSync(join(far.deps.home, "elsewhere"), join(far.deps.data, "scratch"))
+    const { code } = await run(join(far.deps.data, "scratch", "abc123-worker"))
+    expect(code).toBe(1)
+    expect(existsSync(real)).toBe(true)
   })
 })
