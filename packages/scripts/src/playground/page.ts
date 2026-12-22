@@ -7,6 +7,7 @@ import {
   mkdirSync,
   readFileSync,
   realpathSync,
+  unlinkSync,
   writeFileSync,
 } from "node:fs"
 import { basename, dirname, join, resolve } from "node:path"
@@ -27,12 +28,18 @@ export const PAGES_FILE = "pages.jsonl"
 export type PageLine = { at: string; by: string; file: string; for: string | null; title: string }
 
 export const PAGE_USAGE =
-  'usage: playground page <file.html> --title "<title>" --by <session> [--for <session>] | --remove <file.html>'
+  'usage: playground page <file.html> --title "<title>" --by <session> [--for <session>] [--replace] | --remove <file.html>'
 
 // A name the Previews app serves: a letter or digit, then letters, digits, ., _ or -, ending .html, as PREVIEW_NAME_PATTERN in api/hono/src/lib/apps/previews.ts reads it.
 const PAGE_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,199}\.html$/
 
-type PageArgs = { by: string; file: string; for: string | null; title: string }
+type PageArgs = {
+  by: string
+  file: string
+  for: string | null
+  replace?: boolean
+  title: string
+}
 
 // The file and options `playground page` was given, the page --remove names, or why they are refused.
 export const pageArgs = (args: string[]): PageArgs | { remove: string } | { error: string } => {
@@ -40,9 +47,11 @@ export const pageArgs = (args: string[]): PageArgs | { remove: string } | { erro
     return args.length === 2 ? { remove: args[1]! } : { error: PAGE_USAGE }
   const options: Record<string, string> = {}
   const words: string[] = []
+  let replace = false
   for (let i = 0; i < args.length; i++) {
     const arg = args[i]!
-    if (["--by", "--for", "--title"].includes(arg)) {
+    if (arg === "--replace") replace = true
+    else if (["--by", "--for", "--title"].includes(arg)) {
       const value = args[++i]
       if (!value) return { error: `${arg} needs a value; ${PAGE_USAGE}` }
       options[arg] = value
@@ -55,7 +64,7 @@ export const pageArgs = (args: string[]): PageArgs | { remove: string } | { erro
   const title = options["--title"]?.trim()
   const by = options["--by"]
   if (!title || !by) return { error: PAGE_USAGE }
-  return { by, file, for: options["--for"] ?? null, title }
+  return { by, file, for: options["--for"] ?? null, replace, title }
 }
 
 // Every session name the roster in the data folder lists.
@@ -85,12 +94,8 @@ export const freeName = (folder: string, name: string): string => {
   }
 }
 
-// Keeps a page: copies the HTML file into the previews folder under a free name, writes its title to the caption beside it and appends its line to pages.jsonl. The path of the copy, or why it is refused.
-export const keepPage = (
-  args: PageArgs,
-  data: string,
-  now = new Date(),
-): { path: string } | { error: string } => {
+// Every check a keep runs before it writes: the name, the file's text and the roster's sessions. The page's name, or why it is refused.
+const keepChecks = (args: PageArgs, data: string): { name: string } | { error: string } => {
   const name = basename(args.file)
   if (!PAGE_NAME.test(name) || name.includes(".."))
     return {
@@ -112,6 +117,18 @@ export const keepPage = (
     if (session !== null && !known.has(session))
       return { error: `no session named ${session} in ${join(data, "roster.json")}` }
   }
+  return { name }
+}
+
+// Keeps a page: copies the HTML file into the previews folder under a free name, writes its title to the caption beside it and appends its line to pages.jsonl. The path of the copy, or why it is refused.
+export const keepPage = (
+  args: PageArgs,
+  data: string,
+  now = new Date(),
+): { path: string } | { error: string } => {
+  const checked = keepChecks(args, data)
+  if ("error" in checked) return checked
+  const { name } = checked
   const folder = join(data, "previews")
   mkdirSync(folder, { mode: 0o700, recursive: true })
   const file = freeName(folder, name)
@@ -173,6 +190,14 @@ const listedPages = (folder: string): Set<string> => {
     }
   }
   return pages
+}
+
+const parseOrNull = (line: string): unknown => {
+  try {
+    return JSON.parse(line)
+  } catch {
+    return null
+  }
 }
 
 const realOrSelf = (path: string): string => {
@@ -276,4 +301,74 @@ export const removePage = (
     moved.push({ file, id: done.id })
   }
   return { moved }
+}
+
+// Keeps a page, and when pages.jsonl lists a page of that name, removes it first so the new copy takes its name: the keep's checks run before the removal, and a removal or keep that fails after the first move puts the old files back from the trash, takes away what the keep wrote and lists the old page again. The path of the copy, or why it is refused.
+export const replacePage = (
+  args: PageArgs,
+  data: string,
+  deps: RemoveDeps & { keep?: typeof keepPage },
+): { path: string } | { error: string } => {
+  const checked = keepChecks(args, data)
+  if ("error" in checked) return checked
+  const { name } = checked
+  const keep = deps.keep ?? keepPage
+  const folder = join(data, "previews")
+  if (!listedPages(folder).has(name)) return keep(args, data, deps.now)
+  if (realOrSelf(dirname(resolve(args.file))) === realOrSelf(folder))
+    return {
+      error: `${args.file} is in the previews folder, which the replace empties first: pass a copy from outside it`,
+    }
+  const old = readFileSync(join(folder, PAGES_FILE), "utf8")
+    .split("\n")
+    .findLast((line) => {
+      const record = pageLine.safeParse(parseOrNull(line))
+      return record.success && record.data.file === name
+    })
+  const trashed: { file: string; id: string }[] = []
+  const move = deps.move ?? quarantine
+  let failure = ""
+  try {
+    const removed = removePage(name, data, {
+      ...deps,
+      move: (path, ...rest) => {
+        const done = move(path, ...rest)
+        if ("id" in done) trashed.push({ file: basename(path), id: done.id })
+        return done
+      },
+    })
+    if ("error" in removed) failure = removed.error
+  } catch (error) {
+    failure = (error as Error).message
+  }
+  if (failure && !trashed.length) return { error: failure }
+  if (!failure) {
+    try {
+      const kept = keep(args, data, deps.now)
+      if (!("error" in kept)) return kept
+      failure = kept.error
+    } catch (error) {
+      failure = (error as Error).message
+    }
+    for (const file of [name, `${name.slice(0, -".html".length)}.txt`]) {
+      try {
+        unlinkSync(join(folder, file))
+      } catch {}
+    }
+  }
+  const stuck: string[] = []
+  for (const { file, id } of trashed) {
+    if ("refused" in restore(id, deps.roots) && !existsSync(join(folder, file)))
+      stuck.push(`playground rm --restore ${id} (${file})`)
+  }
+  if (!listedPages(folder).has(name) && old) {
+    try {
+      appendFileSync(join(folder, PAGES_FILE), `${old}\n`)
+    } catch (error) {
+      stuck.push(`${name} is unlisted: pages.jsonl took no line (${(error as Error).message})`)
+    }
+  }
+  return {
+    error: `${failure}; the old ${name} was put back${stuck.length ? `, except: ${stuck.join(", ")}` : ""}`,
+  }
 }
