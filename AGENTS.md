@@ -54,7 +54,7 @@ Start each task with the `codebase-map` skill to orient, then load the task skil
   Update it in the same change when a convention changes.
 - ALWAYS: For any frontend or UI change, verify it in a real browser with agent-browser before opening or updating a PR; drive the actual page or flow, do not rely on type-check and lint alone.
   Run the end-to-end flow when the change spans it or when asked.
-  Capture screenshots and videos only on a fixture stack (its `/api/health` reads `"dashboard":"fixture"`; see the dashboard section below): full-page shots before and after (`bun run verify screenshots --label before|after`) and a video of the flow before and after at the same viewport,
+  Capture screenshots and videos only on a fixture stack (its `/api/health` reads `"dashboard":"fixture"`; see `.agents/dashboard/stack.md`): full-page shots before and after (`bun run verify screenshots --label before|after`) and a video of the flow before and after at the same viewport,
   and attach them to the PR with `gh pr comment --attach`, each shot in the PR's table cropped to the changed region, the same crop on both sides (the `pr` skill's Evidence).
   See the `ui-verify` skill.
 

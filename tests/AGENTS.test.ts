@@ -103,15 +103,19 @@ describe("AGENTS.md", () => {
     ).toEqual([])
   })
 
-  test("every ALWAYS rule keeps its line in AGENTS.md or the dashboard's rule file", async () => {
-    const text = (await textOf("AGENTS.md")) + (await textOf(RULES))
+  // A rule no topic file opens binds every session, so RULES, which most sessions never load, is no home for it.
+  test("every ALWAYS rule keeps its line in AGENTS.md, a dashboard rule there or in the dashboard's rule file", async () => {
+    const every = await textOf("AGENTS.md")
+    const either = every + (await textOf(RULES))
     const topics = [...new Bun.Glob(".agents/dashboard/*.md").scanSync({ cwd: ROOT, dot: true })]
     const dashboard = await Promise.all(topics.map((file) => Bun.file(join(ROOT, file)).text()))
     const heads = dashboard.flatMap((topic) =>
       [...topic.matchAll(/^- ALWAYS: (\S+(?: \S+){0,4})/gm)].map((match) => match[1]),
     )
     expect(
-      [...new Set([...ALWAYS, ...heads])].filter((head) => !text.includes(`- ALWAYS: ${head}`)),
+      [...new Set([...ALWAYS, ...heads])].filter(
+        (head) => !(heads.includes(head) ? either : every).includes(`- ALWAYS: ${head}`),
+      ),
     ).toEqual([])
   })
 

@@ -323,5 +323,5 @@ Like the ticket guard, a hook that cannot start refuses the call, and one that t
 ## Where it fits
 
 The rules every other session runs under.
-The dashboard app ([AGENTS.md's dashboard section](../../AGENTS.md#the-dashboard-app)) shows the live sessions and holds the Inbox the owner answers ([.agents/dashboard/asks.md](../../.agents/dashboard/asks.md)).
+The dashboard app ([its rules](../../.claude/rules/dashboard.md)) shows the live sessions and holds the Inbox the owner answers ([.agents/dashboard/asks.md](../../.agents/dashboard/asks.md)).
 A PR built under it follows AGENTS.md's "Shipping a Playground PR".
