@@ -11930,7 +11930,7 @@ function judgeCurl(args, factory) {
       continue;
     const glob = globs && /[{}[\]]/.test(raw);
     if (marked(raw) || glob)
-      return `no-protected-push hook refuses this ${call}: its path on GitHub's API ${glob ? "holds a glob curl expands" : "is built at run time"}, so it may write a repository other than the factory's through the contents or git-data API, whose commits GitHub writes under the token account's email and signs with no key of the owner's. ${CONTENTS_FIX}`;
+      return `no-protected-push hook refuses this ${call}: its path ${glob ? "on GitHub's API holds a glob curl expands" : "or port on GitHub's API is built at run time"}, so it may write a repository other than the factory's through the contents or git-data API, whose commits GitHub writes under the token account's email and signs with no key of the owner's. ${CONTENTS_FIX}`;
     const { path } = routed(apiPath(raw));
     const byId = /^repositories\/[^/]+(?:\/(.*))?$/i.exec(path);
     const idApi = byId && unsignedApi(byId[1] ?? "", method);

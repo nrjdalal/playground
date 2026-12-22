@@ -1003,7 +1003,7 @@ async function judgeApi(
   }
 }
 
-// A curl write to the contents or git-data API of any repository but the factory's, its method curl's own (-X, else an upload's PUT, -I's HEAD, or POST for data -G does not turn into a query), its URL on GitHub's API read past any userinfo and a trailing dot, its path as gh api's endpoint is; a path on that API built at run time, or holding a glob curl expands, may route to any of those, a dot segment included, so it is refused on every repository
+// A curl write to the contents or git-data API of any repository but the factory's, its method curl's own (-X, else an upload's PUT, -I's HEAD, or POST for data -G does not turn into a query), its URL on GitHub's API read past any userinfo and a trailing dot, its path as gh api's endpoint is; a path on that API built at run time (or a run-time part right after the host, read as the path), or holding a glob curl expands, may route to any of those, a dot segment included, so it is refused on every repository, and a contents or git-data write under repositories/<id>/ is refused by its id
 function judgeCurl(args: Word[], factory: string): string | undefined {
   if (!factory) return
   const { flags, positionals } = parseFlags(args, CURL_TAKES)
@@ -1036,7 +1036,7 @@ function judgeCurl(args: Word[], factory: string): string | undefined {
     if (rest && !marked(rest)) continue
     const glob = globs && /[{}[\]]/.test(raw)
     if (marked(raw) || glob)
-      return `no-protected-push hook refuses this ${call}: its path on GitHub's API ${glob ? "holds a glob curl expands" : "is built at run time"}, so it may write a repository other than the factory's through the contents or git-data API, whose commits GitHub writes under the token account's email and signs with no key of the owner's. ${CONTENTS_FIX}`
+      return `no-protected-push hook refuses this ${call}: its path ${glob ? "on GitHub's API holds a glob curl expands" : "or port on GitHub's API is built at run time"}, so it may write a repository other than the factory's through the contents or git-data API, whose commits GitHub writes under the token account's email and signs with no key of the owner's. ${CONTENTS_FIX}`
     const { path } = routed(apiPath(raw))
     const byId = /^repositories\/[^/]+(?:\/(.*))?$/i.exec(path)
     const idApi = byId && unsignedApi(byId[1] ?? "", method)
