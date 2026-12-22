@@ -9,7 +9,7 @@ import { servedOf, type Took } from "./lease"
 // Where vLLM writes its module cache inside the container: /tmp is always writable there, and the HF_HOME mount is read-only.
 const HF_MODULES_CACHE_PATH = "/tmp/hf_modules_cache"
 
-// Where the container mounts the box's HF cache read-only, as HF_HOME, so the runner reads the tokenizer and the revision from the same cache.
+// Where the container mounts the box's HF cache read-only, as HF_HOME, so the runner reads the tokenizer from the same cache.
 const HF_HOME_CONTAINER = "/models/hf"
 
 // How long the first `docker pull` of the pinned image may take: a pull of gigabytes rides on no docker run's 120 s.
