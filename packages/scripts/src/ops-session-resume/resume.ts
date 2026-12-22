@@ -41,11 +41,17 @@ export const localBusyOn = async (
   return metricsBusy(await metrics(port ? `http://127.0.0.1:${port}` : undefined))
 }
 
+// Whether the model a session runs on is down for an eval night's lease (PG-4141): its pin names the peer's port and its process started before the lease did, since spawn.sh resumes a tunnel session on this machine's model while the lease stands; anything unknown reads up, so its line still goes.
 export const modelDownOn = async (
-  _pinText: string,
-  _startedAt: number | undefined,
-  _heldSince: () => Promise<number | null>,
-): Promise<boolean> => false
+  pinText: string,
+  startedAt: number | undefined,
+  heldSince: () => Promise<number | null>,
+): Promise<boolean> => {
+  const pin = readPin(pinText)
+  if (pin?.backend !== "local" || !pin.port || startedAt === undefined) return false
+  const since = await heldSince()
+  return since !== null && startedAt < since
+}
 
 // ops-session-resume: a session whose turn ended on a usage limit sits idle after its reset, since nothing wakes it (GLM's, and a claude.ai limit Claude Code does not continue itself). Each cycle this job reads the state files the session-state hook writes and queues one resume line for each session past its reset, in the ops outbox the relay sends with SendMessage (ADR 0010), so the line arrives from a session and never as keys typed into the pane.
 export const CYCLE_SECONDS = 60
@@ -349,6 +355,7 @@ export const rosterAgents = async (ops: string) => {
       kind?: unknown
       name?: unknown
       priority?: unknown
+      status?: unknown
       task?: unknown
       worker?: unknown
     }[]
@@ -362,6 +369,7 @@ export async function cycle(options: {
   live: () => Promise<Map<string, LiveSession>>
   // whether the local model serves the session and reads busy, so its quiet flag is held back
   localBusy?: (name: string) => Promise<boolean>
+  // whether the model that serves the session is down on purpose, so a failed turn's line would only fail again
   modelDown?: (session: LiveSession) => Promise<boolean>
   now?: Date
 }): Promise<{ result: string; resumed: number }> {
@@ -408,10 +416,15 @@ export async function cycle(options: {
         sent.add(key)
       else if (await queue(session.name, restartLine(session.startedAt!))) sent.add(key)
     }
+    const agents = (await rosterAgents(ops)) ?? []
     for (const record of all) {
       const session = sessions.get(record.sessionId)
       const step = session && failedStep(record, sent)
       if (!session || !step) continue
+      // held on purpose, by its row or its model's lease: nothing is recorded, so the stop is due again once the hold ends
+      const status = agents.find((entry) => entry?.name === session.name)?.status
+      if (status === "parked" || status === "paused" || (await options.modelDown?.(session)))
+        continue
       const thrash = thrashed(await transcriptTail(configDir, record.sessionId))
       if (step === "line") {
         if (await queue(session.name, failedLine(record.reason, thrash)))
@@ -426,7 +439,6 @@ export async function cycle(options: {
           told = true
       if (told) sent.add(failedKey(record, "alert"))
     }
-    const agents = (await rosterAgents(ops)) ?? []
     const dispatcher = dispatcherOf(agents, 1)
     const names = new Set([...sessions.values()].map((session) => session.name))
     const quiet = new Set<string>()
