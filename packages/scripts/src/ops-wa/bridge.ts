@@ -888,12 +888,16 @@ async function unpinStep(
       await note(io, `#i${p.ref} gave up on the unpin${off.code ? `, code ${off.code}` : ""}`)
       return undefined
     }
-    if (!off.failed) return io.now() - off.at >= PIN_OFF_MS ? undefined : p
+    if (!off.failed) {
+      if (io.now() - off.at < PIN_OFF_MS) return p
+      await note(io, `#i${p.ref} unpin stood a minute with no refusal`)
+      return undefined
+    }
   }
   const id = await io.pin?.(p.id, true)
   const next: Pin = { ...p, off: { at: io.now(), id, tries: (off?.tries ?? 0) + 1 } }
   await save(next)
-  await note(io, `#i${p.ref} unpinned`)
+  await note(io, `#i${p.ref} unpin sent`)
   return next
 }
 
@@ -914,7 +918,7 @@ async function pinOne(io: Io & Mode, pins: Pin[], next: Pin): Promise<Pin[]> {
     const sent = await io.pin?.(next.id)
     working.push({ ...next, sent })
     await writeOwn(pinsFile(io.dir), { pins: working })
-    await note(io, `#i${next.ref} pinned`)
+    await note(io, `#i${next.ref} pin sent`)
     return working
   } catch (error) {
     io.log(`ops-wa: #i${next.ref}'s pin: ${(error as Error).message}`)
@@ -925,7 +929,7 @@ async function pinOne(io: Io & Mode, pins: Pin[], next: Pin): Promise<Pin[]> {
 // A record still holds a pin: one with no unpin out, and one whose unpin WhatsApp refused.
 const isPinned = (p: Pin) => !p.off || p.off.failed === true
 
-// What a messages.update says of a pin's own two messages, of which WhatsApp sends nothing at all when it takes one: a refusal on the unpin marks it failed, for a later pass to send again, a refusal on the pin drops the record, since nothing is pinned, and a delivery of either is a receipt of it. Its code rides in messageStubParameters, and the key can carry a chat id of another form, so each is matched by its message id alone; any other id changes nothing.
+// What a messages.update says of a pin's own two messages, of which WhatsApp sends nothing at all when it takes one: a refusal on the unpin marks it failed, for a later pass to send again, a refusal on the pin drops the record, since nothing is pinned, and a delivery of either is a receipt of it. Its code rides in messageStubParameters, and the key can carry a chat id of another form, so each is matched by its message id alone; any other id changes nothing, and an update with no status says neither a refusal nor a receipt, so it changes nothing either.
 async function pinUpdates(io: Io & Mode, updates: Update[]) {
   const pins = await pinsOf(io.dir, io.now())
   if (pins.length === 0) return
@@ -938,7 +942,8 @@ async function pinUpdates(io: Io & Mode, updates: Update[]) {
     if (!p) continue
     // the update on the record's own unpin, or on the pin it carried
     const off = p.off?.id === id ? p.off : undefined
-    const status = update.status ?? 0
+    const status = update.status
+    if (status === undefined || status === null) continue
     const code = update.messageStubParameters?.[0]
     if (status === 0) {
       changed = true
