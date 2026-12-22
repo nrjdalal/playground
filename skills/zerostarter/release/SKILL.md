@@ -125,7 +125,7 @@ Done when `ship:rehearsal clear` printed `removed <scratch>`, or kept it as `is 
 
 ## 2. Open the ship PR
 
-Write the body to a file first. It opens with two or three plain sentences the owner reads first, then `## What ships`, one line per PR since the last tag (`gh release view --json tagName --jq .tagName` names it).
+Write the body to a file first. It opens with `## TL;DR` holding two or three plain sentences the owner reads first, since `no-release-comment` refuses a PR body on this repo that opens with anything else, then `## What ships`, one line per PR since the last tag (`gh release view --json tagName --jq .tagName` names it).
 
 ```bash
 gh pr create --base main --head canary \
