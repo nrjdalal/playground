@@ -423,6 +423,7 @@ async function inbound(io: Io & Mode, m: Incoming, me?: Sock["user"], late = fal
   const message = unwrap(m.message ?? {})
   const id = m.key.id
   const at = io.now()
+  // when he sent it, which can be well before ops-wa handles it, never after
   const sent = m.messageTimestamp ? Math.min(Number(m.messageTimestamp) * 1000, at) : at
   const owner = await readOwn<Wrote>(ownerFile(io.dir), {})
   // the owner's reaction on a pending alert handles it, so it stays with the owner (ADR 0034); any other reaction reaches the dispatcher as such
@@ -459,7 +460,7 @@ async function inbound(io: Io & Mode, m: Incoming, me?: Sock["user"], late = fal
     "ownerAt",
     late ? Math.max(owner.ownerAt ?? 0, sent) : at,
     jidOf(io.owner),
-    late ? before : said?.about ? undefined : at,
+    late ? before : said?.about ? undefined : sent,
     id ? { at: sent, id } : undefined,
   )
   const kept = !!text && !!id && (await keepMessage(io.dir, id, text, late ? sent : at, io.owner))
@@ -502,7 +503,11 @@ async function inbound(io: Io & Mode, m: Incoming, me?: Sock["user"], late = fal
     !late &&
     !(toCard && bare(reply!)) &&
     io.confirm &&
-    (await io.confirm(text ?? "", asked, { quoted: quoted ?? undefined, since: before ?? 0 }))
+    (await io.confirm(text ?? "", asked, {
+      quoted: quoted ?? undefined,
+      since: before ?? 0,
+      typed: m.messageTimestamp ? sent : undefined,
+    }))
   )
     return
   if (message.pollUpdateMessage && !late) return io.inbox && vote(io, io.inbox, m, me)
@@ -577,7 +582,7 @@ type Wrote = {
   ownerAt?: number
   typedAt?: number
 }
-// typed: the time typedAt takes, none for a reaction, an edit or a delete, which leave it
+// typed: when he typed the message, which typedAt takes, none for a reaction, an edit or a delete, which leave it
 async function wrote(
   path: string,
   key: "alertAt" | "ownerAt",

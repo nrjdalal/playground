@@ -29,9 +29,10 @@ import {
   socketPath,
 } from "../../../../../packages/scripts/src/ops-wa/server"
 import {
+  type Answered,
   applyOwnerSetting,
   CONFIRM_MS,
-  confirm,
+  confirm as confirmOf,
   guarded,
   holds,
   ownerResets,
@@ -98,6 +99,10 @@ const owned = (data = join(scratch, `data-${n++}`)) => {
   }
   return { advance: (ms: number) => (now += ms), data, dir, io, logged, run: cli(data), told }
 }
+
+// the owner's answer, typed a second after now unless the test says when
+const confirm = (io: SettingSetIo, text: string, reaction?: string, answered: Answered = {}) =>
+  confirmOf(io, text, reaction, { typed: io.now() + 1000, ...answered })
 
 describe("the kept record", () => {
   test("keeps a hash of each word of every owner text, in an owner-only file, never the text", async () => {
@@ -679,18 +684,21 @@ describe("ops-wa's bridge keeps a message and takes a confirm from the owner alo
       })
       w.attach(fake.sock)
       let n = 0
-      // the owner's text, plain or quoting a message by its id
-      const says = async (text: string, quoting?: string) => {
+      // the owner's text, plain or quoting a message by its id, typed a second after the last thing that happened, or at the time given and handled now, null for a message WhatsApp gave no time
+      const says = async (text: string, quoting?: string, typed?: number | null) => {
         const id = `own${++n}`
+        if (typed === undefined) o.advance(1000)
         fake.upsert([
-          quoting
-            ? {
-                ...fake.message(jid(OWNER), "", { id }),
-                message: { extendedTextMessage: { contextInfo: { stanzaId: quoting }, text } },
-              }
-            : fake.message(jid(OWNER), text, { id }),
+          {
+            ...fake.message(jid(OWNER), text, { id }),
+            ...(quoting && {
+              message: { extendedTextMessage: { contextInfo: { stanzaId: quoting }, text } },
+            }),
+            ...(typed !== undefined && { messageTimestamp: typed && Math.floor(typed / 1000) }),
+          },
         ])
         await w.idle()
+        return id
       }
       // the owner's reaction on a message by its id, or with no emoji, a reaction taken back
       const reacts = async (on: string, emoji: string) => {
@@ -716,7 +724,7 @@ describe("ops-wa's bridge keeps a message and takes a confirm from the owner alo
       const session = (body: string, extra = {}) => send.session(body, "reply", undefined, extra)
       const texts = () => fake.sent.map((s) => s.content.text)
       const last = () => `m${fake.sent.length}`
-      return { fake, last, pass, question, reacts, relayed, says, send, session, texts }
+      return { fake, last, pass, question, reacts, relayed, says, send, session, settings, texts }
     }
     const yesReached = (relayed: string[]) => relayed.some((line) => line.includes("reads: yes"))
 
@@ -1326,6 +1334,106 @@ describe("ops-wa's bridge keeps a message and takes a confirm from the owner alo
       await c.says("yes")
       expect(stored(o.data)).toEqual({})
       expect(c.texts().at(-1)).toStartWith("I can't tell if that was for this question")
+    })
+
+    describe("a plain yes or no typed before ops-wa's last line about the question went out (#4247)", () => {
+      const AGAIN = "I can't tell if that was for this question, so nothing ran: set wa.guestPolicy"
+
+      test.each(["yes", "no"])(
+        "a %s typed before the question and handled after it settles nothing and gets the question again, which a later yes settles",
+        async (word) => {
+          const o = owned()
+          const c = await chat(o)
+          const before = o.advance(5000)
+          await c.question()
+          await c.says(word, undefined, before)
+          expect(stored(o.data)).toEqual({})
+          expect(c.texts().at(-1)).toStartWith(AGAIN)
+          await c.says("yes")
+          expect(stored(o.data)["wa.guestPolicy"]).toBe("status only")
+        },
+      )
+
+      test("a second yes typed before the question came again settles nothing either", async () => {
+        const o = owned()
+        const c = await chat(o)
+        await c.question()
+        await c.send("shall I go ahead?", "reply")
+        await c.says("yes")
+        const again = c.fake.sent.length
+        expect(c.texts().at(-1)).toStartWith(AGAIN)
+        await c.says("yes", undefined, c.fake.sent.at(-1)!.at - 2000)
+        expect(stored(o.data)).toEqual({})
+        expect(c.fake.sent).toHaveLength(again + 1)
+        expect(c.texts().at(-1)).toStartWith(AGAIN)
+        await c.says("yes")
+        expect(stored(o.data)["wa.guestPolicy"]).toBe("status only")
+      })
+
+      test("one typed in the second the question went out settles nothing, since WhatsApp gives whole seconds", async () => {
+        const o = owned()
+        const c = await chat(o)
+        await c.question()
+        // the question's time moved to the start of a second, the one a yes in that second shows
+        const path = join(o.dir, "confirm.json")
+        const last = Math.ceil(c.fake.sent.at(-1)!.at / 1000) * 1000
+        await Bun.write(path, JSON.stringify({ ...(await Bun.file(path).json()), last }))
+        o.advance(2000)
+        await c.says("yes", undefined, last)
+        expect(stored(o.data)).toEqual({})
+        expect(c.texts().at(-1)).toStartWith(AGAIN)
+      })
+
+      test("one typed before the reply-yes line a 👍 got settles nothing", async () => {
+        const o = owned()
+        const c = await chat(o)
+        const asked = await c.question()
+        const between = o.advance(2000)
+        await c.reacts(asked, "👍")
+        await c.says("yes", undefined, between)
+        expect(stored(o.data)).toEqual({})
+        expect(c.texts().at(-1)).toStartWith(AGAIN)
+      })
+
+      test("one with no time of its own settles nothing, and one that quotes the question settles it whenever it was typed", async () => {
+        for (const typed of [null, START]) {
+          const o = owned()
+          const c = await chat(o)
+          const asked = await c.question()
+          await c.says("yes", undefined, null)
+          expect(stored(o.data)).toEqual({})
+          expect(c.texts().at(-1)).toStartWith(AGAIN)
+          await c.says("yes", asked, typed)
+          expect(stored(o.data)["wa.guestPolicy"]).toBe("status only")
+        }
+      })
+
+      test("the question on the owner's own message takes a later yes alone too", async () => {
+        const o = owned()
+        const c = await chat(o)
+        const own = await c.says("guest policy: status only")
+        const before = o.advance(1000)
+        await c.settings.set(own, "wa.guestPolicy", "status only")
+        await c.says("yes", undefined, before)
+        expect(stored(o.data)).toEqual({})
+        expect(c.texts().at(-1)).toBe(
+          "I can't tell if that was for this question, so nothing ran: set wa.guestPolicy to status only? Reply to this message with yes or no",
+        )
+        await c.says("yes")
+        expect(stored(o.data)["wa.guestPolicy"]).toBe("status only")
+      })
+
+      test("a line sent after the owner typed the message before the yes still counts, though ops-wa handled that message later", async () => {
+        const o = owned()
+        const c = await chat(o)
+        const typed = o.advance(5000)
+        await c.send("shall I go ahead?", "reply")
+        await c.says("one moment", undefined, typed)
+        await c.question()
+        await c.says("yes")
+        expect(stored(o.data)).toEqual({})
+        expect(c.texts().at(-1)).toStartWith(AGAIN)
+      })
     })
 
     test("a yes from the second number or a stranger sets nothing, and the proposal still waits for the owner's", async () => {
