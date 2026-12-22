@@ -173,6 +173,7 @@ describe("a Bash call's direct write to an agent-facing doc waits for writing-fo
     ["tee", "printf x | tee docs/playground/end-of-day.md"],
     ["cp", "cp /tmp/x skills/playground/end-of-day/SKILL.md"],
     ["mv", "mv /tmp/x .agents/dashboard/stack.md"],
+    ["mv onto a path-scoped rule", "mv /tmp/x .claude/rules/dashboard.md"],
     ["an in-place sed", "sed -i '' 's/a/b/' AGENTS.md"],
     ["an inline interpreter script", `python3 -c "open('AGENTS.md', 'w').write('x')"`],
     [

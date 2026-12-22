@@ -8896,7 +8896,7 @@ async function scoped(path, env) {
   const zerostarter = /^skills\/zerostarter\/([^/]+)\//.exec(rel)?.[1];
   if (zerostarter)
     return !await vendored(repo, zerostarter);
-  return rel.startsWith("skills/") || /^extensions\/[^/]+\/(skills|rules)\//.test(rel) || rel.startsWith(".agents/dashboard/") || rel.startsWith("docs/") || /^\.agents\/[^/]+\.md$/.test(rel) || ["AGENTS.md", "CLAUDE.md", "scripts/README.md", "scripts/hooks/README.md"].includes(rel);
+  return rel.startsWith("skills/") || /^extensions\/[^/]+\/(skills|rules)\//.test(rel) || rel.startsWith(".agents/dashboard/") || rel.startsWith(".claude/rules/") || rel.startsWith("docs/") || /^\.agents\/[^/]+\.md$/.test(rel) || ["AGENTS.md", "CLAUDE.md", "scripts/README.md", "scripts/hooks/README.md"].includes(rel);
 }
 var plugins = async (env, cwd) => {
   const read = async (file) => {

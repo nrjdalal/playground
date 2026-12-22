@@ -1,4 +1,4 @@
-import { afterAll, describe, expect, test } from "bun:test"
+import { afterAll, describe, expect, spyOn, test } from "bun:test"
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
@@ -88,6 +88,23 @@ describe("a restart after a login expires", () => {
     ])
   })
 
+  // spawn.sh's line shows nowhere else once its step passes, so a Restart once changed a session's model unseen (#4222)
+  test("a session that came back on another model has spawn.sh's line in the API's log, and any other writes none", async () => {
+    const said =
+      "spawn.sh: dispatcher resumes on claude-opus-5-6, since models.claude no longer lists claude-opus-4-5, the model its resume record names"
+    const warn = spyOn(console, "warn").mockImplementation(() => {})
+    try {
+      for (const stderr of ["the pane opened\n", `the pane opened\n${said}\n`]) {
+        const { run } = spawn({ code: 0 }, { code: 0, stderr })
+        const done = await restartSession(SESSION, { data: scratch, live: true, root: "/p", run })
+        expect(done).toEqual({ status: "restarted" })
+      }
+      expect(warn.mock.calls).toEqual([[`restart: ${said}`]])
+    } finally {
+      warn.mockRestore()
+    }
+  })
+
   test("with no account it resumes on this Mac's own login, naming no --account", () => {
     expect(restartArgv("/p", SESSION)[1]).toEqual([
       "/p/scripts/spawn.sh",
@@ -162,8 +179,8 @@ describe("a restart after a login expires", () => {
     // a codex pin runs on the model its own config names, so it takes neither
     expect(resumeFlags("r6-worker", { data })).toEqual({})
     expect(resumeFlags("r7-worker", { data })).toEqual({})
-    // a model models.claude no longer lists adds nothing, since spawn.sh would refuse the resume after the close, and the session comes back on models.default
-    expect(resumeFlags("r8-worker", { data })).toEqual({ effort: "low" })
+    // a model models.claude no longer lists is passed on, since spawn.sh's resume puts the session on models.default itself
+    expect(resumeFlags("r8-worker", { data })).toEqual({ effort: "low", model: "claude-opus-4-5" })
   })
 
   test("a restart's resume names the model and the effort its record names (#4102)", async () => {

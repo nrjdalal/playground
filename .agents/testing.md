@@ -71,6 +71,15 @@ No workflow commits the merged times, since a change reaches `canary` only throu
 Pre-commit runs the tests that read every tracked file, since a commit anywhere can break them: `trace-count` runs the trace ratchet's test, `text-tests` runs the two tests that scan the tracked tree's text (`TREE_TEXT_TESTS` in `tests/lefthook.test.ts`, which holds both in that one job), and `no-raw-delete` runs `tests/no-raw-delete.test.ts`,
 each on every commit but one of images and fonts alone.
 
+### Time a perf change
+
+Two reads of the same measure read differently on a loaded machine, so one before and one after run can say anything.
+Time the work before and after in turns, call by call, over one fixed list of calls, so a swing in load falls on both sides alike.
+Check that each call gives the same result on both sides, since a call that returns something else did different work and its time compares nothing.
+Note load5 (`uptime`'s middle figure) beside the times, and label each figure measured.
+When load5 moved much between the two sides, run it again once it is quiet.
+The guard-cost measure once read 4.214 ms and 0.519 ms across two runs with no code change, an 8x range that said nothing about the change.
+
 ## The clock-ahead pass
 
 Beside the shards, GitHub runs the suite once more as `Suite (<n>, clock ahead)` jobs with every test's clock 30 days on, so a test that takes its clock from two sources (a fixed `NOW` passed to one call while another defaults to `Date.now()`) goes red on its own PR, not on the day the real clock reaches it.
@@ -181,6 +190,8 @@ A fixture that stands for a large file is a small real file, never a sparse one 
 The one exception is a test of an apparent-size cap, such as the nightly clean's: its sparse fixture stays inside the test's own sandbox, since the apparent size it reads is the point of the test.
 Edit a bash script only once every live run of it has ended, since bash reads a script a block at a time as it runs, so an edit made mid-run can change what that run does next.
 A dry-run mode fakes only the writes and reads real state, since a faked read hides real gaps (measured on 10 Dec: one extension's `--dry`, faking a PR as merged, hid a missing second reminder round and wrong `--tidy-only` deletes).
+A time-relative `test.each` row builds its timestamps inside its test, as the row runs, never as the file loads: make the table a list of functions (a `() =>` per row, as `tests/scripts/spawn-row-readings.test.ts` does), so each row stamps its own `now` when it runs,
+since a table fixed at the top of the file locks every stamp to the load, and a loaded machine can reach the row over 30 s later and read a stale sample.
 
 ## End-to-end tests
 

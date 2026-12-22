@@ -152,6 +152,10 @@ const sendable = (server: { container: unknown; port: unknown }) =>
   MODEL_NAME.test(server.container) &&
   PORTS.some((port) => port === server.port)
 
+// Pure: whether a server is one playground model record kept, started by hand: a blank container on a port from PORTS, which the keep beat reads but never stops.
+const byHand = (server: { container: unknown; port: unknown }) =>
+  server.container === "" && PORTS.some((port) => port === server.port)
+
 // The fixed commands, each built from names MODEL_NAME passed, a port from PORTS and numbers.
 const commands = {
   health: (port: number) =>
@@ -356,6 +360,51 @@ export async function useModel(name: string, deps: ModelDeps): Promise<Result> {
   }
 }
 
+// playground model record: a server started by hand on this machine, kept as its row so a local start takes its port and the local gate its maxSessions; its container is left blank, so the keep beat and a swap skip it and never stop it.
+export async function recordServer(
+  name: string,
+  port: number,
+  maxSessions: number,
+  { data, machine, now }: { data: string; machine: string; now: () => Date },
+): Promise<Result> {
+  if (!MODEL_NAME.test(name))
+    return refuse(`${name || "''"} is not a model name, so nothing changed`)
+  if (!PORTS.some((each) => each === port))
+    return refuse(`${port} is no model server's port: it takes ${PORTS.join(" or ")}`)
+  if (!Number.isInteger(maxSessions) || maxSessions < 1)
+    return refuse(`--max-sessions takes a whole number over 0, so nothing changed`)
+  const state = await machineState(data, machine)
+  const taken = Object.entries(state.servers ?? {}).find(
+    ([model, server]) => model !== name && server?.port === port,
+  )
+  if (taken)
+    return refuse(
+      `${statePath(data)} names ${taken[0]} on ${machine}'s port ${port}, so nothing changed`,
+    )
+  const own = state.servers?.[name]
+  if (own && own.container)
+    return refuse(
+      `${name} on ${machine} is a container playground model use started, so nothing changed: stop it and remove its row in ${statePath(data)} first`,
+    )
+  const at = now().toISOString()
+  const server: ModelServer = {
+    busyAt: at,
+    container: "",
+    maxSessions,
+    port,
+    share: 0,
+    startedAt: at,
+  }
+  await writeMachineState(data, machine, {
+    ...state,
+    servers: { ...state.servers, [name]: server },
+  })
+  return {
+    code: 0,
+    line: `${name} on ${machine} at 127.0.0.1:${port}, up to ${maxSessions} sessions, is recorded in ${statePath(data)}`,
+  }
+}
+
 // The paths a start adds, each in the machine record of the machine it is on; a failed write is said and the start goes on.
 const recordPaths = async (
   { data, machine, record, say }: ModelDeps,
@@ -395,7 +444,7 @@ const recordPaths = async (
     )
 }
 
-// The keep beat, once per machine: each server's /metrics snapshot and speed are kept for the local gate; a server other than the kept model's with no request for idleMinutes is stopped by its own name, a busy read, or a silent one while its container runs, stamping busyAt, then the kept model is started when it is not serving and no other model asked for is left there; an entry no start would give is skipped, never asked for, and named to ops once. Null when it did nothing new, else the one line for ops; a refusal or skip the last beat already said stays quiet. With a swap's hold set it does nothing.
+// The keep beat, once per machine: each server's /metrics snapshot and speed are kept for the local gate; a recorded row is read and never stopped, asked for or started again, even when it bears the kept model's name; a server other than the kept model's with no request for idleMinutes is stopped by its own name, a busy read, or a silent one while its container runs, stamping busyAt, then the kept model is started when it is not serving and no other model asked for is left there; an entry no start would give is skipped, never asked for, and named to ops once. Null when it did nothing new, else the one line for ops; a refusal or skip the last beat already said stays quiet. With a swap's hold set it does nothing.
 export async function keepUp(deps: ModelDeps): Promise<string | null> {
   const { config, data, now } = deps
   const machine = deps.machine.name
@@ -407,7 +456,7 @@ export async function keepUp(deps: ModelDeps): Promise<string | null> {
   // an entry whose name or port no start gives is never sent to a shell nor counted as asked for; ops hears of each once
   const skipped: Record<string, string> = {}
   for (const [model, server] of Object.entries(servers))
-    if (!sendable(server))
+    if (!sendable(server) && !byHand(server))
       skipped[model] =
         `the state file's entry for ${model} on ${machine} (container ${server.container}, port ${server.port}) is not one playground model use starts, so the keep beat skips it: fix or remove it in ${statePath(data)}`
   for (const [model, server] of Object.entries(servers)) {
@@ -420,7 +469,7 @@ export async function keepUp(deps: ModelDeps): Promise<string | null> {
       ? { ...kept, metrics: snapshot, speed: speedOf(server.metrics, snapshot) }
       : kept
     servers[model] = read
-    if (model === config.keep || config.idleMinutes === 0) continue
+    if (byHand(server) || model === config.keep || config.idleMinutes === 0) continue
     const busy = busyOf(text)
     // a /metrics that does not read is no idle time while the container runs, as a swap's drain reads it, since it can be a server too busy to answer
     if (
@@ -453,8 +502,11 @@ export async function keepUp(deps: ModelDeps): Promise<string | null> {
       : []),
   ]
   // another model still serving here was asked for and is busy, so the kept one waits for its idle stop
-  const asked = Object.keys(servers).some((model) => model !== config.keep && !skipped[model])
-  if (config.keep && (servers[config.keep] || !asked)) {
+  const asked = Object.entries(servers).some(
+    ([model, server]) => model !== config.keep && !skipped[model] && !byHand(server),
+  )
+  const keptRow = servers[config.keep]
+  if (config.keep && !(keptRow && byHand(keptRow)) && (keptRow || !asked)) {
     const kept = await useModel(config.keep, deps)
     const { refused, ...after } = await machineState(data, machine)
     if (kept.code === 0) {

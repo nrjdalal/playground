@@ -2318,6 +2318,7 @@ describe("cleanWorktree: each worktree a closed session used, removed with its c
     ])
     expect(carried).toEqual([
       {
+        lead: "builder",
         path: before,
         pr: target.pr,
         reason: "k3m9px-tester ended",
@@ -2327,10 +2328,37 @@ describe("cleanWorktree: each worktree a closed session used, removed with its c
     ])
     expect(existsSync(before)).toBe(true)
     spent["k3m9px-tester"] = 0
-    expect(await drainCarried(carried, deps)).toEqual([`removed ${before}`])
+    expect(await drainCarried(carried, deps)).toEqual([
+      { text: `Cleanup an earlier end carried: removed ${before}`, to: "builder" },
+    ])
     expect(charged).toEqual([clone, before].map((p) => `k3m9px-tester ${p}`))
     expect(existsSync(before)).toBe(false)
     expect(await drainCarried(carried, deps)).toEqual([])
+  })
+
+  // #4101: a scratchpad past the cap goes on a later beat, whose line alone holds the command that brings it back
+  test("a scratchpad the cap carries tells the ended session's own lead its restore command, however often it is carried, and an item with no lead tells ops", async () => {
+    const { main, projects, target } = cloned()
+    const pad = join(main, "..", "scratchpad-k3m9px-worker")
+    mkdirSync(pad)
+    const worker: Target = { ...target, kind: "worker", lead: "planner", name: "k3m9px-worker" }
+    const { deps } = fakes(main, [], undefined, { leftovers: () => [pad] })
+    const spent: Record<string, number> = { "k3m9px-worker": 3 }
+    const { carried } = capped(deps, spent)
+    const back = "playground rm --restore 20261102T120000Z-k3m9px-worker/1"
+    deps.rmOwn = async () => ({ ok: true, out: `Moved to the trash (2 files); ${back} brings it` })
+    const waits = `kept ${pad}: carried to the next auto-end beat, since k3m9px-worker has made its moves for this minute`
+    expect(await cleanupLive(projects, async () => deps)(worker)).toContain(waits)
+    const [first] = carried.filter((item) => item.path === pad)
+    const text = (line: string) => `Cleanup an earlier end carried: ${line}`
+    expect(await drainCarried([first!], deps)).toEqual([{ text: text(waits), to: "planner" }])
+    const again = carried.at(-1)!
+    expect(again).toEqual(first!)
+    spent["k3m9px-worker"] = 0
+    const gone = text(`removed ${pad} (${back} brings it back)`)
+    expect(await drainCarried([again], deps)).toEqual([{ text: gone, to: "planner" }])
+    const { lead: _, ...old } = first!
+    expect(await drainCarried([old], deps)).toEqual([{ text: gone, to: "ops" }])
   })
 
   test("a leftover a live process holds is kept with its pid in the lead's line and never moved, while the rest go (#2407)", async () => {
@@ -2350,6 +2378,22 @@ describe("cleanWorktree: each worktree a closed session used, removed with its c
       `removed ${free}`,
     ])
     expect(charged).toEqual([`k3m9px-worker ${free}`])
+  })
+
+  test("a moved leftover's line names the one command that brings it back", async () => {
+    const { main, projects, target } = cloned()
+    const worker: Target = { ...target, kind: "worker", name: "k3m9px-worker" }
+    const pad = join(main, "..", "scratchpad-k3m9px-worker")
+    const { deps } = fakes(main, [], undefined, { leftovers: () => [pad] })
+    capped(deps)
+    const back = "playground rm --restore 20261102T120000Z-k3m9px-worker/1"
+    deps.rmOwn = async () => ({
+      ok: true,
+      out: `Moved to the trash as 20261102T120000Z-k3m9px-worker/1 (3 files); ${back} brings it back`,
+    })
+    expect(await cleanupLive(projects, async () => deps)(worker)).toEqual([
+      `removed ${pad} (${back} brings it back)`,
+    ])
   })
 
   test("a leftover safe-delete refuses, a temp folder past 2 GB, is kept with its refusal in the lead's line while the rest go (#2407)", async () => {

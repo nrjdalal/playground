@@ -99,7 +99,7 @@ export const MARKER = ".safe-delete-scratch"
 
 export const LIMITS = { bytes: 2 * 1024 ** 3, files: 5000, perMinute: 3 }
 
-export const PURGE = { days: 7, minFree: 50e9 }
+export const PURGE = { days: 7, minFree: 50e9, padDays: 1 }
 
 // The cap's window, which a burst's recent moves read and a told mark outlives by at most: past it no try can meet the key again, since the key is a stamp that never recurs.
 const CAP_WINDOW_MS = 60_000
@@ -267,6 +267,10 @@ const whyHolds = (path: string, roots: Roots): string | null => {
 // The data folder's two session folders, scratch/<name>/ and scratchpad/<name>/, which every scratch rule below reads as one pair.
 const SCRATCH_DIRS = ["scratch", "scratchpad"] as const
 type ScratchDir = (typeof SCRATCH_DIRS)[number]
+
+// Whether path is a session's whole folder, directly in the data folder's scratchpad/.
+const isPad = (path: string, data: string): boolean =>
+  real(dirname(path)) === real(join(data, "scratchpad"))
 
 // The memory folder spawn.sh picks for each kind of session that runs with memory on (ADR 0022).
 const MEMORY_FOLDERS: Partial<Record<RosterKind, string>> = {
@@ -896,7 +900,7 @@ export function listTrash(trash: string): TrashEntry[] {
     .filter((entry) => existsSync(join(trash, entry.id)))
 }
 
-// Moves a trash item back to the path it came from, refusing a protected path (but for an item its carve-out let through, back into that carve-out's folder, and a --stray item back to its own place in the main checkout while its folder is real), one anything stands at, and one whose folder is gone.
+// Moves a trash item back to the path it came from, refusing a protected path (but for an item its carve-out let through, back into that carve-out's folder, and a --stray item back to its own place in the main checkout while its folder is real), one anything stands at but the empty real folder spawn.sh makes in scratchpad/ for a resumed session, and one whose folder is gone.
 export function restore(
   id: string,
   roots: Roots,
@@ -954,9 +958,15 @@ export function restore(
     entry.stray,
   )
   if (carve && "refused" in carve) return carve
-  if (lstat(entry.path)) return refused(`${entry.path} already exists; move it aside first`)
+  const stands = lstat(entry.path)
+  const emptyPad =
+    stands?.isDirectory() &&
+    isPad(entry.path, dataOf(roots)) &&
+    readdirSync(entry.path).length === 0
+  if (stands && !emptyPad) return refused(`${entry.path} already exists; move it aside first`)
   if (!existsSync(dirname(entry.path)))
     return refused(`${dirname(entry.path)}, the folder ${id} came from, is gone`)
+  // a rename replaces an empty folder and fails on one a file has since landed in
   renameSync(join(slot, items[0]!), entry.path)
   rmdirSync(slot)
   return { path: entry.path }
@@ -1577,13 +1587,14 @@ export function removeStale(
   return removed
 }
 
-// The one recursive delete of the trash: each batch over 7 days old, then the oldest while free space is under 50 GB; deleting the trash is cheap, so no load holds either, and a batch whose real path is not a folder directly in the trash root is skipped.
+// The one recursive delete of the trash: each batch over 7 days old, then the oldest while free space is under 50 GB, but a batch holding a session's scratchpad folder in its first day or with a time that does not read, which held names when space is still short; deleting the trash is cheap, so no load holds either, and a batch whose real path is not a folder directly in the trash root is skipped.
 // A batch the delete cannot finish, a file in it flagged immutable, stays for the next pass, and stuck names it with its error code on the first pass that meets it alone, by a mark in .purge-stuck that goes with the batch.
 export function purgeTrash(
   trash: string,
   io: { free: () => number; now: Date },
-): { removed: string[]; skipped: string[]; stuck: string[] } {
+): { held: string[]; removed: string[]; skipped: string[]; stuck: string[] } {
   const root = real(trash)
+  const held: string[] = []
   const removed: string[] = []
   const skipped: string[] = []
   const stuck: string[] = []
@@ -1613,7 +1624,15 @@ export function purgeTrash(
   for (const batch of batches(root))
     if (stampMs(BATCH.exec(batch)![1]!) < cutoff) remove(batch)
     else young.push(batch)
-  while (young.length && io.free() < PURGE.minFree) remove(young.shift()!)
+  const padCutoff = io.now.getTime() - PURGE.padDays * 86_400_000
+  for (const batch of young) {
+    if (io.free() >= PURGE.minFree) break
+    const pastDay = stampMs(BATCH.exec(batch)![1]!) < padCutoff
+    const pad = manifestOf(root, batch).some((entry) => isPad(entry.path, dirname(resolve(trash))))
+    if (!pastDay && pad) held.push(batch)
+    else remove(batch)
+  }
+  const short = held.length > 0 && io.free() < PURGE.minFree
   for (const mark of entriesOf(marks))
     if (!lstat(join(root, mark.name)))
       try {
@@ -1641,7 +1660,7 @@ export function purgeTrash(
       }
     }
   }
-  return { removed, skipped, stuck }
+  return { held: short ? held : [], removed, skipped, stuck }
 }
 
 // The wait between two item strips, so the strip's deletions never run back to back.
