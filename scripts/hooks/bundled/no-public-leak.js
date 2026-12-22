@@ -6372,8 +6372,8 @@ var JOBS = {
     schedule: { every: 60 }
   }),
   "ops-ext-sync": terminal("ops-ext-sync", bunJob("ops-ext-sync"), {
-    description: "Syncs each extension with its private repository at 02:30, pushed only after a clean secrets scan.",
-    schedule: { every: 86400 }
+    description: "Syncs each extension with its private repository, pushed only after a clean secrets scan, then on each peer: within 5 minutes of a change, and at 02:30.",
+    schedule: { every: 300 }
   }),
   "ops-flow": launchd("ops-flow", {
     description: "Tells the leads when a session holds a run slot over 15 minutes, or a model slot over 120.",
@@ -6386,6 +6386,10 @@ var JOBS = {
   "ops-keep-awake": terminal("ops-keep-awake", `${bunJob("ops-keep-awake")} --data {data}`, {
     description: "Keeps an idle Mac from sleeping, so the ops jobs and the WhatsApp link run on, with caffeinate as its one child; macOS alone.",
     enabled: true,
+    schedule: { always: true }
+  }),
+  "ops-mac-tunnel": terminal("ops-mac-tunnel", `${bunJob("ops-mac-tunnel")} --data {data}`, {
+    description: "Holds a reverse ssh tunnel that brings the Dashboard's web and API to another machine's loopback, loopback at both ends.",
     schedule: { always: true }
   }),
   "ops-machine": terminal("ops-machine", `${bunJob("ops-machine")} --data {data}`, {
@@ -6568,12 +6572,13 @@ var harnessSettings = defineSettings({
 var id = string2().regex(/^[a-z0-9][a-z0-9.-]*$/, "a model id, such as claude-opus-5-5");
 var modelSettings = defineSettings({
   "models.checker": {
-    default: "claude-opus-5-5",
+    default: "claude-opus-5-6",
     description: "The Claude model a reviewer or a tester runs on, and the one --model it takes, since its verdict gates a merge.",
     schema: id
   },
   "models.claude": {
     default: [
+      "claude-opus-5-6",
       "claude-opus-5-5",
       "claude-fable-5-2",
       "claude-fable-5-1",
@@ -6584,7 +6589,7 @@ var modelSettings = defineSettings({
     schema: array(id).min(1)
   },
   "models.default": {
-    default: "claude-opus-5-5",
+    default: "claude-opus-5-6",
     description: "The Claude model a session runs on when its start names no --model.",
     schema: id
   },
@@ -6613,7 +6618,7 @@ var liveSettings = defineSettings({
   }
 });
 // packages/settings/src/local-models.ts
-var folder = string2().regex(/^[a-z0-9][a-z0-9.-]*$/, "a model folder under ~/models, such as ornith-1.5-35b-a3b-nvfp4");
+var folder = string2().regex(/^[a-z0-9][a-z0-9.-]*$/, "a model folder under ~/models, such as qwen4-35b-a3b-nvfp4-redhat");
 var figures = strictObject({
   cap: number2().gt(0).max(0.95),
   kvKiBPerToken: number2().positive(),
@@ -6677,6 +6682,12 @@ var localModelSettings = defineSettings({
         kvKiBPerToken: 12.77,
         overheadGiB: 6.65,
         weightsGiB: 21.86
+      },
+      "qwen4-35b-a3b-nvfp4-redhat": {
+        cap: 0.7,
+        kvKiBPerToken: 15.9,
+        overheadGiB: 26.2,
+        weightsGiB: 22.68
       }
     },
     description: "Each model folder's sizing figures: cap (its measured working share), weightsGiB, overheadGiB and kvKiBPerToken; a model with no row here is refused.",
@@ -6717,6 +6728,7 @@ var pathsSettings = defineSettings({
 // packages/settings/src/pr-board.ts
 var repo2 = string2().regex(/^[A-Za-z0-9-]+\/[A-Za-z0-9._-]+$/, "a repo as owner/name");
 var pr = string2().regex(/^[A-Za-z0-9-]+\/[A-Za-z0-9._-]+#\d+$/, "a PR as owner/name#number");
+var repoOrPr = string2().regex(/^[A-Za-z0-9-]+\/[A-Za-z0-9._-]+(#\d+)?$/, "a repo as owner/name, or a PR as owner/name#number");
 var prBoardSettings = defineSettings({
   "prBoard.card": {
     default: "",
@@ -6733,6 +6745,11 @@ var prBoardSettings = defineSettings({
     description: "PRs the board lists under later with \uD83D\uDCA4, as owner/name#number, out of the ready line and the ETA lines.",
     schema: array(pr)
   },
+  "prBoard.manual": {
+    default: [],
+    description: "Repos as owner/name whose merges wait on the owner's word, tagged (manual) on the board while every other repo reads (agentic), and single PRs as owner/name#number marked (manual) in an agentic repo; a listed draft whose gates all pass shows as ready.",
+    schema: array(repoOrPr)
+  },
   "prBoard.never": {
     default: [],
     description: "PRs the board lists under do not merge with \uD83D\uDEAB, as owner/name#number, out of the ready line and the ETA lines.",
@@ -6747,6 +6764,19 @@ var prBoardSettings = defineSettings({
     default: [],
     description: "The repos the board lists first, in this order, with every author's open PR, whose rows wait on a review and a tester and whose merges and ships the notes name; the gh account's own PRs in other repos follow.",
     schema: array(repo2)
+  }
+});
+// packages/settings/src/reviewers.ts
+var reviewerSettings = defineSettings({
+  "github.reviewerRepos": {
+    default: [],
+    description: "Repos of other owners, as owner/name, on which a login in github.reviewers counts as it does on every repo the gh account owns. A guard key, set by the owner alone.",
+    schema: array(string2().regex(/^[A-Za-z0-9-]+\/[A-Za-z0-9._-]+$/, "a repo as owner/name"))
+  },
+  "github.reviewers": {
+    default: [],
+    description: "GitHub logins, besides the gh account's own, whose verdict headers count on every repo the gh account owns and the repos in github.reviewerRepos, where a reviewer's or tester's start posts as one. A guard key, set by the owner alone.",
+    schema: array(string2().regex(/^[A-Za-z0-9-]+$/, "a GitHub login"))
   }
 });
 // packages/settings/src/rules.ts

@@ -11,7 +11,7 @@ export async function sessionCookie(userId: string): Promise<{ name: string; val
   return { name: ctx.authCookies.sessionToken.name, value }
 }
 
-// Signs the browser in as one user with no password or provider: a session made on the server and its signed cookie set as better-auth sets it. Only routes that have already proved the request comes from this machine call it (the agent route, onboarding).
+// Signs the browser in as one user with no password or provider: a session made on the server and its signed cookie set as better-auth sets it. Only routes that have proved who asks call it: the agent route and onboarding, that the request comes from this machine, and the tunnel's route, that it holds the one-time link.
 export async function signInAs(c: Context, userId: string): Promise<void> {
   const ctx = await auth.$context
   const { value: signed } = await sessionCookie(userId)

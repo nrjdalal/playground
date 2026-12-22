@@ -6190,8 +6190,8 @@ var JOBS = {
     schedule: { every: 60 }
   }),
   "ops-ext-sync": terminal("ops-ext-sync", bunJob("ops-ext-sync"), {
-    description: "Syncs each extension with its private repository at 02:30, pushed only after a clean secrets scan.",
-    schedule: { every: 86400 }
+    description: "Syncs each extension with its private repository, pushed only after a clean secrets scan, then on each peer: within 5 minutes of a change, and at 02:30.",
+    schedule: { every: 300 }
   }),
   "ops-flow": launchd("ops-flow", {
     description: "Tells the leads when a session holds a run slot over 15 minutes, or a model slot over 120.",
@@ -6204,6 +6204,10 @@ var JOBS = {
   "ops-keep-awake": terminal("ops-keep-awake", `${bunJob("ops-keep-awake")} --data {data}`, {
     description: "Keeps an idle Mac from sleeping, so the ops jobs and the WhatsApp link run on, with caffeinate as its one child; macOS alone.",
     enabled: true,
+    schedule: { always: true }
+  }),
+  "ops-mac-tunnel": terminal("ops-mac-tunnel", `${bunJob("ops-mac-tunnel")} --data {data}`, {
+    description: "Holds a reverse ssh tunnel that brings the Dashboard's web and API to another machine's loopback, loopback at both ends.",
     schedule: { always: true }
   }),
   "ops-machine": terminal("ops-machine", `${bunJob("ops-machine")} --data {data}`, {
@@ -10968,7 +10972,10 @@ if (false) {}
 // scripts/hooks/no-extensions-write.ts
 var shown = (word) => (word.raw ?? word.value).replaceAll(UNKNOWN, () => "$\u2026").replaceAll(READ, () => "$\u2026");
 var WHY_ROOT = "every guard reads its list and policy.json from there, so a session's write would change what a guard allows.";
-var ROUTE = `${WHY_ROOT} A guard's list or setting changes only by the owner typing the playground command as a ! command in the dispatcher's terminal window, which runs without hooks: tell your lead, and the dispatcher hands the owner the command. A session writes nothing there by hand.`;
+var ROUTE = `${WHY_ROOT} A guard's setting changes through playground settings set or reset <key> --propose, where ops-wa asks the owner on WhatsApp and writes on their yes. A key ops-wa refuses to propose, a masked one included, goes to the owner as an Inbox guard decision (playground ask new), whose Approve sets or resets it. A guard's list changes only by the owner typing the playground command as a ! command in the dispatcher's terminal window, which runs without hooks: tell your lead, and the dispatcher hands the owner the command. A session writes nothing there by hand.`;
+var OWNER_RUNS = new Set(["init", "sync"]);
+var OWNER_RUN = "a step ops-wa runs once the owner says yes";
+var OWNER_RUN_ROUTE = `${WHY_ROOT} Ask for it with playground owner-run ext-init or ext-sync, and --on <peer> for another machine: ops-wa asks the owner on WhatsApp, runs it on their yes and tells them the result. A session runs neither itself and hands the owner no command to type.`;
 var PRIVACY_KEYS = new Set(["factory.archiveRepo", "owner.names"]);
 var PRIVACY = "at your login's scope, which Privacy on the Dashboard's Settings page saves";
 var PRIVACY_ROUTE = "every guard reads policy.json from there, so a session's write would change what a guard allows: tell your lead, and the dispatcher asks the owner to save it in Privacy on the Dashboard's Settings page. A session writes nothing there by hand.";
@@ -10977,7 +10984,7 @@ var HOOK_ROUTE = "a hook learns a remover's target only when it runs, so no read
 var hookRemoval = (file, what) => `${file} written with ${what}, ${HOOK_TEXT}`;
 var LINE_TEXT = "which the hook reads as the hook's own text";
 var LINE_ROUTE = "a line that writes a hook file has every text on it read as the hook's, since text can reach a hook by many paths. Run the hook's write as a call of its own, apart from the command that holds that text.";
-var refuse = (what) => `no-extensions-write hook refuses ${what}: ${what.endsWith(PRIVACY) ? PRIVACY_ROUTE : what.endsWith(HOOK_TEXT) ? HOOK_ROUTE : what.endsWith(LINE_TEXT) ? LINE_ROUTE : ROUTE}`;
+var refuse = (what) => `no-extensions-write hook refuses ${what}: ${what.endsWith(PRIVACY) ? PRIVACY_ROUTE : what.endsWith(OWNER_RUN) ? OWNER_RUN_ROUTE : what.endsWith(HOOK_TEXT) ? HOOK_ROUTE : what.endsWith(LINE_TEXT) ? LINE_ROUTE : ROUTE}`;
 var refuseUnwritten = (what) => `no-extensions-write hook refuses ${what}: ${WHY_ROOT} If this command writes nothing, report it to your lead as a false positive.`;
 var refuseNearEval = (program) => (what) => `no-extensions-write hook refuses ${what}: ${WHY_ROOT} Code ${program} -e runs from this folder may write there by a relative path; run ${program} -e from a worktree, with absolute paths built from process.env.HOME.`;
 var EVALUATES_ROOT = "text the shell runs as code (a glob qualifier, a parameter flag, a zsh =(\u2026) or a prompt expansion) that names the guarded folder; run its commands as calls of their own, with no expansion that evaluates";
@@ -11694,6 +11701,8 @@ var GUARD_KEYS = new Set([
   "factory.deployDomains",
   "factory.publicRepo",
   "github.pollMinutes",
+  "github.reviewerRepos",
+  "github.reviewers",
   "glm.readOnlyLoad5",
   "live.branch",
   "owner.names",
@@ -13014,7 +13023,7 @@ function cliWrite(words, tuning) {
       positional.push(word);
   }
   const ownerMsg = options.length === 1 && options[0] === "--from-owner-msg" && !!ownerId && positional.length === 2;
-  const proposal = options.length === 1 && options[0] === "--propose" && positional.length === 2;
+  const proposal = options.length === 1 && options[0] === "--propose" && positional.length === (verb === "set" ? 2 : 1);
   if (command === "settings") {
     if (verb === "import-jobs")
       return dry ? undefined : `playground settings import-jobs, which writes each listed job's jobs.<name>, ${BY_APPROVE}`;
@@ -13025,7 +13034,7 @@ function cliWrite(words, tuning) {
       return `playground settings ${verb} with a word it cannot read`;
     if (verb === "set" && ownerMsg)
       return;
-    if (verb === "set" && proposal)
+    if (proposal)
       return;
     const job = key.startsWith(JOB_PREFIX);
     if (!GUARD_KEYS.has(key) && !job)
@@ -13040,7 +13049,7 @@ function cliWrite(words, tuning) {
   if (verb === "put")
     return unread || positional[1] === "list" ? "playground ext put of a list, or with a word it cannot read, which may render into a guard's list" : undefined;
   if (EXT_WRITES.has(verb) && !(dry && EXT_DRY.has(verb)))
-    return `playground ext ${verb}, which changes what the guards' lists and policy.json render from`;
+    return `playground ext ${verb}, which changes what the guards' lists and policy.json render from${OWNER_RUNS.has(verb) ? `, ${OWNER_RUN}` : ""}`;
 }
 var texts = (word) => {
   const v = word.value;

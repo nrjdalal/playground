@@ -2710,10 +2710,7 @@ describe("a playground CLI call that changes what a guard reads is refused, nami
     ],
     ["ext import --from-tree", "playground ext import --from-tree extensions/core/lists"],
     ["ext import of a folder", "playground ext import /tmp/scopes"],
-    ["ext sync", "playground ext sync"],
-    ["ext sync of one scope", "playground ext sync login"],
     ["ext add", "playground ext add acme --yes"],
-    ["ext init", "playground ext init --yes"],
     ["ext remove", "playground ext remove acme"],
     ["ext link", "playground ext link acme '*'"],
     ["ext unlink", "playground ext unlink acme acme-org"],
@@ -2798,7 +2795,54 @@ describe("a playground CLI call that changes what a guard reads is refused, nami
       "playground settings set wa.replyPolicy x extra --propose",
     ],
     ["settings set proposed with no value", "playground settings set wa.replyPolicy --propose"],
-    ["settings reset proposed", "playground settings reset wa.replyPolicy --propose"],
+    [
+      "settings reset proposed with a reason, which writes",
+      "playground settings reset wa.replyPolicy --propose --reason x",
+    ],
+    [
+      "settings reset proposed with a scope",
+      "playground settings reset wa.replyPolicy --propose --scope acme",
+    ],
+    [
+      "settings reset proposed with a by",
+      "playground settings reset wa.replyPolicy --propose --by owner",
+    ],
+    [
+      "settings reset proposed with the owner's message flag",
+      "playground settings reset wa.replyPolicy --propose --from-owner-msg own1",
+    ],
+    [
+      "settings reset proposed with a dry run",
+      "playground settings reset wa.replyPolicy --propose --dry-run",
+    ],
+    [
+      "settings reset proposed twice over",
+      "playground settings reset wa.replyPolicy --propose --propose",
+    ],
+    [
+      "settings reset proposed with a second word",
+      "playground settings reset wa.replyPolicy x --propose",
+    ],
+    [
+      "settings reset proposed with a word the hook cannot read",
+      'playground settings reset wa.replyPolicy --propose "$MORE"',
+    ],
+    [
+      "settings reset of a key the hook cannot read, proposed",
+      'playground settings reset "$KEY" --propose',
+    ],
+    [
+      "settings reset with the propose flag in a quoted word",
+      `playground settings reset wa.replyPolicy "--propose --reason x"`,
+    ],
+    [
+      "settings reset with the propose flag as the reason",
+      "playground settings reset wa.replyPolicy --reason --propose",
+    ],
+    [
+      "settings reset chained after a proposed one",
+      "playground settings reset wa.replyPolicy --propose && playground settings reset wa.owner --reason x",
+    ],
     [
       "settings set with the propose flag in a quoted word",
       `playground settings set wa.replyPolicy x "--propose --reason x"`,
@@ -2843,6 +2887,61 @@ describe("a playground CLI call that changes what a guard reads is refused, nami
       expect(reason).not.toContain("terminal window")
     },
   )
+
+  test.each([
+    ["ext init", "playground ext init"],
+    ["ext init with --yes", "playground ext init --yes"],
+    ["ext sync", "playground ext sync"],
+    ["ext sync of one scope", "playground ext sync login"],
+    ["ext init over ssh", "ssh you@10.0.0.2 playground ext init"],
+    ["ext sync over ssh", "ssh you@10.0.0.2 'playground ext sync login'"],
+    [
+      "ext sync over ssh behind env's PATH, as ops-wa runs it",
+      `ssh you@10.0.0.2 env 'PATH="$HOME/.bun/bin:$PATH"' playground ext sync login`,
+    ],
+    [
+      "ext init chained after its owner-run",
+      "playground owner-run ext-init && playground ext init",
+    ],
+  ])(
+    "%s stays refused, and names playground owner-run in place of a line to type",
+    async (_, command) => {
+      const reason = await bash(command)
+      expect(reason).toContain("Ask for it with playground owner-run ext-init or ext-sync")
+      expect(reason).not.toContain("! command")
+    },
+  )
+
+  test.each(["dispatcher", "lead", "worker"])("the %s role frees neither", async (role) => {
+    for (const command of ["playground ext init", "playground ext sync"])
+      expect(
+        await check(JSON.stringify({ cwd: HOME, tool_input: { command }, tool_name: "Bash" }), {
+          ...ENV,
+          PLAYGROUND_ROLE: role,
+        }),
+      ).toContain("Ask for it with playground owner-run")
+  })
+
+  test.each([
+    "playground settings set wa.replyPolicy x --reason x",
+    "playground settings reset wa.replyPolicy --reason x",
+    "playground settings reset jobs.opsFlow --reason x",
+  ])("%s names the proposal, the Inbox guard decision and a list's ! route", async (command) => {
+    const reason = await bash(command)
+    expect(reason).toContain(
+      "A guard's setting changes through playground settings set or reset <key> --propose",
+    )
+    expect(reason).toContain(
+      "A key ops-wa refuses to propose, a masked one included, goes to the owner as an Inbox guard decision (playground ask new), whose Approve sets or resets it.",
+    )
+    expect(reason).toContain("A guard's list changes only by the owner typing")
+  })
+
+  test("another ext write keeps the ! route, since owner-run holds no step for it", async () => {
+    const reason = await bash("playground ext add acme --yes")
+    expect(reason).toContain("! command")
+    expect(reason).not.toContain("owner-run")
+  })
 
   test("a Privacy key at an org's scope, which Privacy does not save, keeps the ! route", async () => {
     const reason = await bash("playground settings set --scope acme owner.names '[]' --reason x")
@@ -2957,7 +3056,22 @@ describe("a playground CLI call that no guard reads runs", () => {
       "settings set of a guard key proposed to the owner, the flag before the value",
       "playground settings set wa.guestPolicy --propose 'status only'",
     ],
+    [
+      "settings reset of a guard key proposed to the owner, which only asks ops-wa",
+      "playground settings reset wa.replyPolicy --propose",
+    ],
+    [
+      "settings reset of a job proposed to the owner, the flag before the key",
+      "playground settings reset --propose jobs.opsFlow",
+    ],
     ["settings import-jobs --dry-run", "playground settings import-jobs /tmp/jobs.json --dry-run"],
+    ["owner-run of ext init here, which only asks ops-wa", "playground owner-run ext-init"],
+    ["owner-run of ext init on a peer", "playground owner-run ext-init --on spark-b"],
+    ["owner-run of ext sync here, then on a peer", "playground owner-run ext-sync --on spark-b"],
+    [
+      "owner-run through a checkout's cli.ts",
+      `bun ${CLI_DIR}/cli.ts owner-run ext-sync --on spark-b`,
+    ],
     ["rules", "playground rules voice"],
     ["uninstall without --purge", "playground uninstall"],
     ["status", "playground status"],
@@ -3064,6 +3178,16 @@ describe("the gated keys are every key the guards read", () => {
     expect(await read("scripts/spawn.sh")).toContain("setting_text paths.codeRoot")
     expect(GUARD_KEYS.has("paths.codeRoot")).toBe(true)
   })
+
+  test.each(["github.reviewerRepos", "github.reviewers"])(
+    "%s, which decides who passes the merge gate, is gated",
+    async (key) => {
+      expect(GUARD_KEYS.has(key)).toBe(true)
+      expect(await bash(`playground settings set ${key} '["acme-checker"]' --reason r`)).toContain(
+        "no-extensions-write hook refuses",
+      )
+    },
+  )
 
   test("yard.logReaders, the bots this Mac answers a read of the dispatcher's log for, is gated (#2032)", async () => {
     expect(GUARD_KEYS.has("yard.logReaders")).toBe(true)

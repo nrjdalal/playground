@@ -402,7 +402,11 @@ export function canaryTree({
 }: {
   base: string
   root: string
-  run: (argv: string[], cwd: string, stdin?: Uint8Array) => { exitCode: number; stdout: Uint8Array }
+  run: (
+    argv: string[],
+    cwd: string,
+    stdin?: Uint8Array,
+  ) => { exitCode: number | null; stdout: Uint8Array }
   sha: string
 }): string {
   const dir = join(base, sha)

@@ -12,7 +12,7 @@ import { homedir, tmpdir } from "node:os"
 import { join } from "node:path"
 
 import type { LockStore } from "../../../../../packages/redis/src/index"
-import { codeGate } from "../../../../../packages/scripts/src/pr-merge/gates"
+import { checkChangesOf, codeGate } from "../../../../../packages/scripts/src/pr-merge/gates"
 import { FREEZE_LAPSE_MS } from "../../../../../packages/scripts/src/pr-merge/held"
 import {
   gateCodeOf,
@@ -1296,7 +1296,11 @@ describe("the body gate's token grep at the head", () => {
     inRepo("-c", "user.name=t", "-c", "user.email=t@example.test", "commit", "-q", "-m", "a")
     const git: Run = async (args) => {
       const proc = Bun.spawnSync(["git", "-C", repo, ...args])
-      return { code: proc.exitCode, stderr: proc.stderr.toString(), stdout: proc.stdout.toString() }
+      return {
+        code: proc.exitCode ?? 1,
+        stderr: proc.stderr.toString(),
+        stdout: proc.stdout.toString(),
+      }
     }
     expect(await unfoundTokens(git, "HEAD", ["CLOCK_EXEMPT", "SUITE_LINE"])).toEqual(["SUITE_LINE"])
     expect(await unfoundTokens(git, "HEAD", [])).toEqual([])
@@ -1309,7 +1313,11 @@ describe("the body gate's token grep at the head", () => {
     const root = join(import.meta.dir, "..", "..", "..", "..", "..")
     const git: Run = async (args) => {
       const proc = Bun.spawnSync(["git", "-C", root, ...args])
-      return { code: proc.exitCode, stderr: proc.stderr.toString(), stdout: proc.stdout.toString() }
+      return {
+        code: proc.exitCode ?? 1,
+        stderr: proc.stderr.toString(),
+        stdout: proc.stdout.toString(),
+      }
     }
     expect(await unfoundTokens(git, "HEAD", ["CLOCK_EXEMPT", "SKILLS_LINE", "SUITE_LINE"])).toEqual(
       ["SKILLS_LINE", "SUITE_LINE"],
@@ -1331,7 +1339,11 @@ describe("the code gate's diff, in a real scratch checkout", () => {
   afterAll(() => rmSync(repo, { force: true, recursive: true }))
   const git: Run = async (args) => {
     const proc = Bun.spawnSync(["git", "-C", repo, ...args])
-    return { code: proc.exitCode, stderr: proc.stderr.toString(), stdout: proc.stdout.toString() }
+    return {
+      code: proc.exitCode ?? 1,
+      stderr: proc.stderr.toString(),
+      stdout: proc.stdout.toString(),
+    }
   }
   const at = (...args: string[]) =>
     Bun.spawnSync(["git", "-C", repo, "-c", "user.name=t", "-c", "user.email=t@t", ...args])
@@ -1424,5 +1436,12 @@ describe("the code gate's way on (#3086)", () => {
     mkdirSync(join(scratch, "train-on", "ops", "merge-train"), { recursive: true })
     writeFileSync(join(scratch, "train-on", "ops", "merge-train", "no-ready"), "")
     expect(mergeOnReadyRuns({ PLAYGROUND_DATA_DIR: join(scratch, "train-on") })).toBe(false)
+  })
+})
+
+describe("the reviewer logins' file", () => {
+  test("it is gate code, since it decides whose verdict counts", () => {
+    const path = "packages/settings/src/reviewers.ts"
+    expect(checkChangesOf([path], [])).toEqual([path])
   })
 })
