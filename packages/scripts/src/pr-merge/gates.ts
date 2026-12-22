@@ -6,6 +6,7 @@ import { trustedAuthor } from "@packages/settings"
 import { newUserFiles } from "../new-user-gate/paths"
 import { bodyRefusal } from "./body"
 import type { Lost } from "./lost"
+import { type Preview, previewGate } from "./preview"
 import { type Reviewed, reviewedRefusal } from "./reviewed"
 
 export { atHead, verdictOf, verdictsOf } from "@packages/config/verdicts"
@@ -37,6 +38,8 @@ export const REQUIRED_WORKFLOWS: Record<string, string> = {
 }
 
 export type PrFacts = {
+  // Each path of the diff canary does not have, a renamed file's new one included, from the files read; left out in a test, which reads none.
+  added?: string[]
   // How many commits canary has that the head lacks: 0 is up to date, NaN when gh's answer did not read as a count.
   aheadBy: number
   // Who opened the PR (its GitHub login).
@@ -73,6 +76,8 @@ export type PrFacts = {
   removed?: string[]
   // Each renamed file's old path to its new one, from the same files read; the checks gate counts a 5/5 naming the new path as naming the old.
   renamed?: Record<string, string>
+  // What the preview gate reads of the Inbox card the body names (previewOf); left out where the body names none or no file is visible.
+  preview?: Preview
   // The pr template's own placeholders, read at the head, which the body gate refuses in the body's prose; left out in a test, which skips that check.
   placeholders?: string[]
   // The review threads (reviewedOf), which the threads gate reads; left out in a test, which skips that gate.
@@ -376,6 +381,7 @@ function newUserGate(facts: PrFacts): Gate | null {
 
 // The files the gates are read from: a checkout whose copy differs from canary's tip would judge a PR by other gates than the train, which runs from a worktree reset to origin/canary.
 export const GATE_CODE = [
+  "api/hono/src/lib/dashboard/approved-words.ts",
   "packages/config/src/verdicts.ts",
   "packages/scripts/src/new-user-gate/paths.ts",
   "packages/scripts/src/pr-merge",
@@ -503,6 +509,8 @@ export function gatesOf(facts: PrFacts, { gitGuardian, outsideAuthor }: GateOpti
   if (checks) gates.push(checks)
   const tester = testerGate(facts)
   if (tester) gates.push(tester)
+  const preview = previewGate(facts, verdictsAt(facts).get("tester"))
+  if (preview) gates.push(preview)
   const newUser = newUserGate(facts)
   if (newUser) gates.push(newUser)
   return gates
