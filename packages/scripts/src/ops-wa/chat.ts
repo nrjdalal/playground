@@ -72,9 +72,12 @@ const shapeOf = (line: ChatLine): ChatLine => {
   return hidden(kept) as ChatLine
 }
 
+// The record's text, empty while it is missing.
+const readText = (path: string) => readFile(path, "utf8").catch(() => "")
+
 // Each line that parses as one record line; a torn or foreign one is skipped, so it never hides the rest.
-const linesOf = async (path: string): Promise<ChatLine[]> =>
-  (await readFile(path, "utf8").catch(() => "")).split("\n").flatMap((text) => {
+const linesOf = async (path: string, read = readText): Promise<ChatLine[]> =>
+  (await read(path)).split("\n").flatMap((text) => {
     try {
       const line = JSON.parse(text) as ChatLine
       return typeof line?.at === "string" && !Number.isNaN(Date.parse(line.at)) ? [line] : []
@@ -99,10 +102,15 @@ export function writeChat(dir: string, line: ChatLine, now = Date.now()): Promis
   return write
 }
 
-// The record's lines after since and inside the last 24 hours, oldest first, so no word shows past its day while the file waits for its next write; it parses the file and nothing else.
-export async function readChat(dir: string, since: string, now = Date.now()): Promise<ChatLine[]> {
+// The record's lines after since and inside the last 24 hours, oldest first, so no word shows past its day while the file waits for its next write; it parses the file and nothing else. A caller's read (the dashboard's checked open) takes the file's place, its refusal thrown on.
+export async function readChat(
+  dir: string,
+  since: string,
+  now = Date.now(),
+  read = readText,
+): Promise<ChatLine[]> {
   const after = Math.max(Date.parse(since), now - CHAT_KEEP_MS)
-  return (await linesOf(chatFile(dir)))
+  return (await linesOf(chatFile(dir), read))
     .filter((line) => Date.parse(line.at) > after)
     .toSorted((a, b) => Date.parse(a.at) - Date.parse(b.at))
 }
