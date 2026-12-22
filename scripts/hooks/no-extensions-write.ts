@@ -107,6 +107,11 @@ const WHY_ROOT =
 
 const ROUTE = `${WHY_ROOT} A guard's list or setting changes only by the owner typing the playground command as a ! command in the dispatcher's terminal window, which runs without hooks: tell your lead, and the dispatcher hands the owner the command. A session writes nothing there by hand.`
 
+// The ext verbs ops-wa runs on the owner's yes to playground owner-run (packages/scripts/src/ops-wa/owner-run.ts), so a refusal of one names that ask as its route
+const OWNER_RUNS = new Set(["init", "sync"])
+const OWNER_RUN = "a step ops-wa runs once the owner says yes"
+const OWNER_RUN_ROUTE = `${WHY_ROOT} Ask for it with playground owner-run ext-init or ext-sync, and --on <peer> for another machine: ops-wa asks the owner on WhatsApp, runs it on their yes and tells them the result. A session runs neither itself and hands the owner no command to type.`
+
 // The guard keys Privacy on the Dashboard's Settings page saves at your login's scope, so a write there names that page as its route.
 const PRIVACY_KEYS = new Set(["factory.archiveRepo", "owner.names"])
 const PRIVACY = "at your login's scope, which Privacy on the Dashboard's Settings page saves"
@@ -124,7 +129,7 @@ const LINE_ROUTE =
   "a line that writes a hook file has every text on it read as the hook's, since text can reach a hook by many paths. Run the hook's write as a call of its own, apart from the command that holds that text."
 
 const refuse = (what: string) =>
-  `no-extensions-write hook refuses ${what}: ${what.endsWith(PRIVACY) ? PRIVACY_ROUTE : what.endsWith(HOOK_TEXT) ? HOOK_ROUTE : what.endsWith(LINE_TEXT) ? LINE_ROUTE : ROUTE}`
+  `no-extensions-write hook refuses ${what}: ${what.endsWith(PRIVACY) ? PRIVACY_ROUTE : what.endsWith(OWNER_RUN) ? OWNER_RUN_ROUTE : what.endsWith(HOOK_TEXT) ? HOOK_ROUTE : what.endsWith(LINE_TEXT) ? LINE_ROUTE : ROUTE}`
 
 // A refusal that likely names no write (`unwritten`), which the reader most often reaches by reading text as a path, so it routes to the lead as a likely false positive
 const refuseUnwritten = (what: string) =>
@@ -2606,7 +2611,7 @@ function cliWrite(words: Word[], tuning: Tuning): string | undefined {
       ? "playground ext put of a list, or with a word it cannot read, which may render into a guard's list"
       : undefined
   if (EXT_WRITES.has(verb) && !(dry && EXT_DRY.has(verb)))
-    return `playground ext ${verb}, which changes what the guards' lists and policy.json render from`
+    return `playground ext ${verb}, which changes what the guards' lists and policy.json render from${OWNER_RUNS.has(verb) ? `, ${OWNER_RUN}` : ""}`
 }
 
 // The texts a word may name a path by: the word, the value after an =, and the rest after a one-letter option (-o<path>, -C<dir>).

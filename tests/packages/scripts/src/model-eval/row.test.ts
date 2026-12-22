@@ -83,4 +83,42 @@ describe("engineOf", () => {
     })
     expect(engine.chatTemplate).toStartWith("sha256:")
   })
+
+  test("a container started with --revision records the revision the server runs, not refs/main", async () => {
+    const files: Record<string, string> = {
+      "/host/hf/hub/models--org--m/refs/main": "aaaa\n",
+    }
+    const engine = await engineOf(
+      {
+        Args: ["serve", "org/m", "--revision", "bbbb", "--port", "8000"],
+        Config: { Env: ["HF_HOME=/models/hf"], Image: "vllm/vllm-openai:v0.35.0" },
+        Image: "sha256:img",
+        Mounts: [{ Destination: "/models/hf", Source: "/host/hf" }],
+        Name: "/local-vllm",
+      },
+      [],
+      "0.35.0",
+      async (path) => files[path] ?? null,
+    )
+    expect(engine.revision).toBe("bbbb")
+  })
+
+  test("a container with no --revision still records refs/main", async () => {
+    const files: Record<string, string> = {
+      "/host/hf/hub/models--org--m/refs/main": "aaaa\n",
+    }
+    const engine = await engineOf(
+      {
+        Args: ["serve", "org/m", "--port", "8000"],
+        Config: { Env: ["HF_HOME=/models/hf"], Image: "vllm/vllm-openai:v0.35.0" },
+        Image: "sha256:img",
+        Mounts: [{ Destination: "/models/hf", Source: "/host/hf" }],
+        Name: "/local-vllm",
+      },
+      [],
+      "0.35.0",
+      async (path) => files[path] ?? null,
+    )
+    expect(engine.revision).toBe("aaaa")
+  })
 })

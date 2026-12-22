@@ -80,3 +80,8 @@ A key a guard reads, such as a policy line or a job, asks you on WhatsApp first,
 
 A session that needs a guarded setting changed asks you "set <key> to <value>? Reply yes or no", with the whole value, and your `yes` within 10 minutes sets it as your own act ([ADR 0041](../../.agents/adr/0041-a-sessions-proposed-setting-is-set-by-the-owners-yes.md)).
 Reply to the question itself or to its "not set" line, or send a plain `yes` while it is the last message you got (the "not set" line a reaction on it gets counts as part of it); when something else came after your last typed message, a plain `yes` goes to the dispatcher instead and the question still waits. `no`, any other typed message from you, or 10 minutes passing clears it and leaves the key as it was. Only one question waits at a time, and a masked key, such as a phone number, comes to you as an Inbox card instead, since the question would show its last 4 alone.
+
+## Commands a session asks to run
+
+A session may not run `playground ext init` or `playground ext sync` itself, so it asks you: "run ext sync on <this machine>, then on <peer>? it syncs your settings on both with your private repo. Reply yes or no" ([ADR 0048](../../.agents/adr/0048-the-owners-yes-runs-a-listed-step.md)).
+Your `yes` within 10 minutes runs it once, by the same rules as a proposed setting, and one line tells you how it ended on each machine. No other command can be asked for this way.

@@ -222,12 +222,12 @@ describe("syncPeers", () => {
     }
     const noRoot = stub(ROOT)
     expect(await sync(ONE, noRoot.run)).toEqual([
-      `peer spark-b: no extensions root (${ROOT}), so every guard there would refuse a call once the clone moves: run playground ext init there first, clone left as it is`,
+      `peer spark-b: no extensions root (${ROOT}), so every guard there would refuse a call once the clone moves: run playground owner-run ext-init --on spark-b first, clone left as it is`,
     ])
     expect(noRoot.calls).toHaveLength(3)
     const noPolicy = stub(POLICY)
     expect(await sync(ONE, noPolicy.run)).toEqual([
-      `peer spark-b: the extensions root holds no policy.json (${POLICY}), so every guard there would refuse a call once the clone moves: run playground ext init there first, clone left as it is`,
+      `peer spark-b: the extensions root holds no policy.json (${POLICY}), so every guard there would refuse a call once the clone moves: run playground owner-run ext-init --on spark-b first, clone left as it is`,
     ])
     expect(noPolicy.calls).toHaveLength(4)
     for (const { calls } of [noRoot, noPolicy]) {
