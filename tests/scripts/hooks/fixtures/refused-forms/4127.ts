@@ -60,7 +60,7 @@ export const groups: Group[] = [
       ],
       [
         "a tested regex whose body is a removal of the home",
-        `node -e 'const f = () => /^.*; rm -r $HOME;/.test("a"); console.log([f].join())'`,
+        `node -e 'const f = () => /^.*; rm $HOME;/.test("a"); console.log([f].join())'`,
       ],
       [
         "a tested regex in a substitution",
@@ -78,51 +78,51 @@ export const groups: Group[] = [
       ["a remover written to an unread path", `echo 'rm -r ${NEVER_MADE}' > "$S/a.sh"`],
       [
         "a removal the regex scan reads as a regex: a division after a line comment ending in a comma, in a program that joins",
-        'bun -e \'[1].join(); let a = 4 //,\n / (() => { for (const p of [ "../../../../.." ]) require("fs").rmSync( p , { recursive: true }) })(); /.test(1)/\'',
+        'bun -e \'[1].join(); let a = 4 //,\n / (() => { for (const p of [ "../../../../../.no-such-folder*/x" ]) require("fs").rmSync( p , { recursive: true }) })(); /.test(1)/\'',
       ],
       [
         "a removal the regex scan reads as a regex: the same with no join",
-        'bun -e \'let a = 4 //,\n / (() => { for (const p of [ "../../../../.." ]) require("fs").rmSync( p , { recursive: true }) })(); /.test(1)/\'',
+        'bun -e \'let a = 4 //,\n / (() => { for (const p of [ "../../../../../.no-such-folder*/x" ]) require("fs").rmSync( p , { recursive: true }) })(); /.test(1)/\'',
       ],
       [
         "a removal the regex scan reads as a regex: a member named return after a block comment",
-        'bun -e \'const o = { return: 4 }; o./*x*/return / (() => { for (const p of [ "../../../../.." ]) require("fs").rmSync( p , { recursive: true }) })(); /.test(1)/\'',
+        'bun -e \'const o = { return: 4 }; o./*x*/return / (() => { for (const p of [ "../../../../../.no-such-folder*/x" ]) require("fs").rmSync( p , { recursive: true }) })(); /.test(1)/\'',
       ],
       [
         "a removal the regex scan reads as a regex: a non-null ! after a block comment",
-        'bun -e \'let x = 4; x/**/! / (() => { for (const p of [ "../../../../.." ]) require("fs").rmSync( p , { recursive: true }) })(); /.test(1)/\'',
+        'bun -e \'let x = 4; x/**/! / (() => { for (const p of [ "../../../../../.no-such-folder*/x" ]) require("fs").rmSync( p , { recursive: true }) })(); /.test(1)/\'',
       ],
       [
         "a removal the regex scan reads as a regex: a non-null ! after a non-ASCII name",
-        'bun -e \'let é = 4; é! / (() => { for (const p of [ "../../../../.." ]) require("fs").rmSync( p , { recursive: true }) })(); /.test(1)/\'',
+        'bun -e \'let é = 4; é! / (() => { for (const p of [ "../../../../../.no-such-folder*/x" ]) require("fs").rmSync( p , { recursive: true }) })(); /.test(1)/\'',
       ],
       [
         "a removal the regex scan reads as a regex: a non-ASCII name ending in a keyword",
-        'bun -e \'let éin = 4; éin / (() => { for (const p of [ "../../../../.." ]) require("fs").rmSync( p , { recursive: true }) })(); /.test(1)/\'',
+        'bun -e \'let éin = 4; éin / (() => { for (const p of [ "../../../../../.no-such-folder*/x" ]) require("fs").rmSync( p , { recursive: true }) })(); /.test(1)/\'',
       ],
       [
         "a removal the regex scan reads as a regex: a const spelled in a line comment",
-        'bun -e \'let x = 4; x //; const r =\n / (() => { for (const p of [ "../../../../.." ]) require("fs").rmSync( p , { recursive: true }) })() /\n 2\'',
+        'bun -e \'let x = 4; x //; const r =\n / (() => { for (const p of [ "../../../../../.no-such-folder*/x" ]) require("fs").rmSync( p , { recursive: true }) })() /\n 2\'',
       ],
       [
         "a removal the regex scan reads as a regex: a cast to void",
-        'bun -e \'let a = 4; a as void / (() => { for (const p of [ "../../../../.." ]) require("fs").rmSync( p , { recursive: true }) })(); /.test(1)/\'',
+        'bun -e \'let a = 4; a as void / (() => { for (const p of [ "../../../../../.no-such-folder*/x" ]) require("fs").rmSync( p , { recursive: true }) })(); /.test(1)/\'',
       ],
       [
         "a removal the regex scan reads as a regex: a non-null ! after a kept regex",
-        'bun -e \'/~/! / (() => { for (const p of [ "../../../../.." ]) require("fs").rmSync( p , { recursive: true }) })(); /.test(1)/\'',
+        'bun -e \'/~/! / (() => { for (const p of [ "../../../../../.no-such-folder*/x" ]) require("fs").rmSync( p , { recursive: true }) })(); /.test(1)/\'',
       ],
       [
         "a removal the regex scan reads as a regex: JSX text",
-        'bun -e \'const f = () => <a>, / {(() => { for (const p of [ "../../../../.." ]) require("fs").rmSync( p , { recursive: true }) })()} /.test( </a>; f()\'',
+        'bun -e \'const f = () => <a>, / {(() => { for (const p of [ "../../../../../.no-such-folder*/x" ]) require("fs").rmSync( p , { recursive: true }) })()} /.test( </a>; f()\'',
       ],
       [
         "a removal the regex scan reads as a regex: a nested template's text",
-        'bun -e \'`${`=/`}`; (() => { for (const p of [ "../../../../.." ]) require("fs").rmSync( p , { recursive: true }) })(); `/.test(`; "`"; // "\'',
+        'bun -e \'`${`=/`}`; (() => { for (const p of [ "../../../../../.no-such-folder*/x" ]) require("fs").rmSync( p , { recursive: true }) })(); `/.test(`; "`"; // "\'',
       ],
       [
         "a removal the regex scan reads as a regex: a division of node's variable named await",
-        'node -e \'globalThis.await = 4; await //,\n / (() => { for (const p of [ "../../../../.." ]) require("fs").rmSync( p , { recursive: true }) })(); /.test(1)/\'',
+        'node -e \'globalThis.await = 4; await //,\n / (() => { for (const p of [ "../../../../../.no-such-folder*/x" ]) require("fs").rmSync( p , { recursive: true }) })(); /.test(1)/\'',
       ],
     ],
   },
