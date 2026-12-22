@@ -2,8 +2,8 @@
 const { default: shape } = await import(process.env.LOCAL_APP!)
 const server = Bun.serve(shape)
 const api = `http://127.0.0.1:${server.port}`
-const tunnel = "https://spark.playground.localhost"
-const local = "http://127.0.0.1:3000"
+const tunnel = "http://spark.playground.localhost:13000"
+const local = process.env.HONO_TRUSTED_ORIGINS!
 
 const post = (path: string, headers: Record<string, string>, body?: BodyInit) =>
   fetch(`${api}${path}`, { body, headers, method: "POST", redirect: "manual" })
@@ -12,6 +12,18 @@ const cookieOf = (response: Response) =>
     .getSetCookie()
     .map((c) => c.split(";")[0]!)
     .join("; ")
+// each cookie a response sets, by its name and its attributes A to Z, its value and lifetime left out
+const setBy = (response: Response) =>
+  response.headers
+    .getSetCookie()
+    .map((c) => {
+      const [pair, ...attributes] = c.split("; ")
+      return [
+        pair!.split("=")[0],
+        ...attributes.filter((each) => !each.startsWith("Max-Age")).sort(),
+      ].join("; ")
+    })
+    .sort()
 const write = async (origin: string, cookie?: string) =>
   (
     await post(
@@ -20,30 +32,122 @@ const write = async (origin: string, cookie?: string) =>
       JSON.stringify({ ids: ["i1"] }),
     )
   ).status
+// the web's server render reads the session at the API's own address, with the browser's cookies and no Origin
+const session = (cookie: string) =>
+  fetch(`${api}/api/auth/get-session`, {
+    headers: { cookie, host: new URL(process.env.HONO_APP_URL!).host },
+  })
+const signedIn = async (cookie: string) =>
+  ((await (await session(cookie)).json()) as { user?: { id: string } } | null)?.user?.id ?? null
+const socket = (origin: string, cookie: string) =>
+  new Promise<string>((done) => {
+    const ws = new WebSocket(`${api.replace("http", "ws")}/api/v1/ws`, {
+      headers: { cookie, origin },
+    } as unknown as string[])
+    ws.onopen = () => (done("open"), ws.close())
+    ws.onerror = () => done("refused")
+    ws.onclose = () => done("refused")
+  })
+const signOut = (origin: string, cookie: string) =>
+  post("/api/auth/sign-out", { "content-type": "application/json", cookie, origin }, "{}")
+const tokens = (response: Response) => setBy(response).filter((c) => c.includes("session_token"))
+
+// the allow-origin a browser's read and its preflight get
+const allowed = async (origin: string) => [
+  (await fetch(`${api}/api/health`, { headers: { origin } })).headers.get(
+    "access-control-allow-origin",
+  ),
+  (
+    await fetch(`${api}/api/v1/ws`, {
+      headers: { "access-control-request-method": "POST", origin },
+      method: "OPTIONS",
+    })
+  ).headers.get("access-control-allow-origin"),
+]
 
 const out: Record<string, unknown> = {}
-const agent = await post("/api/agents/sign-in-as", { origin: local })
-out.agent = agent.status
+out.allowed = await allowed(tunnel)
+out.agent = (await post("/api/agents/sign-in-as", { origin: local })).status
 
 if (process.env.PLAYGROUND_TUNNEL_HOST) {
   const { mintLink } = await import("@/lib/tunnel-link")
   const { dataDir } = await import("@/lib/sessions/paths")
+  out.agentFar = (await post("/api/agents/sign-in-as", { origin: tunnel })).status
   out.passwordless = (await post("/api/v1/onboard/sign-in", { origin: local })).status
-  const link = (token: string) =>
-    post("/api/v1/tunnel/sign-in", { origin: tunnel }, new URLSearchParams({ token }))
+  out.passwordlessFar = (await post("/api/v1/onboard/sign-in", { origin: tunnel })).status
+  // a tunnel cookie of no worth picks the tunnel's own auth, which offers no other way in
+  const forged = "tunnel.session_token=made-up.signature"
+  out.otherWaysIn = await Promise.all(
+    [
+      ["/api/auth/sign-in/email", { email: "owner@example.com", password: "made-up-password" }],
+      [
+        "/api/auth/sign-up/email",
+        { email: "owner@example.com", name: "A", password: "made-up-password" },
+      ],
+      ["/api/auth/sign-in/social", { provider: "github" }],
+    ].map(async ([path, body]) => {
+      const response = await post(
+        path as string,
+        { "content-type": "application/json", cookie: forged, origin: tunnel },
+        JSON.stringify(body),
+      )
+      return response.ok || response.headers.getSetCookie().length > 0
+    }),
+  )
+  const link = (token: string, origin = tunnel) =>
+    post("/api/v1/tunnel/sign-in", { origin }, new URLSearchParams({ token }))
   out.noLink = (await link("")).status
   const token = mintLink(dataDir())
   const signed = await link(token)
   out.link = signed.status
   out.linkAgain = (await link(token)).status
+  out.cookies = setBy(signed)
   const cookie = cookieOf(signed)
   out.write = await write(tunnel, cookie)
+  out.session = await signedIn(cookie)
+  out.sessionCookies = setBy(await session(cookie))
+  out.socket = await socket(tunnel, cookie)
   out.noCookie = await write(tunnel)
-  out.otherOrigin = await write("https://evil.localhost", cookie)
+  // a far browser can also hold a Secure cookie of a stack of its own, under this one's name, on the shared parent
+  const own = process.env.KEPT_COOKIE!
+  out.besideAnother = await write(tunnel, `${own.split("=")[0]}=another.stack; ${cookie}`)
+  out.forged = await write(tunnel, forged)
+  const others = [
+    "https://spark.playground.localhost",
+    "http://spark.playground.localhost",
+    "http://spark.playground.localhost:13001",
+    "https://spark.playground.localhost:13000",
+    "http://evil-spark.playground.localhost:13000",
+    "http://spark.playground.localhost.example:13000",
+    "https://evil.localhost",
+  ]
+  out.otherOrigins = await Promise.all(others.map((origin) => write(origin, cookie)))
+  out.otherAllowed = (await Promise.all(others.map(allowed))).flat().filter(Boolean)
+  out.otherSockets = await Promise.all(others.map((origin) => socket(origin, cookie)))
+  // the Dashboard's own machine: a session from before the tunnel holds, and a link signs in there
+  out.keptSession = await signedIn(own)
+  out.keptWrite = await write(local, own)
+  const here = await link(mintLink(dataDir()), local)
+  out.ownLink = here.status
+  out.ownCookies = setBy(here)
+  out.ownWrite = await write(local, cookieOf(here))
+  out.signOut = tokens(await signOut(tunnel, cookie))
+  out.afterSignOut = await write(tunnel, cookie)
+  out.ownStillIn = await write(local, cookieOf(here))
+  out.ownSignOut = tokens(await signOut(local, cookieOf(here)))
+  out.afterOwnSignOut = await write(local, cookieOf(here))
 } else {
-  out.passwordless = (await post("/api/v1/onboard/sign-in", { origin: local })).status
+  const signed = await post("/api/v1/onboard/sign-in", { origin: local })
+  out.passwordless = signed.status
+  out.cookies = setBy(signed)
+  out.kept = cookieOf(signed)
+  out.write = await write(local, cookieOf(signed))
   out.linkRoute = (await post("/api/v1/tunnel/send-link", { origin: local })).status
-  out.tunnelOrigin = await write(tunnel)
+  out.tunnelOrigin = await write(tunnel, cookieOf(signed))
+  // the same signed value and live session, under the tunnel's cookie name
+  const renamed = `tunnel.session_token=${cookieOf(signed).split("=").slice(1).join("=")}`
+  out.tunnelCookie = await write(local, renamed)
+  out.tunnelSession = await signedIn(renamed)
 }
 console.log(JSON.stringify(out))
 process.exit(0)

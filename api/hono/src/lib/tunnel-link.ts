@@ -39,6 +39,19 @@ export const FILE_HELD_MS = 30_000
 // Run by the far machine's shell, which reads the page on stdin: mktemp makes a new owner-only folder (in the user's own temp folder on macOS), and noclobber creates the file exclusively, so nothing planted at its path is written or followed.
 export const REMOTE_OPEN = `d=$(mktemp -d) && f="$d/sign-in.html" && (set -C; umask 077; cat > "$f") && open "$f"; s=$?; (sleep ${FILE_HELD_MS / 1000}; rm -f "$f"; rmdir "$d") >/dev/null 2>&1 & exit $s`
 
+// Run in the user's own desktop session, whose systemd manager holds the display its browser opens on: with none there it opens nothing and fails, since xdg-open would fall back to a text browser no one sees.
+export const SESSION_OPEN = `[ -n "$DISPLAY$WAYLAND_DISPLAY" ] && exec xdg-open "$1"`
+
+// A process with no display of its own (the live dashboard's) opens the file through that manager. KillMode=process leaves the browser open once xdg-open ends.
+const linuxOpen = (file: string, env: Record<string, string | undefined>, uid?: number) =>
+  env.DISPLAY || env.WAYLAND_DISPLAY
+    ? ["xdg-open", file]
+    : [
+        ...["env", `XDG_RUNTIME_DIR=/run/user/${uid}`, "systemd-run", "--user", "--quiet"],
+        ...["--collect", "--wait", "--property=KillMode=process", "--"],
+        ...["sh", "-c", SESSION_OPEN, "sh", file],
+      ]
+
 export type Run = (argv: string[], stdin: string | null) => Promise<number>
 
 const run: Run = async (argv, stdin) =>
@@ -53,7 +66,13 @@ const run: Run = async (argv, stdin) =>
 export async function openLink(
   url: string,
   target: string | null,
-  { heldMs = FILE_HELD_MS, platform = process.platform as string, spawn = run } = {},
+  {
+    env = process.env as Record<string, string | undefined>,
+    heldMs = FILE_HELD_MS,
+    platform = process.platform as string,
+    spawn = run,
+    uid = process.getuid?.(),
+  } = {},
 ): Promise<number> {
   const page = redirectPage(url)
   if (target) {
@@ -69,7 +88,7 @@ export async function openLink(
       rmdirSync(dir)
     } catch {}
   }, heldMs).unref()
-  return spawn([platform === "darwin" ? "open" : "xdg-open", file], null)
+  return spawn(platform === "darwin" ? ["open", file] : linuxOpen(file, env, uid), null)
 }
 
 // A wrong token leaves the live link as it is; the right one is removed before it is judged, so it never signs in twice.
