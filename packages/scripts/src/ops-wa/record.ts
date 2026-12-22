@@ -79,7 +79,7 @@ export function sentLines(content: Content, id: string, at: number): Line[] {
   return []
 }
 
-// The chat record's lines for one message the owner sent (its content already unwrapped), by the kind it is: a text with its quote, a location, a photo, video, voice note or PDF, an edit, a delete, a reaction or a pin; none for any other kind, a sticker, a contact or a document that is no PDF among them. A poll vote is read apart, since only its decrypting gives the picks.
+// The chat record's lines for one message the owner sent (its content already unwrapped), by the kind it is: a text with its quote, a location, a photo, video, voice note or PDF, an edit, a delete, a reaction or a pin; none for any other kind, a sticker or a contact among them; a document that is no PDF is its caption's text, none without one. A poll vote is read apart, since only its decrypting gives the picks.
 export function incomingLines(message: Message, id: string, at: number): Line[] {
   const base = { at: stamp(at), from: "owner" as Who, id }
   const protocol = message.protocolMessage as
@@ -148,7 +148,7 @@ export function incomingLines(message: Message, id: string, at: number): Line[] 
       ((message.extendedTextMessage as Part)?.contextInfo as { stanzaId?: unknown } | undefined)
         ?.stanzaId,
     )
-    const quote = said !== undefined && id_ ? { id: id_, text: said } : undefined
+    const quote = id_ ? { id: id_, text: said ?? "" } : undefined
     return [{ ...base, kind: "text", ...(quote ? { quote } : {}), text: words }]
   }
   return []

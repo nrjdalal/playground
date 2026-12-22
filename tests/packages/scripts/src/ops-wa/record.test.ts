@@ -449,7 +449,7 @@ describe("the rest of the owner's chat", () => {
     expect(h.lines.filter((l) => l.kind === "react")).toHaveLength(1)
   })
 
-  test("a delivered receipt on a poll and on a text are lines, read ones too", async () => {
+  test("a delivered receipt on a poll and on a text are lines", async () => {
     const h = await harness()
     await h.send("hello", "reply", undefined, {})
     await h.send.poll("#i1 ship it?", ["yes", "no"])
@@ -486,6 +486,21 @@ describe("the rest of the owner's chat", () => {
         START,
       )[0],
     ).toMatchObject({ file: { name: "in1.ogg" } })
+  })
+
+  test("a reply that quotes a poll or a location keeps its quote", () => {
+    const quoted = (quotedMessage: object) =>
+      incomingLines(
+        { extendedTextMessage: { contextInfo: { quotedMessage, stanzaId: "m1" }, text: "yes" } },
+        "in1",
+        START,
+      )
+    expect(quoted({ pollCreationMessage: { name: "ship it?" } })).toMatchObject([
+      { quote: { id: "m1" } },
+    ])
+    expect(quoted({ locationMessage: { degreesLatitude: 1, degreesLongitude: 2 } })).toMatchObject([
+      { quote: { id: "m1" } },
+    ])
   })
 
   test("a document that is no PDF leaves its caption as a text, and a video note is a video", () => {

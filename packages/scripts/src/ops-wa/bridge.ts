@@ -1290,14 +1290,9 @@ const receiptsOf =
   }
 // the owner's receipts for the messages ops-wa sent to the owner's chat, into the chat record, never waited for
 async function recordReceipts(io: Io & Mode, seen: Receipt[]) {
-  const own = (await readOwn<{ messages?: Own[] }>(ownFile(io.dir), {})).messages ?? []
   const sent = (await readOwn<{ messages?: NewMessage[] }>(sentFile(io.dir), {})).messages ?? []
   for (const s of seen) {
-    if (
-      !sent.some((o) => o.id === s.id) &&
-      !own.some((o) => o.id === s.id && o.jid === jidOf(io.owner))
-    )
-      continue
+    if (!sent.some((o) => o.id === s.id)) continue
     const status = s.read === undefined ? "delivered" : "read"
     recordLines(io, () => [receiptLine(s.id, status, s.read ?? s.delivered ?? io.now())])
   }
