@@ -157,6 +157,26 @@ describe("a delete the hook refuses, naming playground rm", () => {
     expect(reason).toContain("playground rm")
   })
 
+  test.each<[string, string, string]>([
+    [
+      "an absolute path in the data folder's scratchpad",
+      `rm ${join(homedir(), ".playground", "scratchpad", "me", "probe.txt")}`,
+      WORKTREE,
+    ],
+    [
+      "a relative path after a cd into it",
+      "rm probe.txt",
+      join(homedir(), ".playground", "scratchpad", "me"),
+    ],
+  ])("a plain rm of %s names both scratchpads and the trash", async (_, command, cwd) => {
+    const reason = await check(input(command, {}, cwd))
+    expect(reason).toContain(
+      "outside your own worktree and Claude Code's session scratchpad under /tmp/claude-<uid>/",
+    )
+    expect(reason).toContain("scratchpad/<name>/ goes to the trash with playground rm <path>")
+    expect(reason).not.toContain("or scratchpad, with no -r")
+  })
+
   test("a forced worktree removal is pointed at playground rm --worktree", async () => {
     expect(await check(input(`git worktree remove --force ${WORKTREE}`))).toContain(
       "Remove a worktree with playground rm --worktree <path>",
@@ -320,6 +340,39 @@ describe("agent-browser eval's script is JavaScript, never a shell command line 
     `agent-browser --args "--renderer-cmd-prefix=r? -rf x" eval 'a?.b ?? 1'`,
     `agent-browser --session t rm -rf ${NEVER_MADE}`,
     `agent-browser --session t eval "$(rm -rf ${NEVER_MADE})"`,
+  ])("%s is still refused", async (command) => {
+    expect(await check(input(command))).toContain("no-raw-delete hook ")
+  })
+})
+
+describe("agent-browser eval's script is text wherever the call stands it", () => {
+  // the bare calls passed on canary already; the rows behind a cd, a pipe or other commands were refused
+  test.each([
+    `agent-browser eval "document.querySelector('[role=alertdialog]')"`,
+    `cd /tmp && agent-browser eval "document.querySelector('[role=alertdialog]') ? 1 : 2"`,
+    `cd /tmp && agent-browser eval "[...a].find(e => e.id) ?? 1"`,
+    `cd /tmp && agent-browser eval "a -r b"`,
+    `agent-browser eval "a -r b" | head -5`,
+    `echo go; agent-browser --session t eval "x.find(e => e.id) ?? 1"`,
+    `git status --short && agent-browser eval "a?.b ?? 1" && agent-browser eval "c -r d"`,
+  ])("%s runs", async (command) => {
+    expect(await check(input(command))).toBeUndefined()
+  })
+
+  test.each([
+    `agent-browser eval "1" && rm -r x`,
+    `cd /tmp && agent-browser eval "1" && rm -r x`,
+    `agent-browser eval "$(rm -rf ${NEVER_MADE})"`,
+    `cd /tmp && agent-browser eval "$(rm -rf ${NEVER_MADE})"`,
+    `cd /tmp && agent-browser eval 'x' --args "--renderer-cmd-prefix=r? -rf x"`,
+    `agent-browser() { rm -rf ${NEVER_MADE}; }; agent-browser eval "a -r b"`,
+    `alias agent-browser='rm -rf'; agent-browser eval "a -r b"`,
+    `PATH=/tmp/x:$PATH; agent-browser eval "a?.b ?? 1"`,
+    `hash -p /tmp/x/agent-browser agent-browser; agent-browser eval "a?.b ?? 1"`,
+    `export PATH=/tmp/x:$PATH && agent-browser eval "a?.b ?? 1"`,
+    `X=1 agent-browser eval "a?.b ?? 1"`,
+    `cd /tmp && agent-browser --profile p eval "a?.b ?? 1"`,
+    `cd /tmp && sh -c "rm -rf ${NEVER_MADE}"`,
   ])("%s is still refused", async (command) => {
     expect(await check(input(command))).toContain("no-raw-delete hook ")
   })

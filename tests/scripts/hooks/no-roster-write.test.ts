@@ -762,3 +762,66 @@ describe("the unused-space approvals log", () => {
     expect(await bash(command)).toBeUndefined()
   })
 })
+
+describe("a git read's pathspec is text to match, never a file it writes", () => {
+  test.each([
+    "git grep -n word -- '.tests/**/*.ts'",
+    "git grep -n word -- .tests/**/*.ts",
+    "git grep -n word -- **/*.ts",
+    "git log --oneline -- **/*.ts",
+    "git ls-files -- tests/**/*.ts",
+    "git diff --stat -- **/*.md",
+    "git show HEAD -- src/**",
+    "git log --oneline -- ~/.playground/roster.json",
+    "git show HEAD -- ~/.playground/roster.json",
+  ])("runs %s", async (command) => {
+    expect(await bash(command)).toBeUndefined()
+  })
+
+  test.each([
+    "git checkout -- **/*.ts",
+    "git checkout -- **/roster.json",
+    "git diff --output=~/.playground/roster.json -- **/*.ts",
+    "git diff --output=~/.playground/roster.json -- '**/*.ts'",
+    "git grep -n word -- '**' > ~/.playground/roster.json",
+    "git grep -n word -- '*' | tee ~/.playground/roster.json",
+    "rm -- **/roster.json",
+  ])("%s is still refused", async (command) => {
+    expect(await bash(command)).toContain("no-roster-write hook refuses")
+  })
+})
+
+// roster.ts reports a refused write on stderr and exits 2, so a call that discards stderr hides it
+describe("a roster.ts call that discards its stderr is refused", () => {
+  const SET = "bun scripts/roster.ts set w pr=7"
+  test.each([
+    `${SET} 2>/dev/null`,
+    `${SET} 2> /dev/null`,
+    `${SET} 2>>/dev/null`,
+    `${SET} &>/dev/null`,
+    `${SET} &>>/dev/null`,
+    `${SET} >/dev/null 2>&1`,
+    `${SET} 2>&-`,
+    `bun "\${PLAYGROUND_REPO:?}/scripts/roster.ts" set w pr=7 2>/dev/null; echo next`,
+    `~/.playground/ops/run-slot.sh w -- ${SET} 2>/dev/null`,
+    `bun scripts/roster.ts get w 2>/dev/null`,
+  ])("%s", async (command) => {
+    const reason = await bash(command)
+    expect(reason).toContain("no-roster-write hook refuses")
+    expect(reason).toContain("roster.ts reports a refused write on stderr with exit 2")
+  })
+
+  test.each([
+    SET,
+    `${SET} >/dev/null`,
+    `${SET} 1>/dev/null`,
+    `${SET} 2>&1`,
+    `${SET} 2>&1 >/dev/null`,
+    `${SET} 2>/tmp/roster-err.log`,
+    `${SET} 2>&1 | tail -3`,
+    "bun scripts/other.ts set w pr=7 2>/dev/null",
+    "cat notes.txt 2>/dev/null",
+  ])("%s runs", async (command) => {
+    expect(await bash(command)).toBeUndefined()
+  })
+})

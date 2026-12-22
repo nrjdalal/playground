@@ -20725,8 +20725,8 @@ if (false) {}
 // scripts/hooks/no-raw-delete.ts
 import { realpathSync as realpathSync6 } from "fs";
 import { basename as basename10, dirname as dirname10, join as join23, resolve as resolve11, sep as sep4 } from "path";
-var INSTEAD4 = "Move it to the 7-day trash with playground rm <path> (a worktree: playground rm --worktree <path>), which takes up to 5,000 files or 2 GB; leave a bigger tree or a scratch folder in place for your lead's cleanup, and let bun install rebuild a node_modules in place. A plain rm of a file inside your own worktree or scratchpad, with no -r, still runs.";
-var OWN_PAD = "It sits in your own scratchpad folder, where playground rm <path> moves it whole to the 7-day trash up to 2 GB, with no file limit and its node_modules not counted: run it yourself, since your lead cannot move a live session's scratchpad. A plain rm of a file inside your own worktree or scratchpad, with no -r, still runs.";
+var INSTEAD4 = "Move it to the 7-day trash with playground rm <path> (a worktree: playground rm --worktree <path>), which takes up to 5,000 files or 2 GB; leave a bigger tree or a scratch folder in place for your lead's cleanup, and let bun install rebuild a node_modules in place. A plain rm of a file inside your own worktree or Claude Code's session scratchpad under /tmp/claude-<uid>/, with no -r, still runs.";
+var OWN_PAD = "It sits in your own scratchpad folder, where playground rm <path> moves it whole to the 7-day trash up to 2 GB, with no file limit and its node_modules not counted: run it yourself, since your lead cannot move a live session's scratchpad. A plain rm of a file inside your own worktree or Claude Code's session scratchpad under /tmp/claude-<uid>/, with no -r, still runs.";
 var WORKTREE = "Remove a worktree with playground rm --worktree <path>, which moves it to the 7-day trash once no live session holds it (a clean worktree, detached at a commit canary already has, counts as held by none), it holds no uncommitted change and its work has landed on canary or on a branch origin still holds.";
 var refuse14 = (what, why = "a recursive delete is final, and one aimed wrong takes a whole tree", instead = INSTEAD4) => `no-raw-delete hook refuses ${what}: ${why}. ${instead}`;
 var shown3 = (word) => word.variable ? `$${word.variable}` : visible(word.value);
@@ -20749,6 +20749,11 @@ var DATA = new Set([
   "sed"
 ]);
 var isData = (name) => DATA.has(name) || /^python[\d.]*$/.test(name);
+var LOOKUP = new Set(["hash", "set", "setopt", "unset", "unsetopt"]);
+var redefines = (c) => {
+  const { name } = parse(c);
+  return !!c.held || !!c.kept || RUNS_TEXT.has(name) || EXPORTS.has(name) || LOOKUP.has(name) || /^[\w]+\+?=/.test(c.words[0]?.value ?? "");
+};
 var scriptStaysText = (cmd, args, browserOnly) => browserOnly.has(cmd) && browserEval(args);
 var BROWSER_FLAGS = new Set(["--ignore-https-errors", "--json"]);
 var BROWSER_VALUES = new Set(["--args", "--session"]);
@@ -20887,7 +20892,7 @@ function judgeRm(args, xargs, env, roots, { nested }) {
     return !path || !inside(path, roots);
   });
   if (outside)
-    return refuse14(`an rm of ${visible(outside.value)}`, "it is outside your own worktree and scratchpad, where a plain rm runs");
+    return refuse14(`an rm of ${visible(outside.value)}`, "it is outside your own worktree and Claude Code's session scratchpad under /tmp/claude-<uid>/, where a plain rm runs; a file in the data folder's scratchpad/<name>/ goes to the trash with playground rm <path>");
 }
 function judgeGit3(args) {
   const { rest, sub } = gitCommand(args);
@@ -20923,7 +20928,7 @@ async function inspect16(raw, environment) {
     vars: new Map
   };
   const lexed = lex(command, env.known);
-  const browserOnly = new Set(lexed.commands.every((c) => c.words[0]?.source === "agent-browser") ? lexed.commands : []);
+  const browserOnly = new Set(lexed.commands.every((c) => !redefines(c)) ? lexed.commands.filter((c) => c.words[0]?.source === "agent-browser") : []);
   const line = (text, at) => run2(lex(text, at.known), { ...at, vars: new Map(at.vars) }, visit);
   const visitAs = (reach) => async (cmd, parsed, at) => {
     if (cmd.casePattern)
@@ -21817,6 +21822,27 @@ var GUARDED2 = [
     refuse: (what, fix = "") => `no-roster-write hook refuses ${what}: the unused-space approvals log changes only through playground rm --approve, run by the Ops lead or a dispatcher, so each line names who approved it and nightly-clean removes only what they approved.${fix} Approve with playground rm --approve <id> <path> [--peer <machine>] [--keep], and read it with cat, jq or grep.`
   }
 ];
+var STDERR_KEPT = " roster.ts reports a refused write on stderr with exit 2, so keep stderr: drop the redirect that discards it, or send it to a file you read.";
+var discardsStderr = (redirects) => {
+  let out = false;
+  let err = false;
+  for (const { fd, op, target } of redirects) {
+    const to = target?.value;
+    const write = op === ">" || op === ">>";
+    if (write && to === "/dev/null") {
+      if (fd === "2")
+        err = true;
+      else if (fd === "&")
+        out = err = true;
+      else if (fd === "" || fd === "1")
+        out = true;
+    } else if (fd === "2" && op === ">&")
+      err = to === "-" ? true : to === "1" ? out : err;
+    else if (fd === "2" && write)
+      err = false;
+  }
+  return err;
+};
 var escape3 = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 var READERS5 = new Set([
   "[",
@@ -21855,6 +21881,7 @@ var READERS5 = new Set([
   "test",
   "wc"
 ]);
+var GIT_READS3 = new Set(["diff", "grep", "log", "ls-files", "show"]);
 var PLACERS = new Set(["cp", "ditto", "install", "ln", "mv", "rsync"]);
 var COPIERS3 = new Set(["cp", "ditto", "rsync"]);
 var TARGET_FLAG = new Set(["cp", "install", "ln", "mv"]);
@@ -22273,6 +22300,8 @@ async function judgeBash(command, cwd, environment, { file, noun, refuse }) {
     for (const r of cmd.redirects)
       if (r.target && r.op.includes(">") && writes(sharpened(r.target, at), at, true))
         return refuse(`a redirect onto ${shown4(r.target)}`, fix);
+    if (base === "roster.json" && cmd.words.some((w) => /(?:^|\/)roster\.ts["']?$/.test(w.source ?? w.raw ?? w.value)) && discardsStderr(cmd.redirects))
+      return refuse("a roster.ts call that discards its stderr", STDERR_KEPT);
     if (!program(name))
       return;
     const tool = toolOf(name);
@@ -22358,8 +22387,9 @@ async function judgeBash(command, cwd, environment, { file, noun, refuse }) {
         if (!word.value.startsWith("-") && (holdsWord(word, at) || !pathsOf(word, at) && near))
           return refuse(`${tool} recursing into ${shown4(word)}`);
     }
+    const pathspec = tool === "git" && GIT_READS3.has(gitCommand(args).sub?.value ?? "") ? new Set(args.slice(args.findIndex((a) => a.value === "--") + 1 || args.length)) : new Set;
     for (const word of args)
-      if ((writer || marked(name) || !unseen.has(word)) && writes(word, at, writer))
+      if (!pathspec.has(word) && (writer || marked(name) || !unseen.has(word)) && writes(word, at, writer))
         return refuse(`${tool} on ${shown4(word)}`, fix);
   };
   return run2(lexed, env, visit, true);

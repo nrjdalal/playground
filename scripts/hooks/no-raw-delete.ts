@@ -12,6 +12,7 @@ import {
   type Command,
   type Env,
   examine,
+  EXPORTS,
   decodedText,
   globSpells,
   known,
@@ -26,6 +27,7 @@ import {
   readPath,
   rootFed,
   run,
+  RUNS_TEXT,
   scriptStdin,
   slotWords,
   spelledText,
@@ -40,11 +42,11 @@ import {
 } from "./shell"
 
 const INSTEAD =
-  "Move it to the 7-day trash with playground rm <path> (a worktree: playground rm --worktree <path>), which takes up to 5,000 files or 2 GB; leave a bigger tree or a scratch folder in place for your lead's cleanup, and let bun install rebuild a node_modules in place. A plain rm of a file inside your own worktree or scratchpad, with no -r, still runs."
+  "Move it to the 7-day trash with playground rm <path> (a worktree: playground rm --worktree <path>), which takes up to 5,000 files or 2 GB; leave a bigger tree or a scratch folder in place for your lead's cleanup, and let bun install rebuild a node_modules in place. A plain rm of a file inside your own worktree or Claude Code's session scratchpad under /tmp/claude-<uid>/, with no -r, still runs."
 
 // playground rm's whole case for a path inside the caller's own data-folder scratchpad: the byte cap alone, node_modules uncounted (safe-delete's `whole`).
 const OWN_PAD =
-  "It sits in your own scratchpad folder, where playground rm <path> moves it whole to the 7-day trash up to 2 GB, with no file limit and its node_modules not counted: run it yourself, since your lead cannot move a live session's scratchpad. A plain rm of a file inside your own worktree or scratchpad, with no -r, still runs."
+  "It sits in your own scratchpad folder, where playground rm <path> moves it whole to the 7-day trash up to 2 GB, with no file limit and its node_modules not counted: run it yourself, since your lead cannot move a live session's scratchpad. A plain rm of a file inside your own worktree or Claude Code's session scratchpad under /tmp/claude-<uid>/, with no -r, still runs."
 
 const WORKTREE =
   "Remove a worktree with playground rm --worktree <path>, which moves it to the 7-day trash once no live session holds it (a clean worktree, detached at a commit canary already has, counts as held by none), it holds no uncommitted change and its work has landed on canary or on a branch origin still holds."
@@ -78,6 +80,19 @@ const DATA = new Set([
   "sed",
 ])
 const isData = (name: string) => DATA.has(name) || /^python[\d.]*$/.test(name)
+// Whether a command may change what the word agent-browser runs: a function body, a command that loads text, one that sets a variable or the shell's lookup (`PATH=x`, `hash`, `export`, `set`), or a bare assignment
+const LOOKUP = new Set(["hash", "set", "setopt", "unset", "unsetopt"])
+const redefines = (c: Command) => {
+  const { name } = parse(c)
+  return (
+    !!c.held ||
+    !!c.kept ||
+    RUNS_TEXT.has(name) ||
+    EXPORTS.has(name) ||
+    LOOKUP.has(name) ||
+    /^[\w]+\+?=/.test(c.words[0]?.value ?? "")
+  )
+}
 // agent-browser's eval runs its script as JavaScript in the page, so its words stay text, as one of the call's own commands on a call made of bare agent-browser commands alone, with only these of its options before eval: --session's name, --args' launch flags holding no blank, which the spaced-word rule never reads, and the flags --ignore-https-errors and --json
 const scriptStaysText = (cmd: Command, args: Word[], browserOnly: Set<Command>) =>
   browserOnly.has(cmd) && browserEval(args)
@@ -289,7 +304,7 @@ function judgeRm(
   if (outside)
     return refuse(
       `an rm of ${visible(outside.value)}`,
-      "it is outside your own worktree and scratchpad, where a plain rm runs",
+      "it is outside your own worktree and Claude Code's session scratchpad under /tmp/claude-<uid>/, where a plain rm runs; a file in the data folder's scratchpad/<name>/ goes to the trash with playground rm <path>",
     )
 }
 
@@ -334,9 +349,11 @@ async function inspect(raw: string, environment: Record<string, string | undefin
     vars: new Map(),
   }
   const lexed = lex(command, env.known)
-  // the call's own commands, when each opens with the bare word agent-browser; a line read out of a word, or a program's words run as their own command, is never one of them
+  // the call's own commands that open with the bare word agent-browser, wherever they stand on the line, unless a command there may redefine the word (a function, an alias, a command that loads text); a line read out of a word, or a program's words run as their own command, is never one of them
   const browserOnly = new Set(
-    lexed.commands.every((c) => c.words[0]?.source === "agent-browser") ? lexed.commands : [],
+    lexed.commands.every((c) => !redefines(c))
+      ? lexed.commands.filter((c) => c.words[0]?.source === "agent-browser")
+      : [],
   )
   const line = (text: string, at: Env) =>
     run(lex(text, at.known), { ...at, vars: new Map(at.vars) }, visit)

@@ -5,6 +5,7 @@ import { basename, dirname, posix, resolve } from "node:path"
 
 import { dataDirOf } from "../../packages/env/src/data-dir"
 import { eachInput } from "./codex"
+import { gitCommand } from "./no-stash"
 import {
   braceWords,
   type Command,
@@ -52,6 +53,26 @@ const GUARDED: Guarded[] = [
   },
 ]
 
+const STDERR_KEPT =
+  " roster.ts reports a refused write on stderr with exit 2, so keep stderr: drop the redirect that discards it, or send it to a file you read."
+
+// Whether a command's redirects, applied left to right, leave its stderr nowhere: 2> or &> to /dev/null, 2>&- , or 2>&1 after stdout went there
+const discardsStderr = (redirects: { fd: string; op: string; target?: Word }[]): boolean => {
+  let out = false
+  let err = false
+  for (const { fd, op, target } of redirects) {
+    const to = target?.value
+    const write = op === ">" || op === ">>"
+    if (write && to === "/dev/null") {
+      if (fd === "2") err = true
+      else if (fd === "&") out = err = true
+      else if (fd === "" || fd === "1") out = true
+    } else if (fd === "2" && op === ">&") err = to === "-" ? true : to === "1" ? out : err
+    else if (fd === "2" && write) err = false
+  }
+  return err
+}
+
 const escape = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
 
 // Programs that only read the files they name, so the roster as their operand stays as it is.
@@ -94,6 +115,8 @@ const READERS = new Set([
 ])
 
 // Programs that place their operands at the last one, or into its folder: a copier only reads its sources, the rest move or link them too.
+// The git subcommands that read, whose pathspec after -- is text to match, never a file they write
+const GIT_READS = new Set(["diff", "grep", "log", "ls-files", "show"])
 const PLACERS = new Set(["cp", "ditto", "install", "ln", "mv", "rsync"])
 const COPIERS = new Set(["cp", "ditto", "rsync"])
 // The placers whose -t or --target-directory names the folder they place into; rsync's -t keeps times.
@@ -656,6 +679,12 @@ async function judgeBash(
     for (const r of cmd.redirects)
       if (r.target && r.op.includes(">") && writes(sharpened(r.target, at), at, true))
         return refuse(`a redirect onto ${shown(r.target)}`, fix)
+    if (
+      base === "roster.json" &&
+      cmd.words.some((w) => /(?:^|\/)roster\.ts["']?$/.test(w.source ?? w.raw ?? w.value)) &&
+      discardsStderr(cmd.redirects)
+    )
+      return refuse("a roster.ts call that discards its stderr", STDERR_KEPT)
     if (!program(name)) return
     const tool = toolOf(name)
     // a program a pipe feeds as code (`| xargs sh -c 'rm "$0"'`) runs on this one's output, read past the script's own words; unseen output counts only when xargs hands it on
@@ -754,9 +783,18 @@ async function judgeBash(
       for (const word of args)
         if (!word.value.startsWith("-") && (holdsWord(word, at) || (!pathsOf(word, at) && near)))
           return refuse(`${tool} recursing into ${shown(word)}`)
+    // a git read's pathspec, the words after its --, is matched and never written
+    const pathspec =
+      tool === "git" && GIT_READS.has(gitCommand(args).sub?.value ?? "")
+        ? new Set(args.slice(args.findIndex((a) => a.value === "--") + 1 || args.length))
+        : new Set<Word>()
     // the unseen roster reaches a writer, and a program the hook cannot name, which may be one
     for (const word of args)
-      if ((writer || marked(name) || !unseen.has(word)) && writes(word, at, writer))
+      if (
+        !pathspec.has(word) &&
+        (writer || marked(name) || !unseen.has(word)) &&
+        writes(word, at, writer)
+      )
         return refuse(`${tool} on ${shown(word)}`, fix)
   }
   return run(lexed, env, visit, true)
