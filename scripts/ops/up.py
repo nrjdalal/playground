@@ -676,8 +676,10 @@ def sessions():
         # a reviewer's or tester's start is refused without --pr, so its line carries its row's PRs, pr first, as spawn.sh restore passes them
         prs = [p for p in [a.get("pr")] + list(a.get("prs") or []) if isinstance(p, str) and p] if a.get("kind") in ("reviewer", "tester") else []
         pr = f" --pr {','.join(dict.fromkeys(prs))}" if prs else ""
-        # a session comes back on the model and the effort its last start recorded, which its resume record names
-        flags = record_flags(n, a.get("kind") in ("reviewer", "tester"), pin)
+        # a session comes back on the model and the effort its last start recorded, which its resume record names; a GLM transcript with no pin left takes the GLM backend below, so it reads that backend's refusal of a model too
+        flags = record_flags(
+            n, a.get("kind") in ("reviewer", "tester"), pin or ("glm" if glm else "")
+        )
         print(f"{SPAWN} resume {n} {main or cwd} {sid}{backend}{flags}{pr}")
         if not main:
             print(f"  ({cwd} is no git checkout; it resumes there as it is)")
