@@ -3428,11 +3428,11 @@ test("13ze missed names every stray when nothing would run, else only those whos
   ])
 })
 
-test("13zf testsArgv's bun test form runs the clone's own bun test, kept on this machine, with the junit report and the by-hand form's per-test limit (#3351)", () => {
+test("13zf testsArgv's bun test form runs the clone's own bun test, kept on this machine, with the junit report, the by-hand form's per-test limit, each file as a path and the sandbox's deadline on the whole run (#3351)", () => {
   const argv = state.testsArgv(
     "probe-worker",
     "/s/review-501",
-    [".tests/src/a.test.ts"],
+    [".tests/src/a.test.ts", "tests/b.test.ts"],
     "/t/r.xml",
     "bun-test",
   )
@@ -3441,14 +3441,20 @@ test("13zf testsArgv's bun test form runs the clone's own bun test, kept on this
     "--",
     "env",
     "RUN_SLOT_HERE=1",
+    "perl",
+    "-e",
+    "alarm shift; exec @ARGV or die",
+    "1200",
     "bun",
     "--cwd=/s/review-501",
     "test",
     "--timeout",
     "30000",
+    "--pass-with-no-tests",
     "--reporter=junit",
     "--reporter-outfile=/t/r.xml",
     "./.tests/src/a.test.ts",
+    "./tests/b.test.ts",
   ])
 })
 
@@ -3684,18 +3690,144 @@ test("PG-2575 pr sends the round-4 line to the PR's lead at round 4 below 5/5 al
   )
 })
 
-// A fake run-slot.sh in a scratch HOME, where testsArgv looks for it: "wait" marks it reached and waits as a queued run would; "pass" ends green with no report
-const slotHome = (mode: "wait" | "pass"): string => {
+// A fake run-slot.sh in a scratch HOME, where testsArgv looks for it: "wait" marks it reached and waits as a queued run would; "pass" ends green with no report; "run" runs the command itself
+const slotHome = (mode: "wait" | "pass" | "run"): string => {
   const home = scratch()
   mkdirSync(join(home, ".playground", "ops"), { recursive: true })
   const slot = join(home, ".playground", "ops", "run-slot.sh")
-  writeFileSync(
-    slot,
-    mode === "wait" ? `#!/bin/sh\n: > "${home}/waiting"\nexec sleep 30\n` : "#!/bin/sh\nexit 0\n",
-  )
+  const body = {
+    pass: "exit 0",
+    run: 'shift 2\n"$@"',
+    wait: `: > "${home}/waiting"\nexec sleep 30`,
+  }
+  writeFileSync(slot, `#!/bin/sh\n${body[mode]}\n`)
   chmodSync(slot, 0o755)
   return home
 }
+
+// These run the real bun test, since a fake run reports every file it is given, while bun passes over a listed file it cannot match and still exits 0
+const bunCase = (name: string, body: string): string =>
+  `import { expect, test } from "bun:test"\ntest("${name}", () => {\n  ${body}\n})\n`
+const GREEN = bunCase("green", "expect(1).toBe(1)")
+// touched-tests lists a Python test that walks the repo in any repo, a pyproject.toml or none
+const WALKS = "import os\n\ndef test_one():\n    assert not list(os.walk('.'))\n"
+const BUN_TEST_BASE = {
+  "b.txt": "b\n",
+  "bun.lock": "{}\n",
+  "package.json": "{}\n",
+  "tests/src/a.test.ts": GREEN,
+}
+const realMerge = (
+  pr: Record<string, string>,
+  base: Record<string, string> = {},
+): { canary: string; code: number; lines: string[] } => {
+  const [repo, head] = mergeRepo(pr, { "b.txt": "b, from canary\n" }, { ...BUN_TEST_BASE, ...base })
+  const out = Bun.spawnSync([process.execPath, STATE_TS, "merge", repo, head, "canary", "probe"], {
+    env: boxEnv(slotHome("run")),
+    stderr: "pipe",
+    stdout: "pipe",
+  })
+  // the run's own first line is bun's version, on the stdout it shares
+  const lines = out.stdout.toString().trim().split("\n")
+  return {
+    canary: git(repo, "rev-parse", "--short=7", "canary"),
+    code: out.exitCode ?? 1,
+    lines: lines.filter((l) => l && !l.startsWith("bun test v")),
+  }
+}
+const passedOver = (canary: string, files: string): string =>
+  `NO-RUNNER on ${canary}: bun test's report leaves out ${files}, so each never ran there and reads neither red nor clean; run each by hand with the runner its own CI uses`
+
+test.each([
+  ["a pytest file that walks a repo with no pyproject.toml", "tests/test_walk.py", {}],
+  [
+    "a pytest file in a repo whose pyproject.toml has no .venv",
+    "tests/test_mod.py",
+    { "pyproject.toml": "[project]\n" },
+  ],
+  [
+    "a test the repo's own bunfig ignores",
+    "tests/slow/x.test.ts",
+    { "bunfig.toml": '[test]\npathIgnorePatterns = ["tests/slow/**"]\n' },
+  ],
+] as [string, string, Record<string, string>][])(
+  "13zi merge names %s as never run, beside a green test and alone, never CLEAN (#3351)",
+  (_name, file, base) => {
+    const text = file.endsWith(".py") ? WALKS : GREEN
+    const beside = realMerge({ [file]: text, "tests/src/b.test.ts": GREEN }, base)
+    expect(beside.lines).toEqual([passedOver(beside.canary, file)])
+    expect(beside.code).toBe(1)
+    const alone = realMerge({ [file]: text }, base)
+    expect(alone.lines).toEqual([passedOver(alone.canary, file)])
+    expect(alone.code).toBe(1)
+  },
+)
+
+test("13zj merge with the real bun test runs a test under a dot folder, and a red there is read (#3351)", () => {
+  const green = realMerge({ "tests/.github/x.test.ts": GREEN })
+  expect(green.lines).toEqual([`CLEAN on ${green.canary}: 1 touched tests`])
+  expect(green.code).toBe(0)
+  const red = realMerge({ "tests/.github/x.test.ts": bunCase("red", "expect(1).toBe(2)") })
+  expect(red.lines).toContain("HEAD-RED: tests/.github/x.test.ts")
+})
+
+test("13zk merge with the real bun test names a red, a file that throws as it loads and a file it never ran, each as its own (#3351)", () => {
+  const out = realMerge({
+    "tests/src/b.test.ts": GREEN,
+    "tests/src/red.test.ts": bunCase("red", "expect(1).toBe(2)"),
+    "tests/src/throws.test.ts": 'throw new Error("load")\n',
+    "tests/test_walk.py": WALKS,
+  })
+  expect(out.lines).toEqual([
+    passedOver(out.canary, "tests/test_walk.py"),
+    "HEAD-RED: tests/src/red.test.ts tests/src/throws.test.ts",
+  ])
+  expect(out.code).toBe(1)
+})
+
+// A loop that never yields holds bun's own per-test timer, so only a limit from outside the process ends it
+test("13zl a bun test run that hangs is ended at its deadline, and merge reads it as TIMEOUT, neither red nor clean (#3351)", async () => {
+  const clone = scratch()
+  writeFiles(clone, {
+    "package.json": "{}\n",
+    "tests/hang.test.ts": bunCase("hang", "for (;;) {}"),
+  })
+  const argv = state.testsArgv(
+    "probe",
+    clone,
+    ["tests/hang.test.ts"],
+    join(clone, "r.xml"),
+    "bun-test",
+  )
+  const limited = argv.slice(3).map((a) => (a === String(state.DEADLINE_SECONDS) ? "1" : a))
+  const run = Bun.spawnSync(["sh", "-c", '"$@"; exit $?', "sh", ...limited], {
+    stderr: "pipe",
+    stdout: "pipe",
+    timeout: 20_000,
+  })
+  expect(state.cutOf({ code: run.exitCode ?? 0, out: "" }, "bun-test")).toBe(
+    "the merge check's deadline (1200 s)",
+  )
+  expect(state.cutOf({ code: 142, out: "" }, "bun")).toBeUndefined()
+  const [repo, head] = mergeRepo(
+    { "tests/src/b.test.ts": GREEN },
+    { "b.txt": "b, from canary\n" },
+    BUN_TEST_BASE,
+  )
+  const canary = git(repo, "rev-parse", "--short=7", "canary")
+  const out = await runMerge(
+    repo,
+    head,
+    () => [],
+    undefined,
+    () => undefined,
+    () => 142,
+  )
+  expect(out.lines).toEqual([
+    `TIMEOUT on ${canary}: on the merge, chunk 1 of 1 (1 file) hit the merge check's deadline (1200 s), so the files it had not reported read neither red nor clean: tests/src/b.test.ts`,
+  ])
+  expect(out.code).toBe(1)
+})
 
 test("PG-3920 merge stopped by a signal while it waits for a run slot leaves the clone at the head", async () => {
   const [repo, head] = mergeRepo(
