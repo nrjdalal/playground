@@ -14,24 +14,26 @@ import {
 import { valueOf } from "../playground/store"
 import { keptMessage, wordHashes, wordKey } from "./alert-set"
 import { readOwn, writeOwn } from "./habits"
+import type { ownerSteps } from "./owner-run"
 import { seedAlert } from "./seed"
 
 // confirm.json, ops-wa's alone: the one setting a guarded key waits to apply on, until the owner's yes within CONFIRM_MS (ADR 0035); a session's proposal waits there too, its id the question's own (ADR 0041)
 export const confirmFile = (dir: string) => join(dir, "confirm.json")
 export const CONFIRM_MS = 10 * 60_000
 // lines: the ids of ops-wa's own lines about a proposal after its question, which a plain yes counts as the proposal's
-type Pending = {
-  at: number
-  id: string
-  key: string
-  lines?: string[]
-  proposed?: true
-  value: string
-}
+// a waiting step (ADR 0048) holds no key, so an ops-wa from before steps reads none waiting; name is how the owner reads it
+type Setting = { key: string; value: string }
+type Step = { name: string; on?: string; step: string }
+type Pending = { at: number; id: string; lines?: string[]; proposed?: true } & (Setting | Step)
+// confirm.json as read, any field of either kind or none
+type Kept = Partial<Setting & Step & { at: number; id: string; lines: string[]; proposed: true }>
 
 // sent.json, the sender's chain's: each new message ops-wa sent the owner, by its id and time, the last 50, so a plain answer to a proposal can tell whether the proposal's own messages are all he got since his previous typed one (ADR 0041); an edit, a delete, a reaction and a pin add no message, so none is kept
 export const sentFile = (dir: string) => join(dir, "sent.json")
 export type NewMessage = { at: number; id: string }
+
+// ran.json: the ids of the last 50 result lines of a step's run, which ask nothing, so a plain yes to a proposal counts none of them as another message (ADR 0048); a yes that quotes one still settles nothing
+const ranFile = (dir: string) => join(dir, "ran.json")
 
 // What the bridge knows of an owner's answer: the id of the message it quotes, and the time of his message before it
 export type Answered = { quoted?: string; since?: number }
@@ -115,6 +117,8 @@ export type SettingSetIo = {
   now: () => number
   // one line to the owner's WhatsApp, the id of the message it sent back
   question: (line: string) => Promise<string | undefined>
+  // owner-run's steps, which an io that takes settings alone leaves out
+  steps?: ReturnType<typeof ownerSteps>
   // one line to the owner's WhatsApp
   // the ids of the messages the line went out as, where the sender gives them
   tell: (line: string) => Promise<readonly string[] | void>
@@ -131,13 +135,15 @@ async function applied(io: SettingSetIo, key: string, value: string, id: string,
 
 // The confirm that waits now, or undefined once it is settled or its 10 minutes have passed.
 async function waiting(io: SettingSetIo) {
-  const pending = await readOwn<Partial<Pending>>(confirmFile(io.dir), {})
-  return pending.key && io.now() - (pending.at ?? 0) < CONFIRM_MS ? pending : undefined
+  const pending = await readOwn<Kept>(confirmFile(io.dir), {})
+  return (pending.key || pending.step) && io.now() - (pending.at ?? 0) < CONFIRM_MS
+    ? pending
+    : undefined
 }
 
 // One line naming the confirm that waits, so a second ask is refused in words the session can act on.
-const stillWaits = (open: Partial<Pending>) =>
-  `the question on ${open.key} (${open.proposed ? "a session's proposal" : "the owner's own message"}) still waits for the owner's yes or no until ${new Date((open.at ?? 0) + CONFIRM_MS).toISOString().slice(11, 16)}Z, so ask again once it is settled`
+const stillWaits = (open: Kept) =>
+  `the question on ${open.key ?? open.name} (${open.proposed ? "a session's proposal" : "the owner's own message"}) still waits for the owner's yes or no until ${new Date((open.at ?? 0) + CONFIRM_MS).toISOString().slice(11, 16)}Z, so ask again once it is settled`
 
 const refuseChannelKey = (name: string) => {
   if (CHANNEL_KEYS.has(name))
@@ -191,19 +197,47 @@ async function propose(io: SettingSetIo, key: string, value: string) {
     if (!checked.ok) throw new Error(checked.message)
     stored = checked.value
   }
+  await askOwner(io, `set ${name} to ${shown(name, stored)}? Reply yes or no`, { key: name, value })
+  return `asked the owner on WhatsApp to confirm ${name}; it applies on their yes ${CLEARS}`
+}
+
+const CLEARS = `within ${CONFIRM_MS / 60_000} minutes, and a no, any other typed message from the owner, or ${CONFIRM_MS / 60_000} minutes passing clears it`
+
+// A session's question to the owner, sent only while no other confirm waits, and kept as the one that waits.
+async function askOwner(io: SettingSetIo, question: string, what: Setting | Step) {
   const open = await waiting(io)
   if (open) throw new Error(stillWaits(open))
-  const id = await io.question(`set ${name} to ${shown(name, stored)}? Reply yes or no`)
+  const id = await io.question(question)
   if (!id)
     throw new Error("ops-wa sent the question but WhatsApp gave it no id, so no yes can name it")
   await writeOwn(confirmFile(io.dir), {
     at: io.now(),
     id,
-    key: name,
     proposed: true,
-    value,
+    ...what,
   } satisfies Pending)
-  return `asked the owner on WhatsApp to confirm ${name}; it applies on their yes within ${CONFIRM_MS / 60_000} minutes, and a no, any other typed message from the owner, or ${CONFIRM_MS / 60_000} minutes passing clears it`
+}
+
+// owner-run: a session's ask for a listed step, which ops-wa puts to the owner by name and machine and runs on the owner's yes alone (ADR 0048). Its checks reach a peer, so they run before the chain a message's confirm waits on.
+export async function ownerRun(io: SettingSetIo, step: string, on?: string) {
+  if (!io.steps) throw new Error("this ops-wa runs no step")
+  const { name, question } = await io.steps.ask(step, on)
+  await serial(() => askOwner(io, question, { name, on, step }))
+  return `asked the owner on WhatsApp to run ${name}; it runs on their yes ${CLEARS}, and its result goes to the owner`
+}
+
+// A step's run, off the chain and the bridge's queue, so the owner's messages go on while it works: its start and its result line logged, the line told to the owner.
+async function runStep(io: SettingSetIo, id: string, { name, on, step }: Step) {
+  const steps = io.steps
+  if (!steps) return io.log(`ops-wa: ${name} did not run: this ops-wa runs no step`)
+  io.log(`ops-wa: ${name} starts on the owner's yes to the question ${id}`)
+  const line = await steps.run(step, on).catch((error: Error) => `${name} failed: ${error.message}`)
+  io.log(`ops-wa: ${line}`)
+  const ids = await steps.tell(line)
+  await serial(async () => {
+    const { ran = [] } = await readOwn<{ ran?: string[] }>(ranFile(io.dir), {})
+    await writeOwn(ranFile(io.dir), { ran: [...ran, ...ids].slice(-50) })
+  })
 }
 
 // The owner's answers to the question: these apply, "no" drops it, and so does any other message
@@ -217,10 +251,13 @@ const answer = (text: string) =>
 // Whether the proposal's own messages, its question and the lines about it, are all ops-wa sent the owner since his previous typed message, so a plain yes can only be answering it.
 async function onlyQuestion(io: SettingSetIo, own: string[], since: number) {
   const { messages = [] } = await readOwn<{ messages?: NewMessage[] }>(sentFile(io.dir), {})
-  return messages.every((sent) => sent.at <= since || own.includes(sent.id))
+  const { ran = [] } = await readOwn<{ ran?: string[] }>(ranFile(io.dir), {})
+  return messages.every(
+    (sent) => sent.at <= since || own.includes(sent.id) || ran.includes(sent.id),
+  )
 }
 
-// The owner's next message after the question settles it: a yes within 10 minutes applies the waiting setting, and anything else, or a yes after 10 minutes, drops it; true when the message was a yes or a no, which goes no further, and false for any other, which goes on as before.
+// The owner's next message after the question settles it: a yes within 10 minutes applies the waiting setting, and anything else, or a yes after 10 minutes, drops it; it is cleared before a step runs, so no second yes and no restart runs it twice; true when the message was a yes or a no, which goes no further, and false for any other, which goes on as before.
 // A proposal's yes or no settles it only when it quotes the question or a line about it, or quotes nothing while its question and lines are all he got since his previous typed message; any other yes or no settles nothing, leaves it waiting and goes on to the dispatcher (ADR 0041).
 export const confirm = (
   io: SettingSetIo,
@@ -233,6 +270,7 @@ export const confirm = (
 export const ownerSettings = (io: SettingSetIo) => ({
   confirm: (text: string, reaction?: string, answered?: Answered) =>
     confirm(io, text, reaction, answered),
+  ownerRun: (step: string, on?: string) => ownerRun(io, step, on),
   propose: (key: string, value: string) => settingPropose(io, key, value),
   set: (id: string, key: string, value: string) => settingSet(io, id, key, value),
 })
@@ -243,13 +281,16 @@ async function settle(
   reaction: string | undefined,
   answered: Answered,
 ): Promise<boolean> {
-  const pending = await readOwn<Partial<Pending>>(confirmFile(io.dir), {})
-  if (!pending.key || !pending.id || pending.value === undefined) return false
+  const pending = await readOwn<Kept>(confirmFile(io.dir), {})
+  const { id, key, name, on, step, value } = pending
+  const run = step && name ? { name, on, step } : undefined
+  const set = key && value !== undefined ? { key, value } : undefined
+  if (!id || (!run && !set)) return false
   // a reaction is no typed yes, so the question still waits, and an emoji, a 👍 meant as yes included, gets one line saying so; a proposal keeps that line's ids as its own, so it is no other message to a plain yes
   if (reaction !== undefined) {
     if (reaction && io.now() - (pending.at ?? 0) < CONFIRM_MS) {
       const ids = await io
-        .tell(`not set: reply yes to set ${pending.key}`)
+        .tell(run ? `not run: reply yes to run ${name}` : `not set: reply yes to set ${key}`)
         .catch((error: Error) => void io.log(`ops-wa: the reaction line: ${error.message}`))
       if (pending.proposed && ids?.length)
         await writeOwn(confirmFile(io.dir), {
@@ -262,7 +303,7 @@ async function settle(
   const said = answer(text)
   const late = io.now() - (pending.at ?? 0) >= CONFIRM_MS
   if (pending.proposed && !late && (YES.has(said) || said === "no")) {
-    const own = [pending.id, ...(pending.lines ?? [])]
+    const own = [id, ...(pending.lines ?? [])]
     const plain =
       answered.quoted === undefined && (await onlyQuestion(io, own, answered.since ?? 0))
     const quotedOwn = answered.quoted !== undefined && own.includes(answered.quoted)
@@ -272,15 +313,19 @@ async function settle(
   if (late || (!YES.has(said) && said !== "no")) return false
   if (said === "no") {
     await io
-      .tell(`left ${pending.key} as it was.`)
+      .tell(run ? `did not run ${name}.` : `left ${key} as it was.`)
       .catch((error: Error) => io.log(`ops-wa: the no line: ${error.message}`))
     return true
   }
-  await applied(io, pending.key, pending.value, pending.id, pending.proposed).catch(
-    (error: Error) =>
+  if (run)
+    void runStep(io, id, run).catch((error: Error) =>
+      io.log(`ops-wa: the result of ${name}: ${error.message}`),
+    )
+  if (set)
+    await applied(io, set.key, set.value, id, pending.proposed).catch((error: Error) =>
       io
-        .tell(`did not set ${pending.key}: ${error.message}`)
-        .catch(() => io.log(`ops-wa: ${pending.key} was not set: ${error.message}`)),
-  )
+        .tell(`did not set ${key}: ${error.message}`)
+        .catch(() => io.log(`ops-wa: ${key} was not set: ${error.message}`)),
+    )
   return true
 }
