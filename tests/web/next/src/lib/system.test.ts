@@ -1148,6 +1148,13 @@ describe("updateHover", () => {
     )
   })
 
+  test("it opens with who it is for, in the owner's lowercase", () => {
+    expect(updateMessage({ ...update, behind: 1, live: true }, now, "Ops")).toBe(
+      'ops, update the dashboard now: 1 new change on canary, newest "feat: a new filter"',
+    )
+    expect(updateMessage({ ...update, behind: 0 }, now, "Ops")).toBeNull()
+  })
+
   test("on the live dashboard it asks for the update now, with nothing about a roll to wait for", () => {
     const line = updateMessage({ ...update, branch: "live/dashboard", live: true }, now)
     expect(line).toBe(

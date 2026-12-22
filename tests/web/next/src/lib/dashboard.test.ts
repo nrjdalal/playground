@@ -23,6 +23,7 @@ import {
   longIdle,
   mergeEntries,
   dispatcherOf,
+  opsOf,
   dispatchersOf,
   nestCheckers,
   nestState,
@@ -1295,5 +1296,16 @@ describe("afterFrame", () => {
     expect(recovered).toEqual(clear)
     expect(run([40_000, 69_999], recovered).problem).toBeNull()
     expect(run([40_000, 70_000], recovered).problem).toEqual(failure)
+  })
+})
+
+describe("opsOf", () => {
+  const worker = (name: string, role = "manager") => ({ name, role, sessionId: `s-${name}` })
+
+  test("is the live session of the Ops kind, whatever its role, and none while Ops is down", () => {
+    const workers = [worker("dispatcher", "dispatcher"), worker("builder"), worker("ops")]
+    expect(opsOf(workers as Parameters<typeof opsOf>[0])?.sessionId).toBe("s-ops")
+    expect(opsOf(workers.slice(0, 2) as Parameters<typeof opsOf>[0])).toBeNull()
+    expect(opsOf(null)).toBeNull()
   })
 })

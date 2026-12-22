@@ -154,6 +154,28 @@ describe("a message sent from outside the chat", () => {
   })
 })
 
+describe("a row's ticket link", () => {
+  test("is a sibling of the row's own link, opening the issue in a new tab", async () => {
+    const sidebar = await source("components/dashboard/app-sidebar.tsx")
+    expect(sidebar).toContain("<TicketLink href={agent.ticketUrl}")
+    expect(sidebar).toContain('target="_blank"')
+    expect(sidebar.indexOf("<TicketLink href")).toBeGreaterThan(
+      sidebar.indexOf("</SidebarMenuButton>"),
+    )
+  })
+})
+
+describe("Update now", () => {
+  test("goes to the live Ops manager, never the dispatcher, and opens Ops' view", async () => {
+    const hook = (await source("components/dashboard/app-sidebar.tsx")).match(
+      /export function useDashboardUpdate[\s\S]*?\n}\n/,
+    )![0]
+    expect(hook).toContain("const live = opsOf(workers)")
+    expect(hook).toContain("outbox.send(live.name,")
+    expect(hook).not.toContain("dispatcher")
+  })
+})
+
 describe("the aside's tabs", () => {
   test("rest as far below the top as a sent message does in the chat, with less margin above the summary tab", () => {
     expect(SIDE_TOP).toBe(`pt-${STREAM_SCROLL.scrollMargin / 4}`)

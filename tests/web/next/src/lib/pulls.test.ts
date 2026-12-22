@@ -51,6 +51,7 @@ const agent = (name: string, pr: Pull | null, fields: Partial<Agent> = {}): Agen
   status: null,
   task: null,
   ticket: null,
+  ticketUrl: null,
   title: null,
   worker: null,
   workspace: null,

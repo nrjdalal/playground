@@ -100,6 +100,8 @@ export type Agent = {
   task: string | null
   // The Linear ticket the roster puts it on (ABC-123), which its sidebar row shows before its title.
   ticket: string | null
+  // Its issue on the stack's own repository, for a PG-<n> ticket; null for any other tracker's id, which no setting holds a URL for.
+  ticketUrl: string | null
   title: string | null
   // For a reviewer or tester, the full name of the worker whose pull request it checks, which its row nests under.
   worker: string | null
@@ -846,6 +848,31 @@ export function branchTicketOf(
   return linear ? `${linear[1]!.toUpperCase()}-${linear[2]}` : null
 }
 
+// Pure: the item the roster says the agent is on: its ticket, else the PG-<n> its title opens with.
+export const rosterItemOf = (roster: RosterAgent | null): string | null =>
+  roster?.ticket ?? /^(PG-\d+)\b/i.exec(roster?.title ?? "")?.[1]?.toUpperCase() ?? null
+
+// Pure: a worker on its next item drops the branch it left behind. When the roster names an item other than the branch's and the branch's pull request is merged, neither the branch nor the pull request is the agent's now; an open one stays, since the branch is then live work.
+export function movedOn(
+  roster: RosterAgent | null,
+  work: Work,
+  pull: Pull | null,
+  ownRepo = "",
+): { pull: Pull | null; work: Work } {
+  const item = rosterItemOf(roster)
+  const onBranch = branchTicketOf(work.branch, work.repo, ownRepo)
+  if (!item || !onBranch || item.toUpperCase() === onBranch || pull?.state !== "merged") {
+    return { pull, work }
+  }
+  return { pull: null, work: { ...work, branch: null, lookup: null } }
+}
+
+// Pure: the issue a PG-<n> ticket opens, on the stack's own repository; null for another tracker's id or with no repository named.
+export const ticketUrlOf = (ticket: string | null, ownRepo: string): string | null => {
+  const n = /^PG-(\d+)$/i.exec(ticket ?? "")?.[1]
+  return n && ownRepo ? `https://github.com/${ownRepo}/issues/${n}` : null
+}
+
 // Pure: one agent as the page shows it, at the moment now.
 export function agentOf(
   { live, roster }: Match,
@@ -883,7 +910,11 @@ export function agentOf(
     state: live?.light ?? "down",
     status: roster?.status ?? null,
     task: roster?.task ?? live?.task ?? null,
-    ticket: roster?.ticket ?? null,
+    ticket: rosterItemOf(roster),
+    ticketUrl: ticketUrlOf(
+      rosterItemOf(roster) ?? branchTicketOf(work.branch, work.repo, ownRepo),
+      ownRepo,
+    ),
     title: roster?.title ?? null,
     worker: roster?.worker ?? null,
     workspace: roster?.workspace ?? live?.workspace?.ref ?? null,
@@ -968,11 +999,12 @@ export async function agentsBoard(
             return null
           })
         : null
-      const pr = pull && { ...pull, gates: gatesAt(gates, pull) }
+      const now = movedOn(match.roster, work, pull, ownRepo)
+      const pr = now.pull && { ...now.pull, gates: gatesAt(gates, now.pull) }
       return agentOf(
         match,
         facts,
-        work,
+        now.work,
         pr,
         new Date(),
         heldReason(held, pr?.url ?? null),

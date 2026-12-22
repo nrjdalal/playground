@@ -23,6 +23,7 @@ import {
   ghGraphql,
   matchAgents,
   mergedOnce,
+  movedOn,
   mergedPullsPath,
   MERGED_PULLS_CAP,
   PR_TTL_MS,
@@ -32,8 +33,10 @@ import {
   readMergedPulls,
   queued as queuedFor,
   repoOf,
+  rosterItemOf,
   scanTranscript,
   scoreOf,
+  ticketUrlOf,
   workOf,
   type Pull,
   type TranscriptFacts,
@@ -273,6 +276,45 @@ const rosterAgent = (fields: Partial<RosterAgent> = {}): RosterAgent => ({
   status: "working",
   task: "Dashboard: Agents app",
   ...fields,
+})
+
+describe("ticketUrlOf", () => {
+  test("a PG ticket opens its issue on the stack's own repository, any other tracker's id nothing", () => {
+    expect(ticketUrlOf("PG-42", "acme/factory")).toBe("https://github.com/acme/factory/issues/42")
+    expect(ticketUrlOf("pg-42", "acme/factory")).toBe("https://github.com/acme/factory/issues/42")
+    expect(ticketUrlOf("FIX-1234", "acme/factory")).toBeNull()
+    expect(ticketUrlOf("PG-42", "")).toBeNull()
+    expect(ticketUrlOf(null, "acme/factory")).toBeNull()
+  })
+})
+
+describe("movedOn", () => {
+  const work = { branch: "PG-100-first", lookup: "acme/factory#PG-100-first", repo: "acme/factory" }
+  const pull = (state: Pull["state"]) =>
+    ({ state, url: "https://github.com/acme/factory/pull/1" }) as Pull
+
+  test("a worker on its next item drops the merged pull request it left behind", () => {
+    const roster = rosterAgent({ ticket: "PG-200" })
+    expect(movedOn(roster, work, pull("merged"))).toEqual({
+      pull: null,
+      work: { branch: null, lookup: null, repo: "acme/factory" },
+    })
+  })
+
+  test("the item can be the one the title opens with", () => {
+    const roster = rosterAgent({ title: "PG-200 sidebar row" })
+    expect(rosterItemOf(roster)).toBe("PG-200")
+    expect(movedOn(roster, work, pull("merged")).pull).toBeNull()
+  })
+
+  test("an open pull request stays, and so does a first-item row", () => {
+    const next = rosterAgent({ ticket: "PG-200" })
+    const open = pull("open")
+    expect(movedOn(next, work, open)).toEqual({ pull: open, work })
+    const same = rosterAgent({ ticket: "PG-100" })
+    expect(movedOn(same, work, pull("merged")).work).toBe(work)
+    expect(movedOn(rosterAgent(), work, pull("merged")).work).toBe(work)
+  })
 })
 
 describe("workOf", () => {

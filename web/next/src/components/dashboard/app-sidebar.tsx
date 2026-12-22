@@ -31,6 +31,7 @@ import {
   RiChatThreadLine,
   RiCpuFill,
   RiCpuLine,
+  RiExternalLinkLine,
   RiGithubFill,
   RiHardDrive3Fill,
   RiHardDrive3Line,
@@ -112,7 +113,7 @@ import {
 } from "@/components/ui/sidebar"
 import { toast } from "@/components/ui/toast"
 import { YardGroup } from "@/components/yard/yard-groups"
-import { agentLabel, chatLabel, kindWord, labelOf } from "@/lib/agent-label"
+import { agentLabel, kindWord, labelOf } from "@/lib/agent-label"
 import {
   checksOpen,
   doingOf,
@@ -130,7 +131,6 @@ import {
 import { config } from "@/lib/config"
 import {
   checkerOf,
-  dispatcherOf,
   dispatchersOf,
   GROUP_OF,
   heldCount,
@@ -143,6 +143,7 @@ import {
   nestCheckers,
   nestState,
   type Nested,
+  opsOf,
   otherRows,
   sessionGroups,
   sinName,
@@ -581,28 +582,27 @@ export function DashboardStats() {
   return <SystemIcons icons={icons} onNavigate={close} />
 }
 
-// The user menu card's update, while the build is behind the branch its checkout follows (main or canary): its hover says how far, the newest change and how to take it (updateHover), and Update now sends that as one message to the dispatcher's chat through the outbox (updateMessage), the owner's own click, one send a click, then opens the chat; with no dispatcher live it sends nothing and opens the chat's empty state. It never updates by itself. Below the owner rung, or with no update, null.
+// The user menu card's update, while the build is behind the branch its checkout follows (main or canary): its hover says how far, the newest change and how to take it (updateHover), and Update now sends that as one message to Ops through the outbox (updateMessage), the owner's own click, one send a click, then opens Ops' view; with no Ops live it sends nothing and opens the dispatcher's chat, whose hover says Ops is not running. It never updates by itself. Below the owner rung, or with no update, null.
 export function useDashboardUpdate(): MenuUpdate | null {
-  const { allowed, dispatcher, outbox, workers } = useDashboard()
+  const { allowed, outbox, workers } = useDashboard()
   const { data } = useSystem(allowed)
   const now = useNow()
   const router = useRouter()
   const close = useCloseSheet()
   const hover = updateHover(data?.update, new Date(now))
-  const message = updateMessage(data?.update, new Date(now))
+  const live = opsOf(workers)
+  const label = agentLabel(live?.name ?? "ops")
+  const message = updateMessage(data?.update, new Date(now), label)
   if (!allowed || !hover || !message || config.hosted) return null
-  const live = dispatcherOf(workers, dispatcher)
-  const to = live?.name ?? null
-  const label = live ? chatLabel(live, dispatcher) : dispatcherLabel(null, true)
-  const chat = to
-    ? `Update now sends this to ${label} in your chat`
-    : `Update now opens your chat with ${label}, which is not running`
+  const chat = live
+    ? `Update now sends this to ${label} in its chat`
+    : `Update now opens your chat, since ${label} is not running`
   return {
     hover: `${hover}\n${chat}`,
     onUpdate: () => {
-      if (to) outbox.send(to, { attachments: [], text: message })
+      if (live) outbox.send(live.name, { attachments: [], text: message })
       close()
-      router.push("/dashboard")
+      router.push(live ? `/dashboard?worker=${encodeURIComponent(live.sessionId)}` : "/dashboard")
     },
   }
 }
@@ -1108,6 +1108,9 @@ function SessionRowView({
         row
       )}
       {action}
+      {agent?.ticketUrl && lines.ticket && (
+        <TicketLink href={agent.ticketUrl} ticket={lines.ticket} />
+      )}
       {expandable && (
         <Chevron label={`${open ? "Hide" : "Show"} ${what}`} onClick={onToggle} open={open} />
       )}
@@ -1994,6 +1997,19 @@ function SessionsGroup({
 }
 
 // A row's chevron, drawn as the docs sidebar's: the stock icon 8px in from the row's right edge, its 32px row centring the stock top offset, turning 90 degrees in 200ms on open. It stays a button of its own, since a click on the row opens the session, and nothing opens on its hover.
+// A row's ticket as a link to its issue in a new tab, beside the row's own link and never inside it, shown on a wide screen over the logo's place while the pointer is on the row or a key has focus in it, and left out on a phone, which has no hover.
+function TicketLink({ href, ticket }: { href: string; ticket: string }) {
+  return (
+    <SidebarMenuAction
+      aria-label={`Open ${ticket} in a new tab`}
+      className={cn("right-7 max-md:hidden", TOGGLE_SHOWN)}
+      render={<a href={href} rel="noopener noreferrer" target="_blank" />}
+    >
+      <RiExternalLinkLine />
+    </SidebarMenuAction>
+  )
+}
+
 function Chevron({ label, onClick, open }: { label: string; onClick?: () => void; open: boolean }) {
   return (
     <SidebarMenuAction

@@ -477,6 +477,7 @@ const agentOfWorker = (worker: Worker): Agent => ({
   status: null,
   task: worker.task,
   ticket: null,
+  ticketUrl: null,
   title: worker.title,
   worker: null,
   workspace: worker.workspace?.ref ?? null,
