@@ -9,6 +9,8 @@ export const socketPath = (data: string) => join(data, "whatsapp", "wa.sock")
 
 type Reply = { ids?: string[]; note?: string; refusal?: string; sent?: true }
 
+type Photo = (path: string) => Promise<string>
+
 type React = (emoji: string, on: { id?: string; who?: Who }) => Promise<string>
 
 export function serve(
@@ -23,6 +25,7 @@ export function serve(
   react?: React,
   settingSet?: (id: string, key: string, value: string) => Promise<string>,
   settingPropose?: (key: string, value: string) => Promise<string>,
+  _photo?: Photo,
 ) {
   const server = Bun.listen<{ done: boolean; text: string }>({
     socket: {
@@ -174,6 +177,11 @@ export const reactRequest = (path: string, emoji: string, on: { id?: string; who
     { react: emoji, ...(on.id && { id: on.id }), ...(on.who === "alert" && { to: "alert" }) },
     600_000,
   )
+
+// wa photo's side: the photo's path to ops-wa, which sets its own number's photo, and its answer.
+export const photoRequest = async (_path: string, _file: string): Promise<{ refusal?: string }> => {
+  throw new Error("not built")
+}
 
 // wa alert-set's side: the owner's message id to ops-wa, and its answer.
 export const requestAlertSet = (path: string, id: string) => ask(path, { alertSet: id }, 60_000)

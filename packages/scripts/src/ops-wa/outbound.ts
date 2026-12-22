@@ -82,6 +82,11 @@ export async function readOutbound(outbox: string, path: string): Promise<Outbou
   return { bytes, kind, mimetype, name, ...(type.text && { text: bytes.toString("utf8") }) }
 }
 
+// A photo wa photo names, read whole: refused unless it is a png, jpg, jpeg or webp regular file in the outbox.
+export async function readPhoto(_outbox: string, _path: string): Promise<Buffer> {
+  throw new Error("not built")
+}
+
 // What a send carries beside its body, one at most, a quote beside text alone: a file from the outbox, a location, a kept message it quotes, an edit or a delete of one of our own messages, each by its id, or the mark that it is the live status (bridge.ts).
 export type Extra = {
   delete?: string

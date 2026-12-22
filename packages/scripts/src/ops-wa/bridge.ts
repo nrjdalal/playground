@@ -86,6 +86,7 @@ type Events = { call: Call[]; "messages.update": Update[]; "messages.upsert": Up
 export type Sock = {
   ev: { on<K extends keyof Events>(name: K, fn: (arg: Events[K]) => void): void }
   sendMessage(jid: string, content: Content): Promise<unknown>
+  updateProfilePicture?(jid: string, content: Buffer): Promise<unknown>
   // the linked device's own chat ids, which a vote on its poll is encrypted with
   user?: { id?: string; lid?: string } | null
 }
@@ -1786,6 +1787,7 @@ export function sender(
         queued(() => pollNow(name, values, selectableCount)),
       remind: () => queued(remindNow),
       waiting: (line: string) => queued(() => waitingNow(line)),
+      photo: (_path: string): Promise<string> => queued(async () => "not built"),
       react: (emoji: string, on: { id?: string; who?: Who }) => queued(() => reactNow(emoji, on)),
     },
   )
