@@ -3,14 +3,12 @@
 const OPTIONAL_CHECKS = ["CodeRabbit"]
 const GREEN = ["neutral", "skipped", "success"]
 
-// The one rule for a clean merge: CLEAN, or UNSTABLE with an optional check (CodeRabbit) the only one not green.
+// The one rule for a clean merge: CLEAN, or UNSTABLE with something not green, and no check but an optional one (CodeRabbit) not green.
 export const mergeClear = (merge: string, notGreen: string[]): boolean =>
-  merge === "CLEAN" ||
-  (merge === "UNSTABLE" &&
-    notGreen.length > 0 &&
-    notGreen.every((c) => OPTIONAL_CHECKS.includes(c)))
+  (merge === "CLEAN" || (merge === "UNSTABLE" && notGreen.length > 0)) &&
+  notGreen.every((c) => OPTIONAL_CHECKS.includes(c))
 
-// The names in a check-runs list, one `name<TAB>status<TAB>conclusion` per line, that are not completed as success, neutral or skipped.
+// The names in a list of check runs and commit statuses, one `name<TAB>status<TAB>conclusion` per line (a status is `completed` with its state), that are not completed as success, neutral or skipped.
 export const notGreenIn = (tsv: string): string[] =>
   tsv
     .split("\n")

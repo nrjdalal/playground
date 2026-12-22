@@ -62,12 +62,13 @@ Done when `render.ts` last printed `card <id> unchanged: no edit` or `card <id> 
 
 ## 2. Fresh head check
 
-Run it before any merge on the owner's word, reading the PR fresh, never from the board. With `<repo>` as `owner/name`, `<n>` its number, `<login>` the gh account's own login, which the `gh api user` line prints, `<logins>` each trusted login quoted and comma-separated (the board rules; `playground settings get github.reviewers` and `github.reviewerRepos` print the lists), and `<yes time>` the owner's message time, the Inbox answer's time or the owner's chat or Slack line's time:
+Run it before any merge on the owner's word, reading the PR fresh, never from the board. With `<repo>` as `owner/name`, `<n>` its number, `<login>` the gh account's own login, which the `gh api user` line prints, `<logins>` each trusted login quoted and comma-separated (the board rules; `playground settings get github.reviewers` and `github.reviewerRepos` print the lists), `<checks file>` a file in your scratchpad, `<merge state>` what the `gh pr view` line prints, and `<yes time>` the owner's message time, the Inbox answer's time or the owner's chat or Slack line's time:
 
 ```bash
 gh api repos/<repo>/pulls/<n> --jq '{sha: .head.sha, draft: .draft, state: .state}'
 gh pr view <n> --repo <repo> --json mergeStateStatus --jq .mergeStateStatus
 gh api 'repos/<repo>/commits/<sha>/check-runs?per_page=100' --paginate --jq '.check_runs[] | [.name, .status, .conclusion] | @tsv' > <checks file>
+gh api 'repos/<repo>/commits/<sha>/status?per_page=100' --jq '.statuses[] | [.context, "completed", .state] | @tsv' >> <checks file>
 bun --no-env-file "$PLAYGROUND_REPO/extensions/core/skills/pr-board/scripts/go.ts" <merge state> < <checks file>
 gh api graphql -f query='query { repository(owner: "<owner>", name: "<name>") { pullRequest(number: <n>) { reviewThreads(first: 100) { nodes { isResolved } } } } }' --jq '[.data.repository.pullRequest.reviewThreads.nodes[] | select(.isResolved | not)] | length'
 gh api 'repos/<repo>/commits/<sha>/check-suites?per_page=100' --jq '[.check_suites[].created_at] | min'
