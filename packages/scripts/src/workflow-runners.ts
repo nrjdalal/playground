@@ -4,15 +4,21 @@
 export const FORBIDDEN_LABELS = ["Linux", "X64", "mac", "playground", "self-hosted"]
 
 const HOSTED = /^(ubuntu|macos|windows)-[\w.]+$/
+const LOCAL_WORKFLOW = /^\.\/\.github\/workflows\/[\w.-]+\.ya?ml$/
 const MATRIX = /^\$\{\{\s*matrix\.([\w-]+)\s*\}\}$/
 
 type Step = { uses?: unknown; with?: { ref?: unknown } }
-type Job = { "runs-on"?: unknown; steps?: Step[]; strategy?: { matrix?: Record<string, unknown> } }
+type Job = {
+  "runs-on"?: unknown
+  steps?: Step[]
+  strategy?: { matrix?: Record<string, unknown> }
+  uses?: unknown
+}
 
 const triggers = (on: unknown): string[] =>
   typeof on === "string" ? [on] : Array.isArray(on) ? on.map(String) : Object.keys(on ?? {})
 
-// One problem per rule broken, naming the file, the job and the rule: (1) runs-on is one hosted image, a matrix value counting when every value it lists is one; (2) no self-hosted runner's label; (3) no other expression; (4) no object form (group: or labels:); (5) no pull_request_target or workflow_run trigger beside a checkout of the PR's head, which runs with the base repo's secrets.
+// One problem per rule broken, naming the file, the job and the rule: (1) runs-on is one hosted image, a matrix value counting when every value it lists is one, and a job that calls a workflow file of this repo counting by that file's own check; (2) no self-hosted runner's label; (3) no other expression; (4) no object form (group: or labels:); (5) no pull_request_target or workflow_run trigger beside a checkout of the PR's head, which runs with the base repo's secrets.
 export const runnerProblems = (name: string, text: string): string[] => {
   let doc: { jobs?: Record<string, Job>; on?: unknown }
   try {
@@ -25,6 +31,7 @@ export const runnerProblems = (name: string, text: string): string[] => {
   for (const [id, job] of jobs) {
     const at = `${name} job ${id}:`
     const runsOn = job["runs-on"]
+    if (runsOn === undefined && LOCAL_WORKFLOW.test(String(job.uses))) continue
     if (runsOn && typeof runsOn === "object" && !Array.isArray(runsOn)) {
       problems.push(`${at} rule 4, runs-on in the object form reaches runner groups`)
       continue

@@ -1216,9 +1216,11 @@ describe("a due ship PR, in the tick", () => {
       subjects = ["feat(PG-1): a", "fix(PG-2): b", "fix(PG-3): c"] as readonly string[],
       firstHoursAgo = 1,
       test = "success" as string | null,
+      clock = { conclusion: "success", html_url: "https://github.com/run/1", id: 1 },
     } = {},
   ) => ({
     ...quiet,
+    "workflows/clock-ahead.yml/runs": JSON.stringify({ workflow_runs: [clock] }),
     "remote get-url": "git@github.com:acme/playground.git\n",
     "state=open": JSON.stringify([
       { head: { ref: "feature", sha: "f00" }, number: 7 },
@@ -1305,6 +1307,32 @@ describe("a due ship PR, in the tick", () => {
     await beat("tick").run(run.ctx)
     expect(run.sent).toEqual([])
     expect(run.runs.filter((argv) => argv[0] === "gh")).toEqual([])
+  })
+
+  test("a red daily clock-ahead run on canary, read once an hour, tells the builder once, and the next red one again", async () => {
+    const ops = scratch()
+    const now = at(13, 5)
+    const red = (id: number) =>
+      github(now, {
+        clock: { conclusion: "failure", html_url: `https://github.com/run/${id}`, id },
+        subjects: [],
+      })
+    const told = async (answers: Answers, when = now) => {
+      const run = fake(ops, when, answers)
+      await beat("tick").run(run.ctx)
+      const reads = run.runs.filter((argv) => argv.join(" ").includes("clock-ahead.yml"))
+      expect(reads).toHaveLength(when === now ? 1 : 0)
+      return run.sent
+    }
+    const line = (id: number) => ({
+      text: `the daily clock-ahead run on canary ended failure: https://github.com/run/${id}; its fix comes before other test work`,
+      to: "builder",
+    })
+    for (const minute of [20, 35, 50]) expect(await told(red(41), at(13, minute))).toEqual([])
+    expect(await told(red(41))).toEqual([line(41)])
+    expect(await told(red(41))).toEqual([])
+    expect(await told(github(now, { subjects: [] }))).toEqual([])
+    expect(await told(red(42))).toEqual([line(42)])
   })
 
   test("a held merge lock tells no one until it goes", async () => {

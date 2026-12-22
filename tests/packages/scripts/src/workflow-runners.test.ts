@@ -42,6 +42,28 @@ describe("runnerProblems", () => {
     expect(rules(matrix("[ubuntu-latest, self-hosted]"))).toContain("2")
   })
 
+  const calls = (uses: string) => `on: push\njobs:\n  build:\n    uses: ${uses}\n`
+
+  test("a job that calls a workflow file of this repo passes, since that file is checked itself", () => {
+    expect(runnerProblems("x.yml", calls("./.github/workflows/auto-check-build.yml"))).toEqual([])
+  })
+
+  test.each([
+    ["another repo's workflow", "acme/ci/.github/workflows/build.yml@main"],
+    ["another repo's workflow with no ref", "acme/ci/.github/workflows/build.yml"],
+    ["this repo's file from a ref", "./.github/workflows/auto-check-build.yml@main"],
+    ["a path that climbs out of the folder", "./.github/workflows/../../other.yml"],
+    ["a file outside the folder", "./.github/actions/install-zsh/action.yml"],
+    ["an expression", "${{ inputs.workflow }}"],
+  ])("a job that calls %s fails rule 1", (_case, uses) => {
+    expect(rules(calls(uses))).toContain("1")
+  })
+
+  test("a job that names a runner beside the workflow it calls is still held to a hosted one", () => {
+    const text = `${calls("./.github/workflows/auto-check-build.yml")}    runs-on: self-hosted\n`
+    expect(rules(text)).toContain("2")
+  })
+
   test("the object form reaches runner groups, so it fails rule 4", () => {
     expect(rules(workflow("{ group: ours }"))).toEqual(["4"])
     expect(rules(workflow("{ labels: [ubuntu-latest] }"))).toEqual(["4"])
