@@ -16,3 +16,9 @@ After you merge `canary` into the branch, run that grep for what the incoming co
 and fix every line still describing the old meaning in a commit after the merge before you ask for the next round, since stale lines from a merge once cost two docs-only rounds; done when no line of the PR's docs describes a meaning those commits changed.
 When the PR moves text out of a file, run `git grep -n <old file name>` over the whole repo too, code comments, `scripts/hooks/README.md` and `.agents/dashboard/` included, and check each hit against the moved text at the old base, since one PR's greps kept to one folder and missed 7 hits, which cost two rounds.
 Done when the body's Evidence names each touched doc and skill by its full repo path with its check, doc-sync's result and each list grep and changed-term grep with its hits, the moved-text grep's included, before the review's round 1 opens.
+
+A PR whose diff holds a visible file, by the `preview` gate's list in [pr-merge's README](../packages/scripts/src/pr-merge/README.md#gates), merges only on the owner's yes.
+Once the reviewer's 5/5 and the tester's PASS stand at the head, send your lead the tester's before and after shots, the PR's link and the head's full sha; the dispatcher posts the card, in the shape [The preview card](../packages/scripts/src/pr-merge/README.md#the-preview-card) gives, and its id comes back to you.
+Then write `UI preview at <sha>: Inbox <id>` in the body, on a line of its own.
+When nothing looks different, there is no card: write `UI preview at <sha>: no visible change`, and ask the tester to confirm it in its PASS.
+Done when `bun run pr:merge <n> --explain` reads ✓ on `preview`.

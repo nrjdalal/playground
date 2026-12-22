@@ -1,6 +1,6 @@
 # pr:merge, pr:ready and pr:train
 
-A Playground PR reaches `canary` only through `bun run pr:merge <n>`, or merge-on-ready (`bun run pr:train ready`), which runs pr:merge on the first gated PR in queue order, once it is ready at 5/5 with GitHub's checks green at its head, for a diff under `web/next/` its tester's PASS there, and for an installer or first-run diff the new-user gate's PASS there.
+A Playground PR reaches `canary` only through `bun run pr:merge <n>`, or merge-on-ready (`bun run pr:train ready`), which runs pr:merge on the first gated PR in queue order, once it is ready at 5/5 with GitHub's checks green at its head, for a diff under `web/next/` its tester's PASS there, for a visible one the owner's yes, and for an installer or first-run diff the new-user gate's PASS there.
 Merge-on-ready runs only where `jobs.opsMergeTrain` is on, which is off by default, so elsewhere a PR merges by `bun run pr:merge <n>` alone.
 This file holds the gates, the merge lock and the merge queue's readers.
 Every gh call either makes goes through `runGh` in `merge.ts`, which skips gh and answers `gh unreachable: <reason>` while ops-tick's gh sign-in probe reads failed, so a broken gh is never flooded ([LIFECYCLE.md](../../../../extensions/core/skills/playbook/LIFECYCLE.md)'s ops-tick beats).
@@ -39,6 +39,11 @@ pr:merge refuses a PR the repo's owner did not open unless `--outside-author <lo
   A path the verdict names outside the diff counts for nothing, and the refusal names each path still unnamed; a PR changing none passes with `the PR changes no check that judges it`.
 - `tester`: on a diff with a file under `web/next/`, the newest `## TesterBot · <PASS|FAIL> at <sha7>` on the head reads PASS, since a UI change lands only once its tester has driven it (`testerGate` in `gates.ts`; a UI PR once merged on ready while its tester's drive was still open).
   No verdict at the head refuses, naming the line it waits for and the next move, spawn or resume the PR's tester; a FAIL, or a PASS at an older head, refuses too, and a diff with no `web/next/` file meets no `tester` gate.
+- `preview`: on a diff with a visible file, the PR merges only on the owner's yes to its shots, or on a tester's word that nothing looks different (`previewGate` in `preview.ts`), since a visible change once merged with the owner never asked.
+  A visible file (`visibleFiles`) is one under `web/next/` ending in `.tsx`, `.css`, `.svg`, `.png`, `.ico` or `.woff2`, or a file under `web/next/content/docs/` that `canary` does not have, a renamed one included; a changed docs page is not one.
+  A diff with none meets no `preview` gate; a `.ts` change that moves something on the page is the reviewer's to catch, who asks for a card.
+  The body holds one of two lines, on a line of its own, `<sha>` the full sha: `UI preview at <sha>: Inbox <id>`, whose card is [The preview card](#the-preview-card)'s, or `UI preview at <sha>: no visible change`.
+  The second passes when it names the head and the newest tester's verdict there reads `## TesterBot · PASS at <sha7> · no visible change`; the line alone, or beside a plain PASS, refuses, and a new head needs a new line and a new PASS.
 - `new-user`: on an installer or first-run diff, one with a file `NEW_USER_PATHS` covers (`packages/scripts/src/new-user-gate/paths.ts`: the installer, first run's trust and setup, the first start and the gate itself, `scripts/spawn.sh` whole, since a gate run takes 65 to 121 s, well under the 10 minutes that would call for matching only its first-start block), the newest `## NewUserGate · <PASS|FAIL|INCONCLUSIVE> at <sha7>` on the head reads PASS (`newUserGate` in `gates.ts`), since a broken `curl | bash` once showed only at a ship's gate run.
   `bun run gate:new-user <head> --pr <n>`, run through `~/.playground/ops/run-slot.sh`, posts that line from a file with `gh pr comment --body-file`: FAIL on a failed step or a run cut short, INCONCLUSIVE when a step was or when a spawn could not start, which it names as a gate environment fault (it reads this machine, not the build), else PASS, then the count, each step that did not pass, and each passed step that took no shot, with its reason.
   An INCONCLUSIVE refuses like a FAIL, its reason printed; no verdict at the head refuses, naming the matched files and that run; a diff matching no path meets no `new-user` gate.
@@ -65,6 +70,28 @@ A blank line, a move (its text added elsewhere in the merge's diff) and a rewrit
 A line a merge of `canary` dropped clears once the squash holds it again or `canary` drops it too, so it stays lost after a new merge of `canary` and after a restore that a later own commit replaces: redo that merge plainly and re-apply the change in a commit of the PR's own, or keep the line.
 When every lost line sits under `scripts/hooks/bundled/`, the refusal names its cause, bundles rebuilt inside the merge, and that redo: merge `canary` plainly, commit the merge with `canary`'s bundles as they are, then run `bun run hooks:bundle` and commit the rebuild on its own (`hooks:bundle` refuses to write while a merge is in progress).
 After that reset, `bun run hooks:merge-canary` makes that merge and rebuild, two commits, from a clean tree (`scripts/hooks/README.md`).
+
+## The preview card
+
+The owner's yes to a visible change is an Inbox card, which the `preview` gate reads through `playground ask get`, never from a PR comment (`cardRefusals` in `inbox-card.ts`, which `ship:merge`'s waiver shares).
+The dispatcher posts the card, one for a PR or one for a batch: the PR's worker sends its shots to its lead, who sends them on.
+
+- An `ask` decision with `scope: "factory"`, its attachments each PR's shots before and after, at laptop and phone width, in light and in dark, on a fixture stack.
+- Its `text` gives each PR a line of its own holding that PR's link and the full sha its shots were taken at: `- https://github.com/<owner>/<repo>/pull/<n> at <sha>`.
+- Each go row reads `Merge #<n> as shown`, a batch's `Merge #<n>, #<n> as shown`; a batch may offer a second row for part of it.
+
+A PR passes when the owner approved a row that names its number, and the text holds its link beside the sha its body's line names.
+A yes given on WhatsApp lands on the card as the same pick (`via: "whatsapp"`, ADR 0024) and is read alike.
+The gate refuses:
+
+- a card that is open, denied, dismissed or closed by a session's `settle`;
+- one approved by Edit, whose words name no row, and one a session other than the dispatcher posted;
+- one whose words changed after the yes, which `ask edit` stamps as `answer.editedAt`, so leave an approved card unedited until its PRs merge;
+- an Inbox that does not answer, or does not hold the card.
+
+The yes covers what the card showed: `git patch-id --stable` of the visible files' change from `canary` reads the same at the card's sha and at the head (`sameAt`).
+So a merge of `canary` or a test fix needs no second yes, while a changed visible file refuses and asks for new shots and a new card.
+`playground ask` reads the Inbox of the machine it runs on, so a visible PR merges from the machine whose Dashboard holds its card, and any other refuses it.
 
 ## Holds and rulings
 

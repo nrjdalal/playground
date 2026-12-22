@@ -929,6 +929,8 @@ export type InboxAnswer = {
   comments?: Record<string, string>
   dismissed?: true
   dismissedAt?: string
+  // when its poster changed the words of a decision or draft the owner had answered, so a gate reading the yes sees it covers other words (packages/scripts/src/pr-merge/inbox-card.ts)
+  editedAt?: string
   editedText?: string
   link?: string
   linkLabel?: string
@@ -1999,6 +2001,11 @@ export async function editItem(
     .set({
       // an edit answers his reply, so the card waits on him again
       ...(choiceOf(item) === "replied" && { answer: null }),
+      ...(item.kind !== "update" &&
+        item.status !== "open" &&
+        !isDeepStrictEqual(wordsOf({ ...data, preview }), wordsOf(item)) && {
+          answer: sql`${inboxItem.answer} || (${JSON.stringify({ editedAt: now.toISOString() })}::text)::jsonb`,
+        }),
       ...(reopens && {
         answer: sql`nullif(${inboxItem.answer} - 'dismissedAt', '{}'::jsonb)`,
         rank: null,

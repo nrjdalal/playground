@@ -3315,6 +3315,34 @@ describe.skipIf(!dockerUp())("the inbox store", () => {
     })
   })
 
+  // pr:merge and ship:merge read the owner's yes from the card, so words changed under it must show (PG-3949)
+  test("an edit that changes an approved ask's words marks its answer edited, keeping the yes; the same words, and an open ask's edit, mark nothing", async () => {
+    const ask = (text: string) =>
+      decision({ options: [{ label: "Merge #12 as shown" }], text, type: "ask" })
+    const open = await post(ask("one"))
+    const before = await store.editItem(db, open.id, ask("two"))
+    expect(before.ok && before.item.answer).toBe(null)
+    const answered = await store.answerItem(
+      db,
+      open.id,
+      { action: "approve", option: 0 },
+      { actor },
+    )
+    if (!answered.ok) throw new Error(answered.message)
+    const approved = answered.item
+    expect(approved.status).toBe("approved")
+    const same = await store.editItem(db, open.id, ask("two"))
+    expect(same.ok && same.item.answer).toEqual(approved.answer)
+    const at = new Date(Date.parse(approved.updatedAt) + 60_000)
+    expect(await store.editItem(db, open.id, ask("three"), at)).toMatchObject({
+      item: {
+        answer: { choice: "approve", editedAt: at.toISOString(), option: 0 },
+        status: "approved",
+      },
+      ok: true,
+    })
+  })
+
   test("the poster edits its own item in place, bumping updatedAt and version; another session's, a closed item and a bad shape are refused (PG-2547)", async () => {
     const posted = await post(decision(SLACK))
     const at = new Date(Date.parse(posted.updatedAt) + 60_000)

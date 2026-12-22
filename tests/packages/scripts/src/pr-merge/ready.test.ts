@@ -92,13 +92,30 @@ describe("pr:train ready", () => {
     await held.ready(gates)
     expect(held.merges).toEqual([])
     const file = await Bun.file(gates).json()
-    expect(file.prs).toEqual({ "o/r#7": { failed: ["tester"], head: HEAD } })
+    expect(file.prs).toEqual({ "o/r#7": { failed: ["tester", "preview"], head: HEAD } })
     expect(Number.isNaN(Date.parse(file.at))).toBe(false)
 
     const passing = world(factsOf({ draft: true }))
     const next = join(scratch, "gates-pass", "gates.json")
     await passing.ready(next)
     expect((await Bun.file(next).json()).prs).toEqual({ "o/r#7": { failed: [], head: HEAD } })
+  })
+
+  // merge-on-ready lands a green PR on its own, so it waits for the owner's yes as pr:merge does (PG-3949)
+  test("a visible web change its tester passed waits for the owner's yes, and merges on a tester's no visible change", async () => {
+    const seen = (rest: string) => ({
+      comments: [
+        ...factsOf().comments,
+        said(`## TesterBot · PASS at ${HEAD.slice(0, 7)} · ${rest}`),
+      ],
+      files: ["web/next/src/x.tsx"],
+    })
+    const waits = world(factsOf(seen("both shots attached")))
+    expect(await waits.ready()).toEqual({ refused: [], unreadable: [] })
+    expect(waits.merges).toEqual([])
+    const body = `${SKILL_BODY}\nUI preview at ${HEAD}: no visible change\n`
+    const same = world(factsOf({ ...seen("no visible change"), body }))
+    expect((await same.ready()).merged?.n).toBe(7)
   })
 
   test("a gates file it cannot write still merges the ready PR", async () => {

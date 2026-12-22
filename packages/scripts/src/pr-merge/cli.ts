@@ -42,6 +42,9 @@ at that head and the head is up to date with canary:
                 each such path: Reviewed check change: <path>
   tester        on a diff under web/next/: ## TesterBot (or ## Tester) · PASS at <sha7>,
                 at the head
+  preview       on a visible diff under web/next/: the owner's yes on the Inbox card the body
+                names, UI preview at <sha>: Inbox <id>, or UI preview at <sha>: no visible
+                change with a tester's PASS at the head that says the same
   new-user      on an installer or first-run diff (NEW_USER_PATHS): ## NewUserGate · PASS
                 at <sha7>, at the head
   types         last, inside the merge lock: the tree the squash makes type-checks by CI's own
