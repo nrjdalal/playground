@@ -645,13 +645,13 @@ const ownTempOf = (own: string, session: string, tmp: string): boolean =>
   basename(own).startsWith(`playground-${session}.`) &&
   !!lstat(own)?.isDirectory()
 
-// The caller's own temp folder a path sits in, or undefined: the path or an ancestor of it that sits directly in tmp and is the session's own real folder, so a path inside the temp folder (a venv harness) skips the file count as the folder itself does; own's parent is real, so a link leading out of the folder is judged where it really is.
-const ownTempFolderOf = (own: string, session: string, tmp: string): string | undefined => {
+// True when the path or an ancestor of it sits directly in tmp and is the session's own real folder, so a path inside the temp folder (a venv harness) skips the file count as the folder itself does; own's parent is real, so a link leading out of the folder is judged where it really is.
+const inOwnTemp = (own: string, session: string, tmp: string): boolean => {
   let cur = own
   for (;;) {
-    if (ownTempOf(cur, session, tmp)) return cur
+    if (ownTempOf(cur, session, tmp)) return true
     const parent = dirname(cur)
-    if (parent === cur) return undefined
+    if (parent === cur) return false
     cur = parent
   }
 }
@@ -736,7 +736,7 @@ export function quarantine(
     )
   // The measure skips the tree's rebuildable folders, so the tripwire judges what the trash will hold and a refused rm keeps its tree whole; the strip runs on the moved tree, once every refusal is past. A carve-out's move keeps its tree whole, and an ended session's whole scratch or scratchpad folder, the session's own temp folder and a path inside it, a path inside the session's own scratchpad folder (a ship rehearsal's two clones), or a retired data folder skips the file count, keeping the byte cap; with gone, a gone session's entry directly in scratch/ skips both, since a bench run's copies pass 2 GB and nothing else clears them (issue 3142).
   const own = join(real(dirname(abs)), basename(abs))
-  const temp = ownTempFolderOf(own, opts.session, io.tmp ?? "/tmp") !== undefined
+  const temp = inOwnTemp(own, opts.session, io.tmp ?? "/tmp")
   const ownPad = join(real(join(data, "scratchpad")), opts.session)
   const whole = (ended && own === ended) || temp || (own !== ownPad && inside(own, ownPad))
   // an approved path moves whole, its size already checked against the card's
