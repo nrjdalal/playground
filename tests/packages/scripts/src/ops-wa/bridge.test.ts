@@ -1,6 +1,6 @@
 import { afterAll, describe, expect, test } from "bun:test"
 import { createCipheriv, createHash, createHmac, randomBytes } from "node:crypto"
-import { mkdtempSync, rmSync, statSync } from "node:fs"
+import { mkdtempSync, readFileSync, rmSync, statSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 
@@ -1774,6 +1774,28 @@ describe("an open decision stays pinned (#2847)", () => {
     h.open.splice(0, 1)
     await h.pass()
     expect(await h.kept()).toMatchObject([{ ref: 12, off: { tries: 1 } }])
+  })
+
+  // what the file holds while the pass still runs, so a pass cut short after an unpin went out sends no second one
+  test("an unpin's record is on disk before the next one goes out", async () => {
+    const h = await withPins([card(12), card(13)])
+    h.open.splice(0, 2)
+    const real = h.fake.sock.sendMessage
+    const tries: (number | undefined)[][] = []
+    h.fake.sock.sendMessage = (to, content) => {
+      if (content.type === 2) {
+        const { pins } = JSON.parse(readFileSync(join(h.dir, "pins.json"), "utf8")) as {
+          pins: { off?: { tries: number } }[]
+        }
+        tries.push(pins.map((p) => p.off?.tries))
+      }
+      return real(to, content)
+    }
+    await h.pass()
+    expect(tries).toEqual([
+      [undefined, undefined],
+      [1, undefined],
+    ])
   })
 
   test("what each pin did goes to wa-pins.log, one line a time, naming no card's words", async () => {
