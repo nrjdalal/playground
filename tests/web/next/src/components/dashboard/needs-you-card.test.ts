@@ -228,6 +228,18 @@ describe("a choice's preview (PG-1247)", () => {
     expect(preview).toContain("+--+\n|  |\n+--+")
   })
 
+  // A static render has no focus or pick, so each choice is shown by being the first with a preview.
+  test.each([0, 1, 2])("the box holds the preview of the choice at index %i", (shown) => {
+    const previews = ["+--+\n|  |\n+--+", "+-+\n+-+", "const gap = 4\nconst row = 32"]
+    const html = render({
+      item: previewing(...previews.map((text, i) => (i < shown ? undefined : text))),
+      onAnswer,
+    })
+    const [, box = ""] = html.split('data-slot="code-block"')
+    expect(box).toContain(`aria-label="Preview of Choice ${shown + 1}"`)
+    previews.forEach((text, i) => expect(box.includes(text)).toBe(i === shown))
+  })
+
   // The preview is text a session wrote, so nothing in it is drawn as markdown or HTML.
   test("is plain text, its markdown and HTML shown as written", () => {
     const html = render({
