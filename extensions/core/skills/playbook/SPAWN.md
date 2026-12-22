@@ -387,7 +387,7 @@ Both take a probe's own start, `spawn.sh probe <name> <reports-to> <brief>`, any
    so the pane goes by the label the peer's spawn.sh set, and close ends this machine's row (a parked one stays parked) and drops the handle once the peer's close passes or the peer finds no pane under the label, as when the session ended there first.
    Its lead closes it that way once it reports its merge, since auto-end here reads none of its transcript or PRs.
    That is the **signal** rule across machines: a peer session stops by that handle or a pid you started, and `no-kill-by-name` refuses a kill by name, pattern or port inside an ssh call's remote line as it does here.
-   Done when this machine's row reads `ended`.
+   Done when this machine's row reads `ended`, or still `parked` for a parked one.
 5. Remove its worktree from here: `playground rm --worktree <path> --peer <machine>`, `<machine>` the peer's name in `PLAYGROUND_PEERS`, sends this machine's roster on `rm`'s one ssh to the peer,
    whose far end runs the hold check against that roster and the peer's own roster (its checkers' rows), git and processes, then moves the worktree into the peer's trash, where `playground rm --restore` run on the peer brings it back.
    Done when the peer's `git -C <main checkout> worktree list` no longer shows it.
