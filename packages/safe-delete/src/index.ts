@@ -85,6 +85,7 @@ export type TrashEntry = {
   reason: string
   session: string
   size: number
+  snapshot?: true
   stray?: true
   stripped?: number
 }
@@ -419,6 +420,21 @@ const rehearsalOf = (path: string, data: string): string | undefined => {
   return own === abs && rehearsalPlace(own, data) && lstat(own)?.isDirectory() ? own : undefined
 }
 
+// A skill snapshot's folder name, the 16 hex orgs.ts's writePlugin names it by.
+export const SNAPSHOT = /^[0-9a-f]{16}$/
+
+// A skill snapshot's own place, orgs/<set>/<16 hex> directly in the data folder, with no symlink at orgs/ or its set, which only quarantine's snapshot option removes and a restore puts back.
+const snapshotPlace = (path: string, data: string): string | undefined => {
+  const abs = resolve(path)
+  const own = join(real(dirname(abs)), basename(abs))
+  return lstat(dirname(abs))?.isDirectory() &&
+    dirname(dirname(own)) === join(real(data), "orgs") &&
+    SESSION.test(basename(dirname(own))) &&
+    SNAPSHOT.test(basename(own))
+    ? own
+    : undefined
+}
+
 // Why an approved path is not the one its card names as the list showed it, or null: a path written relative or with a `..`, a symlink at it or on its way, or a size other than the card's.
 const approvedRefusal = (path: string, approved: Approved): string | null => {
   if (!isAbsolute(path) || path.split(sep).includes(".."))
@@ -457,7 +473,7 @@ const whyProtected = (
   return null
 }
 
-// Why a path may not be deleted, or null: checked at the path's own place and at its symlink's target. A session's name exempts its own two scratch folders, its own loose scratch file, its own settings files (SESSION_SETTINGS) and a note directly in its own memory folder, MEMORY.md aside (ownScratchOf), and the paths in `ended`, ended sessions' scratch and scratchpad folders (endedPadOf), gone sessions' entries directly in scratch/ (goneScratchOf) and the retired data folders (retiredOf), and nothing else; with stray, the path itself is exempt from the main checkout's refusal alone, as playground rm --stray checked it untracked (issue 3083).
+// Why a path may not be deleted, or null: checked at the path's own place and at its symlink's target. A session's name exempts its own two scratch folders, its own loose scratch file, its own settings files (SESSION_SETTINGS) and a note directly in its own memory folder, MEMORY.md aside (ownScratchOf), and the paths in `ended`, ended sessions' scratch and scratchpad folders (endedPadOf), gone sessions' entries directly in scratch/ (goneScratchOf), the retired data folders (retiredOf) and a skill snapshot (snapshotPlace), and nothing else; with stray, the path itself is exempt from the main checkout's refusal alone, as playground rm --stray checked it untracked (issue 3083).
 export function isProtected(
   path: string,
   roots: Roots,
@@ -671,6 +687,8 @@ export function quarantine(
     git?: WorktreeGit
     reason: string
     session: string
+    // nightly-clean's skill snapshot, which its caller has read as old and loaded by nothing
+    snapshot?: true
     // playground rm --stray's path, checked untracked and unignored there: exempt from the main checkout's refusal alone (issue 3083)
     stray?: true
     worktree?: Holders
@@ -693,6 +711,9 @@ export function quarantine(
   const rehearsal = opts.approved && rehearsalOf(abs, data)
   const live = opts.ended
   const goneEntry = opts.gone && goneScratchOf(abs, data)
+  const snapshot = opts.snapshot && lstat(abs)?.isDirectory() && snapshotPlace(abs, data)
+  if (opts.snapshot && !snapshot)
+    return refused(`${abs} is no skill snapshot in ${join(data, "orgs")}`, "protected")
   const ended =
     (live && SCRATCH_DIRS.map((dir) => endedPadOf(abs, data, live, dir)).find(Boolean)) ||
     goneEntry ||
@@ -703,7 +724,7 @@ export function quarantine(
     roots,
     io.carveOuts ?? CARVE_OUTS,
     opts.session,
-    [...(ended ? [ended] : []), ...(rehearsal ? [rehearsal] : [])],
+    [ended, rehearsal, snapshot].flatMap((own) => own || []),
     opts.stray,
   )
   if (carve && "refused" in carve) return carve
@@ -820,6 +841,7 @@ export function quarantine(
     reason: opts.reason,
     session: opts.session,
     size,
+    ...(snapshot ? { snapshot: true as const } : {}),
     ...(opts.stray ? { stray: true as const } : {}),
     ...(stripped.length ? { stripped: stripped.length } : {}),
   }
@@ -883,6 +905,13 @@ export function restore(
         `${entry.path} came from a rehearsal folder card ${entry.approved} approved, which no longer reaches it as a real folder`,
       )
     back = [entry.path]
+  } else if (entry.snapshot) {
+    const own = snapshotPlace(entry.path, dataOf(roots))
+    if (!own)
+      return refused(
+        `${entry.path} came from a skill set's folder in orgs/, which no longer reaches it as a real folder`,
+      )
+    back = [own]
   } else if (entry.stray) {
     // a --stray item comes back only to its own place in the main checkout, reached through no symlink (issue 3104)
     if (!existsSync(dirname(entry.path)) || real(dirname(entry.path)) !== dirname(entry.path))
