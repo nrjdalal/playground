@@ -57,6 +57,6 @@
   `GET /api/v1/apps/whatsapp/files/:name` serves an image or a PDF the record names from ops-wa's `wa/media` and `wa/outbox` folders alone (`readChatFile()`), by the attachments' own checks (`isOwnFolder`, one link, `O_NOFOLLOW`, `sniff` deciding its type), sandboxed and never cached.
   The routes reach ops-wa through its `chat.ts` and `folders.ts` alone, never its sender, bridge or socket server, and neither route is on `RELAY_GETS` or in the hosted build, which tests hold.
   Both routes answer `Cache-Control: no-store`, log no message text, and refuse the agent sign-in off a fixture stack (`refuseAgentReadOffFixture` in `api/hono/src/middlewares/agent.ts`), so on a live stack only the owner's own browser reads them.
-  The pane reads the route every 2 s while it is open (`WHATSAPP_POLL_MS`), and `bubblesOf()` in `web/next/src/lib/whatsapp-chat.ts` folds each update into its message: an edit or delete by its sender, each sender's latest reaction and poll vote, the best receipt on Playground's, the one kind ops-wa records, and the latest pin still on a message not deleted,
-  an update for a message the chat no longer holds left out.
+  The pane reads the route every 2 s while it is open (`WHATSAPP_POLL_MS`).
+  `bubblesOf()` in `web/next/src/lib/whatsapp-chat.ts` folds each update into its message: an edit or delete by its sender, each sender's latest reaction and poll vote, the owner's best receipt on Playground's (the one kind ops-wa records) and the latest pin still on a message not deleted, an update for a message the chat no longer holds left out.
   `runsOf()` there draws WhatsApp's own formatting (`*bold*`, `_italic_`, `~strike~`, `` `code` `` and triple-backtick monospace).
