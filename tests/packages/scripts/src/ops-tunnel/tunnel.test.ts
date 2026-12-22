@@ -12,8 +12,11 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 
 import {
+  apiHostOf,
+  guardedWhy,
   keep,
   linkOf,
+  protectionsWhy,
   sshArgs,
   type Tunnel,
   tunnelOf,
@@ -177,6 +180,7 @@ describe("the tunnel job's loop (PG-2207)", () => {
         data,
         env: ssh.env,
         listens,
+        guarded: async () => null,
         served: async () => null,
         maxWaitMs: 40,
         minWaitMs: 10,
@@ -239,6 +243,7 @@ describe("the tunnel job's loop (PG-2207)", () => {
       maxWaitMs: 40,
       minWaitMs: 10,
       post: async (link) => (posts.push(link), "item-1"),
+      guarded: async () => null,
       served: async () => null,
       signal: stop.signal,
       wait: async (ms) => {
@@ -293,6 +298,7 @@ describe("the tunnel job's loop (PG-2207)", () => {
         listens: held.listens,
         minWaitMs: 10,
         post: async (link) => (posts.push(link), "item-1"),
+        guarded: async () => null,
         served: async () => null,
         signal: stop.signal,
       })
@@ -324,6 +330,7 @@ describe("the tunnel job's loop (PG-2207)", () => {
       data,
       env: ssh.env,
       listens: held.listens,
+      guarded: async () => null,
       post: async (link) => (posts.push(link), "item-1"),
       served: async () =>
         "this Mac does not trust the certificate the Dashboard on spark-a serves yet",
@@ -338,5 +345,118 @@ describe("the tunnel job's loop (PG-2207)", () => {
     await kept
     expect(beatOf(data).lastResult).toContain("does not trust the certificate")
     expect(posts).toEqual([])
+  })
+})
+
+describe("the forward stands only while the far Dashboard's tunnel protections are on", () => {
+  const run = (name: string, guarded: () => Promise<string | null>) => {
+    const held = holding(name)
+    const ssh = fakeSsh(name, held.body)
+    const data = dataWith(name, { host: "spark-a" })
+    const posts: string[] = []
+    const stop = new AbortController()
+    const kept = keep({
+      branch: LIVE,
+      data,
+      env: ssh.env,
+      guarded,
+      listens: held.listens,
+      maxWaitMs: 10_000,
+      minWaitMs: 10_000,
+      post: async (link) => (posts.push(link), "item-1"),
+      served: async () => null,
+      signal: stop.signal,
+      wait: async () => {},
+    })
+    return { data, held, kept, posts, stop }
+  }
+
+  test("an answer that says off ends ssh, beats down with the reason and posts no card", async () => {
+    const { data, held, kept, posts, stop } = run("off", async () => "protections are off")
+    await until(
+      () =>
+        existsSync(held.terms) &&
+        existsSync(join(data, "ops", "ops-tunnel.json")) &&
+        beatOf(data).lastResult.startsWith("down: protections are off"),
+    )
+    stop.abort()
+    await kept
+    expect(readFileSync(held.terms, "utf8")).toContain("term")
+    expect(posts).toEqual([])
+  })
+
+  test("an answer that says on lets the forward stand and the link post", async () => {
+    const { data, kept, posts, stop } = run("on", async () => null)
+    await until(() => posts.length === 1)
+    stop.abort()
+    await kept
+    expect(beatOf(data).lastResult.startsWith("up")).toBe(true)
+  })
+
+  test("guardedWhy fails closed: off, missing, malformed and unreachable all refuse, only true passes", async () => {
+    const cases: [string, () => Response, boolean][] = [
+      ["on", () => Response.json({ data: { tunnel: true } }), true],
+      ["off", () => Response.json({ data: { tunnel: false } }), false],
+      ["an old build with no key", () => Response.json({ data: { db: "ok" } }), false],
+      ["a string", () => Response.json({ data: { tunnel: "true" } }), false],
+      ["not json", () => new Response("nope"), false],
+      ["an error status", () => new Response("{}", { status: 500 }), false],
+    ]
+    for (const [name, body, ok] of cases) {
+      const server = Bun.serve({
+        fetch: (req) =>
+          req.headers.get("host")?.startsWith("dashboard.api.playground.localhost:")
+            ? body()
+            : new Response("no route", { status: 404 }),
+        hostname: "127.0.0.1",
+        port: 0,
+      })
+      const why = await guardedWhy(server.port!, "spark-a", "dashboard.playground.localhost", false)
+      server.stop(true)
+      expect([name, why === null]).toEqual([name, ok])
+    }
+    expect(await guardedWhy(9, "spark-a", "dashboard.playground.localhost", false)).not.toBeNull()
+  })
+
+  test("the API host is the one the stack serves, beside the web host", () => {
+    expect(apiHostOf("dashboard.playground.localhost")).toBe("dashboard.api.playground.localhost")
+    expect(apiHostOf("playground.localhost")).toBe("api.playground.localhost")
+  })
+
+  test("each refusal names its own cause", () => {
+    expect(protectionsWhy(200, '{"data":{"tunnel":true}}')).toBeNull()
+    expect(protectionsWhy(200, '{"data":{"tunnel":false}}')).toContain("is not set there")
+    expect(protectionsWhy(200, '{"data":{"db":"ok"}}')).toContain("too old")
+    expect(protectionsWhy(404, "{}")).toContain("status 404")
+    expect(protectionsWhy(200, "nope")).toContain("not JSON")
+  })
+
+  test("a slow drip is cut at the one deadline", async () => {
+    const server = Bun.serve({
+      fetch: () =>
+        new Response(
+          new ReadableStream({
+            async start(controller) {
+              for (let i = 0; i < 100; i++) {
+                controller.enqueue(new TextEncoder().encode(" "))
+                await Bun.sleep(200)
+              }
+            },
+          }),
+        ),
+      hostname: "127.0.0.1",
+      port: 0,
+    })
+    const started = Date.now()
+    const why = await guardedWhy(
+      server.port!,
+      "spark-a",
+      "dashboard.playground.localhost",
+      false,
+      300,
+    )
+    server.stop(true)
+    expect(why).toContain("too slow")
+    expect(Date.now() - started).toBeLessThan(3_000)
   })
 })
