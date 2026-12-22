@@ -1125,21 +1125,30 @@ describe("resultLink", () => {
       status: "sent",
     })
 
-  test("names the link by what was carried out: the poster's label first", () => {
-    expect(
-      resultLink(sent("https://linear.app/acme/issue/MADEDUNE-2186/x", "Filed MADEDUNE-2186")),
-    ).toEqual({
-      href: "https://linear.app/acme/issue/MADEDUNE-2186/x",
-      label: "Filed MADEDUNE-2186",
-    })
+  test("names the link by its own name, with the poster's label in front as a verb", () => {
+    const url = "https://linear.app/acme/issue/MADEDUNE-2186/x"
+    expect(resultLink(sent(url, "Filed"))).toEqual({ href: url, label: "Filed MADEDUNE-2186" })
+    expect(resultLink(sent(url))?.label).toBe("MADEDUNE-2186")
+  })
+
+  test("shows an old label that already ends with the link's name once", () => {
+    const url = "https://linear.app/acme/issue/MADEDUNE-2186/x"
+    expect(resultLink(sent(url, "Filed MADEDUNE-2186"))?.label).toBe("Filed MADEDUNE-2186")
+  })
+
+  test("never lets a label hide where the link goes", () => {
+    const url = "https://github.com/acme/app/pull/12"
+    expect(resultLink(sent(url, "Shipped it"))?.label).toBe("Shipped it acme/app#12")
   })
 
   test("else draws the name from the link: Open thread for Slack, a Linear ID, owner/repo#N, or the site", () => {
     // Slack links take the app client form, https://app.slack.com/client
     // the words a draft's own link uses, such as open thread
     expect(resultLink(sent(APP))).toEqual({ href: APP, label: "Open thread" })
-    // a label the poster gave still wins, as for any link, so the documented Slack ack passes none
-    expect(resultLink(sent(APP, "Replied to Merritt"))?.label).toBe("Replied to Merritt")
+    // a label the poster gave goes in front of the name as a verb
+    expect(resultLink(sent(APP, "Replied to Merritt"))?.label).toBe(
+      "Replied to Merritt Open thread",
+    )
     expect(resultLink(sent("https://app.slack.com/client/T0000000000/C0MADEUP01"))?.label).toBe(
       "Open thread",
     )
