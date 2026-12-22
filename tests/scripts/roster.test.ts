@@ -738,10 +738,13 @@ describe("set", () => {
       task: "Review #7",
       worker: "b4n8tz-worker",
     }
-    for (const arg of ["prs+=7", "prs=7,8"]) {
+    for (const [arg, key] of [
+      ["prs+=7", "prs+"],
+      ["prs=7,8", "prs"],
+    ]) {
       const r = await run(configWith([worker, checker]), ["set", "k3v9q2-reviewer", arg])
       expect(r.code).toBe(2)
-      expect(r.err).toContain("pr=https://github.com/Acme-Labs/Acme-App/pull/<n>")
+      expect(r.err).toContain(`${key}=https://github.com/Acme-Labs/Acme-App/pull/<n>`)
     }
     const sameRepo = { ...worker, pr: "https://github.com/ACME/APP/pull/7" }
     const ok = await run(configWith([sameRepo, checker]), ["set", "k3v9q2-reviewer", "prs+=8"])

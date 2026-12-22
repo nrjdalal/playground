@@ -580,6 +580,7 @@ function checkBarePr(
           .split(",")
           .map((one) => one.trim())
           .filter((one) => /^#?[1-9]\d*$/.test(one))
+          .map((one): [string, string] => [k, one])
       : [],
   )
   const named = pairs.find(([k]) => k === "repo")
@@ -593,7 +594,7 @@ function checkBarePr(
   const here = own || factoryRepo
   if (there && there.toLowerCase() !== here.toLowerCase())
     throw new Refusal(
-      `roster.ts: pr=${bares[0]} would name ${here}'s PR, and ${workerName}'s PR is in ${there}: give pr=https://github.com/${there}/pull/<n> or add repo=${there}`,
+      `roster.ts: ${bares[0]![0]}=${bares[0]![1]} would name ${here}'s PR, and ${workerName}'s PR is in ${there}: give ${bares[0]![0]}=https://github.com/${there}/pull/<n> or add repo=${there}`,
       2,
     )
 }
