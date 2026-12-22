@@ -943,7 +943,7 @@ const stepLine = (answer: Steps): string | null => {
   return null
 }
 
-// Pure: what a link points to, named from the link itself when its poster gave no label: a Linear ticket's ID, a pull request or issue as owner/repo#N, Open thread for a Slack link, else the site.
+// Pure: what a link points to, named from the link itself: a Linear ticket's ID, a pull request or issue as owner/repo#N, Open thread for a Slack link, else the site.
 const linkName = (url: URL): string => {
   const host = url.hostname
   if (host === "slack.com" || host.endsWith(".slack.com")) return "Open thread"
@@ -993,7 +993,7 @@ export function resultLink(item: InboxItem): { href: string; label: string } | n
   const verb = answer?.linkLabel
   return {
     href: url.href,
-    label: !verb || verb.endsWith(name) ? (verb ?? name) : `${verb} ${name}`,
+    label: !verb || verb === name || verb.endsWith(` ${name}`) ? (verb ?? name) : `${verb} ${name}`,
   }
 }
 

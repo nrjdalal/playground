@@ -1136,6 +1136,14 @@ describe("resultLink", () => {
     expect(resultLink(sent(url, "Filed MADEDUNE-2186"))?.label).toBe("Filed MADEDUNE-2186")
   })
 
+  test("counts the name as present only as a whole word, so a longer name never hides it", () => {
+    const url = "https://github.com/acme/app/pull/12"
+    expect(resultLink(sent(url, "Closed other-acme/app#12"))?.label).toBe(
+      "Closed other-acme/app#12 acme/app#12",
+    )
+    expect(resultLink(sent(url, "Closed acme/app#12"))?.label).toBe("Closed acme/app#12")
+  })
+
   test("never lets a label hide where the link goes", () => {
     const url = "https://github.com/acme/app/pull/12"
     expect(resultLink(sent(url, "Shipped it"))?.label).toBe("Shipped it acme/app#12")
