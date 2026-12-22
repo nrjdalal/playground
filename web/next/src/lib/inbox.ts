@@ -943,7 +943,7 @@ const stepLine = (answer: Steps): string | null => {
   return null
 }
 
-// Pure: what a link points to, named from the link itself when its poster gave no label: a Linear ticket's ID, a pull request or issue as owner/repo#N, Open thread for a Slack link, else the site.
+// Pure: what a link points to, named from the link itself: a Linear ticket's ID, a pull request or issue as owner/repo#N, Open thread for a Slack link, else the site.
 const linkName = (url: URL): string => {
   const host = url.hostname
   if (host === "slack.com" || host.endsWith(".slack.com")) return "Open thread"
@@ -983,13 +983,18 @@ export function upfrontLink(
 // The decisions whose preview names where they land, the API's PLACED_TYPES restated (a test holds the two equal).
 export const PLACED_TYPES = ["ship", "slack", "ticket"] as const
 
-// Pure: where an answered item was carried out, named for what was done: the poster's https URL and its label, else a name drawn from the link; null without one.
+// Pure: where an answered item was carried out: the poster's https URL, named by the link's own name, with the poster's label in front as a verb (an old label that already ends with the name shows once); null without one.
 export function resultLink(item: InboxItem): { href: string; label: string } | null {
   if (item.kind === "update") return null
   const answer = chosen(item)
   const url = httpsUrl(answer?.link)
   if (!url) return null
-  return { href: url.href, label: answer?.linkLabel ?? linkName(url) }
+  const name = linkName(url)
+  const verb = answer?.linkLabel
+  return {
+    href: url.href,
+    label: !verb || verb === name || verb.endsWith(` ${name}`) ? (verb ?? name) : `${verb} ${name}`,
+  }
 }
 
 // Pure: the oldest open decision or draft a session posted, which it depends on, so it reads Waiting on your inbox, with the orange eye, linked to that item; null when it posted none still open, or is a probe, which waits on its spawner, never the owner.
