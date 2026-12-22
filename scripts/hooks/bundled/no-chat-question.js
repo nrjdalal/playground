@@ -6392,7 +6392,7 @@ var QUOTED = /^\s*(?:[-*]\s+)?(?!(?:i|we)\s)[@\w][\w@.' -]{0,40}?\s(?:asks|asked
 var escape = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 var ownerOf = (owner) => owner.map(escape).join("|");
 var agentOf = (owner) => String.raw`(?:@${owner.length ? String.raw`(?!(?:${ownerOf(owner)})\b)` : ""}[\w-]+|light(?:man|kid|boy|plan)|${ID_NAME_SOURCE}|(?:worker|reviewer|tester|runner|probe)-[\w-]+)`;
-var phrases = (owner) => new RegExp(String.raw`\b(?<!\b(?:asked|told) (?!@?(?:you${owner.length ? `|${ownerOf(owner)}` : ""})\b)[\w@-]+ to )${PHRASES}\b`, "i");
+var phrases = (owner) => new RegExp(String.raw`\b(?<!\b(?:asked|told)(?: (?!@?(?:you|owner${owner.length ? `|${ownerOf(owner)}` : ""})\b)[\w@-]+){1,3} to )${PHRASES}\b`, "i");
 var BULLET = String.raw`(?:(?:[-*]|\d+[.)])\s+)?`;
 var ROLE_LABELS = new Set([...DISPATCHER_SLOT_LABELS, ...MANAGER_KINDS].map((label) => label.toLowerCase()));
 var shownNames = (names) => names.flatMap((name) => {
@@ -6400,7 +6400,9 @@ var shownNames = (names) => names.flatMap((name) => {
   const shown = !kind ? name : name.startsWith(`${kind}-`) ? name.slice(kind.length + 1) : name.slice(0, -kind.length - 1);
   return shown && !ROLE_LABELS.has(shown.toLowerCase()) ? [shown.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")] : [];
 });
-var toOwner = (owner) => owner.length ? new RegExp(String.raw`^\s*(?:(?:[-*]|\d+[.)])\s+@?(?:${ownerOf(owner)})\s*,|@?(?:${ownerOf(owner)})\s*[,:])\s*(?:accept|add|allow|answer|approve|check|click|close|confirm|connect|copy|create|decide|delete|deny|enable|generate|give|grant|install|log|look|merge|move|open|pass|paste|pick|plug|press|pull|put|reload|remove|reply|restart|review|rotate|run|send|share|sign|start|switch|tap|try|turn|type|unplug|upgrade|visit)\b(?!')`, "i") : undefined;
+var ACT = String.raw`(?:accept|add|allow|answer|approve|check|click|close|confirm|connect|copy|create|decide|delete|deny|enable|generate|give|grant|install|log|look|merge|move|open|pass|paste|pick|plug|press|pull|put|reload|remove|reply|restart|review|rotate|run|send|share|sign|start|switch|tap|try|turn|type|unplug|upgrade|visit)\b(?!')`;
+var STEP_ACT = String.raw`(?:${ACT}|(?:ask|build|choose|download|go|leave|quit|reopen|save|select|set|stop|unlock|update|use|wait)\b(?!'))`;
+var toOwner = (owner) => owner.length ? new RegExp(String.raw`^\s*(?:(?:[-*]|\d+[.)])\s+@?(?:${ownerOf(owner)})\s*,|@?(?:${ownerOf(owner)})\s*[,:])\s*${ACT}`, "i") : undefined;
 var toAgent = (names, owner) => {
   const agent = [agentOf(owner), ...shownNames(names)].join("|");
   return new RegExp(String.raw`^\s*(?:${BULLET}(?:(?:i\s+)?(?:sent|asked|told|messaged|pinged)|to)\s+(?:${agent})\s*[,:]|${BULLET}(?:${agent})\s*,|(?:${agent})\s*:)`, "i");
@@ -6429,6 +6431,7 @@ function asksDecision(reply, names = [], owner = []) {
   });
 }
 var STEP = /^\s*\d+[.)]\s/;
+var TO_DO = new RegExp(String.raw`^\s*\d+[.)]\s+(?:\*\*|__)?${STEP_ACT}(?!(?:\*\*|__)?\s*:)|(?:^\s*\d+[.)]\s+|\|\s*)\[ \]`, "i");
 var TABLE_ROW = /^\s*\|.*\|\s*$/;
 var TABLE_RULE = /^\s*\|\s*:?-{3,}/;
 function answeredRow(line, next) {
@@ -6445,7 +6448,8 @@ var TRACKED = /(?<![\w&])#\d+\b|https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/(?:issu
 function keepsForOwner(reply) {
   const lines = ownLines(reply);
   const steps = lines.filter((line) => STEP.test(line));
-  if (steps.length >= 3 && !steps.every((line) => TRACKED.test(line)))
+  const kept = (block) => block.some((line) => TO_DO.test(line)) && !block.every((line) => TRACKED.test(line));
+  if (steps.length >= 3 && kept(steps))
     return true;
   return lines.some((line, i) => {
     if (!TABLE_ROW.test(line) || !TABLE_RULE.test(lines[i + 1] ?? ""))
@@ -6453,7 +6457,7 @@ function keepsForOwner(reply) {
     const rows = [];
     for (let j = i + 2;TABLE_ROW.test(lines[j] ?? ""); j++)
       rows.push(lines[j]);
-    return rows.length === 0 || !rows.every((row) => TRACKED.test(row));
+    return kept(rows);
   });
 }
 var running = new Set;

@@ -7,7 +7,6 @@ import { env } from "@packages/env/api-hono"
 import { answerKind } from "@packages/message"
 import { readPolicyOrDefaults, yardSettings } from "@packages/settings"
 import { describeRoute, openAPIRouteHandler, resolver } from "hono-openapi"
-import { HTTPException } from "hono/http-exception"
 import { z } from "zod"
 
 import { apiReference, serveScalarBundle } from "@/lib/api-reference"
@@ -64,13 +63,6 @@ const routes = app
     const data = { version: BUILD_VERSION, environment: env.NODE_ENV }
     return c.json({ data })
   })
-  .get("/headers", (c) => {
-    if (env.NODE_ENV !== "local" && env.NODE_ENV !== "development") {
-      throw new HTTPException(403, { message: "Forbidden" })
-    }
-    const data = c.req.header()
-    return c.json({ data })
-  })
   .basePath("/api")
   .get(
     "/health",
@@ -123,6 +115,11 @@ const { data, error } = await unwrap(apiClient.health.$get())`,
                     message: z.enum(["ok", "degraded"]).meta({
                       description: "The overall status: degraded when db is unreachable",
                       example: "ok",
+                    }),
+                    tunnel: z.boolean().meta({
+                      description:
+                        "Whether the tunnel's protections are on, which they are while a tunnel name is set; no name is given. A tunnel job forwards to this Dashboard only while it reads true",
+                      example: false,
                     }),
                     version: z.string().meta({ example: BUILD_VERSION }),
                     vibe: z.string().nullable().meta({

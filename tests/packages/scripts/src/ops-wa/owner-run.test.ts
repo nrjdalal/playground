@@ -71,7 +71,8 @@ const opsWa = async (answer: (argv: string[]) => Promise<Ran> | Ran = usual) => 
     dir,
     log: (line) => void logged.push(line),
     now: () => now,
-    question: (line) => send.card(line),
+    question: send.card,
+    repeat: send.result,
     resets: ownerResets(data),
     steps: ownerSteps({
       data,
