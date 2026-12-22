@@ -1,8 +1,10 @@
 import { describe, expect, setDefaultTimeout, test } from "bun:test"
-import { readFileSync, readdirSync } from "node:fs"
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 
-import { launchAfterRm, placing, RAN_ID, root, spawn } from "./spawn-fake"
+import { restartArgv, resumeFlags } from "../../api/hono/src/lib/dashboard/restart"
+import { PRIORITY_MOVE, resumeCommand } from "../../packages/scripts/src/ops-session-resume/move"
+import { execLine, launchAfterRm, lw, placing, RAN_ID, root, scratch, spawn } from "./spawn-fake"
 
 // Every case runs spawn.sh, which starts fake processes and waits on them; one took 19.9s on the loaded runner box, so each gets twice that.
 setDefaultTimeout(40_000)
@@ -325,6 +327,66 @@ describe("--model picks the Claude model a session runs on", () => {
     expect(command(r)).toContain("ANTHROPIC_DEFAULT_HAIKU_MODEL=glm-6-flash ")
     expect(command(r)).toContain('tk="$(security find-generic-password -s acme-glm -a zai -w)"')
     expect(r.security).toEqual(["find-generic-password -s acme-glm -a zai"])
+  })
+})
+
+// A session's resume record keeps the model it started on, so a settings change that takes that model out of models.claude leaves the record naming one a typed start is refused.
+describe("a resume whose record names a model models.claude no longer lists", () => {
+  const name = "worker-brave-otter"
+  const gone = "claude-opus-4-5"
+  const said = `spawn.sh: ${name} resumes on claude-opus-5-6, since models.claude no longer lists ${gone}, the model its resume record names`
+  const line = `exec /x/scripts/spawn.sh resume ${name} ${root} ${RAN_ID} --model ${gone} --effort low`
+  const record = `#!/bin/bash\n# server: playground\n${line}\n`
+  const recorded = (home: string) => {
+    for (const dir of ["backends", "resume"]) mkdirSync(lw(home, dir), { recursive: true })
+    writeFileSync(lw(home, "backends", name), "claude-code claude\n")
+    writeFileSync(lw(home, "resume", `${name}.sh`), record)
+    writeFileSync(lw(home, PRIORITY_MOVE), "{}\n")
+  }
+  const resumed = (args: string[]) => spawn(args, [], {}, undefined, undefined, recorded)
+
+  test("an account move's resume comes back on models.default, naming both, and its new record names no model", async () => {
+    const moved = resumeCommand(record, "spare@example.com", false)!.replaceAll("'", "").split(" ")
+    expect(moved).toContain(gone)
+    const r = await resumed(moved.slice(1))
+    expect(r.code, r.err).toBe(0)
+    expect(r.err.split("\n").filter((l) => l.includes(gone))).toEqual([said])
+    expect(launchAfterRm(r)).toContain(" --model claude-opus-5-6 --effort low ")
+    expect(execLine(r, name)).not.toContain("--model")
+  })
+
+  test("a restore brings it back the same way and prints the line", async () => {
+    const r = await resumed(["restore"])
+    expect(r.out).toBe(`restored ${name}\n${said}\n`)
+    expect(r.code).toBe(0)
+    expect(launchAfterRm(r)).toContain(" --model claude-opus-5-6 --effort low ")
+  })
+
+  test("Restart passes the record's model on, and its resume comes back the same way", async () => {
+    const data = mkdtempSync(join(scratch, "restart-"))
+    mkdirSync(join(data, "resume"))
+    writeFileSync(join(data, "resume", `${name}.sh`), record)
+    const flags = resumeFlags(name, { data })
+    expect(flags).toEqual({ effort: "low", model: gone })
+    const [, resume] = restartArgv("/p", { cwd: root, name, sessionId: RAN_ID, ...flags })
+    const r = await resumed(resume!.slice(1))
+    expect(r.code, r.err).toBe(0)
+    expect(r.err).toContain(said)
+    expect(launchAfterRm(r)).toContain(" --model claude-opus-5-6 --effort low ")
+  })
+
+  test("a typed resume on an unlisted model its record does not name is refused", async () => {
+    const r = await resumed(["resume", name, root, RAN_ID, "--model", "claude-opus-4"])
+    expect(r.code).toBe(1)
+    expect(placing(r)).toEqual([])
+    expect(r.err).toContain("not claude-opus-4\n")
+  })
+
+  test("a typed start under the record's name is refused too", async () => {
+    const r = await resumed(["worker", name, "b.md", "--model", gone])
+    expect(r.code).toBe(1)
+    expect(placing(r)).toEqual([])
+    expect(r.err).toContain(`not ${gone}\n`)
   })
 })
 

@@ -38,7 +38,7 @@ set -euo pipefail
 #   --harness codex    with the first dispatcher's manager start or its resume alone, on a scratch data folder (PLAYGROUND_DATA_DIR naming one) until phase 3 lifts that, and no --backend, --account, --model or --effort: the session runs in Codex (the codex on PATH), its CODEX_HOME the data folder's codex/, whose config.toml, hooks.json (the factory's guards and the beat) and app-server-daemon/settings.json each launch writes; its hooks always run trusted (--dangerously-bypass-hook-trust), and it fails closed: a session whose SessionStart hook writes no beat within 60 seconds has its pane closed and the start refused, with no new pin, record or roster row (a resume keeps its earlier ones), and a pane herdr will not close is named for you to close; a Codex start also stops when PowerShell is installed (a pwsh or powershell on PATH, or /usr/local/bin/pwsh), which the beat names. The beat names its thread, which takes the session's name through codex app-server's thread/name/set.
 #   --harness claude-code  the default: the session runs in Claude Code.
 #     The harness and backend are recorded at the start in ~/.playground/backends/<name> (claude-code glm, claude-code local, codex openai), and carried on its resume, which also reads a pin of the backend alone: a resume takes no --backend or --harness while a pin stands, and refuses with no pin and none given, or with a pin that reads as none of those.
-#   --model <id>       with any mode but restore, close or read, anywhere among its words: the Claude model, one of models.claude (claude-opus-5-6, claude-opus-5-5, claude-fable-5-2, claude-fable-5-1, claude-sonnet-5-5 and claude-haiku-5-5 by default), else the one a worker brief's Class: line names, else models.default (claude-opus-5-6); never on GLM or the local model, which map every model themselves, and a reviewer or a tester runs on models.checker (claude-opus-5-6) alone, so restore leaves its record's --model out. No backend pin records it: a resume by hand takes it afresh, so one with no --model runs on models.default.
+#   --model <id>       with any mode but restore, close or read, anywhere among its words: the Claude model, one of models.claude (claude-opus-5-6, claude-opus-5-5, claude-fable-5-2, claude-fable-5-1, claude-sonnet-5-5 and claude-haiku-5-5 by default), else the one a worker brief's Class: line names, else models.default (claude-opus-5-6); never on GLM or the local model, which map every model themselves, and a reviewer or a tester runs on models.checker (claude-opus-5-6) alone, so restore leaves its record's --model out. A resume whose own record names a model models.claude no longer lists runs on models.default and prints one line naming both. No backend pin records it: a resume by hand takes it afresh, so one with no --model runs on models.default.
 #   --effort <level>   with any mode but restore, close or read, anywhere among its words: the session's effort, one of low, medium, high, xhigh or max, by default the one a worker brief's Class: line gives, else high; the resume record keeps one other than high, so a restore runs at the same effort, and a resume with none runs at high.
 #   --title "<title>"  with worker or a reviewer's or tester's column, anywhere among its words: the plain title the sidebar reads the session by, up to 40 characters; a worker needs one, and a checker with none takes "Review: " or "Test: " before its worker's roster title
 #   --pr <url>[,<url>]  with resume or a reviewer's or tester's column, anywhere among its words: the PRs the checker serves, each by its URL or its number alone, with an issue's URL beside a pull request for a PR not yet opened, or an extension item it scores as <scope>/<kind>/<key>; a reviewer's or tester's start is refused unless it names a pull request or an extension item, and its roster row records it before the pane opens; on an ended roster row it replaces the row's prs, and its pr with the first pull request named; on any other row, a parked one included, or none, it joins them and gives a row with no pr the first pull request named; on repos the gh account owns or github.reviewerRepos lists, the session posts as the reviewer login whose gh config is the data folder's gh-reviewer
@@ -1555,6 +1555,7 @@ PY
         # A close can end a row after restore_list read the roster, so each resume reads the row again once it finds the session gone (SPAWN_RESTORING, below) and exits 4 on a down row.
         if said=$(SPAWN_RESTORING=1 bash "$0" resume "${args[@]}" 2>&1 </dev/null); then
           echo "restored ${args[0]}"
+          grep 'models\.claude no longer lists' <<<"$said" || true
         else
           rc=$?
           said=$(tail -1 <<<"$said")
@@ -2140,9 +2141,14 @@ case "${EFFORT:-high}" in
   low | medium | high | xhigh | max) ;;
   *) refuse "--effort takes low, medium, high, xhigh or max, not $EFFORT" ;;
 esac
+# A resume's own record can name a model a settings change has since taken out of models.claude, so the resume drops it here, for every path that replays the record; any other unlisted model is refused.
+GONE_MODEL=
 [ -z "$CLAUDE_MODEL" ] || case " $CLAUDE_MODELS " in
   *" $CLAUDE_MODEL "*) ;;
-  *) refuse "--model takes $MODELS, not $CLAUDE_MODEL" ;;
+  *)
+    [ "$MODE" = resume ] && [[ "$(grep '^exec ' "$RESUME_DIR/$NAME.sh" 2>/dev/null) " == *" --model $CLAUDE_MODEL "* ]] || refuse "--model takes $MODELS, not $CLAUDE_MODEL"
+    GONE_MODEL=$CLAUDE_MODEL CLAUDE_MODEL=
+    ;;
 esac
 # A checker's verdict gates a merge, so it stays on Opus, as it stays on Claude.
 case "$ROLE" in
@@ -2424,6 +2430,7 @@ if [ "$BACKEND" = local ]; then
   # The compact window, capped at the declared one above, so a session on a smaller server compacts at its window instead.
   WINDOW=120000
 fi
+[ -z "$GONE_MODEL" ] || echo "spawn.sh: $NAME resumes on $MODEL, since models.claude no longer lists $GONE_MODEL, the model its resume record names" >&2
 # Every kind compacts in one window, context.window (400k by default), GLM's included (a local session's is 120k, set above), the window the factory's settings give a session spawn.sh did not start; it was read with the model settings above.
 # The window reaches the session through its one settings file, built here from the factory's on every launch so the two never drift, one file per backend. On GLM: the user settings may turn on telemetry to an org's usage collector, which counts Claude usage alone, so a GLM session exports none. Claude Code keeps only the last --settings, and the user settings' env beats a variable on the launch line (both measured by a reviewer, 16 Oct), so the session's one settings file also turns the telemetry off (measured from a folder outside any checkout, 16 Oct: a SessionStart hook ran, no-env-dump refused printenv, and no metric left).
 TAG=

@@ -162,8 +162,8 @@ describe("a restart after a login expires", () => {
     // a codex pin runs on the model its own config names, so it takes neither
     expect(resumeFlags("r6-worker", { data })).toEqual({})
     expect(resumeFlags("r7-worker", { data })).toEqual({})
-    // a model models.claude no longer lists adds nothing, since spawn.sh would refuse the resume after the close, and the session comes back on models.default
-    expect(resumeFlags("r8-worker", { data })).toEqual({ effort: "low" })
+    // a model models.claude no longer lists is passed on, since spawn.sh's resume puts the session on models.default itself
+    expect(resumeFlags("r8-worker", { data })).toEqual({ effort: "low", model: "claude-opus-4-5" })
   })
 
   test("a restart's resume names the model and the effort its record names (#4102)", async () => {

@@ -867,6 +867,21 @@ describe("runMoves", () => {
     expect(lines).toEqual([`moved b7k2mq-reviewer to ${SECOND}`])
   })
 
+  test("a move whose resume came back on models.default says so in its line", async () => {
+    const said =
+      "spawn.sh: b7k2mq-worker resumes on claude-opus-5-6, since models.claude no longer lists claude-opus-4-5, the model its resume record names"
+    const lines = await runMoves([{ from: FIRST, name: "b7k2mq-worker", to: SECOND }], {
+      checker: () => false,
+      data: data(),
+      dryRun: false,
+      marked: () => true,
+      record: async () => RECORD,
+      repo: "/repo",
+      run: async (argv) => ({ code: 0, out: argv[0] === "bash" ? `${said}\nstarted\n` : "" }),
+    })
+    expect(lines).toEqual([`moved b7k2mq-worker to ${SECOND}; ${said}`])
+  })
+
   test("a moved session counts against the sessions cap again: its row's priority mark is cleared once its resume is up", async () => {
     const calls: string[] = []
     const lines = await runMoves([{ from: FIRST, name: "b7k2mq-worker", to: SECOND }], {
