@@ -17,7 +17,7 @@ import { CYCLE_SECONDS } from "../../../../../packages/scripts/src/ops-tick/tick
 
 const noLink: Link = {
   clear: async () => {},
-  end: () => {},
+  end: async () => {},
   follow: () => {
     throw new Error("no held ssh")
   },
@@ -192,21 +192,33 @@ const world = (
 ) => {
   const calls: string[] = []
   const link: Link = {
-    clear: async () => void calls.push("clear"),
-    end: (pid) => void calls.push(`end ${pid}`),
+    clear: async () => {
+      held = null
+      calls.push("clear")
+    },
+    end: async (h) => {
+      calls.push(`end ${h.pid}`)
+      delete alive[h.pid]
+    },
     follow: (h) => {
       calls.push(`follow ${h.pid}`)
       queueMicrotask(() => stop.abort())
       return {
         exited: new Promise<number>(() => {}),
-        kill: () => void calls.push("kill held"),
+        kill: () => {
+          calls.push("kill held")
+          delete alive[h.pid]
+        },
         pid: h.pid,
         stderr: Promise.resolve(""),
       }
     },
     look: async (pid) => alive[pid] ?? null,
     read: async () => held,
-    write: async (h) => void calls.push(`write ${h.pid}`),
+    write: async (h) => {
+      held = h
+      calls.push(`write ${h.pid}`)
+    },
   }
   return { calls, link }
 }
@@ -216,10 +228,13 @@ const run = async (opts: {
   env?: string
   held: Held | null
   leave?: boolean
-  stopAfterStart?: boolean
+  machine?: string
+  stopFirst?: boolean
 }) => {
   const stop = new AbortController()
-  const { calls, link } = world(stop, opts.held, opts.alive)
+  if (opts.stopFirst) stop.abort()
+  const alive = { ...opts.alive }
+  const { calls, link } = world(stop, opts.held, alive)
   const started: string[][] = []
   await keep({
     data: mkdtempSync(join(tmpdir(), "model-tunnel-")),
@@ -228,7 +243,7 @@ const run = async (opts: {
     home: "/home/me",
     leave: async () => opts.leave ?? false,
     link,
-    machine: () => "",
+    machine: () => opts.machine ?? "",
     record: async () => {},
     signal: stop.signal,
     spawn: (argv) => {
@@ -237,7 +252,10 @@ const run = async (opts: {
       queueMicrotask(() => stop.abort())
       return {
         exited: new Promise<number>(() => {}),
-        kill: () => void calls.push("kill"),
+        kill: () => {
+          calls.push("kill")
+          delete alive[777]
+        },
         pid: 777,
         stderr: Promise.resolve(""),
       }
@@ -304,6 +322,31 @@ describe("ops-model-tunnel keeps its ssh across a restart (PG-4225)", () => {
     const { calls } = await run({ alive: OURS, held: null })
     expect(calls.filter((call) => call.startsWith("end"))).toEqual([])
     expect(calls.slice(0, 2)).toEqual(["spawn", "write 777"])
+  })
+
+  test("with no peer named, the recorded ssh is ended and its record cleared, and none starts", async () => {
+    for (const opts of [{ env: "" }, { machine: "spark-other" }]) {
+      const { calls } = await run({ alive: OURS, held: HELD, ...opts })
+      expect(calls).toEqual(["end 4242", "clear"])
+    }
+  })
+
+  test("a stop before the first takeover ends the recorded ssh, unless the stop leaves it up", async () => {
+    const ends = await run({ alive: { ...OURS }, held: HELD, stopFirst: true })
+    expect(ends.calls).toEqual(["end 4242", "clear"])
+    const stays = await run({ alive: { ...OURS }, held: HELD, leave: true, stopFirst: true })
+    expect(stays.calls).toEqual([])
+  })
+
+  test("a stop stays with the ssh when the stop leaves it up, even with no peer named", async () => {
+    const { calls } = await run({
+      alive: { ...OURS },
+      held: HELD,
+      leave: true,
+      env: "",
+      stopFirst: true,
+    })
+    expect(calls).toEqual([])
   })
 
   test("a stop the job leaves up keeps the ssh and its record", async () => {
@@ -376,7 +419,7 @@ describe("ops-model-tunnel keeps its ssh across a restart (PG-4225)", () => {
       every: () => () => {},
       home: "/home/me",
       leave: async () => false,
-      link: { ...noLink, end: (pid) => void ended.push(pid) },
+      link: { ...noLink, end: async (h) => void ended.push(h.pid) },
       machine: () => "",
       record: async () => {},
       signal: stop.signal,

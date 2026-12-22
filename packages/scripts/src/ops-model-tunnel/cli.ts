@@ -1,4 +1,3 @@
-import { rm } from "node:fs/promises"
 import { constants, homedir } from "node:os"
 import { join } from "node:path"
 
@@ -8,7 +7,8 @@ import { peerEnvText } from "../local-model/live"
 import { addEntries } from "../machine-record/record"
 import { engineData } from "../ops-job/job"
 import { beat } from "../ops-tick/tick"
-import { JOB, keep, leaves, type Link } from "./tunnel"
+import { linkAt } from "./link"
+import { JOB, keep, leaves } from "./tunnel"
 
 const data = engineData(JOB)
 
@@ -21,41 +21,7 @@ for (const name of ["SIGHUP", "SIGINT", "SIGTERM"] as const)
   })
 const startedAt = new Date()
 
-const text = async (argv: string[]) => {
-  const proc = Bun.spawn(argv, { stderr: "ignore", stdin: "ignore", stdout: "pipe" })
-  const out = await new Response(proc.stdout).text()
-  return (await proc.exited) === 0 ? out.trim() : null
-}
-const heldPath = join(data, "ops", `${JOB}.ssh.json`)
-const link: Link = {
-  clear: () => rm(heldPath, { force: true }),
-  end: (pid) => process.kill(pid, "SIGTERM"),
-  follow: (held) => {
-    const exited = (async () => {
-      for (;;) {
-        await Bun.sleep(1000)
-        const seen = await link.look(held.pid)
-        if (!seen || seen.started !== held.started) return 255
-      }
-    })()
-    return {
-      exited,
-      kill: () => process.kill(held.pid, "SIGTERM"),
-      pid: held.pid,
-      stderr: Promise.resolve(""),
-    }
-  },
-  look: async (pid) => {
-    const started = await text(["ps", "-o", "lstart=", "-p", String(pid)])
-    const args = await text(["ps", "-o", "args=", "-p", String(pid)])
-    return started && args ? { command: args, started } : null
-  },
-  read: () =>
-    Bun.file(heldPath)
-      .json()
-      .catch(() => null),
-  write: async (held) => void (await Bun.write(heldPath, JSON.stringify(held))),
-}
+const link = linkAt(join(data, "ops", `${JOB}.ssh.json`))
 await keep({
   data,
   envText: () => peerEnvText(),
