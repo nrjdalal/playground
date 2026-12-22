@@ -524,7 +524,7 @@ export async function runRm(words: string[], deps: RmDeps): Promise<number> {
   if ("approve" in args) return approveItem(args, deps)
   if (args.stray) return removeStray(args, roots, deps)
   if (args.worktree && args.peer !== undefined)
-    return removePeerWorktree({ ...args, peer: args.peer }, deps)
+    return removePeerMove({ ...args, peer: args.peer }, deps)
   if (args.peer !== undefined && args.card === undefined)
     return removePeerScratch(
       { ...args, path: args.path.replace(/\/+$/, ""), peer: args.peer },
@@ -633,8 +633,8 @@ const rosterText = (deps: RmDeps, what: string): string | null => {
   }
 }
 
-// playground rm --worktree --peer: a peer worker's worktree, removed from the roster's machine: this machine's roster, which the peer lacks, goes on the one ssh's stdin, and the far end runs the same hold check and move there, its git, processes and trash the peer's own, so its restore stays on the peer.
-async function removePeerWorktree(
+// The one move on a peer from the roster's machine, a peer worker's worktree (--worktree --peer) or an ended session's scratch folder (removePeerScratch): this machine's roster, which the peer lacks, goes on the one ssh's stdin, and the far end runs the same checks and move there, its git, processes and trash the peer's own, so its restore stays on the peer.
+async function removePeerMove(
   args: PeerMove,
   deps: RmDeps,
   roster = rosterText(deps, "no worktree"),
@@ -669,7 +669,7 @@ async function removePeerScratch(args: PeerMove, deps: RmDeps): Promise<number> 
     console.error(`playground: ${why}, so ${args.path} stays`)
     return 1
   }
-  return removePeerWorktree(args, deps, roster)
+  return removePeerMove(args, deps, roster)
 }
 
 // The approved weights one path names, deleted outright and logged in <trash>/deleted.jsonl: the shard set it is, if so, each shard at its own size, else the one path, or why its size changed and it stays.

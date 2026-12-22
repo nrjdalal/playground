@@ -3100,7 +3100,7 @@ describe("rm --worktree --peer", () => {
   })
 })
 
-// PG-4051: an ended peer session's scratch goes from the roster's machine too, since the peer's own roster holds no row for a worker started from here.
+// PG-4051: an ended peer session's scratch goes from the roster's machine too, since this machine's roster is the one that names the peer a worker ran on, and it is read at the call.
 describe("rm <path> --peer", () => {
   const TARGET = "owner@peer"
   const AT = { machine: TARGET, name: "abc123-worker", status: "ended" }
@@ -3135,7 +3135,7 @@ describe("rm <path> --peer", () => {
     }
     const run = (path: string, target: string | undefined = TARGET) =>
       rmTold([path, "--peer", "spark-b"], { ...near.deps, peer, peerTarget: async () => target })
-    return { calls: () => calls, far, near, pad, run }
+    return { calls: () => calls, far, near, pad, peer, run }
   }
 
   test.each(["scratch", "scratchpad"])(
@@ -3217,10 +3217,11 @@ describe("rm <path> --peer", () => {
   )
 
   test("sends no ssh for a peer the cluster does not name", async () => {
-    const { calls, near, pad } = pair([AT])
+    const { calls, near, pad, peer } = pair([AT])
     const at = pad("scratch")
     const { code } = await rmTold([at, "--peer", "spark-z"], {
       ...near.deps,
+      peer,
       peerTarget: async () => undefined,
     })
     expect(code).toBe(1)
