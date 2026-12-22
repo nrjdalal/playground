@@ -65,6 +65,13 @@ What the factory fetches from outside the lockfile runs at one known version, an
 - **Risk:** low. `css-what` 8's one breaking change is ESM-only, and `svgo` and `css-select` load it as ESM: the one caller here is `packages/scripts/src/compress-images.ts`, a Bun script on the repo's own SVGs, never untrusted input.
 - **Exit criteria:** remove once the `svgo` and `css-select` in the tree declare a `css-what` range that resolves `>=8.1.0` on its own.
 
+### `domutils` → `^4.1.2`
+
+- **Advisory:** six, all fixed in 4.1.0, for nested or wide documents that burn CPU or memory, or overflow the stack. High: [GHSA-42h4-gpjh-8xhf](https://github.com/advisories/GHSA-42h4-gpjh-8xhf) and [GHSA-67qx-9g9r-35qr](https://github.com/advisories/GHSA-67qx-9g9r-35qr). Moderate: [GHSA-5pwf-qwq7-cwxj](https://github.com/advisories/GHSA-5pwf-qwq7-cwxj), [GHSA-f3vc-4w2g-4762](https://github.com/advisories/GHSA-f3vc-4w2g-4762), [GHSA-pvqx-4ghw-x6gp](https://github.com/advisories/GHSA-pvqx-4ghw-x6gp) and [GHSA-qx47-vpjg-465w](https://github.com/advisories/GHSA-qx47-vpjg-465w). Together they affect `domutils >=1.0.0 <=4.0.2`.
+- **Why an override:** the one copy comes through `svgo@4.1.0`, already latest, and its `css-select@6.0.0`, which declares `domutils: ^3.2.2`. No 3.x is patched, so neither an update nor a parent bump lifts it.
+- **Risk:** low. It puts `css-select` one major past the range it declares, but `svgo` hands `css-select` its own adapter, so `domutils` is loaded and its functions stay unused. `svgo` runs only in `packages/scripts/src/compress-images.ts`, on the repo's own images, and writes the same bytes with 3.2.2 and 4.1.2.
+- **Exit criteria:** remove once `svgo` resolves `domutils >=4.1.0` on its own, which `css-select@7` (`domutils: ^4.0.2`) allows.
+
 ### `seroval` → `^1.6.8`
 
 - **Advisory:** [GHSA-p6vx-979v-rg4c](https://github.com/advisories/GHSA-p6vx-979v-rg4c) (critical): `fromJSON()` Promise thenable assimilation invokes plugin-produced callables, a bypass of GHSA-mv8w-475r-vwqw; affects `>=0.12.0 <=1.6.0`. And [GHSA-jp82-f5mq-hwhp](https://github.com/advisories/GHSA-jp82-f5mq-hwhp) (high): memory exhaustion through an unchecked TypedArray length in JSON deserialization; affects `<=1.6.2`.

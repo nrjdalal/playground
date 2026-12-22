@@ -43,7 +43,7 @@ Sessions run in bypass-permissions mode, yet some commands still prompt (`rm`, a
    Done when spawn.sh has printed herdr's `herdr pane <id> workspace <id>` line for the session, or a refusal you have acted on by its gate's section in SPAWN.md.
 
 3. Brief it with `SendMessage` once `ListAgents` lists the name, writing the brief with writing-for-agents loaded (SKILL.md's **writing** rule).
-   The brief carries its name and role, who it reports to, the task (for a bundle, its items and its test area, the pages and files it touches, and each `.agents/dashboard/<topic>.md` its item touches, since AGENTS.md holds only their pointers and ALWAYS lines),
+   The brief carries its name and role, who it reports to, the task (for a bundle, its items and its test area, the pages and files it touches, and each `.agents/dashboard/<topic>.md` its item touches, since `.claude/rules/dashboard.md` holds only their pointers and ALWAYS lines; for a GLM or local-model worker it names that file too),
    the words the task came from quoted verbatim, the done criterion (the **gate** for a PR; a worker marks its PR ready at 5/5 through `bun run pr:ready <n>`, and the merge path marks a green draft ready itself), "load the playbook skill",
    an ETA with its first reply (**eta**) that counts the touched-green run (below) in each push's time: about 6 to 14 min for a code head and 3 to 7 min for a docs-only one (measured),
    for a GLM worker's brief that it paste the raw `date -u +%FT%TZ` output into every report, beside the ETA it computes from it, since brief-rush never reaches the GLM lane,
@@ -278,12 +278,12 @@ playground alerts-wait <your name>
 
 Its line leads with its queue's `[ops-<job>]` tag, as the relay's copy does.
 Run it with Bash `run_in_background`; when it exits it has printed one line: start it again at once, then act on the line, a stuck session's alert, a job's line such as a heads-up, or a late sweep's, whose line Ops answers by running its sweep or resuming the relay, and the dispatcher by resolving the stop, posting to the owner's Inbox only if it cannot.
-A waiter started after time down skips the alerts queued over 5 minutes before it began and names how many, since the relay sent each, a line copied from the other machine counted from its `relayedAt`, its arrival, so one sent while the link was down still prints;
+A waiter started after time down skips the alerts queued over 5 minutes before it began and names how many, since the relay sends each, a line copied from the other machine counted from its `relayedAt`, its arrival, so one sent while the link was down still prints;
 while none runs, each alert also goes to Ops to send on, which is fast only while Ops' own waiter runs, so each line to Ops names Ops' restart while it does not.
 A worker a probe on its own machine reports to keeps no waiter, and its probe's alert comes by the relay alone; a probe on the other machine reports by `playground send`, so its spawner keeps a waiter while it lives ([Message a session](#message-a-session)).
 Each waiter keeps its own cursor (`alerts-wait/<name>` in the outbox), so a printed line is not printed again and a line addressed to another session waits for that session's waiter; Ops' `cursor.json` stays the drain's.
 A manager's stop with no live waiter is refused once, naming its restart ([no-chat-question](../../../../scripts/hooks/README.md#no-chat-question)), and an owner WhatsApp line the dispatcher has not answered in a minute goes to Ops to send on when its waiter neither runs nor has handed it an alert since the line came.
-Done when the task is running; the relay sends the same line later, so drop that copy.
+Done when the task is running; the relay sends only the lines it did not print, so act on each one that reaches you.
 
 ## Wait on a signal
 
@@ -351,6 +351,7 @@ A finished worker, reviewer or tester ends automatically (`scripts/ops/optimizer
   Another repo's worktree goes through `git -C <repo> worktree remove <path>` with no force flag, then `git worktree prune` and `git branch -D`; the main checkout is never one.
   A checker's plain clone in `<main>/.claude/worktrees` goes whole through `playground rm --worktree`, never `--discard`, with no branch to delete.
   Then it moves the session's leftovers to the trash, each whole: its `~/.playground/scratch/<name>/` and `scratchpad/<name>/`, its own settings files, each named as safe-delete's `SESSION_SETTINGS` lists spawn.sh's per-session builds, and on Linux each temp folder spawn.sh made it (`/tmp/playground-<name>.*`), so a session spends no turn cleaning up after itself.
+  The lead's line gives each one's `playground rm --restore <id>`, which puts `scratchpad/<name>/` back over the empty folder a resume makes, for 7 days, or 1 at least on a disk under 50 GB free.
   Every move of an end, its worktrees' included, is charged to the ended session, so an end never spends its worker's minute under safe-delete's cap of 3 moves a minute (`removePath` in `packages/scripts/src/playground/rm.ts`).
   A move past the cap is carried to the next auto-end beat, which makes it before it ends anyone; a folder over the tripwire (5,000 files or 2 GB) stays whole, named in the lead's line, for the nightly clean (`scratch/<name>/`) or its lead's cleanup (`scratchpad/<name>/`, below).
   A temp folder skips the file count, since hook test data fills one past 5,000 files, and moves whole up to 2 GB; one past 2 GB stays in place with a plain refusal and no alert.

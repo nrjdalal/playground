@@ -41,3 +41,29 @@ test("modelHeld counts a table that does not parse as no lease, with one warning
   const { modelHeld } = await import("../../../../../packages/scripts/src/leases/cli")
   expect(await modelHeld(bad)).toBe(false)
 })
+
+test("modelHeldPorts names the ports of the exclusive leases that hold the peer's model now", async () => {
+  const { modelHeldPorts } = await import("../../../../../packages/scripts/src/leases/cli")
+  const file = join(mkdtempSync(join(tmpdir(), "leases-ports-")), "leases.json")
+  expect(await modelHeldPorts(file)).toEqual([])
+  const at = (hours: number) => new Date(Date.now() + hours * 3_600_000).toISOString()
+  const lease = (resource: string, over: Record<string, unknown> = {}) => ({
+    from: at(-2),
+    holder: "night",
+    mode: "exclusive",
+    reason: "eval night",
+    resource,
+    until: at(1),
+    ...over,
+  })
+  await Bun.write(
+    file,
+    JSON.stringify([
+      lease("model:a-peer:8000"),
+      lease("model:a-peer:8001", { mode: "shared" }),
+      lease("model:a-peer:8001", { until: at(-1) }),
+      lease("gpu:a-peer"),
+    ]),
+  )
+  expect(await modelHeldPorts(file)).toEqual([8000])
+})

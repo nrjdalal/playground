@@ -19,7 +19,7 @@ import {
 // Every case runs spawn.sh twice over, here and as the peer, each starting fake processes and waiting on them.
 setDefaultTimeout(60_000)
 
-// A stand-in ssh ahead of spawn-fake's bin: it logs every call's words, keeps the brief copy's stdin, and runs a line naming the main checkout's spawn.sh in bash as the peer's shell would, the peer being this run's own home with this checkout's spawn.sh at the main checkout's path; FAKE_SSH_FAIL fails every call as an unreachable host does.
+// A stand-in ssh ahead of spawn-fake's bin: it logs every call's words, keeps the brief copy's stdin, and runs a line naming the main checkout's spawn.sh in bash as the peer's shell would, the peer being this run's own home with this checkout's spawn.sh at the main checkout's path; FAKE_SSH_FAIL fails every call as an unreachable host does. The swap reads its words from variables, since macOS's bash 3.2 finds no match for a quoted path, and the line would run the main checkout's spawn.sh in place of this one's.
 const sshBin = join(scratch, "ssh-bin")
 mkdirSync(sshBin, { recursive: true })
 writeFileSync(
@@ -29,7 +29,7 @@ printf '%s\\037' "$@" >> "$HOME/ssh.calls"; echo >> "$HOME/ssh.calls"
 [ -z "$FAKE_SSH_FAIL" ] || { echo "ssh: connect to host spark-bravo port 22: Connection refused" >&2; exit 255; }
 line=\${!#}
 case "$line" in
-  *"${TRUSTED[0]}/scripts/spawn.sh "*) exec bash -c "\${line//"${TRUSTED[0]}/scripts/spawn.sh"/"bash ${script}"}" ;;
+  *"${TRUSTED[0]}/scripts/spawn.sh "*) from="${TRUSTED[0]}/scripts/spawn.sh" to="bash ${script}"; exec bash -c "\${line//$from/$to}" ;;
 esac
 cat > "$HOME/ssh.stdin"
 `,

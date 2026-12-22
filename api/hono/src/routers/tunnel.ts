@@ -1,4 +1,5 @@
 import { site } from "@packages/config/site"
+import { tunnelOrigin } from "@packages/config/tunnel"
 import { isLocal } from "@packages/env"
 import { env } from "@packages/env/api-hono"
 import { type Context, Hono } from "hono"
@@ -50,7 +51,8 @@ export const tunnelRoutes = (deps: TunnelDeps) =>
         theOwner(await deps.owners())
         // guardWrites has judged the Origin trusted, so it is one of this dashboard's own web origins
         const origin = c.req.header("origin")!
-        const target = origin === `https://${org.tunnel.host}` ? org.tunnel.target : null
+        const { host, target: far, web } = org.tunnel
+        const target = origin === tunnelOrigin(host, web) ? far : null
         if ((await deps.open(linkUrl(origin, mintLink(deps.dir())), target)) !== 0) {
           throw new ApiError(
             500,
