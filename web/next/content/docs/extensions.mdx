@@ -215,6 +215,7 @@ The Ops lead is the one exception for two settings that only tune a number: it s
 A factory session changes no extension's GitHub repository's `main` on its own: the `no-extension-repo-write` hook refuses every push there but one of a branch other than `main`, a `gh`, `gh api` or GitHub MCP write to the repository's code or name, any curl to it (a read included), and a repository made or renamed at that name, while issues and pull request comments pass.
 A session lands its branch through a pull request that `bun run ext:merge <owner>/<repo> <n>` squash-merges once a reviewer session other than its author scores it 5/5 at its head and its checks pass, and the sync brings that `main` to every machine on its next pass.
 You run any of those yourself, typed in a session as a `!` command, which runs without hooks, and an accept or a guard setting by approving its Inbox decision ([Review](#review), [Inbox](/docs/inbox)).
+For `ext init` or `ext sync` a session asks you on WhatsApp with `playground owner-run`, and your yes runs it ([CLI](/docs/cli)).
 
 A script reads a file of the extensions through their reader, a path at the root or under a scope:
 

@@ -17,13 +17,13 @@ import { readOwn, writeOwn } from "./habits"
 import type { ownerSteps } from "./owner-run"
 import { seedAlert } from "./seed"
 
-// confirm.json, ops-wa's alone: the one setting a guarded key waits to apply on, until the owner's yes within CONFIRM_MS (ADR 0035); a session's proposal waits there too, its id the question's own (ADR 0041)
+// confirm.json, ops-wa's alone: the one setting a guarded key waits to apply on, until the owner's yes within CONFIRM_MS (ADR 0035); a session's proposal (ADR 0041) or step (ADR 0048) waits there too, its id the question's own
 export const confirmFile = (dir: string) => join(dir, "confirm.json")
 export const CONFIRM_MS = 10 * 60_000
-// lines: the ids of ops-wa's own lines about a proposal after its question, which a plain yes counts as the proposal's
 // a waiting step (ADR 0048) holds no key, so an ops-wa from before steps reads none waiting; name is how the owner reads it
 type Setting = { key: string; value: string }
 type Step = { name: string; on?: string; step: string }
+// lines: the ids of ops-wa's own lines about a proposal after its question, which a plain yes counts as the proposal's
 type Pending = { at: number; id: string; lines?: string[]; proposed?: true } & (Setting | Step)
 // confirm.json as read, any field of either kind or none
 type Kept = Partial<Setting & Step & { at: number; id: string; lines: string[]; proposed: true }>

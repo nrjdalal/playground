@@ -53,7 +53,7 @@ const needs = (peer: string, { claudeEmails, keychainService, reviewers }: PeerN
       ],
     },
     {
-      fix: `playground owner-run ext-init --on ${peer}, or playground ext init in that machine's own terminal`,
+      fix: `playground owner-run ext-init --on ${peer}`,
       name: "login extension",
       words: [["test", "-s", `${EXTENSIONS_ROOT}/login`]],
     },

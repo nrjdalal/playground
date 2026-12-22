@@ -140,6 +140,8 @@ const opsWa = async (answer: (argv: string[]) => Promise<Ran> | Ran = usual) => 
     last: () => `m${fake.sent.length}`,
     logged,
     quiet,
+    // a second ops-wa over the same folder, as a restart starts one
+    restarted: () => ownerSettings(io),
     reached: (text: string) => relayed.some((line) => line.includes(`reads: ${text}`)),
     says,
     send,
@@ -371,6 +373,9 @@ describe("the owner's yes", () => {
     await o.says("yes")
     expect(waited).toEqual(["{}"])
     await o.says("yes", question)
+    const after = o.restarted()
+    expect(await after.confirm("yes", undefined, { quoted: question })).toBe(false)
+    expect(await after.confirm("yes")).toBe(false)
     expect(o.runs()).toHaveLength(1)
     end.resolve({ code: 0, out: SYNCED })
     o.held.on = false

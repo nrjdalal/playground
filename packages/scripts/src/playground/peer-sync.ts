@@ -132,7 +132,7 @@ const syncPeer = async (
     return `${others} ${others === 1 ? "worktree uses" : "worktrees use"} the clone, left as it is`
   const noExtensions = await missingExtensions(run, key, target)
   if (noExtensions)
-    return `${noExtensions}, so every guard there would refuse a call once the clone moves: run playground owner-run ext-init --on ${peer}, or playground ext init in that machine's own terminal, first, clone left as it is`
+    return `${noExtensions}, so every guard there would refuse a call once the clone moves: run playground owner-run ext-init --on ${peer} first, clone left as it is`
   const fetched = await run(ssh(key, target, fetch(clone)), STEP_MS)
   if (fetched.code !== 0) return `fetch failed: ${firstLine(fetched.out, fetched.code)}`
   const own = await run(ssh(key, target, ownCommit(clone)), READ_MS)
