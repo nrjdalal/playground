@@ -86,6 +86,7 @@ Write a compaction's summary as a handoff to the session that carries on under y
 ## Logging in (agents)
 
 Sign in as `LocalAgent` by the `dev` skill's Agent login, which holds the curl: local-only (`NODE_ENV=local`), gated on `AGENT_SIGNIN_ENABLED=true` in `.env`, which is off by default, and a trusted `Origin` header.
+It is off while `PLAYGROUND_TUNNEL_HOST` is set.
 On a worktree's stack the dashboard then shows the fixture's made-up sessions under its Test data badge, never the live ones (the dashboard section's source rule).
 
 ## Skills
@@ -146,7 +147,7 @@ ZeroStarter's rules above govern Playground too; this section adds its own.
 - The factory's hooks: read a hook's section of [scripts/hooks/README.md](./scripts/hooks/README.md) before you change it, its tests or its registration, and when it refuses a call you did not expect.
   Five have their own lines above (`no-bare-slack-link`, `no-linear-ticket`, `no-playground-leak`, `no-raw-spawn`, `no-release-comment`);
   the rest are `after-compact`, `after-resume`, `guards`, `no-chat-question`, `no-desktop-owner-app`, `no-env-dump`, `no-extension-repo-write`, `no-extensions-write`, `no-false-green`, `no-glm-heavy-path`, `no-headed-browser`, `no-headless-login`,
-  `no-hidden-program`, `no-kill-by-name`, `no-live-sign-in`, `no-mac-web-build`, `no-main-checkout`, `no-off-palette-label`, `no-ours-merge`, `no-outside-pr-code`, `no-prompt-stop`, `no-protected-push`, `no-public-leak`, `no-raw-delete`, `no-raw-vercel`, `no-raw-wa`, `no-roster-write`, `no-stash`, `no-unslotted-run`, `rules`, `session-state` and `writing-first`.
+  `no-hidden-program`, `no-kill-by-name`, `no-live-sign-in`, `no-mac-web-build`, `no-main-checkout`, `no-off-palette-label`, `no-ours-merge`, `no-outside-pr-code`, `no-prompt-stop`, `no-protected-push`, `no-public-leak`, `no-raw-delete`, `no-raw-vercel`, `no-raw-wa`, `no-roster-write`, `no-sleep-poll`, `no-stash`, `no-unslotted-run`, `rules`, `session-state` and `writing-first`.
 
 ### The factory
 
@@ -195,13 +196,14 @@ When a dashboard rule's meaning changes, its ALWAYS line here changes with it.
 - Writes: read `.agents/dashboard/writes.md` before you change a dashboard write or a `bun run verify` check, and before you add, move or remove a dashboard page, a sidebar group or an owner-rung API route.
   - ALWAYS: Guard every dashboard write with `requireTrustedOrigin` and `requireLoopback` (`api/hono/src/middlewares/dashboard.ts`) before the session is read, then the owner rung; first run's writes, with no session yet, take `requireThisMachine` in place of the rung.
     Under `PLAYGROUND_HOSTED=1` Yard's writes take the `member` rung or the one their route names, no `requireLoopback`, and a browser's write `requireTrustedOrigin`.
+  - ALWAYS: While a tunnel is set (`PLAYGROUND_TUNNEL_HOST`), trust its origin alone beside this machine's, and sign the owner in by a one-time link alone, never by the passwordless or the agent route.
   - ALWAYS: Test a dashboard write on a fixture stack, and reach a real session only from a live-reads stack, against a throwaway probe.
   - ALWAYS: Verify dashboard work with `bun run verify` (`--help` lists its checks) rather than a script of your own.
   - ALWAYS: Keep the dashboard map current.
     `packages/scripts/src/verify/dashboard-map.json` changes in the same PR as a dashboard page, a sidebar group or an owner-rung API route.
 - Sidebar: read `.agents/dashboard/sidebar.md` before you change the sidebar's rows, groups or lights, the Scripts group, the managers' order, its header's icons, the tab's favicon dot or the user menu.
 - Asks: read `.agents/dashboard/asks.md` before you change the Inbox or the aside window's tab squares, and before you run `playground ask` or `bun run thread`.
-- Apps: read `.agents/dashboard/apps.md` before you change an app under `/dashboard/apps`: Changelog, or the parked Plan, Previews and Usage.
+- Apps: read `.agents/dashboard/apps.md` before you change an app under `/dashboard/apps`: Changelog and WhatsApp, or the parked Plan, Previews and Usage.
 - Dashboard: read `.agents/dashboard/dashboard.md` before you change `/dashboard`'s chat, an agent's view with its Pages tab, the System or Settings page, or `GET /api/v1/agents` and `GET /api/v1/system`.
 - Roster: read `.agents/dashboard/roster.md` before you change the roster's shape or its reader, `api/hono/src/lib/dashboard/roster.ts`.
 - Ingest: read `.agents/dashboard/ingest.md` before you change `bun run ingest`, and before you start or restart its follower.
@@ -216,7 +218,7 @@ The owner does not review Playground PRs: the review loop is the gate ([ADR 0004
    Read [.agents/shipping.md](./.agents/shipping.md) before you write its body and again before the review's round 1: it holds the body's template and its gate, and the pass that settles docs, skills and the body first.
 2. Have a reviewer agent other than its author (a session started for the review, in its own scratch clone, its brief carrying The factory's signal rule, above) score it out of 5 through the [code-review-loop](./extensions/core/skills/code-review-loop/SKILL.md) skill, and fix what it finds, until it scores 5/5 on the latest head,
    every check there is green (`Audit, Lint, and Build`, `test` and, on `factory.repo`, `GitGuardian`), each PASS pr:merge asks holds there, and only nits are left (SESSIONS.md, Fix pushes and nits).
-3. Mark it ready at 5/5 with `bun run pr:ready <n>`, which refuses while a review thread is open or CodeRabbit has not reviewed the head, and merge it with `bun run pr:merge <n>` bare and unpiped, the way a Playground PR reaches `canary`; merge-on-ready (`bun run pr:train ready`) lands it too, but only where `jobs.opsMergeTrain` is on, off by default.
+3. Mark it ready at 5/5 with `bun run pr:ready <n>`, which refuses while a review thread is open, CodeRabbit's included, whose review is optional, and merge it with `bun run pr:merge <n>` bare and unpiped, the way a Playground PR reaches `canary`; merge-on-ready (`bun run pr:train ready`) lands it too, but only where `jobs.opsMergeTrain` is on, off by default.
    Their gates, the merge lock and the merge queue are written in [packages/scripts/src/pr-merge/README.md](./packages/scripts/src/pr-merge/README.md); read it before a merge or gate ruling.
 4. `main`, which the main checkout and so every installed skill follows, moves only through the `release` skill, run by Ops on the owner's standing go-ahead (playbook's **release** rule), whose step 5 then brings the main checkout up to it; say what landed.
 

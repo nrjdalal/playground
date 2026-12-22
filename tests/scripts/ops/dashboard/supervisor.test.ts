@@ -829,10 +829,13 @@ describe("the loop's DOWN dev reason (#1356)", () => {
 })
 
 // verify_dashboard with stand-ins for bun and git, run in a checkout whose .env holds the given AGENT_SIGNIN_ENABLED line: the checks it runs, in order
-const verifyChecks = async (signIn: string) => {
-  const dir = join(scratch, `verify-${signIn || "blank"}`)
+const verifyChecks = async (signIn: string, tunnel = "") => {
+  const dir = join(scratch, `verify-${signIn || "blank"}${tunnel && "-tunnel"}`)
   const calls = join(dir, "calls")
-  await Bun.write(join(dir, ".env"), `NODE_ENV=local\nAGENT_SIGNIN_ENABLED=${signIn}\n`)
+  await Bun.write(
+    join(dir, ".env"),
+    `NODE_ENV=local\nAGENT_SIGNIN_ENABLED=${signIn}\nPLAYGROUND_TUNNEL_HOST=${tunnel}\n`,
+  )
   await Bun.write(join(dir, "bin", "bun"), `#!/bin/sh\necho "$3" >> ${calls}\n`)
   await Bun.write(join(dir, "bin", "git"), "#!/bin/sh\necho abc123\n")
   chmodSync(join(dir, "bin", "bun"), 0o755)
@@ -849,6 +852,10 @@ const verifyChecks = async (signIn: string) => {
 describe("the supervisor's verify", () => {
   test("leaves out the signed-in checks on a checkout with agent sign-in off, as a person's .env starts it", async () => {
     expect(await verifyChecks("")).toEqual(["health", "map"])
+  })
+
+  test("leaves them out where a tunnel host is set, which turns agent sign-in off", async () => {
+    expect(await verifyChecks("true", "spark.playground.localhost")).toEqual(["health", "map"])
   })
 
   test("runs every check where agent sign-in is on", async () => {

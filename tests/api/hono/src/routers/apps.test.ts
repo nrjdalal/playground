@@ -10,6 +10,9 @@ const { appsRouter, deleteLimiter, orderBodySchema, orderLimiter, servePreview }
 const { readPreview } = await import("../../../../../api/hono/src/lib/apps/previews")
 const { Hono } = await import("../../../../../api/hono/node_modules/hono")
 const { env } = await import("../../../../../packages/env/dist/api-hono.mjs")
+const { site } = await import("../../../../../packages/config/src/site")
+const { agentReadRefusal, refuseAgentReadOffFixture } =
+  await import("../../../../../api/hono/src/middlewares/agent")
 // Resolved from the API's own source, so the test holds the same auth instance the middlewares do.
 const { auth } = await import(
   Bun.resolveSync(
@@ -48,13 +51,13 @@ const remove = (name: string, headers: Record<string, string>, server?: ReturnTy
   appsRouter.request(`http://127.0.0.1/previews/${name}`, { headers, method: "DELETE" }, server)
 
 // Stands in for Better Auth's session read: authMiddleware asks with returnHeaders and takes { headers, response }, requireConsoleRole asks without and takes the session.
-const signedIn = (role: string) =>
+const signedIn = (role: string, email?: string) =>
   spyOn(auth.api, "getSession").mockImplementation((async (options: {
     returnHeaders?: boolean
   }) => {
     const session = {
       session: { id: "s-pages", userId: `u-${role}` },
-      user: { banned: false, id: `u-${role}`, role },
+      user: { banned: false, email, id: `u-${role}`, role },
     }
     return options.returnHeaders ? { headers: new Headers(), response: session } : session
   }) as never)
@@ -74,6 +77,7 @@ describe("the apps routes", () => {
       "/previews/spinner-preview.html?download=1",
       "/previews/sidebar-mock.pdf?download=1",
       "/usage",
+      "/whatsapp/chat",
     ]) {
       expect((await request(path)).status).toBe(401)
     }
@@ -308,5 +312,75 @@ describe("servePreview", () => {
       rmSync(dir, { force: true, recursive: true })
       rmSync(outside, { force: true, recursive: true })
     }
+  })
+})
+
+describe("the WhatsApp chat route", () => {
+  test("the owner reads the fixture's made-up chat, oldest first, and nothing is cached", async () => {
+    spy = signedIn("owner", site.owner.email)
+    const response = await request("/whatsapp/chat")
+    expect(response.status).toBe(200)
+    expect(response.headers.get("cache-control")).toBe("no-store")
+    const { data } = (await response.json()) as { data: { lines: { at: string; id: string }[] } }
+    expect(data.lines.length).toBeGreaterThan(0)
+    const times = data.lines.map((line) => Date.parse(line.at))
+    expect(times).toEqual(times.toSorted((a, b) => a - b))
+  })
+
+  test("since keeps the lines after it", async () => {
+    spy = signedIn("owner", site.owner.email)
+    const all = (await (await request("/whatsapp/chat")).json()) as {
+      data: { lines: { at: string }[] }
+    }
+    const since = all.data.lines.at(-2)!.at
+    const after = (await (
+      await request(`/whatsapp/chat?since=${encodeURIComponent(since)}`)
+    ).json()) as { data: { lines: { at: string }[] } }
+    expect(after.data.lines).toEqual(all.data.lines.slice(-1))
+  })
+
+  test("a since that is not a time is refused", async () => {
+    spy = signedIn("owner", site.owner.email)
+    expect((await request("/whatsapp/chat?since=yesterday")).status).toBe(400)
+  })
+
+  test("the agent sign-in reads a fixture stack's made-up chat and is refused on a live or a person's stack, and the owner reads on each", async () => {
+    spy = signedIn("owner", site.agent.email)
+    expect((await request("/whatsapp/chat")).status).toBe(200)
+    const sources = {
+      fixture: { file: null, kind: "fixture", rule: "test" },
+      live: { kind: "live", rule: "live-branch" },
+      own: { kind: "live", rule: "own" },
+    } as const
+    const as = (email: string, source: keyof typeof sources) =>
+      new Hono<{ Variables: { user: { email: string } } }>()
+        .use("/*", async (c, next) => {
+          c.set("user", { email })
+          await next()
+        })
+        .get(
+          "/chat",
+          agentReadRefusal(() => sources[source]),
+          (c) => c.text("read"),
+        )
+        .request("http://127.0.0.1/chat")
+    expect((await as(site.agent.email, "live")).status).toBe(403)
+    expect((await as(site.agent.email, "own")).status).toBe(403)
+    expect(await (await as(site.agent.email, "fixture")).text()).toBe("read")
+    for (const source of ["fixture", "live", "own"] as const) {
+      expect(await (await as(site.owner.email, source)).text(), source).toBe("read")
+    }
+  })
+
+  test("the route carries the agent's read refusal", () => {
+    const handlers = appsRouter.routes
+      .filter((r) => r.method === "GET" && r.path === "/whatsapp/chat")
+      .map((r) => r.handler)
+    expect(handlers).toContain(refuseAgentReadOffFixture)
+  })
+
+  test("a session below the owner rung is refused", async () => {
+    spy = signedIn("admin", site.owner.email)
+    expect((await request("/whatsapp/chat")).status).toBe(403)
   })
 })

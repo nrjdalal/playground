@@ -142,8 +142,8 @@ const CLAUDE = "/usr/local/bin/claude"
 
 const LOCAL = {
   models: [
-    { id: "ornith-1.5-122b-nvfp4", label: "M" },
-    { id: "ornith-1.5-35b-a3b-nvfp4", label: "K" },
+    { id: "qwen4-35b-a3b-nvfp4-redhat", label: "M" },
+    { id: "qwen4-35b-a3b-nvfp4", label: "K" },
   ],
   url: "http://127.0.0.1:18000",
 }
@@ -1110,15 +1110,15 @@ async function stubServer(...args: string[]) {
 
 describe("servedModels", () => {
   test("it reads the ids a local server lists, and null when the server is gone or does not answer in time", async () => {
-    const up = await stubServer("ornith-1.5-122b-nvfp4", "0")
+    const up = await stubServer("qwen4-35b-a3b-nvfp4-redhat", "0")
     try {
-      expect(await servedModels(up.url)).toEqual(["ornith-1.5-122b-nvfp4"])
+      expect(await servedModels(up.url)).toEqual(["qwen4-35b-a3b-nvfp4-redhat"])
     } finally {
       up.stop()
       await up.stub.exited
     }
     expect(await servedModels(up.url, 1_000)).toBeNull()
-    const hung = await stubServer("ornith-1.5-122b-nvfp4", "0", "--silent-models")
+    const hung = await stubServer("qwen4-35b-a3b-nvfp4-redhat", "0", "--silent-models")
     try {
       const started = Date.now()
       expect(await servedModels(hung.url, 200)).toBeNull()
@@ -1131,11 +1131,11 @@ describe("servedModels", () => {
   })
 
   test("a server still loading its model reads as not answering until it serves it", async () => {
-    const loading = await stubServer("ornith-1.5-122b-nvfp4", "0", "--down-for", "1")
+    const loading = await stubServer("qwen4-35b-a3b-nvfp4-redhat", "0", "--down-for", "1")
     try {
       expect(await servedModels(loading.url)).toBeNull()
       await Bun.sleep(1_100)
-      expect(await servedModels(loading.url)).toEqual(["ornith-1.5-122b-nvfp4"])
+      expect(await servedModels(loading.url)).toEqual(["qwen4-35b-a3b-nvfp4-redhat"])
     } finally {
       loading.stop()
       await loading.stub.exited

@@ -20,10 +20,11 @@ export const OPS_DOES: Record<string, string> = {
   "ops-changelog": "Adds new merges to the Changelog",
   "ops-dashboard": "Keeps the Dashboard on its branch's latest head",
   "ops-dm-watch": "Passes your DM messages to Playground in Slack mode",
-  "ops-ext-sync": "Syncs each extension with its private repo each night",
+  "ops-ext-sync": "Syncs each extension with its private repo and your other machines",
   "ops-flow": "Tells the leads when a run slot is held too long",
   "ops-herdr": "Keeps the herdr terminal servers up",
   "ops-keep-awake": "Keeps an idle Mac awake, so the jobs run on",
+  "ops-mac-tunnel": "Brings the Dashboard to another machine over ssh",
   "ops-machine": "Saves this Mac's load and memory",
   "ops-merge-train": "Merges ready pull requests together",
   "ops-model-tunnel": "Keeps the link to the model servers on the other machine open",
@@ -48,6 +49,7 @@ export const RUNNER_NAMES: Record<string, string> = {
   "ops-flow": "Run slot alarm",
   "ops-herdr": "Herdr servers",
   "ops-keep-awake": "Keep awake",
+  "ops-mac-tunnel": "Reverse tunnel",
   "ops-machine": "Machine readings",
   "ops-merge-train": "Merge train",
   "ops-model-tunnel": "Model tunnel",
@@ -115,6 +117,7 @@ const EXITED = /^(supervisor exited|loop exited)/
 
 // A job's steady healthy beat that is not `ok` but is not a failure, up: for the tunnels and idle: for the relay: a copy of HEALTHY_PREFIXES in packages/scripts/src/ops-sweep/sweep.ts, kept in step with it by a test (tests/api/hono/src/lib/dashboard/ops.test.ts).
 export const HEALTHY_PREFIXES: Record<string, string[]> = {
+  "ops-mac-tunnel": ["up: "],
   "ops-model-tunnel": ["up: "],
   "ops-peer-relay": ["idle: "],
   "ops-tunnel": ["up: "],

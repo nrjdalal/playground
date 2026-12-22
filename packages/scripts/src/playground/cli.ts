@@ -485,6 +485,15 @@ const sendTo = async ([to, ...words]: string[]): Promise<number> => {
   return 0
 }
 
+// playground owner-run: asks ops-wa to put a listed step to the owner on WhatsApp, and writes and runs nothing itself (ops-wa/owner-run.ts).
+const ownerRun = async ([step, , on]: string[]): Promise<number> => {
+  const { requestOwnerRun, socketPath } = await import("../ops-wa/server")
+  const reply = await requestOwnerRun(socketPath(dataDir()), step!, on)
+  if (reply.refusal) return fail(reply.refusal)
+  console.log(`playground owner-run: ${reply.note}`)
+  return 0
+}
+
 // playground hosts: a worktree's own stack URLs by its path, from any folder (hosts.ts), loaded only for this command.
 const hostsFor = async (words: string[]): Promise<number> => {
   const { code, out } = (await import("./hosts")).hostsCli(words)
@@ -656,7 +665,9 @@ const code =
                                                               ? await (
                                                                   await import("../local-model/live")
                                                                 ).runModel(rest)
-                                                              : fail(
-                                                                  `no command ${command}; playground --help lists them`,
-                                                                )
+                                                              : command === "owner-run"
+                                                                ? await ownerRun(rest)
+                                                                : fail(
+                                                                    `no command ${command}; playground --help lists them`,
+                                                                  )
 process.exit(code)

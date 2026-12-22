@@ -592,6 +592,23 @@ describe("lateReviewers", () => {
     await lateReviewers(ctx, agents, new Map(live))
     return { again, found, told }
   }
+  // a builder and a worker whose open PR 145 the read is about, the rows the cause tests below need
+  const rows = [
+    { kind: "builder", name: "builder" },
+    {
+      kind: "worker",
+      name: "abcdef-worker",
+      pr: "https://github.com/acme/app/pull/145",
+      status: "working",
+    },
+  ]
+  // lateReviewers over a gh read answered by the failed result given, each cause test asking once
+  const cause = async (gh: { code: number; err: string; out: string; timedOut?: boolean }) => {
+    const { ctx } = setup()
+    roster(ctx, rows)
+    ctx.run = async (argv) => (argv[0] === "gh" ? gh : { code: 0, err: "", out: "" })
+    return lateReviewers(ctx, rows, new Map())
+  }
 
   test("tells the worker's lead once per head when a head ready 20 minutes has no round and no live reviewer (#129)", async () => {
     const { again, found, told } = await late(answer(21))
@@ -626,8 +643,54 @@ describe("lateReviewers", () => {
     expect((await late(answer(30), [], true, "working")).told).toHaveLength(1)
   })
 
-  test("a GraphQL answer it cannot read is reviewer-check-unreadable", async () => {
-    expect((await late("not json")).found).toEqual(["reviewer-check-unreadable"])
+  test("a GraphQL answer it cannot read is reviewer-check-unreadable, naming the cause", async () => {
+    expect((await late("not json")).found).toEqual([
+      "reviewer-check-unreadable (the answer does not read)",
+    ])
+  })
+
+  test("a gh read stopped at its time limit is reviewer-check-unreadable (timeout)", async () => {
+    expect(await cause({ code: 143, err: "", out: "", timedOut: true })).toEqual([
+      "reviewer-check-unreadable (timeout)",
+    ])
+  })
+
+  test("a gh read that exits non-zero names its exit code and stderr's first line", async () => {
+    expect(
+      await cause({
+        code: 1,
+        err: "gh: Bad credentials\n  \nHTTP 401: Bad credentials\n",
+        out: "",
+      }),
+    ).toEqual(["reviewer-check-unreadable (exit 1: gh: Bad credentials)"])
+    expect(await cause({ code: 1, err: "", out: "" })).toEqual([
+      "reviewer-check-unreadable (exit 1)",
+    ])
+    expect(await cause({ code: 1, err: `${"x".repeat(150)}\n`, out: "" })).toEqual([
+      `reviewer-check-unreadable (exit 1: ${"x".repeat(120)})`,
+    ])
+  })
+
+  test("a factory read that throws names its error's first line as the cause", async () => {
+    const { ctx } = setup()
+    roster(ctx, rows)
+    ctx.factory = async () => {
+      throw new Error("factory.repo is not set\nsecond line")
+    }
+    expect(await lateReviewers(ctx, rows, new Map())).toEqual([
+      "reviewer-check-unreadable (factory.repo is not set)",
+    ])
+  })
+
+  test("a throw with no message names the throw, not an unread answer", async () => {
+    const { ctx } = setup()
+    roster(ctx, rows)
+    ctx.factory = async () => {
+      throw new Error("")
+    }
+    expect(await lateReviewers(ctx, rows, new Map())).toEqual([
+      "reviewer-check-unreadable (it threw)",
+    ])
   })
 
   // the two PRs as GitHub's GraphQL answers one query carrying both aliases, each ready the minutes given
@@ -896,12 +959,14 @@ describe("stalledPrs", () => {
     comments?: { age: number; body: string }[]
     commitAge?: number
     createdAge?: number
+    draft?: boolean
+    head?: string
     labels?: string[]
     number?: number
     repo?: string
     suiteAges?: number[]
   }
-  // open PRs as GitHub's GraphQL search answers them: each opened `createdAge` minutes ago (by default when its head was committed) with its head committed `commitAge` minutes ago, its checks in the rollup state given, and its comments oldest first
+  // open PRs as GitHub's GraphQL search answers them: each opened `createdAge` minutes ago (by default when its head was committed) with its head committed `commitAge` minutes ago, its head sha `head` (default one no verdict names), in draft when `draft` says so, its checks in the rollup state given, and its comments oldest first
   const answer = (prs: Pr[]) =>
     JSON.stringify({
       data: {
@@ -928,6 +993,8 @@ describe("stalledPrs", () => {
               ],
             },
             createdAt: minutesAgo(p.createdAge ?? p.commitAge ?? 5),
+            headRefOid: p.head ?? "9999999ffffffffffffffffffffffffffffff",
+            isDraft: p.draft ?? false,
             labels: { nodes: (p.labels ?? []).map((name) => ({ name })) },
             number: p.number ?? 9,
             repository: { nameWithOwner: p.repo ?? "acme/app" },
@@ -955,7 +1022,8 @@ describe("stalledPrs", () => {
     } catch {}
     return { ctx, file, found, queries }
   }
-  const lines = async (prs: Pr[]) => (await stalled(answer(prs))).file?.alerts.map((a) => a.line)
+  const lines = async (prs: Pr[], agents: Record<string, unknown>[] = []) =>
+    (await stalled(answer(prs), agents)).file?.alerts.map((a) => a.line)
 
   test("writes an entry for a PR whose last 4 verdicts hold one score below 5, naming the score and round (#454)", async () => {
     const { file, found } = await stalled(answer([{ comments: verdicts(5, 3, 3, 3, 3) }]))
@@ -1049,6 +1117,60 @@ describe("stalledPrs", () => {
     ).toEqual(["last 4 verdicts 3/5, round 12"])
   })
 
+  // PG-4180: a PR outside the factory repo has no merge-queue entry, so one ready, scored 5/5 at its head and green idles past STALL_AFTER on the owner's merge word alone; the clause reaches another repo's PR alone, so the factory's own still alert
+  const siteAgent = [
+    { name: "abcdef-worker", pr: "https://github.com/Work/Site/pull/9", status: "working" },
+  ]
+  const ready5 = {
+    checks: "SUCCESS",
+    comments: [{ age: 35, body: "## ReviewBot · round 3: 5/5 at abc1234 · 0 blocking" }],
+    commitAge: 40,
+    draft: false,
+    head: "abc1234ffffffffffffffffffffffffffffffff",
+    repo: "work/site",
+  }
+
+  test("leaves out a PR out of draft whose newest 5/5 verdict names its head and whose checks are SUCCESS (#4180)", async () => {
+    expect(await lines([ready5], siteAgent)).toEqual([])
+  })
+
+  test("still alerts on that PR once a push after the 5/5 leaves the head past the verdict's sha (#4180)", async () => {
+    expect(
+      await lines([{ ...ready5, head: "9f8e7d6fffffffffffffffffffffffffffffffff" }], siteAgent),
+    ).toEqual(["no new commit, verdict or comment for 35m"])
+  })
+
+  test("still alerts on an idle PR in another repo that is a draft, has a failed check or whose newest verdict is below 5/5 (#4180)", async () => {
+    const idle = "no new commit, verdict or comment for 35m"
+    expect(await lines([{ ...ready5, draft: true }], siteAgent)).toEqual([idle])
+    expect(await lines([{ ...ready5, checks: "FAILURE" }], siteAgent)).toEqual([idle])
+    expect(
+      await lines(
+        [
+          {
+            ...ready5,
+            comments: [{ age: 35, body: "## ReviewBot · round 3: 4/5 at abc1234 · 1 blocking" }],
+          },
+        ],
+        siteAgent,
+      ),
+    ).toEqual([idle])
+  })
+
+  test("still alerts on a ready green 5/5 PR of the factory repo, which waits through merge-on-ready alone (#4180)", async () => {
+    expect(
+      await lines([
+        {
+          checks: "SUCCESS",
+          comments: [{ age: 35, body: "## ReviewBot · round 3: 5/5 at abc1234 · 0 blocking" }],
+          commitAge: 40,
+          draft: false,
+          head: "abc1234ffffffffffffffffffffffffffffffff",
+        },
+      ]),
+    ).toEqual(["no new commit, verdict or comment for 35m"])
+  })
+
   test("leaves out a PR held or parked by its body, a label or its newest comment (#454)", async () => {
     const repeat = verdicts(3, 3, 3, 3)
     expect(await lines([{ body: "## TL;DR\n\nParked: waits on #12.", comments: repeat }])).toEqual(
@@ -1119,10 +1241,30 @@ describe("stalledPrs", () => {
     expect(file?.alerts.map((a) => a.name)).toEqual(["acme/app#9"])
   })
 
-  test("an answer it cannot read is stalled-check-unreadable, and leaves the file as it was (#454)", async () => {
+  test("an answer it cannot read is stalled-check-unreadable, naming the cause, and leaves the file as it was (#454)", async () => {
     const { file, found } = await stalled("not json")
-    expect(found).toEqual(["stalled-check-unreadable"])
+    expect(found).toEqual(["stalled-check-unreadable (the answer does not read)"])
     expect(file).toBeNull()
+  })
+
+  test("a gh read stopped at its time limit is stalled-check-unreadable (timeout)", async () => {
+    const { ctx } = setup()
+    ctx.run = async (argv) =>
+      argv[0] === "gh"
+        ? { code: 143, err: "", out: "", timedOut: true }
+        : { code: 0, err: "", out: "" }
+    expect(await stalledPrs(ctx, [])).toEqual(["stalled-check-unreadable (timeout)"])
+  })
+
+  test("a gh read that exits non-zero names its exit code and stderr's first line", async () => {
+    const { ctx } = setup()
+    ctx.run = async (argv) =>
+      argv[0] === "gh"
+        ? { code: 4, err: "gh: HTTP 403: Forbidden\nplease check your token\n", out: "" }
+        : { code: 0, err: "", out: "" }
+    expect(await stalledPrs(ctx, [])).toEqual([
+      "stalled-check-unreadable (exit 4: gh: HTTP 403: Forbidden)",
+    ])
   })
 })
 
@@ -1262,8 +1404,38 @@ describe("prlessBranches", () => {
     ])
   })
 
-  test("a GraphQL answer it cannot read is branch-check-unreadable (#234)", async () => {
-    expect((await sweep("not json")).found).toEqual(["branch-check-unreadable"])
+  test("a GraphQL answer it cannot read is branch-check-unreadable, naming the cause (#234)", async () => {
+    expect((await sweep("not json")).found).toEqual([
+      "branch-check-unreadable (the answer does not read)",
+    ])
+  })
+
+  test("a gh read stopped at its time limit is branch-check-unreadable (timeout)", async () => {
+    const { ctx } = setup()
+    const agents = [
+      { branch: "PG-234-branch-no-pr", kind: "worker", name: "abcdef-worker", status: "working" },
+    ]
+    roster(ctx, agents)
+    ctx.run = async (argv) =>
+      argv[0] === "gh"
+        ? { code: 143, err: "", out: "", timedOut: true }
+        : { code: 0, err: "", out: "" }
+    expect(await prlessBranches(ctx, agents)).toEqual(["branch-check-unreadable (timeout)"])
+  })
+
+  test("a gh read that exits non-zero names its exit code and stderr's first line", async () => {
+    const { ctx } = setup()
+    const agents = [
+      { branch: "PG-234-branch-no-pr", kind: "worker", name: "abcdef-worker", status: "working" },
+    ]
+    roster(ctx, agents)
+    ctx.run = async (argv) =>
+      argv[0] === "gh"
+        ? { code: 2, err: "gh: Bad credentials\n", out: "" }
+        : { code: 0, err: "", out: "" }
+    expect(await prlessBranches(ctx, agents)).toEqual([
+      "branch-check-unreadable (exit 2: gh: Bad credentials)",
+    ])
   })
 })
 
@@ -1646,6 +1818,57 @@ describe("pass", () => {
     expect(readFileSync(join(sweep, "sweep.log"), "utf8")).toContain("Z down:runner-gone\n")
     const up = calls.find((c) => c.argv[2] === "/main/scripts/ops/up.py")!
     expect(up.env?.OPS_UP_SKIP).toBe("ops-sweep")
+  })
+
+  test("tells ops the whole line, past notify.sh's 400-character cut", async () => {
+    const replies: Record<string, { code?: number; out?: string }> = {
+      [DASHBOARD_DB]: { out: "playground-dispatcher-db\n" },
+    }
+    const { calls, ctx } = setup(replies)
+    roster(ctx, [{ name: "runner-gone", status: "working" }])
+    const known = new Set(["no-headroom"])
+    await pass(ctx, new Set(known), known)
+    const sent = calls.filter((c) => c.argv[1] === "/repo/scripts/ops/notify.sh")
+    expect(sent).toHaveLength(1)
+    expect(sent[0]!.env?.NOTIFY_WHOLE).toBe("1")
+  })
+
+  test("tells a finding once across its causes, and again once it clears and comes back", async () => {
+    const { ctx } = setup()
+    const workers = [
+      {
+        kind: "worker",
+        name: "abcdef-worker",
+        pr: "https://github.com/acme/app/pull/145",
+        status: "working",
+      },
+    ]
+    roster(ctx, workers)
+    const told: string[] = []
+    let gh = { code: 0, err: "", out: "not json" }
+    ctx.run = async (argv) => {
+      if (argv[1] === "/repo/scripts/ops/notify.sh") told.push(argv[3]!)
+      if (argv[0] === "gh") return gh
+      if (argv[0] === "ps") return { code: 0, err: "", out: PS.out }
+      return { code: 0, err: "", out: "" }
+    }
+    const known = new Set<string>()
+    const text =
+      "reviewer-check-unreadable (the answer does not read) stalled-check-unreadable (the answer does not read)"
+    let { active, result } = await pass(ctx, new Set(known), known)
+    expect(result).toBe("ok")
+    expect(told).toEqual([text])
+    gh = { code: 1, err: "gh: Bad credentials\n", out: "" }
+    ;({ active } = await pass(ctx, active, known))
+    expect(told).toHaveLength(1)
+    roster(ctx, [])
+    gh = { code: 0, err: "", out: JSON.stringify({ data: { search: { nodes: [] } } }) }
+    ;({ active } = await pass(ctx, active, known))
+    expect(told).toHaveLength(1)
+    roster(ctx, workers)
+    gh = { code: 0, err: "", out: "not json" }
+    await pass(ctx, active, known)
+    expect(told).toEqual([text, text])
   })
 })
 

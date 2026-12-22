@@ -2,6 +2,21 @@
 
 import type { InboxAction, InboxItem, InboxPreview, InboxUpdate } from "@api/hono"
 import {
+  closestCenter,
+  DndContext,
+  KeyboardSensor,
+  PointerSensor,
+  useSensor,
+  useSensors,
+} from "@dnd-kit/core"
+import {
+  SortableContext,
+  sortableKeyboardCoordinates,
+  useSortable,
+  verticalListSortingStrategy,
+} from "@dnd-kit/sortable"
+import { CSS } from "@dnd-kit/utilities"
+import {
   type AskQuestion,
   type Choices,
   INSTALL_TEXT,
@@ -32,6 +47,7 @@ import {
   RiCloseLine,
   RiDeleteBinLine,
   RiDraftLine,
+  RiDraggable,
   RiExternalLinkLine,
   RiEyeLine,
   RiEyeOffLine,
@@ -60,7 +76,6 @@ import {
   RiSlackLine,
   RiTableLine,
   RiTicketLine,
-  RiUnpinLine,
   RiUserStarLine,
   RiWindowLine,
   RiZzzLine,
@@ -134,6 +149,7 @@ import {
 import { Spinner } from "@/components/ui/spinner"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { Textarea } from "@/components/ui/textarea"
+import { toast } from "@/components/ui/toast"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import { useYardWrites } from "@/hooks/use-yard-writes"
 import { ACCOUNTS_QUERY_KEY } from "@/lib/accounts"
@@ -165,8 +181,12 @@ import {
   deliveryNote,
   dismissEach,
   dismissItems,
+  dropOrder,
+  dropWords,
+  fetchInbox,
   filesCount,
   focusAfterTake,
+  foldOf,
   foldsByDefault,
   INBOX_QUERY_KEY,
   isArchived,
@@ -176,6 +196,7 @@ import {
   itemTag,
   kindWord,
   markRead,
+  moveItem,
   MOVED_PAUSE_MS,
   movedStep,
   newLabel,
@@ -205,6 +226,7 @@ import {
   type Shelf,
   SHELF_LABELS,
   shelfRow,
+  unreadIds,
   takenBy,
   takenSpan,
   targetStep,
@@ -215,6 +237,7 @@ import {
   useInbox,
   verbs,
   waiting,
+  withRanks,
 } from "@/lib/inbox"
 import { JOBS_QUERY_KEY } from "@/lib/jobs"
 import { needsYouAnchor, targetNeedsYou, useNeedsYouTarget } from "@/lib/needs-you"
@@ -300,22 +323,36 @@ const posterTone = (from: string): string | undefined => {
   return role && role in POSTER_TONES ? POSTER_TONES[role as keyof typeof POSTER_TONES] : undefined
 }
 
-// The item's kind as an icon and a word, its id, who posted it, and Updated when it changed since his last look, in one muted band across the pane at the card's start, ending in one time and a tick: the only place an item says what it is.
+// A control in a card's band: its tick, its pin, its drag handle and its chevron, muted icons at the band's own size, lit on hover.
+const BAND_BUTTON =
+  "hover:text-foreground text-muted-foreground -m-1 rounded-sm p-1 outline-none disabled:opacity-50"
+
+// The item's kind as an icon and a word, its id, who posted it, and Updated when it changed since his last look, in one muted band across the pane at the card's start, ending in one time, a tick, its pin, its drag handle and its chevron: the only place an item says what it is, and all a card collapsed by hand shows. A click on the band's own space opens or folds the card; one on the poster, the time, a link or a button does only its own job.
 function KindBand({
   busy,
+  chevron,
   focusHeld,
+  handle,
   item,
+  fresh,
   now,
   onRead,
+  onToggle,
+  pin,
   replying,
   unread,
   updated,
 }: {
   busy: boolean
+  chevron: ReactNode
   focusHeld: boolean
+  handle: ReactNode
   item: InboxItem
+  fresh: boolean
   now: number
   onRead: () => void
+  onToggle: () => void
+  pin: ReactNode
   replying: boolean
   unread: boolean
   updated: boolean
@@ -326,7 +363,15 @@ function KindBand({
   return (
     // a muted band the pane's full width, its words where they sat, so its icon stays over the title's
     <div className="-mx-(--pane-x) text-xs">
-      <p className="bg-muted text-foreground flex flex-wrap items-center gap-x-1.5 px-(--pane-x) py-1">
+      <p
+        className="bg-muted text-foreground flex cursor-pointer flex-wrap items-center gap-x-1.5 px-(--pane-x) py-1"
+        onClick={(event) => {
+          if (!(event.target as Element).closest("a, button, time, [aria-description]")) {
+            event.stopPropagation()
+            onToggle()
+          }
+        }}
+      >
         {/* in the title's LEAD box, 2px on, so the band's words start where the title's do */}
         <span className={cn(LEAD, "me-0.5")}>
           <Icon className={cn("size-3.5", kindTone(item))} aria-hidden />
@@ -382,18 +427,21 @@ function KindBand({
               <button
                 type="button"
                 aria-label="Mark as read"
-                className="hover:text-foreground text-muted-foreground -m-1 rounded-sm p-1 outline-none disabled:opacity-50"
+                className={BAND_BUTTON}
                 disabled={busy}
                 onClick={onRead}
               >
                 <RiCheckLine className="size-3.5" aria-hidden />
               </button>
             </Hint>
-          ) : (
+          ) : fresh && item.pinnedAt ? null : (
             <Hint content={item.readAt ? `Read ${fullTime(item.readAt)}` : "Read"}>
               <RiCheckDoubleLine className="text-muted-foreground size-3.5" aria-label="Read" />
             </Hint>
           )}
+          {pin}
+          {handle}
+          {chevron}
         </span>
       </p>
     </div>
@@ -1005,19 +1053,20 @@ function Reopen({ open, setOpen }: { open: boolean; setOpen: (open: boolean) => 
     <Tooltip>
       <TooltipTrigger
         render={
-          <Button
-            size="icon-sm"
-            variant="outline"
+          <button
+            type="button"
             aria-label={label}
             aria-expanded={open}
             aria-keyshortcuts="E"
+            className={BAND_BUTTON}
+            data-chevron
             onClick={() => setOpen(!open)}
           >
             <RiArrowDownSLine
-              className={cn("motion-safe:transition-transform", open && "rotate-180")}
+              className={cn("size-3.5 motion-safe:transition-transform", open && "rotate-180")}
               aria-hidden
             />
-          </Button>
+          </button>
         }
       />
       <TooltipContent className="flex items-center gap-2">
@@ -1112,7 +1161,7 @@ const keyOf = (event: KeyboardEvent): CardKey => {
   }
 }
 
-// One item as a card: its band, place line and title, then what Approve does or a draft's words, then, once answered or settled, the result on its own line above the footer, wrapping freely, then one footer row with an open card's actions on the left and, on the right, its verbs (verbs()), its chevron, then Reply. The same card sits on every shelf; one that folds by default (foldsByDefault()) shows its band, place line, title, result line and row of choices until opened.
+// One item as a card: its band, place line and title, then what Approve does or a draft's words, then, once answered or settled, the result on its own line above the footer, wrapping freely, then one footer row with an open card's actions on the left and, on the right, its verbs (verbs()), then Reply. The same card sits on every shelf; one that folds by default (foldsByDefault()) shows its band, place line, title, result line and row of choices until opened.
 export function InboxCard({
   defaultOpen = false,
   focusHeld = false,
@@ -1271,7 +1320,7 @@ export function InboxCard({
     setDay(undefined)
     setTime(PICKED_TIME)
   }
-  // every card opens and folds by its chevron, a click on a folded one or E; one that folds by default (all but one that needs an answer now) starts folded, and a reply's card opens to its answers and Later
+  // every card opens and folds by its chevron, a click on its band or on a folded one, or E; one that folds by default (all but one that needs an answer now) starts folded, and a reply's card opens to its answers and Later; his own fold collapses it to its band alone (foldOf)
   const [toggled, setToggled] = useState<boolean | null>(defaultOpen ? true : null)
   const [unfolded, setUnfolded] = useState(false)
   if (unfold !== unfolded) {
@@ -1279,8 +1328,19 @@ export function InboxCard({
     if (unfold) setToggled(true)
   }
   const folds = foldsByDefault(item, now)
-  const open = toggled ?? !folds
+  const fold = foldOf(toggled, folds)
+  const open = fold === "open"
   const folded = !open
+  // its drag handle, the band's: Space lifts it, the arrows move it and Space drops it, within its group of its tab (the Inbox's DndContext)
+  const {
+    attributes,
+    isDragging,
+    listeners,
+    setActivatorNodeRef,
+    setNodeRef,
+    transform,
+    transition,
+  } = useSortable({ id: item.id })
   const outcome =
     item.kind === "update" || (reopenable(item) && folds && open) ? null : outcomeLine(item)
   // The taker's label in the outcome keeps the raw name on hover, as its band does: its first mention renders under the same Hint.
@@ -1301,17 +1361,10 @@ export function InboxCard({
   // a folded row keeps its verbs, and the answers that need nothing its body holds; Seen is the band's tick, on a card in his list he has not marked read, and reading answers nothing
   const buttons = verbs(item, shelf)
   const unread = buttons.includes("seen")
-  // a pinned card leads its tab (orderInboxItems), marked by a pin at its title's end
+  // a pinned card offers no Seen, yet still shows as unread
+  const fresh = item.readAt === null && shelf !== "done" && shelf !== "archived"
+  // a pinned card leads its tab (orderInboxItems), its band's pin filled
   const pinned = Boolean(item.pinnedAt)
-  const pinMark = pinned && (
-    <>
-      <RiPushpinFill
-        aria-hidden
-        className="text-muted-foreground mt-0.5 ml-auto size-3.5 shrink-0"
-      />
-      <span className="sr-only"> (pinned)</span>
-    </>
-  )
   // the hosted build's relay carries no read mark, so a click there leaves it to this Mac
   const read = () =>
     unread && !paused && !config.hosted ? void settle(() => markRead([item.id])) : undefined
@@ -1672,21 +1725,6 @@ export function InboxCard({
   )
   const right = (
     <div className="ml-auto flex shrink-0 gap-2">
-      {/* the relay carries no pin, so the hosted build's card leaves it to this Mac */}
-      {!config.hosted &&
-        (pinned
-          ? verb(
-              "Unpin",
-              "it goes back to its place in this tab",
-              <RiUnpinLine />,
-              () => void settle(() => pinItem(item.id, false)),
-            )
-          : verb(
-              "Pin",
-              "it stays at the top of this tab, the newest pin first",
-              <RiPushpinLine />,
-              () => void settle(() => pinItem(item.id, true)),
-            ))}
       {buttons.includes("done") &&
         verb(
           "Done",
@@ -1743,7 +1781,6 @@ export function InboxCard({
           <RiCloseLine />,
           () => void onAnswer("dismiss"),
         )}
-      <Reopen open={open} setOpen={setToggled} />
       {/* a Reply is a write the relay does not carry, so the hosted build's comment rides the answer alone */}
       {!config.hosted && (
         <Hint
@@ -1944,6 +1981,8 @@ export function InboxCard({
 
   return (
     <Card
+      ref={setNodeRef}
+      style={{ transform: CSS.Translate.toString(transform), transition }}
       id={needsYouAnchor(item.id)}
       {...{ [HOLDS_RELOAD]: "" }}
       role="listitem"
@@ -1954,6 +1993,9 @@ export function InboxCard({
         // no outer card: the item sits flat on the Inbox, edge to edge, under its KindBand; a card a link opens scrolls to where the list's first card sits, clear of the stuck header
         "relative wrap-anywhere overflow-visible rounded-none bg-transparent px-0 pt-0 ring-0 outline-none scroll-mt-16 [&_[data-slot=card-content]]:px-0 [&_[data-slot=card-footer]]:rounded-none [&_[data-slot=card-footer]]:border-t-0 [&_[data-slot=card-footer]]:bg-transparent [&_[data-slot=card-footer]]:px-0 [&_[data-slot=card-header]]:px-0",
         folded && "cursor-pointer",
+        // a card collapsed by hand is its band alone, with no gap or room under it
+        fold === "collapsed" && "gap-0 pb-0",
+        isDragging && "z-10 opacity-60",
       )}
       // a click on a folded card opens it, and E opens or folds it, with focus anywhere in the card but its box
       onClick={
@@ -1966,6 +2008,8 @@ export function InboxCard({
       onKeyDown={(event) => {
         if (!reopenKey(keyOf(event))) return
         event.preventDefault()
+        // a collapse can hide the focused footer button, so focus goes first to the band's chevron, which stays
+        if (open) event.currentTarget.querySelector<HTMLElement>("[data-chevron]")?.focus()
         setToggled(!open)
       }}
     >
@@ -1977,171 +2021,228 @@ export function InboxCard({
       />
       <KindBand
         busy={busy}
+        chevron={<Reopen open={open} setOpen={setToggled} />}
         focusHeld={focusHeld}
+        handle={
+          // the hosted build's relay carries no move, so its cards keep their places
+          config.hosted || !answers ? null : (
+            <Hint content={held ?? "Move: drag it, or press Space, then the arrows, then Space"}>
+              <button
+                ref={setActivatorNodeRef}
+                type="button"
+                aria-label={`Move ${itemTag(item)}`}
+                className={cn(BAND_BUTTON, "cursor-grab touch-none aria-disabled:opacity-50")}
+                disabled={pending}
+                {...attributes}
+                {...listeners}
+                // a card that just moved keeps its handle focusable, so a keyboard move keeps its place
+                aria-disabled={paused || undefined}
+              >
+                <RiDraggable className="size-3.5" aria-hidden />
+              </button>
+            </Hint>
+          )
+        }
         item={item}
         now={now}
         onRead={() => read()}
+        onToggle={() => setToggled(!open)}
+        // one toggle beside the handle, filled while pinned; the relay carries no pin, so the hosted build's card leaves it to this Mac
+        pin={
+          config.hosted ? null : (
+            <Hint
+              content={
+                held ??
+                (pinned
+                  ? "Unpin: it goes back to its place in this tab"
+                  : "Pin: it stays at the top of this tab, the newest pin first")
+              }
+            >
+              <button
+                type="button"
+                aria-label={`${pinned ? "Unpin" : "Pin"} ${itemTag(item)}`}
+                className={cn(BAND_BUTTON, "aria-disabled:opacity-50")}
+                disabled={pending}
+                aria-disabled={paused || undefined}
+                onClick={() => {
+                  if (!paused) void settle(() => pinItem(item.id, !pinned))
+                }}
+              >
+                {pinned ? (
+                  <RiPushpinFill className="size-3.5" aria-hidden />
+                ) : (
+                  <RiPushpinLine className="size-3.5" aria-hidden />
+                )}
+              </button>
+            </Hint>
+          )
+        }
+        fresh={fresh}
         replying={marked}
         unread={unread}
         updated={updated}
       />
-      {/* the card is one question on shadcn's Questionnaire, composed with the Card's slots as shadcn's own card example does: its title and description are the question's; a decision's footer sits in the form beside its Submit, while every other card's footer answers from outside it, so a key pressed on one of its buttons never submits it */}
-      <Questionnaire
-        // a contents box, so the card's slots lay out as they would with no form between them
-        className="contents"
-        shortcuts="numbers"
-        // an answer unmounts the choices it was checked against, which the Questionnaire then reads as unanswered and marks aria-invalid, so the answered card starts a fresh one
-        key={outcome === null ? "open" : "answered"}
-        // a multi-question ask shows one question at a time (step), every other card its one question
-        {...(multi
-          ? { item: `q${step}`, onItemChange: (id: string) => setStep(Number(id.slice(1))) }
-          : { defaultItem: QUESTION })}
-        onSubmit={(event) => {
-          event.preventDefault()
-          if (busy) return
-          if (multi) {
-            if (allPicked) void onAnswer("approve", undefined, undefined, picks as number[])
-          } else if (ticking) {
-            if (ticked)
-              void (ticked.action === "approve"
-                ? onAnswer("approve", undefined, undefined, ticked.options)
-                : onAnswer("deny"))
-          } else if (picked)
-            void (picked.go ? onAnswer("approve", undefined, picked.index) : onAnswer("deny"))
-        }}
-        // Cmd or Ctrl+Enter submits the question: a decision's picked row through the Questionnaire's submit, nothing before a pick, a multi-question ask's form submit from any question as its Send does (PG-3333), and in any other card's box what the box holds, through the button it feeds; read as the key comes down, before the Questionnaire's own handler, so a key on a link or a button reaches the browser alone
-        onKeyDownCapture={(event) => {
-          const action = cardKey(keyOf(event), {
-            choosing: footerInForm,
-            draftReady,
-            picked: ready && !multi,
-          })
-          if (action === null) return
-          if (action === "leave") return event.stopPropagation()
-          event.preventDefault()
-          if (action === "send") void onAnswer("send", draft)
-          else if (multi && footerInForm && !event.repeat) event.currentTarget.requestSubmit()
-        }}
-      >
-        {multi ? (
-          <>
-            {/* a multi-question ask's title and words stand above its questions, outside any one of them, so they hold while the steps change under them */}
-            <CardHeader className="grid-cols-[minmax(0,1fr)]">
-              <Place item={item} />
-              <CardTitle
-                className={cn(
-                  "flex items-start gap-2",
-                  quiet && "text-muted-foreground font-normal",
-                )}
-              >
-                <span className={LEAD}>
-                  {unread && !light && (
-                    <span aria-hidden className="bg-primary size-2 rounded-full" />
-                  )}
-                  {light && <Light state={light} />}
-                </span>
-                {title}
-                {unread && <span className="sr-only"> (unread)</span>}
-                {pinMark}
-              </CardTitle>
-              {preview && (
-                <CardDescription className="flex flex-col gap-1 text-xs [&>[data-slot=attachment-thumbs]]:mt-2">
-                  {preview}
-                </CardDescription>
-              )}
-              {resultBody && (
-                <CardDescription className={resultClass}>{resultBody}</CardDescription>
-              )}
-            </CardHeader>
-            {outcome === null && !folded && (
-              <CardContent className="grid gap-(--card-spacing)">
-                <QuestionnaireProgress />
-                {questions.map((question, q) => (
-                  <QuestionnaireItem key={q} name={`q${q}`} className="gap-2">
-                    <QuestionnaireTitle className="text-xs">{question.question}</QuestionnaireTitle>
-                    <QuestionChoices
-                      busy={busy}
-                      paused={paused}
-                      pick={picks[q] ?? null}
-                      question={question}
-                      setPick={(index) =>
-                        setPicks((prev) => prev.map((p, i) => (i === q ? index : p)))
-                      }
-                    />
-                    {/* his optional comment on this question alone, which goes to the poster keyed by its number; the card's own box below stays for the whole card */}
-                    <NoteBox
-                      aria-label={`Comment on question ${q + 1}`}
-                      placeholder="Add an optional comment on this question"
-                      readOnly={pending}
-                      value={comments[q] ?? ""}
-                      onChange={(event) => {
-                        const words = event.target.value
-                        setComments((prev) => prev.map((c, i) => (i === q ? words : c)))
-                      }}
-                    />
-                    {/* shown, and read out, once a Send with this question unanswered steps back to it */}
-                    <QuestionnaireError className="mt-0 text-xs">
-                      {`Answer question ${q + 1} first`}
-                    </QuestionnaireError>
-                  </QuestionnaireItem>
-                ))}
-              </CardContent>
-            )}
-            {noteContent}
-          </>
-        ) : (
-          <QuestionnaireItem
-            aria-labelledby={titleId}
-            name={QUESTION}
-            multiple={ticking}
-            className="gap-(--card-spacing)"
+      {fold !== "collapsed" && (
+        <>
+          {/* the card is one question on shadcn's Questionnaire, composed with the Card's slots as shadcn's own card example does: its title and description are the question's; a decision's footer sits in the form beside its Submit, while every other card's footer answers from outside it, so a key pressed on one of its buttons never submits it */}
+          <Questionnaire
+            // a contents box, so the card's slots lay out as they would with no form between them
+            className="contents"
+            shortcuts="numbers"
+            // an answer unmounts the choices it was checked against, which the Questionnaire then reads as unanswered and marks aria-invalid, so the answered card starts a fresh one
+            key={outcome === null ? "open" : "answered"}
+            // a multi-question ask shows one question at a time (step), every other card its one question
+            {...(multi
+              ? { item: `q${step}`, onItemChange: (id: string) => setStep(Number(id.slice(1))) }
+              : { defaultItem: QUESTION })}
+            onSubmit={(event) => {
+              event.preventDefault()
+              if (busy) return
+              if (multi) {
+                if (allPicked) void onAnswer("approve", undefined, undefined, picks as number[])
+              } else if (ticking) {
+                if (ticked)
+                  void (ticked.action === "approve"
+                    ? onAnswer("approve", undefined, undefined, ticked.options)
+                    : onAnswer("deny"))
+              } else if (picked)
+                void (picked.go ? onAnswer("approve", undefined, picked.index) : onAnswer("deny"))
+            }}
+            // Cmd or Ctrl+Enter submits the question: a decision's picked row through the Questionnaire's submit, nothing before a pick, a multi-question ask's form submit from any question as its Send does (PG-3333), and in any other card's box what the box holds, through the button it feeds; read as the key comes down, before the Questionnaire's own handler, so a key on a link or a button reaches the browser alone
+            onKeyDownCapture={(event) => {
+              const action = cardKey(keyOf(event), {
+                choosing: footerInForm,
+                draftReady,
+                picked: ready && !multi,
+              })
+              if (action === null) return
+              if (action === "leave") return event.stopPropagation()
+              event.preventDefault()
+              if (action === "send") void onAnswer("send", draft)
+              else if (multi && footerInForm && !event.repeat) event.currentTarget.requestSubmit()
+            }}
           >
-            {/* one column no wider than the card, so a wide table or drawing in the ask scrolls inside it rather than stretching the card */}
-            <CardHeader className="grid-cols-[minmax(0,1fr)]">
-              <Place item={item} />
-              <QuestionnaireTitle
-                id={titleId}
-                render={<CardTitle />}
-                // the card's own gap spaces the title from what follows, so it takes none of the bare Questionnaire's room below a title with no description
-                className={cn(
-                  "flex items-start gap-2 [&:not(:has(~[data-slot=questionnaire-description]))]:mb-0",
-                  quiet && "text-muted-foreground font-normal",
-                )}
-              >
-                <span className={LEAD}>
-                  {/* the unread dot stands in for an update's light; an ask keeps its light, and its ✓✓ says unread */}
-                  {unread && !light && (
-                    <span aria-hidden className="bg-primary size-2 rounded-full" />
+            {multi ? (
+              <>
+                {/* a multi-question ask's title and words stand above its questions, outside any one of them, so they hold while the steps change under them */}
+                <CardHeader className="grid-cols-[minmax(0,1fr)]">
+                  <Place item={item} />
+                  <CardTitle
+                    className={cn(
+                      "flex items-start gap-2",
+                      quiet && "text-muted-foreground font-normal",
+                    )}
+                  >
+                    <span className={LEAD}>
+                      {fresh && !light && (
+                        <span aria-hidden className="bg-primary size-2 rounded-full" />
+                      )}
+                      {light && <Light state={light} />}
+                    </span>
+                    {title}
+                    {fresh && <span className="sr-only"> (unread)</span>}
+                  </CardTitle>
+                  {preview && (
+                    <CardDescription className="flex flex-col gap-1 text-xs [&>[data-slot=attachment-thumbs]]:mt-2">
+                      {preview}
+                    </CardDescription>
                   )}
-                  {light && <Light state={light} />}
-                </span>
-                {title}
-                {unread && <span className="sr-only"> (unread)</span>}
-                {pinMark}
-              </QuestionnaireTitle>
-              {preview && (
-                <QuestionnaireDescription
-                  render={<CardDescription />}
-                  // every ask's words read small, a Slack message's and a ticket's included
-                  // its files sit gap-3 below the words, as the choices sit below the files
-                  className="flex flex-col gap-1 text-xs [&>[data-slot=attachment-thumbs]]:mt-2"
-                >
-                  {preview}
-                </QuestionnaireDescription>
-              )}
-              {resultBody && (
-                <QuestionnaireDescription className={resultClass}>
-                  {resultBody}
-                </QuestionnaireDescription>
-              )}
-            </CardHeader>
-            {body && <CardContent>{body}</CardContent>}
-            {noteContent}
-          </QuestionnaireItem>
-        )}
-        {footerInForm && footer}
-      </Questionnaire>
-      {!footerInForm && footer}
+                  {resultBody && (
+                    <CardDescription className={resultClass}>{resultBody}</CardDescription>
+                  )}
+                </CardHeader>
+                {outcome === null && !folded && (
+                  <CardContent className="grid gap-(--card-spacing)">
+                    <QuestionnaireProgress />
+                    {questions.map((question, q) => (
+                      <QuestionnaireItem key={q} name={`q${q}`} className="gap-2">
+                        <QuestionnaireTitle className="text-xs">
+                          {question.question}
+                        </QuestionnaireTitle>
+                        <QuestionChoices
+                          busy={busy}
+                          paused={paused}
+                          pick={picks[q] ?? null}
+                          question={question}
+                          setPick={(index) =>
+                            setPicks((prev) => prev.map((p, i) => (i === q ? index : p)))
+                          }
+                        />
+                        {/* his optional comment on this question alone, which goes to the poster keyed by its number; the card's own box below stays for the whole card */}
+                        <NoteBox
+                          aria-label={`Comment on question ${q + 1}`}
+                          placeholder="Add an optional comment on this question"
+                          readOnly={pending}
+                          value={comments[q] ?? ""}
+                          onChange={(event) => {
+                            const words = event.target.value
+                            setComments((prev) => prev.map((c, i) => (i === q ? words : c)))
+                          }}
+                        />
+                        {/* shown, and read out, once a Send with this question unanswered steps back to it */}
+                        <QuestionnaireError className="mt-0 text-xs">
+                          {`Answer question ${q + 1} first`}
+                        </QuestionnaireError>
+                      </QuestionnaireItem>
+                    ))}
+                  </CardContent>
+                )}
+                {noteContent}
+              </>
+            ) : (
+              <QuestionnaireItem
+                aria-labelledby={titleId}
+                name={QUESTION}
+                multiple={ticking}
+                className="gap-(--card-spacing)"
+              >
+                {/* one column no wider than the card, so a wide table or drawing in the ask scrolls inside it rather than stretching the card */}
+                <CardHeader className="grid-cols-[minmax(0,1fr)]">
+                  <Place item={item} />
+                  <QuestionnaireTitle
+                    id={titleId}
+                    render={<CardTitle />}
+                    // the card's own gap spaces the title from what follows, so it takes none of the bare Questionnaire's room below a title with no description
+                    className={cn(
+                      "flex items-start gap-2 [&:not(:has(~[data-slot=questionnaire-description]))]:mb-0",
+                      quiet && "text-muted-foreground font-normal",
+                    )}
+                  >
+                    <span className={LEAD}>
+                      {/* the unread dot stands in for an update's light; an ask keeps its light, and its ✓✓ says unread */}
+                      {fresh && !light && (
+                        <span aria-hidden className="bg-primary size-2 rounded-full" />
+                      )}
+                      {light && <Light state={light} />}
+                    </span>
+                    {title}
+                    {fresh && <span className="sr-only"> (unread)</span>}
+                  </QuestionnaireTitle>
+                  {preview && (
+                    <QuestionnaireDescription
+                      render={<CardDescription />}
+                      // every ask's words read small, a Slack message's and a ticket's included
+                      // its files sit gap-3 below the words, as the choices sit below the files
+                      className="flex flex-col gap-1 text-xs [&>[data-slot=attachment-thumbs]]:mt-2"
+                    >
+                      {preview}
+                    </QuestionnaireDescription>
+                  )}
+                  {resultBody && (
+                    <QuestionnaireDescription className={resultClass}>
+                      {resultBody}
+                    </QuestionnaireDescription>
+                  )}
+                </CardHeader>
+                {body && <CardContent>{body}</CardContent>}
+                {noteContent}
+              </QuestionnaireItem>
+            )}
+            {footerInForm && footer}
+          </Questionnaire>
+          {!footerInForm && footer}
+        </>
+      )}
     </Card>
   )
 }
@@ -2372,7 +2473,7 @@ const EMPTY_WORDS: Record<Shelf, string> = {
 const tabLabel = (tab: Tab): string =>
   tab === "inbox" ? "Inbox" : tab === "preview" ? "Preview" : SHELF_LABELS[tab]
 
-// The tab row: a compact segmented list at the pane's top, so it reads as a filter and never as a second row of window tabs, sticking under the pane's top edge with a full-width line under it; its last tab, More, opens the menu of Later, Archive, Done and Preview, and reads the one picked while it shows. The row's right end holds the shown tab's one click.
+// The tab row: a compact list at the pane's top, with no bar behind it, so it reads as a filter and never as a second row of window tabs, sticking under the pane's top edge with a full-width line under it; its last tab, More, opens the menu of Later, Archive, Done and Preview, and reads the one picked while it shows. The row's right end holds the shown tab's one click.
 function TabRow({
   actions,
   counts,
@@ -2395,8 +2496,8 @@ function TabRow({
   return (
     // the row is the Tabs' first child, never a last row, so its line always shows, over STICKY_HEADER's rule for a shut last row
     <div className={cn(STICKY_HEADER, OPEN_HEADER, "flex items-center gap-2 py-1.5 after:block!")}>
-      {/* justify-start, so a row wider than the pane overflows to the right, where it scrolls, never off the left edge */}
-      <TabsList className="min-w-0 justify-start overflow-x-auto">
+      {/* justify-start, so a row wider than the pane overflows to the right, where it scrolls, never off the left edge; no bar behind the row, so only the open tab is marked */}
+      <TabsList className="min-w-0 justify-start overflow-x-auto bg-transparent">
         {TABS.map((place) => {
           const Icon = SHELF_ICONS[place]
           // each tab is its icon and count, its name shown on the open tab alone and on hover for the rest
@@ -2468,9 +2569,9 @@ function TabRow({
   )
 }
 
-// One tab in the row: its words small, and the open one lit by its fill alone, with the stock shadow off
+// One tab in the row: its words small, and the open one lit by its fill alone, muted in light since the row has no bar, with the stock shadow off
 const TAB =
-  "group/tab flex-none text-xs group-data-[variant=default]/tabs-list:data-active:shadow-none"
+  "group/tab flex-none text-xs data-active:bg-muted group-data-[variant=default]/tabs-list:data-active:shadow-none"
 
 // Each shelf's icon, on its tab, in More's menu and on a tab with nothing on it.
 const SHELF_ICONS: Record<Shelf, RemixiconComponentType> = {
@@ -2496,6 +2597,56 @@ function ShelfEmpty({ place }: { place: Shelf }) {
         </EmptyTitle>
       </EmptyHeader>
     </Empty>
+  )
+}
+
+// A tab's cards, each dragged by its band's handle, or moved with Space, the arrows and Space, within its own group, the pinned or the unpinned, a screen reader hearing each step by the card's #iN; a drop lands at once (withRanks) and the API writes the fewest ranks that hold it (moveItem).
+function SortableCards({ children, rows }: { children: ReactNode; rows: InboxItem[] }) {
+  const queryClient = useQueryClient()
+  // one id a list, so its screen-reader words keep their ids from the server's render to the page's
+  const id = useId()
+  const sensors = useSensors(
+    useSensor(PointerSensor, { activationConstraint: { distance: 5 } }),
+    useSensor(KeyboardSensor, {
+      coordinateGetter: sortableKeyboardCoordinates,
+      keyboardCodes: { cancel: ["Escape"], end: ["Space"], start: ["Space"] },
+    }),
+  )
+  const tag = (key: string | number) => {
+    const item = rows.find((row) => row.id === key)
+    return item ? itemTag(item) : "the card"
+  }
+  type Drag = { active: { id: string | number }; over: { id: string | number } | null }
+  const announcements = {
+    onDragCancel: ({ active }: Drag) => `Moving ${tag(active.id)} was cancelled`,
+    onDragEnd: ({ active, over }: Drag) =>
+      dropWords(rows, String(active.id), over ? String(over.id) : null),
+    onDragOver: ({ active, over }: Drag) =>
+      over ? `${tag(active.id)} is over ${tag(over.id)}` : `${tag(active.id)} is over no card`,
+    onDragStart: ({ active }: Pick<Drag, "active">) => `Picked up ${tag(active.id)}`,
+  }
+  return (
+    <DndContext
+      id={id}
+      accessibility={{ announcements }}
+      collisionDetection={closestCenter}
+      sensors={sensors}
+      onDragEnd={({ active, over }) => {
+        const moved = String(active.id)
+        const order = over ? dropOrder(rows, moved, String(over.id)) : null
+        if (!order) return
+        queryClient.setQueryData<Awaited<ReturnType<typeof fetchInbox>>>(INBOX_QUERY_KEY, (list) =>
+          list ? withRanks(list, rows, order, moved) : list,
+        )
+        void moveItem(moved, order)
+          .catch((failure: Error) => toast.add({ title: failure.message, type: "error" }))
+          .finally(() => void queryClient.invalidateQueries({ queryKey: INBOX_QUERY_KEY }))
+      }}
+    >
+      <SortableContext items={rows.map((item) => item.id)} strategy={verticalListSortingStrategy}>
+        {children}
+      </SortableContext>
+    </DndContext>
   )
 }
 
@@ -2628,10 +2779,8 @@ export function Inbox({ viewing }: { viewing: boolean }) {
   if (error) return <p className="text-destructive text-sm">{error.message}</p>
   const summary = inboxSummary(shown)
   // what Mark all as read marks: every unread update, ask and draft on screen, each staying in the list as it is until done
-  const unreadIds = rows
-    .filter((item) => item.readAt === null && (item.kind === "update" || item.status === "open"))
-    .map((item) => item.id)
-  const clearing = unreadIds.length
+  const toRead = unreadIds(rows)
+  const clearing = toRead.length
   // Done reads muted once none of it is unread, and tells a screen reader how many are
   const doneRow = shelfRow("done", done)
   const counts: Partial<Record<Shelf, number>> = {
@@ -2668,7 +2817,7 @@ export function Inbox({ viewing }: { viewing: boolean }) {
             variant="ghost"
             className="text-muted-foreground hover:text-foreground hover:bg-transparent dark:hover:bg-transparent"
             disabled={bulkPending}
-            onClick={() => void bulk(() => markRead(unreadIds))}
+            onClick={() => void bulk(() => markRead(toRead))}
           >
             <RiCheckLine />
           </Button>
@@ -2726,20 +2875,22 @@ export function Inbox({ viewing }: { viewing: boolean }) {
             {rows.length === 0 ? (
               <ShelfEmpty place="inbox" />
             ) : (
-              <div ref={list} role="list" className="flex flex-col gap-6 pt-8 pb-3">
-                {rows.map((item) => (
-                  <InboxCard
-                    key={item.id}
-                    focusHeld={quiet.has(item.id)}
-                    item={item}
-                    marked={item.ref === reply?.ref}
-                    now={now}
-                    paused={paused.has(item.id)}
-                    unfold={unfolded === needsYouAnchor(item.id)}
-                    updated={updated(item)}
-                  />
-                ))}
-              </div>
+              <SortableCards rows={rows}>
+                <div ref={list} role="list" className="flex flex-col gap-6 pt-8 pb-3">
+                  {rows.map((item) => (
+                    <InboxCard
+                      key={item.id}
+                      focusHeld={quiet.has(item.id)}
+                      item={item}
+                      marked={item.ref === reply?.ref}
+                      now={now}
+                      paused={paused.has(item.id)}
+                      unfold={unfolded === needsYouAnchor(item.id)}
+                      updated={updated(item)}
+                    />
+                  ))}
+                </div>
+              </SortableCards>
             )}
           </TabsContent>
           {shelves.map(([place, shelf]) => (
@@ -2747,21 +2898,23 @@ export function Inbox({ viewing }: { viewing: boolean }) {
               {shelf.length === 0 ? (
                 <ShelfEmpty place={place} />
               ) : (
-                <div role="list" className="flex flex-col gap-3 pt-8 pb-3">
-                  {shelf.map((item) => (
-                    <InboxCard
-                      key={item.id}
-                      item={item}
-                      marked={item.ref === reply?.ref}
-                      now={now}
-                      paused={paused.has(item.id)}
-                      onBack={() => setBack(item.id)}
-                      shelf={place}
-                      unfold={unfolded === needsYouAnchor(item.id)}
-                      updated={updated(item)}
-                    />
-                  ))}
-                </div>
+                <SortableCards rows={shelf}>
+                  <div role="list" className="flex flex-col gap-3 pt-8 pb-3">
+                    {shelf.map((item) => (
+                      <InboxCard
+                        key={item.id}
+                        item={item}
+                        marked={item.ref === reply?.ref}
+                        now={now}
+                        paused={paused.has(item.id)}
+                        onBack={() => setBack(item.id)}
+                        shelf={place}
+                        unfold={unfolded === needsYouAnchor(item.id)}
+                        updated={updated(item)}
+                      />
+                    ))}
+                  </div>
+                </SortableCards>
               )}
             </TabsContent>
           ))}

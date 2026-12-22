@@ -14,12 +14,12 @@ import { MODEL_NAME } from "../../../../../../packages/scripts/src/local-model/m
 
 describe("loadArgv", () => {
   test("it runs the playground CLI's model use on the kept model's folder, by this bun and no shell", () => {
-    expect(loadArgv("ornith-1.5-122b", "/repo", "/bin/bun")).toEqual([
+    expect(loadArgv("qwen4-35b-a3b", "/repo", "/bin/bun")).toEqual([
       "/bin/bun",
       "/repo/packages/scripts/src/playground/cli.ts",
       "model",
       "use",
-      "ornith-1.5-122b",
+      "qwen4-35b-a3b",
     ])
     expect(loadArgv("m", "/repo")[0]).toBe(process.execPath)
   })
@@ -99,9 +99,9 @@ describe("keptLocalModel", () => {
     mkdirSync(join(set, "extensions"), { recursive: true })
     writeFileSync(
       join(set, "extensions", "policy.json"),
-      JSON.stringify({ schemaVersion: 1, values: { "localModels.peerModel": "ornith-1.5-122b" } }),
+      JSON.stringify({ schemaVersion: 1, values: { "localModels.peerModel": "qwen4-35b-a3b" } }),
     )
-    expect(keptLocalModel(set)).toBe("ornith-1.5-122b")
+    expect(keptLocalModel(set)).toBe("qwen4-35b-a3b")
     expect(keptLocalModel(join(scratch, "none"))).toBe("")
   })
 })

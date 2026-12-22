@@ -23,6 +23,7 @@ export function fakeSocket(registered = true) {
   const sent: { at: number; content: Content; jid: string }[] = []
   const pairings: string[] = []
   const calls: string[] = []
+  const photos: { content: Buffer; jid: string }[] = []
   let clock = () => Date.now()
   const sock = {
     authState: { creds: { registered } },
@@ -43,6 +44,9 @@ export function fakeSocket(registered = true) {
       return { key: { id: `m${sent.length}` } }
     },
     sendPresenceUpdate: async () => void calls.push("sendPresenceUpdate"),
+    updateProfilePicture: async (to: string, content: Buffer) => {
+      photos.push({ content, jid: to })
+    },
     // the linked device's own chat id, a device of the spare phone's number
     user: { id: jid(SPARE).replace("@", ":7@") },
   }
@@ -62,6 +66,7 @@ export function fakeSocket(registered = true) {
     message,
     open: () => ev.emit("connection.update", { connection: "open" }),
     pairings,
+    photos,
     qr: () => ev.emit("connection.update", { qr: "made-up-qr" }),
     sent,
     setClock: (fn: () => number) => (clock = fn),

@@ -36,6 +36,13 @@ const docsConfig = {
           description: "What each agent is doing: its status icon and pages.",
         },
       },
+      {
+        "/docs/remote": {
+          title: "Use the Dashboard from another machine",
+          description:
+            "Reach the full Dashboard from a second machine through an ssh tunnel, and from anywhere through Yard.",
+        },
+      },
     ],
     Factory: [
       {

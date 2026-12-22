@@ -1486,6 +1486,104 @@ describe("a daily beat missed while the job was down or the Mac slept (#3119)", 
   })
 })
 
+describe("a beat's hold-until file", () => {
+  const holdFile = (ops: string, name: string) => join(ops, `${name}-hold-until`)
+  const fakeBeat = (name: string, cron: string, pushed: string[]) => ({
+    cron,
+    name,
+    run: async () => void pushed.push(name),
+    to: "x",
+  })
+
+  test("a held beat is skipped while another beat in the same cycle still runs, and the skip names the beat, the file and the time", async () => {
+    const ops = scratch()
+    const pushed: string[] = []
+    const logged: string[] = []
+    const beats = [
+      fakeBeat("paused", "*/5 * * * *", pushed),
+      fakeBeat("free", "*/5 * * * *", pushed),
+    ]
+    const until = new Date(at(13, 5).getTime() + 3_600_000)
+    writeFileSync(holdFile(ops, "paused"), `${isoAt(until)}\n`)
+    const state = runner({ log: (line: string) => void logged.push(line) })
+    const { ctx } = fake(ops, at(13, 5))
+    await Promise.all(cycle(ctx, state, beats))
+    expect(pushed).toEqual(["free"])
+    expect(logged).toEqual([
+      `paused held by ${holdFile(ops, "paused")} until ${until.toISOString()}; skipped`,
+    ])
+  })
+
+  test("a past, empty, unreadable or missing hold file runs the beat as today", async () => {
+    const ops = scratch()
+    const pushed: string[] = []
+    const beats = [fakeBeat("paused", "*/5 * * * *", pushed)]
+    const state = runner({ log: () => {} })
+    const file = holdFile(ops, "paused")
+    writeFileSync(file, isoAt(new Date(at(13, 5).getTime() - 3_600_000)))
+    await Promise.all(cycle(fake(ops, at(13, 5)).ctx, state, beats))
+    writeFileSync(file, "")
+    await Promise.all(cycle(fake(ops, at(13, 10)).ctx, state, beats))
+    writeFileSync(file, "not a time at all")
+    await Promise.all(cycle(fake(ops, at(13, 15)).ctx, state, beats))
+    rmSync(file)
+    await Promise.all(cycle(fake(ops, at(13, 20)).ctx, state, beats))
+    expect(pushed).toEqual(["paused", "paused", "paused", "paused"])
+  })
+
+  test("a daily beat held over its minute runs neither during the hold nor late after it, and runs at its next minute", async () => {
+    const ops = scratch()
+    const path = join(ops, "last-run", "ops-tick.json")
+    mkdirSync(dirname(path), { recursive: true })
+    const minuteIso = (when: Date) => `${when.toISOString().slice(0, 16)}:00Z`
+    writeFileSync(path, JSON.stringify({ daily: minuteIso(new Date(2026, 9, 18, 3, 0, 0)) }))
+    const pushed: string[] = []
+    const beats = [fakeBeat("daily", "0 3 * * *", pushed)]
+    writeFileSync(holdFile(ops, "daily"), `${isoAt(at(3, 5))}\n`)
+    const state = runner({ log: () => {}, path })
+    await Promise.all(cycle(fake(ops, at(3, 0)).ctx, state, beats))
+    expect(pushed).toEqual([])
+    await state.kept
+    expect(JSON.parse(readFileSync(path, "utf8"))).toEqual({ daily: minuteIso(at(3, 0)) })
+    await Promise.all(cycle(fake(ops, at(3, 6)).ctx, state, beats))
+    expect(pushed).toEqual([])
+    await Promise.all(cycle(fake(ops, new Date(2026, 9, 20, 3, 0, 10)).ctx, state, beats))
+    expect(pushed).toEqual(["daily"])
+  })
+
+  test("three cycles inside one hold log one line, and a new time in the file logs again", async () => {
+    const ops = scratch()
+    const pushed: string[] = []
+    const logged: string[] = []
+    const beats = [fakeBeat("paused", "* * * * *", pushed)]
+    const state = runner({ log: (line: string) => void logged.push(line) })
+    const until = new Date(at(13, 5).getTime() + 3_600_000)
+    writeFileSync(holdFile(ops, "paused"), `${isoAt(until)}\n`)
+    for (const minute of [5, 6, 7]) {
+      await Promise.all(cycle(fake(ops, at(13, minute)).ctx, state, beats))
+    }
+    expect(pushed).toEqual([])
+    expect(logged).toEqual([
+      `paused held by ${holdFile(ops, "paused")} until ${until.toISOString()}; skipped`,
+    ])
+    const later = new Date(at(13, 5).getTime() + 2 * 3_600_000)
+    writeFileSync(holdFile(ops, "paused"), `${isoAt(later)}\n`)
+    await Promise.all(cycle(fake(ops, at(13, 8)).ctx, state, beats))
+    expect(pushed).toEqual([])
+    expect(logged).toHaveLength(2)
+    expect(logged[1]).toContain(later.toISOString())
+  })
+
+  test("ops/sweep-hold-until leaves the sweep beat running, since that file holds the sweep watch's quiet alone", async () => {
+    const ops = scratch()
+    const pushed: string[] = []
+    const beats = [fakeBeat("sweep", "* * * * *", pushed)]
+    writeFileSync(holdFile(ops, "sweep"), `${isoAt(new Date(at(13, 5).getTime() + 3_600_000))}\n`)
+    await Promise.all(cycle(fake(ops, at(13, 5)).ctx, runner({ log: () => {} }), beats))
+    expect(pushed).toEqual(["sweep"])
+  })
+})
+
 describe("canary pull", () => {
   // A real git: an origin, a clone on main with two canary-side worktrees (one clean, one with an open change) and one on another branch, then a commit on origin's canary.
   const git = (cwd: string, ...args: string[]) => {

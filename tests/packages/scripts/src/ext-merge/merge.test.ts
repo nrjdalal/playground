@@ -65,6 +65,14 @@ const options = (run: Run) => ({ agents: AGENTS, repos: new Set([REPO]), run })
 const NOT_FOUND: RunResult = { code: 1, stderr: "gh: Not Found (HTTP 404)", stdout: "" }
 
 describe("ext:merge", () => {
+  test("the author is held to the main login, read apart from a reviewer session's own", async () => {
+    const { run } = stub(NOT_FOUND)
+    const checker: Run = async (args) =>
+      args.join(" ").startsWith("api user") ? ok("acme-checker") : run(args)
+    const outcome = await extMerge(REPO, 3, { ...options(checker), explain: true, main: run })
+    expect(outcome.gates.filter((gate) => !gate.ok)).toEqual([])
+  })
+
   test("a repository with no workflow folder and no checks merges at its head", async () => {
     const { calls, run } = stub(NOT_FOUND)
     const outcome = await extMerge(REPO, 3, options(run))

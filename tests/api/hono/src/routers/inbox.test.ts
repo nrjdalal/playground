@@ -308,3 +308,27 @@ describe("planning an item", () => {
     expect((await plan(body, { origin: trusted() }, peer("127.0.0.1"))).status).toBe(401)
   })
 })
+
+describe("moving an item within its tab (PG-2737)", () => {
+  test("is a write, guarded like an answer, and its route is mounted", async () => {
+    const move = (headers: Record<string, string>, server?: ReturnType<typeof peer>) =>
+      inboxRouter.request(
+        "http://127.0.0.1/0b9c6f1e-1111-4111-8111-000000000001/move",
+        {
+          body: JSON.stringify({ order: ["0b9c6f1e-1111-4111-8111-000000000001"] }),
+          headers: { "content-type": "application/json", ...headers },
+          method: "POST",
+        },
+        server,
+      )
+    expect((await move({}, peer("127.0.0.1"))).status).toBe(403)
+    expect((await move({ origin: "http://evil.localhost" }, peer("127.0.0.1"))).status).toBe(403)
+    expect((await move({ origin: trusted() }, peer("192.168.1.20"))).status).toBe(403)
+    expect((await move({ origin: trusted() })).status).toBe(403)
+    expect((await move({ origin: trusted() }, peer("127.0.0.1"))).status).toBe(401)
+    // the router's guards answer any path, so a 403 or 401 alone would pass with no route at all
+    expect(
+      inboxRouter.routes.some((route) => route.method === "POST" && route.path === "/:id/move"),
+    ).toBe(true)
+  })
+})
