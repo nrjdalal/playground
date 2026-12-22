@@ -1259,6 +1259,75 @@ describe("ops-wa's bridge keeps a message and takes a confirm from the owner alo
       })
     })
 
+    test("a yes that came late, plain or quoting the question, reaches the dispatcher as text, and the question stays open (#4293)", async () => {
+      const o = owned()
+      const c = await chat(o)
+      const asked = await c.question()
+      const sent = c.fake.sent.length
+      c.fake.upsert(
+        [
+          c.fake.message(jid(OWNER), "yes", { id: "late1" }),
+          {
+            ...c.fake.message(jid(OWNER), "", { id: "late2" }),
+            message: { extendedTextMessage: { contextInfo: { stanzaId: asked }, text: "yes" } },
+          },
+          c.fake.message(jid(OWNER), "never mind", { id: "late3" }),
+        ],
+        "append",
+      )
+      await c.pass()
+      expect(stored(o.data)).toEqual({})
+      expect(c.relayed.filter((line) => line.includes("It came late"))).toHaveLength(3)
+      expect(c.fake.sent).toHaveLength(sent)
+      await c.says("yes")
+      expect(stored(o.data)["wa.guestPolicy"]).toBe("status only")
+    })
+
+    test.each(["yes", "never mind"])(
+      "a late placeholder whose words, %s, follow as a live message leaves the question open (#4293)",
+      async (words) => {
+        const o = owned()
+        const c = await chat(o)
+        const late = c.fake.message(jid(OWNER), words, { id: "late1" })
+        c.fake.upsert([{ ...late, message: undefined }], "append")
+        await c.pass()
+        o.advance(5000)
+        await c.question()
+        c.fake.upsert([late])
+        await c.pass()
+        expect(stored(o.data)).toEqual({})
+        await c.says("yes")
+        expect(stored(o.data)["wa.guestPolicy"]).toBe("status only")
+      },
+    )
+
+    test("a late message sent before the question lets no session's text pass it (#4293)", async () => {
+      const o = owned()
+      const c = await chat(o)
+      const late = c.fake.message(jid(OWNER), "one moment", { id: "late1" })
+      o.advance(5000)
+      await c.question()
+      o.advance(5000)
+      c.fake.upsert([late], "append")
+      await c.pass()
+      expect((await c.session("a made-up update")).said).toStartWith("waits: ")
+      await c.says("yes")
+      expect(stored(o.data)["wa.guestPolicy"]).toBe("status only")
+    })
+
+    test("a late message hides no line sent after the question, so the next plain yes gets the question again (#4293)", async () => {
+      const o = owned()
+      const c = await chat(o)
+      await c.question()
+      await c.send("shall I go ahead?", "reply")
+      o.advance(5000)
+      c.fake.upsert([c.fake.message(jid(OWNER), "one moment", { id: "late1" })], "append")
+      await c.pass()
+      await c.says("yes")
+      expect(stored(o.data)).toEqual({})
+      expect(c.texts().at(-1)).toStartWith("I can't tell if that was for this question")
+    })
+
     test("a yes from the second number or a stranger sets nothing, and the proposal still waits for the owner's", async () => {
       const o = owned()
       const h = watched(o)

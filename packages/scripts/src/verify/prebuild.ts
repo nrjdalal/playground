@@ -56,7 +56,7 @@ const parsed = <T>(
 }
 // What a build makes: a workspace package's dist, the API's for the web's types, and the data table's metrics.
 const BUILT = /^(?:@packages\/|@api\/hono(?:\/|$)|generated\/)/
-// A type-only import at the start of a line, which Bun's scan drops and tsc still resolves; a string that spells one inside a line stays text.
+// A type-only import at the start of a line, which Bun's scan drops and bun check still resolves; a string that spells one inside a line stays text.
 const TYPE_IMPORT =
   /^(?:(?:import|export)\s+type\s+(?:\{[^}]*\}|\*(?:\s+as\s+[\w$]+)?|[\w$]+)|import\s*\{[^}]*\btype\s[^}]*\})\s*from\s+["']([^"']+)["']/gm
 
@@ -265,7 +265,7 @@ export const testSpecifiers = (
     : []),
 ]
 
-// Where a built import's file lives, by its workspace's exports and the conditions the reader takes (Bun's runtime, or tsc's types), so a test file outside any workspace resolves as the code it imports does; it throws when the file is not there yet.
+// Where a built import's file lives, by its workspace's exports and the conditions the reader takes (Bun's runtime, or bun check's types), so a test file outside any workspace resolves as the code it imports does; it throws when the file is not there yet.
 export const builtFile = (specifier: string, root: string, conditions: string[]): string => {
   if (
     specifier.startsWith("generated/") ||
@@ -458,7 +458,7 @@ const prebuild = async (target: string, missing: string[]): Promise<number> => {
   return 0
 }
 
-// test:file's step before bun test, and with `types` check-types:tests' before tsc: what the given test paths reach, by the conditions each reader takes.
+// test:file's step before bun test, and with `types` check-types:tests' before bun check: what the given test paths reach, by the conditions each reader takes.
 export const prebuildTests = async (paths: string[], types = false): Promise<number> => {
   const sources = await reach(testFiles(paths))
   const conditions = types ? ["types", "import", "default"] : ["bun", "import", "default"]
