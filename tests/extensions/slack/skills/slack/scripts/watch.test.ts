@@ -1,5 +1,6 @@
 import { afterAll, describe, expect, test } from "bun:test"
 import { mkdtempSync, rmSync } from "node:fs"
+import { writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
@@ -55,6 +56,7 @@ const harness = (
     })
   const ours = async (text: string) => recordSent(dir, dm.add(text).ts)
   return {
+    dir,
     logs,
     ops,
     ours,
@@ -170,6 +172,46 @@ describe("the DM watch", () => {
     const w = harness(dm)
     await w.pass(2000)
     expect(w.sent.map((s) => s.text.includes("new"))).toEqual([true])
+  })
+
+  test("a second pass still hands on nothing from before the first, however far back it reads", async () => {
+    const dm = fakeDm([
+      { text: "old", ts: "1400.000100", user: OWNER },
+      { text: "later", ts: "2040.000100", user: "U0OTHER" },
+    ])
+    const w = harness(dm)
+    await w.pass(2000)
+    dm.add("fresh")
+    await w.pass(2060)
+    expect(w.sent.map((s) => s.text.includes("fresh"))).toEqual([true])
+    expect(w.sent.some((s) => s.text.includes("old"))).toBe(false)
+  })
+
+  test("a state file that does not parse is a first pass, so no message older than 2 minutes is handed on", async () => {
+    const dm = fakeDm([
+      { text: "old", ts: "1400.000100", user: OWNER },
+      { text: "new", ts: "1950.000100", user: OWNER },
+    ])
+    const w = harness(dm)
+    await writeFile(join(w.dir, "dm-watch.json"), "{ not json")
+    await w.pass(2000)
+    expect(w.sent.map((s) => s.text.includes("new"))).toEqual([true])
+  })
+
+  test("a state file from before the floor existed reads back an hour, and skips what it already handed on", async () => {
+    const dm = fakeDm([
+      { text: "handed", ts: "1400.000100", user: OWNER },
+      { text: "unseen", ts: "1500.000100", user: OWNER },
+    ])
+    const w = harness(dm)
+    await writeFile(
+      join(w.dir, "dm-watch.json"),
+      JSON.stringify({ handed: [{ at: 1450, text: "handed", ts: "1400.000100" }] }),
+    )
+    await w.pass(2000)
+    expect(
+      w.sent.filter((s) => s.to === "dispatcher").map((s) => s.text.includes("unseen")),
+    ).toEqual([true])
   })
 })
 
