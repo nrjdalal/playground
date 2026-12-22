@@ -65,6 +65,7 @@ const nextConfig: NextConfig = {
   devIndicators: false,
   env: {
     NEXT_PUBLIC_IS_PRIVATE: String(isPrivate),
+    NEXT_PUBLIC_PLAYGROUND_TUNNEL_API_PORT: env.NEXT_PUBLIC_PLAYGROUND_TUNNEL_API_PORT ?? "",
     NEXT_PUBLIC_PLAYGROUND_TUNNEL_HOST: env.NEXT_PUBLIC_PLAYGROUND_TUNNEL_HOST ?? "",
   },
   // Off because Next's agent-only upgrade stop (SecurityFatalError) halted every session's build while an advisory listed the installed Next, as CI stayed green; the audit gates catch a Next advisory instead (docs/dependencies.md, `next`)

@@ -143,12 +143,15 @@ const rollGate = async (ctx: Context) => {
     await Bun.write(told, "")
 }
 
-// The four processes using the most CPU, each `<command> pid <pid>: <cpu>% CPU`, so a load line names what to look at.
+// The four processes using the most CPU, leaving out the scan's own ps and any under 5 s old, each `<command> pid <pid>: <cpu>% CPU`, so a load line names what to look at.
 const loadReport = async (ctx: Context): Promise<string[]> =>
-  lines((await ctx.run(["ps", "-A", "-o", "pcpu=,pid=,comm="])).out)
-    .map((line) => line.trim().match(/^([\d.]+)\s+(\d+)\s+(.+)$/))
-    .filter((m): m is RegExpMatchArray => m !== null)
-    .map(([, cpu, pid, command]) => ({ command: basename(command!), cpu: Number(cpu), pid }))
+  lines((await ctx.run(["ps", "-A", "-o", "etime=,pcpu=,pid=,comm="])).out)
+    .map((line) => line.trim().match(/^(\S+)\s+([\d.]+)\s+(\d+)\s+(.+)$/))
+    .filter(
+      (m): m is RegExpMatchArray =>
+        m !== null && !/^00:0[0-4]$/.test(m[1]!) && basename(m[4]!) !== "ps",
+    )
+    .map(([, , cpu, pid, command]) => ({ command: basename(command!), cpu: Number(cpu), pid }))
     .sort((a, b) => b.cpu - a.cpu)
     .slice(0, 4)
     .map(({ command, cpu, pid }) => `${command} pid ${pid}: ${Math.round(cpu)}% CPU`)
@@ -1310,21 +1313,24 @@ export const ghAuth =
     await writeAtomic(path, JSON.stringify({ ...failing, ...posted }))
   }
 
-// boot-check: once per boot, never a wake, inside BOOT_MS (bootCheckPass in boot-check.ts): a merge lock taken before the boot let go, git fsck on the shared store, a gate-owned worktree's torn object repaired, and every other break one line to Ops' waiter queue and one Inbox alert; a check that never finished inside BOOT_MS is one line to Ops after it.
-export const bootCheck = (lockRoot?: string) => async (ctx: Context) => {
-  const boot = await readBootTime(ctx.run)
-  const roster = (await readJson(join(ctx.ops, "..", "roster.json")).catch(() => null)) as {
-    agents?: unknown
-  } | null
-  const ops = managerOf(roster?.agents, "ops")
-  await bootCheckPass(ctx, boot, ctx.now.getTime() - boot < BOOT_MS, {
-    alert: async (title, text) => {
-      await postAlert(ctx, title, text)
-    },
-    lockRoot: lockRoot ?? lockRootOf(),
-    tell: (text) => queueWaiterLine(ctx, ops, text),
-  })
-}
+// boot-check: once per boot, never a wake, inside BOOT_MS (bootCheckPass in boot-check.ts): a merge lock and each run-slot lane taken before the boot let go, git fsck on the shared store, a gate-owned worktree's torn object repaired, and every other break two runs show, with each worktree caught mid-commit, one line to Ops' waiter queue and one Inbox alert; a check that never finished inside BOOT_MS is one line to Ops after it.
+export const bootCheck =
+  (lockRoot?: string, wait = () => Bun.sleep(30_000)) =>
+  async (ctx: Context) => {
+    const boot = await readBootTime(ctx.run)
+    const roster = (await readJson(join(ctx.ops, "..", "roster.json")).catch(() => null)) as {
+      agents?: unknown
+    } | null
+    const ops = managerOf(roster?.agents, "ops")
+    await bootCheckPass(ctx, boot, ctx.now.getTime() - boot < BOOT_MS, {
+      alert: async (title, text) => {
+        await postAlert(ctx, title, text)
+      },
+      lockRoot: lockRoot ?? lockRootOf(),
+      tell: (text) => queueWaiterLine(ctx, ops, text),
+      wait,
+    })
+  }
 
 // Each beat at its old cron, with the target its output goes to.
 export const BEATS: Beat[] = [

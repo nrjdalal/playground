@@ -649,6 +649,16 @@ describe("lateReviewers", () => {
     ])
   })
 
+  test("a missing repository is reviewer-check-unreadable, naming the read's error", async () => {
+    expect(
+      await cause({
+        code: 1,
+        err: "gh: Could not resolve to a Repository\n",
+        out: '{"data":{"repository":null},"errors":[{"type":"NOT_FOUND","message":"Could not resolve to a Repository"}]}',
+      }),
+    ).toEqual(["reviewer-check-unreadable (exit 1: gh: Could not resolve to a Repository)"])
+  })
+
   test("a gh read stopped at its time limit is reviewer-check-unreadable (timeout)", async () => {
     expect(await cause({ code: 143, err: "", out: "", timedOut: true })).toEqual([
       "reviewer-check-unreadable (timeout)",
@@ -1407,6 +1417,25 @@ describe("prlessBranches", () => {
   test("a GraphQL answer it cannot read is branch-check-unreadable, naming the cause (#234)", async () => {
     expect((await sweep("not json")).found).toEqual([
       "branch-check-unreadable (the answer does not read)",
+    ])
+  })
+
+  test("a missing repository is branch-check-unreadable, naming the read's error", async () => {
+    const { ctx } = setup()
+    const agents = [
+      { branch: "PG-234-branch-no-pr", kind: "worker", name: "abcdef-worker", status: "working" },
+    ]
+    roster(ctx, agents)
+    ctx.run = async (argv) =>
+      argv[0] === "gh"
+        ? {
+            code: 1,
+            err: "gh: Could not resolve to a Repository\n",
+            out: '{"data":{"repository":null},"errors":[{"type":"NOT_FOUND","message":"Could not resolve to a Repository"}]}',
+          }
+        : { code: 0, err: "", out: "" }
+    expect(await prlessBranches(ctx, agents)).toEqual([
+      "branch-check-unreadable (exit 1: gh: Could not resolve to a Repository)",
     ])
   })
 
