@@ -90,6 +90,25 @@ export const takeAll = async (deps: LeaseDeps, resources: string[]): Promise<Too
   return { clash: null, taken }
 }
 
+// A run's rows as it takes them, and the give back a stop calls: one that lands while a take is still running waits for it, since a take under way names no row yet.
+export const holding = (deps: LeaseDeps) => {
+  const taken: string[] = []
+  let taking: Promise<Took> | null = null
+  return {
+    giveBack: async (): Promise<string | null> => {
+      await taking
+      return giveBack(deps, taken)
+    },
+    take: async (resources: string[]): Promise<Took> => {
+      taking = takeAll(deps, resources)
+      const got = await taking
+      taken.push(...got.taken)
+      taking = null
+      return got
+    },
+  }
+}
+
 // Gives back what this call took, one release each, so a run that ends leaves the container's own rows standing; with no resource named, every row of the holder goes, which is what a stop does. Returns the first release that failed's words, or null when every one went.
 export const giveBack = async (deps: LeaseDeps, resources?: string[]): Promise<string | null> => {
   const rows: string[][] = resources ? resources.map((resource) => [resource]) : [[]]

@@ -6,7 +6,7 @@ import { parseArgs } from "node:util"
 import { MODEL_NAME } from "../local-model/model"
 import { thisMachine } from "../local-model/state"
 import type { Ran } from "./gate"
-import { giveBack, resourcesOf, servedOf, servedReason, takeAll, type Took } from "./lease"
+import { giveBack, holding, resourcesOf, servedOf, servedReason } from "./lease"
 import { modelEval, SUITES, type Suite } from "./run"
 import { parseServe, serve as runServe, type ServeConfig } from "./serve"
 import { loadConfig, parsePins } from "./versions"
@@ -80,17 +80,12 @@ if (positionals[0] === "serve") {
       via: process.env.MODEL_EVAL_LEASES_SSH,
     }
     // a start stopped before its container can exist holds the box for a window nothing runs, so its rows go back
-    const taken: string[] = []
+    const held = holding(leases)
     let container = false
     let signalled = false
-    // a take still running names no row yet, so a signal waits for it before it gives back
-    let taking: Promise<Took> | null = null
     const stop = async (code: number) => {
       signalled = true
-      if (!container) {
-        await taking
-        await giveBack(leases, taken)
-      }
+      if (!container) await held.giveBack()
       process.exit(code)
     }
     process.on("SIGINT", () => void stop(130))
@@ -111,13 +106,7 @@ if (positionals[0] === "serve") {
           container = true
           return true
         },
-        take: async (resources) => {
-          taking = takeAll(leases, resources)
-          const got = await taking
-          taken.push(...got.taken)
-          taking = null
-          return got
-        },
+        take: (resources) => held.take(resources),
       },
       machine,
       now: () => new Date(),
@@ -152,12 +141,16 @@ const leases = {
   via: process.env.MODEL_EVAL_LEASES_SSH,
 }
 // the run takes the cpu always, and a container's gpu and model rows only when they end before this window
-const leasesHeld = await takeAll(leases, resourcesOf(machine, port))
+const held = holding(leases)
+// a stop that lands while the takes run waits for them, so no row of the run stands past the process
+const stop = async (code: number) => {
+  await held.giveBack()
+  process.exit(code)
+}
+process.on("SIGINT", () => void stop(130))
+process.on("SIGTERM", () => void stop(143))
+const leasesHeld = await held.take(resourcesOf(machine, port))
 if (leasesHeld.clash) fail(`${leasesHeld.clash}`)
-const stop = (code: number) => () =>
-  void giveBack(leases, leasesHeld.taken).finally(() => process.exit(code))
-process.on("SIGINT", stop(130))
-process.on("SIGTERM", stop(143))
 let result: Awaited<ReturnType<typeof modelEval>>
 try {
   result = await modelEval(
@@ -195,7 +188,7 @@ try {
     },
   )
 } finally {
-  await giveBack(leases, leasesHeld.taken)
+  await held.giveBack()
 }
 console.log(`model-eval: ${result.line}`)
 process.exit(result.code)

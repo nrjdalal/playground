@@ -4,6 +4,7 @@ import { type Lease, list } from "../../../../../packages/scripts/src/leases/tab
 import type { Ran } from "../../../../../packages/scripts/src/model-eval/gate"
 import {
   giveBack,
+  holding,
   leaseArgv,
   type LeaseDeps,
   resourcesOf,
@@ -226,6 +227,39 @@ test("a take the table wrote and then lost gives its own row back, and leaves an
   expect((await rowsOf(path)).map((each) => [each.holder, each.resource])).toEqual([
     ["model-eval:old", "model:peer:8000"],
   ])
+})
+
+test("a stop that lands during the second take waits for it, so no row of the run stands", async () => {
+  const {
+    calls,
+    deps: lease,
+    path,
+  } = await tableLeases([], { holder: "model-eval:m", minutes: 240 })
+  const real = lease.run
+  let open!: () => void
+  let reached!: () => void
+  const gate = new Promise<void>((resolve) => (open = resolve))
+  const atSecond = new Promise<void>((resolve) => (reached = resolve))
+  const gated: LeaseDeps = {
+    ...lease,
+    run: async (argv) => {
+      const got = await real(argv)
+      if (got.code === 0 && argv.includes("gpu:peer")) {
+        reached()
+        await gate
+      }
+      return got
+    },
+  }
+  const held = holding(gated)
+  const taking = held.take(resourcesOf("peer", "8000"))
+  await atSecond
+  const stopped = held.giveBack()
+  open()
+  expect((await taking).taken).toEqual(["cpu:peer", "gpu:peer", "model:peer:8000"])
+  await stopped
+  expect(released(calls)).toEqual([["cpu:peer"], ["gpu:peer"], ["model:peer:8000"]])
+  expect(await rowsOf(path)).toEqual([])
 })
 
 test("a give back with nothing taken runs nothing, and one with no resource named releases the holder's whole set", async () => {
