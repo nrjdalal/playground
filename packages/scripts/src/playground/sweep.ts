@@ -178,7 +178,7 @@ function sweep(
     const { name } = row
     const closed = `closed ${name} ${hold}`
     if (prev?.holds?.includes(closed)) return [{ key: closed, text: "" }]
-    const state = r.holds[hold]
+    const state = r.holds[holdKey(hold)]
     if (state === "closed")
       return [{ key: closed, text: `parked on closed hold: ${name} ${hold}${about(row)}` }]
     if (state === null)
@@ -230,7 +230,13 @@ const ownerOf = (agents: Row[], row: Row): string => {
 }
 
 // A hold the sweep reads: an issue or PR (#<n>) or an Inbox item (#i<n>); a decision (d-<n>) never closes, so its row is caught by its ETA alone.
-const HELD_ON = /^#i?\d+$/
+const HELD_ON = /^(?:#i?\d+|[\w.-]+\/[\w.-]+#\d+)$/
+
+// The repo a hold names, else "" for the factory's: a bare #<n> always means the factory's.
+const holdRepo = (hold: string): string =>
+  hold.startsWith("#") ? "" : hold.slice(0, hold.indexOf("#"))
+
+const holdKey = (hold: string): string => `${holdRepo(hold)} ${hold}`
 
 // The hold a parked row names that the sweep reads, else null.
 const readableHold = (row: Row): string | null =>
@@ -265,7 +271,7 @@ export const inboxHold = (item: {
 // Reads each hold on this machine: an issue or PR through ghRead in factory.repo, unreachable when ghRead skips or stops gh, an Inbox item through bun run ask get in the Dashboard's checkout, which holds the Inbox's database; null when neither reads.
 export const readHold =
   (repo: string, factory: string) =>
-  async (hold: string): Promise<HoldState | Unreachable> => {
+  async (hold: string, from = ""): Promise<HoldState | Unreachable> => {
     try {
       if (hold.startsWith("#i")) {
         const { dashboardCheckout } = await import("./probe")
@@ -279,7 +285,12 @@ export const readHold =
         if (run.exitCode !== 0) return null
         return inboxHold(JSON.parse(out.slice(out.indexOf("{"))))
       }
-      const run = ghRead(["api", `repos/${factory}/issues/${hold.slice(1)}`, "--jq", ".state"])
+      const run = ghRead([
+        "api",
+        `repos/${from || factory}/issues/${hold.slice(hold.indexOf("#") + 1)}`,
+        "--jq",
+        ".state",
+      ])
       if (isUnreachable(run)) return run
       const state = run.out.trim()
       return run.code === 0 && (state === "open" || state === "closed") ? state : null
@@ -380,7 +391,7 @@ export async function runSweep(
   dir: string,
   now = new Date(),
   load5 = loadavg()[1],
-  hold: (hold: string) => Promise<HoldState | Unreachable> = async () => null,
+  hold: (hold: string, repo: string) => Promise<HoldState | Unreachable> = async () => null,
   open: () => Promise<OpenPrs | Unreachable | null> = async () => null,
 ): Promise<string[]> {
   const roster = readJson(join(dir, "roster.json"))
@@ -405,12 +416,12 @@ export async function runSweep(
       held === null ||
       ownerOf(agents, row) !== lead ||
       prev?.holds?.includes(`closed ${row.name} ${held}`) ||
-      held in holds
+      holdKey(held) in holds
     )
       continue
-    const state = await hold(held)
+    const state = await hold(held, holdRepo(held))
     if (isUnreachable(state)) unreachable = state.unreachable
-    else holds[held] = state
+    else holds[holdKey(held)] = state
   }
   let openPrs: OpenPrs | null = null
   if (lead === builderLead && !unreachable) {
