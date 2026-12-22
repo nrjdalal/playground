@@ -113,10 +113,15 @@ export const engineOf = async (
     ]),
   )
   const hfHome = env.HF_HOME ? hostPath(inspect.Mounts, env.HF_HOME) : null
-  const revision = hfHome
-    ? ((await readHost(`${hfHome}/hub/models--${repo.replace("/", "--")}/refs/main`))?.trim() ??
-      "unknown")
-    : "unknown"
+  // serve runs the --revision it was started with, which never moves refs/main, so the flag wins
+  const pinned = argOf(args, "--revision")
+  const revision =
+    typeof pinned === "string"
+      ? pinned
+      : hfHome
+        ? ((await readHost(`${hfHome}/hub/models--${repo.replace("/", "--")}/refs/main`))?.trim() ??
+          "unknown")
+        : "unknown"
   const template = argOf(args, "--chat-template")
   const templatePath = typeof template === "string" ? hostPath(inspect.Mounts, template) : null
   const templateText = templatePath ? await readHost(templatePath) : null
