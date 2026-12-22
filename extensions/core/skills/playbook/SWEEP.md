@@ -69,7 +69,7 @@ Done when every agent of yours is working, has reported, or has had its state ac
 The Builder runs code-review-loop's [recovery scan](../code-review-loop/SKILL.md#the-recovery-scan) and acts on every row it leaves, and chases at once each `pr-stalled` entry in `~/.playground/ops/alerts-pending.json`, leaving a PR whose sessions idle under an urgent ticket's stop until the all-clear.
 ops-sweep writes them to `ops/alerts-prs.json` every 5 minutes (`stalledPrs` in `packages/scripts/src/ops-sweep/sweep.ts`) and ops-unstick folds that in, one entry per open PR of ours in the factory repo, and per PR a live roster row names (its `pr` or `prs`) in any other repo, for either reason:
 
-- an idle PR: no opening, new commit, verdict or comment for 30 minutes (after one sat two hours unnoticed), unless it waits on its checks or merge-on-ready;
+- an idle PR: no opening, new commit, verdict or comment for 30 minutes (after one sat two hours unnoticed), unless it waits on its checks, on merge-on-ready or, in another repo, on the owner's merge word (out of draft, green, its newest verdict 5/5 at the head);
 - a repeated score: its last 4 ReviewBot verdicts hold one score below 5, its line reading like `last 4 verdicts 3/5, round 12`, since each fresh round resets the idle clock (one PR parked after 12 rounds, all 3/5).
 
 A PR still at round 4 below 5/5 reaches its lead, the Builder or Ops, before either, as one `[ops-review]` line its reviewer's `state.ts pr` queues for that lead (code-review-loop's step 8), naming the PR, its round, its scores and the newest verdict's open findings by kind.

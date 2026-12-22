@@ -188,6 +188,7 @@ describe("addCommand", () => {
   const all = () => true
   // The --model list models.claude sets, at its default.
   const MODELS = [
+    "claude-opus-5-6",
     "claude-opus-5-5",
     "claude-fable-5-2",
     "claude-fable-5-1",
@@ -316,7 +317,7 @@ describe("addCommand", () => {
     [["--manager", "builder"], "--manager is not ready yet"],
     [
       ["otter", "--model", "claude-opus-4"],
-      "--model takes claude-opus-5-5, claude-fable-5-2, claude-fable-5-1, claude-sonnet-5-5 or claude-haiku-5-5, not claude-opus-4",
+      "--model takes claude-opus-5-6, claude-opus-5-5, claude-fable-5-2, claude-fable-5-1, claude-sonnet-5-5 or claude-haiku-5-5, not claude-opus-4",
     ],
     [["otter", "--backend", "gpt"], "--backend takes claude, glm or local, not gpt"],
     [

@@ -9,8 +9,23 @@ const getInternalApiUrl = () => {
   return undefined
 }
 
+// The API under the tunnel's name, on the port the tunnel opens for it, only when the browser's host is that name exactly: a lookalike, a suffix or no name keeps the default.
+export const tunnelApiUrl = (
+  tunnel: string | undefined,
+  port: string | undefined,
+  hostname: string | undefined,
+) => (tunnel && hostname === tunnel ? `http://api.${tunnel}:${port}` : undefined)
+
 // On a public hosting suffix (baked NEXT_PUBLIC_IS_PRIVATE) the api is a sibling site the browser cannot share a cookie with, so client calls target the app origin and Next's /api rewrite proxies them to the api; the session cookie then lands first-party on the web. Server-side keeps the real api url (SSR reaches the api via internalUrl).
 const getClientApiUrl = () => {
+  if (typeof window !== "undefined") {
+    const tunneled = tunnelApiUrl(
+      process.env.NEXT_PUBLIC_PLAYGROUND_TUNNEL_HOST,
+      process.env.NEXT_PUBLIC_PLAYGROUND_TUNNEL_API_PORT,
+      window.location.hostname,
+    )
+    if (tunneled) return tunneled
+  }
   if (typeof window !== "undefined" && process.env.NEXT_PUBLIC_IS_PRIVATE === "true") {
     return env.NEXT_PUBLIC_APP_URL
   }

@@ -18,7 +18,7 @@ esac
 [ -z "$seat" ] || to=$("$(command -v bun || echo "$HOME/.bun/bin/bun")" "$(dirname "$(readlink "$0" || echo "$0")")/../roster.ts" who "$to" 2>/dev/null) || to=$seat
 case "$to" in *[!a-z0-9-]*|"") to=${seat:-ops} ;; esac
 line=$(printf '%s' "$2" | tr '\r\n' '  ')
-# NOTIFY_WHOLE=1: the line goes whole, as the channel watch's posts do (a runner's SendMessage carried them uncut); every other line stops at 400.
+# NOTIFY_WHOLE=1: the line goes whole, as the channel watch's posts do (a runner's SendMessage carried them uncut) and as ops-sweep's alerts do; every other line stops at 400.
 [ "$NOTIFY_WHOLE" = 1 ] || line=$(printf '%s' "$line" | cut -c1-400)
 mkdir -p "$OPS/outbox"
 # NOTIFY_PRIVATE=1: alerts.log names the line's length alone, as ops-wa and ops-dm-watch set for the owner's WhatsApp and Slack DM words and Yard's poll for a bot's, which stay out of every log.

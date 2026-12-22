@@ -63,7 +63,11 @@ const nextConfig: NextConfig = {
   // Off because this repo writes its own agent guides: the root AGENTS.md is kept here and CLAUDE.md is a symlink to it, so a second writer would fight both. Left on, `next dev` upserts a managed block whenever it detects an AI agent, and its own text says removing it from a diff only re-creates it. The Next 16.3 docs it points at are worth reading.
   agentRules: false,
   devIndicators: false,
-  env: { NEXT_PUBLIC_IS_PRIVATE: String(isPrivate) },
+  env: {
+    NEXT_PUBLIC_IS_PRIVATE: String(isPrivate),
+    NEXT_PUBLIC_PLAYGROUND_TUNNEL_API_PORT: env.NEXT_PUBLIC_PLAYGROUND_TUNNEL_API_PORT ?? "",
+    NEXT_PUBLIC_PLAYGROUND_TUNNEL_HOST: env.NEXT_PUBLIC_PLAYGROUND_TUNNEL_HOST ?? "",
+  },
   // Off because Next's agent-only upgrade stop (SecurityFatalError) halted every session's build while an advisory listed the installed Next, as CI stayed green; the audit gates catch a Next advisory instead (docs/dependencies.md, `next`)
   experimental: { agentUpgrade: false },
   headers: async () => {

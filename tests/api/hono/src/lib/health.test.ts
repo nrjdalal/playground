@@ -1,4 +1,5 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test"
+import { join } from "node:path"
 
 import { testContainerName } from "../../../../container"
 
@@ -14,6 +15,7 @@ const dockerUp = (): boolean =>
 const { createDatabase } = await import("../../../../../packages/db/dist/index.mjs")
 const { DB_TIMEOUT_MS, healthData, probeDb } =
   await import("../../../../../api/hono/src/lib/health")
+const { tunnelProtected } = await import("../../../../../api/hono/src/lib/db-health")
 
 // createDatabase's declared return type drops $client, so the close goes through one cast here.
 const closeOf = (client: ReturnType<typeof createDatabase>) =>
@@ -119,6 +121,44 @@ describe.skipIf(!dockerUp())("with the database up", () => {
   })
 })
 
+describe("the tunnel word", () => {
+  test("reads on only for a set tunnel name, and gives no name", () => {
+    expect(tunnelProtected("dash.example.test")).toBe(true)
+    expect(tunnelProtected("")).toBe(false)
+    expect(tunnelProtected(undefined)).toBe(false)
+  })
+
+  test("the body carries it as a boolean beside every key it had", async () => {
+    const data = await healthData(createDatabase(CLOSED))
+    expect(typeof data.tunnel).toBe("boolean")
+    expect(Object.keys(data).sort()).toEqual([
+      "dashboard",
+      "db",
+      "dbError",
+      "dispatcherSlots",
+      "environment",
+      "message",
+      "tunnel",
+      "version",
+      "vibe",
+    ])
+  })
+
+  test("the body reads the variable itself, on and off", () => {
+    const health = join(import.meta.dir, "../../../../../api/hono/src/lib/db-health.ts")
+    const script = `const { healthBody } = await import(${JSON.stringify(health)})
+const machine = { dashboard: "fixture", dispatcherSlots: 1, vibe: null }
+console.log("tunnel=" + (await healthBody(machine, undefined, 1)).tunnel)
+process.exit(0)`
+    const read = (host: string) =>
+      Bun.spawnSync([process.execPath, "--no-env-file", "-e", script], {
+        env: { ...process.env, PLAYGROUND_TUNNEL_HOST: host, POSTGRES_URL: CLOSED },
+      }).stdout.toString()
+    expect(read("dash.example.test")).toContain("tunnel=true")
+    expect(read("")).toContain("tunnel=false")
+  }, 30_000)
+})
+
 describe("healthData", () => {
   test("an unreachable database degrades the whole body, naming the error, within the budget", async () => {
     const client = createDatabase(CLOSED)
@@ -138,6 +178,7 @@ describe("healthData", () => {
       "dispatcherSlots",
       "environment",
       "message",
+      "tunnel",
       "version",
       "vibe",
     ])

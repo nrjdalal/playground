@@ -51,7 +51,7 @@ import { liveBranch } from "./probe"
 import { removeSet, shardSet } from "./shards"
 
 export const RM_USAGE =
-  'usage: playground rm <path> [--card <id> [--peer <machine>]] [--reason "<why>"] | --approve <id> <path> [--peer <machine>] [--keep] | --worktree <path> [--discard] [--pr <url>] [--reason "<why>"] | --stray <path> [--reason "<why>"] | --list | --restore <id>'
+  'usage: playground rm <path> [--card <id>] [--peer <machine>] [--reason "<why>"] | --approve <id> <path> [--peer <machine>] [--keep] | --worktree <path> [--peer <machine>] [--discard] [--pr <url>] [--reason "<why>"] | --stray <path> [--reason "<why>"] | --list | --restore <id>'
 
 export type RmArgs =
   | { approve: string; keep: boolean; path: string; peer?: string }
@@ -68,7 +68,7 @@ export type RmArgs =
       worktree: boolean
     }
 
-// playground rm's words: one path with an optional --card, --worktree's with an optional --discard and an optional --pr, or --stray's, each with an optional --reason; --approve's list id and path with an optional --peer and --keep; --list or --restore <id> alone.
+// playground rm's words: one path with an optional --card and --peer, --worktree's with an optional --peer, --discard and --pr, or --stray's, each with an optional --reason; --approve's list id and path with an optional --peer and --keep; --list or --restore <id> alone.
 export const rmArgs = (words: string[]): RmArgs | { error: string } => {
   if (words[0] === "--approve") {
     const [, approve, path, ...rest] = words
@@ -131,9 +131,7 @@ export const rmArgs = (words: string[]): RmArgs | { error: string } => {
     (discard && !worktree) ||
     (pr !== undefined && !worktree) ||
     (card !== undefined && worktree) ||
-    (peer !== undefined && card === undefined) ||
-    (peer !== undefined && worktree) ||
-    (peer !== undefined && reasonGiven)
+    (peer !== undefined && card !== undefined && reasonGiven)
     ? { error: RM_USAGE }
     : {
         ...(card === undefined ? {} : { card }),
@@ -176,10 +174,18 @@ export type RmDeps = {
   mergedHead: (path: string, url: string) => string | null
   notify: (text: string) => void
   // The one ssh to a peer: one command it runs on the named peer, or why the peer cannot be reached.
-  peer?: (machine: string, command: string) => Promise<{ code: number; out: string }>
+  peer?: (
+    machine: string,
+    command: string,
+    stdin?: string,
+  ) => Promise<{ code: number; out: string }>
+  // A peer's <user@host> in the cluster, as a roster row's machine names it, or undefined for a name the cluster does not hold; absent, no peer is known.
+  peerTarget?: (machine: string) => Promise<string | undefined>
   places: () => string[]
   prState: (path: string, pr?: string) => Promise<PrRead>
   procs: () => Proc[] | null
+  // The roster the hold check reads, <data>/roster.json unless a peer's far end was sent the roster's machine's own.
+  roster?: string
   session: () => Promise<string>
 }
 
@@ -360,8 +366,8 @@ export const rmDeps = (repo: string): RmDeps => ({
       stderr: "ignore",
       stdout: "ignore",
     }),
-  // The one ssh to a peer: shape sshArgs's argv, run it, and return its code with its stdout and stderr, where the far end prints a refusal, or why the peer cannot be reached.
-  peer: async (machine, command) => {
+  // The one ssh to a peer: shape sshArgs's argv, run it with stdin when given, and return its code with its stdout and stderr, where the far end prints a refusal, or why the peer cannot be reached.
+  peer: async (machine, command, stdin) => {
     const home = homedir()
     const cluster = await peersOf(repo, home)
     if ("why" in cluster) return { code: 1, out: cluster.why }
@@ -370,13 +376,21 @@ export const rmDeps = (repo: string): RmDeps => ({
     const clone = cloneOf(repo, home)
     if (clone === null) return { code: 1, out: `this checkout is not a plain path under ${home}` }
     const argv = peerArgv(cluster.key, peer.target, clone, command)
-    const ran = await Bun.spawn(argv, { stdin: "ignore", stderr: "pipe", stdout: "pipe" })
+    const ran = await Bun.spawn(argv, {
+      stdin: stdin === undefined ? "ignore" : new Blob([stdin]),
+      stderr: "pipe",
+      stdout: "pipe",
+    })
     const [stdout, stderr] = await Promise.all([
       new Response(ran.stdout).text(),
       new Response(ran.stderr).text(),
       ran.exited,
     ])
     return { code: ran.exitCode ?? 1, out: `${stdout}${stderr}` }
+  },
+  peerTarget: async (machine) => {
+    const cluster = await peersOf(repo, homedir())
+    return "why" in cluster ? undefined : cluster.peers.find((p) => p.name === machine)?.target
   },
   places: linkPlaces,
   prState,
@@ -509,6 +523,13 @@ export async function runRm(words: string[], deps: RmDeps): Promise<number> {
     .map((e) => e.path)
   if ("approve" in args) return approveItem(args, deps)
   if (args.stray) return removeStray(args, roots, deps)
+  if (args.worktree && args.peer !== undefined)
+    return removePeerMove({ ...args, peer: args.peer }, deps)
+  if (args.peer !== undefined && args.card === undefined)
+    return removePeerScratch(
+      { ...args, path: args.path.replace(/\/+$/, ""), peer: args.peer },
+      deps,
+    )
   if (args.card !== undefined) {
     if (!CARD_ID.test(args.card)) {
       console.error(`playground: ${args.card} is not a nightly-clean card id`)
@@ -546,12 +567,110 @@ export async function runRm(words: string[], deps: RmDeps): Promise<number> {
   return 0
 }
 
-// Pure: the far end's command for one approved weights path on a peer, each word single-quoted, since peerArgv hands it to the peer's shell.
-export const rmPeerCommand = (path: string, bytes: number, card: string): string =>
+// Pure: rm-peer.ts run with words, each single-quoted, since peerArgv hands the command to the peer's shell.
+const rmPeerWords = (words: string[]): string =>
   [
     "packages/scripts/src/playground/rm-peer.ts",
-    ...[path, String(bytes), card].map((word) => `'${word.replaceAll("'", `'\\''`)}'`),
+    ...words.map((word) => `'${word.replaceAll("'", `'\\''`)}'`),
   ].join(" ")
+
+// Pure: the far end's command for one approved weights path on a peer.
+export const rmPeerCommand = (path: string, bytes: number, card: string): string =>
+  rmPeerWords([path, String(bytes), card])
+
+// Pure: the far end's command for a peer's worktree or an ended session's scratch folder: the session its move is charged to, then rm's own words.
+export const rmPeerMoveCommand = (
+  args: { discard: boolean; path: string; pr?: string; reason: string; worktree: boolean },
+  session: string,
+): string =>
+  rmPeerWords([
+    "--session",
+    session,
+    ...(args.worktree ? ["--worktree"] : []),
+    args.path,
+    ...(args.discard ? ["--discard"] : []),
+    ...(args.pr === undefined ? [] : ["--pr", args.pr]),
+    "--reason",
+    args.reason,
+  ])
+
+// A far end's answer: its lines on success; a plain refusal (exit 1) stays quiet, as a local one does, while a protected or tripwire one (exit 3), silence or a failed ssh reaches the dispatcher.
+const relayPeer = (
+  ran: { code: number; out: string },
+  peer: string,
+  session: string,
+  deps: RmDeps,
+): number => {
+  if (ran.code === 0) {
+    console.log(ran.out.trim())
+    return 0
+  }
+  const said = ran.out.trim().replace(/^playground: /, "")
+  const refused = said || "the peer did not answer"
+  if (ran.code !== 1 || !said) deps.notify(`${session}: ${refused}`)
+  console.error(`playground: ${peer}: ${refused}`)
+  return 1
+}
+
+type PeerMove = {
+  discard: boolean
+  path: string
+  peer: string
+  pr?: string
+  reason: string
+  worktree: boolean
+}
+
+// This machine's roster as its text, or null once told why it cannot be read, so what stays.
+const rosterText = (deps: RmDeps, what: string): string | null => {
+  try {
+    return readFileSync(join(deps.data, "roster.json"), "utf8")
+  } catch (error) {
+    console.error(
+      `playground: the roster cannot be read (${(error as Error).message}), so ${what} is removed`,
+    )
+    return null
+  }
+}
+
+// The one move on a peer from the roster's machine, a peer worker's worktree (--worktree --peer) or an ended session's scratch folder (removePeerScratch): this machine's roster, which the peer lacks, goes on the one ssh's stdin, and the far end runs the same checks and move there, its git, processes and trash the peer's own, so its restore stays on the peer.
+async function removePeerMove(
+  args: PeerMove,
+  deps: RmDeps,
+  roster = rosterText(deps, "no worktree"),
+): Promise<number> {
+  if (roster === null) return 1
+  if (!deps.peer) {
+    console.error(`playground: ${args.path} is on ${args.peer}, not this machine, so it stays`)
+    return 1
+  }
+  const session = await deps.session()
+  const ran = await deps.peer(args.peer, rmPeerMoveCommand(args, session), roster)
+  return relayPeer(ran, args.peer, session, deps)
+}
+
+// playground rm <path> --peer: an ended session's whole scratch/<name>/ or scratchpad/<name>/ on a peer, removed from the roster's machine on the worktree's own route; a session this roster puts on any other machine is refused before the ssh, since its row says nothing of a folder on this peer.
+async function removePeerScratch(args: PeerMove, deps: RmDeps): Promise<number> {
+  const roster = rosterText(deps, "no folder")
+  if (roster === null) return 1
+  const name = basename(args.path)
+  const target = await deps.peerTarget?.(args.peer)
+  let why = target ? null : `no peer ${args.peer} in the cluster`
+  if (target)
+    try {
+      const { agents } = JSON.parse(roster) as { agents: { machine?: string; name?: string }[] }
+      const away = agents.find((agent) => agent?.name === name && agent.machine !== target)
+      if (away)
+        why = `the roster puts ${name} on ${away.machine ?? "this machine"}, not on ${args.peer} (${target})`
+    } catch (error) {
+      why = `the roster does not parse (${(error as Error).message})`
+    }
+  if (why) {
+    console.error(`playground: ${why}, so ${args.path} stays`)
+    return 1
+  }
+  return removePeerMove(args, deps, roster)
+}
 
 // The approved weights one path names, deleted outright and logged in <trash>/deleted.jsonl: the shard set it is, if so, each shard at its own size, else the one path, or why its size changed and it stays.
 const approvedWeights = (
@@ -608,16 +727,7 @@ async function removeApproved(
       return 1
     }
     const ran = await deps.peer(args.peer, rmPeerCommand(args.path, pick.bytes, card))
-    if (ran.code !== 0) {
-      const said = ran.out.trim().replace(/^playground: /, "")
-      const refused = said || "the peer did not answer"
-      // a plain refusal (exit 1) stays quiet, as a local one does; a protected or tripwire one (exit 3), silence or a failed ssh reaches the dispatcher
-      if (ran.code !== 1 || !said) deps.notify(`${session}: ${refused}`)
-      console.error(`playground: ${args.peer}: ${refused}`)
-      return 1
-    }
-    console.log(ran.out.trim())
-    return 0
+    return relayPeer(ran, args.peer, session, deps)
   }
   const approved = { bytes: pick.bytes, card }
   let line: string
@@ -799,8 +909,9 @@ export async function removePath(
   session: string,
   deps: RmDeps,
   note: (line: string) => void,
-): Promise<{ line: string; ok: boolean }> {
+): Promise<{ line: string; ok: boolean; protected?: true }> {
   const roots: Roots = { home: deps.home, main: deps.main, trash: join(deps.data, "trash") }
+  const roster = deps.roster ?? join(deps.data, "roster.json")
   const git = args.worktree ? worktreeGit(args.path) : undefined
   const repo = args.worktree ? worktreeRepo(args.path, roots) : null
   // a MERGED or CLOSED PR frees its worktree from a roster row naming its branch; an unreadable one keeps the row's hold; on gh's clean answer of no PR alone, another repo's worktree may go once archiveUnlanded, with every remote read, archives its commits no remote holds
@@ -825,7 +936,7 @@ export async function removePath(
     args.path,
     {
       ...(git ? { git } : {}),
-      ended: { live: STATUSES.live, roster: join(deps.data, "roster.json") },
+      ended: { live: STATUSES.live, roster },
       reason: args.reason,
       session,
       worktree: args.worktree
@@ -844,15 +955,16 @@ export async function removePath(
             places: deps.places,
             ...(args.pr ? { pr: args.pr } : {}),
             procs: deps.procs(),
-            roster: join(deps.data, "roster.json"),
+            roster,
           }
         : undefined,
     },
     roots,
   )
   if ("refused" in done) {
-    if (done.kind !== "refused") deps.notify(`${session}: ${done.refused}`)
-    return { line: done.refused, ok: false }
+    if (done.kind === "refused") return { line: done.refused, ok: false }
+    deps.notify(`${session}: ${done.refused}`)
+    return { line: done.refused, ok: false, protected: true }
   }
   if (repo) Bun.spawnSync(["git", "-C", repo, "worktree", "prune"])
   return {

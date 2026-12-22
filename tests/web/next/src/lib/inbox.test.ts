@@ -27,7 +27,10 @@ import {
   cardKey,
   changedAt,
   dismissable,
+  dropOrder,
+  dropWords,
   focusAfterTake,
+  foldOf,
   foldsByDefault,
   GO_CHOICES,
   inboxLight,
@@ -63,6 +66,7 @@ import {
   sendWhy,
   SHELF_LABELS,
   shelfRow,
+  unreadIds,
   shelfToOpen,
   STUCK_QUEUED_MS,
   takenSpan,
@@ -911,6 +915,40 @@ describe("Dismiss", () => {
 })
 
 // PG-1074: a shelf's tab does what its place says, whatever words it shows.
+describe("a pinned card (PG-3362)", () => {
+  const pinnedAt = "2026-10-07T11:00:00.000Z"
+  const shelves = ["archived", "done", "inbox", "planned", "progress", "snoozed"] as const
+
+  test("offers no verb on any shelf", () => {
+    for (const kind of ["decision", "draft", "update"] as const)
+      for (const shelf of shelves) expect(verbs(item({ kind, pinnedAt }), shelf)).toEqual([])
+    expect(verbs(item({ kind: "update" }), "inbox")).toContain("dismiss")
+  })
+
+  test("is skipped by Dismiss all in Archive and by Mark all in Done as read", () => {
+    const pinned = item({ kind: "update", pinnedAt, ref: 5 })
+    const loose = item({ kind: "update", ref: 6 })
+    expect(shelfRow("archived", [pinned, loose]).bulk).toEqual({ each: true, ids: ["id-6"] })
+    expect(shelfRow("done", [pinned, loose])).toEqual({
+      bulk: { each: false, ids: ["id-6"] },
+      muted: false,
+      unread: 1,
+    })
+    expect(shelfRow("archived", [pinned]).bulk).toBeNull()
+    expect(shelfRow("done", [pinned]).muted).toBe(true)
+  })
+
+  test("is skipped by Mark all as read", () => {
+    const shown = [
+      item({ kind: "update", pinnedAt, ref: 5 }),
+      item({ kind: "update", ref: 6 }),
+      item({ kind: "decision", ref: 7 }),
+      item({ kind: "update", readAt: pinnedAt, ref: 8 }),
+    ]
+    expect(unreadIds(shown)).toEqual(["id-6", "id-7"])
+  })
+})
+
 describe("a shelf's row, by its place", () => {
   const read = item({ answer: { dismissedAt: "2026-10-07T11:00:00.000Z" }, kind: "update", ref: 2 })
   const unread = item({ kind: "update", ref: 3 })
@@ -1087,21 +1125,38 @@ describe("resultLink", () => {
       status: "sent",
     })
 
-  test("names the link by what was carried out: the poster's label first", () => {
-    expect(
-      resultLink(sent("https://linear.app/acme/issue/MADEDUNE-2186/x", "Filed MADEDUNE-2186")),
-    ).toEqual({
-      href: "https://linear.app/acme/issue/MADEDUNE-2186/x",
-      label: "Filed MADEDUNE-2186",
-    })
+  test("names the link by its own name, with the poster's label in front as a verb", () => {
+    const url = "https://linear.app/acme/issue/MADEDUNE-2186/x"
+    expect(resultLink(sent(url, "Filed"))).toEqual({ href: url, label: "Filed MADEDUNE-2186" })
+    expect(resultLink(sent(url))?.label).toBe("MADEDUNE-2186")
+  })
+
+  test("shows an old label that already ends with the link's name once", () => {
+    const url = "https://linear.app/acme/issue/MADEDUNE-2186/x"
+    expect(resultLink(sent(url, "Filed MADEDUNE-2186"))?.label).toBe("Filed MADEDUNE-2186")
+  })
+
+  test("counts the name as present only as a whole word, so a longer name never hides it", () => {
+    const url = "https://github.com/acme/app/pull/12"
+    expect(resultLink(sent(url, "Closed other-acme/app#12"))?.label).toBe(
+      "Closed other-acme/app#12 acme/app#12",
+    )
+    expect(resultLink(sent(url, "Closed acme/app#12"))?.label).toBe("Closed acme/app#12")
+  })
+
+  test("never lets a label hide where the link goes", () => {
+    const url = "https://github.com/acme/app/pull/12"
+    expect(resultLink(sent(url, "Shipped it"))?.label).toBe("Shipped it acme/app#12")
   })
 
   test("else draws the name from the link: Open thread for Slack, a Linear ID, owner/repo#N, or the site", () => {
     // Slack links take the app client form, https://app.slack.com/client
     // the words a draft's own link uses, such as open thread
     expect(resultLink(sent(APP))).toEqual({ href: APP, label: "Open thread" })
-    // a label the poster gave still wins, as for any link, so the documented Slack ack passes none
-    expect(resultLink(sent(APP, "Replied to Merritt"))?.label).toBe("Replied to Merritt")
+    // a label the poster gave goes in front of the name as a verb
+    expect(resultLink(sent(APP, "Replied to Merritt"))?.label).toBe(
+      "Replied to Merritt Open thread",
+    )
     expect(resultLink(sent("https://app.slack.com/client/T0000000000/C0MADEUP01"))?.label).toBe(
       "Open thread",
     )
@@ -2535,5 +2590,38 @@ describe("a comment on each question of a multi-question ask (#3388)", () => {
   test("its keys are the ones the API's answer takes", () => {
     const comments = questionComments(Array.from({ length: 20 }, (_, at) => `c${at}`))
     expect(API_answerInputSchema.safeParse({ action: "deny", comments }).success).toBe(true)
+  })
+})
+
+describe("a card's fold and its place by a drop (PG-2737)", () => {
+  test("a card is open, folded by default, or collapsed by hand, the last only after the owner's own fold", () => {
+    expect(foldOf(null, false)).toBe("open")
+    expect(foldOf(null, true)).toBe("folded")
+    expect(foldOf(true, true)).toBe("open")
+    expect(foldOf(false, false)).toBe("collapsed")
+    expect(foldOf(false, true)).toBe("collapsed")
+  })
+
+  test("a drop moves a card within its own group, pinned or not, and a drop across the pinned line or on itself moves none", () => {
+    const pin = item({ kind: "update", pinnedAt: "2026-10-07T11:00:00.000Z", ref: 9 })
+    const pin2 = item({ kind: "update", pinnedAt: "2026-10-07T10:00:00.000Z", ref: 8 })
+    const [a, b, c] = [3, 2, 1].map((ref) => item({ kind: "update", ref }))
+    expect(dropOrder([pin, pin2, a, b, c], c.id, a.id)).toEqual([c.id, a.id, b.id])
+    expect(dropOrder([pin, pin2, a, b, c], a.id, c.id)).toEqual([b.id, c.id, a.id])
+    expect(dropOrder([pin, pin2, a, b, c], pin2.id, pin.id)).toEqual([pin2.id, pin.id])
+    expect(dropOrder([pin, pin2, a, b, c], a.id, pin.id)).toBeNull()
+    expect(dropOrder([pin, pin2, a, b, c], a.id, a.id)).toBeNull()
+  })
+
+  test("a screen reader hears where a dropped card really is: in the place it took, or still in its own when the drop moves none", () => {
+    const pin = item({ kind: "update", pinnedAt: "2026-10-07T11:00:00.000Z", ref: 9 })
+    const [a, b] = [3, 2].map((ref) => item({ kind: "update", ref }))
+    const rows = [pin, a, b]
+    expect(dropWords(rows, b.id, a.id)).toBe("#i2 was dropped in #i3's place")
+    expect(dropWords(rows, a.id, pin.id)).toBe(
+      "#i3 stays in its place: pinned and unpinned cards move apart",
+    )
+    expect(dropWords(rows, a.id, a.id)).toBe("#i3 stays in its place")
+    expect(dropWords(rows, a.id, null)).toBe("#i3 stays in its place")
   })
 })

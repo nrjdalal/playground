@@ -17,6 +17,7 @@ import {
   importFrom,
   judgeItem,
   putItem,
+  searchItems,
   showItem,
 } from "../../../../packages/settings/src/items"
 
@@ -45,6 +46,70 @@ const shown = (rev: string) => {
   const item = showItem(scratch, ref, rev)
   return item && { files: item.content.files, state: item.state }
 }
+
+const doc = (body: string) => ({ attachments: [], body, files: null, value: null })
+
+test("search finds a proposed doc by a word in its body and by a word in its key alone, each marked proposed", () => {
+  const body = { key: "audit-quokka", kind: "doc" as const, scope: ME }
+  const named = { key: "plan-zeppelin-route", kind: "doc" as const, scope: ME }
+  revOf(putItem(scratch, body, doc("a wombat sat here"), WORKER, false))
+  revOf(putItem(scratch, named, doc("nothing to see"), WORKER, false))
+  expect(searchItems(scratch, "wombat")).toEqual([
+    {
+      key: "audit-quokka",
+      kind: "doc",
+      line: "proposed/docs/audit-quokka.md:1: a wombat sat here",
+      scope: ME,
+      state: "proposed",
+    },
+  ])
+  expect(searchItems(scratch, "ZEPPELIN")).toEqual([
+    {
+      key: "plan-zeppelin-route",
+      kind: "doc",
+      line: "proposed/docs/plan-zeppelin-route.md",
+      scope: ME,
+      state: "proposed",
+    },
+  ])
+})
+
+test("search gives an item with an accepted copy and a proposal each copy's own lines, accepted first", () => {
+  const both = { key: "audit-narwhal", kind: "doc" as const, scope: ME }
+  revOf(putItem(scratch, both, doc("a pangolin walked"), OWNER, true))
+  revOf(putItem(scratch, both, doc("a pangolin ran"), WORKER, false))
+  expect(searchItems(scratch, "pangolin").map((row) => [row.state, row.line])).toEqual([
+    ["accepted", "docs/audit-narwhal.md:1: a pangolin walked"],
+    ["proposed", "proposed/docs/audit-narwhal.md:1: a pangolin ran"],
+  ])
+})
+
+test("search gives an item with the word in its key and its text the text row alone", () => {
+  const both = { key: "audit-capybara", kind: "doc" as const, scope: ME }
+  revOf(putItem(scratch, both, doc("a capybara swam"), WORKER, false))
+  expect(searchItems(scratch, "capybara").map((row) => row.line)).toEqual([
+    "proposed/docs/audit-capybara.md:1: a capybara swam",
+  ])
+})
+
+test("search stops at 50 rows", () => {
+  const many = { key: "audit-lemming", kind: "doc" as const, scope: ME }
+  revOf(putItem(scratch, many, doc("lemming\n".repeat(60)), WORKER, false))
+  expect(searchItems(scratch, "lemming")).toHaveLength(50)
+})
+
+test("search --kind keeps a proposal of that kind and drops the rest", () => {
+  const word = "marmoset"
+  revOf(putItem(scratch, { key: "audit-kind", kind: "doc", scope: ME }, doc(word), WORKER, false))
+  const script = { attachments: [], body: null, files: { "cli.ts": `// ${word}` }, value: null }
+  revOf(putItem(scratch, { key: "kind-script", kind: "script", scope: ME }, script, WORKER, false))
+  expect(searchItems(scratch, word, "script").map((row) => [row.kind, row.state])).toEqual([
+    ["script", "proposed"],
+  ])
+  expect(searchItems(scratch, word, "doc").map((row) => [row.kind, row.state])).toEqual([
+    ["doc", "proposed"],
+  ])
+})
 
 test("show --rev prints the revision's own files and state, a proposal beside an accepted copy included", () => {
   setSetting(scratch, { key: "clock.ownerZone", scope: ME, value: "Europe/Lisbon" }, OWNER)
