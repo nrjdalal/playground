@@ -90,35 +90,36 @@ const pidAlive = (pid: number): boolean => {
   }
 }
 
-const heldRefusal = (held: Lock | null): Refusal =>
+const heldRefusal = (held: Lock | null, unnamed: string): Refusal =>
   new Refusal(
-    held
-      ? `roster.ts: ${lockPath} is held by pid ${held.pid} since ${held.time}, so this write waits; try again`
-      : `roster.ts: ${lockPath} is held and unreadable, so this write waits; try again`,
+    `roster.ts: ${held ? `${lockPath} is held by pid ${held.pid} since ${held.time}` : unnamed}, so this write waits; try again`,
     1,
   )
 
 // The write lock, held from before the load to after the write, so two overlapping writes never read the same version.
 async function lockRoster(): Promise<() => Promise<void>> {
+  const started = Date.now()
+  // SQLite opens a file it cannot write read-only, where the transaction below locks nothing, so such a file stops the write here.
+  await (await open(systemLockPath, "a", 0o600)).close()
   const db = new Database(systemLockPath)
   try {
     db.run(`PRAGMA busy_timeout = ${LOCK_WAIT_MS}`)
     db.run("BEGIN EXCLUSIVE")
-    const release = await lockOldCopies()
+    const release = await lockOldCopies(started)
     return async () => {
       await release()
       db.close()
     }
   } catch (error) {
     db.close()
-    if ((error as { code?: string }).code === "SQLITE_BUSY") throw heldRefusal(await readLock())
+    if ((error as { code?: string }).code === "SQLITE_BUSY")
+      throw heldRefusal(await readLock(), `${systemLockPath} is held by another write`)
     throw error
   }
 }
 
 // Holds the lock file older copies know; only the system lock's holder gets here, so no two calls of this copy judge one stale file.
-async function lockOldCopies(): Promise<() => Promise<void>> {
-  const started = Date.now()
+async function lockOldCopies(started: number): Promise<() => Promise<void>> {
   const body = `${process.pid} ${now()}`
   for (;;) {
     try {
@@ -135,7 +136,7 @@ async function lockOldCopies(): Promise<() => Promise<void>> {
         // A gone pid, or a lock over 30 s old, is stale, so the write takes the lock, says so, and retries.
         const gone = !pidAlive(held.pid)
         if (gone || held.ageSeconds > 30) {
-          // Its holder may have ended as it should and an older copy taken the lock since, so only the lock just judged is removed.
+          // Its holder may have ended as it should and an older copy taken the lock since, so a second read leaves that one; an older copy can still take it between this read and the removal.
           const still = await readLock()
           if (still?.pid !== held.pid || still.time !== held.time) continue
           console.error(
@@ -159,7 +160,8 @@ async function lockOldCopies(): Promise<() => Promise<void>> {
           continue
         }
       }
-      if (Date.now() - started >= LOCK_WAIT_MS) throw heldRefusal(held)
+      if (Date.now() - started >= LOCK_WAIT_MS)
+        throw heldRefusal(held, `${lockPath} is held and unreadable`)
       await Bun.sleep(50)
     }
   }

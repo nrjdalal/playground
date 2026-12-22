@@ -2025,10 +2025,21 @@ describe("the write lock (#2966)", () => {
     await reached(gate)
     const holderPid = [...lockSets][0]!.pid
     const start = Date.now()
+    // Started a second on, so it is still waiting on the first write when that one refuses, and one limit has to cover both of its waits.
+    const queued = Bun.sleep(1000).then(async () => {
+      const from = Date.now()
+      const { code } = await lockSet(byFile, "lock-r2", inMinutes(62))
+      return { code, took: Date.now() - from }
+    })
     const refused = await Promise.all(
       [byFile, byWrite].map((config) => lockSet(config, "lock-r1", inMinutes(61))),
     )
-    expect(Date.now() - start).toBeGreaterThanOrEqual(15_000)
+    const took = Date.now() - start
+    expect(took).toBeGreaterThanOrEqual(15_000)
+    const second = await queued
+    expect(second.code).toBe(1)
+    // A share of the first write's own wait, so a busy machine stretches both.
+    expect(second.took / took).toBeLessThan(1.5)
     expect(refused.map((r) => r.code)).toEqual([1, 1])
     expect(refused[0]!.err).toContain(`${lockPathFor(byFile)} is held by pid ${process.pid}`)
     expect(refused[1]!.err).toContain(`${lockPathFor(byWrite)} is held by pid ${holderPid}`)
@@ -2038,6 +2049,16 @@ describe("the write lock (#2966)", () => {
     expect((await holder).code).toBe(0)
     expect(lockEtas(byWrite)).toEqual([eta, undefined, undefined])
   }, 60_000)
+
+  // SQLite opens a file it cannot write read-only, where its exclusive transaction locks nothing.
+  test("a system lock file it cannot write stops a write, leaving the roster as it was", async () => {
+    const config = lockConfig()
+    writeFileSync(`${lockPathFor(config)}.db`, "", { mode: 0o444 })
+    const { code, err } = await lockSet(config, "lock-r0", inMinutes(60))
+    expect(code).toBe(1)
+    expect(err).toContain("roster.json.lock.db")
+    expect(lockEtas(config)).toEqual([undefined, undefined, undefined])
+  })
 
   // An empty lock from a write killed between open and writeFile, its mtime over 30 s old, is still taken over, says so on stderr, and the next write lands.
   test("an empty lock over 30 s old is taken over, saying so on stderr, so the next write lands", async () => {
