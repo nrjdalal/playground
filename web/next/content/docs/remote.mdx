@@ -26,7 +26,8 @@ Turn either job on as any job ([Turn a job on](/docs/jobs#turn-a-job-on)).
    Each key's comment in `.env.example` says what it does.
 3. Restart the Dashboard, then turn `ops-mac-tunnel` on.
 4. Check that the tunnel is up, as [Bring the Dashboard to another machine](/docs/jobs#bring-the-dashboard-to-another-machine) says.
-5. On the other machine, open `https://<name>` for the name you set: once the tunnel is up, the job serves that name and `api.<name>` there, so the page reaches the Dashboard's API under it (the same section holds how to name it).
+5. On the other machine, open `http://<name>:13000` for the name you set, with your own web port when you moved it: nothing is installed there (the same section holds how to name it).
+   Safari before macOS 26 may not find a name under `.localhost`, so use Chrome there.
 
 ## Sign in
 

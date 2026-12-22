@@ -46,11 +46,10 @@ export const SESSION_OPEN = `[ -n "$DISPLAY$WAYLAND_DISPLAY" ] && exec xdg-open 
 const linuxOpen = (file: string, env: Record<string, string | undefined>, uid?: number) =>
   env.DISPLAY || env.WAYLAND_DISPLAY
     ? ["xdg-open", file]
-    : [
-        ...["env", `XDG_RUNTIME_DIR=/run/user/${uid}`, "systemd-run", "--user", "--quiet"],
-        ...["--collect", "--wait", "--property=KillMode=process", "--"],
-        ...["sh", "-c", SESSION_OPEN, "sh", file],
-      ]
+    : ["env", `XDG_RUNTIME_DIR=/run/user/${uid}`, "systemd-run", "--user", "--quiet"].concat(
+        ["--collect", "--wait", "--property=KillMode=process", "--"],
+        ["sh", "-c", SESSION_OPEN, "sh", file],
+      )
 
 export type Run = (argv: string[], stdin: string | null) => Promise<number>
 

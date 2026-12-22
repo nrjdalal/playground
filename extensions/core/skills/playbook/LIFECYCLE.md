@@ -80,7 +80,7 @@ Sessions that work together share a workspace as full-height columns ([SPAWN.md]
   A port another program already answers on starts no ssh.
   It beats `up: <link> through <host>` once the port answers and macOS trusts the certificate served there (checked each minute), else `down: <why>`.
   It posts the link once as an Inbox update whose title opens it, and `playground doctor`'s `tunnel` line reads its beat.
-  ops-mac-tunnel (`packages/scripts/src/ops-mac-tunnel/`, off by default) runs where the Dashboard runs, for a machine with no key into this one: `ssh -N -R` opens that machine's loopback 13000 and 14000 onto the live web and API, then runs two `portless alias` commands there for the tunnel's name and `api.<name>`, to org.ts's `tunnel` (`PLAYGROUND_TUNNEL_*`),
+  ops-mac-tunnel (`packages/scripts/src/ops-mac-tunnel/`, off by default) runs where the Dashboard runs, for a machine with no key into this one: `ssh -N -R` opens that machine's loopback 13000 and 14000 onto the live web and API, by org.ts's `tunnel` (`PLAYGROUND_TUNNEL_*`), and runs no command there,
   and starts no ssh until `PLAYGROUND_TUNNEL_HOST` is set, which turns off the Dashboard's passwordless sign-in.
   It reads the live ports from portless's route file and starts ssh again when they move, and on a drop waits 2 s, doubling to 30 s.
   It beats `up:` once ssh reports both forwards, else `down: <why>`.
