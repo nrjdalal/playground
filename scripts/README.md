@@ -71,7 +71,7 @@ The factory's hooks are in [hooks/README.md](./hooks/README.md).
   and a resume falls back the same way while keeping its pin for after the night (`packages/scripts/src/leases/cli.ts`), and a tunnel session holds a shared lease on that server until `spawn.sh close`;
   a past `until` or a lease of this machine changes nothing, and a table that does not read warns once and counts as no lease.
   Every local start, a resume aside, appends `{"at","name","port"}` to the data folder's `ops/local-starts.jsonl`, so the night's demand for local workers can be measured.
-  Its gate counts the live roster rows pinned on its port (`claude-code local`, or `claude-code local <port>` on a tunnel port, whose cap is 2, `TUNNEL_SESSION_CAP`), and on 8000 the tunnel's too while an eval night's model lease holds the peer, since those resume there then,
+  Its gate counts the live roster rows pinned on its port (`claude-code local`, or `claude-code local <port>` on a tunnel port, whose cap is 2, `TUNNEL_SESSION_CAP`), and on 8000 the tunnel's too while an eval night's or a started `model-eval serve`'s model lease holds the peer, since those resume there then,
   against the `maxSessions` the model switch's `models/state.json` gives this machine's server on that port (`packages/scripts/src/spawn/local-cap.ts`), else 6, K's measured limit (`LOCAL_SESSION_CAP`),
   and that server's speed from the keep beat, under 15 minutes old,
   against the speed and first-token floors (`localModels.minTps`, `localModels.maxFirstTokenSeconds`), refusing while a request waits, in place of the Claude usage gate, and it takes GLM's load and memory gate; `no-glm-heavy-path` fences it as a GLM session.

@@ -59,7 +59,7 @@ const heldOf = async (
   return held
 }
 
-// Takes each resource in turn. A row the container itself holds stands when its end is at or after this run's window, and its end time and its reason are then left alone; the rest are taken under this caller's reason, and a renewed row of the container stays out of what the caller gives back. The first clash gives back what was taken and returns the clash's words, else a null clash.
+// Takes each resource in turn. A row the container itself holds stands when its end is at or after this run's window, and its end time and its reason are then left alone; the rest are taken under this caller's reason, and a renewed row of the container stays out of what the caller gives back. The first clash gives back what was taken and returns the clash's words, or the resource's own when the call says nothing, else a null clash.
 export const takeAll = async (deps: LeaseDeps, resources: string[]): Promise<Took> => {
   const held = await heldOf(deps)
   if (!held) return { clash: "the lease table would not list", taken: [] }
@@ -83,7 +83,7 @@ export const takeAll = async (deps: LeaseDeps, resources: string[]): Promise<Too
     )
     if (got.code !== 0) {
       await giveBack(deps, taken)
-      return { clash: got.out.trim(), taken: [] }
+      return { clash: got.out.trim() || `${resource} could not be taken`, taken: [] }
     }
     if (!container) taken.push(resource)
   }

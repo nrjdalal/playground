@@ -365,6 +365,22 @@ describe("serve start", () => {
     expect(ran.length).toBe(0)
   })
 
+  test("a take that fails with no word refuses the start, and runs no docker command", async () => {
+    const { deps: d, ran } = deps()
+    const silent: LeaseDeps = {
+      holder: "model-eval:trial",
+      kept: [],
+      minutes: 720,
+      now: () => NOW.getTime(),
+      reason: "a model-eval run",
+      run: async (argv) => (argv.includes("take") ? { code: 1, out: "" } : { code: 0, out: "" }),
+    }
+    const result = await serve(startOptions, { ...d, leases: serveLeases(silent) })
+    expect(result.code).toBe(1)
+    expect(result.line).toContain("gpu:testbox could not be taken")
+    expect(ran.length).toBe(0)
+  })
+
   test("a row a forgotten start left ends at its end time, so a second start takes the gpu", async () => {
     const { deps: d, ran } = deps()
     const { deps: lease } = await tableLeases([row({ until: "2026-12-22T07:00:00.000Z" })])

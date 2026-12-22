@@ -33,7 +33,7 @@ export const holding = (
     return peer.target.split("@")[1] === host
   }) ?? null
 
-// Whether an eval night's exclusive model lease holds the peer's model now, which sends a tunnel start back to this machine's own.
+// Whether an eval night's or a started `model-eval serve`'s exclusive model lease holds the peer's model now, which sends a tunnel start back to this machine's own.
 export const modelHeld = async (
   path: string,
   warn: (line: string) => void = console.error,

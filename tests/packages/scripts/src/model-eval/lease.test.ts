@@ -66,6 +66,26 @@ test("a clash on the second resource gives back the first and names the holder",
   expect(released(calls)).toEqual([["cpu:peer"], ["gpu:peer"]])
 })
 
+test("a take that fails with no word names the resource, so no caller reads it as a success", async () => {
+  const calls: string[][] = []
+  const got = await takeAll(
+    {
+      holder: "model-eval:m",
+      kept: [],
+      minutes: 240,
+      now: () => NOW.getTime(),
+      reason: "a model-eval run",
+      run: async (argv): Promise<Ran> => {
+        calls.push(argv)
+        return argv.includes("take") ? { code: 1, out: "" } : { code: 0, out: "" }
+      },
+    },
+    resourcesOf("peer", "8000"),
+  )
+  expect(got).toEqual({ clash: "cpu:peer could not be taken", taken: [] })
+  expect(calls.filter((argv) => argv.includes("release")).length).toBe(0)
+})
+
 test("a lease table that will not list refuses in its own words", async () => {
   const calls: string[][] = []
   const got = await takeAll(
