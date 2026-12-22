@@ -179,6 +179,11 @@ describe("audit --new-over (#1704)", () => {
     expect(added(["1.0.0-beta.1"], ["1.0.0-beta.1"])).toBe(0)
   })
 
+  test("an advisory on two packages is added when the base holds only the other one", () => {
+    const es: Row = ["lodash-es", "GHSA-new-one", "high"]
+    expect(over(lockOf(LODASH, es), lockOf(LODASH)).code).toBe(1)
+  })
+
   test("an added advisory below the level, or one --ignore names, passes", () => {
     const head = lockOf(["a", "GHSA-low-one", "moderate"], ["braces", "GHSA-ignored", "high"])
     expect(over(head, lockOf()).code).toBe(0)
