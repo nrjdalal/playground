@@ -66,15 +66,14 @@ describe("the web server's session read", () => {
     },
   )
 
-  test("no other server code sends a page's headers on by itself", async () => {
-    const files = [...new Bun.Glob("src/**/*.{ts,tsx}").scanSync(WEB)]
-    const senders = await Promise.all(
-      files.map(async (file) =>
-        /await headers\(\)\)(\.entries\(\)|$)/m.test(await Bun.file(join(WEB, file)).text())
-          ? file
-          : null,
-      ),
-    )
-    expect(senders.filter(Boolean)).toEqual(["src/lib/auth/index.ts"])
+  // The root layout reads one header and sends none on.
+  test("no server code but lib/auth and the root layout takes a page's headers", async () => {
+    const files = [...new Bun.Glob("src/**/*.{ts,tsx}").scanSync(WEB)].toSorted()
+    const sources = await Promise.all(files.map((file) => Bun.file(join(WEB, file)).text()))
+    const takes = /import \{[^}]*\bheaders\b[^}]*\} from "next\/headers"/
+    expect(files.filter((_, i) => takes.test(sources[i]!))).toEqual([
+      "src/app/layout.tsx",
+      "src/lib/auth/index.ts",
+    ])
   })
 })
