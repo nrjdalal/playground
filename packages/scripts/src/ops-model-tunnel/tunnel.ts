@@ -25,7 +25,46 @@ export const tunnelArgv = (key: string, target: string): string[] => [
   target,
 ]
 
-export type Child = { exited: Promise<number>; kill: () => void; stderr: Promise<string> }
+export type Child = {
+  exited: Promise<number>
+  kill: () => void
+  pid: number
+  stderr: Promise<string>
+}
+
+// The ssh a stop left up: its pid, its ps start stamp and its argv, written by the job that started it.
+export type Held = { argv: string[]; pid: number; started: string }
+
+// How the job holds an ssh across its own restart; look is ps's start stamp and command of a pid, null when none runs.
+export type Link = {
+  clear: () => Promise<void>
+  // ends a held ssh by its pid
+  end: (pid: number) => void
+  follow: (held: Held) => Child
+  look: (pid: number) => Promise<{ command: string; started: string } | null>
+  read: () => Promise<Held | null>
+  write: (held: Held) => Promise<void>
+}
+
+// A stop leaves ssh up only for a TERM while jobs.json still has the job on: ops-restart re-renders it first and sends TERM, while a switched-off or removed job, or an interrupt or hangup, ends the link.
+export const leaves = async (data: string, signal: string | undefined): Promise<boolean> => {
+  if (signal !== "SIGTERM") return false
+  try {
+    const list = (await Bun.file(join(data, "ops", "jobs.json")).json()) as {
+      jobs?: { disabled?: boolean; name?: string }[]
+    }
+    return list.jobs?.some((job) => job.name === JOB && !job.disabled) ?? false
+  } catch {
+    return false
+  }
+}
+
+// The held ssh the new job may take over: it must be the job's own record and ps must still show that pid with the same start stamp and the same argv, so a name, a pattern or a reused pid proves nothing.
+export const proven = async (link: Link, held: Held | null): Promise<Held | null> => {
+  if (!held) return null
+  const seen = await link.look(held.pid)
+  return seen && seen.started === held.started && seen.command === held.argv.join(" ") ? held : null
+}
 
 export type KeepOptions = {
   data: string
@@ -33,6 +72,10 @@ export type KeepOptions = {
   // runs tick every ms until the returned stop is called
   every: (ms: number, tick: () => unknown) => () => void
   home: string
+  // the ssh a stop left up
+  link: Link
+  // true when a stop of the job leaves its ssh up
+  leave: () => Promise<boolean>
   // localModels.machine, read again on each start
   machine: () => string
   record: (entries: RecordEntry[]) => Promise<void>
@@ -51,6 +94,8 @@ export const keep = async ({
   envText,
   every,
   home,
+  leave,
+  link,
   machine,
   record,
   signal,
@@ -81,20 +126,46 @@ export const keep = async ({
       await wait(MAX_WAIT_MS)
       continue
     }
-    const child = spawn([ssh!, ...tunnelArgv(peer.key, peer.target)])
-    const stop = () => child.kill()
-    signal.addEventListener("abort", stop, { once: true })
+    const argv = [ssh!, ...tunnelArgv(peer.key, peer.target)]
+    const held = await proven(link, await link.read())
+    let child: Child
+    if (held && held.argv.join(" ") === argv.join(" ")) child = link.follow(held)
+    else {
+      if (held) link.end(held.pid)
+      child = spawn(argv)
+      const seen = await link.look(child.pid)
+      if (seen) await link.write({ argv, pid: child.pid, started: seen.started })
+    }
+    let kept = false
+    let off = () => {}
+    const left = new Promise<null>((done) => {
+      const stop = async () => {
+        kept = await leave()
+        if (!kept) child.kill()
+        done(null)
+      }
+      if (signal.aborted) void stop()
+      else signal.addEventListener("abort", stop, { once: true })
+      off = () => signal.removeEventListener("abort", stop)
+    })
     const upAt = Date.now()
     const up = `up: ${FORWARDS.map(([here, there]) => `127.0.0.1:${here} to ${peer.name}:${there}`).join(", ")}`
     await say(up)
     // the sweep reads a heartbeat older than its cycle as stale, so a link that holds beats up each cycle until ssh ends
     const stopBeats = every(CYCLE_SECONDS * 1000, () => say(up))
-    const code = await child.exited
+    const code = await Promise.race([child.exited, left])
     stopBeats()
-    signal.removeEventListener("abort", stop)
-    if (signal.aborted) break
+    off()
+    if (signal.aborted) {
+      await left
+      if (!kept) await link.clear()
+      break
+    }
     const last = (await child.stderr).trim().split("\n").at(-1)?.slice(0, 200)
-    await say(`down: ssh to ${peer.name} ended ${code}${last ? `: ${last}` : ""}`)
+    const busy = /already in use|cannot listen/i.test(last ?? "")
+      ? `; port ${FORWARDS.map(([here]) => here).join(" or ")} is held by a process this job cannot prove its own, and it touches none`
+      : ""
+    await say(`down: ssh to ${peer.name} ended ${code}${last ? `: ${last}` : ""}${busy}`)
     if (Date.now() - upAt >= MAX_WAIT_MS) next = MIN_WAIT_MS
     await wait(next)
     next = Math.min(next * 2, MAX_WAIT_MS)

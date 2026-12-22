@@ -1,16 +1,30 @@
 import { describe, expect, test } from "bun:test"
-import { mkdtempSync } from "node:fs"
+import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
 import { peerOf } from "../../../../../packages/scripts/src/local-model/peer"
 import {
   FORWARDS,
+  type Held,
   JOB,
   keep,
+  leaves,
+  type Link,
   tunnelArgv,
 } from "../../../../../packages/scripts/src/ops-model-tunnel/tunnel"
 import { CYCLE_SECONDS } from "../../../../../packages/scripts/src/ops-tick/tick"
+
+const noLink: Link = {
+  clear: async () => {},
+  end: () => {},
+  follow: () => {
+    throw new Error("no held ssh")
+  },
+  look: async () => null,
+  read: async () => null,
+  write: async () => {},
+}
 
 const ENV = "PLAYGROUND_PEERS=spark-test=me@spark-test\nPLAYGROUND_PEER_KEY=/home/me/.ssh/k\n"
 
@@ -88,12 +102,15 @@ describe("ops-model-tunnel (PG-2543)", () => {
         return () => void (timer.cleared = true)
       },
       home: "/home/me",
+      leave: async () => false,
+      link: noLink,
       machine: () => "",
       record: async () => {},
       signal: stop.signal,
       spawn: () => ({
         exited: new Promise<number>((done) => (drop = done)),
         kill: () => drop(143),
+        pid: 1,
         stderr: Promise.resolve(""),
       }),
       ssh: "/usr/bin/ssh",
@@ -129,6 +146,8 @@ describe("ops-model-tunnel (PG-2543)", () => {
       envText: async () => ENV,
       every: () => () => {},
       home: "/home/me",
+      leave: async () => false,
+      link: noLink,
       machine: () => "",
       record: async (entries) => void recorded.push(...entries.map((entry) => entry.path)),
       signal: stop.signal,
@@ -145,6 +164,7 @@ describe("ops-model-tunnel (PG-2543)", () => {
         return {
           exited,
           kill: () => void killed++,
+          pid: 1,
           stderr: Promise.resolve(started.length === 1 ? "Connection refused\n" : ""),
         }
       },
@@ -158,5 +178,243 @@ describe("ops-model-tunnel (PG-2543)", () => {
     expect(recorded).toEqual([join(data, "ops", `${JOB}.json`)])
     const beat = await Bun.file(join(data, "ops", `${JOB}.json`)).json()
     expect(beat.job).toBe(JOB)
+  })
+})
+
+const WANT = ["/usr/bin/ssh", ...tunnelArgv("/home/me/.ssh/k", "me@spark-test")]
+const HELD: Held = { argv: WANT, pid: 4242, started: "Tue Dec 22 16:00:00 2026" }
+
+// a link over one recorded ssh: look answers for the pids in alive, and the calls are kept
+const world = (
+  stop: AbortController,
+  held: Held | null,
+  alive: Record<number, { command: string; started: string }>,
+) => {
+  const calls: string[] = []
+  const link: Link = {
+    clear: async () => void calls.push("clear"),
+    end: (pid) => void calls.push(`end ${pid}`),
+    follow: (h) => {
+      calls.push(`follow ${h.pid}`)
+      queueMicrotask(() => stop.abort())
+      return {
+        exited: new Promise<number>(() => {}),
+        kill: () => void calls.push("kill held"),
+        pid: h.pid,
+        stderr: Promise.resolve(""),
+      }
+    },
+    look: async (pid) => alive[pid] ?? null,
+    read: async () => held,
+    write: async (h) => void calls.push(`write ${h.pid}`),
+  }
+  return { calls, link }
+}
+
+const run = async (opts: {
+  alive: Record<number, { command: string; started: string }>
+  env?: string
+  held: Held | null
+  leave?: boolean
+  stopAfterStart?: boolean
+}) => {
+  const stop = new AbortController()
+  const { calls, link } = world(stop, opts.held, opts.alive)
+  const started: string[][] = []
+  await keep({
+    data: mkdtempSync(join(tmpdir(), "model-tunnel-")),
+    envText: async () => opts.env ?? ENV,
+    every: () => () => {},
+    home: "/home/me",
+    leave: async () => opts.leave ?? false,
+    link,
+    machine: () => "",
+    record: async () => {},
+    signal: stop.signal,
+    spawn: (argv) => {
+      started.push(argv)
+      calls.push("spawn")
+      queueMicrotask(() => stop.abort())
+      return {
+        exited: new Promise<number>(() => {}),
+        kill: () => void calls.push("kill"),
+        pid: 777,
+        stderr: Promise.resolve(""),
+      }
+    },
+    ssh: "/usr/bin/ssh",
+    wait: async () => void stop.abort(),
+  })
+  return { calls, started }
+}
+
+const OURS = {
+  4242: { command: WANT.join(" "), started: HELD.started },
+  777: { command: "x", started: "now" },
+}
+
+describe("ops-model-tunnel keeps its ssh across a restart (PG-4225)", () => {
+  test("a restart with the same target and forwards takes the held ssh over and starts none", async () => {
+    const { calls } = await run({ alive: OURS, held: HELD })
+    expect(calls).toContain("follow 4242")
+    expect(calls).not.toContain("spawn")
+    expect(calls.filter((call) => call.startsWith("end"))).toEqual([])
+  })
+
+  test("a restart where the target changed ends the proven ssh and starts a new one", async () => {
+    const env = "PLAYGROUND_PEERS=spark-test=me@elsewhere\nPLAYGROUND_PEER_KEY=/home/me/.ssh/k\n"
+    const { calls } = await run({ alive: OURS, env, held: HELD })
+    expect(calls).toEqual(["end 4242", "spawn", "write 777", "kill", "clear"])
+  })
+
+  test("a restart where a forward changed ends the proven ssh and starts a new one", async () => {
+    const old = {
+      ...HELD,
+      argv: [...WANT.slice(0, -3), "-L", "127.0.0.1:19999:127.0.0.1:8000", ...WANT.slice(-1)],
+    }
+    const alive = {
+      4242: { command: old.argv.join(" "), started: old.started },
+      777: { command: "x", started: "now" },
+    }
+    const { calls } = await run({ alive, held: old })
+    expect(calls.slice(0, 3)).toEqual(["end 4242", "spawn", "write 777"])
+  })
+
+  test("a held ssh that is dead is not signalled, and a new one starts", async () => {
+    const { calls } = await run({ alive: { 777: { command: "x", started: "now" } }, held: HELD })
+    expect(calls.filter((call) => call.startsWith("end"))).toEqual([])
+    expect(calls).toContain("spawn")
+  })
+
+  test("a pid that now runs another start or another command is no longer the job's own, and is not signalled", async () => {
+    for (const other of [
+      { command: WANT.join(" "), started: "Wed Dec 23 01:00:00 2026" },
+      { command: "/usr/bin/ssh -N me@somewhere-else", started: HELD.started },
+    ]) {
+      const { calls } = await run({
+        alive: { 4242: other, 777: { command: "x", started: "now" } },
+        held: HELD,
+      })
+      expect(calls.filter((call) => call.startsWith("end"))).toEqual([])
+      expect(calls).toContain("spawn")
+    }
+  })
+
+  test("no record at all starts ssh and touches no process", async () => {
+    const { calls } = await run({ alive: OURS, held: null })
+    expect(calls.filter((call) => call.startsWith("end"))).toEqual([])
+    expect(calls.slice(0, 2)).toEqual(["spawn", "write 777"])
+  })
+
+  test("a stop the job leaves up keeps the ssh and its record", async () => {
+    const { calls } = await run({ alive: OURS, held: null, leave: true })
+    expect(calls).not.toContain("kill")
+    expect(calls).not.toContain("clear")
+  })
+
+  test("a stop meant to end the link kills ssh and clears its record", async () => {
+    const { calls } = await run({ alive: OURS, held: null, leave: false })
+    expect(calls).toContain("kill")
+    expect(calls.at(-1)).toBe("clear")
+  })
+
+  test("the link dying after a takeover ends the wait, and the next pass starts a new ssh", async () => {
+    const stop = new AbortController()
+    const calls: string[] = []
+    let alive = true
+    await keep({
+      data: mkdtempSync(join(tmpdir(), "model-tunnel-")),
+      envText: async () => ENV,
+      every: () => () => {},
+      home: "/home/me",
+      leave: async () => false,
+      link: {
+        ...noLink,
+        follow: () => {
+          calls.push("follow")
+          const exited = Promise.resolve().then(() => {
+            alive = false
+            return 255
+          })
+          return { exited, kill: () => {}, pid: 4242, stderr: Promise.resolve("") }
+        },
+        look: async (pid) =>
+          pid === 4242
+            ? alive
+              ? { command: WANT.join(" "), started: HELD.started }
+              : null
+            : { command: "x", started: "now" },
+        read: async () => HELD,
+      },
+      machine: () => "",
+      record: async () => {},
+      signal: stop.signal,
+      spawn: () => {
+        calls.push("spawn")
+        queueMicrotask(() => stop.abort())
+        return {
+          exited: new Promise<number>(() => {}),
+          kill: () => {},
+          pid: 777,
+          stderr: Promise.resolve(""),
+        }
+      },
+      ssh: "/usr/bin/ssh",
+      wait: async () => void calls.push("wait"),
+    })
+    expect(calls).toEqual(["follow", "wait", "spawn"])
+  })
+
+  test("a port held by an ssh nobody recorded is named, and no process is touched", async () => {
+    const stop = new AbortController()
+    const data = mkdtempSync(join(tmpdir(), "model-tunnel-"))
+    const ended: number[] = []
+    let tries = 0
+    await keep({
+      data,
+      envText: async () => ENV,
+      every: () => () => {},
+      home: "/home/me",
+      leave: async () => false,
+      link: { ...noLink, end: (pid) => void ended.push(pid) },
+      machine: () => "",
+      record: async () => {},
+      signal: stop.signal,
+      spawn: () => ({
+        exited: Promise.resolve(255),
+        kill: () => {},
+        pid: 777,
+        stderr: Promise.resolve("bind [127.0.0.1]:18001: Address already in use\n"),
+      }),
+      ssh: "/usr/bin/ssh",
+      wait: async () => void (++tries > 0 && stop.abort()),
+    })
+    const beat = await Bun.file(join(data, "ops", `${JOB}.json`)).json()
+    expect(beat.lastResult).toContain(
+      "port 18000 or 18001 is held by a process this job cannot prove its own",
+    )
+    expect(ended).toEqual([])
+  })
+})
+
+describe("leaves", () => {
+  const folder = (jobs: unknown) => {
+    const data = mkdtempSync(join(tmpdir(), "model-tunnel-"))
+    mkdirSync(join(data, "ops"))
+    if (jobs !== undefined) writeFileSync(join(data, "ops", "jobs.json"), JSON.stringify({ jobs }))
+    return data
+  }
+
+  test("a TERM leaves ssh up only while jobs.json has the job on", async () => {
+    expect(await leaves(folder([{ name: JOB }]), "SIGTERM")).toBe(true)
+    expect(await leaves(folder([{ disabled: true, name: JOB }]), "SIGTERM")).toBe(false)
+    expect(await leaves(folder([{ name: "ops-other" }]), "SIGTERM")).toBe(false)
+    expect(await leaves(folder(undefined), "SIGTERM")).toBe(false)
+  })
+
+  test("an interrupt, a hangup or no signal ends the link", async () => {
+    const data = folder([{ name: JOB }])
+    for (const signal of ["SIGINT", "SIGHUP", undefined])
+      expect(await leaves(data, signal)).toBe(false)
   })
 })
