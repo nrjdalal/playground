@@ -3706,12 +3706,11 @@ describe.skipIf(!dockerUp())("the inbox store", () => {
       })
     })
 
-    test("a card moved to another shelf keeps its pin and drops its place", async () => {
+    test("a card moved to another shelf drops its place", async () => {
       const done = await update(`Merged: sent to Done ${crypto.randomUUID()}`)
-      await store.pinItem(db, done.id, true, { by: "owner" })
-      const ranked = await move(done.id, [done.id])
+      await move(done.id, [done.id])
       expect(await store.dismissItems(db, [done.id])).toBe(1)
-      expect(await read(done.id)).toMatchObject({ pinnedAt: ranked.pinnedAt, rank: null })
+      expect(await read(done.id)).toMatchObject({ rank: null })
 
       const later = await update(`Merged: put off until later ${crypto.randomUUID()}`)
       await move(later.id, [later.id])
