@@ -33,7 +33,7 @@ A card that offers a new Claude start, or a resume, first runs that start with `
 A card that offers a change to a setting, trust included, names that setting's current state, measured by app-install's step 1, **Prove before you propose**; done when the card states each store's measured state beside the change it offers.
 Until you resolve it or the owner presses Dismiss, an update stays editable (below, Done), as an ask stays editable, answered or not, until it closes, so a card you will replace (a mock's first version) or a progress you carry takes `playground ask edit` before that.
 
-Beside its choices, every card offers the owner five verbs (asks.md's footer line): ✓ Seen, Later and Archive change only his view, so your item keeps waiting and nothing is typed to you; ✓✓ Done sends an update or an answered card to Done; and Dismiss sends any card to Done, typing you `set-aside` while it still waits, so you hold only its new step, and `dismiss`, drop it, once answered.
+Beside its choices, every card offers the owner its verbs (asks.md's footer line) and its band's pin: ✓ Seen, Later, Plan, Archive and Pin change only his view, as does a move of its place, so your item keeps waiting and nothing is typed to you; ✓✓ Done sends an update or an answered card to Done; and Dismiss sends any card to Done, typing you `set-aside` while it still waits, so you hold only its new step, and `dismiss`, drop it, once answered.
 On an update, Done types you `done`: edit the same card for more, which brings it back to his list unread and prints `reopened it`, so a thread keeps one card. Dismiss types you `dismiss`: post a new card for more, since `ask edit` refuses this one.
 
 ## Steps

@@ -16,6 +16,7 @@ import {
   readPreview,
   readPreviews,
 } from "@/lib/apps/previews"
+import { chatSchema, readChat } from "@/lib/apps/whatsapp"
 import { DISPATCHER } from "@/lib/dashboard/workers"
 import { attachmentDisposition } from "@/lib/download"
 import {
@@ -28,6 +29,7 @@ import {
 } from "@/lib/error"
 import { usageReport } from "@/lib/usage/report"
 import { authMiddleware, createRateLimiter, guardWrites, requireConsoleRole } from "@/middlewares"
+import { refuseAgentReadOffFixture } from "@/middlewares/agent"
 import { pluginsRouter } from "@/plugins/registry"
 
 // A drag writes the whole order; a run of quick drags stays well under this, which only stops a stuck client.
@@ -68,6 +70,9 @@ export async function servePreview(
 
 // A Pages tab's session: its name, as the roster and pages.jsonl give it.
 const previewsQuerySchema = z.object({ session: z.string().min(1).max(200).optional() })
+
+// The chat's lines after since, or every line without one, as the WhatsApp app's poll asks today.
+const chatQuerySchema = z.object({ since: z.iso.datetime({ offset: true }).optional() })
 
 // Apps are tools on the dashboard beside the workers, on the dashboard's own owner rung, since they read the same transcripts. Each shows what a skill produced. Two write: the Plan board's order, which steers what the planner builds first, and a kept page's delete from the Pages tab; so before anything else each must come from the dashboard's own page on this machine.
 export const appsRouter = new Hono<{ Variables: Session }>()
@@ -228,5 +233,32 @@ export const appsRouter = new Hono<{ Variables: Session }>()
       },
     }),
     async (c) => c.json({ data: await usageReport() }),
+  )
+  .get(
+    "/whatsapp/chat",
+    describeRoute({
+      tags: ["Apps"],
+      description:
+        "The chat between ops-wa and the owner's number, as ops-wa's chat record holds it: each message and update after since, oldest first, a file by its kind, name and size alone. A fixture stack reads its fixture's made-up chat, and any other stack an empty one. The owner's own browser alone reads it: the agent sign-in reads it on a fixture stack alone, and nothing is cached.",
+      responses: {
+        200: {
+          description: "OK",
+          content: { "application/json": { schema: resolver(z.object({ data: chatSchema })) } },
+        },
+        ...validationErrorResponses,
+        ...authErrorResponses,
+        ...forbiddenErrorResponses,
+      },
+    }),
+    refuseAgentReadOffFixture,
+    sValidator("query", chatQuerySchema, (result) => {
+      if (!result.success) {
+        throw new ApiError(400, "VALIDATION_ERROR", "Invalid input", { issues: result.error })
+      }
+    }),
+    async (c) => {
+      c.header("cache-control", "no-store")
+      return c.json({ data: await readChat(c.req.valid("query").since) })
+    },
   )
   .route("/", pluginsRouter)

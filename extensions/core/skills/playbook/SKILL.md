@@ -44,6 +44,7 @@ How the Dashboard shows each role, how a session is named and when a dev stack r
 - The Builder and Ops send merges, staffing and plan updates to the Planner directly.
   A worker puts its PR number and ETA on its own roster row (`roster.ts set <name> pr=<url> eta=<iso>`), and the Planner and the dispatcher read it there on their own beat.
   Send a message only when it carries news: a result, a status, a blocker, a question or a decision.
+  A manager sends at once news its reader acts on now or a change to one of the owner's own asks, and holds the rest for one message an hour.
   The Builder and Ops send the dispatcher only what the owner must see or decide: the status of the owner's own asks, any org work, a blocker or slip on something the owner waits for, a decision only the owner can make, and a finding for the playbook.
   While a card on a PR's merge is open, its lead has Ops list the PR in the held list, and lifts it once the owner's answer arrives, since a draft or ready PR at its gates merges on its own and races his reply.
 - Orders reach you from that one place (a checker also from its worker's lead, below), or from the owner typing in your own pane, which outranks it: do what he says, then send his words verbatim up the chain.

@@ -301,6 +301,32 @@ describe("close and read of a peer worker go to the peer's spawn.sh, by the hand
     expect(existsSync(peerHandle(r.home))).toBe(false)
   })
 
+  test.each([["with its pane"], ["whose pane the peer already closed"]])(
+    "a parked peer worker %s keeps its row parked",
+    async (pane) => {
+      const r = await spawn(
+        ["close", NAME],
+        [],
+        {
+          ...farPath,
+          ROSTER_JSON: JSON.stringify({
+            agents: [{ hold: "#12", kind: "worker", name: NAME, status: "parked", task: "t" }],
+          }),
+        },
+        undefined,
+        undefined,
+        (home) => {
+          started(home)
+          if (pane !== "with its pane")
+            writeFileSync(join(home, "herdr.panes"), JSON.stringify({ result: { panes: [] } }))
+        },
+      )
+      expect(r.code).toBe(0)
+      expect(existsSync(peerHandle(r.home))).toBe(false)
+      expect(r.rosterLog ?? []).toEqual([])
+    },
+  )
+
   test("a close ssh cannot carry is refused, and this machine's row stays as it is", async () => {
     const r = await spawn(
       ["close", NAME],

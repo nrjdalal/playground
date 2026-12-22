@@ -6,16 +6,16 @@ import { parseArgs } from "node:util"
 import { MODEL_NAME } from "../local-model/model"
 import { thisMachine } from "../local-model/state"
 import type { Ran } from "./gate"
-import { giveBack, resourcesOf, takeAll } from "./lease"
+import { giveBack, holding, resourcesOf, servedOf, servedReason } from "./lease"
 import { modelEval, SUITES, type Suite } from "./run"
 import { parseServe, serve as runServe, type ServeConfig } from "./serve"
 import { loadConfig, parsePins } from "./versions"
 
 // bun run model-eval <endpoint> --as <name> [--suite speed,tools] [--config v<N>] [--set <suite>@v<N>]: run on the box the config names, against its own loopback endpoint.
-// bun run model-eval serve <name> --repo <repo> --revision <rev> [--image <@sha256>] [--port <n>] [--need-gib <n>] [--config v<N>] [-- <vllm flags>]: start the container named model-eval-<name> on 127.0.0.1 and wait for /v1/models.
-// bun run model-eval serve --stop <name>: remove model-eval-<name> by its name alone.
+// bun run model-eval serve <name> --repo <repo> --revision <rev> [--image <@sha256>] [--port <n>] [--need-gib <n>] [--for <n>m|<n>h] [--config v<N>] [-- <vllm flags>]: start the container named model-eval-<name> on 127.0.0.1 and wait for /v1/models.
+// bun run model-eval serve --stop <name>: remove model-eval-<name> by its name alone, and release its leases.
 const USAGE =
-  "usage: bun run model-eval <endpoint> --as <name> [--suite speed,tools] [--config v<N>] [--set <suite>@v<N>] | bun run model-eval serve <name> --repo <repo> --revision <rev> [--image <@sha256>] [--port <n>] [--need-gib <n>] [--config v<N>] [-- <vllm flags>] | bun run model-eval serve --stop <name>"
+  "usage: bun run model-eval <endpoint> --as <name> [--suite speed,tools] [--config v<N>] [--set <suite>@v<N>] | bun run model-eval serve <name> --repo <repo> --revision <rev> [--image <@sha256>] [--port <n>] [--need-gib <n>] [--for <n>m|<n>h] [--config v<N>] [-- <vllm flags>] | bun run model-eval serve --stop <name>"
 
 const fail = (line: string): never => {
   console.error(`model-eval: ${line}`)
@@ -40,6 +40,7 @@ const { positionals, values } = parseArgs({
   options: {
     as: { type: "string" },
     config: { type: "string" },
+    for: { type: "string" },
     image: { type: "string" },
     "need-gib": { type: "string" },
     port: { type: "string" },
@@ -67,6 +68,28 @@ if (positionals[0] === "serve") {
   if ("error" in parsed) {
     fail(parsed.error)
   } else {
+    // the container holds its own leases, under the holder an eval run of the same name would take
+    const machine = thisMachine()
+    const leases = {
+      holder: `model-eval:${parsed.options.name}`,
+      kept: servedOf(machine, String(parsed.options.port)),
+      minutes: parsed.options.minutes,
+      now: () => Date.now(),
+      reason: servedReason,
+      run,
+      via: process.env.MODEL_EVAL_LEASES_SSH,
+    }
+    // a start stopped before its container can exist holds the box for a window nothing runs, so its rows go back
+    const held = holding(leases)
+    let container = false
+    let signalled = false
+    const stop = async (code: number) => {
+      signalled = true
+      if (!container) await held.giveBack()
+      process.exit(code)
+    }
+    process.on("SIGINT", () => void stop(130))
+    process.on("SIGTERM", () => void stop(143))
     const result = await runServe(parsed.options, {
       box: {
         metrics: async () => null,
@@ -75,6 +98,17 @@ if (positionals[0] === "serve") {
       },
       fetch,
       hostname: hostname(),
+      leases: {
+        giveBack: (resources) => giveBack(leases, resources),
+        // a signal that came while the start ran stops it here, so a pull ending in that moment starts no container under rows already given back
+        keep: () => {
+          if (signalled) return false
+          container = true
+          return true
+        },
+        take: (resources) => held.take(resources),
+      },
+      machine,
       now: () => new Date(),
       say: (line) => console.log(`model-eval: ${line}`),
       sleep: (ms) => Bun.sleep(ms),
@@ -86,6 +120,7 @@ if (positionals[0] === "serve") {
 
 const [endpoint] = positionals
 if (!endpoint || positionals.length > 1 || !values.as) fail(USAGE)
+if (values.for) fail("--for is a serve flag, and an eval run's leases last 240 m")
 if (!MODEL_NAME.test(values.as!)) fail(`--as ${values.as} is not a model folder name`)
 if (!/^http:\/\/127\.0\.0\.1:\d+\/?$/.test(endpoint!))
   fail(`${endpoint} is not a loopback endpoint, http://127.0.0.1:<port>`)
@@ -94,17 +129,28 @@ const unknown = suites.filter((suite) => !SUITES.includes(suite))
 if (unknown.length) fail(`--suite ${unknown.join(",")} is not one of ${SUITES.join(", ")}`)
 
 const sha = await run(["git", "-C", import.meta.dir, "rev-parse", "HEAD"])
+const machine = thisMachine()
+const port = new URL(endpoint!).port
 const leases = {
   holder: `model-eval:${values.as}`,
+  kept: servedOf(machine, port),
   minutes: 240,
+  now: () => Date.now(),
+  reason: "a model-eval run",
   run,
   via: process.env.MODEL_EVAL_LEASES_SSH,
 }
-const clash = await takeAll(leases, resourcesOf(thisMachine(), new URL(endpoint!).port))
-if (clash) fail(`${clash}`)
-const stop = (code: number) => () => void giveBack(leases).finally(() => process.exit(code))
-process.on("SIGINT", stop(130))
-process.on("SIGTERM", stop(143))
+// the run takes the cpu always, and a container's gpu and model rows only when they end before this window
+const held = holding(leases)
+// a stop that lands while the takes run waits for them, so no row of the run stands past the process
+const stop = async (code: number) => {
+  await held.giveBack()
+  process.exit(code)
+}
+process.on("SIGINT", () => void stop(130))
+process.on("SIGTERM", () => void stop(143))
+const leasesHeld = await held.take(resourcesOf(machine, port))
+if (leasesHeld.clash) fail(`${leasesHeld.clash}`)
 let result: Awaited<ReturnType<typeof modelEval>>
 try {
   result = await modelEval(
@@ -142,7 +188,7 @@ try {
     },
   )
 } finally {
-  await giveBack(leases)
+  await held.giveBack()
 }
 console.log(`model-eval: ${result.line}`)
 process.exit(result.code)

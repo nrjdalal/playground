@@ -244,14 +244,14 @@ The 98% switch to GLM is retired by his decision on Inbox #i827: the account rot
 
 `--backend local` runs the session on this machine's local model (K) through Claude Code, on its loopback port 8000, under GLM's limits: a lead picks it for the small, bounded build tasks **glm** makes it the default for.
 `--server <port>` runs it on the peer's model instead, through `ops-model-tunnel`'s loopback port, 18000 or 18001 (`TUNNEL_PORTS` in `packages/scripts/src/spawn/local-cap.ts`, each of `PORTS` at 10000 more); spawn.sh refuses any other port before any read, and `--server` without `--backend local`.
-While an eval night holds the peer's model through an exclusive `model:<peer>:<port>` lease in the lease table (`bun run leases take`), a start on a tunnel port falls back to this machine's 8000 with one line naming the holder and its `until`,
+While an eval night or a started `model-eval serve` holds the peer's model through an exclusive `model:<peer>:<port>` lease in the lease table (`bun run leases take`), a start on a tunnel port falls back to this machine's 8000 with one line naming the holder and its `until`,
 and a tunnel session holds a shared lease on that server from its start to `spawn.sh close`,
 and a resume falls back the same way while keeping its pin for after the night ([scripts/README.md](../../../../scripts/README.md#spawnsh)).
 The `no-glm-heavy-path` hook fences it as a GLM session, its pin or its base URL on port 8000, or on a tunnel port before its pin lands, telling it, so the fenced paths, the load line and the org fence hold alike.
 spawn.sh refuses it where it refuses GLM (a reviewer or tester, an org's checkout, a brief naming a `glm-refused-sources` word) and also for every manager, the second dispatcher included, and a researcher, since Claude plans and researches; it refuses `--account`, `--model` and an `--ssh` probe beside it, since the model listens on this machine's loopback alone.
 Before the gate it GETs `/v1/models` on that port (`LOCAL_URL`, `http://127.0.0.1:8000` by default) with a 5 s timeout and refuses when the server is silent or lists no model named `local`, the name `serve.sh` gives each model (`LOCAL_SERVED`).
 Its gate (Capacity gate, gate 5) admits at most the `maxSessions` the model switch's state gives this machine's server, else 6, and only above the speed floors that server's speed reading holds; a tunnel port admits 2 (`TUNNEL_SESSION_CAP`), since the peer serves 4 requests at once beside its other checks, and each port counts only the sessions pinned on it,
-but port 8000 also counts the tunnel's sessions while an eval night's model lease holds the peer, since those resume there then;
+but port 8000 also counts the tunnel's sessions while an eval night's or a started `model-eval serve`'s model lease holds the peer, since those resume there then;
 M runs on the other machine, so no M swap holds a local start.
 The model's chat template reads no effort, so each `--effort` sets Claude Code's thinking instead: `low` turns it off (`CLAUDE_CODE_EXTRA_BODY='{"thinking":{"type":"disabled"}}'`), `medium` caps it at 8192 tokens (`MAX_THINKING_TOKENS=8192` with `CLAUDE_CODE_MODEL_CAPABILITIES=local=-adaptive_thinking`), and `high`, `xhigh` and `max` leave it uncapped.
 Off Anthropic's API Claude Code sends no `thinking` field at `MAX_THINKING_TOKENS=0` and adaptive thinking whatever the cap says, and the server thinks without a field, so low names `disabled` in the body itself; `bun packages/scripts/src/local-thinking-check.ts` prints what each level sends to a loopback stub.
@@ -279,7 +279,7 @@ Every start and resume records its runtime, herdr, in `~/.playground/runtimes/<n
 With no `--runtime`, every start and resume opens in herdr, from any terminal, and spawn.sh refuses a `--runtime` other than herdr and a column anchored on anything but a herdr pane id.
 After a herdr server's restart, which brings each pane back as a shell under its label, ops-herdr runs `spawn.sh restore` for that server (LIFECYCLE.md, Ops jobs), which resumes every session whose resume record in `~/.playground/resume` names it on that server (its `# server:` line, the factory's when it has none) and whose roster row is not done, ended, parked or paused,
 each row read again once its resume finds the session gone and just before its launch, so a session `spawn.sh close` ends while a run goes on stays down,
-each through `spawn.sh resume` and its gate with the `--account` its start was given, the `--model` it started with, an `--effort` other than high and, for a reviewer or tester, `--pr` with the PRs its roster row serves, else the `--pr` its record names,
+each through `spawn.sh resume` and its gate with the `--account` its start was given, the `--model` it started with (a reviewer or tester takes `models.checker`), an `--effort` other than high and, for a reviewer or tester, `--pr` with the PRs its roster row serves, else the `--pr` its record names,
 in the pane holding its label, printing one line a record: `restored <name>`, `skipped <name>: <reason>` (`live`, the roster row's down status, a record that does not read, an exec line that does not parse or that it does not run, or a probe's record carrying `--ssh` or `--remote-control`, which restore leaves down),
 `waiting <name>: <reason>` (a gate holding it over a reading that falls, or focus standing for another session) or `not restored <name>: <reason>` (any other refusal, a gate that cannot read its input or reads a bad setting included).
 The first dispatcher's record runs first, past every gate, so the owner's dispatcher is back before any other resume takes the gate's room, then every other manager's, so the managers are back before the workers, then the rest.
@@ -384,10 +384,10 @@ Both take a probe's own start, `spawn.sh probe <name> <reports-to> <brief>`, any
    Its reviewer and tester start on the peer and talk to it by SendMessage there.
    Done when its first report reaches your `playground alerts-wait` as an `[ops-peer] <at> <name>: <text>` line.
 4. Read and close it from here by name: `spawn.sh read <name>` and `spawn.sh close <name>` run the peer's own read or close over ssh by the handle the start kept in `peers/<name>` in the data folder,
-   so the pane goes by the label the peer's spawn.sh set, and close ends this machine's row and drops the handle once the peer's close passes or the peer finds no pane under the label, as when the session ended there first.
+   so the pane goes by the label the peer's spawn.sh set, and close ends this machine's row (a parked one stays parked) and drops the handle once the peer's close passes or the peer finds no pane under the label, as when the session ended there first.
    Its lead closes it that way once it reports its merge, since auto-end here reads none of its transcript or PRs.
    That is the **signal** rule across machines: a peer session stops by that handle or a pid you started, and `no-kill-by-name` refuses a kill by name, pattern or port inside an ssh call's remote line as it does here.
-   Done when this machine's row reads `ended`.
+   Done when this machine's row reads `ended`, or still `parked` for a parked one.
 5. Remove its worktree from here: `playground rm --worktree <path> --peer <machine>`, `<machine>` the peer's name in `PLAYGROUND_PEERS`, sends this machine's roster on `rm`'s one ssh to the peer,
    whose far end runs the hold check against that roster and the peer's own roster (its checkers' rows), git and processes, then moves the worktree into the peer's trash, where `playground rm --restore` run on the peer brings it back.
    Done when the peer's `git -C <main checkout> worktree list` no longer shows it.

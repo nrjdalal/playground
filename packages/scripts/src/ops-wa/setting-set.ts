@@ -4,10 +4,13 @@ import {
   checkSetting,
   GUARD_SETTING_KEYS,
   loginOf,
+  resetSetting,
   resolveKey,
   setSetting,
   settingFields,
   settingRows,
+  settingsFor,
+  settingValue,
   shownValue,
 } from "@packages/settings"
 
@@ -17,16 +20,24 @@ import { readOwn, writeOwn } from "./habits"
 import type { ownerSteps } from "./owner-run"
 import { seedAlert } from "./seed"
 
-// confirm.json, ops-wa's alone: the one setting a guarded key waits to apply on, until the owner's yes within CONFIRM_MS (ADR 0035); a session's proposal (ADR 0041) or step (ADR 0048) waits there too, its id the question's own
+// confirm.json, ops-wa's alone: the one setting a guarded key waits to apply on, until the owner's yes within CONFIRM_MS (ADR 0035); a session's proposal of a set (ADR 0041) or a reset (ADR 0049) or its step (ADR 0048) waits there too, its id the question's own
 export const confirmFile = (dir: string) => join(dir, "confirm.json")
 export const CONFIRM_MS = 10 * 60_000
 // a waiting step (ADR 0048) holds no key, so an ops-wa from before steps reads none waiting; name is how the owner reads it
 type Setting = { key: string; value: string }
+// a waiting reset holds no value, so an ops-wa from before resets settles none; reset is what its question said the key then reads
+type Reset = { key: string; reset: string }
 type Step = { name: string; on?: string; step: string }
 // lines: the ids of ops-wa's own lines about a proposal after its question, which a plain yes counts as the proposal's
-type Pending = { at: number; id: string; lines?: string[]; proposed?: true } & (Setting | Step)
+type Pending = { at: number; id: string; lines?: string[]; proposed?: true } & (
+  | Reset
+  | Setting
+  | Step
+)
 // confirm.json as read, any field of either kind or none
-type Kept = Partial<Setting & Step & { at: number; id: string; lines: string[]; proposed: true }>
+type Kept = Partial<
+  Reset & Setting & Step & { at: number; id: string; lines: string[]; proposed: true }
+>
 
 // sent.json, the sender's chain's: each new message ops-wa sent the owner, by its id and time, the last 50, so a plain answer to a proposal can tell whether the proposal's own messages are all he got since his previous typed one (ADR 0041); an edit, a delete, a reaction and a pin add no message, so none is kept
 export const sentFile = (dir: string) => join(dir, "sent.json")
@@ -65,11 +76,22 @@ export const holds = (words: string[], value: string, key: Buffer) => {
 }
 
 const quoted = (text: string) => `'${text.replace(/'/g, `'\\''`)}'`
-// A value as the owner reads it: a string as it stands, masked to its last 4 where the setting is masked, anything else as JSON.
+// A value as the owner reads it: a string as it stands, masked to its last 4 where the setting is masked, anything else, the empty string too, as JSON.
 const shown = (key: string, value: unknown) => {
   const seen = shownValue(key, value) ?? null
-  return typeof seen === "string" ? seen : JSON.stringify(seen)
+  return typeof seen === "string" && seen ? seen : JSON.stringify(seen)
 }
+const masked = (name: string) => settingFields().some((row) => row.key === name && row.field.masked)
+
+// The login's own row of a key, under any of its names.
+const ownRow = (data: string, name: string) =>
+  settingRows(data).find(
+    (row) => row.scope === loginOf(data) && (resolveKey(row.key) ?? row.key) === name,
+  )
+
+// The line that undoes an owner's set or reset: a guarded key's asks ops-wa again, so a session can run it as printed; a masked key takes no proposal and any other key needs none, so theirs writes with its reason.
+const undoOf = (name: string, old: { value: unknown } | undefined, why: string) =>
+  `playground settings ${old ? `set ${name} ${quoted(JSON.stringify(old.value))}` : `reset ${name}`} ${guarded(name) && !masked(name) ? "--propose" : `--reason ${quoted(why)}`}`
 
 // Sets a key at the login's scope as the owner's act, as the Inbox's Approve writes it, and gives the undo: the old value's set, or a reset when the scope held none; id is the owner's message that held the value, or, for a proposal, the question his yes answered.
 export function applyOwnerSetting(
@@ -81,9 +103,7 @@ export function applyOwnerSetting(
 ) {
   const scope = loginOf(data)
   const name = resolveKey(key) ?? key
-  const old = settingRows(data).find(
-    (row) => row.scope === scope && (resolveKey(row.key) ?? row.key) === name,
-  )
+  const old = ownRow(data, name)
   const reason = proposed
     ? `the owner's WhatsApp yes to the question ${id} confirmed it`
     : `the owner's WhatsApp message ${id} asked for it`
@@ -94,13 +114,55 @@ export function applyOwnerSetting(
   )
   if (!set.ok) throw new Error(set.message)
   if (set.key === "wa.alert" && set.value) seedAlert(data, String(set.value), Date.now())
-  const why = `--reason ${quoted(`undo of the owner's WhatsApp ${proposed ? "yes to the question" : "message"} ${id}`)}`
-  const undo = old
-    ? `playground settings set ${set.key} ${quoted(JSON.stringify(old.value))} ${why}`
-    : `playground settings reset ${set.key} ${why}`
   return {
     log: `ops-wa: ${set.key} set ${proposed ? "on the owner's yes to the question" : "from the owner's message"} ${id}; it was ${old ? shown(set.key, old.value) : "unset"}`,
-    undo,
+    undo: undoOf(
+      set.key,
+      old,
+      `undo of the owner's WhatsApp ${proposed ? "yes to the question" : "message"} ${id}`,
+    ),
+  }
+}
+
+// A reset of a key at the login's scope (ADR 0049): what the key then reads, which the question names, and the reset itself on the owner's yes, refused when the key would by then read anything else.
+export const ownerResets = (data: string) => {
+  const reads = (name: string) => {
+    if (!resolveKey(name)) throw new Error(`no setting ${name}, so it has no default to go back to`)
+    if (!ownRow(data, name))
+      throw new Error(`${name} has no value at your login's scope, so there is nothing to reset`)
+    const login = loginOf(data)
+    const rest = settingRows(data).filter(
+      (row) => row.scope !== login || resolveKey(row.key) !== name,
+    )
+    const [afterReset, schemaDefault] = [rest, []].map((rows) =>
+      shown(name, settingValue(settingsFor(rows, login), name)?.value),
+    )
+    return afterReset === schemaDefault
+      ? `its default, ${afterReset}`
+      : `${afterReset}, which another scope sets`
+  }
+  return {
+    apply: (name: string, asked: string, id: string) => {
+      const now = reads(name)
+      if (now !== asked) throw new Error(`it would now go to ${now}, so ask again`)
+      const old = ownRow(data, name)
+      const reset = resetSetting(
+        data,
+        { key: name, scope: loginOf(data) },
+        {
+          actor: "ops-wa",
+          author: "owner",
+          inboxRef: null,
+          reason: `the owner's WhatsApp yes to the question ${id} confirmed it`,
+        },
+      )
+      if (!reset.ok) throw new Error(reset.message)
+      return {
+        log: `ops-wa: ${name} reset on the owner's yes to the question ${id}; it was ${shown(name, old?.value)}`,
+        undo: undoOf(name, old, `undo of the owner's WhatsApp yes to the question ${id}`),
+      }
+    },
+    reads,
   }
 }
 
@@ -117,6 +179,7 @@ export type SettingSetIo = {
   now: () => number
   // one line to the owner's WhatsApp, the id of the message it sent back
   question: (line: string) => Promise<string | undefined>
+  resets: ReturnType<typeof ownerResets>
   // owner-run's steps, which an io that takes settings alone leaves out
   steps?: ReturnType<typeof ownerSteps>
   // one line to the owner's WhatsApp
@@ -124,13 +187,18 @@ export type SettingSetIo = {
   tell: (line: string) => Promise<readonly string[] | void>
 }
 
-async function applied(io: SettingSetIo, key: string, value: string, id: string, proposed = false) {
-  const { log, undo } = io.apply(key, value, id, proposed)
+async function applied(io: SettingSetIo, what: Reset | Setting, id: string, proposed = false) {
+  const { key } = what
+  const reset = "reset" in what
+  const did = `${reset ? "reset" : "set"} ${key}`
+  const { log, undo } = reset
+    ? io.resets.apply(key, what.reset, id)
+    : io.apply(key, what.value, id, proposed)
   io.log(log)
   await io
-    .tell(`set ${key} ${proposed ? "on your yes" : "from your message"}. to undo: ${undo}`)
+    .tell(`${did} ${proposed ? "on your yes" : "from your message"}. to undo: ${undo}`)
     .catch((error: Error) => io.log(`ops-wa: the set line: ${error.message}`))
-  return `set ${key} from the owner's message ${id}; to undo: ${undo}`
+  return `${did} ${proposed ? "on the owner's yes to the question" : "from the owner's message"} ${id}; to undo: ${undo}`
 }
 
 // The confirm that waits now, or undefined once it is settled or its 10 minutes have passed.
@@ -165,7 +233,7 @@ async function askFromMessage(io: SettingSetIo, id: string, key: string, value: 
   if (!secret) throw new Error("ops-wa has no word key, so no message can be matched")
   if (!holds(hit.words, value, secret))
     throw new Error(`the owner's message ${id} does not hold the value`)
-  if (!guarded(key)) return applied(io, key, value, id)
+  if (!guarded(key)) return applied(io, { key, value }, id)
   const earlier = await waiting(io)
   // a session's proposal holds until the owner settles it, so the owner's own ask never replaces the question his yes may be on its way to
   if (earlier?.proposed) throw new Error(stillWaits(earlier))
@@ -175,21 +243,30 @@ async function askFromMessage(io: SettingSetIo, id: string, key: string, value: 
   return `${key} is a key a guard reads: asked the owner on WhatsApp to confirm, and it applies on their yes within ${CONFIRM_MS / 60_000} minutes`
 }
 
-// settings set --propose: a session's value for a guarded key, which ops-wa puts to the owner as its confirm question and applies on his yes alone, with the question's id as its reason (ADR 0041). A masked key's question would show its last 4 alone, so his yes could not vouch for the rest, and it goes to an Inbox secret ask instead.
-export const settingPropose = (io: SettingSetIo, key: string, value: string) =>
+// settings set --propose: a session's value for a guarded key, which ops-wa puts to the owner as its confirm question and applies on his yes alone, with the question's id as its reason (ADR 0041). A masked key's question would show its last 4 alone, so his yes could not vouch for the rest, and it goes to an Inbox secret ask instead. With no value it is settings reset --propose, under the same refusals (ADR 0049).
+export const settingPropose = (io: SettingSetIo, key: string, value?: string) =>
   serial(() => propose(io, key, value))
 
-async function propose(io: SettingSetIo, key: string, value: string) {
+async function propose(io: SettingSetIo, key: string, value?: string) {
   const name = resolveKey(key) ?? key
+  const reset = value === undefined
   refuseChannelKey(name)
-  if (settingFields().find((row) => row.key === name)?.field.masked)
+  if (masked(name))
     throw new Error(
-      `${name} is masked, so the owner's question would show its last 4 alone and his yes could not vouch for the rest: ask for it with an Inbox secret ask`,
+      reset
+        ? `${name} is masked, so no proposal changes it: post an Inbox guard decision with no value, which resets it`
+        : `${name} is masked, so the owner's question would show its last 4 alone and his yes could not vouch for the rest: ask for it with an Inbox secret ask`,
     )
   if (!guarded(key))
     throw new Error(
-      `${name} is no key a guard reads, so no yes is needed: set it with playground settings set ${name} <value> --reason <why>`,
+      `${name} is no key a guard reads, so no yes is needed: ${reset ? `reset it with playground settings reset ${name}` : `set it with playground settings set ${name} <value>`} --reason <why>`,
     )
+  const asked = `asked the owner on WhatsApp to confirm ${name}; it applies on their yes ${CLEARS}`
+  if (reset) {
+    const reads = io.resets.reads(name)
+    await askOwner(io, `reset ${name} to ${reads}? Reply yes or no`, { key: name, reset: reads })
+    return asked
+  }
   // a key the schema knows is checked now, so the owner is never asked about a value the set would refuse, and is shown the value as it would be stored; an org's jobs.<name> row is checked by the set itself
   let stored = valueOf(value)
   if (resolveKey(key)) {
@@ -198,13 +275,13 @@ async function propose(io: SettingSetIo, key: string, value: string) {
     stored = checked.value
   }
   await askOwner(io, `set ${name} to ${shown(name, stored)}? Reply yes or no`, { key: name, value })
-  return `asked the owner on WhatsApp to confirm ${name}; it applies on their yes ${CLEARS}`
+  return asked
 }
 
 const CLEARS = `within ${CONFIRM_MS / 60_000} minutes, and a no, any other typed message from the owner, or ${CONFIRM_MS / 60_000} minutes passing clears it`
 
 // A session's question to the owner, sent only while no other confirm waits, and kept as the one that waits.
-async function askOwner(io: SettingSetIo, question: string, what: Setting | Step) {
+async function askOwner(io: SettingSetIo, question: string, what: Reset | Setting | Step) {
   const open = await waiting(io)
   if (open) throw new Error(stillWaits(open))
   const id = await io.question(question)
@@ -257,7 +334,7 @@ async function onlyQuestion(io: SettingSetIo, own: string[], since: number) {
   )
 }
 
-// The owner's next message after the question settles it: a yes within 10 minutes applies the waiting setting, and anything else, or a yes after 10 minutes, drops it; it is cleared before a step runs, so no second yes and no restart runs it twice; true when the message was a yes or a no, which goes no further, and false for any other, which goes on as before.
+// The owner's next message after the question settles it: a yes within 10 minutes applies the waiting set or reset, and anything else, or a yes after 10 minutes, drops it; it is cleared before a step runs, so no second yes and no restart runs it twice; true when the message was a yes or a no, which goes no further, and false for any other, which goes on as before.
 // A proposal's yes or no settles it only when it quotes the question or a line about it, or quotes nothing while its question and lines are all he got since his previous typed message; any other yes or no settles nothing, leaves it waiting and goes on to the dispatcher (ADR 0041).
 export const confirm = (
   io: SettingSetIo,
@@ -271,7 +348,7 @@ export const ownerSettings = (io: SettingSetIo) => ({
   confirm: (text: string, reaction?: string, answered?: Answered) =>
     confirm(io, text, reaction, answered),
   ownerRun: (step: string, on?: string) => ownerRun(io, step, on),
-  propose: (key: string, value: string) => settingPropose(io, key, value),
+  propose: (key: string, value?: string) => settingPropose(io, key, value),
   set: (id: string, key: string, value: string) => settingSet(io, id, key, value),
 })
 
@@ -282,15 +359,23 @@ async function settle(
   answered: Answered,
 ): Promise<boolean> {
   const pending = await readOwn<Kept>(confirmFile(io.dir), {})
-  const { id, key, name, on, step, value } = pending
+  const { id, key, name, on, reset, step, value } = pending
   const run = step && name ? { name, on, step } : undefined
-  const set = key && value !== undefined ? { key, value } : undefined
-  if (!id || (!run && !set)) return false
+  const change =
+    key && value !== undefined
+      ? { key, value }
+      : key && reset !== undefined
+        ? { key, reset }
+        : undefined
+  const verb = reset === undefined ? "set" : "reset"
+  if (!id || (!run && !change)) return false
   // a reaction is no typed yes, so the question still waits, and an emoji, a 👍 meant as yes included, gets one line saying so; a proposal keeps that line's ids as its own, so it is no other message to a plain yes
   if (reaction !== undefined) {
     if (reaction && io.now() - (pending.at ?? 0) < CONFIRM_MS) {
       const ids = await io
-        .tell(run ? `not run: reply yes to run ${name}` : `not set: reply yes to set ${key}`)
+        .tell(
+          run ? `not run: reply yes to run ${name}` : `not ${verb}: reply yes to ${verb} ${key}`,
+        )
         .catch((error: Error) => void io.log(`ops-wa: the reaction line: ${error.message}`))
       if (pending.proposed && ids?.length)
         await writeOwn(confirmFile(io.dir), {
@@ -321,11 +406,11 @@ async function settle(
     void runStep(io, id, run).catch((error: Error) =>
       io.log(`ops-wa: the result of ${name}: ${error.message}`),
     )
-  if (set)
-    await applied(io, set.key, set.value, id, pending.proposed).catch((error: Error) =>
+  if (change)
+    await applied(io, change, id, pending.proposed).catch((error: Error) =>
       io
-        .tell(`did not set ${key}: ${error.message}`)
-        .catch(() => io.log(`ops-wa: ${key} was not set: ${error.message}`)),
+        .tell(`did not ${verb} ${key}: ${error.message}`)
+        .catch(() => io.log(`ops-wa: ${key} was not ${verb}: ${error.message}`)),
     )
   return true
 }
