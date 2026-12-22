@@ -60,6 +60,36 @@ describe("homeOf while a restore runs", () => {
   })
 })
 
+describe("the home on the tunnel's address", () => {
+  const at = { boardRead: true, checksFailed: false, far: true, live: "Live" } as const
+
+  test("says the dispatcher is not running with no check read, after the board, the feed and a restore", () => {
+    expect(homeOf({ ...at, view: "frame" })).toBe("far")
+    expect(homeOf({ ...at, boardRead: false, view: "frame" })).toBe("frame")
+    expect(homeOf({ ...at, live: "Reconnecting", view: "frame" })).toBe("reconnecting")
+    expect(homeOf({ ...at, restoring: true, view: "frame" })).toBe("restoring")
+  })
+
+  test("says where to start it, naming no kind of machine", () => {
+    expect(noChat("Live", "Boss", false, true)).toEqual({
+      title: "Boss is not running",
+      why: "Start it on the Dashboard's own machine. Boss's chat opens here once it is running.",
+    })
+  })
+
+  test("never asks for the checks, which the API refuses there", async () => {
+    const view = await Bun.file(
+      new URL(
+        "../../../../../../web/next/src/components/dashboard/dashboard-view.tsx",
+        import.meta.url,
+      ),
+    ).text()
+    expect(view).toContain(
+      "enabled: allowed && !selected && !config.tunnel,\n    queryFn: readChecks,",
+    )
+  })
+})
+
 describe("noChat", () => {
   test("while a restore runs it says the factory is coming back, never that the dispatcher is not running", () => {
     const copy = noChat("Live", "Boss", true)
