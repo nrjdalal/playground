@@ -778,3 +778,41 @@ describe("code-review-loop's last 5/5 runs its bun install through run-slot (#30
     expect(last).not.toContain("Then `bun install")
   })
 })
+
+// #4161: the base is read in a call of its own before the verdict says a word about it
+describe("code-review-loop's step 7 reads the base in a call apart from the post (#4161)", () => {
+  test("step 7 fetches the base and compares the head to it before the verdict is written, and posts in a call apart", async () => {
+    const step = (await skill()).match(/^7\. \*\*Post\*\*.*$/m)?.[0] ?? ""
+    const [steps, done] = step.split("**Done when**")
+    expect(steps).toContain(
+      "Fetch the base and compare the head to it in a call of its own, `git -C <clone> fetch origin <base> && git -C <clone> rev-list --count <head>..FETCH_HEAD`, and write the verdict's words about the base from what that call printed, since the base can move after your last read.",
+    )
+    expect(steps).toContain(
+      "The post is a later call, behind `${CLAUDE_SKILL_DIR}/scripts/state.ts fresh <repo> <n> <read-at> <digest>`,",
+    )
+    expect(done ?? "").toContain("the head compared to the fetched base in a call before the post,")
+    expect(await page()).toContain(
+      "The base is fetched and compared to the head in a call of its own, before the post, and the verdict's words about the base come from what it printed.",
+    )
+  })
+})
+
+// #4171: a round answered with no push reaches its reviewer by a message, and the next round opens at the same head
+describe("a round answered with no push reaches its reviewer (#4171)", () => {
+  test("step 8 opens the next round at the same head on the worker's message, and SESSIONS.md asks for it", async () => {
+    const step = (await skill()).match(/^8\. \*\*Report and wait\.\*\*.*$/m)?.[0] ?? ""
+    expect(step).toContain(
+      "a message from your worker asking for a score at the same head, its answer to a round it pushed nothing for, starts the next round at that head the same way, while the waiter keeps running.",
+    )
+    const sessions = await Bun.file(
+      join(root, "extensions/core/skills/playbook/SESSIONS.md"),
+    ).text()
+    const fix = sessions.split("## Fix pushes and nits")[1]?.split("\n## ")[0] ?? ""
+    expect(fix).toContain(
+      "Answer a round you push nothing for, a body-only fix included, with one `SendMessage` asking your reviewer for a score at the same head, since its waiter wakes on a push or a close alone and it holds the verdict until you do",
+    )
+    expect(await page()).toContain(
+      "or the worker's message asking for a score at the same head reaches the reviewer, and the next round starts either way",
+    )
+  })
+})
