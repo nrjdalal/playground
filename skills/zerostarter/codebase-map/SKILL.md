@@ -24,7 +24,7 @@ packages/scripts/     # build-only bun tooling (auth-schema, data-table-metrics,
 tests/                # the whole suite, mirroring each subject's path
 ```
 
-Read `AGENTS.md` first for the rules (the dashboard app's are in `.agents/dashboard/<topic>.md`: AGENTS.md holds each ALWAYS rule in one line and a pointer naming when to read its file); `curl --cacert <pdir>/ca.pem "$(playground hosts <worktree> web)/llms-full.txt"`, with `<pdir>` the path the `dev` skill's Start prints and `<worktree>` the stack's absolute path, dumps the whole codebase as one context file.
+Read `AGENTS.md` first for the rules (the dashboard app's are in `.agents/dashboard/<topic>.md`: `.claude/rules/dashboard.md` holds each ALWAYS rule in one line and a pointer naming when to read its file); `curl --cacert <pdir>/ca.pem "$(playground hosts <worktree> web)/llms-full.txt"`, with `<pdir>` the path the `dev` skill's Start prints and `<worktree>` the stack's absolute path, dumps the whole codebase as one context file.
 
 ## Trace a feature across the stack
 

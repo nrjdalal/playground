@@ -1093,6 +1093,7 @@ test("the pre-commit rule test runs when the rules change, and a broken pin refu
   const topics = [...new Bun.Glob(".agents/dashboard/*.md").scanSync({ cwd: ROOT, dot: true })]
   const files = [
     ".agents/shipping.md",
+    ".claude/rules/dashboard.md",
     ".claude/settings.json",
     "AGENTS.md",
     "tests/AGENTS.test.ts",
