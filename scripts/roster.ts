@@ -25,7 +25,7 @@ import STATUSES from "./roster-statuses.json"
 
 export const USAGE = `Usage:
   roster.ts set <name> key=value [key=value ...]    (creates the agent if missing, its role from kind= or its name; a new one needs task= and a kind; status=parked needs hold=, and a hold=<ref> needs the row parked)
-  roster.ts report <name> <text> [key=value ...]    (sets lastReport, stamps lastReportAt; a new one needs task=)
+  roster.ts report <name> <text> [key=value ...]    (sets lastReport, stamps lastReportAt; a new one needs task= and a kind)
   roster.ts assign <name> <title> <task> [k=v ...]  (new task, or a checker's next PR with worker= pr=, or the extension item it scores with worker= item=, either joining its prs list; clears pr/item/branch/repo/owner/lastReport)
   roster.ts backlog <text>
   roster.ts backlog-done <index> <issue>            (marks the 0-based entry filed: "[#<issue>] <text>")
@@ -192,11 +192,16 @@ function agent(roster: Roster, name: string, pairs: [string, string][], task?: s
   }
   const given = pairs.find(([k]) => k === "kind")?.[1]
   const kind = kindOf(name, given)
-  if (kind === null && slotOfName(name) === null)
+  if (kind === null && slotOfName(name) === null) {
+    const fix =
+      kindOfName(`${name}-worker`) === null
+        ? "give kind=<kind> for a job under a name of its own"
+        : `name it ${name}-worker, or give kind=<kind> for a job under a name of its own`
     throw new Refusal(
-      `roster.ts: ${name} is not on the roster yet, and its name gives it no kind: name it ${name}-worker, or give kind=<kind> for a job under a name of its own`,
+      `roster.ts: ${name} is not on the roster yet, and its name gives it no kind: ${fix}`,
       1,
     )
+  }
   const role = kind ? ROSTER_ROLE_OF_KIND[kind] : "manager"
   const fresh: Agent = { name, role, status: "starting", task: "", title: "" }
   if (kind) fresh.kind = kind
