@@ -79,7 +79,7 @@
   },
   "scripts": {
     "build": "tsdown",
-    "check-types": "tsc --noEmit"
+    "check-types": "bun check"
   },
   "dependencies": {
     "zod": "catalog:"

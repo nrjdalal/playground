@@ -36,7 +36,7 @@ packages/db/src/schema  →  api/hono/src/routers  →  api/hono/src/local.ts (A
 
 To add a field end to end: edit and migrate the schema, then select and return it in the router. Every `apiClient` call site is retyped automatically, and the compiler becomes your worklist of what still must change.
 
-A `packages/scripts` file that needs an api type spells the type out locally, and a test that imports the api file relatively pins that copy to the real schema, since a type-only import of an api file that imports `@packages/db` still pulls the file into `@packages/scripts`' tsc, which fails with TS2307.
+A `packages/scripts` file that needs an api type spells the type out locally, and a test that imports the api file relatively pins that copy to the real schema, since a type-only import of an api file that imports `@packages/db` still pulls the file into `@packages/scripts`' `bun check`, which fails with TS2307.
 
 ## Entry points (read these first)
 
