@@ -15951,7 +15951,8 @@ var SCORE_AS_OTHER = `playground ext score on a line that clears or sets ${IDENT
 var AWKS = new Set(["awk", "gawk", "mawk", "nawk"]);
 var EVALUATES2 = new Set(["-e", "-ep", "--eval", "-p", "-pe", "--print"]);
 var NODE_PARSERS = [Function, Object.getPrototypeOf(async () => {}).constructor].map((parser) => (code) => parser(code));
-var ARGUMENT = `(?!\\s*\\.\\.\\.)(?:[^(),"'\`]|"[^"]*"|'[^']*'|\\((?:[^()"'\`]|"[^"]*"|'[^']*')*\\))*`;
+var PLAIN3 = `"[\\w\\s./@:*-]*"|'[\\w\\s./@:*-]*'`;
+var ARGUMENT = `(?!\\s*\\.\\.\\.)(?:[\\w\\s$.+?[\\]]|${PLAIN3}|\\((?:[\\w\\s$.+?,[\\]]|${PLAIN3})*\\))*`;
 var FS_READS = "existsSync|lstatSync|readdirSync|realpathSync|statSync";
 var PATHS = `["'](?:node:)?(?:os|path)["']`;
 var PATH_READS = "basename|dirname|extname|homedir|join|relative|resolve|sep|tmpdir";
@@ -15967,7 +15968,15 @@ var READS2 = new RegExp(`(?<![\\w$])(?:${[
   "process\\.(?:argv|cwd|env|exit|platform|stdout\\.write)",
   "Array|Boolean|Date|Infinity|JSON|Map|Math|NaN|Number|Promise|Set|String|isNaN|parseFloat|parseInt|test|toString|undefined"
 ].join("|")})(?![\\w$])`, "g");
-var GIVEN = new Set([...builtinModules, "arguments", "import", "readFileSync", "require", "this"]);
+var GIVEN = new Set([
+  ...builtinModules,
+  "arguments",
+  "export",
+  "import",
+  "readFileSync",
+  "require",
+  "this"
+]);
 var SEDS = new Set(["gsed", "sed"]);
 var SED_DELIMITERS = ["/", "\\|", "#", ",", ":", "@", "%"];
 var sedBracket = (d) => String.raw`\[\^?\]?[^\]${d}[\n]*\]`;
@@ -19529,7 +19538,7 @@ var HOOKED = new Set(["commit", "merge", "pull", "push"]);
 var WITHOUT = "Run the same git call without the variable, so git runs its hooks.";
 var MODE = "a mode that exports every variable the line sets";
 var without = (skip) => skip === MODE ? "Run the same git call without the variable, and without turning that mode on, so git runs its hooks." : WITHOUT;
-var PLAIN3 = "it is not a plain git commit, and the hook reads the branch and origin before the line runs, so anything else on it could move either first; run it as a plain git commit";
+var PLAIN4 = "it is not a plain git commit, and the hook reads the branch and origin before the line runs, so anything else on it could move either first; run it as a plain git commit";
 var plainGit = (words) => {
   if (words[0]?.value !== "git")
     return false;
@@ -19540,7 +19549,7 @@ var plainGit = (words) => {
 async function excepted(args, env, ctx) {
   const alone = ctx.only && (ctx.cmd === ctx.only || ctx.cmd?.bareOf === ctx.only);
   if (!ctx.git || !alone || !plainGit(ctx.cmd?.words ?? []) || !plainLine(ctx.line) || ctx.local?.size || env.vars.size)
-    return PLAIN3;
+    return PLAIN4;
   const { cwd } = gitCall(args, env, ctx.local);
   const sure = env.cwdSure !== undefined && !env.cwdAnywhere && !env.cwdUnread && !env.cwdMaybe?.length && !env.process.GIT_DIR && !env.process.GIT_WORK_TREE;
   return exceptionProblem(sure ? cwd : undefined, env.process, ctx.now, ctx.read, ctx.budget);

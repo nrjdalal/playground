@@ -83,6 +83,22 @@ export const groups: Group[] = [
         `bun -e 'console.log(["a"].filter((l) => /^h.*/.test(l)).join()); require("fs").readFileSync("/no-such-folder/x", { flag: "r" })'`,
       ],
       [
+        "a tested regex in a script that hands a read its options past an escaped quote",
+        `bun -e 'console.log(["a"].filter((l) => /^h.*/.test(l)).join()); require("fs").readFileSync("/no-such-folder/x" + "\\"", { flag: "r" }); String("\\"")'`,
+      ],
+      [
+        "a tested regex in a script piped into a program that acts on what it reads",
+        `bun -e 'console.log(["a"].filter((l) => /^h.*/.test(l)).join())' | git apply --check`,
+      ],
+      [
+        "a tested regex in a script piped into a function named as a reader",
+        `cat() { git apply --check; }; bun -e 'console.log(["a"].filter((l) => /^h.*/.test(l)).join())' | cat`,
+      ],
+      [
+        "a tested regex in a script printed to a file the same call runs",
+        `bun -e 'console.log(["a"].filter((l) => /^h.*/.test(l)).join())' > /no-such-folder/a; sh /no-such-folder/a`,
+      ],
+      [
         "a tested regex in a script that hands a read a spread",
         `bun -e 'console.log(["a"].filter((l) => /^h.*/.test(l)).join()); const a = ["/no-such-folder/x"]; require("fs").readFileSync(...a)'`,
       ],

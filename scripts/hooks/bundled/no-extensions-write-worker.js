@@ -12006,7 +12006,8 @@ function onlyTests(source, before, rest, parsers) {
   const at = before.length - held.length;
   return uses.filter((use) => !use[1]).length === 1 && regexAt(source, before, rest, parsers) && regexAt(source, `${source.slice(0, at)};`, `;${source.slice(at)}`, parsers);
 }
-var ARGUMENT = `(?!\\s*\\.\\.\\.)(?:[^(),"'\`]|"[^"]*"|'[^']*'|\\((?:[^()"'\`]|"[^"]*"|'[^']*')*\\))*`;
+var PLAIN2 = `"[\\w\\s./@:*-]*"|'[\\w\\s./@:*-]*'`;
+var ARGUMENT = `(?!\\s*\\.\\.\\.)(?:[\\w\\s$.+?[\\]]|${PLAIN2}|\\((?:[\\w\\s$.+?,[\\]]|${PLAIN2})*\\))*`;
 var FS_READS = "existsSync|lstatSync|readdirSync|realpathSync|statSync";
 var PATHS = `["'](?:node:)?(?:os|path)["']`;
 var PATH_READS = "basename|dirname|extname|homedir|join|relative|resolve|sep|tmpdir";
@@ -12022,10 +12023,18 @@ var READS = new RegExp(`(?<![\\w$])(?:${[
   "process\\.(?:argv|cwd|env|exit|platform|stdout\\.write)",
   "Array|Boolean|Date|Infinity|JSON|Map|Math|NaN|Number|Promise|Set|String|isNaN|parseFloat|parseInt|test|toString|undefined"
 ].join("|")})(?![\\w$])`, "g");
-var GIVEN = new Set([...builtinModules, "arguments", "import", "readFileSync", "require", "this"]);
+var GIVEN = new Set([
+  ...builtinModules,
+  "arguments",
+  "export",
+  "import",
+  "readFileSync",
+  "require",
+  "this"
+]);
 var ARRAY = /(?<=(?:^|[(,=:[{;&|<+*%^~?-]|=>|\.{3}|(?<![\w$#.\x80-\uffff]|\.\s+)(?:case|const|in|new|return|throw|typeof|var|void)|\bfor\s*\((?:const|let|var)\s+[\w$]+\s+of)\s*)\[/g;
 function onlyReads(code) {
-  if (/\/[/*]|<!--|-->|\\/.test(code.replace(/\\[\\nrt"'`/]/g, " ")))
+  if (/\/[/*>]|<\/|<!--|-->|\\/.test(code.replace(/\\[\\nrt"'`/]/g, " ")))
     return false;
   const members = code.replace(/\[\s*(?:\d+|"[^"\\]*"|'[^'\\]*')?\s*\]/g, " _ ");
   if (/\]\s*[:(]/.test(members) || members.replace(ARRAY, "").includes("["))
@@ -13317,6 +13326,7 @@ async function inspect(raw, environment, rootNames, unknown = false) {
   const slotOf = new WeakMap;
   let whole = false;
   let rootLine = false;
+  let readBeside = () => false;
   let sshFed = new Set;
   const sshOwn = new WeakSet;
   let patterns = new Set;
@@ -13662,7 +13672,7 @@ async function inspect(raw, environment, rootNames, unknown = false) {
     const evaluated = rootLine || cmd.scope !== 0 || !away ? undefined : evalProgram(parsed);
     const near = !away && (name === "bun" || name === "node") && evalProgram(parsed) ? name : nearEval;
     const unwrittenRefusal = near ? refuseNearEval(near) : refuseUnwritten;
-    const masked = evaluated && !evaluated.glob && !marked(evaluated.value) ? maskRegexes(evaluated.value, (body) => guarded(body, env), (body) => !!scriptNames(body, env), name === "bun" ? BUN_PARSERS : name === "node" ? NODE_PARSERS : []) : undefined;
+    const masked = evaluated && !evaluated.glob && !marked(evaluated.value) ? maskRegexes(evaluated.value, (body) => guarded(body, env), (body) => !!scriptNames(body, env), !readBeside(cmd.bareOf ?? cmd) ? [] : name === "bun" ? BUN_PARSERS : name === "node" ? NODE_PARSERS : []) : undefined;
     const shownEval = evaluated && masked !== undefined ? { ...evaluated, value: masked } : undefined;
     const own = (word) => word === evaluated && shownEval ? shownEval : word;
     const shownText = new Set([...wholeText].map(own));
@@ -13873,6 +13883,13 @@ async function inspect(raw, environment, rootNames, unknown = false) {
     return false;
   };
   const reader = (cmd) => plain(cmd) && PIPE_READERS.has(program(parse3(cmd).name)) && cmd.redirects.every((r) => r.op === ">&" && /^\d$/.test(r.target?.value ?? ""));
+  readBeside = (own) => lexed.commands.includes(own) && lexed.commands.every((cmd) => {
+    const kept = cmd.redirects.some((r) => r.target?.value !== "/dev/null" && !(r.op === ">&" && /^\d$/.test(r.target?.value ?? "")));
+    if (cmd === own || kept)
+      return !kept;
+    const parsed = parse3(cmd);
+    return plain(cmd) && ownProgram(cmd, parsed) && (cmd.stdin || cmd.braceFed ? PIPE_READERS.has(program(parsed.name)) : parsed.name === "cd" || reads(parsed, env));
+  });
   const feedUnwritten = !!fed && plain(fed) && lexed.commands.every((cmd, k) => k === shellAt || (k < shellAt || fedBy(cmd) ? reader(cmd) : plain(cmd) && !stdinShell(cmd) && cmd.follows !== "&"));
   rootLine = rooted(lexed.commands, feedUnwritten ? { from: /\b(?:cd|popd|pushd)\b/.test(command) ? undefined : directory } : undefined);
   sshFed = new Set([...codeFed(lexed.commands)].filter(([, { consumer }]) => !!sshCall(parse3(consumer))).map(([producer]) => producer));

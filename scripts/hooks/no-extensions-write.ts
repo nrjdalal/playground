@@ -1322,8 +1322,9 @@ function onlyTests(source: string, before: string, rest: string, parsers: Parser
     regexAt(source, `${source.slice(0, at)};`, `;${source.slice(at)}`, parsers)
   )
 }
-// One call's only argument, by its text: no comma but inside one more call's parens or a plain string, and no spread
-const ARGUMENT = `(?!\\s*\\.\\.\\.)(?:[^(),"'\`]|"[^"]*"|'[^']*'|\\((?:[^()"'\`]|"[^"]*"|'[^']*')*\\))*`
+// One call's only argument, by its text: names, numbers, calls one deep, + and plain strings, which hold no bracket, comma or escape, so none can hide where the argument ends, and no spread
+const PLAIN = `"[\\w\\s./@:*-]*"|'[\\w\\s./@:*-]*'`
+const ARGUMENT = `(?!\\s*\\.\\.\\.)(?:[\\w\\s$.+?[\\]]|${PLAIN}|\\((?:[\\w\\s$.+?,[\\]]|${PLAIN})*\\))*`
 const FS_READS = "existsSync|lstatSync|readdirSync|realpathSync|statSync"
 const PATHS = `["'](?:node:)?(?:os|path)["']`
 const PATH_READS = "basename|dirname|extname|homedir|join|relative|resolve|sep|tmpdir"
@@ -1345,13 +1346,21 @@ const READS = new RegExp(
   "g",
 )
 // The names a runtime gives that no global of the hook's own lists
-const GIVEN = new Set([...builtinModules, "arguments", "import", "readFileSync", "require", "this"])
+const GIVEN = new Set([
+  ...builtinModules,
+  "arguments",
+  "export",
+  "import",
+  "readFileSync",
+  "require",
+  "this",
+])
 // A [ that opens an array: after opening punctuation, a binary operator, a spread, a reserved word that takes one or a for loop's of; after anything else, a word that may be a variable's name included, it names a member
 const ARRAY =
   /(?<=(?:^|[(,=:[{;&|<+*%^~?-]|=>|\.{3}|(?<![\w$#.\x80-\uffff]|\.\s+)(?:case|const|in|new|return|throw|typeof|var|void)|\bfor\s*\((?:const|let|var)\s+[\w$]+\s+of)\s*)\[/g
-// Whether a program, its regexes as words, only reads and prints, so it has no means to write: its strings read as code too, it holds no comment, no escape that spells a letter and no member named by anything but a word, a number or a plain string, and every name in it that its runtime gives is one of READS
+// Whether a program, its regexes as words, only reads and prints, so it has no means to write: its strings read as code too, it holds no comment, no JSX, no escape that spells a letter and no member named by anything but a word, a number or a plain string, and every name in it that its runtime gives is one of READS
 function onlyReads(code: string): boolean {
-  if (/\/[/*]|<!--|-->|\\/.test(code.replace(/\\[\\nrt"'`/]/g, " "))) return false
+  if (/\/[/*>]|<\/|<!--|-->|\\/.test(code.replace(/\\[\\nrt"'`/]/g, " "))) return false
   const members = code.replace(/\[\s*(?:\d+|"[^"\\]*"|'[^'\\]*')?\s*\]/g, " _ ")
   if (/\]\s*[:(]/.test(members) || members.replace(ARRAY, "").includes("[")) return false
   const reads = code.replace(BUN_READ, " $1").replace(FILE_READ, "statSync$1)")
@@ -3003,6 +3012,8 @@ async function inspect(
   const slotOf = new WeakMap<Command, Command>()
   let whole = false
   let rootLine = false
+  // whether every command the line types beside one only reads, so what that one prints reaches no program that may act on it
+  let readBeside: (own: Command) => boolean = () => false
   // the commands whose output an ssh's remote side reads as code, and ssh's own words with its remote line taken out, judged as any program's
   let sshFed = new Set<Command>()
   const sshOwn = new WeakSet<Command>()
@@ -3518,7 +3529,13 @@ async function inspect(
             evaluated.value,
             (body) => guarded(body, env),
             (body) => !!scriptNames(body, env),
-            name === "bun" ? BUN_PARSERS : name === "node" ? NODE_PARSERS : [],
+            !readBeside(cmd.bareOf ?? cmd)
+              ? []
+              : name === "bun"
+                ? BUN_PARSERS
+                : name === "node"
+                  ? NODE_PARSERS
+                  : [],
           )
         : undefined
     const shownEval =
@@ -3915,6 +3932,23 @@ async function inspect(
     plain(cmd) &&
     PIPE_READERS.has(program(parse(cmd).name)) &&
     cmd.redirects.every((r) => r.op === ">&" && /^\d$/.test(r.target?.value ?? ""))
+  readBeside = (own) =>
+    lexed.commands.includes(own) &&
+    lexed.commands.every((cmd) => {
+      const kept = cmd.redirects.some(
+        (r) =>
+          r.target?.value !== "/dev/null" && !(r.op === ">&" && /^\d$/.test(r.target?.value ?? "")),
+      )
+      if (cmd === own || kept) return !kept
+      const parsed = parse(cmd)
+      return (
+        plain(cmd) &&
+        ownProgram(cmd, parsed) &&
+        (cmd.stdin || cmd.braceFed
+          ? PIPE_READERS.has(program(parsed.name))
+          : parsed.name === "cd" || reads(parsed, env))
+      )
+    })
   const feedUnwritten =
     !!fed &&
     plain(fed) &&

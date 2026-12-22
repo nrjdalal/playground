@@ -4589,6 +4589,10 @@ describe("an inline script's regex reads as code, and an unread path is named as
       `bun -e 'console.log(["a"].filter((l) => /^[^/]*x/.test(l)).map((l) => l.replace(/b[a-z]/g, "")).join())'`,
     ],
     [
+      "a bun -e testing a regex, after a cd and piped into readers",
+      `cd /tmp && bun -e 'console.log(["a"].filter((l) => /^[^/]*x/.test(l)).join())' 2>&1 | grep x | head -5`,
+    ],
+    [
       "a node -e testing a regex over a file it reads by name",
       `node -e 'const t = require("fs").readFileSync(require("path").join(process.env.HOME, "a.d.ts"), "utf8"); console.log(JSON.stringify(t.split("\\n").filter((l) => /^[^/]*x/.test(l))))'`,
     ],
