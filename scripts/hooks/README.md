@@ -311,10 +311,12 @@ Done when your plan names the hook script, whether it is on `origin/main`, and t
 
 ## The push scans' live read
 
-- Each push scan leaves out only what the remote the push goes to holds now: `heldBy` in `packages/safe-delete/src/live-refs.ts` reads that remote's branches with `git ls-remote` (5 s in a guard, 30 s in pre-push), since a remote-tracking ref is only the remote's last fetch and can name a branch the remote deleted.
+- Each push scan leaves out only what the remote the push goes to holds now: `readHeld` in `packages/safe-delete/src/live-refs.ts` reads that remote's branches with `git ls-remote` (5 s in a guard, 30 s in pre-push), since a remote-tracking ref is only the remote's last fetch and can name a branch the remote deleted.
   The scans are commit-trailer's pre-push step, no-glm-heavy-path's and no-playground-leak's `git push`, and `gh pr create`'s commits, which no-public-leak reads through no-playground-leak's engine.
   The remote is the one the push names, a configured name or a URL, else git's push remote for the branch (`branch.<b>.pushRemote`, `remote.pushDefault`, `branch.<b>.remote`, `origin`), so a commit only another remote holds is read too.
   A remote it cannot read leaves every local commit in the scan.
+  `readHeld` tells that failed read from a remote that holds no branch, and the refusal then says the guard could not read the remote's branches, so it cannot tell which commits the push adds, and to run the same push again first.
+  no-glm-heavy-path's refusal names no fenced path then, and the other scans say it only when the hit is in a commit's message, since a rerun clears no title, body or ref name.
   Every read in one hook call shares one 6 s budget (`withLiveBudget`, held in `AsyncLocalStorage` as `withDeadline` holds its deadline, so a long-lived process never shares it), and each remote is read once a call, so a chain of scans on a hung remote ends inside the guards' 13 s deadline; once the budget is spent, a scan reads every local commit.
   A live branch whose tip this repo lacks stands in by its own remote-tracking ref until a fetch, so a first push after `canary` moves reads only its own commits; the residual is a commit that branch dropped in a force-push this repo has not fetched, which stays out.
   The guards import the file by its relative source path, since `@packages/safe-delete`'s index imports `@packages/config` by its package name and a guard imports no workspace package (`role.ts`); `unpushed` there reads through the same `liveHeads`.
@@ -1736,6 +1738,13 @@ Done when your plan names the hook script, whether it is on `origin/main`, and t
   A `run_in_background` call runs, since it takes a turn only when it exits.
   It saves usage and guards nothing, so it reads the plain call alone and fails open on one it cannot read.
   Its tests are `bun run test:file tests/scripts/hooks/no-sleep-poll.test.ts`.
+
+## no-snapshot-cron
+
+- A session loads its skills from one snapshot, `<data>/orgs/<set>/<16 hex>/`, which never changes, so a job that outlives the turn runs a skill's scripts through `$(playground ext which <skill>)`, the folder that follows each ship.
+  `scripts/hooks/no-snapshot-cron.ts` refuses, for every session, a `CronCreate` or `ScheduleWakeup` (the two calls a `/loop` makes) whose `prompt` names a snapshot path, and its reason gives that path rewritten as `$(playground ext which <skill>)/<rest>`.
+  Arriving: the script lands first, and its registration in both settings files and its bundle follow in the next ship, by [Registered in both settings files](#registered-in-both-settings-files).
+  Its tests are `bun run test:file tests/scripts/hooks/no-snapshot-cron.test.ts`.
 
 ## no-stash
 

@@ -645,6 +645,10 @@ describe("the pre-push trailer check reads the remote's live branches, not its t
     const unread = push(held, join(dir, "nowhere.git"))
     expect(unread.code).not.toBe(0)
     expect(unread.out).toContain(`${held.slice(0, 9)} chore: held`)
+    expect(unread.out).toContain("could not read the remote's branches")
+    expect(unread.out.indexOf("Run the same push again")).toBeLessThan(
+      unread.out.indexOf("drop it with"),
+    )
   })
 
   test("a commit only a stale tracking ref holds, its branch deleted on the remote, is read", () => {
