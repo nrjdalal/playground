@@ -11810,7 +11810,17 @@ var loneCall = (commands) => {
   return commands.length === 1 && cmd.words[0]?.value === "playground" && !cmd.inner && [...cmd.words, ...cmd.redirects.flatMap((r) => r.target ? [r.target] : [])].every((word) => !word.procs);
 };
 var BY_APPROVE = "a key only the owner sets: post a guard decision with playground ask new (.agents/dashboard/asks.md), whose Approve writes it";
-var EXT_WRITES = new Set(["add", "import", "init", "link", "order", "remove", "sync", "unlink"]);
+var EXT_WRITES = new Set([
+  "add",
+  "import",
+  "import-scripts",
+  "init",
+  "link",
+  "order",
+  "remove",
+  "sync",
+  "unlink"
+]);
 var EXT_DRY = new Set(["add", "import", "init"]);
 var SWITCHES = {
   ext: ["--dry-run", "--yes"],

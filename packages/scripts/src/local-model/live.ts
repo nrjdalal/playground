@@ -10,7 +10,7 @@ import { addEntries, peerRecordArgv } from "../machine-record/record"
 import { mainCheckout } from "../main-checkout"
 import { REPO, run } from "../ops-job/job"
 import { dashboardCheckout } from "../playground/probe"
-import { FIXED, keepUp, type Machine, type ModelDeps, useModel } from "./model"
+import { FIXED, keepUp, type Machine, type ModelDeps, recordServer, useModel } from "./model"
 import { peerOf } from "./peer"
 import { thisMachine } from "./state"
 
@@ -103,10 +103,25 @@ const depsFor = async (
   }
 }
 
-export const MODEL_USAGE = "usage: playground model use <name> [--machine <name>]"
+export const MODEL_USAGE =
+  "usage: playground model use <name> [--machine <name>] | record <name> --port <port> --max-sessions <n>"
 
-// playground model use <name> [--machine <name>]: the machine named, else the one that keeps that model (localModels.hereModel here), else the peer.
+// playground model use <name> [--machine <name>]: the machine named, else the one that keeps that model (localModels.hereModel here), else the peer; playground model record <name> --port <port> --max-sessions <n>: a server started by hand on this machine (recordServer).
 export const runModel = async (words: string[]): Promise<number> => {
+  if (words[0] === "record") {
+    const [, name, portFlag, port, sessionsFlag, sessions, ...extra] = words
+    if (!name || portFlag !== "--port" || sessionsFlag !== "--max-sessions" || extra.length) {
+      console.error(MODEL_USAGE)
+      return 2
+    }
+    const result = await recordServer(name, Number(port), Number(sessions), {
+      data: dataDir(),
+      machine: thisMachine(),
+      now: () => new Date(),
+    })
+    ;(result.code === 0 ? console.log : console.error)(result.line)
+    return result.code
+  }
   const [verb, name, flag, named, ...extra] = words
   if (
     verb !== "use" ||
