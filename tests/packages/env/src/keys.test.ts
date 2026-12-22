@@ -62,10 +62,11 @@ test.each(["api-hono", "auth"])(
         "http://127.0.0.1:3000",
         "http://spark.playground.localhost:13000",
       ])
-    expect(read({ PLAYGROUND_TUNNEL_HOST, PLAYGROUND_TUNNEL_WEB_PORT: "13001" })).toEqual([
-      "http://127.0.0.1:3000",
-      "http://spark.playground.localhost:13001",
-    ])
+    for (const port of ["13001", "013001"])
+      expect(read({ PLAYGROUND_TUNNEL_HOST, PLAYGROUND_TUNNEL_WEB_PORT: port })).toEqual([
+        "http://127.0.0.1:3000",
+        "http://spark.playground.localhost:13001",
+      ])
   },
 )
 

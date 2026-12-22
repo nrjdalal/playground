@@ -5,4 +5,4 @@ export const TUNNEL_PORTS = { api: 14000, web: 13000 }
 export const tunnelOrigin = (
   host: string | undefined,
   port: number | string | undefined,
-): string | undefined => (host ? `http://${host}:${port || TUNNEL_PORTS.web}` : undefined)
+): string | undefined => (host ? `http://${host}:${Number(port || TUNNEL_PORTS.web)}` : undefined)

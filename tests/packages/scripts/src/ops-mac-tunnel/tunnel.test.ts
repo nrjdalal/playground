@@ -67,6 +67,13 @@ describe("ops-mac-tunnel: config", () => {
     expect(configOf("", env)).toEqual({ api: 14000, host: undefined, target: "you@b", web: 13000 })
     expect(configOf("PLAYGROUND_TUNNEL_HOST=far.localhost", env).host).toBe("far.localhost")
   })
+
+  test("the two ports are the Dashboard's .env's alone, since it trusts the web one", () => {
+    const env = { PLAYGROUND_TUNNEL_API_PORT: "14005", PLAYGROUND_TUNNEL_WEB_PORT: "13005" }
+    expect(configOf("", env)).toMatchObject({ api: 14000, web: 13000 })
+    const own = "PLAYGROUND_TUNNEL_API_PORT=14001\nPLAYGROUND_TUNNEL_WEB_PORT=13001"
+    expect(configOf(own, env)).toMatchObject({ api: 14001, web: 13001 })
+  })
 })
 
 describe("ops-mac-tunnel: the ports with none set", () => {

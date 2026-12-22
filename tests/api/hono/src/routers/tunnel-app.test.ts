@@ -55,6 +55,8 @@ describe.skipIf(!dockerUp())("the local API behind a tunnel", () => {
           BETTER_AUTH_SECRET: "tunnel-test-secret",
           HONO_RATE_LIMIT: "1000",
           HONO_APP_URL: "https://made-up.api.playground.localhost",
+          // set, so a checkout's .env cannot fill it in and the API binds its default
+          HONO_HOSTNAME: "",
           HONO_TRUSTED_ORIGINS: "https://made-up.playground.localhost",
           LOCAL_APP: join(API, "src/index.ts"),
           NODE_ENV: "local",
@@ -134,6 +136,7 @@ describe.skipIf(!dockerUp())("the local API behind a tunnel", () => {
     expect(answers).toEqual({
       agent: 302,
       allowed: [null, null],
+      bound: "127.0.0.1",
       cookies: [SECURE],
       linkRoute: 404,
       passwordless: 200,
@@ -155,6 +158,7 @@ describe.skipIf(!dockerUp())("the local API behind a tunnel", () => {
       agentFar: 404,
       allowed: Array(2).fill("http://spark.playground.localhost:13000"),
       besideAnother: 200,
+      bound: "127.0.0.1",
       cookies: [PLAIN],
       forged: 401,
       keptSession: "owner",

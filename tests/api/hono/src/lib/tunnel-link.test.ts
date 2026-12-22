@@ -25,9 +25,11 @@ describe("the one-time sign-in link", () => {
     expect(takeLink(dir, token)).toBe(false)
   })
 
-  test("is refused once expired, and stays refused", () => {
+  test("is refused after 5 minutes, and stays refused", () => {
+    expect(LINK_TTL_MS).toBe(300_000)
+    expect(takeLink(dir, mintLink(dir, 1000), 300_999)).toBe(true)
     const token = mintLink(dir, 1000)
-    expect(takeLink(dir, token, 1000 + LINK_TTL_MS)).toBe(false)
+    expect(takeLink(dir, token, 301_000)).toBe(false)
     expect(takeLink(dir, token, 1001)).toBe(false)
   })
 

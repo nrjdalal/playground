@@ -65,7 +65,7 @@ const allowed = async (origin: string) => [
   ).headers.get("access-control-allow-origin"),
 ]
 
-const out: Record<string, unknown> = {}
+const out: Record<string, unknown> = { bound: shape.hostname }
 out.allowed = await allowed(tunnel)
 out.agent = (await post("/api/agents/sign-in-as", { origin: local })).status
 

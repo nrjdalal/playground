@@ -27,10 +27,11 @@ export const dashboardEnvText = async (
     .catch(() => "")
 }
 
-// Pure: the tunnel's config from the live Dashboard checkout's .env text, under this process's own env but for the name: the Dashboard closes its passwordless sign-in from its .env, so a name from anywhere else would open the tunnel while that sign-in is open.
+// Pure: the tunnel's config from the live Dashboard checkout's .env text, this process's own env naming the target alone: the Dashboard closes its passwordless sign-in and trusts its origin from its .env, so a name or a port from anywhere else would open a tunnel it does not guard or trust.
 export const configOf = (dashboardEnv: string, env: Record<string, string | undefined>): Config => {
   const file = parseEnv(dashboardEnv)
-  return orgOf({ ...file, ...env, PLAYGROUND_TUNNEL_HOST: file.PLAYGROUND_TUNNEL_HOST }).tunnel
+  const target = env.PLAYGROUND_TUNNEL_TARGET || file.PLAYGROUND_TUNNEL_TARGET
+  return orgOf({ ...file, PLAYGROUND_TUNNEL_TARGET: target }).tunnel
 }
 
 // Pure: ssh's argv: no remote command and no prompt, both forwards on loopback at both ends, a forward that cannot bind ending ssh, and -v for the line that says each forward took. The user's ssh config applies, so target may be one of its host aliases.
