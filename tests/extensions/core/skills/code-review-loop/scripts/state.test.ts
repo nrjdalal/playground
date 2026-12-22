@@ -1195,7 +1195,11 @@ test("09f pr reads over REST when GraphQL is spent, and says so", async () => {
 })
 
 // pr's printed lines over REST for these issue comments, no threads or reviews.
-const prOver = async (comments: object[]): Promise<string> => {
+const prOver = async (
+  comments: object[],
+  files: object[] | null = [],
+  body = "",
+): Promise<string> => {
   const lines: string[] = []
   await withIo(
     (...args: string[]) => {
@@ -1203,8 +1207,12 @@ const prOver = async (comments: object[]): Promise<string> => {
         throw new state.Called(args, "", "GraphQL: API rate limit already exceeded for user ID 1.")
       if (args[2] === "user") return "acme-owner\n"
       const path = args.find((a) => a.startsWith("repos/"))!
-      if (path.endsWith("/pulls/160")) return JSON.stringify(restView)
+      if (path.endsWith("/pulls/160")) return JSON.stringify({ ...restView, body })
       if (path.includes("/issues/160/comments")) return JSON.stringify([comments])
+      if (path.includes("/pulls/160/files")) {
+        if (!files) throw new Error("files")
+        return JSON.stringify([files])
+      }
       if (path.includes("/pulls/160/")) return JSON.stringify([[]])
       throw new Error(path)
     },
@@ -3659,66 +3667,104 @@ test("a verdict counts from any trusted login, and from no other", () => {
   expect(state.verdictsOf(comments, ["acme-owner", "acme-checker"])).toHaveLength(1)
 })
 
-const guardFile = (filename: string, deletions = 0) => ({
-  additions: 3,
-  deletions,
+type Diff = { added?: string[]; removed?: string[]; status?: string }
+const guardFile = (
+  filename: string,
+  { added = [], removed = [], status = "modified" }: Diff = {},
+) => ({
+  additions: added.length,
+  deletions: removed.length,
   filename,
-  patch: `@@\n+  added\n${"-  removed()\n".repeat(deletions)}`,
+  patch: `@@\n${added.map((l) => `+${l}`).join("\n")}\n${removed.map((l) => `-${l}`).join("\n")}`,
+  status,
 })
-const hookEdit = guardFile("scripts/hooks/no-example.ts", 2)
-const hookAdd = guardFile("scripts/hooks/no-example.ts", 0)
-const plain = guardFile("packages/scripts/src/x.ts", 4)
-const closedBody = "## Evidence\nclosed list of refused forms: a, b\n20 forms swept"
+const HOOK = "scripts/hooks/no-example.ts"
+const hookNew = guardFile(HOOK, { added: ["  code()"], status: "added" })
+const hookEdit = guardFile(HOOK, { removed: ["  if (bad) return"] })
+const hookRow = guardFile(HOOK, { added: ['  "newname",'] })
+const hookTidy = guardFile(HOOK, {
+  added: ["// note"],
+  removed: ["", "// old", " * x", 'import { a } from "b"'],
+})
+const plain = guardFile("packages/scripts/src/x.ts", { removed: ["x"] })
+const closedBody = "## Evidence\nClosed list: a, b\n20 forms swept"
 
-test("PG-4083 a guard PR is one that touches scripts/hooks/", () => {
-  expect(state.touchesGuard([hookAdd, plain])).toBe(true)
+test("PG-4083 a guard PR changes a hook source or a refused-forms row, and a README or a bundle alone is none", () => {
+  expect(state.touchesGuard([hookNew, plain])).toBe(true)
+  expect(state.touchesGuard([guardFile("tests/scripts/hooks/fixtures/refused-forms/a.json")])).toBe(
+    true,
+  )
   expect(state.touchesGuard([plain])).toBe(false)
+  const aside = [guardFile("scripts/hooks/README.md"), guardFile("scripts/hooks/bundled/x.js")]
+  expect(state.touchesGuard(aside)).toBe(false)
+  expect(state.guardLines(aside, "no list", [])).toEqual([])
 })
 
-test("PG-4083 a guard PR whose body has no closed list gets a blocking finding at round 1 alone", () => {
-  const none = state.guardLines([hookAdd], "just a body", [])
+test("PG-4083 a guard PR with no Closed list line gets a blocking finding at round 1 alone", () => {
+  const none = state.guardLines([hookNew], "just a body", [])
   expect(none.join("\n")).toContain("BLOCKING at round 1")
-  expect(none.join("\n")).toContain("closed list")
-  expect(state.guardLines([hookAdd], closedBody, [])).toEqual([])
-  expect(state.guardLines([hookAdd], "an allow list of subcommands", [])).toEqual([])
+  expect(none.join("\n")).toContain("Closed list:")
+  expect(state.guardLines([hookNew], closedBody, [])).toEqual([])
+  expect(state.guardLines([hookNew], "**Allow list:** the subcommands", [])).toEqual([])
+  for (const passing of [
+    "This PR states no closed list.",
+    "picks a row from a closed list",
+    "Closed list:",
+  ])
+    expect(state.guardLines([hookNew], passing, []).join("\n")).toContain("BLOCKING")
   expect(state.guardLines([plain], "just a body", [])).toEqual([])
   const later = state.verdictsOf(rounds(3), "acme-owner")
-  expect(state.guardLines([hookAdd], "just a body", later)).toEqual([])
+  expect(state.guardLines([hookNew], "just a body", later)).toEqual([])
 })
 
-test("PG-4083 a guard PR that loosens flags a body with no forms swept count, and not once the count is there", () => {
-  const body = "closed list of refused forms: a"
-  expect(state.guardLines([hookEdit], body, []).join("\n")).toContain("forms swept")
-  expect(state.guardLines([hookEdit], `${body}\n1,248 forms swept`, [])).toEqual([])
-  expect(state.guardLines([hookEdit], `${body}\nforms swept: 75`, [])).toEqual([])
-  expect(state.guardLines([hookAdd], body, [])).toEqual([])
-  const fixture = guardFile("tests/scripts/hooks/fixtures/refused-forms/a.json", 1)
-  expect(state.guardLines([hookAdd, fixture], body, []).join("\n")).toContain("forms swept")
+test("PG-4083 a changed line of code in an existing hook flags a body with no forms swept count, and not once it is there", () => {
+  const body = "Closed list: a"
+  for (const f of [hookEdit, hookRow]) {
+    expect(state.guardLines([f], body, []).join("\n")).toContain("forms swept")
+    expect(state.guardLines([f], `${body}\n1,248 forms swept`, [])).toEqual([])
+    expect(state.guardLines([f], `${body}\nforms swept: 75`, [])).toEqual([])
+  }
+  expect(state.guardLines([hookNew], body, [])).toEqual([])
+  expect(state.guardLines([hookTidy], body, [])).toEqual([])
+  const fixture = guardFile("tests/scripts/hooks/fixtures/refused-forms/a.json", {
+    removed: ["row"],
+  })
+  expect(state.guardLines([hookNew, fixture], body, []).join("\n")).toContain("forms swept")
+  const added = guardFile("tests/scripts/hooks/fixtures/refused-forms/a.json", { added: ["row"] })
+  expect(state.loosensGuard([added])).toBe(false)
 })
 
 test("PG-4083 a file with no patch is a loosening it cannot tell, so it flags", () => {
-  const big = { additions: 3, deletions: 0, filename: "scripts/hooks/no-example.ts" }
+  const big = { additions: 3, deletions: 0, filename: HOOK }
   expect(state.loosensGuard([big])).toBe(true)
-  expect(state.loosensGuard([hookAdd])).toBe(false)
-  const inertOnly = { ...hookEdit, patch: '@@\n-\n-// old\n- * note\n-import { a } from "b"\n+x' }
-  expect(state.loosensGuard([inertOnly])).toBe(false)
-  const mixed = { ...hookEdit, patch: `${inertOnly.patch}\n-  if (bad) return` }
-  expect(state.loosensGuard([mixed])).toBe(true)
-  const aside = [
-    guardFile("scripts/hooks/bundled/x.js", 9),
-    guardFile("scripts/hooks/README.md", 9),
-  ]
-  expect(state.loosensGuard(aside)).toBe(false)
+  expect(state.loosensGuard([hookNew])).toBe(false)
+  const dashes = guardFile(HOOK, { removed: ["--i"] })
+  expect(state.loosensGuard([dashes])).toBe(true)
 })
 
-test("PG-4083 round 3 below 5/5 marks a guard PR with the closed-list scope, and no other PR", () => {
+test("PG-4083 round 3 below 5/5 scopes a guard PR to its closed list, leaving a form canary refuses a finding, and no other PR", () => {
   const v = (...scores: number[]) => state.verdictsOf(rounds(...scores), "acme-owner")
-  const marked = state.guardLines([hookAdd], closedBody, v(3, 3)).join("\n")
+  const marked = state.guardLines([hookNew], closedBody, v(3, 3)).join("\n")
   expect(marked).toContain("GUARD ROUND 3")
-  expect(marked).toContain("closed list of refused forms")
+  expect(marked).toContain("closed list")
+  expect(marked).toContain("canary refuses that the head lets run stays a finding")
   expect(marked).toContain("follow-up issue")
-  expect(state.guardLines([hookAdd], closedBody, v(3, 3, 4)).join("\n")).toContain("GUARD ROUND 3")
-  expect(state.guardLines([hookAdd], closedBody, v(3))).toEqual([])
-  expect(state.guardLines([hookAdd], closedBody, v(3, 5))).toEqual([])
+  expect(state.guardLines([hookNew], closedBody, v(3, 3, 4)).join("\n")).toContain("GUARD ROUND 3")
+  expect(state.guardLines([hookNew], closedBody, v(3))).toEqual([])
+  expect(state.guardLines([hookNew], closedBody, v(3, 5))).toEqual([])
   expect(state.guardLines([plain], closedBody, v(3, 3, 3))).toEqual([])
+})
+
+test("PG-4083 pr prints the GUARD lines for a guard PR, and says it cannot tell when the files do not read", async () => {
+  const text = await prOver([], [hookRow], "no list here")
+  expect(text).toContain("GUARD BLOCKING at round 1")
+  expect(text).toContain("no `N forms swept` count")
+  const later = await prOver(
+    [restComment("## ReviewBot · round 2: 3/5 at 69a6a4c · 1 blocking, 0 should-fix, 0 nits")],
+    [hookRow],
+    closedBody,
+  )
+  expect(later).toContain("GUARD ROUND 3")
+  expect(await prOver([], [plain], "no list here")).not.toContain("GUARD")
+  expect(await prOver([], null, "no list here")).toContain("GUARD cannot tell")
 })

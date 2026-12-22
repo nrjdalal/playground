@@ -152,7 +152,9 @@ The reviewer leaves every other check on the head, `GitGuardian` on `factory.rep
   It reads the change with `playground ext diff <scope> <kind> <key> --from <base> --to <rev>`, `<base>` the item's accepted sha, the newest revision `playground ext why` lists with `State: accepted`.
   Call `playground ext score` by its bare name, in the CLI's positional form (scope, kind, key, sha, score, `--reason "<why>"`), since read mode refuses `bun run playground ext score`, any option before `ext`, and `playground ext check-modes`.
 - A PR still at round 4 below 5/5 reaches its lead as one `[ops-review]` line, which the lead's `alerts-wait` prints, so its lead rules on the fourth failing round rather than the PR running on to a seventh.
-- A PR that touches `scripts/hooks/` gets `GUARD` lines from `state.ts pr`: at round 1 a blocking finding for a body with no closed list of refused forms, or one that may loosen a guard with no `N forms swept` count, and from round 3 below 5/5 a scope to the body's closed list, with any other spelling filed as a follow-up in class words.
+- A PR that changes a hook source or a refused-forms fixture gets `GUARD` lines from `state.ts pr`.
+  At round 1, a body with no `Closed list:` line, or a possible loosening with no `N forms swept` count, is a blocking finding.
+  From round 3 below 5/5, a form canary refuses stays a finding and any other spelling goes to a follow-up in class words.
 - A PR's 5/5 verdict says the fresh full read found nothing blocking or should-fix and `bun run check-types` ran green, or green CI at the head stood in for it; a red run is a blocking finding.
 - Before a 5/5 posts, `bun run pr:merge <n> --explain`, bare and unpiped, reads ✓ on every gate but ready, ci, review, checks, tester and new-user (`code` reads ✗ in a clone whose gate code differs from `origin/canary`'s, which is the clone's and no finding),
   since the body gate also needs a doc that a reviewer's patch or the last commit changed named in the Evidence; a ✗ is a finding for the worker.

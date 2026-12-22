@@ -323,30 +323,37 @@ export const roundFourLine = (repo: string, n: number, verdicts: Verdict[]): str
   return `${repo}#${n} is at round ${last.round} below 5/5 (scores ${scores}; open: ${open}): rule it by playbook's SWEEP.md step 4, narrow the change, move the layer, or park it. ${last.url}`
 }
 
-export type PrFile = { additions?: number; deletions?: number; filename: string; patch?: string }
+export type PrFile = {
+  additions?: number
+  deletions?: number
+  filename: string
+  patch?: string
+  status?: string
+}
 
+const HOOK_SOURCE = /^scripts\/hooks\/(?!bundled\/)[^/]+\.ts$/
+const REFUSED_FORMS = /^tests\/scripts\/hooks\/fixtures\/refused-forms\//
+
+// A guard PR changes a hook source or a refused-forms fixture, so a README or a bundle alone is none.
 export const touchesGuard = (files: PrFile[]): boolean =>
-  files.some((f) => f.filename.startsWith("scripts/hooks/"))
+  files.some((f) => HOOK_SOURCE.test(f.filename) || REFUSED_FORMS.test(f.filename))
 
-const GUARD_SOURCE =
-  /^scripts\/hooks\/(?!bundled\/)[^/]+\.ts$|^tests\/scripts\/hooks\/fixtures\/refused-forms\//
-
-// A removed line that is blank, a comment or an import changes no verdict.
+// A changed line that is blank, a comment or an import changes no verdict.
 const inert = (line: string): boolean => /^\s*($|\/\/|\/\*|\*|import\s)/.test(line)
 
-// A guard source or refused-forms fixture with a removed line that holds code, or a changed one with no patch (GitHub omits a large diff's), which it cannot read, so it counts as a loosening.
-export const loosensGuard = (files: PrFile[]): boolean =>
-  files
-    .filter((f) => GUARD_SOURCE.test(f.filename))
-    .some((f) =>
-      f.patch
-        ? f.patch
-            .split("\n")
-            .some((l) => l.startsWith("-") && !l.startsWith("---") && !inert(l.slice(1)))
-        : (f.additions ?? 0) + (f.deletions ?? 0) > 0,
-    )
+const codeLines = (patch: string, mark: "+" | "-"): boolean =>
+  patch.split("\n").some((l) => l.startsWith(mark) && !inert(l.slice(1)))
 
-const CLOSED_LIST = /closed list|allow list|refused forms/i
+// A loosening it cannot rule out: a code line removed from a hook source or a refused-forms row, a code line added to a hook source that already existed (a new allow-list row, an early pass), or a changed file with no patch (GitHub omits a large diff's), which it cannot read.
+export const loosensGuard = (files: PrFile[]): boolean =>
+  files.some((f) => {
+    const hook = HOOK_SOURCE.test(f.filename)
+    if (!hook && !REFUSED_FORMS.test(f.filename)) return false
+    if (!f.patch) return (f.additions ?? 0) + (f.deletions ?? 0) > 0
+    return codeLines(f.patch, "-") || (hook && f.status !== "added" && codeLines(f.patch, "+"))
+  })
+
+const CLOSED_LIST = /^[\s>*_-]*(?:closed|allow) list[*_]*:[*_\s]*\S/im
 const FORMS_SWEPT = /\d[\d,]*\s+forms swept|forms swept\W{0,3}\d/i
 
 // The marks a guard PR gets: round 1's blocking findings, and from round 3 below 5/5 the closed-list scope.
@@ -362,17 +369,17 @@ export const guardLines = (
     const lines: string[] = []
     if (!CLOSED_LIST.test(text))
       lines.push(
-        "GUARD BLOCKING at round 1: the body states no closed list of refused forms (or allow list); file it as a blocking finding (playbook's SESSIONS.md, guard plans)",
+        "GUARD BLOCKING at round 1: the body has no line `Closed list: <the refused forms>` (or `Allow list:`); file it as a blocking finding (playbook's SESSIONS.md, Spawn)",
       )
     if (loosensGuard(files) && !FORMS_SWEPT.test(text))
       lines.push(
-        "GUARD BLOCKING at round 1: the PR may loosen a guard (a removed line, or a diff with no patch to read) and its body gives no `N forms swept` count; file it as a blocking finding (playbook's SESSIONS.md, the sweep)",
+        "GUARD BLOCKING at round 1: the PR may loosen a guard (a changed line of code in a hook source, or a diff with no patch to read) and its body gives no `N forms swept` count; file it as a blocking finding (playbook's SESSIONS.md, Spawn)",
       )
     return lines
   }
   if (last.score >= 5 || last.round < 2) return []
   return [
-    "GUARD ROUND 3: score only against the body's closed list of refused forms (or allow list), and file any other spelling as a follow-up issue in class words",
+    "GUARD ROUND 3: a form canary refuses that the head lets run stays a finding; file any other spelling, one canary lets run too, as a follow-up issue in class words, and score against the body's closed list",
   ]
 }
 
@@ -1835,7 +1842,7 @@ const COMMANDS: Record<
 
 const USAGE = `A PR's review state, read from GitHub and git each time, with no memory of its own.
 
-  state.ts pr <owner/repo> <n>                          one PR: head, newest verdict, open (over REST, unknown) threads, what was said since, another account's lines marked untrusted; at round 4 below 5/5, one ROUND-4 line queued for the PR's lead in the outbox, once per PR
+  state.ts pr <owner/repo> <n>                          one PR: head, newest verdict, open (over REST, unknown) threads, what was said since, another account's lines marked untrusted; at round 4 below 5/5, one ROUND-4 line queued for the PR's lead in the outbox, once per PR; for a PR that changes a hook source, GUARD lines (round 1's missing closed list or sweep count, round 3's scope)
   state.ts scan <owner/repo>                            every open PR: is its head scored, and who holds it? (the recovery scan)
   state.ts delta <worktree> <base> <old head> <new head>  did a push change the PR's own work, or only merge the base?
   state.ts fresh <owner/repo> <n> <read-at> <digest>    exit 1 naming each body edit, comment, thread reply or review since pr's read line, else FRESH; chain it before the verdict's post
