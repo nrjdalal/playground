@@ -208,16 +208,20 @@ test("a peer that failed is tried again by the nightly beat, not by the 5-minute
   expect((await nightly()).sent).toHaveLength(1)
 })
 
-test("the two beats due in one minute sync once, one after the other", async () => {
+test("a nightly beat due while the 5-minute one syncs waits for its end", async () => {
   const { all, ctx, nightly, note } = setUp({ "spark-test": SYNCED })
   await nightly()
   note("acme", "a second acme note")
-  let ssh = 0
+  let [open, most, reached] = [0, 0, 0]
   const { run } = ctx
   ctx.run = async (argv, ...rest) => {
-    if (argv[0] === "ssh") ssh++
+    if (argv[0] !== "ssh") return run(argv, ...rest)
+    reached++
+    most = Math.max(most, ++open)
+    await Bun.sleep(5)
+    open--
     return run(argv, ...rest)
   }
-  await Promise.all(all.map((b) => b.run(ctx)))
-  expect(ssh).toBe(2)
+  await Promise.all(all.toReversed().map((b) => b.run(ctx)))
+  expect({ most, reached }).toEqual({ most: 1, reached: 4 })
 })

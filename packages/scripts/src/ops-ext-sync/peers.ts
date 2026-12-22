@@ -24,7 +24,7 @@ export const syncPeerScopes = async (ctx: Context, here: string[]): Promise<stri
         const lines = out.split("\n").filter((line) => line.trim())
         // ssh exits 255 for its own failures, so the next scope would meet the same one
         if (code === 255) return `${name} not reached: ${lines.at(-1) ?? "ssh exited 255"}`
-        if (code === 0 && lines.some((line) => SYNCED.exec(line)?.[1] === scope)) continue
+        if (lines.some((line) => SYNCED.exec(line)?.[1] === scope)) continue
         const why = lines.find((line) => line.includes(scope)) ?? lines.at(-1)
         whys.push(why ?? `${scope}: exit ${code}`)
       }
