@@ -36,6 +36,7 @@ import {
   POLL_MAX,
   termsOf,
 } from "../../../../../packages/scripts/src/ops-wa/cards"
+import { keepPending, pendingOf } from "../../../../../packages/scripts/src/ops-wa/escalate"
 import { SEND, typingMs } from "../../../../../packages/scripts/src/ops-wa/habits"
 import { seedAlert } from "../../../../../packages/scripts/src/ops-wa/seed"
 import { votedOptions } from "../../../../../packages/scripts/src/ops-wa/votes"
@@ -2940,6 +2941,24 @@ describe("a message the owner sends while ops-wa is not connected (#4293)", () =
     expect(lines[0]).toContain("reads: a made-up ask")
   })
 
+  test("on the first restart onto ids, one overtaken by a live message or by a later late one still arrives, and an older one does not", async () => {
+    for (const type of ["append", "notify"]) {
+      const { append, h, old, waited } = await gap()
+      const path = join(h.dir, "owner.json")
+      await Bun.write(
+        path,
+        JSON.stringify({ ...(await Bun.file(path).json()), handled: undefined }),
+      )
+      h.fake.upsert([h.fake.message(jid(OWNER), "a later one")], type)
+      await h.settle()
+      const lines = await append(old, waited)
+      expect(lines.map((line) => /reads: (.*)/.exec(line)![1])).toEqual([
+        "a later one",
+        "a made-up ask",
+      ])
+    }
+  })
+
   test("two that waited both arrive, in order, and so does one an earlier live message overtook", async () => {
     const { append, h, waited } = await gap()
     const second = h.fake.message(jid(OWNER), "a second ask", { id: "late2" })
@@ -2960,6 +2979,26 @@ describe("a message the owner sends while ops-wa is not connected (#4293)", () =
       "ops-wa: a late message of the owner's holds nothing ops-wa reads, so it stops here",
     ])
     expect(await append(waited)).toHaveLength(1)
+  })
+
+  test("the words that follow a late placeholder as a live message are marked late too", async () => {
+    const { append, h, waited } = await gap()
+    await append({ ...waited, message: undefined })
+    h.fake.upsert([waited])
+    await h.settle()
+    expect(h.relayed.at(-1)).toContain(LATE)
+  })
+
+  test("a late reaction on a pending alert handles it, and the same one again is not handed on", async () => {
+    const { append, h, waited } = await gap()
+    await keepPending(h.dir, { at: START, body: "a made-up alert", due: START, ids: ["a1"] })
+    const reaction = {
+      ...waited,
+      message: { reactionMessage: { key: { id: "a1" }, text: "👍" } },
+    }
+    expect(await append(reaction)).toEqual([])
+    expect(await pendingOf(h.dir)).toEqual([])
+    expect(await append(reaction)).toEqual([])
   })
 
   test("the owner's 24 hours count from when it was sent", async () => {

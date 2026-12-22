@@ -1283,6 +1283,38 @@ describe("ops-wa's bridge keeps a message and takes a confirm from the owner alo
       expect(stored(o.data)["wa.guestPolicy"]).toBe("status only")
     })
 
+    test.each(["yes", "never mind"])(
+      "a late placeholder whose words, %s, follow as a live message leaves the question open (#4293)",
+      async (words) => {
+        const o = owned()
+        const c = await chat(o)
+        const late = c.fake.message(jid(OWNER), words, { id: "late1" })
+        c.fake.upsert([{ ...late, message: undefined }], "append")
+        await c.pass()
+        o.advance(5000)
+        await c.question()
+        c.fake.upsert([late])
+        await c.pass()
+        expect(stored(o.data)).toEqual({})
+        await c.says("yes")
+        expect(stored(o.data)["wa.guestPolicy"]).toBe("status only")
+      },
+    )
+
+    test("a late message sent before the question lets no session's text pass it (#4293)", async () => {
+      const o = owned()
+      const c = await chat(o)
+      const late = c.fake.message(jid(OWNER), "one moment", { id: "late1" })
+      o.advance(5000)
+      await c.question()
+      o.advance(5000)
+      c.fake.upsert([late], "append")
+      await c.pass()
+      expect((await c.session("a made-up update")).said).toStartWith("waits: ")
+      await c.says("yes")
+      expect(stored(o.data)["wa.guestPolicy"]).toBe("status only")
+    })
+
     test("a late message hides no line sent after the question, so the next plain yes gets the question again (#4293)", async () => {
       const o = owned()
       const c = await chat(o)
