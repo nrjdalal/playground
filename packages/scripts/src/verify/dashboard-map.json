@@ -484,7 +484,7 @@
     },
     {
       "route": "POST /api/v1/ext/items/:scope/:kind/:key/revisions/:rev/judge",
-      "use": "Scores, accepts or rejects a proposal with a reason, a 5 or an accept moving it out of proposed/, the same verdict `playground ext score`, `accept` and `reject` write in the folders."
+      "use": "Scores, accepts or rejects a proposal with a reason, an accept, or a 5 where the owner's yes is not needed, moving it out of proposed/, the same verdict `playground ext score`, `accept` and `reject` write in the folders."
     },
     {
       "route": "POST /api/v1/managers/order",

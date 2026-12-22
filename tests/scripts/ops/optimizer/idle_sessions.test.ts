@@ -581,9 +581,9 @@ describe("collect: live sessions with nothing to do", () => {
       const cache = join(emptyDir(), "prs.json")
       const api = async (path: string) =>
         path.includes("/comments")
-          ? lines.map((body) => ({ body }))
+          ? lines.map((body) => ({ body, user: { login: "o" } }))
           : { comments: lines.length, head: { ref: "pg-3146-x", sha: HEAD }, state: "open" }
-      return (url: string) => prStateLive(url, NOW, cache, api)
+      return (url: string) => prStateLive(url, NOW, cache, api, () => ["o"])
     }
     const ended = async (lines: string[]) =>
       (
@@ -990,6 +990,53 @@ describe("prStateLive: the PR cache", () => {
     expect((await prStateLive(other, 1_000, cache, reopened.api))?.state).toBe("closed")
     expect((await prStateLive(other, 1_000_000, cache, reopened.api))?.state).toBe("open")
   })
+
+  // The live read whole, its logins from the data folder's settings and gh's own account, with gh a stub on PATH.
+  test.each([
+    ["acme/app", ["Acme", "acme-checker"]],
+    ["org/listed", ["org", "acme", "acme-checker"]],
+    ["org/other", ["org", "acme"]],
+  ])(
+    "on %s a verdict counts from a trusted login alone, the gh account's on another owner's repo too (#4108)",
+    (repo, counted) => {
+      const box = emptyDir()
+      mkdirSync(join(box, "extensions"))
+      const values = {
+        "github.reviewerRepos": ["org/listed"],
+        "github.reviewers": ["acme-checker"],
+      }
+      writeFileSync(
+        join(box, "extensions", "policy.json"),
+        JSON.stringify({ schemaVersion: 1, values }),
+      )
+      const logins = ["Acme", "acme", "acme-checker", "org", "stranger"]
+      const said = logins.map((login, i) => ({
+        body: `## ReviewBot · round 1: 5/5 at ${i}000000 · 0 blocking`,
+        user: { login },
+      }))
+      const comments = [...said, { body: "## TesterBot · PASS at 9000000", user: null }]
+      writeFileSync(join(box, "comments.json"), JSON.stringify(comments))
+      writeFileSync(join(box, "pull.json"), JSON.stringify({ ...pull("open"), comments: 6 }))
+      const gh = `#!/bin/sh
+case "$2" in
+user) echo acme ;;
+*/comments*) cat "${box}/comments.json" ;;
+*) cat "${box}/pull.json" ;;
+esac
+`
+      writeFileSync(join(box, "gh"), gh, { mode: 0o755 })
+      const module = join(import.meta.dir, "../../../../scripts/ops/optimizer/idle_sessions")
+      const code = `import { prStateLive } from ${JSON.stringify(module)}
+const url = "https://github.com/${repo}/pull/1"
+const read = await prStateLive(url, 1_000, ${JSON.stringify(join(box, "prs.json"))})
+console.log(JSON.stringify(read?.verdicts.map((v) => v.at)))`
+      const env = { ...process.env, PATH: `${box}:${process.env.PATH}`, PLAYGROUND_DATA_DIR: box }
+      const run = Bun.spawnSync([process.execPath, "-e", code], { env })
+      const at = JSON.parse(run.stdout.toString() || "null") as string[] | null
+      const names = [...new Set(at?.map((sha) => logins[Number(sha[0])]!.toLowerCase()))]
+      expect(names.sort()).toEqual(counted.map((login) => login.toLowerCase()).sort())
+    },
+  )
 
   // A checker's prs list names a PR not yet opened by its issue, open until the PR that closes it merges.
   test("an issue reads open or closed, with no head and no verdicts (#706)", async () => {

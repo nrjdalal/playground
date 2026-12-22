@@ -867,6 +867,21 @@ describe("runMoves", () => {
     expect(lines).toEqual([`moved b7k2mq-reviewer to ${SECOND}`])
   })
 
+  test("a move whose resume came back on models.default says so in its line", async () => {
+    const said =
+      "spawn.sh: b7k2mq-worker resumes on claude-opus-5-6, since models.claude no longer lists claude-opus-4-5, the model its resume record names"
+    const lines = await runMoves([{ from: FIRST, name: "b7k2mq-worker", to: SECOND }], {
+      checker: () => false,
+      data: data(),
+      dryRun: false,
+      marked: () => true,
+      record: async () => RECORD,
+      repo: "/repo",
+      run: async (argv) => ({ code: 0, out: argv[0] === "bash" ? `${said}\nstarted\n` : "" }),
+    })
+    expect(lines).toEqual([`moved b7k2mq-worker to ${SECOND}; ${said}`])
+  })
+
   test("a moved session counts against the sessions cap again: its row's priority mark is cleared once its resume is up", async () => {
     const calls: string[] = []
     const lines = await runMoves([{ from: FIRST, name: "b7k2mq-worker", to: SECOND }], {
@@ -1095,8 +1110,14 @@ describe("a gone or refused account", () => {
     records: Record<string, string>,
     live: string,
     failure?: { at: Date; reason: string },
-    // own: the login usage.json reads, this machine's own; full: every listed account's week at 100%
-    extra: { dryRun?: boolean; full?: boolean; own?: string } = {},
+    // asked: the live session is the Assistant, its Inbox card posted that many minutes ago and still open; own: the login usage.json reads, this machine's own; full: every listed account's week at 100%; said: what the resume prints
+    extra: {
+      asked?: number
+      dryRun?: boolean
+      full?: boolean
+      own?: string
+      said?: string
+    } = {},
   ) => {
     const dir = mkdtempSync(join(tmpdir(), "ops-move-gone-"))
     dirs.push(dir)
@@ -1129,6 +1150,18 @@ describe("a gone or refused account", () => {
         }),
       )
     }
+    if (extra.asked !== undefined) {
+      writeFileSync(
+        join(dir, "roster.json"),
+        JSON.stringify({ agents: [{ kind: "assistant", name: live, status: "working" }] }),
+      )
+      mkdirSync(join(dir, "ops", "session-resume"), { recursive: true })
+      const posted = new Date(now.getTime() - extra.asked * 60_000).toISOString()
+      writeFileSync(
+        join(dir, "ops", "session-resume", "asks.json"),
+        JSON.stringify({ [`${live} ask ${records[live]}`]: { at: posted, id: "i7" } }),
+      )
+    }
     const calls: string[][] = []
     const before = process.env.PLAYGROUND_DATA_DIR
     process.env.PLAYGROUND_DATA_DIR = dir
@@ -1138,7 +1171,11 @@ describe("a gone or refused account", () => {
         live: async () => new Map([[SID, { name: live }]]),
         now,
         repo: "/repo",
-        run: async (argv) => (calls.push(argv), { code: 0, out: "" }),
+        run: async (argv) => {
+          calls.push(argv)
+          if (argv[0] === "bash") return { code: 0, out: extra.said ?? "" }
+          return { code: 0, out: argv.includes("get") ? '{\n  "status": "open"\n}\n' : "" }
+        },
       })
       return { calls, dir, lines, now }
     } finally {
@@ -1158,6 +1195,30 @@ describe("a gone or refused account", () => {
     expect(calls[1]?.[2]).toContain(`--account '${SECOND}' --priority`)
     expect(lines).toContain(`moved worker-brave-otter to ${SECOND}`)
   })
+
+  test.each([
+    ["on the model its record names", "", ""],
+    [
+      "on models.default, its record's model off the list",
+      "spawn.sh: assistant resumes on claude-opus-5-6, since models.claude no longer lists claude-opus-4-5, the model its resume record names",
+      "; ",
+    ],
+  ])(
+    "a move past an unanswered card closes the card, the session back %s",
+    async (_on, said, joins) => {
+      const { calls, lines } = await pass(
+        [FIRST, SECOND],
+        { assistant: FIRST },
+        "assistant",
+        { at: new Date(), reason: "oauth_org_not_allowed" },
+        { asked: 60, said: `${said}\nstarted\n` },
+      )
+      expect(lines).toContain(`moved assistant to ${SECOND}${joins}${said}`)
+      const settles = calls.filter((c) => c.includes("settle"))
+      expect(settles).toHaveLength(1)
+      expect(settles[0]).toContain("i7")
+    },
+  )
 
   test("a reviewer moved by a pass resumes with no --model, as its name places it", async () => {
     const { calls } = await pass(
@@ -1257,5 +1318,147 @@ describe("a gone or refused account", () => {
     expect(readFileSync(join(dir, "resume", "worker-brave-otter.sh"), "utf8")).toBe(
       record("worker-brave-otter", OWN),
     )
+  })
+})
+
+// PG-3779: one hold gets one wait line to Ops, whatever the passes between read.
+describe("one wait line a hold", () => {
+  const NAME = "worker-brave-otter"
+  const RESET = at(3 * 24 * 60)
+  type Pass = {
+    accounts?: string[]
+    // the first account's reset, or null for a reading that names no window
+    reset?: string | null
+    screen?: boolean
+  }
+  // The texts Ops is sent over passes run at the given minutes on one data folder, the second account always full.
+  const waits = async (passes: [minute: number, pass: Pass][]): Promise<string[]> => {
+    const dir = mkdtempSync(join(tmpdir(), "ops-move-wait-"))
+    dirs.push(dir)
+    mkdirSync(join(dir, "resume"), { recursive: true })
+    mkdirSync(join(dir, "ops", "unstick"), { recursive: true })
+    writeFileSync(
+      join(dir, "resume", `${NAME}.sh`),
+      `#!/bin/bash\n# account: ${FIRST}\nexec /x/scripts/spawn.sh resume ${NAME} /x/tree sid --account ${FIRST}\n`,
+    )
+    const before = process.env.PLAYGROUND_DATA_DIR
+    process.env.PLAYGROUND_DATA_DIR = dir
+    try {
+      for (const [minute, { accounts = [FIRST, SECOND], reset = null, screen }] of passes) {
+        const now = new Date(at(minute))
+        storeWith(dir, {}, { "usage.accounts": accounts.map((email) => ({ email })) })
+        for (const [email, until] of [
+          [FIRST, reset],
+          [SECOND, at(30 * 24 * 60)],
+        ] as const)
+          writeFileSync(
+            join(dir, `usage-${email.split("@")[0]}.json`),
+            JSON.stringify({
+              account: email,
+              rate_limits: until
+                ? { seven_day: { resets_at: Date.parse(until) / 1000, used_percentage: 100 } }
+                : {},
+              writtenAt: now.toISOString(),
+            }),
+          )
+        writeFileSync(
+          join(dir, "ops", "unstick", "state.json"),
+          JSON.stringify({
+            blocked: screen ? { sid: { account: FIRST, kind: "usage-limit" } } : {},
+            writtenAt: now.toISOString(),
+          }),
+        )
+        await moveCycle({
+          live: async () => new Map([["sid", { name: NAME }]]),
+          now,
+          repo: "/repo",
+          run: async () => {
+            throw new Error("a pass with no account free runs nothing")
+          },
+        })
+      }
+    } finally {
+      if (before === undefined) delete process.env.PLAYGROUND_DATA_DIR
+      else process.env.PLAYGROUND_DATA_DIR = before
+    }
+    const outbox = join(dir, "ops", "outbox", "ops-session-resume.jsonl")
+    if (!existsSync(outbox)) return []
+    return readFileSync(outbox, "utf8")
+      .trim()
+      .split("\n")
+      .map((line) => (JSON.parse(line) as { text: string }).text.split(" with ")[0]!)
+  }
+  const until = (reset: string) => `${FIRST} is held until ${reset.replace(/\.\d{3}Z$/, "Z")}`
+  const SCREEN = `${FIRST} is held by a limit screen`
+
+  test("a pass between that plans no wait, its reading naming no window, sends no second line", async () => {
+    expect(
+      await waits([
+        [0, { reset: RESET }],
+        [1, { reset: RESET }],
+        [2, {}],
+        [3, { reset: RESET }],
+        [30, {}],
+        [90, { reset: RESET }],
+      ]),
+    ).toEqual([until(RESET)])
+  })
+
+  test("a reset that reads null from a limit screen, then a time again, sends no second line", async () => {
+    expect(
+      await waits([
+        [0, { reset: RESET }],
+        [1, { screen: true }],
+        [2, { reset: RESET }],
+      ]),
+    ).toEqual([until(RESET)])
+    expect(
+      await waits([
+        [0, { screen: true }],
+        [1, { reset: RESET }],
+        [2, { screen: true }],
+        [3, {}],
+        [4, { screen: true }],
+      ]),
+    ).toEqual([SCREEN])
+  })
+
+  test("a limit screen a pass between does not see is one hold, and one seen again 10 minutes on is a new one", async () => {
+    const seen: [number, Pass][] = [
+      [0, { screen: true }],
+      [1, {}],
+      [2, { screen: true }],
+      [11, { screen: true }],
+    ]
+    expect(await waits(seen)).toEqual([SCREEN])
+    expect(await waits([...seen, [22, { screen: true }]])).toEqual([SCREEN, SCREEN])
+  })
+
+  test("a later reset is a new hold, and so is one on the same account once the first has ended", async () => {
+    const next = at(4 * 24 * 60)
+    expect(
+      await waits([
+        [0, { reset: RESET }],
+        [1, { reset: next }],
+        [2, { reset: RESET }],
+        [3, { reset: next }],
+      ]),
+    ).toEqual([until(RESET), until(next)])
+    expect(
+      await waits([
+        [0, { reset: at(60) }],
+        [61, { screen: true }],
+      ]),
+    ).toEqual([until(at(60)), SCREEN])
+  })
+
+  test("a held account that leaves usage.accounts is a new hold, told as gone", async () => {
+    const lines = await waits([
+      [0, { reset: RESET }],
+      [1, { accounts: [SECOND], reset: RESET }],
+      [2, { accounts: [SECOND], reset: RESET }],
+    ])
+    expect(lines).toHaveLength(2)
+    expect(lines[1]).toContain(`${FIRST}, which usage.accounts no longer lists`)
   })
 })

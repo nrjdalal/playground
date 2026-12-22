@@ -14,6 +14,7 @@ import {
   metricsBusy,
   type ModelConfig,
   type ModelDeps,
+  recordServer,
   sizeOf,
   useModel,
 } from "../../../../../packages/scripts/src/local-model/model"
@@ -790,5 +791,85 @@ describe("readModelMetrics (PG-2749)", () => {
     } finally {
       server.stop(true)
     }
+  })
+})
+
+describe("playground model record, a server started by hand", () => {
+  const now = () => new Date("2026-11-17T06:00:00.000Z")
+  const at = { machine: PEER.name, now }
+
+  test("writes this machine's row: its port and maxSessions, with a blank container", async () => {
+    const data = scratch()
+    expect(await recordServer("qwen36", 8001, 2, { ...at, data })).toEqual({
+      code: 0,
+      line: `qwen36 on ${PEER.name} at 127.0.0.1:8001, up to 2 sessions, is recorded in ${statePath(data)}`,
+    })
+    expect(await modelServers(data, PEER.name)).toEqual({
+      qwen36: {
+        busyAt: "2026-11-17T06:00:00.000Z",
+        container: "",
+        maxSessions: 2,
+        port: 8001,
+        share: 0,
+        startedAt: "2026-11-17T06:00:00.000Z",
+      },
+    })
+  })
+
+  test.each([
+    ["a name no model folder takes", "Qwen/3", 8001, 2, "Qwen/3 is not a model name"],
+    ["a port outside PORTS", "qwen36", 9000, 2, "9000 is no model server's port"],
+    ["a cap of 0", "qwen36", 8001, 0, "--max-sessions takes a whole number over 0"],
+    ["a cap that is no number", "qwen36", 8001, Number("x"), "--max-sessions takes"],
+  ])("refuses %s and writes nothing", async (_, name, port, cap, line) => {
+    const data = scratch()
+    const result = await recordServer(name, port, cap, { ...at, data })
+    expect(result.code).toBe(1)
+    expect(result.line).toContain(line)
+    expect(await readModelState(data)).toEqual({})
+  })
+
+  test("refuses a port another model's row holds, leaving it as it is", async () => {
+    const data = scratch()
+    await writeMachineState(data, PEER.name, { servers: { "k-model": kServer } })
+    const result = await recordServer("qwen36", 8000, 2, { ...at, data })
+    expect(result.code).toBe(1)
+    expect(result.line).toContain(`names k-model on ${PEER.name}'s port 8000`)
+    expect(await modelServers(data, PEER.name)).toEqual({ "k-model": kServer })
+  })
+
+  test("refuses a name whose row playground model use made, leaving its container as it is", async () => {
+    const data = scratch()
+    await writeMachineState(data, PEER.name, { servers: { "k-model": kServer } })
+    const result = await recordServer("k-model", 8001, 2, { ...at, data })
+    expect(result.code).toBe(1)
+    expect(result.line).toContain(
+      `k-model on ${PEER.name} is a container playground model use started`,
+    )
+    expect(await modelServers(data, PEER.name)).toEqual({ "k-model": kServer })
+  })
+
+  test("the keep beat leaves a recorded server alone when it is the kept model's name", async () => {
+    const data = scratch()
+    await recordServer("k-model", 8001, 2, { ...at, data })
+    const run = stub(box(), data)
+    run.advance(24 * 60 * 60_000)
+    expect(await keepUp(run.deps)).toBeNull()
+    expect(run.steps).toEqual(["metrics 8001"])
+    expect((await modelServers(data, PEER.name))["k-model"]).toMatchObject({
+      container: "",
+      port: 8001,
+      maxSessions: 2,
+    })
+  })
+
+  test("the keep beat reads a recorded server's /metrics, never stops it and tells ops nothing", async () => {
+    const data = scratch()
+    await recordServer("qwen36", 8001, 2, { ...at, data })
+    const run = stub(box(), data, { config: { ...PEER_CONFIG, keep: "" } })
+    run.advance(24 * 60 * 60_000)
+    expect(await keepUp(run.deps)).toBeNull()
+    expect(run.steps).toEqual(["metrics 8001"])
+    expect((await modelServers(data, PEER.name)).qwen36?.port).toBe(8001)
   })
 })

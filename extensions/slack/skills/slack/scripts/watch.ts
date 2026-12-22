@@ -15,13 +15,13 @@ import { readPolicy, slackSettings } from "../../../../../packages/settings/src"
 import { history, ownerMessages, PLAYGROUND, readSent, type Slack, slackOf, tokenOf } from "./slack"
 
 const STATE = "dm-watch.json"
-// How far back each pass reads; a first pass hands on only the last 2 minutes, so a new install replays no history.
+// How far back each pass reads; a first pass, or one whose state file does not parse, hands on only the last 2 minutes and keeps that floor as `since`, so a new install replays no history.
 const WINDOW_S = 3600
 const FIRST_S = 120
 
 // bravo marks a message past its hand-on, sent to the assistant seat or logged as kept with the dispatcher, so neither happens twice; the name is kept from when the second dispatcher was the backup, so a file written before reads the same.
 type Handed = { at: number; bravo?: true; text: string; ts: string }
-type State = { handed: Handed[]; stuckTold?: string }
+type State = { handed: Handed[]; since?: number; stuckTold?: string }
 type Io = {
   assistant: () => Promise<string | undefined>
   busy: () => Promise<boolean>
@@ -43,11 +43,12 @@ export async function watch(io: Io) {
   const { assistant, busy, channel, dir, log, now, owner, send, slack, stuck, tellOps } = io
   const path = join(dir, STATE)
   await mkdir(dir, { recursive: true })
-  const state: State = await Bun.file(path)
+  const saved: State | null = await Bun.file(path)
     .json()
-    .catch(() => ({ handed: [] }))
-  const first = !(await Bun.file(path).exists())
-  const oldest = now - (first ? FIRST_S : WINDOW_S)
+    .catch(() => null)
+  const first = !Array.isArray(saved?.handed)
+  const state: State = first ? { handed: [], since: now - FIRST_S } : saved!
+  const oldest = Math.max(state.since ?? 0, now - (first ? FIRST_S : WINDOW_S))
   const read = await history(slack, { channel, limit: "200", oldest: String(oldest) })
   const known = new Set(state.handed.map((h) => h.ts))
   const sent = await readSent(dir)

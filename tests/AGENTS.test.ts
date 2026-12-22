@@ -3,13 +3,17 @@ import { dirname, join } from "node:path"
 
 const ROOT = join(import.meta.dir, "..")
 
-// AGENTS.md plus every file it imports, in chars: what every session loads before its first turn, set at 27,733 plus 5% once the Playground section's detail moved to the files its lines point to.
-const BUDGET = 29_100
+// Claude Code loads it when a session reads a file its paths name, so a dashboard rule's line costs no other session's start.
+const RULES = ".claude/rules/dashboard.md"
+const textOf = (file: string) => Bun.file(join(ROOT, file)).text()
+
+// AGENTS.md plus every file it imports, in chars: what every session loads before its first turn, set at 21,670 plus 5% once the dashboard section moved to RULES.
+const BUDGET = 22_750
 
 // The test goes red at this share of BUDGET, which keeps 3% of it free for PRs that pass alone and merge together.
 const MARGIN = 0.97
 
-// Every ALWAYS rule by its first five words: each keeps its line in AGENTS.md, so it loads into every session, while a dashboard rule's full text stays in its topic file.
+// Every ALWAYS rule by its first five words: each keeps its line in AGENTS.md, which loads into every session, or a dashboard rule in RULES, while a dashboard rule's full text stays in its topic file.
 const ALWAYS = [
   "Do every change in its",
   "Settle a new or altered",
@@ -91,7 +95,7 @@ describe("AGENTS.md", () => {
 
   // A topic file holds dashboard rules with no ALWAYS line too, so each is reached by a pointer naming when to read it.
   test("every dashboard topic file is reached by a pointer", async () => {
-    const text = await Bun.file(join(ROOT, "AGENTS.md")).text()
+    const text = await textOf(RULES)
     const topics = [...new Bun.Glob(".agents/dashboard/*.md").scanSync({ cwd: ROOT, dot: true })]
     expect(topics.length).toBeGreaterThan(0)
     expect(
@@ -99,23 +103,48 @@ describe("AGENTS.md", () => {
     ).toEqual([])
   })
 
-  test("every ALWAYS rule keeps its line in AGENTS.md", async () => {
-    const text = await Bun.file(join(ROOT, "AGENTS.md")).text()
+  // A rule no topic file opens binds every session, so RULES, which most sessions never load, is no home for it.
+  test("every ALWAYS rule keeps its line in AGENTS.md, a dashboard rule there or in the dashboard's rule file", async () => {
+    const every = await textOf("AGENTS.md")
+    const either = every + (await textOf(RULES))
     const topics = [...new Bun.Glob(".agents/dashboard/*.md").scanSync({ cwd: ROOT, dot: true })]
     const dashboard = await Promise.all(topics.map((file) => Bun.file(join(ROOT, file)).text()))
     const heads = dashboard.flatMap((topic) =>
       [...topic.matchAll(/^- ALWAYS: (\S+(?: \S+){0,4})/gm)].map((match) => match[1]),
     )
     expect(
-      [...new Set([...ALWAYS, ...heads])].filter((head) => !text.includes(`- ALWAYS: ${head}`)),
+      [...new Set([...ALWAYS, ...heads])].filter(
+        (head) => !(heads.includes(head) ? either : every).includes(`- ALWAYS: ${head}`),
+      ),
     ).toEqual([])
   })
 
-  // A dashboard rule's line in AGENTS.md sits under its topic's pointer, indented or not, until the next heading, and that topic file still holds the rule whole.
+  // Claude Code matches paths from the worktree the session started in, so a session that reads another checkout's file, or only runs the stack, reaches RULES by this line alone.
+  test("the dashboard's rule file loads on the dashboard's folders, and AGENTS.md points every other session to it", async () => {
+    const front = /^---\npaths:\n((?:  - "[^"]+"\n)+)---\n/.exec(await textOf(RULES))?.[1]
+    const paths = [...(front ?? "").matchAll(/"([^"]+)"/g)].map((match) => match[1])
+    expect(paths).toEqual(["api/hono/**", "packages/db/**", "web/next/**"])
+    const pointer = (await textOf("AGENTS.md"))
+      .split("\n")
+      .find((line) =>
+        line.startsWith(`- Read \`${RULES}\` before you change or review a file under`),
+      )
+    for (const path of paths) expect(pointer).toContain(`\`${path.replace("**", "")}\``)
+    expect(pointer).toContain("in whichever checkout it is")
+    expect(pointer).toContain("before you run `bun run dev`")
+  })
+
+  test("AGENTS.md keeps the two rules that bind a session which opens no dashboard file", async () => {
+    const text = await textOf("AGENTS.md")
+    expect(text).toContain("\n- ALWAYS: Start it (`bun run dev`) as a process of a herdr pane")
+    expect(text).toContain("\n- ALWAYS: Stop `bun run dev` before running")
+  })
+
+  // A dashboard rule's line in RULES sits under its topic's pointer, indented or not, until the next heading, and that topic file still holds the rule whole.
   test("every dashboard ALWAYS line opens a rule its topic file holds", async () => {
     const lost: string[] = []
     let topic = ""
-    for (const line of (await Bun.file(join(ROOT, "AGENTS.md")).text()).split("\n")) {
+    for (const line of (await textOf(RULES)).split("\n")) {
       if (line.startsWith("#")) topic = ""
       topic = /read `(\.agents\/dashboard\/[^`]+)` before you change/.exec(line)?.[1] ?? topic
       const head = /^\s*- ALWAYS: (\S+(?: \S+){0,4})/.exec(line)?.[1]

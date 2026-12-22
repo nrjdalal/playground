@@ -14,8 +14,8 @@ import {
   transcript,
 } from "./spawn-fake"
 
-// Each case runs restore, which runs spawn.sh resume once a record, each starting fake processes.
-setDefaultTimeout(60_000)
+// A case runs restore, which resumes 4 sessions at most, one spawn.sh each, so its limit is 20 s for each of the 5 runs of spawn.sh and room for one start's own timeouts (120 s on herdr's screen, 13 s on vm_stat and 10 s on top); the stand-ins answer at once, so a row meets none of them, and a resume that meets one goes on.
+setDefaultTimeout(243_000)
 
 const ids = {
   builder: "bbbbbbbb-0000-4000-8000-0000000000b1",
