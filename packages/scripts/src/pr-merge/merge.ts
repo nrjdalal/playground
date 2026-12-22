@@ -47,7 +47,7 @@ export type RunResult = { code: number; stderr: string; stdout: string }
 // Runs gh with these arguments; a test hands in a stub, as the Usage app's prs.ts does.
 export type Run = (args: string[]) => Promise<RunResult>
 
-// gh, skipped while the gh-auth beat's fresh result reads failed (ghSkipped), so the train never floods a broken gh, and stopped at timeoutMs, as ghCall is; a squash stopped there may have landed, so squashAt reads the PR after every try.
+// gh, skipped while the gh-auth beat's fresh result reads failed (ghSkipped), so the train never floods a broken gh, and stopped at timeoutMs, as ghCall is; a squash stopped there may have landed, so squashAt reads the PR after every try; it waits for the end of gh's output, so a child of gh that kept that output open would hold it past the limit.
 export const ghIn = async (
   args: string[],
   env: NodeJS.ProcessEnv,

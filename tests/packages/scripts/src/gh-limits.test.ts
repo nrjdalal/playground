@@ -36,15 +36,24 @@ const callAt = (text: string, at: number): string => {
   return text.slice(at)
 }
 
-const unlimited = (text: string): string[] =>
-  [...text.matchAll(/\b(?:spawn|spawnSync|execFile|execFileSync)\(\s*\[?\s*["']gh["']/g)]
+// Each gh a script starts by Bun, node or Python with no timeout in the call; Bun's shell form takes none, so it always counts.
+const STARTS =
+  /\b(?:(?:spawn|spawnSync|execFile|execFileSync)\(\s*(?:\{\s*cmd:\s*)?|subprocess\.(?:run|Popen|call|check_call|check_output)\(\s*)\[?\s*["']gh["']/g
+const unlimited = (text: string): string[] => [
+  ...[...text.matchAll(STARTS)]
     .map((m) => callAt(text, m.index))
-    .filter((call) => !/\btimeout\b/.test(call))
+    .filter((call) => !/\btimeout\b/.test(call)),
+  ...(text.match(/\$`\s*gh\s/g) ?? []),
+]
 
 // On a locked keyring gh waits forever, so a spawn with no limit hangs whatever started it (#3782).
 test("every script that starts gh itself gives it a time limit", async () => {
   expect(unlimited('Bun.spawnSync(["gh", ...args], { stderr: "pipe" })')).toHaveLength(1)
+  expect(unlimited('Bun.spawnSync({ cmd: ["gh", "api"], stderr: "pipe" })')).toHaveLength(1)
+  expect(unlimited("await Bun.$`gh api user`")).toHaveLength(1)
+  expect(unlimited('subprocess.run(["gh", "pr", "list"], text=True)')).toHaveLength(1)
   expect(unlimited('Bun.spawnSync(["gh", f(x)], { timeout: 5 })')).toEqual([])
+  expect(unlimited('subprocess.run(["gh", "pr", "list"], text=True, timeout=60)')).toEqual([])
   const listed = Bun.spawnSync(
     ["git", "-C", ROOT, "ls-files", "packages/scripts/src", "scripts", "extensions/core/skills"],
     { stdout: "pipe" },
@@ -52,7 +61,7 @@ test("every script that starts gh itself gives it a time limit", async () => {
   const files = listed.stdout
     .toString()
     .split("\n")
-    .filter((f) => /\.(ts|tsx|js|mjs)$/.test(f) && !f.startsWith("scripts/hooks/bundled/"))
+    .filter((f) => /\.(ts|tsx|js|mjs|py)$/.test(f) && !f.startsWith("scripts/hooks/bundled/"))
   expect(files.length).toBeGreaterThan(100)
   const found: string[] = []
   for (const f of files)
