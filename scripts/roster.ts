@@ -1,5 +1,6 @@
 #!/usr/bin/env bun
 // The roster's one writer, ported from ~/.playground/roster.py: atomic writes, times from the UTC clock, titles cut to 40 characters.
+import { Database } from "bun:sqlite"
 import { open, readFile, rename, rm, stat } from "node:fs/promises"
 import { join } from "node:path"
 
@@ -54,8 +55,13 @@ const path = join(dataDir(process.env), "roster.json")
 
 const now = (): string => new Date().toISOString().replace(/\.\d{3}Z$/, "Z")
 
-// A lock beside the roster, an exclusive create holding `<pid> <time>`, so the one writer's two calls wait on it.
+// The lock file an older copy of this script knows, an exclusive create holding `<pid> <time>`; a write holds it too, under the system's lock, until no checkout runs such a copy.
 const lockPath = path + ".lock"
+
+// An empty SQLite file whose exclusive transaction is the write lock: the system frees it when its holder ends, so no call ever has to judge it stale.
+const systemLockPath = lockPath + ".db"
+
+const LOCK_WAIT_MS = 15_000
 
 // A lock holds `<pid> <ISO time>`; its pid and age let a call take over a stale one and wait on a live one.
 type Lock = { pid: number; ageSeconds: number; time: string }
@@ -84,8 +90,34 @@ const pidAlive = (pid: number): boolean => {
   }
 }
 
+const heldRefusal = (held: Lock | null): Refusal =>
+  new Refusal(
+    held
+      ? `roster.ts: ${lockPath} is held by pid ${held.pid} since ${held.time}, so this write waits; try again`
+      : `roster.ts: ${lockPath} is held and unreadable, so this write waits; try again`,
+    1,
+  )
+
 // The write lock, held from before the load to after the write, so two overlapping writes never read the same version.
 async function lockRoster(): Promise<() => Promise<void>> {
+  const db = new Database(systemLockPath)
+  try {
+    db.run(`PRAGMA busy_timeout = ${LOCK_WAIT_MS}`)
+    db.run("BEGIN EXCLUSIVE")
+    const release = await lockOldCopies()
+    return async () => {
+      await release()
+      db.close()
+    }
+  } catch (error) {
+    db.close()
+    if ((error as { code?: string }).code === "SQLITE_BUSY") throw heldRefusal(await readLock())
+    throw error
+  }
+}
+
+// Holds the lock file older copies know; only the system lock's holder gets here, so no two calls of this copy judge one stale file.
+async function lockOldCopies(): Promise<() => Promise<void>> {
   const started = Date.now()
   const body = `${process.pid} ${now()}`
   for (;;) {
@@ -103,6 +135,9 @@ async function lockRoster(): Promise<() => Promise<void>> {
         // A gone pid, or a lock over 30 s old, is stale, so the write takes the lock, says so, and retries.
         const gone = !pidAlive(held.pid)
         if (gone || held.ageSeconds > 30) {
+          // Its holder may have ended as it should and an older copy taken the lock since, so only the lock just judged is removed.
+          const still = await readLock()
+          if (still?.pid !== held.pid || still.time !== held.time) continue
           console.error(
             `roster.ts: took over ${lockPath}, held by ${gone ? "gone " : ""}pid ${held.pid} since ${held.time}${gone ? "" : ", over 30 s old"}`,
           )
@@ -124,13 +159,7 @@ async function lockRoster(): Promise<() => Promise<void>> {
           continue
         }
       }
-      if (Date.now() - started >= 5000)
-        throw new Refusal(
-          held
-            ? `roster.ts: ${lockPath} is held by pid ${held.pid} since ${held.time}, so this write waits; try again`
-            : `roster.ts: ${lockPath} is held and unreadable, so this write waits; try again`,
-          1,
-        )
+      if (Date.now() - started >= LOCK_WAIT_MS) throw heldRefusal(held)
       await Bun.sleep(50)
     }
   }

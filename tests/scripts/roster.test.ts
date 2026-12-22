@@ -1826,9 +1826,29 @@ const lockSet = async (
   return { code, err: await new Response(proc.stderr).text() }
 }
 
-// Waits for a held call to reach its gate; the row's own limit bounds it.
-const reached = async (gate: string): Promise<void> => {
-  while (!existsSync(`${gate}.at`)) await Bun.sleep(5)
+// Waits for a held call to reach its gate, or for `ms` when the lock may keep it from there.
+const reached = async (gate: string, ms = 30_000): Promise<void> => {
+  const end = Date.now() + ms
+  while (!existsSync(`${gate}.at`) && Date.now() < end) await Bun.sleep(5)
+}
+const open = (gate: string) => writeFileSync(`${gate}.go`, "")
+
+const LOCK_ROWS = ["lock-r0", "lock-r1", "lock-r2"] as const
+const lockConfig = (): string =>
+  configWith(
+    LOCK_ROWS.map((name) => ({
+      kind: "worker",
+      name,
+      role: "worker",
+      status: "working",
+      task: "t",
+    })),
+  )
+const lockEtas = (config: string) => {
+  const roster = JSON.parse(
+    readFileSync(join(config, "playground", "roster.json"), "utf8"),
+  ) as RosterFile
+  return LOCK_ROWS.map((name) => agentOf(roster, name)?.eta)
 }
 
 describe("the write lock (#2966)", () => {
@@ -1838,7 +1858,7 @@ describe("the write lock (#2966)", () => {
   })
 
   // Two sets on two rows, launched before either is awaited, so both load the same file and race; each round's times are distinct, so a lost change shows on read-back.
-  // Its limit of 250 s is its work, 50 rounds of the lock's 5 s wait at most, where 30 s ran out at load5 about 30; not timeout 0, since then an earlier row's spent timer ends this row's sets (oven-sh/bun#50348, measured).
+  // Its limit of 750 s is its work, 50 rounds of the lock's 15 s wait at most, where 30 s ran out at load5 about 30; not timeout 0, since then an earlier row's spent timer ends this row's sets (oven-sh/bun#50348, measured).
   test("fifty rounds of two overlapping sets each keep both updates", async () => {
     const config = configWith([
       { kind: "worker", name: "lock-r0", role: "worker", status: "working", task: "t" },
@@ -1875,63 +1895,110 @@ describe("the write lock (#2966)", () => {
       if (agentOf(roster, "lock-r1")?.eta !== b) lost.push(`round ${round}: lock-r1`)
     }
     expect(lost, "updates lost by a write that exited 0").toEqual([])
-  }, 250_000)
+  }, 750_000)
 
-  // Two calls judge one dead lock stale, and the second acts on it only once the first holds a lock of its own.
-  test("two calls that both judge one lock stale never both hold it", async () => {
-    const config = configWith([
-      { kind: "worker", name: "lock-r0", role: "worker", status: "working", task: "t" },
-      { kind: "worker", name: "lock-r1", role: "worker", status: "working", task: "t" },
-    ])
+  // Two calls meet one dead lock, and the second acts on it only once the first is past its own takeover, or held out by the lock.
+  test("two calls that meet one stale lock never both hold it", async () => {
+    const config = lockConfig()
     writeFileSync(lockPathFor(config), `4194305 ${isoNow()}`)
     const [a, b] = [inMinutes(60), inMinutes(61)]
-    const gates = { late: join(config, "late"), first: join(config, "first") }
-    const late = lockSet(config, "lock-r1", b, { at: "takeover", gate: gates.late })
-    await reached(gates.late)
-    const first = lockSet(config, "lock-r0", a, { at: "write", gate: gates.first })
-    await reached(gates.first)
-    writeFileSync(`${gates.late}.go`, "")
-    // The late call either ends, having written beside the first, or waits on the first's lock.
-    await Promise.race([late, Bun.sleep(1500)])
-    writeFileSync(`${gates.first}.go`, "")
-    const [r0, r1] = await Promise.all([first, late])
-    const roster = JSON.parse(
-      readFileSync(join(config, "playground", "roster.json"), "utf8"),
-    ) as RosterFile
-    expect({
-      codes: [r0.code, r1.code],
-      r0: agentOf(roster, "lock-r0")?.eta,
-      r1: agentOf(roster, "lock-r1")?.eta,
-    }).toEqual({ codes: [0, 0], r0: a, r1: b })
+    const [first, late] = [join(config, "first"), join(config, "late")]
+    const lateSet = lockSet(config, "lock-r1", b, { at: "takeover", gate: late })
+    await reached(late)
+    const firstSet = lockSet(config, "lock-r0", a, { at: "write", gate: first })
+    await reached(first, 1500)
+    open(late)
+    await Promise.race([lateSet, Bun.sleep(1500)])
+    open(first)
+    const codes = (await Promise.all([firstSet, lateSet])).map((r) => r.code)
+    expect({ codes, etas: lockEtas(config) }).toEqual({ codes: [0, 0], etas: [a, b, undefined] })
   }, 60_000)
 
   // The same with no crash: a call reads a live holder's lock, the holder ends as it should, and a third call takes the lock before the first acts on what it read.
-  test("a holder that ends while its lock is judged leaves the next holder's lock alone", async () => {
-    const names = ["lock-r0", "lock-r1", "lock-r2"]
-    const config = configWith(
-      names.map((name) => ({ kind: "worker", name, role: "worker", status: "working", task: "t" })),
-    )
+  test("a holder that ends while another call waits leaves the next holder's lock alone", async () => {
+    const config = lockConfig()
     const etas = [inMinutes(60), inMinutes(61), inMinutes(62)] as const
-    const gates = names.map((name) => join(config, name))
-    const first = lockSet(config, names[0]!, etas[0], { at: "write", gate: gates[0]! })
-    await reached(gates[0]!)
-    const late = lockSet(config, names[1]!, etas[1], { at: "judge", gate: gates[1]! })
-    await reached(gates[1]!)
-    writeFileSync(`${gates[0]}.go`, "")
-    const r0 = await first
-    const third = lockSet(config, names[2]!, etas[2], { at: "write", gate: gates[2]! })
-    await reached(gates[2]!)
-    writeFileSync(`${gates[1]}.go`, "")
-    await Promise.race([late, Bun.sleep(1500)])
-    writeFileSync(`${gates[2]}.go`, "")
-    const [r1, r2] = await Promise.all([late, third])
-    const roster = JSON.parse(
-      readFileSync(join(config, "playground", "roster.json"), "utf8"),
-    ) as RosterFile
-    expect({
-      codes: [r0.code, r1.code, r2.code],
-      etas: names.map((name) => agentOf(roster, name)?.eta),
-    }).toEqual({ codes: [0, 0, 0], etas: [...etas] })
+    const [first, late, third] = [
+      join(config, "first"),
+      join(config, "late"),
+      join(config, "third"),
+    ]
+    const firstSet = lockSet(config, "lock-r0", etas[0], { at: "write", gate: first })
+    await reached(first)
+    const lateSet = lockSet(config, "lock-r1", etas[1], { at: "judge", gate: late })
+    await reached(late, 1500)
+    open(first)
+    await firstSet
+    const thirdSet = lockSet(config, "lock-r2", etas[2], { at: "write", gate: third })
+    await reached(third, 1500)
+    open(late)
+    await Promise.race([lateSet, Bun.sleep(1500)])
+    open(third)
+    const codes = (await Promise.all([firstSet, lateSet, thirdSet])).map((r) => r.code)
+    expect({ codes, etas: lockEtas(config) }).toEqual({ codes: [0, 0, 0], etas: [...etas] })
+  }, 60_000)
+
+  // The system frees the lock of a write killed outright, so the next writes, two at once, both land.
+  test("a write killed while it holds the lock never blocks the next two or loses one", async () => {
+    const config = lockConfig()
+    const gate = join(config, "killed")
+    const killed = lockSet(config, "lock-r2", inMinutes(62), { at: "write", gate })
+    await reached(gate)
+    for (const proc of lockSets) proc.kill("SIGKILL")
+    expect((await killed).code).not.toBe(0)
+    const [a, b] = [inMinutes(60), inMinutes(61)]
+    const sets = await Promise.all([lockSet(config, "lock-r0", a), lockSet(config, "lock-r1", b)])
+    expect(sets.map((r) => r.code)).toEqual([0, 0])
+    expect(lockEtas(config)).toEqual([a, b, undefined])
+  }, 60_000)
+
+  // An older copy of roster.ts knows roster.json.lock alone, so this row plays one: it takes the file, reads the roster, and writes it back once a new call has met the file.
+  test("a write waits for an older copy's lock file, and both updates land", async () => {
+    const config = lockConfig()
+    const roster = join(config, "playground", "roster.json")
+    const [a, b] = [inMinutes(60), inMinutes(61)]
+    writeFileSync(lockPathFor(config), `${process.pid} ${isoNow()}`, { flag: "wx" })
+    const old = JSON.parse(readFileSync(roster, "utf8")) as RosterFile
+    const gate = join(config, "met")
+    const set = lockSet(config, "lock-r1", b, { at: "judge", gate })
+    await reached(gate)
+    open(gate)
+    await Promise.race([set, Bun.sleep(500)])
+    agentOf(old, "lock-r0")!.eta = a
+    writeFileSync(roster, JSON.stringify(old))
+    rmSync(lockPathFor(config))
+    expect((await set).code).toBe(0)
+    expect(lockEtas(config)).toEqual([a, b, undefined])
+  }, 60_000)
+
+  // The other way round: a write holds the file an older copy takes by an exclusive create, under a live pid, until it has written.
+  test("a write holds the older copy's lock file until it lands", async () => {
+    const config = lockConfig()
+    const gate = join(config, "holds")
+    const set = lockSet(config, "lock-r0", inMinutes(60), { at: "write", gate })
+    await reached(gate)
+    const pid = Number(readFileSync(lockPathFor(config), "utf8").split(" ")[0])
+    expect([...lockSets].map((proc) => proc.pid)).toEqual([pid])
+    open(gate)
+    expect((await set).code).toBe(0)
+    expect(existsSync(lockPathFor(config))).toBe(false)
+  }, 60_000)
+
+  // An older copy can take the file between a write's read of it and its check that the pid is gone, so a write removes only the lock it judged.
+  test("a write that judged a gone holder leaves an older copy's newer lock in place", async () => {
+    const config = lockConfig()
+    writeFileSync(lockPathFor(config), `4194305 ${isoNow()}`)
+    const gate = join(config, "judged")
+    const b = inMinutes(61)
+    const set = lockSet(config, "lock-r1", b, { at: "judge", gate })
+    await reached(gate)
+    const newer = `${process.pid} ${isoNow()}`
+    writeFileSync(lockPathFor(config), newer)
+    open(gate)
+    await Promise.race([set, Bun.sleep(500)])
+    expect(existsSync(lockPathFor(config)) && readFileSync(lockPathFor(config), "utf8")).toBe(newer)
+    rmSync(lockPathFor(config))
+    expect(await set).toEqual({ code: 0, err: "" })
   }, 60_000)
 
   // A lock whose pid is gone is stale, so the next write takes it over, says so on stderr and leaves none behind; the pid is above every system's pid limit, so no process can hold it (.agents/testing.md's Traps).
@@ -1948,21 +2015,29 @@ describe("the write lock (#2966)", () => {
     expect(existsSync(lockPathFor(config))).toBe(false)
   })
 
-  // A lock held by a live pid is not stale, so the write waits then refuses, naming the lock, leaving the roster and the lock untouched; the test's timeout, four times the 5 s wait, bounds the wait, since a bound in milliseconds fails on a busy machine.
-  test("a live lock makes a write refuse after its wait, naming the lock", async () => {
-    const config = configWith([WITH_PR])
-    writeFileSync(lockPathFor(config), `${process.pid} ${isoNow()}`)
-    const before = readFileSync(join(config, "playground", "roster.json"), "utf8")
+  // A held lock, an older copy's file or another write's, makes the write wait, then refuse, naming the holder and leaving the roster as it was; the test's timeout, four times the 15 s wait, bounds the wait, since a bound in milliseconds fails on a busy machine.
+  test("a live lock makes a write refuse after its wait, naming the holder", async () => {
+    const [byFile, byWrite] = [lockConfig(), lockConfig()]
+    const eta = inMinutes(60)
+    writeFileSync(lockPathFor(byFile), `${process.pid} ${isoNow()}`)
+    const gate = join(byWrite, "holds")
+    const holder = lockSet(byWrite, "lock-r0", eta, { at: "write", gate })
+    await reached(gate)
+    const holderPid = [...lockSets][0]!.pid
     const start = Date.now()
-    const r = await run(config, ["set", "worker-greed", `eta=${inMinutes(60)}`])
-    const elapsedMs = Date.now() - start
-    expect(r.code).toBe(1)
-    expect(r.err).toContain("roster.json.lock")
-    expect(r.err).toContain(`held by pid ${process.pid}`)
-    expect(elapsedMs).toBeGreaterThanOrEqual(5000)
-    expect(existsSync(lockPathFor(config))).toBe(true)
-    expect(readFileSync(join(config, "playground", "roster.json"), "utf8")).toBe(before)
-  }, 20_000)
+    const refused = await Promise.all(
+      [byFile, byWrite].map((config) => lockSet(config, "lock-r1", inMinutes(61))),
+    )
+    expect(Date.now() - start).toBeGreaterThanOrEqual(15_000)
+    expect(refused.map((r) => r.code)).toEqual([1, 1])
+    expect(refused[0]!.err).toContain(`${lockPathFor(byFile)} is held by pid ${process.pid}`)
+    expect(refused[1]!.err).toContain(`${lockPathFor(byWrite)} is held by pid ${holderPid}`)
+    expect(existsSync(lockPathFor(byFile))).toBe(true)
+    expect(lockEtas(byFile)).toEqual([undefined, undefined, undefined])
+    open(gate)
+    expect((await holder).code).toBe(0)
+    expect(lockEtas(byWrite)).toEqual([eta, undefined, undefined])
+  }, 60_000)
 
   // An empty lock from a write killed between open and writeFile, its mtime over 30 s old, is still taken over, says so on stderr, and the next write lands.
   test("an empty lock over 30 s old is taken over, saying so on stderr, so the next write lands", async () => {
