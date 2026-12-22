@@ -1144,8 +1144,8 @@ export const escalateMs = async (data: string): Promise<number> => {
   return ruleSettings.get(settings, "unstick.escalateMinutes") * 60_000
 }
 
-// The hold-until time a file names: a future ISO time with its zone stands in the file, null when the file is missing, empty, past or unreadable, so its run goes on as with no file.
-const readHoldUntil = (file: string, now: Date): Date | null => {
+// The hold-until time a file names: a future ISO time with its zone stands in the file, null when the file is missing, empty, past, unreadable or more than maxMs ahead (when given), so its run goes on as with no file.
+const readHoldUntil = (file: string, now: Date, maxMs = Infinity): Date | null => {
   let text: string
   try {
     text = readFileSync(file, "utf8")
@@ -1153,18 +1153,23 @@ const readHoldUntil = (file: string, now: Date): Date | null => {
     return null
   }
   const at = Date.parse(text.trim())
-  return !Number.isNaN(at) && at > now.getTime() ? new Date(at) : null
+  return !Number.isNaN(at) && at > now.getTime() && at - now.getTime() <= maxMs
+    ? new Date(at)
+    : null
 }
 
-// The hold Ops sets when it slows or pauses its sweep on purpose, a usage squeeze or maintenance: ops/sweep-hold-until holds a future ISO time with its zone, and while one stands the watch keeps quiet and clears its state, so it judges unheld time only and a lift never alerts for the held window; a missing, empty, past or unreadable time leaves the watch on.
+const SWEEP_HOLD_MAX_MS = 6 * 3_600_000
+
+// The hold Ops sets when it slows or pauses its sweep on purpose, a usage squeeze or maintenance: ops/sweep-hold-until holds a future ISO time with its zone, and while one stands the watch keeps quiet and clears its state, so it judges unheld time only and a lift never alerts for the held window; a missing, empty, past or unreadable time, or one more than 6 hours ahead, leaves the watch on.
 const sweepHold = (ctx: Context): boolean =>
-  readHoldUntil(join(ctx.ops, "sweep-hold-until"), ctx.now) !== null
+  readHoldUntil(join(ctx.ops, "sweep-hold-until"), ctx.now, SWEEP_HOLD_MAX_MS) !== null
 
 // A lead's own hold: ops/sweep-hold-until for Ops, ops/sweep-hold-until-builder for the Builder, each covering its own lead alone.
 const leadHold = (ctx: Context, kind: "builder" | "ops"): boolean =>
   readHoldUntil(
     join(ctx.ops, kind === "ops" ? "sweep-hold-until" : "sweep-hold-until-builder"),
     ctx.now,
+    SWEEP_HOLD_MAX_MS,
   ) !== null
 
 // Ops itself is down when nothing reads its queue: its alerts-wait waiter holds no running pid and handed it no alert within the grace (waiterLive, the liveness the stuck alerts judge a manager by), since a roster status cannot tell a down pane from a live one, live managers reading starting for their whole run; that absence no other check reports, so the watch tells the dispatcher at once for it alone.

@@ -292,7 +292,7 @@ Tests: `tests/packages/scripts/src/ops-tick/tick.test.ts`'s "a beat's hold-until
 Every ops-tick line to a manager seat (`builder`, `ops`, `optimizer`, `planner`) goes there only while `roster.ts who <kind>` names a row at a live status (`scripts/roster-statuses.json`); while it names none, the line goes nowhere, and the dispatcher hears once per outage: "the <kind> seat has no live session since <iso>; <n> beats missed; start it with playground <kind>".
 That line comes again only after the seat has read live and gone down again, the outage's first beat and its count kept in `ops/tick/seat-down.json`, and a roster that does not read sends every line as before.
 The 15-minute `tick` beat reads each live lead's sweep cursor, `sweep/<lead>.json` in the data folder, and one untouched past 45 minutes tells that lead "your sweep has not run since <iso>; re-create it by SESSIONS.md Keep the sweep running".
-Ops' cursor is skipped while `ops/sweep-hold-until` stands, since Ops then slows or pauses its sweep on purpose.
+Ops' cursor is skipped while `ops/sweep-hold-until` stands and the Builder's while `ops/sweep-hold-until-builder` stands, since each then slows or pauses its own sweep on purpose; neither file covers the other lead, and a time more than 6 hours ahead reads as unreadable, so the watch stays on and a longer pause is written again.
 The same line goes to the dispatcher 30 minutes after the lead's while the file is still unwritten, each once per outage, kept in `ops/tick/sweep-stale.json` until the file is written again.
 
 Tests: `tests/packages/scripts/src/ops-tick/tick.test.ts`'s "the optimizer's beats" and "a lead's stale sweep, in the tick".

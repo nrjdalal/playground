@@ -1277,6 +1277,21 @@ describe("a lead's stale sweep, in the tick", () => {
     expect(builderHeld.sent).toEqual([{ text: line(when), to: OPS.name }])
   })
 
+  test("a hold more than 6 hours ahead reads as unreadable in either lead's file, so the stale sweep still alerts", async () => {
+    const ops = scratch()
+    const OPS = { kind: "ops", name: "k3v9q2-ops", status: "working" }
+    rosterAt(ops, [BUILDER, OPS])
+    const now = at(13, 18)
+    const hours = (n: number) => isoAt(new Date(now.getTime() + n * 3_600_000))
+    writeFileSync(join(ops, "sweep-hold-until"), hours(7))
+    writeFileSync(join(ops, "sweep-hold-until-builder"), hours(5))
+    const when = sweptAt(ops, BUILDER.name, now, 46)
+    sweptAt(ops, OPS.name, now, 46)
+    const { ctx, sent } = fake(ops, now, quiet)
+    await beat("tick").run(ctx)
+    expect(sent).toEqual([{ text: line(when), to: OPS.name }])
+  })
+
   test("a lead whose file is fresh, or whose row is not live, hears nothing", async () => {
     const ops = scratch()
     const now = at(13, 18)

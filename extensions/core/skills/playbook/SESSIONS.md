@@ -267,7 +267,8 @@ A lead keeps two cron jobs in its own session:
 
 Done when `CronList` shows both.
 A lead's new session creates both again.
-Ops, when it slows or pauses its own sweep on purpose, a usage squeeze or maintenance, writes `~/.playground/ops/sweep-hold-until` one future ISO 8601 time with its zone, so ops-tick's relay watch stays quiet until it passes (it lapses on its own, and a missing, empty, past or unreadable time leaves the watch on; [LIFECYCLE.md](LIFECYCLE.md#starts-and-ends), the relay watch).
+Ops, when it slows or pauses its own sweep on purpose, a usage squeeze or maintenance, writes `~/.playground/ops/sweep-hold-until` one future ISO 8601 time with its zone, so ops-tick's relay watch and Ops' stale-sweep line stay quiet until it passes,
+and the Builder does the same in `~/.playground/ops/sweep-hold-until-builder` for its own stale-sweep line alone (each lapses on its own, and a missing, empty, past or unreadable time, or one more than 6 hours ahead, leaves its watch on; [LIFECYCLE.md](LIFECYCLE.md#starts-and-ends), the relay watch).
 
 Every manager (the dispatcher, the Planner, each lead and the Optimizer) also keeps one background task waiting on the outbox for lines addressed to it, so a stuck session reaches it in seconds rather than after the relay's turn (**unstick**), and a late sweep reaches Ops, then the dispatcher, the same way.
 It reads its stuck alerts first (ops-stuck-alert.jsonl, where a session's own hook queues them and ops-tick's relay watch its late-stop line), then every other job's line, such as a firefighting heads-up to the Builder:
