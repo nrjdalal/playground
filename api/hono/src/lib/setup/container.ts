@@ -17,7 +17,7 @@ import {
   unreusedLiveDatabase,
 } from "@/lib/dev/live-dashboard"
 import { provenLocal } from "@/lib/sessions/guard"
-import { moveToLoopback } from "@/lib/setup/move"
+import { MoveError, moveToLoopback } from "@/lib/setup/move"
 
 // First run's Start a local container: Postgres started on 127.0.0.1 alone (the owner's choice for this one step, on a random host port bound to loopback only), proved local as bun run ingest proves it, migrated, and named in .env. Every call is a fixed argv: the image, the postgres login and the checkout's container name are the only values, and nothing comes from a request.
 
@@ -96,6 +96,19 @@ const randomSuffix = (): string => {
 // Pure: a container named <base>-<4 letters or digits>, the child setup expects to find running this run, or to start.
 export const isNamedContainer = (base: string, container: string): boolean =>
   container.startsWith(`${base}-`) && /^[0-9a-zA-Z]{4}$/.test(container.slice(base.length + 1))
+
+// Pure: the checkout's own database a move that did not finish left behind, stopped under its name or moved aside as <name>-old, which a move asked with none running must bring back rather than start an empty one beside.
+export const leftoverOf = (base: string, listed: { name: string; state: string }[]) =>
+  listed.find((c) => c.state !== "running" && isNamedContainer(base, c.name))?.name ??
+  listed.find((c) => c.name.endsWith("-old") && isNamedContainer(base, c.name.slice(0, -4)))?.name
+
+// Pure: the refusal naming that leftover and the docker line that brings it back, so the next click moves it with its data.
+export const leftoverHeld = (leftover: string): string => {
+  const back = leftover.endsWith("-old")
+    ? `docker rename ${leftover} ${leftover.slice(0, -4)} && docker start ${leftover.slice(0, -4)}`
+    : `docker start ${leftover}`
+  return `${leftover} holds this checkout's database but is not running, so setup starts no empty one beside it: bring it back with: ${back}, then click Move the database onto this Mac alone again`
+}
 
 // Pure: the host port `docker port <name>` prints as `5432/tcp -> 127.0.0.1:<port>`, or null when it prints none.
 export const portFromPort = (stdout: string): number | null => {
@@ -179,9 +192,13 @@ export async function startLocal({
     if (existing) throw new SetupError(liveDatabaseHeld(existing))
   }
   onStep("Starting Postgres")
-  const running = containersOf((await docker(CONTAINER_LIST)).stdout).find(
-    (c) => c.state === "running" && isNamedContainer(name, c.name),
-  )?.name
+  const listed = containersOf((await docker(CONTAINER_LIST)).stdout)
+  const running = listed.find((c) => c.state === "running" && isNamedContainer(name, c.name))?.name
+  if (move && !running) {
+    const leftover = leftoverOf(name, listed)
+    // a MoveError keeps the step's failure exposed (setup/app.ts), so its button stays the move, never a start that would make the empty one
+    if (leftover) throw new MoveError(leftoverHeld(leftover))
+  }
   const container = running ?? `${name}-${randomSuffix()}`
   let password = ""
   if (!running) {

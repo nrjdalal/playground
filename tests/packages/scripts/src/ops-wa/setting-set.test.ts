@@ -28,6 +28,7 @@ import {
   confirm,
   guarded,
   holds,
+  ownerResets,
   ownerSettings,
   settingPropose,
   settingSet,
@@ -80,6 +81,7 @@ const owned = (data = join(scratch, `data-${n++}`)) => {
     now: () => now,
     // a question to the owner, given the id WhatsApp gives the message it sent: q1, q2 and on
     question: async (line: string) => (told.push(line), `q${++questions}`),
+    resets: ownerResets(data),
     tell: async (line: string) => void told.push(line),
   }
   return { advance: (ms: number) => (now += ms), data, dir, io, logged, run: cli(data), told }
@@ -224,7 +226,7 @@ describe("settings set from the owner's message", () => {
     o.advance(CONFIRM_MS - 1)
     expect(await confirm(o.io, " Yes ")).toBe(true)
     expect(stored(o.data)["wa.replyPolicy"]).toBe("factory status only")
-    expect(o.told[1]).toContain("to undo: playground settings reset wa.replyPolicy")
+    expect(o.told[1]).toEndWith("to undo: playground settings reset wa.replyPolicy --propose")
     expect(await confirm(o.io, "yes")).toBe(false)
   })
 
@@ -296,7 +298,7 @@ describe("settings set --propose, a session's proposal", () => {
       "ops-wa: wa.replyPolicy set on the owner's yes to the question q1; it was unset",
     ])
     expect(o.told[1]).toBe(
-      "set wa.replyPolicy on your yes. to undo: playground settings reset wa.replyPolicy --reason 'undo of the owner'\\''s WhatsApp yes to the question q1'",
+      "set wa.replyPolicy on your yes. to undo: playground settings reset wa.replyPolicy --propose",
     )
     expect((await o.run(["why", "wa.replyPolicy"])).out).toContain(
       "the owner's WhatsApp yes to the question q1 confirmed it",
@@ -618,7 +620,7 @@ describe("ops-wa's bridge keeps a message and takes a confirm from the owner alo
       h.fake.upsert([h.fake.message(jid(OWNER), "yes", { id: "own1" })])
       await h.settle()
       expect(stored(data)["wa.guestPolicy"]).toBe("status only")
-      expect(o.told.at(-1)).toContain("to undo: playground settings reset wa.guestPolicy")
+      expect(o.told.at(-1)).toEndWith("to undo: playground settings reset wa.guestPolicy --propose")
       expect(h.relayed).toEqual([])
     })
 
@@ -915,13 +917,241 @@ describe("playground settings set --from-owner-msg", () => {
   })
 })
 
-describe("playground settings set --propose", () => {
+describe("settings reset --propose, a session's proposed reset", () => {
+  const DEFAULT = "factory status; no secrets or customer personal data"
+  const start = async (key: string, value: string, scope = "made-up-me") => {
+    const o = owned()
+    const r = await o.run(["set", key, value, "--reason", "made-up start", "--scope", scope])
+    expect(r.err).toBe("")
+    return o
+  }
+
+  test("asks the owner with the whole default, resets nothing yet, and the yes resets it at the login's scope as the owner's act", async () => {
+    const o = await start("wa.guestPolicy", "status only")
+    const said = await settingPropose(o.io, "wa.guestPolicy")
+    expect(said).toContain("asked the owner on WhatsApp to confirm wa.guestPolicy")
+    expect(o.told).toEqual([`reset wa.guestPolicy to its default, ${DEFAULT}? Reply yes or no`])
+    expect(stored(o.data)).toEqual({ "wa.guestPolicy": "status only" })
+    expect(await confirm(o.io, "yes")).toBe(true)
+    expect(stored(o.data)).toEqual({})
+    expect(o.logged).toEqual([
+      "ops-wa: wa.guestPolicy reset on the owner's yes to the question q1; it was status only",
+    ])
+    expect(o.told[1]).toBe(
+      `reset wa.guestPolicy on your yes. to undo: playground settings set wa.guestPolicy '"status only"' --propose`,
+    )
+    const [last] = JSON.parse((await o.run(["why", "wa.guestPolicy"])).out) as object[]
+    expect(last).toMatchObject({
+      actor: "ops-wa",
+      author: "owner",
+      reason: "the owner's WhatsApp yes to the question q1 confirmed it",
+      scope: "made-up-me",
+    })
+    expect(await confirm(o.io, "yes")).toBe(false)
+  })
+
+  test.each([
+    ["wa.alertCheck", "scripts/made-up/check.ts", 'its default, ""'],
+    ["yard.logReaders", '{"made-up[bot]":"alpha"}', "its default, {}"],
+  ])("%s, whose default is empty, shows it as it is stored", async (key, value, shows) => {
+    const o = owned()
+    const set = await o.run(["set", key, value, "--reason", "made-up start"])
+    if (set.code !== 0) throw new Error(set.err)
+    await settingPropose(o.io, key)
+    expect(o.told).toEqual([`reset ${key} to ${shows}? Reply yes or no`])
+  })
+
+  test("a no, a yes after 10 minutes and any other message each reset nothing", async () => {
+    const o = await start("wa.guestPolicy", "status only")
+    await settingPropose(o.io, "wa.guestPolicy")
+    expect(await confirm(o.io, "no")).toBe(true)
+    expect(o.told[1]).toBe("left wa.guestPolicy as it was.")
+    await settingPropose(o.io, "wa.guestPolicy")
+    o.advance(CONFIRM_MS)
+    expect(await confirm(o.io, "yes")).toBe(false)
+    await settingPropose(o.io, "wa.guestPolicy")
+    expect(await confirm(o.io, "what is the status?")).toBe(false)
+    expect(await confirm(o.io, "yes")).toBe(false)
+    expect(stored(o.data)).toEqual({ "wa.guestPolicy": "status only" })
+  })
+
+  test("a reaction resets nothing and asks for a yes to reset", async () => {
+    const o = await start("wa.guestPolicy", "status only")
+    await settingPropose(o.io, "wa.guestPolicy")
+    expect(await confirm(o.io, "", "👍")).toBe(false)
+    expect(o.told[1]).toBe("not reset: reply yes to reset wa.guestPolicy")
+    expect(stored(o.data)).toEqual({ "wa.guestPolicy": "status only" })
+  })
+
+  test("a yes that quotes another message, or a plain yes after one, resets nothing, and the question still waits", async () => {
+    const o = await start("wa.guestPolicy", "status only")
+    await settingPropose(o.io, "wa.guestPolicy")
+    writeFileSync(
+      join(o.dir, "sent.json"),
+      JSON.stringify({
+        messages: [
+          { at: START, id: "q1" },
+          { at: START, id: "m2" },
+        ],
+      }),
+    )
+    expect(await confirm(o.io, "yes", undefined, { quoted: "m2" })).toBe(false)
+    expect(await confirm(o.io, "yes")).toBe(false)
+    expect(stored(o.data)).toEqual({ "wa.guestPolicy": "status only" })
+    expect(await confirm(o.io, "yes", undefined, { quoted: "q1" })).toBe(true)
+    expect(stored(o.data)).toEqual({})
+  })
+
+  test.each([
+    ["wa.owner", "set wa.owner on this Mac"],
+    ["wa.device", "set wa.device on this Mac"],
+    ["wa.alert", "wa.alert is masked"],
+    ["factory.repo", "reset it with playground settings reset factory.repo --reason"],
+    ["wa.replyPolicy", "has no value at your login's scope"],
+    ["jobs.madeUpJob", "it has no default to go back to"],
+  ])("%s is refused before the owner is asked", async (key, why) => {
+    const o = await start("wa.guestPolicy", "status only")
+    await expect(settingPropose(o.io, key)).rejects.toThrow(why)
+    expect(o.told).toEqual([])
+  })
+
+  test("one confirm waits at a time, a set's or a reset's, and the yes applies the first alone", async () => {
+    const o = await start("wa.guestPolicy", "status only")
+    await settingPropose(o.io, "wa.guestPolicy")
+    await expect(settingPropose(o.io, "wa.replyPolicy", "status")).rejects.toThrow(
+      "the question on wa.guestPolicy (a session's proposal) still waits",
+    )
+    expect(await confirm(o.io, "yes")).toBe(true)
+    expect(stored(o.data)).toEqual({})
+  })
+
+  test("a value another scope sets is named in place of the default, and a yes after it changed resets nothing", async () => {
+    const o = await start("wa.guestPolicy", "status only")
+    await o.run(["set", "ext.links", '{"acme":["*"]}', "--reason", "x"])
+    await o.run(["set", "ext.order", '["acme"]', "--reason", "x"])
+    await o.run(["set", "wa.guestPolicy", "acme's line", "--reason", "x", "--scope", "acme"])
+    await settingPropose(o.io, "wa.guestPolicy")
+    expect(o.told).toEqual([
+      "reset wa.guestPolicy to acme's line, which another scope sets? Reply yes or no",
+    ])
+    await o.run(["reset", "wa.guestPolicy", "--reason", "x", "--scope", "acme"])
+    expect(await confirm(o.io, "yes")).toBe(true)
+    expect(o.told[1]).toBe(
+      `did not reset wa.guestPolicy: it would now go to its default, ${DEFAULT}, so ask again`,
+    )
+    expect(stored(o.data)["wa.guestPolicy"]).toBe("status only")
+  })
+})
+
+describe("the undo line of a key a guard reads", () => {
+  // the printed line as a shell splits it
+  const words = (line: string) => {
+    const { stdout } = Bun.spawnSync([
+      "sh",
+      "-c",
+      `printf '%s\\0' ${line.split("to undo: playground settings ")[1]}`,
+    ])
+    return stdout.toString().split("\0").slice(0, -1)
+  }
+  // the settings CLI beside ops-wa's own socket, so each undo runs as printed
+  const live = async (run: (o: ReturnType<typeof owned>) => Promise<void>) => {
+    const data = mkdtempSync("/tmp/wa-undo-")
+    short.push(data)
+    const o = owned(data)
+    mkdirSync(o.dir, { recursive: true })
+    const none = undefined
+    const { propose } = ownerSettings(o.io)
+    const server = serve(socketPath(data), async () => "sent", none, none, none, propose)
+    try {
+      await run(o)
+    } finally {
+      server.stop(true)
+    }
+  }
+
+  test("run as printed asks the owner and undoes a first set, then its own undo sets it back", () =>
+    live(async (o) => {
+      const value = 'it\'s status, "plain" $HOME'
+      await settingPropose(o.io, "wa.guestPolicy", value)
+      await confirm(o.io, "yes")
+      const reset = words(o.told.at(-1)!)
+      expect(reset).toEqual(["reset", "wa.guestPolicy", "--propose"])
+      expect((await o.run(reset)).err).toBe("")
+      expect(stored(o.data)).toEqual({ "wa.guestPolicy": value })
+      await confirm(o.io, "yes")
+      expect(stored(o.data)).toEqual({})
+      expect((await o.run(words(o.told.at(-1)!))).err).toBe("")
+      expect(stored(o.data)).toEqual({})
+      await confirm(o.io, "yes")
+      expect(stored(o.data)).toEqual({ "wa.guestPolicy": value })
+    }))
+
+  test("run as printed undoes a set over an older value, a job's row too", () =>
+    live(async (o) => {
+      await o.run(["set", "jobs.opsFlow", '{"enabled":true}', "--reason", "made-up start"])
+      const before = stored(o.data)
+      await settingPropose(o.io, "jobs.opsFlow", '{"enabled":false}')
+      await confirm(o.io, "yes")
+      expect(stored(o.data)).not.toEqual(before)
+      expect((await o.run(words(o.told.at(-1)!))).err).toBe("")
+      await confirm(o.io, "yes")
+      expect(stored(o.data)).toEqual(before)
+    }))
+
+  test("a masked key's keeps its --reason, since no proposal takes one", async () => {
+    const o = owned()
+    await keepMessage(o.dir, "own1", "second number +15550100123", START, OWNER)
+    await settingSet(o.io, "own1", "wa.alert", "+15550100123")
+    await confirm(o.io, "yes")
+    expect(o.told.at(-1)).toContain("to undo: playground settings reset wa.alert --reason ")
+  })
+})
+
+describe("ops-wa's socket takes a proposed reset", () => {
+  test.each([
+    [{ key: "wa.guestPolicy" }],
+    [{ key: "wa.guestPolicy", reset: "true" }],
+    [{ key: "wa.guestPolicy", reset: true, value: "x" }],
+  ])("%j is no reset, so nothing is proposed", async (settingPropose) => {
+    const data = mkdtempSync("/tmp/wa-sock-")
+    short.push(data)
+    mkdirSync(join(data, "whatsapp"), { recursive: true })
+    const asked: string[] = []
+    const none = undefined
+    const propose = async (key: string) => (asked.push(key), "asked")
+    const server = serve(socketPath(data), async () => "sent", none, none, none, propose)
+    try {
+      const answer = Promise.withResolvers<string>()
+      const socket = await Bun.connect({
+        socket: { data: (_, bytes) => answer.resolve(bytes.toString()) },
+        unix: socketPath(data),
+      })
+      socket.write(`${JSON.stringify({ settingPropose })}\n`)
+      expect(JSON.parse(await answer.promise)).toHaveProperty("refusal")
+      socket.end()
+    } finally {
+      server.stop(true)
+    }
+    expect(asked).toEqual([])
+  })
+})
+
+describe("playground settings set and reset --propose", () => {
   test("only asks ops-wa, so with ops-wa down it refuses and writes nothing", async () => {
     const o = owned()
     const r = await o.run(["set", "wa.guestPolicy", "status only", "--propose"])
     expect(r.code).not.toBe(0)
     expect(r.err).toContain("ops-wa is not running")
     expect(stored(o.data)).toEqual({})
+  })
+
+  test("a reset only asks ops-wa too", async () => {
+    const o = owned()
+    await o.run(["set", "wa.guestPolicy", "status only", "--reason", "made-up start"])
+    const r = await o.run(["reset", "wa.guestPolicy", "--propose"])
+    expect(r.code).not.toBe(0)
+    expect(r.err).toContain("ops-wa is not running")
+    expect(stored(o.data)).toEqual({ "wa.guestPolicy": "status only" })
   })
 
   test.each([
@@ -931,9 +1161,14 @@ describe("playground settings set --propose", () => {
     ["--from-owner-msg", "own1"],
   ])("takes no %s", async (flag, value) => {
     const o = owned()
-    const r = await o.run(["set", "wa.guestPolicy", "status only", "--propose", flag, value])
-    expect(r.code).toBe(2)
-    expect(r.err).toContain("--propose takes no")
+    for (const call of [
+      ["set", "wa.guestPolicy", "status only"],
+      ["reset", "wa.guestPolicy"],
+    ]) {
+      const r = await o.run([...call, "--propose", flag, value])
+      expect(r.code).toBe(2)
+      expect(r.err).toContain("--propose takes no")
+    }
     expect(stored(o.data)).toEqual({})
   })
 })
