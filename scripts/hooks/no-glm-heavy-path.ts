@@ -12,7 +12,12 @@ import { loadavg } from "node:os"
 import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path"
 
 import { dataDir } from "../../packages/env/src/data-dir"
-import { heldBy, pushRemote, withLiveBudget } from "../../packages/safe-delete/src/live-refs"
+import {
+  pushRemote,
+  readHeld,
+  UNREAD_REMOTE,
+  withLiveBudget,
+} from "../../packages/safe-delete/src/live-refs"
 import { PORTS } from "../../packages/scripts/src/local-model/state"
 import { guardedOrgs } from "../../packages/settings/src/ext"
 import { readPin } from "../../packages/settings/src/harnesses"
@@ -134,12 +139,12 @@ const ORG_CALL = /\b(?:claude|curl|dm|gh|git|https?|wget|xh)\b|linear[-:]|mcp__/
 export const heavy = (path: string): boolean =>
   OPUS_PATHS.some((p) => (p.endsWith("/") ? path.startsWith(p) : path === p))
 
-// Whether the session runs on GLM or the local model, which the glm rule fences alike: spawn.sh's GLM launch points ANTHROPIC_BASE_URL at api.z.ai and its local launch at this machine's model server on 127.0.0.1:8000 or, with --server, at the peer's through ops-model-tunnel on a PORTS port at 10000 more, read before the pin lands, which spawn.sh writes only once herdr has the session, else the backend pin spawn.sh keeps under the session's registry name names glm or local (readPin, either shape).
+// Whether the session runs on GLM or the local model, which the glm rule fences alike: spawn.sh's GLM launch points ANTHROPIC_BASE_URL at api.z.ai and its local launch at this machine's model server on 127.0.0.1, on a PORTS port, or, with --server, at the peer's through ops-model-tunnel on a PORTS port at 10000 more, read before the pin lands, which spawn.sh writes only once herdr has the session, else the backend pin spawn.sh keeps under the session's registry name names glm or local (readPin, either shape).
 export async function onGlm(raw: string, environment: Environment = process.env): Promise<boolean> {
   const base = environment.ANTHROPIC_BASE_URL ?? ""
   if (/(?:^|\/\/|\.)api\.z\.ai(?:[:/]|$)/.test(base)) return true
   const local = /^https?:\/\/(?:127\.0\.0\.1|localhost):(\d+)(?:\/|$)/.exec(base)?.[1]
-  if (local && [PORTS[0], ...PORTS.map((port) => port + 10000)].includes(Number(local))) return true
+  if (local && [...PORTS, ...PORTS.map((port) => port + 10000)].includes(Number(local))) return true
   const id = sessionOf(raw)
   if (typeof id !== "string") return false
   try {
@@ -410,7 +415,7 @@ function push(rest: Word[], dir: string, branchReads: (string | undefined)[]): s
   if (deleting && sources.length === 0) return
   const name = remote && !/[:/]/.test(remote.value) ? remote.value : undefined
   // what the remote it pushes to holds now, read live, since a remote-tracking ref may name a branch it no longer holds; every commit when it cannot be read
-  const held = heldBy(dir, remote?.value ?? pushRemote(dir))
+  const { held, unread: remoteUnread } = readHeld(dir, remote?.value ?? pushRemote(dir))
   const listed = pathsOf(dir, [
     "log",
     "--name-only",
@@ -471,7 +476,10 @@ function push(rest: Word[], dir: string, branchReads: (string | undefined)[]): s
       dir,
     )
   const heavyFiles = [...files].filter(heavy).sort()
-  return heavyFiles.length > 0 ? refuse("git push", heavyFiles) : undefined
+  if (heavyFiles.length === 0) return
+  return remoteUnread
+    ? `no-glm-heavy-path hook refuses this git push: ${UNREAD_REMOTE}`
+    : refuse("git push", heavyFiles)
 }
 
 // The pathspecs a git add -f stages ignored files under, as absolute paths: the whole checkout when it names none, or one the hook cannot read.

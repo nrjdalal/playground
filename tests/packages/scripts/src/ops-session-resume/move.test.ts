@@ -1320,3 +1320,145 @@ describe("a gone or refused account", () => {
     )
   })
 })
+
+// PG-3779: one hold gets one wait line to Ops, whatever the passes between read.
+describe("one wait line a hold", () => {
+  const NAME = "worker-brave-otter"
+  const RESET = at(3 * 24 * 60)
+  type Pass = {
+    accounts?: string[]
+    // the first account's reset, or null for a reading that names no window
+    reset?: string | null
+    screen?: boolean
+  }
+  // The texts Ops is sent over passes run at the given minutes on one data folder, the second account always full.
+  const waits = async (passes: [minute: number, pass: Pass][]): Promise<string[]> => {
+    const dir = mkdtempSync(join(tmpdir(), "ops-move-wait-"))
+    dirs.push(dir)
+    mkdirSync(join(dir, "resume"), { recursive: true })
+    mkdirSync(join(dir, "ops", "unstick"), { recursive: true })
+    writeFileSync(
+      join(dir, "resume", `${NAME}.sh`),
+      `#!/bin/bash\n# account: ${FIRST}\nexec /x/scripts/spawn.sh resume ${NAME} /x/tree sid --account ${FIRST}\n`,
+    )
+    const before = process.env.PLAYGROUND_DATA_DIR
+    process.env.PLAYGROUND_DATA_DIR = dir
+    try {
+      for (const [minute, { accounts = [FIRST, SECOND], reset = null, screen }] of passes) {
+        const now = new Date(at(minute))
+        storeWith(dir, {}, { "usage.accounts": accounts.map((email) => ({ email })) })
+        for (const [email, until] of [
+          [FIRST, reset],
+          [SECOND, at(30 * 24 * 60)],
+        ] as const)
+          writeFileSync(
+            join(dir, `usage-${email.split("@")[0]}.json`),
+            JSON.stringify({
+              account: email,
+              rate_limits: until
+                ? { seven_day: { resets_at: Date.parse(until) / 1000, used_percentage: 100 } }
+                : {},
+              writtenAt: now.toISOString(),
+            }),
+          )
+        writeFileSync(
+          join(dir, "ops", "unstick", "state.json"),
+          JSON.stringify({
+            blocked: screen ? { sid: { account: FIRST, kind: "usage-limit" } } : {},
+            writtenAt: now.toISOString(),
+          }),
+        )
+        await moveCycle({
+          live: async () => new Map([["sid", { name: NAME }]]),
+          now,
+          repo: "/repo",
+          run: async () => {
+            throw new Error("a pass with no account free runs nothing")
+          },
+        })
+      }
+    } finally {
+      if (before === undefined) delete process.env.PLAYGROUND_DATA_DIR
+      else process.env.PLAYGROUND_DATA_DIR = before
+    }
+    const outbox = join(dir, "ops", "outbox", "ops-session-resume.jsonl")
+    if (!existsSync(outbox)) return []
+    return readFileSync(outbox, "utf8")
+      .trim()
+      .split("\n")
+      .map((line) => (JSON.parse(line) as { text: string }).text.split(" with ")[0]!)
+  }
+  const until = (reset: string) => `${FIRST} is held until ${reset.replace(/\.\d{3}Z$/, "Z")}`
+  const SCREEN = `${FIRST} is held by a limit screen`
+
+  test("a pass between that plans no wait, its reading naming no window, sends no second line", async () => {
+    expect(
+      await waits([
+        [0, { reset: RESET }],
+        [1, { reset: RESET }],
+        [2, {}],
+        [3, { reset: RESET }],
+        [30, {}],
+        [90, { reset: RESET }],
+      ]),
+    ).toEqual([until(RESET)])
+  })
+
+  test("a reset that reads null from a limit screen, then a time again, sends no second line", async () => {
+    expect(
+      await waits([
+        [0, { reset: RESET }],
+        [1, { screen: true }],
+        [2, { reset: RESET }],
+      ]),
+    ).toEqual([until(RESET)])
+    expect(
+      await waits([
+        [0, { screen: true }],
+        [1, { reset: RESET }],
+        [2, { screen: true }],
+        [3, {}],
+        [4, { screen: true }],
+      ]),
+    ).toEqual([SCREEN])
+  })
+
+  test("a limit screen a pass between does not see is one hold, and one seen again 10 minutes on is a new one", async () => {
+    const seen: [number, Pass][] = [
+      [0, { screen: true }],
+      [1, {}],
+      [2, { screen: true }],
+      [11, { screen: true }],
+    ]
+    expect(await waits(seen)).toEqual([SCREEN])
+    expect(await waits([...seen, [22, { screen: true }]])).toEqual([SCREEN, SCREEN])
+  })
+
+  test("a later reset is a new hold, and so is one on the same account once the first has ended", async () => {
+    const next = at(4 * 24 * 60)
+    expect(
+      await waits([
+        [0, { reset: RESET }],
+        [1, { reset: next }],
+        [2, { reset: RESET }],
+        [3, { reset: next }],
+      ]),
+    ).toEqual([until(RESET), until(next)])
+    expect(
+      await waits([
+        [0, { reset: at(60) }],
+        [61, { screen: true }],
+      ]),
+    ).toEqual([until(at(60)), SCREEN])
+  })
+
+  test("a held account that leaves usage.accounts is a new hold, told as gone", async () => {
+    const lines = await waits([
+      [0, { reset: RESET }],
+      [1, { accounts: [SECOND], reset: RESET }],
+      [2, { accounts: [SECOND], reset: RESET }],
+    ])
+    expect(lines).toHaveLength(2)
+    expect(lines[1]).toContain(`${FIRST}, which usage.accounts no longer lists`)
+  })
+})

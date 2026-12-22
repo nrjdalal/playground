@@ -3,6 +3,7 @@ import { mkdtempSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
+import { GUARD_HOOKS } from "../../../packages/settings/src/guard-keys"
 import { check, type Guard, GUARDS } from "../../../scripts/hooks/guards"
 import { inspectAs, type Policy } from "../../../scripts/hooks/no-playground-leak"
 import { pastDeadline, withDeadline } from "../../../scripts/hooks/shell"
@@ -116,6 +117,17 @@ describe("guards.ts runs every Bash guard", () => {
     )?.[1]
     expect({ imported, name }).toEqual({ imported: entry, name })
   })
+})
+
+// The names a rule or a skill waits for the owner's accept on (ownerAccepts in packages/settings/src/items.ts).
+test("GUARD_HOOKS holds each hook the factory's settings or guards.ts registers, no more and no fewer", async () => {
+  const settings = await Bun.file(join(ROOT, "scripts/factory-settings.json")).text()
+  const registered = new Set([
+    ...GUARDS.map((guard) => guard.name),
+    ...[...settings.matchAll(/scripts\/hooks\/(?:bundled\/)?([\w-]+)\.[jt]s/g)].map((m) => m[1]!),
+  ])
+  expect(registered.size).toBeGreaterThan(GUARDS.length)
+  expect([...GUARD_HOOKS] as string[]).toEqual([...registered].sort())
 })
 
 describe("check", () => {

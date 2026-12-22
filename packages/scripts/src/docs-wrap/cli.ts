@@ -22,6 +22,7 @@ export const PATTERNS = [
   ".agents/shipping.md",
   ".agents/skill-trial.md",
   ".agents/testing.md",
+  ".claude/rules/*.md",
   "AGENTS.md",
   "docs/playground/*.md",
   "scripts/README.md",
