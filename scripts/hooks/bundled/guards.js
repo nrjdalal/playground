@@ -1579,6 +1579,8 @@ function heredocs(lx, pending, nested) {
     const body = lines.map((line) => `${line}
 `).join("");
     doc.redirect.body = doc.quoted ? { value: body } : expandHeredoc(body);
+    if (doc.quoted)
+      doc.redirect.quoted = true;
     if (!doc.quoted)
       textCommands(lx, body);
   }
@@ -19847,6 +19849,37 @@ var mergeCall = (command) => {
     return true;
   return /\bcommit\b/.test(bare) && /(?:^|[\s{,])-[^\s-]*n/.test(bare);
 };
+var READERS3 = new Set([
+  "awk",
+  "cat",
+  "cut",
+  "egrep",
+  "fgrep",
+  "grep",
+  "head",
+  "jq",
+  "less",
+  "rg",
+  "sed",
+  "sort",
+  "tail",
+  "tee",
+  "tr",
+  "uniq",
+  "wc"
+]);
+var SEARCHERS2 = new Set(["cat", "cut", "egrep", "fgrep", "grep", "head", "rg", "tail", "wc"]);
+var COPIERS2 = new Set(["cat", "tee"]);
+var ranText = (command, commands) => {
+  const parsed = commands.map((cmd) => ({ cmd, ...parse(cmd) }));
+  const plain = parsed.every(({ also, capped, cmd, name }) => !SHELLS.has(name) && !RUNS_TEXT.has(name) && !cmd.runsStdin && !cmd.feedsShell && also.length === 0 && !capped && (!cmd.stdin || READERS3.has(name)));
+  if (!plain)
+    return command;
+  return parsed.map(({ cmd, name }) => [
+    ...PRINTERS.has(name) || SEARCHERS2.has(name) ? [] : cmd.words.map((w) => w.source ?? w.value),
+    ...cmd.redirects.map((r) => r.quoted && COPIERS2.has(name) ? "" : r.body?.value ?? "")
+  ].join(" ")).join(" ; ");
+};
 async function inspect13(raw, environment, now, read, budget) {
   let payload;
   try {
@@ -19873,9 +19906,10 @@ async function inspect13(raw, environment, now, read, budget) {
   };
   const lexed = lex(command, env.known);
   const only = lexed.commands.length === 1 ? lexed.commands[0] : undefined;
-  const seen = { named: exported(BARE4(command)) };
+  const ran = ranText(command, lexed.commands);
+  const seen = { named: exported(BARE4(ran)) };
   const verdict = await run2(lexed, env, visitor2(0, { budget, line: command, now, only, read, seen }), true);
-  if (verdict || !seen.named || !GIT_LINE.test(BARE4(command)))
+  if (verdict || !seen.named || !GIT_LINE.test(BARE4(ran)))
     return verdict;
   return `no-ours-merge hook refuses this call: the line sets ${seen.named} and names a git commit, merge, pull or push it may run with that variable in its environment through a command it cannot read. ${without(seen.named)}`;
 }
@@ -20749,8 +20783,8 @@ if (false) {}
 // scripts/hooks/no-raw-delete.ts
 import { realpathSync as realpathSync6 } from "fs";
 import { basename as basename11, dirname as dirname10, join as join23, resolve as resolve11, sep as sep4 } from "path";
-var INSTEAD4 = "Move it to the 7-day trash with playground rm <path> (a worktree: playground rm --worktree <path>), which takes up to 5,000 files or 2 GB; leave a bigger tree or a scratch folder in place for your lead's cleanup, and let bun install rebuild a node_modules in place. A plain rm of a file inside your own worktree or scratchpad, with no -r, still runs.";
-var OWN_PAD = "It sits in your own scratchpad folder, where playground rm <path> moves it whole to the 7-day trash up to 2 GB, with no file limit and its node_modules not counted: run it yourself, since your lead cannot move a live session's scratchpad. A plain rm of a file inside your own worktree or scratchpad, with no -r, still runs.";
+var INSTEAD4 = "Move it to the 7-day trash with playground rm <path> (a worktree: playground rm --worktree <path>), which takes up to 5,000 files or 2 GB; leave a bigger tree or a scratch folder in place for your lead's cleanup, and let bun install rebuild a node_modules in place. A plain rm of a file inside your own worktree or Claude Code's session scratchpad under /tmp/claude-<uid>/, with no -r, still runs.";
+var OWN_PAD = "It sits in your own scratchpad folder, where playground rm <path> moves it whole to the 7-day trash up to 2 GB, with no file limit and its node_modules not counted: run it yourself, since your lead cannot move a live session's scratchpad. A plain rm of a file inside your own worktree or Claude Code's session scratchpad under /tmp/claude-<uid>/, with no -r, still runs.";
 var WORKTREE = "Remove a worktree with playground rm --worktree <path>, which moves it to the 7-day trash once no live session holds it (a clean worktree, detached at a commit canary already has, counts as held by none), it holds no uncommitted change and its work has landed on canary or on a branch origin still holds.";
 var refuse14 = (what, why = "a recursive delete is final, and one aimed wrong takes a whole tree", instead = INSTEAD4) => `no-raw-delete hook refuses ${what}: ${why}. ${instead}`;
 var shown3 = (word) => word.variable ? `$${word.variable}` : visible(word.value);
@@ -20773,6 +20807,11 @@ var DATA = new Set([
   "sed"
 ]);
 var isData = (name) => DATA.has(name) || /^python[\d.]*$/.test(name);
+var LOOKUP = new Set(["hash", "set", "setopt", "unset", "unsetopt"]);
+var redefines = (c) => {
+  const { name } = parse(c);
+  return !!c.held || !!c.kept || RUNS_TEXT.has(name) || EXPORTS.has(name) || LOOKUP.has(name) || /^[\w]+\+?=/.test(c.words[0]?.value ?? "");
+};
 var scriptStaysText = (cmd, args, browserOnly) => browserOnly.has(cmd) && browserEval(args);
 var BROWSER_FLAGS = new Set(["--ignore-https-errors", "--json"]);
 var BROWSER_VALUES = new Set(["--args", "--session"]);
@@ -20830,7 +20869,7 @@ function packageOf(name, args) {
     return words[0];
   return words[0] && subs.includes(words[0].value) ? words[1] : undefined;
 }
-var READERS3 = new Set([...PRINTERS, "egrep", "fgrep", "grep", "rg"]);
+var READERS4 = new Set([...PRINTERS, "egrep", "fgrep", "grep", "rg"]);
 var APPENDS = new Set(["gxargs", "parallel"]);
 var RUNS2 = {
   fd: new Set(["--exec", "--exec-batch", "-X", "-x"]),
@@ -20911,7 +20950,7 @@ function judgeRm(args, xargs, env, roots, { nested }) {
     return !path || !inside(path, roots);
   });
   if (outside)
-    return refuse14(`an rm of ${visible(outside.value)}`, "it is outside your own worktree and scratchpad, where a plain rm runs");
+    return refuse14(`an rm of ${visible(outside.value)}`, "it is outside your own worktree and Claude Code's session scratchpad under /tmp/claude-<uid>/, where a plain rm runs; a file in the data folder's scratchpad/<name>/ goes to the trash with playground rm <path>");
 }
 function judgeGit3(args) {
   const { rest, sub } = gitCommand(args);
@@ -20947,7 +20986,7 @@ async function inspect16(raw, environment) {
     vars: new Map
   };
   const lexed = lex(command, env.known);
-  const browserOnly = new Set(lexed.commands.every((c) => c.words[0]?.source === "agent-browser") ? lexed.commands : []);
+  const browserOnly = new Set(lexed.commands.every((c) => !redefines(c)) ? lexed.commands.filter((c) => c.words[0]?.source === "agent-browser") : []);
   const line = (text, at) => run2(lex(text, at.known), { ...at, vars: new Map(at.vars) }, visit);
   const visitAs = (reach) => async (cmd, parsed, at) => {
     if (cmd.casePattern)
@@ -20964,7 +21003,7 @@ async function inspect16(raw, environment) {
       }
     }
     const pkg = packageOf(name, args);
-    if (!READERS3.has(name) && !JUDGED.has(name))
+    if (!READERS4.has(name) && !JUDGED.has(name))
       for (const [k, a] of args.entries()) {
         if (hidden(a)) {
           if (!isData(name) && args.slice(k).some((w) => spellsRecursive(w.value)))
@@ -21841,8 +21880,29 @@ var GUARDED2 = [
     refuse: (what, fix = "") => `no-roster-write hook refuses ${what}: the unused-space approvals log changes only through playground rm --approve, run by the Ops lead or a dispatcher, so each line names who approved it and nightly-clean removes only what they approved.${fix} Approve with playground rm --approve <id> <path> [--peer <machine>] [--keep], and read it with cat, jq or grep.`
   }
 ];
+var STDERR_KEPT = " roster.ts reports a refused write on stderr with exit 2, so keep stderr: drop the redirect that discards it, or send it to a file you read.";
+var discardsStderr = (redirects) => {
+  let out = false;
+  let err = false;
+  for (const { fd, op, target } of redirects) {
+    const to = target?.value;
+    const write = op === ">" || op === ">>";
+    if (write && to === "/dev/null") {
+      if (fd === "2")
+        err = true;
+      else if (fd === "&")
+        out = err = true;
+      else if (fd === "" || fd === "1")
+        out = true;
+    } else if (fd === "2" && op === ">&")
+      err = to === "-" ? true : to === "1" ? out : err;
+    else if (fd === "2" && write)
+      err = false;
+  }
+  return err;
+};
 var escape3 = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-var READERS4 = new Set([
+var READERS5 = new Set([
   "[",
   "basename",
   "bat",
@@ -21879,8 +21939,9 @@ var READERS4 = new Set([
   "test",
   "wc"
 ]);
+var GIT_READS3 = new Set(["diff", "grep", "log", "ls-files", "show"]);
 var PLACERS = new Set(["cp", "ditto", "install", "ln", "mv", "rsync"]);
-var COPIERS2 = new Set(["cp", "ditto", "rsync"]);
+var COPIERS3 = new Set(["cp", "ditto", "rsync"]);
 var TARGET_FLAG = new Set(["cp", "install", "ln", "mv"]);
 var WRITERS2 = new Set([
   "bzip2",
@@ -22061,7 +22122,7 @@ var FIND_FILES = new Set(["-fls", "-fprint", "-fprint0", "-fprintf"]);
 var FIND_OR = new Set(["!", ",", "-not", "-o", "-or"]);
 var ITEMS = 100;
 var FIND_FLAGS = /^-(?:[EHLPXdsx]+|O\d*|D\S+)$/;
-var KNOWN = new Set([...FINDS, ...PLACERS, ...READERS4, ...SEDS3, ...WRITERS2]);
+var KNOWN = new Set([...FINDS, ...PLACERS, ...READERS5, ...SEDS3, ...WRITERS2]);
 var shown4 = (word) => word.source ?? visible(word.value);
 var inPlace2 = (args) => args.some((a) => /^-[A-Za-z]*i|^--in-place/.test(a.value));
 var sortOutputs = (args) => args.flatMap((a, i) => {
@@ -22275,7 +22336,7 @@ async function judgeBash(command, cwd, environment, { file, noun, refuse }) {
       return true;
     let found = false;
     const note = async (_, p) => {
-      if (!READERS4.has(toolOf(p.name)))
+      if (!READERS5.has(toolOf(p.name)))
         found = true;
       return;
     };
@@ -22297,6 +22358,8 @@ async function judgeBash(command, cwd, environment, { file, noun, refuse }) {
     for (const r of cmd.redirects)
       if (r.target && r.op.includes(">") && writes(sharpened(r.target, at), at, true))
         return refuse(`a redirect onto ${shown4(r.target)}`, fix);
+    if (base === "roster.json" && cmd.words.some((w) => /(?:^|\/)roster\.ts["']?$/.test(w.source ?? w.raw ?? w.value)) && discardsStderr(cmd.redirects))
+      return refuse("a roster.ts call that discards its stderr", STDERR_KEPT);
     if (!program(name))
       return;
     const tool = toolOf(name);
@@ -22358,7 +22421,7 @@ async function judgeBash(command, cwd, environment, { file, noun, refuse }) {
       const sources = args.filter((a) => a !== dest && !a.value.startsWith("-"));
       if (sources.some((s) => basename13(s.value).toLowerCase() === base) && into.some(({ path }) => isRoster(resolve14(path, base), targets)))
         return refuse(`${tool} of a ${base} into ${dest && shown4(dest)}`);
-      if (COPIERS2.has(tool))
+      if (COPIERS3.has(tool))
         return;
     }
     if (SEDS3.has(tool)) {
@@ -22373,7 +22436,7 @@ async function judgeBash(command, cwd, environment, { file, noun, refuse }) {
         if (writes(out, at, true))
           return refuse(`sort -o onto ${shown4(out)}`, fix);
     }
-    if (READERS4.has(tool))
+    if (READERS5.has(tool))
       return;
     const writer = WRITERS2.has(tool) || SEDS3.has(tool);
     const flag = RECURSIVE.get(tool);
@@ -22382,8 +22445,9 @@ async function judgeBash(command, cwd, environment, { file, noun, refuse }) {
         if (!word.value.startsWith("-") && (holdsWord(word, at) || !pathsOf(word, at) && near))
           return refuse(`${tool} recursing into ${shown4(word)}`);
     }
+    const pathspec = tool === "git" && GIT_READS3.has(gitCommand(args).sub?.value ?? "") ? new Set(args.slice(args.findIndex((a) => a.value === "--") + 1 || args.length)) : new Set;
     for (const word of args)
-      if ((writer || marked(name) || !unseen.has(word)) && writes(word, at, writer))
+      if (!pathspec.has(word) && (writer || marked(name) || !unseen.has(word)) && writes(word, at, writer))
         return refuse(`${tool} on ${shown4(word)}`, fix);
   };
   return run2(lexed, env, visit, true);
