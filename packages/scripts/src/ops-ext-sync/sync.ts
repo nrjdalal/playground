@@ -93,6 +93,16 @@ const syncScope = async (data: string, scope: string, slug: string, run: Run): P
   return `${scope} synced with ${slug} at ${git("rev-parse", "--short", "HEAD")}`
 }
 
+// What a sync throws when a scope was refused or failed: each line of the run in its message, and lines, those of the scopes that did sync.
+export class SyncError extends Error {
+  constructor(
+    readonly lines: string[],
+    problems: string[],
+  ) {
+    super(`ext sync: ${[...lines, ...problems].join("; ")}`)
+  }
+}
+
 // Every scope's clone synced, or the one named; the lines it reports, and it throws naming each scope that was refused or failed, after syncing the rest, so the beat sends it to ops.
 export async function syncExtensions({
   data,
@@ -117,6 +127,6 @@ export async function syncExtensions({
   withLock(data, () => deriveRoot(data, login))
   const installed = await installOrgScripts(data, (line) => problems.push(line))
   if (installed.length) lines.push(`installed under ops: ${installed.join(", ")}`)
-  if (problems.length) throw new Error(`ext sync: ${[...lines, ...problems].join("; ")}`)
+  if (problems.length) throw new SyncError(lines, problems)
   return lines
 }

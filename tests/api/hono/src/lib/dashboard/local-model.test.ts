@@ -8,17 +8,15 @@ import {
 } from "../../../../../../api/hono/src/lib/dashboard/local-model"
 import { makersOf } from "../../../../../../api/hono/src/lib/dashboard/model-icons"
 
-// vLLM's answer for the one model it serves as local, its root the repo the weights came from (measured on this machine's server, 2026-11-17).
+// vLLM's answer for the one model it serves as local, its root the repo the weights came from (the shape measured on this machine's server, 2026-11-17).
 const VLLM = {
-  data: [
-    { id: "local", object: "model", owned_by: "vllm", root: "ornith-ai/Ornith-1.5-122B-NVFP4" },
-  ],
+  data: [{ id: "local", object: "model", owned_by: "vllm", root: "RedHatAI/Qwen4-35B-A3B-NVFP4" }],
   object: "list",
 }
 
 describe("servedRoot", () => {
   test("the repo id of the model served as local, else null", () => {
-    expect(servedRoot(VLLM)).toBe("ornith-ai/Ornith-1.5-122B-NVFP4")
+    expect(servedRoot(VLLM)).toBe("RedHatAI/Qwen4-35B-A3B-NVFP4")
     expect(servedRoot({ data: [{ id: "other", root: "a/b" }] })).toBeNull()
     expect(servedRoot({ data: [{ id: "local", root: "/models/weights" }] })).toBeNull()
     expect(servedRoot({ data: [{ id: "local" }] })).toBeNull()
@@ -36,8 +34,8 @@ describe("withLocalModel", () => {
   }
 
   test("gives the served repo to each session on local alone", () => {
-    expect(withLocalModel(live, "ornith-ai/Ornith-1.5-122B-NVFP4").workers).toEqual([
-      { localModel: "ornith-ai/Ornith-1.5-122B-NVFP4", model: "local", name: "local-worker" },
+    expect(withLocalModel(live, "RedHatAI/Qwen4-35B-A3B-NVFP4").workers).toEqual([
+      { localModel: "RedHatAI/Qwen4-35B-A3B-NVFP4", model: "local", name: "local-worker" },
       { model: "claude-opus-5-5", name: "claude-worker" },
     ])
   })
@@ -54,7 +52,7 @@ describe("localModel", () => {
       asked += 1
       return Response.json(VLLM)
     }) as unknown as typeof fetch
-    expect(await localModel(fetcher)).toBe("ornith-ai/Ornith-1.5-122B-NVFP4")
+    expect(await localModel(fetcher)).toBe("RedHatAI/Qwen4-35B-A3B-NVFP4")
     expect(asked).toBe(0)
   })
 
@@ -65,8 +63,8 @@ describe("localModel", () => {
       return Response.json(VLLM)
     }) as unknown as typeof fetch
     const at = 1_000_000_000
-    expect(await localModel(answering, true, at)).toBe("ornith-ai/Ornith-1.5-122B-NVFP4")
-    expect(await localModel(answering, true, at + 59_000)).toBe("ornith-ai/Ornith-1.5-122B-NVFP4")
+    expect(await localModel(answering, true, at)).toBe("RedHatAI/Qwen4-35B-A3B-NVFP4")
+    expect(await localModel(answering, true, at + 59_000)).toBe("RedHatAI/Qwen4-35B-A3B-NVFP4")
     expect(asked).toEqual(["http://127.0.0.1:8000/v1/models"])
     const down = (async () => {
       throw new DOMException("timed out", "TimeoutError")
@@ -77,8 +75,8 @@ describe("localModel", () => {
 
 describe("iconModels", () => {
   test("the served repo joins config's local models, so its maker's logo is served though config names none", () => {
-    const served = "ornith-ai/Ornith-1.5-122B-NVFP4"
-    expect(makersOf(iconModels([], served))).toEqual(new Set(["anthropic", "zai", "ornith-ai"]))
+    const served = "RedHatAI/Qwen4-35B-A3B-NVFP4"
+    expect(makersOf(iconModels([], served))).toEqual(new Set(["anthropic", "zai", "RedHatAI"]))
     expect(iconModels([{ id: "Qwen/Qwen3-30B-A3B" }], served)).toEqual([
       { id: "Qwen/Qwen3-30B-A3B" },
       { id: served },

@@ -22,6 +22,7 @@ import {
   urlFor,
   withDatabase,
 } from "../../../../../../api/hono/src/lib/setup/container"
+import { MoveError } from "../../../../../../api/hono/src/lib/setup/move"
 import { stubs } from "../../../../../../packages/scripts/src/new-user-gate/stubs"
 
 // A fresh temp folder per test, so no startLocal writes a real .env and no test leaves files behind.
@@ -230,6 +231,39 @@ describe("startLocal", () => {
     await Bun.write(envFile, "")
     await go(again, "", { moveTo })
     expect(moveTo).toHaveBeenCalledTimes(1)
+  })
+
+  test.each([
+    ["stopped", "playground-db-x9Kq\texited", "docker start playground-db-x9Kq"],
+    [
+      "moved aside",
+      "playground-db-x9Kq-old\texited",
+      "docker rename playground-db-x9Kq-old playground-db-x9Kq && docker start playground-db-x9Kq",
+    ],
+  ])(
+    "asked to move with its database %s, it names that container and starts no empty one (PG-3829)",
+    async (_, listed, back) => {
+      const docker = new FakeDocker("Starting", [listed], 216)
+      const moveTo = vi.fn(async () => ["Moved"])
+      const error = await go(docker, "", { move: true, moveTo }).catch((e: Error) => e)
+      expect(error).toBeInstanceOf(MoveError)
+      expect((error as Error).message).toContain(listed.split("\t")[0])
+      expect((error as Error).message).toContain(back)
+      expect(docker.calls.find((c) => c.args[0] === "run")).toBeUndefined()
+      expect(moveTo).not.toHaveBeenCalled()
+      expect(readFileSync(envFile, "utf8")).toBe("")
+    },
+  )
+
+  test("asked to move with no leftover of its own, only another checkout's stopped container, a clean first run still starts one", async () => {
+    const docker = new FakeDocker("Starting", ["other-db-x9Kq\texited"], 216)
+    const moveTo = vi.fn(async () => ["Moved"])
+    const url = await go(docker, "", { move: true, moveTo })
+    const run = docker.calls.find((c) => c.args[0] === "run")
+    expect(run).toBeDefined()
+    expect(named(run!.args)).toMatch(/^playground-db-[0-9a-zA-Z]{4}$/)
+    expect(moveTo).not.toHaveBeenCalled()
+    expect(readFileSync(envFile, "utf8")).toContain(url)
   })
 
   test("a reused container's URL reads its password from docker inspect, not a fixed one", async () => {
