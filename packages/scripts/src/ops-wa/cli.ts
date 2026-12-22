@@ -29,7 +29,7 @@ import { dashboardCheckout } from "../playground/probe"
 import { waiterSince } from "../stuck-alert"
 import { EMPTY_LIST, isPublicList, reposOf } from "../trace-count/kinds"
 import { alertSet } from "./alert-set"
-import { bridge, type Inbox, type Sock, sender } from "./bridge"
+import { bridge, type Inbox, liveSock, type Sock, sender } from "./bridge"
 import { type Card, termsOf } from "./cards"
 import { runCheck } from "./escalate"
 import { holdsAuth, keepAlive, ownFolder, releaseLock, SOCKET, takeLock, writeOwn } from "./habits"
@@ -208,14 +208,7 @@ const main = async () => {
       }
     },
     sleep: Bun.sleep,
-    sock: {
-      ev: { on: () => {} },
-      sendMessage: (jid, content) => {
-        if (!current)
-          throw new Error("ops-wa is not connected to WhatsApp now; try again in a minute")
-        return current.sendMessage(jid, content)
-      },
-    },
+    sock: liveSock(() => current),
   })
   const path = socketPath(data)
   await unlink(path).catch(() => {})

@@ -185,7 +185,7 @@ export const reactRequest = (path: string, emoji: string, on: { id?: string; who
   )
 
 // wa photo's side: the photo's path to ops-wa, which sets its own number's photo, and its answer.
-export const photoRequest = (path: string, file: string) => ask(path, { photo: file }, 60_000)
+export const photoRequest = (path: string, file: string) => ask(path, { photo: file }, 600_000)
 
 // wa alert-set's side: the owner's message id to ops-wa, and its answer.
 export const requestAlertSet = (path: string, id: string) => ask(path, { alertSet: id }, 60_000)

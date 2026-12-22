@@ -5,7 +5,7 @@ import { join } from "node:path"
 
 import sharp from "sharp"
 
-import { sender } from "../../../../../packages/scripts/src/ops-wa/bridge"
+import { liveSock, sender } from "../../../../../packages/scripts/src/ops-wa/bridge"
 import { outboxDir } from "../../../../../packages/scripts/src/ops-wa/outbound"
 import { fakeSocket, OWNER, SPARE } from "./fake-socket"
 
@@ -46,6 +46,20 @@ const harness = (linked = true, refuses?: string) => {
   }
   return { data, fake, file, outbox, send }
 }
+
+describe("ops-wa's live socket", () => {
+  test("gives the photo call and the own id of the socket that is current, and refuses while none is", async () => {
+    const fake = fakeSocket()
+    let current: typeof fake.sock | undefined
+    const live = liveSock(() => current)
+    expect(live.user).toBeUndefined()
+    expect(() => live.updateProfilePicture("x", BYTES)).toThrow("not connected")
+    current = fake.sock
+    expect(live.user).toEqual(fake.sock.user)
+    await live.updateProfilePicture(fake.sock.user.id, BYTES)
+    expect(fake.photos).toEqual([{ content: BYTES, jid: fake.sock.user.id }])
+  })
+})
 
 describe("ops-wa's profile photo", () => {
   test("a png in the outbox reaches updateProfilePicture once, with the socket's own id and the file's bytes, and no message goes", async () => {
