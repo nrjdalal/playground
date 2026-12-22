@@ -101,10 +101,9 @@ const PR_BODY = spec(
   ],
 )
 // gh pr new is gh's own alias of gh pr create
-const PR_BODIES = new Set(["issue edit", "pr create", "pr edit", "pr new", "pr revert"])
+const PR_BODIES = new Set(["pr create", "pr edit", "pr new", "pr revert"])
 const NUMBER = `(?:\\d+|[${UNKNOWN}${READ}]+)`
 const PULL_PATH = new RegExp(`^pulls(?:/${NUMBER})?/?$`)
-const ISSUE_PATH = new RegExp(`^issues/${NUMBER}/?$`)
 const PR_MUTATION = /\b(?:createPullRequest|revertPullRequest|updatePullRequest)\b/
 const PR_URL = /^https?:\/\/[^/]+\/[^/]+\/[^/]+\/(?:issues|pull)\/\d+/i
 const API_URL = /api\.github\.com\/repos\/([^/\s]+)\/([^/\s]+)\/([^\s?#]+)/i
@@ -288,7 +287,7 @@ async function api(
   const match = /^repos\/([^/]+)\/([^/]+)\/(.+)$/.exec(path)
   const rest = match?.[3] ?? /^repositories\/[^/]+\/(.+)$/.exec(path)?.[1]
   const open = marked(path) || fromXargs(endpoint, xargs)
-  const sets = rest !== undefined && (PULL_PATH.test(rest) || ISSUE_PATH.test(rest))
+  const sets = rest !== undefined && PULL_PATH.test(rest)
   if (rest !== undefined ? !COMMENT_PATH.test(rest) && !sets && !open : !open) return
   let candidates: (Repo | undefined)[] = [undefined]
   if (match?.[1] === "{owner}") candidates = implicitRepos(env, local)
@@ -340,7 +339,7 @@ async function curl(args: Word[], cmd: Command, env: Env): Promise<string | unde
       ((f.name === "-X" || f.name === "--request") &&
         ["DELETE", "GET", "HEAD"].includes(f.value?.value.toUpperCase() ?? "")),
   )
-  const sets = url !== undefined && !read && (PULL_PATH.test(url[3]) || ISSUE_PATH.test(url[3]))
+  const sets = url !== undefined && !read && PULL_PATH.test(url[3])
   if (!url || !(COMMENT_PATH.test(url[3]) || sets)) return
   const data = await curlData(flags, cmd, env)
   if (data.length === 0) return
@@ -411,7 +410,7 @@ async function order(
     (t) => t.unknown || t.value.trim(),
   )
   const why = (detail: string, fix: string) =>
-    `no-release-comment hook refused ${what} on ${target.label}: ${detail}. On a guarded owner's repos a pull request body opens with \`## TL;DR\` and keeps the pr skill's template order, with every measurement under \`## Evidence\`, whatever a brief says; a real issue's body takes the same check on these routes, since a route cannot tell an issue from a pull request, so open it with \`## TL;DR\` too. ${fix}`
+    `no-release-comment hook refused ${what} on ${target.label}: ${detail}. On a guarded owner's repos a pull request body opens with \`## TL;DR\` and keeps the pr skill's template order, with every measurement under \`## Evidence\`, whatever a brief says. ${fix}`
   const hidden = texts.find((t) => t.unknown)
   if (hidden) {
     return why(

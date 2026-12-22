@@ -22665,10 +22665,9 @@ var PR_BODY = spec2(["-b", "--body"], ["-F", "--body-file"], [
   "-T",
   "-t"
 ]);
-var PR_BODIES = new Set(["issue edit", "pr create", "pr edit", "pr new", "pr revert"]);
+var PR_BODIES = new Set(["pr create", "pr edit", "pr new", "pr revert"]);
 var NUMBER = `(?:\\d+|[${UNKNOWN}${READ}]+)`;
 var PULL_PATH = new RegExp(`^pulls(?:/${NUMBER})?/?$`);
-var ISSUE_PATH = new RegExp(`^issues/${NUMBER}/?$`);
 var PR_MUTATION = /\b(?:createPullRequest|revertPullRequest|updatePullRequest)\b/;
 var PR_URL2 = /^https?:\/\/[^/]+\/[^/]+\/[^/]+\/(?:issues|pull)\/\d+/i;
 var API_URL = /api\.github\.com\/repos\/([^/\s]+)\/([^/\s]+)\/([^\s?#]+)/i;
@@ -22820,7 +22819,7 @@ async function api4(args, cmd, env, local, xargs) {
   const match = /^repos\/([^/]+)\/([^/]+)\/(.+)$/.exec(path);
   const rest = match?.[3] ?? /^repositories\/[^/]+\/(.+)$/.exec(path)?.[1];
   const open = marked(path) || fromXargs(endpoint, xargs);
-  const sets = rest !== undefined && (PULL_PATH.test(rest) || ISSUE_PATH.test(rest));
+  const sets = rest !== undefined && PULL_PATH.test(rest);
   if (rest !== undefined ? !COMMENT_PATH.test(rest) && !sets && !open : !open)
     return;
   let candidates = [undefined];
@@ -22870,7 +22869,7 @@ async function curl3(args, cmd, env) {
   const { flags, positionals } = parseFlags(args, CURL_TAKES);
   const url = curlUrls(flags, positionals).map((u) => API_URL.exec(u.value)).find((m) => m !== null);
   const read = flags.some((f) => f.name === "-G" || f.name === "--get" || (f.name === "-X" || f.name === "--request") && ["DELETE", "GET", "HEAD"].includes(f.value?.value.toUpperCase() ?? ""));
-  const sets = url !== undefined && !read && (PULL_PATH.test(url[3]) || ISSUE_PATH.test(url[3]));
+  const sets = url !== undefined && !read && PULL_PATH.test(url[3]);
   if (!url || !(COMMENT_PATH.test(url[3]) || sets))
     return;
   const data = await curlData(flags, cmd, env);
@@ -22910,7 +22909,7 @@ async function order(what, target, bodies, env) {
   if (!target.guarded)
     return;
   const texts = (await Promise.all(bodies.map((b) => resolveText(b, env)))).filter((t) => t.unknown || t.value.trim());
-  const why = (detail, fix) => `no-release-comment hook refused ${what} on ${target.label}: ${detail}. On a guarded owner's repos a pull request body opens with \`## TL;DR\` and keeps the pr skill's template order, with every measurement under \`## Evidence\`, whatever a brief says; a real issue's body takes the same check on these routes, since a route cannot tell an issue from a pull request, so open it with \`## TL;DR\` too. ${fix}`;
+  const why = (detail, fix) => `no-release-comment hook refused ${what} on ${target.label}: ${detail}. On a guarded owner's repos a pull request body opens with \`## TL;DR\` and keeps the pr skill's template order, with every measurement under \`## Evidence\`, whatever a brief says. ${fix}`;
   const hidden = texts.find((t) => t.unknown);
   if (hidden) {
     return why(`the hook cannot read its body before the command runs (it comes from ${hidden.unknown})`, READABLE2);

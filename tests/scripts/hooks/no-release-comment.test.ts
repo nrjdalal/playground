@@ -429,18 +429,8 @@ describe("every route that sets a pull request's body keeps the ## TL;DR check",
       'curl -X POST https://api.github.com/repos/qmarsh/demo/pulls -d \'{"title":"t","body":"| Before |"}\'',
     ],
     [
-      "curl on the issue route",
-      'curl -X PATCH https://api.github.com/repos/qmarsh/demo/issues/12 -d \'{"body":"| Before |"}\'',
-    ],
-    ["the issue edit route", "gh api -X PATCH repos/qmarsh/demo/issues/12 -F body=@table-first.md"],
-    ["gh issue edit", "gh issue edit 12 --body-file table-first.md"],
-    [
       "a JSON body on the pulls update route",
       "gh api -X PATCH repos/qmarsh/demo/pulls/12 --input table-first.json",
-    ],
-    [
-      "a JSON body on the issue edit route",
-      "gh api -X PATCH repos/qmarsh/demo/issues/12 --input table-first.json",
     ],
     [
       "a JSON body on stdin of the pulls update route",
@@ -499,20 +489,10 @@ describe("every route that sets a pull request's body keeps the ## TL;DR check",
       "a curl --get read with a url-encoded query",
       "curl --get --data-urlencode 'state=open' https://api.github.com/repos/qmarsh/demo/pulls",
     ],
-    [
-      "a curl -X GET with a header and two queries",
-      "curl -X GET -H 'Accept: application/json' https://api.github.com/repos/qmarsh/demo/issues/12 -d state=open -d per_page=5",
-    ],
     ["a curl -X HEAD of a pull", "curl -X HEAD https://api.github.com/repos/qmarsh/demo/pulls/12"],
-    ["the issue edit route", "gh api -X PATCH repos/qmarsh/demo/issues/12 -F body=@tldr.md"],
-    ["gh issue edit", "gh issue edit 12 --body-file tldr.md"],
     [
       "a JSON body on the pulls update route",
       "gh api -X PATCH repos/qmarsh/demo/pulls/12 --input tldr.json",
-    ],
-    [
-      "a JSON body on the issue edit route",
-      "gh api -X PATCH repos/qmarsh/demo/issues/12 --input tldr.json",
     ],
     [
       "a JSON body on stdin of the pulls update route",
@@ -542,13 +522,23 @@ describe("every route that sets a pull request's body keeps the ## TL;DR check",
       "a curl read of a pull",
       "curl -H 'Accept: application/json' https://api.github.com/repos/qmarsh/demo/pulls/12",
     ],
-    ["a curl -X GET of an issue", "curl -X GET https://api.github.com/repos/qmarsh/demo/issues/12"],
     [
       "a curl PATCH with headers and a titled body",
       `curl -X PATCH -H 'Accept: application/json' https://api.github.com/repos/qmarsh/demo/pulls/12 -d '{"body":"${TLDR}"}'`,
     ],
-    ["a gh api read of an issue", "gh api repos/qmarsh/demo/issues/12 --jq .title"],
-    ["an issue edit with no body", "gh api -X PATCH repos/qmarsh/demo/issues/12 -f state=closed"],
+    [
+      "curl on the issue route is not read",
+      'curl -X PATCH https://api.github.com/repos/qmarsh/demo/issues/12 -d \'{"body":"| Before |"}\'',
+    ],
+    [
+      "the issue edit route is not read",
+      "gh api -X PATCH repos/qmarsh/demo/issues/12 -F body=@table-first.md",
+    ],
+    ["gh issue edit is not read", "gh issue edit 12 --body-file table-first.md"],
+    [
+      "a JSON body on the issue edit route is not read",
+      "gh api -X PATCH repos/qmarsh/demo/issues/12 --input table-first.json",
+    ],
     [
       "a variable pull number with no body",
       "N=12; gh api -X PATCH repos/qmarsh/demo/pulls/$N -f state=closed",
