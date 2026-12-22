@@ -4552,3 +4552,65 @@ describe("a sed script with another delimiter, and a mount lookup by a reader (P
     },
   )
 })
+
+// #4127: an inline script's regex is code, never a path, and a refusal of a path the hook cannot read asks for a literal one; refused-forms/4127.ts holds the forms that stay refused
+describe("an inline script's regex reads as code, and an unread path is named as one", () => {
+  test.each([
+    [
+      "a bun -e filtering lines by a regex and joining them",
+      `bun -e 'const t = await Bun.file("a.d.ts").text(); console.log(t.split("\\n").filter((l) => /^[^/]*import/.test(l)).join("\\n"))'`,
+    ],
+    [
+      "a bun -e testing a regex whose bracket class holds a quote and a slash",
+      `bun -e 'const t = await Bun.file("a.d.ts").text(); console.log(t.split("\\n").filter((l) => /^.*["/][^"/]+["]/.test(l)).length)'`,
+    ],
+    [
+      "a bun -e testing a regex held in a const",
+      `bun -e 'const re = /^[a-z]*x/; console.log(["a"].filter((l) => re.test(l)).join(","))'`,
+    ],
+    [
+      "a node -e printing a regex's match in a template",
+      "node -e 'const m = /(.*)\\/x/.exec(\"a/x\"); console.log(\`\${m}\`)'",
+    ],
+    [
+      "a bun -e printing a const regex's match on lines that name spawn.sh",
+      `bun -e 'const R=/^(restored|skipped) (\\S+?)(?::|$)/; for (const l of ["restored a", "spawn.sh: a resumes"]) console.log(JSON.stringify(R.exec(l)?.slice(1)))'; git grep -n "restored " -- web | head`,
+    ],
+    [
+      "a double-quoted bun -e filtering by a regex",
+      `bun -e "const f = (l) => /^[^/]*x/.test(l); console.log(['a'].filter(f).join())"`,
+    ],
+    [
+      "a script written to a held path ahead of a URL glob",
+      `S=/tmp/s; cat > "$S/a.js" <<'EOF'\nconsole.log(document.title)\nEOF\nagent-browser network route '**/api/v1/*' --abort`,
+    ],
+  ])("%s runs from a worktree", async (_, command) => {
+    expect(await bash(command, WORK)).toBeUndefined()
+  })
+
+  test.each([
+    [
+      "a script written to an unread path ahead of a URL glob",
+      `cat > "$S/a.js" <<'EOF'\nconsole.log(document.title)\nEOF\nagent-browser network route '**/api/v1/*' --abort`,
+      "Write the file's path literally",
+    ],
+    [
+      "playground ext put of a file in a variable",
+      'playground ext put me doc x "$F" --reason "why"',
+      "write every word of the call literally, a file's path included",
+    ],
+    [
+      "playground settings set of a value in a variable",
+      'playground settings set ui.theme "$V"',
+      "write every word of the call literally, a file's path included",
+    ],
+  ])("%s is refused, asking for a literal", async (_, command, route) => {
+    expect(await bash(command, WORK)).toContain(route)
+  })
+
+  test("a script holding a remover written into a git hook keeps the hook's route", async () => {
+    const reason = await bash("echo 'rm x' > .git/hooks/pre-commit", WORK)
+    expect(reason).toContain("Write the hook as text the hook can read")
+    expect(reason).not.toContain("Write the file's path literally")
+  })
+})

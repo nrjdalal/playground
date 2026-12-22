@@ -123,13 +123,20 @@ const HOOK_TEXT = "which a hook file may not hold"
 const HOOK_ROUTE =
   "a hook learns a remover's target only when it runs, so no reading of its text can rule out the guarded folder. Write the hook as text the hook can read, with no remover word (in a comment too), no program built from a variable or a substitution or named by a glob, and no eval, or tell your lead what it needs to remove."
 const hookRemoval = (file: string, what: string) => `${file} written with ${what}, ${HOOK_TEXT}`
+// The same for a file whose path the hook cannot read, so it may be a hook file, which names a literal path as its route
+const UNREAD_PATH = "at a path the hook cannot read, so it may be a hook file"
+const UNREAD_PATH_ROUTE =
+  "a hook file may not hold such text. Write the file's path literally, or set its variable to a literal path earlier in the same call, so the hook can see that it is no hook file."
+// A playground call with a word the hook cannot read, which asks for literal words ahead of the owner's route, since the word may name what a guard reads
+const UNREAD_WORD = "with a word it cannot read"
+const UNREAD_WORD_ROUTE = `write every word of the call literally, a file's path included, with no variable and no substitution, so the hook can read it. A call that then changes what a guard reads stays refused, since ${ROUTE}`
 // A hook file written on a line whose other text holds a remover or names the root (PG-2258), which names its own route
 const LINE_TEXT = "which the hook reads as the hook's own text"
 const LINE_ROUTE =
   "a line that writes a hook file has every text on it read as the hook's, since text can reach a hook by many paths. Run the hook's write as a call of its own, apart from the command that holds that text."
 
 const refuse = (what: string) =>
-  `no-extensions-write hook refuses ${what}: ${what.endsWith(PRIVACY) ? PRIVACY_ROUTE : what.endsWith(OWNER_RUN) ? OWNER_RUN_ROUTE : what.endsWith(HOOK_TEXT) ? HOOK_ROUTE : what.endsWith(LINE_TEXT) ? LINE_ROUTE : ROUTE}`
+  `no-extensions-write hook refuses ${what}: ${what.endsWith(PRIVACY) ? PRIVACY_ROUTE : what.endsWith(OWNER_RUN) ? OWNER_RUN_ROUTE : what.endsWith(HOOK_TEXT) ? HOOK_ROUTE : what.endsWith(LINE_TEXT) ? LINE_ROUTE : what.endsWith(UNREAD_PATH) ? UNREAD_PATH_ROUTE : what.endsWith(UNREAD_WORD) ? UNREAD_WORD_ROUTE : ROUTE}`
 
 // A refusal that likely names no write (`unwritten`), which the reader most often reaches by reading text as a path, so it routes to the lead as a likely false positive
 const refuseUnwritten = (what: string) =>
@@ -1264,9 +1271,28 @@ const REGEX_AFTER =
 // a program that can turn a regex into text, so its body could reach a pipe or a file as words
 const STRINGIFIES =
   /\.source\b|\btoString\b|\bString\s*\(|\bJSON\s*\.\s*stringify\b|\.concat\s*\(|\.join\s*\(|\$\{/
-// A JavaScript program with each regex literal outside its strings, templates and comments masked to a word that is neither a path, a glob nor a redirect, or the program unchanged when it can turn a regex into text or the scan cannot close a literal; a regex that guarded() finds a guarded word in, one holding a quote (a division read as a regex would hide the string it runs), or one a + or a member other than test or exec follows, keeps its text
-function maskRegexes(source: string, guarded: (body: string) => boolean): string {
-  if (STRINGIFIES.test(source)) return source
+// a program that may start another program, run text as code, or change what a regex's own test does: a process or shell call, bun's or a global's member named at run time, a module named by no plain literal, or a prototype
+const STARTS =
+  /child_process|spawn(?!\.sh\b)|\bexec(?!\s*\()|\$`|["'`]bun["'`]|BuiltinModule|createRequire|\b(?:Bun|global|globalThis|process)\b(?!\s*\.\s*\w)|\b(?:import|require)\s*\((?!\s*(["'])[\w@./:-]+\1\s*\))|\bfrom\s*["'][^"']*\\|\b(?:Function|Worker|binding|dlopen|eval|vm)\b|:ffi|__proto__|[Pp]rototype|constructor|\\u|<!--|-->/
+// Whether a program only tests with the regex literal between `before` and `rest`, so its text goes nowhere: a .test( or .exec( right after it, or a const or let whose every other mention is one
+function onlyTests(source: string, before: string, rest: string): boolean {
+  if (/^\.(?:exec|test)\(/.test(rest)) return true
+  const name = /(?:^|[\s;{}(])(?:const|let)\s+([A-Za-z_]\w*)\s*=\s*$/.exec(before)?.[1]
+  if (!name || !/^\s*(?:[;,]|$|\n\s*\w)/.test(rest)) return false
+  const uses = [
+    ...source.matchAll(new RegExp(`(?<![\\w$])${name}(?![\\w$])(\\.(?:exec|test)\\()?`, "g")),
+  ]
+  return uses.filter((use) => !use[1]).length === 1
+}
+// A JavaScript program with each regex literal outside its strings, templates and comments masked to a word that is neither a path, a glob nor a redirect, or the program unchanged when the scan cannot close a literal; a regex that guarded() finds a guarded word in keeps its text, and so does one holding a quote (a division read as a regex would hide the string it runs), one a + or a member other than test or exec follows, and each in a program that can turn a regex into text, unless the program only tests with it (onlyTests), starts no program (STARTS) and its body, read as a line a shell may run later, names no path in the root (named)
+function maskRegexes(
+  source: string,
+  guarded: (body: string) => boolean,
+  named: (body: string) => boolean,
+): string {
+  const stringifies = STRINGIFIES.test(source)
+  const starts = STARTS.test(source)
+  if (stringifies && starts) return source
   let out = ""
   let k = 0
   while (k < source.length) {
@@ -1305,10 +1331,12 @@ function maskRegexes(source: string, guarded: (body: string) => boolean): string
       let flags = j + 1
       while (/[a-z]/.test(source[flags] ?? "")) flags++
       const body = source.slice(k + 1, j)
+      const plain = body.replaceAll("\\/", "/")
+      const rest = source.slice(flags)
       const kept =
-        guarded(body.replaceAll("\\/", "/")) ||
-        /["'`]/.test(body) ||
-        /^\s*(?:\+|\.(?!\s*(?:test|exec)\b))/.test(source.slice(flags))
+        guarded(plain) ||
+        ((stringifies || /["'`]/.test(body) || /^\s*(?:\+|\.(?!\s*(?:test|exec)\b))/.test(rest)) &&
+          (starts || !onlyTests(source, source.slice(0, k), rest) || named(plain)))
       out += kept ? source.slice(k, flags) : "RE"
       k = flags
       continue
@@ -2593,7 +2621,7 @@ function cliWrite(words: Word[], tuning: Tuning): string | undefined {
         : `playground settings import-jobs, which writes each listed job's jobs.<name>, ${BY_APPROVE}`
     if (verb !== "set" && verb !== "reset") return
     const key = positional[0]
-    if (unread || key === undefined) return `playground settings ${verb} with a word it cannot read`
+    if (unread || key === undefined) return `playground settings ${verb} ${UNREAD_WORD}`
     // the CLI only asks ops-wa, which proves the owner's own WhatsApp message and writes it itself (ADR 0035)
     if (verb === "set" && ownerMsg) return
     if (proposal) return
@@ -2610,9 +2638,11 @@ function cliWrite(words: Word[], tuning: Tuning): string | undefined {
   if (verb === "accept")
     return "playground ext accept, the owner's own call: post it as an accept decision with playground ask new (.agents/dashboard/asks.md), whose Approve has the dashboard run it with no role, since the CLI refuses an accept with PLAYGROUND_ROLE set"
   if (verb === "put")
-    return unread || positional[1] === "list"
-      ? "playground ext put of a list, or with a word it cannot read, which may render into a guard's list"
-      : undefined
+    return positional[1] === "list"
+      ? "playground ext put of a list, which renders into a guard's list"
+      : unread
+        ? `playground ext put ${UNREAD_WORD}`
+        : undefined
   if (EXT_WRITES.has(verb) && !(dry && EXT_DRY.has(verb)))
     return `playground ext ${verb}, which changes what the guards' lists and policy.json render from${OWNER_RUNS.has(verb) ? `, ${OWNER_RUN}` : ""}`
 }
@@ -3148,7 +3178,10 @@ async function inspect(
             text,
             (sure) => !!(into = targets.find((word) => hookWord(word, here, sure))),
           )
-          if (removes && into) return hookRemoval(shown(into), removes)
+          if (removes && into)
+            return marked(into.value) && !hookWord(into, here, true)
+              ? `${shown(into)} written with ${removes}, ${UNREAD_PATH}`
+              : hookRemoval(shown(into), removes)
           if (text === undefined) continue
           const named = scriptNames(text, here)
           const hook = named && targets.find((word) => hookWord(word, here))
@@ -3391,7 +3424,11 @@ async function inspect(
     const unwrittenRefusal = near ? refuseNearEval(near) : refuseUnwritten
     const masked =
       evaluated && !evaluated.glob && !marked(evaluated.value)
-        ? maskRegexes(evaluated.value, (body) => guarded(body, env))
+        ? maskRegexes(
+            evaluated.value,
+            (body) => guarded(body, env),
+            (body) => !!scriptNames(body, env),
+          )
         : undefined
     const shownEval =
       evaluated && masked !== undefined ? { ...evaluated, value: masked } : undefined

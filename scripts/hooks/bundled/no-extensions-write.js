@@ -10982,9 +10982,13 @@ var PRIVACY_ROUTE = "every guard reads policy.json from there, so a session's wr
 var HOOK_TEXT = "which a hook file may not hold";
 var HOOK_ROUTE = "a hook learns a remover's target only when it runs, so no reading of its text can rule out the guarded folder. Write the hook as text the hook can read, with no remover word (in a comment too), no program built from a variable or a substitution or named by a glob, and no eval, or tell your lead what it needs to remove.";
 var hookRemoval = (file, what) => `${file} written with ${what}, ${HOOK_TEXT}`;
+var UNREAD_PATH = "at a path the hook cannot read, so it may be a hook file";
+var UNREAD_PATH_ROUTE = "a hook file may not hold such text. Write the file's path literally, or set its variable to a literal path earlier in the same call, so the hook can see that it is no hook file.";
+var UNREAD_WORD = "with a word it cannot read";
+var UNREAD_WORD_ROUTE = `write every word of the call literally, a file's path included, with no variable and no substitution, so the hook can read it. A call that then changes what a guard reads stays refused, since ${ROUTE}`;
 var LINE_TEXT = "which the hook reads as the hook's own text";
 var LINE_ROUTE = "a line that writes a hook file has every text on it read as the hook's, since text can reach a hook by many paths. Run the hook's write as a call of its own, apart from the command that holds that text.";
-var refuse = (what) => `no-extensions-write hook refuses ${what}: ${what.endsWith(PRIVACY) ? PRIVACY_ROUTE : what.endsWith(OWNER_RUN) ? OWNER_RUN_ROUTE : what.endsWith(HOOK_TEXT) ? HOOK_ROUTE : what.endsWith(LINE_TEXT) ? LINE_ROUTE : ROUTE}`;
+var refuse = (what) => `no-extensions-write hook refuses ${what}: ${what.endsWith(PRIVACY) ? PRIVACY_ROUTE : what.endsWith(OWNER_RUN) ? OWNER_RUN_ROUTE : what.endsWith(HOOK_TEXT) ? HOOK_ROUTE : what.endsWith(LINE_TEXT) ? LINE_ROUTE : what.endsWith(UNREAD_PATH) ? UNREAD_PATH_ROUTE : what.endsWith(UNREAD_WORD) ? UNREAD_WORD_ROUTE : ROUTE}`;
 var refuseUnwritten = (what) => `no-extensions-write hook refuses ${what}: ${WHY_ROOT} If this command writes nothing, report it to your lead as a false positive.`;
 var refuseNearEval = (program) => (what) => `no-extensions-write hook refuses ${what}: ${WHY_ROOT} Code ${program} -e runs from this folder may write there by a relative path; run ${program} -e from a worktree, with absolute paths built from process.env.HOME.`;
 var EVALUATES_ROOT = "text the shell runs as code (a glob qualifier, a parameter flag, a zsh =(\u2026) or a prompt expansion) that names the guarded folder; run its commands as calls of their own, with no expansion that evaluates";
@@ -11972,8 +11976,22 @@ function evalProgram({ args, name }) {
 }
 var REGEX_AFTER = /(?:^|[(,=:[{;?~^%*&|]|=>|(?<![\w$)\]}"'`]\s*)!|(?<!\+)\+|(?<!-)-|(?<!\.\s*)(?<![\w$#])(?:case|delete|do|else|in|instanceof|new|return|throw|typeof|void))\s*$/;
 var STRINGIFIES = /\.source\b|\btoString\b|\bString\s*\(|\bJSON\s*\.\s*stringify\b|\.concat\s*\(|\.join\s*\(|\$\{/;
-function maskRegexes(source, guarded) {
-  if (STRINGIFIES.test(source))
+var STARTS = /child_process|spawn(?!\.sh\b)|\bexec(?!\s*\()|\$`|["'`]bun["'`]|BuiltinModule|createRequire|\b(?:Bun|global|globalThis|process)\b(?!\s*\.\s*\w)|\b(?:import|require)\s*\((?!\s*(["'])[\w@./:-]+\1\s*\))|\bfrom\s*["'][^"']*\\|\b(?:Function|Worker|binding|dlopen|eval|vm)\b|:ffi|__proto__|[Pp]rototype|constructor|\\u|<!--|-->/;
+function onlyTests(source, before, rest) {
+  if (/^\.(?:exec|test)\(/.test(rest))
+    return true;
+  const name = /(?:^|[\s;{}(])(?:const|let)\s+([A-Za-z_]\w*)\s*=\s*$/.exec(before)?.[1];
+  if (!name || !/^\s*(?:[;,]|$|\n\s*\w)/.test(rest))
+    return false;
+  const uses = [
+    ...source.matchAll(new RegExp(`(?<![\\w$])${name}(?![\\w$])(\\.(?:exec|test)\\()?`, "g"))
+  ];
+  return uses.filter((use) => !use[1]).length === 1;
+}
+function maskRegexes(source, guarded, named) {
+  const stringifies = STRINGIFIES.test(source);
+  const starts = STARTS.test(source);
+  if (stringifies && starts)
     return source;
   let out = "";
   let k = 0;
@@ -12017,7 +12035,9 @@ function maskRegexes(source, guarded) {
       while (/[a-z]/.test(source[flags] ?? ""))
         flags++;
       const body = source.slice(k + 1, j);
-      const kept = guarded(body.replaceAll("\\/", "/")) || /["'`]/.test(body) || /^\s*(?:\+|\.(?!\s*(?:test|exec)\b))/.test(source.slice(flags));
+      const plain = body.replaceAll("\\/", "/");
+      const rest = source.slice(flags);
+      const kept = guarded(plain) || (stringifies || /["'`]/.test(body) || /^\s*(?:\+|\.(?!\s*(?:test|exec)\b))/.test(rest)) && (starts || !onlyTests(source, source.slice(0, k), rest) || named(plain));
       out += kept ? source.slice(k, flags) : "RE";
       k = flags;
       continue;
@@ -13031,7 +13051,7 @@ function cliWrite(words, tuning) {
       return;
     const key = positional[0];
     if (unread || key === undefined)
-      return `playground settings ${verb} with a word it cannot read`;
+      return `playground settings ${verb} ${UNREAD_WORD}`;
     if (verb === "set" && ownerMsg)
       return;
     if (proposal)
@@ -13047,7 +13067,7 @@ function cliWrite(words, tuning) {
   if (verb === "accept")
     return "playground ext accept, the owner's own call: post it as an accept decision with playground ask new (.agents/dashboard/asks.md), whose Approve has the dashboard run it with no role, since the CLI refuses an accept with PLAYGROUND_ROLE set";
   if (verb === "put")
-    return unread || positional[1] === "list" ? "playground ext put of a list, or with a word it cannot read, which may render into a guard's list" : undefined;
+    return positional[1] === "list" ? "playground ext put of a list, which renders into a guard's list" : unread ? `playground ext put ${UNREAD_WORD}` : undefined;
   if (EXT_WRITES.has(verb) && !(dry && EXT_DRY.has(verb)))
     return `playground ext ${verb}, which changes what the guards' lists and policy.json render from${OWNER_RUNS.has(verb) ? `, ${OWNER_RUN}` : ""}`;
 }
@@ -13424,7 +13444,7 @@ async function inspect(raw, environment, rootNames, unknown = false) {
           let into;
           const removes = hookRemover(text, (sure) => !!(into = targets.find((word) => hookWord(word, here, sure))));
           if (removes && into)
-            return hookRemoval(shown(into), removes);
+            return marked(into.value) && !hookWord(into, here, true) ? `${shown(into)} written with ${removes}, ${UNREAD_PATH}` : hookRemoval(shown(into), removes);
           if (text === undefined)
             continue;
           const named = scriptNames(text, here);
@@ -13589,7 +13609,7 @@ async function inspect(raw, environment, rootNames, unknown = false) {
     const evaluated = rootLine || cmd.scope !== 0 || !away ? undefined : evalProgram(parsed);
     const near = !away && (name === "bun" || name === "node") && evalProgram(parsed) ? name : nearEval;
     const unwrittenRefusal = near ? refuseNearEval(near) : refuseUnwritten;
-    const masked = evaluated && !evaluated.glob && !marked(evaluated.value) ? maskRegexes(evaluated.value, (body) => guarded(body, env)) : undefined;
+    const masked = evaluated && !evaluated.glob && !marked(evaluated.value) ? maskRegexes(evaluated.value, (body) => guarded(body, env), (body) => !!scriptNames(body, env)) : undefined;
     const shownEval = evaluated && masked !== undefined ? { ...evaluated, value: masked } : undefined;
     const own = (word) => word === evaluated && shownEval ? shownEval : word;
     const shownText = new Set([...wholeText].map(own));
