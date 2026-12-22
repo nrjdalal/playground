@@ -15,6 +15,7 @@ import {
 import { tmpdir } from "node:os"
 import { basename, dirname, join, relative } from "node:path"
 
+import { observe, writeRecord } from "../../../../../api/hono/src/lib/dev/stop"
 import * as prebuild from "../../../../../packages/scripts/src/verify/prebuild"
 
 const {
@@ -961,7 +962,7 @@ test(
   within(3),
 )
 
-// a package whose dist is present is not rebuilt: a clone with every dist there starts with no build, for a file that imports a package too
+// a package whose dist is present and current is not rebuilt: a clone with every dist there starts with no build, for a file that imports a package too
 test(
   "test:file in a cloned worktree whose every dist is present builds nothing, for a file that imports a package too",
   () => {
@@ -1025,6 +1026,63 @@ test(
     }
   },
   within(2),
+)
+
+// a package inlines its dependencies' code into its dist, so a dependency's src moving past it makes it stale, and a running stack keeps every dist
+test(
+  "test:file builds a package whose dependency's src is newer than its dist, and nothing while a stack runs in the worktree",
+  async () => {
+    const { dir, log, run } = clone()
+    try {
+      for (const [path, code] of [
+        ["api/hono/dist", "export {}\n"],
+        ["packages/one/dist", "export const one = 1\n"],
+        ["packages/three/dist", "export {}\n"],
+        ["packages/two/dist", "export {}\n"],
+      ] as const) {
+        mkdirSync(join(dir, path), { recursive: true })
+        writeFileSync(join(dir, path, "index.mjs"), code)
+      }
+      mkdirSync(join(dir, "packages/two/src"))
+      writeFileSync(join(dir, "packages/two/src/index.ts"), "export {}\n")
+      utimesSync(join(dir, "packages/two/src/index.ts"), 5000, 5000)
+      writeFileSync(
+        join(dir, "packages/three/package.json"),
+        JSON.stringify({
+          dependencies: { "@packages/two": "*" },
+          exports: { ".": { default: "./dist/index.mjs", types: "./dist/index.d.mts" } },
+          name: "@packages/three",
+          scripts: { build: "tsdown" },
+        }),
+      )
+      utimesSync(join(dir, "packages/three/dist/index.mjs"), 1000, 1000)
+      writeFileSync(
+        join(dir, "tests/uses-one.test.ts"),
+        'import { one } from "@packages/one"\nexport const o = one\n',
+      )
+      symlinkSync(join(dir, "packages/one"), join(dir, "node_modules/@packages/one"))
+      const holder = Bun.spawn(["sleep", "120"], { cwd: dir })
+      try {
+        const record = join(dir, "dev.record")
+        writeRecord(record, {
+          pgid: observe(holder.pid).pgid ?? holder.pid,
+          pid: holder.pid,
+          started: observe(holder.pid).started ?? "",
+        })
+        expect(run(["tests/uses-one.test.ts"], false, { DEV_RECORD: record }).exitCode).toBe(0)
+        expect(log()).toBe("")
+      } finally {
+        holder.kill()
+      }
+      expect(run(["tests/uses-one.test.ts"]).exitCode).toBe(0)
+      expect(log()).toBe(
+        "run build --filter=@packages/three --output-logs=errors-only NODE_ENV=production SKIP_ENV_VALIDATION=true\n",
+      )
+    } finally {
+      rmSync(dir, { force: true, recursive: true })
+    }
+  },
+  within(3),
 )
 
 test(

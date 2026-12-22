@@ -458,6 +458,31 @@ const prebuild = async (target: string, missing: string[]): Promise<number> => {
   return 0
 }
 
+// A test's child process may load code no source names (a path read at run time, an aliased spawn), so test:file builds every shared package whose dist is missing, or older than the newest src of the package and of every built workspace package it depends on (a clone kept across rounds, whose src a push or canary moved; a package inlines its dependencies' code), whatever the files import, but the named ones; a current dist stays as it is, and none is rebuilt while a stack runs in this worktree.
+export const sharedToBuild = (
+  named: Set<string>,
+  stackUp: boolean = Boolean(stackIn(ROOT)),
+): string[] => {
+  const newestSrc = new Map(
+    workspaces(ROOT)
+      .filter(({ path, pkg }) => pkg.scripts?.build && existsSync(join(path, "src")))
+      .map(({ path }) => [path, newestUnder(join(path, "src"))]),
+  )
+  return workspaces(ROOT)
+    .filter(
+      ({ dir, path, pkg }) =>
+        pkg.scripts?.build &&
+        /^(?:api|packages)\//.test(dir) &&
+        (!existsSync(join(path, "dist")) ||
+          (!stackUp &&
+            Math.max(0, ...builtWith([packageOf(dir)]).map((built) => newestSrc.get(built) ?? 0)) >
+              newestUnder(join(path, "dist")))) &&
+        !named.has(packageOf(dir)),
+    )
+    .map(({ dir }) => `${dir}/dist`)
+    .sort()
+}
+
 // test:file's step before bun test, and with `types` check-types:tests' before tsc: what the given test paths reach, by the conditions each reader takes.
 export const prebuildTests = async (paths: string[], types = false): Promise<number> => {
   const sources = await reach(testFiles(paths))
@@ -476,26 +501,7 @@ export const prebuildTests = async (paths: string[], types = false): Promise<num
     types ? {} : importedNames(sources),
     (specifier) => builtFile(specifier, ROOT, conditions),
   )
-  // a test's child process may load code no source names (a path read at run time, an aliased spawn), so test:file also builds every shared package whose dist is missing or older than its src (a clone kept across rounds, whose src a push or canary moved), whatever its files import; a current dist stays as it is
-  if (!types) {
-    const named = new Set(missing.map(packageOf))
-    const stackUp = Boolean(stackIn(ROOT))
-    missing.push(
-      ...workspaces(ROOT)
-        .filter(
-          ({ dir, path, pkg }) =>
-            pkg.scripts?.build &&
-            /^(?:api|packages)\//.test(dir) &&
-            (!existsSync(join(path, "dist")) ||
-              (!stackUp &&
-                existsSync(join(path, "src")) &&
-                newestUnder(join(path, "src")) > newestUnder(join(path, "dist")))) &&
-            !named.has(packageOf(dir)),
-        )
-        .map(({ dir }) => `${dir}/dist`)
-        .sort(),
-    )
-  }
+  if (!types) missing.push(...sharedToBuild(new Set(missing.map(packageOf))))
   return prebuild(types ? "check-types:tests" : "test:file", missing)
 }
 
