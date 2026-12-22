@@ -119,6 +119,8 @@ playground hosts [<worktree>] [web|api]
                       print a worktree's own stack URLs, web and API, by its path from any folder, or the one named alone for WEB=$(playground hosts <worktree> web): portless names a stack's hosts from the branch of the folder it runs in, so it runs there; a path that is not a linked worktree on a branch portless prefixes is refused, since its hosts would be the bare names, the live dashboard's; the current folder when none is named
 playground picker <session> allow <key> [--rule <name>] | deny <key> [--rule <name>] "<reason>"
                       as the session's manager, answer the permission prompt its stuck alert named by key: allow presses Yes once, deny presses No and sends the session the reason; --rule names the standing rule that settles the answer; each answer is a line in ops/picker.log
+playground model record <name> --port <port> --max-sessions <n>
+                      record a model server started by hand on this machine in its models/state.json, so a local start takes its port (8000 or 8001) and the local gate its most sessions at once; its container is left blank, so the keep beat and a swap never stop it, and a port another model's row holds is refused
 playground model use <name> [--machine <name>]
                       start the local model server in ~/models/<name>/ on the machine named, else on the machine whose localModels.hereModel or localModels.peerModel names it (the peer when neither does): its memory share and its sessions sized from that machine's free memory above its reserve, beside a running model when both fit, else in its place once that model's requests drain; it stops only a container it started, and refuses saying why, with the memory reading, when not even one session fits
 playground send <name> <text>
@@ -191,6 +193,7 @@ export const WORDS: Record<string, number | "rest"> = {
   "herdr stop": 0,
   hosts: 2,
   migrate: 0,
+  "model record": 1,
   "model use": 1,
   ops: 0,
   optimizer: 0,
