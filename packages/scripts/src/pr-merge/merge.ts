@@ -6,7 +6,12 @@ import { join } from "node:path"
 import { envValue } from "@packages/config/org"
 import { dataDir } from "@packages/env/data-dir"
 import type { LockStore } from "@packages/redis"
-import { readPolicyOrDefaults, readReviewers, settingValue } from "@packages/settings"
+import {
+  readPolicyOrDefaults,
+  readReviewers,
+  readSessionNames,
+  settingValue,
+} from "@packages/settings"
 
 import { endMergedLive } from "../../../../scripts/ops/optimizer/auto_end"
 import { ghSkipped } from "../gh-read"
@@ -28,7 +33,9 @@ import {
   type PrFacts,
 } from "./gates"
 import { heldPath, readHeld } from "./held"
+import { runPlayground } from "./inbox-card"
 import { lostLines } from "./lost"
+import { previewOf } from "./preview"
 import { reviewedOf } from "./reviewed"
 import { sharedHold } from "./shared-hold"
 import {
@@ -76,8 +83,9 @@ export const runGit: Run = async (args) => {
   return { code, stderr, stdout }
 }
 
-// What runs outside GitHub's API: git in this checkout, the folder the merge lock lives in, the Redis store that holds it (REDIS_URL's under the command, none under a test that hands in none), and the types gate's steps (CI's own under the command) and time budget.
+// What runs outside GitHub's API: git in this checkout, the folder the merge lock lives in, the Redis store that holds it (REDIS_URL's under the command, none under a test that hands in none), the types gate's steps (CI's own under the command) and time budget, and playground, whose ask reads the Inbox.
 export type Local = {
+  ask?: Run
   ended?: Ended
   git?: Run
   lockRoot?: string
@@ -278,12 +286,18 @@ export const gh = async (run: Run, args: string[]): Promise<string> => {
 export const repoOf = async (run: Run, repo?: string): Promise<string> =>
   repo || gh(run, ["repo", "view", "--json", "nameWithOwner", "--jq", ".nameWithOwner"])
 
-// The files PR n changes; a renamed file counts by both paths, so canary's edit to its old path, which git's merge carries onto the new one, reads as the PR's. removed: each file the diff deletes a line from, and each renamed file's old path, which the checks gate reads for a refused-forms row. renamed: each renamed file's old path to its new one; a line with no tab is a file's name alone.
+// The files PR n changes; a renamed file counts by both paths, so canary's edit to its old path, which git's merge carries onto the new one, reads as the PR's. removed: each file the diff deletes a line from, and each renamed file's old path, which the checks gate reads for a refused-forms row. renamed: each renamed file's old path to its new one; added: each path canary does not have, a renamed file's new one included; a line with no tab is a file's name alone.
 async function filesOf(
   run: Run,
   repo: string,
   n: number,
-): Promise<{ files: string[]; removed: string[]; renamed: Record<string, string> }> {
+): Promise<{
+  added: string[]
+  files: string[]
+  removed: string[]
+  renamed: Record<string, string>
+}> {
+  const added: string[] = []
   const files: string[] = []
   const removed: string[] = []
   const renamed: Record<string, string> = {}
@@ -292,11 +306,12 @@ async function filesOf(
     `repos/${repo}/pulls/${n}/files`,
     "--paginate",
     "--jq",
-    '.[] | [.filename, (.previous_filename // ""), (.deletions // 0)] | @tsv',
+    '.[] | [.filename, (.previous_filename // ""), (.deletions // 0), .status] | @tsv',
   ])
   for (const row of rows.split("\n").filter(Boolean)) {
-    const [name = "", previous = "", deletions = "0"] = row.split("\t")
+    const [name = "", previous = "", deletions = "0", status = ""] = row.split("\t")
     files.push(name)
+    if (status === "added" || previous) added.push(name)
     if (Number(deletions) > 0) removed.push(name)
     if (previous) {
       files.push(previous)
@@ -304,7 +319,7 @@ async function filesOf(
       renamed[previous] = name
     }
   }
-  return { files, removed, renamed }
+  return { added, files, removed, renamed }
 }
 
 // Why the PR is held: its own line or the `"*"` line in held-prs.json, else its shared hold or a ship marker standing on GitHub, which hold on every install; both stand on factory.repo alone, so another repo reads neither, and a factory.repo that does not read reads them anyway. The file reads first, with and without a line marked shared, which counts no more once its hold on GitHub is gone: that mark is written after the hold, so one set between the two reads still holds.
@@ -326,6 +341,7 @@ export async function factsOf(
   repo: string,
   n: number,
   git: Run = runGit,
+  ask: Run = runPlayground,
 ): Promise<PrFacts> {
   const view = JSON.parse(
     await gh(run, [
@@ -349,7 +365,7 @@ export async function factsOf(
     statusCheckRollup: Check[] | null
     title?: string
   }
-  const [{ files, removed, renamed }, comments, ahead, held, reviewed] = await Promise.all([
+  const [{ added, files, removed, renamed }, comments, ahead, held, reviewed] = await Promise.all([
     filesOf(run, repo, n),
     commentsOf(run, repo, n),
     gh(run, ["api", `repos/${repo}/compare/${view.headRefOid}...${BASE}`, "--jq", ".ahead_by"]),
@@ -383,7 +399,12 @@ export async function factsOf(
       `the body gate cannot read the pr template's placeholders at ${view.headRefOid.slice(0, 7)} (${PR_TEMPLATE}): ${template.code === 0 ? "its first markdown fence holds none" : `git show exited ${template.code}: ${template.stderr.trim()}`}`,
     )
   const unfound = await unfoundTokens(git, view.headRefOid, bareTokens(view.body ?? ""))
+  const preview = await previewOf(
+    { added, body: view.body, canary, files, head: view.headRefOid },
+    { ask, dispatcher: readSessionNames(dataDir()).names.dispatcher, git, repo },
+  )
   return {
+    added,
     aheadBy: /^\d+$/.test(ahead) ? Number(ahead) : Number.NaN,
     author: view.author?.login ?? "",
     base: view.baseRefName,
@@ -405,6 +426,7 @@ export async function factsOf(
     parents,
     reviewers: readReviewers(dataDir(process.env), repo),
     placeholders,
+    preview,
     removed,
     renamed,
     reviewed,
@@ -588,7 +610,7 @@ export async function prMerge(
   run: Run = runGh,
   local: Local = {},
 ): Promise<Outcome> {
-  const { git = runGit, lockRoot = lockRootOf() } = local
+  const { ask, git = runGit, lockRoot = lockRootOf() } = local
   // Anything but the pr:merge command or pr:train's ready (a test, which bun runs under NODE_ENV=production here) must bring its own git and lock folder, or it would fetch for real and take the factory's real lock.
   const cli = [join(import.meta.dir, "cli.ts"), join(import.meta.dir, "train-cli.ts")].includes(
     Bun.main,
@@ -601,7 +623,7 @@ export async function prMerge(
   const name = await repoOf(run, repo)
   const options = await gateOptions(name, { outsideAuthor })
   if (explain) {
-    const facts = await factsOf(run, name, n, git)
+    const facts = await factsOf(run, name, n, git, ask)
     const gates = withReadyDraft(facts, gatesOf(facts, options), WILL_MARK)
     gates.push(await typesExplained(git, facts))
     return { gates, kind: "explained", merge: mergeLine(n, facts) }
@@ -623,7 +645,7 @@ export async function prMerge(
     const lock = await takeLock(lockRoot, n, { store })
     if ("holder" in lock) return { gates: [], holder: lock.holder, kind: "locked" }
     try {
-      const facts = await factsOf(run, name, n, git)
+      const facts = await factsOf(run, name, n, git, ask)
       head = facts.head
       labels = facts.labels ?? []
       pr = { body: facts.body, title: facts.title }
