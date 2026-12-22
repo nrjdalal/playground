@@ -67,16 +67,14 @@ Run it before any merge on the owner's word, reading the PR fresh, never from th
 ```bash
 gh api repos/<repo>/pulls/<n> --jq '{sha: .head.sha, draft: .draft, state: .state}'
 gh pr view <n> --repo <repo> --json mergeStateStatus --jq .mergeStateStatus
-gh api 'repos/<repo>/commits/<sha>/check-runs?per_page=100' --paginate --jq '.check_runs[] | [.name, .status, .conclusion] | @tsv' > <checks file>
-gh api 'repos/<repo>/commits/<sha>/status?per_page=100' --jq '.statuses[] | [.context, "completed", .state] | @tsv' >> <checks file>
-bun --no-env-file "$PLAYGROUND_REPO/extensions/core/skills/pr-board/scripts/go.ts" <merge state> < <checks file>
+gh api 'repos/<repo>/commits/<sha>/check-runs?per_page=100' --paginate --jq '.check_runs[] | [.name, .status, .conclusion] | @tsv' > <checks file> && gh api 'repos/<repo>/commits/<sha>/status?per_page=100' --jq '.statuses[] | [.context, "completed", .state] | @tsv' >> <checks file> && bun --no-env-file "$PLAYGROUND_REPO/extensions/core/skills/pr-board/scripts/go.ts" <merge state> < <checks file>
 gh api graphql -f query='query { repository(owner: "<owner>", name: "<name>") { pullRequest(number: <n>) { reviewThreads(first: 100) { nodes { isResolved } } } } }' --jq '[.data.repository.pullRequest.reviewThreads.nodes[] | select(.isResolved | not)] | length'
 gh api 'repos/<repo>/commits/<sha>/check-suites?per_page=100' --jq '[.check_suites[].created_at] | min'
 gh api user --jq .login
 gh api 'repos/<repo>/issues/<n>/comments?per_page=100' --paginate --jq '.[] | select(.user.login | IN(<logins>)) | .body | split("\n")[0] | select(test("^## (ReviewBot|Review|TesterBot|Tester) "))'
 ```
 
-Write the check with each value inline, as `head 1a2b3c4 · draft false · CLEAN · checks 3/3 success · 0 unresolved threads · ReviewBot 5/5 at 1a2b3c4 · TesterBot PASS at 1a2b3c4`. It is a go when the head's first check suite was created before `<yes time>`, since a push opens its check suites, the PR is open and no draft, `go.ts` prints `clear` (the board's own rule: `mergeStateStatus` reads `CLEAN`, or `UNSTABLE` with only CodeRabbit, whose review is optional, not green, every other check run completed as success, neutral or skipped), no thread is unresolved, and the newest review header from a trusted login reads 5/5 at that sha, with a trusted login's tester PASS at it where the repo's gate asks for one; a header from any other account counts for nothing.
+Write the check with each value inline, as `head 1a2b3c4 · draft false · CLEAN · checks 3/3 success · 0 unresolved threads · ReviewBot 5/5 at 1a2b3c4 · TesterBot PASS at 1a2b3c4`. It is a go when the head's first check suite was created before `<yes time>`, since a push opens its check suites, the PR is open and no draft, `go.ts` prints `clear` (no `clear` line, a failed read included, is no go) (the board's own rule: `mergeStateStatus` reads `CLEAN`, or `UNSTABLE` with only CodeRabbit, whose review is optional, not green, every other check run and status completed as success, neutral or skipped), no thread is unresolved, and the newest review header from a trusted login reads 5/5 at that sha, with a trusted login's tester PASS at it where the repo's gate asks for one; a header from any other account counts for nothing.
 
 On a go, merge at that head alone: `gh pr merge <n> --repo <repo> --squash --match-head-commit <sha>`. A PR on the factory's own repo merges through `bun run pr:merge <n>` instead (the **gate** rule). A head first seen after `<yes time>` is a push that landed after the yes: merge nothing and take the new head back to the owner. On any other value, merge nothing and report the check line up the chain.
 
