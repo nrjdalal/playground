@@ -39,15 +39,17 @@ export const installChange = (_: InstallReading, { exit, left }: InstallReading)
 
 export type AlphaReading = { alpha: boolean; firstRun: boolean }
 
-// Pure: Alpha came to the page, which showed none before Continue.
+// Pure: Alpha came to the page, which showed first run and no Alpha before Continue.
 export const alphaChange = (before: AlphaReading, after: AlphaReading): string | null =>
   before.alpha
     ? "Alpha showed before first run's Continue"
-    : after.alpha
-      ? null
-      : after.firstRun
-        ? "first run still showed after 120s of Continue"
-        : "no Alpha on /dashboard after 120s"
+    : !before.firstRun
+      ? "the page showed neither first run nor Alpha before Continue"
+      : after.alpha
+        ? null
+        : after.firstRun
+          ? "first run still showed after 120s of Continue"
+          : "no Alpha on /dashboard after 120s"
 
 // Pure: one more pull request opened than before the task was typed.
 export const routeChange =
@@ -55,15 +57,17 @@ export const routeChange =
   (before: number, after: number): string | null =>
     after > before ? null : `no gh pr create in ${waitMs / 1000}s`
 
-// Pure: the dispatcher's row went over to the reading the step wrote, fiveHour the 5-hour window's used percent, shown as used or as left.
+// Pure: the dispatcher's row showed a reading from the install's own job, then went over to the one the step wrote, fiveHour the 5-hour window's used percent, shown as used or as left.
 export const usageChange =
   (fiveHour: number) =>
-  (_: string | null, after: string | null): string | null =>
-    after === null
-      ? "no usage reading on the dispatcher's row"
-      : new RegExp(`\\b(${fiveHour}|${100 - fiveHour})%`).test(after)
-        ? null
-        : `the dispatcher's row never took the new reading, ${fiveHour}% of the 5-hour window used: it reads ${after}`
+  (before: string | null, after: string | null): string | null =>
+    before === null
+      ? "no usage reading on the dispatcher's row before the step restarted its job"
+      : after === null
+        ? "no usage reading on the dispatcher's row"
+        : new RegExp(`\\b(${fiveHour}|${100 - fiveHour})%`).test(after)
+          ? null
+          : `the dispatcher's row never took the new reading, ${fiveHour}% of the 5-hour window used: it reads ${after}`
 
 // broken is each script the group shows Down or Failing, by its name; listed is whether the page shows the group.
 export type ScriptsReading = { broken: string[]; failing: string[]; listed: boolean }
@@ -85,7 +89,7 @@ export const scriptsChange =
 // moved is the head the supervisor last logged main moving to, canary whether it ever rolled on canary, upstream the branch upstream.sh names.
 export type FollowsReading = { canary: boolean; moved: string | null; upstream: string }
 
-// Pure: the supervisor saw the commit the step pushed to main, and nothing of the one it pushed to canary.
+// Pure: the supervisor logged a move of main after the step's push to it, and none of canary, which the step pushed to too.
 export const followsChange = (before: FollowsReading, after: FollowsReading): string | null =>
   after.upstream !== "main" || after.canary
     ? `upstream.sh reads ${after.upstream || "nothing"}${after.canary ? "; supervisor.log rolled on canary" : ""}`

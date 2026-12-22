@@ -61,6 +61,7 @@ import {
   seedArgv,
   shotAfter,
   spawnOrFault,
+  startJob,
   STEP_COUNT,
   type Step,
   stopBox,
@@ -1251,6 +1252,17 @@ describe("the actions steps 5 to 7 take in the box", () => {
       expect(boxJobPid(home, "ops-usage")).toBeNull()
     }
     expect(boxJobPid(home, "ops-none")).toBeNull()
+  })
+
+  test("a start whose up.py never ends stops at its limit and reads as an action that could not run", async () => {
+    const scripts = join(home, "playground", ".claude", "worktrees", "desk", "scripts", "ops")
+    mkdirSync(scripts, { recursive: true })
+    writeFileSync(join(scripts, "up.py"), "import time\ntime.sleep(20)\n")
+    const started = Date.now()
+    const error = await startJob(home, process.env.PATH ?? "", "ops-usage", 300).catch((e) => e)
+    expect(error).toBeInstanceOf(CouldNotAct)
+    expect(error.message).toBe("up.py still ran 0.3s after it was asked to start ops-usage")
+    expect(Date.now() - started).toBeLessThan(10_000)
   })
 
   test("moves main and canary by one commit each, and says when a branch is missing", () => {

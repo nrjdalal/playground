@@ -50,7 +50,10 @@ const USAGE_WAIT_MS = 60_000
 const ROOM_WAIT_MS = 600_000
 // The refuse line, as a share of the cores: the ship runs measured between the wait line and this one passed every step, so only a load over it means the run would measure this machine.
 const REFUSE_SHARE = 1.25
-// The waits steps 5 to 7 add for their own actions: a job to stop, one to beat again, its red row to show, and the supervisor's 30s look at main.
+// How long step 3 waits for the page to show first run or Alpha, past the spinner it opens on.
+const FIRST_RUN_WAIT_MS = 60_000
+// The waits steps 5 to 7 add for their own actions: up.py's pass, a job to stop, one to beat again, its red row to show, and the supervisor's 30s look at main.
+const UP_WAIT_MS = 45_000
 const STOP_WAIT_MS = 10_000
 const BEAT_WAIT_MS = 45_000
 const RED_WAIT_MS = 45_000
@@ -65,7 +68,7 @@ export const LOAD_EXIT = 3
 // The box's PLAYGROUND_LOAD_MULT: the gate checks what a new user meets on a quiet Mac, so spawn.sh's load gate in the box allows this many times the cores and the host's other sessions never hold a start; its memory and usage gates stay as they are.
 export const BOX_LOAD_MULT = 10
 
-// A step is inconclusive when it failed while spawn.sh's capacity gate refused a start, since that gate reads this Mac, not the build.
+// A step is inconclusive when it failed while spawn.sh's capacity gate refused a start, or when its own action could not run with the load over the refuse line, since each reads this machine, not the build.
 export type Step = {
   detail: string
   inconclusive?: boolean
@@ -200,13 +203,17 @@ export const scriptsGroup = (text: string): boolean =>
   text.split("\n").some((line) => /^Scripts(\s*\d+)?$/.test(line.trim()))
 
 // A program missing from PATH reads as exit 127 with its error, never a throw, so a finally's later steps (the box's clean) still run.
-export const run = (argv: string[], opts: { cwd?: string; env?: Record<string, string> } = {}) => {
+export const run = (
+  argv: string[],
+  opts: { cwd?: string; env?: Record<string, string>; timeout?: number } = {},
+) => {
   try {
     const out = Bun.spawnSync(argv, {
       cwd: opts.cwd,
       env: opts.env,
       stderr: "pipe",
       stdout: "pipe",
+      timeout: opts.timeout,
     })
     return { code: out.exitCode, err: out.stderr.toString(), out: out.stdout.toString() }
   } catch (error) {
@@ -878,12 +885,15 @@ export const stopJob = async (home: string, job: string, waitMs = STOP_WAIT_MS) 
     throw new CouldNotAct(`${job} (pid ${pid}) still ran ${waitMs / 1000}s after its stop`)
 }
 
-// Starts the box's stopped job through up.py, as an update does, and waits for its first beat.
-const startJob = async (home: string, path: string, job: string) => {
+// Starts the box's stopped job through up.py, as an update does, and waits for its first beat; up.py waits out a running pass, so its own time is limited too.
+export const startJob = async (home: string, path: string, job: string, upMs = UP_WAIT_MS) => {
   const up = join(home, "playground", ".claude", "worktrees", "desk", "scripts", "ops", "up.py")
   const { code, err, out } = run(["python3", "-I", up, "--restarted", job], {
     env: boxEnv(home, { PATH: path }),
+    timeout: upMs,
   })
+  if (code === null)
+    throw new CouldNotAct(`up.py still ran ${upMs / 1000}s after it was asked to start ${job}`)
   if (code !== 0) throw new CouldNotAct(`up.py exited ${code}: ${(err || out).trim().slice(-200)}`)
   if (!(await waitFor(() => boxJobPid(home, job) !== null, BEAT_WAIT_MS)))
     throw new CouldNotAct(`${job} did not beat within ${BEAT_WAIT_MS / 1000}s of its start`)
@@ -1048,7 +1058,11 @@ const runBox = async (full: string, parent: string, pr: string | null, keep: boo
     const installed = () => installReading(existsSync(log) ? readFileSync(log, "utf8") : null)
     await check(
       "curl | bash exits 0 with no Left for you",
-      () => browser.shot("1-install", fresh),
+      () =>
+        browser.shot("1-install", () => {
+          browser.cmd("open", dashboard)
+          browser.cmd("wait", "--load", "networkidle")
+        }),
       {
         act: async () => {
           const ran = await install(box, home, path)
@@ -1112,9 +1126,15 @@ const runBox = async (full: string, parent: string, pr: string | null, keep: boo
         }, 120_000)
       },
       after: () => alphaReading(browser.text()),
-      before: () => {
+      // the page opens on a spinner, which shows neither
+      before: async () => {
         browser.cmd("open", dashboard)
-        return alphaReading(browser.text())
+        let read = alphaReading("")
+        await waitFor(() => {
+          read = alphaReading(browser.text())
+          return read.alpha || read.firstRun
+        }, FIRST_RUN_WAIT_MS)
+        return read
       },
       change: alphaChange,
     })
@@ -1166,6 +1186,15 @@ const runBox = async (full: string, parent: string, pr: string | null, keep: boo
       },
     )
     const usage = usageChange(NEW_FIVE_HOUR)
+    // a read can land before the machine's reading does, so the last read is the one judged
+    const usageUntil = async (done: (words: string | null) => boolean) => {
+      let words: string | null = null
+      await waitFor(() => {
+        words = usageWords(fresh())
+        return done(words)
+      }, USAGE_WAIT_MS)
+      return words
+    }
     await check("Usage shows", () => browser.shot("5-usage"), {
       act: async () => {
         const reading = usageReading("", Date.now()).usage
@@ -1174,16 +1203,9 @@ const runBox = async (full: string, parent: string, pr: string | null, keep: boo
         await stopJob(home, USAGE_JOB)
         await startJob(home, path, USAGE_JOB)
       },
-      // a read can land before the machine's reading does, when the row still shows the last one, so the last read is the one judged
-      after: async () => {
-        let words: string | null = null
-        await waitFor(() => {
-          words = usageWords(fresh())
-          return usage(null, words) === null
-        }, USAGE_WAIT_MS)
-        return words
-      },
-      before: () => usageWords(fresh()),
+      after: () => usageUntil((words) => usage("", words) === null),
+      // the install's own job shows a reading with no help, as a new user meets it
+      before: () => usageUntil((words) => words !== null),
       change: usage,
     })
     // a read can land before the sidebar renders, so the last read that shows the group is the one judged

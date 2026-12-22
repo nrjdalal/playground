@@ -116,6 +116,19 @@ describe("what each step says when it fails", () => {
     )
   })
 
+  test("Alpha fails on a page that showed neither it nor first run before Continue, a spinner's", () => {
+    const blank = { alpha: false, firstRun: false }
+    expect(alphaChange(blank, { alpha: true, firstRun: false })).toContain(
+      "neither first run nor Alpha",
+    )
+  })
+
+  test("Usage fails when the install's own job showed no reading before the step restarted it", () => {
+    expect(usageChange(37)(null, "week 38% left, 5-hour 63% left")).toBe(
+      "no usage reading on the dispatcher's row before the step restarted its job",
+    )
+  })
+
   test("Usage fails on no reading, and on one the step did not write", () => {
     expect(usageChange(37)("5% used", null)).toBe("no usage reading on the dispatcher's row")
     expect(usageChange(37)("5% used", "6% used")).toContain("it reads 6% used")
