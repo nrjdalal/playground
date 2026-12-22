@@ -31,6 +31,8 @@ export const jobSchema = z.strictObject({
   ]),
   // The process group name a job's stop keys on (procs.sh), for a job that holds a stack.
   stop: z.string().min(1).optional(),
+  // A job ops-tick runs as one of its own beats: the beat's name. It has no process, plist or unit of its own, and the beat writes its heartbeat file.
+  tick: z.string().min(1).optional(),
 })
 export type Job = z.infer<typeof jobSchema>
 
@@ -74,6 +76,14 @@ const launchd = (name: string, job: Pick<Job, "description" | "schedule">): Job 
   ...job,
 })
 
+const tick = (name: string, beat: string, job: Pick<Job, "description" | "schedule">): Job => ({
+  callsModel: false,
+  enabled: false,
+  heartbeat: name,
+  tick: beat,
+  ...job,
+})
+
 const bunJob = (name: string, root = "{checkout}") =>
   `{bun} --no-env-file ${root}/packages/scripts/src/${name}/cli.ts`
 
@@ -103,7 +113,7 @@ export const JOBS: Record<string, Job> = {
       "Syncs each extension with its private repository, pushed only after a clean secrets scan, then on each peer: within 5 minutes of a change, and at 02:30.",
     schedule: { every: 300 },
   }),
-  "ops-flow": launchd("ops-flow", {
+  "ops-flow": tick("ops-flow", "flow", {
     description:
       "Tells the leads when a session holds a run slot over 15 minutes, or a model slot over 120.",
     schedule: { every: 60 },
@@ -477,6 +487,7 @@ const LISTED_FIELDS = [
   "runtime",
   "schedule",
   "stop",
+  "tick",
 ] as const
 
 // The program and working folder a launchd plist runs, read from its XML; null for a plist that is not XML (a binary one) or holds no program.

@@ -18,7 +18,9 @@ import {
   accountSettings,
   accountsOf,
   readPolicy,
+  readPolicyOrDefaults,
   ruleSettings,
+  settingValue,
 } from "@packages/settings"
 
 import {
@@ -29,6 +31,7 @@ import {
 import { liveInput } from "../../../../scripts/ops/optimizer/idle_sessions"
 import STATUSES from "../../../../scripts/roster-statuses.json"
 import { GH_HANGS, GH_TIMEOUT_MS, type GhAuth, ghDown, KEYRING_LOCKED } from "../gh-read"
+import { beat as flowPulse, cycle as flowCycle, readProcs, whoOfRoster } from "../ops-flow/flow"
 import { procSource, readBootTime, readSysctl, readUpSince } from "../ops-machine/readings"
 import { pending } from "../ops-outbox/drain"
 import { focusCard, ownersFocus } from "../playground/focus"
@@ -307,6 +310,26 @@ export const runSlotHold = async (ctx: Context) => {
     }
   }
   if (JSON.stringify(told) !== before) await writeAtomic(toldPath, JSON.stringify(told))
+}
+
+// The ops-flow job's cycle, run as a beat of ops-tick while its setting jobs.opsFlow is on (off in a fresh store): a run-slot holder over 15 minutes, or a model slot's over 120, alerts the builder and ops seats once per hold, through the same state and outbox file the old job kept, so the two never alert one hold twice. Its own timer holds no other beat, since every beat runs on its own.
+export const flowBeat = async (ctx: Context) => {
+  const data = dirname(ctx.ops)
+  const read = readPolicyOrDefaults(data)
+  if (read.refusal !== undefined) return
+  const job = settingValue(read.settings, "jobs.opsFlow")?.value as
+    | { enabled?: unknown }
+    | undefined
+  if (job?.enabled !== true) return
+  const { result } = await flowCycle({
+    data,
+    now: ctx.now,
+    procs: await readProcs(),
+    whoOf: whoOfRoster,
+  })
+  const startedAt = new Date(ctx.now.getTime() - process.uptime() * 1000)
+  await flowPulse(join(ctx.ops, "ops-flow.json"), startedAt, ctx.now, result)
+  if (result !== "ok") throw new Error(`ops-flow: ${result}`)
 }
 
 // One kept focus card resolved, true, once no ask posted in its window is open and awake (ask open --awake leaves out what the owner archived or put off with Later); false while one is
@@ -1378,6 +1401,7 @@ export const BEATS: Beat[] = [
     to: "the dispatcher, or the Inbox by bun run ask for the owner's own focus",
   },
   { cron: "*/5 * * * *", name: "priority-lapse", run: priorityLapse, to: "ops" },
+  { cron: "* * * * *", name: "flow", run: flowBeat, to: "the builder and ops" },
   { cron: "*/5 * * * *", name: "run-slot-hold", run: runSlotHold, to: "ops" },
   { cron: "* * * * *", name: "gh-auth", run: ghAuth(), to: "ops and the Inbox, once a failure" },
   {
