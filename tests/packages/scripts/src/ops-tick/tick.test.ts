@@ -340,7 +340,6 @@ describe("tick", () => {
 
   test(`routes each alert as the old tick did: usage marks to the builder, a switch due and near-limit lines to ${OLD.dispatcher}`, async () => {
     const { ctx, inputs, sent } = fake(scratch(), at(13, 3), {
-      ...ASKED,
       "login-flip.py": "switch due: move to pride@",
       "near-limit.py": "ALERT 5h acme@: 5-hour window at 86%\nweek passed 80% on pride@",
       "pcpu=": PS,
@@ -350,6 +349,7 @@ describe("tick", () => {
     await beat("tick").run(ctx)
     expect(sent).toEqual([
       { text: "ALERT 90 acme@example.com: week at 91%, past 90%", to: "builder" },
+      { text: "ALERT 98 pride@example.com: week at 98%, past 98%", to: "dispatcher" },
       { text: "ALERT 98 pride@example.com: week at 98%, past 98%", to: "builder" },
       { text: `usage: ${MARKS.split("\n")[0]}`, to: "builder" },
       { text: "switch due: move to pride@", to: "dispatcher" },
@@ -360,8 +360,7 @@ describe("tick", () => {
       { text: "ALERT 5h acme@: 5-hour window at 86%", to: "builder" },
       { text: "week passed 80% on pride@", to: "dispatcher" },
     ])
-    expect(alertTitles(inputs)).toEqual(["ALERT 98 pride@example.com: week at 98%, past 98%"])
-    expect(JSON.parse(inputs[0]!).preview.text).toContain("[System page](/dashboard/system)")
+    expect(inputs).toEqual([])
   })
 
   test("a young process and the scan's own ps stay off the load line", async () => {
@@ -377,24 +376,21 @@ describe("tick", () => {
     expect(sent).toEqual([{ text: "load5 16.5: bun pid 4242: 300% CPU", to: "builder" }])
   })
 
-  test("an Inbox alert that fails to post is named to the builder, and its line still goes", async () => {
-    const { ctx, sent } = fake(scratch(), at(13, 3), {
+  test("a 97% week line goes to the dispatcher and the builder, and posts no Inbox card", async () => {
+    const { ctx, inputs, sent } = fake(scratch(), at(13, 18), {
       ...QUIET_LOAD,
-      "ask new": { code: 1, err: "error: the dashboard is down\n" },
-      "week-marks.py": MARKS,
+      "week-marks.py": "ALERT 97 pride@example.com: week at 97%, past 97%",
     })
     await beat("tick").run(ctx)
-    expect(sent.slice(0, 3)).toEqual([
-      { text: "ALERT 90 acme@example.com: week at 91%, past 90%", to: "builder" },
-      {
-        text: "Inbox alert not posted: bun run ask new: error: the dashboard is down",
-        to: "builder",
-      },
-      { text: "ALERT 98 pride@example.com: week at 98%, past 98%", to: "builder" },
+    const line = "ALERT 97 pride@example.com: week at 97%, past 97%"
+    expect(sent).toEqual([
+      { text: line, to: "dispatcher" },
+      { text: line, to: "builder" },
     ])
+    expect(inputs).toEqual([])
   })
 
-  test("a failed send mid-beat posts the Inbox alert, keeps the beat's other sends, is named on the heartbeat and goes again at the next run", async () => {
+  test("a failed send mid-beat keeps the beat's other sends, is named on the heartbeat and goes again at the next run", async () => {
     const ops = scratch()
     const state = runner()
     const first = fake(
@@ -402,7 +398,6 @@ describe("tick", () => {
       at(13, 3),
       {
         ...QUIET_LOAD,
-        ...ASKED,
         "near-limit.py": "week passed 80% on pride@",
         "week-marks.py": MARKS,
       },
@@ -414,11 +409,14 @@ describe("tick", () => {
       `usage: ${MARKS.split("\n")[0]}`,
       "week passed 80% on pride@",
     ])
-    expect(alertTitles(first.inputs)).toEqual(["ALERT 98 pride@example.com: week at 98%, past 98%"])
-    expect(resultOf(state)).toBe("tick: send to builder failed: notify.sh exited 1")
+    expect(first.inputs).toEqual([])
+    expect(resultOf(state)).toBe(
+      "tick: send to dispatcher failed: notify.sh exited 1; send to builder failed: notify.sh exited 1",
+    )
     const next = fake(ops, at(13, 18), QUIET_LOAD)
     await Promise.all(cycle(next.ctx, state, [beat("tick")]))
     expect(next.sent).toEqual([
+      { text: "ALERT 98 pride@example.com: week at 98%, past 98%", to: "dispatcher" },
       { text: "ALERT 98 pride@example.com: week at 98%, past 98%", to: "builder" },
     ])
     expect(resultOf(state)).toBe("ok")
@@ -452,6 +450,15 @@ describe("tick", () => {
     expect(inputs).toEqual([])
   })
 
+  // A week alert card an earlier tick posted, as it kept it
+  const seedWeekAlert = (ops: string, account: string, mark: number) => {
+    mkdirSync(join(ops, "tick"), { recursive: true })
+    writeFileSync(
+      join(ops, "tick", "week-alerts.json"),
+      JSON.stringify([{ account, by: OLD.ops, id: "f167b6b9-f570-4f15-a4b4-eb15b8c4876f", mark }]),
+    )
+  }
+
   // PG-1349: a week alert waited in the owner's Inbox for the owner's Done after its week had reset
   test("an Inbox week alert resolves itself once usage.json reads that account's week back under its mark, and stays while the week is over it (PG-1349)", async () => {
     const ops = scratch()
@@ -471,11 +478,7 @@ describe("tick", () => {
     const resolves = (runs: string[][]) => runs.filter((argv) => argv.includes("resolve"))
     const quiet = { ...QUIET_LOAD, "week-marks.py": "acme@example.com: week 91%" }
     reading(91, 98)
-    const posted = fake(ops, at(13, 3), { ...QUIET_LOAD, ...ASKED, "week-marks.py": MARKS })
-    await beat("tick").run(posted.ctx)
-    expect(alertTitles(posted.inputs)).toEqual([
-      "ALERT 98 pride@example.com: week at 98%, past 98%",
-    ])
+    seedWeekAlert(ops, "pride@example.com", 98)
     const over = fake(ops, at(13, 18), quiet)
     await beat("tick").run(over.ctx)
     expect(resolves(over.runs)).toEqual([])
@@ -512,12 +515,7 @@ describe("tick", () => {
         rate_limits: { seven_day: { used_percentage: 98 } },
       }),
     )
-    const posted = fake(ops, at(13, 3), {
-      ...QUIET_LOAD,
-      ...ASKED,
-      "week-marks.py": "ALERT 97 pride@example.com: week at 97%, past 97%",
-    })
-    await beat("tick").run(posted.ctx)
+    seedWeekAlert(ops, "pride@example.com", 97)
     writeFileSync(
       join(ops, "..", "usage.json"),
       JSON.stringify({

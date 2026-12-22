@@ -77,21 +77,18 @@ const tear = (repo: string, sha: string, keep = 0) => {
 const kern = (ms: number) =>
   `{ sec = ${Math.floor(ms / 1000)}, usec = 0 } Tue Nov 17 10:01:45 2026\n`
 
-// ctx.run on the real git and the stub run-slot, with sysctl answering the boot (and the wake when asked for it, as macOS does) and bun run ask recording each alert.
+// ctx.run on the real git and the stub run-slot, with sysctl answering the boot (and the wake when asked for it, as macOS does) and each line sent to the dispatcher recorded as asks.
 const context = (s: ReturnType<typeof store>, boot: number, now: Date, wake?: number) => {
   const runs: string[][] = []
   const asks: string[] = []
-  const run: Context["run"] = async (argv, timeoutMs = 120_000, stdin) => {
+  const run: Context["run"] = async (argv, timeoutMs = 120_000) => {
     runs.push(argv)
     if (argv[0] === "sysctl")
       return {
         code: 0,
         out: kern(boot) + (wake && argv.includes("kern.waketime") ? kern(wake) : ""),
       }
-    if (argv[0] === "bun" && argv.includes("ask")) {
-      asks.push(stdin ?? "")
-      return { code: 0, out: "0b6f1c62-6a9e-4bb4-9c1e-2b1b3a4f5d6e\n" }
-    }
+    if (argv[0] === "bun" && argv.includes("ask")) throw new Error("the check posts no Inbox card")
     const proc = Bun.spawn(argv, {
       env: { ...process.env, ...IDENT },
       stderr: "pipe",
@@ -104,7 +101,16 @@ const context = (s: ReturnType<typeof store>, boot: number, now: Date, wake?: nu
     ])
     return { code: await proc.exited, out: out + err }
   }
-  const ctx: Context = { now, ops: s.ops, repo: s.repo, run, send: async () => true }
+  const ctx: Context = {
+    now,
+    ops: s.ops,
+    repo: s.repo,
+    run,
+    send: async (to, text) => {
+      if (to === "dispatcher") asks.push(text)
+      return true
+    },
+  }
   const told = () =>
     existsSync(join(s.ops, "outbox", "ops-stuck-alert.jsonl"))
       ? readFileSync(join(s.ops, "outbox", "ops-stuck-alert.jsonl"), "utf8")
@@ -199,7 +205,7 @@ describe("boot-check", () => {
     expect(existsSync(join(s.ops, "git-torn"))).toBe(false)
     expect(c.told()).toEqual([expect.stringContaining(`${file} is torn, named by ${s.path}`)])
     expect(c.asks).toHaveLength(1)
-    expect(JSON.parse(c.asks[0]!).preview.text).toContain(file)
+    expect(c.asks[0]!).toContain(file)
   })
 
   test("a clean store runs quietly", async () => {
@@ -249,7 +255,7 @@ describe("boot-check", () => {
     expect(late.told()[0]).toContain("a live merge held the merge lock")
     expect(late.fscks()).toBe(0)
     expect(late.asks).toHaveLength(1)
-    expect(JSON.parse(late.asks[0]!).preview.text).toContain("did not finish inside its window")
+    expect(late.asks[0]!).toContain("did not finish inside its window")
     await bootCheck(s.data)(late.ctx)
     expect(late.told()).toHaveLength(1)
     expect(late.asks).toHaveLength(1)
@@ -414,7 +420,7 @@ describe("boot-check", () => {
     })(c.ctx)
     expect(c.fscks()).toBe(3)
     expect(c.asks).toHaveLength(1)
-    const { text } = JSON.parse(c.asks[0]!).preview
+    const text = c.asks[0]!
     expect(text).toContain(`missing tree ${lost}`)
     expect(text).not.toContain(passing)
     expect(c.told()).toHaveLength(1)
@@ -441,7 +447,7 @@ describe("boot-check", () => {
     await bootCheck(s.data, noWait)(c.ctx)
     expect(c.asks).toHaveLength(1)
     expect(c.told()).toHaveLength(1)
-    const text = JSON.parse(c.asks[0]!).preview.text as string
+    const text = c.asks[0]!
     for (const step of [
       "move the empty ref file aside",
       "copy the reflog, then drop its torn last line",
@@ -504,7 +510,7 @@ describe("boot-check", () => {
       writeFileSync(join(s.repo, ".git", "refs", "heads", `PG-2-${n + 1}`), "")
     const c = context(s, boot, now)
     await bootCheck(s.data, noWait)(c.ctx)
-    const { text } = JSON.parse(c.asks[0]!).preview
+    const text = c.asks[0]!
     for (const path of trees) {
       expect(text).toContain(`${path}: its branch ref`)
       expect(c.told()[0]).toContain(`${path}: its branch ref`)
