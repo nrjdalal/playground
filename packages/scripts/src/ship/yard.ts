@@ -1,6 +1,7 @@
 // ship:yard <tag>: deploys the hosted Yard from a ship's tag, its API and then its web, checking the live host after each and recording the tag it deployed.
 import { registryName, rosterKind } from "../../../../scripts/hooks/role"
 import { claudeAbove, type Proc, procOf } from "../../../../scripts/hooks/session-state"
+import { ghCall } from "../gh-read"
 
 export type Project = "api" | "web"
 
@@ -405,15 +406,10 @@ if (import.meta.main) {
     launch: () => launchAbove(),
     out: console.log,
     prBody: async (pr) => {
-      const ran = Bun.spawnSync(
-        ["gh", "pr", "view", String(pr), "--json", "body", "--jq", ".body"],
-        {
-          cwd: repo,
-          stderr: "pipe",
-          stdout: "pipe",
-        },
-      )
-      return ran.exitCode === 0 ? ran.stdout.toString() : null
+      const ran = ghCall(["pr", "view", String(pr), "--json", "body", "--jq", ".body"], {
+        cwd: repo,
+      })
+      return ran.code === 0 ? ran.stdout.toString() : null
     },
     readRecord: async () => {
       const file = Bun.file(record)
@@ -427,11 +423,11 @@ if (import.meta.main) {
     schemaCleared: async (value) => {
       const pr = /^PR#(\d+)$/.exec(value)
       if (pr) {
-        const ran = Bun.spawnSync(
-          ["gh", "pr", "view", pr[1]!, "--json", "author,body,comments,mergeCommit,state,url"],
-          { cwd: repo, stderr: "pipe", stdout: "pipe" },
+        const ran = ghCall(
+          ["pr", "view", pr[1]!, "--json", "author,body,comments,mergeCommit,state,url"],
+          { cwd: repo },
         )
-        if (ran.exitCode !== 0) return null
+        if (ran.code !== 0) return null
         return prSource(ran.stdout.toString(), (name) => readReviewers(dataDir(), name))
       }
       // the decision's status comes through the Inbox reader the live dashboard checkout runs; no checkout, no read, so the step fails closed

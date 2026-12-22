@@ -9,7 +9,7 @@ import type { LockStore } from "@packages/redis"
 import { readPolicyOrDefaults, readReviewers, settingValue } from "@packages/settings"
 
 import { endMergedLive } from "../../../../scripts/ops/optimizer/auto_end"
-import { ghSkipped } from "../gh-read"
+import { GH_LONG_MS, ghSkipped, ghStopped } from "../gh-read"
 import { sendAs } from "../ops-job/job"
 import { factoryRepoOf } from "../playground/setting"
 import { bareTokens, ownerAsk, templatePlaceholders } from "./body"
@@ -47,16 +47,30 @@ export type RunResult = { code: number; stderr: string; stdout: string }
 // Runs gh with these arguments; a test hands in a stub, as the Usage app's prs.ts does.
 export type Run = (args: string[]) => Promise<RunResult>
 
-// gh, skipped while the gh-auth beat's fresh result reads failed (ghSkipped), so the train never floods a broken gh.
-const ghIn = async (args: string[], env: NodeJS.ProcessEnv) => {
+// gh, skipped while the gh-auth beat's fresh result reads failed (ghSkipped), so the train never floods a broken gh, and stopped at timeoutMs, as ghCall is; a squash stopped there may have landed, so squashAt reads the PR after every try.
+export const ghIn = async (
+  args: string[],
+  env: NodeJS.ProcessEnv,
+  timeoutMs = GH_LONG_MS,
+): Promise<RunResult> => {
   const skipped = ghSkipped()
   if (skipped) return { code: 1, stderr: skipped, stdout: "" }
-  const proc = Bun.spawn(["gh", ...args], { env, stderr: "pipe", stdin: "ignore", stdout: "pipe" })
+  const start = performance.now()
+  const proc = Bun.spawn(["gh", ...args], {
+    env,
+    stderr: "pipe",
+    stdin: "ignore",
+    stdout: "pipe",
+    timeout: timeoutMs,
+  })
   const [stdout, stderr, code] = await Promise.all([
     new Response(proc.stdout).text(),
     new Response(proc.stderr).text(),
     proc.exited,
   ])
+  // Bun's async spawn has no exitedDueToTimeout, so a kill signal once the time is up reads as one
+  if (proc.signalCode && performance.now() - start >= timeoutMs)
+    return { code: 1, stderr: `gh unreachable: ${ghStopped(timeoutMs)}`, stdout: "" }
   return { code, stderr, stdout }
 }
 
@@ -721,16 +735,17 @@ export async function markReady(run: Run, name: string, n: number): Promise<stri
   return result.code === 0 ? null : `gh pr ready exited ${result.code}: ${result.stderr.trim()}`
 }
 
-// Squash-merges the PR at exactly this head, tries once more on a GitHub 5xx after checking the first try did not merge it, and returns the merge SHA once the PR reads MERGED; its body is the PR's less every Co-authored-by line, which GitHub's own squash body copies from the commits.
+// Squash-merges the PR at exactly this head, tries once more on a GitHub 5xx after checking the first try did not merge it, and returns the merge SHA once the PR reads MERGED; its subject is the PR's title and number, since GitHub names a one-commit PR's squash by that commit's subject, and its body is the PR's less every Co-authored-by line, which GitHub's own squash body copies from the commits.
 export async function squashAt(
   run: Run,
   name: string,
   n: number,
   head: string,
 ): Promise<{ sha: string } | { reason: string }> {
-  const body = (
-    await gh(run, ["pr", "view", String(n), "-R", name, "--json", "body", "--jq", ".body"])
-  )
+  const pr = JSON.parse(
+    await gh(run, ["pr", "view", String(n), "-R", name, "--json", "body,title"]),
+  ) as { body: string; title: string }
+  const body = pr.body
     .split("\n")
     .filter((line) => !/^co-authored-by:/i.test(line))
     .join("\n")
@@ -741,6 +756,8 @@ export async function squashAt(
     "-R",
     name,
     "--squash",
+    "--subject",
+    `${pr.title} (#${n})`,
     "--body",
     body,
     "--match-head-commit",

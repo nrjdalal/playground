@@ -169,8 +169,13 @@ export const rowOf = (
   }
 }
 
+// GH_LONG_MS in packages/scripts/src/gh-read.ts, copied since a skill's script imports nothing outside its folder: on a locked keyring gh waits forever.
+const GH_LONG_MS = 60_000
+
 const gh = (...args: string[]): string => {
-  const run = Bun.spawnSync(["gh", ...args], { stderr: "pipe" })
+  const run = Bun.spawnSync(["gh", ...args], { stderr: "pipe", timeout: GH_LONG_MS })
+  if (run.exitedDueToTimeout)
+    throw new Error(`gh ${args[0]} failed: gh timed out after ${GH_LONG_MS / 1000} s`)
   if (run.exitCode !== 0) throw new Error(`gh ${args[0]} failed: ${run.stderr.toString().trim()}`)
   return run.stdout.toString()
 }
