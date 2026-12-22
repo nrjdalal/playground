@@ -2,7 +2,7 @@ import { readFileSync, renameSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 
 import { spawnEnv } from "@packages/env/api-hono"
-import { readPin, readSetting } from "@packages/settings"
+import { readPin } from "@packages/settings"
 
 import { checkoutRoot, readsLive } from "@/lib/dashboard/fixture"
 import { unstickPath } from "@/lib/dashboard/unstick"
@@ -71,7 +71,7 @@ const pinCarries = (name: string, data: string): { effort: boolean; model: boole
   return { effort: pin?.harness !== "codex", model: !pin || pin.backend === "claude" }
 }
 
-// The model and the effort a session's resume record names, so a Restart brings it back the way its last start ran it: none where no record reads, a checker its effort alone, since spawn.sh runs one on models.checker and refuses any other --model, a model models.claude no longer lists none, since spawn.sh would refuse the resume after its close, and a session on another backend what its pin refuses.
+// The model and the effort a session's resume record names, so a Restart brings it back the way its last start ran it: none where no record reads, a checker its effort alone, since spawn.sh runs one on models.checker and refuses any other --model, and a session on another backend what its pin refuses.
 export const resumeFlags = (
   name: string,
   { checker = false, data = dataDir() }: { checker?: boolean; data?: string } = {},
@@ -79,11 +79,9 @@ export const resumeFlags = (
   const pairs = recordPairs(name, data)
   if (!pairs) return {}
   const carries = pinCarries(name, data)
-  const models = (readSetting(data, "models.claude")?.value ?? []) as string[]
   const flags: { effort?: string; model?: string } = {}
   if (carries.effort && pairs["--effort"]) flags.effort = pairs["--effort"]
-  if (carries.model && !checker && models.includes(pairs["--model"] ?? ""))
-    flags.model = pairs["--model"]
+  if (carries.model && !checker && pairs["--model"]) flags.model = pairs["--model"]
   return flags
 }
 
@@ -163,6 +161,9 @@ export async function restartSession(
         detail: said(result.stderr) || said(result.stdout) || `exit ${result.code}`,
         status: "refused",
       }
+    // the API's log keeps the line of a session that came back on another model, since a passing step's output shows nowhere else
+    const fell = result.stderr.split("\n").find((l) => l.includes("models.claude no longer lists"))
+    if (fell) console.warn(`restart: ${fell}`)
   }
   return { status: "restarted" }
 }

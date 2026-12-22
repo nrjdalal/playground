@@ -51,7 +51,7 @@ describe("playground alerts-wait (PG-2184)", () => {
     )
     const began = new Date("2026-11-07T07:16:00Z")
     expect(await alertsWait("builder", outbox, 5, began)).toBe(
-      "[ops-stuck-alert] (skipped 2 older alerts, queued over 5 minutes before this wait began; the relay sent each) 2026-11-07T07:12:00Z 4 minutes before",
+      "[ops-stuck-alert] (skipped 2 older alerts, queued over 5 minutes before this wait began; the relay sends each) 2026-11-07T07:12:00Z 4 minutes before",
     )
   })
 
