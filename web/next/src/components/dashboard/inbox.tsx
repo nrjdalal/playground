@@ -2054,7 +2054,7 @@ export function InboxCard({
               content={
                 held ??
                 (pinned
-                  ? "Unpin: it goes back to its place in this tab"
+                  ? "Unpin: it moves below the pinned cards, above any you placed in your own order"
                   : "Pin: it stays at the top of this tab, the newest pin first")
               }
             >
@@ -2062,10 +2062,10 @@ export function InboxCard({
                 type="button"
                 aria-label={`${pinned ? "Unpin" : "Pin"} ${itemTag(item)}`}
                 className={cn(BAND_BUTTON, "aria-disabled:opacity-50")}
-                disabled={pending}
-                aria-disabled={paused || undefined}
+                // stays enabled while the write runs, so a keypress keeps the focus on this pin
+                aria-disabled={busy || undefined}
                 onClick={() => {
-                  if (!paused) void settle(() => pinItem(item.id, !pinned))
+                  if (!busy) void settle(() => pinItem(item.id, !pinned))
                 }}
               >
                 {pinned ? (
