@@ -42,7 +42,7 @@ describe("runnerProblems", () => {
     expect(rules(matrix("[ubuntu-latest, self-hosted]"))).toContain("2")
   })
 
-  const calls = (uses: string) => `on: push\njobs:\n  build:\n    uses: ${uses}\n`
+  const calls = (uses: string, on = "push") => `on: ${on}\njobs:\n  build:\n    uses: ${uses}\n`
 
   test("a job that calls a workflow file of this repo passes, since that file is checked itself", () => {
     expect(runnerProblems("x.yml", calls("./.github/workflows/auto-check-build.yml"))).toEqual([])
@@ -57,6 +57,21 @@ describe("runnerProblems", () => {
     ["an expression", "${{ inputs.workflow }}"],
   ])("a job that calls %s fails rule 1", (_case, uses) => {
     expect(rules(calls(uses))).toContain("1")
+  })
+
+  // the called file passes alone, so the trigger that gives it secrets is refused in the caller
+  test.each(["pull_request_target", "[workflow_run]", "[push, workflow_run]"])(
+    "a %s workflow that calls a workflow file fails rule 5",
+    (on) => {
+      const callee = `on: workflow_call\njobs:\n  build:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v5\n        with:\n          ref: \${{ github.event.pull_request.head.sha }}\n`
+      expect(runnerProblems("callee.yml", callee)).toEqual([])
+      const caller = `${calls("./.github/workflows/callee.yml", on)}    secrets: inherit\n`
+      expect(rules(caller)).toEqual(["5"])
+    },
+  )
+
+  test.each(["push", "pull_request", "workflow_dispatch"])("a %s workflow may call one", (on) => {
+    expect(runnerProblems("x.yml", calls("./.github/workflows/callee.yml", on))).toEqual([])
   })
 
   test("a job that names a runner beside the workflow it calls is still held to a hosted one", () => {
