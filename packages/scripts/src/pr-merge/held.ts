@@ -46,16 +46,16 @@ const lapsed = (
   return frozen(line) && now - timeOf(file.since) >= FREEZE_LAPSE_MS
 }
 
-// Pure: a map's entry by its key in any case.
-const entryOf = (map: unknown, key: string): unknown =>
-  Object.entries(typeof map === "object" && map !== null ? map : {}).find(
-    ([name]) => name.toLowerCase() === key.toLowerCase(),
-  )?.[1]
+// Pure: a map's entries under one key, in any case.
+const entriesOf = (map: unknown, key: string): unknown[] =>
+  Object.entries(typeof map === "object" && map !== null ? map : {})
+    .filter(([name]) => name.toLowerCase() === key.toLowerCase())
+    .map(([, value]) => value)
 
-// Pure: whether a PR's own line is the one pr:hold shared: the file's `shared` map holds the same reason for it, so a line Ops writes by hand over an old mark is no shared one and holds.
+// Pure: whether a PR's own line is the one pr:hold shared: the file's `shared` map holds the same reason for it, for each spelling of its key, so a line Ops writes by hand over an old mark, or beside it, is no shared one and holds.
 const isShared = (file: { held?: unknown; shared?: unknown } | null, key: string): boolean => {
-  const mark = entryOf(file?.shared, key)
-  return mark !== undefined && mark === entryOf(file?.held, key)
+  const [mark] = entriesOf(file?.shared, key)
+  return mark !== undefined && entriesOf(file?.held, key).every((line) => line === mark)
 }
 
 // Pure: why this PR is held at `now`, or null when the file is missing or does not list it. A `"<owner>/<name>#*"` key holds every PR on that repo and never lapses, and a `"*"` key holds every PR, a floor-wide hold such as a ship's, until it lapses, while a PR's own line keeps its own reason; a key's repo matches in any case, as GitHub takes either. A file that does not read holds every PR, since a hold lost to a typo would let the PR merge. `now` has no default, so no caller mixes a fixed clock with the real one. `lifted` says GitHub holds no shared hold for this PR, so its own line counts no more when it is marked shared (shared-hold.ts).
@@ -159,7 +159,7 @@ export async function ownHold(
   key: string,
 ): Promise<{ reason: string; shared: boolean } | null> {
   const file = await readFile(path)
-  const line = entryOf(file.held, key)
+  const line = entriesOf(file.held, key).at(-1)
   if (line === undefined) return null
   const reason = typeof line === "string" && line.trim() ? line.trim() : "no reason given"
   return { reason, shared: isShared(file, key) }
@@ -182,7 +182,7 @@ export async function writeOwnHold(
 // Whether the PR had a line to drop.
 export async function dropOwnHold(path: string, key: string): Promise<boolean> {
   const file = await readFile(path)
-  if (entryOf(file.held, key) === undefined) return false
+  if (entriesOf(file.held, key).length === 0) return false
   await writeFile(path, withoutOwn(file, key))
   return true
 }

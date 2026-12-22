@@ -70,7 +70,8 @@ export async function hold(
   }
   // a shared line whose variable is gone was lifted on another machine
   const before = own && (standing || !own.shared) ? own : null
-  if (!before) await writeOwnHold(path, key, reason, false)
+  // unmarked until its variable is known to stand, since a marked line stops counting on a 404
+  if (!before || before.shared) await writeOwnHold(path, key, before?.reason ?? reason, false)
   const set = standing
     ? null
     : await run([
