@@ -341,17 +341,23 @@ describe("a diff holding a long-lived connection is reviewed by a lifecycle tabl
     const [line = "", done = ""] = await part("Lifecycle table")
     expect(line).toContain("a socket, a pub/sub subscriber, a retrying client")
     expect(line).toContain("in the PR's Evidence")
+    expect(line).toContain("a lease, a lock or another hold that outlasts the call that took it")
     expect(line).toContain(
-      "one row per path: connect, a connect that fails partway, a drop, a hang after connect, reconnect and resubscribe, close, and a member who loses access,",
+      "A connection's rows: connect, a connect that fails partway, a drop, a hang after connect, reconnect and resubscribe, close, and a member who loses access.",
     )
-    expect(line).toContain("the test that proves it, or the reason the path cannot happen")
+    expect(line).toContain(
+      "A hold's rows: the take, a take that fails or is lost partway, a throw or a signal before the work starts, the same after it starts, a second take by the same holder, the normal end, a holder that dies, and a hold that expires while its holder still works.",
+    )
+    expect(line).toContain(
+      "the test that proves it, or in a few words why the path cannot happen (a lock with no expiry), which counts as filled",
+    )
     expect(line).toContain("blocking finding")
     expect(done).toContain("lifecycle table")
   })
 
   test("the docs page says a long-lived connection's lifecycle table holds the score down", async () => {
     expect(await page()).toContain(
-      "lifecycle table, one row per path from connect to close, and a missing table holds the score at 3",
+      "lifecycle table, one row per path from connect or take to close or release, and a missing table holds the score at 3",
     )
   })
 })
