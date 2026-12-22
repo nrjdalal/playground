@@ -58,7 +58,7 @@ const recordPairs = (name: string, data: string): Record<string, string> | null 
     .split("\n")
     .find((line) => line.startsWith("exec "))
   const tail = exec?.match(
-    /\/scripts\/spawn\.sh resume (\S+) (?:\\.|\S)+ \S+((?: --(?:account|effort|model|pr) [^\s\\'"]+)*)$/,
+    /\/scripts\/spawn\.sh resume (\S+) (?:\\.|\S)+ \S+((?: --(?:account|effort|model|pr) (?:\\.|[^\s\\'"])+)*)$/,
   )
   if (tail?.[1] !== name) return null
   const pairs = [...tail[2]!.matchAll(/ (--\S+) (\S+)/g)].map(([, key, value]) => [key!, value!])
