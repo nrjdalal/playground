@@ -131,6 +131,8 @@ describe("a restart after a login expires", () => {
       "r4-worker": record("r4-worker", "--model"),
       "r5-worker": record("r5-worker", "--model claude-opus-5-5 --effort low"),
       "r6-worker": record("r6-worker", "--model claude-opus-5-5 --effort high"),
+      // a model models.claude no longer lists
+      "r8-worker": record("r8-worker", "--model claude-opus-4-5 --effort low"),
       // an exec line that is no resume restore runs
       "r7-worker":
         "#!/bin/bash\n# server: playground\nexec /Users/someone/playground/scripts/spawn.sh start r7-worker\n",
@@ -157,9 +159,11 @@ describe("a restart after a login expires", () => {
     // a codex pin runs on the model its own config names, so it takes neither
     expect(resumeFlags("r6-worker", { data })).toEqual({})
     expect(resumeFlags("r7-worker", { data })).toEqual({})
+    // a model models.claude no longer lists adds nothing, since spawn.sh would refuse the resume after the close, and the session comes back on models.default
+    expect(resumeFlags("r8-worker", { data })).toEqual({ effort: "low" })
   })
 
-  test("a restart's resume names the model and the effort its record names, read before the close ends it (#4102)", async () => {
+  test("a restart's resume names the model and the effort its record names (#4102)", async () => {
     const data = join(scratch, "run")
     mkdirSync(join(data, "resume"), { recursive: true })
     writeFileSync(
