@@ -29,14 +29,19 @@ type Setting = { key: string; value: string }
 type Reset = { key: string; reset: string }
 type Step = { name: string; on?: string; step: string }
 // lines: the ids of ops-wa's own lines about a proposal after its question, which a plain yes counts as the proposal's
-type Pending = { at: number; id: string; lines?: string[]; proposed?: true } & (
-  | Reset
-  | Setting
-  | Step
-)
+// question: a proposal's question as it went out, which ops-wa repeats to a yes or a no it cannot tie to it (ADR 0050)
+type Pending = {
+  at: number
+  id: string
+  lines?: string[]
+  proposed?: true
+  question?: string
+} & (Reset | Setting | Step)
 // confirm.json as read, any field of either kind or none
 type Kept = Partial<
-  Reset & Setting & Step & { at: number; id: string; lines: string[]; proposed: true }
+  Reset &
+    Setting &
+    Step & { at: number; id: string; lines: string[]; proposed: true; question: string }
 >
 
 // sent.json, the sender's chain's: each new message ops-wa sent the owner, by its id and time, the last 50, so a plain answer to a proposal can tell whether the proposal's own messages are all he got since his previous typed one (ADR 0041); an edit, a delete, a reaction and a pin add no message, so none is kept
@@ -177,8 +182,10 @@ export type SettingSetIo = {
   dir: string
   log: (line: string) => void
   now: () => number
-  // one line to the owner's WhatsApp, the id of the message it sent back
-  question: (line: string) => Promise<string | undefined>
+  // one line to the owner's WhatsApp, the id of the message it sent back; keep writes the question as open before any other send runs, so none lands between
+  question: (line: string, keep: (id: string) => Promise<void>) => Promise<string | undefined>
+  // the question again, to a yes or a no it cannot be tied to, the ids of its messages back; it never counts as the dispatcher's answer to that message
+  repeat: (line: string) => Promise<readonly string[]>
   resets: ReturnType<typeof ownerResets>
   // owner-run's steps, which an io that takes settings alone leaves out
   steps?: ReturnType<typeof ownerSteps>
@@ -202,12 +209,11 @@ async function applied(io: SettingSetIo, what: Reset | Setting, id: string, prop
 }
 
 // The confirm that waits now, or undefined once it is settled or its 10 minutes have passed.
-async function waiting(io: SettingSetIo) {
-  const pending = await readOwn<Kept>(confirmFile(io.dir), {})
-  return (pending.key || pending.step) && io.now() - (pending.at ?? 0) < CONFIRM_MS
-    ? pending
-    : undefined
+export async function openQuestion(dir: string, now: number) {
+  const pending = await readOwn<Kept>(confirmFile(dir), {})
+  return (pending.key || pending.step) && now - (pending.at ?? 0) < CONFIRM_MS ? pending : undefined
 }
+const waiting = (io: SettingSetIo) => openQuestion(io.dir, io.now())
 
 // One line naming the confirm that waits, so a second ask is refused in words the session can act on.
 const stillWaits = (open: Kept) =>
@@ -284,15 +290,17 @@ const CLEARS = `within ${CONFIRM_MS / 60_000} minutes, and a no, any other typed
 async function askOwner(io: SettingSetIo, question: string, what: Reset | Setting | Step) {
   const open = await waiting(io)
   if (open) throw new Error(stillWaits(open))
-  const id = await io.question(question)
+  const id = await io.question(question, (id) =>
+    writeOwn(confirmFile(io.dir), {
+      at: io.now(),
+      id,
+      proposed: true,
+      question,
+      ...what,
+    } satisfies Pending),
+  )
   if (!id)
     throw new Error("ops-wa sent the question but WhatsApp gave it no id, so no yes can name it")
-  await writeOwn(confirmFile(io.dir), {
-    at: io.now(),
-    id,
-    proposed: true,
-    ...what,
-  } satisfies Pending)
 }
 
 // owner-run: a session's ask for a listed step, which ops-wa puts to the owner by name and machine and runs on the owner's yes alone (ADR 0048). Its checks reach a peer, so they run before the chain a message's confirm waits on.
@@ -335,7 +343,7 @@ async function onlyQuestion(io: SettingSetIo, own: string[], since: number) {
 }
 
 // The owner's next message after the question settles it: a yes within 10 minutes applies the waiting set or reset, and anything else, or a yes after 10 minutes, drops it; it is cleared before a step runs, so no second yes and no restart runs it twice; true when the message was a yes or a no, which goes no further, and false for any other, which goes on as before.
-// A proposal's yes or no settles it only when it quotes the question or a line about it, or quotes nothing while its question and lines are all he got since his previous typed message; any other yes or no settles nothing, leaves it waiting and goes on to the dispatcher (ADR 0041).
+// A proposal's yes or no settles it only when it quotes the question or a line about it, or quotes nothing while its question and lines are all he got since his previous typed message; any other yes or no settles nothing, leaves it waiting, gets the question again (ADR 0050) and goes on to the dispatcher (ADR 0041).
 export const confirm = (
   io: SettingSetIo,
   text: string,
@@ -392,7 +400,22 @@ async function settle(
     const plain =
       answered.quoted === undefined && (await onlyQuestion(io, own, answered.since ?? 0))
     const quotedOwn = answered.quoted !== undefined && own.includes(answered.quoted)
-    if (!quotedOwn && !plain) return false
+    if (!quotedOwn && !plain) {
+      if (pending.question) {
+        const asked = pending.question.replace(/ Reply yes or no$/, "")
+        const ids = await io
+          .repeat(
+            `I can't tell if that was for this question, so nothing ran: ${asked} Reply to this message with yes or no`,
+          )
+          .catch((error: Error) => void io.log(`ops-wa: the question again: ${error.message}`))
+        if (ids?.length)
+          await writeOwn(confirmFile(io.dir), {
+            ...pending,
+            lines: [...(pending.lines ?? []), ...ids],
+          })
+      }
+      return false
+    }
   }
   await writeOwn(confirmFile(io.dir), {})
   if (late || (!YES.has(said) && said !== "no")) return false
