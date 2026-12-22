@@ -5,12 +5,21 @@ export const FORBIDDEN_LABELS = ["Linux", "X64", "mac", "playground", "self-host
 
 const HOSTED = /^(ubuntu|macos|windows)-[\w.]+$/
 const LOCAL_WORKFLOW = /^\.\/\.github\/workflows\/[\w.-]+\.ya?ml$/
+// The triggers a workflow here may have: an account that can write to this repo starts it, a fork's pull request starts it with a read-only token and no secrets, or its caller answers for it. Any other is refused whole, whatever its steps fetch or call, since many run with this repo's secrets on an outsider's act, and so is one GitHub adds later.
+const TRIGGERS = [
+  "merge_group",
+  "pull_request",
+  "pull_request_review",
+  "pull_request_review_comment",
+  "push",
+  "schedule",
+  "workflow_call",
+  "workflow_dispatch",
+]
 const MATRIX = /^\$\{\{\s*matrix\.([\w-]+)\s*\}\}$/
 
-type Step = { uses?: unknown; with?: { ref?: unknown } }
 type Job = {
   "runs-on"?: unknown
-  steps?: Step[]
   strategy?: { matrix?: Record<string, unknown> }
   uses?: unknown
 }
@@ -18,7 +27,7 @@ type Job = {
 const triggers = (on: unknown): string[] =>
   typeof on === "string" ? [on] : Array.isArray(on) ? on.map(String) : Object.keys(on ?? {})
 
-// One problem per rule broken, naming the file, the job and the rule: (1) runs-on is one hosted image, a matrix value counting when every value it lists is one, and a job that calls a workflow file of this repo counting by that file's own check; (2) no self-hosted runner's label; (3) no other expression; (4) no object form (group: or labels:); (5) no pull_request_target or workflow_run trigger beside a checkout of the PR's head, which runs with the base repo's secrets, nor beside a call of a workflow file, whose own checkout this file does not show.
+// One problem per rule broken, naming the file, the job and the rule: (1) runs-on is one hosted image, a matrix value counting when every value it lists is one, and a job that calls a workflow file of this repo counting by that file's own check; (2) no self-hosted runner's label; (3) no other expression; (4) no object form (group: or labels:); (5) no trigger but those TRIGGERS lists, and at least one, since a file it reads none in may hold jobs it cannot read either.
 export const runnerProblems = (name: string, text: string): string[] => {
   let doc: { jobs?: Record<string, Job>; on?: unknown }
   try {
@@ -28,17 +37,17 @@ export const runnerProblems = (name: string, text: string): string[] => {
   }
   const problems: string[] = []
   const jobs = Object.entries(doc?.jobs ?? {})
-  const risky = triggers(doc?.on).filter((t) => t === "pull_request_target" || t === "workflow_run")
+  const named = triggers(doc?.on)
+  if (!named.length) problems.push(`${name}: rule 5, no trigger could be read`)
+  const refused = named.filter((trigger) => !TRIGGERS.includes(trigger))
+  if (refused.length)
+    problems.push(
+      `${name}: rule 5, ${refused.join(", ")} is not in TRIGGERS, packages/scripts/src/workflow-runners.ts`,
+    )
   for (const [id, job] of jobs) {
     const at = `${name} job ${id}:`
     const runsOn = job["runs-on"]
-    if (runsOn === undefined && LOCAL_WORKFLOW.test(String(job.uses))) {
-      if (risky.length)
-        problems.push(
-          `${at} rule 5, ${risky.join(", ")} calls ${job.uses}, whose checkout is out of sight`,
-        )
-      continue
-    }
+    if (runsOn === undefined && LOCAL_WORKFLOW.test(String(job.uses))) continue
     if (runsOn && typeof runsOn === "object" && !Array.isArray(runsOn)) {
       problems.push(`${at} rule 4, runs-on in the object form reaches runner groups`)
       continue
@@ -59,14 +68,5 @@ export const runnerProblems = (name: string, text: string): string[] => {
     if (expressions.length)
       problems.push(`${at} rule 3, picks its runner by an expression: ${expressions.join(", ")}`)
   }
-  const headCheckout = jobs.some(([, job]) =>
-    (job.steps ?? []).some(
-      (step) =>
-        String(step.uses ?? "").startsWith("actions/checkout") &&
-        String(step.with?.ref ?? "").includes(".head"),
-    ),
-  )
-  if (risky.length && headCheckout)
-    problems.push(`${name}: rule 5, ${risky.join(", ")} checks out the pull request's head`)
   return problems
 }
