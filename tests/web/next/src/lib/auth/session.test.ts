@@ -78,6 +78,50 @@ describe("readSession", () => {
     await expect(readSession(page.fetchOnce, noWait)).rejects.toBeInstanceOf(ApiUnavailable)
   })
 
+  test.each([
+    "{}",
+    "[]",
+    "false",
+    "0",
+    '"ok"',
+    '{"status":"ok"}',
+    '{"user":{"id":"u-1"}}',
+    '{"session":{},"user":null}',
+  ])("a 200 that holds %s is no session and no sign-out: ApiUnavailable", async (body) => {
+    const { calls, fetchOnce } = replies(new Response(body, { status: 200 }))
+    await expect(readSession(fetchOnce, noWait)).rejects.toBeInstanceOf(ApiUnavailable)
+    expect(calls()).toBe(1)
+  })
+
+  test("a 200 whose body is cut is no answer: it is read again", async () => {
+    const cut = () =>
+      Promise.resolve(
+        new Response(new ReadableStream({ start: (c) => c.error(new TypeError("terminated")) })),
+      )
+    const { calls, fetchOnce } = replies(cut, ok(session))
+    expect(await readSession<typeof session>(fetchOnce, noWait)).toEqual(session)
+    expect(calls()).toBe(2)
+  })
+
+  test("a 200 whose body never ends is cut at the wait's end", async () => {
+    const hung = () => Promise.resolve(new Response(new ReadableStream()))
+    const started = performance.now()
+    await expect(readSession(hung, { waitMs: 50 })).rejects.toBeInstanceOf(ApiUnavailable)
+    expect(performance.now() - started).toBeLessThan(1_000)
+  })
+
+  test("with no wait named, a dead API is given up at 20 s, not before", async () => {
+    let clock = 0
+    const { calls, fetchOnce } = replies(down)
+    const read = readSession(fetchOnce, {
+      now: () => clock,
+      sleep: async (ms) => void (clock += ms),
+    })
+    await expect(read).rejects.toBeInstanceOf(ApiUnavailable)
+    expect(clock).toBe(20_000)
+    expect(calls()).toBe(21)
+  })
+
   test("an API that stays down past the wait throws ApiUnavailable, never reads as signed out", async () => {
     let clock = 0
     const { calls, fetchOnce } = replies(down)

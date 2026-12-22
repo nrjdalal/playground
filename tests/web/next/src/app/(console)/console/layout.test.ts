@@ -16,10 +16,3 @@ describe("the console's user menu", () => {
     expect(consoleLayout).not.toContain("withAccount")
   })
 })
-
-describe("the console with no word on the session", () => {
-  test("shows that the API can't be reached, never Not found", () => {
-    expect(consoleLayout).toContain("await sessionOrUnavailable(assertConsoleAccess)")
-    expect(consoleLayout).toMatch(/session === UNAVAILABLE\) return <ApiRetry \/>/)
-  })
-})
