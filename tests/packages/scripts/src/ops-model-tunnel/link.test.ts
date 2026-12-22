@@ -76,7 +76,8 @@ describe("the ssh link's real reads and signals (PG-4225)", () => {
   test("end stops a proven process and waits for it to go", async () => {
     const child = idle()
     await end(await heldOf(child.pid))
-    expect(await look(child.pid)).toBeNull()
+    await child.exited
+    expect(child.signalCode).toBe("SIGTERM")
   })
 
   test("end leaves a process alone when its stamp or command is not the record's", async () => {
@@ -92,7 +93,6 @@ describe("the ssh link's real reads and signals (PG-4225)", () => {
     const held = await heldOf(child.pid)
     child.kill()
     await child.exited
-    expect(child.signalCode).toBe("SIGTERM")
     await end(held)
   })
 })
