@@ -891,7 +891,7 @@ async function removeWaiting(
     }
     let moved: Awaited<ReturnType<typeof removePath>>
     try {
-      moved = await removePath({ ...args, wait: true }, session, deps, note)
+      moved = await removePath(args, session, deps, note)
     } finally {
       lock.release()
     }
