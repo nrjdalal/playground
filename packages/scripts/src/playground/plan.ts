@@ -111,6 +111,8 @@ playground alerts-wait <name>
                       for a manager's background task, or a session on another machine's: wait for the next outbox line addressed to <name>, a stuck alert first, else any job's line such as a heads-up or a playground send from the other machine, led by [ops-peer] and its sender's name, print it and exit, so it wakes without waiting on the relay
 playground ci-wait <pr> [--repo <owner/name>]
                       wait on a PR's CI, as a background task: poll its head over REST every 5 minutes until the two required checks (Audit, Lint, and Build and test) exist there and have concluded, then print each conclusion and exit 0 when all passed, else 1; a required check whose workflow (auto-check-build, auto-test) the repo lacks is skipped with a line naming it, and a repo with neither exits 1; a rate limit waits for its reset, a head that moves is waited on afresh, a check whose workflow run ended without creating it exits 1 with its rerun, a PR that conflicts with its base exits 1 at once naming the merge it needs (no CI runs on one), and a PR or repo GitHub does not know, or a refused login, exits 2; --repo is the factory's own repo when left out
+playground owner-run ext-init|ext-sync [--on <peer>]
+                      ask ops-wa to run one listed command a session may not run itself, on the owner's yes on WhatsApp within 10 minutes to a question that names the command and the machine: ext-init is playground ext init here, or on that peer alone, once its dry run finds your private repo; ext-sync is playground ext sync of your login's scope here, then on that peer; <peer> is a name in PLAYGROUND_PEERS, and the result goes to the owner's WhatsApp
 playground hosts [<worktree>] [web|api]
                       print a worktree's own stack URLs, web and API, by its path from any folder, or the one named alone for WEB=$(playground hosts <worktree> web): portless names a stack's hosts from the branch of the folder it runs in, so it runs there; a path that is not a linked worktree on a branch portless prefixes is refused, since its hosts would be the bare names, the live dashboard's; the current folder when none is named
 playground picker <session> allow <key> [--rule <name>] | deny <key> [--rule <name>] "<reason>"
@@ -193,6 +195,7 @@ export const WORDS: Record<string, number | "rest"> = {
   optimizer: 0,
   "orgs home": 0,
   "orgs resolve": 0,
+  "owner-run": 1,
   page: 1,
   picker: "rest",
   planner: 0,
@@ -241,7 +244,7 @@ export const usageOf = (command: string): string =>
     .map((line, i) => `${i ? "       " : "usage: "}${line.split(/ {2,}/)[0]}`)
     .join("\n")
 
-// Why a command's words are refused, or null: a word past what WORDS gives its command or subcommand, with its usage; then the shapes uninstall, update, sweep, alerts-wait and send take.
+// Why a command's words are refused, or null: a word past what WORDS gives its command or subcommand, with its usage; then the shapes uninstall, update, sweep, alerts-wait, owner-run and send take.
 export const extraWordRefusal = ([command, ...rest]: string[]): string | null => {
   const named = `${command} ${rest[0]}` in WORDS ? `${command} ${rest[0]}` : command
   const takes = named === undefined ? undefined : WORDS[named]
@@ -263,6 +266,10 @@ export const extraWordRefusal = ([command, ...rest]: string[]): string | null =>
     return rest.length === 1
       ? null
       : "usage: playground alerts-wait <name> (your own session's name)"
+  if (command === "owner-run")
+    return rest.length === 1 || (rest.length === 3 && rest[1] === "--on")
+      ? null
+      : usageOf("owner-run")
   if (command === "send") return rest.length >= 2 ? null : "usage: playground send <name> <text>"
   return null
 }
