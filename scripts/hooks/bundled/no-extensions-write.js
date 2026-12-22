@@ -11000,7 +11000,7 @@ var HOOK_TEXT = "which a hook file may not hold";
 var HOOK_ROUTE = "a hook learns a remover's target only when it runs, so no reading of its text can rule out the guarded folder. Write the hook as text the hook can read, with no remover word (in a comment too), no program built from a variable or a substitution or named by a glob, and no eval, or tell your lead what it needs to remove.";
 var hookRemoval = (file, what) => `${file} written with ${what}, ${HOOK_TEXT}`;
 var UNREAD_PATH = "at a path the hook cannot read, so it may be a hook file";
-var UNREAD_PATH_ROUTE = "a hook file may not hold such text. Write the file's path literally, or set its variable to a literal path earlier in the same call, so the hook can see that it is no hook file.";
+var UNREAD_PATH_ROUTE = "a hook file may not hold such text. Write the file's path literally, so the hook can see that it is no hook file.";
 var UNREAD_WORD = "with a word it cannot read";
 var UNREAD_WORD_ROUTE = `write every word of the call literally, a file's path included, with no variable and no substitution, so the hook can read it. A call that then changes what a guard reads stays refused, since ${ROUTE}`;
 var LINE_TEXT = "which the hook reads as the hook's own text";
@@ -12026,7 +12026,7 @@ function onlyTests(source, before, rest, parsers) {
     ...source.matchAll(new RegExp(`(?<![\\w$])${name}(?![\\w$])(\\.(?:exec|test)\\()?`, "g"))
   ];
   const at = before.length - held.length;
-  return uses.filter((use) => !use[1]).length === 1 && regexAt(source, before, rest, parsers) && regexAt(source, source.slice(0, at), `;${source.slice(at)}`, parsers);
+  return uses.filter((use) => !use[1]).length === 1 && regexAt(source, before, rest, parsers) && regexAt(source, `${source.slice(0, at)};`, `;${source.slice(at)}`, parsers);
 }
 function maskRegexes(source, guarded, named, parsers) {
   const stringifies = STRINGIFIES.test(source);

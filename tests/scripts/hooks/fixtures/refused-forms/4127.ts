@@ -63,6 +63,10 @@ export const groups: Group[] = [
         `node -e 'const f = () => /^.*; rm $HOME;/.test("a"); console.log([f].join())'`,
       ],
       [
+        "a tested regex in a node -e with an import, which the hook's parser does not take",
+        `node -e 'import fs from "node:fs"; console.log(["a"].filter((l) => /^h.*/.test(l)).join())'`,
+      ],
+      [
         "a tested regex in a substitution",
         `echo "$(node -e 'console.log(["a"].filter((l) => /^h.*/.test(l)).join())')"`,
       ],

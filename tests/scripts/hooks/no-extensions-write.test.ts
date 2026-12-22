@@ -4577,6 +4577,10 @@ describe("an inline script's regex reads as code, and an unread path is named as
       `bun -e 'const re = /^[a-z]*x/; console.log(["a"].filter((l) => re.test(l)).join(","))'`,
     ],
     [
+      "a node -e with no semicolons, testing a regex held in a const below its first line",
+      `node -e 'const t = "a"\nconst re = /^h.*/\nconsole.log([t].filter((l) => re.test(l)).join())'`,
+    ],
+    [
       "a node -e printing a regex's match in a template",
       "node -e 'const m = /(.*)\\/x/.exec(\"a/x\"); console.log(\`\${m}\`)'",
     ],

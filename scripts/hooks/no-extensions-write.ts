@@ -126,7 +126,7 @@ const hookRemoval = (file: string, what: string) => `${file} written with ${what
 // The same for a file whose path the hook cannot read, so it may be a hook file, which names a literal path as its route
 const UNREAD_PATH = "at a path the hook cannot read, so it may be a hook file"
 const UNREAD_PATH_ROUTE =
-  "a hook file may not hold such text. Write the file's path literally, or set its variable to a literal path earlier in the same call, so the hook can see that it is no hook file."
+  "a hook file may not hold such text. Write the file's path literally, so the hook can see that it is no hook file."
 // A playground call with a word the hook cannot read, which asks for literal words ahead of the owner's route, since the word may name what a guard reads
 const UNREAD_WORD = "with a word it cannot read"
 const UNREAD_WORD_ROUTE = `write every word of the call literally, a file's path included, with no variable and no substitution, so the hook can read it. A call that then changes what a guard reads stays refused, since ${ROUTE}`
@@ -1321,7 +1321,7 @@ function onlyTests(source: string, before: string, rest: string, parsers: Parser
   return (
     uses.filter((use) => !use[1]).length === 1 &&
     regexAt(source, before, rest, parsers) &&
-    regexAt(source, source.slice(0, at), `;${source.slice(at)}`, parsers)
+    regexAt(source, `${source.slice(0, at)};`, `;${source.slice(at)}`, parsers)
   )
 }
 // A JavaScript program with each regex literal outside its strings, templates and comments masked to a word that is neither a path, a glob nor a redirect, or the program unchanged when the scan cannot close a literal; a regex that guarded() finds a guarded word in keeps its text, and so does one holding a quote (a division read as a regex would hide the string it runs), one a + or a member other than test or exec follows, and each in a program that can turn a regex into text, unless the program only tests with it (onlyTests), starts no program (STARTS) and its body, read as a line a shell may run later, names no path in the root (named)
