@@ -1,5 +1,5 @@
 #!/usr/bin/env bun
-// The new-user gate: a fresh scratch HOME installs Playground at a given sha the way `curl | bash` does, then each step a new user meets is checked in turn, printed PASS, FAIL or INCONCLUSIVE and screenshotted; it exits 1 when any step does not pass.
+// The new-user gate: a fresh scratch HOME installs Playground at a given sha the way `curl | bash` does, then each step a new user meets is checked in turn, printed PASS, FAIL or INCONCLUSIVE and screenshotted; it exits 1 when any step does not pass, and 3 with no box made when this machine's load stays over the line (afterRoom).
 // Usage: bun run gate:new-user <tag|sha> [--box <parent dir>] [--keep] [--pr <n>], or --clean <box> for the files a --keep run left, its processes stopped; one run holds the box port at a time (lock.ts), a second waiting for it; --pr posts the run's verdict on PR n, which pr-merge's new-user gate reads. The box (makeBox's /tmp/pg-gate-<sha7>-<random> unless --box names its folder, short since herdr's socket path must fit 104 bytes) holds the HOME, the stand-ins, a bare source repo and the screenshots.
 import {
   chmodSync,
@@ -33,6 +33,8 @@ const ROUTE_WAIT_MS = 180_000
 const SCRIPTS_WAIT_MS = 150_000
 const USAGE_WAIT_MS = 60_000
 const ROOM_WAIT_MS = 600_000
+// The exit of a run the load held, apart from a failed step's 1 and a run that could not start's 2.
+export const LOAD_EXIT = 3
 // The box's PLAYGROUND_LOAD_MULT: the gate checks what a new user meets on a quiet Mac, so spawn.sh's load gate in the box allows this many times the cores and the host's other sessions never hold a start; its memory and usage gates stay as they are.
 export const BOX_LOAD_MULT = 10
 
@@ -590,6 +592,10 @@ export const databaseCheck = async (
   }
 }
 
+// Pure: clickInView's page script. agent-browser's own find takes the first match and refuses it when no scroll brings it into view, so this one passes over a match whose centre the page does not show.
+export const clickInViewScript = (text: string): string =>
+  `(() => { for (const el of document.querySelectorAll("a, button")) { if (!el.textContent.includes(${JSON.stringify(text)})) continue; el.scrollIntoView({ behavior: "instant", block: "center" }); const box = el.getBoundingClientRect(); if (!el.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2))) continue; el.click(); return true } return false })()`
+
 // One agent-browser session for the run, its screenshots in the box.
 export class Browser {
   readonly session = `pg-gate-${process.pid}`
@@ -625,6 +631,10 @@ export class Browser {
   clickEnabled(name: string): boolean {
     const script = `(() => { const b = [...document.querySelectorAll("button")].find((b) => b.textContent.trim() === ${JSON.stringify(name)} && !b.disabled); b?.click(); return Boolean(b) })()`
     return this.cmd("eval", script).result === true
+  }
+  // Clicks the first link or button holding text that a click would reach once scrolled into view, in one page script, so no late layout moves it between the scroll and the click; false while there is none.
+  clickInView(text: string): boolean {
+    return this.cmd("eval", clickInViewScript(text)).result === true
   }
   close() {
     run(["agent-browser", "--session", this.session, "close"])
@@ -681,9 +691,12 @@ const sysctlRun = (name: SysctlName) => {
   return { code: code ?? 1, out }
 }
 
-// Waits up to ROOM_WAIT_MS for this machine's load to fall under the line spawn.sh's load gate holds a dispatcher's start to, and says how long it waited.
-const waitForRoom = async () => {
-  const { cores } = roomReadings(sysctlRun)
+// Waits up to waitMs for this machine's load to fall under the line spawn.sh's load gate holds a dispatcher's start to, and says how long it waited; null once it is under, else why no box may run, naming the load and the line.
+export const waitForRoom = async (
+  read = () => roomReadings(sysctlRun),
+  waitMs = ROOM_WAIT_MS,
+): Promise<string | null> => {
+  const { cores } = read()
   if (cores === null)
     throw new Error(`gate: neither sysctl hw.ncpu nor ${procSource("hw.ncpu")} reads`)
   const mult = Number(process.env.PLAYGROUND_LOAD_MULT) || 1
@@ -693,20 +706,50 @@ const waitForRoom = async () => {
     (1 - gateSettings.get({ schemaVersion: SCHEMA_VERSION, values: {} }, "gates.smallReserve"))
   // an unread load fails the gate, since it is never 0
   const load = (): number => {
-    const read = roomReadings(sysctlRun).load
-    if (read === null)
+    const now = read().load
+    if (now === null)
       throw new Error(`gate: neither sysctl vm.loadavg nor ${procSource("vm.loadavg")} reads`)
-    return read
+    return now
   }
-  if (!(load() >= line)) return
+  let last = load()
+  if (!(last >= line)) return null
   const started = Date.now()
   console.log(
-    `gate: load ${load().toFixed(2)} is at or over the box's line ${line}; waiting up to ${ROOM_WAIT_MS / 60_000} minutes`,
+    `gate: load ${last.toFixed(2)} is at or over the box's line ${line}; waiting up to ${waitMs / 60_000} minutes`,
   )
-  const fell = await waitFor(() => load() < line, ROOM_WAIT_MS)
-  console.log(
-    `gate: waited ${Math.round((Date.now() - started) / 1000)}s; load ${load().toFixed(2)} ${fell ? "is under" : "is still at or over"} ${line}`,
-  )
+  const fell = await waitFor(() => {
+    last = load()
+    return last < line
+  }, waitMs)
+  const waited = `${Math.round((Date.now() - started) / 1000)}s`
+  if (!fell)
+    return `load ${last.toFixed(2)} is still at or over the line ${line} after ${waited}, so no box ran; run it again once the load falls`
+  console.log(`gate: waited ${waited}; load ${last.toFixed(2)} is under ${line}`)
+  return null
+}
+
+// Runs start once room reads null; else the run ends INCONCLUSIVE with no box made, its reason in the verdict post takes, its last line the one ship:merge refuses on, and an exit code of its own.
+export const afterRoom = async (
+  sha: string,
+  room: () => Promise<string | null>,
+  start: () => Promise<number>,
+  post: (line: string) => void,
+): Promise<number> => {
+  const held = await room()
+  if (held === null) return start()
+  console.error(`gate: ${held}`)
+  post(verdictLine(sha, [], held))
+  console.log(gateLine(sha, "INCONCLUSIVE"))
+  return LOAD_EXIT
+}
+
+// Posts line on PR n from a file in dir, and says whether it landed.
+const postVerdict = (n: string, line: string, dir: string): boolean => {
+  const posted = run(verdictPost(Number(n), line, dir), { cwd: REPO })
+  if (posted.code !== 0)
+    console.error(`gate: posting the verdict on #${n} failed: ${posted.err.trim()}`)
+  else console.log(`gate: posted the verdict on #${n}: ${posted.out.trim()}`)
+  return posted.code === 0
 }
 
 // Stops what the box started, each by its own handle: herdr's servers (whose panes run the ops jobs) through ops-herdr's own stop, the supervisor by the pid its job wrote, the dashboard's stack by the process groups procs.sh recorded, the box's proxy through portless on its own port, since a bare stop probes 443, 80 and 1355 and stops the machine's proxy there, and the gate's containers by the names its label lists.
@@ -788,13 +831,19 @@ const main = async (args: string[]) => {
     console.error(`gate: ${drift}`)
     return 2
   }
-  const keep = args.includes("--keep")
-  const steps: Step[] = []
-  await waitForRoom()
-  const box = makeBox(
+  const parent = args.includes("--box") ? resolve(args[args.indexOf("--box") + 1]!) : "/tmp"
+  return afterRoom(
     full,
-    args.includes("--box") ? resolve(args[args.indexOf("--box") + 1]!) : undefined,
+    waitForRoom,
+    () => runBox(full, parent, pr, args.includes("--keep")),
+    (line) => pr !== null && postVerdict(pr, line, parent),
   )
+}
+
+// The box's whole run at full: its install, its steps, its clean and its verdict.
+const runBox = async (full: string, parent: string, pr: string | null, keep: boolean) => {
+  const steps: Step[] = []
+  const box = makeBox(full, parent)
   const { home, path } = prep(box, full)
   const stray = strayStandIns(box, home, Object.keys(stubs(box, "")))
   if (stray.length) {
@@ -903,7 +952,12 @@ const main = async (args: string[]) => {
     await check(
       "Alpha routes one small task: a manager starts and a worker opens a PR",
       async () => {
-        browser.cmd("find", "text", "Alpha", "click")
+        if (!(await waitFor(() => browser.clickInView("Alpha"), 30_000)))
+          return {
+            detail: "no Alpha link a click would reach in 30s",
+            ok: false,
+            shot: browser.shot("4-route"),
+          }
         // Alpha's chat opens once it runs; until then its pane names the step it waits on, the first numbered one, or offers Start Alpha once every step is done
         const waitsOn = () => {
           const text = browser.text()
@@ -1034,15 +1088,7 @@ const main = async (args: string[]) => {
       console.log(`gate: screenshots and logs in ${shots}`)
     }
     console.log(resultLine(full, steps))
-    if (pr !== null) {
-      const posted = run(verdictPost(Number(pr), verdictLine(full, steps, fault), dirname(box)), {
-        cwd: REPO,
-      })
-      postFailed = posted.code !== 0
-      if (postFailed)
-        console.error(`gate: posting the verdict on #${pr} failed: ${posted.err.trim()}`)
-      else console.log(`gate: posted the verdict on #${pr}: ${posted.out.trim()}`)
-    }
+    if (pr !== null) postFailed = !postVerdict(pr, verdictLine(full, steps, fault), parent)
   }
   return steps.every((s) => s.ok) && !postFailed ? 0 : 1
 }
