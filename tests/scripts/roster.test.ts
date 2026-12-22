@@ -578,6 +578,96 @@ describe("set", () => {
     expect(agentOf(kept.roster, "worker-envy")?.pr).toBe(full)
   })
 
+  // a bare pr number resolves to this repo's PR of that number, so a checker of another repo's PR names the full URL (#3456, #4146, #2988)
+  test("a bare pr number on a call whose worker= holds a PR in another repo is refused, naming the full URL form", async () => {
+    const elsewhere = {
+      kind: "worker",
+      name: "b4n8tz-worker",
+      pr: "https://github.com/acme-labs/acme-app/pull/7",
+      repo: "acme-labs/acme-app",
+      role: "worker",
+      status: "working",
+      task: "Port the fixtures",
+    }
+    const checker = {
+      kind: "reviewer",
+      name: "k3v9q2-reviewer",
+      role: "worker",
+      status: "working",
+      task: "Review #7",
+      worker: "b4n8tz-worker",
+    }
+    for (const args of [
+      ["assign", "k3v9q2-reviewer", "Review", "Review #7", "worker=b4n8tz-worker", "pr=7"],
+      ["set", "k3v9q2-reviewer", "worker=b4n8tz-worker", "pr=7"],
+      ["report", "k3v9q2-reviewer", "Scored", "worker=b4n8tz-worker", "pr=7"],
+    ]) {
+      const r = await run(configWith([elsewhere, checker]), args)
+      expect(r.code).toBe(2)
+      expect(r.err).toContain("pr=https://github.com/acme-labs/acme-app/pull/<n>")
+      expect(r.roster).toMatchObject({
+        agents: [elsewhere, checker],
+        updatedAt: "2026-10-01T00:00:00Z",
+      })
+    }
+  })
+
+  test("repo= given, the full URL, or a worker whose PR is in this repo: the pr still stores", async () => {
+    const elsewhere = {
+      kind: "worker",
+      name: "b4n8tz-worker",
+      pr: "https://github.com/acme-labs/acme-app/pull/7",
+      repo: "acme-labs/acme-app",
+      role: "worker",
+      status: "working",
+      task: "Port the fixtures",
+    }
+    const checker = {
+      kind: "reviewer",
+      name: "k3v9q2-reviewer",
+      role: "worker",
+      status: "working",
+      task: "Review #7",
+      worker: "b4n8tz-worker",
+    }
+    const named = await run(configWith([elsewhere, checker]), [
+      "assign",
+      "k3v9q2-reviewer",
+      "Review",
+      "Review #7",
+      "worker=b4n8tz-worker",
+      "pr=7",
+      "repo=acme-labs/acme-app",
+    ])
+    expect(named.code).toBe(0)
+    expect(agentOf(named.roster, "k3v9q2-reviewer")?.pr).toBe(
+      "https://github.com/acme-labs/acme-app/pull/7",
+    )
+    const full = await run(configWith([elsewhere, checker]), [
+      "assign",
+      "k3v9q2-reviewer",
+      "Review",
+      "Review #7",
+      "worker=b4n8tz-worker",
+      "pr=https://github.com/acme-labs/acme-app/pull/7",
+    ])
+    expect(full.code).toBe(0)
+    expect(agentOf(full.roster, "k3v9q2-reviewer")?.pr).toBe(
+      "https://github.com/acme-labs/acme-app/pull/7",
+    )
+    const here = { ...elsewhere, pr: "https://github.com/acme/app/pull/7", repo: "acme/app" }
+    const same = await run(configWith([here, checker]), [
+      "assign",
+      "k3v9q2-reviewer",
+      "Review",
+      "Review #7",
+      "worker=b4n8tz-worker",
+      "pr=7",
+    ])
+    expect(same.code).toBe(0)
+    expect(agentOf(same.roster, "k3v9q2-reviewer")?.pr).toBe("https://github.com/acme/app/pull/7")
+  })
+
   test("any other pr value is refused, naming the URL form, and the roster is left as it was", async () => {
     const config = configWith([WITH_PR])
     for (const args of [
@@ -1273,13 +1363,21 @@ describe("hold", () => {
     ]) {
       const r = await run(configWith([WITH_PR]), args)
       expect(r.code).toBe(2)
-      expect(r.err).toContain("add hold=#<n>, hold=#i<n> or hold=d-<n>")
+      expect(r.err).toContain("add hold=#<n>, hold=#i<n>, hold=d-<n>")
       expect(r.roster).toMatchObject({ agents: [WITH_PR], updatedAt: "2026-10-01T00:00:00Z" })
     }
   })
 
-  test("a park on an issue or PR, an Inbox item or a decision is stored", async () => {
-    for (const hold of ["#12", "#i5", "d-215"]) {
+  // a hold on another repo's issue or PR names its repo, so the sweep reads it there (#3406, #3302)
+  test("a park on an issue or PR, an Inbox item, a decision, or another repo's issue or PR is stored", async () => {
+    for (const [hold, stored] of [
+      ["#12", "#12"],
+      ["#i5", "#i5"],
+      ["d-215", "d-215"],
+      ["acme-labs/acme-app#12", "acme-labs/acme-app#12"],
+      ["https://github.com/acme-labs/acme-app/pull/12", "acme-labs/acme-app#12"],
+      ["https://github.com/acme-labs/acme-app/issues/12", "acme-labs/acme-app#12"],
+    ] as const) {
       const r = await run(configWith([WITH_PR]), [
         "set",
         "worker-greed",
@@ -1287,7 +1385,7 @@ describe("hold", () => {
         `hold=${hold}`,
       ])
       expect(r.code).toBe(0)
-      expect(agentOf(r.roster, "worker-greed")).toMatchObject({ hold, status: "parked" })
+      expect(agentOf(r.roster, "worker-greed")).toMatchObject({ hold: stored, status: "parked" })
     }
   })
 
@@ -1295,7 +1393,7 @@ describe("hold", () => {
     const r = await run(configWith([WITH_PR]), ["set", "worker-greed", "status=parked", "hold=abc"])
     expect(r.code).toBe(2)
     expect(r.err).toContain(
-      "hold takes #<n> (an issue or PR), #i<n> (an Inbox item) or d-<n> (a decision), not abc",
+      "hold takes #<n> (an issue or PR), #i<n> (an Inbox item), d-<n> (a decision), owner/repo#<n> or a PR or issue URL, not abc",
     )
     expect(r.roster).toMatchObject({ agents: [WITH_PR], updatedAt: "2026-10-01T00:00:00Z" })
   })
@@ -1304,7 +1402,7 @@ describe("hold", () => {
     const parked = { ...WITH_PR, hold: "#12", status: "parked" }
     const refused = await run(configWith([parked]), ["set", "worker-greed", "hold="])
     expect(refused.code).toBe(2)
-    expect(refused.err).toContain("add hold=#<n>, hold=#i<n> or hold=d-<n>")
+    expect(refused.err).toContain("add hold=#<n>, hold=#i<n>, hold=d-<n>")
     const cleared = await run(configWith([{ ...WITH_PR, hold: "#12" }]), [
       "set",
       "worker-greed",

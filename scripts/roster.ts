@@ -320,7 +320,14 @@ function apply(entry: Agent, pairs: [string, string][], factoryRepo: string): vo
       delete entry.pr
       continue
     }
-    const v = k === "title" ? titled(raw) : k === "pr" && raw !== "" ? prUrl(raw, repo) : raw
+    const v =
+      k === "title"
+        ? titled(raw)
+        : k === "pr" && raw !== ""
+          ? prUrl(raw, repo)
+          : k === "hold"
+            ? holdOf(raw)
+            : raw
     if (v === "") delete entry[k]
     else entry[k] = v
   }
@@ -391,13 +398,20 @@ function checkOwner(pairs: [string, string][]): void {
 }
 
 // hold= names what a parked row waits on, which playground sweep reads to tell its lead once it closes: an issue or PR, an Inbox item, or a decision for a wait on no item (a lane turn, a load hold). An empty hold= clears it.
-const HOLD_REF = /^(?:#i?\d+|d-\d+)$/
+const HOLD_REF = /^(?:#i?\d+|d-\d+|[\w.-]+\/[\w.-]+#\d+)$/
+const HOLD_URL = /^https:\/\/github\.com\/([\w.-]+\/[\w.-]+)\/(?:issues|pull)\/(\d+)$/
+
+// A hold as stored: a PR or issue URL becomes owner/repo#<n>.
+const holdOf = (raw: string): string => {
+  const m = HOLD_URL.exec(raw)
+  return m ? `${m[1]}#${m[2]}` : raw
+}
 
 function checkHold(pairs: [string, string][]): void {
-  const hold = pairs.find(([k, v]) => k === "hold" && v !== "" && !HOLD_REF.test(v))
+  const hold = pairs.find(([k, v]) => k === "hold" && v !== "" && !HOLD_REF.test(holdOf(v)))
   if (hold)
     throw new Refusal(
-      `roster.ts: hold takes #<n> (an issue or PR), #i<n> (an Inbox item) or d-<n> (a decision), not ${hold[1]}`,
+      `roster.ts: hold takes #<n> (an issue or PR), #i<n> (an Inbox item), d-<n> (a decision), owner/repo#<n> or a PR or issue URL, not ${hold[1]}`,
       2,
     )
 }
@@ -516,7 +530,29 @@ function parkHold(entry: Agent, pairs: [string, string][], moved: boolean): void
   }
   if (touched && !entry.hold)
     throw new Refusal(
-      `roster.ts: ${entry.name} is parked, so add hold=#<n>, hold=#i<n> or hold=d-<n> (the issue, PR, Inbox item or decision the park waits on) to the same call`,
+      `roster.ts: ${entry.name} is parked, so add hold=#<n>, hold=#i<n>, hold=d-<n> or hold=<owner>/<repo>#<n> (the issue, PR, Inbox item or decision the park waits on) to the same call`,
+      2,
+    )
+}
+
+// A bare pr number reads as a PR of the repo the call or the row names, else the factory's, so one given beside a worker whose PR is in another repo is refused, naming the full URL.
+function checkBarePr(
+  roster: Roster,
+  entry: Agent,
+  pairs: [string, string][],
+  factoryRepo: string,
+): void {
+  const bare = pairs.find(([k, v]) => k === "pr" && /^#?[1-9]\d*$/.test(v))
+  if (!bare || pairs.some(([k, v]) => k === "repo" && v !== "")) return
+  const workerName =
+    pairs.find(([k]) => k === "worker")?.[1] || (entry.worker as string | undefined)
+  const worker = roster.agents.find((a) => a.name === workerName)
+  const url = typeof worker?.pr === "string" ? worker.pr : ""
+  const there = /^https:\/\/github\.com\/([\w.-]+\/[\w.-]+)\/pull\/\d+$/.exec(url)?.[1]
+  const here = (entry.repo as string | undefined) || factoryRepo
+  if (there && there !== here)
+    throw new Refusal(
+      `roster.ts: pr=${bare[1]} would name ${here}'s PR, and ${workerName}'s PR is in ${there}: give pr=https://github.com/${there}/pull/<n> or add repo=${there}`,
       2,
     )
 }
@@ -529,6 +565,7 @@ function checkRetask(
   factoryRepo: string,
   assign = false,
 ): void {
+  checkBarePr(roster, entry, pairs, factoryRepo)
   const next: Agent = { ...entry }
   apply(next, pairs, factoryRepo)
   if (!isChecker(next)) return
