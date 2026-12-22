@@ -787,6 +787,14 @@ describe("plain text that names a shell mode and a git verb runs", () => {
       "printf '%s\\n' 'set -a, then git commit. Never pass --no-verify.'",
     ],
     [
+      "a search for the mode's name over a file named for a merge, after a git read",
+      "git log --oneline -1; grep -n 'allexport\\|setopt' README.md; grep -n 'allexport' tests/no-ours-merge.test.ts",
+    ],
+    [
+      "a search for the mode's name beside a worktree step",
+      "git worktree add -q --no-track ../x -b y origin/canary && cd ../x && bun install 2>&1 | tail -n 2; grep -n 'allexport' tests/no-ours-merge.test.ts",
+    ],
+    [
       "a quoted heredoc to tee that names set -a and git commit",
       "tee plan.md <<'EOF'\nUse set -a, then git commit. Never pass --no-verify.\nEOF",
     ],
@@ -809,6 +817,14 @@ describe("plain text that names a shell mode and a git verb runs", () => {
       "cat <<'EOF' | bash\nset -a; LEFTHOOK=0; git commit -m x\nEOF",
     ],
     ["an echo piped into a shell", "echo 'set -a; LEFTHOOK=0; git commit -m x' | bash"],
+    [
+      "a search piped into a shell",
+      "grep -n 'set -a; LEFTHOOK=0; git commit -m x' notes.txt | bash",
+    ],
+    [
+      "a search, then the mode set and a commit",
+      "grep -n allexport README.md; set -a; LEFTHOOK=0; git commit -m x",
+    ],
     [
       "an echo piped into a program that may run it",
       "echo 'set -a; LEFTHOOK=0; git commit -m x' | xargs sh -c",

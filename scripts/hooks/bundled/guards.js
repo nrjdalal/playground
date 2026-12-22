@@ -19810,6 +19810,7 @@ var READERS3 = new Set([
   "uniq",
   "wc"
 ]);
+var SEARCHERS2 = new Set(["cat", "cut", "egrep", "fgrep", "grep", "head", "rg", "tail", "wc"]);
 var COPIERS2 = new Set(["cat", "tee"]);
 var ranText = (command, commands) => {
   const parsed = commands.map((cmd) => ({ cmd, ...parse(cmd) }));
@@ -19817,10 +19818,9 @@ var ranText = (command, commands) => {
   if (!plain)
     return command;
   return parsed.map(({ cmd, name }) => [
-    ...PRINTERS.has(name) ? [] : cmd.words.map((w) => w.source ?? w.value),
+    ...PRINTERS.has(name) || SEARCHERS2.has(name) ? [] : cmd.words.map((w) => w.source ?? w.value),
     ...cmd.redirects.map((r) => r.quoted && COPIERS2.has(name) ? "" : r.body?.value ?? "")
-  ]).flat().join(`
-`);
+  ].join(" ")).join(" ; ");
 };
 async function inspect13(raw, environment, now, read, budget) {
   let payload;

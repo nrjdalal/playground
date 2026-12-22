@@ -612,10 +612,12 @@ const READERS = new Set([
   "uniq",
   "wc",
 ])
+// The programs that only search or show the files they name, so their words are patterns and names
+const SEARCHERS = new Set(["cat", "cut", "egrep", "fgrep", "grep", "head", "rg", "tail", "wc"])
 // The programs whose quoted heredoc is text they copy
 const COPIERS = new Set(["cat", "tee"])
 
-// The words the shell runs, leaving out the text a printer prints and a quoted heredoc a copier copies; the whole call when a command on it is a shell or loads text, or when a pipe feeds a program that may run what it reads
+// The words the shell runs, leaving out the text a printer prints, a searcher matches and a quoted heredoc a copier copies; the whole call when a command on it is a shell or loads text, or when a pipe feeds a program that may run what it reads
 const ranText = (command: string, commands: Command[]): string => {
   const parsed = commands.map((cmd) => ({ cmd, ...parse(cmd) }))
   const plain = parsed.every(
@@ -630,12 +632,15 @@ const ranText = (command: string, commands: Command[]): string => {
   )
   if (!plain) return command
   return parsed
-    .map(({ cmd, name }) => [
-      ...(PRINTERS.has(name) ? [] : cmd.words.map((w) => w.source ?? w.value)),
-      ...cmd.redirects.map((r) => (r.quoted && COPIERS.has(name) ? "" : (r.body?.value ?? ""))),
-    ])
-    .flat()
-    .join("\n")
+    .map(({ cmd, name }) =>
+      [
+        ...(PRINTERS.has(name) || SEARCHERS.has(name)
+          ? []
+          : cmd.words.map((w) => w.source ?? w.value)),
+        ...cmd.redirects.map((r) => (r.quoted && COPIERS.has(name) ? "" : (r.body?.value ?? ""))),
+      ].join(" "),
+    )
+    .join(" ; ")
 }
 
 async function inspect(
