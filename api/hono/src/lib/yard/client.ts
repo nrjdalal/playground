@@ -90,6 +90,10 @@ export const yardClient = (base: string, token: string, request: YardFetch = fet
         z.object({ hasMore: z.boolean(), messages: z.array(messageSchema) }),
       )
     },
+    // undefined from a Yard older than the key, or for a token that is not the owner's
+    pendingInvites: async () =>
+      (await call("/me", z.object({ pendingInvites: z.array(z.string()).optional() })))
+        .pendingInvites,
     post: async (channel: string, post: z.input<typeof postSchema>) =>
       (
         await call(

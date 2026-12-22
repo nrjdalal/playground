@@ -87,7 +87,12 @@ import { extInitCheck, extVerb } from "../../../../../../packages/scripts/src/pl
 import type { Io } from "../../../../../../packages/scripts/src/playground/store"
 import { writeFiles } from "../../../../../../packages/settings/src/folder"
 import { GUARD_SETTING_KEYS } from "../../../../../../packages/settings/src/guard-keys"
-import { importLists, judgeItem, putItem } from "../../../../../../packages/settings/src/items"
+import {
+  importLists,
+  judgeItem,
+  putItem,
+  showItem,
+} from "../../../../../../packages/settings/src/items"
 import { GUARD_LISTS, loginPath, scopeDir } from "../../../../../../packages/settings/src/rendered"
 import {
   readSetting,
@@ -6692,6 +6697,52 @@ describe.skipIf(!dockerUp())("the inbox store", () => {
         expect(answered.ok, action).toBe(true)
       }
       expect(calls).toEqual([])
+    })
+
+    test("its Approve accepts a script another session wrote and a third scored, whoever posted the card", async () => {
+      const data = mkdtempSync(join(tmpdir(), "inbox-accept-poster-"))
+      try {
+        const item = { key: "relay", kind: "script" as const, scope: "made-up-me" }
+        const who = (author: string) => ({
+          actor: "cli",
+          author,
+          inboxRef: null,
+          reason: "made up",
+        })
+        setSetting(
+          data,
+          { key: "clock.ownerZone", scope: item.scope, value: "Europe/Lisbon" },
+          who("owner"),
+        )
+        const files = { "cli.ts": "1" }
+        const put = putItem(
+          data,
+          item,
+          { attachments: [], body: null, files, value: null },
+          who("made-up-worker"),
+          false,
+        )
+        if (!put.ok) throw new Error(put.message)
+        const five = { kind: "score" as const, score: 5 }
+        expect(judgeItem(data, item, put.rev, five, who("made-up-reviewer"))).toMatchObject({
+          state: "proposed",
+        })
+        const card = decision({ ...item, rev: put.rev, type: "accept", why: "made up" })
+        const posted = await post({ ...card, from: "dispatcher" })
+        const accept = async ([, scope, kind, key, rev]: string[]) => {
+          expect({ key, kind, scope }).toEqual(item)
+          const judged = judgeItem(data, item, rev!, { kind: "accept" }, who("owner"))
+          return judged.ok
+            ? { code: 0, err: "", out: judged.state }
+            : { code: 1, err: judged.message, out: "" }
+        }
+        const deps = { accept, actor }
+        const answered = await store.answerItem(db, posted.id, { action: "approve" }, deps)
+        expect(answered.ok && answered.item.answer).toMatchObject({ accepted: { exitCode: 0 } })
+        expect(showItem(data, item)).toMatchObject({ content: { files }, state: "accepted" })
+      } finally {
+        rmSync(data, { force: true, recursive: true })
+      }
     })
 
     test("a proposal whose rev moved after the card was posted is refused by the store, and the list stops there (PG-1149)", async () => {
