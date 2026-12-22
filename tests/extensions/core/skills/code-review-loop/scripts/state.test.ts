@@ -1580,12 +1580,32 @@ test("10y touched-tests: this repo's cli.test.ts is listed for a change to probe
   const read = (path: string) => readFileSync(join(ROOT, path), "utf8")
   // joined, so this file does not read as a test that spawns cli.ts
   const cli = ["packages/scripts/src/playground", "cli.ts"].join("/")
-  expect(
-    state.importsStem(read(cli), cli, new Set(["packages/scripts/src/playground/probe"])),
-  ).toBe(true)
-  expect(state.spawnsPath(read("tests/packages/scripts/src/playground/cli.test.ts"), cli)).toBe(
-    true,
-  )
+  const probe = "packages/scripts/src/playground/probe.ts"
+  const spawning = "tests/packages/scripts/src/playground/cli.test.ts"
+  const repo = scratch()
+  scratchRepo(repo, { [cli]: read(cli), [probe]: read(probe), [spawning]: read(spawning) })
+  writeFiles(repo, { [probe]: "y\n" })
+  git(repo, "commit", "-qam", "change probe")
+  expect(touched(repo).listed).toEqual([spawning])
+})
+
+test("10z touched-tests: an entry's @/ import counts as its relative one does, a path from the package's folder names the entry, and a regex's exec starts nothing (#3032)", () => {
+  const repo = scratch()
+  scratchRepo(repo, {
+    "api/one/src/bin/run.ts": 'import { load } from "@/lib/fixture"\n',
+    "api/one/src/lib/fixture.ts": "x\n",
+    "tests/api/one/joined.test.ts": 'Bun.spawn([join(API, "src/bin/run.ts")])\n',
+    "tests/api/one/whole.test.ts": 'Bun.spawn(["bun", join(ROOT, "api/one/src/bin/run.ts")])\n',
+    "tests/other.test.ts": 'Bun.spawn(["bun", "web/two/src/bin/run.ts"])\n',
+    "tests/regex.test.ts": '/x/.exec("api/one/src/bin/run.ts")\n',
+    "web/two/src/bin/run.ts": 'import { load } from "@/lib/fixture"\n',
+  })
+  writeFiles(repo, { "api/one/src/lib/fixture.ts": "y\n" })
+  git(repo, "commit", "-qam", "change the fixture")
+  expect(touched(repo).listed).toEqual([
+    "tests/api/one/joined.test.ts",
+    "tests/api/one/whole.test.ts",
+  ])
 })
 
 test("10k a renamed file's old path still selects the test importing it", () => {
