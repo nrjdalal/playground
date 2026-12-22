@@ -244,7 +244,8 @@ const main = async () => {
     dir,
     log: (line: string) => console.log(line),
     now: Date.now,
-    question: (line: string) => send.card(line),
+    question: send.card,
+    repeat: send.result,
     resets: ownerResets(data),
     // the listed steps a session asks for with playground owner-run, each run on the owner's yes alone (ADR 0048)
     steps: ownerSteps({
@@ -260,7 +261,7 @@ const main = async () => {
   const settings = ownerSettings(owned)
   serve(
     path,
-    send.out,
+    send.session,
     (id) => alertSet({ device, dir, now: Date.now, owner, set: setAlert }, id),
     send.react,
     settings.set,

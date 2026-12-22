@@ -440,6 +440,7 @@ export async function lateReviewers(
   let pulls: Record<string, Json | null>
   try {
     pulls = JSON.parse(r.out).data.repository
+    if (!pulls) throw new Error("no repository")
   } catch {
     return [`reviewer-check-unreadable (${readCause(r)})`]
   }
@@ -557,6 +558,7 @@ export async function prlessBranches(ctx: Context, agents: Json[]): Promise<stri
   let refs: Record<string, Json | null>
   try {
     refs = JSON.parse(r.out).data.repository
+    if (!refs) throw new Error("no repository")
   } catch {
     return [`branch-check-unreadable (${readCause(r)})`]
   }
