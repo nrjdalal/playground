@@ -135,6 +135,14 @@ describe("turbo.json", () => {
     expect(globalPassThroughEnv).toContain("TMPDIR")
   })
 
+  test("the tunnel's name and ports are in every build's cache key, since the web bakes them", async () => {
+    const { globalDependencies = [], globalEnv = [] } = await readTurbo()
+    expect(globalDependencies).toContain(".env*")
+    for (const name of ["API_PORT", "HOST"])
+      for (const key of [`PLAYGROUND_TUNNEL_${name}`, `NEXT_PUBLIC_PLAYGROUND_TUNNEL_${name}`])
+        expect(globalEnv).toContain(key)
+  })
+
   test("globalPassThroughEnv stays in A to Z order", async () => {
     const { globalPassThroughEnv = [] } = await readTurbo()
     expect(globalPassThroughEnv).toEqual([...globalPassThroughEnv].sort())
@@ -206,5 +214,13 @@ describe("turbo.json", () => {
       Object.keys(task?.inputs ?? {}).map((path) => relative(ROOT, join(SCRIPTS, "..", path))),
     )
     expect(imported.filter((file) => !hashed.has(file))).toEqual([])
+  }, 60_000)
+
+  // bun check ships in Bun, whose version the lockfile never names, so a cached green from the old checker would stand after an upgrade
+  test("every type check hashes the root manifest, whose packageManager pins the Bun that runs it", () => {
+    const checks = dryRun("*").filter((task) => task.taskId.endsWith("#check-types"))
+    expect(checks.map((task) => task.taskId)).toContain("@packages/scripts#check-types")
+    const unpinned = checks.filter((task) => !("../../package.json" in task.inputs))
+    expect(unpinned.map((task) => task.taskId)).toEqual([])
   }, 60_000)
 })

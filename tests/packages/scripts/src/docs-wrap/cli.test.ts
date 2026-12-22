@@ -70,6 +70,7 @@ describe("docs:wrap", () => {
       ".agents/shipping.md",
       ".agents/skill-trial.md",
       ".agents/testing.md",
+      ".claude/rules/a.md",
       "AGENTS.md",
       "docs/playground/a.md",
       "docs/playground/pr.md",

@@ -311,10 +311,12 @@ Done when your plan names the hook script, whether it is on `origin/main`, and t
 
 ## The push scans' live read
 
-- Each push scan leaves out only what the remote the push goes to holds now: `heldBy` in `packages/safe-delete/src/live-refs.ts` reads that remote's branches with `git ls-remote` (5 s in a guard, 30 s in pre-push), since a remote-tracking ref is only the remote's last fetch and can name a branch the remote deleted.
+- Each push scan leaves out only what the remote the push goes to holds now: `readHeld` in `packages/safe-delete/src/live-refs.ts` reads that remote's branches with `git ls-remote` (5 s in a guard, 30 s in pre-push), since a remote-tracking ref is only the remote's last fetch and can name a branch the remote deleted.
   The scans are commit-trailer's pre-push step, no-glm-heavy-path's and no-playground-leak's `git push`, and `gh pr create`'s commits, which no-public-leak reads through no-playground-leak's engine.
   The remote is the one the push names, a configured name or a URL, else git's push remote for the branch (`branch.<b>.pushRemote`, `remote.pushDefault`, `branch.<b>.remote`, `origin`), so a commit only another remote holds is read too.
   A remote it cannot read leaves every local commit in the scan.
+  `readHeld` tells that failed read from a remote that holds no branch, and the refusal then says the guard could not read the remote's branches, so it cannot tell which commits the push adds, and to run the same push again first.
+  no-glm-heavy-path's refusal names no fenced path then, and the other scans say it only when the hit is in a commit's message, since a rerun clears no title, body or ref name.
   Every read in one hook call shares one 6 s budget (`withLiveBudget`, held in `AsyncLocalStorage` as `withDeadline` holds its deadline, so a long-lived process never shares it), and each remote is read once a call, so a chain of scans on a hung remote ends inside the guards' 13 s deadline; once the budget is spent, a scan reads every local commit.
   A live branch whose tip this repo lacks stands in by its own remote-tracking ref until a fetch, so a first push after `canary` moves reads only its own commits; the residual is a commit that branch dropped in a force-push this repo has not fetched, which stays out.
   The guards import the file by its relative source path, since `@packages/safe-delete`'s index imports `@packages/config` by its package name and a guard imports no workspace package (`role.ts`); `unpushed` there reads through the same `liveHeads`.
@@ -758,7 +760,8 @@ Done when your plan names the hook script, whether it is on `origin/main`, and t
   So do an `always` schedule, and a login, `settings.json` or `policy.json` that does not read.
   A line holding more than the call (an assignment, `export`, `env`, wrapper, group, substitution or second command) tunes nothing, since `PLAYGROUND_LOGIN` or the data folder set there would move the write to another scope than the one the hook reads.
   A command, verb, kind or key word it cannot read, or any such word among the words of `ext put` or `settings set` or `reset`, counts as the write.
-  `ext put` of a doc, a rule or any other reviewed kind, every read, `ext score` and `reject`, a score of 5 included, which accepts the proposal itself (`judgeItem` in `packages/settings/src/items.ts`) with no `accept` card after it, `settings set` of any other key, `settings import-jobs --dry-run` and writes elsewhere in the data folder (handoffs, the roster) run.
+  `ext put` of a doc, a rule or any other reviewed kind, every read, `ext score` and `reject`, a score of 5 included, which accepts the proposal itself (`judgeItem` in `packages/settings/src/items.ts`) with no `accept` card after it, but for a script, or a rule or a skill that names a guard hook, a setting a guard reads or who may read a log (`ownerAccepts` there),
+  which waits for the owner's accept, `settings set` of any other key, `settings import-jobs --dry-run` and writes elsewhere in the data folder (handoffs, the roster) run.
   Its refusal names three routes.
   A guard's setting changes through `playground settings set` or `reset <key> --propose`, which any session runs, since ops-wa asks the owner and writes on their yes.
   A key ops-wa refuses to propose, a masked one included, goes to the owner as an Inbox guard decision, whose Approve sets or resets it.
@@ -973,7 +976,7 @@ Done when your plan names the hook script, whether it is on `origin/main`, and t
   It finds git's subcommand past git's own options through `GIT_TAKES` in `scripts/hooks/shell.ts`, as [no-playground-leak](#no-playground-leak) does, so `git --attr-source HEAD commit` reads as a commit.
   An Opus path's refusal comes first, since that change moves to a Claude worker whatever the load.
   A session is on GLM when its `ANTHROPIC_BASE_URL` points at `api.z.ai`, or when the backend pin spawn.sh keeps under its registry name names `glm` (`glm`, or `claude-code glm` since the harness split); a Claude session commits those paths as before.
-  A local session (`spawn.sh --backend local`) counts as on GLM too, so every refusal here holds for it: its `ANTHROPIC_BASE_URL` points at `127.0.0.1:8000` (or `localhost:8000`), or at a tunnel port, 18000 or 18001, which a `--server` session on the peer's model carries before its pin lands, or its pin names `claude-code local`, with or without the `--server` port after it.
+  A local session (`spawn.sh --backend local`) counts as on GLM too, so every refusal here holds for it: its `ANTHROPIC_BASE_URL` points at `127.0.0.1:8000` or `127.0.0.1:8001` (or `localhost`), or at a tunnel port, 18000 or 18001, which a `--server` session on the peer's model carries before its pin lands, or its pin names `claude-code local`, with or without the `--server` port after it.
   It fails closed only on a call that reads as a git commit or push, an org tool or a database client whose host or input it cannot read, a call it cannot parse inside a guarded checkout,
   a read path it cannot read or a recursive read past its walk (each below), or over that load as an install or clone (one whose directory, paths or refs it cannot read, or whose input does not parse), and passes every other call.
   Its tests are in `bun run test:file tests/scripts/hooks` too.
@@ -1048,7 +1051,7 @@ Done when your plan names the hook script, whether it is on `origin/main`, and t
   An empty value, a lookup nothing checks, a check that does not end the line and a variable the line never sets are refused, since a lookup that finds no item prints nothing.
   The check is read in that one spelling, and a line that names a variable in arithmetic, loads a file with `source`, runs an `eval` or starts `claude` inside another shell is refused with it, since the hook cannot follow the value there.
   On Linux a session on the machine's own login runs with no token, since that login is its own account: its resume record names no account, or names the `oauthAccount` of `.claude.json`, matched in any case.
-  That pass is for a line that runs `claude` itself, not through `env`, `sudo` (by name or by path) or another shell, that sets no other login, home or API key, and that loads no environment the hook does not read; a session with no record, and one on another account, keep the token's rule, as every session on macOS does.
+  That pass is for a line that runs `claude` itself, not through `env`, `sudo` (by name or by path) or another shell, that sets no other login, home or API key, and that loads no environment the hook does not read and names no variable in arithmetic; a session with no record, and one on another account, keep the token's rule, as every session on macOS does.
   It also requires `PLAYGROUND_ROLE` in the command when the session's role came from its name in the registry rather than its environment (a session resumed without its settings), since a run with no role passes every role-gated hook (a headless Slack post sent a url-only link no-bare-slack-link let through).
   The role rides the environment rather than a match on the run's folder: a child inherits its parent's environment wherever it runs, while a folder match would also catch a session the owner opens there.
   The role reaches the factory's hooks where the run loads them, inside the factory's checkout, whose `.claude/settings.json` registers them; a run started in any other folder loads none of them.
@@ -1736,6 +1739,13 @@ Done when your plan names the hook script, whether it is on `origin/main`, and t
   It saves usage and guards nothing, so it reads the plain call alone and fails open on one it cannot read.
   Its tests are `bun run test:file tests/scripts/hooks/no-sleep-poll.test.ts`.
 
+## no-snapshot-cron
+
+- A session loads its skills from one snapshot, `<data>/orgs/<set>/<16 hex>/`, which never changes, so a job that outlives the turn runs a skill's scripts through `$(playground ext which <skill>)`, the folder that follows each ship.
+  `scripts/hooks/no-snapshot-cron.ts` refuses, for every session, a `CronCreate` or `ScheduleWakeup` (the two calls a `/loop` makes) whose `prompt` names a snapshot path, and its reason gives that path rewritten as `$(playground ext which <skill>)/<rest>`.
+  Arriving: the script lands first, and its registration in both settings files and its bundle follow in the next ship, by [Registered in both settings files](#registered-in-both-settings-files).
+  Its tests are `bun run test:file tests/scripts/hooks/no-snapshot-cron.test.ts`.
+
 ## no-stash
 
 - Every worktree of a checkout shares one `git stash` list, so a pop can take another worker's entry (the pre-commit's lint-staged runs with `--no-stash`, so a commit adds none): take a before-shot from a separate worktree on `origin/canary`, or commit first.
@@ -1829,6 +1839,10 @@ Done when your plan names the hook script, whether it is on `origin/main`, and t
   It owns a `failed` record too: such a session gets one carry-on line on the first pass that sees it, to redo the step that failed, or to carry on with small reads when the transcript's error line is autocompact thrashing, since redoing that step fills the context again.
   When a later pass finds the same record still standing, or a new `failed` record comes within 30 minutes of the one that got the line, its lead (by the roster's kind, `leadOf` in `packages/scripts/src/ops-tick/tick.ts`; the dispatcher's is the builder's seat) and the dispatcher get one alert naming the session, the reason and how long it has stood;
   a newer prompt or a Stop replaces the record, so a session that took the line gets no alert, and a session that has ended gets neither.
+  Neither goes to a session held on purpose, whose stop is due again once the hold ends: a roster row reading `paused` or `parked`, or a process running on the peer's model (its own `ANTHROPIC_BASE_URL`) while an exclusive lease holds that server, or holds the peer's other one and its own does not answer (`modelDownOn`).
+  Its pin does not say so, since a session resumed during a lease keeps its pin and runs on this machine's model.
+  Any other row, a missing one or a roster that does not read skips nothing.
+  A login stop is `stuck`, never `failed`, so it gets no carry-on line, which would fail on the same login, and its manager gets the stuck alert.
   It tells the primary dispatcher once of a live session whose `stuck` record has stood 5 minutes with no turn after it in the transcript (its manager has not answered), and the session's manager once of a live session reading `working` whose transcript has not moved in 15 minutes.
   ops-unstick's api-error stop leaves such a stop to this job (`resume_owned` in `scripts/ops/unstick/run.py`) and keeps the ones no hook recorded.
   Each pass it also reads each such live session's executable (lsof's first txt file for its pid), and when that file no longer exists, as after a Claude Code update deletes the old one, it tells the session's lead once per process to close and resume it, a manager's to the dispatcher and the dispatcher's to the ops seat, which respawns it,
@@ -1844,7 +1858,7 @@ Done when your plan names the hook script, whether it is on `origin/main`, and t
   It leaves alone a git command that updates the files, `bun run format`, a script or module run by name, a target it cannot place and a walk past its 8s deadline, and it does not read `awk`'s or `dd`'s output or an interpreter that `uv run` starts; an inline script that only reads a doc it names is refused all the same.
   The PreToolUse matcher gains Bash in a later PR, after the ship that carries this reader, so until then only a test reaches it.
   Agent-facing means, in a checkout holding `extensions/core/skills/playbook/SKILL.md` (so every worktree matches and another repository's checkout does not), anything under `skills/`,
-  ZeroStarter's skills under `skills/zerostarter/`, which `.agents/skills/` links to and which a path reaches with its links resolved (one whose `source` names a tool, not a repository, is vendored and left out), `.agents/dashboard/`, `.agents/*.md` (not `.agents/adr/`),
+  ZeroStarter's skills under `skills/zerostarter/`, which `.agents/skills/` links to and which a path reaches with its links resolved (one whose `source` names a tool, not a repository, is vendored and left out), `.agents/dashboard/`, `.claude/rules/`, `.agents/*.md` (not `.agents/adr/`),
   the root `AGENTS.md` and `CLAUDE.md`, `scripts/README.md` and `scripts/hooks/README.md`, and `docs/`; and anywhere, a handoff under the data folder's `handoffs/`.
   A Skill call or a typed `/writing-for-agents`, bare or a plugin's or folder's scoped copy (`ws-home:writing-for-agents`), leaves a mark under the data folder's `writing-first/`, a subagent's apart from its parent's, since a subagent's hook input carries its parent's session id beside its own `agent_id`; a compaction clears the session's marks.
   With the skill installed nowhere (the config folder's `skills/`, the checkout's `.claude/skills/`, or a plugin `plugins/installed_plugins.json` lists, installed for the user and enabled in the user settings or installed for the session's project) it lets every write through, and it fails open on a call it cannot read.
