@@ -161,6 +161,9 @@ export async function restartSession(
         detail: said(result.stderr) || said(result.stdout) || `exit ${result.code}`,
         status: "refused",
       }
+    // the API's log keeps the line of a session that came back on another model, since a passing step's output shows nowhere else
+    const fell = result.stderr.split("\n").find((l) => l.includes("models.claude no longer lists"))
+    if (fell) console.warn(`restart: ${fell}`)
   }
   return { status: "restarted" }
 }

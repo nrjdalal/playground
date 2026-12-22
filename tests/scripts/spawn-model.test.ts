@@ -355,9 +355,9 @@ describe("a resume whose record names a model models.claude no longer lists", ()
     expect(execLine(r, name)).not.toContain("--model")
   })
 
-  test("a restore brings it back the same way and prints the line", async () => {
+  test("a restore brings it back the same way, naming both on its one line", async () => {
     const r = await resumed(["restore"])
-    expect(r.out).toBe(`restored ${name}\n${said}\n`)
+    expect(r.out).toBe(`restored ${name}: ${said.replace("spawn.sh: ", "")}\n`)
     expect(r.code).toBe(0)
     expect(launchAfterRm(r)).toContain(" --model claude-opus-5-6 --effort low ")
   })

@@ -1554,8 +1554,8 @@ PY
         fi
         # A close can end a row after restore_list read the roster, so each resume reads the row again once it finds the session gone (SPAWN_RESTORING, below) and exits 4 on a down row.
         if said=$(SPAWN_RESTORING=1 bash "$0" resume "${args[@]}" 2>&1 </dev/null); then
-          echo "restored ${args[0]}"
-          grep 'models\.claude no longer lists' <<<"$said" || true
+          fell=$(grep -m1 'models\.claude no longer lists' <<<"$said") || fell=
+          echo "restored ${args[0]}${fell:+: ${fell#spawn.sh: }}"
         else
           rc=$?
           said=$(tail -1 <<<"$said")

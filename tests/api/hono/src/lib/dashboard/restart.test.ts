@@ -1,4 +1,4 @@
-import { afterAll, describe, expect, test } from "bun:test"
+import { afterAll, describe, expect, spyOn, test } from "bun:test"
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
@@ -86,6 +86,23 @@ describe("a restart after a login expires", () => {
         "made-up@example.com",
       ],
     ])
+  })
+
+  // spawn.sh's line shows nowhere else once its step passes, so a Restart once changed a session's model unseen (#4222)
+  test("a session that came back on another model has spawn.sh's line in the API's log, and any other writes none", async () => {
+    const said =
+      "spawn.sh: dispatcher resumes on claude-opus-5-6, since models.claude no longer lists claude-opus-4-5, the model its resume record names"
+    const warn = spyOn(console, "warn").mockImplementation(() => {})
+    try {
+      for (const stderr of ["the pane opened\n", `the pane opened\n${said}\n`]) {
+        const { run } = spawn({ code: 0 }, { code: 0, stderr })
+        const done = await restartSession(SESSION, { data: scratch, live: true, root: "/p", run })
+        expect(done).toEqual({ status: "restarted" })
+      }
+      expect(warn.mock.calls).toEqual([[`restart: ${said}`]])
+    } finally {
+      warn.mockRestore()
+    }
   })
 
   test("with no account it resumes on this Mac's own login, naming no --account", () => {
