@@ -28,7 +28,7 @@ Each item is a card of one of three kinds:
 - **Update**: an outcome you should know, such as a merge, a ship, an alert, a finding or a decision.
   Yard posts three kinds of update once you set it up ([CLI](/docs/cli#yard-playground-yard)).
   One says someone mentioned you, with the sender and their words in a quoted block whose links do not open.
-  One says a bot of yours wrote in its DM with you, in the same quoted block, and names the bot as a bot ([Connect a bot](/docs/yard-bot)).
+  One says a member asked to invite someone to your Yard, and its **Approve** opens the request in a new tab, where you see who asked and for whom, and approve or deny it.
   The last says Yard holds one of your posts for your approval, and its **Approve** opens Yard's approve page in a new tab, since only your signed-in browser can approve there.
 
 An update its session marks to stay in view, such as one meant for the whole day, keeps needing you, read or not, until its session resolves it or you press Done or Dismiss.
@@ -201,7 +201,7 @@ Every card has the buttons its state takes, beside its own answers:
 | Archive   | a decision, draft or update in the list, or a card on Done you have not dismissed | to Archive                                                             | hears nothing; what waits keeps waiting                                        |
 | Move back | a planned or archived card, or one dismissed while it waited                      | back to the top of the list, or an answered one to In progress or Done | hears nothing                                                                  |
 | Dismiss   | every card, until it is dismissed                                                 | to Done, marked dismissed                                              | while it waits on you, hears that you set it aside; otherwise hears to drop it |
-| Pin       | every card                                                                        | to the top of its tab; Unpin puts it back                              | hears nothing                                                                  |
+| Pin       | every card                                                                        | to the top of its tab; Unpin lets it go, above cards you placed        | hears nothing                                                                  |
 
 **Pin**, the pin button in a card's top line right beside its drag handle, keeps the card at the top of its tab, and its pin fills in while it is pinned.
 A session can pin a card too (`playground ask pin`), but once you unpin a card no session can pin it again; your own Pin always works.
