@@ -218,14 +218,14 @@ export const ownerAccepts = (ref: Ref, before: Content | null, after: Content | 
 
 export type Verdict = { kind: "accept" } | { kind: "reject" } | { kind: "score"; score: number }
 
-// A proposal judged: a score below 5 is recorded as an empty commit, as is a 5 on a proposal the owner alone accepts, any other 5 or the owner's accept moves it out of proposed/ over the accepted copy, and a reject removes it. Each refuses unless the proposal is still the revision named, so a judge never decides a proposal written after it read, and a score is its author's, refused from the proposal's own author.
+// A proposal judged: a score below 5 is recorded as an empty commit, as is a 5 on a proposal the owner alone accepts, any other 5 or the owner's accept moves it out of proposed/ over the accepted copy, and a reject removes it. Each refuses unless the proposal is still the revision named, so a judge never decides a proposal written after it read, and answers with that revision whole; a score is its author's, refused from the proposal's own author.
 export const judgeItem = (
   data: string,
   ref: Ref,
   rev: string,
   verdict: Verdict,
   who: Who,
-): Outcome<{ rev: string; state: string }> => {
+): Outcome<{ proposal: string; rev: string; state: string }> => {
   if (verdict.kind === "accept" && who.author !== "owner")
     return { message: "accept is the owner's call; a reviewer scores it", ok: false, status: 400 }
   const dir = scopeDir(data, ref.scope)
@@ -293,7 +293,7 @@ export const judgeItem = (
   } catch (error) {
     return refused(error)
   }
-  return { ok: true, rev: sha!, state }
+  return { ok: true, proposal: head, rev: sha!, state }
 }
 
 const scopes = (data: string): string[] => [

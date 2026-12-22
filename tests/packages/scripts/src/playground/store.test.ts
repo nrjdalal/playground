@@ -175,6 +175,24 @@ describe("playground ext", () => {
     })
   })
 
+  test("a 5 on a script an import brought in prints the card too, with the proposal's own commit", async () => {
+    const at = folder("owner-accepts-import")
+    const from = join(scratch, "owner-accepts-from")
+    mkdirSync(join(from, "acme/proposed/scripts"), { recursive: true })
+    writeFileSync(join(from, "acme/proposed/scripts/job"), "echo made-up\n")
+    expect((await ext(at, ["import", from])).code).toBe(0)
+    const rev = git(at, "acme", ["log", "-1", "--format=%H", "--", "proposed/scripts/job"])
+    const scored = await ext(
+      at,
+      ["score", "acme", "script", "job", rev.slice(0, 7), "5", "--reason", "clear"],
+      "",
+      "reviewer",
+      "b-reviewer",
+    )
+    expect(scored).toMatchObject({ code: 0, err: "" })
+    expect(JSON.parse(scored.out.split("\n").slice(3, -1).join("\n")).preview.rev).toBe(rev)
+  })
+
   test("why keeps a score below 5 with its reason between the revision it scored and the next one, and a 5 that accepts, and lists no other item's commit", async () => {
     const at = folder("why-rounds")
     const put = async (key: string, text: string, reason: string) => {

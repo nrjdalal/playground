@@ -303,11 +303,10 @@ export async function extCommand(words: string[], io: Io): Promise<number> {
     const judged = done(judgeItem(io.data, at, rev, verdict, who))
     io.out(`rev ${judged.rev} is ${judged.state}`)
     if (score === 5 && judged.state === "proposed") {
-      const [written] = itemHistory(io.data, at).filter((entry) => entry.sha.startsWith(rev))
       const card = {
         from: readSessionNames(io.data).names.dispatcher,
         title: `Accept the ${at.key} ${at.kind} in ${at.scope}?`,
-        preview: { type: "accept", ...at, rev: written!.sha, why: who.reason },
+        preview: { type: "accept", ...at, rev: judged.proposal, why: who.reason },
       }
       io.out(
         "it waits for the owner's yes: send this accept card up the chain, and the dispatcher posts it",
