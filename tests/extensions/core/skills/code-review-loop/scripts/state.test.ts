@@ -16,7 +16,12 @@ import { join } from "node:path"
 import * as state from "../../../../../../extensions/core/skills/code-review-loop/scripts/state"
 import * as gate from "../../../../../../packages/config/src/verdicts"
 import { boxEnv } from "../../../../../../packages/scripts/src/box-env"
-import { GH_STALE_MS } from "../../../../../../packages/scripts/src/gh-read"
+import {
+  GH_HANGS,
+  GH_STALE_MS,
+  GH_TIMEOUT_MS,
+  KEYRING_LOCKED,
+} from "../../../../../../packages/scripts/src/gh-read"
 import { REQUIRED_CHECKS } from "../../../../../../packages/scripts/src/pr-merge/gates"
 import { TEST_DEADLINE_MS } from "../../../../../../packages/scripts/src/sandbox"
 
@@ -2322,6 +2327,42 @@ test("12x merge: a pnpm-lock.yaml canary changed is named as LOCK-CHANGED, with 
   expect(out.calls).toEqual([])
 })
 
+test("12y merge: a base the head already holds runs no test and says why, and a head that holds an older canary but not its newest commit runs the list, or names its conflict (#4109)", async () => {
+  const [repo] = mergeRepo(
+    { "src/a.ts": "export const a = 2\n", "tests/src/a.test.ts": "RED in the PR\n" },
+    { "b.txt": "b, from canary\n" },
+  )
+  git(repo, "merge", "-q", "--no-edit", "canary")
+  const head = git(repo, "rev-parse", "HEAD")
+  const held = git(repo, "rev-parse", "--short=7", "canary")
+  const out = await runMerge(repo, head)
+  expect(out.lines).toEqual([
+    `CLEAN on ${held}: the head already holds it, so the merge is the head's own tree and no tests ran here; cite the head's own green CI run by code-review-loop's step 2, or, on a repo whose CI runs no tests, run them by hand by its touched-tests form`,
+  ])
+  expect(out.code).toBe(0)
+  expect(out.calls).toEqual([])
+  expect(git(repo, "rev-parse", "HEAD")).toBe(head)
+
+  const move = (files: Record<string, string>): string => {
+    git(repo, "checkout", "-q", "canary")
+    writeFiles(repo, files)
+    git(repo, "add", ".")
+    git(repo, "commit", "-qm", "canary moves again")
+    git(repo, "checkout", "-q", "--detach", head)
+    return git(repo, "rev-parse", "--short=7", "canary")
+  }
+  const moved = move({ "b.txt": "b, from canary again\n" })
+  const ran = await runMerge(repo, head)
+  expect(ran.calls[0]).toEqual(["probe-worker", "tests/src/a.test.ts"])
+  expect(ran.lines).toEqual([`CLEAN on ${moved}: 1 touched tests`, "HEAD-RED: tests/src/a.test.ts"])
+
+  const clash = move({ "src/a.ts": "export const a = 3\n" })
+  const conflict = await runMerge(repo, head)
+  expect(conflict.lines).toEqual([`CONFLICT on ${clash}: src/a.ts`])
+  expect(conflict.code).toBe(1)
+  expect(conflict.calls).toEqual([])
+})
+
 test("12e merge: a test run that throws still leaves the clone at the head (#2468)", async () => {
   const [repo, head] = mergeRepo(
     { "src/a.ts": "export const a = 2\n" },
@@ -2666,7 +2707,7 @@ test("13d merge still reads a real failed case in a chunk the deadline cut as th
   expect(out.code).toBe(1)
 })
 
-test("13e runnerOf: a test:file script runs bun, a pyproject.toml with a .venv runs pytest, neither runs none (#2971, #2974, #2987)", () => {
+test("13e runnerOf: a test:file script runs bun, a pyproject.toml with a .venv runs pytest, a package.json beside a bun.lock runs bun test, none of them runs none (#2971, #2974, #2987, #3351)", () => {
   const bun = scratch()
   writeFiles(bun, {
     "package.json": '{"scripts":{"test:file":"bun test"}}',
@@ -2680,9 +2721,16 @@ test("13e runnerOf: a test:file script runs bun, a pyproject.toml with a .venv r
   })
   const bare = scratch()
   writeFiles(bare, { "pyproject.toml": "[project]\n", "package.json": "not json" })
+  const locked = scratch()
+  writeFiles(locked, { "bun.lock": "{}\n", "package.json": '{"scripts":{"test":"bun test"}}' })
+  const lockAlone = scratch()
+  writeFiles(lockAlone, { "bun.lock": "{}\n" })
+  writeFiles(py, { "bun.lock": "{}\n" })
   expect(state.runnerOf(bun)).toBe("bun")
   expect(state.runnerOf(py)).toBe("pytest")
+  expect(state.runnerOf(locked)).toBe("bun-test")
   expect(state.runnerOf(bare)).toBeUndefined()
+  expect(state.runnerOf(lockAlone)).toBeUndefined()
 })
 
 test("13f testsArgv's pytest form runs the clone's own venv from the clone, its junit report with each case's file (#2971, #2974, #2987)", () => {
@@ -2720,7 +2768,7 @@ test("13g merge on a clone with no test runner says so, runs no test and names n
   const canary = git(repo, "rev-parse", "--short=7", "canary")
   const out = await runMerge(repo, head)
   expect(out.lines).toEqual([
-    `NO-RUNNER on ${canary}: the clone has no test:file script and no pyproject.toml with a .venv, so no touched test ran; run them by hand by code-review-loop's touched-tests form`,
+    `NO-RUNNER on ${canary}: the clone has no test:file script, no pyproject.toml with a .venv and no package.json beside a bun.lock, so no touched test ran; run them by hand by code-review-loop's touched-tests form`,
   ])
   expect(out.code).toBe(1)
   expect(out.calls).toEqual([])
@@ -3285,7 +3333,7 @@ test("13y merge with no touched test on a repo with tests and no runner names th
   expect(out.calls).toEqual([])
   expect(out.code).toBe(1)
   expect(out.lines).toEqual([
-    `NO-RUNNER on ${canary}: the clone has no test:file script and no pyproject.toml with a .venv, so none of the whole suite's 1 tests ran; run them by hand by code-review-loop's The whole suite form`,
+    `NO-RUNNER on ${canary}: the clone has no test:file script, no pyproject.toml with a .venv and no package.json beside a bun.lock, so none of the whole suite's 1 tests ran; run them by hand by code-review-loop's The whole suite form`,
   ])
 })
 
@@ -3378,6 +3426,86 @@ test("13ze missed names every stray when nothing would run, else only those whos
   expect(state.missed(new Set(["tests/a.test.ts", "web/b.test.ts"]), ["web/b.ts"], 1)).toEqual([
     "web/b.test.ts",
   ])
+})
+
+test("13zf testsArgv's bun test form runs the clone's own bun test, kept on this machine, with the junit report and the by-hand form's per-test limit (#3351)", () => {
+  const argv = state.testsArgv(
+    "probe-worker",
+    "/s/review-501",
+    [".tests/src/a.test.ts"],
+    "/t/r.xml",
+    "bun-test",
+  )
+  expect(argv.slice(1)).toEqual([
+    "probe-worker",
+    "--",
+    "env",
+    "RUN_SLOT_HERE=1",
+    "bun",
+    "--cwd=/s/review-501",
+    "test",
+    "--timeout",
+    "30000",
+    "--reporter=junit",
+    "--reporter-outfile=/t/r.xml",
+    "./.tests/src/a.test.ts",
+  ])
+})
+
+test("13zg merge on a Bun clone with a bun.lock and no test:file script runs its list with bun test, in the same chunks, and reads its red by the report (#3351)", async () => {
+  const many = Object.fromEntries(
+    Array.from({ length: 201 }, (_, i) => [`tests/src/c${i}.test.ts`, "green\n"]),
+  )
+  const [repo, head] = mergeRepo(
+    { ...many, "tests/src/c7.test.ts": "RED in the PR\n" },
+    { "b.txt": "b, from canary\n" },
+    { ...BUN_BASE, "bun.lock": "{}\n", "package.json": '{"scripts":{"test":"bun test"}}\n' },
+  )
+  const canary = git(repo, "rev-parse", "--short=7", "canary")
+  const out = await runMerge(repo, head)
+  expect(out.lines).toEqual([
+    `CLEAN on ${canary}: 201 touched tests`,
+    "HEAD-RED: tests/src/c7.test.ts",
+  ])
+  expect([...new Set(out.runners)]).toEqual(["bun-test"])
+  expect(out.calls.map((c) => c.length - 1)).toEqual([200, 1, 1, 1])
+})
+
+// On a locked keyring gh waits forever, so a stand-in that sleeps past the limit must end in the reason, never in its late answer (#3782)
+test("13zh io.run stops a gh that hangs at its limit, a paginated read at its longer one, and names the keyring once the gh sign-in probe does", () => {
+  const dir = scratch()
+  const data = join(dir, "data")
+  const beat = join(data, "ops", "tick", "gh-auth.json")
+  mkdirSync(join(data, "ops", "tick"), { recursive: true })
+  const fakeGh = (body: string) =>
+    writeFileSync(join(dir, "gh"), `#!/bin/sh\n${body}\nexec sleep 3\n`, { mode: 0o755 })
+  const saved = { data: process.env.PLAYGROUND_DATA_DIR, path: process.env.PATH }
+  const real = { ...state.io }
+  process.env.PLAYGROUND_DATA_DIR = data
+  process.env.PATH = `${dir}:${saved.path}`
+  Object.assign(state.io, { ghMs: 200, ghPagedMs: 400 })
+  try {
+    fakeGh("")
+    const timedOut = (s: string) => `gh unreachable: gh timed out after ${s} s`
+    expect(() => state.io.run("gh", "api", "user")).toThrow(timedOut("0.2"))
+    expect(() => state.io.run("env", "-u", "GH_CONFIG_DIR", "gh", "api", "user")).toThrow(
+      timedOut("0.2"),
+    )
+    expect(() => state.rest("repos/acme/app/pulls")).toThrow(timedOut("0.4"))
+    for (const reason of [GH_HANGS, KEYRING_LOCKED]) {
+      rmSync(beat, { force: true })
+      const last = JSON.stringify({ at: new Date().toISOString(), ok: false, reason })
+      fakeGh(`echo '${last}' > '${beat}'`)
+      expect(() => state.io.run("gh", "api", "user")).toThrow(`gh unreachable: ${reason}`)
+    }
+    expect(real.ghMs).toBe(GH_TIMEOUT_MS)
+    expect(real.ghPagedMs).toBeGreaterThan(real.ghMs)
+  } finally {
+    Object.assign(state.io, real)
+    process.env.PATH = saved.path
+    if (saved.data === undefined) delete process.env.PLAYGROUND_DATA_DIR
+    else process.env.PLAYGROUND_DATA_DIR = saved.data
+  }
 })
 
 // PG-2575: a PR still below 5/5 at round 4 sends its lead one line
