@@ -83,7 +83,7 @@ describe("alerts-wait reads a peer line (PG-2444)", () => {
     )
     const began = new Date("2026-11-16T20:00:05Z")
     expect(await alertsWait("probe-b", outbox, 5, began)).toBe(
-      "[ops-peer] (skipped 1 older alert, queued over 5 minutes before this wait began; the relay sent each) 2026-11-16T19:50:00Z probe-a: sent in the drop",
+      "[ops-peer] (skipped 1 older alert, queued over 5 minutes before this wait began; the relay sends each) 2026-11-16T19:50:00Z probe-a: sent in the drop",
     )
     const next = alertsWait("probe-b", outbox, 5, began)
     appendFileSync(file, peer("after", "2026-11-16T20:00:06Z"))
