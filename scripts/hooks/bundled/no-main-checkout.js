@@ -8958,6 +8958,15 @@ function setterCounts(named, commands, parses) {
   }
   return counts;
 }
+var CHECKED = /^\[ -n "\$(?:([A-Za-z_]\w*)|\{([A-Za-z_]\w*)\})" \]$/;
+var checkedKey = (cmd, next) => {
+  if (next?.follows !== "||" || next.detached || !/^exit \d+$/.test(written(next)))
+    return;
+  const key = CHECKED.exec(written(cmd));
+  return key?.[1] ?? key?.[2];
+};
+var EXPORTS_READ = /^export ([A-Za-z_]\w*)="?\$(?:([A-Za-z_]\w*)|\{([A-Za-z_]\w*)\})"?$/;
+var written = (cmd) => cmd.words.map((w) => w.source ?? "").join(" ");
 function steadyNames(named, commands, past = false) {
   const parses = commands.map((cmd) => parse3(cmd));
   const counts = setterCounts(named, commands, parses);
@@ -8965,6 +8974,7 @@ function steadyNames(named, commands, past = false) {
     return () => NONE2;
   const set = new Map;
   const pasts = new Map;
+  const checks = new Map;
   let moves = false;
   const exports = new Map;
   const where = new Map;
@@ -9005,6 +9015,12 @@ function steadyNames(named, commands, past = false) {
     moves = (always || moved) && (isMove || moved && parses[at].name === "");
     if (!top || cmd.detached || !always && cmd.follows !== "&&")
       continue;
+    const key = checkedKey(cmd, commands[at + 1]);
+    if (key !== undefined && set.has(key))
+      checks.set(key, at + 1);
+    const [, given, plain, braced] = always && EXPORTS_READ.exec(written(cmd)) || [];
+    if (given && (checks.get(plain ?? braced) ?? at) < at && holdable(given, named, named.counts))
+      checks.set(given, at);
     if (bareExport(parses[at])) {
       for (const w of parses[at].args) {
         const key = w.value.slice(0, w.value.indexOf("="));
@@ -9034,6 +9050,7 @@ function steadyNames(named, commands, past = false) {
       return NONE2;
     const before = (from) => !!from && from.at < here.at && (from.chain === undefined || from.chain === here.chain);
     return {
+      checked: (key) => (checks.get(key) ?? here.at) < here.at,
       exported: (key) => before(exports.get(key)),
       has: (key) => before(set.get(key)),
       loop: (key) => loops.get(cmd)?.get(key),
@@ -9162,6 +9179,7 @@ var INSTEAD = `the main checkout is what every installed skill follows, so it st
 var refuse = (what, fix = INSTEAD) => `no-main-checkout hook refuses ${what}: ${fix}`;
 var UNKNOWN_FIX = "the hook cannot tell which folder it runs in, since a cd before it may not run, may run many times, or names a path it cannot read, so it reads every folder the shell may be in. Name the folder instead: git -C <your worktree>, bun --cwd <your worktree>, or cd by a literal path.";
 var ANYWHERE_FIX = "the line names more folders than the hook carries, so it cannot rule out the main checkout. Name the folder on the command instead: git -C <your worktree>, bun --cwd <your worktree>, or run it as a line of its own after a cd to a literal path.";
+var cdFix = (dirs) => `the shell's own folder is the main checkout, and bun x is judged there as well as in the folder you named. Run it from that folder instead: cd ${dirs.join(" or ")} first, then run the same command there without its --cwd (the env flags are for the main checkout's own build, not for this one).`;
 var fixFor2 = (sure, own = INSTEAD) => sure ? own : UNKNOWN_FIX;
 var BUN_SCRIPTS = new Set(["build", "check-types", "test", "test:file"]);
 var RUNNERS2 = new Set(["npx"]);
@@ -9746,8 +9764,11 @@ async function inspect(raw, environment, main) {
       if (script)
         return script;
       const ran = runnerReadings(name, args).map((reading) => runs(name, reading, local, here)).find((ran) => ran && (ranIn(ran.cwd, ran.also).some((dir) => inMain(dir)) || unreadFolder(ran.also)));
-      if (ran)
-        return refuse(ran.what, fixFor2(sure, ran.fix));
+      if (ran) {
+        const named = (ran.also ?? []).filter((d) => d !== undefined);
+        const cdOnly = STARTED_RUNNERS.has(name) && inMain(ran.cwd) && named.length > 0 && !unreadFolder(ran.also) && !named.some(inMain);
+        return refuse(ran.what, fixFor2(sure, cdOnly ? cdFix([...new Set(named)]) : ran.fix));
+      }
       const moved = name === "git" ? await liveRefusal(args, local, here, inLive, fixFor2(sure, LIVE_FIX)) : undefined;
       if (moved)
         return moved;
