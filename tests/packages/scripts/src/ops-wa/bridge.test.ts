@@ -1,6 +1,6 @@
 import { afterAll, describe, expect, test } from "bun:test"
 import { createCipheriv, createHash, createHmac, randomBytes } from "node:crypto"
-import { mkdtempSync, rmSync, statSync } from "node:fs"
+import { mkdtempSync, readFileSync, rmSync, statSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 
@@ -11,9 +11,12 @@ import {
   GUEST,
   guestLine,
   type Inbox,
+  LATE,
   type Media,
   NOTICE,
   ownerReadAt,
+  pinLogFile,
+  pinLogWriter,
   type Policy,
   type Quiet,
   OFF,
@@ -33,6 +36,7 @@ import {
   POLL_MAX,
   termsOf,
 } from "../../../../../packages/scripts/src/ops-wa/cards"
+import { keepPending, pendingOf } from "../../../../../packages/scripts/src/ops-wa/escalate"
 import { SEND, typingMs } from "../../../../../packages/scripts/src/ops-wa/habits"
 import { seedAlert } from "../../../../../packages/scripts/src/ops-wa/seed"
 import { votedOptions } from "../../../../../packages/scripts/src/ops-wa/votes"
@@ -46,6 +50,7 @@ afterAll(() => {
 })
 
 const HOUR = 3_600_000
+const MINUTE = 60_000
 // a line with its message's id left out, since the fake socket's ids are random
 const noId = (line: string) => line.replace(/, id in[^,]+,/, ",")
 const START = Date.parse("2026-11-11T03:00:00Z")
@@ -60,6 +65,8 @@ const harness = (inbox?: Inbox, media?: Media, alert?: string) => {
   const routed: { text: string; to: string }[] = []
   const data: string[] = []
   const logs: string[] = []
+  // the lines wa-pins.log would hold, without writing a file in a test run
+  const pinLines: string[] = []
   const waits: number[] = []
   const mode = {
     busy: false,
@@ -111,9 +118,11 @@ const harness = (inbox?: Inbox, media?: Media, alert?: string) => {
     },
     card: (text: string) => (mode.pins ? send.card(text) : send(text).then(() => undefined)),
     draft: send.draft,
+    mark: send.mark,
     pin: async (id: string, off?: boolean) => {
-      if (mode.pins) await send.pin(id, off)
+      if (mode.pins) return send.pin(id, off)
     },
+    pinLog: async (line: string) => void pinLines.push(line),
     poll: send.poll,
     reply: send,
     stuck: async () => mode.stuck,
@@ -123,6 +132,7 @@ const harness = (inbox?: Inbox, media?: Media, alert?: string) => {
     policy: async () => mode.policy,
     waiter: async (_: string, since: number) =>
       mode.waiter || (mode.printedAt !== undefined && mode.printedAt >= since),
+    waiting: send.waiting,
   })
   watched.attach(fake.sock)
   return {
@@ -140,6 +150,7 @@ const harness = (inbox?: Inbox, media?: Media, alert?: string) => {
     fake,
     logs,
     mode,
+    pinLines,
     // one failover and update pass, waited out
     pass: async () => {
       watched.pass()
@@ -840,9 +851,9 @@ describe("toWhatsApp", () => {
 
   test("a GitHub callout goes as one plain line", () => {
     expect(toWhatsApp("> [!WARNING]\n> The merge waits\n> on CI.\n\nNext.")).toBe(
-      "Warning: The merge waits on CI.\n\nNext.",
+      "warning: The merge waits on CI.\n\nNext.",
     )
-    expect(toWhatsApp("> [!NOTE] All green.")).toBe("Note: All green.")
+    expect(toWhatsApp("> [!NOTE] All green.")).toBe("note: All green.")
   })
 
   const ui = (spec: unknown) => `\`\`\`ui\n${JSON.stringify(spec)}\n\`\`\``
@@ -883,6 +894,18 @@ describe("toWhatsApp", () => {
     expect(toWhatsApp("```ui\nnot json\n```")).toBe("progress is in the Inbox")
   })
 
+  test("a progress block goes as one line per step, its percent, words and eta, a linked name as its label (PG-3888)", () => {
+    const block =
+      "```progress\nMac reads | 100 | Reads every Mac | 9:10 pm\n[ABC-12](https://example.test/t) | 40% | Posts land | 1:00 am | active\n```"
+    expect(toWhatsApp(`Lanes:\n${block}\nNext.`)).toBe(
+      "Lanes:\nMac reads 100%, Reads every Mac, eta 9:10 pm\nABC-12 40%, Posts land, eta 1:00 am\nNext.",
+    )
+  })
+
+  test("a progress block that does not read goes as one line, never as written (PG-3888)", () => {
+    expect(toWhatsApp("```progress\nonly | two\n```")).toBe("progress is in the Inbox")
+  })
+
   test("a ui fence the card reads, with a space, a title or CRLF line ends, goes as plain lines too", () => {
     const json = JSON.stringify({ steps: [{ label: "Fix", status: "done" }], type: "steps" })
     for (const open of ["```ui ", "```ui title", "``` ui"])
@@ -907,7 +930,7 @@ describe("toWhatsApp", () => {
       ),
     ])
     expect(h.texts()[0]).toBe(
-      "*Card 12*\nImportant: Pick one.\n\n```\nPlan  Cost\nA     1 h\nB     2 h\n```",
+      "card 12\nimportant: pick one.\n\n```\nPlan  Cost\nA     1 h\nB     2 h\n```",
     )
   })
 })
@@ -969,6 +992,11 @@ const withCards = async (open: Card[], terms?: typeof TERMS | null, alert?: stri
   const polls = () => h.fake.sent.flatMap((s) => (s.content.poll ? [s] : []))
   return { ...h, ...ib, polls, texts }
 }
+// The live status the dispatcher sends next, as the owner reads it: its words, then the waiting part ops-wa keeps in it (PG-3888).
+const liveStatus = async (h: Awaited<ReturnType<typeof withCards>>, body = "2 PRs in review") => {
+  await h.send(body, "reply", undefined, { status: true })
+  return h.fake.sent.at(-1)!.content.text
+}
 const say = async (h: Awaited<ReturnType<typeof withCards>>, text: string, from = OWNER) => {
   const before = h.fake.sent.length
   h.fake.upsert([h.fake.message(jid(from), text)])
@@ -1028,17 +1056,18 @@ const vote = async (
 describe("Inbox cards on WhatsApp", () => {
   test("an open ask goes out once, and a second pass sends it again never", async () => {
     const h = await withCards([card(12)])
-    expect(h.texts()).toEqual(["*Card 12*\nMerge tonight?"])
+    expect(h.texts()).toEqual(["card 12\nmerge tonight?"])
     await h.pass()
     expect(h.texts()).toHaveLength(1)
   })
 
-  test("a card with no scope or an org's scope stays in the Inbox and counts in the waiting line, failing closed", async () => {
+  test("a card with no scope or an org's scope stays in the Inbox and counts in the live status's waiting part, failing closed", async () => {
     const h = await withCards([
       card(12, {}, { scope: undefined }),
       card(13, {}, { scope: "zyx-org" }),
     ])
-    expect(h.texts()).toEqual(["📥 Card 12\n📥 Card 13"])
+    expect(h.texts()).toEqual([])
+    expect(await liveStatus(h)).toBe("2 PRs in review\n\n2 in the Inbox: card 12, card 13")
     expect(await say(h, "1 #i13")).toEqual([notSent(13)])
     expect(h.answers).toEqual([])
   })
@@ -1049,7 +1078,8 @@ describe("Inbox cards on WhatsApp", () => {
       card(13, { answer: { choice: "replied" } }, { scope: undefined }),
       card(14, { answer: { snoozedUntil: "2026-11-12T00:00:00Z" } }, { scope: undefined }),
     ])
-    expect(h.texts()).toEqual(["📥 Card 12"])
+    expect(h.texts()).toEqual([])
+    expect(await liveStatus(h)).toBe("2 PRs in review\n\n1 in the Inbox: card 12")
   })
 
   test("no card goes before the owner has written, since ops-wa never starts a chat", async () => {
@@ -1061,10 +1091,10 @@ describe("Inbox cards on WhatsApp", () => {
 
   test("the owner's reply answers the card through the Inbox's route and says what it answered", async () => {
     const h = await withCards([card(12)])
-    expect(await say(h, "1 #i12")).toEqual(["Answered #i12: Merge it."])
+    expect(await say(h, "1 #i12")).toEqual(["answered #i12: merge it."])
     expect(h.answers).toEqual([{ answer: { action: "approve" }, id: "id-12" }])
     expect(await say(h, "#i12 2")).toEqual([
-      "#i12 was not answered: This item is already answered. Answer it in the Inbox.",
+      "#i12 was not answered: this item is already answered. answer it in the Inbox.",
     ])
     expect(h.relayed.filter((line) => line.includes("#i12"))).toEqual([])
   })
@@ -1124,17 +1154,12 @@ describe("Inbox cards on WhatsApp", () => {
       card(25, {}, { key: "wa.owner", type: "guard", value: "15550000000" } as never),
     ]
     const h = await withCards(kept)
-    expect(h.texts()).toEqual([
-      [
-        "📥 Card 20",
-        "📥 Card 21",
-        "📥 Card 22",
-        "📥 Card 23",
-        "📥 Card 24",
-        "📥 +1 more in the Inbox",
-      ].join("\n"),
-    ])
-    expect(h.texts().join("\n")).not.toContain("15550000000")
+    expect(h.texts()).toEqual([])
+    const status = await liveStatus(h)
+    expect(status).toBe(
+      "2 PRs in review\n\n6 in the Inbox: card 20, card 21, card 22, card 23, card 24, +1",
+    )
+    expect(status).not.toContain("15550000000")
     for (const ref of [20, 21, 22, 23, 24, 25])
       expect(await say(h, `1 #i${ref}`)).toEqual([notSent(ref)])
     expect(h.answers).toEqual([])
@@ -1157,25 +1182,118 @@ describe("Inbox cards on WhatsApp", () => {
     const h = await withCards([
       card(30, { kind: "update", title: "#1828 merged" }, { text: "CI is green", type: undefined }),
     ])
-    expect(h.texts()).toEqual(["*#1828 merged*\nCI is green\n#i30 is an update: it asks nothing."])
+    expect(h.texts()).toEqual(["#1828 merged\nCI is green\n#i30 is an update: it asks nothing."])
     expect(await say(h, "1 #i30")).toEqual([noRow(30, 0)])
     expect(h.answers).toEqual([])
   })
 
-  test("each kept card counts in one waiting line, sent again only when the cards it counts change", async () => {
+  test("a change to the waiting part edits the live status in place while it can, and sends no new message (PG-3888)", async () => {
     const open = [
       card(12),
       card(40, { from: "acme-sync" }),
       card(41, {}, { text: "for Acmeworks" }),
     ]
     const h = await withCards(open)
-    expect(h.texts()).toEqual(["*Card 12*\nMerge tonight?", "📥 Card 40\n📥 Card 41"])
-    await h.pass()
-    expect(h.texts()).toHaveLength(2)
+    expect(h.texts()).toEqual(["card 12\nmerge tonight?"])
+    expect(await liveStatus(h)).toBe("2 PRs in review\n\n2 in the Inbox: card 40, card 41")
+    const status = h.fake.sent.length
+    const id = `m${status}`
     open.push(card(42, {}, { scope: undefined }))
     await h.pass()
-    expect(h.texts().at(-1)).toBe("📥 Card 40\n📥 Card 41\n📥 Card 42")
+    expect(h.fake.sent).toHaveLength(status + 1)
+    expect(h.fake.sent.at(-1)!.content).toMatchObject({
+      edit: { id },
+      text: "2 PRs in review\n\n3 in the Inbox: card 40, card 41, card 42",
+    })
+    await h.pass()
+    expect(h.fake.sent).toHaveLength(status + 1)
+    open.splice(1)
+    await h.pass()
+    expect(h.fake.sent.at(-1)!.content).toMatchObject({ edit: { id }, text: "2 PRs in review" })
     expect(h.texts().join("\n")).not.toContain("Acmeworks")
+  })
+
+  test("past the live status's 15 minutes a waiting change sends nothing, and the next status carries it (PG-3888)", async () => {
+    const open = [card(40, {}, { scope: undefined })]
+    const h = await withCards(open)
+    await liveStatus(h)
+    const sent = h.fake.sent.length
+    h.advance(16 * 60_000)
+    open.push(card(41, {}, { scope: undefined }))
+    await h.pass()
+    expect(h.fake.sent).toHaveLength(sent)
+    expect(await liveStatus(h, "#12 merged")).toBe("#12 merged\n\n2 in the Inbox: card 40, card 41")
+    expect(h.fake.sent).toHaveLength(sent + 1)
+  })
+
+  test("the dispatcher's status edit counts as its answer in sends.json, and ops-wa's own waiting edit does not (PG-3888)", async () => {
+    const open = [card(40, {}, { scope: undefined })]
+    const h = await withCards(open)
+    const sends = async () =>
+      ((await Bun.file(join(h.dir, "sends.json")).json()) as { sends: number[] }).sends.length
+    await liveStatus(h)
+    const first = await sends()
+    h.advance(60_000)
+    expect(await liveStatus(h, "#12 merged")).toBe("#12 merged\n\n1 in the Inbox: card 40")
+    expect(h.fake.sent.at(-1)!.content).toHaveProperty("edit")
+    expect(await sends()).toBe(first + 1)
+    h.advance(60_000)
+    open.push(card(41, {}, { scope: undefined }))
+    await h.pass()
+    expect(h.fake.sent.at(-1)!.content).toMatchObject({
+      text: "#12 merged\n\n2 in the Inbox: card 40, card 41",
+    })
+    expect(await sends()).toBe(first + 1)
+  })
+
+  test("a status that fits one message alone but not with its waiting part goes without it, one message, and the next status shows it again (PG-3888)", async () => {
+    const h = await withCards([card(40, {}, { scope: undefined })])
+    await liveStatus(h)
+    const sent = h.fake.sent.length
+    const long = "x".repeat(SEND.partChars - 5)
+    expect(await liveStatus(h, long)).toBe(long)
+    expect(h.fake.sent).toHaveLength(sent + 1)
+    expect(await liveStatus(h, "#12 merged")).toBe("#12 merged\n\n1 in the Inbox: card 40")
+  })
+
+  test("a waiting edit that fails is tried again on the next pass while the edit window lasts (PG-3888)", async () => {
+    const open = [card(40, {}, { scope: undefined })]
+    const h = await withCards(open)
+    await liveStatus(h)
+    const real = h.fake.sock.sendMessage
+    h.fake.sock.sendMessage = async () => {
+      throw new Error("the socket dropped")
+    }
+    open.push(card(41, {}, { scope: undefined }))
+    await h.pass()
+    h.fake.sock.sendMessage = real
+    const sent = h.fake.sent.length
+    await h.pass()
+    expect(h.fake.sent).toHaveLength(sent + 1)
+    expect(h.fake.sent.at(-1)!.content).toMatchObject({
+      text: "2 PRs in review\n\n2 in the Inbox: card 40, card 41",
+    })
+    await h.pass()
+    expect(h.fake.sent).toHaveLength(sent + 1)
+  })
+
+  test("a ✅ is refused once the owner's 24 hours are shut, and no reaction goes (PG-3888)", async () => {
+    const h = await withCards([card(12)])
+    const sent = h.fake.sent.length
+    h.advance(25 * HOUR)
+    await expect(h.send.mark("m1")).rejects.toThrow("has not written in the last 24 hours")
+    await h.settle()
+    expect(h.fake.sent).toHaveLength(sent)
+  })
+
+  test("a status that only repeats its words and waiting part sends nothing (PG-3888)", async () => {
+    const h = await withCards([card(40, {}, { scope: undefined })])
+    await liveStatus(h)
+    const sent = h.fake.sent.length
+    expect(await h.send("2 PRs in review", "reply", undefined, { status: true })).toContain(
+      "unchanged",
+    )
+    expect(h.fake.sent).toHaveLength(sent)
   })
 
   test("a three-part card whose second part fails sends its first part once, then the other two on the next pass (#2899)", async () => {
@@ -1196,7 +1314,7 @@ describe("Inbox cards on WhatsApp", () => {
     await h.pass()
     const texts = h.fake.sent.flatMap((s) => s.content.text ?? [])
     expect(texts).toHaveLength(3)
-    expect(texts[0]).toStartWith(`*Card 12*\n${"a".repeat(3_000)}`)
+    expect(texts[0]).toStartWith(`card 12\n${"a".repeat(3_000)}`)
     expect(texts[1]).toBe("b".repeat(3_000))
     expect(texts[2]).toStartWith("c".repeat(3_000))
   })
@@ -1205,12 +1323,13 @@ describe("Inbox cards on WhatsApp", () => {
     const h = await withCards([
       card(12, { title: "Ask Quillon Barr" }, { text: `token ghp_${"a".repeat(36)}` }),
     ])
-    expect(h.texts()[0]).toBe("*Ask [hidden]*\ntoken [hidden]")
+    expect(h.texts()[0]).toBe("ask [hidden]\ntoken [hidden]")
   })
 
   test("while no-public-leak's list cannot be read, no card goes, and the waiting line counts them all", async () => {
     const h = await withCards([card(12), card(13)], null)
-    expect(h.texts()).toEqual(["📥 2 cards in the Inbox"])
+    expect(h.texts()).toEqual([])
+    expect(await liveStatus(h)).toBe("2 PRs in review\n\n2 in the Inbox")
   })
 
   test("while WhatsApp mode is off, a reply is no answer and gets the off line", async () => {
@@ -1244,15 +1363,15 @@ describe("a multiSelect ask on WhatsApp (PG-3177)", () => {
     const h = await withCards([ticks()])
     expect(h.polls()[0]!.content.poll).toMatchObject({
       selectableCount: 0,
-      values: ["1. Nudge Ana", "2. Nudge Bo", "3. Nudge Cy", "4. None of these"],
+      values: ["1. nudge Ana", "2. nudge Bo", "3. nudge Cy", "4. none of these"],
     })
   })
 
   test("each tap's vote waits, and the newest answers the card once, after VOTE_SETTLE_MS with no newer vote", async () => {
     const h = await withCards([ticks()])
     // a poll has no Send: each tap sends the selection as it stands then
-    expect(await vote(h, ["1. Nudge Ana"])).toEqual([])
-    expect(await vote(h, ["1. Nudge Ana", "3. Nudge Cy"])).toEqual([])
+    expect(await vote(h, ["1. nudge Ana"])).toEqual([])
+    expect(await vote(h, ["1. nudge Ana", "3. nudge Cy"])).toEqual([])
     await h.pass()
     expect(h.answers).toEqual([])
     h.advance(VOTE_SETTLE_MS)
@@ -1260,7 +1379,7 @@ describe("a multiSelect ask on WhatsApp (PG-3177)", () => {
     await h.pass()
     expect(h.answers).toEqual([{ answer: { action: "approve", options: [0, 2] }, id: "id-7" }])
     expect(h.fake.sent.slice(before).flatMap((s) => s.content.text ?? [])).toContain(
-      "Answered #i7: Nudge Ana · Nudge Cy.",
+      "answered #i7: nudge Ana · nudge Cy.",
     )
     h.advance(VOTE_SETTLE_MS)
     await h.pass()
@@ -1269,8 +1388,8 @@ describe("a multiSelect ask on WhatsApp (PG-3177)", () => {
 
   test("a vote still settling when a typed reply answers the card answers nothing more and says nothing", async () => {
     const h = await withCards([ticks()])
-    await vote(h, ["1. Nudge Ana", "3. Nudge Cy"])
-    expect(await say(h, "1 2 #i7")).toEqual(["Answered #i7: Nudge Ana · Nudge Bo."])
+    await vote(h, ["1. nudge Ana", "3. nudge Cy"])
+    expect(await say(h, "1 2 #i7")).toEqual(["answered #i7: nudge Ana · nudge Bo."])
     h.advance(VOTE_SETTLE_MS)
     const before = h.fake.sent.length
     await h.pass()
@@ -1280,7 +1399,7 @@ describe("a multiSelect ask on WhatsApp (PG-3177)", () => {
 
   test("a vote taken back before it settles answers nothing", async () => {
     const h = await withCards([ticks()])
-    await vote(h, ["2. Nudge Bo"])
+    await vote(h, ["2. nudge Bo"])
     await vote(h, [])
     h.advance(VOTE_SETTLE_MS)
     await h.pass()
@@ -1290,9 +1409,9 @@ describe("a multiSelect ask on WhatsApp (PG-3177)", () => {
   test("a reply of several numbers counts as the same picks, and None of these beside a pick answers nothing", async () => {
     const h = await withCards([ticks()])
     expect(await say(h, "4 1 #i7")).toEqual([
-      "#i7 takes None of these on its own, so this answers nothing: reply with it alone, or with the rows you pick.",
+      "#i7 takes none of these on its own, so this answers nothing: reply with it alone, or with the rows you pick.",
     ])
-    expect(await say(h, "1 3 #i7")).toEqual(["Answered #i7: Nudge Ana · Nudge Cy."])
+    expect(await say(h, "1 3 #i7")).toEqual(["answered #i7: nudge Ana · nudge Cy."])
     expect(h.answers).toEqual([{ answer: { action: "approve", options: [0, 2] }, id: "id-7" }])
   })
 
@@ -1308,13 +1427,13 @@ describe("a multiSelect ask on WhatsApp (PG-3177)", () => {
 describe("an Inbox card as a poll (#2752)", () => {
   test("a card with choices goes as its text with no reply lines, then as a poll of its numbered choices, paced and counted as any send (PG-3319)", async () => {
     const h = await withCards([card(12)])
-    expect(h.texts()).toEqual(["*Card 12*\nMerge tonight?"])
+    expect(h.texts()).toEqual(["card 12\nmerge tonight?"])
     const [poll] = h.polls()
     expect(poll!.jid).toBe(jid(OWNER))
     expect(poll!.content.poll).toMatchObject({
-      name: "#i12 Card 12",
+      name: "#i12 card 12",
       selectableCount: 1,
-      values: ["1. Merge it", "2. Hold it"],
+      values: ["1. merge it", "2. hold it"],
     })
     expect(poll!.content.poll!.messageSecret).toHaveLength(32)
     expect(poll!.at - h.fake.sent[0]!.at).toBeGreaterThanOrEqual(SEND.gapMs)
@@ -1328,7 +1447,7 @@ describe("an Inbox card as a poll (#2752)", () => {
   test("an update goes with no poll, since it asks nothing, as one text keeping its line", async () => {
     const h = await withCards([card(12, { kind: "update" }, { type: undefined })])
     expect(h.polls()).toEqual([])
-    expect(h.texts()).toEqual(["*Card 12*\nMerge tonight?\n#i12 is an update: it asks nothing."])
+    expect(h.texts()).toEqual(["card 12\nmerge tonight?\n#i12 is an update: it asks nothing."])
   })
 
   test("a card of more rows than a poll holds goes as one text with every reply line, and no poll (PG-3319)", async () => {
@@ -1337,33 +1456,33 @@ describe("an Inbox card as a poll (#2752)", () => {
     expect(h.polls()).toEqual([])
     expect(h.texts()).toEqual([
       [
-        "*Card 12*",
-        "Merge tonight?",
-        ...options.map((o, i) => `Reply ${i + 1} #i12 to ${o.label}`),
-        "Reply 13 #i12 to None of these",
+        "card 12",
+        "merge tonight?",
+        ...options.map((o, i) => `reply ${i + 1} #i12 to ${o.label.toLowerCase()}`),
+        "reply 13 #i12 to none of these",
       ].join("\n"),
     ])
-    expect(await say(h, "13 #i12")).toEqual(["Answered #i12: None of these."])
+    expect(await say(h, "13 #i12")).toEqual(["answered #i12: none of these."])
   })
 
   test("a typed reply still answers a card whose text went with no reply lines (PG-3319)", async () => {
     const h = await withCards([card(12)])
-    expect(await say(h, "2 #i12")).toEqual(["Answered #i12: Hold it."])
+    expect(await say(h, "2 #i12")).toEqual(["answered #i12: hold it."])
     expect(h.answers).toEqual([{ answer: { action: "deny" }, id: "id-12" }])
   })
 
   test("the owner's vote answers the card once, through the Inbox's route, and reaches no session", async () => {
     const h = await withCards([card(12)])
-    expect(await vote(h, ["2. Hold it"])).toEqual(["Answered #i12: Hold it."])
+    expect(await vote(h, ["2. hold it"])).toEqual(["answered #i12: hold it."])
     expect(h.answers).toEqual([{ answer: { action: "deny" }, id: "id-12" }])
     expect(h.relayed.filter((line) => !line.includes("hello"))).toEqual([])
   })
 
   test("a changed vote follows the card's rule: the card is answered already, so it answers nothing and says so", async () => {
     const h = await withCards([card(12)])
-    await vote(h, ["1. Merge it"])
-    expect(await vote(h, ["2. Hold it"])).toEqual([
-      "#i12 was not answered: This item is already answered. Answer it in the Inbox.",
+    await vote(h, ["1. merge it"])
+    expect(await vote(h, ["2. hold it"])).toEqual([
+      "#i12 was not answered: this item is already answered. answer it in the Inbox.",
     ])
     expect(h.answers.map((a) => a.answer)).toEqual([{ action: "approve" }, { action: "deny" }])
     expect((h.open[0] as Card).status).toBe("approved")
@@ -1373,7 +1492,7 @@ describe("an Inbox card as a poll (#2752)", () => {
     const h = await withCards([card(12)])
     expect(await vote(h, [])).toEqual([])
     expect(h.logs).toContain("ops-wa: a vote on #i12's poll picks no row, so it answers nothing")
-    expect(await vote(h, ["1. Merge it"], { secret: new Uint8Array(32) })).toEqual([])
+    expect(await vote(h, ["1. merge it"], { secret: new Uint8Array(32) })).toEqual([])
     expect(h.answers).toEqual([])
     expect(h.logs).toContain("ops-wa: a vote on #i12's poll could not be read")
   })
@@ -1382,7 +1501,7 @@ describe("an Inbox card as a poll (#2752)", () => {
     const h = await withCards([card(12)], undefined, ALERT)
     h.fake.upsert([h.fake.message(jid(ALERT), "hi")])
     await h.settle()
-    expect(await vote(h, ["1. Merge it"], { from: ALERT })).toEqual([])
+    expect(await vote(h, ["1. merge it"], { from: ALERT })).toEqual([])
     expect(h.answers).toEqual([])
     expect(h.data.at(-1)).toContain("holds a poll vote")
   })
@@ -1400,8 +1519,8 @@ describe("an Inbox card as a poll (#2752)", () => {
     await h.pass()
     expect(h.logs).toContain("ops-wa: a card's poll: made-up poll failure")
     expect(h.fake.sent.flatMap((s) => s.content.text ?? [])).toEqual([
-      "*Card 12*\nMerge tonight?",
-      "Reply 1 #i12 to Merge it\nReply 2 #i12 to Hold it",
+      "card 12\nmerge tonight?",
+      "reply 1 #i12 to merge it\nreply 2 #i12 to hold it",
     ])
     expect(h.fake.sent.some((s) => s.content.poll)).toBe(false)
     h.fake.sock.sendMessage = real
@@ -1437,6 +1556,55 @@ const withPins = async (open: Card[], alert?: string) => {
 const idOf = (h: Awaited<ReturnType<typeof withPins>>, s: (typeof h.fake.sent)[number]) =>
   `m${h.fake.sent.indexOf(s) + 1}`
 
+describe("a quoted yes or no answers a two-row card (PG-3888)", () => {
+  // the owner's reply quoting one of ops-wa's messages by its id, as the phone sends one
+  const quoting = async (h: Awaited<ReturnType<typeof withCards>>, text: string, id: string) => {
+    const before = h.fake.sent.length
+    h.fake.upsert([
+      {
+        ...h.fake.message(jid(OWNER), ""),
+        message: {
+          extendedTextMessage: {
+            contextInfo: { quotedMessage: { conversation: "card 12" }, stanzaId: id },
+            text,
+          },
+        },
+      },
+    ])
+    await h.settle()
+    return h.fake.sent.slice(before).flatMap((s) => s.content.text ?? [])
+  }
+  const pollId = (h: Awaited<ReturnType<typeof withCards>>) =>
+    `m${h.fake.sent.indexOf(h.polls()[0]!) + 1}`
+
+  test("yes quoting the card's poll approves its go row, and says what it answered", async () => {
+    const h = await withCards([card(12)])
+    expect(await quoting(h, "Yes", pollId(h))).toEqual(["answered #i12: merge it."])
+    expect(h.answers).toEqual([{ answer: { action: "approve" }, id: "id-12" }])
+    expect(h.relayed.filter((line) => line.includes("reads: Yes"))).toEqual([])
+  })
+
+  test("no quoting the card's text denies it", async () => {
+    const h = await withPins([card(12)])
+    const text = idOf(
+      h,
+      h.fake.sent.find((s) => s.content.text === "card 12\nmerge tonight?")!,
+    )
+    expect(await quoting(h as never, "no.", text)).toEqual(["answered #i12: hold it."])
+    expect(h.answers).toEqual([{ answer: { action: "deny" }, id: "id-12" }])
+  })
+
+  test("a bare yes, a yes quoting a card of other rows, and other words quoting it reach the dispatcher", async () => {
+    const options = [{ label: "Tonight" }, { label: "Tomorrow" }]
+    const h = await withCards([card(12, {}, { approve: undefined, deny: undefined, options })])
+    expect(await say(h, "yes")).toEqual([])
+    expect(await quoting(h, "yes", pollId(h))).toEqual([])
+    expect(await quoting(h, "yes please, tonight", pollId(h))).toEqual([])
+    expect(h.answers).toEqual([])
+    expect(h.relayed.filter((line) => line.includes("reads: yes"))).toHaveLength(3)
+  })
+})
+
 describe("an open decision stays pinned (#2847)", () => {
   test("a decision's poll is pinned in the owner's chat for 7 days, a gap after it with no typing wait, and kept in pins.json at 600", async () => {
     const h = await withPins([card(12)])
@@ -1466,7 +1634,7 @@ describe("an open decision stays pinned (#2847)", () => {
 
   const routes: [string, (h: Awaited<ReturnType<typeof withPins>>) => Promise<unknown>][] = [
     ["a WhatsApp answer", (h) => say(h, "1 #i12")],
-    ["a WhatsApp vote", (h) => vote(h, ["2. Hold it"])],
+    ["a WhatsApp vote", (h) => vote(h, ["2. hold it"])],
     ["an Inbox answer", async (h) => void (h.open[0]!.status = "denied")],
     // a settle, an ack and a resolve each close the card, so it leaves the open list
     ["an Inbox settle, an ack or a resolve", async (h) => void h.open.splice(0, 1)],
@@ -1483,8 +1651,269 @@ describe("an open decision stays pinned (#2847)", () => {
         { pin: pinned, time: 604_800, type: 1 },
         { pin: pinned, type: 2 },
       ])
+      // the record stands a minute with no refusal, so one WhatsApp sends late is still seen
+      h.advance(MINUTE)
+      await h.pass()
       expect(await h.kept()).toEqual([])
     })
+
+  for (const [route, settle] of routes)
+    test(`${route} marks the card's own text with ✅ on the next pass, once, and sends no line (PG-3888)`, async () => {
+      const h = await withPins([card(12)])
+      const text = idOf(
+        h,
+        h.fake.sent.find((s) => s.content.text === "card 12\nmerge tonight?")!,
+      )
+      await settle(h)
+      await h.settle()
+      const before = h.fake.sent.length
+      await h.pass()
+      await h.pass()
+      const marks = h.fake.sent.slice(before).filter((s) => s.content.react)
+      expect(marks.map((s) => s.content)).toEqual([
+        { react: { key: { fromMe: true, id: text, remoteJid: jid(OWNER) }, text: "✅" } },
+      ])
+      expect(h.fake.sent.slice(before).flatMap((s) => s.content.text ?? [])).toEqual([])
+    })
+
+  // the newest message that carried a pin, the pin of the card or its unpin
+  const lastPin = (h: Awaited<ReturnType<typeof withPins>>) =>
+    h.fake.sent.findLast((s) => s.content.pin)!
+  // a refusal as WhatsApp's handleBadAck sends it: status ERROR with the error code, and nothing at all for an accepted pin or unpin; 463 is the reach-out restriction, which no try of is made again
+  const refuse = (h: Awaited<ReturnType<typeof withPins>>, id: string, code = "403") => {
+    h.fake.emit("messages.update", [
+      {
+        key: { fromMe: true, id, remoteJid: jid(OWNER) },
+        update: { messageStubParameters: [code], status: 0 },
+      },
+    ])
+  }
+
+  test("an unpin WhatsApp refuses is sent again on the next pass", async () => {
+    const h = await withPins([card(12)])
+    h.open.splice(0, 1)
+    await h.pass()
+    expect(lastPin(h).content.type).toBe(2)
+    refuse(h, idOf(h, lastPin(h)))
+    await h.settle()
+    h.advance(MINUTE)
+    await h.pass()
+    expect(h.pins().filter((p) => p.content.type === 2)).toHaveLength(2)
+  })
+
+  // Baileys merges an update that lands inside its buffer's window into our own message, so the refusal comes on the message and no update at all
+  test("a refusal that arrives on our own message is read, and its unpin sent again", async () => {
+    const h = await withPins([card(12)])
+    h.open.splice(0, 1)
+    await h.pass()
+    h.fake.upsert(
+      [
+        {
+          key: { fromMe: true, id: idOf(h, lastPin(h)), remoteJid: jid(OWNER) },
+          messageStubParameters: ["403"],
+          status: 0,
+        },
+      ],
+      "append",
+    )
+    await h.settle()
+    expect(h.logs).toContain("ops-wa: #i12 unpin refused, code 403")
+    h.advance(MINUTE)
+    await h.pass()
+    expect(h.pins().filter((p) => p.content.type === 2)).toHaveLength(2)
+  })
+
+  test("a third refusal ends the tries, one line to the log and no record left", async () => {
+    const h = await withPins([card(12)])
+    h.open.splice(0, 1)
+    await h.pass()
+    for (let n = 0; n < 3; n++) {
+      refuse(h, idOf(h, lastPin(h)))
+      await h.settle()
+      h.advance(MINUTE)
+      await h.pass()
+    }
+    expect(h.pins().filter((p) => p.content.type === 2)).toHaveLength(3)
+    expect(await h.kept()).toEqual([])
+    expect(h.logs).toContain("ops-wa: #i12 gave up on the unpin, code 403")
+  })
+
+  test("a 463 refusal of the unpin is sent no more", async () => {
+    const h = await withPins([card(12)])
+    h.open.splice(0, 1)
+    await h.pass()
+    refuse(h, idOf(h, lastPin(h)), "463")
+    await h.settle()
+    h.advance(HOUR)
+    await h.pass()
+    expect(h.pins().filter((p) => p.content.type === 2)).toHaveLength(1)
+    expect(await h.kept()).toEqual([])
+    expect(h.logs).toContain("ops-wa: #i12 gave up on the unpin, code 463")
+  })
+
+  test("a refusal on the pin drops the record, since nothing is pinned", async () => {
+    const h = await withPins([card(12)])
+    refuse(h, idOf(h, lastPin(h)))
+    await h.settle()
+    expect(await h.kept()).toEqual([])
+    expect(h.logs).toContain("ops-wa: #i12 pin refused, code 403")
+  })
+
+  test("a refusal with no id in a batch one of our own is in changes nothing", async () => {
+    const h = await withPins([card(12)])
+    // one batch carries both: a read of our own pin, and a refusal whose key holds no id
+    h.fake.emit("messages.update", [
+      {
+        key: { fromMe: true, id: idOf(h, lastPin(h)), remoteJid: jid(OWNER) },
+        update: { status: 3 },
+      },
+      {
+        key: { fromMe: true, remoteJid: jid(OWNER) },
+        update: { messageStubParameters: ["403"], status: 0 },
+      },
+    ])
+    await h.settle()
+    expect((await h.kept()).map((p) => p.ref)).toEqual([12])
+    expect(h.pinLines.filter((line) => line.includes("refused"))).toEqual([])
+  })
+
+  test("a refusal for a message no record names changes nothing", async () => {
+    const h = await withPins([card(12)])
+    // the card's own text, which no record names
+    refuse(h, "m1")
+    await h.settle()
+    expect((await h.kept()).map((p) => p.ref)).toEqual([12])
+    expect(h.logs.filter((line) => line.includes("refused"))).toEqual([])
+    h.advance(HOUR)
+    await h.pass()
+    expect(h.fake.sent).toHaveLength(3)
+  })
+
+  test("an update on the pin with no status changes nothing", async () => {
+    const h = await withPins([card(12)])
+    // the library sends updates with no status, so a bare one says neither a refusal nor a receipt
+    h.fake.emit("messages.update", [
+      {
+        key: { fromMe: true, id: idOf(h, lastPin(h)), remoteJid: jid(OWNER) },
+        update: {},
+      },
+    ])
+    await h.settle()
+    expect(h.pins()).toHaveLength(1)
+    expect(await h.kept()).toHaveLength(1)
+    expect(h.pinLines.filter((line) => line.includes("refused"))).toEqual([])
+  })
+
+  test("an update on the unpin with no status changes nothing, and the record stands a minute down", async () => {
+    const h = await withPins([card(12)])
+    h.open.splice(0, 1)
+    await h.pass()
+    h.fake.emit("messages.update", [
+      {
+        key: { fromMe: true, id: idOf(h, lastPin(h)), remoteJid: jid(OWNER) },
+        update: {},
+      },
+    ])
+    await h.settle()
+    expect(h.pinLines.filter((line) => line.includes("refused"))).toEqual([])
+    h.advance(MINUTE)
+    await h.pass()
+    expect(h.pins().filter((p) => p.content.type === 2)).toHaveLength(1)
+    expect(await h.kept()).toEqual([])
+  })
+
+  test("an unpin WhatsApp takes is gone a minute later, its delivery receipt saying the same", async () => {
+    const h = await withPins([card(12)])
+    h.open.splice(0, 1)
+    await h.pass()
+    h.fake.emit("messages.update", [
+      {
+        key: { fromMe: true, id: idOf(h, lastPin(h)), remoteJid: jid(OWNER) },
+        update: { status: 3 },
+      },
+    ])
+    await h.settle()
+    expect(h.logs).toContain("ops-wa: #i12 unpin delivered")
+    h.advance(MINUTE)
+    await h.pass()
+    expect(await h.kept()).toEqual([])
+    expect(h.pins().filter((p) => p.content.type === 2)).toHaveLength(1)
+    expect(h.pinLines).toContain("#i12 unpin stood a minute with no refusal")
+  })
+
+  test("a pin's record names the poll it pins and the message that carried it, and its unpin takes a try", async () => {
+    const h = await withPins([card(12)])
+    const poll = h.fake.sent.find((s) => s.content.poll)!
+    expect(await h.kept()).toMatchObject([
+      { id: idOf(h, poll), ref: 12, sent: idOf(h, lastPin(h)) },
+    ])
+    h.open.splice(0, 1)
+    await h.pass()
+    expect(await h.kept()).toMatchObject([{ ref: 12, off: { tries: 1 } }])
+  })
+
+  // what the file holds while the pass still runs, so a pass cut short after an unpin went out sends no second one
+  test("an unpin's record is on disk before the next one goes out", async () => {
+    const h = await withPins([card(12), card(13)])
+    h.open.splice(0, 2)
+    const real = h.fake.sock.sendMessage
+    const tries: (number | undefined)[][] = []
+    h.fake.sock.sendMessage = (to, content) => {
+      if (content.type === 2) {
+        const { pins } = JSON.parse(readFileSync(join(h.dir, "pins.json"), "utf8")) as {
+          pins: { off?: { tries: number } }[]
+        }
+        tries.push(pins.map((p) => p.off?.tries))
+      }
+      return real(to, content)
+    }
+    await h.pass()
+    expect(tries).toEqual([
+      [undefined, undefined],
+      [1, undefined],
+    ])
+  })
+
+  // what the file holds while the pass still runs, so a pin that went out is never sent a second time
+  test("a pin's record is on disk before the next one goes out", async () => {
+    const h = await withPins([card(12)])
+    h.open.push(card(13), card(14))
+    const real = h.fake.sock.sendMessage
+    const held: number[][] = []
+    h.fake.sock.sendMessage = (to, content) => {
+      if (content.type === 1) {
+        const { pins } = JSON.parse(readFileSync(join(h.dir, "pins.json"), "utf8")) as {
+          pins: { ref: number }[]
+        }
+        held.push(pins.map((p) => p.ref))
+      }
+      return real(to, content)
+    }
+    await h.pass()
+    expect(held).toEqual([[12], [12, 13]])
+  })
+
+  test("what each pin did goes to wa-pins.log, one line a time, naming no card's words", async () => {
+    const h = await withPins([card(12)])
+    h.open.splice(0, 1)
+    await h.pass()
+    refuse(h, idOf(h, lastPin(h)))
+    await h.settle()
+    expect(h.pinLines).toEqual(["#i12 pin sent", "#i12 unpin sent", "#i12 unpin refused, code 403"])
+  })
+
+  test("wa-pins.log takes each line with its time, appended, in the ops folder", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "ops-wa-"))
+    dirs.push(dir)
+    let at = START
+    const write = pinLogWriter(pinLogFile(dir), () => at)
+    await write("#i12 pin sent")
+    at += MINUTE
+    await write("#i12 unpin sent")
+    expect(await Bun.file(pinLogFile(dir)).text()).toBe(
+      "2026-11-11T03:00:00Z #i12 pin sent\n2026-11-11T03:01:00Z #i12 unpin sent\n",
+    )
+  })
 
   test("with WhatsApp mode off, a decision settled in the Inbox comes unpinned on the next pass, and nothing else goes", async () => {
     const h = await withPins([card(12), card(13)])
@@ -1495,6 +1924,8 @@ describe("an open decision stays pinned (#2847)", () => {
     h.open.push(card(14))
     await h.pass()
     expect(h.fake.sent.slice(sent).map((s) => s.content)).toEqual([{ pin: first, type: 2 }])
+    h.advance(MINUTE)
+    await h.pass()
     expect((await h.kept()).map((p) => p.ref)).toEqual([13])
     h.advance(HOUR)
     await h.pass()
@@ -1522,7 +1953,35 @@ describe("an open decision stays pinned (#2847)", () => {
       [polls[0], 2],
       [polls[3], 1],
     ])
+    h.advance(MINUTE)
+    await h.pass()
     expect((await h.kept()).map((p) => p.ref)).toEqual([2, 3, 4])
+  })
+
+  // the retry of a refused unpin the socket then drops leaves the record refused, and its pin still stands on WhatsApp, so it counts against the 3 and the next card takes it off first
+  test("a pin whose retry could not go out still counts, and is taken off before the next pin", async () => {
+    const h = await withPins([card(1), card(2), card(3), card(4)])
+    const off = h.fake.sent.find((s) => (s.content as { type?: number }).type === 2)!
+    const held = (off.content as { pin: OwnKey }).pin.id
+    refuse(h, idOf(h, off))
+    await h.settle()
+    const real = h.fake.sock.sendMessage
+    let dropped = false
+    h.fake.sock.sendMessage = async (to, content) => {
+      const pin = (content as { pin?: { id: string } }).pin
+      if (content.type === 2 && pin?.id === held && !dropped) {
+        dropped = true
+        throw new Error("the socket dropped")
+      }
+      return real(to, content)
+    }
+    h.open.push(card(5))
+    await h.pass()
+    h.fake.sock.sendMessage = real
+    expect(h.logs).toContain("ops-wa: #i1's unpin: the socket dropped")
+    expect(h.pins().filter((p) => p.content.type === 2 && p.content.pin.id === held)).toHaveLength(
+      2,
+    )
   })
 
   test("an update asks nothing and takes no pin", async () => {
@@ -1542,7 +2001,7 @@ describe("an open decision stays pinned (#2847)", () => {
       return real(to, content)
     }
     await h.pass()
-    const text = h.fake.sent.find((s) => s.content.text?.startsWith("*Card 12*"))!
+    const text = h.fake.sent.find((s) => s.content.text?.startsWith("card 12"))!
     const pin = h.fake.sent.find((s) => s.content.pin)!
     expect((pin.content.pin as { id: string }).id).toBe(`m${h.fake.sent.indexOf(text) + 1}`)
   })
@@ -1557,19 +2016,19 @@ describe("an open decision stays pinned (#2847)", () => {
     h.fake.sock.sendMessage = async (to, content) => {
       if (content.poll && content.poll.name.startsWith("#i12 "))
         throw new Error("made-up poll failure")
-      if (content.text?.startsWith("Reply 1 #i12")) throw new Error("made-up text failure")
+      if (content.text?.startsWith("reply 1 #i12")) throw new Error("made-up text failure")
       return real(to, content)
     }
     await h.pass()
     expect(h.logs).toContain("ops-wa: a card's poll: made-up poll failure")
     expect(h.logs).toContain("ops-wa: a card's reply lines: made-up text failure")
-    const text = h.fake.sent.find((s) => s.content.text === "*Card 12*\nMerge tonight?")!
+    const text = h.fake.sent.find((s) => s.content.text === "card 12\nmerge tonight?")!
     const pins = h.fake.sent.flatMap((s) =>
       s.content.pin ? [(s.content.pin as { id: string }).id] : [],
     )
     expect(pins).toContain(`m${h.fake.sent.indexOf(text) + 1}`)
-    expect(h.fake.sent.some((s) => s.content.text === "*Card 13*\nMerge tonight?")).toBe(true)
-    expect(h.fake.sent.some((s) => s.content.poll?.name === "#i13 Card 13")).toBe(true)
+    expect(h.fake.sent.some((s) => s.content.text === "card 13\nmerge tonight?")).toBe(true)
+    expect(h.fake.sent.some((s) => s.content.poll?.name === "#i13 card 13")).toBe(true)
   })
 
   test("the alert number's chat takes no pin", async () => {
@@ -2242,9 +2701,11 @@ const draftCard = (ref: number) =>
       type: "draft",
     },
   )
-const DRAFT_TEXT =
-  "*Card 20*\nShipped the fix, thanks for the wait.\nIt goes to #made-up-channel: https://example.com/thread/1.\nReply send to this message to post it as written, or reply to it with your own words to post those instead. #i20"
-// A reply that quotes the draft's message, as the owner's phone sends one.
+// A draft goes as two messages: a one-line intro, then its words alone, so one long-press copies them (PG-3888).
+const DRAFT_INTRO =
+  "#i20 card 20, a draft for #made-up-channel (https://example.com/thread/1): reply send to the next message to post it as written, or reply with your own words."
+const DRAFT_TEXT = "Shipped the fix, thanks for the wait."
+// A reply that quotes the draft's words, as the owner's phone sends one.
 const replyTo = async (
   h: Awaited<ReturnType<typeof withCards>>,
   text: string,
@@ -2268,28 +2729,34 @@ const replyTo = async (
 }
 
 describe("Inbox drafts on WhatsApp (#2873)", () => {
-  test("an open draft reaches the owner's chat once with its reply line, kept out of the waiting line and recorded at 0600", async () => {
+  test("an open draft reaches the owner's chat once as its intro, then its words alone, kept out of the waiting line and recorded at 0600 (PG-3888)", async () => {
     const h = await withCards([draftCard(20)])
-    expect(h.texts()).toEqual([DRAFT_TEXT])
+    expect(h.texts()).toEqual([DRAFT_INTRO, DRAFT_TEXT])
     await h.pass()
-    expect(h.texts()).toEqual([DRAFT_TEXT])
+    expect(h.texts()).toEqual([DRAFT_INTRO, DRAFT_TEXT])
     expect(statSync(join(h.dir, "drafts.json")).mode & 0o777).toBe(0o600)
   })
 
   test("a reply of send posts the draft as written through the Inbox's Send, and says so", async () => {
     const h = await withCards([draftCard(20)])
     const relayed = h.relayed.length
-    expect(await replyTo(h, "Send")).toEqual(["Sent #i20 as written."])
+    expect(await replyTo(h, "Send")).toEqual(["sent #i20 as written."])
     expect(h.answers).toEqual([{ answer: { action: "send", seen: POSTED }, id: "id-20" }])
     expect(h.relayed).toHaveLength(relayed)
   })
 
   test("a reply in the owner's own words posts those words in the draft's place", async () => {
     const h = await withCards([draftCard(20)])
-    expect(await replyTo(h, "  Fixed now, thanks!  ")).toEqual(["Sent #i20 with your words."])
+    expect(await replyTo(h, "  Fixed now, thanks!  ")).toEqual(["sent #i20 with your words."])
     expect(h.answers).toEqual([
       { answer: { action: "send", seen: POSTED, text: "Fixed now, thanks!" }, id: "id-20" },
     ])
+  })
+
+  test("a reply quoting the draft's intro answers it too (PG-3888)", async () => {
+    const h = await withCards([draftCard(20)])
+    const intro = `m${h.fake.sent.findIndex((s) => s.content.text === DRAFT_INTRO) + 1}`
+    expect(await replyTo(h, "send", OWNER, intro)).toEqual(["sent #i20 as written."])
   })
 
   test("a draft sent in the Inbox first makes a later reply say already sent, and posts nothing", async () => {
@@ -2305,7 +2772,7 @@ describe("Inbox drafts on WhatsApp (#2873)", () => {
     const h = await withCards([draftCard(20)])
     h.inbox.answer = async () => "the text holds a word the leak check refuses"
     expect(await replyTo(h, "send")).toEqual([
-      "#i20 was not sent: the text holds a word the leak check refuses. Send it in the Inbox.",
+      "#i20 was not sent: the text holds a word the leak check refuses. send it in the Inbox.",
     ])
     expect(h.open[0]!.status).toBe("open")
   })
@@ -2322,7 +2789,7 @@ describe("Inbox drafts on WhatsApp (#2873)", () => {
     await h.pass()
     const fresh = h.fake.sent.findIndex((s) => s.content.text?.includes("Shipped the fix tonight."))
     expect(fresh).toBeGreaterThan(-1)
-    expect(await replyTo(h, "send", OWNER, `m${fresh + 1}`)).toEqual(["Sent #i20 as written."])
+    expect(await replyTo(h, "send", OWNER, `m${fresh + 1}`)).toEqual(["sent #i20 as written."])
     expect(h.answers).toEqual([
       { answer: { action: "send", seen: "2026-11-11T02:30:00.000Z" }, id: "id-20" },
     ])
@@ -2344,7 +2811,7 @@ describe("Inbox drafts on WhatsApp (#2873)", () => {
     expect(h.fake.sent).toEqual([])
     await h.pass()
     await h.pass()
-    expect(h.fake.sent.flatMap((s) => s.content.text ?? [])).toEqual([DRAFT_TEXT])
+    expect(h.fake.sent.flatMap((s) => s.content.text ?? [])).toEqual([DRAFT_INTRO, DRAFT_TEXT])
     expect(h.logs.filter((line) => line.includes("#i21"))).toHaveLength(1)
   })
 
@@ -2366,9 +2833,11 @@ describe("Inbox drafts on WhatsApp (#2873)", () => {
     await h.pass()
     await h.pass()
     const texts = h.fake.sent.flatMap((s) => s.content.text ?? [])
-    expect(texts.map((t) => t.replace("*Card 20*\n", "")[0])).toEqual(["a", "b", "c"])
+    expect(texts).toHaveLength(4)
+    expect(texts[0]).toStartWith("#i20 card 20, a draft for")
+    expect(texts.slice(1).map((t) => t[0])).toEqual(["a", "b", "c"])
     const answer = await replyTo({ ...h, ...ib } as never, "send", OWNER, "m1")
-    expect(answer).toEqual(["Sent #i20 as written."])
+    expect(answer).toEqual(["sent #i20 as written."])
   })
 
   test("a draft with files posts nothing from WhatsApp", async () => {
@@ -2376,7 +2845,7 @@ describe("Inbox drafts on WhatsApp (#2873)", () => {
     draft.preview.attachments = [{ name: "made-up.png" }]
     const h = await withCards([draft])
     expect(await replyTo(h, "send")).toEqual([
-      "#i20 was not sent: it holds files, which go only from the Inbox. Send it in the Inbox.",
+      "#i20 was not sent: it holds files, which go only from the Inbox. send it in the Inbox.",
     ])
     expect(h.answers).toEqual([])
   })
@@ -2403,6 +2872,188 @@ describe("Inbox drafts on WhatsApp (#2873)", () => {
     await h.settle()
     expect(h.answers).toEqual([])
     expect(h.open[0]!.status).toBe("open")
+  })
+})
+
+// Baileys gives a message that waited on WhatsApp's side while ops-wa was not connected in an "append" batch, by its code and not yet by a real one.
+describe("a message the owner sends while ops-wa is not connected (#4293)", () => {
+  // one message from the owner before the gap, then what waited, handled a minute after it was sent
+  const gap = async (h: ReturnType<typeof harness> = harness()) => {
+    const before = h.fake.message(jid(OWNER), "before the gap")
+    h.fake.upsert([before])
+    await h.settle()
+    const old = h.fake.message(jid(OWNER), "an old one", { id: "old1" })
+    old.messageTimestamp -= 60
+    h.advance(MINUTE)
+    const waited = h.fake.message(jid(OWNER), "a made-up ask", { id: "late1" })
+    const sentAt = h.advance(0)
+    h.advance(MINUTE)
+    const relayed = h.relayed.length
+    const append = async (...messages: unknown[]) => {
+      h.fake.upsert(messages, "append")
+      await h.settle()
+      return h.relayed.slice(relayed)
+    }
+    return { append, before, h, old, sentAt, waited }
+  }
+
+  test("it reaches the dispatcher once, marked late with the time it was sent", async () => {
+    const { append, sentAt, waited } = await gap()
+    const lines = await append(waited)
+    expect(lines).toHaveLength(1)
+    expect(lines[0]).toStartWith(
+      `The owner's WhatsApp at ${new Date(sentAt).toISOString()}, id late1 reads: a made-up ask\n${LATE}\n`,
+    )
+    expect(lines[0]).toEndWith(REPLY)
+    expect(await append(waited)).toEqual(lines)
+  })
+
+  test("one handled live before, an old one, ops-wa's own, a stranger's, the alert number's and one with no time are not handed on, each leaving one log line but ops-wa's own", async () => {
+    const { append, before, h, old, waited } = await gap(harness(undefined, undefined, ALERT))
+    const from = (who: string) => ({ ...waited, key: { ...waited.key, remoteJid: jid(who) } })
+    expect(
+      await append(
+        before,
+        old,
+        { ...waited, key: { ...waited.key, fromMe: true } },
+        from(STRANGER),
+        from(ALERT),
+        { ...waited, messageTimestamp: undefined },
+      ),
+    ).toEqual([])
+    expect(h.data).toEqual([])
+    expect(await h.dropped()).toEqual([])
+    const stopped =
+      "ops-wa: a late message of the owner's was handled before or is old, so it stops here"
+    const other = "ops-wa: a late message from another chat than the owner's stops here"
+    expect(h.logs).toEqual([stopped, stopped, other, other, stopped])
+  })
+
+  test("with no record of the owner's messages none is handed on, and with no id kept yet only one sent after the owner's last", async () => {
+    const { append, h, old, waited } = await gap()
+    const path = join(h.dir, "owner.json")
+    const owner = await Bun.file(path).json()
+    rmSync(path)
+    expect(await append(old, waited)).toEqual([])
+    await Bun.write(path, JSON.stringify({ ...owner, handled: undefined }))
+    const lines = await append(old, waited)
+    expect(lines).toHaveLength(1)
+    expect(lines[0]).toContain("reads: a made-up ask")
+  })
+
+  test("on the first restart onto ids, one overtaken by a live message or by a later late one still arrives, and an older one does not", async () => {
+    for (const type of ["append", "notify"]) {
+      const { append, h, old, waited } = await gap()
+      const path = join(h.dir, "owner.json")
+      await Bun.write(
+        path,
+        JSON.stringify({ ...(await Bun.file(path).json()), handled: undefined }),
+      )
+      h.fake.upsert([h.fake.message(jid(OWNER), "a later one")], type)
+      await h.settle()
+      const lines = await append(old, waited)
+      expect(lines.map((line) => /reads: (.*)/.exec(line)![1])).toEqual([
+        "a later one",
+        "a made-up ask",
+      ])
+    }
+  })
+
+  test("two that waited both arrive, in order, and so does one an earlier live message overtook", async () => {
+    const { append, h, waited } = await gap()
+    const second = h.fake.message(jid(OWNER), "a second ask", { id: "late2" })
+    h.fake.upsert([h.fake.message(jid(OWNER), "a live one")])
+    await h.settle()
+    const lines = await append(waited, second)
+    expect(lines.map((line) => /reads: (.*)/.exec(line)![1])).toEqual([
+      "a live one",
+      "a made-up ask",
+      "a second ask",
+    ])
+  })
+
+  test("a placeholder with no words yet does not stop the message that follows it under the same id", async () => {
+    const { append, h, waited } = await gap()
+    expect(await append({ ...waited, message: undefined })).toEqual([])
+    expect(h.logs).toEqual([
+      "ops-wa: a late message of the owner's holds nothing ops-wa reads, so it stops here",
+    ])
+    expect(await append(waited)).toHaveLength(1)
+  })
+
+  test("the words that follow a late placeholder as a live message are marked late too", async () => {
+    const { append, h, waited } = await gap()
+    await append({ ...waited, message: undefined })
+    h.fake.upsert([waited])
+    await h.settle()
+    expect(h.relayed.at(-1)).toContain(LATE)
+  })
+
+  test("the alert number's words that follow its late placeholder as a live message still reach the dispatcher as data", async () => {
+    const { append, h } = await gap(harness(undefined, undefined, ALERT))
+    const guest = h.fake.message(jid(ALERT), "a guest's words")
+    await append({ ...guest, message: undefined })
+    h.fake.upsert([guest])
+    await h.settle()
+    expect(h.data).toHaveLength(1)
+  })
+
+  test("a reaction on a pending alert handles it, late or live, and the same one again late is not handed on", async () => {
+    for (const type of ["append", "notify"]) {
+      const { append, h, waited } = await gap()
+      await keepPending(h.dir, { at: START, body: "a made-up alert", due: START, ids: ["a1"] })
+      const reaction = {
+        ...waited,
+        message: { reactionMessage: { key: { id: "a1" }, text: "👍" } },
+      }
+      h.fake.upsert([reaction], type)
+      await h.settle()
+      expect(await pendingOf(h.dir)).toEqual([])
+      expect(await append(reaction)).toEqual([])
+    }
+  })
+
+  test("the owner's 24 hours count from when it was sent", async () => {
+    const { append, h, sentAt, waited } = await gap()
+    await append(waited)
+    const owner = await Bun.file(join(h.dir, "owner.json")).json()
+    expect(owner.ownerAt).toBe(sentAt)
+  })
+
+  test("it answers no card, by its row, a quoted yes or a vote, and no draft: each arrives as text and the card stays open", async () => {
+    const h = await withCards([card(12), draftCard(20)])
+    const poll = h.polls()[0]!
+    const pollId = `m${h.fake.sent.indexOf(poll) + 1}`
+    const draftId = `m${h.fake.sent.findIndex((s) => s.content.text === DRAFT_TEXT) + 1}`
+    const { append } = await gap(h)
+    const sent = h.fake.sent.length
+    const quoting = (stanzaId: string, text: string) => ({
+      ...h.fake.message(jid(OWNER), ""),
+      message: { extendedTextMessage: { contextInfo: { stanzaId }, text } },
+    })
+    const secret = poll.content.poll!.messageSecret
+    const lines = await append(
+      h.fake.message(jid(OWNER), "1 #i12"),
+      quoting(pollId, "yes"),
+      quoting(draftId, "send"),
+      {
+        ...h.fake.message(jid(OWNER), ""),
+        message: {
+          pollUpdateMessage: {
+            pollCreationMessageKey: { id: pollId },
+            vote: encryptVote(pollId, secret, jid(OWNER), ["1. merge it"]),
+          },
+        },
+      },
+    )
+    expect(lines.map((line) => line.split("\n")[0]!.replace(/^.*?, id [^ ]+ /, ""))).toEqual([
+      "reads: 1 #i12",
+      "reads: yes",
+      "reads: send",
+      "holds a poll vote, which ops-wa does not read late: say so to the owner.",
+    ])
+    expect(h.answers).toEqual([])
+    expect(h.fake.sent).toHaveLength(sent)
   })
 })
 
@@ -2677,7 +3328,7 @@ describe("quiet hours (#2887)", () => {
     const { sent } = (await Bun.file(join(h.dir, "drafts.json")).json()) as {
       sent: Record<string, { ref: number }>
     }
-    expect(Object.values(sent).map((d) => d.ref)).toEqual([20])
+    expect(Object.values(sent).map((d) => d.ref)).toEqual([20, 20])
   })
 
   test("a night of held statuses leaves the newest alone for the catch-up, and none counts as a send", async () => {
@@ -2860,14 +3511,76 @@ describe("the reminder before the owner's 24 hours close (#2905)", () => {
     expect(reminders(h)).toHaveLength(1)
   })
 
-  test("quiet hours that end after the window closes leave no line", async () => {
+  // the owner writes at 03:00 UTC, so a zone sets the owner's local hour: Etc/GMT+1 reads it as 2 am, Etc/GMT-4 as 7 am, Etc/GMT-7 as 10 am
+  const quiet = (zone: string, start = 0, end = 6) => ({ end, start, zone })
+
+  test("a window that ends inside quiet hours gets its line in the last minute before they start (#3874)", async () => {
     const h = await opened()
-    h.mode.quiet = { end: 6, start: 0, zone: "UTC" }
-    h.advance(22 * HOUR)
+    h.mode.quiet = quiet("Etc/GMT+1")
+    h.advance(21 * HOUR + 58 * 60_000)
     await h.pass()
+    expect(reminders(h)).toEqual([])
+    h.advance(60_000)
+    await h.pass()
+    expect(reminders(h)).toHaveLength(1)
     h.advance(3 * HOUR)
     await h.pass()
+    expect(reminders(h)).toHaveLength(1)
+  })
+
+  test("a message 50 seconds into its minute still gets its line from passes 30 seconds apart, the last minute read on the clock's own minutes (#3874)", async () => {
+    const h = harness()
+    h.mode.quiet = quiet("Etc/GMT+1")
+    h.advance(50_000)
+    h.fake.upsert([h.fake.message(jid(OWNER), "away for a while")])
+    await h.settle()
+    h.advance(21 * HOUR + 58 * 60_000 - 50_000)
+    for (let i = 0; i < 14; i++) {
+      h.advance(30_000)
+      await h.pass()
+    }
+    expect(reminders(h)).toHaveLength(1)
+  })
+
+  test("a message at 10 am still gets its line at 8 am the next day (#3874)", async () => {
+    const h = await opened()
+    h.mode.quiet = quiet("Etc/GMT-7")
+    h.advance(21 * HOUR + 59 * 60_000)
+    await h.pass()
+    expect(reminders(h)).toEqual([])
+    h.advance(60_000)
+    await h.pass()
+    expect(reminders(h)).toHaveLength(1)
+  })
+
+  test("a window that ends after quiet hours end gets its line after them (#3874)", async () => {
+    const h = await opened()
+    h.mode.quiet = quiet("Etc/GMT-4")
+    h.advance(22 * HOUR)
+    await h.pass()
+    expect(reminders(h)).toEqual([])
+    h.advance(HOUR)
+    await h.pass()
+    expect(reminders(h)).toHaveLength(1)
+  })
+
+  test("quiet hours that start under 18 hours after the owner's message and outlast the window leave no line (#3874)", async () => {
+    const h = await opened()
+    h.mode.quiet = quiet("UTC", 20, 6)
+    h.advance(17 * HOUR - 60_000)
+    await h.pass()
+    h.advance(10 * HOUR)
+    await h.pass()
     expect(h.fake.sent).toEqual([])
+  })
+
+  test("the line reads in the owner's casing", async () => {
+    const h = await opened()
+    h.advance(22 * HOUR)
+    await h.pass()
+    expect(reminders(h)[0]).toBe(
+      "this chat can reply only within 24 hours of your last message, and those 24 hours end soon. send any reply to keep updates coming.",
+    )
   })
 })
 

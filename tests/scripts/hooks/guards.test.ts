@@ -3,6 +3,7 @@ import { mkdtempSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
+import { GUARD_HOOKS } from "../../../packages/settings/src/guard-keys"
 import { check, type Guard, GUARDS } from "../../../scripts/hooks/guards"
 import { inspectAs, type Policy } from "../../../scripts/hooks/no-playground-leak"
 import { pastDeadline, withDeadline } from "../../../scripts/hooks/shell"
@@ -40,17 +41,19 @@ const BASH_GUARDS = [
   "no-raw-wa",
   "no-release-comment",
   "no-roster-write",
+  "no-sleep-poll",
   "no-stash",
   "no-unslotted-run",
 ]
 
-// A check module guards.ts runs that has no process of its own, so no main block: no-playground-leak's process runs no-prepare-write and no-protected-push on the MCP tools, no-raw-wa's runs no-roster-write on the file tools, and no-hidden-program and no-raw-vercel guard Bash alone.
+// A check module guards.ts runs that has no process of its own, so no main block: no-playground-leak's process runs no-prepare-write and no-protected-push on the MCP tools, no-raw-wa's runs no-roster-write on the file tools, and no-hidden-program, no-raw-vercel and no-sleep-poll guard Bash alone.
 const MODULES = new Set([
   "no-hidden-program",
   "no-prepare-write",
   "no-protected-push",
   "no-raw-vercel",
   "no-roster-write",
+  "no-sleep-poll",
 ])
 const MAIN_GUARDS = BASH_GUARDS.filter((name) => !MODULES.has(name))
 
@@ -114,6 +117,17 @@ describe("guards.ts runs every Bash guard", () => {
     )?.[1]
     expect({ imported, name }).toEqual({ imported: entry, name })
   })
+})
+
+// The names a rule or a skill waits for the owner's accept on (ownerAccepts in packages/settings/src/items.ts).
+test("GUARD_HOOKS holds each hook the factory's settings or guards.ts registers, no more and no fewer", async () => {
+  const settings = await Bun.file(join(ROOT, "scripts/factory-settings.json")).text()
+  const registered = new Set([
+    ...GUARDS.map((guard) => guard.name),
+    ...[...settings.matchAll(/scripts\/hooks\/(?:bundled\/)?([\w-]+)\.[jt]s/g)].map((m) => m[1]!),
+  ])
+  expect(registered.size).toBeGreaterThan(GUARDS.length)
+  expect([...GUARD_HOOKS] as string[]).toEqual([...registered].sort())
 })
 
 describe("check", () => {

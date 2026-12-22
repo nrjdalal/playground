@@ -86,7 +86,12 @@ import { extInitCheck, extVerb } from "../../../../../../packages/scripts/src/pl
 import type { Io } from "../../../../../../packages/scripts/src/playground/store"
 import { writeFiles } from "../../../../../../packages/settings/src/folder"
 import { GUARD_SETTING_KEYS } from "../../../../../../packages/settings/src/guard-keys"
-import { importLists, judgeItem, putItem } from "../../../../../../packages/settings/src/items"
+import {
+  importLists,
+  judgeItem,
+  putItem,
+  showItem,
+} from "../../../../../../packages/settings/src/items"
 import { GUARD_LISTS, loginPath, scopeDir } from "../../../../../../packages/settings/src/rendered"
 import {
   readSetting,
@@ -3516,6 +3521,33 @@ describe.skipIf(!dockerUp())("the inbox store", () => {
       title: `Pinned ${crypto.randomUUID()}`,
     })
 
+    for (const action of ["archive", "clear", "dismiss"] as const)
+      test(`a pinned ask refuses ${action}, and takes it once unpinned`, async () => {
+        const posted = await post(decision(PREVIEWS.ask))
+        await store.pinItem(db, posted.id, true, { by: "owner" })
+        expect(await store.answerItem(db, posted.id, { action }, { actor })).toEqual({
+          code: "CONFLICT",
+          message: "This item is pinned; unpin it first",
+          ok: false,
+        })
+        expect(await store.getItem(db, posted.id)).toMatchObject({ answer: null, status: "open" })
+        await store.pinItem(db, posted.id, false, { by: "owner" })
+        expect(await store.answerItem(db, posted.id, { action }, { actor })).toMatchObject({
+          ok: true,
+        })
+      })
+
+    test("a pinned update is left by Done, alone or in a batch, until it is unpinned", async () => {
+      const pinned = await post(progress("pinned"))
+      const loose = await post(progress("loose"))
+      await store.pinItem(db, pinned.id, true, { by: "session" })
+      expect(await store.dismissItems(db, [pinned.id])).toBe(0)
+      expect(await store.dismissItems(db, [pinned.id, loose.id])).toBe(1)
+      expect(await store.getItem(db, pinned.id)).toMatchObject({ answer: null, readAt: null })
+      await store.pinItem(db, pinned.id, false, { by: "owner" })
+      expect(await store.dismissItems(db, [pinned.id])).toBe(1)
+    })
+
     test("pins and unpins by id or tag, and neither reads as an edit", async () => {
       const posted = await post(decision(PREVIEWS.ask))
       const at = new Date("2026-12-08T10:00:00.000Z")
@@ -3585,8 +3617,8 @@ describe.skipIf(!dockerUp())("the inbox store", () => {
       const edited = await store.editItem(db, ask.id, decision(PREVIEWS.delete))
       expect(edited).toMatchObject({ item: { pinnedAt: expect.any(String) }, ok: true })
       const update = await post(progress("40%"))
-      await store.pinItem(db, update.id, true, { by: "owner" })
       expect(await store.dismissItems(db, [update.id])).toBe(1)
+      await store.pinItem(db, update.id, true, { by: "owner" })
       const reopened = await store.editItem(db, update.id, {
         ...progress("80%"),
         title: update.title,
@@ -3600,6 +3632,114 @@ describe.skipIf(!dockerUp())("the inbox store", () => {
       expect(listed.items.find((item) => item.id === update.id)?.pinnedAt).toEqual(
         expect.any(String),
       )
+    })
+  })
+
+  describe("a card's place within a tab (PG-2737)", () => {
+    const update = (title: string) =>
+      post({ from: "ops", kind: "update", preview: { outcome: "merged" }, title })
+    const move = async (id: string, order: string[]) => {
+      const moved = await store.moveItem(db, id, order)
+      if (!moved.ok) throw new Error(moved.message)
+      return moved.item
+    }
+    const read = async (id: string) => {
+      const item = await store.getItem(db, id)
+      if (!item) throw new Error(`no item ${id}`)
+      return item
+    }
+
+    test("a move between two ranked neighbours writes that one row's rank, between theirs, and reads as no edit", async () => {
+      const a = await update(`Merged: first in the tab ${crypto.randomUUID()}`)
+      const b = await update(`Merged: last in the tab ${crypto.randomUUID()}`)
+      const m = await update(`Merged: the card he drags ${crypto.randomUUID()}`)
+      await move(a.id, [a.id])
+      await move(b.id, [a.id, b.id])
+      const [low, high] = [await read(a.id), await read(b.id)]
+      const moved = await move(m.id, [a.id, m.id, b.id])
+      expect(moved.rank! > low.rank!).toBe(true)
+      expect(moved.rank! < high.rank!).toBe(true)
+      expect(moved).toMatchObject({ updatedAt: m.updatedAt, version: m.version })
+      expect(await read(a.id)).toMatchObject({ rank: low.rank, version: a.version })
+      expect(await read(b.id)).toMatchObject({ rank: high.rank, version: b.version })
+    })
+
+    test("a move names the card it moves, and the card must be there", async () => {
+      const card = await update(`Merged: a card moved alone ${crypto.randomUUID()}`)
+      expect(await store.moveItem(db, card.id, [crypto.randomUUID()])).toMatchObject({
+        code: "VALIDATION_ERROR",
+        ok: false,
+      })
+      const gone = crypto.randomUUID()
+      expect(await store.moveItem(db, gone, [gone])).toMatchObject({
+        code: "NOT_FOUND",
+        ok: false,
+      })
+    })
+
+    test("a place survives the poster's ask edit", async () => {
+      const title = `Merged: edited after his move ${crypto.randomUUID()}`
+      const card = await update(title)
+      const ranked = await move(card.id, [card.id])
+      const edited = await store.editItem(db, card.id, {
+        from: "ops",
+        kind: "update",
+        preview: { outcome: "merged", text: "now shipped" },
+        title,
+      })
+      if (!edited.ok) throw new Error(edited.message)
+      expect(edited.item.rank).toBe(ranked.rank)
+    })
+
+    test("the owner's Pin and Unpin each drop a card's place, so a new pin leads the pinned, and a session's pin keeps it", async () => {
+      const card = await update(`Merged: pinned after a move ${crypto.randomUUID()}`)
+      await move(card.id, [card.id])
+      expect(await store.pinItem(db, card.id, true, { by: "owner" })).toMatchObject({
+        item: { pinnedAt: expect.any(String), rank: null },
+        ok: true,
+      })
+      await move(card.id, [card.id])
+      expect(await store.pinItem(db, card.id, false, { by: "owner" })).toMatchObject({
+        item: { pinnedAt: null, rank: null },
+        ok: true,
+      })
+      const other = await update(`Merged: pinned by its poster ${crypto.randomUUID()}`)
+      const placed = await move(other.id, [other.id])
+      expect(await store.pinItem(db, other.id, true, { by: "session" })).toMatchObject({
+        item: { pinnedAt: expect.any(String), rank: placed.rank },
+        ok: true,
+      })
+    })
+
+    test("a card moved to another shelf drops its place", async () => {
+      const done = await update(`Merged: sent to Done ${crypto.randomUUID()}`)
+      await move(done.id, [done.id])
+      expect(await store.dismissItems(db, [done.id])).toBe(1)
+      expect(await read(done.id)).toMatchObject({ rank: null })
+
+      const later = await update(`Merged: put off until later ${crypto.randomUUID()}`)
+      await move(later.id, [later.id])
+      const scheduled = await store.scheduleItem(
+        db,
+        later.id,
+        new Date(Date.now() + 3_600_000).toISOString(),
+      )
+      if (!scheduled.ok) throw new Error(scheduled.message)
+      expect(scheduled.item.rank).toBeNull()
+      // to Done, so a later test's list a week on counts no card this one woke
+      expect(await store.dismissItems(db, [later.id])).toBe(1)
+    })
+
+    test("Plan and Move back off Planned each keep a card's pin and drop its place", async () => {
+      const card = await update(`Merged: planned, then moved back ${crypto.randomUUID()}`)
+      await store.pinItem(db, card.id, true, { by: "owner" })
+      for (const planned of [true, false]) {
+        const ranked = await move(card.id, [card.id])
+        const result = await store.planItem(db, card.id, planned)
+        if (!result.ok) throw new Error(result.message)
+        expect(result.item.pinnedAt).toBe(ranked.pinnedAt)
+        expect(result.item.rank).toBeNull()
+      }
     })
   })
 
@@ -6489,6 +6629,52 @@ describe.skipIf(!dockerUp())("the inbox store", () => {
         expect(answered.ok, action).toBe(true)
       }
       expect(calls).toEqual([])
+    })
+
+    test("its Approve accepts a script another session wrote and a third scored, whoever posted the card", async () => {
+      const data = mkdtempSync(join(tmpdir(), "inbox-accept-poster-"))
+      try {
+        const item = { key: "relay", kind: "script" as const, scope: "made-up-me" }
+        const who = (author: string) => ({
+          actor: "cli",
+          author,
+          inboxRef: null,
+          reason: "made up",
+        })
+        setSetting(
+          data,
+          { key: "clock.ownerZone", scope: item.scope, value: "Europe/Lisbon" },
+          who("owner"),
+        )
+        const files = { "cli.ts": "1" }
+        const put = putItem(
+          data,
+          item,
+          { attachments: [], body: null, files, value: null },
+          who("made-up-worker"),
+          false,
+        )
+        if (!put.ok) throw new Error(put.message)
+        const five = { kind: "score" as const, score: 5 }
+        expect(judgeItem(data, item, put.rev, five, who("made-up-reviewer"))).toMatchObject({
+          state: "proposed",
+        })
+        const card = decision({ ...item, rev: put.rev, type: "accept", why: "made up" })
+        const posted = await post({ ...card, from: "dispatcher" })
+        const accept = async ([, scope, kind, key, rev]: string[]) => {
+          expect({ key, kind, scope }).toEqual(item)
+          const judged = judgeItem(data, item, rev!, { kind: "accept" }, who("owner"))
+          return judged.ok
+            ? { code: 0, err: "", out: judged.state }
+            : { code: 1, err: judged.message, out: "" }
+        }
+        const deps = { accept, actor }
+        const answered = await store.answerItem(db, posted.id, { action: "approve" }, deps)
+        expect(answered.ok && answered.item.answer).toMatchObject({ accepted: { exitCode: 0 } })
+        expect(showItem(data, item)).toMatchObject({ content: { files }, state: "accepted" })
+      } finally {
+        rmSync(data, { force: true, recursive: true })
+      }
     })
 
     test("a proposal whose rev moved after the card was posted is refused by the store, and the list stops there (PG-1149)", async () => {

@@ -44,11 +44,34 @@ Its config names the machine: `{"host": "<name or address>", "port": 1355}`, wit
 That machine serves its names under the certificate authority your Mac already trusts, since its setup copies your Mac's portless folder there, so there is no trust step.
 Two Approves set the job up, in this order: a session posts the host as an Inbox guard decision, `{"config": {"host": ...}}`, then the switch, `{"enabled": true}`, and you click Approve on each.
 If your Mac does not trust the certificate that machine serves, `playground doctor` says so and the job posts no link.
+The other machine's Dashboard needs `PLAYGROUND_TUNNEL_HOST` set in its `.env` too: the job reads the Dashboard's health answer through the tunnel, and ends the tunnel, with no link, unless that answer says its tunnel protections are on.
+Set it to a name other than the Dashboard's own, such as `spark.playground.localhost`, since on that name the web app calls `http://api.<name>:14000`, the port `ops-mac-tunnel` opens, which nothing serves on your Mac.
+The Dashboard then signs you in by a one-time link alone: run `bun run tunnel:link` on the Dashboard's machine, and open `https://dashboard.playground.localhost:1355` on your Mac followed by the path it prints last.
 
 Once the tunnel is up and your Mac trusts the certificate the other machine serves, the job posts the link to your Inbox once: click the card's title and the Dashboard opens in a new tab.
 That Dashboard keeps a sign-in of its own, apart from your Mac's, since a stack on a port other than 443 names its sign-in cookie by its port.
 After a drop, the job starts ssh again within 2 seconds, waiting up to a minute between tries while it keeps failing.
 `playground doctor` shows a `tunnel` line while the job is on: ok with the link, or why it cannot connect, such as a key the other machine refused, a host key this Mac does not know yet, the port already taken on your Mac, or a certificate your Mac does not trust yet.
+
+## Bring the Dashboard to another machine
+
+The `ops-mac-tunnel` job works the other way round from `ops-tunnel`: it runs on the machine that runs the Dashboard and brings it to a second machine that holds no key into this one.
+It holds one `ssh -N -R` connection, so the other machine's `127.0.0.1:13000` reaches the live web app here and its `127.0.0.1:14000` reaches the live API, with nothing listening off loopback at either end.
+The other machine needs ssh turned on and a key from this one, and its ssh server keeps `GatewayPorts no`, the default.
+Nothing is installed on it, and the job runs no command there.
+Name it with `PLAYGROUND_TUNNEL_TARGET`, a `user@host` or an alias from this machine's ssh config (`mac` by default), in the Dashboard's `.env`, where the job's own environment wins.
+Move the two ports with `PLAYGROUND_TUNNEL_WEB_PORT` and `PLAYGROUND_TUNNEL_API_PORT` in the Dashboard's `.env` alone, since the Dashboard trusts the web port it reads there, and restart the Dashboard.
+Set `PLAYGROUND_TUNNEL_HOST` in the Dashboard's `.env` alone, the name the Dashboard serves under there, and restart the Dashboard: you then sign in by a one-time link alone ([Dashboard](/docs/dashboard)), and the job starts no ssh until it is set.
+Both tunnel jobs need that name set on the machine that runs the Dashboard.
+Once both forwards are up, open `http://<name>:13000` in the other machine's browser, with your own web port when you moved it: the Dashboard trusts that one address, name and port, and the web app there calls `http://api.<name>:14000` only when its address is that name exactly.
+Name it under `playground.localhost` (such as `spark.playground.localhost`), since a browser opens such a name on its own machine.
+It is off by default: turn it on with the `jobs.opsMacTunnel` setting, `{"enabled": true}` ([above](#turn-a-job-on)).
+On the other machine, `curl -s 127.0.0.1:14000/api/health` answers while the tunnel is up.
+The job reads which ports the live Dashboard is on from portless's route file and starts ssh again when they move.
+After a drop it starts ssh again after a wait of 2 seconds that doubles up to 30 seconds while it keeps failing, and goes back to 2 seconds once a link has held a minute.
+When the link goes silent instead, as when the other machine sleeps, ssh takes up to 45 seconds to notice before it ends.
+It also ends ssh when the Dashboard's `.env` loses the name, and starts none until the name is set again.
+The Dashboard's Scripts list shows it as Reverse tunnel: running while its line reads `up:` with both ports open there, and failing with a `down:` line that says why otherwise.
 
 ## Carry messages to another machine
 
@@ -135,15 +158,15 @@ Every other job is listed as kept, and stays in `jobs.json`.
 
 ## Bring your own scripts in
 
-A script your jobs run from a folder of its own (a runner, its helpers and the config it reads) becomes a `script` of your org once, at the switch:
+A script your jobs run from a folder of its own (a runner, its helpers and the config it reads) becomes a `script` of your org with one put:
 
 ```bash
-playground ext import-scripts <ops-folder> <job>... --org <org> [--dry-run]
+playground ext put <org> script <job> <folder> --reason "<why>"
 ```
 
-Each folder named becomes `<org>/scripts/<job>/` in your extensions: its top-level `.py`, `.sh` and `.json` files, but `state.json` and `watch.json`.
-The run prints everything it leaves in the folder by name, so a dry run shows what stays behind.
-A change to the script or its config is then a new revision, put with `playground ext put`, and the next pass installs it.
+The put takes every file in the folder, so give it a folder with the code and its config alone, no state or logs.
+It becomes `<org>/scripts/<job>/` in your extensions once you accept it ([Review](/docs/extensions#review)), and the next pass installs it.
+A change to the script or its config is a new revision, put and accepted the same way.
 
 ## An org's own job
 

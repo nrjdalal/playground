@@ -94,7 +94,7 @@ export const MARKER = ".safe-delete-scratch"
 
 export const LIMITS = { bytes: 2 * 1024 ** 3, files: 5000, perMinute: 3 }
 
-export const PURGE = { days: 7, minFree: 50e9 }
+export const PURGE = { days: 7, minFree: 50e9, padDays: 1 }
 
 // The cap's window, which a burst's recent moves read and a told mark outlives by at most: past it no try can meet the key again, since the key is a stamp that never recurs.
 const CAP_WINDOW_MS = 60_000
@@ -245,6 +245,10 @@ const whyHolds = (path: string, roots: Roots): string | null => {
 // The data folder's two session folders, scratch/<name>/ and scratchpad/<name>/, which every scratch rule below reads as one pair.
 const SCRATCH_DIRS = ["scratch", "scratchpad"] as const
 type ScratchDir = (typeof SCRATCH_DIRS)[number]
+
+// Whether path is a session's whole folder, directly in the data folder's scratchpad/.
+const isPad = (path: string, data: string): boolean =>
+  real(dirname(path)) === real(join(data, "scratchpad"))
 
 // The memory folder spawn.sh picks for each kind of session that runs with memory on (ADR 0022).
 const MEMORY_FOLDERS: Partial<Record<RosterKind, string>> = {
@@ -645,6 +649,17 @@ const ownTempOf = (own: string, session: string, tmp: string): boolean =>
   basename(own).startsWith(`playground-${session}.`) &&
   !!lstat(own)?.isDirectory()
 
+// True when the path or an ancestor of it sits directly in tmp and is the session's own real folder, so a path inside the temp folder (a venv harness) skips the file count as the folder itself does; own's parent is real, so a link leading out of the folder is judged where it really is.
+const inOwnTemp = (own: string, session: string, tmp: string): boolean => {
+  let cur = own
+  for (;;) {
+    if (ownTempOf(cur, session, tmp)) return true
+    const parent = dirname(cur)
+    if (parent === cur) return false
+    cur = parent
+  }
+}
+
 // Renames a path into <trash>/<UTC-ts>-<session>/<n>/ with a manifest line, after the protected list, worktreeRefusal for a worktree (which only the worktree option's holders move), the tripwire, the volume check and, for a worktree, the running clones read again, since the walk that counts its files takes seconds and a clone can start inside it; a worktree --discard lets go has its commits no remote holds bundled beside it in that batch first (bundleUnpushed).
 export function quarantine(
   path: string,
@@ -723,9 +738,9 @@ export function quarantine(
       `refused a ${recent.length + 1}th removal: ${opts.session} moved ${recent.length} paths in the last minute, the most one session may`,
       firstOfBurst(trash, opts.session, recent) ? "tripwire" : "refused",
     )
-  // The measure skips the tree's rebuildable folders, so the tripwire judges what the trash will hold and a refused rm keeps its tree whole; the strip runs on the moved tree, once every refusal is past. A carve-out's move keeps its tree whole, and an ended session's whole scratch or scratchpad folder, the session's own temp folder, a path inside the session's own scratchpad folder (a ship rehearsal's two clones), or a retired data folder skips the file count, keeping the byte cap; with gone, a gone session's entry directly in scratch/ skips both, since a bench run's copies pass 2 GB and nothing else clears them (issue 3142).
+  // The measure skips the tree's rebuildable folders, so the tripwire judges what the trash will hold and a refused rm keeps its tree whole; the strip runs on the moved tree, once every refusal is past. A carve-out's move keeps its tree whole, and an ended session's whole scratch or scratchpad folder, the session's own temp folder and a path inside it, a path inside the session's own scratchpad folder (a ship rehearsal's two clones), or a retired data folder skips the file count, keeping the byte cap; with gone, a gone session's entry directly in scratch/ skips both, since a bench run's copies pass 2 GB and nothing else clears them (issue 3142).
   const own = join(real(dirname(abs)), basename(abs))
-  const temp = ownTempOf(own, opts.session, io.tmp ?? "/tmp")
+  const temp = inOwnTemp(own, opts.session, io.tmp ?? "/tmp")
   const ownPad = join(real(join(data, "scratchpad")), opts.session)
   const whole = (ended && own === ended) || temp || (own !== ownPad && inside(own, ownPad))
   // an approved path moves whole, its size already checked against the card's
@@ -740,7 +755,7 @@ export function quarantine(
     limits: opts.worktree ? undefined : cap,
     skip: carve ? undefined : isRebuildable,
   })
-  // A session's own folder over the tripwire is a plain no, matched at its own place and never at a symlink's target, so every other path keeps the alert.
+  // A session's own folder, or a path inside it, over the tripwire is a plain no, matched at its own place and never at a symlink's target, so every other path keeps the alert.
   if (!opts.worktree && (files > cap.files || size > cap.bytes))
     return temp
       ? refused(
@@ -827,7 +842,7 @@ export function listTrash(trash: string): TrashEntry[] {
     .filter((entry) => existsSync(join(trash, entry.id)))
 }
 
-// Moves a trash item back to the path it came from, refusing a protected path (but for an item its carve-out let through, back into that carve-out's folder, and a --stray item back to its own place in the main checkout while its folder is real), one anything stands at, and one whose folder is gone.
+// Moves a trash item back to the path it came from, refusing a protected path (but for an item its carve-out let through, back into that carve-out's folder, and a --stray item back to its own place in the main checkout while its folder is real), one anything stands at but the empty real folder spawn.sh makes in scratchpad/ for a resumed session, and one whose folder is gone.
 export function restore(
   id: string,
   roots: Roots,
@@ -885,9 +900,15 @@ export function restore(
     entry.stray,
   )
   if (carve && "refused" in carve) return carve
-  if (lstat(entry.path)) return refused(`${entry.path} already exists; move it aside first`)
+  const stands = lstat(entry.path)
+  const emptyPad =
+    stands?.isDirectory() &&
+    isPad(entry.path, dataOf(roots)) &&
+    readdirSync(entry.path).length === 0
+  if (stands && !emptyPad) return refused(`${entry.path} already exists; move it aside first`)
   if (!existsSync(dirname(entry.path)))
     return refused(`${dirname(entry.path)}, the folder ${id} came from, is gone`)
+  // a rename replaces an empty folder and fails on one a file has since landed in
   renameSync(join(slot, items[0]!), entry.path)
   rmdirSync(slot)
   return { path: entry.path }
@@ -1502,13 +1523,14 @@ export function removeStale(
   return removed
 }
 
-// The one recursive delete of the trash: each batch over 7 days old, then the oldest while free space is under 50 GB; deleting the trash is cheap, so no load holds either, and a batch whose real path is not a folder directly in the trash root is skipped.
+// The one recursive delete of the trash: each batch over 7 days old, then the oldest while free space is under 50 GB, but a batch holding a session's scratchpad folder in its first day or with a time that does not read, which held names when space is still short; deleting the trash is cheap, so no load holds either, and a batch whose real path is not a folder directly in the trash root is skipped.
 // A batch the delete cannot finish, a file in it flagged immutable, stays for the next pass, and stuck names it with its error code on the first pass that meets it alone, by a mark in .purge-stuck that goes with the batch.
 export function purgeTrash(
   trash: string,
   io: { free: () => number; now: Date },
-): { removed: string[]; skipped: string[]; stuck: string[] } {
+): { held: string[]; removed: string[]; skipped: string[]; stuck: string[] } {
   const root = real(trash)
+  const held: string[] = []
   const removed: string[] = []
   const skipped: string[] = []
   const stuck: string[] = []
@@ -1538,7 +1560,15 @@ export function purgeTrash(
   for (const batch of batches(root))
     if (stampMs(BATCH.exec(batch)![1]!) < cutoff) remove(batch)
     else young.push(batch)
-  while (young.length && io.free() < PURGE.minFree) remove(young.shift()!)
+  const padCutoff = io.now.getTime() - PURGE.padDays * 86_400_000
+  for (const batch of young) {
+    if (io.free() >= PURGE.minFree) break
+    const pastDay = stampMs(BATCH.exec(batch)![1]!) < padCutoff
+    const pad = manifestOf(root, batch).some((entry) => isPad(entry.path, dirname(resolve(trash))))
+    if (!pastDay && pad) held.push(batch)
+    else remove(batch)
+  }
+  const short = held.length > 0 && io.free() < PURGE.minFree
   for (const mark of entriesOf(marks))
     if (!lstat(join(root, mark.name)))
       try {
@@ -1566,7 +1596,7 @@ export function purgeTrash(
       }
     }
   }
-  return { removed, skipped, stuck }
+  return { held: short ? held : [], removed, skipped, stuck }
 }
 
 // The wait between two item strips, so the strip's deletions never run back to back.

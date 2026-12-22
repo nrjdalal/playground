@@ -7,6 +7,7 @@ Sessions run in bypass-permissions mode, yet some commands still prompt (`rm`, a
 ## Spawn
 
 1. Pick the name: `bun run name <kind>` in the Playground checkout prints a new one, `<id>-<kind>`, a 6-letter id that no roster entry, ended ones included, no registry file and no backend pin holds, then the session's kind, as `k3m9px-worker` (a reused name would bring back an old session's history, a bloated context).
+   In a worktree with no `node_modules` yet (a fresh `--in` one before its `bun install`), run it from the main checkout as `bun run --cwd "$PLAYGROUND_REPO" name <kind>`, since the script imports `@packages/config/kinds` through `node_modules`.
    Every new session takes one, a checker with an id of its own: spawn.sh writes its worker into the roster's `worker` key, which nests it under that worker.
    spawn.sh takes lowercase words joined by hyphens that give the kind its mode names, as `<id>-<kind>` or an old `<kind>-<words>` (the Dashboard capitalises each word it can see, so `probe-anne-liaison`, never `probe-anneliaison`), and refuses a name that gives no kind or another (`k3m9px-reviewer` started as a worker).
    Give a worker its title with `--title "<title>"`: plain words of up to 40 characters saying what it does, which the sidebar shows in place of its first ask; spawn.sh refuses a worker without one.
@@ -32,6 +33,7 @@ Sessions run in bypass-permissions mode, yet some commands still prompt (`rm`, a
    Read [SPAWN.md](SPAWN.md) for the command of the mode you start (a worker, a runner, a checker's or probe's column, a manager) and for each flag you pass,
    and before you act on a refusal: it holds the capacity gate, the launch line with its model and effort, the resume, `--account`, `--backend glm`, `--backend local`, `--runtime herdr` with `spawn.sh restore`, `--check`, `--sandbox`, and the role and settings every launch carries.
    Before a building worker's start, its lead makes its worktree, `<main checkout>/.claude/worktrees/<branch>` on a new branch from `origin/canary`, gives it an `.env` by the `dev` skill's Start, a no-stack chore's included, and starts the worker with `--in` that worktree.
+   A worker's brief carries one `Class:` line, `opus`, `sonnet`, `haiku` or `local`, picked by brief-rush's model rule (`scripts/briefs/brief-rush.md`); spawn.sh sets the model and effort from it and refuses a brief without one.
    spawn.sh refuses a building worker whose folder is the main checkout, or any folder under its `.claude/worktrees/` with no `.env`, another repo's clone included, and its refusal prints the commands that make both;
    a worker on another repo's clone starts `--in` a Playground worktree beside the clone ([SPAWN.md](SPAWN.md#modes)), and a worker that only reads starts with `--reads-only` wherever it is.
    Done when the worktree is on its branch and holds an `.env`.
@@ -41,7 +43,7 @@ Sessions run in bypass-permissions mode, yet some commands still prompt (`rm`, a
    Done when spawn.sh has printed herdr's `herdr pane <id> workspace <id>` line for the session, or a refusal you have acted on by its gate's section in SPAWN.md.
 
 3. Brief it with `SendMessage` once `ListAgents` lists the name, writing the brief with writing-for-agents loaded (SKILL.md's **writing** rule).
-   The brief carries its name and role, who it reports to, the task (for a bundle, its items and its test area, the pages and files it touches, and each `.agents/dashboard/<topic>.md` its item touches, since AGENTS.md holds only their pointers and ALWAYS lines),
+   The brief carries its name and role, who it reports to, the task (for a bundle, its items and its test area, the pages and files it touches, and each `.agents/dashboard/<topic>.md` its item touches, since `.claude/rules/dashboard.md` holds only their pointers and ALWAYS lines; for a GLM or local-model worker it names that file too),
    the words the task came from quoted verbatim, the done criterion (the **gate** for a PR; a worker marks its PR ready at 5/5 through `bun run pr:ready <n>`, and the merge path marks a green draft ready itself), "load the playbook skill",
    an ETA with its first reply (**eta**) that counts the touched-green run (below) in each push's time: about 6 to 14 min for a code head and 3 to 7 min for a docs-only one (measured),
    for a GLM worker's brief that it paste the raw `date -u +%FT%TZ` output into every report, beside the ETA it computes from it, since brief-rush never reaches the GLM lane,
@@ -66,6 +68,7 @@ Sessions run in bypass-permissions mode, yet some commands still prompt (`rm`, a
    the lead's plan review checks that line before the worker builds,
    since two guard PRs that reserved a command for one role each took 6 rounds, 4 to 5 of their 12 spent on lists of refused spellings that the final allow list or launch check made moot.
    A worker starts its checkers in one step, once its PR's head is ready (its checks green at it): its reviewer always, and its tester (`bun run name tester`) with it when a tester's drive is due, since a reviewer started later left heads waiting over an hour; ops-sweep tells the worker's lead of a head ready 20 minutes with no review round and no live reviewer.
+   A re-test after a merge or a new head reuses the ended tester's clones under the same name, rolled onto the new head, a 0.6 s install measured, against the full install a fresh clone needs.
    Done when both are briefed, or the reviewer alone for a PR with no `web/next/` change.
    A worker's brief says that before a push it runs check-types through run-slot, marks its head green with `bun packages/scripts/src/touched-green.ts <its name>` (which runs the whole list `extensions/core/skills/code-review-loop/scripts/state.ts touched-tests <worktree> origin/canary HEAD` prints through run-slot, a docs-only head only the tests on it that can read a doc,
    `readsDocs` in `packages/scripts/src/touched-green.ts`), and leaves the full suite to GitHub Actions,
@@ -78,7 +81,7 @@ Sessions run in bypass-permissions mode, yet some commands still prompt (`rm`, a
    its own settings files, each a regular file named as safe-delete's `SESSION_SETTINGS` lists spawn.sh's per-session builds (`factory-settings-400k-memory-<name>.json` and the closed sandbox's `factory-settings-sandbox-closed-400k-<name>.json`, under any backend, `manager-` or sandbox tag and window),
    a note directly in its own memory folder but `MEMORY.md` (a regular file), an ended session's whole `scratchpad/<folder>/` or `scratch/<folder>/` and a retired data folder whole (safe-delete's `RETIRED` list, `ci` today) clear,
    through a plain `playground rm <path>`, and every other path there stays refused;
-   the ended folder, a retired data folder, a folder inside the caller's own `scratchpad/<name>/` (a ship rehearsal's two clones) and the caller's own temp folder (`/tmp/playground-<name>.*`) skip the 5,000-file tripwire and keep the 2 GB cap.
+   the ended folder, a retired data folder, a folder inside the caller's own `scratchpad/<name>/` (a ship rehearsal's two clones) and the caller's own temp folder (`/tmp/playground-<name>.*`) or a path inside it skip the 5,000-file tripwire and keep the 2 GB cap.
    A guarded org's clone goes where `scripts/briefs/new-reviewer.md` puts it, in the org's folder (code-review-loop says why).
    A worker's brief says that a PR holding a long-lived connection (a socket, a pub/sub subscriber, a retrying client) puts code-review-loop's lifecycle table in its Evidence before round 1, one row per path from connect to close.
    A worker's brief says that a PR loosening a guard puts code-review-loop's refusal table in its Evidence before round 1: a `canary | head` row for each row it adds to `tests/scripts/hooks/fixtures/refused-forms/` or names in a source file's `allowed` list, and the refused-forms test's pass count at canary and at the head for the rest.
@@ -131,7 +134,7 @@ Done when `ListAgents` shows the session busy on the brief and the roster shows 
 A reviewer's round sorts its findings into blocking, should-fix and nits; the worker's answer follows these rules, so a PR's rounds stay short and its nits land where they cost nothing.
 
 - A fix push carries only blocking and should-fix items, plus a merge of `canary` (below), and a body-only fix is a `gh pr edit` with no push, so a push always moves the head for a reason the reviewer named.
-  Tell your reviewer by `SendMessage` once a body-only fix lands, since its head waiter sees no body edit and it holds the verdict until you do (code-review-loop's last 5/5).
+  Answer a round you push nothing for, a body-only fix included, with one `SendMessage` asking your reviewer for a score at the same head, since its waiter wakes on a push or a close alone.
 - A fix push merges `canary` into the branch, and the touched tests (code-review-loop's **The touched tests**) run green on that merge before you ask for the next round, since every round opens with code-review-loop's merge check (its step 2), and a conflict or a test red only on the merge ends that round as one blocking finding with no full read.
   A test red beside the others and green alone gets one issue in place of a second rerun, as code-review-loop's step 2 gives a `BATCH-RED`, opened by you when you see it first, else linked to your reviewer's; on a work-org PR, you send it to your lead, who sends it up the chain (**tickets**), and the lone run's output is that run's own console output.
   On a branch whose diff touches a hook bundle's input, make that merge from a clean tree with `bun run hooks:merge-canary` (`packages/scripts/src/hooks-merge-canary.ts`), then check `git status` is clean before you ask for the round, since a plain merge can join a bundle by text into a broken build.
@@ -275,12 +278,12 @@ playground alerts-wait <your name>
 
 Its line leads with its queue's `[ops-<job>]` tag, as the relay's copy does.
 Run it with Bash `run_in_background`; when it exits it has printed one line: start it again at once, then act on the line, a stuck session's alert, a job's line such as a heads-up, or a late sweep's, whose line Ops answers by running its sweep or resuming the relay, and the dispatcher by resolving the stop, posting to the owner's Inbox only if it cannot.
-A waiter started after time down skips the alerts queued over 5 minutes before it began and names how many, since the relay sent each, a line copied from the other machine counted from its `relayedAt`, its arrival, so one sent while the link was down still prints;
+A waiter started after time down skips the alerts queued over 5 minutes before it began and names how many, since the relay sends each, a line copied from the other machine counted from its `relayedAt`, its arrival, so one sent while the link was down still prints;
 while none runs, each alert also goes to Ops to send on, which is fast only while Ops' own waiter runs, so each line to Ops names Ops' restart while it does not.
 A worker a probe on its own machine reports to keeps no waiter, and its probe's alert comes by the relay alone; a probe on the other machine reports by `playground send`, so its spawner keeps a waiter while it lives ([Message a session](#message-a-session)).
 Each waiter keeps its own cursor (`alerts-wait/<name>` in the outbox), so a printed line is not printed again and a line addressed to another session waits for that session's waiter; Ops' `cursor.json` stays the drain's.
 A manager's stop with no live waiter is refused once, naming its restart ([no-chat-question](../../../../scripts/hooks/README.md#no-chat-question)), and an owner WhatsApp line the dispatcher has not answered in a minute goes to Ops to send on when its waiter neither runs nor has handed it an alert since the line came.
-Done when the task is running; the relay sends the same line later, so drop that copy.
+Done when the task is running; the relay sends only the lines it did not print, so act on each one that reaches you.
 
 ## Wait on a signal
 
@@ -348,6 +351,7 @@ A finished worker, reviewer or tester ends automatically (`scripts/ops/optimizer
   Another repo's worktree goes through `git -C <repo> worktree remove <path>` with no force flag, then `git worktree prune` and `git branch -D`; the main checkout is never one.
   A checker's plain clone in `<main>/.claude/worktrees` goes whole through `playground rm --worktree`, never `--discard`, with no branch to delete.
   Then it moves the session's leftovers to the trash, each whole: its `~/.playground/scratch/<name>/` and `scratchpad/<name>/`, its own settings files, each named as safe-delete's `SESSION_SETTINGS` lists spawn.sh's per-session builds, and on Linux each temp folder spawn.sh made it (`/tmp/playground-<name>.*`), so a session spends no turn cleaning up after itself.
+  The lead's line gives each one's `playground rm --restore <id>`, which puts `scratchpad/<name>/` back over the empty folder a resume makes, for 7 days, or 1 at least on a disk under 50 GB free.
   Every move of an end, its worktrees' included, is charged to the ended session, so an end never spends its worker's minute under safe-delete's cap of 3 moves a minute (`removePath` in `packages/scripts/src/playground/rm.ts`).
   A move past the cap is carried to the next auto-end beat, which makes it before it ends anyone; a folder over the tripwire (5,000 files or 2 GB) stays whole, named in the lead's line, for the nightly clean (`scratch/<name>/`) or its lead's cleanup (`scratchpad/<name>/`, below).
   A temp folder skips the file count, since hook test data fills one past 5,000 files, and moves whole up to 2 GB; one past 2 GB stays in place with a plain refusal and no alert.
@@ -380,7 +384,7 @@ It closes the one pane spawn.sh opened for that name, found by the label it set,
 A session whose start stopped before its runtime pin closes the same way while its resume record stands and one pane carries its label, its pin written as herdr first.
 It refuses a session whose runtime pin reads another word or that has no resume record, a server that is down or a herdr that is not the pinned one, no pane or two panes carrying the label, and your own pane, quoting herdr's words when herdr refuses the close.
 Of two panes carrying the label, `spawn.sh close <name> <session-id>` closes the one whose claude runs that session, and leaves the roster row and its close time to the other.
-It sets the session's roster row to `ended` itself just before the pane closes, so a restore that finds the session gone leaves it down, and puts the old status back when herdr refuses the close;
+It sets the session's roster row to `ended` itself just before the pane closes, but leaves a parked row parked with its hold, so a restore that finds the session gone leaves it down, and puts the old status back when herdr refuses the close;
 it leaves the pins and the resume record in place, so `spawn.sh resume` can reopen the session, setting the row back to `starting`, as any new start of that name does;
 a reviewer or tester comes back with `--pr <the PR it serves now>`, which replaces the PRs its row lists ([SPAWN.md](SPAWN.md#modes), scripts/README.md's spawn.sh).
 

@@ -43,6 +43,7 @@ import { bootCheckPass } from "./boot-check"
 import { dashboardWatch } from "./dashboard-watch"
 import { extLock } from "./ext-lock"
 import { guardProbe } from "./guard-probe"
+import { hooksPath } from "./hooks-path"
 import { machineRecord } from "./machine-record"
 import { modelWatch } from "./model-watch"
 import { nightlyClean } from "./nightly-clean"
@@ -142,12 +143,15 @@ const rollGate = async (ctx: Context) => {
     await Bun.write(told, "")
 }
 
-// The four processes using the most CPU, each `<command> pid <pid>: <cpu>% CPU`, so a load line names what to look at.
+// The four processes using the most CPU, leaving out the scan's own ps and any under 5 s old, each `<command> pid <pid>: <cpu>% CPU`, so a load line names what to look at.
 const loadReport = async (ctx: Context): Promise<string[]> =>
-  lines((await ctx.run(["ps", "-A", "-o", "pcpu=,pid=,comm="])).out)
-    .map((line) => line.trim().match(/^([\d.]+)\s+(\d+)\s+(.+)$/))
-    .filter((m): m is RegExpMatchArray => m !== null)
-    .map(([, cpu, pid, command]) => ({ command: basename(command!), cpu: Number(cpu), pid }))
+  lines((await ctx.run(["ps", "-A", "-o", "etime=,pcpu=,pid=,comm="])).out)
+    .map((line) => line.trim().match(/^(\S+)\s+([\d.]+)\s+(\d+)\s+(.+)$/))
+    .filter(
+      (m): m is RegExpMatchArray =>
+        m !== null && !/^00:0[0-4]$/.test(m[1]!) && basename(m[4]!) !== "ps",
+    )
+    .map(([, , cpu, pid, command]) => ({ command: basename(command!), cpu: Number(cpu), pid }))
     .sort((a, b) => b.cpu - a.cpu)
     .slice(0, 4)
     .map(({ command, cpu, pid }) => `${command} pid ${pid}: ${Math.round(cpu)}% CPU`)
@@ -424,6 +428,7 @@ const tick = async (ctx: Context) => {
   await settleWeekAlerts(ctx)
   await staleSweeps(ctx)
   await shipDue(ctx)
+  await clockAheadRed(ctx)
 }
 
 // The account the switch watch reads, the one the factory moves off at a full week: usage.switchAccount in the data folder's policy, none while it is unset or the policy cannot be read.
@@ -724,7 +729,7 @@ const freeBytes = (dir: string): number => {
   return fs.bavail * fs.bsize
 }
 
-// The trash playground rm fills, beside ops in the data folder, emptied hourly: purgeTrash (@packages/safe-delete) takes each batch over 7 days old, then the oldest while its disk has under 50 GB free, deleting being cheap whatever the load, and stripTrash beside it removes each batch's node_modules folders and web/next/.next, oldest first and paced, which an install or a build rebuilds; one line in ops/log/trash-purge.log, naming once each batch it cannot remove.
+// The trash playground rm fills, beside ops in the data folder, emptied hourly: purgeTrash (@packages/safe-delete) takes each batch over 7 days old, then the oldest while its disk has under 50 GB free, a session's scratchpad kept for its first day, deleting being cheap whatever the load, and stripTrash beside it removes each batch's node_modules folders and web/next/.next, oldest first and paced, which an install or a build rebuilds; one line in ops/log/trash-purge.log, naming once each batch it cannot remove, and each scratchpad batch kept while the disk stays short.
 export const trashPurge =
   (
     trash?: string,
@@ -733,12 +738,12 @@ export const trashPurge =
   ) =>
   async (ctx: Context) => {
     const root = trash ?? join(dirname(ctx.ops), "trash")
-    const { removed, skipped, stuck } = purgeTrash(root, {
+    const { held, removed, skipped, stuck } = purgeTrash(root, {
       free: () => free(root),
       now: ctx.now,
     })
     const strip = await stripTrash(root, { sleep })
-    const line = `removed ${removed.length}${removed.length ? ` (${removed.join(", ")})` : ""}${skipped.length ? `, skipped ${skipped.join(", ")}` : ""}${stuck.length ? `, cannot remove ${stuck.join(", ")}` : ""}${strip.folders ? `, stripped ${strip.folders} folders (${strip.batches.join(", ")})` : ""}${strip.failed.length ? `, not finished (${strip.failed.join(", ")})` : ""}`
+    const line = `removed ${removed.length}${removed.length ? ` (${removed.join(", ")})` : ""}${skipped.length ? `, skipped ${skipped.join(", ")}` : ""}${stuck.length ? `, cannot remove ${stuck.join(", ")}` : ""}${held.length ? `, still under 50 GB free with first-day scratchpads kept (${held.join(", ")})` : ""}${strip.folders ? `, stripped ${strip.folders} folders (${strip.batches.join(", ")})` : ""}${strip.failed.length ? `, not finished (${strip.failed.join(", ")})` : ""}`
     await mkdir(join(ctx.ops, "log"), { recursive: true })
     await appendFile(join(ctx.ops, "log", "trash-purge.log"), `${isoSeconds(ctx.now)} ${line}\n`)
   }
@@ -844,7 +849,7 @@ const staleSweeps = async (ctx: Context) => {
     string,
     { dispatcher?: boolean; leadAt?: string; mtime: number }
   >
-  const held = await sweepHold(ctx)
+  const held = sweepHold(ctx)
   for (const kind of ["builder", "ops"] as const) {
     const lead = liveSeat(agents, kind)
     if (!lead) continue
@@ -876,6 +881,31 @@ const ghJson = async (ctx: Context, path: string): Promise<unknown> => {
   const read = await ctx.run(["gh", "api", path], GH_TIMEOUT_MS)
   if (read.code !== 0) throw new Error(`gh api ${path.split("?")[0]}: ${lines(read.out).at(-1)}`)
   return JSON.parse(read.out)
+}
+
+// The checkout's own GitHub repo, or undefined with no such origin and while the sign-in probe reads gh failed, when every repeated gh read skips gh, as LIFECYCLE.md's ops-tick list says.
+const readableRepo = async (ctx: Context) => {
+  const origin = await ctx.run(["git", "-C", ctx.repo, "remote", "get-url", "origin"])
+  const slug = /github\.com[:/]([^/]+\/[^/]+?)(?:\.git)?\s*$/.exec(origin.out)?.[1]
+  return ghDown(join(ctx.ops, "tick", "gh-auth.json"), ctx.now.getTime()) ? undefined : slug
+}
+
+// The newest finished clock-ahead run on canary, read by the one tick in an hour's first quarter, once it did not pass: one line to the builder a run, marked in tick/clock-ahead-red.json.
+const clockAheadRed = async (ctx: Context) => {
+  if (ctx.now.getMinutes() >= 15) return
+  const slug = await readableRepo(ctx)
+  if (!slug) return
+  const { workflow_runs: [newest] = [] } = (await ghJson(
+    ctx,
+    `repos/${slug}/actions/workflows/clock-ahead.yml/runs?branch=canary&status=completed&per_page=1`,
+  )) as { workflow_runs?: { conclusion: string; html_url: string; id: number }[] }
+  if (!newest || newest.conclusion === "success") return
+  const path = join(ctx.ops, "tick", "clock-ahead-red.json")
+  const told = (await readJson(path).catch(() => null)) as { run?: number } | null
+  if (told?.run === newest.id) return
+  const text = `the daily clock-ahead run on canary ended ${newest.conclusion}: ${newest.html_url}; its fix comes before other test work`
+  if (await ctx.send("builder", text, true))
+    await writeAtomic(path, JSON.stringify({ run: newest.id }))
 }
 
 // What makes the open ship PR due by the release rule, or undefined while it is not: its required checks green, no merge lock held, and release.merges user-facing merges or release.hours since the first merge after the last ship.
@@ -932,10 +962,8 @@ export const shipDue = async (ctx: Context, lockRoot = lockRootOf()) => {
   const path = join(ctx.ops, "tick", "ship-due.json")
   const before = JSON.stringify((await readJson(path).catch(() => null)) ?? null)
   let mark = JSON.parse(before) as ShipMark | null
-  const origin = await ctx.run(["git", "-C", ctx.repo, "remote", "get-url", "origin"])
-  const slug = /github\.com[:/]([^/]+\/[^/]+?)(?:\.git)?\s*$/.exec(origin.out)?.[1]
-  // while the sign-in probe reads gh failed, every repeated gh read skips gh, as LIFECYCLE.md's ops-tick list says
-  if (!slug || ghDown(join(ctx.ops, "tick", "gh-auth.json"), ctx.now.getTime())) return
+  const slug = await readableRepo(ctx)
+  if (!slug) return
   const open = (
     (await ghJson(ctx, `repos/${slug}/pulls?base=main&state=open&per_page=10`)) as {
       head: { ref: string; sha: string }
@@ -1113,16 +1141,21 @@ export const escalateMs = async (data: string): Promise<number> => {
   return ruleSettings.get(settings, "unstick.escalateMinutes") * 60_000
 }
 
-// The hold Ops sets when it slows or pauses its sweep on purpose, a usage squeeze or maintenance: ops/sweep-hold-until holds a future ISO time with its zone, and while one stands the watch keeps quiet and clears its state, so it judges unheld time only and a lift never alerts for the held window; a missing, empty, past or unreadable time leaves the watch on.
-const sweepHold = async (ctx: Context): Promise<boolean> => {
-  const held = (
-    await Bun.file(join(ctx.ops, "sweep-hold-until"))
-      .text()
-      .catch(() => "")
-  ).trim()
-  const at = held ? Date.parse(held) : Number.NaN
-  return !Number.isNaN(at) && at > ctx.now.getTime()
+// The hold-until time a file names: a future ISO time with its zone stands in the file, null when the file is missing, empty, past or unreadable, so its run goes on as with no file.
+const readHoldUntil = (file: string, now: Date): Date | null => {
+  let text: string
+  try {
+    text = readFileSync(file, "utf8")
+  } catch {
+    return null
+  }
+  const at = Date.parse(text.trim())
+  return !Number.isNaN(at) && at > now.getTime() ? new Date(at) : null
 }
+
+// The hold Ops sets when it slows or pauses its sweep on purpose, a usage squeeze or maintenance: ops/sweep-hold-until holds a future ISO time with its zone, and while one stands the watch keeps quiet and clears its state, so it judges unheld time only and a lift never alerts for the held window; a missing, empty, past or unreadable time leaves the watch on.
+const sweepHold = (ctx: Context): boolean =>
+  readHoldUntil(join(ctx.ops, "sweep-hold-until"), ctx.now) !== null
 
 // Ops itself is down when nothing reads its queue: its alerts-wait waiter holds no running pid and handed it no alert within the grace (waiterLive, the liveness the stuck alerts judge a manager by), since a roster status cannot tell a down pane from a live one, live managers reading starting for their whole run; that absence no other check reports, so the watch tells the dispatcher at once for it alone.
 const opsLive = async (ctx: Context): Promise<boolean> => {
@@ -1157,7 +1190,7 @@ const relayWatch = async (ctx: Context) => {
     await unlink(statePath)
     return
   }
-  if (await sweepHold(ctx)) {
+  if (sweepHold(ctx)) {
     if (state) await unlink(statePath)
     return
   }
@@ -1304,21 +1337,24 @@ export const ghAuth =
     await writeAtomic(path, JSON.stringify({ ...failing, ...posted }))
   }
 
-// boot-check: once per boot, never a wake, inside BOOT_MS (bootCheckPass in boot-check.ts): a merge lock taken before the boot let go, git fsck on the shared store, a gate-owned worktree's torn object repaired, and every other break one line to Ops' waiter queue and one Inbox alert; a check that never finished inside BOOT_MS is one line to Ops after it.
-export const bootCheck = (lockRoot?: string) => async (ctx: Context) => {
-  const boot = await readBootTime(ctx.run)
-  const roster = (await readJson(join(ctx.ops, "..", "roster.json")).catch(() => null)) as {
-    agents?: unknown
-  } | null
-  const ops = managerOf(roster?.agents, "ops")
-  await bootCheckPass(ctx, boot, ctx.now.getTime() - boot < BOOT_MS, {
-    alert: async (title, text) => {
-      await postAlert(ctx, title, text)
-    },
-    lockRoot: lockRoot ?? lockRootOf(),
-    tell: (text) => queueWaiterLine(ctx, ops, text),
-  })
-}
+// boot-check: once per boot, never a wake, inside BOOT_MS (bootCheckPass in boot-check.ts): a merge lock and each run-slot lane taken before the boot let go, git fsck on the shared store, a gate-owned worktree's torn object repaired, and every other break two runs show, with each worktree caught mid-commit, one line to Ops' waiter queue and one Inbox alert; a check that never finished inside BOOT_MS is one line to Ops after it.
+export const bootCheck =
+  (lockRoot?: string, wait = () => Bun.sleep(30_000)) =>
+  async (ctx: Context) => {
+    const boot = await readBootTime(ctx.run)
+    const roster = (await readJson(join(ctx.ops, "..", "roster.json")).catch(() => null)) as {
+      agents?: unknown
+    } | null
+    const ops = managerOf(roster?.agents, "ops")
+    await bootCheckPass(ctx, boot, ctx.now.getTime() - boot < BOOT_MS, {
+      alert: async (title, text) => {
+        await postAlert(ctx, title, text)
+      },
+      lockRoot: lockRoot ?? lockRootOf(),
+      tell: (text) => queueWaiterLine(ctx, ops, text),
+      wait,
+    })
+  }
 
 // Each beat at its old cron, with the target its output goes to.
 export const BEATS: Beat[] = [
@@ -1361,6 +1397,7 @@ export const BEATS: Beat[] = [
   },
   { cron: "*/10 * * * *", name: "guard-probe", run: guardProbe, to: "dispatcher" },
   { cron: "*/5 * * * *", name: "ext-lock", run: extLock(), to: "ops/log/ext-lock.log" },
+  { cron: "*/5 * * * *", name: "hooks-path", run: hooksPath, to: "ops" },
   {
     cron: "* * * * *",
     name: "focus-card",
@@ -1414,6 +1451,7 @@ const readLast = (path?: string): Map<string, string> => {
 // last holds each daily beat's last start as an ISO minute, read from path at the start and written there once a cycle that starts one, each write chained after the last on kept, so a daily beat whose minute passed while the job was down or the Mac slept runs once at the next tick; with no path it lives in memory alone.
 export type Runner = {
   failures: Map<string, string>
+  held: Map<string, string>
   kept: Promise<void>
   last: Map<string, string>
   log: (line: string) => void
@@ -1427,6 +1465,7 @@ export const runner = ({
   path,
 }: { log?: (line: string) => void; path?: string } = {}): Runner => ({
   failures: new Map(),
+  held: new Map(),
   kept: Promise.resolve(),
   last: readLast(path),
   log,
@@ -1471,18 +1510,37 @@ export const guard = (ctx: Context, failed: string[], unsent: Unsent[] = []): Co
   }
 }
 
-// Starts every beat due this minute, and each daily beat whose minute passed unseen (missedOf), each on its own so a slow one holds no other; a beat that throws or fails a send is kept by name until it next runs clean.
+// A beat's hold-until skip: <ops>/<beat name>-hold-until holds a future ISO time and while one stands the beat is skipped, not put off, marked as started and a daily beat's last start too, so a lift never runs it late; the sweep beat reads no such file, since ops/sweep-hold-until already holds the sweep watch's quiet. The skip logs one line per hold, and a new time in the file logs again, the last logged hold kept in held.
+const beatHold = (b: Beat, ctx: Context, state: Runner, minute: string): boolean => {
+  if (b.name === "sweep") return false
+  const file = join(ctx.ops, `${b.name}-hold-until`)
+  const until = readHoldUntil(file, ctx.now)
+  if (!until) return false
+  state.started.set(b.name, minute)
+  if (lastDue(b.cron, ctx.now)) state.last.set(b.name, isoMinute(ctx.now))
+  const iso = until.toISOString()
+  if (state.held.get(b.name) !== iso) {
+    state.held.set(b.name, iso)
+    state.log(`${b.name} held by ${file} until ${iso}; skipped`)
+  }
+  return true
+}
+
+// Starts every beat due this minute, and each daily beat whose minute passed unseen (missedOf), each on its own so a slow one holds no other; a beat whose hold-until file stands is skipped this minute, not put off; a beat that throws or fails a send is kept by name until it next runs clean.
 export function cycle(ctx: Context, state: Runner, beats: Beat[] = BEATS): Promise<void>[] {
   const minute = minuteOf(ctx.now)
+  let keeps = false
   const starting = beats.flatMap((b) => {
     const missed = missedOf(b, state, ctx.now)
     const due = cronMatches(b.cron, ctx.now) || missed
-    return due && state.started.get(b.name) !== minute && !state.running.has(b.name)
-      ? [{ b, missed }]
-      : []
+    if (!due || state.started.get(b.name) === minute || state.running.has(b.name)) return []
+    if (beatHold(b, ctx, state, minute)) {
+      if (lastDue(b.cron, ctx.now)) keeps = true
+      return []
+    }
+    return [{ b, missed }]
   })
   // every starting beat's minute is set before the one write, and each write waits for the last and reads last as it then stands, so a later write never loses to an earlier one
-  let keeps = false
   for (const { b } of starting) {
     state.started.set(b.name, minute)
     state.running.add(b.name)

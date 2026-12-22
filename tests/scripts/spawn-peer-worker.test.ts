@@ -19,7 +19,7 @@ import {
 // Every case runs spawn.sh twice over, here and as the peer, each starting fake processes and waiting on them.
 setDefaultTimeout(60_000)
 
-// A stand-in ssh ahead of spawn-fake's bin: it logs every call's words, keeps the brief copy's stdin, and runs a line naming the main checkout's spawn.sh in bash as the peer's shell would, the peer being this run's own home with this checkout's spawn.sh at the main checkout's path; FAKE_SSH_FAIL fails every call as an unreachable host does.
+// A stand-in ssh ahead of spawn-fake's bin: it logs every call's words, keeps the brief copy's stdin, and runs a line naming the main checkout's spawn.sh in bash as the peer's shell would, the peer being this run's own home with this checkout's spawn.sh at the main checkout's path; FAKE_SSH_FAIL fails every call as an unreachable host does. The swap reads its words from variables, since macOS's bash 3.2 finds no match for a quoted path, and the line would run the main checkout's spawn.sh in place of this one's.
 const sshBin = join(scratch, "ssh-bin")
 mkdirSync(sshBin, { recursive: true })
 writeFileSync(
@@ -29,7 +29,7 @@ printf '%s\\037' "$@" >> "$HOME/ssh.calls"; echo >> "$HOME/ssh.calls"
 [ -z "$FAKE_SSH_FAIL" ] || { echo "ssh: connect to host spark-bravo port 22: Connection refused" >&2; exit 255; }
 line=\${!#}
 case "$line" in
-  *"${TRUSTED[0]}/scripts/spawn.sh "*) exec bash -c "\${line//"${TRUSTED[0]}/scripts/spawn.sh"/"bash ${script}"}" ;;
+  *"${TRUSTED[0]}/scripts/spawn.sh "*) from="${TRUSTED[0]}/scripts/spawn.sh" to="bash ${script}"; exec bash -c "\${line//$from/$to}" ;;
 esac
 cat > "$HOME/ssh.stdin"
 `,
@@ -79,7 +79,7 @@ describe("a worker start with --ssh runs on the peer through the peer's own spaw
     expect(calls[0]?.slice(0, -1)).toEqual(opts(r.home))
     expect(calls[0]?.at(-1)).toContain('d="${PLAYGROUND_DATA_DIR:-$HOME/.playground}"')
     expect(calls[0]?.at(-1)).toContain('cat > "$d/b.md"')
-    expect(readFileSync(join(r.home, "ssh.stdin"), "utf8")).toBe(`${BRIEF_TEXT}\n`)
+    expect(readFileSync(join(r.home, "ssh.stdin"), "utf8")).toBe(`${BRIEF_TEXT}\nClass: opus\n`)
     // the start, by the peer's spawn.sh at the main checkout's path, with every word but --ssh and --key
     expect(calls[1]?.slice(0, -1)).toEqual(opts(r.home))
     const line = calls[1]?.at(-1) ?? ""
@@ -197,6 +197,56 @@ describe("a peer that refuses the start stops it here, naming the peer's words",
   })
 })
 
+describe("an exclusive cpu lease on the --ssh machine keeps a start off it (PG-4075)", () => {
+  const lease = (resource: string) => (home: string) => {
+    key(home)
+    mkdirSync(lw(home, "ops"), { recursive: true })
+    writeFileSync(
+      lw(home, "ops", "leases.json"),
+      JSON.stringify([
+        {
+          from: new Date(Date.now() - 60_000).toISOString(),
+          holder: "model-eval:a-model",
+          mode: "exclusive",
+          reason: "a model-eval run",
+          resource,
+          until: new Date(Date.now() + 3_600_000).toISOString(),
+        },
+      ]),
+    )
+  }
+
+  test("a held cpu refuses the start, naming the holder, until and machine, and no ssh call is made", async () => {
+    const r = await spawn(
+      ["worker", NAME, "b.md", ...ssh],
+      [],
+      farPath,
+      undefined,
+      undefined,
+      lease("cpu:spark-bravo"),
+    )
+    expect(r.code).not.toBe(0)
+    expect(r.err).toContain(
+      `spawn.sh refuses ${NAME}: model-eval:a-model holds spark-bravo's cpu until`,
+    )
+    expect(sshCalls(r.home)).toEqual([])
+    expect(machineRows(r)).toEqual([])
+  })
+
+  test("a night's gpu and model leases leave the start going", async () => {
+    const r = await spawn(
+      ["worker", NAME, "b.md", ...ssh],
+      [],
+      farPath,
+      undefined,
+      undefined,
+      lease("gpu:spark-bravo"),
+    )
+    expect(r.code).toBe(0)
+    expect(sshCalls(r.home).length).toBeGreaterThan(0)
+  })
+})
+
 describe("close and read of a peer worker go to the peer's spawn.sh, by the handle the start kept", () => {
   // the peer's pane under the worker's label, its record and pin, which the peer's spawn.sh wrote at the start, and this machine's handle
   const started = (home: string) => {
@@ -250,6 +300,32 @@ describe("close and read of a peer worker go to the peer's spawn.sh, by the hand
     expect(r.rosterLog).toEqual([`set ${NAME} status=ended`])
     expect(existsSync(peerHandle(r.home))).toBe(false)
   })
+
+  test.each([["with its pane"], ["whose pane the peer already closed"]])(
+    "a parked peer worker %s keeps its row parked",
+    async (pane) => {
+      const r = await spawn(
+        ["close", NAME],
+        [],
+        {
+          ...farPath,
+          ROSTER_JSON: JSON.stringify({
+            agents: [{ hold: "#12", kind: "worker", name: NAME, status: "parked", task: "t" }],
+          }),
+        },
+        undefined,
+        undefined,
+        (home) => {
+          started(home)
+          if (pane !== "with its pane")
+            writeFileSync(join(home, "herdr.panes"), JSON.stringify({ result: { panes: [] } }))
+        },
+      )
+      expect(r.code).toBe(0)
+      expect(existsSync(peerHandle(r.home))).toBe(false)
+      expect(r.rosterLog ?? []).toEqual([])
+    },
+  )
 
   test("a close ssh cannot carry is refused, and this machine's row stays as it is", async () => {
     const r = await spawn(

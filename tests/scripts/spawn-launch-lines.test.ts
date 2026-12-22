@@ -6,8 +6,8 @@ import { HARNESSES, pinText } from "../../packages/settings/src/harnesses"
 import { OLD } from "../session-names"
 import { launchOf, lw, root, scratch, spawn, typed, type Spawned } from "./spawn-fake"
 
-// Every case runs spawn.sh, which starts fake processes and waits on them; one took 19.9s on the loaded runner box, so each gets twice that.
-setDefaultTimeout(40_000)
+// Every case starts spawn.sh once, so its limit is the sum of what one start may take: spawn.sh's own timeouts, 120 s on herdr's screen, 13 s on vm_stat and 10 s on top, and 20 s for the rest, 19.9 s being one whole start on the loaded runner box.
+setDefaultTimeout(163_000)
 
 // The main checkout spawn.sh exports as PLAYGROUND_REPO, which a worktree's run names beside the worktree and a clone's run names as the clone.
 const main = dirname(
@@ -24,7 +24,12 @@ const launch = (r: Spawned, name: string) => {
     `launch:\n${launchOf(r)}`,
     `resume:\n${existsSync(resume) ? readFileSync(resume, "utf8") : "(none)\n"}`,
   ].join("\n")
+  const plugin = text.match(/ --plugin-dir (\S+)/)?.[1] ?? ""
   return text
+    .replaceAll(
+      `export PLAYGROUND_SKILLS=${plugin}/skills`,
+      "export PLAYGROUND_SKILLS={plugin}/skills",
+    )
     .replaceAll(r.home, "{home}")
     .replaceAll(scratch, "{scratch}")
     .replaceAll(root, "{checkout}")

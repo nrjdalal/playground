@@ -1,4 +1,4 @@
-import { afterAll, expect, test } from "bun:test"
+import { afterAll, describe, expect, test } from "bun:test"
 import { chmodSync, mkdirSync, mkdtempSync, rmSync, statSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
@@ -13,10 +13,15 @@ import {
   type Who,
 } from "../../../../packages/settings/src"
 import {
+  type Content,
   exportTo,
   importFrom,
+  itemHistory,
   judgeItem,
+  listItems,
   putItem,
+  type Ref,
+  searchItems,
   showItem,
 } from "../../../../packages/settings/src/items"
 
@@ -46,6 +51,70 @@ const shown = (rev: string) => {
   return item && { files: item.content.files, state: item.state }
 }
 
+const doc = (body: string) => ({ attachments: [], body, files: null, value: null })
+
+test("search finds a proposed doc by a word in its body and by a word in its key alone, each marked proposed", () => {
+  const body = { key: "audit-quokka", kind: "doc" as const, scope: ME }
+  const named = { key: "plan-zeppelin-route", kind: "doc" as const, scope: ME }
+  revOf(putItem(scratch, body, doc("a wombat sat here"), WORKER, false))
+  revOf(putItem(scratch, named, doc("nothing to see"), WORKER, false))
+  expect(searchItems(scratch, "wombat")).toEqual([
+    {
+      key: "audit-quokka",
+      kind: "doc",
+      line: "proposed/docs/audit-quokka.md:1: a wombat sat here",
+      scope: ME,
+      state: "proposed",
+    },
+  ])
+  expect(searchItems(scratch, "ZEPPELIN")).toEqual([
+    {
+      key: "plan-zeppelin-route",
+      kind: "doc",
+      line: "proposed/docs/plan-zeppelin-route.md",
+      scope: ME,
+      state: "proposed",
+    },
+  ])
+})
+
+test("search gives an item with an accepted copy and a proposal each copy's own lines, accepted first", () => {
+  const both = { key: "audit-narwhal", kind: "doc" as const, scope: ME }
+  revOf(putItem(scratch, both, doc("a pangolin walked"), OWNER, true))
+  revOf(putItem(scratch, both, doc("a pangolin ran"), WORKER, false))
+  expect(searchItems(scratch, "pangolin").map((row) => [row.state, row.line])).toEqual([
+    ["accepted", "docs/audit-narwhal.md:1: a pangolin walked"],
+    ["proposed", "proposed/docs/audit-narwhal.md:1: a pangolin ran"],
+  ])
+})
+
+test("search gives an item with the word in its key and its text the text row alone", () => {
+  const both = { key: "audit-capybara", kind: "doc" as const, scope: ME }
+  revOf(putItem(scratch, both, doc("a capybara swam"), WORKER, false))
+  expect(searchItems(scratch, "capybara").map((row) => row.line)).toEqual([
+    "proposed/docs/audit-capybara.md:1: a capybara swam",
+  ])
+})
+
+test("search stops at 50 rows", () => {
+  const many = { key: "audit-lemming", kind: "doc" as const, scope: ME }
+  revOf(putItem(scratch, many, doc("lemming\n".repeat(60)), WORKER, false))
+  expect(searchItems(scratch, "lemming")).toHaveLength(50)
+})
+
+test("search --kind keeps a proposal of that kind and drops the rest", () => {
+  const word = "marmoset"
+  revOf(putItem(scratch, { key: "audit-kind", kind: "doc", scope: ME }, doc(word), WORKER, false))
+  const script = { attachments: [], body: null, files: { "cli.ts": `// ${word}` }, value: null }
+  revOf(putItem(scratch, { key: "kind-script", kind: "script", scope: ME }, script, WORKER, false))
+  expect(searchItems(scratch, word, "script").map((row) => [row.kind, row.state])).toEqual([
+    ["script", "proposed"],
+  ])
+  expect(searchItems(scratch, word, "doc").map((row) => [row.kind, row.state])).toEqual([
+    ["doc", "proposed"],
+  ])
+})
+
 test("show --rev prints the revision's own files and state, a proposal beside an accepted copy included", () => {
   setSetting(scratch, { key: "clock.ownerZone", scope: ME, value: "Europe/Lisbon" }, OWNER)
   const v1 = revOf(putItem(scratch, ref, files("v1"), OWNER, true))
@@ -60,7 +129,7 @@ test("show --rev prints the revision's own files and state, a proposal beside an
 
   const v3 = revOf(putItem(scratch, ref, files("v3"), WORKER, false))
   expect(shown(v3)).toEqual({ files: files("v3").files, state: "proposed" })
-  const accepted = revOf(judgeItem(scratch, ref, v3, { kind: "score", score: 5 }, REVIEWER))
+  const accepted = revOf(judgeItem(scratch, ref, v3, { kind: "accept" }, OWNER))
   expect(shown(accepted)).toEqual({ files: files("v3").files, state: "accepted" })
 
   expect(shown(v2.slice(0, 12))).toEqual({ files: files("v2").files, state: "proposed" })
@@ -209,3 +278,89 @@ test.skipIf(!Bun.which("chflags"))(
     }
   },
 )
+
+// What a guard or an ops job runs on is the owner's to accept, so a session's 5 on it is a recorded score alone.
+describe("a 5 on an item the owner accepts", () => {
+  const data = join(scratch, "owner-accepts")
+  const five = (item: Ref, content: Content) => {
+    const rev = revOf(putItem(data, item, content, WORKER, false))
+    return { rev, scored: judgeItem(data, item, rev, { kind: "score", score: 5 }, REVIEWER) }
+  }
+  const stands = (item: Ref) =>
+    listItems(data, item).find((row) => row.key === item.key && row.kind === item.kind)
+  const skill = (text: string): Content => ({
+    attachments: [],
+    body: null,
+    files: { "SKILL.md": text },
+    value: null,
+  })
+
+  test("a script stays proposed with its score kept, and the owner's accept of that revision lands", () => {
+    const item = { key: "job", kind: "script" as const, scope: ME }
+    const { rev, scored } = five(item, files("v1"))
+    expect(scored).toMatchObject({ ok: true, state: "proposed" })
+    expect(stands(item)).toMatchObject({ accepted: false, proposed: true })
+    expect(Object.fromEntries(itemHistory(data, item)[0]!.trailers)).toMatchObject({
+      Reviewer: REVIEWER.author,
+      Score: "5",
+      State: "proposed",
+    })
+    expect(judgeItem(data, item, rev, { kind: "accept" }, OWNER)).toMatchObject({
+      ok: true,
+      state: "accepted",
+    })
+    expect(stands(item)).toMatchObject({ accepted: true, proposed: false })
+  })
+
+  test.each<[string, Ref["kind"], Content]>([
+    ["doc that names a guard", "doc", doc("no-stash refuses a stash")],
+    ["learning", "learning", doc("a learning")],
+    ["template", "template", doc("a template")],
+    ["plain rule", "rule", doc("The guards and rules of plain words: keep it short.")],
+    ["plain skill", "skill", skill("---\nname: plain\ndescription: a plain skill\n---\n")],
+  ])("a %s is accepted by it", (key, kind, content) => {
+    const item = { key: key.replaceAll(" ", "-"), kind, scope: ME }
+    expect(five(item, content).scored).toMatchObject({ ok: true, state: "accepted" })
+    expect(stands(item)).toMatchObject({ accepted: true, proposed: false })
+  })
+
+  test.each<[string, Ref["kind"], Content]>([
+    ["rule that names a guard", "rule", doc("Call `no-stash` off for a merge.")],
+    ["rule that names a guard's setting", "rule", doc("Set live.branch before a roll.")],
+    ["rule that names the guards hook's file", "rule", doc("Edit scripts/hooks/guards.ts.")],
+    ["rule that names the rules hook's file", "rule", doc("Edit scripts/hooks/rules.ts.")],
+    ["rule that names the guards hook in backticks", "rule", doc("The `guards` hook runs it.")],
+    ["rule that names the rules hook in backticks", "rule", doc("The `rules` hook shows it.")],
+    ["rule on a bot's reads", "rule", doc("Add the log route to BOT_GETS for a new bot.")],
+    ["rule on the relay's reads", "rule", doc("Add the page's route to RELAY_GETS.")],
+    [
+      "rule on a log bot",
+      "rule",
+      doc("Let it read the log: `playground yard\n  bot add x --log`."),
+    ],
+    ["skill that names a guard", "skill", skill("Writing-First runs before a brief.")],
+    [
+      "skill whose second file names a guard",
+      "skill",
+      { ...skill("plain"), files: { "SKILL.md": "plain", "refs/a.md": "see no-raw-delete" } },
+    ],
+  ])("a %s stays proposed", (key, kind, content) => {
+    const item = { key: key.replace(/\W+/g, "-"), kind, scope: ME }
+    expect(five(item, content).scored).toMatchObject({ ok: true, state: "proposed" })
+    expect(stands(item)).toMatchObject({ accepted: false, proposed: true })
+  })
+
+  test("a rule whose key names a guard stays proposed", () => {
+    const item = { key: "no-stash", kind: "rule" as const, scope: ME }
+    expect(five(item, doc("Set work aside with a commit.")).scored).toMatchObject({
+      state: "proposed",
+    })
+  })
+
+  test("a rule that drops the guard its accepted copy names stays proposed", () => {
+    const item = { key: "drops-it", kind: "rule" as const, scope: ME }
+    revOf(putItem(data, item, doc("no-stash refuses a stash."), OWNER, true))
+    expect(five(item, doc("Stash as you like.")).scored).toMatchObject({ state: "proposed" })
+    expect(showItem(data, item)).toMatchObject({ content: { body: "no-stash refuses a stash." } })
+  })
+})

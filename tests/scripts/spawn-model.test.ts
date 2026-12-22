@@ -1,16 +1,18 @@
 import { describe, expect, setDefaultTimeout, test } from "bun:test"
-import { readFileSync, readdirSync } from "node:fs"
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 
-import { launchAfterRm, placing, RAN_ID, root, spawn } from "./spawn-fake"
+import { restartArgv, resumeFlags } from "../../api/hono/src/lib/dashboard/restart"
+import { PRIORITY_MOVE, resumeCommand } from "../../packages/scripts/src/ops-session-resume/move"
+import { execLine, launchAfterRm, lw, placing, RAN_ID, root, scratch, spawn } from "./spawn-fake"
 
-// Every case runs spawn.sh, which starts fake processes and waits on them; one took 19.9s on the loaded runner box, so each gets twice that.
-setDefaultTimeout(40_000)
+// Every case starts spawn.sh once, so its limit is the sum of what one start may take: spawn.sh's own timeouts, 120 s on herdr's screen, 13 s on vm_stat and 10 s on top, and 20 s for the rest, 19.9 s being one whole start on the loaded runner box.
+setDefaultTimeout(163_000)
 
 describe("--model picks the Claude model a session runs on", () => {
   const command = launchAfterRm
   const MODELS =
-    "claude-opus-5-5, claude-fable-5-2, claude-fable-5-1, claude-sonnet-5-5 or claude-haiku-5-5"
+    "claude-opus-5-6, claude-opus-5-5, claude-fable-5-2, claude-fable-5-1, claude-sonnet-5-5 or claude-haiku-5-5"
   const claudePin = { name: "worker-brave-otter", backend: "claude" }
 
   test.each([
@@ -42,7 +44,7 @@ describe("--model picks the Claude model a session runs on", () => {
     {
       label: "no --model",
       args: ["worker", "worker-brave-otter", "b.md"],
-      model: "claude-opus-5-5",
+      model: "claude-opus-5-6",
     },
   ])("$label launches on $model", async ({ args, model }) => {
     const r = await spawn([...args], [])
@@ -135,7 +137,7 @@ describe("--model picks the Claude model a session runs on", () => {
   test("a resume takes --model afresh: on Opus without it", async () => {
     const plain = await spawn(["resume", "worker-brave-otter", root], [], {}, undefined, claudePin)
     expect(plain.code).toBe(0)
-    expect(command(plain)).toContain(" --model claude-opus-5-5 --effort high ")
+    expect(command(plain)).toContain(" --model claude-opus-5-6 --effort high ")
   })
 
   // A start on Sonnet leaves only the backend pin behind, so nothing carries the model to a resume.
@@ -172,11 +174,12 @@ describe("--model picks the Claude model a session runs on", () => {
     expect(placing(r)).toEqual([])
   })
 
-  test("the usage header names --model and its five ids", async () => {
+  test("the usage header names --model and its six ids", async () => {
     const r = await spawn([], [])
     expect(r.code).toBe(2)
     expect(r.err).toContain("--model <id>")
     expect(r.err).toContain("claude-opus-5-5")
+    expect(r.err).toContain("claude-opus-5-6")
     expect(r.err).toContain("claude-fable-5-2")
     expect(r.err).toContain("claude-fable-5-1")
     expect(r.err).toContain("claude-sonnet-5-5")
@@ -248,24 +251,24 @@ describe("--model picks the Claude model a session runs on", () => {
     expect(r.code).toBe(1)
     expect(placing(r)).toEqual([])
     expect(r.roster).toBeUndefined()
-    expect(r.err).toContain(`a ${role} runs on claude-opus-5-5, since its verdict gates a merge`)
+    expect(r.err).toContain(`a ${role} runs on claude-opus-5-6, since its verdict gates a merge`)
   })
 
   test.each([
     {
       label: "a reviewer column",
-      args: [...checkerColumn("reviewer", "reviewer-x"), "--model", "claude-opus-5-5"],
+      args: [...checkerColumn("reviewer", "reviewer-x"), "--model", "claude-opus-5-6"],
       pin: undefined,
     },
     {
       label: "a tester's resume",
-      args: ["resume", "tester-x", root, "--model", "claude-opus-5-5", "--pr", "1"],
+      args: ["resume", "tester-x", root, "--model", "claude-opus-5-6", "--pr", "1"],
       pin: { name: "tester-x", backend: "claude" },
     },
-  ])("$label takes --model claude-opus-5-5", async ({ args, pin }) => {
+  ])("$label takes --model claude-opus-5-6", async ({ args, pin }) => {
     const r = await spawn([...args], [], {}, undefined, pin)
     expect(r.code).toBe(0)
-    expect(command(r)).toContain(" --model claude-opus-5-5 --effort high ")
+    expect(command(r)).toContain(" --model claude-opus-5-6 --effort high ")
   })
 
   // The models are settings: a render set that sets them changes what spawn.sh takes and launches, with no edit to spawn.sh.
@@ -273,44 +276,50 @@ describe("--model picks the Claude model a session runs on", () => {
     SETTINGS_JSON: JSON.stringify(values),
   })
 
-  test("a model models.claude adds launches, and models.default names the one a start gives none", async () => {
-    const env = withModels({
-      "models.claude": ["claude-opus-5-5", "claude-opus-6"],
-      "models.default": "claude-opus-6",
-    })
-    const added = await spawn(
+  const added = withModels({
+    "models.claude": ["claude-opus-5-5", "claude-opus-6"],
+    "models.default": "claude-opus-6",
+  })
+  test("a model models.claude adds launches", async () => {
+    const r = await spawn(
       ["worker", "worker-brave-otter", "b.md", "--model", "claude-opus-6"],
       [],
-      env,
+      added,
     )
-    expect(added.code, added.err).toBe(0)
-    expect(command(added)).toContain(" --model claude-opus-6 --effort high ")
-    const plain = await spawn(["worker", "worker-brave-otter", "b.md"], [], env)
-    expect(command(plain)).toContain(" --model claude-opus-6 --effort high ")
-    const gone = await spawn(
-      ["worker", "worker-a", "b.md", "--model", "claude-sonnet-5-5"],
-      [],
-      env,
-    )
-    expect(gone.err).toContain(
-      "--model takes claude-opus-5-5 or claude-opus-6, not claude-sonnet-5-5",
-    )
+    expect(r.code, r.err).toBe(0)
+    expect(command(r)).toContain(" --model claude-opus-6 --effort high ")
   })
 
-  test("a checker runs on models.checker, with no --model and with it", async () => {
-    const env = withModels({
-      "models.checker": "claude-opus-6",
-      "models.claude": ["claude-opus-5-5", "claude-opus-6"],
-    })
-    const plain = await spawn(checkerColumn("reviewer", "reviewer-x"), [], env)
-    expect(plain.code, plain.err).toBe(0)
-    expect(command(plain)).toContain(" --model claude-opus-6 --effort high ")
-    const opus = await spawn(
+  test("models.default names the model a start that gives none runs on", async () => {
+    const r = await spawn(["worker", "worker-brave-otter", "b.md"], [], added)
+    expect(r.code, r.err).toBe(0)
+    expect(command(r)).toContain(" --model claude-opus-6 --effort high ")
+  })
+
+  test("a model models.claude leaves out is refused, naming the ones it takes", async () => {
+    const r = await spawn(["worker", "worker-a", "b.md", "--model", "claude-sonnet-5-5"], [], added)
+    expect(r.code).toBe(1)
+    expect(r.err).toContain("--model takes claude-opus-5-5 or claude-opus-6, not claude-sonnet-5-5")
+  })
+
+  const checkers = withModels({
+    "models.checker": "claude-opus-6",
+    "models.claude": ["claude-opus-5-5", "claude-opus-6"],
+  })
+  test("a checker given no --model runs on models.checker", async () => {
+    const r = await spawn(checkerColumn("reviewer", "reviewer-x"), [], checkers)
+    expect(r.code, r.err).toBe(0)
+    expect(command(r)).toContain(" --model claude-opus-6 --effort high ")
+  })
+
+  test("a checker given another --model is refused, naming models.checker", async () => {
+    const r = await spawn(
       [...checkerColumn("tester", "tester-x"), "--model", "claude-opus-5-5"],
       [],
-      env,
+      checkers,
     )
-    expect(opus.err).toContain("a tester runs on claude-opus-6, since its verdict gates a merge")
+    expect(r.code).toBe(1)
+    expect(r.err).toContain("a tester runs on claude-opus-6, since its verdict gates a merge")
   })
 
   test("models.glm is the model a GLM session runs on, its key under models.glmKeychainService", async () => {
@@ -324,5 +333,159 @@ describe("--model picks the Claude model a session runs on", () => {
     expect(command(r)).toContain("ANTHROPIC_DEFAULT_HAIKU_MODEL=glm-6-flash ")
     expect(command(r)).toContain('tk="$(security find-generic-password -s acme-glm -a zai -w)"')
     expect(r.security).toEqual(["find-generic-password -s acme-glm -a zai"])
+  })
+})
+
+// A session's resume record keeps the model it started on, so a settings change that takes that model out of models.claude leaves the record naming one a typed start is refused.
+describe("a resume whose record names a model models.claude no longer lists", () => {
+  const name = "worker-brave-otter"
+  const gone = "claude-opus-4-5"
+  const said = `spawn.sh: ${name} resumes on claude-opus-5-6, since models.claude no longer lists ${gone}, the model its resume record names`
+  const line = `exec /x/scripts/spawn.sh resume ${name} ${root} ${RAN_ID} --model ${gone} --effort low`
+  const record = `#!/bin/bash\n# server: playground\n${line}\n`
+  const recorded = (home: string) => {
+    for (const dir of ["backends", "resume"]) mkdirSync(lw(home, dir), { recursive: true })
+    writeFileSync(lw(home, "backends", name), "claude-code claude\n")
+    writeFileSync(lw(home, "resume", `${name}.sh`), record)
+    writeFileSync(lw(home, PRIORITY_MOVE), "{}\n")
+  }
+  const resumed = (args: string[]) => spawn(args, [], {}, undefined, undefined, recorded)
+
+  test("an account move's resume comes back on models.default, naming both, and its new record names no model", async () => {
+    const moved = resumeCommand(record, "spare@example.com", false)!.replaceAll("'", "").split(" ")
+    expect(moved).toContain(gone)
+    const r = await resumed(moved.slice(1))
+    expect(r.code, r.err).toBe(0)
+    expect(r.err.split("\n").filter((l) => l.includes(gone))).toEqual([said])
+    expect(launchAfterRm(r)).toContain(" --model claude-opus-5-6 --effort low ")
+    expect(execLine(r, name)).not.toContain("--model")
+  })
+
+  test("a restore brings it back the same way, naming both on its one line", async () => {
+    const r = await resumed(["restore"])
+    expect(r.out).toBe(`restored ${name}: ${said.replace("spawn.sh: ", "")}\n`)
+    expect(r.code).toBe(0)
+    expect(launchAfterRm(r)).toContain(" --model claude-opus-5-6 --effort low ")
+  })
+
+  test("Restart passes the record's model on, and its resume comes back the same way", async () => {
+    const data = mkdtempSync(join(scratch, "restart-"))
+    mkdirSync(join(data, "resume"))
+    writeFileSync(join(data, "resume", `${name}.sh`), record)
+    const flags = resumeFlags(name, { data })
+    expect(flags).toEqual({ effort: "low", model: gone })
+    const [, resume] = restartArgv("/p", { cwd: root, name, sessionId: RAN_ID, ...flags })
+    const r = await resumed(resume!.slice(1))
+    expect(r.code, r.err).toBe(0)
+    expect(r.err).toContain(said)
+    expect(launchAfterRm(r)).toContain(" --model claude-opus-5-6 --effort low ")
+  })
+
+  test("a typed resume on an unlisted model its record does not name is refused", async () => {
+    const r = await resumed(["resume", name, root, RAN_ID, "--model", "claude-opus-4"])
+    expect(r.code).toBe(1)
+    expect(placing(r)).toEqual([])
+    expect(r.err).toContain("not claude-opus-4\n")
+  })
+
+  test("a typed start under the record's name is refused too", async () => {
+    const r = await resumed(["worker", name, "b.md", "--model", gone])
+    expect(r.code).toBe(1)
+    expect(placing(r)).toEqual([])
+    expect(r.err).toContain(`not ${gone}\n`)
+  })
+})
+
+describe("a worker brief's Class: line picks its model and effort", () => {
+  const start = ["worker", "worker-brave-otter", "b.md"]
+  const record = (home: string) =>
+    readFileSync(join(home, ".playground", "resume", "worker-brave-otter.sh"), "utf8")
+
+  test.each([
+    { line: "Class: opus", model: "claude-opus-5-6", effort: "high" },
+    { line: "Class: sonnet", model: "claude-sonnet-5-5", effort: "medium" },
+    { line: "Class: haiku", model: "claude-haiku-5-5", effort: "medium" },
+    { line: "Class: sonnet high", model: "claude-sonnet-5-5", effort: "high" },
+    { line: "Class: local", model: "local", effort: "high" },
+  ])("$line launches on $model at $effort", async ({ line, model, effort }) => {
+    const r = await spawn([...start], [], { BRIEF_CLASS: line })
+    expect(r.code).toBe(0)
+    expect(launchAfterRm(r)).toContain(` --model ${model} --effort ${effort} `)
+    expect(launchAfterRm(r).includes("ANTHROPIC_BASE_URL")).toBe(model === "local")
+  })
+
+  test.each([
+    { args: ["--model", "claude-opus-5-5"], launches: "claude-opus-5-5 --effort medium" },
+    { args: ["--effort", "low"], launches: "claude-sonnet-5-5 --effort low" },
+  ])("$args wins over Class: sonnet", async ({ args, launches }) => {
+    const r = await spawn([...start, ...args], [], { BRIEF_CLASS: "Class: sonnet" })
+    expect(r.code).toBe(0)
+    expect(launchAfterRm(r)).toContain(` --model ${launches} `)
+  })
+
+  test.each([
+    { args: ["--model", "claude-haiku-5-5"], launches: "claude-haiku-5-5" },
+    { args: ["--backend", "claude"], launches: "claude-opus-5-6" },
+  ])("$args wins over Class: local", async ({ args, launches }) => {
+    const r = await spawn([...start, ...args], [], { BRIEF_CLASS: "Class: local" })
+    expect(r.code).toBe(0)
+    expect(launchAfterRm(r)).toContain(` --model ${launches} --effort high `)
+    expect(launchAfterRm(r)).not.toContain("ANTHROPIC_BASE_URL")
+  })
+
+  test("--backend glm keeps GLM's high effort under Class: sonnet", async () => {
+    const r = await spawn([...start, "--backend", "glm"], [], { BRIEF_CLASS: "Class: sonnet" })
+    expect(r.code).toBe(0)
+    expect(launchAfterRm(r)).toContain(" --effort high ")
+  })
+
+  test("the resume record keeps the class's model and effort, so a restore runs on them", async () => {
+    const r = await spawn([...start], [], { BRIEF_CLASS: "Class: sonnet" })
+    expect(record(r.home)).toContain("--model claude-sonnet-5-5 --effort medium")
+  })
+
+  test("Class: sonnet takes the claude-sonnet model models.claude lists, not an id typed into spawn.sh", async () => {
+    const env = {
+      BRIEF_CLASS: "Class: sonnet",
+      SETTINGS_JSON: JSON.stringify({ "models.claude": ["claude-opus-5-5", "claude-sonnet-6"] }),
+    }
+    const r = await spawn([...start], [], env)
+    expect(r.code, r.err).toBe(0)
+    expect(launchAfterRm(r)).toContain(" --model claude-sonnet-6 --effort medium ")
+  })
+
+  test("Class: haiku with no claude-haiku model in models.claude is refused, naming the class and the setting", async () => {
+    const env = {
+      BRIEF_CLASS: "Class: haiku",
+      SETTINGS_JSON: JSON.stringify({ "models.claude": ["claude-opus-5-5", "claude-sonnet-5-5"] }),
+    }
+    const r = await spawn([...start], [], env)
+    expect(r.code).toBe(1)
+    expect(placing(r)).toEqual([])
+    expect(r.err).toContain("Class: haiku, and models.claude lists no claude-haiku model")
+  })
+
+  test.each([
+    { label: "no Class: line", line: "" },
+    { label: "an effort word after local", line: "Class: local medium" },
+    { label: "prose that starts Class:", line: "Class: a curl write to GitHub" },
+    { label: "an unknown class", line: "Class: fable" },
+    { label: "two Class: lines", line: "Class: sonnet\nClass: opus" },
+  ])("a brief with $label is refused before herdr runs", async ({ line }) => {
+    const r = await spawn([...start], [], { BRIEF_CLASS: line })
+    expect(r.code).toBe(1)
+    expect(placing(r)).toEqual([])
+    expect(r.roster).toBeUndefined()
+    expect(r.err).toContain("needs one Class: line: opus, sonnet, haiku or local")
+  })
+
+  test("a reviewer's start reads no Class: line", async () => {
+    const r = await spawn(
+      ["column", "reviewer", "reviewer-x", "worker-x", "w1:p2", "r.md", "--pr", "1"],
+      [],
+      { BRIEF_CLASS: "Class: haiku" },
+    )
+    expect(r.code).toBe(0)
+    expect(launchAfterRm(r)).toContain(" --model claude-opus-5-6 --effort high ")
   })
 })

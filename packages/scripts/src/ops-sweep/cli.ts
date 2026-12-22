@@ -17,10 +17,11 @@ const ops = join(data, "ops")
 loadSessionNames()
 const main = mainCheckout()
 
-// stdout and stderr apart, in the folder and env given; one past its time is killed by its own handle, one that cannot start reads as exit 127, and gh is skipped while ghSkipped names why, so a broken gh is never flooded.
+// stdout and stderr apart, in the folder and env given; one past its time is killed by its own handle and reads timedOut, one that cannot start reads as exit 127, and gh is skipped while ghSkipped names why, so a broken gh is never flooded.
 const run: Run = async (argv, { cwd, env, timeoutMs = 120_000 } = {}) => {
   const skipped = argv[0] === "gh" ? ghSkipped() : null
   if (skipped) return { code: 1, err: skipped, out: "" }
+  const started = Date.now()
   try {
     const proc = Bun.spawn(argv, {
       cwd,
@@ -34,7 +35,14 @@ const run: Run = async (argv, { cwd, env, timeoutMs = 120_000 } = {}) => {
       new Response(proc.stdout).text(),
       new Response(proc.stderr).text(),
     ])
-    return { code: await proc.exited, err, out }
+    // Bun's own timeout stop reads as a SIGTERM kill (exited 143, exitCode null, signalCode "SIGTERM"), told from an earlier SIGTERM by the elapsed time
+    const code = await proc.exited
+    return {
+      code,
+      err,
+      out,
+      timedOut: proc.signalCode === "SIGTERM" && Date.now() - started >= timeoutMs,
+    }
   } catch (err) {
     return { code: 127, err: err instanceof Error ? err.message : String(err), out: "" }
   }

@@ -53,6 +53,18 @@ describe("after a restart, a resumed factory session re-arms its watches and re-
     },
   )
 
+  test("a session launched with a skill folder is told to run skill scripts from it, an older folder in its transcript aside", async () => {
+    const skills = "/data/orgs/home/new1234/skills"
+    const out = JSON.parse(
+      (await check(input, { PLAYGROUND_ROLE: "worker", PLAYGROUND_SKILLS: skills }, now)) ?? "null",
+    )
+    const text: string = out.hookSpecificOutput.additionalContext
+    expect(text).toContain(`from ${skills}/<skill>/`)
+    expect(text).toContain("predate the restart")
+    const bare = JSON.parse((await check(input, { PLAYGROUND_ROLE: "worker" }, now)) ?? "null")
+    expect(bare.hookSpecificOutput.additionalContext).not.toContain("predate the restart")
+  })
+
   test("the 10 minutes end at the transcript's last entry before the restart, however long the session stayed down", async () => {
     const raw = JSON.stringify({ ...JSON.parse(input), transcript_path: transcript() })
     const out = JSON.parse((await check(raw, { PLAYGROUND_ROLE: "worker" }, now)) ?? "null")

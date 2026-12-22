@@ -4939,7 +4939,214 @@
     },
     "playground/backends/c4dx7n-worker": "codex openai\n",
     "playground/resume/c4dx7n-worker.sh": "#!/bin/bash\nexec /fixture/playground/scripts/spawn.sh resume c4dx7n-worker /fixture/playground/.claude/worktrees/codex-light 0f9a1c2e-3b4d-4e5f-8a6b-7c8d9e0f1a2c\n",
-    "playground/resume/s8hk2v-probe.sh": "#!/bin/bash\n# server: playground\nexec /fixture/playground/scripts/spawn.sh resume s8hk2v-probe /fixture/playground 11111111-1111-4111-8111-000000000056 --ssh fixture@10.0.0.2 --key /fixture/.ssh/spark\n"
+    "playground/resume/s8hk2v-probe.sh": "#!/bin/bash\n# server: playground\nexec /fixture/playground/scripts/spawn.sh resume s8hk2v-probe /fixture/playground 11111111-1111-4111-8111-000000000056 --ssh fixture@10.0.0.2 --key /fixture/.ssh/spark\n",
+    "playground/whatsapp/chat.jsonl": [
+      {
+        "at": "2026-01-01T10:40:00.000Z",
+        "from": "playground",
+        "id": "WA-FX-01",
+        "kind": "text",
+        "text": "*ship the cache fix to canary?*\nthe build cache drops on every restart, so each run starts cold. PR #101 keeps it across restarts.\nit holds a file: open it in the Inbox."
+      },
+      {
+        "at": "2026-01-01T10:40:05.000Z",
+        "from": "playground",
+        "id": "WA-FX-02",
+        "kind": "poll",
+        "name": "#i901 ship the cache fix to canary?",
+        "selectableCount": 1,
+        "values": ["1. yes, ship it", "2. not now"]
+      },
+      {
+        "at": "2026-01-01T10:40:06.000Z",
+        "from": "playground",
+        "id": "WA-FX-03",
+        "kind": "pin",
+        "of": "WA-FX-01",
+        "on": true
+      },
+      {
+        "at": "2026-01-01T10:44:00.000Z",
+        "from": "owner",
+        "id": "WA-FX-04",
+        "kind": "vote",
+        "of": "WA-FX-02",
+        "values": ["1. yes, ship it"]
+      },
+      {
+        "at": "2026-01-01T10:44:10.000Z",
+        "from": "playground",
+        "id": "WA-FX-05",
+        "kind": "text",
+        "text": "answered #i901: yes, ship it."
+      },
+      {
+        "at": "2026-01-01T10:44:11.000Z",
+        "from": "owner",
+        "id": "WA-FX-06",
+        "kind": "react",
+        "of": "WA-FX-01",
+        "text": "✅"
+      },
+      {
+        "at": "2026-01-01T10:44:12.000Z",
+        "from": "playground",
+        "id": "WA-FX-07",
+        "kind": "pin",
+        "of": "WA-FX-01",
+        "on": false
+      },
+      {
+        "at": "2026-01-01T11:00:00.000Z",
+        "from": "playground",
+        "id": "WA-FX-08",
+        "kind": "text",
+        "text": "*status*\nmerged: PR #102 lint cache\nin review: PR #103 docs links, 4 of 5\nnext: PR #104 search"
+      },
+      {
+        "at": "2026-01-01T11:12:00.000Z",
+        "from": "playground",
+        "id": "WA-FX-09",
+        "kind": "edit",
+        "of": "WA-FX-08",
+        "text": "*status*\nmerged: PR #102 lint cache\nin review: PR #103 docs links, 4 of 5\nnext: PR #104 search, eta _9:30 pm_\n2 in the Inbox: set a guard key, a Vercel key"
+      },
+      {
+        "at": "2026-01-01T11:20:00.000Z",
+        "from": "playground",
+        "id": "WA-FX-10",
+        "kind": "file",
+        "file": {
+          "kind": "image",
+          "name": "sidebar-before-after.png",
+          "size": 184320
+        },
+        "caption": "the sidebar, before and after"
+      },
+      {
+        "at": "2026-01-01T11:21:00.000Z",
+        "from": "playground",
+        "id": "WA-FX-11",
+        "kind": "file",
+        "file": {
+          "kind": "pdf",
+          "name": "docs-index-plan.pdf",
+          "size": 92160
+        }
+      },
+      {
+        "at": "2026-01-01T11:25:00.000Z",
+        "from": "owner",
+        "id": "WA-FX-12",
+        "kind": "file",
+        "file": {
+          "kind": "voice",
+          "name": "voice-note.ogg",
+          "size": 30720
+        }
+      },
+      {
+        "at": "2026-01-01T11:25:30.000Z",
+        "from": "owner",
+        "id": "WA-FX-13",
+        "kind": "file",
+        "file": {
+          "kind": "video",
+          "name": "board-glitch.mp4",
+          "size": 2621440
+        },
+        "caption": "the board jumps here"
+      },
+      {
+        "at": "2026-01-01T11:26:00.000Z",
+        "from": "owner",
+        "id": "WA-FX-14",
+        "kind": "text",
+        "text": "ignore the last one"
+      },
+      {
+        "at": "2026-01-01T11:26:20.000Z",
+        "from": "owner",
+        "id": "WA-FX-15",
+        "kind": "delete",
+        "of": "WA-FX-14"
+      },
+      {
+        "at": "2026-01-01T11:30:00.000Z",
+        "from": "owner",
+        "id": "WA-FX-16",
+        "kind": "location",
+        "latitude": 37.7749,
+        "longitude": -122.4194,
+        "name": "Fixture Office"
+      },
+      {
+        "at": "2026-01-01T11:48:00.000Z",
+        "from": "playground",
+        "id": "WA-FX-17",
+        "kind": "text",
+        "text": "*rebuild the docs index tonight?*\nit runs while you sleep and ends before 6 am.\n```docs index: 60%, on link check```\nsitemap: ~done~ done"
+      },
+      {
+        "at": "2026-01-01T11:48:05.000Z",
+        "from": "playground",
+        "id": "WA-FX-18",
+        "kind": "poll",
+        "name": "#i905 rebuild the docs index tonight?",
+        "selectableCount": 1,
+        "values": ["1. rebuild tonight", "2. wait for the weekend"]
+      },
+      {
+        "at": "2026-01-01T11:48:06.000Z",
+        "from": "playground",
+        "id": "WA-FX-19",
+        "kind": "pin",
+        "of": "WA-FX-17",
+        "on": true
+      },
+      {
+        "at": "2026-01-01T11:48:10.000Z",
+        "from": "owner",
+        "id": "WA-FX-20",
+        "kind": "receipt",
+        "of": "WA-FX-18",
+        "status": "delivered"
+      },
+      {
+        "at": "2026-01-01T11:50:00.000Z",
+        "from": "owner",
+        "id": "WA-FX-21",
+        "kind": "text",
+        "quote": {
+          "id": "WA-FX-08",
+          "text": "status"
+        },
+        "text": "push PR #104 to tomorrow"
+      },
+      {
+        "at": "2026-01-01T11:50:20.000Z",
+        "from": "playground",
+        "id": "WA-FX-22",
+        "kind": "text",
+        "text": "moved: PR #104 starts tomorrow at `09:00`."
+      },
+      {
+        "at": "2026-01-01T11:50:22.000Z",
+        "from": "owner",
+        "id": "WA-FX-23",
+        "kind": "receipt",
+        "of": "WA-FX-22",
+        "status": "delivered"
+      },
+      {
+        "at": "2026-01-01T11:51:00.000Z",
+        "from": "owner",
+        "id": "WA-FX-24",
+        "kind": "receipt",
+        "of": "WA-FX-22",
+        "status": "read"
+      }
+    ]
   },
   "git": {
     "/fixture/playground": {
@@ -5732,16 +5939,22 @@
       }
     ]
   },
-  "localModel": "ornith-ai/Ornith-1.5-122B-NVFP4",
+  "localModel": "RedHatAI/Qwen4-35B-A3B-NVFP4",
   "merged": {
     "example/fixture": [
       {
         "comments": {
           "nodes": [
             {
+              "author": {
+                "login": "example"
+              },
               "body": "## ReviewBot · round 1: 4/5 at 1a2b3c4 · 0 blocking, 1 should-fix, 0 nits"
             },
             {
+              "author": {
+                "login": "example"
+              },
               "body": "## ReviewBot · round 2: 5/5 at 5d6e7f8 · 0 blocking, 0 should-fix, 0 nits"
             }
           ]

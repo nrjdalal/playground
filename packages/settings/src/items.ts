@@ -26,11 +26,12 @@ import {
   writeAtomically,
   writeTree,
 } from "./folder"
+import { namesGuard } from "./guard-keys"
 import { CORE, coreDir, extensionsDir, GUARD_LISTS, itemPath, loginOf, scopeDir } from "./rendered"
 import { secretIn } from "./secrets"
 import { type Kind, KINDS, REVIEWED_KINDS } from "./settings"
 
-// An extension's items as files in its scope's folder: a list as lists/<key>.json, a skill, or a script added from a folder, as <kind>s/<key>/, any other script as scripts/<key>, every other kind as <kind>s/<key>.md. A write is a whole copy, never an edit, and lands as one commit: a list accepted at once, any other kind under proposed/ until a 5/5 or the owner's accept moves it out, but for the owner's own write, which is accepted at once. A revision is the commit that wrote it.
+// An extension's items as files in its scope's folder: a list as lists/<key>.json, a skill, or a script added from a folder, as <kind>s/<key>/, any other script as scripts/<key>, every other kind as <kind>s/<key>.md. A write is a whole copy, never an edit, and lands as one commit: a list accepted at once, any other kind under proposed/ until a 5/5 (but where ownerAccepts holds) or the owner's accept moves it out, but for the owner's own write, which is accepted at once. A revision is the commit that wrote it.
 
 export type Ref = { key: string; kind: Kind; scope: string }
 export type Content = {
@@ -201,16 +202,30 @@ export const putItem = (
   return { ok: true, rev: sha, state }
 }
 
+// Pure: whether the owner alone accepts a proposal: a script, since ops jobs run them, and a rule or a skill whose accepted copy or proposal names a guard or who may read a log or the owner's data (namesGuard), its key and file names read too.
+export const ownerAccepts = (ref: Ref, before: Content | null, after: Content | null): boolean =>
+  ref.kind === "script" ||
+  ((ref.kind === "rule" || ref.kind === "skill") &&
+    namesGuard(
+      [
+        ref.key,
+        ...[before, after].flatMap((copy) => [
+          copy?.body ?? "",
+          ...Object.entries(copy?.files ?? {}).flat(),
+        ]),
+      ].join("\n"),
+    ))
+
 export type Verdict = { kind: "accept" } | { kind: "reject" } | { kind: "score"; score: number }
 
-// A proposal judged: a score below 5 is recorded as an empty commit, a 5 or the owner's accept moves it out of proposed/ over the accepted copy, and a reject removes it. Each refuses unless the proposal is still the revision named, so a judge never decides a proposal written after it read, and a score is its author's, refused from the proposal's own author.
+// A proposal judged: a score below 5 is recorded as an empty commit, as is a 5 on a proposal the owner alone accepts, any other 5 or the owner's accept moves it out of proposed/ over the accepted copy, and a reject removes it. Each refuses unless the proposal is still the revision named, so a judge never decides a proposal written after it read, and answers with that revision whole; a score is its author's, refused from the proposal's own author.
 export const judgeItem = (
   data: string,
   ref: Ref,
   rev: string,
   verdict: Verdict,
   who: Who,
-): Outcome<{ rev: string; state: string }> => {
+): Outcome<{ proposal: string; rev: string; state: string }> => {
   if (verdict.kind === "accept" && who.author !== "owner")
     return { message: "accept is the owner's call; a reviewer scores it", ok: false, status: 400 }
   const dir = scopeDir(data, ref.scope)
@@ -238,7 +253,11 @@ export const judgeItem = (
         status: 400,
       }
   }
-  const accepts = verdict.kind === "accept" || (verdict.kind === "score" && verdict.score === 5)
+  const accepts =
+    verdict.kind === "accept" ||
+    (verdict.kind === "score" &&
+      verdict.score === 5 &&
+      !ownerAccepts(ref, readIn(dir, ref), readIn(join(dir, PROPOSED), ref)))
   const state = accepts ? "accepted" : verdict.kind === "reject" ? "rejected" : "proposed"
   const extra: [string, string][] = [
     ["Verdict", verdict.kind],
@@ -274,7 +293,7 @@ export const judgeItem = (
   } catch (error) {
     return refused(error)
   }
-  return { ok: true, rev: sha!, state }
+  return { ok: true, proposal: head, rev: sha!, state }
 }
 
 const scopes = (data: string): string[] => [
@@ -435,12 +454,18 @@ export const diffItem = (data: string, ref: Ref, from: string, to: string): stri
   return diff.code === 0 ? diff.out.split("\n").filter(Boolean) : null
 }
 
-// The words in each scope's accepted items, by line, at most 50.
+// The words in each scope's items, by line and by key, accepted before proposed within a scope, at most 50.
 export const searchItems = (data: string, words: string, kind?: Kind) => {
-  const found: { key: string; kind: Kind; line: string; scope: string }[] = []
+  type Found = { key: string; kind: Kind; line: string; scope: string; state: State }
+  type State = "accepted" | "proposed"
+  const found: Found[] = []
+  const kinds = kind ? [kind] : KINDS
+  const needle = words.toLowerCase()
   for (const scope of scopes(data)) {
-    const dirs = (kind ? [kind] : KINDS).map((k) => `${k}s`)
-    const grep = extGit(scopeDir(data, scope), [
+    const dir = scopeDir(data, scope)
+    const grep = extGit(dir, [
+      "-c",
+      "core.quotePath=false",
       "grep",
       "-n",
       "-I",
@@ -449,20 +474,45 @@ export const searchItems = (data: string, words: string, kind?: Kind) => {
       "-e",
       words,
       "--",
-      ...dirs,
+      ...kinds.flatMap((k) => [`${k}s`, join(PROPOSED, `${k}s`)]),
     ])
+    const rows: Found[] = []
     for (const line of grep.code === 0 ? grep.out.split("\n") : []) {
       const [file, number, ...text] = line.split(":")
-      const [folder, name] = file!.split("/")
+      const state = file!.startsWith(`${PROPOSED}/`) ? "proposed" : "accepted"
+      const [folder, name] = (
+        state === "proposed" ? file!.slice(PROPOSED.length + 1) : file!
+      ).split("/")
       const k = folder!.slice(0, -1) as Kind
-      found.push({
+      rows.push({
         key: keyOf(name!, k),
         kind: k,
         line: `${file}:${number}: ${text.join(":").trim()}`,
         scope,
+        state,
       })
-      if (found.length === 50) return found
     }
+    for (const item of listItems(data, { kind, scope }))
+      for (const state of ["accepted", "proposed"] as const) {
+        const hit = rows.some(
+          (r) => r.kind === item.kind && r.key === item.key && r.state === state,
+        )
+        if (item[state] && !hit && item.key.toLowerCase().includes(needle)) {
+          const [path] = candidates(item.kind, item.key)
+          rows.push({
+            key: item.key,
+            kind: item.kind,
+            line: state === "proposed" ? join(PROPOSED, path!) : path!,
+            scope,
+            state,
+          })
+        }
+      }
+    found.push(
+      ...rows.filter((r) => r.state === "accepted"),
+      ...rows.filter((r) => r.state === "proposed"),
+    )
+    if (found.length >= 50) return found.slice(0, 50)
   }
   return found
 }

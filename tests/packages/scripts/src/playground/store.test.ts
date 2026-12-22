@@ -11,6 +11,7 @@ import {
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
+import { inboxInputSchema } from "../../../../../api/hono/src/lib/dashboard/inbox"
 import {
   parseWords,
   runStore,
@@ -127,6 +128,69 @@ describe("playground ext", () => {
       reason: string
     }[]
     expect(why.map((entry) => entry.reason)).toEqual(["clear", "shorter replies"])
+  })
+
+  test("a 5 on a script answers that it waits for the owner's yes, with the accept card the dispatcher posts", async () => {
+    const at = folder("owner-accepts")
+    writeFileSync(join(scratch, "job.sh"), "echo made-up\n")
+    const put = await ext(
+      at,
+      ["put", "tester", "script", "job", join(scratch, "job.sh"), "--reason", "r"],
+      "",
+      "worker",
+      "a-worker",
+    )
+    const { rev } = JSON.parse(put.out) as { rev: string }
+    const score = (n: string) =>
+      ext(
+        at,
+        ["score", "tester", "script", "job", rev.slice(0, 5), n, "--reason", "it's clear"],
+        "",
+        "reviewer",
+        "b-reviewer",
+      )
+    expect((await score("4")).out).toBe(
+      `rev ${git(at, "tester", ["rev-parse", "HEAD"])} is proposed`,
+    )
+    const scored = await score("5")
+    expect(scored.code).toBe(0)
+    const [state, waits, ...card] = scored.out.split("\n")
+    expect(state).toBe(`rev ${git(at, "tester", ["rev-parse", "HEAD"])} is proposed`)
+    expect(waits).toBe(
+      "it waits for the owner's yes: send this accept card up the chain, and the dispatcher posts it",
+    )
+    expect(card[0]).toBe("playground ask new <<'EOF'")
+    expect(card.at(-1)).toBe("EOF")
+    expect(inboxInputSchema.parse(JSON.parse(card.slice(1, -1).join("\n")))).toMatchObject({
+      from: "dispatcher",
+      preview: {
+        key: "job",
+        kind: "script",
+        rev,
+        scope: "tester",
+        type: "accept",
+        why: "it's clear",
+      },
+      title: "Accept the job script in tester?",
+    })
+  })
+
+  test("a 5 on a script an import brought in prints the card too, with the proposal's own commit", async () => {
+    const at = folder("owner-accepts-import")
+    const from = join(scratch, "owner-accepts-from")
+    mkdirSync(join(from, "acme/proposed/scripts"), { recursive: true })
+    writeFileSync(join(from, "acme/proposed/scripts/job"), "echo made-up\n")
+    expect((await ext(at, ["import", from])).code).toBe(0)
+    const rev = git(at, "acme", ["log", "-1", "--format=%H", "--", "proposed/scripts/job"])
+    const scored = await ext(
+      at,
+      ["score", "acme", "script", "job", rev.slice(0, 7), "5", "--reason", "clear"],
+      "",
+      "reviewer",
+      "b-reviewer",
+    )
+    expect(scored).toMatchObject({ code: 0, err: "" })
+    expect(JSON.parse(scored.out.split("\n").slice(3, -1).join("\n")).preview.rev).toBe(rev)
   })
 
   test("why keeps a score below 5 with its reason between the revision it scored and the next one, and a 5 that accepts, and lists no other item's commit", async () => {
@@ -585,7 +649,7 @@ describe("playground ext", () => {
     })
   })
 
-  test("search finds the words in accepted items, and diff shows an item's change between two commits", async () => {
+  test("search finds the words in items, and diff shows an item's change between two commits", async () => {
     const at = folder("search")
     writeFileSync(join(scratch, "one.json"), '["first"]')
     writeFileSync(join(scratch, "two.json"), '["first","xylograph"]')
@@ -619,7 +683,9 @@ describe("playground ext", () => {
       key: string
       scope: string
     }[]
-    expect(found).toMatchObject([{ key: "words", kind: "list", scope: "tester" }])
+    expect(found).toMatchObject([
+      { key: "words", kind: "list", scope: "tester", state: "accepted" },
+    ])
     const diff = await ext(at, [
       "diff",
       "tester",

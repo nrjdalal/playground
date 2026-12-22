@@ -4,6 +4,7 @@ import { join } from "node:path"
 
 import {
   capacityLog,
+  execLine,
   herdrPin,
   lw,
   minutesAgo,
@@ -13,8 +14,8 @@ import {
   transcript,
 } from "./spawn-fake"
 
-// Each case runs restore, which runs spawn.sh resume once a record, each starting fake processes.
-setDefaultTimeout(60_000)
+// A case runs restore, which resumes 4 sessions at most, one spawn.sh each, so its limit is 20 s for each of the 5 runs of spawn.sh and room for one start's own timeouts (120 s on herdr's screen, 13 s on vm_stat and 10 s on top); the stand-ins answer at once, so a row meets none of them, and a resume that meets one goes on.
+setDefaultTimeout(243_000)
 
 const ids = {
   builder: "bbbbbbbb-0000-4000-8000-0000000000b1",
@@ -47,6 +48,27 @@ const recorded = (home: string) => {
 }
 
 describe("restore resumes every manager its records name, or says which it left and why", () => {
+  test("a manager whose row reads parked, as a close leaves it, stays down", async () => {
+    const r = await spawn(
+      ["restore"],
+      [],
+      {
+        ROSTER_JSON: JSON.stringify({
+          agents: [
+            { ...row("builder", "parked"), hold: "#12" },
+            row("optimizer", "starting"),
+            row("planner", "starting"),
+          ],
+        }),
+      },
+      undefined,
+      undefined,
+      recorded,
+    )
+    expect(r.out).toContain("skipped builder: its roster row reads parked")
+    expect(placing(r).filter((c) => c[1] === "run")).toHaveLength(2)
+  })
+
   test("a manager whose row reads starting is resumed, as one that should be up", async () => {
     const r = await spawn(
       ["restore"],
@@ -390,5 +412,53 @@ describe("restore runs the managers ahead of the workers", () => {
       "restored builder\nrestored optimizer\nrestored planner\nrestored bcdfgh-worker\n",
     )
     expect(r.code).toBe(0)
+  })
+})
+
+describe("restore passes a worker's --model and drops a checker's, since a start refuses a checker on any other", () => {
+  const sid = "aaaaaaaa-0000-4000-8000-0000000000a1"
+  const names = ["reviewer-x", "tester-x", "worker-x"]
+  const recorded = (home: string) => {
+    herdrPin()(home)
+    for (const dir of ["resume", "runtimes", "backends"])
+      mkdirSync(lw(home, dir), { recursive: true })
+    for (const name of names) {
+      writeFileSync(
+        lw(home, "resume", `${name}.sh`),
+        `#!/bin/bash\nexec /x/scripts/spawn.sh resume ${name} ${root} ${sid} --effort xhigh --model claude-sonnet-5-5\n`,
+      )
+      writeFileSync(lw(home, "runtimes", name), "herdr\n")
+      writeFileSync(lw(home, "backends", name), "claude\n")
+    }
+    transcript(home, sid)
+  }
+
+  test("a reviewer's and a tester's resume carries no --model, a worker's keeps it, and each keeps its --effort", async () => {
+    const r = await spawn(
+      ["restore"],
+      [],
+      {
+        ROSTER_JSON: JSON.stringify({
+          agents: names.map((name) => ({
+            kind: name.split("-")[0],
+            name,
+            role: name.split("-")[0],
+            status: "starting",
+            task: "t",
+            pr: "https://github.com/o/r/pull/1",
+          })),
+        }),
+      },
+      undefined,
+      undefined,
+      recorded,
+    )
+    expect(r.out).not.toContain("not restored")
+    for (const name of ["reviewer-x", "tester-x"]) {
+      expect(execLine(r, name)).not.toContain("--model")
+      expect(execLine(r, name)).toContain("--effort xhigh")
+    }
+    expect(execLine(r, "worker-x")).toContain("--model claude-sonnet-5-5")
+    expect(execLine(r, "worker-x")).toContain("--effort xhigh")
   })
 })

@@ -168,6 +168,9 @@ describe("wa send's files (#2783)", () => {
     await expect(h.send("x", "reply", h.file("tool.sh"))).rejects.toThrow(
       "wa send takes a file of these types alone: csv, jpeg, jpg",
     )
+    await expect(h.send("x", "reply", h.file("me.webp"))).rejects.toThrow(
+      "wa send takes a file of these types alone",
+    )
     mkdirSync(join(h.outbox, "dir.png"))
     await expect(h.send("x", "reply", join(h.outbox, "dir.png"))).rejects.toThrow(
       "a regular file alone",

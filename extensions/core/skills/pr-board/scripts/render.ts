@@ -6,6 +6,7 @@ import { type Board, boardPath, type Row } from "./fetch"
 export type Config = {
   hide: string[]
   later: string[]
+  manual: string[]
   never: string[]
   order: string[]
   repos: string[]
@@ -20,7 +21,7 @@ const MAX_LINKS = 200
 const WHAT = 28
 const WEEK = 7 * 24 * 3600_000
 const LEGEND =
-  "_🟢 ready · 📝 draft · 🟠 in work · 💤 later · 🚫 do not merge · code 🟩 to 125 · 🟨 to 250 · 🟧 to 500 · 🟥 over 500 lines_"
+  "_🟢 ready · 📝 draft · 🟠 in work · 💤 later · 🚫 do not merge · code 🟩 to 125 · 🟨 to 250 · 🟧 to 500 · 🟥 over 500 lines, no tests, docs, lockfiles or generated files_"
 
 // A line's width in a monospace card: an emoji takes 2 columns, its variation selector none, an ellipsis or a box-drawing glyph 1.
 export const width = (line: string): number => {
@@ -48,34 +49,91 @@ const what = (r: Row): string =>
     .join("")
     .trim()
 
-const cut = (s: string, w: number): string => (s.length <= w ? s : `${s.slice(0, w - 1)}…`)
-
 // A note names a PR by the what column's widest label, so each note stays one short line.
-const short = (r: Row): string => cut(what(r), WHAT)
+const short = (r: Row): string => fit(what(r), WHAT)
 
 const day = (iso: string | Date, zone: string): string =>
   new Date(iso).toLocaleDateString("en-CA", { timeZone: zone })
 
+const clock = (iso: string, zone: string): string =>
+  new Date(iso)
+    .toLocaleTimeString("en-US", {
+      hour: "numeric",
+      hour12: true,
+      minute: "2-digit",
+      timeZone: zone,
+    })
+    .toLowerCase()
+
 // Today's time ("5:13 am") or another day's date ("11 Dec"), in the owner's zone.
 const when = (iso: string, now: Date, zone: string): string =>
   day(iso, zone) === day(now, zone)
-    ? new Date(iso)
-        .toLocaleTimeString("en-US", {
-          hour: "numeric",
-          hour12: true,
-          minute: "2-digit",
-          timeZone: zone,
-        })
-        .toLowerCase()
+    ? clock(iso, zone)
     : new Date(iso).toLocaleDateString("en-GB", { day: "numeric", month: "short", timeZone: zone })
 
-// A row with a merge conflict is in work; a configured repo's row is ready only at its 5/5 at its head, its tester's PASS there where it needs one, no open thread, CodeRabbit's included, and green checks.
-const state = (r: Row, repos: string[]): string => {
-  if (r.draft) return "📝"
-  if (r.merge === "DIRTY") return "🟠"
-  if (!repos.includes(r.repo)) return "🟢"
-  if (!r.scored || !r.tested || r.threads) return "🟠"
-  return r.rollup && r.rollup !== "SUCCESS" ? "🟠" : "🟢"
+// A line cut to a width, its ellipsis included.
+const fit = (s: string, w: number): string => {
+  if (width(s) <= w) return s
+  const chars = Array.from(s)
+  while (chars.length && width(chars.join("")) > w - 1) chars.pop()
+  return `${chars.join("")}…`
+}
+
+// Only an ISO time with its zone is a time, since Date.parse reads a word like "5" as a date; a task's ETA on another day keeps its time.
+const ISO = /^\d{4}-\d{2}-\d{2}T[\d:.]+(Z|[+-]\d{2}:?\d{2})$/
+const due = (eta: string, now: Date, zone: string): string => {
+  if (!ISO.test(eta)) return eta
+  const at = when(eta, now, zone)
+  return day(eta, zone) === day(now, zone) ? at : `${at} ${clock(eta, zone)}`
+}
+
+// One line per `what | % | note | eta | state` row, active first; every column before the note is capped, so the 72-column cut takes the note alone.
+const taskLines = (tasks: string, now: Date, zone: string): string[] => {
+  const rows = tasks
+    .split("\n")
+    .map((line) => line.split("|").map((f) => f.trim()))
+    .filter(([name]) => name)
+    .map(([name = "", pct = "", note = "", eta = "", state = ""]) => ({
+      eta: fit(due(eta, now, zone), 15),
+      name: fit(name, WHAT),
+      note,
+      pct: fit(pct, 4),
+      state: fit(state, 8),
+    }))
+    .sort((a, b) => Number(b.state === "active") - Number(a.state === "active"))
+  const widest = (key: "eta" | "name" | "pct" | "state") =>
+    Math.max(...rows.map((r) => width(r[key])))
+  const pad = (s: string, w: number) => s + " ".repeat(w - width(s))
+  return rows.map((r) =>
+    fit(
+      [
+        pad(r.name, widest("name")),
+        r.pct.padStart(widest("pct")),
+        r.eta.padStart(widest("eta")),
+        pad(r.state, widest("state")),
+        r.note,
+      ]
+        .join("  ")
+        .trimEnd(),
+      MAX,
+    ),
+  )
+}
+
+// Merges wait on the owner's word for a repo, or a single PR, in prBoard.manual.
+const isManual = (r: Row, manual: string[]): boolean =>
+  manual.includes(r.repo) || manual.includes(keyOf(r))
+
+// A row is ready only on a CLEAN merge state, or an UNSTABLE one that CodeRabbit alone holds, so an UNKNOWN one, which GitHub reads while it recomputes, waits; a configured repo's row, and a manual one, also needs its 5/5 at its head, its tester's PASS there where it needs one, no open thread, CodeRabbit's included, and green checks. A draft reads 📝, but a manual one that passes all of that reads 🟢, since the owner merges it.
+const state = (r: Row, { manual, repos }: Config): string => {
+  const own = isManual(r, manual)
+  const held = r.draft ? "📝" : "🟠"
+  if (r.draft && !own) return held
+  const rabbit = r.merge === "UNSTABLE" && r.red.length && r.red.every((c) => c === "CodeRabbit")
+  if (r.merge !== "CLEAN" && !rabbit) return held
+  if (!own && !repos.includes(r.repo)) return "🟢"
+  if (!r.scored || !r.tested || r.threads) return held
+  return !rabbit && r.rollup && r.rollup !== "SUCCESS" ? held : "🟢"
 }
 
 export const build = (
@@ -83,21 +141,22 @@ export const build = (
   config: Config,
   etas: Record<string, string>,
   now: Date,
+  tasks = "",
 ): Card => {
   const { hide, zone } = config
   const rows = board.rows.filter(
     (r) => !(r.head === "canary" && r.base === "main") && !hide.includes(r.repo),
   )
   const by = new Map<string, Row[]>()
-  for (const r of rows) by.set(r.repo, [...(by.get(r.repo) ?? []), r])
+  for (const r of rows)
+    if (Date.parse(r.updated) >= now.getTime() - WEEK)
+      by.set(r.repo, [...(by.get(r.repo) ?? []), r])
   const newest = (repo: string) => Math.max(...by.get(repo)!.map((r) => Date.parse(r.updated)))
   const pin = (repo: string) => {
     const at = config.repos.indexOf(repo)
     return at < 0 ? config.repos.length : at
   }
-  const recent = [...by.keys()]
-    .filter((repo) => newest(repo) >= now.getTime() - WEEK)
-    .sort((a, b) => pin(a) - pin(b) || newest(b) - newest(a))
+  const recent = [...by.keys()].sort((a, b) => pin(a) - pin(b) || newest(b) - newest(a))
   for (const repo of recent) by.get(repo)!.sort((a, b) => b.updated.localeCompare(a.updated))
   const listed = recent.flatMap((repo) => by.get(repo)!)
   const later = listed.filter((r) => config.later.includes(keyOf(r)))
@@ -153,7 +212,8 @@ export const build = (
     const head = `⬛️ ${"PR".padStart(W)}  ${"what".padEnd(whatWidth)}  ⬛️ ${"code".padStart(CW)}  ${"updated".padStart(UW)}  last`
     const lastCol = width(head.slice(0, head.indexOf("last")))
     const group = (name: string, count: number, to?: string) => {
-      const start = `⬛️${" ".repeat(W + 3)}${name}`
+      const tag = to ? (config.manual.includes(to) ? " (manual)" : " (agentic)") : ""
+      const start = `⬛️${" ".repeat(W + 3)}${name}${tag}`
       if (to)
         links[name] = {
           [name]: `https://github.com/${to}`,
@@ -164,7 +224,10 @@ export const build = (
     const keyed: [string, string][] = []
     // A row's links sit under its number and label together, words its line alone holds, so one number in two repos keeps each row's own; its label links nothing, the number already opening the PR.
     const line = ([r, glyph]: [Row, string], st: string) => {
-      const label = glyph + cut(what(r), Math.max(2, whatWidth - glyph.length))
+      // A PR marked alone says so on its row; a manual repo's header already does.
+      const mark =
+        config.manual.includes(keyOf(r)) && !config.manual.includes(r.repo) ? " (manual)" : ""
+      const label = glyph + fit(what(r), Math.max(2, whatWidth - glyph.length - mark.length)) + mark
       const key = `#${r.n}  ${label.padEnd(whatWidth)}`
       links[key] = {
         [`#${r.n}`]: urlOf(r),
@@ -178,7 +241,7 @@ export const build = (
     for (const repo of recent) {
       lines.push("", group(repo, by.get(repo)!.length, repo))
       for (const [r, glyph] of stacked(by.get(repo)!.filter(live)))
-        lines.push(line([r, glyph], state(r, config.repos)))
+        lines.push(line([r, glyph], state(r, config)))
     }
     for (const [name, set, st] of [
       ["later", later, "💤"],
@@ -199,7 +262,12 @@ export const build = (
   while (whatWidth > 8 && Math.max(...table.lines.map(width)) > MAX) table = render(--whatWidth)
 
   const ready = listed
-    .filter((r) => live(r) && config.repos.includes(r.repo) && state(r, config.repos) === "🟢")
+    .filter(
+      (r) =>
+        live(r) &&
+        (config.repos.includes(r.repo) || isManual(r, config.manual)) &&
+        state(r, config) === "🟢",
+    )
     .sort((a, b) => rank(a) - rank(b))
   const today = board.merged
     .filter((m) => !hide.includes(m.repo) && day(m.mergedAt, zone) === day(now, zone))
@@ -208,21 +276,23 @@ export const build = (
     ready.length &&
       `- 🟢 Ready on your word: ${ready.map((r) => `${link(r)} ${short(r)}`).join(" · ")}`,
     ...listed
-      .filter((r) => live(r) && etas[keyOf(r)] && state(r, config.repos) !== "🟢")
+      .filter((r) => live(r) && etas[keyOf(r)] && state(r, config) !== "🟢")
       .map(
         (r) =>
-          `- ${state(r, config.repos)} ${link(r)} ${short(r)}: about ${when(etas[keyOf(r)]!, now, zone)}`,
+          `- ${state(r, config)} ${link(r)} ${short(r)}: about ${when(etas[keyOf(r)]!, now, zone)}`,
       ),
     board.ship &&
       `- 🚀 Last ship: [${board.ship.name}](${board.ship.url}), ${when(board.ship.at, now, zone)}`,
     today.length &&
       `- ✅ Merged today: ${today.map((m) => `[#${m.n}](https://github.com/${m.repo}/pull/${m.n})`).join(", ")}`,
   ].filter(Boolean)
+  const active = taskLines(tasks, now, zone)
   const text = [
     "```",
     ...table.lines,
     "```",
     "",
+    ...(active.length ? ["```", ...active, "```", ""] : []),
     "**Notes** (checked at {now})",
     "",
     ...notes,
@@ -269,6 +339,11 @@ export const settingOr = <T>(key: string, fallback: T, read: (key: string) => T)
   }
 }
 
+export const readTasks = async (path: string): Promise<string> => {
+  const file = Bun.file(path)
+  return (await file.exists()) ? file.text() : ""
+}
+
 // Each live roster row's ETA by every PR it holds, through pr or prs, as owner/name#number.
 export const etasOf = (roster: Record<string, any>): Record<string, string> => {
   const etas: Record<string, string> = {}
@@ -287,6 +362,7 @@ const main = async (args: string[]) => {
   const config: Config = {
     hide: settingOr("prBoard.hide", [], setting),
     later: setting("prBoard.later"),
+    manual: settingOr("prBoard.manual", [], setting),
     never: setting("prBoard.never"),
     order: setting("prBoard.order"),
     repos: setting("prBoard.repos"),
@@ -299,6 +375,7 @@ const main = async (args: string[]) => {
     config,
     etasOf((await roster.exists()) ? await roster.json() : {}),
     new Date(),
+    await readTasks(join(data, "pr-board", "tasks.txt")),
   )
   console.log(next.text)
   const id: string = setting("prBoard.card")

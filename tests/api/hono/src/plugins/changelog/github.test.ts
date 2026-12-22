@@ -3,7 +3,11 @@ import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
-import { downloadAsset, readRelease } from "../../../../../../api/hono/src/plugins/changelog/github"
+import {
+  downloadAsset,
+  evidenceBodies,
+  readRelease,
+} from "../../../../../../api/hono/src/plugins/changelog/github"
 
 const path = process.env.PATH
 let bin = ""
@@ -45,4 +49,15 @@ test("a gh read that runs past its time names the command", async () => {
 test("the gh token read that runs past its time names the command", async () => {
   const asset = "https://github.com/user-attachments/assets/00000000-0000-0000-0000-000000000000"
   expect(await timeoutMessage(() => downloadAsset(asset))).toBe("gh auth token ran past 30000ms")
+})
+
+test("evidence is copied from the repo's owner and its reviewer logins alone", () => {
+  const comments = ["Quillco", "acme-checker", "mallory"].map((login) => ({
+    author: { login },
+    body: login,
+  }))
+  expect(evidenceBodies(comments, "quillco/acme", ["Acme-Checker"])).toEqual([
+    "Quillco",
+    "acme-checker",
+  ])
 })

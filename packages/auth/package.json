@@ -18,13 +18,14 @@
   },
   "scripts": {
     "build": "bun ../scripts/src/generate-env.ts auth && tsdown",
-    "check-types": "tsc --noEmit"
+    "check-types": "bun check --no-pretty"
   },
   "dependencies": {
     "@packages/db": "workspace:*",
     "@packages/env": "workspace:*",
     "better-auth": "catalog:",
-    "drizzle-orm": "catalog:"
+    "drizzle-orm": "catalog:",
+    "zod": "catalog:"
   },
   "devDependencies": {
     "@packages/config": "workspace:*",

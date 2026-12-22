@@ -499,6 +499,31 @@ describe("code-review-loop checks its own fixes and a repo scanner's landing (PG
     expect(await page()).toContain("runs the checks its files call for before it posts")
   })
 
+  test("step 5 runs a suggested test change under the repo's CI env before it posts it, or marks it untested", async () => {
+    const step = (await skill()).match(/^5\. \*\*Hand small fixes over\.\*\*.*$/m)?.[0] ?? ""
+    expect(step).toContain(
+      "Before you post a suggested test change, a finding's Fix that says how to change a test included, run it under the env the repo's CI test job sets, read from its workflow file (`NODE_ENV` first: ZeroStarter's sets `NODE_ENV=production`, where React has no `act`), or mark the suggestion as untested, since one that passed only outside that env cost its PR a round.",
+    )
+    expect(step.split("**Done when**")[1] ?? "").toContain(
+      "each suggested test change run under CI's env or marked untested,",
+    )
+    expect(await page()).toContain(
+      "Before it posts a suggested test change, the reviewer runs it under the env the repo's CI test job sets, read from that job's workflow file, or marks the suggestion as untested, since one that passed only outside that env cost its PR a round.",
+    )
+  })
+
+  test("step 2 calls a merge hunk on the PR's own lines, in a file the base left alone, a nit", async () => {
+    const step = (await skill()).match(
+      /^2\. \*\*Check the merge, then place the push\.\*\*.*$/m,
+    )?.[0]
+    expect(step ?? "").toContain(
+      "a hunk that edits only lines the PR itself added, in a file the base left unchanged since the merge base (`git -C <clone> diff --quiet <merge>^1...<merge>^2 -- <file>` exits 0), is a nit, since the squash reads the same either way (one PR's merge moved a parenthetical in the docs line that PR had added),",
+    )
+    expect(await page()).toContain(
+      "On an outside repo's PR whose branch takes merges alone, a `--remerge-diff` hunk outside the merge's Conflicts list that edits only lines the PR itself added, in a file the base left unchanged since the merge base, is a nit, since the squash reads the same either way; any other hunk there stays blocking.",
+    )
+  })
+
   test("step 5 greps a promoted skill's docs page and READMEs for a patch to its SKILL.md (a missed docs page cost a round)", async () => {
     const step = (await skill()).match(/^5\. \*\*Hand small fixes over\.\*\*.*$/m)?.[0] ?? ""
     expect(step).toContain(
@@ -751,5 +776,48 @@ describe("code-review-loop's last 5/5 runs its bun install through run-slot (#30
       "Then `~/.playground/ops/run-slot.sh <your session name> -- bun install --ignore-scripts --cwd <clone>` when the merge changed `package.json` or `bun.lock`",
     )
     expect(last).not.toContain("Then `bun install")
+  })
+})
+
+// #4161: the base is read in a call of its own before the verdict says a word about it
+describe("code-review-loop's step 7 reads the base in a call apart from the post (#4161)", () => {
+  test("step 7 fetches the base and compares the head to it before the verdict is written, and posts in a call apart", async () => {
+    const step = (await skill()).match(/^7\. \*\*Post\*\*.*$/m)?.[0] ?? ""
+    const [steps, done] = step.split("**Done when**")
+    expect(steps).toContain(
+      "Fetch the base and compare the head to it in a call of its own, `git -C <clone> fetch origin <base> && git -C <clone> rev-list --count <head>..FETCH_HEAD`, and write the verdict's words about the base from what that call printed, since the base can move after your last read.",
+    )
+    expect(steps).toContain(
+      "The post is a later call, behind `${CLAUDE_SKILL_DIR}/scripts/state.ts fresh <repo> <n> <read-at> <digest>`,",
+    )
+    expect(done ?? "").toContain("the head compared to the fetched base in a call before the post,")
+    expect(await page()).toContain(
+      "The base is fetched and compared to the head in a call of its own, before the post, and the verdict's words about the base come from what it printed.",
+    )
+  })
+})
+
+// #4171: a round answered with no push reaches its reviewer by a message, and its answer is scored at that head
+describe("a round answered with no push reaches its reviewer (#4171)", () => {
+  test("step 8 gets the held verdict on the worker's message, step 2 scores such a round, and SESSIONS.md asks for it", async () => {
+    const step = (await skill()).match(/^8\. \*\*Report and wait\.\*\*.*$/m)?.[0] ?? ""
+    expect(step).toContain(
+      "a message from your worker asking for a score at the same head, its answer to a round it pushed nothing for, gets the verdict you hold for that head, posted with no new round once what it waited on checks out; when you hold none, it opens a round at that head. The one waiter keeps running either way.",
+    )
+    const merge =
+      (await skill()).match(/^2\. \*\*Check the merge, then place the push\.\*\*.*$/m)?.[0] ?? ""
+    expect(merge).toContain(
+      "a round your worker's message opened at the same head is no base merge: judge each open finding against its answer and score that.",
+    )
+    const sessions = await Bun.file(
+      join(root, "extensions/core/skills/playbook/SESSIONS.md"),
+    ).text()
+    const fix = sessions.split("## Fix pushes and nits")[1]?.split("\n## ")[0] ?? ""
+    expect(fix).toContain(
+      "Answer a round you push nothing for, a body-only fix included, with one `SendMessage` asking your reviewer for a score at the same head, since its waiter wakes on a push or a close alone.",
+    )
+    expect(await page()).toContain(
+      "or the worker's message asks for a score at the same head: the reviewer posts the verdict it holds for that head, or opens a round at that head",
+    )
   })
 })

@@ -43,7 +43,7 @@ const sized = (maxSessions: number, machine = HERE, port = 8000) => ({
   machines: {
     [machine]: {
       servers: {
-        "ornith-1.5-35b-a3b-nvfp4": {
+        "qwen4-35b-a3b-nvfp4-redhat": {
           busyAt: null,
           container: "local-vllm",
           maxSessions,
@@ -254,7 +254,7 @@ describe("--backend local runs the session on the local model through Claude Cod
       (home) => {
         modelState()(home)
         mkdirSync(join(home, "code", "acme", "app"), { recursive: true })
-        writeFileSync(join(home, ".playground", "b.md"), "A made-up task.\n")
+        writeFileSync(join(home, ".playground", "b.md"), "A made-up task.\nClass: opus\n")
       },
     )
     expect(r.code).toBe(1)
@@ -274,7 +274,10 @@ describe("--backend local runs the session on the local model through Claude Cod
         JSON.stringify({ orgs: {}, schemaVersion: 1, values: {} }),
       )
       writeFileSync(join(ext, "hooks", "glm-refused-sources.json"), JSON.stringify(SOURCES))
-      writeFileSync(join(home, ".playground", "b.md"), "Read the Example team's Linear board.\n")
+      writeFileSync(
+        join(home, ".playground", "b.md"),
+        "Read the Example team's Linear board.\nClass: opus\n",
+      )
     })
     expect(r.code).toBe(1)
     expect(r.err).toContain(
@@ -387,10 +390,17 @@ describe("the local gate: at most the sessions this machine's model server takes
     expect(r.err).toContain("serves 2 at once (models/state.json)")
   })
 
+  test("a machine whose state names its server on 8001 caps at that server's maxSessions", async () => {
+    const two = six.slice(0, 2)
+    const r = await local(start, roster(two.map((n) => row(n))), pinned(two, sized(2, HERE, 8001)))
+    expect(r.code).toBe(1)
+    expect(r.err).toContain("serves 2 at once (models/state.json)")
+  })
+
   test.each([
     ["no state file", null],
     ["no entry for this machine", sized(2, "another-machine")],
-    ["no server on the local port", sized(2, HERE, 8001)],
+    ["no server on a port a local start takes", sized(2, HERE, 9000)],
   ])("with %s the cap falls back to K's 6", async (_, state) => {
     const five = six.slice(0, 5)
     const passes = await local(start, roster(five.map((n) => row(n))), pinned(five, state))
@@ -568,6 +578,14 @@ describe("--server picks the local model a local session runs on", () => {
     expect(pinOf(r, "t4n7vx-worker")).toBe("claude-code local\n")
   })
 
+  test("a machine whose state names its server on 8001 checks and launches on 8001, pinned as its own", async () => {
+    const r = await local(start, {}, modelState(sized(6, HERE, 8001)))
+    expect(r.code, r.err).toBe(0)
+    expect(r.curl).toEqual([`-sS --max-time 5 ${at(8001)}/v1/models`])
+    expect(command(r)).toContain(`ANTHROPIC_BASE_URL=${at(8001)} `)
+    expect(pinOf(r, "t4n7vx-worker")).toBe("claude-code local\n")
+  })
+
   test("a resume pinned on the tunnel's port runs there again and keeps its pin", async () => {
     const r = await local(["resume", "t4n7vx-worker", root, ID], {}, modelState(), {
       backend: `claude-code local ${TUNNEL}`,
@@ -589,7 +607,7 @@ describe("--server picks the local model a local session runs on", () => {
     const r = await local([...start, "--server", String(TUNNEL + 1)])
     expect(r.code).toBe(1)
     expect(r.err).toContain(
-      `--server ${TUNNEL + 1} is no local model's port: it takes 8000, this machine's, or ${PORTS.map((p) => p + 10000).join(" or ")}, the peer's through ops-model-tunnel`,
+      `--server ${TUNNEL + 1} is no local model's port: it takes 8000, this machine's own model, or ${PORTS.map((p) => p + 10000).join(" or ")}, the peer's through ops-model-tunnel`,
     )
     expect(r.curl).toBeUndefined()
     expect(placing(r)).toEqual([])
@@ -642,26 +660,28 @@ describe("--server picks the local model a local session runs on", () => {
   })
 })
 
-// PG-3921: while Ops' model-night.json reserves the peer for an eval night, its model is stopped, so a start through the tunnel falls back to this machine's own; and every local start leaves a line in ops/local-starts.jsonl
-describe("an eval night's reservation and the local-start log", () => {
+// PG-3921, PG-4095: while an eval night's exclusive model lease holds the peer, its model is stopped, so a start through the tunnel falls back to this machine's own; and every local start leaves a line in ops/local-starts.jsonl
+describe("an eval night's model lease and the local-start log", () => {
   const TUNNEL = PORTS[1] + 10000
   const at = (port: number) => `http://127.0.0.1:${port}`
   const start = ["worker", "t4n7vx-worker", "b.md", "--backend", "local"]
   const hour = 3_600_000
   const until = new Date(Date.now() + hour).toISOString()
-  const flag = (over: Record<string, string> = {}) =>
-    JSON.stringify({
-      by: "ops",
-      from: new Date(Date.now() - hour).toISOString(),
-      machine: "eval-peer",
-      reason: "eval night: a model",
-      until,
-      ...over,
-    })
+  const flag = (over: { machine?: string; until?: string } = {}) =>
+    JSON.stringify([
+      {
+        from: new Date(Date.now() - hour).toISOString(),
+        holder: "model-eval:a-model",
+        mode: "exclusive",
+        reason: "eval night: a model",
+        resource: `model:${over.machine ?? "eval-peer"}:8000`,
+        until: over.until ?? until,
+      },
+    ])
   const flagged = (text: string) => (home: string) => {
     modelState()(home)
     mkdirSync(lw(home, "ops"), { recursive: true })
-    writeFileSync(lw(home, "ops", "model-night.json"), text)
+    writeFileSync(lw(home, "ops", "leases.json"), text)
   }
   const starts = (home: string) =>
     readFileSync(lw(home, "ops", "local-starts.jsonl"), "utf8")
@@ -669,19 +689,19 @@ describe("an eval night's reservation and the local-start log", () => {
       .filter(Boolean)
       .map((line) => JSON.parse(line))
 
-  test("a tunnel start inside the window falls back to 8000, pinned there, with one line naming the file and until", async () => {
+  test("a tunnel start inside the window falls back to 8000, pinned there, with one line naming the holder and until", async () => {
     const r = await local([...start, "--server", String(TUNNEL)], {}, flagged(flag()))
     expect(r.code, r.err).toBe(0)
     expect(r.curl).toEqual([`-sS --max-time 5 ${at(8000)}/v1/models`])
     expect(command(r)).toContain(`ANTHROPIC_BASE_URL=${at(8000)} `)
     expect(pinOf(r, "t4n7vx-worker")).toBe("claude-code local\n")
-    expect(r.err.match(/reserves eval-peer until/g)?.length).toBe(1)
+    expect(r.err.match(/holds eval-peer's model until/g)?.length).toBe(1)
     expect(r.err).toContain(
-      `model-night.json reserves eval-peer until ${until}, so the tunnel's port ${TUNNEL} falls back to this machine's own model on port 8000`,
+      `model-eval:a-model holds eval-peer's model until ${until}, so the tunnel's port ${TUNNEL} falls back to this machine's own model\n`,
     )
   })
 
-  test("a past until, a reservation of this machine, or a file that does not read keeps the tunnel", async () => {
+  test("a past until, a lease of this machine, or a table that does not read keeps the tunnel", async () => {
     for (const text of [
       flag({ until: new Date(Date.now() - 60_000).toISOString() }),
       flag({ machine: HERE }),
@@ -697,8 +717,7 @@ describe("an eval night's reservation and the local-start log", () => {
   test("a file that does not read warns once", async () => {
     const r = await local([...start, "--server", String(TUNNEL)], {}, flagged("{not json"))
     expect(
-      r.err.match(/model-night: .*model-night\.json is no JSON, so it counts as no reservation/g)
-        ?.length,
+      r.err.match(/leases: .*leases\.json does not read, so it counts as no lease/g)?.length,
     ).toBe(1)
   })
 
@@ -711,7 +730,7 @@ describe("an eval night's reservation and the local-start log", () => {
     expect(r.curl).toEqual([`-sS --max-time 5 ${at(8000)}/v1/models`])
     expect(command(r)).toContain(`ANTHROPIC_BASE_URL=${at(8000)} `)
     expect(pinOf(r, "t4n7vx-worker")).toBe(`claude-code local ${TUNNEL}\n`)
-    expect(r.err.match(/reserves eval-peer until/g)?.length).toBe(1)
+    expect(r.err.match(/holds eval-peer's model until/g)?.length).toBe(1)
   })
 
   test("a healed resume, no pin and --server on the tunnel, falls back to 8000 inside the window and pins the tunnel for after the night", async () => {
@@ -736,7 +755,7 @@ describe("an eval night's reservation and the local-start log", () => {
     const setup = (text: string) => (home: string) => {
       modelState(sized(2))(home)
       mkdirSync(lw(home, "ops"), { recursive: true })
-      writeFileSync(lw(home, "ops", "model-night.json"), text)
+      writeFileSync(lw(home, "ops", "leases.json"), text)
       mkdirSync(lw(home, "backends"), { recursive: true })
       for (const name of onTunnel)
         writeFileSync(lw(home, "backends", name), `claude-code local ${TUNNEL}\n`)
@@ -752,6 +771,19 @@ describe("an eval night's reservation and the local-start log", () => {
       setup(flag({ until: new Date(Date.now() - 60_000).toISOString() })),
     )
     expect(day.code, day.err).toBe(0)
+  })
+
+  // PG-4095: a session through the tunnel holds a shared model lease on the peer's server for its life, which an eval night's exclusive one refuses
+  test("a tunnel start takes a shared model lease named by the session, and a start on 8000 takes none", async () => {
+    const r = await local([...start, "--server", String(TUNNEL)])
+    expect(r.code, r.err).toBe(0)
+    const rows = JSON.parse(readFileSync(lw(r.home, "ops", "leases.json"), "utf8"))
+    expect(rows).toHaveLength(1)
+    expect(rows[0]).toMatchObject({ holder: "t4n7vx-worker", mode: "shared" })
+    expect(rows[0].resource).toMatch(new RegExp(`^model:.+:${TUNNEL - 10000}$`))
+    const here = await local(start)
+    expect(here.code, here.err).toBe(0)
+    expect(() => readFileSync(lw(here.home, "ops", "leases.json"), "utf8")).toThrow()
   })
 
   test("a local start appends one line with its time, name and port; a Claude start appends none", async () => {

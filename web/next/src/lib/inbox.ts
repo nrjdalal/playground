@@ -6,6 +6,7 @@ import {
   CLOCKS_STOPPED_AT,
   orderInboxItems,
   picksOf,
+  rankMoves,
   rowOfAnswer,
   ticksOf,
 } from "@packages/config/inbox"
@@ -131,6 +132,61 @@ export async function pinItem(id: string, pinned: boolean) {
   )
   if (error) throw new Error(error.message)
   return data
+}
+
+// A drag or a keyboard move within a tab: order is the card's group there in its new order, and the API writes the fewest ranks that hold it.
+export async function moveItem(id: string, order: string[]) {
+  const { data, error } = await unwrap(
+    apiClient.v1.inbox[":id"].move.$post({ json: { order }, param: { id } }),
+  )
+  if (error) throw new Error(error.message)
+  return data
+}
+
+// Pure: a drop's group in its new order, the dragged card taking the place of the card it was dropped on, as dnd-kit's arrayMove does; null for a drop on itself or across the pinned and the unpinned, which a move never crosses.
+export function dropOrder(rows: InboxItem[], active: string, over: string): string[] | null {
+  const card = rows.find((item) => item.id === active)
+  const target = rows.find((item) => item.id === over)
+  if (!card || !target || active === over) return null
+  const pinned = card.pinnedAt !== null
+  if (pinned !== (target.pinnedAt !== null)) return null
+  const ids = rows.filter((item) => (item.pinnedAt !== null) === pinned).map((item) => item.id)
+  const next = ids.filter((id) => id !== active)
+  next.splice(ids.indexOf(over), 0, active)
+  return next
+}
+
+// Pure: what a screen reader hears as a dragged card is dropped, where it really is: in the place it took, or in its own when the drop moves none (dropOrder), across the pinned line included.
+export function dropWords(rows: InboxItem[], active: string, over: string | null): string {
+  const tag = (id: string) => {
+    const item = rows.find((row) => row.id === id)
+    return item ? itemTag(item) : "the card"
+  }
+  if (over === null || over === active) return `${tag(active)} stays in its place`
+  return dropOrder(rows, active, over)
+    ? `${tag(active)} was dropped in ${tag(over)}'s place`
+    : `${tag(active)} stays in its place: pinned and unpinned cards move apart`
+}
+
+// Pure: the ranks a drop writes (rankMoves) laid on the list the dashboard holds, so the card lands at once, before the API's answer reads it back.
+export function withRanks<
+  T extends { archived: InboxItem[]; items: InboxItem[]; snoozed: InboxItem[] },
+>(list: T, rows: InboxItem[], order: string[], active: string): T {
+  const byId = new Map(rows.map((item) => [item.id, item.rank]))
+  const ranks = new Map(
+    rankMoves(
+      order.map((id) => ({ id, rank: byId.get(id) ?? null })),
+      active,
+    ).map((write) => [write.id, write.rank]),
+  )
+  const ranked = (items: InboxItem[]) =>
+    items.map((item) => (ranks.has(item.id) ? { ...item, rank: ranks.get(item.id)! } : item))
+  return {
+    ...list,
+    archived: ranked(list.archived),
+    items: ranked(list.items),
+    snoozed: ranked(list.snoozed),
+  }
 }
 
 // Plan: holds an open decision or draft, or an update, on the Planned shelf, out of the list and its count until it is answered, moved back or started; with planned false, Move back returns it to the list.
@@ -398,6 +454,13 @@ export const foldsByDefault = (item: InboxItem, now: number): boolean =>
     "snoozedUntil" in item.answer &&
     Date.parse(item.answer.snoozedUntil) > now)
 
+// A card's look: open whole; folded by default (foldsByDefault), its band, place line, title, result line and verbs; or collapsed to its band alone, which only the owner's own fold gives.
+export type Fold = "collapsed" | "folded" | "open"
+
+// Pure: a card's look from the owner's own toggle (null until the chevron, the band, a click or E moves it) and whether it folds by default.
+export const foldOf = (toggled: boolean | null, folds: boolean): Fold =>
+  toggled === false ? "collapsed" : (toggled ?? !folds) ? "open" : "folded"
+
 // The shelf a card sits on, each one tab of the pane: the list, or one of the shelves beside it.
 export type Shelf = "archived" | "done" | "inbox" | "planned" | "progress" | "snoozed"
 
@@ -421,8 +484,9 @@ export const waiting = (item: InboxItem): boolean =>
 const dismissedMark = (item: InboxItem): boolean =>
   item.answer !== null && "dismissed" in item.answer && item.answer.dismissed === true
 
-// Pure: the verbs a card offers on its shelf, by its state: Seen while unread; what waits takes Later, Archive and Dismiss, with Plan in the list and Move back on Planned; an update in the list takes Done too; an answered, working or failed one takes Done and Dismiss, with Move back on Planned; an archived one Later, Move back and Dismiss, with no Later on one answered; and one on Done its Archive and Dismiss until dismissed, with Move back and no Archive on one set aside while it waited, and no Archive on one whose send failed.
+// Pure: the verbs a card offers on its shelf, by its state: Seen while unread; what waits takes Later, Archive and Dismiss, with Plan in the list and Move back on Planned; an update in the list takes Done too; an answered, working or failed one takes Done and Dismiss, with Move back on Planned; an archived one Later, Move back and Dismiss, with no Later on one answered; and one on Done its Archive and Dismiss until dismissed, with Move back and no Archive on one set aside while it waited, and no Archive on one whose send failed. A pinned card offers none, since Unpin comes first.
 export function verbs(item: InboxItem, shelf: Shelf): Verb[] {
+  if (item.pinnedAt) return []
   if (shelf === "done") {
     const archives = item.status !== "cleared" && item.delivery?.status !== "failed"
     return [
@@ -518,7 +582,7 @@ export function pinnedView(
       ? []
       : shown.filter((item) => !order.includes(item.id)).sort((a, b) => b.ref - a.ref)
   const [base, waiting] = placed.length === 0 ? [held, []] : [placed, held]
-  // a card pinned, by him or a session, rises at once and an unpinned one goes back to its place, since kept, the order he keeps, holds no pin
+  // a card pinned, by him or a session, rises at once and one he unpins goes back to its place among the cards never placed, above the placed, since kept, the order he keeps, holds no pin
   return { held: waiting, kept: base.map((item) => item.id), rows: orderInboxItems(base) }
 }
 
@@ -611,18 +675,26 @@ export const dismissable = (item: InboxItem): boolean =>
   (item.kind === "update" || item.status !== "open" || chosen(item)?.choice === "replied") &&
   !answeredDismissedAt(item)
 
-// Pure: what a shelf's tab does, by its place: Archive's one click dismisses each card in turn, Done's marks what is unread on it as read and its menu entry reads muted once none is, and In progress and Later have no one click.
+// Pure: what Mark all as read marks: every unread update and open ask on screen, a pinned card aside.
+export const unreadIds = (items: InboxItem[]): string[] =>
+  items
+    .filter((item) => !item.pinnedAt && item.readAt === null)
+    .filter((item) => item.kind === "update" || item.status === "open")
+    .map((item) => item.id)
+
+// Pure: what a shelf's tab does, a pinned card aside, by its place: Archive's one click dismisses each card in turn, Done's marks what is unread on it as read and its menu entry reads muted once none is, and In progress and Later have no one click.
 export function shelfRow(
   place: Exclude<Shelf, "inbox">,
   shelf: InboxItem[],
 ): { bulk: { each: boolean; ids: string[] } | null; muted: boolean; unread?: number } {
+  const loose = shelf.filter((item) => !item.pinnedAt)
   if (place === "archived")
     return {
-      bulk: shelf.length > 0 ? { each: true, ids: shelf.map((item) => item.id) } : null,
+      bulk: loose.length > 0 ? { each: true, ids: loose.map((item) => item.id) } : null,
       muted: false,
     }
   if (place !== "done") return { bulk: null, muted: false }
-  const unread = shelf.filter(dismissable)
+  const unread = loose.filter(dismissable)
   return {
     bulk: shelf.length > 0 ? { each: false, ids: unread.map((item) => item.id) } : null,
     muted: unread.length === 0,
@@ -871,7 +943,7 @@ const stepLine = (answer: Steps): string | null => {
   return null
 }
 
-// Pure: what a link points to, named from the link itself when its poster gave no label: a Linear ticket's ID, a pull request or issue as owner/repo#N, Open thread for a Slack link, else the site.
+// Pure: what a link points to, named from the link itself: a Linear ticket's ID, a pull request or issue as owner/repo#N, Open thread for a Slack link, else the site.
 const linkName = (url: URL): string => {
   const host = url.hostname
   if (host === "slack.com" || host.endsWith(".slack.com")) return "Open thread"
@@ -911,13 +983,18 @@ export function upfrontLink(
 // The decisions whose preview names where they land, the API's PLACED_TYPES restated (a test holds the two equal).
 export const PLACED_TYPES = ["ship", "slack", "ticket"] as const
 
-// Pure: where an answered item was carried out, named for what was done: the poster's https URL and its label, else a name drawn from the link; null without one.
+// Pure: where an answered item was carried out: the poster's https URL, named by the link's own name, with the poster's label in front as a verb (an old label that already ends with the name shows once); null without one.
 export function resultLink(item: InboxItem): { href: string; label: string } | null {
   if (item.kind === "update") return null
   const answer = chosen(item)
   const url = httpsUrl(answer?.link)
   if (!url) return null
-  return { href: url.href, label: answer?.linkLabel ?? linkName(url) }
+  const name = linkName(url)
+  const verb = answer?.linkLabel
+  return {
+    href: url.href,
+    label: !verb || verb === name || verb.endsWith(` ${name}`) ? (verb ?? name) : `${verb} ${name}`,
+  }
 }
 
 // Pure: the oldest open decision or draft a session posted, which it depends on, so it reads Waiting on your inbox, with the orange eye, linked to that item; null when it posted none still open, or is a probe, which waits on its spawner, never the owner.

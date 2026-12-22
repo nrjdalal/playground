@@ -243,11 +243,12 @@ export const askState = (out: string): string | undefined => {
   }
 }
 
-// Pure: the resume a move runs, from a session's spawn.sh resume record: its exec line, which keeps its model, effort and PRs, with its account swapped for `to` and --priority added; null for a record with no exec line or an account that is no plain email.
-export function resumeCommand(record: string, to: string): string | null {
+// Pure: the resume a move runs, from a session's spawn.sh resume record: its exec line, which keeps its model, effort and PRs, with its account swapped for `to` and --priority added; a checker's keeps no model, since spawn.sh runs it on models.checker alone and refuses any other; null for a record with no exec line or an account that is no plain email.
+export function resumeCommand(record: string, to: string, checker: boolean): string | null {
   const exec = record.split("\n").find((l) => l.startsWith("exec "))
   if (!exec || !/^[\w.+-]+@[\w.-]+$/.test(to)) return null
-  const words = exec.slice("exec ".length).replace(/ --account \S+/g, "")
+  let words = exec.slice("exec ".length).replace(/ --account \S+/g, "")
+  if (checker) words = words.replace(/ --model \S+/, "")
   return `${words} --account '${to}' --priority`
 }
 
@@ -279,6 +280,7 @@ export function holdsOf(
 export async function runMoves(
   moves: Move[],
   deps: {
+    checker: (name: string) => boolean
     data: string
     dryRun: boolean
     marked?: (name: string) => boolean
@@ -292,7 +294,11 @@ export async function runMoves(
   const priority = join(deps.data, PRIORITY_MOVE)
   try {
     for (const move of moves) {
-      const resume = resumeCommand(await deps.record(move.name).catch(() => ""), move.to)
+      const resume = resumeCommand(
+        await deps.record(move.name).catch(() => ""),
+        move.to,
+        deps.checker(move.name),
+      )
       if (!resume) {
         out.push(`move of ${move.name} to ${move.to} skipped: its resume record holds no exec line`)
         continue
@@ -314,7 +320,9 @@ export async function runMoves(
         )
         continue
       }
-      out.push(`moved ${move.name} to ${move.to}`)
+      // spawn.sh's line for a session whose record named a model models.claude no longer lists, so it came back on another
+      const fell = resumed.out.split("\n").find((l) => l.includes("models.claude no longer lists"))
+      out.push(`moved ${move.name} to ${move.to}${fell ? `; ${fell}` : ""}`)
       // the resume's --priority marks its row, which the sessions gate leaves out of its count, so a row the mark was not on before the move has it cleared
       if (deps.marked?.(move.name)) continue
       const roster = join(deps.repo, "scripts", "roster.ts")
@@ -343,6 +351,35 @@ export function movesToTell(
     if (key) keys.push(key)
     if (!key || !told.has(key)) tell.push(line)
   }
+  return { keys, tell }
+}
+
+// Pure: the waits a pass tells Ops, by their place in the list, once a hold. One hold is one account held for one cause (a limit, or an account gone or refused) until its reset passes; a later reset is a new hold. One that names no reset, as a limit screen's, ends once no pass has read it for MOVE_MIN_MS, and a reset read after it is the same hold's. The keys, `<account> wait <cause> <reset|seen> <when it ends>`, are every hold still standing, so a pass that plans no wait for one keeps it told.
+export function waitsToTell(
+  waits: { account: string; cause?: "gone" | "refused"; until: string | null }[],
+  told: Set<string>,
+  now: Date,
+): { keys: string[]; tell: number[] } {
+  const holds = new Map<string, { end: number; reset: boolean }>()
+  for (const key of told) {
+    const [account, step, cause, kind, ends] = key.split(" ")
+    const end = Date.parse(ends ?? "")
+    if (step === "wait" && end > now.getTime())
+      holds.set(`${account} wait ${cause}`, { end, reset: kind === "reset" })
+  }
+  const tell: number[] = []
+  for (const [i, wait] of waits.entries()) {
+    const id = `${wait.account} wait ${wait.cause ?? "limit"}`
+    const prior = holds.get(id)
+    const reset = wait.until === null ? undefined : Date.parse(wait.until)
+    const later = prior?.reset && reset !== undefined && reset > prior.end
+    if (!prior || later) tell.push(i)
+    if (prior?.reset && !later) continue
+    holds.set(id, { end: reset ?? now.getTime() + MOVE_MIN_MS, reset: reset !== undefined })
+  }
+  const keys = [...holds].map(
+    ([id, { end, reset }]) => `${id} ${reset ? "reset" : "seen"} ${new Date(end).toISOString()}`,
+  )
   return { keys, tell }
 }
 
@@ -648,6 +685,10 @@ export async function moveCycle(options: {
   const split = hostedRequest(due.moves, asked, hosted, now)
   if (split.request) await writeAtomic(hostedPath, `${JSON.stringify(split.request)}\n`)
   const lines = await runMoves([...plan.moves, ...got.moves, ...split.moves], {
+    checker: (name) =>
+      ["reviewer", "tester"].includes(
+        factoryRoleOf(name, agents.find((a) => a?.name === name)?.kind),
+      ),
     data,
     dryRun: options.dryRun ?? false,
     marked: (name) => agents.find((a) => a?.name === name)?.priority === "1",
@@ -700,7 +741,8 @@ export async function moveCycle(options: {
   }
   // a card a move ran past is closed, so it no longer waits on the owner; a settle that fails is told to Ops, since the card then still reads open
   for (const move of due.moves) {
-    if (!lines.includes(`moved ${move.name} to ${move.to}`)) continue
+    const done = `moved ${move.name} to ${move.to}`
+    if (!lines.some((l) => l === done || l.startsWith(`${done}; `))) continue
     const id = asked[askKey(move)]!.id
     const settled = await askCli(
       "settle",
@@ -739,11 +781,13 @@ export async function moveCycle(options: {
     keep.add(key)
     if (!told.has(key)) await queue(managerOf(agents, "ops"), line)
   }
-  for (const [i, wait] of plan.waits.entries()) {
-    const key = `${wait.account} wait ${wait.until}`
-    keep.add(key)
-    if (!told.has(key)) await queue(managerOf(agents, "ops"), waits[i]!)
-  }
+  const held = waitsToTell(
+    plan.waits.map((w) => ({ account: w.account, cause: cause(w.account), until: w.until })),
+    told,
+    now,
+  )
+  for (const key of held.keys) keep.add(key)
+  for (const i of held.tell) await queue(managerOf(agents, "ops"), waits[i]!)
   for (const [i, ask] of plan.asks.entries()) {
     const key = askKey(ask)
     keep.add(key)

@@ -145,7 +145,8 @@ const run = (role: string, name: string) => {
   mkdirSync(bin, { recursive: true })
   writeFileSync(
     join(repo, "packages", "scripts", "src", "playground", "cli.ts"),
-    `await Bun.write("${home}/cli.log", process.argv.slice(2).join(" "))\n`,
+    // the file is there 200 ms before its words, as a loaded machine can leave it, so a wait for the file alone reads it empty
+    `await Bun.write("${home}/cli.log", "")\nawait Bun.sleep(200)\nawait Bun.write("${home}/cli.log", process.argv.slice(2).join(" "))\n`,
   )
   writeFileSync(join(bin, "gh"), `#!/bin/sh\necho "gh $*" >> "${home}/calls.log"\n`)
   chmodSync(join(bin, "gh"), 0o755)
@@ -170,12 +171,14 @@ const until = async (ok: () => boolean) => {
   for (let i = 0; i < 100 && !ok(); i++) await Bun.sleep(100)
   return ok()
 }
+// a file's text, empty while it is missing
+const textOf = (path: string) => (existsSync(path) ? readFileSync(path, "utf8") : "")
 
 describe("the scripted session", () => {
   test("registers at its pid and keeps a transcript while it runs, and removes its registry file when signalled", async () => {
     const { child, home, repo } = run("dispatcher", "dispatcher")
     const registry = join(home, ".claude", "sessions", `${child.pid}.json`)
-    expect(await until(() => existsSync(registry))).toBe(true)
+    expect(await until(() => textOf(registry) !== "")).toBe(true)
     expect(JSON.parse(readFileSync(registry, "utf8"))).toMatchObject({
       cwd: repo,
       name: "dispatcher",
@@ -188,10 +191,10 @@ describe("the scripted session", () => {
     const transcript = join(projects, project!, "dispatcher-id.jsonl")
     child.stdin.write("\x1b[200~Add a line to the README saying hello\x1b[201~\r")
     child.stdin.flush()
-    expect(await until(() => existsSync(join(home, "cli.log")))).toBe(true)
+    expect(await until(() => textOf(join(home, "cli.log")) !== "")).toBe(true)
     expect(readFileSync(join(home, "cli.log"), "utf8")).toBe("builder")
     expect(readFileSync(join(home, ".playground", "handoffs", "gate-task.md"), "utf8")).toBe(
-      "Add a line to the README saying hello\n",
+      "Add a line to the README saying hello\nClass: opus\n",
     )
     const said = readFileSync(transcript, "utf8")
       .trim()
@@ -207,7 +210,7 @@ describe("the scripted session", () => {
 
   test("a worker opens its PR through gh as it starts", async () => {
     const { child, home } = run("worker", "gate-worker")
-    expect(await until(() => existsSync(join(home, "calls.log")))).toBe(true)
+    expect(await until(() => textOf(join(home, "calls.log")) !== "")).toBe(true)
     expect(readFileSync(join(home, "calls.log"), "utf8")).toContain(
       "gh pr create --title the routed task",
     )

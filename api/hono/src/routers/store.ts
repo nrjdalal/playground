@@ -158,7 +158,7 @@ export const extRouter = new Hono<{ Variables: StoreVariables }>()
     describeRoute({
       tags: ["Extensions"],
       description:
-        "Judge a proposal with a reason: score records your 0 to 5 and a 5 accepts it, refused on a proposal you wrote, accept is your own call, reject removes it; each refuses unless the proposal is still the commit named",
+        "Judge a proposal with a reason: score records your 0 to 5, refused on a proposal you wrote, and a 5 accepts it unless the owner alone accepts the item, accept is your own call, reject removes it; each refuses unless the proposal is still the commit named",
       ...responses(validationErrorResponses, notFoundErrorResponses, conflictErrorResponses),
     }),
     sValidator(
@@ -221,7 +221,8 @@ export const extRouter = new Hono<{ Variables: StoreVariables }>()
     "/search",
     describeRoute({
       tags: ["Extensions"],
-      description: "The words in each scope's accepted items, by line, at most 50",
+      description:
+        "The words in each scope's items, accepted or proposed, by line or key, at most 50",
       ...responses(validationErrorResponses),
     }),
     sValidator(
