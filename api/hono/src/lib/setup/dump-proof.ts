@@ -10,7 +10,8 @@ const PROOF_LIMIT_MS = 10 * 60_000
 const READY_TRIES = 30
 
 const COUNTED = ["inbox_item", "session", "user"]
-const OWN_SCHEMAS = "schemaname NOT IN ('information_schema', 'pg_catalog')"
+// Leaves out every pg_ schema, a live client's pg_temp_<n> included, since pg_dump dumps no temporary table.
+const OWN_SCHEMAS = "schemaname <> 'information_schema' AND schemaname !~ '^pg_'"
 
 // One line a table, then one a counted table with its rows.
 const CENSUS = `SELECT format('table %I.%I', schemaname, tablename) FROM pg_tables WHERE ${OWN_SCHEMAS};
@@ -82,7 +83,7 @@ const differences = (liveStdout: string, restoredStdout: string): string[] => {
   ]
 }
 
-// Restores dumpPath into a throwaway container of image, removed with its volume on every path, and returns why the dump is not proved (null when it is) and the line that names a throwaway Docker would not remove.
+// Restores dumpPath into a throwaway container of image, removed with its volume whatever fails, and returns why the dump is not proved (null when it is) and, when Docker would not remove the throwaway, the line that does.
 export async function proveDump({
   docker,
   dumpPath,
@@ -99,7 +100,7 @@ export async function proveDump({
   live: string
   name: string
   wait: (ms: number) => Promise<void>
-}): Promise<{ leftover: string[]; refused: string | null }> {
+}): Promise<{ leftover: string | null; refused: string | null }> {
   const proof = `${name}-proof-${randomUUID().slice(0, 8)}`
   const inside = "/tmp/proof.dump"
   const late = Promise.withResolvers<never>()
@@ -191,11 +192,7 @@ export async function proveDump({
   const removed = await docker(["rm", "-f", "-v", proof])
   const left = removed.code !== 0 && !/no such container/i.test(removed.stderr)
   return {
-    leftover: left
-      ? [
-          `the throwaway copy ${proof} is still there (${said(removed)}); remove it with: docker rm -f -v ${proof}`,
-        ]
-      : [],
+    leftover: left ? `remove the throwaway copy with: docker rm -f -v ${proof}` : null,
     refused,
   }
 }

@@ -123,7 +123,8 @@ export async function moveToLoopback(
   })
   if (refused) {
     const error = await refuse(`proving the dump of ${name}`, { code: 1, stderr: refused })
-    throw leftover.length ? new MoveError([error.message, ...leftover].join("; ")) : error
+    // the remove line first, since the roll keeps the first 300 characters
+    throw leftover ? new MoveError(`${leftover}; ${error.message}`) : error
   }
   const stopped = await docker(["stop", name])
   if (stopped.code !== 0) throw new MoveError(`docker stop ${name} failed: ${said(stopped)}`)
@@ -167,7 +168,7 @@ export async function moveToLoopback(
   return [
     `Moved the database ${name} onto 127.0.0.1:${port} alone, keeping its data`,
     `its dump, proved to restore, is ${dumpPath}`,
-    ...leftover,
+    ...(leftover ? [leftover] : []),
     `${old} is stopped and kept; once the Dashboard reads its data, remove it with: ${removeLine(name)}`,
   ]
 }
