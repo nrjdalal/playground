@@ -799,7 +799,7 @@ describe("the gate's room readings", () => {
 })
 
 // A run that went ahead over the line after its wait read the host's load as a code FAIL, and held a ship twice (#3528).
-// Runs that started between the two lines passed, so a run waits at the lower and is refused at the higher alone.
+// The ship runs measured between the two lines passed, so a run waits at the lower and is refused at the higher alone.
 describe("a run whose machine stays over the load line", () => {
   const SHA = "a11fb8850c8304a91ab714b2ff46ad89fe7411a7"
   // each read takes the next load, the last one standing

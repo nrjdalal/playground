@@ -48,7 +48,7 @@ const ROUTE_WAIT_MS = 180_000
 const SCRIPTS_WAIT_MS = 150_000
 const USAGE_WAIT_MS = 60_000
 const ROOM_WAIT_MS = 600_000
-// The refuse line, as a share of the cores: runs that started past the wait line and under this one passed every step, so only a load over it means the run would measure this machine.
+// The refuse line, as a share of the cores: the ship runs measured between the wait line and this one passed every step, so only a load over it means the run would measure this machine.
 const REFUSE_SHARE = 1.25
 // The waits steps 5 to 7 add for their own actions: a job to stop, one to beat again, its red row to show, and the supervisor's 30s look at main.
 const STOP_WAIT_MS = 10_000
