@@ -4,7 +4,7 @@ import { join } from "node:path"
 import type { Kind, Out, Who } from "./bridge"
 import type { Extra } from "./outbound"
 
-// The one way into ops-wa: a unix socket in its own folder, mode 600, one JSON line each way ({body, alert?, delete?, edit?, file?, location?, quote?, source?, status?, to?} in, `alert: true` an urgent alert to both numbers at once, `alert: "first"` one to the owner first with its source, `to: "alert"` a guest's reply, the rest a send's Extra (outbound.ts), `location` as [latitude, longitude], with a file, a location or a delete the body may be empty, or {alertSet} in, an owner's message id, or {react, id?, to?} in, a reaction, or {photo} in, a file's absolute path, or {settingSet: {id, key, value}} in, or {settingPropose: {key, value}} in, a session's proposal, or {settingPropose: {key, reset: true}} in, its proposed reset, or {ownerRun: {step, on?}} in, a session's ask for a listed step, {sent, ids?, note?} or {refusal} out, `ids` the sent messages' ids, the note saying who an alert missed); it listens on no port.
+// The one way into ops-wa: a unix socket in its own folder, mode 600, one JSON line each way ({body, alert?, delete?, edit?, file?, location?, quote?, source?, status?, to?, urgent?} in, `alert: true` an urgent alert to both numbers at once, `alert: "first"` one to the owner first with its source, `to: "alert"` a guest's reply, the rest a send's Extra (outbound.ts), `location` as [latitude, longitude], with a file, a location or a delete the body may be empty, or {alertSet} in, an owner's message id, or {react, id?, to?} in, a reaction, or {photo} in, a file's absolute path, or {settingSet: {id, key, value}} in, or {settingPropose: {key, value}} in, a session's proposal, or {settingPropose: {key, reset: true}} in, its proposed reset, or {ownerRun: {step, on?}} in, a session's ask for a listed step, {sent, ids?, note?} or {refusal} out, `ids` the sent messages' ids, the note saying who an alert missed); it listens on no port.
 export const socketPath = (data: string) => join(data, "whatsapp", "wa.sock")
 
 type Reply = { ids?: string[]; note?: string; refusal?: string; sent?: true }
@@ -58,6 +58,7 @@ export function serve(
           source?: unknown
           status?: unknown
           to?: unknown
+          urgent?: unknown
         } = {}
         try {
           asked = JSON.parse(socket.data.text) as typeof asked
@@ -127,6 +128,7 @@ export function serve(
             location: typeof lat === "number" && typeof lon === "number" ? { lat, lon } : undefined,
             quote: word(asked.quote),
             status: asked.status === true ? true : undefined,
+            urgent: asked.urgent === true ? true : undefined,
           }).filter(([, v]) => v !== undefined),
         )
         if (
@@ -204,17 +206,20 @@ export const photoRequest = (path: string, file: string) => ask(path, { photo: f
 // wa alert-set's side: the owner's message id to ops-wa, and its answer.
 export const requestAlertSet = (path: string, id: string) => ask(path, { alertSet: id }, 60_000)
 
+// How long an ask that ends in a question to the owner waits for its answer: the question goes behind every send before it, each at its typing time.
+const ASK_MS = 600_000
+
 // settings set --from-owner-msg's side: the owner's message id, the key and the value as typed, to ops-wa, and its answer.
 export const requestSettingSet = (path: string, id: string, key: string, value: string) =>
-  ask(path, { settingSet: { id, key, value } }, 60_000)
+  ask(path, { settingSet: { id, key, value } }, ASK_MS)
 
 // settings set and reset --propose's side: a session's key and value, or its key alone to reset it, to ops-wa, which asks the owner, and its answer.
 export const requestSettingPropose = (path: string, key: string, value?: string) =>
-  ask(path, { settingPropose: value === undefined ? { key, reset: true } : { key, value } }, 60_000)
+  ask(path, { settingPropose: value === undefined ? { key, reset: true } : { key, value } }, ASK_MS)
 
 // owner-run's side: a listed step and the peer it names, to ops-wa, which checks both, asks the owner and runs it on their yes, and its answer.
 export const requestOwnerRun = (path: string, step: string, on?: string) =>
-  ask(path, { ownerRun: { on, step } }, 600_000)
+  ask(path, { ownerRun: { on, step } }, ASK_MS)
 
 async function ask(path: string, line: object, timeoutMs: number): Promise<Reply> {
   if (!existsSync(path)) return { refusal: "ops-wa is not running: its job is off or stopped" }
