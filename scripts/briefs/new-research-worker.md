@@ -19,6 +19,7 @@ A Zendesk help centre that refuses WebFetch and curl answers its public API: `/a
 Fetch YouTube subtitles with yt-dlp one video at a time with `--sleep-subtitles 3`, since 6 in parallel met HTTP 429 and a serial rerun fetched all 14 (13 Dec); for a frame, a headless YouTube page in agent-browser plays once `eval` sets `video.muted = true` and calls `play()`, and setting `currentTime` seeks it with no media download.
 agent-browser takes its city from the Mac's IP, so on a geo-aware site switch the city before the first shot, check every header, and grey a home town that slipped through; keep no shot of a bot-wall page, since one can print the Mac's IP.
 Run no build, suite, install or other run-slot command, since a `--reads-only` start took no slot room.
+Timebox any smoke test that calls an AWS SDK client at 40 seconds (`timeout 40`, or the Bash call's own timeout on a Mac), since a wrong credential shape makes it hang silently.
 Keep the environment and every secret out of every output.
 A count of files names the command that gave it, its `find` or `ls` form written out (`-maxdepth`, `-name`), so a second reader gets the same number, since one folder once read 82 files to one reader and 41 to another.
 A check GitHub cannot answer reads `unchecked: gh down` with the UTC time, never open, closed or none, since those read as facts the run never checked.
