@@ -208,8 +208,8 @@ test("two writes that meet one stale lock never both hold it", async () => {
   const gates = { first: join(at, "first"), late: join(at, "late") }
   mkdirSync(lockPath(at), { recursive: true })
   writeFileSync(join(lockPath(at), MARKER), "")
-  const old = new Date(Date.now() - 10 * 60_000)
-  utimesSync(lockPath(at), old, old)
+  // the calls judge it by the real clock, which the clock-ahead pass does not move, so its age counts from no clock
+  utimesSync(lockPath(at), 0, 0)
   writeFileSync(list, "[]")
   const add = (name: "first" | "late") =>
     Bun.spawn(
@@ -255,6 +255,9 @@ test("a write waits for an older copy's lock folder, then refuses, leaving it", 
   const lock = lockPath(at)
   mkdirSync(lock, { recursive: true })
   writeFileSync(join(lock, "owner"), "older")
+  // stamped by the test's clock, since the clock-ahead pass moves that one and not the file system's
+  const now = new Date()
+  utimesSync(lock, now, now)
   let ran = false
   expect(() => withLock(at, () => (ran = true), { wait: 200 })).toThrow("another write holds")
   expect(ran).toBe(false)
