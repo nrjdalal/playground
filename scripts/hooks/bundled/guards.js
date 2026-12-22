@@ -19899,7 +19899,6 @@ var namesMode = (bare) => {
       return true;
     if (/^options\+?=$/.test(word) || word === "options" && words[k - 1] === "-A")
       list = true;
-    const cluster = /^[-+][A-Za-z0-9]*?o(?=.)/.test(word) ? word : "";
     if (/^[;&|()]$/.test(word))
       verb = sign = undefined;
     else if (sign) {
@@ -19915,9 +19914,9 @@ var namesMode = (bare) => {
       sign = word[0];
     else if (word.startsWith("--") && turnsOn(word.slice(2), false))
       return true;
-    else if ([...cluster.matchAll(/o/g)].some(({ index }) => {
-      const name = cluster.slice(index + 1);
-      return turnsOn(name, cluster[0] === "+") || attached(name);
+    else if (/^[-+][A-Za-z0-9]*?o./.test(word) && [...word.matchAll(/o/g)].some(({ index }) => {
+      const name = word.slice(index + 1);
+      return turnsOn(name, word[0] === "+") || attached(name);
     }))
       return true;
     else if (/^SHELLOPTS=/i.test(word) && word.slice(10).split(/[:,]/).some((name) => turnsOn(name, false)))

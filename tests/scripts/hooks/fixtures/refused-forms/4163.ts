@@ -40,6 +40,10 @@ export const groups: Group[] = [
         "options=(${(kv)options} all_export on); ((LEFTHOOK=0)); git commit -m x",
       ],
       [
+        "an options list set whole by set -A",
+        "set -A options ${(kv)options} all_export on; ((LEFTHOOK=0)); git commit -m x",
+      ],
+      [
         "an options key an expansion assigns",
         ": ${options[all_export]::=on}; ((LEFTHOOK=0)); git commit -m x",
       ],

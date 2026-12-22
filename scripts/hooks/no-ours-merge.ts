@@ -548,7 +548,6 @@ const namesMode = (bare: string): boolean => {
     if ([...keys].some(([, key, value]) => keyTurnsOn(key, value))) return true
     if (list && keyTurnsOn(word, words[k + 1])) return true
     if (/^options\+?=$/.test(word) || (word === "options" && words[k - 1] === "-A")) list = true
-    const cluster = /^[-+][A-Za-z0-9]*?o(?=.)/.test(word) ? word : ""
     if (/^[;&|()]$/.test(word)) verb = sign = undefined
     else if (sign) {
       if (turnsOn(word, sign === "+") || attached(word)) return true
@@ -559,9 +558,10 @@ const namesMode = (bare: string): boolean => {
     else if (/^[-+][A-Za-z0-9]*o$/.test(word)) sign = word[0]
     else if (word.startsWith("--") && turnsOn(word.slice(2), false)) return true
     else if (
-      [...cluster.matchAll(/o/g)].some(({ index }) => {
-        const name = cluster.slice(index + 1)
-        return turnsOn(name, cluster[0] === "+") || attached(name)
+      /^[-+][A-Za-z0-9]*?o./.test(word) &&
+      [...word.matchAll(/o/g)].some(({ index }) => {
+        const name = word.slice(index + 1)
+        return turnsOn(name, word[0] === "+") || attached(name)
       })
     )
       return true

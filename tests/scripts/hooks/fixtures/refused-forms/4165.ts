@@ -27,6 +27,10 @@ export const groups: Group[] = [
         "set -1oALL_EXPORT; ((LEFTHOOK=0)); git commit -m x",
       ],
       [
+        "zsh's set with the name as the word after a cluster holding a digit",
+        "set -1o ALL_EXPORT; ((LEFTHOOK=0)); git commit -m x",
+      ],
+      [
         "zsh's set with the negated name attached to +o",
         "set +ono_all_export; ((LEFTHOOK=0)); git commit -m x",
       ],
