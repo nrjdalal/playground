@@ -17,6 +17,7 @@ Two jobs hold a tunnel, one for each side that holds the ssh key:
 - The machine that runs the Dashboard dials out to the machine you sit at, which holds no key into it: use `ops-mac-tunnel` ([Bring the Dashboard to another machine](/docs/jobs#bring-the-dashboard-to-another-machine)).
 
 The steps below set up the second, since it needs `.env` keys and a sign-in link.
+Both need `PLAYGROUND_TUNNEL_HOST` set in the `.env` of the machine that runs the Dashboard: `ops-tunnel` ends its tunnel while the Dashboard does not say its tunnel protections are on.
 Turn either job on as any job ([Turn a job on](/docs/jobs#turn-a-job-on)).
 
 ## Set it up

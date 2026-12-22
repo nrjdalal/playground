@@ -74,6 +74,7 @@ Sessions that work together share a workspace as full-height columns ([SPAWN.md]
   ops-tunnel (`packages/scripts/src/ops-tunnel/`, off by default) runs on a Mac whose Dashboard lives on another machine, holding `ssh -L 127.0.0.1:<port>:127.0.0.1:<port>` with the key `~/.ssh/playground_spark`.
   Its `jobs.opsTunnel` row's `config.host` names the machine, and `config.port` is the same at both ends, 1355 by default.
   So its link, `https://dashboard.playground.localhost:<port>/dashboard` on the default `live.branch`, is that machine's live Dashboard's own web origin, which its trusted origins already name, and the API's origin goes through the same port.
+  It reads `/api/health` through the forward each minute and ends ssh with a `down:` beat and no card unless `tunnel` reads true, so `PLAYGROUND_TUNNEL_HOST` must be set on the Dashboard's machine, as ops-mac-tunnel's does.
   That machine serves under this Mac's own portless CA, which its setup copies there, so the owner trusts no new CA.
   A session asks for the host and then the switch as two Inbox guard decisions, `{"config": {"host": ...}}` then `{"enabled": true}`, so the owner only clicks Approve; a session that cannot post them reports up its chain and sets nothing itself.
   It starts ssh again after a drop, 2 s on and doubling to 60 s, from 2 s again once a link held 60 s.
