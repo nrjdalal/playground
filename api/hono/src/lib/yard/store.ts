@@ -844,12 +844,12 @@ export const requestInvite = async (db: Database, caller: Caller, login: string)
       .limit(1)
     if (waits)
       throw new ApiError(409, "CONFLICT", `${forLogin} already waits for the owner's answer`)
-    const now = Date.now()
+    // Postgres's day, since its clock stamps created_at
     const today = await tx.$count(
       yardInvite,
       and(
         eq(yardInvite.requestedBy, caller.id),
-        gte(yardInvite.createdAt, new Date(now - (now % DAY_MS))),
+        gte(yardInvite.createdAt, sql`date_trunc('day', now(), 'UTC')`),
       ),
     )
     if (today >= REQUESTS_DAY)
