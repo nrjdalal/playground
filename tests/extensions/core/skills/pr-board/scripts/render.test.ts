@@ -130,7 +130,7 @@ test("a PR not updated in the last 7 days is left out of a listed repo, open, la
   const at = (n: number, days: number) =>
     row({ n, updated: new Date(NOW.getTime() - days * 24 * 3600_000).toISOString() })
   const card = build(
-    { merged: [], rows: [at(1, 6), at(2, 8), at(3, 6), at(4, 8), at(5, 6), at(6, 8)], ship: null },
+    { merged: [], rows: [at(1, 6), at(2, 8), at(3, 6), at(4, 8), at(5, 6), at(6, 8)], ships: [] },
     { ...CONFIG, later: ["acme/app#3", "acme/app#4"], never: ["acme/app#5", "acme/app#6"] },
     {},
     NOW,
@@ -155,7 +155,7 @@ test("a row is ready only on CLEAN, or on UNSTABLE with CodeRabbit the only chec
     row({ merge: "UNKNOWN", n: 5, repo: "outside/lib" }),
     row({ merge: "BLOCKED", n: 6 }),
   ]
-  const card = build({ merged: [], rows, ship: null }, CONFIG, {}, NOW)
+  const card = build({ merged: [], rows, ships: [] }, CONFIG, {}, NOW)
   const ready = card.text.split("\n").find((l) => l.includes("Ready on your word"))!
   expect([...ready.matchAll(/\[#(\d+)\]/g)].map((m) => m[1])).toEqual(["2", "3"])
   const state = (n: number) =>
@@ -649,7 +649,7 @@ test("a row is green with no CodeRabbit review, and in work with an open thread"
 const blocks = (card: Card): string[] => card.text.split("```").filter((_, i) => i % 2)
 
 const taskRows = (tasks: string): string[] =>
-  blocks(build({ merged: [], rows: [row({})], ship: null }, CONFIG, {}, NOW, tasks))[1]!
+  blocks(build({ merged: [], rows: [row({})], ships: [] }, CONFIG, {}, NOW, tasks))[1]!
     .trim()
     .split("\n")
 
@@ -658,7 +658,7 @@ test("no tasks file, or one with no rows, adds no block under the table", async 
   expect(tasks).toBe("")
   for (const text of [tasks, "\n  \n"])
     expect(
-      blocks(build({ merged: [], rows: [row({})], ship: null }, CONFIG, {}, NOW, text)),
+      blocks(build({ merged: [], rows: [row({})], ships: [] }, CONFIG, {}, NOW, text)),
     ).toHaveLength(1)
 })
 
@@ -724,7 +724,7 @@ test("each repo header reads (manual) or (agentic), and a manual repo's draft th
         draft({ n: 6, merge: "DIRTY" }),
         draft({ n: 7, repo: "acme/site" }),
       ],
-      ship: null,
+      ships: [],
     },
     { ...CONFIG, manual: ["acme/app"], repos: ["acme/app", "acme/site"] },
     {},
@@ -751,7 +751,7 @@ test("a PR listed alone is marked on its row and ready at its gates, its repo st
         row({ draft: true, n: 2, repo: "outside/lib" }),
         row({ n: 3, repo: "outside/lib", scored: false }),
       ],
-      ship: null,
+      ships: [],
     },
     { ...CONFIG, manual: ["outside/lib#1", "outside/lib#3"] },
     {},
@@ -791,7 +791,7 @@ test("a reviewer login's 5/5 and PASS at the head on an owned repo render ready"
   const logins = countsOn([], "acme", "acme/app") ? ["dalonic-ai"] : []
   const card = (reviewers: string[]) =>
     build(
-      { merged: [], rows: [rowOf(node, "acme", undefined, reviewers)], ship: null },
+      { merged: [], rows: [rowOf(node, "acme", undefined, reviewers)], ships: [] },
       CONFIG,
       {},
       NOW,
