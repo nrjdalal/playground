@@ -404,7 +404,7 @@ describe("restore passes a worker's --model and drops a checker's, since a start
     for (const name of names) {
       writeFileSync(
         lw(home, "resume", `${name}.sh`),
-        `#!/bin/bash\nexec /x/scripts/spawn.sh resume ${name} ${root} ${sid} --effort high --model claude-sonnet-5-5\n`,
+        `#!/bin/bash\nexec /x/scripts/spawn.sh resume ${name} ${root} ${sid} --effort xhigh --model claude-sonnet-5-5\n`,
       )
       writeFileSync(lw(home, "runtimes", name), "herdr\n")
       writeFileSync(lw(home, "backends", name), "claude\n")
@@ -424,6 +424,7 @@ describe("restore passes a worker's --model and drops a checker's, since a start
             role: name.split("-")[0],
             status: "starting",
             task: "t",
+            pr: "https://github.com/o/r/pull/1",
           })),
         }),
       },
@@ -434,9 +435,9 @@ describe("restore passes a worker's --model and drops a checker's, since a start
     expect(r.out).not.toContain("not restored")
     for (const name of ["reviewer-x", "tester-x"]) {
       expect(execLine(r, name)).not.toContain("--model")
-      expect(execLine(r, name)).toContain("--effort high")
+      expect(execLine(r, name)).toContain("--effort xhigh")
     }
     expect(execLine(r, "worker-x")).toContain("--model claude-sonnet-5-5")
-    expect(execLine(r, "worker-x")).toContain("--effort high")
+    expect(execLine(r, "worker-x")).toContain("--effort xhigh")
   })
 })

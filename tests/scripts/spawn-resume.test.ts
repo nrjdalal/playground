@@ -869,7 +869,9 @@ describe("close ends a herdr session by closing the pane it opened (#994)", () =
       )
       expect(r.code).toBe(1)
       expect(r.err).toContain("herdr would not close pane w2:p3 (error: pane w2:p3 not found)")
-      expect(r.rosterLog).toEqual(back ? ["set worker-x status=ended", `set worker-x ${back}`] : [])
+      expect(r.rosterLog ?? []).toEqual(
+        back ? ["set worker-x status=ended", `set worker-x ${back}`] : [],
+      )
       expect(existsSync(lw(r.home, "closes", "worker-x"))).toBe(false)
     },
   )
