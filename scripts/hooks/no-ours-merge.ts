@@ -532,11 +532,23 @@ const turnsOn = (name: string, inverted: boolean): boolean =>
 const holdsName = (word: string): boolean => /(?<![\w./]|[\w./]-)allexport(?![\w./-])/i.test(word)
 // Whether a word read as an option's name holds the mode's name with other characters attached, a quote, an expansion or a redirection, that the reading does not unwrap
 const attached = (word: string): boolean => !/^[\w-]+$/.test(word) && holdsName(word)
-// Whether a word names the mode where a shell reads an option's name: after setopt or unsetopt, after a -o or +o option word, as a long option, or in SHELLOPTS, and any other word holding the name by itself counts too, since a setter this reading does not know may be the one; inside a branch, folder or message it is a name
+// Whether a key of zsh's options parameter given a value turns the mode on: on keeps its name's sense and off flips it, and a value the reading does not know counts either way
+const keyTurnsOn = (name: string, value?: string): boolean =>
+  (value !== "off" && turnsOn(name, false)) || (value !== "on" && turnsOn(name, true))
+// Whether a word names the mode where a shell reads an option's name: after setopt or unsetopt, after a -o or +o option word or attached to its o, as a long option, in SHELLOPTS, or as a key of zsh's options parameter, by element or in its list, and any other word holding the name by itself counts too, since a setter this reading does not know may be the one; inside a branch, folder or message it is a name
 const namesMode = (bare: string): boolean => {
   let verb: string | undefined
   let sign: string | undefined
-  for (const word of bare.match(/[^\s;&|()]+|[;&|()]/g) ?? []) {
+  // whether the words are zsh's options parameter's list, its keys and values in turn
+  let list = false
+  const words = bare.match(/[^\s;&|()]+|[;&|()]/g) ?? []
+  for (const [k, word] of words.entries()) {
+    if (/^[;&|]$/.test(word)) list = false
+    const [, key, value] = /([\w-]+)\]\+?:{0,2}=(\w*)/.exec(word) ?? []
+    if (key && keyTurnsOn(key, value)) return true
+    if (list && keyTurnsOn(word, words[k + 1])) return true
+    if (/^options(?:\+?=)?$/.test(word)) list = true
+    const cluster = /^[-+][A-Za-z]*?o(?=.)/.test(word) ? word : ""
     if (/^[;&|()]$/.test(word)) verb = sign = undefined
     else if (sign) {
       if (turnsOn(word, sign === "+") || attached(word)) return true
@@ -546,6 +558,13 @@ const namesMode = (bare: string): boolean => {
     } else if (word === "setopt" || word === "unsetopt") verb = word
     else if (/^[-+][A-Za-z]*o$/.test(word)) sign = word[0]
     else if (word.startsWith("--") && turnsOn(word.slice(2), false)) return true
+    else if (
+      [...cluster.matchAll(/o/g)].some(({ index }) => {
+        const name = cluster.slice(index + 1)
+        return turnsOn(name, cluster[0] === "+") || attached(name)
+      })
+    )
+      return true
     else if (
       /^SHELLOPTS=/i.test(word) &&
       word
