@@ -1672,6 +1672,22 @@ describe("a typed <number> lgtm approves that pull request's preview card (#4243
     expect(h.answers).toHaveLength(1)
   })
 
+  test("a line typed before the card was posted, and one with no time, record nothing", async () => {
+    const h = await withCards([])
+    const early = h.fake.message(jid(OWNER), "39 lgtm")
+    h.advance(5000)
+    const after = new Date(early.messageTimestamp * 1000 + 5000).toISOString()
+    h.open.push(preview(12, [link(39)], [[39]], { createdAt: after, updatedAt: after }))
+    h.advance(20_000)
+    const none = { ...h.fake.message(jid(OWNER), "39 lgtm"), messageTimestamp: undefined }
+    h.fake.upsert([early, none])
+    await h.settle()
+    expect(h.answers).toEqual([])
+    expect(h.relayed.filter((line) => line.includes("reads: 39 lgtm"))).toHaveLength(2)
+    await say(h, "39 lgtm")
+    expect(h.answers).toHaveLength(1)
+  })
+
   test("a card changed after its post says that it must be posted again", async () => {
     const h = await withCards([
       preview(12, [link(39)], [[39]], { updatedAt: "2026-11-11T02:30:00.000Z" }),
