@@ -142,9 +142,9 @@ const UNKNOWN_FIX =
 const ANYWHERE_FIX =
   "the line names more folders than the hook carries, so it cannot rule out the main checkout. Name the folder on the command instead: git -C <your worktree>, bun --cwd <your worktree>, or run it as a line of its own after a cd to a literal path."
 
-// The fix for a bun x call whose --cwd folders are all outside the main checkout and only the shell's own folder is in it: bun x is judged there too, so the call runs from the folder it names.
+// The fix for a bun x, bunx or npx call whose --cwd folders are all outside the main checkout and only the shell's own folder is in it: bun x is judged there too, so the call runs from the folder it names.
 const cdFix = (dirs: string[]) =>
-  `the shell's own folder is the main checkout, and bun x is judged there as well as in the folder you named. Run it from that folder instead: cd ${dirs.join(" or ")} first, then run the same command there (the env flags are for the main checkout's own build, not for this one).`
+  `the shell's own folder is the main checkout, and bun x is judged there as well as in the folder you named. Run it from that folder instead: cd ${dirs.join(" or ")} first, then run the same command there without its --cwd (the env flags are for the main checkout's own build, not for this one).`
 
 // A refusal's fix: the command's own where the reader named the folder it runs in, else the one for a folder the hook cannot pin down.
 const fixFor = (sure: boolean, own = INSTEAD) => (sure ? own : UNKNOWN_FIX)
@@ -891,7 +891,11 @@ async function inspect(raw: string, environment: Record<string, string | undefin
       if (ran) {
         const named = (ran.also ?? []).filter((d): d is string => d !== undefined)
         const cdOnly =
-          inMain(ran.cwd) && named.length > 0 && !unreadFolder(ran.also) && !named.some(inMain)
+          STARTED_RUNNERS.has(name) &&
+          inMain(ran.cwd) &&
+          named.length > 0 &&
+          !unreadFolder(ran.also) &&
+          !named.some(inMain)
         return refuse(ran.what, fixFor(sure, cdOnly ? cdFix([...new Set(named)]) : ran.fix))
       }
       const moved =
