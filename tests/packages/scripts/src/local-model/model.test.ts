@@ -770,7 +770,7 @@ describe("readModelMetrics (PG-2749)", () => {
     try {
       expect(await readModelMetrics(`http://127.0.0.1:${server.port}`)).toBeNull()
     } finally {
-      server.stop()
+      await server.stop()
     }
     expect(await readModelMetrics(`http://127.0.0.1:${server.port}`)).toBeNull()
   })
