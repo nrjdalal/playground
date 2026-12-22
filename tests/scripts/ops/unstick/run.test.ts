@@ -2040,7 +2040,7 @@ describe("ops-unstick's slot alerts", () => {
   const dockerRun = async (
     containers: Record<string, { started: string; time: string }> | null,
     cpu: number,
-    more: { ago?: number; client?: string } = {},
+    more: { client?: string; pids?: string[] } = {},
   ) => {
     const config = scratch()
     const ops = join(config, "playground", "ops")
@@ -2078,7 +2078,7 @@ ${lines.join("\n")}
     const key = `run-slot-3:${process.pid}`
     const state = {
       slot_idle: {
-        [key]: { cpu, pids: ["999490"], since: now - (more.ago ?? 1000), told: true },
+        [key]: { cpu, pids: more.pids ?? ["999490"], since: now - 1000, told: true },
       },
     }
     const after = (await drive({ PATH: `${bin}:${process.env.PATH}` }, config, {
@@ -2100,14 +2100,20 @@ ${lines.join("\n")}
   }
   const BUSY = { abc: { started: STARTED.after, time: "0:05:00" } }
 
-  test("an idle docker client whose container started since the slot was taken, whenever the check first saw it, raises no slot-idle", async () => {
+  test("an idle docker client whose container started since the slot was taken raises no slot-idle", async () => {
     const run = await dockerRun(BUSY, 0.01)
     expect(run.kinds).toEqual([])
     expect(run.saved?.cpu).toBe(300.01)
   })
 
+  const SEEN = ["999490", "box:1"]
+
   test("an idle docker client whose container's CPU time stands still still raises slot-idle", async () => {
-    expect((await dockerRun(BUSY, 300.01)).kinds).toEqual(["slot-idle"])
+    expect((await dockerRun(BUSY, 300.01, { pids: SEEN })).kinds).toEqual(["slot-idle"])
+  })
+
+  test("a container process the last check did not see restarts the wait, as a host's does, so short processes that read no CPU raise no slot-idle", async () => {
+    expect((await dockerRun(BUSY, 300.01)).kinds).toEqual([])
   })
 
   test("a container that started before the slot was taken adds nothing", async () => {
@@ -2125,7 +2131,9 @@ ${lines.join("\n")}
   test("a busy docker build, its builder container started since the slot was taken, raises no slot-idle, and a still one does", async () => {
     const build = "docker buildx build -t x ."
     expect((await dockerRun(BUSY, 0.01, { client: build })).kinds).toEqual([])
-    expect((await dockerRun(BUSY, 300.01, { client: build })).kinds).toEqual(["slot-idle"])
+    expect((await dockerRun(BUSY, 300.01, { client: build, pids: SEEN })).kinds).toEqual([
+      "slot-idle",
+    ])
   })
 
   test("a client with an option before its verb is a docker client, and docker version or ps is none", async () => {

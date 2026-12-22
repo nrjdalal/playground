@@ -575,7 +575,7 @@ def heavy_cap():
 
 
 def proc_where(pid):
-    """the folder and the first 80 characters of the command of a process, read as the alert is made, with NAME=value words dropped so no secret prints; empty when it is gone"""
+    """the folder and the first 80 characters of the command of a process, read as the alert is made, with NAME=value words dropped; empty when it is gone"""
     try:
         cmd = subprocess.run(["ps", "-p", pid, "-o", "command="], capture_output=True, text=True, timeout=10).stdout.strip()
         cwd = subprocess.run(["lsof", "-a", "-p", pid, "-d", "cwd", "-Fn"], capture_output=True, text=True, timeout=10).stdout
@@ -952,17 +952,17 @@ def docker_out(args):
 
 
 def container_cpu(since):
-    """The CPU time of the running containers started at or after `since` (epoch seconds), or None when docker does not answer"""
+    """The CPU time of the running containers started at or after `since` (epoch seconds) and their process ids as box:<pid>, or None when docker does not answer"""
     listed = docker_out(["ps", "-q"])
     if listed is None:
         return None
     ids = listed.split()
     if not ids:
-        return 0.0
+        return 0.0, []
     started = docker_out(["inspect", "-f", "{{.Id}} {{.State.StartedAt}}", *ids])
     if started is None:
         return None
-    total = 0.0
+    total, pids = 0.0, []
     for line in started.splitlines():
         parts = line.split()
         try:
@@ -978,9 +978,10 @@ def container_cpu(since):
             cols = row.split()
             try:
                 total += cpu_seconds(cols[1])
+                pids.append(f"box:{cols[0]}")
             except (IndexError, ValueError):
                 pass
-    return total
+    return total, pids
 
 
 def cpu_seconds(t):
@@ -1029,7 +1030,9 @@ def slot_idle_alerts(state, now_t):
                 since = now_t
             boxes = container_cpu(since)
             if boxes is not None:
-                total = round(total + boxes, 2)
+                # docker top lists live processes only, so a container that runs short processes reads flat, and a pid the last check did not see restarts the wait as a host's does
+                total = round(total + boxes[0], 2)
+                tree += boxes[1]
         # a total below the saved one means a step exited and took its CPU time with it, so the next step is measured from the new total
         # a pid the last check did not see started since, so its run is younger than the wait; an entry with no pids reads as this tree
         if not e or total - e["cpu"] >= SLOT_IDLE_CPU or total < e["cpu"] or set(tree) - set(e.get("pids", tree)):
