@@ -1,4 +1,4 @@
-import { lstat, readdir } from "node:fs/promises"
+import { lstat, readdir, realpath } from "node:fs/promises"
 import { basename, dirname, join } from "node:path"
 
 import {
@@ -47,6 +47,7 @@ export type Run = (argv: string[]) => Promise<{ code: number; out: string }>
 export type Places = {
   home: string
   homes: string[]
+  osRoots?: string[]
   rootOnly?: string[]
   run: Run
   system?: string[]
@@ -63,6 +64,9 @@ export const ROOT_FOLDERS: string[] = [
     ...Object.values(ROOT_STEPS).flatMap((step) => step.adds.map((path) => dirname(path))),
   ]),
 ].sort()
+
+// The folders a systemd .wants link may resolve into for the OS to have made it, as Ubuntu's snap presets link into /etc/xdg/systemd/user.
+export const OS_ROOTS: string[] = ["/etc", "/usr"]
 
 // The watched folders root-only by design: polkit's rules folder is root:polkitd 0750, where the install leaves every other root-step folder 0755, so only these read as known when the user cannot list them.
 export const ROOT_ONLY: string[] = [dirname(PEER_RULE)]
@@ -214,6 +218,43 @@ const dockerItems = async (run: Run): Promise<string[] | null> => {
 
 export const DOCKER_UNREAD = "docker images and containers"
 
+const under = (path: string, root: string) => path === root || path.startsWith(`${root}/`)
+
+// Whether the OS made a link in a .wants folder: it resolves into an OS root; a dangling link or one elsewhere is not.
+const osLink = async (path: string, roots: string[]): Promise<boolean> =>
+  (await lstat(path).catch(() => null))?.isSymbolicLink() === true &&
+  (await realpath(path).then(
+    (real) => roots.some((root) => under(real, root)),
+    () => false,
+  ))
+
+// Whether a systemd or user folder holds nothing but user and .wants folders, which add no entry of their own, since each .wants entry is judged apart.
+async function bare(path: string): Promise<boolean> {
+  const name = basename(path)
+  if (name !== "systemd" && name !== "user") return false
+  const entries = await listed(path)
+  if (entries === "unreadable") return false
+  for (const entry of entries) {
+    if (!(await lstat(entry).catch(() => null))?.isDirectory()) return false
+    if (!basename(entry).endsWith(".wants") && !(await bare(entry))) return false
+  }
+  return true
+}
+
+// The paths one listed entry adds to what the check sees: under ~/.config/systemd none for a folder that holds only .wants folders, and for a .wants folder in user the entries that are not an OS link; the entry itself otherwise.
+async function seenOf(path: string, home: string, roots: string[]): Promise<string[]> {
+  const systemd = join(home, ".config", "systemd")
+  if (!under(path, systemd)) return [path]
+  if (dirname(path) === join(systemd, "user") && basename(path).endsWith(".wants")) {
+    const entries = await listed(path)
+    if (entries === "unreadable") return [path]
+    const kept: string[] = []
+    for (const entry of entries) if (!(await osLink(entry, roots))) kept.push(entry)
+    return kept
+  }
+  return (await bare(path)) ? [] : [path]
+}
+
 // What the watched places hold now, each root-only place the user cannot read (known, with its reason), and each place the check should read but cannot.
 export async function snapshot(
   places: Places,
@@ -222,12 +263,15 @@ export async function snapshot(
   const known: string[] = []
   const unreadable: string[] = []
   const rootOnly = new Set(places.rootOnly ?? ROOT_ONLY)
+  const roots = await Promise.all(
+    (places.osRoots ?? OS_ROOTS).map((root) => realpath(root).catch(() => root)),
+  )
   for (const folder of watchedFolders(places.home, places.system)) {
     const entries = await listed(folder)
     if (entries === "unreadable") {
       if (rootOnly.has(folder)) known.push(folder)
       else unreadable.push(folder)
-    } else seen.push(...entries)
+    } else for (const entry of entries) seen.push(...(await seenOf(entry, places.home, roots)))
   }
   const docker = await dockerItems(places.run)
   if (docker === null) unreadable.push(DOCKER_UNREAD)
@@ -255,6 +299,8 @@ export function findings(
     if (held.has(path) || before.has(path) || knownPaths.has(path)) continue
     // Finder writes .DS_Store in any folder it opens, so it is never the factory's
     if (basename(path) === ".DS_Store") continue
+    // agent-desktop keeps its state in .agent-desktop and zsh rewrites its completion cache under a new suffix, so neither is the factory's
+    if (/^\.(agent-desktop$|zcompdump)/.test(basename(path))) continue
     // Claude Code writes its config through a temp file it renames over it, so one a stopped write left behind is never the factory's
     if (/^\.claude\.json\.tmp\.\d+\.[0-9a-f]+$/.test(basename(path))) continue
     const placed = path.startsWith("/") && !homes.some((home) => inside(path, home))
