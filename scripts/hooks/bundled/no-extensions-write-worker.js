@@ -10951,7 +10951,7 @@ if (false) {}
 // scripts/hooks/no-extensions-write.ts
 var shown = (word) => (word.raw ?? word.value).replaceAll(UNKNOWN, () => "$\u2026").replaceAll(READ, () => "$\u2026");
 var WHY_ROOT = "every guard reads its list and policy.json from there, so a session's write would change what a guard allows.";
-var ROUTE = `${WHY_ROOT} A guard's list or setting changes only by the owner typing the playground command as a ! command in the dispatcher's terminal window, which runs without hooks: tell your lead, and the dispatcher hands the owner the command. A session writes nothing there by hand.`;
+var ROUTE = `${WHY_ROOT} A guard's setting changes through playground settings set or reset <key> --propose, where ops-wa asks the owner on WhatsApp and writes on their yes. A guard's list, a masked key and any other key ops-wa refuses to propose change only by the owner typing the playground command as a ! command in the dispatcher's terminal window, which runs without hooks: tell your lead, and the dispatcher hands the owner the command. A session writes nothing there by hand.`;
 var OWNER_RUNS = new Set(["init", "sync"]);
 var OWNER_RUN = "a step ops-wa runs once the owner says yes";
 var OWNER_RUN_ROUTE = `${WHY_ROOT} Ask for it with playground owner-run ext-init or ext-sync, and --on <peer> for another machine: ops-wa asks the owner on WhatsApp, runs it on their yes and tells them the result. A session runs neither itself and hands the owner no command to type.`;

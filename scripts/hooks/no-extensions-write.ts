@@ -105,7 +105,7 @@ const shown = (word: Word): string =>
 const WHY_ROOT =
   "every guard reads its list and policy.json from there, so a session's write would change what a guard allows."
 
-const ROUTE = `${WHY_ROOT} A guard's list or setting changes only by the owner typing the playground command as a ! command in the dispatcher's terminal window, which runs without hooks: tell your lead, and the dispatcher hands the owner the command. A session writes nothing there by hand.`
+const ROUTE = `${WHY_ROOT} A guard's setting changes through playground settings set or reset <key> --propose, where ops-wa asks the owner on WhatsApp and writes on their yes. A guard's list, a masked key and any other key ops-wa refuses to propose change only by the owner typing the playground command as a ! command in the dispatcher's terminal window, which runs without hooks: tell your lead, and the dispatcher hands the owner the command. A session writes nothing there by hand.`
 
 // The ext verbs ops-wa runs on the owner's yes to playground owner-run (packages/scripts/src/ops-wa/owner-run.ts), so a refusal of one names that ask as its route
 const OWNER_RUNS = new Set(["init", "sync"])

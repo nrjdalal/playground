@@ -188,16 +188,15 @@ export type SettingSetIo = {
 async function applied(io: SettingSetIo, what: Reset | Setting, id: string, proposed = false) {
   const { key } = what
   const reset = "reset" in what
+  const did = `${reset ? "reset" : "set"} ${key}`
   const { log, undo } = reset
     ? io.resets.apply(key, what.reset, id)
     : io.apply(key, what.value, id, proposed)
   io.log(log)
   await io
-    .tell(
-      `${reset ? "reset" : "set"} ${key} ${proposed ? "on your yes" : "from your message"}. to undo: ${undo}`,
-    )
+    .tell(`${did} ${proposed ? "on your yes" : "from your message"}. to undo: ${undo}`)
     .catch((error: Error) => io.log(`ops-wa: the set line: ${error.message}`))
-  return `set ${key} from the owner's message ${id}; to undo: ${undo}`
+  return `${did} ${proposed ? "on the owner's yes to the question" : "from the owner's message"} ${id}; to undo: ${undo}`
 }
 
 // The confirm that waits now, or undefined once it is settled or its 10 minutes have passed.
