@@ -791,21 +791,34 @@ const RECORD = `#!/bin/bash
 exec /repo/scripts/spawn.sh resume b7k2mq-worker /repo/.claude/worktrees/x 462c91b0-ecbf-4de5-a224-d1a878d6ce18 --account ${FIRST} --model claude-opus-5-5 --pr https://github.com/o/r/pull/1
 `
 
+// A checker's record, which names the model its start ran on beside an effort.
+const CHECKER_RECORD = RECORD.replace("b7k2mq-worker", "b7k2mq-reviewer").replace(
+  "--model claude-opus-5-5 ",
+  "--model claude-opus-5-5 --effort max ",
+)
+
 describe("resumeCommand", () => {
   test("swaps the account and adds --priority, keeping the model and the PR", () => {
-    expect(resumeCommand(RECORD, SECOND)).toBe(
+    expect(resumeCommand(RECORD, SECOND, false)).toBe(
       `/repo/scripts/spawn.sh resume b7k2mq-worker /repo/.claude/worktrees/x 462c91b0-ecbf-4de5-a224-d1a878d6ce18 --model claude-opus-5-5 --pr https://github.com/o/r/pull/1 --account '${SECOND}' --priority`,
     )
   })
 
+  // spawn.sh runs a checker on models.checker alone and refuses any resume carrying another --model
+  test("a checker's move keeps its effort and its PR and drops the model its record names", () => {
+    expect(resumeCommand(CHECKER_RECORD, SECOND, true)).toBe(
+      `/repo/scripts/spawn.sh resume b7k2mq-reviewer /repo/.claude/worktrees/x 462c91b0-ecbf-4de5-a224-d1a878d6ce18 --effort max --pr https://github.com/o/r/pull/1 --account '${SECOND}' --priority`,
+    )
+  })
+
   test("adds the account to a record that names none", () => {
-    expect(resumeCommand(RECORD.replace(` --account ${FIRST}`, ""), SECOND)).toContain(
+    expect(resumeCommand(RECORD.replace(` --account ${FIRST}`, ""), SECOND, false)).toContain(
       `--account '${SECOND}' --priority`,
     )
   })
 
   test("a record with no exec line gives none", () => {
-    expect(resumeCommand("#!/bin/bash\n", SECOND)).toBeNull()
+    expect(resumeCommand("#!/bin/bash\n", SECOND, false)).toBeNull()
   })
 })
 
@@ -820,6 +833,7 @@ describe("runMoves", () => {
     const dir = data()
     const calls: string[] = []
     const lines = await runMoves([{ from: FIRST, name: "b7k2mq-worker", to: SECOND }], {
+      checker: () => false,
       data: dir,
       dryRun: false,
       record: async () => RECORD,
@@ -835,9 +849,28 @@ describe("runMoves", () => {
     expect(lines).toEqual([`moved b7k2mq-worker to ${SECOND}`])
   })
 
+  test("a checker's move resumes with no --model, which spawn.sh refuses beside its checker model", async () => {
+    const calls: string[] = []
+    const lines = await runMoves([{ from: FIRST, name: "b7k2mq-reviewer", to: SECOND }], {
+      checker: (name) => name.endsWith("-reviewer"),
+      data: data(),
+      dryRun: false,
+      record: async () => CHECKER_RECORD,
+      repo: "/repo",
+      run: async (argv) => {
+        calls.push(argv.join(" "))
+        return { code: 0, out: "" }
+      },
+    })
+    expect(calls[1]).toContain("--effort max")
+    expect(calls[1]).not.toContain("--model")
+    expect(lines).toEqual([`moved b7k2mq-reviewer to ${SECOND}`])
+  })
+
   test("a moved session counts against the sessions cap again: its row's priority mark is cleared once its resume is up", async () => {
     const calls: string[] = []
     const lines = await runMoves([{ from: FIRST, name: "b7k2mq-worker", to: SECOND }], {
+      checker: () => false,
       data: data(),
       dryRun: false,
       marked: () => false,
@@ -857,6 +890,7 @@ describe("runMoves", () => {
   test("a row that held priority=1 before its move keeps it", async () => {
     const calls: string[] = []
     await runMoves([{ from: FIRST, name: "b7k2mq-worker", to: SECOND }], {
+      checker: () => false,
       data: data(),
       dryRun: false,
       marked: (name) => name === "b7k2mq-worker",
@@ -873,6 +907,7 @@ describe("runMoves", () => {
 
   test("a mark it cannot clear is a move line, told once a hold", async () => {
     const lines = await runMoves([{ from: FIRST, name: "b7k2mq-worker", to: SECOND }], {
+      checker: () => false,
       data: data(),
       dryRun: false,
       marked: () => false,
@@ -893,6 +928,7 @@ describe("runMoves", () => {
   test("a failed resume names the session and its command, and still lifts the priority file", async () => {
     const dir = data()
     const lines = await runMoves([{ from: FIRST, name: "b7k2mq-worker", to: SECOND }], {
+      checker: () => false,
       data: dir,
       dryRun: false,
       record: async () => RECORD,
@@ -909,6 +945,7 @@ describe("runMoves", () => {
   test("a close that fails leaves the session as it was and runs no resume", async () => {
     const calls: string[][] = []
     const lines = await runMoves([{ from: FIRST, name: "b7k2mq-worker", to: SECOND }], {
+      checker: () => false,
       data: data(),
       dryRun: false,
       record: async () => RECORD,
@@ -930,6 +967,7 @@ describe("runMoves", () => {
         { from: FIRST, name: "b7k2mq-worker", to: SECOND },
       ],
       {
+        checker: () => false,
         data: dir,
         dryRun: true,
         record: async (name) => RECORD.replaceAll("b7k2mq-worker", name),
@@ -956,6 +994,7 @@ describe("runMoves", () => {
     const dir = data()
     writeFileSync(join(dir, PRIORITY_MOVE), "{}\n")
     await runMoves([{ from: FIRST, name: "builder", to: SECOND }], {
+      checker: () => false,
       data: dir,
       dryRun: true,
       record: async () => RECORD,
@@ -969,6 +1008,7 @@ describe("runMoves", () => {
     const dir = data()
     writeFileSync(join(dir, PRIORITY_MOVE), "{}\n")
     await runMoves([], {
+      checker: () => false,
       data: dir,
       dryRun: false,
       record: async () => RECORD,
@@ -1117,6 +1157,17 @@ describe("a gone or refused account", () => {
     expect(calls[0]).toEqual(["/repo/scripts/spawn.sh", "close", "worker-brave-otter"])
     expect(calls[1]?.[2]).toContain(`--account '${SECOND}' --priority`)
     expect(lines).toContain(`moved worker-brave-otter to ${SECOND}`)
+  })
+
+  test("a reviewer moved by a pass resumes with no --model, as its name places it", async () => {
+    const { calls } = await pass(
+      [FIRST, SECOND],
+      { "reviewer-brave-otter": FIRST },
+      "reviewer-brave-otter",
+      { at: new Date(), reason: "oauth_org_not_allowed" },
+    )
+    expect(calls[1]?.[2]).toContain(" resume reviewer-brave-otter ")
+    expect(calls[1]?.[2]).not.toContain("--model")
   })
 
   test("any other API error moves nothing, since the account still serves", async () => {
