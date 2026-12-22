@@ -87,7 +87,8 @@ function pushRemote(at, branch = run(at, ["symbolic-ref", "-q", "--short", "HEAD
   const config = (key) => run(at, ["config", "--get", key]).out.trim() || undefined;
   return branch && config(`branch.${branch}.pushRemote`) || config("remote.pushDefault") || branch && config(`branch.${branch}.remote`) || "origin";
 }
-function heldBy(at, remote, timeout = 5000) {
+var UNREAD_REMOTE = "The guard could not read the remote's branches, so it cannot tell which commits the push adds. Run the same push again.";
+function readHeld(at, remote, timeout = 5000) {
   const call = budget.getStore();
   const key = `${at}\x00${remote}`;
   let live = call?.reads.get(key);
@@ -96,8 +97,10 @@ function heldBy(at, remote, timeout = 5000) {
     live = left > 0 ? liveHeads(at, remote, Math.min(timeout, left)) : null;
     call?.reads.set(key, live);
   }
-  if (!live?.length)
-    return [];
+  if (!live)
+    return { held: [], unread: true };
+  if (!live.length)
+    return { held: [], unread: false };
   const here = present(at, live) ?? [];
   const had = new Set(here.map((t) => t.ref));
   const tracked = new Map;
@@ -112,10 +115,13 @@ function heldBy(at, remote, timeout = 5000) {
       if (sha && ref)
         tracked.set(ref.slice("refs/remotes/".length), sha);
     }
-  return [
-    ...here.map((t) => t.sha),
-    ...live.flatMap((t) => had.has(t.ref) || !tracked.has(t.ref) ? [] : [tracked.get(t.ref)])
-  ];
+  return {
+    held: [
+      ...here.map((t) => t.sha),
+      ...live.flatMap((t) => had.has(t.ref) || !tracked.has(t.ref) ? [] : [tracked.get(t.ref)])
+    ],
+    unread: false
+  };
 }
 
 // scripts/hooks/input.ts
@@ -13872,12 +13878,21 @@ var IDLE = {
   cleared: {},
   moved: false,
   movedBefore: false,
-  policy: leakPolicy(new Set)
+  policy: leakPolicy(new Set),
+  unread: false
 };
 var state = () => calls.getStore() ?? IDLE;
+function heldBy(cwd, remote) {
+  const { held, unread } = readHeld(cwd, remote);
+  const call = calls.getStore();
+  if (unread && call)
+    call.unread = true;
+  return held;
+}
 var lower = (text) => text[0].toLowerCase() + text.slice(1);
 function refuse5(what, target, detail, fix) {
-  return `${state().policy.guard} hook refused ${what} to ${target.label}: ${detail}. ${state().policy.why} ${fix}`;
+  const unread = state().unread ? ` ${UNREAD_REMOTE}` : "";
+  return `${state().policy.guard} hook refused ${what} to ${target.label}: ${detail}. ${state().policy.why} ${fix}${unread}`;
 }
 function refuseAny(what, target, fix = NOT_RUN) {
   return target.where === "guarded" ? refuse5(what, target, `it writes to ${state().policy.place}`, fix) : refuse5(what, target, `the hook cannot tell whether it writes to ${state().policy.place}`, PLACE_FIX);
@@ -14860,7 +14875,14 @@ function gateOf(org, values) {
 }
 var refusedList = (raw, refusal) => WRITE_CALL.test(subjectOf(raw)) && !readOnly(raw) ? refusal : undefined;
 async function inspectAs(given, raw, environment, cleared = {}) {
-  const call = { changed: false, cleared, moved: false, movedBefore: false, policy: given };
+  const call = {
+    changed: false,
+    cleared,
+    moved: false,
+    movedBefore: false,
+    policy: given,
+    unread: false
+  };
   return await withLiveBudget(() => calls.run(call, async () => {
     try {
       return await inspect4(raw, environment);
@@ -16512,7 +16534,7 @@ function push2(rest, dir, branchReads) {
   if (deleting && sources.length === 0)
     return;
   const name = remote && !/[:/]/.test(remote.value) ? remote.value : undefined;
-  const held = heldBy(dir, remote?.value ?? pushRemote(dir));
+  const { held, unread: remoteUnread } = readHeld(dir, remote?.value ?? pushRemote(dir));
   const listed = pathsOf(dir, [
     "log",
     "--name-only",
@@ -16560,7 +16582,9 @@ function push2(rest, dir, branchReads) {
   if (bases)
     beyondMerge(files, bases[0], bases[1], (tree) => [pathsOf(dir, ["diff", "--name-only", "--no-renames", tree, sources[0]])], dir);
   const heavyFiles = [...files].filter(heavy).sort();
-  return heavyFiles.length > 0 ? refuse8("git push", heavyFiles) : undefined;
+  if (heavyFiles.length === 0)
+    return;
+  return remoteUnread ? `no-glm-heavy-path hook refuses this git push: ${UNREAD_REMOTE}` : refuse8("git push", heavyFiles);
 }
 function forcedPaths(rest, dir) {
   const { flags, positionals } = parseFlags(rest, ADD_TAKES);

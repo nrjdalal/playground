@@ -6,9 +6,10 @@ import { basename, join } from "node:path"
 
 import { dataDir, dataDirOf } from "../../packages/env/src/data-dir"
 import {
-  heldBy,
   liveDefault,
   pushRemote,
+  readHeld,
+  UNREAD_REMOTE,
   withLiveBudget,
 } from "../../packages/safe-delete/src/live-refs"
 import { guardedOrgs } from "../../packages/settings/src/ext"
@@ -462,6 +463,7 @@ type Call = {
   movedBefore: boolean
   policy: Policy
   startCwd?: string
+  unread: boolean
 }
 const calls = new AsyncLocalStorage<Call>()
 const IDLE: Call = {
@@ -470,13 +472,23 @@ const IDLE: Call = {
   moved: false,
   movedBefore: false,
   policy: leakPolicy(new Set()),
+  unread: false,
 }
 const state = (): Call => calls.getStore() ?? IDLE
+
+// What the remote holds now, noting on the call when the read failed, so a refusal that follows says that too.
+function heldBy(cwd: string, remote: string): string[] {
+  const { held, unread } = readHeld(cwd, remote)
+  const call = calls.getStore()
+  if (unread && call) call.unread = true
+  return held
+}
 
 const lower = (text: string) => text[0].toLowerCase() + text.slice(1)
 
 function refuse(what: string, target: Target, detail: string, fix: string): string {
-  return `${state().policy.guard} hook refused ${what} to ${target.label}: ${detail}. ${state().policy.why} ${fix}`
+  const unread = state().unread ? ` ${UNREAD_REMOTE}` : ""
+  return `${state().policy.guard} hook refused ${what} to ${target.label}: ${detail}. ${state().policy.why} ${fix}${unread}`
 }
 
 // Under anyWrite, a write to a guarded repository, or one the hook cannot place, whatever its text.
@@ -1782,7 +1794,14 @@ export async function inspectAs(
   environment: Environment,
   cleared: Cleared = {},
 ): Promise<string | undefined> {
-  const call: Call = { changed: false, cleared, moved: false, movedBefore: false, policy: given }
+  const call: Call = {
+    changed: false,
+    cleared,
+    moved: false,
+    movedBefore: false,
+    policy: given,
+    unread: false,
+  }
   return await withLiveBudget(() =>
     calls.run(call, async () => {
       try {

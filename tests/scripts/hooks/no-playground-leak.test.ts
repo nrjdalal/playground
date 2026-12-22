@@ -440,6 +440,8 @@ describe("git push and gh pr create read the live branches of the remote they pu
     git(dir, "config", "--unset", `url.${bare}.insteadOf`)
     expect(await bash(pr, dir)).toContain('"worker-envy"')
     expect(await bash("git push", dir)).toContain('"worker-envy"')
+    expect(await bash(pr, dir)).toContain("Run the same push again")
+    expect(await bash("git push", dir)).toContain("Run the same push again")
   })
 })
 

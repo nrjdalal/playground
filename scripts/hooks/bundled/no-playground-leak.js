@@ -126,7 +126,8 @@ function pushRemote(at, branch = run(at, ["symbolic-ref", "-q", "--short", "HEAD
   const config = (key) => run(at, ["config", "--get", key]).out.trim() || undefined;
   return branch && config(`branch.${branch}.pushRemote`) || config("remote.pushDefault") || branch && config(`branch.${branch}.remote`) || "origin";
 }
-function heldBy(at, remote, timeout = 5000) {
+var UNREAD_REMOTE = "The guard could not read the remote's branches, so it cannot tell which commits the push adds. Run the same push again.";
+function readHeld(at, remote, timeout = 5000) {
   const call = budget.getStore();
   const key = `${at}\x00${remote}`;
   let live = call?.reads.get(key);
@@ -135,8 +136,10 @@ function heldBy(at, remote, timeout = 5000) {
     live = left > 0 ? liveHeads(at, remote, Math.min(timeout, left)) : null;
     call?.reads.set(key, live);
   }
-  if (!live?.length)
-    return [];
+  if (!live)
+    return { held: [], unread: true };
+  if (!live.length)
+    return { held: [], unread: false };
   const here = present(at, live) ?? [];
   const had = new Set(here.map((t) => t.ref));
   const tracked = new Map;
@@ -151,10 +154,13 @@ function heldBy(at, remote, timeout = 5000) {
       if (sha && ref)
         tracked.set(ref.slice("refs/remotes/".length), sha);
     }
-  return [
-    ...here.map((t) => t.sha),
-    ...live.flatMap((t) => had.has(t.ref) || !tracked.has(t.ref) ? [] : [tracked.get(t.ref)])
-  ];
+  return {
+    held: [
+      ...here.map((t) => t.sha),
+      ...live.flatMap((t) => had.has(t.ref) || !tracked.has(t.ref) ? [] : [tracked.get(t.ref)])
+    ],
+    unread: false
+  };
 }
 
 // node_modules/.bun/zod@4.6.7/node_modules/zod/v4/core/util.js
@@ -12995,12 +13001,21 @@ var IDLE = {
   cleared: {},
   moved: false,
   movedBefore: false,
-  policy: leakPolicy(new Set)
+  policy: leakPolicy(new Set),
+  unread: false
 };
 var state = () => calls.getStore() ?? IDLE;
+function heldBy(cwd, remote) {
+  const { held, unread } = readHeld(cwd, remote);
+  const call = calls.getStore();
+  if (unread && call)
+    call.unread = true;
+  return held;
+}
 var lower = (text) => text[0].toLowerCase() + text.slice(1);
 function refuse4(what, target, detail, fix) {
-  return `${state().policy.guard} hook refused ${what} to ${target.label}: ${detail}. ${state().policy.why} ${fix}`;
+  const unread = state().unread ? ` ${UNREAD_REMOTE}` : "";
+  return `${state().policy.guard} hook refused ${what} to ${target.label}: ${detail}. ${state().policy.why} ${fix}${unread}`;
 }
 function refuseAny(what, target, fix = NOT_RUN) {
   return target.where === "guarded" ? refuse4(what, target, `it writes to ${state().policy.place}`, fix) : refuse4(what, target, `the hook cannot tell whether it writes to ${state().policy.place}`, PLACE_FIX);
@@ -13983,7 +13998,14 @@ function gateOf(org, values) {
 }
 var refusedList = (raw, refusal) => WRITE_CALL.test(subjectOf(raw)) && !readOnly(raw) ? refusal : undefined;
 async function inspectAs(given, raw, environment, cleared = {}) {
-  const call = { changed: false, cleared, moved: false, movedBefore: false, policy: given };
+  const call = {
+    changed: false,
+    cleared,
+    moved: false,
+    movedBefore: false,
+    policy: given,
+    unread: false
+  };
   return await withLiveBudget(() => calls.run(call, async () => {
     try {
       return await inspect2(raw, environment);

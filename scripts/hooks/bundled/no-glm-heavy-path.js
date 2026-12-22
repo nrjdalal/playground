@@ -118,7 +118,8 @@ function pushRemote(at, branch = run(at, ["symbolic-ref", "-q", "--short", "HEAD
   const config = (key) => run(at, ["config", "--get", key]).out.trim() || undefined;
   return branch && config(`branch.${branch}.pushRemote`) || config("remote.pushDefault") || branch && config(`branch.${branch}.remote`) || "origin";
 }
-function heldBy(at, remote, timeout = 5000) {
+var UNREAD_REMOTE = "The guard could not read the remote's branches, so it cannot tell which commits the push adds. Run the same push again.";
+function readHeld(at, remote, timeout = 5000) {
   const call = budget.getStore();
   const key = `${at}\x00${remote}`;
   let live = call?.reads.get(key);
@@ -127,8 +128,10 @@ function heldBy(at, remote, timeout = 5000) {
     live = left > 0 ? liveHeads(at, remote, Math.min(timeout, left)) : null;
     call?.reads.set(key, live);
   }
-  if (!live?.length)
-    return [];
+  if (!live)
+    return { held: [], unread: true };
+  if (!live.length)
+    return { held: [], unread: false };
   const here = present(at, live) ?? [];
   const had = new Set(here.map((t) => t.ref));
   const tracked = new Map;
@@ -143,10 +146,13 @@ function heldBy(at, remote, timeout = 5000) {
       if (sha && ref)
         tracked.set(ref.slice("refs/remotes/".length), sha);
     }
-  return [
-    ...here.map((t) => t.sha),
-    ...live.flatMap((t) => had.has(t.ref) || !tracked.has(t.ref) ? [] : [tracked.get(t.ref)])
-  ];
+  return {
+    held: [
+      ...here.map((t) => t.sha),
+      ...live.flatMap((t) => had.has(t.ref) || !tracked.has(t.ref) ? [] : [tracked.get(t.ref)])
+    ],
+    unread: false
+  };
 }
 
 // packages/scripts/src/local-model/state.ts
@@ -10030,7 +10036,7 @@ function push(rest, dir, branchReads) {
   if (deleting && sources.length === 0)
     return;
   const name = remote && !/[:/]/.test(remote.value) ? remote.value : undefined;
-  const held = heldBy(dir, remote?.value ?? pushRemote(dir));
+  const { held, unread: remoteUnread } = readHeld(dir, remote?.value ?? pushRemote(dir));
   const listed = pathsOf(dir, [
     "log",
     "--name-only",
@@ -10078,7 +10084,9 @@ function push(rest, dir, branchReads) {
   if (bases)
     beyondMerge(files, bases[0], bases[1], (tree) => [pathsOf(dir, ["diff", "--name-only", "--no-renames", tree, sources[0]])], dir);
   const heavyFiles = [...files].filter(heavy).sort();
-  return heavyFiles.length > 0 ? refuse("git push", heavyFiles) : undefined;
+  if (heavyFiles.length === 0)
+    return;
+  return remoteUnread ? `no-glm-heavy-path hook refuses this git push: ${UNREAD_REMOTE}` : refuse("git push", heavyFiles);
 }
 function forcedPaths(rest, dir) {
   const { flags, positionals } = parseFlags(rest, ADD_TAKES);

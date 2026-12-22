@@ -94,6 +94,19 @@ export function pushRemote(
 
 // What a push scan to remote leaves out, as git rev-list words after --not: each live tip of remote this repo has, and for a live branch whose tip it lacks that branch's own remote-tracking ref, the remote's last fetch of it, which stands in until a fetch, since a push only moves it on unless that branch was force-pushed; none when the remote cannot be read in timeout ms, or in what is left of the call's budget (withLiveBudget), so every local commit is scanned.
 export function heldBy(at: string, remote: string, timeout = 5_000): string[] {
+  return readHeld(at, remote, timeout).held
+}
+
+// The words a refusal adds when the live read failed, so a session runs the push again at once instead of proving its own change clean.
+export const UNREAD_REMOTE =
+  "The guard could not read the remote's branches, so it cannot tell which commits the push adds. Run the same push again."
+
+// heldBy's list with whether the remote could not be read, which is not the same as a remote that holds no branch.
+export function readHeld(
+  at: string,
+  remote: string,
+  timeout = 5_000,
+): { held: string[]; unread: boolean } {
   const call = budget.getStore()
   const key = `${at}\0${remote}`
   let live = call?.reads.get(key)
@@ -102,7 +115,8 @@ export function heldBy(at: string, remote: string, timeout = 5_000): string[] {
     live = left > 0 ? liveHeads(at, remote, Math.min(timeout, left)) : null
     call?.reads.set(key, live)
   }
-  if (!live?.length) return []
+  if (!live) return { held: [], unread: true }
+  if (!live.length) return { held: [], unread: false }
   const here = present(at, live) ?? []
   const had = new Set(here.map((t) => t.ref))
   const tracked = new Map<string, string>()
@@ -115,8 +129,11 @@ export function heldBy(at: string, remote: string, timeout = 5_000): string[] {
       const [sha, ref] = line.split(" ")
       if (sha && ref) tracked.set(ref.slice("refs/remotes/".length), sha)
     }
-  return [
-    ...here.map((t) => t.sha),
-    ...live.flatMap((t) => (had.has(t.ref) || !tracked.has(t.ref) ? [] : [tracked.get(t.ref)!])),
-  ]
+  return {
+    held: [
+      ...here.map((t) => t.sha),
+      ...live.flatMap((t) => (had.has(t.ref) || !tracked.has(t.ref) ? [] : [tracked.get(t.ref)!])),
+    ],
+    unread: false,
+  }
 }

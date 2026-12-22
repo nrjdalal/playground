@@ -364,6 +364,8 @@ describe("a chained commit or push", () => {
   const fresh = async (name: string) => {
     const dir = join(DIR, name)
     git(DIR, "init", "-q", "-b", "canary", dir)
+    git(DIR, "init", "-q", "--bare", "-b", "canary", `${dir}.git`)
+    git(dir, "remote", "add", "origin", `${dir}.git`)
     await Bun.write(join(dir, "docs/a.md"), "x\n")
     await Bun.write(join(dir, "web/next/a.ts"), "x\n")
     git(dir, "add", ".")
@@ -484,6 +486,21 @@ describe("a chained commit or push", () => {
     )
   })
 
+  test("a push whose remote cannot be read says so and names no file, a readable one names the file", async () => {
+    const dir = join(DIR, "push-unread")
+    git(DIR, "init", "-q", "--bare", "-b", "canary", `${dir}.git`)
+    git(DIR, "clone", "-q", `${dir}.git`, dir)
+    await Bun.write(join(dir, "web/next/a.ts"), "x\n")
+    git(dir, "add", ".")
+    git(dir, "commit", "-q", "-m", "web")
+    expect(await bash("git push origin HEAD:canary", dir)).toContain("web/next/a.ts")
+    git(dir, "remote", "set-url", "origin", join(DIR, "missing.git"))
+    const reason = await bash("git push origin HEAD:canary", dir)
+    expect(reason).toContain("could not read the remote's branches")
+    expect(reason).toContain("Run the same push again")
+    expect(reason).not.toContain("web/next/a.ts")
+  })
+
   test("a push with --follow-tags still pushes the branch, so its commits are read", async () => {
     const dir = join(DIR, "push-tags")
     git(DIR, "init", "-q", "--bare", "-b", "canary", `${dir}.git`)
@@ -592,7 +609,9 @@ describe("a chained commit or push", () => {
 
     test("a remote it cannot read leaves every commit in", async () => {
       git(dir, "remote", "add", "dead", join(DIR, "nowhere.git"))
-      expect(await bash("git push dead gone", dir)).toContain("scripts/spawn.sh")
+      expect(await bash("git push dead gone", dir)).toContain(
+        "could not read the remote's branches",
+      )
     })
   })
 
