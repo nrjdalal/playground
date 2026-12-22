@@ -413,6 +413,10 @@ describe("the new-user gate holds an installer or first-run diff for the gate's 
     ["no verdict", [review()]],
     ["a FAIL at the head", [review(), ran("FAIL", HEAD, "6 of 7 passed")]],
     ["an INCONCLUSIVE at the head", [review(), ran("INCONCLUSIVE", HEAD, "6 of 7 passed")]],
+    [
+      "a run the load held, after a PASS at the head",
+      [review(), ran("PASS"), ran("INCONCLUSIVE", HEAD, "load 15.80 is still at or over the line")],
+    ],
     ["a PASS at an older head", [review(), ran("PASS", OLD)]],
     ["a PASS by anyone else", [review(), said(ran("PASS").body, "someone-else")]],
   ])("%s refuses", (_, comments) => {

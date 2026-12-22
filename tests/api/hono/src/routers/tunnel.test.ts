@@ -16,14 +16,22 @@ const { env } = await import("../../../../../packages/env/dist/api-hono.mjs")
 const origins: unknown = env.HONO_TRUSTED_ORIGINS
 const LOCAL = Array.isArray(origins) ? String(origins[0]) : String(origins).split(",")[0]!.trim()
 const HOST = "spark.playground.localhost"
+const TUNNEL = `http://${HOST}:13000`
 const dir = mkdtempSync(join(tmpdir(), "tunnel-router-"))
 afterAll(() => rmSync(dir, { force: true, recursive: true }))
 
+// The env joins the tunnel's origin as it loads, so a test that names one here adds it by hand.
+const trust = (value: unknown) => {
+  ;(env as { HONO_TRUSTED_ORIGINS: unknown }).HONO_TRUSTED_ORIGINS = value
+}
+
 beforeEach(() => {
   org.tunnel.host = HOST
+  trust([LOCAL, TUNNEL])
 })
 afterEach(() => {
   org.tunnel.host = undefined
+  trust(origins)
 })
 
 const peer = {
@@ -68,9 +76,17 @@ describe("POST /send-link", () => {
     expect(opened).toHaveLength(1)
   })
 
+  test("opens a link on the far machine for the tunnel's own origin", async () => {
+    const { app, opened } = world()
+    expect((await post(app, "/send-link", TUNNEL)).status).toBe(200)
+    expect(opened[0]![0]).toStartWith(`${TUNNEL}/api/v1/tunnel/sign-in#token=`)
+    expect(opened[0]![1]).toBe(org.tunnel.target)
+  })
+
   test("refuses another Origin, and opens nothing", async () => {
     const { app, opened } = world()
-    expect((await post(app, "/send-link", "http://evil.localhost")).status).toBe(403)
+    for (const origin of ["http://evil.localhost", `https://${HOST}`, `http://${HOST}`])
+      expect((await post(app, "/send-link", origin)).status).toBe(403)
     expect(opened).toEqual([])
   })
 
@@ -158,10 +174,11 @@ describe("first run's setup routes", () => {
   const setup = () => setupApp(async () => {})
   const NAMES: Record<string, string>[] = [
     { host: HOST },
-    { host: `${HOST}:443` },
+    { host: `${HOST}:13000` },
+    { host: `api.${HOST}:14000` },
     { host: "spark.api.playground.localhost" },
     { host: `api.${HOST}` },
-    { host: "localhost", "x-forwarded-host": HOST },
+    { host: "localhost", "x-forwarded-host": `${HOST}:13000` },
   ]
 
   test.each(NAMES)("refuse the tunnel's name: %o", async (headers) => {

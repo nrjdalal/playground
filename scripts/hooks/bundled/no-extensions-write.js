@@ -3,7 +3,6 @@ const __CHECKOUT = import.meta.dir.slice(0, import.meta.dir.lastIndexOf("/script
 
 // scripts/hooks/no-extensions-write.ts
 import { existsSync as existsSync4, lstatSync as lstatSync2, readdirSync as readdirSync4, readFileSync as readFileSync6, statSync as statSync3 } from "fs";
-import { builtinModules } from "module";
 import { homedir as homedir4 } from "os";
 import { dirname as dirname4, isAbsolute as isAbsolute5, join as join7, resolve as resolve5, sep as sep2 } from "path";
 
@@ -11000,21 +10999,9 @@ var PRIVACY_ROUTE = "every guard reads policy.json from there, so a session's wr
 var HOOK_TEXT = "which a hook file may not hold";
 var HOOK_ROUTE = "a hook learns a remover's target only when it runs, so no reading of its text can rule out the guarded folder. Write the hook as text the hook can read, with no remover word (in a comment too), no program built from a variable or a substitution or named by a glob, and no eval, or tell your lead what it needs to remove.";
 var hookRemoval = (file, what) => `${file} written with ${what}, ${HOOK_TEXT}`;
-var UNREAD_PATH = "at a path the hook cannot read, so it may be a hook file";
-var UNREAD_PATH_ROUTE = "a hook file may not hold such text. Write the file's path literally, so the hook can see that it is no hook file.";
-var UNREAD_WORD = "with a word it cannot read";
-var UNREAD_WORD_ROUTE = `write every word of the call literally, a file's path included, with no variable and no substitution, so the hook can read it. A call that then changes what a guard reads stays refused, since ${ROUTE}`;
 var LINE_TEXT = "which the hook reads as the hook's own text";
 var LINE_ROUTE = "a line that writes a hook file has every text on it read as the hook's, since text can reach a hook by many paths. Run the hook's write as a call of its own, apart from the command that holds that text.";
-var ROUTES = [
-  [PRIVACY, PRIVACY_ROUTE],
-  [OWNER_RUN, OWNER_RUN_ROUTE],
-  [HOOK_TEXT, HOOK_ROUTE],
-  [LINE_TEXT, LINE_ROUTE],
-  [UNREAD_PATH, UNREAD_PATH_ROUTE],
-  [UNREAD_WORD, UNREAD_WORD_ROUTE]
-];
-var refuse = (what) => `no-extensions-write hook refuses ${what}: ${ROUTES.find(([ending]) => what.endsWith(ending))?.[1] ?? ROUTE}`;
+var refuse = (what) => `no-extensions-write hook refuses ${what}: ${what.endsWith(PRIVACY) ? PRIVACY_ROUTE : what.endsWith(OWNER_RUN) ? OWNER_RUN_ROUTE : what.endsWith(HOOK_TEXT) ? HOOK_ROUTE : what.endsWith(LINE_TEXT) ? LINE_ROUTE : ROUTE}`;
 var refuseUnwritten = (what) => `no-extensions-write hook refuses ${what}: ${WHY_ROOT} If this command writes nothing, report it to your lead as a false positive.`;
 var refuseNearEval = (program) => (what) => `no-extensions-write hook refuses ${what}: ${WHY_ROOT} Code ${program} -e runs from this folder may write there by a relative path; run ${program} -e from a worktree, with absolute paths built from process.env.HOME.`;
 var EVALUATES_ROOT = "text the shell runs as code (a glob qualifier, a parameter flag, a zsh =(\u2026) or a prompt expansion) that names the guarded folder; run its commands as calls of their own, with no expansion that evaluates";
@@ -11823,7 +11810,17 @@ var loneCall = (commands) => {
   return commands.length === 1 && cmd.words[0]?.value === "playground" && !cmd.inner && [...cmd.words, ...cmd.redirects.flatMap((r) => r.target ? [r.target] : [])].every((word) => !word.procs);
 };
 var BY_APPROVE = "a key only the owner sets: post a guard decision with playground ask new (.agents/dashboard/asks.md), whose Approve writes it";
-var EXT_WRITES = new Set(["add", "import", "init", "link", "order", "remove", "sync", "unlink"]);
+var EXT_WRITES = new Set([
+  "add",
+  "import",
+  "import-scripts",
+  "init",
+  "link",
+  "order",
+  "remove",
+  "sync",
+  "unlink"
+]);
 var EXT_DRY = new Set(["add", "import", "init"]);
 var SWITCHES = {
   ext: ["--dry-run", "--yes"],
@@ -12002,74 +11999,10 @@ function evalProgram({ args, name }) {
 }
 var REGEX_AFTER = /(?:^|[(,=:[{;?~^%*&|]|=>|(?<![\w$)\]}"'`]\s*)!|(?<!\+)\+|(?<!-)-|(?<!\.\s*)(?<![\w$#])(?:case|delete|do|else|in|instanceof|new|return|throw|typeof|void))\s*$/;
 var STRINGIFIES = /\.source\b|\btoString\b|\bString\s*\(|\bJSON\s*\.\s*stringify\b|\.concat\s*\(|\.join\s*\(|\$\{/;
-var BUN_PARSERS = [(code) => new Bun.Transpiler({ loader: "tsx" }).scanImports(code)];
-var NODE_PARSERS = [Function, Object.getPrototypeOf(async () => {}).constructor].map((parser) => (code) => parser(code));
-function regexAt(source, before, rest, parsers) {
-  const error = (parse, code) => {
-    try {
-      parse(code);
-    } catch (e) {
-      return e.message || "an error";
-    }
-  };
-  const takes = parsers.filter((parse) => !error(parse, source));
-  const flags = /^(?:Duplicate flag "g"|Invalid regular expression: invalid flags)/;
-  return takes.length > 0 && takes.every((parse) => !error(parse, `${before}/M/${rest}`) && flags.test(error(parse, `${before}/M/gg${rest}`) ?? ""));
-}
-function onlyTests(source, before, rest, parsers) {
-  if (/^\.(?:exec|test)\(/.test(rest))
-    return regexAt(source, before, rest, parsers);
-  const [, held, name] = /(?:^|[\s;{}])((?:const|let)\s+([A-Za-z_]\w*)\s*=\s*)$/.exec(before) ?? [];
-  if (!name || !/^\s*(?:[;,]|$|\n\s*\w)/.test(rest))
-    return false;
-  const uses = [
-    ...source.matchAll(new RegExp(`(?<![\\w$])${name}(?![\\w$])(\\.(?:exec|test)\\()?`, "g"))
-  ];
-  const at = before.length - held.length;
-  return uses.filter((use) => !use[1]).length === 1 && regexAt(source, before, rest, parsers) && regexAt(source, `${source.slice(0, at)};`, `;${source.slice(at)}`, parsers);
-}
-var PLAIN2 = `"[\\w\\s./@:*-]*"|'[\\w\\s./@:*-]*'`;
-var ARGUMENT = `(?!\\s*\\.\\.\\.)(?:[\\w\\s$.+?[\\]]|${PLAIN2}|\\((?:[\\w\\s$.+?,[\\]]|${PLAIN2})*\\))*`;
-var FS_READS = "existsSync|lstatSync|readdirSync|realpathSync|statSync";
-var PATHS = `["'](?:node:)?(?:os|path)["']`;
-var PATH_READS = "basename|dirname|extname|homedir|join|relative|resolve|sep|tmpdir";
-var BUN_READ = new RegExp(`\\bBun\\.file(\\(${ARGUMENT}\\))\\.(?:json|text)\\(\\)`, "g");
-var FILE_READ = new RegExp(`\\breadFileSync(\\(${ARGUMENT})(?:,\\s*["']utf-?8["'])?\\)`, "g");
-var READS = new RegExp(`(?<![\\w$])(?:${[
-  "Bun\\.(?:argv|env|stdin\\.(?:json|text)\\(\\))",
-  `import\\s*\\{\\s*(?:(?:${FS_READS}|readFileSync)(?:\\s*,)?\\s*)*\\}\\s*from\\s*["'](?:node:)?fs["']`,
-  `import\\s*\\{\\s*(?:(?:${PATH_READS})(?:\\s*,)?\\s*)*\\}\\s*from\\s*${PATHS}`,
-  `require\\((?:["'](?:node:)?fs["']\\)\\.(?:${FS_READS})|${PATHS}\\)\\.(?:${PATH_READS}))`,
-  "Object\\.(?:entries|fromEntries|keys|values)",
-  "console\\.(?:error|info|log|warn)",
-  "process\\.(?:argv|cwd|env|exit|platform|stdout\\.write)",
-  "Array|Boolean|Date|Infinity|JSON|Map|Math|NaN|Number|Promise|Set|String|isNaN|parseFloat|parseInt|test|toString|undefined"
-].join("|")})(?![\\w$])`, "g");
-var GIVEN = new Set([
-  ...builtinModules,
-  "arguments",
-  "export",
-  "import",
-  "readFileSync",
-  "require",
-  "this"
-]);
-var ARRAY = /(?<=(?:^|[(,=:[{;&|<+*%^~?-]|=>|\.{3}|(?<![\w$#.\x80-\uffff]|\.\s+)(?:case|const|in|new|return|throw|typeof|var|void)|\bfor\s*\((?:const|let|var)\s+[\w$]+\s+of)\s*)\[/g;
-function onlyReads(code) {
-  if (/\/[/*>]|<\/|<!--|-->|\\/.test(code.replace(/\\[\\nrt"'`/]/g, " ")))
-    return false;
-  const members = code.replace(/\[\s*(?:\d+|"[^"\\]*"|'[^'\\]*')?\s*\]/g, " _ ");
-  if (/\]\s*[:(]/.test(members) || members.replace(ARRAY, "").includes("["))
-    return false;
-  const reads = code.replace(BUN_READ, " $1").replace(FILE_READ, "statSync$1)");
-  const names = reads.replace(READS, " ").match(/[\w$]+/g) ?? [];
-  return !names.some((name) => GIVEN.has(name) || name in globalThis);
-}
-function maskRegexes(source, guarded, named, parsers, lifts = true) {
-  const stringifies = STRINGIFIES.test(source);
+function maskRegexes(source, guarded) {
+  if (STRINGIFIES.test(source))
+    return source;
   let out = "";
-  let lifted = false;
-  const code = [];
   let k = 0;
   while (k < source.length) {
     const c = source[k];
@@ -12087,9 +12020,7 @@ function maskRegexes(source, guarded, named, parsers, lifts = true) {
     if (end === -1)
       return source;
     if (end !== undefined) {
-      const text = source.slice(k, end);
-      out += text;
-      code.push(() => text);
+      out += source.slice(k, end);
       k = end;
       continue;
     }
@@ -12113,23 +12044,15 @@ function maskRegexes(source, guarded, named, parsers, lifts = true) {
       while (/[a-z]/.test(source[flags] ?? ""))
         flags++;
       const body = source.slice(k + 1, j);
-      const plain = body.replaceAll("\\/", "/");
-      const rest = source.slice(flags);
-      const before = source.slice(0, k);
-      const text = source.slice(k, flags);
-      const leaks = stringifies || /["'`]/.test(body) || /^\s*(?:\+|\.(?!\s*(?:test|exec)\b))/.test(rest);
-      const lift = lifts && leaks && !guarded(plain) && !named(plain) && onlyTests(source, before, rest, parsers);
-      lifted ||= lift;
-      out += guarded(plain) || leaks && !lift ? text : "RE";
-      code.push(() => lift || regexAt(source, before, rest, parsers) ? "RE" : text);
+      const kept = guarded(body.replaceAll("\\/", "/")) || /["'`]/.test(body) || /^\s*(?:\+|\.(?!\s*(?:test|exec)\b))/.test(source.slice(flags));
+      out += kept ? source.slice(k, flags) : "RE";
       k = flags;
       continue;
     }
     out += c;
-    code.push(() => c);
     k++;
   }
-  return lifted && !onlyReads(code.map((read) => read()).join("")) ? maskRegexes(source, guarded, named, parsers, false) : out;
+  return out;
 }
 function programLines({ args, first }, rooted) {
   if (!AWKS.has(program(first?.value ?? "")))
@@ -13135,7 +13058,7 @@ function cliWrite(words, tuning) {
       return;
     const key = positional[0];
     if (unread || key === undefined)
-      return `playground settings ${verb} ${UNREAD_WORD}`;
+      return `playground settings ${verb} with a word it cannot read`;
     if (verb === "set" && ownerMsg)
       return;
     if (proposal)
@@ -13151,7 +13074,7 @@ function cliWrite(words, tuning) {
   if (verb === "accept")
     return "playground ext accept, the owner's own call: post it as an accept decision with playground ask new (.agents/dashboard/asks.md), whose Approve has the dashboard run it with no role, since the CLI refuses an accept with PLAYGROUND_ROLE set";
   if (verb === "put")
-    return positional[1] === "list" ? "playground ext put of a list, which renders into a guard's list" : unread ? `playground ext put ${UNREAD_WORD}` : undefined;
+    return unread || positional[1] === "list" ? "playground ext put of a list, or with a word it cannot read, which may render into a guard's list" : undefined;
   if (EXT_WRITES.has(verb) && !(dry && EXT_DRY.has(verb)))
     return `playground ext ${verb}, which changes what the guards' lists and policy.json render from${OWNER_RUNS.has(verb) ? `, ${OWNER_RUN}` : ""}`;
 }
@@ -13348,7 +13271,6 @@ async function inspect(raw, environment, rootNames, unknown = false) {
   const slotOf = new WeakMap;
   let whole = false;
   let rootLine = false;
-  let readBeside = () => false;
   let sshFed = new Set;
   const sshOwn = new WeakSet;
   let patterns = new Set;
@@ -13529,7 +13451,7 @@ async function inspect(raw, environment, rootNames, unknown = false) {
           let into;
           const removes = hookRemover(text, (sure) => !!(into = targets.find((word) => hookWord(word, here, sure))));
           if (removes && into)
-            return marked(into.value) && !hookWord(into, here, true) ? `${shown(into)} written with ${removes}, ${UNREAD_PATH}` : hookRemoval(shown(into), removes);
+            return hookRemoval(shown(into), removes);
           if (text === undefined)
             continue;
           const named = scriptNames(text, here);
@@ -13694,7 +13616,7 @@ async function inspect(raw, environment, rootNames, unknown = false) {
     const evaluated = rootLine || cmd.scope !== 0 || !away ? undefined : evalProgram(parsed);
     const near = !away && (name === "bun" || name === "node") && evalProgram(parsed) ? name : nearEval;
     const unwrittenRefusal = near ? refuseNearEval(near) : refuseUnwritten;
-    const masked = evaluated && !evaluated.glob && !marked(evaluated.value) ? maskRegexes(evaluated.value, (body) => guarded(body, env), (body) => !!scriptNames(body, env), !readBeside(cmd.bareOf ?? cmd) ? [] : name === "bun" ? BUN_PARSERS : name === "node" ? NODE_PARSERS : []) : undefined;
+    const masked = evaluated && !evaluated.glob && !marked(evaluated.value) ? maskRegexes(evaluated.value, (body) => guarded(body, env)) : undefined;
     const shownEval = evaluated && masked !== undefined ? { ...evaluated, value: masked } : undefined;
     const own = (word) => word === evaluated && shownEval ? shownEval : word;
     const shownText = new Set([...wholeText].map(own));
@@ -13905,13 +13827,6 @@ async function inspect(raw, environment, rootNames, unknown = false) {
     return false;
   };
   const reader = (cmd) => plain(cmd) && PIPE_READERS.has(program(parse3(cmd).name)) && cmd.redirects.every((r) => r.op === ">&" && /^\d$/.test(r.target?.value ?? ""));
-  readBeside = (own) => lexed.commands.includes(own) && lexed.commands.every((cmd) => {
-    const kept = cmd.redirects.some((r) => r.target?.value !== "/dev/null" && !(r.op === ">&" && /^\d$/.test(r.target?.value ?? "")));
-    if (cmd === own || kept)
-      return !kept;
-    const parsed = parse3(cmd);
-    return plain(cmd) && ownProgram(cmd, parsed) && (cmd.stdin || cmd.braceFed ? PIPE_READERS.has(program(parsed.name)) : parsed.name === "cd" || reads(parsed, env));
-  });
   const feedUnwritten = !!fed && plain(fed) && lexed.commands.every((cmd, k) => k === shellAt || (k < shellAt || fedBy(cmd) ? reader(cmd) : plain(cmd) && !stdinShell(cmd) && cmd.follows !== "&"));
   rootLine = rooted(lexed.commands, feedUnwritten ? { from: /\b(?:cd|popd|pushd)\b/.test(command) ? undefined : directory } : undefined);
   sshFed = new Set([...codeFed(lexed.commands)].filter(([, { consumer }]) => !!sshCall(parse3(consumer))).map(([producer]) => producer));

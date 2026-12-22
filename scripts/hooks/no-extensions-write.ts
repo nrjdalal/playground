@@ -1058,7 +1058,17 @@ const loneCall = (commands: Command[]): boolean => {
 const BY_APPROVE =
   "a key only the owner sets: post a guard decision with playground ask new (.agents/dashboard/asks.md), whose Approve writes it"
 // ext verbs that change a scope's lists or settings, or which scopes the lists and policy.json render from
-const EXT_WRITES = new Set(["add", "import", "init", "link", "order", "remove", "sync", "unlink"])
+const EXT_WRITES = new Set([
+  "add",
+  "import",
+  "import-scripts",
+  "init",
+  "link",
+  "order",
+  "remove",
+  "sync",
+  "unlink",
+])
 // the ext verbs whose --dry-run writes nothing
 const EXT_DRY = new Set(["add", "import", "init"])
 // Each command's bare switches, as its parseWords call names them; every other -- word takes the next word as its value.

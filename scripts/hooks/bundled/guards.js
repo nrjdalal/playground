@@ -11100,6 +11100,81 @@ var contentFields = {
   meta: record2(string2(), unknown2()).nullable(),
   value: union([array(unknown2()), record2(string2(), unknown2())]).nullable()
 };
+// packages/settings/src/guard-keys.ts
+var GUARD_SETTING_KEYS = [
+  "ext.links",
+  "ext.order",
+  "ext.repos",
+  "factory.archiveRepo",
+  "factory.deployDomains",
+  "factory.publicRepo",
+  "github.pollMinutes",
+  "github.reviewerRepos",
+  "github.reviewers",
+  "glm.readOnlyLoad5",
+  "live.branch",
+  "owner.names",
+  "paths.codeRoot",
+  "sessions.aliases",
+  "sessions.names",
+  "slack.gatedSends",
+  "usage.keychainService",
+  "wa.alert",
+  "wa.alertCheck",
+  "wa.device",
+  "wa.guestPolicy",
+  "wa.owner",
+  "wa.replyPolicy",
+  "yard.logReaders"
+];
+var GUARD_HOOKS = [
+  "after-compact",
+  "after-resume",
+  "guards",
+  "no-bare-slack-link",
+  "no-chat-question",
+  "no-desktop-owner-app",
+  "no-env-dump",
+  "no-extension-repo-write",
+  "no-extensions-write",
+  "no-false-green",
+  "no-glm-heavy-path",
+  "no-headed-browser",
+  "no-headless-login",
+  "no-hidden-program",
+  "no-kill-by-name",
+  "no-linear-ticket",
+  "no-live-sign-in",
+  "no-mac-web-build",
+  "no-main-checkout",
+  "no-off-palette-label",
+  "no-ours-merge",
+  "no-outside-pr-code",
+  "no-playground-leak",
+  "no-prepare-write",
+  "no-prompt-stop",
+  "no-protected-push",
+  "no-public-leak",
+  "no-raw-delete",
+  "no-raw-spawn",
+  "no-raw-vercel",
+  "no-raw-wa",
+  "no-release-comment",
+  "no-roster-write",
+  "no-sleep-poll",
+  "no-stash",
+  "no-unslotted-run",
+  "rules",
+  "session-state",
+  "writing-first"
+];
+var READ_GRANTS = ["BOT_GETS", "RELAY_GETS", "yard bot add"];
+var GUARD_WORDS = [
+  ...GUARD_HOOKS.flatMap((name) => name.includes("-") ? [name] : [`${name}.ts`, `\`${name}\``]),
+  ...GUARD_SETTING_KEYS,
+  ...READ_GRANTS
+].map((word) => word.toLowerCase());
+
 // packages/settings/src/items.ts
 var ATTACHMENT_LIMIT = 50 * 1024 * 1024;
 
@@ -15027,7 +15102,6 @@ async function check7(raw, environment = process.env, budget = 8000) {
 if (false) {}
 
 // scripts/hooks/no-extensions-write.ts
-import { builtinModules } from "module";
 import { dirname as dirname5, isAbsolute as isAbsolute5, join as join14, resolve as resolve7, sep as sep2 } from "path";
 
 // scripts/hooks/codex.ts
@@ -15793,21 +15867,9 @@ var PRIVACY = "at your login's scope, which Privacy on the Dashboard's Settings 
 var PRIVACY_ROUTE = "every guard reads policy.json from there, so a session's write would change what a guard allows: tell your lead, and the dispatcher asks the owner to save it in Privacy on the Dashboard's Settings page. A session writes nothing there by hand.";
 var HOOK_TEXT = "which a hook file may not hold";
 var HOOK_ROUTE = "a hook learns a remover's target only when it runs, so no reading of its text can rule out the guarded folder. Write the hook as text the hook can read, with no remover word (in a comment too), no program built from a variable or a substitution or named by a glob, and no eval, or tell your lead what it needs to remove.";
-var UNREAD_PATH = "at a path the hook cannot read, so it may be a hook file";
-var UNREAD_PATH_ROUTE = "a hook file may not hold such text. Write the file's path literally, so the hook can see that it is no hook file.";
-var UNREAD_WORD = "with a word it cannot read";
-var UNREAD_WORD_ROUTE = `write every word of the call literally, a file's path included, with no variable and no substitution, so the hook can read it. A call that then changes what a guard reads stays refused, since ${ROUTE2}`;
 var LINE_TEXT = "which the hook reads as the hook's own text";
 var LINE_ROUTE = "a line that writes a hook file has every text on it read as the hook's, since text can reach a hook by many paths. Run the hook's write as a call of its own, apart from the command that holds that text.";
-var ROUTES = [
-  [PRIVACY, PRIVACY_ROUTE],
-  [OWNER_RUN, OWNER_RUN_ROUTE],
-  [HOOK_TEXT, HOOK_ROUTE],
-  [LINE_TEXT, LINE_ROUTE],
-  [UNREAD_PATH, UNREAD_PATH_ROUTE],
-  [UNREAD_WORD, UNREAD_WORD_ROUTE]
-];
-var refuse7 = (what) => `no-extensions-write hook refuses ${what}: ${ROUTES.find(([ending]) => what.endsWith(ending))?.[1] ?? ROUTE2}`;
+var refuse7 = (what) => `no-extensions-write hook refuses ${what}: ${what.endsWith(PRIVACY) ? PRIVACY_ROUTE : what.endsWith(OWNER_RUN) ? OWNER_RUN_ROUTE : what.endsWith(HOOK_TEXT) ? HOOK_ROUTE : what.endsWith(LINE_TEXT) ? LINE_ROUTE : ROUTE2}`;
 var TOO_LONG = "a command too long or nested too deep to read inside the hook's time: split it into shorter calls";
 var NO_WORKER = "no-extensions-write hook refuses this call: its check's Worker did not start or failed, so the hook has no verdict for it. Rebuild the bundles (bun run hooks:bundle) or tell your lead.";
 var READERS2 = new Set([
@@ -15944,39 +16006,22 @@ var GUARD_KEYS = new Set([
   "wa.replyPolicy",
   "yard.logReaders"
 ]);
-var EXT_WRITES = new Set(["add", "import", "init", "link", "order", "remove", "sync", "unlink"]);
+var EXT_WRITES = new Set([
+  "add",
+  "import",
+  "import-scripts",
+  "init",
+  "link",
+  "order",
+  "remove",
+  "sync",
+  "unlink"
+]);
 var EXT_DRY = new Set(["add", "import", "init"]);
 var IDENTITY = ["CLAUDE_CODE_SESSION_ID", "CLAUDE_CONFIG_DIR", "PLAYGROUND_ROLE"];
 var SCORE_AS_OTHER = `playground ext score on a line that clears or sets ${IDENTITY.join(", ")}, which reads as another author than the calling session`;
 var AWKS = new Set(["awk", "gawk", "mawk", "nawk"]);
 var EVALUATES2 = new Set(["-e", "-ep", "--eval", "-p", "-pe", "--print"]);
-var NODE_PARSERS = [Function, Object.getPrototypeOf(async () => {}).constructor].map((parser) => (code) => parser(code));
-var PLAIN3 = `"[\\w\\s./@:*-]*"|'[\\w\\s./@:*-]*'`;
-var ARGUMENT = `(?!\\s*\\.\\.\\.)(?:[\\w\\s$.+?[\\]]|${PLAIN3}|\\((?:[\\w\\s$.+?,[\\]]|${PLAIN3})*\\))*`;
-var FS_READS = "existsSync|lstatSync|readdirSync|realpathSync|statSync";
-var PATHS = `["'](?:node:)?(?:os|path)["']`;
-var PATH_READS = "basename|dirname|extname|homedir|join|relative|resolve|sep|tmpdir";
-var BUN_READ = new RegExp(`\\bBun\\.file(\\(${ARGUMENT}\\))\\.(?:json|text)\\(\\)`, "g");
-var FILE_READ = new RegExp(`\\breadFileSync(\\(${ARGUMENT})(?:,\\s*["']utf-?8["'])?\\)`, "g");
-var READS2 = new RegExp(`(?<![\\w$])(?:${[
-  "Bun\\.(?:argv|env|stdin\\.(?:json|text)\\(\\))",
-  `import\\s*\\{\\s*(?:(?:${FS_READS}|readFileSync)(?:\\s*,)?\\s*)*\\}\\s*from\\s*["'](?:node:)?fs["']`,
-  `import\\s*\\{\\s*(?:(?:${PATH_READS})(?:\\s*,)?\\s*)*\\}\\s*from\\s*${PATHS}`,
-  `require\\((?:["'](?:node:)?fs["']\\)\\.(?:${FS_READS})|${PATHS}\\)\\.(?:${PATH_READS}))`,
-  "Object\\.(?:entries|fromEntries|keys|values)",
-  "console\\.(?:error|info|log|warn)",
-  "process\\.(?:argv|cwd|env|exit|platform|stdout\\.write)",
-  "Array|Boolean|Date|Infinity|JSON|Map|Math|NaN|Number|Promise|Set|String|isNaN|parseFloat|parseInt|test|toString|undefined"
-].join("|")})(?![\\w$])`, "g");
-var GIVEN = new Set([
-  ...builtinModules,
-  "arguments",
-  "export",
-  "import",
-  "readFileSync",
-  "require",
-  "this"
-]);
 var SEDS = new Set(["gsed", "sed"]);
 var SED_DELIMITERS = ["/", "\\|", "#", ",", ":", "@", "%"];
 var sedBracket = (d) => String.raw`\[\^?\]?[^\]${d}[\n]*\]`;
@@ -16255,7 +16300,7 @@ async function onStoredLogin(id, environment) {
 }
 var PICKS_LOGIN = /^(?:ANTHROPIC_\w+|CLAUDE_\w+|HOME)$/;
 var SWITCHES = new Set(["doas", "env", "pkexec", "sudo"]);
-var READS3 = /^\w+="?\$(?:(\w+)|\{(\w+)\})"?$/;
+var READS2 = /^\w+="?\$(?:(\w+)|\{(\w+)\})"?$/;
 function setsToken(cmd, parsed, env, steadyAt) {
   const steady = steadyAt(cmd);
   const own = parsed.local.get(TOKEN);
@@ -16266,7 +16311,7 @@ function setsToken(cmd, parsed, env, steadyAt) {
     return false;
   if (!marked(token.value))
     return token.value !== "";
-  const read = READS3.exec("source" in token ? String(token.source) : "");
+  const read = READS2.exec("source" in token ? String(token.source) : "");
   const key = read?.[1] ?? read?.[2];
   if (!own || !key)
     return false;
@@ -16393,7 +16438,7 @@ async function onGlm(raw, environment = process.env) {
   if (/(?:^|\/\/|\.)api\.z\.ai(?:[:/]|$)/.test(base))
     return true;
   const local = /^https?:\/\/(?:127\.0\.0\.1|localhost):(\d+)(?:\/|$)/.exec(base)?.[1];
-  if (local && [PORTS[0], ...PORTS.map((port) => port + 1e4)].includes(Number(local)))
+  if (local && [...PORTS, ...PORTS.map((port) => port + 1e4)].includes(Number(local)))
     return true;
   const id = sessionOf(raw);
   if (typeof id !== "string")
@@ -19538,7 +19583,7 @@ var HOOKED = new Set(["commit", "merge", "pull", "push"]);
 var WITHOUT = "Run the same git call without the variable, so git runs its hooks.";
 var MODE = "a mode that exports every variable the line sets";
 var without = (skip) => skip === MODE ? "Run the same git call without the variable, and without turning that mode on, so git runs its hooks." : WITHOUT;
-var PLAIN4 = "it is not a plain git commit, and the hook reads the branch and origin before the line runs, so anything else on it could move either first; run it as a plain git commit";
+var PLAIN3 = "it is not a plain git commit, and the hook reads the branch and origin before the line runs, so anything else on it could move either first; run it as a plain git commit";
 var plainGit = (words) => {
   if (words[0]?.value !== "git")
     return false;
@@ -19549,7 +19594,7 @@ var plainGit = (words) => {
 async function excepted(args, env, ctx) {
   const alone = ctx.only && (ctx.cmd === ctx.only || ctx.cmd?.bareOf === ctx.only);
   if (!ctx.git || !alone || !plainGit(ctx.cmd?.words ?? []) || !plainLine(ctx.line) || ctx.local?.size || env.vars.size)
-    return PLAIN4;
+    return PLAIN3;
   const { cwd } = gitCall(args, env, ctx.local);
   const sure = env.cwdSure !== undefined && !env.cwdAnywhere && !env.cwdUnread && !env.cwdMaybe?.length && !env.process.GIT_DIR && !env.process.GIT_WORK_TREE;
   return exceptionProblem(sure ? cwd : undefined, env.process, ctx.now, ctx.read, ctx.budget);
@@ -21481,7 +21526,7 @@ var ALIASES = new Map(Object.entries({
   webhook: "webhooks"
 }));
 var COMMANDS2 = words("activity agent agent-runs ai-gateway alerts alias api bisect blob budgets build builders buy cache certs changelog ci comments config connect contract crons curl daemons deploy deploy-hooks dev dns domains drains env environments experiments feedback firewall flags git global-config guidance health help httpstat image images init inspect install integration integration-resource kms link list login logout logs mcp metrics microfrontends monitors notifications open organizations page-integrity permissions pricing project promote pull redeploy redirects remove rollback rolling-release routes sandbox schedules security setup signup skills storage tag teams telemetry tokens traces upgrade usage vcr version webhooks whoami");
-var READS4 = words("help inspect list logs whoami");
+var READS3 = words("help inspect list logs whoami");
 var LISTS = words("dns domains integration project teams");
 var HELP2 = new Set(["--help", "--version", "-h", "-v"]);
 var API_BODY = new Set(["--field", "--input", "--raw-field", "-F", "-f"]);
@@ -21612,7 +21657,7 @@ function judgeAll(args, fed, allowed) {
     return unread;
   const verdicts = [];
   for (const name of new Set(first.map((r) => commandOf4(r.positionals[0])))) {
-    if (name !== undefined && READS4.has(name))
+    if (name !== undefined && READS3.has(name))
       continue;
     const own = OWN2[name !== undefined && COMMANDS2.has(name) ? name : "deploy"];
     const options = own ? {
@@ -21967,13 +22012,13 @@ var CODE_RUNNERS = new Set([
   "ruby"
 ]);
 var WRITE_WORDS = /write|open\s*\((?:[^()]|\([^()]*\))*,\s*["'][^"']*[wa]|rename|unlink|\brm|(?:remove|delete|move)\s*\(|truncate|appendFile|os\.replace\s*\(|\.replace\s*\((?:[^,()=]|\([^()]*\))*\)|\b[fl]?ch(?:mod|own|flags)|(?:\bcopy\w*|\bcp(?:Sync)?|\bmv|\binstall)\s*\((?:[^,()]|\([^()]*\))*,(?:[^,)]*(?:roster\.json|unused-approvals\.jsonl)|\s*(?![\s"'`]))|(?<![=-])>(?!=)/i;
-var PATHS2 = /(?:\/[^\s"'`/()<>|&;=,]*)+/g;
+var PATHS = /(?:\/[^\s"'`/()<>|&;=,]*)+/g;
 var SHELL_WORDS2 = /(?<![\w.$-])(?:cp|mv|install)["']\s*,|(?:["'`]|\bqx\s*[{(\[<|/!]|%x[{(\[<|!])(?:cp|mv|install)\s+[^\s"'`)]+\s+(?:[^\s"'`)]|["'`]\s*[+%.])/i;
 var RUNS3 = /(?<![a-z0-9])(?:system|exec\w*|spawn\w*|popen\w*|check_output|check_call|call|run|capture\w*|get(?:status)?output|passthru|proc_open|command)\s*\(|\b(?:system|exec)\s+["']|\bOpen3\b|\bqx\s*[{(\[<|/!]|%x[{(\[<|!]|\$`|["']\|-["']/i;
 var BACKTICK_RUNNERS = new Set(["perl", "php", "ruby"]);
 var BACKTICK_RUN = /`(?:cp|mv|install)\s/i;
 var writesCode = (code, tool) => {
-  const cut = code.replace(PATHS2, (path) => path.slice(path.lastIndexOf("/") + 1));
+  const cut = code.replace(PATHS, (path) => path.slice(path.lastIndexOf("/") + 1));
   const runs = RUNS3.test(cut) || BACKTICK_RUNNERS.has(tool) && BACKTICK_RUN.test(cut);
   return WRITE_WORDS.test(cut) || runs && SHELL_WORDS2.test(cut);
 };

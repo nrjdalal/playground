@@ -803,7 +803,7 @@ export const draftSchema = z.strictObject({
 export const OUTCOMES = ["alert", "decision", "finding", "merged", "shipped"] as const
 
 export const updateSchema = z.strictObject({
-  // a page the owner approves on in the browser, where a session never can: a pending Yard post's approve page
+  // a page the owner approves on in the browser, where a session never can: a pending Yard post's approve page, or an invite request's
   approve: link,
   attachments,
   link,
@@ -3731,7 +3731,7 @@ const settleNoteSchema = oneLine(LIMITS.line)
 // Where the poster carried the answer out (a Slack message's permalink, a ticket, a pull request), which the card links to; https alone, since the dashboard opens it.
 const linkSchema = z.url({ protocol: /^https$/ }).max(LIMITS.link)
 
-// What the link is, as the card names it ("Filed ABC-123"); one line.
+// The verb the card puts in front of the link's own name ("Filed" gives "Filed ABC-123"); one line.
 const linkLabelSchema = oneLine(LIMITS.line)
 
 // Pure: the link and its label as given on the command line, or why they are refused: an https URL, and a label only beside a link.
@@ -3739,7 +3739,7 @@ const checkLink = (link?: string, label?: string): Refused | null => {
   if (label !== undefined && link === undefined) {
     return {
       code: "VALIDATION_ERROR",
-      message: "--label names a --link, so it needs one",
+      message: "--label is a verb in front of a --link's name, so it needs a --link",
       ok: false,
     }
   }

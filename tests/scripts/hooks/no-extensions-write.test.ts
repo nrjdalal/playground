@@ -2723,6 +2723,10 @@ describe("a playground CLI call that changes what a guard reads is refused, nami
     ["ext link", "playground ext link acme '*'"],
     ["ext unlink", "playground ext unlink acme acme-org"],
     ["ext order", "playground ext order acme login"],
+    [
+      "a one-time import command an older CLI still has",
+      "playground ext import-scripts /tmp/ops job --org acme",
+    ],
     ["ext remove with a --dry-run it ignores", "playground ext remove acme --dry-run"],
     ["settings set of ext.links", "playground settings set ext.links '{}' --reason x"],
     [
