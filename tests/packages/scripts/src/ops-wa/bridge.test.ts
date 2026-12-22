@@ -1699,6 +1699,28 @@ describe("an open decision stays pinned (#2847)", () => {
     expect(h.pins().filter((p) => p.content.type === 2)).toHaveLength(2)
   })
 
+  // Baileys merges an update that lands inside its buffer's window into our own message, so the refusal comes on the message and no update at all
+  test("a refusal that arrives on our own message is read, and its unpin sent again", async () => {
+    const h = await withPins([card(12)])
+    h.open.splice(0, 1)
+    await h.pass()
+    h.fake.upsert(
+      [
+        {
+          key: { fromMe: true, id: idOf(h, lastPin(h)), remoteJid: jid(OWNER) },
+          messageStubParameters: ["403"],
+          status: 0,
+        },
+      ],
+      "append",
+    )
+    await h.settle()
+    expect(h.logs).toContain("ops-wa: #i12 unpin refused, code 403")
+    h.advance(MINUTE)
+    await h.pass()
+    expect(h.pins().filter((p) => p.content.type === 2)).toHaveLength(2)
+  })
+
   test("a third refusal ends the tries, one line to the log and no record left", async () => {
     const h = await withPins([card(12)])
     h.open.splice(0, 1)
@@ -1799,7 +1821,7 @@ describe("an open decision stays pinned (#2847)", () => {
     expect(h.pinLines).toContain("#i12 unpin stood a minute with no refusal")
   })
 
-  test("the id of the message that carried the pin is kept, and the unpin's record stands before the pass ends", async () => {
+  test("a pin's record names the poll it pins and the message that carried it, and its unpin takes a try", async () => {
     const h = await withPins([card(12)])
     const poll = h.fake.sent.find((s) => s.content.poll)!
     expect(await h.kept()).toMatchObject([
@@ -1830,6 +1852,25 @@ describe("an open decision stays pinned (#2847)", () => {
       [undefined, undefined],
       [1, undefined],
     ])
+  })
+
+  // what the file holds while the pass still runs, so a pin that went out is never sent a second time
+  test("a pin's record is on disk before the next one goes out", async () => {
+    const h = await withPins([card(12)])
+    h.open.push(card(13), card(14))
+    const real = h.fake.sock.sendMessage
+    const held: number[][] = []
+    h.fake.sock.sendMessage = (to, content) => {
+      if (content.type === 1) {
+        const { pins } = JSON.parse(readFileSync(join(h.dir, "pins.json"), "utf8")) as {
+          pins: { ref: number }[]
+        }
+        held.push(pins.map((p) => p.ref))
+      }
+      return real(to, content)
+    }
+    await h.pass()
+    expect(held).toEqual([[12], [12, 13]])
   })
 
   test("what each pin did goes to wa-pins.log, one line a time, naming no card's words", async () => {
@@ -1895,6 +1936,32 @@ describe("an open decision stays pinned (#2847)", () => {
     h.advance(MINUTE)
     await h.pass()
     expect((await h.kept()).map((p) => p.ref)).toEqual([2, 3, 4])
+  })
+
+  // the retry of a refused unpin the socket then drops leaves the record refused, and its pin still stands on WhatsApp, so it counts against the 3 and the next card takes it off first
+  test("a pin whose retry could not go out still counts, and is taken off before the next pin", async () => {
+    const h = await withPins([card(1), card(2), card(3), card(4)])
+    const off = h.fake.sent.find((s) => (s.content as { type?: number }).type === 2)!
+    const held = (off.content as { pin: OwnKey }).pin.id
+    refuse(h, idOf(h, off))
+    await h.settle()
+    const real = h.fake.sock.sendMessage
+    let dropped = false
+    h.fake.sock.sendMessage = async (to, content) => {
+      const pin = (content as { pin?: { id: string } }).pin
+      if (content.type === 2 && pin?.id === held && !dropped) {
+        dropped = true
+        throw new Error("the socket dropped")
+      }
+      return real(to, content)
+    }
+    h.open.push(card(5))
+    await h.pass()
+    h.fake.sock.sendMessage = real
+    expect(h.logs).toContain("ops-wa: #i1's unpin: the socket dropped")
+    expect(h.pins().filter((p) => p.content.type === 2 && p.content.pin.id === held)).toHaveLength(
+      2,
+    )
   })
 
   test("an update asks nothing and takes no pin", async () => {

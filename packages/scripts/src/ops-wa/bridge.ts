@@ -74,7 +74,13 @@ type Key = {
   remoteJid?: string | null
   remoteJidAlt?: string | null
 }
-export type Incoming = { key: Key; message?: Record<string, unknown> | null }
+// An incoming message; the last two fields ride on it when Baileys merges a messages.update into our own, since it then sends no update at all.
+export type Incoming = {
+  key: Key
+  message?: Record<string, unknown> | null
+  messageStubParameters?: string[] | null
+  status?: number | null
+}
 export type Upsert = { messages: Incoming[]; type: string }
 export type Call = { from: string; status: string }
 // a 1:1 chat's receipt, as Baileys gives it: the message's key and its status, with the receipt's time in seconds
@@ -929,22 +935,41 @@ async function pinOne(io: Io & Mode, pins: Pin[], next: Pin): Promise<Pin[]> {
 // A record still holds a pin: one with no unpin out, and one whose unpin WhatsApp refused.
 const isPinned = (p: Pin) => !p.off || p.off.failed === true
 
-// What a messages.update says of a pin's own two messages, of which WhatsApp sends nothing at all when it takes one: a refusal on the unpin marks it failed, for a later pass to send again, a refusal on the pin drops the record, since nothing is pinned, and a delivery of either is a receipt of it. Its code rides in messageStubParameters, and the key can carry a chat id of another form, so each is matched by its message id alone; any other id changes nothing, and an update with no status says neither a refusal nor a receipt, so it changes nothing either.
-async function pinUpdates(io: Io & Mode, updates: Update[]) {
+// What WhatsApp says of one of our own messages: status ERROR (0) is a refusal, its code riding in messageStubParameters, and DELIVERED or past a receipt.
+type Signal = {
+  code?: string
+  fromMe?: boolean | null
+  id?: string | null
+  status?: number | null
+}
+
+const fromMessage = ({ key, messageStubParameters, status }: Incoming): Signal => ({
+  code: messageStubParameters?.[0],
+  fromMe: key.fromMe,
+  id: key.id,
+  status,
+})
+
+const fromUpdate = ({ key, update }: Update): Signal => ({
+  code: update.messageStubParameters?.[0],
+  fromMe: key.fromMe,
+  id: key.id,
+  status: update.status,
+})
+
+// What each signal says of a pin's own two messages, of which WhatsApp sends nothing at all when it takes one: a refusal on the unpin marks it failed, for a later pass to send again, a refusal on the pin drops the record, since nothing is pinned, and a delivery of either is a receipt of it. A signal arrives as an update, or on the message itself, which is where Baileys' event buffer puts one that lands within its window of the send. The code rides in messageStubParameters, and the key can carry a chat id of another form, so each is matched by its message id alone; any other id changes nothing, and a signal with no status says neither a refusal nor a receipt, so it changes nothing either.
+async function pinSignals(io: Io & Mode, signals: Signal[]) {
+  if (signals.every((s) => !s.fromMe || !s.id)) return
   const pins = await pinsOf(io.dir, io.now())
   if (pins.length === 0) return
   const kept = [...pins]
   let changed = false
-  for (const { key, update } of updates) {
-    const id = key.id
-    if (!key.fromMe || !id) continue
+  for (const { code, id, status } of signals) {
+    if (status === undefined || status === null) continue
     const p = kept.find((q) => q.off?.id === id) ?? kept.find((q) => q.sent === id)
     if (!p) continue
-    // the update on the record's own unpin, or on the pin it carried
+    // the signal on the record's own unpin, or on the pin it carried
     const off = p.off?.id === id ? p.off : undefined
-    const status = update.status
-    if (status === undefined || status === null) continue
-    const code = update.messageStubParameters?.[0]
     if (status === 0) {
       changed = true
       const why = code ? `, code ${code}` : ""
@@ -1048,13 +1073,14 @@ export function bridge(io: Io & Mode) {
   return {
     attach: (sock: Sock) => {
       sock.ev.on("messages.upsert", ({ messages, type }) => {
+        queue(() => pinSignals(io, messages.map(fromMessage)))
         if (type !== "notify") return
         for (const m of messages) queue(() => inbound(io, m, sock.user))
       })
       sock.ev.on("messages.update", (updates) => {
         const seen = updates.flatMap(receiptsOf(io.now()))
         if (seen.length > 0) queue(() => keepReceipts(io.dir, seen))
-        queue(() => pinUpdates(io, updates))
+        queue(() => pinSignals(io, updates.map(fromUpdate)))
       })
       sock.ev.on("call", (calls) => {
         for (const c of calls) if (c.status === "offer") queue(() => drop(io, "call", c.from))
