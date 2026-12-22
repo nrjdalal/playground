@@ -1001,6 +1001,8 @@ def slot_idle_alerts(state, now_t):
             cur[key] = {"cpu": total, "pids": sorted(tree), "since": now_t, "told": False, **({"containers": base} if base is not None else {})}
             continue
         e["pids"] = sorted(tree)
+        if base is not None:
+            e["containers"] = base
         cur[key] = e
         idle = SLOT_IDLE_INSTALL if any(INSTALL.search(cmd.get(c, "")) for c in tree) else SLOT_IDLE
         if now_t - e["since"] >= idle:

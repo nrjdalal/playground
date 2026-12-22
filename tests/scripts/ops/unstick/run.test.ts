@@ -2038,7 +2038,7 @@ describe("ops-unstick's slot alerts", () => {
   // an idle docker client under the holder, `docker ps -q` listing the running containers and `docker top` giving each one's time (a missing entry exits 1 as a docker with no answer); the saved baseline is `saved` over the pids the check saw
   const dockerRun = async (
     top: Record<string, string> | null,
-    saved: { containers: string[]; cpu: number },
+    saved: { containers?: string[]; cpu: number },
   ) => {
     const config = scratch()
     const ops = join(config, "playground", "ops")
@@ -2068,7 +2068,10 @@ describe("ops-unstick's slot alerts", () => {
       args: [state, now],
       fn: "slot_idle_alerts",
       state: true,
-    })) as { result: { kind: string }[]; state: { slot_idle: Record<string, { cpu: number }> } }
+    })) as {
+      result: { kind: string }[]
+      state: { slot_idle: Record<string, { containers?: string[]; cpu: number }> }
+    }
     return { kinds: after.result.map((a) => a.kind), saved: after.state.slot_idle[key] }
   }
 
@@ -2088,6 +2091,12 @@ describe("ops-unstick's slot alerts", () => {
     expect((await dockerRun({ abc: "0:05:00" }, { containers: ["abc"], cpu: 0.01 })).kinds).toEqual(
       ["slot-idle"],
     )
+  })
+
+  test("a run first seen with a docker client takes the containers then running as its baseline and saves them", async () => {
+    const run = await dockerRun({ abc: "0:05:00" }, { cpu: 0.01 })
+    expect(run.kinds).toEqual(["slot-idle"])
+    expect(run.saved?.containers).toEqual(["abc"])
   })
 
   test("a docker that gives no answer leaves the tree's own reading, and the check does not fail", async () => {
