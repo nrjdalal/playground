@@ -21,6 +21,7 @@ import { kindOf } from "../../../packages/config/src/kinds"
 import { type GateName, verdictsOf } from "../../../packages/config/src/verdicts"
 import { dataDirOf, herdrDir } from "../../../packages/env/src/data-dir"
 import { GH_TIMEOUT_MS, ghDown } from "../../../packages/scripts/src/gh-read"
+import { trustedAuthor, verdictLogins } from "../../../packages/settings/src/reviewers"
 import STATUSES from "../../roster-statuses.json"
 
 const CACHE_TTL_S = 300
@@ -453,6 +454,7 @@ export async function prStateLive(
   now: number,
   cachePath: string,
   api: (path: string) => Promise<unknown> = ghApi,
+  logins: (repo: string) => string[] = (repo) => verdictLogins(dataDirOf(process.env), repo),
 ): Promise<CachedState | null> {
   const m = PR_URL.exec(url ?? "")
   const issue = ISSUE_URL.exec(url ?? "")
@@ -490,10 +492,12 @@ export async function prStateLive(
     const page = Math.max(1, Math.ceil((pr.comments ?? 0) / 100))
     const comments = (await api(
       `repos/${m[1]}/issues/${m[2]}/comments?per_page=100&page=${page}`,
-    )) as { body?: string }[] | null
-    // a checker's verdict: the reviewer's score, or the tester's word
+    )) as { body?: string; user?: { login?: string } | null }[] | null
+    // a checker's verdict: the reviewer's score, or the tester's word, from a trusted login alone
+    const trusted = comments?.length ? logins(m[1]!) : []
     for (const c of comments ?? [])
-      for (const v of verdictsOf(c.body ?? "")) verdicts.push({ at: v.at, gate: v.gate })
+      if (trustedAuthor(trusted, c.user?.login))
+        for (const v of verdictsOf(c.body ?? "")) verdicts.push({ at: v.at, gate: v.gate })
   }
   return remember({
     at: now,
