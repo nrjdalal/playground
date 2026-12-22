@@ -1,13 +1,22 @@
 import { afterAll, describe, expect, test } from "bun:test"
-import { mkdirSync, mkdtempSync, rmSync } from "node:fs"
+import { linkSync, mkdirSync, mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
 import type { Channel, Message } from "../../../../../../packages/message/src/index"
 
 process.env.BETTER_AUTH_SECRET ||= "yard-inbound-test-secret-not-for-use-anywhere"
-const { botLine, inboundCard, pendingCard, pollWaiting, queueLine, timedRun, untrusted } =
-  await import("../../../../../../api/hono/src/lib/yard/inbound")
+const {
+  botLine,
+  inboundCard,
+  inviteCard,
+  pendingCard,
+  pollInvites,
+  pollWaiting,
+  queueLine,
+  timedRun,
+  untrusted,
+} = await import("../../../../../../api/hono/src/lib/yard/inbound")
 const { inboxInputSchema } = await import("../../../../../../api/hono/src/lib/dashboard/inbox")
 type Card = import("../../../../../../api/hono/src/lib/yard/inbound").Card
 type YardClient = import("../../../../../../api/hono/src/lib/yard/client").YardClient
@@ -122,6 +131,116 @@ describe("the owner's own pending post", () => {
     const card = pendingCard(message({ status: "pending" }), channel(), undefined)
     expect(card.preview.approve).toBeUndefined()
     expect(inboxInputSchema.safeParse(card).success).toBe(true)
+  })
+})
+
+describe("a member's request to invite someone", () => {
+  const WEB = "https://yard.example"
+  const yard = (pending: string[] | undefined) =>
+    ({ pendingInvites: async () => pending }) as unknown as YardClient
+  // each call reads its marks from the file alone, as the job does after a restart
+  const poll = async (file: string, pending: string[] | undefined, fails = false) => {
+    const cards: Card[] = []
+    const post = async (card: Card) => {
+      if (fails && cards.length === 1) throw new Error("down")
+      cards.push(card)
+    }
+    const error = await pollInvites(yard(pending), post, WEB, file).then(
+      () => null,
+      (e: Error) => e.message,
+    )
+    return { error, opens: cards.map((card) => card.preview.approve) }
+  }
+  const page = (id: string) => `${WEB}/yard/invites/${id}`
+
+  test("its card opens the request's page on the hosted web, says nothing on who asked, and is one the Inbox takes", () => {
+    const card = inviteCard("i 1", WEB)
+    expect(card).toEqual({
+      from: "Yard",
+      kind: "update",
+      preview: {
+        approve: "https://yard.example/yard/invites/i%201",
+        outcome: "decision",
+        text: "Open the request on Yard to see who asked and for whom, then approve or deny it.",
+      },
+      title: "A member asked to invite someone to your Yard",
+    })
+    expect(inboxInputSchema.safeParse(card).success).toBe(true)
+    const noWeb = inviteCard("i1", undefined)
+    expect(noWeb.preview.approve).toBeUndefined()
+    expect(inboxInputSchema.safeParse(noWeb).success).toBe(true)
+  })
+
+  test("two polls, a restart between them, post one card a request, one already waiting on the first poll included", async () => {
+    const file = join(DIR, "invites.json")
+    expect(await poll(file, ["i1"])).toEqual({ error: null, opens: [page("i1")] })
+    expect(await poll(file, ["i1"])).toEqual({ error: null, opens: [] })
+    expect(await poll(file, ["i1", "i2"])).toEqual({ error: null, opens: [page("i2")] })
+  })
+
+  test("an answered request leaves the kept ids, and the ones still waiting post no second card", async () => {
+    const file = join(DIR, "invites-answered.json")
+    await poll(file, ["i1", "i2"])
+    expect(await Bun.file(file).json()).toEqual(["i1", "i2"])
+    expect(await poll(file, ["i2"])).toEqual({ error: null, opens: [] })
+    expect(await Bun.file(file).json()).toEqual(["i2"])
+    await poll(file, [])
+    expect(await Bun.file(file).json()).toEqual([])
+  })
+
+  test("a card that fails to post is tried again on the next poll, and the one before it is not", async () => {
+    const file = join(DIR, "invites-retry.json")
+    expect(await poll(file, ["i1", "i2"], true)).toEqual({ error: "down", opens: [page("i1")] })
+    expect(await poll(file, ["i1", "i2"])).toEqual({ error: null, opens: [page("i2")] })
+  })
+
+  test("an id is kept before its card is posted, so a crash between the two never makes a second card", async () => {
+    const file = join(DIR, "invites-crash.json")
+    let kept: unknown
+    await new Promise<void>((crashed) => {
+      void pollInvites(
+        yard(["i1"]),
+        async () => {
+          kept = await Bun.file(file).json()
+          crashed()
+          await new Promise(() => {})
+        },
+        WEB,
+        file,
+      )
+    })
+    expect(kept).toEqual(["i1"])
+    expect(await poll(file, ["i1"])).toEqual({ error: null, opens: [] })
+  })
+
+  test("a save puts a new file in the old one's place, so a crash part way through it cuts no kept id", async () => {
+    const file = join(DIR, "invites-whole.json")
+    await poll(file, ["i1"])
+    const before = join(DIR, "invites-whole-before.json")
+    linkSync(file, before)
+    await poll(file, ["i1", "i2"])
+    expect(await Bun.file(before).json()).toEqual(["i1"])
+    expect(await Bun.file(file).json()).toEqual(["i1", "i2"])
+  })
+
+  test("a poll Yard does not answer leaves the kept ids as they are, so the next good one posts no second card", async () => {
+    const file = join(DIR, "invites-down.json")
+    await poll(file, ["i1"])
+    const down = {
+      pendingInvites: () => Promise.reject(new Error("no answer")),
+    } as unknown as YardClient
+    await expect(pollInvites(down, async () => {}, WEB, file)).rejects.toThrow("no answer")
+    expect(await Bun.file(file).json()).toEqual(["i1"])
+    expect(await poll(file, ["i1"])).toEqual({ error: null, opens: [] })
+  })
+
+  test("an older Yard that sends no pending ids posts nothing, raises nothing and leaves the kept ids as they are", async () => {
+    const file = join(DIR, "invites-older.json")
+    expect(await poll(file, undefined)).toEqual({ error: null, opens: [] })
+    expect(await Bun.file(file).exists()).toBe(false)
+    await poll(file, ["i1"])
+    await poll(file, undefined)
+    expect(await poll(file, ["i1"])).toEqual({ error: null, opens: [] })
   })
 })
 

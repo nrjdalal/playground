@@ -1694,7 +1694,7 @@ export function InboxCard({
         </Hint>
       </>
     ) : item.kind === "update" && item.preview.approve ? (
-      // a pending Yard post's Approve opens Yard's approve page in the browser, where the owner is signed in, since a token never approves (the tier-two rule)
+      // a pending Yard post's or invite request's Approve opens its page on Yard in the browser, where the owner is signed in, since a token never approves either
       <Button
         size="sm"
         variant="outline"
