@@ -535,24 +535,34 @@ function parkHold(entry: Agent, pairs: [string, string][], moved: boolean): void
     )
 }
 
-// A bare pr number reads as a PR of the repo the call or the row names, else the factory's, so one given beside a worker whose PR is in another repo is refused, naming the full URL.
+// A bare PR number reads as a PR of the repo the call names, else the row's (an assign clears it first), else the factory's, so one given beside a worker whose PR is in another repo is refused, naming the full URL.
 function checkBarePr(
   roster: Roster,
   entry: Agent,
   pairs: [string, string][],
   factoryRepo: string,
+  assign: boolean,
 ): void {
-  const bare = pairs.find(([k, v]) => k === "pr" && /^#?[1-9]\d*$/.test(v))
-  if (!bare || pairs.some(([k, v]) => k === "repo" && v !== "")) return
+  const bares = pairs.flatMap(([k, v]) =>
+    k === "pr" || k === "prs" || k === "prs+"
+      ? v
+          .split(",")
+          .map((one) => one.trim())
+          .filter((one) => /^#?[1-9]\d*$/.test(one))
+      : [],
+  )
+  const named = pairs.find(([k]) => k === "repo")
+  if (!bares.length || named?.[1]) return
   const workerName =
     pairs.find(([k]) => k === "worker")?.[1] || (entry.worker as string | undefined)
   const worker = roster.agents.find((a) => a.name === workerName)
   const url = typeof worker?.pr === "string" ? worker.pr : ""
   const there = /^https:\/\/github\.com\/([\w.-]+\/[\w.-]+)\/pull\/\d+$/.exec(url)?.[1]
-  const here = (entry.repo as string | undefined) || factoryRepo
-  if (there && there !== here)
+  const own = assign || named ? undefined : (entry.repo as string | undefined)
+  const here = own || factoryRepo
+  if (there && there.toLowerCase() !== here.toLowerCase())
     throw new Refusal(
-      `roster.ts: pr=${bare[1]} would name ${here}'s PR, and ${workerName}'s PR is in ${there}: give pr=https://github.com/${there}/pull/<n> or add repo=${there}`,
+      `roster.ts: pr=${bares[0]} would name ${here}'s PR, and ${workerName}'s PR is in ${there}: give pr=https://github.com/${there}/pull/<n> or add repo=${there}`,
       2,
     )
 }
@@ -565,7 +575,7 @@ function checkRetask(
   factoryRepo: string,
   assign = false,
 ): void {
-  checkBarePr(roster, entry, pairs, factoryRepo)
+  checkBarePr(roster, entry, pairs, factoryRepo, assign)
   const next: Agent = { ...entry }
   apply(next, pairs, factoryRepo)
   if (!isChecker(next)) return
@@ -597,7 +607,7 @@ function checkRetask(
     (next.pr !== undefined && next.pr !== entry.pr)
   if (gone && newPr)
     throw new Refusal(
-      `roster.ts: ${entry.name} is a checker whose worker ${worker ? `${worker} has ended` : "is not set"}, so the checker reaper would end it: give it the PR with roster.ts assign ${entry.name} <title> <task> worker=<live worker> pr=<n>`,
+      `roster.ts: ${entry.name} is a checker whose worker ${worker ? `${worker} has ended` : "is not set"}, so the checker reaper would end it: give it the PR with roster.ts assign ${entry.name} <title> <task> worker=<live worker> pr=<PR url>`,
       1,
     )
 }

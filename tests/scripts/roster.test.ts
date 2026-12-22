@@ -343,7 +343,7 @@ describe("set", () => {
       worker: "x7mh4d-worker",
     }
     const { pr: _pr, prs: _prs, worker: _worker, ...bare } = checker
-    const FIX = "roster.ts assign k3v9q2-reviewer <title> <task> worker=<live worker> pr=<n>"
+    const FIX = "roster.ts assign k3v9q2-reviewer <title> <task> worker=<live worker> pr=<PR url>"
 
     for (const [why, agents, args] of [
       [
@@ -668,6 +668,86 @@ describe("set", () => {
     expect(agentOf(same.roster, "k3v9q2-reviewer")?.pr).toBe("https://github.com/acme/app/pull/7")
   })
 
+  // the check reads the repo the write will use: an assign clears the row's repo first, and a repo= in the call wins (#3456)
+  test("a bare pr on a checker row that holds a repo is checked against the repo the write uses", async () => {
+    const worker = (name: string, pr: string) => ({
+      kind: "worker",
+      name,
+      pr,
+      role: "worker",
+      status: "working",
+      task: "Port the fixtures",
+    })
+    const there = worker("b4n8tz-worker", "https://github.com/acme-labs/acme-app/pull/7")
+    const here = worker("c5m1xw-worker", "https://github.com/acme/app/pull/5")
+    const checker = {
+      kind: "reviewer",
+      name: "k3v9q2-reviewer",
+      repo: "acme-labs/acme-app",
+      role: "worker",
+      status: "working",
+      task: "Review #7",
+      worker: "b4n8tz-worker",
+    }
+    const elsewhere = await run(configWith([there, here, checker]), [
+      "assign",
+      "k3v9q2-reviewer",
+      "Review",
+      "Review #7",
+      "worker=b4n8tz-worker",
+      "pr=7",
+    ])
+    expect(elsewhere.code).toBe(2)
+    const set = await run(configWith([there, here, checker]), [
+      "set",
+      "k3v9q2-reviewer",
+      "repo=",
+      "pr=7",
+      "worker=b4n8tz-worker",
+    ])
+    expect(set.code).toBe(2)
+    const factory = await run(configWith([there, here, checker]), [
+      "assign",
+      "k3v9q2-reviewer",
+      "Review",
+      "Review #5",
+      "worker=c5m1xw-worker",
+      "pr=5",
+    ])
+    expect(factory.code).toBe(0)
+    expect(agentOf(factory.roster, "k3v9q2-reviewer")?.pr).toBe(
+      "https://github.com/acme/app/pull/5",
+    )
+  })
+
+  test("a bare number in prs or prs+ is refused beside another repo's worker, and the repo name is read in any case", async () => {
+    const worker = {
+      kind: "worker",
+      name: "b4n8tz-worker",
+      pr: "https://github.com/Acme-Labs/Acme-App/pull/7",
+      role: "worker",
+      status: "working",
+      task: "Port the fixtures",
+    }
+    const checker = {
+      kind: "reviewer",
+      name: "k3v9q2-reviewer",
+      pr: "https://github.com/Acme-Labs/Acme-App/pull/7",
+      role: "worker",
+      status: "working",
+      task: "Review #7",
+      worker: "b4n8tz-worker",
+    }
+    for (const arg of ["prs+=7", "prs=7,8"]) {
+      const r = await run(configWith([worker, checker]), ["set", "k3v9q2-reviewer", arg])
+      expect(r.code).toBe(2)
+      expect(r.err).toContain("pr=https://github.com/Acme-Labs/Acme-App/pull/<n>")
+    }
+    const sameRepo = { ...worker, pr: "https://github.com/ACME/APP/pull/7" }
+    const ok = await run(configWith([sameRepo, checker]), ["set", "k3v9q2-reviewer", "prs+=8"])
+    expect(ok.code).toBe(0)
+  })
+
   test("any other pr value is refused, naming the URL form, and the roster is left as it was", async () => {
     const config = configWith([WITH_PR])
     for (const args of [
@@ -843,7 +923,7 @@ describe("an extension item as a checker's pr (#1851)", () => {
     const r = await run(configWith(agents), assign(REF, "x7mh4d-worker"))
     expect(r.code).toBe(1)
     expect(r.err).toContain(
-      "roster.ts assign k3v9q2-reviewer <title> <task> worker=<live worker> pr=<n>",
+      "roster.ts assign k3v9q2-reviewer <title> <task> worker=<live worker> pr=<PR url>",
     )
     expect(r.roster?.agents).toEqual(agents)
   })

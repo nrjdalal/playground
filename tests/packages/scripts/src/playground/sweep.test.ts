@@ -257,11 +257,11 @@ describe("playground sweep", () => {
       task: "#42 per its brief",
       ...more,
     })
-    // a hold reader that answers from a table and records each hold it was asked for, with the repo it names
+    // a hold reader that answers from a table and records each hold it was asked for
     const holds = (states: Record<string, "closed" | "open" | null>) => {
       const asked: string[] = []
-      const read = async (hold: string, repo: string) => {
-        asked.push(repo ? `${repo} ${hold}` : hold)
+      const read = async (hold: string) => {
+        asked.push(hold)
         return states[hold] ?? null
       }
       return { asked, read }
@@ -342,12 +342,12 @@ describe("playground sweep", () => {
     test("whose hold names another repo is read in that repo, open there prints no line", async () => {
       const dir = folder([parked({ eta: "2026-10-23T13:00:00Z", hold: "acme-labs/acme-app#12" })])
       const asked: string[] = []
-      const read = async (hold: string, repo: string) => {
-        asked.push(repo ? `${repo} ${hold}` : hold)
-        return repo === "acme-labs/acme-app" ? "open" : "closed"
+      const read = async (hold: string) => {
+        asked.push(hold)
+        return hold.startsWith("acme-labs/acme-app#") ? "open" : "closed"
       }
       expect(await runSweep("builder", dir, NOW, 4, read)).toEqual(["quiet"])
-      expect(asked).toEqual(["acme-labs/acme-app acme-labs/acme-app#12"])
+      expect(asked).toEqual(["acme-labs/acme-app#12"])
     })
 
     // a hold naming a repo is read in that repo even when the row's own PR is in another
@@ -359,7 +359,7 @@ describe("playground sweep", () => {
       expect(await runSweep("builder", dir, NOW, 4, reader.read)).toEqual([
         "parked on closed hold: q7r2tn-worker acme-labs/acme-app#12 (https://github.com/other/repo/pull/3)",
       ])
-      expect(reader.asked).toEqual(["acme-labs/acme-app acme-labs/acme-app#12"])
+      expect(reader.asked).toEqual(["acme-labs/acme-app#12"])
     })
   })
 
@@ -540,8 +540,8 @@ describe("readHold reads each hold in the repo it belongs to", () => {
     process.env.PATH = `${bin}:${process.env.PATH}`
     process.env.PLAYGROUND_DATA_DIR = dir
     try {
-      expect(await readHold(dir, "acme/archive")("#12", "acme-labs/acme-app")).toBe("open")
-      expect(await readHold(dir, "acme/archive")("#12", "")).toBe("open")
+      expect(await readHold(dir, "acme/archive")("acme-labs/acme-app#12")).toBe("open")
+      expect(await readHold(dir, "acme/archive")("#12")).toBe("open")
       const logged = readFileSync(calls, "utf8").trim().split("\n")
       expect(logged[0]).toBe("api repos/acme-labs/acme-app/issues/12 --jq .state")
       expect(logged[1]).toBe("api repos/acme/archive/issues/12 --jq .state")
