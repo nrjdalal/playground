@@ -1,6 +1,7 @@
 #!/usr/bin/env -S bun --no-env-file
 // playground doctor: one line per need, as check.sh lays them out: ok, MISSING with its fix, or optional. Imports no workspace package (the store's reader imports only node: modules), so install.sh runs `doctor.ts --tools` before `bun install`.
 import { existsSync, readFileSync } from "node:fs"
+import { hostname } from "node:os"
 import { join } from "node:path"
 
 import { type CaTrust, chromiumSteps, readCaTrust } from "../../../../api/hono/src/lib/dev/ca-trust"
@@ -10,6 +11,7 @@ import {
   proxyDown,
   serviceDir,
 } from "../../../../api/hono/src/lib/dev/proxy"
+import { dataDir } from "../../../env/src/data-dir"
 import { readPolicyFile } from "../../../settings/src/rendered"
 import { assetOf, herdrPath, PIN_SOURCE, pinnedSum } from "../ops-herdr/pin"
 import { userSystemctl } from "../user-systemctl"
@@ -358,6 +360,46 @@ const tunnelOfData = (data: string): Check[] => {
   )
 }
 
+// The checks no peer needs: the jobs that run on the main machine alone.
+const MAIN_ONLY = ["job ops-restore", "job ops-tick"]
+// The checks only a machine that runs sessions needs, its workers and their checkers.
+const SESSIONS_ONLY = [
+  "gh",
+  "herdr",
+  "job ops-herdr",
+  "job ops-session-resume",
+  "node",
+  "test browser",
+]
+
+const jsonOf = (path: string) => {
+  try {
+    return JSON.parse(readFileSync(path, "utf8"))
+  } catch {
+    return null
+  }
+}
+
+// The checks this machine has no use for: none unless machine.role names it a peer. A peer runs workers once its own roster, which its spawn.sh writes and no install does, holds a row, an ended one included; a roster that does not read counts as workers, so it hides no miss.
+export const notNeeded = (
+  data: string,
+  machine: string = hostname().split(".")[0]!,
+): Set<string> => {
+  const { path } = readPolicyFile(data)
+  if (!path || jsonOf(path)?.values?.["machine.role"]?.[machine] !== "peer") return new Set()
+  const roster = join(data, "roster.json")
+  const workers = existsSync(roster) && jsonOf(roster)?.agents?.length !== 0
+  return new Set(workers ? MAIN_ONLY : [...MAIN_ONLY, ...SESSIONS_ONLY])
+}
+
+// Pure: each MISSING check the machine has no use for as optional, with no fix.
+export const forPeer = (checks: Check[], unneeded: Set<string>): Check[] =>
+  checks.map((c) =>
+    c.status === "MISSING" && unneeded.has(c.name)
+      ? { detail: "not needed on a peer", name: c.name, status: "optional" }
+      : c,
+  )
+
 export const line = ({ detail, name, status }: Check): string =>
   `${status.padEnd(8)} ${name.padEnd(22)} ${detail}`
 
@@ -444,8 +486,8 @@ export const peerOf = async (
   }
 }
 
-// The whole doctor: the tools, the data folder, the pinned herdr, the links into the checkout, the release it is at, on macOS portless's proxy service, on Linux arm64 the test browser, on Linux the browsers' trust of portless's CA, the jobs launchd, or on Linux systemd, should hold, on Linux linger, each peer's needs (peer-check.ts), and the tunnel's state while its job is on.
-export const doctor = async (repo: string, home: string, data: string): Promise<Check[]> => [
+// Every check on this machine, whatever its role: the tools, the data folder, the pinned herdr, the links into the checkout, the release it is at, on macOS portless's proxy service, on Linux arm64 the test browser, on Linux the browsers' trust of portless's CA, the jobs launchd, or on Linux systemd, should hold, on Linux linger, each peer's needs (peer-check.ts), and the tunnel's state while its job is on.
+const everyCheck = async (repo: string, home: string, data: string): Promise<Check[]> => [
   ...tools(),
   dataCheck(data, existsSync),
   herdrCheck(herdrPath(), pinnedSum(assetOf() ?? ""), PIN_SOURCE.version, Bun.which("herdr")),
@@ -472,12 +514,16 @@ export const doctor = async (repo: string, home: string, data: string): Promise<
   ...tunnelOfData(data),
 ]
 
+// The whole doctor, a peer's unneeded checks read as optional.
+export const doctor = async (repo: string, home: string, data: string): Promise<Check[]> =>
+  forPeer(await everyCheck(repo, home, data), notNeeded(data))
+
 export const report = (checks: Check[]): number => {
   for (const c of checks) console.log(line(c))
   return missing(checks) ? 1 : 0
 }
 
-// doctor.ts --tools prints the tool lines; with --json, the same checks as one JSON list, the list install.sh installs from.
+// doctor.ts --tools prints the tool lines; with --json, the same checks as one JSON list less a peer's unneeded ones, since install.sh installs every tool on it that is not ok.
 if (import.meta.main) {
   const [first, ...rest] = process.argv.slice(2)
   const json = rest.length === 1 && rest[0] === "--json"
@@ -487,8 +533,9 @@ if (import.meta.main) {
     )
     process.exit(2)
   }
-  const checks = tools()
+  const unneeded = notNeeded(dataDir())
+  const checks = forPeer(tools(), unneeded)
   if (!json) process.exit(report(checks))
-  console.log(JSON.stringify(checks))
+  console.log(JSON.stringify(checks.filter((c) => c.status === "ok" || !unneeded.has(c.name))))
   process.exit(missing(checks) ? 1 : 0)
 }

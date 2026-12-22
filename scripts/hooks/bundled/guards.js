@@ -11507,6 +11507,14 @@ var localModelSettings = defineSettings({
     schema: union([literal(""), folder2])
   }
 });
+// packages/settings/src/machine.ts
+var machineSettings = defineSettings({
+  "machine.role": {
+    default: {},
+    description: "Each machine's role by its short hostname (hostname -s): peer for one that works for the main machine, where playground doctor reads the tools and jobs it has no use for as not needed; one not named here is factory.",
+    schema: record2(string2().regex(/^[A-Za-z0-9][A-Za-z0-9-]*$/, "a machine's short hostname"), _enum(["factory", "peer"]))
+  }
+});
 // packages/settings/src/owner.ts
 var ownerSettings = defineSettings({
   "owner.names": {
