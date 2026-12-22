@@ -16,7 +16,7 @@ import { shipNowSweep } from "./ship-now"
 export type Run = (
   argv: string[],
   options?: { cwd?: string; env?: Record<string, string | undefined>; timeoutMs?: number },
-) => Promise<{ code: number; err: string; out: string }>
+) => Promise<{ code: number; err: string; out: string; timedOut?: boolean }>
 
 // cfg is Claude Code's config folder, data the factory's folder in it, ops the ops jobs' state, dashboard the live dashboard's checkout, main the main checkout, repo the checkout this job runs from, factory the factory's GitHub repository (factory.repo by default), and herdr a read of herdr's CLI on one server.
 export type Context = {

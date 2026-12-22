@@ -592,6 +592,23 @@ describe("lateReviewers", () => {
     await lateReviewers(ctx, agents, new Map(live))
     return { again, found, told }
   }
+  // a builder and a worker whose open PR 145 the read is about, the rows the cause tests below need
+  const rows = [
+    { kind: "builder", name: "builder" },
+    {
+      kind: "worker",
+      name: "abcdef-worker",
+      pr: "https://github.com/acme/app/pull/145",
+      status: "working",
+    },
+  ]
+  // lateReviewers over a gh read answered by the failed result given, each cause test asking once
+  const cause = async (gh: { code: number; err: string; out: string; timedOut?: boolean }) => {
+    const { ctx } = setup()
+    roster(ctx, rows)
+    ctx.run = async (argv) => (argv[0] === "gh" ? gh : { code: 0, err: "", out: "" })
+    return lateReviewers(ctx, rows, new Map())
+  }
 
   test("tells the worker's lead once per head when a head ready 20 minutes has no round and no live reviewer (#129)", async () => {
     const { again, found, told } = await late(answer(21))
@@ -626,8 +643,43 @@ describe("lateReviewers", () => {
     expect((await late(answer(30), [], true, "working")).told).toHaveLength(1)
   })
 
-  test("a GraphQL answer it cannot read is reviewer-check-unreadable", async () => {
-    expect((await late("not json")).found).toEqual(["reviewer-check-unreadable"])
+  test("a GraphQL answer it cannot read is reviewer-check-unreadable, naming the cause", async () => {
+    expect((await late("not json")).found).toEqual([
+      "reviewer-check-unreadable (the answer does not read)",
+    ])
+  })
+
+  test("a gh read stopped at its time limit is reviewer-check-unreadable (timeout)", async () => {
+    expect(await cause({ code: 143, err: "", out: "", timedOut: true })).toEqual([
+      "reviewer-check-unreadable (timeout)",
+    ])
+  })
+
+  test("a gh read that exits non-zero names its exit code and stderr's first line", async () => {
+    expect(
+      await cause({
+        code: 1,
+        err: "gh: Bad credentials\n  \nHTTP 401: Bad credentials\n",
+        out: "",
+      }),
+    ).toEqual(["reviewer-check-unreadable (exit 1: gh: Bad credentials)"])
+    expect(await cause({ code: 1, err: "", out: "" })).toEqual([
+      "reviewer-check-unreadable (exit 1)",
+    ])
+    expect(await cause({ code: 1, err: `${"x".repeat(150)}\n`, out: "" })).toEqual([
+      `reviewer-check-unreadable (exit 1: ${"x".repeat(120)})`,
+    ])
+  })
+
+  test("a factory read that throws names its error's first line as the cause", async () => {
+    const { ctx } = setup()
+    roster(ctx, rows)
+    ctx.factory = async () => {
+      throw new Error("factory.repo is not set\nsecond line")
+    }
+    expect(await lateReviewers(ctx, rows, new Map())).toEqual([
+      "reviewer-check-unreadable (factory.repo is not set)",
+    ])
   })
 
   // the two PRs as GitHub's GraphQL answers one query carrying both aliases, each ready the minutes given
@@ -1077,7 +1129,7 @@ describe("stalledPrs", () => {
     ).toEqual(["no new commit, verdict or comment for 35m"])
   })
 
-  test("still alerts on an idle 5/5 green PR in another repo that is a draft, has a failed check or a newest score below 5 (#4180)", async () => {
+  test("still alerts on an idle PR in another repo that is a draft, has a failed check or whose newest verdict is below 5/5 (#4180)", async () => {
     const idle = "no new commit, verdict or comment for 35m"
     expect(await lines([{ ...ready5, draft: true }], siteAgent)).toEqual([idle])
     expect(await lines([{ ...ready5, checks: "FAILURE" }], siteAgent)).toEqual([idle])
@@ -1178,10 +1230,30 @@ describe("stalledPrs", () => {
     expect(file?.alerts.map((a) => a.name)).toEqual(["acme/app#9"])
   })
 
-  test("an answer it cannot read is stalled-check-unreadable, and leaves the file as it was (#454)", async () => {
+  test("an answer it cannot read is stalled-check-unreadable, naming the cause, and leaves the file as it was (#454)", async () => {
     const { file, found } = await stalled("not json")
-    expect(found).toEqual(["stalled-check-unreadable"])
+    expect(found).toEqual(["stalled-check-unreadable (the answer does not read)"])
     expect(file).toBeNull()
+  })
+
+  test("a gh read stopped at its time limit is stalled-check-unreadable (timeout)", async () => {
+    const { ctx } = setup()
+    ctx.run = async (argv) =>
+      argv[0] === "gh"
+        ? { code: 143, err: "", out: "", timedOut: true }
+        : { code: 0, err: "", out: "" }
+    expect(await stalledPrs(ctx, [])).toEqual(["stalled-check-unreadable (timeout)"])
+  })
+
+  test("a gh read that exits non-zero names its exit code and stderr's first line", async () => {
+    const { ctx } = setup()
+    ctx.run = async (argv) =>
+      argv[0] === "gh"
+        ? { code: 4, err: "gh: HTTP 403: Forbidden\nplease check your token\n", out: "" }
+        : { code: 0, err: "", out: "" }
+    expect(await stalledPrs(ctx, [])).toEqual([
+      "stalled-check-unreadable (exit 4: gh: HTTP 403: Forbidden)",
+    ])
   })
 })
 
@@ -1321,8 +1393,38 @@ describe("prlessBranches", () => {
     ])
   })
 
-  test("a GraphQL answer it cannot read is branch-check-unreadable (#234)", async () => {
-    expect((await sweep("not json")).found).toEqual(["branch-check-unreadable"])
+  test("a GraphQL answer it cannot read is branch-check-unreadable, naming the cause (#234)", async () => {
+    expect((await sweep("not json")).found).toEqual([
+      "branch-check-unreadable (the answer does not read)",
+    ])
+  })
+
+  test("a gh read stopped at its time limit is branch-check-unreadable (timeout)", async () => {
+    const { ctx } = setup()
+    const agents = [
+      { branch: "PG-234-branch-no-pr", kind: "worker", name: "abcdef-worker", status: "working" },
+    ]
+    roster(ctx, agents)
+    ctx.run = async (argv) =>
+      argv[0] === "gh"
+        ? { code: 143, err: "", out: "", timedOut: true }
+        : { code: 0, err: "", out: "" }
+    expect(await prlessBranches(ctx, agents)).toEqual(["branch-check-unreadable (timeout)"])
+  })
+
+  test("a gh read that exits non-zero names its exit code and stderr's first line", async () => {
+    const { ctx } = setup()
+    const agents = [
+      { branch: "PG-234-branch-no-pr", kind: "worker", name: "abcdef-worker", status: "working" },
+    ]
+    roster(ctx, agents)
+    ctx.run = async (argv) =>
+      argv[0] === "gh"
+        ? { code: 2, err: "gh: Bad credentials\n", out: "" }
+        : { code: 0, err: "", out: "" }
+    expect(await prlessBranches(ctx, agents)).toEqual([
+      "branch-check-unreadable (exit 2: gh: Bad credentials)",
+    ])
   })
 })
 
@@ -1705,6 +1807,44 @@ describe("pass", () => {
     expect(readFileSync(join(sweep, "sweep.log"), "utf8")).toContain("Z down:runner-gone\n")
     const up = calls.find((c) => c.argv[2] === "/main/scripts/ops/up.py")!
     expect(up.env?.OPS_UP_SKIP).toBe("ops-sweep")
+  })
+
+  test("tells a finding once across its causes, and again once it clears and comes back", async () => {
+    const { ctx } = setup()
+    const workers = [
+      {
+        kind: "worker",
+        name: "abcdef-worker",
+        pr: "https://github.com/acme/app/pull/145",
+        status: "working",
+      },
+    ]
+    roster(ctx, workers)
+    const told: string[] = []
+    let gh = { code: 0, err: "", out: "not json" }
+    ctx.run = async (argv) => {
+      if (argv[1] === "/repo/scripts/ops/notify.sh") told.push(argv[3]!)
+      if (argv[0] === "gh") return gh
+      if (argv[0] === "ps") return { code: 0, err: "", out: PS.out }
+      return { code: 0, err: "", out: "" }
+    }
+    const known = new Set<string>()
+    const text =
+      "reviewer-check-unreadable (the answer does not read) stalled-check-unreadable (the answer does not read)"
+    let { active, result } = await pass(ctx, new Set(known), known)
+    expect(result).toBe("ok")
+    expect(told).toEqual([text])
+    gh = { code: 1, err: "gh: Bad credentials\n", out: "" }
+    ;({ active } = await pass(ctx, active, known))
+    expect(told).toHaveLength(1)
+    roster(ctx, [])
+    gh = { code: 0, err: "", out: JSON.stringify({ data: { search: { nodes: [] } } }) }
+    ;({ active } = await pass(ctx, active, known))
+    expect(told).toHaveLength(1)
+    roster(ctx, workers)
+    gh = { code: 0, err: "", out: "not json" }
+    await pass(ctx, active, known)
+    expect(told).toEqual([text, text])
   })
 })
 
