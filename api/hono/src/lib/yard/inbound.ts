@@ -1,4 +1,4 @@
-import { mkdirSync } from "node:fs"
+import { mkdirSync, renameSync } from "node:fs"
 import { dirname, join } from "node:path"
 
 import type { Database } from "@packages/db"
@@ -166,9 +166,11 @@ const marksFile = () => join(dataDir(), "yard", "mentions.json")
 type Mark = { after?: string; cards?: Cards; since: string }
 type Cards = { day: string; from: Record<string, number> }
 
+// Writes beside the file and renames over it, so a crash part way through leaves the last mark whole.
 const saveMark = async (file: string, mark: Mark | string[]) => {
   mkdirSync(dirname(file), { recursive: true })
-  await Bun.write(file, `${JSON.stringify(mark)}\n`)
+  await Bun.write(`${file}.tmp`, `${JSON.stringify(mark)}\n`)
+  renameSync(`${file}.tmp`, file)
 }
 
 // Where the poll sends what it finds: an Inbox card, or one line queued for the dispatcher.

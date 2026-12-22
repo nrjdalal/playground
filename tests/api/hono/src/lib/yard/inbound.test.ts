@@ -1,5 +1,5 @@
 import { afterAll, describe, expect, test } from "bun:test"
-import { mkdirSync, mkdtempSync, rmSync } from "node:fs"
+import { linkSync, mkdirSync, mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
@@ -211,6 +211,16 @@ describe("a member's request to invite someone", () => {
     })
     expect(kept).toEqual(["i1"])
     expect(await poll(file, ["i1"])).toEqual({ error: null, opens: [] })
+  })
+
+  test("a save puts a new file in the old one's place, so a crash part way through it cuts no kept id", async () => {
+    const file = join(DIR, "invites-whole.json")
+    await poll(file, ["i1"])
+    const before = join(DIR, "invites-whole-before.json")
+    linkSync(file, before)
+    await poll(file, ["i1", "i2"])
+    expect(await Bun.file(before).json()).toEqual(["i1"])
+    expect(await Bun.file(file).json()).toEqual(["i1", "i2"])
   })
 
   test("a poll Yard does not answer leaves the kept ids as they are, so the next good one posts no second card", async () => {
