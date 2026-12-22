@@ -721,6 +721,9 @@ describe("close ends a herdr session by closing the pane it opened (#994)", () =
     expect(r.err).toContain("roster.ts says: roster broken")
     expect(r.err).toContain("worker-x closed, but its roster write failed; record it with ")
     expect(r.err).toContain("set worker-x status=ended")
+    expect(r.err).toContain(
+      "for a name the roster lacks, and kind=<kind> when that name gives none",
+    )
   })
 
   test.each([
@@ -852,7 +855,7 @@ describe("close ends a herdr session by closing the pane it opened (#994)", () =
     ["working", {}, "status=working"],
     ["parked", { hold: "#12" }, null],
   ])(
-    "a close herdr refuses names herdr's own words and puts a %s row back, a parked one left as it was",
+    "a close herdr refuses names herdr's own words and leaves a %s row as a refused close must",
     async (status, extra, back) => {
       const r = await spawn(
         ["close", "worker-x"],

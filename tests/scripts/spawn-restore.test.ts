@@ -48,6 +48,27 @@ const recorded = (home: string) => {
 }
 
 describe("restore resumes every manager its records name, or says which it left and why", () => {
+  test("a manager whose row reads parked, as a close leaves it, stays down", async () => {
+    const r = await spawn(
+      ["restore"],
+      [],
+      {
+        ROSTER_JSON: JSON.stringify({
+          agents: [
+            { ...row("builder", "parked"), hold: "#12" },
+            row("optimizer", "starting"),
+            row("planner", "starting"),
+          ],
+        }),
+      },
+      undefined,
+      undefined,
+      recorded,
+    )
+    expect(r.out).toContain("skipped builder: its roster row reads parked")
+    expect(placing(r).filter((c) => c[1] === "run")).toHaveLength(2)
+  })
+
   test("a manager whose row reads starting is resumed, as one that should be up", async () => {
     const r = await spawn(
       ["restore"],

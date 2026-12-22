@@ -279,7 +279,7 @@ Every start and resume records its runtime, herdr, in `~/.playground/runtimes/<n
 With no `--runtime`, every start and resume opens in herdr, from any terminal, and spawn.sh refuses a `--runtime` other than herdr and a column anchored on anything but a herdr pane id.
 After a herdr server's restart, which brings each pane back as a shell under its label, ops-herdr runs `spawn.sh restore` for that server (LIFECYCLE.md, Ops jobs), which resumes every session whose resume record in `~/.playground/resume` names it on that server (its `# server:` line, the factory's when it has none) and whose roster row is not done, ended, parked or paused,
 each row read again once its resume finds the session gone and just before its launch, so a session `spawn.sh close` ends while a run goes on stays down,
-each through `spawn.sh resume` and its gate with the `--account` its start was given, the `--model` it started with, an `--effort` other than high and, for a reviewer or tester, `--pr` with the PRs its roster row serves, else the `--pr` its record names,
+each through `spawn.sh resume` and its gate with the `--account` its start was given, the `--model` it started with (a reviewer or tester takes `models.checker`), an `--effort` other than high and, for a reviewer or tester, `--pr` with the PRs its roster row serves, else the `--pr` its record names,
 in the pane holding its label, printing one line a record: `restored <name>`, `skipped <name>: <reason>` (`live`, the roster row's down status, a record that does not read, an exec line that does not parse or that it does not run, or a probe's record carrying `--ssh` or `--remote-control`, which restore leaves down),
 `waiting <name>: <reason>` (a gate holding it over a reading that falls, or focus standing for another session) or `not restored <name>: <reason>` (any other refusal, a gate that cannot read its input or reads a bad setting included).
 The first dispatcher's record runs first, past every gate, so the owner's dispatcher is back before any other resume takes the gate's room, then every other manager's, so the managers are back before the workers, then the rest.
@@ -384,7 +384,7 @@ Both take a probe's own start, `spawn.sh probe <name> <reports-to> <brief>`, any
    Its reviewer and tester start on the peer and talk to it by SendMessage there.
    Done when its first report reaches your `playground alerts-wait` as an `[ops-peer] <at> <name>: <text>` line.
 4. Read and close it from here by name: `spawn.sh read <name>` and `spawn.sh close <name>` run the peer's own read or close over ssh by the handle the start kept in `peers/<name>` in the data folder,
-   so the pane goes by the label the peer's spawn.sh set, and close ends this machine's row and drops the handle once the peer's close passes or the peer finds no pane under the label, as when the session ended there first.
+   so the pane goes by the label the peer's spawn.sh set, and close ends this machine's row (a parked one stays parked) and drops the handle once the peer's close passes or the peer finds no pane under the label, as when the session ended there first.
    Its lead closes it that way once it reports its merge, since auto-end here reads none of its transcript or PRs.
    That is the **signal** rule across machines: a peer session stops by that handle or a pid you started, and `no-kill-by-name` refuses a kill by name, pattern or port inside an ssh call's remote line as it does here.
    Done when this machine's row reads `ended`.

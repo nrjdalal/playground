@@ -1642,23 +1642,23 @@ if [ "$MODE" = read ]; then
   hr pane read "$panes" --source recent-unwrapped --lines 200 || refuse "herdr could not read pane $panes on $server"
   exit 0
 fi
-# A factory session closes a herdr session's pane only here, since the no-raw-spawn hook refuses herdr's own pane close: herdr's socket has no access control. It closes only a pane spawn.sh opened, by the label it set, on the server the session's resume record names, and ends the session's roster row just before the pane closes (putting its status back when herdr refuses the close), so a restore that finds the session gone reads ended, keeping its time and the row's status in $DATA/closes/<name> for the load gate (JUST_CLOSED) and leaving the pins and the record as they are, so a resume, which sets the row back to starting, can reopen it; a pin a stopped start left unwritten, it writes before the close.
+# A factory session closes a herdr session's pane only here, since the no-raw-spawn hook refuses herdr's own pane close: herdr's socket has no access control. It closes only a pane spawn.sh opened, by the label it set, on the server the session's resume record names, and ends the session's roster row just before the pane closes, a parked row left parked with its hold (putting its status back when herdr refuses the close), so a restore that finds the session gone reads ended, keeping its time and the row's status in $DATA/closes/<name> for the load gate (JUST_CLOSED) and leaving the pins and the record as they are, so a resume, which sets the row back to starting, can reopen it; a pin a stopped start left unwritten, it writes before the close.
 if [ "$MODE" = close ]; then
   NAME=${1:-close} WANT_SID=${2:-}
   [ $# -ge 1 ] && [ $# -le 2 ] && [ -z "$CHECK$ACCOUNT$BACKEND$CLAUDE_MODEL$EFFORT$HARNESS$LOCAL_PORT$MEMORY_DIR$MEMORY_OFF$PRIORITY$RESUME_BRIEF$RUNTIME$SIZE" ] || usage "close takes a session's name, and its session id to pick one of two panes under the name"
   word "$NAME" || refuse "a name is lowercase words joined by hyphens"
   [ -z "$WANT_SID" ] || [[ $WANT_SID =~ ^[0-9a-f-]{36}$ ]] || refuse "$WANT_SID is not a session id"
-  # A peer's worker: its row here ends, and its handle goes, once the peer's spawn.sh has closed its pane by the label it set there, or finds none under it, as when the session ended there first; a close by session id leaves both, as one here does.
+  # A peer's worker: its row here ends unless it reads parked, and its handle goes, once the peer's spawn.sh has closed its pane by the label it set there, or finds none under it, as when the session ended there first; a close by session id leaves both, as one here does.
   if peer_handle; then
     { peer_err=$(peer_call 2>&1 >&3 3>&-); } 3>&1 && closed=1 || closed=
     [ -z "$peer_err" ] || printf '%s\n' "$peer_err" >&2
     if [ -z "$closed" ]; then
       [ -z "$WANT_SID" ] && grep -qE "refuses $NAME: no pane on the herdr server [a-z0-9-]+ carries the label $NAME," <<<"$peer_err" ||
         refuse "$SSH_HOST's spawn.sh did not close it, or ssh could not reach it, so its row here stays as it is"
-      echo "spawn.sh: $NAME has no pane on $SSH_HOST, so it has ended there; its row here ends too"
+      echo "spawn.sh: $NAME has no pane on $SSH_HOST, so it has ended there; its row here ends too, unless it reads parked"
     fi
     [ -z "$WANT_SID" ] || exit 0
-    rostered=$(env $UNSET "$BUN" "$ROSTER" set "$NAME" status=ended 2>&1 >/dev/null) ||
+    [ "$(roster_field "$NAME" status)" = parked ] || rostered=$(env $UNSET "$BUN" "$ROSTER" set "$NAME" status=ended 2>&1 >/dev/null) ||
       echo "spawn.sh: $NAME closed on $SSH_HOST, but its roster write here failed (${rostered:-no answer}); record it with $BUN $ROSTER set $NAME status=ended" >&2
     rm -f -- "$DATA/peers/$NAME"
     exit 0
@@ -1681,7 +1681,6 @@ if [ "$MODE" = close ]; then
   # The row reads ended before the pane closes, so a restore's resume that finds the session gone reads ended too and leaves it down; a close herdr refuses puts the row's status back.
   # A parked row stays parked with its hold, which restore leaves down on its own, so a close writes nothing to it.
   was=$(roster_field "$NAME" status)
-  back=("status=$was")
   # A pane under the name that stays runs the session the row and its close time belong to, so a close by id leaves both alone.
   ended=1 rostered=
   if [ "$stays" -gt 0 ]; then
@@ -1691,9 +1690,9 @@ if [ "$MODE" = close ]; then
   fi
   if ! said=$(hr pane close "$panes" 2>&1 >/dev/null | tr -s '\n' ' '); then
     said=${said% }
-    if [ -n "$ended" ] && [ -n "$was" ] && [ "$was" != parked ] && ! rostered=$(env $UNSET "$BUN" "$ROSTER" set "$NAME" "${back[@]}" 2>&1 >/dev/null); then
+    if [ -n "$ended" ] && [ -n "$was" ] && [ "$was" != parked ] && ! rostered=$(env $UNSET "$BUN" "$ROSTER" set "$NAME" "status=$was" 2>&1 >/dev/null); then
       [ -n "$rostered" ] && echo "roster.ts says: $rostered" >&2
-      echo "spawn.sh: $NAME's row reads ended, but its pane stays open; put it back with $BUN $ROSTER set $NAME ${back[*]}" >&2
+      echo "spawn.sh: $NAME's row reads ended, but its pane stays open; put it back with $BUN $ROSTER set $NAME status=$was" >&2
     fi
     refuse "herdr would not close pane $panes (${said:-no answer from herdr})"
   fi
