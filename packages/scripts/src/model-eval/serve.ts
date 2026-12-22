@@ -273,12 +273,11 @@ const start = async (options: ServeOptions, deps: ServeDeps): Promise<ServeResul
     throw error
   }
 
-  // past here the container may exist, so its rows stand until a stop releases them
+  // past here the container may exist, so a signal leaves its rows standing
   if (!deps.leases.keep())
-    return {
-      code: 1,
-      line: `the start was stopped while it ran, so model-eval-${options.name} is not started`,
-    }
+    return refuse(
+      `the start was stopped while it ran, so model-eval-${options.name} is not started`,
+    )
 
   const ran = await deps.box.run(
     buildArgv({

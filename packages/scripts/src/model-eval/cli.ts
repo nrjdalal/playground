@@ -6,7 +6,7 @@ import { parseArgs } from "node:util"
 import { MODEL_NAME } from "../local-model/model"
 import { thisMachine } from "../local-model/state"
 import type { Ran } from "./gate"
-import { giveBack, resourcesOf, servedOf, servedReason, takeAll } from "./lease"
+import { giveBack, resourcesOf, servedOf, servedReason, takeAll, type Took } from "./lease"
 import { modelEval, SUITES, type Suite } from "./run"
 import { parseServe, serve as runServe, type ServeConfig } from "./serve"
 import { loadConfig, parsePins } from "./versions"
@@ -83,9 +83,14 @@ if (positionals[0] === "serve") {
     const taken: string[] = []
     let container = false
     let signalled = false
+    // a take still running names no row yet, so a signal waits for it before it gives back
+    let taking: Promise<Took> | null = null
     const stop = async (code: number) => {
       signalled = true
-      if (!container) await giveBack(leases, taken)
+      if (!container) {
+        await taking
+        await giveBack(leases, taken)
+      }
       process.exit(code)
     }
     process.on("SIGINT", () => void stop(130))
@@ -107,8 +112,10 @@ if (positionals[0] === "serve") {
           return true
         },
         take: async (resources) => {
-          const got = await takeAll(leases, resources)
+          taking = takeAll(leases, resources)
+          const got = await taking
           taken.push(...got.taken)
+          taking = null
           return got
         },
       },

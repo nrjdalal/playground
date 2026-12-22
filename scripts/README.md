@@ -67,7 +67,7 @@ The factory's hooks are in [hooks/README.md](./hooks/README.md).
   `packages/scripts/src/local-thinking-check.ts` prints what each level sends to a loopback stub.
   It is refused where GLM is (a reviewer or tester, an org's checkout, a brief naming a `glm-refused-sources` word), for a manager (the second dispatcher included) or a researcher, and beside `--account`, `--model` or `--ssh`; it is refused too when a GET of `/v1/models` on that port, 5 s at most, lists no `local`.
   `--server <port>` runs it on the peer's model through `ops-model-tunnel`'s loopback port, 18000 or 18001 (`TUNNEL_PORTS`, `packages/scripts/src/spawn/local-cap.ts`), refusing any other port and `--server` without `--backend local`; the GET and the launch then take that port.
-  While an eval night's exclusive `model:<peer>:<port>` lease in the data folder's `ops/leases.json` holds the peer's model, a start on a tunnel port falls back to this machine's 8000 with one stderr line naming the holder and its `until`,
+  While an eval night's or a started `model-eval serve`'s exclusive `model:<peer>:<port>` lease in the data folder's `ops/leases.json` holds the peer's model, a start on a tunnel port falls back to this machine's 8000 with one stderr line naming the holder and its `until`,
   and a resume falls back the same way while keeping its pin for after the night (`packages/scripts/src/leases/cli.ts`), and a tunnel session holds a shared lease on that server until `spawn.sh close`;
   a past `until` or a lease of this machine changes nothing, and a table that does not read warns once and counts as no lease.
   Every local start, a resume aside, appends `{"at","name","port"}` to the data folder's `ops/local-starts.jsonl`, so the night's demand for local workers can be measured.
