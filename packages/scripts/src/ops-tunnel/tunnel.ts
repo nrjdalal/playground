@@ -1,4 +1,6 @@
 import { existsSync } from "node:fs"
+import { request as plain } from "node:http"
+import { request } from "node:https"
 import { join } from "node:path"
 import { connect } from "node:tls"
 
@@ -154,11 +156,55 @@ export const servedWhy = async (
     : `this Mac does not trust the certificate the Dashboard on ${host} serves yet: its portless CA is not trusted here`
 }
 
+// Why the forward may not stand, or null: the far Dashboard's health answer, read through the forward on its API host, must say its tunnel protections are on, so an answer that says off, lacks the word or never comes refuses. The check runs without trust, since only the one boolean is read.
+export const guardedWhy = (
+  port: number,
+  host: string,
+  webHost: string,
+  tls = true,
+): Promise<string | null> =>
+  new Promise((done) => {
+    const refuse = (why: string) => done(`${why} on ${host}, so the forward is ended`)
+    const req = (tls ? request : plain)(
+      {
+        headers: { host: `api.${webHost}:${port}` },
+        host: "127.0.0.1",
+        path: "/api/health",
+        port,
+        timeout: 10_000,
+        ...(tls ? { rejectUnauthorized: false, servername: `api.${webHost}` } : {}),
+      },
+      (res) => {
+        const chunks: Buffer[] = []
+        res.on("data", (chunk: Buffer) => chunks.push(chunk))
+        res.on("error", () => refuse("the health answer broke off"))
+        res.on("end", () => {
+          let on = false
+          try {
+            on =
+              res.statusCode === 200 &&
+              JSON.parse(Buffer.concat(chunks).toString()).data?.tunnel === true
+          } catch {}
+          if (on) done(null)
+          else
+            refuse(
+              "the Dashboard does not say its tunnel protections are on: PLAYGROUND_TUNNEL_HOST is not set there",
+            )
+        })
+      },
+    )
+    req.on("timeout", () => (req.destroy(), refuse("the health answer is too slow")))
+    req.on("error", () => refuse("the health answer cannot be read"))
+    req.end()
+  })
+
 export type KeepOptions = {
   // the live Dashboard's branch, live.branch, which names its web host
   branch?: () => string
   data: string
   env: Record<string, string | undefined>
+  // null only when the far Dashboard says its tunnel protections are on, else why the forward is ended
+  guarded?: (port: number, host: string, webHost: string) => Promise<string | null>
   home?: string
   listens?: (port: number) => Promise<boolean>
   maxWaitMs?: number
@@ -173,11 +219,12 @@ export type KeepOptions = {
   wait?: (ms: number, signal: AbortSignal) => Promise<void>
 }
 
-// The job's loop until signal: starts ssh, beats up once the port answers and the Dashboard behind it serves a certificate this Mac trusts, checked again each minute, and posts the link once; and on a drop beats down with why and starts ssh again after a wait that doubles from minWaitMs to maxWaitMs, from minWaitMs again once a link held steadyMs. A missing host or key, or a port another program already answers on, starts no ssh. Its ssh is ended by its own handle on the signal.
+// The job's loop until signal: starts ssh, beats up once the port answers and the Dashboard behind it serves a certificate this Mac trusts, checked again each minute, and posts the link once; and on a drop beats down with why and starts ssh again after a wait that doubles from minWaitMs to maxWaitMs, from minWaitMs again once a link held steadyMs. A forward whose far Dashboard does not say its tunnel protections are on is ended and not posted. A missing host or key, or a port another program already answers on, starts no ssh. Its ssh is ended by its own handle on the signal.
 export const keep = async ({
   branch = liveBranch,
   data,
   env,
+  guarded = (port, host, webHost) => guardedWhy(port, host, webHost),
   home = env.HOME ?? "",
   listens = (port) => listening(port),
   maxWaitMs = 60_000,
@@ -244,11 +291,19 @@ export const keep = async ({
     let upAt = 0
     let checkAt = 0
     let ended = false
+    let refused: string | null = null
     void child.exited.then(() => (ended = true))
     while (!ended && !signal.aborted) {
       if (!upAt && (await listens(tunnel.port)) && !ended) upAt = Date.now()
       if (upAt && Date.now() >= checkAt && !ended) {
         checkAt = Date.now() + 60_000
+        const unguarded = await guarded(tunnel.port, tunnel.host, webHost)
+        if (ended || signal.aborted) break
+        if (unguarded) {
+          refused = unguarded
+          stop()
+          break
+        }
         const why = await served(tunnel.port, tunnel.host, webHost)
         const link = linkOf(tunnel.port, webHost)
         if (ended || signal.aborted) break
@@ -262,7 +317,7 @@ export const keep = async ({
     if (signal.aborted) break
     if (upAt && Date.now() - upAt >= steadyMs) next = minWaitMs
     await say(
-      `down: ${whyOf(await stderr, tunnel, code)}; ssh starts again in ${Math.ceil(next / 1000)}s`,
+      `down: ${refused ?? whyOf(await stderr, tunnel, code)}; ssh starts again in ${Math.ceil(next / 1000)}s`,
     )
     await wait(next, signal)
     next = Math.min(next * 2, maxWaitMs)
