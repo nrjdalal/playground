@@ -109,6 +109,21 @@ describe("a watcher in a loop's body or condition, or a background list, is refu
   })
 })
 
+describe("a script a shell or an eval is handed is judged as a line of its own", () => {
+  test.each([
+    "bash -c 'while true; do sleep 1; out=$(playground alerts-wait ops); done'",
+    "bash -c 'while true; do echo a; (playground alerts-wait ops); done'",
+    "bash -c 'while line=$(playground alerts-wait ops); do echo $line; done'",
+    "bash -c 'while [ -z \"$(playground alerts-wait ops)\" ]; do sleep 1; done'",
+    "bash -c '(cd /tmp; playground alerts-wait ops; echo b) & disown'",
+    "eval 'while true; do sleep 1; out=$(playground alerts-wait ops); done'",
+    "echo 'while true; do sleep 1; out=$(playground alerts-wait ops); done' | bash",
+    "bash <<'EOF'\nwhile true; do sleep 1; out=$(playground alerts-wait ops); done\nEOF",
+  ])("%s", async (command) => {
+    expect(await check(input(command))).toContain("one-shot")
+  })
+})
+
 describe("a call it cannot read is refused, failing closed", () => {
   test.each(["not json", "{"])("%s", async (raw) => {
     expect(await check(raw)).toContain("cannot read this call's hook input")

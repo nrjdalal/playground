@@ -7,7 +7,9 @@ import {
   knownVariables,
   lex,
   type Parsed,
+  parse,
   run,
+  scriptStdin,
   SHELLS,
   type Word,
 } from "./shell"
@@ -172,6 +174,43 @@ const group = (seen: Seen[], k: number): Seen[] => {
   return []
 }
 
+// The scripts a line hands a shell or an eval, each judged as a line of its own, since its commands are lexed apart from the line's
+async function scripts(text: string, environment: Environment, cwd?: string): Promise<string[]> {
+  const known = knownVariables(text, environment, cwd)
+  const env: Env = { cwd, files: new Map(), known, process: environment, vars: new Map() }
+  const out: string[] = []
+  for (const cmd of lex(text, known).commands) {
+    const { args, name } = parse(cmd)
+    if (name === "eval") out.push(args.map((a) => a.value).join(" "))
+    if (!SHELLS.has(base(name))) continue
+    const flag = args.findIndex((a) => /^-[a-z]*c[a-z]*$/.test(a.value))
+    if (flag !== -1) out.push(args[flag + 1]?.value ?? "")
+    else for (const t of await scriptStdin(cmd, env)) out.push(t.value)
+  }
+  return out.filter((t) => t.includes("alerts-wait"))
+}
+
+async function refused(
+  text: string,
+  environment: Environment,
+  cwd?: string,
+  depth = 0,
+): Promise<boolean> {
+  const marked = new Set<Command>()
+  const seen = await walk(text, environment, cwd, marked)
+  const piped = new Set(seen.flatMap(({ cmd }) => (cmd.stdin ? [cmd.stdin] : [])))
+  for (const [k, s] of seen.entries())
+    if (
+      persistent(seen, k, piped, marked) &&
+      (await runsWatcher(s, environment, 0, group(seen, k)))
+    )
+      return true
+  if (depth < DEPTH)
+    for (const script of await scripts(text, environment, cwd))
+      if (await refused(script, environment, cwd, depth + 1)) return true
+  return false
+}
+
 export async function check(
   raw: string,
   environment: Environment = process.env,
@@ -192,15 +231,7 @@ export async function check(
   }
   if (!command.includes("alerts-wait")) return
   try {
-    const marked = new Set<Command>()
-    const seen = await walk(command, environment, cwd, marked)
-    const piped = new Set(seen.flatMap(({ cmd }) => (cmd.stdin ? [cmd.stdin] : [])))
-    for (const [k, s] of seen.entries())
-      if (
-        persistent(seen, k, piped, marked) &&
-        (await runsWatcher(s, environment, 0, group(seen, k)))
-      )
-        return REASON
+    if (await refused(command, environment, cwd)) return REASON
   } catch (error) {
     return `no-keepalive-watcher hook could not read this call (${error}), which names playground alerts-wait, so it refuses it. Split it into plain commands and run them again.`
   }

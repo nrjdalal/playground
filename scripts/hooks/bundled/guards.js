@@ -18063,6 +18063,39 @@ var group = (seen, k) => {
   }
   return [];
 };
+async function scripts(text, environment, cwd) {
+  const known = knownVariables(text, environment, cwd);
+  const env = { cwd, files: new Map, known, process: environment, vars: new Map };
+  const out = [];
+  for (const cmd of lex(text, known).commands) {
+    const { args, name } = parse(cmd);
+    if (name === "eval")
+      out.push(args.map((a) => a.value).join(" "));
+    if (!SHELLS.has(base(name)))
+      continue;
+    const flag = args.findIndex((a) => /^-[a-z]*c[a-z]*$/.test(a.value));
+    if (flag !== -1)
+      out.push(args[flag + 1]?.value ?? "");
+    else
+      for (const t of await scriptStdin(cmd, env))
+        out.push(t.value);
+  }
+  return out.filter((t) => t.includes("alerts-wait"));
+}
+async function refused2(text, environment, cwd, depth = 0) {
+  const marked = new Set;
+  const seen = await walk2(text, environment, cwd, marked);
+  const piped = new Set(seen.flatMap(({ cmd }) => cmd.stdin ? [cmd.stdin] : []));
+  for (const [k, s] of seen.entries())
+    if (persistent(seen, k, piped, marked) && await runsWatcher(s, environment, 0, group(seen, k)))
+      return true;
+  if (depth < DEPTH) {
+    for (const script of await scripts(text, environment, cwd))
+      if (await refused2(script, environment, cwd, depth + 1))
+        return true;
+  }
+  return false;
+}
 async function check14(raw, environment = process.env) {
   let command;
   let cwd;
@@ -18078,12 +18111,8 @@ async function check14(raw, environment = process.env) {
   if (!command.includes("alerts-wait"))
     return;
   try {
-    const marked = new Set;
-    const seen = await walk2(command, environment, cwd, marked);
-    const piped = new Set(seen.flatMap(({ cmd }) => cmd.stdin ? [cmd.stdin] : []));
-    for (const [k, s] of seen.entries())
-      if (persistent(seen, k, piped, marked) && await runsWatcher(s, environment, 0, group(seen, k)))
-        return REASON;
+    if (await refused2(command, environment, cwd))
+      return REASON;
   } catch (error) {
     return `no-keepalive-watcher hook could not read this call (${error}), which names playground alerts-wait, so it refuses it. Split it into plain commands and run them again.`;
   }
