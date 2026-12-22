@@ -100,8 +100,8 @@ export const JOBS: Record<string, Job> = {
   }),
   "ops-ext-sync": terminal("ops-ext-sync", bunJob("ops-ext-sync"), {
     description:
-      "Syncs each extension with its private repository at 02:30, pushed only after a clean secrets scan.",
-    schedule: { every: 86400 },
+      "Syncs each extension with its private repository, pushed only after a clean secrets scan, then on each peer: within 5 minutes of a change, and at 02:30.",
+    schedule: { every: 300 },
   }),
   "ops-flow": launchd("ops-flow", {
     description:
