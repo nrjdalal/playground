@@ -189,6 +189,14 @@ describe("readChatFile", () => {
     ).toBe("image/png")
   })
 
+  test("serves a name a session gave its outbox file: spaces, brackets, accents and a leading underscore", async () => {
+    const data = withFiles()
+    for (const name of ["Q3 report (1).pdf", "café.pdf", "_draft.pdf"]) {
+      writeFileSync(join(data, "wa", "outbox", name), PDF, { mode: 0o600 })
+      expect((await readChatFile(name, live, () => data))?.type, name).toBe("application/pdf")
+    }
+  })
+
   test("refuses a name that is no bare image or PDF name, or reaches outside the two folders", async () => {
     const data = withFiles()
     writeFileSync(join(data, "wa", "note.png"), PNG, { mode: 0o600 })

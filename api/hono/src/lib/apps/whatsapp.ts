@@ -139,8 +139,8 @@ export async function readChat(
   }
 }
 
-// A file name the record gives: a bare name, an image's or a PDF's by its extension.
-export const FILE_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,254}\.(?:gif|jpe?g|pdf|png|webp)$/i
+// A file name the record gives: any bare name, with no slash, backslash, NUL or leading dot, an image's or a PDF's by its extension, since a session names its own outbox files.
+const FILE_NAME = /^[^./\\\0][^/\\\0]{0,254}\.(?:gif|jpe?g|pdf|png|webp)$/i
 
 export type ChatFile = { bytes: Uint8Array<ArrayBuffer>; type: string }
 
