@@ -336,7 +336,7 @@ describe("the Review label carries its score's color (PG-157)", () => {
   })
 })
 
-describe("a diff holding a long-lived connection is reviewed by a lifecycle table", () => {
+describe("a diff holding a long-lived connection or a hold is reviewed by a lifecycle table", () => {
   test("step 4 asks for the table in the PR's Evidence, one row per path, and scores blocking until it is there", async () => {
     const [line = "", done = ""] = await part("Lifecycle table")
     expect(line).toContain("a socket, a pub/sub subscriber, a retrying client")
@@ -355,8 +355,12 @@ describe("a diff holding a long-lived connection is reviewed by a lifecycle tabl
     expect(done).toContain("lifecycle table")
   })
 
-  test("the docs page says a long-lived connection's lifecycle table holds the score down", async () => {
-    expect(await page()).toContain(
+  test("the docs page says a connection's or a hold's lifecycle table holds the score down", async () => {
+    const text = await page()
+    expect(text).toContain(
+      "takes a lease, a lock or another hold that outlasts the call that took it",
+    )
+    expect(text).toContain(
       "lifecycle table, one row per path from connect or take to close or release, and a missing table holds the score at 3",
     )
   })
