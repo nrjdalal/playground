@@ -4663,8 +4663,10 @@ import { join as join12 } from "path";
 import {
   appendFileSync,
   chmodSync,
+  closeSync,
   existsSync as existsSync4,
   mkdirSync,
+  openSync,
   readdirSync as readdirSync2,
   readFileSync as readFileSync4,
   renameSync,

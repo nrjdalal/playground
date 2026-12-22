@@ -1,8 +1,10 @@
 import {
   appendFileSync,
   chmodSync,
+  closeSync,
   existsSync,
   mkdirSync,
+  openSync,
   readdirSync,
   readFileSync,
   renameSync,
@@ -12,6 +14,7 @@ import {
   utimesSync,
   writeFileSync,
 } from "node:fs"
+import { createRequire } from "node:module"
 import { loadavg } from "node:os"
 import { basename, dirname, join, relative } from "node:path"
 
@@ -100,19 +103,49 @@ const releasable = (lock: string, aside: string, token: string): boolean => {
   }
 }
 
-// One write at a time across every process, the API's and the CLI's: the lock is a scratch folder made beside the root and renamed into place, so its taking is atomic and it always holds makeScratch's marker and its holder's token; a stale one is moved aside, then removed, and a release leaves a lock that holds another's token.
+const heldError = (lock: string) =>
+  new Error(`another write holds the extensions' lock (${lock}); try again once it ends`)
+
+// The system's lock on an empty SQLite file beside the root, held by an exclusive transaction until close or the process's end, so no write ever has to judge it stale.
+const systemLock = (path: string, wait: number): { close: () => void } => {
+  // SQLite opens a file it cannot write read-only, where the transaction locks nothing, so such a file stops the write here.
+  closeSync(openSync(path, "a", 0o600))
+  // Loaded at the take, since a static import would stop Node from loading this package at all.
+  const { Database } = createRequire(import.meta.url)("bun:sqlite") as typeof import("bun:sqlite")
+  const db = new Database(path)
+  try {
+    db.run(`PRAGMA busy_timeout = ${wait}`)
+    db.run("BEGIN EXCLUSIVE")
+    return db
+  } catch (error) {
+    db.close()
+    throw (error as { code?: string }).code === "SQLITE_BUSY" ? heldError(path) : error
+  }
+}
+
+// One write at a time across every process, the API's and the CLI's, by the system's lock; under it a write also holds the lock folder an older copy of this code knows, until no checkout runs one, and only the system lock's holder judges that folder stale.
 const holdLock = <T>(data: string, run: () => T, wait: number): T => {
+  const start = Date.now()
   const lock = lockPath(data)
+  mkdirSync(dirname(lock), { recursive: true })
+  const db = systemLock(`${lock}.db`, wait)
+  try {
+    return holdFolder(lock, run, start, wait)
+  } finally {
+    db.close()
+  }
+}
+
+// The lock folder older copies know: a scratch folder made beside the root and renamed into place, so its taking is atomic and it always holds makeScratch's marker and its holder's token; a stale one is moved aside, then removed, and a release leaves a lock that holds another's token.
+const holdFolder = <T>(lock: string, run: () => T, start: number, wait: number): T => {
   const parent = dirname(lock)
   const drop = (dir: string) => {
     const refused = removeScratch(dir, parent)
     if (refused) console.error(`extensions' lock: ${refused}`)
   }
-  mkdirSync(parent, { recursive: true })
   const mine = makeScratch(`${basename(lock)}.`, parent)
   const token = crypto.randomUUID()
   writeFileSync(join(mine, "owner"), token)
-  const start = Date.now()
   for (;;) {
     try {
       // a rename keeps the folder's time, so it is stamped now, or a lock taken after a wait would read as old
@@ -136,7 +169,7 @@ const holdLock = <T>(data: string, run: () => T, wait: number): T => {
     } catch {}
     if (Date.now() - start > wait) {
       drop(mine)
-      throw new Error(`another write holds the extensions' lock (${lock}); try again once it ends`)
+      throw heldError(lock)
     }
     Bun.sleepSync(20)
   }
