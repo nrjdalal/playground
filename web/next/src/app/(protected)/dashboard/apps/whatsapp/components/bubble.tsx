@@ -14,12 +14,7 @@ function Meta({ bubble }: { bubble: BubbleData }) {
     <span className="text-2xs text-muted-foreground mt-0.5 flex items-center justify-end gap-1">
       {bubble.edited ? <span>Edited</span> : null}
       <time dateTime={bubble.at}>{clock(bubble.at)}</time>
-      {bubble.receipt ? (
-        <RiCheckDoubleLine
-          aria-label={bubble.receipt}
-          className={cn("size-3", bubble.receipt === "read" && "text-info")}
-        />
-      ) : null}
+      {bubble.receipt ? <RiCheckDoubleLine aria-label={bubble.receipt} className="size-3" /> : null}
     </span>
   )
 }
@@ -45,9 +40,11 @@ function Body({ bubble }: { bubble: BubbleData }) {
         <>
           {body.quote ? (
             <span className="border-foreground/30 bg-muted mb-1 block rounded border-l-4 px-2 py-1 text-xs">
-              <span className="block font-medium">
-                {body.quote.from === "owner" ? "You" : "Playground"}
-              </span>
+              {body.quote.from ? (
+                <span className="block font-medium">
+                  {body.quote.from === "owner" ? "You" : "Playground"}
+                </span>
+              ) : null}
               <span className="text-muted-foreground line-clamp-2">{body.quote.text}</span>
             </span>
           ) : null}

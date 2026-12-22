@@ -283,7 +283,7 @@ describe("endOrphans", () => {
         }
       if (argv[0] === "kill" && own.has(Number(argv[2]))) {
         const done = Bun.spawnSync(argv)
-        return { code: done.exitCode, out: done.stderr.toString() }
+        return { code: done.exitCode ?? 1, out: done.stderr.toString() }
       }
       throw new Error(`not this test's: ${argv.join(" ")}`)
     }

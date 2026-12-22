@@ -85,7 +85,7 @@ export function serveChatFile(file: ChatFile | null): Response {
   })
 }
 
-// The WhatsApp app's poll: the lines after the newest it holds.
+// The chat's lines after since, or every line without one, as the WhatsApp app's poll asks today.
 const chatQuerySchema = z.object({ since: z.iso.datetime({ offset: true }).optional() })
 
 // Apps are tools on the dashboard beside the workers, on the dashboard's own owner rung, since they read the same transcripts. Each shows what a skill produced. Two write: the Plan board's order, which steers what the planner builds first, and a kept page's delete from the Pages tab; so before anything else each must come from the dashboard's own page on this machine.

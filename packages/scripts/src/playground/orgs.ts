@@ -184,7 +184,7 @@ export const ORGS_USAGE = [
 export type OrgsIo = {
   checkout: string
   // Claude Code's own CLI, `claude <args>`: its exit code and output, or undefined when it is not on PATH.
-  claude: (args: string[]) => { code: number; out: string } | undefined
+  claude: (args: string[]) => { code: number | null; out: string } | undefined
   data: string
   err: (line: string) => void
   // The home folder, where each org ext.links guards keeps its own folder, named for it, that its workers open in.

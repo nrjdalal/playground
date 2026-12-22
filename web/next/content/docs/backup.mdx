@@ -43,6 +43,9 @@ In the app, **Set up settings** on the Settings page does the same for you: it n
 - Each scope in `~/.playground/extensions/` (your login, and each org) is its own git folder, synced with its own private repo: `<login>/playground-<scope>`, unless the setting `ext.repos` names another (`{"acme": "acme/playground-shared"}`).
 - Once you turn its job on (`jobs.opsExtSync`, off on a fresh install, [Ops jobs](/docs/jobs#turn-a-job-on)), each night at 02:30 every scope is pulled with a rebase and then pushed, with its whole history, so the repo's `git log` is the scope's.
   A scope with no repo stays on your machine, and one with no commit yet is skipped.
+  A change you make in between starts the same sync within 5 minutes.
+- After its own sync, the job syncs the same scopes on each machine `PLAYGROUND_PEERS` names, over ssh, so a setting you change here reaches your other machines by itself.
+  A machine it cannot reach, or that could not sync, stays as it is until the next change or the next night, and Ops gets one line that names it.
 - A secrets scan runs before each push (the extensions' own secret shapes on every file, and gitleaks over the history when it is installed), and a hit stops that scope's push, naming the file and the kind of secret.
 - A background job that runs a script or skill a sync changed restarts onto the new revision by itself, once it is between passes ([Ops jobs](/docs/jobs)).
 - `playground ext sync [<scope>]` syncs now.

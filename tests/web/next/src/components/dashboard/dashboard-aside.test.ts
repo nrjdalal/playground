@@ -43,7 +43,7 @@ describe("the aside window on every dashboard page", () => {
     }
   })
 
-  // the Inbox, Changelog and Documents alone: the bar as DashboardAside builds it, from the default app squares
+  // the bar as DashboardAside builds it, from the default app squares
   test("holds the Inbox, Playground's chat, Changelog, WhatsApp, Pages and Apps, and no parked app or Pull requests", () => {
     const bar = (selected: typeof dispatcher | typeof worker) =>
       asideTabs(

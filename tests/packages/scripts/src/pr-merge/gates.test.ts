@@ -631,15 +631,7 @@ describe("the checks gate holds a PR that changes a check judging it for its 5/5
 describe("the threads gate", () => {
   const threads = (patch: Partial<PrFacts>) =>
     gatesOf(facts(patch)).find((g) => g.name === "threads")
-  const read = {
-    coderabbit: false,
-    head: HEAD,
-    more: false,
-    n: 7,
-    open: 0,
-    rabbit: null,
-    repo: "acme/app",
-  }
+  const read = { more: false, n: 7, open: 0, repo: "acme/app" }
 
   test("an open thread refuses, naming the count", () => {
     expect(threads({ reviewed: { ...read, open: 2 } })).toMatchObject({ ok: false })
@@ -648,17 +640,24 @@ describe("the threads gate", () => {
     )
   })
 
-  test("CodeRabbit's skipped review refuses where the base holds .coderabbit.yaml", () => {
-    expect(
-      threads({ reviewed: { ...read, coderabbit: true, rabbit: "Review skipped" } }),
-    ).toMatchObject({ ok: false })
-  })
-
-  test("every thread resolved passes, with no CodeRabbit set up", () => {
+  test("every thread resolved passes", () => {
     expect(threads({ reviewed: read })).toMatchObject({ ok: true })
   })
 
   test("facts read with no review read, as a test's, meet no threads gate", () => {
     expect(threads({})).toBe(undefined)
+  })
+})
+
+describe("a second reviewer login", () => {
+  const verdict = said(review().body, "Acme-Checker")
+
+  test("counts when the repo's reviewers list it", () => {
+    expect(failing({ comments: [verdict], reviewers: ["acme-checker"] })).toEqual([])
+  })
+
+  test("counts for nothing unlisted, as with no reviewers at all", () => {
+    expect(failing({ comments: [verdict] })).toEqual(["review"])
+    expect(failing({ comments: [verdict], reviewers: ["someone-else"] })).toEqual(["review"])
   })
 })

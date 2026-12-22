@@ -3,7 +3,7 @@ import { join } from "node:path"
 
 import { kindOf, placedKindOf, SDK_PROBE } from "@packages/config/kinds"
 import { type SshLaunch, sshLaunchOf, sshProcessOf } from "@packages/config/ssh-probe"
-import { verdictOf } from "@packages/config/verdicts"
+import { atHead, verdictOf } from "@packages/config/verdicts"
 import { accountKey, accountSettings, accountsOf, readPolicy, RETIRED } from "@packages/settings"
 
 import STATUSES from "../../../../scripts/roster-statuses.json"
@@ -16,7 +16,7 @@ import { shipNowSweep } from "./ship-now"
 export type Run = (
   argv: string[],
   options?: { cwd?: string; env?: Record<string, string | undefined>; timeoutMs?: number },
-) => Promise<{ code: number; err: string; out: string }>
+) => Promise<{ code: number; err: string; out: string; timedOut?: boolean }>
 
 // cfg is Claude Code's config folder, data the factory's folder in it, ops the ops jobs' state, dashboard the live dashboard's checkout, main the main checkout, repo the checkout this job runs from, factory the factory's GitHub repository (factory.repo by default), and herdr a read of herdr's CLI on one server.
 export type Context = {
@@ -67,6 +67,29 @@ const notifyArgv = (ctx: Context, text: string) => [
   "sweep",
   text,
 ]
+// A finding's word, the part before its cause in parentheses, so pass tells one finding once across the causes it fails by
+const wordOf = (finding: string) => {
+  const at = finding.indexOf(" (")
+  return at === -1 ? finding : finding.slice(0, at)
+}
+// A stderr line or an error message, its first non-blank line trimmed and cut at 120 characters
+const firstLine = (text: string) =>
+  (
+    text
+      .split("\n")
+      .map((line) => line.trim())
+      .find(Boolean) ?? ""
+  ).slice(0, 120)
+// The cause a failed read names: the timeout when Bun stopped it at its limit, else its exit code with stderr's first line, else that the answer does not read
+const readCause = (r: { code: number; err: string; timedOut?: boolean }) => {
+  if (r.timedOut) return "timeout"
+  if (r.code === 0) return "the answer does not read"
+  const line = firstLine(r.err)
+  return line ? `exit ${r.code}: ${line}` : `exit ${r.code}`
+}
+// The cause a throw names: its error's first line, cut as a stderr line is, else that it threw
+const errCause = (err: unknown) =>
+  firstLine(err instanceof Error ? err.message : String(err)) || "it threw"
 // git ls-remote reads the branch tip on the remote, not the API, whose first word on its output line is the head's sha; null when it cannot read it, so a moved or unreadable head tells nothing
 const readTip = async (ctx: Context, name: string): Promise<string | null> => {
   const r = await ctx.run(["git", "-C", ctx.repo, "ls-remote", "origin", `refs/heads/${name}`], {
@@ -306,8 +329,9 @@ const weekOf = (factory: Sample[], others: Sample[], account: string, t: number)
   }
 }
 
-// A steady beat that is not `ok` but is not a failure: up: for the tunnel, idle: for the relay, while waiting: (nothing to read yet) stays healthy for every job. The Dashboard reads this same list, its copy kept in step by a test.
+// A steady beat that is not `ok` but is not a failure: up: for the tunnels, idle: for the relay, while waiting: (nothing to read yet) stays healthy for every job. The Dashboard reads this same list, its copy kept in step by a test.
 export const HEALTHY_PREFIXES: Record<string, string[]> = {
+  "ops-mac-tunnel": ["up: "],
   "ops-model-tunnel": ["up: "],
   "ops-peer-relay": ["idle: "],
   "ops-tunnel": ["up: "],
@@ -398,8 +422,8 @@ export async function lateReviewers(
   let repo: string
   try {
     repo = (await (ctx.factory ?? (() => factoryRepoOf()))()).toLowerCase()
-  } catch {
-    return ["reviewer-check-unreadable"]
+  } catch (err) {
+    return [`reviewer-check-unreadable (${errCause(err)})`]
   }
   const workers = new Map<number, string>()
   for (const a of open) {
@@ -417,7 +441,7 @@ export async function lateReviewers(
   try {
     pulls = JSON.parse(r.out).data.repository
   } catch {
-    return ["reviewer-check-unreadable"]
+    return [`reviewer-check-unreadable (${readCause(r)})`]
   }
   const path = join(here(ctx), "reviewer-told.json")
   const told = (await readJson<Record<string, string>>(path, {})) ?? {}
@@ -523,8 +547,8 @@ export async function prlessBranches(ctx: Context, agents: Json[]): Promise<stri
   let repo: string
   try {
     repo = await (ctx.factory ?? (() => factoryRepoOf()))()
-  } catch {
-    return ["branch-check-unreadable"]
+  } catch (err) {
+    return [`branch-check-unreadable (${errCause(err)})`]
   }
   const branches = [...workerOf.keys()]
   const [owner, name] = repo.split("/")
@@ -534,7 +558,7 @@ export async function prlessBranches(ctx: Context, agents: Json[]): Promise<stri
   try {
     refs = JSON.parse(r.out).data.repository
   } catch {
-    return ["branch-check-unreadable"]
+    return [`branch-check-unreadable (${readCause(r)})`]
   }
   const path = join(here(ctx), "branch-told.json")
   const told = (await readJson<Record<string, string>>(path, {})) ?? {}
@@ -562,13 +586,13 @@ export async function prlessBranches(ctx: Context, agents: Json[]): Promise<stri
   return []
 }
 
-// Each open PR of ours in the factory repo, and each PR a live roster row names (pr or prs) in any other repo, read in one GraphQL search into ops/alerts-prs.json, which ops-unstick folds into alerts-pending.json: one whose last REPEATS review verdicts hold one score below 5 (a fresh round resets the idle clock, so a 3/5 every 20 minutes never idles), and one with no opening, new commit, verdict or comment for STALL_AFTER seconds that waits on neither its checks nor merge-on-ready. A PR held on purpose is left out: a park or hold label, or a line of its body or newest comment opening with Held: or Parked:.
+// Each open PR of ours in the factory repo, and each PR a live roster row names (pr or prs) in any other repo, read in one GraphQL search into ops/alerts-prs.json, which ops-unstick folds into alerts-pending.json: one whose last REPEATS review verdicts hold one score below 5 (a fresh round resets the idle clock, so a 3/5 every 20 minutes never idles), and one with no opening, new commit, verdict or comment for STALL_AFTER seconds that waits on neither its checks, merge-on-ready nor, in another repo, the owner's merge word (out of draft, green, its newest verdict 5/5 at the head). A PR held on purpose is left out: a park or hold label, or a line of its body or newest comment opening with Held: or Parked:.
 export async function stalledPrs(ctx: Context, agents: Json[]): Promise<string[]> {
   let factory: string
   try {
     factory = (await (ctx.factory ?? (() => factoryRepoOf()))()).toLowerCase()
-  } catch {
-    return ["stalled-check-unreadable"]
+  } catch (err) {
+    return [`stalled-check-unreadable (${errCause(err)})`]
   }
   const repos = new Set([factory])
   const named = new Set<string>()
@@ -586,7 +610,7 @@ export async function stalledPrs(ctx: Context, agents: Json[]): Promise<string[]
     .map((r) => `repo:${r}`)
     .join(" ")}`
   const fields =
-    "number body createdAt repository { nameWithOwner } labels(first: 20) { nodes { name } } comments(last: 100) { nodes { body createdAt } } reviews(last: 1) { nodes { submittedAt } } commits(last: 1) { nodes { commit { checkSuites(first: 10) { nodes { createdAt } } committedDate statusCheckRollup { state } } } }"
+    "number body createdAt headRefOid isDraft repository { nameWithOwner } labels(first: 20) { nodes { name } } comments(last: 100) { nodes { body createdAt } } reviews(last: 1) { nodes { submittedAt } } commits(last: 1) { nodes { commit { checkSuites(first: 10) { nodes { createdAt } } committedDate statusCheckRollup { state } } } }"
   const query = `{ search(query: ${JSON.stringify(search)}, type: ISSUE, first: 50) { nodes { ... on PullRequest { ${fields} } } } }`
   const r = await ctx.run(["gh", "api", "graphql", "-f", `query=${query}`], { timeoutMs: 60_000 })
   let prs: {
@@ -602,6 +626,8 @@ export async function stalledPrs(ctx: Context, agents: Json[]): Promise<string[]
       }[]
     }
     createdAt?: string
+    headRefOid?: string
+    isDraft?: boolean
     labels?: { nodes?: { name?: string }[] }
     number?: number
     repository?: { nameWithOwner?: string }
@@ -611,7 +637,7 @@ export async function stalledPrs(ctx: Context, agents: Json[]): Promise<string[]
     prs = JSON.parse(r.out).data.search.nodes
     if (!Array.isArray(prs)) throw new Error("no nodes")
   } catch {
-    return ["stalled-check-unreadable"]
+    return [`stalled-check-unreadable (${readCause(r)})`]
   }
   const queue = await readJson<{ queue?: { pr?: unknown; readyAt?: unknown }[] }>(
     join(ctx.data, "merge-queue.json"),
@@ -664,9 +690,16 @@ export async function stalledPrs(ctx: Context, agents: Json[]): Promise<string[]
     )
       reasons.push(`last ${REPEATS} verdicts ${score}/5, round ${tail.at(-1)!.round}`)
     const idle = Math.floor((ctx.now() - last) / 60_000)
+    const verdict = scores.at(-1)
     const waiting =
       ["EXPECTED", "PENDING"].includes(commit?.statusCheckRollup?.state ?? "") ||
-      (repo === factory && ready.has(pr.number))
+      (repo === factory && ready.has(pr.number)) ||
+      // PG-4180: a PR in another repo has no merge-queue entry, so one out of draft, green and scored 5/5 at its head waits on the owner's merge word alone
+      (repo !== factory &&
+        pr.isDraft === false &&
+        commit?.statusCheckRollup?.state === "SUCCESS" &&
+        verdict?.score === 5 &&
+        atHead(verdict.at, pr.headRefOid ?? ""))
     if (idle * 60 >= STALL_AFTER && !waiting)
       reasons.push(`no new commit, verdict or comment for ${idle}m`)
     if (reasons.length)
@@ -891,7 +924,7 @@ export async function maybePrune(ctx: Context): Promise<void> {
   )
 }
 
-// One sweep: restart any ops job that is down, clear stale run-slot holders, then tell ops each finding not already active (a known one never); a finding that clears and comes back is told again.
+// One sweep: restart any ops job that is down, clear stale run-slot holders, then tell ops each finding whose word is not already active (a known one never), its whole text with its cause; a finding that clears and comes back is told again.
 export async function pass(
   ctx: Context,
   active: Set<string>,
@@ -912,11 +945,14 @@ export async function pass(
   } catch {}
   try {
     const found = new Set(await check(ctx))
-    const fresh = [...found].filter((f) => !active.has(f)).sort()
-    next = new Set([...found, ...[...active].filter((f) => known.has(f))])
+    const fresh = [...found].filter((f) => ![...active].some((a) => wordOf(a) === wordOf(f))).sort()
+    next = new Set([...found, ...[...active].filter((f) => known.has(wordOf(f)))])
     if (fresh.length) {
       await log(fresh.join(" "))
-      await ctx.run(notifyArgv(ctx, fresh.join(" ")), { timeoutMs: 60_000 })
+      await ctx.run(notifyArgv(ctx, fresh.join(" ")), {
+        env: { ...process.env, NOTIFY_WHOLE: "1" },
+        timeoutMs: 60_000,
+      })
     }
   } catch (err) {
     result = `error: ${err instanceof Error ? err.message : String(err)}`

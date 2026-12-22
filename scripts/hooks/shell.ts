@@ -2997,21 +2997,30 @@ function heldGlob(cmd: Command, first: Word | undefined, env: Env): Command[] | 
 // The characters a glob reads as a pattern, a lone `[` aside, which is test's own name
 const GLOB_PATTERN = /[*?]|\[[^\]]*\]/
 
-// One path part's pattern as the shell reads it, where a leading `!` is a plain character rather than Bun.Glob's negation, and a POSIX class (`[:alpha:]`), equivalence class (`[=a=]`) or collating symbol (`[.a.]`) inside a bracket is the set it names, which Bun.Glob does not read; a class it cannot spell as ranges takes every printable character, so it errs toward a match
-const shellGlob = (part: string) =>
+// One path part's pattern as the shell reads it, where a leading `!` is a plain character rather than Bun.Glob's negation, and a POSIX class (`[:alpha:]`), equivalence class (`[=a=]`) or collating symbol (`[.a.]`) inside a bracket is the set it names, which Bun.Glob does not read; a bracket holding a class it cannot spell as ranges, or a longer symbol, matches any one character, negated or not, so it errs toward a match
+export const shellGlob = (part: string) =>
   new Bun.Glob(
     part.replace(/^!/, "\\!").replace(BRACKET, (bracket: string) =>
-      bracket
-        .slice(1, -1)
-        .replace(/\[:([a-z]+):\]/g, (_, name: string) => POSIX_CLASSES[name] ?? " -~")
-        .replace(/\[([=.])(.)\1\]/g, "$2")
-        .replace(/^/, "[")
-        .concat("]"),
+      [...bracket.matchAll(/\[:(\w+):\]/g)].some(([, name]) => !POSIX_CLASSES[name!]) ||
+      /\[([=.])[^\]]{2,}?\1\]/.test(bracket)
+        ? "?"
+        : bracket
+            .slice(1, -1)
+            .replace(/\[:(\w+):\]/g, (_, name: string) => POSIX_CLASSES[name]!)
+            .replace(/\[([=.])(.)\1\]/g, "$2")
+            .replace(/^/, "[")
+            .concat("]"),
     ),
   )
 
-// A bracket expression, its classes inside it whole, so `[[:alpha:]]` is one set while a lone `[:k:]` is a set of `:` and `k`
-const BRACKET = /\[[!^]?\]?(?:\[:[a-z]+:\]|\[([=.]).\1\]|[^\]])*\]/g
+// A bracket expression, its classes and symbols inside it whole, so `[[:alpha:]]` is one set while a lone `[:k:]` is a set of `:` and `k`
+const BRACKET = /\[[!^]?\]?(?:\[:\w+:\]|\[([=.])(?:.|[^\]]+?)\1\]|[^\]])*\]/g
+
+// A pattern in lower case for a match that ignores case: a bracket lowering would change (an upper-case letter, or a class name the shell reads only as written) matches any one character, since its lowered set may leave out a letter the typed one takes
+export const lowerGlob = (pattern: string) =>
+  pattern
+    .replace(BRACKET, (bracket: string) => (bracket === bracket.toLowerCase() ? bracket : "?"))
+    .toLowerCase()
 
 // The POSIX bracket classes as Bun.Glob's ranges, in the C locale
 const POSIX_CLASSES: Record<string, string> = {
@@ -3755,7 +3764,9 @@ async function examineReading(
   } else if (SHELLS.has(name))
     verdict =
       (here.visitShells ? await visit(cmd, parsed, here) : undefined) ??
-      (await nested(cmd, env, () => shell(name, args, cmd, here, visit, builtins, parsed.xargs)))
+      (await nested(cmd, env, () =>
+        withOwn(local, here, () => shell(name, args, cmd, here, visit, builtins, parsed.xargs)),
+      ))
   else if (
     (name === "source" || name === ".") &&
     (args[0]?.procs || stdinPath(args[0]?.value ?? "", here))
@@ -3764,7 +3775,9 @@ async function examineReading(
     verdict = scripts[0].unknown ? await visit(cmd, parsed, here) : undefined
     for (const script of verdict ? [] : scripts) {
       verdict = await nested(cmd, env, () =>
-        run(again(lexScript(known(script), env), cmd, parsed), here, visit, builtins),
+        withOwn(local, here, () =>
+          run(again(lexScript(known(script), env), cmd, parsed), here, visit, builtins),
+        ),
       )
       if (verdict) break
     }
@@ -3773,11 +3786,27 @@ async function examineReading(
     verdict =
       (args.some(unreadWord) ? await visit(cmd, parsed, here) : undefined) ??
       (await nested(cmd, env, () =>
-        run(again(lexScript(evalText(args), env), cmd, parsed), here, visit, builtins),
+        withOwn(local, here, () =>
+          run(again(lexScript(evalText(args), env), cmd, parsed), here, visit, builtins),
+        ),
       ))
   } else verdict = await visit(cmd, parsed, here)
   await record(cmd, name, args, here)
   return verdict
+}
+
+// Runs a script a shell, an eval or a source reads with that command's own assignments set (`X=1 bash -c …`), since the script runs with them in its environment; each variable's earlier value comes back after it
+async function withOwn<T>(own: Map<string, Text>, env: Env, body: () => Promise<T>): Promise<T> {
+  if (!own.size) return body()
+  const before = new Map([...own.keys()].map((key) => [key, env.vars.get(key)]))
+  for (const [key, value] of own) setVar(env.vars, key, value)
+  try {
+    return await body()
+  } finally {
+    for (const [key, value] of before)
+      if (value === undefined) env.vars.delete(key)
+      else env.vars.set(key, value)
+  }
 }
 
 // The script an eval runs: its words joined by spaces, past a leading `--`, which bash's and zsh's eval take as the end of its options

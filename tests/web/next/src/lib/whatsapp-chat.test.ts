@@ -108,9 +108,12 @@ describe("bubblesOf", () => {
     expect(only([sent]).receipt).toBeNull()
     expect(only([sent, receipt("delivered")]).receipt).toBe("delivered")
     expect(only([sent, receipt("read"), receipt("delivered")]).receipt).toBe("read")
+    expect(only([sent, update({ kind: "receipt", of: "a", status: "read" })]).receipt).toBeNull()
     const mine = text("b", "mine", "owner")
     expect(only([mine]).receipt).toBeNull()
-    expect(only([mine, update({ kind: "receipt", of: "b", status: "read" })]).receipt).toBeNull()
+    expect(
+      only([mine, update({ from: "owner", kind: "receipt", of: "b", status: "read" })]).receipt,
+    ).toBeNull()
   })
 
   test("the pinned bubble is the latest pin still on", () => {
@@ -122,6 +125,39 @@ describe("bubblesOf", () => {
     expect(bubblesOf([...lines, pin("a", true), pin("b", true), pin("b", false)]).pinned?.id).toBe(
       "a",
     )
+    const pinned = [...lines, pin("a", true), pin("b", true)]
+    expect(bubblesOf([...pinned, update({ kind: "delete", of: "b" })]).pinned?.id).toBe("a")
+  })
+
+  test("a pin stamped after its message was deleted leaves the pin bar empty", () => {
+    const lines = [text("a", "one"), update({ kind: "delete", of: "a" })]
+    expect(bubblesOf([...lines, update({ kind: "pin", of: "a", on: true })]).pinned).toBeNull()
+  })
+
+  test("an update stamped before its message still folds in, whatever the clock says", () => {
+    const sent = text("a", "a card")
+    const early = update({
+      at: "2025-12-31T00:00:00.000Z",
+      from: "owner",
+      kind: "receipt",
+      of: "a",
+      status: "read",
+    })
+    expect(only([sent, early]).receipt).toBe("read")
+  })
+
+  test("an edit to a file's caption replaces the caption", () => {
+    const file = {
+      at: at(),
+      caption: "before",
+      file: { kind: "image", name: "shot.png", size: 2048 },
+      from: "playground",
+      id: "f",
+      kind: "file",
+    } as ChatLine
+    const bubble = only([file, update({ kind: "edit", of: "f", text: "after" })])
+    expect(bubble.body).toMatchObject({ caption: "after", kind: "file" })
+    expect(bubble.edited).toBe(true)
   })
 
   test("a quote names who sent the message it quotes, when the chat still holds it", () => {
@@ -203,6 +239,13 @@ describe("runsOf", () => {
 
   test("a marker after punctuation still opens, and before it still closes", () => {
     expect(runsOf("(*yes*).")).toEqual(["(", { children: ["yes"], style: "bold" }, ")."])
+  })
+
+  test("a marker beside an emoji opens and closes as beside any symbol", () => {
+    const yes: ReturnType<typeof runsOf>[number] = { children: ["yes"], style: "bold" }
+    expect(runsOf("✅*yes*✅")).toEqual(["✅", yes, "✅"])
+    expect(runsOf("😀*yes*😀")).toEqual(["😀", yes, "😀"])
+    expect(runsOf("❤️*yes*")).toEqual(["❤️", yes])
   })
 })
 

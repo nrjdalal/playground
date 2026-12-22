@@ -30,7 +30,7 @@ import { run as spawnRun } from "../ops-job/job"
 import type { Run } from "../ops-tick/tick"
 import { type Io, Usage } from "./store"
 
-// playground ext init, add and sync. init sets this machine's extensions up for the gh login: the root's login file, the private repository the login's scope syncs with (<login>/playground-<login> unless ext.repos names another), made when missing with issues, wiki and projects off, and the login's folder as its clone, started with a first commit (an empty settings.json) when the repository is empty, so the scope has a HEAD to push. Each step checks before it acts, so a second run changes nothing. sync is the nightly ext-sync, run now.
+// playground ext init, add and sync. init sets this machine's extensions up for the gh login: the root's login file, the private repository the login's scope syncs with (<login>/playground-<login> unless ext.repos names another), made when missing with issues, wiki and projects off, and the login's folder as its clone, started with a first commit (an empty settings.json) when the repository is empty, so the scope has a HEAD to push. Each step checks before it acts, so a second run changes nothing. sync is ops-ext-sync's run, now and on this machine alone.
 
 // Whether to go on with a step that writes to GitHub, asked of the person running the command.
 export type Confirm = (question: string) => Promise<boolean>

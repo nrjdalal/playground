@@ -29,7 +29,7 @@ export function Phone({ bubbles, pinned }: { bubbles: BubbleData[]; pinned: Bubb
       ) : null}
       <div role="log" aria-label="WhatsApp chat" className="flex flex-col gap-1.5 p-3">
         {bubbles.length === 0 ? (
-          <p className="text-muted-foreground self-center py-8 text-xs">No messages today</p>
+          <p className="text-muted-foreground self-center py-8 text-xs">No messages to show</p>
         ) : null}
         {bubbles.map((bubble, i) => {
           const day = dayLabel(bubble.at, now)

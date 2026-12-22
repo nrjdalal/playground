@@ -27,6 +27,10 @@ export type FixJob = {
 export const ONBOARD_QUERY_KEY = ["onboard", "checks"] as const
 export const LIVE_CHECKS_QUERY_KEY = [...ONBOARD_QUERY_KEY, "live"] as const
 
+// Pure: whether a sign-in's refusal is the API's answer while a tunnel is set, where only a one-time link signs the owner in.
+export const linkOnly = (body: unknown): boolean =>
+  (body as { error?: { code?: string } } | null)?.error?.code === "SIGN_IN_LINK_ONLY"
+
 // Pure: the checks route; live, as Settings reads it, runs every probe whatever the done mark says and never writes it, so what is missing after first run still shows.
 export const checksPath = ({ live }: { live: boolean }): string =>
   live ? "checks?live=1" : "checks"
