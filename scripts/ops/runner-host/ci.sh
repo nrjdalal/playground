@@ -20,6 +20,8 @@ CLONE=${RUNNER_HOST_CLONE:-}
 [[ "$CLONE" =~ ^(~/|/)[A-Za-z0-9._/-]+$ && ! "$CLONE" =~ (^|/)\.\.?(/|$) ]] || CLONE=
 KEY=${RUNNER_HOST_KEY:-$(cat "$HOST_DIR/key" 2> /dev/null)}
 KEY=${KEY:-$HOME/.ssh/playground_runner}
+# a key named by a relative path in RUNNER_HOST_KEY or in the data folder's key file would not resolve from /, where ssh starts below
+[[ "$KEY" == /* || "$KEY" == '~'* ]] || KEY=$(pwd -P)/$KEY
 IP=${RUNNER_HOST:-$(cat "$HOST_DIR/ip" 2> /dev/null)}
 POLL=${RUNNER_HOST_POLL:-20}
 PROGRESS=${RUNNER_HOST_PROGRESS:-300}
@@ -27,8 +29,10 @@ PROGRESS=${RUNNER_HOST_PROGRESS:-300}
 # every ssh of every ci.sh rides one connection this user keeps a minute past its last use, since a fresh handshake a poll from dozens of
 # runs went past the box's MaxStartups; the socket's name stays short, since ssh refuses a path past 86 bytes (104 less its
 # temporary suffix), so a $HOME up to 37 characters fits
+# each starts from / and execs ssh in its own place, since the master of that one connection holds the folder of the call that opened it,
+# and a worker's ci.sh would pin its worktree past its merge; the exec keeps this pid, its signals, its stdin and its exit code
 mkdir -p -m 700 "$HOME/.ssh"
-SSH=(ssh -i "$KEY" -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new -o BatchMode=yes -o ConnectTimeout=15 -o ServerAliveInterval=15
+SSH=(bash -c 'cd / && exec ssh "$@"' ssh -i "$KEY" -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new -o BatchMode=yes -o ConnectTimeout=15 -o ServerAliveInterval=15
   -o ControlMaster=auto -o ControlPersist=60 -o "ControlPath=$HOME/.ssh/pg-%C" "$(id -un)@$IP")
 # the room a run leaves the box's model server, defined here alone and passed to suite.sh's take() as the run's need: 15 GiB of MemAvailable past the run's peak, a suite's 4.5 GiB (measured on the old runner box, 24 Oct) or an exec's 2 GiB (estimated)
 FLOOR_KB=$((15 * 1024 * 1024))

@@ -16,7 +16,7 @@ import { shipNowSweep } from "./ship-now"
 export type Run = (
   argv: string[],
   options?: { cwd?: string; env?: Record<string, string | undefined>; timeoutMs?: number },
-) => Promise<{ code: number; err: string; out: string }>
+) => Promise<{ code: number; err: string; out: string; timedOut?: boolean }>
 
 // cfg is Claude Code's config folder, data the factory's folder in it, ops the ops jobs' state, dashboard the live dashboard's checkout, main the main checkout, repo the checkout this job runs from, factory the factory's GitHub repository (factory.repo by default), and herdr a read of herdr's CLI on one server.
 export type Context = {
@@ -67,6 +67,29 @@ const notifyArgv = (ctx: Context, text: string) => [
   "sweep",
   text,
 ]
+// A finding's word, the part before its cause in parentheses, so pass tells one finding once across the causes it fails by
+const wordOf = (finding: string) => {
+  const at = finding.indexOf(" (")
+  return at === -1 ? finding : finding.slice(0, at)
+}
+// A stderr line or an error message, its first non-blank line trimmed and cut at 120 characters
+const firstLine = (text: string) =>
+  (
+    text
+      .split("\n")
+      .map((line) => line.trim())
+      .find(Boolean) ?? ""
+  ).slice(0, 120)
+// The cause a failed read names: the timeout when Bun stopped it at its limit, else its exit code with stderr's first line, else that the answer does not read
+const readCause = (r: { code: number; err: string; timedOut?: boolean }) => {
+  if (r.timedOut) return "timeout"
+  if (r.code === 0) return "the answer does not read"
+  const line = firstLine(r.err)
+  return line ? `exit ${r.code}: ${line}` : `exit ${r.code}`
+}
+// The cause a throw names: its error's first line, cut as a stderr line is, else that it threw
+const errCause = (err: unknown) =>
+  firstLine(err instanceof Error ? err.message : String(err)) || "it threw"
 // git ls-remote reads the branch tip on the remote, not the API, whose first word on its output line is the head's sha; null when it cannot read it, so a moved or unreadable head tells nothing
 const readTip = async (ctx: Context, name: string): Promise<string | null> => {
   const r = await ctx.run(["git", "-C", ctx.repo, "ls-remote", "origin", `refs/heads/${name}`], {
@@ -399,8 +422,8 @@ export async function lateReviewers(
   let repo: string
   try {
     repo = (await (ctx.factory ?? (() => factoryRepoOf()))()).toLowerCase()
-  } catch {
-    return ["reviewer-check-unreadable"]
+  } catch (err) {
+    return [`reviewer-check-unreadable (${errCause(err)})`]
   }
   const workers = new Map<number, string>()
   for (const a of open) {
@@ -418,7 +441,7 @@ export async function lateReviewers(
   try {
     pulls = JSON.parse(r.out).data.repository
   } catch {
-    return ["reviewer-check-unreadable"]
+    return [`reviewer-check-unreadable (${readCause(r)})`]
   }
   const path = join(here(ctx), "reviewer-told.json")
   const told = (await readJson<Record<string, string>>(path, {})) ?? {}
@@ -524,8 +547,8 @@ export async function prlessBranches(ctx: Context, agents: Json[]): Promise<stri
   let repo: string
   try {
     repo = await (ctx.factory ?? (() => factoryRepoOf()))()
-  } catch {
-    return ["branch-check-unreadable"]
+  } catch (err) {
+    return [`branch-check-unreadable (${errCause(err)})`]
   }
   const branches = [...workerOf.keys()]
   const [owner, name] = repo.split("/")
@@ -535,7 +558,7 @@ export async function prlessBranches(ctx: Context, agents: Json[]): Promise<stri
   try {
     refs = JSON.parse(r.out).data.repository
   } catch {
-    return ["branch-check-unreadable"]
+    return [`branch-check-unreadable (${readCause(r)})`]
   }
   const path = join(here(ctx), "branch-told.json")
   const told = (await readJson<Record<string, string>>(path, {})) ?? {}
@@ -568,8 +591,8 @@ export async function stalledPrs(ctx: Context, agents: Json[]): Promise<string[]
   let factory: string
   try {
     factory = (await (ctx.factory ?? (() => factoryRepoOf()))()).toLowerCase()
-  } catch {
-    return ["stalled-check-unreadable"]
+  } catch (err) {
+    return [`stalled-check-unreadable (${errCause(err)})`]
   }
   const repos = new Set([factory])
   const named = new Set<string>()
@@ -614,7 +637,7 @@ export async function stalledPrs(ctx: Context, agents: Json[]): Promise<string[]
     prs = JSON.parse(r.out).data.search.nodes
     if (!Array.isArray(prs)) throw new Error("no nodes")
   } catch {
-    return ["stalled-check-unreadable"]
+    return [`stalled-check-unreadable (${readCause(r)})`]
   }
   const queue = await readJson<{ queue?: { pr?: unknown; readyAt?: unknown }[] }>(
     join(ctx.data, "merge-queue.json"),
@@ -901,7 +924,7 @@ export async function maybePrune(ctx: Context): Promise<void> {
   )
 }
 
-// One sweep: restart any ops job that is down, clear stale run-slot holders, then tell ops each finding not already active (a known one never); a finding that clears and comes back is told again.
+// One sweep: restart any ops job that is down, clear stale run-slot holders, then tell ops each finding whose word is not already active (a known one never), its whole text with its cause; a finding that clears and comes back is told again.
 export async function pass(
   ctx: Context,
   active: Set<string>,
@@ -922,11 +945,14 @@ export async function pass(
   } catch {}
   try {
     const found = new Set(await check(ctx))
-    const fresh = [...found].filter((f) => !active.has(f)).sort()
-    next = new Set([...found, ...[...active].filter((f) => known.has(f))])
+    const fresh = [...found].filter((f) => ![...active].some((a) => wordOf(a) === wordOf(f))).sort()
+    next = new Set([...found, ...[...active].filter((f) => known.has(wordOf(f)))])
     if (fresh.length) {
       await log(fresh.join(" "))
-      await ctx.run(notifyArgv(ctx, fresh.join(" ")), { timeoutMs: 60_000 })
+      await ctx.run(notifyArgv(ctx, fresh.join(" ")), {
+        env: { ...process.env, NOTIFY_WHOLE: "1" },
+        timeoutMs: 60_000,
+      })
     }
   } catch (err) {
     result = `error: ${err instanceof Error ? err.message : String(err)}`

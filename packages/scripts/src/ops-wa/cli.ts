@@ -32,7 +32,7 @@ import { dashboardCheckout } from "../playground/probe"
 import { waiterSince } from "../stuck-alert"
 import { EMPTY_LIST, isPublicList, reposOf } from "../trace-count/kinds"
 import { alertSet } from "./alert-set"
-import { bridge, type Inbox, liveSock, type Sock, sender } from "./bridge"
+import { bridge, type Inbox, liveSock, pinLogFile, pinLogWriter, type Sock, sender } from "./bridge"
 import { type Card, termsOf } from "./cards"
 import { runCheck } from "./escalate"
 import { holdsAuth, keepAlive, ownFolder, releaseLock, SOCKET, takeLock, writeOwn } from "./habits"
@@ -42,7 +42,7 @@ import { outboxDir } from "./outbound"
 import { ownerSteps } from "./owner-run"
 import { seedAlert } from "./seed"
 import { socketPath, serve } from "./server"
-import { applyOwnerSetting, ownerSettings } from "./setting-set"
+import { applyOwnerSetting, ownerResets, ownerSettings } from "./setting-set"
 import { waVersion } from "./version"
 import { votedOptions } from "./votes"
 
@@ -245,6 +245,7 @@ const main = async () => {
     log: (line: string) => console.log(line),
     now: Date.now,
     question: (line: string) => send.card(line),
+    resets: ownerResets(data),
     // the listed steps a session asks for with playground owner-run, each run on the owner's yes alone (ADR 0048)
     steps: ownerSteps({
       data,
@@ -307,6 +308,8 @@ const main = async () => {
     },
     owner,
     pin: send.pin,
+    // what each pin did, one line a time, to wa-pins.log beside the pane
+    pinLog: pinLogWriter(pinLogFile(ops), Date.now),
     // the policy lines are read afresh for each message, so the owner's set reaches a running ops-wa; settings that refuse leave the default
     policy: async () => {
       const read = await readPolicy(data)

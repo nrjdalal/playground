@@ -423,7 +423,7 @@
     },
     {
       "route": "GET /api/v1/ext/search",
-      "use": "The words in each scope's accepted items, by line, at most 50, the same search `playground ext search` runs over the folders."
+      "use": "The words in each scope's items, accepted or proposed, by line or key, at most 50, the same search `playground ext search` runs over the folders."
     },
     {
       "route": "GET /api/v1/music/search",
