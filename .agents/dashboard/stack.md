@@ -97,10 +97,10 @@
   `/api/health` names the source in `dashboard` (`fixture`, `hosted`, `live` or `refused`), and `bun run verify screenshots` refuses any stack but a fixture one.
   A fixture stack is data-free and open to any session, agents included, but for one opt-in exception: with `PLAYGROUND_SDK_PROBE_DIR` set, it hosts `probe-sdk`, a real throwaway session on this user's own login (messages.md), listed beside the fixture's sessions, its view showing only its own turns;
   `tests/api/hono/src/lib/dashboard/fixture.test.ts` holds a fixture process to no cmux call and no socket connection, and `tests/web/next/src/lib/dashboard.test.ts` the shipped fixture to every sidebar group; a test that drives the live paths against scratch files opts in through `tests/live-reads.ts`.
-- ALWAYS: Keep it on loopback: the API binds `HONO_HOSTNAME` (127.0.0.1), `next dev` and the live dashboard's built next server (`HOSTNAME=127.0.0.1` in `web/next`'s `serve:app`) bind 127.0.0.1, and the dashboard is never deployed, since it reads every session's transcript.
+- ALWAYS: Keep it on loopback: the API binds `HONO_HOSTNAME` (127.0.0.1), `next dev` and the live dashboard's built next server (`HOSTNAME=127.0.0.1` in `web/next`'s `serve:app`) bind 127.0.0.1, and the dashboard is never deployed, since it reads every session's transcript (`tunnel-app.test.ts` holds the API's bind, `tests/web/next/next.config.test.ts` the web's).
   The hosted build is the one exception, since the owner chose Yard to be Playground deployed as a server: under `PLAYGROUND_HOSTED=1` it deploys, mounting only sign-in, health and Yard's routes (the hosted rule below).
   The owner reads this Mac's dashboard from the hosted Yard through the relay (the relay rule below), which this Mac dials out to, so nothing here listens off loopback and the hosted side keeps nothing a Mac answers.
-  A reverse ssh tunnel is the one way another machine opens it directly: the tunnel ends on this machine's loopback, so nothing listens off loopback, and `PLAYGROUND_TUNNEL_HOST` names the hostname it serves there, whose `https` origin is trusted.
+  A reverse ssh tunnel is the one way another machine opens it directly: the tunnel ends on this machine's loopback, so nothing listens off loopback, and `PLAYGROUND_TUNNEL_HOST` names the hostname it serves there, whose one origin, `http://<name>:<PLAYGROUND_TUNNEL_WEB_PORT>`, is trusted while the name is set.
   While it is set the owner signs in by a one-time link alone, since a process on the far machine can forge any header the passwordless sign-in could check (writes.md).
   `/api/health` carries a boolean `tunnel`, true while it is set and giving no name, which `ops-tunnel` reads to stand its forward.
 - ALWAYS: Keep the hosted build to its allowlist, decided once at boot: `api/hono/src/index.ts` imports `hosted.ts` (sign-in, health and Yard's router) under `PLAYGROUND_HOSTED=1` and `local.ts` (every other route) otherwise, so a local route never exists there, and `build:vercel` bundles `hosted.ts` alone.
@@ -223,10 +223,10 @@
   off by default (`WORK_GITHUB_ORG`, a GitHub login or none, and `WORK_LABEL`, Work; dashboard.md).
   The tunnel's name is `PLAYGROUND_TUNNEL_HOST`, none by default, and the machine it ends on `PLAYGROUND_TUNNEL_TARGET`, a `user@host` or ssh alias, `mac` (the rule on loopback above),
   on which `ops-mac-tunnel` opens the loopback ports `PLAYGROUND_TUNNEL_API_PORT`, 14000, and `PLAYGROUND_TUNNEL_WEB_PORT`, 13000: its forwards bind 127.0.0.1 at both ends.
-  Once both forwards are up it runs `portless alias <name> <web port>` and `portless alias api.<name> <api port>` there over ssh, with fixed argv and none without a name, and a refusal is one status line that leaves the tunnel up.
-  The far machine needs portless installed, its proxy running and `portless` on a non-interactive ssh PATH.
-  The web build bakes the name as `NEXT_PUBLIC_PLAYGROUND_TUNNEL_HOST`, filled from `PLAYGROUND_TUNNEL_HOST`, and `getClientApiUrl` (`web/next/src/lib/config.ts`) returns `https://api.<name>` only when the browser's hostname equals it exactly; the dashboard's WebSocket follows the same URL.
-  Name it under the base domain of the dashboard's cookies (`playground.localhost` by default, as `spark.playground.localhost`), since the session cookie reaches `api.<name>` only then.
+  It runs no command there, and the far machine needs nothing installed: its browser opens `http://<name>:<web port>` on its own loopback.
+  The web build bakes the name and the API port as `NEXT_PUBLIC_PLAYGROUND_TUNNEL_HOST` and `NEXT_PUBLIC_PLAYGROUND_TUNNEL_API_PORT`, filled from `PLAYGROUND_TUNNEL_HOST` and `PLAYGROUND_TUNNEL_API_PORT`, and `getClientApiUrl` (`web/next/src/lib/config.ts`) returns `http://api.<name>:<API port>` only when the browser's hostname equals the name exactly;
+  the dashboard's WebSocket follows the same URL.
+  Name it under `playground.localhost` (as `spark.playground.localhost`), since a browser reads a `.localhost` name as its own loopback and gives its plain http page what it gives an https one (the clipboard, `crypto.randomUUID`).
   The owner's name is the prefix Next up ranks second (roster.md).
   The API reads the config once as it starts (`api/hono/src/lib/org.ts`).
   Slack is opted into in each machine's own job settings: ops-dm-watch by the `jobs.opsDmWatch` setting, off by default, which runs the bundled `slack` extension's script only while `ext.bundled` lists it, and ops-channel-watch by a row listed by hand in `jobs.json` (playbook's LIFECYCLE.md);

@@ -1,4 +1,5 @@
 import "./aliases"
+import { TUNNEL_PORTS, tunnelOrigin } from "@packages/config/tunnel"
 import { z } from "zod"
 
 import { NODE_ENV } from "@/lib/constants"
@@ -8,9 +9,14 @@ import { dockerHostUrl } from "@/lib/postgres-url"
 // Playground's hosted build (Yard), on 1 or true alone, so a mistyped value fails at boot rather than serving the local dashboard.
 const hostedFlag = z.stringbool({ falsy: ["0", "false"], truthy: ["1", "true"] }).default(false)
 
-// The tunnel's https origin joins the trusted ones, so CORS, the auth server and the write guards take it with no other change.
-const withTunnel = (origins: string | undefined, host: string | undefined) =>
-  origins && host ? `${origins},https://${host}` : origins
+// The tunnel's one origin joins the trusted ones, so CORS, the auth server and the write guards take it with no other change.
+const withTunnel = (origins: string | undefined) => {
+  const tunnel = tunnelOrigin(
+    process.env.PLAYGROUND_TUNNEL_HOST,
+    process.env.PLAYGROUND_TUNNEL_WEB_PORT,
+  )
+  return origins && tunnel ? `${origins},${tunnel}` : origins
+}
 
 // Each env schema as its app validates it, the one source the env modules build their createEnv calls from: the shapes, and the values validation reads (runtimeEnv, before emptyStringAsUndefined reads an empty one as unset). Held apart from createEnv so a check can ask what each schema requires without validating anything; every module it reads is browser-safe, since the web's client graph comes through web-next.
 export const apiHono = {
@@ -26,7 +32,6 @@ export const apiHono = {
     HONO_RATE_LIMIT_WINDOW_MS: process.env.HONO_RATE_LIMIT_WINDOW_MS,
     HONO_TRUSTED_ORIGINS: withTunnel(
       polyfillServer(process.env.HONO_TRUSTED_ORIGINS, "https://polyfill.url"),
-      process.env.PLAYGROUND_TUNNEL_HOST,
     ),
     HONO_WEB_URL: process.env.HONO_WEB_URL,
     KV_URL: process.env.KV_URL,
@@ -74,7 +79,7 @@ export const apiHono = {
       .enum(["acceptEdits", "bypassPermissions", "default", "plan"])
       .default("bypassPermissions"),
     PLAYGROUND_SDK_PROBE_DIR: z.string().optional(),
-    // the tunnel's hostname (org.ts validates it), whose https origin is trusted above
+    // the tunnel's hostname (org.ts validates it), whose http origin is trusted above
     PLAYGROUND_TUNNEL_HOST: z.string().optional(),
     // the hosted Yard this Playground reads and posts to with the Mac's token: its API, and its web for the pages a card's Approve opens, a pending post's and an invite request's; unset, Yard stays off here
     YARD_API_URL: z.url().optional(),
@@ -91,10 +96,11 @@ export const auth = {
     HONO_APP_URL: polyfillServer(process.env.HONO_APP_URL, "https://polyfill.url"),
     HONO_TRUSTED_ORIGINS: withTunnel(
       polyfillServer(process.env.HONO_TRUSTED_ORIGINS, "https://polyfill.url"),
-      process.env.PLAYGROUND_TUNNEL_HOST,
     ),
     HONO_WEB_URL: process.env.HONO_WEB_URL,
     PLAYGROUND_HOSTED: process.env.PLAYGROUND_HOSTED,
+    PLAYGROUND_TUNNEL_HOST: process.env.PLAYGROUND_TUNNEL_HOST,
+    PLAYGROUND_TUNNEL_WEB_PORT: process.env.PLAYGROUND_TUNNEL_WEB_PORT,
   },
   server: {
     NODE_ENV,
@@ -108,6 +114,8 @@ export const auth = {
       .pipe(z.array(z.url())),
     HONO_WEB_URL: z.url().optional(),
     PLAYGROUND_HOSTED: hostedFlag,
+    PLAYGROUND_TUNNEL_HOST: z.string().optional(),
+    PLAYGROUND_TUNNEL_WEB_PORT: z.string().optional(),
   },
 }
 
@@ -145,6 +153,7 @@ export const webNext = {
     NEXT_PUBLIC_API_URL: z.url(),
     NEXT_PUBLIC_NODE_ENV: NODE_ENV,
     NEXT_PUBLIC_PLAYGROUND_HOSTED: hostedFlag,
+    NEXT_PUBLIC_PLAYGROUND_TUNNEL_API_PORT: z.string().optional(),
     NEXT_PUBLIC_PLAYGROUND_TUNNEL_HOST: z.string().optional(),
     NEXT_PUBLIC_POSTHOG_HOST: z.url().optional(),
     NEXT_PUBLIC_POSTHOG_PROJECT_TOKEN: z.string().optional(),
@@ -157,6 +166,11 @@ export const webNext = {
     NEXT_PUBLIC_APP_URL: polyfillClient(process.env.NEXT_PUBLIC_APP_URL, "https://polyfill.url"),
     NEXT_PUBLIC_NODE_ENV: process.env.NODE_ENV,
     NEXT_PUBLIC_PLAYGROUND_HOSTED: process.env.NEXT_PUBLIC_PLAYGROUND_HOSTED,
+    NEXT_PUBLIC_PLAYGROUND_TUNNEL_API_PORT:
+      process.env.NEXT_PUBLIC_PLAYGROUND_TUNNEL_API_PORT ??
+      (process.env.PLAYGROUND_TUNNEL_HOST
+        ? process.env.PLAYGROUND_TUNNEL_API_PORT || String(TUNNEL_PORTS.api)
+        : undefined),
     NEXT_PUBLIC_PLAYGROUND_TUNNEL_HOST:
       process.env.NEXT_PUBLIC_PLAYGROUND_TUNNEL_HOST ?? process.env.PLAYGROUND_TUNNEL_HOST,
     NEXT_PUBLIC_POSTHOG_HOST: process.env.NEXT_PUBLIC_POSTHOG_HOST,
