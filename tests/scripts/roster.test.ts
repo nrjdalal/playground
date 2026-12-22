@@ -149,6 +149,17 @@ describe("set", () => {
     }
   })
 
+  // A job name such as nightly-digest gives no kind even with -worker appended, so the refusal names the kind= pair alone.
+  test("a new agent under a job name is refused, naming kind= alone, and the roster is left as it was", async () => {
+    const config = configWith([WITH_PR])
+    const r = await run(config, ["set", "nightly-digest", "task=x"])
+    expect(r.code).toBe(1)
+    expect(r.err).toContain("nightly-digest is not on the roster yet")
+    expect(r.err).toContain("give kind=<kind> for a job under a name of its own")
+    expect(r.err).not.toContain("nightly-digest-worker")
+    expect(r.roster).toMatchObject({ agents: [WITH_PR], updatedAt: "2026-10-01T00:00:00Z" })
+  })
+
   test("a new agent under a bare id still takes its row when kind= gives one", async () => {
     const r = await run(configWith([]), ["set", "5kp7k9", "task=x", "kind=runner"])
     expect(r.code).toBe(0)
