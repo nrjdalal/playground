@@ -387,6 +387,45 @@ describe("quarantine, listTrash and restore", () => {
     expect(restore("../../etc", roots)).toHaveProperty("refused")
   })
 
+  // spawn.sh makes scratchpad/<name>/ before it opens a resumed session's pane, so the restore meets that empty folder.
+  test("restore puts an ended session's scratchpad back over the empty folder its resume made, and refuses one that holds a file or a symlink there", () => {
+    const roots = machine()
+    const data = join(roots.home, ".playground")
+    const pad = join(data, "scratchpad", opts.session)
+    const roster = file(
+      join(data, "roster.json"),
+      JSON.stringify({ agents: [{ name: opts.session, status: "ended" }] }),
+    )
+    file(join(pad, "render.png"), "render")
+    const moved = quarantine(pad, { ...opts, ended: { live: ["working"], roster } }, roots)
+    if (!("id" in moved)) throw new Error(moved.refused)
+    const exists = { refused: expect.stringContaining("already exists") }
+    const note = file(join(pad, "note.md"), "new")
+    expect(restore(moved.id, roots)).toMatchObject(exists)
+    expect(readFileSync(note, "utf8")).toBe("new")
+    rmSync(pad, { recursive: true })
+    const elsewhere = join(data, "scratchpad", "elsewhere")
+    mkdirSync(elsewhere)
+    symlinkSync(elsewhere, pad)
+    expect(restore(moved.id, roots)).toHaveProperty("refused")
+    rmSync(pad)
+    mkdirSync(pad)
+    expect(restore(moved.id, roots)).toEqual({ path: pad })
+    expect(readFileSync(join(pad, "render.png"), "utf8")).toBe("render")
+  })
+
+  test("restore refuses an empty folder standing anywhere but directly in scratchpad/", () => {
+    const roots = machine()
+    const folder = join(roots.home, "notes")
+    file(join(folder, "one"))
+    const moved = quarantine(folder, opts, roots)
+    if (!("id" in moved)) throw new Error(moved.refused)
+    mkdirSync(folder)
+    expect(restore(moved.id, roots)).toMatchObject({
+      refused: expect.stringContaining("already exists"),
+    })
+  })
+
   test("restore refuses a manifest path that is protected", () => {
     const roots = machine()
     const moved = quarantine(file(join(roots.home, "note")), opts, roots, { now: NOW })
@@ -1882,7 +1921,7 @@ describe("purgeTrash", () => {
       expect(first.removed).toEqual([old])
       expect(first.stuck).toEqual([expect.stringMatching(new RegExp(`^${stuck} \\(E[A-Z]+\\)$`))])
       const second = purgeTrash(trash, { free: () => 100 * GB, now: NOW })
-      expect(second).toEqual({ removed: [], skipped: [], stuck: [] })
+      expect(second).toEqual({ held: [], removed: [], skipped: [], stuck: [] })
       expect(existsSync(item)).toBe(true)
     } finally {
       lock(item, false)
@@ -1901,6 +1940,70 @@ describe("purgeTrash", () => {
     const done = purgeTrash(trash, { free, now: NOW })
     expect(done.removed).toEqual([first, second])
     expect(existsSync(join(trash, third))).toBe(true)
+  })
+
+  // a batch the given hours old whose manifest names path as the place its item came from
+  const batchFrom = (trash: string, hours: number, session: string, path: string) => {
+    const batch = batchAt(trash, new Date(NOW.getTime() - hours * 3_600_000), session)
+    file(join(trash, batch, "manifest.jsonl"), `${JSON.stringify({ id: `${batch}/1`, path })}\n`)
+    return batch
+  }
+
+  test("keeps a session's scratchpad for its first day while free space is under 50 GB, names it, and removes any other batch", () => {
+    const { home, trash } = machine()
+    const data = join(home, ".playground")
+    const padBatch = (hours: number, session: string, path: string) =>
+      batchFrom(trash, hours, session, path)
+    const past = padBatch(25, "a", join(data, "scratchpad", "a"))
+    const fresh = padBatch(23, "b", join(data, "scratchpad", "b"))
+    const inPad = padBatch(22, "c", join(data, "scratchpad", "c", "clone"))
+    const scratch = padBatch(21, "d", join(data, "scratch", "d"))
+    const bare = batchAt(trash, new Date(NOW.getTime() - DAY / 2))
+    const done = purgeTrash(trash, { free: () => 40 * GB, now: NOW })
+    expect(done).toMatchObject({ held: [fresh], removed: [past, inPad, scratch, bare] })
+    expect(existsSync(join(trash, fresh, "1", "item"))).toBe(true)
+  })
+
+  test("removes nothing and names what it kept when only scratchpads in their first day are left on a low disk", () => {
+    const { home, trash } = machine()
+    const pads = ["a", "b"].map((s, i) =>
+      batchFrom(trash, 2 - i, s, join(home, ".playground", "scratchpad", s)),
+    )
+    const low = purgeTrash(trash, { free: () => 40 * GB, now: NOW })
+    expect(low).toMatchObject({ held: pads, removed: [] })
+    const plenty = purgeTrash(trash, { free: () => 60 * GB, now: NOW })
+    expect(plenty).toMatchObject({ held: [], removed: [] })
+  })
+
+  test("names no kept scratchpad once a younger batch's removal frees enough", () => {
+    const { home, trash } = machine()
+    const pad = batchFrom(trash, 2, "a", join(home, ".playground", "scratchpad", "a"))
+    const plain = batchAt(trash, new Date(NOW.getTime() - 3_600_000))
+    const free = () => (existsSync(join(trash, plain)) ? 40 : 60) * GB
+    expect(purgeTrash(trash, { free, now: NOW })).toMatchObject({ held: [], removed: [plain] })
+    expect(existsSync(join(trash, pad, "1", "item"))).toBe(true)
+  })
+
+  test("keeps a first-day scratchpad on a low disk when the trash folder is a link to another place", () => {
+    const { home, root, trash } = machine()
+    const away = join(root, "disk", "trash")
+    mkdirSync(away, { recursive: true })
+    symlinkSync(away, trash)
+    const pad = batchFrom(trash, 1, "a", join(home, ".playground", "scratchpad", "a"))
+    const done = purgeTrash(trash, { free: () => 40 * GB, now: NOW })
+    expect(done).toMatchObject({ held: [pad], removed: [] })
+    expect(existsSync(join(away, pad, "1", "item"))).toBe(true)
+  })
+
+  test("keeps a scratchpad batch whose time does not read on a low disk, and names it", () => {
+    const { home, trash } = machine()
+    const batch = "20269999T999999Z-a"
+    file(join(trash, batch, "1", "item"))
+    const path = join(home, ".playground", "scratchpad", "a")
+    file(join(trash, batch, "manifest.jsonl"), `${JSON.stringify({ id: `${batch}/1`, path })}\n`)
+    const done = purgeTrash(trash, { free: () => 40 * GB, now: NOW })
+    expect(done).toMatchObject({ held: [batch], removed: [] })
+    expect(existsSync(join(trash, batch, "1", "item"))).toBe(true)
   })
 
   test("removes nothing outside the trash: a symlinked batch is skipped", () => {
@@ -1925,7 +2028,7 @@ describe("purgeTrash", () => {
     const { trash } = machine()
     const old = batchAt(trash, new Date(NOW.getTime() - 8 * DAY))
     const done = purgeTrash(trash, { free: () => 20 * GB, now: NOW })
-    expect(done).toEqual({ removed: [old], skipped: [], stuck: [] })
+    expect(done).toEqual({ held: [], removed: [old], skipped: [], stuck: [] })
     expect(existsSync(join(trash, old))).toBe(false)
   })
 })

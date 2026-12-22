@@ -1,8 +1,10 @@
 import { expect, test } from "bun:test"
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
+import { tmpdir } from "node:os"
 import { join } from "node:path"
 
 import { clockExempt } from "../../../../packages/scripts/src/clock-exempt"
-import { shards } from "../../../../packages/scripts/src/test-shards"
+import { CLOCK_SETUP, clocksFor, shards } from "../../../../packages/scripts/src/test-shards"
 
 const sum = (files: string[], timings: Record<string, number>) =>
   files.reduce((total, file) => total + (timings[file] ?? 0), 0)
@@ -43,6 +45,83 @@ test("the shard count grows with the suite", () => {
   const timings = Object.fromEntries(Array.from({ length: 40 }, (_, i) => [`f${i}`, 25]))
   expect(shards(timings, Object.keys(timings).slice(0, 20), 100)).toHaveLength(5)
   expect(shards(timings, Object.keys(timings), 100)).toHaveLength(10)
+})
+
+test("a plain pull request leaves the clock-ahead pass out; a ship, a change to its set-up and the daily run start it", () => {
+  const real = { ahead: false, real: true }
+  const both = { ahead: true, real: true }
+  expect(clocksFor("pull_request", "canary", ["README.md", "tests/a.test.ts"])).toEqual(real)
+  expect(clocksFor("pull_request", "main", ["README.md"])).toEqual(both)
+  for (const path of CLOCK_SETUP)
+    expect(clocksFor("pull_request", "canary", ["README.md", path])).toEqual(both)
+  for (const daily of ["schedule", "workflow_dispatch"])
+    expect(clocksFor(daily, "", [])).toEqual({ ahead: true, real: false })
+  expect(clocksFor(undefined, "", [])).toEqual(both)
+})
+
+test("every file of the clock-ahead pass's set-up stands", async () => {
+  for (const path of CLOCK_SETUP)
+    expect([path, await Bun.file(join(import.meta.dir, "../../../..", path)).exists()]).toEqual([
+      path,
+      true,
+    ])
+})
+
+test("legs reads the event, its base and what the merge changes over its first parent", () => {
+  const cli = join(import.meta.dir, "../../../../packages/scripts/src/test-shards.ts")
+  const repo = mkdtempSync(join(tmpdir(), "test-shards-"))
+  const git = (...args: string[]) => {
+    const run = Bun.spawnSync(
+      [
+        "git",
+        "-c",
+        "user.name=t",
+        "-c",
+        "user.email=t@example.com",
+        "-c",
+        "core.hooksPath=/dev/null",
+        ...args,
+      ],
+      { cwd: repo },
+    )
+    expect(run.exitCode).toBe(0)
+  }
+  // the merge GitHub checks out: a branch that touched `path` into its base
+  const merge = (path: string) => {
+    git("checkout", "-q", "-b", "side")
+    mkdirSync(join(repo, path, ".."), { recursive: true })
+    writeFileSync(join(repo, path), "// changed\n")
+    git("add", "-A")
+    git("commit", "-qm", "side")
+    git("checkout", "-q", "base")
+    git("merge", "-q", "--no-ff", "-m", "merge", "side")
+    git("branch", "-qD", "side")
+  }
+  const { CLOCK_AHEAD_DAYS: _, ...env } = process.env
+  const clocks = (event: string, base: string) => {
+    const child = Bun.spawnSync(["bun", cli, "legs"], {
+      cwd: repo,
+      env: { ...env, GITHUB_BASE_REF: base, GITHUB_EVENT_NAME: event },
+    })
+    expect(child.stderr.toString()).toBe("")
+    const { include } = JSON.parse(child.stdout.toString()) as { include: { clock: string }[] }
+    return include.map((leg) => leg.clock)
+  }
+  try {
+    git("init", "-q", "-b", "base")
+    mkdirSync(join(repo, "tests"))
+    writeFileSync(join(repo, "tests/a.test.ts"), "")
+    git("add", "-A")
+    git("commit", "-qm", "base")
+    merge("tests/b.test.ts")
+    expect(clocks("pull_request", "canary")).toEqual([""])
+    expect(clocks("pull_request", "main")).toEqual(["", "30"])
+    expect(clocks("schedule", "")).toEqual(["30"])
+    merge("tests/clock-ahead.ts")
+    expect(clocks("pull_request", "canary")).toEqual(["", "30"])
+  } finally {
+    rmSync(repo, { force: true, recursive: true })
+  }
 })
 
 test("the CLI prints both clocks' legs and each shard's files as paths bun reads as paths, the clock-ahead pass without its exempt files", () => {
