@@ -1,9 +1,5 @@
 // `bun audit <args>` that tries again, up to 3 tries of 90s, when npm's advisories endpoint hangs or answers 5xx, and fails at once on any other exit, an advisory found among them
-// With `--new-over <ref>` it fails only on an advisory the head adds over <ref>'s lockfile, at the head's merge base with <ref> or in the file <ref> names, so a PR never fails on an advisory canary already carries
-
-import { join } from "node:path"
-
-import { makeScratch, removeScratch } from "@packages/safe-delete"
+// With `--new-over <ref>` it audits the head alone and fails only on an advisory that affects no version in <ref>'s lockfile, at the head's merge base with <ref> or in the file <ref> names, so a PR never fails on an advisory canary already carries, one published during the run included
 
 const TRIES = 3
 // AUDIT_TRY_MS shortens a try for the tests alone
@@ -11,7 +7,13 @@ const LIMIT_MS = Number(process.env.AUDIT_TRY_MS) || 90_000
 const SERVER_ERROR = /advisories\/bulk - 5\d\d\b/
 const LEVELS = ["low", "moderate", "high", "critical"]
 
-export type Advisory = { id: string; package: string; severity: string; title: string }
+export type Advisory = {
+  id: string
+  package: string
+  range: string
+  severity: string
+  title: string
+}
 
 // one `bun audit` in cwd, tried again on a hang or a 5xx; null when no try was answered
 const attempt = async (args: string[], cwd: string, echo: boolean) => {
@@ -58,7 +60,10 @@ export const advisories = async (cwd: string, args: string[]): Promise<Advisory[
   const ignore = new Set(valuesOf(args, "--ignore"))
   const res = await attempt(["--json"], cwd, false)
   if (!res) return null
-  let found: Record<string, { id: number; severity: string; title: string; url: string }[]>
+  let found: Record<
+    string,
+    { id: number; severity: string; title: string; url: string; vulnerable_versions: string }[]
+  >
   try {
     found = JSON.parse(res.out)
   } catch {
@@ -71,6 +76,7 @@ export const advisories = async (cwd: string, args: string[]): Promise<Advisory[
       .map((a) => ({
         id: a.url.split("/").pop() || String(a.id),
         package: pkg,
+        range: a.vulnerable_versions,
         severity: a.severity,
         title: a.title,
       }))
@@ -107,34 +113,42 @@ const baseLock = async (ref: string) => {
   return lock.out
 }
 
+// the versions of one package a bun.lock holds
+const versionsIn = (lock: string, pkg: string) => {
+  const { packages } = Bun.JSONC.parse(lock) as { packages: Record<string, [string]> }
+  return Object.values(packages).flatMap(([held]) =>
+    held.startsWith(`${pkg}@`) ? [held.slice(pkg.length + 1)] : [],
+  )
+}
+
 const newOver = async (args: string[], ref: string) => {
   const lock = await baseLock(ref)
   if (lock === null) return 1
-  // bun audit reads the lockfile alone, beside any package.json
-  const dir = makeScratch("audit-base-")
-  try {
-    await Bun.write(join(dir, "bun.lock"), lock)
-    await Bun.write(join(dir, "package.json"), "{}\n")
-    const [head, base] = await Promise.all([advisories(process.cwd(), args), advisories(dir, args)])
-    if (!head || !base) return 1
-    if (base.length)
-      console.log(
-        `audit: ${ref} already carries ${base.length}, which fail its own audit, not this one:\n${base.map((a) => `  ${advisoryLine(a)}`).join("\n")}`,
-      )
-    const known = new Set(base.map((a) => a.id))
-    const added = head.filter((a) => !known.has(a.id))
-    if (!added.length) {
-      console.log(`audit: this head adds no advisory over ${ref}`)
-      return 0
-    }
-    console.error(
-      `audit: this head adds ${added.length} over ${ref}:\n${added.map((a) => `  ${advisoryLine(a)}`).join("\n")}`,
+  const found = await advisories(process.cwd(), args)
+  if (!found) return 1
+  const head = await Bun.file("bun.lock").text()
+  const isAdded = (a: Advisory) => {
+    const base = versionsIn(lock, a.package)
+    // a package whose versions stay adds nothing, which holds for a prerelease too, one Bun.semver leaves out of a plain range
+    return (
+      versionsIn(head, a.package).some((version) => !base.includes(version)) &&
+      !base.some((version) => Bun.semver.satisfies(version, a.range))
     )
-    return 1
-  } finally {
-    const refused = removeScratch(dir)
-    if (refused) console.error(`audit: ${refused}`)
   }
+  const added = found.filter(isAdded)
+  const carried = found.filter((a) => !isAdded(a))
+  if (carried.length)
+    console.log(
+      `audit: ${ref} already carries ${carried.length}, which fail its own audit, not this one:\n${carried.map((a) => `  ${advisoryLine(a)}`).join("\n")}`,
+    )
+  if (!added.length) {
+    console.log(`audit: this head adds no advisory over ${ref}`)
+    return 0
+  }
+  console.error(
+    `audit: this head adds ${added.length} over ${ref}:\n${added.map((a) => `  ${advisoryLine(a)}`).join("\n")}`,
+  )
+  return 1
 }
 
 const main = async (args: string[]) => {

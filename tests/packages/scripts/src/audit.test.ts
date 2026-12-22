@@ -1,18 +1,9 @@
 import { afterAll, describe, expect, test } from "bun:test"
-import {
-  chmodSync,
-  existsSync,
-  mkdirSync,
-  mkdtempSync,
-  readdirSync,
-  readFileSync,
-  rmSync,
-  writeFileSync,
-} from "node:fs"
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
-import { TRY_MS, fakeBun, lockOf } from "./audit-fake"
+import { type Row, TRY_MS, fakeBun, lockOf, lockWith } from "./audit-fake"
 
 const SCRIPT = join(import.meta.dir, "../../../../packages/scripts/src/audit.ts")
 const dirs: string[] = []
@@ -117,26 +108,17 @@ const over = (head: string, base: string, env: Record<string, string> = {}) => {
     code: proc.exitCode,
     err: proc.stderr.toString(),
     out: proc.stdout.toString(),
-    dir,
     tries: readFileSync(join(dir, "tries"), "utf8").trim().split("\n"),
   }
 }
 
-const CANARY: [string, string, string][] = [
+const LODASH: Row = ["lodash", "GHSA-new-one", "high"]
+const CANARY: Row[] = [
   ["dompurify", "GHSA-cg2g-xh64-v4q7", "critical"],
   ["toml", "GHSA-toml-high", "high"],
 ]
 
 describe("audit --new-over (#1704)", () => {
-  test("the base lockfile's folder is a marked scratch folder, gone once the run ends (#545)", () => {
-    const tmp = mkdtempSync(join(tmpdir(), "audit-tmp-"))
-    dirs.push(tmp)
-    const { code, dir } = over(lockOf(...CANARY), lockOf(...CANARY), { TMPDIR: tmp })
-    expect(code).toBe(0)
-    expect(existsSync(join(dir, "marked"))).toBe(true)
-    expect(readdirSync(tmp)).toEqual([])
-  })
-
   test("a head that adds nothing passes while canary carries dompurify and toml, and names them as canary's", () => {
     const { code, out } = over(lockOf(...CANARY), lockOf(...CANARY))
     expect(code).toBe(0)
@@ -156,17 +138,34 @@ describe("audit --new-over (#1704)", () => {
     expect(err).not.toContain("dompurify")
   })
 
+  test("an advisory the service answers for the head, and not for the same lockfile at the base, adds nothing (#4312)", () => {
+    const base = lockWith({ dompurify: ["1.0.0"], toml: ["1.0.0"] })
+    const { code, err, out } = over(lockOf(...CANARY), base)
+    expect(err).toBe("")
+    expect(out).toContain("already carries 2")
+    expect(code).toBe(0)
+  })
+
+  test("a head that moves a package adds an advisory only when the advisory affects no version at the base", () => {
+    const added = (base: string[], head: string[], baseRows = [LODASH]) =>
+      over(lockWith({ lodash: head }, LODASH), lockWith({ lodash: base }, ...baseRows)).code
+    expect(added(["2.0.0"], ["1.0.0"], [])).toBe(1)
+    expect(added(["2.0.0"], ["2.0.0", "1.0.0"], [])).toBe(1)
+    expect(added(["1.0.0"], ["1.1.0"])).toBe(0)
+    expect(added(["1.0.0-beta.1"], ["1.0.0-beta.1"])).toBe(0)
+  })
+
   test("an added advisory below the level, or one --ignore names, passes", () => {
     const head = lockOf(["a", "GHSA-low-one", "moderate"], ["braces", "GHSA-ignored", "high"])
     expect(over(head, lockOf()).code).toBe(0)
   })
 
-  test("a 5xx on either audit goes again, and the retry's answer is the run's", () => {
+  test("a 5xx goes again, and the retry's answer is the run's", () => {
     const { code, err, tries } = over(lockOf(...CANARY), lockOf(...CANARY), {
       FAKE_503: "1",
     })
     expect(code).toBe(0)
-    expect(tries).toHaveLength(4)
+    expect(tries).toHaveLength(2)
     expect(err).toContain("npm's advisories endpoint answered 5xx, trying again")
   })
 

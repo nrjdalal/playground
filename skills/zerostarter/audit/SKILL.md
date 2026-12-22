@@ -10,6 +10,7 @@ The audit runs in three places, and it is the one gate on a Next advisory, since
 The first two run through `packages/scripts/src/audit.ts`, which tries again when npm's advisories endpoint hangs or answers 5xx, so a failure that names an advisory is a real one:
 
 - **A PR**: GitHub's Audit step and local CI's `suite.sh` pass `--new-over`, so a PR fails only on an advisory its head adds over its merge base with `canary`, and prints `canary`'s own as a notice.
+  An advisory is added when it affects no version in the merge base's `bun.lock`, so a bump from one affected version to another adds none.
   Fix what it names in that PR.
 - **`canary` itself**: the `audit-canary` workflow audits each push to `canary` and keeps one open issue, `canary audit: <ids>` labelled `audit`, adding new ids to it and closing it once the audit is clean.
   The audit alone decides the run: when GitHub refuses the issue, a clean audit passes with one warning line, and an advisory fails the run with each one printed on the job log.
