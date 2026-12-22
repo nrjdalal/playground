@@ -5,14 +5,15 @@ import { checkSetting, modelSettings, settingsFor } from "../../../../packages/s
 test("each model key defaults to the model a session runs on today", () => {
   const unset = settingsFor([], "me")
   expect(modelSettings.get(unset, "models.claude")).toEqual([
+    "claude-opus-5-6",
     "claude-opus-5-5",
     "claude-fable-5-2",
     "claude-fable-5-1",
     "claude-sonnet-5-5",
     "claude-haiku-5-5",
   ])
-  expect(modelSettings.get(unset, "models.default")).toBe("claude-opus-5-5")
-  expect(modelSettings.get(unset, "models.checker")).toBe("claude-opus-5-5")
+  expect(modelSettings.get(unset, "models.default")).toBe("claude-opus-5-6")
+  expect(modelSettings.get(unset, "models.checker")).toBe("claude-opus-5-6")
   expect(modelSettings.get(unset, "models.glm")).toBe("glm-5.3-flash")
   expect(modelSettings.get(unset, "models.glmKeychainService")).toBe("playground-glm")
 })

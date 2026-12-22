@@ -619,4 +619,26 @@ describe("inflightOf", () => {
     const open = inflightOf([item(10, "Job"), item(9, "Ledger")], "Ledger")
     expect(progressCardRefusal({ ...first, title: "Other" }, open, "Ledger")).toContain("#i10")
   })
+
+  const answered = (ref: number, answer: object) => ({ ...item(ref, "Job"), answer }) as InboxItem
+  const next = {
+    from: "dispatcher",
+    kind: "update",
+    preview: { outcome: "finding", text: "```progress\nYard reads | 40 | x | 1:00 pm\n```" },
+    title: "Other",
+  }
+
+  test("is null when the dispatcher's only progress card is in Done, so a new card under another title posts", () => {
+    const done = inflightOf([answered(5, { dismissedAt: "2026-11-18T10:00:00.000Z" })], "Ledger")
+    expect(done).toBeNull()
+    expect(progressCardRefusal(next, done, "Ledger")).toBeNull()
+  })
+
+  test("is null on a card the owner dismissed, and names an open card behind a Done one", () => {
+    const at = "2026-11-18T10:00:00.000Z"
+    expect(inflightOf([answered(5, { dismissed: true, dismissedAt: at })], "Ledger")).toBeNull()
+    const open = inflightOf([answered(6, { dismissedAt: at }), item(5, "Job")], "Ledger")
+    expect(open).toEqual({ ref: 5, title: "Job" })
+    expect(progressCardRefusal(next, open, "Ledger")).toContain("#i5")
+  })
 })

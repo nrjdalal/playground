@@ -5,6 +5,7 @@ process.env.BETTER_AUTH_SECRET ||= "onboard-test-secret-not-for-use-anywhere"
 const { onboardRoutes } = await import("../../../../../api/hono/src/routers/onboard")
 const { env } = await import("../../../../../packages/env/dist/api-hono.mjs")
 type Deps = import("../../../../../api/hono/src/routers/onboard").OnboardDeps
+const { org } = await import("../../../../../api/hono/src/lib/org")
 
 // Validated, the setting is a list; with validation skipped, as in CI, it is the raw comma-separated string.
 const origins: unknown = env.HONO_TRUSTED_ORIGINS
@@ -36,7 +37,12 @@ const world = (owners: string[], enabled = true, done = false) => {
     owners: async () => owners,
     signIn: async (_c, id) => void signedIn.push(id),
   }
-  return { app: onboardRoutes(deps), created, marks, signedIn }
+  const started: string[] = []
+  deps.fixes = {
+    read: (id: string) => ({ device: null, id, lines: [], reason: null, state: "running" }),
+    start: (id: string) => (started.push(id), true),
+  } as unknown as Deps["fixes"]
+  return { app: onboardRoutes(deps), created, marks, signedIn, started }
 }
 
 type App = ReturnType<typeof onboardRoutes>
@@ -145,6 +151,35 @@ describe("the writes' guards", () => {
       ]
       for (const res of refused) expect(res.status).toBe(403)
       expect([created, signedIn]).toEqual([[], []])
+    }
+  })
+
+  test("with a tunnel set and no owner, starts no fix, even from a local Host", async () => {
+    const { app, started } = world([])
+    org.tunnel.host = "spark.playground.localhost"
+    try {
+      const res = await post(app, "/fix/proxy")
+      expect(res.status).toBe(403)
+      expect((await res.json()).error.message).toBe(
+        "Finish first run with no tunnel set, then set the tunnel",
+      )
+      expect(started).toEqual([])
+    } finally {
+      org.tunnel.host = undefined
+    }
+    expect((await post(app, "/fix/proxy")).status).toBe(202)
+    expect(started).toEqual(["proxy"])
+  })
+
+  test("with a tunnel set and an owner, the fix asks for the owner's session rather than refusing, as Settings' fixes need", async () => {
+    const { app, started } = world(["owner-1"])
+    org.tunnel.host = "spark.playground.localhost"
+    try {
+      const res = await post(app, "/fix/proxy")
+      expect(res.status).toBe(401)
+      expect(started).toEqual([])
+    } finally {
+      org.tunnel.host = undefined
     }
   })
 

@@ -10,8 +10,14 @@ describe("orgOf", () => {
       local: { models: [], url: "http://127.0.0.1:18000" },
       owner: { name: "Owner" },
       sessions: { names: undefined, products: undefined },
+      tunnel: { api: 14000, host: undefined, target: "mac", web: 13000 },
       work: { label: "Work", org: undefined },
     })
+  })
+
+  test("refuses a tunnel target that reads as a flag and a port out of range", () => {
+    expect(() => orgOf({ PLAYGROUND_TUNNEL_TARGET: "-oProxyCommand=x" })).toThrow()
+    expect(() => orgOf({ PLAYGROUND_TUNNEL_WEB_PORT: "80" })).toThrow()
   })
 
   test("a full config reads every key", () => {
@@ -19,12 +25,15 @@ describe("orgOf", () => {
       orgOf({
         PLAYGROUND_LEDGER_TITLE: "Ledger",
         PLAYGROUND_LOCAL_MODEL_URL: "http://127.0.0.1:18001",
-        PLAYGROUND_LOCAL_MODELS: "M=ornith-1.5-122b-nvfp4",
+        PLAYGROUND_LOCAL_MODELS: "M=qwen4-35b-a3b-nvfp4-redhat",
         PLAYGROUND_ORG_NAMES: "zephyrco|zephyr-labs",
         PLAYGROUND_ORG_PRODUCTS: "^grade the quokka tickets",
         PLAYGROUND_OWNER_NAME: "Merritt",
         PLAYGROUND_PEER_KEY: "/home/you/.ssh/cluster",
         PLAYGROUND_PEERS: "machine-b=you@10.0.0.2",
+        PLAYGROUND_TUNNEL_API_PORT: "14001",
+        PLAYGROUND_TUNNEL_TARGET: "you@machine-c",
+        PLAYGROUND_TUNNEL_WEB_PORT: "13001",
         WORK_GITHUB_ORG: "example",
         WORK_LABEL: "Day job",
       }),
@@ -35,11 +44,12 @@ describe("orgOf", () => {
       },
       ledger: { title: "Ledger" },
       local: {
-        models: [{ id: "ornith-1.5-122b-nvfp4", label: "M" }],
+        models: [{ id: "qwen4-35b-a3b-nvfp4-redhat", label: "M" }],
         url: "http://127.0.0.1:18001",
       },
       owner: { name: "Merritt" },
       sessions: { names: "zephyrco|zephyr-labs", products: "^grade the quokka tickets" },
+      tunnel: { api: 14001, host: undefined, target: "you@machine-c", web: 13001 },
       work: { label: "Day job", org: "example" },
     })
   })
@@ -94,11 +104,11 @@ describe("orgOf", () => {
 
   test("local models are a comma list of label=model-id, each read in its order", () => {
     expect(
-      orgOf({ PLAYGROUND_LOCAL_MODELS: "M=ornith-1.5-122b-nvfp4, K=ornith-1.5-35b-a3b-nvfp4" })
+      orgOf({ PLAYGROUND_LOCAL_MODELS: "M=qwen4-35b-a3b-nvfp4-redhat, K=qwen4-35b-a3b-nvfp4" })
         .local.models,
     ).toEqual([
-      { id: "ornith-1.5-122b-nvfp4", label: "M" },
-      { id: "ornith-1.5-35b-a3b-nvfp4", label: "K" },
+      { id: "qwen4-35b-a3b-nvfp4-redhat", label: "M" },
+      { id: "qwen4-35b-a3b-nvfp4", label: "K" },
     ])
   })
 
@@ -106,8 +116,8 @@ describe("orgOf", () => {
     for (const env of [
       { PLAYGROUND_LOCAL_MODELS: "M=-x" },
       { PLAYGROUND_LOCAL_MODELS: "M=a b" },
-      { PLAYGROUND_LOCAL_MODELS: "ornith" },
-      { PLAYGROUND_LOCAL_MODELS: "-M=ornith" },
+      { PLAYGROUND_LOCAL_MODELS: "qwen4" },
+      { PLAYGROUND_LOCAL_MODELS: "-M=qwen4" },
       { PLAYGROUND_LOCAL_MODEL_URL: "file:///etc/passwd" },
     ])
       expect(() => orgOf(env)).toThrow()
@@ -128,5 +138,18 @@ describe("orgOf", () => {
 
   test("a work org that is not a GitHub login is refused, so it adds nothing to the search", () => {
     expect(() => orgOf({ WORK_GITHUB_ORG: "example is:closed" })).toThrow()
+  })
+
+  test("the tunnel names no host by default and its far machine mac, and refuses values that could become a flag or an origin", () => {
+    expect(orgOf({}).tunnel).toEqual({ api: 14000, host: undefined, target: "mac", web: 13000 })
+    expect(orgOf({ PLAYGROUND_TUNNEL_HOST: "spark.playground.localhost" }).tunnel.host).toBe(
+      "spark.playground.localhost",
+    )
+    for (const env of [
+      { PLAYGROUND_TUNNEL_HOST: "https://spark.playground.localhost" },
+      { PLAYGROUND_TUNNEL_HOST: "a,b" },
+      { PLAYGROUND_TUNNEL_TARGET: "-oProxyCommand=x" },
+    ])
+      expect(() => orgOf(env)).toThrow()
   })
 })

@@ -3,6 +3,7 @@ import { describe, expect, test } from "bun:test"
 import {
   checkGate,
   type GateReading,
+  readSample,
   type Sample,
   throwOutReason,
   waitForGate,
@@ -144,5 +145,17 @@ describe("throwOutReason", () => {
   test("with L_bench unset, the load rule is skipped", () => {
     const samples = quiet(20, { load1: 9 })
     expect(throwOutReason({ ...clean, samples }, { ...RULE, loadBench: null })).toBeNull()
+  })
+})
+
+describe("readSample", () => {
+  test("a throttle field that reads [N/A] counts as every bit set, so the run is thrown out", async () => {
+    const sample = await readSample({
+      metrics: async () => "vllm:num_requests_running 0\nvllm:num_requests_waiting 0\n",
+      read: async (path) =>
+        path === "/proc/loadavg" ? "0.2 0.3 0.3 1/100 1" : "MemAvailable: 60000000 kB\n",
+      run: async () => ({ code: 0, out: "2500, 60, [N/A]\n" }),
+    })
+    expect(sample.throttle).toBe(0xffff)
   })
 })

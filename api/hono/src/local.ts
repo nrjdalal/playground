@@ -47,6 +47,7 @@ import {
   sessionsRouter,
   settingsRouter,
   templatesRouter,
+  tunnelRouter,
   v1Router,
   waitlistRouter,
 } from "@/routers"
@@ -199,6 +200,7 @@ socket.addEventListener("message", (event) => {
   .route("/v1/sessions/templates", templatesRouter)
   .route("/v1/sessions", sessionsRouter)
   .route("/v1/settings", settingsRouter)
+  .route("/v1/tunnel", tunnelRouter)
   .route("/v1/yard", localYardRouter)
   .route("/v1", v1Router)
   .route("/waitlist", waitlistRouter)
@@ -261,6 +263,7 @@ export type { PlanOrder } from "@/lib/apps/plan-order"
 export type { AccountRow } from "@/lib/store/accounts"
 export type { BundledRow, ExtensionRow } from "@/lib/store/extensions"
 export type { Preview, PreviewKind } from "@/lib/apps/previews"
+export type { Chat, ChatLine } from "@/lib/apps/whatsapp"
 export type * from "@/plugins/registry"
 export type { BatchAnswer, BatchOutcome, BatchRefusalCode } from "@/lib/batch"
 export type { AttachmentKind, EntryAttachment } from "@/lib/dashboard/attachments"

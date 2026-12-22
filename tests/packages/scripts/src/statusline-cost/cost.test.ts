@@ -17,6 +17,7 @@ import {
   localMidnight,
   update,
 } from "../../../../../packages/scripts/src/statusline-cost/cost"
+import { usd } from "../../../../../packages/scripts/src/statusline-cost/prices"
 
 const cli = join(
   import.meta.dir,
@@ -82,6 +83,13 @@ const run = (root: string, s = emptyState(), now = NOW, zone = UTC) => {
 const M = 1_000_000
 
 describe("the status line's retail $", () => {
+  test("prices Opus 5.6 as Opus 5.5", () => {
+    const none = { cacheRead: 0, input: 0, output: 0, write1h: 0, write5m: 0 }
+    expect(usd("claude-opus-5-6", { ...none, input: 1e6 }, false)).toBe(4)
+    expect(usd("claude-opus-5-6", { ...none, output: 1e6 }, false)).toBe(20)
+    expect(usd("claude-opus-5-6", { ...none, cacheRead: 1e6 }, false)).toBeCloseTo(0.2)
+  })
+
   test("a message in two files counts once, by its id and request id", () => {
     const root = projects()
     const one = line({ at: "2026-11-05T10:00:00Z", id: "msg_a", output: M })

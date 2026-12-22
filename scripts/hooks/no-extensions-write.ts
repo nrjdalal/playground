@@ -105,7 +105,12 @@ const shown = (word: Word): string =>
 const WHY_ROOT =
   "every guard reads its list and policy.json from there, so a session's write would change what a guard allows."
 
-const ROUTE = `${WHY_ROOT} A guard's list or setting changes only by the owner typing the playground command as a ! command in the dispatcher's terminal window, which runs without hooks: tell your lead, and the dispatcher hands the owner the command. A session writes nothing there by hand.`
+const ROUTE = `${WHY_ROOT} A guard's setting changes through playground settings set or reset <key> --propose, where ops-wa asks the owner on WhatsApp and writes on their yes. A key ops-wa refuses to propose, a masked one included, goes to the owner as an Inbox guard decision (playground ask new), whose Approve sets or resets it. A guard's list changes only by the owner typing the playground command as a ! command in the dispatcher's terminal window, which runs without hooks: tell your lead, and the dispatcher hands the owner the command. A session writes nothing there by hand.`
+
+// The ext verbs ops-wa runs on the owner's yes to playground owner-run (packages/scripts/src/ops-wa/owner-run.ts), so a refusal of one names that ask as its route
+const OWNER_RUNS = new Set(["init", "sync"])
+const OWNER_RUN = "a step ops-wa runs once the owner says yes"
+const OWNER_RUN_ROUTE = `${WHY_ROOT} Ask for it with playground owner-run ext-init or ext-sync, and --on <peer> for another machine: ops-wa asks the owner on WhatsApp, runs it on their yes and tells them the result. A session runs neither itself and hands the owner no command to type.`
 
 // The guard keys Privacy on the Dashboard's Settings page saves at your login's scope, so a write there names that page as its route.
 const PRIVACY_KEYS = new Set(["factory.archiveRepo", "owner.names"])
@@ -124,7 +129,7 @@ const LINE_ROUTE =
   "a line that writes a hook file has every text on it read as the hook's, since text can reach a hook by many paths. Run the hook's write as a call of its own, apart from the command that holds that text."
 
 const refuse = (what: string) =>
-  `no-extensions-write hook refuses ${what}: ${what.endsWith(PRIVACY) ? PRIVACY_ROUTE : what.endsWith(HOOK_TEXT) ? HOOK_ROUTE : what.endsWith(LINE_TEXT) ? LINE_ROUTE : ROUTE}`
+  `no-extensions-write hook refuses ${what}: ${what.endsWith(PRIVACY) ? PRIVACY_ROUTE : what.endsWith(OWNER_RUN) ? OWNER_RUN_ROUTE : what.endsWith(HOOK_TEXT) ? HOOK_ROUTE : what.endsWith(LINE_TEXT) ? LINE_ROUTE : ROUTE}`
 
 // A refusal that likely names no write (`unwritten`), which the reader most often reaches by reading text as a path, so it routes to the lead as a likely false positive
 const refuseUnwritten = (what: string) =>
@@ -905,7 +910,7 @@ function writeTargets(name: string, args: Word[], gnu: boolean, posix = false): 
   return [...new Set([...targets, ...maybe, ...logs, ...moved])]
 }
 
-// The settings keys a guard reads to allow or deny a call, A to Z: the hooks' (no-chat-question, no-glm-heavy-path, no-headless-login, no-outside-pr-code, no-playground-leak, no-public-leak, no-raw-vercel, and role.ts, which places a session in the factory), spawn.sh's code root, ext.repos, which names the repository each scope syncs from, yard.logReaders, the bots this Mac answers a read of the dispatcher's log for, wa.alert, whose Approve stands in for that number's first WhatsApp message (ADR 0028), and wa.device and wa.owner, which choose the number ops-wa links as and the one it takes orders from; every jobs.<name> is refused beside them (JOB_PREFIX).
+// The settings keys a guard reads to allow or deny a call, A to Z: the hooks' (no-chat-question, no-glm-heavy-path, no-headless-login, no-outside-pr-code, no-playground-leak, no-public-leak, no-raw-vercel, and role.ts, which places a session in the factory), spawn.sh's code root, ext.repos, which names the repository each scope syncs from, github.reviewerRepos and github.reviewers, which decide whose verdict passes the merge gate, yard.logReaders, the bots this Mac answers a read of the dispatcher's log for, wa.alert, whose Approve stands in for that number's first WhatsApp message (ADR 0028), and wa.device and wa.owner, which choose the number ops-wa links as and the one it takes orders from; every jobs.<name> is refused beside them (JOB_PREFIX).
 export const GUARD_KEYS = new Set([
   "ext.links",
   "ext.order",
@@ -914,6 +919,8 @@ export const GUARD_KEYS = new Set([
   "factory.deployDomains",
   "factory.publicRepo",
   "github.pollMinutes",
+  "github.reviewerRepos",
+  "github.reviewers",
   "glm.readOnlyLoad5",
   "live.branch",
   "owner.names",
@@ -2574,8 +2581,11 @@ function cliWrite(words: Word[], tuning: Tuning): string | undefined {
     options[0] === "--from-owner-msg" &&
     !!ownerId &&
     positional.length === 2
-  // --propose as the call's one option, beside the key and value alone: ops-wa asks the owner and writes on his yes, and a CLI from before the flag stops at it needing a value (ADR 0041)
-  const proposal = options.length === 1 && options[0] === "--propose" && positional.length === 2
+  // --propose as the call's one option, beside a set's key and value or a reset's key alone: ops-wa asks the owner and writes on his yes, and a CLI from before the flag stops at it needing a value, or for a reset at its missing --reason (ADR 0041, ADR 0049)
+  const proposal =
+    options.length === 1 &&
+    options[0] === "--propose" &&
+    positional.length === (verb === "set" ? 2 : 1)
   if (command === "settings") {
     if (verb === "import-jobs")
       return dry
@@ -2586,7 +2596,7 @@ function cliWrite(words: Word[], tuning: Tuning): string | undefined {
     if (unread || key === undefined) return `playground settings ${verb} with a word it cannot read`
     // the CLI only asks ops-wa, which proves the owner's own WhatsApp message and writes it itself (ADR 0035)
     if (verb === "set" && ownerMsg) return
-    if (verb === "set" && proposal) return
+    if (proposal) return
     const job = key.startsWith(JOB_PREFIX)
     if (!GUARD_KEYS.has(key) && !job) return
     const value = positional[1]
@@ -2604,7 +2614,7 @@ function cliWrite(words: Word[], tuning: Tuning): string | undefined {
       ? "playground ext put of a list, or with a word it cannot read, which may render into a guard's list"
       : undefined
   if (EXT_WRITES.has(verb) && !(dry && EXT_DRY.has(verb)))
-    return `playground ext ${verb}, which changes what the guards' lists and policy.json render from`
+    return `playground ext ${verb}, which changes what the guards' lists and policy.json render from${OWNER_RUNS.has(verb) ? `, ${OWNER_RUN}` : ""}`
 }
 
 // The texts a word may name a path by: the word, the value after an =, and the rest after a one-letter option (-o<path>, -C<dir>).

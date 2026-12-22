@@ -1,6 +1,10 @@
 import { expect, test } from "bun:test"
 
-import { codeOf, rowOf } from "../../../../../../extensions/core/skills/pr-board/scripts/fetch"
+import {
+  codeOf,
+  generatedOf,
+  rowOf,
+} from "../../../../../../extensions/core/skills/pr-board/scripts/fetch"
 
 const node = (over: Record<string, any> = {}): Record<string, any> => ({
   baseRefName: "canary",
@@ -50,6 +54,75 @@ test("codeOf counts code lines alone, leaving out tests and docs", () => {
       { lines: 5, path: "src/e.tsx" },
     ]),
   ).toBe(15)
+})
+
+test("codeOf leaves out lockfiles and generated files, a .gitattributes linguist-generated pattern included", () => {
+  expect(
+    codeOf(
+      [
+        { lines: 10, path: "src/a.ts" },
+        { lines: 100, path: "bun.lock" },
+        { lines: 100, path: "web/yarn.lock" },
+        { lines: 100, path: "package-lock.json" },
+        { lines: 100, path: "pkg/pnpm-lock.yaml" },
+        { lines: 817, path: "web/public/r/registry.json" },
+        { lines: 100, path: "src/__snapshots__/a.test.ts.snap" },
+        { lines: 100, path: "src/gen/api.ts" },
+        { lines: 100, path: "deep/dir/schema.generated.ts" },
+        { lines: 5, path: "src/e.tsx" },
+      ],
+      [
+        { generated: true, pattern: "src/gen/**" },
+        { generated: true, pattern: "*.generated.ts" },
+      ],
+    ),
+  ).toBe(15)
+})
+
+// git's last matching line wins, so a later -, ! or =false line unmarks a file an earlier line marked (git check-attr)
+test("generatedOf and codeOf let the last .gitattributes line that matches a file decide it", () => {
+  const generated = generatedOf(
+    [
+      "# generated code",
+      "api/** linguist-generated",
+      "api/keep.ts -linguist-generated",
+      "api/also.ts !linguist-generated",
+      "api/false.ts linguist-generated=false",
+      "*.lock -diff",
+    ].join("\n"),
+  )
+  expect(generated).toEqual([
+    { generated: true, pattern: "api/**" },
+    { generated: false, pattern: "api/keep.ts" },
+    { generated: false, pattern: "api/also.ts" },
+    { generated: false, pattern: "api/false.ts" },
+  ])
+  expect(
+    codeOf(
+      [
+        { lines: 100, path: "api/gen.ts" },
+        { lines: 1, path: "api/keep.ts" },
+        { lines: 2, path: "api/also.ts" },
+        { lines: 4, path: "api/false.ts" },
+      ],
+      generated,
+    ),
+  ).toBe(7)
+})
+
+test("rowOf counts no file the repo's .gitattributes marks linguist-generated", () => {
+  const gitattributes = {
+    text: "*.lock -diff\napi/openapi.json linguist-generated=true\nsrc/b.ts -linguist-generated\n",
+  }
+  const files = {
+    nodes: [
+      { additions: 4, deletions: 1, path: "src/a.ts" },
+      { additions: 500, deletions: 0, path: "api/openapi.json" },
+      { additions: 2, deletions: 0, path: "src/b.ts" },
+    ],
+  }
+  const row = rowOf(node({ files, repository: { gitattributes, nameWithOwner: "acme/app" } }), "me")
+  expect(row.code).toBe(7)
 })
 
 const withComments = (...nodes: ReturnType<typeof comment>[]) => node({ comments: { nodes } })
@@ -138,32 +211,46 @@ test("rowOf takes a web diff's tester word at the head: a PASS passes, a FAIL ho
   expect(at("FAIL")).toMatchObject({ last: "tester FAIL", tested: false })
 })
 
-test("rowOf reads CodeRabbit's newest status text at the head, or null with none", () => {
-  const commit = (status: unknown) => ({
-    commits: {
-      nodes: [
-        {
-          commit: {
-            committedDate: "2026-12-11T10:00:00Z",
-            messageHeadline: "fix: a thing",
-            oid: "abc1234",
-            status,
-            statusCheckRollup: { state: "SUCCESS" },
-          },
-        },
-      ],
-    },
-  })
-  const skipped = { context: { description: "Review skipped", state: "SUCCESS" } }
-  expect(rowOf(node(commit(skipped)), "me").rabbit).toBe("Review skipped")
-  expect(rowOf(node(commit({ context: null })), "me").rabbit).toBeNull()
-  expect(rowOf(node(commit(null)), "me").rabbit).toBeNull()
-})
-
 test("fetch reads no prBoard.hide, so a hidden repo's PRs still land in board.json", async () => {
   const fetch = new URL(
     "../../../../../../extensions/core/skills/pr-board/scripts/fetch.ts",
     import.meta.url,
   )
   expect(await Bun.file(fetch).text()).not.toContain("prBoard.hide")
+})
+
+test("rowOf counts a listed reviewer login's verdict beside the gh account's, and no other's", () => {
+  const scored = withComments({
+    ...comment("## ReviewBot · round 1: 5/5 at abc1234"),
+    author: { login: "acme-checker" },
+  })
+  expect(rowOf(scored, "me").scored).toBe(false)
+  expect(rowOf(scored, "me", undefined, ["someone"]).scored).toBe(false)
+  expect(rowOf(scored, "me", undefined, ["acme-checker"]).scored).toBe(true)
+})
+
+test("rowOf names each check that is not green, a check run and a commit status alike", () => {
+  const nodes = [
+    { conclusion: "SUCCESS", name: "lint", status: "COMPLETED" },
+    { conclusion: "SKIPPED", name: "deploy", status: "COMPLETED" },
+    { conclusion: null, name: "test", status: "IN_PROGRESS" },
+    { context: "CodeRabbit", state: "PENDING" },
+    { context: "preview", state: "SUCCESS" },
+  ]
+  const { commit } = node().commits.nodes[0]
+  const statusCheckRollup = { contexts: { nodes }, state: "PENDING" }
+  const commits = { nodes: [{ commit: { ...commit, statusCheckRollup } }] }
+  expect(rowOf(node({ commits }), "me").red).toEqual(["test", "CodeRabbit"])
+})
+
+test("rowOf reads a draft's gates as any PR's, which a manual repo's draft is ready on", () => {
+  const row = rowOf(
+    node({
+      comments: { nodes: [comment("## ReviewBot · round 2: 5/5 at abc1234")] },
+      isDraft: true,
+      reviewThreads: { nodes: [{ isResolved: true }] },
+    }),
+    "me",
+  )
+  expect(row).toMatchObject({ draft: true, scored: true, tested: true, threads: 0 })
 })
