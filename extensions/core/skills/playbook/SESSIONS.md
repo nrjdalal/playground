@@ -79,7 +79,8 @@ Sessions run in bypass-permissions mode, yet some commands still prompt (`rm`, a
    each linked worktree of the clone first, since `--worktree` refuses a clone whose `git worktree list` still names one;
    under the data folder (`~/.playground`, or an absolute `PLAYGROUND_DATA_DIR`) only the caller's own `scratch/<name>/` and `scratchpad/<name>/`, its own loose file in `scratch/` (below),
    its own settings files, each a regular file named as safe-delete's `SESSION_SETTINGS` lists spawn.sh's per-session builds (`factory-settings-400k-memory-<name>.json` and the closed sandbox's `factory-settings-sandbox-closed-400k-<name>.json`, under any backend, `manager-` or sandbox tag and window),
-   a note directly in its own memory folder but `MEMORY.md` (a regular file), an ended session's whole `scratchpad/<folder>/` or `scratch/<folder>/` and a retired data folder whole (safe-delete's `RETIRED` list, `ci` today) clear,
+   a note directly in its own memory folder but `MEMORY.md` (a regular file), an ended session's whole `scratchpad/<folder>/` or `scratch/<folder>/`, a retired data folder whole (safe-delete's `RETIRED` list, `ci` today)
+   and, for the Ops lead's session alone, a one-off folder in `ops/` whole (safe-delete's `OPS_FOLDERS` list, `searxng` today) clear,
    through a plain `playground rm <path>`, and every other path there stays refused;
    the ended folder, a retired data folder, a folder inside the caller's own `scratchpad/<name>/` (a ship rehearsal's two clones) and the caller's own temp folder (`/tmp/playground-<name>.*`) or a path inside it skip the 5,000-file tripwire and keep the 2 GB cap.
    A guarded org's clone goes where `scripts/briefs/new-reviewer.md` puts it, in the org's folder (code-review-loop says why).
@@ -360,7 +361,7 @@ A finished worker, reviewer or tester ends automatically (`scripts/ops/optimizer
   and a note directly in its own memory folder but `MEMORY.md` (a regular file) are the places `playground rm` clears there for that session alone, and every other path there stays refused,
   another live session's scratch included,
   but the ended session's `scratchpad/<folder>/` or `scratch/<folder>/` below.
-  `playground rm` takes 3 removals a session a minute and refuses a 4th ("refused a 4th removal"), so a cleanup by hand removes one path a call, each with `--wait`, which sleeps until the next one is allowed.
+  `playground rm` takes 3 removals a session a minute and refuses a 4th ("refused a 4th removal"), so a cleanup by hand removes one path a call, each with `--wait`, which sleeps until the next one is allowed (a reviewer in read mode gives no flag, and at most 3 removals a minute).
   A `scratchpad/<folder>/` or `scratch/<folder>/` whose session has ended, a real folder no live roster row names as itself or as `<folder>-<role>`, clears whole through `playground rm <path>`, so Ops clears it on its lead's word as it does a worktree.
   A session saves every download inside one of its own folders, `~/.playground/scratch/<name>/` or `scratchpad/<name>/` beside it; a loose regular file directly in `scratch/` named `<name>-*` or `<name>.*` is also its own, which `playground rm` clears, and every other loose entry there it refuses.
   A `scratch/` folder or loose `<id>-*` file, or a `scratchpad/` folder, left once its session is gone, with no live session, no roster row naming it that has not ended and no ended row naming it closed under 7 days ago, the nightly clean moves to the trash whole, past the 5,000-file tripwire ([LIFECYCLE.md](LIFECYCLE.md)).
