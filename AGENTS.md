@@ -97,89 +97,59 @@ Before you run a ZeroStarter sync, read [scripts/README.md](./scripts/README.md#
 
 ## Playground
 
-This repo is also Playground, whose own skills live in `extensions/core/skills/`.
+This repo is also Playground, whose own skills live in `extensions/core/skills/` (`skills/playground/` is an index alone); ZeroStarter's rules above govern it too, and this section adds its own.
 The repo is public: write every file in it by the Commits section's people rule, naming no person, handle or internal repo, as `no-public-leak` (below) holds its pull requests, issues and comments to.
-ZeroStarter's rules above govern Playground too; this section adds its own.
 
-- Skills live under `skills/` too: `zerostarter/` the starter's, which `.agents/skills` links to, and `playground/` an index alone.
-- Every promoted skill (one of Playground's own) has an entry in the top-level `README.md` and in `extensions/core/README.md`, plus a docs page at `docs/playground/<name>.md`, re-synced on every add, rename or change; read [extensions/core/README.md](./extensions/core/README.md)'s head before you add or change a skill.
-- Invocation rules are in [.agents/invocation.md](./.agents/invocation.md).
-  A decision with a lasting reason gets an ADR in `.agents/adr/NNNN-title.md`.
-  A change to a contract or content takes the next version beside the old one, the latest is used and a pin is explicit ([ADR 0015](./.agents/adr/0015-versions-the-old-one-stays-the-latest-is-used.md)).
-  Shared vocabulary is in [GLOSSARY.md](./GLOSSARY.md).
-- ALWAYS: Call the Skill tool with "writing-for-agents" before you write or edit any agent-facing doc, and follow it (playbook's **writing** rule, which puts it at the core of every agent-facing doc):
-  a `SKILL.md` and its sibling files, `AGENTS.md` and `CLAUDE.md`, an `.agents/dashboard` rule, `scripts/README.md` and `scripts/hooks/README.md`, a docs page, a handoff and a brief.
-  That means a lean document, reference disclosed into sibling files, a completion criterion on every step, positive phrasing, and leading words.
-  A PR body is written for the owner, in the pr skill's template ([.agents/shipping.md](./.agents/shipping.md)), so it is outside this rule.
-- ALWAYS: Land everything you learn in this repo, as a PR or a line to your lead (playbook's **memory** rule), so every session works better from what one learned.
-  Claude Code's auto-memory stays off in both shared settings files, which `tests/scripts/factory-settings.test.ts` holds, and spawn.sh turns it on for the trial's sessions in the data folder's `memory/<role>/` ([ADR 0022](./.agents/adr/0022-auto-memory-runs-as-a-reviewed-trial.md)).
+- Read [extensions/core/README.md](./extensions/core/README.md)'s head before you add, rename or change a skill, since its README entries and docs page re-sync in the same change, and [.agents/skill-trial.md](./.agents/skill-trial.md) before you try one headless before it merges.
+- Invocation rules are in [.agents/invocation.md](./.agents/invocation.md), shared vocabulary is in [GLOSSARY.md](./GLOSSARY.md), and a decision with a lasting reason gets an ADR in `.agents/adr/NNNN-title.md`.
+- A change to a contract or content takes the next version beside the old one, the latest is used and a pin is explicit ([ADR 0015](./.agents/adr/0015-versions-the-old-one-stays-the-latest-is-used.md)).
+- ALWAYS: Call the Skill tool with "writing-for-agents" before you write or edit any agent-facing doc, a docs page, a handoff and a brief included, and follow it ([the writing rule](./extensions/core/rules/writing.md) lists them all).
+- ALWAYS: Land everything you learn in this repo, as a PR or a line to your lead, so every session works better from what one learned ([the memory rule](./extensions/core/rules/memory.md), Claude Code's auto-memory included).
 - ALWAYS: Track Playground's work as GitHub issues on the repo `factory.repo` names, so every item carries a number: an item's ID is `PG-<issue number>`, its branch `PG-<n>-<slug>`, its PR scope `(PG-<n>)`, and the issue stays open until the PR that says `Closes #<n>` merges.
   The repo tracks the factory's own work alone, since an org's work goes in that org's extension repo and a person's in their login extension ([ADR 0016](./.agents/adr/0016-playground-is-generic-with-a-small-core.md)).
-  The key is written uppercase, and branch and title readers take either case; macOS ignores case, so a new branch never reuses an old one's number and slug in the other case.
-  Research and findings go in issues too, labelled `research`, with no customer data, production numbers or secrets.
-  For Playground this replaces the Working notes' "closed once captured": an issue stays open while its work is live, and its `doc plan-<slug>` item still holds the plan.
-  A close someone makes by hand as completed cites the evidence for each Done when item in its comment, since a read that agrees is a claim and the citation is the evidence: the file:line or the test, or each ask in the body when the issue lists no Done when.
-  GitHub's own close on the `Closes #<n>` merge needs no comment, since the PR's review has already checked each item.
-- ALWAYS: Keep app copy generic, so anyone can run the app: the app speaks to the signed-in owner as you and names no person, and an org-specific value (a GitHub org, a Linear team, a Slack channel, the dispatcher's name, a path) comes from config with a sensible default.
-  The skills stay the owner's own.
-- A new worktree takes a full `bun install` through run-slot, 2 to 4 s on the warm cache, and clones a sibling's `node_modules` only on a cold cache ([scripts/README.md](./scripts/README.md#a-worktrees-node_modules)).
-  Remove worktrees one at a time, and keep one review worktree across a PR's rounds.
+  Read [.agents/issues.md](./.agents/issues.md) before you file one, research included, name its branch or close it by hand, which cites the evidence for each Done when item; no issue holds customer data, production numbers or secrets.
+- ALWAYS: Keep app copy generic, so anyone can run the app: the app speaks to the signed-in owner as you and names no person, and an org-specific value (a GitHub org, a Linear team, a Slack channel, the dispatcher's name, a path) comes from config with a sensible default, while the skills stay the owner's own.
+- A new worktree takes a full `bun install` through run-slot, worktrees are removed one at a time, and one review worktree is kept across a PR's rounds ([scripts/README.md](./scripts/README.md#a-worktrees-node_modules), the cold-cache clone included).
 - Every worktree of a checkout shares one `git stash` list, so a pop can take another worker's entry: set work aside with a commit, and take a before-shot from a separate worktree on `origin/canary`.
 - Commit before a red-first swap, a chain stopping if it fails (`git commit ... || exit 1`), and restore with `git checkout HEAD -- <file>` ([.agents/testing.md](./.agents/testing.md#traps)); squash by the `gh-commit` skill's Notes.
 - When the owner asks to see a draft, a tree or a restructure, show it in chat and change no file until told to apply it.
 - Run inscope as `npx -y inscope@0.18.0 <command>`; it is not on `PATH`.
 - Format with `bun run format` (oxfmt, `.oxfmtrc.jsonc`), not prettier, whose semicolons and 80-column wraps survive an oxfmt pass.
-- `scripts/link-skills.sh` installs the home skill set and links the factory's settings, its brief templates, the `playground` command and the ops scripts into the main checkout, so a pull there updates them.
-  Re-run it after adding, renaming or removing a skill ([scripts/README.md](./scripts/README.md#link-skillssh-and-rerere)).
-- The main checkout stays clean, since every installed skill follows it; each worktree keeps its own turbo cache ([scripts/README.md](./scripts/README.md#shared-git-hooks-and-the-turbo-cache)).
-- A worktree commits, pushes or merges once it has run its own `bun install`, since each shared git hook runs the committing worktree's own lefthook; one that stops on `error: Script not found "node_modules/.bin/lefthook"` needs it ([scripts/README.md](./scripts/README.md#shared-git-hooks-and-the-turbo-cache)).
-- Pre-push runs `bun run test:skills`, CI's `auto-test.yml` steps, when a push changes a file on its glob; run it yourself before pushing a command that starts a database or stops a process ([scripts/README.md](./scripts/README.md#bun-run-testskills)).
+- Re-run `scripts/link-skills.sh`, which installs the home skill set and links the factory's files into the main checkout, after adding, renaming or removing a skill ([scripts/README.md](./scripts/README.md#link-skillssh-and-rerere)).
+- The main checkout stays clean, since every installed skill follows it, and a worktree runs its own `bun install` before it commits, pushes or merges: a git hook that stops on `error: Script not found "node_modules/.bin/lefthook"` needs it ([scripts/README.md](./scripts/README.md#shared-git-hooks-and-the-turbo-cache)).
+- Run `bun run test:skills` yourself before pushing a command that starts a database or stops a process, since pre-push runs it only when a push changes a file on its glob ([scripts/README.md](./scripts/README.md#bun-run-testskills)).
 - The em-dash rule above has one exception: an output format the user specified, such as linear's table, where `—` marks an empty cell.
-  `scripts/check-em-dashes.sh` skips inline code and table cells that hold only an em-dash.
-- ALWAYS: In every comment and review body on a repo whose owner `release-owners.json` lists, write "ship" or "publish step" where "release" (any case) would go, and "latest version" for a package's newest version, since an owner comment holding the word publishes to npm; `no-release-comment` refuses such a comment ([scripts/hooks/README.md](./scripts/hooks/README.md)).
-- ALWAYS: File a new Linear ticket only after the owner's yes, posted as one Inbox `ticket` decision, and keep Playground's own work out of Linear (playbook's **tickets** rule); `no-linear-ticket` refuses a factory session's ticket create whose title no approval names ([scripts/hooks/README.md](./scripts/hooks/README.md)).
-- ALWAYS: Keep Playground out of every ticket, PR, commit, branch, comment, chat message or DM of an org it works for, and every file in an org's repo (playbook's **classified** rule); `no-playground-leak` refuses an org write that holds a Playground term, and a post in the factory's channel without its signature ([scripts/hooks/README.md](./scripts/hooks/README.md)).
-- ALWAYS: Send every link in a Slack post as a link chip in its full shape; `no-bare-slack-link` refuses a factory session's post holding a URL no chip carries, and its reason gives the chip ([scripts/hooks/README.md](./scripts/hooks/README.md)).
-- ALWAYS: Feed a row of `tests/scripts/hooks/fixtures/refused-forms/` to a guard only as `check()` input, whatever HOME or folder is set, since each row is a command that does what it says and can name a path outside HOME; `tests/scripts/hooks/fixtures-are-data.test.ts` holds the fixture's importers to it.
-- A factory session starts another only through `scripts/spawn.sh`, whose capacity gate, backends, models, runtimes, resume and restore are in [scripts/README.md](./scripts/README.md#spawnsh): read it before you change spawn.sh or when it refuses a start you did not expect;
-  `no-raw-spawn` refuses every cmux call but its help or version, and every herdr call but a read or one to a scratch world of the session's own.
-- The herdr servers belong to one ops job, `bun run ops:herdr`, on the binary and config its `pin.json` names ([scripts/README.md](./scripts/README.md#the-herdr-servers)), read before you change that job or its pin.
+- ALWAYS: In every comment and review body on a repo whose owner `release-owners.json` lists, write "ship" or "publish step" where "release" (any case) would go, and "latest version" for a package's newest version, since an owner comment holding the word publishes to npm; `no-release-comment` refuses one ([scripts/hooks/README.md](./scripts/hooks/README.md#no-release-comment)).
+- ALWAYS: File a new Linear ticket only after the owner's yes, posted as one Inbox `ticket` decision, and keep Playground's own work out of Linear; `no-linear-ticket` refuses a title no approval names ([scripts/hooks/README.md](./scripts/hooks/README.md#no-linear-ticket)).
+- ALWAYS: Keep Playground out of every ticket, PR, commit, branch, comment, chat message or DM of an org it works for, and every file in an org's repo; `no-playground-leak` refuses a write that holds a Playground term, and an unsigned post in the factory's channel ([scripts/hooks/README.md](./scripts/hooks/README.md#no-playground-leak)).
+- ALWAYS: Send every link in a Slack post as a link chip in its full shape, which `no-bare-slack-link`'s refusal gives ([scripts/hooks/README.md](./scripts/hooks/README.md#no-bare-slack-link)).
+- ALWAYS: Feed a row of `tests/scripts/hooks/fixtures/refused-forms/` to a guard only as `check()` input, whatever HOME or folder is set, since each row is a command that does what it says and can name a path outside HOME.
+- A factory session starts another only through `scripts/spawn.sh`: read [scripts/README.md](./scripts/README.md#spawnsh) before you change it or when it refuses a start you did not expect; `no-raw-spawn` refuses a raw cmux call, and a herdr call past a read or a scratch world of the session's own.
+- The herdr servers belong to one ops job, `bun run ops:herdr`: read [scripts/README.md](./scripts/README.md#the-herdr-servers) before you change that job or its `pin.json`.
 - The factory's hooks: read a hook's section of [scripts/hooks/README.md](./scripts/hooks/README.md) before you change it, its tests or its registration, and when it refuses a call you did not expect.
-  Five have their own lines above (`no-bare-slack-link`, `no-linear-ticket`, `no-playground-leak`, `no-raw-spawn`, `no-release-comment`);
-  the rest are `after-compact`, `after-resume`, `guards`, `no-chat-question`, `no-desktop-owner-app`, `no-env-dump`, `no-extension-repo-write`, `no-extensions-write`, `no-false-green`, `no-glm-heavy-path`, `no-headed-browser`, `no-headless-login`,
-  `no-hidden-program`, `no-kill-by-name`, `no-live-sign-in`, `no-mac-web-build`, `no-main-checkout`, `no-off-palette-label`, `no-ours-merge`, `no-outside-pr-code`, `no-prompt-stop`, `no-protected-push`, `no-public-leak`, `no-raw-delete`, `no-raw-vercel`, `no-raw-wa`, `no-roster-write`, `no-sleep-poll`, `no-stash`, `no-unslotted-run`, `rules`, `session-state` and `writing-first`.
+  Beside the five named above, they are `after-compact`, `after-resume`, `guards`, `no-chat-question`, `no-desktop-owner-app`, `no-env-dump`, `no-extension-repo-write`, `no-extensions-write`, `no-false-green`, `no-glm-heavy-path`, `no-headed-browser`, `no-headless-login`, `no-hidden-program`, `no-kill-by-name`, `no-live-sign-in`, `no-mac-web-build`, `no-main-checkout`, `no-off-palette-label`,
+  `no-ours-merge`, `no-outside-pr-code`, `no-prompt-stop`, `no-protected-push`, `no-public-leak`, `no-raw-delete`, `no-raw-vercel`, `no-raw-wa`, `no-roster-write`, `no-sleep-poll`, `no-stash`, `no-unslotted-run`, `rules`, `session-state` and `writing-first`.
 
 ### The factory
 
-Playground's sessions run as a factory: the dispatcher manages, the Builder leads the workers (`<id>-worker`), Ops leads the runners (`<id>-runner`) and the ops jobs, and a probe (`<id>-probe`) lives for one test.
-
-- ALWAYS: Load [playbook](./extensions/core/skills/playbook/SKILL.md) when you are one of those sessions, or before you spawn, brief, rename or end a session.
-  Its roles, chain, lifecycle, sweep and standing rules bind every session in the factory.
-- ALWAYS: Signal only processes you started; never select pids by name or pattern.
-  A name, pattern or port also matches the live dashboard, the proxy every worktree routes through and every worker's stack.
-  Stop a background task with `TaskStop`, a dev stack whose starting session has gone with `bun run dev:stop`, and a child you spawned through its own pid or process group; every brief you write carries this rule.
-  A factory script's orphan (adopted, its worktree or test sandbox gone) is the nightly clean's to end by its pid (`packages/scripts/src/ops-tick/orphans.ts`).
-  The `no-kill-by-name` hook refuses a kill by name, pattern or port in a factory session's command, and `tests/test_kill_by_name.py` fails on one anywhere in the repo's text.
+- ALWAYS: Load [playbook](./extensions/core/skills/playbook/SKILL.md) when you are a factory session (the dispatcher, a manager, a worker, a checker, a runner or a probe), or before you spawn, brief, rename or end one: its roles, chain, lifecycle, sweep and standing rules bind every session in the factory.
+- ALWAYS: Signal only processes you started; never select pids by name, pattern or port, which also match the live dashboard, the proxy every worktree routes through and every worker's stack.
+  Stop a background task with `TaskStop`, a dev stack whose starting session has gone with `bun run dev:stop`, and a child you spawned through its own pid or process group; every brief you write carries this rule ([the signal rule](./extensions/core/rules/signal.md)).
 
 ### The dashboard app
 
 The app in `api/hono` and `web/next` is Playground's dashboard: a local-only board of the Claude Code sessions Playground started (its herdr servers' and the one it hosts), reached at `/dashboard`.
-
-Its rules live in one file per topic under `.agents/dashboard/`, and a change to a dashboard rule edits the topic file that holds it.
-Each topic below names when to read its file, and each ALWAYS line is that file's rule in short: the file holds it whole, with its reasons.
-When a dashboard rule's meaning changes, its ALWAYS line here changes with it.
+Each topic below names when to read its file under `.agents/dashboard/`, which holds each ALWAYS line's rule whole, with its reasons: a change to a rule edits that file, and its line here when the meaning changes.
 
 - Stack: read `.agents/dashboard/stack.md` before you change how `bun run dev` starts, which machine a stack reads, the fixture, the dashboard's data folder, the organisation's config (`packages/config/src/org.ts`), the hosted build or the `claude_*` tables.
   - ALWAYS: Start it (`bun run dev`) as a process of a herdr pane, or as a background task of an agent session in one, never detached with `( … &)` or `nohup`.
-  - ALWAYS: Serve first run's setup with none of the app's database or auth code loaded: with `POSTGRES_URL` empty, `api/hono/src/main.ts` serves `firstRun()`'s setup routes, `GET /api/v1/onboard/checks`, the first run's fix routes and a `setup: true` `GET /api/health` alone until Start a local container finishes, whose database is first run's container as is.
+  - ALWAYS: Serve first run's setup with none of the app's database or auth code loaded: with `POSTGRES_URL` empty, `api/hono/src/main.ts` serves `firstRun()`'s setup, checks, fix and health routes alone until Start a local container finishes.
   - ALWAYS: A person's stack reads their own machine, while factory, test and `PLAYGROUND_FIXTURE` stacks read the fixture, the live dashboard's checkout reads the live machine and a hosted build reads none, as `dashboardSource()` in `api/hono/src/lib/dashboard/fixture.ts` decides.
-  - ALWAYS: Keep it on loopback: the API, `next dev` and the live dashboard's built next server bind 127.0.0.1, and the dashboard is never deployed.
-    The hosted build is the one exception (stack.md's hosted rule): it deploys, mounting only sign-in, health and Yard's routes.
-  - ALWAYS: Keep the hosted build to its allowlist: `api/hono/src/index.ts` imports `hosted.ts` under `PLAYGROUND_HOSTED=1` and `local.ts` otherwise, and fails closed: `hosted.ts` without the flag, and a local build on Vercel, refuse to start.
+  - ALWAYS: Keep it on loopback: the API, `next dev` and the live dashboard's built next server bind 127.0.0.1, and the dashboard is never deployed, but for the hosted build, which mounts only sign-in, health and Yard's routes.
+  - ALWAYS: Keep the hosted build to its allowlist: `api/hono/src/index.ts` imports `hosted.ts` under `PLAYGROUND_HOSTED=1` and `local.ts` otherwise, and fails closed.
   - ALWAYS: Carry only the GETs on `RELAY_GETS` and the POSTs on `RELAY_WRITES` the paired key signs through the relay, and `BOT_GETS` alone for a bot on `yard.logReaders` (`api/hono/src/lib/relay/protocol.ts`).
   - ALWAYS: Stop `bun run dev` before running `bun run build`, `bun run check-types` or `bun run test`, or committing, in the same worktree.
-  - ALWAYS: Keep the dashboard on the owner rung: every route and the WebSocket pass `requireConsoleRole("owner")`, but first run's setup routes, which serve before any user exists.
-    Under `PLAYGROUND_HOSTED=1` Yard's routes take the `member` rung or the one their route names (stack.md's hosted rule).
+  - ALWAYS: Keep the dashboard on the owner rung: every route and the WebSocket pass `requireConsoleRole("owner")`, but first run's setup routes, which serve before any user exists, and, under `PLAYGROUND_HOSTED=1`, Yard's, which take the `member` rung or the one their route names.
   - ALWAYS: Keep the `claude_*` tables (`packages/db/src/schema/claude.ts`: each stored session's transcript, line by line, Playground's own alone unless the stack opts in) in the dashboard's local Postgres on 127.0.0.1, never a shared database.
   - ALWAYS: Read an organisation's own values from `packages/config/src/org.ts`, and every file the dashboard keeps outside the database from its data folder, `dataDir()`.
 - Herdr: read `.agents/dashboard/herdr.md` before you change a herdr call, how a session counts as live, how often the board refreshes or the System panel's commands.
@@ -194,8 +164,7 @@ When a dashboard rule's meaning changes, its ALWAYS line here changes with it.
   - ALWAYS: Render text from a session's transcript through `TranscriptMarkdown`, or give your own Streamdown its `TRANSCRIPT_COMPONENTS` and `transcriptUrlTransform`.
   - ALWAYS: Send a message from the web through the dashboard's outbox (`useDashboard().outbox`), not `sendMessage` alone.
 - Writes: read `.agents/dashboard/writes.md` before you change a dashboard write or a `bun run verify` check, and before you add, move or remove a dashboard page, a sidebar group or an owner-rung API route.
-  - ALWAYS: Guard every dashboard write with `requireTrustedOrigin` and `requireLoopback` (`api/hono/src/middlewares/dashboard.ts`) before the session is read, then the owner rung; first run's writes, with no session yet, take `requireThisMachine` in place of the rung.
-    Under `PLAYGROUND_HOSTED=1` Yard's writes take the `member` rung or the one their route names, no `requireLoopback`, and a browser's write `requireTrustedOrigin`.
+  - ALWAYS: Guard every dashboard write with `requireTrustedOrigin` and `requireLoopback` (`api/hono/src/middlewares/dashboard.ts`) before the session is read, then the owner rung; first run's writes, with no session yet, take `requireThisMachine` in place of the rung, and the hosted build's Yard writes the guards writes.md names.
   - ALWAYS: While a tunnel is set (`PLAYGROUND_TUNNEL_HOST`), trust its origin alone beside this machine's, and sign the owner in by a one-time link alone, never by the passwordless or the agent route.
   - ALWAYS: Test a dashboard write on a fixture stack, and reach a real session only from a live-reads stack, against a throwaway probe.
   - ALWAYS: Verify dashboard work with `bun run verify` (`--help` lists its checks) rather than a script of your own.
@@ -215,18 +184,13 @@ When a dashboard rule's meaning changes, its ALWAYS line here changes with it.
 The owner does not review Playground PRs: the review loop is the gate ([ADR 0004](./.agents/adr/0004-an-independent-reviewer-is-the-gate.md)), inside ZeroStarter's flow.
 
 1. Make the change on a branch from `origin/canary` in `.claude/worktrees/`, with a test or a red-first check when behaviour changes, and open it as a draft into `canary` whose body paraphrases its ask.
-   Read [.agents/shipping.md](./.agents/shipping.md) before you write its body and again before the review's round 1: it holds the body's template and its gate, and the pass that settles docs, skills and the body first.
-2. Have a reviewer agent other than its author (a session started for the review, in its own scratch clone, its brief carrying The factory's signal rule, above) score it out of 5 through the [code-review-loop](./extensions/core/skills/code-review-loop/SKILL.md) skill, and fix what it finds, until it scores 5/5 on the latest head,
-   every check there is green (`Audit, Lint, and Build`, `test` and, on `factory.repo`, `GitGuardian`), each PASS pr:merge asks holds there, and only nits are left (SESSIONS.md, Fix pushes and nits).
-3. Mark it ready at 5/5 with `bun run pr:ready <n>`, which refuses while a review thread is open, CodeRabbit's included, whose review is optional, and merge it with `bun run pr:merge <n>` bare and unpiped, the way a Playground PR reaches `canary`; merge-on-ready (`bun run pr:train ready`) lands it too, but only where `jobs.opsMergeTrain` is on, off by default.
-   Their gates, the merge lock and the merge queue are written in [packages/scripts/src/pr-merge/README.md](./packages/scripts/src/pr-merge/README.md); read it before a merge or gate ruling.
-4. `main`, which the main checkout and so every installed skill follows, moves only through the `release` skill, run by Ops on the owner's standing go-ahead (playbook's **release** rule), whose step 5 then brings the main checkout up to it; say what landed.
-
-Read [.agents/skill-trial.md](./.agents/skill-trial.md) before you try a skill headless before it merges.
+   Read [.agents/shipping.md](./.agents/shipping.md) before you write its body and again before the review's round 1.
+2. Have a reviewer session other than its author, in its own scratch clone, its brief carrying the signal rule above, score it out of 5 through the [code-review-loop](./extensions/core/skills/code-review-loop/SKILL.md) skill, and fix what it finds, until it scores 5/5 on the latest head with every check and each PASS pr:merge asks green there and only nits left.
+3. Mark it ready at 5/5 with `bun run pr:ready <n>`, which refuses while a review thread is open, and merge it with `bun run pr:merge <n>`, bare and unpiped, the way a Playground PR reaches `canary`; read [packages/scripts/src/pr-merge/README.md](./packages/scripts/src/pr-merge/README.md) before a merge or gate ruling.
+4. `main`, which the main checkout and so every installed skill follows, moves only through the `release` skill, run by Ops on the owner's standing go-ahead ([the release rule](./extensions/core/rules/release.md)); say what landed.
 
 ### Standalone
 
 Playground stands on its own: every skill runs only Playground's own scripts, and its rules come from the owner, from ZeroStarter, and from the repos the skills work in.
 Other teams' agent setups, their skills, scripts and agents included, are not a source to read, copy or port from.
-The upstream skills core keeps under `extensions/core/skills/` are the one exception: they change only through `bun run vendor:upstream`, and [ADR 0014](./.agents/adr/0014-upstream-skills-are-vendored-byte-for-byte.md) holds the pin, the licence and `pr`'s added blocks.
-Our skills and briefs call them through the Skill tool, never forking one but `pr`, and add only Playground's own layer ([ADR 0009](./.agents/adr/0009-learnings-live-in-the-repo.md)).
+The upstream skills core keeps are the one exception: they change only through `bun run vendor:upstream` ([ADR 0014](./.agents/adr/0014-upstream-skills-are-vendored-byte-for-byte.md)), and our skills and briefs call them through the Skill tool, never forking one but `pr`, and add only Playground's own layer ([ADR 0009](./.agents/adr/0009-learnings-live-in-the-repo.md)).
