@@ -1,10 +1,11 @@
-import { chmodSync } from "node:fs"
+import { chmodSync, rmSync } from "node:fs"
 import { join } from "node:path"
 
 import { dataDir } from "@packages/env/data-dir"
 
 import { GuardError, locate } from "@/lib/sessions/guard"
 import type { Run } from "@/lib/setup/container"
+import { dumpWithCensus, proveDump, said } from "@/lib/setup/dump-proof"
 
 // The move an install made before the loopback rule needs: its database container publishes on every interface, which the guard refuses, so the container is started again under its own name on 127.0.0.1 alone, on the same host port, with the old one's volumes, image, command, environment, labels and restart policy; the old one is left stopped under <name>-old, never removed, and set to stay stopped, so a Docker restart never starts both on the same data.
 
@@ -76,14 +77,6 @@ export const loopbackArgv = (name: string, port: number, kept: Kept): string[] =
 // Pure: the one command that removes the old container once the moved one holds the data; its -v leaves every volume the moved one still mounts.
 export const removeLine = (name: string): string => `docker rm -v ${name}-old`
 
-// one line, since the roll keeps only the last line of the move's output
-const said = (result: { code: number; stderr: string }) =>
-  result.stderr
-    .trim()
-    .split(/\s*\n\s*/)
-    .join("; ")
-    .slice(0, 200) || `exit ${result.code}`
-
 // Moves name onto 127.0.0.1:port, healthy before it returns, and returns the lines that say so; a failure puts the old container back as it was, started, and throws why.
 export async function moveToLoopback(
   name: string,
@@ -93,6 +86,7 @@ export async function moveToLoopback(
   dumpDir: string = dataDir(),
   dumpUser: string = "postgres",
   dumpDb: string = "postgres",
+  proofLimitMs?: number,
 ): Promise<string[]> {
   const old = `${name}-old`
   if ((await docker(["inspect", old])).code === 0) {
@@ -101,26 +95,16 @@ export async function moveToLoopback(
   const inspected = await docker(["inspect", name])
   if (inspected.code !== 0) throw new MoveError(`docker inspect ${name} failed: ${said(inspected)}`)
   const kept = keptOf(inspected.stdout, port)
-  // The live database is dumped into the data folder before the container stops, through the same docker Run: dump inside the container (a 265 MB binary is not read through stdout), set it to 600 there so the copy lands at 600, copy it out, and clear the container's copy, on a failure too. A failure stops here and names the step, the container left running.
+  // The live database is dumped into the data folder before the container stops, through the same docker Run: dump inside the container (a 265 MB binary is not read through stdout), set it to 600 there so the copy lands at 600, copy it out, and clear the container's copy, on a failure too. The copy is then proved to restore (dump-proof.ts). A failure stops here and names the step, the container left running and the unproved dump removed.
   const filename = `pg_dump_${new Date().toISOString().replace(/[:.]/g, "-")}.dump`
   const dumpPath = join(dumpDir, filename)
   const insidePath = join("/tmp", filename)
   const refuse = async (step: string, result: { code: number; stderr: string }) => {
     await docker(["exec", name, "rm", "-f", insidePath])
+    rmSync(dumpPath, { force: true })
     return new MoveError(`${step} failed: ${said(result)}, so ${name} is left running, untouched`)
   }
-  const dumped = await docker([
-    "exec",
-    name,
-    "pg_dump",
-    "-Fc",
-    "-U",
-    dumpUser,
-    "-d",
-    dumpDb,
-    "-f",
-    insidePath,
-  ])
+  const dumped = await dumpWithCensus(docker, name, dumpUser, dumpDb, insidePath)
   if (dumped.code !== 0) throw await refuse(`the dump of ${name}`, dumped)
   const locked = await docker(["exec", name, "chmod", "600", insidePath])
   if (locked.code !== 0) throw await refuse(`setting the dump of ${name} to 600`, locked)
@@ -128,6 +112,19 @@ export async function moveToLoopback(
   if (copied.code !== 0) throw await refuse(`copying the dump of ${name}`, copied)
   chmodSync(dumpPath, 0o600)
   await docker(["exec", name, "rm", "-f", insidePath])
+  const { leftover, refused } = await proveDump({
+    docker,
+    dumpPath,
+    image: kept.image,
+    limitMs: proofLimitMs,
+    live: dumped.stdout,
+    name,
+    wait,
+  })
+  if (refused) {
+    const error = await refuse(`proving the dump of ${name}`, { code: 1, stderr: refused })
+    throw leftover.length ? new MoveError([error.message, ...leftover].join("; ")) : error
+  }
   const stopped = await docker(["stop", name])
   if (stopped.code !== 0) throw new MoveError(`docker stop ${name} failed: ${said(stopped)}`)
   let renamed = false
@@ -169,7 +166,8 @@ export async function moveToLoopback(
   }
   return [
     `Moved the database ${name} onto 127.0.0.1:${port} alone, keeping its data`,
-    `its dump is ${dumpPath}`,
+    `its dump, proved to restore, is ${dumpPath}`,
+    ...leftover,
     `${old} is stopped and kept; once the Dashboard reads its data, remove it with: ${removeLine(name)}`,
   ]
 }
