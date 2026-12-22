@@ -1325,7 +1325,10 @@ test("a resume keeps the model and the effort its record names, a checker its ef
   mkdirSync(join(data, "resume"), { recursive: true })
   const names = ["f1-worker", "f2-reviewer", "f3-worker", "f4-worker", "f5-worker"]
   const kinds: Record<string, string> = { "f2-reviewer": "reviewer" }
-  const pins: Record<string, string> = { "f5-worker": "claude-code local 3100\n" }
+  const pins: Record<string, string> = {
+    "f2-reviewer": "claude\n",
+    "f5-worker": "claude-code local 3100\n",
+  }
   const pairs: Record<string, string> = {
     "f1-worker": "--model claude-opus-5-5 --effort xhigh",
     "f2-reviewer": `--model claude-opus-5-6 --effort max --pr ${PR_1}`,
