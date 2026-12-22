@@ -7,6 +7,8 @@ const { GuardError } = await import("../../../../../../api/hono/src/lib/sessions
 const { MoveError } = await import("../../../../../../api/hono/src/lib/setup/move")
 const { env } = await import("../../../../../../packages/env/dist/api-hono.mjs")
 const { site } = await import("../../../../../../packages/config/src/site")
+const { org } = await import("../../../../../../api/hono/src/lib/org")
+type Fixes = import("../../../../../../api/hono/src/lib/onboard/fix").Fixes
 
 // Validated, the setting is a list; with validation skipped, as in CI, it is the raw comma-separated string.
 const trusted = (): string => {
@@ -104,6 +106,32 @@ describe("setup mode", () => {
     for (const response of refused) expect(response.status).toBe(403)
     expect(started).toBe(0)
     expect(await read(app)).toEqual({ status: "idle" })
+  })
+
+  test("with a tunnel set, refuses every write, even from a local Host, starting nothing", async () => {
+    const started: string[] = []
+    const app = setupApp(async () => {}, {
+      start: (id: string) => (started.push(id), true),
+    } as unknown as Fixes)
+    org.tunnel.host = "spark.playground.localhost"
+    try {
+      const fix = app.request(
+        "http://127.0.0.1/api/v1/onboard/fix/database",
+        { headers: { origin: trusted() }, method: "POST" },
+        peer("127.0.0.1"),
+      )
+      for (const res of [await start(app), await fix]) {
+        expect(res.status).toBe(403)
+        expect((await res.json()).error.message).toBe(
+          "Finish first run with no tunnel set, then set the tunnel",
+        )
+      }
+      expect(started).toEqual([])
+    } finally {
+      org.tunnel.host = undefined
+    }
+    expect((await start(app)).status).toBe(202)
+    expect(started).toEqual(["database"])
   })
 
   test("runs one setup at a time, showing its step", async () => {

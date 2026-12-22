@@ -1313,8 +1313,97 @@ test("a resume reads the roster and its backend pin from the data folder spawn.s
   )
 })
 
-// spawn.sh resume refuses a done row without --force, so up.py prints no line that the resume would refuse, as it prints none for an ended or a paused row.
-test("a done, ended or paused row prints no resume line", () => {
+// A resume record as spawn.sh writes it at every herdr start: an exec line, then the pairs its start was given.
+const RESUME_RECORD = (name: string, pairs: string) =>
+  `#!/bin/bash\n# spawn.sh writes this at every herdr start and resume; spawn.sh restore reads its exec line and the server it ran on.\n# server: playground\nexec /Users/someone/playground/scripts/spawn.sh resume ${name} /nowhere s-${name} ${pairs}\n`
+
+// #4102: a --sessions line keeps the model and the effort the session's record names, so a session comes back the way its last start ran it.
+test("a resume keeps the model and the effort its record names, a checker its effort alone, and a pin spawn.sh refuses a model beside none", () => {
+  const config = join(scratch, "config-flags")
+  const data = join(scratch, "data-flags")
+  mkdirSync(join(data, "backends"), { recursive: true })
+  mkdirSync(join(data, "resume"), { recursive: true })
+  const names = [
+    "f1-worker",
+    "f2-reviewer",
+    "f3-worker",
+    "f4-worker",
+    "f5-worker",
+    "f6-worker",
+    "f7-worker",
+  ]
+  const kinds: Record<string, string> = { "f2-reviewer": "reviewer" }
+  const pins: Record<string, string> = {
+    "f2-reviewer": "claude\n",
+    "f5-worker": "claude-code local 3100\n",
+    "f7-worker": "codex openai\n",
+  }
+  const pairs: Record<string, string> = {
+    "f1-worker": "--model claude-opus-5-5 --effort xhigh",
+    "f2-reviewer": `--model claude-opus-5-6 --effort max --pr ${PR_1}`,
+    // an exec line whose pairs do not read as restore reads them: one pair with no value
+    "f4-worker": "--model",
+    "f5-worker": "--model claude-opus-5-5 --effort low",
+    "f6-worker": "--model claude-opus-5-5 --effort low",
+    "f7-worker": "--model claude-opus-5-5 --effort low",
+  }
+  writeFileSync(
+    join(data, "roster.json"),
+    JSON.stringify({
+      agents: names.map((name) => ({
+        ...(kinds[name] && { kind: kinds[name] }),
+        name,
+        ...(kinds[name] === "reviewer" && { pr: PR_1 }),
+        status: "working",
+      })),
+    }),
+  )
+  // a session's transcript names the model it ran on, which tells --sessions the backend its resume takes when no pin stands
+  const ran: Record<string, string> = { "f6-worker": "glm-5" }
+  for (const name of names) {
+    mkdirSync(join(config, "projects", name), { recursive: true })
+    writeFileSync(
+      join(config, "projects", name, `s-${name}.jsonl`),
+      `${JSON.stringify({ agentName: name, cwd: "/nowhere", model: ran[name] ?? "claude-opus-5-5" })}\n`,
+    )
+  }
+  for (const [name, pin] of Object.entries(pins)) writeFileSync(join(data, "backends", name), pin)
+  for (const [name, pair] of Object.entries(pairs))
+    writeFileSync(join(data, "resume", `${name}.sh`), RESUME_RECORD(name, pair))
+  const child = Bun.spawnSync(["python3", "-I", "-c", RESUMES, upPy], {
+    env: {
+      CLAUDE_CONFIG_DIR: config,
+      HOME: scratch,
+      PATH: SYS_PATH,
+      ...SYSTEMD_ENV,
+      PLAYGROUND_DATA_DIR: data,
+    },
+    stderr: "pipe",
+    stdout: "pipe",
+  })
+  expect(child.stderr.toString()).toBe("")
+  const line = (name: string) =>
+    child.stdout
+      .toString()
+      .split("\n")
+      .find((l) => l.includes(` resume ${name} `)) ?? ""
+  expect(line("f1-worker")).toEndWith(
+    " s-f1-worker --backend claude --effort xhigh --model claude-opus-5-5",
+  )
+  // a reviewer runs on models.checker alone, so its record's model is dropped and its effort kept
+  expect(line("f2-reviewer")).toEndWith(` s-f2-reviewer --effort max --pr ${PR_1}`)
+  expect(line("f3-worker")).toEndWith(" s-f3-worker --backend claude")
+  expect(line("f4-worker")).toEndWith(" s-f4-worker --backend claude")
+  // a local pin takes the effort, which spawn.sh reads by its value alone, and no model, which it refuses beside the pin
+  expect(line("f5-worker")).toEndWith(" s-f5-worker --effort low")
+  // a GLM session with no pin left comes back on the GLM backend, which maps every model itself and so takes no --model
+  expect(line("f6-worker")).toEndWith(" s-f6-worker --backend glm --effort low")
+  // a codex pin runs on the model its own config names, so it takes neither flag
+  expect(line("f7-worker")).toEndWith(" s-f7-worker")
+})
+
+// spawn.sh resume refuses a done row without --force, so up.py prints no line that the resume would refuse, and none for an ended, a parked or a paused row, the four a spawn.sh restore leaves down.
+test("a done, ended, parked or paused row prints no resume line", () => {
   const config = join(scratch, "config-down")
   const data = join(scratch, "data-down")
   mkdirSync(data, { recursive: true })
@@ -1323,6 +1412,7 @@ test("a done, ended or paused row prints no resume line", () => {
     "d2-worker": "ended",
     "d3-worker": "paused",
     "d4-worker": "working",
+    "d5-worker": "parked",
   }
   writeFileSync(
     join(data, "roster.json"),

@@ -34,12 +34,12 @@ const { RiCircleLine, RiHammerFill, RiRobot2Line, RiSignalCellular3Fill, RiSkull
     unknown
   >
 
-// Each maker's icon as the API would serve it, kept as read, so a row draws it; Ornith's a full-colour image.
+// Each maker's icon as the API would serve it, kept as read, so a row draws it; RedHatAI's a full-colour image.
 const logoOf = (id: string) =>
-  id === "ornith-ai"
+  id === "RedHatAI"
     ? "data:image/png;base64,iVBORw0KGgo="
     : `data:image/svg+xml;base64,${Buffer.from(`<svg data-maker="${id}"><path fill="currentColor" d="M0 0"/></svg>`).toString("base64")}`
-for (const id of ["anthropic", "ornith-ai", "zai"]) keepMakerIcon(id, drawingOf(logoOf(id)))
+for (const id of ["anthropic", "RedHatAI", "zai"]) keepMakerIcon(id, drawingOf(logoOf(id)))
 const ANTHROPIC = logoOf("anthropic")
 
 type Worker = Parameters<typeof SessionRow>[0]["worker"]
@@ -503,12 +503,12 @@ describe("SessionRow", () => {
     const glm = row("worker-greed", "worker", [], { model: "glm-5.3-flash" })
     expect(glm).toContain(logoOf("zai"))
     expect(tipsOf(glm)).toContain("GLM 5.3 Flash")
-    const ornith = row("worker-greed", "worker", [], { model: "ornith-ai/Ornith-1.5-122B-NVFP4" })
-    expect(ornith).toContain(logoOf("ornith-ai"))
-    expect(ornith).toContain("<clipPath")
-    expect(tipsOf(ornith)).toContain("ornith-ai/Ornith-1.5-122B-NVFP4")
-    const bareLocal = row("worker-greed", "worker", [], { model: "Ornith-1.5-122B-NVFP4" })
-    expect(bareLocal).toContain('data-initials="Or"')
+    const qwen = row("worker-greed", "worker", [], { model: "RedHatAI/Qwen4-35B-A3B-NVFP4" })
+    expect(qwen).toContain(logoOf("RedHatAI"))
+    expect(qwen).toContain("<clipPath")
+    expect(tipsOf(qwen)).toContain("RedHatAI/Qwen4-35B-A3B-NVFP4")
+    const bareLocal = row("worker-greed", "worker", [], { model: "Qwen4-35B-A3B-NVFP4" })
+    expect(bareLocal).toContain('data-initials="Qw"')
     expect(bareLocal).not.toContain(pathOf(RiRobot2Line))
     const reading = row("worker-greed", "worker", [], { model: "NotReadYet/Model-1" })
     expect(reading).not.toContain(pathOf(RiRobot2Line))
@@ -523,29 +523,29 @@ describe("SessionRow", () => {
     expect(tipsOf(bare)).toHaveLength(1)
   })
 
-  test("a local session's row draws its served model's maker and names its level, high: Ornith 122B, thinking, where a Claude row draws its effort; with no served repo known, its initials chip (PG-2642)", () => {
+  test("a local session's row draws its served model's maker and names its level, high: Qwen4 35B, thinking, where a Claude row draws its effort; with no served repo known, its initials chip (PG-2642)", () => {
     const local = row("worker-greed", "worker", [], {
       effort: "high",
-      localModel: "ornith-ai/Ornith-1.5-122B-NVFP4",
+      localModel: "RedHatAI/Qwen4-35B-A3B-NVFP4",
       model: "local",
     })
-    expect(local).toContain(logoOf("ornith-ai"))
+    expect(local).toContain(logoOf("RedHatAI"))
     expect(local).toContain(pathOf(RiSignalCellular3Fill))
     expect(local).not.toContain(pathOf(RiCircleLine))
     expect(local).not.toContain(pathOf(RiRobot2Line))
     expect(tipsOf(local)).toEqual([
-      "worker-greed\nMessage dispatcher from the dashboard\nhigh: Ornith 122B, thinking · Working",
-      "high: Ornith 122B, thinking",
+      "worker-greed\nMessage dispatcher from the dashboard\nhigh: Qwen4 35B, thinking · Working",
+      "high: Qwen4 35B, thinking",
       "high",
     ])
     expect(shape(local)).toEqual(stock)
     for (const [effort, words] of [
-      ["low", "low: Ornith 122B, no thinking"],
-      ["medium", "medium: Ornith 122B, thinking capped"],
+      ["low", "low: Qwen4 35B, no thinking"],
+      ["medium", "medium: Qwen4 35B, thinking capped"],
     ]) {
       const level = row("worker-greed", "worker", [], {
         effort,
-        localModel: "ornith-ai/Ornith-1.5-122B-NVFP4",
+        localModel: "RedHatAI/Qwen4-35B-A3B-NVFP4",
         model: "local",
       })
       expect(tipsOf(level)).toContain(words)
@@ -562,7 +562,7 @@ describe("SessionRow", () => {
   test("a local row with no effort set draws a plain circle in the effort's place, named No effort set, and one with its effort set draws that effort's bars as a Claude row does", () => {
     const none = row("worker-greed", "worker", [], {
       effort: null,
-      localModel: "ornith-ai/Ornith-1.5-122B-NVFP4",
+      localModel: "RedHatAI/Qwen4-35B-A3B-NVFP4",
       model: "local",
     })
     expect(none).toContain(pathOf(RiCircleLine))
@@ -570,7 +570,7 @@ describe("SessionRow", () => {
     expect(tipsOf(none)).toContain("No effort set")
     const set = row("worker-greed", "worker", [], {
       effort: "high",
-      localModel: "ornith-ai/Ornith-1.5-122B-NVFP4",
+      localModel: "RedHatAI/Qwen4-35B-A3B-NVFP4",
       model: "local",
     })
     expect(set).toContain(pathOf(RiSignalCellular3Fill))
@@ -578,8 +578,8 @@ describe("SessionRow", () => {
     expect(tipsOf(set)).toContain("high")
     const picked = row("worker-greed", "worker", [], {
       effort: "high",
-      localModels: [{ id: "ornith-1.5-122b-nvfp4", label: "Ornith 122B" }],
-      model: "ornith-1.5-122b-nvfp4",
+      localModels: [{ id: "qwen4-35b-a3b-nvfp4-redhat", label: "Qwen4 35B" }],
+      model: "qwen4-35b-a3b-nvfp4-redhat",
     })
     expect(picked).toContain(pathOf(RiCircleLine))
     expect(tipsOf(picked)).toContain("No effort set")
@@ -592,11 +592,11 @@ describe("SessionRow", () => {
   })
 
   test("the hosted session's row on a local model it picked, which reports that model's id, draws no effort bars and its tooltip names no effort (PG-2651)", () => {
-    const localModels = [{ id: "ornith-1.5-122b-nvfp4", label: "Ornith 122B" }]
+    const localModels = [{ id: "qwen4-35b-a3b-nvfp4-redhat", label: "Qwen4 35B" }]
     const picked = row("worker-greed", "worker", [], {
       effort: "high",
       localModels,
-      model: "ornith-1.5-122b-nvfp4",
+      model: "qwen4-35b-a3b-nvfp4-redhat",
     })
     expect(picked).not.toContain(pathOf(RiSignalCellular3Fill))
     expect(tipsOf(picked).join("\n")).not.toContain("high")

@@ -2,11 +2,13 @@ import { readFileSync, renameSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 
 import { spawnEnv } from "@packages/env/api-hono"
+import { readPin, readSetting } from "@packages/settings"
 
 import { checkoutRoot, readsLive } from "@/lib/dashboard/fixture"
 import { unstickPath } from "@/lib/dashboard/unstick"
+import { dataDir } from "@/lib/sessions/paths"
 
-// A session whose Claude login expired, restarted from the app: spawn.sh closes the pane it opened, then resumes the same conversation on the account the owner just added, or with none on this Mac's own login, a reviewer or tester with --pr naming its PRs since spawn.sh refuses every checker start that names none, so no step needs a terminal. A fixture stack runs nothing: it clears the session's login block, as a fresh start would.
+// A session whose Claude login expired, restarted from the app: spawn.sh closes the pane it opened, then resumes the same conversation on the account the owner just added, or with none on this Mac's own login, a reviewer or tester with --pr naming its PRs since spawn.sh refuses every checker start that names none, so no step needs a terminal, and on the model and the effort its resume record names, which a checker takes as effort alone. A fixture stack runs nothing: it clears the session's login block, as a fresh start would.
 
 export type Run = (argv: string[]) => Promise<{ code: number; stderr: string; stdout: string }>
 
@@ -41,10 +43,62 @@ export const restartPrs = (
   return prs.some((u) => PULL.test(u)) ? prs : null
 }
 
-// Pure: spawn.sh's two steps, a close by the pane's label and a resume of the same session id in its folder, with --account only when one is named and --pr with a checker's prs, since the close ends its row.
+// A file's text, or none where it does not read, since a resume record and a backend pin that are not there each add nothing.
+const text = (path: string): string => {
+  try {
+    return readFileSync(path, "utf8")
+  } catch {
+    return ""
+  }
+}
+
+// The pairs a resume record's exec line names after its session id: null where the line is not a resume restore runs, so a record of another shape adds nothing. spawn.sh writes the line with %q, so a folder may hold an escaped space, and a record whose flags do not read as pairs reads null too.
+const recordPairs = (name: string, data: string): Record<string, string> | null => {
+  const exec = text(join(data, "resume", `${name}.sh`))
+    .split("\n")
+    .find((line) => line.startsWith("exec "))
+  const tail = exec?.match(
+    /\/scripts\/spawn\.sh resume (\S+) (?:\\.|\S)+ \S+((?: --(?:account|effort|model|pr) (?:\\.|[^\s\\'"])+)*)$/,
+  )
+  if (tail?.[1] !== name) return null
+  const pairs = [...tail[2]!.matchAll(/ (--\S+) (\S+)/g)].map(([, key, value]) => [key!, value!])
+  return new Set(pairs.map(([key]) => key)).size === pairs.length ? Object.fromEntries(pairs) : null
+}
+
+// What a resume may add beside the pin spawn.sh keeps at <data>/backends/<name>: a glm or a local pin refuses a --model, since its launch maps every model itself, and a codex pin refuses both flags, running on the model its own CODEX_HOME names.
+const pinCarries = (name: string, data: string): { effort: boolean; model: boolean } => {
+  const pin = readPin(text(join(data, "backends", name)))
+  return { effort: pin?.harness !== "codex", model: !pin || pin.backend === "claude" }
+}
+
+// The model and the effort a session's resume record names, so a Restart brings it back the way its last start ran it: none where no record reads, a checker its effort alone, since spawn.sh runs one on models.checker and refuses any other --model, a model models.claude no longer lists none, since spawn.sh would refuse the resume after its close, and a session on another backend what its pin refuses.
+export const resumeFlags = (
+  name: string,
+  { checker = false, data = dataDir() }: { checker?: boolean; data?: string } = {},
+): { effort?: string; model?: string } => {
+  const pairs = recordPairs(name, data)
+  if (!pairs) return {}
+  const carries = pinCarries(name, data)
+  const models = (readSetting(data, "models.claude")?.value ?? []) as string[]
+  const flags: { effort?: string; model?: string } = {}
+  if (carries.effort && pairs["--effort"]) flags.effort = pairs["--effort"]
+  if (carries.model && !checker && models.includes(pairs["--model"] ?? ""))
+    flags.model = pairs["--model"]
+  return flags
+}
+
+// Pure: spawn.sh's two steps, a close by the pane's label and a resume of the same session id in its folder, with --account only when one is named, --effort and --model as its resume record names them, and --pr with a checker's prs, since the close ends its row.
 export const restartArgv = (
   root: string,
-  session: { account?: string; cwd: string; name: string; prs?: string[]; sessionId: string },
+  session: {
+    account?: string
+    cwd: string
+    effort?: string
+    model?: string
+    name: string
+    prs?: string[]
+    sessionId: string
+  },
 ): string[][] => {
   const spawn = join(root, "scripts", "spawn.sh")
   return [
@@ -56,6 +110,8 @@ export const restartArgv = (
       session.cwd,
       session.sessionId,
       ...(session.account ? ["--account", session.account] : []),
+      ...(session.effort ? ["--effort", session.effort] : []),
+      ...(session.model ? ["--model", session.model] : []),
       ...(session.prs?.length ? ["--pr", session.prs.join(",")] : []),
     ],
   ]
@@ -81,10 +137,12 @@ export async function restartSession(
     sessionId: string
   },
   {
+    checker = false,
+    data = dataDir(),
     live = readsLive(),
     root = checkoutRoot(),
     run: runCommand = run,
-  }: { live?: boolean; root?: string | null; run?: Run } = {},
+  }: { checker?: boolean; data?: string; live?: boolean; root?: string | null; run?: Run } = {},
 ): Promise<Restarted> {
   // spawn.sh resume refuses an --ssh probe's record, so the close before it would end the probe with nothing to bring it back
   if (session.remote)
@@ -97,7 +155,8 @@ export async function restartSession(
     return { status: "restarted" }
   }
   if (!root) return { detail: "this API has no checkout to restart it from", status: "refused" }
-  for (const argv of restartArgv(root, session)) {
+  const flags = resumeFlags(session.name, { checker, data })
+  for (const argv of restartArgv(root, { ...session, ...flags })) {
     const result = await runCommand(argv)
     if (result.code !== 0)
       return {

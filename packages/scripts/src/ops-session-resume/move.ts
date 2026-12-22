@@ -11,7 +11,15 @@ import {
 } from "@packages/config/kinds"
 import { sessionStateDir } from "@packages/config/session-state"
 import { dataDirOf } from "@packages/env/data-dir"
-import { accountSettings, accountsOf, readPin, readPolicy, ruleSettings } from "@packages/settings"
+import {
+  accountKey,
+  accountSettings,
+  accountsOf,
+  readPin,
+  readPolicy,
+  ruleSettings,
+  type Settings,
+} from "@packages/settings"
 
 import { ownerTime } from "../../../../api/hono/src/lib/dashboard/ask-clock"
 import { loadNames } from "../../../../scripts/hooks/role"
@@ -235,17 +243,24 @@ export const askState = (out: string): string | undefined => {
   }
 }
 
-// Pure: the resume a move runs, from a session's spawn.sh resume record: its exec line, which keeps its model, effort and PRs, with its account swapped for `to` and --priority added; null for a record with no exec line or an account that is no plain email.
-export function resumeCommand(record: string, to: string): string | null {
+// Pure: the resume a move runs, from a session's spawn.sh resume record: its exec line, which keeps its model, effort and PRs, with its account swapped for `to` and --priority added; a checker's keeps no model, since spawn.sh runs it on models.checker alone and refuses any other; null for a record with no exec line or an account that is no plain email.
+export function resumeCommand(record: string, to: string, checker: boolean): string | null {
   const exec = record.split("\n").find((l) => l.startsWith("exec "))
   if (!exec || !/^[\w.+-]+@[\w.-]+$/.test(to)) return null
-  const words = exec.slice("exec ".length).replace(/ --account \S+/g, "")
+  let words = exec.slice("exec ".length).replace(/ --account \S+/g, "")
+  if (checker) words = words.replace(/ --model \S+/, "")
   return `${words} --account '${to}' --priority`
 }
 
-// Pure: the holds a pass reads, each on the account its evidence was read on, so a move's new account is never held by what the session saw before it: a session's usage-limit record on its account now, dropped when it predates the session's latest start or resume (its resume record's write), and ops-unstick's limit screen (kind usage-limit; a usage-limit-stuck line shows past its reset, so it holds nothing) on the account unstick read with it.
+// The API error a turn ends on when the account's organisation refuses its Claude subscription (a plan past due, or access turned off): it never resets by itself, so the account is held with no end (PG-3980).
+export const REFUSED = "oauth_org_not_allowed"
+
+// How long an account a refusal held stays held after the refusal, so a session moved off it is not moved back by the next refusal on its new account.
+export const REFUSED_MS = 60 * 60_000
+
+// Pure: the holds a pass reads, each on the account its evidence was read on, so a move's new account is never held by what the session saw before it: a session's usage-limit record on its account now, and its refused record (REFUSED) with no end, each dropped when it predates the session's latest start or resume (its resume record's write), and ops-unstick's limit screen (kind usage-limit; a usage-limit-stuck line shows past its reset, so it holds nothing) on the account unstick read with it.
 export function holdsOf(
-  limits: { at: string; name: string; resetsAt: string }[],
+  limits: { at: string; name: string; resetsAt: string | null }[],
   screens: { account?: string; kind?: string }[],
   accountOf: Map<string, { account: string; resumedAt: number }>,
 ): Hold[] {
@@ -265,6 +280,7 @@ export function holdsOf(
 export async function runMoves(
   moves: Move[],
   deps: {
+    checker: (name: string) => boolean
     data: string
     dryRun: boolean
     marked?: (name: string) => boolean
@@ -278,7 +294,11 @@ export async function runMoves(
   const priority = join(deps.data, PRIORITY_MOVE)
   try {
     for (const move of moves) {
-      const resume = resumeCommand(await deps.record(move.name).catch(() => ""), move.to)
+      const resume = resumeCommand(
+        await deps.record(move.name).catch(() => ""),
+        move.to,
+        deps.checker(move.name),
+      )
       if (!resume) {
         out.push(`move of ${move.name} to ${move.to} skipped: its resume record holds no exec line`)
         continue
@@ -417,8 +437,47 @@ export function roomOf(
   })
 }
 
-const COMPOSER_KINDS = new Set(["assistant", "dispatcher"])
 const RECORD_ACCOUNT = [/^# account: (\S+)/m, / --account (\S+)/]
+
+// Pure: a resume record with the account lines naming an account usage.accounts no longer lists dropped, so its resume picks a held login as a bare start does (PG-3980); null when it names none. `held` holds each row's email or GLM label, lowercased.
+export function withoutGone(record: string, held: Set<string>): string | null {
+  const named = RECORD_ACCOUNT.map((r) => r.exec(record)?.[1]).filter(
+    (account): account is string => !!account && !held.has(account.toLowerCase()),
+  )
+  if (!named.length) return null
+  let text = record
+  for (const account of new Set(named))
+    text = text
+      .split("\n")
+      .filter((line) => line !== `# account: ${account}`)
+      .join("\n")
+      .replaceAll(` --account ${account}`, "")
+  return text
+}
+
+// Each resume record naming an account usage.accounts no longer lists, nor this machine's own login (`own`), rewritten by withoutGone, but the names in `keep`; nothing while the list holds no Claude row, since a fresh install has nothing to hold against.
+async function dropGone(
+  dir: string,
+  settings: Settings,
+  keep: Set<string>,
+  own: string | undefined,
+): Promise<void> {
+  const rows = accountSettings.get(settings, "usage.accounts")
+  if (!accountsOf(rows, "claude").length) return
+  const held = new Set(rows.map((row) => accountKey(row).toLowerCase()))
+  if (own) held.add(own.toLowerCase())
+  for (const file of await readdir(dir).catch(() => [] as string[])) {
+    if (!file.endsWith(".sh") || keep.has(file.slice(0, -3))) continue
+    const path = join(dir, file)
+    const text = await Bun.file(path)
+      .text()
+      .catch(() => "")
+    const next = withoutGone(text, held)
+    if (next !== null) await writeAtomic(path, next)
+  }
+}
+
+const COMPOSER_KINDS = new Set(["assistant", "dispatcher"])
 
 // One pass: reads the live sessions, their records, resume records and backend pins, usage.accounts and the usage files, then moves, asks and waits by movePlan. A wait goes to Ops and an ask to the Inbox once a hold, a move's line to the Builder; with dryRun it returns the lines it would run and changes nothing.
 export async function moveCycle(options: {
@@ -448,7 +507,7 @@ export async function moveCycle(options: {
     email: string
     parkedUntil?: string
   }[]
-  if (rows.length < 2) return []
+  if (!rows.length) return []
   const pinnedKinds = accountSettings.get(policy.settings, "usage.pinnedKinds")
   const readings: Reading[] = []
   for (const file of await readdir(data).catch(() => [] as string[]))
@@ -488,7 +547,13 @@ export async function moveCycle(options: {
     hosted = JSON.parse(await read(hostedPath)) as HostedMove
   } catch {}
   const accountOf = new Map<string, { account: string; resumedAt: number }>()
+  // the sessions whose record (or the hosted move file) names their account, the only ones a gone account can hold, since a bare one runs on this machine's own login
+  const namedAccount = new Set<string>()
   const limits: { at: string; name: string; resetsAt: string }[] = []
+  const refusedLimits: { at: string; name: string; resetsAt: null }[] = []
+  const refusals = (await records(sessionStateDir(data))).filter(
+    (r) => r.state === "failed" && r.reason === REFUSED,
+  )
   for (const [sessionId, session] of await options.live()) {
     const { name } = session
     const kind = agents.find((a) => a?.name === name)?.kind
@@ -497,16 +562,18 @@ export async function moveCycle(options: {
     if (pin && (pin.harness !== "claude-code" || pin.backend !== "claude")) continue
     const path = join(data, "resume", `${name}.sh`)
     const record = await read(path)
-    const account =
-      (name === SDK_PROBE
+    const named =
+      name === SDK_PROBE
         ? hosted?.account
-        : RECORD_ACCOUNT.map((r) => r.exec(record)?.[1]).find(Boolean)) ??
-      fallback ??
-      ""
+        : RECORD_ACCOUNT.map((r) => r.exec(record)?.[1]).find(Boolean)
+    const account = named ?? fallback ?? ""
     if (!account) continue
+    if (named) namedAccount.add(name)
     accountOf.set(name, { account, resumedAt: (await stat(path).catch(() => null))?.mtimeMs ?? 0 })
     for (const r of limited)
       if (r.sessionId === sessionId) limits.push({ at: r.at, name, resetsAt: r.resetsAt! })
+    for (const r of refusals)
+      if (r.sessionId === sessionId) refusedLimits.push({ at: r.at, name, resetsAt: null })
     const placed = placedKindOf(name, kind) ?? ""
     const pinned = pinnedKinds.includes(placed)
     if (name === SDK_PROBE || /^exec /m.test(record)) resumable.add(name)
@@ -517,10 +584,37 @@ export async function moveCycle(options: {
       pinned,
     })
   }
+  // an account usage.accounts no longer lists is gone, so a session on it is held there with no end, and a refused account stays held REFUSED_MS past its refusal (refused.json)
+  const listed = new Set(rows.map((row) => row.email.toLowerCase()))
+  // this machine's own login (the fallback) is held whether or not a row lists it, as spawn.sh's --account check holds it
+  if (fallback) listed.add(fallback.toLowerCase())
+  const gone = sessions.filter(
+    (s) => namedAccount.has(s.name) && !listed.has(s.account.toLowerCase()),
+  )
+  const holds = holdsOf(limits, screens, accountOf)
+  const refusedPath = join(ops, "session-resume", "refused.json")
+  let refused: Record<string, string> = {}
+  try {
+    refused = JSON.parse((await read(refusedPath)) || "{}") as Record<string, string>
+  } catch {}
+  for (const hold of holdsOf(refusedLimits, [], accountOf))
+    refused[hold.account.toLowerCase()] ??= now.toISOString()
+  refused = Object.fromEntries(
+    Object.entries(refused).filter(([, at]) => now.getTime() - Date.parse(at) < REFUSED_MS),
+  )
+  holds.push(
+    ...Object.keys(refused).map((account) => ({ account, until: null })),
+    ...gone.map((s) => ({ account: s.account, until: null })),
+  )
+  // one account and nothing on a gone or refused one: there is nowhere to move, as before
+  if (rows.length < 2 && !gone.length && !Object.keys(refused).length) {
+    if (!options.dryRun) await dropGone(join(data, "resume"), policy.settings, new Set(), fallback)
+    return []
+  }
   const plan = movePlan(
     sessions,
     roomOf(rows, readings, now, accountSettings.get(policy.settings, "usage.moveAtPercent")),
-    holdsOf(limits, screens, accountOf),
+    holds,
     now,
     (await readSides(ops, now))?.workers,
     accountSettings.get(policy.settings, "usage.startPolicy"),
@@ -560,6 +654,10 @@ export async function moveCycle(options: {
   const split = hostedRequest(due.moves, asked, hosted, now)
   if (split.request) await writeAtomic(hostedPath, `${JSON.stringify(split.request)}\n`)
   const lines = await runMoves([...plan.moves, ...got.moves, ...split.moves], {
+    checker: (name) =>
+      ["reviewer", "tester"].includes(
+        factoryRoleOf(name, agents.find((a) => a?.name === name)?.kind),
+      ),
     data,
     dryRun: options.dryRun ?? false,
     marked: (name) => agents.find((a) => a?.name === name)?.priority === "1",
@@ -567,13 +665,29 @@ export async function moveCycle(options: {
     repo,
     run,
   })
-  const asks = plan.asks.map(
-    (a) => `${a.name} is on ${a.from}, which a usage limit holds; ${a.to} has room`,
-  )
-  const waits = plan.waits.map(
-    (w) =>
-      `${w.account} is held ${w.until ? `until ${w.until.replace(/\.\d{3}Z$/, "Z")}` : "by a limit screen"} with ${w.names.join(", ")} on it, and no account in usage.accounts has room: each waits for its reset.`,
-  )
+  // what holds an account, in the words its ask and its wait say: gone and refused ones never reset
+  const goneAccounts = new Set(gone.map((s) => s.account.toLowerCase()))
+  const cause = (account: string): "gone" | "refused" | undefined =>
+    goneAccounts.has(account.toLowerCase())
+      ? "gone"
+      : refused[account.toLowerCase()]
+        ? "refused"
+        : undefined
+  const holdWords = {
+    gone: "which usage.accounts no longer lists",
+    refused: `whose organisation refused its subscription (${REFUSED})`,
+  }
+  const asks = plan.asks.map((a) => {
+    const why = cause(a.from)
+    return `${a.name} is on ${a.from}, ${why ? holdWords[why] : "which a usage limit holds"}; ${a.to} has room`
+  })
+  const waits = plan.waits.map((w) => {
+    const why = cause(w.account)
+    const head = why
+      ? `${w.account}, ${holdWords[why]},`
+      : `${w.account} is held ${w.until ? `until ${w.until.replace(/\.\d{3}Z$/, "Z")}` : "by a limit screen"}`
+    return `${head} ${why ? "has" : "with"} ${w.names.join(", ")} on it, and no account in usage.accounts has room: ${why ? "each waits for one to have room" : "each waits for its reset"}.`
+  })
   if (options.dryRun)
     return [
       ...plan.checks.map((c) => `check: ${c.name} moves to ${c.to} once it answers a 1-token call`),
@@ -667,6 +781,15 @@ export async function moveCycle(options: {
       )
   }
   await writeAtomic(ledgerPath, `${JSON.stringify([...keep])}\n`)
+  await writeAtomic(refusedPath, `${JSON.stringify(refused)}\n`)
+  // a live session left on a gone account keeps its record, which names where it runs, until a later pass moves it
+  const moved = new Set(lines.map((line) => /^moved (\S+) /.exec(line)?.[1]))
+  await dropGone(
+    join(data, "resume"),
+    policy.settings,
+    new Set(gone.filter((s) => !moved.has(s.name)).map((s) => s.name)),
+    fallback,
+  )
   await writeAtomic(
     asksPath,
     `${JSON.stringify(Object.fromEntries(Object.entries(asked).filter(([key]) => keep.has(key))))}\n`,

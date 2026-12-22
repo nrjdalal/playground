@@ -8,6 +8,7 @@ import {
   orderInboxItems,
   progressItems,
   rankBetween,
+  rankMoves,
   rowOfAnswer,
   ticksAnswer,
   ticksOf,
@@ -204,6 +205,23 @@ describe("orderInboxItems", () => {
   test("in one group, a null-rank card leads a ranked card", () => {
     expect(refs(orderInboxItems([card(1, null, "v"), card(2, null, null)]))).toEqual([2, 1])
   })
+
+  test("among the pinned, the unranked lead by newest pin, then the ranked by rank whatever their pin time, so a drop among the pinned holds (PG-2737)", () => {
+    const early = "2026-12-08T09:00:00.000Z"
+    const late = "2026-12-08T10:00:00.000Z"
+    const latest = "2026-12-08T11:00:00.000Z"
+    expect(
+      refs(
+        orderInboxItems([
+          card(1, latest, "b"),
+          card(2, early),
+          card(3, early, "a"),
+          card(4, late),
+          card(5),
+        ]),
+      ),
+    ).toEqual([4, 2, 3, 1, 5])
+  })
 })
 
 // strictly between its neighbours, and only base-62 digits with no trailing "0", so Postgres text stores it and room stays below it
@@ -284,5 +302,47 @@ describe("a multiSelect ask's ticks (PG-3177)", () => {
     expect(ticksAnswer(rows, [1])).toEqual({ action: "approve", options: [1] })
     expect(ticksAnswer(rows, [2])).toEqual({ action: "deny" })
     expect(ticksAnswer(rows, [0, 2])).toBeNull()
+  })
+})
+
+describe("rankMoves (PG-2737)", () => {
+  // a group's cards in the order after a drop, by id and stored rank
+  const row = (id: string, rank: string | null = null) => ({ id, rank })
+  const applied = (order: { id: string; rank: string | null }[], moved: string) => {
+    const writes = new Map(rankMoves(order, moved).map((write) => [write.id, write.rank]))
+    return order.map((card) => ({
+      id: card.id,
+      pinnedAt: null,
+      rank: writes.get(card.id) ?? card.rank,
+    }))
+  }
+  const ids = (cards: { id: string }[]) => cards.map((card) => card.id)
+
+  test("a card dropped between two ranked neighbours writes its own row alone, between them", () => {
+    const writes = rankMoves([row("a", "B"), row("m", "Z"), row("c", "D")], "m")
+    expect(writes).toHaveLength(1)
+    expect(writes[0]?.id).toBe("m")
+    expect(between("B", writes[0]!.rank, "D")).toBe(true)
+  })
+
+  test("a card dropped among cards no one has moved ranks those after it, so the drop holds and the cards above keep today's order", () => {
+    const order = [row("b"), row("a"), row("c"), row("d", "V")]
+    expect(ids(rankMoves(order, "a"))).toEqual(["a", "c"])
+    expect(ids(orderInboxItems(applied(order, "a")))).toEqual(["b", "a", "c", "d"])
+  })
+
+  test("a card dropped at the top of a tab no one has ordered keeps that place once sorted", () => {
+    const order = [row("c"), row("a"), row("b")]
+    expect(ids(orderInboxItems(applied(order, "c")))).toEqual(["c", "a", "b"])
+  })
+
+  test("a card dropped last after ranked cards takes a key after the last", () => {
+    const writes = rankMoves([row("a", "B"), row("b", "D"), row("m")], "m")
+    expect(writes).toHaveLength(1)
+    expect(between("D", writes[0]!.rank, null)).toBe(true)
+  })
+
+  test("a card not in the order writes nothing", () => {
+    expect(rankMoves([row("a", "B")], "m")).toEqual([])
   })
 })

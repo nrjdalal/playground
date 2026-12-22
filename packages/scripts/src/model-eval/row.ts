@@ -24,6 +24,7 @@ export type ToolsRow = {
   items: number
   passAll: number
   passAt1: Interval
+  passes: number
 }
 
 export type Row = {
@@ -112,10 +113,15 @@ export const engineOf = async (
     ]),
   )
   const hfHome = env.HF_HOME ? hostPath(inspect.Mounts, env.HF_HOME) : null
-  const revision = hfHome
-    ? ((await readHost(`${hfHome}/hub/models--${repo.replace("/", "--")}/refs/main`))?.trim() ??
-      "unknown")
-    : "unknown"
+  // serve runs the --revision it was started with, which never moves refs/main, so the flag wins
+  const pinned = argOf(args, "--revision")
+  const revision =
+    typeof pinned === "string"
+      ? pinned
+      : hfHome
+        ? ((await readHost(`${hfHome}/hub/models--${repo.replace("/", "--")}/refs/main`))?.trim() ??
+          "unknown")
+        : "unknown"
   const template = argOf(args, "--chat-template")
   const templatePath = typeof template === "string" ? hostPath(inspect.Mounts, template) : null
   const templateText = templatePath ? await readHost(templatePath) : null
@@ -188,7 +194,7 @@ export const renderRow = (row: Row): string => {
     )
     .join("<br>")
   const tools = row.tools
-    ? `pass@1 ${pct(row.tools.passAt1.mean)} [${pct(row.tools.passAt1.low)}, ${pct(row.tools.passAt1.high)}], pass^3 ${pct(row.tools.passAll)}, ${row.tools.items} items; ${Object.entries(
+    ? `pass@1 ${pct(row.tools.passAt1.mean)} [${pct(row.tools.passAt1.low)}, ${pct(row.tools.passAt1.high)}], pass^${row.tools.passes} ${pct(row.tools.passAll)}, ${row.tools.items} items; ${Object.entries(
         row.tools.counts,
       )
         .map(([outcome, count]) => `${outcome} ${count}`)

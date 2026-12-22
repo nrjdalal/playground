@@ -1,3 +1,5 @@
+import { dataDir } from "@packages/env/data-dir"
+import { readReviewers } from "@packages/settings"
 import { z } from "zod"
 
 import { run } from "@/lib/dashboard/agents"
@@ -61,7 +63,19 @@ export const readReleaseTags = async (): Promise<string[]> =>
     .filter((release) => !release.isDraft && !release.isPrerelease)
     .map((release) => release.tagName)
 
-// A PR's comments by the repository's owner, oldest first: the factory posts its evidence as the owner, so another account's image is never copied.
+// Pure: the comments the factory posted its evidence in, as the repository's owner or a reviewer login, so another account's image is never copied.
+export const evidenceBodies = (
+  comments: { author: { login: string }; body: string }[],
+  repo: string,
+  reviewers: string[],
+): string[] => {
+  const trusted = [repo.split("/")[0]!, ...reviewers].map((login) => login.toLowerCase())
+  return comments
+    .filter((comment) => trusted.includes(comment.author.login.toLowerCase()))
+    .map((comment) => comment.body)
+}
+
+// A PR's evidence comments, oldest first.
 export const readOwnerComments = async (pull: Pick<Pull, "number" | "url">): Promise<string[]> => {
   const repo = repoOf(pull.url)
   const { comments } = await gh(
@@ -70,10 +84,7 @@ export const readOwnerComments = async (pull: Pick<Pull, "number" | "url">): Pro
       comments: z.array(z.object({ author: z.object({ login: z.string() }), body: z.string() })),
     }),
   )
-  const owner = repo.split("/")[0]?.toLowerCase()
-  return comments
-    .filter((comment) => comment.author.login.toLowerCase() === owner)
-    .map((comment) => comment.body)
+  return evidenceBodies(comments, repo, readReviewers(dataDir(), repo))
 }
 
 // A merge commit's whole message, for a PR whose body gives no detail.
