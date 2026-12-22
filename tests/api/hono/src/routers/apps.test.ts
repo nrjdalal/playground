@@ -5,12 +5,14 @@ import { join } from "node:path"
 
 // The router's auth refuses Better Auth's default secret under NODE_ENV=production, which CI's build step sets; any secret serves requests that carry no session. Set before the router loads.
 process.env.BETTER_AUTH_SECRET ||= "apps-router-test-secret-not-for-use-anywhere"
-const { appsRouter, deleteLimiter, orderBodySchema, orderLimiter, servePreview } =
+const { appsRouter, deleteLimiter, orderBodySchema, orderLimiter, serveChatFile, servePreview } =
   await import("../../../../../api/hono/src/routers/apps")
 const { readPreview } = await import("../../../../../api/hono/src/lib/apps/previews")
 const { Hono } = await import("../../../../../api/hono/node_modules/hono")
 const { env } = await import("../../../../../packages/env/dist/api-hono.mjs")
 const { site } = await import("../../../../../packages/config/src/site")
+const { relayAllowed } = await import("../../../../../api/hono/src/lib/relay/protocol")
+const { importGraph, SRC } = await import("../import-graph")
 const { agentReadRefusal, refuseAgentReadOffFixture } =
   await import("../../../../../api/hono/src/middlewares/agent")
 // Resolved from the API's own source, so the test holds the same auth instance the middlewares do.
@@ -78,6 +80,7 @@ describe("the apps routes", () => {
       "/previews/sidebar-mock.pdf?download=1",
       "/usage",
       "/whatsapp/chat",
+      "/whatsapp/files/photo.png",
     ]) {
       expect((await request(path)).status).toBe(401)
     }
@@ -382,5 +385,72 @@ describe("the WhatsApp chat route", () => {
   test("a session below the owner rung is refused", async () => {
     spy = signedIn("admin", site.owner.email)
     expect((await request("/whatsapp/chat")).status).toBe(403)
+    expect((await request("/whatsapp/files/photo.png")).status).toBe(403)
+  })
+})
+
+describe("the WhatsApp file route", () => {
+  test("carries the chat's agent read refusal", () => {
+    const handlers = appsRouter.routes
+      .filter((r) => r.method === "GET" && r.path === "/whatsapp/files/:name")
+      .map((r) => r.handler)
+    expect(handlers).toContain(refuseAgentReadOffFixture)
+  })
+
+  test("answers 404 for a name the chat's folders do not hold, never cached", async () => {
+    spy = signedIn("owner", site.owner.email)
+    for (const name of ["missing.png", "page.svg", "..%2Fchat.jsonl"]) {
+      const response = await request(`/whatsapp/files/${name}`)
+      expect(response.status, name).toBe(404)
+      expect(response.headers.get("cache-control"), name).toBe("no-store")
+    }
+  })
+
+  test("serves an image inline and a PDF as a download, sandboxed, never sniffed or cached", async () => {
+    const bytes = Uint8Array.from([1, 2, 3])
+    const image = serveChatFile({ bytes, type: "image/png" })
+    expect(new Uint8Array(await image.arrayBuffer())).toEqual(bytes)
+    expect(Object.fromEntries(image.headers)).toEqual({
+      "cache-control": "no-store",
+      "content-disposition": "inline",
+      "content-security-policy": "default-src 'none'; sandbox",
+      "content-type": "image/png",
+      "x-content-type-options": "nosniff",
+    })
+    const pdf = serveChatFile({ bytes, type: "application/pdf" })
+    expect(pdf.headers.get("content-disposition")).toBe("attachment")
+    expect(() => serveChatFile(null)).toThrow("No image or PDF by that name")
+  })
+})
+
+describe("the WhatsApp routes stay on this machine", () => {
+  test("the relay carries neither route", () => {
+    for (const path of ["/api/v1/apps/whatsapp/chat", "/api/v1/apps/whatsapp/files/photo.png"]) {
+      expect(relayAllowed("GET", path), path).toBe(false)
+    }
+  })
+
+  test("the hosted build mounts neither: its entry reaches neither the apps router nor the WhatsApp reader", () => {
+    const { files } = importGraph(join(SRC, "hosted.ts"))
+    expect(files.filter((file) => /^(routers\/apps|lib\/apps\/whatsapp)\.ts$/.test(file))).toEqual(
+      [],
+    )
+  })
+
+  test("the routes reach no WhatsApp client, sender, bridge or socket server", () => {
+    for (const entry of ["routers/apps.ts", "lib/apps/whatsapp.ts"]) {
+      const { files, packages } = importGraph(join(SRC, entry))
+      expect(
+        packages.filter((name) => /baileys/i.test(name)),
+        entry,
+      ).toEqual([])
+      expect(
+        files.filter((file) => /ops-wa\/(bridge|cli|outbound|server)\.ts$/.test(file)),
+        entry,
+      ).toEqual([])
+    }
+    expect(importGraph(join(SRC, "lib/apps/whatsapp.ts")).files).toContain(
+      "packages/scripts/src/ops-wa/chat.ts",
+    )
   })
 })
