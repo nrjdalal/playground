@@ -42,7 +42,7 @@ import { outboxDir } from "./outbound"
 import { ownerSteps } from "./owner-run"
 import { seedAlert } from "./seed"
 import { socketPath, serve } from "./server"
-import { applyOwnerSetting, ownerSettings } from "./setting-set"
+import { applyOwnerSetting, ownerResets, ownerSettings } from "./setting-set"
 import { waVersion } from "./version"
 import { votedOptions } from "./votes"
 
@@ -245,6 +245,7 @@ const main = async () => {
     log: (line: string) => console.log(line),
     now: Date.now,
     question: (line: string) => send.card(line),
+    resets: ownerResets(data),
     // the listed steps a session asks for with playground owner-run, each run on the owner's yes alone (ADR 0048)
     steps: ownerSteps({
       data,
