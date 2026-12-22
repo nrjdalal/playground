@@ -439,6 +439,7 @@ describe("a word too many", () => {
     ["migrate", "--archive", "dir", "--pre-squash", "abc", "--org", "made-up", "--dry-run"],
     ["orgs", "home"],
     ["orgs", "resolve", "--repo", "dir"],
+    ["owner-run", "ext-sync", "--on", "made-up"],
     ["page", "made-up.html", "--title", "a page", "--by", "made-up-worker"],
     ["rules", "gate"],
     ["settings", "get", "factory.repo"],

@@ -54,6 +54,12 @@ describe("ext:merge's gates", () => {
     expect(failing(facts({ comments: [plain] }))).toEqual([])
   })
 
+  test("a 5/5 from a reviewer login of the repo counts, and from any other it does not", () => {
+    const comments = [{ ...FIVE, author: "Acme-Checker" }]
+    expect(failing(facts({ comments, logins: ["acme-checker"] }))).toEqual([])
+    expect(failing(facts({ comments }))).toEqual(["review"])
+  })
+
   test.each<[string, Partial<ExtFacts>, string]>([
     ["a repository the hook does not guard", { guarded: false }, "extension"],
     ["a closed PR", { state: "CLOSED" }, "open"],

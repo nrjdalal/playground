@@ -8,6 +8,10 @@ import { dockerHostUrl } from "@/lib/postgres-url"
 // Playground's hosted build (Yard), on 1 or true alone, so a mistyped value fails at boot rather than serving the local dashboard.
 const hostedFlag = z.stringbool({ falsy: ["0", "false"], truthy: ["1", "true"] }).default(false)
 
+// The tunnel's https origin joins the trusted ones, so CORS, the auth server and the write guards take it with no other change.
+const withTunnel = (origins: string | undefined, host: string | undefined) =>
+  origins && host ? `${origins},https://${host}` : origins
+
 // Each env schema as its app validates it, the one source the env modules build their createEnv calls from: the shapes, and the values validation reads (runtimeEnv, before emptyStringAsUndefined reads an empty one as unset). Held apart from createEnv so a check can ask what each schema requires without validating anything; every module it reads is browser-safe, since the web's client graph comes through web-next.
 export const apiHono = {
   runtimeEnv: {
@@ -20,7 +24,10 @@ export const apiHono = {
     HONO_PORT: process.env.HONO_PORT,
     HONO_RATE_LIMIT: process.env.HONO_RATE_LIMIT,
     HONO_RATE_LIMIT_WINDOW_MS: process.env.HONO_RATE_LIMIT_WINDOW_MS,
-    HONO_TRUSTED_ORIGINS: polyfillServer(process.env.HONO_TRUSTED_ORIGINS, "https://polyfill.url"),
+    HONO_TRUSTED_ORIGINS: withTunnel(
+      polyfillServer(process.env.HONO_TRUSTED_ORIGINS, "https://polyfill.url"),
+      process.env.PLAYGROUND_TUNNEL_HOST,
+    ),
     HONO_WEB_URL: process.env.HONO_WEB_URL,
     KV_URL: process.env.KV_URL,
     PLAYGROUND_ALL_SESSIONS: process.env.PLAYGROUND_ALL_SESSIONS,
@@ -30,6 +37,7 @@ export const apiHono = {
     PLAYGROUND_HOSTED: process.env.PLAYGROUND_HOSTED,
     PLAYGROUND_SDK_PERMISSION_MODE: process.env.PLAYGROUND_SDK_PERMISSION_MODE,
     PLAYGROUND_SDK_PROBE_DIR: process.env.PLAYGROUND_SDK_PROBE_DIR,
+    PLAYGROUND_TUNNEL_HOST: process.env.PLAYGROUND_TUNNEL_HOST,
     YARD_API_URL: process.env.YARD_API_URL,
     YARD_WEB_URL: process.env.YARD_WEB_URL,
   },
@@ -66,6 +74,8 @@ export const apiHono = {
       .enum(["acceptEdits", "bypassPermissions", "default", "plan"])
       .default("bypassPermissions"),
     PLAYGROUND_SDK_PROBE_DIR: z.string().optional(),
+    // the tunnel's hostname (org.ts validates it), whose https origin is trusted above
+    PLAYGROUND_TUNNEL_HOST: z.string().optional(),
     // the hosted Yard this Playground reads and posts to with the Mac's token: its API, and its web for the approve page; unset, Yard stays off here
     YARD_API_URL: z.url().optional(),
     YARD_WEB_URL: z.url().optional(),
@@ -79,7 +89,10 @@ export const auth = {
     GITHUB_CLIENT_ID: process.env.GITHUB_CLIENT_ID,
     GITHUB_CLIENT_SECRET: process.env.GITHUB_CLIENT_SECRET,
     HONO_APP_URL: polyfillServer(process.env.HONO_APP_URL, "https://polyfill.url"),
-    HONO_TRUSTED_ORIGINS: polyfillServer(process.env.HONO_TRUSTED_ORIGINS, "https://polyfill.url"),
+    HONO_TRUSTED_ORIGINS: withTunnel(
+      polyfillServer(process.env.HONO_TRUSTED_ORIGINS, "https://polyfill.url"),
+      process.env.PLAYGROUND_TUNNEL_HOST,
+    ),
     HONO_WEB_URL: process.env.HONO_WEB_URL,
     PLAYGROUND_HOSTED: process.env.PLAYGROUND_HOSTED,
   },
@@ -132,6 +145,7 @@ export const webNext = {
     NEXT_PUBLIC_API_URL: z.url(),
     NEXT_PUBLIC_NODE_ENV: NODE_ENV,
     NEXT_PUBLIC_PLAYGROUND_HOSTED: hostedFlag,
+    NEXT_PUBLIC_PLAYGROUND_TUNNEL_HOST: z.string().optional(),
     NEXT_PUBLIC_POSTHOG_HOST: z.url().optional(),
     NEXT_PUBLIC_POSTHOG_PROJECT_TOKEN: z.string().optional(),
     NEXT_PUBLIC_USERJOT_URL: z.url().optional(),
@@ -143,6 +157,8 @@ export const webNext = {
     NEXT_PUBLIC_APP_URL: polyfillClient(process.env.NEXT_PUBLIC_APP_URL, "https://polyfill.url"),
     NEXT_PUBLIC_NODE_ENV: process.env.NODE_ENV,
     NEXT_PUBLIC_PLAYGROUND_HOSTED: process.env.NEXT_PUBLIC_PLAYGROUND_HOSTED,
+    NEXT_PUBLIC_PLAYGROUND_TUNNEL_HOST:
+      process.env.NEXT_PUBLIC_PLAYGROUND_TUNNEL_HOST ?? process.env.PLAYGROUND_TUNNEL_HOST,
     NEXT_PUBLIC_POSTHOG_HOST: process.env.NEXT_PUBLIC_POSTHOG_HOST,
     NEXT_PUBLIC_POSTHOG_PROJECT_TOKEN: process.env.NEXT_PUBLIC_POSTHOG_PROJECT_TOKEN,
     NEXT_PUBLIC_USERJOT_URL: process.env.NEXT_PUBLIC_USERJOT_URL,

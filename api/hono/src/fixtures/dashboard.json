@@ -5732,7 +5732,7 @@
       }
     ]
   },
-  "localModel": "ornith-ai/Ornith-1.5-122B-NVFP4",
+  "localModel": "RedHatAI/Qwen4-35B-A3B-NVFP4",
   "merged": {
     "example/fixture": [
       {

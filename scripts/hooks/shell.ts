@@ -3764,7 +3764,9 @@ async function examineReading(
   } else if (SHELLS.has(name))
     verdict =
       (here.visitShells ? await visit(cmd, parsed, here) : undefined) ??
-      (await nested(cmd, env, () => shell(name, args, cmd, here, visit, builtins, parsed.xargs)))
+      (await nested(cmd, env, () =>
+        withOwn(local, here, () => shell(name, args, cmd, here, visit, builtins, parsed.xargs)),
+      ))
   else if (
     (name === "source" || name === ".") &&
     (args[0]?.procs || stdinPath(args[0]?.value ?? "", here))
@@ -3773,7 +3775,9 @@ async function examineReading(
     verdict = scripts[0].unknown ? await visit(cmd, parsed, here) : undefined
     for (const script of verdict ? [] : scripts) {
       verdict = await nested(cmd, env, () =>
-        run(again(lexScript(known(script), env), cmd, parsed), here, visit, builtins),
+        withOwn(local, here, () =>
+          run(again(lexScript(known(script), env), cmd, parsed), here, visit, builtins),
+        ),
       )
       if (verdict) break
     }
@@ -3782,11 +3786,27 @@ async function examineReading(
     verdict =
       (args.some(unreadWord) ? await visit(cmd, parsed, here) : undefined) ??
       (await nested(cmd, env, () =>
-        run(again(lexScript(evalText(args), env), cmd, parsed), here, visit, builtins),
+        withOwn(local, here, () =>
+          run(again(lexScript(evalText(args), env), cmd, parsed), here, visit, builtins),
+        ),
       ))
   } else verdict = await visit(cmd, parsed, here)
   await record(cmd, name, args, here)
   return verdict
+}
+
+// Runs a script a shell, an eval or a source reads with that command's own assignments set (`X=1 bash -c …`), since the script runs with them in its environment; each variable's earlier value comes back after it
+async function withOwn<T>(own: Map<string, Text>, env: Env, body: () => Promise<T>): Promise<T> {
+  if (!own.size) return body()
+  const before = new Map([...own.keys()].map((key) => [key, env.vars.get(key)]))
+  for (const [key, value] of own) setVar(env.vars, key, value)
+  try {
+    return await body()
+  } finally {
+    for (const [key, value] of before)
+      if (value === undefined) env.vars.delete(key)
+      else env.vars.set(key, value)
+  }
 }
 
 // The script an eval runs: its words joined by spaces, past a leading `--`, which bash's and zsh's eval take as the end of its options

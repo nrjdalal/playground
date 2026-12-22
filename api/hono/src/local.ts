@@ -47,6 +47,7 @@ import {
   sessionsRouter,
   settingsRouter,
   templatesRouter,
+  tunnelRouter,
   v1Router,
   waitlistRouter,
 } from "@/routers"
@@ -199,6 +200,7 @@ socket.addEventListener("message", (event) => {
   .route("/v1/sessions/templates", templatesRouter)
   .route("/v1/sessions", sessionsRouter)
   .route("/v1/settings", settingsRouter)
+  .route("/v1/tunnel", tunnelRouter)
   .route("/v1/yard", localYardRouter)
   .route("/v1", v1Router)
   .route("/waitlist", waitlistRouter)

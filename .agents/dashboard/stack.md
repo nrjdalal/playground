@@ -34,6 +34,7 @@
   since asked in an idle `~/.portless` it names http where the 1355 proxy serves https, and the proxy's redirect reads as down.
   Settings' Things to fix then offers **Set up the web address** (the `proxy` fix) to a stack on that folder alone, whose service install reads portless's own folder on 443 alone, so the 1355 proxy and every stack on it keep running, and each stack lands on 443 at its next start.
 - ALWAYS: Serve first run's setup with none of the app's database or auth code loaded: with `POSTGRES_URL` unset or empty, `api/hono/src/main.ts` serves `firstRun()` (`api/hono/src/lib/setup/app.ts`), which imports neither `@packages/db` nor better-auth, and each of its writes passes `requireTrustedOrigin`, `requireLoopback` and `requireThisMachine` (`api/hono/src/middlewares/dashboard.ts`).
+  First run and a tunnel don't mix: each setup write also passes `refuseTunnel`, so finish first run before you set `PLAYGROUND_TUNNEL_HOST`.
   Its only database code comes in through `container.ts`: Bun's `SQL` and drizzle's `bun-sql` driver and migrator for the migration, and `provenLocal()` (`api/hono/src/lib/sessions/guard.ts`) for the proof before it.
   Its database is first run's own, by the owner's override: on loopback alone, on a random port, with user and database `postgres` and a random password, read back from `docker inspect` when it reuses the container, and `install.mdx` and `troubleshooting.mdx` say so in plain words.
   A reused container the guard refuses as exposed fails with `exposed: true` in setup's state, so the Database row's button reads Move the database onto this Mac alone, and that click moves it onto loopback (`moveToLoopback()`, `api/hono/src/lib/setup/move.ts`, the roll's move in live.md), dumping the database into the data folder before the proof.
@@ -98,6 +99,8 @@
 - ALWAYS: Keep it on loopback: the API binds `HONO_HOSTNAME` (127.0.0.1), `next dev` and the live dashboard's built next server (`HOSTNAME=127.0.0.1` in `web/next`'s `serve:app`) bind 127.0.0.1, and the dashboard is never deployed, since it reads every session's transcript.
   The hosted build is the one exception, since the owner chose Yard to be Playground deployed as a server: under `PLAYGROUND_HOSTED=1` it deploys, mounting only sign-in, health and Yard's routes (the hosted rule below).
   The owner reads this Mac's dashboard from the hosted Yard through the relay (the relay rule below), which this Mac dials out to, so nothing here listens off loopback and the hosted side keeps nothing a Mac answers.
+  A reverse ssh tunnel is the one way another machine opens it directly: the tunnel ends on this machine's loopback, so nothing listens off loopback, and `PLAYGROUND_TUNNEL_HOST` names the hostname it serves there, whose `https` origin is trusted.
+  While it is set the owner signs in by a one-time link alone, since a process on the far machine can forge any header the passwordless sign-in could check (writes.md).
 - ALWAYS: Keep the hosted build to its allowlist, decided once at boot: `api/hono/src/index.ts` imports `hosted.ts` (sign-in, health and Yard's router) under `PLAYGROUND_HOSTED=1` and `local.ts` (every other route) otherwise, so a local route never exists there, and `build:vercel` bundles `hosted.ts` alone.
   `index.ts` gives the local routes' RPC type as `AppType` and the hosted ones' as `HostedAppType`.
   It fails closed: `hosted.ts` refuses to start without the flag, a local build refuses to serve on Vercel (`VERCEL=1`), and a hosted build without `GITHUB_CLIENT_ID` and `GITHUB_CLIENT_SECRET` refuses to start, since its sign-in is GitHub's alone (a local stack offers no provider).
@@ -213,6 +216,12 @@
   the daily ledger card's title prefix (`PLAYGROUND_LEDGER_TITLE`, Firefighting, asks.md), the owner (`PLAYGROUND_OWNER_NAME`, Owner), the org's own work among stored sessions, none by default (`PLAYGROUND_ORG_NAMES` and `PLAYGROUND_ORG_PRODUCTS`, each one JavaScript regex with `\b` for a word boundary,
   which `orgSession()` in `packages/config/src/org-sessions.ts` matches for a pass that sends stored sessions to a model or a file) and the work queue,
   off by default (`WORK_GITHUB_ORG`, a GitHub login or none, and `WORK_LABEL`, Work; dashboard.md).
+  The tunnel's name is `PLAYGROUND_TUNNEL_HOST`, none by default, and the machine it ends on `PLAYGROUND_TUNNEL_TARGET`, a `user@host` or ssh alias, `mac` (the rule on loopback above),
+  on which `ops-mac-tunnel` opens the loopback ports `PLAYGROUND_TUNNEL_API_PORT`, 14000, and `PLAYGROUND_TUNNEL_WEB_PORT`, 13000: its forwards bind 127.0.0.1 at both ends.
+  Once both forwards are up it runs `portless alias <name> <web port>` and `portless alias api.<name> <api port>` there over ssh, with fixed argv and none without a name, and a refusal is one status line that leaves the tunnel up.
+  The far machine needs portless installed, its proxy running and `portless` on a non-interactive ssh PATH.
+  The web build bakes the name as `NEXT_PUBLIC_PLAYGROUND_TUNNEL_HOST`, filled from `PLAYGROUND_TUNNEL_HOST`, and `getClientApiUrl` (`web/next/src/lib/config.ts`) returns `https://api.<name>` only when the browser's hostname equals it exactly; the dashboard's WebSocket follows the same URL.
+  Name it under the base domain of the dashboard's cookies (`playground.localhost` by default, as `spark.playground.localhost`), since the session cookie reaches `api.<name>` only then.
   The owner's name is the prefix Next up ranks second (roster.md).
   The API reads the config once as it starts (`api/hono/src/lib/org.ts`).
   Slack is opted into in each machine's own job settings: ops-dm-watch by the `jobs.opsDmWatch` setting, off by default, which runs the bundled `slack` extension's script only while `ext.bundled` lists it, and ops-channel-watch by a row listed by hand in `jobs.json` (playbook's LIFECYCLE.md);

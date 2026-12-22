@@ -7,6 +7,7 @@ Sessions run in bypass-permissions mode, yet some commands still prompt (`rm`, a
 ## Spawn
 
 1. Pick the name: `bun run name <kind>` in the Playground checkout prints a new one, `<id>-<kind>`, a 6-letter id that no roster entry, ended ones included, no registry file and no backend pin holds, then the session's kind, as `k3m9px-worker` (a reused name would bring back an old session's history, a bloated context).
+   In a worktree with no `node_modules` yet (a fresh `--in` one before its `bun install`), run it from the main checkout as `bun run --cwd "$PLAYGROUND_REPO" name <kind>`, since the script imports `@packages/config/kinds` through `node_modules`.
    Every new session takes one, a checker with an id of its own: spawn.sh writes its worker into the roster's `worker` key, which nests it under that worker.
    spawn.sh takes lowercase words joined by hyphens that give the kind its mode names, as `<id>-<kind>` or an old `<kind>-<words>` (the Dashboard capitalises each word it can see, so `probe-anne-liaison`, never `probe-anneliaison`), and refuses a name that gives no kind or another (`k3m9px-reviewer` started as a worker).
    Give a worker its title with `--title "<title>"`: plain words of up to 40 characters saying what it does, which the sidebar shows in place of its first ask; spawn.sh refuses a worker without one.
@@ -32,6 +33,7 @@ Sessions run in bypass-permissions mode, yet some commands still prompt (`rm`, a
    Read [SPAWN.md](SPAWN.md) for the command of the mode you start (a worker, a runner, a checker's or probe's column, a manager) and for each flag you pass,
    and before you act on a refusal: it holds the capacity gate, the launch line with its model and effort, the resume, `--account`, `--backend glm`, `--backend local`, `--runtime herdr` with `spawn.sh restore`, `--check`, `--sandbox`, and the role and settings every launch carries.
    Before a building worker's start, its lead makes its worktree, `<main checkout>/.claude/worktrees/<branch>` on a new branch from `origin/canary`, gives it an `.env` by the `dev` skill's Start, a no-stack chore's included, and starts the worker with `--in` that worktree.
+   A worker's brief carries one `Class:` line, `opus`, `sonnet`, `haiku` or `local`, picked by brief-rush's model rule (`scripts/briefs/brief-rush.md`); spawn.sh sets the model and effort from it and refuses a brief without one.
    spawn.sh refuses a building worker whose folder is the main checkout, or any folder under its `.claude/worktrees/` with no `.env`, another repo's clone included, and its refusal prints the commands that make both;
    a worker on another repo's clone starts `--in` a Playground worktree beside the clone ([SPAWN.md](SPAWN.md#modes)), and a worker that only reads starts with `--reads-only` wherever it is.
    Done when the worktree is on its branch and holds an `.env`.
@@ -66,6 +68,7 @@ Sessions run in bypass-permissions mode, yet some commands still prompt (`rm`, a
    the lead's plan review checks that line before the worker builds,
    since two guard PRs that reserved a command for one role each took 6 rounds, 4 to 5 of their 12 spent on lists of refused spellings that the final allow list or launch check made moot.
    A worker starts its checkers in one step, once its PR's head is ready (its checks green at it): its reviewer always, and its tester (`bun run name tester`) with it when a tester's drive is due, since a reviewer started later left heads waiting over an hour; ops-sweep tells the worker's lead of a head ready 20 minutes with no review round and no live reviewer.
+   A re-test after a merge or a new head reuses the ended tester's clones under the same name, rolled onto the new head, a 0.6 s install measured, against the full install a fresh clone needs.
    Done when both are briefed, or the reviewer alone for a PR with no `web/next/` change.
    A worker's brief says that before a push it runs check-types through run-slot, marks its head green with `bun packages/scripts/src/touched-green.ts <its name>` (which runs the whole list `extensions/core/skills/code-review-loop/scripts/state.ts touched-tests <worktree> origin/canary HEAD` prints through run-slot, a docs-only head only the tests on it that can read a doc,
    `readsDocs` in `packages/scripts/src/touched-green.ts`), and leaves the full suite to GitHub Actions,
@@ -301,8 +304,8 @@ Done when every wait ends on a signal, each background task holds one measuremen
 
 ## Answer a picker
 
-Sessions in the chain ask by `SendMessage`, and `no-chat-question` refuses `AskUserQuestion` to a worker, checker, runner or probe.
-A picker that shows anyway (a session the hook cannot place, or a manager's) sits in a herdr pane, which takes no key from your hand, as Answer a permission prompt says:
+Sessions in the chain ask by `SendMessage`, and `no-chat-question` refuses `AskUserQuestion` to a worker, checker, runner or probe, and to the dispatcher, whose decision goes to the Inbox.
+A picker that shows anyway (a session the hook cannot place, or a lead's) sits in a herdr pane, which takes no key from your hand, as Answer a permission prompt says:
 
 - When a rule or a sound default decides it, end it by that section's close and resume, with a brief that gives the answer.
 - When only the owner decides it, give the resume brief the choice to post as an Inbox decision (**ask**), so the session carries on.

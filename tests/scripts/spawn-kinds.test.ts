@@ -2,7 +2,16 @@ import { describe, expect, setDefaultTimeout, test } from "bun:test"
 import { existsSync, readFileSync, readdirSync } from "node:fs"
 import { join } from "node:path"
 
-import { FACTORY_SETTINGS, launchAfterRm, lw, placing, RAN_ID, root, spawn } from "./spawn-fake"
+import {
+  FACTORY_SETTINGS,
+  launchAfterRm,
+  launchOf,
+  lw,
+  placing,
+  RAN_ID,
+  root,
+  spawn,
+} from "./spawn-fake"
 
 // Every case runs spawn.sh, which starts fake processes and waits on them; one took 19.9s on the loaded runner box, so each gets twice that.
 setDefaultTimeout(40_000)
@@ -116,12 +125,12 @@ describe("every session compacts in one 400k window (#1805)", () => {
     ["a worker", ["worker", "worker-brave-otter", "b.md", "--backend", "glm"], undefined],
     ["the second dispatcher", ["manager", "dispatcher-2", "b.md", "--backend", "glm"], undefined],
     ["a resumed worker", ["resume", "worker-brave-otter", root, id], "worker-brave-otter"],
-    ["a resumed lead", ["resume", "builder", root, id], "builder"],
+    ["a resumed second dispatcher", ["resume", "dispatcher-2", root, id], "dispatcher-2"],
   ])("%s on GLM takes the 400k window", async (_, args, pinned) => {
     const pin = pinned ? { name: pinned, backend: "glm" } : undefined
     const r = await spawn(args, [], {}, undefined, pin)
     expect(r.code).toBe(0)
-    const manager = args[0] === "manager" || pinned === "builder"
+    const manager = args[0] === "manager" || pinned === "dispatcher-2"
     const file = `factory-settings-glm-${manager ? "manager-" : ""}400k.json`
     expect(launchAfterRm(r)).toContain(` --settings ${settingsOf(r, file)} `)
     expect(builtOf(r, file).autoCompactWindow).toBe(400000)
@@ -153,6 +162,15 @@ describe("every session compacts in one 400k window (#1805)", () => {
       JSON.parse(readFileSync(join(plugin, ".claude-plugin", "plugin.json"), "utf8")).name,
     ).toBe("ws-home")
     expect(builtOf(r, "factory-settings-400k.json").enabledPlugins).toEqual({ "ws-home@ws": false })
+  })
+
+  // A resumed transcript still names the skill folder of its first start, so the launch names the current one.
+  test("a launch exports the skill folder its plugin holds", async () => {
+    const r = await spawn(["worker", "worker-brave-otter", "b.md"], [], { ROSTER_JSON: roster })
+    expect(r.code).toBe(0)
+    const launch = launchOf(r)
+    const plugin = launch.match(/ --plugin-dir (\S+)/)?.[1] ?? ""
+    expect(launch.split("\n")).toContain(`export PLAYGROUND_SKILLS=${join(plugin, "skills")}`)
   })
 
   test("--check builds no settings file", async () => {

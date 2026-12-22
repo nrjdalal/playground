@@ -1,4 +1,4 @@
-Every verdict is the reviewer's 5/5 and every GitHub check green at the head that merges (`Audit, Lint, and Build`, `test` and, on `factory.repo`, `GitGuardian`), for a diff under `web/next/` the tester's PASS there, and for an installer or first-run diff the new-user gate's PASS there.
+Every verdict is the reviewer's 5/5 and every GitHub check green at the head that merges, plus the tester's and the new-user gate's PASS there where **gate** names them.
 GitHub runs them on every push to a pull request into `canary`, so a verdict needs no run of its own and no one's go.
 `GitGuardian` on `factory.repo` reads every commit in the PR, not only the head, so a fixed secret in an earlier commit keeps it red at a clean head. The way back is: open a new branch from `canary`, carry the clean change over, and close the old PR.
 `Audit, Lint, and Build` is the last job of `auto-check-build.yml` and runs after `Lint and Build` and the suite, so a green `Lint and Build` alone leaves the gate unfilled.

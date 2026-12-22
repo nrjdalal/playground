@@ -58,6 +58,7 @@ import {
   isNotNull,
   isNull,
   lt,
+  lte,
   or,
   sql,
   TransactionRollbackError,
@@ -2042,7 +2043,7 @@ export async function postOrEdit(
       ),
     )
     .orderBy(desc(inboxItem.createdAt))
-  const twin = rows.map(toItem).find((item) => !closed(item) || ownerDone(item))
+  const twin = rows.map(toItem).find(stillEditable)
   if (!twin) return postItem(db, input, threadId, now, settingsData)
   const preview = keepPlanned(twin.preview, parsed.data.preview)
   if (isDeepStrictEqual(wordsOf({ ...parsed.data, preview }), wordsOf(twin)))
@@ -2051,12 +2052,12 @@ export async function postOrEdit(
   return edited.ok ? { ...edited, edited: true } : edited
 }
 
-// Pure: the dispatcher's one open in-flight card among items newest first: its newest item it may still edit that holds a progress block, or null on none. Another poster's card, one posted before the rule, is never it, so it neither blocks the dispatcher's card nor is named in a refusal (PG-2720); nor is the daily ledger card, which posts beside it.
+// Pure: the dispatcher's one open in-flight card among items newest first: its newest open item that holds a progress block, or null on none; a card in Done is not in flight, though a same-title post still edits and reopens one the owner sent to Done (postOrEdit). Another poster's card, one posted before the rule, is never it, so it neither blocks the dispatcher's card nor is named in a refusal (PG-2720); nor is the daily ledger card, which posts beside it.
 export function inflightOf(items: InboxItem[], ledger: string): InflightCard {
   const card = items.find(
     (item) =>
       isDispatcher(item.from) &&
-      stillEditable(item) &&
+      !closed(item) &&
       holdsProgressBlock(item.preview) &&
       !isLedgerTitle(item.title, ledger),
   )
@@ -2241,6 +2242,9 @@ export async function answerItem(
       ok: false,
     }
   }
+  // a pinned card is cleared by no click, batch or CLI call until it is unpinned
+  if (current.pinnedAt && ["archive", "clear", "dismiss"].includes(input.action))
+    return { code: "CONFLICT", message: "This item is pinned; unpin it first", ok: false }
   const words = [input.note, input.text, ...Object.values(input.comments ?? {})]
   if (await holdsRevealed(current, words, reveal)) return REVEALED
   if (input.action === "archive") return archive(db, current, now)
@@ -3675,7 +3679,7 @@ export async function openItems(
   return rows.map(toItem)
 }
 
-// Done: moves the answered decisions and drafts, those he replied to included, and the updates named to Done at once, recording when inside their answer, so no column is added, waking any he put off or archived, and marks an update read, keeping when it was read; an open decision or draft asks something of him and is left.
+// Done: moves the answered decisions and drafts, those he replied to included, and the updates named to Done at once, recording when inside their answer, so no column is added, waking any he put off or archived, and marks an update read, keeping when it was read; an open decision or draft asks something of him and is left, as is a pinned item.
 export async function dismissItems(
   db: Database,
   ids: string[],
@@ -3707,6 +3711,7 @@ export async function dismissItems(
         ),
         sql`${inboxItem.answer} ->> 'dismissedAt' is null`,
         inArray(inboxItem.id, ids),
+        or(isNull(inboxItem.pinnedAt), lte(inboxItem.pinnedAt, OWNER_UNPINNED)),
       ),
     )
     .returning()

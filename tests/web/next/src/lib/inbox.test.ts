@@ -66,6 +66,7 @@ import {
   sendWhy,
   SHELF_LABELS,
   shelfRow,
+  unreadIds,
   shelfToOpen,
   STUCK_QUEUED_MS,
   takenSpan,
@@ -914,6 +915,40 @@ describe("Dismiss", () => {
 })
 
 // PG-1074: a shelf's tab does what its place says, whatever words it shows.
+describe("a pinned card (PG-3362)", () => {
+  const pinnedAt = "2026-10-07T11:00:00.000Z"
+  const shelves = ["archived", "done", "inbox", "planned", "progress", "snoozed"] as const
+
+  test("offers no verb on any shelf", () => {
+    for (const kind of ["decision", "draft", "update"] as const)
+      for (const shelf of shelves) expect(verbs(item({ kind, pinnedAt }), shelf)).toEqual([])
+    expect(verbs(item({ kind: "update" }), "inbox")).toContain("dismiss")
+  })
+
+  test("is skipped by Dismiss all in Archive and by Mark all in Done as read", () => {
+    const pinned = item({ kind: "update", pinnedAt, ref: 5 })
+    const loose = item({ kind: "update", ref: 6 })
+    expect(shelfRow("archived", [pinned, loose]).bulk).toEqual({ each: true, ids: ["id-6"] })
+    expect(shelfRow("done", [pinned, loose])).toEqual({
+      bulk: { each: false, ids: ["id-6"] },
+      muted: false,
+      unread: 1,
+    })
+    expect(shelfRow("archived", [pinned]).bulk).toBeNull()
+    expect(shelfRow("done", [pinned]).muted).toBe(true)
+  })
+
+  test("is skipped by Mark all as read", () => {
+    const shown = [
+      item({ kind: "update", pinnedAt, ref: 5 }),
+      item({ kind: "update", ref: 6 }),
+      item({ kind: "decision", ref: 7 }),
+      item({ kind: "update", readAt: pinnedAt, ref: 8 }),
+    ]
+    expect(unreadIds(shown)).toEqual(["id-6", "id-7"])
+  })
+})
+
 describe("a shelf's row, by its place", () => {
   const read = item({ answer: { dismissedAt: "2026-10-07T11:00:00.000Z" }, kind: "update", ref: 2 })
   const unread = item({ kind: "update", ref: 3 })

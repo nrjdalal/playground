@@ -3516,6 +3516,33 @@ describe.skipIf(!dockerUp())("the inbox store", () => {
       title: `Pinned ${crypto.randomUUID()}`,
     })
 
+    for (const action of ["archive", "clear", "dismiss"] as const)
+      test(`a pinned ask refuses ${action}, and takes it once unpinned`, async () => {
+        const posted = await post(decision(PREVIEWS.ask))
+        await store.pinItem(db, posted.id, true, { by: "owner" })
+        expect(await store.answerItem(db, posted.id, { action }, { actor })).toEqual({
+          code: "CONFLICT",
+          message: "This item is pinned; unpin it first",
+          ok: false,
+        })
+        expect(await store.getItem(db, posted.id)).toMatchObject({ answer: null, status: "open" })
+        await store.pinItem(db, posted.id, false, { by: "owner" })
+        expect(await store.answerItem(db, posted.id, { action }, { actor })).toMatchObject({
+          ok: true,
+        })
+      })
+
+    test("a pinned update is left by Done, alone or in a batch, until it is unpinned", async () => {
+      const pinned = await post(progress("pinned"))
+      const loose = await post(progress("loose"))
+      await store.pinItem(db, pinned.id, true, { by: "session" })
+      expect(await store.dismissItems(db, [pinned.id])).toBe(0)
+      expect(await store.dismissItems(db, [pinned.id, loose.id])).toBe(1)
+      expect(await store.getItem(db, pinned.id)).toMatchObject({ answer: null, readAt: null })
+      await store.pinItem(db, pinned.id, false, { by: "owner" })
+      expect(await store.dismissItems(db, [pinned.id])).toBe(1)
+    })
+
     test("pins and unpins by id or tag, and neither reads as an edit", async () => {
       const posted = await post(decision(PREVIEWS.ask))
       const at = new Date("2026-12-08T10:00:00.000Z")
@@ -3585,8 +3612,8 @@ describe.skipIf(!dockerUp())("the inbox store", () => {
       const edited = await store.editItem(db, ask.id, decision(PREVIEWS.delete))
       expect(edited).toMatchObject({ item: { pinnedAt: expect.any(String) }, ok: true })
       const update = await post(progress("40%"))
-      await store.pinItem(db, update.id, true, { by: "owner" })
       expect(await store.dismissItems(db, [update.id])).toBe(1)
+      await store.pinItem(db, update.id, true, { by: "owner" })
       const reopened = await store.editItem(db, update.id, {
         ...progress("80%"),
         title: update.title,

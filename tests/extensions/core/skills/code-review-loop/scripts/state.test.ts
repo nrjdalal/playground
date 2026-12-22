@@ -1,5 +1,7 @@
 import { afterAll, expect, spyOn, test } from "bun:test"
 import {
+  chmodSync,
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -13,6 +15,7 @@ import { join } from "node:path"
 
 import * as state from "../../../../../../extensions/core/skills/code-review-loop/scripts/state"
 import * as gate from "../../../../../../packages/config/src/verdicts"
+import { boxEnv } from "../../../../../../packages/scripts/src/box-env"
 import { GH_STALE_MS } from "../../../../../../packages/scripts/src/gh-read"
 import { REQUIRED_CHECKS } from "../../../../../../packages/scripts/src/pr-merge/gates"
 import { TEST_DEADLINE_MS } from "../../../../../../packages/scripts/src/sandbox"
@@ -1187,7 +1190,8 @@ test("09f pr reads over REST when GraphQL is spent, and says so", async () => {
   expect(text).toContain("round 1 3/5")
   expect(text).toContain("comment 1 a.py:3 (ours, author replied, resolution unknown): Off by one.")
   expect(calls.filter((c) => c.includes("graphql")).length).toBe(1)
-  expect(calls.length).toBe(6)
+  // one of them reads the reviewer settings
+  expect(calls.length).toBe(7)
 })
 
 // pr's printed lines over REST for these issue comments, no threads or reviews.
@@ -1341,7 +1345,8 @@ test("09i scan reads over REST when GraphQL is spent, and any other failure stil
   expect(lines.some((l) => l.startsWith("#161 abcdef0 UNREVIEWED"))).toBe(true)
   expect(lines.at(-1)!.startsWith("RESULT: 2 open, 1 with an unscored head")).toBe(true)
   expect(scanCalls.filter((c) => c.includes("graphql")).length).toBe(1)
-  expect(scanCalls.length).toBe(5)
+  // one of them reads the reviewer settings
+  expect(scanCalls.length).toBe(6)
   expect(raised).toBe(true)
 })
 
@@ -2190,7 +2195,7 @@ const junit = (files: string[], red: string[]): string =>
     .join("")}</testsuites>`
 
 // The fake run: `red` names a run's red files, `report` writes its report (undefined writes none), `exit` gives its exit code, 0 when none is red and 1 otherwise unless the case gives its own, and `out` its output, empty unless the case gives its own.
-const runMerge = (
+const runMerge = async (
   repo: string,
   head: string,
   red: (clone: string, files: string[]) => string[] = (clone, files) =>
@@ -2199,11 +2204,11 @@ const runMerge = (
   report: (files: string[], red: string[]) => string | undefined = junit,
   exit: (files: string[], red: string[]) => number = (_files, reds) => (reds.length ? 1 : 0),
   out: (files: string[]) => string = () => "",
-): { calls: string[][]; code: number | undefined; lines: string[]; runners: string[] } => {
+): Promise<{ calls: string[][]; code: number | undefined; lines: string[]; runners: string[] }> => {
   const real = { ...state.io }
   const calls: string[][] = []
   const runners: string[] = []
-  state.io.tests = (session, clone, files, path, runner) => {
+  state.io.tests = async (session, clone, files, path, runner) => {
     calls.push([session, ...files])
     runners.push(runner)
     const reds = red(clone, files)
@@ -2219,7 +2224,7 @@ const runMerge = (
   const realCode = process.exitCode
   process.exitCode = 0
   try {
-    state.cmdMerge(...args)
+    await state.cmdMerge(...args)
     return { calls, code: process.exitCode, lines, runners }
   } finally {
     console.log = realLog
@@ -2228,13 +2233,13 @@ const runMerge = (
   }
 }
 
-test("12a merge: a conflict with canary names the conflicted files, exits 1 and runs no test (#2468)", () => {
+test("12a merge: a conflict with canary names the conflicted files, exits 1 and runs no test (#2468)", async () => {
   const [repo, head] = mergeRepo(
     { "src/a.ts": "export const a = 2\n" },
     { "src/a.ts": "export const a = 3\n" },
   )
   const canary = git(repo, "rev-parse", "--short=7", "canary")
-  const out = runMerge(repo, head)
+  const out = await runMerge(repo, head)
   expect(out.lines).toEqual([`CONFLICT on ${canary}: src/a.ts`])
   expect(out.code).toBe(1)
   expect(out.calls).toEqual([])
@@ -2247,13 +2252,13 @@ const redTogether = (clone: string, files: string[]): string[] =>
     ? files.filter((f) => readFileSync(join(clone, f), "utf8").includes("expects a = 3"))
     : []
 
-test("12b merge: a touched test red on the merge, green at the head and at canary, is a canary-only red (#2468)", () => {
+test("12b merge: a touched test red on the merge, green at the head and at canary, is a canary-only red (#2468)", async () => {
   const [repo, head] = mergeRepo(
     { "src/a.ts": "export const a = 2\n" },
     { "tests/src/a.test.ts": "expects a = 3\n" },
   )
   const canary = git(repo, "rev-parse", "--short=7", "canary")
-  const out = runMerge(repo, head, redTogether)
+  const out = await runMerge(repo, head, redTogether)
   expect(out.lines).toEqual([`CANARY-RED on ${canary}: tests/src/a.test.ts`])
   expect(out.code).toBe(1)
   expect(out.calls).toEqual([
@@ -2266,13 +2271,13 @@ test("12b merge: a touched test red on the merge, green at the head and at canar
   expect(git(repo, "status", "--porcelain")).toBe("")
 })
 
-test("12c merge: green touched tests on the merge read clean, and a red at both is the PR's own, on its own line (#2468)", () => {
+test("12c merge: green touched tests on the merge read clean, and a red at both is the PR's own, on its own line (#2468)", async () => {
   const [clean, cleanHead] = mergeRepo(
     { "src/a.ts": "export const a = 2\n" },
     { "b.txt": "b, from canary\n" },
   )
   const canary = git(clean, "rev-parse", "--short=7", "canary")
-  const out = runMerge(clean, cleanHead)
+  const out = await runMerge(clean, cleanHead)
   expect(out.lines).toEqual([`CLEAN on ${canary}: 1 touched tests`])
   expect(out.code).toBe(0)
   expect(git(clean, "rev-parse", "HEAD")).toBe(cleanHead)
@@ -2282,7 +2287,7 @@ test("12c merge: green touched tests on the merge read clean, and a red at both 
     { "b.txt": "b, from canary\n" },
   )
   const ownCanary = git(own, "rev-parse", "--short=7", "canary")
-  const mine = runMerge(own, ownHead)
+  const mine = await runMerge(own, ownHead)
   expect(mine.lines).toEqual([
     `CLEAN on ${ownCanary}: 1 touched tests`,
     "HEAD-RED: tests/src/a.test.ts",
@@ -2290,19 +2295,19 @@ test("12c merge: green touched tests on the merge read clean, and a red at both 
   expect(mine.code).toBe(0)
 })
 
-test("12d merge: a lockfile canary changed is named, with no test run, since the clone's install is the head's (#2468)", () => {
+test("12d merge: a lockfile canary changed is named, with no test run, since the clone's install is the head's (#2468)", async () => {
   const [repo, head] = mergeRepo(
     { "src/a.ts": "export const a = 2\n" },
     { "bun.lock": "{}\n", "tests/src/a.test.ts": "RED since canary\n" },
   )
   const canary = git(repo, "rev-parse", "--short=7", "canary")
-  const out = runMerge(repo, head)
+  const out = await runMerge(repo, head)
   expect(out.lines).toEqual([`LOCK-CHANGED on ${canary}: bun.lock; no tests ran`])
   expect(out.code).toBe(0)
   expect(out.calls).toEqual([])
 })
 
-test("12x merge: a pnpm-lock.yaml canary changed is named as LOCK-CHANGED, with no test run, since the clone's install is the head's (#3078)", () => {
+test("12x merge: a pnpm-lock.yaml canary changed is named as LOCK-CHANGED, with no test run, since the clone's install is the head's (#3078)", async () => {
   const [repo, head] = mergeRepo(
     { "src/a.ts": "export const a = 2\n" },
     {
@@ -2311,33 +2316,33 @@ test("12x merge: a pnpm-lock.yaml canary changed is named as LOCK-CHANGED, with 
     },
   )
   const canary = git(repo, "rev-parse", "--short=7", "canary")
-  const out = runMerge(repo, head)
+  const out = await runMerge(repo, head)
   expect(out.lines).toEqual([`LOCK-CHANGED on ${canary}: pkg/pnpm-lock.yaml; no tests ran`])
   expect(out.code).toBe(0)
   expect(out.calls).toEqual([])
 })
 
-test("12e merge: a test run that throws still leaves the clone at the head (#2468)", () => {
+test("12e merge: a test run that throws still leaves the clone at the head (#2468)", async () => {
   const [repo, head] = mergeRepo(
     { "src/a.ts": "export const a = 2\n" },
     { "b.txt": "b, from canary\n" },
   )
-  expect(() =>
+  await expect(
     runMerge(repo, head, () => {
       throw new Error("run-slot refused")
     }),
-  ).toThrow("run-slot refused")
+  ).rejects.toThrow("run-slot refused")
   expect(git(repo, "rev-parse", "HEAD")).toBe(head)
   expect(git(repo, "status", "--porcelain")).toBe("")
 })
 
-test("12g merge: a clone on a branch at the head goes back to that branch, not a detached head (#2468)", () => {
+test("12g merge: a clone on a branch at the head goes back to that branch, not a detached head (#2468)", async () => {
   const [repo, head] = mergeRepo(
     { "src/a.ts": "export const a = 2\n" },
     { "b.txt": "b, from canary\n" },
   )
   git(repo, "checkout", "-q", "pr")
-  runMerge(repo, head)
+  await runMerge(repo, head)
   expect(git(repo, "symbolic-ref", "--short", "HEAD")).toBe("pr")
   expect(git(repo, "rev-parse", "HEAD")).toBe(head)
 })
@@ -2354,13 +2359,13 @@ test("12f merge takes four arguments on its command line, or three with --confli
   }
 })
 
-test("12h merge: a red at canary itself is canary's own, on its own line, and the round goes on (#2468)", () => {
+test("12h merge: a red at canary itself is canary's own, on its own line, and the round goes on (#2468)", async () => {
   const [repo, head] = mergeRepo(
     { "src/a.ts": "export const a = 2\n" },
     { "tests/src/a.test.ts": "RED on canary\n" },
   )
   const canary = git(repo, "rev-parse", "--short=7", "canary")
-  const out = runMerge(repo, head)
+  const out = await runMerge(repo, head)
   expect(out.lines).toEqual([
     `CLEAN on ${canary}: 1 touched tests`,
     `BASE-RED on ${canary}: tests/src/a.test.ts`,
@@ -2387,14 +2392,14 @@ const bothRed = (more: boolean) => {
   return { red, report }
 }
 
-test("12t merge: a test red at the head and at canary with the same failed cases is canary's own, BASE-RED (PG-2808)", () => {
+test("12t merge: a test red at the head and at canary with the same failed cases is canary's own, BASE-RED (PG-2808)", async () => {
   const [repo, head] = mergeRepo(
     { "src/a.ts": "export const a = 2\n", "tests/src/a.test.ts": "RED on both\n" },
     { "tests/src/a.test.ts": "RED on both\n" },
   )
   const canary = git(repo, "rev-parse", "--short=7", "canary")
   const { red, report } = bothRed(false)
-  const out = runMerge(repo, head, red, undefined, report)
+  const out = await runMerge(repo, head, red, undefined, report)
   expect(out.lines).toEqual([
     `CLEAN on ${canary}: 1 touched tests`,
     `BASE-RED on ${canary}: tests/src/a.test.ts`,
@@ -2403,14 +2408,14 @@ test("12t merge: a test red at the head and at canary with the same failed cases
   expect(git(repo, "rev-parse", "HEAD")).toBe(head)
 })
 
-test("12u merge: a test red at the head and at canary with a failed case the head alone fails is the PR's own, HEAD-RED (PG-2808)", () => {
+test("12u merge: a test red at the head and at canary with a failed case the head alone fails is the PR's own, HEAD-RED (PG-2808)", async () => {
   const [repo, head] = mergeRepo(
     { "src/a.ts": "export const a = 2\n", "tests/src/a.test.ts": "RED on both\n" },
     { "tests/src/a.test.ts": "RED on both\n" },
   )
   const canary = git(repo, "rev-parse", "--short=7", "canary")
   const { red, report } = bothRed(true)
-  const out = runMerge(repo, head, red, undefined, report)
+  const out = await runMerge(repo, head, red, undefined, report)
   expect(out.lines).toEqual([
     `CLEAN on ${canary}: 1 touched tests`,
     "HEAD-RED: tests/src/a.test.ts",
@@ -2418,7 +2423,7 @@ test("12u merge: a test red at the head and at canary with a failed case the hea
   expect(out.code).toBe(0)
 })
 
-test("12v merge: a test that throws as it loads at the head, while canary fails a case of it, is the PR's own, HEAD-RED (PG-2808)", () => {
+test("12v merge: a test that throws as it loads at the head, while canary fails a case of it, is the PR's own, HEAD-RED (PG-2808)", async () => {
   const [repo, head] = mergeRepo(
     { "src/a.ts": "export const a = 2\n", "tests/src/a.test.ts": "RED on both\n" },
     { "tests/src/a.test.ts": "RED on both\n" },
@@ -2431,7 +2436,7 @@ test("12v merge: a test that throws as it loads at the head, while canary fails 
   }
   const report = (files: string[], reds: string[]) =>
     at.includes("= 2") ? "<testsuites></testsuites>" : junit(files, reds)
-  const out = runMerge(repo, head, red, undefined, report)
+  const out = await runMerge(repo, head, red, undefined, report)
   expect(out.lines).toEqual([
     `CLEAN on ${canary}: 1 touched tests`,
     "HEAD-RED: tests/src/a.test.ts",
@@ -2464,10 +2469,10 @@ const onCanary =
       ? files.filter((f) => reds.includes(f))
       : []
 
-test("12i merge: one red in a long list, read from the report, runs again alone, not the list (#2468)", () => {
+test("12i merge: one red in a long list, read from the report, runs again alone, not the list (#2468)", async () => {
   const [repo, head] = mergeRepo(eight, { "b.txt": "b, from canary\n" })
   const canary = git(repo, "rev-parse", "--short=7", "canary")
-  const out = runMerge(repo, head, onCanary(t(8)))
+  const out = await runMerge(repo, head, onCanary(t(8)))
   expect(out.lines).toEqual([`CANARY-RED on ${canary}: ${t(8)}`])
   expect(out.calls.map((c) => c.slice(1))).toEqual([
     [1, 2, 3, 4, 5, 6, 7, 8].map(t),
@@ -2476,11 +2481,11 @@ test("12i merge: one red in a long list, read from the report, runs again alone,
   ])
 })
 
-test("12l merge: two reds run again together, and each lands by where it is red (#2468)", () => {
+test("12l merge: two reds run again together, and each lands by where it is red (#2468)", async () => {
   const [repo, head] = mergeRepo(eight, { "b.txt": "b, from canary\n" })
   const canary = git(repo, "rev-parse", "--short=7", "canary")
   const own = onCanary(t(8))
-  const out = runMerge(repo, head, (clone, files) => [
+  const out = await runMerge(repo, head, (clone, files) => [
     ...files.filter((f) => f === t(3)),
     ...own(clone, files),
   ])
@@ -2492,10 +2497,10 @@ test("12l merge: two reds run again together, and each lands by where it is red 
   ])
 })
 
-test("12j merge: a red only beside the other files, green when it runs again alone, is named, never read as clean (#2468)", () => {
+test("12j merge: a red only beside the other files, green when it runs again alone, is named, never read as clean (#2468)", async () => {
   const [repo, head] = mergeRepo(eight, { "b.txt": "b, from canary\n" })
   const canary = git(repo, "rev-parse", "--short=7", "canary")
-  const out = runMerge(repo, head, (_c, files) =>
+  const out = await runMerge(repo, head, (_c, files) =>
     files.includes(t(3)) ? files.filter((f) => f === t(1)) : [],
   )
   expect(out.lines).toEqual([
@@ -2504,13 +2509,13 @@ test("12j merge: a red only beside the other files, green when it runs again alo
   expect(out.code).toBe(0)
 })
 
-test("12m merge: a red run with no report runs every touched test again, once, and says so (#2468)", () => {
+test("12m merge: a red run with no report runs every touched test again, once, and says so (#2468)", async () => {
   const [repo, head] = mergeRepo(
     { "src/t1.ts": "1\n", "src/t2.ts": "2\n", [t(1)]: "g\n", [t(2)]: "g\n" },
     { "b.txt": "b, from canary\n" },
   )
   const canary = git(repo, "rev-parse", "--short=7", "canary")
-  const out = runMerge(repo, head, onCanary(t(1)), undefined, () => undefined)
+  const out = await runMerge(repo, head, onCanary(t(1)), undefined, () => undefined)
   expect(out.lines).toEqual([
     `CANARY-RED on ${canary}: ${t(1)} ${t(2)}`,
     `NO-REPORT on ${canary}: a red run's report named no red file on the merge, so all 2 touched tests ran again; on the merge's second run; each such run counts every file it ran as red`,
@@ -2523,10 +2528,10 @@ test("12m merge: a red run with no report runs every touched test again, once, a
   ])
 })
 
-test("12n merge: a test file a red run's report leaves out and that is red alone too, as bun leaves out one that throws as it loads, is red (#2468)", () => {
+test("12n merge: a test file a red run's report leaves out and that is red alone too, as bun leaves out one that throws as it loads, is red (#2468)", async () => {
   const [repo, head] = mergeRepo(eight, { "b.txt": "b, from canary\n" })
   const canary = git(repo, "rev-parse", "--short=7", "canary")
-  const out = runMerge(repo, head, onCanary(t(8)), undefined, (files, red) =>
+  const out = await runMerge(repo, head, onCanary(t(8)), undefined, (files, red) =>
     junit(
       files.filter((f) => !red.includes(f)),
       [],
@@ -2581,14 +2586,14 @@ test("13v chunksOf cuts by expected time: slow files that would fill one 200-fil
   ).toEqual([1, 2])
 })
 
-test("13w merge cuts its chunks by the clone's tests/timings.json", () => {
+test("13w merge cuts its chunks by the clone's tests/timings.json", async () => {
   const timings = { files: { [t(1)]: 1_000_000, [t(2)]: 1_000_000 } }
   const [repo, head] = mergeRepo(
     { ...eight, "tests/timings.json": `${JSON.stringify(timings)}\n` },
     { "b.txt": "b, from canary\n" },
   )
   const canary = git(repo, "rev-parse", "--short=7", "canary")
-  const out = runMerge(repo, head)
+  const out = await runMerge(repo, head)
   expect(out.lines).toEqual([`CLEAN on ${canary}: 8 touched tests`])
   expect(out.calls.map((c) => c.slice(1))).toEqual([[t(1)], [2, 3, 4, 5, 6, 7, 8].map(t)])
 })
@@ -2615,21 +2620,21 @@ test("13x chunks writes the list's time cut as one list file per chunk and print
   expect(readFileSync(paths[1]!, "utf8")).toBe(`${files.slice(1).join("\n")}\n`)
 })
 
-test("13b merge runs a touched list past 200 files in chunks, one call each (#3045)", () => {
+test("13b merge runs a touched list past 200 files in chunks, one call each (#3045)", async () => {
   const many = Object.fromEntries(
     Array.from({ length: 201 }, (_, i) => [`tests/src/c${i}.test.ts`, "green\n"]),
   )
   const [repo, head] = mergeRepo(many, { "b.txt": "b, from canary\n" })
   const canary = git(repo, "rev-parse", "--short=7", "canary")
-  const out = runMerge(repo, head)
+  const out = await runMerge(repo, head)
   expect(out.lines).toEqual([`CLEAN on ${canary}: 201 touched tests`])
   expect(out.calls.map((c) => c.length - 1)).toEqual([200, 1])
 })
 
-test("13c merge reads a chunk the sandbox's deadline cut, with no failed case, as TIMEOUT naming its chunk, never a red (#3045)", () => {
+test("13c merge reads a chunk the sandbox's deadline cut, with no failed case, as TIMEOUT naming its chunk, never a red (#3045)", async () => {
   const [repo, head] = mergeRepo(eight, { "b.txt": "b, from canary\n" })
   const canary = git(repo, "rev-parse", "--short=7", "canary")
-  const out = runMerge(
+  const out = await runMerge(
     repo,
     head,
     undefined,
@@ -2645,13 +2650,13 @@ test("13c merge reads a chunk the sandbox's deadline cut, with no failed case, a
   expect(git(repo, "rev-parse", "HEAD")).toBe(head)
 })
 
-test("13d merge still reads a real failed case in a chunk the deadline cut as the PR's own red (#3045)", () => {
+test("13d merge still reads a real failed case in a chunk the deadline cut as the PR's own red (#3045)", async () => {
   const [repo, head] = mergeRepo(
     { ...eight, [t(3)]: "RED in the PR\n" },
     { "b.txt": "b, from canary\n" },
   )
   const canary = git(repo, "rev-parse", "--short=7", "canary")
-  const out = runMerge(repo, head, undefined, undefined, undefined, (files, reds) =>
+  const out = await runMerge(repo, head, undefined, undefined, undefined, (files, reds) =>
     files.length > 1 ? 124 : reds.length ? 1 : 0,
   )
   expect(out.lines).toEqual([
@@ -2706,14 +2711,14 @@ test("13f testsArgv's pytest form runs the clone's own venv from the clone, its 
   ])
 })
 
-test("13g merge on a clone with no test runner says so, runs no test and names no red (#2974)", () => {
+test("13g merge on a clone with no test runner says so, runs no test and names no red (#2974)", async () => {
   const [repo, head] = mergeRepo(
     { "tests/src/a.test.ts": "RED in the PR\n" },
     { "b.txt": "b, from canary\n" },
     { "b.txt": "b\n", "src/a.ts": "export const a = 1\n", "tests/src/a.test.ts": "green\n" },
   )
   const canary = git(repo, "rev-parse", "--short=7", "canary")
-  const out = runMerge(repo, head)
+  const out = await runMerge(repo, head)
   expect(out.lines).toEqual([
     `NO-RUNNER on ${canary}: the clone has no test:file script and no pyproject.toml with a .venv, so no touched test ran; run them by hand by code-review-loop's touched-tests form`,
   ])
@@ -2722,7 +2727,7 @@ test("13g merge on a clone with no test runner says so, runs no test and names n
   expect(git(repo, "rev-parse", "HEAD")).toBe(head)
 })
 
-test("13h merge on a Python clone runs pytest and reads its red by the report, with no false HEAD-RED for a green file (#2971, #2987)", () => {
+test("13h merge on a Python clone runs pytest and reads its red by the report, with no false HEAD-RED for a green file (#2971, #2987)", async () => {
   const [repo, head] = mergeRepo(
     { "tests/test_a.py": "RED in the PR\n", "tests/test_b.py": "green, changed\n" },
     { "b.txt": "b, from canary\n" },
@@ -2735,7 +2740,7 @@ test("13h merge on a Python clone runs pytest and reads its red by the report, w
   )
   writeFiles(repo, { ".venv/bin/python": "" })
   const canary = git(repo, "rev-parse", "--short=7", "canary")
-  const out = runMerge(repo, head)
+  const out = await runMerge(repo, head)
   expect(out.lines).toEqual([`CLEAN on ${canary}: 2 touched tests`, "HEAD-RED: tests/test_a.py"])
   expect([...new Set(out.runners)]).toEqual(["pytest"])
 })
@@ -2751,50 +2756,50 @@ const cutAt = (n: number) => {
 const cutLine = (canary: string, where: string, file: string) =>
   `TIMEOUT on ${canary}: ${where} (1 file) hit the sandbox's deadline, so the files it had not reported read neither red nor clean: ${file}`
 
-test("13i merge reads a cut on the merge's second run as TIMEOUT alone, never a BATCH-RED (#3045)", () => {
+test("13i merge reads a cut on the merge's second run as TIMEOUT alone, never a BATCH-RED (#3045)", async () => {
   const [repo, head] = mergeRepo(
     { ...eight, [t(3)]: "RED in the PR\n" },
     { "b.txt": "b, from canary\n" },
   )
   const canary = git(repo, "rev-parse", "--short=7", "canary")
   const { exit, report } = cutAt(2)
-  const out = runMerge(repo, head, undefined, undefined, report, exit)
+  const out = await runMerge(repo, head, undefined, undefined, report, exit)
   expect(out.lines).toEqual([cutLine(canary, "on the merge's second run, chunk 1 of 1", t(3))])
   expect(out.code).toBe(1)
   expect(out.calls).toHaveLength(2)
 })
 
-test("13j merge reads a cut at the head as TIMEOUT alone, never a CANARY-RED (#3045)", () => {
+test("13j merge reads a cut at the head as TIMEOUT alone, never a CANARY-RED (#3045)", async () => {
   const [repo, head] = mergeRepo(
     { ...eight, [t(3)]: "RED in the PR\n" },
     { "b.txt": "b, from canary\n" },
   )
   const canary = git(repo, "rev-parse", "--short=7", "canary")
   const { exit, report } = cutAt(3)
-  const out = runMerge(repo, head, undefined, undefined, report, exit)
+  const out = await runMerge(repo, head, undefined, undefined, report, exit)
   expect(out.lines).toEqual([cutLine(canary, "at the head, chunk 1 of 1", t(3))])
   expect(out.code).toBe(1)
   expect(git(repo, "rev-parse", "HEAD")).toBe(head)
 })
 
-test("13k merge reads a cut at canary as TIMEOUT alone, never a HEAD-RED for a red the head may share (#3045)", () => {
+test("13k merge reads a cut at canary as TIMEOUT alone, never a HEAD-RED for a red the head may share (#3045)", async () => {
   const [repo, head] = mergeRepo(
     { "src/a.ts": "export const a = 2\n", "tests/src/a.test.ts": "RED on both\n" },
     { "tests/src/a.test.ts": "RED on both\n" },
   )
   const canary = git(repo, "rev-parse", "--short=7", "canary")
   const { exit, report } = cutAt(4)
-  const out = runMerge(repo, head, undefined, undefined, report, exit)
+  const out = await runMerge(repo, head, undefined, undefined, report, exit)
   expect(out.lines).toEqual([cutLine(canary, `at ${canary}, chunk 1 of 1`, "tests/src/a.test.ts")])
   expect(out.code).toBe(1)
   expect(out.calls).toHaveLength(4)
 })
 
-test("13l merge reads a cut lone run of a file the report left out as TIMEOUT alone, never a red or a NO-REPORT (#3045)", () => {
+test("13l merge reads a cut lone run of a file the report left out as TIMEOUT alone, never a red or a NO-REPORT (#3045)", async () => {
   const [repo, head] = mergeRepo(eight, { "b.txt": "b, from canary\n" })
   const canary = git(repo, "rev-parse", "--short=7", "canary")
   let call = 0
-  const out = runMerge(
+  const out = await runMerge(
     repo,
     head,
     onCanary(t(8)),
@@ -2835,14 +2840,14 @@ const venvRepo = (src: (repo: string) => string): [string, string] => {
   return [repo, head]
 }
 
-test("13m merge on a Python clone whose .venv points at another folder names it and the run-slot uv sync that fixes it, and runs no test (#3124, #3168)", () => {
+test("13m merge on a Python clone whose .venv points at another folder names it and the run-slot uv sync that fixes it, and runs no test (#3124, #3168)", async () => {
   const old = join(scratch(), "old-clone", "src")
   mkdirSync(old, { recursive: true })
   const [repo, head] = venvRepo(() => old)
   writeFiles(repo, { "uv.lock": "version = 1\n" })
   const canary = git(repo, "rev-parse", "--short=7", "canary")
   // every run exits 4 with no report, as pytest does when conftest.py's import of the project fails through the old folder's .pth
-  const out = runMerge(
+  const out = await runMerge(
     repo,
     head,
     (_clone, files) => files,
@@ -2858,10 +2863,10 @@ test("13m merge on a Python clone whose .venv points at another folder names it 
   expect(git(repo, "rev-parse", "HEAD")).toBe(head)
 })
 
-test("13n merge on a Python clone whose .venv points at the clone itself runs pytest as before (#3124)", () => {
+test("13n merge on a Python clone whose .venv points at the clone itself runs pytest as before (#3124)", async () => {
   const [repo, head] = venvRepo((repo) => join(repo, "src"))
   const canary = git(repo, "rev-parse", "--short=7", "canary")
-  const out = runMerge(repo, head)
+  const out = await runMerge(repo, head)
   expect(out.lines).toEqual([`CLEAN on ${canary}: 1 touched tests`])
   expect([...new Set(out.runners)]).toEqual(["pytest"])
 })
@@ -2898,10 +2903,10 @@ const sessionCut = (repo: string, head: string) =>
         : "1 passed\n",
   )
 
-test("13p merge reads a pytest run its session timeout cut, with passed cases and no failure, as TIMEOUT naming where, never NO-REPORT or BATCH-RED (#3169)", () => {
+test("13p merge reads a pytest run its session timeout cut, with passed cases and no failure, as TIMEOUT naming where, never NO-REPORT or BATCH-RED (#3169)", async () => {
   const [repo, head] = sessionCutRepo("green, changed\n")
   const canary = git(repo, "rev-parse", "--short=7", "canary")
-  const out = sessionCut(repo, head)
+  const out = await sessionCut(repo, head)
   expect(out.lines).toEqual([
     `TIMEOUT on ${canary}: on the merge, chunk 1 of 1 (3 files) hit pytest's session timeout (600.0 s), so the files it had not reported read neither red nor clean: tests/test_a.py tests/test_b.py tests/test_c.py`,
   ])
@@ -2910,10 +2915,10 @@ test("13p merge reads a pytest run its session timeout cut, with passed cases an
   expect(git(repo, "rev-parse", "HEAD")).toBe(head)
 })
 
-test("13q merge still reads a real failed case in a pytest run its session timeout cut as the PR's own red (#3169)", () => {
+test("13q merge still reads a real failed case in a pytest run its session timeout cut as the PR's own red (#3169)", async () => {
   const [repo, head] = sessionCutRepo("RED in the PR\n")
   const canary = git(repo, "rev-parse", "--short=7", "canary")
-  const out = sessionCut(repo, head)
+  const out = await sessionCut(repo, head)
   expect(out.lines).toEqual([
     `TIMEOUT on ${canary}: on the merge, chunk 1 of 1 (3 files) hit pytest's session timeout (600.0 s), so the files it had not reported read neither red nor clean: tests/test_a.py tests/test_c.py`,
     "HEAD-RED: tests/test_b.py",
@@ -2929,23 +2934,24 @@ test("13r cutOf names the sandbox's deadline by its exit and pytest's session ti
   expect(state.cutOf({ code: 1, out: "1 failed" }, "pytest")).toBeUndefined()
 })
 
-test("13s io.tests pipes a pytest run's output for cutOf and prints it, and leaves every other runner's output inherited, so a bun chunk prints as it goes (#3169)", () => {
+test("13s io.tests pipes a pytest run's output for cutOf and prints it, and leaves every other runner's output inherited, so a bun chunk prints as it goes (#3169)", async () => {
   const seen: unknown[] = []
-  const spawn = spyOn(Bun, "spawnSync").mockImplementation(((_argv: string[], opts: unknown) => {
+  const spawn = spyOn(Bun, "spawn").mockImplementation(((_argv: string[], opts: unknown) => {
     seen.push(opts)
     return {
       exitCode: 1,
-      stderr: Buffer.from(""),
-      stdout: Buffer.from("session-timeout: 600.0 sec exceeded\n"),
+      exited: Promise.resolve(1),
+      stderr: new Response("").body,
+      stdout: new Response("session-timeout: 600.0 sec exceeded\n").body,
     }
-  }) as unknown as typeof Bun.spawnSync)
+  }) as unknown as typeof Bun.spawn)
   const write = spyOn(process.stdout, "write").mockImplementation(() => true)
   try {
-    expect(state.io.tests("probe-worker", "/c", ["t.py"], "/r.xml", "pytest")).toEqual({
+    expect(await state.io.tests("probe-worker", "/c", ["t.py"], "/r.xml", "pytest")).toEqual({
       code: 1,
       out: "session-timeout: 600.0 sec exceeded\n",
     })
-    expect(state.io.tests("probe-worker", "/c", ["t.test.ts"], "/r.xml", "bun")).toEqual({
+    expect(await state.io.tests("probe-worker", "/c", ["t.test.ts"], "/r.xml", "bun")).toEqual({
       code: 1,
       out: "",
     })
@@ -2979,7 +2985,7 @@ test("13t a pytest run takes --session-timeout at the sandbox's deadline when th
   )
 })
 
-test("13u merge on a Python clone whose own session_timeout is shorter than the deadline passes the deadline to pytest and reads its run clean (#3169)", () => {
+test("13u merge on a Python clone whose own session_timeout is shorter than the deadline passes the deadline to pytest and reads its run clean (#3169)", async () => {
   const [repo, head] = venvRepo((repo) => join(repo, "src"))
   writeFiles(repo, {
     ".venv/lib/python3.13/site-packages/pytest_timeout.py": "",
@@ -2988,7 +2994,7 @@ test("13u merge on a Python clone whose own session_timeout is shorter than the 
   const canary = git(repo, "rev-parse", "--short=7", "canary")
   const real = { ...state.io }
   const runs: string[][] = []
-  state.io.tests = (session, clone, files, report, runner) => {
+  state.io.tests = async (session, clone, files, report, runner) => {
     runs.push(state.testsArgv(session, clone, files, report, runner))
     writeFileSync(report, junit(files, []))
     return { code: 0, out: "1 passed\n" }
@@ -2999,7 +3005,7 @@ test("13u merge on a Python clone whose own session_timeout is shorter than the 
     lines.push(String(line))
   }
   try {
-    state.cmdMerge(repo, head, "canary", "probe-worker")
+    await state.cmdMerge(repo, head, "canary", "probe-worker")
   } finally {
     console.log = realLog
     Object.assign(state.io, real)
@@ -3054,10 +3060,10 @@ test("12o redIn reads bun's own junit report: a failed testcase's file is failed
 })
 
 // bun's junit report leaves out a file that throws as it loads and a file that defines no test, as run-slot-children-fixture.test.ts does without RUN_SLOT_FIXTURE_HANG, so a left-out file runs once alone to tell them apart (PG-2609)
-test("12q merge: a test file the report leaves out that runs green alone and writes no report, as an env-gated file with no test does, is not red beside a real red", () => {
+test("12q merge: a test file the report leaves out that runs green alone and writes no report, as an env-gated file with no test does, is not red beside a real red", async () => {
   const [repo, head] = mergeRepo(eight, { "b.txt": "b, from canary\n" })
   const canary = git(repo, "rev-parse", "--short=7", "canary")
-  const out = runMerge(
+  const out = await runMerge(
     repo,
     head,
     (_c, files) => files.filter((f) => f === t(3)),
@@ -3074,10 +3080,10 @@ test("12q merge: a test file the report leaves out that runs green alone and wri
   expect(out.calls.map((c) => c.slice(1))).toContainEqual([t(5)])
 })
 
-test("12r merge: a test file the report leaves out that is red alone, as one that throws as it loads is, stays red, and its lone run, which writes no report, prints no NO-REPORT", () => {
+test("12r merge: a test file the report leaves out that is red alone, as one that throws as it loads is, stays red, and its lone run, which writes no report, prints no NO-REPORT", async () => {
   const [repo, head] = mergeRepo(eight, { "b.txt": "b, from canary\n" })
   const canary = git(repo, "rev-parse", "--short=7", "canary")
-  const out = runMerge(
+  const out = await runMerge(
     repo,
     head,
     (_c, files) => files.filter((f) => f === t(3) || f === t(5)),
@@ -3094,10 +3100,10 @@ test("12r merge: a test file the report leaves out that is red alone, as one tha
   expect(out.calls.map((c) => c.slice(1))).toContainEqual([t(5)])
 })
 
-test("12s merge: a test file the report leaves out that is green alone with its testcase in the lone report, as one that throws as it loads only beside the others is, is BATCH-RED", () => {
+test("12s merge: a test file the report leaves out that is green alone with its testcase in the lone report, as one that throws as it loads only beside the others is, is BATCH-RED", async () => {
   const [repo, head] = mergeRepo(eight, { "b.txt": "b, from canary\n" })
   const canary = git(repo, "rev-parse", "--short=7", "canary")
-  const out = runMerge(
+  const out = await runMerge(
     repo,
     head,
     (_c, files) => (files.length > 1 ? files.filter((f) => f === t(5)) : []),
@@ -3118,7 +3124,7 @@ test("12s merge: a test file the report leaves out that is green alone with its 
   ])
 })
 
-test("12k merge --conflict-only reads merge-tree alone: no checkout, no test (#2468)", () => {
+test("12k merge --conflict-only reads merge-tree alone: no checkout, no test (#2468)", async () => {
   const [repo, head] = mergeRepo(
     { "src/a.ts": "export const a = 2\n" },
     { "tests/src/a.test.ts": "RED since canary\n" },
@@ -3130,9 +3136,9 @@ test("12k merge --conflict-only reads merge-tree alone: no checkout, no test (#2
     ran.push(args.slice(3, 4))
     return realRun(...args)
   }
-  let out: ReturnType<typeof runMerge>
+  let out: Awaited<ReturnType<typeof runMerge>>
   try {
-    out = runMerge(repo, head, undefined, ["--conflict-only", repo, head, "canary"])
+    out = await runMerge(repo, head, undefined, ["--conflict-only", repo, head, "canary"])
   } finally {
     state.io.run = realRun
   }
@@ -3145,7 +3151,7 @@ test("12k merge --conflict-only reads merge-tree alone: no checkout, no test (#2
     { "src/a.ts": "export const a = 3\n" },
   )
   const clashCanary = git(clash, "rev-parse", "--short=7", "canary")
-  const conflict = runMerge(clash, clashHead, undefined, [
+  const conflict = await runMerge(clash, clashHead, undefined, [
     clash,
     clashHead,
     "canary",
@@ -3234,7 +3240,7 @@ test("13v testsArgv names a .tests/ file as ./.tests/<file> for bun and keeps a 
   expect(argv.slice(-2)).toEqual(["./.tests/src/a.test.ts", "tests/src/b.test.ts"])
 })
 
-test("13w merge on a .tests/ repo runs the touched .tests/ test and reads it clean (#3341)", () => {
+test("13w merge on a .tests/ repo runs the touched .tests/ test and reads it clean (#3341)", async () => {
   const [repo, head] = mergeRepo(
     { "src/a.ts": "export const a = 2\n" },
     { "b.txt": "b, from canary\n" },
@@ -3246,12 +3252,12 @@ test("13w merge on a .tests/ repo runs the touched .tests/ test and reads it cle
     },
   )
   const canary = git(repo, "rev-parse", "--short=7", "canary")
-  const out = runMerge(repo, head)
+  const out = await runMerge(repo, head)
   expect(out.calls).toEqual([["probe-worker", ".tests/src/a.test.ts"]])
   expect(out.lines).toEqual([`CLEAN on ${canary}: 1 touched tests`])
 })
 
-test("13x merge with no touched test on a repo that has tests runs the whole suite and says so, never a clean on zero tests (#3341)", () => {
+test("13x merge with no touched test on a repo that has tests runs the whole suite and says so, never a clean on zero tests (#3341)", async () => {
   const [repo, head] = mergeRepo(
     { "b.txt": "b, from the PR\n" },
     { "src/a.ts": "export const a = 3\n" },
@@ -3261,21 +3267,21 @@ test("13x merge with no touched test on a repo that has tests runs the whole sui
     },
   )
   const canary = git(repo, "rev-parse", "--short=7", "canary")
-  const out = runMerge(repo, head)
+  const out = await runMerge(repo, head)
   expect(out.calls).toEqual([["probe-worker", "tests/src/a.test.ts", "tests/src/c.test.ts"]])
   expect(out.lines).toEqual([
     `CLEAN on ${canary}: 0 touched tests, so the whole suite ran: 2 tests`,
   ])
 })
 
-test("13y merge with no touched test on a repo with tests and no runner names the whole suite it could not run, never the empty touched list (#3341)", () => {
+test("13y merge with no touched test on a repo with tests and no runner names the whole suite it could not run, never the empty touched list (#3341)", async () => {
   const [repo, head] = mergeRepo(
     { "b.txt": "b, from the PR\n" },
     { "src/a.ts": "export const a = 3\n" },
     { ...BUN_BASE, "package.json": "{}\n" },
   )
   const canary = git(repo, "rev-parse", "--short=7", "canary")
-  const out = runMerge(repo, head)
+  const out = await runMerge(repo, head)
   expect(out.calls).toEqual([])
   expect(out.code).toBe(1)
   expect(out.lines).toEqual([
@@ -3291,14 +3297,14 @@ const STRAY_BASE = {
   "skills/b/tests/b.test.ts": "green\n",
 }
 
-test("13z merge on a repo whose tests sit outside its test root names them and exits 1, never a clean on zero tests (#3464)", () => {
+test("13z merge on a repo whose tests sit outside its test root names them and exits 1, never a clean on zero tests (#3464)", async () => {
   const [repo, head] = mergeRepo(
     { "skills/a/tests/a.test.ts": "changed\n" },
     { "skills/b/SKILL.md": "b, from canary\n" },
     STRAY_BASE,
   )
   const canary = git(repo, "rev-parse", "--short=7", "canary")
-  const out = runMerge(repo, head)
+  const out = await runMerge(repo, head)
   expect(out.calls).toEqual([])
   expect(out.code).toBe(1)
   expect(out.lines).toEqual([
@@ -3335,7 +3341,7 @@ test("13zc the factory repo's own tree holds no test outside tests/, so its merg
   expect(state.strays(tree)).toEqual([])
 })
 
-test("13zd merge on a repo with a root tests/ and a test beside its source runs the touched tests for a change outside that test's folder, and reads NO-RUNNER for one inside it (#3464)", () => {
+test("13zd merge on a repo with a root tests/ and a test beside its source runs the touched tests for a change outside that test's folder, and reads NO-RUNNER for one inside it (#3464)", async () => {
   const mixed = {
     ...BUN_BASE,
     "web/src/b.ts": "export const b = 1\n",
@@ -3347,7 +3353,7 @@ test("13zd merge on a repo with a root tests/ and a test beside its source runs 
     mixed,
   )
   const canary = git(repo, "rev-parse", "--short=7", "canary")
-  const out = runMerge(repo, head)
+  const out = await runMerge(repo, head)
   expect(out.calls).toEqual([["probe-worker", "tests/src/a.test.ts"]])
   expect(out.lines).toEqual([`CLEAN on ${canary}: 1 touched tests`])
   const [web, webHead] = mergeRepo(
@@ -3356,7 +3362,7 @@ test("13zd merge on a repo with a root tests/ and a test beside its source runs 
     mixed,
   )
   const webCanary = git(web, "rev-parse", "--short=7", "canary")
-  const webOut = runMerge(web, webHead)
+  const webOut = await runMerge(web, webHead)
   expect(webOut.calls).toEqual([])
   expect(webOut.code).toBe(1)
   expect(webOut.lines).toEqual([
@@ -3548,4 +3554,107 @@ test("PG-2575 pr sends the round-4 line to the PR's lead at round 4 below 5/5 al
   expect(lost.out).toContain(
     `ROUND-4 no lead in the roster holds this PR: send your worker's lead this line by SendMessage: ${line}`,
   )
+})
+
+// A fake run-slot.sh in a scratch HOME, where testsArgv looks for it: "wait" marks it reached and waits as a queued run would; "pass" ends green with no report
+const slotHome = (mode: "wait" | "pass"): string => {
+  const home = scratch()
+  mkdirSync(join(home, ".playground", "ops"), { recursive: true })
+  const slot = join(home, ".playground", "ops", "run-slot.sh")
+  writeFileSync(
+    slot,
+    mode === "wait" ? `#!/bin/sh\n: > "${home}/waiting"\nexec sleep 30\n` : "#!/bin/sh\nexit 0\n",
+  )
+  chmodSync(slot, 0o755)
+  return home
+}
+
+test("PG-3920 merge stopped by a signal while it waits for a run slot leaves the clone at the head", async () => {
+  const [repo, head] = mergeRepo(
+    { "src/a.ts": "export const a = 2\n" },
+    { "b.txt": "b, from canary\n" },
+  )
+  const home = slotHome("wait")
+  const mark = join(home, "waiting")
+  const run = Bun.spawn(
+    [process.execPath, STATE_TS, "merge", repo, head, "canary", "probe-worker"],
+    {
+      env: boxEnv(home),
+      stderr: "pipe",
+      stdout: "pipe",
+    },
+  )
+  try {
+    for (let i = 0; i < 200 && !existsSync(mark); i++) await Bun.sleep(50)
+    expect(existsSync(mark)).toBe(true)
+    run.kill("SIGTERM")
+    expect(await run.exited).toBe(143)
+    expect(git(repo, "rev-parse", "HEAD")).toBe(head)
+    expect(git(repo, "status", "--porcelain")).toBe("")
+  } finally {
+    run.kill("SIGKILL")
+  }
+})
+
+test("PG-3920 merge run to its end through run-slot reads clean and leaves the clone at the head, as before", async () => {
+  const [repo, head] = mergeRepo(
+    { "src/a.ts": "export const a = 2\n" },
+    { "b.txt": "b, from canary\n" },
+  )
+  const canary = git(repo, "rev-parse", "--short=7", "canary")
+  const run = Bun.spawn(
+    [process.execPath, STATE_TS, "merge", repo, head, "canary", "probe-worker"],
+    {
+      env: boxEnv(slotHome("pass")),
+      stderr: "pipe",
+      stdout: "pipe",
+    },
+  )
+  expect(await run.exited).toBe(0)
+  expect((await new Response(run.stdout).text()).trim()).toBe(`CLEAN on ${canary}: 1 touched tests`)
+  expect(git(repo, "rev-parse", "HEAD")).toBe(head)
+})
+
+const reviewerIo =
+  (repos: string[], calls: string[][] = []) =>
+  (...args: string[]): string => {
+    calls.push(args)
+    if (args.includes("github.reviewerRepos")) return JSON.stringify({ value: repos })
+    if (args.includes("github.reviewers")) return JSON.stringify({ value: ["acme-checker"] })
+    if (args[0] === "env") return "acme-owner\n"
+    throw new Error(args.join(" "))
+  }
+
+test("on a listed or owned repo, the reviewer session trusts itself, the main login and the listed logins", () =>
+  withIo(reviewerIo(["Org/App"]), () => {
+    for (const repo of ["org/app", "Acme-Owner/any"])
+      expect(state.trustedLogins(repo, "acme-checker")).toEqual(["acme-checker", "acme-owner"])
+  }))
+
+test("on another owner's unlisted repo, or with the settings unread, only the gh account counts", async () => {
+  const calls: string[][] = []
+  await withIo(reviewerIo(["org/app"], calls), () => {
+    expect(state.trustedLogins("org/other", "acme-owner")).toEqual(["acme-owner"])
+    expect(state.trustedLogins("acme-owner-x/app", "acme-owner")).toEqual(["acme-owner"])
+  })
+  expect(calls.filter((c) => c[0] === "env")).toHaveLength(1)
+  await withIo(
+    () => {
+      throw new Error("no playground command")
+    },
+    () => {
+      expect(state.trustedLogins("org/app", "acme-owner")).toEqual(["acme-owner"])
+    },
+  )
+})
+
+test("a verdict counts from any trusted login, and from no other", () => {
+  const comments = [comment("## ReviewBot · round 1: 5/5 at 69a6a4c", "acme-checker")]
+  expect(state.latestVerdict(comments, "acme-owner")[0]).toBeNull()
+  expect(state.latestVerdict(comments, ["acme-owner", "acme-checker"])[0]).toEqual([
+    1,
+    5,
+    "69a6a4c",
+  ])
+  expect(state.verdictsOf(comments, ["acme-owner", "acme-checker"])).toHaveLength(1)
 })

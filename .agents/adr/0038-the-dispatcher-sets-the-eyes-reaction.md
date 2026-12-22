@@ -1,5 +1,7 @@
 # The dispatcher sets 👀 when a reply takes a while, and ops-wa sets none
 
+> Superseded in part by [ADR 0046](./0046-a-decision-ops-wa-sends-is-one-whatsapp-message.md): ops-wa sets one ✅ on its own text of a settled card; it still sets none on the owner's messages.
+
 [ADR 0031](0031-ops-wa-reacts-and-types-at-a-human-pace.md) had ops-wa react 👀 on each owner message it hands to the dispatcher.
 The owner asked for 👀 only when a reply will take some thinking, and a plain reply otherwise, so a 👀 on every message said nothing.
 By [ADR 0015](0015-versions-the-old-one-stays-the-latest-is-used.md) this ADR stands beside 0031: its 👀 lines give way to the ones below, and every other line of it still holds.

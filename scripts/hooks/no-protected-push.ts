@@ -1,4 +1,4 @@
-// A check for the factory's sessions, run on Bash by guards.ts and on the GitHub tools by no-playground-leak's process, so it has no main block of its own: refuses a gh api write to the factory's repository that API_WRITES does not list, a GraphQL mutation that MUTATIONS does not list (on any repository), and a git push, a hand-run gh pr merge (the Builder's one form aside) or a GitHub tool write that writes main or canary of the factory's repository (factory.repo, else the main checkout's origin), since canary takes a pull request only through pr:merge or merge-on-ready and main moves only through the ship step's ship:merge, both of which merge through GitHub and run no git push of their own. It also refuses a ready mark outside pr:ready on any repository (gh pr ready but its --undo, the markPullRequestReadyForReview mutation, the GitHub tool's update_pull_request with draft false), since pr:ready marks a PR only once its threads are resolved and CodeRabbit has reviewed its head. A push it cannot read (a ref, a remote or a folder built at run time, an option it does not know, a branch an earlier command in the call may switch) is refused when it may land there; any other push passes.
+// A check for the factory's sessions, run on Bash by guards.ts and on the GitHub tools by no-playground-leak's process, so it has no main block of its own: refuses a gh api write to the factory's repository that API_WRITES does not list, a GraphQL mutation that MUTATIONS does not list (on any repository), and a git push, a hand-run gh pr merge (the Builder's one form aside) or a GitHub tool write that writes main or canary of the factory's repository (factory.repo, else the main checkout's origin), since canary takes a pull request only through pr:merge or merge-on-ready and main moves only through the ship step's ship:merge, both of which merge through GitHub and run no git push of their own. It also refuses a ready mark outside pr:ready on any repository (gh pr ready but its --undo, the markPullRequestReadyForReview mutation, the GitHub tool's update_pull_request with draft false), since pr:ready marks a PR only once its threads are resolved. It refuses a gh api write to contents/<path> of any repository but the factory's too, since GitHub writes that commit under the token account's email and signs it with no key of the owner's. A push it cannot read (a ref, a remote or a folder built at run time, an option it does not know, a branch an earlier command in the call may switch) is refused when it may land there; any other push passes.
 import "../../packages/env/src/aliases"
 import { dispatcherOf } from "../../packages/config/src/kinds"
 import { dataDir } from "../../packages/env/src/data-dir"
@@ -12,6 +12,8 @@ import { builderLead, namesRole } from "./role"
 import {
   type ApiRequest,
   type Command,
+  CURL_TAKES,
+  curlUrls,
   type Env,
   ghApi,
   ghCommand,
@@ -360,7 +362,7 @@ const MERGE_TAKES = new Set([
 const MERGE_FIX = "Land it with bun run pr:merge <n>, or let merge-on-ready land it."
 // A ready mark hands a PR on to the owner or to merge-on-ready, so it goes through pr:ready, which reads the PR first.
 const READY_FIX =
-  'Mark it ready with bun run --cwd "$PLAYGROUND_REPO" pr:ready <n> -R <owner/repo>, which marks it only once every review thread is resolved and, where the base branch holds .coderabbit.yaml, CodeRabbit has reviewed the head.'
+  'Mark it ready with bun run --cwd "$PLAYGROUND_REPO" pr:ready <n> -R <owner/repo>, which marks it only once every review thread is resolved.'
 // The words that leave a gh pr ready call unrefused: back to draft, and its help
 const READY_PASSES = new Set(["--help", "--undo", "-h"])
 // Pure: a gh pr ready call that only goes back to draft or prints help: a bare pass flag before any --, and no word gh may read as one of them set false, since gh takes a bool flag's last value (--undo --undo=false marks it ready); a word the hook cannot read may be such a value.
@@ -418,6 +420,23 @@ const ADD_ROUTE =
   "To allow it, a PR adds its line to that list, and the line goes to your lead as a gated line for the dispatcher's ruling."
 const XARGS_WORD_FIX =
   "xargs may add words past the call, such as -X DELETE with fields, so its method is one the hook cannot read. Put the replace string inside the endpoint, as xargs -I{} gh api repos/<owner>/<repo>/pulls/{}, where it adds no word, or call gh api once per line in a shell loop, as while read n; do gh api repos/<owner>/<repo>/pulls/$n; done < list."
+// A contents-API commit lands unsigned under the token account's email, so a repository other than the factory's takes a commit only from a local clone
+const CONTENTS_FIX =
+  "Commit to that repository only from a local clone, committed and signed as the owner there, and push it with git push."
+// The paths under repos/<owner>/<repo>/ whose write makes or lands a commit GitHub signs with no key of the owner's: a file through the contents API, and git-data's blob, tree, commit and ref writes, a ref's delete aside, since it writes no commit
+const UNSIGNED = /^(?:contents\/.|git\/(?:blobs|commits|trees)$|git\/refs(?:\/.+)?$)/i
+// The API an unsigned write to `tail` goes through, or undefined for any other path or a ref's delete
+const unsignedApi = (tail: string, method: string): string | undefined =>
+  !UNSIGNED.test(tail) || (method === "DELETE" && /^git\/refs\/./i.test(tail))
+    ? undefined
+    : /^contents\//i.test(tail)
+      ? "contents API"
+      : "git-data API"
+// Why a write to `place` through `api` is refused: `may` when the hook cannot read its method, so the call may only write
+const unsignedWhy = (api: string, place: string, may: boolean): string =>
+  api === "contents API"
+    ? `it ${may ? "may commit" : "commits"} to ${place} through GitHub's contents API, which writes the commit under the token account's email and signs it with no key of the owner's. ${CONTENTS_FIX}`
+    : `it ${may ? "may write" : "writes"} git data to ${place} through GitHub's git-data API, whose commits GitHub writes under the token account's email and signs with no key of the owner's. ${CONTENTS_FIX}`
 const METHOD_FIX = "Type the method as a word of its own, as -X POST, and the list judges it."
 // The programs past which gh runs under xargs with its input readings judged: op's and uv's run subcommand, which exec gh as its words stand
 const RUNNERS = new Set(["op", "uv"])
@@ -490,6 +509,9 @@ function judgeTool(tool: string, input: Record<string, unknown>, factory: string
   const repos = [
     typeof owner === "string" && typeof repo === "string" ? { owner, repo } : undefined,
   ]
+  // a file write to any repository but the factory's, one it cannot read included, makes a commit GitHub signs with no key of the owner's
+  if (FILE_TOOLS.has(name) && factory && !named(repos[0], factory))
+    return `no-protected-push hook refuses ${tool}: it commits to ${repos[0] ? `${repos[0].owner}/${repos[0].repo}` : "a repository the hook cannot read, which may be one other than the factory's,"} through GitHub's API, which writes the commit under the token account's email and signs it with no key of the owner's. ${CONTENTS_FIX}`
   if (!mayBe(repos, factory)) return
   const place = factory || "the factory's repository"
   if (name === "merge_pull_request")
@@ -940,6 +962,13 @@ async function judgeApi(
   const owned = [endpoint, ...request.fields.map((f) => f.text)].some((t) => OWNED.test(t.value))
   // a folder with no remote gives no repository to fill from, so the call is judged once with it unplaced
   const repos = owned ? GH_DEFAULT(env, parsed.local) : []
+  // an endpoint whose repository gh may fill as the factory's keeps the factory's judging alone, as gh fills it with one repository; a placeholder in a field, or one that fills to another repository whatever the folder's, leaves the endpoint's repository to the unsigned check
+  const factoryMay = repos.some((repo) => {
+    const at = REPO_PATH.exec(routed(apiPath(filled(endpoint, repo, branch).value)).path)
+    return (
+      !at || mayBe([marked(at[1]! + at[2]!) ? undefined : { owner: at[1]!, repo: at[2]! }], factory)
+    )
+  })
   for (const repo of repos.length > 0 ? repos : [undefined]) {
     const typed = apiPath(filled(endpoint, repo, branch).value)
     const { dotted, path: at } = routed(typed)
@@ -951,6 +980,10 @@ async function judgeApi(
     if (/^repositories\//i.test(at))
       return `no-protected-push hook refuses this gh api ${call}: repositories/<id>/ names a repository by its id, which the hook cannot place, so it may write main or canary of ${place}. Spell it as repos/<owner>/<repo>/.`
     const m = REPO_PATH.exec(at)
+    // an unsigned write to any repository but the factory's, whose own takes the judging below
+    const unsigned = m && !mayHit(m) && !factoryMay ? unsignedApi(m[3] ?? "", method) : undefined
+    if (unsigned)
+      return `no-protected-push hook refuses this gh api ${methodUnread ? "call, whose method it cannot read," : call}: ${unsignedWhy(unsigned, `${m![1]}/${m![2]}`, !sure)}`
     if (!mayHit(m)) continue
     const tail = m![3] ?? ""
     const fields = request.fields.map((f) => ({ ...f, text: filled(f.text, repo, branch) }))
@@ -967,6 +1000,47 @@ async function judgeApi(
     if (!fed && inputsJudged && strings.some((s) => !!s && endpoint.value.includes(s))) continue
     if (!sure || !API_WRITES.some(([verb, shape]) => verb === method && shape.test(tail)))
       return `no-protected-push hook refuses this gh api ${call}: ${sure ? method : "a write, whose method it cannot read,"} to ${tail ? `${tail} of ${place}` : place} is not on the hook's list of gh api writes (API_WRITES in scripts/hooks/no-protected-push.ts). ${sure ? ADD_ROUTE : adds ? XARGS_WORD_FIX : METHOD_FIX}`
+  }
+}
+
+// A curl write to the contents or git-data API of any repository but the factory's, its method curl's own (-X, else an upload's PUT, -I's HEAD, or POST for data -G does not turn into a query), its URL on GitHub's API read past any userinfo and a trailing dot, its path as gh api's endpoint is; a path on that API built at run time, or holding a glob curl expands, may route to any of those, a dot segment included, so it is refused on every repository
+function judgeCurl(args: Word[], factory: string): string | undefined {
+  if (!factory) return
+  const { flags, positionals } = parseFlags(args, CURL_TAKES)
+  const has = (...names: string[]) => flags.some((f) => names.includes(f.name))
+  const given = flags.findLast((f) => f.name === "-X" || f.name === "--request")?.value
+  const unread = !!given && unreadable(given)
+  const sends = flags.some((f) =>
+    /^(?:-d|--data(?:-[a-z]+)?|--json|-F|--form(?:-string)?)$/.test(f.name),
+  )
+  const method = unread
+    ? "POST"
+    : given
+      ? given.value.toUpperCase()
+      : has("-T", "--upload-file")
+        ? "PUT"
+        : has("-I", "--head")
+          ? "HEAD"
+          : sends && !has("-G", "--get")
+            ? "POST"
+            : "GET"
+  if (method === "GET" || method === "HEAD") return
+  const call = unread ? "curl call, whose method it cannot read," : `curl ${method} call`
+  const globs = !has("-g", "--globoff")
+  for (const url of curlUrls(flags, positionals)) {
+    const host = /^(?:https?:\/\/)?(?:[^/@]*@)?api\.github\.com\.?(?::\d+)?(\/.*)?$/i.exec(
+      url.value,
+    )
+    if (!host) continue
+    const raw = host[1] ?? ""
+    const glob = globs && /[{}[\]]/.test(raw)
+    if (marked(raw) || glob)
+      return `no-protected-push hook refuses this ${call}: its path on GitHub's API ${glob ? "holds a glob curl expands" : "is built at run time"}, so it may write a repository other than the factory's through the contents or git-data API, whose commits GitHub writes under the token account's email and signs with no key of the owner's. ${CONTENTS_FIX}`
+    const m = REPO_PATH.exec(routed(apiPath(raw)).path)
+    if (!m || named({ owner: m[1]!, repo: m[2]! }, factory)) continue
+    const api = unsignedApi(m[3] ?? "", method)
+    if (api)
+      return `no-protected-push hook refuses this ${call}: ${unsignedWhy(api, `${m[1]}/${m[2]}`, unread)}`
   }
 }
 
@@ -1090,6 +1164,10 @@ async function inspect(
         }
       }
     }
+    if (name === "curl") {
+      const verdict = judgeCurl(args, factory)
+      if (verdict) return verdict
+    }
     let gitArgs: Word[] | undefined
     if (name === "git") gitArgs = args
     else if (first && (first.unknown || marked(first.value)) && isPush(args)) gitArgs = args
@@ -1126,7 +1204,10 @@ export async function check(
   try {
     verdict = await inspect(raw, environment, checkout)
   } catch (error) {
-    if (!/push|merge|\bready\b|refs|contents|graphql|_file|\bgh\b[\s\S]*?\bapi\b/i.test(raw)) return
+    if (
+      !/push|merge|\bready\b|refs|contents|graphql|_file|\bcurl\b|\bgh\b[\s\S]*?\bapi\b/i.test(raw)
+    )
+      return
     return `no-protected-push hook could not read this call (${error}), which names a route onto main or canary, so it refuses it. ${FIX}`
   }
   const mutation = verdict && OFF_LIST.exec(verdict)?.[1]
