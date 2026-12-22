@@ -71,7 +71,7 @@ if (import.meta.main) {
   }
   if (port !== HERE_PORT && !TUNNEL_PORTS.includes(port)) {
     console.error(
-      `--server ${port} is no local model's port: it takes ${HERE_PORT}, this machine's, or ${TUNNEL_PORTS.join(" or ")}, the peer's through ops-model-tunnel`,
+      `--server ${port} is no local model's port: it takes ${HERE_PORT}, this machine's own model, or ${TUNNEL_PORTS.join(" or ")}, the peer's through ops-model-tunnel`,
     )
     process.exit(1)
   }

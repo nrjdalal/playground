@@ -607,7 +607,7 @@ describe("--server picks the local model a local session runs on", () => {
     const r = await local([...start, "--server", String(TUNNEL + 1)])
     expect(r.code).toBe(1)
     expect(r.err).toContain(
-      `--server ${TUNNEL + 1} is no local model's port: it takes 8000, this machine's, or ${PORTS.map((p) => p + 10000).join(" or ")}, the peer's through ops-model-tunnel`,
+      `--server ${TUNNEL + 1} is no local model's port: it takes 8000, this machine's own model, or ${PORTS.map((p) => p + 10000).join(" or ")}, the peer's through ops-model-tunnel`,
     )
     expect(r.curl).toBeUndefined()
     expect(placing(r)).toEqual([])

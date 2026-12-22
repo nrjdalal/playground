@@ -11,10 +11,10 @@ import {
   keepUp,
   type Machine,
   memOf,
-  recordServer,
   metricsBusy,
   type ModelConfig,
   type ModelDeps,
+  recordServer,
   sizeOf,
   useModel,
 } from "../../../../../packages/scripts/src/local-model/model"
@@ -836,6 +836,31 @@ describe("playground model record, a server started by hand", () => {
     expect(result.code).toBe(1)
     expect(result.line).toContain(`names k-model on ${PEER.name}'s port 8000`)
     expect(await modelServers(data, PEER.name)).toEqual({ "k-model": kServer })
+  })
+
+  test("refuses a name whose row playground model use made, leaving its container as it is", async () => {
+    const data = scratch()
+    await writeMachineState(data, PEER.name, { servers: { "k-model": kServer } })
+    const result = await recordServer("k-model", 8001, 2, { ...at, data })
+    expect(result.code).toBe(1)
+    expect(result.line).toContain(
+      `k-model on ${PEER.name} is a container playground model use started`,
+    )
+    expect(await modelServers(data, PEER.name)).toEqual({ "k-model": kServer })
+  })
+
+  test("the keep beat leaves a recorded server alone when it is the kept model's name", async () => {
+    const data = scratch()
+    await recordServer("k-model", 8001, 2, { ...at, data })
+    const run = stub(box(), data)
+    run.advance(24 * 60 * 60_000)
+    expect(await keepUp(run.deps)).toBeNull()
+    expect(run.steps).toEqual(["metrics 8001"])
+    expect((await modelServers(data, PEER.name))["k-model"]).toMatchObject({
+      container: "",
+      port: 8001,
+      maxSessions: 2,
+    })
   })
 
   test("the keep beat reads a recorded server's /metrics, never stops it and tells ops nothing", async () => {
