@@ -223,12 +223,12 @@ describe.skipIf(!dockerUp())("the bun run ask CLI", () => {
 
   const post = async (input: object = DECISION) => {
     const posted = await cli(["new"], JSON.stringify(input))
+    // stderr first, so a refusal fails as its own words, not as a wrong exit code or an empty stdout
+    expect(posted.stderr).toMatch(/posted #i\d+/)
+    const tag = /posted (#i\d+)/.exec(posted.stderr)?.[1]
+    expect(posted.code).toBe(0)
     // the id alone on stdout, so `id=$(bun run ask new < f)` takes it whole; the tag on stderr
     expect(posted.stdout).toMatch(/^\S+\n$/)
-    const tag = /posted (#i\d+)/.exec(posted.stderr)?.[1]
-    expect(tag).toBeDefined()
-    // the code last, so a refusal reads as its own words on stderr, not as a wrong exit code
-    expect(posted.code).toBe(0)
     return { id: posted.stdout.trim(), tag: tag! }
   }
 
@@ -396,6 +396,32 @@ describe.skipIf(!dockerUp())("the bun run ask CLI", () => {
     expect(unknown.stderr).toContain('no row is named "Ledger"')
     expect(JSON.parse((await cli(["get", id])).stdout).version).toBe(after.version)
     // clear the card so a later test sees none as its in-flight card
+    await dismiss(id)
+  })
+
+  test("ask row reads its name right after the id or --drop, and refuses any other order", async () => {
+    const { id, tag } = await post({
+      from: "dispatcher",
+      kind: "update",
+      preview: {
+        outcome: "merged",
+        text: ["```progress", "Sign-in | 40 | Waits | 9:10 pm | waiting", "```"].join("\n"),
+      },
+      title: "PG-3906 row order",
+    })
+    const before = JSON.parse((await cli(["get", id])).stdout)
+    for (const args of [
+      ["row", tag, "--words", "Lands today", "Sign-in", "--pct", "80"],
+      ["row", tag, "--drop", "Sign-in", "--pct", "80"],
+    ]) {
+      const refused = await cli(args)
+      expect(refused.stderr).toContain("usage")
+      expect(refused.code).toBe(2)
+    }
+    const unchanged = await cli(["row", tag, "Sign-in"])
+    expect(unchanged.stderr).toContain("needs a field to change")
+    expect(unchanged.code).toBe(1)
+    expect(JSON.parse((await cli(["get", id])).stdout).version).toBe(before.version)
     await dismiss(id)
   })
 

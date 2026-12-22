@@ -419,6 +419,31 @@ describe("progressRow", () => {
     })
   })
 
+  test("matches a linked row by its whole first field or a padded name, never adding a twin", () => {
+    const link = "[ABC-12](https://example.com/i/12)"
+    const text = block(`${link} | 40 | Fixing the export | 2:00 pm | active`, ROWS[2]!)
+    for (const name of [link, " ABC-12 "])
+      expect(progressRow(text, { name, pct: 100 })).toEqual({
+        ok: true,
+        text: block(`${link} | 100 | Fixing the export | 2:00 pm | active`, ROWS[2]!),
+      })
+  })
+
+  test("reads a fence by its first word, as progressRefusal does", () => {
+    const text = ["```progress extra", ROWS[0]!, "```"].join("\n")
+    expect(progressRow(text, { name: "Mac reads", pct: 90 })).toEqual({
+      ok: true,
+      text: ["```progress extra", "Mac reads | 90 | Reads every Mac | 9:10 pm", "```"].join("\n"),
+    })
+  })
+
+  test("refuses a change on an existing row that names no field", () => {
+    expect(progressRow(block(...ROWS), { name: "Sign-in" })).toEqual({
+      ok: false,
+      refusal: expect.stringContaining("needs a field to change"),
+    })
+  })
+
   test("edits the first progress block alone", () => {
     const after = `${block(
       ROWS[0]!,
@@ -669,7 +694,9 @@ describe("progressCardRefusal", () => {
       title: "Job",
     })
     expect(refusal).toContain("#i5")
-    expect(refusal).toContain("add this job as a row on it with `playground ask edit #i5`")
+    expect(refusal).toContain(
+      "add this job as a row on it with `playground ask row #i5 <name> --pct N",
+    )
     expect(refusal).toContain('post under its title, "Job"')
   })
 

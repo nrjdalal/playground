@@ -98,21 +98,26 @@ export function shapeHints(input: unknown): ShapeHint[] {
   return hints
 }
 
-// Pure: the text's progress blocks, each its lines between its fences, in order.
-const progressBlocks = (text: string): string[] => {
-  const blocks: string[] = []
-  let block: string[] | null = null
+// Pure: where each progress block of a text sits, its lines and the index of its opening and closing fences, in order.
+const progressSpans = (text: string): { end: number; lines: string[]; start: number }[] => {
+  const spans: { end: number; lines: string[]; start: number }[] = []
+  const lines = text.split("\n")
+  let open = -1
   let inside = false
-  for (const line of text.split("\n")) {
+  for (const [index, line] of lines.entries()) {
     const fence = line.match(/^\s*```\s*(\S*)/)
-    if (fence) {
-      if (inside && block) blocks.push(block.join("\n"))
-      block = !inside && fence[1] === PROGRESS_LANGUAGE ? [] : null
-      inside = !inside
-    } else if (block) block.push(line)
+    if (!fence) continue
+    if (inside && open !== -1)
+      spans.push({ end: index, lines: lines.slice(open + 1, index), start: open })
+    open = !inside && fence[1] === PROGRESS_LANGUAGE ? index : -1
+    inside = !inside
   }
-  return blocks
+  return spans
 }
+
+// Pure: the text's progress blocks, each its lines between its fences, in order.
+const progressBlocks = (text: string): string[] =>
+  progressSpans(text).map((span) => span.lines.join("\n"))
 
 const STATES = `${PROGRESS_STATES.slice(0, -1).join(", ")} or ${PROGRESS_STATES.at(-1)}`
 
@@ -146,25 +151,6 @@ export function progressRefusal(input: unknown): string | null {
   return null
 }
 
-// Pure: where a text's first progress block sits, its lines and the index of its opening and closing fences; null when the text holds none.
-const progressBlockAt = (text: string): { end: number; lines: string[]; start: number } | null => {
-  const lines = text.split("\n")
-  let inside = false
-  let open = -1
-  for (const [index, line] of lines.entries()) {
-    const fence = line.match(/^\s*```/)
-    if (!fence) continue
-    if (inside) {
-      if (open !== -1) return { end: index, lines: lines.slice(open + 1, index), start: open }
-      inside = false
-      continue
-    }
-    inside = true
-    open = line.slice(fence[0].length).trim() === PROGRESS_LANGUAGE ? index : -1
-  }
-  return null
-}
-
 // One row of a progress card's first block: the flags a change names, or a drop by its name.
 export type RowChange = {
   drop?: boolean
@@ -175,10 +161,11 @@ export type RowChange = {
   words?: string
 }
 
-// A row's name: its first field, or a markdown link there's drawn as, its label.
-const rowName = (field: string): string => {
-  const link = field.trim().match(/^\[([^\]]*)\]\([^)]+\)$/)
-  return (link?.[1] ?? field).trim()
+// The names a row answers to: its whole first field, and the label of a markdown link there.
+const fieldNames = (field: string): string[] => {
+  const whole = field.trim()
+  const link = whole.match(/^\[([^\]]*)\]\([^)]+\)$/)
+  return link?.[1] === undefined ? [whole] : [whole, link[1].trim()]
 }
 
 // Pure: the text with one row of its first progress block changed, added or dropped, every other line byte-identical, or the refusal.
@@ -186,35 +173,35 @@ export function progressRow(
   text: string,
   change: RowChange,
 ): { refusal: string; ok: false } | { ok: true; text: string } {
-  const found = progressBlockAt(text)
+  const found = progressSpans(text)[0]
   if (!found) return { ok: false, refusal: `this card holds no progress block; ${PROGRESS_SHAPE}` }
   const read = progressItems(found.lines.join("\n"))
   if (!read.ok) return { ok: false, refusal: progressFault(1, read.fault) }
-  for (const value of [change.name, change.words, change.eta])
+  const name = change.name.trim()
+  for (const value of [name, change.words, change.eta])
     if (value !== undefined && /[|\n\r]/.test(value))
       return {
         ok: false,
         refusal: `"${value}" holds a | or a line break, so no field can hold it; ${PROGRESS_SHAPE}`,
       }
   const rows = found.lines
-    .map((line, at) => ({ at, line, name: rowName(line.split("|")[0] ?? "") }))
+    .map((line, at) => ({ at, line, names: fieldNames(line.split("|")[0] ?? "") }))
     .filter((row) => row.line.trim() !== "")
-  const held = rows.filter((row) => row.name === change.name)
+  const held = rows.filter((row) => row.names.includes(name))
   if (held.length > 1)
     return {
       ok: false,
-      refusal: `two rows are named "${change.name}", so the row is not one; ${PROGRESS_SHAPE}`,
+      refusal: `two rows are named "${name}", so the row is not one; ${PROGRESS_SHAPE}`,
     }
   const lines = [...found.lines]
   if (held.length === 0) {
-    if (change.drop)
-      return { ok: false, refusal: `no row is named "${change.name}"; ${PROGRESS_SHAPE}` }
+    if (change.drop) return { ok: false, refusal: `no row is named "${name}"; ${PROGRESS_SHAPE}` }
     if (change.pct === undefined || change.words === undefined || change.eta === undefined)
       return {
         ok: false,
         refusal: `a new row needs a percent, what's going on and an ETA; ${PROGRESS_SHAPE}`,
       }
-    let added = `${change.name} | ${change.pct} | ${change.words} | ${change.eta}`
+    let added = `${name} | ${change.pct} | ${change.words} | ${change.eta}`
     if (change.state !== undefined) added += ` | ${change.state}`
     const last = rows.at(-1)?.at ?? -1
     lines.splice(last + 1, 0, added)
@@ -222,10 +209,20 @@ export function progressRow(
     if (rows.length < 2)
       return {
         ok: false,
-        refusal: `dropping "${change.name}" would leave the block with no line left; a card holds at least one row`,
+        refusal: `dropping "${name}" would leave the block with no line left; a card holds at least one row`,
       }
     lines.splice(held[0]!.at, 1)
   } else {
+    if (
+      change.pct === undefined &&
+      change.words === undefined &&
+      change.eta === undefined &&
+      change.state === undefined
+    )
+      return {
+        ok: false,
+        refusal: `"${name}" needs a field to change: --pct, --words, --eta or --state`,
+      }
     const fields = held[0]!.line.split("|").map((field) => field.trim())
     if (change.pct !== undefined) fields[1] = `${change.pct}`
     if (change.words !== undefined) fields[2] = `${change.words}`
@@ -308,7 +305,7 @@ export function progressCardRefusal(
     if (!inFlight) return null
     if (title === inFlight.title) return null
     if (ledger !== undefined && isLedgerTitle(title, ledger)) return null
-    return `a progress block is the dispatcher's one card, not one to start twice: yours is #i${inFlight.ref}, so add this job as a row on it with \`playground ask edit #i${inFlight.ref}\`, or post under its title, "${inFlight.title}"`
+    return `a progress block is the dispatcher's one card, not one to start twice: yours is #i${inFlight.ref}, so add this job as a row on it with \`playground ask row #i${inFlight.ref} <name> --pct N --words "..." --eta "..."\`, or post under its title, "${inFlight.title}"`
   }
   // a progress card is the dispatcher's, not one another poster may start
   return inFlight

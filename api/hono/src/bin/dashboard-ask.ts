@@ -93,7 +93,7 @@ const USAGE = `usage: bun run ask new [--thread <id>] < item.json
                                                 is refused; a progress block is the dispatcher's one in-flight
                                                 card, so new refuses it as a second card, a different title,
                                                 or a card another poster may start: the dispatcher edits it
-                                                in place (edit), any other poster sends it up the chain, not
+                                                in place (edit, or row for one line), any other poster sends it up the chain, not
                                                 its own card, so every job stays one row
 
        bun run ask edit <id|#iN> < item.json
@@ -101,6 +101,11 @@ const USAGE = `usage: bun run ask new [--thread <id>] < item.json
                                                 in place, checked as new checks it, so one card carries a
                                                 progress to its end: an update until it is dismissed (an edit
                                                 after Done brings it back unread), an ask, answered or not, until it closes; one put away with Later stays put away
+       bun run ask row <id|#iN> <name> [--pct N] [--words "..."] [--eta "..."] [--state active|waiting|held|done]
+       bun run ask row <id|#iN> --drop <name>
+                                                changes, adds or drops one line of your progress card's first
+                                                block, every other line as it was, checked as edit checks it;
+                                                a new name needs --pct, --words and --eta; reads no stdin
        bun run ask example <code|decision|delete|questions|slack|ui>
                                                 prints an item to start from: an ask's picture and its note, bullets,
                                                 then what Approve does (.agents/dashboard/asks.md, The ask's shape),
@@ -164,7 +169,7 @@ const viewOf = (
     : { line: `later until ${later}`, view: "later", viewAt: later }
 }
 
-const fail = (message: string, code = 1): never => {
+const fail: (message: string, code?: number) => never = (message, code = 1) => {
   console.error(`ask: ${message}`)
   process.exit(code)
 }
@@ -205,12 +210,10 @@ const flagsOf = (args: string[], allowed: string[]): Record<string, string> | nu
   return flags
 }
 
-// --drop takes no value, so it reads apart from row's paired flags, as open's --awake does
-const rowArgs = command === "row" ? rest.filter((arg) => arg !== "--drop") : rest
-const dropping = command === "row" && rest.includes("--drop")
-
-// `row` names the row it changes by its one word, every other arg a --flag pair; -1 when no word is given.
-const rowWord = command === "row" ? rowArgs.findIndex((arg) => !arg.startsWith("--")) : -1
+// row reads its row's name right after the id, or right after --drop, and its paired flags after that
+const dropping = command === "row" && rest[0] === "--drop"
+const rowTarget = command === "row" ? (rest[dropping ? 1 : 0] ?? "") : ""
+const rowTail = command === "row" ? rest.slice(dropping ? 2 : 1) : []
 
 const flags =
   command === "ack"
@@ -227,13 +230,8 @@ const flags =
                 command === "new" ? ["thread"] : ["minutes", "since"],
               )
             : command === "row"
-              ? flagsOf(
-                  rowArgs.filter((_, at) => at !== rowWord),
-                  ["eta", "pct", "state", "words"],
-                )
+              ? flagsOf(rowTail, ["eta", "pct", "state", "words"])
               : {}
-// The row `row` changes: its one word, empty when none is given.
-const rowName = command === "row" && rowWord !== -1 ? (rowArgs[rowWord] as string) : ""
 const valid =
   (command === "get" && key && (rest.length === 0 || acking)) ||
   ((command === "ack" || command === "settle") && key && flags !== null) ||
@@ -242,7 +240,12 @@ const valid =
   (command === "open" && flags !== null && flags.from !== "") ||
   (command === "new" && flags !== null && flags.thread !== "" && !process.stdin.isTTY) ||
   (command === "edit" && key && rest.length === 0 && !process.stdin.isTTY) ||
-  (command === "row" && key && flags !== null && rowName !== "") ||
+  (command === "row" &&
+    key &&
+    flags !== null &&
+    rowTarget !== "" &&
+    !rowTarget.startsWith("--") &&
+    !(dropping && rowTail.length > 0)) ||
   ((command === "pin" || command === "unpin") && key && rest.length === 0) ||
   (command === "start" && key && rest.length === 0) ||
   (command === "whatsapp" && key && rest.length === 0)
@@ -346,17 +349,19 @@ const cardChecks = async (
 
 if (command === "new" || command === "edit" || command === "row") {
   let input: unknown
+  let seenVersion: number | undefined
   if (command === "row") {
     // a row reads the card it changes, so it takes its words from its flags and needs no stdin, and works from a terminal and a script alike
     const card = await getItem(db, key as string)
     if (!card) fail(`no inbox item ${key}`)
+    seenVersion = card.version
     const preview = card.preview as { text?: unknown }
     if (flags?.pct !== undefined && !/^\d+$/.test(flags.pct.trim()))
       fail(`--pct takes a whole number from 0 to 100, not "${flags.pct}"`)
     const changed = progressRow(typeof preview.text === "string" ? preview.text : "", {
       drop: dropping,
       eta: flags?.eta,
-      name: rowName,
+      name: rowTarget,
       pct: flags?.pct === undefined ? undefined : Number(flags.pct.trim()),
       state: flags?.state as ProgressState | undefined,
       words: flags?.words,
@@ -389,7 +394,14 @@ if (command === "new" || command === "edit" || command === "row") {
   const result =
     command === "new"
       ? await postOrEdit(db, kept.ok ? kept.input : input, flags?.thread, undefined, dataDir())
-      : await editItem(db, key as string, kept.ok ? kept.input : input, undefined, dataDir())
+      : await editItem(
+          db,
+          key as string,
+          kept.ok ? kept.input : input,
+          undefined,
+          dataDir(),
+          seenVersion,
+        )
   if (!result.ok)
     fail(command !== "new" && result.code === "NOT_FOUND" ? `no inbox item ${key}` : result.message)
   else {
