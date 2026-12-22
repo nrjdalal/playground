@@ -133,16 +133,6 @@ describe("a build, a test run, lefthook, turbo or a file write in the main check
     ["after other commands", "git status && bun run build"],
     ["turbo through bunx past an option", "bunx --bun turbo run build"],
     [
-      "bun's --cwd before x, which bun x ignores",
-      "bun --cwd=.claude/worktrees/a x turbo run build",
-    ],
-    ["bun's --cwd after x, which bun x ignores", "bun x --cwd=.claude/worktrees/a turbo run build"],
-    ["bunx's --cwd, which it ignores", "bunx --cwd=.claude/worktrees/a turbo run build"],
-    [
-      "lefthook through bunx past its ignored --cwd",
-      "bunx --cwd=.claude/worktrees/a lefthook run pre-commit",
-    ],
-    [
       "a commit after a run-slot call whose words cd away, which runs here",
       "~/.playground/ops/run-slot.sh w -- cd /tmp; git commit -m x",
     ],
@@ -1278,5 +1268,53 @@ describe("an xargs input option beside a typed program keeps the call's verdict"
     ["echo under a shortened --repl=%", "echo a | xargs --repl=% echo %"],
   ])("%s runs in the main checkout", async (_, command) => {
     expect(await bash(command)).toBeUndefined()
+  })
+})
+
+describe("a bun x turbo run names a worktree by --cwd while the shell sits in the main checkout", () => {
+  const FILTERS = [
+    ["the packages filter", "--filter='./packages/*'"],
+    ["a package-name filter", "--filter=@packages/config"],
+  ]
+
+  test.each(FILTERS)("%s is refused with the cd fix, not the env flags", async (_name, filter) => {
+    const reason = await bash(`bun --cwd=${WORKTREE} x turbo run build ${filter}`)
+    expect(reason).toContain("no-main-checkout hook refuses")
+    expect(reason).toContain(`cd ${WORKTREE}`)
+    expect(reason).not.toContain(OFF)
+  })
+
+  test.each([
+    ["bun's --cwd before x", "bun --cwd=.claude/worktrees/a x turbo run build"],
+    ["bun's --cwd after x", "bun x --cwd=.claude/worktrees/a turbo run build"],
+    ["bunx's --cwd", "bunx --cwd=.claude/worktrees/a turbo run build"],
+    ["lefthook through bunx", "bunx --cwd=.claude/worktrees/a lefthook run pre-commit"],
+  ])("%s, a relative worktree, is refused with the cd fix", async (_name, command) => {
+    const reason = await bash(command)
+    expect(reason).toContain("no-main-checkout hook refuses")
+    expect(reason).toContain(`cd ${WORKTREE} first`)
+    expect(reason).toContain("without its --cwd")
+  })
+
+  test.each([
+    ["GIT_WORK_TREE", `GIT_WORK_TREE=${WORKTREE} git reset --hard`],
+    ["GIT_DIR", `GIT_DIR=${WORKTREE}/.git git commit -m x`],
+  ])("a git call with %s set keeps its own fix, not the cd text", async (_name, command) => {
+    const reason = await bash(command)
+    expect(reason).toContain("no-main-checkout hook refuses")
+    expect(reason).toMatch(/git -C|Run it in your own worktree/)
+    expect(reason).not.toContain("bun x is judged")
+  })
+
+  test.each(FILTERS)("%s passes when the shell sits in that worktree", async (_name, filter) => {
+    expect(
+      await bash(`bun --cwd=${WORKTREE} x turbo run build ${filter}`, WORKTREE),
+    ).toBeUndefined()
+  })
+
+  test.each(FILTERS)("%s still refuses when --cwd is the main checkout", async (_name, filter) => {
+    const reason = await bash(`bun --cwd=${MAIN} x turbo run build ${filter}`, WORKTREE)
+    expect(reason).toContain("no-main-checkout hook refuses")
+    expect(reason).not.toContain("cd ")
   })
 })

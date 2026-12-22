@@ -1,11 +1,10 @@
 import { lstat, realpath } from "node:fs/promises"
-import { basename, extname, join, sep } from "node:path"
+import { basename, extname, sep } from "node:path"
 
 import type { AnyMessageContent, proto } from "baileys"
 import sharp from "sharp"
 
-// The one folder wa send takes a file from, beside the media folder and outside whatsapp/, so a file goes over WhatsApp only once a session has put it there (ADR 0036).
-export const outboxDir = (data: string) => join(data, "wa", "outbox")
+export { outboxDir } from "./folders"
 
 type Kind = "audio" | "document" | "image" | "video"
 // Each file type wa send takes, by its extension, and the mime WhatsApp is told; a text document is read for a token shape as a body is, and any other type is refused.
@@ -106,7 +105,7 @@ export async function readPhoto(outbox: string, path: string): Promise<Buffer> {
   return turned
 }
 
-// What a send carries beside its body, one at most, a quote beside text alone: a file from the outbox, a location, a kept message it quotes, an edit or a delete of one of our own messages, each by its id, or the mark that it is the live status (bridge.ts).
+// What a send carries beside its body, one at most, a quote beside text alone: a file from the outbox, a location, a kept message it quotes, an edit or a delete of one of our own messages, each by its id, or the mark that it is the live status (bridge.ts); urgent, which goes with any of them, sends it past an open question.
 export type Extra = {
   delete?: string
   edit?: string
@@ -114,6 +113,7 @@ export type Extra = {
   location?: { lat: number; lon: number }
   quote?: string
   status?: true
+  urgent?: true
 }
 
 // Pure: why a send's extra cannot go with its body, or undefined.
