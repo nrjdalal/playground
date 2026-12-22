@@ -909,14 +909,35 @@ def api_stop_alerts(state, found, now_t):
 
 
 # dispatcher, 15 Oct: worker-sure-note's harness held run-slot-3 at 0% CPU for 35 minutes after it moved on; a holder whose run used under
-# SLOT_IDLE_CPU seconds of CPU in SLOT_IDLE seconds is flagged to the builder once; the CPU of a container the run's docker client started counts toward it
+# SLOT_IDLE_CPU seconds of CPU in SLOT_IDLE seconds is flagged to the builder once; the CPU of a container started since the slot was taken counts toward it, and a docker build waits as long as a bun install
 SLOT_IDLE, SLOT_IDLE_CPU = 900, 2.0
 # PG-731: a bun install downloads at near 0% CPU for up to about 31 minutes, and macOS's ps reports no I/O to tell it is moving, so a tree with a bun install process running (its own command, not a wrapper's argv) waits SLOT_IDLE_INSTALL instead
 SLOT_IDLE_INSTALL = 2700
 INSTALL = re.compile(r"^(?:\S*/)?bun\s+(?:add|i|install)(?:\s|$)")
-# a docker client in a slot's tree runs its work in containers outside the tree, so the containers started after the run was first seen add their CPU time to the tree's
-DOCKER_CLIENT = re.compile(r"^(?:\S*/)?docker\s+(?:compose\s+)?(?:build|buildx|run|up)(?:\s|$)")
+# a docker client in a slot's tree runs its work in containers outside the tree, so the containers started since the slot was taken add their CPU time to the tree's; an image build runs inside the engine with no container to count, so it waits SLOT_IDLE_INSTALL like a bun install
+DOCKER_VALUE_OPTIONS = {"-H", "--host", "-c", "--context", "--config", "-l", "--log-level", "-f", "--file", "-p", "--project-name", "--profile", "--env-file", "--project-directory", "--ansi", "--parallel"}
 docker_down = []
+
+
+def docker_client(command):
+    """None for a command that is no docker client, else "build" for an image build and "run" for a run, compose up or compose run: the verb after the options and their values, `docker compose -f a.yml run web` and `docker --context c run x` included"""
+    words = command.split()
+    if not words or not re.match(r"^(?:\S*/)?docker$", words[0]):
+        return None
+    verbs, i = [], 1
+    while i < len(words) and len(verbs) < 2:
+        w = words[i]
+        if w.startswith("-"):
+            i += 2 if w in DOCKER_VALUE_OPTIONS else 1
+            continue
+        verbs.append(w)
+        if w not in ("compose", "buildx", "container", "image"):
+            break
+        i += 1
+    verb = verbs[-1] if verbs else ""
+    if verb == "build":
+        return "build"
+    return "run" if verb in ("run", "up") else None
 
 
 def docker_out(args):
@@ -933,19 +954,34 @@ def docker_out(args):
     return None
 
 
-def container_ids():
-    out = docker_out(["ps", "-q"])
-    return None if out is None else out.split()
-
-
-def container_cpu(ids):
+def container_cpu(since):
+    """The CPU time of the running containers started at or after `since` (epoch seconds), or None when docker does not answer"""
+    listed = docker_out(["ps", "-q"])
+    if listed is None:
+        return None
+    ids = listed.split()
+    if not ids:
+        return 0.0
+    started = docker_out(["inspect", "-f", "{{.Id}} {{.State.StartedAt}}", *ids])
+    if started is None:
+        return None
     total = 0.0
-    for i in ids:
-        out = docker_out(["top", i, "-o", "time"])
-        for line in (out or "").splitlines()[1:]:
+    for line in started.splitlines():
+        parts = line.split()
+        try:
+            at = calendar.timegm(time.strptime(parts[1][:19], "%Y-%m-%dT%H:%M:%S"))
+        except (IndexError, ValueError):
+            continue
+        if at < since:
+            continue
+        out = docker_out(["top", parts[0], "-o", "pid,time"])
+        if out is None:
+            return None
+        for row in out.splitlines()[1:]:
+            cols = row.split()
             try:
-                total += cpu_seconds(line.strip())
-            except ValueError:
+                total += cpu_seconds(cols[1])
+            except (IndexError, ValueError):
                 pass
     return total
 
@@ -975,7 +1011,7 @@ def slot_idle_alerts(state, now_t):
     # the CPU slots alone: a commit, clone, quick or model slot's run can wait at 0% CPU by design
     for slot in CPU_SLOTS:
         try:
-            who, pid = open(os.path.join(OPS, f"{slot}.holder")).read().split()[:2]
+            who, pid, taken = (open(os.path.join(OPS, f"{slot}.holder")).read().split() + [""])[:3]
         except (OSError, ValueError):
             continue
         if not os.path.isdir(os.path.join(OPS, slot)) or not alive(pid):
@@ -989,22 +1025,23 @@ def slot_idle_alerts(state, now_t):
         total = round(sum(cpu.get(c, 0.0) for c in tree), 2)
         key = f"{slot}:{pid}"
         e = prev.get(key)
-        base = None
-        if any(DOCKER_CLIENT.search(cmd.get(c, "")) for c in tree):
-            now_ids = container_ids()
-            if now_ids is not None:
-                base = e["containers"] if e and "containers" in e else now_ids
-                total = round(total + container_cpu([i for i in now_ids if i not in base]), 2)
+        clients = {docker_client(cmd.get(c, "")) for c in tree} - {None}
+        if clients:
+            try:
+                since = calendar.timegm(time.strptime(taken, "%Y-%m-%dT%H:%M:%SZ"))
+            except ValueError:
+                since = now_t
+            boxes = container_cpu(since)
+            if boxes is not None:
+                total = round(total + boxes, 2)
         # a total below the saved one means a step exited and took its CPU time with it, so the next step is measured from the new total
         # a pid the last check did not see started since, so its run is younger than the wait; an entry with no pids reads as this tree
         if not e or total - e["cpu"] >= SLOT_IDLE_CPU or total < e["cpu"] or set(tree) - set(e.get("pids", tree)):
-            cur[key] = {"cpu": total, "pids": sorted(tree), "since": now_t, "told": False, **({"containers": base} if base is not None else {})}
+            cur[key] = {"cpu": total, "pids": sorted(tree), "since": now_t, "told": False}
             continue
         e["pids"] = sorted(tree)
-        if base is not None:
-            e["containers"] = base
         cur[key] = e
-        idle = SLOT_IDLE_INSTALL if any(INSTALL.search(cmd.get(c, "")) for c in tree) else SLOT_IDLE
+        idle = SLOT_IDLE_INSTALL if "build" in clients or any(INSTALL.search(cmd.get(c, "")) for c in tree) else SLOT_IDLE
         if now_t - e["since"] >= idle:
             top = " ".join((cmd.get(kids.get(pid, [""])[0], "") or "?").split())[:90]
             line = f"{who} holds {slot} with a run idle at 0% CPU for {ago(e['since'])} (pid {pid}: {top}); stop it if it is done, and run a server outside run-slot"

@@ -2035,10 +2035,12 @@ describe("ops-unstick's slot alerts", () => {
     expect(await idleCheck(wrapped, 0.01, 1000)).toEqual(["slot-idle"])
   })
 
-  // an idle docker client under the holder, `docker ps -q` listing the running containers and `docker top` giving each one's time (a missing entry exits 1 as a docker with no answer); the saved baseline is `saved` over the pids the check saw
+  // an idle docker client under the holder (taken at 10:17Z), a stand-in docker that answers as the real engine does: `ps -q` lists the containers, `inspect` gives each start, and `top` refuses a call with no pid column (a null list is a docker with no answer); the saved baseline is `cpu` over the pids the check saw, idle since `ago` seconds
+  const STARTED = { after: "2026-11-03T10:18:00.123456789Z", before: "2026-11-03T10:00:00Z" }
   const dockerRun = async (
-    top: Record<string, string> | null,
-    saved: { containers?: string[]; cpu: number },
+    containers: Record<string, { started: string; time: string }> | null,
+    cpu: number,
+    more: { ago?: number; client?: string; cycles?: (string | null)[] } = {},
   ) => {
     const config = scratch()
     const ops = join(config, "playground", "ops")
@@ -2049,20 +2051,35 @@ describe("ops-unstick's slot alerts", () => {
     writeFileSync(join(ops, "run-slot-3.holder"), `worker-x ${process.pid} 2026-11-03T10:17:00Z\n`)
     writeFileSync(
       join(bin, "ps"),
-      `#!/bin/bash\necho "  999490 ${process.pid} 0:00.01 docker run --rm builder make"\n`,
+      `#!/bin/bash\necho "  999490 ${process.pid} 0:00.01 ${more.client ?? "docker run --rm builder make"}"\n`,
     )
-    const answers = Object.entries(top ?? {})
-      .map(([id, time]) => `if [ "$1 $2" = "top ${id}" ]; then echo TIME; echo ${time}; exit 0; fi`)
-      .join("\n")
+    const ids = Object.keys(containers ?? {})
+    const lines = Object.entries(containers ?? {}).map(
+      ([id, c]) =>
+        `if [ "$1 $2" = "top ${id}" ]; then echo "PID TIME"; echo "1 ${c.time}"; exit 0; fi`,
+    )
+    const starts = Object.entries(containers ?? {}).map(([id, c]) => `echo "${id} ${c.started}"`)
     writeFileSync(
       join(bin, "docker"),
-      `#!/bin/bash\n${top ? `if [ "$1" = ps ]; then echo ${Object.keys(top).join(" ")}; exit 0; fi\n${answers}\n` : ""}exit 1\n`,
+      `#!/bin/bash
+${
+  containers
+    ? `if [ "$1 $2" = "ps -q" ]; then echo ${ids.join(" ")}; exit 0; fi
+if [ "$1" = inspect ]; then ${starts.join("; ") || ":"}; exit 0; fi
+if [ "$1" = top ] && [ "$3 $4" != "-o pid,time" ]; then echo "Couldn't find PID field in ps output" >&2; exit 1; fi
+${lines.join("\n")}
+`
+    : ""
+}exit 1
+`,
     )
     for (const name of ["ps", "docker"]) chmodSync(join(bin, name), 0o755)
     const now = Date.now() / 1000
     const key = `run-slot-3:${process.pid}`
     const state = {
-      slot_idle: { [key]: { ...saved, pids: ["999490"], since: now - 1000, told: true } },
+      slot_idle: {
+        [key]: { cpu, pids: ["999490"], since: now - (more.ago ?? 1000), told: true },
+      },
     }
     const after = (await drive({ PATH: `${bin}:${process.env.PATH}` }, config, {
       args: [state, now],
@@ -2070,37 +2087,54 @@ describe("ops-unstick's slot alerts", () => {
       state: true,
     })) as {
       result: { kind: string }[]
-      state: { slot_idle: Record<string, { containers?: string[]; cpu: number }> }
+      state: { slot_idle: Record<string, { cpu: number }> }
     }
-    return { kinds: after.result.map((a) => a.kind), saved: after.state.slot_idle[key] }
+    return {
+      kinds: after.result.map((a) => a.kind),
+      saved: after.state.slot_idle[key],
+    }
   }
+  const BUSY = { abc: { started: STARTED.after, time: "0:05:00" } }
 
-  test("an idle docker client whose container started since and keeps using CPU raises no slot-idle", async () => {
-    const run = await dockerRun({ abc: "0:05:00" }, { containers: [], cpu: 0.01 })
+  test("an idle docker client whose container started since the slot was taken, whenever the check first saw it, raises no slot-idle", async () => {
+    const run = await dockerRun(BUSY, 0.01)
     expect(run.kinds).toEqual([])
     expect(run.saved?.cpu).toBe(300.01)
   })
 
   test("an idle docker client whose container's CPU time stands still still raises slot-idle", async () => {
-    expect((await dockerRun({ abc: "0:05:00" }, { containers: [], cpu: 300.01 })).kinds).toEqual([
-      "slot-idle",
-    ])
+    expect((await dockerRun(BUSY, 300.01)).kinds).toEqual(["slot-idle"])
   })
 
-  test("a container that ran before the run was first seen adds nothing", async () => {
-    expect((await dockerRun({ abc: "0:05:00" }, { containers: ["abc"], cpu: 0.01 })).kinds).toEqual(
-      ["slot-idle"],
-    )
+  test("a container that started before the slot was taken adds nothing", async () => {
+    const old = { abc: { started: STARTED.before, time: "0:05:00" } }
+    expect((await dockerRun(old, 0.01)).kinds).toEqual(["slot-idle"])
   })
 
-  test("a run first seen with a docker client takes the containers then running as its baseline and saves them", async () => {
-    const run = await dockerRun({ abc: "0:05:00" }, { cpu: 0.01 })
+  test("a docker that gives no answer leaves the tree's own reading, the check does not fail and the log names it once", async () => {
+    const run = await dockerRun(null, 0.01)
     expect(run.kinds).toEqual(["slot-idle"])
-    expect(run.saved?.containers).toEqual(["abc"])
+    expect(run.saved?.cpu).toBe(0.01)
   })
 
-  test("a docker that gives no answer leaves the tree's own reading, and the check does not fail", async () => {
-    expect((await dockerRun(null, { containers: [], cpu: 0.01 })).kinds).toEqual(["slot-idle"])
+  test("a docker build, which runs inside the engine with no container, waits SLOT_IDLE_INSTALL", async () => {
+    const build = "docker build -t x ."
+    expect((await dockerRun({}, 0.01, { client: build, ago: 1500 })).kinds).toEqual([])
+    expect((await dockerRun({}, 0.01, { client: build, ago: 2800 })).kinds).toEqual(["slot-idle"])
+  })
+
+  test("a client with an option before its verb is a docker client, and docker version or ps is none", async () => {
+    for (const client of [
+      "docker compose -f a.yml run web",
+      "docker compose --project-name p up",
+      "docker --context c run x",
+      "/usr/bin/docker container run x",
+    ])
+      expect((await dockerRun(BUSY, 0.01, { client })).kinds).toEqual([])
+    expect((await dockerRun(BUSY, 0.01, { client: "docker ps -a" })).kinds).toEqual(["slot-idle"])
+    expect(
+      (await dockerRun(BUSY, 0.01, { client: "docker compose --project-name p build" })).kinds,
+    ).toEqual([])
   })
 
   // the heavy-job cap reads run-slot.sh's own count of the CPU slots held or open, on a machine at load1 2 with the given off-switches
