@@ -207,4 +207,12 @@ describe("turbo.json", () => {
     )
     expect(imported.filter((file) => !hashed.has(file))).toEqual([])
   }, 60_000)
+
+  // bun check ships in Bun, whose version the lockfile never names, so a cached green from the old checker would stand after an upgrade
+  test("every type check hashes the root manifest, whose packageManager pins the Bun that runs it", () => {
+    const checks = dryRun("*").filter((task) => task.taskId.endsWith("#check-types"))
+    expect(checks.map((task) => task.taskId)).toContain("@packages/scripts#check-types")
+    const unpinned = checks.filter((task) => !("../../package.json" in task.inputs))
+    expect(unpinned.map((task) => task.taskId)).toEqual([])
+  }, 60_000)
 })

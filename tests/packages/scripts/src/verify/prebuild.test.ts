@@ -1060,7 +1060,7 @@ test(
 
 // 5 Nov: a fresh worktree's check-types:tests stopped on 329 TS errors, "Cannot find module '@api/hono'", since the web's files take the API's types from its emitted declarations
 test(
-  "check-types:tests in a cloned worktree builds @api/hono, whose declarations the web's types import, before tsc, and then nothing",
+  "check-types:tests in a cloned worktree builds @api/hono, whose declarations the web's types import, before bun check, and then nothing",
   () => {
     const { dir, log, run } = clone()
     try {
@@ -1148,7 +1148,7 @@ test(
 test("test:file and check-types:tests run the prebuild before their tests and types", async () => {
   const pkg = await Bun.file(join(ROOT, "package.json")).json()
   expect(pkg.scripts["check-types:tests"]).toBe(
-    "if [ -d tests ]; then bun packages/scripts/src/verify/prebuild.ts tests --types && find tests -name tsconfig.json -print0 | xargs -0 -n1 tsc -p; fi",
+    "if [ -d tests ]; then bun packages/scripts/src/verify/prebuild.ts tests --types && find tests -name tsconfig.json -print0 | xargs -0 -n1 bun check -p; fi",
   )
   const sandbox = await Bun.file(join(ROOT, "packages/scripts/src/test-sandbox.ts")).text()
   expect(sandbox).toContain("await prebuildTests(")
