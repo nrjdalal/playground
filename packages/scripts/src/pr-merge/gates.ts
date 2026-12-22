@@ -380,6 +380,7 @@ function newUserGate(facts: PrFacts): Gate | null {
 
 // The files the gates are read from: a checkout whose copy differs from canary's tip would judge a PR by other gates than the train, which runs from a worktree reset to origin/canary.
 export const GATE_CODE = [
+  "api/hono/src/lib/dashboard/approved-words.ts",
   "packages/config/src/verdicts.ts",
   "packages/scripts/src/new-user-gate/paths.ts",
   "packages/scripts/src/pr-merge",

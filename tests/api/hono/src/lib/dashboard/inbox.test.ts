@@ -15,6 +15,7 @@ import { dirname, join } from "node:path"
 
 import { SQL } from "bun"
 
+import { approvedWords } from "../../../../../../api/hono/src/lib/dashboard/approved-words"
 import {
   readAttachment,
   storeAttachment,
@@ -3315,32 +3316,71 @@ describe.skipIf(!dockerUp())("the inbox store", () => {
     })
   })
 
-  // pr:merge and ship:merge read the owner's yes from the card, so words changed under it must show (PG-3949)
-  test("an edit that changes an approved ask's words marks its answer edited, keeping the yes; the same words, and an open ask's edit, mark nothing", async () => {
+  // pr:merge reads the owner's yes from the card, so the answer keeps what it was given to and an edit since shows, on any Dashboard (PG-3949)
+  test("an Approve keeps its card's words, which the stored card matches until its poster edits it, and any other answer keeps none", async () => {
     const ask = (text: string) =>
       decision({ options: [{ label: "Merge #12 as shown" }], text, type: "ask" })
-    const open = await post(ask("one"))
-    const before = await store.editItem(db, open.id, ask("two"))
-    expect(before.ok && before.item.answer).toBe(null)
+    const posted = await post(ask("one"))
     const answered = await store.answerItem(
       db,
-      open.id,
+      posted.id,
       { action: "approve", option: 0 },
       { actor },
     )
     if (!answered.ok) throw new Error(answered.message)
-    const approved = answered.item
-    expect(approved.status).toBe("approved")
-    const same = await store.editItem(db, open.id, ask("two"))
-    expect(same.ok && same.item.answer).toEqual(approved.answer)
-    const at = new Date(Date.parse(approved.updatedAt) + 60_000)
-    expect(await store.editItem(db, open.id, ask("three"), at)).toMatchObject({
-      item: {
-        answer: { choice: "approve", editedAt: at.toISOString(), option: 0 },
-        status: "approved",
-      },
+    const words = (answered.item.answer as { words?: string }).words
+    const stored = async () => approvedWords((await store.getItem(db, posted.id))!)
+    expect(words).toMatch(/^[0-9a-f]{64}$/)
+    expect(await stored()).toBe(words!)
+    expect(await store.editItem(db, posted.id, ask("two"))).toMatchObject({
+      item: { answer: { words }, status: "approved" },
       ok: true,
     })
+    expect(await stored()).not.toBe(words!)
+
+    const denied = await post(ask("one"))
+    const no = await store.answerItem(db, denied.id, { action: "deny" }, { actor })
+    expect(no.ok && Object.keys(no.item.answer ?? {})).not.toContain("words")
+  })
+
+  test("what the Dashboard changes on an approved card by itself, its Plan mark, pin, place, read, delivery, ack and update time, still matches the words its Approve kept", async () => {
+    const preview = {
+      options: [{ label: "Merge #12 as shown" }],
+      text: "one",
+      type: "ask",
+    } as const
+    const posted = await post(decision(preview))
+    const other = await post(decision(preview))
+    expect((await store.planItem(db, posted.id, true)).ok).toBe(true)
+    const answered = await store.answerItem(
+      db,
+      posted.id,
+      { action: "approve", option: 0 },
+      { actor },
+    )
+    if (!answered.ok) throw new Error(answered.message)
+    const { words } = answered.item.answer as { words?: string }
+    expect(words).toMatch(/^[0-9a-f]{64}$/)
+    // the answer itself marks the card read
+    expect(posted.readAt).toBeNull()
+    expect(answered.item.readAt).not.toBeNull()
+    expect(approvedWords(answered.item)).toBe(words!)
+    const later = new Date(Date.parse(answered.item.updatedAt) + 60_000)
+    const steps: [string, () => Promise<unknown>][] = [
+      ["pin", () => store.pinItem(db, posted.id, true, { by: "owner", now: later })],
+      ["place", () => store.moveItem(db, posted.id, [other.id, posted.id])],
+      ["plan", () => store.planItem(db, posted.id, false, { now: later })],
+      ["delivery", async () => store.readAnswer(db, (await store.getItem(db, posted.id))!, later)],
+      ["ack", () => store.ackItem(db, posted.id, { noLink: "merged", now: later })],
+    ]
+    for (const [name, step] of steps) {
+      const before = await store.getItem(db, posted.id)
+      await step()
+      const item = (await store.getItem(db, posted.id))!
+      expect({ changed: !Bun.deepEquals(before, item), name }).toEqual({ changed: true, name })
+      expect({ name, words: approvedWords(item) }).toEqual({ name, words: words! })
+    }
+    expect((await store.getItem(db, posted.id))!.updatedAt).toBe(later.toISOString())
   })
 
   test("the poster edits its own item in place, bumping updatedAt and version; another session's, a closed item and a bad shape are refused (PG-2547)", async () => {

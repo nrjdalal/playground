@@ -87,6 +87,7 @@ import {
   ROOT_TIMEOUT_MS,
   stepArgv,
 } from "../system/root"
+import { approvedWords } from "./approved-words"
 import { holdsProgressBlock, type InflightCard, isDispatcher, isLedgerTitle } from "./ask-shape"
 import { ID_PATTERN } from "./attachments"
 import { checkoutRoot, currentSource, type DashboardSource } from "./fixture"
@@ -929,8 +930,6 @@ export type InboxAnswer = {
   comments?: Record<string, string>
   dismissed?: true
   dismissedAt?: string
-  // when its poster changed the words of a decision or draft the owner had answered, so a gate reading the yes sees it covers other words (packages/scripts/src/pr-merge/inbox-card.ts)
-  editedAt?: string
   editedText?: string
   link?: string
   linkLabel?: string
@@ -944,6 +943,8 @@ export type InboxAnswer = {
   rooted?: RunResult
   set?: RunResult
   uploaded?: number
+  // a decision's Approve alone: the fingerprint of the card it was given to (approvedWords), which a later edit no longer matches
+  words?: string
   // where the owner answered when not on the card: whatsapp, his reply naming the card's id there (whatsapp-answer.ts)
   via?: "whatsapp"
 }
@@ -2001,11 +2002,6 @@ export async function editItem(
     .set({
       // an edit answers his reply, so the card waits on him again
       ...(choiceOf(item) === "replied" && { answer: null }),
-      ...(item.kind !== "update" &&
-        item.status !== "open" &&
-        !isDeepStrictEqual(wordsOf({ ...data, preview }), wordsOf(item)) && {
-          answer: sql`${inboxItem.answer} || (${JSON.stringify({ editedAt: now.toISOString() })}::text)::jsonb`,
-        }),
       ...(reopens && {
         answer: sql`nullif(${inboxItem.answer} - 'dismissedAt', '{}'::jsonb)`,
         rank: null,
@@ -2270,7 +2266,13 @@ export async function answerItem(
   const answer: InboxAnswer =
     input.action === "dismiss"
       ? { ...checked.answer, at, dismissed: true, dismissedAt: at }
-      : { ...checked.answer, at, ...(via && { via }) }
+      : {
+          ...checked.answer,
+          at,
+          ...(via && { via }),
+          ...(current.kind === "decision" &&
+            checked.answer.choice === "approve" && { words: approvedWords(current) }),
+        }
   // an accept's, a clone's, an apps change's, a grant's, a guard setting's, an own account change's or a root step's Approve runs its step, so one with nothing to run it is refused before it is recorded
   const step =
     current.kind === "decision" && answer.choice === "approve"

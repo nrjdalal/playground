@@ -2,15 +2,16 @@
 
 import { rowOfAnswer } from "@packages/config/inbox"
 
+import { approvedWords } from "../../../../api/hono/src/lib/dashboard/approved-words"
 import type { Run } from "./merge"
 
 // An Inbox item as playground ask get prints it: the fields a gate reads.
 export type InboxItem = {
   answer?: {
     choice?: string
-    editedAt?: string
     option?: number
     options?: number[]
+    words?: string
     [key: string]: unknown
   }
   from?: string
@@ -30,7 +31,7 @@ export type InboxItem = {
 // An Inbox id as playground ask get takes it, a uuid or #iN, so a body's line passes no flag to it.
 export const INBOX_ID = /^(#i\d+|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/
 
-// Pure: why a card does not give the owner's yes to one row: the dispatcher's decision, the owner's Approve (only the owner's own answer sets approved, .agents/dashboard/asks.md), unchanged since, on the row takes accepts. unnamed: what the card's words leave out, already in at's words; use: what the caller takes it for.
+// Pure: why a card does not give the owner's yes to one row: the dispatcher's decision, the owner's Approve (only the owner's own answer sets approved, .agents/dashboard/asks.md), unchanged since, on the row takes accepts. unnamed: what the card's words leave out, already in at's words; use: what the caller takes it for; unproven: takes a yes with no answer.words too, from a Dashboard older than that key, which cannot show whether the card changed since.
 export function cardRefusals(
   at: string,
   item: InboxItem | string | null,
@@ -39,12 +40,14 @@ export function cardRefusals(
     row,
     takes,
     unnamed,
+    unproven = false,
     use,
   }: {
     dispatcher: string
     row: string
     takes: (label: string) => boolean
     unnamed: (item: InboxItem) => string[]
+    unproven?: boolean
     use: string
   },
 ): string[] {
@@ -58,8 +61,16 @@ export function cardRefusals(
   refusals.push(...unnamed(item))
   if (item.status !== "approved") return refusals
   const { approve, options, questions, type } = item.preview ?? {}
-  const { choice, editedAt, option } = item.answer ?? {}
-  if (editedAt) refusals.push(`${at} was edited after the owner's yes, at ${editedAt}`)
+  const { choice, option, words } = item.answer ?? {}
+  if (words === undefined && !unproven)
+    refusals.push(
+      `${at} does not record what the owner approved, so an edit since would not show: update the Dashboard it was answered on and post the card again`,
+    )
+  if (
+    words !== undefined &&
+    words !== approvedWords({ preview: item.preview ?? {}, title: item.title ?? "" })
+  )
+    refusals.push(`${at} was edited after the owner's yes: post a new card`)
   if (questions || item.answer?.options)
     refusals.push(`${at} is a multi-question ask: ${use} takes a single-question decision`)
   else if (choice !== "approve")

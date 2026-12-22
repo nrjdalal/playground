@@ -3,6 +3,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 
+import { approvedWords } from "../../../../../api/hono/src/lib/dashboard/approved-words"
 import {
   gatesOf,
   type Comment,
@@ -37,21 +38,29 @@ const tested = (rest: string, sha = HEAD, word = "PASS") =>
 const reviewed = said(`## ReviewBot · round 1: 5/5 at ${HEAD.slice(0, 7)} · 0 blocking`)
 
 const link = (n: number) => `https://github.com/${REPO}/pull/${n}`
-// The dispatcher's card for PR 12, or for a batch, as playground ask get prints it once the owner has picked a row.
-const card = (patch: Partial<InboxItem> = {}): InboxItem => ({
-  answer: { at: "2026-12-22T19:30:00.000Z", choice: "approve", option: 0 },
-  from: "dispatcher",
-  id: ID,
-  kind: "decision",
-  preview: {
-    options: [{ label: "Merge #12 as shown" }],
-    text: `The new page.\n\n- ${link(12)} at ${SHOT}`,
-    type: "ask",
+// The dispatcher's card for PR 12, or for a batch, as playground ask get prints it once the owner has picked a row, its answer keeping the words it was given to.
+const proven = (item: InboxItem): InboxItem => ({
+  ...item,
+  answer: item.answer && {
+    words: approvedWords({ preview: item.preview!, title: item.title! }),
+    ...item.answer,
   },
-  status: "approved",
-  title: "Merge the new page?",
-  ...patch,
 })
+const card = (patch: Partial<InboxItem> = {}): InboxItem =>
+  proven({
+    answer: { at: "2026-12-22T19:30:00.000Z", choice: "approve", option: 0 },
+    from: "dispatcher",
+    id: ID,
+    kind: "decision",
+    preview: {
+      options: [{ label: "Merge #12 as shown" }],
+      text: `The new page.\n\n- ${link(12)} at ${SHOT}`,
+      type: "ask",
+    },
+    status: "approved",
+    title: "Merge the new page?",
+    ...patch,
+  })
 const asked = (labels: string[], text: string, option = 0): InboxItem =>
   card({
     answer: { choice: "approve", option },
@@ -130,13 +139,30 @@ describe("the preview gate holds a visible web change for the owner's yes", () =
       "was approved by edit, whose own words name no row",
     ],
     [
-      "edited after the yes",
-      { answer: { choice: "approve", editedAt: "2026-12-22T19:40:00.000Z", option: 0 } },
-      "was edited after the owner's yes, at 2026-12-22T19:40:00.000Z",
+      "answered on a Dashboard that keeps no record of its words",
+      { answer: { choice: "approve", option: 0, words: undefined } },
+      "does not record what the owner approved, so an edit since would not show",
     ],
     ["posted by another session", { from: "builder" }, "is from builder, not dispatcher"],
   ] as [string, Partial<InboxItem>, string][])("a card %s refuses", (_, patch, why) => {
     expect(onCard(card(patch))).toMatchObject({ detail: expect.stringContaining(why), ok: false })
+  })
+
+  // an older Dashboard's edit leaves no mark of its own, so the gate reads the card itself against what the yes was given to
+  test("a card edited after its yes refuses, its title, its text, a row or a picture swapped under one name alike", () => {
+    const files = (id: string) => [{ id, name: "after.png" }]
+    const shown = card({ preview: { ...card().preview, attachments: files("one") } as never })
+    expect(onCard(shown)?.ok).toBe(true)
+    for (const edited of [
+      { title: "Merge the other page?" },
+      { preview: { ...shown.preview, text: `${shown.preview?.text}\nAnd more.` } },
+      { preview: { ...shown.preview, options: [{ label: "Merge #12, #13 as shown" }] } },
+      { preview: { ...shown.preview, attachments: files("two") } },
+    ] as Partial<InboxItem>[])
+      expect(onCard({ ...shown, ...edited })).toMatchObject({
+        detail: `Inbox ${ID} was edited after the owner's yes: post a new card`,
+        ok: false,
+      })
   })
 
   test("an Inbox that does not answer refuses, saying so", () => {

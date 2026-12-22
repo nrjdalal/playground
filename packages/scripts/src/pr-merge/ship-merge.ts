@@ -74,6 +74,8 @@ const waiverRefusals = (
       named.test(`${card.title ?? ""}\n${card.preview?.text ?? ""}`)
         ? []
         : [`${at} names no ${version} in its title or text`],
+    // the ship that brings answer.words to the Dashboard may itself need a waiver
+    unproven: true,
     use: "a waiver",
   })
 }

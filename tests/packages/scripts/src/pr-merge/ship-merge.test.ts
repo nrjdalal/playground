@@ -3,6 +3,7 @@ import { mkdirSync, mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
+import { approvedWords } from "../../../../../api/hono/src/lib/dashboard/approved-words"
 import type { Check } from "../../../../../packages/scripts/src/pr-merge/gates"
 import {
   FREEZE_LAPSE_MS,
@@ -249,6 +250,17 @@ describe("shipRefusals takes a new-user gate waived by an approved Inbox decisio
     expect(WAIVER_LABEL).toBe("Ship everything now, skip the new-user check this once")
     const padded = { ...decision().preview, options: [{ label: ` ${WAIVER_LABEL} ` }] }
     expect(waiver({ preview: padded })).toEqual([])
+  })
+
+  test("a waiver edited after the yes is refused, while one whose answer kept no fingerprint still counts", () => {
+    const { preview = {}, title = "" } = decision()
+    const answer = { choice: "approve", option: 0, words: approvedWords({ preview, title }) }
+    expect(waiver({ answer })).toEqual([])
+    expect(waiver({ answer: { choice: "approve", option: 0 } })).toEqual([])
+    const edited = { ...preview, text: `${preview.text} And more.` }
+    expect(waiver({ answer, preview: edited })).toEqual([
+      expect.stringContaining("was edited after the owner's yes: post a new card"),
+    ])
   })
 
   test("an Approve on any other row refuses, a negation or a near wording included, as does an Edit", () => {

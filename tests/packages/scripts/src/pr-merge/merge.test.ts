@@ -11,6 +11,7 @@ import {
 import { homedir, tmpdir } from "node:os"
 import { join } from "node:path"
 
+import { approvedWords } from "../../../../../api/hono/src/lib/dashboard/approved-words"
 import type { LockStore } from "../../../../../packages/redis/src/index"
 import { checkChangesOf, codeGate } from "../../../../../packages/scripts/src/pr-merge/gates"
 import { FREEZE_LAPSE_MS } from "../../../../../packages/scripts/src/pr-merge/held"
@@ -277,18 +278,21 @@ describe("prMerge", () => {
         : real.git(args)
     }
     const answer = (status: string): Run => {
-      const item = {
-        answer: { choice: "approve", option: 0 },
-        from: "dispatcher",
-        id,
-        kind: "decision",
+      const shown = {
         preview: {
           options: [{ label: "Merge #112 as shown" }],
           text: `https://github.com/${REPO}/pull/112 at ${HEAD}`,
           type: "ask",
         },
-        status,
         title: "Merge it?",
+      }
+      const item = {
+        ...shown,
+        answer: { choice: "approve", option: 0, words: approvedWords(shown) },
+        from: "dispatcher",
+        id,
+        kind: "decision",
+        status,
       }
       return async (args) =>
         args.join(" ") === `ask get ${id}`
