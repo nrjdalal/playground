@@ -2,7 +2,7 @@
 export const SESSION_WAIT_MS = 20_000
 const SESSION_RETRY_MS = 1_000
 
-// The API gave no answer or a 5xx for the whole wait, or a 429: the session is unknown, not gone.
+// The API gave no answer or a 5xx for the whole wait, or an answer that says nothing of the session: it is unknown, not gone.
 export class ApiUnavailable extends Error {
   constructor() {
     super("The API is not answering; the session could not be read")
@@ -32,7 +32,7 @@ async function tryOnce(
   }
 }
 
-// The session from one get-session call, retried while the API restarts, as the outbox waits out NETWORK_ERROR: no answer or a 5xx is tried again each second until SESSION_WAIT_MS, then ApiUnavailable; a 429 is ApiUnavailable at once, since a retry would spend the budget it waits on. Each try gets only the time left, so a hung request never holds the page past the wait. Signed out (null) only on the API's own word: a 4xx, or a 200 that holds no session.
+// The session from one get-session call, retried while the API restarts, as the outbox waits out NETWORK_ERROR: no answer or a 5xx is tried again each second until SESSION_WAIT_MS, then ApiUnavailable. Each try gets only the time left, so a hung request never holds the page past the wait. Signed out (null) only on the API's own word: a 401, or a 200 that holds no session. Any other answer is ApiUnavailable at once: a 429, since a retry would spend the budget it waits on, and a 404 or another app's page, which come from a proxy on the way.
 export async function readSession<S>(
   fetchOnce: (signal: AbortSignal) => Promise<Response>,
   {
@@ -44,11 +44,15 @@ export async function readSession<S>(
   const until = now() + waitMs
   for (;;) {
     const response = await tryOnce(fetchOnce, Math.max(0, until - now()))
-    if (response?.status === 429) throw new ApiUnavailable()
     if (response && response.status < 500) {
-      if (!response.ok) return null
+      if (response.status === 401) return null
+      if (!response.ok) throw new ApiUnavailable()
       const text = await response.text()
-      return text ? (JSON.parse(text) as S | null) : null
+      try {
+        return text ? (JSON.parse(text) as S | null) : null
+      } catch {
+        throw new ApiUnavailable()
+      }
     }
     if (now() >= until) throw new ApiUnavailable()
     await sleep(SESSION_RETRY_MS)
