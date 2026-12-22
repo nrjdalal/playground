@@ -1807,12 +1807,15 @@ const lockSet = async (
   config: string,
   name: string,
   eta: string,
+  hold?: { at: "judge" | "takeover" | "write"; gate: string },
 ): Promise<{ code: number; err: string }> => {
-  const proc = Bun.spawn(["bun", script, "set", name, `eta=${eta}`], {
+  const stub = hold ? ["--preload", join(import.meta.dir, "roster-gate-stub.ts")] : []
+  const proc = Bun.spawn(["bun", ...stub, script, "set", name, `eta=${eta}`], {
     env: {
       ...process.env,
       CLAUDE_CONFIG_DIR: config,
       PLAYGROUND_DATA_DIR: join(config, "playground"),
+      ...(hold ? { ROSTER_GATE: hold.gate, ROSTER_GATE_AT: hold.at } : {}),
     },
     stderr: "pipe",
     stdout: "pipe",
@@ -1821,6 +1824,11 @@ const lockSet = async (
   const code = await proc.exited
   lockSets.delete(proc)
   return { code, err: await new Response(proc.stderr).text() }
+}
+
+// Waits for a held call to reach its gate; the row's own limit bounds it.
+const reached = async (gate: string): Promise<void> => {
+  while (!existsSync(`${gate}.at`)) await Bun.sleep(5)
 }
 
 describe("the write lock (#2966)", () => {
@@ -1868,6 +1876,63 @@ describe("the write lock (#2966)", () => {
     }
     expect(lost, "updates lost by a write that exited 0").toEqual([])
   }, 250_000)
+
+  // Two calls judge one dead lock stale, and the second acts on it only once the first holds a lock of its own.
+  test("two calls that both judge one lock stale never both hold it", async () => {
+    const config = configWith([
+      { kind: "worker", name: "lock-r0", role: "worker", status: "working", task: "t" },
+      { kind: "worker", name: "lock-r1", role: "worker", status: "working", task: "t" },
+    ])
+    writeFileSync(lockPathFor(config), `4194305 ${isoNow()}`)
+    const [a, b] = [inMinutes(60), inMinutes(61)]
+    const gates = { late: join(config, "late"), first: join(config, "first") }
+    const late = lockSet(config, "lock-r1", b, { at: "takeover", gate: gates.late })
+    await reached(gates.late)
+    const first = lockSet(config, "lock-r0", a, { at: "write", gate: gates.first })
+    await reached(gates.first)
+    writeFileSync(`${gates.late}.go`, "")
+    // The late call either ends, having written beside the first, or waits on the first's lock.
+    await Promise.race([late, Bun.sleep(1500)])
+    writeFileSync(`${gates.first}.go`, "")
+    const [r0, r1] = await Promise.all([first, late])
+    const roster = JSON.parse(
+      readFileSync(join(config, "playground", "roster.json"), "utf8"),
+    ) as RosterFile
+    expect({
+      codes: [r0.code, r1.code],
+      r0: agentOf(roster, "lock-r0")?.eta,
+      r1: agentOf(roster, "lock-r1")?.eta,
+    }).toEqual({ codes: [0, 0], r0: a, r1: b })
+  }, 60_000)
+
+  // The same with no crash: a call reads a live holder's lock, the holder ends as it should, and a third call takes the lock before the first acts on what it read.
+  test("a holder that ends while its lock is judged leaves the next holder's lock alone", async () => {
+    const names = ["lock-r0", "lock-r1", "lock-r2"]
+    const config = configWith(
+      names.map((name) => ({ kind: "worker", name, role: "worker", status: "working", task: "t" })),
+    )
+    const etas = [inMinutes(60), inMinutes(61), inMinutes(62)] as const
+    const gates = names.map((name) => join(config, name))
+    const first = lockSet(config, names[0]!, etas[0], { at: "write", gate: gates[0]! })
+    await reached(gates[0]!)
+    const late = lockSet(config, names[1]!, etas[1], { at: "judge", gate: gates[1]! })
+    await reached(gates[1]!)
+    writeFileSync(`${gates[0]}.go`, "")
+    const r0 = await first
+    const third = lockSet(config, names[2]!, etas[2], { at: "write", gate: gates[2]! })
+    await reached(gates[2]!)
+    writeFileSync(`${gates[1]}.go`, "")
+    await Promise.race([late, Bun.sleep(1500)])
+    writeFileSync(`${gates[2]}.go`, "")
+    const [r1, r2] = await Promise.all([late, third])
+    const roster = JSON.parse(
+      readFileSync(join(config, "playground", "roster.json"), "utf8"),
+    ) as RosterFile
+    expect({
+      codes: [r0.code, r1.code, r2.code],
+      etas: names.map((name) => agentOf(roster, name)?.eta),
+    }).toEqual({ codes: [0, 0, 0], etas: [...etas] })
+  }, 60_000)
 
   // A lock whose pid is gone is stale, so the next write takes it over, says so on stderr and leaves none behind; the pid is above every system's pid limit, so no process can hold it (.agents/testing.md's Traps).
   test("a lock left by a process that is gone is taken over, saying so on stderr", async () => {
