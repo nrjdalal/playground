@@ -82,6 +82,7 @@ The dispatcher posts the card, one for a PR or one for a batch: the PR's worker 
 
 A PR passes when the owner approved a row that names its number, and the text holds its link beside the sha its body's line names.
 A yes given on WhatsApp lands on the card as the same pick (`via: "whatsapp"`, ADR 0024), and counts only on a card unchanged since its post, since WhatsApp does not say which version it showed.
+The owner's typed `<number> lgtm` there is that pick too, on the one open preview card with a row for that number alone.
 The gate refuses:
 
 - a card that is open, denied, dismissed or closed by a session's `settle`;
