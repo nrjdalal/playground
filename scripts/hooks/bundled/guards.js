@@ -11380,12 +11380,13 @@ var harnessSettings = defineSettings({
 var id = string2().regex(/^[a-z0-9][a-z0-9.-]*$/, "a model id, such as claude-opus-5-5");
 var modelSettings = defineSettings({
   "models.checker": {
-    default: "claude-opus-5-5",
+    default: "claude-opus-5-6",
     description: "The Claude model a reviewer or a tester runs on, and the one --model it takes, since its verdict gates a merge.",
     schema: id
   },
   "models.claude": {
     default: [
+      "claude-opus-5-6",
       "claude-opus-5-5",
       "claude-fable-5-2",
       "claude-fable-5-1",
@@ -11396,7 +11397,7 @@ var modelSettings = defineSettings({
     schema: array(id).min(1)
   },
   "models.default": {
-    default: "claude-opus-5-5",
+    default: "claude-opus-5-6",
     description: "The Claude model a session runs on when its start names no --model.",
     schema: id
   },
