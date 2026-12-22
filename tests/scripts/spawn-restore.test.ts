@@ -14,7 +14,7 @@ import {
   transcript,
 } from "./spawn-fake"
 
-// A case runs restore, which resumes 4 sessions at most, one spawn.sh each, so its limit is spawn.sh's own timeouts once, 120 s on herdr's screen, 13 s on vm_stat and 10 s on top, since a start that meets one fails the case, and 20 s for the rest of each of the 5 runs of spawn.sh.
+// A case runs restore, which resumes 4 sessions at most, one spawn.sh each, so its limit is 20 s for each of the 5 runs of spawn.sh and room for one start's own timeouts (120 s on herdr's screen, 13 s on vm_stat and 10 s on top); the stand-ins answer at once, so a row meets none of them, and a resume that meets one goes on.
 setDefaultTimeout(243_000)
 
 const ids = {

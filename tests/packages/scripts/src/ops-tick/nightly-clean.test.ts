@@ -50,8 +50,8 @@ import {
 import type { CleanupDeps } from "../../../../../scripts/ops/optimizer/auto_end"
 import { type Answers, fakeRun, ghErrors } from "./fake-run"
 
-// The heaviest rows, other repos' checkouts, start real git 120 times one after another (counted), so each gets 1 s a start: one that met 30 s in a loaded CI batch had run at 0.26 s a start or slower.
-setDefaultTimeout(120_000)
+// The heaviest row, one of other repos' checkouts, starts real git 137 times one after another, the clean's own starts included (counted), so each gets 1 s a start: one of 132 that met 30 s in a loaded CI batch had run at 0.23 s a start or slower.
+setDefaultTimeout(137_000)
 
 const CARD = "11111111-2222-3333-4444-555555555555"
 
