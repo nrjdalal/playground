@@ -3,6 +3,8 @@ import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
+import sharp from "sharp"
+
 import { sender } from "../../../../../packages/scripts/src/ops-wa/bridge"
 import { outboxDir } from "../../../../../packages/scripts/src/ops-wa/outbound"
 import { fakeSocket, OWNER, SPARE } from "./fake-socket"
@@ -69,6 +71,36 @@ describe("ops-wa's profile photo", () => {
     ])
       await expect(h.send.photo(path)).rejects.toThrow(/^wa photo takes /)
     expect(h.fake.photos).toEqual([])
+  })
+
+  test("a phone's picture with an EXIF orientation of 6 reaches the call upright", async () => {
+    const h = harness()
+    const blue = await sharp({
+      create: { background: "#0000ff", channels: 3, height: 100, width: 100 },
+    })
+      .png()
+      .toBuffer()
+    const phone = await sharp({
+      create: { background: "#ff0000", channels: 3, height: 100, width: 200 },
+    })
+      .composite([{ input: blue, left: 100, top: 0 }])
+      .withMetadata({ orientation: 6 })
+      .jpeg()
+      .toBuffer()
+    writeFileSync(join(h.outbox, "phone.jpg"), phone)
+    await h.send.photo(join(h.outbox, "phone.jpg"))
+    const sent = sharp(h.fake.photos[0]!.content)
+    const meta = await sent.metadata()
+    expect([meta.width, meta.height, meta.orientation ?? 1]).toEqual([100, 200, 1])
+    const at = async (top: number) =>
+      (
+        await sharp(h.fake.photos[0]!.content)
+          .extract({ height: 1, left: 50, top, width: 1 })
+          .raw()
+          .toBuffer()
+      )[0]
+    expect(await at(10)).toBeGreaterThan(200)
+    expect(await at(190)).toBeLessThan(60)
   })
 
   test("a jpg, a jpeg and a webp are taken", async () => {

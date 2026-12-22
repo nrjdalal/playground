@@ -258,6 +258,7 @@ const main = async () => {
     send.react,
     settings.set,
     settings.propose,
+    send.photo,
   )
   const relay = sendAs("wa", true, true)
   // the alert number's lines go under their own tag, [ops-wa-data], so none reads as the owner's [ops-wa]

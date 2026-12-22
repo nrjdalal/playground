@@ -2,6 +2,7 @@ import { lstat, realpath } from "node:fs/promises"
 import { basename, extname, join, sep } from "node:path"
 
 import type { AnyMessageContent, proto } from "baileys"
+import sharp from "sharp"
 
 // The one folder wa send takes a file from, beside the media folder and outside whatsapp/, so a file goes over WhatsApp only once a session has put it there (ADR 0036).
 export const outboxDir = (data: string) => join(data, "wa", "outbox")
@@ -65,26 +66,44 @@ export const pinOf = (key: OwnKey, off = false): Content =>
 
 export type Outbound = { bytes: Buffer; kind: Kind; mimetype: string; name: string; text?: string }
 
-// A file wa send names, read whole: refused unless its real path is a regular file in the outbox, of a type TYPES names.
-export async function readOutbound(outbox: string, path: string): Promise<Outbound> {
-  const type = TYPES[extname(path).slice(1).toLowerCase()]
-  if (!type) throw new Error(`wa send takes a file of these types alone: ${TYPE_NAMES}`)
+// A file named for a verb: its real path, refused unless it is a regular file in the outbox.
+async function inOutbox(outbox: string, path: string, verb: string) {
   const [real, root] = await Promise.all([
     realpath(path).catch(() => ""),
     realpath(outbox).catch(() => ""),
   ])
   if (!real || !root || !real.startsWith(root + sep))
-    throw new Error(`wa send takes a file from ${outbox} alone`)
-  if (!(await lstat(real)).isFile()) throw new Error("wa send takes a regular file alone")
+    throw new Error(`${verb} takes a file from ${outbox} alone`)
+  if (!(await lstat(real)).isFile()) throw new Error(`${verb} takes a regular file alone`)
+  return real
+}
+
+// A file wa send names, read whole: refused unless its real path is a regular file in the outbox, of a type TYPES names.
+export async function readOutbound(outbox: string, path: string): Promise<Outbound> {
+  const type = TYPES[extname(path).slice(1).toLowerCase()]
+  if (!type) throw new Error(`wa send takes a file of these types alone: ${TYPE_NAMES}`)
+  const real = await inOutbox(outbox, path, "wa send")
   const bytes = Buffer.from(await Bun.file(real).arrayBuffer())
   const name = basename(real)
   const { kind, mimetype } = type
   return { bytes, kind, mimetype, name, ...(type.text && { text: bytes.toString("utf8") }) }
 }
 
+// The types wa photo takes, which WhatsApp's profile photo is cut from.
+const PHOTO_TYPES = ["jpeg", "jpg", "png", "webp"]
+
 // A photo wa photo names, read whole: refused unless it is a png, jpg, jpeg or webp regular file in the outbox.
-export async function readPhoto(_outbox: string, _path: string): Promise<Buffer> {
-  throw new Error("not built")
+export async function readPhoto(outbox: string, path: string): Promise<Buffer> {
+  if (!PHOTO_TYPES.includes(extname(path).slice(1).toLowerCase()))
+    throw new Error(`wa photo takes a file of these types alone: ${PHOTO_TYPES.join(", ")}`)
+  const real = await inOutbox(outbox, path, "wa photo")
+  const bytes = Buffer.from(await Bun.file(real).arrayBuffer())
+  // the library cuts the square without reading EXIF orientation (measured), so a phone's picture is turned upright first; bytes sharp cannot read go on as they are
+  const turned = await sharp(bytes)
+    .metadata()
+    .then((meta) => ((meta.orientation ?? 1) > 1 ? sharp(bytes).rotate().toBuffer() : bytes))
+    .catch(() => bytes)
+  return turned
 }
 
 // What a send carries beside its body, one at most, a quote beside text alone: a file from the outbox, a location, a kept message it quotes, an edit or a delete of one of our own messages, each by its id, or the mark that it is the live status (bridge.ts).

@@ -61,6 +61,7 @@ import {
   PIN_SECONDS,
   pinOf,
   readOutbound,
+  readPhoto,
 } from "./outbound"
 import { alertSeedFile } from "./seed"
 import { type Answered, type NewMessage, sentFile } from "./setting-set"
@@ -1752,6 +1753,16 @@ export function sender(
     }
     return "sent"
   }
+  // the photo of our own linked number, from a file in the outbox: no message, so no window, quiet hours or typing time, and through the chain so it never overlaps a send
+  const photoNow = async (path: string) => {
+    const own = io.sock.user?.id
+    if (!own || !io.sock.updateProfilePicture) throw new Error("ops-wa is not linked")
+    const bytes = await readPhoto(outboxDir(dirname(io.dir)), path)
+    await io.sock.updateProfilePicture(own, bytes).catch((error: Error) => {
+      throw new Error(`WhatsApp refused the photo: ${error.message}`)
+    })
+    return "set"
+  }
   // a card's decision pinned in the owner's chat for 7 days, or with off unpinned: the gap alone, no typing time, never counted as an answer, and inside the owner's 24 hours alone
   const pinNow = async (id: string, off: boolean) => {
     const owner = await readOwn<Wrote>(ownerFile(io.dir), {})
@@ -1787,7 +1798,7 @@ export function sender(
         queued(() => pollNow(name, values, selectableCount)),
       remind: () => queued(remindNow),
       waiting: (line: string) => queued(() => waitingNow(line)),
-      photo: (_path: string): Promise<string> => queued(async () => "not built"),
+      photo: (path: string) => queued(() => photoNow(path)),
       react: (emoji: string, on: { id?: string; who?: Who }) => queued(() => reactNow(emoji, on)),
     },
   )
