@@ -30,6 +30,7 @@ pre-commit:
       glob:
         - ".agents/dashboard/*.md"
         - ".agents/shipping.md"
+        - ".claude/rules/*.md"
         - "AGENTS.md"
         - "CLAUDE.md"
         - "tests/AGENTS.test.ts"
@@ -58,6 +59,7 @@ pre-commit:
         - ".agents/shipping.md"
         - ".agents/skill-trial.md"
         - ".agents/testing.md"
+        - ".claude/rules/*.md"
         - "AGENTS.md"
         - "CLAUDE.md"
         - "docs/playground/*.md"
