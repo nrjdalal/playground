@@ -127,6 +127,7 @@ import {
   rowText,
   runnerNote,
   statusParts,
+  ticketHref,
 } from "@/lib/agents"
 import { config } from "@/lib/config"
 import {
@@ -834,12 +835,17 @@ export const PLUS_SHOWN =
 const PLUS_EFFORT_HIDDEN =
   "max-md:invisible md:[@media(hover:hover)]:group-has-[[data-sidebar=menu-action]:hover]/menu-item:invisible md:group-has-[:focus-visible]/menu-item:invisible group-data-[open]/menu-item:invisible group-has-data-[popup-open]/menu-item:invisible"
 
+// The logo gives way to the ticket link, which sits over its place, by the rules that show the link.
+const LOGO_HIDDEN =
+  "md:group-hover/menu-item:invisible md:group-has-[:focus-visible]/menu-item:invisible md:group-data-[open]/menu-item:invisible"
+
 const MODEL_ICON = "text-muted-foreground flex shrink-0 group-data-[collapsible=icon]:hidden"
 
 // A row's right end, ZeroSDK's: its provider's logo (its model's initials in a chip for a maker with none, nothing with no model), naming its model on hover (a local model with its level, levelName), then its effort's level, naming itself, which a local model's row with no effort set draws as a plain circle (rowEffort, LOCAL_EFFORT_ICON); with toggles, a row that opens, the effort gives way to the toggle (EFFORT_HIDDEN), and with no effort its place stays on every row, so the logos line up.
 function ModelIcons({
   effort,
   effortHidden = EFFORT_HIDDEN,
+  linked = false,
   localModel,
   localModels,
   model,
@@ -847,6 +853,7 @@ function ModelIcons({
 }: {
   effort: string | null
   effortHidden?: string
+  linked?: boolean
   localModel?: string
   localModels?: { id: string }[]
   model: string | null
@@ -862,7 +869,7 @@ function ModelIcons({
       {model && !Logo && <span className="size-4 shrink-0 group-data-[collapsible=icon]:hidden" />}
       {model && Logo && (
         <Hint content={levelName({ effort, localModel, model })}>
-          <span className={MODEL_ICON}>
+          <span className={cn(MODEL_ICON, linked && LOGO_HIDDEN)}>
             <Logo aria-hidden className="size-4" />
           </span>
         </Hint>
@@ -978,6 +985,7 @@ function SessionRowView({
   const membersShown = open || members.some((m) => m.worker.sessionId === selectedId)
   const checking = checksOpen(members.map(lightOf))
   const lines = rowLines(worker, agent, now, checking, waitsOn, light, label)
+  const issue = ticketHref(lines.ticket, agent?.issuesUrl ?? null)
   const { first, prClass, prWords, second } = rowText(lines)
   // an AI runner's row says what it last did on a second, muted line, so its work shows without opening it
   const note =
@@ -1081,6 +1089,7 @@ function SessionRowView({
       <ModelIcons
         effort={worker.effort}
         effortHidden={action ? PLUS_EFFORT_HIDDEN : undefined}
+        linked={Boolean(issue)}
         localModel={worker.localModel}
         localModels={worker.localModels}
         model={worker.model}
@@ -1108,9 +1117,7 @@ function SessionRowView({
         row
       )}
       {action}
-      {agent?.ticketUrl && lines.ticket && (
-        <TicketLink href={agent.ticketUrl} ticket={lines.ticket} />
-      )}
+      {issue && lines.ticket && <TicketLink href={issue} ticket={lines.ticket} />}
       {expandable && (
         <Chevron label={`${open ? "Hide" : "Show"} ${what}`} onClick={onToggle} open={open} />
       )}
@@ -1996,7 +2003,6 @@ function SessionsGroup({
   )
 }
 
-// A row's chevron, drawn as the docs sidebar's: the stock icon 8px in from the row's right edge, its 32px row centring the stock top offset, turning 90 degrees in 200ms on open. It stays a button of its own, since a click on the row opens the session, and nothing opens on its hover.
 // A row's ticket as a link to its issue in a new tab, beside the row's own link and never inside it, shown on a wide screen over the logo's place while the pointer is on the row or a key has focus in it, and left out on a phone, which has no hover.
 function TicketLink({ href, ticket }: { href: string; ticket: string }) {
   return (
@@ -2010,6 +2016,7 @@ function TicketLink({ href, ticket }: { href: string; ticket: string }) {
   )
 }
 
+// A row's chevron, drawn as the docs sidebar's: the stock icon 8px in from the row's right edge, its 32px row centring the stock top offset, turning 90 degrees in 200ms on open. It stays a button of its own, since a click on the row opens the session, and nothing opens on its hover.
 function Chevron({ label, onClick, open }: { label: string; onClick?: () => void; open: boolean }) {
   return (
     <SidebarMenuAction

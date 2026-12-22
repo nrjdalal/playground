@@ -383,6 +383,43 @@ describe("sendMessage", () => {
     expect(sent).toHaveLength(1)
   })
 
+  test("Update now's message to the session in the Ops seat goes through deliver()", async () => {
+    const sent: Delivery[] = []
+    const send = async (delivery: Delivery) => {
+      sent.push(delivery)
+      return { at: "2026-11-03T21:00:00.000Z", ok: true as const, sessionId: "s-o" }
+    }
+    const none = async () => undefined
+    const result = await sendMessage(
+      { text: "ops, update the dashboard", to: "ops" },
+      actor,
+      send,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      none,
+      async () => "ops",
+    )
+    expect(result).toEqual({ at: "2026-11-03T21:00:00.000Z", sessionId: "s-o" })
+    expect(sent).toEqual([expect.objectContaining({ to: "ops" })])
+    for (const to of ["builder", "planner", "worker-envy"]) {
+      const refused = await sendMessage(
+        { text: "hi", to },
+        actor,
+        send,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        none,
+        async () => "ops",
+      ).catch((error: unknown) => error)
+      expect(refused).toMatchObject({ code: "FORBIDDEN", status: 403 })
+    }
+    expect(sent).toHaveLength(1)
+  })
+
   test("a thread is the dispatcher's alone, so the assistant's chat opens none", async () => {
     const send = async () => ({ at: "now", ok: true as const, sessionId: "s-a" })
     const refused = await sendMessage(

@@ -922,7 +922,7 @@ describe("SessionRow's dropdown and group", () => {
     status: null,
     task: null,
     ticket: "MADECEDAR-1234",
-    ticketUrl: null,
+    issuesUrl: null,
     title: null,
     worker: null,
     workspace: null,

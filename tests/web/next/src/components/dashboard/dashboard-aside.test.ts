@@ -157,11 +157,12 @@ describe("a message sent from outside the chat", () => {
 describe("a row's ticket link", () => {
   test("is a sibling of the row's own link, opening the issue in a new tab", async () => {
     const sidebar = await source("components/dashboard/app-sidebar.tsx")
-    expect(sidebar).toContain("<TicketLink href={agent.ticketUrl}")
-    expect(sidebar).toContain('target="_blank"')
-    expect(sidebar.indexOf("<TicketLink href")).toBeGreaterThan(
-      sidebar.indexOf("</SidebarMenuButton>"),
-    )
+    const link = sidebar.slice(sidebar.indexOf("function TicketLink("))
+    expect(link.slice(0, link.indexOf("\n}\n"))).toContain('target="_blank"')
+    const row = sidebar.slice(sidebar.indexOf("const issue = ticketHref(lines.ticket"))
+    const use = row.indexOf("<TicketLink href={issue}")
+    expect(use).toBeGreaterThan(row.indexOf("</SidebarMenuButton>"))
+    expect(row.indexOf("{action}")).toBeLessThan(use)
   })
 })
 

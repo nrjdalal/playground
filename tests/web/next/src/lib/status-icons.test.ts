@@ -122,7 +122,7 @@ const agent = (fields: Partial<Agent> = {}): Agent => ({
   status: null,
   task: null,
   ticket: null,
-  ticketUrl: null,
+  issuesUrl: null,
   title: null,
   worker: null,
   workspace: null,

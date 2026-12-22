@@ -6,7 +6,7 @@ import { dirname, join } from "node:path"
 import { getSessionNames, managerOf, type RosterKind } from "@packages/config/kinds"
 import { atHead, verdictsOf } from "@packages/config/verdicts"
 import { ghSkipped } from "@packages/scripts/gh-read"
-import { readReviewers } from "@packages/settings"
+import { factorySettings, readPolicyOrDefaults, readReviewers } from "@packages/settings"
 
 import { readFixtureMachine, readsLive } from "@/lib/dashboard/fixture"
 import { gatesAt, readGates } from "@/lib/dashboard/gates"
@@ -92,6 +92,8 @@ export type Agent = {
   report: Report | null
   // The roster's role, else the live session's; other for one outside the factory's names.
   role: RosterRole | "other"
+  // Where the factory repo's issues open, which a row builds its PG-<n> ticket link on; null with no repository named.
+  issuesUrl: string | null
   // A runner's cadence as the roster gives it: `always`, or a 5-field cron; null when it has none.
   schedule: string | null
   sessionId: string | null
@@ -100,8 +102,6 @@ export type Agent = {
   task: string | null
   // The Linear ticket the roster puts it on (ABC-123), which its sidebar row shows before its title.
   ticket: string | null
-  // Its issue on the stack's own repository, for a PG-<n> ticket; null for any other tracker's id, which no setting holds a URL for.
-  ticketUrl: string | null
   title: string | null
   // For a reviewer or tester, the full name of the worker whose pull request it checks, which its row nests under.
   worker: string | null
@@ -867,11 +867,9 @@ export function movedOn(
   return { pull: null, work: { ...work, branch: null, lookup: null } }
 }
 
-// Pure: the issue a PG-<n> ticket opens, on the stack's own repository; null for another tracker's id or with no repository named.
-export const ticketUrlOf = (ticket: string | null, ownRepo: string): string | null => {
-  const n = /^PG-(\d+)$/i.exec(ticket ?? "")?.[1]
-  return n && ownRepo ? `https://github.com/${ownRepo}/issues/${n}` : null
-}
+// Pure: where the stack's own issues open, for a row's PG-<n> ticket; null with no repository named.
+export const issuesUrlOf = (ownRepo: string): string | null =>
+  ownRepo ? `https://github.com/${ownRepo}/issues/` : null
 
 // Pure: one agent as the page shows it, at the moment now.
 export function agentOf(
@@ -883,6 +881,7 @@ export function agentOf(
   parked: string | null = null,
   pullProblem: PullProblem | null = null,
   ownRepo = "",
+  issuesRepo = ownRepo,
 ): Agent {
   const reportedAt = roster?.lastReportAt ?? null
   const rosterReport = roster?.lastReport
@@ -896,6 +895,7 @@ export function agentOf(
     branch: work.branch,
     branchTicket: branchTicketOf(work.branch, work.repo, ownRepo),
     eta: roster?.eta ?? null,
+    issuesUrl: issuesUrlOf(issuesRepo),
     kind: kindOf(roster?.name ?? live?.name ?? "", roster ?? undefined),
     lastActivityAt: facts?.lastActivityAt ?? live?.updatedAt ?? null,
     name: roster?.name ?? live?.name ?? "",
@@ -911,10 +911,6 @@ export function agentOf(
     status: roster?.status ?? null,
     task: roster?.task ?? live?.task ?? null,
     ticket: rosterItemOf(roster),
-    ticketUrl: ticketUrlOf(
-      rosterItemOf(roster) ?? branchTicketOf(work.branch, work.repo, ownRepo),
-      ownRepo,
-    ),
     title: roster?.title ?? null,
     worker: roster?.worker ?? null,
     workspace: roster?.workspace ?? live?.workspace?.ref ?? null,
@@ -947,6 +943,15 @@ const NO_SESSIONS: Live = { surfaces: new Map(), transcripts: new Map(), workers
 const FIXTURE_ROSTER = "<fixture>/playground/roster.json"
 
 // One board: the roster and the live sessions, each agent with its transcript's facts, its branch and its pull request. A git or GitHub read that fails leaves that agent without a branch or a pull request rather than failing the board, the GitHub failure named on that agent (`pullProblem`).
+// The repository factory.repo names, whose issues a PG ticket is; empty while unset, when the checkout's origin stands.
+const factoryRepo = (): string => {
+  const policy = readPolicyOrDefaults(dataDir())
+  return factorySettings.get(
+    policy.refusal === undefined ? policy.settings : { schemaVersion: 1, values: {} },
+    "factory.repo",
+  )
+}
+
 export async function agentsBoard(
   live: () => Promise<Live> = async () => dashboardHub.snapshot ?? listLive(),
   { readPull = pullFor }: { readPull?: (lookup: string) => Promise<Pull | null> } = {},
@@ -978,6 +983,7 @@ export async function agentsBoard(
   const perCwd = new Map<string, number>()
   for (const w of sessions.workers) perCwd.set(w.cwd, (perCwd.get(w.cwd) ?? 0) + 1)
   const ownRepo = queueRepo()
+  const issuesRepo = factoryRepo() || ownRepo
   const agents = await Promise.all(
     matchAgents(roster?.agents ?? [], sessions.workers).map(async (match) => {
       const cwd = match.live?.cwd ?? ""
@@ -1010,6 +1016,7 @@ export async function agentsBoard(
         heldReason(held, pr?.url ?? null),
         pullProblem,
         ownRepo,
+        issuesRepo,
       )
     }),
   )

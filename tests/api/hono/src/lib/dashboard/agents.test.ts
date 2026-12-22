@@ -21,6 +21,7 @@ import {
   foldTranscript,
   ghAnswer,
   ghGraphql,
+  issuesUrlOf,
   matchAgents,
   mergedOnce,
   movedOn,
@@ -36,7 +37,6 @@ import {
   rosterItemOf,
   scanTranscript,
   scoreOf,
-  ticketUrlOf,
   workOf,
   type Pull,
   type TranscriptFacts,
@@ -278,13 +278,10 @@ const rosterAgent = (fields: Partial<RosterAgent> = {}): RosterAgent => ({
   ...fields,
 })
 
-describe("ticketUrlOf", () => {
-  test("a PG ticket opens its issue on the stack's own repository, any other tracker's id nothing", () => {
-    expect(ticketUrlOf("PG-42", "acme/factory")).toBe("https://github.com/acme/factory/issues/42")
-    expect(ticketUrlOf("pg-42", "acme/factory")).toBe("https://github.com/acme/factory/issues/42")
-    expect(ticketUrlOf("FIX-1234", "acme/factory")).toBeNull()
-    expect(ticketUrlOf("PG-42", "")).toBeNull()
-    expect(ticketUrlOf(null, "acme/factory")).toBeNull()
+describe("issuesUrlOf", () => {
+  test("is the issues address of the stack's own repository, or null with none named", () => {
+    expect(issuesUrlOf("acme/factory")).toBe("https://github.com/acme/factory/issues/")
+    expect(issuesUrlOf("")).toBeNull()
   })
 })
 
@@ -1388,6 +1385,43 @@ describe("agentsBoard", () => {
     process.env.CLAUDE_CONFIG_DIR = home
     process.env.PLAYGROUND_DATA_DIR = join(home, "playground")
     rmSync(home2, { force: true, recursive: true })
+  })
+
+  test("a reused worker drops its merged first pull request, and keeps an open one, each linking the factory's issues", async () => {
+    const worker = (name: string, n: number) => ({
+      branch: "PG-100-first",
+      name,
+      pr: `https://github.com/o/r/pull/${n}`,
+      repo: "o/r",
+      role: "worker",
+      status: "working",
+      task: "Boards",
+      title: "PG-200 Second item",
+    })
+    const home3 = mkdtempSync(join(tmpdir(), "agents-board-reused-"))
+    process.env.CLAUDE_CONFIG_DIR = home3
+    process.env.PLAYGROUND_DATA_DIR = join(home3, "playground")
+    mkdirSync(join(home3, "playground"))
+    writeFileSync(
+      join(home3, "playground", "roster.json"),
+      JSON.stringify({
+        agents: [worker("worker-envy", 1), worker("worker-lust", 2)],
+        updatedAt: "2026-10-06T10:00:00Z",
+      }),
+    )
+    const live: Live = { surfaces: new Map(), transcripts: new Map(), workers: [] }
+    const board = await agentsBoard(async () => live, {
+      readPull: async (lookup) =>
+        ({ state: lookup.endsWith("/1") ? "merged" : "open", head: "a", gates: null }) as Pull,
+    })
+    expect(board.agents.map((a) => [a.name, a.branch, a.pr?.state ?? null, a.ticket])).toEqual([
+      ["worker-envy", null, null, "PG-200"],
+      ["worker-lust", "PG-100-first", "open", "PG-200"],
+    ])
+    expect(board.agents.every((a) => a.issuesUrl?.endsWith("/issues/"))).toBe(true)
+    process.env.CLAUDE_CONFIG_DIR = home
+    process.env.PLAYGROUND_DATA_DIR = join(home, "playground")
+    rmSync(home3, { force: true, recursive: true })
   })
 
   test("when the sessions cannot be read, the roster still shows, every agent down, with the reason", async () => {
