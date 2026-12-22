@@ -12004,18 +12004,6 @@ function regexAt(source, before, rest, parsers) {
   const flags = /^(?:Duplicate flag "g"|Invalid regular expression: invalid flags)/;
   return takes.length > 0 && takes.every((parse) => !error(parse, `${before}/M/${rest}`) && flags.test(error(parse, `${before}/M/gg${rest}`) ?? ""));
 }
-function onlyTests(source, before, rest, parsers) {
-  if (/^\.(?:exec|test)\(/.test(rest))
-    return regexAt(source, before, rest, parsers);
-  const [, held, name] = /(?:^|[\s;{}])((?:const|let)\s+([A-Za-z_]\w*)\s*=\s*)$/.exec(before) ?? [];
-  if (!name || !/^\s*(?:[;,]|$|\n\s*\w)/.test(rest))
-    return false;
-  const uses = [
-    ...source.matchAll(new RegExp(`(?<![\\w$])${name}(?![\\w$])(\\.(?:exec|test)\\()?`, "g"))
-  ];
-  const at = before.length - held.length;
-  return uses.filter((use) => !use[1]).length === 1 && regexAt(source, before, rest, parsers) && regexAt(source, `${source.slice(0, at)};`, `;${source.slice(at)}`, parsers);
-}
 var PLAIN2 = `"[\\w\\s./@:*-]*"|'[\\w\\s./@:*-]*'`;
 var ARGUMENT = `(?!\\s*\\.\\.\\.)(?:[\\w\\s$.+?[\\]]|${PLAIN2}|\\((?:[\\w\\s$.+?,[\\]]|${PLAIN2})*\\))*`;
 var FS_READS = "existsSync|lstatSync|readdirSync|realpathSync|statSync";
@@ -12053,11 +12041,11 @@ function onlyReads(code) {
   const names = reads.replace(READS, " ").match(/[\w$]+/g) ?? [];
   return !names.some((name) => GIVEN.has(name) || name in globalThis);
 }
-function maskRegexes(source, guarded, named, parsers, lifts = true) {
+function maskRegexes(source, guarded, parsers) {
   const stringifies = STRINGIFIES.test(source);
   let out = "";
   let lifted = false;
-  const code = [];
+  let code = "";
   let k = 0;
   while (k < source.length) {
     const c = source[k];
@@ -12077,7 +12065,7 @@ function maskRegexes(source, guarded, named, parsers, lifts = true) {
     if (end !== undefined) {
       const text = source.slice(k, end);
       out += text;
-      code.push(() => text);
+      code += text;
       k = end;
       continue;
     }
@@ -12101,23 +12089,22 @@ function maskRegexes(source, guarded, named, parsers, lifts = true) {
       while (/[a-z]/.test(source[flags] ?? ""))
         flags++;
       const body = source.slice(k + 1, j);
-      const plain = body.replaceAll("\\/", "/");
       const rest = source.slice(flags);
-      const before = source.slice(0, k);
       const text = source.slice(k, flags);
+      const kept = guarded(body.replaceAll("\\/", "/"));
+      const read = regexAt(source, source.slice(0, k), rest, parsers);
       const leaks = stringifies || /["'`]/.test(body) || /^\s*(?:\+|\.(?!\s*(?:test|exec)\b))/.test(rest);
-      const lift = lifts && leaks && !guarded(plain) && !named(plain) && onlyTests(source, before, rest, parsers);
-      lifted ||= lift;
-      out += guarded(plain) || leaks && !lift ? text : "RE";
-      code.push(() => lift || regexAt(source, before, rest, parsers) ? "RE" : text);
+      lifted ||= leaks && read && !kept;
+      out += kept || leaks && !read ? text : "RE";
+      code += read ? "RE" : text;
       k = flags;
       continue;
     }
     out += c;
-    code.push(() => c);
+    code += c;
     k++;
   }
-  return lifted && !onlyReads(code.map((read) => read()).join("")) ? maskRegexes(source, guarded, named, parsers, false) : out;
+  return lifted && !onlyReads(code) ? maskRegexes(source, guarded, []) : out;
 }
 function programLines({ args, first }, rooted) {
   if (!AWKS.has(program(first?.value ?? "")))
@@ -13336,7 +13323,7 @@ async function inspect(raw, environment, rootNames, unknown = false) {
   const slotOf = new WeakMap;
   let whole = false;
   let rootLine = false;
-  let readBeside = () => false;
+  let scriptAlone;
   let sshFed = new Set;
   const sshOwn = new WeakSet;
   let patterns = new Set;
@@ -13682,7 +13669,7 @@ async function inspect(raw, environment, rootNames, unknown = false) {
     const evaluated = rootLine || cmd.scope !== 0 || !away ? undefined : evalProgram(parsed);
     const near = !away && (name === "bun" || name === "node") && evalProgram(parsed) ? name : nearEval;
     const unwrittenRefusal = near ? refuseNearEval(near) : refuseUnwritten;
-    const masked = evaluated && !evaluated.glob && !marked(evaluated.value) ? maskRegexes(evaluated.value, (body) => guarded(body, env), (body) => !!scriptNames(body, env), !readBeside(cmd.bareOf ?? cmd) ? [] : name === "bun" ? BUN_PARSERS : name === "node" ? NODE_PARSERS : []) : undefined;
+    const masked = evaluated && !evaluated.glob && !marked(evaluated.value) ? maskRegexes(evaluated.value, (body) => guarded(body, env), cmd !== scriptAlone ? [] : name === "bun" ? BUN_PARSERS : NODE_PARSERS) : undefined;
     const shownEval = evaluated && masked !== undefined ? { ...evaluated, value: masked } : undefined;
     const own = (word) => word === evaluated && shownEval ? shownEval : word;
     const shownText = new Set([...wholeText].map(own));
@@ -13893,13 +13880,8 @@ async function inspect(raw, environment, rootNames, unknown = false) {
     return false;
   };
   const reader = (cmd) => plain(cmd) && PIPE_READERS.has(program(parse3(cmd).name)) && cmd.redirects.every((r) => r.op === ">&" && /^\d$/.test(r.target?.value ?? ""));
-  readBeside = (own) => lexed.commands.includes(own) && lexed.commands.every((cmd) => {
-    const kept = cmd.redirects.some((r) => r.target?.value !== "/dev/null" && !(r.op === ">&" && /^\d$/.test(r.target?.value ?? "")));
-    if (cmd === own || kept)
-      return !kept;
-    const parsed = parse3(cmd);
-    return plain(cmd) && ownProgram(cmd, parsed) && (cmd.stdin || cmd.braceFed ? PIPE_READERS.has(program(parsed.name)) : parsed.name === "cd" || reads(parsed, env));
-  });
+  const [only, ...others] = lexed.commands;
+  scriptAlone = only && others.length === 0 && plain(only) && !only.detached && only.redirects.length === 0 && only.words.length === 3 && /^(?:bun|node) -[ep]$/.test(`${only.words[0].value} ${only.words[1].value}`) ? only : undefined;
   const feedUnwritten = !!fed && plain(fed) && lexed.commands.every((cmd, k) => k === shellAt || (k < shellAt || fedBy(cmd) ? reader(cmd) : plain(cmd) && !stdinShell(cmd) && cmd.follows !== "&"));
   rootLine = rooted(lexed.commands, feedUnwritten ? { from: /\b(?:cd|popd|pushd)\b/.test(command) ? undefined : directory } : undefined);
   sshFed = new Set([...codeFed(lexed.commands)].filter(([, { consumer }]) => !!sshCall(parse3(consumer))).map(([producer]) => producer));

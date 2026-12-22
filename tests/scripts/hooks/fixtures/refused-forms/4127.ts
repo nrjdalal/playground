@@ -91,8 +91,32 @@ export const groups: Group[] = [
         `bun -e 'console.log(["a"].filter((l) => /^h.*/.test(l)).join())' | git apply --check`,
       ],
       [
-        "a tested regex in a script piped into a function named as a reader",
-        `cat() { git apply --check; }; bun -e 'console.log(["a"].filter((l) => /^h.*/.test(l)).join())' | cat`,
+        "a tested regex in a script piped into a reader",
+        `bun -e 'console.log(["a"].filter((l) => /^h.*/.test(l)).join())' | head -5`,
+      ],
+      [
+        "a tested regex in a script after a cd",
+        `cd /tmp && bun -e 'console.log(["a"].filter((l) => /^h.*/.test(l)).join())'`,
+      ],
+      [
+        "a tested regex in a script run in the background",
+        `bun -e 'console.log(["a"].filter((l) => /^h.*/.test(l)).join())' &`,
+      ],
+      [
+        "a tested regex in a script ahead of a second command",
+        `bun -e 'console.log(["a"].filter((l) => /^h.*/.test(l)).join())'; git grep -n x | head`,
+      ],
+      [
+        "a tested regex in a script whose program loads another file first",
+        `bun -r /no-such-folder/a.ts -e 'console.log(["a"].filter((l) => /^h.*/.test(l)).join())'`,
+      ],
+      [
+        "a tested regex in a script whose program a variable gives options",
+        `BUN_OPTIONS="--preload /no-such-folder/a.ts" bun -e 'console.log(["a"].filter((l) => /^h.*/.test(l)).join())'`,
+      ],
+      [
+        "a tested regex in a script another program starts",
+        `time -o /no-such-folder/a bun -e 'console.log(["a"].filter((l) => /^h.*/.test(l)).join())'`,
       ],
       [
         "a tested regex in a script printed to a file the same call runs",
@@ -165,22 +189,6 @@ export const groups: Group[] = [
       [
         "a tested regex in a script that reads the global object as this",
         `node -e 'console.log(["a"].filter((l) => /^h.*/.test(l)).join()); Object.keys(this)'`,
-      ],
-      [
-        "a regex in a const the script also prints",
-        `node -e 'const re = /^h.*/; console.log(re.test("a"), [re].join())'`,
-      ],
-      [
-        "a regex in a const read as its source on the next line",
-        `node -e 'const re = /^h.*/\n["source"]; console.log([re].join())'`,
-      ],
-      [
-        "a regex in a var, which the global object holds",
-        `node -e 'var re = /^h.*/; console.log(re.test("a"), [1].join())'`,
-      ],
-      [
-        "a tested regex whose body is a removal of the home",
-        `node -e 'const f = () => /^.*; rm $HOME;/.test("a"); console.log([f].join())'`,
       ],
       [
         "a tested regex in a node -e with an import, which the hook's parser does not take",

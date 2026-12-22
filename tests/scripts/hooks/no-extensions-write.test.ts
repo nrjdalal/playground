@@ -4593,12 +4593,12 @@ describe("an inline script's regex reads as code, and an unread path is named as
       `bun -e 'console.log(["a"].filter((l) => /^[^/]*x/.test(l)).map((l) => l.replace(/b[a-z]/g, "")).join())'`,
     ],
     [
-      "a bun -e testing a regex, after a cd and piped into readers",
-      `cd /tmp && bun -e 'console.log(["a"].filter((l) => /^[^/]*x/.test(l)).join())' 2>&1 | grep x | head -5`,
-    ],
-    [
       "a node -e testing a regex over a file it reads by name",
       `node -e 'const t = require("fs").readFileSync(require("path").join(process.env.HOME, "a.d.ts"), "utf8"); console.log(JSON.stringify(t.split("\\n").filter((l) => /^[^/]*x/.test(l))))'`,
+    ],
+    [
+      "a node -e matching a string by a regex and printing the regex itself",
+      `node -e 'const re = /^h[a-z]*/; console.log("ha".match(re).join(), [re].join())'`,
     ],
     [
       "a node -e printing a regex's match in a template",
@@ -4606,7 +4606,7 @@ describe("an inline script's regex reads as code, and an unread path is named as
     ],
     [
       "a bun -e printing a const regex's match on lines that name spawn.sh",
-      `bun -e 'const R=/^(restored|skipped) (\\S+?)(?::|$)/; for (const l of ["restored a", "spawn.sh: a resumes"]) console.log(JSON.stringify(R.exec(l)?.slice(1)))'; git grep -n "restored " -- web | head`,
+      `bun -e 'const R=/^(restored|skipped) (\\S+?)(?::|$)/; for (const l of ["restored a", "spawn.sh: a resumes"]) console.log(JSON.stringify(R.exec(l)?.slice(1)))'`,
     ],
     [
       "a double-quoted bun -e filtering by a regex",
