@@ -67,6 +67,50 @@ describe("run-slot.focus", () => {
     await stop(older.p)
   })
 
+  // PG-3457 and PG-3237: a commit's short test:file step and the focused session's own commit steps run under focus, while a build, a merge and a clone still wait
+  describe("a commit's steps", () => {
+    const stepOf = (name: string) => ["sh", "-c", 'touch "$1"', name]
+    const focused = async (owner: string) => {
+      const m = machine()
+      await set(m, "worker-f", "focus", "--for", "30m", "--reason", "demo")
+      mkdirSync(join(m.ops, "run-slot.owner"), { recursive: true })
+      writeFileSync(join(m.ops, "run-slot.owner", "wt"), `${owner}\n`)
+      return m
+    }
+    const env = { RUN_SLOT_COMMIT_STEP: "1" }
+
+    test("another session's test:file step runs under focus", async () => {
+      const m = await focused("worker-x")
+      expect(await m.start("commit-wt", env, SCRIPT, stepOf("test:file")).ran()).toBe(true)
+    })
+
+    test("its build waits", async () => {
+      const m = await focused("worker-x")
+      const run = m.start("commit-wt", env, SCRIPT, stepOf("build"))
+      expect(await run.saw(/waiting for worker-f's focus to end/gm)).toBe(true)
+      await stop(run.p)
+    })
+
+    test("the focused session's own build step runs", async () => {
+      const m = await focused("worker-f")
+      expect(await m.start("commit-wt", env, SCRIPT, stepOf("build")).ran()).toBe(true)
+    })
+
+    test("a test:file run with no commit mark waits", async () => {
+      const m = await focused("worker-x")
+      const run = m.start("commit-wt", {}, SCRIPT, stepOf("test:file"))
+      expect(await run.saw(/waiting for worker-f's focus to end/gm)).toBe(true)
+      await stop(run.p)
+    })
+
+    test("a merge by another session waits", async () => {
+      const m = await focused("worker-x")
+      const run = m.start("worker-x", {}, SCRIPT, ["git", "merge"])
+      expect(await run.saw(/waiting for worker-f's focus to end/gm)).toBe(true)
+      await stop(run.p)
+    })
+  })
+
   test("off, lifted through the .lifted move, the heavy run goes on", async () => {
     const m = machine()
     await set(m, "worker-f", "focus", "--for", "30m", "--reason", "demo")
