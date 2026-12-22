@@ -1286,7 +1286,13 @@ const spawnsImporter = (
   tests: Set<string>,
   changed: string[],
 ): string[] => {
-  const stems = new Set(changed.filter((f) => TS.test(f)).map(stemOf))
+  // an import of a folder reads its index file
+  const stems = new Set(
+    changed
+      .filter((f) => TS.test(f))
+      .map(stemOf)
+      .flatMap((s) => (basename(s) === "index" ? [s, dirname(s)] : [s])),
+  )
   const near = [
     ...grep(
       clone,
