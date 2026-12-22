@@ -1354,6 +1354,19 @@ describe("ops-wa's bridge keeps a message and takes a confirm from the owner alo
         },
       )
 
+      test("after a yes typed before the question, a session's text still waits behind it, so the next yes settles it", async () => {
+        const o = owned()
+        const c = await chat(o)
+        const before = o.advance(5000)
+        await c.question()
+        o.advance(1000)
+        await c.says("yes", undefined, before)
+        o.advance(1000)
+        expect((await c.session("a note")).said).toStartWith("waits: ")
+        await c.says("yes")
+        expect(stored(o.data)["wa.guestPolicy"]).toBe("status only")
+      })
+
       test("a second yes typed before the question came again settles nothing either", async () => {
         const o = owned()
         const c = await chat(o)

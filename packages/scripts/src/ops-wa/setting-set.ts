@@ -28,7 +28,7 @@ type Setting = { key: string; value: string }
 // a waiting reset holds no value, so an ops-wa from before resets settles none; reset is what its question said the key then reads
 type Reset = { key: string; reset: string }
 type Step = { name: string; on?: string; step: string }
-// lines: the ids of ops-wa's own lines about a proposal after its question, which a plain yes counts as the proposal's
+// lines: the ids of ops-wa's own lines about the question after it, which a plain yes to a proposal counts as the proposal's
 // last: when ops-wa's last line about the question went out, which a plain yes or no must be typed after (ADR 0051)
 // question: the question as it went out, which ops-wa repeats to a yes or a no it cannot tie to it (ADR 0050)
 type Pending = {
@@ -396,7 +396,7 @@ async function settle(
         : undefined
   const verb = reset === undefined ? "set" : "reset"
   if (!id || (!run && !change)) return false
-  // a reaction is no typed yes, so the question still waits, and an emoji, a 👍 meant as yes included, gets one line saying so; a proposal keeps that line's ids as its own, so it is no other message to a plain yes
+  // a reaction is no typed yes, so the question still waits, and an emoji, a 👍 meant as yes included, gets one line saying so, whose ids the question keeps as its own, so it is no other message to a plain yes
   if (reaction !== undefined) {
     if (reaction && io.now() - (pending.at ?? 0) < CONFIRM_MS) {
       const ids = await io

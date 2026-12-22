@@ -12,6 +12,7 @@ By [ADR 0015](0015-versions-the-old-one-stays-the-latest-is-used.md) this ADR st
 - **The question on his own message follows this rule too**, `settings set --from-owner-msg`, not a session's proposal alone.
 - **A yes that quotes a message counts as before**, whenever it was typed.
 - **"Since his last typed message" counts from when he typed that message too**, so a line sent while it waited to be handled counts as something else he got.
+- **A message he typed before the question lets no session's text pass it**, however late ops-wa handled it, so his next plain yes still has one question to settle.
 
 ## Consequences
 

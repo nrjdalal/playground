@@ -522,8 +522,8 @@ async function inbound(io: Io & Mode, m: Incoming, me?: Sock["user"], late = fal
   await io.relay("dispatcher", line)
   if (said?.notice) return
   await writeOwn(handedFile(io.dir), { ...watch, handed: [...(watch.handed ?? []), { at, line }] })
-  // a late one counts from when it was sent, so one sent before a question lets no text pass it (ADR 0050)
-  if (!said?.about) await seen(io, m, "owner", late ? sent : at)
+  // it counts from when it was sent, so one sent before a question lets no text pass it (ADR 0050)
+  if (!said?.about) await seen(io, m, "owner", sent)
 }
 
 // Whether a message that came late is one ops-wa has not handled: its id is none of the owner's last 50, and it was sent no earlier than the oldest of them (not the newest, since a live message can be handled before an earlier late one), or than the owner's last message while none is kept; with no record of the owner's messages, a new install's or a lost file's, none is.
