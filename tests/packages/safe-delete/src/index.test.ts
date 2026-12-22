@@ -544,6 +544,46 @@ describe("the tripwire", () => {
     })
   })
 
+  // #4116: a path inside the caller's own temp folder skips the file count and keeps the 2 GB cap, as the temp folder itself does, so a session clears its own venv harness whole, and past the cap takes a plain refusal that pages no one; a subfolder of another session's or a longer name's folder keeps its alert, and a link or a `..` inside the own folder that leads outside is judged where it really is and meets the file count
+  test("a subfolder of the caller's own temp folder moves past 5,000 files and is refused past 2 GB with no page; another session's and a longer name's subfolders stay refused, and a link or a `..` leading out gets no pass", () => {
+    const roots = machine()
+    const tmp = join(roots.root, "tmp")
+    const fill = (folder: string) => {
+      mkdirSync(folder, { recursive: true })
+      for (let i = 0; i <= 5000; i++) writeFileSync(join(folder, String(i)), "")
+      return folder
+    }
+    const own = join(tmp, `playground-${opts.session}.Own1`)
+    mkdirSync(own, { recursive: true })
+    const sub = fill(join(own, "venv", "site-packages"))
+    expect(quarantine(sub, opts, roots, { now: NOW, tmp })).toMatchObject({ files: 5001 })
+    expect(existsSync(sub)).toBe(false)
+    const huge = join(own, "big")
+    mkdirSync(huge)
+    truncateSync(file(join(huge, "data.bin"), ""), 2 * 1024 ** 3 + 1)
+    expect(quarantine(huge, opts, roots, { now: NOW, tmp })).toEqual({
+      kind: "refused",
+      refused: `${huge} holds over 2 GB, past the tripwire: it stays in place`,
+    })
+    expect(existsSync(huge)).toBe(true)
+    const other = fill(join(tmp, "playground-a4b5c6-worker.Q", "deep"))
+    expect(quarantine(other, opts, roots, { now: NOW, tmp })).toMatchObject({ kind: "tripwire" })
+    const longer = fill(join(tmp, `playground-${opts.session}2.Q2`, "deep"))
+    expect(quarantine(longer, opts, roots, { now: NOW, tmp })).toMatchObject({ kind: "tripwire" })
+    const elsewhere = fill(join(tmp, "elsewhere", "deep"))
+    symlinkSync(join(tmp, "elsewhere"), join(own, "escape"))
+    const viaLink = join(own, "escape", "deep")
+    expect(quarantine(viaLink, opts, roots, { now: NOW, tmp })).toMatchObject({ kind: "tripwire" })
+    expect(existsSync(viaLink)).toBe(true)
+    expect(existsSync(elsewhere)).toBe(true)
+    // A `..` that leads out of the own folder meets the file count too: built as a plain string, since join would fold the `..` away before the call.
+    const viaDotdot = `${own}/../elsewhere/deep`
+    expect(quarantine(viaDotdot, opts, roots, { now: NOW, tmp })).toMatchObject({
+      kind: "tripwire",
+    })
+    expect(existsSync(elsewhere)).toBe(true)
+  })
+
   // #2088: the nightly clean's gone option moves an entry directly in scratch/ whole, a loose file included, past the file count; without it a session's own scratch folder keeps the file count
   test("a gone session's entry directly in scratch/ moves whole past 5,000 files and comes back; without gone it is refused, and gone reaches nothing else", () => {
     const roots = machine()
