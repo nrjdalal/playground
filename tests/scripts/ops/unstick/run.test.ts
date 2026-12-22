@@ -2040,7 +2040,7 @@ describe("ops-unstick's slot alerts", () => {
   const dockerRun = async (
     containers: Record<string, { started: string; time: string }> | null,
     cpu: number,
-    more: { ago?: number; client?: string; cycles?: (string | null)[] } = {},
+    more: { ago?: number; client?: string } = {},
   ) => {
     const config = scratch()
     const ops = join(config, "playground", "ops")
@@ -2089,8 +2089,12 @@ ${lines.join("\n")}
       result: { kind: string }[]
       state: { slot_idle: Record<string, { cpu: number }> }
     }
+    const log = existsSync(join(ops, "unstick", "unstick.log"))
+      ? readFileSync(join(ops, "unstick", "unstick.log"), "utf8")
+      : ""
     return {
       kinds: after.result.map((a) => a.kind),
+      log,
       saved: after.state.slot_idle[key],
     }
   }
@@ -2115,6 +2119,7 @@ ${lines.join("\n")}
     const run = await dockerRun(null, 0.01)
     expect(run.kinds).toEqual(["slot-idle"])
     expect(run.saved?.cpu).toBe(0.01)
+    expect(run.log.match(/docker gave no answer/g)).toHaveLength(1)
   })
 
   test("a docker build, which runs inside the engine with no container, waits SLOT_IDLE_INSTALL", async () => {
