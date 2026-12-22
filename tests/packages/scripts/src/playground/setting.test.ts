@@ -65,10 +65,10 @@ test("exit 0 prints the value as JSON, its default with no store, and exit 2 nam
 test("several keys print a line each, --text a string as it is and a list joined by spaces", async () => {
   const none = join(scratch, "none")
   expect((await exit(["ext.repos", "models.claude"], none)).out).toBe(
-    '{}\n["claude-opus-5-5","claude-fable-5-2","claude-fable-5-1","claude-sonnet-5-5","claude-haiku-5-5"]',
+    '{}\n["claude-opus-5-6","claude-opus-5-5","claude-fable-5-2","claude-fable-5-1","claude-sonnet-5-5","claude-haiku-5-5"]',
   )
   expect((await exit(["--text", "models.default", "models.claude"], none)).out).toBe(
-    "claude-opus-5-5\nclaude-opus-5-5 claude-fable-5-2 claude-fable-5-1 claude-sonnet-5-5 claude-haiku-5-5",
+    "claude-opus-5-6\nclaude-opus-5-6 claude-opus-5-5 claude-fable-5-2 claude-fable-5-1 claude-sonnet-5-5 claude-haiku-5-5",
   )
   expect(await exit(["models.default", "no.such"], none)).toEqual({
     code: 2,
@@ -137,7 +137,7 @@ test("a folder ext init made, with no policy.json written yet, reads each key's 
   mkdirSync(join(data, "extensions", "made-up-me"), { recursive: true })
   await Bun.write(join(data, "extensions", "login"), "made-up-me\n")
   const read = await exit(["--text", "models.default", "context.window"], data)
-  expect(read).toEqual({ code: 0, err: "", out: "claude-opus-5-5\n400000" })
+  expect(read).toEqual({ code: 0, err: "", out: "claude-opus-5-6\n400000" })
 })
 
 test("a policy.json that is there and does not parse still exits 2 naming it", async () => {

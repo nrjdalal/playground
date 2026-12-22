@@ -61,6 +61,7 @@ import {
   PIN_SECONDS,
   pinOf,
   readOutbound,
+  readPhoto,
 } from "./outbound"
 import { alertSeedFile } from "./seed"
 import { type Answered, type NewMessage, sentFile } from "./setting-set"
@@ -86,9 +87,28 @@ type Events = { call: Call[]; "messages.update": Update[]; "messages.upsert": Up
 export type Sock = {
   ev: { on<K extends keyof Events>(name: K, fn: (arg: Events[K]) => void): void }
   sendMessage(jid: string, content: Content): Promise<unknown>
+  updateProfilePicture(jid: string, content: Buffer): Promise<unknown>
   // the linked device's own chat ids, which a vote on its poll is encrypted with
   user?: { id?: string; lid?: string } | null
 }
+const NOT_CONNECTED = "ops-wa is not connected to WhatsApp now; try again in a minute"
+// The socket the sender holds for the running ops-wa: each call goes to the live socket `current` names, which is set after the sender and changes on a reconnect, so `user` reads it afresh.
+export const liveSock = (current: () => Sock | undefined): Sock => ({
+  ev: { on: () => {} },
+  sendMessage: (jid, content) => {
+    const sock = current()
+    if (!sock) throw new Error(NOT_CONNECTED)
+    return sock.sendMessage(jid, content)
+  },
+  updateProfilePicture: (jid, content) => {
+    const sock = current()
+    if (!sock) throw new Error(NOT_CONNECTED)
+    return sock.updateProfilePicture(jid, content)
+  },
+  get user() {
+    return current()?.user
+  },
+})
 export type Io = {
   // the second number in E.164, wa.alert, read afresh for each send and each message, empty for none: it gets alerts and chats as a guest, and its messages are data
   alert?: () => Promise<string>
@@ -1751,6 +1771,16 @@ export function sender(
     }
     return "sent"
   }
+  // the photo of our own linked number, from a file in the outbox: no message, so no window, quiet hours or typing time, and through the chain so it never overlaps a send
+  const photoNow = async (path: string) => {
+    const own = io.sock.user?.id
+    if (!own) throw new Error("ops-wa is not linked")
+    const bytes = await readPhoto(outboxDir(dirname(io.dir)), path)
+    await io.sock.updateProfilePicture(own, bytes).catch((error: Error) => {
+      throw new Error(`WhatsApp refused the photo: ${error.message}`)
+    })
+    return "set"
+  }
   // a card's decision pinned in the owner's chat for 7 days, or with off unpinned: the gap alone, no typing time, never counted as an answer, and inside the owner's 24 hours alone
   const pinNow = async (id: string, off: boolean) => {
     const owner = await readOwn<Wrote>(ownerFile(io.dir), {})
@@ -1786,6 +1816,7 @@ export function sender(
         queued(() => pollNow(name, values, selectableCount)),
       remind: () => queued(remindNow),
       waiting: (line: string) => queued(() => waitingNow(line)),
+      photo: (path: string) => queued(() => photoNow(path)),
       react: (emoji: string, on: { id?: string; who?: Who }) => queued(() => reactNow(emoji, on)),
     },
   )
