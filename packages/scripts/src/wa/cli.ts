@@ -8,9 +8,9 @@ import { refusalOf, statusOf } from "../ops-wa/bridge"
 import { holdsAuth } from "../ops-wa/habits"
 import { type Extra, extraRefusal } from "../ops-wa/outbound"
 import { restoreLink } from "../ops-wa/restore"
-import { reactRequest, request, requestAlertSet, socketPath } from "../ops-wa/server"
+import { photoRequest, reactRequest, request, requestAlertSet, socketPath } from "../ops-wa/server"
 
-// wa send <file>: the one way a session writes to the owner on WhatsApp, through ops-wa's socket, to the owner's number alone, with --file <path> a file from the outbox beside it (outbound.ts), the body its caption, --location <lat>,<lon> a location, the body its name, --quote <id> a reply quoting a kept message, --edit <id> or --delete <id> one of our own sent messages, --status the owner's one live status message, edited in place; it prints the sent messages' ids; wa send --to alert <file>: a reply to the alert number, a guest of the chat; wa alert <file>: an urgent alert alone, to the owner first and on to the alert number after wa.alertDelayMinutes unless handled, or to both at once with --now-both; wa react <emoji> [--to alert] [--id <id>]: a reaction on the latest message of the owner's, or the guest's, or on the one named; wa status: whether each number has written or been approved, whether a reply can go to each now, when the owner last read our messages, whether the last alert to the alert number was delivered and read, each pending alert, and the last alert's outcome with its times; wa relink: after a logout, sets the old link aside so ops-wa's next start posts a new pairing card; wa relink --restore: while ops-wa is stopped, puts back the newest set-aside link WhatsApp had registered, setting the current one aside; wa alert-set --from-owner-msg <id>: the second number becomes the one number in the owner's own message of that id.
+// wa send <file>: the one way a session writes to the owner on WhatsApp, through ops-wa's socket, to the owner's number alone, with --file <path> a file from the outbox beside it (outbound.ts), the body its caption, --location <lat>,<lon> a location, the body its name, --quote <id> a reply quoting a kept message, --edit <id> or --delete <id> one of our own sent messages, --status the owner's one live status message, edited in place; it prints the sent messages' ids; wa send --to alert <file>: a reply to the alert number, a guest of the chat; wa alert <file>: an urgent alert alone, to the owner first and on to the alert number after wa.alertDelayMinutes unless handled, or to both at once with --now-both; wa photo <absolute file>: the profile photo of ops-wa's own number, a png, jpg, jpeg or webp from the outbox, cropped from its centre to a square; wa react <emoji> [--to alert] [--id <id>]: a reaction on the latest message of the owner's, or the guest's, or on the one named; wa status: whether each number has written or been approved, whether a reply can go to each now, when the owner last read our messages, whether the last alert to the alert number was delivered and read, each pending alert, and the last alert's outcome with its times; wa relink: after a logout, sets the old link aside so ops-wa's next start posts a new pairing card; wa relink --restore: while ops-wa is stopped, puts back the newest set-aside link WhatsApp had registered, setting the current one aside; wa alert-set --from-owner-msg <id>: the second number becomes the one number in the owner's own message of that id.
 const args = process.argv.slice(2)
 const [verb, ...rest] = args
 let guest = false
@@ -104,6 +104,20 @@ if (args[0] === "react") {
   console.log("wa react: sent")
   process.exit(0)
 }
+if (args[0] === "photo") {
+  const [, path, ...rest] = args
+  if (!path || !isAbsolute(path) || rest.length > 0) {
+    console.error("usage: playground wa photo <absolute file>")
+    process.exit(2)
+  }
+  const reply = await photoRequest(socketPath(dataDir()), path)
+  if (reply.refusal) {
+    console.error(`wa photo: ${reply.refusal}`)
+    process.exit(1)
+  }
+  console.log("wa photo: set")
+  process.exit(0)
+}
 if (verb === "status" && !file) {
   const policy = await readPolicy(dataDir())
   if (policy.refusal !== undefined) {
@@ -142,7 +156,7 @@ if (
   Object.values(sendFlags).some((v) => !v)
 ) {
   console.error(
-    "usage: playground wa send [--to alert] <file>, the reply's body in a file named by its absolute path, to the owner or to the alert number; playground wa send [--to alert] --file <path> [<file>], an image, a document, a video or a voice note in the data folder's wa/outbox/, named by its absolute path, the body its caption; playground wa send [--to alert] --location <lat>,<lon> [<file>], a location, the body its name; playground wa send [--to alert] --quote <id> <file>, a reply quoting a kept message of that id; playground wa send [--to alert] --edit <id> <file> or --delete <id>, an edit or a delete of a message wa send sent, by the id it printed; playground wa send --status <file>, the update as your one live status message, edited in place while WhatsApp takes an edit; playground wa alert [--now-both] [--source <kind>:<ref>] <file>, an urgent alert alone, to the owner first and to the alert number unless handled before wa.alertDelayMinutes passes, or to both at once; playground wa react <emoji> [--to alert] [--id <id>]; playground wa status; playground wa alert-set --from-owner-msg <id>; or playground wa relink [--restore]",
+    "usage: playground wa send [--to alert] <file>, the reply's body in a file named by its absolute path, to the owner or to the alert number; playground wa send [--to alert] --file <path> [<file>], an image, a document, a video or a voice note in the data folder's wa/outbox/, named by its absolute path, the body its caption; playground wa send [--to alert] --location <lat>,<lon> [<file>], a location, the body its name; playground wa send [--to alert] --quote <id> <file>, a reply quoting a kept message of that id; playground wa send [--to alert] --edit <id> <file> or --delete <id>, an edit or a delete of a message wa send sent, by the id it printed; playground wa send --status <file>, the update as your one live status message, edited in place while WhatsApp takes an edit; playground wa alert [--now-both] [--source <kind>:<ref>] <file>, an urgent alert alone, to the owner first and to the alert number unless handled before wa.alertDelayMinutes passes, or to both at once; playground wa photo <absolute file>; playground wa react <emoji> [--to alert] [--id <id>]; playground wa status; playground wa alert-set --from-owner-msg <id>; or playground wa relink [--restore]",
   )
   process.exit(2)
 }

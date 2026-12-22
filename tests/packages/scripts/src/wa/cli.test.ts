@@ -206,6 +206,63 @@ describe("playground wa react (#2755)", () => {
   })
 })
 
+describe("playground wa photo", () => {
+  test("hands the path alone to ops-wa and prints its answer", async () => {
+    const { data } = machine("")
+    const got: string[] = []
+    const server = serve(
+      socketPath(data),
+      async () => "sent",
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      async (path) => {
+        got.push(path)
+        return "set"
+      },
+    )
+    try {
+      expect(await wa(data, ["photo", "/fixture/wa/outbox/me.png"])).toEqual({
+        code: 0,
+        out: "wa photo: set",
+      })
+      expect(got).toEqual(["/fixture/wa/outbox/me.png"])
+    } finally {
+      server.stop(true)
+    }
+  })
+
+  test("refuses a missing, a relative or an extra path before it reaches ops-wa", async () => {
+    const { data } = machine("")
+    for (const args of [["photo"], ["photo", "me.png"], ["photo", "/a/b.png", "/a/c.png"]])
+      expect((await wa(data, args)).code).toBe(2)
+  })
+
+  test("prints ops-wa's refusal in one line", async () => {
+    const { data } = machine("")
+    const server = serve(
+      socketPath(data),
+      async () => "sent",
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      async () => {
+        throw new Error("ops-wa is not linked")
+      },
+    )
+    try {
+      expect(await wa(data, ["photo", "/fixture/wa/outbox/me.png"])).toEqual({
+        code: 1,
+        out: "wa photo: ops-wa is not linked",
+      })
+    } finally {
+      server.stop(true)
+    }
+  })
+})
+
 describe("playground wa alert (#2748)", () => {
   test("hands the body to ops-wa as an alert to the owner first, with its source, or to both at once with --now-both, while wa send's stays a reply", async () => {
     const { body, data } = machine("ops-tick is down\n")
