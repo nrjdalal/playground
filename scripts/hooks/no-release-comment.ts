@@ -101,11 +101,11 @@ const PR_BODY = spec(
   ],
 )
 // gh pr new is gh's own alias of gh pr create
-const PR_BODIES = new Set(["issue edit", "pr create", "pr edit", "pr new"])
+const PR_BODIES = new Set(["issue edit", "pr create", "pr edit", "pr new", "pr revert"])
 const NUMBER = `(?:\\d+|[${UNKNOWN}${READ}]+)`
 const PULL_PATH = new RegExp(`^pulls(?:/${NUMBER})?/?$`)
 const ISSUE_PATH = new RegExp(`^issues/${NUMBER}/?$`)
-const PR_MUTATION = /\b(?:createPullRequest|updateIssue|updatePullRequest)\b/
+const PR_MUTATION = /\b(?:createPullRequest|revertPullRequest|updatePullRequest)\b/
 const PR_URL = /^https?:\/\/[^/]+\/[^/]+\/[^/]+\/(?:issues|pull)\/\d+/i
 const API_URL = /api\.github\.com\/repos\/([^/\s]+)\/([^/\s]+)\/([^\s?#]+)/i
 const COMMENT_PATH = /(?:^|\/)(?:comments|replies|reviews)(?:\/|$)/
@@ -116,7 +116,52 @@ const MCP_COMMENT =
 const BODY_KEY = /body/i
 const GH = /\bgh\b|github/i
 const NODE_ONLY = "a repository named only by a GraphQL node id"
-const INLINE_BODY = /\bbody:\s*("(?:\\.|[^"\\])*")/g
+const GRAPHQL_BODY = /\bbody\s*:\s*(?:\$(\w+)|"""([\s\S]*?)"""|("(?:\\.|[^"\\])*"))/g
+const GRAPHQL_INPUT = /\binput\s*:\s*\$(\w+)/g
+// The body of each pull request mutation in a gh api graphql call, whatever carries it: an inline string or block string, a variable by its own name, or an input object variable; a variable it cannot find reads as unreadable, so a new spelling fails closed.
+async function prMutationBodies(
+  fields: { key: string; text: Text }[],
+  inputs: Text[],
+  env: Env,
+): Promise<Text[] | undefined> {
+  const documents: string[] = []
+  const variables = new Map<string, Text>()
+  for (const f of fields) {
+    if (f.key === "query") documents.push((await resolveText(f.text, env)).value)
+    else variables.set(f.key, f.text)
+  }
+  for (const input of inputs) {
+    const text = await resolveText(input, env)
+    let parsed: { query?: unknown; variables?: Record<string, unknown> } | undefined
+    try {
+      parsed = JSON.parse(text.value)
+    } catch {
+      parsed = undefined
+    }
+    if (parsed && typeof parsed === "object") {
+      if (typeof parsed.query === "string") documents.push(parsed.query)
+      for (const [k, v] of Object.entries(parsed.variables ?? {}))
+        variables.set(k, { value: typeof v === "string" ? v : JSON.stringify(v) })
+    } else documents.push(text.value)
+  }
+  const found = documents.filter((d) => PR_MUTATION.test(d))
+  if (found.length === 0) return
+  const bodies: Text[] = []
+  const named = async (name: string): Promise<Text> => {
+    const value = variables.get(name)
+    return value ? bodyOf(value, env) : unknown(`the GraphQL variable ${name}`)
+  }
+  for (const document of found) {
+    for (const m of document.matchAll(GRAPHQL_BODY)) {
+      if (m[1]) bodies.push(await named(m[1]))
+      else if (m[2] !== undefined) bodies.push({ value: m[2] })
+      else bodies.push(jsonText(m[3]))
+    }
+    for (const m of document.matchAll(GRAPHQL_INPUT)) bodies.push(await named(m[1] ?? ""))
+  }
+  return bodies
+}
+
 const jsonText = (literal: string | undefined): Text => {
   try {
     return { value: JSON.parse(literal ?? '""') as string }
@@ -125,7 +170,7 @@ const jsonText = (literal: string | undefined): Text => {
   }
 }
 // A comment verb or an API call: a Bash command naming neither is left alone before any parsing.
-const MAYBE_COMMENT = /\b(?:api|close|comment|create|edit|new|reopen|review)/i
+const MAYBE_COMMENT = /\b(?:api|close|comment|create|edit|new|reopen|revert|review)/i
 // What an internal error still refuses: a call that reads as a comment, a review or a comment endpoint.
 const COMMENT_CALL =
   /(?:\b|_)(?:close|comment|reopen|review)(?:\b|_)|\bapi\b[\s\S]*(?:comments|graphql|replies|reviews)/i
@@ -216,12 +261,14 @@ async function api(
   if (endpoint.value === "graphql") {
     const documents = [...fields.filter((f) => f.key === "query").map((f) => f.text), ...inputs]
     const resolved = await Promise.all(documents.map((d) => resolveText(d, env)))
-    if (resolved.some((d) => PR_MUTATION.test(d.value))) {
-      const inline = resolved.flatMap((d) =>
-        [...d.value.matchAll(INLINE_BODY)].map((m) => jsonText(m[1])),
+    const mutation = await prMutationBodies(fields, inputs, env)
+    if (mutation) {
+      const found = await order(
+        "gh api graphql",
+        { guarded: true, label: NODE_ONLY },
+        mutation,
+        env,
       )
-      const set = [...fields.filter((f) => BODY_KEY.test(f.key)).map((f) => f.text), ...inline]
-      const found = await order("gh api graphql", { guarded: true, label: NODE_ONLY }, set, env)
       if (found) return found
     }
     if (!resolved.some((d) => d.unknown || COMMENT_MUTATION.test(d.value))) return
@@ -286,7 +333,14 @@ async function curl(args: Word[], cmd: Command, env: Env): Promise<string | unde
   const url = curlUrls(flags, positionals)
     .map((u) => API_URL.exec(u.value))
     .find((m) => m !== null)
-  const sets = url !== undefined && (PULL_PATH.test(url[3]) || ISSUE_PATH.test(url[3]))
+  const read = flags.some(
+    (f) =>
+      f.name === "-G" ||
+      f.name === "--get" ||
+      ((f.name === "-X" || f.name === "--request") &&
+        ["DELETE", "GET", "HEAD"].includes(f.value?.value.toUpperCase() ?? "")),
+  )
+  const sets = url !== undefined && !read && (PULL_PATH.test(url[3]) || ISSUE_PATH.test(url[3]))
   if (!url || !(COMMENT_PATH.test(url[3]) || sets)) return
   const data = await curlData(flags, cmd, env)
   if (data.length === 0) return
@@ -357,7 +411,7 @@ async function order(
     (t) => t.unknown || t.value.trim(),
   )
   const why = (detail: string, fix: string) =>
-    `no-release-comment hook refused ${what} on ${target.label}: ${detail}. On a guarded owner's repos a pull request body opens with \`## TL;DR\` and keeps the pr skill's template order, with every measurement under \`## Evidence\`, whatever a brief says. ${fix}`
+    `no-release-comment hook refused ${what} on ${target.label}: ${detail}. On a guarded owner's repos a pull request body opens with \`## TL;DR\` and keeps the pr skill's template order, with every measurement under \`## Evidence\`, whatever a brief says; a real issue's body takes the same check on these routes, since a route cannot tell an issue from a pull request, so open it with \`## TL;DR\` too. ${fix}`
   const hidden = texts.find((t) => t.unknown)
   if (hidden) {
     return why(

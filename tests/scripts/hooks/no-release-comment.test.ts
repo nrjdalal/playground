@@ -42,6 +42,32 @@ beforeAll(async () => {
   for (const dir of [guarded, other]) {
     await Bun.write(join(dir, "table-first.md"), TABLE_FIRST)
     await Bun.write(join(dir, "tldr.md"), TLDR_FIRST)
+    const mutation = (body: string) =>
+      `mutation($b: String) { updatePullRequest(input: {pullRequestId: "X", body: ${body}}) { clientMutationId } }`
+    await Bun.write(
+      join(dir, "gql-variable-table.json"),
+      JSON.stringify({ query: mutation("$b"), variables: { b: "| Before | After |" } }),
+    )
+    await Bun.write(
+      join(dir, "gql-variable-tldr.json"),
+      JSON.stringify({ query: mutation("$b"), variables: { b: "## TL;DR\n\n- Faster." } }),
+    )
+    await Bun.write(
+      join(dir, "gql-inline-table.json"),
+      JSON.stringify({ query: mutation('"| Before | After |"') }),
+    )
+    await Bun.write(
+      join(dir, "gql-inline-tldr.json"),
+      JSON.stringify({ query: mutation('"## TL;DR\\n\\n- Faster."') }),
+    )
+    await Bun.write(
+      join(dir, "input-table.json"),
+      JSON.stringify({ body: "| Before | After |", pullRequestId: "X" }),
+    )
+    await Bun.write(
+      join(dir, "input-tldr.json"),
+      JSON.stringify({ body: "## TL;DR\n\n- Faster.", pullRequestId: "X" }),
+    )
     await Bun.write(join(dir, "tldr-clean.md"), "## TL;DR\n\n- Faster.\n")
     await Bun.write(join(dir, "table-first.json"), JSON.stringify({ body: TABLE_FIRST }))
     await Bun.write(join(dir, "tldr.json"), JSON.stringify({ body: TLDR_FIRST }))
@@ -364,6 +390,48 @@ describe("every route that sets a pull request's body keeps the ## TL;DR check",
   const TABLE = "| Before | After |"
   const TLDR = "## TL;DR\\n\\n- Faster."
   const refused = [
+    ["a GraphQL body in a --input file, inline", "gh api graphql --input gql-inline-table.json"],
+    [
+      "a GraphQL body in a --input file, as a variable",
+      "gh api graphql --input gql-variable-table.json",
+    ],
+    [
+      "a GraphQL body under another variable's name",
+      "gh api graphql -f query='mutation($b: String) { updatePullRequest(input: {pullRequestId: \"X\", body: $b}) { clientMutationId } }' -F b=@table-first.md",
+    ],
+    [
+      "a GraphQL block string body",
+      'gh api graphql -f query=\'mutation { updatePullRequest(input: {pullRequestId: "X", body: """| Before |"""}) { clientMutationId } }\'',
+    ],
+    [
+      "a GraphQL body with a space before its colon",
+      'gh api graphql -f query=\'mutation { updatePullRequest(input: {pullRequestId: "X", body : "| Before |"}) { clientMutationId } }\'',
+    ],
+    [
+      "a GraphQL input object variable",
+      "gh api graphql -f query='mutation($i: UpdatePullRequestInput!) { updatePullRequest(input: $i) { clientMutationId } }' -F i=@input-table.json",
+    ],
+    [
+      "a GraphQL body variable nothing sets",
+      "gh api graphql -f query='mutation($b: String) { updatePullRequest(input: {pullRequestId: \"X\", body: $b}) { clientMutationId } }'",
+    ],
+    [
+      "the GraphQL create mutation",
+      'gh api graphql -f query=\'mutation { createPullRequest(input: {repositoryId: "R", baseRefName: "a", headRefName: "b", title: "t", body: "| Before |"}) { clientMutationId } }\'',
+    ],
+    [
+      "the GraphQL revert mutation",
+      'gh api graphql -f query=\'mutation { revertPullRequest(input: {pullRequestId: "X", title: "t", body: "| Before |"}) { clientMutationId } }\'',
+    ],
+    ["gh pr revert", "gh pr revert 12 --body-file table-first.md"],
+    [
+      "curl creating a pull",
+      'curl -X POST https://api.github.com/repos/qmarsh/demo/pulls -d \'{"title":"t","body":"| Before |"}\'',
+    ],
+    [
+      "curl on the issue route",
+      'curl -X PATCH https://api.github.com/repos/qmarsh/demo/issues/12 -d \'{"body":"| Before |"}\'',
+    ],
     ["the issue edit route", "gh api -X PATCH repos/qmarsh/demo/issues/12 -F body=@table-first.md"],
     ["gh issue edit", "gh issue edit 12 --body-file table-first.md"],
     [
@@ -400,6 +468,42 @@ describe("every route that sets a pull request's body keeps the ## TL;DR check",
     ],
   ] as const
   const passing = [
+    ["a GraphQL body in a --input file, inline", "gh api graphql --input gql-inline-tldr.json"],
+    [
+      "a GraphQL body in a --input file, as a variable",
+      "gh api graphql --input gql-variable-tldr.json",
+    ],
+    [
+      "a GraphQL body under another variable's name",
+      "gh api graphql -f query='mutation($b: String) { updatePullRequest(input: {pullRequestId: \"X\", body: $b}) { clientMutationId } }' -F b=@tldr-clean.md",
+    ],
+    [
+      "a GraphQL block string body",
+      'gh api graphql -f query=\'mutation { updatePullRequest(input: {pullRequestId: "X", body: """## TL;DR\n\n- Faster."""}) { clientMutationId } }\'',
+    ],
+    [
+      "a GraphQL input object variable",
+      "gh api graphql -f query='mutation($i: UpdatePullRequestInput!) { updatePullRequest(input: $i) { clientMutationId } }' -F i=@input-tldr.json",
+    ],
+    [
+      "the GraphQL create mutation",
+      'gh api graphql -f query=\'mutation { createPullRequest(input: {repositoryId: "R", baseRefName: "a", headRefName: "b", title: "t", body: "## TL;DR"}) { clientMutationId } }\'',
+    ],
+    ["gh pr revert", "gh pr revert 12 --body-file tldr-clean.md"],
+    ["gh pr revert with no body", "gh pr revert 12"],
+    [
+      "a curl -G read with a query",
+      "curl -G https://api.github.com/repos/qmarsh/demo/pulls -d state=open",
+    ],
+    [
+      "a curl --get read with a url-encoded query",
+      "curl --get --data-urlencode 'state=open' https://api.github.com/repos/qmarsh/demo/pulls",
+    ],
+    [
+      "a curl -X GET with a header and two queries",
+      "curl -X GET -H 'Accept: application/json' https://api.github.com/repos/qmarsh/demo/issues/12 -d state=open -d per_page=5",
+    ],
+    ["a curl -X HEAD of a pull", "curl -X HEAD https://api.github.com/repos/qmarsh/demo/pulls/12"],
     ["the issue edit route", "gh api -X PATCH repos/qmarsh/demo/issues/12 -F body=@tldr.md"],
     ["gh issue edit", "gh issue edit 12 --body-file tldr.md"],
     [
