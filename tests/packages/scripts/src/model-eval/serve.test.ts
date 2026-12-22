@@ -331,6 +331,16 @@ describe("serve stop", () => {
     expect(ran[0]).toEqual(["docker", "rm", "-f", "-v", "model-eval-trial"])
     expect(said).toEqual([])
   })
+
+  test("a stop whose give back fails refuses, and says its rows stand", async () => {
+    const { deps: d } = deps()
+    const result = await serve(stopOptions, {
+      ...d,
+      leases: { ...d.leases, giveBack: async () => "the lease table would not release" },
+    })
+    expect(result.code).toBe(1)
+    expect(result.line).toContain("model-eval-trial removed, but its leases stand")
+  })
 })
 
 describe("serve start", () => {

@@ -59,7 +59,7 @@ const heldOf = async (
   return held
 }
 
-// Takes each resource in turn. A row the container itself holds stands when its end is at or after this run's window, and its end time and its reason are then left alone; the rest are taken under this caller's reason, and a renewed row of the container stays out of what the caller gives back. The first clash gives back what was taken and returns the clash's words, or the resource's own when the call says nothing, else a null clash.
+// Takes each resource in turn. A row the container itself holds stands when its end is at or after this run's window, and its end time and its reason are then left alone; the rest are taken under this caller's reason, and a renewed row of the container stays out of what the caller gives back. Each is entered in what was taken before its call goes, so a take the table wrote and then lost gives its own row back too. The first clash gives back what was taken and returns the clash's words, or the resource's own when the call says nothing, else a null clash.
 export const takeAll = async (deps: LeaseDeps, resources: string[]): Promise<Took> => {
   const held = await heldOf(deps)
   if (!held) return { clash: "the lease table would not list", taken: [] }
@@ -69,6 +69,7 @@ export const takeAll = async (deps: LeaseDeps, resources: string[]): Promise<Too
     const row = deps.kept.includes(resource) ? held.get(resource) : undefined
     const container = row?.reason === servedReason
     if (row && container && row.end >= floor) continue
+    if (!container) taken.push(resource)
     const got = await deps.run(
       leaseArgv(deps.via, [
         "take",
@@ -85,17 +86,18 @@ export const takeAll = async (deps: LeaseDeps, resources: string[]): Promise<Too
       await giveBack(deps, taken)
       return { clash: got.out.trim() || `${resource} could not be taken`, taken: [] }
     }
-    if (!container) taken.push(resource)
   }
   return { clash: null, taken }
 }
 
-// Gives back what this call took, one release each, so a run that ends leaves the container's own rows standing; with no resource named, every row of the holder goes, which is what a stop does.
-export const giveBack = async (deps: LeaseDeps, resources?: string[]): Promise<void> => {
-  if (!resources) {
-    await deps.run(leaseArgv(deps.via, ["release", "--holder", deps.holder]))
-    return
+// Gives back what this call took, one release each, so a run that ends leaves the container's own rows standing; with no resource named, every row of the holder goes, which is what a stop does. Returns the first release that failed's words, or null when every one went.
+export const giveBack = async (deps: LeaseDeps, resources?: string[]): Promise<string | null> => {
+  const rows: string[][] = resources ? resources.map((resource) => [resource]) : [[]]
+  let failed: string | null = null
+  for (const args of rows) {
+    const got = await deps.run(leaseArgv(deps.via, ["release", "--holder", deps.holder, ...args]))
+    if (got.code === 0) continue
+    failed ??= got.out.trim() || `${args[0] ?? "the holder's rows"} could not be released`
   }
-  for (const resource of resources)
-    await deps.run(leaseArgv(deps.via, ["release", "--holder", deps.holder, resource]))
+  return failed
 }

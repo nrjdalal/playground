@@ -5,6 +5,7 @@ import type { Ran } from "../../../../../packages/scripts/src/model-eval/gate"
 import {
   giveBack,
   leaseArgv,
+  type LeaseDeps,
   resourcesOf,
   servedOf,
   takeAll,
@@ -20,7 +21,12 @@ const released = (calls: string[][]): (string | undefined)[][] =>
 // The table's rows at the fake's own clock, so a renewal and a give back are read off the file.
 const rowsOf = async (path: string): Promise<Lease[]> => list(path, NOW)
 
-const deps = (fail: string | null, calls: string[][]) => ({
+// The fake table as deps, its calls recorded, and <answer> a test's own answer for a call it cares about.
+const deps = (
+  fail: string | null,
+  calls: string[][],
+  answer: (argv: string[]) => Ran | undefined = () => undefined,
+) => ({
   holder: "model-eval:m",
   kept: [],
   minutes: 240,
@@ -28,6 +34,8 @@ const deps = (fail: string | null, calls: string[][]) => ({
   reason: "a model-eval run",
   run: async (argv: string[]): Promise<Ran> => {
     calls.push(argv)
+    const given = answer(argv)
+    if (given) return given
     const bad = fail !== null && argv.includes(fail)
     return { code: bad ? 1 : 0, out: bad ? `${fail} is held: someone` : "" }
   },
@@ -63,43 +71,23 @@ test("a clash on the second resource gives back the first and names the holder",
   )
   expect(clash).toBe("model:peer:8000 is held: someone")
   expect(taken).toEqual([])
-  expect(released(calls)).toEqual([["cpu:peer"], ["gpu:peer"]])
+  expect(released(calls)).toEqual([["cpu:peer"], ["gpu:peer"], ["model:peer:8000"]])
 })
 
 test("a take that fails with no word names the resource, so no caller reads it as a success", async () => {
   const calls: string[][] = []
   const got = await takeAll(
-    {
-      holder: "model-eval:m",
-      kept: [],
-      minutes: 240,
-      now: () => NOW.getTime(),
-      reason: "a model-eval run",
-      run: async (argv): Promise<Ran> => {
-        calls.push(argv)
-        return argv.includes("take") ? { code: 1, out: "" } : { code: 0, out: "" }
-      },
-    },
+    deps(null, calls, (argv) => (argv.includes("take") ? { code: 1, out: "" } : undefined)),
     resourcesOf("peer", "8000"),
   )
   expect(got).toEqual({ clash: "cpu:peer could not be taken", taken: [] })
-  expect(calls.filter((argv) => argv.includes("release")).length).toBe(0)
+  expect(released(calls)).toEqual([["cpu:peer"]])
 })
 
 test("a lease table that will not list refuses in its own words", async () => {
   const calls: string[][] = []
   const got = await takeAll(
-    {
-      holder: "model-eval:m",
-      kept: [],
-      minutes: 240,
-      now: () => NOW.getTime(),
-      reason: "a model-eval run",
-      run: async (argv): Promise<Ran> => {
-        calls.push(argv)
-        return { code: 1, out: "leases.json is no list of leases" }
-      },
-    },
+    deps(null, calls, () => ({ code: 1, out: "leases.json is no list of leases" })),
     resourcesOf("peer", "8000"),
   )
   expect(got).toEqual({ clash: "the lease table would not list", taken: [] })
@@ -220,12 +208,47 @@ test("a rerun with no container takes the rows an earlier eval of the holder lef
   expect(await rowsOf(path)).toEqual([])
 })
 
+test("a take the table wrote and then lost gives its own row back, and leaves another holder's row", async () => {
+  const { deps: lease, path } = await tableLeases(
+    [row({ holder: "model-eval:old", resource: "model:peer:8000" })],
+    { holder: "model-eval:m", minutes: 240 },
+  )
+  const real = lease.run
+  const lost: LeaseDeps = {
+    ...lease,
+    run: async (argv) => {
+      const got = await real(argv)
+      return got.code === 0 && argv.includes("gpu:peer") ? { code: 143, out: "" } : got
+    },
+  }
+  const got = await takeAll(lost, resourcesOf("peer", "8000"))
+  expect(got.clash).toBe("gpu:peer could not be taken")
+  expect((await rowsOf(path)).map((each) => [each.holder, each.resource])).toEqual([
+    ["model-eval:old", "model:peer:8000"],
+  ])
+})
+
 test("a give back with nothing taken runs nothing, and one with no resource named releases the holder's whole set", async () => {
   const calls: string[][] = []
   await giveBack(deps(null, calls), [])
   expect(calls.length).toBe(0)
   await giveBack(deps(null, calls))
   expect(released(calls)).toEqual([[]])
+})
+
+test("a give back that fails returns its words, and still releases the rest", async () => {
+  const calls: string[][] = []
+  const failed = await giveBack(
+    deps(null, calls, (argv) =>
+      argv.includes("gpu:peer") ? { code: 1, out: "gpu:peer is held: someone" } : undefined,
+    ),
+    ["cpu:peer", "gpu:peer"],
+  )
+  expect(failed).toBe("gpu:peer is held: someone")
+  expect(released(calls)).toEqual([["cpu:peer"], ["gpu:peer"]])
+  expect(await giveBack(deps(null, [], () => ({ code: 1, out: "" })))).toBe(
+    "the holder's rows could not be released",
+  )
 })
 
 test("a row another holder left stands, so the resource clashes and names the holder and its end", async () => {

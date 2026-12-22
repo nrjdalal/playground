@@ -347,8 +347,13 @@ export const serve = async (options: ServeOptions, deps: ServeDeps): Promise<Ser
         line: `docker rm -fv model-eval-${options.name} failed: ${oneLine(ran.out)}`,
       }
     // the container is gone, so every row its holder left goes with it
-    await deps.leases.giveBack()
-    return { code: 0, line: `${options.name} is stopped: model-eval-${options.name} removed` }
+    const left = await deps.leases.giveBack()
+    return {
+      code: left ? 1 : 0,
+      line: `${options.name} is stopped: model-eval-${options.name} removed${
+        left ? `, but its leases stand: ${left}` : ""
+      }`,
+    }
   }
   return start(options, deps)
 }
