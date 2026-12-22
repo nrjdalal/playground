@@ -631,6 +631,14 @@ describe("model-watch", () => {
     ])
   })
 
+  test("a class of the setting that the page does not list sends no line for it", async () => {
+    const run = await watch({ answers: acme, page: "`claude-sonnet-5-6`" })
+    expect(run.error).toBeUndefined()
+    expect(run.lines.map(([, text]) => text.split(",")[0])).toEqual([
+      "model-watch: Anthropic lists claude-sonnet-5-6",
+    ])
+  })
+
   test("another class, a dated copy of an id we run and an older version send nothing", async () => {
     const run = await watch({
       answers: acme,
