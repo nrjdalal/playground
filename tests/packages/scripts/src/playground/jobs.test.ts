@@ -12,8 +12,13 @@ import {
 import { tmpdir } from "node:os"
 import { join, resolve } from "node:path"
 
-import { jobsExit, renderJobsFile } from "../../../../../packages/scripts/src/playground/jobs"
+import {
+  installOrgScripts,
+  jobsExit,
+  renderJobsFile,
+} from "../../../../../packages/scripts/src/playground/jobs"
 import { extGit, writeFiles, writeRoot } from "../../../../../packages/settings/src/folder"
+import { judgeItem, putItem } from "../../../../../packages/settings/src/items"
 import { extensionsDir, scopeDir } from "../../../../../packages/settings/src/rendered"
 import { liveBusLines } from "../../../../systemd-stand-ins"
 
@@ -756,4 +761,44 @@ test("on Linux with no systemctl on PATH the command line's render names the ref
   expect(err.join("\n")).toContain(
     "jobs: refused enable of com.playground.ops-tick.service, exit 127",
   )
+})
+
+test("a 5 on a script from any session leaves the accepted copy as the one its job runs, until the owner accepts", async () => {
+  const data = storeWith("script-five", {})
+  const ref = { key: "ops-watch", kind: "script" as const, scope: "acme" }
+  const who = (author: string) => ({ actor: "cli", author, inboxRef: null, reason: "made up" })
+  const put = (text: string, author: string, accept: boolean) => {
+    const files = { "cli.ts": text }
+    const done = putItem(
+      data,
+      ref,
+      { attachments: [], body: null, files, value: null },
+      who(author),
+      accept,
+    )
+    if (!done.ok) throw new Error(done.message)
+    return done.rev
+  }
+  const refused: string[] = []
+  const install = () => installOrgScripts(data, (line) => refused.push(line))
+  const running = () => readFileSync(join(data, "ops", "ops-watch", "cli.ts"), "utf8")
+
+  put("one", "owner", true)
+  await install()
+  expect(running()).toBe("one")
+
+  const rev = put("two", "a-worker", false)
+  for (const author of ["b-reviewer", "c-lead", "owner"]) {
+    judgeItem(data, ref, rev, { kind: "score", score: 5 }, who(author))
+    expect(readFileSync(join(scopeDir(data, "acme"), "scripts/ops-watch/cli.ts"), "utf8")).toBe(
+      "one",
+    )
+    expect(await install()).toEqual([])
+    expect(running()).toBe("one")
+  }
+
+  judgeItem(data, ref, rev, { kind: "accept" }, who("owner"))
+  expect(await install()).toEqual(["ops-watch/cli.ts", "ops-watch/.revision"])
+  expect(running()).toBe("two")
+  expect(refused).toEqual([])
 })

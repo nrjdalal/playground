@@ -377,7 +377,6 @@
     "tests/packages/scripts/src/main-checkout.test.ts": 91,
     "tests/api/hono/src/routers/old-paths.test.ts": 90,
     "tests/packages/scripts/src/pr-merge/ready.test.ts": 90,
-    "tests/packages/scripts/src/playground/import-scripts.test.ts": 89,
     "tests/packages/scripts/src/trace-count/kinds.test.ts": 89,
     "tests/api/hono/src/routers/sessions.test.ts": 88,
     "tests/packages/scripts/src/ops-tick/dashboard-watch.test.ts": 88,

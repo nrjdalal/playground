@@ -11,7 +11,7 @@ export const SCHEMA_VERSION = 1
 export const KINDS = ["doc", "learning", "list", "rule", "script", "skill", "template"] as const
 export type Kind = (typeof KINDS)[number]
 
-// A list needs no review; every other kind is prose or code, so a revision a session writes waits for a 5/5.
+// A list needs no review; every other kind is prose or code, so a revision a session writes waits for a 5/5 or the owner's accept (items.ts, ownerAccepts).
 export const REVIEWED_KINDS: readonly Kind[] = KINDS.filter((kind) => kind !== "list")
 
 // Playground's own extension, core, in the app's checkout: its values come after every other extension's, before each key's default.

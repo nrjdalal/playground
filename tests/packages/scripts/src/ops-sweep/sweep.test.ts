@@ -532,13 +532,19 @@ describe("boxRoute", () => {
 
 describe("lateReviewers", () => {
   const minutesAgo = (m: number) => new Date(NOW - m * 60_000).toISOString()
-  // one PR as GitHub's GraphQL answers it: open, its head's checks in the rollup state given, the last finishing `ready` minutes ago, and the comments given
-  const answer = (ready: number, comments: string[] = [], state = "SUCCESS", isDraft = false) =>
+  // one PR as GitHub's GraphQL answers it: open, its head's checks in the rollup state given, the last finishing `ready` minutes ago, and the comments given, each by the owner unless `by` names another login
+  const answer = (
+    ready: number,
+    comments: string[] = [],
+    state = "SUCCESS",
+    isDraft = false,
+    by = "acme",
+  ) =>
     JSON.stringify({
       data: {
         repository: {
           p145: {
-            comments: { nodes: comments.map((body) => ({ body })) },
+            comments: { nodes: comments.map((body) => ({ author: { login: by }, body })) },
             commits: {
               nodes: [
                 {
@@ -561,6 +567,7 @@ describe("lateReviewers", () => {
             state: "OPEN",
           },
         },
+        viewer: { login: "acme" },
       },
     })
   const late = async (
@@ -568,8 +575,10 @@ describe("lateReviewers", () => {
     live: [string, string][] = [],
     reviewer = true,
     status = "working",
+    values: Record<string, unknown> = {},
   ) => {
     const { ctx } = setup()
+    storeWith(ctx.data, {}, values)
     const told: Call[] = []
     ctx.factory = async () => "acme/app"
     ctx.run = async (argv, options = {}) => {
@@ -629,6 +638,18 @@ describe("lateReviewers", () => {
     expect((await late(answer(30, ["## Review · round 1: 3/5 at 1234567"]))).told).toEqual([])
     expect((await late(answer(30), [["ghjkmn-reviewer", "busy"]])).told).toEqual([])
     expect((await late(answer(30, [], "PENDING"))).told).toEqual([])
+  })
+
+  test("a review round counts from the owner or a github.reviewers login alone, so an outside account's 5/5 quiets nothing (#4108)", async () => {
+    const by = (login: string) =>
+      answer(30, ["## ReviewBot · round 1: 5/5 at b9861d6"], "SUCCESS", false, login)
+    const values = { "github.reviewers": ["acme-checker"] }
+    const told = async (login: string) =>
+      (await late(by(login), [], true, "working", values)).told.length
+    expect(await told("Acme")).toBe(0)
+    expect(await told("acme-checker")).toBe(0)
+    expect(await told("stranger")).toBe(1)
+    expect((await late(by("acme-checker"))).told).toHaveLength(1)
   })
 
   test("a green draft with no reviewer row sends nothing, and a ready non-draft still alerts (#1565)", async () => {
@@ -966,7 +987,7 @@ describe("stalledPrs", () => {
   type Pr = {
     body?: string
     checks?: string
-    comments?: { age: number; body: string }[]
+    comments?: { age: number; body: string; by?: string }[]
     commitAge?: number
     createdAge?: number
     draft?: boolean
@@ -976,7 +997,7 @@ describe("stalledPrs", () => {
     repo?: string
     suiteAges?: number[]
   }
-  // open PRs as GitHub's GraphQL search answers them: each opened `createdAge` minutes ago (by default when its head was committed) with its head committed `commitAge` minutes ago, its head sha `head` (default one no verdict names), in draft when `draft` says so, its checks in the rollup state given, and its comments oldest first
+  // open PRs as GitHub's GraphQL search answers them: each opened `createdAge` minutes ago (by default when its head was committed) with its head committed `commitAge` minutes ago, its head sha `head` (default one no verdict names), in draft when `draft` says so, its checks in the rollup state given, and its comments oldest first, each by the gh account unless `by` names another login
   const answer = (prs: Pr[]) =>
     JSON.stringify({
       data: {
@@ -985,6 +1006,7 @@ describe("stalledPrs", () => {
             body: p.body ?? "",
             comments: {
               nodes: (p.comments ?? []).map((c) => ({
+                author: { login: c.by ?? "acme" },
                 body: c.body,
                 createdAt: minutesAgo(c.age),
               })),
@@ -1011,6 +1033,7 @@ describe("stalledPrs", () => {
             reviews: { nodes: [] },
           })),
         },
+        viewer: { login: "acme" },
       },
     })
   const verdicts = (...scores: number[]) =>
@@ -1018,8 +1041,13 @@ describe("stalledPrs", () => {
       age: 20 * (scores.length - i),
       body: `## ReviewBot · round ${i + 9}: ${s}/5 at 1234567 · 2 blocking`,
     }))
-  const stalled = async (reply: string, agents: Record<string, unknown>[] = []) => {
+  const stalled = async (
+    reply: string,
+    agents: Record<string, unknown>[] = [],
+    values: Record<string, unknown> = {},
+  ) => {
     const { ctx, ops } = setup()
+    storeWith(ctx.data, {}, values)
     const queries: string[] = []
     ctx.run = async (argv) => {
       if (argv[0] === "gh") queries.push(argv.join(" "))
@@ -1066,6 +1094,17 @@ describe("stalledPrs", () => {
       ...verdicts(3, 3).map((c) => ({ ...c, age: c.age / 4 })),
     ]
     expect(await lines([{ comments }])).toEqual(["last 4 verdicts 3/5, round 10"])
+  })
+
+  test("counts a score from the owner or a github.reviewers login alone (#4108)", async () => {
+    const by = (login: string) =>
+      answer([{ comments: verdicts(3, 3, 3, 3).map((c) => ({ ...c, by: login })) }])
+    const values = { "github.reviewers": ["acme-checker"] }
+    const found = async (login: string) =>
+      (await stalled(by(login), [], values)).file?.alerts.map((a) => a.line)
+    expect(await found("Acme")).toEqual(["last 4 verdicts 3/5, round 12"])
+    expect(await found("acme-checker")).toEqual(["last 4 verdicts 3/5, round 12"])
+    expect(await found("stranger")).toEqual([])
   })
 
   test("writes an entry for a PR with no commit, verdict or comment for 30 minutes, not before (#454)", async () => {
@@ -1142,6 +1181,17 @@ describe("stalledPrs", () => {
 
   test("leaves out a PR out of draft whose newest 5/5 verdict names its head and whose checks are SUCCESS (#4180)", async () => {
     expect(await lines([ready5], siteAgent)).toEqual([])
+  })
+
+  test("on another owner's repo counts the 5/5 the gh account posted, and no outside account's (#4108)", async () => {
+    const by = (login: string) => ({
+      ...ready5,
+      comments: ready5.comments.map((c) => ({ ...c, by: login })),
+    })
+    expect(await lines([by("acme")], siteAgent)).toEqual([])
+    expect(await lines([by("stranger")], siteAgent)).toEqual([
+      "no new commit, verdict or comment for 35m",
+    ])
   })
 
   test("still alerts on that PR once a push after the 5/5 leaves the head past the verdict's sha (#4180)", async () => {
