@@ -3,6 +3,7 @@ const __CHECKOUT = import.meta.dir.slice(0, import.meta.dir.lastIndexOf("/script
 
 // scripts/hooks/no-extensions-write.ts
 import { existsSync as existsSync4, lstatSync as lstatSync2, readdirSync as readdirSync4, readFileSync as readFileSync6, statSync as statSync3 } from "fs";
+import { builtinModules } from "module";
 import { homedir as homedir4 } from "os";
 import { dirname as dirname4, isAbsolute as isAbsolute5, join as join7, resolve as resolve5, sep as sep2 } from "path";
 
@@ -12001,9 +12002,8 @@ function evalProgram({ args, name }) {
 }
 var REGEX_AFTER = /(?:^|[(,=:[{;?~^%*&|]|=>|(?<![\w$)\]}"'`]\s*)!|(?<!\+)\+|(?<!-)-|(?<!\.\s*)(?<![\w$#])(?:case|delete|do|else|in|instanceof|new|return|throw|typeof|void))\s*$/;
 var STRINGIFIES = /\.source\b|\btoString\b|\bString\s*\(|\bJSON\s*\.\s*stringify\b|\.concat\s*\(|\.join\s*\(|\$\{/;
-var STARTS = /child_process|spawn(?!\.sh\b)|\bexec(?!\s*\()|\$`|["'`]bun["'`]|BuiltinModule|createRequire|\b(?:Bun|global|globalThis|process)\b(?!\s*\.\s*\w)|\b(?:import|require)\s*\((?!\s*(["'])[\w@./:-]+\1\s*\))|\bfrom\s*["'][^"']*\\|\b(?:Function|Worker|binding|dlopen|eval|vm)\b|:ffi|__proto__|[Pp]rototype|constructor|\\u|<!--|-->/;
 var BUN_PARSERS = [(code) => new Bun.Transpiler({ loader: "tsx" }).scanImports(code)];
-var JS_PARSERS = [Function, Object.getPrototypeOf(async () => {}).constructor].map((parser) => (code) => parser(code));
+var NODE_PARSERS = [Function, Object.getPrototypeOf(async () => {}).constructor].map((parser) => (code) => parser(code));
 function regexAt(source, before, rest, parsers) {
   const error = (parse, code) => {
     try {
@@ -12028,12 +12028,39 @@ function onlyTests(source, before, rest, parsers) {
   const at = before.length - held.length;
   return uses.filter((use) => !use[1]).length === 1 && regexAt(source, before, rest, parsers) && regexAt(source, `${source.slice(0, at)};`, `;${source.slice(at)}`, parsers);
 }
-function maskRegexes(source, guarded, named, parsers) {
+var ARGUMENT = `(?!\\s*\\.\\.\\.)(?:[^(),"'\`]|"[^"]*"|'[^']*'|\\((?:[^()"'\`]|"[^"]*"|'[^']*')*\\))*`;
+var FS_READS = "existsSync|lstatSync|readdirSync|realpathSync|statSync";
+var PATHS = `["'](?:node:)?(?:os|path)["']`;
+var PATH_READS = "basename|dirname|extname|homedir|join|relative|resolve|sep|tmpdir";
+var BUN_READ = new RegExp(`\\bBun\\.file(\\(${ARGUMENT}\\))\\.(?:json|text)\\(\\)`, "g");
+var FILE_READ = new RegExp(`\\breadFileSync(\\(${ARGUMENT})(?:,\\s*["']utf-?8["'])?\\)`, "g");
+var READS = new RegExp(`(?<![\\w$])(?:${[
+  "Bun\\.(?:argv|env|stdin\\.(?:json|text)\\(\\))",
+  `import\\s*\\{\\s*(?:(?:${FS_READS}|readFileSync)(?:\\s*,)?\\s*)*\\}\\s*from\\s*["'](?:node:)?fs["']`,
+  `import\\s*\\{\\s*(?:(?:${PATH_READS})(?:\\s*,)?\\s*)*\\}\\s*from\\s*${PATHS}`,
+  `require\\((?:["'](?:node:)?fs["']\\)\\.(?:${FS_READS})|${PATHS}\\)\\.(?:${PATH_READS}))`,
+  "Object\\.(?:entries|fromEntries|keys|values)",
+  "console\\.(?:error|info|log|warn)",
+  "process\\.(?:argv|cwd|env|exit|platform|stdout\\.write)",
+  "Array|Boolean|Date|Infinity|JSON|Map|Math|NaN|Number|Promise|Set|String|isNaN|parseFloat|parseInt|test|toString|undefined"
+].join("|")})(?![\\w$])`, "g");
+var GIVEN = new Set([...builtinModules, "arguments", "import", "readFileSync", "require", "this"]);
+var ARRAY = /(?<=(?:^|[(,=:[{;&|<+*%^~?-]|=>|\.{3}|(?<![\w$#.\x80-\uffff]|\.\s+)(?:case|const|in|new|return|throw|typeof|var|void)|\bfor\s*\((?:const|let|var)\s+[\w$]+\s+of)\s*)\[/g;
+function onlyReads(code) {
+  if (/\/[/*]|<!--|-->|\\/.test(code.replace(/\\[\\nrt"'`/]/g, " ")))
+    return false;
+  const members = code.replace(/\[\s*(?:\d+|"[^"\\]*"|'[^'\\]*')?\s*\]/g, " _ ");
+  if (/\]\s*[:(]/.test(members) || members.replace(ARRAY, "").includes("["))
+    return false;
+  const reads = code.replace(BUN_READ, " $1").replace(FILE_READ, "statSync$1)");
+  const names = reads.replace(READS, " ").match(/[\w$]+/g) ?? [];
+  return !names.some((name) => GIVEN.has(name) || name in globalThis);
+}
+function maskRegexes(source, guarded, named, parsers, lifts = true) {
   const stringifies = STRINGIFIES.test(source);
-  const starts = STARTS.test(source);
-  if (stringifies && starts)
-    return source;
   let out = "";
+  let lifted = false;
+  const code = [];
   let k = 0;
   while (k < source.length) {
     const c = source[k];
@@ -12051,7 +12078,9 @@ function maskRegexes(source, guarded, named, parsers) {
     if (end === -1)
       return source;
     if (end !== undefined) {
-      out += source.slice(k, end);
+      const text = source.slice(k, end);
+      out += text;
+      code.push(() => text);
       k = end;
       continue;
     }
@@ -12077,15 +12106,21 @@ function maskRegexes(source, guarded, named, parsers) {
       const body = source.slice(k + 1, j);
       const plain = body.replaceAll("\\/", "/");
       const rest = source.slice(flags);
-      const kept = guarded(plain) || (stringifies || /["'`]/.test(body) || /^\s*(?:\+|\.(?!\s*(?:test|exec)\b))/.test(rest)) && (starts || named(plain) || !onlyTests(source, source.slice(0, k), rest, parsers));
-      out += kept ? source.slice(k, flags) : "RE";
+      const before = source.slice(0, k);
+      const text = source.slice(k, flags);
+      const leaks = stringifies || /["'`]/.test(body) || /^\s*(?:\+|\.(?!\s*(?:test|exec)\b))/.test(rest);
+      const lift = lifts && leaks && !guarded(plain) && !named(plain) && onlyTests(source, before, rest, parsers);
+      lifted ||= lift;
+      out += guarded(plain) || leaks && !lift ? text : "RE";
+      code.push(() => lift || regexAt(source, before, rest, parsers) ? "RE" : text);
       k = flags;
       continue;
     }
     out += c;
+    code.push(() => c);
     k++;
   }
-  return out;
+  return lifted && !onlyReads(code.map((read) => read()).join("")) ? maskRegexes(source, guarded, named, parsers, false) : out;
 }
 function programLines({ args, first }, rooted) {
   if (!AWKS.has(program(first?.value ?? "")))
@@ -13649,7 +13684,7 @@ async function inspect(raw, environment, rootNames, unknown = false) {
     const evaluated = rootLine || cmd.scope !== 0 || !away ? undefined : evalProgram(parsed);
     const near = !away && (name === "bun" || name === "node") && evalProgram(parsed) ? name : nearEval;
     const unwrittenRefusal = near ? refuseNearEval(near) : refuseUnwritten;
-    const masked = evaluated && !evaluated.glob && !marked(evaluated.value) ? maskRegexes(evaluated.value, (body) => guarded(body, env), (body) => !!scriptNames(body, env), name === "bun" ? BUN_PARSERS : JS_PARSERS) : undefined;
+    const masked = evaluated && !evaluated.glob && !marked(evaluated.value) ? maskRegexes(evaluated.value, (body) => guarded(body, env), (body) => !!scriptNames(body, env), name === "bun" ? BUN_PARSERS : name === "node" ? NODE_PARSERS : []) : undefined;
     const shownEval = evaluated && masked !== undefined ? { ...evaluated, value: masked } : undefined;
     const own = (word) => word === evaluated && shownEval ? shownEval : word;
     const shownText = new Set([...wholeText].map(own));

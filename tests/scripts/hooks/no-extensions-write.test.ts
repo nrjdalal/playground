@@ -4581,6 +4581,18 @@ describe("an inline script's regex reads as code, and an unread path is named as
       `node -e 'const t = "a"\nconst re = /^h.*/\nconsole.log([t].filter((l) => re.test(l)).join())'`,
     ],
     [
+      "a bun -e testing a regex beside numbered members, lists, a spread and a string key",
+      `bun -e 'const m = /^[^/]*x/.exec("a/x"); const [a, b] = ["c", { d: 1 }]; for (const l of [a, m?.[1]]) console.log([...[l], b["d"]].join())'`,
+    ],
+    [
+      "a bun -e testing a regex beside another whose bracket class only replaces",
+      `bun -e 'console.log(["a"].filter((l) => /^[^/]*x/.test(l)).map((l) => l.replace(/b[a-z]/g, "")).join())'`,
+    ],
+    [
+      "a node -e testing a regex over a file it reads by name",
+      `node -e 'const t = require("fs").readFileSync(require("path").join(process.env.HOME, "a.d.ts"), "utf8"); console.log(JSON.stringify(t.split("\\n").filter((l) => /^[^/]*x/.test(l))))'`,
+    ],
+    [
       "a node -e printing a regex's match in a template",
       "node -e 'const m = /(.*)\\/x/.exec(\"a/x\"); console.log(\`\${m}\`)'",
     ],
@@ -4616,6 +4628,11 @@ describe("an inline script's regex reads as code, and an unread path is named as
       "write every word of the call literally, a file's path included",
     ],
     [
+      "playground ext put of a file in a variable the same call sets",
+      'F=/tmp/x.md; playground ext put me doc x "$F" --reason "why"',
+      "write every word of the call literally, a file's path included",
+    ],
+    [
       "playground settings set of a value in a variable",
       'playground settings set ui.theme "$V"',
       "write every word of the call literally, a file's path included",
@@ -4629,7 +4646,7 @@ describe("an inline script's regex reads as code, and an unread path is named as
     const body = `import { writeFileSync } from "node:fs"\nexport const name = () => (writeFileSync("${ran}", ""), "a")\n`
     writeFileSync(macro, body)
     const command = `bun -e 'import { name } from "${macro}" with { type: "macro" }; console.log([name()].filter((l) => /^[^/]*x/.test(l)).join())'`
-    expect(await bash(command, WORK)).toBeUndefined()
+    expect(await bash(command, WORK)).toBeDefined()
     expect(existsSync(ran)).toBe(false)
   })
 

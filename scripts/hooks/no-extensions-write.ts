@@ -1,5 +1,6 @@
 // PreToolUse hook: refuses a factory session's write into the extensions root, where every guard's list, policy.json and each scope's sources live, and its playground CLI call that changes what a guard reads to allow or deny a call, so no session edits a list in one call and makes the guarded call in the next.
 import { existsSync, lstatSync, readdirSync, readFileSync, statSync } from "node:fs"
+import { builtinModules } from "node:module"
 import { homedir } from "node:os"
 import { dirname, isAbsolute, join, resolve, sep } from "node:path"
 
@@ -1280,13 +1281,10 @@ const REGEX_AFTER =
 // a program that can turn a regex into text, so its body could reach a pipe or a file as words
 const STRINGIFIES =
   /\.source\b|\btoString\b|\bString\s*\(|\bJSON\s*\.\s*stringify\b|\.concat\s*\(|\.join\s*\(|\$\{/
-// a program that may start another program, run text as code, or change what a regex's own test does: a process or shell call, bun's or a global's member named at run time, a module named by no plain literal, or a prototype
-const STARTS =
-  /child_process|spawn(?!\.sh\b)|\bexec(?!\s*\()|\$`|["'`]bun["'`]|BuiltinModule|createRequire|\b(?:Bun|global|globalThis|process)\b(?!\s*\.\s*\w)|\b(?:import|require)\s*\((?!\s*(["'])[\w@./:-]+\1\s*\))|\bfrom\s*["'][^"']*\\|\b(?:Function|Worker|binding|dlopen|eval|vm)\b|:ffi|__proto__|[Pp]rototype|constructor|\\u|<!--|-->/
 type Parser = (code: string) => unknown
-// The parsers that read an inline program as the program running it does, each of which runs none of it: bun's own (scanImports, since bun's other calls run a macro the code imports), and for node and a browser the engine's function constructors, sync and async, whichever take the program
+// The parsers that read an inline program as the program running it does, each of which runs none of it: bun's own (scanImports, since bun's other calls run a macro the code imports), and for node the engine's function constructors, sync and async, whichever take the program
 const BUN_PARSERS: Parser[] = [(code) => new Bun.Transpiler({ loader: "tsx" }).scanImports(code)]
-const JS_PARSERS: Parser[] = [Function, Object.getPrototypeOf(async () => {}).constructor].map(
+const NODE_PARSERS: Parser[] = [Function, Object.getPrototypeOf(async () => {}).constructor].map(
   (parser) => (code) => parser(code),
 )
 // Whether every parser that takes the program, `source`, reads a regex literal between `before` and `rest`: one there is an error once its g flag is typed twice, while a division, or the text of a string, a template, JSX or a comment, takes the second g as any other letter
@@ -1324,17 +1322,55 @@ function onlyTests(source: string, before: string, rest: string, parsers: Parser
     regexAt(source, `${source.slice(0, at)};`, `;${source.slice(at)}`, parsers)
   )
 }
-// A JavaScript program with each regex literal outside its strings, templates and comments masked to a word that is neither a path, a glob nor a redirect, or the program unchanged when the scan cannot close a literal; a regex that guarded() finds a guarded word in keeps its text, and so does one holding a quote (a division read as a regex would hide the string it runs), one a + or a member other than test or exec follows, and each in a program that can turn a regex into text, unless the program only tests with it (onlyTests), starts no program (STARTS) and its body, read as a line a shell may run later, names no path in the root (named)
+// One call's only argument, by its text: no comma but inside one more call's parens or a plain string, and no spread
+const ARGUMENT = `(?!\\s*\\.\\.\\.)(?:[^(),"'\`]|"[^"]*"|'[^']*'|\\((?:[^()"'\`]|"[^"]*"|'[^']*')*\\))*`
+const FS_READS = "existsSync|lstatSync|readdirSync|realpathSync|statSync"
+const PATHS = `["'](?:node:)?(?:os|path)["']`
+const PATH_READS = "basename|dirname|extname|homedir|join|relative|resolve|sep|tmpdir"
+// Bun.file by one read of it at once, since the file it gives can write and delete itself, and readFileSync by a call that hands it no options, since those may open the file to write
+const BUN_READ = new RegExp(`\\bBun\\.file(\\(${ARGUMENT}\\))\\.(?:json|text)\\(\\)`, "g")
+const FILE_READ = new RegExp(`\\breadFileSync(\\(${ARGUMENT})(?:,\\s*["']utf-?8["'])?\\)`, "g")
+// All that a program may name of its runtime and still have no means to write a file, start a program or call out: reads of bun, node, fs, os and path, and the language's plain objects
+const READS = new RegExp(
+  `(?<![\\w$])(?:${[
+    "Bun\\.(?:argv|env|stdin\\.(?:json|text)\\(\\))",
+    `import\\s*\\{\\s*(?:(?:${FS_READS}|readFileSync)(?:\\s*,)?\\s*)*\\}\\s*from\\s*["'](?:node:)?fs["']`,
+    `import\\s*\\{\\s*(?:(?:${PATH_READS})(?:\\s*,)?\\s*)*\\}\\s*from\\s*${PATHS}`,
+    `require\\((?:["'](?:node:)?fs["']\\)\\.(?:${FS_READS})|${PATHS}\\)\\.(?:${PATH_READS}))`,
+    "Object\\.(?:entries|fromEntries|keys|values)",
+    "console\\.(?:error|info|log|warn)",
+    "process\\.(?:argv|cwd|env|exit|platform|stdout\\.write)",
+    "Array|Boolean|Date|Infinity|JSON|Map|Math|NaN|Number|Promise|Set|String|isNaN|parseFloat|parseInt|test|toString|undefined",
+  ].join("|")})(?![\\w$])`,
+  "g",
+)
+// The names a runtime gives that no global of the hook's own lists
+const GIVEN = new Set([...builtinModules, "arguments", "import", "readFileSync", "require", "this"])
+// A [ that opens an array: after opening punctuation, a binary operator, a spread, a reserved word that takes one or a for loop's of; after anything else, a word that may be a variable's name included, it names a member
+const ARRAY =
+  /(?<=(?:^|[(,=:[{;&|<+*%^~?-]|=>|\.{3}|(?<![\w$#.\x80-\uffff]|\.\s+)(?:case|const|in|new|return|throw|typeof|var|void)|\bfor\s*\((?:const|let|var)\s+[\w$]+\s+of)\s*)\[/g
+// Whether a program, its regexes as words, only reads and prints, so it has no means to write: its strings read as code too, it holds no comment, no escape that spells a letter and no member named by anything but a word, a number or a plain string, and every name in it that its runtime gives is one of READS
+function onlyReads(code: string): boolean {
+  if (/\/[/*]|<!--|-->|\\/.test(code.replace(/\\[\\nrt"'`/]/g, " "))) return false
+  const members = code.replace(/\[\s*(?:\d+|"[^"\\]*"|'[^'\\]*')?\s*\]/g, " _ ")
+  if (/\]\s*[:(]/.test(members) || members.replace(ARRAY, "").includes("[")) return false
+  const reads = code.replace(BUN_READ, " $1").replace(FILE_READ, "statSync$1)")
+  const names = reads.replace(READS, " ").match(/[\w$]+/g) ?? []
+  return !names.some((name) => GIVEN.has(name) || name in globalThis)
+}
+// A JavaScript program with each regex literal outside its strings, templates and comments masked to a word that is neither a path, a glob nor a redirect, or the program unchanged when the scan cannot close a literal; a regex that guarded() finds a guarded word in keeps its text, and so does one holding a quote (a division read as a regex would hide the string it runs), one a + or a member other than test or exec follows, and each in a program that can turn a regex into text, unless the program only tests with it (onlyTests), has no means to write (onlyReads) and its body, read as a line a shell may run later, names no path in the root (named)
 function maskRegexes(
   source: string,
   guarded: (body: string) => boolean,
   named: (body: string) => boolean,
   parsers: Parser[],
+  lifts = true,
 ): string {
   const stringifies = STRINGIFIES.test(source)
-  const starts = STARTS.test(source)
-  if (stringifies && starts) return source
   let out = ""
+  let lifted = false
+  // the program for onlyReads, read only once a regex is lifted: each regex the parsers read as one is a word
+  const code: (() => string)[] = []
   let k = 0
   while (k < source.length) {
     const c = source[k]
@@ -1355,7 +1391,9 @@ function maskRegexes(
             : undefined
     if (end === -1) return source
     if (end !== undefined) {
-      out += source.slice(k, end)
+      const text = source.slice(k, end)
+      out += text
+      code.push(() => text)
       k = end
       continue
     }
@@ -1374,18 +1412,29 @@ function maskRegexes(
       const body = source.slice(k + 1, j)
       const plain = body.replaceAll("\\/", "/")
       const rest = source.slice(flags)
-      const kept =
-        guarded(plain) ||
-        ((stringifies || /["'`]/.test(body) || /^\s*(?:\+|\.(?!\s*(?:test|exec)\b))/.test(rest)) &&
-          (starts || named(plain) || !onlyTests(source, source.slice(0, k), rest, parsers)))
-      out += kept ? source.slice(k, flags) : "RE"
+      const before = source.slice(0, k)
+      const text = source.slice(k, flags)
+      const leaks =
+        stringifies || /["'`]/.test(body) || /^\s*(?:\+|\.(?!\s*(?:test|exec)\b))/.test(rest)
+      const lift =
+        lifts &&
+        leaks &&
+        !guarded(plain) &&
+        !named(plain) &&
+        onlyTests(source, before, rest, parsers)
+      lifted ||= lift
+      out += guarded(plain) || (leaks && !lift) ? text : "RE"
+      code.push(() => (lift || regexAt(source, before, rest, parsers) ? "RE" : text))
       k = flags
       continue
     }
     out += c
+    code.push(() => c)
     k++
   }
-  return out
+  return lifted && !onlyReads(code.map((read) => read()).join(""))
+    ? maskRegexes(source, guarded, named, parsers, false)
+    : out
 }
 
 // The lines an awk program runs, read whatever the line: each string literal of a program that can run a command or write a file
@@ -3469,7 +3518,7 @@ async function inspect(
             evaluated.value,
             (body) => guarded(body, env),
             (body) => !!scriptNames(body, env),
-            name === "bun" ? BUN_PARSERS : JS_PARSERS,
+            name === "bun" ? BUN_PARSERS : name === "node" ? NODE_PARSERS : [],
           )
         : undefined
     const shownEval =

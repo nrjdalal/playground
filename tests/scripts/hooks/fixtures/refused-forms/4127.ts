@@ -1,6 +1,6 @@
 import { type Group, NEVER_MADE } from "./_shared"
 
-// #4127: an inline script's regex reads as code only where the script does nothing but test with it and starts no program, so each row holds one of those broken, or a real write beside a regex that reads as code; rows are data, as refused-forms.ts says.
+// #4127: an inline script's regex reads as code only where the script does nothing but test with it and has no means to write, so each row holds one of those broken, or a real write beside a regex that reads as code; rows are data, as refused-forms.ts says.
 export const groups: Group[] = [
   {
     folders: ["process worktree"],
@@ -45,6 +45,110 @@ export const groups: Group[] = [
       [
         "a tested regex in a script changing what test gives",
         `node -e 'RegExp.prototype.test = function () { return String(this) }; console.log(["a"].map((l) => /^h.*/.test(l)).join())'`,
+      ],
+      [
+        "a tested regex in a script that names a member by a held name",
+        `bun -e 'const k = "a"; console.log([{ a: "b" }[k]].filter((l) => /^h.*/.test(l)).join())'`,
+      ],
+      [
+        "a tested regex in a script that destructures a held name",
+        `bun -e 'const k = "a"; const { [k]: v } = { a: "b" }; console.log([v].filter((l) => /^h.*/.test(l)).join())'`,
+      ],
+      [
+        "a tested regex in a script that names a member of a variable named of",
+        `node -e 'const of = { a: "b" }, k = "a"; const v = of [k]; console.log([v].filter((l) => /^h.*/.test(l)).join())'`,
+      ],
+      [
+        "a tested regex in a script that names the RegExp object",
+        `bun -e 'console.log(["a"].filter((l) => /^h.*/.test(l)).join(), RegExp.name)'`,
+      ],
+      [
+        "a tested regex in a script that removes a path it builds from a plain string",
+        `bun -e 'console.log(["a"].filter((l) => /^h.*/.test(l)).join()); const p = "no-such-folder".split("-"); require("fs").rmdirSync("/" + p.join("/"))'`,
+      ],
+      [
+        "a tested regex in a script that writes a function's text",
+        `bun -e 'console.log(["a"].filter((l) => /^h.*/.test(l)).join()); const f = () => /^h.*/.test("a"); await Bun.write("/no-such-folder/x", [f].join())'`,
+      ],
+      [
+        "a tested regex in a script that removes a file bun reads",
+        `bun -e 'console.log(["a"].filter((l) => /^h.*/.test(l)).join()); await Bun.file("/no-such-folder/x").delete()'`,
+      ],
+      [
+        "a tested regex in a script that holds a file of bun's",
+        `bun -e 'console.log(["a"].filter((l) => /^h.*/.test(l)).join()); const f = Bun.file("/no-such-folder/x"); f.name'`,
+      ],
+      [
+        "a tested regex in a script that hands a read its options",
+        `bun -e 'console.log(["a"].filter((l) => /^h.*/.test(l)).join()); require("fs").readFileSync("/no-such-folder/x", { flag: "r" })'`,
+      ],
+      [
+        "a tested regex in a script that hands a read a spread",
+        `bun -e 'console.log(["a"].filter((l) => /^h.*/.test(l)).join()); const a = ["/no-such-folder/x"]; require("fs").readFileSync(...a)'`,
+      ],
+      [
+        "a tested regex in a script that starts code inside a read's argument",
+        `bun -e 'console.log(["a"].filter((l) => /^h.*/.test(l)).join()); await Bun.file(eval("1")).text()'`,
+      ],
+      [
+        "a tested regex in a script that holds a whole module",
+        `bun -e 'console.log(["a"].filter((l) => /^h.*/.test(l)).join()); const fs = require("fs"); fs.existsSync("/no-such-folder")'`,
+      ],
+      [
+        "a tested regex in a script that imports a module at run time",
+        `bun -e 'console.log(["a"].filter((l) => /^h.*/.test(l)).join()); await import("node:os")'`,
+      ],
+      [
+        "a tested regex in a script that makes a network call",
+        `bun -e 'console.log(["a"].filter((l) => /^h.*/.test(l)).join()); await fetch("http://127.0.0.1:1")'`,
+      ],
+      [
+        "a tested regex in a script that runs text as code",
+        `bun -e 'console.log(["a"].filter((l) => /^h.*/.test(l)).join()); eval("1")'`,
+      ],
+      [
+        "a tested regex in a script that names a constructor",
+        `bun -e 'console.log(["a"].filter((l) => /^h.*/.test(l)).join()); [].filter.constructor("1")()'`,
+      ],
+      [
+        "a tested regex in a script that takes a constructor from a listed module",
+        `bun -e 'console.log(["a"].filter((l) => /^h.*/.test(l)).join()); const C = require("path").constructor; C.name'`,
+      ],
+      [
+        "a tested regex in a script that names a member of process off the list",
+        `bun -e 'console.log(["a"].filter((l) => /^h.*/.test(l)).join()); process.report'`,
+      ],
+      [
+        "a tested regex in a script that copies members onto an object",
+        `bun -e 'console.log(["a"].filter((l) => /^h.*/.test(l)).join()); Object.assign({}, { a: 1 })'`,
+      ],
+      [
+        "a tested regex in a script that defines a member",
+        `bun -e 'console.log(["a"].filter((l) => /^h.*/.test(l)).join()); Object.defineProperty({}, "a", { value: 1 })'`,
+      ],
+      [
+        "a tested regex in a script that names a member past a comment",
+        `bun -e 'console.log(["a"].filter((l) => /^h.*/.test(l)).join()); const o = { a: 1 }, k = "a"; o //,\n[k]'`,
+      ],
+      [
+        "a tested regex in a script that names a member by an optional chain",
+        `bun -e 'console.log(["a"].filter((l) => /^h.*/.test(l)).join()); const o = { a: 1 }, k = "a"; o?.[k]'`,
+      ],
+      [
+        "a tested regex in a script that spells a constructor with an escape",
+        `bun -e 'console.log(["a"].filter((l) => /^h.*/.test(l)).join()); [].filter.constr\\u0075ctor("1")()'`,
+      ],
+      [
+        "a tested regex in a script that names a member of a variable whose name ends in a keyword",
+        `bun -e 'console.log(["a"].filter((l) => /^h.*/.test(l)).join()); const éin = { a: 1 }, k = "a"; éin [k]'`,
+      ],
+      [
+        "a tested regex in a script that names a module node holds as a global",
+        `node -e 'console.log(["a"].filter((l) => /^h.*/.test(l)).join()); fs.existsSync("/no-such-folder")'`,
+      ],
+      [
+        "a tested regex in a script that reads the global object as this",
+        `node -e 'console.log(["a"].filter((l) => /^h.*/.test(l)).join()); Object.keys(this)'`,
       ],
       [
         "a regex in a const the script also prints",
