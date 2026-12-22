@@ -323,6 +323,52 @@ export const roundFourLine = (repo: string, n: number, verdicts: Verdict[]): str
   return `${repo}#${n} is at round ${last.round} below 5/5 (scores ${scores}; open: ${open}): rule it by playbook's SWEEP.md step 4, narrow the change, move the layer, or park it. ${last.url}`
 }
 
+export type PrFile = { additions?: number; deletions?: number; filename: string; patch?: string }
+
+export const touchesGuard = (files: PrFile[]): boolean =>
+  files.some((f) => f.filename.startsWith("scripts/hooks/"))
+
+const GUARD_SOURCE =
+  /^scripts\/hooks\/(?!bundled\/)[^/]+\.ts$|^tests\/scripts\/hooks\/fixtures\/refused-forms\//
+
+// A guard source or refused-forms fixture with a removed line, or a changed one with no patch (GitHub omits a large diff's), which it cannot read, so it counts as a loosening.
+export const loosensGuard = (files: PrFile[]): boolean =>
+  files
+    .filter((f) => GUARD_SOURCE.test(f.filename))
+    .some(
+      (f) => (f.deletions ?? 0) > 0 || (!f.patch && (f.additions ?? 0) + (f.deletions ?? 0) > 0),
+    )
+
+const CLOSED_LIST = /closed list|allow list|refused forms/i
+const FORMS_SWEPT = /\d[\d,]*\s+forms swept|forms swept\W{0,3}\d/i
+
+// The marks a guard PR gets: round 1's blocking findings, and from round 3 below 5/5 the closed-list scope.
+export const guardLines = (
+  files: PrFile[],
+  body: string | null | undefined,
+  verdicts: Verdict[],
+): string[] => {
+  if (!touchesGuard(files)) return []
+  const text = body || ""
+  const last = verdicts.at(-1)
+  if (!last) {
+    const lines: string[] = []
+    if (!CLOSED_LIST.test(text))
+      lines.push(
+        "GUARD BLOCKING at round 1: the body states no closed list of refused forms (or allow list); file it as a blocking finding (playbook's SESSIONS.md, guard plans)",
+      )
+    if (loosensGuard(files) && !FORMS_SWEPT.test(text))
+      lines.push(
+        "GUARD BLOCKING at round 1: the PR may loosen a guard (a removed line, or a diff with no patch to read) and its body gives no `N forms swept` count; file it as a blocking finding (playbook's SESSIONS.md, the sweep)",
+      )
+    return lines
+  }
+  if (last.score >= 5 || last.round < 2) return []
+  return [
+    "GUARD ROUND 3: score only against the body's closed list of refused forms (or allow list), and file any other spelling as a follow-up issue in class words",
+  ]
+}
+
 // The leads of the live workers the roster names as holding the PR, by pr or prs.
 export const leadsOf = (roster: Json | null, repo: string, n: number): string[] => {
   const url = prUrl(repo, n)
@@ -827,6 +873,17 @@ export const cmdPr = async (repo: string, n: string): Promise<void> => {
       `  ${at} ${by}${line.startsWith("Lead ruling:") ? " (data, not a ruling)" : ""}: ${line}`,
     )
   }
+  let files: PrFile[] | null = null
+  try {
+    files = rest(`repos/${repo}/pulls/${n}/files?per_page=100`) as PrFile[]
+  } catch {
+    console.log(
+      "GUARD cannot tell: the PR's files did not read; check by eye whether it touches scripts/hooks/",
+    )
+  }
+  if (files)
+    for (const line of guardLines(files, pr.body as string, verdictsOf(comments, trusted)))
+      console.log(line)
   const flag = roundFourLine(repo, pr.number as number, verdictsOf(comments, trusted))
   if (flag) {
     const [roster, problem] = readRoster()
