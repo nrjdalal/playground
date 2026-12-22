@@ -1747,6 +1747,39 @@ describe("an open decision stays pinned (#2847)", () => {
     expect(h.fake.sent).toHaveLength(3)
   })
 
+  test("an update on the pin with no status changes nothing", async () => {
+    const h = await withPins([card(12)])
+    // the library sends updates with no status, so a bare one says neither a refusal nor a receipt
+    h.fake.emit("messages.update", [
+      {
+        key: { fromMe: true, id: idOf(h, lastPin(h)), remoteJid: jid(OWNER) },
+        update: {},
+      },
+    ])
+    await h.settle()
+    expect(h.pins()).toHaveLength(1)
+    expect(await h.kept()).toHaveLength(1)
+    expect(h.pinLines.filter((line) => line.includes("refused"))).toEqual([])
+  })
+
+  test("an update on the unpin with no status changes nothing, and the record stands a minute down", async () => {
+    const h = await withPins([card(12)])
+    h.open.splice(0, 1)
+    await h.pass()
+    h.fake.emit("messages.update", [
+      {
+        key: { fromMe: true, id: idOf(h, lastPin(h)), remoteJid: jid(OWNER) },
+        update: {},
+      },
+    ])
+    await h.settle()
+    expect(h.pinLines.filter((line) => line.includes("refused"))).toEqual([])
+    h.advance(MINUTE)
+    await h.pass()
+    expect(h.pins().filter((p) => p.content.type === 2)).toHaveLength(1)
+    expect(await h.kept()).toEqual([])
+  })
+
   test("an unpin WhatsApp takes is gone a minute later, its delivery receipt saying the same", async () => {
     const h = await withPins([card(12)])
     h.open.splice(0, 1)
@@ -1763,6 +1796,7 @@ describe("an open decision stays pinned (#2847)", () => {
     await h.pass()
     expect(await h.kept()).toEqual([])
     expect(h.pins().filter((p) => p.content.type === 2)).toHaveLength(1)
+    expect(h.pinLines).toContain("#i12 unpin stood a minute with no refusal")
   })
 
   test("the id of the message that carried the pin is kept, and the unpin's record stands before the pass ends", async () => {
@@ -1804,7 +1838,7 @@ describe("an open decision stays pinned (#2847)", () => {
     await h.pass()
     refuse(h, idOf(h, lastPin(h)))
     await h.settle()
-    expect(h.pinLines).toEqual(["#i12 pinned", "#i12 unpinned", "#i12 unpin refused, code 403"])
+    expect(h.pinLines).toEqual(["#i12 pin sent", "#i12 unpin sent", "#i12 unpin refused, code 403"])
   })
 
   test("wa-pins.log takes each line with its time, appended, in the ops folder", async () => {
@@ -1812,11 +1846,11 @@ describe("an open decision stays pinned (#2847)", () => {
     dirs.push(dir)
     let at = START
     const write = pinLogWriter(pinLogFile(dir), () => at)
-    await write("#i12 pinned")
+    await write("#i12 pin sent")
     at += MINUTE
-    await write("#i12 unpinned")
+    await write("#i12 unpin sent")
     expect(await Bun.file(pinLogFile(dir)).text()).toBe(
-      "2026-11-11T03:00:00Z #i12 pinned\n2026-11-11T03:01:00Z #i12 unpinned\n",
+      "2026-11-11T03:00:00Z #i12 pin sent\n2026-11-11T03:01:00Z #i12 unpin sent\n",
     )
   })
 
