@@ -151,7 +151,8 @@ Until phase 3 of the harness layer (the `plan-harness-layer` doc) lifts it, in t
 
 ## Resume
 
-After a restart, `python3 scripts/ops/up.py --sessions` prints the `spawn.sh resume <name> <dir> <session-id>` line that brings each session back, with `--backend glm` for a session whose newest turn ran on GLM and, for a reviewer or tester, `--pr` with the PRs its roster row serves, its `pr` first;
+After a restart, `python3 scripts/ops/up.py --sessions` prints the `spawn.sh resume <name> <dir> <session-id>` line that brings each session back, with `--backend glm` for a session whose newest turn ran on GLM,
+`--model` and `--effort` as its resume record names them (a reviewer or tester its `--effort` alone, since spawn.sh runs one on its checker model; a glm or local pin the effort with no model, a codex pin neither), and, for a reviewer or tester, `--pr` with the PRs its roster row serves, its `pr` first;
 `--brief <file>`, with resume alone, makes the resumed session's first prompt tell it to read `~/.playground/<file>` and follow it, so it comes back working rather than idle.
 Without it, the first prompt has the session act on the `after-resume` hook's instruction (the **context** rule's re-arm and re-send, a killed commit's edit put back, and the skill folder this launch resolved), so a session idle at the restart still takes a turn, and names whom it reports to now, from its roster row ([scripts/README.md](../../../../scripts/README.md#spawnsh) holds the order).
 A resume leaves a finished session down: it refuses a name whose roster row reads `done`, or `ended` with an `endReason` (auto-end writes the check that ended it, [ROSTER.md](ROSTER.md)), naming the status and reason, and `--force`, anywhere among its words, brings it back on purpose, as auto-end's own resume line for a reviewer does.

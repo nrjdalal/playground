@@ -29,7 +29,7 @@ stderr line once.py's reader kept, when it was written after the job's last star
 ops once per job until the line changes (ops/up-last-lines.json, 0600) or the job is healthy again; the printed started
 line leaves it out, since ops-tick sends every printed line to ops in public.
 """
-import calendar, fcntl, glob, hashlib, json, os, re, shutil, socket, subprocess, sys, time
+import calendar, fcntl, glob, hashlib, json, os, re, shlex, shutil, socket, subprocess, sys, time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 CFG = os.environ.get("CLAUDE_CONFIG_DIR") or os.path.expanduser("~/.claude")
@@ -596,6 +596,40 @@ def unguarded(command_of=command_of):
     return found
 
 
+def record_flags(name, checker, pin):
+    """The --model and --effort a session's resume record names, read as spawn.sh restore reads it: a missing record, one with no exec line, and one whose exec line is not a resume restore runs each add nothing, since spawn.sh refuses such a resume as it stands."""
+    try:
+        lines = open(os.path.join(DATA, "resume", name + ".sh")).read().splitlines()
+    except OSError:
+        return ""
+    try:
+        words = shlex.split(next(line for line in lines if line.startswith("exec ")))
+    except (StopIteration, ValueError):
+        return ""
+    extras = words[6:]
+    keys = extras[::2]
+    if not (
+        len(words) >= 6
+        and words[1].endswith("/scripts/spawn.sh")
+        and words[2:4] == ["resume", name]
+        and len(extras) % 2 == 0
+        and sorted(set(keys)) == sorted(keys)
+        and set(keys) <= {"--account", "--effort", "--model", "--pr"}
+        and not any("\t" in w or "\n" in w for w in words)
+    ):
+        return ""
+    pairs = dict(zip(keys, extras[1::2]))
+    # spawn.sh refuses --model beside a glm or a local pin, and both flags beside a codex pin, which runs on the model its own config names, so a record naming them adds nothing there rather than a resume it refuses
+    if pin == "codex openai":
+        return ""
+    flags = ""
+    if pairs.get("--effort"):
+        flags += f" --effort {pairs['--effort']}"
+    if pairs.get("--model") and not checker and pin in ("", "claude", "claude-code claude"):
+        flags += f" --model {pairs['--model']}"
+    return flags
+
+
 def sessions():
     """Print, for each live-roster session, the command that brings it back with a handoff line, then each factory session to respawn for lack of its hooks."""
     roster = json.load(open(os.path.join(DATA, "roster.json")))
@@ -625,18 +659,28 @@ def sessions():
                 ids[names[-1]] = (os.path.basename(f)[:-6], os.path.getmtime(f), cwds[-1], glm)
     for a in roster.get("agents", []):
         n = a.get("name")
-        if a.get("status") in ("done", "ended", "paused") or n in running or n not in ids:
+        # the four rows a spawn.sh restore leaves down, a parked one waiting on a hold
+        if a.get("status") in ("done", "ended", "parked", "paused") or n in running or n not in ids:
             continue
         sid, _, cwd, glm = ids[n]
         # a resume takes --backend only while no pin stands: with one, the pin decides and a flag is refused
-        backend = "" if os.path.isfile(os.path.join(DATA, "backends", n)) else (" --backend glm" if glm else " --backend claude")
+        try:
+            with open(os.path.join(DATA, "backends", n), errors="replace") as fh:
+                pin = " ".join(fh.read().split())
+        except OSError:
+            pin = ""
+        backend = "" if pin else (" --backend glm" if glm else " --backend claude")
         # a session comes back in its repo's main worktree, the checkout Claude Code starts sessions in: a worktree session skips the worktree the trust dialog stops a session in, and a worker started --in another folder stays in that repository; --resume finds the session from any folder (measured), and a cwd of no checkout falls back to itself, named below
         code, common = run(["git", "-C", cwd, "rev-parse", "--path-format=absolute", "--git-common-dir"])
         main = os.path.dirname(common.strip()) if code == 0 and common.strip() else ""
         # a reviewer's or tester's start is refused without --pr, so its line carries its row's PRs, pr first, as spawn.sh restore passes them
         prs = [p for p in [a.get("pr")] + list(a.get("prs") or []) if isinstance(p, str) and p] if a.get("kind") in ("reviewer", "tester") else []
         pr = f" --pr {','.join(dict.fromkeys(prs))}" if prs else ""
-        print(f"{SPAWN} resume {n} {main or cwd} {sid}{backend}{pr}")
+        # a session comes back on the model and the effort its last start recorded, which its resume record names; a GLM transcript with no pin left takes the GLM backend above, so it reads that backend's refusal of a model too
+        flags = record_flags(
+            n, a.get("kind") in ("reviewer", "tester"), pin or ("glm" if glm else "")
+        )
+        print(f"{SPAWN} resume {n} {main or cwd} {sid}{backend}{flags}{pr}")
         if not main:
             print(f"  ({cwd} is no git checkout; it resumes there as it is)")
         print(f'  then SendMessage {n}: "your terminal restarted; you were resumed from your transcript. Re-read your roster task and continue."')
