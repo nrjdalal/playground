@@ -804,7 +804,7 @@ describe("resumeCommand", () => {
     )
   })
 
-  // spawn.sh runs a checker on models.checker alone and refuses any resume carrying another --model (spawn.sh:2145)
+  // spawn.sh runs a checker on models.checker alone and refuses any resume carrying another --model
   test("a checker's move keeps its effort and its PR and drops the model its record names", () => {
     expect(resumeCommand(CHECKER_RECORD, SECOND, true)).toBe(
       `/repo/scripts/spawn.sh resume b7k2mq-reviewer /repo/.claude/worktrees/x 462c91b0-ecbf-4de5-a224-d1a878d6ce18 --effort max --pr https://github.com/o/r/pull/1 --account '${SECOND}' --priority`,
@@ -1157,6 +1157,17 @@ describe("a gone or refused account", () => {
     expect(calls[0]).toEqual(["/repo/scripts/spawn.sh", "close", "worker-brave-otter"])
     expect(calls[1]?.[2]).toContain(`--account '${SECOND}' --priority`)
     expect(lines).toContain(`moved worker-brave-otter to ${SECOND}`)
+  })
+
+  test("a reviewer moved by a pass resumes with no --model, as its name places it", async () => {
+    const { calls } = await pass(
+      [FIRST, SECOND],
+      { "reviewer-brave-otter": FIRST },
+      "reviewer-brave-otter",
+      { at: new Date(), reason: "oauth_org_not_allowed" },
+    )
+    expect(calls[1]?.[2]).toContain(" resume reviewer-brave-otter ")
+    expect(calls[1]?.[2]).not.toContain("--model")
   })
 
   test("any other API error moves nothing, since the account still serves", async () => {
