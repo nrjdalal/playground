@@ -207,7 +207,8 @@ function stub({
     if (joined.startsWith("api graphql")) return ok(reviewedAnswer(threads))
     if (joined.startsWith("pr comment")) return ok("")
     if (joined.startsWith("pr ready")) return ready
-    if (joined.startsWith("pr view") && joined.includes("--json body")) return ok(body)
+    if (joined.startsWith("pr view") && joined.includes("--json body,title"))
+      return ok(JSON.stringify({ body, title }))
     if (joined.startsWith("pr merge")) return merges[merge++] ?? ok("")
     if (joined.startsWith("pr view") && joined.includes("mergeCommit")) {
       const state = stateAfter[Math.min(view++, stateAfter.length - 1)] ?? "OPEN"
@@ -249,6 +250,8 @@ describe("prMerge", () => {
         "-R",
         REPO,
         "--squash",
+        "--subject",
+        "feat(PG-112): x (#112)",
         "--body",
         "Closes #112",
         "--match-head-commit",
@@ -257,6 +260,16 @@ describe("prMerge", () => {
     ])
     expect(calls.find((args) => args.join(" ").includes("/compare/"))?.[1]).toBe(
       `repos/${REPO}/compare/${HEAD}...canary`,
+    )
+  })
+
+  // GitHub names a one-commit PR's squash by that commit's subject, so canary's log lost the title the PR was reviewed under (#3150).
+  test("squashes under the PR's own title, whatever its commit is called", async () => {
+    const { calls, run } = stub({ title: "fix(PG-112): the title the reviewer read" })
+    expect(await prMerge(112, { repo: REPO }, run, local())).toMatchObject({ kind: "merged" })
+    const squash = merges(calls)[0] ?? []
+    expect(squash[squash.indexOf("--subject") + 1]).toBe(
+      "fix(PG-112): the title the reviewer read (#112)",
     )
   })
 
