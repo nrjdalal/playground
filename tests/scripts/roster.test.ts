@@ -125,6 +125,54 @@ describe("set", () => {
     expect(agentOf(plain.roster, "dispatcher")?.kind).toBeUndefined()
   })
 
+  // A bare id such as 5kp7k9 gives no kind, so a row made from it would read as a live worker nothing ends.
+  test("a new agent under a bare id, which gives no kind, is refused, naming <name>-worker, and the roster is left as it was", async () => {
+    const config = configWith([WITH_PR])
+    const r = await run(config, ["set", "5kp7k9", "task=x"])
+    expect(r.code).toBe(1)
+    expect(r.err).toContain("5kp7k9 is not on the roster yet")
+    expect(r.err).toContain("5kp7k9-worker")
+    expect(r.roster).toMatchObject({ agents: [WITH_PR], updatedAt: "2026-10-01T00:00:00Z" })
+  })
+
+  test("report and assign on a new bare id are refused the same way, and the roster is left as it was", async () => {
+    const config = configWith([WITH_PR])
+    for (const args of [
+      ["report", "5kp7k9", "started", "task=x"],
+      ["assign", "5kp7k9", "Title", "does x"],
+    ] as const) {
+      const r = await run(config, [...args])
+      expect(r.code).toBe(1)
+      expect(r.err).toContain("5kp7k9 is not on the roster yet")
+      expect(r.err).toContain("5kp7k9-worker")
+      expect(r.roster).toMatchObject({ agents: [WITH_PR], updatedAt: "2026-10-01T00:00:00Z" })
+    }
+  })
+
+  // A job name such as nightly-digest gives no kind even with -worker appended, so the refusal names the kind= pair alone.
+  test("a new agent under a job name is refused, naming kind= alone, and the roster is left as it was", async () => {
+    const config = configWith([WITH_PR])
+    const r = await run(config, ["set", "nightly-digest", "task=x"])
+    expect(r.code).toBe(1)
+    expect(r.err).toContain("nightly-digest is not on the roster yet")
+    expect(r.err).toContain("give kind=<kind> for a job under a name of its own")
+    expect(r.err).not.toContain("nightly-digest-worker")
+    expect(r.roster).toMatchObject({ agents: [WITH_PR], updatedAt: "2026-10-01T00:00:00Z" })
+  })
+
+  test("a new agent under a bare id still takes its row when kind= gives one", async () => {
+    const r = await run(configWith([]), ["set", "5kp7k9", "task=x", "kind=runner"])
+    expect(r.code).toBe(0)
+    expect(agentOf(r.roster, "5kp7k9")).toMatchObject({ kind: "runner", role: "runner" })
+  })
+
+  test("a bare row already on the roster still takes every write", async () => {
+    const bare: Agent = { name: "5kp7k9", role: "worker", status: "working", task: "x", title: "" }
+    const r = await run(configWith([bare]), ["set", "5kp7k9", "status=ended"])
+    expect(r.code).toBe(0)
+    expect(agentOf(r.roster, "5kp7k9")?.status).toBe("ended")
+  })
+
   // the dashboard's schema drops an agent with no task, so a spawned probe went missing from the board.
   test("a new agent with no task, or an empty one, is refused, naming task=, and the roster is left as it was", async () => {
     const config = configWith([WITH_PR])
@@ -562,14 +610,14 @@ describe("set", () => {
     const data = join(scratch, `data-${++dirs}`)
     storeWith(data, {}, { "factory.repo": "acme/app" })
     const env = { ...process.env, CLAUDE_CONFIG_DIR: config, PLAYGROUND_DATA_DIR: data }
-    const proc = Bun.spawn(["bun", script, "set", "p4dd1r-worker", "task=t"], {
+    const proc = Bun.spawn(["bun", script, "set", "x7mh4d-worker", "task=t"], {
       env,
       stderr: "pipe",
       stdout: "pipe",
     })
     expect(await proc.exited).toBe(0)
     const read = JSON.parse(readFileSync(join(dataDir(env), "roster.json"), "utf8")) as RosterFile
-    expect(agentOf(read, "p4dd1r-worker")?.task).toBe("t")
+    expect(agentOf(read, "x7mh4d-worker")?.task).toBe("t")
     expect(existsSync(join(config, "playground", "roster.json"))).toBe(false)
   })
 })
