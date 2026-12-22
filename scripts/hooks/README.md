@@ -1080,7 +1080,7 @@ Done when your plan names the hook script, whether it is on `origin/main`, and t
 - A factory session runs its reachability watcher, `playground alerts-wait <name>`, as a one-shot: it blocks until the next line addressed to its name, prints it and exits, and the harness wakes the session on that exit.
   In a loop or detached it never exits, so the session never wakes and the owner's message waits (a dispatcher's watcher in a `while true` loop held the owner's WhatsApp about an hour).
   `scripts/hooks/no-keepalive-watcher.ts`, run on Bash by [guards](#guards) and acting for a factory session alone, every role alike, refuses a call whose shell runs the watcher as a persistent process:
-  in a loop (`for`, `while`, `until`), sent to the background with a lone `&`, under `nohup` or `setsid`, or handed to a detacher (`crontab` fed its line, `screen`, `systemd-run`, `tmux`, `watch`).
+  in a loop (`for`, `while`, `until`, its body's command substitution included), sent to the background with a lone `&`, under `nohup` or `setsid`, or handed to a detacher (`crontab` fed its line, `screen`, `systemd-run`, `tmux`, `watch`).
 - It reads the call through the shared shell reader with `visitShells` on, so only a command the shell runs counts: the watcher as a program (`playground alerts-wait`, or the CLI file by its path), a shell's `-c` script, a detacher's argv or the cron line a `crontab` reads, each read again by the same walk.
   A heredoc body, a quoted argument and an `echo` that only name the watcher pass, so a PR body or a commit message that writes about it runs.
   A lone `&` is a background, never a pipe's: `&&`, a redirect (`2>&1`, `&>`, `>&2`), `|` and `|&` pass, so `playground alerts-wait <name> && <next>` runs.

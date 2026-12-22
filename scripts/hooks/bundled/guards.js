@@ -17977,11 +17977,13 @@ async function runsWatcher({ cmd, parsed }, environment, depth) {
         return true;
   return false;
 }
-function persistent({ cmd, parsed }, next, piped) {
+function persistent({ cmd, parsed }, next, piped, before) {
   if (cmd.repeated || DETACHERS.has(base(parsed.name)))
     return true;
   const program = cmd.words.findIndex((w) => w === parsed.first);
   if (cmd.words.slice(0, Math.max(program, 0)).some((w) => WRAPPERS2.has(base(w.value))))
+    return true;
+  if (before.some((o) => o.cmd.scope < cmd.scope && o.cmd.repeated))
     return true;
   return cmd.detached === true && !cmd.stdin && !piped.has(cmd) || next?.cmd.follows === "&";
 }
@@ -18003,7 +18005,7 @@ async function check14(raw, environment = process.env) {
     const seen = await walk2(command, environment, cwd);
     const piped = new Set(seen.flatMap(({ cmd }) => cmd.stdin ? [cmd.stdin] : []));
     for (const [k, s] of seen.entries())
-      if (persistent(s, seen[k + 1], piped) && await runsWatcher(s, environment, 0))
+      if (persistent(s, seen[k + 1], piped, seen.slice(0, k)) && await runsWatcher(s, environment, 0))
         return REASON;
   } catch (error) {
     return `no-keepalive-watcher hook could not read this call (${error}), which names playground alerts-wait, so it refuses it. Split it into plain commands and run them again.`;

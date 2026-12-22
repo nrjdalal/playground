@@ -31,6 +31,11 @@ describe("a reachability watcher the shell runs in a loop or detached is refused
     "watch -n 5 playground alerts-wait ops",
     "bash -c 'playground alerts-wait ops' &",
     "bash -c 'while true; do playground alerts-wait ops; done'",
+    // the watcher inside a command substitution of a loop's body, which a lead's loop ran
+    'while true; do out="$(playground alerts-wait ops)"; echo "$out"; done',
+    "while true; do out=$(playground alerts-wait ops); echo $out; done",
+    "for i in 1 2 3; do x=`playground alerts-wait ops`; echo $x; done",
+    'until false; do echo "$(playground alerts-wait ops)"; done',
     // the three launches a day's replay found, each from a lead's session
     "setsid bash -c 'cd ~/src/playground && exec playground alerts-wait builder' < /dev/null >> /tmp/builder-alerts-wait.log 2>&1 & disown; sleep 1",
     "playground alerts-wait builder >/dev/null 2>&1 & disown 2>/dev/null; jq -c . /tmp/roster.json",
@@ -69,6 +74,10 @@ describe("passes the one-shot, and text that only names the watcher", () => {
     'for q in "alerts-wait nohup" "glm"; do gh issue list --search "$q"; done',
     "git grep -nE \"alerts-wait[^\\n]*(&[^&]|\\bfor\\b|watch )\" -- ':!scripts' | head",
     "crontab -l | grep alerts-wait",
+    'out="$(playground alerts-wait ops)"; echo "$out"',
+    'echo "$(playground alerts-wait ops)" && echo ok',
+    "playground alerts-wait ops; while true; do sleep 1; done",
+    "x=$(playground alerts-wait ops); while read -r l; do echo $l; done < /tmp/a",
     "tmux ls && playground alerts-wait ops",
     "screen -ls; playground alerts-wait ops",
     "watch -n 5 date; playground alerts-wait ops",
