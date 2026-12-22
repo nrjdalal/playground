@@ -12,7 +12,8 @@ import {
 import type { Ran } from "../../../../../packages/scripts/src/model-eval/gate"
 import type { LeaseDeps } from "../../../../../packages/scripts/src/model-eval/lease"
 
-const NOW = new Date("2026-12-22T08:00:00Z")
+// The one clock the fake table and the code under test read, so a real clock's day changes no test.
+export const NOW = new Date("2026-12-22T08:00:00Z")
 
 // A fake over the real table at a temp leases.json of <rows>, so a clash, a renewal and an end time are the real take's own. <over> names the caller's holder, kept rows, window and reason.
 export const tableLeases = async (
@@ -30,6 +31,7 @@ export const tableLeases = async (
     holder,
     kept: over.kept ?? [],
     minutes,
+    now: () => NOW.getTime(),
     reason,
     run: async (argv): Promise<Ran> => {
       calls.push(argv)
@@ -56,9 +58,10 @@ export const tableLeases = async (
       }
       const resource = argv[argv.indexOf(command) + 1]!
       const forMinutes = Number(argv[argv.indexOf("--for") + 1]!.replace("m", ""))
+      const asked = argv[argv.indexOf("--reason") + 1] ?? reason
       const got = await take(
         path,
-        { holder: owner, minutes: forMinutes, mode: "exclusive", reason, resource },
+        { holder: owner, minutes: forMinutes, mode: "exclusive", reason: asked, resource },
         NOW,
       )
       if (!got.ok)

@@ -24,7 +24,7 @@ const leaseCalls = () => {
   const said: string[][] = []
   const calls: ServeLeases = {
     giveBack: async (resources) => void said.push(["giveBack", ...(resources ?? ["all"])]),
-    keep: () => {},
+    keep: () => true,
     take: async (resources) => {
       said.push(["take", ...resources])
       return { clash: null, taken: resources }
@@ -36,7 +36,7 @@ const leaseCalls = () => {
 // The table fake as the serve's own leases, so its take, its give back and its keep are the real table's.
 const serveLeases = (deps: LeaseDeps): ServeLeases => ({
   giveBack: (resources) => giveBack(deps, resources),
-  keep: () => {},
+  keep: () => true,
   take: (resources) => takeAll(deps, resources),
 })
 
@@ -440,6 +440,15 @@ describe("serve start", () => {
       ["take", "gpu:testbox", "model:testbox:8000"],
       ["giveBack", "gpu:testbox", "model:testbox:8000"],
     ])
+  })
+
+  test("a start a signal stopped runs no docker run, so no container holds a box with its rows given back", async () => {
+    const { deps: d, ran } = deps()
+    const leases = { ...d.leases, keep: () => false }
+    const result = await serve(startOptions, { ...d, leases })
+    expect(result.code).toBe(1)
+    expect(result.line).toContain("the start was stopped while it ran")
+    expect(ran.filter((argv) => argv[0] === "docker" && argv[1] === "run").length).toBe(0)
   })
 
   test("a failed docker run gives back what it took", async () => {

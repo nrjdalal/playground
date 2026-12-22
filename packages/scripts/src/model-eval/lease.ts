@@ -3,7 +3,7 @@ import type { Ran } from "./gate"
 // One argument in the shape a shell reads, so a reason holding an apostrophe stays one word.
 const shq = (word: string): string => `'${word.replaceAll("'", `'\\''`)}'`
 
-// A model-eval run's leases live in the table on its own box, which a peer reaches by ssh when MODEL_EVAL_LEASES_SSH names "<user@host>:<repo path>".
+// model-eval's leases live in the main machine's table, which a run on the peer reaches by ssh when MODEL_EVAL_LEASES_SSH names "<user@host>:<repo path>"; without it they go in the local table, which holds no other machine's lease.
 export const leaseArgv = (via: string | undefined, args: string[]): string[] => {
   if (!via) return ["bun", "--no-env-file", `${import.meta.dir}/../leases/cli.ts`, ...args]
   const [target = "", repo = ""] = [via.slice(0, via.indexOf(":")), via.slice(via.indexOf(":") + 1)]
@@ -14,10 +14,15 @@ export const leaseArgv = (via: string | undefined, args: string[]): string[] => 
   ]
 }
 
+// The reason a started container's own rows carry, so a later take can tell them from an eval's own leftover under the same holder.
+export const servedReason = "a served model-eval container"
+
 export type LeaseDeps = {
   holder: string
   kept: string[]
   minutes: number
+  // the moment of the take, passed in as the table's own clock is, so a test reads one clock
+  now: () => number
   reason: string
   run: (argv: string[]) => Promise<Ran>
   via?: string
@@ -39,27 +44,31 @@ export const servedOf = (machine: string, port: string): string[] => [
 // What a takeAll left the holder with: the resources it took this time, and the clash's words when it took none of the rest.
 export type Took = { clash: string | null; taken: string[] }
 
-// Each resource the holder already holds, keyed by the end its own list line gives; a line whose time does not read maps to NaN, and a list that fails reads as null.
-const heldOf = async (deps: LeaseDeps): Promise<Map<string, number> | null> => {
+// Each resource the holder already holds, keyed by the end and the reason its own list line gives; a line whose time does not read maps its end to NaN, and a list that fails reads as null.
+const heldOf = async (
+  deps: LeaseDeps,
+): Promise<Map<string, { end: number; reason: string }> | null> => {
   const got = await deps.run(leaseArgv(deps.via, ["list"]))
   if (got.code !== 0) return null
-  const held = new Map<string, number>()
+  const held = new Map<string, { end: number; reason: string }>()
   for (const line of got.out.split("\n")) {
-    const [resource = "", holder = "", , , until = ""] = line.trim().split(" ")
-    if (holder === deps.holder) held.set(resource, Date.parse(until))
+    const [resource = "", holder = "", , , until = "", ...reason] = line.trim().split(" ")
+    if (holder === deps.holder)
+      held.set(resource, { end: Date.parse(until), reason: reason.join(" ") })
   }
   return held
 }
 
-// Takes each resource in turn. A row a served container holds stands when its end is at or after this run's window, and its end time is then left alone; the rest are taken, and a renewed row stays out of what the caller gives back. The first clash gives back what was taken and returns the clash's words, else a null clash.
+// Takes each resource in turn. A row the container itself holds stands when its end is at or after this run's window, and its end time and its reason are then left alone; the rest are taken under this caller's reason, and a renewed row of the container stays out of what the caller gives back. The first clash gives back what was taken and returns the clash's words, else a null clash.
 export const takeAll = async (deps: LeaseDeps, resources: string[]): Promise<Took> => {
   const held = await heldOf(deps)
   if (!held) return { clash: "the lease table would not list", taken: [] }
-  const floor = Date.now() + deps.minutes * 60_000
+  const floor = deps.now() + deps.minutes * 60_000
   const taken: string[] = []
   for (const resource of resources) {
-    const end = deps.kept.includes(resource) ? held.get(resource) : undefined
-    if (end !== undefined && end >= floor) continue
+    const row = deps.kept.includes(resource) ? held.get(resource) : undefined
+    const container = row?.reason === servedReason
+    if (row && container && row.end >= floor) continue
     const got = await deps.run(
       leaseArgv(deps.via, [
         "take",
@@ -67,7 +76,7 @@ export const takeAll = async (deps: LeaseDeps, resources: string[]): Promise<Too
         "--holder",
         deps.holder,
         "--reason",
-        deps.reason,
+        container ? servedReason : deps.reason,
         "--for",
         `${deps.minutes}m`,
       ]),
@@ -76,7 +85,7 @@ export const takeAll = async (deps: LeaseDeps, resources: string[]): Promise<Too
       await giveBack(deps, taken)
       return { clash: got.out.trim(), taken: [] }
     }
-    if (end === undefined) taken.push(resource)
+    if (!container) taken.push(resource)
   }
   return { clash: null, taken }
 }

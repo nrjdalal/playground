@@ -49,8 +49,8 @@ export type ServeOptions = {
 // The leases a start takes and a stop releases, held out of this module so its tests run on fakes; the holder is the name this serve call is for.
 export type ServeLeases = {
   giveBack: (resources?: string[]) => Promise<unknown>
-  // marks the point past which the container may exist, so its rows stand
-  keep: () => void
+  // marks the point past which the container may exist, so its rows stand; a false reads as the caller already giving its rows back, so no container starts
+  keep: () => boolean
   take: (resources: string[]) => Promise<Took>
 }
 
@@ -274,7 +274,11 @@ const start = async (options: ServeOptions, deps: ServeDeps): Promise<ServeResul
   }
 
   // past here the container may exist, so its rows stand until a stop releases them
-  deps.leases.keep()
+  if (!deps.leases.keep())
+    return {
+      code: 1,
+      line: `the start was stopped while it ran, so model-eval-${options.name} is not started`,
+    }
 
   const ran = await deps.box.run(
     buildArgv({

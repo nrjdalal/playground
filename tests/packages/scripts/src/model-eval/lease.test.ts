@@ -9,7 +9,7 @@ import {
   servedOf,
   takeAll,
 } from "../../../../../packages/scripts/src/model-eval/lease"
-import { tableLeases } from "./lease-table"
+import { NOW, tableLeases } from "./lease-table"
 
 // The resources a give back released, one per call, or none when it named no holder's rows.
 const released = (calls: string[][]): (string | undefined)[][] =>
@@ -18,13 +18,13 @@ const released = (calls: string[][]): (string | undefined)[][] =>
     .map((argv) => argv.slice(argv.indexOf("--holder") + 2))
 
 // The table's rows at the fake's own clock, so a renewal and a give back are read off the file.
-const rowsOf = async (path: string): Promise<Lease[]> =>
-  list(path, new Date("2026-12-22T08:00:00Z"))
+const rowsOf = async (path: string): Promise<Lease[]> => list(path, NOW)
 
 const deps = (fail: string | null, calls: string[][]) => ({
   holder: "model-eval:m",
   kept: [],
   minutes: 240,
+  now: () => NOW.getTime(),
   reason: "a model-eval run",
   run: async (argv: string[]): Promise<Ran> => {
     calls.push(argv)
@@ -73,6 +73,7 @@ test("a lease table that will not list refuses in its own words", async () => {
       holder: "model-eval:m",
       kept: [],
       minutes: 240,
+      now: () => NOW.getTime(),
       reason: "a model-eval run",
       run: async (argv): Promise<Ran> => {
         calls.push(argv)
@@ -159,7 +160,7 @@ test("a second take renews only the rows that end before its window, and gives b
   expect((await rowsOf(path)).map((each) => each.resource)).toEqual(["gpu:peer", "model:peer:8000"])
 })
 
-test("a held row that ends before this window is renewed, so the run never loses it halfway", async () => {
+test("a held row that ends before this window is renewed under the container's own reason, so the run never loses it halfway", async () => {
   const {
     calls,
     deps: lease,
@@ -173,9 +174,30 @@ test("a held row that ends before this window is renewed, so the run never loses
   expect(got.clash).toBeNull()
   expect(got.taken).toEqual([])
   expect(calls.filter((argv) => argv.includes("take")).length).toBe(1)
-  expect((await rowsOf(path)).map((each) => each.until)).toEqual(["2026-12-22T20:00:00.000Z"])
+  expect((await rowsOf(path)).map((each) => [each.until, each.reason])).toEqual([
+    ["2026-12-22T20:00:00.000Z", "a served model-eval container"],
+  ])
   await giveBack(lease, got.taken)
   expect(released(calls)).toEqual([])
+})
+
+test("a rerun with no container takes the rows an earlier eval of the holder left, and gives them back", async () => {
+  const {
+    calls,
+    deps: lease,
+    path,
+  } = await tableLeases(
+    ["gpu:peer", "model:peer:8000"].map((resource) =>
+      row({ holder: "model-eval:m", reason: "a model-eval run", resource }),
+    ),
+    { holder: "model-eval:m", kept: servedOf("peer", "8000") },
+  )
+  const got = await takeAll(lease, resourcesOf("peer", "8000"))
+  expect(got.clash).toBeNull()
+  expect(got.taken).toEqual(["cpu:peer", "gpu:peer", "model:peer:8000"])
+  await giveBack(lease, got.taken)
+  expect(released(calls)).toEqual([["cpu:peer"], ["gpu:peer"], ["model:peer:8000"]])
+  expect(await rowsOf(path)).toEqual([])
 })
 
 test("a give back with nothing taken runs nothing, and one with no resource named releases the holder's whole set", async () => {
