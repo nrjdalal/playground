@@ -18,13 +18,6 @@ for (const name of ["SIGHUP", "SIGINT", "SIGTERM"] as const)
   })
 const startedAt = new Date()
 await keep({
-  alias: async (argv) => {
-    const child = Bun.spawn(argv, { stderr: "pipe", stdin: "ignore", stdout: "ignore" })
-    const [text, code] = await Promise.all([new Response(child.stderr).text(), child.exited])
-    return code === 0
-      ? null
-      : (text.trim().split(/\r?\n/).pop() || `ssh ended ${code}`).slice(0, 200)
-  },
   config: async () => configOf(await dashboardEnvText(REPO, dashboardCheckout), process.env),
   data,
   routes: async () =>
