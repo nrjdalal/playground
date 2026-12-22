@@ -2352,6 +2352,22 @@ describe("cleanWorktree: each worktree a closed session used, removed with its c
     expect(charged).toEqual([`k3m9px-worker ${free}`])
   })
 
+  test("a moved leftover's line names the one command that brings it back", async () => {
+    const { main, projects, target } = cloned()
+    const worker: Target = { ...target, kind: "worker", name: "k3m9px-worker" }
+    const pad = join(main, "..", "scratchpad-k3m9px-worker")
+    const { deps } = fakes(main, [], undefined, { leftovers: () => [pad] })
+    capped(deps)
+    const back = "playground rm --restore 20261102T120000Z-k3m9px-worker/1"
+    deps.rmOwn = async () => ({
+      ok: true,
+      out: `Moved to the trash as 20261102T120000Z-k3m9px-worker/1 (3 files); ${back} brings it back`,
+    })
+    expect(await cleanupLive(projects, async () => deps)(worker)).toEqual([
+      `removed ${pad} (${back} brings it back)`,
+    ])
+  })
+
   test("a leftover safe-delete refuses, a temp folder past 2 GB, is kept with its refusal in the lead's line while the rest go (#2407)", async () => {
     const { main, projects, target } = cloned()
     const worker: Target = { ...target, kind: "worker", name: "k3m9px-worker" }

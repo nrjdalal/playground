@@ -887,6 +887,23 @@ describe("the beats that send no line", () => {
     )
   })
 
+  test("the trash purge's line names the scratchpads it kept while the disk stays short", async () => {
+    const ops = scratch()
+    const data = join(ops, "..")
+    const batch = "20261102T110000Z-a"
+    mkdirSync(join(data, "trash", batch, "1", "a"), { recursive: true })
+    writeFileSync(
+      join(data, "trash", batch, "manifest.jsonl"),
+      `${JSON.stringify({ id: `${batch}/1`, path: join(data, "scratchpad", "a") })}\n`,
+    )
+    const { ctx } = fake(ops, new Date("2026-11-02T12:17:00Z"))
+    await trashPurge(undefined, () => 40e9)(ctx)
+    expect(existsSync(join(data, "trash", batch, "1", "a"))).toBe(true)
+    expect(await Bun.file(join(ops, "log", "trash-purge.log")).text()).toContain(
+      `removed 0, still under 50 GB free with first-day scratchpads kept (${batch})`,
+    )
+  })
+
   test("the trash purge removes its batch at any load", async () => {
     const ops = scratch()
     const trash = join(ops, "..", "trash")

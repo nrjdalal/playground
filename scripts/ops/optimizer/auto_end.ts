@@ -917,7 +917,7 @@ export const cleanupLive =
     return lines
   }
 
-// One leftover of an ended session, moved to the trash charged to it, or kept with why: carried to the next beat by the cap, or safe-delete's refusal (a folder over the tripwire among them).
+// One leftover of an ended session, moved to the trash charged to it with the command that brings it back, or kept with why: carried to the next beat by the cap, or safe-delete's refusal (a folder over the tripwire among them).
 async function cleanLeftover(
   path: string,
   reason: string,
@@ -930,7 +930,9 @@ async function cleanLeftover(
   const item = { path, reason, who, worktree: false }
   if (!(await roomFor(item, deps))) return carriedLine(item)
   const moved = await deps.rmOwn(path, reason, who)
-  return moved.ok ? `removed ${path}` : `kept ${path}: ${moved.out}`
+  if (!moved.ok) return `kept ${path}: ${moved.out}`
+  const back = /playground rm --restore \S+/.exec(moved.out)?.[0]
+  return `removed ${path}${back ? ` (${back} brings it back)` : ""}`
 }
 
 // Pure: the roster write that ends a row, its endReason the flag that ended it (the why's first word, a merge's "merged"), so spawn.sh resume brings it back only with --force.
