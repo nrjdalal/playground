@@ -40,9 +40,11 @@ function Body({ bubble }: { bubble: BubbleData }) {
         <>
           {body.quote ? (
             <span className="border-foreground/30 bg-muted mb-1 block rounded border-l-4 px-2 py-1 text-xs">
-              <span className="block font-medium">
-                {body.quote.from === "owner" ? "You" : "Playground"}
-              </span>
+              {body.quote.from ? (
+                <span className="block font-medium">
+                  {body.quote.from === "owner" ? "You" : "Playground"}
+                </span>
+              ) : null}
               <span className="text-muted-foreground line-clamp-2">{body.quote.text}</span>
             </span>
           ) : null}

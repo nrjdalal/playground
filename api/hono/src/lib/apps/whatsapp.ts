@@ -1,4 +1,3 @@
-import { readFile } from "node:fs/promises"
 import { join } from "node:path"
 
 import { z } from "zod"
@@ -86,6 +85,8 @@ export async function readChat(
   dir: () => string = dataDir,
 ): Promise<Chat> {
   if (source.kind !== "fixture") return { lines: [] }
-  const text = await readFile(join(dir(), "whatsapp", "chat.jsonl"), "utf8").catch(() => "")
+  const text = await Bun.file(join(dir(), "whatsapp", "chat.jsonl"))
+    .text()
+    .catch(() => "")
   return { lines: chatOf(text, since) }
 }
