@@ -240,12 +240,84 @@ const inside = (path: string, home: string) => path === home || path.startsWith(
 // Why a known root-only place is not listed: the check runs as the user and no root helper exists on this machine to read it, so its listing is skipped, not a loss.
 const ROOT_ONLY_REASON = "no root helper on this machine, so its listing is skipped"
 
-// Pure: one line per finding: a new path no entry holds, misplaced outside the factory's homes and unrecorded inside them (a docker item has no place, so it is unrecorded); a recorded path that is gone; each root-only place the user cannot read, named as known with its reason, and a recorded path in one, which is then not named again; and each place or path the check should read but cannot, which is neither gone nor new, so it is named every run and never hides a loss.
+// The commands that only read a path, so none of them explains a loss.
+const READERS = new Set([
+  "cat",
+  "diff",
+  "file",
+  "grep",
+  "head",
+  "less",
+  "ls",
+  "readlink",
+  "realpath",
+  "sha256sum",
+  "stat",
+  "tail",
+  "test",
+])
+
+// A command that ran, as sudo and pkexec log it; one they refused opens with why, so it matches neither.
+const RAN = [
+  ["pkexec", /^\S+: Executing command .*?\[COMMAND=(.*)\]$/],
+  ["sudo", /^\S+ : (?:[A-Z]+=[^;]* ; )+COMMAND=(.*)$/],
+] as const
+
+type RootCommand = { at: string; command: string }
+
+// Pure: the pkexec and sudo commands in journalctl's JSON lines, oldest first, each on one line with its time.
+const rootCommands = (journal: string): RootCommand[] =>
+  journal.split("\n").flatMap((line) => {
+    try {
+      const { MESSAGE, __REALTIME_TIMESTAMP } = JSON.parse(line)
+      // journalctl writes a message that is not text as bytes, and one too long as null
+      if (typeof MESSAGE !== "string") return []
+      const at = new Date(Number(__REALTIME_TIMESTAMP) / 1000).toISOString()
+      const said = MESSAGE.replace(/\s+/g, " ").trim()
+      return RAN.flatMap(([by, shape]) => {
+        const command = shape.exec(said)?.[1]
+        if (!command || READERS.has(basename(command.split(" ")[0]!))) return []
+        return [{ at: at.replace(/\.\d+Z$/, "Z"), command: `${by} ${command}` }]
+      })
+    } catch {
+      return []
+    }
+  })
+
+// For each gone path outside home, the last root command since it was recorded that names it, from this machine's journal; none on a machine with no journalctl, or one the user may not read.
+async function rootMoves(gone: Entry[], { home, run }: Places): Promise<Map<string, RootCommand>> {
+  const entries = gone.filter(({ path }) => path.startsWith("/") && !inside(path, home))
+  if (!entries.length) return new Map()
+  const since = Math.min(...entries.map(({ added }) => Math.floor(Date.parse(added) / 1000)))
+  const { out } = await run([
+    "journalctl",
+    "--no-pager",
+    "--output=json",
+    "--output-fields=MESSAGE",
+    `--since=@${since}`,
+    "_COMM=pkexec",
+    "_COMM=sudo",
+  ]).catch(() => ({ out: "" }))
+  const commands = rootCommands(out)
+  return new Map(
+    entries.flatMap(({ added, path }) => {
+      const last = commands.findLast(
+        ({ at, command }) =>
+          Date.parse(at) >= Date.parse(added) &&
+          command.split(/[\s"'`=;,()<>|&]+/).some((word) => plain(word) === path),
+      )
+      return last ? [[path, last] as const] : []
+    }),
+  )
+}
+
+// Pure: one line per finding: a new path no entry holds, misplaced outside the factory's homes and unrecorded inside them (a docker item has no place, so it is unrecorded); a recorded path that is gone, with the root command that last named it (rootMoves) when there is one; each root-only place the user cannot read, named as known with its reason, and a recorded path in one, which is then not named again; and each place or path the check should read but cannot, which is neither gone nor new, so it is named every run and never hides a loss.
 export function findings(
   record: MachineRecord,
   now: { seen: string[]; known: string[]; unreadable: string[] },
   stat: Map<string, "gone" | "here" | "unreadable">,
   homes: string[],
+  moves: Map<string, RootCommand> = new Map(),
 ): string[] {
   const held = new Set(record.entries.map((entry) => entry.path))
   const before = new Set(record.baseline)
@@ -262,7 +334,11 @@ export function findings(
   }
   for (const entry of record.entries) {
     const state = stat.get(entry.path)
-    if (state === "gone") lines.push(`gone: ${entry.path}`)
+    const move = moves.get(entry.path)
+    if (state === "gone")
+      lines.push(
+        `gone: ${entry.path}${move ? `, last named by ${move.command} at ${move.at}` : ""}`,
+      )
   }
   for (const path of now.known) lines.push(`root-only: ${path}, ${ROOT_ONLY_REASON}`)
   const unread = [
@@ -303,7 +379,9 @@ export async function check(data: string, places: Places): Promise<string[]> {
   const record = await readRecord(data)
   const now = await snapshot(places)
   const known = now.known.filter((folder) => record.entries.some((e) => dirname(e.path) === folder))
-  return findings(record, { ...now, known }, await states(record, now), places.homes)
+  const stat = await states(record, now)
+  const gone = record.entries.filter(({ path }) => stat.get(path) === "gone")
+  return findings(record, { ...now, known }, stat, places.homes, await rootMoves(gone, places))
 }
 
 // The peer install's staging folder in the ssh user's home (api/hono/src/lib/system/peer-root.ts's PEER_STAGE), as a ~/ path the peer's own add reads under its home.
