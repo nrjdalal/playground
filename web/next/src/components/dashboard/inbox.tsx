@@ -2054,7 +2054,7 @@ export function InboxCard({
               content={
                 held ??
                 (pinned
-                  ? "Unpin: it leaves the pinned cards, above any you placed in your own order"
+                  ? "Unpin: it moves below the pinned cards, above any you placed in your own order"
                   : "Pin: it stays at the top of this tab, the newest pin first")
               }
             >

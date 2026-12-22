@@ -582,7 +582,7 @@ export function pinnedView(
       ? []
       : shown.filter((item) => !order.includes(item.id)).sort((a, b) => b.ref - a.ref)
   const [base, waiting] = placed.length === 0 ? [held, []] : [placed, held]
-  // a card pinned, by him or a session, rises at once and an unpinned one goes back to its place, since kept, the order he keeps, holds no pin
+  // a card pinned, by him or a session, rises at once and one he unpins goes back to its place among the cards never placed, above the placed, since kept, the order he keeps, holds no pin
   return { held: waiting, kept: base.map((item) => item.id), rows: orderInboxItems(base) }
 }
 

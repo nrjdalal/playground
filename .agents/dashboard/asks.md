@@ -188,8 +188,8 @@
   This pin is `inbox_item.pinned_at`, the owner's place for a card; an update's `pinned` above is its poster's, which keeps it in Needs you.
   `POST /api/v1/inbox/:id/pin` takes `{ pinned }` and is guarded like an answer; a session pins with `bun run ask pin <id|#iN>` and unpins with `bun run ask unpin <id|#iN>`, both through `pinItem()` in `api/hono/src/lib/dashboard/inbox.ts`.
   The owner's own Pin and Unpin always land, and a session's `ask pin` never undoes the owner's Unpin: it pins only a card never pinned, and is refused on one the owner unpinned, which stores `OWNER_UNPINNED`, a `pinned_at` at the epoch that every reader sees as not pinned.
-  The owner's Pin and Unpin drop the card's place, so a new pin lands on top; a session's pin keeps it.
-  An unpinned card has no place of its own, so it lands above the cards the owner placed, and in a tab with none, by its time; the pin stays enabled (`aria-disabled`) through its write, so a keyboard pin or unpin keeps the focus on the same card's pin.
+  The owner's Pin and Unpin drop the card's place, so a new pin lands on top and a card the owner unpins lands above the placed ones; a session's pin keeps it.
+  The pin stays enabled (`aria-disabled`) through its write, so a keyboard pin or unpin keeps the focus on the same card's pin.
   Its band's handle (`RiDraggable`, `cursor-grab`, named Move #iN) moves a card within its group of its tab, its pinned or its unpinned cards: a drag, or Space, the arrows and Space, Escape cancelling, a screen reader hearing each step by #iN (dnd-kit's `KeyboardSensor`); a card that just moved keeps its handle focusable while it pauses, so a keyboard move keeps its place.
   A drop lands at once (`withRanks`) and `POST /api/v1/inbox/:id/move` with `{ order }`, the group's ids in the new order, writes the fewest ranks that hold it (`moveItem()`, `rankMoves` in `@packages/config/inbox`), each row at the rank read, so a write that raced it is refused whole:
   a drop between two placed cards writes one row, and the first drop among never-moved cards places the cards from the drop down.
