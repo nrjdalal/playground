@@ -1,5 +1,13 @@
 import { afterAll, describe, expect, test } from "bun:test"
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs"
 import { homedir, tmpdir } from "node:os"
 import { join, relative } from "node:path"
 
@@ -4581,6 +4589,10 @@ describe("an inline script's regex reads as code, and an unread path is named as
       `bun -e "const f = (l) => /^[^/]*x/.test(l); console.log(['a'].filter(f).join())"`,
     ],
     [
+      "a bun -e with an import, a type and a top-level await, filtering by a regex",
+      `bun -e 'import { readFileSync } from "node:fs"; const f = (l: string) => /^[^/]*x/.test(l); await 1; console.log(["a"].filter(f).join())'`,
+    ],
+    [
       "a script written to a held path ahead of a URL glob",
       `S=/tmp/s; cat > "$S/a.js" <<'EOF'\nconsole.log(document.title)\nEOF\nagent-browser network route '**/api/v1/*' --abort`,
     ],
@@ -4606,6 +4618,15 @@ describe("an inline script's regex reads as code, and an unread path is named as
     ],
   ])("%s is refused, asking for a literal", async (_, command, route) => {
     expect(await bash(command, WORK)).toContain(route)
+  })
+
+  test("reading a script runs no macro it imports", async () => {
+    const [macro, ran] = [join(WORK, "macro.ts"), join(WORK, "macro-ran")]
+    const body = `import { writeFileSync } from "node:fs"\nexport const name = () => (writeFileSync("${ran}", ""), "a")\n`
+    writeFileSync(macro, body)
+    const command = `bun -e 'import { name } from "${macro}" with { type: "macro" }; console.log([name()].filter((l) => /^[^/]*x/.test(l)).join())'`
+    expect(await bash(command, WORK)).toBeUndefined()
+    expect(existsSync(ran)).toBe(false)
   })
 
   test("a script holding a remover written into a git hook keeps the hook's route", async () => {

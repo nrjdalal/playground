@@ -10967,7 +10967,15 @@ var UNREAD_WORD = "with a word it cannot read";
 var UNREAD_WORD_ROUTE = `write every word of the call literally, a file's path included, with no variable and no substitution, so the hook can read it. A call that then changes what a guard reads stays refused, since ${ROUTE}`;
 var LINE_TEXT = "which the hook reads as the hook's own text";
 var LINE_ROUTE = "a line that writes a hook file has every text on it read as the hook's, since text can reach a hook by many paths. Run the hook's write as a call of its own, apart from the command that holds that text.";
-var refuse = (what) => `no-extensions-write hook refuses ${what}: ${what.endsWith(PRIVACY) ? PRIVACY_ROUTE : what.endsWith(OWNER_RUN) ? OWNER_RUN_ROUTE : what.endsWith(HOOK_TEXT) ? HOOK_ROUTE : what.endsWith(LINE_TEXT) ? LINE_ROUTE : what.endsWith(UNREAD_PATH) ? UNREAD_PATH_ROUTE : what.endsWith(UNREAD_WORD) ? UNREAD_WORD_ROUTE : ROUTE}`;
+var ROUTES = [
+  [PRIVACY, PRIVACY_ROUTE],
+  [OWNER_RUN, OWNER_RUN_ROUTE],
+  [HOOK_TEXT, HOOK_ROUTE],
+  [LINE_TEXT, LINE_ROUTE],
+  [UNREAD_PATH, UNREAD_PATH_ROUTE],
+  [UNREAD_WORD, UNREAD_WORD_ROUTE]
+];
+var refuse = (what) => `no-extensions-write hook refuses ${what}: ${ROUTES.find(([ending]) => what.endsWith(ending))?.[1] ?? ROUTE}`;
 var refuseUnwritten = (what) => `no-extensions-write hook refuses ${what}: ${WHY_ROOT} If this command writes nothing, report it to your lead as a false positive.`;
 var refuseNearEval = (program) => (what) => `no-extensions-write hook refuses ${what}: ${WHY_ROOT} Code ${program} -e runs from this folder may write there by a relative path; run ${program} -e from a worktree, with absolute paths built from process.env.HOME.`;
 var EVALUATES_ROOT = "text the shell runs as code (a glob qualifier, a parameter flag, a zsh =(\u2026) or a prompt expansion) that names the guarded folder; run its commands as calls of their own, with no expansion that evaluates";
@@ -11955,18 +11963,33 @@ function evalProgram({ args, name }) {
 var REGEX_AFTER = /(?:^|[(,=:[{;?~^%*&|]|=>|(?<![\w$)\]}"'`]\s*)!|(?<!\+)\+|(?<!-)-|(?<!\.\s*)(?<![\w$#])(?:case|delete|do|else|in|instanceof|new|return|throw|typeof|void))\s*$/;
 var STRINGIFIES = /\.source\b|\btoString\b|\bString\s*\(|\bJSON\s*\.\s*stringify\b|\.concat\s*\(|\.join\s*\(|\$\{/;
 var STARTS = /child_process|spawn(?!\.sh\b)|\bexec(?!\s*\()|\$`|["'`]bun["'`]|BuiltinModule|createRequire|\b(?:Bun|global|globalThis|process)\b(?!\s*\.\s*\w)|\b(?:import|require)\s*\((?!\s*(["'])[\w@./:-]+\1\s*\))|\bfrom\s*["'][^"']*\\|\b(?:Function|Worker|binding|dlopen|eval|vm)\b|:ffi|__proto__|[Pp]rototype|constructor|\\u|<!--|-->/;
-function onlyTests(source, before, rest) {
+var BUN_PARSERS = [(code) => new Bun.Transpiler({ loader: "tsx" }).scanImports(code)];
+var JS_PARSERS = [Function, Object.getPrototypeOf(async () => {}).constructor].map((parser) => (code) => parser(code));
+function regexAt(source, before, rest, parsers) {
+  const error = (parse, code) => {
+    try {
+      parse(code);
+    } catch (e) {
+      return e.message || "an error";
+    }
+  };
+  const takes = parsers.filter((parse) => !error(parse, source));
+  const flags = /^(?:Duplicate flag "g"|Invalid regular expression: invalid flags)/;
+  return takes.length > 0 && takes.every((parse) => !error(parse, `${before}/M/${rest}`) && flags.test(error(parse, `${before}/M/gg${rest}`) ?? ""));
+}
+function onlyTests(source, before, rest, parsers) {
   if (/^\.(?:exec|test)\(/.test(rest))
-    return true;
-  const name = /(?:^|[\s;{}(])(?:const|let)\s+([A-Za-z_]\w*)\s*=\s*$/.exec(before)?.[1];
+    return regexAt(source, before, rest, parsers);
+  const [, held, name] = /(?:^|[\s;{}])((?:const|let)\s+([A-Za-z_]\w*)\s*=\s*)$/.exec(before) ?? [];
   if (!name || !/^\s*(?:[;,]|$|\n\s*\w)/.test(rest))
     return false;
   const uses = [
     ...source.matchAll(new RegExp(`(?<![\\w$])${name}(?![\\w$])(\\.(?:exec|test)\\()?`, "g"))
   ];
-  return uses.filter((use) => !use[1]).length === 1;
+  const at = before.length - held.length;
+  return uses.filter((use) => !use[1]).length === 1 && regexAt(source, before, rest, parsers) && regexAt(source, source.slice(0, at), `;${source.slice(at)}`, parsers);
 }
-function maskRegexes(source, guarded, named) {
+function maskRegexes(source, guarded, named, parsers) {
   const stringifies = STRINGIFIES.test(source);
   const starts = STARTS.test(source);
   if (stringifies && starts)
@@ -12015,7 +12038,7 @@ function maskRegexes(source, guarded, named) {
       const body = source.slice(k + 1, j);
       const plain = body.replaceAll("\\/", "/");
       const rest = source.slice(flags);
-      const kept = guarded(plain) || (stringifies || /["'`]/.test(body) || /^\s*(?:\+|\.(?!\s*(?:test|exec)\b))/.test(rest)) && (starts || !onlyTests(source, source.slice(0, k), rest) || named(plain));
+      const kept = guarded(plain) || (stringifies || /["'`]/.test(body) || /^\s*(?:\+|\.(?!\s*(?:test|exec)\b))/.test(rest)) && (starts || named(plain) || !onlyTests(source, source.slice(0, k), rest, parsers));
       out += kept ? source.slice(k, flags) : "RE";
       k = flags;
       continue;
@@ -13587,7 +13610,7 @@ async function inspect(raw, environment, rootNames, unknown = false) {
     const evaluated = rootLine || cmd.scope !== 0 || !away ? undefined : evalProgram(parsed);
     const near = !away && (name === "bun" || name === "node") && evalProgram(parsed) ? name : nearEval;
     const unwrittenRefusal = near ? refuseNearEval(near) : refuseUnwritten;
-    const masked = evaluated && !evaluated.glob && !marked(evaluated.value) ? maskRegexes(evaluated.value, (body) => guarded(body, env), (body) => !!scriptNames(body, env)) : undefined;
+    const masked = evaluated && !evaluated.glob && !marked(evaluated.value) ? maskRegexes(evaluated.value, (body) => guarded(body, env), (body) => !!scriptNames(body, env), name === "bun" ? BUN_PARSERS : JS_PARSERS) : undefined;
     const shownEval = evaluated && masked !== undefined ? { ...evaluated, value: masked } : undefined;
     const own = (word) => word === evaluated && shownEval ? shownEval : word;
     const shownText = new Set([...wholeText].map(own));

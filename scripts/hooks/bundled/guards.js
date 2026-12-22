@@ -15777,7 +15777,15 @@ var UNREAD_WORD = "with a word it cannot read";
 var UNREAD_WORD_ROUTE = `write every word of the call literally, a file's path included, with no variable and no substitution, so the hook can read it. A call that then changes what a guard reads stays refused, since ${ROUTE2}`;
 var LINE_TEXT = "which the hook reads as the hook's own text";
 var LINE_ROUTE = "a line that writes a hook file has every text on it read as the hook's, since text can reach a hook by many paths. Run the hook's write as a call of its own, apart from the command that holds that text.";
-var refuse7 = (what) => `no-extensions-write hook refuses ${what}: ${what.endsWith(PRIVACY) ? PRIVACY_ROUTE : what.endsWith(OWNER_RUN) ? OWNER_RUN_ROUTE : what.endsWith(HOOK_TEXT) ? HOOK_ROUTE : what.endsWith(LINE_TEXT) ? LINE_ROUTE : what.endsWith(UNREAD_PATH) ? UNREAD_PATH_ROUTE : what.endsWith(UNREAD_WORD) ? UNREAD_WORD_ROUTE : ROUTE2}`;
+var ROUTES = [
+  [PRIVACY, PRIVACY_ROUTE],
+  [OWNER_RUN, OWNER_RUN_ROUTE],
+  [HOOK_TEXT, HOOK_ROUTE],
+  [LINE_TEXT, LINE_ROUTE],
+  [UNREAD_PATH, UNREAD_PATH_ROUTE],
+  [UNREAD_WORD, UNREAD_WORD_ROUTE]
+];
+var refuse7 = (what) => `no-extensions-write hook refuses ${what}: ${ROUTES.find(([ending]) => what.endsWith(ending))?.[1] ?? ROUTE2}`;
 var TOO_LONG = "a command too long or nested too deep to read inside the hook's time: split it into shorter calls";
 var NO_WORKER = "no-extensions-write hook refuses this call: its check's Worker did not start or failed, so the hook has no verdict for it. Rebuild the bundles (bun run hooks:bundle) or tell your lead.";
 var READERS2 = new Set([
@@ -15920,6 +15928,7 @@ var IDENTITY = ["CLAUDE_CODE_SESSION_ID", "CLAUDE_CONFIG_DIR", "PLAYGROUND_ROLE"
 var SCORE_AS_OTHER = `playground ext score on a line that clears or sets ${IDENTITY.join(", ")}, which reads as another author than the calling session`;
 var AWKS = new Set(["awk", "gawk", "mawk", "nawk"]);
 var EVALUATES2 = new Set(["-e", "-ep", "--eval", "-p", "-pe", "--print"]);
+var JS_PARSERS = [Function, Object.getPrototypeOf(async () => {}).constructor].map((parser) => (code) => parser(code));
 var SEDS = new Set(["gsed", "sed"]);
 var SED_DELIMITERS = ["/", "\\|", "#", ",", ":", "@", "%"];
 var sedBracket = (d) => String.raw`\[\^?\]?[^\]${d}[\n]*\]`;

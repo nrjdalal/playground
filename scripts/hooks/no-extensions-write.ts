@@ -135,8 +135,17 @@ const LINE_TEXT = "which the hook reads as the hook's own text"
 const LINE_ROUTE =
   "a line that writes a hook file has every text on it read as the hook's, since text can reach a hook by many paths. Run the hook's write as a call of its own, apart from the command that holds that text."
 
+// each refusal's route by how its text ends, else the owner's (ROUTE)
+const ROUTES = [
+  [PRIVACY, PRIVACY_ROUTE],
+  [OWNER_RUN, OWNER_RUN_ROUTE],
+  [HOOK_TEXT, HOOK_ROUTE],
+  [LINE_TEXT, LINE_ROUTE],
+  [UNREAD_PATH, UNREAD_PATH_ROUTE],
+  [UNREAD_WORD, UNREAD_WORD_ROUTE],
+]
 const refuse = (what: string) =>
-  `no-extensions-write hook refuses ${what}: ${what.endsWith(PRIVACY) ? PRIVACY_ROUTE : what.endsWith(OWNER_RUN) ? OWNER_RUN_ROUTE : what.endsWith(HOOK_TEXT) ? HOOK_ROUTE : what.endsWith(LINE_TEXT) ? LINE_ROUTE : what.endsWith(UNREAD_PATH) ? UNREAD_PATH_ROUTE : what.endsWith(UNREAD_WORD) ? UNREAD_WORD_ROUTE : ROUTE}`
+  `no-extensions-write hook refuses ${what}: ${ROUTES.find(([ending]) => what.endsWith(ending))?.[1] ?? ROUTE}`
 
 // A refusal that likely names no write (`unwritten`), which the reader most often reaches by reading text as a path, so it routes to the lead as a likely false positive
 const refuseUnwritten = (what: string) =>
@@ -1274,21 +1283,53 @@ const STRINGIFIES =
 // a program that may start another program, run text as code, or change what a regex's own test does: a process or shell call, bun's or a global's member named at run time, a module named by no plain literal, or a prototype
 const STARTS =
   /child_process|spawn(?!\.sh\b)|\bexec(?!\s*\()|\$`|["'`]bun["'`]|BuiltinModule|createRequire|\b(?:Bun|global|globalThis|process)\b(?!\s*\.\s*\w)|\b(?:import|require)\s*\((?!\s*(["'])[\w@./:-]+\1\s*\))|\bfrom\s*["'][^"']*\\|\b(?:Function|Worker|binding|dlopen|eval|vm)\b|:ffi|__proto__|[Pp]rototype|constructor|\\u|<!--|-->/
-// Whether a program only tests with the regex literal between `before` and `rest`, so its text goes nowhere: a .test( or .exec( right after it, or a const or let whose every other mention is one
-function onlyTests(source: string, before: string, rest: string): boolean {
-  if (/^\.(?:exec|test)\(/.test(rest)) return true
-  const name = /(?:^|[\s;{}(])(?:const|let)\s+([A-Za-z_]\w*)\s*=\s*$/.exec(before)?.[1]
+type Parser = (code: string) => unknown
+// The parsers that read an inline program as the program running it does, each of which runs none of it: bun's own (scanImports, since bun's other calls run a macro the code imports), and for node and a browser the engine's function constructors, sync and async, whichever take the program
+const BUN_PARSERS: Parser[] = [(code) => new Bun.Transpiler({ loader: "tsx" }).scanImports(code)]
+const JS_PARSERS: Parser[] = [Function, Object.getPrototypeOf(async () => {}).constructor].map(
+  (parser) => (code) => parser(code),
+)
+// Whether every parser that takes the program, `source`, reads a regex literal between `before` and `rest`: one there is an error once its g flag is typed twice, while a division, or the text of a string, a template, JSX or a comment, takes the second g as any other letter
+function regexAt(source: string, before: string, rest: string, parsers: Parser[]): boolean {
+  const error = (parse: Parser, code: string) => {
+    try {
+      parse(code)
+    } catch (e) {
+      return (e as Error).message || "an error"
+    }
+  }
+  const takes = parsers.filter((parse) => !error(parse, source))
+  const flags = /^(?:Duplicate flag "g"|Invalid regular expression: invalid flags)/
+  return (
+    takes.length > 0 &&
+    takes.every(
+      (parse) =>
+        !error(parse, `${before}/M/${rest}`) &&
+        flags.test(error(parse, `${before}/M/gg${rest}`) ?? ""),
+    )
+  )
+}
+// Whether a program only tests with the regex literal between `before` and `rest`, so its text goes nowhere: a literal its parsers read as one (regexAt), with a .test( or .exec( right after it, or held in a const or let, which they read as code too, whose every other mention is one
+function onlyTests(source: string, before: string, rest: string, parsers: Parser[]): boolean {
+  if (/^\.(?:exec|test)\(/.test(rest)) return regexAt(source, before, rest, parsers)
+  const [, held, name] = /(?:^|[\s;{}])((?:const|let)\s+([A-Za-z_]\w*)\s*=\s*)$/.exec(before) ?? []
   if (!name || !/^\s*(?:[;,]|$|\n\s*\w)/.test(rest)) return false
   const uses = [
     ...source.matchAll(new RegExp(`(?<![\\w$])${name}(?![\\w$])(\\.(?:exec|test)\\()?`, "g")),
   ]
-  return uses.filter((use) => !use[1]).length === 1
+  const at = before.length - held.length
+  return (
+    uses.filter((use) => !use[1]).length === 1 &&
+    regexAt(source, before, rest, parsers) &&
+    regexAt(source, source.slice(0, at), `;${source.slice(at)}`, parsers)
+  )
 }
 // A JavaScript program with each regex literal outside its strings, templates and comments masked to a word that is neither a path, a glob nor a redirect, or the program unchanged when the scan cannot close a literal; a regex that guarded() finds a guarded word in keeps its text, and so does one holding a quote (a division read as a regex would hide the string it runs), one a + or a member other than test or exec follows, and each in a program that can turn a regex into text, unless the program only tests with it (onlyTests), starts no program (STARTS) and its body, read as a line a shell may run later, names no path in the root (named)
 function maskRegexes(
   source: string,
   guarded: (body: string) => boolean,
   named: (body: string) => boolean,
+  parsers: Parser[],
 ): string {
   const stringifies = STRINGIFIES.test(source)
   const starts = STARTS.test(source)
@@ -1336,7 +1377,7 @@ function maskRegexes(
       const kept =
         guarded(plain) ||
         ((stringifies || /["'`]/.test(body) || /^\s*(?:\+|\.(?!\s*(?:test|exec)\b))/.test(rest)) &&
-          (starts || !onlyTests(source, source.slice(0, k), rest) || named(plain)))
+          (starts || named(plain) || !onlyTests(source, source.slice(0, k), rest, parsers)))
       out += kept ? source.slice(k, flags) : "RE"
       k = flags
       continue
@@ -3428,6 +3469,7 @@ async function inspect(
             evaluated.value,
             (body) => guarded(body, env),
             (body) => !!scriptNames(body, env),
+            name === "bun" ? BUN_PARSERS : JS_PARSERS,
           )
         : undefined
     const shownEval =
