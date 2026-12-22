@@ -1679,9 +1679,9 @@ describe("ci.sh against the box", () => {
     const argv = () =>
       existsSync(join(root, "argv")) ? readFileSync(join(root, "argv"), "utf8") : ""
     // the folder each ssh started in, one a line
-    const folds = () =>
+    const folders = () =>
       existsSync(join(root, "pwd")) ? readFileSync(join(root, "pwd"), "utf8").trim() : ""
-    return { argv, calls, folds, root, run }
+    return { argv, calls, folders, root, run }
   }
   const stop = (run: Bun.Subprocess) => {
     if (run.exitCode === null && run.signalCode === null) process.kill(-run.pid, "SIGKILL")
@@ -1762,9 +1762,9 @@ describe("ci.sh against the box", () => {
 
   // the connection's master process keeps the folder of the call that opened it, so a worker's ci.sh pinned its worktree past its merge
   test("every ssh starts from /, so the shared connection holds no worktree", async () => {
-    const { folds, run } = await startCi(oneFile)
+    const { folders, run } = await startCi(oneFile)
     try {
-      const lines = folds().split("\n")
+      const lines = folders().split("\n")
       expect(lines.length).toBeGreaterThan(2)
       for (const line of lines) expect(line).toBe("/")
     } finally {
