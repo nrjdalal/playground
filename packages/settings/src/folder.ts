@@ -14,7 +14,6 @@ import {
   utimesSync,
   writeFileSync,
 } from "node:fs"
-import { createRequire } from "node:module"
 import { loadavg } from "node:os"
 import { basename, dirname, join, relative } from "node:path"
 
@@ -111,7 +110,7 @@ const systemLock = (path: string, wait: number): { close: () => void } => {
   // SQLite opens a file it cannot write read-only, where the transaction locks nothing, so such a file stops the write here.
   closeSync(openSync(path, "a", 0o600))
   // Loaded at the take, since a static import would stop Node from loading this package at all.
-  const { Database } = createRequire(import.meta.url)("bun:sqlite") as typeof import("bun:sqlite")
+  const { Database } = process.getBuiltinModule("bun:sqlite") as typeof import("bun:sqlite")
   const db = new Database(path)
   try {
     db.run(`PRAGMA busy_timeout = ${wait}`)
