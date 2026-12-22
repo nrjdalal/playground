@@ -1,5 +1,5 @@
 import { afterAll, describe, expect, test } from "bun:test"
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { mkdtempSync, readFileSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
@@ -15,6 +15,7 @@ import { outboxDir } from "../../../../../packages/scripts/src/ops-wa/outbound"
 import {
   incomingLines,
   receiptLine,
+  recordLines,
   sentLines,
   voteLine,
 } from "../../../../../packages/scripts/src/ops-wa/record"
@@ -42,6 +43,7 @@ const harness = async (mode: Mode = "works") => {
   const lines: ChatLine[] = []
   const logs: string[] = []
   const calls = { chat: 0 }
+  const relayed: string[] = []
   const chat = (line: ChatLine): Promise<void> => {
     calls.chat++
     if (mode === "throws")
@@ -72,8 +74,8 @@ const harness = async (mode: Mode = "works") => {
     ...base,
     assistant: async () => undefined,
     busy: async () => false,
-    on: async () => false,
-    relay: async () => {},
+    on: async () => true,
+    relay: async (_to: string, text: string) => void relayed.push(text),
     reply: async () => "sent",
     stuck: async () => null,
   })
@@ -85,6 +87,7 @@ const harness = async (mode: Mode = "works") => {
     fake,
     lines,
     logs,
+    relayed,
     send,
     settle: watched.idle,
     data,
@@ -113,7 +116,6 @@ describe("what ops-wa sends to the owner is recorded where it goes out", () => {
 
   test("a file, a poll, a reaction and a pin are lines too, the file by its kind, name and size alone", async () => {
     const h = await harness()
-    writeFileSync(join(h.data, "stub.txt"), "x")
     const outbox = outboxDir(h.data)
     await Bun.write(join(outbox, "report.pdf"), "%PDF-1.4 made-up bytes")
     await h.send("the report", "reply", undefined, { file: join(outbox, "report.pdf") })
@@ -335,6 +337,25 @@ describe("a failed, hung or slow write never touches a message", () => {
   })
 
   test("a write that finishes late still leaves one line, however many times its message comes", async () => {
+    const data = mkdtempSync(join(tmpdir(), "ops-wa-rec-"))
+    dirs.push(data)
+    const dir = join(data, "whatsapp")
+    const line = {
+      at: new Date(START).toISOString(),
+      from: "owner" as const,
+      id: "x1",
+      kind: "text" as const,
+      text: "hi",
+    }
+    const late = (l: ChatLine) => Bun.sleep(30).then(() => void l)
+    const slow = writeChat(dir, line, START, async (path, text) => {
+      await late(line)
+      await Bun.write(path, text)
+    })
+    const again = writeChat(dir, line, START)
+    await Promise.all([slow, again])
+    const written = readFileSync(join(dir, "chat.jsonl"), "utf8").split("\n").filter(Boolean)
+    expect(written).toHaveLength(1)
     const h = await harness("slow")
     await h.send("hello", "reply", undefined, {})
     expect(h.lines).toEqual([])
@@ -389,5 +410,137 @@ describe("the record's lines for each kind", () => {
   test("a document that is no PDF and a sticker are no line", () => {
     expect(incomingLines({ documentMessage: { mimetype: "text/csv" } }, "in1", START)).toEqual([])
     expect(incomingLines({ stickerMessage: {} }, "in1", START)).toEqual([])
+  })
+})
+
+describe("an error while a line is built, or a line's gaps, never touches a message", () => {
+  test("a builder that throws is logged by its code and writes nothing", () => {
+    const logs: string[] = []
+    expect(() =>
+      recordLines({ dir: "/nowhere", log: (l) => void logs.push(l) }, () => {
+        throw Object.assign(new Error(TEXT_SECRET), { code: "EBAD" })
+      }),
+    ).not.toThrow()
+    expect(logs.join("\n")).toContain("(EBAD)")
+    expect(logs.join("\n")).not.toContain(TEXT_SECRET)
+  })
+
+  test("a received message with a time that is no date is still handed on", async () => {
+    const h = await harness()
+    h.fake.upsert([
+      {
+        key: { fromMe: false, id: "in1", remoteJid: jid(OWNER) },
+        message: { conversation: "still here" },
+        messageTimestamp: {} as never,
+      },
+    ])
+    await h.settle()
+    expect(h.relayed.join("\n")).toContain("still here")
+    expect(h.logs.some((l) => l.includes("could not build a line"))).toBe(true)
+  })
+})
+
+describe("the rest of the owner's chat", () => {
+  test("a reaction on the owner's message that came by its LID is a line", async () => {
+    const h = await harness()
+    h.fake.upsert([h.fake.message("99887766554433@lid", "via lid", { remoteJidAlt: jid(OWNER) })])
+    await h.settle()
+    await h.send.react("👍", { who: "owner" })
+    expect(h.lines.filter((l) => l.kind === "react")).toHaveLength(1)
+  })
+
+  test("a delivered receipt on a poll and on a text are lines, read ones too", async () => {
+    const h = await harness()
+    await h.send("hello", "reply", undefined, {})
+    await h.send.poll("#i1 ship it?", ["yes", "no"])
+    for (const mid of ["m1", "m2"])
+      h.fake.emit("messages.update", [
+        {
+          key: { fromMe: true, id: mid, remoteJid: jid(OWNER) },
+          update: { messageTimestamp: START / 1000, status: 3 },
+        },
+      ])
+    await h.settle()
+    await Bun.sleep(30)
+    expect(
+      h.lines
+        .filter((l) => l.kind === "receipt")
+        .map((l) => [l.of, l.status])
+        .toSorted(),
+    ).toEqual([
+      ["m1", "delivered"],
+      ["m2", "delivered"],
+    ])
+  })
+
+  test("a file is named as the files route finds it: a sent photo by its outbox name, a voice note by its type", async () => {
+    const h = await harness()
+    const outbox = outboxDir(h.data)
+    await Bun.write(join(outbox, "shot.png"), "made-up bytes")
+    await h.send("the shot", "reply", undefined, { file: join(outbox, "shot.png") })
+    expect(h.lines[0]).toMatchObject({ file: { kind: "image", name: "shot.png" } })
+    expect(
+      incomingLines(
+        { audioMessage: { fileLength: 9, mimetype: "audio/ogg; codecs=opus" } },
+        "in1",
+        START,
+      )[0],
+    ).toMatchObject({ file: { name: "in1.ogg" } })
+  })
+
+  test("a document that is no PDF leaves its caption as a text, and a video note is a video", () => {
+    expect(
+      incomingLines(
+        { documentMessage: { caption: "the data", mimetype: "text/csv" } },
+        "in1",
+        START,
+      ),
+    ).toMatchObject([{ kind: "text", text: "the data" }])
+    expect(
+      sentLines(
+        {
+          caption: "the data",
+          document: Buffer.from("a,b"),
+          fileName: "d.csv",
+          mimetype: "text/csv",
+        },
+        "m1",
+        START,
+      ),
+    ).toMatchObject([{ kind: "text", text: "the data" }])
+    expect(
+      incomingLines({ ptvMessage: { fileLength: 5, mimetype: "video/mp4" } }, "in2", START),
+    ).toMatchObject([{ file: { kind: "video" }, kind: "file" }])
+  })
+
+  test("an edit inside a disappearing chat's wrapper and a quote of a captioned file are read as the bridge reads them", () => {
+    expect(
+      incomingLines(
+        {
+          protocolMessage: {
+            editedMessage: { ephemeralMessage: { message: { conversation: "new words" } } },
+            key: { id: "in1" },
+            type: 14,
+          },
+        },
+        "in2",
+        START,
+      ),
+    ).toMatchObject([{ kind: "edit", text: "new words" }])
+    expect(
+      incomingLines(
+        {
+          extendedTextMessage: {
+            contextInfo: {
+              quotedMessage: { imageMessage: { caption: "the board" } },
+              stanzaId: "m1",
+            },
+            text: "nice",
+          },
+        },
+        "in3",
+        START,
+      ),
+    ).toMatchObject([{ quote: { id: "m1", text: "the board" } }])
   })
 })

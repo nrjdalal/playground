@@ -1365,6 +1365,19 @@ describe("a multiSelect ask on WhatsApp (PG-3177)", () => {
     })
   })
 
+  test("a vote on the card's poll is one line of the chat record, with the rows it picks", async () => {
+    const h = await withCards([ticks()])
+    await vote(h, ["1. nudge Ana", "3. nudge Cy"])
+    await Bun.sleep(50)
+    const lines = readFileSync(join(h.dir, "chat.jsonl"), "utf8")
+      .split("\n")
+      .filter(Boolean)
+      .map((l) => JSON.parse(l) as { kind: string; values?: string[] })
+    expect(lines.filter((l) => l.kind === "vote")).toEqual([
+      expect.objectContaining({ values: ["1. nudge Ana", "3. nudge Cy"] }),
+    ])
+  })
+
   test("each tap's vote waits, and the newest answers the card once, after VOTE_SETTLE_MS with no newer vote", async () => {
     const h = await withCards([ticks()])
     // a poll has no Send: each tap sends the selection as it stands then

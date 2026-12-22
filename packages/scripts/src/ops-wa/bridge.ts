@@ -67,6 +67,18 @@ import {
 import { incomingLines, receiptLine, recordLines, sentLines, voteLine } from "./record"
 import { alertSeedFile } from "./seed"
 import { type Answered, type NewMessage, sentFile } from "./setting-set"
+import {
+  captionOf,
+  MEDIA,
+  mediaOf,
+  MESSAGE_EDIT,
+  Part,
+  quoteOf,
+  REVOKE,
+  str,
+  textOf,
+  unwrap,
+} from "./text"
 import type { Vote, votedOptions } from "./votes"
 
 type Key = {
@@ -276,59 +288,6 @@ const chatKind = (jid: string): string | undefined => {
   if (jid.endsWith("@newsletter")) return "newsletter"
 }
 
-// What the dispatcher hears of a file it does not read: its kind alone, never its content.
-const MEDIA: Record<string, string> = {
-  audioMessage: "a voice note",
-  documentMessage: "a document",
-  imageMessage: "an image",
-  pollUpdateMessage: "a poll vote",
-  ptvMessage: "a video note",
-  stickerMessage: "a sticker",
-  videoMessage: "a video",
-}
-
-const mediaOf = (message: Record<string, unknown>): string | undefined =>
-  Object.keys(message)
-    .map((k) => MEDIA[k])
-    .find(Boolean)
-
-// The wrappers WhatsApp puts around a message (a disappearing chat's, a view-once one's, a document's with a caption, an edit's), opened to the message inside, as Baileys' own normalizeMessageContent opens them.
-const WRAPS = [
-  "documentWithCaptionMessage",
-  "editedMessage",
-  "ephemeralMessage",
-  "viewOnceMessage",
-  "viewOnceMessageV2",
-  "viewOnceMessageV2Extension",
-]
-const unwrap = (message: Record<string, unknown>): Record<string, unknown> => {
-  for (const k of WRAPS) {
-    const inner = (message[k] as { message?: Record<string, unknown> | null } | undefined)?.message
-    if (inner) return unwrap(inner)
-  }
-  return message
-}
-
-const textOf = (message: Record<string, unknown>): string | undefined => {
-  if (typeof message.conversation === "string" && message.conversation) return message.conversation
-  const extended = message.extendedTextMessage as { text?: unknown } | undefined
-  if (typeof extended?.text === "string" && extended.text) return extended.text
-}
-
-type Part = Record<string, unknown> | undefined
-const str = (value: unknown) => (typeof value === "string" && value ? value : undefined)
-// a photo's, video's or document's caption, the words a file carries
-const captionOf = (message: Record<string, unknown>) =>
-  ["imageMessage", "videoMessage", "documentMessage"]
-    .map((k) => str((message[k] as Part)?.caption))
-    .find(Boolean)
-// the words of the message a part quotes, when it answers one: its text, its caption or its kind
-const quoteOf = (part: Part) => {
-  const quoted = (part?.contextInfo as { quotedMessage?: Part } | undefined)?.quotedMessage
-  if (!quoted) return undefined
-  const inner = unwrap(quoted)
-  return textOf(inner) ?? captionOf(inner) ?? mediaOf(inner)
-}
 const answering = (quote: string | undefined) =>
   quote ? `\nIt answers the message that reads: ${quote}` : ""
 // a vCard's name and numbers, as WhatsApp sends a contact
@@ -338,9 +297,6 @@ const contactOf = (part: Part) => {
   const numbers = [...vcard.matchAll(/^(?:[^.:\n]+\.)?TEL[^:]*:(.+)$/gim)].map((t) => t[1]!.trim())
   return [str(part?.displayName) ?? "no name", ...numbers].join(", ")
 }
-// WhatsApp's protocol message types for a delete and an edit
-const REVOKE = 0
-const MESSAGE_EDIT = 14
 
 // What the dispatcher hears of a message that is no file to keep, as the words after "The owner's WhatsApp at <time>": its text, with the text it quotes; a sticker by its kind; a location or a contact as text; an edit, a delete or a reaction naming the message it is about, which is never kept for wa react, and a delete or a reaction asks no reply. Undefined for a file or a kind ops-wa does not know.
 export type Said = { about?: true; notice?: true; phrase: string; quote?: string; text?: string }
@@ -416,9 +372,12 @@ async function inbound(io: Io & Mode, m: Incoming, me?: Sock["user"]) {
   }
   const message = unwrap(m.message ?? {})
   if (m.key.id)
-    recordLines(
-      io,
-      incomingLines(message, m.key.id, m.messageTimestamp ? m.messageTimestamp * 1000 : io.now()),
+    recordLines(io, () =>
+      incomingLines(
+        message,
+        m.key.id!,
+        m.messageTimestamp ? Number(m.messageTimestamp) * 1000 : io.now(),
+      ),
     )
   // the owner's reaction on a pending alert handles it, so it stays with the owner (ADR 0034); any other reaction reaches the dispatcher as such
   const reaction = message.reactionMessage as
@@ -675,20 +634,20 @@ async function vote(io: Io & Mode, inbox: Inbox, m: Incoming, me?: Sock["user"])
   const ids = (...jids: (string | null | undefined)[]) => [
     ...new Set(jids.flatMap((jid) => (jid ? [jid.replace(/:\d+(?=@)/, "")] : []))),
   ]
+  const values = pollOf(Number(ref), "", card.rows)?.values ?? []
   const picked = io.votes(
     update.vote,
     card.poll!,
     ids(me?.id, me?.lid),
     ids(m.key.remoteJid, m.key.remoteJidAlt, jidOf(io.owner)),
-    pollOf(Number(ref), "", card.rows)?.values ?? [],
+    values,
   )
   if (picked === undefined) return io.log(`ops-wa: a vote on #i${ref}'s poll could not be read`)
-  const values = pollOf(Number(ref), "", card.rows)?.values ?? []
   if (m.key.id && update.pollCreationMessageKey?.id)
-    recordLines(io, [
+    recordLines(io, () => [
       voteLine(
-        m.key.id,
-        update.pollCreationMessageKey.id,
+        m.key.id!,
+        update.pollCreationMessageKey!.id!,
         picked.flatMap((i) => (values[i] === undefined ? [] : [values[i]!])),
         io.now(),
       ),
@@ -1332,10 +1291,15 @@ const receiptsOf =
 // the owner's receipts for the messages ops-wa sent to the owner's chat, into the chat record, never waited for
 async function recordReceipts(io: Io & Mode, seen: Receipt[]) {
   const own = (await readOwn<{ messages?: Own[] }>(ownFile(io.dir), {})).messages ?? []
+  const sent = (await readOwn<{ messages?: NewMessage[] }>(sentFile(io.dir), {})).messages ?? []
   for (const s of seen) {
-    if (!own.some((o) => o.id === s.id && o.jid === jidOf(io.owner))) continue
+    if (
+      !sent.some((o) => o.id === s.id) &&
+      !own.some((o) => o.id === s.id && o.jid === jidOf(io.owner))
+    )
+      continue
     const status = s.read === undefined ? "delivered" : "read"
-    recordLines(io, [receiptLine(s.id, status, s.read ?? s.delivered ?? io.now())])
+    recordLines(io, () => [receiptLine(s.id, status, s.read ?? s.delivered ?? io.now())])
   }
 }
 // each receipt for a message ops-wa sent, matched by its id alone, since a chat's id can come as its LID; the first delivered and the first read time stay
@@ -1494,6 +1458,7 @@ export function sender(
     jid: string,
     content: Content,
     typing = 0,
+    toOwner = jid === jidOf(io.owner),
   ) => {
     const wait = Math.max(last > 0 ? last + gapMs - io.now() : 0, typing)
     if (wait > 0) await io.sleep(wait)
@@ -1502,7 +1467,7 @@ export function sender(
     } | null
     last = io.now()
     const id = sent?.key?.id
-    if (id && jid === jidOf(io.owner)) recordLines(io, sentLines(content, id, last))
+    if (id && toOwner) recordLines(io, () => sentLines(content, id, last))
     // a new message in the owner's chat, which a plain answer to a proposal counts (ADR 0041); an edit, a delete, a reaction and a pin add none
     if (
       id &&
@@ -1918,6 +1883,8 @@ export function sender(
       {
         react: { key, text: emoji },
       },
+      0,
+      target.who === "owner",
     )
     if (isEyes) {
       const at = io.now()
