@@ -23,10 +23,12 @@ export const relayDownLine = (relay: boolean, moved: number, resume: string): st
 
 export const peerDownLine = (peer: string, why: string): string => `${peer}: down: ${why}`
 
-// Queues whose every line is one a manager must act on: the owner's own words, the stuck and failed sessions' alerts, and the memory brake's holds (run-slot.sh's `notify.sh mem-brake`).
+// Queues whose every line is one a manager must act on: the owner's own words, the stuck and failed sessions' alerts, the memory brake's holds (run-slot.sh's `notify.sh mem-brake`), the ship-now line to Ops (pr-merge's `sendAs("ops-ship")`) and the dashboard job's DOWN and ANOMALY results (supervisor.sh).
 export const MUST_WAKE_JOBS = [
+  "dashboard",
   "dm-watch",
   "mem-brake",
+  "ship",
   "stuck",
   "stuck-alert",
   "unstick",
@@ -47,7 +49,13 @@ const stuck = {
 export const MUST_WAKE: Entry[] = [
   { example: "Owner: please look at the dashboard", id: "owner message", job: "wa" },
   { example: "Owner: please look at the dashboard", id: "owner message (DM)", job: "dm-watch" },
-  { example: "Inbox answer: #i1 yes", id: "owner Inbox answer", job: "wa", test: /Inbox answer/ },
+  { example: "#1 carries ship-now: ship canary now", id: "ship now", job: "ship" },
+  {
+    example: "DOWN dev: the dev stack answers nothing",
+    id: "dashboard down",
+    job: "dashboard",
+    test: /\b(ANOMALY|DOWN)\b/,
+  },
   {
     example: dueLine(1, "3 user-facing merges have landed"),
     id: "ship due",
