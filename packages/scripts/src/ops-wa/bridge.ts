@@ -1063,6 +1063,7 @@ async function pass(io: Io & Mode) {
 // One bridge per process, so one queue writes its state files across every reconnect and handles the owner's messages in the order they came.
 export function bridge(io: Io & Mode) {
   let chain = Promise.resolve()
+  let passing = false
   const queue = (job: () => Promise<unknown>) => {
     chain = chain.then(job).then(
       () => {},
@@ -1086,7 +1087,12 @@ export function bridge(io: Io & Mode) {
       })
     },
     idle: () => chain,
-    pass: () => queue(() => pass(io)),
+    // one pass queued or running at a time: a text can take longer to type than the timer between passes, and the owner's message would wait behind each pass that stacked up
+    pass: () => {
+      if (passing) return
+      passing = true
+      queue(() => pass(io).finally(() => (passing = false)))
+    },
   }
 }
 

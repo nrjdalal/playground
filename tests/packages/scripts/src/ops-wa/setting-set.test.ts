@@ -1094,6 +1094,75 @@ describe("ops-wa's bridge keeps a message and takes a confirm from the owner alo
         expect(c.texts().slice(-2)).toEqual(["all green", "first update"])
       })
 
+      test("the owner's message waits behind one of them at most, however many passes come due while it is typed", async () => {
+        const o = owned()
+        const c = await chat(o)
+        await c.question()
+        for (const words of ["first update", "second update", "third update"])
+          await c.session(words)
+        o.advance(CONFIRM_MS)
+        const before = c.fake.sent.length
+        const typing = Promise.withResolvers<void>()
+        const typed = Promise.withResolvers<void>()
+        const slow = await chat(o, c.fake, async (ms) => {
+          typing.resolve()
+          await typed.promise
+          o.advance(ms)
+        })
+        void slow.pass()
+        await typing.promise
+        for (let i = 0; i < 3; i++) void slow.pass()
+        const said = slow.says("stop the deploy")
+        typed.resolve()
+        await said
+        expect(slow.relayed.at(-1)).toContain("reads: stop the deploy")
+        expect(slow.texts().slice(before)).toEqual(["first update"])
+        await slow.pass()
+        await slow.pass()
+        expect(slow.texts().slice(before)).toEqual([
+          "first update",
+          "second update",
+          "third update",
+        ])
+      })
+
+      test("a text counts as the dispatcher's answer once, when it starts to wait, and never when it goes; a status counts at neither", async () => {
+        const o = owned()
+        const c = await chat(o)
+        await c.question()
+        const sends = () =>
+          (JSON.parse(readFileSync(join(o.dir, "sends.json"), "utf8")) as { sends: number[] }).sends
+            .length
+        const before = sends()
+        await c.session("3 PRs in review", { status: true })
+        expect(sends()).toBe(before)
+        await c.session("first update")
+        expect(sends()).toBe(before + 1)
+        o.advance(CONFIRM_MS)
+        await c.pass()
+        await c.pass()
+        expect(c.texts().slice(-2)).toEqual(["3 PRs in review", "first update"])
+        expect(sends()).toBe(before + 1)
+      })
+
+      test("a status that waited and then edits the live one is not counted either", async () => {
+        const o = owned()
+        const c = await chat(o)
+        await c.session("2 PRs in review", { status: true })
+        await c.question()
+        const sends = () => readFileSync(join(o.dir, "sends.json"), "utf8")
+        const before = sends()
+        await c.session("3 PRs in review", { status: true })
+        o.advance(CONFIRM_MS)
+        await c.pass()
+        expect(readFileSync(join(o.dir, "status.json"), "utf8")).toContain("3 PRs in review")
+        expect(
+          c.fake.sent.filter((s) => JSON.stringify(s).includes("3 PRs in review")),
+        ).toHaveLength(1)
+        expect(JSON.stringify(c.fake.sent.at(-1))).toContain("edit")
+        expect(sends()).toBe(before)
+      })
+
       test("a file, a location or a quote is refused with the reason, and a text that could never go is refused now", async () => {
         const o = owned()
         const c = await chat(o)
