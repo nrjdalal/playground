@@ -71,19 +71,21 @@ export function bubblesOf(lines: ChatLine[]): { bubbles: Bubble[]; pinned: Bubbl
   const reactions = new Map<string, Map<Sender, string>>()
   const votes = new Map<string, Map<Sender, string[]>>()
   let pins: string[] = []
-  for (const line of lines.toSorted((a, b) => Date.parse(a.at) - Date.parse(b.at))) {
-    if (isMessage(line)) {
-      byId.set(line.id, {
-        at: line.at,
-        body: bodyOf(line),
-        edited: false,
-        from: line.from,
-        id: line.id,
-        reactions: [],
-        receipt: null,
-      })
-      continue
-    }
+  const sorted = lines.toSorted((a, b) => Date.parse(a.at) - Date.parse(b.at))
+  for (const line of sorted) {
+    if (!isMessage(line)) continue
+    byId.set(line.id, {
+      at: line.at,
+      body: bodyOf(line),
+      edited: false,
+      from: line.from,
+      id: line.id,
+      reactions: [],
+      receipt: null,
+    })
+  }
+  for (const line of sorted) {
+    if (isMessage(line)) continue
     const target = byId.get(line.of)
     if (!target) continue
     switch (line.kind) {
@@ -95,11 +97,14 @@ export function bubblesOf(lines: ChatLine[]): { bubbles: Bubble[]; pinned: Bubbl
         pins = pins.filter((id) => id !== target.id)
         break
       case "edit":
-        if (line.from !== target.from || target.body.kind !== "text") break
-        target.body = { ...target.body, text: line.text }
+        if (line.from !== target.from) break
+        if (target.body.kind === "text") target.body = { ...target.body, text: line.text }
+        else if (target.body.kind === "file") target.body = { ...target.body, caption: line.text }
+        else break
         target.edited = true
         break
       case "pin":
+        if (target.body.kind === "deleted") break
         pins = [...pins.filter((id) => id !== line.of), ...(line.on ? [line.of] : [])]
         break
       case "react": {
@@ -149,10 +154,11 @@ export type Run =
 const MARKS = { "*": "bold", _: "italic", "`": "code", "~": "strike" } as const
 
 // A marker opens after the text's start, a space or punctuation, and before a letter; it closes after a letter and before the end, a space or punctuation, on the same line.
-const EDGE = /[\s\p{P}\p{S}]/u
+const EDGE_BEFORE = /[\s\p{P}\p{S}\uFE0F]$/u
+const EDGE_AFTER = /^[\s\p{P}\p{S}]/u
 
 const opens = (text: string, i: number) =>
-  (i === 0 || EDGE.test(text[i - 1]!)) && i + 1 < text.length && !/\s/.test(text[i + 1]!)
+  (i === 0 || EDGE_BEFORE.test(text.slice(0, i))) && i + 1 < text.length && !/\s/.test(text[i + 1]!)
 
 function closing(text: string, i: number): number {
   const mark = text[i]
@@ -160,7 +166,7 @@ function closing(text: string, i: number): number {
     if (
       text[j] === mark &&
       !/\s/.test(text[j - 1]!) &&
-      (j + 1 === text.length || EDGE.test(text[j + 1]!))
+      (j + 1 === text.length || EDGE_AFTER.test(text.slice(j + 1)))
     ) {
       return j
     }
