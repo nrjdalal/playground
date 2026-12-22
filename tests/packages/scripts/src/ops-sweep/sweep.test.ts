@@ -682,6 +682,17 @@ describe("lateReviewers", () => {
     ])
   })
 
+  test("a throw with no message names the throw, not an unread answer", async () => {
+    const { ctx } = setup()
+    roster(ctx, rows)
+    ctx.factory = async () => {
+      throw new Error("")
+    }
+    expect(await lateReviewers(ctx, rows, new Map())).toEqual([
+      "reviewer-check-unreadable (it threw)",
+    ])
+  })
+
   // the two PRs as GitHub's GraphQL answers one query carrying both aliases, each ready the minutes given
   const answerTwo = (ready: number) =>
     JSON.stringify({

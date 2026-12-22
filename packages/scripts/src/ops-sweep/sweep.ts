@@ -87,9 +87,9 @@ const readCause = (r: { code: number; err: string; timedOut?: boolean }) => {
   const line = firstLine(r.err)
   return line ? `exit ${r.code}: ${line}` : `exit ${r.code}`
 }
-// The cause a throw names: its error's first line, cut as a stderr line is
+// The cause a throw names: its error's first line, cut as a stderr line is, else that it threw
 const errCause = (err: unknown) =>
-  firstLine(err instanceof Error ? err.message : String(err)) || "the answer does not read"
+  firstLine(err instanceof Error ? err.message : String(err)) || "it threw"
 // git ls-remote reads the branch tip on the remote, not the API, whose first word on its output line is the head's sha; null when it cannot read it, so a moved or unreadable head tells nothing
 const readTip = async (ctx: Context, name: string): Promise<string | null> => {
   const r = await ctx.run(["git", "-C", ctx.repo, "ls-remote", "origin", `refs/heads/${name}`], {
