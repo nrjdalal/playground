@@ -45,7 +45,7 @@ That machine serves its names under the certificate authority your Mac already t
 Two Approves set the job up, in this order: a session posts the host as an Inbox guard decision, `{"config": {"host": ...}}`, then the switch, `{"enabled": true}`, and you click Approve on each.
 If your Mac does not trust the certificate that machine serves, `playground doctor` says so and the job posts no link.
 The other machine's Dashboard needs `PLAYGROUND_TUNNEL_HOST` set in its `.env` too: the job reads the Dashboard's health answer through the tunnel, and ends the tunnel, with no link, unless that answer says its tunnel protections are on.
-Set it to a name other than the Dashboard's own, such as `spark.playground.localhost`, since the web app calls `https://api.<name>` with no port, which nothing serves on your Mac for the Dashboard's own name.
+Set it to a name other than the Dashboard's own, such as `spark.playground.localhost`, since on that name the web app calls `http://api.<name>:14000`, the port `ops-mac-tunnel` opens, which nothing serves on your Mac.
 The Dashboard then signs you in by a one-time link alone: run `bun run tunnel:link` on the Dashboard's machine, and open `https://dashboard.playground.localhost:1355` on your Mac followed by the path it prints last.
 
 Once the tunnel is up and your Mac trusts the certificate the other machine serves, the job posts the link to your Inbox once: click the card's title and the Dashboard opens in a new tab.

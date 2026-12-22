@@ -19,7 +19,7 @@ const OPEN: Record<string, string> = {
   "GET /api/auth/get-session": "says null with no session",
   "GET /api/docs": "the API reference page",
   "GET /api/docs/scalar.js": "the reference page's script",
-  "GET /api/health": "up or down, read before sign-in",
+  "GET /api/health": "up or down, and whether a tunnel is set, read before sign-in",
   "GET /api/health/ws": "the same health as a socket",
   "GET /api/openapi.json": "the API's shape, no data",
   "GET /api/v1/onboard/checks": "tells the sign-in page an owner exists",
