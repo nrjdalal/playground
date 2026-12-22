@@ -20,15 +20,16 @@ const withoutProgress = (text: string): string => {
   let rows: string[] = []
   let fence: string | undefined
   for (const line of text.split("\n")) {
-    const kind = /^\s*```\s*(\S*)/.exec(line)?.[1]
-    if (kind === undefined && fence === PROGRESS_LANGUAGE) {
-      rows.push(line)
-      continue
-    }
-    if (kind !== undefined) {
+    const kind = /^ {0,3}```[ \t]*([^\s`]*)[^`]*$/.exec(line)?.[1]
+    // an open block ends only at a bare fence, as the page draws it, so a fence with a word after it is a line of the block
+    if (fence === undefined) fence = kind
+    else if (kind === "") {
       if (!progressItems(rows.join("\n")).ok) kept.push(...rows)
       rows = []
-      fence = fence === undefined ? kind : undefined
+      fence = undefined
+    } else if (fence === PROGRESS_LANGUAGE) {
+      rows.push(line)
+      continue
     }
     kept.push(line)
   }

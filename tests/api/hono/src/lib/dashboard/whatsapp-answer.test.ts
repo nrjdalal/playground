@@ -114,6 +114,10 @@ describe("the version of a card WhatsApp showed (#4280)", () => {
       "a progress line inside another block",
       (row: string) => block(`\`\`\`progress\n${row}`, "text"),
     ],
+    [
+      "a progress line after another fence line inside a block",
+      (row: string) => block(`\`\`\`ts\n\`\`\`progress\n${row}`, "text"),
+    ],
     ["a block with a longer fence", (row: string) => block(block(row), "md", "````")],
     ["a block with tilde fences", (row: string) => block(block(row), "md", "~~~")],
     ["a progress block left open", (row: string) => `Merge it?\n`.concat("```progress\n", row)],
