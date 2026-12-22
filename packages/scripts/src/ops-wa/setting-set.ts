@@ -134,10 +134,12 @@ export const ownerResets = (data: string) => {
     const rest = settingRows(data).filter(
       (row) => row.scope !== login || resolveKey(row.key) !== name,
     )
-    const [then, unset] = [rest, []].map((rows) =>
+    const [afterReset, schemaDefault] = [rest, []].map((rows) =>
       shown(name, settingValue(settingsFor(rows, login), name)?.value),
     )
-    return then === unset ? `its default, ${then}` : `${then}, which another scope sets`
+    return afterReset === schemaDefault
+      ? `its default, ${afterReset}`
+      : `${afterReset}, which another scope sets`
   }
   return {
     apply: (name: string, asked: string, id: string) => {
