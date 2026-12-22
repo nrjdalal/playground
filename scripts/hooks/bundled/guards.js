@@ -1579,6 +1579,8 @@ function heredocs(lx, pending, nested) {
     const body = lines.map((line) => `${line}
 `).join("");
     doc.redirect.body = doc.quoted ? { value: body } : expandHeredoc(body);
+    if (doc.quoted)
+      doc.redirect.quoted = true;
     if (!doc.quoted)
       textCommands(lx, body);
   }
@@ -19789,6 +19791,37 @@ var mergeCall = (command) => {
     return true;
   return /\bcommit\b/.test(bare) && /(?:^|[\s{,])-[^\s-]*n/.test(bare);
 };
+var READERS3 = new Set([
+  "awk",
+  "cat",
+  "cut",
+  "egrep",
+  "fgrep",
+  "grep",
+  "head",
+  "jq",
+  "less",
+  "rg",
+  "sed",
+  "sort",
+  "tail",
+  "tee",
+  "tr",
+  "uniq",
+  "wc"
+]);
+var COPIERS2 = new Set(["cat", "tee"]);
+var ranText = (command, commands) => {
+  const parsed = commands.map((cmd) => ({ cmd, ...parse(cmd) }));
+  const plain = parsed.every(({ also, capped, cmd, name }) => !SHELLS.has(name) && !RUNS_TEXT.has(name) && !cmd.runsStdin && !cmd.feedsShell && also.length === 0 && !capped && (!cmd.stdin || READERS3.has(name)));
+  if (!plain)
+    return command;
+  return parsed.map(({ cmd, name }) => [
+    ...PRINTERS.has(name) ? [] : cmd.words.map((w) => w.source ?? w.value),
+    ...cmd.redirects.map((r) => r.quoted && COPIERS2.has(name) ? "" : r.body?.value ?? "")
+  ]).flat().join(`
+`);
+};
 async function inspect13(raw, environment, now, read, budget) {
   let payload;
   try {
@@ -19815,9 +19848,10 @@ async function inspect13(raw, environment, now, read, budget) {
   };
   const lexed = lex(command, env.known);
   const only = lexed.commands.length === 1 ? lexed.commands[0] : undefined;
-  const seen = { named: exported(BARE4(command)) };
+  const ran = ranText(command, lexed.commands);
+  const seen = { named: exported(BARE4(ran)) };
   const verdict = await run2(lexed, env, visitor2(0, { budget, line: command, now, only, read, seen }), true);
-  if (verdict || !seen.named || !GIT_LINE.test(BARE4(command)))
+  if (verdict || !seen.named || !GIT_LINE.test(BARE4(ran)))
     return verdict;
   return `no-ours-merge hook refuses this call: the line sets ${seen.named} and names a git commit, merge, pull or push it may run with that variable in its environment through a command it cannot read. ${without(seen.named)}`;
 }
@@ -20772,7 +20806,7 @@ function packageOf(name, args) {
     return words[0];
   return words[0] && subs.includes(words[0].value) ? words[1] : undefined;
 }
-var READERS3 = new Set([...PRINTERS, "egrep", "fgrep", "grep", "rg"]);
+var READERS4 = new Set([...PRINTERS, "egrep", "fgrep", "grep", "rg"]);
 var APPENDS = new Set(["gxargs", "parallel"]);
 var RUNS2 = {
   fd: new Set(["--exec", "--exec-batch", "-X", "-x"]),
@@ -20906,7 +20940,7 @@ async function inspect16(raw, environment) {
       }
     }
     const pkg = packageOf(name, args);
-    if (!READERS3.has(name) && !JUDGED.has(name))
+    if (!READERS4.has(name) && !JUDGED.has(name))
       for (const [k, a] of args.entries()) {
         if (hidden(a)) {
           if (!isData(name) && args.slice(k).some((w) => spellsRecursive(w.value)))
@@ -21784,7 +21818,7 @@ var GUARDED2 = [
   }
 ];
 var escape3 = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-var READERS4 = new Set([
+var READERS5 = new Set([
   "[",
   "basename",
   "bat",
@@ -21822,7 +21856,7 @@ var READERS4 = new Set([
   "wc"
 ]);
 var PLACERS = new Set(["cp", "ditto", "install", "ln", "mv", "rsync"]);
-var COPIERS2 = new Set(["cp", "ditto", "rsync"]);
+var COPIERS3 = new Set(["cp", "ditto", "rsync"]);
 var TARGET_FLAG = new Set(["cp", "install", "ln", "mv"]);
 var WRITERS2 = new Set([
   "bzip2",
@@ -22003,7 +22037,7 @@ var FIND_FILES = new Set(["-fls", "-fprint", "-fprint0", "-fprintf"]);
 var FIND_OR = new Set(["!", ",", "-not", "-o", "-or"]);
 var ITEMS = 100;
 var FIND_FLAGS = /^-(?:[EHLPXdsx]+|O\d*|D\S+)$/;
-var KNOWN = new Set([...FINDS, ...PLACERS, ...READERS4, ...SEDS3, ...WRITERS2]);
+var KNOWN = new Set([...FINDS, ...PLACERS, ...READERS5, ...SEDS3, ...WRITERS2]);
 var shown4 = (word) => word.source ?? visible(word.value);
 var inPlace2 = (args) => args.some((a) => /^-[A-Za-z]*i|^--in-place/.test(a.value));
 var sortOutputs = (args) => args.flatMap((a, i) => {
@@ -22217,7 +22251,7 @@ async function judgeBash(command, cwd, environment, { file, noun, refuse }) {
       return true;
     let found = false;
     const note = async (_, p) => {
-      if (!READERS4.has(toolOf(p.name)))
+      if (!READERS5.has(toolOf(p.name)))
         found = true;
       return;
     };
@@ -22300,7 +22334,7 @@ async function judgeBash(command, cwd, environment, { file, noun, refuse }) {
       const sources = args.filter((a) => a !== dest && !a.value.startsWith("-"));
       if (sources.some((s) => basename12(s.value).toLowerCase() === base) && into.some(({ path }) => isRoster(resolve14(path, base), targets)))
         return refuse(`${tool} of a ${base} into ${dest && shown4(dest)}`);
-      if (COPIERS2.has(tool))
+      if (COPIERS3.has(tool))
         return;
     }
     if (SEDS3.has(tool)) {
@@ -22315,7 +22349,7 @@ async function judgeBash(command, cwd, environment, { file, noun, refuse }) {
         if (writes(out, at, true))
           return refuse(`sort -o onto ${shown4(out)}`, fix);
     }
-    if (READERS4.has(tool))
+    if (READERS5.has(tool))
       return;
     const writer = WRITERS2.has(tool) || SEDS3.has(tool);
     const flag = RECURSIVE.get(tool);

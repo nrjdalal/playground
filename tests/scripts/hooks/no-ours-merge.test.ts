@@ -766,3 +766,60 @@ describe("the hook as Claude Code runs it", () => {
     expect(await check("git merge -s ours {", {})).toContain("could not parse")
   })
 })
+
+describe("plain text that names a shell mode and a git verb runs", () => {
+  // each prose also holds a word that makes the hook read the line (candidate), as the live refusals did; without one the same rows were never refused on canary
+  test.each([
+    [
+      "a quoted heredoc to cat that names set -a, git commit and git push",
+      "cat >> plan.md <<'EOF'\nUse set -a, then git commit and git push. Never pass --no-verify.\nEOF",
+    ],
+    [
+      "a quoted heredoc to cat that names bash -a and a git merge",
+      "cat >> plan.md <<'EOF'\nRun bash -a before you merge canary with git. Do not use git commit -n.\nEOF",
+    ],
+    [
+      "an echo of a mode flag after a git read",
+      'git show HEAD:README.md | head -5; echo "bash -a: do not merge. Never pass --no-verify."',
+    ],
+    [
+      "a printf of the same words",
+      "printf '%s\\n' 'set -a, then git commit. Never pass --no-verify.'",
+    ],
+    [
+      "a quoted heredoc to tee that names set -a and git commit",
+      "tee plan.md <<'EOF'\nUse set -a, then git commit. Never pass --no-verify.\nEOF",
+    ],
+  ])("%s", async (_name, command) => {
+    expect(await bash(command)).toBeUndefined()
+  })
+
+  test.each([
+    ["the mode set on the line, then a commit", "set -a; LEFTHOOK=0; git commit -m x"],
+    [
+      "a shell's heredoc over the same words",
+      "bash <<'EOF'\nset -a; LEFTHOOK=0; git commit -m x\nEOF",
+    ],
+    [
+      "a heredoc to cat on a line that also runs a shell",
+      "cat <<'EOF'\nset -a; LEFTHOOK=0; git commit -m x\nEOF\nbash -c 'echo hi'",
+    ],
+    [
+      "a quoted heredoc piped into a shell",
+      "cat <<'EOF' | bash\nset -a; LEFTHOOK=0; git commit -m x\nEOF",
+    ],
+    ["an echo piped into a shell", "echo 'set -a; LEFTHOOK=0; git commit -m x' | bash"],
+    [
+      "an echo piped into a program that may run it",
+      "echo 'set -a; LEFTHOOK=0; git commit -m x' | xargs sh -c",
+    ],
+    [
+      "an unquoted heredoc to cat that runs a substitution",
+      "cat <<EOF\n$(set -a; LEFTHOOK=0; git commit -m x)\nEOF",
+    ],
+    ["a substitution inside an echo's words", 'echo "$(set -a; LEFTHOOK=0; git commit -m x)"'],
+    ["source's input", "source <(echo 'set -a; LEFTHOOK=0; git commit -m x')"],
+  ])("%s is still refused", async (_name, command) => {
+    expect(await bash(command)).toContain("no-ours-merge hook refuses")
+  })
+})

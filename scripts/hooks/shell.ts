@@ -28,7 +28,15 @@ export type Word = Text & {
   source?: string
 }
 // `bodyFed` is the compound command's input redirect this one is run()'s copy of, on a command in its body, which stdinOf passes over
-type Redirect = { body?: Text; bodyFed?: Redirect; fd: string; op: string; target?: Word }
+type Redirect = {
+  body?: Text
+  bodyFed?: Redirect
+  fd: string
+  op: string
+  // Set on a heredoc whose delimiter was quoted, so its body is text the shell expands nothing in
+  quoted?: boolean
+  target?: Word
+}
 export type Command = {
   // Set on a while's or an until's condition outside every other loop, and on the script an eval or a source there reads, which the shell runs at least once: a cd there leaves the folder before it behind, as a sure cd does, while `repeated` reads each later pass
   atLeastOnce?: boolean
@@ -1620,6 +1628,7 @@ function heredocs(lx: Lexer, pending: Pending[], nested: boolean): void {
     }
     const body = lines.map((line) => `${line}\n`).join("")
     doc.redirect.body = doc.quoted ? { value: body } : expandHeredoc(body)
+    if (doc.quoted) doc.redirect.quoted = true
     if (!doc.quoted) textCommands(lx, body)
   }
 }

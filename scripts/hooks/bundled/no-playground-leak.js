@@ -7696,6 +7696,8 @@ function heredocs(lx, pending, nested) {
     const body = lines.map((line) => `${line}
 `).join("");
     doc.redirect.body = doc.quoted ? { value: body } : expandHeredoc(body);
+    if (doc.quoted)
+      doc.redirect.quoted = true;
     if (!doc.quoted)
       textCommands(lx, body);
   }
