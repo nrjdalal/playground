@@ -546,7 +546,7 @@ export const dockerRefusal = (calls: string): string | null => {
 export const gateDrift = (diffCode: number | null, sha: string): string | null =>
   diffCode === 0
     ? null
-    : `this checkout's packages/scripts/src/new-user-gate/ differs from ${sha.slice(0, 7)}'s, so its box is not the one that sha ships; run the gate from a checkout at that sha: git worktree add --detach <dir> ${sha.slice(0, 7)}, bun install there, then bun run --cwd <dir> gate:new-user ${sha.slice(0, 7)}`
+    : `this checkout's packages/scripts/src/new-user-gate/ differs from ${sha.slice(0, 7)}'s, so its box is not the one that sha ships; run the gate from a checkout at that sha: git worktree add --detach <dir> ${sha.slice(0, 7)}, bun install there, then bun run --cwd <dir> gate:new-user ${sha.slice(0, 7)} --slot <your name>`
 
 // Pure: the POSTGRES_URL a dotenv file sets, or "" when it sets none.
 export const postgresUrl = (env: string): string =>
@@ -845,7 +845,7 @@ export const waitForRoom = async (
   }
   const waited = `${Math.round((Date.now() - started) / 1000)}s`
   if (last > refuse)
-    return `load ${last.toFixed(2)} is still over the refuse line ${refuse} after ${waited}, so no box ran; run it again once the load falls`
+    return `load ${last.toFixed(2)} is still over the refuse line ${refuse}${waitMs > 0 ? ` after ${waited}` : ""}, so no box ran; run it again once the load falls`
   console.log(
     fell
       ? `gate: waited ${waited}; load ${last.toFixed(2)} is under the wait line ${line}`
@@ -922,15 +922,20 @@ export const slotRefusal = (
   return `a run started inside run-slot is refused, since its waits would hold that slot; run \`${command}\` outside run-slot, which takes a slot once its waits end`
 }
 
-// Starts it from this checkout, since run-slot records its owner by the folder it starts in, and hands it a stop.
-const inSlot = (who: string, args: string[]): Promise<number> => {
-  const script = join(dataDir(), "ops", "run-slot.sh")
-  const child = Bun.spawn(slotArgv(script, who, args), {
-    cwd: REPO,
-    stdio: ["ignore", "inherit", "inherit"],
-  })
-  for (const signal of ["SIGINT", "SIGTERM"] as const) process.on(signal, () => child.kill(signal))
-  return child.exited
+// Starts the copy from this checkout, since run-slot records its owner by the folder it starts in, and hands it a stop until it ends; fault takes why it could not start.
+export const startCopy = async (argv: string[], fault: (why: string) => void): Promise<number> => {
+  const started = spawnOrFault(argv[0]!, REPO, () =>
+    Bun.spawn(argv, { cwd: REPO, stdio: ["ignore", "inherit", "inherit"] }),
+  )
+  if ("fault" in started) {
+    fault(started.fault)
+    return 1
+  }
+  const stop = (signal: NodeJS.Signals) => started.child.kill(signal)
+  process.on("SIGINT", stop).on("SIGTERM", stop)
+  const code = await started.child.exited
+  process.off("SIGINT", stop).off("SIGTERM", stop)
+  return code
 }
 
 // Posts line on PR n from a file in dir, and says whether it landed.
@@ -1105,13 +1110,20 @@ const main = async (args: string[]) => {
     return 2
   }
   const parent = args.includes("--box") ? resolve(args[args.indexOf("--box") + 1]!) : "/tmp"
+  const post = (line: string) => pr !== null && postVerdict(pr, line, parent)
+  const fault = (why: string) => {
+    console.error(`gate: ${why}`)
+    post(verdictLine(full, [], why))
+    console.log(gateLine(full, "FAIL"))
+  }
+  const script = join(dataDir(), "ops", "run-slot.sh")
   return gated({
     box: () => runBox(full, parent, pr, args.includes("--keep")),
     held: process.env[COPY_ENV] !== undefined,
     lock: (body, inSlot) =>
       withGateLock(dataDir(), body, inSlot ? { busy: LOCK_EXIT, waitMs: 0 } : {}),
-    post: (line) => pr !== null && postVerdict(pr, line, parent),
-    queue: who === null ? null : () => inSlot(who, args),
+    post,
+    queue: who === null ? null : () => startCopy(slotArgv(script, who, args), fault),
     sha: full,
   })
 }

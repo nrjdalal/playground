@@ -66,6 +66,7 @@ import {
   seedArgv,
   shotAfter,
   spawnOrFault,
+  startCopy,
   startJob,
   STEP_COUNT,
   type Step,
@@ -851,7 +852,7 @@ describe("a run whose machine stays over the load line", () => {
     expect(said.at(-1)).toBe(`New-user gate at ${SHA}: INCONCLUSIVE`)
     expect(posted).toHaveLength(1)
     expect(posted[0]).toMatch(
-      /^## NewUserGate · INCONCLUSIVE at a11fb88 · load 99\.00 is still over the refuse line 12\.5 after 0s, so no box ran; run it again once the load falls$/,
+      /^## NewUserGate · INCONCLUSIVE at a11fb88 · load 99\.00 is still over the refuse line 12\.5, so no box ran; run it again once the load falls$/,
     )
     expect(verdictOf(posted[0]!)).toMatchObject({ gate: "new-user", pass: false })
   })
@@ -1044,6 +1045,20 @@ describe("a run whose machine stays over the load line", () => {
       const [name, value] = argv[argv.indexOf("env") + 1]!.split("=")
       expect(slotRefusal({ ...HELD, [name!]: value }, [SHA])).toBeNull()
       expect(slotRefusal({}, [SHA])).toBeNull()
+    })
+
+    test("a copy that ends leaves its run's own stop as it was, and one that cannot start is a fault", async () => {
+      const faults: string[] = []
+      const stops = () => ["SIGINT", "SIGTERM"].map((signal) => process.listenerCount(signal))
+      const before = stops()
+      const copy = startCopy(["sh", "-c", `exit ${LOCK_EXIT}`], (why) => void faults.push(why))
+      expect(stops()).toEqual(before.map((n) => n + 1))
+      expect(await copy).toBe(LOCK_EXIT)
+      expect(stops()).toEqual(before)
+      expect(faults).toEqual([])
+      expect(await startCopy(["/no/run-slot.sh"], (why) => void faults.push(why))).toBe(1)
+      expect(faults[0]).toStartWith("gate environment fault: could not start /no/run-slot.sh in ")
+      expect(stops()).toEqual(before)
     })
 
     test("run-slot starts the same run again, under the name --slot gave and without it", () => {
@@ -1484,7 +1499,7 @@ describe("the box's own docker, in the gate", () => {
     const said = gateDrift(1, sha)!
     expect(said).toContain("differs from 647bbfe's")
     expect(said).toContain("git worktree add --detach <dir> 647bbfe")
-    expect(said).toContain("bun run --cwd <dir> gate:new-user 647bbfe")
+    expect(said).toContain("bun run --cwd <dir> gate:new-user 647bbfe --slot <your name>")
   })
 
   test("a --keep run's end stops the box's proxy and containers, keeps its files and frees the gate lock, so the next gate takes it with no wait (#3612)", async () => {
