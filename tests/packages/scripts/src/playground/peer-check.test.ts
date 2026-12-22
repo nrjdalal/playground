@@ -47,7 +47,7 @@ describe("peerChecks", () => {
     ["git config --get-all", "peer spark-b github login", "gh auth setup-git"],
     ["git config user.name", "peer spark-b git identity", "user.email"],
     ["git config user.email", "peer spark-b git identity", "user.email"],
-    ["test -s", "peer spark-b login extension", "ext init"],
+    ["test -s", "peer spark-b login extension", "playground owner-run ext-init --on spark-b"],
     ["env GH_CONFIG_DIR", "peer spark-b reviewer github login", "gh-reviewer"],
   ])(
     "a peer failing %s reads MISSING on its own line alone, with its fix",

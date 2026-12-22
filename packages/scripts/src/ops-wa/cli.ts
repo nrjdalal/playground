@@ -1,5 +1,6 @@
 import { existsSync } from "node:fs"
 import { unlink } from "node:fs/promises"
+import { homedir } from "node:os"
 import { join } from "node:path"
 
 import { managerOf } from "@packages/config/kinds"
@@ -22,6 +23,8 @@ import makeWASocket, {
   type WAMessage,
 } from "baileys"
 
+import { peerEnvText } from "../local-model/live"
+import { thisMachine } from "../local-model/state"
 import { assistantOf, busyOf, stuckOf } from "../ops-job/dispatcher"
 import { engineData, REPO, run, sendAs } from "../ops-job/job"
 import { beat, CYCLE_SECONDS } from "../ops-tick/tick"
@@ -29,13 +32,14 @@ import { dashboardCheckout } from "../playground/probe"
 import { waiterSince } from "../stuck-alert"
 import { EMPTY_LIST, isPublicList, reposOf } from "../trace-count/kinds"
 import { alertSet } from "./alert-set"
-import { bridge, type Inbox, liveSock, type Sock, sender } from "./bridge"
+import { bridge, type Inbox, liveSock, pinLogFile, pinLogWriter, type Sock, sender } from "./bridge"
 import { type Card, termsOf } from "./cards"
 import { runCheck } from "./escalate"
 import { holdsAuth, keepAlive, ownFolder, releaseLock, SOCKET, takeLock, writeOwn } from "./habits"
 import { life, type LinkSock, pairingCard, unguarded } from "./life"
 import { mediaDir, modelPath, stdoutRun, transcriber } from "./media"
 import { outboxDir } from "./outbound"
+import { ownerSteps } from "./owner-run"
 import { seedAlert } from "./seed"
 import { socketPath, serve } from "./server"
 import { applyOwnerSetting, ownerSettings } from "./setting-set"
@@ -241,6 +245,15 @@ const main = async () => {
     log: (line: string) => console.log(line),
     now: Date.now,
     question: (line: string) => send.card(line),
+    // the listed steps a session asks for with playground owner-run, each run on the owner's yes alone (ADR 0048)
+    steps: ownerSteps({
+      data,
+      envText: () => peerEnvText(REPO),
+      here: thisMachine(),
+      home: homedir(),
+      run,
+      tell: send.result,
+    }),
     tell: (line: string) => send.out(line, "reply").then((out) => out.ids),
   }
   const settings = ownerSettings(owned)
@@ -252,6 +265,7 @@ const main = async () => {
     settings.set,
     settings.propose,
     send.photo,
+    settings.ownerRun,
   )
   const relay = sendAs("wa", true, true)
   // the alert number's lines go under their own tag, [ops-wa-data], so none reads as the owner's [ops-wa]
@@ -293,6 +307,8 @@ const main = async () => {
     },
     owner,
     pin: send.pin,
+    // what each pin did, one line a time, to wa-pins.log beside the pane
+    pinLog: pinLogWriter(pinLogFile(ops), Date.now),
     // the policy lines are read afresh for each message, so the owner's set reaches a running ops-wa; settings that refuse leave the default
     policy: async () => {
       const read = await readPolicy(data)
