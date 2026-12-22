@@ -476,16 +476,20 @@ export const prebuildTests = async (paths: string[], types = false): Promise<num
     types ? {} : importedNames(sources),
     (specifier) => builtFile(specifier, ROOT, conditions),
   )
-  // a test's child process may load code no source names (a path read at run time, an aliased spawn), so test:file also builds every shared package whose dist is missing, whatever its files import; a dist that is present stays as it is
+  // a test's child process may load code no source names (a path read at run time, an aliased spawn), so test:file also builds every shared package whose dist is missing or older than its src (a clone kept across rounds, whose src a push or canary moved), whatever its files import; a current dist stays as it is
   if (!types) {
     const named = new Set(missing.map(packageOf))
+    const stackUp = Boolean(stackIn(ROOT))
     missing.push(
       ...workspaces(ROOT)
         .filter(
           ({ dir, path, pkg }) =>
             pkg.scripts?.build &&
             /^(?:api|packages)\//.test(dir) &&
-            !existsSync(join(path, "dist")) &&
+            (!existsSync(join(path, "dist")) ||
+              (!stackUp &&
+                existsSync(join(path, "src")) &&
+                newestUnder(join(path, "src")) > newestUnder(join(path, "dist")))) &&
             !named.has(packageOf(dir)),
         )
         .map(({ dir }) => `${dir}/dist`)

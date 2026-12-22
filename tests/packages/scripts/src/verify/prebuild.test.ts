@@ -990,6 +990,43 @@ test(
   within(1),
 )
 
+// a clone kept across a reviewer's rounds: a push or canary moved one package's src past its dist, so only that package builds again
+test(
+  "test:file builds again the shared package whose dist is older than its src, and not the one whose dist is current",
+  () => {
+    const { dir, log, run } = clone()
+    try {
+      for (const [path, code] of [
+        ["api/hono/dist", "export {}\n"],
+        ["packages/one/dist", "export const one = 1\n"],
+        ["packages/three/dist", "export {}\n"],
+        ["packages/two/dist", "export {}\n"],
+      ] as const) {
+        mkdirSync(join(dir, path), { recursive: true })
+        writeFileSync(join(dir, path, "index.mjs"), code)
+      }
+      for (const name of ["three", "two"]) {
+        mkdirSync(join(dir, "packages", name, "src"))
+        writeFileSync(join(dir, "packages", name, "src/index.ts"), "export {}\n")
+      }
+      utimesSync(join(dir, "packages/three/dist/index.mjs"), 1000, 1000)
+      utimesSync(join(dir, "packages/two/src/index.ts"), 1000, 1000)
+      writeFileSync(
+        join(dir, "tests/uses-one.test.ts"),
+        'import { one } from "@packages/one"\nexport const o = one\n',
+      )
+      symlinkSync(join(dir, "packages/one"), join(dir, "node_modules/@packages/one"))
+      expect(run(["tests/uses-one.test.ts"]).exitCode).toBe(0)
+      expect(log()).toBe(
+        "run build --filter=@packages/three --output-logs=errors-only NODE_ENV=production SKIP_ENV_VALIDATION=true\n",
+      )
+    } finally {
+      rmSync(dir, { force: true, recursive: true })
+    }
+  },
+  within(2),
+)
+
 test(
   "ask's and thread's command lines build a package whose dist is older than its src before their entry runs, and then build nothing",
   async () => {
