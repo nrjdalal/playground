@@ -385,6 +385,46 @@ const settleWeekAlerts = async (ctx: Context) => {
   if (failed) throw failed
 }
 
+// The hourly usage line goes to the builder when the week rose 10 points since the last one sent, or fell (a new week), its figure kept in tick/usage-sent.json once sent.
+const usageLine = async (ctx: Context, line: string) => {
+  const week = Number(/\bweek (\d+(?:\.\d+)?)%/.exec(line)?.[1])
+  const path = join(ctx.ops, "tick", "usage-sent.json")
+  const last = ((await readJson(path).catch(() => null)) as { week?: number } | null)?.week
+  const quiet = typeof last === "number" && week >= last && week < last + 10
+  if (quiet || !(await ctx.send("builder", `usage: ${line}`, true))) return
+  if (Number.isNaN(week)) return
+  await mkdir(join(ctx.ops, "tick"), { recursive: true })
+  await writeAtomic(path, JSON.stringify({ week }))
+}
+
+const ROOM_LOAD = 8
+const ROOM_STAY_MS = 10 * 60_000
+const ROOM_HOLD_MS = 30 * 60_000
+
+// One line to the builder when load5 has stayed under ROOM_LOAD for 10 minutes, naming the room the spawn gate leaves, held 30 minutes after a send; tick/room.json keeps when the low load began and when the line last went, and the first read at or over the mark starts the count again.
+const roomLine = async (ctx: Context, load5: number) => {
+  const path = join(ctx.ops, "tick", "room.json")
+  const state = ((await readJson(path).catch(() => null)) ?? {}) as {
+    since?: string
+    sent?: string
+  }
+  const now = ctx.now.getTime()
+  const next = { ...state }
+  if (load5 >= ROOM_LOAD) delete next.since
+  else {
+    next.since ??= isoSeconds(ctx.now)
+    const low = now - Date.parse(next.since)
+    const held = next.sent !== undefined && now - Date.parse(next.sent) < ROOM_HOLD_MS
+    if (low >= ROOM_STAY_MS && !held) {
+      const text = `room: load5 ${load5} has stayed under ${ROOM_LOAD} for ${Math.floor(low / 60_000)} minutes, so the spawn gate has room for more lanes: start a ready one`
+      if (await ctx.send("builder", text, true)) next.sent = isoSeconds(ctx.now)
+    }
+  }
+  if (JSON.stringify(next) === JSON.stringify(state)) return
+  await mkdir(join(ctx.ops, "tick"), { recursive: true })
+  await writeAtomic(path, JSON.stringify(next))
+}
+
 // The usage marks, the login flip, the load, the train's slot wait and the near-limit marks, each routed as the old tick routed it.
 const tick = async (ctx: Context) => {
   const marks = lines((await python(ctx, "usage/week-marks.py", false)).out)
@@ -392,7 +432,7 @@ const tick = async (ctx: Context) => {
     if (/ALERT 9[78]\b/.test(line)) await ctx.send("dispatcher", line)
     await ctx.send("builder", line)
   }
-  if (ctx.now.getMinutes() === 3 && marks[0]) await ctx.send("builder", `usage: ${marks[0]}`, true)
+  if (ctx.now.getMinutes() === 3 && marks[0]) await usageLine(ctx, marks[0])
   const flip = (await python(ctx, "usage/login-flip.py")).out.trim()
   if (flip.includes("switch due")) await ctx.send("dispatcher", flip)
   const load5 = await load5Of(ctx).catch((error: Error) => error)
@@ -400,6 +440,7 @@ const tick = async (ctx: Context) => {
   else if (load5 > 15) {
     await ctx.send("builder", `load5 ${load5}: ${(await loadReport(ctx)).join(" ")}`, true)
   }
+  if (typeof load5 === "number") await roomLine(ctx, load5)
   for (const line of lines((await python(ctx, "usage/near-limit.py")).out))
     await ctx.send(line.includes("ALERT") ? "builder" : "dispatcher", line)
   await switchWatch(ctx)
@@ -473,9 +514,10 @@ const switchWatch = async (ctx: Context) => {
   }
 }
 
-// The lead a felled session goes back to, by its kind as ops' sweep reads it: a reviewer or tester of ops' own to ops, a worker, reviewer or tester to the builder, a runner to ops, anyone else to the dispatcher.
-export function leadOf(name: string, worker: unknown, kind?: unknown): string {
+// The lead a felled session goes back to, by its kind as ops' sweep reads it: a worker to the live session its row's reportsTo names, a reviewer or tester of ops' own to ops, a worker, reviewer or tester to the builder, a runner to ops, anyone else to the dispatcher.
+export function leadOf(name: string, worker: unknown, kind?: unknown, reportsTo?: string): string {
   const k = kindOf(name, kind)
+  if (k === "worker" && reportsTo) return reportsTo
   if ((k === "reviewer" || k === "tester") && managerKindOfName(String(worker)) === "ops")
     return "ops"
   if (k === "worker" || k === "reviewer" || k === "tester") return "builder"
@@ -509,7 +551,13 @@ const resumeRelay = async (ctx: Context, line: string): Promise<boolean> => {
 // A session the roster holds finished (roster-statuses.json) or starting is never named as felled, so a status added to that file is held without a second edit.
 const HELD = new Set<string>([...(STATUSES.finished as string[]), "starting"])
 
-type Agent = { kind?: unknown; name?: string; status?: string; worker?: unknown }
+type Agent = {
+  kind?: unknown
+  name?: string
+  reportsTo?: unknown
+  status?: string
+  worker?: unknown
+}
 
 // Each resume line up.py prints, once a line, to the felled session's lead, with the SendMessage line under it.
 const felled = async (ctx: Context, upPy: string, agents: Map<string | undefined, Agent>) => {
@@ -534,9 +582,11 @@ const felled = async (ctx: Context, upPy: string, agents: Map<string | undefined
     }
     if (told.has(line)) continue
     const then = out[i + 1]?.startsWith("  then") ? ` ${out[i + 1]!.trim()}` : ""
+    const boss = typeof agent?.reportsTo === "string" ? agent.reportsTo : ""
+    const reportsTo = STATUSES.live.includes(String(agents.get(boss)?.status)) ? boss : undefined
     if (
       await ctx.send(
-        leadOf(name, agent?.worker, agent?.kind),
+        leadOf(name, agent?.worker, agent?.kind, reportsTo),
         `Felled: ${line.trim()}${then}`,
         true,
       )
@@ -653,7 +703,7 @@ const glmCredits = async (ctx: Context) => {
   )
 }
 
-// Every Claude row of usage.accounts but the stored login, which ops-usage reads, read by account-watch.py into usage-<local part>.json, so spawn.sh judges an --account start on a reading under its hour; each line lands in ops/log/account-watch.log, and a read that fails throws, so the beat reads failed. A login whose read fails twice in a row has a file past that hour, which spawn.sh skips, so ops is told once per run of failures, kept in tick/other-logins.json by login until a read passes.
+// Every Claude row of usage.accounts but the stored login and a row parked until a time ahead, which ops-usage reads, read by account-watch.py into usage-<local part>.json, so spawn.sh judges an --account start on a reading under its hour; each line lands in ops/log/account-watch.log, and a read that fails throws, so the beat reads failed. A login whose read fails twice in a row has a file past that hour, which spawn.sh skips, so ops is told once per run of failures, kept in tick/other-logins.json by login until a read passes.
 export const otherLogins = async (ctx: Context) => {
   const read = await readPolicy(join(ctx.ops, ".."))
   if (read.refusal !== undefined) throw new Error(`the policy does not read: ${read.refusal}`)
@@ -664,6 +714,9 @@ export const otherLogins = async (ctx: Context) => {
   } | null
   const skip = typeof stored?.account === "string" ? stored.account.toLowerCase() : ""
   const emails = accountsOf(accountSettings.get(read.settings, "usage.accounts"), "claude")
+    .filter(
+      (row) => !("parkedUntil" in row && Date.parse(String(row.parkedUntil)) > ctx.now.getTime()),
+    )
     .map(accountKey)
     .filter((email) => email.includes("@") && email.toLowerCase() !== skip)
   const streakPath = join(ctx.ops, "tick", "other-logins.json")
@@ -815,7 +868,7 @@ export const seated = (ctx: Context): Context => {
   }
 }
 
-// A live lead's sweep cursor (sweep/<lead>.json in the data folder) untouched past 45 minutes tells that lead, but Ops while its sweep hold stands (sweepHold), and 30 minutes after that line, with the file still unwritten, the dispatcher, once each per outage; tick/sweep-stale.json keeps each told lead's file time and when the lead heard, dropped once the file is written again.
+// A live lead's sweep cursor (sweep/<lead>.json in the data folder) untouched past 45 minutes tells that lead, but not while that lead's own sweep hold stands (leadHold), and 30 minutes after that line, with the file still unwritten, the dispatcher, once each per outage; tick/sweep-stale.json keeps each told lead's file time and when the lead heard, dropped once the file is written again.
 const SWEEP_STALE_MS = 45 * 60_000
 const SWEEP_ESCALATE_MS = 30 * 60_000
 const staleSweeps = async (ctx: Context) => {
@@ -826,11 +879,10 @@ const staleSweeps = async (ctx: Context) => {
     string,
     { dispatcher?: boolean; leadAt?: string; mtime: number }
   >
-  const held = sweepHold(ctx)
   for (const kind of ["builder", "ops"] as const) {
     const lead = liveSeat(agents, kind)
     if (!lead) continue
-    if (kind === "ops" && held) {
+    if (leadHold(ctx, kind)) {
       delete told[lead]
       continue
     }
@@ -1107,6 +1159,13 @@ const readHoldUntil = (file: string, now: Date): Date | null => {
 // The hold Ops sets when it slows or pauses its sweep on purpose, a usage squeeze or maintenance: ops/sweep-hold-until holds a future ISO time with its zone, and while one stands the watch keeps quiet and clears its state, so it judges unheld time only and a lift never alerts for the held window; a missing, empty, past or unreadable time leaves the watch on.
 const sweepHold = (ctx: Context): boolean =>
   readHoldUntil(join(ctx.ops, "sweep-hold-until"), ctx.now) !== null
+
+// A lead's own hold: ops/sweep-hold-until for Ops, ops/sweep-hold-until-builder for the Builder, each covering its own lead alone.
+const leadHold = (ctx: Context, kind: "builder" | "ops"): boolean =>
+  readHoldUntil(
+    join(ctx.ops, kind === "ops" ? "sweep-hold-until" : "sweep-hold-until-builder"),
+    ctx.now,
+  ) !== null
 
 // Ops itself is down when nothing reads its queue: its alerts-wait waiter holds no running pid and handed it no alert within the grace (waiterLive, the liveness the stuck alerts judge a manager by), since a roster status cannot tell a down pane from a live one, live managers reading starting for their whole run; that absence no other check reports, so the watch tells the dispatcher at once for it alone.
 const opsLive = async (ctx: Context): Promise<boolean> => {

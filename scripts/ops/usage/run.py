@@ -194,10 +194,18 @@ def accounts_reading(held=None):
     return out
 
 
-def failing_seats(flip, now, held=None):
-    """Each seat with no fresh reading, as (its 1-based position in seats(), its account, its last reading's time or None): seen() probes a seat again each cycle once its reading is PROBE_EVERY old and past its limitedUntil, so a stale one is a seat whose probe has failed on every cycle since its reading went PROBE_EVERY old or its limitedUntil passed."""
+def parked_until(row):
+    """The row's parkedUntil as an epoch time, 0 when it holds none or none that reads."""
+    try:
+        return datetime.datetime.fromisoformat(row["parkedUntil"].replace("Z", "+00:00")).timestamp()
+    except (KeyError, AttributeError, ValueError):
+        return 0
+
+
+def failing_seats(flip, now, held=None, parked=()):
+    """Each seat with no fresh reading, left out while it is parked (`parked`, the accounts whose parkedUntil is still ahead), as (its 1-based position in seats(), its account, its last reading's time or None): seen() probes a seat again each cycle once its reading is PROBE_EVERY old and past its limitedUntil, so a stale one is a seat whose probe has failed on every cycle since its reading went PROBE_EVERY old or its limitedUntil passed."""
     entries = flip.get("seen") or {}
-    return [(n, email, (entries.get(email) or {}).get("at")) for n, email in enumerate(seats(flip, held), 1) if not fresh(entries.get(email) or {}, now)]
+    return [(n, email, (entries.get(email) or {}).get("at")) for n, email in enumerate(seats(flip, held), 1) if email.lower() not in parked and not fresh(entries.get(email) or {}, now)]
 
 
 def week_alerts(data, factory):
@@ -290,9 +298,10 @@ while True:
     # The factory's accounts, usage.accounts read each cycle so a change lands with no restart: the Dashboard's Add a Claude account writes them, and marks and alerts count these alone.
     try:
         FACTORY = [a["email"] for a in setting("usage.accounts") if a.get("provider", "claude") == "claude"]
+        PARKED = {a["email"].lower() for a in setting("usage.accounts") if a.get("provider", "claude") == "claude" and parked_until(a) > time.time()}
     except SystemExit as e:
         problems.append(f"usage.accounts: {e}")
-        FACTORY = None  # no list known, so no account counts as removed this cycle
+        FACTORY, PARKED = None, set()  # no list known, so no account counts as removed this cycle
     failed = None
     try:
         stored = stored_login()
@@ -324,7 +333,7 @@ while True:
             accounts = accounts_reading(FACTORY)
             if accounts:
                 data["accounts"] = accounts
-            failing = failing_seats(flip_file() or {}, time.time(), FACTORY)
+            failing = failing_seats(flip_file() or {}, time.time(), FACTORY, PARKED)
         except Exception as e:
             problems.append(f"accounts: {type(e).__name__}: {e}")
         last_read = lambda at: iso(at) if at else "none"

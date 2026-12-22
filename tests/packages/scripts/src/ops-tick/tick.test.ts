@@ -86,7 +86,7 @@ const fake = (ops: string, now: Date, answers: Answers = {}, fails: string[] = [
 
 const beat = (name: string) => BEATS.find((b) => b.name === name)!
 
-const QUIET_LOAD = { "vm.loadavg": "{ 2.10 3.40 4.00 }" }
+const QUIET_LOAD = { "vm.loadavg": "{ 2.10 9.40 4.00 }" }
 
 // ps's lines as the load report reads them: etime, CPU, pid, command
 const PS =
@@ -440,6 +440,43 @@ describe("tick", () => {
     expect(resultOf(jobs)).toBe("ok")
   })
 
+  test("the hourly usage line goes out when the week rose 10 points since the last one or a new week began, and 31, 31 and 32% send one", async () => {
+    const ops = scratch()
+    const told = async (hour: number, week: number) => {
+      const { ctx, sent } = fake(ops, at(hour, 3), {
+        ...QUIET_LOAD,
+        "week-marks.py": `acme@example.com: week ${week}% (resets Tue 14:00Z)`,
+      })
+      await beat("tick").run(ctx)
+      return sent.length
+    }
+    expect([await told(13, 31), await told(14, 31), await told(15, 32)]).toEqual([1, 0, 0])
+    expect(await told(16, 41)).toBe(1)
+    expect(await told(17, 45)).toBe(0)
+    expect(await told(18, 3)).toBe(1)
+  })
+
+  test("a room line goes to the builder once load5 has stayed under 8 for 10 minutes, and a second inside 30 minutes is held", async () => {
+    const ops = scratch()
+    const room = async (hour: number, minute: number, load5: number) => {
+      const { ctx, sent } = fake(ops, at(hour, minute), {
+        "vm.loadavg": `{ 2.00 ${load5}.00 4.00 }`,
+      })
+      await beat("tick").run(ctx)
+      return sent.map((line) => line.text)
+    }
+    expect(await room(13, 18, 3)).toEqual([])
+    expect(await room(13, 33, 3)).toEqual([
+      "room: load5 3 has stayed under 8 for 15 minutes, so the spawn gate has room for more lanes: start a ready one",
+    ])
+    expect(await room(13, 48, 3)).toEqual([])
+    expect(await room(14, 3, 3)).toHaveLength(1)
+    expect(await room(14, 18, 3)).toEqual([])
+    expect(await room(14, 33, 9)).toEqual([])
+    expect(await room(14, 48, 3)).toEqual([])
+    expect(await room(15, 3, 3)).toHaveLength(1)
+  })
+
   test("a quiet run sends nothing and posts no Inbox alert", async () => {
     const { ctx, inputs, sent } = fake(scratch(), at(13, 18), {
       ...QUIET_LOAD,
@@ -599,6 +636,34 @@ describe("sweep", () => {
     const cleared = fake(ops, at(14, 7), { "vm.loadavg": "{ 10.00 20.00 20.00 }" })
     await beat("sweep").run(cleared.ctx)
     expect(existsSync(join(ops, "tick", "load-told"))).toBe(false)
+  })
+
+  test("a worker's felled line goes to the session its row's reportsTo names while that session is live, else to the builder", async () => {
+    const ops = scratch()
+    writeFileSync(
+      join(ops, "..", "roster.json"),
+      JSON.stringify({
+        agents: [
+          { name: OLD.builder, status: "working" },
+          { name: OLD.planner, status: "working" },
+          { name: "worker-p", reportsTo: OLD.planner, status: "working" },
+          { name: "worker-gone", reportsTo: "ghost-lead", status: "working" },
+          { name: "worker-plain", status: "working" },
+          { name: "reviewer-p", reportsTo: OLD.planner, status: "working", worker: "worker-p" },
+        ],
+      }),
+    )
+    const { ctx, sent } = fake(ops, at(13, 7), {
+      ...QUIET_LOAD,
+      "--sessions": [
+        "/m/scripts/spawn.sh resume worker-p /m 1",
+        "/m/scripts/spawn.sh resume worker-gone /m 2",
+        "/m/scripts/spawn.sh resume worker-plain /m 3",
+        "/m/scripts/spawn.sh resume reviewer-p /m 4",
+      ].join("\n"),
+    })
+    await beat("sweep").run(ctx)
+    expect(sent.map((line) => line.to)).toEqual([OLD.planner, "builder", "builder", "builder"])
   })
 
   test("names no felled line for a merged or closed session, both a finished roster status", async () => {
@@ -1190,6 +1255,26 @@ describe("a lead's stale sweep, in the tick", () => {
     const later = fake(ops, new Date(now.getTime() + 30 * 60_000), quiet)
     await beat("tick").run(later.ctx)
     expect(later.sent).toEqual([])
+  })
+
+  test("each lead's hold covers its own lead alone: the Builder's file holds the Builder, and Ops' file leaves a stale Builder sweep alerting", async () => {
+    const ops = scratch()
+    const OPS = { kind: "ops", name: "k3v9q2-ops", status: "working" }
+    rosterAt(ops, [BUILDER, OPS])
+    const now = at(13, 18)
+    const hold = isoAt(new Date(now.getTime() + 3 * 3_600_000))
+    writeFileSync(join(ops, "sweep-hold-until"), hold)
+    const when = sweptAt(ops, BUILDER.name, now, 46)
+    sweptAt(ops, OPS.name, now, 46)
+    const opsHeld = fake(ops, now, quiet)
+    await beat("tick").run(opsHeld.ctx)
+    expect(opsHeld.sent).toEqual([{ text: line(when), to: BUILDER.name }])
+    rmSync(join(ops, "tick", "sweep-stale.json"), { force: true })
+    rmSync(join(ops, "sweep-hold-until"))
+    writeFileSync(join(ops, "sweep-hold-until-builder"), hold)
+    const builderHeld = fake(ops, now, quiet)
+    await beat("tick").run(builderHeld.ctx)
+    expect(builderHeld.sent).toEqual([{ text: line(when), to: OPS.name }])
   })
 
   test("a lead whose file is fresh, or whose row is not live, hears nothing", async () => {
@@ -2877,6 +2962,25 @@ describe("other-logins", () => {
       "other@example.test: week 12% five-hour 3%",
     )
     expect(sent).toEqual([])
+  })
+
+  test("a row parked until a later time is not read, and reads again once the time has passed", async () => {
+    const ops = scratch()
+    storeWith(
+      join(ops, ".."),
+      {},
+      {
+        "usage.accounts": [
+          { email: "other@example.test", parkedUntil: isoAt(at(18, 0)), provider: "claude" },
+        ],
+      },
+    )
+    const parked = fake(ops, at(13, 21), { "account-watch.py": "other@example.test: week 12%" })
+    await beat("other-logins").run(parked.ctx)
+    expect(watched(parked.runs)).toEqual([])
+    const lifted = fake(ops, at(18, 21), { "account-watch.py": "other@example.test: week 12%" })
+    await beat("other-logins").run(lifted.ctx)
+    expect(watched(lifted.runs)).toEqual(["other@example.test"])
   })
 
   test("a failed read throws, and the second in a row tells ops once, until a read passes", async () => {
