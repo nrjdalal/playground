@@ -12,16 +12,21 @@ import {
 import { tmpdir } from "node:os"
 import { basename, join } from "node:path"
 
+import { verdictOf } from "../../../../../packages/config/src/verdicts"
 import { MARKER } from "../../../../../packages/safe-delete/src"
 import {
   accountKept,
+  afterRoom,
+  alphaClick,
   BOX_LOAD_MULT,
   boxContainer,
   boxContainers,
+  boxExit,
   boxPath,
   Browser,
   capacityRefusals,
   clean,
+  clickInViewScript,
   databaseCheck,
   dockerRefusal,
   dropBox,
@@ -33,7 +38,9 @@ import {
   installCheck,
   installSpawn,
   installEnv,
+  judgeStep,
   leftForYou,
+  LOAD_EXIT,
   makeBox,
   ownDatabaseVerdict,
   plantLogin,
@@ -54,6 +61,7 @@ import {
   usageWords,
   verdictLine,
   verdictPost,
+  waitForRoom,
   zshStartup,
 } from "../../../../../packages/scripts/src/new-user-gate/cli"
 import { GATE_LOCK, withGateLock } from "../../../../../packages/scripts/src/new-user-gate/lock"
@@ -749,6 +757,173 @@ describe("the gate's room readings", () => {
   ])("%s and /proc gives neither: both are null", (_, answer) => {
     process.env.PLAYGROUND_PROC = procDir({}, ["loadavg", "stat"])
     expect(roomReadings(answer)).toEqual({ cores: null, load: null })
+  })
+})
+
+// A run that went ahead over the line after its wait read the host's load as a code FAIL, and held a ship twice (#3528).
+// Runs that started between the two lines passed, so a run waits at the lower and is refused at the higher alone.
+describe("a run whose machine stays over the load line", () => {
+  const SHA = "a11fb8850c8304a91ab714b2ff46ad89fe7411a7"
+  // each read takes the next load, the last one standing; waitForRoom's first read is for the cores alone
+  const loads = (...left: number[]) => {
+    return () => ({ cores: 10, load: left.length > 1 ? left.shift()! : left[0]! })
+  }
+  const ended = async (room: () => Promise<string | null>, box = async () => 0) => {
+    const said: string[] = []
+    const posted: string[] = []
+    let boxes = 0
+    const log = spyOn(console, "log").mockImplementation((line) => void said.push(line))
+    const err = spyOn(console, "error").mockImplementation((line) => void said.push(line))
+    try {
+      const start = async () => {
+        boxes++
+        return box()
+      }
+      const code = await afterRoom(SHA, room, start, (line) => void posted.push(line))
+      return { boxes, code, posted, said }
+    } finally {
+      log.mockRestore()
+      err.mockRestore()
+    }
+  }
+
+  test("over the refuse line past its wait, it ends INCONCLUSIVE on an exit code of its own, naming the load and that line, and makes no box", async () => {
+    const { boxes, code, posted, said } = await ended(() => waitForRoom(loads(99), 0))
+    expect(boxes).toBe(0)
+    expect(code).toBe(LOAD_EXIT)
+    expect([0, 1, 2]).not.toContain(LOAD_EXIT)
+    expect(said.at(-1)).toBe(`New-user gate at ${SHA}: INCONCLUSIVE`)
+    expect(posted).toHaveLength(1)
+    expect(posted[0]).toMatch(
+      /^## NewUserGate · INCONCLUSIVE at a11fb88 · load 99\.00 is still over the refuse line 12\.5 after 0s, so no box ran; run it again once the load falls$/,
+    )
+    expect(verdictOf(posted[0]!)).toMatchObject({ gate: "new-user", pass: false })
+  })
+
+  test.each([
+    ["under the wait line at once", loads(0)],
+    ["back under the wait line within its wait", loads(99, 99, 0)],
+  ])("%s, it runs its box and returns the box's own exit", async (_, read) => {
+    const { boxes, code, posted } = await ended(() => waitForRoom(read, 5_000))
+    expect({ boxes, code, posted }).toEqual({ boxes: 1, code: 0, posted: [] })
+  })
+
+  test("under the wait line, it starts with no wait and says nothing of the load", async () => {
+    expect((await ended(() => waitForRoom(loads(7.4), 5_000))).said).toEqual([])
+  })
+
+  test.each([7.5, 10, 12.5])(
+    "between the two lines past its wait, at a load of %p, it runs its box and prints the load and both lines",
+    async (load) => {
+      const { boxes, code, posted, said } = await ended(() => waitForRoom(loads(load), 0))
+      expect({ boxes, code, posted }).toEqual({ boxes: 1, code: 0, posted: [] })
+      expect(said.at(-1)).toBe(
+        `gate: waited 0s; load ${load.toFixed(2)} is at or over the wait line 7.5 and not over the refuse line 12.5, so the box runs; read a step that fails with that load in mind`,
+      )
+    },
+  )
+
+  // once the box is made, only a refusal by spawn.sh's capacity gate reads INCONCLUSIVE, and either word exits 1, never LOAD_EXIT
+  test.each([
+    ["a step spawn.sh's capacity gate refused a start in", true, "INCONCLUSIVE"],
+    ["any other failed step", false, "FAIL"],
+  ])("a load that rises once the box is made: %s exits 1", async (_, refused, word) => {
+    const dir = mkdtempSync(join(tmpdir(), "gate-late-load-"))
+    const capacity = { log: join(dir, "capacity.jsonl"), since: "2026-10-31T01:31:00Z" }
+    const refusal = {
+      at: "2026-10-31T01:31:05Z",
+      detail: "26.90",
+      gate: "load",
+      verdict: "refused",
+    }
+    if (refused) writeFileSync(capacity.log, `${JSON.stringify(refusal)}\n`)
+    const steps: Step[] = []
+    const { code } = await ended(
+      () => waitForRoom(loads(0, 0, 99), 0),
+      async () => {
+        for (let i = 0; i < STEP_COUNT; i++)
+          await judgeStep(steps, "step", async () => ({ detail: "", ok: i !== 3 }), capacity)
+        return boxExit(steps, false)
+      },
+    )
+    rmSync(dir, { force: true, recursive: true })
+    expect(code).toBe(1)
+    expect(resultLine(SHA, steps)).toBe(`New-user gate at ${SHA}: ${word}`)
+  })
+
+  test("a box whose every step passed exits 0, and 1 when its verdict did not post", () => {
+    const passed: Step[] = [{ detail: "", name: "step", ok: true }]
+    expect(boxExit(passed, false)).toBe(0)
+    expect(boxExit(passed, true)).toBe(1)
+  })
+
+  test("a load that does not read stops the run, since it is never 0", async () => {
+    await expect(waitForRoom(() => ({ cores: 10, load: null }), 0)).rejects.toThrow("vm.loadavg")
+  })
+})
+
+// Step 4's find took the first Alpha on the page and refused it when it sat outside the viewport (#3528).
+describe("step 4's click on Alpha", () => {
+  // a made-up page 100 tall: each control sits at its top until a scroll brings it to 0, which one off the page's side (stuck) never answers
+  const page = (controls: { stuck?: boolean; text: string; top: number }[]) => {
+    const clicked: string[] = []
+    const els = controls.map(({ stuck, text, top }) => ({
+      box: { height: 20, width: 20, x: 0, y: top },
+      click() {
+        clicked.push(`${text} at ${this.box.y}`)
+      },
+      contains(other: unknown) {
+        return other === this
+      },
+      getBoundingClientRect() {
+        return this.box
+      },
+      scrollIntoView() {
+        if (!stuck) this.box.y = 0
+      },
+      textContent: text,
+    }))
+    const document = {
+      elementFromPoint: (_: number, y: number) =>
+        y < 0 || y > 100 ? null : (els.find((el) => y >= el.box.y && y <= el.box.y + 20) ?? null),
+      querySelectorAll: () => els,
+    }
+    const landed = new Function("document", `return ${clickInViewScript("Alpha")}`)(document)
+    return { clicked, landed }
+  }
+
+  test("one that starts below the viewport is scrolled in, then clicked", () => {
+    expect(page([{ text: "Alpha", top: 900 }])).toEqual({ clicked: ["Alpha at 0"], landed: true })
+  })
+
+  test("a match no scroll brings into view is passed over for the next one", () => {
+    const got = page([
+      { stuck: true, text: "Alpha in a closed drawer", top: -400 },
+      { text: "Alpha", top: 900 },
+    ])
+    expect(got).toEqual({ clicked: ["Alpha at 0"], landed: true })
+  })
+
+  test("none in view, or none by that name, clicks nothing", () => {
+    expect(page([{ stuck: true, text: "Alpha", top: 900 }])).toEqual({ clicked: [], landed: false })
+    expect(page([{ text: "Bravo", top: 0 }])).toEqual({ clicked: [], landed: false })
+  })
+
+  test("a page whose every match stays out of reach reads FAIL, never INCONCLUSIVE, since a new user cannot click it either", async () => {
+    const got = await alphaClick(() => page([{ stuck: true, text: "Alpha", top: 900 }]).landed, 0)
+    expect(got.ok).toBe(false)
+    expect(report([{ name: "Alpha routes one small task", ...got }])).toStartWith(
+      "FAIL 1. Alpha routes one small task: no Alpha link a click would reach",
+    )
+    expect((await alphaClick(() => page([{ text: "Alpha", top: 900 }]).landed, 0)).ok).toBe(true)
+  })
+
+  test("step 4 clicks through it, never agent-browser's own find", async () => {
+    const source = await Bun.file(
+      join(import.meta.dir, "../../../../../packages/scripts/src/new-user-gate/cli.ts"),
+    ).text()
+    expect(source).toContain('browser.clickInView("Alpha")')
+    expect(source).not.toContain('"find", "text"')
   })
 })
 
