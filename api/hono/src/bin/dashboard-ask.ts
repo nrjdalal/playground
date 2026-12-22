@@ -4,8 +4,8 @@ import { existsSync } from "node:fs"
 import { homedir } from "node:os"
 import { join } from "node:path"
 
-import { ASK_CODE_COLUMNS } from "@packages/config/inbox"
-import { createDatabase } from "@packages/db"
+import { ASK_CODE_COLUMNS, type ProgressState } from "@packages/config/inbox"
+import { createDatabase, type Database } from "@packages/db"
 import { env } from "@packages/env/db"
 import { factorySettings, readPolicyOrDefaults, ruleSettings } from "@packages/settings"
 
@@ -15,6 +15,7 @@ import {
   isAskExampleKind,
   progressCardRefusal,
   progressRefusal,
+  progressRow,
   shapeHints,
   uiRefusal,
 } from "@/lib/dashboard/ask-shape"
@@ -203,6 +204,13 @@ const flagsOf = (args: string[], allowed: string[]): Record<string, string> | nu
   return flags
 }
 
+// --drop takes no value, so it reads apart from row's paired flags, as open's --awake does
+const rowArgs = command === "row" ? rest.filter((arg) => arg !== "--drop") : rest
+const dropping = command === "row" && rest.includes("--drop")
+
+// `row` names the row it changes by its one word, every other arg a --flag pair; -1 when no word is given.
+const rowWord = command === "row" ? rowArgs.findIndex((arg) => !arg.startsWith("--")) : -1
+
 const flags =
   command === "ack"
     ? flagsOf(rest, ["label", "link", "no-link"])
@@ -217,7 +225,14 @@ const flags =
                 key === undefined ? [] : [key, ...rest],
                 command === "new" ? ["thread"] : ["minutes", "since"],
               )
-            : {}
+            : command === "row"
+              ? flagsOf(
+                  rowArgs.filter((_, at) => at !== rowWord),
+                  ["eta", "pct", "state", "words"],
+                )
+              : {}
+// The row `row` changes: its one word, empty when none is given.
+const rowName = command === "row" && rowWord !== -1 ? (rowArgs[rowWord] as string) : ""
 const valid =
   (command === "get" && key && (rest.length === 0 || acking)) ||
   ((command === "ack" || command === "settle") && key && flags !== null) ||
@@ -226,6 +241,7 @@ const valid =
   (command === "open" && flags !== null && flags.from !== "") ||
   (command === "new" && flags !== null && flags.thread !== "" && !process.stdin.isTTY) ||
   (command === "edit" && key && rest.length === 0 && !process.stdin.isTTY) ||
+  (command === "row" && key && flags !== null && rowName !== "") ||
   ((command === "pin" || command === "unpin") && key && rest.length === 0) ||
   (command === "start" && key && rest.length === 0) ||
   (command === "whatsapp" && key && rest.length === 0)
@@ -255,19 +271,13 @@ try {
 }
 const db = createDatabase(env.POSTGRES_URL)
 
-if (command === "new" || command === "edit") {
-  const timer = setTimeout(
-    () => fail("no JSON arrived on stdin; redirect a file or pipe one in"),
-    STDIN_TIMEOUT_MS,
-  )
-  const text = await Bun.stdin.text()
-  clearTimeout(timer)
-  let input: unknown
-  try {
-    input = JSON.parse(text)
-  } catch {
-    fail("stdin is not JSON")
-  }
+// The checks new, edit and row run on an item's JSON before it lands, so no command copies another: a now-time ahead of the clock and {now} filled with the time it posts at, a ship decision's PRs linked, a delete's targets by full path, a progress and a ui block that read, the dispatcher's one in-flight card on new alone, a public draft's words, and the shape hints.
+const cardChecks = async (
+  db: Database,
+  posted: unknown,
+  command: "edit" | "new" | "row",
+): Promise<unknown> => {
+  let input = posted
   // a "now" in an item is the clock's: a measured or now time ahead of it is refused, and {now} is filled with the time it posts at, in the owner's zone (clock.md)
   const policy = readPolicyOrDefaults(dataDir())
   const zone = ruleSettings.get(
@@ -330,17 +340,57 @@ if (command === "new" || command === "edit") {
             : `ask: a code or ASCII line runs ${hint.longest} characters, past the ${ASK_CODE_COLUMNS} columns the owner chose for an Inbox drawing; break or shorten it, or make it a compact table (.agents/dashboard/asks.md, The ask's shape)`,
     )
   }
+  return input
+}
+
+if (command === "new" || command === "edit" || command === "row") {
+  let input: unknown
+  if (command === "row") {
+    // a row reads the card it changes, so it takes its words from its flags and needs no stdin, and works from a terminal and a script alike
+    const card = await getItem(db, key as string)
+    if (!card) fail(`no inbox item ${key}`)
+    const preview = card.preview as { text?: unknown }
+    if (flags?.pct !== undefined && !/^\d+$/.test(flags.pct.trim()))
+      fail(`--pct takes a whole number from 0 to 100, not "${flags.pct}"`)
+    const changed = progressRow(typeof preview.text === "string" ? preview.text : "", {
+      drop: dropping,
+      eta: flags?.eta,
+      name: rowName,
+      pct: flags?.pct === undefined ? undefined : Number(flags.pct.trim()),
+      state: flags?.state as ProgressState | undefined,
+      words: flags?.words,
+    })
+    if (!changed.ok) fail(changed.refusal)
+    // the card's own from and kind stay, as edit takes them from its JSON, and its files pass as they are: each is already a copy in the attachments folder, holding its id, and keepAttachments would read it as a path
+    input = {
+      from: card.from,
+      kind: card.kind,
+      preview: { ...preview, text: changed.text },
+      title: card.title,
+    }
+  } else {
+    const timer = setTimeout(
+      () => fail("no JSON arrived on stdin; redirect a file or pipe one in"),
+      STDIN_TIMEOUT_MS,
+    )
+    const text = await Bun.stdin.text()
+    clearTimeout(timer)
+    try {
+      input = JSON.parse(text)
+    } catch {
+      fail("stdin is not JSON")
+    }
+  }
+  input = await cardChecks(db, input, command)
   // the files an ask names are copied in first, so the item keeps their ids, never a path on this Mac
-  const kept = await keepAttachments(input)
+  const kept = command === "row" ? { input, ok: true as const } : await keepAttachments(input)
   if (!kept.ok) fail(kept.message)
   const result =
-    command === "edit"
-      ? await editItem(db, key as string, kept.ok ? kept.input : input, undefined, dataDir())
-      : await postOrEdit(db, kept.ok ? kept.input : input, flags?.thread, undefined, dataDir())
+    command === "new"
+      ? await postOrEdit(db, kept.ok ? kept.input : input, flags?.thread, undefined, dataDir())
+      : await editItem(db, key as string, kept.ok ? kept.input : input, undefined, dataDir())
   if (!result.ok)
-    fail(
-      command === "edit" && result.code === "NOT_FOUND" ? `no inbox item ${key}` : result.message,
-    )
+    fail(command !== "new" && result.code === "NOT_FOUND" ? `no inbox item ${key}` : result.message)
   else {
     // the id alone on stdout, as a poster's `id=$(bun run ask new < f)` takes it; the tag the owner sees beside it on stderr
     if (command === "new") console.log(result.item.id)
@@ -350,7 +400,7 @@ if (command === "new" || command === "edit") {
         ? `ask: unchanged ${tag}: your update with this title already says this`
         : "edited" in result && result.edited
           ? `ask: edited ${tag}, your update with this title, in place of a second card`
-          : `ask: ${command === "edit" ? "edited" : "posted"} ${tag}`,
+          : `ask: ${command === "new" ? "posted" : "edited"} ${tag}`,
     )
     if ("reopened" in result && result.reopened)
       console.error(
