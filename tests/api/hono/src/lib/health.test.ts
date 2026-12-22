@@ -14,7 +14,7 @@ const dockerUp = (): boolean =>
 const { createDatabase } = await import("../../../../../packages/db/dist/index.mjs")
 const { DB_TIMEOUT_MS, healthData, probeDb } =
   await import("../../../../../api/hono/src/lib/health")
-const { tunnelProtected } = await import("../../../../../api/hono/src/lib/db-health")
+const { healthBody, tunnelProtected } = await import("../../../../../api/hono/src/lib/db-health")
 
 // createDatabase's declared return type drops $client, so the close goes through one cast here.
 const closeOf = (client: ReturnType<typeof createDatabase>) =>
@@ -130,6 +130,10 @@ describe("the tunnel word", () => {
   test("the body carries it as a boolean beside every key it had", async () => {
     const data = await healthData(createDatabase(CLOSED))
     expect(typeof data.tunnel).toBe("boolean")
+    const machine = { dashboard: "fixture", dispatcherSlots: 1, vibe: null } as const
+    const on = await healthBody(machine, createDatabase(CLOSED), 1_500, true)
+    const off = await healthBody(machine, createDatabase(CLOSED), 1_500, false)
+    expect([on.tunnel, off.tunnel]).toEqual([true, false])
     expect(Object.keys(data).sort()).toEqual([
       "dashboard",
       "db",

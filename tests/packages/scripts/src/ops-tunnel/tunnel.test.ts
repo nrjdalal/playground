@@ -12,9 +12,11 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 
 import {
+  apiHostOf,
   guardedWhy,
   keep,
   linkOf,
+  protectionsWhy,
   sshArgs,
   type Tunnel,
   tunnelOf,
@@ -401,11 +403,54 @@ describe("the forward stands only while the far Dashboard's tunnel protections a
       ["an error status", () => new Response("{}", { status: 500 }), false],
     ]
     for (const [name, body, ok] of cases) {
-      const server = Bun.serve({ fetch: body, hostname: "127.0.0.1", port: 0 })
+      const server = Bun.serve({
+        fetch: (req) =>
+          req.headers.get("host")?.startsWith("dashboard.api.playground.localhost:")
+            ? body()
+            : new Response("no route", { status: 404 }),
+        hostname: "127.0.0.1",
+        port: 0,
+      })
       const why = await guardedWhy(server.port!, "spark-a", "dashboard.playground.localhost", false)
       server.stop(true)
       expect([name, why === null]).toEqual([name, ok])
     }
     expect(await guardedWhy(9, "spark-a", "dashboard.playground.localhost", false)).not.toBeNull()
   })
+
+  test("the API host is the one the stack serves, beside the web host", () => {
+    expect(apiHostOf("dashboard.playground.localhost")).toBe("dashboard.api.playground.localhost")
+    expect(apiHostOf("playground.localhost")).toBe("api.playground.localhost")
+  })
+
+  test("each refusal names its own cause", () => {
+    expect(protectionsWhy(200, '{"data":{"tunnel":true}}')).toBeNull()
+    expect(protectionsWhy(200, '{"data":{"tunnel":false}}')).toContain("is not set there")
+    expect(protectionsWhy(200, '{"data":{"db":"ok"}}')).toContain("too old")
+    expect(protectionsWhy(404, "{}")).toContain("status 404")
+    expect(protectionsWhy(200, "nope")).toContain("not JSON")
+  })
+
+  test("a slow drip is cut at the one deadline", async () => {
+    const server = Bun.serve({
+      fetch: () =>
+        new Response(
+          new ReadableStream({
+            async start(controller) {
+              for (let i = 0; i < 100; i++) {
+                controller.enqueue(new TextEncoder().encode(" "))
+                await Bun.sleep(200)
+              }
+            },
+          }),
+        ),
+      hostname: "127.0.0.1",
+      port: 0,
+    })
+    const started = Date.now()
+    const why = await guardedWhy(server.port!, "spark-a", "dashboard.playground.localhost", false)
+    server.stop(true)
+    expect(why).toContain("too slow")
+    expect(Date.now() - started).toBeLessThan(15_000)
+  }, 20_000)
 })

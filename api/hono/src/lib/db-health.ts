@@ -62,6 +62,7 @@ export const healthBody = async (
   machine: HealthMachine | Promise<HealthMachine>,
   database: Database = db,
   withinMs: number = DB_TIMEOUT_MS,
+  tunnel: boolean = tunnelProtected(env.PLAYGROUND_TUNNEL_HOST),
 ): Promise<
   { db: DbCheck["state"]; dbError?: string } & HealthMachine & {
       environment: (typeof env)["NODE_ENV"]
@@ -81,7 +82,7 @@ export const healthBody = async (
     dispatcherSlots,
     environment: env.NODE_ENV,
     message: checked.state === "ok" ? "ok" : "degraded",
-    tunnel: tunnelProtected(env.PLAYGROUND_TUNNEL_HOST),
+    tunnel,
     version: getBuildVersion(),
     vibe,
   }

@@ -7,6 +7,7 @@ import { connect } from "node:tls"
 import { FALLBACK_PORT, listening, prefixOf } from "../../../../api/hono/src/lib/dev/proxy"
 import { beat } from "../ops-tick/tick"
 import { liveBranch } from "../playground/probe"
+import { deriveUrls } from "../portless"
 
 // ops-tunnel: holds an ssh tunnel from this Mac's loopback to another machine's loopback Dashboard, on the same port at both ends, so the link is that machine's own web origin, which its trusted origins and the URLs its web build holds already name. It runs on the Mac alone, and nothing of it runs on the far machine.
 export const JOB = "ops-tunnel"
@@ -156,7 +157,25 @@ export const servedWhy = async (
     : `this Mac does not trust the certificate the Dashboard on ${host} serves yet: its portless CA is not trusted here`
 }
 
-// Why the forward may not stand, or null: the far Dashboard's health answer, read through the forward on its API host, must say its tunnel protections are on, so an answer that says off, lacks the word or never comes refuses. The check runs without trust, since only the one boolean is read.
+// Pure: the far Dashboard's API host as portless names it beside the web host, `dashboard.api.playground.localhost` for `dashboard.playground.localhost`.
+export const apiHostOf = (webHost: string): string =>
+  new URL(deriveUrls(`https://${webHost}`).api).hostname
+
+// Pure: why a health answer does not let the forward stand, or null when it says the tunnel protections are on; only `tunnel: true` passes.
+export const protectionsWhy = (status: number, text: string): string | null => {
+  if (status !== 200) return `its health answer was status ${status}`
+  let tunnel: unknown
+  try {
+    tunnel = JSON.parse(text).data?.tunnel
+  } catch {
+    return "its health answer was not JSON"
+  }
+  if (tunnel === true) return null
+  if (tunnel === false) return "PLAYGROUND_TUNNEL_HOST is not set there"
+  return "its build is too old to say whether its tunnel protections are on"
+}
+
+// Why the forward may not stand, or null: the far Dashboard's health answer, read through the forward on its API host within one deadline, must say its tunnel protections are on, so an answer that says off, lacks the word or never comes refuses. The check runs without trust, since only the one boolean is read.
 export const guardedWhy = (
   port: number,
   host: string,
@@ -164,37 +183,34 @@ export const guardedWhy = (
   tls = true,
 ): Promise<string | null> =>
   new Promise((done) => {
-    const refuse = (why: string) => done(`${why} on ${host}, so the forward is ended`)
+    const refuse = (why: string) =>
+      done(`the Dashboard on ${host} is not shown protected: ${why}, so the forward is ended`)
+    const apiHost = apiHostOf(webHost)
     const req = (tls ? request : plain)(
       {
-        headers: { host: `api.${webHost}:${port}` },
+        headers: { host: `${apiHost}:${port}` },
         host: "127.0.0.1",
         path: "/api/health",
         port,
-        timeout: 10_000,
-        ...(tls ? { rejectUnauthorized: false, servername: `api.${webHost}` } : {}),
+        ...(tls ? { rejectUnauthorized: false, servername: apiHost } : {}),
       },
       (res) => {
         const chunks: Buffer[] = []
         res.on("data", (chunk: Buffer) => chunks.push(chunk))
-        res.on("error", () => refuse("the health answer broke off"))
+        res.on("error", () => refuse("its health answer broke off"))
         res.on("end", () => {
-          let on = false
-          try {
-            on =
-              res.statusCode === 200 &&
-              JSON.parse(Buffer.concat(chunks).toString()).data?.tunnel === true
-          } catch {}
-          if (on) done(null)
-          else
-            refuse(
-              "the Dashboard does not say its tunnel protections are on: PLAYGROUND_TUNNEL_HOST is not set there",
-            )
+          const why = protectionsWhy(res.statusCode ?? 0, Buffer.concat(chunks).toString())
+          if (why) refuse(why)
+          else done(null)
         })
       },
     )
-    req.on("timeout", () => (req.destroy(), refuse("the health answer is too slow")))
-    req.on("error", () => refuse("the health answer cannot be read"))
+    const deadline = setTimeout(
+      () => (req.destroy(), refuse("its health answer is too slow")),
+      10_000,
+    )
+    req.on("close", () => clearTimeout(deadline))
+    req.on("error", () => refuse("its health answer cannot be read"))
     req.end()
   })
 
