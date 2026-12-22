@@ -2581,8 +2581,11 @@ function cliWrite(words: Word[], tuning: Tuning): string | undefined {
     options[0] === "--from-owner-msg" &&
     !!ownerId &&
     positional.length === 2
-  // --propose as the call's one option, beside the key and value alone: ops-wa asks the owner and writes on his yes, and a CLI from before the flag stops at it needing a value (ADR 0041)
-  const proposal = options.length === 1 && options[0] === "--propose" && positional.length === 2
+  // --propose as the call's one option, beside a set's key and value or a reset's key alone: ops-wa asks the owner and writes on his yes, and a CLI from before the flag stops at it needing a value, or for a reset at its missing --reason (ADR 0041, ADR 0049)
+  const proposal =
+    options.length === 1 &&
+    options[0] === "--propose" &&
+    positional.length === (verb === "set" ? 2 : 1)
   if (command === "settings") {
     if (verb === "import-jobs")
       return dry
@@ -2593,7 +2596,7 @@ function cliWrite(words: Word[], tuning: Tuning): string | undefined {
     if (unread || key === undefined) return `playground settings ${verb} with a word it cannot read`
     // the CLI only asks ops-wa, which proves the owner's own WhatsApp message and writes it itself (ADR 0035)
     if (verb === "set" && ownerMsg) return
-    if (verb === "set" && proposal) return
+    if (proposal) return
     const job = key.startsWith(JOB_PREFIX)
     if (!GUARD_KEYS.has(key) && !job) return
     const value = positional[1]

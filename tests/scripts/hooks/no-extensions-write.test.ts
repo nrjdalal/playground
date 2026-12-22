@@ -2795,7 +2795,54 @@ describe("a playground CLI call that changes what a guard reads is refused, nami
       "playground settings set wa.replyPolicy x extra --propose",
     ],
     ["settings set proposed with no value", "playground settings set wa.replyPolicy --propose"],
-    ["settings reset proposed", "playground settings reset wa.replyPolicy --propose"],
+    [
+      "settings reset proposed with a reason, which writes",
+      "playground settings reset wa.replyPolicy --propose --reason x",
+    ],
+    [
+      "settings reset proposed with a scope",
+      "playground settings reset wa.replyPolicy --propose --scope acme",
+    ],
+    [
+      "settings reset proposed with a by",
+      "playground settings reset wa.replyPolicy --propose --by owner",
+    ],
+    [
+      "settings reset proposed with the owner's message flag",
+      "playground settings reset wa.replyPolicy --propose --from-owner-msg own1",
+    ],
+    [
+      "settings reset proposed with a dry run",
+      "playground settings reset wa.replyPolicy --propose --dry-run",
+    ],
+    [
+      "settings reset proposed twice over",
+      "playground settings reset wa.replyPolicy --propose --propose",
+    ],
+    [
+      "settings reset proposed with a second word",
+      "playground settings reset wa.replyPolicy x --propose",
+    ],
+    [
+      "settings reset proposed with a word the hook cannot read",
+      'playground settings reset wa.replyPolicy --propose "$MORE"',
+    ],
+    [
+      "settings reset of a key the hook cannot read, proposed",
+      'playground settings reset "$KEY" --propose',
+    ],
+    [
+      "settings reset with the propose flag in a quoted word",
+      `playground settings reset wa.replyPolicy "--propose --reason x"`,
+    ],
+    [
+      "settings reset with the propose flag as the reason",
+      "playground settings reset wa.replyPolicy --reason --propose",
+    ],
+    [
+      "settings reset chained after a proposed one",
+      "playground settings reset wa.replyPolicy --propose && playground settings reset wa.owner --reason x",
+    ],
     [
       "settings set with the propose flag in a quoted word",
       `playground settings set wa.replyPolicy x "--propose --reason x"`,
@@ -2993,6 +3040,14 @@ describe("a playground CLI call that no guard reads runs", () => {
     [
       "settings set of a guard key proposed to the owner, the flag before the value",
       "playground settings set wa.guestPolicy --propose 'status only'",
+    ],
+    [
+      "settings reset of a guard key proposed to the owner, which only asks ops-wa",
+      "playground settings reset wa.replyPolicy --propose",
+    ],
+    [
+      "settings reset of a job proposed to the owner, the flag before the key",
+      "playground settings reset --propose jobs.opsFlow",
     ],
     ["settings import-jobs --dry-run", "playground settings import-jobs /tmp/jobs.json --dry-run"],
     ["owner-run of ext init here, which only asks ops-wa", "playground owner-run ext-init"],
