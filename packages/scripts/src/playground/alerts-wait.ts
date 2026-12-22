@@ -46,7 +46,7 @@ const readCursor = async (
   return { at: {}, whole: false }
 }
 
-// The line is recorded in alerts-wait/<name>.handed, ahead of the cursor, so the relay leaves it out; entries the relay's cursor has passed are dropped, since the relay no longer reads them.
+// The line is recorded in alerts-wait/<name>.handed, after the cursor, so a watch that dies before it records leaves the line to the relay, which leaves it out once recorded; entries the relay's cursor has passed are dropped, since the relay no longer reads them.
 async function recordHanded(
   outbox: string,
   name: string,
@@ -107,12 +107,12 @@ export async function alertsWait(
           skipped++
           continue
         }
-        await recordHanded(outbox, name, file, lineKey(offset, entry.at ?? ""))
         at[file] = offset
         await Bun.write(cursorPath, JSON.stringify(at))
+        await recordHanded(outbox, name, file, lineKey(offset, entry.at ?? ""))
         await unlink(waiterPidPath(outbox, name)).catch(() => {})
         const note = skipped
-          ? `(skipped ${skipped} older alert${skipped === 1 ? "" : "s"}, queued over ${WAITER_GRACE_MS / 60_000} minutes before this wait began; the relay sent each) `
+          ? `(skipped ${skipped} older alert${skipped === 1 ? "" : "s"}, queued over ${WAITER_GRACE_MS / 60_000} minutes before this wait began; the relay sends each) `
           : ""
         return tagged(file, `${note}${entry.at ?? ""} ${said(entry)}`)
       }

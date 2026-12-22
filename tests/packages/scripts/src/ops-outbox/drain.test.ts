@@ -375,9 +375,21 @@ describe("a line reaches its session once, by its watch or else by the relay (PG
     await drain(dir)
     queue([to("builder", "one")])
     expect(await texts(dir)).toEqual(["[ops-dashboard] one"])
-    expect(await within(alertsWait("builder", dir, 5, BEGAN))).toBe("still waiting")
+    const waiting = alertsWait("builder", dir, 5, BEGAN)
+    expect(await within(waiting)).toBe("still waiting")
     queue([to("builder", "two")])
-    expect(await within(alertsWait("builder", dir, 5, BEGAN))).toBe(`[ops-dashboard] ${at} two`)
+    expect(await within(waiting)).toBe(`[ops-dashboard] ${at} two`)
+  })
+
+  test("a line the relay sent stays passed over once a later drain has sent another", async () => {
+    const { dir, queue } = started()
+    await drain(dir)
+    const now = new Date()
+    queue([to("builder", "one", now.toISOString())])
+    expect(await texts(dir)).toEqual(["[ops-dashboard] one"])
+    queue([to("x-worker", "two", now.toISOString())])
+    expect(await texts(dir)).toEqual(["[ops-dashboard] two"])
+    expect(await within(alertsWait("builder", dir, 5, now))).toBe("still waiting")
   })
 
   test("five lines queued at once, the watch and the drain taking turns: each arrives once, none is lost", async () => {
