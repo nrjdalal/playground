@@ -17,10 +17,10 @@ const VISIBLE = ["css", "ico", "png", "svg", "tsx", "woff2"]
 
 // Pure: the diff's files the owner can see change: one under web/next that draws the page, or a docs page canary does not have; a changed docs page's text is outside it.
 export const visibleFiles = ({ added = [], files }: Pick<PrFacts, "added" | "files">): string[] =>
-  files.filter((path) =>
-    path.startsWith(DOCS)
-      ? added.includes(path)
-      : path.startsWith("web/next/") && VISIBLE.some((end) => path.endsWith(`.${end}`)),
+  files.filter(
+    (path) =>
+      (path.startsWith("web/next/") && VISIBLE.some((end) => path.endsWith(`.${end}`))) ||
+      (path.startsWith(DOCS) && path.endsWith(".mdx") && added.includes(path)),
   )
 
 const NO_CHANGE = "no visible change"
@@ -98,7 +98,7 @@ export function previewGate(facts: PrFacts, tester: Verdict | undefined): Gate |
     refusals.push(`the visible files at ${line.sha.slice(0, 7)} could not be read: ${same}`)
   else if (!same)
     refusals.push(
-      `the visible files changed since the card's shots at ${line.sha.slice(0, 7)}: take new shots and post a new card`,
+      `the visible files changed since the card's shots at ${line.sha.slice(0, 7)}, or canary changed a line beside them: take new shots and post a new card`,
     )
   return refusals.length > 0
     ? gate(refusals.join("; "))
@@ -126,8 +126,8 @@ async function patchIdAt(git: Run, canary: string, sha: string): Promise<string>
       "--no-textconv",
       ...rest,
     ])
-  const drawn = await diff(base, sha, "--", ...TREE, `:(top,exclude)${DOCS}`)
-  const pages = await diff("--diff-filter=A", base, sha, "--", `:(top)${DOCS}`)
+  const drawn = await diff(base, sha, "--", ...TREE)
+  const pages = await diff("--diff-filter=A", base, sha, "--", `:(top,glob)${DOCS}**/*.mdx`)
   const proc = Bun.spawn(["git", "patch-id", "--verbatim"], {
     stderr: "pipe",
     stdin: new Blob([drawn + pages]),

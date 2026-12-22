@@ -143,6 +143,11 @@ describe("the preview gate holds a visible web change for the owner's yes", () =
       { answer: { choice: "approve", option: 0, words: undefined } },
       "does not record what the owner approved, so an edit since would not show",
     ],
+    [
+      "approved on WhatsApp with no record of the version it showed",
+      { answer: { choice: "approve", option: 0, via: "whatsapp", words: undefined } },
+      "post a new card and have it approved in the Inbox",
+    ],
     ["posted by another session", { from: "builder" }, "is from builder, not dispatcher"],
   ] as [string, Partial<InboxItem>, string][])("a card %s refuses", (_, patch, why) => {
     expect(onCard(card(patch))).toMatchObject({ detail: expect.stringContaining(why), ok: false })
@@ -280,6 +285,7 @@ describe("what counts as visible", () => {
       "web/next/src/app/globals.css",
       "web/next/public/logo.svg",
       "web/next/public/fonts/inter.woff2",
+      "web/next/content/docs/shot.png",
       page,
     ]
     expect(visibleFiles({ added: [page], files })).toEqual(files)

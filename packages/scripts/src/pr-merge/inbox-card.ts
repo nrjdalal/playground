@@ -11,6 +11,7 @@ export type InboxItem = {
     choice?: string
     option?: number
     options?: number[]
+    via?: string
     words?: string
     [key: string]: unknown
   }
@@ -31,7 +32,7 @@ export type InboxItem = {
 // An Inbox id as playground ask get takes it, a uuid or #iN, so a body's line passes no flag to it.
 export const INBOX_ID = /^(#i\d+|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/
 
-// Pure: why a card does not give the owner's yes to one row: the dispatcher's decision, the owner's Approve (only the owner's own answer sets approved, .agents/dashboard/asks.md), unchanged since, on the row takes accepts. unnamed: what the card's words leave out, already in at's words; use: what the caller takes it for; unproven: takes a yes with no answer.words too, from a Dashboard older than that key, which cannot show whether the card changed since.
+// Pure: why a card does not give the owner's yes to one row: the dispatcher's decision, the owner's Approve (only the owner's own answer sets approved, .agents/dashboard/asks.md), unchanged since, on the row takes accepts. unnamed: what the card's words leave out, already in at's words; use: what the caller takes it for; unproven: takes a yes with no answer.words too, from a Dashboard older than that key, which cannot show whether the card changed since, but never one given on WhatsApp.
 export function cardRefusals(
   at: string,
   item: InboxItem | string | null,
@@ -61,8 +62,12 @@ export function cardRefusals(
   refusals.push(...unnamed(item))
   if (item.status !== "approved") return refusals
   const { approve, options, questions, type } = item.preview ?? {}
-  const { choice, option, words } = item.answer ?? {}
-  if (words === undefined && !unproven)
+  const { choice, option, via, words } = item.answer ?? {}
+  if (words === undefined && via === "whatsapp")
+    refusals.push(
+      `${at} was approved on WhatsApp, which does not say which version it showed: post a new card and have it approved in the Inbox`,
+    )
+  else if (words === undefined && !unproven)
     refusals.push(
       `${at} does not record what the owner approved, so an edit since would not show: update the Dashboard it was answered on and post the card again`,
     )

@@ -418,6 +418,7 @@
   Delivery is `pending`, then `delivered` (`via: "session"` with `to`, the session that took it), `queued` (Claude Code holds it, above) or `failed` with the adapter's code; when it fails, or to collect the answer without waiting, the poster polls `playground ask get <id> --ack` until `status` is not `open`, and `--ack` records `{at, status: "delivered", via: "cli"}` (`readAnswer`),
   the first delivery recorded standing.
   A decision's Approve keeps `answer.words`, the fingerprint of the title and preview it was given to (`approvedWords` in `api/hono/src/lib/dashboard/approved-words.ts`), so a gate reading the owner's yes sees any later `ask edit` (`cardRefusals` in `packages/scripts/src/pr-merge/inbox-card.ts`).
+  One given on WhatsApp keeps it only where the card's `updatedAt` still equals its `createdAt`, since WhatsApp does not say which version it showed.
   A go (Approve, Edit, Send, Draft) closes only once carried out, with where it landed, whatever its kind of link: `playground ask ack <id> --link <https url>` (the Slack message, the pull request, issue or comment,
   the Linear ticket or comment) or `--no-link "<why>"` for a go with no page (a budget, an accept, a clone, an apps change, a grant, a guard setting, an own account change, a root step) or a Draft Slack refused (`draft_already_exists`), which `ack` refuses to go without, and one way alone: `--no-link` fits a go with no link recorded, and `--link` one not closed with no link;
   a deny, a clear, a discard or a provided secret closes when read, by `get --ack` or a bare `ack`.

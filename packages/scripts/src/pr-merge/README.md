@@ -40,7 +40,7 @@ pr:merge refuses a PR the repo's owner did not open unless `--outside-author <lo
 - `tester`: on a diff with a file under `web/next/`, the newest `## TesterBot · <PASS|FAIL> at <sha7>` on the head reads PASS, since a UI change lands only once its tester has driven it (`testerGate` in `gates.ts`; a UI PR once merged on ready while its tester's drive was still open).
   No verdict at the head refuses, naming the line it waits for and the next move, spawn or resume the PR's tester; a FAIL, or a PASS at an older head, refuses too, and a diff with no `web/next/` file meets no `tester` gate.
 - `preview`: on a diff with a visible file, the PR merges only on the owner's yes to its shots, or on a tester's word that nothing looks different (`previewGate` in `preview.ts`), since a visible change once merged with the owner never asked.
-  A visible file (`visibleFiles`) is one under `web/next/` ending in `.tsx`, `.css`, `.svg`, `.png`, `.ico` or `.woff2`, or a file under `web/next/content/docs/` that `canary` does not have, a renamed one included; a changed docs page is not one.
+  A visible file (`visibleFiles`) is one under `web/next/` ending in `.tsx`, `.css`, `.svg`, `.png`, `.ico` or `.woff2`, or a page (`.mdx`) under `web/next/content/docs/` that `canary` does not have, a renamed one included; a changed docs page is not one.
   A diff with none meets no `preview` gate; a `.ts` change that moves something on the page is the reviewer's to catch, who asks for a card.
   The body holds one of two lines, on a line of its own, `<sha>` the full sha: `UI preview at <sha>: Inbox <id>`, whose card is [The preview card](#the-preview-card)'s, or `UI preview at <sha>: no visible change`.
   The second passes when it names the head and the newest tester's verdict there reads `## TesterBot · PASS at <sha7> · no visible change`; the line alone, or beside a plain PASS, refuses, and a new head needs a new line and a new PASS.
@@ -81,17 +81,18 @@ The dispatcher posts the card, one for a PR or one for a batch: the PR's worker 
 - Each go row reads `Merge #<n> as shown`, a batch's `Merge #<n>, #<n> as shown`; a batch may offer a second row for part of it.
 
 A PR passes when the owner approved a row that names its number, and the text holds its link beside the sha its body's line names.
-A yes given on WhatsApp lands on the card as the same pick (`via: "whatsapp"`, ADR 0024) and is read alike.
+A yes given on WhatsApp lands on the card as the same pick (`via: "whatsapp"`, ADR 0024), and counts only on a card unchanged since its post, since WhatsApp does not say which version it showed.
 The gate refuses:
 
 - a card that is open, denied, dismissed or closed by a session's `settle`;
 - one approved by Edit, whose words name no row, and one a session other than the dispatcher posted;
 - one that no longer matches the fingerprint its Approve kept (`answer.words`, `approvedWords` in `api/hono/src/lib/dashboard/approved-words.ts`), its title, text, rows and files alike, so leave an approved card unedited until its PRs merge;
 - one whose answer kept no fingerprint, given on a Dashboard older than that key, since an edit there would not show: update the Dashboard and post the card again (`ship:merge`'s waiver takes one, `unproven`, since the ship that updates the Dashboard may need it);
+- one given on WhatsApp that kept no fingerprint, its card edited, planned or put off since its post, in the waiver too: post a new card and have it approved in the Inbox;
 - an Inbox that does not answer, or does not hold the card.
 
 The yes covers what the card showed: `git patch-id --verbatim` of the visible files' change from `canary` reads the same at the card's sha and at the head (`sameAt`), so an edit of spaces alone needs a new yes and lines a merge moved do not.
-So a merge of `canary` or a test fix needs no second yes, while a changed visible file refuses and asks for new shots and a new card.
+So a merge of `canary` or a test fix needs no second yes, while a changed visible file refuses and asks for new shots and a new card, as does a merge whose `canary` changed a line within 3 of the PR's own.
 `playground ask` reads the Inbox of the machine it runs on, so a visible PR merges from the machine whose Dashboard holds its card, and any other refuses it.
 
 ## Holds and rulings
@@ -121,7 +122,7 @@ An outside author's PR goes to the Builder, who gives its go only after a read-o
 
 - `pr`: the PR is open, into `main`;
 - `gate`: the body holds the new-user gate's PASS line for the head on a line of its own, and no FAIL or INCONCLUSIVE line for it; the gate prints that line last (`resultLine` in `new-user-gate/cli.ts`, its words from `gateLine` in `ship-lines.ts`), PASS only for a run whose every step passed, and INCONCLUSIVE for a run that reached every step with none reading FAIL and one or more reading INCONCLUSIVE, since a step that never ran is no pass.
-  In the PASS line's place the body may hold its waiver, `New-user gate at <sha>: waived by Inbox <id>` (`waiverLine`, the id a uuid or `#iN`), which `ship:merge` reads through `playground ask get`, the live Dashboard's Inbox, and passes only for a decision from the dispatcher (its `sessions.names` name) reading `approved`, which only the owner's own answer sets (the agent sign-in's is refused off a fixture, `refuseAgentOffFixture`), approved by Approve on a single-question decision, and whose title or text names the next version (`waiverRefusals`).
+  In the PASS line's place the body may hold its waiver, `New-user gate at <sha>: waived by Inbox <id>` (`waiverLine`, the id a uuid or `#iN`), which `ship:merge` reads through `playground ask get`, the live Dashboard's Inbox, and passes only for a decision from the dispatcher (its `sessions.names` name) reading `approved`, which only the owner's own answer sets (the agent sign-in's is refused off a fixture, `refuseAgentOffFixture`), approved by Approve on a single-question decision, not edited since that Approve kept its fingerprint, and whose title or text names the next version (`waiverRefusals`).
   The row that Approve picked, read by `rowOfAnswer` (`@packages/config/inbox`), must read `Ship everything now, skip the new-user check this once` word for word once trimmed (`WAIVER_LABEL` in `ship-lines.ts`), so the dispatcher offers that label verbatim as a waiver decision's row, since a pattern over the words let a negation through; a decision with no row its poster wrote (the default `Approve`, or a typed preview) refuses. A FAIL or INCONCLUSIVE line refuses beside a waiver too;
 - `rehearsal`: the body holds the invitee rehearsal's line for the head (`rehearsalLine`), `PASS in <box>` or `not needed`, and a PASS's box is one `ship:rehearsal new` made: its name starts `ops-r`, it holds safe-delete's marker and it sits directly in a temp folder `tempFolders()` reads (`rehearsalBoxRefusal` in `packages/scripts/src/ship/rehearsal.ts`), so a box made with `mkdir`, which no clear or nightly-clean removes, refuses, naming each part that fails;
 - `ci`: `Audit, Lint, and Build` and `test` (`REQUIRED_CHECKS`) are each green at the head by their newest run (`ciGate`), so a suite still running or red refuses;

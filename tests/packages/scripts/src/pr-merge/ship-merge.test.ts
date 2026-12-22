@@ -257,6 +257,9 @@ describe("shipRefusals takes a new-user gate waived by an approved Inbox decisio
     const answer = { choice: "approve", option: 0, words: approvedWords({ preview, title }) }
     expect(waiver({ answer })).toEqual([])
     expect(waiver({ answer: { choice: "approve", option: 0 } })).toEqual([])
+    expect(waiver({ answer: { choice: "approve", option: 0, via: "whatsapp" } })).toEqual([
+      expect.stringContaining("post a new card and have it approved in the Inbox"),
+    ])
     const edited = { ...preview, text: `${preview.text} And more.` }
     expect(waiver({ answer, preview: edited })).toEqual([
       expect.stringContaining("was edited after the owner's yes: post a new card"),
