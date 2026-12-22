@@ -1811,6 +1811,9 @@ export function sender(
       out: (body: string, kind: Kind, source?: string, extra: Extra = {}) =>
         queued(() => anySend(body, kind, source, extra)),
       mark: (id: string) => queued(() => markNow(id)),
+      // the result line of a step's run, which can end minutes after its yes, so it never reads as the dispatcher's answer to a message that came meanwhile (ADR 0048)
+      result: (line: string) =>
+        queued(() => sendNow(line, "reply", undefined, {}, false)).then((out) => out.ids),
       pin: (id: string, off = false) => queued(() => pinNow(id, off)),
       poll: (name: string, values: string[], selectableCount?: 0 | 1) =>
         queued(() => pollNow(name, values, selectableCount)),

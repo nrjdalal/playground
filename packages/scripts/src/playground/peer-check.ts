@@ -28,8 +28,8 @@ const SECURITY = "security"
 // the peer's own home, which its shell expands inside the quotes (a ~ after = stays unexpanded in zsh and dash)
 const REVIEWER_GH = '"$HOME"/.playground/gh-reviewer'
 
-// Each need as its remote words and its fix.
-const needs = ({ claudeEmails, keychainService, reviewers }: PeerNeeds) => {
+// Each need of the named peer as its remote words and its fix.
+const needs = (peer: string, { claudeEmails, keychainService, reviewers }: PeerNeeds) => {
   const list: { fix: string; name: string; words: string[][] }[] = claudeEmails.map((email) => ({
     fix: `playground accounts add on that machine, which keeps ${email}'s token under ${keychainService}`,
     name: `claude token ${email}`,
@@ -53,7 +53,7 @@ const needs = ({ claudeEmails, keychainService, reviewers }: PeerNeeds) => {
       ],
     },
     {
-      fix: "playground ext init on that machine",
+      fix: `playground owner-run ext-init --on ${peer}`,
       name: "login extension",
       words: [["test", "-s", `${EXTENSIONS_ROOT}/login`]],
     },
@@ -87,7 +87,7 @@ export const peerChecks = async (
             },
           ]
         return Promise.all(
-          needs(wanted).map(async ({ fix, name: need, words }): Promise<Check> => {
+          needs(name, wanted).map(async ({ fix, name: need, words }): Promise<Check> => {
             for (const word of words) {
               const read = await run(ssh(key, target, ["env", LAUNCH_PATH, ...word]), READ_MS)
               if (read.code !== 0)
