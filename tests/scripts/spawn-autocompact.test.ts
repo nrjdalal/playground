@@ -1,6 +1,6 @@
 import { describe, expect, setDefaultTimeout, test } from "bun:test"
 
-import { launchAfterRm, placing, root, spawn } from "./spawn-fake"
+import { execLine, launchAfterRm, placing, root, spawn } from "./spawn-fake"
 
 // Every case runs spawn.sh, which starts fake processes and waits on them; one took 19.9s on the loaded runner box, so each gets twice that.
 setDefaultTimeout(40_000)
@@ -20,6 +20,14 @@ describe("--autocompact sets one session's compact window", () => {
     const plain = await spawn([...args], [])
     expect(plain.code, plain.err).toBe(0)
     expect(launchAfterRm(plain)).not.toContain("--autocompact")
+  })
+
+  test("a worker's resume record leaves it out, so a restore can read the record", async () => {
+    const r = await spawn([...worker, "--autocompact", "200k"], [])
+    expect(r.code, r.err).toBe(0)
+    const record = execLine(r, "worker-brave-otter")
+    expect(record).toContain("exec spawn.sh resume worker-brave-otter ")
+    expect(record).not.toContain("--autocompact")
   })
 
   test("a worker's resume takes it", async () => {
