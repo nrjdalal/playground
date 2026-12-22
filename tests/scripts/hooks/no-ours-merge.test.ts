@@ -564,7 +564,15 @@ describe("the export-everything mode's word inside a name is no mode", () => {
       "setopt nonoallexport; ((LEFTHOOK=0)); git -C /w push",
     ],
     ["an options key set off", 'options[all_export]=off; echo "$x"; git commit -m x'],
+    [
+      "an options key by the negated name set on",
+      "options[no_all_export]=on; ((LEFTHOOK=0)); git commit -m x",
+    ],
     ["an options list with the mode off", 'options+=(all_export off); echo "$x"; git commit -m x'],
+    [
+      "the mode's name in a command after an options list",
+      "options+=(beep on); echo all_export; ((LEFTHOOK=0)); git commit -m x",
+    ],
     ["an everyday cluster ending in o", 'set -euo pipefail; echo "$x"; git commit -m x'],
     [
       "a commit whose message says options ahead of the mode's name",

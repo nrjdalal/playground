@@ -15,6 +15,10 @@ export const groups: Group[] = [
         "set -oALLEXPORT; ((LEFTHOOK=0)); git commit -m x",
       ],
       [
+        "zsh's set with the name attached to -o in capitals, ahead of a redirect",
+        "set -oALLEXPORT>x; ((LEFTHOOK=0)); git commit -m x",
+      ],
+      [
         "zsh's set with the name attached to -o with underscores",
         "set -oall_export; ((LEFTHOOK=0)); git commit -m x",
       ],
