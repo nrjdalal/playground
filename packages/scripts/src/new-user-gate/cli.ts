@@ -646,6 +646,15 @@ const waitFor = async (ok: () => boolean, ms: number) => {
   return ok()
 }
 
+// Step 4's click on Alpha, tried until it lands: a page whose every match stays out of a click's reach fails the step, since a new user meets it too.
+export const alphaClick = async (
+  click: () => boolean,
+  waitMs = 30_000,
+): Promise<Pick<Step, "detail" | "ok">> => {
+  const ok = await waitFor(click, waitMs)
+  return { detail: ok ? "" : `no Alpha link a click would reach in ${waitMs / 1000}s`, ok }
+}
+
 // A failed step whose time saw spawn.sh's capacity gate refuse a start in the box (capacity, its log) is inconclusive, and names the refusal.
 const step = async (
   steps: Step[],
@@ -952,12 +961,8 @@ const runBox = async (full: string, parent: string, pr: string | null, keep: boo
     await check(
       "Alpha routes one small task: a manager starts and a worker opens a PR",
       async () => {
-        if (!(await waitFor(() => browser.clickInView("Alpha"), 30_000)))
-          return {
-            detail: "no Alpha link a click would reach in 30s",
-            ok: false,
-            shot: browser.shot("4-route"),
-          }
+        const clicked = await alphaClick(() => browser.clickInView("Alpha"))
+        if (!clicked.ok) return { ...clicked, shot: browser.shot("4-route") }
         // Alpha's chat opens once it runs; until then its pane names the step it waits on, the first numbered one, or offers Start Alpha once every step is done
         const waitsOn = () => {
           const text = browser.text()

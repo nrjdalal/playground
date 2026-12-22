@@ -17,6 +17,7 @@ import { MARKER } from "../../../../../packages/safe-delete/src"
 import {
   accountKept,
   afterRoom,
+  alphaClick,
   BOX_LOAD_MULT,
   boxContainer,
   boxContainers,
@@ -854,6 +855,15 @@ describe("step 4's click on Alpha", () => {
   test("none in view, or none by that name, clicks nothing", () => {
     expect(page([{ stuck: true, text: "Alpha", top: 900 }])).toEqual({ clicked: [], landed: false })
     expect(page([{ text: "Bravo", top: 0 }])).toEqual({ clicked: [], landed: false })
+  })
+
+  test("a page whose every match stays out of reach reads FAIL, never INCONCLUSIVE, since a new user cannot click it either", async () => {
+    const got = await alphaClick(() => page([{ stuck: true, text: "Alpha", top: 900 }]).landed, 0)
+    expect(got.ok).toBe(false)
+    expect(report([{ name: "Alpha routes one small task", ...got }])).toStartWith(
+      "FAIL 1. Alpha routes one small task: no Alpha link a click would reach",
+    )
+    expect((await alphaClick(() => page([{ text: "Alpha", top: 900 }]).landed, 0)).ok).toBe(true)
   })
 
   test("step 4 clicks through it, never agent-browser's own find", async () => {
