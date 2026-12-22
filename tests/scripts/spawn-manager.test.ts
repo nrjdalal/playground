@@ -102,7 +102,7 @@ describe("a manager starts in a workspace of its own, in the leads worktree", ()
     ])
     const command = launchAfterRm(r)
     expect(command).toContain(
-      `CLAUDE_CODE_OAUTH_TOKEN="$tk" env PLAYGROUND_ROLE=dispatcher claude -n ${OLD.dispatcher}-2 --model claude-opus-5-5 `,
+      `CLAUDE_CODE_OAUTH_TOKEN="$tk" env PLAYGROUND_ROLE=dispatcher claude -n ${OLD.dispatcher}-2 --model claude-opus-5-6 `,
     )
     expect(command).not.toContain("api.z.ai")
     expect(pinOf(r, `${OLD.dispatcher}-2`)).toBe("claude-code claude")
@@ -509,7 +509,7 @@ describe("a manager starts in a workspace of its own, in the leads worktree", ()
     ])
     const command = launchAfterRm(r)
     expect(command).toStartWith(
-      "(env PLAYGROUND_ROLE=lead claude -n optimizer --model claude-opus-5-5 --effort high ",
+      "(env PLAYGROUND_ROLE=lead claude -n optimizer --model claude-opus-5-6 --effort high ",
     )
     expect(command).toContain(
       `You are optimizer, a lead in the Playground factory; you report to dispatcher.`,
@@ -543,7 +543,7 @@ describe("a manager starts in a workspace of its own, in the leads worktree", ()
       "--no-focus",
     ])
     expect(launchAfterRm(r)).toStartWith(
-      `(env PLAYGROUND_ROLE=lead claude --resume ${RAN_ID} -n optimizer --model claude-opus-5-5 `,
+      `(env PLAYGROUND_ROLE=lead claude --resume ${RAN_ID} -n optimizer --model claude-opus-5-6 `,
     )
     expect(r.roster).toContain("kind=optimizer")
   })

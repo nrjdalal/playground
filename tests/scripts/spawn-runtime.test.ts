@@ -71,7 +71,7 @@ describe("--effort sets the session's effort, high by default (#180)", () => {
     })
     expect(r.out).toBe("restored worker-e\n")
     expect(launchOf(r)).toContain(
-      `--resume ${sid} -n worker-e --model claude-opus-5-5 --effort xhigh `,
+      `--resume ${sid} -n worker-e --model claude-opus-5-6 --effort xhigh `,
     )
     expect(execLine(r, "worker-e")).toBe(
       `exec spawn.sh resume worker-e ${root} ${sid} --effort xhigh`,

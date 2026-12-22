@@ -123,7 +123,7 @@ A session already running stays where it is until its next restart.
 
 ## Launch, model and effort
 
-spawn.sh starts each as `env PLAYGROUND_ROLE=<role> claude -n <name> --model claude-opus-5-5 --effort high --settings $HOME/.playground/factory-settings-400k.json --dangerously-skip-permissions` (a probe's file is `factory-settings-sandbox-400k.json`, a `--sandbox` start's its own `factory-settings-sandbox-closed-400k-<name>.json`, a dispatcher's or a lead's `factory-settings-manager-400k.json`):
+spawn.sh starts each as `env PLAYGROUND_ROLE=<role> claude -n <name> --model claude-opus-5-6 --effort high --settings $HOME/.playground/factory-settings-400k.json --dangerously-skip-permissions` (a probe's file is `factory-settings-sandbox-400k.json`, a `--sandbox` start's its own `factory-settings-sandbox-closed-400k-<name>.json`, a dispatcher's or a lead's `factory-settings-manager-400k.json`):
 a worker takes its model and effort from its brief's one `Class:` line (`opus`, which is `models.default`, at high, `sonnet` or `haiku` at medium, `local` as `--backend local`, an effort after the class overriding its own), `--model`, `--effort` and `--backend` winning over it, and a worker start whose brief has no such line is refused;
 every other session starts at high effort, and another effort comes with spawn.sh's `--effort` at a start or a resume, by whoever playbook's chain names ([SKILL.md](SKILL.md#chain)) and brief-rush's model rule;
 every other session runs on `models.default` (Opus) unless it starts with `--model` naming another of `models.claude` (Fable, Sonnet or Haiku by default; spawn.sh refuses any other id, `--model` beside `--backend glm` or `--backend local`, and any but `models.checker` (Opus) for a reviewer or tester, whose verdict gates a merge, and no backend pin records a model,
@@ -344,6 +344,7 @@ Both take a probe's own start, `spawn.sh probe <name> <reports-to> <brief>`, any
   Remote Control forms no link for a start on a token (`CLAUDE_CODE_OAUTH_TOKEN`), measured on 16 Nov 2026: its session record's `bridgeSessionId` stays null, while a start on this machine's claude.ai sign-in forms one within 7 s.
   So spawn.sh warns, and starts it anyway, when the flag meets an `--account` start, or an `--ssh` one whose machine holds no `~/.claude/.credentials.json`, which the sandbox read checks by its presence alone.
 - `--ssh <user@host> --key <file>` runs the probe's claude on that machine, each flag needing the other.
+  An exclusive `cpu:<machine>` lease on that machine in the lease table refuses either start, naming its holder, until and machine (PG-4075).
   Before any gate or pane, spawn.sh refuses a host that is not a plain `user@host` (so none reads as an ssh option) and a key that is not an absolute path to a readable file.
   The pane opens here, on this machine's herdr, and its launch runs two ssh calls, each `ssh -i <key> -o IdentitiesOnly=yes -o BatchMode=yes`, so a key that fails or an unknown host key stops it rather than prompting:
   the first pipes a tar of the launch's settings file, skill plugin and brief into a new folder there, the probe's temp folder (on Linux this machine's own one's name, else a new name under `/tmp`), which `mkdir -m 700` refuses to reuse;

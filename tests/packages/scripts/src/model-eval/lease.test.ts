@@ -17,10 +17,11 @@ const deps = (fail: string | null, calls: string[][]) => ({
   },
 })
 
-test("an eval takes its box's gpu and the server's model, and gives both back", async () => {
+test("an eval takes its box's cpu and gpu and the server's model, and gives all back", async () => {
   const calls: string[][] = []
   expect(await takeAll(deps(null, calls), resourcesOf("peer", "8000"))).toBeNull()
   expect(calls.map((argv) => argv[argv.indexOf("take") + 1])).toEqual([
+    "cpu:peer",
     "gpu:peer",
     "model:peer:8000",
   ])
