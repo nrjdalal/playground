@@ -11,6 +11,7 @@ import {
 import { homedir, tmpdir } from "node:os"
 import { join } from "node:path"
 
+import { approvedWords } from "../../../../../api/hono/src/lib/dashboard/approved-words"
 import type { LockStore } from "../../../../../packages/redis/src/index"
 import { checkChangesOf, codeGate } from "../../../../../packages/scripts/src/pr-merge/gates"
 import { FREEZE_LAPSE_MS } from "../../../../../packages/scripts/src/pr-merge/held"
@@ -23,6 +24,7 @@ import {
   realLockRoot,
   prMerge,
   runGh,
+  runGit,
   shipNowLine,
   takeLock,
   unfoundTokens,
@@ -235,6 +237,113 @@ describe("prMerge", () => {
     expect(outcome.gates.find((gate) => gate.name === "threads")).toMatchObject({ ok: false })
     expect(readies(calls)).toEqual([])
     expect(merges(calls)).toEqual([])
+  })
+
+  // a visible web change once merged with nobody asked (PG-3949); the card is read through playground ask, never a PR comment
+  test("a visible web change merges only once the Inbox card its body names is approved", async () => {
+    const id = "5f0c2a7e-3b1d-4c8e-9a6f-2d4b8e1c7a90"
+    const page = "web/next/src/page.tsx"
+    const checkout = mkdtempSync(join(scratch, "preview-"))
+    const work = async (...args: string[]) => {
+      const { code, stderr, stdout } = await runGit(["-C", checkout, ...args])
+      if (code !== 0) throw new Error(stderr)
+      return stdout.trim()
+    }
+    const save = async (text: string) => {
+      mkdirSync(join(checkout, "web/next/src"), { recursive: true })
+      writeFileSync(join(checkout, page), text)
+      await work("add", "-A")
+      await work(
+        "-c",
+        "user.name=t",
+        "-c",
+        "user.email=t@example.com",
+        "commit",
+        "-q",
+        "--no-verify",
+        "-m",
+        "x",
+      )
+      return work("rev-parse", "HEAD")
+    }
+    await work("init", "-q", "-b", "canary")
+    const base = await save("old\n")
+    const shot = await save("new\n")
+    const real = local()
+    // the reads sameAt makes run on the scratch repo, whose shot stands in for the head
+    const git: Run = (args) => {
+      const at = args.map((arg) => (arg === HEAD ? shot : arg === CANARY ? base : arg))
+      return ["cat-file", "merge-base"].includes(args[0] ?? "") || args.includes("--binary")
+        ? runGit(["-C", checkout, ...at])
+        : real.git(args)
+    }
+    const answer = (status: string): Run => {
+      const shown = {
+        preview: {
+          options: [{ label: "Merge #112 as shown" }],
+          text: `https://github.com/${REPO}/pull/112 at ${HEAD}`,
+          type: "ask",
+        },
+        title: "Merge it?",
+      }
+      const item = {
+        ...shown,
+        answer: { choice: "approve", option: 0, words: approvedWords(shown) },
+        from: "dispatcher",
+        id,
+        kind: "decision",
+        status,
+      }
+      return async (args) =>
+        args.join(" ") === `ask get ${id}`
+          ? ok(JSON.stringify(item))
+          : { code: 1, stderr: "unexpected", stdout: "" }
+    }
+    const merged = async (status: string) => {
+      const { calls, run } = stub({
+        comments: [
+          REVIEWED,
+          comment("## TesterBot · PASS at 69a6a4c · both shots", "2026-10-06T19:01:00Z"),
+        ].join("\n"),
+        files: [page],
+        viewBody: `${SKILL_BODY}\nUI preview at ${HEAD}: Inbox ${id}\n`,
+      })
+      const outcome = await prMerge(112, { repo: REPO }, run, {
+        ...real,
+        ask: answer(status),
+        git,
+        lockRoot: mkdtempSync(join(scratch, "lock-")),
+      })
+      return { failed: outcome.gates.filter((gate) => !gate.ok), merges: merges(calls).length }
+    }
+    expect(await merged("open")).toEqual({
+      failed: [
+        {
+          detail: `Inbox ${id} reads open, not approved by the owner`,
+          name: "preview",
+          ok: false,
+        },
+      ],
+      merges: 0,
+    })
+    expect(await merged("approved")).toEqual({ failed: [], merges: 1 })
+  })
+
+  test("a new docs page, renamed or added, waits for the owner's yes, and a changed one does not", async () => {
+    const page = "web/next/content/docs/new.mdx"
+    const comments = [
+      REVIEWED,
+      comment("## TesterBot · PASS at 69a6a4c · the page", "2026-10-06T19:01:00Z"),
+    ].join("\n")
+    const previewOn = async (row: string) => {
+      const viewBody = SKILL_BODY.replace("**After:** one.", `**After:** one. \`${page}\``)
+      const { run } = stub({ comments, files: [row], viewBody })
+      const { gates } = await prMerge(112, { repo: REPO }, run, local())
+      return gates.find((gate) => gate.name === "preview")?.ok
+    }
+    expect(await previewOn(`${page}\t\t0\tadded`)).toBe(false)
+    expect(await previewOn(`${page}\tweb/next/content/docs/old.mdx\t0\trenamed`)).toBe(false)
+    expect(await previewOn(`${page}\t\t1\tmodified`)).toBe(undefined)
   })
 
   test("merges a PR that passed every gate, at exactly its head, and returns the merge SHA", async () => {

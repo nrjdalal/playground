@@ -311,10 +311,12 @@ Done when your plan names the hook script, whether it is on `origin/main`, and t
 
 ## The push scans' live read
 
-- Each push scan leaves out only what the remote the push goes to holds now: `heldBy` in `packages/safe-delete/src/live-refs.ts` reads that remote's branches with `git ls-remote` (5 s in a guard, 30 s in pre-push), since a remote-tracking ref is only the remote's last fetch and can name a branch the remote deleted.
+- Each push scan leaves out only what the remote the push goes to holds now: `readHeld` in `packages/safe-delete/src/live-refs.ts` reads that remote's branches with `git ls-remote` (5 s in a guard, 30 s in pre-push), since a remote-tracking ref is only the remote's last fetch and can name a branch the remote deleted.
   The scans are commit-trailer's pre-push step, no-glm-heavy-path's and no-playground-leak's `git push`, and `gh pr create`'s commits, which no-public-leak reads through no-playground-leak's engine.
   The remote is the one the push names, a configured name or a URL, else git's push remote for the branch (`branch.<b>.pushRemote`, `remote.pushDefault`, `branch.<b>.remote`, `origin`), so a commit only another remote holds is read too.
   A remote it cannot read leaves every local commit in the scan.
+  `readHeld` tells that failed read from a remote that holds no branch, and the refusal then says the guard could not read the remote's branches, so it cannot tell which commits the push adds, and to run the same push again first.
+  no-glm-heavy-path's refusal names no fenced path then, and the other scans say it only when the hit is in a commit's message, since a rerun clears no title, body or ref name.
   Every read in one hook call shares one 6 s budget (`withLiveBudget`, held in `AsyncLocalStorage` as `withDeadline` holds its deadline, so a long-lived process never shares it), and each remote is read once a call, so a chain of scans on a hung remote ends inside the guards' 13 s deadline; once the budget is spent, a scan reads every local commit.
   A live branch whose tip this repo lacks stands in by its own remote-tracking ref until a fetch, so a first push after `canary` moves reads only its own commits; the residual is a commit that branch dropped in a force-push this repo has not fetched, which stays out.
   The guards import the file by its relative source path, since `@packages/safe-delete`'s index imports `@packages/config` by its package name and a guard imports no workspace package (`role.ts`); `unpushed` there reads through the same `liveHeads`.
@@ -1737,6 +1739,13 @@ Done when your plan names the hook script, whether it is on `origin/main`, and t
   It saves usage and guards nothing, so it reads the plain call alone and fails open on one it cannot read.
   Its tests are `bun run test:file tests/scripts/hooks/no-sleep-poll.test.ts`.
 
+## no-snapshot-cron
+
+- A session loads its skills from one snapshot, `<data>/orgs/<set>/<16 hex>/`, which never changes, so a job that outlives the turn runs a skill's scripts through `$(playground ext which <skill>)`, the folder that follows each ship.
+  `scripts/hooks/no-snapshot-cron.ts` refuses, for every session, a `CronCreate` or `ScheduleWakeup` (the two calls a `/loop` makes) whose `prompt` names a snapshot path, and its reason gives that path rewritten as `$(playground ext which <skill>)/<rest>`.
+  Arriving: the script lands first, and its registration in both settings files and its bundle follow in the next ship, by [Registered in both settings files](#registered-in-both-settings-files).
+  Its tests are `bun run test:file tests/scripts/hooks/no-snapshot-cron.test.ts`.
+
 ## no-stash
 
 - Every worktree of a checkout shares one `git stash` list, so a pop can take another worker's entry (the pre-commit's lint-staged runs with `--no-stash`, so a commit adds none): take a before-shot from a separate worktree on `origin/canary`, or commit first.
@@ -1830,6 +1839,10 @@ Done when your plan names the hook script, whether it is on `origin/main`, and t
   It owns a `failed` record too: such a session gets one carry-on line on the first pass that sees it, to redo the step that failed, or to carry on with small reads when the transcript's error line is autocompact thrashing, since redoing that step fills the context again.
   When a later pass finds the same record still standing, or a new `failed` record comes within 30 minutes of the one that got the line, its lead (by the roster's kind, `leadOf` in `packages/scripts/src/ops-tick/tick.ts`; the dispatcher's is the builder's seat) and the dispatcher get one alert naming the session, the reason and how long it has stood;
   a newer prompt or a Stop replaces the record, so a session that took the line gets no alert, and a session that has ended gets neither.
+  Neither goes to a session held on purpose, whose stop is due again once the hold ends: a roster row reading `paused` or `parked`, or a process running on the peer's model (its own `ANTHROPIC_BASE_URL`) while an exclusive lease holds that server, or holds the peer's other one and its own does not answer (`modelDownOn`).
+  Its pin does not say so, since a session resumed during a lease keeps its pin and runs on this machine's model.
+  Any other row, a missing one or a roster that does not read skips nothing.
+  A login stop is `stuck`, never `failed`, so it gets no carry-on line, which would fail on the same login, and its manager gets the stuck alert.
   It tells the primary dispatcher once of a live session whose `stuck` record has stood 5 minutes with no turn after it in the transcript (its manager has not answered), and the session's manager once of a live session reading `working` whose transcript has not moved in 15 minutes.
   ops-unstick's api-error stop leaves such a stop to this job (`resume_owned` in `scripts/ops/unstick/run.py`) and keeps the ones no hook recorded.
   Each pass it also reads each such live session's executable (lsof's first txt file for its pid), and when that file no longer exists, as after a Claude Code update deletes the old one, it tells the session's lead once per process to close and resume it, a manager's to the dispatcher and the dispatcher's to the ops seat, which respawns it,

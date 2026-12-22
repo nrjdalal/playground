@@ -564,8 +564,15 @@ export type CleanupDeps = {
   room?: (who: string) => boolean
 }
 
-// A move the per-minute cap held back, which the next auto-end beat makes.
-export type Carried = { path: string; pr?: string; reason: string; who: string; worktree: boolean }
+// A move the per-minute cap held back, which the next auto-end beat makes, its line sent to lead, who read the end's own line (ops for an item with none).
+export type Carried = {
+  lead?: string
+  path: string
+  pr?: string
+  reason: string
+  who: string
+  worktree: boolean
+}
 
 // The cap check before a move charged to an ended session: true when it may go now, else the item carried and false.
 const roomFor = async (item: Carried, deps: CleanupDeps): Promise<boolean> => {
@@ -573,6 +580,12 @@ const roomFor = async (item: Carried, deps: CleanupDeps): Promise<boolean> => {
   await deps.carry?.(item)
   return false
 }
+
+// The deps whose carried moves name the lead their line goes to.
+const carryFor = (lead: string, deps: CleanupDeps): CleanupDeps => ({
+  ...deps,
+  carry: async (item) => deps.carry?.({ ...item, lead }),
+})
 
 const carriedLine = ({ path, who }: Carried) =>
   `kept ${path}: carried to the next auto-end beat, since ${who} has made its moves for this minute`
@@ -862,22 +875,23 @@ export const leftoversOf = (
 // The record of each move the cap held back, which the next auto-end beat takes.
 const CARRIED = join(dataDir(), "ops", "tick", "auto-end-carried.jsonl")
 
-// The moves an earlier end carried, each whose path is still there made now, or carried again.
+// The moves an earlier end carried, each whose path is still there made now, or carried again for the same lead, whom its line goes to, since that line alone holds a leftover's restore command.
 export async function drainCarried(
   items: Carried[],
   deps: CleanupDeps,
   exists: (path: string) => boolean = existsSync,
-): Promise<string[]> {
-  const lines: string[] = []
-  for (const item of items.filter((it) => exists(it.path)))
-    lines.push(
-      item.worktree
-        ? await cleanWorktree(item.path, item.reason, deps, {
-            ...(item.pr ? { pr: item.pr } : {}),
-            who: item.who,
-          })
-        : await cleanLeftover(item.path, item.reason, item.who, deps),
-    )
+): Promise<Line[]> {
+  const lines: Line[] = []
+  for (const item of items.filter((it) => exists(it.path))) {
+    const its = item.lead ? carryFor(item.lead, deps) : deps
+    const line = item.worktree
+      ? await cleanWorktree(item.path, item.reason, its, {
+          ...(item.pr ? { pr: item.pr } : {}),
+          who: item.who,
+        })
+      : await cleanLeftover(item.path, item.reason, item.who, its)
+    lines.push({ text: `Cleanup an earlier end carried: ${line}`, to: item.lead ?? "ops" })
+  }
   return lines
 }
 
@@ -885,7 +899,8 @@ export async function drainCarried(
 export const cleanupLive =
   (projectsDir: string, depsOf: () => Promise<CleanupDeps | null> = cleanupDeps) =>
   async (target: Target): Promise<string[]> => {
-    const deps = await depsOf()
+    const live = await depsOf()
+    const deps = live && carryFor(leadOf(target.lead, target.worker), live)
     const dirs = await worktreesOf(target, projectsDir, deps?.main)
     if (!dirs) return [`could not read its transcript in ${projectsDir}, so nothing was cleaned`]
     const leftovers = deps?.leftovers?.(target.name) ?? []
@@ -917,7 +932,7 @@ export const cleanupLive =
     return lines
   }
 
-// One leftover of an ended session, moved to the trash charged to it, or kept with why: carried to the next beat by the cap, or safe-delete's refusal (a folder over the tripwire among them).
+// One leftover of an ended session, moved to the trash charged to it with the command that brings it back, or kept with why: carried to the next beat by the cap, or safe-delete's refusal (a folder over the tripwire among them).
 async function cleanLeftover(
   path: string,
   reason: string,
@@ -930,7 +945,9 @@ async function cleanLeftover(
   const item = { path, reason, who, worktree: false }
   if (!(await roomFor(item, deps))) return carriedLine(item)
   const moved = await deps.rmOwn(path, reason, who)
-  return moved.ok ? `removed ${path}` : `kept ${path}: ${moved.out}`
+  if (!moved.ok) return `kept ${path}: ${moved.out}`
+  const back = /playground rm --restore \S+/.exec(moved.out)?.[0]
+  return `removed ${path}${back ? ` (${back} brings it back)` : ""}`
 }
 
 // Pure: the roster write that ends a row, its endReason the flag that ended it (the why's first word, a merge's "merged"), so spawn.sh resume brings it back only with --force.
@@ -969,7 +986,7 @@ export const liveDeps = (projectsDir: string): EndDeps => ({
     }
     const lines = await drainCarried(items, deps)
     await Bun.file(taking).delete()
-    return lines.map((line) => ({ text: `Cleanup an earlier end carried: ${line}`, to: "ops" }))
+    return lines
   },
   cleanup: cleanupLive(projectsDir),
   close: async (name) => {
