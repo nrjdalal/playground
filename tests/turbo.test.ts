@@ -135,6 +135,14 @@ describe("turbo.json", () => {
     expect(globalPassThroughEnv).toContain("TMPDIR")
   })
 
+  test("the tunnel's name and ports are in every build's cache key, since the web bakes them", async () => {
+    const { globalDependencies = [], globalEnv = [] } = await readTurbo()
+    expect(globalDependencies).toContain(".env*")
+    for (const name of ["API_PORT", "HOST"])
+      for (const key of [`PLAYGROUND_TUNNEL_${name}`, `NEXT_PUBLIC_PLAYGROUND_TUNNEL_${name}`])
+        expect(globalEnv).toContain(key)
+  })
+
   test("globalPassThroughEnv stays in A to Z order", async () => {
     const { globalPassThroughEnv = [] } = await readTurbo()
     expect(globalPassThroughEnv).toEqual([...globalPassThroughEnv].sort())

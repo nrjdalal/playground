@@ -64,6 +64,11 @@
       "bun": "./src/threads.ts",
       "default": "./dist/threads.mjs"
     },
+    "./tunnel": {
+      "types": "./dist/tunnel.d.mts",
+      "bun": "./src/tunnel.ts",
+      "default": "./dist/tunnel.mjs"
+    },
     "./ui-spec": {
       "types": "./dist/ui-spec.d.mts",
       "bun": "./src/ui-spec.ts",

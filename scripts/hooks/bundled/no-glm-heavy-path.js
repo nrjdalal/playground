@@ -9162,10 +9162,6 @@ function braceWords(word) {
   return done;
 }
 
-// scripts/hooks/no-headless-login.ts
-var headless = ({ args }) => args.some((a) => a.value === "--print" || /^-[A-Za-z]*p[A-Za-z]*$/.test(a.value));
-if (false) {}
-
 // scripts/hooks/steady.ts
 var unquoted = (text) => text.replace(/\\\n|\$(?=["'])|["'\\]/g, "");
 var READS_ONLY = /^(?:\}|:?[-+?]|[#%/])/;
@@ -9594,6 +9590,15 @@ function setterCounts(named, commands, parses) {
   }
   return counts;
 }
+var CHECKED = /^\[ -n "\$(?:([A-Za-z_]\w*)|\{([A-Za-z_]\w*)\})" \]$/;
+var checkedKey = (cmd, next) => {
+  if (next?.follows !== "||" || next.detached || !/^exit \d+$/.test(written(next)))
+    return;
+  const key = CHECKED.exec(written(cmd));
+  return key?.[1] ?? key?.[2];
+};
+var EXPORTS_READ = /^export ([A-Za-z_]\w*)="?\$(?:([A-Za-z_]\w*)|\{([A-Za-z_]\w*)\})"?$/;
+var written = (cmd) => cmd.words.map((w) => w.source ?? "").join(" ");
 function steadyNames(named, commands, past = false) {
   const parses = commands.map((cmd) => parse3(cmd));
   const counts = setterCounts(named, commands, parses);
@@ -9601,6 +9606,7 @@ function steadyNames(named, commands, past = false) {
     return () => NONE2;
   const set = new Map;
   const pasts = new Map;
+  const checks = new Map;
   let moves = false;
   const exports = new Map;
   const where = new Map;
@@ -9641,6 +9647,12 @@ function steadyNames(named, commands, past = false) {
     moves = (always || moved) && (isMove || moved && parses[at].name === "");
     if (!top || cmd.detached || !always && cmd.follows !== "&&")
       continue;
+    const key = checkedKey(cmd, commands[at + 1]);
+    if (key !== undefined && set.has(key))
+      checks.set(key, at + 1);
+    const [, given, plain, braced] = always && EXPORTS_READ.exec(written(cmd)) || [];
+    if (given && (checks.get(plain ?? braced) ?? at) < at && holdable(given, named, named.counts))
+      checks.set(given, at);
     if (bareExport(parses[at])) {
       for (const w of parses[at].args) {
         const key = w.value.slice(0, w.value.indexOf("="));
@@ -9670,6 +9682,7 @@ function steadyNames(named, commands, past = false) {
       return NONE2;
     const before = (from) => !!from && from.at < here.at && (from.chain === undefined || from.chain === here.chain);
     return {
+      checked: (key) => (checks.get(key) ?? here.at) < here.at,
       exported: (key) => before(exports.get(key)),
       has: (key) => before(set.get(key)),
       loop: (key) => loops.get(cmd)?.get(key),
@@ -9733,6 +9746,11 @@ function heldVars(env, steady, raw) {
   }
   return known;
 }
+
+// scripts/hooks/no-headless-login.ts
+var SWITCHES = new Set(["doas", "env", "pkexec", "sudo"]);
+var headless = ({ args }) => args.some((a) => a.value === "--print" || /^-[A-Za-z]*p[A-Za-z]*$/.test(a.value));
+if (false) {}
 
 // scripts/hooks/no-glm-heavy-path.ts
 var OPUS_PATHS = [
