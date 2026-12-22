@@ -1044,10 +1044,15 @@ Done when your plan names the hook script, whether it is on `origin/main`, and t
 
 - A factory session's headless `claude -p` (or `--print`) runs on the session's own account and carries its role: `scripts/hooks/no-headless-login.ts`, run on Bash by [guards](#guards) and acting for a factory session alone (`scripts/hooks/role.ts`), refuses one whose command sets no `CLAUDE_CODE_OAUTH_TOKEN` for it, as a prefix, through `env` or by an `export` earlier in the command,
   since spawn.sh hands the token to the session's own `claude` alone, so a child started from its Bash shell bills this machine's own login (21 eval runs billed an account paused at 98%).
+  The token's value has to be one the hook knows is not empty, since `claude` reads an empty token as none: a literal, or a plain read of a variable the line sets once and then checks with `[ -n "$tk" ] || exit 1`, at its top level and before the run (`checked` in `scripts/hooks/steady.ts`).
+  An empty value, a lookup nothing checks, a check that does not end the line and a variable the line never sets are refused, since a lookup that finds no item prints nothing.
+  On Linux a session on the machine's own login runs with no token, since that login is its own account: its resume record names no account, or names the `oauthAccount` of `.claude.json`, matched in any case.
+  That pass is for a line that runs `claude` itself, not through `env`, `sudo` or another shell, and that sets no other login, home or API key; a session with no record, and one on another account, keep the token's rule, as every session on macOS does.
   It also requires `PLAYGROUND_ROLE` in the command when the session's role came from its name in the registry rather than its environment (a session resumed without its settings), since a run with no role passes every role-gated hook (a headless Slack post sent a url-only link no-bare-slack-link let through).
   The role rides the environment rather than a match on the run's folder: a child inherits its parent's environment wherever it runs, while a folder match would also catch a session the owner opens there.
   The role reaches the factory's hooks where the run loads them, inside the factory's checkout, whose `.claude/settings.json` registers them; a run started in any other folder loads none of them.
   Its reason gives the shape, with the account read from the session's resume record (`~/.playground/resume/<name>.sh`, its `# account:` line, else its `--account`), and the Keychain service from the `usage.keychainService` setting, `playground-claude-oauth` while the policy sets none.
+  The shape is one on both systems, since Linux has a `security` command too, which reads the secret store ([scripts/README.md](../README.md#the-secret-store-on-linux)); an account it finds nothing for is not stored, and `playground accounts list` shows which are.
   A command that only names `claude -p` (in `echo`, `grep` or a heredoc's body) runs, and so do `claude` without `-p`, `--resume` and `--version`.
   It fails open on a call it cannot read, and its tests are in `bun run test:file tests/scripts/hooks` too.
 

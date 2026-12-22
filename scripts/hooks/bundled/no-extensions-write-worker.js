@@ -10511,6 +10511,16 @@ function setterCounts(named, commands, parses) {
   }
   return counts;
 }
+var CHECKED = /^\[ -n "\$(?:([A-Za-z_]\w*)|\{([A-Za-z_]\w*)\})" \]$/;
+var checkedKey = (cmd, next) => {
+  if (next?.follows !== "||" || next.detached || !/^exit \d+$/.test(written(next)))
+    return;
+  const key = CHECKED.exec(written(cmd));
+  return key?.[1] ?? key?.[2];
+};
+var EXPORTS_READ = /^export ([A-Za-z_]\w*)="?\$(?:([A-Za-z_]\w*)|\{([A-Za-z_]\w*)\})"?$/;
+var written = (cmd) => cmd.words.map((w) => w.source ?? "").join(" ");
+var redefines = (commands, name) => commands.some(({ words }, k) => words[0]?.value === "function" && words[1]?.value.replace(/\(\)$/, "") === name || words.length === 1 && words[0].value === name && !!commands[k + 1]?.held);
 function steadyNames(named, commands, past = false) {
   const parses = commands.map((cmd) => parse3(cmd));
   const counts = setterCounts(named, commands, parses);
@@ -10518,6 +10528,8 @@ function steadyNames(named, commands, past = false) {
     return () => NONE2;
   const set = new Map;
   const pasts = new Map;
+  const checks = new Map;
+  const exits = !redefines(commands, "exit") && !redefines(commands, "[");
   let moves = false;
   const exports = new Map;
   const where = new Map;
@@ -10558,6 +10570,13 @@ function steadyNames(named, commands, past = false) {
     moves = (always || moved) && (isMove || moved && parses[at].name === "");
     if (!top || cmd.detached || !always && cmd.follows !== "&&")
       continue;
+    const key = exits ? checkedKey(cmd, commands[at + 1]) : undefined;
+    const from = key === undefined ? undefined : set.get(key);
+    if (key !== undefined && from && (from.chain === undefined || from.chain === chain))
+      checks.set(key, at + 1);
+    const [, given, plain, braced] = always && EXPORTS_READ.exec(written(cmd)) || [];
+    if (given && (checks.get(plain ?? braced) ?? at) < at && holdable(given, named, named.counts))
+      checks.set(given, at);
     if (bareExport(parses[at])) {
       for (const w of parses[at].args) {
         const key = w.value.slice(0, w.value.indexOf("="));
@@ -10587,6 +10606,7 @@ function steadyNames(named, commands, past = false) {
       return NONE2;
     const before = (from) => !!from && from.at < here.at && (from.chain === undefined || from.chain === here.chain);
     return {
+      checked: (key) => (checks.get(key) ?? here.at) < here.at,
       exported: (key) => before(exports.get(key)),
       has: (key) => before(set.get(key)),
       loop: (key) => loops.get(cmd)?.get(key),

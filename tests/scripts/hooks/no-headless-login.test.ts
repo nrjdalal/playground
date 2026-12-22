@@ -12,8 +12,11 @@ import { storeWith } from "./render-set"
 const root = join(import.meta.dir, "..", "..", "..")
 const script = join(root, "scripts", "hooks", "no-headless-login.ts")
 const slackLink = join(root, "scripts", "hooks", "no-bare-slack-link.ts")
+const READ = 'tk="$(security find-generic-password -s playground-claude-oauth -a a@b.c -w)"'
+const CHECKED = `${READ}; [ -n "$tk" ] || exit 1`
 const SHAPE =
-  'tk="$(security find-generic-password -s playground-claude-oauth -a a@b.c -w)"; CLAUDE_CODE_OAUTH_TOKEN="$tk" PLAYGROUND_ROLE=worker env -u CLAUDE_CONFIG_DIR -u ANTHROPIC_API_KEY claude -p "score it"'
+  `${CHECKED}; ` +
+  'CLAUDE_CODE_OAUTH_TOKEN="$tk" PLAYGROUND_ROLE=worker env -u CLAUDE_CONFIG_DIR -u ANTHROPIC_API_KEY claude -p "score it"'
 
 let dir: string
 let home: string
@@ -41,6 +44,26 @@ beforeAll(async () => {
   await writeFile(
     join(config, "playground", "resume", "dispatcher.sh"),
     "exec scripts/spawn.sh resume dispatcher /x 1234 --account nd@example.com\n",
+  )
+  await writeFile(
+    join(config, "sessions", "3.json"),
+    JSON.stringify({ name: "worker-plain", sessionId: "s-plain" }),
+  )
+  await writeFile(
+    join(config, "playground", "resume", "worker-plain.sh"),
+    "# server: factory\nexec scripts/spawn.sh resume worker-plain /x 1234\n",
+  )
+  await writeFile(
+    join(config, "sessions", "4.json"),
+    JSON.stringify({ name: "worker-own", sessionId: "s-own" }),
+  )
+  await writeFile(
+    join(config, "playground", "resume", "worker-own.sh"),
+    "exec scripts/spawn.sh resume worker-own /x 1234 --account Own@Example.com\n",
+  )
+  await writeFile(
+    join(config, ".claude.json"),
+    JSON.stringify({ oauthAccount: { emailAddress: "own@example.com" } }),
   )
 })
 
@@ -78,6 +101,8 @@ describe("a factory session's headless claude that would bill this machine's log
     "CLAUDE_CODE_OAUTH_TOKEN= claude -p hi",
     "bash -c 'claude -p hi'",
     "for i in 1 2; do claude -p hi; done",
+    'CLAUDE_CODE_OAUTH_TOKEN="" claude -p hi',
+    "export CLAUDE_CODE_OAUTH_TOKEN=; claude -p hi",
   ])("%s", async (command) => {
     const reason = await check(input(command), worker)
     expect(reason).toContain("no-headless-login hook refuses a headless claude")
@@ -125,9 +150,13 @@ describe("a factory session's headless claude that would bill this machine's log
 describe("a headless claude that sets the token, or a command that only names one, runs", () => {
   test.each([
     SHAPE,
-    'export CLAUDE_CODE_OAUTH_TOKEN="$tk"; claude -p hi',
-    'CLAUDE_CODE_OAUTH_TOKEN="$tk" claude -p hi',
-    'env CLAUDE_CODE_OAUTH_TOKEN="$tk" claude --print hi',
+    `${CHECKED}; export CLAUDE_CODE_OAUTH_TOKEN="$tk"; claude -p hi`,
+    `${CHECKED}\nCLAUDE_CODE_OAUTH_TOKEN=$tk claude -p hi`,
+    `${CHECKED}; env CLAUDE_CODE_OAUTH_TOKEN="\${tk}" claude --print hi`,
+    `${READ} && [ -n "$tk" ] || exit 1; CLAUDE_CODE_OAUTH_TOKEN="$tk" claude -p hi`,
+    `${CHECKED}; for i in 1 2; do CLAUDE_CODE_OAUTH_TOKEN="$tk" claude -p "$i"; done`,
+    'tk=x; CLAUDE_CODE_OAUTH_TOKEN="$tk" claude -p hi',
+    "CLAUDE_CODE_OAUTH_TOKEN=x claude -p hi",
     'echo "claude -p hi"',
     "grep -n 'claude -p' scripts/spawn.sh",
     "cat > /tmp/x.sh <<'EOF'\nclaude -p hi\nEOF",
@@ -159,6 +188,81 @@ describe("a headless claude that sets the token, or a command that only names on
   })
 })
 
+// a lookup that finds no item prints nothing, so the run went on with an empty token, which claude reads as none
+describe("a token read with no check that stops the run on an empty one is refused, with the shape", () => {
+  const RUN = 'CLAUDE_CODE_OAUTH_TOKEN="$tk" claude -p hi'
+  test.each([
+    ["no check", `${READ}; ${RUN}`],
+    ["no check, chained", `${READ} && ${RUN}`],
+    ["a variable the line never sets", RUN],
+    [
+      "a variable the line never sets, exported",
+      'export CLAUDE_CODE_OAUTH_TOKEN="$tk"; claude -p hi',
+    ],
+    ["the lookup in the prefix", 'CLAUDE_CODE_OAUTH_TOKEN="$(security x)" claude -p hi'],
+    ["a check after the run", `${READ}; ${RUN}; [ -n "$tk" ] || exit 1`],
+    ["a check before the lookup", `[ -n "$tk" ] || exit 1; ${READ}; ${RUN}`],
+    ["a check of another variable", `${READ}; [ -n "$other" ] || exit 1; ${RUN}`],
+    ["a check that stops nothing", `${READ}; [ -n "$tk" ] || echo empty; ${RUN}`],
+    ["a check whose exit runs in the background", `${READ}; [ -n "$tk" ] || exit 1 & ${RUN}`],
+    ["a check whose exit runs in a pipe", `${READ}; [ -n "$tk" ] || exit 1 | cat; ${RUN}`],
+    ["a check in a subshell", `${READ}; ([ -n "$tk" ] || exit 1); ${RUN}`],
+    ["a check in a branch", `${READ}; if false; then [ -n "$tk" ] || exit 1; fi; ${RUN}`],
+    ["a check an || skips", `${READ}; true || [ -n "$tk" ] || exit 1; ${RUN}`],
+    ["an unquoted check, which an empty value passes", `${READ}; [ -n $tk ] || exit 1; ${RUN}`],
+    ["a second lookup after the check", `${CHECKED}; ${READ}; ${RUN}`],
+    ["a check whose exit the line redefines", `exit() { :; }; ${CHECKED}; ${RUN}`],
+    [
+      "an export before the lookup",
+      `export CLAUDE_CODE_OAUTH_TOKEN="$tk"; ${CHECKED}; claude -p hi`,
+    ],
+    ["a token set and not exported", `${CHECKED}; CLAUDE_CODE_OAUTH_TOKEN="$tk"; claude -p hi`],
+  ])("%s", async (_name, command) => {
+    expect(await check(input(command), worker)).toContain('[ -n "$tk" ] || exit 1; CLAUDE_CODE')
+  })
+})
+
+describe("on Linux, a run with no token by a session on the machine's own login bills the right account", () => {
+  const env = () => ({ ...restored(), PLAYGROUND_ROLE: "worker" })
+  const on = (platform: NodeJS.Platform, command: string, session: string) =>
+    check(input(command, session), env(), platform)
+
+  test.each([
+    ["a record that names no account", "s-plain"],
+    ["a record that names the machine's login, in any case", "s-own"],
+  ])("passes with %s, and stays refused on macOS", async (_name, session) => {
+    expect(await on("linux", "claude -p hi", session)).toBeUndefined()
+    expect(await on("linux", "timeout 600 claude -p hi", session)).toBeUndefined()
+    expect(await on("darwin", "claude -p hi", session)).toContain("no-headless-login hook refuses")
+  })
+
+  test.each([
+    ["another account, by --account", "s-dispatcher"],
+    ["another account, by the account line", "s-picked"],
+    ["no record", "s-other"],
+  ])("refused with %s", async (_name, session) => {
+    expect(await on("linux", "claude -p hi", session)).toContain("no-headless-login hook refuses")
+  })
+
+  test.each([
+    ["an empty token", "CLAUDE_CODE_OAUTH_TOKEN= claude -p hi"],
+    ["a token read with no check", `${READ}; CLAUDE_CODE_OAUTH_TOKEN="$tk" claude -p hi`],
+    ["another config folder", "CLAUDE_CONFIG_DIR=/x claude -p hi"],
+    ["another home", "export HOME=/x; claude -p hi"],
+    ["an API key", "ANTHROPIC_API_KEY=x claude -p hi"],
+    ["another user", "sudo -u other claude -p hi"],
+    ["an emptied environment", "env -i claude -p hi"],
+  ])("refused on the machine's own login with %s", async (_name, command) => {
+    expect(await on("linux", command, "s-own")).toContain("no-headless-login hook refuses")
+  })
+
+  test("a session whose role is not in its environment must still set it", async () => {
+    expect(await check(input("claude -p hi", "s-own"), restored(), "linux")).toContain(
+      "does not set PLAYGROUND_ROLE",
+    )
+  })
+})
+
 // dispatcher's headless Slack post sent a url-only link on 23 Oct and no-bare-slack-link passed it, since the run had no role.
 describe("a headless run started in the refusal's shape carries its parent's role to the hooks", () => {
   const post = JSON.stringify({
@@ -182,20 +286,43 @@ describe("a headless run started in the refusal's shape carries its parent's rol
     tool_name: "mcp__slack-shared__chat_post_message",
   })
 
-  // Runs a command under a fake security and claude, the fake claude saving the role it was started with.
-  async function headlessRole(command: string): Promise<string> {
+  // Runs a command under a fake claude and a fake security whose script the caller gives, the fake claude saving the role it was started with.
+  async function headlessRun(command: string, security: string) {
     const bin = await mkdtemp(join(dir, "bin-"))
     const saved = join(bin, "role")
-    await writeFile(join(bin, "security"), "#!/bin/sh\necho fake-token\n")
+    await writeFile(join(bin, "security"), `#!/bin/sh\n${security}\n`)
     await writeFile(join(bin, "claude"), `#!/bin/sh\nprintf '%s' "$PLAYGROUND_ROLE" > ${saved}\n`)
     await chmod(join(bin, "security"), 0o755)
     await chmod(join(bin, "claude"), 0o755)
     const proc = Bun.spawn(["bash", "-c", command], {
       env: { HOME: home, PATH: `${bin}:/usr/bin:/bin` },
     })
-    expect(await proc.exited).toBe(0)
-    return Bun.file(saved).text()
+    return { code: await proc.exited, saved: Bun.file(saved) }
   }
+
+  async function headlessRole(command: string): Promise<string> {
+    const { code, saved } = await headlessRun(command, "echo fake-token")
+    expect(code).toBe(0)
+    return saved.text()
+  }
+
+  const shapeOf = (reason = "") =>
+    reason
+      .slice(reason.indexOf("Run it as: ") + "Run it as: ".length)
+      .replace("claude -p ...", "claude -p 'post it'")
+
+  // the secret store on Linux exits 44 for an item it does not hold
+  test("on Linux, a missing stored item never reaches claude: the lookup alone is refused, and the shape stops", async () => {
+    const reason = await check(
+      input(`${READ}; CLAUDE_CODE_OAUTH_TOKEN="$tk" claude -p 'post it'`, "s-dispatcher"),
+      { ...restored(), PLAYGROUND_ROLE: "worker" },
+      "linux",
+    )
+    expect(reason).toContain("playground accounts")
+    const { code, saved } = await headlessRun(shapeOf(reason), "exit 44")
+    expect(code).toBe(1)
+    expect(await saved.exists()).toBe(false)
+  })
 
   async function slackHook(role: string): Promise<[number, string]> {
     const env = Object.fromEntries(
@@ -215,9 +342,8 @@ describe("a headless run started in the refusal's shape carries its parent's rol
   }
 
   test("a url-only link from a run in the shape is refused by no-bare-slack-link", async () => {
-    const reason = (await check(input("claude -p 'post it'", "s-dispatcher"), restored())) ?? ""
-    const shape = reason.slice(reason.indexOf("Run it as: ") + "Run it as: ".length)
-    const role = await headlessRole(shape.replace("claude -p ...", "claude -p 'post it'"))
+    const reason = await check(input("claude -p 'post it'", "s-dispatcher"), restored())
+    const role = await headlessRole(shapeOf(reason))
     expect(role).toBe("dispatcher")
     const [code, stderr] = await slackHook(role)
     expect(code).toBe(2)

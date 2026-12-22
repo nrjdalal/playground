@@ -13409,6 +13409,16 @@ function setterCounts(named, commands, parses) {
   }
   return counts;
 }
+var CHECKED = /^\[ -n "\$(?:([A-Za-z_]\w*)|\{([A-Za-z_]\w*)\})" \]$/;
+var checkedKey = (cmd, next) => {
+  if (next?.follows !== "||" || next.detached || !/^exit \d+$/.test(written(next)))
+    return;
+  const key = CHECKED.exec(written(cmd));
+  return key?.[1] ?? key?.[2];
+};
+var EXPORTS_READ = /^export ([A-Za-z_]\w*)="?\$(?:([A-Za-z_]\w*)|\{([A-Za-z_]\w*)\})"?$/;
+var written = (cmd) => cmd.words.map((w) => w.source ?? "").join(" ");
+var redefines = (commands, name) => commands.some(({ words }, k) => words[0]?.value === "function" && words[1]?.value.replace(/\(\)$/, "") === name || words.length === 1 && words[0].value === name && !!commands[k + 1]?.held);
 function steadyNames(named, commands, past = false) {
   const parses = commands.map((cmd) => parse(cmd));
   const counts = setterCounts(named, commands, parses);
@@ -13416,6 +13426,8 @@ function steadyNames(named, commands, past = false) {
     return () => NONE2;
   const set = new Map;
   const pasts = new Map;
+  const checks = new Map;
+  const exits = !redefines(commands, "exit") && !redefines(commands, "[");
   let moves = false;
   const exports = new Map;
   const where = new Map;
@@ -13456,6 +13468,13 @@ function steadyNames(named, commands, past = false) {
     moves = (always || moved) && (isMove || moved && parses[at].name === "");
     if (!top || cmd.detached || !always && cmd.follows !== "&&")
       continue;
+    const key = exits ? checkedKey(cmd, commands[at + 1]) : undefined;
+    const from = key === undefined ? undefined : set.get(key);
+    if (key !== undefined && from && (from.chain === undefined || from.chain === chain))
+      checks.set(key, at + 1);
+    const [, given, plain, braced] = always && EXPORTS_READ.exec(written(cmd)) || [];
+    if (given && (checks.get(plain ?? braced) ?? at) < at && holdable(given, named, named.counts))
+      checks.set(given, at);
     if (bareExport(parses[at])) {
       for (const w of parses[at].args) {
         const key = w.value.slice(0, w.value.indexOf("="));
@@ -13485,6 +13504,7 @@ function steadyNames(named, commands, past = false) {
       return NONE2;
     const before = (from) => !!from && from.at < here.at && (from.chain === undefined || from.chain === here.chain);
     return {
+      checked: (key) => (checks.get(key) ?? here.at) < here.at,
       exported: (key) => before(exports.get(key)),
       has: (key) => before(set.get(key)),
       loop: (key) => loops.get(cmd)?.get(key),
@@ -16166,7 +16186,7 @@ var keychainOf = async (environment) => {
   const service = read.settings?.values["usage.keychainService"];
   return typeof service === "string" && service ? service : KEYCHAIN_SERVICE;
 };
-async function accountOf(id, environment) {
+async function recordOf(id, environment) {
   if (typeof id !== "string")
     return;
   try {
@@ -16174,17 +16194,50 @@ async function accountOf(id, environment) {
     if (!name)
       return;
     const record = await Bun.file(join15(dataDir(environment), "resume", `${name}.sh`)).text();
-    return /^# account: (\S+)/m.exec(record)?.[1] ?? /--account (\S+)/.exec(record)?.[1];
+    const account = /^# account: (\S+)/m.exec(record)?.[1] ?? /--account (\S+)/.exec(record)?.[1];
+    return { account };
   } catch {
     return;
   }
+}
+async function onStoredLogin(id, environment) {
+  const record = await recordOf(id, environment);
+  if (!record?.account)
+    return !!record;
+  try {
+    const folder = environment.CLAUDE_CONFIG_DIR || environment.HOME || "";
+    const { oauthAccount } = await Bun.file(join15(folder, ".claude.json")).json();
+    return oauthAccount.emailAddress.toLowerCase() === record.account.toLowerCase();
+  } catch {
+    return false;
+  }
+}
+var PICKS_LOGIN = /^(?:ANTHROPIC_\w+|CLAUDE_\w+|HOME)$/;
+var SWITCHES = new Set(["doas", "env", "pkexec", "sudo"]);
+var READS2 = /^\w+="?\$(?:(\w+)|\{(\w+)\})"?$/;
+function setsToken(cmd, parsed, env, steadyAt) {
+  const steady = steadyAt(cmd);
+  const own = parsed.local.get(TOKEN);
+  if (!own && steady.checked?.(TOKEN))
+    return true;
+  const token = own ?? (steady.exported?.(TOKEN) ? env.vars.get(TOKEN) : undefined);
+  if (!token)
+    return false;
+  if (!marked(token.value))
+    return token.value !== "";
+  const read = READS2.exec("source" in token ? String(token.source) : "");
+  const key = read?.[1] ?? read?.[2];
+  if (!own || !key)
+    return false;
+  const value = steady.has(key) ? env.vars.get(key)?.value : undefined;
+  return !!steady.checked?.(key) || !!value && !marked(value);
 }
 var headless = ({ args }) => args.some((a) => a.value === "--print" || /^-[A-Za-z]*p[A-Za-z]*$/.test(a.value));
 var sets = (key, { local }, env) => {
   const value = local.get(key) ?? env.vars.get(key);
   return value !== undefined && value.value !== "";
 };
-async function check10(raw, environment = process.env) {
+async function check10(raw, environment = process.env, platform = process.platform) {
   try {
     const { tool_input: toolInput, tool_name: tool } = JSON.parse(raw);
     if (tool !== "Bash" || typeof toolInput?.command !== "string")
@@ -16196,20 +16249,24 @@ async function check10(raw, environment = process.env) {
     if (!role)
       return;
     const missing = [];
-    const visit = async (_cmd, parsed, shell) => {
+    const lexed = lex(toolInput.command);
+    const named = namings2(toolInput.command);
+    const steadyAt = steadyNames(named, lexed.commands);
+    const visit = async (cmd, parsed, shell) => {
       if (parsed.name !== "claude" || !headless(parsed))
         return;
-      if (!sets(TOKEN, parsed, shell))
+      const ownLogin = platform === "linux" && lexed.commands.includes(cmd) && !cmd.words.some((w) => SWITCHES.has(w.value)) && ![...named.counts.keys()].some((key) => PICKS_LOGIN.test(key)) && await onStoredLogin(id, environment);
+      if (!ownLogin && !setsToken(cmd, parsed, shell, steadyAt))
         missing.push(TOKEN);
       if (!environment[ROLE] && !sets(ROLE, parsed, shell))
         missing.push(ROLE);
       return missing.length ? "refuse" : undefined;
     };
     const env = { files: new Map, known: {}, process: {}, vars: new Map };
-    if (!await run2(lex(toolInput.command), env, visit))
+    if (!await run2(lexed, env, visit))
       return;
-    const account = await accountOf(id, environment) ?? "<your --account>";
-    return `no-headless-login hook refuses a headless claude that does not set ${missing.join(" or ")}: without the token it bills this machine's own login, not your account, and without the role the factory's hooks pass it. Run it as: tk="$(security find-generic-password -s ${await keychainOf(environment)} -a ${account} -w)"; ${TOKEN}="$tk" ${ROLE}=${role} env -u CLAUDE_CONFIG_DIR -u ANTHROPIC_API_KEY claude -p ...`;
+    const account = (await recordOf(id, environment))?.account ?? "<your --account>";
+    return `no-headless-login hook refuses a headless claude that does not set ${missing.join(" or ")}: without the token, or with an empty one, it bills this machine's own login, not your account, and without the role the factory's hooks pass it. The token is set once on the line, then checked, so a lookup that finds nothing stops the run; an account it finds nothing for is not stored, and playground accounts list names those that are. Run it as: tk="$(security find-generic-password -s ${await keychainOf(environment)} -a ${account} -w)"; [ -n "$tk" ] || exit 1; ${TOKEN}="$tk" ${ROLE}=${role} env -u CLAUDE_CONFIG_DIR -u ANTHROPIC_API_KEY claude -p ...`;
   } catch {
     return;
   }
@@ -19435,7 +19492,7 @@ function hooksPathSave(rest, line) {
     return `no-ours-merge hook refuses git config ${visible(names[at].source ?? names[at].value)}: it saves core.hooksPath in a git config file, and ${HOOKS_PATH_WHY}`;
 }
 var AGAIN = "Run it again without --no-verify (or a commit's -n), so git runs the hooks of the commit it makes. A reviewer's local merge of canary drops --no-verify too: git -C <clone> merge --no-edit origin/canary runs the clone's own hooks.";
-var SWITCHES = ["LEFTHOOK", "LEFTHOOK_BIN", "LEFTHOOK_CONFIG", "LEFTHOOK_EXCLUDE"];
+var SWITCHES2 = ["LEFTHOOK", "LEFTHOOK_BIN", "LEFTHOOK_CONFIG", "LEFTHOOK_EXCLUDE"];
 var HOOKED = new Set(["commit", "merge", "pull", "push"]);
 var WITHOUT = "Run the same git call without the variable, so git runs its hooks.";
 var MODE = "a mode that exports every variable the line sets";
@@ -19690,7 +19747,7 @@ var judged = (args) => {
   const sub = gitCommand(args).sub?.value;
   return sub !== undefined && (HOOKED.has(sub) || sub === "config" || marked(sub));
 };
-var switchIn = (vars) => SWITCHES.find((key) => vars.has(key));
+var switchIn = (vars) => SWITCHES2.find((key) => vars.has(key));
 var expanded = (args) => args.flatMap((w) => {
   if (w.unknown !== BRACE)
     return [w];
@@ -19703,7 +19760,7 @@ var visitor2 = (depth, base) => async (cmd, { args: typed, first, local, name },
   if (cmd.bareOf || !name)
     return;
   if (EXPORTS.has(name)) {
-    base.seen.named ??= SWITCHES.find((key) => typed.some((a) => a.value.split("=")[0] === key));
+    base.seen.named ??= SWITCHES2.find((key) => typed.some((a) => a.value.split("=")[0] === key));
     base.seen.unread ??= typed.find((a) => !a.value.startsWith("-") && marked(a.value.split("=")[0]));
     return;
   }
@@ -19722,7 +19779,7 @@ var visitor2 = (depth, base) => async (cmd, { args: typed, first, local, name },
   if (nested === -1)
     return own && HOOKED_LINE.test(BARE4(base.line)) ? `no-ours-merge hook refuses ${visible(name)} with ${own} in its environment on a line that runs a git commit, merge, pull or push, which it may run with its hooks skipped. ${WITHOUT}` : undefined;
   const before = args.slice(0, nested);
-  const assigned = SWITCHES.find((key) => before.some((a) => a.value.startsWith(`${key}=`)));
+  const assigned = SWITCHES2.find((key) => before.some((a) => a.value.startsWith(`${key}=`)));
   const hidden = first && marked(first.value) ? first : before.find((a, j) => marked(a.value) && before.slice(0, j).some((w) => program(w.value) === "env"));
   return judgeGit2(args.slice(nested + 1), env, depth, ctx, {
     cluster: false,
@@ -19771,7 +19828,7 @@ var ALLEXPORT = [
   new RegExp(`\\b(?:setopt|${SHELL_WORDS})\\b${OPTIONS}${AFTER_C}\\s+[-+]\\S*[$\`]`),
   new RegExp(`\\b(?:setopt|${SHELL_WORDS})\\s+[$\`]`)
 ];
-var exported = (bare) => namesMode(bare) || ALLEXPORT.some((mode) => mode.test(bare)) ? SWITCHES.find((key) => new RegExp(`(?<!\\w)${key}(?!\\w)`).test(bare)) ?? MODE : undefined;
+var exported = (bare) => namesMode(bare) || ALLEXPORT.some((mode) => mode.test(bare)) ? SWITCHES2.find((key) => new RegExp(`(?<!\\w)${key}(?!\\w)`).test(bare)) ?? MODE : undefined;
 var candidate5 = (command) => command.includes("$'") || /ours|veri|alias|config-env|hookspath|--ren|rename-section|lefthook|(?:^|\s)-c\s|(?:^|[\s{,])-[^\s-]*n|\{[^}]*(?:,|\.\.)/i.test(BARE4(command)) || /[$`]/.test(command) && HOOKED_LINE.test(command);
 var mergeCall = (command) => {
   const bare = BARE4(command);
@@ -21383,7 +21440,7 @@ var ALIASES = new Map(Object.entries({
   webhook: "webhooks"
 }));
 var COMMANDS2 = words("activity agent agent-runs ai-gateway alerts alias api bisect blob budgets build builders buy cache certs changelog ci comments config connect contract crons curl daemons deploy deploy-hooks dev dns domains drains env environments experiments feedback firewall flags git global-config guidance health help httpstat image images init inspect install integration integration-resource kms link list login logout logs mcp metrics microfrontends monitors notifications open organizations page-integrity permissions pricing project promote pull redeploy redirects remove rollback rolling-release routes sandbox schedules security setup signup skills storage tag teams telemetry tokens traces upgrade usage vcr version webhooks whoami");
-var READS2 = words("help inspect list logs whoami");
+var READS3 = words("help inspect list logs whoami");
 var LISTS = words("dns domains integration project teams");
 var HELP2 = new Set(["--help", "--version", "-h", "-v"]);
 var API_BODY = new Set(["--field", "--input", "--raw-field", "-F", "-f"]);
@@ -21514,7 +21571,7 @@ function judgeAll(args, fed, allowed) {
     return unread;
   const verdicts = [];
   for (const name of new Set(first.map((r) => commandOf4(r.positionals[0])))) {
-    if (name !== undefined && READS2.has(name))
+    if (name !== undefined && READS3.has(name))
       continue;
     const own = OWN2[name !== undefined && COMMANDS2.has(name) ? name : "deploy"];
     const options = own ? {
