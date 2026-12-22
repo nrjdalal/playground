@@ -131,6 +131,8 @@ describe("a restart after a login expires", () => {
       "r4-worker": record("r4-worker", "--model"),
       "r5-worker": record("r5-worker", "--model claude-opus-5-5 --effort low"),
       "r6-worker": record("r6-worker", "--model claude-opus-5-5 --effort high"),
+      // a checker of two PRs, whose comma spawn.sh's %q escapes
+      "r9-reviewer": record("r9-reviewer", `--effort max --pr ${PR}\\,${PR}0`),
       // a model models.claude no longer lists
       "r8-worker": record("r8-worker", "--model claude-opus-4-5 --effort low"),
       // an exec line that is no resume restore runs
@@ -151,6 +153,7 @@ describe("a restart after a login expires", () => {
     })
     // a reviewer runs on models.checker alone, so its record's model is dropped and its effort kept
     expect(resumeFlags("r2-reviewer", { checker: true, data })).toEqual({ effort: "max" })
+    expect(resumeFlags("r9-reviewer", { checker: true, data })).toEqual({ effort: "max" })
     // no record at all adds nothing
     expect(resumeFlags("r3-worker", { data })).toEqual({})
     expect(resumeFlags("r4-worker", { data })).toEqual({})
