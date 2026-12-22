@@ -1678,7 +1678,7 @@ if [ "$MODE" = close ]; then
   [ ! -e "$DATA/ops/leases.json" ] || env $UNSET "$BUN" --no-env-file "$REPO/packages/scripts/src/leases/cli.ts" --file "$DATA/ops/leases.json" release --holder "$NAME" < /dev/null > /dev/null 2>&1 || :
   [ -z "$unpinned" ] || { mkdir -p "$DATA/runtimes" && printf 'herdr\n' > "$DATA/runtimes/$NAME"; } 2>/dev/null ||
     refuse "it cannot write its runtime pin ($SHOWN/runtimes/$NAME)"
-  # The row reads ended before the pane closes, so a restore's resume that finds the session gone reads ended too and leaves it down; a close herdr refuses puts the row's status back.
+  # The row reads ended before the pane closes, a parked one staying parked, which restore leaves down too, so a restore's resume that finds the session gone reads ended too and leaves it down; a close herdr refuses puts the row's status back.
   # A parked row stays parked with its hold, which restore leaves down on its own, so a close writes nothing to it.
   was=$(roster_field "$NAME" status)
   # A pane under the name that stays runs the session the row and its close time belong to, so a close by id leaves both alone.
@@ -2219,7 +2219,7 @@ taken=$(tail -n 1 <<<"$holders" | cut -f 1)
 # It exits 3, so restore tells a live session, which it leaves as it is, from a resume that failed.
 [ -z "$taken" ] || [ -n "$CHECK" ] ||
   REFUSE_CODE=3 refuse "a live session already holds the name $NAME (pid $taken), so the new one would start under a generated name. A respawned session takes the name only once the old session is gone: close it first (its handoff written, SESSIONS.md End), then run this again."
-# restore's resume leaves a down row down, since a close ends the row before its pane closes: it reads the row once the session is gone and again just before the launch, exiting 4 on a down row, which restore prints as skipped, and its roster write keeps ended (write_row) for a close that lands after that.
+# restore's resume leaves a down row down, since a close ends the row, or leaves a parked one parked, before its pane closes: it reads the row once the session is gone and again just before the launch, exiting 4 on a down row, which restore prints as skipped, and its roster write keeps ended (write_row) for a close that lands after that.
 restoring_row_down() {
   [ "$MODE" = resume ] && [ -n "${SPAWN_RESTORING:-}" ] || return 1
   row_status=$(roster_field "$NAME" status)
