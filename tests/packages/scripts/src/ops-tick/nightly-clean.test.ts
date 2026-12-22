@@ -2307,6 +2307,48 @@ describe("other repos' worktrees", () => {
       expect(outbox(sent)).toContain(`worktree ${z.hub} kept: the roster could not be read`)
     })
 
+    // #3693: a half-removed checker clone, whose git reads would answer for the main checkout
+    test("a review-* or test-* folder with no .git goes through playground rm --worktree, and one with a .git, or under another name, is left alone", async () => {
+      const { answers, ctx, deps, dir, rms, runs, sent } = zs()
+      const [half, before, kept, other] = [
+        "review-71",
+        "test-72-before",
+        "review-73",
+        "PG-74-half",
+      ].map((name) => {
+        mkdirSync(join(dir, name, "web"), { recursive: true })
+        return join(dir, name)
+      }) as [string, string, string, string]
+      writeFileSync(
+        join(kept, ".git"),
+        `gitdir: ${join(dirname(dirname(dir)), ".git", "worktrees", "review-73")}\n`,
+      )
+      for (const [i, path] of [half, before].entries())
+        answers[path] = { code: 0, out: `Moved to the trash as 20261111T03000${i}Z-shell/1\n` }
+      await nightlyClean(deps)(ctx)
+      for (const path of [half, before]) {
+        expect(rmOf(rms, path)).toHaveLength(1)
+        expect(rmOf(rms, path)[0]).not.toContain("--discard")
+        expect(outbox(sent)).toContain(`worktree ${path} as trash 20261111T03000`)
+        expect(runs.some((r) => r[0] === "git" && r.includes(path))).toBe(false)
+      }
+      for (const path of [kept, other]) expect(rmOf(rms, path)).toEqual([])
+    })
+
+    test("a half-removed checker clone a live roster row names stays, and so does every one while the roster cannot be read", async () => {
+      const { ctx, data, deps, dir, rms, sent } = zs()
+      const half = join(dir, "review-71")
+      mkdirSync(half)
+      const row = { name: "ghi789-reviewer", status: "working", task: `keep ${half}` }
+      writeFileSync(join(data, "roster.json"), JSON.stringify({ agents: [row] }))
+      await nightlyClean(deps)(ctx)
+      expect(rmOf(rms, half)).toEqual([])
+      expect(outbox(sent)).toContain(`worktree ${half} kept: the roster names it`)
+      writeFileSync(join(data, "roster.json"), "{")
+      await nightlyClean(deps)(ctx)
+      expect(rmOf(rms, half)).toEqual([])
+    })
+
     test("a checkout rm's cap holds past the wait bound is left for the next run, named", async () => {
       const { answers, ctx, deps, leaf, rms, sent } = zs()
       answers[leaf] = {

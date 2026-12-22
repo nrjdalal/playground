@@ -359,7 +359,7 @@ A finished worker, reviewer or tester ends automatically (`scripts/ops/optimizer
   and a note directly in its own memory folder but `MEMORY.md` (a regular file) are the places `playground rm` clears there for that session alone, and every other path there stays refused,
   another live session's scratch included,
   but the ended session's `scratchpad/<folder>/` or `scratch/<folder>/` below.
-  `playground rm` takes 3 removals a session a minute and refuses a 4th ("refused a 4th removal"), so a cleanup by hand removes one path a call and, past the third, waits about 65 s before the next.
+  `playground rm` takes 3 removals a session a minute and refuses a 4th ("refused a 4th removal"), so a cleanup by hand removes one path a call, each with `--wait`, which sleeps until the next one is allowed.
   A `scratchpad/<folder>/` or `scratch/<folder>/` whose session has ended, a real folder no live roster row names as itself or as `<folder>-<role>`, clears whole through `playground rm <path>`, so Ops clears it on its lead's word as it does a worktree.
   A session saves every download inside one of its own folders, `~/.playground/scratch/<name>/` or `scratchpad/<name>/` beside it; a loose regular file directly in `scratch/` named `<name>-*` or `<name>.*` is also its own, which `playground rm` clears, and every other loose entry there it refuses.
   A `scratch/` folder or loose `<id>-*` file, or a `scratchpad/` folder, left once its session is gone, with no live session, no roster row naming it that has not ended and no ended row naming it closed under 7 days ago, the nightly clean moves to the trash whole, past the 5,000-file tripwire ([LIFECYCLE.md](LIFECYCLE.md)).

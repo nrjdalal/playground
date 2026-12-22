@@ -25,7 +25,12 @@ import { liveHeads, present, type Tip } from "./live-refs"
 export type Roots = { home: string; main: string; trash: string }
 
 // protected and tripwire refusals go to the dispatcher through the ops notify line; refused is a plain no, as is a per-minute cap refusal after its burst's first (firstOfBurst), so a burst alerts once, and a session's own scratch or scratchpad folder over the tripwire, which it leaves in place at its end.
-export type Refusal = { kind: "protected" | "refused" | "tripwire"; refused: string }
+// waitMs is on a per-minute cap refusal alone: how long until the session may move again.
+export type Refusal = {
+  kind: "protected" | "refused" | "tripwire"
+  refused: string
+  waitMs?: number
+}
 
 // A process with a working folder: its command line, and the unix sockets it holds open, read for an agent-browser daemon alone.
 export type Proc = { command: string; cwd: string; pid: number; sockets: string[] }
@@ -149,6 +154,11 @@ export const CARVE_OUTS: Record<string, CarveOut> = {
   },
 }
 
+// The one-off folders directly in the data folder's ops/ that the Ops lead's session may move to the trash, A to Z, each with what made it; every other entry there is a job's own and stays protected.
+const OPS_FOLDERS: Record<string, string> = {
+  searxng: "a search server's one-off trial: one settings file",
+}
+
 const HOME_DIRS = [".claude", ".config", ".gnupg", ".playground", ".ssh", "Library", "Music"]
 const BATCH = /^(\d{8}T\d{6}Z)-([A-Za-z0-9][A-Za-z0-9-]*)$/
 const ID = /^(\d{8}T\d{6}Z-[A-Za-z0-9][A-Za-z0-9-]*)\/(\d+)$/
@@ -177,7 +187,7 @@ const real = (path: string): string => {
 const inside = (path: string, root: string): boolean =>
   path === root || path.startsWith(root.endsWith(sep) ? root : root + sep)
 
-const worktreesOf = (roots: Roots): string => join(real(roots.main), ".claude", "worktrees")
+const worktreesOf = (main: string): string => join(real(main), ".claude", "worktrees")
 
 // The data folder, real: the trash's parent, as every caller's roots build the trash from dataDirOf's folder, so an absolute PLAYGROUND_DATA_DIR away from HOME/.playground is read where it is (issue 3412).
 export const dataOf = (roots: Roots): string => real(dirname(resolve(roots.trash)))
@@ -203,7 +213,7 @@ export const worktreeRepo = (path: string, roots: Roots): string | null => {
   const abs = resolve(path)
   const at = join(real(dirname(abs)), basename(abs))
   const folder = dirname(at)
-  if (folder === worktreesOf(roots))
+  if (folder === worktreesOf(roots.main))
     return !lstat(at)?.isDirectory() || goneGitdir(at) ? null : real(roots.main)
   const repo = dirname(dirname(folder))
   if (basename(folder) !== "worktrees" || basename(dirname(folder)) !== ".claude") return null
@@ -219,6 +229,18 @@ export const worktreeRepo = (path: string, roots: Roots): string | null => {
     .split("\n")
     .some((line) => line.startsWith("worktree ") && real(line.slice(9)) === at)
   return list.exitCode === 0 && listed ? repo : null
+}
+
+// Whether path is a real folder directly in the main checkout's .claude/worktrees with no .git at all, as a half-removed clone leaves: git run in it answers for the main checkout around it, so nothing git or GitHub says of it counts; one whose .git cannot be read is none.
+export const bareWorktree = (path: string, main: string): boolean => {
+  const abs = resolve(path)
+  const at = join(real(dirname(abs)), basename(abs))
+  if (dirname(at) !== worktreesOf(main) || !lstat(at)?.isDirectory()) return false
+  try {
+    return lstatSync(join(at, ".git"), { throwIfNoEntry: false }) === undefined
+  } catch {
+    return false
+  }
 }
 
 // Whether a path is a worktree playground rm --worktree takes, by worktreeRepo.
@@ -391,6 +413,21 @@ const retiredOf = (path: string, data: string): string | undefined => {
   return retiredPlace(own, data) && lstat(own)?.isDirectory() ? own : undefined
 }
 
+// An ops/ one-off's own place: directly in the data folder's ops/, a real folder, under a name OPS_FOLDERS lists; removal and restore both read it.
+const opsPlace = (own: string, data: string): boolean =>
+  dirname(own) === join(real(data), "ops") && Object.hasOwn(OPS_FOLDERS, basename(own))
+
+// The listed ops/ folder path is, when it is that real folder (not a symlink) at its own place and the session is an Ops lead's by its name; else undefined.
+const opsFolderOf = (path: string, data: string, session: string): string | undefined => {
+  const abs = resolve(path)
+  const own = join(real(dirname(abs)), basename(abs))
+  return placedKindOf(session, undefined) === "ops" &&
+    opsPlace(own, data) &&
+    lstat(own)?.isDirectory()
+    ? own
+    : undefined
+}
+
 // An approved Remove on the nightly-clean list for one exact path: the list's id (its card) and the bytes it listed, which the path must still hold.
 export type Approved = { bytes: number; card: string }
 
@@ -446,14 +483,14 @@ const whyProtected = (
     }
   if (
     inside(path, main) &&
-    !path.startsWith(worktreesOf(roots) + sep) &&
+    !path.startsWith(worktreesOf(roots.main) + sep) &&
     !(strayPath && path !== main && inside(path, strayPath))
   )
     return `${path} is inside the main checkout ${main}`
   return null
 }
 
-// Why a path may not be deleted, or null: checked at the path's own place and at its symlink's target. A session's name exempts its own two scratch folders, its own loose scratch file, its own settings files (SESSION_SETTINGS) and a note directly in its own memory folder, MEMORY.md aside (ownScratchOf), and the paths in `ended`, ended sessions' scratch and scratchpad folders (endedPadOf), gone sessions' entries directly in scratch/ (goneScratchOf) and the retired data folders (retiredOf), and nothing else; with stray, the path itself is exempt from the main checkout's refusal alone, as playground rm --stray checked it untracked (issue 3083).
+// Why a path may not be deleted, or null: checked at the path's own place and at its symlink's target. A session's name exempts its own two scratch folders, its own loose scratch file, its own settings files (SESSION_SETTINGS) and a note directly in its own memory folder, MEMORY.md aside (ownScratchOf), and the paths in `ended`, ended sessions' scratch and scratchpad folders (endedPadOf), gone sessions' entries directly in scratch/ (goneScratchOf), the retired data folders (retiredOf) and Ops' own listed ops/ folders (opsFolderOf), and nothing else; with stray, the path itself is exempt from the main checkout's refusal alone, as playground rm --stray checked it untracked (issue 3083).
 export function isProtected(
   path: string,
   roots: Roots,
@@ -592,6 +629,15 @@ const recentMoves = (trash: string, session: string, now: Date): TrashEntry[] =>
     .filter((entry) => Date.parse(entry.at) > since)
 }
 
+// How long until the per-minute cap lets a session with these recent moves, as many as the cap or more, move again, in ms: until the oldest move that fills it leaves the window.
+const waitOf = (recent: TrashEntry[], now: Date): number =>
+  recent
+    .map((entry) => Date.parse(entry.at))
+    .sort((a, b) => a - b)
+    .at(-LIMITS.perMinute)! +
+  CAP_WINDOW_MS -
+  now.getTime()
+
 // How many more moves a session may make before the per-minute cap refuses one, so a caller with several moves to make can refuse before its first; read-only.
 export const movesLeft = (trash: string, session: string, now = new Date()): number =>
   Math.max(0, LIMITS.perMinute - recentMoves(trash, session, now).length)
@@ -669,6 +715,8 @@ export function quarantine(
     session: string
     // playground rm --stray's path, checked untracked and unignored there: exempt from the main checkout's refusal alone (issue 3083)
     stray?: true
+    // playground rm --wait's try, which sleeps through a cap refusal, so that refusal is a plain no and spends no burst's alert
+    waits?: true
     worktree?: Holders
   },
   roots: Roots,
@@ -689,10 +737,12 @@ export function quarantine(
   const rehearsal = opts.approved && rehearsalOf(abs, data)
   const live = opts.ended
   const goneEntry = opts.gone && goneScratchOf(abs, data)
+  const opsFolder = opsFolderOf(abs, data, opts.session)
   const ended =
     (live && SCRATCH_DIRS.map((dir) => endedPadOf(abs, data, live, dir)).find(Boolean)) ||
     goneEntry ||
-    retiredOf(abs, data)
+    retiredOf(abs, data) ||
+    opsFolder
   const carve = carveOutOf(
     abs,
     opts.carveOut,
@@ -714,7 +764,7 @@ export function quarantine(
   if (
     !isWorktree &&
     opts.worktree &&
-    real(dirname(abs)) === worktreesOf(roots) &&
+    real(dirname(abs)) === worktreesOf(roots.main) &&
     !lstat(abs)?.isDirectory()
   )
     return refused(
@@ -722,23 +772,19 @@ export function quarantine(
     )
   if (!isWorktree && opts.worktree)
     return refused(
-      `--worktree takes a folder in ${worktreesOf(roots)} or a git worktree in another repo's .claude/worktrees, not ${abs}: playground rm ${abs} moves a folder outside it to the trash, with no --worktree or --discard, up to ${LIMITS.files.toLocaleString("en-US")} files or ${LIMITS.bytes / 1024 ** 3} GB; leave a bigger tree in place for your lead's cleanup`,
+      `--worktree takes a folder in ${worktreesOf(roots.main)} or a git worktree in another repo's .claude/worktrees, not ${abs}: playground rm ${abs} moves a folder outside it to the trash, with no --worktree or --discard, up to ${LIMITS.files.toLocaleString("en-US")} files or ${LIMITS.bytes / 1024 ** 3} GB; leave a bigger tree in place for your lead's cleanup`,
     )
   const held = opts.worktree && worktreeRefusal(abs, roots, opts.worktree)
   if (held) return refused(held)
   const now = io.now ?? new Date()
   const trash = real(roots.trash)
   const recent = recentMoves(trash, opts.session, now)
-  if (recent.length >= LIMITS.perMinute)
-    return refused(
-      `refused a ${recent.length + 1}th removal: ${opts.session} moved ${recent.length} paths in the last minute, the most one session may`,
-      firstOfBurst(trash, opts.session, recent) ? "tripwire" : "refused",
-    )
-  // The measure skips the tree's rebuildable folders, so the tripwire judges what the trash will hold and a refused rm keeps its tree whole; the strip runs on the moved tree, once every refusal is past. A carve-out's move keeps its tree whole, and an ended session's whole scratch or scratchpad folder, the session's own temp folder and a path inside it, a path inside the session's own scratchpad folder (a ship rehearsal's two clones), or a retired data folder skips the file count, keeping the byte cap; with gone, a gone session's entry directly in scratch/ skips both, since a bench run's copies pass 2 GB and nothing else clears them (issue 3142).
+  // The measure skips the tree's rebuildable folders, so the tripwire judges what the trash will hold and a refused rm keeps its tree whole; the strip runs on the moved tree, once every refusal is past. A carve-out's move keeps its tree whole, and an ended session's whole scratch or scratchpad folder, the session's own temp folder and a path inside it, a path inside the session's own scratchpad folder (a ship rehearsal's two clones), or a retired data folder skips the file count, keeping the byte cap, while a listed ops/ folder keeps both; with gone, a gone session's entry directly in scratch/ skips both, since a bench run's copies pass 2 GB and nothing else clears them (issue 3142).
   const own = join(real(dirname(abs)), basename(abs))
   const temp = inOwnTemp(own, opts.session, io.tmp ?? "/tmp")
   const ownPad = join(real(join(data, "scratchpad")), opts.session)
-  const whole = (ended && own === ended) || temp || (own !== ownPad && inside(own, ownPad))
+  const whole =
+    (ended && own === ended && !opsFolder) || temp || (own !== ownPad && inside(own, ownPad))
   // an approved path moves whole, its size already checked against the card's
   const cap =
     carve ??
@@ -747,12 +793,14 @@ export function quarantine(
       : whole
         ? { ...LIMITS, files: Infinity }
         : LIMITS)
+  // nothing proves a bare folder's work is held elsewhere, so it keeps the tripwire a worktree goes past
+  const capped = !opts.worktree || bareWorktree(abs, roots.main)
   const { files, size } = measure(abs, {
-    limits: opts.worktree ? undefined : cap,
+    limits: capped ? cap : undefined,
     skip: carve ? undefined : isRebuildable,
   })
   // A session's own folder, or a path inside it, over the tripwire is a plain no, matched at its own place and never at a symlink's target, so every other path keeps the alert.
-  if (!opts.worktree && (files > cap.files || size > cap.bytes))
+  if (capped && (files > cap.files || size > cap.bytes))
     return temp
       ? refused(
           `${abs} holds over ${LIMITS.bytes / 1024 ** 3} GB, past the tripwire: it stays in place`,
@@ -772,7 +820,17 @@ export function quarantine(
   if (dev(abs) !== dev(trash)) return refused(otherVolume(abs, trash))
   const cloned = opts.worktree && cloneHolder(real(abs), opts.worktree.clones())
   if (cloned) return refused(cloned)
-  const kept = opts.worktree?.discard ? bundleUnpushed(abs, trash, opts.session, now) : {}
+  // the cap comes after every other refusal, so playground rm --wait sleeps only for a move nothing else refuses
+  if (recent.length >= LIMITS.perMinute) {
+    const waitMs = waitOf(recent, now)
+    const text = `refused a ${recent.length + 1}th removal: ${opts.session} moved ${recent.length} paths in the last minute, the most one session may; the next may go in ${Math.ceil(waitMs / 1000)} s`
+    const alerts = !opts.waits && firstOfBurst(trash, opts.session, recent)
+    return { ...refused(text, alerts ? "tripwire" : "refused"), waitMs }
+  }
+  const kept =
+    opts.worktree?.discard && !bareWorktree(abs, roots.main)
+      ? bundleUnpushed(abs, trash, opts.session, now)
+      : {}
   if ("refused" in kept) return refused(kept.refused)
   const batch = `${stamp(now)}-${opts.session}`
   mkdirSync(join(trash, batch), { recursive: true })
@@ -851,17 +909,17 @@ export function restore(
   const slot = join(trash, id)
   const items = existsSync(slot) ? readdirSync(slot) : []
   if (!entry || items.length !== 1) return refused(`no trash item ${id}`)
-  // an ended session's item comes back only into its folder directly in scratchpad/ or scratch/, a gone session's entry directly in scratch/ or a retired data folder back to its own place, reached through no symlink (at the folder or between), and is refused anywhere else
+  // an ended session's item comes back only into its folder directly in scratchpad/ or scratch/, a gone session's entry directly in scratch/, a retired data folder or a listed ops/ folder back to its own place, reached through no symlink (at the folder or between), and is refused anywhere else
   let back: string[] = []
   if (entry.ended) {
     const pads = SCRATCH_DIRS.map((dir) => real(join(dataOf(roots), dir)))
     const parent = dirname(entry.path)
     const at = existsSync(parent) ? join(real(parent), basename(entry.path)) : entry.path
     const stands = lstat(entry.ended)
-    if (retiredPlace(entry.ended, dataOf(roots))) {
+    if (retiredPlace(entry.ended, dataOf(roots)) || opsPlace(entry.ended, dataOf(roots))) {
       if (at !== entry.ended)
         return refused(
-          `${entry.path} came from ${entry.ended}, a retired data folder, which no longer reaches it as that real folder directly in ${dataOf(roots)}`,
+          `${entry.path} came from ${entry.ended}, which no longer reaches it as that real folder directly in ${dirname(entry.ended)}`,
         )
     } else if (
       !pads.includes(dirname(entry.ended)) ||
@@ -1061,7 +1119,7 @@ export function linkPlaces(
 // The links outside a worktree that point into it, as its refusal naming the first three, or null: the entries of each other worktree, of the main checkout and of the worktree's own repo, and each place, and of its node_modules one level deep, as a node_modules clone makes them; a link whose target is missing or lies outside the worktree does not count.
 const linkHolder = (at: string, roots: Roots, places: string[]): string | null => {
   const links: string[] = []
-  const siblings = [...dirsIn(worktreesOf(roots)), ...dirsIn(dirname(at))]
+  const siblings = [...dirsIn(worktreesOf(roots.main)), ...dirsIn(dirname(at))]
   for (const folder of new Set([...siblings, ...places].map(real))) {
     if (inside(folder, at)) continue
     const modules = join(folder, "node_modules")
@@ -1112,12 +1170,12 @@ const procHolder = (at: string, procs: Proc[] | null): string | null => {
   return `${by}: agent-browser session ${session}, which agent-browser --session ${session} close frees`
 }
 
-// Why a worktree may not be removed, or null: worktreeRepo takes it, the roster reads, no live session (but a live row holds no more a worktree sitting clean, detached, at a commit its base, origin/canary or another repo's default branch, holds), running clone, link from outside it or process holds it, and, unless --discard, it holds no uncommitted change and its HEAD's work is on origin/canary, or, for another repo's worktree, on that repo's default branch (defaultBase), or, for either, on a branch the remote itself holds now (remoteHolding), or, for another repo's worktree given an archive folder, archiveUnlanded has archived, with every remote read, each of its commits no remote holds.
+// Why a worktree may not be removed, or null: worktreeRepo takes it, the roster reads, no live session (but a live row holds no more a worktree sitting clean, detached, at a commit its base, origin/canary or another repo's default branch, holds), running clone, link from outside it or process holds it, and, unless --discard, it holds no uncommitted change and its HEAD's work is on origin/canary, or, for another repo's worktree, on that repo's default branch (defaultBase), or, for either, on a branch the remote itself holds now (remoteHolding), or, for another repo's worktree given an archive folder, archiveUnlanded has archived, with every remote read, each of its commits no remote holds; a bare folder (bareWorktree) reads no git, so any live row that names it holds it, a merged PR lifting none, and the holders alone decide.
 export function worktreeRefusal(path: string, roots: Roots, holders: Holders): string | null {
   const at = real(path)
   const repo = worktreeRepo(at, roots)
   if (repo === null)
-    return `${at} is not a worktree in ${worktreesOf(roots)} or a git worktree in another repo's .claude/worktrees`
+    return `${at} is not a worktree in ${worktreesOf(roots.main)} or a git worktree in another repo's .claude/worktrees`
   let agents: ({
     branch?: unknown
     kind?: unknown
@@ -1132,12 +1190,14 @@ export function worktreeRefusal(path: string, roots: Roots, holders: Holders): s
   } catch {
     return `the roster ${holders.roster} cannot be read, so no worktree is removed`
   }
+  const bare = bareWorktree(at, roots.main)
   const git = (...args: string[]) => {
+    if (bare) return { ok: false, out: "" }
     const run = Bun.spawnSync(["git", "-C", at, ...args], { stderr: "pipe", stdout: "pipe" })
     return { ok: run.exitCode === 0, out: run.stdout.toString().trimEnd() }
   }
   const top = git("rev-parse", "--show-toplevel")
-  if (!top.ok || real(top.out) !== at) return `${at} is not a git worktree`
+  if (!bare && (!top.ok || real(top.out) !== at)) return `${at} is not a git worktree`
   // a clone's linked worktrees each keep their own holds, so each goes first by its own --worktree; a prunable one is gone already
   const worktrees = lstat(join(at, ".git"))?.isDirectory()
     ? git("worktree", "list", "--porcelain")
@@ -1206,7 +1266,7 @@ export function worktreeRefusal(path: string, roots: Roots, holders: Holders): s
     const byBranch =
       typeof agent.branch === "string" && agent.branch.toLowerCase() === branch.toLowerCase()
     // a row holds by its pr and every PR in its prs, each matched on the worktree's repo by its number as the worktree's key (keys), but, where those PRs are its one hold, not by another PR that reads merged with HEAD at or behind its head (mergedHead) or clean on its base, so commits past it keep the hold, the worktree's own freed PR left to the freed check below; --pr lifts its own PR's hold, but under --discard only once that PR reads MERGED or CLOSED, so a live checker's clone of an open PR stays
-    const liftable = !holders.discard || holders.freed !== undefined
+    const liftable = !bare && (!holders.discard || holders.freed !== undefined)
     const matched = rowPullRequests(agent)
       .filter((u) => !(liftable && u === holders.pr))
       .flatMap((u) => {
@@ -1215,11 +1275,10 @@ export function worktreeRefusal(path: string, roots: Roots, holders: Holders): s
       })
       .filter(({ n, repo }) => keys.has(n) && (repos.size === 0 || repos.has(repo)))
     const byPrAlone = !byBranch && !byName && !byId
-    const prs = (
-      byPrAlone
-        ? matched.filter(({ n, u }) => n === String(holders.freed?.number) || !atMergedHead(u))
-        : matched
-    ).map(({ n }) => n)
+    const holding = byPrAlone
+      ? matched.filter(({ n, u }) => n === String(holders.freed?.number) || !atMergedHead(u))
+      : matched
+    const prs = holding.map(({ n }) => n)
     const byPr = prs.length > 0
     if (!byBranch && !byPr && !byName && !byId) continue
     // a clean detached checkout at a commit its base holds (origin/canary, or another repo's default branch) is a reader of that base, not the row's work, so a live row holds it no more
@@ -1232,7 +1291,7 @@ export function worktreeRefusal(path: string, roots: Roots, holders: Holders): s
       continue
     }
     // a finished PR frees its worktree from a row that names it by its branch or by that PR's own number alone, so a row naming another PR, or the session by name or id, still holds it; commits past the freed PR's head keep the hold, named with them, so --discard cannot take unmerged work
-    const freed = holders.freed
+    const freed = bare ? undefined : holders.freed
     const ownRow =
       !byName && !byId && prs.every((n) => freed !== undefined && n === String(freed.number))
     if (freed && ownRow && freed.head === head) {
@@ -1247,7 +1306,12 @@ export function worktreeRefusal(path: string, roots: Roots, holders: Holders): s
       const named = shas.length ? `: ${shas.join(", ")}` : ""
       return `${at} is held by ${agent.name}, which the roster lists as ${agent.status}, and its commits past merged PR #${freed.number}'s head stay${named}`
     }
-    return `${at} is held by ${agent.name}, which the roster lists as ${agent.status}`
+    const links = [
+      ...(byBranch ? [`its branch ${branch}`] : []),
+      ...holding.map(({ u }) => `its PR ${u}`),
+      ...(byName ? ["its name"] : byId ? [`its id ${id}`] : []),
+    ]
+    return `${at} is held by ${agent.name}, which the roster lists as ${agent.status}, by ${links.join(" and ")}`
   }
   const cloned = cloneHolder(at, holders.clones())
   if (cloned) return cloned
@@ -1255,7 +1319,7 @@ export function worktreeRefusal(path: string, roots: Roots, holders: Holders): s
   if (linked) return linked
   const working = procHolder(at, holders.procs)
   if (working) return working
-  if (holders.discard) return null
+  if (holders.discard || bare) return null
   const discard = `playground rm --worktree ${at} --discard removes it anyway, its commits no remote holds kept first in a git bundle beside it in the trash`
   const changed = git("status", "--porcelain", "-z", "--no-renames", "--untracked-files=all")
     .out.split("\0")
