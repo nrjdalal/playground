@@ -243,11 +243,12 @@ export const askState = (out: string): string | undefined => {
   }
 }
 
-// Pure: the resume a move runs, from a session's spawn.sh resume record: its exec line, which keeps its model, effort and PRs, with its account swapped for `to` and --priority added; null for a record with no exec line or an account that is no plain email.
-export function resumeCommand(record: string, to: string): string | null {
+// Pure: the resume a move runs, from a session's spawn.sh resume record: its exec line, which keeps its model, effort and PRs, with its account swapped for `to` and --priority added; a checker's keeps no model, since spawn.sh runs it on models.checker alone and refuses any other; null for a record with no exec line or an account that is no plain email.
+export function resumeCommand(record: string, to: string, checker: boolean): string | null {
   const exec = record.split("\n").find((l) => l.startsWith("exec "))
   if (!exec || !/^[\w.+-]+@[\w.-]+$/.test(to)) return null
-  const words = exec.slice("exec ".length).replace(/ --account \S+/g, "")
+  let words = exec.slice("exec ".length).replace(/ --account \S+/g, "")
+  if (checker) words = words.replace(/ --model \S+/, "")
   return `${words} --account '${to}' --priority`
 }
 
@@ -279,6 +280,7 @@ export function holdsOf(
 export async function runMoves(
   moves: Move[],
   deps: {
+    checker: (name: string) => boolean
     data: string
     dryRun: boolean
     marked?: (name: string) => boolean
@@ -292,7 +294,11 @@ export async function runMoves(
   const priority = join(deps.data, PRIORITY_MOVE)
   try {
     for (const move of moves) {
-      const resume = resumeCommand(await deps.record(move.name).catch(() => ""), move.to)
+      const resume = resumeCommand(
+        await deps.record(move.name).catch(() => ""),
+        move.to,
+        deps.checker(move.name),
+      )
       if (!resume) {
         out.push(`move of ${move.name} to ${move.to} skipped: its resume record holds no exec line`)
         continue
@@ -648,6 +654,10 @@ export async function moveCycle(options: {
   const split = hostedRequest(due.moves, asked, hosted, now)
   if (split.request) await writeAtomic(hostedPath, `${JSON.stringify(split.request)}\n`)
   const lines = await runMoves([...plan.moves, ...got.moves, ...split.moves], {
+    checker: (name) =>
+      ["reviewer", "tester"].includes(
+        factoryRoleOf(name, agents.find((a) => a?.name === name)?.kind),
+      ),
     data,
     dryRun: options.dryRun ?? false,
     marked: (name) => agents.find((a) => a?.name === name)?.priority === "1",

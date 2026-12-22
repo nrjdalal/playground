@@ -221,7 +221,8 @@ export const extRouter = new Hono<{ Variables: StoreVariables }>()
     "/search",
     describeRoute({
       tags: ["Extensions"],
-      description: "The words in each scope's accepted items, by line, at most 50",
+      description:
+        "The words in each scope's items, accepted or proposed, by line or key, at most 50",
       ...responses(validationErrorResponses),
     }),
     sValidator(

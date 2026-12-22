@@ -4,25 +4,29 @@ import { useQuery } from "@tanstack/react-query"
 import { useEffect, useRef, useState } from "react"
 
 import { ChecksCard, NO_API, ONBOARD_URL, readChecks } from "@/components/first-run/checks"
+import { LINK_ONLY, SignInByLink } from "@/components/first-run/sign-in-link"
 import { Alert, AlertDescription } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
 import { CenterSpinner, Spinner } from "@/components/ui/spinner"
 import { config } from "@/lib/config"
 import { firstRunView, gateOf, keptSignIn, markTried, triedJustNow } from "@/lib/first-run"
-import { canContinue, ONBOARD_QUERY_KEY, refusalOf } from "@/lib/onboard"
+import { canContinue, linkOnly, ONBOARD_QUERY_KEY, refusalOf } from "@/lib/onboard"
 
 const GATE_POLL_MS = 2_000
 const NOT_KEPT =
   "You were signed in, but this browser did not keep the session. Allow cookies for this address, then try again."
 
-// POST sign-in or finish: either sets the owner's session cookie, then the page loads again as the dashboard; else the refusal's words.
+// POST sign-in or finish: either sets the owner's session cookie, then the page loads again as the dashboard; else LINK_ONLY or the refusal's words.
 const signIn = async (route: "finish" | "sign-in"): Promise<string | undefined> => {
   const response = await fetch(`${ONBOARD_URL}/${route}`, {
     credentials: "include",
     method: "POST",
   }).catch(() => undefined)
   if (!response) return NO_API
-  if (!response.ok) return refusalOf(await response.json().catch(() => null), response.status)
+  if (!response.ok) {
+    const body = await response.json().catch(() => null)
+    return linkOnly(body) ? LINK_ONLY : refusalOf(body, response.status)
+  }
   markTried(sessionStorage, Date.now())
   window.location.reload()
   return undefined
@@ -37,7 +41,7 @@ export function FirstRun({ gate }: { gate: "normal" | "setup" }) {
   const [finishing, setFinishing] = useState(false)
   const tried = useRef(false)
   const checks = useQuery({
-    enabled: signedIn === false,
+    enabled: signedIn === false && refused !== LINK_ONLY,
     queryFn: readChecks,
     queryKey: ONBOARD_QUERY_KEY,
     retry: false,
@@ -65,7 +69,7 @@ export function FirstRun({ gate }: { gate: "normal" | "setup" }) {
         return setSignedIn(false)
       }
       const refusal = await signIn("sign-in")
-      if (refusal === NO_API) setRefused(refusal)
+      if (refusal === NO_API || refusal === LINK_ONLY) setRefused(refusal)
       if (refusal) setSignedIn(false)
     })()
   }, [gate])
@@ -79,6 +83,7 @@ export function FirstRun({ gate }: { gate: "normal" | "setup" }) {
     }
   }
 
+  if (refused === LINK_ONLY) return <SignInByLink />
   const view = firstRunView({ done: checks.data?.done, gate, signedIn })
   const failure = refused ?? checks.error?.message
   if (view === "frame" && !failure)

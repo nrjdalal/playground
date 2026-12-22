@@ -33,6 +33,7 @@ Sessions run in bypass-permissions mode, yet some commands still prompt (`rm`, a
    Read [SPAWN.md](SPAWN.md) for the command of the mode you start (a worker, a runner, a checker's or probe's column, a manager) and for each flag you pass,
    and before you act on a refusal: it holds the capacity gate, the launch line with its model and effort, the resume, `--account`, `--backend glm`, `--backend local`, `--runtime herdr` with `spawn.sh restore`, `--check`, `--sandbox`, and the role and settings every launch carries.
    Before a building worker's start, its lead makes its worktree, `<main checkout>/.claude/worktrees/<branch>` on a new branch from `origin/canary`, gives it an `.env` by the `dev` skill's Start, a no-stack chore's included, and starts the worker with `--in` that worktree.
+   A worker's brief carries one `Class:` line, `opus`, `sonnet`, `haiku` or `local`, picked by brief-rush's model rule (`scripts/briefs/brief-rush.md`); spawn.sh sets the model and effort from it and refuses a brief without one.
    spawn.sh refuses a building worker whose folder is the main checkout, or any folder under its `.claude/worktrees/` with no `.env`, another repo's clone included, and its refusal prints the commands that make both;
    a worker on another repo's clone starts `--in` a Playground worktree beside the clone ([SPAWN.md](SPAWN.md#modes)), and a worker that only reads starts with `--reads-only` wherever it is.
    Done when the worktree is on its branch and holds an `.env`.
@@ -67,6 +68,7 @@ Sessions run in bypass-permissions mode, yet some commands still prompt (`rm`, a
    the lead's plan review checks that line before the worker builds,
    since two guard PRs that reserved a command for one role each took 6 rounds, 4 to 5 of their 12 spent on lists of refused spellings that the final allow list or launch check made moot.
    A worker starts its checkers in one step, once its PR's head is ready (its checks green at it): its reviewer always, and its tester (`bun run name tester`) with it when a tester's drive is due, since a reviewer started later left heads waiting over an hour; ops-sweep tells the worker's lead of a head ready 20 minutes with no review round and no live reviewer.
+   A re-test after a merge or a new head reuses the ended tester's clones under the same name, rolled onto the new head, a 0.6 s install measured, against the full install a fresh clone needs.
    Done when both are briefed, or the reviewer alone for a PR with no `web/next/` change.
    A worker's brief says that before a push it runs check-types through run-slot, marks its head green with `bun packages/scripts/src/touched-green.ts <its name>` (which runs the whole list `extensions/core/skills/code-review-loop/scripts/state.ts touched-tests <worktree> origin/canary HEAD` prints through run-slot, a docs-only head only the tests on it that can read a doc,
    `readsDocs` in `packages/scripts/src/touched-green.ts`), and leaves the full suite to GitHub Actions,
@@ -79,7 +81,7 @@ Sessions run in bypass-permissions mode, yet some commands still prompt (`rm`, a
    its own settings files, each a regular file named as safe-delete's `SESSION_SETTINGS` lists spawn.sh's per-session builds (`factory-settings-400k-memory-<name>.json` and the closed sandbox's `factory-settings-sandbox-closed-400k-<name>.json`, under any backend, `manager-` or sandbox tag and window),
    a note directly in its own memory folder but `MEMORY.md` (a regular file), an ended session's whole `scratchpad/<folder>/` or `scratch/<folder>/` and a retired data folder whole (safe-delete's `RETIRED` list, `ci` today) clear,
    through a plain `playground rm <path>`, and every other path there stays refused;
-   the ended folder, a retired data folder, a folder inside the caller's own `scratchpad/<name>/` (a ship rehearsal's two clones) and the caller's own temp folder (`/tmp/playground-<name>.*`) skip the 5,000-file tripwire and keep the 2 GB cap.
+   the ended folder, a retired data folder, a folder inside the caller's own `scratchpad/<name>/` (a ship rehearsal's two clones) and the caller's own temp folder (`/tmp/playground-<name>.*`) or a path inside it skip the 5,000-file tripwire and keep the 2 GB cap.
    A guarded org's clone goes where `scripts/briefs/new-reviewer.md` puts it, in the org's folder (code-review-loop says why).
    A worker's brief says that a PR holding a long-lived connection (a socket, a pub/sub subscriber, a retrying client) puts code-review-loop's lifecycle table in its Evidence before round 1, one row per path from connect to close.
    A worker's brief says that a PR loosening a guard puts code-review-loop's refusal table in its Evidence before round 1: a `canary | head` row for each row it adds to `tests/scripts/hooks/fixtures/refused-forms/` or names in a source file's `allowed` list, and the refused-forms test's pass count at canary and at the head for the rest.
@@ -132,7 +134,7 @@ Done when `ListAgents` shows the session busy on the brief and the roster shows 
 A reviewer's round sorts its findings into blocking, should-fix and nits; the worker's answer follows these rules, so a PR's rounds stay short and its nits land where they cost nothing.
 
 - A fix push carries only blocking and should-fix items, plus a merge of `canary` (below), and a body-only fix is a `gh pr edit` with no push, so a push always moves the head for a reason the reviewer named.
-  Tell your reviewer by `SendMessage` once a body-only fix lands, since its head waiter sees no body edit and it holds the verdict until you do (code-review-loop's last 5/5).
+  Answer a round you push nothing for, a body-only fix included, with one `SendMessage` asking your reviewer for a score at the same head, since its waiter wakes on a push or a close alone.
 - A fix push merges `canary` into the branch, and the touched tests (code-review-loop's **The touched tests**) run green on that merge before you ask for the next round, since every round opens with code-review-loop's merge check (its step 2), and a conflict or a test red only on the merge ends that round as one blocking finding with no full read.
   A test red beside the others and green alone gets one issue in place of a second rerun, as code-review-loop's step 2 gives a `BATCH-RED`, opened by you when you see it first, else linked to your reviewer's; on a work-org PR, you send it to your lead, who sends it up the chain (**tickets**), and the lone run's output is that run's own console output.
   On a branch whose diff touches a hook bundle's input, make that merge from a clean tree with `bun run hooks:merge-canary` (`packages/scripts/src/hooks-merge-canary.ts`), then check `git status` is clean before you ask for the round, since a plain merge can join a bundle by text into a broken build.
@@ -381,7 +383,7 @@ It closes the one pane spawn.sh opened for that name, found by the label it set,
 A session whose start stopped before its runtime pin closes the same way while its resume record stands and one pane carries its label, its pin written as herdr first.
 It refuses a session whose runtime pin reads another word or that has no resume record, a server that is down or a herdr that is not the pinned one, no pane or two panes carrying the label, and your own pane, quoting herdr's words when herdr refuses the close.
 Of two panes carrying the label, `spawn.sh close <name> <session-id>` closes the one whose claude runs that session, and leaves the roster row and its close time to the other.
-It sets the session's roster row to `ended` itself just before the pane closes, so a restore that finds the session gone leaves it down, and puts the old status back when herdr refuses the close;
+It sets the session's roster row to `ended` itself just before the pane closes, but leaves a parked row parked with its hold, so a restore that finds the session gone leaves it down, and puts the old status back when herdr refuses the close;
 it leaves the pins and the resume record in place, so `spawn.sh resume` can reopen the session, setting the row back to `starting`, as any new start of that name does;
 a reviewer or tester comes back with `--pr <the PR it serves now>`, which replaces the PRs its row lists ([SPAWN.md](SPAWN.md#modes), scripts/README.md's spawn.sh).
 

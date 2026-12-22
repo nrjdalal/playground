@@ -14,13 +14,15 @@ export type ExtFacts = {
   // The repository is one no-extension-repo-write guards.
   guarded: boolean
   head: string
+  // The repo's reviewer logins (github.reviewers), whose verdicts count beside the viewer's.
+  logins?: string[]
   // GitHub's word on the merge: MERGEABLE, CONFLICTING or UNKNOWN.
   mergeable: string
   repo: string
   // The roster's reviewer sessions that list the PR, none of them a session that lists it as its own.
   reviewers: string[]
   state: string
-  // The GitHub account every session posts as, whose comments alone carry a verdict.
+  // The main gh login, which workers push and open PRs as; its comments carry a verdict, as the logins' do.
   viewer: string
   // The workflow files at the head or on the default branch, whichever holds more.
   workflows: number
@@ -57,6 +59,7 @@ export function gatesOf(facts: ExtFacts): Gate[] {
     comments: facts.comments,
     head: facts.head,
     owner: facts.viewer,
+    reviewers: facts.logins,
   }).get("review")
   return [
     {

@@ -21,8 +21,8 @@ import {
 const pages = join(import.meta.dir, "../../../../../web/next/src/app/(protected)")
 
 describe("APPS", () => {
-  test("every app's display name is one capitalised word", () => {
-    for (const app of APPS) expect(app.title, app.id).toMatch(/^[A-Z][a-z]+$/)
+  test("every app's display name is one capitalised word, a brand's in its own casing", () => {
+    for (const app of APPS) expect(app.title, app.id).toMatch(/^[A-Z][A-Za-z]+$/)
   })
 
   test("every app takes its title's word as its id and its segment", () => {
@@ -56,9 +56,9 @@ describe("APPS", () => {
 })
 
 describe("where an app is reached", () => {
-  test("the aside's squares, the Apps tab and the Apps home list Changelog, Plan, Previews and Usage parked", () => {
+  test("the aside's squares, the Apps tab and the Apps home list Changelog and WhatsApp, Plan, Previews and Usage parked", () => {
     const ids = dashboardApps().map((app) => app.id)
-    expect(ids).toEqual(["changelog"])
+    expect(ids).toEqual(["changelog", "whatsapp"])
     for (const parked of PARKED_APPS) expect(ids).not.toContain(parked)
   })
 
@@ -99,7 +99,13 @@ describe("your apps' order and which show", () => {
 
   test("a stored order leads, and an app it does not name follows in apps.ts order", () => {
     const prefs = parseAppPrefs(JSON.stringify({ hidden: [], order: ["usage", "plan"] }))
-    expect(ids(arrangeApps(all, prefs))).toEqual(["usage", "plan", "changelog", "previews"])
+    expect(ids(arrangeApps(all, prefs))).toEqual([
+      "usage",
+      "plan",
+      "changelog",
+      "previews",
+      "whatsapp",
+    ])
   })
 
   test("a hidden app leaves the squares and stays in the manager's list", () => {
@@ -117,7 +123,7 @@ describe("your apps' order and which show", () => {
 
   test("a move writes the whole order, as the list shows it", () => {
     const prefs = moveApp(parseAppPrefs(null), ids(all), 3, 0)
-    expect(prefs.order).toEqual(["usage", "changelog", "plan", "previews"])
+    expect(prefs.order).toEqual(["usage", "changelog", "plan", "previews", "whatsapp"])
     expect(ids(arrangeApps(all, prefs))).toEqual(prefs.order)
   })
 

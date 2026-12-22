@@ -37,7 +37,7 @@ describe("under the gates it spawns", () => {
     ])
     const command = launchAfterRm(r)
     expect(command).toStartWith(
-      `(env PLAYGROUND_ROLE=worker claude -n worker-brave-otter --model claude-opus-5-5 --effort high --settings `,
+      `(env PLAYGROUND_ROLE=worker claude -n worker-brave-otter --model claude-opus-5-6 --effort high --settings `,
     )
     expect(command).toContain("~/.playground/brief-x.md")
     expect(command).toContain("(to: builder)")

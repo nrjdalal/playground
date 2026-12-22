@@ -41,8 +41,11 @@ How the Dashboard shows each role, how a session is named and when a dev stack r
   A new ask runs the dispatcher, the Planner, the Builder, Ops, by [DISPATCH.md](DISPATCH.md)'s first rule.
 - Each worker reports to the manager that started it (the Builder, unless Ops, the Planner or an orchestrator ran its start), each runner to Ops, each probe to the session that spawned it, and the Planner, the Optimizer and the Assistant to the dispatcher.
   Your brief names yours, and a checker whose worker has ended reports to that worker's lead by its kind: the Builder, or Ops for a checker Ops spawned; when `ListAgents` lists no session by that name, send to the dispatcher.
-- The Builder and Ops send merges, ETA moves, new PRs, staffing and plan updates to the Planner directly.
-  They send the dispatcher only what the owner must see or decide: the status of the owner's own asks, any org work, a blocker or slip on something the owner waits for, a decision only the owner can make, and a finding for the playbook.
+- The Builder and Ops send merges, staffing and plan updates to the Planner directly.
+  A worker puts its PR number and ETA on its own roster row (`roster.ts set <name> pr=<url> eta=<iso>`), and the Planner and the dispatcher read it there on their own beat.
+  Send a message only when it carries news: a result, a status, a blocker, a question or a decision.
+  A manager sends at once news its reader acts on now or a change to one of the owner's own asks, and holds the rest for one message an hour.
+  The Builder and Ops send the dispatcher only what the owner must see or decide: the status of the owner's own asks, any org work, a blocker or slip on something the owner waits for, a decision only the owner can make, and a finding for the playbook.
   While a card on a PR's merge is open, its lead has Ops list the PR in the held list, and lifts it once the owner's answer arrives, since a draft or ready PR at its gates merges on its own and races his reply.
 - Orders reach you from that one place (a checker also from its worker's lead, below), or from the owner typing in your own pane, which outranks it: do what he says, then send his words verbatim up the chain.
   The word from up the chain is his: act on it as his, and take any doubt up the chain (**override**).
@@ -54,7 +57,7 @@ How the Dashboard shows each role, how a session is named and when a dev stack r
   Read [rules/voice.md](../../rules/voice.md) before you name a session or list PR status for the owner.
 - A running session's model and effort change by a start or a resume, its permission mode and settings by a PR (below), and any of them by the owner's own act, never by the session asked to change its own.
   The model and effort of a dispatcher, the Assistant and the hosted session (the one the Dashboard runs on the Agent SDK) are the owner's pick in the menu left of Send in that session's Dashboard composer.
-  A lead picks any other session's model and effort by brief-rush's model rule (`scripts/briefs/brief-rush.md`), as it starts or resumes it, through spawn.sh's `--model` and `--effort` ([SPAWN.md](SPAWN.md#launch-model-and-effort)); the owner's word, relayed in the **override** shape, outranks both.
+  A lead picks any other session's model and effort by brief-rush's model rule (`scripts/briefs/brief-rush.md`), through a worker brief's `Class:` line, or spawn.sh's `--model` and `--effort` as it starts or resumes the session ([SPAWN.md](SPAWN.md#launch-model-and-effort)); the owner's word, relayed in the **override** shape, outranks both.
   The hosted session's permission mode is the owner's pick in its composer's mode menu, while approvals are on.
   Any other session's permission mode and settings stay as spawn.sh's launch flags and the factory's settings set them, and a change to them is a PR to those, until the Dashboard control on a session's row lands (the issue "every step that needs the owner is one GUI action").
 

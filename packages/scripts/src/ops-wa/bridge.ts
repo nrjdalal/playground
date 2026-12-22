@@ -1,4 +1,4 @@
-import { appendFile } from "node:fs/promises"
+import { appendFile, mkdir } from "node:fs/promises"
 import { dirname, join } from "node:path"
 
 import { PROGRESS_LANGUAGE, progressItems, ticksAnswer } from "@packages/config/inbox"
@@ -61,9 +61,10 @@ import {
   PIN_SECONDS,
   pinOf,
   readOutbound,
+  readPhoto,
 } from "./outbound"
 import { alertSeedFile } from "./seed"
-import { type Answered, type NewMessage, sentFile } from "./setting-set"
+import { type Answered, CONFIRM_MS, type NewMessage, openQuestion, sentFile } from "./setting-set"
 import type { Vote, votedOptions } from "./votes"
 
 type Key = {
@@ -73,22 +74,51 @@ type Key = {
   remoteJid?: string | null
   remoteJidAlt?: string | null
 }
-export type Incoming = { key: Key; message?: Record<string, unknown> | null }
+// An incoming message; the last two fields ride on it when Baileys merges a messages.update into our own, since it then sends no update at all.
+export type Incoming = {
+  key: Key
+  message?: Record<string, unknown> | null
+  messageStubParameters?: string[] | null
+  status?: number | null
+}
 export type Upsert = { messages: Incoming[]; type: string }
 export type Call = { from: string; status: string }
 // a 1:1 chat's receipt, as Baileys gives it: the message's key and its status, with the receipt's time in seconds
 export type Update = {
   key: Key
-  update: { messageTimestamp?: number | null; status?: number | null }
+  update: {
+    messageStubParameters?: string[] | null
+    messageTimestamp?: number | null
+    status?: number | null
+  }
 }
 type Events = { call: Call[]; "messages.update": Update[]; "messages.upsert": Upsert }
 // The calls ops-wa makes on a Baileys socket, so a test hands it a fake one.
 export type Sock = {
   ev: { on<K extends keyof Events>(name: K, fn: (arg: Events[K]) => void): void }
   sendMessage(jid: string, content: Content): Promise<unknown>
+  updateProfilePicture(jid: string, content: Buffer): Promise<unknown>
   // the linked device's own chat ids, which a vote on its poll is encrypted with
   user?: { id?: string; lid?: string } | null
 }
+const NOT_CONNECTED = "ops-wa is not connected to WhatsApp now; try again in a minute"
+// The socket the sender holds for the running ops-wa: each call goes to the live socket `current` names, which is set after the sender and changes on a reconnect, so `user` reads it afresh.
+export const liveSock = (current: () => Sock | undefined): Sock => ({
+  ev: { on: () => {} },
+  sendMessage: (jid, content) => {
+    const sock = current()
+    if (!sock) throw new Error(NOT_CONNECTED)
+    return sock.sendMessage(jid, content)
+  },
+  updateProfilePicture: (jid, content) => {
+    const sock = current()
+    if (!sock) throw new Error(NOT_CONNECTED)
+    return sock.updateProfilePicture(jid, content)
+  },
+  get user() {
+    return current()?.user
+  },
+})
 export type Io = {
   // the second number in E.164, wa.alert, read afresh for each send and each message, empty for none: it gets alerts and chats as a guest, and its messages are data
   alert?: () => Promise<string>
@@ -97,6 +127,8 @@ export type Io = {
   now: () => number
   // the owner's number in E.164, the allowlist of one
   owner: string
+  // one line a time, what the pins did, to <data>/ops/log/wa-pins.log as well as the pane; a bridge with none logs to the pane alone
+  pinLog?: (line: string) => Promise<void>
   // a number in [0, 1) that spreads each typing time, Math.random unless a test fixes it
   random?: () => number
   // a line to a session by its name, through the ops relay; data goes under its own relay, so no line of it reads as the owner's
@@ -114,7 +146,7 @@ export type Mode = {
   stuck: () => Promise<Stuck>
   // sends a card's text to the owner and gives its first message's id, which a decision's pin names; a bridge with none sends it through reply and pins only a poll
   card?: (body: string) => Promise<string | undefined>
-  // sends the texts held in quiet hours as one catch-up, once the owner may be written to again; a bridge with none holds nothing
+  // sends the texts held in quiet hours as one catch-up, once the owner may be written to again, and then one text that waited behind a question; a bridge with none holds nothing
   catchUp?: () => Promise<void>
   // whether a pending alert's source was handled elsewhere, by the checker wa.alertCheck names
   check?: (source: string, at: number) => Promise<boolean>
@@ -130,8 +162,8 @@ export type Mode = {
   mark?: (id: string) => Promise<void>
   // where a photo, voice note, video or document is kept and how it is read; a bridge with none names only its kind
   media?: Media
-  // pins our own message in the owner's chat for 7 days, or with off takes the pin away; a bridge with none pins nothing
-  pin?: (id: string, off?: boolean) => Promise<void>
+  // pins our own message in the owner's chat for 7 days, or with off takes the pin away, and gives back the id of the message that carried the pin or the unpin; a bridge with none pins nothing
+  pin?: (id: string, off?: boolean) => Promise<string | undefined>
   // the policy lines from wa.replyPolicy and wa.guestPolicy, read afresh for each message; a bridge with none uses DEFAULT_POLICY for both
   policy?: () => Promise<Policy | undefined>
   // sends a card's choices as a poll to the owner, taking one answer, or any number at selectableCount 0; a bridge with none sends text alone
@@ -181,7 +213,7 @@ export const updateLine = (policy: string) =>
 export const UPDATE = updateLine(DEFAULT_POLICY)
 export const UPDATE_MS = 15 * 60_000
 
-// Each state file has one writer: owner.json, handed.json, last-alert.json, messages.json and receipts.json the bridge's queue, alert-sent.json, sends.json, sent.json, eyes.json, partial.json, quiet.json, remind.json and status.json the sender's chain, so no write drops another's.
+// Each state file has one writer: owner.json, handed.json, last-alert.json, messages.json and receipts.json the bridge's queue, alert-sent.json, sends.json, sent.json, eyes.json, partial.json, quiet.json, remind.json, status.json and waits.json the sender's chain, so no write drops another's.
 const ownerFile = (dir: string) => join(dir, "owner.json")
 const sendsFile = (dir: string) => join(dir, "sends.json")
 // the times of the dispatcher's 👀 on the owner's messages, the last hour's, which hold the 3-minute hand-on and nothing else (ADR 0038)
@@ -204,12 +236,27 @@ type Drafts = { sent?: Record<string, DraftSent> }
 const CARD_KEEP_MS = 30 * 24 * HOUR
 // A multiSelect poll has no Send, so each tap sends a vote: the newest answers its card once none newer comes for this long (ADR 0043).
 export const VOTE_SETTLE_MS = 60_000
-// Each open decision's pin in the owner's chat: its message id, its card and when it was pinned, so it comes off once the card settles.
+// Each open decision's pin in the owner's chat: its message id, its card and when it was pinned, so it comes off once the card settles; the id of the message that carried the pin, and its newest unpin, so a refusal of either is seen on a later pass.
 const pinsFile = (dir: string) => join(dir, "pins.json")
-type Pin = { at: number; id: string; ref: number }
+type Pin = { at: number; id: string; off?: Off; ref: number; sent?: string }
+// An unpin that went out: WhatsApp answers nothing for one it took, so the record stands until it has stood PIN_OFF_MS with no refusal.
+type Off = { at: number; code?: string; failed?: true; id?: string; tries: number }
 // WhatsApp keeps 3 pins in a chat, and drops one after its 7 days.
 const PIN_MAX = 3
 const PIN_MS = PIN_SECONDS * 1000
+// An unpin WhatsApp refuses goes out again, PIN_TRIES at most.
+const PIN_TRIES = 3
+// An unpin no refusal named this long after it went out was taken, so the record goes with it.
+const PIN_OFF_MS = 60_000
+// A 463 is an account restriction, and the library says each try makes it worse, so it is never sent again.
+const NO_RETRY = "463"
+// The pins' own log, beside the pane: one line a time to <data>/ops/log/wa-pins.log, as ext-lock.log keeps its own.
+export const pinLogFile = (ops: string) => join(ops, "log", "wa-pins.log")
+export const pinLogWriter = (path: string, now: () => number) => async (line: string) => {
+  await mkdir(dirname(path), { recursive: true })
+  const at = new Date(now()).toISOString().replace(/\.\d{3}Z$/, "Z")
+  await appendFile(path, `${at} ${line}\n`)
+}
 // bravo marks a message past its hand-on to the assistant seat, and settled one whose send-on through Ops was decided, sent or not, so each goes once.
 type Handed = { at: number; bravo?: true; line: string; settled?: true }
 // A dispatcher whose alerts-wait is down hears the owner only through the relay's backstop, minutes late, so a line it has not answered in this long goes on through Ops.
@@ -731,7 +778,7 @@ async function cards(io: Io & Mode, inbox: Inbox) {
         await answerCard(io, inbox, { numbers, ref: Number(ref) })
     }
     // the one place a settle shows, by any route: an answer on WhatsApp or in the Inbox, a settle, an ack or a resolve each takes the card off the open list or out of open
-    if (io.pin) pins = await unpinSettled(io.pin, pins, open, io.log)
+    if (io.pin) pins = await unpinSettled(io, pins, open)
     // a settled card's own text gets a ✅ once, and no line of text says so
     if (io.mark)
       for (const card of Object.values(sent)) {
@@ -783,8 +830,7 @@ async function cards(io: Io & Mode, inbox: Inbox) {
           }
         // a decision stays pinned until it settles, the poll when one went and else its text; an update asks nothing and takes none
         const id = card.kind === "decision" ? (sent[card.ref]!.poll?.id ?? textId) : undefined
-        if (id && io.pin)
-          pins = await pinOne(io.pin, pins, { at: io.now(), id, ref: card.ref }, io.log)
+        if (id && io.pin) pins = await pinOne(io, pins, { at: io.now(), id, ref: card.ref })
       }
     }
     // the kept cards stand as the live status's waiting part, never a message of their own
@@ -801,53 +847,143 @@ const pinsOf = async (dir: string, now: number) =>
     (p) => now - p.at < PIN_MS,
   )
 
-// The unpin step of a pass with WhatsApp mode off: a decision settled in the Inbox still comes unpinned, as an urgent alert still goes.
-async function unpins(io: Io & Mode, inbox: Inbox, pin: NonNullable<Mode["pin"]>) {
-  const pins = await pinsOf(io.dir, io.now())
-  if (pins.length === 0) return
-  await writeOwn(pinsFile(io.dir), {
-    pins: await unpinSettled(pin, pins, await inbox.open(), io.log),
-  })
+// One line to the pane and to wa-pins.log, so a restart leaves what each pin did behind it.
+const note = (io: Io & Mode, words: string) => {
+  io.log(`ops-wa: ${words}`)
+  return io.pinLog?.(words).catch((error: Error) => io.log(`ops-wa: wa-pins.log: ${error.message}`))
 }
 
-// Takes the pin off each decision no longer open, keeping a pin whose removal failed for the next pass.
-async function unpinSettled(
-  pin: NonNullable<Mode["pin"]>,
-  pins: Pin[],
-  open: Card[],
-  log: (line: string) => void,
-): Promise<Pin[]> {
+// The unpin step of a pass with WhatsApp mode off: a decision settled in the Inbox still comes unpinned, as an urgent alert still goes.
+async function unpins(io: Io & Mode, inbox: Inbox) {
+  const pins = await pinsOf(io.dir, io.now())
+  if (pins.length === 0) return
+  await writeOwn(pinsFile(io.dir), { pins: await unpinSettled(io, pins, await inbox.open()) })
+}
+
+// Takes the pin off each decision no longer open, and runs the unpin already out for each one it made room for. A record stays until its unpin has stood a minute with no refusal, so a refusal WhatsApp sends later is seen and sent again.
+async function unpinSettled(io: Io & Mode, pins: Pin[], open: Card[]): Promise<Pin[]> {
   const asking = new Set(open.filter((card) => card.status === "open").map((card) => card.ref))
   const kept: Pin[] = []
-  for (const p of pins)
-    if (asking.has(p.ref)) kept.push(p)
-    else
-      await pin(p.id, true).catch((error: Error) => {
-        log(`ops-wa: #i${p.ref}'s unpin: ${error.message}`)
-        kept.push(p)
-      })
+  for (const [i, p] of pins.entries()) {
+    if (asking.has(p.ref) && !p.off) {
+      kept.push(p)
+      continue
+    }
+    // the records after this one stand as they are on disk, so a write now loses none of them
+    const rest = pins.slice(i + 1)
+    const next = await unpinStep(io, p, (sent) =>
+      writeOwn(pinsFile(io.dir), { pins: [...kept, sent, ...rest] }),
+    ).catch((error: Error) => {
+      io.log(`ops-wa: #i${p.ref}'s unpin: ${error.message}`)
+      return p
+    })
+    if (next) kept.push(next)
+  }
   return kept
 }
 
-// Pins a decision, taking the oldest pin off first while WhatsApp's 3 are taken; a pin that fails leaves the decision unpinned.
-async function pinOne(
-  pin: NonNullable<Mode["pin"]>,
-  pins: Pin[],
-  next: Pin,
-  log: (line: string) => void,
-): Promise<Pin[]> {
-  const kept = [...pins]
-  try {
-    while (kept.length >= PIN_MAX) {
-      await pin(kept[0]!.id, true)
-      kept.shift()
+// One record's unpin: sent while none has gone out, sent again on each refusal while PIN_TRIES leave it, given up on at the last of them or at a 463, and dropped once it has stood PIN_OFF_MS with no refusal. Its save runs once the unpin is out, so the record is on disk before the pass ends. Undefined once the record is gone.
+async function unpinStep(
+  io: Io & Mode,
+  p: Pin,
+  save: (next: Pin) => Promise<void>,
+): Promise<Pin | undefined> {
+  const off = p.off
+  if (off) {
+    if (off.code === NO_RETRY || (off.failed && off.tries >= PIN_TRIES)) {
+      await note(io, `#i${p.ref} gave up on the unpin${off.code ? `, code ${off.code}` : ""}`)
+      return undefined
     }
-    await pin(next.id)
-    return [...kept, next]
-  } catch (error) {
-    log(`ops-wa: #i${next.ref}'s pin: ${(error as Error).message}`)
-    return kept
+    if (!off.failed) {
+      if (io.now() - off.at < PIN_OFF_MS) return p
+      await note(io, `#i${p.ref} unpin stood a minute with no refusal`)
+      return undefined
+    }
   }
+  const id = await io.pin?.(p.id, true)
+  const next: Pin = { ...p, off: { at: io.now(), id, tries: (off?.tries ?? 0) + 1 } }
+  await save(next)
+  await note(io, `#i${p.ref} unpin sent`)
+  return next
+}
+
+// Pins a decision, taking the oldest pin off first while WhatsApp's 3 are taken; a pin that fails leaves the decision unpinned.
+async function pinOne(io: Io & Mode, pins: Pin[], next: Pin): Promise<Pin[]> {
+  const working = [...pins]
+  try {
+    while (working.filter(isPinned).length >= PIN_MAX) {
+      const at = working.findIndex(isPinned)
+      const held = working[at]!
+      const kept = await unpinStep(io, held, (sent) => {
+        working[at] = sent
+        return writeOwn(pinsFile(io.dir), { pins: [...working] })
+      })
+      if (kept) working[at] = kept
+      else working.splice(at, 1)
+    }
+    const sent = await io.pin?.(next.id)
+    working.push({ ...next, sent })
+    await writeOwn(pinsFile(io.dir), { pins: working })
+    await note(io, `#i${next.ref} pin sent`)
+    return working
+  } catch (error) {
+    io.log(`ops-wa: #i${next.ref}'s pin: ${(error as Error).message}`)
+    return working
+  }
+}
+
+// A record still holds a pin: one with no unpin out, and one whose unpin WhatsApp refused.
+const isPinned = (p: Pin) => !p.off || p.off.failed === true
+
+// What WhatsApp says of one of our own messages: status ERROR (0) is a refusal, its code riding in messageStubParameters, and DELIVERED or past a receipt.
+type Signal = {
+  code?: string
+  fromMe?: boolean | null
+  id?: string | null
+  status?: number | null
+}
+
+const fromMessage = ({ key, messageStubParameters, status }: Incoming): Signal => ({
+  code: messageStubParameters?.[0],
+  fromMe: key.fromMe,
+  id: key.id,
+  status,
+})
+
+const fromUpdate = ({ key, update }: Update): Signal => ({
+  code: update.messageStubParameters?.[0],
+  fromMe: key.fromMe,
+  id: key.id,
+  status: update.status,
+})
+
+// What each signal says of a pin's own two messages, of which WhatsApp sends nothing at all when it takes one: a refusal on the unpin marks it failed, for a later pass to send again, a refusal on the pin drops the record, since nothing is pinned, and a delivery of either is a receipt of it. A signal arrives as an update, or on the message itself, which is where Baileys' event buffer puts one that lands within its window of the send. The code rides in messageStubParameters, and the key can carry a chat id of another form, so each signal that is ours and carries an id is matched by its message id alone; any other signal changes nothing, one of another sender, one with no id, and one with no status saying neither a refusal nor a receipt.
+async function pinSignals(io: Io & Mode, signals: Signal[]) {
+  const ours = signals.filter((s) => s.fromMe && s.id)
+  if (ours.length === 0) return
+  const pins = await pinsOf(io.dir, io.now())
+  if (pins.length === 0) return
+  const kept = [...pins]
+  let changed = false
+  for (const { code, id, status } of ours) {
+    if (status === undefined || status === null) continue
+    const p = kept.find((q) => q.off?.id === id) ?? kept.find((q) => q.sent === id)
+    if (!p) continue
+    // the signal on the record's own unpin, or on the pin it carried
+    const off = p.off?.id === id ? p.off : undefined
+    if (status === 0) {
+      changed = true
+      const why = code ? `, code ${code}` : ""
+      if (off) {
+        p.off = { at: off.at, code, failed: true, id: off.id, tries: off.tries }
+        await note(io, `#i${p.ref} unpin refused${why}`)
+      } else {
+        kept.splice(kept.indexOf(p), 1)
+        await note(io, `#i${p.ref} pin refused${why}`)
+      }
+    } else if (status >= DELIVERED) await note(io, `#i${p.ref} ${off ? "unpin" : "pin"} delivered`)
+  }
+  if (changed) await writeOwn(pinsFile(io.dir), { pins: kept })
 }
 
 // One pass while WhatsApp mode is on: the failover to the assistant seat (handOn), the 15-minute update and the Inbox's cards, the last two only while the owner has written in the last 24 hours, since ops-wa never starts a chat; with mode off, a settled decision's unpin alone, inside those 24 hours.
@@ -858,9 +994,7 @@ async function pass(io: Io & Mode) {
       io.log(`ops-wa: the pending alerts: ${error.message}`),
     )
   if (io.catchUp)
-    await io
-      .catchUp()
-      .catch((error: Error) => io.log(`ops-wa: the quiet hours' catch-up: ${error.message}`))
+    await io.catchUp().catch((error: Error) => io.log(`ops-wa: the held texts: ${error.message}`))
   const now = io.now()
   const watch = await readOwn<Watch>(handedFile(io.dir), {})
   const handed = (watch.handed ?? []).filter((h) => now - h.at < HOUR)
@@ -916,7 +1050,7 @@ async function pass(io: Io & Mode) {
           io.log(`ops-wa: the Inbox's cards: ${error.message}`),
         )
     } else if (io.inbox && io.pin && inWindow) {
-      await unpins(io, io.inbox, io.pin).catch((error: Error) =>
+      await unpins(io, io.inbox).catch((error: Error) =>
         io.log(`ops-wa: the settled decisions' unpins: ${error.message}`),
       )
     }
@@ -929,6 +1063,7 @@ async function pass(io: Io & Mode) {
 // One bridge per process, so one queue writes its state files across every reconnect and handles the owner's messages in the order they came.
 export function bridge(io: Io & Mode) {
   let chain = Promise.resolve()
+  let passing = false
   const queue = (job: () => Promise<unknown>) => {
     chain = chain.then(job).then(
       () => {},
@@ -938,19 +1073,26 @@ export function bridge(io: Io & Mode) {
   return {
     attach: (sock: Sock) => {
       sock.ev.on("messages.upsert", ({ messages, type }) => {
+        queue(() => pinSignals(io, messages.map(fromMessage)))
         if (type !== "notify") return
         for (const m of messages) queue(() => inbound(io, m, sock.user))
       })
       sock.ev.on("messages.update", (updates) => {
         const seen = updates.flatMap(receiptsOf(io.now()))
         if (seen.length > 0) queue(() => keepReceipts(io.dir, seen))
+        queue(() => pinSignals(io, updates.map(fromUpdate)))
       })
       sock.ev.on("call", (calls) => {
         for (const c of calls) if (c.status === "offer") queue(() => drop(io, "call", c.from))
       })
     },
     idle: () => chain,
-    pass: () => queue(() => pass(io)),
+    // one pass queued or running at a time: a text can take longer to type than the timer between passes, and the owner's message would wait behind each pass that stacked up
+    pass: () => {
+      if (passing) return
+      passing = true
+      queue(() => pass(io).finally(() => (passing = false)))
+    },
   }
 }
 
@@ -1231,6 +1373,11 @@ const withWaiting = (text: string, waiting: string) => (waiting ? `${text}\n\n${
 const shownOf = (text: string, waiting: string) =>
   split(toWhatsApp(withWaiting(text, waiting))).length > 1 ? "" : waiting
 const statusFile = (dir: string) => join(dir, "status.json")
+// Pure: why a status's words do not fit, or undefined.
+const tooLong = (text: string) =>
+  split(toWhatsApp(text.trim())).length > 1
+    ? `a status fits one message, ${SEND.partChars} characters`
+    : undefined
 // The owner's chat messages after the live status, the owner's and ours, at which it has scrolled away.
 const STATUS_SCROLL = 5
 
@@ -1244,6 +1391,9 @@ export type Quiet = { end: number; start: number; zone: string }
 // quiet.json, the sender's chain's: each text held in quiet hours, oldest first, until the catch-up sends them
 type Held = { at: number; body: string; status?: true }
 const quietFile = (dir: string) => join(dir, "quiet.json")
+// waits.json, the sender's chain's: each session's text or status that waits while a question of ops-wa's does (ADR 0050), oldest first, since the time of that question
+type Waiting = { body: string; id: string; since: number; status?: true }
+const waitsFile = (dir: string) => join(dir, "waits.json")
 // inside the window, a reply goes out only within this long of the owner's last read or message
 export const QUIET_IDLE_MS = HOUR
 // remind.json, the sender's chain's: the owner's message whose window the last reminder was for, so each window gets one
@@ -1371,7 +1521,7 @@ export function sender(
   const catchUpNow = async () => {
     const { held = [] } = await readOwn<{ held?: Held[] }>(quietFile(io.dir), {})
     const now = io.now()
-    if (held.length === 0 || (await quietNow(now))) return
+    if (held.length === 0 || (await quietNow(now)) || (await openQuestion(io.dir, now))) return
     if (windowLeft((await readOwn<Wrote>(ownerFile(io.dir), {})).ownerAt, now) === 0) return
     const zone = (await io.quiet?.())?.zone ?? "UTC"
     await sendNow(catchUpOf(held, zone), "reply", undefined, {}, false)
@@ -1407,13 +1557,14 @@ export function sender(
     if (!id) throw new Error("WhatsApp gave the poll no id, so its votes cannot be read")
     return { id, secret: Buffer.from(messageSecret).toString("base64") }
   }
-  // a body of several messages sends each as its own, split on its own, as a draft's intro and words go
+  // a body of several messages sends each as its own, split on its own, as a draft's intro and words go; waited, the id of a text that waited behind a question, keeps each part as it goes, so a restart sends only the parts still unsent
   const sendNow = async (
     bodies: string | string[],
     kind: Kind,
     source: string | undefined,
     extra: Extra,
     answers = true,
+    waited = "",
   ): Promise<Out> => {
     const body = [bodies].flat().join("\n\n")
     if (kind !== "reply" && kind !== "guest" && Object.keys(extra).length > 0)
@@ -1535,7 +1686,7 @@ export function sender(
     for (const t of going) {
       const key = target
         ? undefined
-        : Bun.hash(`${t.jid}\n${kind}\n${body}\n${JSON.stringify(extra)}`).toString(36)
+        : Bun.hash(waited || `${t.jid}\n${kind}\n${body}\n${JSON.stringify(extra)}`).toString(36)
       const done = key ? partials[key] : undefined
       const sent = [...(done?.ids ?? [])]
       let parts = done?.parts ?? 0
@@ -1554,6 +1705,10 @@ export function sender(
             typed ? typingMs(typed.length, io.random) : 0,
           )
           parts = k + 1
+          if (key && waited) {
+            partials[key] = { at: done?.at ?? now, ids: id ? [...sent, id] : sent, parts }
+            await writeOwn(partialFile(io.dir), { partials })
+          }
           // kept as each part goes, so a part already sent can be taken back when a later one fails
           if (id && !target) {
             sent.push(id)
@@ -1577,7 +1732,8 @@ export function sender(
       }
       reached.push(t.who)
       ids.push(...sent)
-      if (key && done) {
+      // a text that waited stays as sent until it leaves waits.json, its id in the key, so no other send reads it
+      if (key && done && !waited) {
         delete partials[key]
         await writeOwn(partialFile(io.dir), { partials })
       }
@@ -1627,7 +1783,7 @@ export function sender(
     )
   }
   // the live status: one message in the owner's chat, its words and then the waiting part ops-wa keeps in it, edited in place while WhatsApp takes an edit and it has not scrolled away, else sent anew as the live one; an unchanged status sends nothing
-  const statusNow = async (body: string, kind: Kind, extra: Extra): Promise<Out> => {
+  const statusNow = async (body: string, kind: Kind, extra: Extra, waited = ""): Promise<Out> => {
     const shape = extraRefusal(extra, body)
     if (shape) throw new Error(shape)
     if (kind !== "reply")
@@ -1635,15 +1791,22 @@ export function sender(
         kind === "guest" ? "a status goes to the owner's chat alone" : "wa alert sends text alone",
       )
     const text = body.trim()
-    if (split(toWhatsApp(text)).length > 1)
-      throw new Error(`a status fits one message, ${SEND.partChars} characters`)
+    const long = tooLong(text)
+    if (long) throw new Error(long)
     const live = await readOwn<Live>(statusFile(io.dir), {})
     const waiting = shownOf(text, live.waiting ?? "")
     if (live.id && live.text === text && (live.shown ?? "") === waiting)
       return { ids: [], said: "unchanged: the live status already reads this" }
-    const failed = await liveEdit(live, text, true)
+    const failed = await liveEdit(live, text, !waited)
     if (failed === undefined) return { ids: [live.id!], said: "edited the live status" }
-    const out = await sendNow(withWaiting(text, waiting), "reply", undefined, { status: true })
+    const out = await sendNow(
+      withWaiting(text, waiting),
+      "reply",
+      undefined,
+      { status: true },
+      !waited,
+      waited,
+    )
     if (out.ids[0])
       await writeOwn(statusFile(io.dir), {
         ...live,
@@ -1701,6 +1864,71 @@ export function sender(
   // a send, or the live status when its extra marks it
   const anySend = (body: string, kind: Kind, source: string | undefined, extra: Extra) =>
     extra.status ? statusNow(body, kind, extra) : sendNow(body, kind, source, extra)
+  // a session's send: while a question of ops-wa's waits for the owner, a text or a status to the owner waits behind it, so it never makes a plain yes ambiguous (ADR 0050); an urgent one goes, and so does a text once the owner has written to the dispatcher since the question, since it may be the answer; a text also waits while older ones still do, so the owner reads them in order
+  const sessionNow = async (
+    body: string,
+    kind: Kind,
+    source: string | undefined,
+    { urgent, ...extra }: Extra,
+  ): Promise<Out> => {
+    if (kind !== "reply" || extra.edit || extra.delete) return anySend(body, kind, source, extra)
+    const now = io.now()
+    const question = await openQuestion(io.dir, now)
+    const { held = [] } = await readOwn<{ held?: Waiting[] }>(waitsFile(io.dir), {})
+    const since = question ? (question.at ?? 0) : held[0]?.since
+    const { messages = [] } = await readOwn<{ messages?: Kept[] }>(messagesFile(io.dir), {})
+    const textAlone = !extra.file && !extra.location && !extra.quote
+    // a new status takes the place of one that waits, as the live status holds the newest alone
+    const kept = extra.status ? held.filter((h) => !h.status) : held
+    if (
+      urgent ||
+      since === undefined ||
+      (!question && !textAlone) ||
+      (!extra.status && messages.some((m) => m.who === "owner" && m.at > since))
+    ) {
+      const out = await anySend(body, kind, source, extra)
+      if (kept.length < held.length) await writeOwn(waitsFile(io.dir), { held: kept })
+      return out
+    }
+    const until = new Date(since + CONFIRM_MS).toISOString().slice(11, 16)
+    const asked = `a question waits for the owner's yes or no until ${until}Z`
+    if (!textAlone)
+      throw new Error(
+        `${asked}, and only a text waits behind it: send this once it is settled, or now with --urgent`,
+      )
+    // refused now for what would refuse it later, so a text that waits can always go
+    const why =
+      extraRefusal(extra, body) ?? refusalOf(body) ?? (extra.status ? tooLong(body) : undefined)
+    if (why) throw new Error(why)
+    if (windowLeft((await readOwn<Wrote>(ownerFile(io.dir), {})).ownerAt, now) === 0)
+      throw new Error(NO_CHAT)
+    await writeOwn(waitsFile(io.dir), {
+      held: [
+        ...kept,
+        { body, id: crypto.randomUUID(), since, ...(extra.status && { status: true }) },
+      ],
+    })
+    // it counts as the dispatcher's answer now, as a text held in quiet hours does
+    if (!extra.status) await writeOwn(sendsFile(io.dir), { sends: [...(await recent(now)), now] })
+    return {
+      ids: [],
+      said: question
+        ? `waits: ${asked}, so this goes out by itself once that is settled or runs out; --urgent sends it now`
+        : "waits: older texts still go out, so this goes by itself after them; --urgent sends it now",
+    }
+  }
+  // the oldest text that waited, once no question does, one a pass, so an answer to the owner waits behind one at most; it leaves waits.json once it has gone, so a restart or a failed send keeps it
+  const waitedNow = async () => {
+    const { held = [] } = await readOwn<{ held?: Waiting[] }>(waitsFile(io.dir), {})
+    const next = held[0]
+    const now = io.now()
+    if (!next || (await openQuestion(io.dir, now))) return
+    if (windowLeft((await readOwn<Wrote>(ownerFile(io.dir), {})).ownerAt, now) === 0) return
+    await (next.status
+      ? statusNow(next.body, "reply", { status: true }, next.id)
+      : sendNow(next.body, "reply", undefined, {}, false, next.id))
+    await writeOwn(waitsFile(io.dir), { held: held.slice(1) })
+  }
   const queued = <T>(job: () => Promise<T>): Promise<T> => {
     const run = chain.then(job)
     chain = run.catch(() => {})
@@ -1751,26 +1979,47 @@ export function sender(
     }
     return "sent"
   }
-  // a card's decision pinned in the owner's chat for 7 days, or with off unpinned: the gap alone, no typing time, never counted as an answer, and inside the owner's 24 hours alone
+  // the photo of our own linked number, from a file in the outbox: no message, so no window, quiet hours or typing time, and through the chain so it never overlaps a send
+  const photoNow = async (path: string) => {
+    const own = io.sock.user?.id
+    if (!own) throw new Error("ops-wa is not linked")
+    const bytes = await readPhoto(outboxDir(dirname(io.dir)), path)
+    await io.sock.updateProfilePicture(own, bytes).catch((error: Error) => {
+      throw new Error(`WhatsApp refused the photo: ${error.message}`)
+    })
+    return "set"
+  }
+  // a card's decision pinned in the owner's chat for 7 days, or with off unpinned: the gap alone, no typing time, never counted as an answer, and inside the owner's 24 hours alone; the id of the message that carried the pin or the unpin, which a refusal of it names
   const pinNow = async (id: string, off: boolean) => {
     const owner = await readOwn<Wrote>(ownerFile(io.dir), {})
     if (windowLeft(owner.ownerAt, io.now()) === 0) throw new Error(NO_CHAT)
     const remoteJid = jidOf(io.owner)
-    await paced(null, SEND.gapMs, remoteJid, pinOf({ fromMe: true, id, remoteJid }, off))
+    const sent = await paced(
+      null,
+      SEND.gapMs,
+      remoteJid,
+      pinOf({ fromMe: true, id, remoteJid }, off),
+    )
+    return sent ?? undefined
   }
   return Object.assign(
     // source: what a checker reads for an alert to the owner first; extra: a file, a location, a quote, an edit or a delete beside the body (outbound.ts)
     (body: string, kind: Kind = "reply", source?: string, extra: Extra = {}): Promise<string> =>
       queued(() => anySend(body, kind, source, extra)).then((out) => out.said),
     {
-      // a card's text to the owner, giving its first message's id, which a decision's pin names; in quiet hours the card waits whole, its poll and pin with it
-      card: (body: string) =>
+      // a card's text to the owner, giving its first message's id, which a decision's pin names, and which keep takes before the next send runs; in quiet hours the card waits whole, its poll and pin with it
+      card: (body: string, keep?: (id: string) => Promise<void>) =>
         queued(async () => {
           if (await quietNow(io.now())) throw new Error(QUIET_WAITS)
           await sendNow(body, "reply", undefined, {})
-          return lastIds[0]
+          const id = lastIds[0]
+          if (id) await keep?.(id)
+          return id
         }),
-      catchUp: () => queued(catchUpNow),
+      catchUp: async () => {
+        await queued(catchUpNow)
+        await queued(waitedNow)
+      },
       // a draft's text to the owner, giving the ids a reply to it names; in quiet hours it waits whole, as a card does
       draft: (bodies: string[]) =>
         queued(async () => {
@@ -1781,11 +2030,18 @@ export function sender(
       out: (body: string, kind: Kind, source?: string, extra: Extra = {}) =>
         queued(() => anySend(body, kind, source, extra)),
       mark: (id: string) => queued(() => markNow(id)),
+      // the result line of a step's run, which can end minutes after its yes, so it never reads as the dispatcher's answer to a message that came meanwhile (ADR 0048)
+      result: (line: string) =>
+        queued(() => sendNow(line, "reply", undefined, {}, false)).then((out) => out.ids),
       pin: (id: string, off = false) => queued(() => pinNow(id, off)),
       poll: (name: string, values: string[], selectableCount?: 0 | 1) =>
         queued(() => pollNow(name, values, selectableCount)),
       remind: () => queued(remindNow),
+      // a session's send, off ops-wa's socket, which waits while a question does
+      session: (body: string, kind: Kind, source?: string, extra: Extra = {}) =>
+        queued(() => sessionNow(body, kind, source, extra)),
       waiting: (line: string) => queued(() => waitingNow(line)),
+      photo: (path: string) => queued(() => photoNow(path)),
       react: (emoji: string, on: { id?: string; who?: Who }) => queued(() => reactNow(emoji, on)),
     },
   )

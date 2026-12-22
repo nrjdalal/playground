@@ -81,10 +81,11 @@ export const fake = (name: string, body: string) => {
   chmodSync(join(bin, name), 0o755)
 }
 fake("cmux", `printf '%s\\n' "$@" > "$HOME/cmux.args"`)
-// gh answers `pr view` with FAKE_GH_PR ("<branch> <sha>", the headRefName and headRefOid spawn.sh asks for) and fails every other call, so no case reaches GitHub.
+// gh answers `pr view` with FAKE_GH_PR ("<branch> <sha>", the headRefName and headRefOid spawn.sh asks for) and `api user` with FAKE_GH_USER, and fails every other call, so no case reaches GitHub.
 fake(
   "gh",
   `[ "$1 $2" = "pr view" ] && [ -n "$FAKE_GH_PR" ] && { echo "$FAKE_GH_PR"; exit 0; }
+[ "$1 $2" = "api user" ] && [ -n "$FAKE_GH_USER" ] && { echo "$FAKE_GH_USER"; exit 0; }
 exit 1`,
 )
 // macOS's getconf naming the user's temp folder, a folder of the suite's own, so no checkout a test makes sits under the temp folder a sandbox may write; under LINUX_GETCONF or FAKE_LINUX it is Linux's, which has no such name.
@@ -216,6 +217,9 @@ exec /usr/bin/grep "$@"`,
 export let homes = 0
 // A brief's text, which must never reach herdr's argv, the roster or the output.
 export const BRIEF_TEXT = "secret-handoff-text"
+// A case's brief: that text, then the Class: line a worker's start reads, which BRIEF_CLASS replaces.
+const briefBody = (env: Record<string, string | undefined>) =>
+  `${BRIEF_TEXT}\n${env.BRIEF_CLASS ?? "Class: opus"}\n`
 export type Session = { name?: string; pid: number; procStart?: string; raw?: string }
 // The factory's settings, which spawn.sh reads from its own checkout's scripts/ folder and every launch rebuilds into its own file with the factory's one compact window.
 export const FACTORY_SETTINGS = JSON.parse(
@@ -371,7 +375,7 @@ export async function spawn(
   if (env.BRIEF_FILE) {
     const brief = join(home, ".playground", env.BRIEF_FILE)
     mkdirSync(dirname(brief), { recursive: true })
-    writeFileSync(brief, `${BRIEF_TEXT}\n`)
+    writeFileSync(brief, briefBody(env))
   }
   if (env.RUSH) writeFileSync(join(acme, "brief-rush.md"), "rush")
   if (env.INSCOPE_HOOK) {
@@ -400,7 +404,7 @@ export async function spawn(
   const brief = words[BRIEF_AT[mode ?? ""] ?? -1]
   if (brief && /^[^/~]/.test(brief) && !`/${brief}/`.includes("/../") && !env.NO_BRIEF_FILE) {
     mkdirSync(dirname(join(acme, brief)), { recursive: true })
-    writeFileSync(join(acme, brief), `${BRIEF_TEXT}\n`)
+    writeFileSync(join(acme, brief), briefBody(env))
   }
   if (mode === "resume" && name && dir && !env.NO_SESSION_TRANSCRIPT)
     for (const config of new Set([

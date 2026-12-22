@@ -6,7 +6,7 @@ license: Complete terms in the repository's NOTICE
 
 # pr-board
 
-The **board** is one Inbox card: a table of the open PRs in every repo with a PR updated in the last 7 days, then lean notes. Two scripts in this skill's `scripts/` build it, each run as `bun --no-env-file <folder>/scripts/<name>.ts`: `fetch.ts` reads GitHub into the data folder's `pr-board/board.json`, and `render.ts` turns that file into the card. `<folder>` is `$(playground ext which pr-board)` in a cron or a loop, which follows each ship, and this skill's folder for a run in this turn; that folder is a snapshot that never changes, so a cron never uses it.
+The **board** is one Inbox card: a table of the open PRs updated in the last 7 days, then the tasks, active first, when any are listed, then lean notes. Two scripts in this skill's `scripts/` build it, each run from the main checkout as `bun --no-env-file "$PLAYGROUND_REPO/extensions/core/skills/pr-board/scripts/<name>.ts"`, since a long-lived keeper's skill folder is the copy its session started with and keeps running old rules: `fetch.ts` reads GitHub into the data folder's `pr-board/board.json`, and `render.ts` turns that file into the card.
 
 ## Settings
 
@@ -17,6 +17,7 @@ Each is a `playground settings` key, set with `playground settings set <key> '<j
 | `prBoard.card`    | `""`    | The card's id. Empty, `render.ts` prints the board and edits nothing.                                                                                |
 | `prBoard.hide`    | `[]`    | Repos left off the card, as `owner/name`: their group, rows and merges; `fetch.ts` still reads their PRs.                                            |
 | `prBoard.later`   | `[]`    | PRs listed under 💤 later, as `owner/name#number`.                                                                                                   |
+| `prBoard.manual`  | `[]`    | Repos (`owner/name`) and single PRs (`owner/name#number`) whose merge waits on the owner's word.                                                     |
 | `prBoard.never`   | `[]`    | PRs listed under 🚫 do not merge, as `owner/name#number`.                                                                                            |
 | `prBoard.order`   | `[]`    | PRs in the order they should merge, as `owner/name#number`; the live ones sit together as a tree in that order.                                      |
 | `prBoard.repos`   | `[]`    | Repos listed first, in this order, with every author's open PR; their rows wait on a review and a tester, and their merges and ships fill the notes. |
@@ -33,16 +34,20 @@ With `prBoard.card` empty, make the card once, as the session that will keep the
 
 ## The board rules
 
+A **trusted login** is the gh account's own, and, on a repo the gh account owns or `github.reviewerRepos` lists, each login in `github.reviewers` (both `playground settings` keys, `[]` by default).
+
 `render.ts` and its test, `tests/extensions/core/skills/pr-board/scripts/render.test.ts`, hold these rules; a change to one changes both.
 
 - One row per PR: its state, number, what, size square with its code lines, updated time and last event.
 - Stack: a PR whose base is the head branch of another PR in the same group sits right under that parent, unless the Order line places it, its what led by a tree glyph (`├` for a middle child, `└` for the last), one level deeper per link, and takes no place of its own in the date order. The parent keeps its place; a child keeps its own state, size, updated time and last event. A fork's head branch, `canary` and `main` parent nothing. Rows in a loop of parents still print once each.
-- State: 🟢 ready · 📝 draft · 🟠 in work · 💤 later · 🚫 do not merge. A row with a merge conflict is 🟠. A row in `prBoard.repos` is 🟢 only when the newest review header from the gh account's own login reads 5/5 at its head commit, the newest tester header from that login reads PASS there for a diff under `web/next/`, no thread is unresolved, CodeRabbit's included, whose review is optional, and its checks are green; a row in another repo is 🟢 while it is open, no draft and has no merge conflict.
+- State: 🟢 ready · 📝 draft · 🟠 in work · 💤 later · 🚫 do not merge. A row is 🟢 only when its merge state reads `CLEAN`, or `UNSTABLE` with CodeRabbit the only check not green; any other state, `UNKNOWN` and a conflict included, is 🟠. A row in `prBoard.repos` also needs the newest review header from a **trusted login** to read 5/5 at its head commit, the newest tester header from a trusted login to read PASS there for a diff under `web/next/`, no thread unresolved, CodeRabbit's included, whose review is optional, and its checks green, CodeRabbit's aside as above; a row in another repo needs only to be no draft, beyond its merge state, unless it is manual (Control, below).
+- Control: each repo's header reads `(manual)` when `prBoard.manual` lists the repo and `(agentic)` otherwise, since an agentic repo's PRs merge at their gates. A PR listed alone carries `(manual)` after its what, and its repo's header keeps `(agentic)`. A manual PR, by its repo or itself, meets every gate a `prBoard.repos` row does: at them it reads 🟢 and joins "Ready on your word", a draft included, and short of them a draft stays 📝.
 - Order: the live rows in `prBoard.order` sit together, in that order, at the place of the first of them in the date order. Each repo's group draws its own chain, and an ordered row sits in the chain, not under its stack parent. The first shows its state and what; each later one sits under it as its stacked child, by the Stack line's tree glyphs, ahead of the first's own stack children, and keeps its own state. A later one's own stack children follow it a level deeper, a `│` carrying the line past them to the next. A key listed twice counts once, and once one merges or closes the chain closes up. A 💤 or 🚫 row keeps its group and leaves the order.
 - Size square: 🟩 to 125 · 🟨 to 250 · 🟧 to 500 · 🟥 over 500 code lines, leaving out tests, docs, lockfiles (`*.lock`, `*.lockb`, `package-lock.json`, `pnpm-lock.yaml`), `registry.json`, `*.snap`, and each file the repo's `.gitattributes` marks `linguist-generated`.
 - The code and updated columns are only as wide as their widest value. Every table line is at most 72 columns, an emoji counting as 2 and a tree glyph as 1; the what column shrinks from 28, to 8 at the least, until every table line fits.
-- Only repos with a PR updated in the last 7 days, and none in `prBoard.hide`.
+- Only PRs updated in the last 7 days, 💤 and 🚫 rows included, and no repo in `prBoard.hide`; a repo with no such PR has no rows.
 - Every author's PR in `prBoard.repos` is listed, and only the gh account's own PRs elsewhere; the canary→main ship PR is hidden.
+- Tasks block: a second code block right under the table, from the data folder's `pr-board/tasks.txt`, which the session that keeps the board writes, one `what | % | note | eta | state` row per line, `eta` an ISO UTC time or plain words. Rows in state `active` come first, the rest follow in file order, each line held to 72 columns by cutting its note. No file, or no rows, means no block.
 - Lean notes: a "Ready on your word" line, its ordered rows first in that order, one short line for each live PR that is not 🟢 and has an ETA in the roster, with that ETA, the last ship, today's merges as links, and a one-line italic legend. No history, hashes or measurements.
 
 ## 1. Refresh
@@ -51,13 +56,13 @@ Refresh on your cron tick and right after each merge or PR going ready, while yo
 
 1. Run `fetch.ts`. It prints the open PRs it read and the GraphQL points it spent, about 5 a run.
 2. Run `render.ts`. It prints the card, then one last line: `card <id> unchanged: no edit`, `card <id> changed: a dry run, --edit writes it`, or `prBoard.card is unset: printed only, no card edited`.
-3. On `changed`, while you keep the board (the session the card was handed to), run `render.ts --edit`. It edits the card with `playground ask edit` as the card's poster, so the Inbox shows it updated only when the table or the notes changed.
+3. On `changed`, while you keep the board (the session the card was handed to), run `render.ts --edit`. It edits the card with `playground ask edit` as the card's poster, so the Inbox shows it updated only when the table, the tasks or the notes changed.
 
 Done when `render.ts` last printed `card <id> unchanged: no edit` or `card <id> edited`, or, with no card set, the printed board.
 
 ## 2. Fresh head check
 
-Run it before any merge on the owner's word, reading the PR fresh, never from the board. With `<repo>` as `owner/name`, `<n>` its number, `<login>` the gh account's own login, which the `gh api user` line prints, and `<yes time>` the owner's message time, the Inbox answer's time or the owner's chat or Slack line's time:
+Run it before any merge on the owner's word, reading the PR fresh, never from the board. With `<repo>` as `owner/name`, `<n>` its number, `<login>` the gh account's own login, which the `gh api user` line prints, `<logins>` each trusted login quoted and comma-separated (the board rules; `playground settings get github.reviewers` and `github.reviewerRepos` print the lists), and `<yes time>` the owner's message time, the Inbox answer's time or the owner's chat or Slack line's time:
 
 ```bash
 gh api repos/<repo>/pulls/<n> --jq '{sha: .head.sha, draft: .draft, state: .state}'
@@ -66,10 +71,10 @@ gh api 'repos/<repo>/commits/<sha>/check-runs?per_page=100' --paginate --jq '.ch
 gh api graphql -f query='query { repository(owner: "<owner>", name: "<name>") { pullRequest(number: <n>) { reviewThreads(first: 100) { nodes { isResolved } } } } }' --jq '[.data.repository.pullRequest.reviewThreads.nodes[] | select(.isResolved | not)] | length'
 gh api 'repos/<repo>/commits/<sha>/check-suites?per_page=100' --jq '[.check_suites[].created_at] | min'
 gh api user --jq .login
-gh api 'repos/<repo>/issues/<n>/comments?per_page=100' --paginate --jq '.[] | select(.user.login == "<login>") | .body | split("\n")[0] | select(test("^## (ReviewBot|Review|TesterBot|Tester) "))'
+gh api 'repos/<repo>/issues/<n>/comments?per_page=100' --paginate --jq '.[] | select(.user.login | IN(<logins>)) | .body | split("\n")[0] | select(test("^## (ReviewBot|Review|TesterBot|Tester) "))'
 ```
 
-Write the check with each value inline, as `head 1a2b3c4 · draft false · CLEAN · checks 3/3 success · 0 unresolved threads · ReviewBot 5/5 at 1a2b3c4 · TesterBot PASS at 1a2b3c4`. It is a go when the head's first check suite was created before `<yes time>`, since a push opens its check suites, the PR is open and no draft, `mergeStateStatus` reads `CLEAN`, every check run is completed as success, neutral or skipped, no thread is unresolved, and the newest review header from your own `<login>` reads 5/5 at that sha, with that login's tester PASS at it where the repo's gate asks for one; a header from any other account counts for nothing.
+Write the check with each value inline, as `head 1a2b3c4 · draft false · CLEAN · checks 3/3 success · 0 unresolved threads · ReviewBot 5/5 at 1a2b3c4 · TesterBot PASS at 1a2b3c4`. It is a go when the head's first check suite was created before `<yes time>`, since a push opens its check suites, the PR is open and no draft, `mergeStateStatus` reads `CLEAN`, every check run is completed as success, neutral or skipped, no thread is unresolved, and the newest review header from a trusted login reads 5/5 at that sha, with a trusted login's tester PASS at it where the repo's gate asks for one; a header from any other account counts for nothing.
 
 On a go, merge at that head alone: `gh pr merge <n> --repo <repo> --squash --match-head-commit <sha>`. A PR on the factory's own repo merges through `bun run pr:merge <n>` instead (the **gate** rule). A head first seen after `<yes time>` is a push that landed after the yes: merge nothing and take the new head back to the owner. On any other value, merge nothing and report the check line up the chain.
 
