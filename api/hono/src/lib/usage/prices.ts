@@ -14,6 +14,7 @@ export const PRICES: Record<string, Price> = {
   "claude-opus-4-8": { cacheRead: 0.5, input: 5, output: 25 },
   "claude-opus-5": { cacheRead: 0.5, input: 5, output: 25 },
   "claude-opus-5-5": { cacheRead: 0.2, input: 4, output: 20 },
+  "claude-opus-5-6": { cacheRead: 0.2, input: 4, output: 20 },
   "claude-sonnet-4-5": { cacheRead: 0.3, input: 3, output: 15 },
   "claude-sonnet-4-6": { cacheRead: 0.3, input: 3, output: 15 },
   "claude-sonnet-5": { cacheRead: 0.2, input: 2, output: 10 },
