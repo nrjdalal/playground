@@ -725,6 +725,17 @@ describe("a turn that ended on an API error (#1637)", () => {
       expect(told).toEqual([...alerts(), ...alerts({ at: at(4) })])
     })
 
+    test("a turn that then fails for another reason gets its carry-on line", async () => {
+      const { config, sent, write } = refusal()
+      await run(config, 1)
+      write({ at: at(2), reason: "server_error" })
+      await run(config, 3)
+      expect(await sent()).toEqual([
+        ...alerts(),
+        ["k3m9px-worker", failedLine("server_error", false)],
+      ])
+    })
+
     test("a session the account move just resumed is told only once its resume's first prompt had 2 minutes to land", async () => {
       const { config, sent } = refusal()
       const moved = (n: number) =>

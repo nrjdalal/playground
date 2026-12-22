@@ -14,6 +14,7 @@ import { readPin } from "@packages/settings"
 
 import { roleOfName } from "../../../../scripts/hooks/role"
 import { metricsBusy } from "../local-model/model"
+import { TUNNEL_OFFSET } from "../local-model/state"
 import { escalateMs, leadOf } from "../ops-tick/tick"
 import { TUNNEL_PORTS } from "../spawn/local-cap"
 import {
@@ -51,7 +52,7 @@ export const modelDownOn = async (
   const port = TUNNEL_PORTS.find((each) => url === `http://127.0.0.1:${each}`)
   if (!port) return false
   const ports = await held()
-  if (ports.includes(port - 10000)) return true
+  if (ports.includes(port - TUNNEL_OFFSET)) return true
   return ports.length > 0 && (await metrics(url)) === null
 }
 
@@ -133,7 +134,14 @@ export const failedAlert = (
 // The API error a turn ends on when the account's organisation refuses its Claude subscription (a plan past due, or access turned off): it never resets by itself, so the account move holds the account with no end (PG-3980).
 export const REFUSED = "oauth_org_not_allowed"
 
-export const refusedAlert = (_name: string, _record: SessionState): string => ""
+export const refusedAlert = (name: string, record: SessionState): string =>
+  `${name} stopped at ${record.at.replace(/\.\d{3}Z$/, "Z")}: its account's organisation refused its Claude subscription (${REFUSED}), and a carry-on line does not fix that, so none was sent. The account move resumes it on another account once one has room; with none, renew the subscription or turn its access back on.`
+
+// One key a session, with no time in it, so each later refusal stays told until a turn ends with none (kept in cycle).
+const refusedKey = (sessionId: string): string => `${sessionId} refused`
+
+const isRefused = (record: SessionState): boolean =>
+  record.state === "failed" && record.reason === REFUSED
 
 const failedKey = (record: SessionState, step: "alert" | "line"): string =>
   `${record.sessionId} failed-${step} ${record.at}`
@@ -259,8 +267,12 @@ async function newestWrite(path: string): Promise<number | undefined> {
   return own === undefined ? undefined : Math.max(own, ...theirs)
 }
 
-// Pure: what a failed record is due on this pass: its carry-on line first, its alert on a later pass once the line went, then nothing; a record that follows the session's last line within the window is due its alert at once ("again").
-function failedStep(record: SessionState, sent: Set<string>): "again" | "alert" | "line" | null {
+// Pure: what a failed record is due on this pass: its carry-on line first, its alert on a later pass once the line went, then nothing; a record that follows the session's last line within the window is due its alert at once ("again"). A refusal is due its one alert and never a line.
+function failedStep(
+  record: SessionState,
+  sent: Set<string>,
+): "again" | "alert" | "line" | "refused" | null {
+  if (isRefused(record)) return sent.has(refusedKey(record.sessionId)) ? null : "refused"
   if (record.state !== "failed" || sent.has(failedKey(record, "alert"))) return null
   if (sent.has(failedKey(record, "line"))) return "alert"
   const at = Date.parse(record.at)
@@ -432,6 +444,14 @@ export async function cycle(options: {
       const status = agents.find((entry) => entry?.name === session.name)?.status
       if (status === "parked" || status === "paused" || (await options.modelDown?.(session)))
         continue
+      // the account move may have just resumed it, and its first prompt writes a newer record
+      const startedAt = session.startedAt ?? 0
+      if (
+        step === "refused" &&
+        Date.parse(record.at) < startedAt &&
+        now.getTime() < startedAt + RESTART_GRACE_MS
+      )
+        continue
       const thrash = thrashed(await transcriptTail(configDir, record.sessionId))
       if (step === "line") {
         if (await queue(session.name, failedLine(record.reason, thrash)))
@@ -441,10 +461,13 @@ export async function cycle(options: {
       const to = new Set([await leadName(ops, session.name), await primaryDispatcher(ops)])
       to.delete(session.name)
       let told = false
-      for (const name of to)
-        if (await queue(name, failedAlert(session.name, record, now, thrash, step === "again")))
-          told = true
-      if (told) sent.add(failedKey(record, "alert"))
+      const text =
+        step === "refused"
+          ? refusedAlert(session.name, record)
+          : failedAlert(session.name, record, now, thrash, step === "again")
+      for (const name of to) if (await queue(name, text)) told = true
+      if (told)
+        sent.add(step === "refused" ? refusedKey(record.sessionId) : failedKey(record, "alert"))
     }
     const dispatcher = dispatcherOf(agents, 1)
     const names = new Set([...sessions.values()].map((session) => session.name))
@@ -487,13 +510,17 @@ export async function cycle(options: {
       })
       if (to && (await queue(to, text))) sent.add(key)
     }
-    const current = new Map(all.map((record) => [record.sessionId, record.at]))
+    const current = new Map(all.map((record) => [record.sessionId, record]))
     const kept = (key: string): boolean => {
       const [sessionId, step, at] = key.split(" ")
-      if (!current.has(sessionId!)) return false
+      const record = current.get(sessionId!)
+      if (!record) return false
+      // a turn that ended, clean or on another error, ends the refusal; a turn still running does not
+      if (step === "refused")
+        return isRefused(record) || !["Stop", "StopFailure"].includes(record.event)
       if (step === "quiet") return quiet.has(key)
-      if (step === "stuck-escalate") return at === current.get(sessionId!)
-      if (!step?.startsWith("failed-") || at === current.get(sessionId!)) return true
+      if (step === "stuck-escalate") return at === record.at
+      if (!step?.startsWith("failed-") || at === record.at) return true
       return now.getTime() - Date.parse(at ?? "") <= FAILED_WINDOW_MS
     }
     await writeAtomic(ledgerPath, `${JSON.stringify([...sent].filter(kept))}\n`)

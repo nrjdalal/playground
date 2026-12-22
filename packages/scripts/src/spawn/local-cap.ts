@@ -6,14 +6,21 @@ import { dataDir } from "../../../env/src/data-dir"
 import { modelHeld } from "../leases/cli"
 import { FILE } from "../leases/table"
 import type { Speed } from "../local-model/speed"
-import { type ModelServer, modelServers, PORTS, statePath, thisMachine } from "../local-model/state"
+import {
+  type ModelServer,
+  modelServers,
+  PORTS,
+  statePath,
+  thisMachine,
+  TUNNEL_OFFSET,
+} from "../local-model/state"
 
 // K's measured limit, 6 sessions at once (the 2026-11-17 test's row K with MTP), for a machine the model switch has not sized.
 export const LOCAL_SESSION_CAP = 6
 
-// The ports a local start takes (spawn.sh's --server): this machine's own server on the first of PORTS, its default, and each port the peer's ops-model-tunnel forwards here, at 10000 more.
+// The ports a local start takes (spawn.sh's --server): this machine's own server on the first of PORTS, its default, and each port the peer's ops-model-tunnel forwards here, at TUNNEL_OFFSET more.
 export const HERE_PORT = PORTS[0]
-export const TUNNEL_PORTS: number[] = PORTS.map((port) => port + 10000)
+export const TUNNEL_PORTS: number[] = PORTS.map((port) => port + TUNNEL_OFFSET)
 
 // The peer serves 4 requests at once beside its other checks, so a session through the tunnel starts low.
 export const TUNNEL_SESSION_CAP = 2
