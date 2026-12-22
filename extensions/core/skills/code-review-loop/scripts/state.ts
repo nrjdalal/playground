@@ -331,12 +331,19 @@ export const touchesGuard = (files: PrFile[]): boolean =>
 const GUARD_SOURCE =
   /^scripts\/hooks\/(?!bundled\/)[^/]+\.ts$|^tests\/scripts\/hooks\/fixtures\/refused-forms\//
 
-// A guard source or refused-forms fixture with a removed line, or a changed one with no patch (GitHub omits a large diff's), which it cannot read, so it counts as a loosening.
+// A removed line that is blank, a comment or an import changes no verdict.
+const inert = (line: string): boolean => /^\s*($|\/\/|\/\*|\*|import\s)/.test(line)
+
+// A guard source or refused-forms fixture with a removed line that holds code, or a changed one with no patch (GitHub omits a large diff's), which it cannot read, so it counts as a loosening.
 export const loosensGuard = (files: PrFile[]): boolean =>
   files
     .filter((f) => GUARD_SOURCE.test(f.filename))
-    .some(
-      (f) => (f.deletions ?? 0) > 0 || (!f.patch && (f.additions ?? 0) + (f.deletions ?? 0) > 0),
+    .some((f) =>
+      f.patch
+        ? f.patch
+            .split("\n")
+            .some((l) => l.startsWith("-") && !l.startsWith("---") && !inert(l.slice(1)))
+        : (f.additions ?? 0) + (f.deletions ?? 0) > 0,
     )
 
 const CLOSED_LIST = /closed list|allow list|refused forms/i

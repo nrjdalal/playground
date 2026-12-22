@@ -3659,11 +3659,11 @@ test("a verdict counts from any trusted login, and from no other", () => {
   expect(state.verdictsOf(comments, ["acme-owner", "acme-checker"])).toHaveLength(1)
 })
 
-const guardFile = (filename: string, deletions = 0, patch: string | undefined = "@@") => ({
+const guardFile = (filename: string, deletions = 0) => ({
   additions: 3,
   deletions,
   filename,
-  patch,
+  patch: `@@\n+  added\n${"-  removed()\n".repeat(deletions)}`,
 })
 const hookEdit = guardFile("scripts/hooks/no-example.ts", 2)
 const hookAdd = guardFile("scripts/hooks/no-example.ts", 0)
@@ -3700,6 +3700,10 @@ test("PG-4083 a file with no patch is a loosening it cannot tell, so it flags", 
   const big = { additions: 3, deletions: 0, filename: "scripts/hooks/no-example.ts" }
   expect(state.loosensGuard([big])).toBe(true)
   expect(state.loosensGuard([hookAdd])).toBe(false)
+  const inertOnly = { ...hookEdit, patch: '@@\n-\n-// old\n- * note\n-import { a } from "b"\n+x' }
+  expect(state.loosensGuard([inertOnly])).toBe(false)
+  const mixed = { ...hookEdit, patch: `${inertOnly.patch}\n-  if (bad) return` }
+  expect(state.loosensGuard([mixed])).toBe(true)
   const aside = [
     guardFile("scripts/hooks/bundled/x.js", 9),
     guardFile("scripts/hooks/README.md", 9),

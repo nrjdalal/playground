@@ -53,7 +53,7 @@ On a colleague's work-org PR whose review ask came to the owner, the session tha
 
 A PR that touches `scripts/hooks/` gets two marks from `state.ts pr`, each a `GUARD` line:
 
-- At round 1, a body with no closed list of refused forms (or allow list) is a blocking finding, and so is a body with no `N forms swept` count when the PR may loosen a guard (a removed line in a hook source or a refused-forms fixture, or a diff too large to carry a patch, which the script cannot read and so counts as one).
+- At round 1, a body with no closed list of refused forms (or allow list) is a blocking finding, and so is a body with no `N forms swept` count when the PR may loosen a guard (a removed line of code in a hook source or a refused-forms fixture, or a diff too large to carry a patch, which the script cannot read and so counts as one; a removed blank, comment or import line does not count, and a refactor that removes code answers with its sweep count).
 - From round 3 below 5/5, score only against the body's closed list, and file any other spelling as a follow-up issue in class words.
 
 **Done when** each `GUARD` line the run printed is filed as a finding or followed in that round's score.
