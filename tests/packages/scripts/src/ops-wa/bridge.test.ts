@@ -1,6 +1,6 @@
 import { afterAll, describe, expect, test } from "bun:test"
 import { createCipheriv, createHash, createHmac, randomBytes } from "node:crypto"
-import { mkdtempSync, rmSync, statSync } from "node:fs"
+import { mkdtempSync, readFileSync, rmSync, statSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 
@@ -14,6 +14,8 @@ import {
   type Media,
   NOTICE,
   ownerReadAt,
+  pinLogFile,
+  pinLogWriter,
   type Policy,
   type Quiet,
   OFF,
@@ -46,6 +48,7 @@ afterAll(() => {
 })
 
 const HOUR = 3_600_000
+const MINUTE = 60_000
 // a line with its message's id left out, since the fake socket's ids are random
 const noId = (line: string) => line.replace(/, id in[^,]+,/, ",")
 const START = Date.parse("2026-11-11T03:00:00Z")
@@ -60,6 +63,8 @@ const harness = (inbox?: Inbox, media?: Media, alert?: string) => {
   const routed: { text: string; to: string }[] = []
   const data: string[] = []
   const logs: string[] = []
+  // the lines wa-pins.log would hold, without writing a file in a test run
+  const pinLines: string[] = []
   const waits: number[] = []
   const mode = {
     busy: false,
@@ -113,8 +118,9 @@ const harness = (inbox?: Inbox, media?: Media, alert?: string) => {
     draft: send.draft,
     mark: send.mark,
     pin: async (id: string, off?: boolean) => {
-      if (mode.pins) await send.pin(id, off)
+      if (mode.pins) return send.pin(id, off)
     },
+    pinLog: async (line: string) => void pinLines.push(line),
     poll: send.poll,
     reply: send,
     stuck: async () => mode.stuck,
@@ -142,6 +148,7 @@ const harness = (inbox?: Inbox, media?: Media, alert?: string) => {
     fake,
     logs,
     mode,
+    pinLines,
     // one failover and update pass, waited out
     pass: async () => {
       watched.pass()
@@ -1642,6 +1649,9 @@ describe("an open decision stays pinned (#2847)", () => {
         { pin: pinned, time: 604_800, type: 1 },
         { pin: pinned, type: 2 },
       ])
+      // the record stands a minute with no refusal, so one WhatsApp sends late is still seen
+      h.advance(MINUTE)
+      await h.pass()
       expect(await h.kept()).toEqual([])
     })
 
@@ -1664,6 +1674,245 @@ describe("an open decision stays pinned (#2847)", () => {
       expect(h.fake.sent.slice(before).flatMap((s) => s.content.text ?? [])).toEqual([])
     })
 
+  // the newest message that carried a pin, the pin of the card or its unpin
+  const lastPin = (h: Awaited<ReturnType<typeof withPins>>) =>
+    h.fake.sent.findLast((s) => s.content.pin)!
+  // a refusal as WhatsApp's handleBadAck sends it: status ERROR with the error code, and nothing at all for an accepted pin or unpin; 463 is the reach-out restriction, which no try of is made again
+  const refuse = (h: Awaited<ReturnType<typeof withPins>>, id: string, code = "403") => {
+    h.fake.emit("messages.update", [
+      {
+        key: { fromMe: true, id, remoteJid: jid(OWNER) },
+        update: { messageStubParameters: [code], status: 0 },
+      },
+    ])
+  }
+
+  test("an unpin WhatsApp refuses is sent again on the next pass", async () => {
+    const h = await withPins([card(12)])
+    h.open.splice(0, 1)
+    await h.pass()
+    expect(lastPin(h).content.type).toBe(2)
+    refuse(h, idOf(h, lastPin(h)))
+    await h.settle()
+    h.advance(MINUTE)
+    await h.pass()
+    expect(h.pins().filter((p) => p.content.type === 2)).toHaveLength(2)
+  })
+
+  // Baileys merges an update that lands inside its buffer's window into our own message, so the refusal comes on the message and no update at all
+  test("a refusal that arrives on our own message is read, and its unpin sent again", async () => {
+    const h = await withPins([card(12)])
+    h.open.splice(0, 1)
+    await h.pass()
+    h.fake.upsert(
+      [
+        {
+          key: { fromMe: true, id: idOf(h, lastPin(h)), remoteJid: jid(OWNER) },
+          messageStubParameters: ["403"],
+          status: 0,
+        },
+      ],
+      "append",
+    )
+    await h.settle()
+    expect(h.logs).toContain("ops-wa: #i12 unpin refused, code 403")
+    h.advance(MINUTE)
+    await h.pass()
+    expect(h.pins().filter((p) => p.content.type === 2)).toHaveLength(2)
+  })
+
+  test("a third refusal ends the tries, one line to the log and no record left", async () => {
+    const h = await withPins([card(12)])
+    h.open.splice(0, 1)
+    await h.pass()
+    for (let n = 0; n < 3; n++) {
+      refuse(h, idOf(h, lastPin(h)))
+      await h.settle()
+      h.advance(MINUTE)
+      await h.pass()
+    }
+    expect(h.pins().filter((p) => p.content.type === 2)).toHaveLength(3)
+    expect(await h.kept()).toEqual([])
+    expect(h.logs).toContain("ops-wa: #i12 gave up on the unpin, code 403")
+  })
+
+  test("a 463 refusal of the unpin is sent no more", async () => {
+    const h = await withPins([card(12)])
+    h.open.splice(0, 1)
+    await h.pass()
+    refuse(h, idOf(h, lastPin(h)), "463")
+    await h.settle()
+    h.advance(HOUR)
+    await h.pass()
+    expect(h.pins().filter((p) => p.content.type === 2)).toHaveLength(1)
+    expect(await h.kept()).toEqual([])
+    expect(h.logs).toContain("ops-wa: #i12 gave up on the unpin, code 463")
+  })
+
+  test("a refusal on the pin drops the record, since nothing is pinned", async () => {
+    const h = await withPins([card(12)])
+    refuse(h, idOf(h, lastPin(h)))
+    await h.settle()
+    expect(await h.kept()).toEqual([])
+    expect(h.logs).toContain("ops-wa: #i12 pin refused, code 403")
+  })
+
+  test("a refusal with no id in a batch one of our own is in changes nothing", async () => {
+    const h = await withPins([card(12)])
+    // one batch carries both: a read of our own pin, and a refusal whose key holds no id
+    h.fake.emit("messages.update", [
+      {
+        key: { fromMe: true, id: idOf(h, lastPin(h)), remoteJid: jid(OWNER) },
+        update: { status: 3 },
+      },
+      {
+        key: { fromMe: true, remoteJid: jid(OWNER) },
+        update: { messageStubParameters: ["403"], status: 0 },
+      },
+    ])
+    await h.settle()
+    expect((await h.kept()).map((p) => p.ref)).toEqual([12])
+    expect(h.pinLines.filter((line) => line.includes("refused"))).toEqual([])
+  })
+
+  test("a refusal for a message no record names changes nothing", async () => {
+    const h = await withPins([card(12)])
+    // the card's own text, which no record names
+    refuse(h, "m1")
+    await h.settle()
+    expect((await h.kept()).map((p) => p.ref)).toEqual([12])
+    expect(h.logs.filter((line) => line.includes("refused"))).toEqual([])
+    h.advance(HOUR)
+    await h.pass()
+    expect(h.fake.sent).toHaveLength(3)
+  })
+
+  test("an update on the pin with no status changes nothing", async () => {
+    const h = await withPins([card(12)])
+    // the library sends updates with no status, so a bare one says neither a refusal nor a receipt
+    h.fake.emit("messages.update", [
+      {
+        key: { fromMe: true, id: idOf(h, lastPin(h)), remoteJid: jid(OWNER) },
+        update: {},
+      },
+    ])
+    await h.settle()
+    expect(h.pins()).toHaveLength(1)
+    expect(await h.kept()).toHaveLength(1)
+    expect(h.pinLines.filter((line) => line.includes("refused"))).toEqual([])
+  })
+
+  test("an update on the unpin with no status changes nothing, and the record stands a minute down", async () => {
+    const h = await withPins([card(12)])
+    h.open.splice(0, 1)
+    await h.pass()
+    h.fake.emit("messages.update", [
+      {
+        key: { fromMe: true, id: idOf(h, lastPin(h)), remoteJid: jid(OWNER) },
+        update: {},
+      },
+    ])
+    await h.settle()
+    expect(h.pinLines.filter((line) => line.includes("refused"))).toEqual([])
+    h.advance(MINUTE)
+    await h.pass()
+    expect(h.pins().filter((p) => p.content.type === 2)).toHaveLength(1)
+    expect(await h.kept()).toEqual([])
+  })
+
+  test("an unpin WhatsApp takes is gone a minute later, its delivery receipt saying the same", async () => {
+    const h = await withPins([card(12)])
+    h.open.splice(0, 1)
+    await h.pass()
+    h.fake.emit("messages.update", [
+      {
+        key: { fromMe: true, id: idOf(h, lastPin(h)), remoteJid: jid(OWNER) },
+        update: { status: 3 },
+      },
+    ])
+    await h.settle()
+    expect(h.logs).toContain("ops-wa: #i12 unpin delivered")
+    h.advance(MINUTE)
+    await h.pass()
+    expect(await h.kept()).toEqual([])
+    expect(h.pins().filter((p) => p.content.type === 2)).toHaveLength(1)
+    expect(h.pinLines).toContain("#i12 unpin stood a minute with no refusal")
+  })
+
+  test("a pin's record names the poll it pins and the message that carried it, and its unpin takes a try", async () => {
+    const h = await withPins([card(12)])
+    const poll = h.fake.sent.find((s) => s.content.poll)!
+    expect(await h.kept()).toMatchObject([
+      { id: idOf(h, poll), ref: 12, sent: idOf(h, lastPin(h)) },
+    ])
+    h.open.splice(0, 1)
+    await h.pass()
+    expect(await h.kept()).toMatchObject([{ ref: 12, off: { tries: 1 } }])
+  })
+
+  // what the file holds while the pass still runs, so a pass cut short after an unpin went out sends no second one
+  test("an unpin's record is on disk before the next one goes out", async () => {
+    const h = await withPins([card(12), card(13)])
+    h.open.splice(0, 2)
+    const real = h.fake.sock.sendMessage
+    const tries: (number | undefined)[][] = []
+    h.fake.sock.sendMessage = (to, content) => {
+      if (content.type === 2) {
+        const { pins } = JSON.parse(readFileSync(join(h.dir, "pins.json"), "utf8")) as {
+          pins: { off?: { tries: number } }[]
+        }
+        tries.push(pins.map((p) => p.off?.tries))
+      }
+      return real(to, content)
+    }
+    await h.pass()
+    expect(tries).toEqual([
+      [undefined, undefined],
+      [1, undefined],
+    ])
+  })
+
+  // what the file holds while the pass still runs, so a pin that went out is never sent a second time
+  test("a pin's record is on disk before the next one goes out", async () => {
+    const h = await withPins([card(12)])
+    h.open.push(card(13), card(14))
+    const real = h.fake.sock.sendMessage
+    const held: number[][] = []
+    h.fake.sock.sendMessage = (to, content) => {
+      if (content.type === 1) {
+        const { pins } = JSON.parse(readFileSync(join(h.dir, "pins.json"), "utf8")) as {
+          pins: { ref: number }[]
+        }
+        held.push(pins.map((p) => p.ref))
+      }
+      return real(to, content)
+    }
+    await h.pass()
+    expect(held).toEqual([[12], [12, 13]])
+  })
+
+  test("what each pin did goes to wa-pins.log, one line a time, naming no card's words", async () => {
+    const h = await withPins([card(12)])
+    h.open.splice(0, 1)
+    await h.pass()
+    refuse(h, idOf(h, lastPin(h)))
+    await h.settle()
+    expect(h.pinLines).toEqual(["#i12 pin sent", "#i12 unpin sent", "#i12 unpin refused, code 403"])
+  })
+
+  test("wa-pins.log takes each line with its time, appended, in the ops folder", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "ops-wa-"))
+    dirs.push(dir)
+    let at = START
+    const write = pinLogWriter(pinLogFile(dir), () => at)
+    await write("#i12 pin sent")
+    at += MINUTE
+    await write("#i12 unpin sent")
+    expect(await Bun.file(pinLogFile(dir)).text()).toBe(
+      "2026-11-11T03:00:00Z #i12 pin sent\n2026-11-11T03:01:00Z #i12 unpin sent\n",
+    )
+  })
+
   test("with WhatsApp mode off, a decision settled in the Inbox comes unpinned on the next pass, and nothing else goes", async () => {
     const h = await withPins([card(12), card(13)])
     const sent = h.fake.sent.length
@@ -1673,6 +1922,8 @@ describe("an open decision stays pinned (#2847)", () => {
     h.open.push(card(14))
     await h.pass()
     expect(h.fake.sent.slice(sent).map((s) => s.content)).toEqual([{ pin: first, type: 2 }])
+    h.advance(MINUTE)
+    await h.pass()
     expect((await h.kept()).map((p) => p.ref)).toEqual([13])
     h.advance(HOUR)
     await h.pass()
@@ -1700,7 +1951,35 @@ describe("an open decision stays pinned (#2847)", () => {
       [polls[0], 2],
       [polls[3], 1],
     ])
+    h.advance(MINUTE)
+    await h.pass()
     expect((await h.kept()).map((p) => p.ref)).toEqual([2, 3, 4])
+  })
+
+  // the retry of a refused unpin the socket then drops leaves the record refused, and its pin still stands on WhatsApp, so it counts against the 3 and the next card takes it off first
+  test("a pin whose retry could not go out still counts, and is taken off before the next pin", async () => {
+    const h = await withPins([card(1), card(2), card(3), card(4)])
+    const off = h.fake.sent.find((s) => (s.content as { type?: number }).type === 2)!
+    const held = (off.content as { pin: OwnKey }).pin.id
+    refuse(h, idOf(h, off))
+    await h.settle()
+    const real = h.fake.sock.sendMessage
+    let dropped = false
+    h.fake.sock.sendMessage = async (to, content) => {
+      const pin = (content as { pin?: { id: string } }).pin
+      if (content.type === 2 && pin?.id === held && !dropped) {
+        dropped = true
+        throw new Error("the socket dropped")
+      }
+      return real(to, content)
+    }
+    h.open.push(card(5))
+    await h.pass()
+    h.fake.sock.sendMessage = real
+    expect(h.logs).toContain("ops-wa: #i1's unpin: the socket dropped")
+    expect(h.pins().filter((p) => p.content.type === 2 && p.content.pin.id === held)).toHaveLength(
+      2,
+    )
   })
 
   test("an update asks nothing and takes no pin", async () => {

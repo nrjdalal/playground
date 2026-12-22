@@ -1,4 +1,4 @@
-import { appendFile } from "node:fs/promises"
+import { appendFile, mkdir } from "node:fs/promises"
 import { dirname, join } from "node:path"
 
 import { PROGRESS_LANGUAGE, progressItems, ticksAnswer } from "@packages/config/inbox"
@@ -74,13 +74,23 @@ type Key = {
   remoteJid?: string | null
   remoteJidAlt?: string | null
 }
-export type Incoming = { key: Key; message?: Record<string, unknown> | null }
+// An incoming message; the last two fields ride on it when Baileys merges a messages.update into our own, since it then sends no update at all.
+export type Incoming = {
+  key: Key
+  message?: Record<string, unknown> | null
+  messageStubParameters?: string[] | null
+  status?: number | null
+}
 export type Upsert = { messages: Incoming[]; type: string }
 export type Call = { from: string; status: string }
 // a 1:1 chat's receipt, as Baileys gives it: the message's key and its status, with the receipt's time in seconds
 export type Update = {
   key: Key
-  update: { messageTimestamp?: number | null; status?: number | null }
+  update: {
+    messageStubParameters?: string[] | null
+    messageTimestamp?: number | null
+    status?: number | null
+  }
 }
 type Events = { call: Call[]; "messages.update": Update[]; "messages.upsert": Upsert }
 // The calls ops-wa makes on a Baileys socket, so a test hands it a fake one.
@@ -117,6 +127,8 @@ export type Io = {
   now: () => number
   // the owner's number in E.164, the allowlist of one
   owner: string
+  // one line a time, what the pins did, to <data>/ops/log/wa-pins.log as well as the pane; a bridge with none logs to the pane alone
+  pinLog?: (line: string) => Promise<void>
   // a number in [0, 1) that spreads each typing time, Math.random unless a test fixes it
   random?: () => number
   // a line to a session by its name, through the ops relay; data goes under its own relay, so no line of it reads as the owner's
@@ -150,8 +162,8 @@ export type Mode = {
   mark?: (id: string) => Promise<void>
   // where a photo, voice note, video or document is kept and how it is read; a bridge with none names only its kind
   media?: Media
-  // pins our own message in the owner's chat for 7 days, or with off takes the pin away; a bridge with none pins nothing
-  pin?: (id: string, off?: boolean) => Promise<void>
+  // pins our own message in the owner's chat for 7 days, or with off takes the pin away, and gives back the id of the message that carried the pin or the unpin; a bridge with none pins nothing
+  pin?: (id: string, off?: boolean) => Promise<string | undefined>
   // the policy lines from wa.replyPolicy and wa.guestPolicy, read afresh for each message; a bridge with none uses DEFAULT_POLICY for both
   policy?: () => Promise<Policy | undefined>
   // sends a card's choices as a poll to the owner, taking one answer, or any number at selectableCount 0; a bridge with none sends text alone
@@ -224,12 +236,27 @@ type Drafts = { sent?: Record<string, DraftSent> }
 const CARD_KEEP_MS = 30 * 24 * HOUR
 // A multiSelect poll has no Send, so each tap sends a vote: the newest answers its card once none newer comes for this long (ADR 0043).
 export const VOTE_SETTLE_MS = 60_000
-// Each open decision's pin in the owner's chat: its message id, its card and when it was pinned, so it comes off once the card settles.
+// Each open decision's pin in the owner's chat: its message id, its card and when it was pinned, so it comes off once the card settles; the id of the message that carried the pin, and its newest unpin, so a refusal of either is seen on a later pass.
 const pinsFile = (dir: string) => join(dir, "pins.json")
-type Pin = { at: number; id: string; ref: number }
+type Pin = { at: number; id: string; off?: Off; ref: number; sent?: string }
+// An unpin that went out: WhatsApp answers nothing for one it took, so the record stands until it has stood PIN_OFF_MS with no refusal.
+type Off = { at: number; code?: string; failed?: true; id?: string; tries: number }
 // WhatsApp keeps 3 pins in a chat, and drops one after its 7 days.
 const PIN_MAX = 3
 const PIN_MS = PIN_SECONDS * 1000
+// An unpin WhatsApp refuses goes out again, PIN_TRIES at most.
+const PIN_TRIES = 3
+// An unpin no refusal named this long after it went out was taken, so the record goes with it.
+const PIN_OFF_MS = 60_000
+// A 463 is an account restriction, and the library says each try makes it worse, so it is never sent again.
+const NO_RETRY = "463"
+// The pins' own log, beside the pane: one line a time to <data>/ops/log/wa-pins.log, as ext-lock.log keeps its own.
+export const pinLogFile = (ops: string) => join(ops, "log", "wa-pins.log")
+export const pinLogWriter = (path: string, now: () => number) => async (line: string) => {
+  await mkdir(dirname(path), { recursive: true })
+  const at = new Date(now()).toISOString().replace(/\.\d{3}Z$/, "Z")
+  await appendFile(path, `${at} ${line}\n`)
+}
 // bravo marks a message past its hand-on to the assistant seat, and settled one whose send-on through Ops was decided, sent or not, so each goes once.
 type Handed = { at: number; bravo?: true; line: string; settled?: true }
 // A dispatcher whose alerts-wait is down hears the owner only through the relay's backstop, minutes late, so a line it has not answered in this long goes on through Ops.
@@ -751,7 +778,7 @@ async function cards(io: Io & Mode, inbox: Inbox) {
         await answerCard(io, inbox, { numbers, ref: Number(ref) })
     }
     // the one place a settle shows, by any route: an answer on WhatsApp or in the Inbox, a settle, an ack or a resolve each takes the card off the open list or out of open
-    if (io.pin) pins = await unpinSettled(io.pin, pins, open, io.log)
+    if (io.pin) pins = await unpinSettled(io, pins, open)
     // a settled card's own text gets a ✅ once, and no line of text says so
     if (io.mark)
       for (const card of Object.values(sent)) {
@@ -803,8 +830,7 @@ async function cards(io: Io & Mode, inbox: Inbox) {
           }
         // a decision stays pinned until it settles, the poll when one went and else its text; an update asks nothing and takes none
         const id = card.kind === "decision" ? (sent[card.ref]!.poll?.id ?? textId) : undefined
-        if (id && io.pin)
-          pins = await pinOne(io.pin, pins, { at: io.now(), id, ref: card.ref }, io.log)
+        if (id && io.pin) pins = await pinOne(io, pins, { at: io.now(), id, ref: card.ref })
       }
     }
     // the kept cards stand as the live status's waiting part, never a message of their own
@@ -821,53 +847,143 @@ const pinsOf = async (dir: string, now: number) =>
     (p) => now - p.at < PIN_MS,
   )
 
-// The unpin step of a pass with WhatsApp mode off: a decision settled in the Inbox still comes unpinned, as an urgent alert still goes.
-async function unpins(io: Io & Mode, inbox: Inbox, pin: NonNullable<Mode["pin"]>) {
-  const pins = await pinsOf(io.dir, io.now())
-  if (pins.length === 0) return
-  await writeOwn(pinsFile(io.dir), {
-    pins: await unpinSettled(pin, pins, await inbox.open(), io.log),
-  })
+// One line to the pane and to wa-pins.log, so a restart leaves what each pin did behind it.
+const note = (io: Io & Mode, words: string) => {
+  io.log(`ops-wa: ${words}`)
+  return io.pinLog?.(words).catch((error: Error) => io.log(`ops-wa: wa-pins.log: ${error.message}`))
 }
 
-// Takes the pin off each decision no longer open, keeping a pin whose removal failed for the next pass.
-async function unpinSettled(
-  pin: NonNullable<Mode["pin"]>,
-  pins: Pin[],
-  open: Card[],
-  log: (line: string) => void,
-): Promise<Pin[]> {
+// The unpin step of a pass with WhatsApp mode off: a decision settled in the Inbox still comes unpinned, as an urgent alert still goes.
+async function unpins(io: Io & Mode, inbox: Inbox) {
+  const pins = await pinsOf(io.dir, io.now())
+  if (pins.length === 0) return
+  await writeOwn(pinsFile(io.dir), { pins: await unpinSettled(io, pins, await inbox.open()) })
+}
+
+// Takes the pin off each decision no longer open, and runs the unpin already out for each one it made room for. A record stays until its unpin has stood a minute with no refusal, so a refusal WhatsApp sends later is seen and sent again.
+async function unpinSettled(io: Io & Mode, pins: Pin[], open: Card[]): Promise<Pin[]> {
   const asking = new Set(open.filter((card) => card.status === "open").map((card) => card.ref))
   const kept: Pin[] = []
-  for (const p of pins)
-    if (asking.has(p.ref)) kept.push(p)
-    else
-      await pin(p.id, true).catch((error: Error) => {
-        log(`ops-wa: #i${p.ref}'s unpin: ${error.message}`)
-        kept.push(p)
-      })
+  for (const [i, p] of pins.entries()) {
+    if (asking.has(p.ref) && !p.off) {
+      kept.push(p)
+      continue
+    }
+    // the records after this one stand as they are on disk, so a write now loses none of them
+    const rest = pins.slice(i + 1)
+    const next = await unpinStep(io, p, (sent) =>
+      writeOwn(pinsFile(io.dir), { pins: [...kept, sent, ...rest] }),
+    ).catch((error: Error) => {
+      io.log(`ops-wa: #i${p.ref}'s unpin: ${error.message}`)
+      return p
+    })
+    if (next) kept.push(next)
+  }
   return kept
 }
 
-// Pins a decision, taking the oldest pin off first while WhatsApp's 3 are taken; a pin that fails leaves the decision unpinned.
-async function pinOne(
-  pin: NonNullable<Mode["pin"]>,
-  pins: Pin[],
-  next: Pin,
-  log: (line: string) => void,
-): Promise<Pin[]> {
-  const kept = [...pins]
-  try {
-    while (kept.length >= PIN_MAX) {
-      await pin(kept[0]!.id, true)
-      kept.shift()
+// One record's unpin: sent while none has gone out, sent again on each refusal while PIN_TRIES leave it, given up on at the last of them or at a 463, and dropped once it has stood PIN_OFF_MS with no refusal. Its save runs once the unpin is out, so the record is on disk before the pass ends. Undefined once the record is gone.
+async function unpinStep(
+  io: Io & Mode,
+  p: Pin,
+  save: (next: Pin) => Promise<void>,
+): Promise<Pin | undefined> {
+  const off = p.off
+  if (off) {
+    if (off.code === NO_RETRY || (off.failed && off.tries >= PIN_TRIES)) {
+      await note(io, `#i${p.ref} gave up on the unpin${off.code ? `, code ${off.code}` : ""}`)
+      return undefined
     }
-    await pin(next.id)
-    return [...kept, next]
-  } catch (error) {
-    log(`ops-wa: #i${next.ref}'s pin: ${(error as Error).message}`)
-    return kept
+    if (!off.failed) {
+      if (io.now() - off.at < PIN_OFF_MS) return p
+      await note(io, `#i${p.ref} unpin stood a minute with no refusal`)
+      return undefined
+    }
   }
+  const id = await io.pin?.(p.id, true)
+  const next: Pin = { ...p, off: { at: io.now(), id, tries: (off?.tries ?? 0) + 1 } }
+  await save(next)
+  await note(io, `#i${p.ref} unpin sent`)
+  return next
+}
+
+// Pins a decision, taking the oldest pin off first while WhatsApp's 3 are taken; a pin that fails leaves the decision unpinned.
+async function pinOne(io: Io & Mode, pins: Pin[], next: Pin): Promise<Pin[]> {
+  const working = [...pins]
+  try {
+    while (working.filter(isPinned).length >= PIN_MAX) {
+      const at = working.findIndex(isPinned)
+      const held = working[at]!
+      const kept = await unpinStep(io, held, (sent) => {
+        working[at] = sent
+        return writeOwn(pinsFile(io.dir), { pins: [...working] })
+      })
+      if (kept) working[at] = kept
+      else working.splice(at, 1)
+    }
+    const sent = await io.pin?.(next.id)
+    working.push({ ...next, sent })
+    await writeOwn(pinsFile(io.dir), { pins: working })
+    await note(io, `#i${next.ref} pin sent`)
+    return working
+  } catch (error) {
+    io.log(`ops-wa: #i${next.ref}'s pin: ${(error as Error).message}`)
+    return working
+  }
+}
+
+// A record still holds a pin: one with no unpin out, and one whose unpin WhatsApp refused.
+const isPinned = (p: Pin) => !p.off || p.off.failed === true
+
+// What WhatsApp says of one of our own messages: status ERROR (0) is a refusal, its code riding in messageStubParameters, and DELIVERED or past a receipt.
+type Signal = {
+  code?: string
+  fromMe?: boolean | null
+  id?: string | null
+  status?: number | null
+}
+
+const fromMessage = ({ key, messageStubParameters, status }: Incoming): Signal => ({
+  code: messageStubParameters?.[0],
+  fromMe: key.fromMe,
+  id: key.id,
+  status,
+})
+
+const fromUpdate = ({ key, update }: Update): Signal => ({
+  code: update.messageStubParameters?.[0],
+  fromMe: key.fromMe,
+  id: key.id,
+  status: update.status,
+})
+
+// What each signal says of a pin's own two messages, of which WhatsApp sends nothing at all when it takes one: a refusal on the unpin marks it failed, for a later pass to send again, a refusal on the pin drops the record, since nothing is pinned, and a delivery of either is a receipt of it. A signal arrives as an update, or on the message itself, which is where Baileys' event buffer puts one that lands within its window of the send. The code rides in messageStubParameters, and the key can carry a chat id of another form, so each signal that is ours and carries an id is matched by its message id alone; any other signal changes nothing, one of another sender, one with no id, and one with no status saying neither a refusal nor a receipt.
+async function pinSignals(io: Io & Mode, signals: Signal[]) {
+  const ours = signals.filter((s) => s.fromMe && s.id)
+  if (ours.length === 0) return
+  const pins = await pinsOf(io.dir, io.now())
+  if (pins.length === 0) return
+  const kept = [...pins]
+  let changed = false
+  for (const { code, id, status } of ours) {
+    if (status === undefined || status === null) continue
+    const p = kept.find((q) => q.off?.id === id) ?? kept.find((q) => q.sent === id)
+    if (!p) continue
+    // the signal on the record's own unpin, or on the pin it carried
+    const off = p.off?.id === id ? p.off : undefined
+    if (status === 0) {
+      changed = true
+      const why = code ? `, code ${code}` : ""
+      if (off) {
+        p.off = { at: off.at, code, failed: true, id: off.id, tries: off.tries }
+        await note(io, `#i${p.ref} unpin refused${why}`)
+      } else {
+        kept.splice(kept.indexOf(p), 1)
+        await note(io, `#i${p.ref} pin refused${why}`)
+      }
+    } else if (status >= DELIVERED) await note(io, `#i${p.ref} ${off ? "unpin" : "pin"} delivered`)
+  }
+  if (changed) await writeOwn(pinsFile(io.dir), { pins: kept })
 }
 
 // One pass while WhatsApp mode is on: the failover to the assistant seat (handOn), the 15-minute update and the Inbox's cards, the last two only while the owner has written in the last 24 hours, since ops-wa never starts a chat; with mode off, a settled decision's unpin alone, inside those 24 hours.
@@ -936,7 +1052,7 @@ async function pass(io: Io & Mode) {
           io.log(`ops-wa: the Inbox's cards: ${error.message}`),
         )
     } else if (io.inbox && io.pin && inWindow) {
-      await unpins(io, io.inbox, io.pin).catch((error: Error) =>
+      await unpins(io, io.inbox).catch((error: Error) =>
         io.log(`ops-wa: the settled decisions' unpins: ${error.message}`),
       )
     }
@@ -958,12 +1074,14 @@ export function bridge(io: Io & Mode) {
   return {
     attach: (sock: Sock) => {
       sock.ev.on("messages.upsert", ({ messages, type }) => {
+        queue(() => pinSignals(io, messages.map(fromMessage)))
         if (type !== "notify") return
         for (const m of messages) queue(() => inbound(io, m, sock.user))
       })
       sock.ev.on("messages.update", (updates) => {
         const seen = updates.flatMap(receiptsOf(io.now()))
         if (seen.length > 0) queue(() => keepReceipts(io.dir, seen))
+        queue(() => pinSignals(io, updates.map(fromUpdate)))
       })
       sock.ev.on("call", (calls) => {
         for (const c of calls) if (c.status === "offer") queue(() => drop(io, "call", c.from))
@@ -1781,12 +1899,18 @@ export function sender(
     })
     return "set"
   }
-  // a card's decision pinned in the owner's chat for 7 days, or with off unpinned: the gap alone, no typing time, never counted as an answer, and inside the owner's 24 hours alone
+  // a card's decision pinned in the owner's chat for 7 days, or with off unpinned: the gap alone, no typing time, never counted as an answer, and inside the owner's 24 hours alone; the id of the message that carried the pin or the unpin, which a refusal of it names
   const pinNow = async (id: string, off: boolean) => {
     const owner = await readOwn<Wrote>(ownerFile(io.dir), {})
     if (windowLeft(owner.ownerAt, io.now()) === 0) throw new Error(NO_CHAT)
     const remoteJid = jidOf(io.owner)
-    await paced(null, SEND.gapMs, remoteJid, pinOf({ fromMe: true, id, remoteJid }, off))
+    const sent = await paced(
+      null,
+      SEND.gapMs,
+      remoteJid,
+      pinOf({ fromMe: true, id, remoteJid }, off),
+    )
+    return sent ?? undefined
   }
   return Object.assign(
     // source: what a checker reads for an alert to the owner first; extra: a file, a location, a quote, an edit or a delete beside the body (outbound.ts)
