@@ -761,6 +761,7 @@ describe("the gate's room readings", () => {
 })
 
 // A run that went ahead over the line after its wait read the host's load as a code FAIL, and held a ship twice (#3528).
+// Runs that started between the two lines passed, so a run waits at the lower and is refused at the higher alone.
 describe("a run whose machine stays over the load line", () => {
   const SHA = "a11fb8850c8304a91ab714b2ff46ad89fe7411a7"
   // each read takes the next load, the last one standing; waitForRoom's first read is for the cores alone
@@ -786,7 +787,7 @@ describe("a run whose machine stays over the load line", () => {
     }
   }
 
-  test("over the line past its wait, it ends INCONCLUSIVE on an exit code of its own, naming the load and the line, and makes no box", async () => {
+  test("over the refuse line past its wait, it ends INCONCLUSIVE on an exit code of its own, naming the load and that line, and makes no box", async () => {
     const { boxes, code, posted, said } = await ended(() => waitForRoom(loads(99), 0))
     expect(boxes).toBe(0)
     expect(code).toBe(LOAD_EXIT)
@@ -794,18 +795,33 @@ describe("a run whose machine stays over the load line", () => {
     expect(said.at(-1)).toBe(`New-user gate at ${SHA}: INCONCLUSIVE`)
     expect(posted).toHaveLength(1)
     expect(posted[0]).toMatch(
-      /^## NewUserGate · INCONCLUSIVE at a11fb88 · load 99\.00 is still at or over the line [\d.]+ after 0s, so no box ran; run it again once the load falls$/,
+      /^## NewUserGate · INCONCLUSIVE at a11fb88 · load 99\.00 is still over the refuse line 12\.5 after 0s, so no box ran; run it again once the load falls$/,
     )
     expect(verdictOf(posted[0]!)).toMatchObject({ gate: "new-user", pass: false })
   })
 
   test.each([
-    ["under the line at once", loads(0)],
-    ["back under the line within its wait", loads(99, 99, 0)],
+    ["under the wait line at once", loads(0)],
+    ["back under the wait line within its wait", loads(99, 99, 0)],
   ])("%s, it runs its box and returns the box's own exit", async (_, read) => {
     const { boxes, code, posted } = await ended(() => waitForRoom(read, 5_000))
     expect({ boxes, code, posted }).toEqual({ boxes: 1, code: 0, posted: [] })
   })
+
+  test("under the wait line, it starts with no wait and says nothing of the load", async () => {
+    expect((await ended(() => waitForRoom(loads(7.4), 5_000))).said).toEqual([])
+  })
+
+  test.each([7.5, 10, 12.5])(
+    "between the two lines past its wait, at a load of %p, it runs its box and prints the load and both lines",
+    async (load) => {
+      const { boxes, code, posted, said } = await ended(() => waitForRoom(loads(load), 0))
+      expect({ boxes, code, posted }).toEqual({ boxes: 1, code: 0, posted: [] })
+      expect(said.at(-1)).toBe(
+        `gate: waited 0s; load ${load.toFixed(2)} is at or over the wait line 7.5 and not over the refuse line 12.5, so the box runs; read a step that fails with that load in mind`,
+      )
+    },
+  )
 
   // once the box is made, only a refusal by spawn.sh's capacity gate reads INCONCLUSIVE, and either word exits 1, never LOAD_EXIT
   test.each([

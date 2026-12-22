@@ -1,5 +1,5 @@
 #!/usr/bin/env bun
-// The new-user gate: a fresh scratch HOME installs Playground at a given sha the way `curl | bash` does, then each step a new user meets is checked in turn, printed PASS, FAIL or INCONCLUSIVE and screenshotted; it exits 1 when any step does not pass, and 3 with no box made when this machine's load stays over the line (afterRoom).
+// The new-user gate: a fresh scratch HOME installs Playground at a given sha the way `curl | bash` does, then each step a new user meets is checked in turn, printed PASS, FAIL or INCONCLUSIVE and screenshotted; it exits 1 when any step does not pass, and 3 with no box made when this machine's load stays over the refuse line (afterRoom).
 // Usage: bun run gate:new-user <tag|sha> [--box <parent dir>] [--keep] [--pr <n>], or --clean <box> for the files a --keep run left, its processes stopped; one run holds the box port at a time (lock.ts), a second waiting for it; --pr posts the run's verdict on PR n, which pr-merge's new-user gate reads. The box (makeBox's /tmp/pg-gate-<sha7>-<random> unless --box names its folder, short since herdr's socket path must fit 104 bytes) holds the HOME, the stand-ins, a bare source repo and the screenshots.
 import {
   chmodSync,
@@ -33,6 +33,8 @@ const ROUTE_WAIT_MS = 180_000
 const SCRIPTS_WAIT_MS = 150_000
 const USAGE_WAIT_MS = 60_000
 const ROOM_WAIT_MS = 600_000
+// The refuse line, as a share of the cores: runs that started past the wait line and under this one passed every step, so only a load over it means the run would measure this machine.
+const REFUSE_SHARE = 1.25
 // The exit of a run the load held, apart from a failed step's 1 and a run that could not start's 2.
 export const LOAD_EXIT = 3
 // The box's PLAYGROUND_LOAD_MULT: the gate checks what a new user meets on a quiet Mac, so spawn.sh's load gate in the box allows this many times the cores and the host's other sessions never hold a start; its memory and usage gates stay as they are.
@@ -704,7 +706,7 @@ const sysctlRun = (name: SysctlName) => {
   return { code: code ?? 1, out }
 }
 
-// Waits up to waitMs for this machine's load to fall under the line spawn.sh's load gate holds a dispatcher's start to, and says how long it waited; null once it is under, else why no box may run, naming the load and the line.
+// Waits up to waitMs for this machine's load to fall under the wait line, the one spawn.sh's load gate holds a dispatcher's start to, and says how long it waited; null once a box may run, else why none may, the load still over the refuse line.
 export const waitForRoom = async (
   read = () => roomReadings(sysctlRun),
   waitMs = ROOM_WAIT_MS,
@@ -713,10 +715,12 @@ export const waitForRoom = async (
   if (cores === null)
     throw new Error(`gate: neither sysctl hw.ncpu nor ${procSource("hw.ncpu")} reads`)
   const mult = Number(process.env.PLAYGROUND_LOAD_MULT) || 1
-  const line =
-    cores *
-    mult *
-    (1 - gateSettings.get({ schemaVersion: SCHEMA_VERSION, values: {} }, "gates.smallReserve"))
+  const reserve = gateSettings.get(
+    { schemaVersion: SCHEMA_VERSION, values: {} },
+    "gates.smallReserve",
+  )
+  const line = cores * mult * (1 - reserve)
+  const refuse = cores * mult * REFUSE_SHARE
   // an unread load fails the gate, since it is never 0
   const load = (): number => {
     const now = read().load
@@ -728,16 +732,20 @@ export const waitForRoom = async (
   if (!(last >= line)) return null
   const started = Date.now()
   console.log(
-    `gate: load ${last.toFixed(2)} is at or over the box's line ${line}; waiting up to ${waitMs / 60_000} minutes`,
+    `gate: load ${last.toFixed(2)} is at or over the wait line ${line}; waiting up to ${waitMs / 60_000} minutes`,
   )
   const fell = await waitFor(() => {
     last = load()
     return last < line
   }, waitMs)
   const waited = `${Math.round((Date.now() - started) / 1000)}s`
-  if (!fell)
-    return `load ${last.toFixed(2)} is still at or over the line ${line} after ${waited}, so no box ran; run it again once the load falls`
-  console.log(`gate: waited ${waited}; load ${last.toFixed(2)} is under ${line}`)
+  if (last > refuse)
+    return `load ${last.toFixed(2)} is still over the refuse line ${refuse} after ${waited}, so no box ran; run it again once the load falls`
+  console.log(
+    fell
+      ? `gate: waited ${waited}; load ${last.toFixed(2)} is under the wait line ${line}`
+      : `gate: waited ${waited}; load ${last.toFixed(2)} is at or over the wait line ${line} and not over the refuse line ${refuse}, so the box runs; read a step that fails with that load in mind`,
+  )
   return null
 }
 
