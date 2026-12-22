@@ -1,4 +1,4 @@
-import { tunnelOrigin } from "@packages/config/tunnel"
+import { namesTunnel, tunnelOrigin } from "@packages/config/tunnel"
 import {
   account,
   db,
@@ -166,12 +166,16 @@ const tunnelAuth =
 export const authFor = (origin: string | undefined) =>
   tunnelAuth && origin === tunnel ? tunnelAuth : ownAuth
 
-// A request on the tunnel's address reads the tunnel's cookie alone, whatever other one the browser sends: by its Origin, or by its Host for a picture's request, which names no Origin. Any other request is read by the cookie it carries.
+// A request on the tunnel's address reads the tunnel's cookie alone, whatever other one the browser sends: by its Origin, or, where it names none, by its Host or the one the web forwarded it for. Any other request is read by the cookie it carries.
 const authOf = (init?: ConstructorParameters<typeof Headers>[0]) => {
   const headers = new Headers(init)
   return tunnelAuth &&
     (headers.get("origin") === tunnel ||
-      headers.get("host")?.split(":")[0] === `api.${env.PLAYGROUND_TUNNEL_HOST}` ||
+      namesTunnel(
+        env.PLAYGROUND_TUNNEL_HOST,
+        headers.get("host"),
+        headers.get("x-forwarded-host"),
+      ) ||
       /(^|;\s*)tunnel\.session_token=/.test(headers.get("cookie") ?? ""))
     ? tunnelAuth
     : ownAuth

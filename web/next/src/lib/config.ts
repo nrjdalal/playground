@@ -16,10 +16,6 @@ export const tunnelApiUrl = (
   hostname: string | undefined,
 ) => (tunnel && hostname === tunnel ? `http://api.${tunnel}:${port}` : undefined)
 
-// The page's own origin when it is served under the tunnel's name, which a server render names to the API, since it calls the API's own address.
-export const tunnelPageOrigin = (tunnel: string | undefined, host: string | undefined) =>
-  tunnel && host?.split(":")[0] === tunnel ? `http://${host}` : undefined
-
 // On a public hosting suffix (baked NEXT_PUBLIC_IS_PRIVATE) the api is a sibling site the browser cannot share a cookie with, so client calls target the app origin and Next's /api rewrite proxies them to the api; the session cookie then lands first-party on the web. Server-side keeps the real api url (SSR reaches the api via internalUrl).
 const getClientApiUrl = () => {
   if (typeof window !== "undefined") {

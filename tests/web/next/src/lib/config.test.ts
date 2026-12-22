@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test"
 
 import { hc } from "hono/client"
 
-import { tunnelApiUrl, tunnelPageOrigin } from "../../../../../web/next/src/lib/config"
+import { tunnelApiUrl } from "../../../../../web/next/src/lib/config"
 
 const NAME = "spark.playground.localhost"
 
@@ -37,21 +37,5 @@ describe("tunnelApiUrl", () => {
     expect(tunnelApiUrl(undefined, undefined, NAME)).toBeUndefined()
     expect(tunnelApiUrl("", "", "")).toBeUndefined()
     expect(tunnelApiUrl(NAME, "14000", undefined)).toBeUndefined()
-  })
-})
-
-describe("tunnelPageOrigin", () => {
-  test("names the page's http origin under the exact tunnel name alone", () => {
-    expect(tunnelPageOrigin(NAME, `${NAME}:13000`)).toBe(`http://${NAME}:13000`)
-    for (const host of [
-      `evil-${NAME}:13000`,
-      `${NAME}.example`,
-      "playground.localhost",
-      "",
-      undefined,
-    ])
-      expect(tunnelPageOrigin(NAME, host)).toBeUndefined()
-    expect(tunnelPageOrigin(undefined, `${NAME}:13000`)).toBeUndefined()
-    expect(tunnelPageOrigin("", ":13000")).toBeUndefined()
   })
 })
