@@ -4467,8 +4467,11 @@ var PR_BODY = spec(["-b", "--body"], ["-F", "--body-file"], [
   "-T",
   "-t"
 ]);
-var PR_BODIES = new Set(["pr create", "pr edit", "pr new"]);
-var PULL_PATH = /^pulls(?:\/\d+)?\/?$/;
+var PR_BODIES = new Set(["issue edit", "pr create", "pr edit", "pr new"]);
+var NUMBER = `(?:\\d+|[${UNKNOWN}${READ}]+)`;
+var PULL_PATH = new RegExp(`^pulls(?:/${NUMBER})?/?$`);
+var ISSUE_PATH = new RegExp(`^issues/${NUMBER}/?$`);
+var PR_MUTATION = /\b(?:createPullRequest|updateIssue|updatePullRequest)\b/;
 var PR_URL = /^https?:\/\/[^/]+\/[^/]+\/[^/]+\/(?:issues|pull)\/\d+/i;
 var API_URL = /api\.github\.com\/repos\/([^/\s]+)\/([^/\s]+)\/([^\s?#]+)/i;
 var COMMENT_PATH = /(?:^|\/)(?:comments|replies|reviews)(?:\/|$)/;
@@ -4476,6 +4479,15 @@ var COMMENT_MUTATION = /\b(?:addComment|addPullRequestReview(?:Comment|Thread|Th
 var MCP_COMMENT = /^mcp__.+__(?:add_comment_to_pending_review|add_issue_comment|add_reply_to_pull_request_comment|pull_request_review_write|update_issue_comment)$/;
 var BODY_KEY = /body/i;
 var GH = /\bgh\b|github/i;
+var NODE_ONLY = "a repository named only by a GraphQL node id";
+var INLINE_BODY = /\bbody:\s*("(?:\\.|[^"\\])*")/g;
+var jsonText = (literal) => {
+  try {
+    return { value: JSON.parse(literal ?? '""') };
+  } catch {
+    return unknown("an inline GraphQL body");
+  }
+};
 var MAYBE_COMMENT = /\b(?:api|close|comment|create|edit|new|reopen|review)/i;
 var COMMENT_CALL = /(?:\b|_)(?:close|comment|reopen|review)(?:\b|_)|\bapi\b[\s\S]*(?:comments|graphql|replies|reviews)/i;
 var comment = async (cmd, { args, first, local, name, xargs }, env) => {
@@ -4548,16 +4560,23 @@ async function api(args, cmd, env, local, xargs) {
   if (endpoint.value === "graphql") {
     const documents = [...fields.filter((f) => f.key === "query").map((f) => f.text), ...inputs];
     const resolved = await Promise.all(documents.map((d) => resolveText(d, env)));
+    if (resolved.some((d) => PR_MUTATION.test(d.value))) {
+      const inline = resolved.flatMap((d) => [...d.value.matchAll(INLINE_BODY)].map((m) => jsonText(m[1])));
+      const set = [...fields.filter((f) => BODY_KEY.test(f.key)).map((f) => f.text), ...inline];
+      const found = await order("gh api graphql", { guarded: true, label: NODE_ONLY }, set, env);
+      if (found)
+        return found;
+    }
     if (!resolved.some((d) => d.unknown || COMMENT_MUTATION.test(d.value)))
       return;
-    return judge("gh api graphql", { guarded: true, label: "a repository named only by a GraphQL node id" }, [...fields.map((f) => f.text), ...inputs], env, INLINE_QUERY);
+    return judge("gh api graphql", { guarded: true, label: NODE_ONLY }, [...fields.map((f) => f.text), ...inputs], env, INLINE_QUERY);
   }
   const path = endpoint.value.replace(/^https?:\/\/[^/]+/i, "").replace(/^\/+/, "").replace(/^api\/v3\//, "").split("?")[0];
   const match = /^repos\/([^/]+)\/([^/]+)\/(.+)$/.exec(path);
   const rest = match?.[3] ?? /^repositories\/[^/]+\/(.+)$/.exec(path)?.[1];
   const open = marked(path) || fromXargs(endpoint, xargs);
-  const pull = rest !== undefined && PULL_PATH.test(rest);
-  if (rest !== undefined ? !COMMENT_PATH.test(rest) && !pull && !open : !open)
+  const sets = rest !== undefined && (PULL_PATH.test(rest) || ISSUE_PATH.test(rest));
+  if (rest !== undefined ? !COMMENT_PATH.test(rest) && !sets && !open : !open)
     return;
   let candidates = [undefined];
   if (match?.[1] === "{owner}")
@@ -4569,7 +4588,12 @@ async function api(args, cmd, env, local, xargs) {
     ...fields.filter((f) => marked(f.key) || BODY_KEY.test(f.key)).map((f) => f.text),
     ...await Promise.all(inputs.map((i) => bodyOf2(i, env)))
   ];
-  return (pull ? order : judge)(`gh api ${path.replaceAll(UNKNOWN, "*").replaceAll(READ, "*")}`, decide(candidates), bodies, env);
+  const what = `gh api ${path.replaceAll(UNKNOWN, "*").replaceAll(READ, "*")}`;
+  const target = decide(candidates);
+  const word = !sets || open ? await judge(what, target, bodies, env) : undefined;
+  if (word || !sets)
+    return word;
+  return order(what, target, bodies, env);
 }
 async function bodyOf2(payload, env) {
   const text = await resolveText(payload, env);
@@ -4600,13 +4624,14 @@ async function bodyOf2(payload, env) {
 async function curl(args, cmd, env) {
   const { flags, positionals } = parseFlags(args, CURL_TAKES);
   const url = curlUrls(flags, positionals).map((u) => API_URL.exec(u.value)).find((m) => m !== null);
-  if (!url || !COMMENT_PATH.test(url[3]))
+  const sets = url !== undefined && (PULL_PATH.test(url[3]) || ISSUE_PATH.test(url[3]));
+  if (!url || !(COMMENT_PATH.test(url[3]) || sets))
     return;
   const data = await curlData(flags, cmd, env);
   if (data.length === 0)
     return;
   const owner = marked(url[1]) ? undefined : { owner: url[1], repo: url[2] };
-  return judge(`curl to api.github.com/repos/${url[1]}/${url[2]}`, decide([owner]), await Promise.all(data.map((d) => bodyOf2(d, env))), env);
+  return (sets ? order : judge)(`curl to api.github.com/repos/${url[1]}/${url[2]}`, decide([owner]), await Promise.all(data.map((d) => bodyOf2(d, env))), env);
 }
 function decide(candidates) {
   if (candidates.length === 0)

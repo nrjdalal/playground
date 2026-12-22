@@ -42,6 +42,9 @@ beforeAll(async () => {
   for (const dir of [guarded, other]) {
     await Bun.write(join(dir, "table-first.md"), TABLE_FIRST)
     await Bun.write(join(dir, "tldr.md"), TLDR_FIRST)
+    await Bun.write(join(dir, "tldr-clean.md"), "## TL;DR\n\n- Faster.\n")
+    await Bun.write(join(dir, "table-first.json"), JSON.stringify({ body: TABLE_FIRST }))
+    await Bun.write(join(dir, "tldr.json"), JSON.stringify({ body: TLDR_FIRST }))
   }
 })
 
@@ -354,6 +357,105 @@ describe("a pull request body on a guarded owner's repo opens with ## TL;DR", ()
     ["gh api read of a pull", "gh api repos/qmarsh/demo/pulls/12", "other"],
   ] as const)("%s passes", async (_, command, dir) => {
     expect(await bash(command, where(dir))).toBeUndefined()
+  })
+})
+
+describe("every route that sets a pull request's body keeps the ## TL;DR check", () => {
+  const TABLE = "| Before | After |"
+  const TLDR = "## TL;DR\\n\\n- Faster."
+  const refused = [
+    ["the issue edit route", "gh api -X PATCH repos/qmarsh/demo/issues/12 -F body=@table-first.md"],
+    ["gh issue edit", "gh issue edit 12 --body-file table-first.md"],
+    [
+      "a JSON body on the pulls update route",
+      "gh api -X PATCH repos/qmarsh/demo/pulls/12 --input table-first.json",
+    ],
+    [
+      "a JSON body on the issue edit route",
+      "gh api -X PATCH repos/qmarsh/demo/issues/12 --input table-first.json",
+    ],
+    [
+      "a pull number in a variable",
+      "N=12; gh api -X PATCH repos/qmarsh/demo/pulls/$N -F body=@table-first.md",
+    ],
+    [
+      "a pull number in a loop variable",
+      "for n in 1 2; do gh api -X PATCH repos/qmarsh/demo/pulls/$n -F body=@table-first.md; done",
+    ],
+    [
+      "the GraphQL update mutation, inline",
+      `gh api graphql -f query='mutation { updatePullRequest(input: {pullRequestId: "X", body: "${TABLE}"}) { clientMutationId } }'`,
+    ],
+    [
+      "the GraphQL update mutation, a body variable",
+      "gh api graphql -f query='mutation($body: String) { updatePullRequest(input: {pullRequestId: \"X\", body: $body}) { clientMutationId } }' -F body=@table-first.md",
+    ],
+    [
+      "curl on the pulls update route",
+      `curl -X PATCH https://api.github.com/repos/qmarsh/demo/pulls/12 -d '{"body":"${TABLE}"}'`,
+    ],
+  ] as const
+  const passing = [
+    ["the issue edit route", "gh api -X PATCH repos/qmarsh/demo/issues/12 -F body=@tldr.md"],
+    ["gh issue edit", "gh issue edit 12 --body-file tldr.md"],
+    [
+      "a JSON body on the pulls update route",
+      "gh api -X PATCH repos/qmarsh/demo/pulls/12 --input tldr.json",
+    ],
+    [
+      "a JSON body on the issue edit route",
+      "gh api -X PATCH repos/qmarsh/demo/issues/12 --input tldr.json",
+    ],
+    [
+      "a pull number in a variable",
+      "N=12; gh api -X PATCH repos/qmarsh/demo/pulls/$N -F body=@tldr-clean.md",
+    ],
+    [
+      "a pull number in a loop variable",
+      "for n in 1 2; do gh api -X PATCH repos/qmarsh/demo/pulls/$n -F body=@tldr-clean.md; done",
+    ],
+    [
+      "the GraphQL update mutation, inline",
+      `gh api graphql -f query='mutation { updatePullRequest(input: {pullRequestId: "X", body: "${TLDR}"}) { clientMutationId } }'`,
+    ],
+    [
+      "the GraphQL update mutation, a body variable",
+      "gh api graphql -f query='mutation($body: String) { updatePullRequest(input: {pullRequestId: \"X\", body: $body}) { clientMutationId } }' -F body=@tldr.md",
+    ],
+    [
+      "curl on the pulls update route",
+      `curl -X PATCH https://api.github.com/repos/qmarsh/demo/pulls/12 -d '{"body":"${TLDR}"}'`,
+    ],
+    [
+      "a curl read of a pull",
+      "curl -H 'Accept: application/json' https://api.github.com/repos/qmarsh/demo/pulls/12",
+    ],
+    ["a curl -X GET of an issue", "curl -X GET https://api.github.com/repos/qmarsh/demo/issues/12"],
+    [
+      "a curl PATCH with headers and a titled body",
+      `curl -X PATCH -H 'Accept: application/json' https://api.github.com/repos/qmarsh/demo/pulls/12 -d '{"body":"${TLDR}"}'`,
+    ],
+    ["a gh api read of an issue", "gh api repos/qmarsh/demo/issues/12 --jq .title"],
+    ["an issue edit with no body", "gh api -X PATCH repos/qmarsh/demo/issues/12 -f state=closed"],
+    [
+      "a variable pull number with no body",
+      "N=12; gh api -X PATCH repos/qmarsh/demo/pulls/$N -f state=closed",
+    ],
+    [
+      "a GraphQL update with no body",
+      `gh api graphql -f query='mutation { updatePullRequest(input: {pullRequestId: "X", title: "t"}) { clientMutationId } }'`,
+    ],
+  ] as const
+  test.each(refused)("%s is refused", async (_, command) => {
+    const reason = await bash(command)
+    expect(reason).toContain("## TL;DR")
+  })
+  test.each(passing)("%s passes", async (_, command) => {
+    expect(await bash(command)).toBeUndefined()
+  })
+  test("the word check stays on a pull number in a variable", async () => {
+    const reason = await bash("N=12; gh api -X PATCH repos/qmarsh/demo/pulls/$N -F body=@notes.md")
+    expect(reason).toContain('contains "release"')
   })
 })
 

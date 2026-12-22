@@ -101,8 +101,11 @@ const PR_BODY = spec(
   ],
 )
 // gh pr new is gh's own alias of gh pr create
-const PR_BODIES = new Set(["pr create", "pr edit", "pr new"])
-const PULL_PATH = /^pulls(?:\/\d+)?\/?$/
+const PR_BODIES = new Set(["issue edit", "pr create", "pr edit", "pr new"])
+const NUMBER = `(?:\\d+|[${UNKNOWN}${READ}]+)`
+const PULL_PATH = new RegExp(`^pulls(?:/${NUMBER})?/?$`)
+const ISSUE_PATH = new RegExp(`^issues/${NUMBER}/?$`)
+const PR_MUTATION = /\b(?:createPullRequest|updateIssue|updatePullRequest)\b/
 const PR_URL = /^https?:\/\/[^/]+\/[^/]+\/[^/]+\/(?:issues|pull)\/\d+/i
 const API_URL = /api\.github\.com\/repos\/([^/\s]+)\/([^/\s]+)\/([^\s?#]+)/i
 const COMMENT_PATH = /(?:^|\/)(?:comments|replies|reviews)(?:\/|$)/
@@ -112,6 +115,15 @@ const MCP_COMMENT =
   /^mcp__.+__(?:add_comment_to_pending_review|add_issue_comment|add_reply_to_pull_request_comment|pull_request_review_write|update_issue_comment)$/
 const BODY_KEY = /body/i
 const GH = /\bgh\b|github/i
+const NODE_ONLY = "a repository named only by a GraphQL node id"
+const INLINE_BODY = /\bbody:\s*("(?:\\.|[^"\\])*")/g
+const jsonText = (literal: string | undefined): Text => {
+  try {
+    return { value: JSON.parse(literal ?? '""') as string }
+  } catch {
+    return unknown("an inline GraphQL body")
+  }
+}
 // A comment verb or an API call: a Bash command naming neither is left alone before any parsing.
 const MAYBE_COMMENT = /\b(?:api|close|comment|create|edit|new|reopen|review)/i
 // What an internal error still refuses: a call that reads as a comment, a review or a comment endpoint.
@@ -204,10 +216,18 @@ async function api(
   if (endpoint.value === "graphql") {
     const documents = [...fields.filter((f) => f.key === "query").map((f) => f.text), ...inputs]
     const resolved = await Promise.all(documents.map((d) => resolveText(d, env)))
+    if (resolved.some((d) => PR_MUTATION.test(d.value))) {
+      const inline = resolved.flatMap((d) =>
+        [...d.value.matchAll(INLINE_BODY)].map((m) => jsonText(m[1])),
+      )
+      const set = [...fields.filter((f) => BODY_KEY.test(f.key)).map((f) => f.text), ...inline]
+      const found = await order("gh api graphql", { guarded: true, label: NODE_ONLY }, set, env)
+      if (found) return found
+    }
     if (!resolved.some((d) => d.unknown || COMMENT_MUTATION.test(d.value))) return
     return judge(
       "gh api graphql",
-      { guarded: true, label: "a repository named only by a GraphQL node id" },
+      { guarded: true, label: NODE_ONLY },
       [...fields.map((f) => f.text), ...inputs],
       env,
       INLINE_QUERY,
@@ -221,8 +241,8 @@ async function api(
   const match = /^repos\/([^/]+)\/([^/]+)\/(.+)$/.exec(path)
   const rest = match?.[3] ?? /^repositories\/[^/]+\/(.+)$/.exec(path)?.[1]
   const open = marked(path) || fromXargs(endpoint, xargs)
-  const pull = rest !== undefined && PULL_PATH.test(rest)
-  if (rest !== undefined ? !COMMENT_PATH.test(rest) && !pull && !open : !open) return
+  const sets = rest !== undefined && (PULL_PATH.test(rest) || ISSUE_PATH.test(rest))
+  if (rest !== undefined ? !COMMENT_PATH.test(rest) && !sets && !open : !open) return
   let candidates: (Repo | undefined)[] = [undefined]
   if (match?.[1] === "{owner}") candidates = implicitRepos(env, local)
   else if (match && !marked(match[1]) && !fromXargs({ value: `${match[1]}/${match[2]}` }, xargs)) {
@@ -232,12 +252,11 @@ async function api(
     ...fields.filter((f) => marked(f.key) || BODY_KEY.test(f.key)).map((f) => f.text),
     ...(await Promise.all(inputs.map((i) => bodyOf(i, env)))),
   ]
-  return (pull ? order : judge)(
-    `gh api ${path.replaceAll(UNKNOWN, "*").replaceAll(READ, "*")}`,
-    decide(candidates),
-    bodies,
-    env,
-  )
+  const what = `gh api ${path.replaceAll(UNKNOWN, "*").replaceAll(READ, "*")}`
+  const target = decide(candidates)
+  const word = !sets || open ? await judge(what, target, bodies, env) : undefined
+  if (word || !sets) return word
+  return order(what, target, bodies, env)
 }
 
 // The text a JSON payload would post: every string under a key holding "body", or the whole text when it is not JSON.
@@ -267,11 +286,12 @@ async function curl(args: Word[], cmd: Command, env: Env): Promise<string | unde
   const url = curlUrls(flags, positionals)
     .map((u) => API_URL.exec(u.value))
     .find((m) => m !== null)
-  if (!url || !COMMENT_PATH.test(url[3])) return
+  const sets = url !== undefined && (PULL_PATH.test(url[3]) || ISSUE_PATH.test(url[3]))
+  if (!url || !(COMMENT_PATH.test(url[3]) || sets)) return
   const data = await curlData(flags, cmd, env)
   if (data.length === 0) return
   const owner = marked(url[1]) ? undefined : { owner: url[1], repo: url[2] }
-  return judge(
+  return (sets ? order : judge)(
     `curl to api.github.com/repos/${url[1]}/${url[2]}`,
     decide([owner]),
     await Promise.all(data.map((d) => bodyOf(d, env))),
