@@ -44,6 +44,7 @@ describe("the web server's session read", () => {
         HOME: process.env.HOME ?? "",
         NEXT_PUBLIC_API_URL: proxy.url.origin,
         NEXT_PUBLIC_APP_URL: "https://made-up.playground.localhost",
+        NEXT_PUBLIC_PLAYGROUND_TUNNEL_HOST: "far.playground.localhost",
         NODE_ENV: "local",
         PATH: process.env.PATH ?? "",
       },
@@ -65,6 +66,13 @@ describe("the web server's session read", () => {
       expect(seen).toMatchObject({ cookie, host: proxy.url.host })
     },
   )
+
+  test("only a page on the tunnel's address names its origin, so the API reads the tunnel's cookie alone", async () => {
+    await read({ host: "far.playground.localhost:13000" })
+    expect(seen.origin).toBe("http://far.playground.localhost:13000")
+    await read({ host: "made-up.playground.localhost" })
+    expect(seen.origin).toBeUndefined()
+  })
 
   // The root layout reads one header and sends none on.
   test("no server code but lib/auth and the root layout takes a page's headers", async () => {

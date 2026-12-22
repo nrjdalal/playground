@@ -32,13 +32,18 @@ const write = async (origin: string, cookie?: string) =>
       JSON.stringify({ ids: ["i1"] }),
     )
   ).status
-// the web's server render reads the session at the API's own address, with the browser's cookies and no Origin
-const session = (cookie: string) =>
+// the web's server render reads the session at the API's own address, with the browser's cookies, and with an Origin on the tunnel's page alone
+const session = (cookie: string, origin?: string) =>
   fetch(`${api}/api/auth/get-session`, {
-    headers: { cookie, host: new URL(process.env.HONO_APP_URL!).host },
+    headers: {
+      cookie,
+      host: new URL(process.env.HONO_APP_URL!).host,
+      ...(origin && { origin }),
+    },
   })
-const signedIn = async (cookie: string) =>
-  ((await (await session(cookie)).json()) as { user?: { id: string } } | null)?.user?.id ?? null
+const signedIn = async (cookie: string, origin?: string) =>
+  ((await (await session(cookie, origin)).json()) as { user?: { id: string } } | null)?.user?.id ??
+  null
 const socket = (origin: string, cookie: string) =>
   new Promise<string>((done) => {
     const ws = new WebSocket(`${api.replace("http", "ws")}/api/v1/ws`, {
@@ -133,6 +138,18 @@ if (process.env.PLAYGROUND_TUNNEL_HOST) {
   out.ownWrite = await write(local, cookieOf(here))
   out.signOut = tokens(await signOut(tunnel, cookie))
   out.afterSignOut = await write(tunnel, cookie)
+  // Chrome sends the https address's cookie to the tunnel's too, whose session goes on there
+  out.otherCookie = await write(tunnel, own)
+  out.otherCookieSocket = await socket(tunnel, own)
+  // a picture's request names no Origin, only the address it asks
+  out.otherCookieHost = (
+    await fetch(`${api}/api/v1/agents`, {
+      headers: { cookie: own, host: "api.spark.playground.localhost:14000" },
+    })
+  ).status
+  // the web's server render, which names the page's origin
+  out.otherCookieRender = await signedIn(own, tunnel)
+  out.otherCookieHere = await write(local, own)
   out.ownStillIn = await write(local, cookieOf(here))
   out.ownSignOut = tokens(await signOut(local, cookieOf(here)))
   out.afterOwnSignOut = await write(local, cookieOf(here))
