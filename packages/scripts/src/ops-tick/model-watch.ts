@@ -4,6 +4,7 @@ import { dirname, join } from "node:path"
 import { managerOf } from "@packages/config/kinds"
 import { readPolicy, ruleSettings } from "@packages/settings"
 
+import { ownerTime } from "../../../../api/hono/src/lib/dashboard/ask-clock"
 import { writeAtomic } from "../write-atomic"
 import type { Context } from "./tick"
 
@@ -102,7 +103,7 @@ type Build = { base: string; build: string; createdAt?: string; gib: number; id:
 
 type Recipe = { date: string; repo: string; subject: string }
 
-// Each read waits 1.1 s first, so 31 calls a day stay well inside HF's and GitHub's anonymous limits.
+// Each read waits 1.1 s first, so a day's reads stay well inside HF's and GitHub's anonymous limits.
 const httpGet: Get = async (url) => {
   await Bun.sleep(1100)
   const res = await fetch(url, {
@@ -256,19 +257,11 @@ const readSource = async (get: Get, source: string, since: string): Promise<Reci
   return recipes
 }
 
-// A moment as the owner reads it in their zone, `16 Dec, 8:00 pm IST`.
-const ownerTime = (at: string, zone: string): string => {
-  const parts = new Intl.DateTimeFormat("en-IN", {
-    day: "numeric",
-    hour: "numeric",
-    hour12: true,
-    minute: "2-digit",
-    month: "short",
-    timeZone: zone,
-    timeZoneName: "short",
-  }).formatToParts(new Date(at))
-  const part = (type: string) => parts.find((p) => p.type === type)?.value ?? ""
-  return `${part("day")} ${part("month")}, ${part("hour")}:${part("minute")} ${part("dayPeriod").toLowerCase()} ${part("timeZoneName")}`
+// A moment as the owner reads it, its day in their zone before the dashboard's clock and zone name: `16 Dec, 8:00 pm IST`.
+const cardTime = (at: string, zone: string): string => {
+  const moment = new Date(at)
+  const day = new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short", timeZone: zone })
+  return `${day.format(moment)}, ${ownerTime(moment, zone)}`
 }
 
 const cell = (text: string) => text.replaceAll("|", "\\|")
@@ -298,13 +291,13 @@ const cardText = (rows: Build[], recipes: Recipe[], zone: string): string => {
         "| --- | --- | --- |",
         ...recipes.map(
           (r) =>
-            `| [${r.repo}](https://github.com/${r.repo}) | ${cell(r.subject)} | ${ownerTime(r.date, zone)} |`,
+            `| [${r.repo}](https://github.com/${r.repo}) | ${cell(r.subject)} | ${cardTime(r.date, zone)} |`,
         ),
       ]
     : []
   const notes = [
     ...rows.flatMap((r) =>
-      r.createdAt ? [`- 🕐 ${r.id} came out ${ownerTime(r.createdAt, zone)}.`] : [],
+      r.createdAt ? [`- 🕐 ${r.id} came out ${cardTime(r.createdAt, zone)}.`] : [],
     ),
     "- 📨 The Planner weighs each one before any bench.",
   ]

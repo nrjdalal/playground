@@ -896,12 +896,14 @@ describe("stalledPrs", () => {
     comments?: { age: number; body: string }[]
     commitAge?: number
     createdAge?: number
+    draft?: boolean
+    head?: string
     labels?: string[]
     number?: number
     repo?: string
     suiteAges?: number[]
   }
-  // open PRs as GitHub's GraphQL search answers them: each opened `createdAge` minutes ago (by default when its head was committed) with its head committed `commitAge` minutes ago, its checks in the rollup state given, and its comments oldest first
+  // open PRs as GitHub's GraphQL search answers them: each opened `createdAge` minutes ago (by default when its head was committed) with its head committed `commitAge` minutes ago, its head sha `head` (default one no verdict names), in draft when `draft` says so, its checks in the rollup state given, and its comments oldest first
   const answer = (prs: Pr[]) =>
     JSON.stringify({
       data: {
@@ -928,6 +930,8 @@ describe("stalledPrs", () => {
               ],
             },
             createdAt: minutesAgo(p.createdAge ?? p.commitAge ?? 5),
+            headRefOid: p.head ?? "9999999ffffffffffffffffffffffffffffff",
+            isDraft: p.draft ?? false,
             labels: { nodes: (p.labels ?? []).map((name) => ({ name })) },
             number: p.number ?? 9,
             repository: { nameWithOwner: p.repo ?? "acme/app" },
@@ -955,7 +959,8 @@ describe("stalledPrs", () => {
     } catch {}
     return { ctx, file, found, queries }
   }
-  const lines = async (prs: Pr[]) => (await stalled(answer(prs))).file?.alerts.map((a) => a.line)
+  const lines = async (prs: Pr[], agents: Record<string, unknown>[] = []) =>
+    (await stalled(answer(prs), agents)).file?.alerts.map((a) => a.line)
 
   test("writes an entry for a PR whose last 4 verdicts hold one score below 5, naming the score and round (#454)", async () => {
     const { file, found } = await stalled(answer([{ comments: verdicts(5, 3, 3, 3, 3) }]))
@@ -1047,6 +1052,60 @@ describe("stalledPrs", () => {
     expect(
       await lines([{ checks: "PENDING", comments: verdicts(3, 3, 3, 3), commitAge: 40 }]),
     ).toEqual(["last 4 verdicts 3/5, round 12"])
+  })
+
+  // PG-4180: a PR outside the factory repo has no merge-queue entry, so one ready, scored 5/5 at its head and green idles past STALL_AFTER on the owner's merge word alone; the clause reaches another repo's PR alone, so the factory's own still alert
+  const siteAgent = [
+    { name: "abcdef-worker", pr: "https://github.com/Work/Site/pull/9", status: "working" },
+  ]
+  const ready5 = {
+    checks: "SUCCESS",
+    comments: [{ age: 35, body: "## ReviewBot · round 3: 5/5 at abc1234 · 0 blocking" }],
+    commitAge: 40,
+    draft: false,
+    head: "abc1234ffffffffffffffffffffffffffffffff",
+    repo: "work/site",
+  }
+
+  test("leaves out a PR out of draft whose newest 5/5 verdict names its head and whose checks are SUCCESS (#4180)", async () => {
+    expect(await lines([ready5], siteAgent)).toEqual([])
+  })
+
+  test("still alerts on that PR once a push after the 5/5 leaves the head past the verdict's sha (#4180)", async () => {
+    expect(
+      await lines([{ ...ready5, head: "9f8e7d6fffffffffffffffffffffffffffffffff" }], siteAgent),
+    ).toEqual(["no new commit, verdict or comment for 35m"])
+  })
+
+  test("still alerts on an idle 5/5 green PR in another repo that is a draft, has a failed check or a newest score below 5 (#4180)", async () => {
+    const idle = "no new commit, verdict or comment for 35m"
+    expect(await lines([{ ...ready5, draft: true }], siteAgent)).toEqual([idle])
+    expect(await lines([{ ...ready5, checks: "FAILURE" }], siteAgent)).toEqual([idle])
+    expect(
+      await lines(
+        [
+          {
+            ...ready5,
+            comments: [{ age: 35, body: "## ReviewBot · round 3: 4/5 at abc1234 · 1 blocking" }],
+          },
+        ],
+        siteAgent,
+      ),
+    ).toEqual([idle])
+  })
+
+  test("still alerts on a ready green 5/5 PR of the factory repo, which waits through merge-on-ready alone (#4180)", async () => {
+    expect(
+      await lines([
+        {
+          checks: "SUCCESS",
+          comments: [{ age: 35, body: "## ReviewBot · round 3: 5/5 at abc1234 · 0 blocking" }],
+          commitAge: 40,
+          draft: false,
+          head: "abc1234ffffffffffffffffffffffffffffffff",
+        },
+      ]),
+    ).toEqual(["no new commit, verdict or comment for 35m"])
   })
 
   test("leaves out a PR held or parked by its body, a label or its newest comment (#454)", async () => {

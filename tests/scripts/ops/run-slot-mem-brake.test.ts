@@ -2,6 +2,7 @@ import { describe, expect, setDefaultTimeout, test } from "bun:test"
 import { chmodSync, existsSync, readFileSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 
+import { procDir } from "../fixtures/proc"
 import { SCRIPT, machine } from "./run-slot-fake"
 
 setDefaultTimeout(60_000)
@@ -66,7 +67,7 @@ echo "$2" >> ${reads}
 describe("run-slot's memory brake", () => {
   test("free memory under 20% mid-run sends the holder's lead one line, and the run goes on", () => {
     const b = brake()
-    const run = b.run("aaaaaa-worker", `echo 15 > ${b.free}; ${b.sent}; echo done`)
+    const run = b.run("aaaaaa-worker", `${b.started}; echo 15 > ${b.free}; ${b.sent}; echo done`)
     expect(run.exitCode).toBe(0)
     expect(run.stdout.toString()).toContain("done")
     const sent = b.lines()
@@ -77,6 +78,72 @@ describe("run-slot's memory brake", () => {
     expect(readFileSync(join(b.m.ops, "run-slot.runs.log"), "utf8")).toMatch(
       / brake aaaaaa-worker \d+ free=15% /,
     )
+  })
+
+  test("a run that starts under the free line and drops little raises no alert", () => {
+    const b = brake()
+    writeFileSync(b.free, "15\n")
+    const run = b.run(
+      "aaaaaa-worker",
+      `${b.started}; echo 6 > ${b.free}; ${b.looked(3)}; echo done`,
+    )
+    expect(run.exitCode).toBe(0)
+    expect(run.stdout.toString()).toContain("done")
+    expect(b.lines()).toEqual([])
+  })
+
+  test("a run that starts under the free line and drops 10 points sends one line, naming the line it is judged by", () => {
+    const b = brake()
+    writeFileSync(b.free, "15\n")
+    const run = b.run("aaaaaa-worker", `${b.started}; echo 5 > ${b.free}; ${b.sent}; echo done`)
+    expect(run.exitCode).toBe(0)
+    expect(run.stdout.toString()).toContain("done")
+    const sent = b.lines()
+    expect(sent).toHaveLength(1)
+    expect(sent[0]!.text).toContain("free memory 5%")
+    expect(sent[0]!.text).toContain("line a 10 point drop from 15% at the start")
+  })
+
+  test("a run that starts under 10% free and takes free near zero alerts, though the drop is under 10 points", () => {
+    const b = brake()
+    writeFileSync(b.free, "9\n")
+    const run = b.run("aaaaaa-worker", `${b.started}; echo 2 > ${b.free}; ${b.sent}; echo done`)
+    expect(run.exitCode).toBe(0)
+    expect(run.stdout.toString()).toContain("done")
+    const sent = b.lines()
+    expect(sent).toHaveLength(1)
+    expect(sent[0]!.text).toContain("free memory 2%")
+    expect(sent[0]!.text).toContain("from 9% at the start, or free under 5%")
+  })
+
+  test("a run that starts under 5% free and stays there sends nothing", () => {
+    const b = brake()
+    writeFileSync(b.free, "3\n")
+    const run = b.run("aaaaaa-worker", `${b.started}; ${b.looked(3)}; echo done`)
+    expect(run.exitCode).toBe(0)
+    expect(run.stdout.toString()).toContain("done")
+    expect(b.lines()).toEqual([])
+  })
+
+  test("a Linux run reads its free share from /proc, and stays silent while it drops little", () => {
+    const m = machine({ proc: procDir({ free: 15 }), roster: ROSTER })
+    const reads = join(m.root, "sysctl.log")
+    const outbox = join(m.root, "claude", "playground", "ops", "outbox", "ops-mem-brake.jsonl")
+    const run = Bun.spawnSync(
+      [
+        "bash",
+        SCRIPT,
+        "aaaaaa-worker",
+        "--",
+        "bash",
+        "-c",
+        `for i in $(seq 400); do grep -q kern.memorystatus_level ${reads} 2>/dev/null && break; sleep 0.05; done; n0=$(grep -c kern.memorystatus_level ${reads} 2>/dev/null); for i in $(seq 400); do [ "$(grep -c kern.memorystatus_level ${reads} 2>/dev/null)" -ge $((n0 + 3)) ] && break; sleep 0.05; done; echo done`,
+      ],
+      { cwd: m.root, env: m.env({ RUN_SLOT_BRAKE_POLL: "0.1" }) },
+    )
+    expect(run.exitCode).toBe(0)
+    expect(run.stdout.toString()).toContain("done")
+    expect(existsSync(outbox) ? readFileSync(outbox, "utf8").trim() : "").toBe("")
   })
 
   test("swap used 10 GB past its start sends one line, naming both swap figures", () => {
@@ -90,13 +157,13 @@ describe("run-slot's memory brake", () => {
 
   test("a checker's line goes to its worker's lead", () => {
     const b = brake()
-    b.run("cccccc-reviewer", `echo 12 > ${b.free}; ${b.sent}`)
+    b.run("cccccc-reviewer", `${b.started}; echo 12 > ${b.free}; ${b.sent}`)
     expect(b.lines().map((line) => line.to)).toEqual(["ops"])
   })
 
   test("a worker an orchestrator started sends its line to that orchestrator", () => {
     const b = brake()
-    b.run("eeeeee-worker", `echo 12 > ${b.free}; ${b.sent}`)
+    b.run("eeeeee-worker", `${b.started}; echo 12 > ${b.free}; ${b.sent}`)
     expect(b.lines().map((line) => line.to)).toEqual(["dddddd-orchestrator"])
   })
 

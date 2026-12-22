@@ -62,3 +62,21 @@ describe("gateOf, what the local gate reads for this machine's model server", ()
     expect(gateOf({ k: { ...K, speed: speed(at) } }, 8000, FLOORS, NOW).speed).toBeNull()
   })
 })
+
+describe("local-cap's command line with a lease table that does not parse", () => {
+  test("prints the gate as JSON alone, with the table counted as no lease", async () => {
+    const { mkdirSync, mkdtempSync } = await import("node:fs")
+    const { tmpdir } = await import("node:os")
+    const { join } = await import("node:path")
+    const data = mkdtempSync(join(tmpdir(), "local-cap-"))
+    mkdirSync(join(data, "ops"))
+    await Bun.write(join(data, "ops", "leases.json"), "{not json")
+    const script = join(import.meta.dir, "../../../../../packages/scripts/src/spawn/local-cap.ts")
+    const run = Bun.spawnSync([process.execPath, "--no-env-file", script, "8000"], {
+      env: { ...process.env, PLAYGROUND_DATA_DIR: data },
+    })
+    expect(run.exitCode).toBe(0)
+    expect(run.stderr.toString()).toBe("")
+    expect(JSON.parse(run.stdout.toString()).pins).toEqual(["claude-code local"])
+  })
+})

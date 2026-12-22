@@ -7,13 +7,14 @@ const id = z.string().regex(/^[a-z0-9][a-z0-9.-]*$/, "a model id, such as claude
 // The models sessions run on: adding one is a settings write, never a PR. spawn.sh reads these at each start, playground add checks --model against models.claude.
 export const modelSettings = defineSettings({
   "models.checker": {
-    default: "claude-opus-5-5",
+    default: "claude-opus-5-6",
     description:
       "The Claude model a reviewer or a tester runs on, and the one --model it takes, since its verdict gates a merge.",
     schema: id,
   },
   "models.claude": {
     default: [
+      "claude-opus-5-6",
       "claude-opus-5-5",
       "claude-fable-5-2",
       "claude-fable-5-1",
@@ -24,7 +25,7 @@ export const modelSettings = defineSettings({
     schema: z.array(id).min(1),
   },
   "models.default": {
-    default: "claude-opus-5-5",
+    default: "claude-opus-5-6",
     description: "The Claude model a session runs on when its start names no --model.",
     schema: id,
   },

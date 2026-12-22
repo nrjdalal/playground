@@ -1648,7 +1648,7 @@ describe("ci.sh against the box", () => {
     bin(
       b,
       "ssh",
-      `printf '%s\\n' "$*" >> "${root}/argv"; printf '%s\\n' "\${@: -1}" >> "${root}/ssh"; case "\${@: -1}" in *"/proc/meminfo"*) printf '%s\\n%s\\n' '${BOX_HOME}' '${BIG_KB}' ;; *"systemctl --user is-active"*) printf 'unit active\\nok install 3s\\n\\n' ;; *.base) cat > "${root}/base" ;; *) cat > /dev/null ;; esac`,
+      `printf '%s\\n' "$*" >> "${root}/argv"; printf '%s\\n' "\${@: -1}" >> "${root}/ssh"; pwd -P >> "${root}/pwd"; case "\${@: -1}" in *"/proc/meminfo"*) printf '%s\\n%s\\n' '${BOX_HOME}' '${BIG_KB}' ;; *"systemctl --user is-active"*) printf 'unit active\\nok install 3s\\n\\n' ;; *.base) cat > "${root}/base" ;; *) cat > /dev/null ;; esac`,
     )
     const repo = join(root, "repo")
     mkdirSync(repo)
@@ -1678,7 +1678,10 @@ describe("ci.sh against the box", () => {
       await Bun.sleep(25)
     const argv = () =>
       existsSync(join(root, "argv")) ? readFileSync(join(root, "argv"), "utf8") : ""
-    return { argv, calls, root, run }
+    // the folder each ssh started in, one a line
+    const folders = () =>
+      existsSync(join(root, "pwd")) ? readFileSync(join(root, "pwd"), "utf8").trim() : ""
+    return { argv, calls, folders, root, run }
   }
   const stop = (run: Bun.Subprocess) => {
     if (run.exitCode === null && run.signalCode === null) process.kill(-run.pid, "SIGKILL")
@@ -1755,6 +1758,41 @@ describe("ci.sh against the box", () => {
     } finally {
       stop(run)
     }
+  })
+
+  // the connection's master process keeps the folder of the call that opened it, so a worker's ci.sh pinned its worktree past its merge
+  test("every ssh starts from /, so the shared connection holds no worktree", async () => {
+    const { folders, run } = await startCi(oneFile)
+    try {
+      const lines = folders().split("\n")
+      expect(lines.length).toBeGreaterThan(2)
+      for (const line of lines) expect(line).toBe("/")
+    } finally {
+      stop(run)
+    }
+  })
+
+  // a key named by a relative path would not resolve from /, so ci.sh makes it absolute against the caller's folder
+  test("a relative RUNNER_HOST_KEY reaches ssh as an absolute path", () => {
+    const root = mkdtempSync(join(tmpdir(), "runner-key-"))
+    dirs.push(root)
+    const b = join(root, "bin")
+    mkdirSync(b)
+    bin(b, "ssh", `printf '%s\\n' "$*" >> "${root}/argv"; echo inactive`)
+    const env = {
+      HOME: root,
+      PATH: `${b}:/usr/bin:/bin`,
+      RUNNER_HOST: "203.0.113.7",
+      RUNNER_HOST_KEY: "keys/runner",
+    }
+    const ok = Bun.spawnSync(["bash", join(DIR, "ci.sh"), "cancel", "0123456789ab-abcdef"], {
+      cwd: root,
+      env,
+    })
+    expect(ok.exitCode).toBe(0)
+    expect(readFileSync(join(root, "argv"), "utf8")).toContain(
+      `-i ${realpathSync(root)}/keys/runner`,
+    )
   })
 
   test("cancel stops the caller's own run by its id, and refuses anything that is not a run id", () => {

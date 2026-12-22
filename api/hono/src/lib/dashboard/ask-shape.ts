@@ -179,7 +179,7 @@ export function isDispatcher(from: string | null | undefined): boolean {
   return typeof from === "string" && placedKindOf(from, undefined) === "dispatcher"
 }
 
-// The dispatcher's one open in-flight card, its newest item it may still edit that holds a progress block, so a second card or another poster's names it (PG-2720).
+// The dispatcher's one open in-flight card, its newest open item that holds a progress block, so a second card or another poster's names it (PG-2720).
 export type InflightCard = { ref: number; title: string } | null
 
 // Pure: whether a title is the daily ledger card's, its prefix (org.ledger.title) alone or followed by ": " and a day, which posts beside the dispatcher's one card.

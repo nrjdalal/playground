@@ -1582,3 +1582,24 @@ test("ghGraphql throws gh unreachable while the gh sign-in probe reads failed", 
     ),
   )
 })
+
+test("pullOf counts a listed reviewer login's verdict beside the poster's, and no other's", () => {
+  const head = "0cf0142407f978ecd9716470d7bdc6137fabbe05"
+  const node = {
+    comments: {
+      nodes: [
+        {
+          author: { login: "acme-checker" },
+          body: "## ReviewBot · round 1: 5/5 at 0cf0142",
+          createdAt: "2026-10-12T10:00:00Z",
+        },
+      ],
+    },
+    headRefOid: head,
+    number: 33,
+    state: "OPEN",
+    url: "https://github.com/acme/factory/pull/33",
+  }
+  expect(pullOf(node, "acme")?.score).toBeNull()
+  expect(pullOf(node, "acme", ["acme-checker"])?.score).toBe("5/5")
+})

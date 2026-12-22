@@ -73,4 +73,30 @@ describe("futureNowTimes", () => {
       futureNowTimes("measured 11:58 pm UTC", new Date("2026-11-01T00:05:00Z"), "UTC"),
     ).toEqual([])
   })
+
+  // 2026-11-24 07:49Z is 13:19 IST on a Tuesday, so Mon is the day before and Tue is today.
+  const tues = new Date("2026-11-24T07:49:00.000Z")
+
+  test("a weekday or a day-and-month beside a clock time sets the day it sits on", () => {
+    // A day before the time, and a day-and-month after it, still resolve to that day.
+    expect(futureNowTimes("measured Mon 10:10 pm", tues, "Asia/Kolkata")).toEqual([])
+    expect(futureNowTimes("measured 10:10 pm Mon", tues, "Asia/Kolkata")).toEqual([])
+    expect(futureNowTimes("measured 10:10 pm on 23 Nov", tues, "Asia/Kolkata")).toEqual([])
+    // The day is read in the time's own zone: at 21:43Z, 31 Oct is today in UTC and yesterday in IST.
+    expect(futureNowTimes("measured 10:10 pm UTC 31 Oct", NOW, "Asia/Kolkata")).toEqual([
+      '"measured 10:10 pm UTC 31 Oct": 27 min ahead',
+    ])
+  })
+
+  test("a bare clock time, and a weekday that is today, still read as ahead", () => {
+    expect(futureNowTimes("measured 3:00 pm", tues, "Asia/Kolkata")).toEqual([
+      '"measured 3:00 pm": 101 min ahead',
+    ])
+    expect(futureNowTimes("measured 3:00 pm Tue", tues, "Asia/Kolkata")).toEqual([
+      '"measured 3:00 pm Tue": 101 min ahead',
+    ])
+    expect(futureNowTimes("measured 3:00 pm 2 marks done", tues, "Asia/Kolkata")).toEqual([
+      '"measured 3:00 pm": 101 min ahead',
+    ])
+  })
 })

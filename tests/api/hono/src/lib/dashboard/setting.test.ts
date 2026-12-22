@@ -41,9 +41,9 @@ describe("a session setting", () => {
     expect(settingRequestSchema.parse({ id, model: "opus" })).toEqual({ id, model: "opus" })
     expect(settingRequestSchema.parse({ effort: "low", id })).toEqual({ effort: "low", id })
     expect(settingRequestSchema.parse({ model: "opus" })).toEqual({ model: "opus" })
-    expect(settingRequestSchema.parse({ id, local: "ornith-1.5-122b-nvfp4" })).toEqual({
+    expect(settingRequestSchema.parse({ id, local: "qwen4-35b-a3b-nvfp4-redhat" })).toEqual({
       id,
-      local: "ornith-1.5-122b-nvfp4",
+      local: "qwen4-35b-a3b-nvfp4-redhat",
     })
     for (const body of [
       { id: "not-a-uuid", model: "opus" },
@@ -52,7 +52,7 @@ describe("a session setting", () => {
       { id },
       { local: "-x" },
       { local: "a b" },
-      { local: "ornith", model: "opus" },
+      { local: "qwen4", model: "opus" },
     ]) {
       expect(settingRequestSchema.safeParse(body).success).toBe(false)
     }
@@ -64,8 +64,8 @@ describe("a session setting", () => {
     expect(settingSummary("dispatcher", { model: "sonnet" })).toBe(
       "Set dispatcher's model to sonnet",
     )
-    expect(settingSummary("probe-sdk", { local: "ornith-1.5-122b-nvfp4" })).toBe(
-      "Set probe-sdk's model to ornith-1.5-122b-nvfp4 (local)",
+    expect(settingSummary("probe-sdk", { local: "qwen4-35b-a3b-nvfp4-redhat" })).toBe(
+      "Set probe-sdk's model to qwen4-35b-a3b-nvfp4-redhat (local)",
     )
   })
 

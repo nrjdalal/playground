@@ -585,7 +585,7 @@ describe("playground ext", () => {
     })
   })
 
-  test("search finds the words in accepted items, and diff shows an item's change between two commits", async () => {
+  test("search finds the words in items, and diff shows an item's change between two commits", async () => {
     const at = folder("search")
     writeFileSync(join(scratch, "one.json"), '["first"]')
     writeFileSync(join(scratch, "two.json"), '["first","xylograph"]')
@@ -619,7 +619,9 @@ describe("playground ext", () => {
       key: string
       scope: string
     }[]
-    expect(found).toMatchObject([{ key: "words", kind: "list", scope: "tester" }])
+    expect(found).toMatchObject([
+      { key: "words", kind: "list", scope: "tester", state: "accepted" },
+    ])
     const diff = await ext(at, [
       "diff",
       "tester",

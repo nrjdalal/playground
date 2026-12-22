@@ -205,6 +205,7 @@ import {
   type Shelf,
   SHELF_LABELS,
   shelfRow,
+  unreadIds,
   takenBy,
   takenSpan,
   targetStep,
@@ -305,6 +306,7 @@ function KindBand({
   busy,
   focusHeld,
   item,
+  fresh,
   now,
   onRead,
   replying,
@@ -314,6 +316,7 @@ function KindBand({
   busy: boolean
   focusHeld: boolean
   item: InboxItem
+  fresh: boolean
   now: number
   onRead: () => void
   replying: boolean
@@ -389,7 +392,7 @@ function KindBand({
                 <RiCheckLine className="size-3.5" aria-hidden />
               </button>
             </Hint>
-          ) : (
+          ) : fresh && item.pinnedAt ? null : (
             <Hint content={item.readAt ? `Read ${fullTime(item.readAt)}` : "Read"}>
               <RiCheckDoubleLine className="text-muted-foreground size-3.5" aria-label="Read" />
             </Hint>
@@ -1301,6 +1304,8 @@ export function InboxCard({
   // a folded row keeps its verbs, and the answers that need nothing its body holds; Seen is the band's tick, on a card in his list he has not marked read, and reading answers nothing
   const buttons = verbs(item, shelf)
   const unread = buttons.includes("seen")
+  // a pinned card offers no Seen, yet still shows as unread
+  const fresh = item.readAt === null && shelf !== "done" && shelf !== "archived"
   // a pinned card leads its tab (orderInboxItems), marked by a pin at its title's end
   const pinned = Boolean(item.pinnedAt)
   const pinMark = pinned && (
@@ -1981,6 +1986,7 @@ export function InboxCard({
         item={item}
         now={now}
         onRead={() => read()}
+        fresh={fresh}
         replying={marked}
         unread={unread}
         updated={updated}
@@ -2035,13 +2041,13 @@ export function InboxCard({
                 )}
               >
                 <span className={LEAD}>
-                  {unread && !light && (
+                  {fresh && !light && (
                     <span aria-hidden className="bg-primary size-2 rounded-full" />
                   )}
                   {light && <Light state={light} />}
                 </span>
                 {title}
-                {unread && <span className="sr-only"> (unread)</span>}
+                {fresh && <span className="sr-only"> (unread)</span>}
                 {pinMark}
               </CardTitle>
               {preview && (
@@ -2110,13 +2116,13 @@ export function InboxCard({
               >
                 <span className={LEAD}>
                   {/* the unread dot stands in for an update's light; an ask keeps its light, and its ✓✓ says unread */}
-                  {unread && !light && (
+                  {fresh && !light && (
                     <span aria-hidden className="bg-primary size-2 rounded-full" />
                   )}
                   {light && <Light state={light} />}
                 </span>
                 {title}
-                {unread && <span className="sr-only"> (unread)</span>}
+                {fresh && <span className="sr-only"> (unread)</span>}
                 {pinMark}
               </QuestionnaireTitle>
               {preview && (
@@ -2372,7 +2378,7 @@ const EMPTY_WORDS: Record<Shelf, string> = {
 const tabLabel = (tab: Tab): string =>
   tab === "inbox" ? "Inbox" : tab === "preview" ? "Preview" : SHELF_LABELS[tab]
 
-// The tab row: a compact segmented list at the pane's top, so it reads as a filter and never as a second row of window tabs, sticking under the pane's top edge with a full-width line under it; its last tab, More, opens the menu of Later, Archive, Done and Preview, and reads the one picked while it shows. The row's right end holds the shown tab's one click.
+// The tab row: a compact list at the pane's top, with no bar behind it, so it reads as a filter and never as a second row of window tabs, sticking under the pane's top edge with a full-width line under it; its last tab, More, opens the menu of Later, Archive, Done and Preview, and reads the one picked while it shows. The row's right end holds the shown tab's one click.
 function TabRow({
   actions,
   counts,
@@ -2395,8 +2401,8 @@ function TabRow({
   return (
     // the row is the Tabs' first child, never a last row, so its line always shows, over STICKY_HEADER's rule for a shut last row
     <div className={cn(STICKY_HEADER, OPEN_HEADER, "flex items-center gap-2 py-1.5 after:block!")}>
-      {/* justify-start, so a row wider than the pane overflows to the right, where it scrolls, never off the left edge */}
-      <TabsList className="min-w-0 justify-start overflow-x-auto">
+      {/* justify-start, so a row wider than the pane overflows to the right, where it scrolls, never off the left edge; no bar behind the row, so only the open tab is marked */}
+      <TabsList className="min-w-0 justify-start overflow-x-auto bg-transparent">
         {TABS.map((place) => {
           const Icon = SHELF_ICONS[place]
           // each tab is its icon and count, its name shown on the open tab alone and on hover for the rest
@@ -2468,9 +2474,9 @@ function TabRow({
   )
 }
 
-// One tab in the row: its words small, and the open one lit by its fill alone, with the stock shadow off
+// One tab in the row: its words small, and the open one lit by its fill alone, muted in light since the row has no bar, with the stock shadow off
 const TAB =
-  "group/tab flex-none text-xs group-data-[variant=default]/tabs-list:data-active:shadow-none"
+  "group/tab flex-none text-xs data-active:bg-muted group-data-[variant=default]/tabs-list:data-active:shadow-none"
 
 // Each shelf's icon, on its tab, in More's menu and on a tab with nothing on it.
 const SHELF_ICONS: Record<Shelf, RemixiconComponentType> = {
@@ -2628,10 +2634,8 @@ export function Inbox({ viewing }: { viewing: boolean }) {
   if (error) return <p className="text-destructive text-sm">{error.message}</p>
   const summary = inboxSummary(shown)
   // what Mark all as read marks: every unread update, ask and draft on screen, each staying in the list as it is until done
-  const unreadIds = rows
-    .filter((item) => item.readAt === null && (item.kind === "update" || item.status === "open"))
-    .map((item) => item.id)
-  const clearing = unreadIds.length
+  const toRead = unreadIds(rows)
+  const clearing = toRead.length
   // Done reads muted once none of it is unread, and tells a screen reader how many are
   const doneRow = shelfRow("done", done)
   const counts: Partial<Record<Shelf, number>> = {
@@ -2668,7 +2672,7 @@ export function Inbox({ viewing }: { viewing: boolean }) {
             variant="ghost"
             className="text-muted-foreground hover:text-foreground hover:bg-transparent dark:hover:bg-transparent"
             disabled={bulkPending}
-            onClick={() => void bulk(() => markRead(unreadIds))}
+            onClick={() => void bulk(() => markRead(toRead))}
           >
             <RiCheckLine />
           </Button>

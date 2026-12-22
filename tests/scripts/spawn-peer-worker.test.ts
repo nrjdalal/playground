@@ -79,7 +79,7 @@ describe("a worker start with --ssh runs on the peer through the peer's own spaw
     expect(calls[0]?.slice(0, -1)).toEqual(opts(r.home))
     expect(calls[0]?.at(-1)).toContain('d="${PLAYGROUND_DATA_DIR:-$HOME/.playground}"')
     expect(calls[0]?.at(-1)).toContain('cat > "$d/b.md"')
-    expect(readFileSync(join(r.home, "ssh.stdin"), "utf8")).toBe(`${BRIEF_TEXT}\n`)
+    expect(readFileSync(join(r.home, "ssh.stdin"), "utf8")).toBe(`${BRIEF_TEXT}\nClass: opus\n`)
     // the start, by the peer's spawn.sh at the main checkout's path, with every word but --ssh and --key
     expect(calls[1]?.slice(0, -1)).toEqual(opts(r.home))
     const line = calls[1]?.at(-1) ?? ""
@@ -194,6 +194,56 @@ describe("a peer that refuses the start stops it here, naming the peer's words",
     expect(r.err).toContain("Connection refused")
     expect(placing(r)).toEqual([])
     expect(machineRows(r)).toEqual([])
+  })
+})
+
+describe("an exclusive cpu lease on the --ssh machine keeps a start off it (PG-4075)", () => {
+  const lease = (resource: string) => (home: string) => {
+    key(home)
+    mkdirSync(lw(home, "ops"), { recursive: true })
+    writeFileSync(
+      lw(home, "ops", "leases.json"),
+      JSON.stringify([
+        {
+          from: new Date(Date.now() - 60_000).toISOString(),
+          holder: "model-eval:a-model",
+          mode: "exclusive",
+          reason: "a model-eval run",
+          resource,
+          until: new Date(Date.now() + 3_600_000).toISOString(),
+        },
+      ]),
+    )
+  }
+
+  test("a held cpu refuses the start, naming the holder, until and machine, and no ssh call is made", async () => {
+    const r = await spawn(
+      ["worker", NAME, "b.md", ...ssh],
+      [],
+      farPath,
+      undefined,
+      undefined,
+      lease("cpu:spark-bravo"),
+    )
+    expect(r.code).not.toBe(0)
+    expect(r.err).toContain(
+      `spawn.sh refuses ${NAME}: model-eval:a-model holds spark-bravo's cpu until`,
+    )
+    expect(sshCalls(r.home)).toEqual([])
+    expect(machineRows(r)).toEqual([])
+  })
+
+  test("a night's gpu and model leases leave the start going", async () => {
+    const r = await spawn(
+      ["worker", NAME, "b.md", ...ssh],
+      [],
+      farPath,
+      undefined,
+      undefined,
+      lease("gpu:spark-bravo"),
+    )
+    expect(r.code).toBe(0)
+    expect(sshCalls(r.home).length).toBeGreaterThan(0)
   })
 })
 
