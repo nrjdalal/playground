@@ -77,10 +77,10 @@ const ownerOf = (owner: string[]) => owner.map(escape).join("|")
 // An agent's name (an old prefix or `<id>-<kind>`) or mention; the owner's own handles are not an agent.
 const agentOf = (owner: string[]) =>
   String.raw`(?:@${owner.length ? String.raw`(?!(?:${ownerOf(owner)})\b)` : ""}[\w-]+|light(?:man|kid|boy|plan)|${ID_NAME_SOURCE}|(?:worker|reviewer|tester|runner|probe)-[\w-]+)`
-// A phrase reported as put to someone else ("asked Ops to tell me if"), never to you or the owner by a name or handle owner.names lists.
+// A phrase reported as put to someone else in up to three words ("asked Ops to tell me if", "asked the Ops lead to"), none of them you, the owner or a name or handle owner.names lists.
 const phrases = (owner: string[]) =>
   new RegExp(
-    String.raw`\b(?<!\b(?:asked|told) (?!@?(?:you${owner.length ? `|${ownerOf(owner)}` : ""})\b)[\w@-]+ to )${PHRASES}\b`,
+    String.raw`\b(?<!\b(?:asked|told)(?: (?!@?(?:you|owner${owner.length ? `|${ownerOf(owner)}` : ""})\b)[\w@-]+){1,3} to )${PHRASES}\b`,
     "i",
   )
 const BULLET = String.raw`(?:(?:[-*]|\d+[.)])\s+)?`
@@ -103,11 +103,13 @@ const shownNames = (names: string[]): string[] =>
       ? [shown.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")]
       : []
   })
+// The verbs that ask the reader to act when a step or a line put to the owner opens on one.
+const ACT = String.raw`(?:accept|add|allow|answer|approve|check|click|close|confirm|connect|copy|create|decide|delete|deny|enable|generate|give|grant|install|log|look|merge|move|open|pass|paste|pick|plug|press|pull|put|reload|remove|reply|restart|review|rotate|run|send|share|sign|start|switch|tap|try|turn|type|unplug|upgrade|visit)\b(?!')`
 // A line addressed to the owner by name, then a verb that asks them to act ("<owner>, plug in the Mac"); a bulleted "- <owner>:" is a label, as a bulleted "- builder:" is a status line, and a status to them ("<owner>, quick update: …") opens on no such verb.
 const toOwner = (owner: string[]) =>
   owner.length
     ? new RegExp(
-        String.raw`^\s*(?:(?:[-*]|\d+[.)])\s+@?(?:${ownerOf(owner)})\s*,|@?(?:${ownerOf(owner)})\s*[,:])\s*(?:accept|add|allow|answer|approve|check|click|close|confirm|connect|copy|create|decide|delete|deny|enable|generate|give|grant|install|log|look|merge|move|open|pass|paste|pick|plug|press|pull|put|reload|remove|reply|restart|review|rotate|run|send|share|sign|start|switch|tap|try|turn|type|unplug|upgrade|visit)\b(?!')`,
+        String.raw`^\s*(?:(?:[-*]|\d+[.)])\s+@?(?:${ownerOf(owner)})\s*,|@?(?:${ownerOf(owner)})\s*[,:])\s*${ACT}`,
         "i",
       )
     : undefined
@@ -167,6 +169,11 @@ export function asksDecision(reply: string, names: string[] = [], owner: string[
 }
 
 const STEP = /^\s*\d+[.)]\s/
+// A step still to do: a numbered line that opens on a verb asking the reader to act ("1. Rotate the key."), never a label ("1. Review: 5/5"), or a numbered line or table cell that opens on an unticked box.
+const TO_DO = new RegExp(
+  String.raw`^\s*\d+[.)]\s+(?:\*\*|__)?${ACT}(?!\s*:)|(?:^\s*\d+[.)]\s+|\|\s*)\[ \]`,
+  "i",
+)
 const TABLE_ROW = /^\s*\|.*\|\s*$/
 const TABLE_RULE = /^\s*\|\s*:?-{3,}/
 
@@ -194,16 +201,18 @@ const ownLines = (reply: string) =>
 // An issue or PR a line names: a #<n> (never an Inbox #iN or an HTML entity's &#<n>) or a GitHub issue or PR link.
 const TRACKED = /(?<![\w&])#\d+\b|https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/(?:issues|pull)\/\d+/
 
-// Pure: whether the reply keeps steps or a table the owner comes back to, 3 or more numbered lines or a markdown table, code and blockquotes left out, so a bulleted list passes; steps or a table whose every step or body row names an issue or PR are progress on tracked work, which stays in chat.
+// Pure: whether the reply keeps steps the owner comes back to: 3 or more numbered lines or a markdown table, code and blockquotes left out, one of whose lines is still to do (TO_DO), so an answer, a report of finished work and a bulleted list pass, as do steps whose every line names an issue or PR, progress on tracked work; a line that asks the owner for a decision or an action is asksDecision's.
 export function keepsForOwner(reply: string): boolean {
   const lines = ownLines(reply)
   const steps = lines.filter((line) => STEP.test(line))
-  if (steps.length >= 3 && !steps.every((line) => TRACKED.test(line))) return true
+  const kept = (block: string[]) =>
+    block.some((line) => TO_DO.test(line)) && !block.every((line) => TRACKED.test(line))
+  if (steps.length >= 3 && kept(steps)) return true
   return lines.some((line, i) => {
     if (!TABLE_ROW.test(line) || !TABLE_RULE.test(lines[i + 1] ?? "")) return false
     const rows: string[] = []
     for (let j = i + 2; TABLE_ROW.test(lines[j] ?? ""); j++) rows.push(lines[j])
-    return rows.length === 0 || !rows.every((row) => TRACKED.test(row))
+    return kept(rows)
   })
 }
 

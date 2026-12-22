@@ -254,6 +254,10 @@ describe("a manager's reply that asks Quilla a decision is refused until it is i
     ["a phrase reported as put to you", "I asked you to tell me if it breaks."],
     ["a phrase reported as put to Quilla", "I asked Quilla to tell me if it breaks."],
     ["a phrase reported as put to his handle", "I told @qmarsh to tell me if it breaks."],
+    ["a phrase put to you and another", "I asked Ops and you to tell me if it breaks."],
+    ["a phrase put to Quilla in three words", "I asked my lead Quilla to tell me if it breaks."],
+    ["a phrase put to the owner", "I asked the owner to tell me if it breaks."],
+    ["a phrase put to someone in four words", "I asked the new Ops lead to tell me if it breaks."],
     [
       "a reported phrase, then one of its own",
       "I asked Ops to check; tell me if you want it sooner.",
@@ -471,6 +475,11 @@ describe("what passes", () => {
       "a phrase reported as put to an agent",
       "I told the Builder and Ops, and asked Ops to tell me if anything else is missing.",
     ],
+    // a stop was refused for a report of an ask already sent to another session (#2728)
+    ["a phrase put to an agent in one word", "I asked builder to tell me if it's ours."],
+    ["a phrase put to an agent in two words", "I asked the builder to tell me if it's ours."],
+    ["a phrase put to a role in two words", "I asked the Builder to tell me if it's ours."],
+    ["a phrase put to a role in three words", "I asked the Ops lead to tell me if it's ours."],
   ])("not a request for his action: %s", async (_name, last) => {
     expect(await stop(last)).toBeUndefined()
   })
@@ -734,17 +743,22 @@ describe("what passes", () => {
   })
 })
 
-describe("a manager's reply that keeps steps or a table for Quilla goes in one Inbox card", () => {
+describe("a manager's reply that keeps steps for Quilla goes in one Inbox card", () => {
   const STEPS = "Next:\n1. Rotate the key.\n2. Restart the API.\n3. Check /api/health."
-  const TABLE = "| Step | State |\n|---|---|\n| Rotate the key | done |"
 
   test.each([
     ["3 numbered steps", STEPS],
     ["3 steps numbered with a paren", "1) Pull canary\n2) Build it\n3) Restart it"],
-    ["a table", TABLE],
+    ["bold steps", "1. **Rotate the key.**\n2. **Restart the API.**\n3. **Check it.**"],
+    ["one step left among finished ones", "1. Rotated the key.\n2. Built it.\n3. Restart the API."],
+    ["a numbered list with an unticked box", "1. [x] The key\n2. [x] The build\n3. [ ] The API"],
     [
-      "a table with aligned columns",
-      "| Step | State |\n| :--- | ---: |\n| Rotate the key | done |",
+      "a table with an unticked box",
+      "| Done | Step |\n|---|---|\n| [x] | The key |\n| [ ] | The API |",
+    ],
+    [
+      "a table with aligned columns and an unticked box",
+      "| Step | Done |\n| :--- | ---: |\n| The key | [ ] |",
     ],
   ])("refused with no #iN: %s", async (_name, last) => {
     expect(await stop(last)).toBe(STEPS_REASON)
@@ -754,6 +768,40 @@ describe("a manager's reply that keeps steps or a table for Quilla goes in one I
     expect(STEPS_REASON).toBe(
       "put these steps in one Inbox card (playground ask new; the open #iN on the same thing if one exists, playground ask open lists them), edit each step's progress into that card, then name it in chat as #iN in one line",
     )
+  })
+
+  // a table that answered the owner's question, or reported a chore already done, asked for a card that held nothing to come back to (#3851)
+  test.each([
+    [
+      "an answer in a table",
+      "| Account | Used this week |\n|---|---|\n| first | 41% |\n| second | 98% |",
+    ],
+    [
+      "an answer in a numbered list",
+      "The three largest folders:\n1. node_modules, 4.1 GB\n2. .next, 1.2 GB\n3. dist, 80 MB",
+    ],
+    [
+      "a report of finished work in a table",
+      "| Step | State |\n|---|---|\n| Rotate the key | done |\n| Restart the API | done |",
+    ],
+    [
+      "a report of finished work in a numbered list",
+      "Done:\n1. Rotated the key.\n2. Restarted the API.\n3. Health reads ok.",
+    ],
+    ["a list whose lines open on a label", "1. Review: 5/5\n2. Merge: done\n3. Check: green"],
+    ["a list whose boxes are all ticked", "1. [x] The key\n2. [x] The build\n3. [x] The API"],
+  ])("passed: the dispatcher's reply, %s", async (_name, last) => {
+    expect(await stop(last)).toBeUndefined()
+  })
+
+  test.each([
+    [
+      "numbered steps that ask him to act",
+      "1. The key is rotated.\n2. The API is built.\n3. You need to restart it.",
+    ],
+    ["a table row that asks him to act", "| Step | Who |\n|---|---|\n| The restart | your call |"],
+  ])("refused as an ask: %s", async (_name, last) => {
+    expect(await stop(last)).toBe(REASON)
   })
 
   test("a reply that also asks a decision gets the ask's reason", async () => {
@@ -867,15 +915,11 @@ describe("a manager's reply that keeps steps or a table for Quilla goes in one I
       "3 numbered lines, one naming no #<n>",
       "1. #1089 merged\n2. #1094 in review\n3. Restart the API.",
     ],
-    [
-      "3 numbered lines naming only Inbox items",
-      "1. #i40 drafted\n2. #i41 drafted\n3. #i42 drafted",
-    ],
+    ["3 numbered lines naming only Inbox items", "1. Send #i40\n2. Send #i41\n3. Send #i42"],
     [
       "a table with one body row naming no #<n>",
-      "| PR | ETA |\n|---|---|\n| #1089 | merged |\n| Restart the API | next |",
+      "| PR | Merged |\n|---|---|\n| #1089 | [x] |\n| The API's restart | [ ] |",
     ],
-    ["a table with no body rows", "| PR | ETA |\n|---|---|"],
   ])("refused: steps that are not all tracked work, %s", async (_name, last) => {
     const statuses = { "#i40": "approved", "#i41": "approved", "#i42": "approved" }
     expect(await stop(last, { statuses })).toStartWith(STEPS_REASON)
