@@ -22,7 +22,7 @@ A reply arrives after the time it takes to type it, 3 characters a second, so a 
 ## Quiet hours
 
 From `wa.quietStartHour` to `wa.quietEndHour` in your zone (`clock.ownerZone`), 12 am to 6 am unless you set them, a reply reaches you while you have read or written in the last hour.
-Once you have gone quiet for an hour, ops-wa holds each reply's text, mode 600 on this Mac, and sends them all as one catch-up, oldest first, when you read or write again or the window ends; a status update is held as the newest alone, and an urgent alert reaches you at any hour ([ADR 0040](../../.agents/adr/0040-quiet-hours-hold-replies-for-one-catch-up.md)).
+Once you have gone quiet for an hour, ops-wa holds each reply's text, mode 600 on this Mac, and sends them all as one catch-up, oldest first, when you read or write again or the window ends, and no question of ops-wa's waits; a status update is held as the newest alone, and an urgent alert reaches you at any hour ([ADR 0040](../../.agents/adr/0040-quiet-hours-hold-replies-for-one-catch-up.md)).
 Set both to the same hour for no quiet window.
 
 ## The 22-hour reminder
@@ -79,7 +79,8 @@ A key a guard reads, such as a policy line or a job, asks you on WhatsApp first,
 ## Settings a session proposes
 
 A session that needs a guarded setting changed asks you "set <key> to <value>? Reply yes or no", with the whole value, and your `yes` within 10 minutes sets it as your own act ([ADR 0041](../../.agents/adr/0041-a-sessions-proposed-setting-is-set-by-the-owners-yes.md)).
-Reply to the question itself or to its "not set" line, or send a plain `yes` while it is the last message you got (the "not set" line a reaction on it gets counts as part of it); when something else came after your last typed message, a plain `yes` goes to the dispatcher instead and the question still waits. `no`, any other typed message from you, or 10 minutes passing clears it and leaves the key as it was. Only one question waits at a time, and a masked key, such as a phone number, comes to you as an Inbox card instead, since the question would show its last 4 alone.
+Reply to the question itself or to its "not set" line, or send a plain `yes` while it is the last message you got (the "not set" line a reaction on it gets counts as part of it); when something else came after your last typed message, a plain `yes` runs nothing: ops-wa sends you the question again, still open, and a reply to that message settles it ([ADR 0050](../../.agents/adr/0050-a-send-waits-behind-an-open-question.md)). `no`, any other typed message from you, or 10 minutes passing clears it and leaves the key as it was. Only one question waits at a time, and a masked key, such as a phone number, comes to you as an Inbox card instead, since the question would show its last 4 alone.
+While a question waits, a session's other texts wait too, and come one by one once you answer or the 10 minutes pass; an urgent one, and an answer to what you wrote since, come at once.
 A session can ask for a reset the same way: "reset <key> to its default, <value>? Reply yes or no" ([ADR 0049](../../.agents/adr/0049-the-owners-yes-resets-a-proposed-setting.md)).
 
 ## Commands a session asks to run

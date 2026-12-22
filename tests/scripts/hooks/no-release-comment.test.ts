@@ -14,6 +14,9 @@ let other = ""
 let plain = ""
 // A data folder whose extensions guard the owner these tests comment as, since the checkout's own list names none.
 let owned = ""
+const TABLE_FIRST = "| Before | After |\n| --- | --- |\n| 3 s | 1 s |\n\n## TL;DR\n\n- Faster.\n"
+const TLDR_FIRST =
+  "\n## TL;DR\n\n- Faster, and its release notes say so.\n\n## Evidence\n\n| Before | After |\n"
 
 const check = (raw: string, environment: Record<string, string | undefined> = {}) =>
   hookCheck(raw, { PLAYGROUND_DATA_DIR: owned, ...environment })
@@ -36,6 +39,10 @@ beforeAll(async () => {
   await Bun.write(join(guarded, "notes.md"), "Released in v2\n")
   await Bun.write(join(guarded, "release-clean.md"), "Ready to ship\n")
   await Bun.write(join(other, "notes.md"), "Released in v2\n")
+  for (const dir of [guarded, other]) {
+    await Bun.write(join(dir, "table-first.md"), TABLE_FIRST)
+    await Bun.write(join(dir, "tldr.md"), TLDR_FIRST)
+  }
 })
 
 afterAll(async () => {
@@ -263,12 +270,8 @@ describe("allowed gh commands", () => {
       "gh pr comment https://github.com/acme-labs/demo/pull/3 -b release",
       "guarded",
     ],
-    [
-      "a pull request body",
-      'gh pr create --title "Add the hook" --body "quotes the word release"',
-      "guarded",
-    ],
-    ["a pull request edit", 'gh pr edit 12 --body "release"', "guarded"],
+    ["a pull request body", 'gh pr create --title "Add the hook" --body-file tldr.md', "guarded"],
+    ["a pull request edit", "gh pr edit 12 --body-file tldr.md", "guarded"],
     ["an issue body", 'gh issue create --title x --body "release"', "guarded"],
     ["gh release", "gh release list", "guarded"],
     ["a read", "gh pr view 12 --comments", "guarded"],
@@ -281,6 +284,75 @@ describe("allowed gh commands", () => {
     ["echo", "echo release", "guarded"],
     ["the word in a later command only", "gh pr comment 12 -b ship && echo release", "guarded"],
   ] as const)("%s", async (_, command, dir) => {
+    expect(await bash(command, where(dir))).toBeUndefined()
+  })
+})
+
+describe("a pull request body on a guarded owner's repo opens with ## TL;DR", () => {
+  test.each([
+    ["gh pr create --body-file", "gh pr create --title x --body-file table-first.md", "guarded"],
+    ["gh pr edit --body-file", "gh pr edit 12 --body-file table-first.md", "guarded"],
+    ["gh pr edit -F", "gh pr edit 12 -F table-first.md", "guarded"],
+    ["an inline --body", 'gh pr create --title x --body "| Before | After |"', "guarded"],
+    ["an inline -b", 'gh pr edit 12 -b "Faster now."', "guarded"],
+    [
+      "gh pr new, gh's alias of gh pr create",
+      'gh pr new --title x --body "| Before | After |"',
+      "guarded",
+    ],
+    [
+      "a pull request URL",
+      "gh pr edit https://github.com/qmarsh/gitpick/pull/3 -F table-first.md",
+      "other",
+    ],
+    ["a body it cannot read", 'gh pr edit 12 --body "$BODY"', "guarded"],
+    [
+      "gh api PATCH on a pull",
+      "gh api -X PATCH repos/qmarsh/demo/pulls/12 -F body=@table-first.md",
+      "other",
+    ],
+    [
+      "gh api POST of a new pull",
+      "gh api repos/qmarsh/demo/pulls -f title=x -f head=a -f base=canary -f body=Faster",
+      "other",
+    ],
+  ] as const)("%s is refused", async (_, command, dir) => {
+    const reason = await bash(command, where(dir))
+    expect(reason).toContain("## TL;DR")
+    expect(reason).toContain("## Evidence")
+  })
+
+  test.each([
+    ["gh pr create --body-file", "gh pr create --title x --body-file tldr.md", "guarded"],
+    ["gh pr edit -F", "gh pr edit 12 -F tldr.md", "guarded"],
+    ["an edit with no body", "gh pr edit 12 --add-label bug", "guarded"],
+    ["a title edit", 'gh pr edit 12 --title "fix: a title"', "guarded"],
+    [
+      "a draft with its flags",
+      "gh pr create --draft --base canary --head PG-1-x --title x -F tldr.md",
+      "guarded",
+    ],
+    ["a TLDR heading", "gh pr edit 12 -b '## TLDR\n\n- Faster.'", "guarded"],
+    [
+      "gh api PATCH with no body",
+      "gh api -X PATCH repos/qmarsh/demo/pulls/12 -f state=closed",
+      "other",
+    ],
+    ["a create filled from its commits", "gh pr create --fill", "guarded"],
+    ["another owner by checkout", "gh pr edit 12 -F table-first.md", "other"],
+    ["another owner by -R", "gh pr edit 12 -R acme-labs/demo -F table-first.md", "guarded"],
+    [
+      "gh api PATCH on a pull",
+      "gh api -X PATCH repos/qmarsh/demo/pulls/12 -F body=@tldr.md",
+      "guarded",
+    ],
+    [
+      "gh api PATCH on another owner's pull",
+      "gh api -X PATCH repos/acme-labs/demo/pulls/12 -F body=@table-first.md",
+      "guarded",
+    ],
+    ["gh api read of a pull", "gh api repos/qmarsh/demo/pulls/12", "other"],
+  ] as const)("%s passes", async (_, command, dir) => {
     expect(await bash(command, where(dir))).toBeUndefined()
   })
 })
