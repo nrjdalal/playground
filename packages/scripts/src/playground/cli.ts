@@ -484,8 +484,29 @@ const sendTo = async ([to, ...words]: string[]): Promise<number> => {
     console.error(`playground: ${line.error}`)
     return 2
   }
+  const { localNames } = await import("../ops-outbox/drain")
+  const { whereIs } = await import("./send")
+  const roster = (await Bun.file(join(dataDir(), "roster.json"))
+    .json()
+    .catch(() => ({}))) as { agents?: unknown }
+  const rows = (
+    Array.isArray(roster.agents) ? roster.agents : Object.values(roster.agents ?? {})
+  ) as {
+    machine?: string
+    name?: string
+    status?: string
+  }[]
+  const where = whereIs(line.to, await localNames(), rows)
+  if ("error" in where) {
+    console.error(`playground: ${where.error}; SendMessage reaches a session of this machine`)
+    return 2
+  }
   await sendPeer(join(dataDir(), "ops", "outbox"), line)
-  console.log(`queued ${line.id} for ${line.to}`)
+  console.log(
+    where.at === "here"
+      ? `queued ${line.id} for ${line.to}: Ops' sweep sends it to this machine's session`
+      : `queued ${line.id} for ${line.to}: its alerts-wait on ${where.machine} prints it`,
+  )
   return 0
 }
 

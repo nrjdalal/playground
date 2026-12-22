@@ -9,6 +9,7 @@ import {
   MAX_LINE_BYTES,
   PEER_QUEUE,
   peerLine,
+  whereIs,
   sendPeer,
 } from "../../../../../packages/scripts/src/playground/send"
 
@@ -88,5 +89,26 @@ describe("alerts-wait reads a peer line (PG-2444)", () => {
     const next = alertsWait("probe-b", outbox, 5, began)
     appendFileSync(file, peer("after", "2026-11-16T20:00:06Z"))
     expect(await next).toBe("[ops-peer] 2026-11-16T20:00:06Z probe-a: after")
+  })
+})
+
+describe("playground send knows where a name is (PG-4218)", () => {
+  const roster = [
+    { machine: "me@10.0.0.2", name: "far-worker", status: "working" },
+    { name: "gone-worker", status: "ended", machine: "me@10.0.0.2" },
+  ]
+  test("a name in this machine's registry is here", () => {
+    expect(whereIs("x-reviewer", new Set(["x-reviewer"]), roster)).toEqual({ at: "here" })
+  })
+  test("a live roster row with a machine is on that peer", () => {
+    expect(whereIs("far-worker", new Set(), roster)).toEqual({ at: "peer", machine: "me@10.0.0.2" })
+  })
+  test("a name in no registry here and on no live peer row is refused, naming why", () => {
+    expect(whereIs("nobody-worker", new Set(), roster)).toEqual({
+      error: expect.stringContaining("no session named nobody-worker"),
+    })
+    expect(whereIs("gone-worker", new Set(), roster)).toEqual({
+      error: expect.stringContaining("ended"),
+    })
   })
 })

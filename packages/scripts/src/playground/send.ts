@@ -46,3 +46,20 @@ export async function sendPeer(outbox: string, line: PeerLine): Promise<void> {
   await mkdir(outbox, { recursive: true })
   await appendFile(join(outbox, PEER_QUEUE), `${JSON.stringify(line)}\n`)
 }
+
+type Row = { machine?: string; name?: string; status?: string }
+
+// Pure: where a name's session is, from this machine's registry names and the roster's rows: here, on the machine a live row names, or why neither (no session of that name, or its row reads ended).
+export const whereIs = (
+  to: string,
+  here: Set<string>,
+  roster: Row[],
+): { at: "here" } | { at: "peer"; machine: string } | { error: string } => {
+  if (here.has(to)) return { at: "here" }
+  const row = roster.find((r) => r.name === to)
+  if (row?.status === "ended") return { error: `${to} has ended (its roster row reads ended)` }
+  if (row?.machine) return { at: "peer", machine: row.machine }
+  return {
+    error: `no session named ${to} is in this machine's registry or on a peer in the roster, so nothing would read the line`,
+  }
+}

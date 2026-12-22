@@ -191,7 +191,28 @@ describe("drain's ops-peer lines (PG-2444)", () => {
       JSON.stringify({ name: "probe-b", sessionId: "s1" }),
     )
     writeFileSync(join(config, "sessions", "2.json"), "not json")
-    expect([...(await localNames(config))]).toEqual(["probe-b"])
+    expect([...(await localNames([config]))]).toEqual(["probe-b"])
+  })
+
+  test("a session in another config dir's registry is one of this machine's, so its ops-peer line is delivered (PG-4218)", async () => {
+    const opsConfig = scratch()
+    const otherConfig = scratch()
+    mkdirSync(join(opsConfig, "sessions"))
+    mkdirSync(join(otherConfig, "sessions"))
+    writeFileSync(
+      join(otherConfig, "sessions", "1.json"),
+      JSON.stringify({ name: "x-reviewer", sessionId: "s1" }),
+    )
+    expect([...(await localNames([opsConfig]))]).toEqual([])
+    expect([...(await localNames([opsConfig, otherConfig]))]).toEqual(["x-reviewer"])
+    const outbox = scratch()
+    writeFileSync(join(outbox, "cursor.json"), JSON.stringify({}))
+    writeFileSync(
+      join(outbox, "ops-peer.jsonl"),
+      `${JSON.stringify({ at: "2026-10-19T05:33:19Z", from: "w", id: "i", text: "hi", to: "x-reviewer" })}\n`,
+    )
+    const out = await drain(outbox, await localNames([opsConfig, otherConfig]))
+    expect(out.map((q) => q.to)).toEqual(["x-reviewer"])
   })
 
   test("only returns lines for Ops' sweep to send: it reaches no pane and types into none, through any file it imports", () => {
