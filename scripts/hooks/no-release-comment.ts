@@ -115,8 +115,10 @@ const MCP_COMMENT =
 const BODY_KEY = /body/i
 const GH = /\bgh\b|github/i
 const NODE_ONLY = "a repository named only by a GraphQL node id"
-const GRAPHQL_BODY = /\bbody\s*:\s*(?:\$(\w+)|"""([\s\S]*?)"""|("(?:\\.|[^"\\])*"))/g
-const GRAPHQL_INPUT = /\binput\s*:\s*\$(\w+)/g
+const GRAPHQL_BODY = /\bbody ?: ?(?:\$ ?(\w+)|"""((?:\\"""|[\s\S])*?)"""|("(?:\\.|[^"\\])*"))/g
+const GRAPHQL_INPUT = /\binput ?: ?\$ ?(\w+)/g
+// GraphQL ignores commas, comments and whitespace between two tokens, so each run of them outside a string reads as one space.
+const GRAPHQL_IGNORED = /("""(?:\\"""|[\s\S])*?"""|"(?:\\.|[^"\\])*")|(?:#.*|[\s,\uFEFF])+/g
 // The body of each pull request mutation in a gh api graphql call, whatever carries it: an inline string or block string, a variable by its own name, or an input object variable; a variable it cannot find reads as unreadable, so a new spelling fails closed.
 async function prMutationBodies(
   fields: { key: string; text: Text }[],
@@ -146,17 +148,21 @@ async function prMutationBodies(
   const found = documents.filter((d) => PR_MUTATION.test(d))
   if (found.length === 0) return
   const bodies: Text[] = []
-  const named = async (name: string): Promise<Text> => {
-    const value = variables.get(name)
-    return value ? bodyOf(value, env) : unknown(`the GraphQL variable ${name}`)
-  }
-  for (const document of found) {
+  const named = (name: string): Text =>
+    variables.get(name) ?? unknown(`the GraphQL variable ${name}`)
+  for (const raw of found) {
+    const document = raw.replace(GRAPHQL_IGNORED, (_, text?: string) => text ?? " ")
     for (const m of document.matchAll(GRAPHQL_BODY)) {
-      if (m[1]) bodies.push(await named(m[1]))
-      else if (m[2] !== undefined) bodies.push({ value: m[2] })
+      if (m[1]) bodies.push(named(m[1]))
+      else if (m[2] !== undefined) bodies.push({ value: m[2].trimStart() })
       else bodies.push(jsonText(m[3]))
     }
-    for (const m of document.matchAll(GRAPHQL_INPUT)) bodies.push(await named(m[1] ?? ""))
+    for (const m of document.matchAll(GRAPHQL_INPUT)) {
+      const name = m[1] ?? ""
+      const nested = [...variables].filter(([key]) => key.startsWith(`${name}[`))
+      if (nested.length === 0) bodies.push(await bodyOf(named(name), env))
+      else bodies.push(...nested.filter(([key]) => BODY_KEY.test(key)).map(([, text]) => text))
+    }
   }
   return bodies
 }
@@ -332,13 +338,11 @@ async function curl(args: Word[], cmd: Command, env: Env): Promise<string | unde
   const url = curlUrls(flags, positionals)
     .map((u) => API_URL.exec(u.value))
     .find((m) => m !== null)
-  const read = flags.some(
-    (f) =>
-      f.name === "-G" ||
-      f.name === "--get" ||
-      ((f.name === "-X" || f.name === "--request") &&
-        ["DELETE", "GET", "HEAD"].includes(f.value?.value.toUpperCase() ?? "")),
-  )
+  // curl sends the last -X it is given
+  const method = flags.findLast((f) => f.name === "-X" || f.name === "--request")?.value
+  const read =
+    flags.some((f) => f.name === "-G" || f.name === "--get") ||
+    ["DELETE", "GET", "HEAD"].includes(method?.value.toUpperCase() ?? "")
   const sets = url !== undefined && !read && PULL_PATH.test(url[3])
   if (!url || !(COMMENT_PATH.test(url[3]) || sets)) return
   const data = await curlData(flags, cmd, env)

@@ -22677,8 +22677,9 @@ var MCP_COMMENT = /^mcp__.+__(?:add_comment_to_pending_review|add_issue_comment|
 var BODY_KEY = /body/i;
 var GH3 = /\bgh\b|github/i;
 var NODE_ONLY = "a repository named only by a GraphQL node id";
-var GRAPHQL_BODY = /\bbody\s*:\s*(?:\$(\w+)|"""([\s\S]*?)"""|("(?:\\.|[^"\\])*"))/g;
-var GRAPHQL_INPUT = /\binput\s*:\s*\$(\w+)/g;
+var GRAPHQL_BODY = /\bbody ?: ?(?:\$ ?(\w+)|"""((?:\\"""|[\s\S])*?)"""|("(?:\\.|[^"\\])*"))/g;
+var GRAPHQL_INPUT = /\binput ?: ?\$ ?(\w+)/g;
+var GRAPHQL_IGNORED = /("""(?:\\"""|[\s\S])*?"""|"(?:\\.|[^"\\])*")|(?:#.*|[\s,\uFEFF])+/g;
 async function prMutationBodies(fields, inputs, env) {
   const documents = [];
   const variables = new Map;
@@ -22708,21 +22709,25 @@ async function prMutationBodies(fields, inputs, env) {
   if (found.length === 0)
     return;
   const bodies = [];
-  const named = async (name) => {
-    const value = variables.get(name);
-    return value ? bodyOf2(value, env) : unknown(`the GraphQL variable ${name}`);
-  };
-  for (const document of found) {
+  const named = (name) => variables.get(name) ?? unknown(`the GraphQL variable ${name}`);
+  for (const raw of found) {
+    const document = raw.replace(GRAPHQL_IGNORED, (_, text) => text ?? " ");
     for (const m of document.matchAll(GRAPHQL_BODY)) {
       if (m[1])
-        bodies.push(await named(m[1]));
+        bodies.push(named(m[1]));
       else if (m[2] !== undefined)
-        bodies.push({ value: m[2] });
+        bodies.push({ value: m[2].trimStart() });
       else
         bodies.push(jsonText(m[3]));
     }
-    for (const m of document.matchAll(GRAPHQL_INPUT))
-      bodies.push(await named(m[1] ?? ""));
+    for (const m of document.matchAll(GRAPHQL_INPUT)) {
+      const name = m[1] ?? "";
+      const nested = [...variables].filter(([key]) => key.startsWith(`${name}[`));
+      if (nested.length === 0)
+        bodies.push(await bodyOf2(named(name), env));
+      else
+        bodies.push(...nested.filter(([key]) => BODY_KEY.test(key)).map(([, text]) => text));
+    }
   }
   return bodies;
 }
@@ -22868,7 +22873,8 @@ async function bodyOf2(payload, env) {
 async function curl3(args, cmd, env) {
   const { flags, positionals } = parseFlags(args, CURL_TAKES);
   const url = curlUrls(flags, positionals).map((u) => API_URL.exec(u.value)).find((m) => m !== null);
-  const read = flags.some((f) => f.name === "-G" || f.name === "--get" || (f.name === "-X" || f.name === "--request") && ["DELETE", "GET", "HEAD"].includes(f.value?.value.toUpperCase() ?? ""));
+  const method = flags.findLast((f) => f.name === "-X" || f.name === "--request")?.value;
+  const read = flags.some((f) => f.name === "-G" || f.name === "--get") || ["DELETE", "GET", "HEAD"].includes(method?.value.toUpperCase() ?? "");
   const sets = url !== undefined && !read && PULL_PATH.test(url[3]);
   if (!url || !(COMMENT_PATH.test(url[3]) || sets))
     return;

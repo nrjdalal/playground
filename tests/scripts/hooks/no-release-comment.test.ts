@@ -453,6 +453,34 @@ describe("every route that sets a pull request's body keeps the ## TL;DR check",
       "gh api graphql -f query='mutation($body: String) { updatePullRequest(input: {pullRequestId: \"X\", body: $body}) { clientMutationId } }' -F body=@table-first.md",
     ],
     [
+      "a GraphQL body after a comma",
+      'gh api graphql -f query=\'mutation($b: String, $input: UpdatePullRequestInput!) { updatePullRequest(input: {pullRequestId: "X", body:, "| Before |"}) { clientMutationId } }\'',
+    ],
+    [
+      "a GraphQL body after a comment",
+      'gh api graphql -f query=\'mutation($b: String, $input: UpdatePullRequestInput!) { updatePullRequest(input: {pullRequestId: "X", body: #c\n "| Before |"}) { clientMutationId } }\'',
+    ],
+    [
+      "a GraphQL body key before a comment",
+      'gh api graphql -f query=\'mutation($b: String, $input: UpdatePullRequestInput!) { updatePullRequest(input: {pullRequestId: "X", body #c\n : "| Before |"}) { clientMutationId } }\'',
+    ],
+    [
+      "a GraphQL input variable after a comment",
+      "gh api graphql -f query='mutation($b: String, $input: UpdatePullRequestInput!) { updatePullRequest(input: #c\n $input) { clientMutationId } }' -F 'input[body]=@table-first.md'",
+    ],
+    [
+      "a GraphQL variable with a space after the dollar",
+      "gh api graphql -f query='mutation($b: String, $input: UpdatePullRequestInput!) { updatePullRequest(input: {pullRequestId: \"X\", body: $ b}) { clientMutationId } }' -F b=@table-first.md",
+    ],
+    [
+      "the last -X wins on a curl",
+      'curl -X GET -X PATCH https://api.github.com/repos/qmarsh/demo/pulls/12 -d \'{"body":"| Before |"}\'',
+    ],
+    [
+      "a GraphQL body variable holding JSON with no body key",
+      'gh api graphql -f query=\'mutation($b: String, $input: UpdatePullRequestInput!) { updatePullRequest(input: {pullRequestId: "X", body: $b}) { clientMutationId } }\' -f b=\'{"x":"| Before |"}\'',
+    ],
+    [
       "curl on the pulls update route",
       `curl -X PATCH https://api.github.com/repos/qmarsh/demo/pulls/12 -d '{"body":"${TABLE}"}'`,
     ],
@@ -538,6 +566,18 @@ describe("every route that sets a pull request's body keeps the ## TL;DR check",
     [
       "a JSON body on the issue edit route is not read",
       "gh api -X PATCH repos/qmarsh/demo/issues/12 --input table-first.json",
+    ],
+    [
+      "a GraphQL input object set by nested fields, good body",
+      "gh api graphql -f query='mutation($b: String, $input: UpdatePullRequestInput!) { updatePullRequest(input: $input) { clientMutationId } }' -F 'input[body]=@tldr-clean.md'",
+    ],
+    [
+      "a GraphQL input object set by nested fields, title only",
+      "gh api graphql -f query='mutation($b: String, $input: UpdatePullRequestInput!) { updatePullRequest(input: $input) { clientMutationId } }' -F 'input[title]=t'",
+    ],
+    [
+      "a GraphQL block string indented under a heading",
+      'gh api graphql -f query=\'mutation($b: String, $input: UpdatePullRequestInput!) { updatePullRequest(input: {pullRequestId: "X", body: """\n    ## TL;DR\n\n    - Faster.\n    """}) { clientMutationId } }\'',
     ],
     [
       "a variable pull number with no body",
