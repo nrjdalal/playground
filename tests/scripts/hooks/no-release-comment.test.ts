@@ -375,6 +375,10 @@ describe("every route that sets a pull request's body keeps the ## TL;DR check",
       "gh api -X PATCH repos/qmarsh/demo/issues/12 --input table-first.json",
     ],
     [
+      "a JSON body on stdin of the pulls update route",
+      'gh api -X PATCH repos/qmarsh/demo/pulls/12 --input - <<\'EOF\'\n{"body": "| Before | After |"}\nEOF',
+    ],
+    [
       "a pull number in a variable",
       "N=12; gh api -X PATCH repos/qmarsh/demo/pulls/$N -F body=@table-first.md",
     ],
@@ -405,6 +409,10 @@ describe("every route that sets a pull request's body keeps the ## TL;DR check",
     [
       "a JSON body on the issue edit route",
       "gh api -X PATCH repos/qmarsh/demo/issues/12 --input tldr.json",
+    ],
+    [
+      "a JSON body on stdin of the pulls update route",
+      'gh api -X PATCH repos/qmarsh/demo/pulls/12 --input - <<\'EOF\'\n{"body": "## TL;DR\\n\\n- Faster."}\nEOF',
     ],
     [
       "a pull number in a variable",
