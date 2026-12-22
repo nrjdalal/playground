@@ -130,7 +130,7 @@ describe("playground ext", () => {
     expect(why.map((entry) => entry.reason)).toEqual(["clear", "shorter replies"])
   })
 
-  test("a 5 on a script answers that it waits for the owner's yes, with the accept card to post", async () => {
+  test("a 5 on a script answers that it waits for the owner's yes, with the accept card the dispatcher posts", async () => {
     const at = folder("owner-accepts")
     writeFileSync(join(scratch, "job.sh"), "echo made-up\n")
     const put = await ext(
@@ -144,7 +144,7 @@ describe("playground ext", () => {
     const score = (n: string) =>
       ext(
         at,
-        ["score", "tester", "script", "job", rev, n, "--reason", "it's clear"],
+        ["score", "tester", "script", "job", rev.slice(0, 5), n, "--reason", "it's clear"],
         "",
         "reviewer",
         "b-reviewer",
@@ -156,11 +156,13 @@ describe("playground ext", () => {
     expect(scored.code).toBe(0)
     const [state, waits, ...card] = scored.out.split("\n")
     expect(state).toBe(`rev ${git(at, "tester", ["rev-parse", "HEAD"])} is proposed`)
-    expect(waits).toBe("it waits for the owner's yes: post this accept card")
+    expect(waits).toBe(
+      "it waits for the owner's yes: send this accept card up the chain, and the dispatcher posts it",
+    )
     expect(card[0]).toBe("playground ask new <<'EOF'")
     expect(card.at(-1)).toBe("EOF")
     expect(inboxInputSchema.parse(JSON.parse(card.slice(1, -1).join("\n")))).toMatchObject({
-      from: "b-reviewer",
+      from: "dispatcher",
       preview: {
         key: "job",
         kind: "script",

@@ -18,6 +18,7 @@ import {
   lostModes,
   type Outcome,
   putItem,
+  readSessionNames,
   type Ref,
   SCOPE_NAME,
   searchItems,
@@ -302,12 +303,15 @@ export async function extCommand(words: string[], io: Io): Promise<number> {
     const judged = done(judgeItem(io.data, at, rev, verdict, who))
     io.out(`rev ${judged.rev} is ${judged.state}`)
     if (score === 5 && judged.state === "proposed") {
+      const [written] = itemHistory(io.data, at).filter((entry) => entry.sha.startsWith(rev))
       const card = {
-        from: who.author,
+        from: readSessionNames(io.data).names.dispatcher,
         title: `Accept the ${at.key} ${at.kind} in ${at.scope}?`,
-        preview: { type: "accept", ...at, rev, why: who.reason },
+        preview: { type: "accept", ...at, rev: written!.sha, why: who.reason },
       }
-      io.out("it waits for the owner's yes: post this accept card")
+      io.out(
+        "it waits for the owner's yes: send this accept card up the chain, and the dispatcher posts it",
+      )
       io.out(`playground ask new <<'EOF'\n${JSON.stringify(card, null, 2)}\nEOF`)
     }
   } else if (verb === "check-modes") {
