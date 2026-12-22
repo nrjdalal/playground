@@ -90,7 +90,7 @@ const QUIET_LOAD = { "vm.loadavg": "{ 2.10 3.40 4.00 }" }
 
 // ps's lines as the load report reads them: etime, CPU, pid, command
 const PS =
-  "  1500  300.0  4242 /Users/me/.bun/bin/bun\n  1200  90.0   311 /Applications/cmux.app/Contents/MacOS/cmux\n   800  10.0   12 launchd\n   500  0.0  1 kernel_task\n   300  0.0  2 idle"
+  "  25:00  300.0  4242 /Users/me/.bun/bin/bun\n  20:00  90.0   311 /Applications/cmux.app/Contents/MacOS/cmux\n  13:20  10.0   12 launchd\n  08:20  0.0  1 kernel_task\n  05:00  0.0  2 idle"
 
 // bun run ask new's stdout, the posted item's id on a line of its own
 const ASKED = { "ask new": "f167b6b9-f570-4f15-a4b4-eb15b8c4876f\n#i601\n" }
@@ -368,9 +368,9 @@ describe("tick", () => {
     const { ctx, sent } = fake(scratch(), at(13, 18), {
       "vm.loadavg": "{ 2.10 16.50 4.00 }",
       "pcpu=": [
-        "    2  600.0  9999 cargo",
-        "    1  200.0  8888 ps",
-        "  1500  300.0  4242 bun",
+        "  00:02  600.0  9999 cargo",
+        "  00:01  200.0  8888 ps",
+        "  25:00  300.0  4242 bun",
       ].join("\n"),
     })
     await beat("tick").run(ctx)
@@ -428,7 +428,7 @@ describe("tick", () => {
     const ops = scratch()
     const jobs = runner()
     const busy = (load5: number) => ({
-      "pcpu=": " 1500  300.0  4242 bun",
+      "pcpu=": " 25:00  300.0  4242 bun",
       "vm.loadavg": `{ 12.00 ${load5}.00 9.00 }`,
     })
     for (const [i, hour] of [13, 14, 15, 16, 17].entries()) {
