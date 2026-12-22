@@ -38,6 +38,7 @@ import {
   installCheck,
   installSpawn,
   installEnv,
+  judgeStep,
   leftForYou,
   LOAD_EXIT,
   makeBox,
@@ -766,7 +767,7 @@ describe("a run whose machine stays over the load line", () => {
   const loads = (...left: number[]) => {
     return () => ({ cores: 10, load: left.length > 1 ? left.shift()! : left[0]! })
   }
-  const ended = async (room: () => Promise<string | null>) => {
+  const ended = async (room: () => Promise<string | null>, box = async () => 0) => {
     const said: string[] = []
     const posted: string[] = []
     let boxes = 0
@@ -775,7 +776,7 @@ describe("a run whose machine stays over the load line", () => {
     try {
       const start = async () => {
         boxes++
-        return 0
+        return box()
       }
       const code = await afterRoom(SHA, room, start, (line) => void posted.push(line))
       return { boxes, code, posted, said }
@@ -806,37 +807,40 @@ describe("a run whose machine stays over the load line", () => {
     expect({ boxes, code, posted }).toEqual({ boxes: 1, code: 0, posted: [] })
   })
 
-  test("a load that rises once the box is made keeps the box's own exit 1, its steps INCONCLUSIVE", async () => {
+  // once the box is made, only a refusal by spawn.sh's capacity gate reads INCONCLUSIVE, and either word exits 1, never LOAD_EXIT
+  test.each([
+    ["a step spawn.sh's capacity gate refused a start in", true, "INCONCLUSIVE"],
+    ["any other failed step", false, "FAIL"],
+  ])("a load that rises once the box is made: %s exits 1", async (_, refused, word) => {
     const read = loads(0, 0, 99)
-    const steps = Array.from({ length: STEP_COUNT }, (_, i): Step => ({
-      detail: "",
-      inconclusive: i === 3,
-      name: "step",
-      ok: i !== 3,
-    }))
-    const code = await afterRoom(
-      SHA,
+    const dir = mkdtempSync(join(tmpdir(), "gate-late-load-"))
+    const capacity = { log: join(dir, "capacity.jsonl"), since: "2026-10-31T01:31:00Z" }
+    const refusal = {
+      at: "2026-10-31T01:31:05Z",
+      detail: "26.90",
+      gate: "load",
+      verdict: "refused",
+    }
+    if (refused) writeFileSync(capacity.log, `${JSON.stringify(refusal)}\n`)
+    const steps: Step[] = []
+    const { code } = await ended(
       () => waitForRoom(read, 0),
       async () => {
         expect(read().load).toBe(99)
+        for (let i = 0; i < STEP_COUNT; i++)
+          await judgeStep(steps, "step", async () => ({ detail: "", ok: i !== 3 }), capacity)
         return boxExit(steps, false)
       },
-      () => {},
     )
+    rmSync(dir, { force: true, recursive: true })
     expect(code).toBe(1)
-    expect(resultLine(SHA, steps)).toBe(`New-user gate at ${SHA}: INCONCLUSIVE`)
-    expect(
-      boxExit(
-        steps.filter((s) => s.ok),
-        false,
-      ),
-    ).toBe(0)
-    expect(
-      boxExit(
-        steps.filter((s) => s.ok),
-        true,
-      ),
-    ).toBe(1)
+    expect(resultLine(SHA, steps)).toBe(`New-user gate at ${SHA}: ${word}`)
+  })
+
+  test("a box whose every step passed exits 0, and 1 when its verdict did not post", () => {
+    const passed: Step[] = [{ detail: "", name: "step", ok: true }]
+    expect(boxExit(passed, false)).toBe(0)
+    expect(boxExit(passed, true)).toBe(1)
   })
 
   test("a load that does not read stops the run, since it is never 0", async () => {

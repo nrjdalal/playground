@@ -660,7 +660,7 @@ export const alphaClick = async (
 }
 
 // A failed step whose time saw spawn.sh's capacity gate refuse a start in the box (capacity, its log) is inconclusive, and names the refusal.
-const step = async (
+export const judgeStep = async (
   steps: Step[],
   name: string,
   check: () => Promise<Omit<Step, "name">>,
@@ -875,7 +875,7 @@ const runBox = async (full: string, parent: string, pr: string | null, keep: boo
   // each step is judged against the capacity refusals since the one before it ended, the first since before the install
   const capacity = { log: join(home, ".playground", "ops", "capacity.jsonl"), since: isoNow() }
   const check = async (name: string, judge: () => Promise<Omit<Step, "name">>) => {
-    await step(steps, name, judge, capacity)
+    await judgeStep(steps, name, judge, capacity)
     capacity.since = isoNow()
   }
   let postFailed = false
