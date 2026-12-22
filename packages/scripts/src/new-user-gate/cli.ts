@@ -58,6 +58,10 @@ const gateWord = (steps: Step[]): GateWord =>
       ? "INCONCLUSIVE"
       : "PASS"
 
+// Pure: the exit of a run whose box was made, 0 when every step passed and its verdict posted, else 1, an INCONCLUSIVE step's too, since LOAD_EXIT means no box ran.
+export const boxExit = (steps: Step[], postFailed: boolean): number =>
+  steps.every((s) => s.ok) && !postFailed ? 0 : 1
+
 // Pure: the gate's last line, which ship:merge reads in the ship PR's body: PASS only for a run whose every step passed.
 export const resultLine = (sha: string, steps: Step[]): string => gateLine(sha, gateWord(steps))
 
@@ -1095,7 +1099,7 @@ const runBox = async (full: string, parent: string, pr: string | null, keep: boo
     console.log(resultLine(full, steps))
     if (pr !== null) postFailed = !postVerdict(pr, verdictLine(full, steps, fault), parent)
   }
-  return steps.every((s) => s.ok) && !postFailed ? 0 : 1
+  return boxExit(steps, postFailed)
 }
 
 if (import.meta.main) process.exit(await withGateLock(dataDir(), () => main(process.argv.slice(2))))

@@ -21,6 +21,7 @@ import {
   BOX_LOAD_MULT,
   boxContainer,
   boxContainers,
+  boxExit,
   boxPath,
   Browser,
   capacityRefusals,
@@ -761,7 +762,7 @@ describe("the gate's room readings", () => {
 // A run that went ahead over the line after its wait read the host's load as a code FAIL, and held a ship twice (#3528).
 describe("a run whose machine stays over the load line", () => {
   const SHA = "a11fb8850c8304a91ab714b2ff46ad89fe7411a7"
-  // each read takes the next load, the last one standing
+  // each read takes the next load, the last one standing; waitForRoom's first read is for the cores alone
   const loads = (...left: number[]) => {
     return () => ({ cores: 10, load: left.length > 1 ? left.shift()! : left[0]! })
   }
@@ -799,10 +800,43 @@ describe("a run whose machine stays over the load line", () => {
 
   test.each([
     ["under the line at once", loads(0)],
-    ["back under the line within its wait", loads(99, 0)],
+    ["back under the line within its wait", loads(99, 99, 0)],
   ])("%s, it runs its box and returns the box's own exit", async (_, read) => {
     const { boxes, code, posted } = await ended(() => waitForRoom(read, 5_000))
     expect({ boxes, code, posted }).toEqual({ boxes: 1, code: 0, posted: [] })
+  })
+
+  test("a load that rises once the box is made keeps the box's own exit 1, its steps INCONCLUSIVE", async () => {
+    const read = loads(0, 0, 99)
+    const steps = Array.from({ length: STEP_COUNT }, (_, i): Step => ({
+      detail: "",
+      inconclusive: i === 3,
+      name: "step",
+      ok: i !== 3,
+    }))
+    const code = await afterRoom(
+      SHA,
+      () => waitForRoom(read, 0),
+      async () => {
+        expect(read().load).toBe(99)
+        return boxExit(steps, false)
+      },
+      () => {},
+    )
+    expect(code).toBe(1)
+    expect(resultLine(SHA, steps)).toBe(`New-user gate at ${SHA}: INCONCLUSIVE`)
+    expect(
+      boxExit(
+        steps.filter((s) => s.ok),
+        false,
+      ),
+    ).toBe(0)
+    expect(
+      boxExit(
+        steps.filter((s) => s.ok),
+        true,
+      ),
+    ).toBe(1)
   })
 
   test("a load that does not read stops the run, since it is never 0", async () => {
