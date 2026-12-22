@@ -20,7 +20,7 @@ export const OPS_DOES: Record<string, string> = {
   "ops-changelog": "Adds new merges to the Changelog",
   "ops-dashboard": "Keeps the Dashboard on its branch's latest head",
   "ops-dm-watch": "Passes your DM messages to Playground in Slack mode",
-  "ops-ext-sync": "Syncs each extension with its private repo each night",
+  "ops-ext-sync": "Syncs each extension with its private repo and your other machines",
   "ops-flow": "Tells the leads when a run slot is held too long",
   "ops-herdr": "Keeps the herdr terminal servers up",
   "ops-keep-awake": "Keeps an idle Mac awake, so the jobs run on",

@@ -1,5 +1,6 @@
 import { existsSync } from "node:fs"
 import { unlink } from "node:fs/promises"
+import { homedir } from "node:os"
 import { join } from "node:path"
 
 import { managerOf } from "@packages/config/kinds"
@@ -22,6 +23,8 @@ import makeWASocket, {
   type WAMessage,
 } from "baileys"
 
+import { peerEnvText } from "../local-model/live"
+import { thisMachine } from "../local-model/state"
 import { assistantOf, busyOf, stuckOf } from "../ops-job/dispatcher"
 import { engineData, REPO, run, sendAs } from "../ops-job/job"
 import { beat, CYCLE_SECONDS } from "../ops-tick/tick"
@@ -36,6 +39,7 @@ import { holdsAuth, keepAlive, ownFolder, releaseLock, SOCKET, takeLock, writeOw
 import { life, type LinkSock, pairingCard, unguarded } from "./life"
 import { mediaDir, modelPath, stdoutRun, transcriber } from "./media"
 import { outboxDir } from "./outbound"
+import { ownerSteps } from "./owner-run"
 import { seedAlert } from "./seed"
 import { socketPath, serve } from "./server"
 import { applyOwnerSetting, ownerSettings } from "./setting-set"
@@ -241,6 +245,15 @@ const main = async () => {
     log: (line: string) => console.log(line),
     now: Date.now,
     question: (line: string) => send.card(line),
+    // the listed steps a session asks for with playground owner-run, each run on the owner's yes alone (ADR 0048)
+    steps: ownerSteps({
+      data,
+      envText: () => peerEnvText(REPO),
+      here: thisMachine(),
+      home: homedir(),
+      run,
+      tell: send.result,
+    }),
     tell: (line: string) => send.out(line, "reply").then((out) => out.ids),
   }
   const settings = ownerSettings(owned)
@@ -252,6 +265,7 @@ const main = async () => {
     settings.set,
     settings.propose,
     send.photo,
+    settings.ownerRun,
   )
   const relay = sendAs("wa", true, true)
   // the alert number's lines go under their own tag, [ops-wa-data], so none reads as the owner's [ops-wa]
